@@ -45,7 +45,7 @@ export class MissingAsset extends Schema.TaggedError<MissingAsset>("corte/Raster
 
 /**
  * Text that names no font, in a film that declares none and couldn't download Google's Inter, which
- * it would be set in by default: `assets.fonts` needs a font to set it in, or Inter needs to download.
+ * it would be set in by default: the film needs a default face, or Inter needs to download.
  * Drawing a frame fails with it, and a render, a strip or `corte frame` adds the frame.
  *
  * @category errors
@@ -69,7 +69,7 @@ export class TextWithoutFontError extends Schema.TaggedError<TextWithoutFontErro
       this.unavailable === undefined
         ? ""
         : `, and Google's Inter, which it would be set in, didn't download (${this.unavailable})`
-    return `Text ${said} at ${this.node}${where} has no font: assets.fonts declares none${why}. Connect once to download Inter, or declare a font`
+    return `Text ${said} at ${this.node}${where} has no font: the film has no default font${why}. Connect once to download Inter, or pass a font to .style({ font })`
   }
 
   /** The same error, naming the frame it happened in. */

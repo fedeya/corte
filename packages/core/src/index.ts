@@ -89,7 +89,7 @@ export * as Futz from "./futz.ts"
 /**
  * Google Fonts' families, one function each, named as \`next/font/google\` names them: \`Inter()\`,
  * \`Press_Start_2P()\`, \`Lora({ weight: 500, style: "italic" })\`. Each call is one face, an
- * \`Assets.FontFile\` for \`assets.fonts\`, downloaded once into corte's cache when the assets load.
+ * \`Assets.FontFile\` for a style or layout, downloaded once into corte’s cache.
  *
  * @category authoring
  */

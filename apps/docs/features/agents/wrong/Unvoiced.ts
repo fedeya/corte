@@ -15,7 +15,6 @@ const Stage = Video.view({
 export default Film.entry(
   Film.make({
     video: { width: 1280, height: 720, fps: 30 },
-    assets: { images: [MegaShouts] },
     timeline: () =>
       Film.shot(Stage, Mega.say("¡Corten! ¿Qué es este quilombo?")),
   }),

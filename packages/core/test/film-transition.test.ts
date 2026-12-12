@@ -2,7 +2,7 @@ import { describe, expect, it } from "@effect/vitest"
 import { Effect, Schema } from "effect"
 import { Component } from "effect/ui"
 import { Filters, Easing, Cut, Film, Footage, Pixels, Scene, Transition, Video } from "corte-video"
-import { assets } from "../../../examples/hello-video/settings.ts"
+import { defaultFont } from "../../../examples/hello-video/settings.ts"
 import { services, skiaOver } from "../../../tests/support.ts"
 
 // Programmable transitions between shots: the unified `Transition` catalog (`fade`, `wipe`, `slide`,
@@ -37,7 +37,7 @@ describe("Transition catalog", () => {
         const prepared = yield* prepare(
           Film.make({
             video,
-            assets,
+            defaultFont,
             timeline: () =>
               Effect.gen(function* () {
                 yield* Film.shot(Scarlet, Effect.sleep("1 second"))
@@ -68,7 +68,7 @@ describe("Transition catalog", () => {
         const prepared = yield* prepare(
           Film.make({
             video,
-            assets,
+            defaultFont,
             timeline: () =>
               Effect.gen(function* () {
                 yield* Film.shot(Scarlet, Effect.sleep("1 second"))
@@ -119,7 +119,7 @@ describe("Transition catalog", () => {
       const backInSlice = yield* prepare(
         Film.make({
           video,
-          assets,
+          defaultFont,
           timeline: () =>
             Effect.gen(function* () {
               yield* Film.shot(Scarlet, Effect.sleep("1 second"))
@@ -169,7 +169,7 @@ describe("Transition.make", () => {
       const prepared = yield* prepare(
         Film.make({
           video,
-          assets,
+          defaultFont,
           timeline: () =>
             Effect.gen(function* () {
               yield* Film.shot(Scarlet, Effect.sleep("1 second"))
@@ -229,7 +229,7 @@ describe("Transition.make", () => {
       const prepared = yield* prepare(
         Film.make({
           video,
-          assets,
+          defaultFont,
           timeline: () =>
             Effect.gen(function* () {
               yield* Film.shot(Scarlet, Effect.sleep("1 second"))
@@ -267,7 +267,7 @@ describe("Transition.make", () => {
       const prepared = yield* prepare(
         Film.make({
           video,
-          assets,
+          defaultFont,
           timeline: () =>
             Effect.gen(function* () {
               const nested = yield* Film.nest(
@@ -304,7 +304,7 @@ describe("Transition.make", () => {
       const prepared = yield* prepare(
         Film.make({
           video,
-          assets,
+          defaultFont,
           timeline: () =>
             Effect.gen(function* () {
               yield* Film.shot(Black, Effect.sleep("1 second"))
@@ -360,7 +360,7 @@ describe("Transition.make", () => {
       const prepared = yield* prepare(
         Film.make({
           video,
-          assets,
+          defaultFont,
           timeline: () =>
             Effect.gen(function* () {
               yield* Film.shot(Scarlet, Effect.sleep("1 second"))
@@ -418,7 +418,7 @@ describe("Transition.make", () => {
       const prepared = yield* prepare(
         Film.make({
           video,
-          assets,
+          defaultFont,
           timeline: () =>
             Effect.gen(function* () {
               yield* Film.shot(Scarlet, Effect.sleep("1 second"))
@@ -489,7 +489,7 @@ describe("transition validation and typing", () => {
       const prepared = yield* prepare(
         Film.make({
           video,
-          assets,
+          defaultFont,
           timeline: () =>
             Effect.gen(function* () {
               yield* Film.shot(Scarlet, Effect.sleep("1 second"))
@@ -583,7 +583,7 @@ describe("transition validation and typing", () => {
       const brokenPrepared = yield* prepare(
         Film.make({
           video,
-          assets,
+          defaultFont,
           timeline: () =>
             Effect.gen(function* () {
               yield* Film.shot(Scarlet, Effect.sleep("1 second"))
@@ -606,7 +606,7 @@ describe("transition validation and typing", () => {
       const subFramePrepared = yield* prepare(
         Film.make({
           video,
-          assets,
+          defaultFont,
           timeline: () =>
             Effect.gen(function* () {
               yield* Film.shot(Scarlet, Effect.sleep("1 second"))

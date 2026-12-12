@@ -20,9 +20,8 @@ export const CheckInputs = Symbol.for("corte/Pixels/checkInputs")
 export declare const InputNames: unique symbol
 export const Owner = Symbol.for("corte/Pixels/owner")
 
-// What a view draws by its value: a source or a filter, or an image or a video file. The film a
-// view is drawn for resolves each one where the view draws it.
-export type Bound = Ready | Assets.ImageFile | Assets.VideoFile
+// The files, sources and filters a film resolves where a view or timeline uses them.
+export type Bound = Ready | Assets.ImageFile | Assets.VideoFile | Assets.FontFile | Assets.SoundFile
 
 export class Bindings {
   readonly values: ReadonlyArray<Bound>

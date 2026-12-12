@@ -75,7 +75,7 @@ export const Title = Video.view({
   Declare `slots: ["body"]`, place `h.slots.body`, and call `Panel(h, { slots: { body: Title(h, {}) } })`.
   Slot content reads its caller's shared values. Put plain text in a label or supply it to a slot placed inside a label.
 - One view alone is a film of one shot:
-  `Film.make({ video, assets, timeline: () => Film.shot(Title, { length: "3 seconds" }) })`.
+  `Film.make({ video, timeline: () => Film.shot(Title, { length: "3 seconds" }) })`.
 
 ## A film from its timeline
 
@@ -109,7 +109,7 @@ const timeline = () =>
 
 export default Film.make({
   video: { width: 1920, height: 1080, fps: 30 },
-  assets: { fonts: [GoogleFonts.Inter({ weight: 600 })] },
+  defaultFont: GoogleFonts.Inter({ weight: 600 }),
   timeline,
   captions: { linger: "0.4 seconds", view: Captions.box({ fontSize: 46 }) },
 }).pipe(
@@ -226,7 +226,7 @@ export default Film.make({
 | `h.path.source("M 0 0 L 100 0")` | SVG path data, a measured `Path.Path`, or a filled `Path.Region`, in its own box from (0, 0) |
 | `h.path.moveTo(from).lineTo(to)` | A path in the parent group's coordinates after layout. Its points can come from `Video.ref` |
 | `h.label.children("text", h.span.style({...}).children("styled"))` | Text in lines, or along a curve with `geometry({ path: { d, offset } })` |
-| `h.image.source(Logo)` | An `Assets.image` declared in `assets.images`; `style({ fit, sampling })` |
+| `h.image.source(Logo)` | An `Assets.image` loaded on first use; `style({ fit, sampling })` |
 | `h.video.source(Demo).time(seconds)` | A frame of an `Assets.video` you time yourself, silent |
 | `h.video.clip(clip, h.reads.time)` | The picture of a clip `Footage.play` placed, in step with its sound (see Footage) |
 | `h.pixels.source(Source.with(params))` | A pixel source, 3D included; pass named drawings as a second argument, e.g. `{ picture: scene }` |
@@ -283,10 +283,10 @@ Every node's style also takes, applied to it and its children after layout: `opa
   reveals a pressure stroke. Widths are pixels at fractions of total length. A number is a fixed width.
   Use `paintSpace: "stroke"` to run x along the path and y across it. The default is the shape's box.
   `Path.outline(path, { width: 12 })` gives the ink as a region in a Result.
-- An image or a video is a value made once, declared, and drawn by value:
-  `const Logo = Assets.image("Logo", new URL("./logo.png", import.meta.url))`, `assets: { images: [Logo] }`,
+- Make an image or video once and draw it directly. The film opens it on first use.
+  `const Logo = Assets.image("Logo", new URL("./logo.png", import.meta.url))`, then
   `h.image.source(Logo)`. An SVG file is an image too, drawn as vectors: don't redraw it with
-  `h.path`. Its text uses the film's fonts: declare the one it names, `GoogleFonts.Arimo({ weight: 700, name: "Arial" })`
+  `h.path`. Give an SVG its own font list with `Assets.image("Logo", url, { fonts: [Brand] })`. The first is its default. Otherwise it inherits the film's default and fallback faces
   (`corte check` warns `svg_font_missing`).
 - Text without a style is 16 px and black, as in CSS: give a label its `fontSize` and `fill`.
 - `fit` is `contain` (default), `cover` or `fill`; `sampling: "pixelated"` for pixel art.
@@ -298,8 +298,8 @@ Every node's style also takes, applied to it and its children after layout: `opa
 Layout works as Flutter's: a group gives each child its room, the child says its size, the group
 places it. Nothing is measured in the view.
 
-- **Fonts are values**, declared in `assets.fonts` and set with `.style({ font: Bold })`; the
-  first declared is the default, and a film that declares none is set in Inter. `GoogleFonts` has a
+- **Fonts are values**, passed to `.style({ font: Bold })` or `Text.layout`. Set
+  `defaultFont` (Inter if omitted) and optional `fallbackFonts` in `Film.make`. `GoogleFonts` has a
   function per family, typed with its weights (`GoogleFonts.Lora({ weight: 500, style: "italic" })`),
   downloaded once. `Assets.font("Brand", url)` is a file of yours. One value is one face, so bold
   is its own value. corte never reads system fonts.
@@ -448,8 +448,8 @@ export const payoff = Effect.gen(function* () {
   `sweep`.
 - **Sounds of your own:** `Sound.synth(name, { length, render: (age, noise) => sample })`,
   `Sound.fromSamples(name, { sampleRate, channels })`, `Sound.make(name, { args }, (args) => …)`
-  for a kind that differs by a value. Files: `Assets.sound(name, url, { role, points })`, declared
-  in `assets.sounds`. **A film finds each sound by its name**: make each once, as a value.
+  for a kind that differs by a value. Files: `Assets.sound(name, url, { role, points })`. Pass the value
+  directly to `Sound.play` or `Sound.loop`. Give distinct sounds distinct names.
 - **Roles:** `effects` (default), `music`, `ambience`, `dialogue`; music and ambience duck under
   dialogue.
 - **Groups:** `const Church = Mix.group("Church", { role: "music", filters })`, made once; a sound or
@@ -507,7 +507,7 @@ export const payoff = Effect.gen(function* () {
 import { Assets, Film, Footage, Video } from "corte-video"
 import { Effect, Schema } from "effect"
 
-const Demo = Assets.video("Demo", new URL("./demo.mp4", import.meta.url)) // in assets.videos
+const Demo = Assets.video("Demo", new URL("./demo.mp4", import.meta.url))
 
 const Screen = Video.view({
   name: "Screen",
@@ -823,13 +823,13 @@ Every error says what's wrong and what to change; under `--json` it's a `code`, 
 | Error | Means |
 |---|---|
 | `LayoutError` | The timeline can't be laid out, before any frame: nothing on screen, two shots at once, a shot of no time or overrunning its `length`, a transition longer than its shots. The reason names the shot |
-| `Film.InvalidValueError` | A value the film can't keep (a point the sound lacks, a gain below 0, an undeclared file), ending with the shot and second. Caught in the shot, the film plays on without it |
+| `Film.InvalidValueError` | A value the film can't keep (a point the sound lacks, a gain below 0, a recording with conflicting definitions), ending with the shot and second. Caught in the shot, the film plays on without it |
 | `DuplicateNameError` | Two views, sounds or voices share a name: make each once, as a value |
 | `WaitsOutsideError`, `WaitsForeverError` | The timeline waited on a file or a promise (load it in a Layer), or on something that never happens |
 | `UnsaidError` | A voice couldn't say its lines: its model isn't installed, or failed |
 | `SceneTreeError` | A view drew a `NaN` (often a division by a length that can be 0), or threw; it names the view |
-| `SceneTreeError` with `UndeclaredAssetError` | A view draws another file than the one `assets` declares under that name; it names the view and both files. Give each file its own name |
-| `AssetError`, `MissingAsset` | A declared file can't load, or a view draws one `assets` doesn't declare; `corte check` names each |
+| `SceneTreeError` with `UndeclaredAssetError` | Two files share a name. The error names the view and both files. Give each file its own name |
+| `AssetError`, `MissingAsset` | A file failed to load during preparation or on the first frame that draws it, or a raw scene names a missing asset |
 | `SourceError`, `SpaceError` | A pixel source or 3D world failed, or a model file can't be read |
 | `RasterError`, `EncoderError` | Skia or FFmpeg is missing or failed: `corte doctor` says which |
 

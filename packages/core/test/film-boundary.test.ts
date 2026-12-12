@@ -1,7 +1,7 @@
 import { describe, expect, it } from "@effect/vitest"
 import { Clock, Context, Effect, Layer, Random, Schema } from "effect"
 import { stereoPcm16 } from "../../../tests/fixtures/wav.ts"
-import { assets } from "../../../examples/hello-video/settings.ts"
+import { defaultFont } from "../../../examples/hello-video/settings.ts"
 import { Film, Moment, Speech, Video } from "corte-video"
 import { services } from "../../../tests/support.ts"
 
@@ -40,7 +40,7 @@ describe("Film's timeline and the real world", () => {
       )
       const film = Film.make({
         video,
-        assets,
+        defaultFont,
         timeline: () =>
           Effect.gen(function* () {
             // A side effect in the timeline happens once a run.

@@ -117,4 +117,3 @@ export const foley = {
   /** The sign-off: Clac's motif on a music box, a hair flat, slowing. */
   musicBox: file("music-box"),
 }
-export const foleyAssets = Object.values(foley)

@@ -1,23 +1,8 @@
 import { Film, Foley, Video } from "corte-video"
-import { keyAssets } from "../keys.ts"
 import { opening, openingBox, showSize } from "./held.ts"
 import { color, Dust, font, type Format, fps, onTwos, per, Printed, Picture, wide } from "../look.ts"
-import { foley, foleyAssets, key } from "../sounds.ts"
-import {
-  Beret,
-  Burst,
-  Card,
-  cardFont,
-  Crowned,
-  cues,
-  type Cue,
-  during,
-  Flat,
-  ramp,
-  Shadow,
-  Stage,
-  typeFont,
-} from "../stage.ts"
+import { foley, key } from "../sounds.ts"
+import { Beret, Burst, Card, Crowned, cues, type Cue, during, Flat, ramp, Shadow, Stage } from "../stage.ts"
 import { Boards, Curtains, type Line, Sheet, Spotlight, strokes, Typewriter } from "../typewriter.ts"
 
 // Reel A, part 3: it sees without eyes. Clac shows the typewriter a frame of the film; the
@@ -216,7 +201,7 @@ export const sees = (f: Format) => {
   })
   return Film.make({
     video: { width: f.width, height: f.height, fps },
-    assets: { fonts: [font.sign, cardFont, typeFont], images: keyAssets, sounds: foleyAssets },
+    defaultFont: font.sign,
     timeline: () => Film.shot(Sees, cues(sounds), { length: "16 seconds" }),
   })
 }

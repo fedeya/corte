@@ -36,8 +36,8 @@ export class FootageNotShownError extends Schema.TaggedError<FootageNotShownErro
 ) {
   override get message(): string {
     if (!this.declared.includes(this.footage)) {
-      return `The film declares no video "${this.footage}"${
-        this.declared.length === 0 ? "" : `: it declares ${this.declared.map((name) => `"${name}"`).join(", ")}`
+      return `No video "${this.footage}" was found in frames ${this.startFrame}–${this.endFrame - 1}${
+        this.declared.length === 0 ? "" : `: found ${this.declared.map((name) => `"${name}"`).join(", ")}`
       }. --footage takes a video's name, as Assets.video gave it`
     }
     return `No frame from ${this.startFrame} to ${this.endFrame - 1} draws the video "${this.footage}": look where a shot plays it, with --shot or --range`
@@ -241,13 +241,6 @@ export const find = Command.make(
       const selected = yield* MovieInternal.select(prepared, { shot: Option.getOrUndefined(named), span })
       const startFrame = selected?.startFrame ?? Film.FrameIndex.make(0)
       const endFrame = startFrame + (selected?.durationInFrames ?? durationInFrames)
-      const declared = [...prepared.assets.videos.keys()].map(String)
-      const decoded = [...prepared.assets.videos.values()].find((video) => String(video.id) === name)
-      if (decoded === undefined) {
-        return yield* new FootageNotShownError({ footage: name, declared, startFrame, endFrame })
-      }
-      const videoFile = decoded.from.startsWith("file:") ? yield* path.fromFileUrl(new URL(decoded.from)) : decoded.from
-      const media = yield* Media.probe(videoFile)
       // For changes, from the film's start: a change shows against what its playing showed before,
       // though that's before the frames asked for.
       const fromFrame = wantChanges ? 0 : startFrame
@@ -270,6 +263,13 @@ export const find = Command.make(
             ),
         ),
       )
+      const declared = [...prepared.assets.videos.keys()].map(String)
+      const decoded = [...prepared.assets.videos.values()].find((video) => String(video.id) === name)
+      if (decoded === undefined) {
+        return yield* new FootageNotShownError({ footage: name, declared, startFrame, endFrame })
+      }
+      const videoFile = decoded.from.startsWith("file:") ? yield* path.fromFileUrl(new URL(decoded.from)) : decoded.from
+      const media = yield* Media.probe(videoFile)
       // Where each shows on the frame: in it, though the film draws it past its edges; a 3D
       // screen's texture, where the film draws the video.
       const frameSize = { width: prepared.video.width, height: prepared.video.height }

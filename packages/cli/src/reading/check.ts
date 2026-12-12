@@ -79,7 +79,7 @@ export interface Box {
  * - `text_missing_glyphs` (warning): text with characters the renderer couldn't find in its fonts, which draw as
  *   an empty box or nothing.
  * - `svg_font_missing` (warning): an SVG image whose text asks for a font family that is neither
- *   the name of one of the film's fonts nor a face of one, so it's drawn in the default font
+ *   the name of one of the SVG’s fonts nor a face of one, so it's drawn in the default font
  *   instead.
  */
 export interface Finding {
@@ -355,7 +355,7 @@ const drawingOf = (
           node,
           text: text.text,
           box: box ?? text.whole ?? { left: 0, top: 0, right: 0, bottom: 0 },
-          message: `Text ${quoted} at ${node} has no font: assets.fonts declares none, and Google's Inter, which it would be set in, didn't download. Connect once to download Inter, or declare a font`,
+          message: `Text ${quoted} at ${node} has no font: the film has no default font, and Google's Inter, which it would be set in, didn't download. Connect once to download Inter, or pass a font to .style({ font })`,
         },
       ]
     }
@@ -371,7 +371,7 @@ const drawingOf = (
           box,
           missing: drawing.missingFonts,
           asset,
-          message: `Image "${asset}" at ${node} sets text in ${named}, which none of assets.fonts is, so it's drawn in "${drawing.drawnIn}" instead: declare a font by that name in assets.fonts, its own file (Assets.font(${JSON.stringify(drawing.missingFonts[0])}, file)) or a Google face with its metrics ({ name: ${JSON.stringify(drawing.missingFonts[0])} }), or export the SVG's text as paths`,
+          message: `Image "${asset}" at ${node} sets text in ${named}, which none of the SVG’s fonts match, so it's drawn in "${drawing.drawnIn}" instead: pass a face by that name to Assets.image in { fonts: [...] }, its own file (Assets.font(${JSON.stringify(drawing.missingFonts[0])}, file)) or a Google face with its metrics ({ name: ${JSON.stringify(drawing.missingFonts[0])} }), or export the SVG's text as paths`,
         },
       ]
     }
@@ -397,7 +397,7 @@ const drawingOf = (
         text: text.text,
         missing: text.missing,
         box,
-        message: `Text ${quoted} at ${node} has ${characters}, which its fonts couldn't draw: they appear as an empty box or nothing. Use other characters, or declare a font that has them`,
+        message: `Text ${quoted} at ${node} has ${characters}, which its fonts couldn't draw: they appear as an empty box or nothing. Use other characters, or pass a font to .style({ font }) that has them`,
       })
     }
     // The edges are about its lines, not the padding of a box around them. Only text that holds
@@ -869,11 +869,10 @@ const nestFootage = Effect.fnUntraced(function* <E>(
 })
 
 const declare = {
-  font: (key: string) => `Font "${key}" isn't declared: add a file for it to assets.fonts, under "${key}"`,
-  image: (key: string) =>
-    `Image "${key}" isn't declared: add the value Assets.image("${key}", …) makes to assets.images`,
+  font: (key: string) => `Font "${key}" isn't declared: set the face with .style({ font }), under "${key}"`,
+  image: (key: string) => `Image "${key}" is missing: draw the file with h.image.source`,
   video: (key: string) =>
-    `Video "${key}" isn't declared: add the value Assets.video("${key}", …) makes to assets.videos`,
+    `Video "${key}" is missing: draw the file with h.video.source or a playing clip with h.video.clip`,
   source: (key: string) =>
     `Source of pixels "${key}" isn't declared: use the source’s .with(params) in h.pixels.source`,
   filter: (key: string) => `Filter "${key}" isn't declared: use the filter’s .with(params) in the layer`,
@@ -886,10 +885,10 @@ export const check = Effect.fnUntraced(function* <E>(prepared: Film.Prepared<E>,
   const durationInFrames = selected?.durationInFrames ?? prepared.video.durationInFrames
   const endFrame = startFrame + durationInFrames
   const { assets } = prepared
-  const declared = {
-    font: new Set(Object.keys(assets.fonts.families)),
-    image: new Set<string>(assets.images.keys()),
-    video: new Set<string>(assets.videos.keys()),
+  const declared: Readonly<Record<Undeclared["kind"], { has(key: string): boolean }>> = {
+    font: { has: (key) => Object.hasOwn(assets.fonts.families, key) },
+    image: assets.images,
+    video: assets.videos,
     source: assets.sources,
     filter: assets.filters,
   }
@@ -913,12 +912,11 @@ export const check = Effect.fnUntraced(function* <E>(prepared: Film.Prepared<E>,
         }
   const shotAt = shotsOf(prepared)
   // An SVG's text is set when it loads: in the default font where it asks for one there isn't.
-  // A film with no font has no SVG with text: it fails to load.
-  const fallback = assets.fonts.defaultFamily ?? ""
-  const drawnIn = assets.fonts.families[fallback]?.face.family ?? fallback
   const svgOf = (asset: Scene.AssetId) => {
     const image = assets.images.get(asset)
-    return image?.type === "image/svg+xml" ? { missingFonts: image.missingFonts, drawnIn } : undefined
+    return image?.type === "image/svg+xml"
+      ? { missingFonts: image.missingFonts, drawnIn: image.fonts[0]?.face.family ?? "" }
+      : undefined
   }
   const footage = watchFootage(prepared, undefined)
   // The pictures' natural sizes, which layout sizes them by.

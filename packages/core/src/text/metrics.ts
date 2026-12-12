@@ -1,6 +1,8 @@
 import * as Effect from "effect/Effect"
 import * as Predicate from "effect/Predicate"
 import * as Schema from "effect/Schema"
+import * as Files from "../internal/files.ts"
+import * as FontFiles from "../internal/fonts.ts"
 import * as Native from "../internal/native.ts"
 import * as Quick from "../internal/quick.ts"
 
@@ -141,18 +143,59 @@ const decodeHandle = Schema.decodeUnknownSync(
 )
 const decodeLaid = Quick.decodeUnknownSync(Laid)
 
+// The renderer takes this exact engine, including its stable fallback order.
+const engines = new WeakMap<FontSet, Engine>()
+export const engineOf = (fonts: FontSet) => engines.get(fonts)
+
+// Text.layout runs synchronously inside a pure view. Only that draw records
+// its requests. Film can load the faces and evaluate the view with them.
+const requests = new WeakMap<
+  FontSet,
+  { readonly loaded: FontSet; readonly files: Set<FontFiles.FontFile>; pending: boolean }
+>()
+export const requesting = (defaults: FontSet, fonts: FontSet, files: Set<FontFiles.FontFile>) => {
+  const local = new FontSet(
+    defaults.families,
+    (runs, spacing, options) => fonts[LayText](runs, spacing, options),
+    fonts,
+  )
+  requests.set(local, { loaded: fonts, files, pending: false })
+  return local
+}
+// A layout can be serialized and drawn by another film. The file it
+// carries must be the one whose metrics produced the glyph positions.
+const origins = new WeakMap<Metrics, FontFiles.FontOrigin>()
+export const hasFace = (fonts: FontSet, file: FontFiles.FontFile) => {
+  if (!FontFiles.isFontFile(file)) return false
+  const metrics = metricsOf(fonts, file.name)
+  const origin = metrics === undefined ? undefined : origins.get(metrics)
+  return origin !== undefined && Files.sameOrigin(origin, file.origin)
+}
+export const pending = (fonts: FontSet) => requests.get(fonts)?.pending === true
+export const request = (fonts: FontSet, file: FontFiles.FontFile) => {
+  const draw = requests.get(fonts)
+  if (draw === undefined || draw.pending) return
+  draw.files.add(file)
+  draw.pending = !hasFace(draw.loaded, file)
+}
+
 export const prepare = Effect.fnUntraced(function* (
   files: ReadonlyArray<{ readonly name: string; readonly bytes: Uint8Array; readonly metrics: Metrics }>,
+  fallbackCount: number = files.length,
+  unavailable?: string,
 ) {
   const first = files[0]
   if (first === undefined) return empty()
   const { SkiaText } = yield* binding
-  const handle = yield* Effect.try(() => decodeHandle(Reflect.construct(SkiaText, [files.map(({ bytes }) => bytes)])))
+  const handle = yield* Effect.try(() =>
+    decodeHandle(Reflect.construct(SkiaText, [files.map(({ bytes }) => bytes), fallbackCount])),
+  )
   const indices = new Map(files.map(({ name }, index) => [name, index]))
   const cache = new Map<string, Laid>()
   const lay: Lay = (runs, spacing, { width, inspect = false, origins }) => {
     const input: Array<NativeRun> = []
     for (const { key, size, text, badge } of runs) {
+      if (key === undefined && fallbackCount === 0) return emptyLaid
       const font = indices.get(key ?? first.name)
       if (font === undefined) return emptyLaid
       input.push(badge === undefined ? { font, size, text } : { font, size, text, badge })
@@ -171,9 +214,13 @@ export const prepare = Effect.fnUntraced(function* (
     cache.set(key, value)
     return value
   }
-  return new FontSet(Object.fromEntries(files.map(({ name, metrics }) => [name, metrics])), lay, {
-    defaultFamily: first.name,
-  })
+  const prepared = new FontSet(
+    Object.fromEntries(files.map(({ name, metrics }) => [name, metrics])),
+    lay,
+    fallbackCount > 0 ? { defaultFamily: first.name } : unavailable === undefined ? {} : { unavailable },
+  )
+  engines.set(prepared, handle)
+  return prepared
 })
 
 /**
@@ -218,7 +265,8 @@ export class FontMetricsError extends Schema.TaggedError<FontMetricsError>()("Fo
 /** The metrics of the font `family` names, or of the default font. */
 export const metricsOf = (fonts: Fonts, family?: string): Metrics | undefined => {
   const key = family ?? fonts.defaultFamily
-  return key === undefined ? undefined : fonts.families[key]
+  const loaded = requests.get(fonts)?.loaded ?? fonts
+  return key === undefined || !Object.hasOwn(loaded.families, key) ? undefined : loaded.families[key]
 }
 
 // Joiners and variation selectors tell the shaper how to draw the character before them: they need
@@ -296,10 +344,12 @@ export const namesOf = Effect.fnUntraced(function* (bytes: Uint8Array, index: nu
 })
 
 /** The identity and vertical metrics of a font, read by Skrifa in the native addon. */
-export const parse = Effect.fnUntraced(function* (bytes: Uint8Array) {
+export const parse = Effect.fnUntraced(function* (bytes: Uint8Array, origin: FontFiles.FontOrigin) {
   const native = yield* binding
   const data = yield* Effect.try(() => decodeMetrics(native.fontMetrics(bytes)))
   if (typeof data === "string") return yield* new FontMetricsError({ problem: data })
   const { ascent, descent, ...face } = data
-  return { ascent, descent, face } satisfies Metrics
+  const metrics = { ascent, descent, face }
+  origins.set(metrics, origin)
+  return metrics
 })

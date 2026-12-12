@@ -431,7 +431,7 @@ export const Warning = Schema.Struct({ frame: FrameIndex, message: Schema.String
 export type Warning = typeof Warning.Type
 
 /**
- * A film ready to render: its format and length, its assets loaded, its frames by number, its
+ * A film ready to render: its format and length, its assets so far, its frames by number, its
  * shots, and its layout, which its sound is mixed from. Only `Film.prepare` makes one, and
  * `Film.nestOf` gives one of its nests as one: it isn't a record to build by hand. `Movie.render`,
  * `Film.still` and the `corte` command take it.
@@ -440,7 +440,7 @@ export type Warning = typeof Warning.Type
  */
 export interface Prepared<E> {
   readonly video: Spec
-  /** The film's fonts, images and videos, loaded once, for the rasterizer to draw with. */
+  /** The film's assets so far. Drawing a frame can add fonts, images, videos, sources and filters. */
   readonly assets: Assets.Loaded
   readonly sceneAt: (frame: FrameIndex) => Effect.Effect<Scene.Frame, E | FrameError>
   /** Its shots in order, each where the timeline placed it and on the frames that show it. */
@@ -490,6 +490,11 @@ export type PrepareError = Schema.SchemaError | PlatformError.PlatformError | As
  * and lays its timeline out, which says how long it lasts and what each frame draws. It needs a
  * `Scope`: what the film was provided lasts as long as it. Props from JSON go through
  * `Film.decodeInput` first.
+ *
+ * Preparation loads the default and fallback faces, then reads files requested by
+ * `Assets.info`, `Footage.play`, `Sound.play` or `Sound.loop` between timeline runs.
+ * Images, videos and fonts used only in views load on the first frame that needs them. A failure
+ * opening such a file reaches `sceneAt` as a `SceneTreeError` with an `AssetError` reason.
  *
  * A timeline loads data explicitly with `yield* Terrain.prepare`. The first frame that uses
  * a shader or 3D source compiles its program or loads its models. A failure there reaches

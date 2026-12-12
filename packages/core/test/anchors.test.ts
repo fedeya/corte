@@ -359,7 +359,6 @@ it.effect(
       const prepared = yield* Film.prepare(
         Film.make({
           video: { ...viewport, fps: 30 },
-          assets: { fonts: [] },
           timeline: () =>
             Effect.gen(function* () {
               yield* Film.shot(Screen, held(30), { key: "before" })

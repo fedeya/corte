@@ -1,7 +1,7 @@
 import { expect, it } from "@effect/vitest"
 import { Duration, Effect, Schema, Tracer } from "effect"
 import { Film, Moment, Video, VideoUI } from "corte-video"
-import { fonts, services, skia, skiaOver } from "../../../tests/support.ts"
+import { Inter, Mono, services, skia, skiaOver } from "../../../tests/support.ts"
 
 const viewport = { width: 48, height: 24 }
 const fps = 30
@@ -133,7 +133,8 @@ it.effect("keeps both clocks on the selected side of a hard cut, independent of 
   Effect.gen(function* () {
     const film = Film.make({
       video: { ...viewport, fps },
-      assets: fonts,
+      defaultFont: Inter,
+      fallbackFonts: [Mono],
       timeline: () =>
         Effect.gen(function* () {
           yield* Film.shot(Red, Effect.sleep("100 millis"))

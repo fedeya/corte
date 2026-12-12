@@ -39,9 +39,6 @@ const keyImage = (name: KeyName): Assets.ImageFile => {
   return image
 }
 
-/** Every key, for `assets.images`. */
-export const keyAssets = [...keyImages.values()]
-
 /** Each traced drawing's size, in pixels of the trace: its proportions. */
 const sizes: Record<KeyName, readonly [number, number]> = {
   "clac-idle": [2091, 2805],

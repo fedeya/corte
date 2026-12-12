@@ -1,6 +1,6 @@
 import { expect, it } from "@effect/vitest"
 import { Effect } from "effect"
-import { assets } from "../../../examples/hello-video/settings.ts"
+import { defaultFont } from "../../../examples/hello-video/settings.ts"
 import { Film, Foley, Sound, Speech, Video } from "corte-video"
 import { clipsOf } from "../../../tests/fixtures/mix.ts"
 import { wavSeconds } from "../../../tests/fixtures/wav.ts"
@@ -38,7 +38,7 @@ const Black = Video.view({ name: "Black", view: (h) => h.group() })
 const mixOf = Effect.fnUntraced(function* (sounds: ReadonlyArray<Sound.Sound>) {
   const film = Film.make({
     video: { width: 16, height: 16, fps: 10 },
-    assets,
+    defaultFont,
     timeline: () =>
       Film.shot(
         Black,

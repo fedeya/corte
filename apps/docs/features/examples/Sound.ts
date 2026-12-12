@@ -20,7 +20,6 @@ const Stage = Video.view({
 
 export default Film.make({
   video: { width: 1280, height: 720, fps: 30 },
-  assets: { images: [MegaShouts, ClacFlinches] },
   timeline: () =>
     Film.shot(
       Stage,

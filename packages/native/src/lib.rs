@@ -691,9 +691,11 @@ pub struct TextBounds {
 #[napi]
 impl SkiaText {
     #[napi(constructor)]
-    pub fn new(fonts: Vec<Uint8Array>) -> Result<Self> {
+    pub fn new(fonts: Vec<Uint8Array>, fallback_count: Option<u32>) -> Result<Self> {
+        let count = fallback_count.map_or(fonts.len(), |n| n as usize);
         let assets =
-            Assets::new(fonts.iter().map(|font| font.to_vec()).collect()).map_err(failure)?;
+            Assets::with_fallbacks(fonts.iter().map(|font| font.to_vec()).collect(), count)
+                .map_err(failure)?;
         Ok(Self { assets })
     }
 
@@ -883,6 +885,16 @@ impl SkiaRasterizer {
     }
 
     #[napi]
+    pub fn use_fonts(&self, measured: &SkiaText) -> Result<()> {
+        let mut assets = self.lock();
+        let snapshot = assets
+            .as_mut()
+            .ok_or_else(|| Error::from_reason("Skia renderer is closed"))?;
+        Arc::make_mut(snapshot).use_fonts(&measured.assets);
+        Ok(())
+    }
+
+    #[napi]
     pub fn add_image(&self, href: String, bytes: Uint8Array) -> Result<()> {
         self.set(href, Arc::new(Picture::decode(&bytes).map_err(failure)?))
     }
@@ -1049,9 +1061,9 @@ impl PreparedSvg {
 pub fn prepare_svg(
     text: String,
     font_files: Vec<String>,
-    family: Option<String>,
+    aliases: Vec<String>,
 ) -> Result<PreparedSvg> {
-    let prepared = video_skia::prepare_svg(&text, &font_files, family.as_deref()).map_err(failure)?;
+    let prepared = video_skia::prepare_svg(&text, &font_files, &aliases).map_err(failure)?;
     let (image_error_kind, image_error_detail) = match prepared.image_error {
         Some((kind, detail)) => (Some(kind), Some(detail)),
         None => (None, None),

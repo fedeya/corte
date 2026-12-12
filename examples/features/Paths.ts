@@ -312,7 +312,7 @@ const ola = [
 export default Film.entry(
   Film.make({
     video,
-    assets: { fonts: [Assets.font("Inter", inter)], images: [Valley] },
+    defaultFont: Assets.font("Inter", inter),
     timeline: () =>
       Effect.gen(function* () {
         yield* Film.shot(Route, preparePath(route), { length: "5 seconds" })

@@ -3,7 +3,7 @@ import { Effect, Schema } from "effect"
 import { Film, Scene, Video, VideoUI } from "corte-video"
 import * as Layout from "../src/render/layout.ts"
 import * as Inspect from "../src/render/inspect.ts"
-import { assets } from "../../../examples/hello-video/settings.ts"
+import { defaultFont } from "../../../examples/hello-video/settings.ts"
 import { Mono, mono, skia, services } from "../../../tests/support.ts"
 
 const Size = Schema.Struct({ width: Schema.Finite, height: Schema.Finite })
@@ -115,7 +115,7 @@ it.effect("lays the same view out at 16:9 and at 9:16, from the frame's size it 
       Film.prepare(
         Film.make({
           video: { width, height, fps: 10 },
-          assets,
+          defaultFont,
           timeline: () => Film.shot(Framed, Effect.sleep("1 second")),
         }),
       ).pipe(Effect.flatMap((prepared) => Film.still(prepared, Framed)))

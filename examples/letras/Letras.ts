@@ -271,8 +271,4 @@ const timeline = Effect.gen(function* () {
   yield* Film.shot(Assemble, { length: "4 seconds", transition: Transition.fade("0.4 seconds") })
 })
 
-export default Film.make({
-  video: { width, height, fps },
-  assets: { fonts: [Inter, Bungee, Fell, Crimson] },
-  timeline: () => timeline,
-}).pipe(Film.entry)
+export default Film.make({ video: { width, height, fps }, timeline: () => timeline }).pipe(Film.entry)

@@ -4,7 +4,7 @@ import { Effect, Predicate, Schema } from "effect"
 import { Assets, Captions, Film, Speech, Transition, Video, VideoUI } from "corte-video"
 import * as Laying from "../src/render/layout.ts"
 import * as Metrics from "../src/text/metrics.ts"
-import { services } from "../../../tests/support.ts"
+import { Mono, services } from "../../../tests/support.ts"
 
 const viewport = { width: 600, height: 300 }
 
@@ -178,7 +178,6 @@ it.effect("gives a picture's natural size its place beside a room in a film", ()
     const prepared = yield* Film.prepare(
       Film.make({
         video: { width: 1000, height: 700, fps: 10 },
-        assets: { images: [Stick] },
         timeline: () => Film.shot(Beside, { length: "1 second" }),
       }),
       undefined,
@@ -331,7 +330,6 @@ it.effect("gives a burned-in caption's room what a picture beside it leaves", ()
     const prepared = yield* Film.prepare(
       Film.make({
         video: { width: 1000, height: 100, fps: 10 },
-        assets: { images: [Stick] },
         timeline: () => Film.shot(Blank, Effect.andThen(Voice.say("hi", { wait: false }), Effect.sleep("0.6 seconds"))),
         captions: { view: Caption },
       }).pipe(Film.provide(hush)),
@@ -416,4 +414,27 @@ it.effect("measures rooms with the fonts views read under Video.Fonts, the last 
     const word = Metrics.width(second, "measure", 60)
     expect(rects(scene.root)[0]?.width).toBeCloseTo(viewport.width - word, 3)
   }).pipe(Effect.provide(services)),
+)
+
+it.effect("measures the room beside a label with the face loaded by that label", () =>
+  Effect.gen(function* () {
+    const Beside = Video.view({
+      name: "Beside",
+      view: (h) =>
+        h.group
+          .row()
+          .geometry({ width: "fill", height: "fill" })
+          .children(
+            h.label.style({ font: Mono, fontSize: 60 }).children("measure"),
+            Video.room(h, (room) => h.rect.geometry({ width: room.width, height: 4 })),
+          ),
+    })
+    const film = yield* Film.prepare(
+      Film.make({ video: { ...viewport, fps: 10 }, timeline: () => Film.shot(Beside, { length: "1 second" }) }),
+    )
+    const scene = yield* film.sceneAt(Film.FrameIndex.make(0))
+    const width = Metrics.width(film.assets.fonts, "measure", 60, Mono.name)
+    expect(width).toBeGreaterThan(200)
+    expect(rects(scene.root)[0]?.width).toBeCloseTo(viewport.width - width, 3)
+  }).pipe(Effect.scoped, Effect.provide(services)),
 )

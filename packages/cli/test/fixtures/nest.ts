@@ -1,6 +1,6 @@
 import { Effect, Schema } from "effect"
 import { Film, Footage, Video } from "corte-video"
-import { assets } from "../../../../examples/hello-video/settings.ts"
+import { defaultFont } from "../../../../examples/hello-video/settings.ts"
 
 // A film for the CLI's tests that lays out a nest of two shots, 20 by 20, and plays it at half speed.
 
@@ -24,7 +24,7 @@ const Screen = Video.view({
 
 const film = Film.make({
   video: { width: 40, height: 20, fps: 10 },
-  assets,
+  defaultFont,
   timeline: () =>
     Effect.gen(function* () {
       const inset = yield* Film.nest(

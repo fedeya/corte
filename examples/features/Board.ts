@@ -194,7 +194,7 @@ const Chess = Video.view({
 export default Film.entry(
   Film.make({
     video,
-    assets: { fonts: [Assets.font("Inter", inter)] },
+    defaultFont: Assets.font("Inter", inter),
     timeline: () =>
       Film.shot(
         Chess,

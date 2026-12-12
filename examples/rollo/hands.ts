@@ -20,9 +20,6 @@ const gloveImage = (name: GloveName): Assets.ImageFile => {
   return image
 }
 
-/** Every glove, for `assets.images`. */
-export const gloveAssets = [...gloveImages.values()]
-
 /** The side of the screen a hand is on, for a character facing us: its right hand is on our left. */
 export type Side = "left" | "right"
 

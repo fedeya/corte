@@ -1,6 +1,6 @@
 import { describe, expect, it } from "@effect/vitest"
 import { type Duration, Effect, Exit, Option, Schema, type Scope } from "effect"
-import { assets } from "../../../examples/hello-video/settings.ts"
+import { defaultFont } from "../../../examples/hello-video/settings.ts"
 import { Cut, Film, Footage, Mix, Moment, Movie, type Scene, Sound, Speech, Video } from "corte-video"
 import { recordingsHeard } from "../src/internal/film-sound.ts"
 import { services } from "../../../tests/support.ts"
@@ -600,7 +600,7 @@ describe("Mix.listen and the cut's readers", () => {
       const prepared = yield* Film.prepare(
         Film.make({
           video: { width: 40, height: 20, fps: 10 },
-          assets,
+          defaultFont,
           timeline: () =>
             Effect.gen(function* () {
               // The film's mix, its handle handed to the nest, which listens to its own mix too.
@@ -665,7 +665,7 @@ describe("Mix.listen and the cut's readers", () => {
       const prepared = yield* Film.prepare(
         Film.make({
           video: { width: 40, height: 20, fps: 10 },
-          assets,
+          defaultFont,
           timeline: () =>
             Film.shot(
               Meter,
@@ -717,7 +717,7 @@ describe("Movie.listen of a nest", () => {
       const prepared = yield* Film.prepare(
         Film.make({
           video: { width: 40, height: 20, fps: 10 },
-          assets,
+          defaultFont,
           timeline: () =>
             Effect.gen(function* () {
               const one = yield* listening("one")
@@ -760,7 +760,7 @@ describe("a nest's dialogue recording", () => {
         Film.prepare(
           Film.make({
             video: { width: 40, height: 20, fps: 10 },
-            assets,
+            defaultFont,
             timeline: () =>
               Effect.gen(function* () {
                 const said = yield* Film.nest(

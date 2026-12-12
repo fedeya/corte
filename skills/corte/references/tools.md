@@ -35,9 +35,9 @@ Two limits shape every file you bring in:
   and roughness factors and texture, its normal map, a clear coat, or unlit. Textures are PNG,
   JPEG or WebP, in the file or beside it. Draco and meshopt compression come through; KTX2
   textures and morph targets don't.
-- **Sound** files are anything FFmpeg reads, decoded when the film loads, at their own rate,
-  mono or stereo: declare each with `Assets.sound(name, file, { role, points })` in
-  `assets.sounds`. Trim a file's silence first (below), so it lasts as long as it sounds.
+- **Sound** files are anything FFmpeg reads, decoded on first use, at their own rate,
+  mono or stereo: pass `Assets.sound(name, file, { role, points })` directly to
+  `Sound.play` or `Sound.loop`. Trim a file's silence first (below), so it lasts as long as it sounds.
 
 ## 3D: Blender and model libraries
 
@@ -189,7 +189,7 @@ generator ignores the take.
 - **yt-dlp** downloads from video sites, which usually breaches their terms and grants no rights.
   Use it only for footage the user owns, public-domain footage, or footage with a license that
   allows it (check `license` in `--write-info-json`).
-- In corte a recording is `Assets.video(name, file)`, declared in `assets.videos`. A clip of it,
+- In corte a recording is `Assets.video(name, file)`, loaded on first use. A clip of it,
   picture and sound together, is `Footage.play(Demo, { from, to, rate })` in the timeline, drawn
   by the shot's view with `h.video.clip(clip, h.reads.time)`: one mapping, so they stay in
   sync through every recut. `h.video.source(Demo).time(seconds)` draws a frame without its sound.

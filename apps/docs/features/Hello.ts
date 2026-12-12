@@ -55,7 +55,6 @@ const Hello = Video.view({
 export default Film.entry(
   Film.make({
     video: { width: 1080, height: 1080, fps: 30 },
-    assets: { fonts: [Display, Mono], images: [ClacTaDa] },
     timeline: () => Film.shot(Hello, Effect.void, { length: "3 seconds" }),
   }),
 )

@@ -16,7 +16,6 @@ const Dark = Video.view({ name: "Dark", view: (h) => h.group.style({ fill: "#000
 
 export default Film.make({
   video: { width: 64, height: 64, fps: 24 },
-  assets: {},
   timeline: () =>
     Film.shot(
       Dark,

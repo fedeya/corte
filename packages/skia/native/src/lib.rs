@@ -96,7 +96,12 @@ impl Picture {
 
 impl Assets {
     pub fn new(fonts: Vec<Vec<u8>>) -> Result<Self> {
-        let paragraphs = Arc::new(paragraph::Engine::new(&fonts)?);
+        let count = fonts.len();
+        Self::with_fallbacks(fonts, count)
+    }
+
+    pub fn with_fallbacks(fonts: Vec<Vec<u8>>, fallback_count: usize) -> Result<Self> {
+        let paragraphs = Arc::new(paragraph::Engine::new(&fonts, fallback_count)?);
         let fonts = fonts
             .iter()
             .map(|bytes| lettering::Face::new(bytes))
@@ -106,6 +111,12 @@ impl Assets {
             paragraphs,
             images: HashMap::new(),
         })
+    }
+
+    /// Adopt the exact faces and shaper used for measurement, preserving registered pictures.
+    pub fn use_fonts(&mut self, measured: &Self) {
+        self.fonts = Arc::clone(&measured.fonts);
+        self.paragraphs = Arc::clone(&measured.paragraphs);
     }
 
     /// Lays text out as a paragraph: its lines, glyphs and clusters, as it's drawn.
@@ -302,16 +313,28 @@ pub fn count_svg_paths(text: &str) -> Result<u32> {
 }
 
 /// Parses an SVG once with the film's fonts and records it directly as a Skia picture.
-pub fn prepare_svg(text: &str, font_files: &[String], family: Option<&str>) -> Result<PreparedSvg> {
+pub fn prepare_svg(text: &str, font_files: &[String], aliases: &[String]) -> Result<PreparedSvg> {
     let linked: Mutex<Vec<String>> = Mutex::new(Vec::new());
     let image_error: Mutex<Option<(String, String)>> = Mutex::new(None);
     let images: Mutex<HashMap<usize, Shared>> = Mutex::new(HashMap::new());
     let mut fonts = fontdb::Database::new();
-    for file in font_files {
-        fonts
+    ensure!(
+        font_files.len() == aliases.len(),
+        "each SVG font needs an alias"
+    );
+    for (file, alias) in font_files.iter().zip(aliases) {
+        let mut source = fontdb::Database::new();
+        source
             .load_font_file(file)
             .with_context(|| format!("could not read the font {file}"))?;
+        for mut face in source.faces().cloned() {
+            if let Some((_, language)) = face.families.first() {
+                face.families.push((alias.clone(), *language));
+            }
+            fonts.push_face_info(face);
+        }
     }
+    let family = aliases.first().map(String::as_str);
     if let Some(family) = family {
         fonts.set_serif_family(family);
         fonts.set_sans_serif_family(family);

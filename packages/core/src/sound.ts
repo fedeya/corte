@@ -10,6 +10,7 @@ import type * as Scope from "effect/Scope"
 import type * as Types from "effect/Types"
 import { resample } from "./internal/dsp/resample.ts"
 import { passOf } from "./internal/film-sound.ts"
+import * as Files from "./internal/files.ts"
 import * as Clips from "./internal/footage-clip.ts"
 import * as Listening from "./internal/listening.ts"
 import * as Timeline from "./internal/timeline.ts"
@@ -461,22 +462,40 @@ interface PlayPlace<P extends string> {
 // played. Kept as naming any point, so it's the sound of whichever points its file names.
 const fromFiles = new WeakMap<Assets.DecodedSound, Sound<string>>()
 
-/** The sound a file holds, as the film's assets decoded it. One the assets don't hold, or hold another file under its name, fails. */
+/** Ask for the recording between timeline passes, then use the decoded samples. */
 const fileSound = Effect.fnUntraced(function* <P extends string>(file: Assets.SoundFile<P>) {
   const loaded = yield* Assets.Assets
   const decoded = loaded.sounds.get(file.name)
+  const requests = yield* Files.Requested
   if (decoded === undefined) {
+    if (requests !== undefined && requests.sound === loaded.sounds) {
+      const key = "sound/" + file.name
+      if (!requests.files.has(key)) requests.files.set(key, file)
+      return yield* Effect.interruptible(Effect.never)
+    }
     return yield* Timeline.refuse(
       "sound",
-      `The sound file "${file.name}" isn't in the film's assets: declare it in assets.sounds`,
+      `Include "${file.name}" in the sounds passed to Assets.load for standalone layout`,
     )
   }
-  if (decoded.file !== file) {
+  // Values made inside the timeline are constructed again on replay.
+  const first = decoded.file
+  if (
+    first !== file &&
+    (!Files.sameFile(first.file, file.file) ||
+      first.role !== file.role ||
+      first.points.size !== file.points.size ||
+      [...first.points].some(([name, point]) => {
+        const other = file.points.get(name)
+        return other === undefined || !Duration.equals(point, other)
+      }))
+  ) {
     return yield* Timeline.refuse(
       "sound",
-      `"${file.name}" names another sound file in assets.sounds: make each file once, as a value, and declare that one`,
+      `Two sound files use "${file.name}" with different files, roles or points: give each sound its own name`,
     )
   }
+  if (requests !== undefined && requests.sound === loaded.sounds) requests.used.add(decoded)
   const sound: Sound<P> = decodedSound(decoded)
   return sound
 })
@@ -505,10 +524,9 @@ const decodedSound = (decoded: Assets.DecodedSound): Sound<string> => {
  * shot if it gets there. What it returns says where it is in the film, so the timeline can wait for
  * one of its points: `yield* Film.until(track.at("drop"))`.
  *
- * A sound file, `Assets.sound`, plays as the film's assets decoded it: it needs them, and the film
- * provides them.
+ * Pass an `Assets.sound` directly. The film decodes it on first use.
  *
- * A gain, a point, a trim or a filter a film can't keep, or a sound file the film doesn't declare,
+ * A gain, a point, a trim or a filter a film can't keep, or conflicting files with the same name,
  * fails it with `Film.InvalidValueError`, and nothing plays.
  *
  * @category playing

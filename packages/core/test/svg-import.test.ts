@@ -794,3 +794,52 @@ describe("SVG images", () => {
     }).pipe(Effect.scoped, Effect.provide(services)),
   )
 })
+
+it.effect("keeps the default and aliases distinct when two SVG faces share a family", () =>
+  Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem
+    const directory = yield* fs.makeTempDirectoryScoped()
+    const heading = Assets.font(
+      "Headline",
+      new URL("../../../examples/cuadro/assets/fonts/Inter-Bold.otf", import.meta.url),
+    )
+    const body = Assets.font("Body", inter)
+    const pair = [heading, body]
+    const images = []
+    for (const [name, family, fonts] of [
+      ["Headline", "Headline", pair],
+      ["Body", "Body", pair],
+      ["Default", "", pair],
+      ["OnlyBold", "", [heading]],
+      ["OnlyBody", "", [body]],
+    ] as const) {
+      const path = `${directory}/${name}.svg`
+      const attribute = family === "" ? "" : `font-family="${family}"`
+      yield* fs.writeFileString(
+        path,
+        `<svg xmlns="http://www.w3.org/2000/svg" width="160" height="60"><text x="5" y="48" font-size="40" ${attribute}>Corte</text></svg>`,
+      )
+      images.push(Assets.image(name, path, { fonts }))
+    }
+    const collision = Assets.image("Collision", `${directory}/Headline.svg`, {
+      fonts: [heading, Assets.font("headline", inter)],
+    })
+    const failure = yield* Effect.flip(Assets.load({ fonts: [body], images: [collision] }, { fps: 10, width: 160 }))
+    expect(failure.message).toContain("ignoring case")
+    const { canvas } = yield* skia({ fonts: [body], images })
+    const draw = (name: string) =>
+      canvas.rgba(
+        Scene.Frame({
+          width: 160,
+          height: 60,
+          root: Scene.Group({ children: [Scene.Image({ asset: Scene.AssetId.make(name), width: 160, height: 60 })] }),
+        }),
+      )
+    const bold = yield* draw("OnlyBold")
+    const regular = yield* draw("OnlyBody")
+    expect(bold).not.toEqual(regular)
+    expect(yield* draw("Headline")).toEqual(bold)
+    expect(yield* draw("Default")).toEqual(bold)
+    expect(yield* draw("Body")).toEqual(regular)
+  }).pipe(Effect.scoped, Effect.provide(services)),
+)

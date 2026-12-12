@@ -1,8 +1,8 @@
 import { describe, expect, it } from "@effect/vitest"
 import { ConfigProvider, Duration, Effect, FileSystem, Layer } from "effect"
 import { stereoPcm16 } from "../../../tests/fixtures/wav.ts"
-import { assets } from "../../../examples/hello-video/settings.ts"
-import { Film, Mix, Moment, Speech, Video } from "corte-video"
+import { defaultFont } from "../../../examples/hello-video/settings.ts"
+import { Assets, Film, Mix, Moment, Speech, Video } from "corte-video"
 import { clipsOf, stripsOf } from "../../../tests/fixtures/mix.ts"
 import { services } from "../../../tests/support.ts"
 
@@ -379,13 +379,34 @@ export const anyCast = Narrator.toLayer(actor([]))
 export const flatModel = Speech.model("kokoro", { intensity: 1.2 })
 
 describe("A film's voices in the mix", () => {
+  it.effect("opens only the file chosen by the actual duration of a line", () =>
+    Effect.gen(function* () {
+      const film = Film.make({
+        video,
+        defaultFont,
+        timeline: () =>
+          Film.shot(
+            Black,
+            Effect.gen(function* () {
+              const line = yield* Narrator.say("OneLongWord")
+              const path = seconds(line.end) < 1 ? "./missing.png" : "../../../examples/showcase/assets/wave.png"
+              yield* Assets.info(Assets.image("Card", new URL(path, import.meta.url)))
+            }),
+          ),
+      }).pipe(Film.provide([Narrator.toLayer(fake([]))]))
+      const prepared = yield* Film.prepare(film)
+      expect(prepared.assets.images.size).toBe(1)
+      expect(prepared.video.durationInFrames).toBe(11)
+    }).pipe(Effect.scoped, Effect.provide(services)),
+  )
+
   it.effect(
     "plays each line's take from its moment, with its caption, speaker and script, under the dialogue's fades",
     () =>
       Effect.gen(function* () {
         const film = Film.make({
           video,
-          assets,
+          defaultFont,
           timeline: () =>
             Film.shot(
               Black,
@@ -442,7 +463,7 @@ describe("A film's voices in the mix", () => {
       for (let i = 0; i < 2200; i++) tone.write(i, 8000, 8000)
       const film = Film.make({
         video,
-        assets,
+        defaultFont,
         timeline: () =>
           Film.shot(
             Black,
@@ -507,7 +528,7 @@ describe("A film's voices in the mix", () => {
 })
 
 // The type checker sees a voice that isn't cast: it stays in the film's requirements.
-export const uncast = Film.make({ video, assets, timeline: () => Film.shot(Black, Narrator.say("Hi.")) })
+export const uncast = Film.make({ video, defaultFont, timeline: () => Film.shot(Black, Narrator.say("Hi.")) })
 // @ts-expect-error `Narrator` isn't provided, and the command doesn't provide it
 export const refused = Film.entry(uncast)
 // A model's voices and languages are its own: a typo doesn't compile.

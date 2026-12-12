@@ -18,7 +18,7 @@ import * as Digest from "effect/crypto/Digest"
 import * as Tiles from "./tiles.ts"
 import * as Scene from "../scene.ts"
 import type * as Pixels from "../pixels.ts"
-import type { Loaded } from "../render/assets.ts"
+import type { DecodedVideo, Loaded } from "../render/assets.ts"
 import {
   type Canvas,
   type DrawError,
@@ -144,6 +144,7 @@ export const empty: Stats = {
 
 interface Needs {
   readonly images: Set<string>
+  readonly fonts: Set<string>
   text: boolean
 }
 
@@ -165,6 +166,10 @@ const walk = (node: Scene.Node, needs: Needs): void => {
     case "Text":
     case "TextPath":
       needs.text = true
+      if (node.family !== undefined) needs.fonts.add(node.family)
+      if (node._tag === "Text") {
+        for (const run of node.runs ?? []) if (run.family !== undefined) needs.fonts.add(run.family)
+      }
       return
     case "Rect":
     case "Ellipse":
@@ -176,7 +181,7 @@ const walk = (node: Scene.Node, needs: Needs): void => {
 }
 
 const needsOf = (frame: Scene.Frame): Needs => {
-  const needs: Needs = { images: new Set(), text: false }
+  const needs: Needs = { images: new Set(), fonts: new Set(), text: false }
   walk(frame.root, needs)
   return needs
 }
@@ -310,13 +315,11 @@ const codeIdentity = Effect.gen(function* () {
 /** The digest of each image's bytes, by its id, and of the fonts' names and bytes in fallback order. */
 const assetDigests = Effect.fnUntraced(function* (assets: Loaded) {
   const images = new Map<string, string>()
-  const vectors = new Set<string>()
-  for (const [id, image] of assets.images) {
-    images.set(id, yield* sha256(joined([encoder.encode(image.type), image.bytes])))
-    if (image.type === "image/svg+xml") vectors.add(id)
-  }
-  const fonts = yield* sha256(joined(assets.files.flatMap((font) => [encoder.encode(font.name), font.bytes])))
-  return { images, vectors, fonts }
+  const count = assets.fontStack.length
+  const fonts = yield* sha256(
+    joined(assets.files.slice(0, count).flatMap((font) => [encoder.encode(font.name), font.bytes])),
+  )
+  return { images, fonts, count, faces: new Map<string, string>() }
 })
 
 // --- Entries --------------------------------------------------------------------------------------
@@ -698,8 +701,12 @@ export const make = Effect.fnUntraced(function* (drawnOn: string, options: Optio
     // A prepared film can encounter another source on any frame. Wrap each drawer
     // once, including ones discovered after the rasterizer was prepared.
     const sources = new Map<string, Pixels.Drawer>()
+    const videos = new Map<Scene.AssetId, DecodedVideo>()
     return {
       ...assets,
+      get fonts() {
+        return assets.fonts
+      },
       get sources() {
         if (sources.size === assets.sources.size) return sources
         for (const [name, drawer] of assets.sources) {
@@ -741,10 +748,11 @@ export const make = Effect.fnUntraced(function* (drawnOn: string, options: Optio
         }
         return sources
       },
-      videos: new Map(
-        Array.from(assets.videos, ([id, video]) => [
-          id,
-          {
+      get videos() {
+        if (videos.size === assets.videos.size) return videos
+        for (const [id, video] of assets.videos) {
+          if (videos.has(id)) continue
+          videos.set(id, {
             ...video,
             frameAt: (at) =>
               Effect.tap(video.frameAt(at), (p) =>
@@ -764,9 +772,10 @@ export const make = Effect.fnUntraced(function* (drawnOn: string, options: Optio
                   }
                 }),
               ),
-          },
-        ]),
-      ),
+          })
+        }
+        return videos
+      },
     }
   }
 
@@ -860,17 +869,45 @@ export const make = Effect.fnUntraced(function* (drawnOn: string, options: Optio
       const known = digested.get(assets)
       const digests = known ?? (yield* assetDigests(assets).pipe(Effect.provideService(Digest.Digest, digest)))
       digested.set(assets, digests)
-      return (frame, background) => {
-        const needs = needsOf(frame)
-        const ids = Array.from(needs.images).sort()
-        const images = ids.map((id) => [id, digests.images.get(id) ?? "missing"] as const)
-        const text = needs.text || ids.some((id) => digests.vectors.has(id))
-        return hash(
-          encoder.encode(
-            JSON.stringify([format, code, drawnOn, background ?? null, text ? digests.fonts : null, images, frame]),
-          ),
-        )
-      }
+      return (frame, background) =>
+        Effect.gen(function* () {
+          const needs = needsOf(frame)
+          for (const id of needs.images) {
+            if (digests.images.has(id)) continue
+            const image = assets.images.get(Scene.AssetId.make(id))
+            if (image === undefined) continue
+            const parts = [encoder.encode(image.type), image.bytes]
+            if (image.type === "image/svg+xml") {
+              for (const font of image.fonts) parts.push(encoder.encode(font.name), font.bytes)
+            }
+            digests.images.set(id, yield* hash(joined(parts)))
+          }
+          const faces: Array<readonly [string, string]> = []
+          if (needs.fonts.size > 0 && assets.files.length > digests.count) {
+            for (const face of assets.files.slice(digests.count)) {
+              if (!needs.fonts.has(face.name)) continue
+              const key = digests.faces.get(face.name) ?? (yield* hash(face.bytes))
+              digests.faces.set(face.name, key)
+              faces.push([face.name, key])
+            }
+            faces.sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
+          }
+          const ids = Array.from(needs.images).sort()
+          const images = ids.map((id) => [id, digests.images.get(id) ?? "missing"] as const)
+          return yield* hash(
+            encoder.encode(
+              JSON.stringify([
+                format,
+                code,
+                drawnOn,
+                background ?? null,
+                needs.text ? [digests.fonts, faces] : null,
+                images,
+                frame,
+              ]),
+            ),
+          )
+        })
     })
 
   const through = (rasterizer: Rasterizer["Service"]): Rasterizer["Service"] =>

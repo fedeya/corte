@@ -1,6 +1,6 @@
 import { expect, it } from "@effect/vitest"
 import { Effect, FileSystem, Path, Ref, Schema, Stream } from "effect"
-import { assets } from "../../../examples/hello-video/settings.ts"
+import { defaultFont } from "../../../examples/hello-video/settings.ts"
 import { type Prepared, prepare } from "corte-video/Film"
 import { Film, Moment, Movie, Skia, Video } from "corte-video"
 import { make as rasterizerOf, Rasterizer } from "corte-video/Rasterizer"
@@ -26,7 +26,7 @@ const Pixel = Video.view({
 const film = (shots: ReadonlyArray<readonly [string, number]>) =>
   Film.make({
     video: format,
-    assets,
+    defaultFont,
     timeline: () =>
       Effect.forEach(shots, ([key, frames]) => Film.shot(Pixel, { key, length: `${frames / format.fps} seconds` }), {
         discard: true,

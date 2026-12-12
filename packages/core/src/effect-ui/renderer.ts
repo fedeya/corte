@@ -536,6 +536,20 @@ const withTiles = Effect.fnUntraced(function* (
   return { ...node, props: { ...node.props, paint }, children }
 })
 
+const resolveBindings = Effect.fnUntraced(function* (bindings: unknown, view: string) {
+  if (Sources.isBindings(bindings)) {
+    const use = yield* Sources.Using
+    if (use !== undefined) {
+      for (const made of bindings.values) {
+        if (made === undefined) {
+          return yield* treeError("Give the view a source or filter called with .with(params)", view)
+        }
+        yield* use(made).pipe(Effect.mapError((reason) => new SceneTreeError({ reason })))
+      }
+    }
+  }
+})
+
 const sceneNodeOf = Effect.fnUntraced(function* (
   node: VisibleNode,
   view: string,
@@ -553,17 +567,7 @@ const sceneNodeOf = Effect.fnUntraced(function* (
   }
 
   const bindings = node.props["corte/bindings"]
-  if (Sources.isBindings(bindings)) {
-    const use = yield* Sources.Using
-    if (use !== undefined) {
-      for (const made of bindings.values) {
-        if (made === undefined) {
-          return yield* treeError("Give the view a source or filter called with .with(params)", view)
-        }
-        yield* use(made).pipe(Effect.mapError((reason) => new SceneTreeError({ reason })))
-      }
-    }
-  }
+  if (bindings !== undefined) yield* resolveBindings(bindings, view)
   if (node.props["corte/tiles"] === true) node = yield* withTiles(node, view, drawers, starts, placedSlots, slots)
   switch (node.tag) {
     case "group":
@@ -677,6 +681,7 @@ const sceneNodeOf = Effect.fnUntraced(function* (
         if (child.tag !== "tspan") return yield* treeError("A video label can only contain text and spans")
         // A span a view returns is that view's, as an element is.
         const span = drawnIn(child, at)
+        if (child.props["corte/bindings"] !== undefined) yield* resolveBindings(child.props["corte/bindings"], span)
         const part =
           child.props["corte/tiles"] === true
             ? yield* withTiles(child, span, drawers, starts, placedSlots, slots)
@@ -755,7 +760,16 @@ const sceneNodeOf = Effect.fnUntraced(function* (
         }
         return { ...fields, _tag: "TextPath", text }
       }
-      return { ...fields, _tag: "Text", text, ...(styled ? { runs } : {}) }
+      // When every span chooses its own face there is no unstyled text to
+      // require the film’s default. Use the first run for the line metrics.
+      const base = runs.every((run) => typeof run["family"] === "string") ? runs[0]?.["family"] : undefined
+      return {
+        ...(base === undefined ? {} : { family: base }),
+        ...fields,
+        _tag: "Text",
+        text,
+        ...(styled ? { runs } : {}),
+      }
     }
     default:
       return yield* treeError(`Unsupported video element: <${node.tag}>`)

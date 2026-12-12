@@ -50,7 +50,7 @@ it.effect("trims the silence around a model's takes: a line starts when it's sai
       const spoken: Array<string> = []
       const film = Film.make({
         video,
-        assets: { fonts: [Assets.font("Inter", inter)] },
+        defaultFont: Assets.font("Inter", inter),
         timeline: () =>
           Film.shot(
             Black,

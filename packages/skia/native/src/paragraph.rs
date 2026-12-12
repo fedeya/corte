@@ -30,10 +30,11 @@ pub struct Engine {
     /// Each font's blob id, by its index: which declared font a shaped run fell on.
     fonts: HashMap<u64, usize>,
     names: Vec<String>,
+    fallback_count: usize,
 }
 
 impl Engine {
-    pub fn new(fonts: &[Vec<u8>]) -> Result<Self> {
+    pub fn new(fonts: &[Vec<u8>], fallback_count: usize) -> Result<Self> {
         let mut context = FontContext::new();
         let mut ids = HashMap::new();
         let mut names = Vec::with_capacity(fonts.len());
@@ -59,6 +60,7 @@ impl Engine {
             laid: Mutex::default(),
             fonts: ids,
             names,
+            fallback_count,
         })
     }
 }
@@ -213,12 +215,14 @@ pub fn lay(
         builder.push_default(StyleProperty::LetterSpacing(spacing));
     }
     let family = |font: usize| {
-        // Its own font first, then every other declared one, for what it has no glyph for.
+        // Only the film’s ordered stack can supply missing glyphs. Other faces may have been
+        // requested by an unrelated shot, even one drawn later in film time.
         let mut order: Vec<FontFamilyName<'_>> = vec![FontFamilyName::named(&engine.names[font])];
         order.extend(
             engine
                 .names
                 .iter()
+                .take(engine.fallback_count)
                 .enumerate()
                 .filter(|&(index, _)| index != font)
                 .map(|(_, name)| FontFamilyName::named(name)),
@@ -405,7 +409,7 @@ mod tests {
         include_bytes!("../../../../examples/cuadro/assets/fonts/IMFellEnglish-Italic.ttf");
 
     fn engine() -> Engine {
-        Engine::new(&[INTER.to_vec(), FELL.to_vec()]).unwrap()
+        Engine::new(&[INTER.to_vec(), FELL.to_vec()], 2).unwrap()
     }
 
     fn run(text: &str, font: usize) -> Run<'_> {
@@ -581,6 +585,20 @@ mod tests {
         )
         .unwrap();
         assert!(laid.lines[0].advance < 0.);
+    }
+
+    #[test]
+    fn a_face_loaded_for_another_run_is_not_a_fallback() {
+        let engine = Engine::new(&[FELL.to_vec(), INTER.to_vec()], 1).unwrap();
+        let laid = lay(&engine, &[run("a→", 0)], 0., None).unwrap();
+        assert!(laid.lines[0].clusters.iter().any(|cluster| cluster.missing));
+        let explicit = lay(&engine, &[run("→", 1)], 0., None).unwrap();
+        assert!(
+            explicit.lines[0]
+                .clusters
+                .iter()
+                .all(|cluster| !cluster.missing)
+        );
     }
 
     #[test]

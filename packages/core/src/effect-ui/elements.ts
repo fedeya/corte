@@ -72,12 +72,13 @@ type Settable<T> = { readonly [K in keyof T]: Record<never, never> extends Pick<
 
 /**
  * A text style as a view gives it: the face is a font value, made with `Assets.font` or
- * `GoogleFonts` and declared in `assets.fonts`, where the frame keeps its name, `family`.
+ * `GoogleFonts` and loaded when used. The frame keeps its name, `family`.
  */
 type WithFont<S> = Omit<S, "family"> & {
+  readonly family?: never
   /**
    * The face to set the text in: `.style({ font: Bold })`. Text without one is set in its label's,
-   * or the first of `assets.fonts`. A face is whole, weight and slant both: a bold stretch inside
+   * or the film’s default font. A face is whole, weight and slant both: a bold stretch inside
    * italic text is a face of its own, `GoogleFonts.Inter({ weight: 700, style: "italic" })`.
    */
   readonly font?: Assets.FontFile | undefined
@@ -760,7 +761,11 @@ class Label<Msg, R = never> extends View.ContainerBuilder<Msg, R> {
     style: Painted<EffectsInput & WithFont<Input<typeof Scene.TextStyle>>, Msg, R2>,
   ): Styled<This, R2>
   style(style: Painted<EffectsInput & WithFont<Input<typeof Scene.TextStyle>>, Msg, unknown>): unknown {
-    return merge(this, "font" in style ? withFamily(style) : style)
+    if (!("font" in style)) return merge(this, style)
+    return merge(this, withFamily(style)).prop(
+      "corte/bindings",
+      new Sources.Bindings(style.font === undefined ? [] : [style.font]),
+    )
   }
 
   /**
@@ -781,7 +786,7 @@ class Label<Msg, R = never> extends View.ContainerBuilder<Msg, R> {
     // wherever the line's direction draws it.
     const cut = clusters.find((cluster) => cluster.text === "…" && cluster.start === cluster.end)?.start
     const { minFontSize: _shrunk, maxLines: _cut, ...kept } = style
-    const laid = merge(this, {
+    const laid = merge(this.prop("corte/bindings", new Sources.Bindings(layout.faces ?? [])), {
       ...textLayoutUnset,
       ...kept,
       fontSize,
@@ -865,11 +870,15 @@ class Span<Msg, R = never> extends View.ContainerBuilder<Msg, R> {
   /** What sets the stretch apart; the rest it takes from its label. Later calls add to earlier ones. */
   style<This, R2 = never>(this: This, style: Painted<WithFont<Input<typeof Scene.RunStyle>>, Msg, R2>): Styled<This, R2>
   style(style: Painted<WithFont<Input<typeof Scene.RunStyle>>, Msg, unknown>): unknown {
-    return merge(this, "font" in style ? withFamily(style) : style)
+    if (!("font" in style)) return merge(this, style)
+    return merge(this, withFamily(style)).prop(
+      "corte/bindings",
+      new Sources.Bindings(style.font === undefined ? [] : [style.font]),
+    )
   }
 }
 
-/** A picture the film declares in its assets. */
+/** A picture loaded from the file the view selects. */
 class Image<Msg, R = never> extends View.ElementBuilder<Msg, R> {
   declare readonly "~With"?: Image<Msg, R | this["~Add"]>
 
@@ -887,9 +896,8 @@ class Image<Msg, R = never> extends View.ElementBuilder<Msg, R> {
   }
 
   /**
-   * The picture: an image file made with `Assets.image`, declared in the film's `assets.images`.
-   * It's that file, not its name alone: where the assets declare another file under the name, the
-   * frame fails with `Assets.UndeclaredAssetError`, which names this view and both files.
+   * Draws an `Assets.image`, loaded on first use. Another file or a different list of SVG fonts
+   * under the same image name fails with `Assets.UndeclaredAssetError`.
    */
   source(file: Assets.ImageFile): this {
     return bound(merge(this, { asset: file.name }), file)
@@ -906,7 +914,7 @@ class Image<Msg, R = never> extends View.ElementBuilder<Msg, R> {
   }
 }
 
-/** A frame of a video the film declares in its assets. */
+/** A frame of the video the view selects. */
 class VideoClip<Msg, R = never> extends View.ElementBuilder<Msg, R> {
   declare readonly "~With"?: VideoClip<Msg, R | this["~Add"]>
 
@@ -924,8 +932,8 @@ class VideoClip<Msg, R = never> extends View.ElementBuilder<Msg, R> {
   }
 
   /**
-   * The video: a file made with `Assets.video`, declared in the film's `assets.videos`. It's that
-   * file, not its name alone: where the assets declare another file under the name, the frame fails
+   * Draws an `Assets.video`, probed on first use. If the film already uses another file
+   * under the same name, the frame fails
    * with `Assets.UndeclaredAssetError`, which names this view and both files.
    */
   source(file: Assets.VideoFile): this {

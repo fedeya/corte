@@ -4,7 +4,7 @@ import * as Sheet from "./sheet.ts"
 // shows and where it lands.
 import * as Effect from "effect/Effect"
 import * as SvgPath from "../internal/path-data.ts"
-import type * as Metrics from "../text/metrics.ts"
+import * as Metrics from "../text/metrics.ts"
 import { affineOf, compose, invert, type Affine } from "./affine.ts"
 import type * as Drawn from "./drawn.ts"
 import { MissingAsset, TextWithoutFontError } from "./rasterizer.ts"
@@ -37,7 +37,7 @@ export const inputPath = (path: string, index: number) => `${path}:${index}`
 
 // Text names fonts by the film's keys; renderers pick faces by family, weight and style.
 export const faceOf = (fonts: Metrics.Fonts, key: string) => {
-  const metrics = fonts.families[key]
+  const metrics = Metrics.metricsOf(fonts, key)
   return metrics === undefined ? Effect.fail(new MissingAsset({ kind: "font", key })) : Effect.succeed(metrics)
 }
 

@@ -1,6 +1,6 @@
 import { Effect, Option } from "effect"
 import { Cut, Film, Sound, Tempo, Video } from "corte-video"
-import { assets } from "../../../../examples/hello-video/settings.ts"
+import { defaultFont } from "../../../../examples/hello-video/settings.ts"
 
 // A film for `corte rhythm`, at 120 BPM, 30 fps, a beat every 15 frames: a box that flashes on
 // every beat over a kick; a gray card held two bars in silence; half a second of black that cuts
@@ -67,7 +67,7 @@ const timeline = Effect.gen(function* () {
   yield* Film.shot(Again, kicks, { length: "1 second" })
 })
 
-export default Film.make({ video: { width, height, fps: 30 }, assets, timeline: () => timeline }).pipe(
+export default Film.make({ video: { width, height, fps: 30 }, defaultFont, timeline: () => timeline }).pipe(
   Film.provide(Tempo.layer({ bpm: 120 })),
   Film.entry,
 )

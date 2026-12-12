@@ -1,7 +1,7 @@
 import { describe, expect, expectTypeOf, it } from "@effect/vitest"
 import { Context, Effect, Layer, Schema, type Scope } from "effect"
 import { Assets, Film, Pixels, Video } from "corte-video"
-import { fonts, services, skiaOver } from "../../../tests/support.ts"
+import { fonts, Inter, Mono, services, skiaOver } from "../../../tests/support.ts"
 import { PrepareId } from "../src/internal/sources.ts"
 
 // A source of pixels loads what it needs: a service of the film's own, which the film then
@@ -48,7 +48,8 @@ const shownWith = (gray: Pixels.Source<Record<never, never>>) =>
 
 const film = Film.make({
   video: { width: 20, height: 20, fps: 10 },
-  assets: fonts,
+  defaultFont: Inter,
+  fallbackFonts: [Mono],
   timeline: () =>
     Effect.gen(function* () {
       const gray = yield* Gray.prepare

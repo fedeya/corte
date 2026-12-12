@@ -51,7 +51,8 @@ const motionAt = (frame: IntroFrame) => {
 
 /** How the title looks, how much of it shows, and how far below its place it still is. */
 const TitleStyle = Schema.Struct({
-  ...Scene.TextStyle.fields,
+  fontSize: Scene.TextStyle.fields.fontSize,
+  fill: Scene.TextStyle.fields.fill,
   opacity: Scene.Effects.fields.opacity,
   translate: Scene.Effects.fields.translate,
 })

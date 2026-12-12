@@ -16,14 +16,6 @@ import { fps, height, type ShotName, shots, width } from "./timeline.ts"
 //   ./animatic.sh                   each shot's key poses over the soundtrack
 //   bunx corte render Film.ts --output out/film.mp4 --loudness -14 --incremental
 
-const assets = {
-  // The faces in look.ts; text that names none is set in the first.
-  fonts: [font.body, font.display],
-  // Sound files the script plays, Assets.sound(name, new URL("./assets/…", import.meta.url), { role,
-  // points }): a track, a recording.
-  sounds: [],
-}
-
 /**
  * A shot's options for its bars: the tempo it sets, when it sets one, from its start, and a length
  * of exactly its bars. A script that returns sooner holds to them; one that runs past them fails the
@@ -55,7 +47,7 @@ const timeline = () =>
 
 export default Film.make({
   video: { width, height, fps },
-  assets,
+  defaultFont: font.body,
   timeline,
   captions: {
     linger: "0.4 seconds",

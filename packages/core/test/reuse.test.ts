@@ -4,8 +4,8 @@ import { Assets, Film, Movie, Scene, Skia, Transition, Video } from "corte-video
 import type { Pixels } from "corte-video"
 import { make as rasterizerOf, Rasterizer } from "corte-video/Rasterizer"
 import * as Reuse from "../src/internal/reuse.ts"
-import { assets } from "../../../examples/hello-video/settings.ts"
-import { services } from "../../../tests/support.ts"
+import { assets, defaultFont } from "../../../examples/hello-video/settings.ts"
+import { mono, services } from "../../../tests/support.ts"
 
 // Frames reused across renders: the same key, the same pixels, and anything a frame's pixels depend
 // on that changes makes its key new.
@@ -153,6 +153,28 @@ it.live("keeps CPU and GPU frames separate", () =>
     yield* gpu.canvas.rgba(frame)
     expect(yield* gpu.cache.stats).toMatchObject({ hits: 0, misses: 1 })
     expect(drawn.count).toBe(2)
+  }).pipe(Effect.scoped, Effect.provide(services)),
+)
+
+it.live("tracks image bytes and decoded video frames first seen after the cache opened", () =>
+  Effect.gen(function* () {
+    const directory = yield* temporary
+    const { rasterizer } = yield* counting
+    const render = Effect.fnUntraced(function* (shade: number, shown: number) {
+      const loaded = yield* loadedWith()
+      loaded.videos.clear()
+      const { cache, canvas } = yield* through(directory, rasterizer, loaded)
+      const image = png(shade)
+      loaded.images.set(image.id, image)
+      for (const [id, video] of drawers(1, shown).videos) loaded.videos.set(id, video)
+      yield* canvas.rgba(frameOf(logo))
+      yield* canvas.rgba(frameOf(Scene.Video({ asset: Scene.AssetId.make("clip"), time: 0, width: 8, height: 8 })))
+      return yield* cache.stats
+    })
+    expect(yield* render(1, 1)).toMatchObject({ hits: 0, misses: 2 })
+    expect(yield* render(1, 1)).toMatchObject({ hits: 2, misses: 0 })
+    expect(yield* render(2, 1)).toMatchObject({ hits: 1, misses: 1 })
+    expect(yield* render(2, 2)).toMatchObject({ hits: 1, misses: 1, changed: 1 })
   }).pipe(Effect.scoped, Effect.provide(services)),
 )
 
@@ -500,7 +522,7 @@ const Card = Video.view({
 const film = ({ lead, first, second }: { readonly lead: number; readonly first: string; readonly second: string }) =>
   Film.make({
     video: { width: 64, height: 36, fps: 10 },
-    assets,
+    defaultFont,
     timeline: () =>
       Effect.gen(function* () {
         if (lead > 0) {
@@ -626,5 +648,63 @@ it.live("joins a kept segment while its frames' sources give what they gave, and
     expect(yield* read(1)).toMatchObject({ found: { _tag: "Rejected" }, written: false, stats: { rejected: 1 } })
     expect(yield* fs.exists(file)).toBe(false)
     expect((yield* read(1)).found).toEqual({ _tag: "Missing" })
+  }).pipe(Effect.scoped, Effect.provide(services)),
+)
+
+it.live("keys a span by its own font bytes even when a canvas predates the first view", () =>
+  Effect.gen(function* () {
+    const directory = yield* temporary
+    const { rasterizer } = yield* counting
+    const render = Effect.fnUntraced(function* (file: URL) {
+      const title = Assets.font("Title", file)
+      const Card = Video.view({
+        name: "Card",
+        reads: { time: Video.Time },
+        view: (h) =>
+          h.label
+            .style({ fontSize: 8 })
+            .children(Video.frame(h.reads.time) === 0 ? h.span.style({ font: title }).children("hi") : "default"),
+      })
+      const film = yield* Film.prepare(
+        Film.make({
+          video: { ...size, fps: 10 },
+          defaultFont,
+          timeline: () => Film.shot(Card, { length: "1 second" }),
+        }),
+      )
+      const { cache, canvas } = yield* through(directory, rasterizer, film.assets)
+      for (const index of [0, 1]) yield* canvas.rgba(yield* film.sceneAt(Film.FrameIndex.make(index)))
+      return yield* cache.stats
+    })
+    expect(yield* render(mono.path)).toMatchObject({ hits: 0, misses: 2 })
+    expect(
+      yield* render(new URL("../../../examples/cuadro/assets/fonts/VT323-Regular.ttf", import.meta.url)),
+    ).toMatchObject({ hits: 1, misses: 1 })
+  }).pipe(Effect.scoped, Effect.provide(services)),
+)
+
+it.live("keys an SVG by its local faces independently of the film's default and other logos", () =>
+  Effect.gen(function* () {
+    const directory = yield* temporary
+    const { rasterizer } = yield* counting
+    const file = `${directory}/logo.svg`
+    yield* (yield* FileSystem.FileSystem).writeFileString(
+      file,
+      '<svg xmlns="http://www.w3.org/2000/svg" width="8" height="8"><text y="7" font-size="6">i</text></svg>',
+    )
+    const render = Effect.fnUntraced(function* (local: Assets.FontFile, body: Assets.FontFile) {
+      const loaded = yield* Assets.load(
+        { fonts: [body], images: [Assets.image("logo", file, { fonts: [local] }), Assets.image("other", file)] },
+        { ...size, fps: 10 },
+      )
+      const { cache, canvas } = yield* through(directory, rasterizer, loaded)
+      yield* canvas.rgba(frameOf(logo))
+      yield* canvas.rgba(frameOf(Scene.Image({ asset: Scene.AssetId.make("other"), width: 8, height: 8 })))
+      return yield* cache.stats
+    })
+    const wide = Assets.font(defaultFont.name, mono.path)
+    expect(yield* render(wide, defaultFont)).toMatchObject({ hits: 0, misses: 2 })
+    expect(yield* render(defaultFont, defaultFont)).toMatchObject({ hits: 1, misses: 1 })
+    expect(yield* render(defaultFont, wide)).toMatchObject({ hits: 1, misses: 1 })
   }).pipe(Effect.scoped, Effect.provide(services)),
 )

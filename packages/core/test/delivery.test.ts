@@ -1,6 +1,6 @@
 import { expect, it } from "@effect/vitest"
 import { Duration, Effect, FileSystem, Path } from "effect"
-import { assets } from "../../../examples/hello-video/settings.ts"
+import { defaultFont } from "../../../examples/hello-video/settings.ts"
 import { Film, Moment, Movie, Sound, Speech, Video } from "corte-video"
 import { prepare } from "corte-video/Film"
 import * as Loudness from "../src/internal/loudness.ts"
@@ -22,7 +22,7 @@ const Black = Video.view({ name: "Black", view: (h) => h.group() })
 const movie = <R>(play: Effect.Effect<void, Film.InvalidValueError, R>) =>
   Film.make({
     video: format,
-    assets,
+    defaultFont,
     timeline: () => Film.shot(Black, Effect.andThen(play, Film.until(Moment.makeUnsafe("4 seconds")))),
   })
 

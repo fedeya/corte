@@ -1,7 +1,7 @@
 import { expect, it } from "@effect/vitest"
 import { Duration, Effect, FileSystem, Path, Schema, Stream } from "effect"
 import { ChildProcess, ChildProcessSpawner } from "effect/process"
-import { assets } from "../../../examples/hello-video/settings.ts"
+import { defaultFont } from "../../../examples/hello-video/settings.ts"
 import { Film, Futz, Mix, Moment, Movie, Skia, Sound, Video } from "corte-video"
 import { services } from "../../../tests/support.ts"
 
@@ -27,7 +27,7 @@ const Black = Video.view({ name: "Black", view: (h) => h.group() })
 const film = <E>(play: Effect.Effect<void, E, Film.Timeline>) =>
   Film.make({
     video: format,
-    assets,
+    defaultFont,
     timeline: () => Film.shot(Black, Effect.andThen(play, Film.until(Moment.makeUnsafe("1.8 seconds")))),
   })
 

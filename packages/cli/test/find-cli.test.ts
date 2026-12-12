@@ -81,7 +81,6 @@ const film = [
   "})",
   "export default Film.make({",
   "  video: { width: 480, height: 270, fps: 30 },",
-  "  assets: { videos: [Recording] },",
   "  timeline: () =>",
   "    Film.shot(",
   "      Monitor,",
@@ -223,13 +222,13 @@ describe.concurrent("corte find", { timeout: 60_000 }, () => {
         expect(unsaid.answer).toMatchObject({ ok: false, message: expect.stringContaining("--footage Screen") })
         const notFilm = yield* corte(folder, ["find", "screen.mp4", "--footage", "Recording", "--changes"])
         expect(notFilm.answer).toMatchObject({ ok: false, message: expect.stringContaining("give the film") })
-        // A video the film doesn't declare, by the names it does.
+        // A video the requested frames never draw, with the names found.
         const unknown = yield* corte(folder, ["find", "Film.ts", "--footage", "Screen", "--changes"])
         expect(unknown.code).not.toBe(0)
         expect(unknown.answer).toMatchObject({
           ok: false,
           code: "footage_not_shown_error",
-          message: expect.stringContaining('it declares "Recording"'),
+          message: expect.stringContaining('found "Recording"'),
         })
       }).pipe(Effect.scoped, Effect.provide(services)),
     120_000,
@@ -556,7 +555,6 @@ describe.concurrent("corte find", { timeout: 60_000 }, () => {
             "})",
             "export default Film.make({",
             "  video: { width: 640, height: 360, fps: 10 },",
-            "  assets: { videos: [Recording] },",
             "  timeline: () =>",
             "    Film.shot(",
             "      Monitor,",
