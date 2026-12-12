@@ -33,10 +33,10 @@ const counting = Effect.gen(function* () {
             if (node._tag === "Pixels") {
               const canvas = { width: 8, height: 8, rgba: new Uint8Array(8 * 8 * 4) }
               const inputs = new Map(
-                (node.inputs ?? []).map(({ name, width, height }) => [
-                  name,
-                  { width, height, rgba: new Uint8Array(width * height * 4) },
-                ]),
+                (node.inputs ?? []).map((input) => {
+                  const { width, height } = input.width === "fill" ? canvas : input
+                  return [input.name, { width, height, rgba: new Uint8Array(width * height * 4) }] as const
+                }),
               )
               yield* loaded.sources.get(node.source)!.fill(canvas, node.params ?? {}, inputs)
             }

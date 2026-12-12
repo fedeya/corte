@@ -167,6 +167,8 @@ export interface Video extends Box {
 }
 
 export interface PixelsInput<Child = Node> {
+  /** Rasterize this logical box at the source's actual sample count. */
+  readonly followsSource?: boolean
   readonly name: string
   readonly width: number
   readonly height: number

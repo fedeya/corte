@@ -227,3 +227,69 @@ it.effect("fades a source's pixels, and draws one stretched as squares in a laye
     ])
   }).pipe(Effect.scoped, Effect.provide(services)),
 )
+
+it.effect("keeps the drawing in its layout box as a source changes resolution", () =>
+  Effect.gen(function* () {
+    const Copy = Pixels.source("Copy", {
+      params: Schema.Struct({}),
+      inputs: ["picture", "screen"],
+      draw: ({ width, height, rgba }, _params, inputs) => {
+        const picture = inputs.get("picture")
+        const screen = inputs.get("screen")
+        if (picture?.width !== width || picture.height !== height || screen?.width !== 17 || screen.height !== 9) {
+          throw new Error("Wrong texture dimensions")
+        }
+        rgba.set(picture.rgba)
+      },
+    })
+    const Mark = Video.view({
+      name: "Mark",
+      reads: { size: Video.Size },
+      view: (h) =>
+        h.rect
+          .geometry({ at: { x: h.reads.size.width / 2, y: h.reads.size.height / 2 }, width: 12, height: 8 })
+          .style({ fill: "#FF0000" }),
+    })
+    const Shot = Video.view({
+      name: "Shot",
+      props: Schema.Struct({ resolution: Schema.Finite }),
+      view: (h) =>
+        h.group(
+          h.rect.geometry(viewport).style({ fill: "#000000" }),
+          h.pixels
+            .source(Copy.with({}), { picture: Mark(h, {}), screen: Video.texture({ width: 17, height: 9 }, h.rect) })
+            .geometry({ at: { x: 10, y: 12 }, width: 80, height: 40 })
+            .style({ resolution: h.props.resolution }),
+        ),
+    })
+    const { look } = yield* skia({ ...fonts, sources: [Copy] })
+    for (const resolution of [1, 0.5]) {
+      const { scene } = yield* VideoUI.prerender(Shot, { resolution }, viewport)
+      const shown = yield* look(scene)
+      expect(shown.at(54, 35)).toEqual([255, 0, 0])
+      expect(shown.at(46, 35)).toEqual([0, 0, 0])
+      expect(shown.at(66, 35)).toEqual([0, 0, 0])
+      expect(shown.at(54, 43)).toEqual([0, 0, 0])
+    }
+  }).pipe(Effect.provide(services)),
+)
+
+it.effect("checks computed texture names while building the scene", () =>
+  Effect.gen(function* () {
+    const names: ReadonlyArray<string> = ["picture"]
+    const Source = Pixels.source("Projected", { params: Schema.Struct({}), inputs: names, draw: () => {} })
+    const Shot = Video.view({
+      name: "ProjectedShot",
+      props: Schema.Struct({ extra: Schema.Boolean }),
+      view: (h) => h.pixels.source(Source.with({}), h.props.extra ? { other: h.rect } : {}),
+    })
+    for (const extra of [true, false]) {
+      const error = yield* Effect.flip(VideoUI.prerender(Shot, { extra }, viewport))
+      expect(error.reason).toMatchObject({
+        _tag: "SourceError",
+        source: "Projected",
+        reason: extra ? { _tag: "UnknownInputError", input: "other" } : { _tag: "MissingInputError", input: "picture" },
+      })
+    }
+  }),
+)

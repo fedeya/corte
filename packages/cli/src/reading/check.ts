@@ -73,7 +73,7 @@ export interface Box {
  *   padding of a box around them doesn't count. Text that moves across it, as an entrance does,
  *   and text wholly off the frame aren't reported.
  * - `text_off_safe_area` (warning, with `--safe-area`): the same, past the safe area's edge.
- * - `text_off_texture` (warning): the same, past the edge of the `h.texture` it's drawn in, which
+ * - `text_off_texture` (warning): the same, past the edge of the texture it's drawn in, which
  *   cuts it before a source draws the texture on the frame.
  * - `text_missing_glyphs` (warning): text with characters the renderer couldn't find in its fonts, which draw as
  *   an empty box or nothing.

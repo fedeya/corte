@@ -115,7 +115,7 @@ export class UnsupportedParamError extends Schema.TaggedError<UnsupportedParamEr
 }
 
 /**
- * A frame gave a shader an input it doesn't take.
+ * A frame gave a source an input it doesn't take.
  *
  * @category errors
  */
@@ -129,7 +129,7 @@ export class UnknownInputError extends Schema.TaggedError<UnknownInputError>("co
 }
 
 /**
- * A shader reads an input the frame doesn't give it.
+ * A source reads an input the frame doesn't give it.
  *
  * @category errors
  */
@@ -189,11 +189,14 @@ const shaderFailed = (name: string) => (cause: unknown) =>
 
 /**
  * What a frame gives a source to draw with besides its params: its inputs, drawn to pixels, by
- * name.
+ * name. With fixed names, `get` accepts only those names and returns the validated image.
+ * For computed lists check whether the image is present.
  *
  * @category sources
  */
-export type Inputs = ReadonlyMap<string, Canvas>
+export type Inputs<K extends string = string> = string extends K
+  ? ReadonlyMap<string, Canvas>
+  : Omit<ReadonlyMap<K, Canvas>, "get"> & { get(name: K): Canvas }
 
 /**
  * A rectangle in a canvas's pixels, from its top-left pixel: it can start before the canvas and
@@ -264,8 +267,9 @@ export interface FilterDrawer {
  *
  * @category sources
  */
-export interface SourceCall extends Scene.PixelsSource {
-  readonly [Sources.Owner]: Source<never>
+export interface SourceCall<in out K extends string = string> extends Scene.PixelsSource {
+  readonly [Sources.Owner]: Sources.Definition<Drawer>
+  readonly [Sources.InputNames]?: (key: K) => K
 }
 
 /**
@@ -273,8 +277,8 @@ export interface SourceCall extends Scene.PixelsSource {
  *
  * @category sources
  */
-export interface Source<P> extends Sources.Definition<Drawer> {
-  readonly with: (params: P) => SourceCall
+export interface Source<P, K extends string = string> extends Sources.Definition<Drawer> {
+  readonly with: (params: P) => SourceCall<K>
 }
 
 /**
@@ -355,7 +359,12 @@ export type Platform = FileSystem.FileSystem | Path.Path | ChildProcessSpawner.C
  *
  * @category sources
  */
-export type Draw<P, D = undefined> = (canvas: Canvas, params: P, inputs: Inputs, data: D) => void
+export type Draw<P, D = undefined, K extends string = string> = (
+  canvas: Canvas,
+  params: P,
+  inputs: Inputs<K>,
+  data: D,
+) => void
 
 // Optional fields with explicit undefined are absent in JSON. Invalid numbers must
 // still reach the parameter decoder, which reports the filter and its layer.
@@ -479,24 +488,41 @@ const unchecked = { disableChecks: true }
  *
  * @category sources
  */
-export function source<S extends Schema.Codec<unknown, Sources.Param>, D, E = never, R = never>(
+export function source<
+  S extends Schema.Codec<unknown, Sources.Param>,
+  D,
+  E = never,
+  R = never,
+  const A extends ReadonlyArray<string> = ReadonlyArray<string>,
+>(
   name: string,
   options: {
     readonly params: S
     readonly sksl?: never
     readonly load: Load<D, E, R>
-    readonly draw: Draw<S["Type"], D>
+    readonly draw: Draw<S["Type"], D, Sources.InputKeys<A>>
+    readonly inputs?: A
   },
-): Loading<Source<S["~type.make.in"]>, E, Exclude<R, Platform | Scope.Scope>>
+): Loading<Source<S["~type.make.in"], Sources.InputKeys<A>>, E, Exclude<R, Platform | Scope.Scope>>
 /**
- * A source that loads nothing: `draw` alone, a function of the canvas, its params and its inputs.
+ * A source that loads nothing. List the names in `inputs` for drawings the view must supply.
+ * Without a list a JavaScript source accepts a dynamic map, including no inputs.
  *
  * @category sources
  */
-export function source<S extends Schema.Codec<unknown, Sources.Param>>(
+export function source<
+  S extends Schema.Codec<unknown, Sources.Param>,
+  const A extends ReadonlyArray<string> = ReadonlyArray<string>,
+>(
   name: string,
-  options: { readonly params: S; readonly sksl?: never; readonly load?: never; readonly draw: Draw<S["Type"]> },
-): Source<S["~type.make.in"]>
+  options: {
+    readonly params: S
+    readonly sksl?: never
+    readonly load?: never
+    readonly draw: Draw<S["Type"], undefined, Sources.InputKeys<A>>
+    readonly inputs?: A
+  },
+): Source<S["~type.make.in"], Sources.InputKeys<A>>
 /**
  * A source of pixels from a SkSL shader, placed with `h.pixels.source(...)`. For an effect
  * applied to the contents of a layer, use `Pixels.filter`.
@@ -535,47 +561,50 @@ export function source<S extends Schema.Codec<unknown, Sources.Param>>(
  *   name: "Tinted",
  *   view: (h) =>
  *     h.pixels
- *       .source(Tint.with({ tint: "#FF00AA", amount: 0.5 }))
- *       .geometry({ width: "fill", height: "fill" })
- *       .children(
- *         h.texture.name("picture").geometry({ width: 1920, height: 1080 })
- *           .children(h.rect.geometry({ width: "fill", height: "fill" }).style({ fill: "#F0E7D5" })),
- *       ),
+ *       .source(Tint.with({ tint: "#FF00AA", amount: 0.5 }), {
+ *         picture: h.rect.geometry({ width: "fill", height: "fill" }).style({ fill: "#F0E7D5" }),
+ *       })
+ *       .geometry({ width: "fill", height: "fill" }),
  * })
  * ```
  *
  * @category sources
  */
-export function source<S extends SkslParams>(name: string, options: ShaderOptions<S>): Source<S["~type.make.in"]>
+export function source<S extends SkslParams, const A extends ReadonlyArray<string> = readonly []>(
+  name: string,
+  options: ShaderOptions<S> & { readonly inputs?: A },
+): Source<S["~type.make.in"], Sources.InputKeys<A>>
 // The platform and the Scope are what `Source` always has, so the signature above leaves them out
 // of `R`; here `R` keeps them, which TypeScript can't take out of a type parameter itself.
-export function source<S extends Schema.Codec<unknown, Sources.Param>, D, E, R>(
+export function source<S extends Schema.Codec<unknown, Sources.Param>, D, E, R, const A extends ReadonlyArray<string>>(
   name: string,
-  options: { readonly params: S } & (
+  options: { readonly params: S; readonly inputs?: A } & (
     | { readonly sksl: string; readonly params: SkslParams; readonly inputs?: ReadonlyArray<string> }
-    | { readonly draw: Draw<S["Type"]> }
-    | { readonly load: Load<D, E, R>; readonly draw: Draw<S["Type"], D> }
+    | { readonly draw: Draw<S["Type"], undefined, Sources.InputKeys<A>> }
+    | { readonly load: Load<D, E, R>; readonly draw: Draw<S["Type"], D, Sources.InputKeys<A>> }
   ),
-): Source<S["~type.make.in"]> | Loading<Source<S["~type.make.in"]>, E, R> {
+): Sources.Definition<Drawer> | Loading<Sources.Definition<Drawer>, E, R> {
   if ("sksl" in options) return shadedSource(name, options)
   const { params } = options
   const encode = Schema.encodeSync(params)
   const decode = Schema.decodeUnknownEffect(params)
   const failed = sourceError(name)
+  const check = options.inputs === undefined ? undefined : Sources.checkInputs(name, options.inputs)
   // What fills a canvas from params as a frame holds them, with the data given.
   const filling =
-    <X>(draw: Draw<S["Type"], X>) =>
+    <X>(draw: Draw<S["Type"], X, Sources.InputKeys<A>>) =>
     (data: X): Drawer["fill"] =>
     (canvas, input, inputs = new Map()) =>
-      decode(input).pipe(
-        Effect.mapError(({ message }) => failed(new InvalidParamsError({ issue: message }))),
-        Effect.flatMap((value) =>
-          Effect.try({
-            try: () => draw(canvas, value, inputs, data),
-            catch: (cause) => failed(new DrawFailedError({ cause })),
-          }),
-        ),
-      )
+      Effect.gen(function* () {
+        const images = yield* checkedImages<A>(check, inputs)
+        const value = yield* decode(input).pipe(
+          Effect.mapError(({ message }) => failed(new InvalidParamsError({ issue: message }))),
+        )
+        yield* Effect.try({
+          try: () => draw(canvas, value, images, data),
+          catch: (cause) => failed(new DrawFailedError({ cause })),
+        })
+      })
   const call = (value: S["~type.make.in"]) => toJson(encode(params.make(value, unchecked), unchecked))
   if (!("load" in options)) {
     const { prepare, bind } = loadingNothing(filling(options.draw)(undefined))
@@ -584,6 +613,7 @@ export function source<S extends Schema.Codec<unknown, Sources.Param>, D, E, R>(
       name,
       call,
       Effect.map(prepare, ({ bound }) => SourceThreads.movableDrawer<Drawer>({ fill: bound }, undefined, form)),
+      check,
     )
   }
   const loaded = loading(name, options.load, filling(options.draw))
@@ -594,7 +624,7 @@ export function source<S extends Schema.Codec<unknown, Sources.Param>, D, E, R>(
   return {
     name,
     [Sources.PrepareId]: open,
-    prepare: Sources.once(Effect.map(open, (drawer) => Sources.picture(name, call, Effect.succeed(drawer)))),
+    prepare: Sources.once(Effect.map(open, (drawer) => Sources.picture(name, call, Effect.succeed(drawer), check))),
   }
 }
 
@@ -1039,8 +1069,18 @@ type ShaderOptions<S extends SkslParams> = {
   readonly load?: never
 }
 
+// A fixed list gives a total get only after the same name check used by the view.
+function checkedImages<A extends ReadonlyArray<string>>(
+  check: Sources.CheckInputs | undefined,
+  images: Inputs,
+): Effect.Effect<Inputs<Sources.InputKeys<A>>, SourceError>
+function checkedImages(check: Sources.CheckInputs | undefined, images: Inputs): Effect.Effect<Inputs, SourceError> {
+  return check === undefined ? Effect.succeed(images) : Effect.as(check([...images.keys()]), images)
+}
+
 const shadedSource = <S extends SkslParams>(name: string, options: ShaderOptions<S>): Source<S["~type.make.in"]> => {
   const { params, inputs = [], sksl } = options
+  const check = Sources.checkInputs(name, inputs)
   const encode = Schema.encodeSync(params)
   const failed = sourceError(name)
   const drawFailed = (cause: unknown) => failed(new DrawFailedError({ cause }))
@@ -1051,10 +1091,7 @@ const shadedSource = <S extends SkslParams>(name: string, options: ShaderOptions
       const { widths, bind: program } = yield* uniformsOf(name, params, sksl, inputs)
       const draw = yield* Sksl.compileSource(sksl, widths, inputs).pipe(Effect.mapError(shaderFailed(name)))
       const bind = Effect.fnUntraced(function* (input: unknown, names: ReadonlyArray<string>) {
-        const extra = names.find((key) => !inputs.includes(key))
-        if (extra !== undefined) return yield* failed(new UnknownInputError({ input: extra, inputs }))
-        const missing = inputs.find((key) => !names.includes(key))
-        if (missing !== undefined) return yield* failed(new MissingInputError({ input: missing }))
+        yield* check(names)
         return yield* program(input)
       })
       const drawer: Drawer = {
@@ -1068,5 +1105,6 @@ const shadedSource = <S extends SkslParams>(name: string, options: ShaderOptions
       Sksl.preparedSources.set(drawer, bind)
       return drawer
     }),
+    check,
   )
 }

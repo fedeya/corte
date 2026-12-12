@@ -229,7 +229,7 @@ export default Film.make({
 | `h.image.source(Logo)` | An `Assets.image` declared in `assets.images`; `style({ fit, sampling })` |
 | `h.video.source(Demo).time(seconds)` | A frame of an `Assets.video` you time yourself, silent |
 | `h.video.clip(clip, h.reads.time)` | The picture of a clip `Footage.play` placed, in step with its sound (see Footage) |
-| `h.pixels.source(Source.with(params))` | A pixel source, 3D included; its `h.texture.name("in")` children are scenes it reads |
+| `h.pixels.source(Source.with(params))` | A pixel source, 3D included; pass named drawings as a second argument, e.g. `{ picture: scene }` |
 
 Use `.geometry(...)` to place and size boxes and `.style(...)` to paint them. A later `.style`
 adds to an earlier one, and a key given `undefined` unsets it. A path starts with `.source`, `.moveTo`,
@@ -560,8 +560,7 @@ export const demo = Effect.gen(function* () {
   use `Filters.Grain.with({ amount: 0.08 })` the same way. Both sources and filters accept
   `sksl` instead of `draw`, with numbers, colors and vectors as uniforms. For JavaScript filters,
   measure from `canvas.box` in `canvas.scale` units so the effect stays on the layer as it moves.
-- **A shader over any scene: `Pixels.source`**, SkSL in Skia. Its `inputs` are the `h.texture`
-  children of its `h.pixels`, so it can bend whatever a shot draws (the trip in
+- **A shader over any scene: `Pixels.source`**, SkSL in Skia. Its `inputs` name the drawings passed to `h.pixels.source`, so it can bend whatever a shot draws (the trip in
   `examples/turbina`):
 
 ```ts
@@ -595,20 +594,19 @@ export const Swirl = Video.view({
   reads: { time: Video.Time },
   view: (h) =>
     h.pixels
-      .source(Bend.with({ t: h.reads.time.age, swirl: 1.5 }))
-      .geometry({ width: "fill", height: "fill" })
-      .children(
-        h.texture
-          .name("picture")
-          .geometry({ width: 1920, height: 1080 })
-          .children(h.label.geometry({ align: "center" }).style({ fontSize: 240, fill: "#FFFAED" }).children("SWIRL")),
-      ),
+      .source(Bend.with({ t: h.reads.time.age, swirl: 1.5 }), {
+        picture: h.label.geometry({ align: "center" }).style({ fontSize: 240, fill: "#FFFAED" }).children("SWIRL"),
+      })
+      .geometry({ width: "fill", height: "fill" }),
 })
 ```
 
   `main(float2 p)` receives raster pixels from the top left and returns premultiplied RGBA.
   Declare uniforms for params and `canvasSize` for the output size. Sample each input in its
-  own pixels with `picture.eval(p)`. A compile error names the line in `sksl`.
+  own pixels with `picture.eval(p)`. A drawing follows the source box and resolution.
+  Declare fixed input names with `inputs: ["picture"]` on JavaScript or SkSL sources and 3D worlds.
+  Use distinct `.key(...)` values for repeated instances of a source with the same input names.
+  For an independent size, pass `{ screen: Video.texture({ width: 640, height: 360 }, scene) }`. A compile error names the line in `sksl`.
 - **`Space.source(name, { meshes, textures, normalMaps, panoramas })` is a 3D world** drawn on the
   GPU. Meshes: `Space.box`, `plane`, `sphere`, `cylinder`, `lathe`, `extrude`, `tube` (one mesh
   along a path: rails, cables, a horn), `sweep`, `combine`, `text`, and `file(url)` for OBJ, glTF

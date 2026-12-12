@@ -358,12 +358,14 @@ const sceneNodeOf = Effect.fnUntraced(function* (
       }
     case "pixels": {
       const inputs: Array<unknown> = []
+      const names: Array<string> = []
       for (const [child, at] of visible(node.children, view)) {
         if (child._tag !== "Element" || child.tag !== "texture") {
           return yield* treeError("A video pixels element can only contain textures")
         }
         const paint: unknown = child.props["paint"]
-        // A texture a view returns is that view's, its own fields as well as what it holds.
+        if (Predicate.hasProperty(paint, "name") && typeof paint.name === "string") names.push(paint.name)
+        // Attribute the input dimensions to the view that supplied the drawing.
         const texture = drawnIn(child, at)
         const children: Array<unknown> = []
         for (const [inner, inTexture, opening] of visible(child.children, texture)) {
@@ -373,6 +375,8 @@ const sceneNodeOf = Effect.fnUntraced(function* (
         drawers.set(input, { node: child, path: texture })
         inputs.push(input)
       }
+      const check = Sources.isBindings(bindings) ? bindings.values[0]?.[Sources.CheckInputs] : undefined
+      if (check !== undefined) yield* check(names).pipe(Effect.mapError((reason) => new SceneTreeError({ reason })))
       return { ...fieldsOf(node.props["paint"]), _tag: "Pixels", ...(inputs.length === 0 ? {} : { inputs }) }
     }
     case "texture":

@@ -172,7 +172,7 @@ const usedAs = (pictures: Pictures, name: string, use: "texture" | "normalMap", 
       thing,
       use,
       name,
-      `"${name}" is drawn once a frame, and things use it both as a texture and as a normal map, which read its pixels differently: draw each in an h.texture of its own`,
+      `"${name}" is drawn once a frame, and things use it both as a texture and as a normal map, which read its pixels differently: draw each in a texture input of its own`,
     )
   }
   pictures.uses.set(name, use)
@@ -230,7 +230,7 @@ const flatten = (
         )
       }
     }
-    // A normal map the source holds, or one drawn for the frame in an `h.texture`.
+    // A normal map the source holds, or one drawn for the frame in a texture input.
     let normalMap: number | undefined
     if (thing.normalMap !== undefined) {
       normalMap = normalMaps.get(thing.normalMap) ?? usedAs(pictures, thing.normalMap, "normalMap", here)
@@ -759,7 +759,7 @@ export const stage = Effect.fnUntraced(function* (
       const coat = yield* upload(run.coatMap, "data")
       const coatRoughness = yield* upload(run.coatRoughnessMap, "data")
       // Tangents are made for every mesh with texture coordinates and none of its own: any frame's
-      // own h.texture can become a thing's normal map, so which meshes will need them isn't known here.
+      // own texture input can become a thing's normal map, so which meshes will need them isn't known here.
       const makeTangents = mesh.uvs !== undefined && mesh.tangents === undefined
       // An opaque surface reads no alpha, which a cutoff of 0 says; a blended one reads it all, and
       // its shadow is cut where it's mostly clear.

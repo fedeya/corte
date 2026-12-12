@@ -335,11 +335,11 @@ describe("Transition.make", () => {
   it.effect("runs a CPU Pixels.source transition reading both outgoing and incoming textures", () =>
     Effect.gen(function* () {
       const CheckerDissolve = Pixels.source("CheckerDissolve", {
+        inputs: ["outgoing", "incoming"],
         params: Schema.Struct({ progress: Schema.Finite }),
         draw: ({ rgba, width, height }, _params, inputs) => {
           const out = inputs.get("outgoing")
           const inc = inputs.get("incoming")
-          if (out === undefined || inc === undefined) return
           for (let y = 0; y < height; y++) {
             for (let x = 0; x < width; x++) {
               const offset = (y * width + x) * 4
@@ -351,15 +351,10 @@ describe("Transition.make", () => {
       })
 
       const PixelTransition = Transition.make("PixelTransition", {
-        reads: { size: Video.Size },
         view: (h, { outgoing, incoming, progress }) =>
           h.pixels
-            .source(CheckerDissolve.with({ progress }))
-            .geometry({ width: "fill", height: "fill" })
-            .children(
-              h.texture.name("outgoing").geometry(h.reads.size).children(outgoing),
-              h.texture.name("incoming").geometry(h.reads.size).children(incoming),
-            ),
+            .source(CheckerDissolve.with({ progress }), { outgoing, incoming })
+            .geometry({ width: "fill", height: "fill" }),
       })
 
       const prepared = yield* prepare(
@@ -414,15 +409,10 @@ describe("Transition.make", () => {
       })
 
       const ShaderDissolve = Transition.make("ShaderDissolve", {
-        reads: { size: Video.Size },
         view: (h, { outgoing, incoming, progress }) =>
           h.pixels
-            .source(BayerDissolve.with({ progress }))
-            .geometry({ width: "fill", height: "fill" })
-            .children(
-              h.texture.name("outgoing").geometry(h.reads.size).children(outgoing),
-              h.texture.name("incoming").geometry(h.reads.size).children(incoming),
-            ),
+            .source(BayerDissolve.with({ progress }), { outgoing, incoming })
+            .geometry({ width: "fill", height: "fill" }),
       })
 
       const prepared = yield* prepare(

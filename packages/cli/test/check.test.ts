@@ -140,9 +140,8 @@ describe("corte check", () => {
         view: (h) =>
           h.layer.children(
             h.pixels
-              .source(Stripes.with({}))
-              .geometry({ width: 80, height: 40 })
-              .children(h.texture.name("title").geometry({ width: 80, height: 40 }).children(Hidden(h, {}))),
+              .source(Stripes.with({}), { title: Video.texture({ width: 80, height: 40 }, Hidden(h, {})) })
+              .geometry({ width: 80, height: 40 }),
           ),
       })
       const prepared = yield* Film.prepare(
@@ -352,22 +351,19 @@ describe("corte check", () => {
               .style({ clip: hidden ? { x: 0, y: 0, width: 10, height: 10 } : { x: 0, y: 0, width: 320, height: 180 } })
               .children(
                 h.pixels
-                  .source(Stripes.with({}))
+                  .source(Stripes.with({}), {
+                    title: Video.texture(
+                      { width: 100, height: 40 },
+                      h.label
+                        .geometry({ at: { x: 4, y: 24 }, anchor: { y: "baseline" } })
+                        .style({ fontSize: fixed ? 7 : 24, fill: "#FFFFFF" })
+                        .children("THE LAST LIGHTHOUSE"),
+                    ),
+                  })
                   .geometry(
                     hidden
                       ? { at: { x: 100, y: 100 }, width: 100, height: 50 }
                       : { at: { x: 0, y: 0 }, width: 320, height: 180 },
-                  )
-                  .children(
-                    h.texture
-                      .name("title")
-                      .geometry({ width: 100, height: 40 })
-                      .children(
-                        h.label
-                          .geometry({ at: { x: 4, y: 24 }, anchor: { y: "baseline" } })
-                          .style({ fontSize: fixed ? 7 : 24, fill: "#FFFFFF" })
-                          .children("THE LAST LIGHTHOUSE"),
-                      ),
                   ),
               ),
         })
@@ -423,9 +419,8 @@ describe("corte check", () => {
             name: "Screen",
             view: (h) =>
               h.pixels
-                .source(Stripes.with({}))
-                .geometry({ at: { x: 0, y: 0 }, width: 320, height: 180 })
-                .children(h.texture.name("screen").geometry({ width: 100, height: 40 }).children(inside(h, {}))),
+                .source(Stripes.with({}), { screen: Video.texture({ width: 100, height: 40 }, inside(h, {})) })
+                .geometry({ at: { x: 0, y: 0 }, width: 320, height: 180 }),
           })
         const checked = (inside: typeof Caption | typeof Placed) =>
           Film.prepare(
@@ -443,26 +438,6 @@ describe("corte check", () => {
           ["text_off_texture", 0, 10],
         ])
         expect(picture[0]?.message).toMatch(/lies wholly outside it, so it doesn't show: .*own 100×40 pixels/)
-
-        // What a texture holds is laid out at its size, under its key, so neither can change after it.
-        const Resized = Video.view({
-          name: "Resized",
-          view: (h) => {
-            const screen = h.texture
-              .key("s")
-              .name("screen")
-              .geometry({ width: 100, height: 40 })
-              .children(Caption(h, {}))
-            // @ts-expect-error a texture's size and key are given before its children
-            void screen.key("t")
-            // Nor after what hands the texture back: a new name, a prop, more children.
-            // @ts-expect-error a texture's size and key are given before its children
-            void screen.name("other").prop("corte/note", 1).children(h.group()).geometry({ width: 1, height: 1 })
-            // @ts-expect-error a texture's size and key are given before its children
-            return screen.geometry({ width: 320, height: 180 })
-          },
-        })
-        expect(Resized).toBeDefined()
       }).pipe(Effect.provide(services)),
   )
 

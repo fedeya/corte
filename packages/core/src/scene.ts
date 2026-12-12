@@ -1269,16 +1269,14 @@ export type Group = GroupOf<Node>
 /**
  * What a source of pixels is given to draw with, besides its params: children drawn to pixels of
  * their own first, `width` by `height`, under a `name` the source knows them by, such as a scene
- * on a screen in a 3D world. Its children are laid out in those pixels, as a frame's root is.
+ * on a screen in a 3D world. With both dimensions set to `"fill"`, layout uses the source's
+ * box and the image follows its raster resolution. Numeric dimensions set an independent frame.
  *
  * @category nodes
  */
-export interface PixelsInput<Child = Node> {
-  readonly name: string
-  readonly width: number
-  readonly height: number
-  readonly children: ReadonlyArray<Child>
-}
+export type PixelsInput<Child = Node> =
+  | { readonly name: string; readonly width: number; readonly height: number; readonly children: ReadonlyArray<Child> }
+  | { readonly name: string; readonly width: "fill"; readonly height: "fill"; readonly children: ReadonlyArray<Child> }
 
 interface PixelsOf<Child> extends NodeOf, PixelsSource, PixelsStyle {
   readonly _tag: "Pixels"
@@ -1343,12 +1341,20 @@ const PixelsSchema = Schema.TaggedStruct("Pixels", {
   ...PixelsStyle.fields,
   inputs: Schema.optional(
     Schema.Array(
-      Schema.Struct({
-        name: Schema.NonEmptyString,
-        width: Dimension,
-        height: Dimension,
-        children: Schema.Array(Child),
-      }),
+      Schema.Union([
+        Schema.Struct({
+          name: Schema.NonEmptyString,
+          width: Dimension,
+          height: Dimension,
+          children: Schema.Array(Child),
+        }),
+        Schema.Struct({
+          name: Schema.NonEmptyString,
+          width: Schema.Literal("fill"),
+          height: Schema.Literal("fill"),
+          children: Schema.Array(Child),
+        }),
+      ]),
     ),
   ),
 }).check(placedOnce)

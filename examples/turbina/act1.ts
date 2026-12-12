@@ -121,7 +121,7 @@ export const Pampas = Video.view({
       landscape([hero, ...(wide ? [] : nearHerd(now.age))], { spin: spinAt(filmTime(now)) }),
     )
     return h.group(
-      PampaView(h, world, [Skin(h, { seconds: now.age })]),
+      PampaView(h, world, { skin: Skin(h, { seconds: now.age }) }),
       Vignette(h, 0.5),
       Video.during(h, { start: "1 second", end: "5.75 seconds" }, (named) =>
         LowerThird(h, named, { title: "THE PAMPAS", subtitle: "Buenos Aires Province, Argentina" }),
@@ -189,9 +189,9 @@ export const Spot = Video.view({
         .geometry(full)
         .style({ color: { brightness: 1 - 0.35 * lines } })
         .children(
-          PampaView(h, world, [
-            Skin(h, { seconds: now.age, eyes: blinkAt(now, ["3.2 seconds", "10 seconds", "11.7 seconds"]) }),
-          ]),
+          PampaView(h, world, {
+            skin: Skin(h, { seconds: now.age, eyes: blinkAt(now, ["3.2 seconds", "10 seconds", "11.7 seconds"]) }),
+          }),
         ),
       lines <= 0
         ? h.group()
@@ -384,6 +384,6 @@ export const Cubo = Video.view({
     const world = air(morning, camera, landscape([hero, missing(cube)], { spin: spinAt(filmTime(now)) }), {
       bloom: { strength: 0.7, threshold: 0.89, radius: 24 },
     })
-    return h.group(PampaView(h, world, [Skin(h, { seconds: now.age, eyes })]), Vignette(h, looking ? 0.6 : 0.4))
+    return h.group(PampaView(h, world, { skin: Skin(h, { seconds: now.age, eyes }) }), Vignette(h, looking ? 0.6 : 0.4))
   },
 })

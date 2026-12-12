@@ -90,8 +90,8 @@ export interface Laid {
     readonly time?: number
   }
   /**
-   * For what a texture draws, the pixels node it's an input of, the texture's name and its size: a
-   * source draws it on the frame as it likes, so its boxes are in the texture's pixels.
+   * The owning pixels node, input name and logical layout dimensions. Boxes inside a texture
+   * use these coordinates. A direct input can be sampled at a different resolution.
    */
   readonly texture?: { readonly node: string; readonly name: string; readonly width: number; readonly height: number }
   /**
@@ -142,7 +142,7 @@ const spread = (box: Geometry.Bounds, filters: ReadonlyArray<Filter>): Geometry.
  * Where each node of a frame lands once it's laid out and its text is fitted, in the
  * frame's pixels, root first and a group's mask after what it holds, cut by the clips around it:
  * what `corte inspect --json` prints as `layout`. What a fade or a clip hides whole is left out.
- * What a pixels node's textures draw follows the node, in each texture's pixels.
+ * What a pixels node's textures draw follows the node, in each texture's layout coordinates.
  *
  * @category rendering
  */

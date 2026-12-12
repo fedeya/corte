@@ -287,7 +287,7 @@ it.effect.skipIf(!spaceReady)(
       expect(yield* lit(right, { ...coated, normalMap: "right" })).toBe(yield* lit(right, coated))
       expect(yield* lit(right, coated)).toBeGreaterThan(0)
 
-      // A picture drawn for the frame, as an h.texture, is a normal map when a thing lays it as
+      // A picture drawn for the frame, as a texture input, is a normal map when a thing lays it as
       // one, read as directions, as the source's are: ripples on water move.
       const ripples = new Map([["ripples", flat(218, 128, 218)]])
       expect(yield* lit(right, { normalMap: "ripples" }, ripples)).toBe(yield* lit(right, { normalMap: "right" }))

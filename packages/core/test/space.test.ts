@@ -1,6 +1,6 @@
 import { expect, it } from "@effect/vitest"
 import { Effect } from "effect"
-import { Filters, Scene, Space } from "corte-video"
+import { Filters, Scene, Space, Video, VideoUI } from "corte-video"
 import { fonts, skia, services } from "../../../tests/support.ts"
 import { spaceReady } from "../../../tests/space-support.ts"
 import { PrepareId } from "../src/internal/sources.ts"
@@ -322,3 +322,38 @@ it("fills an extruded shape's face whole, a corner given twice or a spiral of hu
   // Positions are 32-bit floats, good to about four places here.
   expect(frontArea(Space.extrude({ shape }))).toBeCloseTo(area, 4)
 })
+
+it.effect.skipIf(!spaceReady)("draws a named video input on a 3D screen at its own size", () =>
+  Effect.gen(function* () {
+    const TV = Space.source("Television", {
+      meshes: { screen: Space.plane({ width: 1.6, height: 1.6 }) },
+      inputs: ["program"],
+    })
+    const world = TV.with({
+      camera: front,
+      things: [{ mesh: "screen", color: "#FFFFFF", material: { unlit: true }, texture: "program" }],
+    })
+    const Program = Video.view({
+      name: "Program",
+      reads: { size: Video.Size },
+      view: (h) =>
+        h.rect
+          .geometry({ width: "fill", height: "fill" })
+          .style({ fill: h.reads.size.width === 32 && h.reads.size.height === 16 ? "#FF0000" : "#0000FF" }),
+    })
+    const Shot = Video.view({
+      name: "TelevisionShot",
+      view: (h) =>
+        h.pixels
+          .source(world, { program: Video.texture({ width: 32, height: 16 }, Program(h, {})) })
+          .style({ resolution: 0.5 }),
+    })
+    const { scene } = yield* VideoUI.prerender(Shot, {}, { width: 80, height: 80 })
+    const { look } = yield* skia({ ...fonts, sources: [TV] })
+    const shown = yield* look(scene)
+    const [r, g, b] = shown.at(40, 40)
+    expect(r).toBeGreaterThan(200)
+    expect(g).toBeLessThan(10)
+    expect(b).toBeLessThan(10)
+  }).pipe(Effect.provide(services)),
+)

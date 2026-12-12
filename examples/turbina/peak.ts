@@ -194,7 +194,11 @@ const Peak = (h: Video.H, now: Video.Now, cut: Cut.Shape, drop: Moment.Moment) =
       kaleido: beats >= 28 && beats < swallow ? 8 : 0,
       spin: time,
     },
-    [PampaView(h, world, [Skin(h, { seconds: now.age, missing: 1, rainbow: 0.8, hue: time * 240, eyes: "spiral" })])],
+    [
+      PampaView(h, world, {
+        skin: Skin(h, { seconds: now.age, missing: 1, rainbow: 0.8, hue: time * 240, eyes: "spiral" }),
+      }),
+    ],
   )
 }
 

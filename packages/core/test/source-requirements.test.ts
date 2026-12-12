@@ -59,6 +59,40 @@ const film = Film.make({
 })
 
 describe("What a source of pixels needs", () => {
+  it("uses the declared names for drawing with and without loaded data", () => {
+    const params = Schema.Struct({})
+    const Blend = Pixels.source("Blend", {
+      params,
+      inputs: ["art"],
+      draw: (_canvas, _params, inputs) => {
+        expectTypeOf(inputs.get("art")).toEqualTypeOf<Pixels.Canvas>()
+        // @ts-expect-error misspelled input
+        inputs.get("aat")
+      },
+    })
+    expectTypeOf(Blend.with({})).toEqualTypeOf<Pixels.SourceCall<"art">>()
+    const Tint = Pixels.source("LoadedTint", {
+      params,
+      inputs: ["art"],
+      load: Pixels.load(Schema.Int, Effect.succeed(1)),
+      draw: (_canvas, _params, inputs, data) => {
+        expectTypeOf(data).toEqualTypeOf<number>()
+        expectTypeOf(inputs.get("art")).toEqualTypeOf<Pixels.Canvas>()
+        // @ts-expect-error misspelled input
+        inputs.get("aat")
+      },
+    })
+    expectTypeOf<Effect.Success<typeof Tint.prepare>>().toExtend<Pixels.Source<Record<never, never>, "art">>()
+    const dynamic = (panel: `screen${number}`) =>
+      Pixels.source("Panels", {
+        params,
+        inputs: [panel],
+        draw: (_canvas, _params, inputs) => {
+          expectTypeOf(inputs.get("screen42")).toEqualTypeOf<Pixels.Canvas | undefined>()
+        },
+      })
+    expectTypeOf(dynamic("screen1").with({})).toEqualTypeOf<Pixels.SourceCall<string>>()
+  })
   it("is what the film needs, for every source in the list", () => {
     expectTypeOf<typeof Gray>().not.toHaveProperty("with")
     expectTypeOf<typeof Gray>().not.toExtend<Pixels.Source<never>>()

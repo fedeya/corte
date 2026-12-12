@@ -3,7 +3,8 @@ import * as Effect from "effect/Effect"
 import * as Schema from "effect/Schema"
 import type * as Assets from "../render/assets.ts"
 import type * as Scope from "effect/Scope"
-import type * as Pixels from "../pixels.ts"
+import type * as Types from "effect/Types"
+import * as Pixels from "../pixels.ts"
 
 // The key a source or filter keeps how it gets ready under: corte's own, as a film keeps how
 // it prepares, so a film writes a source with `Pixels.source` and doesn't build one by hand.
@@ -14,7 +15,9 @@ export const LoadId = "~corte/Pixels/load" as const
 
 // A call carries its authoring value as far as the UI adapter. The Scene keeps only
 // the name and JSON. Values never get looked up by name across films.
-export type Ready = Pixels.Source<never> | Pixels.Filter<never>
+export type Ready = Definition<Pixels.Drawer> | Pixels.Filter<never>
+export const CheckInputs = Symbol.for("corte/Pixels/checkInputs")
+export declare const InputNames: unique symbol
 export const Owner = Symbol.for("corte/Pixels/owner")
 
 export class Bindings {
@@ -34,7 +37,36 @@ export type Param =
   | ReadonlyArray<Param>
   | { readonly [key: string]: Param | undefined }
 
+export type CheckInputs = (names: ReadonlyArray<string>) => Effect.Effect<void, Pixels.SourceError>
+
+// Only a fixed tuple of literal names promises that each name is present.
+// A computed list, or a choice of lists or names, is checked when binding.
+export type InputKeys<A extends ReadonlyArray<string>> = number extends A["length"]
+  ? string
+  : Types.IsUnion<A> extends true
+    ? string
+    : A extends readonly []
+      ? never
+      : A extends readonly [infer Head extends string, ...infer Tail extends ReadonlyArray<string>]
+        ? Types.IsUnion<Head> extends true
+          ? string
+          : Record<never, never> extends Record<Head, never>
+            ? string
+            : Head | InputKeys<Tail>
+        : string
+
+export const checkInputs = (name: string, inputs: ReadonlyArray<string>): CheckInputs => {
+  const failed = (reason: Pixels.SourceError["reason"]) => new Pixels.SourceError({ source: name, reason })
+  return (names) => {
+    const extra = names.find((key) => !inputs.includes(key))
+    if (extra !== undefined) return Effect.fail(failed(new Pixels.UnknownInputError({ input: extra, inputs })))
+    const missing = inputs.find((key) => !names.includes(key))
+    return missing === undefined ? Effect.void : Effect.fail(failed(new Pixels.MissingInputError({ input: missing })))
+  }
+}
+
 export interface Definition<D, E = never, R = never> {
+  readonly [CheckInputs]?: CheckInputs | undefined
   readonly name: string
   readonly [PrepareId]: Effect.Effect<D, Pixels.SourceError | E, Pixels.Platform | Scope.Scope | R>
 }
@@ -45,15 +77,17 @@ export type FilterDefinition<E = never, R = never> = Definition<Pixels.FilterDra
 
 export type Any<E, R> = Definition<Pixels.Drawer, E, R> | FilterDefinition<E, R>
 
-export const picture = <P>(
+export const picture = <P, K extends string = string>(
   name: string,
   encode: (params: P) => Schema.Json,
   prepare: Definition<Pixels.Drawer>[typeof PrepareId],
-): Pixels.Source<P> => {
-  const source: Pixels.Source<P> = {
+  checkInputs?: CheckInputs,
+): Pixels.Source<P, K> => {
+  const source: Pixels.Source<P, K> = {
     name,
     with: (params) => ({ source: name, params: encode(params), [Owner]: source }),
     [PrepareId]: prepare,
+    [CheckInputs]: checkInputs,
   }
   return source
 }

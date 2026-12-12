@@ -143,7 +143,7 @@ Use `Vignette.with(params)` alongside `Filters.Grain.with(params)`. It draws whe
 
 Give `Pixels.source` or `Pixels.filter` an `sksl` program in place of `draw` to use Skia’s shader language. Both bind the same numbers, colors and vectors. Your code defines `half4 main(float2 p)` with coordinates in raster pixels from the top left and returns premultiplied RGBA. To apply SkSL to an existing layer and its children, add a `Pixels.filter` to that layer.
 
-A shader can take inputs: other parts of the frame, drawn first into textures with `h.texture`. This one melts whatever is drawn under it:
+A shader can sample other drawings. Declare their names in `inputs` and pass the drawings by name to `h.pixels.source`. Each drawing fills the source's box. A view inside reads that box through `Video.Size`. Changing `resolution` changes how many pixels the shader samples while keeping text and layout in place. If the same view draws a source more than once with the same input names, give each instance a distinct key with `h.pixels.key("left").source(...)`. The key stays with that instance when the drawings move. This shader melts a title.
 
 ```ts
 import { Schema } from "effect"
@@ -172,16 +172,10 @@ export const Melting = Video.view({
   reads: { time: Video.Time },
   view: (h) =>
     h.pixels
-      .source(Melt.with({ t: h.reads.time.age, drip: 0.2, tint: "#FFD0F0" }))
-      .geometry({ width: "fill", height: "fill" })
-      .children(
-        h.texture
-          .name("picture")
-          .geometry({ width: 1920, height: 1080 })
-          .children(
-            h.label.geometry({ align: "center" }).style({ fontSize: 200, fill: "#FFFFFF" }).children("MELT"),
-          ),
-      ),
+      .source(Melt.with({ t: h.reads.time.age, drip: 0.2, tint: "#FFD0F0" }), {
+        picture: h.label.geometry({ align: "center" }).style({ fontSize: 200, fill: "#FFFFFF" }).children("MELT"),
+      })
+      .geometry({ width: "fill", height: "fill" }),
 })
 ```
 
@@ -507,12 +501,13 @@ A mesh's own `colors` and a glTF's colors are linear light already, as glTF says
 
 A thing's `texture` names a picture the source holds: straight RGBA made in code, or an image file through `Space.image`. White things show a texture as it is; a `color` tints it. Clear parts of a texture are holes, so a sprite on a card is a cutout that casts its own shadow.
 
-A texture can also be a live scene. Inside the `h.pixels` that shows a world, `h.texture.name("screen")` draws its children into a texture of that name, every frame. A thing whose `texture` is `"screen"` shows them: a phone running your app's animation, a TV in a living room, a billboard.
+A texture can also be a live scene. Pass the scene under `screen` in the second argument of `h.pixels.source`. List the drawings the world always takes in `inputs` to check their names in TypeScript. Omit the list if the set changes from frame to frame. Use `Video.texture({ width, height }, drawing)` to give it its own layout and pixel dimensions, independent of the size or resolution of the world. A thing whose `texture` is `"screen"` shows them: a phone running your app's animation, a TV in a living room, a billboard.
 
 ```ts
 import { Space, Video } from "corte-video"
 
 export const Room = Space.source("Room", {
+  inputs: ["screen"],
   meshes: {
     floor: Space.plane({ width: 20, height: 20, repeat: [10, 10] }),
     screen: Space.plane({ width: 3.2, height: 1.8 }),
@@ -534,20 +529,17 @@ export const Living = Video.view({
             { mesh: "screen", position: [0, 1.2, 0], color: "#FFFFFF", texture: "screen", material: { unlit: true } },
           ],
         }),
-      )
-      .geometry({ width: "fill", height: "fill" })
-      .children(
-        h.texture
-          .name("screen")
-          .geometry({ width: 960, height: 540 })
-          .children(
+        {
+          screen: Video.texture({ width: 960, height: 540 }, [
             h.rect.geometry({ width: "fill", height: "fill" }).style({ fill: "#151020" }),
             h.label
               .geometry({ align: "center" })
               .style({ fontSize: 120, fill: "#DCFF47" })
               .children(`frame ${Video.frame(h.reads.time)}`),
-          ),
-      ),
+          ]),
+        },
+      )
+      .geometry({ width: "fill", height: "fill" }),
 })
 ```
 
@@ -575,7 +567,7 @@ export const bag: Space.Thing<"bag"> = {
 
 Each pixel of a normal map is a direction, as glTF, three.js and Blender keep them: red tilts the surface toward the right of the picture, green toward its top, and blue is how much it still faces out, so the flat lilac-blue `#8080FF` leaves it as it is. Its numbers are read as they are, not as colors, which is why normal maps go apart from textures; a name in the wrong one fails, saying where it goes. A map made the other way up, green toward the bottom as DirectX's are, shows its relief upside down along one direction, and nothing fails to say so: libraries such as Poly Haven and ambientCG offer both, so take the OpenGL one (`_NormalGL`), or flip a DirectX map's green with FFmpeg's `-vf lutrgb=g=negval`. `material.normalScale` says how much it tilts the light, 1 as the map was made. A clear coat lies smooth over the relief, as varnish over wood grain.
 
-A normal map can also be made in code, as any texture: a `Space.Texture` whose pixels are the directions. Or it can be drawn every frame, for relief that moves, ripples on water or a flag's folds: a thing's `normalMap` names an `h.texture` inside the `h.pixels`, as `texture` names a screen, and its pixels are read as directions. One `h.texture` is either a picture or a normal map in a frame; to use one drawing as both, draw it twice.
+A normal map can also be made in code, as any texture: a `Space.Texture` whose pixels are the directions. Or it can be drawn every frame, for relief that moves, ripples on water or a flag's folds: a thing's `normalMap` names a drawing passed to `h.pixels.source`, as `texture` names a screen, and its pixels are read as directions. One named input is either a picture or a normal map in a frame; to use one drawing as both, draw it twice.
 
 ### Focus and motion blur
 

@@ -377,18 +377,26 @@ const resolveWith = <A, E>(scene: Drawn.Frame, fonts: Metrics.Fonts, resolver: R
           const { node } = placement
           const plan = planPixels(placement, frame)
           if (plan === undefined) continue
-          const inputs = (node.inputs ?? []).map((input, index) => ({
-            input,
-            within: inputWithin(placement, index),
-            scene: Drawn.Frame({
-              width: input.width,
-              height: input.height,
-              root: Drawn.Group({
-                children: input.children,
-                ...(input.order === undefined ? {} : { order: input.order }),
+          const inputs = (node.inputs ?? []).map((input, index) => {
+            // Only the raster changes. Text, alignment and Video.Size stay in the layout box.
+            const width = input.followsSource ? plan.columns : input.width
+            const height = input.followsSource ? plan.rows : input.height
+            return {
+              input: { ...input, width, height },
+              within: inputWithin(placement, index),
+              scene: Drawn.Frame({
+                width,
+                height,
+                root: Drawn.Group({
+                  ...(input.followsSource
+                    ? { transform: { scaleX: width / input.width, scaleY: height / input.height } }
+                    : {}),
+                  children: input.children,
+                  ...(input.order === undefined ? {} : { order: input.order }),
+                }),
               }),
-            }),
-          }))
+            }
+          })
           const shader = resolver.nativeShader
           const program = shader === undefined ? undefined : yield* shader.bind(node)
           const space = program === undefined ? resolver.nativeSpace : undefined

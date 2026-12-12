@@ -106,8 +106,8 @@ it.effect("asks for what each element can't draw without, in any order", () =>
     expectTypeOf(h.pixels.geometry(box)).not.toExtend<Video.Content>()
     const rings = Pixels.source("rings", { params: Schema.Int, draw: () => {} })
     expectTypeOf(h.pixels.geometry(box).source(rings.with(0))).toExtend<Video.Content>()
-    expectTypeOf(h.texture.name("screen")).not.toExtend<Video.Content>()
-    expectTypeOf(h.texture.name("screen").geometry({ width: 4, height: 4 })).toExtend<Video.Content>()
+    const screen = Video.texture({ width: 4, height: 4 }, h.rect)
+    expectTypeOf(screen).not.toExtend<Video.Content>()
   }),
 )
 
@@ -263,4 +263,47 @@ it.effect("prepares moving artwork once and writes SVG only for an explicit vect
     expect(names().filter((name) => name === "Rasterizer.draw")).toHaveLength(3)
     expect(spans.find((span) => span.name === "Rasterizer.draw")?.attributes.get("corte.layer.pixels")).toEqual([1024])
   }).pipe(Effect.provide(services)),
+)
+
+it.effect("checks the declared inputs and keeps the pixels builder after source", () =>
+  withH((h) => {
+    const matte = Pixels.source("Matte", {
+      params: Schema.Struct({}),
+      inputs: ["photo", "depth"],
+      sksl: "uniform shader photo; uniform shader depth; half4 main(float2 p) {return photo.eval(p) * depth.eval(p).a;}",
+    })
+    const call = matte.with({})
+    const photo = h.rect
+    const depth = Video.texture({ width: 10, height: 10 }, [h.rect, h.ellipse])
+    const shot = h.pixels.geometry(box).key("stable").source(call, { photo, depth }).style({ resolution: 0.5 })
+    expectTypeOf(shot).toExtend<Video.Content>()
+    const dynamic = Pixels.source("Dynamic", { params: Schema.Struct({}), draw: () => {} })
+    interface Panels {
+      readonly art: Video.Texture
+    }
+    const panels: Panels = { art: depth }
+    expectTypeOf(h.pixels.source(dynamic.with({}), panels)).toExtend<Video.Content>()
+    const invalid = (
+      input:
+        | { photo: typeof photo; depth: typeof depth }
+        | { photo: typeof photo; depth: typeof depth; extra: typeof photo },
+    ) => {
+      // @ts-expect-error both inputs required
+      h.pixels.source(call)
+      // @ts-expect-error depth required
+      h.pixels.source(call, { photo })
+      // @ts-expect-error a spare name in either branch is an error
+      h.pixels.source(call, input)
+      // @ts-expect-error text must be in a label
+      h.pixels.source(call, { photo: "hello", depth })
+      // @ts-expect-error pass the view itself
+      h.pixels.source(call, { photo: { children: photo }, depth })
+      expectTypeOf(shot).not.toHaveProperty("source")
+      expectTypeOf(shot).not.toHaveProperty("children")
+      // @ts-expect-error a fixed list cannot be widened to an unchecked dynamic call
+      const wide: Pixels.SourceCall<string> = call
+      return wide
+    }
+    expect(invalid).toBeDefined()
+  }),
 )

@@ -6,8 +6,8 @@ import { PrepareId } from "../src/internal/sources.ts"
 
 // SkSL sources, with named uniforms and images bound by the renderer.
 
-const drawn = <P>(
-  source: Pixels.Source<P>,
+const drawn = <P, K extends string>(
+  source: Pixels.Source<P, K>,
   params: unknown,
   inputs: Pixels.Inputs = new Map(),
   width = 4,
@@ -65,7 +65,10 @@ it.effect(
   () =>
     Effect.gen(function* () {
       const made = Defaults.with({})
-      expect(yield* Schema.decodeEffect(Scene.PixelsSource)(made)).toEqual({ source: "Defaults", params: { gain: 0.5 } })
+      expect(yield* Schema.decodeEffect(Scene.PixelsSource)(made)).toEqual({
+        source: "Defaults",
+        params: { gain: 0.5 },
+      })
       const at = yield* drawn(Defaults, made.params)
       // Pixel centers: the first column is an eighth of the way across, the last seven eighths.
       expect(at(0, 0)).toEqual([128, 0, 32, 255])

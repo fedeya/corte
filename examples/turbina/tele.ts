@@ -75,17 +75,17 @@ const TeleScreen = (
     PampaView(
       h,
       world,
-      [
-        Skin(h, {
+      {
+        skin: Skin(h, {
           seconds,
           missing: 1,
           rainbow: 0.6,
           hue: time * 120 + depth * 90,
           eyes: depth % 2 === 0 ? "spiral" : "wide",
         }),
-      ],
+      },
       box,
-    ),
+    ).key(`screen-${depth}`),
     depth <= 0 || glass.height < 2
       ? h.group()
       : h.group.style({ clip: { ...glass, radius: glass.height * 0.04 } }).children(
