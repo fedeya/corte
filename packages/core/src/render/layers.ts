@@ -31,19 +31,22 @@ export interface Layer {
   readonly opacity?: number
 }
 
+type Resolved = Layer | { readonly textures: NativeShader["inputs"] }
+
 /**
- * A frame's layers, drawn: `resolveLayers` makes them, and renderers show each in place of its
+ * A frame's layers and batches, resolved: `resolveLayers` makes them, and renderers show each in place of its
  * group's children. Keyed by where each layer group is in the frame.
  *
  * @category models
  */
-export type Layers = ReadonlyMap<string, Layer>
+export type Layers = ReadonlyMap<string, Resolved>
 
 export const noLayers: Layers = new Map()
 
 // Layers: groups drawn to pixels of their own, which the frame then shows as images.
 
 const hasBitmaps = (node: Drawn.Node): boolean =>
+  node._tag === "Instances" ||
   node._tag === "Pixels" ||
   (node._tag === "Group" &&
     (node.layer !== undefined || node.children.some(hasBitmaps) || (node.mask?.some(hasBitmaps) ?? false)))
@@ -58,6 +61,7 @@ type Placement =
       /** From the layer's own coordinates to the frame's pixels. */
       readonly toFrame: Geometry.Affine
     }
+  | { readonly kind: "textures"; readonly node: Drawn.Instances; readonly path: string }
   | {
       readonly kind: "pixels"
       readonly node: Drawn.Pixels
@@ -74,6 +78,7 @@ const layersIn = (root: Drawn.Group, fonts: Metrics.Fonts): ReadonlyArray<Placem
   // that paints nothing.
   const visit = (node: Drawn.Node, path: string, outside: Geometry.Affine, seen: Geometry.Bounds | undefined): void => {
     if (Geometry.fadedOut(node)) return
+    if (node._tag === "Instances" && node.placements.length > 0) found.push({ kind: "textures", node, path })
     if (node._tag === "Pixels") found.push({ kind: "pixels", node, path, toFrame: outside })
     if (node._tag !== "Group") return
     const inside = Geometry.compose(outside, Geometry.affineOf(node))
@@ -261,7 +266,7 @@ const layerWithin =
 
 /** An input's frame: its root is the input, and its children are the input's. */
 const inputWithin =
-  ({ path }: PixelsPlacement, index: number): Within =>
+  ({ path }: { readonly path: string }, index: number): Within =>
   (inner) =>
     Geometry.inputPath(path, index) + inner.slice(Geometry.rootPath.length)
 
@@ -320,6 +325,7 @@ export type { NativeFilter } from "../internal/filters.ts"
  * `layer` and `pixels` make the href of a layer's picture and of a pixels node's from what it gave.
  */
 interface Resolver<A, E> {
+  readonly checkTextures?: boolean
   readonly frame: (frame: Drawn.Frame, layers: Layers) => Effect.Effect<A, E>
   readonly exposures: (
     frame: Drawn.Frame,
@@ -370,13 +376,10 @@ const resolveWith = <A, E>(scene: Drawn.Frame, fonts: Metrics.Fonts, resolver: R
           Effect.flatMap((layers) => resolver.frame(inner, layers)),
           Effect.mapError(rebased(within)),
         )
-      const drawn = new Map<string, Layer>()
+      const drawn = new Map<string, Resolved>()
       for (const placement of placements) {
-        if (placement.kind === "pixels") {
-          const { node } = placement
-          const plan = planPixels(placement, frame)
-          if (plan === undefined) continue
-          const inputs = (node.inputs ?? []).map((input, index) => ({
+        if (placement.kind !== "layer") {
+          const inputs = (placement.node.inputs ?? []).map((input, index) => ({
             input,
             within: inputWithin(placement, index),
             scene: Drawn.Frame({
@@ -388,6 +391,29 @@ const resolveWith = <A, E>(scene: Drawn.Frame, fonts: Metrics.Fonts, resolver: R
               }),
             }),
           }))
+          const resolveInputs = () =>
+            Effect.forEach(inputs, ({ input, within, scene }) =>
+              resolve(scene).pipe(
+                Effect.map((layers) => ({ name: input.name, scene, layers })),
+                Effect.mapError(rebased(within)),
+              ),
+            )
+          if (placement.kind === "textures") {
+            const textures = yield* resolveInputs()
+            if (resolver.checkTextures) {
+              yield* Effect.forEach(
+                textures,
+                ({ scene, layers }, i) =>
+                  resolver.frame(scene, layers).pipe(Effect.mapError(rebased(inputWithin(placement, i)))),
+                { discard: true },
+              )
+            }
+            drawn.set(placement.path, { textures })
+            continue
+          }
+          const { node } = placement
+          const plan = planPixels(placement, frame)
+          if (plan === undefined) continue
           const shader = resolver.nativeShader
           const program = shader === undefined ? undefined : yield* shader.bind(node)
           const space = program === undefined ? resolver.nativeSpace : undefined
@@ -395,12 +421,7 @@ const resolveWith = <A, E>(scene: Drawn.Frame, fonts: Metrics.Fonts, resolver: R
             space === undefined ? undefined : yield* space.bind(node, { width: plan.columns, height: plan.rows })
           let href: string
           if (shader !== undefined && program !== undefined) {
-            const drawnInputs = yield* Effect.forEach(inputs, ({ input, within, scene }) =>
-              resolve(scene).pipe(
-                Effect.map((layers) => ({ name: input.name, scene, layers })),
-                Effect.mapError(rebased(within)),
-              ),
-            )
+            const drawnInputs = yield* resolveInputs()
             href = shader.register({ ...plan, program, inputs: drawnInputs })
           } else if (space !== undefined && spaceBinding !== undefined) {
             const drawnInputs = yield* Effect.forEach(inputs, ({ within, scene }, index) =>
@@ -723,6 +744,7 @@ const hasText = (node: Drawn.Node): boolean => {
       return node.fontSize > 0
     case "Group":
       return node.children.some(hasText) || (node.mask?.some(hasText) ?? false)
+    case "Instances":
     case "Pixels":
       return node.inputs?.some((input) => input.children.some(hasText)) ?? false
     default:
@@ -752,7 +774,8 @@ const checkNode = Effect.fnUntraced(function* (
               checkNode(child, fonts, layers, Geometry.maskPath(path, index), childSight),
             )).filter((box) => box !== undefined)
       if (masks !== undefined && masks.length === 0) return undefined
-      const layer = layers.get(path)
+      const found = layers.get(path)
+      const layer = found !== undefined && "href" in found ? found : undefined
       const placed = layer !== undefined ? [] : (node.order ?? node.children.map((_, index) => index))
       const drawnChildren =
         layer !== undefined
@@ -806,9 +829,13 @@ const checkNode = Effect.fnUntraced(function* (
     case "Image":
     case "Video":
       return Geometry.rectBox(node, node.opacity, sight)
+    case "Instances": {
+      const bounds = Geometry.boundsOf(node, fonts)
+      return bounds === undefined ? undefined : Geometry.visible(sight, bounds, node.opacity)
+    }
     case "Pixels": {
       const drawn = layers.get(path)
-      if (drawn === undefined) return undefined
+      if (drawn === undefined || "textures" in drawn) return undefined
       return Geometry.visible(
         sight,
         { left: drawn.x, top: drawn.y, right: drawn.x + drawn.width, bottom: drawn.y + drawn.height },
@@ -842,6 +869,7 @@ export const checkTextWithoutFont = Effect.fnUntraced(function* ({
       view: { left: 0, top: 0, right: frame.width, bottom: frame.height },
     }).pipe(Effect.asVoid)
   const layers = yield* resolveWith<void, FontCheckError | Pixels.SourceError>(scene, fonts, {
+    checkTextures: true,
     frame: check,
     exposures: (_, samples) => Effect.all(samples, { discard: true }),
     reach: reachOf(filters),

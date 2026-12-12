@@ -264,6 +264,29 @@ export const contentOf = (
  */
 export const boundsOf = (node: Drawn.Node, fonts: Metrics.Fonts): Bounds | undefined => {
   switch (node._tag) {
+    case "Instances": {
+      const textures = new Map(node.inputs.map((input) => [input.name, input]))
+      const clip = { left: node.x, top: node.y, right: node.x + node.width, bottom: node.y + node.height }
+      let bounds: Bounds | undefined
+      for (const { x, y, scale = 1, rotation = 0, opacity, texture } of node.placements) {
+        if (opacity === 0 || scale === 0) continue
+        const input = texture === undefined ? node.inputs[0] : textures.get(texture)
+        if (input === undefined) continue
+        const angle = (rotation * Math.PI) / 180
+        const c = Math.abs(Math.cos(angle) * scale) / 2
+        const s = Math.abs(Math.sin(angle) * scale) / 2
+        const w = c * input.width + s * input.height
+        const h = c * input.height + s * input.width
+        const box = meet(clip, {
+          left: node.x + x - w,
+          top: node.y + y - h,
+          right: node.x + x + w,
+          bottom: node.y + y + h,
+        })
+        if (box !== undefined) bounds = bounds === undefined ? box : hull(bounds, box)
+      }
+      return bounds
+    }
     case "Rect":
     case "Image":
     case "Video":

@@ -33,6 +33,8 @@ export interface Laid {
   readonly node: string
   /** What it is: its tag in the scene IR, `Group`, `Text`, `Image`, and so on. */
   readonly kind: Scene.Node["_tag"]
+  /** Number of placements in this batch before clipping or fading individual copies. */
+  readonly copies?: number
   /** The identifier a geometry reference can target. */
   readonly id?: string
   /** The oriented box, in corner order, and its enclosing rectangle in frame or texture pixels. */
@@ -294,6 +296,7 @@ export const layout = (scene: Scene.Frame, fonts: Metrics.Fonts, sizes: Layout.S
       add({
         node: path,
         kind: source?._tag ?? node._tag,
+        ...(node._tag === "Instances" ? { copies: node.placements.length } : {}),
         box,
         ...(node._tag === "Path" && source?._tag === "LinkedPath" ? { path: { d: node.d, transform: outside } } : {}),
         ...(node._tag === "Image" || node._tag === "Video"
@@ -310,7 +313,7 @@ export const layout = (scene: Scene.Frame, fonts: Metrics.Fonts, sizes: Layout.S
       })
       // A texture draws what it holds to pixels of its own, cut at its edges; what the clips around
       // the node hide whole shows none of them.
-      if (node._tag === "Pixels" && box !== undefined) {
+      if ((node._tag === "Pixels" || node._tag === "Instances") && box !== undefined) {
         node.inputs?.forEach(({ name, width, height, children }, input) => {
           // As the frame's own, its boxes aren't cut at its edges, so what runs past them shows.
           const into = { node: path, name, width, height }

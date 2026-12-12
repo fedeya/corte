@@ -6,7 +6,16 @@ import type * as Scene from "../scene.ts"
 import { component, countingTextures, type Drawn, type Elements, viewProp } from "./elements.ts"
 import type { Provided } from "./shared.ts"
 
-export { component, type Drawn, type DrawnInput, type Elements, type FilterInput, type H, name } from "./elements.ts"
+export {
+  component,
+  type Drawn,
+  type DrawnInput,
+  type Elements,
+  type FilterInput,
+  type TextureInput,
+  type H,
+  name,
+} from "./elements.ts"
 export {
   at,
   during,

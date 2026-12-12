@@ -782,12 +782,28 @@ class VideoClip<Msg, R = never> extends View.ElementBuilder<Msg, R> {
   }
 }
 
-/**
- * Pixels drawn by a declared source, filling its box: `h.pixels.source(Rings.with({ phase }))`.
- * Its children are `h.texture`s, drawn first and handed to the source by name.
- */
-class Pixels<Msg, R = never> extends Holder<Msg, R> {
-  declare readonly "~With"?: Pixels<Msg, R | this["~Add"]>
+/** A texture, a view or slot that supplies one, or a hole in a list of textures. @category views */
+export type TextureInput<Msg = never, R = Provided> =
+  | Texture<Msg, R>
+  | View.Child<Msg, R>
+  | View.Outlet
+  | View.Element<Msg, R>
+  | false
+  | null
+  | undefined
+type Textures<Msg> = TextureInput<Msg, unknown> | ReadonlyArray<TextureInput<Msg, unknown>>
+
+class Textured<Msg, R = never> extends View.ElementBuilder<Msg, R> {
+  declare readonly "~With"?: Textured<Msg, R | this["~Add"]>
+
+  /** Textures to draw once each. A view or slot can supply a texture too. */
+  children<This, const C extends ReadonlyArray<Textures<Msg>>>(
+    this: This,
+    ...inputs: C
+  ): View.WithRequirements<This, View.Requirements<C[number]>>
+  children(...inputs: ReadonlyArray<View.Input<Msg, unknown>>): unknown {
+    return withDrawings(this, inputs)
+  }
 
   /** Identifies its box for `Video.ref`. */
   id(id: string): this {
@@ -802,14 +818,47 @@ class Pixels<Msg, R = never> extends Holder<Msg, R> {
     return merge(super.key(key), { key })
   }
 
-  /** What draws them: a source the film declares, with its params, as `Rings.with({ phase })` gives it. */
-  source(source: Scene.PixelsSource): this {
-    return merge(this, source)
-  }
-
   /** Where its box goes and how big it is: without a size, it fills its group, as a shape. */
   geometry(geometry: GeometryInput): this {
     return place(this, geometry)
+  }
+}
+
+/** Many copies of one or more textures. Its box clips the copies and fills its group by default. */
+class Instances<Msg, R = never> extends Textured<Msg, R> {
+  declare readonly "~With"?: Instances<Msg, R | this["~Add"]>
+
+  /** Each copy's center in this box, in drawing order. Give a texture name when drawing several. */
+  placements(placements: ReadonlyArray<Scene.Placement>): this {
+    return merge(this, { placements })
+  }
+
+  /** Sampling and blendCopies apply to individual copies. Other effects apply to the batch. */
+  style(style: EffectsInput & Input<typeof Scene.InstancesStyle>): this {
+    return merge(this, style)
+  }
+}
+
+// The first texture completes the batch. A slot or a view may supply it, so check names and
+// nonemptiness again in the scene. Like Needs, keep the other setters available in any order.
+interface Batch<Msg> {
+  key(key: string): this
+  id(id: string): this
+  geometry(geometry: GeometryInput): this
+  style(style: EffectsInput & Input<typeof Scene.InstancesStyle>): this
+  placements(placements: ReadonlyArray<Scene.Placement>): this
+  children<const C extends readonly [Textures<Msg>, ...Array<Textures<Msg>>]>(
+    ...inputs: C
+  ): View.WithRequirements<Instances<Msg>, View.Requirements<C[number]>>
+}
+
+/** Pixels drawn by a declared source, filling its box: `h.pixels.source(Rings.with({ phase }))`. */
+class Pixels<Msg, R = never> extends Textured<Msg, R> {
+  declare readonly "~With"?: Pixels<Msg, R | this["~Add"]>
+
+  /** What draws them: a source the film declares, with its params, as `Rings.with({ phase })` gives it. */
+  source(source: Scene.PixelsSource): this {
+    return merge(this, source)
   }
 
   /** How finely the source draws (`resolution`), how its pixels scale (`sampling`), and how they fade and move. */
@@ -819,7 +868,7 @@ class Pixels<Msg, R = never> extends Holder<Msg, R> {
 }
 
 /**
- * A texture for the source of the `h.pixels` it's in: its children drawn to pixels of their own,
+ * A texture for `h.pixels` or `h.instances`: its children drawn to pixels of their own,
  * `width` by `height`, under its name. A 3D source paints a thing with it as with any texture:
  * `h.pixels.source(World.with(world)).children(h.texture.name("screen").geometry({ width: 1080, height: 1920 }).children(...))`.
  */
@@ -936,6 +985,7 @@ interface Tags<Msg> {
   readonly span: Span<Msg>
   readonly image: Needs<Image<Msg>, "source">
   readonly video: Needs<VideoClip<Msg>, "source" | "time", { readonly clip: "source" | "time" }>
+  readonly instances: Needs<Batch<Msg>, "placements">
   readonly pixels: Needs<Pixels<Msg>, "source">
   readonly texture: Needs<Texture<Msg>, "name" | "geometry">
 }
@@ -963,6 +1013,7 @@ const vocabulary: View.Vocabulary<Elements> = {
     span: new Span("tspan"),
     image: new Image("image"),
     video: new VideoClip("video"),
+    instances: new Instances("instances"),
     pixels: new Pixels("pixels"),
     texture: new Texture("texture"),
   },

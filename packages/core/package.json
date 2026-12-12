@@ -24,6 +24,7 @@
     "./Movie": "./src/render/movie.ts",
     "./Path": "./src/path.ts",
     "./Pixels": "./src/pixels.ts",
+    "./Points": "./src/points.ts",
     "./Rasterizer": "./src/render/rasterizer.ts",
     "./Replay": "./src/effect-ui/replay.ts",
     "./Rig2D": "./src/rig-2d.ts",

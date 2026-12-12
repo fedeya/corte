@@ -113,6 +113,7 @@ const partsLine = (parts: ReadonlyArray<CliMeasure.Part>, divisor = 1, most = 4)
 const contentsLine = (contents: Contents.Contents) =>
   [
     `${contents.nodes} nodes`,
+    ...(contents.copies === undefined ? [] : [`${contents.copies} copies`]),
     ...(contents.blurs === undefined ? [] : [`${contents.blurs} blurs (widest ${contents.widestBlur ?? 0})`]),
     ...(contents.shadows === undefined ? [] : [`${contents.shadows} shadows`]),
     ...(contents.masks === undefined ? [] : [`${contents.masks} masks`]),

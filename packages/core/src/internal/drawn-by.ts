@@ -2,6 +2,8 @@
 // frames from the nodes its views drew, and where it copies one (a nest placed, a group rebuilt) it
 // carries what the node started along, so what drew a node holds through shots, transitions,
 // overlays and nests. A WeakMap keeps it off the scene IR, which knows nothing of views.
+import * as Arr from "effect/Array"
+import * as Cause from "effect/Cause"
 import * as Predicate from "effect/Predicate"
 import type * as Scene from "../scene.ts"
 
@@ -57,7 +59,11 @@ export const remember = (
     if (Predicate.hasProperty(raw, "children")) each(raw.children, decoded.children)
     if (Predicate.hasProperty(raw, "mask")) each(raw.mask, decoded.mask)
   }
-  if (decoded._tag === "Pixels" && Predicate.hasProperty(raw, "inputs") && Array.isArray(raw.inputs)) {
+  if (
+    (decoded._tag === "Pixels" || decoded._tag === "Instances") &&
+    Predicate.hasProperty(raw, "inputs") &&
+    Array.isArray(raw.inputs)
+  ) {
     const inputs: ReadonlyArray<unknown> = raw.inputs
     decoded.inputs?.forEach((input, index) => {
       const rawInput = inputs[index]
@@ -85,3 +91,10 @@ export const ownerOf = (node: Scene.Node): string | undefined => owners.get(node
 
 /** The view instances `node` starts, outermost first. */
 export const of = (node: Scene.Node): ReadonlyArray<Instance> => started.get(node) ?? []
+
+/** Rebuild texture children without losing either the owning view or the nonempty batch invariant. */
+export const withInputs = (node: Scene.Pixels | Scene.Instances, inputs: ReadonlyArray<Scene.PixelsInput>) => {
+  if (node._tag === "Pixels") return carry(node, { ...node, inputs })
+  if (!Arr.isReadonlyArrayNonEmpty(inputs)) throw new Cause.IllegalArgumentError("An instance batch lost its textures")
+  return carry(node, { ...node, inputs })
+}

@@ -11,8 +11,8 @@ use std::sync::{Arc, Condvar, Mutex, MutexGuard, OnceLock, PoisonError};
 use corte_space as _;
 
 use napi::bindgen_prelude::{
-    AsyncTask, Buffer, BufferSlice, Error, Float32Array, Result, ToNapiValue, TypeName, Uint8Array,
-    Unknown,
+    AsyncTask, Buffer, BufferSlice, Error, Float32Array, Float64Array, Result, ToNapiValue,
+    TypeName, Uint8Array, Unknown,
 };
 use napi::{Env, JsValue, Task, ValueType, sys};
 use napi_derive::napi;
@@ -31,6 +31,13 @@ fn failure(error: anyhow::Error) -> Error {
 #[napi]
 pub fn path_region(d: String, even_odd: bool) -> Result<String> {
     path_geometry::region(&d, even_odd).map_err(failure)
+}
+
+#[napi]
+pub fn path_membership(d: String, points: Float64Array) -> Result<Uint8Array> {
+    path_geometry::membership(&d, &points)
+        .map(Uint8Array::from)
+        .map_err(failure)
 }
 
 #[napi]
