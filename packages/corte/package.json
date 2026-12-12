@@ -54,6 +54,7 @@
     "./Movie": "./src/Movie.ts",
     "./Path": "./src/Path.ts",
     "./Pixels": "./src/Pixels.ts",
+    "./Points": "./src/Points.ts",
     "./Rasterizer": "./src/Rasterizer.ts",
     "./Replay": "./src/Replay.ts",
     "./Rig2D": "./src/Rig2D.ts",

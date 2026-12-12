@@ -9,6 +9,7 @@ export interface Contents {
   /** Every node in it, groups included. */
   readonly nodes: number
   readonly shapes?: number
+  readonly copies?: number
   readonly texts?: number
   readonly images?: number
   readonly videos?: number
@@ -29,6 +30,7 @@ export interface Contents {
 export const contents = (scene: Drawn.Frame): Contents => {
   let nodes = 0
   let shapes = 0
+  let copies = 0
   let texts = 0
   let images = 0
   let videos = 0
@@ -58,6 +60,10 @@ export const contents = (scene: Drawn.Frame): Contents => {
       case "Video":
         videos++
         return
+      case "Instances":
+        copies += node.placements.length
+        for (const input of node.inputs) input.children.forEach(visit)
+        return
       case "Pixels":
         sources.set(node.source, (sources.get(node.source) ?? 0) + Math.round(node.width * node.height))
         for (const input of node.inputs ?? []) input.children.forEach(visit)
@@ -83,6 +89,7 @@ export const contents = (scene: Drawn.Frame): Contents => {
   visit(scene.root)
   return {
     nodes,
+    ...(copies === 0 ? {} : { copies }),
     ...(shapes === 0 ? {} : { shapes }),
     ...(texts === 0 ? {} : { texts }),
     ...(images === 0 ? {} : { images }),

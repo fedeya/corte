@@ -151,6 +151,7 @@ const walk = (node: Scene.Node, needs: Needs): void => {
       for (const child of node.children) walk(child, needs)
       for (const child of node.mask ?? []) walk(child, needs)
       return
+    case "Instances":
     case "Pixels":
       for (const input of node.inputs ?? []) for (const child of input.children) walk(child, needs)
       return

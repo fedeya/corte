@@ -1,6 +1,6 @@
 import { expect, it } from "@effect/vitest"
 import { Effect, Schema } from "effect"
-import { Scene } from "corte-video"
+import { Scene, Video, VideoUI } from "corte-video"
 import { skia, services } from "../../../tests/support.ts"
 
 const describe = Scene.Node.match({
@@ -13,6 +13,7 @@ const describe = Scene.Node.match({
   TextPath: ({ text, path }) => `the text ${text} along ${path.d}`,
   Image: ({ asset }) => `the image ${asset}`,
   Video: ({ asset, time }) => `the video ${asset} at ${time}`,
+  Instances: ({ placements }) => `${placements.length} copies`,
   Pixels: ({ source }) => `the source ${source}`,
 })
 
@@ -102,7 +103,7 @@ it.effect("refuses a frame of another version, and names the tags a node could h
     const decode = (node: unknown) =>
       Effect.flip(Scene.decode({ version: 3, width: 8, height: 8, root: { _tag: "Group", children: [node] } }))
     expect((yield* decode({ kind: "rect", paint: { x: 0, y: 0, width: 8, height: 8 } })).message).toBe(
-      "Expected a node, whose _tag is Group, Rect, Ellipse, Path, LinkedPath, Text, TextPath, Image, Video or Pixels\n" +
+      "Expected a node, whose _tag is Group, Rect, Ellipse, Path, LinkedPath, Text, TextPath, Image, Video, Pixels or Instances\n" +
         '  at ["root"]["children"][0]',
     )
     // A node with a tag it has says what's wrong in it.
@@ -186,4 +187,25 @@ it.effect("draws a shape whose fill is undefined without a fill", () =>
     expect(drawn.at(10, 30)).toEqual([255, 255, 255])
     expect(drawn.at(30, 30)).toEqual([0, 0, 0])
   }).pipe(Effect.provide(services)),
+)
+
+it.effect("requires a drawing for a batch and validates dynamic texture children", () =>
+  Effect.gen(function* () {
+    const missing = Video.view<"Missing">({
+      name: "Missing",
+      // @ts-expect-error A list of placements needs at least one texture.
+      view: (h) => h.group(h.instances.placements([])),
+    })
+    const shape = Video.view<"Shape">({
+      name: "Shape",
+      // @ts-expect-error Only textures can supply the artwork.
+      view: (h) => h.group(h.instances.placements([]).children(h.ellipse)),
+    })
+    const size = { width: 10, height: 10 }
+    expect((yield* Effect.flip(VideoUI.prerender(missing, {}, size))).message).toContain("at least one h.texture")
+    expect((yield* Effect.flip(VideoUI.prerender(shape, {}, size))).message).toContain("only contain textures")
+    // @ts-expect-error A batch constructed directly has the same requirement.
+    const empty = Scene.Instances({ inputs: [], placements: [] })
+    expect((yield* Effect.flip(Schema.decodeEffect(Scene.Instances)(empty))).message).toContain("inputs")
+  }),
 )

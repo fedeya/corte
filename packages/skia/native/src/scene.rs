@@ -52,6 +52,17 @@ pub enum Node {
         path: Option<crate::lettering::Curve>,
     },
     Image(PlacedImage),
+    Instances {
+        x: f32,
+        y: f32,
+        width: f32,
+        height: f32,
+        opacity: Option<f32>,
+        sampling: Option<Sampling>,
+        blend_copies: Option<Blend>,
+        inputs: Vec<ShaderInput>,
+        placements: Vec<Placement>,
+    },
     LayerInput {
         width: i32,
         height: i32,
@@ -383,6 +394,7 @@ pub struct Adjust {
 #[serde(rename_all = "kebab-case")]
 pub enum Blend {
     Normal,
+    Plus,
     Multiply,
     Screen,
     Overlay,
@@ -403,6 +415,7 @@ impl Blend {
     fn mode(self) -> BlendMode {
         match self {
             Self::Normal => BlendMode::SrcOver,
+            Self::Plus => BlendMode::Plus,
             Self::Multiply => BlendMode::Multiply,
             Self::Screen => BlendMode::Screen,
             Self::Overlay => BlendMode::Overlay,
@@ -707,6 +720,42 @@ pub enum LayerFilters {
     SkSL {
         passes: Vec<runtime_shader::Program>,
     },
+}
+
+#[derive(Deserialize)]
+pub struct Placement(f32, f32, f32, f32, u32, usize);
+
+// Pack rows of textures, leaving a transparent texel on each side for linear sampling.
+// Start another page rather than limit how many textures a film can use. A single oversized
+// texture gets its own page, subject to the backend's ordinary surface limits.
+fn atlas_layout(inputs: &[ShaderInput]) -> Result<(Vec<(i32, i32)>, Vec<(usize, Rect)>)> {
+    let mut pages = vec![(0, 0)];
+    let mut sprites = Vec::with_capacity(inputs.len());
+    let (mut x, mut y, mut row) = (0, 0, 0);
+    for input in inputs {
+        let (w, h) = (input.width, input.height);
+        anyhow::ensure!(
+            (1..=16384).contains(&w) && (1..=16384).contains(&h),
+            "texture size {w}×{h} is outside 1…16384"
+        );
+        if x + w + 2 > 4096 {
+            x = 0;
+            y += row;
+            row = 0;
+        }
+        if y + h + 2 > 4096 && (x != 0 || y != 0) {
+            pages.push((0, 0));
+            (x, y, row) = (0, 0, 0);
+        }
+        let page = pages.len() - 1;
+        let rect = Rect::from_xywh((x + 1) as f32, (y + 1) as f32, w as f32, h as f32);
+        sprites.push((page, rect));
+        x += w + 2;
+        row = row.max(h + 2);
+        pages[page].0 = pages[page].0.max(x);
+        pages[page].1 = y + row;
+    }
+    Ok((pages, sprites))
 }
 
 #[derive(Deserialize)]
@@ -1282,6 +1331,105 @@ impl Node {
         retained: &RefCell<Vec<Box<dyn Any>>>,
     ) -> Result<()> {
         match self {
+            Self::Instances {
+                x,
+                y,
+                width,
+                height,
+                opacity,
+                sampling,
+                blend_copies,
+                inputs,
+                placements,
+            } => {
+                if placements.is_empty() || *width <= 0. || *height <= 0. {
+                    return Ok(());
+                }
+                let (sizes, sprites) = atlas_layout(inputs)?;
+                let mut surfaces = Vec::with_capacity(sizes.len());
+                for size in sizes {
+                    let mut surface = runtime_shader::surface(gpu_canvas, size)
+                        .context("could not allocate a texture atlas")?;
+                    surface.canvas().clear(Color::TRANSPARENT);
+                    surfaces.push(surface);
+                }
+                for (input, (page, rect)) in inputs.iter().zip(&sprites) {
+                    let target = surfaces[*page].canvas();
+                    let saved = target.save();
+                    target.clip_rect(rect, ClipOp::Intersect, false);
+                    target.translate((rect.left, rect.top));
+                    input
+                        .root
+                        .draw(target, frame, gpu_canvas, gpu_context, retained)?;
+                    target.restore_to_count(saved);
+                }
+                let sheets: Vec<_> = surfaces.iter_mut().map(|s| s.image_snapshot()).collect();
+                let mut paint = Paint::default();
+                let mode = blend_copies.map_or(BlendMode::SrcOver, Blend::mode);
+                paint.set_blend_mode(mode);
+                let filter = if matches!(sampling, Some(Sampling::Pixelated)) {
+                    sk::FilterMode::Nearest
+                } else {
+                    sk::FilterMode::Linear
+                };
+                let saved = canvas.save();
+                canvas.translate((*x, *y));
+                let clip = Rect::from_wh(*width, *height);
+                canvas.clip_rect(clip, ClipOp::Intersect, false);
+                if mode != BlendMode::SrcOver || opacity.unwrap_or(1.) != 1. {
+                    canvas.save_layer_alpha_f(clip, opacity.unwrap_or(1.));
+                }
+                let mut transforms = Vec::with_capacity(placements.len());
+                let mut colors = Vec::with_capacity(placements.len());
+                let mut rects = Vec::with_capacity(placements.len());
+                let mut current = 0;
+                // Only split at page changes, never sort translucent copies by texture.
+                for &Placement(cx, cy, scale, degrees, argb, index) in placements {
+                    if scale == 0. || argb >> 24 == 0 {
+                        continue;
+                    }
+                    let &(page, rect) = sprites
+                        .get(index)
+                        .context("unknown texture in instance batch")?;
+                    if page != current && !rects.is_empty() {
+                        canvas.draw_atlas(
+                            &sheets[current],
+                            &transforms,
+                            &rects,
+                            colors.as_slice(),
+                            BlendMode::Modulate,
+                            filter,
+                            None,
+                            Some(&paint),
+                        );
+                        transforms.clear();
+                        rects.clear();
+                        colors.clear();
+                    }
+                    current = page;
+                    transforms.push(sk::RSXform::from_radians(
+                        scale,
+                        degrees.to_radians(),
+                        (cx, cy),
+                        (rect.width() * 0.5, rect.height() * 0.5),
+                    ));
+                    rects.push(rect);
+                    colors.push(Color::new(argb));
+                }
+                if !rects.is_empty() {
+                    canvas.draw_atlas(
+                        &sheets[current],
+                        &transforms,
+                        &rects,
+                        colors.as_slice(),
+                        BlendMode::Modulate,
+                        filter,
+                        None,
+                        Some(&paint),
+                    );
+                }
+                canvas.restore_to_count(saved);
+            }
             Self::Shader {
                 image,
                 columns,

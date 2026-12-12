@@ -70,6 +70,15 @@ pub fn region(d: &str, even_odd: bool) -> Result<String> {
     )
 }
 
+// A whole batch shares the parsed, resolved outline, including its holes.
+pub fn membership(d: &str, points: &[f64]) -> Result<Vec<u8>> {
+    let path = read(d, FillRule::Nonzero, &mut Coordinates::default())?;
+    Ok(points
+        .chunks_exact(2)
+        .map(|p| u8::from(path.contains((p[0] as f32, p[1] as f32))))
+        .collect())
+}
+
 pub fn combine(left: &str, right: &str, operation: &str) -> Result<String> {
     let op = match operation {
         "union" => PathOp::Union,

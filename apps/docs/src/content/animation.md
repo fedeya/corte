@@ -233,3 +233,53 @@ export const Handheld = Video.view({
   },
 })
 ```
+
+## Many copies of a drawing
+
+Use `h.instances` when copies share artwork. Give it the centers in its own box, in drawing order. Each texture is drawn once per batch per frame at the size you give it. The renderer packs the textures together and draws the copies in order, clipping them to the batch's box. A white texture takes the color of its tint. Rotation is clockwise in degrees and scale is uniform about the center.
+
+```ts
+import { Animation, Points, Video } from "corte-video"
+
+const grid = Points.grid({ columns: 32, rows: 18, spacing: 40 })
+
+export const Ripple = Video.view({
+  name: "Ripple",
+  reads: { time: Video.Time },
+  view: (h) => {
+    const dots = grid.map(({ id, x, y }) => ({
+      id, x, y,
+      scale: 1 + 0.5 * Math.sin(x / 80 + y / 60 - 5 * h.reads.time.age),
+      tint: Animation.random(7, id) < 0.5 ? "gold" : "tomato",
+    }))
+    return h.group(
+      h.instances.placements(dots).children(
+        h.texture.name("dot").geometry({ width: 20, height: 20 }).children(h.ellipse.style({ fill: "white" })),
+      ),
+    )
+  },
+})
+```
+
+`Points.along(path, { spacing: 10 })` gives positions and unit tangents. Turn a copy to follow its tangent with `Math.atan2(tangent.y, tangent.x) * 180 / Math.PI`. For a filled region such as a text cluster's outline, `Points.inside(region, { spacing: 3 })` keeps grid points inside the ink. `Points.scatter(region, { count: 500, seed: 4 })` samples random positions and returns a Result because an empty or very sparse fill can run out of attempts.
+
+### Births and lifetimes
+
+`Animation.emit` gives the births alive at the requested time. For a moving source, sample its position at `born`. For its motion since birth, use `life.age` in seconds. Each birth keeps its own `id` as older ones leave.
+
+```ts
+import { Animation, Video } from "corte-video"
+
+export const sparks = (now: Video.Now) =>
+  Animation.emit(now, { during: { length: "2 seconds" }, perSecond: 800, lifetime: "1 second" })
+    .map(({ id, born, life }) => ({
+      id,
+      x: 100 + 400 * born.age + (Animation.random(9, id) - 0.5) * 160 * life.age,
+      y: 300 - 350 * life.age + 400 * life.age ** 2,
+      opacity: 1 - Animation.progress(life),
+    }))
+```
+
+Pass these to `h.instances.placements(sparks(now))`. For a burst use `{ at: "1 second", count: 500, lifetime: "1 second" }`. For several textures set each copy's `texture` to its name. Use `.style({ blendCopies: "plus" })` to add their light together before compositing the batch.
+
+A seek visits only births within the longest possible lifetime, up to a million candidates. A variable lifetime supplies that bound as `{ max, duration }`. Motion is a pure calculation at the frame being drawn. There is no simulation to replay or state shared between frames. The cost of preparing and drawing the placements still grows with their count. Use `corte frame --json` to see the count and bounds of each batch.

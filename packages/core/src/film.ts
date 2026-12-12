@@ -2412,18 +2412,16 @@ const prepare = Effect.fnUntraced(function* <E, R, Sources extends Pixels.Any, C
       switch (given._tag) {
         case "Group":
           return group(given, around, boxes)
-        case "Pixels":
-          return given.inputs === undefined
-            ? Effect.succeed(given)
-            : Effect.map(
-                Effect.forEach(given.inputs, (input) =>
-                  Effect.map(
-                    Effect.forEach(input.children, (child) => node(child, around, boxes)),
-                    (children) => ({ ...input, children }),
-                  ),
-                ),
-                (inputs) => DrawnBy.carry(given, { ...given, inputs }),
-              )
+        case "Instances":
+        case "Pixels": {
+          const replace = (input: Scene.PixelsInput) =>
+            Effect.map(
+              Effect.forEach(input.children, (child) => node(child, around, boxes)),
+              (children) => ({ ...input, children }),
+            )
+          if (given.inputs === undefined) return Effect.succeed(given)
+          return Effect.map(Effect.forEach(given.inputs, replace), (inputs) => DrawnBy.withInputs(given, inputs))
+        }
         case "Video": {
           const nested = nestPictures.get(given.asset)
           if (nested === undefined) return Effect.succeed(given)

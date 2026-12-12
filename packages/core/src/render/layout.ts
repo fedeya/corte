@@ -211,7 +211,8 @@ const originOf = (origin: Scene.Origin | undefined, width: number, height: numbe
   return { x: axis(origin.x, width), y: axis(origin.y, height) }
 }
 /** What has no content to size it: it fills its room, as SwiftUI's shapes do. */
-const isShape = (node: Scene.Node) => node._tag === "Rect" || node._tag === "Ellipse" || node._tag === "Pixels"
+const isShape = (node: Scene.Node) =>
+  node._tag === "Rect" || node._tag === "Ellipse" || node._tag === "Pixels" || node._tag === "Instances"
 /** Whether it fills along an axis: said, or a shape without a size there. */
 const fills = (node: BoxNode, axis: Axis) =>
   node[axis] === "fill" || (isShape(node) && node[axis] === undefined && node.aspect === undefined)
@@ -329,6 +330,7 @@ const kindOf: Record<Scene.Node["_tag"], string> = {
   Image: "image",
   Video: "video",
   Pixels: "pixels",
+  Instances: "instances",
 }
 
 /** How a node is named under its parent: the view it starts, or its kind, index and key. */
@@ -683,6 +685,7 @@ const layFrame = (frame: Scene.Frame, fonts: Metrics.Fonts, sizes: Sizes): Laid 
     switch (node._tag) {
       case "Rect":
       case "Ellipse":
+      case "Instances":
       case "Pixels": {
         const sized = aspectSized(node, own(node, "width", room, where), own(node, "height", room, where), room, where)
         const width = sized.width ?? 0
@@ -842,7 +845,7 @@ const layFrame = (frame: Scene.Frame, fonts: Metrics.Fonts, sizes: Sizes): Laid 
   })
 
   const leafOf = (
-    node: Scene.Rect | Scene.Ellipse | Scene.Pixels | Scene.Image | Scene.Video,
+    node: Scene.Rect | Scene.Ellipse | Scene.Instances | Scene.Pixels | Scene.Image | Scene.Video,
     x: number,
     y: number,
     width: number,
@@ -883,6 +886,7 @@ const layFrame = (frame: Scene.Frame, fonts: Metrics.Fonts, sizes: Sizes): Laid 
           ...(node.sampling === undefined ? {} : { sampling: node.sampling }),
           ...(node.opacity === undefined ? {} : { opacity: node.opacity }),
         }
+      case "Instances":
       case "Pixels": {
         const inputs = node.inputs?.map((input, index) => ({
           name: input.name,
@@ -899,6 +903,20 @@ const layFrame = (frame: Scene.Frame, fonts: Metrics.Fonts, sizes: Sizes): Laid 
             { direction: "overlap", fit: "expand" },
           ),
         }))
+        if (node._tag === "Instances") {
+          return {
+            _tag: "Instances",
+            x,
+            y,
+            width,
+            height,
+            placements: node.placements,
+            inputs: inputs ?? [],
+            sampling: node.sampling,
+            blendCopies: node.blendCopies,
+            opacity: node.opacity,
+          }
+        }
         return {
           _tag: "Pixels",
           source: node.source,

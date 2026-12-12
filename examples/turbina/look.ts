@@ -114,7 +114,7 @@ export const Vane = (h: Video.H, name = "vane") =>
 export const PampaView = (
   h: Video.H,
   world: Space.World<Mesh> | Space.Exposures<Mesh>,
-  textures: ReadonlyArray<Video.Content>,
+  textures: ReadonlyArray<Video.TextureInput>,
   box?: typeof frameBox,
 ) =>
   h.pixels

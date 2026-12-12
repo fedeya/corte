@@ -175,6 +175,13 @@ export interface PixelsInput<Child = Node> {
   readonly order?: ReadonlyArray<number> | undefined
 }
 
+export interface Instances extends Box, Scene.InstancesStyle {
+  readonly _tag: "Instances"
+  readonly inputs: ReadonlyArray<PixelsInput>
+  readonly placements: ReadonlyArray<Scene.Placement>
+  readonly opacity?: number | undefined
+}
+
 export interface Pixels extends Box {
   readonly _tag: "Pixels"
   readonly source: string
@@ -208,7 +215,7 @@ export interface Group {
   readonly children: ReadonlyArray<Node>
 }
 
-export type Node = Group | Rect | Ellipse | Path | Text | TextPath | Image | Video | Pixels
+export type Node = Group | Rect | Ellipse | Path | Text | TextPath | Image | Video | Pixels | Instances
 
 /** A frame laid out: its size and its laid root. */
 export interface Frame {

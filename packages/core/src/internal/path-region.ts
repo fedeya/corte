@@ -9,12 +9,14 @@ export type Operation = "union" | "subtract" | "intersect"
 export type Join = "round" | "bevel" | "miter"
 
 type Region = (d: string, evenOdd: boolean) => string
+type Membership = (d: string, points: Float64Array) => Uint8Array
 type Combine = (left: string, right: string, operation: Operation) => string
 type Offset = (d: string, distance: number, join: Join) => string
 
 const decode = Schema.decodeUnknownEffect(
   Schema.Struct({
     pathRegion: Schema.declare((value): value is Region => Predicate.isFunction(value)),
+    pathMembership: Schema.declare((value): value is Membership => Predicate.isFunction(value)),
     combinePathRegions: Schema.declare((value): value is Combine => Predicate.isFunction(value)),
     offsetPathRegion: Schema.declare((value): value is Offset => Predicate.isFunction(value)),
   }),
