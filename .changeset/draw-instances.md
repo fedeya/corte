@@ -2,6 +2,8 @@
 "corte-video": patch
 ---
 
-Draw many copies of artwork in one `h.instances` batch. Use `Points` to distribute copies on a grid, along a path or inside a region, and `Animation.emit` to sample a burst or a stream at any time. Each texture renders once per batch per frame.
+Repeat a drawing or a 3D component with `h.instances.placements(rows).children(...parts)` in Video and Space. To mix drawings or poses, use `h.instances.variants({ open, closed }).placements(rows)` and set `variant` on each row. Copies share one evaluation of each template per sample. See counts by variant in `corte frame`.
 
-Breaking change for exhaustive matches: handle `Instances` in `Scene.Node` and `"plus"` in `Scene.BlendMode`.
+Use `Points` to distribute copies on a grid, along a path or inside a region, and `Animation.emit` to sample a burst or a stream at any time. In Space, each copy can move, turn, scale, aim, tint and fade a whole group, including its lights.
+
+If you match exhaustively on `Scene.Node` or `Scene.BlendMode`, handle `Instances` and `"plus"`, respectively. When traversing a `Space.Group`, check `"variants" in group` before reading `group.things`. Each named variant has its own `things`.
