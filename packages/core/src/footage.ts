@@ -4,6 +4,7 @@ import * as Effect from "effect/Effect"
 import * as Option from "effect/Option"
 import type * as Scope from "effect/Scope"
 import * as Clips from "./internal/footage-clip.ts"
+import * as Files from "./internal/files.ts"
 import { isNest, type Nest } from "./internal/nest.ts"
 import * as Timeline from "./internal/timeline.ts"
 import * as Moment from "./moment.ts"
@@ -360,20 +361,9 @@ const playing = Effect.fnUntraced(function* (
 /** The video as the film's assets loaded it: one they don't declare, or declare as another file, fails. */
 const declared = Effect.fnUntraced(function* (video: Assets.VideoFile) {
   const loaded = yield* Assets.Assets
-  const found = [...loaded.videos.values()].find(({ id }) => id === video.name)
-  if (found === undefined) {
-    return yield* Timeline.refuse(
-      "footage",
-      `The video "${video.name}" isn't in the film's assets: declare it in assets.videos`,
-    )
-  }
-  if (found.from !== String(video.file)) {
-    return yield* Timeline.refuse(
-      "footage",
-      `"${video.name}" names another video file in assets.videos: make each file once, as a value, and declare that one`,
-    )
-  }
-  return found
+  return yield* Files.declared("video", loaded.videos, video).pipe(
+    Effect.catchTag("UndeclaredAssetError", (error) => Timeline.refuse("footage", error.message)),
+  )
 })
 
 // A span given as a `Duration.Input`, in seconds, when it's a finite one.

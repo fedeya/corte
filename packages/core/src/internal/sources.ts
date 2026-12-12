@@ -20,9 +20,13 @@ export const CheckInputs = Symbol.for("corte/Pixels/checkInputs")
 export declare const InputNames: unique symbol
 export const Owner = Symbol.for("corte/Pixels/owner")
 
+// What a view draws by its value: a source or a filter, or an image or a video file. The film a
+// view is drawn for resolves each one where the view draws it.
+export type Bound = Ready | Assets.ImageFile | Assets.VideoFile
+
 export class Bindings {
-  readonly values: ReadonlyArray<Ready>
-  constructor(values: ReadonlyArray<Ready>) {
+  readonly values: ReadonlyArray<Bound>
+  constructor(values: ReadonlyArray<Bound>) {
     this.values = values
   }
 }
@@ -122,7 +126,9 @@ export const once = <A, E, R>(open: Effect.Effect<A, E, R | Pixels.Platform | Sc
     memoize((film: Preparation["Service"]) => open.pipe(Effect.provide(film.context))),
   )
 
-export type Use = (value: Ready) => Effect.Effect<void, Pixels.SourceError | Assets.AssetError>
+export type Use = (
+  value: Bound,
+) => Effect.Effect<void, Pixels.SourceError | Assets.AssetError | Assets.UndeclaredAssetError>
 export const Using = Context.Reference<Use | undefined>("corte/Pixels/Using", { defaultValue: () => undefined })
 
 export const UseId = "~corte/Pixels/use" as const
