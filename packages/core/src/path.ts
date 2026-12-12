@@ -147,14 +147,19 @@ export const fromCommands = (steps: ReadonlyArray<Command>): Result.Result<Path,
   decodeCommands(steps)
 
 class FilledRegion {
-  readonly #svg: string
+  readonly #geometry: Regions.Region
+  #svg: string | undefined
 
-  constructor(svg: string) {
-    this.#svg = svg
+  constructor(geometry: Regions.Region) {
+    this.#geometry = geometry
+  }
+
+  static geometry(region: FilledRegion): Regions.Region {
+    return region.#geometry
   }
 
   static svg(region: FilledRegion): string {
-    return region.#svg
+    return (region.#svg ??= region.#geometry.toSvg())
   }
 }
 
@@ -167,7 +172,7 @@ export class GeometryError extends Schema.TaggedError<GeometryError>()("Geometry
 
 const regionResult = (
   operation: Exclude<GeometryError["operation"], "warp">,
-  compute: (binding: Effect.Success<typeof Regions.binding>) => string,
+  compute: (binding: Effect.Success<typeof Regions.binding>) => Regions.Region,
 ): Result.Result<FilledRegion, GeometryError> =>
   Effect.runSync(
     Regions.binding.pipe(
@@ -185,7 +190,7 @@ const regionResult = (
   )
 
 const makeRegion = (svg: string, evenOdd: boolean) =>
-  regionResult("region", (binding) => Regions.inLocalSpace(svg, (local) => binding.pathRegion(local(svg), evenOdd)))
+  regionResult("region", (binding) => new binding.PathRegion(svg, evenOdd))
 
 /**
  * A filled area in local coordinates, possibly empty. The codec reads and writes SVG path data
@@ -193,8 +198,8 @@ const makeRegion = (svg: string, evenOdd: boolean) =>
  * oriented boundaries paint the same area with either fill rule. Contour order can change.
  * Use `Path.region(path, { fillRule: "evenodd" })` to interpret a measured path by parity instead.
  * Send a region directly to `h.path.source`, or serialize it with `Path.toSvg` for a clip.
- * Working with filled areas uses corte's native package. Coordinates must stay distinguishable
- * at the scale of the operation, which uses Skia's single-precision coordinates.
+ * Working with filled areas uses corte's native package. Regions keep double-precision curves between
+ * operations. Intersections use a shared integer grid scaled to the operands.
  *
  * @category models
  */
@@ -365,13 +370,7 @@ export const boundary = (area: Region): Option.Option<Path> => readBoundary(toSv
 const readBoundary = Schema.decodeOption(Path)
 
 const combine = (left: Region, right: Region, operation: Regions.Operation): Result.Result<Region, GeometryError> => {
-  const a = toSvg(left)
-  const b = toSvg(right)
-  if (a === Regions.empty) return Result.succeed(operation === "union" ? right : left)
-  if (b === Regions.empty) return Result.succeed(operation === "intersect" ? right : left)
-  return regionResult(operation, (binding) =>
-    Regions.inLocalSpace(a, (local) => binding.combinePathRegions(local(a), local(b), operation)),
-  )
+  return regionResult(operation, () => FilledRegion.geometry(left).combine(FilledRegion.geometry(right), operation))
 }
 
 /** Combine both filled areas. The regions share one local coordinate space. @category geometry */
@@ -394,7 +393,9 @@ export const intersect = (left: Region, right: Region): Result.Result<Region, Ge
 /**
  * Move the filled boundary by a signed distance in local units. Positive grows the area and
  * shrinks its holes, and can join islands. Negative shrinks the area and can split or erase it.
- * Zero returns the same region. Join defaults to `round`. A `miter` join bevels when its length
+ * Zero returns the same region. A step too small to change any vertex or control point in
+ * double precision leaves the boundary unchanged. Curved offsets use cubic Bézier approximations.
+ * Join defaults to `round`. A `miter` join bevels when its length
  * exceeds the four-to-one limit.
  * Animate from the original region on each frame to preserve details when the distance reverses.
  *
@@ -407,14 +408,9 @@ export const offset = (
   if (!Number.isFinite(options.distance)) {
     return Result.fail(new GeometryError({ operation: "offset", message: "Path.offset expects a finite distance" }))
   }
-  const svg = toSvg(area)
-  return options.distance === 0 || svg === Regions.empty
+  return options.distance === 0
     ? Result.succeed(area)
-    : regionResult("offset", (binding) =>
-        Regions.inLocalSpace(svg, (local) =>
-          binding.offsetPathRegion(local(svg), options.distance, options.join ?? "round"),
-        ),
-      )
+    : regionResult("offset", () => FilledRegion.geometry(area).offset(options.distance, options.join ?? "round"))
 }
 
 /**

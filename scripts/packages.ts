@@ -32,9 +32,7 @@ export const addon = {
     "checkSksl",
     "applySkslFilter",
     "drawSkslSource",
-    "pathRegion",
-    "combinePathRegions",
-    "offsetPathRegion",
+    "PathRegion",
   ],
 }
 
@@ -70,6 +68,9 @@ export const renderers: ReadonlyArray<Renderer> = [
   reads text with (fontdb, harfrust, skrifa): MIT or Apache-2.0.
 - [yuvutils-rs](https://github.com/awxkee/yuvutils-rs), which converts frames for the encoder:
   BSD-3-Clause or Apache-2.0.
+- [iCurve](https://github.com/iShape-Rust/iCurve) for region operations: MIT.
+- [kurbo](https://github.com/linebender/kurbo) and [svgtypes](https://github.com/linebender/svgtypes)
+  for Bézier curves and SVG path data: MIT or Apache-2.0.
 - [image](https://github.com/image-rs/image): MIT or Apache-2.0.`,
   },
   {
