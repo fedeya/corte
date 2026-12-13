@@ -1,9 +1,10 @@
 import { expect, it } from "@effect/vitest"
 import { Effect, Schema } from "effect"
-import { Pixels, Scene, Video, VideoUI } from "corte-video"
+import { Path, Pixels, Scene, Video, VideoUI } from "corte-video"
 import * as SvgPath from "../src/internal/path-data.ts"
 import * as Layout from "../src/render/layout.ts"
 import * as Inspect from "../src/render/inspect.ts"
+import * as Metrics from "../src/text/metrics.ts"
 import { skia, services } from "../../../tests/support.ts"
 
 const rect = (more: Partial<Scene.Rect> = {}) => Scene.Rect({ fill: "#FFFFFF", ...more })
@@ -683,11 +684,47 @@ it("measures a path by where its curves and arcs reach, not by where their contr
   expect(half?.top).toBeCloseTo(10)
   expect(half?.bottom).toBeCloseTo(50)
   // A quadratic reaches half its control's height, and a smooth one reflects that control.
-  expect(SvgPath.extent("M0 0 Q 50 100 100 0 T 200 0")).toEqual({ left: 0, top: -50, right: 200, bottom: 50 })
+  expect(SvgPath.extent("M0 0 Q 50 100 100 0 T 200 0")).toEqual({
+    left: 0,
+    top: expect.closeTo(-50, 12),
+    right: 200,
+    bottom: expect.closeTo(50, 12),
+  })
   for (const wrong of ["", "  ", "L0 0", "M0 0 L", "M0 0 A10 10 0 2 1 20 0", "M1e999 0", "M0 0 Z 5 5"]) {
     expect(SvgPath.isPathData(wrong), wrong).toBe(false)
     expect(SvgPath.extent(wrong), wrong).toBeUndefined()
   }
+})
+
+it("uses the same segment bounds for measurement and layout, including rotated ellipses", () => {
+  for (const d of [
+    "M1000 900 M0 0 Q8 20 16 0 M-1000 -900",
+    "M10 10 c20 60 60 -40 80 0 s60 50 80 0",
+    "M0 0 A1000 100 45 1 1 100 200",
+    "M30 40h50z m30 0v10 M20 40 L20 40",
+  ]) {
+    const { x, y, width, height } = Path.bounds(Schema.decodeSync(Path.Path)(d))
+    expect(SvgPath.extent(d)).toEqual({
+      left: x,
+      top: y,
+      right: expect.closeTo(x + width, 9),
+      bottom: expect.closeTo(y + height, 9),
+    })
+  }
+  expect(SvgPath.extent("M10 10 M20 30")).toBeUndefined()
+  expect(SvgPath.extent("M10 10 L10 10")).toEqual({ left: 10, top: 10, right: 10, bottom: 10 })
+})
+
+it("ignores empty contours in both the layout box and the inspector's painted bounds", () => {
+  const d = "M10 10 L110 50 L10 50 Z M1000 900"
+  const frame = Scene.Frame({
+    width: 400,
+    height: 200,
+    root: Scene.Group({ children: [Scene.Path({ d, fill: "red" })] }),
+  })
+  const path = Inspect.layout(frame, Metrics.empty(), new Map()).find(({ kind }) => kind === "Path")
+  expect(path?.place).toEqual({ left: 0, top: 0, right: 110, bottom: 50 })
+  expect(path?.box).toEqual({ left: 10, top: 10, right: 110, bottom: 50 })
 })
 
 it.effect("sizes a path without a viewBox by where its curve reaches", () =>

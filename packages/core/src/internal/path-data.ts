@@ -1,8 +1,6 @@
-import { svgPathBbox } from "svg-path-bbox"
 import svgpath from "svgpath"
-
-// SVG path data, read and mapped by svgpath, Fontello's library for moving and scaling paths, and
-// measured by svg-path-bbox, which finds each curve's and arc's own extremes on svgpath's reading.
+import type { Command, Commands } from "../path.ts"
+import * as Curves from "./path-curves.ts"
 
 /** svgpath's reading of path data, when it's path data that draws: none for anything else. */
 export const read = (data: string): ReturnType<typeof svgpath> | undefined => {
@@ -41,15 +39,67 @@ export const mapped = (
   return svgpath(data).scale(scaleX, scaleY).translate(moveX, moveY).abs().toString()
 }
 
-/**
- * The box a path's outline covers: where each line, curve and arc reaches, not where its control
- * points are, so it fits a curve tight. None for data that isn't a path.
- */
-export const extent = (
-  d: string,
-): { readonly left: number; readonly top: number; readonly right: number; readonly bottom: number } | undefined => {
-  const path = read(d)
-  if (path === undefined) return undefined
-  const [left, top, right, bottom] = svgPathBbox(path)
-  return { left, top, right, bottom }
+const startsWithMove = (steps: ReadonlyArray<Command>): steps is Commands => steps[0]?.[0] === "M"
+
+export const readCommands = (svg: string): Commands | undefined => {
+  const parsed = read(svg)
+  if (parsed === undefined) return undefined
+  const commands: Array<Command> = []
+  let at = { x: 0, y: 0 }
+  let start = at
+  for (const step of parsed.abs().unshort().segments) {
+    if (step.some((value) => typeof value === "number" && !Number.isFinite(value))) return undefined
+    switch (step[0]) {
+      case "M":
+        start = at = { x: step[1], y: step[2] }
+        commands.push(["M", at])
+        break
+      case "H":
+        at = { x: step[1], y: at.y }
+        commands.push(["L", at])
+        break
+      case "V":
+        at = { x: at.x, y: step[1] }
+        commands.push(["L", at])
+        break
+      case "L":
+        at = { x: step[1], y: step[2] }
+        commands.push(["L", at])
+        break
+      case "Q":
+        at = { x: step[3], y: step[4] }
+        commands.push(["Q", { x: step[1], y: step[2] }, at])
+        break
+      case "C":
+        at = { x: step[5], y: step[6] }
+        commands.push(["C", { x: step[1], y: step[2] }, { x: step[3], y: step[4] }, at])
+        break
+      case "A":
+        at = { x: step[6], y: step[7] }
+        commands.push([
+          "A",
+          Math.abs(step[1]),
+          Math.abs(step[2]),
+          step[3],
+          step[4] === 1 ? 1 : 0,
+          step[5] === 1 ? 1 : 0,
+          at,
+        ])
+        break
+      case "Z":
+      case "z":
+        at = start
+        commands.push(["Z"])
+        break
+      default:
+        return undefined
+    }
+  }
+  return startsWithMove(commands) ? commands : undefined
+}
+
+/** The tight box of the drawing's segments, absent for invalid data or moves alone. */
+export const extent = (d: string) => {
+  const commands = readCommands(d)
+  return commands === undefined ? undefined : Curves.bounds(Curves.readContours(commands))
 }

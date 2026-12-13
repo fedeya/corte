@@ -112,6 +112,12 @@ export const ellipticalArcTo = <To extends Point>({
 /** Close the contour and return to its starting point. @category constructors */
 export const closePath = () => ["Z"] as const
 
+/** Shared curve geometry for layout and measurement. @internal @category geometry */
+export * as PathCurves from "./internal/path-curves.ts"
+
+/** Read absolute commands without requiring a measurable length. @internal @category geometry */
+export const readCommands = SvgPath.readCommands
+
 /** Cubic segments for Geometry's contour schema. @internal @category models */
 export const CubicTo = Steps.numeric.cubic
 

@@ -480,3 +480,53 @@ it.effect("keeps zero-length contours at their original pressure and reveal dist
     expect(at(90, 80)[3]).toBe(0)
   }).pipe(Effect.provide(services)),
 )
+
+it.effect("keeps the same gradient when a new contour only moves the pen", () =>
+  Effect.gen(function* () {
+    const { canvas } = yield* skia({})
+    const draw = (commands: Path.Commands) =>
+      canvas.rgba(
+        Scene.Frame({
+          ...size,
+          root: Scene.Group({ children: [Scene.LinkedPath({ commands, stroke: { paint: along, width: 8 } })] }),
+        }),
+      )
+    const start = Path.moveTo({ x: 10, y: 10 })
+    for (const step of [
+      Path.lineTo({ x: 110, y: 50 }),
+      Path.cubicTo({ control1: { x: 15, y: 80 }, control2: { x: 100, y: 80 }, to: { x: 110, y: 10 } }),
+      Path.ellipticalArcTo({
+        radiusX: 70,
+        radiusY: 35,
+        rotationDegrees: 35,
+        size: "small",
+        direction: "counterclockwise",
+        to: { x: 110, y: 50 },
+      }),
+    ]) {
+      const original = yield* draw([start, step])
+      const moved = yield* draw([start, step, Path.moveTo({ x: 1000, y: 900 })])
+      expect(original.some((byte) => byte !== 0)).toBe(true)
+      if (step[0] === "L") expect(read(moved)(100, 46)).toEqual(read(original)(100, 46))
+      expect(moved).toEqual(original)
+    }
+  }).pipe(Effect.provide(services)),
+)
+
+it.effect("a round cap can paint a zero-length line, while a move alone leaves no mark", () =>
+  Effect.gen(function* () {
+    const { canvas } = yield* skia({})
+    const point = { x: 60, y: 50 }
+    const draw = (commands: Path.Commands) =>
+      canvas.rgba(
+        Scene.Frame({
+          ...size,
+          root: Scene.Group({
+            children: [Scene.LinkedPath({ commands, stroke: { paint: "red", width: 10, cap: "round" } })],
+          }),
+        }),
+      )
+    expect(read(yield* draw([Path.moveTo(point)]))(60, 50)).toEqual([0, 0, 0, 0])
+    expect(read(yield* draw([Path.moveTo(point), Path.lineTo(point)]))(60, 50)).toEqual([255, 0, 0, 255])
+  }).pipe(Effect.provide(services)),
+)

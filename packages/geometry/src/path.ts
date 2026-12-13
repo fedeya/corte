@@ -6,11 +6,20 @@ import * as Result from "effect/Result"
 import * as Schema from "effect/Schema"
 import * as SchemaIssue from "effect/SchemaIssue"
 import * as SchemaTransformation from "effect/SchemaTransformation"
-import * as CommandData from "./internal/path-command.ts"
-import * as Curves from "./internal/path-curves.ts"
+import * as Measure from "./internal/path-curves.ts"
 import * as Geometry from "./internal/path-geometry.ts"
 import * as Scene from "@corte/core/Scene"
-import { type Command, Commands, CubicTo, GeometryError, toSvg, Drawing, type Region } from "@corte/core/Path"
+import {
+  type Command,
+  Commands,
+  CubicTo,
+  PathCurves as Curves,
+  readCommands,
+  GeometryError,
+  toSvg,
+  Drawing,
+  type Region,
+} from "@corte/core/Path"
 
 export {
   Command,
@@ -68,7 +77,7 @@ export const Path: Schema.Codec<MeasuredPath, string> = Schema.String.pipe(
     Schema.instanceOf(MeasuredPath),
     SchemaTransformation.transformEffect({
       decode: (svg, options) => {
-        const steps = CommandData.read(svg)
+        const steps = readCommands(svg)
         if (steps === undefined) {
           return Effect.fail(
             new SchemaIssue.InvalidValue({ expected: "complete SVG path data with finite coordinates" }, svg, options),
@@ -189,11 +198,11 @@ export const cubicContours = (source: Path | string): Result.Result<ReadonlyArra
         message: "Path.cubicContours needs complete SVG path data with finite coordinates",
       }),
     )
-  let parts: ReturnType<typeof Geometry.readContours>
+  let parts: ReadonlyArray<Curves.Contour>
   if (typeof source === "string") {
-    const steps = CommandData.read(source)
+    const steps = readCommands(source)
     if (steps === undefined) return invalid()
-    parts = Geometry.readContours(steps)
+    parts = Curves.readContours(steps)
   } else {
     parts = MeasuredPath.geometry(source).contours.map(({ contour }) => contour)
   }
@@ -211,7 +220,7 @@ export const cubicContours = (source: Path | string): Result.Result<ReadonlyArra
           cubics.push(["C", curve.control1, curve.control2, end])
           break
         case "arc": {
-          const pieces = Curves.arcCubics(curve)
+          const pieces = Measure.arcCubics(curve)
           if (pieces.length === 0) return invalid()
           for (const piece of pieces) cubics.push(["C", piece.control1, piece.control2, piece.end])
           break
@@ -264,7 +273,10 @@ export const length = (path: Path): number => MeasuredPath.geometry(path).length
  *
  * @category measurements
  */
-export const bounds = (path: Path): Bounds => Geometry.bounds(MeasuredPath.geometry(path))
+export const bounds = (path: Path): Bounds => {
+  const { left, top, right, bottom } = MeasuredPath.geometry(path).bounds
+  return { x: left, y: top, width: right - left, height: bottom - top }
+}
 
 const clampFraction = (method: string, parameter: string, value: number): number => {
   if (!Number.isFinite(value)) {
@@ -285,7 +297,7 @@ const clampFraction = (method: string, parameter: string, value: number): number
 export const sample = (path: Path, fraction: number): Sample => {
   const geometry = MeasuredPath.geometry(path)
   const { curve, t } = Geometry.at(geometry, clampFraction("Path.sample", "fraction", fraction) * geometry.length)
-  return { position: { ...Curves.position(curve, t) }, tangent: Curves.tangent(curve, t) }
+  return { position: { ...Curves.position(curve, t) }, tangent: Measure.tangent(curve, t) }
 }
 
 /**
