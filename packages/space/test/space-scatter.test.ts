@@ -68,6 +68,23 @@ it.effect.skipIf(!spaceReady)("shows a lamp's light in the fog it crosses, the l
   }).pipe(Effect.provide(services)),
 )
 
+it.effect.skipIf(!spaceReady)("keeps a spot inside the fog interval when the cone surrounds the ray", () =>
+  Effect.gen(function* () {
+    // Along the axis, the spot and the point light illuminate the same air from depth 10 to 20.
+    // Starting the march before 10 would also count the brighter air nearest the lamp.
+    const light = { position: [0, 0, 0], color: "#FFFFFF", intensity: 0.8, range: 25 } as const
+    const room = night({
+      camera: { position: light.position, target: [0, 0, -1], projection: { kind: "perspective", fov: 50 } },
+      fog: { ...fog, near: 10, far: 20, scatter: { forward: 0 } },
+      things: [],
+    })
+    const point = yield* drawn({ ...room, lights: [{ ...light, kind: "point" }] })
+    const spot = yield* drawn({ ...room, lights: [lamp({ ...light, target: [0, 0, -1], angle: 40, shadow: false })] })
+    expect(point.brightness(80, 45)).toBeGreaterThan(100)
+    expect(spot.at(80, 45)).toEqual(point.at(80, 45))
+  }).pipe(Effect.provide(services)),
+)
+
 it.effect.skipIf(!spaceReady)("is shadowed in the air by what's in the way, and hidden by what's in front", () =>
   Effect.gen(function* () {
     const plain = yield* drawn(clearFog)

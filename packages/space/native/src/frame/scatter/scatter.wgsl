@@ -96,7 +96,8 @@ fn cone(ray: Ray, lamp: Light, span: vec2f) -> vec2f {
       cuts[j - 1] = swap;
     }
   }
-  var inside = vec2f(1.0, 0.0);
+  // Start empty within the already clipped span. Only accepted cuts can widen it.
+  var inside = span.yx;
   for (var i = 0; i + 1 < count; i++) {
     let middle = 0.5 * (cuts[i] + cuts[i + 1]);
     if (cuts[i + 1] > cuts[i] && coned(lamp, ray.origin + ray.along * middle)) {
