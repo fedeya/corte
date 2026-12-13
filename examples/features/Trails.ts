@@ -1,4 +1,4 @@
-// A point cloud and three trails. Each frame samples the orbits independently.
+// Two point clouds and three trails. Each frame samples the orbits independently.
 import { Animation, Film, Sound, Space, Video } from "corte-video"
 import { Effect, Predicate, Schema } from "effect"
 
@@ -6,24 +6,42 @@ const { sin, cos, PI } = Math
 const h = Space.tags
 const random = (i: number, k: number) => Animation.random(3841, i, k)
 const point = h.sprite.geometry({ shape: "circle" })
-const stars = Array.from({ length: 4200 }, (_, i): Space.Instance => {
+// Linear light, as a cloud's colors are: the sRGB tints #acdbff, #ffc99c, #dfad7d and #a6dae8.
+const linear = (hex: string) =>
+  [1, 3, 5].map((at) => {
+    const c = Number.parseInt(hex.slice(at, at + 2), 16) / 255
+    return c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4
+  })
+const cloud = (count: number, place: (i: number) => { position: Space.Vec3; size: number; color: string }) => {
+  const positions = new Float32Array(count * 3)
+  const diameters = new Float32Array(count)
+  const colors = new Float32Array(count * 3)
+  for (let i = 0; i < count; i++) {
+    const { position, size, color } = place(i)
+    positions.set(position, i * 3)
+    diameters[i] = size
+    colors.set(linear(color), i * 3)
+  }
+  return h.points.geometry({ positions, diameters, colors })
+}
+const stars = cloud(4200, (i) => {
   const angle = random(i, 0) * PI * 2
   const y = random(i, 1) * 2 - 1
   const d = Math.sqrt(1 - y * y)
   return {
     position: [32 * d * cos(angle), 32 * y, 32 * d * sin(angle)],
-    scale: 0.029 + 0.096 * random(i, 2) ** 5,
-    tint: i % 3 ? "#acdbff" : "#ffc99c",
+    size: 0.029 + 0.096 * random(i, 2) ** 5,
+    color: i % 3 ? "#acdbff" : "#ffc99c",
   }
 })
-const ring = Array.from({ length: 3600 }, (_, i): Space.Instance => {
+const ring = cloud(3600, (i) => {
   const angle = random(i, 3) * PI * 2
   const d = 1.7 + 0.97 * random(i, 4) ** 1.6 + (i % 3 === 0 ? 0.54 : 0)
   const height = (random(i, 5) - 0.5) * 0.085
   return {
     position: [d * cos(angle), height, d * sin(angle)],
-    scale: 0.006 + 0.019 * random(i, 6) ** 4,
-    tint: i % 3 ? "#dfad7d" : "#a6dae8",
+    size: 0.006 + 0.019 * random(i, 6) ** 4,
+    color: i % 3 ? "#dfad7d" : "#a6dae8",
   }
 })
 const clouds = Space.shader("Clouds", {
@@ -105,15 +123,9 @@ const Orbits = Space.view({
         bloom: { radius: 13, threshold: 0.88, strength: 0.54 },
       })
       .children(
-        h.instances.placements(stars).children(point.material({ emission: 1.65 })),
+        stars.material({ emission: 1.65 }),
         h
-          .group(
-            planet.rotation([0, 7 * t, 0]),
-            h.instances
-              .rotation([0, 16 * t, 0])
-              .placements(ring)
-              .children(point.material({ emission: 0.55 })),
-          )
+          .group(planet.rotation([0, 7 * t, 0]), ring.rotation([0, 16 * t, 0]).material({ emission: 0.55 }))
           .rotation([9, 0, -18]),
         comet(now, 0, "#ff692a"),
         comet(now, 1, "#50deff"),

@@ -22,7 +22,7 @@ import {
   decodeUnknownEffect,
   check,
 } from "@corte/core/internal/view"
-import type { Capture } from "../engine/instances.ts"
+import type { CaptureShot } from "../engine/points.ts"
 import { inspectWorld } from "../engine/inspect.ts"
 import { texturesTag } from "../drawings.ts"
 import { besideTag } from "../vocabulary.ts"
@@ -127,6 +127,9 @@ const spatialParts = Effect.fnUntraced(function* (
       case "space-text":
       case "space-mesh": {
         if (typeof props["deformationError"] === "string") return yield* treeError(props["deformationError"], here)
+        if (typeof props["pointsError"] === "string") {
+          return yield* treeError("h.points: " + props["pointsError"], ownerOf(node) ?? here)
+        }
         let geometry = props["mesh"]
         let text = ""
         for (const [child] of visible(node.children, here)) {
@@ -267,14 +270,14 @@ const worldOf = Effect.fnUntraced(function* (node: VisibleNode, view: string, re
 })
 
 // One resource collection spans all samples of this world and no other world.
-export const compile = (capture: Capture) =>
+export const compile = (capture: CaptureShot) =>
   Effect.fnUntraced(function* (drawing: Drawing, node: VisibleNode, at: string, view: string) {
     const resources = new WorldResources(drawing)
     const shot = yield* worldOf(node, at, resources)
     const inputs: Array<unknown> = []
     yield* resources.appendTo(inputs, view)
     return {
-      params: "exposures" in shot ? shot : capture(shot),
+      params: capture(shot, resources.clouds),
       inspect: inspectWorld("exposures" in shot ? shot.exposures[0] : shot),
       inputs,
     }

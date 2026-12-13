@@ -92,6 +92,8 @@ laid_out! {
         normal_map: f32,
         /// One plus the index of the material program call in this exposure, or zero.
         shader: f32,
+        /// The exposure's column of points it draws, a run from `skin` on, or -1.
+        points: f32,
         /// The rows of the matrix that places it.
         model_x: [f32; 4],
         model_y: [f32; 4],
@@ -249,7 +251,7 @@ laid_out! {
         shadow_depth: f32,
         lights: f32,
         shadowed_spots: f32,
-        _counts: [f32; 2],
+        occlusion_margin: [f32; 2],
         occlusion_radius: f32,
         occlusion_strength: f32,
         occlusion_on: f32,

@@ -2,7 +2,8 @@ import { Resolution } from "@corte/shapes/Grid"
 import type { Mesh, Shape } from "@corte/core/Space"
 import * as Geometry from "../space.ts"
 
-export const build = (shape: Exclude<Shape, { readonly kind: "text" }>): Mesh => {
+// A point cloud draws a template Space makes, so it never reaches here.
+export const build = (shape: Exclude<Shape, { readonly kind: "text" | "points" }>): Mesh => {
   switch (shape.kind) {
     case "box":
       return Geometry.box(shape)

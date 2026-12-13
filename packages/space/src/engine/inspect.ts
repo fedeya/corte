@@ -5,6 +5,7 @@ import { bindingOf, runsOf, materialOver, finishOf } from "./surfaces.ts"
 import * as M from "./math.ts"
 import * as V from "@corte/runtime/Vector"
 import * as Groups from "./groups.ts"
+import * as Clouds from "./points.ts"
 import * as Schema from "effect/Schema"
 import * as Result from "effect/Result"
 import * as Space from "@corte/core/Space"
@@ -208,6 +209,7 @@ export const inspectWorld =
                 if (
                   typeof shape !== "string" &&
                   shape.kind !== "text" &&
+                  shape.kind !== "points" &&
                   call.attributes?.some((a) => a.step === "vertex")
                 ) {
                   try {
@@ -240,6 +242,20 @@ export const inspectWorld =
             switch (shape.kind) {
               case "ribbon":
                 shapes.push({ ...common, kind: shape.kind, points: shape.points.length })
+                break
+              case "points":
+                shapes.push({
+                  ...common,
+                  kind: shape.kind,
+                  shape: shape.shape,
+                  count: shape.count,
+                  diameter: [shape.diameter * shape.narrowest, shape.diameter * shape.widest],
+                  colored: shape.colored,
+                  faded: shape.faded,
+                  low: shape.low,
+                  high: shape.high,
+                  bytes: shape.count * Clouds.pointFloats * Float32Array.BYTES_PER_ELEMENT,
+                })
                 break
               case "sprite": {
                 const summary = { ...common, kind: shape.kind, shape: shape.shape ?? "rectangle" }

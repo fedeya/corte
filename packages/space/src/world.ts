@@ -17,7 +17,7 @@ import {
 const Vector = Camera.fields.position
 const Positive = Schema.Finite.check(Schema.isGreaterThan(0))
 const NonNegative = Schema.Finite.check(Schema.isGreaterThanOrEqualTo(0))
-const [PlaneShape, SolidShape, SpriteShape, RibbonShape] = Shape.members
+const [PlaneShape, SolidShape, SpriteShape, RibbonShape, PointsShape] = Shape.members
 
 const scatter = {
   /**
@@ -146,6 +146,7 @@ const Sprite = Schema.Struct({
   up: Schema.optionalKey(Schema.Never),
 })
 const Ribbon = Schema.Struct({ ...facing, mesh: RibbonShape })
+const Points = Schema.Struct({ ...facing, mesh: PointsShape })
 const InlinePlane = Schema.Struct({ ...generated, mesh: PlaneShape })
 const InlineShape = Schema.Struct({ ...generated, mesh: SolidShape, deformation: Schema.optionalKey(Field) })
 
@@ -191,7 +192,7 @@ const InlineShape = Schema.Struct({ ...generated, mesh: SolidShape, deformation:
  *
  * @category worlds
  */
-export const Thing = Schema.Union([NamedThing, InlinePlane, InlineShape, Sprite, Ribbon])
+export const Thing = Schema.Union([NamedThing, InlinePlane, InlineShape, Sprite, Ribbon, Points])
 /**
  * One thing in a world drawn by a source whose meshes are `Names`: `Space.Thing<"cow" | "floor">`
  * names one of them, and any other name doesn't compile. Without `Names`, any name.
@@ -202,6 +203,7 @@ export type Thing<Names extends string = string> =
   | typeof InlineShape.Type
   | typeof Sprite.Type
   | typeof Ribbon.Type
+  | typeof Points.Type
 
 /**
  * One copy of a spatial subtree. Its position is relative to the enclosing group.
@@ -513,9 +515,21 @@ export const World = Schema.Struct({
    */
   fog: Schema.optionalKey(Fog),
   /**
-   * Ambient occlusion: surfaces darken where other things crowd them, within `radius` world
-   * units: in corners, under arms, where a thing stands on the ground. `strength` is how much,
-   * 1 by default.
+   * Ambient occlusion: less of the light from all round reaches a surface where other things
+   * crowd it within `radius` world units: in corners and creases, under a lid, where a thing
+   * stands on the ground. A ray out of the surface that meets a thing before it's `radius` long
+   * brings none of that light, as Blender's ambient occlusion counts it, and `strength`, from 0 to
+   * 1 and 1 by default, is the share of what those rays would bring that's hidden.
+   *
+   * It hides only the light from all round: the light's `ambient` share, a sky's light, and the
+   * sky that shiny things reflect. The sun, lamps and what glows reach a surface as they do, so a
+   * crevice can only grow as dark as that light leaves it: under a light's default `ambient` of
+   * 0.07 it barely shows, and a larger share or a sky makes it plain. Solid things hide the light
+   * from each other, those that cast no shadow too; clear things neither hide it nor lose it, and
+   * `unlit` things don't lose it.
+   *
+   * The camera looks up to a tenth of the picture's longer side past each edge, within the GPU's
+   * texture limit. A thing wholly hidden behind another or outside that area hides no light.
    */
   occlusion: Schema.optionalKey(Schema.Struct({ radius: Positive, strength: Schema.optionalKey(Share) })),
   /** Lamps besides the sun: points and spots, each its own color. */

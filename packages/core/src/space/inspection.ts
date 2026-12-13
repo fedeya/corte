@@ -29,6 +29,22 @@ export interface Count {
 export type ShapeSummary = { readonly at: string; readonly copies: number } & (
   | { readonly kind: "ribbon"; readonly points: number }
   | {
+      readonly kind: "points"
+      readonly shape: "circle" | "square"
+      /** Points in one copy of the cloud. */
+      readonly count: number
+      /** Its narrowest and widest point, in the cloud's own units, before its placement's scale. */
+      readonly diameter: readonly [number, number]
+      /** Whether its points have colors of their own, and whether any fades below whole. */
+      readonly colored: boolean
+      readonly faded: boolean
+      /** The box of its points' centers in the cloud's own units, before size and placement. */
+      readonly low: Space.Vec3
+      readonly high: Space.Vec3
+      /** Bytes of its buffer a frame binds: 32 a point, sent to the GPU only where they changed. */
+      readonly bytes: number
+    }
+  | {
       readonly kind: "sprite"
       readonly shape: "circle" | "rectangle"
       /** Added sprite width in scene units at center depth, before clipping. Omitted pass means the main view. */
@@ -40,7 +56,7 @@ export type ShapeSummary = { readonly at: string; readonly copies: number } & (
       }>
     }
   | { readonly kind: "text"; readonly text: string; readonly font: string }
-  | { readonly kind: Exclude<Space.Shape["kind"], "ribbon" | "sprite" | "text"> }
+  | { readonly kind: Exclude<Space.Shape["kind"], "ribbon" | "sprite" | "text" | "points"> }
 )
 
 /**

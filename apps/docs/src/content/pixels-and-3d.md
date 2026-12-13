@@ -218,7 +218,8 @@ Use `h.box`, `h.plane`, `h.sphere` and `h.cylinder` as they are or set their dim
 ### Points, sprites and trails
 
 A sprite keeps facing the camera, including in a reflection or a second camera's pass.
-Use a rectangle for a label or an image and a circle for a point. Both default to one world
+Use a rectangle for a label or an image and a circle for a point. For thousands of points
+with no node each, use a [point cloud](#point-clouds-from-arrays). Both default to one world
 unit. Moving a sprite away from a perspective camera makes it smaller. Group rotation moves
 the centers. Use `.roll(15)` to turn the picture counterclockwise by 15 degrees. Each enclosing
 instance adds its own `spriteRoll` in degrees.
@@ -340,6 +341,81 @@ curved paths or camera motion. Under `shapes` in `corte frame --json`, `travel` 
 count and range of added widths in scene units before clipping, per view. The main view
 has no `pass` name. A sprite inherits the nearest supplied `spriteTravel` in nested
 batches. Set it to `[0, 0, 0]` to clear it.
+
+### Point clouds from arrays
+
+`h.points` draws many points as one thing, from arrays, the way a Drei `<Points positions
+colors sizes>` does. Each point is a disc facing every camera, or a square with
+`shape: "square"`. The GPU reads the arrays as one buffer and expands each point itself, so a
+point costs 32 bytes and no node, placement or JavaScript object of its own.
+
+```ts
+import { Animation, Space } from "corte-video"
+
+const h = Space.tags
+const count = 50_000
+const positions = new Float32Array(count * 3)
+const colors = new Float32Array(count * 3)
+for (let i = 0; i < count; i++) {
+  const r = 3 * Math.sqrt(Animation.random(1, i, 0))
+  const a = 2 * Math.PI * Animation.random(1, i, 1)
+  positions.set([Math.cos(a) * r, 0.2 * (Animation.random(1, i, 2) - 0.5), Math.sin(a) * r], i * 3)
+  colors.set([1, 0.6 + 0.4 * (r / 3), 0.3], i * 3)
+}
+
+export const dust = h.points
+  .geometry({ positions, colors, diameter: 0.02 })
+  .rotation([10, 0, 0])
+  .material({ unlit: true })
+```
+
+- `positions` holds x, y and z for each point, in the cloud's local units.
+- `diameter` is every point's width in local units, 1 by default, as a sprite's is. Give
+  `diameters` instead, one a point, for points of their own sizes. A perspective camera shows a
+  far point smaller, and the cloud's `scale` scales the points with their spacing. There is no
+  size in pixels: a point keeps its size in the world at any resolution.
+- `colors` holds red, green and blue for each point, in linear light, as a mesh's vertex
+  colors do: they multiply the material's `color`. Without them every point is white. Above 1,
+  a color glows past white under `bloom`.
+- `opacities` holds one opacity a point, from 0 to 1.
+- `.material(...)` takes what a sprite's does: `unlit`, `color`, `opacity`, `emission`, a
+  `texture` painted on each point's card, or a shader with instance attributes. As a sprite,
+  a point is lit as a card facing the camera; give it `unlit: true` for flat colors.
+
+A cloud holds what its arrays hold when `.geometry` is called. Change the points with new
+arrays, or by writing into the same ones before the call: either way the frame shows what they
+held, and the GPU receives only the 4 KiB pages of the buffer that changed. A cloud made once,
+in a constant, is read once.
+
+A cloud is a thing: place it, turn it, put it in a group or repeat it with `h.instances`, and
+each copy draws all its points with the copy's tint and opacity. Points respect depth and the
+camera's own facing in every pass. Discs and squares are solid; points that fade with
+`opacities` or `opacity` blend, and the whole cloud sorts as one object, not point by point.
+Points don't cast shadows. A cloud holds up to 4,194,304 points, and an empty one draws nothing.
+
+The same `Space.particles` samples can be a cloud and streaked sprites at once:
+
+```ts
+import { Animation, Space, Video } from "corte-video"
+
+const h = Space.tags
+const spray = Space.particles({ seed: 3, from: [0, 0, 0], velocity: [0, 2, 0], spread: 40 })
+
+export const both = (now: Video.Now) => {
+  const drops = spray(Animation.emit(now, { during: {}, perSecond: 400, lifetime: "1 second" }))
+  return h.group(
+    h.points.geometry({ positions: new Float32Array(drops.flatMap((drop) => drop.position)), diameter: 0.03 }),
+    h.instances
+      .placements(drops.map(Space.streak("20 millis")))
+      .children(h.sprite.geometry({ shape: "circle", diameter: 0.03 })),
+  )
+}
+```
+
+In `corte frame --json`, a cloud is under `shapes` with its `count`, its narrowest and widest
+`diameter`, whether it is `colored` and `faded`, the `low` and `high` corners of its points'
+box, and the `bytes` of its buffer. A positions array of the wrong length, a color below 0 or an opacity above 1 fails
+the frame with `h.points:` and what to give, naming the view.
 
 ### Sharing models and pictures
 
@@ -470,7 +546,7 @@ Choose a camera with `h.world.camera(camera)`, set the light and atmosphere with
 | `sky` | What's all round, by its `kind`: `"gradient"`, drawn, or `"panorama"`, a picture of a place (see A sky from a panorama). It lights the world from everywhere, shows in reflections, and is drawn behind everything unless `shown: false` |
 | `background` | The color behind everything where no sky is drawn; clear without it |
 | `fog` | Things fade into a `color` between `near` and `far`, optionally lying low with a `height`. With a `scatter`, the lamps' and the sun's light shows in it (see Light in the fog) |
-| `occlusion` | Darker corners and creases, within a `radius` |
+| `occlusion` | Less light from all round in corners, creases and under things, within a `radius`; the sun, lamps and glows are untouched |
 | `bloom` | What's brighter than a `threshold` glows |
 | `outline` | Lines where things end and surfaces turn, for a drawn look |
 | `rays` | Streaks of sunlight from where the sun shows in the picture, in clear air too; for light seen in the fog, give the fog a `scatter` |
@@ -827,7 +903,7 @@ Give each program a distinct name. A number becomes an `f32`, a fixed tuple of t
 - **Surface** also reads `input.viewDirection`, a unit vector toward the camera in world space. Change linear RGB `surface.color` and `surface.emission`, the world-space `surface.normal` after normal mapping, or `surface.metalness` and `surface.roughness`. The usual lighting, fog and post effects follow. An unlit material keeps its color and emission.
 - **Composite** runs after lighting, before fog. Use `composite: { alpha: "preserve", wgsl: "pixel *= vec3f(1.0, 0.8, 0.6);" }` to edit linear RGB while keeping material coverage, depth and casting. With `alpha: "blend"`, `pixel` starts as straight linear RGBA with alpha 1. Set its alpha to control coverage. The renderer multiplies by texture coverage and material and instance opacity, then blends back to front. Blended shaders leave solid depth, normals and masks untouched. They cast only with `.shadow(true)`, using the mesh and its cutout.
 
-A named input takes an `Assets.image`, pixels or a drawing sized with `Video.texture`, just like a material map. Use `"color"` to sample linear light and `"data"` for raw channel values. A surface program can use up to six inputs. Glass also binds three camera textures, leaving three to six inputs depending on the GPU. Each `sample_NAME(uv)` returns a `vec4f`. Fragment blocks use the same mip filtering as material maps. Vertex blocks read level zero because vertices have no screen-space derivatives. Reuse the same drawing on several surfaces. Each distinct combination of role and sampling gets its own input.
+A named input takes an `Assets.image`, pixels or a drawing sized with `Video.texture`, just like a material map. Use `"color"` to sample linear light and `"data"` for raw channel values. A surface program can use up to six inputs. Glass binds three camera textures and skips the ambient occlusion map, leaving four to six inputs depending on the GPU. Each `sample_NAME(uv)` returns a `vec4f`. Fragment blocks use the same mip filtering as material maps. Vertex blocks read level zero because vertices have no screen-space derivatives. Reuse the same drawing on several surfaces. Each distinct combination of role and sampling gets its own input.
 
 ```ts
 import { Assets, Space } from "corte-video"

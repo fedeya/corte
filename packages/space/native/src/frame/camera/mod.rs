@@ -89,12 +89,9 @@ impl Outputs {
         let transmission = color && batches.iter().any(|b| b.transmits && view.sees(b));
         let ambient = color && scene.world.occlusion.is_some();
         let scatters = color && scene.world.scatters();
-        let mut steps = vec![Step::Solid];
-        if targets.size.samples > 1 && (ambient || transmission || scatters || wants("depth") || wants("normal") || wants("mask")) {
-            steps.push(Step::Pick { depth: ambient || transmission || scatters || wants("depth") });
-        }
-        if ambient {
-            steps.push(Step::Occlusion);
+        let mut steps = if ambient { vec![Step::Occlusion, Step::Solid] } else { vec![Step::Solid] };
+        if targets.size.samples > 1 && (transmission || scatters || wants("depth") || wants("normal") || wants("mask")) {
+            steps.push(Step::Pick { depth: transmission || scatters || wants("depth") });
         }
         if color {
             let clear = batches.iter().any(|b| view.sees(b));

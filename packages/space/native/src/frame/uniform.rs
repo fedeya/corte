@@ -41,6 +41,25 @@ pub(super) fn lamps(world: &World) -> Vec<LampUniform> {
         .collect()
 }
 
+/// `frame` drawn `margin` pixels past the picture on each side: the same camera seeing farther
+/// round, its picture's pixels in the middle of the wider one, for occlusion to find what's just
+/// outside the picture.
+pub(super) fn widened(frame: &FrameUniform, margin: [u32; 2]) -> FrameUniform {
+    let [width, height] = frame.size;
+    let margin = margin.map(|pixels| pixels as f32);
+    let wide = [width + 2.0 * margin[0], height + 2.0 * margin[1]];
+    let (x, y) = (width / wide[0], height / wide[1]);
+    let mut view_proj = frame.view_proj;
+    for column in 0..4 {
+        view_proj[column * 4] *= x;
+        view_proj[column * 4 + 1] *= y;
+    }
+    let mut projection = frame.projection;
+    projection[0] *= x;
+    projection[1] *= y;
+    FrameUniform { view_proj, projection, size: wide, occlusion_margin: margin, ..*frame }
+}
+
 /// The matrices of the spots that cast shadows, in the order of their layers.
 pub(super) fn shadowed_spots(world: &World) -> Vec<&Matrix> {
     world.lights.iter().filter_map(|lamp| lamp.shadow.as_ref()).collect()
@@ -129,4 +148,23 @@ pub(super) fn frame(world: &World, picture: Option<(&PictureSky, &StagedSky)>, w
         frame.picture_last = (staged.reflected - 1) as f32;
     }
     frame
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn keeps_the_picture_aligned_when_only_one_axis_has_room_for_occlusion() {
+        let mut frame = FrameUniform::zeroed();
+        frame.size = [8192.0, 1536.0];
+        frame.projection = [1.0, 2.0, 1.0];
+        frame.view_proj[0] = 1.0;
+        frame.view_proj[5] = 2.0;
+        let wide = widened(&frame, [0, 768]);
+        assert_eq!(wide.size, [8192.0, 3072.0]);
+        assert_eq!(wide.occlusion_margin, [0.0, 768.0]);
+        assert_eq!(wide.projection, [1.0, 1.0, 1.0]);
+        assert_eq!([wide.view_proj[0], wide.view_proj[5]], [1.0, 1.0]);
+    }
 }
