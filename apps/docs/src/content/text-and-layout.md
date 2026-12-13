@@ -278,6 +278,27 @@ export const Hero = Video.view({
 })
 ```
 
+Choose one layout per group or layer. You can call it again to change an option, as in `.grid({ columns: 3 }).grid({ gap: 12 })`. To combine layouts, nest groups as the row of tags sits inside the column above. Calling `.overlap()` explicitly also counts as a choice.
+
+To change direction with the frame, start both layouts from the same group. This score puts the teams side by side in a wide frame and one above the other in a tall one.
+
+```ts
+import { Video } from "corte-video"
+
+export const Score = Video.view({
+  name: "Score",
+  reads: { size: Video.Size },
+  view: (h) => {
+    const { width, height } = h.reads.size
+    const board = h.group.geometry({ align: "center" })
+    const spacing = { gap: 24, padding: 32 }
+    const teams = width > height ? board.row(spacing) : board.column(spacing)
+    const team = h.label.style({ fontSize: 48, fill: "#FFFAED" })
+    return teams.children(team.children("Home 2"), team.children("Away 1"))
+  },
+})
+```
+
 | Layout | Takes |
 |---|---|
 | `.overlap({ align, padding, fit })` | Children over each other, each placed by `align`, top-left by default. `fit: "expand"` gives each the whole inside, but one with an `align` of its own |

@@ -646,6 +646,7 @@ const sceneNodeOf = Effect.fnUntraced(function* (
     case "camera":
     case "group":
     case "layer": {
+      if (typeof node.props["layoutError"] === "string") return yield* treeError(node.props["layoutError"], view)
       if (typeof node.props["deformationError"] === "string") {
         return yield* treeError(node.props["deformationError"], view)
       }

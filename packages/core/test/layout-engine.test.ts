@@ -317,12 +317,13 @@ it.effect("keeps each gap axis through layout revisions and lets it be unset", (
       props: Schema.Struct({ revision: Schema.Literals(["vertical", "column", "unset", "number"]) }),
       view: (h) => {
         const { revision } = h.props
-        const row = h.group.row({ wrap: true, gap: { x: 16, y: 24 } })
+        const gap = { x: 16, y: 24 }
+        const row = h.group.row({ wrap: true, gap })
         const layout =
           revision === "vertical"
             ? row.row({ gap: { y: 32 } })
             : revision === "column"
-              ? row.column()
+              ? h.group.column({ gap })
               : revision === "unset"
                 ? row.row({ gap: { x: undefined } })
                 : row.row({ gap: 12 }).row({ gap: { x: 8 } })

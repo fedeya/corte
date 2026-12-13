@@ -355,6 +355,9 @@ places it. Nothing is measured in the view.
 - A shot's root has the picture's size (the film's, or a nest's): `h.label.geometry({ align: "center" })` centers a title,
   `h.group.overlap({ padding: 64, align: { x: "center", y: "end" } })` holds a caption at the
   bottom.
+- Choose one layout per group or layer. Children overlap by default. To switch with the frame,
+  use `wide ? panel.row(spacing) : panel.column(spacing)` on a shared base. Nest groups to combine
+  layouts. Repeat the same layout to refine it, as in `.grid({ columns: 3 }).grid({ gap: 12 })`.
 - Groups that fill the frame, `.column({ padding: 96, gap: 32 }).geometry({ width: "fill", height: "fill" })`,
   make 16:9 and 9:16 from the same view, and a longer title pushes the rest down.
 - A label wraps at its width; `textAlign`, `lineHeight` (1.2), `\n`; `minFontSize` shrinks it to

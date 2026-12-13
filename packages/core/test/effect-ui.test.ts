@@ -341,19 +341,82 @@ it.effect("compiles groups, masks and video elements, and refuses attributes it 
   }),
 )
 
-it.effect("switches a group's layout, keeping what the new one takes, and refuses lines on a curve", () =>
+it.effect("reports conflicting layouts in the export and the preview alike", () =>
   Effect.gen(function* () {
-    const Baseline = (h: Video.H) => h.group.row({ gap: 8, align: "baseline", wrap: true })
     const Flipped = Video.view({
       name: "Flipped",
-      view: (h) =>
-        Baseline(h)
-          .column()
-          .children(h.rect.geometry({ width: 10, height: 10 }).style({ fill: "#FFFFFF" })),
+      view: (h) => {
+        const row = h.group.row({ gap: 8, align: "baseline", wrap: true })
+        // @ts-expect-error a film run without type checking must still report the conflict
+        return row.column().children(h.rect.geometry({ width: 10, height: 10 }))
+      },
     })
-    const { scene } = yield* VideoUI.prerender(Flipped, {}, viewport)
-    expect(scene.root.layout).toEqual({ direction: "column", gap: 8 })
+    const exported = yield* Effect.flip(VideoUI.prerender(Flipped, {}, viewport))
+    const mounted = yield* VideoUI.mount(Flipped, {}, viewport)
+    const previewed = yield* Effect.flip(mounted.capture())
+    expect(exported.reason).toMatchObject({ _tag: "InvalidTreeError", view: "Flipped" })
+    expect(exported.message).toBe(
+      "This group already uses .row(). Choose .row() or .column(), or nest another group to use both.",
+    )
+    expect(previewed.message).toBe(exported.message)
 
+    const Stack = Video.view({
+      name: "Stack",
+      // @ts-expect-error explicit overlap is a choice too, even through a layer's style
+      view: (h) => h.layer.overlap().style({ resolution: 0.5 }).row(),
+    })
+    const error = yield* Effect.flip(VideoUI.prerender(Stack, {}, viewport))
+    expect(error.message).toContain("This layer already uses .overlap()")
+  }),
+)
+
+it.effect("keeps grid columns across revisions and lets a cell choose its own layout", () =>
+  Effect.gen(function* () {
+    const grid = Video.tags.group.grid({ columns: 2, gap: 4 })
+    const Board = Video.view({
+      name: "Board",
+      view: (h) => grid.children(h.group(h.rect.geometry({ width: 8, height: 8 })).row()).grid({ gap: 8 }),
+    })
+    const { scene } = yield* VideoUI.prerender(Board, {}, viewport)
+    expect(scene.root.layout).toEqual({ direction: "grid", columns: 2, gap: 8 })
+    expect(scene.root.children).toMatchObject([{ layout: { direction: "row" } }])
+  }),
+)
+
+it("keeps a layout choice through helpers, branches and new child requirements", () => {
+  const base = Video.tags.group.geometry({ width: 360 })
+  const stack = (panel: typeof base) => panel.column()
+  // @ts-expect-error a row is no longer an undecided group
+  stack(base.row())
+  const maybeRow = (wide: boolean) => (wide ? base.row() : base)
+  // @ts-expect-error one branch already chose a row
+  maybeRow(true).column()
+  // @ts-expect-error the first grid call needs columns
+  Video.tags.layer.grid({ gap: 8 })
+  // @ts-expect-error a grid always needs columns
+  Video.tags.layer.grid({ columns: 2 }).grid({ columns: undefined })
+  const Clock = Video.view({
+    name: "Clock",
+    reads: { time: Video.Time },
+    view: (h) => h.label.children(String(Video.frame(h.reads.time))),
+  })
+  const Board = Video.view({
+    name: "Board",
+    view: (h) => {
+      const wall = h.layer
+        .grid({ columns: 2 })
+        .children(Clock(h, {}))
+        .forward((node) => node)
+      // @ts-expect-error adding the clock preserves the grid
+      wall.overlap()
+      return wall.grid({ gap: 8 }).style({ sampling: "pixelated" })
+    },
+  })
+  expectTypeOf<Component.Requirements<typeof Board>>().toEqualTypeOf<Component.Shared<"TimeProvider">>()
+})
+
+it.effect("refuses lines on a curve", () =>
+  Effect.gen(function* () {
     const Curved = Video.view({
       name: "Curved",
       view: (h) =>
