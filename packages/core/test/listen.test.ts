@@ -119,8 +119,9 @@ it.effect("says how far each line stands over what's under it, and warns when it
     expect(heard.warnings.map(({ frame, message }) => `${frame} ${message}`)).toContain(
       '25 ("Buried.") stands only -1.9 dB over what plays under it: it may be hard to make out',
     )
-    // Within a span, its own frames.
+    // Line times are relative to a selection, warnings locate the problem in the film.
     const late = yield* Movie.listen(prepared, { span: { startFrame: 20, durationInFrames: 20 } })
+    expect(late.warnings).toContainEqual({ frame: 25, message: expect.stringContaining("Buried.") })
     expect(late.lines.map((line) => `${line.startFrame} ${line._tag === "Line" ? line.text : line.name}`)).toEqual([
       "5 Buried.",
     ])

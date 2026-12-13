@@ -214,6 +214,7 @@ export interface Measured {
   readonly range: number
   /** True peak, in dBTP: −100 for silence. */
   readonly truePeak: number
+  readonly peakFrame: number
   /** The frames its onsets fall in. */
   readonly onsets: ReadonlyArray<number>
   /** Momentary and short-term loudness every 100 ms, from 0.1 s: the 400 ms and 3 s before each. */
@@ -378,6 +379,7 @@ export const hear = (sound: Sound, fps: number): Measured => {
     loudness: Math.max(-70, levels.loudness),
     range: kept.length < 2 ? 0 : quantile(kept, 0.95) - quantile(kept, 0.1),
     truePeak: Math.max(-100, levels.truePeak),
+    peakFrame: Math.floor(levels.peakSeconds * fps),
     onsets: Listening.onsetsOf(sound).map((seconds) => Math.floor(seconds * fps + 1e-6)),
     momentary,
     shortTerm,
@@ -736,7 +738,7 @@ export const report = (plan: Plan, picture: Picture, sound: Sound | undefined): 
     if (heard.truePeak > Meter.peakLimit) {
       flag(
         "true_peak",
-        0,
+        Math.min(heard.peakFrame, frames - 1),
         `TRUE PEAK ${heard.truePeak.toFixed(1)} dBTP, over −1. Lower the loudest sounds and check the encoded track again`,
       )
     }

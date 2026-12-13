@@ -18,7 +18,7 @@ import {
 import { leadIn, limiter, limiting } from "./dsp/limiter.ts"
 import * as Meter from "./loudness.ts"
 import { chorus, chorusTail, phaser } from "./dsp/modulation.ts"
-import { peakBound } from "./dsp/oversample.ts"
+import { before, peakBound, point, taps } from "./dsp/oversample.ts"
 import { panned, panSample } from "./dsp/pan.ts"
 import { pitch } from "./dsp/pitch.ts"
 import { resample } from "@corte/runtime/Resample"
@@ -120,6 +120,8 @@ export const sampleRate = 48_000
 
 /** A mixed soundtrack: the mix, and apart, the voices and everything under them, as the mix has them. */
 export interface Stems {
+  /** Where the master limiter had to turn the mix down most, in film time. */
+  readonly trigger?: Trigger | undefined
   readonly audio: Channels
   readonly voice: Channels
   readonly under: Channels
@@ -436,6 +438,7 @@ export interface Mixing {
 
 /** A clip on its way into its role: its channels from sample `at` of the film, turned by `gain` as it's summed. */
 interface Placed {
+  readonly name: string
   readonly at: number
   readonly channels: Channels
   readonly gain: number
@@ -465,6 +468,7 @@ const onBus = (sounds: ReadonlyArray<Going>, bus: Bus, convolve?: Convolve): Pla
   const channels = stripped(sum, bus.strip, at, convolve)
   const stop = bus.stop
   return {
+    name: sounds.length === 1 && sounds[0] !== undefined ? sounds[0].name : bus.name,
     at,
     channels: stop === undefined ? channels : channels.map((channel) => channel.subarray(0, Math.max(0, stop - at))),
     gain: 1,
@@ -664,16 +668,25 @@ const byRoleOf = (clips: ReadonlyArray<Clip>, samplesAt: (frame: number) => numb
       at,
       convolve,
     )
-    sounds.push({ at, channels: own, gain: steady, role: clip.role, voice: clip.voice, group: clip.group })
+    sounds.push({
+      name: clip.name,
+      at,
+      channels: own,
+      gain: steady,
+      role: clip.role,
+      voice: clip.voice,
+      group: clip.group,
+    })
   }
   for (const {
+    name,
     at,
     channels: [left, right],
     gain,
     role,
   } of throughBuses(sounds, convolve)) {
     // Never panned, one channel is heard as much in each ear, as the middle of the pan law has it.
-    byRole.get(role)?.push({ at, channels: left === undefined ? [] : [left, right ?? left], gain })
+    byRole.get(role)?.push({ name, at, channels: left === undefined ? [] : [left, right ?? left], gain })
   }
   return byRole
 }
@@ -713,7 +726,7 @@ const filteredTogether = (
     if (clip === undefined) return []
     const steady = typeof clip.gain === "number" ? clip.gain : 1
     const own = stage(channels, { filters: [], gain: steady === 1 ? clip.gain : 1, pan: clip.pan }, at)
-    return [{ at, channels: own, gain: steady, role: clip.role, voice: clip.voice, group: clip.group }]
+    return [{ name: clip.name, at, channels: own, gain: steady, role: clip.role, voice: clip.voice, group: clip.group }]
   })
 }
 
@@ -1051,6 +1064,95 @@ const cut = (pieces: ReadonlyArray<Piece>, spans: ReadonlyArray<Span>): Readonly
   return out
 }
 
+interface Trigger {
+  readonly frame: number
+  readonly name: string
+  readonly level: number
+}
+
+// For a point between samples, only its 32 taps matter. Use the actual, already
+// processed clips and the ducker's gain. A shared insert has one wet output:
+// count it once under the strip's name instead of blaming a particular clip.
+const firstTap = (quarter: number) => Math.floor(quarter / 4) - before
+const triggerOf = (
+  quarter: number,
+  duck: Float32Array | undefined,
+  {
+    video,
+    totalSamples,
+    delivery,
+    byRole,
+    strips,
+    wets,
+    masterWets,
+  }: {
+    readonly video: Spec
+    readonly totalSamples: number
+    readonly delivery: number
+    readonly byRole: ReturnType<typeof byRoleOf>
+    readonly strips: Strips
+    readonly wets: ReadonlyMap<Role, ReadonlyArray<Wet>>
+    readonly masterWets: ReadonlyArray<Wet>
+  },
+): Trigger | undefined => {
+  const start = Math.max(0, firstTap(quarter))
+  const count = Math.min(totalSamples, firstTap(quarter) + taps) - start
+  const index = Math.floor(quarter / 4) - start
+  const phase = quarter % 4
+  const levels = new Map<string, Array<number>>()
+  const dry = (wet: ReadonlyArray<Wet>) => wet.map((part) => ({ ...part, channels: [] }))
+  const master = dry(masterWets)
+  const record = (name: string, channels: Channels) => {
+    const pair = levels.get(name) ?? [0, 0]
+    for (const [ear, samples] of channels.entries()) {
+      const value = phase === 0 ? (samples[index] ?? 0) : point(samples, index, phase - 1)
+      pair[ear] = (pair[ear] ?? 0) + value * delivery
+    }
+    levels.set(name, pair)
+  }
+  const empty = () => [new Float32Array(count), new Float32Array(count)]
+  for (const [role, placed] of byRole) {
+    const wet = wets.get(role) ?? []
+    const direct = dry(wet)
+    const part = (name: string, channels: Channels, inserts: ReadonlyArray<Wet>) => {
+      throughStrip(channels, start, count, strips[role], inserts)
+      if (duck !== undefined && (role === "music" || role === "ambience")) {
+        for (const samples of channels) {
+          for (let i = 0; i < count; i++) samples[i] = (samples[i] ?? 0) * (duck[i] ?? 1)
+        }
+      }
+      throughStrip(channels, start, count, strips.master, master)
+      record(name, channels)
+    }
+    for (const clip of placed) {
+      if (clip.at >= start + count || clip.at + longest(clip.channels) <= start) continue
+      part(clip.name, summedOn([clip], start, count), direct)
+    }
+    if (wet.length > 0) part(`${role} insert`, empty(), wet)
+  }
+  if (masterWets.length > 0) {
+    const channels = empty()
+    throughStrip(channels, start, count, strips.master, masterWets)
+    record("master insert", channels)
+  }
+  // Compare contributions on the ear that peaked, preserving polarity. A
+  // loud signal cancelling the peak must not be recommended for attenuation.
+  const total = [0, 1].map((ear) => [...levels.values()].reduce((sum, pair) => sum + (pair[ear] ?? 0), 0))
+  const ear = Math.abs(total[0] ?? 0) >= Math.abs(total[1] ?? 0) ? 0 : 1
+  const sign = Math.sign(total[ear] ?? 0)
+  let strongest: { name: string; level: number } | undefined
+  for (const [name, pair] of levels) {
+    const level = sign * (pair[ear] ?? 0)
+    if (level > (strongest?.level ?? 0)) strongest = { name, level }
+  }
+  if (strongest === undefined) return undefined
+  const frame = Rate.frameOfSample(quarter, 4 * sampleRate, video.fps)
+  return { frame, name: strongest.name, level: 20 * Math.log10(strongest.level) }
+}
+
+export const peakMessage = ({ frame, name, level }: Trigger) =>
+  `At frame ${frame}, "${name}" contributes the most to the peak (${level.toFixed(1)} dBFS before limiting). Check its gain.`
+
 const run = (
   { clips, video, window, strips = {}, addSamples, convolve }: MixOptions,
   apart: boolean,
@@ -1088,7 +1190,10 @@ const run = (
   // strip, the music and the ambience ducked under the dialogue, the voices on top. Apart, the voices
   // and what's under them are kept as the master's gain and pan turn them; its inserts work on the
   // whole, so not on them.
-  const beforeMaster = (each: (sum: Channels, start: number, count: number) => void, keepApart: boolean) => {
+  const beforeMaster = (
+    each: (sum: Channels, start: number, count: number, duck: Float32Array | undefined) => void,
+    keepApart: boolean,
+  ) => {
     const blocks = new Map(roles.map((role) => [role, stereoBlock()]))
     const roleBlock = (role: Role) => blocks.get(role) ?? stereoBlock()
     const [voices, music, other] = [roleBlock("dialogue"), roleBlock("music"), roleBlock("effects")]
@@ -1112,7 +1217,7 @@ const run = (
       }
       // The ambience goes under the voices with the music.
       addInto(music, ambience, 0, 1, 0, count, addSamples)
-      ducking?.(music, voices, count)
+      const duck = ducking?.(music, voices, count)
       // Under the voices, everything else; then the voices on top of it.
       addInto(other, music, 0, 1, 0, count, addSamples)
       if (keepApart) {
@@ -1127,10 +1232,11 @@ const run = (
         }
       }
       addInto(other, voices, 0, 1, 0, count, addSamples)
-      each(other, start, count)
+      each(other, start, count, duck)
     }
   }
   const meter = metered ? Meter.metering() : undefined
+  let limiterStart = 0
   const startLimiter = (offset: number) =>
     limiting(
       sampleRate,
@@ -1168,7 +1274,26 @@ const run = (
     },
     convolve,
   )
-  beforeMaster((sum, start, count) => {
+  // Keep just the gain around a new deepest peak. The previous blocks cover
+  // the limiter's look-ahead and a release already in progress at a cut.
+  const history = ducks
+    ? new Float32Array(block * (2 + Math.ceil((ceiling.release * sampleRate) / 1000 / block)))
+    : undefined
+  let triggerAt: number | undefined
+  let peakDuck: Float32Array | undefined
+  const remember = () => {
+    const at = limit?.deepestAt()
+    if (at === undefined) return
+    const quarter = limiterStart * 4 + at
+    if (quarter === triggerAt) return
+    triggerAt = quarter
+    if (history !== undefined) {
+      const start = Math.max(0, firstTap(quarter))
+      peakDuck = Float32Array.from({ length: taps }, (_, i) => history[(start + i) % history.length] ?? 1)
+    }
+  }
+  beforeMaster((sum, start, count, duck) => {
+    if (duck !== undefined && history !== undefined) history.set(duck.subarray(0, count), start % history.length)
     throughStrip(sum, start, count, master, masterWets)
     scaled(sum, count, delivery)
     meter?.push(sum, count)
@@ -1183,6 +1308,7 @@ const run = (
       // A peak can turn down samples before this block. Replay enough of
       // the quiet prefix to include its entire attack and interpolation.
       const offset = Math.max(0, start - leadIn(sampleRate, ceiling))
+      limiterStart = offset
       limit = startLimiter(offset)
       if (start > offset) {
         limit.push(
@@ -1192,9 +1318,16 @@ const run = (
       }
     }
     limit.push(sum, count)
+    remember()
   }, apart)
   limit?.finish()
+  remember()
+  const trigger =
+    triggerAt === undefined
+      ? undefined
+      : triggerOf(triggerAt, peakDuck, { video, totalSamples, delivery, byRole, strips, wets, masterWets })
   return {
+    trigger,
     audio,
     voice,
     under,

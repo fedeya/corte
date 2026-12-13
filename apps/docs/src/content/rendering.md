@@ -36,9 +36,11 @@ Positions take a frame (`--at 45`), seconds (`--at 1.5s`) or a timecode (`--at 0
 
 `--loudness -14` sets a target for the whole mix in LUFS. Common targets include −14 for video, −16 for podcasts and −23 for broadcast. The mix stops gaining volume when the limiter would need to reduce peaks by more than 3 dB. A shot or range keeps the whole film's mix gain. Use `corte listen Film.ts --loudness -14` to measure the mix before encoding, or export it as a WAV.
 
+When the limiter holds the mix below its target, the warning names the strongest contributor at the peak, its frame and its level in dBFS before limiting. A shared group or insert can be the source. Check its gain at that frame and measure again. Warnings use whole-film frames, even when a peak just outside a selection affects it. Line times in `Movie.listen` stay relative to the selection.
+
 AAC and Opus can raise peaks. Even without a loudness target, `corte render` measures the encoded track and, if it exceeds −1 dBTP, lowers the gain and encodes the audio again from the original mix. Each selection gets its own peak check. After three unsuccessful corrections the render fails and leaves any existing movie in place.
 
-`corte render --json` and `Movie.render` report the final track in `audio`. Check `loudness` (LUFS), `truePeak` (dBTP) and `attenuationDb` (how much the encoder check turned the mix down). A level below the loudness gate or a silent peak reads as `null`. A movie without an audio track omits `audio`. For a whole film with a target, `audio.target.loudness` gives the requested level and `audio.target.warning` explains a difference greater than 0.5 LU or an unmeasurable level. Use `corte listen out/film.mp4` to check the file later.
+`corte render --json` and `Movie.render` report the final track in `audio`. Check `loudness` (LUFS), `truePeak` (dBTP) and `attenuationDb` (how much the encoder check turned the mix down). A level below the loudness gate or a silent peak reads as `null`. A movie without an audio track omits `audio`. For a whole film with a target, `audio.target.loudness` gives the requested level and `audio.target.warning` explains a difference greater than 0.5 LU or an unmeasurable level. If the first encode needed attenuation, a missed-target warning also gives the time of that encoded peak. Use `corte listen out/film.mp4` to check the file later. Its peak warnings point to the decoded track, where the highest peak can fall on a different frame.
 
 ### corte check
 
