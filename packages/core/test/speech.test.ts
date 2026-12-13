@@ -88,7 +88,7 @@ it.effect(
 )
 
 // A second of tone between half seconds of silence, mono, at 8 kHz, in 32-bit float samples.
-const floatTone = () => {
+const floatTone = (amplitude = 0.2) => {
   const frames = 16_000
   const wav = new Uint8Array(44 + frames * 4)
   const view = new DataView(wav.buffer)
@@ -104,7 +104,7 @@ const floatTone = () => {
   view.setUint16(34, 32, true)
   wav.set(new TextEncoder().encode("data"), 36)
   view.setUint32(40, frames * 4, true)
-  for (let frame = 4000; frame < 12_000; frame++) view.setFloat32(44 + frame * 4, 0.2, true)
+  for (let frame = 4000; frame < 12_000; frame++) view.setFloat32(44 + frame * 4, amplitude, true)
   return wav
 }
 
@@ -112,13 +112,26 @@ const floatTone = () => {
 const lengths = ({ timing }: Pick<Film.Layout, "timing">) =>
   timing.lines.map(({ start, end }) => Math.round((Moment.toSeconds(end) - Moment.toSeconds(start)) * 1000) / 1000)
 
-it.effect("trims a take of 32-bit float samples as one of 16-bit PCM", () =>
+it.effect("trims above -40 dBFS on either channel, in both sample formats", () =>
   Effect.gen(function* () {
-    const layout = yield* Film.layout(Film.shot(Black, Narrator.say("Hello."))).pipe(
-      Effect.provide(Narrator.toLayer({ speak: () => Effect.succeed([floatTone()]) })),
-    )
-    // The second of tone, and the 0.18 s corte keeps around it.
-    expect(lengths(layout)).toEqual([1.18])
+    // Full scale is 32768: 327 is just below the threshold and 328 just above.
+    const pcm = stereoPcm16(8000, 16_000)
+    for (let frame = 0; frame < 16_000; frame++) {
+      pcm.write(frame, 327, frame >= 4000 && frame < 12_000 ? -328 : 0)
+    }
+    const takes = [pcm.bytes, floatTone(0.01005), floatTone(0.01)]
+    const layout = yield* Film.layout(
+      Film.shot(
+        Black,
+        Effect.gen(function* () {
+          yield* Narrator.say("Right.")
+          yield* Narrator.say("Above.")
+          yield* Narrator.say("At the threshold.")
+        }),
+      ),
+    ).pipe(Effect.provide(Narrator.toLayer({ speak: () => Effect.succeed(takes) })))
+    expect(lengths(layout)).toEqual([1.18, 1.18, 2])
+    expect([...layout.takes.values()].map(wavSeconds)).toEqual([1.18, 1.18, 2])
   }).pipe(Effect.provide(services)),
 )
 

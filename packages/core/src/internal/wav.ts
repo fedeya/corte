@@ -136,8 +136,8 @@ export const read = (
   return { sampleRate, channels }
 }
 
-// What counts as silence around a take: under about -40 dBFS, 330 of a 16-bit sample's 32,768.
-const quiet = 330 / 32_768
+// -40 dBFS is one percent of full scale in either sample format.
+const quiet = 0.01
 
 /**
  * Measure the audio we keep without decoding whole channels. Trimming leaves 30 ms before
