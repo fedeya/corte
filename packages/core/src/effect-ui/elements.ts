@@ -1,5 +1,4 @@
 import * as Deform from "../deform.ts"
-import type * as Camera from "../camera.ts"
 import { definition } from "../internal/deformation.ts"
 import * as Result from "effect/Result"
 import * as Repetition from "./instances.ts"
@@ -336,7 +335,15 @@ class Holder<Msg, R = never, Tag extends string = DrawingTag | "mask"> extends V
   }
 }
 
-type FramingInput = [target: Scene.FrameTarget | Scene.Framing] | [plan: Camera.Plan, now: Now]
+// A view only needs the framing at this instant. The plan owns how to get there.
+interface FramingSource {
+  readonly sample: (now: Now) => Result.Result<Scene.Framing, { readonly message: string }>
+}
+// A target is untagged. A sampled Hold or Move puts its targets inside the sample.
+type CameraFrame =
+  | (Scene.FrameTarget & { readonly _tag?: never })
+  | (Scene.Framing & Partial<Record<keyof Scene.FrameTarget, never>>)
+type FramingInput = [target: CameraFrame] | [plan: FramingSource, now: Now]
 type CameraStyle = Omit<EffectsInput, "clip">
 
 class CameraBuilder<Msg, R = never> extends Holder<Msg, R> {
@@ -352,7 +359,11 @@ class CameraBuilder<Msg, R = never> extends Holder<Msg, R> {
   style(style: CameraStyle): this {
     return merge(this, style)
   }
-  /** Fit a target, draw a sampled framing, or sample a plan with the view’s clock. */
+  /**
+   * Fit a target, draw a sampled framing, or sample a plan with the view’s clock.
+   * A failed sample reports its message on the view. Call the plan's sample method
+   * directly to handle its typed error before drawing.
+   */
   frame(...input: FramingInput): this {
     if (input.length === 1) {
       const [target] = input

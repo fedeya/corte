@@ -6,7 +6,6 @@
   "sideEffects": false,
   "exports": {
     ".": "./src/index.ts",
-    "./Filters": "./src/filters.ts",
     "./Transition": "./src/transition.ts"
   },
   "dependencies": {

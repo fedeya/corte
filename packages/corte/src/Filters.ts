@@ -1,1 +1,1 @@
-export * from "@corte/effects/Filters"
+export * from "@corte/core/Filters"
