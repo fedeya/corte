@@ -1326,14 +1326,14 @@ type Givable<O extends ReadonlyArray<Component.SharedKey.Any>> = ([
 // needs, a service, stays in the Effect's requirements, where an Effect asks for one. A list built
 // before the call loses which key is which unless it's `as const`, so the hint says so.
 type DrawnAlone<R, O extends ReadonlyArray<Component.SharedKey.Any>> = ReadsOnly<
-  Extract<Exclude<R, Component.Shared.Of<O[number]>>, Component.Shared.Any>,
+  Exclude<R, Component.Shared.Of<O[number]>>,
   "it reads shared state it isn't given: give a value by its key, { shared: [[Key, value]] }, written in the call or as const"
 >
 
 // What a mounted component reads that's above it in a film or another component: nothing gives it a
 // value here, so a component that reads the moment is mounted inside one that takes it as a prop.
 type MountedAlone<R> = ReadsOnly<
-  Extract<R, Component.Shared.Any>,
+  R,
   "mounted, it reads only what's above it: mount a view that takes what it reads as a prop and draws it under its owner, such as Video.at, or draw it once with VideoUI.prerender"
 >
 
