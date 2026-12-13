@@ -17,7 +17,7 @@ import * as ChildProcess from "effect/process/ChildProcess"
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner"
 import { linesHeard, recordingsHeard } from "../audio/placements.ts"
 import { heardOf } from "../audio/heard.ts"
-import type { Timing } from "../film/timeline.ts"
+import type { Timing } from "../film/timing.ts"
 import * as Encoding from "./encoding/encode.ts"
 import {
   EncoderError,

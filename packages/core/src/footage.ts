@@ -6,6 +6,7 @@ import * as Files from "./assets/files.ts"
 import { isNest, type Nest } from "./film/nest.ts"
 import { rangeOf, type Range, type ExactOptions } from "./film/play-range.ts"
 import { durationOf } from "./time/span.ts"
+import type { InvalidValueError } from "./film/timing.ts"
 import * as Timeline from "./film/timeline.ts"
 import * as Moment from "./moment.ts"
 import * as Assets from "./assets/assets.ts"
@@ -194,7 +195,7 @@ export type PlayRange = {
 export function play<const O extends ExactOptions<PlayOptions, O>>(
   video: Assets.VideoFile,
   options?: O,
-): Effect.Effect<Playing, Timeline.InvalidValueError, Timeline.Timeline | Assets.Assets | Scope.Scope>
+): Effect.Effect<Playing, InvalidValueError, Timeline.Timeline | Assets.Assets | Scope.Scope>
 /**
  * Plays a nest, a cut the film edits itself with `Film.nest`, as it plays a video: its picture, drawn
  * with `h.video.clip`, and its own mix, made once, a stem for each role, mapped as its picture is.
@@ -202,16 +203,16 @@ export function play<const O extends ExactOptions<PlayOptions, O>>(
 export function play<const O extends ExactOptions<NestPlayOptions, O>>(
   nest: Nest<unknown>,
   options?: O,
-): Effect.Effect<Playing, Timeline.InvalidValueError, Timeline.Timeline | Scope.Scope>
+): Effect.Effect<Playing, InvalidValueError, Timeline.Timeline | Scope.Scope>
 /** Plays a video or a nest, whichever `source` is, with the options both take. */
 export function play<const O extends ExactOptions<NestPlayOptions, O>>(
   source: Assets.VideoFile | Nest<unknown>,
   options?: O,
-): Effect.Effect<Playing, Timeline.InvalidValueError, Timeline.Timeline | Assets.Assets | Scope.Scope>
+): Effect.Effect<Playing, InvalidValueError, Timeline.Timeline | Assets.Assets | Scope.Scope>
 export function play(
   source: Assets.VideoFile | Nest<unknown>,
   options: PlayOptions | NestPlayOptions = {},
-): Effect.Effect<Playing, Timeline.InvalidValueError, Timeline.Timeline | Assets.Assets | Scope.Scope> {
+): Effect.Effect<Playing, InvalidValueError, Timeline.Timeline | Assets.Assets | Scope.Scope> {
   return isNest(source) ? playNest(source, options) : playVideo(source, options)
 }
 

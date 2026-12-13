@@ -26,7 +26,7 @@ import { type Convolve, reverb } from "./dsp/reverb.ts"
 import { type Resolved, valueAt } from "./level.ts"
 import { type Knob, keptRange, knobs } from "./mix-filter.ts"
 import * as Rate from "../time/rate.ts"
-import { Filter, type Role } from "../film/timeline.ts"
+import { Filter, type Role } from "../film/timing.ts"
 
 // The film's sound, mixed: each sound and line as a clip, rendered ahead with its fades in it, taken
 // to the mix's rate, through its filters, turned by its gain and set left to right by its pan; a

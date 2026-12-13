@@ -21,8 +21,8 @@ import type * as Assets from "../assets/assets.ts"
 import * as Scene from "../scene.ts"
 
 // The film as a value, preparing it, and a prepared film: public as part of `Film`, which exports
-// all of this module. It's apart from `film.ts`, the timeline, so that what renders a prepared film
-// imports its types and errors without importing the timeline.
+// all of this module. Renderers can import its types and errors without loading
+// the code that records a timeline or draws a shot.
 
 const PositiveInt = Schema.Int.check(Schema.isGreaterThan(0))
 

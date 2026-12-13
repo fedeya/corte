@@ -9,28 +9,30 @@ import { type Fade, type Level, resolveFade } from "./audio/level.ts"
 import * as Listening_ from "./audio/listening.ts"
 import type { Filter } from "./audio/mix-filter.ts"
 import {
-  describeTarget,
   filtersOf,
   gainOf,
   type Group,
   hzOf,
-  type InvalidValueError,
   isPlayed,
-  type Listened,
   listenableOf,
   now,
   type OpenChange,
   refuse,
-  type Role,
   type StripOptions,
   StripTypeId,
   stopGroup,
   stripTarget,
-  Target as TimelineTarget,
-  targetKey,
   Timeline,
   type VoiceStrip,
 } from "./film/timeline.ts"
+import {
+  describeTarget,
+  type InvalidValueError,
+  type Listened,
+  type Role,
+  Target as TimelineTarget,
+  targetKey,
+} from "./film/timing.ts"
 import type * as Moment from "./moment.ts"
 import type * as Sound from "./sound.ts"
 
@@ -41,14 +43,8 @@ import type * as Sound from "./sound.ts"
 // open, as a DAW's automation does. Chains of filters made for a voice, a radio or a hall, are in
 // `Futz`.
 
-export {
-  type Group,
-  type PlacementOptions,
-  Role,
-  type Route,
-  type StripOptions,
-  type VoiceStrip,
-} from "./film/timeline.ts"
+export type { Group, PlacementOptions, Route, StripOptions, VoiceStrip } from "./film/timeline.ts"
+export { Role } from "./film/timing.ts"
 export type { Envelope, Fade, Level, Point } from "./audio/level.ts"
 export type { Filter } from "./audio/mix-filter.ts"
 

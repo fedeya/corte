@@ -14,6 +14,7 @@ import * as Files from "./assets/files.ts"
 import * as Listening from "./audio/listening.ts"
 import { rangeOf, rateOf, type Range, type ExactOptions } from "./film/play-range.ts"
 import * as Span from "./time/span.ts"
+import { InvalidValueError, type Role } from "./film/timing.ts"
 import * as Timeline from "./film/timeline.ts"
 import * as Moment from "./moment.ts"
 import * as Assets from "./assets/assets.ts"
@@ -60,7 +61,7 @@ export interface Sound<in Point extends string = never> {
   readonly [TypeId]: { readonly _Point: Types.Contravariant<Point> }
   readonly name: string
   readonly length: Duration.Duration
-  readonly role: Timeline.Role
+  readonly role: Role
   readonly points: ReadonlyMap<string, Duration.Duration>
   readonly source: Source
 }
@@ -94,7 +95,7 @@ type Named<P> = Extract<keyof P, string>
 export interface SynthOptions<P extends Points> {
   readonly length: Moment.Span
   /** Its place in the mix: effects by default. */
-  readonly role?: Timeline.Role | undefined
+  readonly role?: Role | undefined
   readonly points?: P | undefined
   readonly render: Play
   /** The seed of its noise: one by default. */
@@ -107,7 +108,7 @@ const unplayable = new WeakMap<Sound, string>()
 const makeSound = <P extends string>(
   name: string,
   length: Duration.Duration,
-  options: { readonly role?: Timeline.Role | undefined; readonly points?: Points | undefined },
+  options: { readonly role?: Role | undefined; readonly points?: Points | undefined },
   source: Source,
 ): Sound<P> => ({
   [TypeId]: { _Point: identity },
@@ -245,7 +246,7 @@ export const fromSamples = <const P extends Points = Record<never, never>>(
   options: {
     readonly sampleRate: number
     readonly channels: Channels
-    readonly role?: Timeline.Role | undefined
+    readonly role?: Role | undefined
     readonly points?: P | undefined
   },
 ): Sound<Named<P>> => {
@@ -269,7 +270,7 @@ const identity = <A>(a: A) => a
  * How long a sound plays: its length, when it's one. One that can't be played, as samples at a rate
  * that isn't one, a length past forever or a point outside it, fails.
  */
-const lengthOf = (sound: Sound): Effect.Effect<Duration.Duration, Timeline.InvalidValueError> => {
+const lengthOf = (sound: Sound): Effect.Effect<Duration.Duration, InvalidValueError> => {
   const problem = problemOf(sound)
   return problem === undefined ? Effect.succeed(sound.length) : Timeline.refuse("sound", problem)
 }
@@ -301,10 +302,7 @@ const noPoint = (sound: Sound, point: string | undefined) => {
 }
 
 // A span from now, when it's one: an offset past forever, or not a Duration at all, fails.
-const offsetFrom = (
-  sound: Sound,
-  offset: Moment.Span,
-): Effect.Effect<Duration.Duration, Timeline.InvalidValueError> => {
+const offsetFrom = (sound: Sound, offset: Moment.Span): Effect.Effect<Duration.Duration, InvalidValueError> => {
   const span = Span.parse(offset)
   return Option.isSome(span) && Duration.isFinite(span.value)
     ? Effect.succeed(span.value)
@@ -376,7 +374,7 @@ export interface Playing<P extends string> {
    */
   readonly onsets: (options?: {
     readonly hz?: Listening.Hz | undefined
-  }) => Effect.Effect<ReadonlyArray<Moment.Moment>, Timeline.InvalidValueError>
+  }) => Effect.Effect<ReadonlyArray<Moment.Moment>, InvalidValueError>
 }
 
 /**
@@ -499,13 +497,13 @@ export function play<
   options?: O,
 ): Effect.Effect<
   Playing<P>,
-  Timeline.InvalidValueError,
+  InvalidValueError,
   Timeline.Timeline | (S extends Assets.SoundFile<never> ? Assets.Assets : never)
 >
 export function play<P extends string>(
   sound: Sound<P> | Assets.SoundFile<P>,
   options: PlayOptions<P> = {},
-): Effect.Effect<Playing<P>, Timeline.InvalidValueError, Timeline.Timeline | Assets.Assets> {
+): Effect.Effect<Playing<P>, InvalidValueError, Timeline.Timeline | Assets.Assets> {
   // A sound file has its file where a sound has its source.
   return "source" in sound
     ? playSound(sound, options)
@@ -558,7 +556,7 @@ const playSound = Effect.fnUntraced(function* <P extends string>(sound: Sound<P>
     if (point === "end") return end
     const found = sound.points.get(point)
     if (found === undefined) {
-      recorder.invalid ??= new Timeline.InvalidValueError({ what: "sound", detail: noPoint(sound, point), ...where })
+      recorder.invalid ??= new InvalidValueError({ what: "sound", detail: noPoint(sound, point), ...where })
       return start
     }
     return Moment.add(start, range.at(Duration.toSeconds(found)))
@@ -671,13 +669,13 @@ export function loop<S extends Sound | Assets.SoundFile, const O extends ExactOp
   options?: O,
 ): Effect.Effect<
   Looping,
-  Timeline.InvalidValueError,
+  InvalidValueError,
   Timeline.Timeline | Scope.Scope | (S extends Assets.SoundFile<never> ? Assets.Assets : never)
 >
 export function loop(
   sound: Sound | Assets.SoundFile,
   options: LoopOptions = {},
-): Effect.Effect<Looping, Timeline.InvalidValueError, Timeline.Timeline | Scope.Scope | Assets.Assets> {
+): Effect.Effect<Looping, InvalidValueError, Timeline.Timeline | Scope.Scope | Assets.Assets> {
   return "source" in sound
     ? loopSound(sound, options)
     : Effect.flatMap(fileSound(sound), (made) => loopSound(made, options))

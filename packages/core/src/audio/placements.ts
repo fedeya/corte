@@ -1,7 +1,6 @@
 import * as Duration from "effect/Duration"
 import type * as Captions from "../captions.ts"
 import type { Spec } from "../film/value.ts"
-import type * as Film from "../film.ts"
 import * as Moment from "../moment.ts"
 import * as Rate from "../time/rate.ts"
 import type { Convolve } from "./dsp/reverb.ts"
@@ -26,9 +25,10 @@ import {
   type Strip as OwnStrip,
   type Target,
   targetKey,
+  type Layout,
   type Timing,
   voiceTarget,
-} from "../film/timeline.ts"
+} from "../film/timing.ts"
 import * as Synth from "./synth.ts"
 import { read } from "@corte/runtime/Wav"
 
@@ -358,7 +358,7 @@ const startOf = (first: number, rate: number, fps: Moment.FrameRate) => {
 }
 
 /** What a cut's mix reads: its timing, the sounds and takes it names, and the film's nests, each a cut of its own. */
-export type Played = Pick<Film.Layout, "timing" | "sounds" | "takes" | "nests">
+export type Played = Pick<Layout, "timing" | "sounds" | "takes" | "nests">
 
 /**
  * A cut's sounds, lines and nests as clips for the mix, at `fps` frames a second, none when nothing
@@ -857,7 +857,7 @@ const withNests = <H extends Heard>(
  * playing it, or where the cut ends, in the order they start.
  */
 export const linesHeard = (
-  played: Pick<Film.Layout, "timing" | "takes" | "nests">,
+  played: Pick<Layout, "timing" | "takes" | "nests">,
   fps: Moment.FrameRate,
 ): ReadonlyArray<Heard & { readonly line: Spoken }> =>
   withNests({ ...played, sounds: new Map() }, fps, ({ timing, takes }) => ownLines(timing, takes, fps))
@@ -905,7 +905,7 @@ const loudestIn = (channels: ReadonlyArray<Float32Array>, start: number, end: nu
  * `frames` of the cut when it's given, the frames listened to.
  */
 export const recordingsHeard = (
-  played: Pick<Film.Layout, "timing" | "sounds" | "nests">,
+  played: Pick<Layout, "timing" | "sounds" | "nests">,
   fps: Moment.FrameRate,
   frames?: { readonly start: number; readonly end: number },
 ): ReadonlyArray<Heard & { readonly name: string }> =>
@@ -962,7 +962,7 @@ const ownRecordings = (
  * for them.
  */
 export const captionsOf = (
-  layout: Pick<Film.Layout, "timing" | "takes" | "nests">,
+  layout: Pick<Layout, "timing" | "takes" | "nests">,
   fps: Moment.FrameRate,
   totalFrames: number,
   linger: number,

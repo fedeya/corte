@@ -33,7 +33,7 @@ import * as Files from "./files.ts"
 import { ImageFileTypeId, UndeclaredAssetError } from "./files.ts"
 import * as Vector from "./vector.ts"
 import * as FontFiles from "./font-files.ts"
-import type * as Timeline from "../film/timeline.ts"
+import type { Role } from "../film/timing.ts"
 import * as Filters from "../pixels/filters.ts"
 import * as SourceThreads from "../pixels/threads.ts"
 import * as Sources from "../pixels/sources.ts"
@@ -540,7 +540,7 @@ export interface SoundFile<in Point extends string = never> {
   readonly [SoundFileTypeId]: { readonly _Point: Types.Contravariant<Point> }
   readonly name: string
   readonly file: Source
-  readonly role: Timeline.Role
+  readonly role: Role
   readonly points: ReadonlyMap<string, Duration.Duration>
 }
 
@@ -554,7 +554,7 @@ export const isSoundFile = (u: unknown): u is SoundFile => Predicate.hasProperty
 /** Points by name, from a sound's start: never `start` or `end`, which every sound has. */
 type Points = Readonly<Record<string, Moment.Span>> & { readonly start?: never; readonly end?: never }
 interface SoundOptions {
-  readonly role?: Timeline.Role | undefined
+  readonly role?: Role | undefined
   readonly points?: Points | undefined
 }
 

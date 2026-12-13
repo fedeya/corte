@@ -5,7 +5,6 @@ import * as Layer from "effect/Layer"
 import type * as Scope from "effect/Scope"
 import {
   type Group,
-  type InvalidValueError,
   now,
   type OpenLine,
   placementOf,
@@ -19,6 +18,7 @@ import {
   Timeline,
   type VoiceStrip,
 } from "../film/timeline.ts"
+import type { InvalidValueError } from "../film/timing.ts"
 import { placeable } from "../audio/level.ts"
 import { levelsOf } from "../audio/mix-filter.ts"
 import * as Moment from "../moment.ts"
