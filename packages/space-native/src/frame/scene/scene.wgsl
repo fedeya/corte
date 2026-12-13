@@ -55,6 +55,7 @@ struct Lit {
   @location(10) tangent: vec4<f32>,
   // How much its normal map tilts its normals: 0 without one.
   @location(11) relief: f32,
+  @location(12) vertex_alpha: f32,
 }
 
 @vertex
@@ -64,8 +65,9 @@ fn vs_scene(vertex: Vertex, instance: Instance) -> Lit {
   out.clip = frame.view_proj * vec4<f32>(placed.position, 1.0);
   out.world = placed.position;
   out.normal = placed.normal;
-  out.uv = vertex.uv;
-  out.color = vec4<f32>(vertex.color.xyz * instance.tint.rgb, instance.tint.a);
+  out.uv = placed.uv;
+  out.vertex_alpha = placed.color.a;
+  out.color = vec4<f32>(placed.color.xyz * instance.tint.rgb, instance.tint.a);
   out.depth = (frame.view * vec4<f32>(placed.position, 1.0)).z;
   out.material = instance.material;
   out.shiny = instance.extra.z;
@@ -336,7 +338,7 @@ struct Samples {
 
 @fragment
 fn fs_scene(in: Lit, @builtin(front_facing) front: bool) -> Samples {
-  if (alpha_of(textureSample(albedo_map, albedo_sampler, in.uv)) < own.cutoff) {
+  if (alpha_of(textureSample(albedo_map, albedo_sampler, in.uv) * in.vertex_alpha) < own.cutoff) {
     discard;
   }
   let shaded = shade(in, front);
@@ -352,7 +354,7 @@ fn fs_scene(in: Lit, @builtin(front_facing) front: bool) -> Samples {
 // alpha does across the pixel, so its edge is smooth where `fs_scene` cuts it hard.
 @fragment
 fn fs_scene_covered(in: Lit, @builtin(front_facing) front: bool) -> Samples {
-  let alpha = alpha_of(textureSample(albedo_map, albedo_sampler, in.uv));
+  let alpha = alpha_of(textureSample(albedo_map, albedo_sampler, in.uv) * in.vertex_alpha);
   // Where its alpha doesn't change across the pixel, there's no edge to smooth: it's covered
   // where it reaches the cutoff, as `fs_scene` has it, an alpha of 1 at a cutoff of 1 included.
   let across = fwidth(alpha);
@@ -374,7 +376,7 @@ fn fs_scene_covered(in: Lit, @builtin(front_facing) front: bool) -> Samples {
 // all, which scales both. Fogged as the samples behind it were.
 @fragment
 fn fs_clear(in: Lit, @builtin(front_facing) front: bool) -> @location(0) vec4<f32> {
-  let alpha = clear_alpha_of(textureSample(albedo_map, albedo_sampler, in.uv));
+  let alpha = clear_alpha_of(textureSample(albedo_map, albedo_sampler, in.uv) * in.vertex_alpha);
   if (alpha <= 0.0) {
     discard;
   }

@@ -118,7 +118,7 @@ All commands accept `--json` (`{ ok: true, ... }` or `{ ok: false, code, next | 
   `rgb(0 0 0 / 50%)` and `transparent`. Opacity multiplies the color's alpha.
 - **Fonts**: pass each face directly to `.style({ font })` (`GoogleFonts.<Family>({ weight })` or static
   TTF/OTF/WOFF/WOFF2 via `Assets.font`; variable fonts mis-measure). In `Film.make`, set `defaultFont` (Inter if omitted) and `fallbackFonts` for missing glyphs. Give a logo its own faces with `Assets.image("Logo", url, { fonts: [Brand] })`. Text `y` is baseline.
-- **Media & 3D**: OBJ/glTF/GLB (Draco/meshopt ok; PNG/JPEG/WebP textures; no KTX2/morph targets);
+- **Media & 3D**: OBJ/glTF/GLB (Draco, meshopt, glTF morph targets, PNG/JPEG/WebP textures, no KTX2),
   sounds via `Assets.sound`; Space (3D) uses native GPU/Vulkan.
 - **Audio & transitions**: sounds continue across shot cuts (use for J/L cuts and tails);
   `transition: Transition.fade(over)` centers on the cut so total length and beat grids stay unchanged.

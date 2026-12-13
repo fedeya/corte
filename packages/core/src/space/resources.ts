@@ -78,7 +78,10 @@ export const picture = (value: Texture | ImageFile, kind: "texture" | "normalMap
 export const sky = (value: Panorama | Texture | ImageFile) => new Resource({ kind: "panorama", value })
 
 // Each prepared film installs its own receiver along with its spatial drawer.
+export const ModelsId = "~corte/Space/model"
+export type Models = (name: string) => Mesh | undefined
 export interface Receiver {
+  model?: Models
   accept?: (resource: Resource) => Effect.Effect<void, Pixels.SourceError, Pixels.Platform>
 }
 export const Receiving = Context.Reference<Receiver | undefined>("corte/Space/Receiving", {

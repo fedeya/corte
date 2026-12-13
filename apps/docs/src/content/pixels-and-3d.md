@@ -893,7 +893,30 @@ const Fox = Space.view({
 export const Walk = Video.view({ name: "Walk", view: h => h.space(Fox(h, {})) })
 ```
 
-Base color textures and normal maps come with the model, and its tangents when the file has them; without them, Space makes them as MikkTSpace does, as Blender bakes its maps. A normal map or a metal and roughness texture laid by a second set of texture coordinates (`texCoord` above 0) isn't read. Meshes compressed with Draco or meshopt are read, and textures in PNG, JPEG or WebP, in the file or beside it; KTX2 textures and morph targets aren't. A file that can't be read fails with a `SpaceError` that says what's wrong.
+Base color textures and normal maps come with the model, and its tangents when the file has them; without them, Space makes them as MikkTSpace does, as Blender bakes its maps. A normal map or a metal and roughness texture laid by a second set of texture coordinates (`texCoord` above 0) isn't read. Meshes compressed with Draco or meshopt are read, and textures in PNG, JPEG or WebP, in the file or beside it; KTX2 textures aren't. A file that can't be read fails with a `SpaceError` that says what's wrong.
+
+### Directing expressions and other shape keys
+
+A glTF clip can change the shape of a mesh while its bones move. Play it with `.animation`. To direct just the mouth, set a weight under the node that owns the shape. A separate copy can keep the original performance.
+
+```ts
+import { Space } from "corte-video"
+
+const actor = Space.file(new URL("./actor.glb", import.meta.url))
+
+export const performance = (seconds: number, opening: number) => {
+  const walk = Space.tags.mesh(actor).animation({ clip: "Walk", time: seconds })
+  const smiling = walk.nodes({ Face: { morphs: { Smile: 0.8 } } })
+  const speaking = smiling.nodes({ Face: { morphs: { JawOpen: opening } } })
+  return Space.tags.group(walk.position([-1, 0, 0]), speaking.position([1, 0, 0]))
+}
+```
+
+The keys come from the model. Read each node's `morphs` in `mesh.scene?.nodes` for its target names and rest weights in file order. Missing or repeated names receive distinct keys based on their positions, so check them again after reordering targets in the source. Run `corte frame` to see the actual weights for each copy in the first shutter sample. The same list is in `morphs` on the corresponding layout entry from `Movie.inspect`.
+
+Each weight starts at the node's default, falling back to the mesh's default and then zero. The clip sets the animated weights and your edits replace just the targets you name. A weight of 1 applies the full offset. Zero suppresses it. Negative weights and values above 1 extrapolate. On a builder, `.nodes({ Face: { morphs: { Smile: undefined } } })` releases the smile while keeping the jaw edit. Use `morphs: undefined` to release all shape edits on that node. A shared `Space.Pose` contains only numeric weights.
+
+Space combines the shape offsets before applying a deformation field, the skeleton and placement. The same shape casts the shadow. `Space.nodePlacement` follows a node's pivot. A point on the moving lip may move relative to that pivot.
 
 ## Following a 3D point
 

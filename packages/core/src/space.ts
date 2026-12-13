@@ -154,6 +154,8 @@ export type Vec3 = readonly [number, number, number]
 export interface ModelNode {
   readonly name: string
   readonly parent: number
+  /** Target keys in file order and their weights at rest, taking node defaults before mesh defaults. */
+  readonly morphs?: ReadonlyArray<{ readonly name: string; readonly weight: number }>
   readonly translation: Vec3
   /** A quaternion: x, y, z, w. */
   readonly rotation: readonly [number, number, number, number]
@@ -167,7 +169,8 @@ export interface ModelNode {
  */
 export interface Track {
   readonly node: number
-  readonly path: "translation" | "rotation" | "scale"
+  /** A weights key has one value per node morph, in order. Cubic keys have incoming, value and outgoing groups. */
+  readonly path: "translation" | "rotation" | "scale" | "weights"
   readonly times: Float32Array
   readonly values: Float32Array
   readonly interpolation: "LINEAR" | "STEP" | "CUBICSPLINE"
@@ -197,6 +200,25 @@ export interface Skin {
   readonly inverseBind: Float32Array
 }
 
+type PrimitiveGeometry = Pick<Mesh, "positions" | "normals" | "triangles" | "tangents" | "colors" | "uvs">
+
+/** A primitive's unmorphed geometry and the offsets in its node's target order. */
+interface MorphGeometry {
+  readonly base: PrimitiveGeometry
+  readonly targets: ReadonlyArray<{
+    readonly positions?: Float32Array
+    readonly normals?: Float32Array
+    /** Three components per vertex. The tangent's handedness stays fixed. */
+    readonly tangents?: Float32Array
+    readonly uvs?: Float32Array
+    /** Linear red, green, blue and alpha deltas per vertex. */
+    readonly colors?: Float32Array
+  }>
+  readonly tint: Vec3
+  readonly alpha?: Float32Array
+  readonly generateNormals: boolean
+}
+
 /**
  * A glTF scene. Node names are unique within this scene. Unnamed and repeated
  * names have an index in their key. Each part associates a range of triangles
@@ -214,7 +236,9 @@ export interface ModelScene {
     readonly from: number
     readonly to: number
     /** Absent on skinned parts, whose vertices follow the joints instead. */
-    readonly local?: Pick<Mesh, "positions" | "normals" | "triangles" | "tangents" | "colors" | "uvs">
+    readonly local?: PrimitiveGeometry
+    /** The target data shared by instances, and the first vertex of this occurrence in the flat mesh. */
+    readonly morph?: { readonly geometry: MorphGeometry; readonly firstVertex: number }
   }>
   /** Model to fitted coordinates, a 3 by 4 matrix in row order, applied after posing. */
   readonly fit?: ReadonlyArray<number>
@@ -698,7 +722,9 @@ const Field = Schema.Struct({ name: Schema.NonEmptyString, params: Schema.Json }
  * A clip sample and local node edits for one copy of a model. Set either directly with
  * `h.mesh(model).animation({ clip, time })` or `.nodes({ Lid: { visible: false } })`.
  * Use `.pose(value)` to share both with `Space.nodePlacement(model, name, value)`.
- * Each animation replaces the previous one. Node edits merge by name and field.
+ * Each animation replaces the previous one. Node edits merge by name, field and morph target.
+ * `.nodes({ Face: { morphs: { Smile: 0.8 } } })` sets just the smile, leaving other weights to the clip.
+ * On a builder, zero suppresses a target and `undefined` returns it to the clip or its rest weight.
  * A pose applies only the fields it supplies. On a builder, clear a clip with
  * `.animation(undefined)` or release a channel with `.nodes({ Head: { rotation: undefined } })`.
  * Positions use the file's units before fitting. Rotations use degrees around x,
@@ -714,7 +740,7 @@ export const Pose = Schema.Struct({
   animation: Schema.optionalKey(
     Schema.Struct({ clip: Schema.NonEmptyString, time: Schema.Finite, loop: Schema.optionalKey(Schema.Boolean) }),
   ),
-  /** Replace local transform channels after sampling the clip. Hiding a node hides its subtree. */
+  /** Replace local transform channels and individual morph weights after sampling the clip. Hiding a node hides its subtree. */
   nodes: Schema.optionalKey(
     Schema.Record(
       Schema.NonEmptyString,
@@ -723,6 +749,8 @@ export const Pose = Schema.Struct({
         rotation: placed.rotation,
         scale: placed.scale,
         visible: Schema.optionalKey(Schema.Boolean),
+        /** Absolute weights by target key, usually 0 to 1. Values outside that range extrapolate. */
+        morphs: Schema.optionalKey(Schema.Record(Schema.NonEmptyString, Schema.Finite)),
       }),
     ),
   ),
@@ -1226,7 +1254,7 @@ export const placement = (placements: ReadonlyArray<Placement>): ((point: Vec3) 
 
 /**
  * Place points on a named model node in the fitted mesh, even when hidden. Pass
- * the same `Pose` as the mesh uses. Apply `Space.placement`
+ * the same `Pose` as the mesh uses. This follows the node’s pivot. A morph can move a vertex relative to it. Apply `Space.placement`
  * afterwards for the mesh and its enclosing groups. Unknown names fail with
  * `InvalidPartError` listing available names.
  *

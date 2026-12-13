@@ -30,9 +30,8 @@ const spline = (
 }
 
 /** A track's value at `time`, held at its first and last keys outside them. */
-const sample = (track: Track, time: number): ReadonlyArray<number> => {
+const sample = (track: Track, time: number, size: number): ReadonlyArray<number> => {
   const { times, values, interpolation } = track
-  const size = track.path === "rotation" ? 4 : 3
   const cubic = interpolation === "CUBICSPLINE"
   // A cubic spline's keys hold an in-tangent, the value and an out-tangent: the value is the middle.
   const key = (index: number) =>
@@ -65,7 +64,11 @@ export type Play = NonNullable<Pose["animation"]>
 type Keys<U> = U extends unknown ? keyof U : never
 type Exact<T, U> = Types.NoExcessProperties<T, Record<Keys<U>, never>>
 // Only the builders accept explicit removal. Shared poses contain resolved values.
-type Patch = { readonly [K in keyof Edits[string]]?: Edits[string][K] | undefined }
+type Patch = {
+  readonly [K in keyof Edits[string]]?: K extends "morphs"
+    ? Readonly<Record<string, number | undefined>> | undefined
+    : Edits[string][K] | undefined
+}
 export type NodeEdits = Readonly<Record<string, Patch | undefined>>
 export type AnimationInput<A> = A & (Exact<Play, NonNullable<A>> | undefined)
 export type NodeInput<E> = E & { [K in keyof E]: Exact<Patch, NonNullable<E[K]>> | undefined }
@@ -77,6 +80,7 @@ export type CheckedPose<P extends Pose> = P &
   }
 
 export interface Posed {
+  readonly weights: ReadonlyArray<number>
   readonly matrix: ReadonlyMat4
   readonly deformationAxes?: ReadonlyMat4
   readonly visible: boolean
@@ -110,19 +114,40 @@ export const pose = (
     translation: node.translation,
     rotation: node.rotation,
     scale: node.scale,
+    weights: node.morphs?.map(({ weight }) => weight) ?? [],
   }))
   if (clip !== undefined && animation !== undefined) {
     const { time, loop } = animation
     const t = loop === false ? time : clip.duration > 0 ? ((time % clip.duration) + clip.duration) % clip.duration : 0
     for (const track of clip.tracks) {
       const node = moved[track.node]
-      if (node !== undefined) node[track.path] = sample(track, t)
+      if (node !== undefined) node[track.path] = sample(track, t, node[track.path].length)
     }
   }
   const posed: Array<Posed> = []
   for (const [index, node] of nodes.entries()) {
     const edit = edits !== undefined && Object.hasOwn(edits, node.name) ? edits[node.name] : undefined
     const current = moved[index]
+    const overrides = edit?.morphs
+    let weights = current?.weights ?? []
+    if (overrides !== undefined) {
+      const targets = node.morphs ?? []
+      for (const key of Object.keys(overrides)) {
+        if (!targets.some((target) => target.name === key)) {
+          return Result.fail(
+            new InvalidPartError({
+              at: at + ".nodes." + node.name + ".morphs",
+              field: "morphs",
+              named: key,
+              issue: `Node "${node.name}" has no morph target "${key}". Available targets: ${targets.map((target) => target.name).join(", ") || "none"}`,
+            }),
+          )
+        }
+      }
+      weights = targets.map(
+        ({ name, weight }, i) => (Object.hasOwn(overrides, name) ? overrides[name] : undefined) ?? weights[i] ?? weight,
+      )
+    }
     const [tx = 0, ty = 0, tz = 0] = edit?.position ?? current?.translation ?? []
     const [x = 0, y = 0, z = 0, w = 1] = current?.rotation ?? []
     const rotation =
@@ -141,6 +166,7 @@ export const pose = (
       deformationAxes = parent === undefined ? axes : mat4.multiply(axes, parent.deformationAxes ?? parent.matrix, axes)
     }
     posed.push({
+      weights,
       ...(deformationAxes === undefined ? {} : { deformationAxes }),
       matrix: parent === undefined ? local : mat4.multiply(mat4.create(), parent.matrix, local),
       visible: parent?.visible !== false && edit?.visible !== false,
