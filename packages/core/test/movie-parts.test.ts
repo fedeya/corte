@@ -109,51 +109,71 @@ for (const [format, durationInFrames] of [
   )
 }
 
-it.live(
-  "corrects peaks raised by AAC and reports the file's loudness without drawing a frame twice",
-  () =>
-    Effect.gen(function* () {
-      const fs = yield* FileSystem.FileSystem
-      const dir = yield* fs.makeTempDirectoryScoped()
-      const output = `${dir}/clicks.mp4`
-      // A quiet tone under short, bright clicks. The mix is limited to -1.5 dBTP,
-      // but a single AAC encode can bring the inter-sample peak past full scale.
-      const clicks = Sound.synth("clicks", {
-        length: "6 seconds",
-        render: (age) => {
-          const hz = 1200 + 200 * Math.floor(age * 4)
-          const hit = age % 0.25 < 0.002 ? 0.85 * Math.sign(Math.sin(2 * Math.PI * hz * age)) : 0
-          return 0.05 * Math.sin(2 * Math.PI * 440 * age) + hit
-        },
-      })
-      const prepared = yield* Film.prepare(
-        Film.make({ video, timeline: () => Film.shot(Blank, Sound.play(clicks), { length: "6 seconds" }) }),
-        undefined,
-      )
-      const events = yield* Movie.streamRender(prepared, { output, loudness: -14 }).pipe(
-        Stream.runCollect,
-        Effect.provide(Skia.layer),
-      )
-      expect(events.filter((event) => event._tag === "Drawn")).toHaveLength(180)
-      const last = events.at(-1)
-      if (last?._tag !== "Written" || last.audio === undefined) return expect.unreachable()
-      const decoded = yield* Media.samples(output, { channels: 2, sampleRate: 48_000, video: true })
-      const { loudness, truePeak } = Meter.measure(decoded)
-      expect(last.audio).toMatchObject({
-        loudness,
-        truePeak,
-        target: { loudness: -14, warning: expect.stringContaining("below") },
-      })
-      expect(last.audio.attenuationDb).toBeGreaterThan(0)
-      expect(last.audio.target?.warning).toContain('"clicks"')
-      expect(last.audio.target?.warning).toContain("The first encode peaked at")
-      expect(truePeak).toBeLessThanOrEqual(-1)
-      expect(Schema.is(Movie.Progress)(last)).toBe(true)
-      expect(Schema.is(Movie.Progress)({ ...last, audio: { ...last.audio, truePeak: 0 } })).toBe(false)
-      expect(yield* fs.readDirectory(dir)).toEqual(["clicks.mp4"])
-    }).pipe(Effect.provide(services)),
-  30_000,
-)
+for (const [frequency, duration] of [
+  [1200, 0.002],
+  [8700, 0.004],
+] as const) {
+  it.live(
+    `corrects AAC only when the encoded ${frequency} Hz clicks exceed the limit, drawing each frame once`,
+    () =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem
+        const dir = yield* fs.makeTempDirectoryScoped()
+        const output = `${dir}/clicks.mp4`
+        // A quiet tone under short, bright clicks. The mix is limited to -1.5 dBTP,
+        // but a single AAC encode can bring the inter-sample peak past full scale.
+        const clicks = Sound.synth("clicks", {
+          length: "6 seconds",
+          render: (age) => {
+            const hz = frequency + 200 * Math.floor(age * 4)
+            const hit = age % 0.25 < duration ? 0.85 * Math.sign(Math.sin(2 * Math.PI * hz * age)) : 0
+            return 0.05 * Math.sin(2 * Math.PI * 440 * age) + hit
+          },
+        })
+        const prepared = yield* Film.prepare(
+          Film.make({ video, timeline: () => Film.shot(Blank, Sound.play(clicks), { length: "6 seconds" }) }),
+          undefined,
+        )
+        const events = yield* Movie.streamRender(prepared, { output, loudness: -14 }).pipe(
+          Stream.runCollect,
+          Effect.provide(Skia.layer),
+        )
+        expect(events.filter((event) => event._tag === "Drawn")).toHaveLength(180)
+        const last = events.at(-1)
+        if (last?._tag !== "Written" || last.audio === undefined) return expect.unreachable()
+        const decoded = yield* Media.samples(output, { channels: 2, sampleRate: 48_000, video: true })
+        const { loudness, truePeak } = Meter.measure(decoded)
+        expect(last.audio).toMatchObject({
+          loudness,
+          truePeak,
+          target: { loudness: -14, warning: expect.stringContaining("below") },
+        })
+        expect(last.audio.target?.warning).toContain('"clicks"')
+        expect(truePeak).toBeLessThanOrEqual(-1)
+        expect(Schema.is(Movie.Progress)(last)).toBe(true)
+        expect(Schema.is(Movie.Progress)({ ...last, audio: { ...last.audio, truePeak: 0 } })).toBe(false)
+        expect(yield* fs.readDirectory(dir)).toEqual(["clicks.mp4"])
+
+        // Different AAC encoders can put the same clicks on either side of the limit.
+        // Join the uncorrected WAV once to measure what this encoder actually produces.
+        const soundtrack = `${dir}/mix.wav`
+        const reference = `${dir}/uncorrected.mp4`
+        yield* Movie.soundtrack(prepared, { output: soundtrack, loudness: -14 })
+        yield* Movie.join([output], { output: reference, soundtrack })
+        const raw = yield* Media.samples(reference, { channels: 2, sampleRate: 48_000, video: true })
+        const first = Meter.measure(raw)
+        if (first.truePeak > Meter.peakLimit) {
+          expect(last.audio.attenuationDb).toBeGreaterThanOrEqual(first.truePeak - Meter.peakLimit)
+          expect(last.audio.target?.warning).toContain(`The first encode peaked at ${first.peakSeconds.toFixed(3)} s.`)
+        } else {
+          expect(last.audio.attenuationDb).toBe(0)
+          expect(last.audio.target?.warning).not.toContain("The first encode peaked at")
+          expect({ loudness, truePeak }).toEqual({ loudness: first.loudness, truePeak: first.truePeak })
+        }
+      }).pipe(Effect.provide(services)),
+    30_000,
+  )
+}
 
 it("distinguishes an on-target track, an inaudible track and a selection", () => {
   const silent = Meter.measure([new Float32Array(4800)])
