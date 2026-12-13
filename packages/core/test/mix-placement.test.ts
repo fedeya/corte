@@ -54,6 +54,28 @@ const heard = <E>(program: Effect.Effect<unknown, E, Film.Timeline>, seconds = 2
 const middle = level * Math.SQRT1_2
 
 describe("a sound's place in the mix", () => {
+  it.effect("keeps the film length at different rates and stops mixing at the out point", () =>
+    Effect.gen(function* () {
+      for (const rate of [0.5, 2]) {
+        const { at, timing } = yield* heard(
+          Sound.play(steady("short"), {
+            from: "0.5 seconds",
+            length: "0.5 seconds",
+            rate,
+            pan: [
+              ["start", -1],
+              ["end", 1],
+            ],
+          }),
+        )
+        const sound = timing.sounds[0]
+        expect(sound?.end).toEqual(Moment.makeUnsafe("0.5 seconds"))
+        expect(at(0.25)[0]).toBeCloseTo(middle)
+        expect(at(0.5)).toEqual([0, 0])
+      }
+    }),
+  )
+
   it.effect(
     "pans one channel by the constant-power law: all of it in one ear at a side, as much in each in the middle",
     () =>
@@ -209,7 +231,7 @@ describe("a sound's place in the mix", () => {
     Effect.gen(function* () {
       const { timing } = yield* heard(
         Effect.gen(function* () {
-          const track = yield* Sound.play(steady("fast"), { rate: 2, trimStart: "0.5 seconds" })
+          const track = yield* Sound.play(steady("fast"), { rate: 2, from: "0.5 seconds" })
           expect(Moment.toSeconds(track.at("hit"))).toBe(0.25)
           expect(Moment.toSeconds(track.end)).toBe(0.75)
         }),
@@ -224,7 +246,7 @@ describe("a sound's place in the mix", () => {
       const { at, timing } = yield* heard(
         Sound.play(steady("fast"), {
           rate: 2,
-          trimStart: "0.5 seconds",
+          from: "0.5 seconds",
           pan: [
             ["start", -1],
             ["hit", 1],
@@ -318,6 +340,19 @@ describe("a sound's place in the mix", () => {
   )
 
   it.effect.each<{ readonly options: Sound.PlayOptions<"hit">; readonly detail: string }>([
+    {
+      options: { to: "0.5 seconds", sync: "hit" },
+      detail: '"bad" plays on "hit", 1s into it, outside the selected range from 0 to 500ms',
+    },
+    {
+      options: { to: "0.5 seconds", gain: [["hit", 1]] },
+      detail: '"bad" plays at a gain with a point at "hit", 1s into it, outside the selected range from 0 to 500ms',
+    },
+    {
+      options: { from: "1 second", length: "1 second", rate: 2 },
+      detail:
+        '"bad" plays for 1 second at a rate of 2 from 1s: that\'s 2s of it, past its end, 2s. Play it for 500ms at most, or from earlier',
+    },
     { options: { pan: 1.5 }, detail: '"bad" plays at a pan of 1.5: a pan is from -1, left, to 1, right' },
     {
       options: {
@@ -337,8 +372,8 @@ describe("a sound's place in the mix", () => {
       detail: '"bad" plays with a fade in over Infinity: a fade takes a finite Duration from 0 up, as "1 second"',
     },
     {
-      options: { trimStart: "1.5 seconds", pan: [["hit", 1]] },
-      detail: '"bad" plays at a pan with a point at "hit", 1s into it, which its trimStart of 1s 500ms cuts',
+      options: { from: "1.5 seconds", pan: [["hit", 1]] },
+      detail: '"bad" plays at a pan with a point at "hit", 1s into it, outside the selected range from 1s 500ms to 2s',
     },
     {
       options: {

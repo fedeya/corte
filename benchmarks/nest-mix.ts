@@ -77,11 +77,10 @@ const trimmed = (seconds: number, from: number, length: number) =>
         Black,
         Effect.gen(function* () {
           const { music, room } = recordings(seconds)
-          yield* Effect.all([
-            Sound.play(music, { trimStart: `${from} seconds` }),
-            Sound.play(room, { trimStart: `${from} seconds` }),
-          ])
-          yield* Effect.sleep(`${length} seconds`)
+          const cut = { from: `${from} seconds`, length: `${length} seconds` } satisfies Footage.PlayRange
+          const track = yield* Sound.play(music, cut)
+          yield* Sound.play(room, cut)
+          yield* Film.until(track.end)
         }),
       ),
   })

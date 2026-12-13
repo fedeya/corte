@@ -157,6 +157,51 @@ const prepare = (
 const seconds = (moment: Moment.Moment) => Number(Moment.toSeconds(moment).toFixed(6))
 
 describe("Footage", () => {
+  it.effect("plays one range on a video and a separate recording, with the same source and film times", () =>
+    Effect.gen(function* () {
+      const directory = yield* (yield* FileSystem.FileSystem).makeTempDirectoryScoped()
+      const { file } = yield* recording(directory, "shared", { rate: "30" })
+      const demo = Assets.video("Demo", file)
+      const dub = Sound.synth("Dub", { length: "4 seconds", points: { hit: "3 seconds" }, render: () => 0.25 })
+      const cut = { from: "2 seconds", to: "3.5 seconds", rate: 2 } satisfies Footage.PlayRange
+      const prepared = yield* prepare(() =>
+        Film.shot(
+          Screen,
+          Effect.gen(function* () {
+            const clip = yield* Footage.play(demo, cut)
+            const track = yield* Sound.play(dub, cut)
+            expect(track.at("hit")).toEqual(clip.at("3 seconds"))
+            yield* Film.until(clip.end)
+            return { clip, title: "Dub" }
+          }),
+        ),
+      )
+      expect(
+        prepared.layout.timing.sounds.map(({ sound, start, end, from, rate }) => [
+          sound,
+          seconds(start),
+          seconds(end),
+          Duration.toSeconds(from),
+          rate,
+        ]),
+      ).toEqual([
+        ["Demo", 0, 0.75, 2, 2],
+        ["Dub", 0, 0.75, 2, 2],
+      ])
+      const invalid = (options: typeof cut | { readonly rate: 2; readonly trimStart: "2 seconds" }) => {
+        // @ts-expect-error a stale key in one possible range would silently drop the trim
+        const stale = Sound.play(dub, options)
+        // @ts-expect-error a loop repeats the whole sound
+        const loop = Sound.loop(dub, cut)
+        const cue = { ...cut, sync: "hit" } as const
+        // @ts-expect-error a video cannot sync to a sound's marker
+        const synced = Footage.play(demo, cue)
+        return { stale, loop, synced }
+      }
+      expect(invalid).toBeDefined()
+    }).pipe(Effect.scoped, Effect.provide(services)),
+  )
+
   it.live(
     "shows a flash on the frame its click is heard in, at 1x and 2x, after a trim changes and a shot is inserted before",
     () =>
@@ -451,16 +496,16 @@ describe("Footage", () => {
       const refused = (options: Footage.PlayOptions) =>
         Effect.map(Effect.flip(prepare(() => shotOf(Footage.play(Demo, options), "refused"))), (error) => error.message)
       expect(yield* refused({ from: "4 seconds" })).toBe(
-        `"Demo" plays from 4 seconds: a clip starts from 0 up to before its video's end, 4s (in the shot "refused", at 0 s)`,
+        `"Demo" plays from 4 seconds: a clip starts from 0 up to before its end, 4s (in the shot "refused", at 0 s)`,
       )
       expect(yield* refused({ from: "2 seconds", to: "1 second" })).toBe(
-        `"Demo" plays to 1 second: a clip ends after where it starts, 2s, and by its video's end, 4s (in the shot "refused", at 0 s)`,
+        `"Demo" plays to 1 second: a clip ends after where it starts, 2s, and by its end, 4s (in the shot "refused", at 0 s)`,
       )
       expect(yield* refused({ from: "3 seconds", length: "1 second", rate: 2 })).toBe(
         `"Demo" plays for 1 second at a rate of 2 from 3s: that's 2s of it, past its end, 4s. Play it for 500ms at most, or from earlier (in the shot "refused", at 0 s)`,
       )
       expect(yield* refused({ rate: 0 })).toBe(
-        `"Demo" plays at a rate of 0: a rate is from 0.1 to 10, 1 as it was shot and 2 twice as fast (in the shot "refused", at 0 s)`,
+        `"Demo" plays at a rate of 0: a rate is from 0.1 to 10, 1 as it is and 2 twice as fast (in the shot "refused", at 0 s)`,
       )
       expect(yield* refused({ rate: -1 })).toContain("a rate is from 0.1 to 10")
       expect(yield* refused({ gain: -1 })).toContain("a gain is a number from 0 up")

@@ -101,7 +101,7 @@ describe("Sound files", () => {
           Black,
           Effect.gen(function* () {
             yield* Effect.sleep("0.4 seconds")
-            const playing = yield* Sound.play(Hit, { trimStart: "0.2 seconds" })
+            const playing = yield* Sound.play(Hit, { from: "0.2 seconds" })
             at = {
               start: Moment.toSeconds(playing.start),
               crack: Moment.toSeconds(playing.at("crack")),
@@ -117,17 +117,15 @@ describe("Sound files", () => {
       expect(clip.startFrame).toBe(4)
       // What's heard is what's left of it: 0.3 seconds, two channels of 16 bits after the header.
       expect(clip.wav.byteLength - 44).toBe(Math.round(0.3 * 44_100) * 4)
-      const trimmed = (trimStart: Duration.Input, sync?: "crack") =>
+      const trimmed = (from: Moment.Span, sync?: "crack") =>
         Effect.flip(
-          prepare(() =>
-            Film.shot(Black, Effect.andThen(Sound.play(Hit, { trimStart, sync }), Effect.sleep("1 second"))),
-          ),
+          prepare(() => Film.shot(Black, Effect.andThen(Sound.play(Hit, { from, sync }), Effect.sleep("1 second")))),
         )
       expect((yield* trimmed("1 second")).message).toBe(
-        `"hit" is played with a trimStart of 1 second: a trim is from none up to less than its length, 500ms (in the shot "Black", at 0 s)`,
+        `"hit" plays from 1 second: a clip starts from 0 up to before its end, 500ms (in the shot "Black", at 0 s)`,
       )
       expect((yield* trimmed("0.4 seconds", "crack")).message).toBe(
-        `"hit" plays on "crack", 300ms into it, which its trimStart of 400ms cuts (in the shot "Black", at 0 s)`,
+        `"hit" plays on "crack", 300ms into it, outside the selected range from 400ms to 500ms (in the shot "Black", at 0 s)`,
       )
     }).pipe(Effect.scoped, Effect.provide(services)),
   )

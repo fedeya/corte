@@ -1,11 +1,12 @@
 import * as Deferred from "effect/Deferred"
 import * as Duration from "effect/Duration"
 import * as Effect from "effect/Effect"
-import * as Option from "effect/Option"
 import type * as Scope from "effect/Scope"
 import * as Clips from "./internal/footage-clip.ts"
 import * as Files from "./internal/files.ts"
 import { isNest, type Nest } from "./internal/nest.ts"
+import { rangeOf, type Range, type ExactOptions } from "./internal/play-range.ts"
+import { durationOf } from "./internal/span.ts"
 import * as Timeline from "./internal/timeline.ts"
 import * as Moment from "./moment.ts"
 import * as Assets from "./render/assets.ts"
@@ -53,16 +54,8 @@ export interface Playing extends Clip {
    * A nest's moment, one its program marked in its own time and returned, is placed the same way:
    * `placed.at(nest.value.mark)`.
    */
-  readonly at: (time: Span | Moment.Moment) => Moment.Moment
+  readonly at: (time: Moment.Span | Moment.Moment) => Moment.Moment
 }
-
-/**
- * A span of a video or of the film, in words or as a `Duration`: `"2.5 seconds"`. Not a bare number,
- * which Effect reads as milliseconds where a video's time reads as seconds.
- *
- * @category models
- */
-export type Span = Exclude<Duration.Input, number | bigint>
 
 /**
  * Which part of a video plays and how: from its time `from` to its time `to`, or for `length` of
@@ -71,21 +64,7 @@ export type Span = Exclude<Duration.Input, number | bigint>
  *
  * @category models
  */
-export type PlayOptions = {
-  /**
-   * The video's time it starts at, its in point: its start by default. A span in words or a
-   * `Duration`, `"2 seconds"`: a bare number, which Effect reads as milliseconds, doesn't compile.
-   */
-  readonly from?: Span | undefined
-  /**
-   * How many of the video's seconds it plays a film second: 1 by default, as it was shot, 2 twice as
-   * fast, from 0.1 to 10. Its sound goes as fast, and its pitch follows, as a tape's does: an
-   * octave higher at 2.
-   */
-  readonly rate?: number | undefined
-} & Timeline.PlacementOptions<"start" | "end"> &
-  Timeline.Route &
-  PlayRange
+export type PlayOptions = PlayRange & Timeline.PlacementOptions<"start" | "end"> & Timeline.Route
 
 /**
  * Which part of a nest plays and how, as a video's: from its time `from` to its time `to`, or for
@@ -96,41 +75,56 @@ export type PlayOptions = {
  *
  * @category models
  */
-export type NestPlayOptions = {
-  /**
-   * The nest's time it starts at, its in point: its start by default. A span in words or a
-   * `Duration`, `"2 seconds"`: a bare number, which Effect reads as milliseconds, doesn't compile.
-   */
-  readonly from?: Span | undefined
-  /**
-   * How many of the nest's seconds it plays a film second: 1 by default, 2 twice as fast, from 0.1
-   * to 10. Its mix goes as fast, and its pitch follows, as a tape's does: an octave higher at 2, its
-   * echoes and tremolos faster with it.
-   */
-  readonly rate?: number | undefined
-  /** None: the nest's mix goes out a stem for each of its roles, so its dialogue is still dialogue. */
-  readonly role?: undefined
-  /** None: the nest's groups are its own, mixed inside it before its stems come out. */
-  readonly through?: undefined
-} & Timeline.PlacementOptions<"start" | "end"> &
-  PlayRange
+export type NestPlayOptions = PlayRange &
+  Timeline.PlacementOptions<"start" | "end"> & {
+    /** None: the nest's mix goes out a stem for each of its roles, so its dialogue is still dialogue. */
+    readonly role?: undefined
+    /** None: the nest's groups are its own, mixed inside it before its stems come out. */
+    readonly through?: undefined
+  }
 
 /**
- * Where a clip ends: at its time `to`, or after `length` of the film, one or the other.
+ * The part of a sound, video or nest to play. `from` and `to` select time in the source.
+ * Give `length` instead of `to` to keep the same length in the film when you change `rate`.
+ * With neither, the clip plays to the end of the source. Omit unused bounds. Give times in
+ * words or as Durations.
+ *
+ * ```ts
+ * import { Assets, Footage, Sound } from "corte-video"
+ * import { Effect } from "effect"
+ *
+ * const demo = Assets.video("Demo", new URL("./demo.mp4", import.meta.url))
+ * const dub = Assets.sound("Dub", new URL("./dub.wav", import.meta.url))
+ * const cut = { from: "2 seconds", to: "6 seconds", rate: 2 } satisfies Footage.PlayRange
+ *
+ * export const take = Effect.gen(function* () {
+ *   const picture = yield* Footage.play(demo, { ...cut, gain: 0 })
+ *   const voice = yield* Sound.play(dub, cut)
+ *   yield* picture.ended
+ *   yield* voice.stop
+ *   return picture
+ * })
+ * ```
  *
  * @category models
  */
-export type PlayRange =
+export type PlayRange = {
+  /** Where to start in the source, from its beginning by default. */
+  readonly from?: Moment.Span
+  /** Source seconds per film second, from 0.1 to 10. At 2 the clip plays twice as fast and an octave higher. Defaults to 1. */
+  readonly rate?: number | undefined
+} & (
   | {
-      /** The video's or the nest's time it ends at, its out point: its end by default. */
-      readonly to?: Span | undefined
-      readonly length?: undefined
+      /** Where to stop in the source, by default its end. */
+      readonly to?: Moment.Span
+      readonly length?: never
     }
   | {
-      /** Or how long it plays in the film, as a shot's `length`: at 2, two seconds of it take four of the video. */
-      readonly length: Span
-      readonly to?: undefined
+      /** How long to play in the film. At rate 2, two seconds in the film take four from the source. */
+      readonly length: Moment.Span
+      readonly to?: never
     }
+)
 
 /**
  * Plays a clip of a video, its picture and its sound together, from the film's moment now, and
@@ -197,22 +191,22 @@ export type PlayRange =
  *
  * @category playing
  */
-export function play(
+export function play<const O extends ExactOptions<PlayOptions, O>>(
   video: Assets.VideoFile,
-  options?: PlayOptions,
+  options?: O,
 ): Effect.Effect<Playing, Timeline.InvalidValueError, Timeline.Timeline | Assets.Assets | Scope.Scope>
 /**
  * Plays a nest, a cut the film edits itself with `Film.nest`, as it plays a video: its picture, drawn
  * with `h.video.clip`, and its own mix, made once, a stem for each role, mapped as its picture is.
  */
-export function play(
+export function play<const O extends ExactOptions<NestPlayOptions, O>>(
   nest: Nest<unknown>,
-  options?: NestPlayOptions,
+  options?: O,
 ): Effect.Effect<Playing, Timeline.InvalidValueError, Timeline.Timeline | Scope.Scope>
 /** Plays a video or a nest, whichever `source` is, with the options both take. */
-export function play(
+export function play<const O extends ExactOptions<NestPlayOptions, O>>(
   source: Assets.VideoFile | Nest<unknown>,
-  options?: NestPlayOptions,
+  options?: O,
 ): Effect.Effect<Playing, Timeline.InvalidValueError, Timeline.Timeline | Assets.Assets | Scope.Scope>
 export function play(
   source: Assets.VideoFile | Nest<unknown>,
@@ -232,16 +226,11 @@ const playNest = Effect.fnUntraced(function* (nest: Nest<unknown>, options: Play
     )
   }
   // As long as the film laid it out, whatever the value given says.
-  const length = Moment.toSeconds(laidOut.timing.end)
-  const rate = yield* rateOf(name, options.rate)
-  const from = yield* inPointOf(name, options.from, length)
-  const to =
-    options.length === undefined
-      ? yield* outPointOf(name, options.to, from, length)
-      : yield* lengthOf(name, options.length, from, rate, length)
-  const mixed = yield* Timeline.placementOf(`${name} plays its sound`, name, options, edgesOf(from, to, rate))
+  const range = yield* rangeOf("footage", name, Moment.toSeconds(laidOut.timing.end), options)
+  const { from, rate } = range
+  const mixed = yield* Timeline.placementOf(`${name} plays its sound`, name, options, range.points)
   const start = yield* Timeline.now
-  const end = Moment.add(start, Duration.seconds((to - from) / rate))
+  const end = Moment.add(start, range.length)
   const placement: Timeline.OpenNest = {
     nest: nest.name,
     start,
@@ -252,7 +241,7 @@ const playNest = Effect.fnUntraced(function* (nest: Nest<unknown>, options: Play
   }
   recorder.placements.push(placement)
   recorder.film.placed.add(nest.name)
-  const made = yield* playing(nest.name, start, end, from, rate, (at) => {
+  const made = yield* playing(nest.name, start, end, range, (at) => {
     placement.end = at
     // Stopped sooner, its fade out rings past the stop, as a video's sound does.
     const rung = Timeline.ringsTo(placement, at, end)
@@ -262,29 +251,17 @@ const playNest = Effect.fnUntraced(function* (nest: Nest<unknown>, options: Play
   return made
 })
 
-/** A clip's start and end, where its envelopes may name them: from its start, in the film. */
-const edgesOf = (from: number, to: number, rate: number): ReadonlyMap<string, Duration.Duration> =>
-  new Map([
-    ["start", Duration.zero],
-    ["end", Duration.seconds((to - from) / rate)],
-  ])
-
 const playVideo = Effect.fnUntraced(function* (video: Assets.VideoFile, options: PlayOptions) {
   const recorder = yield* Timeline.Timeline
   const decoded = yield* declared(video)
   const name = `"${video.name}"`
-  const length = decoded.seconds
-  const rate = yield* rateOf(name, options.rate)
-  const from = yield* inPointOf(name, options.from, length)
-  const to =
-    options.length === undefined
-      ? yield* outPointOf(name, options.to, from, length)
-      : yield* lengthOf(name, options.length, from, rate, length)
-  const placement = yield* Timeline.placementOf(`${name} plays its sound`, name, options, edgesOf(from, to, rate))
+  const range = yield* rangeOf("footage", name, decoded.seconds, options)
+  const { from, rate } = range
+  const placement = yield* Timeline.placementOf(`${name} plays its sound`, name, options, range.points)
   // Its sound goes out as effects unless it says.
   const route = yield* Timeline.routeOf(`${name} plays its sound`, options, "effects")
   const start = yield* Timeline.now
-  const end = Moment.add(start, Duration.seconds((to - from) / rate))
+  const end = Moment.add(start, range.length)
   // Its sound, when it has one: placed as a sound is, in the video's samples, at its rate.
   const record: Timeline.OpenSound | undefined =
     decoded.sound === undefined
@@ -304,7 +281,7 @@ const playVideo = Effect.fnUntraced(function* (video: Assets.VideoFile, options:
     Timeline.registerFootage(recorder, decoded)
     recorder.sounds.push(record)
   }
-  const made = yield* playing(video.name, start, end, from, rate, (at) => {
+  const made = yield* playing(video.name, start, end, range, (at) => {
     if (record === undefined) return
     record.end = at
     const rung = Timeline.ringsTo(record, at, end)
@@ -323,8 +300,7 @@ const playing = Effect.fnUntraced(function* (
   video: string,
   start: Moment.Moment,
   end: Moment.Moment,
-  from: number,
-  rate: number,
+  range: Range,
   cut: (at: Moment.Moment) => void,
 ) {
   // Where it ended: where it was placed, until a stop or its Scope cut it sooner.
@@ -343,13 +319,13 @@ const playing = Effect.fnUntraced(function* (
     video,
     start,
     end,
-    from: Duration.seconds(from),
-    rate,
+    from: Duration.seconds(range.from),
+    rate: range.rate,
     stop,
     at: (time) =>
       Moment.add(
         start,
-        Duration.seconds(((Moment.isMoment(time) ? Moment.toSeconds(time) : (secondsOf(time) ?? from)) - from) / rate),
+        range.at(Moment.isMoment(time) ? Moment.toSeconds(time) : Duration.toSeconds(durationOf(time, "Footage.at"))),
       ),
     ended: Effect.map(Effect.raceFirst(Timeline.until(end), Deferred.await(stopped)), () => endedAt),
   }
@@ -363,76 +339,3 @@ const declared = Effect.fnUntraced(function* (video: Assets.VideoFile) {
     Effect.catchTag("UndeclaredAssetError", (error) => Timeline.refuse("footage", error.message)),
   )
 })
-
-// A span given as a `Duration.Input`, in seconds, when it's a finite one.
-const secondsOf = (input: Duration.Input): number | undefined => {
-  const span = Duration.fromInput(input)
-  return Option.isSome(span) && Duration.isFinite(span.value) ? Duration.toSeconds(span.value) : undefined
-}
-
-// How close to its video's end an out point may be and still be at it: a microsecond.
-const atEnd = 1e-6
-
-const seconds = (value: number) => Duration.format(Duration.seconds(value))
-
-const rateOf = (name: string, rate: number | undefined): Effect.Effect<number, Timeline.InvalidValueError> => {
-  if (rate === undefined) return Effect.succeed(1)
-  if (Number.isFinite(rate) && rate >= Clips.rates.minimum && rate <= Clips.rates.maximum) {
-    return Effect.succeed(rate)
-  }
-  return Timeline.refuse(
-    "footage",
-    `${name} plays at a rate of ${rate}: a rate is from ${Clips.rates.minimum} to ${Clips.rates.maximum}, 1 as it was shot and 2 twice as fast`,
-  )
-}
-
-const inPointOf = (
-  name: string,
-  from: Duration.Input | undefined,
-  length: number,
-): Effect.Effect<number, Timeline.InvalidValueError> => {
-  if (from === undefined) return Effect.succeed(0)
-  const at = secondsOf(from)
-  if (at !== undefined && at >= 0 && at < length) return Effect.succeed(at)
-  return Timeline.refuse(
-    "footage",
-    `${name} plays from ${String(from)}: a clip starts from 0 up to before its video's end, ${seconds(length)}`,
-  )
-}
-
-const outPointOf = (
-  name: string,
-  to: Duration.Input | undefined,
-  from: number,
-  length: number,
-): Effect.Effect<number, Timeline.InvalidValueError> => {
-  if (to === undefined) return Effect.succeed(length)
-  const at = secondsOf(to)
-  if (at !== undefined && at > from && at <= length + atEnd) return Effect.succeed(Math.min(at, length))
-  return Timeline.refuse(
-    "footage",
-    `${name} plays to ${String(to)}: a clip ends after where it starts, ${seconds(from)}, and by its video's end, ${seconds(length)}`,
-  )
-}
-
-const lengthOf = (
-  name: string,
-  span: Duration.Input,
-  from: number,
-  rate: number,
-  length: number,
-): Effect.Effect<number, Timeline.InvalidValueError> => {
-  const film = secondsOf(span)
-  if (film === undefined || film <= 0) {
-    return Timeline.refuse(
-      "footage",
-      `${name} plays for ${String(span)}: a clip's length is some time, finite and more than none`,
-    )
-  }
-  const to = from + film * rate
-  if (to <= length + atEnd) return Effect.succeed(Math.min(to, length))
-  return Timeline.refuse(
-    "footage",
-    `${name} plays for ${String(span)} at a rate of ${rate} from ${seconds(from)}: that's ${seconds(film * rate)} of it, past its end, ${seconds(length)}. Play it for ${seconds((length - from) / rate)} at most, or from earlier`,
-  )
-}

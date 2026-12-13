@@ -50,7 +50,7 @@ const steps = (
   )
 
 /** A lapwing scolding from far off, `pan` to one side: what the pampa sounds like between lines. */
-const lapwing = (seed: number, pan: number, offset: Duration.Input, gain = 0.1) =>
+const lapwing = (seed: number, pan: number, offset: Moment.Span, gain = 0.1) =>
   Sound.play(Sounds.lapwing(seed), { offset, pan, gain, filters: [Mix.reverb({ tail: "1 second", wet: 0.4 })] })
 
 /**

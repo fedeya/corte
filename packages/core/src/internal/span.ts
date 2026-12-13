@@ -18,15 +18,17 @@ export const flicksOf = (span: Duration.Duration): number => {
     : Number.NaN
 }
 
+/** Read the two forms a film can use, including at boundaries that report a typed error. */
+export const parse = (span: Span): Option.Option<Duration.Duration> =>
+  Duration.isDuration(span) ? Option.some(span) : typeof span === "string" ? Duration.fromInput(span) : Option.none()
+
 /**
  * The `Duration` a span says. What the types refuse and plain JavaScript or a cast lets through, a
  * bare number most of all, is a mistake in the code: it throws, naming `what` took it and what to
  * write.
  */
 export const durationOf = (span: Span, what: string): Duration.Duration => {
-  if (Duration.isDuration(span)) return span
-  // Plain JavaScript, or a cast, can pass what the type refuses: anything but words is refused here.
-  const read = typeof span === "string" ? Duration.fromInput(span) : Option.none()
+  const read = parse(span)
   if (Option.isSome(read)) return read.value
   throw new Cause.IllegalArgumentError(
     typeof span === "number" || typeof span === "bigint"
