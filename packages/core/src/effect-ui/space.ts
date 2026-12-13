@@ -36,7 +36,8 @@ type Map<R = unknown> = Picture<R> | Sampled<Picture<R>>
 // A picture given as `undefined` is left out, as a paint's keys are in a video view.
 type Painting<R = unknown> = Space.Material & {
   readonly shader?: Shader.Call<Readonly<Record<string, Map<R>>>> | null
-  readonly color?: string
+  /** Replaces the base color, keeping vertex colors and texture. Pass `undefined` to clear this edit. */
+  readonly color?: string | undefined
   readonly texture?: Map<R> | undefined
   readonly normalMap?: Map<R> | undefined
 }

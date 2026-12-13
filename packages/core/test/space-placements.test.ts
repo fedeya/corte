@@ -157,7 +157,7 @@ it.effect("keeps one mesh template when a mounted batch grows to ten thousand co
       if (batch === undefined || !("things" in batch)) return yield* Effect.die("Expected a repeated group")
       expect(world.things).toHaveLength(1)
       expect(batch.placements).toHaveLength(count)
-      expect(batch.things).toEqual([{ mesh: expect.stringMatching(/^mesh\//), color: "#FFFFFF" }])
+      expect(batch.things).toEqual([{ mesh: expect.stringMatching(/^mesh\//) }])
     }
   }).pipe(Effect.scoped, Effect.provide(services)),
 )

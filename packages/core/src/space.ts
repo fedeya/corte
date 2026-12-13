@@ -34,8 +34,8 @@ export interface Mesh {
   readonly normals: Float32Array
   readonly triangles: Uint32Array
   /**
-   * Colors of its own, three numbers from 0 to 1 a vertex, which a thing's `color` tints: linear
-   * light, as glTF's are, so 0.5 is half the light, not a color named `#808080`, which is 0.22.
+   * Vertex colors, three numbers from 0 to 1 per vertex. They multiply the surface's base
+   * color and texture in linear light, so 0.5 is half the light. A glTF supplies `COLOR_0` here.
    */
   readonly colors?: Float32Array
   /**
@@ -85,6 +85,12 @@ export interface Surface {
   /** What its file calls what it's made of, as `materials` names it: `"Tires"`, `"Paint"`. */
   readonly name?: string
   readonly material?: Material & { readonly shader?: never }
+  /**
+   * The material's base red, green and blue in linear light, white by default. A glTF supplies
+   * the RGB of `baseColorFactor` here. Setting `color` replaces this factor and keeps the
+   * vertex colors, texture and alpha.
+   */
+  readonly baseColor?: Vec3
   /**
    * The picture it's painted with, as a glTF material's base color texture holds it: a car's
    * body shows its own and its tires theirs. A thing with no `texture` of its own shows it.
@@ -224,7 +230,6 @@ interface MorphGeometry {
     /** Linear red, green, blue and alpha deltas per vertex. */
     readonly colors?: Float32Array
   }>
-  readonly tint: Vec3
   readonly alpha?: Float32Array
   readonly generateNormals: boolean
 }
@@ -266,7 +271,7 @@ export interface Part {
   /** Turns in degrees round x, then y, then z, as a thing's `rotation` turns. */
   readonly rotation?: Vec3
   readonly scale?: number | Vec3
-  /** Its color, which its own colors are tinted by: white by default. */
+  /** Replaces the base color of each surface in this part, keeping its vertex colors. */
   readonly color?: string
   /**
    * What it's made of, over what its mesh's surfaces are made of, field by field. A coat's
@@ -296,7 +301,7 @@ export interface Part {
 export const combine = (parts: ReadonlyArray<Part>): Mesh => {
   const positions: Array<number> = []
   const normals: Array<number> = []
-  const colors: Array<number> = []
+  const colors: Array<number> | undefined = parts.some(({ mesh }) => mesh.colors !== undefined) ? [] : undefined
   const uvs: Array<number> = []
   const tangents: Array<number> = []
   const triangles: Array<number> = []
@@ -315,6 +320,7 @@ export const combine = (parts: ReadonlyArray<Part>): Mesh => {
     broken ||= Result.isFailure(runs)
     const own = Result.isSuccess(runs) ? runs.success.map(surfaceOf) : (part.mesh.surfaces ?? [])
     const sides = part.mesh.doubleSided === true
+    const baseColor = part.color === undefined ? undefined : M.linear(part.color)
     // A coat the part says is the coat, as a thing's is: not scaled by its surfaces' coat maps.
     const coat = part.material?.coat
     for (const { material: inner, ...whole } of own) {
@@ -328,6 +334,7 @@ export const combine = (parts: ReadonlyArray<Part>): Mesh => {
       surfaces.push({
         ...surface,
         ...maps,
+        ...(baseColor === undefined ? {} : { baseColor }),
         ...(part.name === undefined ? {} : { name: part.name }),
         ...(material === undefined ? {} : { material }),
       })
@@ -336,7 +343,6 @@ export const combine = (parts: ReadonlyArray<Part>): Mesh => {
     const { normal, mirrored } = M.normalsOf(matrix)
     const m = (index: number) => matrix[index] ?? 0
     const k = (index: number) => normal[index] ?? 0
-    const tint = M.linear(part.color ?? "#FFFFFF")
     const { mesh } = part
     const base = positions.length / 3
     for (let index = 0; index < mesh.positions.length; index += 3) {
@@ -354,9 +360,7 @@ export const combine = (parts: ReadonlyArray<Part>): Mesh => {
           k(6) * nx + k(7) * ny + k(8) * nz,
         ]),
       )
-      for (let channel = 0; channel < 3; channel++) {
-        colors.push((tint[channel] ?? 1) * (mesh.colors?.[index + channel] ?? 1))
-      }
+      colors?.push(mesh.colors?.[index] ?? 1, mesh.colors?.[index + 1] ?? 1, mesh.colors?.[index + 2] ?? 1)
       const vertex = index / 3
       uvs.push(mesh.uvs?.[vertex * 2] ?? 0, mesh.uvs?.[vertex * 2 + 1] ?? 0)
       if (ownTangents) {
@@ -386,7 +390,7 @@ export const combine = (parts: ReadonlyArray<Part>): Mesh => {
   return {
     positions: Float32Array.from(positions),
     normals: Float32Array.from(normals),
-    colors: Float32Array.from(colors),
+    ...(colors ? { colors: Float32Array.from(colors) } : {}),
     uvs: Float32Array.from(uvs),
     ...(ownTangents ? { tangents: Float32Array.from(tangents) } : {}),
     triangles: Uint32Array.from(triangles),
@@ -811,7 +815,8 @@ const NamedThing = Schema.Struct({
   /** Rest-space field and its encoded parameters, or destinations for a matching plane. */
   deformation: Schema.optionalKey(Schema.Union([Schema.toType(Deform.Grid), Field])),
   ...placed,
-  color: Color,
+  /** Replaces each surface's base color. Omit to keep the mesh's own colors. */
+  color: Schema.optionalKey(Color),
   /**
    * A texture by name, painted over the mesh by its texture coordinates and tinted by `color`:
    * either a captured picture key or the name of the input a live drawing became.
@@ -878,6 +883,9 @@ const InlineShape = Schema.Struct({ ...generated, mesh: SolidShape, deformation:
 
 /**
  * One thing in the world: a named mesh or an inline shape, placed, turned, sized and colored.
+ *
+ * A named surface's `color` wins over the thing's `color`, which wins over the surface's
+ * `baseColor`. Without any of them the base is white. Vertex colors and the texture multiply it.
  *
  * Its mesh is sized by `scale` first, then turned by `rotation`, then moved to `position`. The
  * turns are degrees round x, then y, then z, each round the axes of the world or its group, and
