@@ -1,4 +1,5 @@
 import * as Result from "effect/Result"
+import type { SampledClip } from "../space/animation.ts"
 import { pose } from "../space/pose.ts"
 import type { Models } from "../space/resources.ts"
 import * as Sheet from "./sheet.ts"
@@ -33,6 +34,11 @@ interface ShapeSummary {
   readonly font?: string
 }
 
+interface AnimationSummary extends SampledClip {
+  readonly at: string
+  readonly copies: number
+}
+
 interface MorphSummary {
   readonly at: string
   readonly copies: number
@@ -46,6 +52,7 @@ const spatialContents = (node: Scene.Node | undefined, models: Models | undefine
   if (world === undefined) return {}
   const batches: Array<Count & { at: string }> = []
   const shapes: Array<ShapeSummary> = []
+  const animations: Array<AnimationSummary> = []
   const morphs: Array<MorphSummary> = []
   const poseIssues: Array<Space.InvalidPartError> = []
   const visit = (things: Space.World["things"], path: string, parent: number) => {
@@ -55,14 +62,15 @@ const spatialContents = (node: Scene.Node | undefined, models: Models | undefine
         const shape = thing.mesh
         if (typeof shape === "string" && parent > 0) {
           const mesh = models?.(shape)
-          if (mesh?.scene && (thing.nodes || thing.animation || mesh.scene.nodes.some((n) => n.morphs))) {
+          if (mesh && (thing.nodes || thing.animation || mesh.scene?.nodes.some((n) => n.morphs))) {
             const posed = pose(mesh, thing, at)
             if (Result.isFailure(posed)) {
               poseIssues.push(posed.failure)
               return
             }
-            for (const [i, part] of mesh.scene.nodes.entries()) {
-              const current = posed.success[i]
+            for (const clip of posed.success.animations) animations.push({ at, copies: parent, ...clip })
+            for (const [i, part] of (mesh.scene?.nodes ?? []).entries()) {
+              const current = posed.success.nodes[i]
               if (part.morphs && current) {
                 morphs.push({
                   at,
@@ -102,6 +110,7 @@ const spatialContents = (node: Scene.Node | undefined, models: Models | undefine
   return {
     ...(batches.length === 0 ? {} : { spatialBatches: batches }),
     ...(shapes.length === 0 ? {} : { shapes }),
+    ...(animations.length === 0 ? {} : { animations }),
     ...(morphs.length === 0 ? {} : { morphs }),
     ...(poseIssues.length === 0 ? {} : { poseIssues }),
   }
@@ -135,6 +144,8 @@ export type InspectedNode = {
   readonly spatialBatches?: ReadonlyArray<Count & { readonly at: string }>
   /** Procedural shapes and solid text in the first spatial sample, before clipping. */
   readonly shapes?: ReadonlyArray<ShapeSummary>
+  /** Clips in the first shutter sample, with their sampled times, requested weights and matching track counts. */
+  readonly animations?: ReadonlyArray<AnimationSummary>
   /** Imported nodes and their effective morph weights in the first shutter sample of a prepared film. */
   readonly morphs?: ReadonlyArray<MorphSummary>
   /** Invalid clip, node or morph references when inspecting a prepared film. */

@@ -267,7 +267,7 @@ const prepare = (
     const { mesh } = staged
     const posed = thing.animation !== undefined || thing.nodes !== undefined ? pose(mesh, thing, here) : undefined
     if (posed !== undefined && Result.isFailure(posed)) throw posed.failure
-    const transforms = posed?.success ?? staged.restPose
+    const transforms = posed?.success.nodes ?? staged.restPose
     let skinBase = -1
     if (mesh.scene?.skin !== undefined && transforms !== undefined) {
       skinBase = frame.palette.length / 16
@@ -937,7 +937,7 @@ export const stage = Effect.fnUntraced(function* (
     const shared = new Map<Mesh, { readonly index: number; readonly surface: Parameters<typeof staging.addMesh>[2] }>()
     let rest: ReturnType<typeof restOf> | undefined
     const modelRest = () => (rest ??= restOf(mesh))
-    const restPose = mesh.scene === undefined ? undefined : Result.getOrThrow(pose(mesh, {}, name))
+    const restPose = mesh.scene === undefined ? undefined : Result.getOrThrow(pose(mesh, {}, name)).nodes
     // Keep original vertex indices local to each morphed primitive, even
     // when its joint palette is shared by the whole character.
     const scene = mesh.scene

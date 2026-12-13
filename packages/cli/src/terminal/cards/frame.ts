@@ -26,6 +26,9 @@ export const frame = <M>(h: Tui.H<M>, facts: Frame, width: number, rows: number)
     facts.picture === undefined ? null : framed(h, facts.picture, Math.min(width - 8, 120), Math.max(6, rows - 9)),
     facts.picture === undefined ? null : Tui.blank(h),
     ...wrote(h, facts.written, width),
+    ...facts.animations.flatMap((line) =>
+      Tui.wrapped(h, width, [Tui.dim(h, "clip    ")], 8, line, (row) => Tui.value(h, row)),
+    ),
     ...facts.morphs.flatMap((line) =>
       Tui.wrapped(h, width, [Tui.dim(h, "morphs  ")], 8, line, (row) => Tui.value(h, row)),
     ),

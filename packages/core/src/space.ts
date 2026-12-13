@@ -718,11 +718,22 @@ export const Material = Schema.Struct({
 export type Material = typeof Material.Type
 
 const Field = Schema.Struct({ name: Schema.NonEmptyString, params: Schema.Json })
+const ClipSample = Schema.Struct({
+  clip: Schema.NonEmptyString,
+  time: Schema.Finite,
+  loop: Schema.optionalKey(Schema.Boolean),
+  weight: Schema.optionalKey(Share),
+})
+const Playback = Schema.Union([ClipSample, Schema.Array(ClipSample)])
+
 /**
- * A clip sample and local node edits for one copy of a model. Set either directly with
+ * Animation and local node edits for one copy of a model. Set either directly with
  * `h.mesh(model).animation({ clip, time })` or `.nodes({ Lid: { visible: false } })`.
  * Use `.pose(value)` to share both with `Space.nodePlacement(model, name, value)`.
- * Each animation replaces the previous one. Node edits merge by name, field and morph target.
+ * Each animation replaces the previous selection. Node edits merge by name, field and morph target.
+ * Mix clips with `.animation([{ clip: "Walk", time, weight: 1 - run }, { clip: "Run", time, weight: run }])`.
+ * A layer on a node, such as `.nodes({ Arm: { animation: { clip: "Wave", time } } })`, affects its subtree.
+ * Layers apply from ancestors to descendants, then explicit transform and morph edits win.
  * `.nodes({ Face: { morphs: { Smile: 0.8 } } })` sets just the smile, leaving other weights to the clip.
  * On a builder, zero suppresses a target and `undefined` returns it to the clip or its rest weight.
  * A pose applies only the fields it supplies. On a builder, clear a clip with
@@ -734,17 +745,21 @@ const Field = Schema.Struct({ name: Schema.NonEmptyString, params: Schema.Json }
  */
 export const Pose = Schema.Struct({
   /**
-   * The named clip to sample at `time` seconds. Loops by default. With `loop: false`
-   * it holds the first and last poses outside the clip. Without a clip the model is at rest.
+   * One clip or a mix. Each samples its own `time` in seconds, looping unless `loop: false` holds
+   * its endpoints. Each weight is 0 to 1 and defaults to 1. On each channel only clips that animate
+   * it contribute. Below a total of 1, the underlying pose supplies the rest. Above 1, weights are
+   * normalized. Rotations follow the shortest arc in list order, each by its weight divided by
+   * the running total. The underlying rotation fills any remainder last. An empty mix keeps
+   * the underlying pose, which starts at rest. All clip names are checked, including those at zero weight.
    */
-  animation: Schema.optionalKey(
-    Schema.Struct({ clip: Schema.NonEmptyString, time: Schema.Finite, loop: Schema.optionalKey(Schema.Boolean) }),
-  ),
+  animation: Schema.optionalKey(Playback),
   /** Replace local transform channels and individual morph weights after sampling the clip. Hiding a node hides its subtree. */
   nodes: Schema.optionalKey(
     Schema.Record(
       Schema.NonEmptyString,
       Schema.Struct({
+        /** Mix over the inherited pose on just this node and its descendants. */
+        animation: Schema.optionalKey(Playback),
         position: placed.position,
         rotation: placed.rotation,
         scale: placed.scale,
