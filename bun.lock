@@ -62,11 +62,21 @@
         "oxfmt": "0.81.0",
       },
     },
+    "packages/audio": {
+      "name": "@corte/audio",
+      "version": "0.0.0",
+      "dependencies": {
+        "@corte/runtime": "workspace:*",
+        "effect": "4.2.0",
+        "fft.js": "4.0.4",
+      },
+    },
     "packages/cli": {
       "name": "@corte/cli",
       "version": "0.0.0",
       "dependencies": {
         "@corte/assets": "workspace:*",
+        "@corte/audio": "workspace:*",
         "@corte/core": "workspace:*",
         "@corte/runtime": "workspace:*",
         "@corte/skia": "workspace:*",
@@ -83,6 +93,7 @@
       "version": "0.0.0",
       "dependencies": {
         "@corte/assets": "workspace:*",
+        "@corte/audio": "workspace:*",
         "@corte/runtime": "workspace:*",
         "@corte/shapes": "workspace:*",
         "@effect/platform-bun": "4.2.0",
@@ -94,7 +105,6 @@
         "culori": "4.0.2",
         "draco3dgltf": "1.5.9",
         "effect": "4.2.0",
-        "fft.js": "4.0.4",
         "gl-matrix": "3.4.4",
         "meshoptimizer": "1.3.0",
         "n2words": "6.4.0",
@@ -335,6 +345,8 @@
     "@cloudflare/oxlint-config": ["@cloudflare/oxlint-config@0.2.0", "", { "dependencies": { "@nkzw/oxlint-config": "4.1.0" }, "peerDependencies": { "oxlint": "^1.94.0", "tsrs": ">=7.1.0-beta.tsrs2", "vite-plus": ">=1.7.0" }, "optionalPeers": ["oxlint", "tsrs", "vite-plus"] }, "sha512-HENc8yIzCuIPvUyQbX47UKv2kgA26iZt1XRsrlQXayJG6cWmBNlnHXfPy7oNCghqWpTBcbFRdGwsHd1Ahe3zhw=="],
 
     "@corte/assets": ["@corte/assets@workspace:packages/assets"],
+
+    "@corte/audio": ["@corte/audio@workspace:packages/audio"],
 
     "@corte/cli": ["@corte/cli@workspace:packages/cli"],
 

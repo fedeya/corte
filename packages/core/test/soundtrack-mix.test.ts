@@ -1,10 +1,11 @@
 import { describe, expect, it } from "@effect/vitest"
 import { Effect } from "effect"
 import { services } from "../../../tests/support.ts"
-import * as NativeAudio from "../src/audio/native.ts"
+import * as NativeAudio from "@corte/audio/Native"
 import { Film, Moment } from "corte-video"
-import { truePeak } from "../src/audio/loudness.ts"
-import { type Clip, extent, mix, mixApart, sampleRate } from "../src/audio/soundtrack.ts"
+import { truePeak } from "@corte/audio/Loudness"
+import { type Clip, extent, mix, mixApart } from "../src/audio/soundtrack.ts"
+import { sampleRate } from "@corte/audio/Signal"
 import { programme } from "../../../tests/fixtures/through-ffmpeg.ts"
 
 // The mix itself: where clips land, how they're summed on the buses, the music ducked under the

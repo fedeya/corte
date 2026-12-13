@@ -1,28 +1,18 @@
+import { add, type AddSamples, sampleRate } from "@corte/audio/Signal"
 import * as Duration from "effect/Duration"
 import type { FrameIndex, Spec } from "../film/value.ts"
-import { compress, ducker } from "./dsp/compressor.ts"
-import { gate, loudness } from "./dsp/dynamics.ts"
-import {
-  type Channels,
-  crush,
-  drive,
-  echo,
-  equalizer,
-  highpass,
-  lowpass,
-  type Param,
-  shelf,
-  tremolo,
-  width,
-} from "./dsp/filters.ts"
-import { leadIn, limiter, limiting } from "./dsp/limiter.ts"
-import * as Meter from "./loudness.ts"
-import { chorus, chorusTail, phaser } from "./dsp/modulation.ts"
-import { before, peakBound, point, taps } from "./dsp/oversample.ts"
-import { panned, panSample } from "./dsp/pan.ts"
-import { pitch } from "./dsp/pitch.ts"
+import * as Inserts from "@corte/audio/Inserts"
+import { ducker } from "@corte/audio/Compressor"
+import { gate, loudness } from "@corte/audio/Dynamics"
+import { type Channels, equalizer, highpass, lowpass, type Param, shelf, tremolo, width } from "@corte/audio/Filters"
+import { leadIn, limiting } from "@corte/audio/Limiter"
+import * as Meter from "@corte/audio/Loudness"
+import { chorus, chorusTail, phaser } from "@corte/audio/Modulation"
+import { before, peakBound, point, taps } from "@corte/audio/Oversample"
+import { panned, panSample } from "@corte/audio/Pan"
+import { pitch } from "@corte/audio/Pitch"
 import { resample } from "@corte/runtime/Resample"
-import { type Convolve, reverb } from "./dsp/reverb.ts"
+import { type Convolve, tailSamples } from "@corte/audio/Reverb"
 import { type Resolved, valueAt } from "./level.ts"
 import { type Knob, keptRange, knobs } from "./mix-filter.ts"
 import * as Rate from "../time/rate.ts"
@@ -114,9 +104,6 @@ export interface Window {
   readonly startFrame: FrameIndex
   readonly totalFrames: number
 }
-
-/** The rate the mix runs at, and a movie carries. */
-export const sampleRate = 48_000
 
 /** A mixed soundtrack: the mix, and apart, the voices and everything under them, as the mix has them. */
 export interface Stems {
@@ -264,10 +251,6 @@ const knobAt = (level: Resolved, knob: Knob, at: number, origin: number): Param 
   return (index) => value((at + index) / sampleRate - origin)
 }
 
-// A knob that's a number, or one worked out from one at each sample.
-const mapped = (param: Param, map: (value: number) => number): Param =>
-  typeof param === "number" ? map(param) : (index) => map(param(index))
-
 // A clip through one of its filters, at the mix's rate, its first sample sample `at` of the film and
 // its knobs' points counted from `origin`, a second of the film.
 const through = (channels: Channels, filter: Filter, at: number, origin: number, convolve?: Convolve): Channels => {
@@ -293,43 +276,16 @@ const through = (channels: Channels, filter: Filter, at: number, origin: number,
         gain: knob(gain, knobs.HighShelf.gain),
         high: true,
       }),
-    // Held for as many of the mix's samples as one of the kept rate's lasts.
-    Crush: ({ bits, sampleRate: kept }) =>
-      crush(channels, {
-        bits: knob(bits, knobs.Crush.bits),
-        hold: mapped(knob(kept, knobs.Crush.sampleRate), (rate) => Math.max(1, Math.min(250, sampleRate / rate))),
-      }),
-    // From a threshold of -6 dB at a ratio of 1, untouched, to -30 dB at 10, made up by up to 12 dB.
-    Compress: ({ amount }) => {
-      const settings = (value: number) => ({ threshold: -(6 + 24 * value), ratio: 1 + 9 * value, makeup: 12 * value })
-      const steady = typeof amount === "number" ? amount : 0
-      const moving = knob(amount, knobs.Compress.amount)
-      return compress(
-        channels,
-        { sampleRate, knee: 9, attack: 5, release: 80, ...settings(steady) },
-        typeof moving === "number" ? undefined : (index) => settings(moving(index)),
-      )
-    },
+    Crush: ({ bits, sampleRate: rate }) =>
+      Inserts.crush(channels, knob(bits, knobs.Crush.bits), knob(rate, knobs.Crush.sampleRate)),
+    Compress: ({ amount }) => Inserts.compress(channels, knob(amount, knobs.Compress.amount)),
     // A gate opens and closes on the clip's own level, not after any gain.
     Gate: ({ threshold, release }) =>
       gate(channels, sampleRate, {
         threshold: knob(threshold, knobs.Gate.threshold),
         release: Duration.toSeconds(release),
       }),
-    // A sound's own peaks held as the mix holds its sum: a ceiling that moves is followed by holding
-    // the sound over it under 1, then turning it back.
-    Limit: ({ ceiling }) => {
-      const limit = { attack: 4, release: 65 }
-      const under = knob(ceiling, knobs.Limit.ceiling)
-      if (typeof under === "number") return limiter(channels, sampleRate, { ceiling: 10 ** (under / 20), ...limit })
-      const linear = (index: number) => 10 ** (under(index) / 20)
-      const held = limiter(
-        channels.map((samples) => samples.map((sample, index) => sample / linear(index))),
-        sampleRate,
-        { ceiling: 1, ...limit },
-      )
-      return held.map((samples) => samples.map((sample, index) => sample * linear(index)))
-    },
+    Limit: ({ ceiling }) => Inserts.limit(channels, knob(ceiling, knobs.Limit.ceiling)),
     Loudness: ({ lufs }) => loudness(channels, lufs),
     Chorus: ({ depth, frequency, wet }) =>
       chorus(channels, sampleRate, {
@@ -343,32 +299,19 @@ const through = (channels: Channels, filter: Filter, at: number, origin: number,
         frequency: knob(frequency, knobs.Phaser.frequency),
       }),
     Width: ({ amount }) => width(channels, knob(amount, knobs.Width.amount)),
-    // A room is heard in both ears, each its own: one channel rings in both.
     Reverb: ({ tail, wet }) =>
-      reverb(
-        channels.length === 1 ? [channels[0] ?? new Float32Array(0), channels[0] ?? new Float32Array(0)] : channels,
-        sampleRate,
-        { tail: Duration.toSeconds(tail), wet: knob(wet, knobs.Reverb.wet) },
-        convolve,
-      ),
+      Inserts.reverb(channels, Duration.toSeconds(tail), knob(wet, knobs.Reverb.wet), convolve),
     Pitch: ({ semitones }) => pitch(channels, knob(semitones, knobs.Pitch.semitones), sampleRate),
     Tremolo: ({ frequency, depth }) =>
       tremolo(channels, sampleRate, {
         frequency: knob(frequency, knobs.Tremolo.frequency),
         depth: knob(depth, knobs.Tremolo.depth),
       }),
-    // Pushed into a soft clipper, then brought back down near its own level.
-    Drive: ({ amount }) => {
-      const gain = mapped(knob(amount, knobs.Drive.amount), (value) => 1 + 15 * value)
-      return drive(channels, { gain, makeup: mapped(gain, (value) => 1 / Math.sqrt(value)) })
-    },
-    // Four repeats, with room after the clip for them to ring out.
+    Drive: ({ amount }) => Inserts.drive(channels, knob(amount, knobs.Drive.amount)),
     Echo: ({ delay, decay, spread }) =>
-      echo(channels, sampleRate, {
+      Inserts.echo(channels, {
         delay: Duration.toSeconds(delay),
         decay: knob(decay, knobs.Echo.decay),
-        repeats: 4,
-        level: 0.9,
         spread: knob(spread, knobs.Echo.spread),
       }),
   })
@@ -397,12 +340,6 @@ const blockPeak = (channels: Channels, count: number) => {
     }
   }
   return peak
-}
-
-export type AddSamples = (target: Float32Array, samples: Float32Array, gain: number) => void
-
-const add: AddSamples = (target, samples, gain) => {
-  for (let i = 0; i < target.length; i++) target[i] = (target[i] ?? 0) + (samples[i] ?? 0) * gain
 }
 
 // Adds what of `channels`, placed from sample `at` and turned by `gain`, falls in the block from
@@ -821,8 +758,8 @@ const everything: ReadonlyArray<Span> = [{ start: Number.NEGATIVE_INFINITY, end:
  */
 export const ringOf = (filters: ReadonlyArray<Filter>): number =>
   filters.reduce((ring, filter) => {
-    if (filter._tag === "Reverb") return ring + Math.ceil(Duration.toSeconds(filter.tail) * sampleRate) + 1
-    if (filter._tag === "Echo") return ring + 4 * (Math.ceil(Duration.toSeconds(filter.delay) * sampleRate) + 1)
+    if (filter._tag === "Reverb") return ring + tailSamples(Duration.toSeconds(filter.tail), sampleRate)
+    if (filter._tag === "Echo") return ring + Inserts.echoTail(Duration.toSeconds(filter.delay))
     if (filter._tag === "Chorus") return ring + chorusTail(sampleRate)
     return ring
   }, 0)

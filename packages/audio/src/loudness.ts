@@ -1,3 +1,4 @@
+import { sampleRate } from "./signal.ts"
 import { peakOf } from "./dsp/oversample.ts"
 
 // Loudness as ITU-R BS.1770 measures it, and as platforms do before they turn a video up or
@@ -132,7 +133,7 @@ export const integrated = (channels: ReadonlyArray<Float32Array>): number => met
 /** True peak in dBTP, including the points between samples heard by the limiter. */
 export const peak = (channels: ReadonlyArray<Float32Array>) => {
   const { level, at } = peakOf(channels)
-  return { truePeak: 20 * Math.log10(level), peakSeconds: at / (4 * 48_000) }
+  return { truePeak: 20 * Math.log10(level), peakSeconds: at / (4 * sampleRate) }
 }
 
 export const truePeak = (channels: ReadonlyArray<Float32Array>): number => peak(channels).truePeak

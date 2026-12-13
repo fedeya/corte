@@ -4,7 +4,7 @@ import { defaultFont } from "../../../examples/hello-video/settings.ts"
 import { Film, Mix, Moment, Movie, Sound, Speech, Video } from "corte-video"
 import { clearMargin } from "../src/render/plan.ts"
 import { prepare } from "corte-video/Film"
-import * as Loudness from "../src/audio/loudness.ts"
+import * as Loudness from "@corte/audio/Loudness"
 import * as Words from "../src/speech/words.ts"
 import { services } from "../../../tests/support.ts"
 
