@@ -38,7 +38,7 @@ const timeline: Cards.Timeline = {
       ],
     },
   ],
-  silences: [{ startFrame: 120, endFrame: 150, label: "1.00s" }],
+  dialogueGaps: [{ startFrame: 120, endFrame: 150, label: "1.00s" }],
   nests: ["phone"],
   warnings: [{ frame: 12, message: "Two sounds start on the same frame" }],
 }
@@ -80,6 +80,8 @@ const checked: Cards.Check = {
 // A frame written as a JPEG, which showed its transparency black, and measured alone.
 const framedAsJpeg: Cards.Frame = {
   _tag: "Frame",
+  animations: ["r.things[0] · Arm · Wave at 0.5s · weight 1 · 2 matching tracks"],
+  studio: ["r · camera Main · perspective · [0, 1, 2]"],
   morphs: ["r.things[0] · Face · Smile 0.75 · Blink 0"],
   file: "Film.ts",
   picture: { png, width: 64, height: 36 },
@@ -337,7 +339,7 @@ describe("a command's card", () => {
         "music",
         "effects",
         "phone",
-        "silences",
+        "dialogue gaps",
         "1.00s",
       ]) {
         expect(text).toContain(word)
@@ -456,6 +458,7 @@ describe("a command's card", () => {
   it.effect("says what a frame measured alone took, and what drawing it was made of", () =>
     Effect.gen(function* () {
       const text = (yield* drawn(framedAsJpeg, 120)).join("\n")
+      expect(text).toContain("Arm · Wave at 0.5s · weight 1 · 2 matching tracks")
       expect(text).toContain("r.things[0] · Face · Smile 0.75 · Blink 0")
       expect(text).toMatch(/took +scene 0\.6ms · raster 685ms · warm, the middle of 3/)
       expect(text).toMatch(/parts +source Fractal 626ms · raster 52ms/)

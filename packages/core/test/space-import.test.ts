@@ -355,6 +355,18 @@ it.effect.skipIf(!spaceReady)("places a rigid attachment and a skinned strip fro
       })
     const turned = yield* draw(controls)
     expect(turned).toEqual(yield* draw({ animation: { clip: "bend", time: 1, loop: false } }))
+    const first = { clip: "bend", time: 0 }
+    const last = { clip: "bend", time: 2, loop: false }
+    const mix: Space.Pose = { animation: [first, last] }
+    const layer: Space.Pose = { animation: first, nodes: { root: { animation: { ...last, weight: 0.5 } } } }
+    const middle = { animation: { clip: "bend", time: 0.5 } }
+    const expected = yield* draw(middle)
+    expect(yield* draw(mix)).toEqual(expected)
+    expect(yield* draw(layer)).toEqual(expected)
+    const point = (value: Space.Pose) => Result.getOrThrow(Space.nodePlacement(mesh, "Marker", value))([0, 1, 0])
+    expect(point(layer)).toEqual(point(middle))
+    expect(point(mix)).toEqual(point(middle))
+    expect(yield* draw(controls)).toEqual(turned)
     const bare = yield* draw({ ...controls, nodes: { ...controls.nodes, Marker: { visible: false } } })
     const opacity = (image: Uint8Array, x: number) => image[4 * (100 * 200 + x) + 3]
     expect(opacity(turned, 42)).toBe(255)

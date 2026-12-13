@@ -15,7 +15,7 @@ import {
 import type { InvalidValueError } from "../film/timing.ts"
 import * as Moment from "../moment.ts"
 import type { ResolvedFade } from "./level.ts"
-import { Hz } from "./listening.ts"
+import { Hz } from "@corte/audio/Analysis"
 
 /**
  * Where a placement stopped `at` rings to with its fade out: its fade's length past the stop, no

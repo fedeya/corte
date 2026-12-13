@@ -25,6 +25,7 @@ import * as Schema from "effect/Schema"
 import { mat3, mat4, type ReadonlyMat4, vec3 } from "gl-matrix"
 import { MeshoptDecoder } from "meshoptimizer/decoder"
 import type { ModelNode, ModelScene, Clip, Material, Mesh, MeshFile, Skin, Surface, Track, Vec3 } from "../space.ts"
+import { atNode, decodeObjects } from "./gltf-objects.ts"
 import { blend, smoothNormals, type Morph } from "./morph.ts"
 import { laysBy, unit as normalize, decoded as linearOf } from "./math.ts"
 import { InvalidGltfError, InvalidObjError, MeshUnreadableError, SpaceError, UnknownMeshFormatError } from "./errors.ts"
@@ -206,6 +207,7 @@ const documentOf = Effect.fnUntraced(function* <E, R>(held: JSONDocument, beside
   const named = yield* decodeNamed(held.json).pipe(
     Effect.mapError(({ message }) => gltfError(`This JSON isn't glTF: ${message}`)),
   )
+  const objects = yield* decodeObjects(held.json).pipe(Effect.mapError(({ message }) => gltfError(message)))
   // glTF Transform holds its resources in buffers of their own.
   const resources = { ...held.resources }
   for (const { uri } of named.buffers ?? []) {
@@ -229,10 +231,17 @@ const documentOf = Effect.fnUntraced(function* <E, R>(held: JSONDocument, beside
     yield* Effect.tryPromise({ try: () => MeshoptDecoder.ready, catch: starting("meshopt") })
     io.registerDependencies({ "meshopt.decoder": MeshoptDecoder })
   }
-  return yield* Effect.tryPromise({
+  const document = yield* Effect.tryPromise({
     try: () => io.readJSON({ json: held.json, resources }),
     catch: (cause) => gltfError(`It couldn't be read: ${unreadable(cause)}`),
   })
+  const attached = new Map(
+    document
+      .getRoot()
+      .listNodes()
+      .map((node, index) => [node, atNode(objects, index)]),
+  )
+  return { document, attached }
 })
 
 /** An accessor's items, each component as a number, normalized integers as shares. */
@@ -411,6 +420,7 @@ const primitiveOf = (primitive: Primitive, position: Values): Result.Result<Impo
     return { local, morph }
   })
 
+type Attachments = ReadonlyMap<Node, Pick<ModelNode, "camera" | "light">>
 const identity = mat4.create()
 
 /**
@@ -418,7 +428,13 @@ const identity = mat4.create()
  * for posing. A pivot may start at scale zero, so its local geometry cannot in
  * general be recovered by inverting a placement.
  */
-const fromDocument = (document: Document): Result.Result<Mesh, InvalidGltfError> => {
+const fromDocument = ({
+  document,
+  attached,
+}: {
+  document: Document
+  attached: Attachments
+}): Result.Result<Mesh, InvalidGltfError> => {
   const root = document.getRoot()
   const nodes: Array<Node> = []
   const parts: Array<ModelScene["parts"][number]> = []
@@ -581,7 +597,7 @@ const fromDocument = (document: Document): Result.Result<Mesh, InvalidGltfError>
     else if (root.listNodes().length > 0) {
       for (const node of root.listNodes()) if (node.getParentNode() === null) yield* visit(node, identity, 0)
     } else for (const mesh of root.listMeshes()) yield* place(mesh, identity, null)
-    if (triangles.length === 0 && !cutOut) {
+    if (triangles.length === 0 && !cutOut && !nodes.some((n) => attached.get(n)?.camera || attached.get(n)?.light)) {
       return yield* Result.fail(new InvalidGltfError({ issue: "The glTF has no triangles" }))
     }
     const numbered = new Map(nodes.map((node, index) => [node, index]))
@@ -606,7 +622,8 @@ const fromDocument = (document: Document): Result.Result<Mesh, InvalidGltfError>
     }))
     // Each surface's material says whether it's drawn on both sides, as the file's does; one with
     // no material is drawn on one and opaque, as glTF's default material is.
-    const model = nodes.length === 0 ? undefined : yield* sceneOf(document, nodes, numbered, parts, skin, defaults)
+    const model =
+      nodes.length === 0 ? undefined : yield* sceneOf(document, attached, nodes, numbered, parts, skin, defaults)
     const mesh: Mesh = {
       positions: Float32Array.from(positions),
       normals: Float32Array.from(normals),
@@ -748,6 +765,7 @@ const keysOf = (items: ReadonlyArray<string>, kind: string) => {
 
 const sceneOf = (
   document: Document,
+  attached: Attachments,
   nodes: ReadonlyArray<Node>,
   numbered: ReadonlyMap<Node, number>,
   parts: ModelScene["parts"],
@@ -774,6 +792,7 @@ const sceneOf = (
     name: names[index] ?? node.getName(),
     ...(defaults.has(node) ? { morphs: defaults.get(node) ?? [] } : {}),
     parent: parentOf(node),
+    ...attached.get(node),
     translation: node.getTranslation(),
     rotation: node.getRotation(),
     scale: node.getScale(),
@@ -877,6 +896,7 @@ export const gltf = Effect.fnUntraced(function* <E = never, R = never>(json: str
  * ground at y = 0: models come in any size, and this is the one to place them by.
  */
 export const fit = (mesh: Mesh, { size = 1 }: { readonly size?: number } = {}): Mesh => {
+  if (mesh.positions.length === 0) return mesh
   const low = [Infinity, Infinity, Infinity]
   const high = [-Infinity, -Infinity, -Infinity]
   for (let index = 0; index < mesh.positions.length; index++) {

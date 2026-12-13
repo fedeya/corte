@@ -66,7 +66,7 @@ const colourTolerance = 80
 /** A frame cell's colour: the palette's nearest, or `"other"` past `colourTolerance` from all of them. */
 type Seen = Colour | "other"
 
-const nearest = (rgb: readonly [number, number, number]): Seen => {
+export const nearest = (rgb: readonly [number, number, number]): Seen => {
   let best: Colour = "black"
   let distance = Number.POSITIVE_INFINITY
   for (const name of colours) {
@@ -388,8 +388,11 @@ export const assess = (
   return assertions
 }
 
-/** Measures a rendered film and holds it to its brief. */
-export const checkVideo = Effect.fn("AgentPilot.check")(function* (brief: Brief, version: Version, file: string) {
+/** One RGB value per cell per frame, plus mono samples for both agent benchmarks. */
+export const measureVideo = Effect.fn("AgentPilot.measure")(function* (
+  file: string,
+  grid: { readonly columns: number; readonly rows: number } = cells,
+) {
   const fs = yield* FileSystem.FileSystem
   const path = yield* Path.Path
   const spawner = yield* ChildProcessSpawner.ChildProcessSpawner
@@ -433,7 +436,7 @@ export const checkVideo = Effect.fn("AgentPilot.check")(function* (brief: Brief,
     "-map",
     "0:v:0",
     "-vf",
-    `scale=${cells.columns}:${cells.rows}:flags=area`,
+    `scale=${grid.columns}:${grid.rows}:flags=area`,
     "-f",
     "rawvideo",
     "-pix_fmt",
@@ -447,7 +450,13 @@ export const checkVideo = Effect.fn("AgentPilot.check")(function* (brief: Brief,
     const bytes = yield* fs.readFile(pcm)
     samples = new Float32Array(bytes.buffer, bytes.byteOffset, Math.floor(bytes.byteLength / 4))
   }
-  const pictures = framesOf(yield* fs.readFile(raw))
+  return { picture, sound, duration: probe.format.duration, rgb: yield* fs.readFile(raw), samples, rate }
+}, Effect.scoped)
+
+/** Measures a rendered film and holds it to its brief. */
+export const checkVideo = Effect.fn("AgentPilot.check")(function* (brief: Brief, version: Version, file: string) {
+  const { picture, sound, duration, rgb, samples, rate } = yield* measureVideo(file)
+  const pictures = framesOf(rgb)
   const spec = specOf(brief, version)
   const hertz = [...new Set(spec.tones.flatMap(({ hz, pitched }) => (pitched === undefined ? [hz] : [hz, pitched])))]
   const assertions = assess(spec, {
@@ -459,13 +468,13 @@ export const checkVideo = Effect.fn("AgentPilot.check")(function* (brief: Brief,
     },
     frames: pictures,
     // The longest of the file, its picture and its sound: a player plays until the last ends.
-    length: Math.max(probe.format.duration ?? 0, pictures.length / video.fps, samples.length / rate),
+    length: Math.max(duration ?? 0, pictures.length / video.fps, samples.length / rate),
     tones: new Map(hertz.map((hz) => [hz, toneRuns(samples, rate, hz)])),
     noise: noiseRuns(samples, rate, spec.tones, silenceFloor, toneMargin),
   })
   const failures = assertions.filter(({ pass }) => !pass).length
   return { brief, version, video: file, passed: failures === 0, failures, assertions } satisfies Report
-}, Effect.scoped)
+})
 
 if (import.meta.main) {
   const [brief, version, file] = process.argv.slice(2)

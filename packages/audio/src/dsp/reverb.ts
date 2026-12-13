@@ -102,6 +102,9 @@ const portable: Convolve = (samples, response) => {
   return new Float32Array(out)
 }
 
+/** The response lasts a whole number of milliseconds, converted to samples. */
+export const tailSamples = (tail: number, sampleRate: number) => Math.round(Number(tail.toFixed(3)) * sampleRate)
+
 /**
  * Stereo `channels` with a `tail` of space after them, `wet` of it against the dry sound at equal
  * power: half and half at 0.5, the space alone at 1. The sound is `tail` longer, for it to ring.
@@ -113,7 +116,7 @@ export const reverb = (
   convolve: Convolve = portable,
 ): Channels => {
   // The graph wrote the tail's length to the millisecond, and its decay and scale from the tail.
-  const pad = Math.round(Number(tail.toFixed(3)) * sampleRate)
+  const pad = tailSamples(tail, sampleRate)
   const dry = typeof wet === "number" ? Number(Math.cos((wet * Math.PI) / 2).toFixed(4)) : 0
   const space = typeof wet === "number" ? Number(Math.sin((wet * Math.PI) / 2).toFixed(4)) : 0
   return channels.map((samples, channel) => {

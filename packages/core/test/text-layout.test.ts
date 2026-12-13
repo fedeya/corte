@@ -184,6 +184,97 @@ it.effect("keeps its layout's lines in a narrower parent and under spans that mo
   }).pipe(Effect.provide(services)),
 )
 
+it.effect("gives a laid label its share of a row without changing its lines or the ellipsis", () =>
+  Effect.gen(function* () {
+    const { loaded } = yield* skia()
+    const text = "uno dos tres cuatro cinco seis siete ocho"
+    const layout = Result.getOrThrow(Text.layout(text, { fonts: loaded.fonts, fontSize: 36, width: 300, maxLines: 2 }))
+    expect(layout.lines.map(({ text }) => text)).toEqual(["uno dos tres", "cuatro cinco"])
+    for (const width of [120, 480]) {
+      const Row = Video.view({
+        name: "Row",
+        view: (h) =>
+          h.group
+            .row()
+            .geometry({ width: width + 10 })
+            .children(h.label.layout(layout).geometry({ grow: 1 }), h.rect.geometry({ width: 10, height: 10 })),
+      })
+      const { scene } = yield* VideoUI.prerender(Row, {}, { width: 600, height: 300 })
+      expect(drawnLines(scene, loaded.fonts)).toEqual(["uno dos tres", "cuatro cinco…"])
+      const laid = Laying.lay(scene, loaded.fonts, new Map())
+      expect(laid.findings.filter(({ kind }) => kind === "ignored")).toEqual([])
+      const sibling = scene.root.children[1]
+      if (sibling === undefined) return expect.fail("expected a sibling")
+      expect(laid.boxes.get(sibling)?.x).toBe(width)
+    }
+  }).pipe(Effect.provide(services)),
+)
+
+it.effect("grows a laid label vertically without shifting its letters in a narrow column", () =>
+  Effect.gen(function* () {
+    const { loaded, look } = yield* skia()
+    const layout = Result.getOrThrow(
+      Text.layout("uno dos tres cuatro cinco seis", { fonts: loaded.fonts, fontSize: 36, width: 300 }),
+    )
+    const Column = Video.view({
+      name: "Column",
+      props: Schema.Struct({ align: Scene.Point, grow: Schema.optional(Schema.Finite) }),
+      view: (h) =>
+        h.group
+          .column({ align: h.props.align })
+          .geometry({ at: { x: 200, y: 0 }, width: 120, height: 240 })
+          .children(h.label.layout(layout).geometry({ grow: h.props.grow }).style({ fill: "#FFFFFF" })),
+    })
+    const draw = Effect.fnUntraced(function* (align: Scene.Point, grow?: number) {
+      const { scene } = yield* VideoUI.prerender(Column, { align, grow }, { width: 600, height: 300 })
+      const [label] = scene.root.children
+      if (label === undefined) return expect.fail("expected a label")
+      const box = Laying.lay(scene, loaded.fonts, new Map()).boxes.get(label)
+      const image = yield* look(scene)
+      return { box, columns: image.inkColumns() }
+    })
+    for (const [align, x] of [
+      ["center", -90],
+      ["end", -180],
+      ["start", 0],
+    ] as const) {
+      const natural = yield* draw(align)
+      const grown = yield* draw(align, 1)
+      expect(natural.columns.length).toBeGreaterThan(0)
+      expect(grown.columns).toEqual(natural.columns)
+      expect(grown.box).toMatchObject({ x, width: 300, height: 240 })
+    }
+  }).pipe(Effect.provide(services)),
+)
+
+it.effect("keeps centered letters in the same pixels when their label grows", () =>
+  Effect.gen(function* () {
+    const { loaded, look } = yield* skia()
+    const layout = Result.getOrThrow(
+      Text.layout("uno dos tres cuatro", { fonts: loaded.fonts, fontSize: 36, textAlign: "center", width: 300 }),
+    )
+    const Row = Video.view({
+      name: "Row",
+      props: Schema.Struct({ grow: Schema.optional(Schema.Finite) }),
+      view: (h) =>
+        h.group
+          .row()
+          .geometry({ width: 480 })
+          .children(h.label.geometry({ grow: h.props.grow }).layout(layout).style({ fill: "#FFFFFF" })),
+    })
+    const draw = Effect.fnUntraced(function* (grow?: number) {
+      const { scene } = yield* VideoUI.prerender(Row, { grow }, { width: 600, height: 300 })
+      return yield* look(frame(scene.root))
+    })
+    const natural = yield* draw()
+    expect(natural.inkColumns().length).toBeGreaterThan(0)
+    for (const grow of [0, 1]) {
+      const grown = yield* draw(grow)
+      expect(grown.pixels.every((value, index) => value === natural.pixels[index])).toBe(true)
+    }
+  }).pipe(Effect.provide(services)),
+)
+
 it.effect("maps a line cut short to the text it keeps, its ellipsis where the text was cut", () =>
   Effect.gen(function* () {
     const { loaded } = yield* skia()
@@ -203,6 +294,70 @@ it.effect("maps a line cut short to the text it keeps, its ellipsis where the te
     expect(ellipsis?.text).toBe("…")
     expect(ellipsis?.start).toBe(ellipsis?.end)
     expect(ellipsis?.start).toBe(line?.end)
+  }).pipe(Effect.provide(services)),
+)
+
+it.effect("keeps the longest Chinese prefix that fits with the ellipsis and draws it at the same cut", () =>
+  Effect.gen(function* () {
+    const { loaded } = yield* skia()
+    const text = "我们的电影从一行代码开始然后变得越来越长"
+    const options = { fonts: loaded.fonts, fontSize: 48, width: 240 }
+    for (const [maxLines, lines] of [
+      [1, ["我们的电影从"]],
+      [2, ["我们的电影从一", "行代码开始然"]],
+    ] as const) {
+      const layout = Result.getOrThrow(Text.layout(text, { ...options, maxLines }))
+      expect(layout.lines.map((line) => line.text)).toEqual(lines)
+      const end = lines.join("").length
+      expect(layout.clusters.at(-1)).toMatchObject({ text: "…", start: end, end })
+      const Cut = Video.view({ name: "Cut", view: (h) => h.label.layout(layout) })
+      const { scene } = yield* VideoUI.prerender(Cut, {}, { width: 600, height: 300 })
+      expect(drawnLines(scene, loaded.fonts)).toEqual(lines.map((line, i) => (i === maxLines - 1 ? line + "…" : line)))
+    }
+  }).pipe(Effect.provide(services)),
+)
+
+it.effect("cuts at a hyphen across spans and draws the same ink as the retained text", () =>
+  Effect.gen(function* () {
+    const { loaded, look } = yield* skia()
+    const layout = Result.getOrThrow(
+      Text.layout(["au", "to-mo", "to-cine-foto-radio"], {
+        fonts: loaded.fonts,
+        fontSize: 48,
+        width: 240,
+        maxLines: 1,
+      }),
+    )
+    expect(layout.lines.map((line) => line.text)).toEqual(["auto-"])
+    const Cut = Video.view({ name: "Cut", view: (h) => h.label.layout(layout).style({ fill: "#FFFFFF" }) })
+    const { scene } = yield* VideoUI.prerender(Cut, {}, { width: 600, height: 300 })
+    const drawn = yield* look(frame(scene.root))
+    const expected = yield* look(frame(Scene.Text({ text: "auto-…", width: 240, fontSize: 48, fill: "#FFFFFF" })))
+    expect(drawn.inkColumns()).toEqual(expected.inkColumns())
+    expect(drawn.inkRows()).toEqual(expected.inkRows())
+  }).pipe(Effect.provide(services)),
+)
+
+it.effect("counts the ellipsis in the width and respects nonbreaking spaces and words split across spans", () =>
+  Effect.gen(function* () {
+    const { loaded } = yield* skia()
+    const options = { fonts: loaded.fonts, fontSize: 48, width: 180, maxLines: 1 }
+    for (const content of ["a one\u00a0two three", ["a one", "two three"], "a one-verylongword"]) {
+      const layout = Result.getOrThrow(Text.layout(content, options))
+      expect(layout.lines.map((line) => line.text)).toEqual(["a"])
+    }
+  }).pipe(Effect.provide(services)),
+)
+
+it.effect("maps cuts after supplementary characters and before a literal ellipsis to the source", () =>
+  Effect.gen(function* () {
+    const { loaded } = yield* skia()
+    const options = { fonts: loaded.fonts, fontSize: 48, maxLines: 1 }
+    const whales = Result.getOrThrow(Text.layout("🐳🐳🐳🐳🐳🐳🐳🐳", { ...options, width: 180 }))
+    expect(whales.lines[0]).toMatchObject({ text: "🐳🐳🐳🐳", end: 8 })
+    expect(whales.clusters.at(-1)).toMatchObject({ text: "…", start: 8, end: 8 })
+    const literal = Result.getOrThrow(Text.layout("…hi there", { ...options, width: 60 }))
+    expect(literal.clusters).toMatchObject([{ text: "…", start: 0, end: 0 }])
   }).pipe(Effect.provide(services)),
 )
 

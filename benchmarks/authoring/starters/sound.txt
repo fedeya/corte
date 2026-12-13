@@ -1,0 +1,14 @@
+import { Effect } from "effect"
+import { Film, Sound, Video } from "corte-video"
+
+const tone = Sound.synth("tone", { length: "2 seconds", render: (age) => 0.3 * Math.sin(2 * Math.PI * 440 * age) })
+const Red = Video.view({ name: "Red", view: (h) => h.group.style({ fill: "#ff0000" }) })
+const Blue = Video.view({ name: "Blue", view: (h) => h.group.style({ fill: "#0000ff" }) })
+
+export default Film.entry(Film.make({
+  video: { width: 160, height: 90, fps: 10 },
+  timeline: () => Effect.gen(function* () {
+    yield* Film.shot(Red, Sound.play(tone), { length: "4 frames" })
+    yield* Film.shot(Blue, { length: "6 frames" })
+  }),
+}))

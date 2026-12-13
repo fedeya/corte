@@ -87,7 +87,7 @@ Start `bunx corte preview Film.ts` in the background only when the user wants li
 
 | Command | Purpose |
 |---|---|
-| `timeline` | Shot/sound/line ranges, silences, timeline warnings |
+| `timeline` | Shot/sound/line ranges, gaps in scheduled dialogue, timeline warnings |
 | `check [--safe-area]` | Undeclared assets, build errors, overflows, missing glyphs, safe areas |
 | `strip --frames … \| --samples n` | Labeled contact sheet (up to 24 frames) |
 | `frame --at … [--focus View] [--region 560x420+0+340] [--measure]` | Single frame, zoomed crop, or build/raster profiling |
@@ -116,6 +116,9 @@ All commands accept `--json` (`{ ok: true, ... }` or `{ ok: false, code, next | 
   for a flash that keeps its frame count. Use `Video.frame(now)` for a frame counter or grain.
 - **Paint colors** accept CSS colors with alpha, including `#RRGGBBAA`, `rgba(...)`,
   `rgb(0 0 0 / 50%)` and `transparent`. Opacity multiplies the color's alpha.
+- **Pixel art** uses a low-resolution `h.layer` with `sampling: "pixelated"` and
+  `Filters.Dither.with({ palette, pattern: "none" })` to snap soft edges to solid palette colors.
+  See [Pixel art](references/corte-api.md#pixel-art).
 - **Fonts**: pass each face directly to `.style({ font })` (`GoogleFonts.<Family>({ weight })` or static
   TTF/OTF/WOFF/WOFF2 via `Assets.font`; variable fonts mis-measure). In `Film.make`, set `defaultFont` (Inter if omitted) and `fallbackFonts` for missing glyphs. Give a logo its own faces with `Assets.image("Logo", url, { fonts: [Brand] })`. Text `y` is baseline.
 - **Media & 3D**: OBJ/glTF/GLB (Draco, meshopt, glTF morph targets, PNG/JPEG/WebP textures, no KTX2),

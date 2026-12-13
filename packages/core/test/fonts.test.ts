@@ -217,7 +217,11 @@ it.effect("lays a paragraph out for its lines without its clusters, each piece w
         ])
       }
     }
-    expect(inspected.lines.map((line) => line.pieces)).toEqual(laid.lines.map((line) => line.pieces))
+    expect(inspected.lines.map((line) => line.pieces)).toMatchObject(laid.lines.map((line) => line.pieces))
+    const [left, right] = inspected.lines[0]?.pieces ?? []
+    expect(left?.ink?.right).toBeLessThan(right?.ink?.left ?? 0)
+    expect(right?.ink?.right).toBe(inspected.lines[0]?.ink?.right)
+    expect(laid.lines[0]?.pieces[0]?.ink).toBeUndefined()
     // The lines a text is drawn in are cut at those stretches, a character's bytes kept together.
     const lines = layoutText(
       { _tag: "Text", x: 0, y: 0, text: "Año nuevo, película", fontSize: 60, fill: "#000000", maxWidth: 320 },

@@ -85,7 +85,7 @@ it.effect("keeps named rest weights per occurrence and samples a weights-only cl
     expect(model.positions.slice(0, 3)).toEqual(new Float32Array([-0.5, 0, 0]))
     expect(model.positions.slice(12, 15)).toEqual(new Float32Array([-0.25, -0.5, 0]))
     expect(model.scene?.clips["Wave"]?.duration).toBe(1)
-    const at = (value: Space.Pose) => Result.getOrThrow(pose(model, value, "model")).map((p) => p.weights)
+    const at = (value: Space.Pose) => Result.getOrThrow(pose(model, value, "model")).nodes.map((p) => p.weights)
     expect(at({})).toEqual([
       [0, 0.5],
       [0.25, 0],
@@ -125,7 +125,7 @@ it.effect("reads STEP and cubic vectors, reserving authored keys for duplicated 
     lift.setName("")
     sampler.setInterpolation("STEP")
     const at = (model: Space.Mesh) =>
-      Result.getOrThrow(pose(model, { animation: { clip: "Wave", time: 0.5 } }, "model"))[0]?.weights
+      Result.getOrThrow(pose(model, { animation: { clip: "Wave", time: 0.5 } }, "model")).nodes[0]?.weights
     const held = yield* read(document)
     expect(held.scene?.nodes[0]?.morphs?.map((m) => m.name)).toEqual(["target 1", "target 1#"])
     expect(at(held)).toEqual([0, 1])
@@ -230,8 +230,11 @@ it.effect.skipIf(!spaceReady)("reports sampled morphs from a file in a prepared 
         h.world.camera(camera).children(
           h
             .mesh(model)
-            .animation({ clip: "Wave", time: 0.25 })
-            .nodes({ Face: { morphs: { Lift: 0 } } }),
+            .animation([
+              { clip: "Wave", time: -0.25, weight: 0.5 },
+              { clip: "Wave", time: 2, loop: false, weight: 0.5 },
+            ])
+            .nodes({ Face: { animation: { clip: "Wave", time: 0.125, weight: 0.5 }, morphs: { Lift: 0 } } }),
           h.mesh(model).nodes({ Face: { visible: false } }),
           h.mesh(model).nodes({ Face: { morphs: { Missing: 1 } } }),
         ),
@@ -245,6 +248,11 @@ it.effect.skipIf(!spaceReady)("reports sampled morphs from a file in a prepared 
       }),
     )
     const inspection = yield* Movie.inspect(prepared, Film.FrameIndex.make(0))
+    expect(inspection.layout.flatMap((n) => n.animations ?? [])).toEqual([
+      { at: "things[0]", copies: 1, clip: "Wave", time: 0.75, weight: 0.5, matchedTracks: 1 },
+      { at: "things[0]", copies: 1, clip: "Wave", time: 1, weight: 0.5, matchedTracks: 1 },
+      { at: "things[0]", copies: 1, clip: "Wave", time: 0.125, weight: 0.5, root: "Face", matchedTracks: 1 },
+    ])
     expect(inspection.layout.flatMap((n) => n.poseIssues ?? [])).toMatchObject([
       { _tag: "InvalidPartError", at: "things[2].nodes.Face.morphs", field: "morphs", named: "Missing" },
     ])
@@ -255,7 +263,7 @@ it.effect.skipIf(!spaceReady)("reports sampled morphs from a file in a prepared 
         visible: true,
         copies: 1,
         targets: [
-          { name: "Move", weight: 0.25 },
+          { name: "Move", weight: 0.5 },
           { name: "Lift", weight: 0 },
         ],
       },

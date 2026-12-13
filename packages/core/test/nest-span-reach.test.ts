@@ -1,6 +1,7 @@
 import { describe, expect, it } from "@effect/vitest"
 import { Duration } from "effect"
 import { Moment } from "corte-video"
+import { sampleRate } from "@corte/audio/Signal"
 import type { Filter, Role } from "../src/film/timing.ts"
 import {
   type Bus,
@@ -8,7 +9,6 @@ import {
   type Insert,
   type Piece,
   reach,
-  sampleRate,
   type Span,
   stems,
   type Strips,

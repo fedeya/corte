@@ -1,4 +1,4 @@
-import type { Camera, Group, Instance } from "../space.ts"
+import type { Camera, Instance, Placement } from "../space.ts"
 import * as Color from "../scene/color.ts"
 
 // The math Space shares between building meshes, placing things and projecting points: vectors,
@@ -54,7 +54,9 @@ export const tinted = (color: Vec, tint: Vec): Vec => [color[0] * tint[0], color
 export const coverage = (copy: typeof Instance.Type) =>
   (copy.opacity ?? 1) * (copy.tint?.length === 9 ? Number.parseInt(copy.tint.slice(7), 16) / 255 : 1)
 
-export const visibleCopies = (group: Omit<Group, "things">) =>
+type GroupPlacement = Placement & { readonly placements?: ReadonlyArray<typeof Instance.Type> }
+
+export const visibleCopies = (group: GroupPlacement) =>
   group.placements?.reduce((total, row) => total + (coverage(row) > 0 ? 1 : 0), 0) ?? 1
 
 const modulate = (parent: Modulation, copy: typeof Instance.Type): Modulation => {
@@ -90,7 +92,9 @@ export interface View {
   readonly scale: number
 }
 
-export const viewOf = (camera: Camera): View => {
+export const near = 1e-3
+export const viewOf = (camera: Camera, aspect: number): View => {
+  const fit = Math.min(1, aspect / (camera.projection.aspect ?? aspect))
   const eye = camera.position
   const forward = unit(subtract(camera.target ?? [0, 0, 0], eye))
   const wanted = camera.up ?? [0, 1, 0]
@@ -99,8 +103,15 @@ export const viewOf = (camera: Camera): View => {
   const right = unit(Math.hypot(...across) < 1e-9 ? cross(forward, [0, 0, -1]) : across)
   const up = cross(right, forward)
   return camera.projection.kind === "orthographic"
-    ? { eye, right, up, forward, perspective: false, scale: 1 / camera.projection.height }
-    : { eye, right, up, forward, perspective: true, scale: 0.5 / Math.tan((camera.projection.fov * Math.PI) / 180 / 2) }
+    ? { eye, right, up, forward, perspective: false, scale: fit / camera.projection.height }
+    : {
+        eye,
+        right,
+        up,
+        forward,
+        perspective: true,
+        scale: (fit * 0.5) / Math.tan((camera.projection.fov * Math.PI) / 180 / 2),
+      }
 }
 
 // Placements: a 3 by 4 matrix, row by row, that scales, turns around x, then y, then z, and moves.
@@ -260,7 +271,7 @@ export const placeIn = (parent: Affine, placed: Placed): Affine => {
 
 /** The same order for a whole subtree, including its local lights: parent, group, copy, child. */
 export const visitGroup = (
-  group: Omit<Group, "things">,
+  group: GroupPlacement,
   parent: Affine,
   paint: Modulation,
   visit: (matrix: Affine, paint: Modulation, variant?: string) => void,
@@ -271,6 +282,15 @@ export const visitGroup = (
     const next = modulate(paint, copy)
     if (next.opacity > 0) visit(placeIn(base, copy), next, copy.variant)
   }
+}
+
+export const eachLamp = (groups: ReadonlyArray<GroupPlacement>, draw: (matrix: Affine, paint: Modulation) => void) => {
+  const visit = (index: number, matrix: Affine, paint: Modulation): void => {
+    const group = groups[index]
+    if (group === undefined) return draw(matrix, paint)
+    visitGroup(group, matrix, paint, (next, modulation) => visit(index + 1, next, modulation))
+  }
+  visit(0, identity, unchanged)
 }
 
 export const point = (matrix: Affine, [x, y, z]: Vec): Vec => {

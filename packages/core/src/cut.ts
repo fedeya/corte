@@ -13,7 +13,8 @@ import { FrameIndex } from "./time/frame-index.ts"
 import { bounds, frameEnd, framesBefore, onLine, shotAt } from "./time/frames.ts"
 import { shotsAt } from "./film/cut.ts"
 import { heardOf } from "./audio/heard.ts"
-import * as Listening from "./audio/listening.ts"
+import * as Analysis from "@corte/audio/Analysis"
+import { HeardById } from "./audio/listening.ts"
 import { type Clip, nestFrame, timeAt } from "./film/footage-clip.ts"
 import { placeOf } from "./time/beats.ts"
 import { pickShot, PropsShot, SharesShot, TempoChange, type Layout, type Timing, Transition } from "./film/timing.ts"
@@ -58,7 +59,7 @@ const single = Schema.Struct({
   requiredFps: Schema.optionalKey(Moment.FrameRate),
   shots: Schema.Array(Shot),
   tempo: Schema.Array(TempoChange),
-  heard: Schema.optionalKey(Listening.HeardById),
+  heard: Schema.optionalKey(HeardById),
 })
 
 // Shared state can also come from a test or a saved cut. Refuse frame numbers copied from
@@ -586,8 +587,8 @@ export const level: {
   (args) => Predicate.hasProperty(args[0], "shots"),
   (cut: Shape, listening: Listened, moment: Moment.Moment, options: LevelOptions = {}): Option.Option<number> =>
     Option.map(heardAt(cut, listening, moment), ({ heard, frame }) => {
-      const db = Listening.fromByte(heard.levels[frame] ?? 0)
-      return options.relative === true ? Listening.relative(db, heard.level) : db
+      const db = Analysis.fromByte(heard.levels[frame] ?? 0)
+      return options.relative === true ? Analysis.relative(db, heard.level) : db
     }),
 )
 
@@ -657,14 +658,14 @@ export const spectrum: {
     moment: Moment.Moment,
     options: SpectrumOptions,
   ): Option.Option<ReadonlyArray<number>> => {
-    const bands = countOf(options.bands, Listening.bands)
+    const bands = countOf(options.bands, Analysis.bands)
     return Option.map(heardAt(cut, listening, moment), ({ heard, frame }) => {
-      const merged = Listening.merged(heard, frame, bands)
+      const merged = Analysis.merged(heard, frame, bands)
       if (options.relative !== true) return merged
       // Each band as loud as the whole would be if every band were as loud as it, on the level's range.
       // Silence stays silence: it's lifted by nothing.
       const whole = 10 * Math.log10(bands)
-      return merged.map((db) => (db <= Listening.floor ? 0 : Listening.relative(db + whole, heard.level)))
+      return merged.map((db) => (db <= Analysis.floor ? 0 : Analysis.relative(db + whole, heard.level)))
     })
   },
 )
@@ -743,15 +744,15 @@ export const waveform: {
       return Array.from({ length: points }, (_, point) => {
         const from = end - length + (length * point) / points
         const to = end - length + (length * (point + 1)) / points
-        const first = Math.floor(from * Listening.slicesPerSecond)
-        const last = Math.max(first + 1, Math.ceil(to * Listening.slicesPerSecond))
+        const first = Math.floor(from * Analysis.slicesPerSecond)
+        const last = Math.max(first + 1, Math.ceil(to * Analysis.slicesPerSecond))
         // What's kept of it, read slice by slice; what's outside, silence, once.
         const outside = first < 0 || last > slices
         let min = outside ? 0 : 1
         let max = outside ? 0 : -1
         for (let slice = Math.max(0, first); slice < Math.min(slices, last); slice++) {
-          min = Math.min(min, Listening.sampleFromByte(heard.waveform[2 * slice] ?? 128))
-          max = Math.max(max, Listening.sampleFromByte(heard.waveform[2 * slice + 1] ?? 128))
+          min = Math.min(min, Analysis.sampleFromByte(heard.waveform[2 * slice] ?? 128))
+          max = Math.max(max, Analysis.sampleFromByte(heard.waveform[2 * slice + 1] ?? 128))
         }
         return { min, max }
       })

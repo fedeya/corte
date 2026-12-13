@@ -314,7 +314,8 @@ laid_out! {
         range: f32,
         cos_inner: f32,
         layer: f32,
-        _lamp: [f32; 2],
+        directional: f32,
+        photometric: f32,
     }
 }
 

@@ -1,18 +1,20 @@
-//! Native implementations of corte's six built-in layer filters (`Dither`, `Grain`, `Posterize`,
-//! `GradientMap`, `Displace`, `Holes`), running directly on the libuv worker threads inside
-//! Skia so layers with built-in filters never round-trip 8 MiB RGBA buffers through JS or
-//! spawn Bun worker threads.
+//! Built-in layer filters on straight RGBA pixels. Skia runs whole chains on a worker.
+//! The addon runs the same operations between custom passes in mixed chains.
 
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex, OnceLock};
 
 /// A decoded, validated built-in layer filter ready to run on straight RGBA pixels.
 #[derive(serde::Deserialize)]
+#[serde(transparent)]
+pub struct LayerFilter(Operation);
+
+#[derive(serde::Deserialize)]
 #[serde(tag = "kind", rename_all_fields = "camelCase")]
-pub enum LayerFilter {
+enum Operation {
     Dither {
-        #[serde(rename = "colors", deserialize_with = "colors")]
-        palette: Vec<[u8; 3]>,
+        #[serde(rename = "colors", deserialize_with = "dither_palette")]
+        palette: Vec<Shade>,
         pattern: DitherPattern,
         bias: f64,
     },
@@ -49,12 +51,15 @@ pub enum LayerFilter {
 
 fn colors<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Vec<[u8; 3]>, D::Error> {
     let packed = <Vec<u32> as serde::Deserialize>::deserialize(d)?;
-    Ok(packed.into_iter().map(|rgb| [(rgb >> 16) as u8, (rgb >> 8) as u8, rgb as u8]).collect())
+    Ok(packed
+        .into_iter()
+        .map(|rgb| [(rgb >> 16) as u8, (rgb >> 8) as u8, rgb as u8])
+        .collect())
 }
 
 #[derive(Clone, Copy, serde::Deserialize)]
 #[serde(rename_all = "lowercase")]
-pub enum DitherPattern {
+enum DitherPattern {
     None,
     Bayer2,
     Bayer4,
@@ -122,7 +127,7 @@ fn hash(seed: f64, numbers: &[f64]) -> u32 {
     h
 }
 
-// ─── Perlin gradient noise (exact match to packages/core/src/internal/noise.ts) ──────────────────
+// ─── Perlin gradient noise for Displace and Holes ────────────────────────────────────────────────
 
 const FINEST: usize = 6;
 const PERIOD: usize = 4096;
@@ -319,12 +324,45 @@ fn light_at(r: u8, g: u8, b: u8) -> f64 {
     (f64::from(r) * 0.2126 + f64::from(g) * 0.7152 + f64::from(b) * 0.0722) / 255.0
 }
 
+// Order once when the filter is decoded. RGB breaks ties so a pixel can find its
+// own color even when two different inks have the same brightness.
+type Shade = (f64, [u8; 3]);
+
+fn dither_palette<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Vec<Shade>, D::Error> {
+    let mut palette: Vec<_> = colors(d)?
+        .into_iter()
+        .map(|rgb @ [r, g, b]| (light_at(r, g, b), rgb))
+        .collect();
+    palette.sort_unstable_by(|a, b| a.0.total_cmp(&b.0).then_with(|| a.1.cmp(&b.1)));
+    Ok(palette)
+}
+
+fn dither_color(palette: &[Shade], rgb: [u8; 3], bias: f64, threshold: f64) -> [u8; 3] {
+    let [r, g, b] = rgb;
+    let light = light_at(r, g, b) + bias;
+    let next = palette.partition_point(|&shade| shade < (light, rgb));
+    if next == 0 {
+        return palette[0].1;
+    }
+    let (low, darker) = palette[next - 1];
+    let Some(&(high, lighter)) = palette.get(next) else {
+        return darker;
+    };
+    // The brighter ink covers (light - low) / (high - low) of a Bayer tile.
+    // A constant threshold of 0.5 snaps to the nearest shade without a pattern.
+    if high - light <= threshold * (high - low) {
+        lighter
+    } else {
+        darker
+    }
+}
+
 fn apply_dither(
     rgba: &mut [u8],
     width: usize,
     height: usize,
     placement: Placement,
-    palette: &[[u8; 3]],
+    palette: &[Shade],
     pattern: DitherPattern,
     bias: f64,
 ) {
@@ -333,8 +371,6 @@ fn apply_dither(
     }
     let column = js_round(-placement.box_left) as i32;
     let row = js_round(-placement.box_top) as i32;
-    let steps = palette.len() - 1;
-    let steps_f = steps as f64;
     let (size, thresholds) = bayer_thresholds(pattern);
     let size_i = size as i32;
     for y in 0..height {
@@ -347,9 +383,8 @@ fn apply_dither(
                 continue;
             }
             let threshold = thresholds[across + wrap(column + x as i32, size_i)];
-            let shade = (light_at(rgba[at], rgba[at + 1], rgba[at + 2]) + bias).clamp(0.0, 1.0);
-            let index = ((shade * steps_f + threshold).floor() as usize).min(steps);
-            let [r, g, b] = palette[index];
+            let rgb = [rgba[at], rgba[at + 1], rgba[at + 2]];
+            let [r, g, b] = dither_color(palette, rgb, bias, threshold);
             rgba[at] = r;
             rgba[at + 1] = g;
             rgba[at + 2] = b;
@@ -390,9 +425,9 @@ fn fill_raw_tile(side: usize, seed: f64) -> (Vec<f32>, Vec<i16>) {
     for y in 0..side {
         let row = y * side;
         for x in 0..side {
-            let value =
-                ((f64::from(hash(seed, &[x as f64, y as f64])) / 4_294_967_295.0) * 2.0 - 1.0)
-                    * half_scale;
+            let value = ((f64::from(hash(seed, &[x as f64, y as f64])) / 4_294_967_295.0) * 2.0
+                - 1.0)
+                * half_scale;
             floats[row + x] = value as f32;
             fixed[row + x] = js_round(value * GRAIN_FIXED) as i16;
         }
@@ -558,7 +593,8 @@ fn apply_grain(
                     x_b = 0;
                 }
                 if pixel[3] != 0 {
-                    let sample_a = i32::from(row_a[((start_x_a + x as i32) & GRAIN_MASK_A) as usize]);
+                    let sample_a =
+                        i32::from(row_a[((start_x_a + x as i32) & GRAIN_MASK_A) as usize]);
                     let delta = ((sample_a + sample_b) * scale + 0x20_0000) >> 22;
                     pixel[0] = (i32::from(pixel[0]) + delta).clamp(0, 255) as u8;
                     pixel[1] = (i32::from(pixel[1]) + delta).clamp(0, 255) as u8;
@@ -579,7 +615,11 @@ fn apply_grain(
         let row_a0 = (((y0 + oy_a) & GRAIN_MASK_A) as usize) * GRAIN_SIDE_A;
         let row_a1 = (((y0 + 1 + oy_a) & GRAIN_MASK_A) as usize) * GRAIN_SIDE_A;
         let y_b0 = wrap(y0 + oy_b, GRAIN_SIDE_B as i32);
-        let y_b1 = if y_b0 + 1 == GRAIN_SIDE_B { 0 } else { y_b0 + 1 };
+        let y_b1 = if y_b0 + 1 == GRAIN_SIDE_B {
+            0
+        } else {
+            y_b0 + 1
+        };
         let row_b0 = y_b0 * GRAIN_SIDE_B;
         let row_b1 = y_b1 * GRAIN_SIDE_B;
         for x in 0..width {
@@ -591,7 +631,11 @@ fn apply_grain(
                 let x_a0 = ((x0 + ox_a) & GRAIN_MASK_A) as usize;
                 let x_a1 = ((x0 + 1 + ox_a) & GRAIN_MASK_A) as usize;
                 let x_b0 = wrap(x0 + ox_b, GRAIN_SIDE_B as i32);
-                let x_b1 = if x_b0 + 1 == GRAIN_SIDE_B { 0 } else { x_b0 + 1 };
+                let x_b1 = if x_b0 + 1 == GRAIN_SIDE_B {
+                    0
+                } else {
+                    x_b0 + 1
+                };
                 let top_a = f64::from(a[row_a0 + x_a0]) * w0x + f64::from(a[row_a0 + x_a1]) * fx;
                 let bot_a = f64::from(a[row_a1 + x_a0]) * w0x + f64::from(a[row_a1 + x_a1]) * fx;
                 let top_b = f64::from(b[row_b0 + x_b0]) * w0x + f64::from(b[row_b0 + x_b1]) * fx;
@@ -733,7 +777,8 @@ fn apply_displace(
                 let row_px = y * width * 4;
                 for x in (tx * TILE)..x_end {
                     let u = x as f64 * step - left;
-                    let nx = (summed_at(&table, octaves, inv_total, u, v) * inv_peak).clamp(-1.0, 1.0);
+                    let nx =
+                        (summed_at(&table, octaves, inv_total, u, v) * inv_peak).clamp(-1.0, 1.0);
                     let ny = (summed_at(&table, octaves, inv_total, u + 57.1, v + 23.9) * inv_peak)
                         .clamp(-1.0, 1.0);
                     let sx = x as f64 - nx * reach;
@@ -807,7 +852,10 @@ fn apply_holes(
     let half = softness * amount.min(1.0 - amount);
     let mut edge = [0.0_f64; EDGE_STEPS + 1];
     for (index, slot) in edge.iter_mut().enumerate() {
-        *slot = noise_below(octaves, amount - half + (2.0 * half * index as f64) / EDGE_STEPS as f64);
+        *slot = noise_below(
+            octaves,
+            amount - half + (2.0 * half * index as f64) / EDGE_STEPS as f64,
+        );
     }
     let cleared = edge[0];
     let kept = edge[EDGE_STEPS];
@@ -827,7 +875,8 @@ fn apply_holes(
             if alpha == 0 {
                 continue;
             }
-            let value = (summed_at(&table, octaves, inv_total, x as f64 * step - left, v) * inv_peak)
+            let value = (summed_at(&table, octaves, inv_total, x as f64 * step - left, v)
+                * inv_peak)
                 .clamp(-1.0, 1.0);
             let share = if value >= kept {
                 if value > cleared { 1.0 } else { 0.0 }
@@ -858,6 +907,23 @@ fn apply_holes(
     }
 }
 
+/// Extra pixels needed on each side of the layer. Displacements add up in raster
+/// space, so round only once, after the whole chain.
+pub fn reach(filters: &[LayerFilter], scale: f64) -> f32 {
+    filters
+        .iter()
+        .map(|filter| match &filter.0 {
+            Operation::Displace { amount, .. } => amount * scale,
+            Operation::Dither { .. }
+            | Operation::Grain { .. }
+            | Operation::Posterize { .. }
+            | Operation::GradientMap { .. }
+            | Operation::Holes { .. } => 0.,
+        })
+        .sum::<f64>()
+        .ceil() as f32
+}
+
 /// Runs `filters` in order over `rgba`, `width × height` straight RGBA pixels.
 pub fn apply(
     rgba: &mut [u8],
@@ -869,18 +935,18 @@ pub fn apply(
     let w = width as usize;
     let h = height as usize;
     for filter in filters {
-        match filter {
-            LayerFilter::Dither {
+        match &filter.0 {
+            Operation::Dither {
                 palette,
                 pattern,
                 bias,
             } => apply_dither(rgba, w, h, placement, palette, *pattern, *bias),
-            LayerFilter::Grain { amount, size, seed } => {
+            Operation::Grain { amount, size, seed } => {
                 apply_grain(rgba, w, h, placement, *amount, *size, *seed);
             }
-            LayerFilter::Posterize { levels } => apply_posterize(rgba, *levels),
-            LayerFilter::GradientMap { colors } => apply_gradient_map(rgba, colors),
-            LayerFilter::Displace {
+            Operation::Posterize { levels } => apply_posterize(rgba, *levels),
+            Operation::GradientMap { colors } => apply_gradient_map(rgba, colors),
+            Operation::Displace {
                 amount,
                 size,
                 detail,
@@ -890,7 +956,7 @@ pub fn apply(
             } => apply_displace(
                 rgba, w, h, placement, *amount, *size, *detail, *seed, *offset_x, *offset_y,
             ),
-            LayerFilter::Holes {
+            Operation::Holes {
                 amount,
                 softness,
                 size,
@@ -905,3 +971,6 @@ pub fn apply(
         }
     }
 }
+
+#[cfg(test)]
+mod tests;

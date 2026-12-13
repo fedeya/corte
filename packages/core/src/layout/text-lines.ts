@@ -3,6 +3,7 @@
 import type * as Scene from "../scene.ts"
 import * as Metrics from "../text/metrics.ts"
 import { compose, identity, moved, pointThrough, transformAffine } from "./affine.ts"
+import { strokeReach } from "./stroke.ts"
 import type * as Drawn from "./drawn.ts"
 
 export { engineOf } from "../text/metrics.ts"
@@ -105,7 +106,7 @@ const encoder = new TextEncoder()
 const beyondOneByte = /[\u0080-\u{10FFFF}]/u
 
 /** Each UTF-8 byte offset of `text`, up to its length, as an index into the string. */
-export const offsetsOf = (text: string): ReadonlyArray<number> => {
+const offsetsOf = (text: string): ReadonlyArray<number> => {
   const offsets: Array<number> = []
   let index = 0
   for (const character of text) {
@@ -149,10 +150,8 @@ export const layoutText = (node: Drawn.Text, fonts: Metrics.Fonts) => {
   const paragraph = Metrics.lay(fonts, input, letterSpacing, { width: maxWidth })
   // Text of one byte a character, as most is, is cut where the engine says, without a table.
   const offsets = beyondOneByte.test(paragraph.text) ? offsetsOf(paragraph.text) : undefined
-  const textAt = (start: number, end: number) =>
-    offsets === undefined
-      ? paragraph.text.slice(start, end)
-      : paragraph.text.slice(offsets[start] ?? 0, offsets[end] ?? 0)
+  const indexAt = (byte: number) => offsets?.[byte] ?? byte
+  const textAt = (start: number, end: number) => paragraph.text.slice(indexAt(start), indexAt(end))
   const laidLines = paragraph.lines.length === 0 ? [undefined] : paragraph.lines
   // Text that grows upward puts its last line on `y`.
   const y = node.y - (from === "last" ? (laidLines.length - 1) * fontSize * lineHeight : 0)
@@ -249,29 +248,37 @@ export const layoutText = (node: Drawn.Text, fonts: Metrics.Fonts) => {
     /** What the engine was given and what it laid out, to inspect it or draw it the same. */
     input,
     paragraph,
+    indexAt,
   }
 }
 
-/**
- * The box a text covers, its own box's padding, its badges and wherever its runs moved included,
- * from its layout. Its layout's own bounds are where the runs were laid, which sizes the label.
- */
-export const textBounds = (node: Drawn.Text, { bounds, lines }: ReturnType<typeof layoutText>): Bounds => {
+/** Its lines and background before any span moves. */
+export const lineBounds = (node: Drawn.Text, { bounds }: ReturnType<typeof layoutText>): Bounds => {
   const extra = node.box === undefined ? { x: 0, y: 0 } : paddingOf(node.box)
-  let covered: Bounds = {
+  return {
     left: bounds.left - extra.x,
     top: bounds.top - extra.y,
     right: bounds.left + bounds.width + extra.x,
     bottom: bounds.bottom + extra.y,
   }
-  for (const piece of lines.flatMap((line) => line.pieces)) {
+}
+
+/** Extend the lines' bounds (or their measured ink) by each span where it moves. */
+export const textBounds = (
+  node: Drawn.Text,
+  layout: ReturnType<typeof layoutText>,
+  still = lineBounds(node, layout),
+): Bounds => {
+  let covered = still
+  for (const piece of layout.lines.flatMap((line) => line.pieces)) {
     if (!moves(piece.run)) continue
     const box = pieceBox(piece)
     const matrix = runMatrix(piece.run, piece.span)
-    // Glyphs reach past their advance by up to an em, and a badge by its padding, which the run's
-    // matrix scales and turns with them; a blur, blurred in the moved space as a group's is, then
-    // reaches three standard deviations, scaled as far as the matrix stretches, past where they went.
-    const out = { x: piece.size + piece.pad.x, y: piece.size + piece.pad.y }
+    // The glyphs can overhang by an em. Their stroke and the badge's padded outline both travel
+    // through the span's matrix. Blur reaches three standard deviations past the result.
+    const glyphs = piece.size + strokeReach(node.stroke)
+    const badge = strokeReach(piece.run.box?.stroke)
+    const out = { x: Math.max(glyphs, piece.pad.x + badge), y: Math.max(glyphs, piece.pad.y + badge) }
     const stretch =
       matrix === undefined ? 1 : Math.max(Math.hypot(matrix[0], matrix[1]), Math.hypot(matrix[2], matrix[3]))
     const reach = 3 * (piece.run.blur ?? 0) * stretch
@@ -298,17 +305,22 @@ export const textBounds = (node: Drawn.Text, { bounds, lines }: ReturnType<typeo
 /** Where each line puts ink, and which characters no declared face could draw, as the text is drawn. */
 export const inspectLines = (node: Drawn.Text, fonts: Metrics.Fonts, layout: ReturnType<typeof layoutText>) => {
   const inspected = Metrics.lay(fonts, layout.input, node.letterSpacing ?? 0, { width: node.maxWidth, inspect: true })
-  const offsets = offsetsOf(inspected.text)
+  const { indexAt } = layout
   const lines = layout.lines.map((line, index) => {
     const laid = inspected.lines[index]
     const joined = (laid?.clusters ?? [])
       .filter((cluster) => cluster.missing)
-      .map(({ start, end }) => inspected.text.slice(offsets[start] ?? 0, offsets[end] ?? 0))
+      .map(({ start, end }) => inspected.text.slice(indexAt(start), indexAt(end)))
       .join("")
     const missing = Metrics.missingText(joined)
     return {
       ...(laid?.ink === undefined || laid.ink === null ? {} : { ink: laid.ink }),
       missing,
+      // Each run uses the line's origin even in bidi text. A badge has its own origin below.
+      pieces: line.pieces.flatMap((piece, at) => {
+        const ink = laid?.pieces[at]?.ink
+        return piece.run.box !== undefined || ink === undefined || ink === null ? [] : [{ piece, ink }]
+      }),
       x: line.left,
       y: line.baseline,
     }
@@ -317,11 +329,19 @@ export const inspectLines = (node: Drawn.Text, fonts: Metrics.Fonts, layout: Ret
   const badges = layout.lines.flatMap((line) =>
     line.pieces
       .filter(({ run }) => run.box !== undefined)
-      .map((piece) => ({
-        ...Metrics.inspect(fonts, [{ text: piece.text, key: piece.key, size: piece.size }], node.letterSpacing ?? 0),
-        x: piece.x,
-        y: piece.baseline,
-      })),
+      .map((piece) => {
+        const badge = Metrics.inspect(
+          fonts,
+          [{ text: piece.text, key: piece.key, size: piece.size }],
+          node.letterSpacing ?? 0,
+        )
+        return {
+          ...badge,
+          pieces: badge.ink === undefined ? [] : [{ piece, ink: badge.ink }],
+          x: piece.x,
+          y: piece.baseline,
+        }
+      }),
   )
   return [...lines, ...badges]
 }

@@ -10,8 +10,8 @@ the same reason, they suit agents: a view is a pure function of its inputs, and 
 what a film needs are in the types, so the type checker tells an agent what it got wrong before a
 render does.
 
-This is a Bun workspace. tsdown bundles twelve private packages into `packages/corte` —
-Runtime, Shapes, Core, Assets, Effects, Geometry, Motion, Rigging, Speech, editable recipes (Kit), the command (CLI) and the
+This is a Bun workspace. tsdown bundles thirteen private packages into `packages/corte` —
+Runtime, Shapes, Core, Assets, Audio, Effects, Geometry, Motion, Rigging, Speech, editable recipes (Kit), the command (CLI) and the
 Skia renderer. Their workspace names are `@corte/core`, `@corte/effects` and so on.
 The published package is `corte-video` until npm grants `corte`. Its command is `corte`.
 Examples, tests and benchmarks import `corte-video` by name.
@@ -28,15 +28,19 @@ Add them to [`packages/kit`](packages/kit) and the map. In creative packages, im
 Combine contributions to Path, Space, Speech and Transition in `packages/corte/src` only.
 Core uses the file, font, image and media contracts and lazy loader from Assets. Runtime is the only corte
 package Assets depends on. Keep format readers, remote clients and generated catalogs out of direct
-Core imports. Assets, Core and Skia share the native addon through `@corte/runtime/Native`.
+Core imports. Assets, Audio, Core and Skia share the native addon through `@corte/runtime/Native`.
 Assets, Core and the CLI use `@corte/runtime/Ffmpeg` for shared FFmpeg process handling.
+Core and the CLI use `@corte/audio` for sample processing and measurement. Audio depends
+only on Runtime within the workspace. Core maps film time to samples and routes the mix.
+Effects owns the built-in layer filters in `packages/effects/native`. Skia and the addon
+both call that Rust crate. Core decodes the filter names and parameters in saved scenes.
 The [workspace tests](tests/package-boundaries.test.ts) check that boundary.
 
 Put a package's TypeScript tests in its `test/` directory. Site tests sit beside their
 components. Use the root `tests/` for checks of repository tooling, examples and contracts
 between packages, and for fixtures and helpers shared across suites. From the root,
 `bun run test` runs everything and `bun run test --project core` runs one Vitest project.
-The project names are `runtime`, `shapes`, `core`, `assets`, `effects`, `geometry`, `motion`, `rigging`, `speech`, `kit`,
+The project names are `runtime`, `shapes`, `core`, `assets`, `audio`, `effects`, `geometry`, `motion`, `rigging`, `speech`, `kit`,
 `cli`, `skia`, `corte`, `docs` and `workspace`.
 
 The API reference is built from the TSDoc, as Effect's is: `scripts/api.ts` runs in

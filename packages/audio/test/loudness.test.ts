@@ -1,5 +1,5 @@
 import { expect, it } from "@effect/vitest"
-import * as Meter from "../src/audio/loudness.ts"
+import * as Meter from "../src/loudness.ts"
 
 const wave = Float32Array.from({ length: 48_000 }, (_, i) => Math.sin((2 * Math.PI * 1000 * i) / 48_000))
 

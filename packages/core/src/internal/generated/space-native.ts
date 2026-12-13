@@ -47,6 +47,8 @@ interface Shadow {
 
 interface Lamp {
   spot: boolean
+  directional: boolean
+  photometric: boolean
   position: [number, number, number]
   direction: [number, number, number]
   color: [number, number, number]

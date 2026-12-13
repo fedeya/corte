@@ -1,6 +1,7 @@
 import type * as Scene from "../scene.ts"
-import type * as Metrics from "../text/metrics.ts"
+import * as Metrics from "../text/metrics.ts"
 import { profile } from "../scene/stroke.ts"
+import { keptRuns, prefix } from "../text/ellipsis.ts"
 import { layoutText, runMatrix } from "./text-lines.ts"
 import type * as Drawn from "./drawn.ts"
 import type * as Anchors from "./anchors.ts"
@@ -10,33 +11,29 @@ import { round, type Diagnostics, type Where } from "./diagnostics.ts"
 import { withEffects, type Paints } from "./paint.ts"
 import { bound, least, type Room, type Sized, type Sizing } from "./sizing.ts"
 
-/** What's left of `words`' first `count`, ending in "…". */
-const cut = (words: ReadonlyArray<{ readonly run: Scene.Run; readonly text: string }>, count: number) => {
-  const kept = words.slice(0, count)
-  const runs: Array<Scene.Run> = []
-  for (const { run, text } of kept) {
-    const last = runs.at(-1)
-    if (last !== undefined && sameStyle(last, run)) runs[runs.length - 1] = { ...last, text: last.text + text }
-    else runs.push({ ...run, text })
-  }
-  const last = runs.at(-1)
-  if (last === undefined) return [{ text: "…" }]
-  runs[runs.length - 1] = { ...last, text: `${last.text.trimEnd()}…` }
-  return runs
-}
-
-const sameStyle = (one: Scene.Run, other: Scene.Run) => {
-  const { text: _a, ...a } = one
-  const { text: _b, ...b } = other
-  return JSON.stringify(a) === JSON.stringify(b)
-}
-
 /**
- * The words of runs, each with the run it's in and the spaces before it; the spaces that end a run
- * are a word of their own, so the next run's first word keeps them.
+ * Try the end of the last allowed line first. If the ellipsis needs more room, ask the same
+ * paragraph engine to wrap at every opportunity. Walk back in source order: a change of face
+ * or size can make the ellipsis wider at an earlier break.
  */
-const wordsOf = (runs: ReadonlyArray<Scene.Run>) =>
-  runs.flatMap((run) => (run.text.match(/\s*\S+|\s+$/g) ?? []).map((text) => ({ run, text })))
+function* cuts(
+  fonts: Metrics.Fonts,
+  { input, paragraph, indexAt }: ReturnType<typeof layoutText>,
+  spacing: number,
+  maxLines: number,
+) {
+  const last = paragraph.lines[maxLines - 1]
+  if (last === undefined) return
+  const end = indexAt(last.end)
+  yield end
+  const visible = prefix(input, end, (run) => run.badge !== undefined)
+  const { lines } = Metrics.lay(fonts, visible, spacing, { width: 0 })
+  for (let index = lines.length - 1; index >= 0; index--) {
+    const line = lines[index]
+    if (line !== undefined && line.end < last.end) yield indexAt(line.end)
+  }
+  yield 0
+}
 
 export const textLayout = ({
   fonts,
@@ -100,10 +97,12 @@ export const textLayout = ({
       lineHeight,
       ...(wrap === undefined ? {} : { maxWidth: Math.max(wrap, 1e-6) }),
     })
+    const withinWidth = ({ lines }: ReturnType<typeof layoutText>) =>
+      wrap === undefined || lines.every(({ width }) => width <= wrap + 1e-6)
     const fits = (runs: ReadonlyArray<Scene.Run>, scale: number) => {
       const laid = layoutText(set(runs, scale), fonts)
       return (
-        (wrap === undefined || laid.lines.every(({ width }) => width <= wrap + 1e-6)) &&
+        withinWidth(laid) &&
         (height === undefined || laid.bounds.bottom - laid.bounds.top <= height + 1e-6) &&
         (node.maxLines === undefined || laid.lines.length <= node.maxLines)
       )
@@ -122,26 +121,23 @@ export const textLayout = ({
         scale = low
       } else scale = smallest
     }
-    // Only lines it was told to keep to cut it, at a word, ending in "…".
     let runs = given
-    if (node.maxLines !== undefined && !lineCount(set(runs, scale), node.maxLines)) {
-      const words = wordsOf(given)
-      let [low, high] = [0, words.length]
-      while (high - low > 1) {
-        const middle = Math.floor((low + high) / 2)
-        if (lineCount(set(cut(words, middle), scale), node.maxLines)) low = middle
-        else high = middle
+    const original = set(given, scale)
+    let laid = layoutText(original, fonts)
+    const { maxLines } = node
+    if (maxLines !== undefined && laid.lines.length > maxLines) {
+      for (const cut of cuts(fonts, laid, original.letterSpacing ?? 0, maxLines)) {
+        runs = keptRuns(given, cut)
+        laid = layoutText(set(runs, scale), fonts)
+        if (laid.lines.length <= maxLines && withinWidth(laid)) break
       }
-      runs = cut(words, low)
       const kept = runs.map(({ text }) => text).join("")
-      const whole = given.map(({ text }) => text).join("")
       warn(
         where,
         "cut",
-        `maxLines ${node.maxLines} cut its text after ${JSON.stringify(kept)}, losing ${JSON.stringify(whole.slice(Math.max(0, kept.length - 1)).trim())}`,
+        `maxLines ${maxLines} cut its text after ${JSON.stringify(kept)}, losing ${JSON.stringify(original.text.slice(kept.length - 1).trim())}`,
       )
     }
-    const laid = layoutText(set(runs, scale), fonts)
     const { bounds, lines } = laid
     const top = bounds.top
     const width = givenW ?? bound(node, "width", bounds.width)
@@ -181,9 +177,6 @@ export const textLayout = ({
       }),
     }
   }
-
-  /** Whether laid text keeps to `most` lines. */
-  const lineCount = (text: Drawn.Text, most: number) => layoutText(text, fonts).lines.length <= most
 
   // A span with an id is one box wherever its lines and faces put its pieces, moved as it's drawn.
   const spansOf = (text: Drawn.Text): ReadonlyArray<Anchors.Span> => {

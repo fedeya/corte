@@ -1,8 +1,8 @@
 import type * as Cut from "@corte/core/Cut"
 import type * as Film from "@corte/core/Film"
 import * as Grid from "@corte/core/internal/grid"
-import * as Listening from "@corte/core/internal/listening"
-import * as Meter from "@corte/core/internal/loudness"
+import * as Analysis from "@corte/audio/Analysis"
+import * as Meter from "@corte/audio/Loudness"
 import * as Moment from "@corte/core/Moment"
 
 // `corte rhythm`: a film's pacing, motion and sound over time, for an agent that can't watch or
@@ -372,7 +372,7 @@ export const hear = (sound: Sound, fps: number): Measured => {
     range: kept.length < 2 ? 0 : quantile(kept, 0.95) - quantile(kept, 0.1),
     truePeak: Math.max(-100, levels.truePeak),
     peakFrame: Math.floor(levels.peakSeconds * fps),
-    onsets: Listening.onsetsOf(sound).map((seconds) => Math.floor(seconds * fps + 1e-6)),
+    onsets: Analysis.onsetsOf(sound).map((seconds) => Math.floor(seconds * fps + 1e-6)),
     momentary,
     shortTerm,
   }

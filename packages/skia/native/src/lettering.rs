@@ -307,6 +307,8 @@ pub(crate) fn draw_paragraph(
 /// on its baseline, and, with an origin, each cluster's glyphs as SVG path data placed there.
 pub struct LineDetail {
     pub ink: Option<Rect>,
+    /// Each run's ink from the same origin, before the run's own motion.
+    pub by_run: HashMap<usize, Rect>,
     pub outlines: Vec<String>,
 }
 
@@ -321,6 +323,7 @@ pub(crate) fn paragraph_detail(
         .enumerate()
         .map(|(index, line)| {
             let mut ink = Rect::default();
+            let mut by_run = HashMap::<usize, Rect>::new();
             let origin = origins.and_then(|origins| origins.get(index).copied());
             let mut outlines = Vec::new();
             for cluster in &line.clusters {
@@ -330,10 +333,22 @@ pub(crate) fn paragraph_detail(
                     let Ok(id) = u16::try_from(glyph.id) else {
                         continue;
                     };
-                    let font = drawing_font(&faces[glyph.font], size);
-                    let mut bounds = [Rect::default()];
-                    font.get_bounds(&[id], &mut bounds, None);
-                    ink.join(bounds[0].with_offset((glyph.x, glyph.y)));
+                    let face = &faces[glyph.font];
+                    // get_bounds rounds out to font pixels. For the outline renderer that
+                    // can put a letter past the edge even when the path fits.
+                    let placed = if face.color {
+                        let mut bounds = [Rect::default()];
+                        drawing_font(face, size).get_bounds(&[id], &mut bounds, None);
+                        bounds[0].with_offset((glyph.x, glyph.y))
+                    } else {
+                        let mut path = PathBuilder::new();
+                        add_outline(&mut path, face, id, size, &Matrix::translate((glyph.x, glyph.y)));
+                        path.compute_tight_bounds().unwrap_or_default()
+                    };
+                    if !placed.is_empty() {
+                        ink.join(placed);
+                        by_run.entry(cluster.run).or_default().join(placed);
+                    }
                     if let Some((x, y)) = origin {
                         add_outline(
                             &mut outline,
@@ -350,6 +365,7 @@ pub(crate) fn paragraph_detail(
             }
             LineDetail {
                 ink: (!ink.is_empty()).then_some(ink),
+                by_run,
                 outlines,
             }
         })

@@ -885,8 +885,8 @@ describe("corte check", () => {
       // counter that grows fits on the first, "9", and runs past from the second, "99".
       expect(picture.map(({ code, node, text, firstFrame, frames }) => [code, node, text, firstFrame, frames])).toEqual(
         [
-          ["text_off_frame", "r.0", "101", 0, 5],
-          ["text_off_frame", "r.1", "00:01", 0, 5],
+          ["text_off_frame", "r.0", "100", 0, 5],
+          ["text_off_frame", "r.1", "00:00", 0, 5],
           ["text_off_frame", "r.2", "99", 1, 4],
         ],
       )
@@ -1066,7 +1066,7 @@ describe("corte check", () => {
       }).pipe(Effect.provide(services)),
   )
 
-  it.effect("checks only one shot or range, without building frames outside it", () =>
+  it.effect("observes adjacent frames only within the same shot and reports only the selection", () =>
     Effect.gen(function* () {
       const built: Array<string> = []
       const Intro = Video.view({
@@ -1157,7 +1157,7 @@ describe("corte check", () => {
       expect(
         sub.picture.map(({ code, shot, firstFrame, lastFrame, frames }) => [code, shot, firstFrame, lastFrame, frames]),
       ).toEqual([["text_off_frame", "Lot", 22, 26, 5]])
-      expect(built).toEqual(["Lot:2", "Lot:3", "Lot:4", "Lot:5", "Lot:6"])
+      expect(built).toEqual(["Lot:1", "Lot:2", "Lot:3", "Lot:4", "Lot:5", "Lot:6", "Lot:7"])
 
       // A span across two shots: reports only findings in the span.
       built.length = 0
@@ -1175,6 +1175,7 @@ describe("corte check", () => {
         ]),
       ).toEqual([["text_off_frame", "Lot", 20, 24, 5]])
       expect(built).toEqual([
+        "Clean:4",
         "Clean:5",
         "Clean:6",
         "Clean:7",
@@ -1185,6 +1186,7 @@ describe("corte check", () => {
         "Lot:2",
         "Lot:3",
         "Lot:4",
+        "Lot:5",
       ])
 
       // An unknown shot and out-of-range span fail with FrameError.

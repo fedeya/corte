@@ -4,7 +4,7 @@ import * as Path from "./path.ts"
 import * as Assets from "./assets/assets.ts"
 import type * as Drawn from "./layout/drawn.ts"
 import * as Laying from "./layout/layout.ts"
-import { layoutText, offsetsOf } from "./layout/text-lines.ts"
+import { layoutText } from "./layout/text-lines.ts"
 import * as Scene from "./scene.ts"
 import * as Metrics from "./text/metrics.ts"
 
@@ -327,15 +327,13 @@ const laidOut = (input: {
     }
   }
   const layout = layoutText(drawn, fonts)
-  const { lines, paragraph } = layout
+  const { lines, paragraph, indexAt } = layout
   const spacing = drawn.letterSpacing ?? 0
   // The text as it's drawn is the text, or, cut short by `maxLines`, the start of it it keeps and a
   // "…": each character it keeps is the text's own, and the "…" sits, empty, where the text was cut.
   const shown = paragraph.text
-  let kept = 0
-  while (kept < shown.length && kept < text.length && shown[kept] === text[kept]) kept++
+  const kept = shown === text ? text.length : Math.max(0, shown.length - 1)
   const sourceAt = (index: number) => Math.min(index, kept)
-  const offsets = offsetsOf(shown)
   // Laid out again by the same engine with each line's place, for each cluster's outline there.
   const outlined = Metrics.lay(fonts, layout.input, spacing, {
     width: drawn.maxWidth,
@@ -345,9 +343,9 @@ const laidOut = (input: {
   const clusters: Array<Cluster> = []
   lines.forEach((line, lineIndex) => {
     const laid = outlined.lines[lineIndex]
-    const from = offsets[laid?.start ?? 0] ?? 0
+    const from = indexAt(laid?.start ?? 0)
     // A line ends before the spaces or the "\n" it breaks at.
-    const to = from + shown.slice(from, offsets[laid?.end ?? 0] ?? from).trimEnd().length
+    const to = from + shown.slice(from, indexAt(laid?.end ?? 0)).trimEnd().length
     const top = line.top - box.y
     const baseline = line.baseline - box.y
     laidLines.push({
@@ -361,8 +359,8 @@ const laidOut = (input: {
       width: line.width,
     })
     for (const cluster of laid?.clusters ?? []) {
-      const start = offsets[cluster.start] ?? to
-      const end = offsets[cluster.end] ?? to
+      const start = indexAt(cluster.start)
+      const end = indexAt(cluster.end)
       if (start >= to) continue
       const piece = line.pieces.find(({ runIndex }) => runIndex === cluster.run) ?? line.pieces[0]
       clusters.push({

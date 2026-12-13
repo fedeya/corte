@@ -26,11 +26,29 @@ order: 7
 | `corte doctor` | Says what this machine can do with corte, and how to install what's missing |
 | `corte install` | Downloads speech models (`speech`), the speech recognizer (`hearing`), the text readers `corte find --text` uses (`reading`, the accurate one or the fast one), or adds corte's skill for coding agents (`skill`) |
 
-Every command takes `--json` and then prints one JSON object on stdout: `ok` and what it made, or `ok: false` with a `code`, a `message` and, when there is one, `next`, a command that fixes the problem. Progress goes to stderr. That's how an agent or a script reads corte's output.
+Every command takes `--json` and then prints one JSON object on stdout: `ok` and what it made, or `ok: false` with a `code`, a `message` and, when there is one, `next`, a command that fixes the problem. Progress and Effect logs go to stderr. Parse stdout as a whole and check the exit code. Invalid arguments give `invalid_invocation`. A render that fails after parsing includes the requested `output` path.
 
 In `corte timeline Film.ts --json`, each shot has a `startFrame` and an exclusive `endFrame`, just like sounds and overlays. To collect the last frame of each shot for a contact sheet, use `shots[].endFrame - 1`. At 10 fps a cut at 1.05 seconds gives the outgoing shot `endFrame: 10` and the incoming shot `startFrame: 10`. A fade can blend both pictures across that cut.
 
+`timeline --json` lists `dialogueGaps` between clips with the dialogue role, including recordings. Overlaps form one interval. A gap must contain at least one complete frame. The frame range covers those whole frames and the seconds span the time between clips. Each gap names the sources before and after it, with captions when available. Its `sources` list gives the other scheduled role and source pairs that overlap any part of the gap. An echo can still sound when that list is empty. Use `corte listen Film.ts --range 10:20` to measure the mix on those frames.
+
 Positions take a frame (`--at 45`), seconds (`--at 1.5s`) or a timecode (`--at 00:00:01:15`). `--range 4s:16s` renders part of a film, and `--silent` leaves the sound out. `--nest <name>` works on one of the film's nests on its own.
+
+For a warning inside a nest, the film reports the earliest placement that plays the affected instant, including trims and playback rates at every level. Use `corte timeline Film.ts --nest intro` to see all of that nest's warnings in local time, even those cut out of every placement.
+
+### Checking the render against the edit
+
+```sh
+corte render Film.ts --shot intro --output out/intro.mp4 --json
+corte rhythm Film.ts out/intro.mp4 --shot intro --json
+```
+
+After a failed render, the last good movie can still be at the output path. Stop on the error. The next `rhythm` check rejects an unfinished render, a replaced file or a different edit with `render_mismatch_error`. Its `next` command shows how to check or render the right selection. Two shots with the same length can still cover different frames.
+
+For movies written by the CLI, corte keeps a small record per output path in its local cache. It hashes the movie as a stream and stores digests of the film and its input. In a successful `rhythm --json` response, read `identity.status` before relying on shot labels and cut timing.
+
+- `matched` means the bytes, film module, local imports loaded during preparation, input, nest, corte version, selected frames and prepared timeline match the record. Changes to external data, media loaded during drawing or arbitrary code outside those checks can still require a fresh render.
+- `unverified` means the association is an assumption. This includes external files, copies at a new path, a missing cache and edits whose prepared timeline cannot be compared. The file measurements are still available. Render again to establish a local record.
 
 ### Checking the exported audio
 
@@ -53,6 +71,8 @@ AAC and Opus can raise peaks. Even without a loudness target, `corte render` mea
 - text that doesn't fit its box, even at its smallest size.
 
 It also warns of what a group places past its box or holds past its room, of text that `maxLines` cut, of settings that have no say where they are, of footage that's heard and never drawn, or drawn on after its sound was stopped, of text that sits past the frame's edge, characters the font has no glyph for, and SVG text in a font the film doesn't declare. `--safe-area` checks margins too: `0.05` on every side, or `0.15,0.18,0.35,0.11` (top, right, bottom, left) for what TikTok, Reels and Shorts cover at 9:16. Each finding has a stable `code`, its node, its frames and its box.
+
+Frame, texture and safe-area warnings use the bounds of the letters, including their stroke and movement. Line height and padding still count when fitting text in a box. To distinguish a cut from a moving entrance, `check` can inspect one adjacent frame on either side of a range within the same shot. Only the selected frames contribute to the report.
 
 ### Faster renders
 

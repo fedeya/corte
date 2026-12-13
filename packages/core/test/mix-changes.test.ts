@@ -4,8 +4,9 @@ import { Easing, Film, Footage, Mix, Moment, Sound, Video } from "corte-video"
 import { Futz } from "corte-video/kit"
 import { curveOf, gainScale, panScale } from "../src/audio/changes.ts"
 import { soundtrack } from "../src/audio/placements.ts"
-import { integrated } from "../src/audio/loudness.ts"
-import { mix, sampleRate } from "../src/audio/soundtrack.ts"
+import { integrated } from "@corte/audio/Loudness"
+import { mix } from "../src/audio/soundtrack.ts"
+import { sampleRate } from "@corte/audio/Signal"
 import { services } from "../../../tests/support.ts"
 
 // The changes a film's timeline makes to the mix: a fade, a pan or an insert on a role or on the

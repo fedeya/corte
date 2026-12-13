@@ -98,7 +98,9 @@ export const Frame = Schema.TaggedStruct("Frame", {
   shot: Schema.optional(Schema.String),
   written: Written,
   warnings: Schema.Array(Schema.String),
+  animations: Schema.Array(Schema.String),
   morphs: Schema.Array(Schema.String),
+  studio: Schema.Array(Schema.String),
   /** With `--measure`: what building and drawing it took, warm, and what drawing it was made of. */
   measure: Schema.optional(
     Schema.Struct({
@@ -119,7 +121,7 @@ export const Strip = Schema.TaggedStruct("Strip", {
   warnings: Schema.Array(Schema.String),
 })
 
-/** `corte timeline`: the shots, the overlays, each role's sounds and lines, and the silences between lines, by frame. */
+/** `corte timeline`: the shots, the overlays, each role's sounds and lines, and gaps in scheduled dialogue, by frame. */
 export const Timeline = Schema.TaggedStruct("Timeline", {
   file: Schema.String,
   frames: Schema.Int,
@@ -127,7 +129,7 @@ export const Timeline = Schema.TaggedStruct("Timeline", {
   shots: Schema.Array(Span),
   overlays: Schema.Array(Span),
   tracks: Schema.Array(Schema.Struct({ role: Schema.String, clips: Schema.Array(Span) })),
-  silences: Schema.Array(Span),
+  dialogueGaps: Schema.Array(Span),
   nests: Schema.Array(Schema.String),
   warnings: Schema.Array(Warning),
 })

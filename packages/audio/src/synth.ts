@@ -1,7 +1,7 @@
+import { sampleRate } from "./signal.ts"
+
 // A synthesized sound's samples, as `Sound` makes them and a film's soundtrack plays them: its value
 // at each age in seconds, softly clipped, with seeded noise from -1 to 1 to hand.
-
-export const sampleRate = 48_000
 
 export const samples = (
   seconds: number,

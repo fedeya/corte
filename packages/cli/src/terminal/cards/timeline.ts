@@ -79,7 +79,7 @@ const ruler = (frames: number, fps: number, columns: number) => {
 }
 
 export const timeline = <M>(h: Tui.H<M>, facts: Timeline, width: number) => {
-  const name = 10
+  const name = facts.dialogueGaps.length === 0 ? 10 : 15
   const across = Math.max(16, width - name - 2)
   const row = (label: string, ...parts: ReadonlyArray<ReturnType<typeof Tui.dim<M>> | string>) =>
     Tui.line(h).children(Tui.dim(h, label.padEnd(name)), ...parts)
@@ -118,9 +118,9 @@ export const timeline = <M>(h: Tui.H<M>, facts: Timeline, width: number) => {
         ),
       ),
     ),
-    facts.silences.length === 0
+    facts.dialogueGaps.length === 0
       ? null
-      : row("silences", ...track(h, facts.silences, facts.frames, across, () => palette.label)),
+      : row("dialogue gaps", ...track(h, facts.dialogueGaps, facts.frames, across, () => palette.label)),
     ...(facts.nests.length === 0 ? [] : [Tui.blank(h), row("nests", Tui.value(h, facts.nests.join(" · ")))]),
     ...(facts.warnings.length === 0
       ? []

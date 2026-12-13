@@ -17,7 +17,7 @@ import { sourceArgs } from "../flags.ts"
 import { prepare, withRatio } from "../film.ts"
 
 // A sound or line in the timeline: the frames it spans, and its seconds.
-interface Heard {
+interface Scheduled {
   readonly startFrame: number
   readonly endFrame: number
   readonly startSeconds: number
@@ -28,7 +28,7 @@ interface Heard {
   readonly speaker?: string
   readonly caption?: string
   readonly source: string
-  /** The placements of nests it's heard through, as `intro #0 / phone #1`, when it's a nest's. */
+  /** The nest placements it comes through, as `intro #0 / phone #1`, when it's a nest's. */
   readonly nest?: string
 }
 
@@ -40,12 +40,10 @@ const targetLabel = (target: Film.Change["target"]) =>
 const interval = (start: number, end: number) => `${start.toFixed(3)}–${end.toFixed(3)} s`
 const secondsOf = (moment: Moment.Moment) => Number(Moment.toSeconds(moment).toFixed(6))
 
-// A film's sounds and lines, its nests' included where each placement plays them, exactly: from the
-// frame each starts in to the first frame it's over by, and the seconds between. One the film doesn't
-// play any of, wholly before or after it, stopped as it starts, or muted, isn't heard, as the
-// soundtrack leaves it out; the warnings say so.
-const filmAudio = (layout: Pick<Film.Layout, "timing" | "nests">, video: Film.Spec): ReadonlyArray<Heard> => {
-  const heard: ReadonlyArray<Heard> = FilmSound.inputs(layout).map(({ placed, start, end, role, nest }) => ({
+// Source intervals in film time, including placements through nests. Only the processed
+// mix can tell us about audibility, including tails after an input ends.
+const filmAudio = (layout: Pick<Film.Layout, "timing" | "nests">, video: Film.Spec): ReadonlyArray<Scheduled> => {
+  const scheduled: ReadonlyArray<Scheduled> = FilmSound.inputs(layout).map(({ placed, start, end, role, nest }) => ({
     role,
     ...(nest === undefined ? {} : { nest }),
     ...(placed.group === undefined ? {} : { group: placed.group }),
@@ -61,58 +59,54 @@ const filmAudio = (layout: Pick<Film.Layout, "timing" | "nests">, video: Film.Sp
     startSeconds: secondsOf(start),
     endSeconds: secondsOf(end),
   }))
-  return heard.filter(({ startFrame, endFrame }) => startFrame < endFrame)
+  return scheduled.filter(({ startFrame, endFrame }) => startFrame < endFrame)
 }
 
-// A line as a silence names it: what's said, and who says it.
-interface Said {
-  readonly speaker?: string
-  readonly caption: string
-}
+// A recording assigned the dialogue role has a source but may have no caption.
+type Dialogue = Pick<Scheduled, "source" | "speaker" | "caption">
 
-// A silence between two lines: the frames no line plays on, the seconds between the one before
-// ending and the next starting, and what plays under it, if anything.
-interface Silence {
+// Seconds span the exact gap. Frame indices include only the complete frames inside it.
+interface DialogueGap {
   readonly startFrame: number
   readonly endFrame: number
   readonly startSeconds: number
   readonly endSeconds: number
   readonly frames: number
   readonly seconds: number
-  readonly after: Said
-  readonly before: Said
-  readonly under: ReadonlyArray<{ readonly role: Mix.Role; readonly source: string }>
+  readonly after: Dialogue
+  readonly before: Dialogue
+  readonly sources: ReadonlyArray<{ readonly role: Mix.Role; readonly source: string }>
 }
 
-const said = (line: Heard): Said => ({
-  ...(line.speaker === undefined ? {} : { speaker: line.speaker }),
-  caption: line.caption ?? line.source,
+const dialogue = ({ source, speaker, caption }: Scheduled): Dialogue => ({
+  source,
+  ...(speaker === undefined ? {} : { speaker }),
+  ...(caption === undefined ? {} : { caption }),
 })
 
-// The silences between a film's lines, held on at least one frame: lines that overlap are one stretch
-// of talk, and what's before the first line or after the last isn't between lines.
-const silencesOf = (heard: ReadonlyArray<Heard>): ReadonlyArray<Silence> => {
-  const lines = heard
+// Merge overlaps. Leading and trailing space have dialogue on only one side.
+const dialogueGapsOf = (scheduled: ReadonlyArray<Scheduled>): ReadonlyArray<DialogueGap> => {
+  const lines = scheduled
     .filter(({ role }) => role === "dialogue")
     .sort((a, b) => a.startSeconds - b.startSeconds || a.endSeconds - b.endSeconds)
-  const others = heard.filter(({ role }) => role !== "dialogue")
-  const silences: Array<Silence> = []
+  const others = scheduled.filter(({ role }) => role !== "dialogue")
+  const gaps: Array<DialogueGap> = []
   let [talking] = lines
   for (const line of lines.slice(1)) {
     if (talking === undefined) break
     if (line.startFrame > talking.endFrame) {
       const start = talking.endSeconds
       const end = line.startSeconds
-      silences.push({
+      gaps.push({
         startFrame: talking.endFrame,
         endFrame: line.startFrame,
         startSeconds: start,
         endSeconds: end,
         frames: line.startFrame - talking.endFrame,
         seconds: Number((end - start).toFixed(6)),
-        after: said(talking),
-        before: said(line),
-        under: [
+        after: dialogue(talking),
+        before: dialogue(line),
+        sources: [
           ...new Map(
             others.flatMap(({ role, source, startSeconds, endSeconds }) =>
               startSeconds < end && endSeconds > start ? [[`${role} ${source}`, { role, source }] as const] : [],
@@ -121,17 +115,17 @@ const silencesOf = (heard: ReadonlyArray<Heard>): ReadonlyArray<Silence> => {
         ],
       })
     }
-    // The line that ends last is the one the next silence starts after.
+    // The line that ends last is the one the next gap starts after.
     if (line.endSeconds >= talking.endSeconds) talking = line
   }
-  return silences
+  return gaps
 }
 
-const describeSilence = (silence: Silence) =>
-  `${silence.frames} ${silence.frames === 1 ? "frame" : "frames"} without a line` +
-  (silence.under.length === 0
-    ? ", nothing plays"
-    : `, under ${silence.under.map(({ role, source }) => `${role} ${source}`).join(", ")}`)
+const describeGap = ({ frames, sources }: DialogueGap) =>
+  `${frames} ${frames === 1 ? "frame" : "frames"} without dialogue clips` +
+  (sources.length === 0
+    ? ", no other clips scheduled"
+    : `, scheduled sources: ${sources.map(({ role, source }) => `${role} ${source}`).join(", ")}`)
 
 // What a change sets, in numbers, for whoever reads the timeline as JSON: a fade's or a pan's value
 // and its ramps, in seconds; an insert's filters, by name.
@@ -246,10 +240,9 @@ export const timeline = Command.make(
           endSeconds: secondsOf(end),
         }
       })
-      // Every sound and line where it plays, lines at the length they were said: the frames to cut on.
+      // Every scheduled sound and line, at the length of its input.
       const sounds = filmAudio(prepared.layout, video)
-      // The silences between lines, the beats a shot holds, and what plays under each.
-      const silences = silencesOf(sounds)
+      const dialogueGaps = dialogueGapsOf(sounds)
       // The changes made to the mix, by where they start, with the frames each lasts and what it sets.
       const changes = [...timing.changes]
         .sort((a, b) => a.start.flicks - b.start.flicks)
@@ -320,7 +313,7 @@ export const timeline = Command.make(
             `${nest.name} · ${nest.width}×${nest.height} · ${nest.durationInFrames} frames · ${nest.seconds.toFixed(3)} s · ${nest.shots.join(", ")}`,
         ),
         ...(sounds.length > 0 ? ["\nSounds and lines"] : []),
-        // A silence after the clips that start on its frame: it starts as the line before it ends.
+        // A gap after the clips that start on its frame: it starts as the line before it ends.
         ...[
           ...sounds.map((clip) => {
             const who = clip.speaker === undefined ? "" : `${clip.speaker}: `
@@ -328,7 +321,7 @@ export const timeline = Command.make(
             const nested = clip.nest === undefined ? "" : ` · in ${clip.nest}`
             return { ...clip, kind: clip.role, text: `${who}${clip.caption ?? clip.source}${through}${nested}` }
           }),
-          ...silences.map((silence) => ({ ...silence, kind: "silence", text: describeSilence(silence) })),
+          ...dialogueGaps.map((gap) => ({ ...gap, kind: "gap", text: describeGap(gap) })),
         ]
           .sort((a, b) => a.startFrame - b.startFrame)
           .map(
@@ -368,7 +361,18 @@ export const timeline = Command.make(
             })),
         }))
       yield* answer(
-        { video: withRatio(video), shots, overlays, nests, sounds, silences, strips, changes, groupStops, warnings },
+        {
+          video: withRatio(video),
+          shots,
+          overlays,
+          nests,
+          sounds,
+          dialogueGaps,
+          strips,
+          changes,
+          groupStops,
+          warnings,
+        },
         lines,
         Effect.succeed<Cards.Shown>({
           _tag: "Timeline",
@@ -382,10 +386,10 @@ export const timeline = Command.make(
             label: overlay.key,
           })),
           tracks,
-          silences: silences.map((silence) => ({
-            startFrame: silence.startFrame,
-            endFrame: silence.endFrame,
-            label: `${silence.seconds.toFixed(2)}s`,
+          dialogueGaps: dialogueGaps.map((gap) => ({
+            startFrame: gap.startFrame,
+            endFrame: gap.endFrame,
+            label: `${gap.seconds.toFixed(2)}s`,
           })),
           nests: nests.map((nested) => nested.name),
           warnings,
@@ -397,6 +401,6 @@ export const timeline = Command.make(
   ),
 ).pipe(
   Command.withDescription(
-    "List a film's shots, overlays, sounds and lines, with the frames and seconds each spans, the silences between lines, and what looks wrong",
+    "List a film's shots, overlays, sounds and lines, with the frames and seconds each spans, gaps in scheduled dialogue, and what looks wrong",
   ),
 )
