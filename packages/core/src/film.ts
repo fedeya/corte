@@ -1419,6 +1419,8 @@ const settle = Effect.fnUntraced(function* (recorder: Recorder) {
     ...change,
     end: Moment.max(change.start, Moment.min(change.end ?? end, end)),
   }))
+  const used = new Set<string>()
+  addRoutes(used, sounds, lines)
   const problems: Array<Timing["problems"][number]> = [
     ...sounds.flatMap((sound) =>
       Moment.isLessThan(sound.start, Moment.zero)
@@ -1468,17 +1470,11 @@ const settle = Effect.fnUntraced(function* (recorder: Recorder) {
       at: change.start,
       because: "nothingGoesThrough" as const,
     })),
-    ...silentListenings(recorder),
+    ...silentListenings(recorder, used),
     ...recorder.refused.flatMap(({ what, detail, at, shot }) =>
       at === undefined ? [] : [{ _tag: "Refused" as const, what, detail, at, ...(shot === undefined ? {} : { shot }) }],
     ),
   ]
-  // The strips its sounds and lines go through and its changes act on.
-  const used = new Set<string>()
-  for (const placed of [...sounds, ...lines]) {
-    if ("voice" in placed) used.add(targetKey(voiceTarget(placed.voice)))
-    if (placed.group !== undefined) used.add(targetKey(groupTarget(placed.group)))
-  }
   for (const change of changes) used.add(targetKey(change.target))
   const strips = [...recorder.strips].flatMap(([key, strip]) => (used.has(key) ? [strip] : []))
   const timing: Timing = {
@@ -1509,17 +1505,21 @@ const settle = Effect.fnUntraced(function* (recorder: Recorder) {
   return timing
 })
 
-/**
- * The changes to a group or a voice that nothing of their own timing goes through while they last,
- * their release included: a sound or a line said in a nest goes through the nest's strips, not the
- * film's. A change that already lasts no time is left to that warning. What rings on, through a
- * reverb or an echo of its own, of its voice's, of its group's or inserted on either, may still be
- * heard after it ends, so it goes through every change from its start on.
- */
-// What a cut listens to of a voice none of its own lines say, and whether a nest it places, at any
-// depth, says them.
-const silentListenings = (recorder: Recorder) => {
-  const said = new Set(recorder.lines.map(({ voice }) => voice))
+// Only a cut's own sounds and lines pass through its groups and voices.
+const addRoutes = (used: Set<string>, sounds: ReadonlyArray<Placed>, lines: ReadonlyArray<Spoken>) => {
+  for (const placed of [...sounds, ...lines]) {
+    if ("voice" in placed) used.add(targetKey(voiceTarget(placed.voice)))
+    if (placed.group !== undefined) used.add(targetKey(groupTarget(placed.group)))
+  }
+}
+
+const silentListenings = (recorder: Recorder, used: ReadonlySet<string>): Array<Problem> => {
+  const unused = [...recorder.listenings.values()].flatMap(({ id, of }) =>
+    typeof of !== "string" && (of._tag === "Voice" || of._tag === "Group") && !used.has(targetKey(of))
+      ? [{ id, target: of }]
+      : [],
+  )
+  if (unused.length === 0) return []
   const inNests = new Set<string>()
   const met = new Set<string>()
   const walk = (names: ReadonlyArray<string>) => {
@@ -1528,26 +1528,27 @@ const silentListenings = (recorder: Recorder) => {
       met.add(name)
       const nest = recorder.film.nests.get(name)
       if (nest === undefined) continue
-      for (const line of nest.timing.lines) inNests.add(line.voice)
+      addRoutes(inNests, nest.timing.sounds, nest.timing.lines)
       walk(nest.timing.nests.map((placed) => placed.nest))
     }
   }
   walk(recorder.placements.map((placed) => placed.nest))
-  return [...recorder.listenings.values()].flatMap((listened) =>
-    listened.of._tag === "Voice" && !said.has(listened.of.voice)
-      ? [
-          {
-            _tag: "ListensToNoLine" as const,
-            id: listened.id,
-            voice: listened.of.voice,
-            inNest: inNests.has(listened.of.voice),
-            at: Moment.zero,
-          },
-        ]
-      : [],
-  )
+  return unused.map(({ id, target }) => ({
+    _tag: "ListensToUnusedStrip",
+    id,
+    target,
+    inNest: inNests.has(targetKey(target)),
+    at: Moment.zero,
+  }))
 }
 
+/**
+ * The changes to a group or a voice that nothing of their own timing goes through while they last,
+ * their release included: a sound or a line said in a nest goes through the nest's strips, not the
+ * film's. A change that already lasts no time is left to that warning. What rings on, through a
+ * reverb or an echo of its own, of its voice's, of its group's or inserted on either, may still be
+ * heard after it ends, so it goes through every change from its start on.
+ */
 const unheardChanges = (
   changes: ReadonlyArray<Change>,
   sounds: ReadonlyArray<Placed>,
@@ -2698,12 +2699,14 @@ const prepare = Effect.fnUntraced(function* <E, R>(
                 : "it sets the value already in force. Give it another, or leave it out"
         }`,
       }),
-      ListensToNoLine: (problem) => ({
-        frame: frameOf(problem.at),
-        message: `Mix.listen of the voice ${problem.voice} hears nothing: ${
-          problem.inNest
-            ? 'its lines are said in a Film.nest, whose mix the film hears as the clip Footage.play gave. Listen to that clip, or to "dialogue", or listen to the voice inside the nest'
-            : "it says no line here. Listen to a voice that speaks, or leave it out"
+      ListensToUnusedStrip: ({ at, target, inNest }) => ({
+        frame: frameOf(at),
+        message: `Mix.listen on ${describeTarget(target)} hears nothing: ${
+          inNest
+            ? "it is used inside a Film.nest. Listen there, or listen to the clip returned by Footage.play"
+            : target._tag === "Group"
+              ? "nothing goes through it here. Route a sound or line through this group, or leave the listening out"
+              : "it says no line here. Listen to a voice that speaks, or leave it out"
         }`,
       }),
       NestNeverPlaced: (problem) => ({

@@ -625,12 +625,15 @@ const onsetsPlaced = Effect.fnUntraced(function* (
     .map((second) => Moment.add(start, clip.at(second)))
 })
 
+const LoopTypeId = "~corte/Sound/Looping"
+
 /**
  * A sound looping in the film: where it started, and how to stop it before its Scope closes.
  *
  * @category models
  */
 export interface Looping {
+  readonly [LoopTypeId]: typeof LoopTypeId
   readonly start: Moment.Moment
   readonly stop: Effect.Effect<void, never, Timeline.Timeline>
 }
@@ -724,7 +727,7 @@ const loopSound = Effect.fnUntraced(function* (sound: Sound, options: LoopOption
     if (rung !== undefined) record.ringsTo = rung
   })
   yield* Effect.addFinalizer(() => stop.pipe(Effect.provideService(Timeline.Timeline, recorder)))
-  const looping: Looping = { start, stop }
+  const looping: Looping = { [LoopTypeId]: LoopTypeId, start, stop }
   Timeline.registerListenable(looping, { _tag: "Sound", recorder, record })
   return looping
 })

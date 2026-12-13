@@ -9,6 +9,10 @@ import * as Rate from "./rate.ts"
 // from the sound as the mix has it, and kept in the cut as bytes, so a frame drawn alone reads the
 // same numbers as one drawn in a render.
 
+/** The handle a cut and the mix report share with a view. */
+export const Listening = Schema.String.pipe(Schema.brand("corte/Mix/Listening"))
+export type Listening = typeof Listening.Type
+
 /** The rate what's listened to is analysed at: the mix's. */
 export const sampleRate = 48_000
 

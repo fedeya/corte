@@ -702,7 +702,7 @@ const summedOn = (placed: ReadonlyArray<Placed>, start: number, count: number): 
 /**
  * `clips` as they go into the mix, for the whole of `video`, as though they played alone: each role
  * they go out as through its changes, `strips`, then summed, before the mix ducks the music under the
- * voices and the master and its ceiling take the sum. What `Mix.listen` hears of a role, a voice or a
+ * voices and the master and its ceiling take the sum. What `Mix.listen` hears of a role, group, voice or
  * placement.
  */
 export const summed = (options: {

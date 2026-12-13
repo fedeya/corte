@@ -450,6 +450,7 @@ A visualizer, a ring that swells with the bass, a mouth that opens with a voice:
 import { Effect, Option, Schema } from "effect"
 import { Cut, Film, Mix, Sound, Video } from "corte-video"
 
+const Drums = Mix.group("Drums", { role: "music" })
 const kick = Sound.synth("kick", {
   length: "0.3 seconds",
   role: "music",
@@ -510,12 +511,12 @@ export default Film.entry(
       Film.shot(
         Pulse,
         Effect.gen(function* () {
-          const bass = yield* Mix.listen("music", { hz: { from: 30, to: 150 } }) // the kick, not the hats
+          const bass = yield* Mix.listen(Drums, { hz: { from: 30, to: 150 } }) // the low end of the drums
           const music = yield* Mix.listen("music")
           for (let beat = 0; beat < 8; beat++) {
-            if (beat % 2 === 0) yield* Sound.play(kick)
+            if (beat % 2 === 0) yield* Sound.play(kick, { through: Drums })
             yield* Effect.sleep("0.25 seconds")
-            yield* Sound.play(hat)
+            yield* Sound.play(hat, { through: Drums })
             yield* Effect.sleep("0.25 seconds")
           }
           return { bass, music }
@@ -525,14 +526,16 @@ export default Film.entry(
 )
 ```
 
-What it listens to:
+`Mix.listen` accepts the same targets as `Mix.fade`, `Mix.pan` and `Mix.insert`. You can listen before any sound starts.
 
-- `"mix"`: the soundtrack as it's heard, the music ducked under the voices.
-- A role, `"music"`: every sound of that role.
-- A voice's class, `Narrator`: every line it says.
-- What `Sound.play` or `Sound.loop` returned: that placement. What `Footage.play` returned: that clip's sound, a video's or a nest's whole mix. A nest's lines are heard in the film in its mix, not by their voice.
+- `"master"` hears the whole soundtrack after ducking, master changes and limiting, before the render adjusts loudness.
+- A role like `"music"` hears every sound of that role.
+- A group like `Drums` hears the sounds routed through it together. Adding a bass line elsewhere in `"music"` leaves the drum meter alone.
+- A voice class like `Narrator` hears every line it says.
 
-Each of the last three is heard as it goes into the mix, through its gain, fades, filters and pan, before the mix ducks it. `hz` hears only a range of frequencies, four poles at each edge.
+You can also pass the placement returned by `Sound.play`, `Sound.loop` or `Footage.play` to hear just that sound or clip. Listen to a nested group's sounds inside its nest. The parent hears the nest through the placed clip, roles or master.
+
+Every selection except the master plays as if isolated, including its filters, fades, voice and group processing and role changes, before ducking and master processing. Use `hz` to select a frequency range.
 
 What a view reads, each an `Option`, none for a listening the cut doesn't have:
 
@@ -633,7 +636,7 @@ For a film that listens with `Mix.listen`, it lists each listening too: how loud
 
 ```
 What the film listens to, in dBFS (its quiet and loud where it's heard: 10th and 90th percentile), and its onsets' frames
-music 30–150 Hz          -97.8 to -8.4 dB   onsets 0 30 60 90
+group Drums 30–150 Hz    -97.8 to -8.4 dB   onsets 0 30 60 90
 music                    -29.4 to -7.2 dB   onsets 0 7 22 30 37 52 60 67 82 90 97 112
 ```
 
