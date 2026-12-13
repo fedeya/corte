@@ -25,7 +25,7 @@ const drawn = (shot: Space.World | Space.Exposures, width = 160, height = 90) =>
   })
 
 const fog = { color: "#0C1018", near: 0, far: 30 } as const
-type Spot = typeof Space.SpotLight.Type
+type Spot = Space.SpotLight
 const lamp = (style: Partial<Spot> = {}): Spot => ({
   kind: "spot",
   position: [-14, 1.2, 1],

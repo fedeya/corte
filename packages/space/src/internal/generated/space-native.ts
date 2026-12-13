@@ -47,6 +47,18 @@ interface Shadow {
   radius: number
   size: number
   depth: number
+  intensity: number
+  bias: number
+  normalBias: number
+}
+
+interface LampShadow {
+  views: Array<Array<number>>
+  size: number
+  intensity: number
+  softness: number | null
+  bias: number
+  normalBias: number | null
 }
 
 interface Lamp {
@@ -59,7 +71,7 @@ interface Lamp {
   range: number
   cosOuter: number
   cosInner: number
-  shadow: Array<Array<number>>
+  shadow: LampShadow | null
   /** How much of its light a fog that scatters shows: 1 as much as the fog's own strength. */
   scatter: number
 }
@@ -189,6 +201,8 @@ export const Vertex = {
 } as const
 
 /** What an instance's flags say. */
+export const LAMP_BYTES = 96 as const
+
 export const InstanceFlags = { castsShadow: 1, mirrored: 2, clear: 4, doubleSided: 8 } as const
 
 /** What a mesh's pictures scale, in an instance's `finish`. */
@@ -242,7 +256,7 @@ export interface Instance {
   readonly relief: number
   /** Dielectric index, 0 for unspecified, -1 for matte, or -2 minus the glass palette index. */
   readonly optics: number
-  /** Twice the selection layer plus the unlit bit. */
+  /** Four times the selection layer plus the unlit and ignore-shadows bits. */
   readonly unlit: number
 }
 

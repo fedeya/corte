@@ -122,7 +122,7 @@ laid_out! {
         relief: f32,
         /// Dielectric index, 0 for unspecified, -1 for matte, or -2 minus the glass palette index.
         optics: f32,
-        /// Twice the selection layer plus the unlit bit.
+        /// Four times the selection layer plus the unlit and ignore-shadows bits.
         unlit: f32,
     }
 }
@@ -250,8 +250,11 @@ laid_out! {
         shadow_size: f32,
         shadow_depth: f32,
         lights: f32,
-        shadowed_lamps: f32,
+        shadow_intensity: f32,
+        shadow_bias: f32,
+        shadow_normal_bias: f32,
         occlusion_margin: [f32; 2],
+        _shadow: [f32; 2],
         occlusion_radius: f32,
         occlusion_strength: f32,
         occlusion_on: f32,
@@ -328,7 +331,12 @@ laid_out! {
         photometric: f32,
         scatter: f32,
         first_view: f32,
-        _scatter: [f32; 2],
+        shadow_size: f32,
+        shadow_columns: f32,
+        shadow_intensity: f32,
+        shadow_softness: f32,
+        shadow_bias: f32,
+        shadow_normal_bias: f32,
     }
 }
 

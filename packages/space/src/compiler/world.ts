@@ -23,6 +23,7 @@ import {
   check,
 } from "@corte/core/internal/view"
 import type { CaptureShot } from "../engine/points.ts"
+import { LAMP_BYTES } from "../internal/generated/space-native.ts"
 import { inspectWorld } from "../engine/inspect.ts"
 import { texturesTag } from "../drawings.ts"
 import { besideTag } from "../vocabulary.ts"
@@ -167,16 +168,18 @@ const spatialParts = Effect.fnUntraced(function* (
       }
       case "space-point":
       case "space-spot": {
+        if ("resolution" in props || "bias" in props || "normalBias" in props) {
+          return yield* treeError("Put shadow settings inside .style({ shadow: settings })", here)
+        }
         const lamp =
           node.tag === "space-point"
             ? yield* decodePoint({ ...props, kind: "point" }).pipe(Effect.mapError(invalid))
             : yield* decodeSpot({ ...props, kind: "spot" }).pipe(Effect.mapError(invalid))
         const aim = lamp.kind === "spot" ? yield* decodeAim(props["point"]).pipe(Effect.mapError(invalid)) : undefined
-        // The native lights storage binding takes 80 bytes per LampUniform.
         // Check the product before expanding even the first lamp of a nested batch.
         const count = placements.reduce((n, group) => n * Groups.visibleCopies(group), 1)
         if (count === 0) break
-        if (count + lights.length > (128 * 1024 * 1024) / 80) {
+        if (count + lights.length > (128 * 1024 * 1024) / LAMP_BYTES) {
           return yield* treeError("The lights exceed the GPU buffer. Reduce the number of lamp placements", here)
         }
         let coincident = false

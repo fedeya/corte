@@ -29,6 +29,42 @@ const scatter = {
 }
 
 /**
+ * Shadows from one light, evaluated at each shutter sample. Omit or use false to
+ * disable, true or an empty object for automatic settings. A later shadow value
+ * replaces the whole preset. Surfaces and fog share the depth maps.
+ * A point defaults to 682 texels per face, a spot to 2048 and the sun adapts
+ * to the picture. The sun softens edges by 0.05 world units on surfaces.
+ * Lamps filter across a few texels unless you set a world-space radius.
+ *
+ * @category worlds
+ */
+export const Shadow = Schema.Union([
+  Schema.Boolean,
+  Schema.Struct({
+    cast: Schema.optionalKey(Schema.Never),
+    receive: Schema.optionalKey(Schema.Never),
+    /** Texels per side of each view, 1 to 4096. A point uses six views. */
+    resolution: Schema.optionalKey(Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 4096 }))),
+    /** Filter radius in world units. Zero keeps the edge sharp. */
+    softness: Schema.optionalKey(NonNegative),
+    /** Share of blocked direct light to remove, from 0 to 1. Defaults to 1. */
+    intensity: Schema.optionalKey(Share),
+    /** Added to normalized comparison depth after automatic bias. Negative values reduce self-shadowing. */
+    bias: Schema.optionalKey(Schema.Finite.check(Schema.isBetween({ minimum: -1, maximum: 1 }))),
+    /** Move the receiving surface along its normal in world units, replacing the automatic offset. */
+    normalBias: Schema.optionalKey(NonNegative),
+  }),
+])
+export type Shadow = typeof Shadow.Type
+
+const Participation = Schema.Union([
+  Schema.Boolean,
+  Schema.Struct({ cast: Schema.Boolean, receive: Schema.optionalKey(Schema.Boolean) }),
+  Schema.Struct({ cast: Schema.optionalKey(Schema.Boolean), receive: Schema.Boolean }),
+])
+export type Participation = typeof Participation.Type
+
+/**
  * Light from one direction, the way the sun's comes, plus `ambient` light from everywhere: from
  * the `sky` above and the `ground` below, which can each be colored. A world without one has a
  * white sun from the upper left, in front, unless it uses a panorama or imported lights.
@@ -56,7 +92,7 @@ export const Light = Schema.Struct({
    * Things cast shadows where they block the sunlight. `softness` is how far a shadow's edge
    * spreads, in world units: 0.05 by default, 0 for a hard edge.
    */
-  shadow: Schema.optionalKey(Schema.Struct({ softness: Schema.optionalKey(NonNegative) })),
+  shadow: Schema.optionalKey(Shadow),
   ...scatter,
 })
 export type Light = typeof Light.Type
@@ -91,8 +127,12 @@ const NamedThing = Schema.Struct({
    * hold, as a glTF model's do, on every surface.
    */
   normalMap: Schema.optionalKey(Schema.NonEmptyString),
-  /** Cast a shadow. Defaults to off for a blended composite or transmitting surface, otherwise on at opacity 0.5 and above. */
-  shadow: Schema.optionalKey(Schema.Boolean),
+  /**
+   * A boolean controls casting alone. Use { cast, receive } for independent choices.
+   * Receives by default. Blended composites and transmitting surfaces default to no
+   * casting. Other surfaces cast at opacity 0.5 and above.
+   */
+  shadow: Schema.optionalKey(Participation),
   /**
    * What it's made of. A mesh whose surfaces say what they're made of, as a glTF model's do, is
    * drawn as they say; this goes over each of them, field by field: `{ metalness: 1 }` makes the
@@ -304,9 +344,11 @@ export const PointLight = Schema.Struct({
    * Cast shadows in all directions on surfaces and in scattering fog. Off by default.
    * A point light draws casters from six directions, a spot from just one.
    */
-  shadow: Schema.optionalKey(Schema.Boolean),
+  shadow: Schema.optionalKey(Shadow),
   ...scatter,
 })
+
+export type PointLight = typeof PointLight.Type
 
 /**
  * A light that shines from a point toward `target` in a cone `angle` degrees wide, as a stage
@@ -326,9 +368,11 @@ export const SpotLight = Schema.Struct({
   /** The share of the cone its edge fades over: 0.2 by default. */
   softness: Schema.optionalKey(Share),
   /** Things in the cone cast shadows, on what's behind them and in a fog that scatters its light. */
-  shadow: Schema.optionalKey(Schema.Boolean),
+  shadow: Schema.optionalKey(Shadow),
   ...scatter,
 })
+
+export type SpotLight = typeof SpotLight.Type
 
 const shown = {
   /**

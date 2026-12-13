@@ -1,4 +1,5 @@
 import * as M from "./math.ts"
+import * as Shadows from "./shadows.ts"
 import { bindingOf, pieceOf, materialOver, runsOf, finishOf } from "./surfaces.ts"
 import * as Facing from "./facing.ts"
 import * as Groups from "./groups.ts"
@@ -557,7 +558,8 @@ const prepare = (
       }
       const outer = materialOver(override, thing.material)
       const material = materialOver(outer, piece.material)
-      const mode = 2 * frame.graph.layer(layer) + (material?.unlit === true ? 1 : 0)
+      const mode =
+        4 * frame.graph.layer(layer) + (Shadows.receives(thing.shadow) ? 0 : 2) + (material?.unlit === true ? 1 : 0)
       if (points && call?.attributes?.some((column) => column.step === "vertex")) {
         throw invalid(
           here,
@@ -665,7 +667,8 @@ const prepare = (
           frame.palette[sample * 4 + 1] = paint.travel[1]
           frame.palette[sample * 4 + 2] = paint.travel[2]
         }
-        const casts = !facesCamera && (thing.shadow ?? (!blends && transmission === 0 && opacity >= 0.5))
+        const casts =
+          !facesCamera && (Shadows.casting(thing.shadow) ?? (!blends && transmission === 0 && opacity >= 0.5))
         const row: Instance = {
           mesh: piece.index,
           points: -1,
@@ -946,6 +949,8 @@ const frameOf = (
   const toward = V.unit(light?.direction ?? [-1, 2, 1.5])
   const sky = light?.sky ?? "#FFFFFF"
   // The sun's shadow map covers what casts shadows, square, and as deep as everything is from the light.
+  const sunlight = Shadows.settings(light?.shadow, "sun")
+  const sunShadow = sunlight?.intensity === 0 ? undefined : sunlight
   let shadow: WorldSettings["shadow"] = null
   const across = V.unit(V.cross(Math.abs(toward[1]) < 0.99 ? [0, 1, 0] : [1, 0, 0], toward))
   const upward = V.cross(toward, across)
@@ -972,7 +977,7 @@ const frameOf = (
     let cx = 0,
       cy = 0,
       cz = 0
-    if (!view.perspective || fit.length > 0 || light?.shadow !== undefined || clear) {
+    if (!view.perspective || fit.length > 0 || sunShadow !== undefined || clear) {
       // A sprite lies in each view's own image plane. Only local Z displacement
       // can change its depth. Its unrotated corners would clip a narrow sprite
       // seen from the side and overestimate the depth of a wide one.
@@ -995,7 +1000,7 @@ const frameOf = (
           pass.near = Math.min(pass.near, distance - radius)
           pass.far = Math.max(pass.far, distance + radius)
         }
-        if (light?.shadow === undefined) continue
+        if (sunShadow === undefined) continue
         const d = -V.dot(corner, toward)
         // The light can see the whole card edge-on. Bound all camera orientations.
         const reach =
@@ -1053,13 +1058,13 @@ const frameOf = (
     written += transparent.length
   }
 
-  if (light?.shadow !== undefined) {
-    const softness = light.shadow.softness ?? 0.05
+  if (sunShadow !== undefined) {
+    const softness = sunShadow.softness ?? 0.05
     if (Number.isFinite(left)) {
       const extent = Math.max(rightmost - left, top - bottom, 1e-6)
       const full = extent + 2 * (extent * 0.02 + softness)
       const [cu, cv] = [(left + rightmost) / 2, (bottom + top) / 2]
-      const size = Math.min(4096, Math.max(1024, 2 * Math.max(width, height)))
+      const size = sunShadow.resolution ?? Math.min(4096, Math.max(1024, 2 * Math.max(width, height)))
       const texel = full / size
       const margin = 0.01 * (farthest - nearest) + 1e-3
       const depth = farthest - nearest + 2 * margin
@@ -1072,14 +1077,28 @@ const frameOf = (
           [0, 0, 0, 1],
         ]),
         texel,
-        radius: Math.max(1, softness / texel),
+        intensity: sunShadow.intensity,
+        bias: sunShadow.bias,
+        normalBias: sunShadow.normalBias ?? texel * 1.5,
+        radius: softness / texel,
         size,
         depth,
       }
     }
   }
-  // Each lamp takes one shadow layer. A point light packs six overlapping views into it.
+  // Each shadowed lamp supplies one or six views. The renderer packs them at the requested resolution.
   const lights = (world.lights ?? []).map((lamp): WorldSettings["lights"][number] => {
+    const options = Shadows.settings(lamp.shadow, lamp.kind)
+    const map =
+      options && options.intensity > 0
+        ? {
+            size: options.resolution ?? 2048,
+            intensity: options.intensity,
+            bias: options.bias,
+            normalBias: options.normalBias ?? null,
+            softness: options.softness ?? null,
+          }
+        : undefined
     const [red, green, blue] = M.linear(lamp.color)
     const intensity = lamp.intensity ?? 1
     const color: V.Vec = [red * intensity, green * intensity, blue * intensity]
@@ -1097,7 +1116,9 @@ const frameOf = (
         cosOuter: -1,
         cosInner: -1,
         // Leave a border around each 90° face for the shadow filter at the seams.
-        shadow: lamp.shadow ? pointFaces.map((face) => lampView(lamp.position, face, 0.99, near, lamp.range)) : [],
+        shadow: map
+          ? { ...map, views: pointFaces.map((face) => lampView(lamp.position, face, 0.99, near, lamp.range)) }
+          : null,
         scatter: lamp.scatter ?? 1,
       }
     }
@@ -1115,9 +1136,9 @@ const frameOf = (
       range: lamp.range,
       cosOuter: Math.cos(half),
       cosInner: Math.cos(half * (1 - softness)),
-      shadow: lamp.shadow
-        ? [lampView(lamp.position, direction, scale, Math.min(0.05, lamp.range / 2), lamp.range)]
-        : [],
+      shadow: map
+        ? { ...map, views: [lampView(lamp.position, direction, scale, Math.min(0.05, lamp.range / 2), lamp.range)] }
+        : null,
       scatter: lamp.scatter ?? 1,
     }
   })
@@ -1137,7 +1158,7 @@ const frameOf = (
         range: lamp.kind === "directional" ? 0 : (lamp.range ?? 0),
         cosOuter: lamp.kind === "spot" ? Math.cos((lamp.outer * Math.PI) / 180) : -1,
         cosInner: lamp.kind === "spot" ? Math.cos((lamp.inner * Math.PI) / 180) : -1,
-        shadow: [],
+        shadow: null,
         scatter: 1,
       })
     }
@@ -1519,7 +1540,7 @@ export const stage = Effect.fnUntraced(function* (
   const retained = (world: World<string, string>, used: Pictures, graph: Pass.Graph) => {
     // Orthographic depth and sun shadows depend on the transformed bounds. Frame textures
     // have their own numbering and usage checks, and must be resolved on each draw.
-    if (nativeStage === undefined || (world.light && world.light.shadow !== undefined) || used.inputs.size !== 0) {
+    if (nativeStage === undefined || (world.light && world.light.shadow) || used.inputs.size !== 0) {
       return undefined
     }
     // A post effect can introduce an orthographic camera even on a perspective shot.

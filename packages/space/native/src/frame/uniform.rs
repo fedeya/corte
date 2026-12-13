@@ -11,19 +11,21 @@ fn flag(on: bool) -> f32 {
 }
 
 /// The lamps, each with its shadow layer and first view, or -1.
-pub(super) fn lamps(world: &World) -> Vec<LampUniform> {
+pub(super) fn lamps(world: &World, side: u32) -> Vec<LampUniform> {
     let (mut layers, mut views) = (0, 0);
     world
         .lights
         .iter()
         .map(|lamp| {
             let first_view = views as f32;
-            let layer = if lamp.shadow.is_empty() {
-                -1.0
+            let shadow = lamp.shadow.as_ref();
+            let layer = if let Some(map) = shadow {
+                let start = layers;
+                views += map.views.len();
+                layers += map.layers(side);
+                start as f32
             } else {
-                views += lamp.shadow.len();
-                layers += 1;
-                (layers - 1) as f32
+                -1.0
             };
             LampUniform {
                 position: lamp.position,
@@ -38,7 +40,12 @@ pub(super) fn lamps(world: &World) -> Vec<LampUniform> {
                 photometric: flag(lamp.photometric),
                 scatter: lamp.scatter,
                 first_view,
-                _scatter: [0.0; 2],
+                shadow_size: shadow.map_or(0.0, |s| s.size as f32),
+                shadow_columns: shadow.map_or(1.0, |s| s.columns(side) as f32),
+                shadow_intensity: shadow.map_or(0.0, |s| s.intensity),
+                shadow_softness: shadow.and_then(|s| s.softness).unwrap_or(-1.0),
+                shadow_bias: shadow.map_or(0.0, |s| s.bias),
+                shadow_normal_bias: shadow.and_then(|s| s.normal_bias).unwrap_or(-1.0),
             }
         })
         .collect()
@@ -101,7 +108,9 @@ pub(super) fn frame(world: &World, picture: Option<(&PictureSky, &StagedSky)>, w
         ground: world.light.ground,
         sky_shown: flag(shown),
         lights: world.lights.len() as f32,
-        shadowed_lamps: world.lights.iter().filter(|lamp| !lamp.shadow.is_empty()).count() as f32,
+        shadow_intensity: shadow.map_or(0.0, |s| s.intensity),
+        shadow_bias: shadow.map_or(0.0, |s| s.bias),
+        shadow_normal_bias: shadow.map_or(0.0, |s| s.normal_bias),
         tone: world.tone,
         exposure: world.exposure,
         picture_x: [turn[0], turn[1], turn[2]],

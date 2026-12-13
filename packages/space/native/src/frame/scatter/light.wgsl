@@ -113,8 +113,8 @@ fn sun_reaches(point: vec3f) -> f32 {
   }
   // Fog continues beyond the depth fitted to the meshes. At depth 1 the
   // comparison still sees every caster, while empty texels (cleared to 1) pass.
-  let reference = min(clip.z - frame.shadow_texel / frame.shadow_depth, 1.0);
-  return textureSampleCompareLevel(sun_map, shadow_sampler, uv, reference);
+  let reference = min(clip.z - frame.shadow_texel / frame.shadow_depth + frame.shadow_bias, 1.0);
+  return mix(1.0, sun_compare(uv, reference), frame.shadow_intensity);
 }
 
 // The light along `span` of `ray`, from a lamp, or from the sun when `sun`, stepped from `offset`.
@@ -139,10 +139,13 @@ fn along(ray: Ray, span: vec2f, index: u32, sun: bool, offset: f32) -> vec3f {
       travel = -lit.xyz;
       reaching = lamp.color * lit.w * lamp.scatter;
       if (lamp.layer >= 0.0 && lit.w > 0.0) {
-        let at = lamp_shadow(lamp, point);
-        if (at.z >= 0.0) {
-          reaching *= textureSampleCompareLevel(lamp_maps, shadow_sampler, at.xy, i32(lamp.layer), at.z);
+        // Distribute the filter across march steps instead of multiplying their cost.
+        var sample = point;
+        if (lamp.shadow_softness > 0.0 && dot(travel, travel) > 0.0) {
+          sample += shadow_plane(travel) * TAPS[4 + k % 16] * lamp.shadow_softness;
         }
+        let lit_here = lamp_compare(lamp, lamp_shadow(lamp, sample), vec2f(0.0));
+        reaching *= mix(1.0, lit_here, lamp.shadow_intensity);
       }
     }
     light += reaching * (density(point) * step * phase(travel, ray.back));

@@ -5,7 +5,7 @@ use std::sync::{Condvar, Mutex, OnceLock};
 use napi::bindgen_prelude::Result;
 
 use crate::failure;
-use crate::gpu::{COLOR, DEPTH, DEPTH_VIEW, LAYER_DEPTHS, NORMAL, OUT, SINGLE, LAMP_SIZE};
+use crate::gpu::{COLOR, DEPTH, DEPTH_VIEW, LAYER_DEPTHS, NORMAL, OUT, SINGLE};
 
 /// Frames drawing on the GPU at once.
 const FRAMES_IN_FLIGHT: usize = 3;
@@ -98,6 +98,7 @@ pub(crate) struct Size {
     pub(crate) samples: u32,
     pub(crate) shadow: u32,
     pub(crate) lamp_maps: u32,
+    pub(crate) lamp_size: u32,
     pub(crate) views: u32,
     pub(crate) depths: u32,
     /// The padded layers, only when a world drawn on these targets needs occlusion.
@@ -113,7 +114,7 @@ impl Size {
         // MSAA color/normal/depth + resolved/post Rgba16Float targets + shadow maps.
         let main = pixels * (20 * samples + 48 + 8 * (u64::from(self.views) + u64::from(self.depths)));
         let sun = u64::from(self.shadow) * u64::from(self.shadow) * 4;
-        let lamp_maps = if self.lamp_maps == 0 { 0 } else { u64::from(self.lamp_maps.max(2)) * u64::from(LAMP_SIZE).pow(2) * 4 };
+        let lamp_maps = if self.lamp_maps == 0 { 0 } else { u64::from(self.lamp_maps.max(2)) * u64::from(self.lamp_size).pow(2) * 4 };
         let blocks = u64::from(self.width.div_ceil(2)) * u64::from(self.height.div_ceil(2));
         let scattered = if self.scatter { blocks * 8 } else { 0 };
         // Occlusion's normals, depths and depth buffer round the picture, and what it finds a quarter
@@ -286,7 +287,7 @@ impl Targets {
         let (glow_w, glow_h) = (w.div_ceil(4), h.div_ceil(4));
         // An array texture of one layer is read as a plain one: always keep two.
         let lamp_count = size.lamp_maps.max(2);
-        let lamp_size = if size.lamp_maps == 0 { 1 } else { LAMP_SIZE };
+        let lamp_size = size.lamp_size;
         let lamp_maps = target("lamp_maps", lamp_size, lamp_size, lamp_count, DEPTH, drawn);
         let lamp_layers = (0..lamp_count)
             .map(|layer| {
@@ -340,7 +341,7 @@ mod tests {
     use super::*;
 
     fn size(width: u32, height: u32) -> Size {
-        Size { width, height, samples: 4, shadow: 1, lamp_maps: 0, views: 0, depths: 0, occlusion: None, scatter: false }
+        Size { width, height, samples: 4, shadow: 1, lamp_maps: 0, lamp_size: 1, views: 0, depths: 0, occlusion: None, scatter: false }
     }
 
     #[test]

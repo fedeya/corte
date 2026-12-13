@@ -23,6 +23,12 @@ struct Light {
   // How much of its light a fog that scatters shows.
   scatter: f32,
   first_view: f32,
+  shadow_size: f32,
+  shadow_columns: f32,
+  shadow_intensity: f32,
+  shadow_softness: f32,
+  shadow_bias: f32,
+  shadow_normal_bias: f32,
 }
 
 @group(0) @binding(3) var<storage, read> lights: array<Light>;
@@ -76,6 +82,13 @@ fn lamp_light(lamp: Light, point: vec3<f32>) -> vec4<f32> {
 @group(2) @binding(6) var<storage, read> cloud_points: array<vec4f>;
 @group(3) @binding(0) var normal_map: texture_2d<f32>;
 @group(3) @binding(1) var normal_sampler: sampler;
+
+// The camera layer and unlit bit survive in the normal target. Receiving
+// shadows is local to lighting and must not change masks or occlusion.
+fn layer_code(mode: f32) -> f32 {
+  let bits = u32(mode);
+  return 1.0 + f32((bits >> 2u) * 2u + (bits & 1u));
+}
 
 struct Lit {
   @builtin(position) clip: vec4<f32>,
@@ -233,13 +246,20 @@ const TAPS = array<vec2<f32>, 20>(
   vec2<f32>(-0.7810, -0.3125), vec2<f32>(0.8370, -0.2654), vec2<f32>(-0.3830, 0.8350), vec2<f32>(-0.1915, -0.9479),
 );
 
+// The largest shutter sample sets the allocation. Each sample draws and reads its own viewport.
+fn sun_compare(uv: vec2f, reference: f32) -> f32 {
+  let dim = f32(textureDimensions(sun_map).x);
+  let at = clamp(uv * frame.shadow_size, vec2f(0.5), vec2f(frame.shadow_size - 0.5));
+  return textureSampleCompareLevel(sun_map, shadow_sampler, at / dim, reference);
+}
+
 // The share of the sun that reaches a point: four taps far apart first, which settle most
 // points, then the rest where they disagree, at the edge of a shadow.
 fn sunlit(world: vec3<f32>, normal: vec3<f32>, lambert: f32, pixel: vec2<f32>) -> f32 {
   let texel = frame.shadow_texel;
   let radius = frame.shadow_radius;
   let size = frame.shadow_size;
-  let pushed = world + normal * texel * 1.5;
+  let pushed = world + normal * frame.shadow_normal_bias;
   let clip = frame.sun_view_proj * vec4<f32>(pushed, 1.0);
   let uv = vec2<f32>(clip.x * 0.5 + 0.5, 0.5 - clip.y * 0.5);
   if (any(uv < vec2<f32>(0.0)) || any(uv > vec2<f32>(1.0))) {
@@ -253,15 +273,16 @@ fn sunlit(world: vec3<f32>, normal: vec3<f32>, lambert: f32, pixel: vec2<f32>) -
   let span = size * texel;
   let projected = (frame.sun_view_proj * vec4f(normal, 0.0)).xy * (0.5 * span);
   let gradient = projected * vec2f(1.0, -1.0) * span / (max(lambert, 0.01) * frame.shadow_depth);
-  let reference = clip.z - bias;
+  let reference = clip.z - bias + frame.shadow_bias;
   let angle = noise(pixel) * 6.2831853;
   let turn = mat2x2<f32>(cos(angle), sin(angle), -sin(angle), cos(angle));
   var lit = 0.0;
   for (var index = 0; index < 20; index++) {
     let offset = turn * TAPS[index] * radius / size;
     let at = min(reference + dot(gradient, offset), 1.0);
-    lit += textureSampleCompareLevel(sun_map, shadow_sampler, uv + offset, at);
-    if (index == 3 && (lit < 0.01 || lit > 3.99)) {
+    lit += sun_compare(uv + offset, at);
+    // A wide ring can miss a small caster in its centre.
+    if (index == 3 && radius <= 4.0 && (lit < 0.01 || lit > 3.99)) {
       return lit / 4.0;
     }
   }
@@ -276,42 +297,67 @@ fn lamp_face(ray: vec3f) -> u32 {
   return select(5u, 4u, ray.z >= 0.0);
 }
 
-// Both fog and surfaces look up the same shadow. A spot takes the whole layer.
-// Each point face extends past its 90° edge so the filter stays inside its tile.
-fn lamp_shadow(lamp: Light, world: vec3f) -> vec3f {
+// Surface and fog taps use the same face, viewport and depth comparison.
+// Pixel coordinates keep the filter inside its tile even in a mixed-resolution array.
+fn lamp_shadow(lamp: Light, world: vec3f) -> vec4f {
   let point = lamp.spot < 0.5;
   let face = select(0u, lamp_face(world - lamp.position), point);
   let projection = lamp_matrices[u32(lamp.first_view) + face];
   let clip = projection * vec4f(world, 1.0);
-  if (clip.w <= 0.0) { return vec3f(0.0, 0.0, -1.0); }
+  if (clip.w <= 0.0) { return vec4f(-1.0); }
   let ndc = clip.xyz / clip.w;
   let uv = ndc.xy * vec2f(0.5, -0.5) + 0.5;
+  if (any(uv < vec2f(0.0)) || any(uv > vec2f(1.0)) || ndc.z < 0.0) { return vec4f(-1.0); }
+  let columns = u32(lamp.shadow_columns);
+  let tile = vec2f(f32(face % columns), f32((face / columns) % columns));
+  let layer = lamp.layer + f32(face / (columns * columns));
+  var bias = 0.0004;
   if (point) {
-    let size = f32(textureDimensions(lamp_maps).x);
-    let tile = vec2f(f32(face % 3u), f32(face / 3u));
-    // A fixed bias in perspective depth would detach distant shadows. Scale
-    // the offset with the distance represented by one texel at this depth.
     // On an axis-aligned face the depth coefficient is +/- far / (far - near).
-    let bias = 0.002 * (abs(projection[face / 2u].z) - ndc.z);
-    return vec3f((tile + uv) * (floor(size / 3.0) / size), ndc.z - bias);
+    bias = 0.002 * (abs(projection[face / 2u].z) - ndc.z);
   }
-  if (any(uv < vec2f(0.0)) || any(uv > vec2f(1.0))) { return vec3f(0.0, 0.0, -1.0); }
-  return vec3f(uv, ndc.z - 0.0004);
+  let pixel = tile * lamp.shadow_size + clamp(uv * lamp.shadow_size, vec2f(0.5), vec2f(lamp.shadow_size - 0.5));
+  return vec4f(pixel, min(1.0, ndc.z - bias + lamp.shadow_bias), layer);
+}
+
+fn lamp_compare(lamp: Light, at: vec4f, tap: vec2f) -> f32 {
+  if (at.w < 0.0) { return 1.0; }
+  let low = floor(at.xy / lamp.shadow_size) * lamp.shadow_size;
+  let pixel = clamp(at.xy + tap, low + 0.5, low + lamp.shadow_size - 0.5);
+  let uv = pixel / f32(textureDimensions(lamp_maps).x);
+  return textureSampleCompareLevel(lamp_maps, shadow_sampler, uv, i32(at.w), at.z);
+}
+
+fn shadow_plane(normal: vec3f) -> mat2x3f {
+  let axis = select(vec3f(1,0,0), vec3f(0,1,0), abs(normal.x) > 0.9);
+  let tangent = normalize(cross(axis, normal));
+  return mat2x3f(tangent, cross(normal, tangent));
 }
 
 fn lamp_visibility(lamp: Light, world: vec3f, normal: vec3f, pixel: vec2f) -> f32 {
-  let size = f32(textureDimensions(lamp_maps).x);
-  let offset = select(4.0 * length(world - lamp.position) / floor(size / 3.0), 0.02, lamp.spot > 0.5);
-  let at = lamp_shadow(lamp, world + normal * offset);
-  if (at.z < 0.0) { return 1.0; }
+  let automatic = select(4.0 * length(world - lamp.position) / lamp.shadow_size, 0.02, lamp.spot > 0.5);
+  let offset = select(automatic, lamp.shadow_normal_bias, lamp.shadow_normal_bias >= 0.0);
+  let center = world + normal * offset;
+  let at = lamp_shadow(lamp, center);
+  if (lamp.shadow_softness == 0.0) { return lamp_compare(lamp, at, vec2f(0.0)); }
   let angle = noise(pixel) * 6.2831853;
   let turn = mat2x2f(vec2f(cos(angle), sin(angle)), vec2f(-sin(angle), cos(angle)));
   var lit = 0.0;
-  for (var index = 0; index < 12; index++) {
-    let tap = turn * TAPS[index + 4] * 1.5 / size;
-    lit += textureSampleCompareLevel(lamp_maps, shadow_sampler, at.xy + tap, i32(lamp.layer), at.z);
+  if (lamp.shadow_softness < 0.0) {
+    // The automatic filter spans a few texels at any distance.
+    for (var i = 0; i < 12; i++) {
+      lit += lamp_compare(lamp, at, turn * TAPS[i + 4] * 1.5);
+    }
+    return lit / 12.0;
   }
-  return lit / 12.0;
+  // A world-space radius can cross a face boundary. Reproject each sample
+  // on the receiver plane so its depth and face both follow the surface.
+  let plane = shadow_plane(normal);
+  for (var i = 0; i < 16; i++) {
+    let sample = center + plane * (turn * TAPS[i + 4] * lamp.shadow_softness);
+    lit += lamp_compare(lamp, lamp_shadow(lamp, sample), vec2f(0.0));
+  }
+  return lit / 16.0;
 }
 
 // Schlick's term, how much more a surface reflects the more glancing the angle whose cosine is
@@ -475,9 +521,10 @@ fn illuminate(in: Lit, front: bool, open: f32) -> Shaded {
   let lambert = dot(normal, frame.toward);
   let surface_lambert = dot(surface, frame.toward);
   // Shadows fall on the surface as it is: a map's tilt shades it, but doesn't move its shadows.
+  let receives = (u32(in.extra.w) & 2u) == 0u;
   var shadowed = 1.0;
-  if ((lambert > 0.0 || (coated && surface_lambert > 0.0)) && frame.sun_shadows > 0.5) {
-    shadowed = sunlit(in.world, surface, surface_lambert, in.clip.xy);
+  if ((lambert > 0.0 || (coated && surface_lambert > 0.0)) && receives && frame.sun_shadows > 0.5) {
+    shadowed = mix(1.0, sunlit(in.world, surface, surface_lambert, in.clip.xy), frame.shadow_intensity);
   }
   let fill = ambient_light(normal) * open;
   let sunlight = (1.0 - ambient) * frame.sun * max(lambert, 0.0);
@@ -514,8 +561,8 @@ fn illuminate(in: Lit, front: bool, open: f32) -> Shaded {
       continue;
     }
     incident += lamp.color * facing * strength;
-    if (lamp.layer >= 0.0) {
-      let visibility = lamp_visibility(lamp, in.world, surface, in.clip.xy);
+    if (receives && lamp.layer >= 0.0) {
+      let visibility = mix(1.0, lamp_visibility(lamp, in.world, surface, in.clip.xy), lamp.shadow_intensity);
       blocked += lamp.color * facing * strength * (1.0 - visibility);
       strength *= visibility;
     }
@@ -591,7 +638,7 @@ fn fs_scene(in: Lit, @builtin(front_facing) front: bool) -> Samples {
   var out: Samples;
   out.color = composite(in, shaded, 1.0);
   // Zero means empty. The low bit distinguishes lit surfaces from unlit ones in every layer.
-  out.normal = vec4<f32>((frame.view * vec4<f32>(shaded.normal, 0.0)).xyz, 1.0 + in.extra.w);
+  out.normal = vec4<f32>((frame.view * vec4<f32>(shaded.normal, 0.0)).xyz, layer_code(in.extra.w));
   out.depth = in.depth;
   return out;
 }
@@ -612,7 +659,7 @@ fn fs_scene_covered(in: Lit, @builtin(front_facing) front: bool) -> Samples {
   let shaded = illuminate(in, front, ambient_open(in.clip.xy));
   var out: Samples;
   out.color = vec4<f32>(composite(in, shaded, 1.0).rgb, coverage);
-  out.normal = vec4<f32>((frame.view * vec4<f32>(shaded.normal, 0.0)).xyz, 1.0 + in.extra.w);
+  out.normal = vec4<f32>((frame.view * vec4<f32>(shaded.normal, 0.0)).xyz, layer_code(in.extra.w));
   out.depth = in.depth;
   return out;
 }

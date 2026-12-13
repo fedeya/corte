@@ -1117,6 +1117,37 @@ The sun sits in the sky where the `light` comes from.
 
 A point light shines in every direction. Give it `shadow: true` to let a wall block the bulb on one side and a table block it below. A point light draws the casters six times, a spot once. Both default to shadows off. To reuse a lamp, set its color and range once, then call `lamp.style({ shadow: true })`. The original lamp keeps its settings. Use `shadow: false` to switch shadows off again. Check `lights` in `corte frame --json` for world positions and which lights cast shadows.
 
+### Shadow controls
+
+The sun, point lights and spots accept the same `Space.Shadow`. Start with `true` and give a light a preset when you need a particular edge or resolution.
+
+```ts
+import { Space } from "corte-video"
+
+const h = Space.tags
+const edge: Space.Shadow = {
+  resolution: 1024,
+  softness: 0.12,
+  intensity: 0.8,
+  bias: -0.00001,
+  normalBias: 0.01,
+}
+
+export const studio = h.group(
+  h.pointLight.position([0, 3, 1]).style({ color: "#FFF1DE", range: 8, shadow: edge }),
+  h.box.position([0, 1, 0]).shadow({ cast: true, receive: false }),
+  h.plane.rotation([-90, 0, 0]).shadow({ cast: false, receive: true }),
+)
+```
+
+- `resolution` is the number of texels per side of each view, an integer from 1 to 4096. A point defaults to 682 per face, a spot to 2048. The sun uses twice the longer side of the picture, between 1024 and 4096. Doubling the resolution quadruples the texels.
+- `shadow.softness` is a filter radius in world units. Use 0 for a sharp edge. The sun defaults to 0.05 on surfaces. Point lights and spots use a small automatic filter. A spot's outer `softness` still controls the fade across the cone.
+- `shadow.intensity` removes a share of the direct light blocked by the caster, in the air and on surfaces. It defaults to 1. At 0 the light skips its shadow maps entirely. The lamp's own `intensity` controls brightness.
+- Leave the offsets automatic unless you see speckles or a gap at a contact. `bias` adds to the normalized comparison depth, between −1 and 1, default 0. A small negative adjustment can reduce speckles. `normalBias` replaces the automatic distance by which the receiver moves along its normal for the lookup, in world units. It applies only to surfaces.
+- Each new `.style({ shadow: … })` replaces the light's whole shadow preset. On a mesh, repeated `.shadow({ cast, receive })` calls update just the fields you give. A boolean edits casting alone. Lit solids receive by default. Blended composites and transmissive surfaces default to casting off, other surfaces cast at opacity 0.5 or greater. Ambient occlusion is independent.
+
+At the first shutter sample, `corte frame --json` reports the light settings in `lights` and explicit mesh choices in `shadowSurfaces`. An `auto` value depends on the picture or the receiver. A cast value of `material` follows each surface's material and opacity.
+
 ### Light in the fog
 
 A lighthouse's beam in fog has a body: the light is seen in the air it crosses, not only where it lands. Give the fog a `scatter` and every lamp and the sun light the fog they cross as they light things. Headlights in rain, a projector's cone over a cinema, a torch in a cave and sunbeams between trees are all this: a lamp and the fog, with nothing drawn for the beam. The lamp can be out of the frame.

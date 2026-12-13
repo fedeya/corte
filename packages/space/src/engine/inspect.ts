@@ -3,6 +3,7 @@ import { checkColumns, describeShader } from "./attributes.ts"
 import { drawnPixelated } from "./resources.ts"
 import { bindingOf, runsOf, materialOver, finishOf } from "./surfaces.ts"
 import * as M from "./math.ts"
+import * as Shadows from "./shadows.ts"
 import * as V from "@corte/runtime/Vector"
 import * as Groups from "./groups.ts"
 import * as Clouds from "./points.ts"
@@ -134,6 +135,7 @@ export const inspectWorld =
     }
     const animations: Array<AnimationSummary> = []
     const optics: Array<Optics> = []
+    const shadowSurfaces: Array<NonNullable<SpatialContents["shadowSurfaces"]>[number]> = []
     const shaders: Array<ShaderSummary> = []
     const graph = new Pass.Graph()
     const morphs: Array<MorphSummary> = []
@@ -201,6 +203,13 @@ export const inspectWorld =
           }
           let reader: number | undefined
           if (visible > 0) {
+            if (thing.shadow !== undefined) {
+              shadowSurfaces.push({
+                at,
+                cast: Shadows.casting(thing.shadow) ?? "material",
+                receive: Shadows.receives(thing.shadow),
+              })
+            }
             for (const surface of inspectSurfaces(thing, mesh, nodes, at, visible, optics)) {
               const { call, layer } = bindingOf(thing, surface)
               if (call) {
@@ -381,15 +390,27 @@ export const inspectWorld =
     const sunless =
       world.light === false ||
       ((world.sky?.kind === "panorama" || !!world.importedLights?.length) && light === undefined)
+    const report = (settings: ReturnType<typeof Shadows.settings>) =>
+      settings
+        ? {
+            shadowed: settings.intensity > 0,
+            shadow: {
+              ...settings,
+              resolution: settings.resolution ?? ("auto" as const),
+              softness: settings.softness ?? ("auto" as const),
+              normalBias: settings.normalBias ?? ("auto" as const),
+            },
+          }
+        : { shadowed: false }
     const lights: NonNullable<SpatialContents["lights"]> = [
       ...(sunless
         ? []
-        : [{ kind: "sun" as const, scatter: light?.scatter ?? 1, shadowed: light?.shadow !== undefined }]),
+        : [{ kind: "sun" as const, scatter: light?.scatter ?? 1, ...report(Shadows.settings(light?.shadow, "sun")) }]),
       ...(world.lights ?? []).map((lamp) => ({
         kind: lamp.kind,
         position: lamp.position,
         scatter: lamp.scatter ?? 1,
-        shadowed: lamp.shadow === true,
+        ...report(Shadows.settings(lamp.shadow, lamp.kind)),
       })),
       ...(importedLights ?? []).map((lamp) => ({
         kind: "imported" as const,
@@ -401,7 +422,10 @@ export const inspectWorld =
     const scattering: SpatialContents["scattering"] =
       scatter === undefined ? undefined : { strength: scatter.strength ?? 1, forward: scatter.forward ?? 0.2, lights }
     return {
-      ...(world.lights?.length || light?.shadow || scattering || importedLights?.length ? { lights } : {}),
+      ...(shadowSurfaces.length ? { shadowSurfaces } : {}),
+      ...(world.lights?.length || light?.shadow !== undefined || scattering || importedLights?.length
+        ? { lights }
+        : {}),
       ...(scattering === undefined ? {} : { scattering }),
       ...(batches.length === 0 ? {} : { spatialBatches: batches }),
       ...(shapes.length === 0 ? {} : { shapes }),

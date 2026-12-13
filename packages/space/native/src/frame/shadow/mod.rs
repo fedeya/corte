@@ -21,6 +21,21 @@ pub(super) struct Shadow {
     pub(super) pipeline: wgpu::RenderPipeline,
 }
 
+impl crate::world::LampShadow {
+    // Fit small point maps together, split large ones instead of allocating a 12K texture.
+    pub(super) fn preferred_side(&self) -> u32 {
+        if self.views.len() == 6 && self.size <= 2048 / 3 { self.size * 3 } else { self.size }
+    }
+
+    pub(super) fn columns(&self, side: u32) -> u32 {
+        (side / self.size.max(1)).clamp(1, 3)
+    }
+
+    pub(super) fn layers(&self, side: u32) -> u32 {
+        (self.views.len() as u32).div_ceil(self.columns(side).pow(2))
+    }
+}
+
 impl Shadow {
     pub(super) fn new(device: &wgpu::Device, layouts: &Layouts) -> Self {
         Self::with_source(device, layouts, Sources::shared(source()), &layouts.material)
@@ -56,24 +71,29 @@ impl Shadow {
         Shadow { pipeline }
     }
 
-    /// Casts the scene's shadow maps into `targets`: the sun's, and one layer per shadowed lamp.
+    /// Render the same packing that the lamp uniforms describe, one pass per layer.
     pub(super) fn run(&self, scene: &Scene, encoder: &mut wgpu::CommandEncoder, targets: &Targets) -> Result<()> {
         if let Some(shadow) = scene.world.shadow.as_ref() {
-            self.cast(scene, encoder, std::slice::from_ref(&shadow.view_proj), &targets.sun)?;
+            self.cast(scene, encoder, std::slice::from_ref(&shadow.view_proj), &targets.sun, shadow.size, 1)?;
         }
-        for (layer, lamp) in scene.world.lights.iter().filter(|lamp| !lamp.shadow.is_empty()).enumerate() {
-            if lamp.shadow.len() != if lamp.spot { 1 } else { 6 } {
-                return Err(failure("a spot needs one shadow view and a point light needs six"));
+        let mut layers = targets.lamp_layers.iter();
+        for lamp in &scene.world.lights {
+            let Some(map) = lamp.shadow.as_ref() else { continue };
+            if map.size == 0 || map.views.len() != if lamp.spot { 1 } else { 6 } {
+                return Err(failure("a spot needs one shadow view and a point light needs six, all with positive resolution"));
             }
-            let target = targets.lamp_layers.get(layer).ok_or_else(|| failure("no lamp shadow layer"))?;
-            self.cast(scene, encoder, &lamp.shadow, target)?;
+            let columns = map.columns(targets.size.lamp_size);
+            for views in map.views.chunks(columns.pow(2) as usize) {
+                let target = layers.next().ok_or_else(|| failure("no lamp shadow layer"))?;
+                self.cast(scene, encoder, views, target, map.size, columns)?;
+            }
         }
         Ok(())
     }
 
     /// Draws the depth of the scene's casters seen through `views` into `target`, bent by the
     /// joints of their skins.
-    fn cast(&self, scene: &Scene, encoder: &mut wgpu::CommandEncoder, views: &[Matrix], target: &wgpu::TextureView) -> Result<()> {
+    fn cast(&self, scene: &Scene, encoder: &mut wgpu::CommandEncoder, views: &[Matrix], target: &wgpu::TextureView, side: u32, columns: u32) -> Result<()> {
         let gpu = scene.gpu;
         let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
             label: Some("shadow"),
@@ -87,14 +107,10 @@ impl Shadow {
             occlusion_query_set: None,
             multiview_mask: None,
         });
-        // A point light shares one layer across six square viewports in a 3 by 2 grid.
-        let side = target.texture().width() / 3;
         for (face, view_proj) in views.iter().enumerate() {
-            if views.len() == 6 {
-                let (x, y) = (face as u32 % 3 * side, face as u32 / 3 * side);
-                pass.set_scissor_rect(x, y, side, side);
-                pass.set_viewport(x as f32, y as f32, side as f32, side as f32, 0.0, 1.0);
-            }
+            let (x, y) = (face as u32 % columns * side, face as u32 / columns * side);
+            pass.set_scissor_rect(x, y, side, side);
+            pass.set_viewport(x as f32, y as f32, side as f32, side as f32, 0.0, 1.0);
             let uniform = gpu.device.create_buffer_init(&wgpu::util::BufferInitDescriptor { label: Some("cast"), contents: bytemuck::cast_slice(view_proj), usage: wgpu::BufferUsages::UNIFORM });
             let group = gpu.device.create_bind_group(&wgpu::BindGroupDescriptor {
                 label: Some("cast"),

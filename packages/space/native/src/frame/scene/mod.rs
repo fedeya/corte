@@ -188,14 +188,14 @@ pub(super) struct Batch {
 fn batches(instances: &[Instance], keep: impl Fn(u32) -> bool, ordered: bool) -> (Vec<Batch>, Vec<f32>) {
     let mut rows: Vec<&Instance> = instances.iter().filter(|row| keep(row.flags as u32)).collect();
     if !ordered {
-        let key = |row: &Instance| (row.shader, row.mesh, row.points, row.texture, row.normal_map, row.unlit as u32 / 2, row.flags as u32 & (MIRRORED | DOUBLE_SIDED));
+        let key = |row: &Instance| (row.shader, row.mesh, row.points, row.texture, row.normal_map, row.unlit as u32 / 4, row.flags as u32 & (MIRRORED | DOUBLE_SIDED));
         rows.sort_by(|a, b| key(a).partial_cmp(&key(b)).unwrap_or(std::cmp::Ordering::Equal));
     }
     let mut batches: Vec<Batch> = Vec::new();
     let mut data = Vec::with_capacity(rows.len() * (INSTANCE_FLOATS - INSTANCE_HEADER));
     for (index, row) in rows.iter().enumerate() {
         let shader = row.shader as usize;
-        let layer = row.unlit as u32 / 2;
+        let layer = row.unlit as u32 / 4;
         let (mesh, points, texture, normal_map) = (row.mesh as usize, row.points as i32, row.texture as i32, row.normal_map as i32);
         let (mirrored, double_sided) = (row.flags as u32 & MIRRORED != 0, row.flags as u32 & DOUBLE_SIDED != 0);
         data.extend_from_slice(&bytemuck::cast_slice::<Instance, f32>(std::slice::from_ref(*row))[INSTANCE_HEADER..]);
@@ -272,7 +272,8 @@ impl View {
 }
 
 impl<'a> Scene<'a> {
-    pub(super) fn new(gpu: &'static Gpu, exposure: &'a Exposure, meshes: &'a [Mesh], materials: &'a [Material], frame_materials: &'a [Material], sky: &'a SkyResources, calls: &'a [Bound], columns: &crate::attributes::Columns) -> Result<Self> {
+    pub(super) fn new(gpu: &'static Gpu, exposure: &'a Exposure, meshes: &'a [Mesh], materials: &'a [Material], frame_materials: &'a [Material], sky: &'a SkyResources, calls: &'a [Bound], targets: &Targets) -> Result<Self> {
+        let columns = &targets.attributes;
         let device = &gpu.device;
         let (world, instances) = (&exposure.world, &exposure.instances);
         let mut clouds: Vec<(i32, wgpu::BindGroup)> = Vec::new();
@@ -282,7 +283,7 @@ impl<'a> Scene<'a> {
                 clouds.push((column, crate::store::cloud_group(gpu, columns.get(column as u32)?)));
             }
         }
-        let lamp_matrices: Vec<f32> = world.lights.iter().flat_map(|lamp| lamp.shadow.iter().flatten().copied()).collect();
+        let lamp_matrices: Vec<f32> = world.lights.iter().filter_map(|lamp| lamp.shadow.as_ref()).flat_map(|s| s.views.iter().flatten().copied()).collect();
         Ok(Scene {
             gpu,
             world,
@@ -293,7 +294,7 @@ impl<'a> Scene<'a> {
             sky,
             clouds,
             palette: storage(device, "palette", bytemuck::cast_slice(&exposure.palette), 64),
-            lights: storage(device, "lights", bytemuck::cast_slice(&uniform::lamps(world)), std::mem::size_of::<LampUniform>()),
+            lights: storage(device, "lights", bytemuck::cast_slice(&uniform::lamps(world, targets.size.lamp_size)), std::mem::size_of::<LampUniform>()),
             lamp_matrices: storage(device, "lamp matrices", bytemuck::cast_slice(&lamp_matrices), 64),
             casters: Instances::new(gpu, instances, |flags| flags & CASTS_SHADOW != 0, false),
             solids: Instances::new(gpu, instances, |flags| flags & CLEAR == 0, false),

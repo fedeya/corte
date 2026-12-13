@@ -14,7 +14,7 @@ const camera: Space.Camera = {
   target: [0, 0, 0],
   projection: { kind: "orthographic", height: 4 },
 }
-const lamp = (position: Space.Vec3, shadow: boolean): typeof Space.PointLight.Type => ({
+const lamp = (position: Space.Vec3, shadow: Space.Shadow): Space.PointLight => ({
   kind: "point",
   position,
   color: "white",
@@ -22,7 +22,7 @@ const lamp = (position: Space.Vec3, shadow: boolean): typeof Space.PointLight.Ty
   range: 8,
   shadow,
 })
-const drawn = (shot: Space.World) =>
+const drawn = (shot: Space.World | Space.Exposures) =>
   Effect.gen(function* () {
     const canvas = { width: 96, height: 96, rgba: new Uint8Array(96 * 96 * 4) }
     yield* (yield* World[PrepareId]).fill(canvas, shot)
@@ -89,7 +89,7 @@ it.effect.skipIf(!spaceReady)("keeps a diagonal shadow continuous across faces a
 
 it.effect.skipIf(!spaceReady)("blocks light in fog behind a wall and follows the bulb when seeking", () =>
   Effect.gen(function* () {
-    const room = (x: number, shadow = true): Space.World => ({
+    const room = (x: number, shadow: Space.Shadow = true): Space.World => ({
       camera,
       light: false,
       background: "black",
@@ -99,7 +99,11 @@ it.effect.skipIf(!spaceReady)("blocks light in fog behind a wall and follows the
     })
     const blocked = yield* drawn(room(-3))
     expect(blocked.red()).toBeLessThan(5)
-    expect((yield* drawn(room(-3, false))).red()).toBeGreaterThan(50)
+    const bright = (yield* drawn(room(-3, false))).red()
+    expect(bright).toBeGreaterThan(50)
+    const dim = (yield* drawn(room(-3, { intensity: 0.5, softness: 0.1, resolution: 256 }))).red()
+    expect(dim).toBeGreaterThan(blocked.red() + 10)
+    expect(dim).toBeLessThan(bright - 10)
     expect((yield* drawn(room(3))).red()).toBeGreaterThan(50)
     expect((yield* drawn(room(-3))).rgba).toEqual(blocked.rgba)
   }).pipe(Effect.provide(services)),
@@ -113,7 +117,8 @@ it.effect("edits a configured lamp immutably and reports shadows in clear air", 
     // @ts-expect-error A spot still needs its cone angle.
     h.spotLight.style({ color: "white", range: 4, shadow: true })
     const bulb = h.pointLight.style({ color: "white", range: 4 }).position([0, 1, 0])
-    const shadowed = bulb.style({ shadow: true })
+    const shadowed = bulb.style({ shadow: { resolution: 256, softness: 0.1, intensity: 0.5 } })
+    const floor = h.plane.shadow(false).shadow({ receive: false })
     const spot = h.spotLight
       .position([2, 0, 0])
       .target({ world: [0, 0, 0] })
@@ -126,17 +131,35 @@ it.effect("edits a configured lamp immutably and reports shadows in clear air", 
           h.world
             .camera(camera)
             .environment({ light: false })
-            .children(h.group.position([1, 0, 0]).children(shadowed), bulb, shadowed.style({ shadow: false }), spot),
+            .children(
+              h.group.position([1, 0, 0]).children(shadowed),
+              bulb,
+              shadowed.style({ shadow: false }),
+              spot,
+              floor,
+            ),
         ),
     })
     const { scene } = yield* VideoUI.prerender(Shot, {}, { width: 96, height: 96 })
     const screen = scene.root.children[0]
     if (screen?._tag !== "Pixels") return yield* Effect.die("Expected a world")
     const world = yield* Schema.decodeUnknownEffect(Space.World)(screen.params)
-    expect(world.lights?.[0]).toMatchObject({ range: 4, shadow: true, position: [1, 1, 0] })
+    expect(world.lights?.[0]).toMatchObject({
+      range: 4,
+      shadow: { resolution: 256, softness: 0.1, intensity: 0.5 },
+      position: [1, 1, 0],
+    })
     expect(world.lights?.[1]?.shadow).toBeUndefined()
     const view = Inspect.layout(scene, Metrics.empty(), new Map()).find((n) => n.kind === "Pixels")
     expect(view?.scattering).toBeUndefined()
+    expect(view?.lights?.[0]?.shadow).toEqual({
+      resolution: 256,
+      softness: 0.1,
+      intensity: 0.5,
+      bias: 0,
+      normalBias: "auto",
+    })
+    expect(view?.shadowSurfaces).toEqual([{ at: "things[1]", cast: false, receive: false }])
     expect(view?.lights?.map(({ kind, shadowed }) => [kind, shadowed])).toEqual([
       ["point", true],
       ["point", false],
@@ -145,3 +168,94 @@ it.effect("edits a configured lamp immutably and reports shadows in clear air", 
     ])
   }).pipe(Effect.provide(services)),
 )
+
+const key = (kind: "sun" | "point" | "spot", shadow: Space.Shadow, receive = true, cast = true): Space.World => {
+  const source = { ...lamp([3, 0, 3.5], shadow), intensity: 1.5 }
+  return {
+    camera,
+    light: kind === "sun" ? { direction: [1, 0, 1], ambient: 0, shadow } : false,
+    lights:
+      kind === "sun" ? [] : kind === "spot" ? [{ ...source, kind: "spot", target: [0, 0, 0.5], angle: 70 }] : [source],
+    things: [
+      { mesh: "cube", color: "white", shadow: { cast: false, receive } },
+      { mesh: "cube", position: [1.5, 0, 2], scale: 0.35, shadow: { cast, receive: false } },
+    ],
+  }
+}
+
+it.effect.skipIf(!spaceReady)("controls what casts and receives and dims only the blocked share of each light", () =>
+  Effect.gen(function* () {
+    for (const kind of ["sun", "point", "spot"] as const) {
+      const preset = { resolution: 256, softness: 0, intensity: 1, bias: 0, normalBias: 0.01 }
+      const dark = yield* drawn(key(kind, preset))
+      const lit = yield* drawn(key(kind, false))
+      expect(dark.red()).toBeLessThan(10)
+      expect(lit.red()).toBeGreaterThan(95)
+      expect((yield* drawn(key(kind, preset, false))).red()).toBe(lit.red())
+      expect((yield* drawn(key(kind, preset, true, false))).red()).toBe(lit.red())
+      expect((yield* drawn(key(kind, { ...preset, intensity: 0 }))).red()).toBe(lit.red())
+      const half = (yield* drawn(key(kind, { ...preset, intensity: 0.5 }))).red()
+      expect(half).toBeGreaterThan(30)
+      expect(half).toBeLessThan(lit.red() - 15)
+      expect((yield* drawn(key(kind, { ...preset, bias: -1 }))).red()).toBe(lit.red())
+      expect((yield* drawn(key(kind, { ...preset, normalBias: 4 }))).red()).toBe(lit.red())
+      const soft = yield* drawn(key(kind, { ...preset, softness: 0.55 }))
+      expect(soft.red()).toBeGreaterThan(dark.red() + 10)
+      expect(soft.red()).toBeLessThan(lit.red() - 10)
+    }
+  }).pipe(Effect.provide(services)),
+)
+
+it.effect.skipIf(!spaceReady)("preserves each map's resolution alongside larger maps and across shutter samples", () =>
+  Effect.gen(function* () {
+    for (const kind of ["point", "spot", "sun"] as const) {
+      const small = key(kind, { resolution: 43, softness: 0 })
+      const large = key(kind, { resolution: 1024, softness: 0 })
+      const low = yield* drawn(small)
+      const high = yield* drawn(large)
+      expect(low.rgba.some((v, i) => Math.abs(v - (high.rgba[i] ?? 0)) > 5)).toBe(true)
+      const other = { ...lamp([50, 0, 0], true), shadow: { resolution: 128 } }
+      const mixed = yield* drawn({
+        ...small,
+        lights: [other, ...(small.lights ?? []), { ...other, shadow: { resolution: 1024 } }],
+      })
+      expect(mixed.rgba.every((v, i) => Math.abs(v - (low.rgba[i] ?? 0)) <= 1)).toBe(true)
+      const one = yield* drawn({ exposures: [small, large] })
+      const two = yield* drawn({ exposures: [large, small] })
+      expect(one.rgba.every((v, i) => Math.abs(v - (two.rgba[i] ?? 0)) <= 1)).toBe(true)
+      expect(one.red()).toBeLessThan(10)
+    }
+  }).pipe(Effect.provide(services)),
+)
+
+it("validates the shared light preset and keeps mesh participation separate", () => {
+  const accepts = Schema.is(Space.Shadow)
+  for (const good of [
+    false,
+    true,
+    {},
+    { intensity: 0.7, softness: 0.05, normalBias: 0, bias: -0.001, resolution: 1024 },
+  ]) {
+    expect(accepts(good)).toBe(true)
+  }
+  for (const bad of [
+    { cast: false },
+    { receive: true },
+    { intensity: 1.1 },
+    { intensity: -1 },
+    { softness: -1 },
+    { resolution: 0 },
+    { resolution: 1.5 },
+    { resolution: 4097 },
+    { normalBias: -1 },
+    { bias: Number.NaN },
+  ]) {
+    expect(accepts(bad)).toBe(false)
+  }
+  const preset = { resolution: 256, softness: 0.2, intensity: 0.5 }
+  expect(Schema.is(Space.Thing)({ mesh: "cube", shadow: preset })).toBe(false)
+  // @ts-expect-error Shadow settings belong inside a lamp's shadow field.
+  Space.tags.spotLight.style({ color: "white", range: 4, angle: 30 }).style(preset)
+  // @ts-expect-error Surfaces only say whether they cast or receive.
+  Space.tags.box.shadow(preset)
+})
