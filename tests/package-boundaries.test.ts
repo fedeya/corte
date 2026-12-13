@@ -9,6 +9,8 @@ import * as Speech from "corte-video/Speech"
 import * as CoreSpeech from "../packages/core/src/speech/speech.ts"
 import * as Space from "corte-video/Space"
 import * as Filters from "corte-video/Filters"
+import * as Pixels from "corte-video/Pixels"
+import * as Rasterizer from "corte-video/Rasterizer"
 import * as VectorPath from "corte-video/Path"
 import * as Kinematics from "corte-video/Kinematics"
 import * as Points from "corte-video/Points"
@@ -70,6 +72,8 @@ it("shares implementations between direct imports and the published namespaces",
     for (const member in direct) expect(namespace[member], member).toBe(direct[member])
   }
   sameMembers(Corte.Path, VectorPath)
+  sameMembers(Corte.Pixels, Pixels)
+  sameMembers(Corte.Rasterizer, Rasterizer)
   sameMembers(Corte.Space, Space)
   sameMembers(Corte.Speech, Speech)
   sameMembers(Corte.ElevenLabs, ElevenLabs)
@@ -224,6 +228,23 @@ const loaded = Effect.fnUntraced(function* (entries: ReadonlyArray<string>) {
   const paths = yield* Schema.decodeEffect(Schema.fromJsonString(Schema.Array(Schema.String)))(output)
   return paths.map((file) => file.replaceAll("\\", "/"))
 })
+
+it.effect("loads scene and layout data without the code that draws or records it", () =>
+  Effect.gen(function* () {
+    // The published Space also installs the spatial builders. Check Core's contribution alone.
+    const models = yield* loaded(["corte-video/Scene", "./packages/core/src/space.ts"])
+    const text = yield* loaded(["corte-video/Text"])
+    expect(models.some((file) => file.endsWith("/packages/core/src/scene.ts"))).toBe(true)
+    expect(models.some((file) => file.endsWith("/packages/core/src/space.ts"))).toBe(true)
+    expect(text.some((file) => file.endsWith("/packages/core/src/text.ts"))).toBe(true)
+    const unexpected = (files: ReadonlyArray<string>, modules: ReadonlyArray<string>) =>
+      modules.filter((name) => files.some((file) => file.endsWith(`/packages/core/src/${name}.ts`)))
+    expect({
+      models: unexpected(models, ["pixels", "internal/space-source", "internal/space-gpu"]),
+      text: unexpected(text, ["render/rasterizer", "internal/pixel-canvas"]),
+    }).toEqual({ models: [], text: [] })
+  }).pipe(Effect.provide(services)),
+)
 
 it.effect("imports Scene and Film independently of the order of other imports", () =>
   Effect.gen(function* () {

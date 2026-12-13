@@ -19,7 +19,6 @@ import {
   InvalidPanoramaError,
   InvalidSurfacesError,
   InvalidTangentsError,
-  MeshUnreadableError,
   SpaceError,
   TextureDecodeError,
   TextureRangeError,
@@ -32,6 +31,7 @@ import * as M from "./space-math.ts"
 import { runsOf } from "./space-surfaces.ts"
 import * as Pixels from "../pixels.ts"
 import {
+  read,
   Material,
   World,
   Exposures,
@@ -44,13 +44,6 @@ import {
   type Surface,
 } from "../space.ts"
 const spaceError = (reason: SpaceError["reason"]) => new SpaceError({ reason })
-
-// Importing a film should not initialize the file decoders for procedural meshes.
-export const load = (reference: MeshFile) =>
-  Effect.tryPromise({
-    try: () => import("./mesh-files.ts"),
-    catch: (cause) => spaceError(new MeshUnreadableError({ path: String(reference.path), cause })),
-  }).pipe(Effect.flatMap((files) => files.load(reference)))
 
 /** The pictures a surface holds, and what an error that one can't be read calls it. */
 const surfacePictures = [
@@ -391,7 +384,7 @@ export const source = <
         )
       const held = new Map<Uint8Array, Texture>()
       const readMesh = Effect.fnUntraced(function* (key: string, value: Mesh | MeshFile) {
-        const mesh = "kind" in value ? yield* load(value).pipe(Effect.mapError(unreadable(key))) : value
+        const mesh = "kind" in value ? yield* read(value).pipe(Effect.mapError(unreadable(key))) : value
         const surfaces = surfacesIssue(mesh)
         const tangents = tangentsIssue(mesh)
         const wrong =

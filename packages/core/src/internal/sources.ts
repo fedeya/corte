@@ -5,7 +5,15 @@ import * as Schema from "effect/Schema"
 import type * as Assets from "../render/assets.ts"
 import type * as Scope from "effect/Scope"
 import type * as Types from "effect/Types"
-import * as Pixels from "../pixels.ts"
+import type * as Pixels from "../pixels.ts"
+import { MissingInputError, SourceError, UnknownInputError } from "./sources/errors.ts"
+
+/**
+ * What marks a `Pixels.filter`.
+ *
+ * @category symbols
+ */
+export const FilterTypeId = "~corte/Pixels/Filter" as const
 
 // The key a source or filter keeps how it gets ready under: corte's own, as a film keeps how
 // it prepares, so a film writes a source with `Pixels.source` and doesn't build one by hand.
@@ -52,7 +60,7 @@ export const toJson = (value: Param): Schema.Json => {
   )
 }
 
-export type CheckInputs = (names: ReadonlyArray<string>) => Effect.Effect<void, Pixels.SourceError>
+export type CheckInputs = (names: ReadonlyArray<string>) => Effect.Effect<void, SourceError>
 
 // Only a fixed tuple of literal names promises that each name is present.
 // A computed list, or a choice of lists or names, is checked when binding.
@@ -71,23 +79,23 @@ export type InputKeys<A extends ReadonlyArray<string>> = number extends A["lengt
         : string
 
 export const checkInputs = (name: string, inputs: ReadonlyArray<string>): CheckInputs => {
-  const failed = (reason: Pixels.SourceError["reason"]) => new Pixels.SourceError({ source: name, reason })
+  const failed = (reason: SourceError["reason"]) => new SourceError({ source: name, reason })
   return (names) => {
     const extra = names.find((key) => !inputs.includes(key))
-    if (extra !== undefined) return Effect.fail(failed(new Pixels.UnknownInputError({ input: extra, inputs })))
+    if (extra !== undefined) return Effect.fail(failed(new UnknownInputError({ input: extra, inputs })))
     const missing = inputs.find((key) => !names.includes(key))
-    return missing === undefined ? Effect.void : Effect.fail(failed(new Pixels.MissingInputError({ input: missing })))
+    return missing === undefined ? Effect.void : Effect.fail(failed(new MissingInputError({ input: missing })))
   }
 }
 
 export interface Definition<D, E = never, R = never> {
   readonly [CheckInputs]?: CheckInputs | undefined
   readonly name: string
-  readonly [PrepareId]: Effect.Effect<D, Pixels.SourceError | E, Pixels.Platform | Scope.Scope | R>
+  readonly [PrepareId]: Effect.Effect<D, SourceError | E, Pixels.Platform | Scope.Scope | R>
 }
 
 export type FilterDefinition<E = never, R = never> = Definition<Pixels.FilterDrawer, E, R> & {
-  readonly [Pixels.FilterTypeId]: typeof Pixels.FilterTypeId
+  readonly [FilterTypeId]: typeof FilterTypeId
 }
 
 export type Any<E, R> = Definition<Pixels.Drawer, E, R> | FilterDefinition<E, R>
@@ -116,7 +124,7 @@ export const filter = <S extends Schema.Codec<unknown, Param>>(
   const encode = Schema.encodeSync(params)
   const unchecked = { disableChecks: true }
   const definition: Pixels.Filter<S["~type.make.in"]> = {
-    [Pixels.FilterTypeId]: Pixels.FilterTypeId,
+    [FilterTypeId]: FilterTypeId,
     name,
     with: (value) => ({
       filter: name,
@@ -158,9 +166,7 @@ export const once = <A, E, R>(open: Effect.Effect<A, E, R | Pixels.Platform | Sc
     memoize((film: Preparation["Service"]) => open.pipe(Effect.provide(film.context))),
   )
 
-export type Use = (
-  value: Bound,
-) => Effect.Effect<void, Pixels.SourceError | Assets.AssetError | Assets.UndeclaredAssetError>
+export type Use = (value: Bound) => Effect.Effect<void, SourceError | Assets.AssetError | Assets.UndeclaredAssetError>
 export const Using = Context.Reference<Use | undefined>("corte/Pixels/Using", { defaultValue: () => undefined })
 
 export const UseId = "~corte/Pixels/use" as const
