@@ -178,6 +178,44 @@ describe("corte render --incremental", () => {
   )
 
   it.live(
+    "reuses a recorded shader source until its program changes",
+    () =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem
+        yield* fs.makeDirectory(`${root}/out`, { recursive: true })
+        const folder = yield* fs.makeTempDirectoryScoped({ directory: `${root}/out` })
+        const render = (output: string) =>
+          corte(folder, `${folder}/cache`, ["render", "Film.ts", "--output", output, "--incremental"])
+        const revise = (color: string) =>
+          fs.writeFileString(
+            `${folder}/Film.ts`,
+            `
+        import { Schema } from "effect"
+        import { Film, Pixels, Video } from "corte-video"
+        const Wash = Pixels.source("Wash", {
+          params: Schema.Struct({}),
+          sksl: "half4 main(float2 p) { return half4(${color}, 1); }"
+        })
+        const Card = Video.view({ name: "Card", view: h => h.pixels.source(Wash.with({})) })
+        export default Film.entry(Film.make({
+          video: { width: 160, height: 90, fps: 10 },
+          timeline: () => Film.shot(Card, { length: "1 second" })
+        }))
+      `,
+          )
+        yield* revise("1, 0, 0")
+        const first = yield* render("red.mp4")
+        expect(first.code, JSON.stringify(first.answer)).toBe(0)
+        expect((yield* colorAt(`${folder}/red.mp4`, 0))[0]).toBeGreaterThan(240)
+        expect((yield* render("same.mp4")).answer).toMatchObject({ incremental: { segments: { framesReused: 10 } } })
+        yield* revise("0, 0, 1")
+        expect((yield* render("blue.mp4")).answer).toMatchObject({ incremental: { segments: { reused: 0 } } })
+        expect((yield* colorAt(`${folder}/blue.mp4`, 0))[2]).toBeGreaterThan(240)
+      }).pipe(Effect.scoped, Effect.provide(services)),
+    120_000,
+  )
+
+  it.live(
     "checks a shader filter's bound program and reach before reusing a segment",
     () =>
       Effect.gen(function* () {
