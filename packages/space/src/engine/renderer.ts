@@ -1265,15 +1265,13 @@ const frameOf = (
     shaders,
     antialias: world.antialias ?? true,
     ...mainLens,
+    // Secondary views share the same posed bounds, including deformation and per-surface offsets.
+    clearCenters:
+      (cameras.length > 0 || captures.length > 0) && transparent.length > 1
+        ? transparent.map(({ center }) => center)
+        : [],
     passes: cameras.map(({ node, camera, view, near, far }) => {
       const { pass, outputs } = node
-      const clearOrder = transparent
-        .map(({ center }, i) => ({
-          index: written - transparent.length + i,
-          depth: V.dot(V.subtract(center, view.eye), view.forward),
-        }))
-        .sort((a, b) => b.depth - a.depth)
-        .map((item) => item.index)
       return {
         ...lens(camera, view, width, height, near, far),
         name: pass.name,
@@ -1282,7 +1280,6 @@ const frameOf = (
         exclude: pass.exclude.map((name) => graph.layer(name)),
         readers: graph.omitted(node),
         outputs: Array.from(outputs.values()),
-        clearOrder,
       }
     }),
     light: {

@@ -161,10 +161,14 @@ impl Captured {
         if clears {
             steps.push(Step::Clear { samples: None, transmission });
         }
-        for (index, capture) in scene.world.captures.iter().enumerate() {
-            for side in 0..6 {
+        // All cubes share the same six directions. Sort and upload transparent rows
+        // once per direction, then move the buffer between views without copying it.
+        for (side, &(forward, _, _)) in FACES.iter().enumerate() {
+            let mut ordered = scene.ordered_clears(forward);
+            for (index, capture) in scene.world.captures.iter().enumerate() {
                 let frame = face(base, capture, side, size);
-                let view = scene.reflected(&frame, targets);
+                let mut view = scene.reflected(&frame, targets);
+                view.clears = ordered;
                 let current = run(scene, &view, faces, encoder, &steps)?.unwrap_or(0);
                 let post = Post { gpu: scene.gpu, targets: faces, frame: &view.frame, sky: &scene.sky.group };
                 let index = index as u32;
@@ -172,7 +176,10 @@ impl Captured {
                 post.run(encoder, "capture color", &self.color, &color, &[&faces.images[current]], CLEARED);
                 let distance = captures.face(index, 1, side as u32, 0);
                 post.run(encoder, "capture distance", &self.distance, &distance, &[&faces.normal, &faces.depth_view], CLEARED);
+                ordered = view.clears;
             }
+        }
+        for index in 0..scene.world.captures.len() {
             self.blur(scene, captures, encoder, index as u32);
         }
         Ok(())

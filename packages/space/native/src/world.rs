@@ -29,6 +29,9 @@ pub(crate) struct World {
     pub(crate) shaders: Vec<ShaderCall>,
     #[serde(default)]
     pub(crate) passes: Vec<CameraPass>,
+    /// Centers of transparent rows in main view order, for sorting secondary views.
+    #[serde(default)]
+    pub(crate) clear_centers: Vec<[f64; 3]>,
     pub(crate) sky: Option<Sky>,
     pub(crate) picture: Option<PictureSky>,
     pub(crate) fog: Option<Fog>,
@@ -239,7 +242,6 @@ pub(crate) struct CameraPass {
     pub(crate) mirrored: bool,
     pub(crate) exclude: Vec<u32>,
     pub(crate) readers: Vec<u32>,
-    pub(crate) clear_order: Vec<u32>,
     pub(crate) outputs: Vec<PassOutput>,
 }
 

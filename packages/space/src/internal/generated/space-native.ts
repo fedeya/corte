@@ -16,6 +16,8 @@ interface World {
   lights: Array<Lamp>
   shaders: Array<ShaderCall>
   passes: Array<CameraPass>
+  /** Centers of transparent rows in main view order, for sorting secondary views. */
+  clearCenters: Array<[number, number, number]>
   sky: Sky | null
   picture: PictureSky | null
   fog: Fog | null
@@ -89,7 +91,6 @@ interface CameraPass {
   mirrored: boolean
   exclude: Array<number>
   readers: Array<number>
-  clearOrder: Array<number>
   outputs: Array<PassOutput>
 }
 

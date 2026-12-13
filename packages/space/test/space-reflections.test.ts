@@ -398,3 +398,31 @@ it.effect.skipIf(!spaceReady)("keeps a group's local lighting when a mirror fade
     expect(near(base, yield* render({ ...wall, reflections: { kind: "mirror", strength: 0 } }))).toBe(true)
   }).pipe(Effect.provide(services)),
 )
+
+it.effect.skipIf(!spaceReady)("composites overlapping panes from the cube face, even behind the main camera", () =>
+  Effect.gen(function* () {
+    // The eye looks down -Z. The ball sees the panes behind the eye along +Z.
+    const pane = (z: number, color: string): Space.Thing => ({
+      mesh: "wall",
+      position: [0, 0, z],
+      rotation: [0, 180, 0],
+      color,
+      material: { unlit: true, opacity: 0.8 },
+    })
+    const render = (front: string, back: string) =>
+      drawn(world({ things: [ball()], reflections: "surroundings", around: [pane(6, front), pane(7, back)] }))
+    const redFront = yield* render("red", "blue")
+    const blueFront = yield* render("blue", "red")
+    const center = (width * (height / 2) + width / 2) * 4
+    const difference = (image: Uint8Array) => (image[center] ?? 0) - (image[center + 2] ?? 0)
+    expect(difference(redFront)).toBeGreaterThan(50)
+    expect(difference(blueFront)).toBeLessThan(-50)
+
+    // A transmitting pane has to read the white layer after it has been drawn.
+    const glass = { ...pane(6, "red"), material: { transmission: 1, roughness: 0, ior: 1.5 } }
+    const tinted = yield* drawn(
+      world({ things: [ball()], reflections: "surroundings", around: [glass, pane(7, "white")] }),
+    )
+    expect(difference(tinted)).toBeGreaterThan(50)
+  }).pipe(Effect.provide(services)),
+)

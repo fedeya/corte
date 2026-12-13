@@ -4,7 +4,7 @@ use super::post::{Kit, Post};
 use super::{CLEARED, Scene, Step, run};
 use crate::failure;
 use crate::gpu::COLOR;
-use crate::layout::{FrameUniform, Instance};
+use crate::layout::FrameUniform;
 
 use crate::targets::Targets;
 use crate::world::{CameraPass, World};
@@ -59,14 +59,12 @@ impl Outputs {
             .collect()
     }
 
-    #[allow(clippy::too_many_arguments)]
     pub(super) fn draw(
         &self,
         scene: &Scene,
         targets: &Targets,
         encoder: &mut wgpu::CommandEncoder,
         camera: &CameraPass,
-        instances: &[Instance],
         base: &FrameUniform,
         outputs: &[Image],
     ) -> Result<()> {
@@ -84,7 +82,7 @@ impl Outputs {
             capture_read: 0.0,
             ..*base
         };
-        let view = scene.camera(&frame, targets, camera, instances)?;
+        let view = scene.camera(&frame, targets, camera);
         let wants = |channel| camera.outputs.iter().any(|out| out.channel == channel);
         let color = wants("color");
         let batches = &view.clears.as_ref().unwrap_or(&scene.clears).batches;

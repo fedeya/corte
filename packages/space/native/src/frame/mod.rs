@@ -484,7 +484,7 @@ impl Stage {
                 main.remove(0);
             }
             for camera in &world.passes {
-                gpu.passes.cameras.draw(&scene, targets, &mut encoder, camera, &exposure.instances, &frame, &outputs)?;
+                gpu.passes.cameras.draw(&scene, targets, &mut encoder, camera, &frame, &outputs)?;
             }
             if !world.captures.is_empty() {
                 gpu.passes.captures.draw(&scene, targets, &mut encoder, &frame)?;
