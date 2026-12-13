@@ -100,6 +100,7 @@
   "devDependencies": {
     "@corte/cli": "workspace:*",
     "@corte/core": "workspace:*",
+    "@corte/kit": "workspace:*",
     "@corte/skia": "workspace:*",
     "@effect/platform-bun": "4.2.0",
     "effect": "4.2.0",

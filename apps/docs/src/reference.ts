@@ -10,7 +10,7 @@ export const Kind = Schema.Literals(["function", "class", "interface", "type", "
 export type Kind = typeof Kind.Type
 
 /** Where a module goes in the sidebar: its barrel comment's `@category`. */
-export const Group = Schema.Literals(["authoring", "rendering"])
+export const Group = Schema.Literals(["authoring", "kit", "rendering"])
 export type Group = typeof Group.Type
 
 /** One export: its signature, and its TSDoc as Markdown. */

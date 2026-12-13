@@ -141,6 +141,7 @@
       "devDependencies": {
         "@corte/cli": "workspace:*",
         "@corte/core": "workspace:*",
+        "@corte/kit": "workspace:*",
         "@corte/skia": "workspace:*",
         "@effect/platform-bun": "4.2.0",
         "effect": "4.2.0",
@@ -166,6 +167,14 @@
         "onnxruntime-node",
         "phonemizer",
       ],
+    },
+    "packages/kit": {
+      "name": "@corte/kit",
+      "version": "0.0.0",
+      "dependencies": {
+        "@corte/core": "workspace:*",
+        "effect": "4.2.0",
+      },
     },
     "packages/natives/native-darwin-arm64": {
       "name": "corte-native-darwin-arm64",
@@ -252,6 +261,8 @@
     "@corte/core": ["@corte/core@workspace:packages/core"],
 
     "@corte/docs": ["@corte/docs@workspace:apps/docs"],
+
+    "@corte/kit": ["@corte/kit@workspace:packages/kit"],
 
     "@corte/skia": ["@corte/skia@workspace:packages/skia"],
 

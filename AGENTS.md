@@ -10,27 +10,30 @@ the same reason, they suit agents: a view is a pure function of its inputs, and 
 what a film needs are in the types, so the type checker tells an agent what it got wrong before a
 render does.
 
-This is a Bun workspace. Code lives in private packages — `packages/core` (`@corte/core`, the
-library), `packages/cli` (`@corte/cli`, the `corte` command) and `packages/skia` (`@corte/skia`)
-— that tsdown bundles into the one published package, `packages/corte` (`corte-video`, the name
-npm has it by until `corte` is granted; its command is `corte`). Examples, tests and benchmarks
-import `corte-video` by package name. Use `bun install --frozen-lockfile`,
-`bun run check`, `bun run lint`, `bun run test`, and `bun run build` plus `bun run pack:check`
-when touching exports; `bun run format` formats. Fix what the lint reports rather than turn a rule
-off; `oxlint.config.ts` says why each rule it changes is changed. Every public module is a namespace of `corte-video` and its own PascalCase entry point
-(`corte-video/Movie`), as in Effect: a new one needs an export in `@corte/core`'s `package.json` and
-`src/index.ts`, and a facade in `packages/corte/src`.
+This is a Bun workspace. tsdown bundles four private packages into `packages/corte` —
+Core (`@corte/core`), editable recipes (`@corte/kit`), the command (`@corte/cli`) and the
+Skia renderer (`@corte/skia`). The published package is `corte-video` until npm grants
+`corte`. Its command is `corte`. Examples, tests and benchmarks import `corte-video` by name.
+Use `bun install --frozen-lockfile`, `bun run check`, `bun run lint`, `bun run test`,
+and `bun run build` plus `bun run pack:check` when touching exports. `bun run format` formats.
+Fix what the lint reports rather than turn a rule off. `oxlint.config.ts` explains its rules.
+
+Every public module is a namespace of `corte-video` and its own PascalCase entry point
+(`corte-video/Movie`), as in Effect. Add a module to its owner's `package.json` and `src/index.ts`,
+then to `packages/corte/package.json` and `packages/corte/src`. For a recipe, follow
+[`packages/kit`](packages/kit). Within Kit, import public Core modules by path
+(`@corte/core/Sound`). The [workspace tests](tests/kit.test.ts) check that boundary.
 
 Put a package's TypeScript tests in its `test/` directory. Site tests sit beside their
 components. Use the root `tests/` for checks of repository tooling, examples and contracts
 between packages, and for fixtures and helpers shared across suites. From the root,
 `bun run test` runs everything and `bun run test --project core` runs one Vitest project.
-The project names are `core`, `cli`, `skia`, `corte`, `docs` and `workspace`.
+The project names are `core`, `kit`, `cli`, `skia`, `corte`, `docs` and `workspace`.
 
 The API reference is built from the TSDoc, as Effect's is: `scripts/api.ts` runs in
 `bun run check` and fails on what's missing. Every export needs a comment with a `@category`, as
 Effect names them where they fit (`constructors`, `models`, `errors`, …), and every module a
-summary on its `export * as` in `src/index.ts`, with `@category authoring` or `rendering` for the
+summary on its `export * as` in `src/index.ts`, with `@category authoring`, `kit` or `rendering` for the
 sidebar. Comments are Markdown; each `ts` block in one is an example, type-checked as a module of
 its own that imports `corte-video`, so write it whole, imports included. The guides in
 `apps/docs/src/content` are checked the same way.

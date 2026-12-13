@@ -10,7 +10,7 @@ import {
   type Entry,
   FontCatalog,
   type FontFamily,
-  type Group,
+  Group,
   importsOf,
   type Kind,
   Module,
@@ -23,11 +23,6 @@ import docs from "./docs.module.css"
 import styles from "./ReferencePage.module.css"
 
 const moduleHref = (slug: string) => SiteRoute.print(SiteRoute.Reference({ params: { module: slug } }))
-
-const groups = [
-  { title: "Authoring", group: "authoring" },
-  { title: "Rendering", group: "rendering" },
-] satisfies ReadonlyArray<{ readonly title: string; readonly group: Group }>
 
 // Categories are written as Effect writes them, `motion blur`; a heading starts with a capital.
 const heading = (category: string) => `${category.charAt(0).toUpperCase()}${category.slice(1)}`
@@ -167,9 +162,9 @@ export const referencePage = (data: unknown) => {
           .class(docs.sidebar)
           .attr("aria-label", "API reference")
           .children(
-            ...groups.map(({ title, group }) =>
+            ...Group.literals.map((group) =>
               h.div.children(
-                h.p.class(docs.sidebarTitle).children(title),
+                h.p.class(docs.sidebarTitle).children(heading(group)),
                 h.ol.children(
                   ...modules
                     .filter((entry) => entry.group === group)

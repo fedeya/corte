@@ -1,1 +1,1 @@
-export * from "@corte/core/Look"
+export * from "@corte/kit/Look"

@@ -5,7 +5,14 @@ option and field, read the types, `node_modules/corte-video/<Module>.d.ts` (thei
 the reference, with examples), or let the type checker say (`bunx tsc` with the template's
 `tsconfig.json`). For a command's flags and what its JSON holds, `bunx corte <command> --help`.
 Import every module from `"corte-video"`:
-`import { Animation, Assets, Captions, Cut, Easing, ElevenLabs, Film, Foley, Footage, Futz, GoogleFonts, Kinematics, Mix, Moment, Movie, Pixels, Replay, Rig2D, Scene, Sound, Space, Speech, Tempo, Transition, Video, VideoUI } from "corte-video"`.
+`import { Animation, Assets, Captions, Cut, Easing, ElevenLabs, Film, Foley, Footage, Futz, GoogleFonts, Kinematics, Look, Mix, Moment, Movie, Pixels, Replay, Rig2D, Scene, Sound, Space, Speech, Tempo, Transition, Video, VideoUI } from "corte-video"`.
+
+The **Kit** section of the API reference collects editable recipes. Play a sound with
+`Sound.play(Foley.chime(), { filters: Futz.radio() })` or give a layer
+`filters: Look.grain(h.reads.time)` with `reads: { time: Video.Time }`. Import all three
+from `corte-video`. To change the recipe itself, see
+[the Kit sources](https://github.com/fedeya/corte/tree/main/packages/kit/src) and use
+`corte-video/Sound`, `corte-video/Mix` and the other public modules in your film.
 
 ## Contents
 

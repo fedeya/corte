@@ -1,5 +1,4 @@
-import type { Time } from "./internal/level.ts"
-import * as Mix from "./mix.ts"
+import * as Mix from "@corte/core/Mix"
 
 // A catalog of what a sound or a line goes through, as `Foley` is of sound effects: a voice on the
 // phone, in a hall, out of a monster. Each is a chain of `Mix` filters, a function of its options,
@@ -25,7 +24,7 @@ export interface Speaker {
  */
 export interface Acoustics {
   /** How long its space rings, in words, as `"2 seconds"`. */
-  readonly tail?: Time | undefined
+  readonly tail?: Parameters<typeof Mix.reverb>[0]["tail"] | undefined
   readonly wet?: number | undefined
 }
 

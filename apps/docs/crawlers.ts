@@ -7,7 +7,7 @@ import { shownOf } from "./content.ts"
 import { type Beat, films as agentFilms, loop, page as agentsPage, sections } from "./src/agents.ts"
 import { departments, page as featuresPage, tabs } from "./src/features.ts"
 import { GuideFrontmatter, GuideIslands } from "./src/markdown.ts"
-import { inlineMarkdown, ReferenceJson } from "./src/reference.ts"
+import { Group, inlineMarkdown, ReferenceJson } from "./src/reference.ts"
 import { SiteRoute } from "./src/routes.ts"
 
 // The files a crawler or an agent asks a site for, written once its pages are prerendered:
@@ -121,7 +121,7 @@ const write = Effect.fnUntraced(function* (options: Options & { readonly root: s
     "",
     ...guides.map((guide) => `- [${guide.title}](${guideMarkdown(guide.slug)}): ${guide.summary}`),
     "",
-    ...(["authoring", "rendering"] as const).flatMap((group) => [
+    ...Group.literals.flatMap((group) => [
       `## API reference: ${group}`,
       "",
       ...modules

@@ -1,0 +1,17 @@
+{
+  "name": "@corte/kit",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "sideEffects": false,
+  "exports": {
+    ".": "./src/index.ts",
+    "./Foley": "./src/foley.ts",
+    "./Futz": "./src/futz.ts",
+    "./Look": "./src/look.ts"
+  },
+  "dependencies": {
+    "@corte/core": "workspace:*",
+    "effect": "4.2.0"
+  }
+}
