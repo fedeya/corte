@@ -217,6 +217,74 @@ Use `h.path.source(svgPathData)` for a path with its own layout box. Pass the va
 
 Use `Scene.PathCommand` to create steps from data. Pass `waypoints.map(Scene.PathCommand.LineTo)` to `.append()` to continue from the current point. For a complete `Scene.PathCommands` list, begin with `Scene.PathCommand.MoveTo(start)` and pass it to `h.path.commands(...)`. `Schema.Array(Scene.PathCommand)` can decode imported fragments before you append them.
 
+## Frame a drawing or a piece of footage
+
+`h.camera.frame(target).children(...)` fits the target in the camera, centered and without stretching. It clips its children at the viewport, which fills its room by default. Give it `.geometry(...)` for a smaller viewport or two cameras side by side. Draw a title or outline outside the camera to keep its size as the camera moves.
+
+Here the camera arrives before typing starts, holds on the space the finished command will occupy and pulls back over the last second. The same region locates a two-pixel outline.
+
+```ts
+import { Assets, Camera, Video } from "corte-video"
+
+const terminal = Assets.video("terminal", new URL("./terminal.mp4", import.meta.url))
+
+export const Command = Video.view({
+  name: "Command",
+  reads: { time: Video.Time },
+  view: (h) => {
+    const screen = Video.ref(h.id("screen"))
+    const wide = screen.region()
+    const command = screen.region({ left: 54, top: 561, right: 1314, bottom: 593 })
+    const [a, b, c, d] = command.corners
+    const typing = "1.2 seconds"
+    const plan = Camera.start(wide)
+      .to(Camera.fit(command, { padding: 48 }), { end: typing, length: "0.6 seconds" })
+      .to(wide, { last: "1 second" })
+
+    return h.group.children(
+      h.camera.frame(plan, h.reads.time).children(
+        h.video.id(screen.id).source(terminal).time(h.reads.time.age)
+          .geometry({ width: "fill", height: "fill" }),
+      ),
+      h.path.moveTo(a).lineTo(b).lineTo(c).lineTo(d).closePath()
+        .style({ stroke: { paint: "gold", width: 2 } }),
+    )
+  },
+})
+```
+
+- `ref.box()` follows a drawing's layout box, even as it moves or changes size. `box({ padding: 8 })` expands it by eight local pixels **before** transforms. `Camera.fit(target, { padding: 48 })` reserves at least 48 viewport pixels on each side **after** zoom. To center above captions, use `{ padding: { bottom: 160 } }`.
+- `ref.region(rect)` follows pixels of an image, video or nested film. Measure the original once with `corte find`. Use `ref.point({ x: "center", y: "end" }, { region: rect })` for a label below it. `region()` takes the visible picture without letterboxing. A rectangle that `cover` crops, even partly, fails: switch to `contain` or pick a visible rectangle.
+- `Camera.fixed({ left, top, right, bottom })` holds a rectangle in the camera's own layout coordinates. A drawing can move through it without moving the frame.
+
+Moves use `Video.Window` and ease in and out by default. Moves may touch; overlapping or out-of-order moves fail. During a move both targets must be inside the camera. Between moves only the held target must be there.
+
+### Direct the movement
+
+Pass `{ easing: Easing.linear }` as the third argument of `.to` to move between stationary layout centers at a constant speed and change zoom by a constant ratio per second. To start panning before zooming, give each its own curve. Here the zoom waits for the first quarter of the push.
+
+```ts
+import { Camera, Easing, Scene } from "corte-video"
+
+const delayed = Easing.piecewise([
+  [0, 0],
+  [0.25, 0],
+  [1, 1, Easing.easeInOut],
+])
+
+export const follow = (wide: Scene.FrameTarget, command: Scene.FrameTarget) =>
+  Camera.start(wide)
+    .to(command, { length: "1 second" }, {
+      anchor: "to",
+      easing: { pan: Easing.easeInOut, zoom: delayed },
+    })
+    .to(wide, { last: "1 second" }, { anchor: "from" })
+```
+
+By default, pan moves between the targets' layout centers. Zooming also moves an off-center subject on screen. Use `anchor` when the **subject's on-screen movement** should follow the pan curve instead. The command is the destination on the way in (`"to"`) and the starting point on the way out (`"from"`). On each frame the camera finds the command's center in both framings, including their margins, and moves it between those screen positions. This can reveal an edge of the recording, especially if the zoom waits.
+
+Across a cut, build the plan with each shot's local references and use the same film marks for a move that spans the cut. To match scale on two same-size recordings drawn the same way, keep the source rectangle's dimensions and change only its position. Fitting two independently measured text boxes instead can change the zoom. Check `layout[].camera` in `corte inspect --json` for the center, zoom and viewport.
+
 ## Measure and trim a path
 
 Decode `Path.Path` when preparing a shot. It reads SVG path data and requires positive finite length. Pass the resulting path directly to `h.path.source(...)`. Passing a string directly to `source` checks the SVG syntax when the view builds its scene. The `.d()` alias takes the string form.

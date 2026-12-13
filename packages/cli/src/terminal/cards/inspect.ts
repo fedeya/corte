@@ -120,6 +120,7 @@ export const inspect = <M>(h: Tui.H<M>, facts: typeof Inspect.Type, width: numbe
   ),
   Tui.blank(h),
   ...tree(h, facts.root),
+  ...(facts.cameras ?? []).flatMap((camera) => Tui.wrapped(h, width, [], 0, camera, (row) => Tui.value(h, row))),
   ...(facts.unfit.length === 0
     ? []
     : [

@@ -1,3 +1,4 @@
+import * as Cause from "effect/Cause"
 import type * as Component from "effect/ui/Component"
 import type * as View from "effect/ui/View"
 import type * as Schema from "effect/Schema"
@@ -45,15 +46,17 @@ export {
  */
 export interface DrawingRef {
   readonly id: string
-  /** A point along each axis of the target box. An offset is in the target's own pixels. */
+  /** A point along each axis of the target box or fitted source region. An offset is in
+   * layout pixels before the target's transforms. */
   readonly point: (
     point: Scene.AnchorRef["point"],
-    options?: { readonly offset?: Scene.Translation },
+    options?: Pick<Scene.AnchorRef, "region" | "offset">,
   ) => Scene.AnchorRef
   /** Corners in top-left, top-right, bottom-right, bottom-left order, before the target turns. */
-  readonly box: (options?: { readonly padding?: number }) => {
-    readonly corners: readonly [Scene.AnchorRef, Scene.AnchorRef, Scene.AnchorRef, Scene.AnchorRef]
-  }
+  readonly box: (options?: { readonly padding?: number }) => Scene.AnchorBox
+  /** Part of an image, video or nest in source pixels, or its whole visible picture without the letterbox.
+   * A given region must fit inside the picture and survive `cover` cropping. */
+  readonly region: (...args: [] | [rect: Scene.Region]) => Scene.AnchorBox
 }
 
 /**
@@ -71,20 +74,28 @@ export const ref = (id: string): DrawingRef => {
     _tag: "AnchorRef",
     id,
     point,
+    ...(options?.region === undefined ? {} : { region: options.region }),
     ...(options?.offset === undefined ? {} : { offset: options.offset }),
   })
-  return {
-    id,
-    point,
-    box: ({ padding = 0 } = {}) => ({
-      corners: [
-        point({ x: "start", y: "start" }, { offset: { x: -padding, y: -padding } }),
-        point({ x: "end", y: "start" }, { offset: { x: padding, y: -padding } }),
-        point({ x: "end", y: "end" }, { offset: { x: padding, y: padding } }),
-        point({ x: "start", y: "end" }, { offset: { x: -padding, y: padding } }),
-      ],
-    }),
+  const box: DrawingRef["box"] = ({ padding = 0 } = {}) => ({
+    corners: [
+      point({ x: "start", y: "start" }, { offset: { x: -padding, y: -padding } }),
+      point({ x: "end", y: "start" }, { offset: { x: padding, y: -padding } }),
+      point({ x: "end", y: "end" }, { offset: { x: padding, y: padding } }),
+      point({ x: "start", y: "end" }, { offset: { x: -padding, y: padding } }),
+    ],
+  })
+  const region: DrawingRef["region"] = (...args) => {
+    const region = args.length === 0 ? "picture" : args[0]
+    if (region === undefined) {
+      throw new Cause.IllegalArgumentError(
+        "Choose a source rectangle before calling region(rect), or use region() for the whole picture",
+      )
+    }
+    const corner = (x: Scene.Point, y: Scene.Point) => point({ x, y }, { region })
+    return { corners: [corner("start", "start"), corner("end", "start"), corner("end", "end"), corner("start", "end")] }
   }
+  return { id, point, box, region }
 }
 
 /**

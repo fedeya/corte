@@ -198,7 +198,14 @@ export interface Pixels extends Box {
   readonly inputs?: ReadonlyArray<PixelsInput> | undefined
 }
 
+export interface Camera {
+  readonly center: Point
+  readonly zoom: number
+  readonly viewport: Scene.Viewport
+}
+
 export interface Group {
+  readonly camera?: Camera
   readonly deformation?: (typeof Grid.Encoded | { readonly projection: Projection }) & {
     readonly width: number
     readonly height: number

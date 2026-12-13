@@ -66,7 +66,7 @@ export const Board = Video.view({
 
 Leave the return type off. If you annotate it as `Video.Content`, callers can no longer chain methods like `.style()` on the result.
 
-TypeScript checks the tags of builders you pass directly, including those returned by a view function. A label takes text and spans, a span takes text, and a mask belongs in a group or layer. Preview and export check the actual nodes returned by components and slots.
+TypeScript checks the tags of builders you pass directly, including those returned by a view function. A label takes text and spans, a span takes text, and a mask belongs in a group, layer or camera. Preview and export check the actual nodes returned by components and slots.
 
 Effect UI's `.forward()` keeps the inner builder available for more styling. If the wrapper changes what the parent sees, finish the builder with `View.build` before placing it.
 

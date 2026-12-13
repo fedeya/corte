@@ -14,6 +14,7 @@ import * as SvgPath from "../internal/path-data.ts"
 import type * as Scene from "../scene.ts"
 import type * as Metrics from "../text/metrics.ts"
 import * as Anchors from "./anchors.ts"
+import { sides } from "./padding.ts"
 import * as Drawn from "./drawn.ts"
 import * as Geometry from "./geometry.ts"
 import { profile } from "../internal/stroke.ts"
@@ -34,6 +35,8 @@ import { layoutText, runMatrix } from "./text-lines.ts"
  * - `AspectWithoutSize`: an `aspect` with neither side given nor a room to fit.
  * - `MissingAnchor`, `DuplicateAnchor`, `AnchorCycle`, `AnchorTransform`: an attachment or path
  *   whose destination can't be resolved in this frame.
+ * - `UnavailableRegion`, `InvalidFraming`: a source region is missing or cropped, or the
+ *   camera can't fit its target in the viewport.
  *
  * @category errors
  */
@@ -48,6 +51,8 @@ export const LayoutProblem = Schema.Literals([
   "DuplicateAnchor",
   "AnchorCycle",
   "AnchorTransform",
+  "UnavailableRegion",
+  "InvalidFraming",
 ])
 export type LayoutProblem = typeof LayoutProblem.Type
 
@@ -219,12 +224,6 @@ const isShape = (node: Scene.Node) =>
 /** Whether it fills along an axis: said, or a shape without a size there. */
 const fills = (node: BoxNode, axis: Axis) =>
   node[axis] === "fill" || (isShape(node) && node[axis] === undefined && node.aspect === undefined)
-const sides = (padding: Scene.Padding | undefined) => {
-  if (padding === undefined) return { top: 0, right: 0, bottom: 0, left: 0 }
-  if (typeof padding === "number") return { top: padding, right: padding, bottom: padding, left: padding }
-  const { x = 0, y = 0 } = padding
-  return { top: padding.top ?? y, right: padding.right ?? x, bottom: padding.bottom ?? y, left: padding.left ?? x }
-}
 const least = (a: number | undefined, b: number | undefined) =>
   a === undefined ? b : b === undefined ? a : Math.min(a, b)
 const sum = (values: ReadonlyArray<number>) => values.reduce((total, value) => total + value, 0)
@@ -632,9 +631,10 @@ const layFrame = (frame: Scene.Frame, fonts: Metrics.Fonts, sizes: Sizes): Laid 
         boxes.set(node, box)
         const at = anchorRef(node.at)
         const namedSpans = node._tag === "Text" && node.runs?.some((run) => run.id !== undefined) === true
-        if (node.id !== undefined || at !== undefined || namedSpans) {
-          anchors.set(drawn, { _tag: "Box", id: node.id, box, where, at, pin: pinOf(node, sized) })
-          if (at !== undefined) hasReferences = true
+        const framing = node._tag === "Group" ? node.framing : undefined
+        if (node.id !== undefined || at !== undefined || namedSpans || framing !== undefined) {
+          anchors.set(drawn, { _tag: "Box", id: node.id, box, where, at, pin: pinOf(node, sized), framing })
+          if (at !== undefined || framing !== undefined) hasReferences = true
         }
       }
       sources.set(drawn, source)
@@ -817,7 +817,7 @@ const layFrame = (frame: Scene.Frame, fonts: Metrics.Fonts, sizes: Sizes): Laid 
         fit: "expand",
       })
       const children = hasReferences
-        ? Anchors.resolve(Drawn.Group(inside), anchors, boxes, sources, fail, paintLinkedPath, spansOf).children
+        ? Anchors.resolve(Drawn.Group(inside), anchors, boxes, sources, sizes, fail, paintLinkedPath, spansOf).children
         : inside.children
       return {
         _tag: "Pattern",
@@ -2093,7 +2093,9 @@ const layFrame = (frame: Scene.Frame, fonts: Metrics.Fonts, sizes: Sizes): Laid 
     : drawn._tag === "Group"
       ? drawn
       : Drawn.Group({ children: [drawn] })
-  const attached = hasReferences ? Anchors.resolve(top, anchors, boxes, sources, fail, paintLinkedPath, spansOf) : top
+  const attached = hasReferences
+    ? Anchors.resolve(top, anchors, boxes, sources, sizes, fail, paintLinkedPath, spansOf)
+    : top
   return {
     frame: Drawn.Frame({ width: frame.width, height: frame.height, root: attached }),
     errors,

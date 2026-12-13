@@ -71,6 +71,51 @@ const fake = (asked: Array<ReadonlyArray<string>>): Speech.Voice.Implementation 
 })
 
 describe("Film.nest", () => {
+  it.effect("retains source regions and their outside markers when a clip becomes a nested picture", () =>
+    Effect.gen(function* () {
+      const Detail = Video.view({
+        name: "Detail",
+        props: Schema.Struct({ clip: Footage.Clip }),
+        reads: { time: Video.Time },
+        view: (h) => {
+          const picture = Video.ref(h.id("picture"))
+          const quarter = picture.region({ left: 10, top: 10, right: 20, bottom: 20 })
+          return h.group
+            .style({ fill: "black" })
+            .children(
+              h.camera
+                .frame(quarter)
+                .children(
+                  h.video.id(picture.id).clip(h.props.clip, h.reads.time).geometry({ width: "fill", height: "fill" }),
+                ),
+              h.rect.geometry({ at: quarter.corners[0], width: 3, height: 3 }).style({ fill: blue }),
+            )
+        },
+      })
+      const film = Film.make({
+        video,
+        timeline: () =>
+          Effect.gen(function* () {
+            const cut = yield* colors
+            yield* Film.shot(
+              Detail,
+              Effect.gen(function* () {
+                const clip = yield* Footage.play(cut, { gain: 0 })
+                yield* Film.until(clip.end)
+                return { clip }
+              }),
+            )
+          }),
+      })
+      const prepared = yield* Film.prepare(film, undefined)
+      const { look } = yield* skiaOver(prepared.assets)
+      const { at } = yield* look(yield* prepared.sceneAt(Film.FrameIndex.make(0)))
+      expect(at(11, 1)).toEqual([0, 0, 255])
+      expect(at(29, 10)).toEqual([0, 255, 0])
+      expect(at(31, 10)).toEqual([0, 0, 0])
+    }).pipe(Effect.provide(services)),
+  )
+
   it.effect("is laid out once and drawn in each placement, from its own in point", () =>
     Effect.gen(function* () {
       const film = Film.make({
