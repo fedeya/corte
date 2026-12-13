@@ -29,11 +29,11 @@ const foxAt = (now: Video.Now, walk: Moment.Range): Entry => {
     .mesh(models.fox)
     .position(position)
     .rotation([0, lerp(foxFacing(enter, stop), foxFacing(stop, [0, 0, 0]), turned), 0])
-    .pose({
-      animation: Video.within(now, walk)
+    .animation(
+      Video.within(now, walk)
         ? { clip: "Walk", time: now.age }
         : { clip: "Survey", time: Math.max(0, Video.since(now, walk.end)) },
-    })
+    )
 }
 
 /**
@@ -164,7 +164,7 @@ const FinOutro = (h: Video.H, now: Video.Now, lunge: Moment.Moment, bite: Moment
     .mesh(models.fox)
     .position(position)
     .rotation([0, lerp(foxFacing(stop, [0, 0, 0]), foxFacing(stop, cubeNearFox), look), 0])
-    .pose({ animation: lunged < 0 ? { clip: "Survey", time: now.age + 8.7 } : { clip: "Run", time: lunged } })
+    .animation(lunged < 0 ? { clip: "Survey", time: now.age + 8.7 } : { clip: "Run", time: lunged })
   const camera: Space.Camera = {
     position: lerp3([3.3, 0.6, 0.45], [3.05, 0.5, 0.7], now.age * 0.3),
     target: lerp3([1.55, 0.45, 1.5], [1.75, 0.3, 1.75], look),

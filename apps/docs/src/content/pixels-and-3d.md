@@ -834,7 +834,24 @@ The car is lacquered and its tires are rubber: what `material` says reaches ever
 
 A glTF clip can move a whole object, a pivot with children or a skeleton. Sample it at `time` seconds. By default the clip loops. Give it `loop: false` to hold its first and last poses outside the clip, for example to leave a lid open.
 
-A node edit replaces just the fields it names after the clip plays. Position is relative to the parent in the file's units, before sizing. Rotation is in degrees around x, then y, then z. Hiding a node hides its descendants too. A second `.pose` merges edits by node and field and replaces the animation when supplied.
+Use `.animation` to sample a clip and `.nodes` to direct individual parts. Either works on its own.
+
+```ts
+import { Space } from "corte-video"
+
+const laptop = Space.file(new URL("./laptop.glb", import.meta.url))
+
+export const open = (seconds: number) =>
+  Space.tags.mesh(laptop)
+    .animation({ clip: "Open", time: seconds, loop: false })
+    .nodes({ Keyboard: { visible: false } })
+```
+
+A node edit replaces just the fields it names after the clip plays. Position is relative to the parent in the file's units, before sizing. Rotation is in degrees around x, then y, then z. Hiding a node hides its descendants too. Calling `.animation` again replaces the whole clip sample, including the loop setting. Repeated `.nodes` calls merge edits by name and field.
+
+To let the clip control a joint again, use `.nodes({ Head: { rotation: undefined } })`. This clears the rotation and keeps any other edits. Use `.nodes({ Head: undefined })` to clear every edit on that node, or `.animation(undefined)` to remove the clip and keep node edits.
+
+Use `.pose` to share these settings with a point query, for example to keep a label on the lid. It applies the same two methods for the fields you supply.
 
 ```ts
 import { Space } from "corte-video"
@@ -869,7 +886,7 @@ const Fox = Space.view({
       .environment({ light: { direction: [-0.4, 1, 0.5], shadow: { softness: 0.1 } } })
       .children(
         h.box.geometry({width:40,height:0.1,depth:40}).material({ color: "#7FA55A" }),
-        h.mesh(fox).position([-4 + seconds, 0, 0]).rotation([0, 90, 0]).pose({ animation: { clip: "Walk", time: seconds } }),
+        h.mesh(fox).position([-4 + seconds, 0, 0]).rotation([0, 90, 0]).animation({ clip: "Walk", time: seconds }),
       )
   },
 })

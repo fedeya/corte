@@ -60,11 +60,19 @@ const sample = (track: Track, time: number): ReadonlyArray<number> => {
 }
 
 type Edits = NonNullable<Pose["nodes"]>
-type Play = NonNullable<Pose["animation"]>
-type ExactEdits<E> = { [K in keyof E]: Types.NoExcessProperties<Edits[string], E[K]> }
+export type Play = NonNullable<Pose["animation"]>
+// keyof alone only sees fields common to every take in a union.
+type Keys<U> = U extends unknown ? keyof U : never
+type Exact<T, U> = Types.NoExcessProperties<T, Record<Keys<U>, never>>
+// Only the builders accept explicit removal. Shared poses contain resolved values.
+type Patch = { readonly [K in keyof Edits[string]]?: Edits[string][K] | undefined }
+export type NodeEdits = Readonly<Record<string, Patch | undefined>>
+export type AnimationInput<A> = A & (Exact<Play, NonNullable<A>> | undefined)
+export type NodeInput<E> = E & { [K in keyof E]: Exact<Patch, NonNullable<E[K]>> | undefined }
+type ExactEdits<E> = { [K in keyof E]: Exact<Edits[string], E[K]> }
 export type CheckedPose<P extends Pose> = P &
-  Types.NoExcessProperties<Pose, P> & {
-    readonly animation?: Types.NoExcessProperties<Play, NonNullable<P["animation"]>>
+  Exact<Pose, P> & {
+    readonly animation?: Exact<Play, NonNullable<P["animation"]>>
     readonly nodes?: ExactEdits<NonNullable<P["nodes"]>>
   }
 

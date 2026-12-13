@@ -4,7 +4,7 @@ import { definition } from "../scene/deformation.ts"
 import * as Result from "effect/Result"
 import * as Repetition from "./instances.ts"
 import type * as Copies from "../scene/instances.ts"
-import type { CheckedPose } from "../space/pose.ts"
+import type { AnimationInput, CheckedPose, NodeEdits, NodeInput, Play } from "../space/pose.ts"
 import type { Capture } from "../space/instances.ts"
 import * as Component from "effect/ui/Component"
 import * as View from "effect/ui/View"
@@ -154,7 +154,11 @@ interface Model<M extends Space.Mesh | Space.MeshFile, A = Empty, S = Empty>
   materials<const P extends Readonly<Record<string, Paint>>>(
     values: P & { [K in keyof P]: Types.NoExcessProperties<Paint, P[K]> },
   ): Model<M, A, Surfaces<S, P>>
-  /** Replace the animation when supplied and merge local edits by node and channel. */
+  /** Sample a clip at a time in seconds. Replace the whole sample or pass undefined to clear it. */
+  animation<const A extends Play | undefined>(value: AnimationInput<A>): this
+  /** Override local transforms and visibility after animation. Merge by node and field. Pass undefined to release either. */
+  nodes<const E extends NodeEdits>(value: NodeInput<E>): this
+  /** Apply the supplied animation and node edits as a single reusable value. */
   pose<const P extends Space.Pose>(value: CheckedPose<P>): this
 }
 interface Group<I extends Feed = never, R = never, Clock extends boolean = never>
@@ -349,11 +353,31 @@ export const vocabulary = (binding: Binding): Vocabulary => {
       const next = Record.map(values, paint)
       return this.prop("materials", Predicate.isObject(previous) ? Record.union(previous, next, fields) : next)
     }
-    pose({ animation, nodes }: Space.Pose) {
-      const next = animation === undefined ? this : this.prop("animation", animation)
-      if (nodes === undefined) return next
+    animation(value: Play | undefined) {
+      return value === undefined
+        ? View.withFields(this, { elementProps: Record.remove(this.elementProps, "animation") })
+        : this.prop("animation", value)
+    }
+    nodes(value: NodeEdits) {
       const previous = this.elementProps["nodes"]
-      return next.prop("nodes", Predicate.isObject(previous) ? Record.union(previous, nodes, fields) : nodes)
+      const next = new Map<string, unknown>(Predicate.isObject(previous) ? Object.entries(previous) : [])
+      for (const [name, edit] of Object.entries(value)) {
+        if (edit === undefined) {
+          next.delete(name)
+          continue
+        }
+        const merged = Record.filter(fields(next.get(name), edit), Predicate.isNotUndefined)
+        // Keep an explicitly named empty edit so a misspelled node still fails validation.
+        if (Record.isEmptyRecord(merged) && Object.keys(edit).length > 0) next.delete(name)
+        else next.set(name, merged)
+      }
+      return next.size === 0
+        ? View.withFields(this, { elementProps: Record.remove(this.elementProps, "nodes") })
+        : this.prop("nodes", Object.fromEntries(next))
+    }
+    pose({ animation, nodes }: Space.Pose) {
+      const next = animation === undefined ? this : this.animation(animation)
+      return nodes === undefined ? next : next.nodes(nodes)
     }
   }
   class Primitive extends Surface {

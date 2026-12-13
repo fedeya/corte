@@ -687,7 +687,7 @@ export const Swirl = Video.view({
   car paint `{ roughness: 0.5, metalness: 0.8, coat: {} }`, neon `{ emission: 4 }` with `bloom`,
   cel shading `{ toon: 3 }` with `outline`, clay `{ matte: true }` whatever else says it shines,
   under whatever coat it has.
-- Use `h.mesh(model).pose({ animation: { clip: "Open", time: seconds, loop: false }, nodes: { Lid: { rotation: [angle, 0, 0] } } })` for glTF. Clips loop by default. Node edits replace local channels after animation. Use `visible: false` to hide a subtree. Inspect `mesh.scene?.nodes` and `mesh.scene?.clips` on a mesh from `Space.read`. Share the same pose with `Space.nodePlacement(mesh, "Lid", pose)` for a point on the moving part, then apply the enclosing placements.
+- Use `h.mesh(model).animation({ clip: "Open", time: seconds, loop: false }).nodes({ Keyboard: { visible: false } })` for glTF. Either method works alone. Clips loop by default. Each animation replaces the previous one. Node edits merge by name and field and override local channels after animation. Use `visible: false` to hide a subtree. Clear a node edit with `.nodes({ Head: { rotation: undefined } })` to let the clip drive it again. Inspect `mesh.scene?.nodes` and `mesh.scene?.clips` on a mesh from `Space.read`. Share a `Space.Pose` between `h.mesh(mesh).pose(pose)` and `Space.nodePlacement(mesh, "Lid", pose)` for a point on the moving part, then apply the enclosing placements.
 - A glTF model is drawn as its materials say, part by part: its pictures, metal, roughness, glow,
   coat, alpha and sides. A thing's `.materials({ Tires: { matte: true, coat: { strength: 0 } } })`
   restyles the parts of one name, here rubber tires under a lacquered body's

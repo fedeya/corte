@@ -695,9 +695,12 @@ export type Material = typeof Material.Type
 
 const Field = Schema.Struct({ name: Schema.NonEmptyString, params: Schema.Json })
 /**
- * A model at a moment in a clip, with optional local node edits. Give the same
- * value to `h.mesh(model).pose(value)` and `Space.nodePlacement(model, name, value)`.
- * A later `.pose` replaces the clip if supplied and merges edits by node and field.
+ * A clip sample and local node edits for one copy of a model. Set either directly with
+ * `h.mesh(model).animation({ clip, time })` or `.nodes({ Lid: { visible: false } })`.
+ * Use `.pose(value)` to share both with `Space.nodePlacement(model, name, value)`.
+ * Each animation replaces the previous one. Node edits merge by name and field.
+ * A pose applies only the fields it supplies. On a builder, clear a clip with
+ * `.animation(undefined)` or release a channel with `.nodes({ Head: { rotation: undefined } })`.
  * Positions use the file's units before fitting. Rotations use degrees around x,
  * then y, then z. Scale is uniform or one factor per axis.
  *

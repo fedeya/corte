@@ -292,23 +292,34 @@ it.effect("checks computed drawing names and roles at capture and forgets replac
   }).pipe(Effect.provide(services)),
 )
 
-it.effect("merges node channels on one copy and replaces a clip without changing its sibling", () =>
+it.effect("composes animation and node setters with reusable poses without changing siblings", () =>
   Effect.gen(function* () {
     const model = Space.file("hinged.glb")
     const Hinges = Space.view({
       name: "Hinges",
       view: (h) => {
-        const closed = h
-          .mesh(model)
-          .pose({ animation: { clip: "Open", time: 0 }, nodes: { Hinge: { position: [1, 0, 0] } } })
-        return h.world
-          .camera(camera)
-          .children(
-            closed
-              .pose({ nodes: { Hinge: { rotation: [0, 0, 90] }, Base: { visible: false } } })
-              .pose({ animation: { clip: "Close", time: 1, loop: false } }),
-            closed,
-          )
+        const rest: Space.Pose = {
+          animation: { clip: "Open", time: 0, loop: false },
+          nodes: { Hinge: { position: [1, 0, 0] } },
+        }
+        const closed = h.mesh(model).pose(rest)
+        const animation = { clip: "Close", time: 1 }
+        const nodes = { Hinge: { rotation: [0, 0, 90] }, Base: { visible: false } } as const
+        const opened = closed.nodes(nodes).animation(animation)
+        return h.world.camera(camera).children(
+          opened,
+          closed.pose({ animation, nodes }),
+          h
+            .mesh(model)
+            .animation({ clip: "Open", time: 0, loop: false })
+            .nodes({ Hinge: { position: [1, 0, 0] }, Base: { visible: true } })
+            .pose({ animation })
+            .pose({ nodes }),
+          closed,
+          opened.nodes({ Hinge: { rotation: undefined }, Base: undefined }),
+          closed.animation(undefined).nodes({ Hinge: { position: undefined } }),
+          h.mesh(model),
+        )
       },
     })
     const Picture = Video.view({ name: "Picture", view: (h) => h.space(Hinges(h, {})) })
@@ -316,15 +327,18 @@ it.effect("merges node channels on one copy and replaces a clip without changing
     const screen = scene.root.children[0]
     if (screen?._tag !== "Pixels") return yield* Effect.die("Expected a world")
     const world = yield* Schema.decodeUnknownEffect(Space.World)(screen.params)
-    expect(world.things).toMatchObject([
-      {
-        animation: { clip: "Close", time: 1, loop: false },
-        nodes: { Hinge: { position: [1, 0, 0], rotation: [0, 0, 90] }, Base: { visible: false } },
-      },
-      { animation: { clip: "Open", time: 0 }, nodes: { Hinge: { position: [1, 0, 0] } } },
-    ])
-    expect(world.things[1] && "mesh" in world.things[1] && world.things[1].nodes).toEqual({
-      Hinge: { position: [1, 0, 0] },
+    const [direct, combined, mixed, original, released, reset, plain] = world.things
+    expect(released && "nodes" in released && released.nodes).toEqual({ Hinge: { position: [1, 0, 0] } })
+    expect(released && "animation" in released && released.animation).toEqual({ clip: "Close", time: 1 })
+    expect(reset).toEqual(plain)
+    expect(direct).toEqual(combined)
+    expect(direct).toEqual(mixed)
+    expect(direct && "animation" in direct && direct.animation).toEqual({ clip: "Close", time: 1 })
+    expect(direct && "nodes" in direct && direct.nodes).toEqual({
+      Hinge: { position: [1, 0, 0], rotation: [0, 0, 90] },
+      Base: { visible: false },
     })
+    expect(original && "animation" in original && original.animation).toEqual({ clip: "Open", time: 0, loop: false })
+    expect(original && "nodes" in original && original.nodes).toEqual({ Hinge: { position: [1, 0, 0] } })
   }).pipe(Effect.provide(services)),
 )

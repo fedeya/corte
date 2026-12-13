@@ -30,12 +30,39 @@ const Field = Space.view({
     h.instances.placements(things)
     const wrongClip = { animation: { clip: "Open", time: 0, loops: false } }
     const wrongNode = { nodes: { Lid: { visible: true, translation: [0, 1, 2] } } }
+    // @ts-expect-error The animation setter checks extracted values too.
+    h.mesh(cow).animation(wrongClip.animation)
+    // @ts-expect-error The node setter checks each node's fields.
+    h.mesh(cow).nodes(wrongNode.nodes)
+    // @ts-expect-error Sampling a clip requires a time.
+    h.mesh(cow).animation({ clip: "Open" })
+    // @ts-expect-error Removal applies to a builder, never a shared pose.
+    h.mesh(cow).pose({ nodes: { Lid: { rotation: undefined } } })
+    // @ts-expect-error A generated shape has no imported nodes.
+    void h.box.geometry({}).nodes
     // @ts-expect-error A clip takes loop, even in an extracted value.
     h.mesh(cow).pose(wrongClip)
     // @ts-expect-error A node takes position.
     h.mesh(cow).pose(wrongNode)
     // @ts-expect-error Projection accepts exactly the same controls.
     Space.nodePlacement(cow, "Lid", wrongNode)
+    const clips = { open: wrongClip.animation, close: { clip: "Close", time: 1 } }
+    const lids = { open: wrongNode.nodes.Lid, close: { visible: false } }
+    const choose = (take: keyof typeof clips) => {
+      // @ts-expect-error A typo on just one branch is still a typo.
+      h.mesh(cow).animation(clips[take])
+      // @ts-expect-error Check every variant of a node edit.
+      h.mesh(cow).nodes({ Lid: lids[take] })
+      // @ts-expect-error Shared poses check all clip variants.
+      h.mesh(cow).pose({ animation: clips[take] })
+      // @ts-expect-error Point queries check all node variants.
+      Space.nodePlacement(cow, "Lid", { nodes: { Lid: lids[take] } })
+      return h
+        .mesh(cow)
+        .animation(take === "open" ? { clip: "Open", time: 1, loop: false } : clips.close)
+        .nodes(take === "open" ? { Lid: { rotation: [0, 80, 0] } } : { Base: { visible: false } })
+    }
+    choose("open")
     // @ts-expect-error Choose a mesh before placing it.
     h.mesh()
     // @ts-expect-error A mesh takes exactly one model.
