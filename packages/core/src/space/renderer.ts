@@ -26,7 +26,7 @@ import type { Instances } from "./instances.ts"
 import * as M from "./math.ts"
 import { cameraFor, lampsFor } from "./scene-objects.ts"
 import { pose, paletteOf, localPlacement, type Posed } from "./pose.ts"
-import { materialOver, pieceOf, runsOf } from "./surfaces.ts"
+import { bindingOf, materialOver, pieceOf, runsOf } from "./surfaces.ts"
 
 // The adapter between Space and the GPU it draws on (`gpu.ts`). TypeScript places the things,
 // nested groups and all, poses their skeletons, works out the camera's matrices and the boxes the
@@ -285,8 +285,7 @@ const prepare = (
     const here = `${at}[${place}]`
     if ("variants" in thing) {
       const templates = new Map<string, Plan>()
-      const used = new Set<string>()
-      for (const row of thing.placements) if (M.coverage(row) > 0) used.add(row.variant)
+      const used = M.visibleVariants(thing.placements)
       if (used.size === 0) continue
       for (const [index, variant] of thing.variants.entries()) {
         if (used.has(variant.name)) {
@@ -302,7 +301,7 @@ const prepare = (
         return result
       }
       let total = 0
-      for (const row of thing.placements) if (M.coverage(row) > 0) total += selected(row.variant).count
+      for (const [name, copies] of used) total += selected(name).count * copies
       if (total === 0) continue
       count += total
       draws.push((parent, paint) =>
@@ -388,7 +387,7 @@ const prepare = (
       if (geometry !== undefined && last?.geometry !== geometry) last = warp(geometry, node)
       const { base, warped } = geometry === undefined || last === undefined ? (common ??= warp(staged)) : last
       const piece = warped === undefined ? original : { ...original, corners: cornersOf(warped, original.vertices) }
-      const override = piece.name === undefined || !Object.hasOwn(named, piece.name) ? undefined : named[piece.name]
+      const { override, call, layer } = bindingOf(thing, piece.name)
       const painted = override?.color ?? thing.color
       const color = painted === undefined ? piece.baseColor : M.linear(painted)
       const chosenTexture = override?.texture ?? thing.texture
@@ -441,8 +440,6 @@ const prepare = (
       }
       const outer = materialOver(override, thing.material)
       const material = materialOver(outer, piece.material)
-      const call = override?.shader === undefined ? thing.material?.shader : override.shader
-      const layer = override?.layer ?? thing.material?.layer
       const mode = 2 * frame.graph.layer(layer) + (material?.unlit === true ? 1 : 0)
       const shader = call ? bindShader(call, layer, pictures, frame, texture ?? piece.texture, here) : 0
       const bounded = expanded(piece, call?.maxDisplacement ?? 0)
@@ -1144,12 +1141,9 @@ export const stage = Effect.fnUntraced(function* (
           )),
       }
     })
-    let partIndex = 0
     for (const run of runs.success) {
-      const parts = mesh.scene?.parts
-      while (parts?.[partIndex] !== undefined && (parts[partIndex]?.to ?? 0) <= run.from) partIndex++
-      const part = parts?.[partIndex]
-      const geometry = locals?.[partIndex]
+      const part = run.part === undefined ? undefined : mesh.scene?.parts[run.part]
+      const geometry = run.part === undefined ? undefined : locals?.[run.part]
       const local = geometry?.mesh
       const original: Array<number> = []
       const piece =

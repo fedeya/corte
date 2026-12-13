@@ -139,7 +139,7 @@ const shapesIn = (shot: Shot) => {
       } else if ("things" in part) {
         if (M.visibleCopies(part) > 0) visit(part.things)
       } else {
-        const used = new Set(part.placements.filter((row) => M.coverage(row) > 0).map((row) => row.variant))
+        const used = M.visibleVariants(part.placements)
         for (const variant of part.variants) if (used.has(variant.name)) visit(variant.things)
       }
     }

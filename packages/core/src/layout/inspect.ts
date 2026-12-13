@@ -1,8 +1,9 @@
 import * as Result from "effect/Result"
 import type { SampledClip } from "../space/animation.ts"
 import { cameraFor, lampsFor, type Lamp } from "../space/scene-objects.ts"
-import { pose } from "../space/pose.ts"
-import { runsOf } from "../space/surfaces.ts"
+import { pose, type Posed } from "../space/pose.ts"
+import { visibleCopies, visibleVariants } from "../space/math.ts"
+import { bindingOf, runsOf } from "../space/surfaces.ts"
 import * as Pass from "../space/pass.ts"
 import { InvalidPartError } from "../space/errors.ts"
 import type { Models } from "../space/resources.ts"
@@ -82,6 +83,25 @@ interface MorphSummary {
   readonly targets: ReadonlyArray<{ readonly name: string; readonly weight: number }>
 }
 
+// Count a shader once per effective surface, after filtering runs by their posed owner.
+// A material name may be shared by both visible and hidden parts of an imported mesh.
+const shaderSurfaces = (thing: Space.Thing, mesh: Space.Mesh | undefined, nodes: ReadonlyArray<Posed> | undefined) => {
+  const named = Object.values(thing.materials ?? {}).some(
+    (paint) => paint.shader !== undefined || paint.layer !== undefined,
+  )
+  if (!named && !thing.material?.shader) return []
+  if (!mesh) return [undefined]
+  const runs = runsOf(mesh)
+  if (Result.isFailure(runs)) return []
+  const surfaces = new Set<string | undefined>()
+  for (const run of runs.success) {
+    const part = run.part === undefined ? undefined : mesh.scene?.parts[run.part]
+    if (part !== undefined && nodes?.[part.node]?.visible === false) continue
+    surfaces.add(named ? run.name : undefined)
+  }
+  return surfaces
+}
+
 const spatialContents = (node: Scene.Node | undefined, models: Models | undefined) => {
   const world = node === undefined ? undefined : DrawnBy.worlds.get(node)
   if (world === undefined) return {}
@@ -124,7 +144,7 @@ const spatialContents = (node: Scene.Node | undefined, models: Models | undefine
     if (Result.isFailure(lights)) poseIssues.push(lights.failure)
     else importedLights = lights.success
   }
-  const visit = (things: Space.World["things"], path: string, parent: number) => {
+  const visit = (things: Space.World["things"], path: string, parent: number, visible: number) => {
     things.forEach((thing, index) => {
       const at = `${path}[${index}]`
       if ("mesh" in thing) {
@@ -133,59 +153,40 @@ const spatialContents = (node: Scene.Node | undefined, models: Models | undefine
           paints(surface, `${at}.materials.${name}`, surface.shader)
         }
         const shape = thing.mesh
-        if (parent > 0) {
-          const base = thing.material?.shader
-          const overrides = thing.materials ?? {}
-          if (
-            Object.values(overrides).some((paint) => paint.shader !== undefined || paint.layer !== undefined) &&
-            typeof shape === "string"
-          ) {
-            const mesh = models?.(shape)
-            const runs = mesh && runsOf(mesh)
-            const surfaces = new Set(runs && Result.isSuccess(runs) ? runs.success.map((run) => run.name) : [undefined])
-            for (const surface of surfaces) {
-              const selected = surface === undefined ? undefined : overrides[surface]?.shader
-              const call = selected === undefined ? base : selected
-              const layer = (surface === undefined ? undefined : overrides[surface]?.layer) ?? thing.material?.layer
-              if (call) {
-                shaders.push({
-                  ...call,
-                  at,
-                  copies: parent,
-                  ...(layer ? { layer } : {}),
-                  ...(surface === undefined ? {} : { surface }),
-                })
-              }
+        const mesh = typeof shape === "string" && parent > 0 ? models?.(shape) : undefined
+        let nodes: ReadonlyArray<Posed> | undefined
+        if (mesh && (thing.nodes || thing.animation || mesh.scene?.nodes.some((n) => n.morphs))) {
+          const posed = pose(mesh, thing, at)
+          if (Result.isFailure(posed)) {
+            poseIssues.push(posed.failure)
+            return
+          }
+          nodes = posed.success.nodes
+          for (const clip of posed.success.animations) animations.push({ at, copies: parent, ...clip })
+          for (const [i, part] of (mesh.scene?.nodes ?? []).entries()) {
+            const current = posed.success.nodes[i]
+            if (part.morphs && current) {
+              morphs.push({
+                at,
+                copies: parent,
+                name: part.name,
+                visible: current.visible,
+                targets: part.morphs.map(({ name, weight }, j) => ({ name, weight: current.weights[j] ?? weight })),
+              })
             }
-          } else if (base) {
-            shaders.push({
-              ...base,
-              at,
-              copies: parent,
-              ...(thing.material?.layer ? { layer: thing.material.layer } : {}),
-            })
           }
         }
-        if (typeof shape === "string" && parent > 0) {
-          const mesh = models?.(shape)
-          if (mesh && (thing.nodes || thing.animation || mesh.scene?.nodes.some((n) => n.morphs))) {
-            const posed = pose(mesh, thing, at)
-            if (Result.isFailure(posed)) {
-              poseIssues.push(posed.failure)
-              return
-            }
-            for (const clip of posed.success.animations) animations.push({ at, copies: parent, ...clip })
-            for (const [i, part] of (mesh.scene?.nodes ?? []).entries()) {
-              const current = posed.success.nodes[i]
-              if (part.morphs && current) {
-                morphs.push({
-                  at,
-                  copies: parent,
-                  name: part.name,
-                  visible: current.visible,
-                  targets: part.morphs.map(({ name, weight }, j) => ({ name, weight: current.weights[j] ?? weight })),
-                })
-              }
+        if (visible > 0) {
+          for (const surface of shaderSurfaces(thing, mesh, nodes)) {
+            const { call, layer } = bindingOf(thing, surface)
+            if (call) {
+              shaders.push({
+                ...call,
+                at,
+                copies: visible,
+                ...(layer ? { layer } : {}),
+                ...(surface === undefined ? {} : { surface }),
+              })
             }
           }
         }
@@ -199,20 +200,22 @@ const spatialContents = (node: Scene.Node | undefined, models: Models | undefine
         }
         return
       }
+      // Batch totals describe the authored repetitions. Only visible copies bind shaders.
       const copies = parent * (thing.placements?.length ?? 1)
       if ("things" in thing) {
         if (thing.placements !== undefined) batches.push({ at, copies })
-        visit(thing.things, `${at}.things`, copies)
+        visit(thing.things, `${at}.things`, copies, visible * visibleCopies(thing))
       } else {
         const counts = Copies.counts(thing.placements, parent)
+        const active = visibleVariants(thing.placements)
         batches.push({ at, copies, ...byVariant(counts) })
         thing.variants.forEach(({ name, things }, i) =>
-          visit(things, `${at}.variants[${i}].things`, counts.get(name) ?? 0),
+          visit(things, `${at}.variants[${i}].things`, counts.get(name) ?? 0, visible * (active.get(name) ?? 0)),
         )
       }
     })
   }
-  visit(world.things, "things", 1)
+  visit(world.things, "things", 1, 1)
   const passes: Array<PassSummary> = []
   if (shaders.some((s) => s.passes)) {
     const graph = new Pass.Graph()

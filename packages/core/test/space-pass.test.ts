@@ -117,6 +117,84 @@ it.effect.skipIf(!spaceReady)("orders a chain of monitors and excludes a layer t
     expect(frame.at(48, 48)).toEqual([0, 255, 0])
   }).pipe(Effect.provide(services)),
 )
+it.effect.skipIf(!spaceReady)("plans only visible readers through nested batches and tinted variants", () =>
+  Effect.gen(function* () {
+    const front = panel.position([0, 0, 2]).material(copy.with({}, { feed: Space.pass("Front").color }))
+    const rear = panel.position([0, 0, 1]).material(copy.with({}, { feed: Space.pass("Rear").color }))
+    const film = yield* prepare(
+      Space.tags.world
+        .camera(camera)
+        .children(
+          Space.tags.instances.placements([{ opacity: 0 }]).children(Space.tags.group(rear)),
+          Space.tags.instances
+            .placements([{}, { opacity: 0 }])
+            .children(
+              Space.tags.instances
+                .variants({ front, rear })
+                .placements([
+                  { variant: "rear", tint: "#ffffff00" },
+                  { variant: "front" },
+                  { variant: "front", opacity: 0 },
+                ]),
+            ),
+          panel.material({ color: "lime" }),
+        ),
+    )
+    const { scene, layout } = yield* Movie.inspect(film, Film.FrameIndex.make(0))
+    const frame = yield* (yield* skiaOver(film.assets)).look(scene)
+    expect(frame.at(48, 48)).toEqual([0, 255, 0])
+    expect(layout.flatMap((n) => n.poseIssues ?? [])).toEqual([])
+    expect(layout.flatMap((n) => n.passes ?? []).map((p) => p.name)).toEqual(["Front"])
+    expect(layout.flatMap((n) => n.spatialBatches ?? []).map((b) => b.copies)).toEqual([1, 2, 6])
+    expect(layout.flatMap((n) => n.shaders ?? []).map((s) => s.copies)).toEqual([1])
+  }).pipe(Effect.provide(services)),
+)
+
+it.effect.skipIf(!spaceReady)("filters posed parts before selecting inherited and named camera inputs", () =>
+  Effect.gen(function* () {
+    const local = Space.plane()
+    const node = (name: string, parent: number): Space.ModelNode => ({
+      name,
+      parent,
+      translation: [0, 0, 0],
+      rotation: [0, 0, 0, 1],
+      scale: [1, 1, 1],
+    })
+    const mesh: Space.Mesh = {
+      ...Space.combine([
+        { name: "Screen", mesh: local },
+        { name: "Back", mesh: local },
+      ]),
+      scene: {
+        nodes: [node("Stand", -1), node("Panel", 0), node("Case", -1)],
+        parts: [
+          { node: 1, from: 0, to: 2, local },
+          { node: 2, from: 2, to: 4, local },
+        ],
+        clips: {},
+      },
+    }
+    const base = Space.tags
+      .mesh(mesh)
+      .position([0, 0, 1])
+      .material({ unlit: true })
+      .material(copy.with({}, { feed: Space.pass("Rear").color }))
+    const display = base.materials({ Screen: copy.with({}, { feed: Space.pass("Front").color }) })
+    for (const [model, expected] of [
+      [display.nodes({ Stand: { visible: false } }), ["Rear"]],
+      [display.nodes({ Case: { visible: false } }), ["Front"]],
+      [base.nodes({ Stand: { visible: false }, Case: { visible: false } }), []],
+    ] as const) {
+      const film = yield* prepare(Space.tags.world.camera(camera).children(model, panel.material({ color: "lime" })))
+      const { scene, layout } = yield* Movie.inspect(film, Film.FrameIndex.make(0))
+      const frame = yield* (yield* skiaOver(film.assets)).look(scene)
+      expect(frame.at(48, 48)).toEqual([0, 255, 0])
+      expect(layout.flatMap((n) => n.poseIssues ?? [])).toEqual([])
+      expect(layout.flatMap((n) => n.passes ?? []).map((p) => p.name)).toEqual(expected)
+    }
+  }).pipe(Effect.provide(services)),
+)
+
 it.effect.skipIf(!spaceReady)("diagnoses cycles with the whole path and conflicting pass names", () =>
   Effect.gen(function* () {
     const fail = Effect.fnUntraced(function* (other: ReturnType<typeof Space.pass>) {
