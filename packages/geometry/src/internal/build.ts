@@ -27,5 +27,7 @@ export const build = (shape: Exclude<Shape, { readonly kind: "text" | "points" }
       return Geometry.tube(shape)
     case "sweep":
       return Geometry.sweep(shape)
+    case "loft":
+      return Geometry.loft(shape)
   }
 }

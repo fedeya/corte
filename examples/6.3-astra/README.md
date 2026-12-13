@@ -53,6 +53,16 @@ yield* shot("Overtake", 667, 736, (h, t) => race(h, t, "chase", post))
 | 2094–3795 | A photo editor, app gallery and player that reveals the edit inside itself. | [Apps](Apps.ts) · [Interface](Interface.ts) |
 | 3796–4577 | A glove, the Moon, night lights and sunrise through a visor. | [Hands](Hands.ts) · [Cosmos](Cosmos.ts) |
 
+## Revising a surface
+
+The coupe's panels and the palm are lofts: [`Space.loft`](../../apps/docs/src/content/pixels-and-3d.md#a-surface-through-changing-sections) joins their cross sections, so a revision changes a section and the mesh follows. [`Loft.ts`](Loft.ts) widens the front fender by one argument of [`pontoon`](Car.ts), rolls the wrist with one of [`palmSections`](Hands.ts), and lofts a bottle from a square base to a round neck, under a checker and a lamp that circles them.
+
+![The fender as built and widened, the palm as played and rolled, and the bottle, each under a checker](docs/loft.jpg)
+
+```sh
+bun run corte render examples/6.3-astra/Loft.ts --output out/Loft.mp4
+```
+
 ## What the camera adds
 
 Look at the **reflection of the front wheel**. On the left it reads like a mirror. On the right the reflection breaks up, but the tire keeps its outline.

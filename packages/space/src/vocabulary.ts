@@ -483,6 +483,8 @@ export interface Tags {
   readonly lathe: Figure<"lathe">
   readonly tube: Figure<"tube">
   readonly sweep: Figure<"sweep">
+  /** A surface through changing cross sections, as `Space.loft` makes, from `.geometry({ sections })`. */
+  readonly loft: Figure<"loft">
   readonly text: Lettering
   readonly mesh: <M extends Space.Mesh | ModelFile>(value: M) => Model<M>
   /** A glTF scene. Draw its surfaces as a child, select a camera, or place its lights independently. */
@@ -1012,6 +1014,7 @@ export const vocabulary = (binding: WorldBindings): Vocabulary => {
     extrude: shape("extrude"),
     tube: shape("tube"),
     sweep: shape("sweep"),
+    loft: shape("loft"),
     text: new Text("space-text"),
     points: new Points("space-mesh").prop("mesh", { kind: "points" }),
     group: View.shorthand(new Cluster("space-group")),

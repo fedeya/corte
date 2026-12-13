@@ -5,60 +5,38 @@ import { many } from "./art.ts"
 const g = Space.tags
 const { sin, cos, PI, abs, sign, exp } = Math
 type V = Space.Vec3
-const delta = (a: V, b: V): V => [a[0] - b[0], a[1] - b[1], a[2] - b[2]]
-const normal = (a: V, b: V): V => {
-  const x = a[1] * b[2] - a[2] * b[1],
-    y = a[2] * b[0] - a[0] * b[2],
-    z = a[0] * b[1] - a[1] * b[0]
-  const len = Math.hypot(x, y, z) || 1
-  return [x / len, y / len, z / len]
-}
 const superOval = (n: number, power: number) => sign(n) * abs(n) ** power
 // A panel is a loft through rounded sections. Each section is specified by
 // its center and half axes, from the rear to the nose. Y is up, +Z is forward.
 type Section = readonly [x: number, y: number, z: number, w: number, h: number]
-function loft(section: (u: number) => Section, power = 0.6, rows = 72, cols = 56): Space.Mesh {
-  const at = (u: number, v: number): V => {
-    const [x, y, z, w, h] = section(u)
-    const cap = Math.sqrt(Math.max(0.000001, 1 - Math.max(0, 1 - Math.min(u, 1 - u) * 24) ** 2))
-    return [x + cap * w * superOval(cos(v), power), y + cap * h * superOval(sin(v), power), z]
-  }
-  const positions: Array<number> = [],
-    normals: Array<number> = [],
-    triangles: Array<number> = [],
-    uvs: Array<number> = []
-  for (let j = 0; j <= rows; j++) {
-    for (let i = 0; i <= cols; i++) {
-      const u = j / rows,
-        v = (i / cols) * 2 * PI,
-        k = j * (cols + 1) + i
-      positions.push(...at(u, v))
-      normals.push(...normal(delta(at(u, v + 0.002), at(u, v - 0.002)), delta(at(u + 0.001, v), at(u - 0.001, v))))
-      uvs.push(i / cols, u)
-      if (i < cols && j < rows) triangles.push(k, k + 1, k + cols + 1, k + 1, k + cols + 2, k + cols + 1)
-    }
-  }
-  return {
-    positions: Float32Array.from(positions),
-    normals: Float32Array.from(normals),
-    triangles: Uint32Array.from(triangles),
-    uvs: Float32Array.from(uvs),
-    doubleSided: true,
-  }
-}
+const loft = (section: (u: number) => Section, power = 0.6, rows = 72, round = 56) =>
+  Space.loft({
+    sections: many(rows + 1, (j) => {
+      const u = j / rows
+      const [x, y, z, w, h] = section(u)
+      // The last twenty-fourth at each end rounds the panel shut.
+      const cap = Math.sqrt(Math.max(0.000001, 1 - Math.max(0, 1 - Math.min(u, 1 - u) * 24) ** 2))
+      return many(round, (i) => {
+        const v = (i / round) * 2 * PI
+        return [x + cap * w * superOval(cos(v), power), y + cap * h * superOval(sin(v), power), z] as const
+      })
+    }),
+  })
 const bell = (n: number) => exp(-n * n)
 const swell = (z: number) => 0.32 * bell((z - 1.49) / 0.96) + 0.245 * bell((z + 1.49) / 0.82)
 const hull = loft((u) => {
   const z = u * 4.34 - 2.17
   return [0, 0.53 + 0.036 * cos(z * 1.7), z, 0.72 + 0.08 * bell(z / 1.3), 0.348 + 0.04 * cos(z * 0.86)]
 }, 0.43)
-const pontoons = [-1, 1].map((side) =>
+/** A side panel, its fenders swelling over the wheels; `fender` widens the front one outward. */
+export const pontoon = (side: number, fender = 0) =>
   loft((u) => {
     const z = u * 4.4 - 2.18,
-      h = 0.55 + swell(z) + 0.012 * bell((z - 2.19) / 0.5)
-    return [side * (0.725 + 0.058 * swell(z)), 0.195 + h / 2, z, 0.165 + 0.29 * swell(z), h / 2]
-  }, 0.72),
-)
+      h = 0.55 + swell(z) + 0.012 * bell((z - 2.19) / 0.5),
+      wider = fender * bell((z - 1.49) / 0.96)
+    return [side * (0.725 + 0.058 * swell(z) + wider / 2), 0.195 + h / 2, z, 0.165 + 0.29 * swell(z) + wider / 2, h / 2]
+  }, 0.72)
+const pontoons = [-1, 1].map((side) => pontoon(side))
 const hood = loft((u) => [0, 0.784 + 0.064 * u, 2.185 * u - 0.01, 0.602 - 0.185 * u, 0.15 + 0.012 * u], 0.57)
 const cabin = loft((u) => {
   const v = 2 * u - 1
