@@ -1,4 +1,4 @@
-import type { Channels } from "./filters.ts"
+export type Channels = ReadonlyArray<Float32Array>
 
 // A clip brought from its own rate to the mix's, by bandlimited interpolation as Julius O. Smith's
 // "Digital Audio Resampling Home Page" describes it: each output sample is the input's samples

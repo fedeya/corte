@@ -1,6 +1,6 @@
 import { describe, expect, it } from "@effect/vitest"
 import { Effect } from "effect"
-import { resample } from "../src/internal/dsp/resample.ts"
+import { resample } from "../src/resample.ts"
 import { residue, throughFfmpeg } from "../../../tests/fixtures/through-ffmpeg.ts"
 import { services } from "../../../tests/support.ts"
 

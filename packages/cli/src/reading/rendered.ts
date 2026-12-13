@@ -6,7 +6,8 @@ import * as MovieInternal from "@corte/core/internal/movie"
 import * as Meter from "@corte/core/internal/loudness"
 import * as Rate from "@corte/core/internal/rate"
 import * as Moment from "@corte/core/Moment"
-import type * as Speech from "@corte/core/Speech"
+import type { Sound } from "@corte/core/Speech"
+import type { SpeechError } from "@corte/speech/Speech"
 import * as Media from "./media.ts"
 import * as Played from "./played.ts"
 import * as Position from "./position.ts"
@@ -284,7 +285,7 @@ export const listen = Effect.fn("Rendered.listen")(function* (
   }: {
     readonly span?: { readonly startFrame: number; readonly durationInFrames: number } | undefined
     readonly transcribe?:
-      | ((sounds: ReadonlyArray<Speech.Sound>) => Effect.Effect<ReadonlyArray<string>, Speech.SpeechError>)
+      | ((sounds: ReadonlyArray<Sound>) => Effect.Effect<ReadonlyArray<string>, SpeechError>)
       | undefined
   },
 ) {

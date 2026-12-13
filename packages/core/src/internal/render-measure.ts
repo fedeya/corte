@@ -3,7 +3,7 @@ import type * as Exit from "effect/Exit"
 import * as Option from "effect/Option"
 import * as Schema from "effect/Schema"
 import * as Tracer from "effect/Tracer"
-import * as Measure from "./measure.ts"
+import * as Measure from "@corte/runtime/Measure"
 
 // What a command learns from the spans corte opens round the parts of its work that can be slow:
 // how long each part took in each frame, and in preparing. A tracer of its own records them as they

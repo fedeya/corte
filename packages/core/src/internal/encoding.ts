@@ -14,7 +14,7 @@ import * as Soundtrack from "../render/soundtrack.ts"
 import { FfmpegUnavailableError } from "./ffmpeg.ts"
 import { FrameIndex } from "./frame.ts"
 import type * as Film from "./film-value.ts"
-import * as Measure from "./measure.ts"
+import * as Measure from "@corte/runtime/Measure"
 import { formatOf } from "./movie.ts"
 import * as Rate from "./rate.ts"
 

@@ -6,7 +6,7 @@ import * as Moment from "../moment.ts"
 import * as Rate from "./rate.ts"
 import type { Convolve } from "./dsp/reverb.ts"
 import type { Channels } from "./dsp/filters.ts"
-import { reachOf, resamplePart, resamplesInParts } from "./dsp/resample.ts"
+import { reachOf, resamplePart, resamplesInParts } from "@corte/runtime/Resample"
 import type { Bus, Clip, Curve, Mixing, Strip, Strips } from "../render/soundtrack.ts"
 import * as Soundtrack from "../render/soundtrack.ts"
 import type * as Sound from "../sound.ts"
@@ -30,7 +30,7 @@ import {
   voiceTarget,
 } from "./timeline.ts"
 import * as Synth from "./synth.ts"
-import { read } from "./wav.ts"
+import { read } from "@corte/runtime/Wav"
 
 // What a film's timeline plays, as the mix takes it: every placement of a sound rendered on its own,
 // from the sample it starts on, its own fades in it, its gain after its filters; and the changes
