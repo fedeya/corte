@@ -54,7 +54,7 @@ import { captionsOf, mixProblems, unheard } from "./internal/film-sound.ts"
 import * as Metrics from "./text/metrics.ts"
 import * as Files from "./internal/files.ts"
 import * as FilmTime from "./internal/film-time.ts"
-import { layoutAt } from "./internal/cut.ts"
+import { type FramedLayout, layoutAt } from "./internal/cut.ts"
 import { bounds, contains, endFrame, framesBefore, onLine, spanAt } from "./internal/frames.ts"
 import * as Rate from "./internal/rate.ts"
 import type { ReadsOnly } from "./internal/reads.ts"
@@ -1145,7 +1145,8 @@ const run = Effect.fnUntraced(function* <E, R, Failure = never>(
   const context = yield* Effect.context<Exclude<Exclude<R, Scope.Scope>, Timeline>>()
   const takes = new Map<string, Take>()
   for (let round = 1; ;) {
-    const { recorder, outcome } = yield* once(timeline, context, takes)
+    const recorder = makeRecorder(yield* Scope.make(), takes)
+    const outcome = runCut(timeline, context, recorder)
     // A file may be chosen by the duration of a line. Discard requests
     // made with guessed durations and discover them again with the takes.
     const { requests } = recorder.film
@@ -1178,38 +1179,32 @@ const final = <E>(recorder: Recorder, outcome: FilmTime.Outcome<void, E>) => {
   return at !== undefined && guessed.every(({ start }) => Moment.isGreaterThan(start, at))
 }
 
-// One run of the timeline in film time, with the takes said so far.
-const once = Effect.fnUntraced(function* <E, R>(
-  timeline: Effect.Effect<void, E, R>,
+// A cut runs from its own zero, outside any shot that called it. Its finalizers see how
+// it ended, and its own clock, scheduler and seed take precedence over the caller's.
+const runCut = <A, E, R>(
+  program: Effect.Effect<A, E, R>,
   context: Context.Context<Exclude<Exclude<R, Scope.Scope>, Timeline>>,
-  takes: ReadonlyMap<string, Take>,
-) {
-  const scope = yield* Scope.make()
-  const recorder = makeRecorder(scope, takes)
-  const outcome = FilmTime.run(
+  recorder: Recorder,
+) =>
+  FilmTime.run(
     (inFilmTime) =>
-      timeline.pipe(
-        // The film's own Scope: what the timeline starts outside every shot stops when the film ends,
-        // and its finalizers see how it ended, as a shot's do.
-        Effect.onExit((exit) => Scope.close(scope, exit)),
-        Effect.provideService(Scope.Scope, scope),
+      program.pipe(
+        Effect.onExit((exit) => Scope.close(recorder.scope, exit)),
+        Effect.provideService(Scope.Scope, recorder.scope),
         Effect.provideService(Timeline, recorder),
-        // Film time's clock, scheduler and random generator, inside the caller's services, so theirs never reach it.
+        Effect.provideService(InShot, undefined),
         inFilmTime,
         Effect.provideContext(context),
       ),
     {
-      seed: "corte/Film",
+      seed: recorder.nest === undefined ? "corte/Film" : `corte/Film/${recorder.nest}`,
       limit: longest,
       tasksPerInstant,
-      // Which shots were still running when it stopped, before stopping it interrupts them too.
       onStop: () => {
         recorder.runningAtStop = recorder.shots.filter(({ outcome }) => outcome === "running")
       },
     },
   )
-  return { recorder, outcome }
-})
 
 // Asks each voice for the takes a run met without, all of a voice's at once, and keeps them.
 const sayRequested = Effect.fnUntraced(function* (requests: ReadonlyMap<string, Request>, takes: Map<string, Take>) {
@@ -1683,7 +1678,7 @@ export const nest = <A, E, R>(
       )
     }
     const parent = yield* Timeline
-    const { size } = options
+    const size = { width: options.size.width, height: options.size.height }
     if (!isSide(size.width) || !isSide(size.height)) {
       return yield* refuse(
         "nest",
@@ -1702,28 +1697,8 @@ export const nest = <A, E, R>(
       current !== undefined && Option.isSome(Context.getOption(provided, Tempo))
         ? Context.add(provided, Tempo, { bpm: current.bpm, beatsPerBar: current.beatsPerBar })
         : provided
-    const scope = yield* Scope.make()
-    const recorder = makeNestRecorder(parent, name, scope, tempo)
-    const outcome = FilmTime.run(
-      (inFilmTime) =>
-        program.pipe(
-          Effect.onExit((exit) => Scope.close(scope, exit)),
-          Effect.provideService(Scope.Scope, scope),
-          Effect.provideService(Timeline, recorder),
-          // Not in the shot it's called in: the nest's shots are its own.
-          Effect.provideService(InShot, undefined),
-          inFilmTime,
-          Effect.provideContext(context),
-        ),
-      {
-        seed: `corte/Film/${name}`,
-        limit: longest,
-        tasksPerInstant,
-        onStop: () => {
-          recorder.runningAtStop = recorder.shots.filter(({ outcome }) => outcome === "running")
-        },
-      },
-    )
+    const recorder = makeNestRecorder(parent, name, yield* Scope.make(), tempo)
+    const outcome = runCut(program, context, recorder)
     // A nest timed from a guess makes the cut that laid it out guessed too, whatever it ends in.
     if (recorder.guessedInNests || recorder.lines.some(({ take }) => recorder.film.requests.has(take))) {
       parent.guessedInNests = true
@@ -1745,13 +1720,7 @@ export const nest = <A, E, R>(
       overlayDrawers: recorder.overlayDrawers,
       transitionDrawers: recorder.transitionDrawers,
     })
-    const made: Nest<A> = {
-      [NestTypeId]: NestTypeId,
-      name,
-      size: { width: size.width, height: size.height },
-      length: Moment.toDuration(timing.end),
-      value,
-    }
+    const made: Nest<A> = { [NestTypeId]: NestTypeId, name, size, length: Moment.toDuration(timing.end), value }
     return made
   }).pipe(Effect.withSpan("Film.nest"))
 
@@ -2014,9 +1983,12 @@ export const still = <E>(
  * is: its cut at its size, in its own time, with its own shots, its sound, its captions and what its
  * layout found likely wrong on its own frames. Whatever takes a prepared film takes it: `Film.still`
  * draws one of its shots, `Movie.render` renders it alone, as `--nest` does for every command. Its
- * captions aren't drawn on it: the film draws them over its own frames. A nest's own nests are the
- * film's: ask the film for one a nest places, not that nest. When the film lays out no such nest,
- * a `Film.FrameError` lists the ones it does.
+ * captions are drawn once over the whole film.
+ *
+ * The root knows every nest the film defines, including unused ones. From a nest, ask for any
+ * nest it plays, directly or through other nests. Each name identifies one prepared cut, even
+ * when several edits play it at different rates. An unknown name fails with a `Film.FrameError`
+ * whose `UnknownNestError` lists the names available from here.
  *
  * ```ts
  * import { Film, Video } from "corte-video"
@@ -2029,14 +2001,18 @@ export const still = <E>(
  * // The goal in the replay, half a second in, at the replay's size.
  * export const check = Effect.gen(function* () {
  *   const prepared = yield* Film.prepare(film)
- *   const replay = yield* Film.nestOf(prepared, "replay")
+ *   const highlights = yield* Film.nestOf(prepared, "highlights")
+ *   const replay = yield* Film.nestOf(highlights, "replay")
  *   return yield* Film.still(replay, Goal, { at: "0.5 seconds" })
  * })
  * ```
  *
  * @category shots
  */
-export const nestOf = <E>(prepared: Prepared<E>, name: string): Effect.Effect<Prepared<E>, FrameError> =>
+export const nestOf = <E>(
+  prepared: Prepared<E>,
+  name: string,
+): Effect.Effect<Prepared<E>, Types.NarrowReason<FrameError, "UnknownNestError">> =>
   findNest(prepared, name).pipe(Effect.withSpan("Film.nestOf"))
 
 /**
@@ -2201,17 +2177,8 @@ const prepare = Effect.fnUntraced(function* <E, R>(
   // The natural sizes layout sizes pictures by: each file's as it loads, and each nest's.
   const pictures = Laying.sizesOf(assets)
   const sizes: Laying.Sizes = { get: (name) => nests.get(name)?.size ?? pictures.get(name) }
-  const { timing } = laidOut
-  const video: Spec = Object.freeze({ ...format, durationInFrames: framesBefore(timing.end, fps) })
-  // Each line with a caption, from the frame it's heard on, while it's heard and a little after: from
-  // the timeline's lines, so neither burning them in nor exporting them waits for the mix.
-  const cues = captionsOf(laidOut, fps, video.durationInFrames, lingerFrames)
-  // The cues already have their final frames, including placements of nests. Draw them just
-  // once on the outer film, last among its overlays.
   const captionView = options.captions?.view
   const drawCue = captionView === undefined ? undefined : drawWithProps(captionView)
-  const captions =
-    drawCue === undefined ? [] : cues.map((cue) => ({ first: cue.startFrame, last: cue.endFrame, draw: drawCue(cue) }))
   // Every nest's cut, by name, for `Cut.nested`: in the film's cut and in each nest's; and what the
   // film and each nest heard of what they listened to.
   const laidCut = yield* Effect.sync(() => Cut.fromLayout(laidOut, fps)).pipe(
@@ -2221,7 +2188,7 @@ const prepare = Effect.fnUntraced(function* <E, R>(
   // A cut's picture, the film's or a nest's: its shots on the frames they're on, through their
   // transitions, and the overlays on at each frame over them, drawn at its size.
   const pictureOf = Effect.fnUntraced(function* (
-    timing: Timing,
+    timing: FramedLayout["timing"],
     drawers: ReadonlyMap<string, Drawer>,
     overlayDrawers: ReadonlyMap<string, Drawer>,
     transitionDrawers: ReadonlyMap<string, TransitionDrawer>,
@@ -2397,10 +2364,8 @@ const prepare = Effect.fnUntraced(function* <E, R>(
     })
 
     const pictureAt = Effect.fnUntraced(function* (frame: FrameIndex) {
-      if (frame >= durationInFrames) {
-        return yield* new FrameError({
-          reason: new FrameOutOfRangeError({ frame, durationInFrames: durationInFrames }),
-        })
+      if (frame < 0 || frame >= durationInFrames) {
+        return yield* new FrameError({ reason: new FrameOutOfRangeError({ frame, durationInFrames }) })
       }
       const index = ordered.findIndex((shot) => contains(shot, frame))
       const current = shots[index]
@@ -2428,40 +2393,36 @@ const prepare = Effect.fnUntraced(function* <E, R>(
         return over(picture, on, frame)
       })
 
-    return { cut, shots, overlays, drawShot, withOverlays }
+    return { timing, shots, overlays, drawShot, withOverlays, viewport, durationInFrames }
   })
   const film = yield* pictureOf(
-    timing,
+    laidOut.timing,
     drawers,
     overlayDrawers,
     transitionDrawers,
     { width: format.width, height: format.height },
-    video.durationInFrames,
+    framesBefore(laidOut.timing.end, fps),
     laidCut,
   )
-  const { overlays } = film
 
   // Each nest's picture, at its own size, from its own zero.
   type Picture = Effect.Success<ReturnType<typeof pictureOf>>
   type PictureError = Effect.Error<ReturnType<Picture["withOverlays"]>>
-  const nestPictures = new Map<
-    string,
-    { readonly size: Scene.Viewport; readonly end: Moment.Moment; readonly frames: number; readonly picture: Picture }
-  >()
-  for (const [name, laid] of nests) {
-    const frames = Math.max(1, framesBefore(laid.timing.end, fps))
+  const nestPictures = new Map<string, Picture>()
+  for (const [name, { timing, size }] of laidOut.nests) {
+    const laid = nests.get(name)
     const nested = nestCuts[name]
-    if (nested === undefined) return yield* Effect.die(`No cut for the nest "${name}"`)
+    if (laid === undefined || nested === undefined) return yield* Effect.die(`No cut for the nest "${name}"`)
     const picture = yield* pictureOf(
-      laid.timing,
+      timing,
       laid.drawers,
       laid.overlayDrawers,
       laid.transitionDrawers,
-      laid.size,
-      frames,
+      size,
+      Math.max(1, framesBefore(timing.end, fps)),
       { ...nested, nests: nestCuts },
     )
-    nestPictures.set(name, { size: laid.size, end: laid.timing.end, frames, picture })
+    nestPictures.set(name, picture)
   }
   // A frame with each placement of a nest drawn in: the nest's frame its time falls in, as a video's
   // is, held before its first and past its last, clipped to its canvas, then fitted into its box and
@@ -2510,7 +2471,7 @@ const prepare = Effect.fnUntraced(function* <E, R>(
         case "Video": {
           const nested = nestPictures.get(given.asset)
           if (nested === undefined) return Effect.succeed(given)
-          const frame = FrameIndex.make(nestFrame(given.time, fps, nested.end))
+          const frame = FrameIndex.make(nestFrame(given.time, fps, nested.timing.end))
           const current = { nest: given.asset, frame }
           const from = around.findIndex((entry) => entry.nest === current.nest && entry.frame === current.frame)
           if (from >= 0) {
@@ -2520,7 +2481,7 @@ const prepare = Effect.fnUntraced(function* <E, R>(
               }),
             )
           }
-          return nested.picture.withOverlays(frame).pipe(
+          return nested.withOverlays(frame).pipe(
             Effect.flatMap((drawn) => {
               checked &&= Decoded.has(drawn)
               return group(drawn.root, [...around, current], boxesOf(drawn))
@@ -2529,7 +2490,7 @@ const prepare = Effect.fnUntraced(function* <E, R>(
             Effect.map((root) =>
               DrawnBy.carry(
                 given,
-                placement(given, boxes.get(given) ?? { x: 0, y: 0, ...nested.size }, nested.size, root),
+                placement(given, boxes.get(given) ?? { x: 0, y: 0, ...nested.viewport }, nested.viewport, root),
               ),
             ),
           )
@@ -2563,15 +2524,15 @@ const prepare = Effect.fnUntraced(function* <E, R>(
 
   // The nests that have a shot of the view `name`, keyed `key` when asked: where to look for one a
   // picture doesn't have.
-  const withShot = (name: string, key: string | undefined) => {
-    const holding = [...nestPictures].flatMap(([nest, { picture }]) =>
-      pickShot(picture.cut.shots, name, key) === undefined ? [] : [nest],
+  const withShot = (layout: FramedLayout, name: string, key: string | undefined) => {
+    const holding = [...layout.nests].flatMap(([nest, { timing }]) =>
+      pickShot(timing.shots, name, key) === undefined ? [] : [nest],
     )
     return holding.length === 0 ? {} : { nests: holding }
   }
-  // One shot of a picture alone, `at` into it, on the frame that shows it there, as that frame draws it.
+  // One shot of a picture alone, on the frame that shows it there.
   const stillOf =
-    ({ cut: { shots: ordered }, shots, drawShot }: Picture) =>
+    ({ timing: { shots: ordered }, shots, drawShot }: Picture, layout: FramedLayout) =>
     (name: string, key: string | undefined, at: Duration.Input) => {
       const picked = pickShot(ordered, name, key)
       const placed = picked === undefined ? undefined : shots[ordered.indexOf(picked)]
@@ -2581,7 +2542,7 @@ const prepare = Effect.fnUntraced(function* <E, R>(
             reason: new UnknownShotError({
               asked: { _tag: "View", view: name, ...(key === undefined ? {} : { key }) },
               shots: ordered.map((shot) => ({ key: shot.key, view: shot.view })),
-              ...withShot(name, key),
+              ...withShot(layout, name, key),
             }),
           }),
         )
@@ -2596,8 +2557,6 @@ const prepare = Effect.fnUntraced(function* <E, R>(
       }
       return Effect.flatMap(drawShot(placed, placed.shot.startFrame + frame), withNests)
     }
-
-  const still = stillOf(film)
 
   // What the layout found likely wrong, at the frame it's heard: what runs past the end, on the last.
   // A problem's warning, in a cut that ends at `end`, its moments on the film's frames `frameOf` gives,
@@ -2691,90 +2650,70 @@ const prepare = Effect.fnUntraced(function* <E, R>(
   // What a cut, the film's or a nest's, found likely wrong, on its own frames, and what each nest it
   // places at any depth found, in the nest's own time, on the frame its first placement plays it on.
   // The film's also tells what a nest it never plays found, on its first frame.
-  const warningsOf = (
-    cut: { readonly timing: Timing; readonly durationInFrames: number; readonly overlays: Picture["overlays"] },
-    unplayed: boolean,
-  ) => {
-    const last = FrameIndex.make(Math.max(0, cut.durationInFrames - 1))
+  const warningsOf = (layout: FramedLayout, picture: Picture, played: ReturnType<typeof Nests.firstPlayed>) => {
+    const last = FrameIndex.make(Math.max(0, picture.durationInFrames - 1))
     const frameOf = (moment: Moment.Moment) => FrameIndex.make(Math.min(last, Math.max(0, Moment.toFrame(moment, fps))))
-    const played = Nests.firstPlayed(cut.timing, nests)
     const first = FrameIndex.make(0)
-    const named = unplayed ? [...nests.keys()] : [...played.keys()]
-    const inNests = named.flatMap((name) => {
-      const laid = nests.get(name)
-      const picture = nestPictures.get(name)
-      if (laid === undefined || picture === undefined) return []
+    const inNests = [...layout.nests].flatMap(([name, { timing }]) => {
+      const nested = nestPictures.get(name)
+      if (nested === undefined) return []
       const toFilm = played.get(name)
       const inNest = (moment: Moment.Moment) => (toFilm === undefined ? first : frameOf(toFilm(moment)))
-      return ownWarnings(laid.timing, picture.picture.overlays, inNest, inNest(laid.timing.end)).map((warning) => ({
+      return ownWarnings(timing, nested.overlays, inNest, inNest(timing.end)).map((warning) => ({
         frame: warning.frame,
         message: `In the nest "${name}", in its own time: ${warning.message}`,
       }))
     })
-    return [...ownWarnings(cut.timing, cut.overlays, frameOf, last), ...inNests]
-  }
-  const warnings = warningsOf({ timing, durationInFrames: video.durationInFrames, overlays }, true)
-  // Each nest prepared on its own, at its size, in its own time, for `Film.nestOf` and the
-  // command: its picture with the nests it places, its sound in its layout, its captions and what its
-  // layout found likely wrong, on its own frames. Its captions aren't drawn on it: the film's are.
-  const nestFilms = new Map<string, Prepared<SceneTreeError>>()
-  for (const [name, laid] of laidOut.nests) {
-    const nested = nestPictures.get(name)
-    if (nested === undefined) continue
-    const nest = Scene.AssetId.make(name)
-    const nestVideo: Spec = Object.freeze({
-      ...format,
-      width: nested.size.width,
-      height: nested.size.height,
-      durationInFrames: nested.frames,
-    })
-    // The film's names and sounds, with the nest's timing and only the nests it places, at any depth.
-    const nestLayout = {
-      ...laidOut,
-      timing: laid.timing,
-      nests: new Map(
-        Nests.reachableFrom(laid.timing, laidOut.nests).flatMap((inner) => {
-          const found = laidOut.nests.get(inner)
-          return found === undefined ? [] : [[inner, found] as const]
-        }),
-      ),
-    }
-    nestFilms.set(name, {
-      video: nestVideo,
-      assets,
-      sceneAt: (frame) =>
-        frame < 0 || frame >= nested.frames
-          ? Effect.fail(
-              new FrameError({ reason: new FrameOutOfRangeError({ frame, durationInFrames: nested.frames }) }),
-            )
-          : bind(
-              Effect.flatMap(nested.picture.withOverlays(frame), (picture) => withNests(picture, [{ nest, frame }])),
-            ),
-      shots: nestLayout.timing.shots,
-      layout: nestLayout,
-      captions: captionsOf(nestLayout, fps, nested.frames, lingerFrames),
-      warnings: warningsOf(
-        { timing: laid.timing, durationInFrames: nested.frames, overlays: nested.picture.overlays },
-        false,
-      ),
-      [Internal.StillId]: (...args) => bind(stillOf(nested.picture)(...args)),
-      // A nest's own nests are the film's: `Film.nestOf` and `--nest` take them from the film.
-      [Internal.NestsId]: new Map(),
-      [Internal.UnnestedId]: (frame) => bind(nested.picture.withOverlays(frame)),
-    })
+    return [...ownWarnings(layout.timing, picture.overlays, frameOf, last), ...inNests]
   }
 
-  const prepared: Prepared<SceneTreeError> = {
-    video,
-    assets,
-    sceneAt: (frame) => bind(Effect.flatMap(film.withOverlays(frame, captions), withNests)),
-    shots: timing.shots,
-    layout: laidOut,
-    captions: cues,
-    warnings,
-    [Internal.StillId]: (...args) => bind(still(...args)),
-    [Internal.NestsId]: nestFilms,
-    [Internal.UnnestedId]: (frame) => bind(film.withOverlays(frame)),
+  // One prepared value per cut. The root can inspect every definition, including unused ones.
+  // Each other cut sees exactly the descendants its placements reach, in first-play order.
+  const nestFilms = new Map<string, Prepared<SceneTreeError>>()
+  const prepareCut = (picture: Picture, nest?: Scene.AssetId): Prepared<SceneTreeError> => {
+    const { timing, viewport, durationInFrames } = picture
+    const played = Nests.firstPlayed(timing, laidOut.nests)
+    const layout =
+      nest === undefined
+        ? laidOut
+        : {
+            ...laidOut,
+            timing,
+            nests: new Map(
+              Array.from(played.keys()).flatMap((name) => {
+                const found = laidOut.nests.get(name)
+                return found === undefined ? [] : [[name, found] as const]
+              }),
+            ),
+          }
+    const video: Spec = Object.freeze({ ...viewport, fps, durationInFrames })
+    const cues = captionsOf(layout, fps, durationInFrames, lingerFrames)
+    // A line has local cues at every level. Burn it in once, after placement on the root.
+    const captions =
+      nest === undefined && drawCue !== undefined
+        ? cues.map((cue) => ({ first: cue.startFrame, last: cue.endFrame, draw: drawCue(cue) }))
+        : []
+    const still = stillOf(picture, layout)
+    return {
+      video,
+      assets,
+      sceneAt: (frame) =>
+        bind(
+          Effect.flatMap(picture.withOverlays(frame, captions), (drawn) =>
+            withNests(drawn, nest === undefined ? [] : [{ nest, frame }]),
+          ),
+        ),
+      shots: timing.shots,
+      layout,
+      captions: cues,
+      warnings: warningsOf(layout, picture, played),
+      [Internal.StillId]: (...args) => bind(still(...args)),
+      [Internal.NestsId]: nestFilms,
+      [Internal.UnnestedId]: (frame) => bind(picture.withOverlays(frame)),
+    }
   }
-  return prepared
+  for (const [name, picture] of nestPictures) {
+    nestFilms.set(name, prepareCut(picture, Scene.AssetId.make(name)))
+  }
+  return prepareCut(film)
 })

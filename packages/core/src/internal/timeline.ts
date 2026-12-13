@@ -698,7 +698,7 @@ export interface Recorder {
   /** Every value an operation refused, in order: one the timeline caught is a problem. */
   readonly refused: Array<InvalidValueError>
   /** The cut's own Scope: what the timeline starts outside every shot stops when the cut ends. */
-  readonly scope: Scope.Scope
+  readonly scope: Scope.Closeable
   /** Where `Footage.play` placed a nest in this cut, in the order it did. */
   readonly placements: Array<OpenNest>
   /**
@@ -775,7 +775,7 @@ export const playback = Effect.fnUntraced(function* (
 /** The recording of a cut, its own and empty, in `film`, from its own zero, with the tempo it starts with. */
 const makeCut = (
   film: FilmRecords,
-  scope: Scope.Scope,
+  scope: Scope.Closeable,
   nest: string | undefined,
   tempo: ReadonlyArray<TempoChange>,
 ): Recorder => ({
@@ -807,7 +807,7 @@ const makeCut = (
 })
 
 /** The recording of a film's own cut, with the takes said before this run. */
-export const makeRecorder = (scope: Scope.Scope, takes: ReadonlyMap<string, Take> = new Map()): Recorder =>
+export const makeRecorder = (scope: Scope.Closeable, takes: ReadonlyMap<string, Take> = new Map()): Recorder =>
   makeCut(
     {
       views: new Map(),
@@ -831,7 +831,7 @@ export const makeRecorder = (scope: Scope.Scope, takes: ReadonlyMap<string, Take
 export const makeNestRecorder = (
   parent: Recorder,
   name: string,
-  scope: Scope.Scope,
+  scope: Scope.Closeable,
   tempo: ReadonlyArray<TempoChange>,
 ): Recorder => makeCut(parent.film, scope, name, tempo)
 

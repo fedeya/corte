@@ -1,5 +1,6 @@
 import type * as Cut from "../cut.ts"
 import * as Effect from "effect/Effect"
+import type * as Types from "effect/Types"
 import {
   FrameError,
   FrameIndex,
@@ -39,17 +40,22 @@ export const findShot = <E>(prepared: Prepared<E>, key: string) => {
 }
 
 /** A film's nests, each by its name and as a film of its own. */
-export const nestsOf = <E>(prepared: Prepared<E>): ReadonlyArray<readonly [string, Prepared<E>]> => [
-  ...prepared[NestsId].entries(),
-]
+export const nestsOf = <E>(prepared: Prepared<E>): ReadonlyArray<readonly [string, Prepared<E>]> =>
+  [...prepared.layout.nests.keys()].flatMap((name) => {
+    const nest = prepared[NestsId].get(name)
+    return nest === undefined ? [] : [[name, nest] as const]
+  })
 
 /** A film's nest named `name`, as a film of its own, or a `FrameError` that lists its nests. */
-export const findNest = <E>(prepared: Prepared<E>, name: string): Effect.Effect<Prepared<E>, FrameError> => {
-  const nests = prepared[NestsId]
-  const nest = nests.get(name)
-  return nest === undefined
-    ? Effect.fail(new FrameError({ reason: new UnknownNestError({ nest: name, available: [...nests.keys()] }) }))
-    : Effect.succeed(nest)
+export const findNest = <E>(
+  prepared: Prepared<E>,
+  name: string,
+): Effect.Effect<Prepared<E>, Types.NarrowReason<FrameError, "UnknownNestError">> => {
+  const nests = prepared.layout.nests
+  const nest = nests.has(name) ? prepared[NestsId].get(name) : undefined
+  if (nest !== undefined) return Effect.succeed(nest)
+  const reason = new UnknownNestError({ nest: name, available: [...nests.keys()] })
+  return Effect.fail(Object.assign(new FrameError({ reason }), { reason }))
 }
 
 /**

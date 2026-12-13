@@ -813,6 +813,9 @@ export const timeline = Effect.gen(function* () {
 
 A nest's time, shots and sound are its own: it can't wait on the film's marks or tempo
 (a `LayoutError` that names the nest), and every command takes `--nest replay` to work on it alone.
+From code, `yield* Film.nestOf(prepared, "replay")` gives a prepared film in its own time.
+Use `Film.nestOf` again on that result for any cut it plays at any depth. Its `layout.nests.keys()`
+lists the choices. Use the root prepared film to find any definition, even an unused one.
 
 ## The CLI
 

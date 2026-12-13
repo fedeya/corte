@@ -3,6 +3,7 @@ import { ConfigProvider, Effect, FileSystem, Layer, Path, Schema, Stream } from 
 import { ChildProcess, ChildProcessSpawner } from "effect/process"
 import { Film, Movie, Skia, Video } from "corte-video"
 import { provided, withCache } from "../../../tests/support.ts"
+import { Title as TitleView } from "../../../tests/fixtures/nested-film.ts"
 import { defaultFont } from "../../../examples/hello-video/settings.ts"
 
 const drawing = Skia.layer.pipe(Layer.provideMerge(provided))
@@ -163,6 +164,39 @@ it.live(
       yield* fs.remove(entry)
       const result = yield* Movie.render(prepared, { output, processes: 2 })
       expect(result).toMatchObject({ processes: 2, sceneProcesses: 1 })
+    }).pipe(Effect.scoped, Effect.provide(drawing)),
+  30_000,
+)
+
+it.live(
+  "shares a file's prepared nests across edits and checks their timelines in isolated workers",
+  () =>
+    Effect.gen(function* () {
+      const { fs, entry, output } = yield* file
+      const source = yield* fs.readFileString("tests/fixtures/nested-film.ts")
+      yield* fs.writeFileString(entry, source)
+      const root = yield* Movie.open(entry)
+      const fast = yield* Film.nestOf(root, "fast")
+      const slow = yield* Film.nestOf(root, "slow")
+      const title = yield* Film.nestOf(fast, "title")
+      expect(title).toBe(yield* Film.nestOf(slow, "title"))
+      expect(title).toBe(yield* Film.nestOf(root, "title"))
+      expect([fast, slow, title].map((cut) => cut.video.durationInFrames)).toEqual([12, 48, 24])
+      expect((yield* Film.nestOf(root, "unused")).video.durationInFrames).toBe(24)
+      const missing = yield* Effect.flip(Film.nestOf(fast, "unused"))
+      expect(missing.reason.available).toEqual(["title"])
+      const hint = yield* Effect.flip(Film.still(fast, TitleView))
+      expect(hint).toMatchObject({ reason: { _tag: "UnknownShotError", nests: ["title"] } })
+      const options = { output, processes: 2 }
+      const events = yield* Movie.streamRender(title, options).pipe(Stream.runCollect)
+      expect(events.at(-1)).toMatchObject({ sceneProcesses: 2 })
+      expect(events.filter((event) => event._tag === "Drawn").map((event) => event.color.toUpperCase())).toEqual(
+        Array.from({ length: 24 }, () => "#00FF00"),
+      )
+      // Only a descendant's props change. The enclosing edit still lasts twelve frames.
+      yield* fs.writeFileString(entry, source.replace("#00FF00", "#0000FF"))
+      const changed = yield* Effect.flip(Movie.render(fast, options))
+      expect(changed).toMatchObject({ _tag: "RenderError", reason: { _tag: "WorkerFailed" } })
     }).pipe(Effect.scoped, Effect.provide(drawing)),
   30_000,
 )

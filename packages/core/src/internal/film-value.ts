@@ -309,7 +309,7 @@ const inNests = (what: string, nests: ReadonlyArray<string> | undefined) =>
     : `. ${what} is in the nest${nests.length === 1 ? "" : "s"} ${nests.map((nest) => `"${nest}"`).join(", ")}: a nest's shots are its own, so take the nest with Film.nestOf(prepared, "${nests[0]}"), or pass --nest ${nests[0]}`
 
 /**
- * A film has no nest named `nest`: `available` are the nests it lays out, by name.
+ * A prepared film has no nest named `nest`. Its `available` names are the keys of `layout.nests`.
  *
  * @category errors
  */
@@ -320,7 +320,7 @@ export class UnknownNestError extends Schema.TaggedError<UnknownNestError>("cort
   override get message(): string {
     return `Unknown nest "${this.nest}". ${
       this.available.length === 0
-        ? "This film lays out no nests: Film.nest lays one out."
+        ? "No nests are available here. Look up a defined nest on the root film, or place one in this cut with Footage.play."
         : `Available: ${this.available.join(", ")}`
     }`
   }
@@ -448,8 +448,9 @@ export interface Prepared<E> {
   readonly shots: ReadonlyArray<Cut.Shot>
   /**
    * Its sound, laid out: when each shot, sound and line starts and ends, exact to the flick, the
-   * sounds and takes they play, which `Movie` mixes, and the nests it lays out, for
-   * `Cut.fromLayout`.
+   * sounds and takes they play, which `Movie` mixes, and the nests available to `Cut.fromLayout`.
+   * `layout.nests.keys()` lists the names `Film.nestOf` accepts here. The root lists every
+   * definition. A nest lists what it places at any depth, once per name.
    */
   readonly layout: FramedLayout
   /** Its subtitles, from its lines with a caption, timed as they show on screen. */
@@ -468,7 +469,7 @@ export interface Prepared<E> {
     key: string | undefined,
     at: Duration.Input,
   ) => Effect.Effect<Scene.Frame, E | FrameError>
-  /** corte's own: each nest it lays out, as a film of its own, by name. A nest's own are the film's. */
+  /** corte's own: one shared index of prepared cuts. Only names in this layout's nests are in scope. */
   readonly [Internal.NestsId]: ReadonlyMap<string, Prepared<E>>
   /**
    * corte's own: its frame before the nests it draws are drawn into it, each a video node named for

@@ -39,7 +39,14 @@ export const fingerprint = <E>(prepared: Film.Prepared<E>) =>
   Effect.gen(function* () {
     const encoded = encodeTiming(prepared.layout.timing)
     if (Option.isNone(encoded)) return undefined
-    const input = new TextEncoder().encode(JSON.stringify([prepared.video, encoded.value]))
+    // A child can change its shots without changing the duration or props of its parent.
+    const nests = []
+    for (const [name, { size, timing }] of prepared.layout.nests) {
+      const nested = encodeTiming(timing)
+      if (Option.isNone(nested)) return undefined
+      nests.push([name, size, nested.value])
+    }
+    const input = new TextEncoder().encode(JSON.stringify([prepared.video, encoded.value, nests]))
     return yield* Digest.Digest.use((digest) => digest.digestHex(Digest.sha256, input)).pipe(
       Effect.provide(Digest.layerWebCrypto),
     )
@@ -113,13 +120,17 @@ export class EntryError extends Schema.TaggedError<EntryError>("corte/Movie/Entr
 
 const checked = (film: Film.Prepared<unknown>, file: string): Film.Prepared<EntryError> => {
   const failure = (cause: unknown) => (isFrameError(cause) ? cause : new EntryError({ file, cause }))
-  return {
-    ...film,
-    sceneAt: (frame) => Effect.mapError(film.sceneAt(frame), failure),
-    [Internal.StillId]: (...args) => Effect.mapError(film[Internal.StillId](...args), failure),
-    [Internal.UnnestedId]: (frame) => Effect.mapError(film[Internal.UnnestedId](frame), failure),
-    [Internal.NestsId]: new Map(Array.from(film[Internal.NestsId], ([name, nest]) => [name, checked(nest, file)])),
-  }
+  // Map each definition once, even when several cuts place the same nest.
+  const nests = new Map<string, Film.Prepared<EntryError>>()
+  const wrap = (cut: Film.Prepared<unknown>): Film.Prepared<EntryError> => ({
+    ...cut,
+    sceneAt: (frame) => Effect.mapError(cut.sceneAt(frame), failure),
+    [Internal.StillId]: (...args) => Effect.mapError(cut[Internal.StillId](...args), failure),
+    [Internal.UnnestedId]: (frame) => Effect.mapError(cut[Internal.UnnestedId](frame), failure),
+    [Internal.NestsId]: nests,
+  })
+  for (const [name, nested] of film[Internal.NestsId]) nests.set(name, wrap(nested))
+  return wrap(film)
 }
 
 /**

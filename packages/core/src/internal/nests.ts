@@ -162,8 +162,3 @@ export const heardIn = <A extends { readonly start: Moment.Moment; readonly end:
   ]
   return walk(timing, [timing])
 }
-
-/** The nests placed under `timing`, at any depth, by name, in the order a walk first meets them. */
-export const reachableFrom = (timing: Timing, nests: NestTimings): ReadonlyArray<string> => [
-  ...firstPlayed(timing, nests).keys(),
-]
