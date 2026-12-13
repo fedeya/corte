@@ -24,6 +24,7 @@
     "@corte/kit",
     "@corte/motion",
     "@corte/rigging",
+    "@corte/space",
     "@corte/cli",
     "@corte/skia",
     "@corte/docs"

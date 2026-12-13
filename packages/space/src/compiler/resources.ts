@@ -1,14 +1,22 @@
 import * as Effect from "effect/Effect"
 import * as Predicate from "effect/Predicate"
 import type * as Renderer from "effect/ui/Renderer"
-import * as Sources from "../../pixels/sources.ts"
-import { drawingName, isResource, type Resource } from "../../space/resources.ts"
-import { sameProgram } from "../../space/shader.ts"
-import { heldProp, texturesProp } from "../elements.ts"
-import { type SceneTreeError, treeError } from "../errors.ts"
-import { isDrawing } from "../space.ts"
-import { type Drawing, resolveBindings } from "./inputs.ts"
-import { drawnIn, type ElementNode, fieldsOf, visible } from "./tree.ts"
+import { drawingName, isResource, type Resource, sameProgram } from "@corte/core/internal/space-engine"
+import {
+  Bindings,
+  isBindings,
+  heldProp,
+  type SceneTreeError,
+  treeError,
+  type Drawing,
+  resolveBindings,
+  drawnIn,
+  type ElementNode,
+  fieldsOf,
+  visible,
+} from "@corte/core/internal/view"
+import { texturesProp } from "../drawings.ts"
+import { isDrawing } from "../vocabulary.ts"
 
 type Role = "texture" | "normalMap"
 
@@ -16,19 +24,20 @@ type Role = "texture" | "normalMap"
 // source, a file, a function) by being the one value. Never true of two that could draw apart.
 const sameValue = (a: unknown, b: unknown): boolean => {
   if (Object.is(a, b)) return true
-  if (typeof a !== "object" || typeof b !== "object" || a === null || b === null) return false
+  if (!Predicate.isObjectOrArray(a) || !Predicate.isObjectOrArray(b)) return false
   if (Array.isArray(a)) {
     return Array.isArray(b) && a.length === b.length && a.every((item, index) => sameValue(item, b[index]))
   }
   // The sources and files an element uses are held in a list of its own.
-  if (Sources.isBindings(a)) return Sources.isBindings(b) && sameValue(a.values, b.values)
-  if (!isPlain(a) || !isPlain(b)) return false
+  if (isBindings(a)) return isBindings(b) && sameValue(a.values, b.values)
+  if (Array.isArray(b) || !isPlain(a) || !isPlain(b)) return false
   const keys = Reflect.ownKeys(a)
   return (
     keys.length === Reflect.ownKeys(b).length && keys.every((key) => Object.hasOwn(b, key) && sameValue(a[key], b[key]))
   )
 }
-const isPlain = (value: object): value is Record<PropertyKey, unknown> => {
+const isPlain = (value: unknown) => {
+  if (!Predicate.isObject(value)) return false
   const proto: unknown = Object.getPrototypeOf(value)
   return proto === Object.prototype || proto === null
 }
@@ -50,7 +59,7 @@ const sameDrawn = (a: ReadonlyArray<Renderer.ServerNode>, b: ReadonlyArray<Rende
     )
   })
 // A texture keeps the drawing it was given, which is the same picture when what it drew is.
-const sameProps = (a: Readonly<Record<string, unknown>>, b: Readonly<Record<string, unknown>>) => {
+const sameProps = (a: ElementNode["props"], b: ElementNode["props"]) => {
   const keys = Object.keys(a).filter((key) => key !== heldProp)
   return (
     keys.length === Object.keys(b).filter((key) => key !== heldProp).length &&
@@ -106,7 +115,7 @@ export class WorldResources {
   }
 
   // Cameras and lamps may be the only uses of an animated model in the world.
-  selectedModel(model: Readonly<Record<string, unknown>>, at: string) {
+  selectedModel(model: ElementNode["props"], at: string) {
     return Effect.map(this.ref(model["mesh"], "mesh", at), (mesh) => ({
       mesh,
       ...("animation" in model ? { animation: model["animation"] } : {}),
@@ -174,8 +183,6 @@ export class WorldResources {
       this.drawing.drawers.set(input, { node, path: view })
       inputs.push(input)
     }
-    return this.resources.size === 0
-      ? Effect.void
-      : resolveBindings(new Sources.Bindings([...this.resources.values()]), view)
+    return this.resources.size === 0 ? Effect.void : resolveBindings(new Bindings([...this.resources.values()]), view)
   }
 }

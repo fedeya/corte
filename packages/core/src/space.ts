@@ -2,7 +2,6 @@ import * as V from "@corte/runtime/Vector"
 import type * as Grid from "@corte/shapes/Grid"
 import { PlaneShape, SolidShape, Positive, NonNegative, Vector } from "@corte/shapes/Solids"
 import * as Deform from "./deform.ts"
-import * as Passes from "./space/pass.ts"
 import * as Shaders from "./space/shader.ts"
 import type * as Assets from "./assets/assets.ts"
 import * as Copies from "./scene/instances.ts"
@@ -14,7 +13,6 @@ import * as Schema from "effect/Schema"
 import { SpaceError } from "./space/errors.ts"
 import type { PrimitiveGeometry, MorphGeometry } from "@corte/assets/internal/mesh-geometry"
 import { type Clip, type Skin, readMesh } from "@corte/assets/internal/meshes"
-import type * as Spatial from "./effect-ui/space.ts"
 import * as M from "./space/math.ts"
 import * as Objects from "./space/scene-objects.ts"
 import * as Posing from "./space/pose.ts"
@@ -648,67 +646,6 @@ export const Material = Schema.Struct({
   normalScale: Schema.optionalKey(Schema.Finite),
 })
 export type Material = typeof Material.Type
-
-/**
- * A reusable GPU finish. Bind its schema values and named pictures with `.with` and pass that
- * paint to `.material` or `.materials`. Time is an ordinary parameter, sampled by the view.
- * Numbers, tuples of two to four numbers and opaque CSS colors become WGSL floats, vectors
- * and linear RGB. Texture roles are "color" for linearized pictures and "data" for raw channels.
- *
- * In `vertex.wgsl`, edit `vertex.position`, `normal` and `tangent` in local space after skinning.
- * Supply a conservative `maxDisplacement(params)` in local units for fitting depth and shadows.
- * Both color and shadow passes run this block and `cutout`, which can discard fragments.
- * The `surface` block edits linear `surface.color`, `emission`, world-space `normal`, `roughness`
- * and `metalness` before lighting. Both fragment blocks read `input.uv`, `tint`, `localPosition`,
- * `worldPosition` and `worldNormal`. Only surface reads `input.viewDirection` toward the camera,
- * `input.screenUV` (top left is zero), `input.screenSize` (raster width and height
- * in pixels as a `vec2f`) and `input.depth` (forward distance).
- * Use `passColor`, `passDepth`, `passNormal` and `passMask` for surface-only
- * inputs supplied by `Space.pass`.
- *
- * ```ts
- * import { Space } from "corte-video"
- * import { Schema } from "effect"
- *
- * const Rim = Space.shader("Rim", {
- *   params: Schema.Struct({ gain: Schema.Finite }),
- *   surface: "surface.emission += vec3f(params.gain * (1.0 - abs(dot(surface.normal, input.viewDirection))));",
- * })
- * export const globe = Space.tags.sphere.material(Rim.with({ gain: 2 }))
- * ```
- * @category constructors
- */
-export const shader = Shaders.shader
-
-/**
- * A named view of this world at the current sample. Bind its outputs to surface
- * shaders. Readers of a view are omitted from it, as are layers in `exclude`.
- * By default it uses the world's camera. Supply a second camera, or reflect the
- * main camera across a plane in world space. A mirror keeps the camera's side
- * of the plane. A clip keeps the side its normal points toward.
- *
- * With `mirror: "surface"`, the plane follows the reader's local XY plane,
- * including groups and visible copies at each shutter sample. Use an undeformed
- * `h.plane` or a flat XY mesh. Surface mirrors omit one another. Coplanar readers
- * with the same name and exclusions share a view. Explicit mirrors accept a
- * world-space `{ point, normal }` or a chain of `{ placements }`, outermost first.
- *
- * `color` is straight linear RGBA before lens effects and tone mapping.
- * `depth` (red, world units along the view axis) and `normal` (view-space XYZ)
- * describe the nearest solid surface with alpha 0 on a miss. `mask(layer)` is
- * one where that layer is the nearest solid, zero elsewhere.
- *
- * @category constructors
- */
-export const pass: typeof Passes.make = Passes.make
-
-/**
- * A named selection of surfaces within a world. Share it between materials,
- * pass exclusions and masks. A layer with no visible surfaces has an empty mask.
- *
- * @category constructors
- */
-export const layer = Passes.layer
 
 const Field = Schema.Struct({ name: Schema.NonEmptyString, params: Schema.Json })
 const ClipSample = Schema.Struct({
@@ -1435,46 +1372,3 @@ export const project = (
 export type Environment = Omit<World, "camera" | "things" | "lights" | "importedLights" | "sky"> & {
   readonly sky?: Sky<Texture | Assets.ImageFile | Panorama>
 }
-
-/** The builders and shared helpers inside a spatial view. @category views */
-export type H = Spatial.Helper
-
-/**
- * A spatial part, for the return type of a helper: what it needs from the views above it, and
- * whether it moves with the clock. A part painted with a drawing needs what the drawing reads.
- *
- * @category views
- */
-export type Content<R = never, Clock extends boolean = boolean> = Spatial.Entry<never, "node", R, Clock>
-
-/** A complete world. Forward its shared requirements and clock through a drawing helper. @category views */
-export type Picture<R = never, Clock extends boolean = boolean> = Spatial.Entry<never, "world", R, Clock>
-
-/**
- * What a material takes, for a helper's parameter. `texture` and `normalMap` each take pixels
- * made in code (a `Space.Texture`), an image file (`Assets.image`) or a video drawing at a size
- * of its own (`Video.texture`). Wrap one as `{ source, sampling: "pixelated" }` to keep its
- * texels square where the surface shows them larger.
- *
- * `R` is what its drawings may read of the views above them: what every frame gives by default,
- * the moment and the fonts, and `never` for pictures that read nothing. A helper generic in its
- * picture keeps what that one reads, so a still image doesn't ask for a clock.
- *
- * ```ts
- * import { Assets, Space, Video } from "corte-video"
- *
- * const tiles = Assets.image("Tiles", new URL("./tiles.png", import.meta.url))
- *
- * export const Screen = <const P extends Space.Paint<unknown>["texture"]>(picture: P) =>
- *   Space.tags.plane.geometry({ width: 3.2, height: 1.8 }).material({ texture: picture, unlit: true })
- *
- * export const floor = Space.tags.plane
- *   .geometry({ width: 20, height: 20, repeat: [10, 10] })
- *   .material({ texture: { source: tiles, sampling: "pixelated" } })
- * export const still: Space.Content = Screen(tiles)
- * export const live = Screen(Video.texture({ width: 960, height: 540 }, Video.tags.label.children("LIVE")))
- * ```
- *
- * @category models
- */
-export type Paint<R = Spatial.Paint extends Spatial.Paint<infer D> ? D : never> = Spatial.Paint<R>

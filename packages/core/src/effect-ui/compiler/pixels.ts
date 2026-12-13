@@ -3,25 +3,22 @@ import * as Predicate from "effect/Predicate"
 import * as Schema from "effect/Schema"
 import * as Sources from "../../pixels/sources.ts"
 import * as DrawnBy from "../../scene/drawn-by.ts"
-import type * as Space from "../../space.ts"
 import { SceneTreeError, treeError } from "../errors.ts"
-import { WorldBindings } from "../space.ts"
+import { WorldBindings, type CompiledWorld } from "../world.ts"
 import type { Drawing } from "./inputs.ts"
-import { WorldResources } from "./resources.ts"
 import { drawnIn, type ElementNode, fieldsOf, visible } from "./tree.ts"
-import { worldOf } from "./world.ts"
 
 const isWorldBindings = Schema.is(Schema.instanceOf(WorldBindings))
 
 export const pixelsOf = Effect.fnUntraced(function* (drawing: Drawing, node: ElementNode, view: string) {
   const bindings = node.props["corte/bindings"]
-  const resources = node.tag === "space" ? new WorldResources(drawing) : undefined
-  let shot: Space.World<string, string> | Space.Exposures<string, string> | undefined
+  const spatial = node.tag === "space" && isWorldBindings(bindings) ? bindings : undefined
+  let shot: CompiledWorld | undefined
   const inputs: Array<unknown> = []
   const names: Array<string> = []
   for (const [child, at] of visible(node.children, view)) {
-    if (resources !== undefined && shot === undefined) {
-      shot = yield* worldOf(child, at, resources)
+    if (spatial !== undefined && shot === undefined) {
+      shot = yield* spatial.compile(drawing, child, at, view)
       continue
     }
     if (child._tag !== "Element" || child.tag !== "texture") {
@@ -39,18 +36,14 @@ export const pixelsOf = Effect.fnUntraced(function* (drawing: Drawing, node: Ele
   const source = Sources.isBindings(bindings) ? bindings.values[0] : undefined
   const check = source !== undefined && Sources.CheckInputs in source ? source[Sources.CheckInputs] : undefined
   if (check !== undefined) yield* check(names).pipe(Effect.mapError((reason) => new SceneTreeError({ reason })))
-  if (resources !== undefined) {
-    if (shot === undefined) return yield* treeError("h.space needs one world")
-    yield* resources.appendTo(inputs, view)
-  }
-  const params =
-    shot !== undefined && isWorldBindings(bindings) && !("exposures" in shot) ? bindings.source.capture(shot) : shot
+  if (node.tag === "space" && shot === undefined) return yield* treeError("h.space needs one world")
+  if (shot !== undefined) inputs.push(...shot.inputs)
   const pixels = {
     ...fieldsOf(node.props["paint"]),
-    ...(params === undefined ? {} : { params }),
+    ...(shot === undefined ? {} : { params: shot.params }),
     _tag: "Pixels",
     ...(inputs.length === 0 ? {} : { inputs }),
   }
-  if (shot !== undefined) DrawnBy.worlds.set(pixels, "exposures" in shot ? shot.exposures[0] : shot)
+  if (shot !== undefined) DrawnBy.worlds.set(pixels, shot.world)
   return pixels
 })

@@ -11,6 +11,7 @@ chooses how the worker reacts. Those decisions belong in different places.
 | [Assets](packages/assets) | File references, font and image preparation, SVG and 3D model import, audio and video decoding, providers and catalog generation | Runtime, Effect and format readers |
 | [Audio](packages/audio) | Synthesis, sample processing, loudness, spectra and onset detection | Runtime, Effect and fft.js |
 | Core | What a shot means, what the renderer can draw or play, and how to prepare and sample it | Runtime, Shapes, Audio, Assets contracts, mesh geometry and lazy loaders, engine code, platform and format adapters |
+| [Space](packages/space) | Spatial components, their tree compiler, shader and camera pass declarations | Core view and renderer contracts, Geometry mesh construction and Effect UI |
 | A discipline | A reusable technique, such as solving a chain of joints for a target | Public Core modules and explicit, acyclic dependencies on other disciplines. Geometry also uses Shapes. Speech also uses Runtime. |
 | [Kit](packages/kit) | An editable creative choice, such as a particular walk, radio sound or title reveal | Public Core and discipline modules |
 | The film | The performance, content and timing of this shot | Any public module |
@@ -33,7 +34,7 @@ Some modules contain both a contract and uses of it. Recipe catalogs share one e
 | --- | --- | --- |
 | Composition | [Film](packages/core/src/film.ts), [Cut](packages/core/src/cut.ts), [Moment](packages/core/src/moment.ts), [Tempo](packages/core/src/tempo.ts) | Core owns occurrences, exact film time, beats and sampling. Music owns scoring, instruments and beat detection. |
 | Views | [Video](packages/core/src/effect-ui/vocabulary.ts), [VideoUI](packages/core/src/effect-ui/video-ui.ts), [Replay](packages/core/src/effect-ui/replay.ts) | Core builds and captures views and replays messages. Studio records edits. |
-| Drawing | [Scene](packages/core/src/scene.ts), [Space](packages/geometry/src/space.ts), [Deform](packages/core/src/deform.ts) | Core draws and deforms geometry and evaluates materials. Geometry computes shapes and fields. Materials builds reusable finishes. |
+| Drawing | [Scene](packages/core/src/scene.ts), [Space](packages/geometry/src/space.ts), [Space](packages/space/src/space.ts), [Deform](packages/core/src/deform.ts) | Core draws and deforms geometry and evaluates materials. Geometry computes shapes and fields. Materials builds reusable finishes. |
 | Motion | [Animation](packages/core/src/animation.ts), [Easing](packages/core/src/easing.ts), [Camera](packages/motion/src/camera.ts) | Core samples tracks, curves, seeded variation and lifetimes. Motion owns trajectories and framing. Particles owns emitter shapes and forces. Physics owns simulations. |
 | Geometry | [Path](packages/geometry/src/path.ts), [Points](packages/geometry/src/points.ts) | Core draws paths, finds their bounds and works with native regions. Geometry owns length, sampling, edits and point distribution. |
 | Rigging | [Kinematics](packages/rigging/src/kinematics.ts), [Rig2D](packages/rigging/src/rig-2d.ts) | Rigging owns joint constraints, pose evaluation and skinning a drawing. Kit can use them for a gesture. |
@@ -57,7 +58,7 @@ determines where its lines land. Inspection and drawing use the same layout.
 | [time](packages/core/src/time) | Frame rates, clocks, beat grids and conversion between moments and frames. |
 | [film](packages/core/src/film) | Running a timeline, placing shots and nests, selecting clips and drawing a cut. |
 | [effect-ui](packages/core/src/effect-ui) | Builders, providers and replay. The [renderer](packages/core/src/effect-ui/renderer.ts) runs components for export and preview. Both pass their trees to the [scene compiler](packages/core/src/effect-ui/compiler/scene.ts). |
-| [effect-ui/compiler](packages/core/src/effect-ui/compiler) | [Pixels](packages/core/src/effect-ui/compiler/pixels.ts) collects drawing inputs. [World](packages/core/src/effect-ui/compiler/world.ts) builds each 3D sample. [Materials](packages/core/src/effect-ui/compiler/materials.ts) resolves surface overrides and shader inputs. [Resources](packages/core/src/effect-ui/compiler/resources.ts) shares files and drawings across those samples. |
+| [effect-ui/compiler](packages/core/src/effect-ui/compiler) | [Pixels](packages/core/src/effect-ui/compiler/pixels.ts) collects drawing inputs. The [world binding](packages/core/src/effect-ui/world.ts) lets Video mount a spatial tree and ask its compiler for a pixel source and its inputs. |
 | [scene](packages/core/src/scene) | Scene data and operations on paths, paint, instances and deformations. |
 | [text](packages/core/src/text) | Font metrics, glyph shaping and measurement. |
 | [layout](packages/core/src/layout) | Sizing, placement, text lines, camera framing, visibility and inspection of the placed nodes. |
@@ -190,6 +191,15 @@ import each symbol from the package that implements it.
   `Path.cubicContours` to turn a drawing into editable cubic curves, including the
   closing edges that bend with the joints. A drawing can have zero length. Measuring
   it as a `Path.Path` requires positive length.
+- **Space** owns [the 3D vocabulary](packages/space/src/vocabulary.ts), including
+  `Space.view`, `Space.tags`, slots and spatial helpers. A world carries its compiler
+  into `h.space`. [World](packages/space/src/compiler/world.ts) builds each sample,
+  [Materials](packages/space/src/compiler/materials.ts) resolves surface overrides,
+  [shaders](packages/space/src/shader.ts) and [camera passes](packages/space/src/pass.ts),
+  and [Resources](packages/space/src/compiler/resources.ts) shares files and drawings
+  across samples. Video owns the clock, layout and mounting of video drawings. The
+  [view helpers](packages/core/src/effect-ui/view.ts) and [engine operations](packages/core/src/space/engine.ts)
+  are shared through private entry points. Importing Video leaves the spatial vocabulary unloaded.
 - **Geometry** builds boxes, planes, solids of revolution, extrusions, tubes and
   sweeps. It owns polygon triangulation and supplies the mesh builders for
   `Space.view` and `Space.tags`. Core's [Space](packages/core/src/space.ts)

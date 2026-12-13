@@ -3,18 +3,27 @@ import * as Option from "effect/Option"
 import * as Predicate from "effect/Predicate"
 import * as Schema from "effect/Schema"
 import type * as Renderer from "effect/ui/Renderer"
-import * as Quick from "../../internal/quick.ts"
-import * as Copies from "../../scene/instances.ts"
-import * as Space from "../../space.ts"
-import * as Spatial from "../../space/math.ts"
-import { texturesTag } from "../elements.ts"
-import { type SceneTreeError, treeError } from "../errors.ts"
-import * as Host from "../host.ts"
-import { besideTag } from "../space.ts"
-import { resolveBindings } from "./inputs.ts"
+import * as Space from "@corte/core/Space"
+import {
+  type Drawing,
+  type SceneTreeError,
+  treeError,
+  ownerOf,
+  resolveBindings,
+  drawnIn,
+  fieldsOf,
+  templatesOf,
+  visible,
+  type VisibleNode,
+  decoder,
+  decodeUnknownEffect,
+  check,
+} from "@corte/core/internal/view"
+import { eachLamp, point, visibleCopies, lampColor, type Capture } from "@corte/core/internal/space-engine"
+import { texturesTag } from "../drawings.ts"
+import { besideTag } from "../vocabulary.ts"
 import { meshWithMaterials } from "./materials.ts"
-import type { WorldResources } from "./resources.ts"
-import { drawnIn, fieldsOf, templatesOf, visible, type VisibleNode } from "./tree.ts"
+import { WorldResources } from "./resources.ts"
 
 const Placement = Schema.Struct({
   position: Space.Instance.fields.position,
@@ -29,17 +38,17 @@ const Aim = Schema.Union([
 ])
 type Light = NonNullable<Space.World["lights"]>[number]
 type SpatialPart = Space.Thing | Space.Group
-const decodePlacement = Quick.decodeUnknownEffect(Placement)
-const decodeCopies = Quick.decodeUnknownEffect(
+const decodePlacement = decodeUnknownEffect(Placement)
+const decodeCopies = decodeUnknownEffect(
   Schema.Array(Schema.Struct({ ...Space.Instance.fields, variant: Schema.optionalKey(Schema.Never) })),
   { onExcessProperty: "error" },
 )
-const decodeNamed = Quick.decodeUnknownEffect(
+const decodeNamed = decodeUnknownEffect(
   Schema.Array(Schema.Struct({ ...Space.Instance.fields, variant: Schema.NonEmptyString })),
   { onExcessProperty: "error" },
 )
 
-const meshOf = Quick.decoder(Space.Thing)
+const meshOf = decoder(Space.Thing)
 const decodeMesh = Schema.decodeUnknownEffect(Space.Thing)
 const decodePoint = Schema.decodeUnknownEffect(Space.PointLight)
 const decodeSpot = Schema.decodeUnknownEffect(Space.SpotLight)
@@ -77,7 +86,7 @@ const spatialParts = Effect.fnUntraced(function* (
       for (const part of yield* spatialParts(node.children, here, placements, state)) things.push(part)
       continue
     }
-    const invalid = (e: Schema.SchemaError) => treeError(`${node.tag}: ${e.message}`, Host.ownerOf(node) ?? here)
+    const invalid = (e: Schema.SchemaError) => treeError(`${node.tag}: ${e.message}`, ownerOf(node) ?? here)
     const surface = node.tag === "space-text" || node.tag === "space-mesh"
     if (node.tag !== "space-group" && node.tag !== "instances" && !surface && node.children.length > 0) {
       return yield* treeError("Only a Space group or instances element can have parts", here)
@@ -90,7 +99,7 @@ const spatialParts = Effect.fnUntraced(function* (
         const templates = node.tag === "instances" ? yield* templatesOf(node, here) : undefined
         if (templates !== undefined) {
           const rows = yield* decodeNamed(props["placements"]).pipe(Effect.mapError(invalid))
-          const valid = Copies.check(
+          const valid = check(
             rows,
             templates.map((t) => t.name),
           )
@@ -164,25 +173,25 @@ const spatialParts = Effect.fnUntraced(function* (
         const aim = lamp.kind === "spot" ? yield* decodeAim(props["point"]).pipe(Effect.mapError(invalid)) : undefined
         // The native lights storage binding takes 64 bytes per LampUniform.
         // Check the product before expanding even the first lamp of a nested batch.
-        const count = placements.reduce((n, group) => n * Spatial.visibleCopies(group), 1)
+        const count = placements.reduce((n, group) => n * visibleCopies(group), 1)
         if (count === 0) break
         if (count + lights.length > (128 * 1024 * 1024) / 64) {
           return yield* treeError("The lights exceed the GPU buffer. Reduce the number of lamp placements", here)
         }
         let coincident = false
-        Spatial.eachLamp(placements, (matrix, paint) => {
-          const position = Spatial.point(matrix, lamp.position)
+        eachLamp(placements, (matrix, paint) => {
+          const position = point(matrix, lamp.position)
           const adjusted = {
             ...lamp,
             position,
-            color: Spatial.lampColor(lamp.color, paint.tint),
+            color: lampColor(lamp.color, paint.tint),
             ...(paint.opacity === 1 ? {} : { intensity: (lamp.intensity ?? 1) * paint.opacity }),
           }
           if (adjusted.kind === "point" || aim === undefined) {
             lights.push(adjusted)
             return
           }
-          const target = aim.world ?? Spatial.point(matrix, aim.local)
+          const target = aim.world ?? point(matrix, aim.local)
           if (position.every((x, i) => x === target[i])) coincident = true
           lights.push({ ...adjusted, target })
         })
@@ -233,7 +242,7 @@ const spatialWorld = Effect.fnUntraced(function* (root: VisibleNode, from: strin
   }
 })
 
-export const worldOf = Effect.fnUntraced(function* (node: VisibleNode, view: string, refs: WorldResources) {
+const worldOf = Effect.fnUntraced(function* (node: VisibleNode, view: string, refs: WorldResources) {
   const invalid = (e: Schema.SchemaError) => treeError(e.message, drawnIn(node, view))
   if (node._tag === "Element" && node.tag === "space-samples") {
     const exposures = []
@@ -250,3 +259,17 @@ export const worldOf = Effect.fnUntraced(function* (node: VisibleNode, view: str
   const settings = yield* decodeWorld({ ...input, things: [] }).pipe(Effect.mapError(invalid))
   return { ...settings, things: input.things }
 })
+
+// One resource collection spans all samples of this world and no other world.
+export const compile = (capture: Capture) =>
+  Effect.fnUntraced(function* (drawing: Drawing, node: VisibleNode, at: string, view: string) {
+    const resources = new WorldResources(drawing)
+    const shot = yield* worldOf(node, at, resources)
+    const inputs: Array<unknown> = []
+    yield* resources.appendTo(inputs, view)
+    return {
+      params: "exposures" in shot ? shot : capture(shot),
+      world: "exposures" in shot ? shot.exposures[0] : shot,
+      inputs,
+    }
+  })

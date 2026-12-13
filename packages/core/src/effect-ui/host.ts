@@ -1,4 +1,4 @@
-import { name as spaceName } from "./space.ts"
+import { name as spaceName } from "./world.ts"
 import * as Renderer from "effect/ui/Renderer"
 import { name } from "./vocabulary.ts"
 

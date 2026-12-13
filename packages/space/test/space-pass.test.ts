@@ -12,6 +12,15 @@ const copy = Space.shader("Copy", {
   surface: "surface.color=sample_feed(input.screenUV).rgb;",
 })
 const panel = Space.tags.plane.geometry({ width: 4, height: 4 }).material({ unlit: true })
+export const checkBindings = () => {
+  const pass = Space.pass("Monitor")
+  const paint = copy.with({}, { feed: pass.color })
+  panel.material({ ...paint, layer: product })
+  const { program, params, maxDisplacement, issue } = paint.shader
+  // @ts-expect-error A reconstructed call bypasses the shader's channel check.
+  panel.material({ shader: { program, params, maxDisplacement, issue, bindings: { feed: pass.depth } } })
+}
+
 const prepare = (world: Space.Picture) => {
   const Shot = Video.view({ name: "Passes", view: (h) => h.space(world) })
   return Film.prepare(

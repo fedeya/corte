@@ -25,6 +25,7 @@ const sourcePaths = Object.fromEntries(
     "motion",
     "rigging",
     "runtime",
+    "space",
     "speech",
     "skia",
     "cli",

@@ -40,7 +40,7 @@ const manifest = Effect.fnUntraced(function* (folder: string) {
 
 const meshDecoders = ["@gltf-transform/core", "@gltf-transform/extensions", "draco3dgltf", "meshoptimizer"]
 const assetReaders = ["wawoff2", "image-size", ...meshDecoders]
-const disciplines = ["effects", "geometry", "motion", "rigging", "speech"]
+const disciplines = ["effects", "geometry", "motion", "rigging", "space", "speech"]
 const libraries = ["assets", "core", ...disciplines, "kit"]
 const upstreamOf = (folder: string) => {
   switch (folder) {
@@ -58,6 +58,7 @@ const upstreamOf = (folder: string) => {
       return ["core", "shapes"]
     case "kit":
       return ["core", "assets", ...disciplines]
+    case "space":
     case "rigging":
       return ["core", "geometry"]
     default:
@@ -68,7 +69,7 @@ const upstreamOf = (folder: string) => {
 // These public entry points combine Core contracts with their creative implementations.
 const contributors = new Map([
   ["Path", ["core", "geometry"]],
-  ["Space", ["core", "geometry"]],
+  ["Space", ["core", "geometry", "space"]],
   ["Speech", ["core", "speech"]],
   ["Transition", ["core", "effects"]],
 ])
@@ -126,6 +127,14 @@ it.effect("keeps Runtime and Shapes independent and checks each package’s allo
         expect(owner.dependencies[dependency]).toBe("workspace:*")
         const provider = yield* manifest(name)
         for (const key of Object.keys(provider.exports)) {
+          if (folder === "space" && key.startsWith("./internal/")) {
+            const shared =
+              name === "geometry"
+                ? ["./internal/build"]
+                : ["./internal/view", "./internal/world", "./internal/space-engine"]
+            if (shared.includes(key)) allowed.add(dependency + key.slice(1))
+            continue
+          }
           if (folder === "core" && name === "assets") {
             if (
               [
@@ -270,6 +279,27 @@ const modulesAfter = Effect.fnUntraced(function* (code: string, args: ReadonlyAr
 
 const loaded = (entries: ReadonlyArray<string>) =>
   modulesAfter("for (const entry of process.argv.slice(1)) await import(entry)", entries)
+
+it.effect("keeps the spatial component tree and compiler out of a Video import", () =>
+  Effect.gen(function* () {
+    const video = yield* loaded(["corte-video/Video", "corte-video/VideoUI"])
+    expect(video.filter((file) => file.includes("/packages/space/src/"))).toEqual([])
+    const spatial = yield* loaded(["corte-video/Space"])
+    for (const entry of [
+      "vocabulary",
+      "compiler/world",
+      "compiler/materials",
+      "compiler/resources",
+      "shader",
+      "pass",
+    ]) {
+      expect(
+        spatial.some((file) => file.endsWith(`/packages/space/src/${entry}.ts`)),
+        entry,
+      ).toBe(true)
+    }
+  }).pipe(Effect.provide(services)),
+)
 
 it.effect("loads scene and layout data without the code that draws or records it", () =>
   Effect.gen(function* () {

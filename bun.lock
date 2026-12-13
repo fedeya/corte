@@ -151,6 +151,7 @@
         "@corte/rigging": "workspace:*",
         "@corte/runtime": "workspace:*",
         "@corte/skia": "workspace:*",
+        "@corte/space": "workspace:*",
         "@corte/speech": "workspace:*",
         "@effect/platform-bun": "4.2.0",
         "effect": "4.2.0",
@@ -201,6 +202,7 @@
       "dependencies": {
         "@corte/core": "workspace:*",
         "@corte/geometry": "workspace:*",
+        "@corte/space": "workspace:*",
         "effect": "4.2.0",
       },
     },
@@ -282,6 +284,15 @@
         "@corte/assets": "workspace:*",
         "@corte/core": "workspace:*",
         "@corte/runtime": "workspace:*",
+        "effect": "4.2.0",
+      },
+    },
+    "packages/space": {
+      "name": "@corte/space",
+      "version": "0.0.0",
+      "dependencies": {
+        "@corte/core": "workspace:*",
+        "@corte/geometry": "workspace:*",
         "effect": "4.2.0",
       },
     },
@@ -367,6 +378,8 @@
     "@corte/shapes": ["@corte/shapes@workspace:packages/shapes"],
 
     "@corte/skia": ["@corte/skia@workspace:packages/skia"],
+
+    "@corte/space": ["@corte/space@workspace:packages/space"],
 
     "@corte/speech": ["@corte/speech@workspace:packages/speech"],
 

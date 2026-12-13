@@ -1,72 +1,19 @@
 import * as V from "@corte/runtime/Vector"
-import * as Schema from "effect/Schema"
 import * as Result from "effect/Result"
-import type { Camera, Group, H, Mesh, Placement, Thing, Vec3 } from "../space.ts"
+import type { Camera, Group, Mesh, Placement, Thing, Vec3 } from "../space.ts"
 import { InvalidPartError } from "./errors.ts"
 import * as M from "./math.ts"
 
-type Lens = Parameters<H["world"]["camera"]>[0]
-
-const Layer = Schema.TaggedStruct("SpaceLayer", { name: Schema.NonEmptyString })
-type Layer = typeof Layer.Type
-export const layer = (name: string): Layer => ({ _tag: "SpaceLayer", name })
+export const roles = { color: "passColor", depth: "passDepth", normal: "passNormal", mask: "passMask" } as const
 
 export type Plane = { readonly point: Vec3; readonly normal: Vec3 }
-type PlaneInput =
-  | (Plane & { readonly placements?: never })
-  | { readonly placements: ReadonlyArray<Placement>; readonly point?: never; readonly normal?: never }
-type Options = { readonly exclude?: ReadonlyArray<Layer> } & (
-  | { readonly camera?: Lens; readonly clip?: PlaneInput; readonly mirror?: never }
-  | { readonly camera?: never; readonly clip?: never; readonly mirror: PlaneInput | "surface" }
-)
 const xyPlane = (m: M.Affine): Plane => {
   const x: Vec3 = [m[0] ?? 0, m[4] ?? 0, m[8] ?? 0]
   const y: Vec3 = [m[1] ?? 0, m[5] ?? 0, m[9] ?? 0]
   return { point: M.point(m, [0, 0, 0]), normal: V.unit(V.cross(x, y)) }
 }
-const plane = (value: PlaneInput): Plane =>
-  value.placements ? xyPlane(value.placements.reduce<M.Affine>(M.placeIn, M.identity)) : value
-const roles = { color: "passColor", depth: "passDepth", normal: "passNormal", mask: "passMask" } as const
-export type Role = (typeof roles)[keyof typeof roles]
-interface View {
-  readonly name: string
-  readonly camera?: Lens
-  readonly exclude: ReadonlyArray<string>
-  readonly mirror?: Plane | "surface"
-  readonly clip?: Plane
-}
-
-export class Output<R extends Role = Role> {
-  declare private readonly brand: R
-  readonly pass: View
-  readonly channel: keyof typeof roles
-  readonly role: R
-  readonly layer: string | undefined
-  constructor(pass: View, channel: keyof typeof roles, role: R, layer?: string) {
-    this.pass = pass
-    this.channel = channel
-    this.role = role
-    this.layer = layer
-  }
-}
-export const isOutput = Schema.is(Schema.instanceOf(Output))
-export const label = (output: Output) =>
-  output.pass.name + "." + output.channel + (output.layer === undefined ? "" : "(" + output.layer + ")")
-export const make = (name: string, options: Options = {}) => {
-  const pass: View = {
-    name,
-    exclude: (options.exclude ?? []).map((l) => l.name),
-    ...(options.camera ? { camera: options.camera } : {}),
-    ...(options.clip ? { clip: plane(options.clip) } : {}),
-    ...(options.mirror ? { mirror: options.mirror === "surface" ? "surface" : plane(options.mirror) } : {}),
-  }
-  return {
-    color: new Output(pass, "color", roles.color),
-    normal: new Output(pass, "normal", roles.normal),
-    depth: new Output(pass, "depth", roles.depth),
-    mask: (selection: Layer) => new Output(pass, "mask", roles.mask, selection.name),
-  }
-}
+export const placedPlane = (placements: ReadonlyArray<Placement>): Plane =>
+  xyPlane(placements.reduce<M.Affine>(M.placeIn, M.identity))
 
 export type Call = NonNullable<NonNullable<Thing["material"]>["shader"]>
 type Input = NonNullable<Call["passes"]>[string]
