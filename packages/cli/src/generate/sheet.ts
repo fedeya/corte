@@ -3,7 +3,7 @@ import * as FileSystem from "effect/FileSystem"
 import * as Path from "effect/Path"
 import * as Schema from "effect/Schema"
 import * as Stream from "effect/Stream"
-import * as ChildProcess from "effect/process/ChildProcess"
+import * as Ffmpeg from "@corte/runtime/Ffmpeg"
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner"
 import * as Output from "@corte/core/internal/output"
 
@@ -179,37 +179,16 @@ export const write = Effect.fn("Sheet.write")(
         const [width, height] = [view.getUint32(16), view.getUint32(20)]
         const fit = Math.min(1, 480 / width, 320 / height)
         const [w, h] = [Math.max(1, Math.round(width * fit)), Math.max(1, Math.round(height * fit))]
-        const child = yield* spawner.spawn(
-          ChildProcess.make(
-            "ffmpeg",
-            [
-              "-v",
-              "error",
-              "-nostdin",
-              "-i",
-              file,
-              "-vf",
-              `scale=${w}:${h}:flags=area`,
-              "-f",
-              "rawvideo",
-              "-pix_fmt",
-              "rgba",
-              "-",
-            ],
-            { stdin: "ignore", stderr: "ignore" },
-          ),
-        )
-        const chunks = yield* Stream.runCollect(child.stdout)
         const rgba = new Uint8Array(w * h * 4)
-        let offset = 0
-        for (const chunk of chunks) {
-          rgba.set(chunk.subarray(0, Math.max(0, rgba.length - offset)), offset)
-          offset += chunk.length
-        }
-        if (offset < rgba.length) return yield* new SheetFailed({ message: `FFmpeg couldn't read ${file}` })
+        const offset = yield* Ffmpeg.decodeInto(
+          file,
+          ["-vf", `scale=${w}:${h}:flags=area`, "-frames:v", "1", "-f", "rawvideo", "-pix_fmt", "rgba"],
+          rgba,
+        ).pipe(Effect.mapError((cause) => new SheetFailed({ message: `FFmpeg couldn't read ${file}`, cause })))
+        if (offset !== rgba.length) return yield* new SheetFailed({ message: `FFmpeg couldn't read ${file}` })
         const tile: Tile = { label, width: w, height: h, rgba }
         return tile
-      }, Effect.scoped),
+      }),
       { concurrency: 4 },
     )
     const picture = compose(tiles)
@@ -217,8 +196,7 @@ export const write = Effect.fn("Sheet.write")(
     yield* Output.publish(output, (temporary) =>
       spawner
         .exitCode(
-          ChildProcess.make(
-            "ffmpeg",
+          Ffmpeg.command(
             [
               "-v",
               "error",

@@ -387,7 +387,7 @@ export {
  * @category meshes
  */
 export type Plane = Grid.Plane
-export { FfmpegUnavailableError } from "./assets/ffmpeg.ts"
+export { FfmpegUnavailableError } from "@corte/runtime/Ffmpeg"
 
 /**
  * A mesh in a file, read on first use: OBJ, glTF or GLB, by its extension.

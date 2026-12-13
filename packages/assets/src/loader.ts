@@ -143,3 +143,7 @@ export const readImage = Effect.fnUntraced(function* <E, R>(
   }
   return { ...image, [Prepared]: handle }
 })
+
+// A still image or a font needs neither the stream reader nor a video cursor.
+export const media = Effect.promise(() => import("./media.ts"))
+export const video = Effect.promise(() => import("./video.ts"))

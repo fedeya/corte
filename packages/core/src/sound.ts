@@ -1,3 +1,4 @@
+import type { Channels } from "@corte/assets/internal/media-files"
 import * as Duration from "effect/Duration"
 import * as Effect from "effect/Effect"
 import * as MutableHashMap from "effect/MutableHashMap"
@@ -14,7 +15,7 @@ import * as Files from "./assets/files.ts"
 import { sameFile } from "@corte/assets/internal/files"
 import * as Listening from "./audio/listening.ts"
 import { rangeOf, rateOf, type Range, type ExactOptions } from "./film/play-range.ts"
-import * as Span from "./time/span.ts"
+import * as Span from "@corte/runtime/Span"
 import { InvalidValueError, type Role } from "./film/timing.ts"
 import * as Playback from "./audio/playback.ts"
 import * as Routing from "./audio/routing.ts"
@@ -44,12 +45,7 @@ export type Source =
   | { readonly _tag: "Synth"; readonly render: Play; readonly seed: number }
   | { readonly _tag: "Samples"; readonly sampleRate: number; readonly channels: Channels }
 
-/**
- * Samples in hand: one channel, or a left and a right.
- *
- * @category models
- */
-export type Channels = readonly [Float32Array] | readonly [left: Float32Array, right: Float32Array]
+export type { Channels }
 
 /**
  * A sound a film plays: its length, its role in the mix, points by name inside it that a placement
@@ -322,6 +318,10 @@ const offsetFrom = (sound: Sound, offset: Moment.Span): Effect.Effect<Duration.D
  * drawn from them doesn't follow a `stop` made later. What's heard is what `ended` and `heard` wait
  * for: a sound that may be stopped, by a cue forked anywhere in the timeline, is waited on with them.
  *
+ * A helper that stops any sound can take `Sound.Playing`. Its `at` and `heard` know only
+ * `"start"` and `"end"`. Use `Sound.Playing<"drop">` when the helper needs a point called
+ * `"drop"`. `Sound.play` infers the points from the sound.
+ *
  * ```ts
  * import { Effect } from "effect"
  * import { Film, Sound, Video } from "corte-video"
@@ -342,7 +342,7 @@ const offsetFrom = (sound: Sound, offset: Moment.Span): Effect.Effect<Duration.D
  *
  * @category models
  */
-export interface Playing<P extends string> {
+export interface Playing<in P extends string = never> {
   /** Where it's placed to start. */
   readonly start: Moment.Moment
   /** Where it's placed to end: its length from `start`. `stop` doesn't move it; `ended` waits for where it ends. */

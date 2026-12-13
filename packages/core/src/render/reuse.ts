@@ -1,4 +1,4 @@
-import * as Span from "../time/span.ts"
+import * as Span from "@corte/runtime/Span"
 import { constants, zstdCompress, zstdDecompress } from "node:zlib"
 import * as Cause from "effect/Cause"
 import * as Clock from "effect/Clock"

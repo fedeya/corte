@@ -1,5 +1,6 @@
 import * as Effect from "effect/Effect"
-import * as Metadata from "@corte/core/internal/media"
+import * as Ffmpeg from "@corte/runtime/Ffmpeg"
+import * as Metadata from "@corte/assets/internal/media"
 import { MediaError } from "./media.ts"
 import * as Rhythm from "./rhythm.ts"
 
@@ -31,7 +32,7 @@ export interface Read {
   readonly rows: number
 }
 
-const failed = (file: string) => (error: Effect.Error<ReturnType<typeof Metadata.decode>>) =>
+const failed = (file: string) => (error: Effect.Error<ReturnType<typeof Ffmpeg.decode>>) =>
   new MediaError({
     file,
     reason:
@@ -42,7 +43,7 @@ const failed = (file: string) => (error: Effect.Error<ReturnType<typeof Metadata
   })
 
 const run = (file: string, args: ReadonlyArray<string>, take: (chunk: Uint8Array) => void) =>
-  Metadata.decode(file, args, take).pipe(Effect.mapError(failed(file)))
+  Ffmpeg.decode(file, args, take).pipe(Effect.mapError(failed(file)))
 
 /** Every frame of the render's picture, in gray at `size`, measured as it comes. */
 export const picture = Effect.fn("Played.picture")(function* (

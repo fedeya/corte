@@ -42,7 +42,6 @@
     "./internal/layout": "./src/layout/layout.ts",
     "./internal/listening": "./src/audio/listening.ts",
     "./internal/loudness": "./src/audio/loudness.ts",
-    "./internal/media": "./src/assets/media.ts",
     "./internal/movie-parts": "./src/render/encoding/parts.ts",
     "./internal/source-pool": "./src/pixels/workers/pool.ts",
     "./internal/source-worker": "./src/pixels/workers/source-worker.ts",

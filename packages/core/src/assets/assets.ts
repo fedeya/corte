@@ -1,41 +1,41 @@
-import * as Span from "../time/span.ts"
+import * as Span from "@corte/runtime/Span"
 import type * as Moment from "../moment.ts"
 import { Receiving, isResource, type Receiver } from "../space/resources.ts"
 import * as Context from "effect/Context"
 import * as Duration from "effect/Duration"
 import * as Effect from "effect/Effect"
-import * as FileSystem from "effect/FileSystem"
+import type * as FileSystem from "effect/FileSystem"
 import * as Layer from "effect/Layer"
 import type * as Path from "effect/Path"
 import type * as PlatformError from "effect/PlatformError"
-import * as Predicate from "effect/Predicate"
 import * as Result from "effect/Result"
 import * as Schema from "effect/Schema"
-import * as Scope from "effect/Scope"
-import * as Exit from "effect/Exit"
-import * as Stream from "effect/Stream"
-import * as Pull from "effect/Pull"
+import type * as Scope from "effect/Scope"
 import * as Semaphore from "effect/Semaphore"
-import type * as Types from "effect/Types"
-import * as ChildProcess from "effect/process/ChildProcess"
 import type * as HttpClient from "effect/http/HttpClient"
-import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner"
-import { FfmpegUnavailableError } from "./ffmpeg.ts"
+import type * as ChildProcessSpawner from "effect/process/ChildProcessSpawner"
+import { FfmpegUnavailableError } from "@corte/runtime/Ffmpeg"
 import { FrameIndex } from "../time/frame-index.ts"
-import * as Media from "./media.ts"
+import {
+  type DecodedSound,
+  NoFramesError,
+  NoSoundError,
+  NotAFileError,
+  type Samples,
+  SoundDecodeError,
+  type SoundFile,
+  SoundFileTypeId,
+  VideoDecodeError,
+  VideoFile,
+  VideoFileTypeId,
+  VideoInfo,
+  VideoUnreadableError,
+} from "@corte/assets/internal/media-files"
 import * as Measure from "@corte/runtime/Measure"
 import * as Rate from "../time/rate.ts"
 import { Faces } from "./faces.ts"
-import {
-  AssetId,
-  AssetKind,
-  AssetUnreadableError,
-  FileSource,
-  location,
-  matches,
-  pathOf,
-} from "@corte/assets/internal/files"
-import { provider, readFont, readImage as loadImage } from "@corte/assets/internal/loader"
+import { AssetId, AssetKind, AssetUnreadableError, matches } from "@corte/assets/internal/files"
+import { media, video as videoReader, provider, readFont, readImage as loadImage } from "@corte/assets/internal/loader"
 import {
   CacheUnwritableError,
   Face,
@@ -60,17 +60,29 @@ import {
   sameImageFonts,
   UnsupportedSvgError,
 } from "@corte/assets/internal/images"
-import type { Role } from "../film/timing.ts"
 import * as Filters from "../pixels/filters.ts"
 import * as SourceThreads from "../pixels/threads.ts"
 import * as Sources from "../pixels/sources.ts"
 import * as Pixels from "../pixels.ts"
-import type * as Sound from "../sound.ts"
 import * as Metrics from "../text/metrics.ts"
 
 // Why the assets can't load: each reason names the asset and what was wrong with it.
 
 export { FfmpegUnavailableError }
+export {
+  type DecodedSound,
+  NoFramesError,
+  NoSoundError,
+  NotAFileError,
+  type Samples,
+  SoundDecodeError,
+  type SoundFile,
+  VideoDecodeError,
+  VideoFile,
+  VideoInfo,
+  VideoUnreadableError,
+}
+export { isSoundFile, isVideoFile, sound, video } from "@corte/assets/internal/media-files"
 export {
   type Font,
   type Image,
@@ -122,21 +134,6 @@ export class SameFaceError extends Schema.TaggedError<SameFaceError>("corte/Asse
 }
 
 /**
- * A video's or a sound's path names a directory or something else that isn't a file.
- *
- * @category errors
- */
-export class NotAFileError extends Schema.TaggedError<NotAFileError>("corte/Assets/NotAFileError")("NotAFileError", {
-  kind: Schema.Literals(["video", "sound"]),
-  asset: Schema.String,
-  path: Schema.String,
-}) {
-  override get message(): string {
-    return `The ${this.kind} "${this.asset}" is not a regular file: ${this.path}`
-  }
-}
-
-/**
  * An image's or a video's key, which a scene names it by, has characters an id can't hold.
  *
  * @category errors
@@ -167,48 +164,6 @@ export class AssetNameTakenError extends Schema.TaggedError<AssetNameTakenError>
 }
 
 /**
- * A declared video's length couldn't be read: it's missing, or not a video FFmpeg knows.
- *
- * @category errors
- */
-export class VideoUnreadableError extends Schema.TaggedError<VideoUnreadableError>("corte/Assets/VideoUnreadableError")(
-  "VideoUnreadableError",
-  { asset: Schema.String, path: Schema.String, cause: Schema.Defect() },
-) {
-  override get message(): string {
-    return `Cannot read the length of video "${this.asset}": ${this.path}`
-  }
-}
-
-/**
- * FFmpeg failed, with `exitCode`, decoding a declared video into frames.
- *
- * @category errors
- */
-export class VideoDecodeError extends Schema.TaggedError<VideoDecodeError>("corte/Assets/VideoDecodeError")(
-  "VideoDecodeError",
-  { asset: Schema.String, path: Schema.String, exitCode: Schema.Int },
-) {
-  override get message(): string {
-    return `FFmpeg exited with code ${this.exitCode} decoding video "${this.asset}": ${this.path}`
-  }
-}
-
-/**
- * A declared video decoded to no frames.
- *
- * @category errors
- */
-export class NoFramesError extends Schema.TaggedError<NoFramesError>("corte/Assets/NoFramesError")("NoFramesError", {
-  asset: Schema.String,
-  path: Schema.String,
-}) {
-  override get message(): string {
-    return `Video "${this.asset}" has no frames: ${this.path}`
-  }
-}
-
-/**
  * The rate a film's videos are drawn at isn't a frame rate: a whole number of frames a
  * second, or one slowed by 1.001 for NTSC, `30000 / 1001`.
  *
@@ -221,35 +176,6 @@ export class NotAFrameRateError extends Schema.TaggedError<NotAFrameRateError>("
 ) {
   override get message(): string {
     return `The videos can't be drawn at this rate: ${Rate.problem(Number(this.fps))}`
-  }
-}
-
-/**
- * A declared sound file has no sound FFmpeg can read in it: it's a picture, a font or text, or a
- * video without sound.
- *
- * @category errors
- */
-export class NoSoundError extends Schema.TaggedError<NoSoundError>("corte/Assets/NoSoundError")("NoSoundError", {
-  asset: Schema.String,
-  path: Schema.String,
-}) {
-  override get message(): string {
-    return `The sound "${this.asset}" has no sound FFmpeg can read in it: ${this.path}`
-  }
-}
-
-/**
- * FFmpeg failed, with `exitCode`, decoding a declared sound file into samples.
- *
- * @category errors
- */
-export class SoundDecodeError extends Schema.TaggedError<SoundDecodeError>("corte/Assets/SoundDecodeError")(
-  "SoundDecodeError",
-  { asset: Schema.String, path: Schema.String, exitCode: Schema.Int },
-) {
-  override get message(): string {
-    return `FFmpeg exited with code ${this.exitCode} decoding sound "${this.asset}": ${this.path}`
   }
 }
 
@@ -290,133 +216,6 @@ export class AssetError extends Schema.TaggedError<AssetError>("corte/Assets/Ass
     return this.reason.message
   }
 }
-
-type Source = string | URL
-
-const VideoFileTypeId = "~corte/Assets/VideoFile"
-
-/**
- * A video file a film draws frames of: its name, which its frames name it by, and its file.
- * The film probes it on first use by a view or the timeline. Use this Schema for a view’s props
- * and draw the file with
- * `h.video.source(Demo).time(seconds)`.
- *
- * @category models
- */
-export const VideoFile = Schema.Struct({
-  [VideoFileTypeId]: Schema.Literal(VideoFileTypeId),
-  name: Schema.String,
-  file: FileSource,
-})
-export type VideoFile = typeof VideoFile.Type
-
-/**
- * Whether a value is an `Assets.VideoFile`.
- *
- * @category guards
- */
-export const isVideoFile = Schema.is(VideoFile)
-
-/**
- * A video file, anything FFmpeg reads, for a film to draw frames of. Make it once, as a
- * value, and draw a frame of it,
- * `h.video.source(Demo).time(seconds)`. Read its size and length in the timeline with
- * `yield* Assets.info(Demo)`. A clip of it, its picture and its sound together, is
- * `Footage.play`'s, which a view draws with `h.video.clip`.
- *
- * @category constructors
- */
-export const video = (name: string, file: Source): VideoFile => ({ [VideoFileTypeId]: VideoFileTypeId, name, file })
-
-const SoundFileTypeId = "~corte/Assets/SoundFile"
-
-/**
- * A sound file a film's timeline plays: its name, its file, its role in the mix, and points by name
- * inside it that a placement lines up, as a track's `drop`. The film decodes it
- * on the first call to `Sound.play` or `Sound.loop`.
- *
- * `Point` is the points it names, as `Sound.Sound`'s: `Assets.SoundFile` alone is any sound file.
- *
- * @category models
- */
-export interface SoundFile<in Point extends string = never> {
-  readonly [SoundFileTypeId]: { readonly _Point: Types.Contravariant<Point> }
-  readonly name: string
-  readonly file: Source
-  readonly role: Role
-  readonly points: ReadonlyMap<string, Duration.Duration>
-}
-
-/**
- * Whether a value is an `Assets.SoundFile`.
- *
- * @category guards
- */
-export const isSoundFile = (u: unknown): u is SoundFile => Predicate.hasProperty(u, SoundFileTypeId)
-
-/** Points by name, from a sound's start: never `start` or `end`, which every sound has. */
-type Points = Readonly<Record<string, Moment.Span>> & { readonly start?: never; readonly end?: never }
-interface SoundOptions {
-  readonly role?: Role | undefined
-  readonly points?: Points | undefined
-}
-
-/**
- * A sound file, for a film's timeline to play: a track, a recording, an effect from a library,
- * anything FFmpeg reads. Effects unless `role` says. Play it with `Sound.play(Track, { sync: "drop" })`
- * or `Sound.loop(Track)`. A recording plays as a sound, not as a line: only what a voice says is
- * captioned.
- *
- * ```ts
- * import { Assets, Film, Sound, Video } from "corte-video"
- * import { Effect } from "effect"
- *
- * // A track whose drop, 12.4 seconds in, lands on the title.
- * const Track = Assets.sound("Track", new URL("./track.mp3", import.meta.url), {
- *   role: "music",
- *   points: { drop: "12.4 seconds" },
- * })
- *
- * const Dark = Video.view({ name: "Dark", view: (h) => h.group() })
- * const Title = Video.view({
- *   name: "Title",
- *   view: (h) =>
- *     h.label
- *       .geometry({ align: "center" })
- *       .style({ fontSize: 120, textAlign: "center" })
- *       .children("Drop"),
- * })
- *
- * export default Film.make({
- *   video: { width: 1920, height: 1080, fps: 30 },
- *   timeline: () =>
- *     Effect.gen(function* () {
- *       const track = yield* Sound.play(Track)
- *       yield* Film.shot(Dark, Film.until(track.at("drop")))
- *       yield* Film.shot(Title, Effect.sleep("3 seconds"))
- *     }),
- * }).pipe(Film.entry)
- * ```
- *
- * A film finds each sound by its name, so a file and a sound made in code don't share one.
- *
- * @category constructors
- */
-export const sound = <const O extends SoundOptions = Record<never, never>>(
-  name: string,
-  file: Source,
-  options?: O & Types.NoExcessProperties<SoundOptions, O>,
-): SoundFile<[O] extends [{ readonly points: infer P }] ? Extract<keyof P, string> : never> => ({
-  [SoundFileTypeId]: { _Point: identity },
-  name,
-  file,
-  role: options?.role ?? "effects",
-  points: new Map(
-    Object.entries(options?.points ?? {}).map(([point, at]) => [point, Span.durationOf(at, "A sound point")]),
-  ),
-})
-
-const identity = <A>(a: A) => a
 
 /**
  * Files and pixel sources that `Assets.load` prepares for a raw scene. Films get files directly
@@ -519,26 +318,6 @@ export interface DecodedVideo {
 }
 
 /**
- * Sound decoded: its samples, a channel each, at its own rate.
- *
- * @category models
- */
-export interface Samples {
-  readonly sampleRate: number
-  readonly channels: Sound.Channels
-}
-
-/**
- * A declared sound file, decoded: its samples, a channel each, at the file's own rate.
- *
- * @category models
- */
-export interface DecodedSound extends Samples {
-  readonly file: SoundFile
-  readonly path: string
-}
-
-/**
  * The assets loaded so far. Drawing another frame can add fonts, images, videos, sources or filters.
  * Read `fonts` after building the frame to get the faces it needs.
  *
@@ -575,7 +354,8 @@ export class Assets extends Context.Service<Assets, Loaded>()("corte-video/Asset
 
 const decodeAssetId = Schema.decodeUnknownEffect(AssetId)
 
-const fail = (reason: AssetError["reason"]) => Effect.fail(new AssetError({ reason }))
+const assetError = (reason: AssetError["reason"]) => new AssetError({ reason })
+const fail = (reason: AssetError["reason"]) => Effect.fail(assetError(reason))
 
 /**
  * Reads the declared fonts, their files and their metrics in fallback order, default first.
@@ -647,9 +427,7 @@ const readFaces = Effect.fnUntraced(function* (declared: ReadonlyArray<FontFile>
 
 const readFace = Effect.fnUntraced(function* (font: FontFile) {
   const { name, origin } = font
-  const { source, path, bytes } = yield* readFont(font, Metrics.namesOf).pipe(
-    Effect.mapError((reason) => new AssetError({ reason })),
-  )
+  const { source, path, bytes } = yield* readFont(font, Metrics.namesOf).pipe(Effect.mapError(assetError))
   const metrics = yield* Metrics.parse(bytes, origin).pipe(
     Effect.mapError(
       (cause) =>
@@ -692,195 +470,6 @@ const measureFaces = Effect.fnUntraced(function* (
   return measured
 })
 
-const ffmpegUnavailable = (cause: unknown) =>
-  new AssetError({ reason: new FfmpegUnavailableError({ tool: "ffmpeg", cause }) })
-
-// Nearby requests share an FFmpeg cursor. A seek starts on a reproducible two-second boundary.
-const windowSeconds = 2
-const videoCacheBytes = 32 * 1024 * 1024
-
-const decodeVideo = Effect.fnUntraced(function* (
-  handle: VideoFile,
-  id: AssetId,
-  file: string,
-  { fps: written, width: maxWidth }: VideoFormat,
-) {
-  // Its frames are picked at the film's rate, exactly: decoded as a film's video is.
-  const fps = Rate.snap(written)
-  if (fps === undefined) return yield* fail(new NotAFrameRateError({ fps: String(written) }))
-  const spawner = yield* ChildProcessSpawner.ChildProcessSpawner
-  const unreadable = (cause: unknown) =>
-    new AssetError({ reason: new VideoUnreadableError({ asset: id, path: file, cause }) })
-  const { picture, seconds, audio } = yield* Media.probe(file).pipe(
-    Effect.mapError((error) =>
-      error._tag === "FfmpegUnavailableError" ? new AssetError({ reason: error }) : unreadable(error),
-    ),
-  )
-  if (picture === undefined) return yield* fail(new NoFramesError({ asset: id, path: file }))
-  if (seconds === undefined) return yield* unreadable("The file has no duration")
-  const frames = Math.max(1, Math.round(seconds * fps))
-  const { libvpx, alpha, shown: display } = picture
-  const width = Math.max(1, Math.min(display.width, maxWidth))
-  const height = Math.max(1, Math.round((display.height * width) / display.width))
-  const stride = width * height * 4
-  const keep = Math.max(1, Math.min(120, Math.floor(videoCacheBytes / stride)))
-  const window = Math.max(1, Math.round(windowSeconds * fps))
-  const scope = yield* Effect.scope
-  const lock = yield* Semaphore.make(1)
-  const cache = new Map<number, Uint8Array>()
-  const start = Effect.fnUntraced(function* (first: number, owner: Scope.Closeable) {
-    const handle = yield* spawner
-      .spawn(
-        ChildProcess.make(
-          "ffmpeg",
-          [
-            "-v",
-            "error",
-            "-nostdin",
-            ...(libvpx === undefined ? [] : ["-c:v", libvpx]),
-            "-noaccurate_seek",
-            "-ss",
-            (first / fps).toFixed(6),
-            "-i",
-            file,
-            "-map",
-            "0:v:0",
-            "-vf",
-            `fps=${Rate.ratio(fps)}:start_time=0,scale=${width}:${height}`,
-            "-pix_fmt",
-            "rgba",
-            "-f",
-            "rawvideo",
-            "pipe:1",
-          ],
-          { killSignal: "SIGKILL" },
-        ),
-      )
-      .pipe(Scope.provide(owner), Effect.mapError(ffmpegUnavailable))
-    const pull = yield* Stream.toPull(handle.stdout).pipe(Scope.provide(owner))
-    // Stop a decoder blocked on a full output pipe before releasing its stream reader.
-    yield* Scope.addFinalizer(owner, handle.kill({ killSignal: "SIGKILL" }).pipe(Effect.ignore))
-    let chunks: ReadonlyArray<Uint8Array> = []
-    let chunk = 0,
-      offset = 0
-    const read = Effect.fnUntraced(function* () {
-      const rgba = new Uint8Array(stride)
-      let filled = 0
-      while (filled < stride) {
-        if (chunk >= chunks.length) {
-          const next = yield* pull.pipe(
-            Pull.catchDone(() => Effect.undefined),
-            Effect.mapError(ffmpegUnavailable),
-          )
-          if (next === undefined) {
-            const code = yield* handle.exitCode.pipe(Effect.mapError(ffmpegUnavailable))
-            if (code !== 0 || filled !== 0) {
-              return yield* fail(new VideoDecodeError({ asset: id, path: file, exitCode: code }))
-            }
-            return undefined
-          }
-          chunks = next
-          chunk = 0
-          offset = 0
-        }
-        const bytes = chunks[chunk]
-        if (bytes === undefined) continue
-        const n = Math.min(bytes.byteLength - offset, stride - filled)
-        rgba.set(bytes.subarray(offset, offset + n), filled)
-        filled += n
-        offset += n
-        if (offset === bytes.byteLength) {
-          chunk++
-          offset = 0
-        }
-      }
-      return rgba
-    })
-    return { next: first, read, owner }
-  })
-  let cursor: Effect.Success<ReturnType<typeof start>> | undefined
-  const stop = Effect.suspend(() => {
-    const old = cursor
-    cursor = undefined
-    return old === undefined ? Effect.void : Scope.close(old.owner, Exit.void)
-  })
-  const frameAt = (at: Moment.Span) =>
-    lock.withPermits(1)(
-      Effect.gen(function* () {
-        const duration = Span.durationOf(at, "frameAt")
-        const time = Duration.isFinite(duration) ? Duration.toSeconds(duration) : seconds
-        let index = Math.min(frames - 1, Math.max(0, Math.floor(time * fps + 1e-6)))
-        while (index >= 0) {
-          const saved = cache.get(index)
-          if (saved !== undefined) return { index: FrameIndex.make(index), width, height, rgba: saved }
-          if (cursor === undefined || cursor.next > index || index - cursor.next >= window) {
-            yield* stop
-            const owner = yield* Scope.fork(scope)
-            cursor = yield* start(Math.floor(index / window) * window, owner).pipe(
-              Effect.onError(() => Scope.close(owner, Exit.void)),
-            )
-          }
-          while (cursor.next <= index) {
-            const bytes = yield* cursor.read()
-            if (bytes === undefined) {
-              index = cursor.next - 1
-              yield* stop
-              break
-            }
-            const n = cursor.next++
-            cache.set(n, bytes)
-            if (cache.size > keep) {
-              const oldest = cache.keys().next().value
-              if (oldest !== undefined) cache.delete(oldest)
-            }
-            if (n === index) return { index: FrameIndex.make(n), width, height, rgba: bytes }
-          }
-        }
-        return yield* fail(new NoFramesError({ asset: id, path: file }))
-      }).pipe(Effect.onError(() => stop)),
-    )
-  // Its sound, when it has one, starts where its stream does in the file: its frames are counted
-  // from the file's start, as seeking counts them, and its picture's stream may start later.
-  // Decode once on demand with the spawner that loaded the video.
-  const services = yield* Effect.context<ChildProcessSpawner.ChildProcessSpawner>()
-  const sound =
-    audio === undefined
-      ? undefined
-      : yield* Effect.cached(decodeSamples(id, file, audio, true).pipe(Effect.scoped, Effect.provideContext(services)))
-  const loaded: DecodedVideo = { id, ...location(handle.file), ...display, seconds, frames, alpha, sound, frameAt }
-  return loaded
-})
-
-// Keep mono sources mono and mix multichannel sources down to stereo at their native rate.
-const decodeSamples = Effect.fnUntraced(function* (asset: string, file: string, stream: Media.Audio, video: boolean) {
-  const sampleRate = Math.round(stream.sample_rate)
-  const channels = yield* Media.samples(file, { sampleRate, channels: stream.channels === 1 ? 1 : 2, video }).pipe(
-    Effect.mapError((error) => {
-      if (error._tag === "FfmpegUnavailableError") return new AssetError({ reason: error })
-      const reason =
-        error.exitCode === undefined
-          ? new AssetUnreadableError({ kind: video ? "video" : "sound", asset, path: file, cause: error })
-          : new SoundDecodeError({ asset, path: file, exitCode: error.exitCode })
-      return new AssetError({ reason })
-    }),
-  )
-  return { sampleRate, channels }
-})
-
-// A sound file's first sound, decoded: a file without one is no sound file.
-const decodeSound = Effect.fnUntraced(function* (sound: SoundFile, file: string) {
-  const noSound = () => new AssetError({ reason: new NoSoundError({ asset: sound.name, path: file }) })
-  const { audio: stream } = yield* Media.probe(file, "a:0").pipe(
-    Effect.mapError((error) =>
-      error._tag === "FfmpegUnavailableError" ? new AssetError({ reason: error }) : noSound(),
-    ),
-  )
-  if (stream === undefined) return yield* noSound()
-  const samples = yield* decodeSamples(sound.name, file, stream, false)
-  const decoded: DecodedSound = { file: sound, path: file, ...samples }
-  return decoded
-})
-
 /**
  * The frame rate a film draws its videos at, and its width, which they are decoded no wider
  * than. The rate is a number as a film's video writes it, `30` or `30000 / 1001`, decoded as
@@ -918,7 +507,6 @@ export function load<R, E>(
 }
 
 const loadAll = Effect.fn("Assets.load")(function* <R, E>(options: Options<Sources.Any<E, R>>, format: VideoFormat) {
-  const fs = yield* FileSystem.FileSystem
   const openFace = Sources.memoize(readFace)
   const { fonts: measured, files, origins, defaultName } = yield* readFonts(options, openFace)
   const implicit = defaultName !== undefined
@@ -974,17 +562,28 @@ const loadAll = Effect.fn("Assets.load")(function* <R, E>(options: Options<Sourc
       return yield* fail(new AssetNameTakenError({ key: id, first: "video", second: "video" }))
     }
     if (images.has(id)) return yield* fail(new AssetNameTakenError({ key: id, first: "image", second: "video" }))
-    const unreadable = (path: string) => (cause: unknown) =>
-      new AssetError({ reason: new AssetUnreadableError({ kind: "video", asset: id, path, cause }) })
-    const file = yield* pathOf(handle.file).pipe(Effect.mapError(unreadable(String(handle.file))))
-    const info = yield* fs.stat(file).pipe(Effect.mapError(unreadable(file)))
-    if (info.type !== "File") return yield* fail(new NotAFileError({ kind: "video", asset: id, path: file }))
-    videos.set(
-      id,
-      yield* decodeVideo(handle, id, file, format).pipe(
+    const file = yield* (yield* media).regularFile("video", handle).pipe(Effect.mapError(assetError))
+    const fps = Rate.snap(format.fps)
+    if (fps === undefined) return yield* fail(new NotAFrameRateError({ fps: String(format.fps) }))
+    const { frame, sound, ...info } = yield* (yield* videoReader)
+      .readVideo(handle, id, file, { fps, ratio: Rate.ratio(fps), width: format.width })
+      .pipe(
+        Effect.mapError(assetError),
         Effect.withSpan(Measure.preparing.video, { attributes: { [Measure.name]: id } }),
-      ),
-    )
+      )
+    videos.set(id, {
+      ...info,
+      sound: sound?.pipe(Effect.mapError(assetError)),
+      frameAt: (at) =>
+        Effect.suspend(() => {
+          const duration = Span.durationOf(at, "frameAt")
+          const time = Duration.isFinite(duration) ? Duration.toSeconds(duration) : info.seconds
+          return frame(Math.floor(time * fps + 1e-6)).pipe(
+            Effect.map(({ index, ...pixels }) => ({ index: FrameIndex.make(index), ...pixels })),
+            Effect.mapError(assetError),
+          )
+        }),
+    })
   })
   for (const handle of options.images ?? []) yield* readImage(handle)
   for (const handle of options.videos ?? []) yield* readVideo(handle)
@@ -996,16 +595,14 @@ const loadAll = Effect.fn("Assets.load")(function* <R, E>(options: Options<Sourc
     if (declared !== undefined) {
       return yield* fail(new AssetNameTakenError({ key: sound.name, first: "sound", second: "sound" }))
     }
-    const unreadable = (path: string) => (cause: unknown) =>
-      new AssetError({ reason: new AssetUnreadableError({ kind: "sound", asset: sound.name, path, cause }) })
-    const file = yield* pathOf(sound.file).pipe(Effect.mapError(unreadable(String(sound.file))))
-    const info = yield* fs.stat(file).pipe(Effect.mapError(unreadable(file)))
-    if (info.type !== "File") return yield* fail(new NotAFileError({ kind: "sound", asset: sound.name, path: file }))
     sounds.set(
       sound.name,
-      yield* decodeSound(sound, file).pipe(
-        Effect.withSpan(Measure.preparing.sound, { attributes: { [Measure.name]: sound.name } }),
-      ),
+      yield* (yield* media)
+        .readSound(sound)
+        .pipe(
+          Effect.mapError(assetError),
+          Effect.withSpan(Measure.preparing.sound, { attributes: { [Measure.name]: sound.name } }),
+        ),
     )
   })
   for (const sound of options.sounds ?? []) yield* readSound(sound)
@@ -1114,21 +711,6 @@ const loadAll = Effect.fn("Assets.load")(function* <R, E>(options: Options<Sourc
   }
   return loaded
 })
-
-/**
- * What probing a video file read: its size in pixels as it's drawn, turned and stretched as a player
- * shows it, its length, and whether it has sound. A Schema, for the props of a view drawn by it.
- *
- * @category models
- */
-export const VideoInfo = Schema.Struct({
-  width: Schema.Int,
-  height: Schema.Int,
-  length: Schema.Duration,
-  /** Whether it has sound: a clip of one without plays silent. */
-  sound: Schema.Boolean,
-})
-export type VideoInfo = typeof VideoInfo.Type
 
 /** The image or video `file` names, as `loaded` holds it. */
 const heldIn = (

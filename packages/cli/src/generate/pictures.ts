@@ -7,7 +7,7 @@ import * as Path from "effect/Path"
 import * as Schema from "effect/Schema"
 import * as SchemaTransformation from "effect/SchemaTransformation"
 import * as Digest from "effect/crypto/Digest"
-import * as ChildProcess from "effect/process/ChildProcess"
+import * as Ffmpeg from "@corte/runtime/Ffmpeg"
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner"
 import * as Output from "@corte/core/internal/output"
 import * as Credits from "./credits.ts"
@@ -342,10 +342,9 @@ const fit = Effect.fnUntraced(function* (
 ) {
   const spawner = yield* ChildProcessSpawner.ChildProcessSpawner
   const code = yield* spawner.exitCode(
-    ChildProcess.make("ffmpeg", [
+    Ffmpeg.command([
       "-v",
       "error",
-      "-nostdin",
       "-y",
       "-i",
       take,

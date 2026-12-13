@@ -7,11 +7,7 @@ import * as Predicate from "effect/Predicate"
 import * as Result from "effect/Result"
 import * as Schema from "effect/Schema"
 import * as Semaphore from "effect/Semaphore"
-import * as Stream from "effect/Stream"
-import * as ChildProcess from "effect/process/ChildProcess"
-import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner"
-import { FfmpegUnavailableError } from "../assets/ffmpeg.ts"
-import * as Media from "../assets/media.ts"
+import { media } from "@corte/assets/internal/loader"
 import { Faces } from "../assets/faces.ts"
 import { current, nativeSpaceBinders } from "./gpu.ts"
 import * as Sources from "../pixels/sources.ts"
@@ -21,9 +17,7 @@ import {
   InvalidSurfacesError,
   InvalidTangentsError,
   SpaceError,
-  TextureDecodeError,
   TextureRangeError,
-  TextureSizeError,
   TextureUnreadableError,
 } from "./errors.ts"
 import * as Gpu from "./renderer.ts"
@@ -149,75 +143,14 @@ const shapesIn = (shot: Shot) => {
 
 const toJson = Schema.decodeUnknownSync(Schema.Json)
 
-/**
- * An image file's first picture, as FFmpeg gives it in `format`, `bytes` a texel: its size and
- * codec from ffprobe, its pixels raw.
- */
-const readImage = Effect.fnUntraced(function* (reference: ImageRef, format: "rgba" | "gbrpf32le", bytes: number) {
-  const path = yield* Path.Path
-  const spawner = yield* ChildProcessSpawner.ChildProcessSpawner
-  const file =
-    typeof reference.path === "string"
-      ? path.resolve(reference.path)
-      : yield* path
-          .fromFileUrl(reference.path)
-          .pipe(
-            Effect.mapError((cause) => spaceError(new TextureUnreadableError({ path: String(reference.path), cause }))),
-          )
-  const unavailable = (cause: unknown) => spaceError(new FfmpegUnavailableError({ tool: "ffmpeg", cause }))
-  const unreadable = (cause: unknown) => spaceError(new TextureUnreadableError({ path: file, cause }))
-  const { picture } = yield* Media.probe(file, "v:0").pipe(
-    Effect.mapError((error) => (error._tag === "FfmpegUnavailableError" ? spaceError(error) : unreadable(error))),
-  )
-  if (picture?.codec === undefined) return yield* unreadable("The file has no picture with a known codec")
-  const { width, height, codec } = picture
-  const pixels = yield* Effect.scoped(
-    Effect.gen(function* () {
-      const handle = yield* spawner.spawn(
-        ChildProcess.make("ffmpeg", [
-          "-v",
-          "error",
-          "-nostdin",
-          "-i",
-          file,
-          "-map",
-          "0:v:0",
-          "-frames:v",
-          "1",
-          "-f",
-          "rawvideo",
-          "-pix_fmt",
-          format,
-          "-",
-        ]),
-      )
-      const [chunks, exitCode] = yield* Effect.all([Stream.runCollect(handle.stdout), handle.exitCode], {
-        concurrency: 2,
-      }).pipe(Effect.mapError(unavailable))
-      if (exitCode !== 0) return yield* spaceError(new TextureDecodeError({ path: file, exitCode }))
-      const joined = new Uint8Array(chunks.reduce((sum, chunk) => sum + chunk.length, 0))
-      let offset = 0
-      for (const chunk of chunks) {
-        joined.set(chunk, offset)
-        offset += chunk.length
-      }
-      return joined
-    }),
-  ).pipe(Effect.mapError((cause) => (Schema.is(SpaceError)(cause) ? cause : unavailable(cause))))
-  if (pixels.length !== width * height * bytes) {
-    return yield* spaceError(
-      new TextureSizeError({ path: file, bytes: pixels.length, expected: width * height * bytes }),
-    )
-  }
-  return { width, height, codec, pixels }
-})
-
 /** The codecs whose pictures hold light brighter than white, as it was: a panorama's, not a texture's. */
 const highRange = new Set(["hdr", "exr"])
 
 /** Reads an image file into a texture, its pixels as RGBA; an HDR or an EXR is refused, as it'd clip. */
 const decodeImage = Effect.fnUntraced(function* (reference: ImageRef) {
-  const { width, height, codec, pixels } = yield* readImage(reference, "rgba", 4)
+  const { width, height, codec, pixels } = yield* (yield* media)
+    .readTexture(reference.path, "rgba")
+    .pipe(Effect.mapError(spaceError))
   if (highRange.has(codec)) {
     return yield* spaceError(new TextureRangeError({ path: String(reference.path), codec }))
   }
@@ -242,7 +175,9 @@ const panoramaOf = ({ width, height, rgba }: Texture): Panorama => {
  * planar floats.
  */
 const decodePanorama = Effect.fnUntraced(function* (reference: ImageRef) {
-  const { width, height, codec, pixels } = yield* readImage(reference, "gbrpf32le", 12)
+  const { width, height, codec, pixels } = yield* (yield* media)
+    .readTexture(reference.path, "gbrpf32le")
+    .pipe(Effect.mapError(spaceError))
   const texels = width * height
   // Three planes, green, blue and red, each a float a texel, little-endian.
   const planes = new DataView(pixels.buffer, pixels.byteOffset, pixels.byteLength)

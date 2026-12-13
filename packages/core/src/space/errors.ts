@@ -1,6 +1,7 @@
+import { TextureDecodeError, TextureSizeError, TextureUnreadableError } from "@corte/assets/internal/media-files"
 import { GpuError } from "./gpu.ts"
 import * as Schema from "effect/Schema"
-import { FfmpegUnavailableError } from "../assets/ffmpeg.ts"
+import { FfmpegUnavailableError } from "@corte/runtime/Ffmpeg"
 
 // Mesh readers and pixel sources share these failures without loading the spatial renderer.
 
@@ -91,46 +92,7 @@ export class UnknownMeshFormatError extends Schema.TaggedError<UnknownMeshFormat
   }
 }
 
-/**
- * ffprobe couldn't tell a texture's size.
- *
- * @category errors
- */
-export class TextureUnreadableError extends Schema.TaggedError<TextureUnreadableError>(
-  "corte/Space/TextureUnreadableError",
-)("TextureUnreadableError", { path: Schema.String, cause: Schema.Defect() }) {
-  override get message(): string {
-    return `Cannot read the size of ${this.path}`
-  }
-}
-
-/**
- * FFmpeg failed, with `exitCode`, decoding a texture's image.
- *
- * @category errors
- */
-export class TextureDecodeError extends Schema.TaggedError<TextureDecodeError>("corte/Space/TextureDecodeError")(
-  "TextureDecodeError",
-  { path: Schema.String, exitCode: Schema.Int },
-) {
-  override get message(): string {
-    return `FFmpeg exited with code ${this.exitCode} decoding ${this.path}`
-  }
-}
-
-/**
- * A texture's image decoded to a different number of bytes than its size needs.
- *
- * @category errors
- */
-export class TextureSizeError extends Schema.TaggedError<TextureSizeError>("corte/Space/TextureSizeError")(
-  "TextureSizeError",
-  { path: Schema.String, bytes: Schema.Int, expected: Schema.Int },
-) {
-  override get message(): string {
-    return `${this.path} decoded to ${this.bytes} bytes; expected ${this.expected}`
-  }
-}
+export { TextureDecodeError, TextureSizeError, TextureUnreadableError }
 
 /**
  * A texture's file holds light brighter than white, an HDR or an EXR, which a texture can't: such a

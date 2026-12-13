@@ -122,7 +122,15 @@ it.effect("keeps Runtime and Shapes independent and checks each package’s allo
         const provider = yield* manifest(name)
         for (const key of Object.keys(provider.exports)) {
           if (folder === "core" && name === "assets") {
-            if (["./internal/files", "./internal/fonts", "./internal/images", "./internal/loader"].includes(key)) {
+            if (
+              [
+                "./internal/files",
+                "./internal/fonts",
+                "./internal/images",
+                "./internal/loader",
+                "./internal/media-files",
+              ].includes(key)
+            ) {
               allowed.add(dependency + key.slice(1))
             }
             continue
@@ -303,7 +311,7 @@ it.effect("imports filmmaking primitives without bringing in providers, creative
         (file) =>
           [...disciplines, "kit"].some((folder) => file.includes(`/packages/${folder}/src/`)) ||
           (file.includes("/packages/assets/src/") &&
-            !["files.ts", "fonts.ts", "images.ts", "loader.ts"].some((entry) =>
+            !["files.ts", "fonts.ts", "images.ts", "loader.ts", "media-files.ts"].some((entry) =>
               file.endsWith("/packages/assets/src/" + entry),
             )) ||
           file.includes("/node_modules/@openbone/") ||
@@ -312,6 +320,25 @@ it.effect("imports filmmaking primitives without bringing in providers, creative
           file.includes("/node_modules/wawoff2/"),
       ),
     ).toEqual([])
+  }).pipe(Effect.provide(services)),
+)
+
+it.effect("reads media without loading Core, the CLI or the rendering packages", () =>
+  Effect.gen(function* () {
+    const files = yield* loaded(["./packages/assets/src/video.ts"])
+    for (const module of ["assets/src/media.ts", "assets/src/video.ts", "runtime/src/ffmpeg.ts"]) {
+      expect(
+        files.some((file) => file.endsWith("/packages/" + module)),
+        module,
+      ).toBe(true)
+    }
+    expect(files.filter((file) => /\/packages\/(core|cli|skia|corte)\/src\//.test(file))).toEqual([])
+    const core = yield* manifest("core")
+    expect(core.exports).not.toHaveProperty("./internal/media")
+    const cli = yield* manifest("cli")
+    expect(cli.dependencies["@corte/assets"]).toBe("workspace:*")
+    expect(Assets.FfmpegUnavailableError).toBe(Space.FfmpegUnavailableError)
+    expect(Assets.FfmpegUnavailableError).toBe(Corte.Movie.FfmpegUnavailableError)
   }).pipe(Effect.provide(services)),
 )
 

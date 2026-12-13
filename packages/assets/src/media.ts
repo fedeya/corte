@@ -1,9 +1,19 @@
 import * as Effect from "effect/Effect"
-import * as Stream from "effect/Stream"
+import * as FileSystem from "effect/FileSystem"
 import * as Schema from "effect/Schema"
-import * as ChildProcess from "effect/process/ChildProcess"
-import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner"
-import { FfmpegUnavailableError } from "./ffmpeg.ts"
+import { DecodeError, decode, decodeInto, read } from "@corte/runtime/Ffmpeg"
+import { AssetUnreadableError, pathOf } from "./files.ts"
+import {
+  TextureDecodeError,
+  TextureSizeError,
+  TextureUnreadableError,
+  type DecodedSound,
+  NotAFileError,
+  NoSoundError,
+  SoundDecodeError,
+  type SoundFile,
+  type VideoFile,
+} from "./media-files.ts"
 
 // Read the container and its streams together. Decode only the first picture and sound,
 // the streams selected by -map 0:v:0 and -map 0:a:0 when the file is played.
@@ -90,14 +100,6 @@ const picture = (stream: typeof Video.Type, format: string) => {
   }
 }
 
-/** Reads selected metadata as JSON. Packet and decoded sample times are separate, on-demand queries. */
-export const read = Effect.fnUntraced(function* (file: string, entries: string, options: ReadonlyArray<string> = []) {
-  const spawner = yield* ChildProcessSpawner.ChildProcessSpawner
-  return yield* spawner
-    .string(ChildProcess.make("ffprobe", ["-v", "error", ...options, "-show_entries", entries, "-of", "json", file]))
-    .pipe(Effect.mapError((cause) => new FfmpegUnavailableError({ tool: "ffprobe", cause })))
-})
-
 const entries = [
   "format=format_name,duration",
   "stream=codec_type,codec_name,width,height,pix_fmt,avg_frame_rate,r_frame_rate,sample_aspect_ratio,sample_rate,channels",
@@ -120,45 +122,6 @@ export const probe = Effect.fn("Media.header")(function* (file: string, select?:
     seconds: Number.isFinite(duration) ? duration : undefined,
   }
 })
-
-/** FFmpeg started but couldn't decode the requested stream. */
-export class DecodeError extends Schema.TaggedError<DecodeError>("corte/media/DecodeError")("DecodeError", {
-  exitCode: Schema.optionalKey(Schema.Int),
-  log: Schema.String,
-}) {}
-
-/** Consume one FFmpeg output as it arrives, draining diagnostics alongside it. */
-export const decode = Effect.fnUntraced(function* (
-  file: string,
-  args: ReadonlyArray<string>,
-  take: (chunk: Uint8Array) => void,
-) {
-  const spawner = yield* ChildProcessSpawner.ChildProcessSpawner
-  const unavailable = (cause: unknown) => new FfmpegUnavailableError({ tool: "ffmpeg", cause })
-  const child = yield* spawner
-    .spawn(
-      ChildProcess.make("ffmpeg", ["-hide_banner", "-nostdin", "-v", "error", "-i", file, ...args, "-"], {
-        stdin: "ignore",
-        forceKillAfter: "2 seconds",
-      }),
-    )
-    .pipe(Effect.mapError(unavailable))
-  const [, log, exitCode] = yield* Effect.all(
-    [
-      Stream.runForEach(child.stdout, (chunk) => Effect.sync(() => take(chunk))),
-      child.stderr.pipe(
-        Stream.decodeText(),
-        Stream.runFold(
-          () => "",
-          (tail, part) => (tail + part).slice(-8192),
-        ),
-      ),
-      child.exitCode,
-    ],
-    { concurrency: 3 },
-  ).pipe(Effect.mapError(() => new DecodeError({ log: "FFmpeg stopped while reading the file" })))
-  if (exitCode !== 0) return yield* new DecodeError({ exitCode, log: log.trim() })
-}, Effect.scoped)
 
 /**
  * Read the first audio track directly into channel buffers. For video, FFmpeg aligns the first
@@ -205,4 +168,73 @@ export const samples = Effect.fn("Media.samples")(function* (
   if (rest.length > 0) return yield* new DecodeError({ log: "Incomplete audio sample from FFmpeg" })
   const first = left.subarray(0, length)
   return right === undefined ? ([first] as const) : ([first, right.subarray(0, length)] as const)
+})
+
+/** Resolve a media reference and reject directories before running either tool. */
+export const regularFile = Effect.fnUntraced(function* (
+  kind: "sound" | "video",
+  { name, file }: SoundFile | VideoFile,
+) {
+  const fs = yield* FileSystem.FileSystem
+  const unreadable = (path: string) => (cause: unknown) => new AssetUnreadableError({ kind, asset: name, path, cause })
+  const path = yield* pathOf(file).pipe(Effect.mapError(unreadable(String(file))))
+  const info = yield* fs.stat(path).pipe(Effect.mapError(unreadable(path)))
+  if (info.type !== "File") return yield* new NotAFileError({ kind, asset: name, path })
+  return path
+})
+
+// Keep mono sources mono and mix multichannel sources down to stereo at their native rate.
+export const decodeSamples = Effect.fnUntraced(function* (asset: string, file: string, stream: Audio, video: boolean) {
+  const sampleRate = Math.round(stream.sample_rate)
+  const channels = yield* samples(file, { sampleRate, channels: stream.channels === 1 ? 1 : 2, video }).pipe(
+    Effect.mapError((error) => {
+      if (error._tag === "FfmpegUnavailableError") return error
+      return error.exitCode === undefined
+        ? new AssetUnreadableError({ kind: video ? "video" : "sound", asset, path: file, cause: error })
+        : new SoundDecodeError({ asset, path: file, exitCode: error.exitCode })
+    }),
+  )
+  return { sampleRate, channels }
+})
+
+// A sound file's first sound, decoded: a file without one is no sound file.
+export const readSound = Effect.fnUntraced(function* (sound: SoundFile) {
+  const file = yield* regularFile("sound", sound)
+  const noSound = () => new NoSoundError({ asset: sound.name, path: file })
+  const { audio: stream } = yield* probe(file, "a:0").pipe(
+    Effect.mapError((error) => (error._tag === "FfmpegUnavailableError" ? error : noSound())),
+  )
+  if (stream === undefined) return yield* noSound()
+  const samples = yield* decodeSamples(sound.name, file, stream, false)
+  const decoded: DecodedSound = { file: sound, path: file, ...samples }
+  return decoded
+})
+
+/** The first picture at its native resolution, as RGBA or planar linear-light samples. */
+export const readTexture = Effect.fnUntraced(function* (source: string | URL, format: "rgba" | "gbrpf32le") {
+  const path = yield* pathOf(source).pipe(
+    Effect.mapError((cause) => new TextureUnreadableError({ path: String(source), cause })),
+  )
+  const unreadable = (cause: unknown) => new TextureUnreadableError({ path, cause })
+  const { picture } = yield* probe(path, "v:0").pipe(
+    Effect.mapError((error) => (error._tag === "FfmpegUnavailableError" ? error : unreadable(error))),
+  )
+  if (picture?.codec === undefined) return yield* unreadable("The file has no picture with a known codec")
+  const { width, height, codec } = picture
+  const expected = width * height * (format === "rgba" ? 4 : 12)
+  const pixels = yield* Effect.try({ try: () => new Uint8Array(expected), catch: unreadable })
+  const bytes = yield* decodeInto(
+    path,
+    ["-map", "0:v:0", "-frames:v", "1", "-f", "rawvideo", "-pix_fmt", format],
+    pixels,
+  ).pipe(
+    Effect.mapError((error) => {
+      if (error._tag === "FfmpegUnavailableError") return error
+      return error.exitCode === undefined
+        ? unreadable(error)
+        : new TextureDecodeError({ path, exitCode: error.exitCode })
+    }),
+  )
+  if (bytes !== expected) return yield* new TextureSizeError({ path, bytes, expected })
+  return { width, height, codec, pixels }
 })
