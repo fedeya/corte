@@ -59,6 +59,7 @@ enum Alpha {
 
 pub(super) struct Surface {
     pub(super) solid: scene::Lit,
+    pub(super) layers: scene::Layers,
     pub(super) clear: scene::Lit,
     pub(super) transmission: Option<scene::Lit>,
     pub(super) shadow: shadow::Shadow,
@@ -400,12 +401,14 @@ impl Stage {
         let gpu = gpu()?;
         let device = &gpu.device;
         // The main image, normals, and depth use three slots.
-        // Surface shaders use ten for lighting and material inputs.
         let maps: Vec<_> = def.inputs.iter().map(|key| def.roles.get(key).map(String::as_str)).filter(|role| *role != Some("mask")).collect();
         let pictures = maps.len();
         let masks = def.inputs.len() - pictures;
-        let available = device.limits().max_sampled_textures_per_shader_stage.saturating_sub(if def.post.is_some() { 3 } else { 10 }) as usize;
-        let available = available.min(if def.post.is_some() { 13 } else { 6 });
+        let available = if def.post.is_some() {
+            device.limits().max_sampled_textures_per_shader_stage.saturating_sub(3).min(13) as usize
+        } else {
+            gpu.layouts.surface_inputs
+        };
         if pictures > available {
             return Err(failure(format!("{}: too many texture inputs ({available} available)", def.name)));
         }
@@ -454,8 +457,9 @@ impl Stage {
                 let things = scene::Things::with_source(device, &gpu.layouts, color, &layout);
                 Pipeline::Surface(Box::new(Surface {
                     solid: things.lit(scene::Mode::Solid),
+                    layers: things.layers(),
                     clear: things.lit(scene::Mode::Blend),
-                    transmission: (pictures + 13 <= device.limits().max_sampled_textures_per_shader_stage as usize).then(|| things.lit(scene::Mode::Transmission)),
+                    transmission: (pictures <= gpu.layouts.glass_inputs).then(|| things.lit(scene::Mode::Transmission)),
                     shadow: shadow::Shadow::with_source(device, &gpu.layouts, depth, &layout),
                 }))
             }

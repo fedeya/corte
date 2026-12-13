@@ -347,3 +347,36 @@ it.effect.skipIf(!spaceReady)(
       expect(at(24, 48)).toEqual(at(72, 48))
     }).pipe(Effect.provide(services)),
 )
+
+it.effect.skipIf(!spaceReady)("keeps six shader inputs on points with occlusion and a visible panorama", () =>
+  Effect.gen(function* () {
+    const Six = Space.shader("Six", {
+      params: Schema.Struct({}),
+      inputs: { a: "color", b: "color", c: "color", d: "color", e: "color", f: "color" },
+      surface: `surface.color = (sample_a(input.uv) + sample_b(input.uv) + sample_c(input.uv)
+        + sample_d(input.uv) + sample_e(input.uv) + sample_f(input.uv)).rgb / 6.0;`,
+    })
+    const panorama = { width: 2, height: 1, rgba: new Uint8Array([0, 0, 255, 255, 0, 0, 255, 255]) }
+    const h = Space.tags
+    const cloud = h.points
+      .geometry({ positions: new Float32Array([0, 0, 0]) })
+      .material({ unlit: true })
+      .material(Six.with({}, { a: gray, b: gray, c: gray, d: gray, e: gray, f: gray }))
+    const room = h.world
+      .camera(camera)
+      .environment({ sky: { kind: "panorama", panorama }, occlusion: { radius: 0.2 } })
+      .children(cloud)
+    const Shot = Video.view({ name: "SkyAndPoints", view: (v) => v.space(room) })
+    const film = yield* Film.prepare(
+      Film.make({
+        video: { ...viewport, fps: 24 },
+        defaultFont: Inter,
+        timeline: () => Film.shot(Shot, { length: "1 second" }),
+      }),
+    )
+    const { look } = yield* skiaOver(film.assets)
+    const image = yield* look(yield* film.sceneAt(Film.FrameIndex.make(0)))
+    expect(image.at(48, 48)).toEqual([128, 128, 128])
+    expect(image.at(8, 8)).toEqual([0, 0, 255])
+  }).pipe(Effect.provide(services)),
+)

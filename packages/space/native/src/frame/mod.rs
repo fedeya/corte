@@ -15,7 +15,7 @@ use crate::api::FrameTexture;
 use crate::gpu::{Gpu, Layouts, MSAA, gpu};
 use crate::layout::{INSTANCE_FLOATS, Instance};
 use crate::store::{Holds, Material, Stage, material, upload_texture_into};
-use crate::targets::{Size, Targets};
+use crate::targets::{LayerSize, Size, Targets};
 use crate::world::World;
 use crate::failure;
 
@@ -163,7 +163,7 @@ impl Passes {
             shadow: shadow::Shadow::new(device, layouts),
             solid: solid::Solid::new(&things),
             pick: pick::Pick::new(&kit),
-            occlusion: occlusion::Occlusion::new(&kit),
+            occlusion: occlusion::Occlusion::new(&kit, &things),
             composite: composite::Composite::new(&kit),
             outline: outline::Outline::new(&kit),
             clear: clear::Clear::new(&things),
@@ -180,14 +180,14 @@ impl Passes {
 enum Step<'a> {
     /// Shadow maps, from the sun and from each spot that casts shadows: depth only.
     Shadows,
+    /// How much of the light from all round reaches each pixel, for the solid things to be lit with.
+    Occlusion,
     /// The solid things, lit, into samples: color, normal and depth.
     Solid,
     /// With several samples a pixel, a normal and a depth a pixel for the passes that read them.
     Pick { depth: bool },
-    /// Ambient occlusion, then smoothed.
-    Occlusion,
-    /// The solid things with occlusion and fog, and the sky where nothing covers, into the first
-    /// image, a pixel at a time.
+    /// The solid things with fog, and the sky where nothing covers, into the first image, a pixel
+    /// at a time.
     Composite,
     /// The composite, outlined, sample by sample into these, for clear things to veil sample by sample.
     CompositeSamples(&'a wgpu::TextureView),
@@ -216,7 +216,7 @@ fn plan<'a>(mut passes: Vec<Step<'a>>, samples: u32, outline: bool, exposures: u
         let mut before = None;
         for (at, pass) in passes.iter().enumerate().rev() {
             match pass {
-                Step::Clear { transmission: true, .. } | Step::Occlusion | Step::Outline | Step::Focus => depth = true,
+                Step::Clear { transmission: true, .. } | Step::Outline | Step::Focus => depth = true,
                 Step::CompositeSamples(_) if outline => depth = true,
                 Step::Rays | Step::Film(_, _, program::Reads::Normal) => {},
                 Step::Film(_, _, program::Reads::Depth) => depth = true,
@@ -249,10 +249,10 @@ fn steps<'a>(scene: &'a Scene, targets: &'a Targets, first: bool, exposures: u32
     if world.shadow.is_some() || world.lights.iter().any(|lamp| lamp.shadow.is_some()) {
         steps.push(Step::Shadows);
     }
-    steps.push(Step::Solid);
     if world.occlusion.is_some() {
         steps.push(Step::Occlusion);
     }
+    steps.push(Step::Solid);
     match clear_samples {
         Some(samples) => steps.push(Step::CompositeSamples(samples)),
         None => {
@@ -294,7 +294,7 @@ fn run(scene: &Scene, view: &View, targets: &Targets, encoder: &mut wgpu::Comman
             Step::Shadows => passes.shadow.run(scene, encoder, targets)?,
             Step::Solid => passes.solid.run(scene, view, targets, encoder, many)?,
             Step::Pick { depth } => passes.pick.run(&post, encoder, depth),
-            Step::Occlusion => passes.occlusion.run(&post, encoder),
+            Step::Occlusion => passes.occlusion.run(scene, view, targets, encoder)?,
             Step::Composite => passes.composite.run(&post, encoder, many),
             Step::CompositeSamples(samples) => passes.composite.run_samples(&post, encoder, samples),
             Step::Outline => passes.outline.run(&post, encoder, &mut current),
@@ -354,6 +354,10 @@ impl Stage {
     ) -> Result<A> {
         let gpu = gpu()?;
         let device = &gpu.device;
+        let limit = device.limits().max_texture_dimension_2d;
+        if width.max(height) > limit.min(8192) {
+            return Err(failure(format!("{width}×{height} is wider than the GPU draws")));
+        }
         // Smooth edges, from `MSAA` samples a pixel, or hard ones.
         let samples = if exposures.first().is_some_and(|exposure| exposure.world.antialias) { MSAA } else { 1 };
         let shadow = exposures.iter().filter_map(|exposure| exposure.world.shadow.as_ref().map(|shadow| shadow.size)).max().unwrap_or(1);
@@ -362,7 +366,8 @@ impl Stage {
             .map(|exposure| exposure.world.lights.iter().filter(|lamp| lamp.shadow.is_some()).count() as u32)
             .max()
             .unwrap_or(0);
-        let mut size = Size { width, height, samples, shadow, spots, views: 0, depths: 0 };
+        let occlusion = exposures.iter().any(|exposure| exposure.world.occlusion.is_some()).then(|| LayerSize::new(width, height, limit));
+        let mut size = Size { width, height, samples, shadow, spots, views: 0, depths: 0, occlusion };
         for exposure in exposures {
             let (mut views, mut depths) = (0, 0);
             for output in exposure.world.passes.iter().flat_map(|pass| &pass.outputs) {
@@ -370,9 +375,6 @@ impl Stage {
             }
             size.views = size.views.max(views);
             size.depths = size.depths.max(depths);
-        }
-        if width > 8192 || height > 8192 {
-            return Err(failure(format!("{width}×{height} is wider than the GPU draws")));
         }
         let mut targets = gpu.targets.take(device, size)?;
         let drawn = self.draw(gpu, &mut targets, exposures, frame_textures, output);
@@ -489,8 +491,11 @@ mod tests {
         assert!(matches!(rays.as_slice(), [Solid, Composite, Pick { depth: false }, Rays]));
         let focus = plan(vec![Solid, Composite, Rays, Focus], 4, false, 1, true);
         assert!(matches!(focus.as_slice(), [Solid, Composite, Pick { depth: true }, Rays, Focus]));
-        let outlines = plan(vec![Solid, Occlusion, Composite, Outline], 4, true, 1, true);
-        assert!(matches!(outlines.as_slice(), [Solid, Pick { depth: true }, Occlusion, Composite, Outline]));
+        let outlines = plan(vec![Occlusion, Solid, Composite, Outline], 4, true, 1, true);
+        assert!(matches!(outlines.as_slice(), [Occlusion, Solid, Composite, Pick { depth: true }, Outline]));
+        // Occlusion reads layers of its own, drawn before the solid things are lit.
+        let lit = plan(vec![Occlusion, Solid, Composite], 4, false, 1, true);
+        assert!(matches!(lit.as_slice(), [Occlusion, Solid, Composite]));
         let single = plan(vec![Solid, Composite, Outline], 1, true, 1, true);
         assert!(matches!(single.as_slice(), [Solid, Composite, Outline]));
     }

@@ -251,7 +251,7 @@ laid_out! {
         shadow_depth: f32,
         lights: f32,
         shadowed_spots: f32,
-        _counts: [f32; 2],
+        occlusion_margin: [f32; 2],
         occlusion_radius: f32,
         occlusion_strength: f32,
         occlusion_on: f32,

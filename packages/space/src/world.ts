@@ -442,9 +442,21 @@ export const World = Schema.Struct({
     }).check(Schema.makeFilter((fog) => fog.far > fog.near || "Fog's far must be beyond its near")),
   ),
   /**
-   * Ambient occlusion: surfaces darken where other things crowd them, within `radius` world
-   * units: in corners, under arms, where a thing stands on the ground. `strength` is how much,
-   * 1 by default.
+   * Ambient occlusion: less of the light from all round reaches a surface where other things
+   * crowd it within `radius` world units: in corners and creases, under a lid, where a thing
+   * stands on the ground. A ray out of the surface that meets a thing before it's `radius` long
+   * brings none of that light, as Blender's ambient occlusion counts it, and `strength`, from 0 to
+   * 1 and 1 by default, is the share of what those rays would bring that's hidden.
+   *
+   * It hides only the light from all round: the light's `ambient` share, a sky's light, and the
+   * sky that shiny things reflect. The sun, lamps and what glows reach a surface as they do, so a
+   * crevice can only grow as dark as that light leaves it: under a light's default `ambient` of
+   * 0.07 it barely shows, and a larger share or a sky makes it plain. Solid things hide the light
+   * from each other, those that cast no shadow too; clear things neither hide it nor lose it, and
+   * `unlit` things don't lose it.
+   *
+   * The camera looks up to a tenth of the picture's longer side past each edge, within the GPU's
+   * texture limit. A thing wholly hidden behind another or outside that area hides no light.
    */
   occlusion: Schema.optionalKey(Schema.Struct({ radius: Positive, strength: Schema.optionalKey(Share) })),
   /** Lamps besides the sun: points and spots, each its own color. */
