@@ -196,7 +196,7 @@ describe("corte check", () => {
                   ),
                 // A label wrapped to fit, and one that enters across the left edge: nothing to report.
                 h.label
-                  .geometry({ at: { x: 20, y: 120 }, anchor: { y: "baseline" }, maxWidth: 120 })
+                  .geometry({ at: { x: 160, y: 120 }, anchor: { y: "baseline" }, maxWidth: 120 })
                   .style({ fontSize: 14, fill: "#FFFFFF" })
                   .children("Wrapped, as it should be, inside the frame"),
                 h.label
@@ -245,6 +245,7 @@ describe("corte check", () => {
           ["text_off_safe_area", "warning", "Near the edge", 0, 19, 20],
           ["text_off_frame", "warning", "Cut off", 0, 19, 20],
           ["text_overflow", "error", "A title much too long for this box, which keeps going and going on", 5, 14, 10],
+          ["text_overlap", "warning", "A title much too long for this box, which keeps going and going on", 5, 14, 10],
         ])
         const overflow = picture.find(({ code }) => code === "text_overflow")
         expect(overflow?.message).toContain("lines at 12 px are")

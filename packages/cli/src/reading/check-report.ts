@@ -67,6 +67,7 @@ export const reportOf = <E>(
   const picture = [...errors, ...warnings]
     .flatMap((finding): ReadonlyArray<PrintedNode> => {
       if (!("node" in finding) || finding.box === undefined) return []
+      if (finding.code === "text_overlap") return [finding]
       const { texture: _, ...entry } = finding
       return [{ ...entry, box: finding.box }]
     })

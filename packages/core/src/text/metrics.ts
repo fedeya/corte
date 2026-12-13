@@ -3,6 +3,7 @@ import * as Predicate from "effect/Predicate"
 import * as Schema from "effect/Schema"
 import * as FontFiles from "@corte/assets/internal/fonts"
 import * as Native from "@corte/runtime/Native"
+import type { InkCommand } from "../layout/text-command.ts"
 import * as Quick from "../internal/quick.ts"
 
 export interface Metrics {
@@ -78,6 +79,7 @@ export interface LayOptions {
 
 type Lay = (runs: ReadonlyArray<TextRun>, spacing: number, options: LayOptions) => Laid
 const LayText: unique symbol = Symbol.for("corte/Fonts/lay")
+const NativeEngine: unique symbol = Symbol.for("corte/Fonts/engine")
 const emptyLaid: Laid = { text: "", starts: [], lines: [] }
 
 // A view needs the live faces a film loaded. Keeping layout on the same value makes a copy
@@ -87,16 +89,23 @@ export class FontSet {
   readonly defaultFamily?: string
   readonly unavailable?: string
   readonly #lay: Lay
+  readonly #engine: Engine | undefined
 
   constructor(
     families: Readonly<Record<string, Metrics>>,
     lay: Lay,
     options: { readonly defaultFamily?: string; readonly unavailable?: string },
+    engine?: Engine,
   ) {
     this.families = families
     this.#lay = lay
+    this.#engine = engine
     if (options.defaultFamily !== undefined) this.defaultFamily = options.defaultFamily
     if (options.unavailable !== undefined) this.unavailable = options.unavailable
+  }
+
+  get [NativeEngine]() {
+    return this.#engine
   }
 
   [LayText](runs: ReadonlyArray<TextRun>, spacing: number, options: LayOptions): Laid {
@@ -122,6 +131,11 @@ interface NativeRun {
   readonly badge?: number | undefined
 }
 interface Engine {
+  readonly inkOverlap: (
+    first: InkCommand,
+    second: InkCommand,
+    bounds: ReadonlyArray<number>,
+  ) => typeof TextInk.Encoded | null
   readonly lay: (
     runs: ReadonlyArray<NativeRun>,
     spacing: number,
@@ -131,13 +145,20 @@ interface Engine {
   ) => typeof Laid.Encoded
 }
 const decodeHandle = Schema.decodeUnknownSync(
-  Schema.declare((value): value is Engine => Predicate.hasProperty(value, "lay") && Predicate.isFunction(value.lay)),
+  Schema.declare(
+    (value): value is Engine =>
+      Predicate.hasProperty(value, "lay") &&
+      Predicate.isFunction(value.lay) &&
+      Predicate.hasProperty(value, "inkOverlap") &&
+      Predicate.isFunction(value.inkOverlap),
+  ),
 )
+export const readOverlap = Schema.decodeUnknownSync(Schema.NullOr(TextInk))
 const decodeLaid = Quick.decodeUnknownSync(Laid)
 
-// The renderer takes this exact engine, including its stable fallback order.
-const engines = new WeakMap<FontSet, Engine>()
-export const engineOf = (fonts: FontSet) => engines.get(fonts)
+// The CLI and a film can import separate copies of corte. The engine, like
+// layout itself, travels with the loaded faces and their stable fallback order.
+export const engineOf = (fonts: FontSet) => fonts[NativeEngine]
 
 // Text.layout runs synchronously inside a pure view. Only that draw records
 // its requests. Film can load the faces and evaluate the view with them.
@@ -206,13 +227,12 @@ export const prepare = Effect.fnUntraced(function* (
     cache.set(key, value)
     return value
   }
-  const prepared = new FontSet(
+  return new FontSet(
     Object.fromEntries(files.map(({ name, metrics }) => [name, metrics])),
     lay,
     fallbackCount > 0 ? { defaultFamily: first.name } : unavailable === undefined ? {} : { unavailable },
+    handle,
   )
-  engines.set(prepared, handle)
-  return prepared
 })
 
 /**

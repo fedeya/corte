@@ -37,6 +37,7 @@
     "./internal/encoding": "./src/render/encoding/encode.ts",
     "./internal/gpu": "./src/space/gpu.ts",
     "./internal/grid": "./src/time/beats.ts",
+    "./internal/text-command": "./src/layout/text-command.ts",
     "./internal/text-lines": "./src/layout/text-lines.ts",
     "./internal/layers": "./src/render/layers.ts",
     "./internal/layout": "./src/layout/layout.ts",

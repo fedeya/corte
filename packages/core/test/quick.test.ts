@@ -313,7 +313,7 @@ describe("Quick.decoder", () => {
     })
 
     it(`says what Schema says of scenes, ${mode}`, () => {
-      const inputs = inputsOf(Scene.Frame, 11, 600)
+      const inputs = inputsOf(Scene.Frame, 11, 800)
       const { answered, passing, differing, left } = compared(Scene.Frame, options, inputs)
       expect(differing).toEqual([])
       expect(left).toEqual([])

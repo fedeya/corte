@@ -18,7 +18,7 @@ order: 7
 | `corte snapshot` | `save` approves frames, kept by their shot and their frame in it; `check` draws only those and says which changed, with a picture of each change, and which are missing; `forget` drops a cut shot's |
 | `corte motion` | Follows `--view Ball` over a run of frames: its path, speed, entrances, exits and jumps, a cut told apart from a jump; `--output` draws the paths over a frame |
 | `corte find` | Finds what is where, and when, in a video or a picture: where `--text` shows and when a `--region` changes (`--region 470x1040+0+0`, width x height + x + y, as `corte frame` and `corte strip` take one), at the frames' own times; through a film, `--footage Screen`, on the frames that show it, checked as they're drawn, so what the film draws over it hides it |
-| `corte check` | Builds every frame, or one `--shot` or `--range`, without drawing it, and reports what's wrong (see below) |
+| `corte check` | Builds every frame, or one `--shot` or `--range`, without rendering the full picture, and reports what's wrong (see below) |
 | `corte captions` | Writes the captions as SRT or VTT |
 | `corte listen` | Measures the mix: loudness, how far each voice stands over the music, and what a speech recognizer hears; given a rendered video, its loudness, true peak and the words heard, phrase by phrase at their timecodes |
 | `corte rhythm` | Reads a film's pacing from its render: shot lengths, how much the picture moves, the cuts and hits against the film's beats and the sound's onsets, loudness and intensity second by second, and flags for still or black stretches, silences, drops, clipping, flashing, jumps, soft and off-beat cuts; `--output` draws it |
@@ -64,7 +64,7 @@ AAC and Opus can raise peaks. Even without a loudness target, `corte render` mea
 
 ### corte check
 
-`check` lays out every frame, or one `--shot` or `--range`, without drawing it, and exits with an error if it finds:
+`check` lays out every frame, or one `--shot` or `--range`, without rendering the full picture, and exits with an error if it finds:
 
 - a font, image or video that a frame cannot read;
 - a frame that fails;
@@ -73,6 +73,31 @@ AAC and Opus can raise peaks. Even without a loudness target, `corte render` mea
 It also warns of what a group places past its box or holds past its room, of text that `maxLines` cut, of settings that have no say where they are, of footage with sound scheduled that no frame references, or drawn on after its sound was stopped, of text that sits past the frame's edge, characters the font has no glyph for, and SVG text in a font the film doesn't declare. `--safe-area` checks margins too: `0.05` on every side, or `0.15,0.18,0.35,0.11` (top, right, bottom, left) for what TikTok, Reels and Shorts cover at 9:16. Each finding has a stable `code`, its node, its frames and its box.
 
 Frame, texture and safe-area warnings use the bounds of the letters, including their stroke and movement. Line height and padding still count when fitting text in a box. To distinguish a cut from a moving entrance, `check` can inspect one adjacent frame on either side of a range within the same shot. Only the selected frames contribute to the report.
+
+### When two labels overlap
+
+`text_overlap` is a warning, including during motion. For each continuous stretch of frames when two labels share ink, `corte check --json` reports `firstFrame`, `lastFrame` (inclusive) and `frames`. Read `node`, `text`, `view` when available, and the same fields on `other`. These and `box`, the bounds of the shared pixels, describe the first affected frame in the selection. Use `corte frame` at that frame to see what happened. Labels in a texture are checked against each other in that texture's coordinates.
+
+Built-in transitions that layer shots, such as `Transition.fade`, already allow overlaps between those shots. For a deliberate crossfade within a shot, allow overlap between the children of their nearest common group. This keeps warnings inside each child and against labels outside the group. Pass `false` to check those children again.
+
+```ts
+import { Video } from "corte-video"
+
+export const Titles = Video.view({
+  name: "Titles",
+  reads: { time: Video.Time },
+  view: (h) => {
+    const fade = Math.min(1, h.reads.time.age * 2)
+    const title = h.label.style({ fontSize: 64, fill: "#ffffff" })
+    return h.group.allowTextOverlap(true).children(
+      title.style({ opacity: 1 - fade }).children("Before"),
+      title.style({ opacity: fade }).children("After"),
+    )
+  },
+})
+```
+
+The check compares separate labels. If their bounds meet, Skia draws isolated glyph masks in the shared region, including strokes, span transforms, clips and vector masks. Spaces, badge backgrounds and shadows don't count. A pattern counts by the shape of the letters it fills. The check skips pairs under a mask that requires sampled imagery. It doesn't test spans within a single label against each other or determine what remains visible after effects and other layers cover the text.
 
 ### Faster renders
 

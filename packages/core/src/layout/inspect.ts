@@ -210,11 +210,21 @@ const lettering = (
   return whole === undefined || shown === undefined ? undefined : { whole, shown }
 }
 
+/** An individual label in its own drawing, before the stationary-text filter. */
+export interface Label {
+  readonly node: string
+  readonly label: Drawn.Text | Drawn.TextPath
+  readonly texture: InspectedNode["texture"]
+  readonly bounds: Geometry.Bounds
+  readonly parents: ReadonlyArray<Drawn.Group>
+}
+
 export const nodes = (
   laid: Layout.Laid,
   fonts: Metrics.Fonts,
   models?: Models,
   onLetters?: (path: string, letters: Lettering) => void,
+  onLabel?: (label: Label) => void,
 ): ReadonlyArray<InspectedNode> => {
   const found: Array<InspectedNode> = []
   const shows = new Map<string, Geometry.Bounds>()
@@ -232,6 +242,7 @@ export const nodes = (
     // Its group's coordinates, in the frame's, where layout placed it: outside the group that's its
     // own effects, which `outside` has gone through.
     group: Geometry.Affine = outside,
+    parents: ReadonlyArray<Drawn.Group> | null = onLabel === undefined ? null : [],
   ): void => {
     if (Geometry.fadedOut(node)) return
     // A group that's its child's effects is that child, at its path: what it moves, the child shows.
@@ -246,7 +257,7 @@ export const nodes = (
         sight.region !== undefined || blur > 0 || shadow !== undefined
           ? [...filters, { inside, region: sight.region, blur, shadow }]
           : filters
-      visit(only, path, inside, sight.children, texture, within, group)
+      visit(only, path, inside, sight.children, texture, within, group, parents && [...parents, node])
       return
     }
     const here = laid.sources.get(node)
@@ -345,6 +356,7 @@ export const nodes = (
     }
     // Along a curve, its characters are checked as any text's; it has no lines to fit or keep in.
     if (node._tag === "TextPath") {
+      if (parents && box) onLabel?.({ node: path, label: node, texture, bounds: box, parents })
       const shaped = Metrics.inspect(
         fonts,
         [{ text: node.text, key: node.family, size: node.fontSize }],
@@ -372,9 +384,13 @@ export const nodes = (
       const lines = seen === undefined ? own : Geometry.meet(own, seen)
       const shaped = inspectLines(node, fonts, layout)
       const missing = missingGlyphs(shaped.map(({ missing }) => missing).join(""))
-      if (onLetters !== undefined) {
+      if (onLetters !== undefined || onLabel !== undefined) {
         const letters = lettering(node, shaped, outside, seen)
-        if (letters !== undefined) onLetters(path, { text: node.text, layout: own, ...letters })
+        if (letters !== undefined) {
+          onLetters?.(path, { text: node.text, layout: own, ...letters })
+          const bounds = warps.length > 0 ? box : letters.shown
+          if (parents && bounds) onLabel?.({ node: path, label: node, texture, bounds, parents })
+        }
       }
       const fontless = node.family === undefined && fonts.defaultFamily === undefined && node.fontSize > 0
       const { maxWidth } = node
@@ -446,12 +462,13 @@ export const nodes = (
       ...(node.camera === undefined ? {} : { camera: node.camera }),
       box: box === undefined || shownWithin === undefined ? box : Geometry.meet(box, shownWithin),
     })
+    const ancestors = parents && [...parents, node]
     node.children.forEach((child, index) =>
-      visit(child, Geometry.childPath(node, path, index), inside, sight.rest, texture, within),
+      visit(child, Geometry.childPath(node, path, index), inside, sight.rest, texture, within, inside, ancestors),
     )
     // A mask is drawn in the group's coordinates, cut by the clip, not by itself.
     node.mask?.forEach((child, index) =>
-      visit(child, Geometry.maskPath(path, index), inside, sight.mask, texture, filters),
+      visit(child, Geometry.maskPath(path, index), inside, sight.mask, texture, filters, inside, null),
     )
   }
   visit(laid.frame.root, Geometry.rootPath, Geometry.identity, undefined, undefined, [])
