@@ -4,6 +4,9 @@ import { ChildProcess, ChildProcessSpawner } from "effect/process"
 import ts from "typescript"
 import * as Corte from "corte-video"
 import * as Kit from "corte-video/kit"
+import * as Assets from "corte-video/Assets"
+import * as Film from "corte-video/Film"
+import * as GoogleFonts from "corte-video/GoogleFonts"
 import * as Camera from "corte-video/Camera"
 import * as ElevenLabs from "corte-video/ElevenLabs"
 import * as Speech from "corte-video/Speech"
@@ -36,20 +39,22 @@ const manifest = Effect.fnUntraced(function* (folder: string) {
 })
 
 const disciplines = ["effects", "geometry", "motion", "rigging", "speech"]
-const libraries = ["core", ...disciplines, "kit"]
+const libraries = ["assets", "core", ...disciplines, "kit"]
 const upstreamOf = (folder: string) => {
   switch (folder) {
     case "runtime":
     case "shapes":
       return []
     case "core":
-      return ["runtime", "shapes"]
+      return ["runtime", "shapes", "assets"]
+    case "assets":
+      return ["runtime"]
     case "speech":
       return ["core", "runtime"]
     case "geometry":
       return ["core", "shapes"]
     case "kit":
-      return ["core", ...disciplines]
+      return ["core", "assets", ...disciplines]
     case "rigging":
       return ["core", "geometry"]
     default:
@@ -72,6 +77,9 @@ it("shares implementations between direct imports and the published namespaces",
     expect(Object.keys(namespace).sort()).toEqual(Object.keys(direct).sort())
     for (const member in direct) expect(namespace[member], member).toBe(direct[member])
   }
+  sameMembers(Corte.Assets, Assets)
+  sameMembers(Corte.Film, Film)
+  sameMembers(Corte.GoogleFonts, GoogleFonts)
   sameMembers(Corte.Path, VectorPath)
   sameMembers(Corte.Pixels, Pixels)
   sameMembers(Corte.Rasterizer, Rasterizer)
@@ -112,6 +120,12 @@ it.effect("keeps Runtime and Shapes independent and checks each package’s allo
         expect(owner.dependencies[dependency]).toBe("workspace:*")
         const provider = yield* manifest(name)
         for (const key of Object.keys(provider.exports)) {
+          if (folder === "core" && name === "assets") {
+            if (["./internal/files", "./internal/fonts", "./internal/loader"].includes(key)) {
+              allowed.add(dependency + key.slice(1))
+            }
+            continue
+          }
           if (key === "." || key.startsWith("./internal/")) continue
           if (name === "runtime" || name === "shapes" || Object.hasOwn(published.exports, key)) {
             allowed.add(dependency + key.slice(1))
@@ -273,26 +287,37 @@ it.effect("imports filmmaking primitives without bringing in providers, creative
   Effect.gen(function* () {
     const core = yield* manifest("core")
     const published = yield* manifest("corte")
-    const extensions = ["GoogleFonts"]
     const direct: Array<string> = []
-    const excluded: Array<string> = []
-    for (const [key, source] of Object.entries(core.exports)) {
+    for (const key of Object.keys(core.exports)) {
       if (key === "." || !Object.hasOwn(published.exports, key)) continue
       if (contributors.has(key.slice(2))) continue
-      if (extensions.includes(key.slice(2))) excluded.push("/packages/core/" + source.slice(2))
-      else direct.push(published.name + key.slice(1))
+      direct.push(published.name + key.slice(1))
     }
     const files = yield* loaded(direct)
     expect(files.some((file) => file.endsWith("/packages/core/src/film.ts"))).toBe(true)
     expect(
       files.filter(
         (file) =>
-          excluded.some((suffix) => file.endsWith(suffix)) ||
           [...disciplines, "kit"].some((folder) => file.includes(`/packages/${folder}/src/`)) ||
+          (file.includes("/packages/assets/src/") &&
+            !["files.ts", "fonts.ts", "loader.ts"].some((entry) => file.endsWith("/packages/assets/src/" + entry))) ||
           file.includes("/node_modules/@openbone/") ||
           file.includes("/node_modules/earcut/"),
       ),
     ).toEqual([])
+  }).pipe(Effect.provide(services)),
+)
+
+it.effect("keeps the default font independent of the generated family catalog", () =>
+  Effect.gen(function* () {
+    const provider = yield* loaded(["./packages/assets/src/provider.ts"])
+    expect(provider.some((file) => file.endsWith("/packages/assets/src/provider.ts"))).toBe(true)
+    expect(provider.some((file) => file.endsWith("/google-fonts.ts"))).toBe(false)
+    expect(provider.some((file) => file.includes("/packages/core/src/"))).toBe(false)
+    const catalog = yield* loaded(["corte-video/GoogleFonts"])
+    expect(catalog.some((file) => file.endsWith("/packages/assets/src/google-fonts.ts"))).toBe(true)
+    expect(catalog.some((file) => file.endsWith("/packages/assets/src/provider.ts"))).toBe(false)
+    expect(catalog.some((file) => file.includes("/packages/core/src/"))).toBe(false)
   }).pipe(Effect.provide(services)),
 )
 

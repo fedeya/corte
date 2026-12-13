@@ -63,14 +63,6 @@ export * as Filters from "./filters.ts"
  */
 export * as Footage from "./footage.ts"
 /**
- * Google Fonts' families, one function each, named as \`next/font/google\` names them: \`Inter()\`,
- * \`Press_Start_2P()\`, \`Lora({ weight: 500, style: "italic" })\`. Each call is one face, an
- * \`Assets.FontFile\` for a style or layout, downloaded once into corte’s cache.
- *
- * @category authoring
- */
-export * as GoogleFonts from "./google-fonts.ts"
-/**
  * The mix and what goes into it: a placement's gain and pan, a number or an `Envelope` moving over
  * time; the filters a sound or a line goes through, `Mix.lowpass(900)` or `Mix.reverb({ tail: "2
  * seconds" })`; the groups it may go through, `Mix.group`; and the changes the timeline makes to a

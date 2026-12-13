@@ -38,7 +38,7 @@ export default Film.entry(
 )
 ```
 
-- One value is one face. A weight or an italic is its own value: `GoogleFonts.Lora({ weight: 500, style: "italic" })`. A weight the family doesn't have doesn't compile.
+- One value is one face. A weight or an italic is its own value: `GoogleFonts.Lora({ weight: 500, style: "italic" })`. The generated `GoogleFonts` functions reject weights and styles the family lacks at compile time.
 - A label, span or `Text.layout` loads its own face on demand. In `Film.make`, `defaultFont` sets unstyled text. Omit it for Inter. If Inter cannot download, the first fallback becomes the default. If a character is missing, corte tries the default face and then `fallbackFonts` in order. A face chosen by another label never changes this order.
 - Google fonts download once into corte's cache (`$CORTE_CACHE`, or `~/.cache/corte`) and work offline after that.
 - `Assets.font(name, url)` reads a TTF, OTF, WOFF or WOFF2. The name is yours: it's what the film and an imported SVG's `font-family` call the face. A collection of faces (`.ttc`, `.otc`) needs the one you want, by its full or PostScript name, as CSS's `local()` names one: `Assets.font("Kanji", url, { face: "Noto Sans CJK JP Bold" })`.
