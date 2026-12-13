@@ -19,8 +19,22 @@ struct Definition {
     inputs: Vec<String>,
     roles: std::collections::HashMap<String, String>,
     vertex: Option<String>,
-    surface: Option<String>,
     cutout: Option<String>,
+    surface: Option<String>,
+    composite: Option<Composite>,
+}
+
+#[derive(Deserialize)]
+struct Composite {
+    alpha: Alpha,
+    wgsl: String,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "lowercase")]
+enum Alpha {
+    Preserve,
+    Blend,
 }
 
 pub(crate) struct Program {
@@ -52,6 +66,9 @@ const SURFACE: &str = "let painted = filmSurface(FilmInput(in.local_position, in
   normal = normalize(painted.normal);
   roughness = clamp(painted.roughness, 0.02, 1.0);
   metalness = clamp(painted.metalness, 0.0, 1.0);";
+
+const COMPOSITE: &str = "let toward_eye = select(-frame.forward, normalize(frame.eye - in.world), frame.projection.z > 0.5);
+  let sample = FilmCompositeInput(in.local_position, in.world, normalize(in.normal), in.uv, in.tint, toward_eye, in.clip.xy / frame.size, frame.size, in.depth, shaded.shadow);";
 
 // A surface-only discard leaves an invisible caster behind. Inspect the parsed
 // statements so comments and local names never trigger the diagnostic.
@@ -90,7 +107,7 @@ impl Definition {
         // A vertex has no screen-space derivatives. Only split the module when
         // sample_NAME needs different implementations in the two stages.
         let vertices = self.vertex.is_some() && !self.inputs.is_empty();
-        let fragments = self.cutout.is_some() || (!shadow_pass && self.surface.is_some());
+        let fragments = self.cutout.is_some() || (!shadow_pass && (self.surface.is_some() || self.composite.is_some()));
         if vertices && fragments {
             Ok(Sources { vertex: Some(self.source(shadow_pass, true)?), shared: self.source(shadow_pass, false)? })
         } else {
@@ -102,6 +119,7 @@ impl Definition {
         let vertex = self.vertex.as_ref().filter(|_| vertex_sampling || self.inputs.is_empty());
         let cutout = self.cutout.as_ref().filter(|_| !vertex_sampling);
         let surface = self.surface.as_ref().filter(|_| !vertex_sampling && !shadow_pass);
+        let composite = self.composite.as_ref().filter(|_| !vertex_sampling && !shadow_pass);
         let mut source = if shadow_pass { shadow::source() } else { scene::scene_source() };
         if vertex.is_some() {
             source = source.replace("// @film-vertex", VERTEX);
@@ -111,6 +129,17 @@ impl Definition {
         }
         if surface.is_some() {
             source = source.replace("// @film-surface", SURFACE);
+        }
+        if let Some(stage) = composite {
+            let apply = match stage.alpha {
+                Alpha::Preserve => "shaded.color = filmComposite(sample, shaded.color, filmParams());",
+                Alpha::Blend => "let layer = filmComposite(sample, vec4f(shaded.color, 1.0), filmParams());
+  shaded.color = layer.rgb;
+  shaded.coverage = clamp(layer.a, 0.0, 1.0);
+  shaded.fresnel = 0.0;
+  shaded.reflected = vec3f(0.0);",
+            };
+            source = source.replace("// @film-composite", &format!("{COMPOSITE}\n  {apply}"));
         }
         source.push_str("\n@group(1) @binding(2) var<storage, read> filmValues: array<vec4f>;\nstruct FilmParams {\n");
         let mut init = String::from("fn filmParams() -> FilmParams {\n  var p: FilmParams;\n");
@@ -189,6 +218,20 @@ fn filmSurface(input: FilmInput, original: FilmSurface, params: FilmParams) -> F
                 "  return surface;",
             );
         }
+        if let Some(stage) = composite {
+            let ty = match stage.alpha {
+                Alpha::Preserve => "vec3f",
+                Alpha::Blend => "vec4f",
+            };
+            block(
+                "composite",
+                &format!("struct FilmCompositeInput {{ localPosition: vec3f, worldPosition: vec3f, worldNormal: vec3f, uv: vec2f, tint: vec4f, viewDirection: vec3f, screenUV: vec2f, screenSize: vec2f, depth: f32, shadow: f32 }}
+fn filmComposite(input: FilmCompositeInput, original: {ty}, params: FilmParams) -> {ty} {{
+  var pixel = original;"),
+                &stage.wgsl,
+                "  return pixel;",
+            );
+        }
         let diagnostic = |at: Option<naga::SourceLocation>, reason: String| {
             let line = at.map_or(0, |l| l.line_number as usize);
             let location = lines
@@ -199,7 +242,7 @@ fn filmSurface(input: FilmInput, original: FilmSurface, params: FilmParams) -> F
         };
         let module = naga::front::wgsl::parse_str(&source).map_err(|e| diagnostic(e.location(&source), e.emit_to_string(&source)))?;
         for (_, function) in module.functions.iter() {
-            if matches!(function.name.as_deref(), Some("filmSurface" | "filmVertex"))
+            if matches!(function.name.as_deref(), Some("filmSurface" | "filmVertex" | "filmComposite"))
                 && let Some(span) = discard(&function.body)
             {
                 return Err(diagnostic(Some(span.location(&source)), "Move discard to cutout so the shadow has the same holes".into()));
@@ -316,6 +359,7 @@ mod tests {
             roles: Default::default(),
             vertex: Some("vertex.position.x += params.wind.x * sample_mask(vertex.uv).x;".into()),
             cutout: Some("if (sample_mask(input.uv).x < 0.5) { discard; }".into()),
+            composite: Some(Composite { alpha: Alpha::Blend, wgsl: "pixel.a = input.shadow;".into() }),
             surface: Some("// discard is OK in a comment\nsurface.color = params.ink;".into()),
         }
     }
@@ -331,11 +375,12 @@ mod tests {
             assert!(sources.shared.contains("textureSample(filmMap0"));
             assert!(sources.shared.contains("filmCutout(FilmPoint("));
             assert_eq!(sources.shared.contains("filmSurface("), !shadows);
+            assert_eq!(sources.shared.contains("filmComposite("), !shadows);
         }
     }
 
     #[test]
-    fn only_surface_blocks_can_read_a_camera() {
+    fn only_surface_and_composite_blocks_can_read_a_camera() {
         let mut def = shader();
         def.roles.insert("mask".into(), "passMask".into());
         let vertex = def.sources(false).err().unwrap();
@@ -345,8 +390,19 @@ mod tests {
         assert!(cutout.reason.contains("Flag cutout line 1"));
         def.cutout = None;
         def.surface = Some("surface.color = sample_mask(input.screenUV).rgb;".into());
+        def.composite = Some(Composite { alpha: Alpha::Preserve, wgsl: "pixel = sample_mask(input.screenUV).rgb;".into() });
         def.sources(false).unwrap();
         def.sources(true).unwrap();
+    }
+
+    #[test]
+    fn preserved_coverage_cannot_write_alpha_and_composites_cannot_discard() {
+        for (alpha, wgsl) in [(Alpha::Preserve, "pixel.a = 0.0;"), (Alpha::Blend, "discard;")] {
+            let mut def = shader();
+            def.composite = Some(Composite { alpha, wgsl: wgsl.into() });
+            let error = def.sources(false).err().unwrap();
+            assert!(error.reason.contains("Flag composite line 1"), "{}", error.reason);
+        }
     }
 
     #[test]

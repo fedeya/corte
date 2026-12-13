@@ -480,6 +480,9 @@ const prepare = (
           )
         : 0
       const bounded = expanded(piece, call?.maxDisplacement ?? 0)
+      // Blended shaders choose alpha per fragment. Keep them out of solid depth
+      // and the shadow maps unless the author explicitly enables casting.
+      const blends = call && pictures.programs.get(call.name)?.definition.composite?.alpha === "blend"
       const matte = material?.matte === true
       // The surface's pictures are read for what the thing doesn't say itself, times the surface's
       // own numbers, 1 unsaid; a matte thing reads no roughness or metalness.
@@ -507,12 +510,14 @@ const prepare = (
         const m = (index: number) => matrix[index] ?? 0
         const n = (index: number) => normal[index] ?? 0
         const opacity = (material?.opacity ?? 1) * paint.opacity
-        const clear = opacity < 1 || piece.blend
+        const translucent = opacity < 1 || piece.blend
+        const clear = translucent || !!blends
         const shiny =
           !matte &&
           (finished !== 0 ||
             paint.opacity < 1 ||
-            (material !== undefined && (material.roughness !== undefined || material.metalness !== undefined || clear)))
+            (material !== undefined &&
+              (material.roughness !== undefined || material.metalness !== undefined || translucent)))
         const roughness = !shiny
           ? 1
           : reads & Finish.roughness
@@ -523,7 +528,7 @@ const prepare = (
           : reads & Finish.metalness
             ? (material?.metalness ?? 1)
             : (material?.metalness ?? 0)
-        const casts = thing.shadow ?? opacity >= 0.5
+        const casts = thing.shadow ?? (!blends && opacity >= 0.5)
         frame.place(
           {
             mesh: piece.index,

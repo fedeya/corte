@@ -381,7 +381,9 @@ export const checkCameraInputs = (h: Space.H, mesh: Space.Mesh) => {
   copy.with({}, { feed: { pass, channel, layer, role: side.color.role } })
   // @ts-expect-error An arbitrary string is not a layer.
   side.mask("Product")
-  // @ts-expect-error Only a surface block can use a camera pass.
+  // @ts-expect-error A post-lighting block declares whether it changes coverage.
+  Space.shader("Ink", { params: Schema.Struct({}), composite: { wgsl: "pixel *= 0.5;" } })
+  // @ts-expect-error A cutout alone cannot read a camera pass.
   Space.shader("Shadow", { params: Schema.Struct({}), inputs: { z: "passDepth" }, cutout: "discard;" })
 }
 
@@ -427,4 +429,43 @@ it.effect.skipIf(!spaceReady)("re-sorts transparent geometry for the second came
     expect(blue).toBeGreaterThan(red ?? 255)
     expect(red).toBeGreaterThan(0)
   }).pipe(Effect.provide(services)),
+)
+
+it.effect.skipIf(!spaceReady)(
+  "keeps depth and masks for color edits and omits blended coverage in a second camera",
+  () =>
+    Effect.gen(function* () {
+      const shot = Space.pass("Product")
+      const monitor = Space.shader("Monitor", {
+        params: Schema.Struct({}),
+        inputs: { z: "passDepth", id: "passMask", rgb: "passColor" },
+        composite: {
+          alpha: "preserve",
+          wgsl: `let uv = input.screenUV;
+          pixel = vec3f(sample_z(uv).a, sample_id(uv).r, sample_rgb(uv).b);`,
+        },
+      })
+      for (const antialias of [true, false]) {
+        for (const alpha of ["preserve", "blend"] as const) {
+          const blue = Space.shader("Blue", {
+            params: Schema.Struct({}),
+            composite: { alpha, wgsl: alpha === "blend" ? "pixel = vec4f(0,0,1,1);" : "pixel = vec3f(0,0,1);" },
+          })
+          const film = yield* prepare(
+            Space.tags.world
+              .camera(camera)
+              .environment({ antialias })
+              .children(
+                panel.material({ layer: product }).material(blue.with({})),
+                panel
+                  .position([0, 0, 1])
+                  .material(monitor.with({}, { z: shot.depth, id: shot.mask(product), rgb: shot.color })),
+              ),
+          )
+          const { scene } = yield* Movie.inspect(film, Film.FrameIndex.make(0))
+          const frame = yield* (yield* skiaOver(film.assets)).look(scene)
+          expect(frame.at(48, 48)).toEqual(alpha === "preserve" ? [255, 255, 255] : [0, 0, 255])
+        }
+      }
+    }).pipe(Effect.provide(services)),
 )
