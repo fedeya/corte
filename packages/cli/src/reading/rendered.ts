@@ -309,13 +309,14 @@ export const listen = Effect.fn("Rendered.listen")(function* (
           const right = channels[1] ?? left
           const mono = Float32Array.from(left, (sample, index) => (sample + (right[index] ?? sample)) / 2)
           const stretches = stretchesOf(mono, sampleRate)
-          // A little round each one's edges, as a line is heard.
+          // Detected stretches can miss quiet syllables near their edges.
           const margin = Math.round(sampleRate * 0.15)
-          const written = yield* transcribe(
+          const written = yield* MovieInternal.transcribeBatch(
             stretches.map(({ from, to }) => ({
               samples: mono.subarray(Math.max(0, from - margin), Math.min(mono.length, to + margin)),
               sampleRate,
             })),
+            transcribe,
           )
           // When a sample of what's listened to plays, in seconds into the file: a phrase's time is
           // its sound's, which may run on after the picture ends.

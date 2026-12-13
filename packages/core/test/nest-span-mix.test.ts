@@ -93,7 +93,7 @@ const filmOf = (plays: ReadonlyArray<Footage.NestPlayOptions>) =>
     undefined,
   ).pipe(Effect.provide(services))
 
-const nestClips = (clips: ReadonlyArray<Clip>) => clips.filter((clip) => clip.source?.kind === "nest")
+const nestClips = (clips: ReadonlyArray<Clip>) => clips.filter((clip) => clip.source?._tag === "Nest")
 
 describe("a nest played in part", () => {
   it.effect("mixes a shared nest once across different parents", () =>

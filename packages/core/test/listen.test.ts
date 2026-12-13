@@ -1,7 +1,7 @@
 import { expect, expectTypeOf, it } from "@effect/vitest"
 import { Context, Duration, Effect, Layer } from "effect"
 import { defaultFont } from "../../../examples/hello-video/settings.ts"
-import { Film, Mix, Moment, Movie, Sound, Speech, Video } from "corte-video"
+import { Film, Footage, Mix, Moment, Movie, Sound, Speech, Video } from "corte-video"
 import { clearMargin } from "../src/render/plan.ts"
 import { prepare } from "corte-video/Film"
 import * as Loudness from "@corte/audio/Loudness"
@@ -218,10 +218,9 @@ it.effect("hands each line, from the finished mix, to whatever hears, and compar
     const heard = yield* Movie.listen(prepared, { transcribe: transcriber.transcribe })
     expect(heard.lines.map((line) => (line._tag === "Line" ? line.understood : undefined))).toEqual([1, 0.5, 1])
     expect(heard.warnings.map(({ message }) => message)).toEqual([
-      '("The herd has noticed.") is heard as "The hood has no taste.", over a clear mix: the voice itself may say it unclearly',
+      '("The herd has noticed.") is heard as "The hood has no taste."',
     ])
-    // A second each, a quarter before it and a third after, but none before the start.
-    expect(heardBy.map(({ seconds }) => Math.round(seconds * 10) / 10)).toEqual([1.4, 1.6, 1.6])
+    expect(heardBy.map(({ seconds }) => Math.round(seconds * 10) / 10)).toEqual([1, 1, 1])
     expect(heardBy.map(({ language }) => language)).toEqual([undefined, undefined, "es"])
   }).pipe(Effect.provide([services, ears])),
 )
@@ -415,7 +414,191 @@ it.effect("hears a line as the master turns it, and says so when the master take
     )
     const heard = yield* Movie.listen(yield* prepare(film, undefined))
     const messages = heard.warnings.map(({ message }) => message)
-    expect(messages).toContain('The recording "voice" is too quiet in the mix to be heard: turn it up')
+    expect(messages).toContain(
+      'The recording "voice" is silent in the final mix: check its routing, gain and master effects',
+    )
     expect(messages.some((message) => message.includes("Infinity") || message.includes("NaN"))).toBe(false)
+  }).pipe(Effect.provide(services)),
+)
+
+it.effect("measures and transcribes adjacent dialogue by sample even when both touch the same frame", () =>
+  Effect.gen(function* () {
+    const play = (name: string, amplitude: number, seconds: number, role: "dialogue" | "music") =>
+      Sound.play(Sound.fromSamples(name, { sampleRate: 48_000, channels: [tone(1000, amplitude, seconds)], role }))
+    const margins = []
+    for (const fps of [10, 20]) {
+      const film = Film.make({
+        video: { ...format, fps },
+        timeline: () =>
+          Film.shot(
+            Black,
+            Effect.gen(function* () {
+              yield* play("bed", 0.02, 1, "music")
+              yield* at(0.1)
+              yield* play("quiet", 0.002, 0.15, "dialogue")
+              yield* at(0.25)
+              yield* play("loud", 0.3, 0.15, "dialogue")
+              yield* at(1)
+            }),
+          ),
+      })
+      const heard = yield* Movie.listen(yield* prepare(film, undefined), {
+        span: { startFrame: fps / 10, durationInFrames: fps / 2 },
+        transcribe: (sounds) => {
+          expect(sounds.map(({ samples }) => samples.length)).toEqual([7200, 7200])
+          return Effect.succeed(["quiet", "loud"])
+        },
+      })
+      expect(heard.lines[0]?.margin).toBeCloseTo(-20, 0)
+      expect(heard.lines[0]?.window.end).toEqual(heard.lines[1]?.window.start)
+      expect(heard.lines[0]?.window.end).toEqual(Moment.makeUnsafe("150 millis"))
+      margins.push(heard.lines.map(({ margin }) => margin))
+    }
+    expect(margins[0]).toEqual(margins[1])
+  }).pipe(Effect.provide(services)),
+)
+
+it.effect("skips a silent master interval and keeps later transcripts aligned when a model abstains", () =>
+  Effect.gen(function* () {
+    const film = movie(
+      Effect.gen(function* () {
+        yield* Mix.insertScoped("master", Mix.gate({ threshold: -30 }))
+        yield* at(0.2)
+        yield* Sound.play(
+          Sound.fromSamples("quiet", { sampleRate: 48_000, channels: [tone(1000, 0.01, 0.5)], role: "dialogue" }),
+        )
+        yield* at(0.8)
+        yield* English.say("One.")
+        yield* at(2)
+        yield* English.say("Two.")
+      }),
+    ).pipe(Film.provide(English.toLayer(saying(tone(300, 0.3, 1)))))
+    const heard = yield* Movie.listen(yield* prepare(film, undefined), {
+      transcribe: (sounds) => {
+        expect(sounds).toHaveLength(2)
+        return Effect.succeed(["  ", "Two."])
+      },
+    })
+    expect(heard.lines[0]).toMatchObject({ voice: -Infinity, margin: -Infinity })
+    expect(heard.lines.map(({ transcript }) => transcript)).toEqual([undefined, undefined, "Two."])
+    expect(heard.lines.map(({ recognition }) => recognition)).toEqual(["silent", "noWords", "recognized"])
+    expect(heard.lines[1]).not.toHaveProperty("understood")
+    expect(heard.lines[2]).toMatchObject({ understood: 1 })
+    expect(heard.warnings.map(({ message }) => message)).toContainEqual(
+      expect.stringContaining("silent in the final mix"),
+    )
+  }).pipe(Effect.provide(services)),
+)
+
+it.effect(
+  "keeps the whole placement path through repeated nests and clips a retimed recording to a fractional-rate selection",
+  () =>
+    Effect.gen(function* () {
+      const size = { width: 32, height: 16 }
+      const film = Film.make({
+        video: { ...size, fps: 24_000 / 1001 },
+        timeline: () =>
+          Effect.gen(function* () {
+            const take = Sound.fromSamples("take", {
+              role: "dialogue",
+              sampleRate: 44_100,
+              channels: [tone(440, 0.2, 1).subarray(0, 44_100)],
+            })
+            const inner = yield* Film.nest(
+              "inner",
+              Film.shot(
+                Black,
+                Effect.gen(function* () {
+                  yield* Sound.play(take, { gain: 0 })
+                  yield* Sound.play(take)
+                  yield* Effect.sleep("1 second")
+                }),
+              ),
+              { size },
+            )
+            const outer = yield* Film.nest(
+              "outer",
+              Film.shot(
+                Black,
+                Effect.gen(function* () {
+                  yield* Footage.play(inner, { rate: 2 })
+                  yield* Effect.sleep("500 millis")
+                }),
+              ),
+              { size },
+            )
+            yield* Film.shot(
+              Black,
+              Effect.gen(function* () {
+                yield* Footage.play(outer)
+                yield* Footage.play(outer)
+                yield* Effect.sleep("1 second")
+              }),
+            )
+          }),
+      })
+      const prepared = yield* prepare(film, undefined)
+      const span = { startFrame: 3, durationInFrames: 12 }
+      const heard = yield* Movie.listen(prepared, {
+        span,
+        transcribe: (sounds) => {
+          expect(sounds.map(({ samples }) => samples.length)).toEqual([24_000 - 6006, 24_000 - 6006])
+          return Effect.succeed(["one", "two"])
+        },
+      })
+      expect(heard.lines.map(({ playback }) => playback)).toEqual(
+        [0, 1].map((index) => ({
+          _tag: "Sound",
+          index: 1,
+          through: [
+            { _tag: "Nest", index },
+            { _tag: "Nest", index: 0 },
+          ],
+        })),
+      )
+      const problem = yield* Effect.flip(Movie.listen(prepared, { span, transcribe: () => Effect.succeed(["two"]) }))
+      expect(problem.message).toContain("one transcript for each of the 2 sounds")
+    }).pipe(Effect.provide(services)),
+)
+
+it.effect("checks a scheduled nest without claiming its gated dialogue reached the final mix", () =>
+  Effect.gen(function* () {
+    for (const role of ["dialogue", "master"] as const) {
+      const film = Film.make({
+        video: format,
+        timeline: () =>
+          Effect.gen(function* () {
+            const take = Sound.fromSamples("quiet", {
+              role: "dialogue",
+              sampleRate: 48_000,
+              channels: [tone(400, 0.01, 1)],
+            })
+            const nest = yield* Film.nest(
+              "inset",
+              Film.shot(Black, Effect.andThen(Sound.play(take), Effect.sleep("1 second"))),
+              { size: { width: 32, height: 16 } },
+            )
+            yield* Film.shot(
+              Black,
+              Effect.gen(function* () {
+                yield* Mix.insertScoped(role, Mix.gate({ threshold: -30 }))
+                yield* Effect.sleep("200 millis")
+                yield* Footage.play(nest)
+                yield* Effect.sleep("1200 millis")
+              }),
+            )
+          }),
+      })
+      const prepared = yield* prepare(film, undefined)
+      const { warnings } = yield* Movie.check(prepared)
+      expect(warnings.filter(({ code }) => code === "footage_unseen")).toMatchObject([
+        { playback: { _tag: "Nest", index: 0 }, message: expect.stringContaining("sound scheduled") },
+      ])
+      const heard = yield* Movie.listen(prepared, {
+        transcribe: () => Effect.die("silent interval sent for transcription"),
+      })
+      expect(heard.lines).toMatchObject([{ recognition: "silent", voice: -Infinity, margin: -Infinity }])
+      expect(heard.truePeak).toBe(-Infinity)
+    }
   }).pipe(Effect.provide(services)),
 )

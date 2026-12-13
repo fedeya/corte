@@ -152,6 +152,19 @@ const Tokenizer = Schema.fromJsonString(
 const end = 50_257
 const start = 50_258
 const transcribe = 50_359
+const noSpeech = 50_362
+// Whisper predicts absence of speech at the start token, before language selection masks it.
+// Use its usual 0.6 threshold. Dividing by the no-speech weight gives the inverse probability.
+const abstains = (scores: Float32Array) => {
+  const score = scores[noSpeech]
+  if (score === undefined) return false
+  let total = 0
+  for (const value of scores) {
+    total += Math.exp(value - score)
+    if (total >= 1 / 0.6) return false
+  }
+  return true
+}
 const noTimestamps = 50_363
 const space = 220
 /** The longest line it writes, in tokens: enough for 30 seconds of speech. */
@@ -226,25 +239,26 @@ export const hear = Effect.fnUntraced(function* (directory: string, sounds: Read
       const samples = resample(sound.samples, sound.sampleRate)
       const parts: Array<string> = []
       // Thirty seconds at a time.
-      for (let offset = 0; offset < Math.max(1, samples.length); offset += window) {
-        const features = spectrogram(samples.subarray(offset, offset + window))
+      for (let offset = 0; offset < samples.length; offset += window) {
+        const chunk = samples.subarray(offset, offset + window)
+        if (!chunk.some((sample) => sample !== 0)) continue
+        const features = spectrogram(chunk)
         const encoded = yield* Effect.tryPromise({
           try: () => encoder.run({ input_features: new ort.Tensor("float32", features, [1, bands, frames]) }),
           catch: Model.failed("Whisper failed to hear a line"),
         })
         const states = encoded.last_hidden_state
         if (states === undefined) return yield* new SpeechError({ message: "Whisper's encoder returned nothing" })
+        const initial = yield* logits([start], states)
+        if (abstains(initial)) continue
         const named = sound.language === undefined ? undefined : languages.get(sound.language)
-        const language =
-          named ?? best(yield* logits([start], states), (token) => [...languages.values()].includes(token))
+        const language = named ?? best(initial, (token) => [...languages.values()].includes(token))
         const prompt = [start, language, transcribe, noTimestamps]
         const written: Array<number> = []
         while (written.length < longest) {
           const scores = yield* logits([...prompt, ...written], states)
-          // Not a space or nothing to begin with; then words, or the end.
-          const token = best(scores, (candidate) =>
-            written.length === 0 ? candidate < end && candidate !== space : candidate <= end,
-          )
+          // Allow the model to finish without inventing a first word.
+          const token = best(scores, (candidate) => candidate <= end && (written.length > 0 || candidate !== space))
           if (token === end) break
           written.push(token)
           // A token said over and over is the model stuck in a loop, not speech.

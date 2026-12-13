@@ -1011,7 +1011,7 @@ class VideoClip<Msg, R = never> extends View.ElementBuilder<Msg, R> {
    * with `Assets.UndeclaredAssetError`, which names this view and both files.
    */
   source(file: Assets.VideoFile): this {
-    return bound(merge(this, { asset: file.name }), file)
+    return bound(merge(this, { asset: file.name, playback: undefined }), file)
   }
 
   /** Seconds into the video: `frame / fps` plays it from the start. Past its end, the last frame holds. */
@@ -1032,7 +1032,10 @@ class VideoClip<Msg, R = never> extends View.ElementBuilder<Msg, R> {
   clip(clip: Clip, now: Now): this {
     // The clip gives the video, by the name `Footage.play` found it under: a file an earlier
     // `source` asked for is no longer what's drawn, so it's no longer what's checked.
-    return merge(this, { asset: clip.video, time: timeAt(clip, now) }).prop("corte/bindings", undefined)
+    return merge(this, { asset: clip.video, time: timeAt(clip, now), playback: clip.playback }).prop(
+      "corte/bindings",
+      undefined,
+    )
   }
 
   /** Where it goes and how big it is: without a size, its natural size, scaled down into its room. */

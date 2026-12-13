@@ -1,3 +1,4 @@
+import * as PlaybackId from "./film/playback-id.ts"
 import { AssetId } from "@corte/assets/internal/files"
 import * as Steps from "@corte/shapes/Commands"
 import * as Deform from "./deform.ts"
@@ -904,7 +905,21 @@ export { AssetId }
 export const Fit = Schema.Literals(["contain", "cover", "fill"])
 export type Fit = typeof Fit.Type
 
-const NestedPicture = Schema.Struct({ width: Dimension, height: Dimension, fit: Fit })
+const VideoReference = Schema.Struct({
+  asset: AssetId,
+  /** Seconds into the video. Past its end, the last frame holds. */
+  time: Length,
+  /** The placement in this cut when drawn with h.video.clip. */
+  playback: Schema.optionalKey(PlaybackId.Picture),
+})
+
+const NestedPicture = Schema.Struct({
+  width: Dimension,
+  height: Dimension,
+  fit: Fit,
+  /** The reference replaced by this group's children. Their placements are local to the nested cut. */
+  reference: Schema.optionalKey(VideoReference),
+})
 
 /**
  * How a picture's pixels are scaled to its box: `smooth`, the default, blends neighbors;
@@ -1218,9 +1233,7 @@ export type Image = (typeof ImageSchema)["Type"]
 
 const VideoSchema = Schema.TaggedStruct("Video", {
   ...NodeFields,
-  asset: AssetId,
-  /** Seconds into the video: `frame / fps` plays it from the start. Past its end, the last frame holds. */
-  time: Length,
+  ...VideoReference.fields,
   ...PictureStyle.fields,
 }).check(placedOnce)
 
@@ -1386,7 +1399,9 @@ export type Pixels = PixelsOf<Node>
  */
 export type Node = Group | Rect | Ellipse | Path | LinkedPath | Text | TextPath | Image | Video | Pixels | Instances
 type EncodedShape = typeof ShapeStyle.Encoded
-interface EncodedGroup extends Omit<GroupOf<EncodedNode>, keyof ShapeStyle>, EncodedShape {}
+interface EncodedGroup extends Omit<GroupOf<EncodedNode>, keyof ShapeStyle | "nestedPicture">, EncodedShape {
+  readonly nestedPicture?: typeof NestedPicture.Encoded | undefined
+}
 type EncodedNode =
   | EncodedGroup
   | PixelsOf<EncodedNode>

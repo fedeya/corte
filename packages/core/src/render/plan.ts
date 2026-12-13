@@ -1,3 +1,4 @@
+import type { Sound } from "../speech/speech.ts"
 import * as Context from "effect/Context"
 import * as Schema from "effect/Schema"
 import * as Effect from "effect/Effect"
@@ -108,4 +109,19 @@ export const plan = Effect.fnUntraced(function* (
     to: Math.floor((count * (lane + 1)) / processes),
   }))
   return { shares, concurrency, encoderCores }
+})
+
+// Both a finished file and a film send a batch. Missing entries would move every later
+// transcript to the wrong interval, so validate the correspondence before assigning words.
+export const transcribeBatch = Effect.fnUntraced(function* <E, R>(
+  sounds: ReadonlyArray<Sound>,
+  transcribe: ((sounds: ReadonlyArray<Sound>) => Effect.Effect<ReadonlyArray<string>, E, R>) | undefined,
+) {
+  if (transcribe === undefined || sounds.length === 0) return []
+  const batch = Schema.Array(Schema.String).check(
+    Schema.isBetweenLength(sounds.length, sounds.length, {
+      message: `Return one transcript for each of the ${sounds.length} sounds, in order. Use an empty string for no words.`,
+    }),
+  )
+  return yield* Schema.decodeEffect(batch)(yield* transcribe(sounds))
 })

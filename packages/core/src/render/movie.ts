@@ -1,3 +1,4 @@
+import type * as PlaybackId from "../film/playback-id.ts"
 import { ModelsId } from "../space/resources.ts"
 import type * as Config from "effect/Config"
 import * as Cause from "effect/Cause"
@@ -37,7 +38,15 @@ import { diagnostics, FfmpegUnavailableError } from "@corte/runtime/Ffmpeg"
 import { sampleRate } from "@corte/audio/Signal"
 import * as Meter from "@corte/audio/Loudness"
 import * as Measure from "@corte/runtime/Measure"
-import { automatic, clearMargin, Concurrency, defaultConcurrency, platformLoudness, select } from "./plan.ts"
+import {
+  automatic,
+  clearMargin,
+  Concurrency,
+  defaultConcurrency,
+  platformLoudness,
+  select,
+  transcribeBatch,
+} from "./plan.ts"
 import * as Rate from "../time/rate.ts"
 import * as Parts from "./encoding/parts.ts"
 import * as Yuv from "./encoding/yuv.ts"
@@ -678,10 +687,21 @@ export const render = Effect.fn("Movie.render")(function* <E>(prepared: Film.Pre
  * @category listening
  */
 export interface Audible {
-  /** Where it plays, in the frames of what was listened to. */
+  /**
+   * The placement in the prepared cut. Follow `through` into each enclosing nest, outermost
+   * first. Indices are zero-based in each cut's nests, then lines or sounds according to `_tag`.
+   */
+  readonly playback: PlaybackId.Path<typeof PlaybackId.Line.Type | typeof PlaybackId.Sound.Type>
+  /** The exact interval measured, relative to the selection. The end is exclusive. */
+  readonly window: { readonly start: Moment.Moment; readonly end: Moment.Moment }
+  /** Frames touched by the interval, relative to the selection. The end is exclusive. */
   readonly startFrame: number
   readonly endFrame: number
-  /** Dialogue during this line, including overlapping voices, in LUFS. −Infinity if no speech passes the gate. */
+  /**
+   * Dialogue during this interval, including overlapping voices, in LUFS. The balance uses
+   * the separate stems before shared master inserts and limiting. A silent final mix or
+   * dialogue below the meter gate gives −Infinity.
+   */
   readonly voice: number
   /** Mean background during active speech in LUFS. −Infinity if the background is silent or no speech passes the gate. */
   readonly under: number
@@ -690,23 +710,33 @@ export interface Audible {
    * +Infinity means silent background during speech. −Infinity means no dialogue passed the gate.
    */
   readonly margin: number
-  /** What a model that hears wrote down from the finished mix, when one listened. */
+  /** Whether the mix was silent, recognition was not requested, or the recognizer returned words or abstained. */
+  readonly recognition: "silent" | "unrequested" | "noWords" | "recognized"
+  /** Words returned from the finished mix, only when recognized. */
   readonly transcript?: string
 }
+
+type WithoutWords = { readonly recognition: "silent" | "unrequested" | "noWords"; readonly transcript?: never }
+type WithWords = { readonly recognition: "recognized"; readonly transcript: string }
 
 /**
  * A voice line, as the finished mix lets it be heard.
  *
  * @category listening
  */
-export interface HeardLine extends Audible {
+export type HeardLine = Audible & {
   readonly _tag: "Line"
+  readonly playback: PlaybackId.Path<typeof PlaybackId.Line.Type>
   readonly speaker?: string
   /** What it says. */
   readonly text: string
-  /** The share of the line's words the model got, from 0 to 1, when one listened. */
-  readonly understood?: number
-}
+} & (
+    | (WithoutWords & { readonly understood?: never })
+    | (WithWords & {
+        /** The share of the line's words the model got, from 0 to 1. */
+        readonly understood: number
+      })
+  )
 
 /**
  * A recording played as dialogue, footage's sound or a sound with the dialogue role, as the finished
@@ -715,11 +745,13 @@ export interface HeardLine extends Audible {
  *
  * @category listening
  */
-export interface HeardRecording extends Audible {
-  readonly _tag: "Recording"
-  /** The sound's name, or the video's for footage. */
-  readonly name: string
-}
+export type HeardRecording = Audible &
+  (WithWords | WithoutWords) & {
+    readonly _tag: "Recording"
+    readonly playback: PlaybackId.Path<typeof PlaybackId.Sound.Type>
+    /** The sound's name, or the video's for footage. */
+    readonly name: string
+  }
 
 /**
  * What `listen` hears as dialogue: a voice line or a recording, told apart by `_tag`.
@@ -785,7 +817,7 @@ export interface Listened {
  * @category listening
  */
 export interface ListenOptions<E = never, R = never> extends Selection, Delivery {
-  /** Return one transcript per sound, in the same order. */
+  /** Receives each non-silent interval of the finished mix. Return one string per sound, in order, empty for no words. */
   readonly transcribe?: ((sounds: ReadonlyArray<Sound>) => Effect.Effect<ReadonlyArray<string>, E, R>) | undefined
 }
 
@@ -861,88 +893,119 @@ export const listen = Effect.fn("Movie.listen")(function* <E, E2 = never, R = ne
   } = Soundtrack.mixApart({ clips, strips, video, window, loudness: delivery })
   const weighted = { voice: voice.map(Meter.kWeighted), under: under.map(Meter.kWeighted) }
 
-  // Each line, and each recording played as dialogue, from the frame it's heard on, in the frames
-  // of what's listened to.
-  const within = (startFrame: number, frames: number) => {
-    const start = startFrame - offset
-    return { start: Math.max(0, start), end: Math.min(video.durationInFrames, start + frames) }
-  }
+  // Keep the same sample origin as the mixer. Frames are only for locating a result in the picture.
+  const origin = Rate.firstSample(offset, sampleRate, fps)
+  const left = mix[0] ?? new Float32Array(0)
+  const right = mix[1] ?? left
   const spoken = [
-    ...linesHeard(layout, fps).map(({ line, startFrame, frames, cut, from, to }) => ({
-      line: { text: line.text, speaker: line.speaker, language: line.language, recording: undefined, cut },
-      heard: { from, to },
-      ...within(startFrame, frames),
+    ...linesHeard(layout, fps).map(({ line, cut, from, to, playback }) => ({
+      playback,
+      text: line.text,
+      speaker: line.speaker,
+      language: line.language,
+      recording: undefined,
+      cut,
+      from,
+      to,
     })),
     ...recordingsHeard(layout, fps, { start: offset, end: offset + video.durationInFrames }).map(
-      ({ name, startFrame, frames, from, to }) => ({
-        line: { text: "", speaker: undefined, language: undefined, recording: name, cut: false },
-        heard: { from, to },
-        ...within(startFrame, frames),
+      ({ name, from, to, playback }) => ({
+        playback,
+        text: "",
+        speaker: undefined,
+        language: undefined,
+        recording: name,
+        cut: false,
+        from,
+        to,
       }),
     ),
-  ].sort((a, b) => a.start - b.start)
-  const placed = spoken.filter(({ start, end }) => end > start && start < video.durationInFrames)
-  const measured = placed.map(({ line, heard, start, end }) => {
-    const levels = Meter.over(
-      weighted.voice,
-      weighted.under,
-      Rate.firstSample(start, sampleRate, fps),
-      Rate.firstSample(end, sampleRate, fps),
-    )
-    return { line, heard, start, end, ...levels }
+  ].sort((a, b) => a.from - b.from)
+  const measured = spoken.flatMap((line) => {
+    const first = Math.round(line.from * sampleRate) - origin
+    const last = Math.round(line.to * sampleRate) - origin
+    const from = Math.max(0, first)
+    const to = Math.min(left.length, last)
+    if (to <= from) return []
+    const start = Math.max(0, Rate.frameOfSample(origin + from, sampleRate, fps) - offset)
+    const end = Math.min(video.durationInFrames, Rate.frameOfSample(origin + to - 1, sampleRate, fps) - offset + 1)
+    // A master insert can silence both stems together. Check the actual output before measuring
+    // their balance, even when a filter's history still carries energy from the previous line.
+    const silent = !mix.some((channel) => channel.subarray(from, to).some((sample) => sample !== 0))
+    const levels = silent ? Meter.over([], [], 0, 0) : Meter.over(weighted.voice, weighted.under, from, to)
+    return [{ line, from, to, start, end, silent, cut: line.cut || first < from || last > to, ...levels }]
   })
 
-  // What a model makes of each line, from the finished mix, a little round its edges.
-  const sounds = measured.map(({ line, start, end }): Sound => {
-    const from = Math.max(0, Rate.firstSample(start, sampleRate, fps) - Math.round(sampleRate * 0.25))
-    const to = Math.min(mix[0]?.length ?? 0, Rate.firstSample(end, sampleRate, fps) + Math.round(sampleRate * 0.35))
-    const left = mix[0] ?? new Float32Array(0)
-    const right = mix[1] ?? left
-    const samples = Float32Array.from(
-      { length: Math.max(0, to - from) },
-      (_, index) => ((left[from + index] ?? 0) + (right[from + index] ?? 0)) / 2,
-    )
-    return { samples, sampleRate, language: line.language }
-  })
-  const transcripts = transcribe === undefined ? undefined : yield* transcribe(sounds)
+  // A neighboring line can start on the very next sample. Never feed its words to this line.
+  const requests =
+    transcribe === undefined
+      ? []
+      : measured.flatMap(({ line, from, to, silent }, index) => {
+          if (silent) return []
+          const samples = Float32Array.from(
+            { length: to - from },
+            (_, at) => ((left[from + at] ?? 0) + (right[from + at] ?? 0)) / 2,
+          )
+          return [{ index, sound: { samples, sampleRate, language: line.language } }]
+        })
+  const written = yield* transcribeBatch(
+    requests.map(({ sound }) => sound),
+    transcribe,
+  )
+  const transcripts = new Map(requests.map(({ index }, at) => [index, written[at]?.trim()]))
   // How each language the lines speak says numbers, loaded once a language.
-  const languages = transcripts === undefined ? [] : [...new Set(measured.map(({ line }) => line.language))]
+  const languages = [...new Set(requests.map(({ sound }) => sound.language))]
   const spellers = new Map(
     yield* Effect.forEach(languages, (language) =>
       Effect.map(Words.speller(language), (speller) => [language, speller] as const),
     ),
   )
 
-  const lines = measured.map(({ line, start, end, voice: loud, under: quiet, margin }, index): Heard => {
-    const transcript = transcripts?.[index]
-    const audible = { startFrame: start, endFrame: end, voice: loud, under: quiet, margin }
-    return line.recording === undefined
-      ? {
-          _tag: "Line",
-          ...audible,
-          ...(line.speaker === undefined || line.speaker.length === 0 ? {} : { speaker: line.speaker }),
-          text: line.text,
-          ...(transcript === undefined
-            ? {}
-            : {
-                transcript,
-                understood: Words.understood(line.text, transcript, spellers.get(line.language), line.language),
-              }),
-        }
-      : { _tag: "Recording", ...audible, name: line.recording, ...(transcript === undefined ? {} : { transcript }) }
-  })
-  // A line stopped before its end, or said over another line, is heard so on purpose: what a model
-  // writes down of it can't be held against its text. Said over a recording, it's heard as the mix
-  // carries it. Lines said back to back share a frame, so this goes by their exact times.
-  const unclear = measured.map(
-    ({ line, heard }, index) =>
-      !line.cut &&
+  const momentAt = (sample: number) => Moment.fromFlicksUnsafe(sample * (Moment.flicksPerSecond / sampleRate))
+  const lines = measured.map(
+    ({ line, start, end, from, to, silent, voice: loud, under: quiet, margin }, index): Heard => {
+      const transcript = transcripts.get(index) || undefined
+      const audible = {
+        window: { start: momentAt(from), end: momentAt(to) },
+        startFrame: start,
+        endFrame: end,
+        voice: loud,
+        under: quiet,
+        margin,
+      }
+      const absent: WithoutWords = {
+        recognition: silent ? "silent" : transcribe === undefined ? "unrequested" : "noWords",
+      }
+      return line.recording === undefined
+        ? {
+            _tag: "Line",
+            playback: line.playback,
+            ...audible,
+            ...(line.speaker === undefined || line.speaker.length === 0 ? {} : { speaker: line.speaker }),
+            text: line.text,
+            ...(transcript === undefined
+              ? absent
+              : {
+                  recognition: "recognized" as const,
+                  transcript,
+                  understood: Words.understood(line.text, transcript, spellers.get(line.language), line.language),
+                }),
+          }
+        : {
+            _tag: "Recording",
+            playback: line.playback,
+            ...audible,
+            name: line.recording,
+            ...(transcript === undefined ? absent : { recognition: "recognized" as const, transcript }),
+          }
+    },
+  )
+  // A cut or overlapping line cannot be judged against its complete script.
+  const comparable = measured.map(
+    ({ cut, from, to }, index) =>
+      !cut &&
       !measured.some(
-        (other, at) =>
-          at !== index &&
-          other.line.recording === undefined &&
-          other.heard.from < heard.to &&
-          heard.from < other.heard.to,
+        (other, at) => at !== index && other.line.recording === undefined && other.from < to && from < other.to,
       ),
   )
   const { loudness, truePeak, peakSeconds } = Meter.measure(mix)
@@ -957,15 +1020,21 @@ export const listen = Effect.fn("Movie.listen")(function* <E, E2 = never, R = ne
     if (line.margin < clearMargin) {
       warnings.push({
         frame: onFrame(line),
-        message: Number.isFinite(line.margin)
-          ? `${who(line)} stands only ${line.margin.toFixed(1)} dB over what plays under it: it may be hard to make out`
-          : `${who(line)} is too quiet in the mix to be heard: turn it up`,
+        message:
+          line.recognition === "silent"
+            ? `${who(line)} is silent in the final mix: check its routing, gain and master effects`
+            : Number.isFinite(line.margin)
+              ? `${who(line)} stands only ${line.margin.toFixed(1)} dB over what plays under it: it may be hard to make out`
+              : `${who(line)} is too quiet in the mix to be heard: turn it up`,
       })
     }
-    if (line._tag === "Line" && line.understood !== undefined && line.understood < 0.75 && unclear[index] === true) {
-      // Over a clear mix, what's misheard is how the voice says it, not what plays under it.
-      const why = line.margin >= clearMargin ? ", over a clear mix: the voice itself may say it unclearly" : ""
-      warnings.push({ frame: onFrame(line), message: `${who(line)} is heard as "${line.transcript ?? ""}"${why}` })
+    if (
+      line._tag === "Line" &&
+      line.recognition === "recognized" &&
+      line.understood < 0.75 &&
+      comparable[index] === true
+    ) {
+      warnings.push({ frame: onFrame(line), message: `${who(line)} is heard as "${line.transcript}"` })
     }
   }
   if (delivery === undefined && Number.isFinite(loudness) && Math.abs(loudness - platformLoudness) > 4) {

@@ -1,6 +1,7 @@
 import * as Duration from "effect/Duration"
 import * as Effect from "effect/Effect"
 import type * as Scope from "effect/Scope"
+import * as PlaybackId from "./film/playback-id.ts"
 import * as Clips from "./film/footage-clip.ts"
 import * as Files from "./assets/files.ts"
 import { isNest, type Nest } from "./film/nest.ts"
@@ -242,9 +243,9 @@ const playNest = Effect.fnUntraced(function* (nest: Nest<unknown>, options: Play
     ...(rate === 1 ? {} : { rate }),
     ...mixed,
   }
-  recorder.placements.push(placement)
+  const index = recorder.placements.push(placement) - 1
   recorder.film.placed.add(nest.name)
-  const made = yield* playing(nest.name, start, end, range, placement)
+  const made = yield* playing(nest.name, start, end, range, placement, PlaybackId.Nest.make({ index }))
   Playback.registerListenable(made, { _tag: "Nest", recorder, placement })
   return made
 })
@@ -275,11 +276,12 @@ const playVideo = Effect.fnUntraced(function* (video: Assets.VideoFile, options:
           ...(rate === 1 ? {} : { rate }),
           footage: true,
         }
+  const playback = record === undefined ? undefined : PlaybackId.Sound.make({ index: recorder.sounds.length })
   if (record !== undefined) {
     Timeline.registerFootage(recorder, decoded)
     recorder.sounds.push(record)
   }
-  const made = yield* playing(video.name, start, end, range, record)
+  const made = yield* playing(video.name, start, end, range, record, playback)
   Playback.registerListenable(
     made,
     record === undefined ? { _tag: "Silent", recorder, name: video.name } : { _tag: "Sound", recorder, record },
@@ -295,10 +297,12 @@ const playing = Effect.fnUntraced(function* (
   end: Moment.Moment,
   range: Range,
   record: Timeline.OpenSound | Timeline.OpenNest | undefined,
+  playback: PlaybackId.Picture | undefined,
 ) {
   const { stop, ended } = yield* Playback.start(record, start, end)
   yield* Effect.addFinalizer(() => stop)
   const made: Playing = {
+    ...(playback === undefined ? {} : { playback }),
     video,
     start,
     end,

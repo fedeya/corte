@@ -496,11 +496,6 @@ export interface Prepared<E> {
   ) => Effect.Effect<Scene.Frame, E | FrameError>
   /** corte's own: one shared index of prepared cuts. Only names in this layout's nests are in scope. */
   readonly [Internal.NestsId]: ReadonlyMap<string, Prepared<E>>
-  /**
-   * corte's own: its frame before the nests it draws are drawn into it, each a video node named for
-   * its nest, without captions.
-   */
-  readonly [Internal.UnnestedId]: (frame: FrameIndex) => Effect.Effect<Scene.Frame, E | FrameError>
 }
 
 /**

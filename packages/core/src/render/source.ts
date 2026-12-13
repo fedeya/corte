@@ -126,7 +126,6 @@ const checked = (film: Film.Prepared<unknown>, file: string): Film.Prepared<Entr
     ...cut,
     sceneAt: (frame) => Effect.mapError(cut.sceneAt(frame), failure),
     [Internal.StillId]: (...args) => Effect.mapError(cut[Internal.StillId](...args), failure),
-    [Internal.UnnestedId]: (frame) => Effect.mapError(cut[Internal.UnnestedId](frame), failure),
     [Internal.NestsId]: nests,
   })
   for (const [name, nested] of film[Internal.NestsId]) nests.set(name, wrap(nested))
