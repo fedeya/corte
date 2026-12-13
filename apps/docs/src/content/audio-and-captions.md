@@ -656,12 +656,12 @@ corte listen Trailer.ts
 ```
 -16.4 LUFS · true peak -1.6 dBTP · platforms play at about -14
 
-Voices, in dB over what plays under them, and what was heard
+Voices, in dB over everything else, and what was heard
 [67, 144)       +20.3 dB  ✓  NARRATOR: The pampas of Argentina.
 [1579, 1661)     -4.0 dB  ✗  NARRATOR: Spot is now seeing in one bit.  → "Spock is now seeing help in one bit."
 
 Warnings
-frame 1579       52.6s  NARRATOR ("Spot is now seeing in one bit.") stands only -4.0 dB over what plays under it: it may be hard to make out
+frame 1579       52.6s  NARRATOR ("Spot is now seeing in one bit.") is 4.0 dB below the rest of the mix and may be hard to make out
 ```
 
 It reports:
@@ -684,6 +684,17 @@ group Drums 30–150 Hz    -97.8 to -8.4 dB   onsets 0 30 60 90
 music                    -29.4 to -7.2 dB   onsets 0 7 22 30 37 52 60 67 82 90 97 112
 ```
 
-`Movie.listen` measures each line over its exact samples. When voices overlap, the margin describes them together over the background. The final mix can be silent even with active dialogue before the master effects. Silent intervals skip recognition. On each line, `window` gives the exact start and exclusive end within the selection. `playback.through` traces the enclosing nests from the outside in, and `playback.index` locates the line or recording in that cut. These indices start at zero and belong to this edit.
+`Movie.listen` and `corte listen Film.ts --json` report dialogue in `lines` and music, effects and ambience in `sounds`. Each playback has its own `balance`. If two speakers overlap, each one counts against the other. A loud speaker can stand well above the music while drowning out a quieter one.
+
+- `Measured` gives the playback's `level` and the `rest` in LUFS. Their difference is the `margin` in dB. A positive margin means the playback is louder. The mixer keeps the gains that sidechain compression, delivery and limiting applied to the full mix.
+- `Shared` names the `stage` where an effect processed several playbacks together. There is no individual margin to judge there.
+- `Silent` means the finished mix is silent in that interval. Recognition skips it.
+- `BelowGate` means the mix contains sound but this playback never cleared −70 LUFS.
+
+The meter compares the same 400 ms blocks on both sides, starting every 100 ms. A shorter playback gets one block. Only blocks above the gate and within 15 LU of the playback's loudest block count. The measurement ends with the selected source interval, so a reverb tail after the sound ends can still be part of the background for another sound.
+
+For the combined dialogue measurement, read `line.dialogue.voice`, `line.dialogue.under` and `line.dialogue.margin`. These used to be fields directly on the line. They compare all voices together with the background before shared master inserts and limiting.
+
+On each playback, `window` gives the exact start and exclusive end within the selection. Add `selectionStart` to `startFrame` to locate it in the whole film. `playback.through` traces the enclosing nests from the outside in, and `playback.index` locates the line or sound in that cut. These indices start at zero and belong to this edit.
 
 `recognition` distinguishes a silent mix (`silent`), a run without a recognizer (`unrequested`), a recognizer that returned no words (`noWords`) and a transcript (`recognized`). Only a recognized script line has a score. If the transcript differs from the script, listen for competing voices and check the words before changing the delivery.

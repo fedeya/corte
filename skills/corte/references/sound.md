@@ -85,7 +85,8 @@ Sound does not need to mirror every visible move, nor does every sound need an o
 ## Verifying audio without ears
 
 - `corte timeline Film.ts`: sound/line ranges, overlaps, out-of-bounds sounds, `dialogueGaps`. An empty `sources` list can still have an echo. Measure the mix with `listen --range`.
-- `corte listen Film.ts [--loudness -14]`: loudness, true peak, per-line dB margins, Whisper ✓/✗.
+- `corte listen Film.ts [--loudness -14]`: loudness, true peak, each playback against the rest (other voices included), Whisper ✓/✗.
+  In `--json`, check `balance` on `lines` and `sounds`. Only `Measured` has a margin. `Shared` names an effect stage that prevents separation. `line.dialogue.margin` measures all voices together.
 - `corte render Film.ts --output out/film.mp4 --loudness -14 --json` reports encoded levels in `audio`. Check `audio.target.warning` for a missed target and `audio.attenuationDb` for gain reduction after checking peaks.
 - `corte rhythm Film.ts out/film.mp4`: `clip`/`true_peak` are technical defects; diagnose `silence`
   and `drop` against the brief.

@@ -58,6 +58,7 @@ const listened: Cards.Listen = {
     { startFrame: 195, margin: 246, who: "", text: "Faint noise." },
     { startFrame: 200, margin: "Infinity", who: "", text: "Alone at last." },
     { startFrame: 220, margin: "-Infinity", who: "", text: "Too quiet to hear." },
+    { startFrame: 240, margin: "shared", stage: "master", who: "", text: "Together." },
   ],
   listened: [
     { id: "music", quiet: -31.5, loud: -14, onsets: [0, 15, 30] },
@@ -357,6 +358,7 @@ describe("a command's card", () => {
       expect(text).toContain("-18.0 LUFS")
       expect(text).toMatch(/\+3\.1 dB ✗ BALL: Made it! {2}heard “Make it”/)
       expect(text).toContain("The mix is quiet")
+      expect(text).toContain("shared · (master) Together.")
       expect(text).toContain(">99 dB ✓ Faint noise.")
       // A voice with nothing under it is clear; one too quiet to measure isn't.
       expect(text).toMatch(/over silence ✓ Alone at last\./)

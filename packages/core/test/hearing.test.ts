@@ -2,7 +2,6 @@ import { describe, expect, it } from "@effect/vitest"
 import { type Duration, Effect, Exit, Option, Schema, type Scope } from "effect"
 import { defaultFont } from "../../../examples/hello-video/settings.ts"
 import { Cut, Film, Footage, Mix, Moment, Movie, type Scene, Sound, Speech, Video } from "corte-video"
-import { recordingsHeard } from "../src/audio/placements.ts"
 import { services } from "../../../tests/support.ts"
 
 // What a film's pictures read of its sound: `Mix.listen` in the timeline, `Cut.level`, `spectrum`,
@@ -910,13 +909,12 @@ describe("a nest's dialogue recording", () => {
           }),
         )
       const whole = yield* film("0 seconds")
-      const layout = whole.layout ?? (yield* Effect.die("no layout"))
-      expect(recordingsHeard(layout, whole.video.fps).map(({ name }) => name)).toEqual(["spoken"])
+      expect((yield* Movie.listen(whole)).lines).toMatchObject([{ name: "spoken" }])
       // Its silent second alone, listened to.
-      expect(recordingsHeard(layout, whole.video.fps, { start: 10, end: 20 })).toEqual([])
+      expect((yield* Movie.listen(whole, { span: { startFrame: 10, durationInFrames: 10 } })).lines).toEqual([])
       // Placed from its silent second.
       const late = yield* film("1 second")
-      expect(recordingsHeard(late.layout ?? (yield* Effect.die("no layout")), late.video.fps)).toEqual([])
+      expect((yield* Movie.listen(late)).lines).toEqual([])
     }).pipe(Effect.provide(services)),
   )
 })
