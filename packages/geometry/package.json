@@ -13,7 +13,6 @@
   "dependencies": {
     "@corte/core": "workspace:*",
     "earcut": "3.2.4",
-    "effect": "4.2.0",
-    "svgpath": "2.7.0"
+    "effect": "4.2.0"
   }
 }

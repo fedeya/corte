@@ -376,7 +376,7 @@ const Lights = (h: Video.H, phase: number) => {
 }
 ```
 
-`Path.warp` joins the mapped points with straight segments. Decrease `maxSegmentLength` for a denser approximation. Bounds describe the outline before stroke or layout. A horizontal or vertical path can have a zero dimension, so pad that box before giving it to `.viewBox(...)`.
+`Path.warp` joins the mapped points with straight segments. Decrease `maxSegmentLength` for a denser approximation. Bounds describe the outline before stroke or layout. A move with no segment after it leaves the bounds and the gradient unchanged. A horizontal or vertical path can have a zero dimension, so pad that box before giving it to `.viewBox(...)`.
 
 ## Edit a path's commands
 
