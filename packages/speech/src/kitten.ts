@@ -136,16 +136,12 @@ const speak = Effect.fnUntraced(function* (directory: string, takes: ReadonlyArr
     return audio.subarray(0, Math.max(0, audio.length - 5000))
   })
 
-  return yield* Effect.forEach(
-    takes,
-    Effect.fnUntraced(function* (take) {
-      const voice = voices.find((name) => name === take.voice) ?? "Leo"
-      const parts = yield* Effect.forEach(Model.chunks(take.text, 400), (part) =>
-        say(prepare(part), voice, take.speed ?? 1),
-      )
-      return Model.wav(Model.join(parts, sampleRate, 0), sampleRate)
-    }),
-  )
+  return yield* Model.speak(takes, {
+    sampleRate,
+    breath: 0,
+    parts: (take) => Model.chunks(take.text, 400),
+    say: (part, take) => say(prepare(part), voices.find((name) => name === take.voice) ?? "Leo", take.speed ?? 1),
+  })
 })
 
 export const model: Model.Model = {

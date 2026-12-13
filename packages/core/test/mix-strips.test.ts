@@ -2,7 +2,7 @@ import { describe, expect, it } from "@effect/vitest"
 import { Effect, Exit, Option, type Scope } from "effect"
 import { Film, Footage, Mix, Moment, Sound, Speech, Video } from "corte-video"
 import { soundtrack } from "../src/audio/placements.ts"
-import { integrated, kWeighted } from "../src/audio/loudness.ts"
+import { integrated } from "../src/audio/loudness.ts"
 import { mix, mixApart, sampleRate } from "../src/audio/soundtrack.ts"
 import { services } from "../../../tests/support.ts"
 
@@ -49,9 +49,7 @@ const rms = (samples: Float32Array | undefined, from: number, to: number) => {
 
 /** The loudness of a mix from one second to another. */
 const lufsOf = (audio: ReadonlyArray<Float32Array>, from: number, to: number) =>
-  integrated(
-    audio.map((samples) => samples.slice(Math.round(from * sampleRate), Math.round(to * sampleRate))).map(kWeighted),
-  )
+  integrated(audio.map((samples) => samples.slice(Math.round(from * sampleRate), Math.round(to * sampleRate))))
 
 /** A film of one shot of `program`, four seconds long, laid out and mixed, and apart. */
 const mixed = <E>(program: Effect.Effect<unknown, E, Film.Timeline | Scope.Scope | Narrator | Quiet | Left>) =>

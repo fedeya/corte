@@ -6,6 +6,7 @@ import * as Command from "effect/cli/Command"
 import * as MovieInternal from "@corte/core/internal/movie"
 import * as Movie from "@corte/core/Movie"
 import * as Speech from "@corte/speech/Speech"
+import { decibels, measured, voiceMargin } from "../terminal/levels.ts"
 import { answer, near } from "../terminal/answer.ts"
 import type * as Cards from "../terminal/cards/index.ts"
 import { answering, Json } from "../terminal/report.ts"
@@ -16,13 +17,6 @@ import * as SpeechInstall from "@corte/speech/internal/install"
 import { loudness, namedShot, range, sourceArgs } from "../flags.ts"
 import { prepare } from "../film.ts"
 import { megabytes } from "./install.ts"
-
-// A level as a card gets it: an infinity, which a Schema number doesn't carry, by name.
-const measured = (level: number): Cards.Decibels =>
-  Number.isFinite(level) ? level : level > 0 ? "Infinity" : "-Infinity"
-
-const decibels = (value: number) =>
-  Number.isFinite(value) ? `${value > 0 ? "+" : ""}${value.toFixed(1)}` : value > 0 ? "clear" : "silent"
 
 // The onsets a line of text lists before it counts the rest; --json has them all.
 const onsetsShown = 16
@@ -190,7 +184,7 @@ export const listen = Command.make(
             : []),
           ...heard.lines.map((line) => {
             const range = `[${line.startFrame}, ${line.endFrame})`.padEnd(14)
-            const margin = `${decibels(line.margin)} dB`.padStart(9)
+            const margin = voiceMargin(line.margin).padStart(12)
             if (line._tag === "Recording") {
               // Its words aren't known: what was heard is all there is to read.
               const heardAs = line.transcript === undefined ? "" : `  → "${line.transcript}"`

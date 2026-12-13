@@ -94,6 +94,25 @@ it.effect("says how far the limiter pulls a mix too loud for it down", () =>
 class Loud extends Speech.Voice<Loud>()("listen/Loud", { speaker: "A" }) {}
 class Soft extends Speech.Voice<Soft>()("listen/Soft") {}
 
+it.effect("treats an inaudible bed like silence and keeps a missing voice distinct", () =>
+  Effect.gen(function* () {
+    const film = movie(
+      Effect.gen(function* () {
+        yield* Sound.play(Sound.fromSamples("residue", { sampleRate: 48_000, channels: [tone(1000, 5e-14, 4)] }))
+        yield* Loud.say("Alone.")
+        yield* at(2)
+        yield* Soft.say("Missing.")
+      }),
+    ).pipe(Film.provide([Loud.toLayer(saying(tone(1000, 0.1, 1))), Soft.toLayer(saying(tone(1000, 0, 1)))]))
+    const heard = yield* Movie.listen(yield* prepare(film, undefined))
+    expect(heard.lines[0]).toMatchObject({ under: -Infinity, margin: Infinity })
+    expect(heard.lines[1]).toMatchObject({ voice: -Infinity, margin: -Infinity })
+    expect(heard.warnings.filter(({ message }) => message.includes("too quiet"))).toEqual([
+      { frame: 20, message: expect.stringContaining("Missing.") },
+    ])
+  }).pipe(Effect.provide(services)),
+)
+
 it.effect("says how far each line stands over what's under it, and warns when it's buried", () =>
   Effect.gen(function* () {
     // A steady tone under them, an effect the voices don't duck, in mono as they are.

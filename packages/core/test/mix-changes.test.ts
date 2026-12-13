@@ -4,7 +4,7 @@ import { Easing, Film, Footage, Mix, Moment, Sound, Video } from "corte-video"
 import { Futz } from "corte-video/kit"
 import { curveOf, gainScale, panScale } from "../src/audio/changes.ts"
 import { soundtrack } from "../src/audio/placements.ts"
-import { integrated, kWeighted } from "../src/audio/loudness.ts"
+import { integrated } from "../src/audio/loudness.ts"
 import { mix, sampleRate } from "../src/audio/soundtrack.ts"
 import { services } from "../../../tests/support.ts"
 
@@ -235,7 +235,7 @@ describe("Mix.fade, Mix.pan and Mix.insert", () => {
       expect(level(0.2, 0.9)).toBeCloseTo(plain.level(0.2, 0.9), 6)
       expect(level(3.2, 3.9)).toBeCloseTo(plain.level(3.2, 3.9), 6)
       const inside = audio.map((samples) => samples.slice(Math.round(1.1 * sampleRate), Math.round(2.9 * sampleRate)))
-      expect(integrated(inside.map(kWeighted))).toBeCloseTo(-30, 0)
+      expect(integrated(inside)).toBeCloseTo(-30, 0)
     }),
   )
 
@@ -406,9 +406,7 @@ describe("the types of a change", () => {
 describe("what the mix makes of a nest, the master and a release", () => {
   /** The loudness of a film's mix from one second to another. */
   const lufsOf = (audio: ReadonlyArray<Float32Array>, from: number, to: number) =>
-    integrated(
-      audio.map((samples) => samples.slice(Math.round(from * sampleRate), Math.round(to * sampleRate))).map(kWeighted),
-    )
+    integrated(audio.map((samples) => samples.slice(Math.round(from * sampleRate), Math.round(to * sampleRate))))
 
   /** A film playing `program` in a nest, laid out and mixed: its clip placed with `filters`. */
   const nested = (
@@ -538,7 +536,7 @@ describe("a nest's master", () => {
       const layout = prepared.layout ?? (yield* Effect.die("no layout"))
       const audio = mix({ ...soundtrack(layout, prepared.video.fps), video: prepared.video })
       const inside = audio.map((samples) => samples.slice(Math.round(0.5 * sampleRate), Math.round(3.5 * sampleRate)))
-      expect(integrated(inside.map(kWeighted))).toBeCloseTo(-30, 1)
+      expect(integrated(inside)).toBeCloseTo(-30, 1)
     }),
   )
 })

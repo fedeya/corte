@@ -1384,7 +1384,7 @@ const delivered = (options: MixOptions, apart: boolean): Stems & { readonly meas
   // the peak the limiter heard, so no more than one film's mix is held at once.
   const pass = (gain: number) => {
     const stems = run(whole, false, 10 ** (gain / 20), true)
-    const measured = Meter.integrated(stems.audio.map(Meter.kWeighted))
+    const measured = Meter.integrated(stems.audio)
     return { gain, measured, unlimited: stems.unlimited ?? measured, stems }
   }
   // The most a mix turned by `gain` dB may be turned, by the peak the limiter heard in it: none further

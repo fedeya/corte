@@ -97,7 +97,8 @@ export const chunks = (text: string, limit: number): ReadonlyArray<string> => {
 }
 
 /** The parts of a line one after another, `breath` seconds apart. */
-export const join = (parts: ReadonlyArray<Float32Array>, sampleRate: number, breath: number) => {
+const join = (parts: ReadonlyArray<Float32Array>, sampleRate: number, breath: number) => {
+  if (parts.length === 1 && parts[0] !== undefined) return parts[0]
   const gap = Math.floor(breath * sampleRate)
   const joined = new Float32Array(
     parts.reduce((total, part) => total + part.length, 0) + gap * Math.max(0, parts.length - 1),
@@ -110,5 +111,24 @@ export const join = (parts: ReadonlyArray<Float32Array>, sampleRate: number, bre
   return joined
 }
 
-/** Mono 16-bit PCM. */
-export const wav = mono16
+/** Say each take in order, leaving each engine its own phrasing and reading. */
+export const speak = (
+  takes: ReadonlyArray<Take>,
+  {
+    sampleRate,
+    breath,
+    parts,
+    say,
+  }: {
+    readonly sampleRate: number
+    readonly breath: number
+    readonly parts: (take: Take) => ReadonlyArray<string>
+    readonly say: (part: string, take: Take) => Effect.Effect<Float32Array, SpeechError>
+  },
+) =>
+  Effect.forEach(takes, (take) =>
+    Effect.map(
+      Effect.forEach(parts(take), (part) => say(part, take)),
+      (samples) => mono16(join(samples, sampleRate, breath), sampleRate),
+    ),
+  )

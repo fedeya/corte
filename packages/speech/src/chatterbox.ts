@@ -339,15 +339,16 @@ const speak = Effect.fnUntraced(function* (directory: string, takes: ReadonlyArr
 
   const references = new Map<string, Reference>()
   for (const voice of new Set(takes.map((take) => take.voice))) references.set(voice, yield* reference(voice))
-  return yield* Effect.forEach(
-    takes,
-    Effect.fnUntraced(function* (take) {
+  return yield* Model.speak(takes, {
+    sampleRate,
+    breath: 0.2,
+    parts: (take) => parts(take.text),
+    say: (part, take) => {
       const voice = references.get(take.voice)
-      if (voice === undefined) return yield* failed(`Chatterbox's voice ${take.voice} did not load`)
-      const said = yield* Effect.forEach(parts(take.text), (part) => say(part, take, voice))
-      return Model.wav(Model.join(said, sampleRate, 0.2), sampleRate)
-    }),
-  )
+      if (voice === undefined) return Effect.fail(failed(`Chatterbox's voice ${take.voice} did not load`))
+      return say(part, take, voice)
+    },
+  })
 })
 
 export const model: Model.Model<"intensity"> = {
