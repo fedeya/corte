@@ -2,7 +2,7 @@ import { describe, expect, it } from "@effect/vitest"
 import { gzipSync } from "node:zlib"
 import { Effect, FileSystem, Path } from "effect"
 import { Assets, Scene } from "corte-video"
-import * as Png from "../src/internal/png.ts"
+import * as Png from "../src/assets/png.ts"
 import { inter } from "../../../examples/hello-video/settings.ts"
 import { mono, services, skia, skiaOver } from "../../../tests/support.ts"
 

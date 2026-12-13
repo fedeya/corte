@@ -2,7 +2,7 @@ import { describe, expect, expectTypeOf, it } from "@effect/vitest"
 import { Context, Effect, Layer, Schema, type Scope } from "effect"
 import { Assets, Film, Pixels, Video } from "corte-video"
 import { fonts, Inter, Mono, services, skiaOver } from "../../../tests/support.ts"
-import { PrepareId } from "../src/internal/sources.ts"
+import { PrepareId } from "../src/pixels/sources.ts"
 
 // A source of pixels loads what it needs: a service of the film's own, which the film then
 // needs, and a resource held until the preparation closes.

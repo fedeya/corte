@@ -1,7 +1,7 @@
 import { describe, expect, it } from "@effect/vitest"
 import { Duration } from "effect"
 import { Moment } from "corte-video"
-import type { Filter, Role } from "../src/internal/timeline.ts"
+import type { Filter, Role } from "../src/film/timeline.ts"
 import {
   type Bus,
   type Clip,
@@ -12,7 +12,7 @@ import {
   type Span,
   stems,
   type Strips,
-} from "../src/render/soundtrack.ts"
+} from "../src/audio/soundtrack.ts"
 
 // What `reach` says of each clip is all a nest's mix needs for the spans asked: random mixes, of
 // clips with and without filters, through voices and groups with filters and inserts, under inserts

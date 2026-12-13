@@ -1,4 +1,4 @@
-import { source as spaceSource } from "../../core/src/internal/space-source.ts"
+import { source as spaceSource } from "../../core/src/space/source.ts"
 import { expect, it } from "@effect/vitest"
 import { Effect, Layer, Schema, Tracer } from "effect"
 import { Filters, Assets, Pixels, Rasterizer, Scene, Skia, Space } from "corte-video"

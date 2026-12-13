@@ -1,8 +1,8 @@
 import { expect, it } from "@effect/vitest"
 import { Duration, Effect, Result } from "effect"
 import { Camera, Easing, Moment, Scene, Video, VideoUI } from "corte-video"
-import * as Inspect from "../src/render/inspect.ts"
-import * as Layout from "../src/render/layout.ts"
+import * as Inspect from "../src/layout/inspect.ts"
+import * as Layout from "../src/layout/layout.ts"
 import { services, skia } from "../../../tests/support.ts"
 
 const viewport = { width: 240, height: 180 }

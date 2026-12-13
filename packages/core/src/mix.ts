@@ -5,9 +5,9 @@ import * as Schema from "effect/Schema"
 import type * as Scope from "effect/Scope"
 import type * as Easing from "./easing.ts"
 import type * as Footage from "./footage.ts"
-import { type Fade, type Level, resolveFade } from "./internal/level.ts"
-import * as Listening_ from "./internal/listening.ts"
-import type { Filter } from "./internal/mix-filter.ts"
+import { type Fade, type Level, resolveFade } from "./audio/level.ts"
+import * as Listening_ from "./audio/listening.ts"
+import type { Filter } from "./audio/mix-filter.ts"
 import {
   describeTarget,
   filtersOf,
@@ -30,7 +30,7 @@ import {
   targetKey,
   Timeline,
   type VoiceStrip,
-} from "./internal/timeline.ts"
+} from "./film/timeline.ts"
 import type * as Moment from "./moment.ts"
 import type * as Sound from "./sound.ts"
 
@@ -48,9 +48,9 @@ export {
   type Route,
   type StripOptions,
   type VoiceStrip,
-} from "./internal/timeline.ts"
-export type { Envelope, Fade, Level, Point } from "./internal/level.ts"
-export type { Filter } from "./internal/mix-filter.ts"
+} from "./film/timeline.ts"
+export type { Envelope, Fade, Level, Point } from "./audio/level.ts"
+export type { Filter } from "./audio/mix-filter.ts"
 
 // A filter's knobs are numbers or envelopes, `Level`, whose points may name the points of what it's
 // placed on: the film checks each where it's played, and fails with a readable error naming it.

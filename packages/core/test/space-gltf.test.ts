@@ -6,8 +6,8 @@ import { Effect, FileSystem, Path } from "effect"
 import { MeshoptEncoder } from "meshoptimizer"
 import { Space } from "corte-video"
 import { services } from "../../../tests/support.ts"
-import * as MeshFiles from "../src/internal/mesh-files.ts"
-import { pose } from "../src/internal/space-skin.ts"
+import * as MeshFiles from "../src/space/mesh-files.ts"
+import { pose } from "../src/space/skin.ts"
 
 // glTF read by glTF Transform: the files exporters write that Space's own reader couldn't, and
 // skeletons posed as glTF samples their clips.

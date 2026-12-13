@@ -14,10 +14,10 @@ import {
   refuse,
   Timeline,
   type TempoChange,
-} from "./internal/timeline.ts"
-import { EndOfInstant } from "./internal/film-time.ts"
-import { onLine } from "./internal/frames.ts"
-import { placeOf } from "./internal/grid.ts"
+} from "./film/timeline.ts"
+import { EndOfInstant } from "./film/scheduler.ts"
+import { onLine } from "./time/frames.ts"
+import { placeOf } from "./time/beats.ts"
 import * as Moment from "./moment.ts"
 
 // The grid the picture, the cuts and the score share. A film with a beat provides its tempo, a

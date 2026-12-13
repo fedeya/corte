@@ -2,7 +2,7 @@ import { describe, expect, it } from "@effect/vitest"
 import { Effect } from "effect"
 import { Scene } from "corte-video"
 import * as Motion from "../src/reading/motion.ts"
-import * as Layout from "../../core/src/render/layout.ts"
+import * as Layout from "../../core/src/layout/layout.ts"
 import { skia, services } from "../../../tests/support.ts"
 
 // How a view's motion is read from where frames place it, without a film: frames made by hand.

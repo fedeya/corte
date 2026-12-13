@@ -2,7 +2,7 @@ import { expect, it } from "@effect/vitest"
 import { Effect, FileSystem, Path, Schema } from "effect"
 import { Filters, Assets, Scene, Video, VideoUI } from "corte-video"
 import * as Layers from "../src/render/layers.ts"
-import * as Layout from "../src/render/layout.ts"
+import * as Layout from "../src/layout/layout.ts"
 import { fonts, services, skia, withCache } from "../../../tests/support.ts"
 
 const viewport = { width: 120, height: 80 }

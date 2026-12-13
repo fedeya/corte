@@ -3,7 +3,7 @@ import { Time, TimeAt, Shutter, decodeShutter, type ShutterOptions } from "./sam
 import * as Component from "effect/ui/Component"
 import type * as View from "effect/ui/View"
 import * as Schema from "effect/Schema"
-import * as Clock from "../internal/clock.ts"
+import * as Clock from "../time/clock.ts"
 import * as Metrics from "../text/metrics.ts"
 import {
   component,
@@ -17,12 +17,12 @@ import {
 } from "./elements.ts"
 
 export { Size, SizeProvider, SizeSchema } from "./elements.ts"
-export { type Edge, frame, makeNow, Now, posterize, since, type Window, within } from "../internal/clock.ts"
+export { type Edge, frame, makeNow, Now, posterize, since, type Window, within } from "../time/clock.ts"
 
 // What every part of a frame's tree shares, as Effect UI shared state: the moment it's at, and the
 // fonts it measures text with. Readers name the keys, `reads: { time: Video.Time }`; the owners
 // behind them, named for the keys they adopt, are VideoUI's, `Video.during`'s and `Video.at`'s. The
-// moment itself, and the arithmetic on it, is `internal/clock.ts`'s.
+// moment itself, and the arithmetic on it, is `time/clock.ts`'s.
 
 type Now = Clock.Now
 const Now = Clock.Now

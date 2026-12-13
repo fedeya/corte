@@ -2,7 +2,7 @@ import { type Checked, Resolution, resolution } from "@corte/shapes/Grid"
 import * as Function from "effect/Function"
 import * as Result from "effect/Result"
 import * as Schema from "effect/Schema"
-import * as Sources from "./internal/sources.ts"
+import * as Sources from "./pixels/sources.ts"
 import type { Vec3 } from "./space.ts"
 import {
   definition,
@@ -12,7 +12,7 @@ import {
   project,
   validProjection,
   type Definition,
-} from "./internal/deformation.ts"
+} from "./scene/deformation.ts"
 
 /** The extent of one local axis before deformation. @category models */
 export const Axis = Schema.Struct({ lo: Schema.Finite, hi: Schema.Finite, length: Schema.Finite })

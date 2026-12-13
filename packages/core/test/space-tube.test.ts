@@ -1,10 +1,10 @@
-import { source as spaceSource } from "../src/internal/space-source.ts"
+import { source as spaceSource } from "../src/space/source.ts"
 import { expect, it } from "@effect/vitest"
 import { Effect } from "effect"
 import { Space } from "corte-video"
 import { services } from "../../../tests/support.ts"
 import { spaceReady } from "../../../tests/space-support.ts"
-import { PrepareId } from "../src/internal/sources.ts"
+import { PrepareId } from "../src/pixels/sources.ts"
 
 // On the GPU: a tube is drawn where a cylinder laid along it is, and its texture shows upright and
 // the right way round seen from outside.

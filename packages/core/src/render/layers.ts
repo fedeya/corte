@@ -1,22 +1,22 @@
-import * as Sheet from "./sheet.ts"
+import * as Sheet from "../layout/sheet.ts"
 // Renderer-neutral layer planning, layer/pixel-source resolution and missing-font validation.
 // Resolves offscreen layers and pixel sources using the shared scene geometry and visibility rules
 // from `geometry.ts`.
 import * as Effect from "effect/Effect"
 import type * as Schema from "effect/Schema"
-import * as Tiles from "../internal/tiles.ts"
-import * as Color from "../internal/color.ts"
-import { FilterTrace } from "../internal/filter-trace.ts"
-import * as Filters from "../internal/filters.ts"
-import { type NativeSpaceBinding, type WorldFrame, nativeSpaceBinders } from "../internal/gpu.ts"
+import * as Tiles from "../scene/tiles.ts"
+import * as Color from "../scene/color.ts"
+import { FilterTrace } from "../pixels/filter-trace.ts"
+import * as Filters from "../pixels/filters.ts"
+import { type NativeSpaceBinding, type WorldFrame, nativeSpaceBinders } from "../space/gpu.ts"
 import * as Measure from "@corte/runtime/Measure"
-import * as Sksl from "../internal/sksl.ts"
+import * as Sksl from "../pixels/sksl.ts"
 import * as Pixels from "../pixels.ts"
 import type * as Metrics from "../text/metrics.ts"
-import * as Drawn from "./drawn.ts"
-import * as Geometry from "./geometry.ts"
-import { MissingAsset, TextWithoutFontError } from "./asset-errors.ts"
-import { layoutText } from "./text-lines.ts"
+import * as Drawn from "../layout/drawn.ts"
+import * as Geometry from "../layout/geometry.ts"
+import { MissingAsset, TextWithoutFontError } from "../assets/errors.ts"
+import { layoutText } from "../layout/text-lines.ts"
 
 /**
  * A layer drawn to pixels: their image href, and the box they cover in the layer group's own
@@ -345,7 +345,7 @@ export interface NativeSpace {
   }>
 }
 
-export type { NativeFilter } from "../internal/filters.ts"
+export type { NativeFilter } from "../pixels/filters.ts"
 
 /**
  * How layers are resolved: `frame` draws or writes a frame whose own layers are resolved, and

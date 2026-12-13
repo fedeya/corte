@@ -1,9 +1,9 @@
 import { describe, expect, it } from "@effect/vitest"
 import { Duration, Effect, Schema } from "effect"
 import { Film, Footage, Mix, Moment, Sound, Video } from "corte-video"
-import * as NativeAudio from "../src/internal/native-audio.ts"
-import { soundtrack } from "../src/internal/film-sound.ts"
-import type { Clip } from "../src/render/soundtrack.ts"
+import * as NativeAudio from "../src/audio/native.ts"
+import { soundtrack } from "../src/audio/placements.ts"
+import type { Clip } from "../src/audio/soundtrack.ts"
 import { services } from "../../../tests/support.ts"
 
 // A nest is mixed only where its placements play it, and what rings into that: the clips a film

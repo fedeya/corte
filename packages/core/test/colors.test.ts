@@ -1,11 +1,11 @@
-import { source as spaceSource } from "../src/internal/space-source.ts"
+import { source as spaceSource } from "../src/space/source.ts"
 import { expect, it } from "@effect/vitest"
 import { Effect, Exit, Schema } from "effect"
 import { Scene, Space } from "corte-video"
-import * as Filters from "../src/internal/filters.ts"
+import * as Filters from "../src/pixels/filters.ts"
 import { skia, services } from "../../../tests/support.ts"
 import { spaceReady } from "../../../tests/space-support.ts"
-import { PrepareId } from "../src/internal/sources.ts"
+import { PrepareId } from "../src/pixels/sources.ts"
 
 // Colors as CSS writes them, read into sRGB with optional alpha; gradients and palettes
 // worked out in loops.

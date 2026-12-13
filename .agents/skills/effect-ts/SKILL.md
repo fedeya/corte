@@ -22,7 +22,7 @@ description: Use when writing, refactoring, reviewing, or testing Effect v4 code
   the branch depends on a pattern across fields. Keep a `switch` where it makes control flow easier
   to follow. [Timeline outcomes in Film](../../../packages/core/src/film.ts)
 - When the schema already exposes `.match`, use it to dispatch on the typed value. The schema
-  supplies the cases and checks coverage. [Audio filters](../../../packages/core/src/render/soundtrack.ts)
+  supplies the cases and checks coverage. [Audio filters](../../../packages/core/src/audio/soundtrack.ts)
 - Use `Option.match` when presence and absence each have a handler. Use `Option.getOrUndefined`
   where the surrounding code expects an optional JavaScript value. [Parent spans](../../../packages/cli/src/measure.ts)
 - Use `Effect.catchTag` or `Effect.catchTags` to recover from selected typed errors. Use

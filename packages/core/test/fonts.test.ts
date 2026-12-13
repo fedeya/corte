@@ -6,7 +6,7 @@ import { HttpClient } from "effect/http"
 import { TestClock } from "effect/testing"
 import { Assets, Film, GoogleFonts, Scene, Text, Video } from "corte-video"
 import { fonts, google, Inter, Mono, mono, services, skia, skiaOver, withCache } from "../../../tests/support.ts"
-import { layoutText } from "../src/render/text-lines.ts"
+import { layoutText } from "../src/layout/text-lines.ts"
 import * as Metrics from "../src/text/metrics.ts"
 
 const line = (family?: string) =>

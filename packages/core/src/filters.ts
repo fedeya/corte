@@ -1,4 +1,4 @@
-import * as Native from "./internal/filters.ts"
+import * as Native from "./pixels/filters.ts"
 
 /**
  * Draws the layer with a palette of at least two opaque colors, darkest to lightest.

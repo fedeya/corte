@@ -3,7 +3,7 @@ import { Duration, Effect, FileSystem, Option, Path, Schema, type Scope, Stream 
 import { ChildProcess, ChildProcessSpawner } from "effect/process"
 import { defaultFont } from "../../../examples/hello-video/settings.ts"
 import { Assets, Film, Footage, Mix, Moment, Movie, Skia, Sound, Video } from "corte-video"
-import { soundtrack } from "../src/internal/film-sound.ts"
+import { soundtrack } from "../src/audio/placements.ts"
 import { clipsOf } from "../../../tests/fixtures/mix.ts"
 import { services } from "../../../tests/support.ts"
 
