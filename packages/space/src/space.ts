@@ -32,8 +32,8 @@ export const nodePlacement = Posing.nodePlacement
 export const nodeCamera = Objects.nodeCamera
 
 /**
- * A named view of this world at the current sample. Bind its outputs to surface
- * shaders. Readers of a view are omitted from it, as are layers in `exclude`.
+ * A named view of this world at the current sample. Bind its outputs to the
+ * `surface` or `composite` block. Readers of a view are omitted from it, as are layers in `exclude`.
  * By default it uses the world's camera. Supply a second camera, or reflect the
  * main camera across a plane in world space. A mirror keeps the camera's side
  * of the plane. A clip keeps the side its normal points toward.

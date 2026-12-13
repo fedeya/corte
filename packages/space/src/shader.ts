@@ -14,11 +14,14 @@ type Params = Schema.Codec<Readonly<Record<string, Uniform>>, Schema.JsonObject>
 type Roles = Definition["roles"]
 type Inputs<I extends Roles> = { readonly [K in keyof I]: I[K] extends Pass.Role ? Pass.Output<I[K]> : SurfaceMap }
 type Vertex<P> = { readonly wgsl: string; readonly maxDisplacement: (params: P) => number }
-type Stages<P> = { readonly vertex?: Vertex<P>; readonly surface?: string; readonly cutout?: string } & (
-  | { readonly vertex: Vertex<P> }
-  | { readonly surface: string }
-  | { readonly cutout: string }
-)
+type Composite = NonNullable<Definition["composite"]>
+type CameraStage = { readonly surface: string } | { readonly composite: Composite }
+type Stages<P> = {
+  readonly vertex?: Vertex<P>
+  readonly cutout?: string
+  readonly surface?: string
+  readonly composite?: Composite
+} & (CameraStage | { readonly vertex: Vertex<P> } | { readonly cutout: string })
 
 export class Call<B extends Readonly<Record<string, unknown>>> {
   // Spreading the call discards its identity and bypasses .with's binding checks.
@@ -56,12 +59,22 @@ export const isCall = Schema.is(Schema.instanceOf(Call))
  * Supply a conservative `maxDisplacement(params)` in local units for fitting depth and shadows.
  * Both color and shadow passes run this block and `cutout`, which can discard fragments.
  * The `surface` block edits linear `surface.color`, `emission`, world-space `normal`, `roughness`
- * and `metalness` before lighting. Both fragment blocks read `input.uv`, `tint`, `localPosition`,
- * `worldPosition` and `worldNormal`. Only surface reads `input.viewDirection` toward the camera,
+ * and `metalness` before lighting. All fragment blocks read `input.uv`, `tint`, `localPosition`,
+ * `worldPosition` and `worldNormal`. Both `surface` and `composite` read `input.viewDirection` toward the camera,
  * `input.screenUV` (top left is zero), `input.screenSize` (raster width and height
  * in pixels as a `vec2f`) and `input.depth` (forward distance).
- * Use `passColor`, `passDepth`, `passNormal` and `passMask` for surface-only
- * inputs supplied by `Space.pass`.
+ * These two blocks can sample `Space.pass` color, depth, normal and mask inputs.
+ *
+ * In `composite: { alpha, wgsl }`, edit `pixel` after lighting and before fog.
+ * With `alpha: "preserve"` it is linear RGB (`vec3f`). Depth and casting stay as
+ * the material specifies. With `alpha: "blend"` it is straight linear RGBA
+ * (`vec4f`), starting at alpha 1. Mesh coverage and material and instance
+ * opacity multiply the alpha you write. Blended surfaces are sorted back to
+ * front, write no solid depth and only cast shadows with `.shadow(true)`.
+ * Only `composite` reads `input.shadow`, the fraction of diffuse illumination
+ * blocked by sun and spot shadows, from 0 to 1. It compares linear Rec. 709
+ * luminance before material color, including ambient, sky and other lamps
+ * as fill. Unlit surfaces and points with no incident light read zero.
  *
  * ```ts
  * import { Space } from "corte-video"
@@ -81,7 +94,7 @@ export const shader = <S extends Params, const I extends Roles = Record<never, n
     readonly params: S & { readonly Type: { readonly [K in keyof S["fields"]]-?: Uniform } }
     readonly inputs?: I
   } & Stages<S["Type"]> &
-    (Extract<I[keyof I], Pass.Role> extends never ? unknown : { readonly surface: string }),
+    (Extract<I[keyof I], Pass.Role> extends never ? unknown : CameraStage),
 ) => {
   const roles = options.inputs ?? {}
   const inputs = Object.keys(roles)
@@ -96,6 +109,9 @@ export const shader = <S extends Params, const I extends Roles = Record<never, n
     inputs,
     ...(options.vertex === undefined ? {} : { vertex: options.vertex.wgsl }),
     ...(options.surface === undefined ? {} : { surface: options.surface }),
+    ...(options.composite === undefined
+      ? {}
+      : { composite: { alpha: options.composite.alpha, wgsl: options.composite.wgsl } }),
     ...(options.cutout === undefined ? {} : { cutout: options.cutout }),
   }
   const invalidName = [...inputs, ...params.map(([key]) => key)].find((key) => !/^[A-Za-z][A-Za-z0-9_]*$/.test(key))
