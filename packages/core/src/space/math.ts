@@ -1,36 +1,10 @@
+import { type Vec, cross, dot, subtract, unit } from "@corte/runtime/Vector"
+import { fromLinear, toLinear } from "@corte/runtime/Color"
 import type { Camera, Instance, Placement } from "../space.ts"
 import * as Color from "../scene/color.ts"
 
 // The math Space shares between building meshes, placing things and projecting points: vectors,
 // colors, placements as 3 by 4 matrices, and the camera's view.
-
-export type Vec = readonly [number, number, number]
-
-export const subtract = (a: Vec, b: Vec): Vec => [a[0] - b[0], a[1] - b[1], a[2] - b[2]]
-export const cross = (a: Vec, b: Vec): Vec => [
-  a[1] * b[2] - a[2] * b[1],
-  a[2] * b[0] - a[0] * b[2],
-  a[0] * b[1] - a[1] * b[0],
-]
-export const dot = (a: Vec, b: Vec) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2]
-
-/**
- * Whether a tangent can lay a normal map: a finite direction with a part along the surface, square
- * to the normal (the part the shader keeps), and a side of 1 or -1.
- */
-export const laysBy = (tangent: readonly [number, number, number, number], normal: Vec): boolean => {
-  const along = Math.hypot(tangent[0], tangent[1], tangent[2])
-  const across = dot([tangent[0], tangent[1], tangent[2]], normal) / (Math.hypot(...normal) || 1)
-  const flat = Math.sqrt(Math.max(0, along * along - across * across))
-  return Number.isFinite(along) && flat > 1e-6 * along && Math.abs(tangent[3]) === 1
-}
-export const unit = (a: Vec): Vec => {
-  const length = Math.hypot(a[0], a[1], a[2])
-  return length === 0 ? [0, 0, 0] : [a[0] / length, a[1] / length, a[2] / length]
-}
-
-/** An sRGB-encoded share, 0 to 1, as linear light. */
-export const decoded = Color.toLinear
 
 /**
  * A color as linear light, three numbers from 0 to 1, as Space lights it and the renderer encodes
@@ -38,7 +12,7 @@ export const decoded = Color.toLinear
  */
 export const linear = (color: string): Vec => {
   const [r, g, b] = Color.channels(color)
-  return [decoded(r), decoded(g), decoded(b)]
+  return [toLinear(r), toLinear(g), toLinear(b)]
 }
 
 /** A copy's color multiplier in linear light and its share of the surface or lamp. */
@@ -83,7 +57,7 @@ export const lampColor = (color: string, tint: Vec) =>
     : "#" +
       tinted(linear(color), tint)
         .map((channel) =>
-          Math.round(255 * Color.fromLinear(channel))
+          Math.round(255 * fromLinear(channel))
             .toString(16)
             .padStart(2, "0"),
         )

@@ -588,6 +588,43 @@ describe("Footage", () => {
           ),
         )
         expect(unseen).toEqual([{ code: "footage_unseen", video: "Demo", shot: "forgot", firstFrame: 0, frames: 30 }])
+        // Two plays of the very same frames at the same time. Only the second is drawn.
+        for (const nested of [false, true]) {
+          const twice = yield* Film.prepare(
+            Film.make({
+              video,
+              defaultFont,
+              timeline: () =>
+                Effect.gen(function* () {
+                  const source = nested
+                    ? yield* Film.nest("inset", shotOf(Footage.play(Demo, { to: "1 second" }), "inside"), {
+                        size: full,
+                      })
+                    : Demo
+                  yield* Film.shot(
+                    Screen,
+                    Effect.gen(function* () {
+                      yield* Footage.play(source, { to: "1 second" })
+                      const clip = yield* Footage.play(source, { to: "1 second" })
+                      yield* Film.until(clip.end)
+                      return { clip, title: "second" }
+                    }),
+                  )
+                }),
+            }),
+            undefined,
+          )
+          const checked = yield* checkClips(twice)
+          expect(checked.footage).toMatchObject([
+            {
+              code: "footage_unseen",
+              video: nested ? "inset" : "Demo",
+              firstFrame: 0,
+              frames: 30,
+              playback: { _tag: nested ? "Nest" : "Sound", index: 0 },
+            },
+          ])
+        }
         // Stopped half a second in, and the shot held to where it was placed to end.
         const silent = yield* footageOf(() =>
           Film.shot(
@@ -649,7 +686,9 @@ describe("Footage", () => {
         const selected = yield* checkClips(outer, { shot: "screen", span: { startFrame: 5, durationInFrames: 3 } })
         expect(selected.footage).toMatchObject([{ video: "Demo", nest: "inset", firstFrame: 5, lastFrame: 7 }])
         expect(nested.footage.map(({ code, nest }) => [code, nest])).toEqual([["footage_unseen", "inset"]])
-        expect(nested.footage[0]?.message).toContain(`of the nest "inset", heard, and no frame draws it`)
+        expect(nested.footage[0]?.message).toContain(
+          `of the nest "inset" with sound scheduled, but no frame references this playback`,
+        )
         // A nest played and heard, whose own clip is drawn, and the shot that plays it draws something
         // else: the nest is what's unseen, in the film.
         const nestUndrawn = yield* Effect.flatMap(

@@ -1,3 +1,4 @@
+import * as PlaybackId from "./playback-id.ts"
 import * as Duration from "effect/Duration"
 import * as Schema from "effect/Schema"
 import * as Moment from "../moment.ts"
@@ -22,6 +23,8 @@ export const rates = { minimum: 0.1, maximum: 10 } as const
 export const Clip = Schema.Struct({
   /** The name of the video, as `Assets.video` made it, or of the nest, as `Film.nest` named it. */
   video: Schema.String,
+  /** The sound or nest placement in this cut, supplied by Footage.play. Keep it with the clip. */
+  playback: Schema.optionalKey(PlaybackId.Picture),
   /** Where it starts in the film. */
   start: Moment.Moment,
   /** Where it's placed to end: `stop` doesn't move it. */

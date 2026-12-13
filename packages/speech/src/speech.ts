@@ -61,7 +61,7 @@ const failed = (message: string) => new SpeechError({ message })
 export class Transcriber extends Context.Service<
   Transcriber,
   {
-    /** What each sound says, in order. */
+    /** One string per sound, in order. An empty string means the model returned no words. */
     readonly transcribe: (sounds: ReadonlyArray<Sound>) => Effect.Effect<ReadonlyArray<string>, SpeechError>
   }
 >()("corte/Speech/Transcriber") {}

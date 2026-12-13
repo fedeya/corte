@@ -1,10 +1,9 @@
 import { expect, it } from "@effect/vitest"
-import { Document, WebIO } from "@gltf-transform/core"
+import { bytesOf, panel, read } from "../../../tests/fixtures/morphs.ts"
 import { Effect, FileSystem, Path, Result, Schema } from "effect"
 import { Deform, Film, Movie, Space, Video, VideoUI } from "corte-video"
 import { Inter, services } from "../../../tests/support.ts"
 import { spaceReady } from "../../../tests/space-support.ts"
-import { glb } from "../src/space/mesh-files.ts"
 import { pose } from "../src/space/pose.ts"
 import { source, type Named } from "../src/space/source.ts"
 import { PrepareId } from "../src/pixels/sources.ts"
@@ -13,56 +12,6 @@ const camera: Space.Camera = { position: [0, 0, 6], projection: { kind: "orthogr
 const viewport = { width: 120, height: 120 }
 const canvas = () => ({ ...viewport, rgba: new Uint8Array(120 * 120 * 4) })
 const pixel = (rgba: Uint8Array, x: number, y: number, channel = 3) => rgba[(y * 120 + x) * 4 + channel] ?? 0
-
-// Two independently animated directions. The mesh is a square one unit across.
-const panel = () => {
-  const document = new Document()
-  const buffer = document.createBuffer()
-  const stream = (type: "VEC2" | "VEC3" | "VEC4" | "SCALAR", data: ReadonlyArray<number>) =>
-    document.createAccessor().setBuffer(buffer).setType(type).setArray(Float32Array.from(data))
-  const repeated = (...value: Array<number>) => Array.from({ length: 4 }, () => value).flat()
-  const move = document.createPrimitiveTarget("Move").setAttribute("POSITION", stream("VEC3", repeated(1, 0, 0)))
-  const lift = document.createPrimitiveTarget("Lift").setAttribute("POSITION", stream("VEC3", repeated(0, 1, 0)))
-  const primitive = document
-    .createPrimitive()
-    .setAttribute("POSITION", stream("VEC3", [-0.5, -0.5, 0, 0.5, -0.5, 0, 0.5, 0.5, 0, -0.5, 0.5, 0]))
-    .setAttribute("NORMAL", stream("VEC3", repeated(0, 0, 1)))
-    .setIndices(
-      document
-        .createAccessor()
-        .setBuffer(buffer)
-        .setType("SCALAR")
-        .setArray(new Uint16Array([0, 1, 2, 0, 2, 3])),
-    )
-    .addTarget(move)
-    .addTarget(lift)
-  const mesh = document.createMesh("Panel").addPrimitive(primitive).setWeights([0.25, 0])
-  const face = document.createNode("Face").setMesh(mesh).setWeights([0, 0.5])
-  const scene = document.createScene().addChild(face)
-  const sampler = document
-    .createAnimationSampler()
-    .setInput(stream("SCALAR", [0, 1]))
-    .setOutput(stream("SCALAR", [0, 1, 1, 0]))
-  const clip = document
-    .createAnimation("Wave")
-    .addSampler(sampler)
-    .addChannel(document.createAnimationChannel().setTargetNode(face).setTargetPath("weights").setSampler(sampler))
-  const skin = () => {
-    const joint = document.createNode("Joint")
-    scene.addChild(joint)
-    face.setSkin(document.createSkin().addJoint(joint))
-    primitive
-      .setAttribute(
-        "JOINTS_0",
-        document.createAccessor().setBuffer(buffer).setType("VEC4").setArray(new Uint8Array(16)),
-      )
-      .setAttribute("WEIGHTS_0", stream("VEC4", repeated(1, 0, 0, 0)))
-    return joint
-  }
-  return { document, mesh, face, scene, clip, sampler, primitive, move, lift, stream, repeated, skin }
-}
-const bytesOf = (document: Document) => Effect.promise(() => new WebIO().writeBinary(document))
-const read = (document: Document) => bytesOf(document).pipe(Effect.flatMap((bytes) => glb(bytes)))
 
 it.effect("keeps named rest weights per occurrence and samples a weights-only clip by target", () =>
   Effect.gen(function* () {
@@ -361,21 +310,6 @@ it.effect.skipIf(!spaceReady)("morphs normals, UVs, colors and mask alpha on the
     expect((yield* draw(1, 0, false, false))[1]).toBeLessThan(40)
     expect((yield* draw(1, 1, false, true))[3]).toBe(0)
   }).pipe(Effect.provide(services)),
-)
-
-it.effect("allows an unchanged primitive beside animated geometry and rejects mismatched weights and offsets", () =>
-  Effect.gen(function* () {
-    const { document, mesh, face, stream, move } = panel()
-    const fixed = document.createPrimitive().setAttribute("POSITION", stream("VEC3", [-1, -1, 0, 0, 0, 0, -1, 0, 0]))
-    mesh.addPrimitive(fixed)
-    const mixed = yield* read(document)
-    expect(mixed.scene?.parts[1]?.morph).toBeUndefined()
-    face.setWeights([1])
-    expect((yield* Effect.flip(read(document))).message).toContain("2 entries")
-    face.setWeights([])
-    move.setAttribute("POSITION", stream("VEC3", [0, 0, 0]))
-    expect((yield* Effect.flip(read(document))).message).toContain("4 offsets")
-  }),
 )
 
 it.effect.skipIf(!spaceReady)("keeps skin indices local and samples only the vertices owned by each mixed part", () =>

@@ -1,3 +1,5 @@
+import { toLinear } from "@corte/runtime/Color"
+import { laysBy } from "@corte/assets/internal/mesh-geometry"
 import * as Shader from "./shader.ts"
 import { Receiving, type Resource, type Sampling, isImageFile } from "./resources.ts"
 import { definition, type Registered } from "../scene/deformation.ts"
@@ -120,7 +122,7 @@ const tangentsIssue = ({ tangents, positions, normals }: Mesh): string | undefin
   for (let vertex = 0; vertex < vertices; vertex++) {
     const t = (k: number) => tangents[vertex * 4 + k] ?? 0
     const n = (k: number) => normals[vertex * 3 + k] ?? 0
-    if (!M.laysBy([t(0), t(1), t(2), t(3)], [n(0), n(1), n(2)])) {
+    if (!laysBy([t(0), t(1), t(2), t(3)], [n(0), n(1), n(2)])) {
       return `Vertex ${vertex}'s tangent is [${[0, 1, 2, 3].map(t).join(", ")}]: it needs a direction along the surface, the way its texture's u grows, not along its normal, and a side of 1 or -1. Leave tangents out to have them made`
     }
   }
@@ -172,7 +174,7 @@ const panoramaOf = ({ width, height, rgba }: Texture): Panorama => {
   const rgb = new Float32Array(width * height * 3)
   for (let texel = 0; texel < width * height; texel++) {
     for (let channel = 0; channel < 3; channel++) {
-      rgb[texel * 3 + channel] = M.decoded((rgba[texel * 4 + channel] ?? 0) / 255)
+      rgb[texel * 3 + channel] = toLinear((rgba[texel * 4 + channel] ?? 0) / 255)
     }
   }
   return { width, height, rgb }
@@ -195,7 +197,7 @@ const decodePanorama = Effect.fnUntraced(function* (reference: ImageRef) {
   for (let texel = 0; texel < texels; texel++) {
     const [g, b, r] = [0, 1, 2].map((plane) => planes.getFloat32((plane * texels + texel) * 4, true))
     ;[r, g, b].forEach((value = 0, channel) => {
-      rgb[texel * 3 + channel] = linear ? value : M.decoded(Math.min(Math.max(value, 0), 1))
+      rgb[texel * 3 + channel] = linear ? value : toLinear(Math.min(Math.max(value, 0), 1))
     })
   }
   const panorama: Panorama = { width, height, rgb }

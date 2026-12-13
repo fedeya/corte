@@ -71,7 +71,7 @@ describe("what drove the limiter", () => {
     const same = play("tap")
     const distinct = play("click")
     expect(same.trigger).toEqual(distinct.trigger)
-    expect(same.trigger).toMatchObject({ name: "bell", kind: "sound", index: 2 })
+    expect(same.trigger).toMatchObject({ name: "bell", _tag: "Sound", index: 2 })
     expect(same.trigger?.level).toBeCloseTo(20 * Math.log10(0.95), 5)
   })
 
@@ -100,14 +100,14 @@ describe("what drove the limiter", () => {
       role: "dialogue",
       voice,
       group: bus,
-      source: { kind: "line", name: "Ana", index, startFrame: 2 },
+      source: { _tag: "Line", name: "Ana", index, startFrame: 2 },
     })
     const mixed = mixApart({
       clips: [line(0, 1), line(1, 3), hit("bell", 1.3, 2)],
       strips: { master: { inserts: [], gain: () => 0.5 } },
       video,
     })
-    expect(mixed.trigger).toMatchObject({ name: "Ana", kind: "line", index: 1, startFrame: 2 })
+    expect(mixed.trigger).toMatchObject({ name: "Ana", _tag: "Line", index: 1, startFrame: 2 })
     expect(mixed.trigger?.level).toBeCloseTo(20 * Math.log10(0.75), 5)
   })
 
@@ -134,10 +134,10 @@ describe("what drove the limiter", () => {
       )
     }
     const shared = play(0.04)
-    expect(shared.trigger).toMatchObject({ kind: "bus", name: group.name })
+    expect(shared.trigger).toMatchObject({ _tag: "Bus", name: group.name })
     expect(shared.trigger?.level).toBeCloseTo(20 * Math.log10(1.3), 5)
-    expect(play(0.16).trigger).toMatchObject({ kind: "sound", name: "kick" })
-    expect(play(0.08).trigger).toMatchObject({ kind: "sound", name: "kick" })
+    expect(play(0.16).trigger).toMatchObject({ _tag: "Sound", name: "kick" })
+    expect(play(0.08).trigger).toMatchObject({ _tag: "Sound", name: "kick" })
   })
 
   it("keeps a shared filter separate from a sound with the group's name", () => {
@@ -148,7 +148,7 @@ describe("what drove the limiter", () => {
       { ...hit("tap", 0.3), group: bus },
     ]
     expect(peak(...pair, hit(group.name, 0.6), hit("bell", 0.95)).trigger?.name).toBe("bell")
-    expect(peak(...pair, hit("bell", 0.5)).trigger).toMatchObject({ kind: "bus", name: group.name })
+    expect(peak(...pair, hit("bell", 0.5)).trigger).toMatchObject({ _tag: "Bus", name: group.name })
   })
 })
 

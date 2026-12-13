@@ -684,4 +684,6 @@ group Drums 30–150 Hz    -97.8 to -8.4 dB   onsets 0 30 60 90
 music                    -29.4 to -7.2 dB   onsets 0 7 22 30 37 52 60 67 82 90 97 112
 ```
 
-A line misheard over a loud mix needs the music down or the voice up. A line misheard over a clear mix is pronounced badly: try another voice, speed or spelling. `Movie.listen` does the same from a program.
+`Movie.listen` measures each line over its exact samples. When voices overlap, the margin describes them together over the background. The final mix can be silent even with active dialogue before the master effects. Silent intervals skip recognition. On each line, `window` gives the exact start and exclusive end within the selection. `playback.through` traces the enclosing nests from the outside in, and `playback.index` locates the line or recording in that cut. These indices start at zero and belong to this edit.
+
+`recognition` distinguishes a silent mix (`silent`), a run without a recognizer (`unrequested`), a recognizer that returned no words (`noWords`) and a transcript (`recognized`). Only a recognized script line has a score. If the transcript differs from the script, listen for competing voices and check the words before changing the delivery.

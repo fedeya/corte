@@ -1,3 +1,4 @@
+import * as PlaybackId from "./playback-id.ts"
 import { Role } from "@corte/assets/internal/media-files"
 import type * as Component from "effect/ui/Component"
 import * as Duration from "effect/Duration"
@@ -339,7 +340,6 @@ const Refusable = Schema.Literals([
   "listening",
 ])
 
-const index = Schema.Int.check(Schema.isGreaterThanOrEqualTo(0))
 const Problems = [
   Schema.TaggedStruct("SoundBeforeStart", { sound: Schema.String, start: Moment.Moment }),
   Schema.TaggedStruct("SoundPastEnd", { sound: Schema.String, end: Moment.Moment }),
@@ -384,11 +384,7 @@ const Problems = [
     /** Where the mute began. */
     start: Moment.Moment,
     at: Moment.Moment,
-    source: Schema.Union([
-      Schema.TaggedStruct("Sound", { index }),
-      Schema.TaggedStruct("Line", { index }),
-      Schema.TaggedStruct("Nest", { index }),
-    ]),
+    source: PlaybackId.Id,
     until: Moment.Moment,
   }),
   /** A group or voice with no sources in this cut, even if a nested cut plays some. */
@@ -427,8 +423,8 @@ export const Listened = Schema.Struct({
   id: Listening,
   of: Schema.Union([
     Target,
-    Schema.TaggedStruct("Sound", { index }),
-    Schema.TaggedStruct("Nest", { name: Schema.String, placement: index }),
+    PlaybackId.Sound,
+    Schema.TaggedStruct("Nest", { name: Schema.String, placement: PlaybackId.index }),
   ]),
   hz: Schema.optionalKey(Hz),
 })

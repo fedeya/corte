@@ -1,61 +1,15 @@
-import { Base64 } from "effect/encoding"
+import { gltf } from "../../assets/src/gltf.ts"
+import { fit } from "../../assets/src/mesh-files.ts"
 import { expect, it } from "@effect/vitest"
 import { Effect, FileSystem, Path, Result, Schema } from "effect"
 import { Film, Movie, Space, Video, VideoUI } from "corte-video"
 import { Inter, services } from "../../../tests/support.ts"
 import { spaceReady } from "../../../tests/space-support.ts"
-import { gltf, fit } from "../src/space/mesh-files.ts"
 import { lampsFor } from "../src/space/scene-objects.ts"
 import { source } from "../src/space/source.ts"
 import { PrepareId } from "../src/pixels/sources.ts"
 
-const lamp = (light: number) => ({ KHR_lights_punctual: { light } })
-const motion = new Uint8Array(new Float32Array([0, 1, 0, 0, 0, 2, 0, 0]).buffer)
-const rig = {
-  asset: { version: "2.0" },
-  extensionsUsed: ["KHR_lights_punctual"],
-  extensions: {
-    KHR_lights_punctual: {
-      lights: [
-        { type: "directional", color: [1, 0, 0], intensity: Math.PI },
-        { type: "point", color: [0, 1, 0], intensity: Math.PI },
-        {
-          type: "spot",
-          color: [0, 0, 1],
-          intensity: 4 * Math.PI,
-          range: 5,
-          spot: { innerConeAngle: 0.1, outerConeAngle: 0.2 },
-        },
-      ],
-    },
-  },
-  cameras: [
-    { type: "perspective", perspective: { yfov: Math.PI / 2, znear: 0.2 } },
-    { type: "orthographic", orthographic: { xmag: 2, ymag: 1, znear: 0, zfar: 20 } },
-  ],
-  scenes: [{ nodes: [0] }],
-  nodes: [
-    { name: "Dolly", children: [1, 2, 3, 4, 5] },
-    { name: "Main", translation: [0, 0, 4], camera: 0 },
-    { name: "Plan", translation: [0, 0, 4], camera: 1 },
-    { name: "Sun", extensions: lamp(0) },
-    { name: "Fill", translation: [0, 0, 2.5], extensions: lamp(1) },
-    { name: "Key", translation: [0, 0, 2.5], extensions: lamp(2) },
-  ],
-  buffers: [{ byteLength: motion.length, uri: "data:application/octet-stream;base64," + Base64.encode(motion) }],
-  bufferViews: [{ buffer: 0, byteLength: motion.length }],
-  accessors: [
-    { bufferView: 0, componentType: 5126, type: "SCALAR", count: 2, min: [0], max: [1] },
-    { bufferView: 0, byteOffset: 8, componentType: 5126, type: "VEC3", count: 2 },
-  ],
-  animations: [
-    {
-      name: "Travel",
-      channels: [{ sampler: 0, target: { node: 0, path: "translation" } }],
-      samplers: [{ input: 0, output: 1 }],
-    },
-  ],
-}
+import { rig } from "../../../tests/fixtures/gltf-rig.ts"
 const json = JSON.stringify(rig)
 const viewport = { width: 96, height: 96 }
 const pose = (time: number) => ({ animation: { clip: "Travel", time, loop: false } })
@@ -98,41 +52,6 @@ it.effect("fits geometry, camera and lamp together and leaves range unchanged by
     const selected = { mesh: "set", groups: [], names: ["Key"], nodes: { Dolly: { scale: 2 } } }
     const lamps = Result.getOrThrow(lampsFor({ camera, things: [], importedLights: [selected] }, () => studio, ""))
     expect(lamps[0]).toMatchObject({ position: [0, 0, 10], range: 10, intensity: 16 * Math.PI })
-  }),
-)
-
-it.effect("rejects invalid attachments, clipping planes and cone angles at import", () =>
-  Effect.gen(function* () {
-    for (const [bad, issue] of [
-      [{ ...rig, nodes: [{ camera: 4 }] }, "missing camera 4"],
-      [
-        {
-          ...rig,
-          animations: [
-            {
-              channels: [
-                {
-                  target: {
-                    path: "pointer",
-                    extensions: { KHR_animation_pointer: { pointer: "/cameras/0/perspective/yfov" } },
-                  },
-                },
-              ],
-            },
-          ],
-        },
-        "KHR_animation_pointer",
-      ],
-      [{ ...rig, nodes: [{ extensions: lamp(4) }] }, "missing light 4"],
-      [{ ...rig, cameras: [{ type: "perspective", perspective: { yfov: 1, znear: 2, zfar: 1 } }] }, "zfar"],
-      [
-        { ...rig, extensions: { KHR_lights_punctual: { lights: [{ type: "spot", spot: { innerConeAngle: 1 } }] } } },
-        "inner cone",
-      ],
-    ] as const) {
-      const failure = yield* Effect.flip(gltf(JSON.stringify(bad)))
-      expect(failure.message).toContain(issue)
-    }
   }),
 )
 

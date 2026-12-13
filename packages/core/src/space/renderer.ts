@@ -1,6 +1,8 @@
+import * as V from "@corte/runtime/Vector"
 import * as Pass from "./pass.ts"
 import * as Shader from "./shader.ts"
-import { blend, writeMorph, type Morph } from "./morph.ts"
+import { blend, type MorphGeometry as Morph } from "@corte/assets/internal/mesh-geometry"
+import { writeMorph } from "./morph.ts"
 import { deform, restOf } from "./deform.ts"
 import { drawnPixelated } from "./resources.ts"
 import type { Registered } from "../scene/deformation.ts"
@@ -111,7 +113,7 @@ const boundsOf = (mesh: Mesh, vertices?: ReadonlyArray<number>) => {
 
 const cornersOf = (part: Mesh, vertices?: ReadonlyArray<number>) => {
   const { low, high } = boundsOf(part, vertices)
-  return [0, 1, 2, 3, 4, 5, 6, 7].map((bits): M.Vec => [
+  return [0, 1, 2, 3, 4, 5, 6, 7].map((bits): V.Vec => [
     (bits & 1 ? high[0] : low[0]) ?? 0,
     (bits & 2 ? high[1] : low[1]) ?? 0,
     (bits & 4 ? high[2] : low[2]) ?? 0,
@@ -137,13 +139,13 @@ interface Piece {
   readonly index: number
   readonly name?: string
   readonly material?: Material
-  readonly baseColor: M.Vec
+  readonly baseColor: V.Vec
   readonly texture: number
   readonly pictured: number
   readonly normalMap: number
   readonly blend: boolean
   readonly glows: boolean
-  readonly corners: ReadonlyArray<M.Vec>
+  readonly corners: ReadonlyArray<V.Vec>
 }
 
 interface Staged extends Geometry {
@@ -257,7 +259,7 @@ const expanded = (piece: Piece, margin: number): Piece =>
     ? piece
     : {
         ...piece,
-        corners: piece.corners.map(([x, y, z], i): M.Vec => [
+        corners: piece.corners.map(([x, y, z], i): V.Vec => [
           x + (i & 1 ? margin : -margin),
           y + (i & 2 ? margin : -margin),
           z + (i & 4 ? margin : -margin),
@@ -563,17 +565,17 @@ const multiply = (a: ReadonlyArray<ReadonlyArray<number>>, b: ReadonlyArray<Read
   a.map((row) => [0, 1, 2, 3].map((column) => row.reduce((sum, value, k) => sum + value * (b[k]?.[column] ?? 0), 0)))
 
 /** Rows of a matrix that looks from `eye` along `forward`, with `right` and `up`. */
-const looking = (eye: M.Vec, right: M.Vec, up: M.Vec, forward: M.Vec) => [
-  [...right, -M.dot(right, eye)],
-  [...up, -M.dot(up, eye)],
-  [...forward, -M.dot(forward, eye)],
+const looking = (eye: V.Vec, right: V.Vec, up: V.Vec, forward: V.Vec) => [
+  [...right, -V.dot(right, eye)],
+  [...up, -V.dot(up, eye)],
+  [...forward, -V.dot(forward, eye)],
   [0, 0, 0, 1],
 ]
 
 /** A camera's right and up for looking along `forward`. */
-const basis = (forward: M.Vec) => {
-  const right = M.unit(M.cross(forward, Math.abs(forward[1]) < 0.99 ? [0, 1, 0] : [0, 0, -1]))
-  return { right, up: M.cross(right, forward) }
+const basis = (forward: V.Vec) => {
+  const right = V.unit(V.cross(forward, Math.abs(forward[1]) < 0.99 ? [0, 1, 0] : [0, 0, -1]))
+  return { right, up: V.cross(right, forward) }
 }
 
 // Space requests wgpu's default 256 MiB per vertex buffer. The native batches
@@ -716,12 +718,12 @@ const frameOf = (
   const pictured = world.sky?.kind === "panorama" ? world.sky : undefined
   const sunless =
     world.light === false || ((pictured !== undefined || !!world.importedLights?.length) && light === undefined)
-  const toward = M.unit(light?.direction ?? [-1, 2, 1.5])
+  const toward = V.unit(light?.direction ?? [-1, 2, 1.5])
   const sky = light?.sky ?? "#FFFFFF"
   // The sun's shadow map covers what casts shadows, square, and as deep as everything is from the light.
   let shadow: WorldSettings["shadow"] = null
-  const across = M.unit(M.cross(Math.abs(toward[1]) < 0.99 ? [0, 1, 0] : [1, 0, 0], toward))
-  const upward = M.cross(toward, across)
+  const across = V.unit(V.cross(Math.abs(toward[1]) < 0.99 ? [0, 1, 0] : [1, 0, 0], toward))
+  const upward = V.cross(toward, across)
   let [left, rightmost, bottom, top, nearest, farthest] = [
     Infinity,
     -Infinity,
@@ -734,7 +736,7 @@ const frameOf = (
   const graph = new Pass.Graph()
   const shaders: Calls = []
   const palette: Array<number> = []
-  const transparent: Array<{ readonly index: number; readonly depth: number; readonly center: M.Vec }> = []
+  const transparent: Array<{ readonly index: number; readonly depth: number; readonly center: V.Vec }> = []
   let written = 0
   let casters = 0
   // Stream opaque surfaces into the native buffer. Only translucent rows need
@@ -754,21 +756,21 @@ const frameOf = (
           cz += corner[2] / 8
         }
         if (!view.perspective) {
-          const z = M.dot(M.subtract(corner, eye), forward)
+          const z = V.dot(V.subtract(corner, eye), forward)
           near = Math.min(near, z)
           far = Math.max(far, z)
         }
         for (const pass of fit) {
-          const distance = M.dot(M.subtract(corner, pass.view.eye), pass.view.forward)
+          const distance = V.dot(V.subtract(corner, pass.view.eye), pass.view.forward)
           pass.near = Math.min(pass.near, distance)
           pass.far = Math.max(pass.far, distance)
         }
         if (light?.shadow === undefined) continue
-        const d = -M.dot(corner, toward)
+        const d = -V.dot(corner, toward)
         nearest = Math.min(nearest, d)
         farthest = Math.max(farthest, d)
         if (!casts) continue
-        const [u, v] = [M.dot(corner, across), M.dot(corner, upward)]
+        const [u, v] = [V.dot(corner, across), V.dot(corner, upward)]
         left = Math.min(left, u)
         rightmost = Math.max(rightmost, u)
         bottom = Math.min(bottom, v)
@@ -778,7 +780,7 @@ const frameOf = (
     if (clear) {
       const index = count - 1 - transparent.length
       writeInstance(rows, index, row)
-      transparent.push({ index, center: [cx, cy, cz], depth: M.dot(M.subtract([cx, cy, cz], eye), forward) })
+      transparent.push({ index, center: [cx, cy, cz], depth: V.dot(V.subtract([cx, cy, cz], eye), forward) })
     } else writeInstance(rows, written++, row)
   }
   const plan =
@@ -843,7 +845,7 @@ const frameOf = (
   const lights = (world.lights ?? []).map((lamp): WorldSettings["lights"][number] => {
     const [red, green, blue] = M.linear(lamp.color)
     const intensity = lamp.intensity ?? 1
-    const color: M.Vec = [red * intensity, green * intensity, blue * intensity]
+    const color: V.Vec = [red * intensity, green * intensity, blue * intensity]
     if (lamp.kind === "point") {
       return {
         spot: false,
@@ -858,7 +860,7 @@ const frameOf = (
         shadow: null,
       }
     }
-    const direction = M.unit(M.subtract(lamp.target ?? [0, 0, 0], lamp.position))
+    const direction = V.unit(V.subtract(lamp.target ?? [0, 0, 0], lamp.position))
     const half = (lamp.angle * Math.PI) / 360
     const softness = lamp.softness ?? 0.2
     let matrix: ReadonlyArray<number> | null = null
@@ -916,8 +918,8 @@ const frameOf = (
   const [sx, sy] = mainLens.projection
   let rays: WorldSettings["rays"] = null
   if (world.rays !== undefined) {
-    const far: M.Vec = view.perspective ? toward : [0, 0, 0]
-    const [vx, vy, vz] = [M.dot(far, right), M.dot(far, up), M.dot(far, forward)]
+    const far: V.Vec = view.perspective ? toward : [0, 0, 0]
+    const [vx, vy, vz] = [V.dot(far, right), V.dot(far, up), V.dot(far, forward)]
     const visible = view.perspective && vz > 0.05
     rays = {
       strength: world.rays.strength ?? 0.6,
@@ -964,7 +966,7 @@ const frameOf = (
       const clearOrder = transparent
         .map(({ center }, i) => ({
           index: written - transparent.length + i,
-          depth: M.dot(M.subtract(center, view.eye), view.forward),
+          depth: V.dot(V.subtract(center, view.eye), view.forward),
         }))
         .sort((a, b) => b.depth - a.depth)
         .map((item) => item.index)
@@ -1019,7 +1021,7 @@ const frameOf = (
       focus === undefined
         ? null
         : {
-            distance: focus.distance ?? Math.max(1e-3, M.dot(M.subtract(camera.target ?? [0, 0, 0], eye), forward)),
+            distance: focus.distance ?? Math.max(1e-3, V.dot(V.subtract(camera.target ?? [0, 0, 0], eye), forward)),
             blur,
             widest: Math.min(blur * 3, height * 0.08),
           },

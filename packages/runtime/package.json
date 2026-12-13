@@ -6,12 +6,14 @@
   "sideEffects": false,
   "exports": {
     "./Cache": "./src/cache.ts",
+    "./Color": "./src/color.ts",
     "./Ffmpeg": "./src/ffmpeg.ts",
     "./Measure": "./src/measure.ts",
     "./Model": "./src/model.ts",
     "./Native": "./src/native.ts",
     "./Resample": "./src/resample.ts",
     "./Span": "./src/span.ts",
+    "./Vector": "./src/vector.ts",
     "./Wav": "./src/wav.ts"
   },
   "dependencies": {
