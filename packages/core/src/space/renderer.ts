@@ -555,7 +555,7 @@ const basis = (forward: M.Vec) => {
 }
 
 // Space requests wgpu's default 256 MiB per vertex buffer. The native batches
-// omit the four header floats, and split rows between opaque and clear buffers.
+// omit the instance header, and split rows between opaque and clear buffers.
 const bufferRows = Math.floor(
   (256 * 1024 * 1024) / ((INSTANCE_FLOATS - INSTANCE_HEADER) * Float32Array.BYTES_PER_ELEMENT),
 )

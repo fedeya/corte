@@ -118,8 +118,9 @@ const spatialContents = (node: Scene.Node | undefined, models: Models | undefine
       const at = `${path}[${index}]`
       if ("mesh" in thing) {
         paints(thing, at, thing.material?.shader)
-        for (const [name, surface] of Object.entries(thing.materials ?? {}))
+        for (const [name, surface] of Object.entries(thing.materials ?? {})) {
           paints(surface, `${at}.materials.${name}`, surface.shader)
+        }
         const shape = thing.mesh
         if (parent > 0) {
           const base = thing.material?.shader

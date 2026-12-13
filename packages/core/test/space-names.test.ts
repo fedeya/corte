@@ -406,6 +406,9 @@ export const checkShader = (h: Video.H) => {
   Ink.with(extra, images)
   // @ts-expect-error A named input is missing.
   Ink.with({ gain: 1 }, { logo: sign })
+  const extraInput = { ...images, grainn: sign }
+  // @ts-expect-error Only the declared inputs can be bound, even when extracted.
+  Ink.with({ gain: 1 }, extraInput)
   const raw = {
     roughness: 1,
     shader: { name: "Ink", inputs: { logo: "sign" }, params: { gain: 1 }, maxDisplacement: 0 },

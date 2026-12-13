@@ -240,7 +240,7 @@ it.effect("shares shader and material drawings per shutter sample and separates 
         return h.world
           .camera(camera)
           .children(
-            h.plane.material({ texture: drawing }),
+            h.plane.material({ texture: drawing, normalMap: drawing }),
             h.plane.material(
               Sheet.with(
                 { shift: 0, ink: "blue" },
@@ -261,15 +261,21 @@ it.effect("shares shader and material drawings per shutter sample and separates 
     if (screen?._tag !== "Pixels") return yield* Effect.die("Expected the exposed world")
     expect(screen.inputs).toMatchObject([
       { name: "drawing/0", children: [{ text: "0.975" }] },
-      { name: "drawing/1/pixelated", children: [{ text: "0.975" }] },
-      { name: "drawing/2", children: [{ text: "1.025" }] },
-      { name: "drawing/3/pixelated", children: [{ text: "1.025" }] },
+      { name: "drawing/1", children: [{ text: "0.975" }] },
+      { name: "drawing/2/pixelated", children: [{ text: "0.975" }] },
+      { name: "drawing/3", children: [{ text: "1.025" }] },
+      { name: "drawing/4", children: [{ text: "1.025" }] },
+      { name: "drawing/5/pixelated", children: [{ text: "1.025" }] },
     ])
     const { exposures } = yield* Schema.decodeUnknownEffect(Space.Exposures)(screen.params)
     for (const [index, world] of exposures.entries()) {
-      const logo = "drawing/" + 2 * index
-      const height = "drawing/" + (2 * index + 1) + "/pixelated"
-      expect(world.things).toMatchObject([{ texture: logo }, { material: { shader: { inputs: { logo, height } } } }])
+      const logo = "drawing/" + 3 * index
+      const normalMap = "drawing/" + (3 * index + 1)
+      const height = "drawing/" + (3 * index + 2) + "/pixelated"
+      expect(world.things).toMatchObject([
+        { texture: logo, normalMap },
+        { material: { shader: { inputs: { logo, height } } } },
+      ])
     }
   }).pipe(Effect.provide(services)),
 )
