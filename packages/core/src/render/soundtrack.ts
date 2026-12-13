@@ -15,9 +15,10 @@ import {
   tremolo,
   width,
 } from "../internal/dsp/filters.ts"
-import { limiter, limiting } from "../internal/dsp/limiter.ts"
+import { leadIn, limiter, limiting } from "../internal/dsp/limiter.ts"
 import * as Meter from "../internal/loudness.ts"
 import { chorus, chorusTail, phaser } from "../internal/dsp/modulation.ts"
+import { peakBound } from "../internal/dsp/oversample.ts"
 import { panned, panSample } from "../internal/dsp/pan.ts"
 import { pitch } from "../internal/dsp/pitch.ts"
 import { resample } from "../internal/dsp/resample.ts"
@@ -373,17 +374,40 @@ const block = 4096
 
 const stereoBlock = (): ReadonlyArray<Float32Array> => [new Float32Array(block), new Float32Array(block)]
 
+const blockPeak = (channels: Channels, count: number) => {
+  let peak = 0
+  for (const samples of channels) {
+    for (let i = 0; i < count; i++) {
+      const level = Math.abs(samples[i] ?? 0)
+      if (level > peak) peak = level
+    }
+  }
+  return peak
+}
+
+export type AddSamples = (target: Float32Array, samples: Float32Array, gain: number) => void
+
+const add: AddSamples = (target, samples, gain) => {
+  for (let i = 0; i < target.length; i++) target[i] = (target[i] ?? 0) + (samples[i] ?? 0) * gain
+}
+
 // Adds what of `channels`, placed from sample `at` and turned by `gain`, falls in the block from
 // `start`, `count` long, into `bus`.
-const addInto = (bus: Channels, channels: Channels, at: number, gain: number, start: number, count: number) => {
+const addInto = (
+  bus: Channels,
+  channels: Channels,
+  at: number,
+  gain: number,
+  start: number,
+  count: number,
+  accumulate: AddSamples = add,
+) => {
   const from = Math.max(start, at)
   for (const [channel, target] of bus.entries()) {
     const samples = channels[channel]
     if (samples === undefined) continue
     const to = Math.min(start + count, at + samples.length)
-    for (let index = from; index < to; index++) {
-      target[index - start] = (target[index - start] ?? 0) + (samples[index - at] ?? 0) * gain
-    }
+    if (to > from) accumulate(target.subarray(from - start, to - start), samples.subarray(from - at, to - at), gain)
   }
 }
 
@@ -992,17 +1016,7 @@ const cut = (pieces: ReadonlyArray<Piece>, spans: ReadonlyArray<Span>): Readonly
 }
 
 const run = (
-  {
-    clips,
-    video,
-    window,
-    strips = {},
-  }: {
-    readonly clips: ReadonlyArray<Clip>
-    readonly video: Spec
-    readonly window?: Window | undefined
-    readonly strips?: Strips | undefined
-  },
+  { clips, video, window, strips = {}, addSamples }: MixOptions,
   apart: boolean,
   delivery: number,
   metered = false,
@@ -1052,22 +1066,16 @@ const run = (
         for (const channel of sum) channel.fill(0)
         for (const clip of byRole.get(role) ?? []) {
           if (clip.at < start + count && clip.at + (clip.channels[0]?.length ?? 0) > start) {
-            addInto(sum, clip.channels, clip.at, clip.gain, start, count)
+            addInto(sum, clip.channels, clip.at, clip.gain, start, count, addSamples)
           }
         }
         throughStrip(sum, start, count, strips[role], wets.get(role) ?? [])
       }
       // The ambience goes under the voices with the music.
-      for (const [channel, samples] of music.entries()) {
-        const beside = ambience[channel]
-        for (let index = 0; index < count; index++) samples[index] = (samples[index] ?? 0) + (beside?.[index] ?? 0)
-      }
+      addInto(music, ambience, 0, 1, 0, count, addSamples)
       ducking?.(music, voices, count)
       // Under the voices, everything else; then the voices on top of it.
-      for (const [channel, samples] of other.entries()) {
-        const ducked = music[channel]
-        for (let index = 0; index < count; index++) samples[index] = (samples[index] ?? 0) + (ducked?.[index] ?? 0)
-      }
+      addInto(other, music, 0, 1, 0, count, addSamples)
       if (keepApart) {
         for (const [stem, sum] of [
           [under, other],
@@ -1079,20 +1087,26 @@ const run = (
           keep(stem, copy, start, count)
         }
       }
-      for (const [channel, samples] of other.entries()) {
-        const spoken = voices[channel]
-        for (let index = 0; index < count; index++) samples[index] = (samples[index] ?? 0) + (spoken?.[index] ?? 0)
-      }
+      addInto(other, voices, 0, 1, 0, count, addSamples)
       each(other, start, count)
     }
   }
   const meter = metered ? Meter.metering() : undefined
-  const limit = limiting(
-    sampleRate,
-    ceiling,
-    { channels: 2, length: totalSamples, watch: { from, to: from + length } },
-    (out, at, count) => keep(audio, out, at, count),
-  )
+  const startLimiter = (offset: number) =>
+    limiting(
+      sampleRate,
+      ceiling,
+      {
+        channels: 2,
+        length: totalSamples - offset,
+        watch: { from: Math.max(0, from - offset), to: from + length - offset },
+      },
+      (out, at, count) => keep(audio, out, at + offset, count),
+    )
+  // Whole films retain every sample. A cut doesn't keep the lead-in, so
+  // stream it through the limiter from the beginning as usual.
+  let limit = window === undefined ? undefined : startLimiter(0)
+  let peak = 0
   // The master's inserts take in the mix before them over the time each lasts: that's gone through
   // once and kept, then the mix is gone through again, through them.
   const windows = (master?.inserts ?? []).map((insert) => {
@@ -1115,21 +1129,42 @@ const run = (
     throughStrip(sum, start, count, master, masterWets)
     scaled(sum, count, delivery)
     meter?.push(sum, count)
+    if (limit === undefined) {
+      // Even a point between samples can't reach the ceiling if the loudest
+      // sample times the sum of absolute interpolation weights stays under it.
+      peak = Math.max(peak, blockPeak(sum, count))
+      if (peak * peakBound <= ceiling.ceiling) {
+        keep(audio, sum, start, count)
+        return
+      }
+      // A peak can turn down samples before this block. Replay enough of
+      // the quiet prefix to include its entire attack and interpolation.
+      const offset = Math.max(0, start - leadIn(sampleRate, ceiling))
+      limit = startLimiter(offset)
+      if (start > offset) {
+        limit.push(
+          audio.map((samples) => samples.subarray(offset, start)),
+          start - offset,
+        )
+      }
+    }
     limit.push(sum, count)
   }, apart)
-  limit.finish()
+  limit?.finish()
   return {
     audio,
     voice,
     under,
-    peak: limit.loudest(),
-    pulled: -20 * Math.log10(limit.deepest()),
+    peak: Math.max(peak, limit?.loudest() ?? 0),
+    pulled: -20 * Math.log10(limit?.deepest() ?? 1),
     unlimited: meter?.integrated(),
   }
 }
 
 /** What's mixed, for how long, and how loud it's delivered. */
 export interface MixOptions {
+  /** Optional native addition into a mixer-owned block. */
+  readonly addSamples?: AddSamples | undefined
   readonly clips: ReadonlyArray<Clip>
   readonly video: Spec
   readonly window?: Window | undefined

@@ -18,6 +18,7 @@ import { FfmpegUnavailableError } from "./ffmpeg.ts"
 import { soundtrack as clipsOf } from "./film-sound.ts"
 import * as Film from "./film-value.ts"
 import { formatOf } from "./movie.ts"
+import * as NativeAudio from "./native-audio.ts"
 import { pcm16, samples16 } from "./wav.ts"
 import type { Delivery, Span } from "../render/movie.ts"
 import * as Output from "../render/output.ts"
@@ -40,17 +41,25 @@ interface MixOptions extends Delivery {
   readonly segment?: Span | undefined
 }
 
-const mix = <E>(prepared: Film.Prepared<E>, { segment, loudness }: MixOptions) => {
+const mix = Effect.fnUntraced(function* <E>(prepared: Film.Prepared<E>, { segment, loudness }: MixOptions) {
   const { clips, strips } = clipsOfPrepared(prepared)
   if (clips.length === 0) return undefined
-  return Soundtrack.mix({ clips, strips, loudness, ...windowOf(prepared, segment) })
-}
+  const native = yield* NativeAudio.audio
+  const channels = Soundtrack.mix({
+    clips,
+    strips,
+    loudness,
+    addSamples: native?.addSamples,
+    ...windowOf(prepared, segment),
+  })
+  return { channels, stereo: native?.stereoPcm16 }
+})
 
 // An explicit WAV export or a single encoder whose stdin already carries video.
-export const wav = <E>(prepared: Film.Prepared<E>, options: MixOptions) => {
-  const audio = mix(prepared, options)
-  return audio === undefined ? undefined : pcm16(audio, Soundtrack.sampleRate)
-}
+export const wav = Effect.fnUntraced(function* <E>(prepared: Film.Prepared<E>, options: MixOptions) {
+  const audio = yield* mix(prepared, options)
+  return audio === undefined ? undefined : pcm16(audio.channels, Soundtrack.sampleRate, audio.stereo)
+})
 
 const run = Effect.fnUntraced(function* (args: ReadonlyArray<string>, input?: Stream.Stream<Uint8Array>) {
   const spawner = yield* ChildProcessSpawner.ChildProcessSpawner
@@ -95,11 +104,11 @@ export const start = Effect.fnUntraced(function* <E>(
 ) {
   const format = formatOf(output)
   if (format === undefined || format === "gif") return yield* encoderError(new UnsupportedFormatError({ output }))
-  const audio = mix(prepared, options)
+  const audio = yield* mix(prepared, options)
   if (audio === undefined) return undefined
   const path = yield* Path.Path
   const file = path.join(directory, format === "webm" ? "soundtrack.opus" : "soundtrack.m4a")
-  const input = Stream.fromIteratorSucceed(samples16(audio), 1)
+  const input = Stream.fromIteratorSucceed(samples16(audio.channels, audio.stereo), 1)
   return yield* run(
     [
       "-f",
@@ -107,7 +116,7 @@ export const start = Effect.fnUntraced(function* <E>(
       "-ar",
       String(Soundtrack.sampleRate),
       "-ac",
-      String(audio.length),
+      String(audio.channels.length),
       "-i",
       "pipe:0",
       ...audioArgs(format),

@@ -1,3 +1,4 @@
+mod audio;
 #[cfg(libav)]
 mod av;
 mod font;

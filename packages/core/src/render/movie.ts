@@ -291,7 +291,7 @@ export const soundtrack = Effect.fn("Movie.soundtrack")(function* <E>(
 ) {
   const delivered = yield* decodeLoudness(loudness)
   const segment = yield* select(prepared, { shot, span })
-  const bytes = Parts.wav(prepared, { segment, loudness: delivered })
+  const bytes = yield* Parts.wav(prepared, { segment, loudness: delivered })
   if (bytes === undefined) return false
   const fs = yield* FileSystem.FileSystem
   return yield* Output.publish(output, (temporary) => Effect.as(fs.writeFile(temporary, bytes), true))
@@ -571,7 +571,7 @@ export const streamRender = <E>(
       const track = audible && !whole ? yield* Parts.start(prepared, { ...mix, output, directory: staging }) : undefined
       let sound: string | undefined
       if (audible && whole) {
-        const wave = Parts.wav(prepared, mix)
+        const wave = yield* Parts.wav(prepared, mix)
         if (wave !== undefined) {
           sound = path.join(staging, "soundtrack.wav")
           yield* fs.writeFile(sound, wave)

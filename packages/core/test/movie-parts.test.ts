@@ -3,6 +3,7 @@ import { Effect, FileSystem, Path, Stream } from "effect"
 import { ChildProcess, ChildProcessSpawner } from "effect/process"
 import { Film, Movie, Skia, Sound, Video } from "corte-video"
 import { services } from "../../../tests/support.ts"
+import * as NativeAudio from "../src/internal/native-audio.ts"
 import * as Parts from "../src/internal/movie-parts.ts"
 import { pcm16, samples16 } from "../src/internal/wav.ts"
 
@@ -21,6 +22,25 @@ it("pipes exactly the WAV samples across blocks, including clipping and short ch
   }
   expect(offset).toBe(reference.byteLength)
 })
+
+it.effect("writes the same stereo PCM with the addon for WAV and the encoder", () =>
+  Effect.gen(function* () {
+    const native = yield* NativeAudio.audio
+    if (native === undefined) return yield* Effect.die("Missing native audio conversion")
+    const left = Float32Array.from({ length: 32_771 }, (_, i) => 1.2 * Math.sin(i * 0.07))
+    left.set([0, -0, 0.5, -0.5, 1, -1, Number.NaN, Infinity, -Infinity], 16_380)
+    const right = left.slice().reverse()
+    const stereo = [left, right]
+    const reference = pcm16(stereo, 48_000)
+    const actual = pcm16(stereo, 48_000, native.stereoPcm16)
+    expect(actual.every((byte, index) => byte === reference[index])).toBe(true)
+    expect(actual.length).toBe(reference.length)
+    expect(Array.from(samples16(stereo, native.stereoPcm16), (block) => block.length)).toEqual([65_536, 65_536, 12])
+    const short = [left, right.subarray(0, 127)]
+    const padded = pcm16(short, 48_000)
+    expect(pcm16(short, 48_000, native.stereoPcm16).every((byte, index) => byte === padded[index])).toBe(true)
+  }).pipe(Effect.provide(services)),
+)
 
 const Blank = Video.view({ name: "Blank", view: (h) => h.group() })
 const video = { width: 64, height: 32, fps: 30 }

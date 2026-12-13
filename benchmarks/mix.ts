@@ -11,10 +11,12 @@ import { pitch } from "../packages/core/src/internal/dsp/pitch.ts"
 import { resample } from "../packages/core/src/internal/dsp/resample.ts"
 import { reverb } from "../packages/core/src/internal/dsp/reverb.ts"
 import { soundtrack } from "../packages/core/src/internal/film-sound.ts"
+import * as NativeAudio from "../packages/core/src/internal/native-audio.ts"
+import { samples16 } from "../packages/core/src/internal/wav.ts"
 import { mix, sampleRate } from "../packages/core/src/render/soundtrack.ts"
 import { programme } from "../tests/fixtures/through-ffmpeg.ts"
 
-// The mix's budget: corte mixes a film's sound in TypeScript no slower than the FFmpeg graph it
+// The mix's budget: corte mixes a film's sound no slower than the FFmpeg graph it
 // replaced, which took these on an Apple M5 Max with FFmpeg 9.0.2 (the graph alone, clips written).
 const films = [
   { source: "examples/turbina/Turbina.ts", ffmpeg: 1306 },
@@ -34,10 +36,19 @@ const time = (run: () => void) => {
 
 // Each kernel on three minutes of stereo, for which of them a slow mix spends its time in.
 const kernels = Effect.gen(function* () {
+  const native = yield* NativeAudio.audio
   const input = programme(180)
   const loud = input.map((channel) => channel.map((sample) => sample * 3))
   const [left = new Float32Array(0)] = input
   const timings: ReadonlyArray<readonly [string, () => void]> = [
+    [
+      "stereo PCM16",
+      () => {
+        let bytes = 0
+        for (const block of samples16(input, native?.stereoPcm16)) bytes += block.byteLength
+        return bytes
+      },
+    ],
     ["equalizer", () => equalizer(input, sampleRate, { frequency: 1000, gain: 4, octaves: 1 })],
     [
       "compress",
@@ -55,6 +66,8 @@ const kernels = Effect.gen(function* () {
 
 const main = Effect.gen(function* () {
   const path = yield* Path.Path
+  const native = yield* NativeAudio.audio
+  yield* Console.log(native === undefined ? "TypeScript mixing and PCM" : "Native block mixing and PCM")
   let over = false
   for (const { source, ffmpeg } of films) {
     const url = yield* path.toFileUrl(path.resolve(source))
@@ -63,7 +76,9 @@ const main = Effect.gen(function* () {
     if (!Film.isEntry(film)) return yield* Effect.die(`${source} exports no film`)
     const prepared = yield* Film.prepare(film, undefined)
     const { clips, strips } = soundtrack(prepared.layout, prepared.video.fps)
-    const { median, timings } = time(() => mix({ clips, strips, video: prepared.video }))
+    const { median, timings } = time(() =>
+      mix({ clips, strips, video: prepared.video, addSamples: native?.addSamples }),
+    )
     over ||= median > ffmpeg
     yield* Console.log(
       `${source}: ${clips.length} clips, mixed in ${median.toFixed(0)} ms (FFmpeg's graph: ${ffmpeg} ms)` +
