@@ -1,31 +1,16 @@
 import type * as Component from "effect/ui/Component"
 import * as Clock from "effect/Clock"
 import * as Context from "effect/Context"
-import * as Deferred from "effect/Deferred"
-import * as Duration from "effect/Duration"
+import type * as Deferred from "effect/Deferred"
+import type * as Duration from "effect/Duration"
 import * as Effect from "effect/Effect"
 import * as Option from "effect/Option"
-import * as Predicate from "effect/Predicate"
-import * as Schema from "effect/Schema"
 import type * as Scope from "effect/Scope"
 import * as Moment from "../moment.ts"
 import type * as Assets from "../assets/assets.ts"
 import type * as Sound from "../sound.ts"
 import type * as Speech from "../speech/voice.ts"
 import type { Drawer, TransitionDrawer } from "./draw.ts"
-import { Hz } from "../audio/listening.ts"
-import {
-  type Fade as FadeInput,
-  gainRange,
-  type Level,
-  type PointTimes,
-  panRange,
-  type Resolved,
-  type ResolvedFade,
-  resolve,
-  resolveFade,
-} from "../audio/level.ts"
-import { type Kept as Filter, levelsOf, resolveFilter, type Filter as WrittenFilter } from "../audio/mix-filter.ts"
 import {
   type Change,
   InvalidValueError,
@@ -34,16 +19,12 @@ import {
   type Overlay,
   type Placed,
   type PlacedNest,
-  Role,
   type ShotLength,
   type Spoken,
   type Strip,
   type TempoChange,
   type Timing,
   type Transition,
-  groupTarget,
-  targetKey,
-  voiceTarget,
 } from "./timing.ts"
 
 // Film, Sound, Tempo and Mix record events here while a timeline runs in film time.
@@ -60,22 +41,6 @@ export type OpenChange = Change extends infer C extends Change
     ? Omit<C, "end"> & { end: Moment.Moment | undefined }
     : never
   : never
-
-/**
- * Where a placement stopped `at` rings to with its fade out: its fade's length past the stop, no
- * further than `planned`, where it would have ended (none for a loop). Nothing rings when it has no
- * fade out, or when it was stopped at or before its start, or at or past where it would have ended.
- */
-export const ringsTo = (
-  { start, fadeOut }: { readonly start: Moment.Moment; readonly fadeOut?: ResolvedFade | undefined },
-  at: Moment.Moment,
-  planned: Moment.Moment | undefined,
-): Moment.Moment | undefined => {
-  if (fadeOut === undefined || !Moment.isGreaterThan(at, start)) return undefined
-  if (planned !== undefined && !Moment.isLessThan(at, planned)) return undefined
-  const rung = Moment.add(at, fadeOut.over)
-  return planned === undefined ? rung : Moment.min(planned, rung)
-}
 
 export interface OpenShot {
   readonly key: string
@@ -137,7 +102,6 @@ export interface NestLayout {
   readonly transitionDrawers: ReadonlyMap<string, TransitionDrawer>
 }
 
-// Where in the film the timeline is now: its moment and the shot running, innermost, when it's in one.
 /** Where the timeline is now, for an error that says where: the moment, and the shot running. */
 export const here = Effect.gen(function* () {
   const recorder = yield* Effect.serviceOption(Timeline)
@@ -158,17 +122,6 @@ export const refuse = (what: InvalidValueError["what"], detail: string): Effect.
     if (Option.isSome(recorder)) recorder.value.refused.push(error)
     return yield* error
   })
-
-const decodeHz = Schema.decodeUnknownEffect(Hz)
-
-/** A range of frequencies a film hears, checked, or refused with what's wrong with it. */
-export const hzOf = (what: InvalidValueError["what"], hz: unknown): Effect.Effect<Hz, InvalidValueError> =>
-  Effect.catch(decodeHz(hz), (issue) =>
-    refuse(
-      what,
-      `${JSON.stringify(hz)} isn't a range a film hears: from and to in hertz, 20 to 20,000, from below to (${issue.message})`,
-    ),
-  )
 
 /**
  * What a film has once, whatever cut records it: the names its code gives views, Effect UI keys,
@@ -258,60 +211,6 @@ export interface Recorder {
  * to past it, `ringsTo`.
  */
 export type OpenNest = Omit<PlacedNest, "end" | "ringsTo"> & { end: Moment.Moment; ringsTo?: Moment.Moment }
-
-/** Register playback only in the cut that owns it, including placements scheduled for later. */
-export const inGroup = (recorder: Recorder, record: OpenSound | OpenLine, stopped?: Deferred.Deferred<void>) => {
-  if (record.group === undefined) return
-  const group = recorder.grouped.get(record.group) ?? []
-  group.push({ record, ...(stopped === undefined ? {} : { stopped }) })
-  recorder.grouped.set(record.group, group)
-}
-
-/** Close a group's current inputs together, then wake waiters. New starts belong to the next sum. */
-export const stopGroup = (recorder: Recorder, name: string, at: Moment.Moment) => {
-  const group = recorder.grouped.get(name)
-  if (group === undefined) return
-  const pending = group.filter(({ record }) => Moment.isGreaterThan(record.start, at))
-  recorder.grouped.set(name, pending)
-  for (const { record, stopped } of group) {
-    if (Moment.isGreaterThan(record.start, at)) continue
-    const edge = record.ringsTo ?? record.end
-    record.groupStop = { at, ...(record.fadeOut === undefined || edge === undefined ? {} : { fadesBy: edge }) }
-    if (record.ringsTo !== undefined && Moment.isGreaterThan(record.ringsTo, at)) record.ringsTo = at
-    if (record.end === undefined || Moment.isGreaterThan(record.end, at)) {
-      record.end = at
-      if (stopped !== undefined) Deferred.doneUnsafe(stopped, Effect.void)
-    }
-  }
-}
-
-/** A sound, line or clip waits on the same end whether stopped by its handle or by its group. */
-export const playback = Effect.fnUntraced(function* (
-  record: OpenSound | OpenLine | OpenNest | undefined,
-  start: Moment.Moment,
-  end: Moment.Moment,
-) {
-  const recorder = yield* Timeline
-  const stopped = yield* Deferred.make<void>()
-  if (record !== undefined && !("nest" in record)) inGroup(recorder, record, stopped)
-  let silentEnd = end
-  const endsAt = () => record?.end ?? silentEnd
-  const stop = Effect.gen(function* () {
-    const at = yield* now
-    if (Moment.isLessThan(at, endsAt())) {
-      const cut = Moment.max(start, at)
-      if (record === undefined) silentEnd = cut
-      else {
-        record.end = cut
-        const rung = ringsTo(record, at, end)
-        if (rung !== undefined) record.ringsTo = rung
-      }
-    }
-    yield* Deferred.succeed(stopped, undefined)
-  })
-  const untilOrStopped = (moment: Moment.Moment) => Effect.raceFirst(until(moment), Deferred.await(stopped))
-  return { stop, ended: Effect.map(untilOrStopped(end), endsAt), untilOrStopped, endsAt }
-})
 
 /** The recording of a cut, its own and empty, in `film`, from its own zero, with the tempo it starts with. */
 const makeCut = (
@@ -411,31 +310,6 @@ export const makeNestRecorder = (
   tempo: ReadonlyArray<TempoChange>,
 ): Recorder => makeCut(parent.film, scope, name, tempo)
 
-// What `Mix.listen` hears of what a play returned: a sound's placement or a nest's clip, in the
-// recording it was played in. Kept by the value returned, so the value is all a listener needs.
-type Listenable =
-  | { readonly _tag: "Sound"; readonly recorder: Recorder; readonly record: OpenSound }
-  | { readonly _tag: "Nest"; readonly recorder: Recorder; readonly placement: OpenNest }
-  | { readonly _tag: "Silent"; readonly recorder: Recorder; readonly name: string }
-const listenables = new WeakMap<Played, Listenable>()
-
-/** A value a play returned, `Sound.play`'s or `Footage.play`'s: something placed, that can be stopped. */
-export interface Played {
-  readonly stop: Effect.Effect<void, never, Timeline>
-}
-
-/** Whether `value` may be what a play returned: an object with a `stop`, which `listenableOf` then checks. */
-export const isPlayed = (value: unknown): value is Played =>
-  Predicate.hasProperty(value, "stop") && Effect.isEffect(value.stop)
-
-/** Notes what `Mix.listen` hears of `played`, a value a play returned. */
-export const registerListenable = (played: Played, listenable: Listenable) => {
-  listenables.set(played, listenable)
-}
-
-/** What `Mix.listen` hears of a value a play returned; none for any other value. */
-export const listenableOf = (played: Played): Listenable | undefined => listenables.get(played)
-
 /**
  * Notes a nest under its name, which no other nest, nor a video a clip plays, nor a sound may have:
  * a picture draws a nest or a video by its name, and tools name what's heard by it.
@@ -481,162 +355,8 @@ export const registerFootage = (recorder: Recorder, decoded: Assets.DecodedVideo
 }
 export const registerVoice = (recorder: Recorder, key: string, voice: unknown) =>
   remember(recorder, "voice", recorder.film.voices, key, voice)
-
-/**
- * What a strip is, on a value that is one: `Mix.group` makes a group, `Speech.Voice` a voice's
- * class.
- */
-export const StripTypeId = "~corte/Mix/Strip" as const
-
-/**
- * A strip's own place in the mix, said where it's made, a group's or a voice's: numbers, which
- * changes move from and return to.
- *
- * @category models
- */
-export interface StripOptions {
-  /** How loud: 1 as it is, 0 for none. */
-  readonly gain?: number | undefined
-  /** From -1, left, to 1, right: the middle by default. */
-  readonly pan?: number | undefined
-  /** Played in order on what's summed on it, before what `Mix.insert` puts on it. Their knobs are numbers. */
-  readonly filters?: ReadonlyArray<WrittenFilter> | undefined
-}
-
-/**
- * A group: a strip what goes through it is summed on, through its filters, gain and pan, and out as
- * its role: a church's reverb on the choir and the organ, a record's crackle on the band.
- *
- * @category models
- */
-export interface Group<R extends Role = Role> {
-  readonly [StripTypeId]: "group"
-  /** What finds it in the film: one group a name. */
-  readonly name: string
-  /** What it goes out as: what goes through it goes out as this, whatever its own. */
-  readonly role: R
-  readonly gain: number
-  readonly pan: number
-  readonly filters: ReadonlyArray<WrittenFilter>
-}
-
-/**
- * A voice's class as a strip: the sum of its lines, through its filters, gain and pan, and out
- * through its group or as dialogue. `Speech.Voice` makes one.
- *
- * @category models
- */
-export interface VoiceStrip {
-  readonly [StripTypeId]: "voice"
-  /** The voice's key, which names it in the film. */
-  readonly key: string
-  readonly gain: number
-  readonly pan: number
-  readonly filters: ReadonlyArray<WrittenFilter>
-  /** The group its lines go through, unless a line says another. */
-  readonly through: Group<"dialogue"> | undefined
-}
-
-/**
- * A strip's own place in the mix, checked: a gain and a pan a mix keeps, and filters whose knobs keep
- * still, as a strip's own are; changes move them.
- */
-const ownOf = Effect.fnUntraced(function* (who: string, strip: Group | VoiceStrip) {
-  if (!isGain(strip.gain)) {
-    return yield* refuse("gain", `${who} at a gain of ${strip.gain}: a gain is a number from 0 up`)
-  }
-  if (!(Number.isFinite(strip.pan) && strip.pan >= -1 && strip.pan <= 1)) {
-    return yield* refuse("pan", `${who} at a pan of ${strip.pan}: a pan is from -1, left, to 1, right`)
-  }
-  if (levelsOf(strip.filters).some((level) => typeof level !== "number")) {
-    return yield* refuse(
-      "filter",
-      `${who} has a filter whose knob moves: a strip's own filters keep still. Move it with Mix.insert, whose points count from where it starts`,
-    )
-  }
-  const filters = yield* filtersOf(who, strip.filters)
-  return { gain: strip.gain, pan: strip.pan, filters }
-})
-
-/**
- * The voice's class `Speech.Voice` made, which a class extending it inherits from: one voice, however
- * it's named in the film's code.
- */
-const made = (strip: VoiceStrip): VoiceStrip => {
-  if (Object.hasOwn(strip, StripTypeId)) return strip
-  const up: unknown = Object.getPrototypeOf(strip)
-  return isVoiceStrip(up) ? made(up) : strip
-}
-
-const isVoiceStrip = (value: unknown): value is VoiceStrip =>
-  typeof value === "function" && StripTypeId in value && value[StripTypeId] === "voice"
-
-/**
- * A group or a voice as the timing keeps what a change acts on, and what it plays through, checked
- * and noted under its name: another group of one name is a clash, and a gain, a pan or a filter a
- * mix doesn't keep fails, naming it.
- */
-export const stripTarget = Effect.fnUntraced(function* (strip: Group | VoiceStrip) {
-  const recorder = yield* Timeline
-  if (strip[StripTypeId] === "group") {
-    remember(recorder, "group", recorder.groups, strip.name, strip)
-    const target = groupTarget(strip.name)
-    const own = yield* ownOf(`The group "${strip.name}"`, strip)
-    if (!Role.literals.includes(strip.role)) {
-      return yield* refuse(
-        "group",
-        `The group "${strip.name}" goes out as "${String(strip.role)}": a role is ${Role.literals.join(", ")}`,
-      )
-    }
-    recorder.strips.set(targetKey(target), { _tag: "Group", name: strip.name, role: strip.role, ...own })
-    return target
-  }
-  registerVoice(recorder, strip.key, made(strip))
-  const target = voiceTarget(strip.key)
-  const own = yield* ownOf(`The voice "${strip.key}"`, strip)
-  recorder.strips.set(targetKey(target), { _tag: "Voice", voice: strip.key, ...own })
-  return target
-})
-
-/**
- * Where a sound or a clip goes out: as `role`, instead of its own, or `through` a group, as the
- * group's role; one or the other.
- *
- * @category models
- */
-export type Route =
-  | {
-      /** The role it goes out as, instead of its own: a chime that is music in this shot. */
-      readonly role?: Role | undefined
-      readonly through?:
-        | Says<"a role or a group to go through, not both: the group goes out as its own role">
-        | undefined
-    }
-  | {
-      /** The group it goes through, summed with what else does, and out as the group's role. */
-      readonly through: Group | undefined
-      readonly role?: undefined
-    }
-
-/** What a key that can't be given says, in the type error that giving it makes. */
-export type Says<Text extends string> = Text & { readonly "~corte/Says": never }
-
-/**
- * Where a sound goes out: through `through`, checked, as its role, or as `role`, its own unless it
- * says. Both said, it's refused: a group goes out as its own role.
- */
-export const routeOf = Effect.fnUntraced(function* (says: string, options: Route, own: Role) {
-  const { role, through } = options
-  if (through === undefined) return { role: role ?? own }
-  if (typeof through === "string" || role !== undefined) {
-    return yield* refuse(
-      "group",
-      `${says} as ${String(role)} and through a group: it goes out as the group's role, so give one or the other`,
-    )
-  }
-  yield* stripTarget(through)
-  return { role: through.role, group: through.name }
-})
+export const registerGroup = (recorder: Recorder, group: { readonly name: string }) =>
+  remember(recorder, "group", recorder.groups, group.name, group)
 
 /** Notes who plays a voice; another for the same voice, cast again inside the film, is invalid. */
 export const registerCast = Effect.fnUntraced(function* (
@@ -660,114 +380,6 @@ export const invalid = (what: InvalidValueError["what"], detail: string): Effect
     const recorder = yield* Timeline
     if (recorder.invalid === undefined) recorder.invalid = new InvalidValueError({ what, detail, ...(yield* here) })
   })
-
-/**
- * The filters a sound or a line goes through, as the timing keeps them, their knobs' points at the
- * times of `named` where they name one; one that isn't a filter, as a frequency past hearing, fails.
- */
-export const filtersOf = (
-  who: string,
-  filters: ReadonlyArray<WrittenFilter<string>> | undefined,
-  named: PointTimes = new Map(),
-): Effect.Effect<ReadonlyArray<Filter>, InvalidValueError> => {
-  if (filters === undefined) return Effect.succeed([])
-  const resolved: Array<Filter> = []
-  for (const filter of filters) {
-    const done = resolveFilter(filter, who, named)
-    if (typeof done === "string") return refuse("filter", done)
-    resolved.push(done)
-  }
-  return Effect.succeed(resolved)
-}
-
-/**
- * Where a sound, a clip or a line plays in the mix, said where it's placed: `gain`, from 0 up, and
- * `pan`, from -1, left, to 1, right, each a number or an `Envelope` counted from where it starts,
- * its points at a Duration from there or at a point of what it moves by name, `At`, as a sound's
- * `"peak"` or its `"end"`, so they follow it when it's revised; `fadeIn` and `fadeOut` at its edges,
- * before its filters, so a reverb's tail still rings out; and the `filters` it goes through.
- *
- * A gain moves in decibels, so a fade sounds even. Stopped before its end, or a loop whose Scope
- * closes, it fades out over `fadeOut` from there, ringing past the stop. A fade out ends by the
- * film's end at the latest: a score that plays to the end fades over its last `fadeOut`.
- *
- * ```ts
- * import { Easing, Sound } from "corte-video"
- * import { Foley } from "corte-video/kit"
- *
- * // A car going by: in from the left, loudest at its peak, out to the right by its end.
- * export const by = Sound.play(Foley.whoosh({ length: "2 seconds" }), {
- *   pan: [["start", -1], ["end", 1, Easing.easeInOut]],
- *   gain: [["start", 0.3], ["peak", 1], ["end", 0.3]],
- * })
- * ```
- *
- * @category models
- */
-export interface PlacementOptions<At extends string = never> {
-  /** How loud: 1 as it is, 0 for none. A number, or points over time, which move in decibels. */
-  readonly gain?: Level<At> | undefined
-  /** From -1, left, to 1, right: the middle by default. A number, or points over time. */
-  readonly pan?: Level<At> | undefined
-  /** How long it takes to come in from silence at its start. */
-  readonly fadeIn?: FadeInput | undefined
-  /**
-   * How long it takes to go to silence at its end, or from where it's stopped, ringing past it; by
-   * the film's end at the latest.
-   */
-  readonly fadeOut?: FadeInput | undefined
-  /**
-   * What it goes through before it's mixed, in order: `Futz.radio()`, or filters of your own, whose
-   * knobs may move as its gain does, their points at the same names.
-   */
-  readonly filters?: ReadonlyArray<WrittenFilter<At>> | undefined
-}
-
-/** A placement's place in the mix, as the timing keeps it. */
-export interface Placement {
-  readonly gain: Resolved
-  readonly pan?: Resolved
-  readonly filters: ReadonlyArray<Filter>
-  readonly fadeIn?: ResolvedFade
-  readonly fadeOut?: ResolvedFade
-}
-
-/**
- * A placement's place in the mix, checked: `says` how it plays, as `"thud" plays` or
- * `"film/Narrator" says "Hi."`, and `who` goes through its filters, as `"thud"` or `"Hi."`. A value no
- * mix keeps fails with what it is and what it may be.
- */
-export const placementOf = Effect.fnUntraced(function* (
-  says: string,
-  who: string,
-  options: PlacementOptions<string>,
-  named: PointTimes = new Map(),
-) {
-  const gain = resolve(options.gain ?? 1, gainRange, "a gain", named)
-  if (typeof gain === "string") return yield* refuse("gain", `${says} at ${gain}`)
-  const pan = options.pan === undefined ? undefined : resolve(options.pan, panRange, "a pan", named)
-  if (typeof pan === "string") return yield* refuse("pan", `${says} at ${pan}`)
-  const fadeIn = options.fadeIn === undefined ? undefined : resolveFade(options.fadeIn, "a fade in")
-  if (typeof fadeIn === "string") return yield* refuse("fade", `${says} with ${fadeIn}`)
-  const fadeOut = options.fadeOut === undefined ? undefined : resolveFade(options.fadeOut, "a fade out")
-  if (typeof fadeOut === "string") return yield* refuse("fade", `${says} with ${fadeOut}`)
-  const filters = yield* filtersOf(who, options.filters, named)
-  const placement: Placement = {
-    gain,
-    ...(pan === undefined || pan === 0 ? {} : { pan }),
-    filters,
-    ...(fadeIn === undefined || Duration.isZero(fadeIn.over) ? {} : { fadeIn }),
-    ...(fadeOut === undefined || Duration.isZero(fadeOut.over) ? {} : { fadeOut }),
-  }
-  return placement
-})
-
-/** A gain, when it's one: a number from 0 up. */
-export const gainOf = (gain: number, detail: string): Effect.Effect<number, InvalidValueError> =>
-  isGain(gain) ? Effect.succeed(gain) : refuse("gain", detail)
-
-/** A gain the mix can play: finite and not negative. */
-export const isGain = (gain: number) => Number.isFinite(gain) && gain >= 0
 
 /** A tempo a film can keep: some beats a minute, and a whole number of beats to a bar. */
 export const isTempo = (tempo: { readonly bpm: number; readonly beatsPerBar: number }) =>

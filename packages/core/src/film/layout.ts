@@ -46,10 +46,10 @@ import { settle, neverEnds } from "./settle.ts"
 const longest = Moment.makeUnsafe("6 hours")
 
 /** How much may happen at one instant before the timeline is taken for stuck. */
-export const tasksPerInstant = 100_000
+const tasksPerInstant = 100_000
 
 /** How many times a layout runs a timeline to learn how long its lines last. */
-export const runs = 8
+const maxTakeRuns = 8
 
 /**
  * Lays a film out: runs its timeline in film time, synchronously, and returns when every shot and
@@ -115,9 +115,9 @@ export const run = Effect.fnUntraced(function* <E, R, Failure = never>(
     // a voice isn't asked for takes for nothing. What a run refused after a line it met without its
     // take may be the guess's, timed from it: say the takes and run again.
     if (requests.size === 0 || final(recorder, outcome)) return yield* finish(recorder, outcome, context)
-    if (round === runs) {
+    if (round === maxTakeRuns) {
       return yield* fail(
-        new TakesKeepChangingError({ runs, lines: [...requests.values()].map(({ line }) => line.text) }),
+        new TakesKeepChangingError({ runs: maxTakeRuns, lines: [...requests.values()].map(({ line }) => line.text) }),
       )
     }
     yield* sayRequested(requests, takes)

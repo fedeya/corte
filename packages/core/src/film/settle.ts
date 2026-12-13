@@ -1,9 +1,8 @@
-import * as Duration from "effect/Duration"
 import * as Effect from "effect/Effect"
-import type * as Cut from "../cut.ts"
+import * as TransitionFit from "./transition-fit.ts"
 import { mixProblems } from "../audio/placements.ts"
 import { shotsAt } from "./cut.ts"
-import { endFrame, onLine } from "../time/frames.ts"
+import { onLine } from "../time/frames.ts"
 import { idleChanges } from "../audio/changes.ts"
 import type { OpenShot, Recorder } from "./timeline.ts"
 import {
@@ -16,7 +15,6 @@ import {
   voiceTarget,
   type Problem,
   type Timing,
-  type Transition,
 } from "./timing.ts"
 import * as Moment from "../moment.ts"
 import {
@@ -29,8 +27,6 @@ import {
   ShotOverrunError,
   ShotFailedError,
   ShotUnfinishedError,
-  NothingToTransitionFromError,
-  TransitionTooLongError,
   NoShotsError,
   fail,
 } from "./errors.ts"
@@ -65,11 +61,6 @@ export const settle = Effect.fnUntraced(function* (recorder: Recorder) {
   const shots = recorder.shots.map((shot) => ({ ...shot, end: shot.end ?? shot.start }))
   const ordered = [...shots].sort((a, b) => Moment.Order(a.start, b.start))
   let covered = Moment.zero
-  // Half a shot's transition: centred on its cut, half over each shot.
-  const half = (shot: { readonly transition?: Transition } | undefined) =>
-    shot?.transition === undefined || !Duration.isDuration(shot.transition.over)
-      ? Duration.zero
-      : Duration.divideUnsafe(shot.transition.over, 2)
   for (const [index, shot] of ordered.entries()) {
     if (!Moment.isGreaterThan(shot.end, shot.start)) return yield* fail(new EmptyShotError({ key: shot.key }))
     if (Moment.isGreaterThan(shot.start, covered)) {
@@ -79,26 +70,8 @@ export const settle = Effect.fnUntraced(function* (recorder: Recorder) {
     if (before !== undefined && Moment.isGreaterThan(before.end, shot.start)) {
       return yield* fail(new ShotsOverlapError({ first: before.key, second: shot.key }))
     }
-    if (shot.transition !== undefined && before === undefined) {
-      return yield* fail(new NothingToTransitionFromError({ key: shot.key }))
-    }
-    // A shot covers the second half of its own entrance and the first half of the next one's.
-    const next = ordered[index + 1]
-    // A frame-counted transition is checked on the occupied frames below, including a partial first frame.
-    const entering = half(shot)
-    const leaving = half(next)
-    const length = Moment.distance(shot.start, shot.end)
-    if (Duration.isGreaterThan(Duration.sum(entering, leaving), length)) {
-      return yield* fail(
-        new TransitionTooLongError({
-          key: shot.key,
-          length,
-          entering,
-          leaving,
-          ...(next === undefined || Duration.isZero(leaving) ? {} : { next: next.key }),
-        }),
-      )
-    }
+    const problem = TransitionFit.inTime(shot, ordered[index + 1], before === undefined)
+    if (problem !== undefined) return yield* fail(problem)
     covered = shot.end
   }
   const end = covered
@@ -194,7 +167,7 @@ export const settle = Effect.fnUntraced(function* (recorder: Recorder) {
     listenings: [...recorder.listenings.values()],
   }
   if (timing.requiredFps !== undefined) {
-    const problem = transitionProblem(shotsAt(timing, timing.requiredFps), timing.requiredFps)
+    const problem = TransitionFit.onFrames(shotsAt(timing, timing.requiredFps), timing.requiredFps)
     if (problem !== undefined) return yield* fail(problem)
   }
   problems.push(...mixProblems(timing, recorder.film.nests))
@@ -286,37 +259,4 @@ const overlaps = (lines: ReadonlyArray<Spoken>) => {
     if (before === undefined || Moment.isGreaterThan(line.end, before.end)) last.set(line.voice, line)
   }
   return found
-}
-
-// A transition has to fit the picture even when the shot starts between samples.
-// Check a frame-counted edit at layout, others when a film puts them on frames.
-export const transitionProblem = (shots: ReadonlyArray<Cut.Shot>, fps: Moment.FrameRate) => {
-  const share = (over: Transition["over"] | undefined, incoming: boolean) =>
-    over === undefined
-      ? Duration.zero
-      : Duration.isDuration(over)
-        ? Duration.divideUnsafe(over, 2)
-        : Duration.seconds((incoming ? Math.ceil(over.frames / 2) : Math.floor(over.frames / 2)) / fps)
-  for (const [index, shot] of shots.entries()) {
-    const next = shots[index + 1]
-    const entering = shot.transition
-    const leaving = next?.transition
-    const enteredUntil = entering === undefined ? shot.startFrame : endFrame(entering)
-    const leavingFrom = leaving === undefined ? endFrame(shot) : leaving.startFrame
-    if (
-      enteredUntil > leavingFrom ||
-      (leaving !== undefined &&
-        !Duration.isDuration(leaving.over) &&
-        Math.floor(leaving.over.frames / 2) > shot.durationInFrames)
-    ) {
-      return new TransitionTooLongError({
-        key: shot.key,
-        length: Duration.seconds(shot.durationInFrames / fps),
-        entering: share(entering?.over, true),
-        leaving: share(leaving?.over, false),
-        ...(next?.transition === undefined ? {} : { next: next.key }),
-      })
-    }
-  }
-  return undefined
 }

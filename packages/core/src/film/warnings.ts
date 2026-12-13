@@ -5,7 +5,8 @@ import type { FramedLayout } from "./cut.ts"
 import { describeTarget, InvalidValueError, type Problem, type Timing } from "./timing.ts"
 import * as Moment from "../moment.ts"
 import { seconds, secondsAt } from "./errors.ts"
-import type { Picture } from "./picture.ts"
+import { framesBefore } from "../time/frames.ts"
+import { overlayFrames } from "./shots.ts"
 
 // What the layout says of an overlay no frame shows.
 const neverSeen = (key: string, start: Moment.Moment) =>
@@ -83,42 +84,45 @@ const warningOf = (problem: Problem, cut: Timing, frameOf: (moment: Moment.Momen
       message: `${new InvalidValueError(refused).message}. The timeline caught it and played on without it: give it a value a film keeps, or catch only what you mean to`,
     }),
   })
-// What one cut's layout found likely wrong, at its own moments, on the frames `frameOf` gives them,
-// what runs past its end on `last`; and its overlays no frame shows.
+
+// Zero-length overlays are reported by layout. Positive spans can also
+// disappear when both ends fall in one frame. Use the same bounds as drawing.
 const ownWarnings = (
   timing: Timing,
-  overlays: Picture["overlays"],
+  fps: Moment.FrameRate,
   frameOf: (moment: Moment.Moment) => FrameIndex,
   last: FrameIndex,
-) => [
-  ...timing.problems.map((problem) => warningOf(problem, timing, frameOf, last)),
-  // An overlay on for some time, but within a frame: no frame shows it.
-  ...overlays
-    .filter(({ overlay, first, last }) => first === last && Moment.isLessThan(overlay.start, overlay.end))
-    .map(({ overlay }) => ({ frame: frameOf(overlay.start), message: neverSeen(overlay.key, overlay.start) })),
-]
+) => {
+  const warnings = timing.problems.map((problem) => warningOf(problem, timing, frameOf, last))
+  const cut = { end: timing.end, fps, durationInFrames: framesBefore(timing.end, fps) }
+  for (const overlay of timing.overlays) {
+    if (!Moment.isLessThan(overlay.start, overlay.end)) continue
+    const span = overlayFrames(overlay, cut)
+    if (span.first === span.last) {
+      warnings.push({ frame: frameOf(overlay.start), message: neverSeen(overlay.key, overlay.start) })
+    }
+  }
+  return warnings
+}
+
 // What a cut, the film's or a nest's, found likely wrong, on its own frames, and what each nest it
 // places at any depth found, in the nest's own time, on the frame its first placement plays it on.
 // The film's also tells what a nest it never plays found, on its first frame.
 export const warningsOf = (
-  layout: FramedLayout,
-  picture: Picture,
+  layout: Pick<FramedLayout, "timing" | "nests">,
   played: ReturnType<typeof Nests.firstPlayed>,
   fps: Moment.FrameRate,
-  nestPictures: ReadonlyMap<string, Picture>,
 ) => {
-  const last = FrameIndex.make(Math.max(0, picture.durationInFrames - 1))
+  const last = FrameIndex.make(Math.max(0, framesBefore(layout.timing.end, fps) - 1))
   const frameOf = (moment: Moment.Moment) => FrameIndex.make(Math.min(last, Math.max(0, Moment.toFrame(moment, fps))))
   const first = FrameIndex.make(0)
   const inNests = [...layout.nests].flatMap(([name, { timing }]) => {
-    const nested = nestPictures.get(name)
-    if (nested === undefined) return []
     const toFilm = played.get(name)
     const inNest = (moment: Moment.Moment) => (toFilm === undefined ? first : frameOf(toFilm(moment)))
-    return ownWarnings(timing, nested.overlays, inNest, inNest(timing.end)).map((warning) => ({
+    return ownWarnings(timing, fps, inNest, inNest(timing.end)).map((warning) => ({
       frame: warning.frame,
       message: `In the nest "${name}", in its own time: ${warning.message}`,
     }))
   })
-  return [...ownWarnings(layout.timing, picture.overlays, frameOf, last), ...inNests]
+  return [...ownWarnings(layout.timing, fps, frameOf, last), ...inNests]
 }

@@ -12,7 +12,12 @@ import * as Assets from "../assets/assets.ts"
 import * as Laying from "../layout/layout.ts"
 import type * as Scene from "../scene.ts"
 import { DuplicateNameError, fail } from "./errors.ts"
-import { run, runs, tasksPerInstant } from "./layout.ts"
+import { run } from "./layout.ts"
+
+// A replay can discover a file per pass. Bound both a stalled sequence and
+// the total work of a timeline that keeps making progress without finishing.
+const maxStalledPasses = 8
+const maxFilePasses = 100_000
 
 // Replaying a timeline can discover more files. Keep requests local to this
 // preparation, then use the same loaded assets when drawing the film and its nests.
@@ -44,7 +49,7 @@ export const loadTimeline = Effect.fnUntraced(function* <E, R>(
     used.clear()
     passes++
     for (const file of requested.values()) {
-      if (stalled >= runs || passes > tasksPerInstant) {
+      if (stalled >= maxStalledPasses || passes > maxFilePasses) {
         return yield* fail(
           new InvalidValueError({
             what: Assets.isSoundFile(file) ? "sound" : Assets.isVideoFile(file) ? "footage" : "shot",

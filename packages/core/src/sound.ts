@@ -15,6 +15,8 @@ import * as Listening from "./audio/listening.ts"
 import { rangeOf, rateOf, type Range, type ExactOptions } from "./film/play-range.ts"
 import * as Span from "./time/span.ts"
 import { InvalidValueError, type Role } from "./film/timing.ts"
+import * as Playback from "./audio/playback.ts"
+import * as Routing from "./audio/routing.ts"
 import * as Timeline from "./film/timeline.ts"
 import * as Moment from "./moment.ts"
 import * as Assets from "./assets/assets.ts"
@@ -401,10 +403,10 @@ export interface Playing<P extends string> {
  *
  * @category models
  */
-export type PlayOptions<P extends string> = PlayRange & { readonly length?: Moment.Span } & Timeline.PlacementOptions<
+export type PlayOptions<P extends string> = PlayRange & { readonly length?: Moment.Span } & Routing.PlacementOptions<
     Point<P>
   > &
-  Timeline.Route & {
+  Routing.Route & {
     /** The point that plays now: the clip's start by default, its end, or a named point within it. */
     readonly sync?: Point<P> | undefined
     /** From now, negative for a sound that leads into a cut. */
@@ -532,8 +534,8 @@ const playSound = Effect.fnUntraced(function* <P extends string>(sound: Sound<P>
     return yield* Timeline.refuse("sound", `"${sound.name}" plays on "${options.sync}", ${synced}`)
   }
   const offset = options.offset === undefined ? Duration.zero : yield* offsetFrom(sound, options.offset)
-  const placement = yield* Timeline.placementOf(`"${sound.name}" plays`, `"${sound.name}"`, options, named)
-  const route = yield* Timeline.routeOf(`"${sound.name}" plays`, options, sound.role)
+  const placement = yield* Routing.placementOf(`"${sound.name}" plays`, `"${sound.name}"`, options, named)
+  const route = yield* Routing.routeOf(`"${sound.name}" plays`, options, sound.role)
   Timeline.registerSound(recorder, sound)
   const here = yield* Timeline.now
   const start = Moment.subtract(Moment.add(here, offset), synced)
@@ -561,7 +563,7 @@ const playSound = Effect.fnUntraced(function* <P extends string>(sound: Sound<P>
     }
     return Moment.add(start, range.at(Duration.toSeconds(found)))
   }
-  const { stop, ended, untilOrStopped, endsAt } = yield* Timeline.playback(record, start, end)
+  const { stop, ended, untilOrStopped, endsAt } = yield* Playback.start(record, start, end)
   const playing: Playing<P> = {
     start,
     end,
@@ -580,7 +582,7 @@ const playSound = Effect.fnUntraced(function* <P extends string>(sound: Sound<P>
     },
     onsets: (options = {}) => onsetsPlaced(sound, options.hz, start, range),
   }
-  Timeline.registerListenable(playing, { _tag: "Sound", recorder, record })
+  Playback.registerListenable(playing, { _tag: "Sound", recorder, record })
   return playing
 })
 
@@ -594,7 +596,7 @@ const onsetsPlaced = Effect.fnUntraced(function* (
   start: Moment.Moment,
   clip: Range,
 ) {
-  const range = hz === undefined ? Listening.audible : yield* Timeline.hzOf("sound", hz)
+  const range = hz === undefined ? Listening.audible : yield* Playback.hzOf("sound", hz)
   const { rate } = clip
   const key = `${rate} ${range.from}-${range.to}`
   const known = ownOnsets.get(sound) ?? new Map<string, ReadonlyArray<number>>()
@@ -651,8 +653,8 @@ export interface Looping {
  *
  * @category models
  */
-export type LoopOptions = Timeline.PlacementOptions<"start"> &
-  Timeline.Route & {
+export type LoopOptions = Routing.PlacementOptions<"start"> &
+  Routing.Route & {
     /** How many of its seconds it plays a film second, from 0.1 to 10, as `play`'s `rate`. */
     readonly rate?: number | undefined
   }
@@ -689,13 +691,13 @@ const loopSound = Effect.fnUntraced(function* (sound: Sound, options: LoopOption
   }
   const rate = yield* rateOf("sound", `"${sound.name}"`, options.rate)
   // Its points may name its start; it has no end until its Scope closes, and its own points repeat.
-  const placement = yield* Timeline.placementOf(
+  const placement = yield* Routing.placementOf(
     `"${sound.name}" loops`,
     `"${sound.name}"`,
     options,
     new Map([["start", Duration.zero]]),
   )
-  const route = yield* Timeline.routeOf(`"${sound.name}" loops`, options, sound.role)
+  const route = yield* Routing.routeOf(`"${sound.name}" loops`, options, sound.role)
   Timeline.registerSound(recorder, sound)
   const start = yield* Timeline.now
   const record: Timeline.OpenSound = {
@@ -709,15 +711,15 @@ const loopSound = Effect.fnUntraced(function* (sound: Sound, options: LoopOption
     ...(rate === 1 ? {} : { rate }),
   }
   recorder.sounds.push(record)
-  Timeline.inGroup(recorder, record)
+  Playback.inGroup(recorder, record)
   const stop = Effect.map(Timeline.now, (stopped) => {
     if (record.end !== undefined) return
     record.end = stopped
-    const rung = Timeline.ringsTo(record, stopped, undefined)
+    const rung = Playback.ringsTo(record, stopped, undefined)
     if (rung !== undefined) record.ringsTo = rung
   })
   yield* Effect.addFinalizer(() => stop.pipe(Effect.provideService(Timeline.Timeline, recorder)))
   const looping: Looping = { [LoopTypeId]: LoopTypeId, start, stop }
-  Timeline.registerListenable(looping, { _tag: "Sound", recorder, record })
+  Playback.registerListenable(looping, { _tag: "Sound", recorder, record })
   return looping
 })

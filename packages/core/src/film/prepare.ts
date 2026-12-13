@@ -170,7 +170,7 @@ export const prepare = Effect.fnUntraced(function* <E, R>(
       shots: timing.shots,
       layout,
       captions: cues,
-      warnings: warningsOf(layout, picture, played, fps, nestPictures),
+      warnings: warningsOf(layout, played, fps),
       [Internal.StillId]: (...args) => bind(Effect.flatMap(still(...args), withNests)),
       [Internal.NestsId]: nestFilms,
       [Internal.UnnestedId]: (frame) => bind(picture.withOverlays(frame)),

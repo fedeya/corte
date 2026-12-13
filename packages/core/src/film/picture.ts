@@ -18,7 +18,7 @@ import * as Clock from "../time/clock.ts"
 import * as Moment from "../moment.ts"
 import * as Scene from "../scene.ts"
 import { ShotBetweenFramesError, fail } from "./errors.ts"
-import { transitionProblem } from "./settle.ts"
+import * as TransitionFit from "./transition-fit.ts"
 
 // A cut's picture, the film's or a nest's: its shots on the frames they're on, through their
 // transitions, and the overlays on at each frame over them, drawn at its size.
@@ -49,7 +49,7 @@ export const pictureOf = Effect.fnUntraced(function* (
     }
   }
   if (timing.requiredFps === undefined) {
-    const problem = transitionProblem(ordered, fps)
+    const problem = TransitionFit.onFrames(ordered, fps)
     if (problem !== undefined) return yield* fail(problem)
   }
 
@@ -206,7 +206,7 @@ export const pictureOf = Effect.fnUntraced(function* (
       return over(picture, on, frame)
     })
 
-  return { timing, shots, overlays, drawShot, withOverlays, viewport, durationInFrames }
+  return { timing, shots, drawShot, withOverlays, viewport, durationInFrames }
 })
 
 export type Picture = Effect.Success<ReturnType<typeof pictureOf>>

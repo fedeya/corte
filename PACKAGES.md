@@ -79,6 +79,9 @@ start with the stage that owns the decision.
 - [make](packages/core/src/film/make.ts) defines the film from its inputs.
   [record](packages/core/src/film/record.ts) registers shots and overlays on the
   current [timeline](packages/core/src/film/timeline.ts).
+- [playback](packages/core/src/audio/playback.ts) starts and stops sounds, clips
+  and lines. [routing](packages/core/src/audio/routing.ts) checks their levels,
+  filters and paths through the mix.
 - [layout](packages/core/src/film/layout.ts) runs the timeline and its nested cuts.
   [settle](packages/core/src/film/settle.ts) closes placements and checks the result.
   [timing](packages/core/src/film/timing.ts) defines the data that Cut, the mix and
@@ -86,12 +89,14 @@ start with the stage that owns the decision.
 - [prepare](packages/core/src/film/prepare.ts) assembles a prepared film for each cut.
   [resources](packages/core/src/film/resources.ts) handles file requests during replay
   and font requests while drawing.
-- [picture](packages/core/src/film/picture.ts) combines shots, transitions and overlays.
+- [transition-fit](packages/core/src/film/transition-fit.ts) checks transitions in
+  film time and again on the frames they occupy.
+  [picture](packages/core/src/film/picture.ts) combines shots, transitions and overlays.
   [still](packages/core/src/film/still.ts) selects a single shot. Both paths use
   [draw-nests](packages/core/src/film/draw-nests.ts) to place nested frames.
 - [errors](packages/core/src/film/errors.ts) describes why layout or preparation
-  failed. [warnings](packages/core/src/film/warnings.ts) locates problems on the
-  frames of a film that can still play.
+  failed. [warnings](packages/core/src/film/warnings.ts) uses the timing of each
+  cut to locate problems on the frames of a film that can still play.
 
 ## How the packages fit together
 

@@ -7,6 +7,8 @@ import { isNest, type Nest } from "./film/nest.ts"
 import { rangeOf, type Range, type ExactOptions } from "./film/play-range.ts"
 import { durationOf } from "./time/span.ts"
 import type { InvalidValueError } from "./film/timing.ts"
+import * as Playback from "./audio/playback.ts"
+import * as Routing from "./audio/routing.ts"
 import * as Timeline from "./film/timeline.ts"
 import * as Moment from "./moment.ts"
 import * as Assets from "./assets/assets.ts"
@@ -64,7 +66,7 @@ export interface Playing extends Clip {
  *
  * @category models
  */
-export type PlayOptions = PlayRange & Timeline.PlacementOptions<"start" | "end"> & Timeline.Route
+export type PlayOptions = PlayRange & Routing.PlacementOptions<"start" | "end"> & Routing.Route
 
 /**
  * Which part of a nest plays and how, as a video's: from its time `from` to its time `to`, or for
@@ -76,7 +78,7 @@ export type PlayOptions = PlayRange & Timeline.PlacementOptions<"start" | "end">
  * @category models
  */
 export type NestPlayOptions = PlayRange &
-  Timeline.PlacementOptions<"start" | "end"> & {
+  Routing.PlacementOptions<"start" | "end"> & {
     /** None: the nest's mix goes out a stem for each of its roles, so its dialogue is still dialogue. */
     readonly role?: undefined
     /** None: the nest's groups are its own, mixed inside it before its stems come out. */
@@ -229,7 +231,7 @@ const playNest = Effect.fnUntraced(function* (nest: Nest<unknown>, options: Play
   // As long as the film laid it out, whatever the value given says.
   const range = yield* rangeOf("footage", name, Moment.toSeconds(laidOut.timing.end), options)
   const { from, rate } = range
-  const mixed = yield* Timeline.placementOf(`${name} plays its sound`, name, options, range.points)
+  const mixed = yield* Routing.placementOf(`${name} plays its sound`, name, options, range.points)
   const start = yield* Timeline.now
   const end = Moment.add(start, range.length)
   const placement: Timeline.OpenNest = {
@@ -243,7 +245,7 @@ const playNest = Effect.fnUntraced(function* (nest: Nest<unknown>, options: Play
   recorder.placements.push(placement)
   recorder.film.placed.add(nest.name)
   const made = yield* playing(nest.name, start, end, range, placement)
-  Timeline.registerListenable(made, { _tag: "Nest", recorder, placement })
+  Playback.registerListenable(made, { _tag: "Nest", recorder, placement })
   return made
 })
 
@@ -253,9 +255,9 @@ const playVideo = Effect.fnUntraced(function* (video: Assets.VideoFile, options:
   const name = `"${video.name}"`
   const range = yield* rangeOf("footage", name, decoded.seconds, options)
   const { from, rate } = range
-  const placement = yield* Timeline.placementOf(`${name} plays its sound`, name, options, range.points)
+  const placement = yield* Routing.placementOf(`${name} plays its sound`, name, options, range.points)
   // Its sound goes out as effects unless it says.
-  const route = yield* Timeline.routeOf(`${name} plays its sound`, options, "effects")
+  const route = yield* Routing.routeOf(`${name} plays its sound`, options, "effects")
   const start = yield* Timeline.now
   const end = Moment.add(start, range.length)
   // Its sound, when it has one: placed as a sound is, in the video's samples, at its rate.
@@ -278,7 +280,7 @@ const playVideo = Effect.fnUntraced(function* (video: Assets.VideoFile, options:
     recorder.sounds.push(record)
   }
   const made = yield* playing(video.name, start, end, range, record)
-  Timeline.registerListenable(
+  Playback.registerListenable(
     made,
     record === undefined ? { _tag: "Silent", recorder, name: video.name } : { _tag: "Sound", recorder, record },
   )
@@ -294,7 +296,7 @@ const playing = Effect.fnUntraced(function* (
   range: Range,
   record: Timeline.OpenSound | Timeline.OpenNest | undefined,
 ) {
-  const { stop, ended } = yield* Timeline.playback(record, start, end)
+  const { stop, ended } = yield* Playback.start(record, start, end)
   yield* Effect.addFinalizer(() => stop)
   const made: Playing = {
     video,
