@@ -23,6 +23,7 @@
 use napi::bindgen_prelude::Error;
 
 mod api;
+mod attributes;
 mod frame;
 mod gpu;
 mod layout;

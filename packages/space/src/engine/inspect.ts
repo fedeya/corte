@@ -1,3 +1,5 @@
+import { build } from "@corte/geometry/internal/build"
+import { checkColumns, describeShader } from "./attributes.ts"
 import { drawnPixelated } from "./resources.ts"
 import { bindingOf, runsOf, materialOver, finishOf } from "./surfaces.ts"
 import * as Groups from "./groups.ts"
@@ -131,7 +133,14 @@ export const inspectWorld =
       if (Result.isFailure(lights)) poseIssues.push(lights.failure)
       else importedLights = lights.success
     }
-    const visit = (things: World["things"], path: string, parent: number, visible: number, placements: Pass.Path) => {
+    const visit = (
+      things: World["things"],
+      path: string,
+      parent: number,
+      visible: number,
+      placements: Pass.Path,
+      instanceCount = 1,
+    ) => {
       things.forEach((thing, index) => {
         const at = `${path}[${index}]`
         if ("mesh" in thing) {
@@ -167,8 +176,22 @@ export const inspectWorld =
             for (const surface of inspectSurfaces(thing, mesh, nodes, at, visible, optics)) {
               const { call, layer } = bindingOf(thing, surface)
               if (call) {
+                let vertices = mesh ? mesh.positions.length / 3 : undefined
+                // Text tessellation needs the loaded font and runs in the renderer.
+                if (
+                  typeof shape !== "string" &&
+                  shape.kind !== "text" &&
+                  call.attributes?.some((a) => a.step === "vertex")
+                ) {
+                  try {
+                    vertices = build(shape).positions.length / 3
+                  } catch (error) {
+                    throw new Space.InvalidPartError({ at, field: "mesh", named: shape.kind, issue: String(error) })
+                  }
+                }
+                checkColumns(call, at, instanceCount, vertices)
                 shaders.push({
-                  ...call,
+                  ...describeShader(call),
                   at,
                   copies: visible,
                   ...(layer ? { layer } : {}),
@@ -204,6 +227,7 @@ export const inspectWorld =
             copies,
             visible * Groups.visibleCopies(thing),
             Pass.under(placements, thing),
+            thing.placements?.length ?? instanceCount,
           )
         } else {
           const counts = variantCounts(thing.placements, parent)
@@ -216,6 +240,7 @@ export const inspectWorld =
               counts.get(name) ?? 0,
               visible * (active.get(name) ?? 0),
               Pass.under(placements, thing, name),
+              thing.placements.length,
             ),
           )
         }
@@ -226,7 +251,7 @@ export const inspectWorld =
       visit(world.things, "things", 1, 1, Pass.root)
       world.post?.forEach((call, i) => {
         const at = "post[" + i + "]"
-        shaders.push({ ...call, at, copies: 1 })
+        shaders.push({ ...describeShader(call), at, copies: 1 })
         paints({}, at, call)
         graph.bind(call, shaders.length, undefined, at, "post")
       })

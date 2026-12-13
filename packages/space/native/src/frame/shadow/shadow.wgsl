@@ -17,12 +17,14 @@ struct Caster {
   @location(3) world: vec3f,
   @location(4) normal: vec3f,
   @location(5) tint: vec4f,
+  // @film-fields
 }
 
 @vertex
 fn vs_shadow(vertex: Vertex, instance: Instance) -> Caster {
   var out: Caster;
   let placed = place(vertex, instance);
+  // @film-varyings
   out.world = placed.position;
   out.normal = placed.normal;
   out.clip = cast_from.view_proj * vec4<f32>(placed.position, 1.0);

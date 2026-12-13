@@ -27,9 +27,21 @@ const Output = Schema.Struct({
   channel: Schema.Literals(["color", "normal", "depth", "mask"]),
   layer: Schema.optionalKey(Schema.NonEmptyString),
 })
+export const Attribute = Schema.Struct({
+  step: Schema.Literals(["instance", "vertex"]),
+  size: Schema.Literals([1, 2, 3, 4]),
+})
+const Column = Schema.Struct({
+  ...Attribute.fields,
+  name: Schema.NonEmptyString,
+  values: Schema.Array(
+    Schema.Finite.check(Schema.makeFilter((n) => Number.isFinite(Math.fround(n)) || "Expected a finite GPU value")),
+  ),
+})
 export const BoundShader = Schema.Struct({
   name: Schema.NonEmptyString,
   params: Schema.Record(Schema.String, Value),
+  attributes: Schema.optionalKey(Schema.Array(Column)),
   inputs: Schema.Record(Schema.String, Schema.NonEmptyString),
   roles: Schema.Record(Schema.String, Role),
   maxDisplacement: Schema.Finite.check(Schema.isGreaterThanOrEqualTo(0)),
@@ -43,6 +55,7 @@ export interface Definition {
   readonly roles: Roles
   readonly params: ReadonlyArray<readonly [string, number]>
   readonly inputs: ReadonlyArray<string>
+  readonly attributes?: ReadonlyArray<typeof Attribute.Type & { readonly name: string }>
   readonly post?: string
   readonly vertex?: string
   readonly surface?: string

@@ -50,20 +50,21 @@ pub struct PreparedFrame {
     pub(crate) world: String,
     pub(crate) instances: Vec<Instance>,
     pub(crate) palette: Vec<f32>,
+    pub(crate) attributes: Vec<std::sync::Arc<[f32]>>,
 }
 
 /// Validates and copies world frames for off-thread rendering in `Stage::render_cpu` / `render_metal`.
-pub fn prepare_frames(frames: Vec<(String, &[f32], &[f32])>) -> Result<Vec<PreparedFrame>> {
+pub fn prepare_frames(frames: Vec<(String, &[f32], &[f32], Vec<&[f32]>)>) -> Result<Vec<PreparedFrame>> {
     if frames.is_empty() {
         return Err(failure("every world needs its instances and its palette"));
     }
     frames
         .into_iter()
-        .map(|(world, rows, palette)| {
+        .map(|(world, rows, palette, attributes)| {
             let instances = bytemuck::try_cast_slice::<f32, Instance>(rows)
                 .map(<[Instance]>::to_vec)
                 .map_err(|_| failure(format!("instances come {INSTANCE_FLOATS} floats a thing; a world has {}", rows.len())))?;
-            Ok(PreparedFrame { world, instances, palette: palette.to_vec() })
+            Ok(PreparedFrame { world, instances, palette: palette.to_vec(), attributes: attributes.into_iter().map(std::sync::Arc::from).collect() })
         })
         .collect()
 }
@@ -76,7 +77,7 @@ pub(crate) fn parse_exposures(frames: &[PreparedFrame]) -> Result<Vec<Exposure>>
         .iter()
         .map(|frame| {
             let world = serde_json::from_str::<World>(&frame.world).map_err(|error| failure(format!("A world the renderer can't read: {error}")))?;
-            Ok(Exposure { world, instances: frame.instances.clone(), palette: frame.palette.clone() })
+            Ok(Exposure { world, instances: frame.instances.clone(), palette: frame.palette.clone(), attributes: frame.attributes.clone() })
         })
         .collect()
 }
@@ -104,6 +105,7 @@ pub(crate) struct Exposure {
     pub(crate) world: World,
     pub(crate) instances: Vec<Instance>,
     pub(crate) palette: Vec<f32>,
+    pub(crate) attributes: Vec<std::sync::Arc<[f32]>>,
 }
 
 pub(crate) fn pass<'a>(encoder: &'a mut wgpu::CommandEncoder, label: &str, target: &'a wgpu::TextureView, load: wgpu::LoadOp<wgpu::Color>) -> wgpu::RenderPass<'a> {
@@ -437,8 +439,9 @@ impl Stage {
             None => None,
         };
         let sky = picture.map_or(&gpu.no_sky, |(_, staged)| &staged.resources);
+        targets.attributes.update(gpu, &exposure.attributes)?;
         let outputs = gpu.passes.cameras.bind(world, targets)?;
-        let calls = self.bind_shaders(gpu, world, &materials, frame_materials, &outputs)?;
+        let calls = self.bind_shaders(gpu, world, &materials, frame_materials, &outputs, &targets.attributes)?;
         let scene = Scene::new(gpu, exposure, &meshes, &materials, frame_materials, sky, &calls);
         let frame = uniform::frame(world, picture, targets.size.width, targets.size.height, exposures);
         let view = scene.view(&frame, targets);

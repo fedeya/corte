@@ -47,7 +47,7 @@ fn transmitted(in: Lit, shaded: Shaded, original: vec4f) -> vec4f {
 
 @fragment
 fn fs_transmission(in: Lit, @builtin(front_facing) front: bool) -> @location(0) vec4f {
-  let alpha = clear_alpha_of(textureSample(albedo_map, albedo_sampler, in.uv) * in.vertex_alpha);
+  let alpha = clear_alpha_of(textureSample(albedo_map, albedo_sampler, in.uv) * in.coat.z);
   if (alpha <= 0.0) { discard; }
   let shaded = illuminate(in, front);
   let layer = composite(in, shaded, alpha);

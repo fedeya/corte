@@ -257,6 +257,7 @@ pub struct SpaceWorldFrame {
     pub json: String,
     pub rows: Float32Array,
     pub palette: Float32Array,
+    pub attributes: Option<Vec<Float32Array>>,
 }
 
 #[napi(object)]
@@ -287,7 +288,7 @@ fn prepared_spaces(
             let frames = corte_space::prepare_frames(
                 draw.frames
                     .iter()
-                    .map(|frame| (frame.json.clone(), frame.rows.as_ref(), frame.palette.as_ref()))
+                    .map(|frame| (frame.json.clone(), frame.rows.as_ref(), frame.palette.as_ref(), frame.attributes.iter().flatten().map(|v| v.as_ref()).collect()))
                     .collect(),
             )?;
             Ok(PreparedSpace { stage, frames })

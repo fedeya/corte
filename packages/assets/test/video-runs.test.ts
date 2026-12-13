@@ -49,8 +49,8 @@ const clipFile = Effect.fnUntraced(function* () {
 interface Decoders {
   /** Where each decoder started, in seconds. */
   readonly seeks: Array<number>
-  /** Bytes of frames read from the decoders. */
-  bytes: number
+  /** Bytes pulled from each stdout and the size of its last pull. */
+  readonly reads: Array<{ bytes: number; last: number }>
   live: number
   most: number
   readonly handles: Array<ChildProcessSpawner.ChildProcessHandle>
@@ -59,10 +59,12 @@ interface Decoders {
 // A spawner that counts the clip's decoders, how many run at once and what they gave.
 const counting = Effect.gen(function* () {
   const actual = yield* ChildProcessSpawner.ChildProcessSpawner
-  const decoders: Decoders = { seeks: [], bytes: 0, live: 0, most: 0, handles: [] }
+  const decoders: Decoders = { seeks: [], reads: [], live: 0, most: 0, handles: [] }
   const spawner = ChildProcessSpawner.make((command) => {
     if (command._tag !== "StandardCommand" || !command.args.includes("-noaccurate_seek")) return actual.spawn(command)
     decoders.seeks.push(Number(command.args[command.args.indexOf("-ss") + 1]))
+    const read = { bytes: 0, last: 0 }
+    decoders.reads.push(read)
     decoders.live++
     decoders.most = Math.max(decoders.most, decoders.live)
     return actual.spawn(command).pipe(
@@ -72,9 +74,11 @@ const counting = Effect.gen(function* () {
         ChildProcessSpawner.makeHandle({
           ...handle,
           stdout: handle.stdout.pipe(
-            Stream.tap((chunk) =>
+            Stream.mapArrayEffect((chunks) =>
               Effect.sync(() => {
-                decoders.bytes += chunk.byteLength
+                read.last = chunks.reduce((sum, chunk) => sum + chunk.byteLength, 0)
+                read.bytes += read.last
+                return chunks
               }),
             ),
           ),
@@ -130,9 +134,12 @@ describe("Runs of a clip read at once", () => {
           expect(read.map(({ index }) => index)).toEqual(frames)
           expect(read.every(({ rgba }, i) => Buffer.compare(rgba, expected[i] ?? new Uint8Array()) === 0)).toBe(true)
           expect([...decoders.seeks].sort((a, b) => a - b)).toEqual([0, 4, 8, 12])
-          // Each frame decoded once, give or take what a pipe holds ahead of the one asked for.
-          expect(decoders.bytes / stride).toBeGreaterThanOrEqual(400)
-          expect(decoders.bytes / stride).toBeLessThanOrEqual(404)
+          // A pipe can deliver several frames at once. Each run must stop on
+          // the very pull that completes its last requested frame.
+          for (const { bytes, last } of decoders.reads) {
+            expect(bytes - last).toBeLessThan(100 * stride)
+            expect(bytes).toBeGreaterThanOrEqual(100 * stride)
+          }
         }
       }).pipe(Effect.scoped, Effect.provide(services)),
     120_000,
@@ -173,7 +180,7 @@ describe("Runs of a clip read at once", () => {
         const clip = yield* load(file, spawner)
         // Interrupted once its decoder has given some of the frames before it.
         const fiber = yield* Effect.forkChild(clip.frameAt(at(449)))
-        while (decoders.bytes < stride * 5) yield* Effect.yieldNow
+        while ((decoders.reads[0]?.bytes ?? 0) < stride * 5) yield* Effect.yieldNow
         yield* Fiber.interrupt(fiber)
         expect(decoders.live).toBe(0)
         const frame = yield* clip.frameAt(at(430))

@@ -62,6 +62,7 @@ interface Lamp {
 
 interface ShaderCall {
   program: number
+  attributes: Array<number>
   params: Array<number>
   inputs: Array<number>
   texture: number

@@ -364,7 +364,10 @@ export const source = <
       const faces = yield* Faces
       const gpu = yield* current
       const open = Gpu.stage(gpu, name, loaded, pictures, reliefs, held, allRound, frames, roles, programs, shaders)
-      let draw = yield* open
+      // A film registers its resources as the view builds. Inspection needs the
+      // loaded meshes, but only a draw needs a device. Fixed sources stage
+      // their declared resources during preparation as before.
+      let draw = build === undefined ? yield* open : undefined
       const lock = yield* Semaphore.make(1)
       let dirty = false
       let addsTextures = false
@@ -448,24 +451,24 @@ export const source = <
           shapes = shapesIn(world)
           if (base !== undefined) templates.set(base, shapes)
         }
-        if (!dirty && shapes.size === 0) {
+        if (draw && !dirty && shapes.size === 0) {
           usesInputs ||= live
           return draw
         }
         const required = shapes
         return yield* lock.withPermits(1)(
           Effect.gen(function* () {
-            if (dirty && !(usesInputs && addsTextures)) {
-              yield* draw.sync()
+            const previous = draw
+            if (previous && dirty && !(usesInputs && addsTextures)) {
+              yield* previous.sync()
               dirty = false
               addsTextures = false
             }
-            if (!dirty && Array.from(required.keys()).every((key) => draw.shapes.has(key))) {
+            if (previous && !dirty && Array.from(required.keys()).every((key) => previous.shapes.has(key))) {
               usesInputs ||= live
-              return draw
+              return previous
             }
-            const previous = draw
-            if (dirty || bytes >= 64 * 1024 * 1024 || draw.shapes.size >= 256) {
+            if (!draw || dirty || bytes >= 64 * 1024 * 1024 || draw.shapes.size >= 256) {
               draw = yield* open
               dirty = false
               addsTextures = false
@@ -475,7 +478,7 @@ export const source = <
             usesInputs ||= live
             for (const [key, shape] of required) {
               if (draw.shapes.has(key)) continue
-              const mesh = previous.shapes.get(key)?.mesh ?? (yield* construct(shape))
+              const mesh = previous?.shapes.get(key)?.mesh ?? (yield* construct(shape))
               yield* draw.upload(key, mesh)
               bytes += (mesh.positions.length / 3) * 24 * 4 + mesh.triangles.byteLength
             }
@@ -498,7 +501,7 @@ export const source = <
             ),
           ),
       }
-      if (draw.bind !== undefined) {
+      if (!draw || draw.bind !== undefined) {
         nativeSpaceBinders.set(drawer, (size, input, inputNames) =>
           (check === undefined ? shot(input) : Effect.andThen(check(inputNames), shot(input))).pipe(
             Effect.flatMap((world) =>

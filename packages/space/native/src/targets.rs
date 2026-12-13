@@ -55,10 +55,14 @@ impl Pool {
     }
 
     /// A failed draw gives back its reservation too, but drops its targets.
-    pub(crate) fn give(&self, targets: Targets, succeeded: bool) {
+    pub(crate) fn give(&self, mut targets: Targets, succeeded: bool) {
         if let Ok(mut state) = self.state.lock() {
             state.release(targets.size);
             if succeeded {
+                // Keep the total idle column cache bounded, even across many render sizes.
+                if targets.attributes.bytes() > TARGET_BYTES / MAX_CACHED_SETS as u64 {
+                    targets.attributes = Default::default();
+                }
                 state.free.push(targets);
                 if state.free.len() > MAX_CACHED_SETS {
                     state.free.remove(0);
@@ -113,6 +117,7 @@ impl Size {
 
 pub(crate) struct Targets {
     pub(crate) size: Size,
+    pub(crate) attributes: crate::attributes::Columns,
     /// What the solid things draw: their color, normals and depths, with `size.samples` samples a
     /// pixel, and the depth they're tested against.
     pub(crate) color: wgpu::TextureView,
@@ -230,6 +235,7 @@ impl Targets {
         };
         Self {
             size,
+            attributes: Default::default(),
             color: view(sampled("color", COLOR, drawn)),
             drawn_normal,
             drawn_depth,

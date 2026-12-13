@@ -56,6 +56,9 @@ export const captureShader = Effect.fnUntraced(function* (
   return {
     name,
     params,
+    ...(program.attributes
+      ? { attributes: program.attributes.map((field) => ({ ...field, values: call.attributes[field.name] })) }
+      : {}),
     inputs: Object.fromEntries(maps),
     roles: program.roles,
     maxDisplacement,

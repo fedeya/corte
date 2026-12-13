@@ -720,6 +720,44 @@ export const mask = Space.tags.box.material(Wipe.with({ progress: 0.4 }, {
 }))
 ```
 
+#### Attributes that vary across vertices and copies
+
+A field of grass can share a mesh and a material. Give each blade a phase and each vertex a flexibility. The two top corners can bend while the bottom corners stay planted.
+
+```ts
+import { Space } from "corte-video"
+import { Schema } from "effect"
+
+const Wind = Space.shader("Wind", {
+  params: Schema.Struct({ time: Schema.Finite }),
+  attributes: {
+    phase: { step: "instance", size: 1 },
+    flex: { step: "vertex", size: 1 },
+  },
+  vertex: {
+    maxDisplacement: (_, { flex }) => flex.reduce((peak, n) => Math.max(peak, Math.abs(n)), 0),
+    wgsl: "vertex.position.x += attributes.flex * sin(params.time + attributes.phase);",
+  },
+})
+
+const blades = [{ x: -1, phase: 0 }, { x: 0, phase: 1 }, { x: 1, phase: 2 }]
+const h = Space.tags
+export const meadow = (time: number) => h.instances
+  .placements(blades.map(({ x }): Space.Instance => ({ position: [x, 0, 0] })))
+  .children(h.plane.material(Wind.with({ time }, {
+    phase: blades.map(({ phase }) => phase),
+    flex: new Float32Array([0.3, 0.3, 0, 0]),
+  })))
+```
+
+Pass the same ordered collection to both projections when you sort or filter the blades. An instance attribute has one row per placement in the nearest batch, including invisible rows and rows for other variants. A nested batch starts its own numbering. Outside a batch use one row. Each camera and shadow map keeps the original row through sorting.
+
+A vertex attribute has one row per vertex in the original mesh's `positions`, even when painting only a named material. The GPU interpolates these rows across triangles. Instance values stay constant. Read both as `attributes.NAME` in vertex, cutout, surface and composite blocks.
+
+Declare up to four attributes. Size 1 gives an `f32`, sizes 2–4 give `vec2f`, `vec3f` or `vec4f`. Supply packed numbers in row order as a flat array or `Float32Array`, alongside any textures in the second argument of `.with`. Give each binding its own name. Keep the first argument `{}` for an empty parameter schema. Each call captures a complete sample, so you can reuse the input array. The displacement bound receives the same values rounded to GPU precision. The renderer compares each column with its previous contents and uploads only changed pages when it can reuse the buffer.
+
+Check `shaders[].attributes` in `corte frame --json` for each name, step, size, row count, byte length and first row. Byte length describes the bound values. Actual transfers depend on the buffers available for that frame.
+
 Run `corte frame examples/features/Shaders.ts --at 8s --output wind.png --json` in the repository. Its `shaders` section gives the applied programs, their parameter values, displacement bounds and input keys at the first shutter sample. The example also shows a camera-dependent hologram and a dissolving sculpture.
 
 ### Shadows over a photo or video

@@ -49,6 +49,8 @@ pub(crate) struct World {
 #[serde(deny_unknown_fields)]
 pub(crate) struct ShaderCall {
     pub(crate) program: u32,
+    #[serde(default)]
+    pub(crate) attributes: Vec<u32>,
     pub(crate) params: Vec<f32>,
     pub(crate) inputs: Vec<i32>,
     pub(crate) texture: i32,
