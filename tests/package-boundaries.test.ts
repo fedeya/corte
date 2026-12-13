@@ -33,8 +33,12 @@ const disciplines = ["effects", "geometry", "motion", "rigging"]
 const libraries = ["core", ...disciplines, "kit"]
 const upstreamOf = (folder: string) => {
   switch (folder) {
-    case "core":
+    case "shapes":
       return []
+    case "core":
+      return ["shapes"]
+    case "geometry":
+      return ["core", "shapes"]
     case "kit":
       return ["core", ...disciplines]
     case "rigging":
@@ -45,38 +49,43 @@ const upstreamOf = (folder: string) => {
 }
 
 // These public entry points combine Core contracts with their creative implementations.
-const shared = new Set(["./Path", "./Space", "./Transition"])
+const contributors = new Map([
+  ["Path", ["core", "geometry"]],
+  ["Space", ["core", "geometry"]],
+  ["Transition", ["core", "effects"]],
+])
 
 it("shares implementations between direct imports and the published namespaces", () => {
   expect(Camera.start).toBe(Corte.Camera.start)
   expect(Camera.MoveOrderError).toBe(Corte.Camera.MoveOrderError)
-  expect(Space.view).toBe(Corte.Space.view)
-  expect(Space.tags).toBe(Corte.Space.tags)
-  expect(Space.input).toBe(Corte.Space.input)
-  expect(Space.sweep).toBe(Corte.Space.sweep)
+  const sameMembers = <A extends object>(namespace: A, direct: A) => {
+    expect(Object.keys(namespace).sort()).toEqual(Object.keys(direct).sort())
+    for (const member in direct) expect(namespace[member], member).toBe(direct[member])
+  }
+  sameMembers(Corte.Path, VectorPath)
+  sameMembers(Corte.Space, Space)
+  sameMembers(Corte.Transition, Transition)
+  expect(VectorPath).not.toHaveProperty("Drawing")
+  expect(Space).not.toHaveProperty("Plane")
   for (const name of ["Dither", "Grain", "Posterize", "GradientMap", "Displace", "Holes"] as const) {
     expect(Filters[name]).toBe(Corte.Filters[name])
   }
-  expect(VectorPath.trim).toBe(Corte.Path.trim)
-  expect(VectorPath.region).toBe(Corte.Path.region)
   expect(Kinematics.reach).toBe(Corte.Kinematics.reach)
   expect(Points.scatter).toBe(Corte.Points.scatter)
   expect(Rig2D.pose).toBe(Corte.Rig2D.pose)
-  expect(Transition.make).toBe(Corte.Transition.make)
-  expect(Transition.fade).toBe(Corte.Transition.fade)
   expect(Transition.isTransition(Corte.Transition.iris("1 second"))).toBe(true)
 })
 
 // Bun can resolve a sibling workspace through the root, even without a declared dependency.
 // Check the actual imports, including type imports, re-exports and literal dynamic imports.
-it.effect("keeps Core independent and lets creative libraries use only declared public modules", () =>
+it.effect("keeps Shapes independent and limits private shape imports to Core and Geometry", () =>
   Effect.gen(function* () {
     const fs = yield* FileSystem.FileSystem
     const path = yield* Path.Path
     const packages = path.resolve(import.meta.dirname, "../packages")
     const published = yield* manifest("corte")
     const violations: Array<string> = []
-    for (const folder of libraries) {
+    for (const folder of ["shapes", ...libraries]) {
       const owner = yield* manifest(folder)
       const allowed = new Set<string>()
       const upstream = upstreamOf(folder)
@@ -89,7 +98,8 @@ it.effect("keeps Core independent and lets creative libraries use only declared 
         expect(owner.dependencies[dependency]).toBe("workspace:*")
         const provider = yield* manifest(name)
         for (const key of Object.keys(provider.exports)) {
-          if (key !== "." && Object.hasOwn(published.exports, key)) allowed.add(dependency + key.slice(1))
+          if (key === "." || key.startsWith("./internal/")) continue
+          if (name === "shapes" || Object.hasOwn(published.exports, key)) allowed.add(dependency + key.slice(1))
         }
       }
       const src = path.join(packages, folder, "src")
@@ -116,7 +126,7 @@ it.effect("keeps Core independent and lets creative libraries use only declared 
   }).pipe(Effect.provide(services)),
 )
 
-it.effect("gives every published module one owner, one direct import and a link to its implementation", () =>
+it.effect("checks each public module against its contributors, direct import and implementation links", () =>
   Effect.gen(function* () {
     const fs = yield* FileSystem.FileSystem
     const path = yield* Path.Path
@@ -124,17 +134,70 @@ it.effect("gives every published module one owner, one direct import and a link 
     const published = yield* manifest("corte")
     const modules = Object.keys(Corte).sort()
     expect(Object.keys(published.exports).sort()).toEqual([".", ...modules.map((name) => "./" + name)])
-    const owners: Array<string> = []
+    const owners = new Map<string, Array<string>>()
     for (const folder of [...libraries, "skia"]) {
       const owner = yield* manifest(folder)
       for (const [key, source] of Object.entries(owner.exports)) {
         if (key.startsWith("./internal/") || (key === "." && folder !== "skia")) continue
         const name = key === "." ? "Skia" : key.slice(2)
-        if (folder !== "core" || !shared.has(key)) owners.push(name)
+        owners.set(name, [...(owners.get(name) ?? []), folder])
         expect(guide).toContain(`[${name}](packages/${folder}/${source.slice(2)})`)
       }
     }
-    expect(owners.sort()).toEqual(modules)
+    expect([...owners.keys()].sort()).toEqual(modules)
+    for (const [name, folders] of owners) {
+      const expected = contributors.get(name)
+      if (expected === undefined) expect(folders, name).toHaveLength(1)
+      else {
+        expect(folders, name).toEqual(expected)
+        expect(guide).toContain(`[${name}](packages/corte/src/${name}.ts)`)
+      }
+    }
+  }).pipe(Effect.provide(services)),
+)
+
+// A public subpath alone does not make all its exports public. Check types as well
+// as values, including members reached through namespace imports in a discipline.
+it.effect("composes disjoint contributions without hiding or replacing a member", () =>
+  Effect.gen(function* () {
+    const path = yield* Path.Path
+    const packages = path.resolve(import.meta.dirname, "../packages")
+    const program = ts.createProgram([path.join(packages, "corte/src/index.ts")], {
+      target: ts.ScriptTarget.ES2022,
+      module: ts.ModuleKind.NodeNext,
+      allowImportingTsExtensions: true,
+      noEmit: true,
+    })
+    const checker = program.getTypeChecker()
+    const members = (file: string) => {
+      const source = program.getSourceFile(path.join(packages, file))
+      const symbol = source && checker.getSymbolAtLocation(source)
+      if (!symbol) throw new Error(`Missing module ${file}`)
+      return new Map(checker.getExportsOfModule(symbol).map((entry) => [entry.name, entry]))
+    }
+    for (const [name, folders] of contributors) {
+      const published = members(`corte/src/${name}.ts`)
+      const seen = new Set<string>()
+      for (const folder of folders) {
+        const owner = yield* manifest(folder)
+        for (const [key, symbol] of members(`${folder}/${owner.exports["./" + name]}`)) {
+          const label = `${folder}/${name}.${key}`
+          expect(seen.has(key), label).toBe(false)
+          seen.add(key)
+          expect(published.get(key) === symbol, label).toBe(true)
+          const target = symbol.flags & ts.SymbolFlags.Alias ? checker.getAliasedSymbol(symbol) : symbol
+          // Re-exporting these classes with `export type` lets the bundled root
+          // namespace promise constructors absent from the JavaScript bundle.
+          if (label === "core/Path.Drawing" || label === "core/Space.Plane") {
+            expect(target.flags & ts.SymbolFlags.Value, label).toBe(0)
+          }
+          expect(
+            target.getJsDocTags(checker).some((tag) => tag.name === "internal"),
+            label,
+          ).toBe(false)
+        }
+      }
+    }
   }).pipe(Effect.provide(services)),
 )
 
@@ -170,7 +233,7 @@ it.effect("imports filmmaking primitives without bringing in providers, creative
     const excluded: Array<string> = []
     for (const [key, source] of Object.entries(core.exports)) {
       if (key === "." || !Object.hasOwn(published.exports, key)) continue
-      if (shared.has(key)) continue
+      if (contributors.has(key.slice(2))) continue
       if (extensions.includes(key.slice(2))) excluded.push("/packages/core/" + source.slice(2))
       else direct.push(published.name + key.slice(1))
     }

@@ -1,7 +1,7 @@
 import { expect, it } from "@effect/vitest"
 import { Effect, Result, Schema } from "effect"
 import { Film, Path, Scene, Transition, Video, VideoUI } from "corte-video"
-import * as SvgPath from "../src/internal/path-data.ts"
+import * as SvgPath from "@corte/shapes/SvgPath"
 import { pointThrough } from "../src/render/affine.ts"
 import * as Layout from "../src/render/layout.ts"
 import * as Inspect from "../src/render/inspect.ts"

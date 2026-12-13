@@ -1,3 +1,4 @@
+import { type Checked, Resolution, resolution } from "@corte/shapes/Grid"
 import * as Function from "effect/Function"
 import * as Result from "effect/Result"
 import * as Schema from "effect/Schema"
@@ -104,21 +105,7 @@ export const Point = Schema.Struct({ across: coordinate, down: coordinate, depth
 /** Across in widths, down in heights, depth toward the viewer in heights. @category models */
 export type Point = typeof Point.Type
 
-const count = Schema.Int.check(Schema.isGreaterThan(0))
-const resolution = Schema.Struct({ columns: count, rows: count }).check(
-  Schema.makeFilter(
-    ({ columns, rows }) => (columns + 1) * (rows + 1) <= 2 ** 21 || "A sheet can have at most 2,097,152 vertices",
-  ),
-)
-
-// Spreading a checked object copies its data but cannot prove that the new
-// corners or vertex count are still valid. This brand exists only in types.
-declare class Checked {
-  private readonly checkedByDeform: never
-}
-
-/** Cell counts checked before allocating a plane. Use Resolution.makeEffect for dynamic input. @category models */
-export class Resolution extends Schema.Opaque<Resolution, Checked>()(resolution) {}
+export { Resolution }
 
 const destinations = Schema.Struct({ ...resolution.fields, points: Schema.Array(Point) }).check(
   Schema.makeFilter(

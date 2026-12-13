@@ -1,4 +1,4 @@
-import type { Commands } from "../path.ts"
+import type { Commands } from "./commands.ts"
 
 export type Point = Commands[0][1]
 

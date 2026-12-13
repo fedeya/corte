@@ -1,3 +1,4 @@
+import { Plane } from "@corte/shapes/Grid"
 import * as Schema from "effect/Schema"
 import { createHash } from "node:crypto"
 import * as Context from "effect/Context"
@@ -5,7 +6,7 @@ import type * as Effect from "effect/Effect"
 import * as Predicate from "effect/Predicate"
 import type * as Pixels from "../pixels.ts"
 import type { ImageFile, Mesh, MeshFile, Panorama, Texture } from "../space.ts"
-import { Plane, type Definition } from "./deformation.ts"
+import type { Definition } from "./deformation.ts"
 
 export class Live<N extends string> {
   readonly #name: N

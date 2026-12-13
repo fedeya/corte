@@ -4,6 +4,7 @@ import * as Result from "effect/Result"
 import * as Schema from "effect/Schema"
 import * as Animation from "@corte/core/Animation"
 import * as Path from "./path.ts"
+import { type Region, membership } from "@corte/core/Path"
 import * as Scene from "@corte/core/Scene"
 
 /**
@@ -84,7 +85,7 @@ export const along = (
  *
  * @category constructors
  */
-export const inside = (region: Path.Region, { spacing }: { readonly spacing: number }): ReadonlyArray<Point> => {
+export const inside = (region: Region, { spacing }: { readonly spacing: number }): ReadonlyArray<Point> => {
   checkSpacing(spacing)
   const path = Path.boundary(region)
   if (Option.isNone(path)) return []
@@ -111,7 +112,7 @@ export const inside = (region: Path.Region, { spacing }: { readonly spacing: num
     sites[i * 2] = (x0 + (i % columns) + 0.5) * spacing
     sites[i * 2 + 1] = (y0 + Math.floor(i / columns) + 0.5) * spacing
   }
-  const mask = Result.getOrThrow(Path.membership(region, sites))
+  const mask = Result.getOrThrow(membership(region, sites))
   const points: Array<Point> = []
   for (const [i, hit] of mask.entries()) {
     if (hit) {
@@ -144,7 +145,7 @@ export class ScatterError extends Schema.TaggedError<ScatterError>()("Points/Sca
  * @category constructors
  */
 export const scatter = (
-  region: Path.Region,
+  region: Region,
   { count, seed }: { readonly count: number; readonly seed: number },
 ): Result.Result<ReadonlyArray<Point>, ScatterError> => {
   checkCount(count, "scatter count")
@@ -163,7 +164,7 @@ export const scatter = (
       sites[i * 2] = box.x + box.width * Animation.random(seed, tried + i, 0)
       sites[i * 2 + 1] = box.y + box.height * Animation.random(seed, tried + i, 1)
     }
-    for (const [i, hit] of Result.getOrThrow(Path.membership(region, sites)).entries()) {
+    for (const [i, hit] of Result.getOrThrow(membership(region, sites)).entries()) {
       if (!hit) continue
       points.push({ id: points.length, x: sites[i * 2] ?? 0, y: sites[i * 2 + 1] ?? 0 })
       if (points.length === count) return Result.succeed(points)

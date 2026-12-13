@@ -3,7 +3,7 @@ import * as Sheet from "./sheet.ts"
 // inspection both read the laid tree through these helpers so they agree on what
 // shows and where it lands.
 import * as Effect from "effect/Effect"
-import * as SvgPath from "../internal/path-data.ts"
+import * as SvgPath from "@corte/shapes/SvgPath"
 import * as Metrics from "../text/metrics.ts"
 import { affineOf, compose, invert, type Affine } from "./affine.ts"
 import type * as Drawn from "./drawn.ts"

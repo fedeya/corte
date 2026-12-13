@@ -1,7 +1,8 @@
+import { Plane } from "@corte/shapes/Grid"
 import * as Result from "effect/Result"
 import type { Mesh, Thing } from "../space.ts"
 import type { Grid, Bounds } from "../deform.ts"
-import { definition, Plane, type Registered } from "./deformation.ts"
+import { definition, type Registered } from "./deformation.ts"
 import { cross, dot, subtract, unit, point, type Vec } from "./space-math.ts"
 
 const times = ([x, y, z]: Vec, n: number): Vec => [x * n, y * n, z * n]
