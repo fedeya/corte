@@ -2,7 +2,7 @@ import { Film, Video } from "corte-video"
 import { Clac3DShot } from "../clac3d.ts"
 import { Hand } from "../hands.ts"
 import { Hose } from "../ink.ts"
-import { color, Dust, font, type Format, fps, onTwos, per, Printed, Picture, wide } from "../look.ts"
+import { color, Dust, type Format, onTwos, per, Printed, Picture, reel } from "../look.ts"
 import { foley, key } from "../sounds.ts"
 import {
   Beret,
@@ -27,7 +27,7 @@ import { Boards, Curtains, type Line, Sheet, Spotlight, strokes, Typewriter } fr
 // stays out of sight; only its snicker is heard. Its face is kept for the end.
 //
 //   bun run corte render examples/rollo/reel/Cast.ts --output examples/rollo/out/reel/4.mp4
-//   bun run corte render examples/rollo/reel/tall/Cast.ts --output examples/rollo/out/tall/4.mp4
+//   bun run corte render examples/rollo/reel/Cast.ts --input examples/rollo/reel/tall.json --output examples/rollo/out/tall/4.mp4
 
 /**
  * Where everyone stands, and how big. Wide, Clac and the typewriter side by side; tall, the machine
@@ -238,7 +238,7 @@ const Mostly = (h: Video.H, f: Format, t: number) => {
     )
 }
 
-export const cast = (f: Format) => {
+const cast = (f: Format) => {
   const at = stagingOf(f)
   const all = per(f, {
     wide: ["Picture. 3D. Voices.", "Music. Captions.", "One TypeScript file."],
@@ -279,11 +279,7 @@ export const cast = (f: Format) => {
       return Printed(h, f, now, Picture(h).children(scene, Dust(h, f, now)))
     },
   })
-  return Film.make({
-    video: { width: f.width, height: f.height, fps },
-    defaultFont: font.sign,
-    timeline: () => Film.shot(Cast, cues(sounds), { length: "20 seconds" }),
-  })
+  return Film.shot(Cast, cues(sounds), { length: "20 seconds" })
 }
 
 /** The film's sounds, each at its second: the page plays each as the scroll passes it. */
@@ -303,4 +299,4 @@ export const sounds: ReadonlyArray<Cue> = [
   { at: pullAt + 0.6, sound: foley.chuckle1, gain: 0.7 },
 ]
 
-export default cast(wide).pipe(Film.entry)
+export default reel(cast).pipe(Film.entry)

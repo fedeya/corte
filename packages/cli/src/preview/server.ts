@@ -6,6 +6,7 @@ import * as Effect from "effect/Effect"
 import * as Exit from "effect/Exit"
 import * as FileSystem from "effect/FileSystem"
 import * as Layer from "effect/Layer"
+import * as Option from "effect/Option"
 import * as Path from "effect/Path"
 import * as Schema from "effect/Schema"
 import * as Stdio from "effect/Stdio"
@@ -37,13 +38,29 @@ export const serverFlag = "CORTE_PREVIEW_SERVER"
 /** Whether this process is that server, read from the environment as config: absent, it isn't. */
 export const isServer = Config.Boolean(serverFlag).pipe(Config.withDefault(false))
 
+// A restarted preview cannot read the pipe twice. Keep its contents private and
+// outside the process arguments for the lifetime of the watcher.
+export const watchArgs = Effect.fnUntraced(function* (args: ReadonlyArray<string>, input: Option.Option<Schema.Json>) {
+  if (Option.isNone(input)) return args
+  const at = args.findIndex((word, index) => word === "--input=-" || (word === "--input" && args[index + 1] === "-"))
+  if (at < 0) return args
+  const fs = yield* FileSystem.FileSystem
+  const file = yield* fs.makeTempFileScoped({ suffix: ".json" })
+  yield* fs.writeFileString(file, JSON.stringify(input.value))
+  const end = args[at] === "--input" ? at + 2 : at + 1
+  return [...args.slice(0, at), "--input", file, ...args.slice(end)]
+})
+
 /**
  * Runs the preview server under `bun --watch`, which restarts it whenever the film or a
  * module it imports changes; the page reconnects and redraws.
  */
-export const watch = Effect.fn("CLI.preview.watch")(function* (options: { readonly json: boolean }) {
+export const watch = Effect.fn("CLI.preview.watch")(function* (options: {
+  readonly input: Option.Option<Schema.Json>
+  readonly json: boolean
+}) {
   const spawner = yield* ChildProcessSpawner.ChildProcessSpawner
-  const args = yield* Stdio.Stdio.use(({ args }) => args)
+  const args = yield* watchArgs(yield* Stdio.Stdio.use(({ args }) => args), options.input)
   // Effect's Stdio gives the command's words, not the runtime or the script that runs it.
   const [runtime, cli] = yield* Effect.sync(() => [process.execPath, process.argv[1] ?? ""] as const)
   const command = ChildProcess.make(runtime, ["--watch", "--no-clear-screen", cli, ...args], {

@@ -1,6 +1,6 @@
 #!/bin/bash
 # Renders the reel's six films, then makes from them what the page scrubs through (scrub.sh).
-# FORMAT=tall renders the films staged for a phone held upright (reel/tall) instead, silent: the
+# FORMAT=tall renders the films staged for a phone held upright (reel/tall.json) instead, silent: the
 # page plays the same sounds under either picture.
 #   bash examples/rollo/scripts/reel.sh <the docs app> [part ...]
 #   FORMAT=tall bash examples/rollo/scripts/reel.sh <the docs app> [part ...]
@@ -11,8 +11,8 @@ cd "$(dirname "$0")/../../.."
 shift
 format=${FORMAT:-wide}
 case "$format" in
-  wide) entries=examples/rollo/reel out=examples/rollo/out/reel silent=() ;;
-  tall) entries=examples/rollo/reel/tall out=examples/rollo/out/tall silent=(--silent) ;;
+  wide) out=examples/rollo/out/reel flags=(--json) ;;
+  tall) out=examples/rollo/out/tall flags=(--json --silent --input examples/rollo/reel/tall.json) ;;
   *) echo "FORMAT is wide or tall, not $format" >&2; exit 1 ;;
 esac
 mkdir -p "$out"
@@ -21,6 +21,6 @@ for part in "${parts[@]}"; do
   name=${part%%:*}
   file=${part#*:}
   if [ $# -gt 0 ] && [[ ! " $* " =~ " ${name%%-*} " ]]; then continue; fi
-  bun run corte render "$entries/$file.ts" --output "$out/$name.mp4" "${silent[@]}" --json 2>&1 | tail -1 | cut -c1-60
+  bun run corte render "examples/rollo/reel/$file.ts" --output "$out/$name.mp4" "${flags[@]}" 2>&1 | tail -1 | cut -c1-60
 done
 FORMAT=$format bash examples/rollo/scripts/scrub.sh "$docs"

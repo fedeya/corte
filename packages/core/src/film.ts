@@ -18,7 +18,7 @@ import * as Easing from "./easing.ts"
 import type * as Captions from "./captions.ts"
 import {
   type Film,
-  Format,
+  type Format,
   FrameError,
   FrameIndex,
   FrameOutOfRangeError,
@@ -1835,36 +1835,51 @@ const placement = (video: Scene.Video, box: Laying.Box, size: Scene.Viewport, ro
  *
  * @category models
  */
-export type Options<Props = NoProps, E = never, R = never> = Types.EqualsWith<
+export type Options<Props = NoProps, E = never, R = never, Input = unknown> = Types.EqualsWith<
   Props,
   NoProps,
   FixedOptions<E, R>,
-  InputOptions<Props, E, R>
+  InputOptions<Props, E, R, Input>
 >
 
-type FixedOptions<E, R> = Settings<Record<never, never>, E, R> & { readonly props?: undefined }
-type InputOptions<Props, E, R> = Settings<Props, E, R> & {
-  /** The props `--input` gives as JSON, decoded with this Schema's JSON form. */
-  readonly props: Schema.Codec<Props, unknown>
+type FixedOptions<E, R, F extends VideoSettings = VideoSettings> = Settings<Record<never, never>, E, R> & {
+  readonly props?: undefined
+  readonly video: StrictVideo<F>
 }
+type InputOptions<
+  Props,
+  E,
+  R,
+  Input,
+  F extends VideoSettings = VideoSettings,
+  D extends VideoSettings = VideoSettings,
+> = Settings<Props, E, R> & {
+  /** The props `--input` gives as JSON, decoded with this Schema's JSON form. */
+  readonly props: Schema.Codec<Props, Input>
+  /** A fixed format or a pure function of the decoded props, evaluated before the timeline. */
+  readonly video: StrictVideo<F> | ((props: NoInfer<Props>) => StrictVideo<D>)
+}
+
+type StrictVideo<T extends VideoSettings> = T & Types.NoExcessProperties<VideoSettings, NoInfer<T>>
+type HasDefaults<Input> = unknown extends Input ? boolean : Record<never, never> extends Input ? true : false
 
 // Catch misspelled fields even in settings saved in a variable. Missing `view` means export only.
 type CheckCaptions<T extends Captions.Options> = {
   readonly captions?: (T & Types.NoExcessProperties<Captions.Options, T>) | undefined
 }
 
+/**
+ * Size and frame rate in plain numbers. Use `fps: 30000 / 1001` for NTSC at 29.97.
+ * The timeline determines duration.
+ */
+type VideoSettings = typeof Format.Encoded & {
+  /** A film has no length to give: the type says so where a number is written. */
+  readonly durationInFrames?:
+    | "A film lasts as long as its timeline keeps a shot on screen: give a shot its length instead, Film.shot(View, { length: '3 seconds' })"
+    | undefined
+}
+
 interface Settings<Props, E, R> {
-  /**
-   * Its size and frame rate, and nothing else: it lasts as long as its timeline keeps a shot on
-   * screen, so a `Film.Spec`, which has a length, isn't one. Plain numbers, decoded when the
-   * film is prepared: `fps: 30`, or `fps: 30000 / 1001` for NTSC's 29.97.
-   */
-  readonly video: typeof Format.Encoded & {
-    /** A film has no length to give: the type says so where a number is written. */
-    readonly durationInFrames?:
-      | "A film lasts as long as its timeline keeps a shot on screen: give a shot its length instead, Film.shot(View, { length: '3 seconds' })"
-      | undefined
-  }
   /**
    * The face for text without an explicit font. Omit for Inter. When Inter is unavailable,
    * the first fallback sets unstyled text. Labels, spans, captions and
@@ -1963,36 +1978,69 @@ export type Needs<R> = Exclude<Exclude<Exclude<Exclude<R, Assets.Assets>, Source
  *
  * @category constructors
  */
-export function make<E = never, R = never, const T extends Captions.Options = Captions.Options>(
-  options: FixedOptions<E, R> & CheckCaptions<T>,
+export function make<
+  E = never,
+  R = never,
+  const T extends Captions.Options = Captions.Options,
+  const F extends VideoSettings = VideoSettings,
+>(
+  options: FixedOptions<E, R, F> & CheckCaptions<T>,
 ): Film<NoProps, Exclude<E, InvalidValueError> | LayoutError | ShotBetweenFramesError | SceneTreeError, Needs<R>>
 /**
- * A film that takes props: `--input` holds them as JSON, decoded with `props`, and its timeline gets them.
+ * A film with input. The same decoded props determine the video format and the timeline.
+ * Give `video` a fixed format or a pure function that returns the width, height and frame rate.
+ * Read the result with `Film.format` before preparation or `prepared.video` afterwards.
+ *
+ * ```ts
+ * import { Film, Video } from "corte-video"
+ * import { Schema } from "effect"
+ *
+ * const Card = Video.view({ name: "Card", view: (h) => h.group.style({ fill: "#164640" }) })
+ * const film = Film.make({
+ *   props: Schema.Struct({ vertical: Schema.Boolean }),
+ *   video: ({ vertical }) => ({
+ *     width: vertical ? 1080 : 1920,
+ *     height: vertical ? 1920 : 1080,
+ *     fps: 24,
+ *   }),
+ *   timeline: () => Film.shot(Card, { length: "2 seconds" }),
+ * })
+ * const portrait = Film.format(film, { vertical: true })
+ * ```
  *
  * @category constructors
  */
-export function make<Props, E = never, R = never, const T extends Captions.Options = Captions.Options>(
-  options: InputOptions<Props, E, R> & CheckCaptions<T>,
-): Film<Props, Exclude<E, InvalidValueError> | LayoutError | ShotBetweenFramesError | SceneTreeError, Needs<R>>
-export function make<Props, E, R>(
-  options: FixedOptions<E, R> | InputOptions<Props, E, R>,
-):
-  | Film<NoProps, Exclude<E, InvalidValueError> | LayoutError | ShotBetweenFramesError | SceneTreeError, Needs<R>>
-  | Film<Props, Exclude<E, InvalidValueError> | LayoutError | ShotBetweenFramesError | SceneTreeError, Needs<R>> {
-  if (options.props === undefined) {
-    const { timeline } = options
-    return new Internal.FilmImpl<
-      NoProps,
-      Exclude<E, InvalidValueError> | LayoutError | ShotBetweenFramesError | SceneTreeError,
-      Needs<R>
-    >({ video: options.video, props: NoProps, prepare: (props) => prepare(options, timeline(props)) })
-  }
-  const { timeline } = options
-  return new Internal.FilmImpl<
-    Props,
-    Exclude<E, InvalidValueError> | LayoutError | ShotBetweenFramesError | SceneTreeError,
-    Needs<R>
-  >({ video: options.video, props: options.props, prepare: (props) => prepare(options, timeline(props)) })
+export function make<
+  Props,
+  E = never,
+  R = never,
+  const T extends Captions.Options = Captions.Options,
+  Input = unknown,
+  const F extends VideoSettings = VideoSettings,
+  const D extends VideoSettings = VideoSettings,
+>(
+  options: InputOptions<Props, E, R, Input, F, D> & CheckCaptions<T>,
+): Film<
+  Props,
+  Exclude<E, InvalidValueError> | LayoutError | ShotBetweenFramesError | SceneTreeError,
+  Needs<R>,
+  HasDefaults<Input>
+>
+export function make<Props, E, R, Input>(options: FixedOptions<E, R> | InputOptions<Props, E, R, Input>) {
+  type Failure = Exclude<E, InvalidValueError> | LayoutError | ShotBetweenFramesError | SceneTreeError
+  const build = <P, I>(
+    props: Schema.Codec<P, I>,
+    video: VideoSettings | ((props: P) => VideoSettings),
+    timeline: (props: P) => Effect.Effect<void, E, R>,
+  ): Film<P, Failure, Needs<R>, boolean> =>
+    new Internal.FilmImpl<P, Failure, Needs<R>, boolean>({
+      video: typeof video === "function" ? video : () => video,
+      props,
+      prepare: (input, format) => prepare(options, format, timeline(input)),
+    })
+  return options.props === undefined
+    ? build(NoProps, options.video, options.timeline)
+    : build(options.props, options.video, options.timeline)
 }
 
 /**
@@ -2099,14 +2147,6 @@ export class ShotBetweenFramesError extends Schema.TaggedError<ShotBetweenFrames
   }
 }
 
-const decodeFormat = Schema.decodeUnknownEffect(
-  Format.annotate({
-    messageUnexpectedKey:
-      "A film's video takes its width, height and fps alone: it lasts as long as its timeline keeps a shot on screen",
-  }),
-  { onExcessProperty: "error" },
-)
-
 // The layout with the sound of the footage it plays: decoded once laid out, as film time can't wait on
 // FFmpeg, and only for the videos a clip plays heard, so a recording drawn silent is never decoded.
 const withFootage = Effect.fnUntraced(function* (layout: Layout, footage: ReadonlyMap<string, Assets.DecodedVideo>) {
@@ -2128,14 +2168,13 @@ const withFootage = Effect.fnUntraced(function* (layout: Layout, footage: Readon
 
 const prepare = Effect.fnUntraced(function* <E, R>(
   options: {
-    readonly video: typeof Format.Encoded
     readonly defaultFont?: Assets.FontFile | undefined
     readonly fallbackFonts?: ReadonlyArray<Assets.FontFile> | undefined
     readonly captions?: Captions.Options | undefined
   },
+  format: Format,
   timeline: Effect.Effect<void, E, R>,
 ) {
-  const format = Object.freeze({ ...(yield* decodeFormat(options.video)) })
   const { fps } = format
   // Reject settings that would silently leave the picture without subtitles before making any takes.
   for (const field of Object.keys(options.captions ?? {})) {
