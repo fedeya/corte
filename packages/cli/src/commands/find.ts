@@ -10,6 +10,7 @@ import * as Scene from "@corte/core/Scene"
 import * as Movie from "@corte/core/Movie"
 import * as MovieInternal from "@corte/core/internal/movie"
 import * as Find from "../reading/find.ts"
+import * as Region from "../reading/region.ts"
 import * as Media from "../reading/media.ts"
 import * as Reading from "../reading/reader.ts"
 import * as Ocr from "../reading/ocr.ts"
@@ -49,8 +50,7 @@ export class RegionOutsideError extends Schema.TaggedError<RegionOutsideError>("
   { region: Find.Box, width: Schema.Int, height: Schema.Int },
 ) {
   override get message(): string {
-    const { left, top, right, bottom } = this.region
-    return `The region ${left},${top},${right},${bottom} reaches past the picture, which is ${this.width}×${this.height}: give it inside 0,0,${this.width},${this.height}`
+    return `The region ${Region.print(this.region)} reaches past the picture, which is ${this.width}×${this.height}: give it inside ${this.width}x${this.height}+0+0`
   }
 }
 
@@ -143,9 +143,9 @@ export const find = Command.make(
       Flag.withDefault(false),
     ),
     region: Flag.String("region").pipe(
-      Flag.withSchema(Find.RegionText),
+      Flag.withSchema(Region.RegionText),
       Flag.withDescription(
-        "Look only here: left,top,right,bottom in the video's pixels (0,0,470,1040); the whole picture without it",
+        "Look only here: width x height + x + y in the video's pixels (470x1040+0+0, 470 wide and 1040 high from its top left corner); the whole picture without it",
       ),
       Flag.optional,
     ),

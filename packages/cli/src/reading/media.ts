@@ -4,6 +4,7 @@ import * as Stream from "effect/Stream"
 import * as Ffmpeg from "@corte/runtime/Ffmpeg"
 import * as Metadata from "@corte/assets/internal/media"
 import * as Find from "./find.ts"
+import * as Region from "./region.ts"
 
 // A picture or a video file as FFmpeg reads it, for `corte find`: its size, its frames' own times
 // and its real frame rate, and its frames in gray, a region of them, for what changes. The times
@@ -145,13 +146,6 @@ const shownFor = /\bduration:\s*(\d+)\s+duration_time:\s*([\d.e+-]+)/
 const timeBase = /\bconfig in time_base:\s*(\d+)\/(\d+)/
 
 /**
- * A region of the picture, cut as FFmpeg's filter says it: exactly, though a video's color is
- * stored at half its size, which would round an odd edge down.
- */
-const cut = (region: Find.Box) =>
-  `crop=${Math.round(region.right - region.left)}:${Math.round(region.bottom - region.top)}:${Math.round(region.left)}:${Math.round(region.top)}:exact=1`
-
-/**
  * What a scan found: each frame's time, and how it differs from the last that changed; and when the
  * picture ends, the time its last frame is shown until, which the file's length isn't when its sound
  * plays on after its picture.
@@ -178,7 +172,7 @@ export const scan = Effect.fn("Media.scan")(function* (media: Media, region: Fin
     "-map",
     "0:v:0",
     "-vf",
-    `${cut(region)},scale=${width}:${height}:flags=area,showinfo`,
+    `${Region.ffmpegCrop(region)},scale=${width}:${height}:flags=area,showinfo`,
     // Every frame the file has, at its own time: none made up or dropped to fit a rate.
     "-fps_mode",
     "passthrough",
@@ -306,7 +300,7 @@ export const pictures = <A, E, R>(
             "-map",
             "0:v:0",
             "-vf",
-            `select='${batch.map((index) => `eq(n\\,${index - counted})`).join("+")}',${cut(region)}`,
+            `select='${batch.map((index) => `eq(n\\,${index - counted})`).join("+")}',${Region.ffmpegCrop(region)}`,
             "-fps_mode",
             "passthrough",
             "-frames:v",

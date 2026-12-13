@@ -180,6 +180,22 @@ const corte = Effect.fnUntraced(function* (
 }, Effect.scoped)
 
 /** A generator program of the test's: a picture in the shape asked, 32 pixels a unit, drawn here. */
+/** A picture's pixels as FFmpeg decodes them, RGBA. */
+const rgbaOf = Effect.fnUntraced(function* (file: string) {
+  const spawner = yield* ChildProcessSpawner.ChildProcessSpawner
+  const handle = yield* spawner.spawn(
+    ChildProcess.make("ffmpeg", ["-v", "error", "-nostdin", "-i", file, "-f", "rawvideo", "-pix_fmt", "rgba", "-"]),
+  )
+  const chunks = yield* Stream.runCollect(handle.stdout)
+  return Uint8Array.from(chunks.flatMap((chunk) => [...chunk]))
+}, Effect.scoped)
+
+/** A PNG's width and height, from its header. */
+const sizeOf = (png: Uint8Array) => {
+  const header = new DataView(png.buffer, png.byteOffset)
+  return [header.getUint32(16), header.getUint32(20)]
+}
+
 const painter = Effect.fnUntraced(function* (folder: string) {
   const fs = yield* FileSystem.FileSystem
   const file = `${folder}/painter`
@@ -1043,7 +1059,12 @@ describe.concurrent("the CLI answers in JSON", { timeout: 60_000 }, () => {
         expect(hands.answer).toMatchObject({
           width: 76 * 7,
           height: 36 * 7,
-          focus: { views: ["Hand"], crop: { left: 110, top: 42, right: 186, bottom: 78 }, scale: 7 },
+          focus: {
+            views: ["Hand"],
+            crop: { left: 110, top: 42, right: 186, bottom: 78 },
+            region: "76x36+110+42",
+            scale: 7,
+          },
         })
         const png = yield* fs.readFile(`${folder}/f.png`)
         const size = new DataView(png.buffer, png.byteOffset)
@@ -1069,6 +1090,82 @@ describe.concurrent("the CLI answers in JSON", { timeout: 60_000 }, () => {
           code: "focus_error",
           message: 'Frame 5 shows no "Foot". The views it shows: Stage, Arm, Hand',
         })
+        // A part of the frame no view is round, by its place: the left hand's 20 px at frame 5, up close.
+        const region = yield* shot("5", "--region", "20x20+110+50")
+        expect(region.answer).toMatchObject({
+          ok: true,
+          width: 160,
+          height: 160,
+          focus: { crop: { left: 110, top: 50, right: 130, bottom: 70 }, region: "20x20+110+50", scale: 8 },
+        })
+        expect(region.answer).not.toHaveProperty("focus.views")
+        const yellow = yield* rgbaOf(`${folder}/f.png`)
+        expect(yellow.length).toBe(160 * 160 * 4)
+        expect([...yellow.subarray(0, 4)]).toEqual([0xe0, 0xb0, 0x00, 255])
+        expect([...yellow.subarray(yellow.length - 4)]).toEqual([0xe0, 0xb0, 0x00, 255])
+        // The same region again, by the crop the answer gave: the arm's blue, left of the hand.
+        const again = yield* shot("5", "--region", "20x10+90+55")
+        expect(again.answer).toMatchObject({ focus: { region: "20x10+90+55" } })
+        expect([...(yield* rgbaOf(`${folder}/f.png`)).subarray(0, 4)]).toEqual([0x30, 0x70, 0xe0, 255])
+        // Past the frame's edge, what of it is on the frame; wholly past it, where the frame's pixels run.
+        const corner = yield* shot("5", "--region", "50x50-20+160")
+        expect(corner.answer).toMatchObject({
+          focus: { crop: { left: 0, top: 160, right: 30, bottom: 180 }, region: "30x20+0+160" },
+        })
+        const off = yield* shot("5", "--region", "100x100+400+0")
+        expect(off.code).not.toBe(0)
+        expect(off.answer).toMatchObject({
+          ok: false,
+          code: "region_error",
+          message: "The region 100x100+400+0 is off the 320×180 frame: its pixels run from x 0 to 320 and y 0 to 180",
+        })
+        // A strip follows the views named across frames: each frame cropped round where they are.
+        const strip = yield* corte(root, [
+          "strip",
+          "packages/cli/test/fixtures/views.ts",
+          "--frames",
+          "5,9",
+          "--focus",
+          "Hand",
+          "--output",
+          `${folder}/hands.png`,
+          "--json",
+        ])
+        expect(strip.answer).toMatchObject({ ok: true })
+        // Tiles take the first crop's shape, 76 by 36 drawn 7 times larger, fitted in 480 wide.
+        expect(sizeOf(yield* fs.readFile(`${folder}/hands.png`))).toEqual([2 * (480 + 8) + 8, 227 + 32 + 16])
+        // A view may be named anything: one whose name starts with a digit is a view, not a region.
+        const digit = yield* corte(root, [
+          "frame",
+          "packages/cli/test/fixtures/digit-view.ts",
+          "--at",
+          "0",
+          "--focus",
+          "3DScene",
+          "--output",
+          `${folder}/scene.png`,
+          "--json",
+        ])
+        expect(digit.answer).toMatchObject({ ok: true, focus: { views: ["3DScene"], region: "36x36+2+2" } })
+        // Round views or to a region, not both.
+        const both = yield* shot("5", "--focus", "Hand", "--region", "20x20+110+50")
+        expect(both.answer).toMatchObject({
+          ok: false,
+          code: "focus_and_region_error",
+          message: "--focus Hand and --region 20x20+110+50 each say what to crop round: give one of them",
+        })
+        const across = yield* corte(root, [
+          "strip",
+          "packages/cli/test/fixtures/views.ts",
+          "--frames",
+          "0,9",
+          "--focus",
+          "Foot",
+          "--output",
+          `${folder}/feet.png`,
+          "--json",
+        ])
+        expect(across.answer).toMatchObject({ ok: false, code: "focus_error" })
       }).pipe(Effect.scoped, Effect.provide(services)),
     60_000,
   )

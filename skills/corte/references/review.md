@@ -27,11 +27,12 @@ blind screenings and taste files belong to `corte-director`.)
 |---|---|
 | Key poses / cuts | `corte strip Film.ts [--shot <key>] --frames ... --output out/strip.png` |
 | Phone-feed legibility | `corte frame`, then `sips -Z 640 f.png --out small.png` (or `ffmpeg -vf scale=640:-1`) |
-| Fine joints / alignment | `corte frame Film.ts --at <f> --focus Part --output out/part.png` |
+| Fine joints / alignment | `corte frame Film.ts --at <f> --focus Part --output out/part.png`, or a region no view holds (inside a shader, a Space world or a drawing function): `--region 560x420+0+340`, width x height + x + y |
+| A part across time | `corte strip Film.ts --frames ... --focus Part` follows the view on each frame; `--region 560x420+0+340` keeps one region, of a film or of `out/film.mp4` |
 | Trajectory & jumps | `corte motion Film.ts --view Name --output out/paths.png` |
 | Revision pixel diff | `corte snapshot save ...` before edit, `corte snapshot check Film.ts --json` after |
 | Layout boxes & sizes | `corte inspect Film.ts --at <f> --json` |
-| Footage text / state changes | `corte find screen.mp4 --text "..."` or `--changes --region x,y,w,h` |
+| Footage text / state changes | `corte find screen.mp4 --text "..."` or `--changes --region 470x1040+0+0` (width x height + x + y) |
 | The render as delivered | `corte strip out/film.mp4 --samples 24 --output out/render.png` (timecoded) and `corte listen out/film.mp4`: no rebuild, so an older version's file reads too |
 | Dense consecutive frames | `ffmpeg -i out/film.mp4 -vf "select='between(n,120,151)',scale=320:-2,tile=8x4" -frames:v 1 out/dense.png` |
 | Whole-film decode & probe | `ffprobe -v error -show_entries format=duration:stream=codec_name,width,height,r_frame_rate -of compact out/film.mp4` and `ffmpeg -v error -i out/film.mp4 -f null -` |
@@ -42,7 +43,8 @@ Always read any PNG you write.
 
 When a drawing has a reference, or a body with hands and joints, don't judge it from the whole
 frame. Crop the parts you drew or changed at full size with `corte frame --focus`, at the poses
-that are new, and set each beside the reference: which side of a hand faces us, where a limb meets
+that are new: by the view's name, or by a region, `--region 120x90+400+210`, when the part is drawn
+inside one view with the rest, and set each beside the reference: which side of a hand faces us, where a limb meets
 a shoe or a body, what overlaps what. Name what is wrong before saying it looks right.
 
 ## Diagnosing `corte rhythm` without optimizing proxies
