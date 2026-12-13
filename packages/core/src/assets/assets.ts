@@ -7,7 +7,7 @@ import * as Duration from "effect/Duration"
 import * as Effect from "effect/Effect"
 import * as FileSystem from "effect/FileSystem"
 import * as Layer from "effect/Layer"
-import * as Path from "effect/Path"
+import type * as Path from "effect/Path"
 import type * as PlatformError from "effect/PlatformError"
 import * as Predicate from "effect/Predicate"
 import * as Result from "effect/Result"
@@ -28,13 +28,19 @@ import * as Media from "./media.ts"
 import * as Measure from "@corte/runtime/Measure"
 import * as Rate from "../time/rate.ts"
 import { Faces } from "./faces.ts"
-import { FileSource } from "@corte/assets/internal/files"
-import { provider } from "@corte/assets/internal/loader"
-import { FontDownloadError, FontFile, sameOrigin } from "@corte/assets/internal/fonts"
+import { AssetKind, AssetUnreadableError, FileSource, pathOf } from "@corte/assets/internal/files"
+import { provider, readFont } from "@corte/assets/internal/loader"
+import {
+  CacheUnwritableError,
+  FaceNotFoundError,
+  FontDownloadError,
+  FontFile,
+  NotAFontError,
+  sameOrigin,
+} from "@corte/assets/internal/fonts"
 import * as Files from "./files.ts"
 import { ImageFileTypeId, UndeclaredAssetError } from "./files.ts"
 import * as Vector from "./vector.ts"
-import * as FontFiles from "./font-files.ts"
 import type { Role } from "../film/timing.ts"
 import * as Filters from "../pixels/filters.ts"
 import * as SourceThreads from "../pixels/threads.ts"
@@ -47,16 +53,17 @@ import * as Metrics from "../text/metrics.ts"
 // Why the assets can't load: each reason names the asset and what was wrong with it.
 
 export { FfmpegUnavailableError }
-export { FontDownloadError, FontFile, UndeclaredAssetError }
+export {
+  AssetKind,
+  AssetUnreadableError,
+  CacheUnwritableError,
+  FaceNotFoundError,
+  FontDownloadError,
+  FontFile,
+  NotAFontError,
+  UndeclaredAssetError,
+}
 export { font, type FontOptions, isFontFile } from "@corte/assets/internal/fonts"
-
-/**
- * What kind of file an asset is.
- *
- * @category models
- */
-export const AssetKind = Schema.Literals(["font", "image", "video", "sound", "source", "filter"])
-export type AssetKind = typeof AssetKind.Type
 
 /**
  * An SVG image draws text without an available font. Give it a font or export its text as paths.
@@ -87,86 +94,6 @@ export class SameFaceError extends Schema.TaggedError<SameFaceError>("corte/Asse
   override get message(): string {
     const { family, weight, style } = this.face
     return `"${this.first}" and "${this.second}" are the same face to corte (${family} ${weight} ${style}), which tells faces apart by family, weight and style alone, not by width or optical size: declare one of them`
-  }
-}
-
-/**
- * A declared font, image, video or sound couldn't be read from its path.
- *
- * @category errors
- */
-export class AssetUnreadableError extends Schema.TaggedError<AssetUnreadableError>("corte/Assets/AssetUnreadableError")(
-  "AssetUnreadableError",
-  { kind: AssetKind, asset: Schema.String, path: Schema.String, cause: Schema.Defect() },
-) {
-  override get message(): string {
-    const file = `Cannot read the ${this.kind} "${this.asset}": ${this.path}`
-    if (this.kind === "font" && Predicate.isTagged(this.cause, "NativeNotInstalledError")) {
-      return `${file}. The Skia native addon is missing. Reinstall corte with its optional dependencies.`
-    }
-    if (this.kind === "font" && Predicate.isTagged(this.cause, "NativeLoadError")) {
-      return `${file}. The Skia native addon could not open or is out of date. Run corte doctor to check the installation.`
-    }
-    return file
-  }
-}
-
-/**
- * A declared font file isn't a font corte can read: `problem` says what's wrong with it.
- *
- * @category errors
- */
-export class NotAFontError extends Schema.TaggedError<NotAFontError>("corte/Assets/NotAFontError")("NotAFontError", {
-  asset: Schema.String,
-  path: Schema.String,
-  problem: Metrics.Problem,
-}) {
-  override get message(): string {
-    return `"${this.asset}" is not a font corte can read (${Metrics.describeProblem(this.problem)}): ${this.path}`
-  }
-}
-
-/**
- * corte couldn't write the font it made from a declared one (a WOFF or WOFF2 unwrapped, a
- * collection's face cut out) into its cache: `$CORTE_CACHE`, else `$XDG_CACHE_HOME/corte`, else
- * `~/.cache/corte`. The font itself is fine.
- *
- * @category errors
- */
-export class CacheUnwritableError extends Schema.TaggedError<CacheUnwritableError>("corte/Assets/CacheUnwritableError")(
-  "CacheUnwritableError",
-  { asset: Schema.String, path: Schema.optionalKey(Schema.String), cause: Schema.Defect() },
-) {
-  override get message(): string {
-    const where = this.path === undefined ? "" : ` (${this.path})`
-    return `corte couldn't write the font "${this.asset}" into its cache${where}: set CORTE_CACHE to a folder it can write to`
-  }
-}
-
-/**
- * A declared font file doesn't hold the face asked for: a collection of faces (TTC, OTC) declared
- * without `face`, which says which of them to use, or a `face` the file holds no face by. `faces`
- * lists the faces it holds, by their full and PostScript names.
- *
- * @category errors
- */
-export class FaceNotFoundError extends Schema.TaggedError<FaceNotFoundError>("corte/Assets/FaceNotFoundError")(
-  "FaceNotFoundError",
-  {
-    asset: Schema.String,
-    path: Schema.String,
-    face: Schema.optionalKey(Schema.String),
-    faces: Schema.Array(Schema.Struct({ full: Schema.String, postscript: Schema.optionalKey(Schema.String) })),
-  },
-) {
-  override get message(): string {
-    const faces = this.faces
-      .map(({ full, postscript }) => (postscript === undefined ? `"${full}"` : `"${full}" (${postscript})`))
-      .join(", ")
-    const first = this.faces[0]?.full ?? "…"
-    return this.face === undefined
-      ? `"${this.asset}" is a collection of ${this.faces.length} faces, ${this.path}: say which with Assets.font("${this.asset}", file, { face: "${first}" }), by its full or PostScript name. Its faces: ${faces}`
-      : `"${this.asset}" asks for the face "${this.face}", which ${this.path} doesn't hold. Its faces, by full and PostScript name: ${faces}`
   }
 }
 
@@ -828,46 +755,6 @@ const imageType = (bytes: Uint8Array): RasterType | undefined => {
 
 const fail = (reason: AssetError["reason"]) => Effect.fail(new AssetError({ reason }))
 
-const pathOf = (source: Source) =>
-  Effect.gen(function* () {
-    const path = yield* Path.Path
-    return typeof source === "string" ? path.resolve(source) : yield* path.fromFileUrl(source)
-  })
-
-// Whether a failure is one of a font file's, unwrapped or cut out, rather than an AssetError.
-const isUnwrapFailure = (failure: unknown): failure is FontFiles.UnwrapFailure =>
-  Predicate.isTagged(failure, "Malformed") || Predicate.isTagged(failure, "Unwritable")
-
-// Which of the faces a file holds, by their names, `face` names, by its full or PostScript name,
-// case aside: the only one of a file of one face when `face` is left out.
-const faceOf = Effect.fnUntraced(function* (
-  asset: string,
-  path: string,
-  face: string | undefined,
-  names: ReadonlyArray<Metrics.FontNames | undefined>,
-) {
-  const wanted = face?.toLowerCase()
-  const found =
-    wanted === undefined
-      ? names.length === 1
-        ? 0
-        : -1
-      : names.findIndex((named) => named?.full?.toLowerCase() === wanted || named?.postscript?.toLowerCase() === wanted)
-  if (found !== -1) return found
-  return yield* new AssetError({
-    reason: new FaceNotFoundError({
-      asset,
-      path,
-      ...(face === undefined ? {} : { face }),
-      // Every face, one without a full name by its PostScript name or its place.
-      faces: names.map((named, index) => ({
-        full: named?.full ?? named?.postscript ?? `face ${index + 1}`,
-        ...(named?.full === undefined || named.postscript === undefined ? {} : { postscript: named.postscript }),
-      })),
-    }),
-  })
-})
-
 /**
  * Reads the declared fonts, their files and their metrics in fallback order, default first.
  * The same font declared twice loads once. A different face under its name fails, as do two
@@ -936,63 +823,21 @@ const readFaces = Effect.fnUntraced(function* (declared: ReadonlyArray<FontFile>
   return yield* Effect.forEach([...byName.values()], openFace)
 })
 
-const readFace = Effect.fnUntraced(function* ({ name, origin }: FontFile) {
-  const fs = yield* FileSystem.FileSystem
-  const unreadable = (path: string) => (cause: unknown) =>
-    new AssetError({ reason: new AssetUnreadableError({ kind: "font", asset: name, path, cause }) })
-  const file =
-    origin._tag === "File"
-      ? yield* pathOf(origin.file).pipe(Effect.mapError(unreadable(String(origin.file))))
-      : yield* (yield* provider).resolve(name, origin).pipe(Effect.mapError((reason) => new AssetError({ reason })))
-  const read = yield* fs.readFile(file).pipe(Effect.mapError(unreadable(file)))
-  const notAFont = (problem: Metrics.Problem) =>
-    new AssetError({ reason: new NotAFontError({ asset: name, path: file, problem }) })
-  const failed = (failure: FontFiles.UnwrapFailure) =>
-    failure._tag === "Malformed"
-      ? notAFont("Malformed")
-      : new AssetError({
-          reason: new CacheUnwritableError({
-            asset: name,
-            ...(failure.path === undefined ? {} : { path: failure.path }),
-            cause: failure.cause,
-          }),
-        })
-  // A web font unwrapped, and a collection's face cut out, into a file of one face in corte's
-  // cache: renderers read that.
-  const face = origin._tag === "File" ? origin.face : undefined
-  const { path, bytes } = yield* Effect.gen(function* () {
-    const kind = FontFiles.container(read)
-    const unwrapped =
-      kind === "woff" || kind === "woff2"
-        ? yield* FontFiles.kept(
-            kind,
-            yield* FontFiles.hashOf(read),
-            kind === "woff" ? FontFiles.unwrapWoff(read) : FontFiles.unwrapWoff2(read),
-          )
-        : { path: file, bytes: read }
-    // A WOFF2 may hold a collection too.
-    if (FontFiles.container(unwrapped.bytes) !== "collection") {
-      if (face !== undefined) {
-        const named = yield* Metrics.namesOf(unwrapped.bytes, 0).pipe(Effect.mapError(unreadable(file)))
-        yield* faceOf(name, file, face, [named])
-      }
-      return unwrapped
-    }
-    // Only the face chosen is copied out. Skrifa reads the names in place in the collection.
-    const directories = yield* FontFiles.directories(unwrapped.bytes)
-    const names = yield* Effect.forEach(directories, (_, index) =>
-      Metrics.namesOf(unwrapped.bytes, index).pipe(Effect.mapError(unreadable(file))),
-    )
-    const index = yield* faceOf(name, file, face, names)
-    const hash = yield* FontFiles.hashOf(unwrapped.bytes)
-    return yield* FontFiles.kept(
-      "collection",
-      `${hash}-${index}`,
-      FontFiles.faceAt(unwrapped.bytes, directories[index] ?? 0),
-    )
-  }).pipe(Effect.catchIf(isUnwrapFailure, (failure) => Effect.fail(failed(failure))))
+const readFace = Effect.fnUntraced(function* (font: FontFile) {
+  const { name, origin } = font
+  const { source, path, bytes } = yield* readFont(font, Metrics.namesOf).pipe(
+    Effect.mapError((reason) => new AssetError({ reason })),
+  )
   const metrics = yield* Metrics.parse(bytes, origin).pipe(
-    Effect.mapError((cause) => (cause._tag === "FontMetricsError" ? notAFont(cause.problem) : unreadable(file)(cause))),
+    Effect.mapError(
+      (cause) =>
+        new AssetError({
+          reason:
+            cause._tag === "FontMetricsError"
+              ? new NotAFontError({ asset: name, path: source, problem: cause.problem })
+              : new AssetUnreadableError({ kind: "font", asset: name, path: source, cause }),
+        }),
+    ),
   )
   return { name, face: metrics.face, path, bytes, metrics }
 })

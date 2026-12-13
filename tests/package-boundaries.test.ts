@@ -112,6 +112,7 @@ it.effect("keeps Runtime and Shapes independent and checks each package’s allo
       const allowed = new Set<string>()
       const upstream = upstreamOf(folder)
       for (const dependency of Object.keys(owner.dependencies)) {
+        if (dependency === "wawoff2") expect(folder).toBe("assets")
         if (dependency === "earcut") expect(folder).toBe("geometry")
         if (dependency.startsWith("@openbone/")) expect(folder).toBe("rigging")
         if (!dependency.startsWith("@corte/")) continue
@@ -145,6 +146,8 @@ it.effect("keeps Runtime and Shapes independent and checks each package’s allo
             if (path.resolve(path.dirname(sourcePath), fileName).startsWith(boundary + path.sep)) continue
           } else if (fileName.startsWith("@corte/")) {
             if (allowed.has(fileName)) continue
+          } else if (fileName === "wawoff2") {
+            if (folder === "assets" && Object.hasOwn(owner.dependencies, fileName)) continue
           } else if (fileName === "earcut") {
             if (folder === "geometry" && Object.hasOwn(owner.dependencies, fileName)) continue
           } else if (fileName.startsWith("@openbone/")) {
@@ -302,7 +305,24 @@ it.effect("imports filmmaking primitives without bringing in providers, creative
           (file.includes("/packages/assets/src/") &&
             !["files.ts", "fonts.ts", "loader.ts"].some((entry) => file.endsWith("/packages/assets/src/" + entry))) ||
           file.includes("/node_modules/@openbone/") ||
-          file.includes("/node_modules/earcut/"),
+          file.includes("/node_modules/earcut/") ||
+          file.includes("/node_modules/wawoff2/"),
+      ),
+    ).toEqual([])
+  }).pipe(Effect.provide(services)),
+)
+
+it.effect("loads font formats without Core, the remote provider, the catalog or the WOFF2 codec", () =>
+  Effect.gen(function* () {
+    const files = yield* loaded(["./packages/assets/src/font-files.ts"])
+    expect(files.some((file) => file.endsWith("/packages/assets/src/font-files.ts"))).toBe(true)
+    expect(
+      files.filter(
+        (file) =>
+          file.includes("/packages/core/src/") ||
+          file.includes("/node_modules/wawoff2/") ||
+          file.endsWith("/packages/assets/src/provider.ts") ||
+          file.endsWith("/packages/assets/src/google-fonts.ts"),
       ),
     ).toEqual([])
   }).pipe(Effect.provide(services)),
