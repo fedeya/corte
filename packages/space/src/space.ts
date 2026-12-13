@@ -8,6 +8,8 @@ import { compile } from "./compiler/world.ts"
 import { WorldSamples } from "./drawings.ts"
 import * as Spatial from "./vocabulary.ts"
 
+export { combine, type Part, read } from "./meshes.ts"
+export { along, between, placement, project, type Span } from "./projection.ts"
 export { shader } from "./shader.ts"
 
 /**

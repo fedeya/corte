@@ -1,7 +1,9 @@
 import * as Effect from "effect/Effect"
 import * as Predicate from "effect/Predicate"
 import type * as Renderer from "effect/ui/Renderer"
-import { drawingName, isResource, type Resource, sameProgram } from "@corte/core/internal/space-engine"
+import { isResource, type Resource } from "@corte/core/internal/space-engine"
+import { drawingName } from "../engine/resources.ts"
+import { sameProgram } from "../shader.ts"
 import {
   Bindings,
   isBindings,

@@ -1,4 +1,5 @@
-import { isPlane, definition, type Registered, Math3D as M } from "@corte/core/internal/space-engine"
+import * as M from "./math.ts"
+import { isPlane, definition, type Registered } from "@corte/core/internal/space-engine"
 import * as Result from "effect/Result"
 import type { Mesh, Thing } from "@corte/core/Space"
 import type { Grid, Bounds } from "@corte/core/Deform"

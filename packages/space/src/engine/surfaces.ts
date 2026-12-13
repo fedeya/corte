@@ -1,5 +1,84 @@
-import type { Mesh, Thing } from "@corte/core/Space"
-import type { Run } from "@corte/core/internal/space-engine"
+import * as Result from "effect/Result"
+import type { Material, Mesh, Surface, Thing } from "@corte/core/Space"
+
+// A mesh's surfaces, each a run of its triangles made of a material of its own: what a thing's or
+// a part's material goes over, and how the GPU draws each run as a mesh of its own.
+
+/** What a mesh's surfaces are mixed with: `outer` over `inner`, field by field, the coat's too. */
+export const materialOver = (outer: Material | undefined, inner: Material | undefined): Material | undefined => {
+  if (outer === undefined) return inner
+  if (inner === undefined) return outer
+  const coat =
+    outer.coat === undefined || inner.coat === undefined ? (outer.coat ?? inner.coat) : { ...inner.coat, ...outer.coat }
+  return { ...inner, ...outer, ...(coat === undefined ? {} : { coat }) }
+}
+
+/** A run of a mesh's triangles, from the `from`th to before the `to`th, and what it's made of. */
+export interface Run extends Omit<Surface, "triangles"> {
+  readonly from: number
+  readonly to: number
+  /** Index in scene.parts, shared by inspection and staging even when a material spans nodes. */
+  readonly part?: number
+}
+
+/** A run as a surface again, `triangles` long. */
+export const surfaceOf = ({ from, to, part: _, ...rest }: Run): Surface => ({ triangles: to - from, ...rest })
+
+/**
+ * A mesh's surfaces as runs of triangles that cover all of them: those past the last surface in
+ * one more run, of nothing of their own. Each surface stays a run of its own, even beside one
+ * alike: a thing may make it let light through, and what does is sorted run by run, by where
+ * each is. Things that share a mesh are drawn together, so a run costs a draw, not a draw a thing.
+ * Fails, saying so, when the surfaces count more triangles than the mesh has, or a surface counts
+ * a part of one.
+ */
+export const runsOf = (mesh: Mesh): Result.Result<ReadonlyArray<Run>, string> => {
+  const total = mesh.triangles.length / 3
+  const runs: Array<Run> = []
+  const add = (run: Run) => runs.push(run)
+  let from = 0
+  for (const { triangles, ...rest } of mesh.surfaces ?? []) {
+    if (!Number.isInteger(triangles) || triangles < 0) {
+      return Result.fail(`A surface counts ${triangles} triangles; it needs a whole number, 0 or more`)
+    }
+    const to = from + triangles
+    if (to > total) {
+      return Result.fail(`Its surfaces count ${to} triangles or more, and it has ${total}`)
+    }
+    if (to > from) add({ from, to, ...rest })
+    from = to
+  }
+  if (from < total) add({ from, to: total })
+  // A film may replace the material runs after reading a model. A single run
+  // can then span independently moving nodes, or cover only part of one.
+  if (mesh.scene === undefined) return Result.succeed(runs)
+  const split: Array<Run> = []
+  let index = 0
+  let next = 0
+  for (const [partIndex, part] of mesh.scene.parts.entries()) {
+    if (
+      part.from !== next ||
+      !Number.isInteger(part.to) ||
+      part.to <= next ||
+      part.to > total ||
+      mesh.scene.nodes[part.node] === undefined ||
+      (part.local === undefined
+        ? mesh.scene.skin === undefined
+        : part.local.triangles.length !== (part.to - part.from) * 3)
+    ) {
+      return Result.fail(`Invalid model part at triangle ${next}. Check the node, triangle range and local geometry`)
+    }
+    while (next < part.to) {
+      const run = runs[index]
+      if (run === undefined) return Result.fail("Missing model surface")
+      const to = Math.min(part.to, run.to)
+      split.push({ ...run, from: next, to, part: partIndex })
+      if (to === run.to) index++
+      next = to
+    }
+  }
+  return next === total ? Result.succeed(split) : Result.fail(`No model part owns triangle ${next}`)
+}
 
 /** A named surface can replace the thing's shader, clear it with null, or just change its layer. */
 export const bindingOf = (thing: Thing, name: string | undefined) => {

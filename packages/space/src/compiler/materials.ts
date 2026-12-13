@@ -3,9 +3,9 @@ import * as Predicate from "effect/Predicate"
 import * as Record from "effect/Record"
 import * as Pass from "../pass.ts"
 import { lens } from "../vocabulary.ts"
-import { Resource, mapRole } from "@corte/core/internal/space-engine"
+import { Resource } from "../engine/resources.ts"
 import { treeError, type ElementNode, fieldsOf } from "@corte/core/internal/view"
-import { isCall } from "../shader.ts"
+import { isCall, mapRole } from "../shader.ts"
 import type { WorldResources } from "./resources.ts"
 
 const painted = Effect.fnUntraced(function* (refs: WorldResources, value: unknown, here: string) {

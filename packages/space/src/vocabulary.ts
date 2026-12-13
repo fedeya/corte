@@ -18,7 +18,8 @@ import {
 } from "@corte/core/internal/view"
 import { content, owner, type entryType, name, type WorldBindings } from "@corte/core/internal/world"
 import type { AnimationInput, CheckedPose, NodeEdits, NodeInput, Play } from "./engine/pose.ts"
-import { Resource, picture, model, sky, type Sampling, mapRole } from "@corte/core/internal/space-engine"
+import type { Sampling } from "@corte/core/internal/space-engine"
+import { Resource, picture, model, sky } from "./engine/resources.ts"
 import * as Result from "effect/Result"
 import * as Component from "effect/ui/Component"
 import * as View from "effect/ui/View"
@@ -28,7 +29,7 @@ import * as Schema from "effect/Schema"
 import * as Pass from "./pass.ts"
 import { hold } from "./drawings.ts"
 
-import { Call, isCall } from "./shader.ts"
+import { Call, isCall, mapRole } from "./shader.ts"
 
 type Empty = Record<never, never>
 // A picture a surface is painted with: pixels made in code, an image file, or a video drawing

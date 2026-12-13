@@ -42,6 +42,7 @@ const meshDecoders = ["@gltf-transform/core", "@gltf-transform/extensions", "dra
 const assetReaders = ["wawoff2", "image-size", ...meshDecoders]
 const spaceImports = new Set([
   "@corte/assets/internal/loader",
+  "@corte/assets/internal/meshes",
   "@corte/assets/internal/mesh-geometry",
   "@corte/geometry/internal/build",
   "@corte/core/internal/view",
@@ -248,6 +249,16 @@ it.effect("composes disjoint contributions without hiding or replacing a member"
       if (!symbol) throw new Error(`Missing module ${file}`)
       return new Map(checker.getExportsOfModule(symbol).map((entry) => [entry.name, entry]))
     }
+    // Resolve aliases all the way to the implementation. A forwarding export in
+    // Space would otherwise satisfy the namespace identity checks above.
+    const spatial = members("space/src/space.ts")
+    for (const key of ["combine", "read", "placement", "along", "between", "project", "nodePlacement", "nodeCamera"]) {
+      const member = spatial.get(key)
+      if (!member) throw new Error(`Missing Space.${key}`)
+      const target = member.flags & ts.SymbolFlags.Alias ? checker.getAliasedSymbol(member) : member
+      const file = target.valueDeclaration?.getSourceFile().fileName
+      expect(file && path.resolve(file), key).toContain(path.join(packages, "space", "src") + path.sep)
+    }
     for (const [name, folders] of contributors) {
       const published = members(`corte/src/${name}.ts`)
       const seen = new Set<string>()
@@ -297,6 +308,11 @@ it.effect("keeps spatial compilation, posing and rendering out of Video and Movi
       "compiler/world",
       "compiler/materials",
       "compiler/resources",
+      "meshes",
+      "projection",
+      "engine/math",
+      "engine/resources",
+      "engine/surfaces",
       "engine/animation",
       "engine/pose",
       "engine/inspect",

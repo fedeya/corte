@@ -3,7 +3,6 @@ import { toLinear } from "@corte/runtime/Color"
 import { laysBy } from "@corte/assets/internal/mesh-geometry"
 import {
   type Definition,
-  sameProgram,
   Receiving,
   type Resource,
   type Sampling,
@@ -14,8 +13,10 @@ import {
   checkInputs,
   pixelsSource,
   type InputKeys,
-  runsOf,
 } from "@corte/core/internal/space-engine"
+import { sameProgram } from "../shader.ts"
+import { runsOf } from "./surfaces.ts"
+import { read } from "../meshes.ts"
 import * as Effect from "effect/Effect"
 import * as FileSystem from "effect/FileSystem"
 import * as Path from "effect/Path"
@@ -34,7 +35,6 @@ import {
   SpaceError,
   TextureRangeError,
   TextureUnreadableError,
-  read,
   Material,
   World,
   Exposures,

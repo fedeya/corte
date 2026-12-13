@@ -1,7 +1,8 @@
+import * as M from "./math.ts"
 import { mat4, quat, type ReadonlyMat4 } from "gl-matrix"
 import * as Result from "effect/Result"
 import { InvalidPartError, type Mesh, type Skin, type Pose, type Vec3 } from "@corte/core/Space"
-import { Math3D as M, type SampledClip } from "@corte/core/internal/space-engine"
+import type { SampledClip } from "@corte/core/internal/space-engine"
 import type * as Types from "effect/Types"
 import { animate } from "./animation.ts"
 

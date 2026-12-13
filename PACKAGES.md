@@ -11,7 +11,7 @@ chooses how the worker reacts. Those decisions belong in different places.
 | [Assets](packages/assets) | File references, font and image preparation, SVG and 3D model import, audio and video decoding, providers and catalog generation | Runtime, Effect and format readers |
 | [Audio](packages/audio) | Synthesis, sample processing, loudness, spectra and onset detection | Runtime, Effect and fft.js |
 | Core | What a shot means, what the renderer can draw or play, and how to prepare and sample it | Runtime, Shapes, Audio, Assets contracts, mesh geometry and lazy loaders, engine code, platform and format adapters |
-| [Space](packages/space) | 3D components, compilation, posing, inspection and GPU rendering | Core view and world contracts, Geometry mesh builders, Assets, Runtime and Effect UI |
+| [Space](packages/space) | 3D components, compilation, mesh composition, projection, posing, inspection and GPU rendering | Core view and world contracts, Geometry mesh builders, Assets, Runtime and Effect UI |
 | A discipline | A reusable technique, such as solving a chain of joints for a target | Public Core modules and explicit, acyclic dependencies on other disciplines. Geometry also uses Shapes. Speech also uses Runtime. |
 | [Kit](packages/kit) | An editable creative choice, such as a particular walk, radio sound or title reveal | Public Core and discipline modules |
 | The film | The performance, content and timing of this shot | Any public module |
@@ -63,7 +63,7 @@ determines where its lines land. Inspection and drawing use the same layout.
 | [text](packages/core/src/text) | Font metrics, glyph shaping and measurement. |
 | [layout](packages/core/src/layout) | Sizing, placement, text lines, camera framing, visibility and inspection of the placed nodes. |
 | [assets](packages/core/src/assets) | Asset binding, font registration and mapping film time to video frames. |
-| [space](packages/core/src/space) | Shared transforms and surface rules, world resources, inspection types, GPU errors and frame bindings. |
+| [space](packages/core/src/space) | World data contracts, asset bindings, inspection types, GPU errors and frame bindings. |
 | [pixels](packages/core/src/pixels) | Pixel sources, filters, shaders and the workers that draw individual sources. |
 | [audio](packages/core/src/audio) | Translating placements into a soundtrack, routing strips, mixing and aligning readings to film time. |
 | [speech](packages/core/src/speech) | Casting a voice, placing its lines and comparing the transcript to the script. Providers live in [Speech](packages/speech). |
@@ -161,7 +161,7 @@ import each symbol from the package that implements it.
   or [glTF and GLB](packages/assets/src/gltf.ts) reader by extension. It resolves companion files and
   fits the result to the requested size. The glTF reader loads Draco and Meshopt only when declared.
   [`Assets.model`](packages/assets/src/meshes.ts) declares an `Assets.ModelFile` for `h.mesh` and `h.scene`.
-  `Space.read` returns the geometry and scene, wrapping read failures in `SpaceError`.
+  [`Space.read`](packages/space/src/meshes.ts) returns the geometry and scene, wrapping read failures in `SpaceError`.
   Space poses and draws the resulting mesh. Import and posing share
   [normal generation, tangent checks and morph blending](packages/assets/src/mesh-geometry.ts).
   Run `bun run google-fonts` from the root or `packages/assets` to
@@ -197,7 +197,12 @@ import each symbol from the package that implements it.
   [Materials](packages/space/src/compiler/materials.ts) resolves surface overrides,
   [shaders](packages/space/src/shader.ts) and [camera passes](packages/space/src/pass.ts),
   and [Resources](packages/space/src/compiler/resources.ts) shares files and drawings
-  across samples. The [renderer](packages/space/src/engine/renderer.ts) and
+  across samples. Space assigns [stable resource keys](packages/space/src/engine/resources.ts)
+  to rebuilt meshes and textures. [Mesh composition](packages/space/src/meshes.ts) and
+  [projection](packages/space/src/projection.ts) use the same [transforms](packages/space/src/engine/math.ts)
+  as rendering. Combining a mesh and staging it for the GPU both follow its
+  [surface runs](packages/space/src/engine/surfaces.ts).
+  The [renderer](packages/space/src/engine/renderer.ts) and
   [inspection](packages/space/src/engine/inspect.ts) share [model poses](packages/space/src/engine/pose.ts),
   [animation sampling](packages/space/src/engine/animation.ts) and camera passes.
   Each compiled world supplies its own inspection function for the first shutter sample.
@@ -205,14 +210,13 @@ import each symbol from the package that implements it.
   The [GPU adapter](packages/space/src/engine/gpu.ts) opens the [Rust renderer](packages/space/native)
   through Runtime. The crate checks its [TypeScript bindings](packages/space/src/internal/generated/space-native.ts)
   in its tests. Video owns the clock, layout and mounting of video drawings. Core shares its
-  [view helpers](packages/core/src/effect-ui/view.ts) and [world operations](packages/core/src/space/engine.ts)
+  [view helpers](packages/core/src/effect-ui/view.ts) and [world contracts](packages/core/src/space/engine.ts)
   through private entry points. Importing Video or Movie leaves the spatial engine unloaded.
 - **Geometry** builds boxes, planes, solids of revolution, extrusions, tubes and
   sweeps. It owns polygon triangulation and supplies the mesh builders for
   `Space.view` and `Space.tags`. Core's [Space](packages/core/src/space.ts)
-  describes a world of shapes and meshes and combines parts with the renderer's
-  transforms and surface rules. Space resolves solid text with the film's fonts. Geometry also measures, samples, trims and warps paths and distributes
-  points. Core's [Path](packages/core/src/path.ts) owns command constructors,
+  describes a world of shapes and meshes. Space resolves solid text with the film's fonts.
+  Geometry also measures, samples, trims and warps paths and distributes points. Core's [Path](packages/core/src/path.ts) owns command constructors,
   schemas and operations on filled regions. Boolean operations and offsets retain
   the native curves between calls. Both `Points.inside` and `Points.scatter` use
   `Path.membership` to test a batch of points in one call. [Drawing](packages/core/src/effect-ui/elements.ts)

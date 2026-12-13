@@ -154,3 +154,8 @@ export const shader = <S extends Params, const I extends Roles = Record<never, n
     },
   }
 }
+
+// Raw shader channels share the same GPU upload and sampling path as normal maps.
+export const mapRole = (program: Definition, key: string) => (program.roles[key] === "data" ? "normalMap" : "texture")
+
+export const sameProgram = (a: Definition, b: Definition) => a === b || JSON.stringify(a) === JSON.stringify(b)
