@@ -9,7 +9,8 @@ export * as Foley from "./foley.ts"
 /**
  * A catalog of what a sound or a line goes through, as `Foley` is of effects: `Futz.telephone()`,
  * `Futz.hall()`, `Futz.monster({ semitones: -9 })`, …, each a chain of `Mix` filters for `filters`,
- * so any of them can be copied out and changed, and two put in a row.
+ * so any of them can be copied out and changed, and two put in a row. Wrap a timeline in
+ * `Futz.underDialogue()` to lower its music and ambience under speech.
  *
  * @category kit
  */

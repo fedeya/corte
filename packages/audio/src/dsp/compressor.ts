@@ -1,6 +1,6 @@
 import type { Channels } from "./filters.ts"
 
-// `Mix.compress` and the music ducked under the voices: a feed-forward compressor after Giannoulis,
+// `Mix.compress` and its sidechain: a feed-forward compressor after Giannoulis,
 // Massberg and Reiss, "Digital Dynamic Range Compressor Design — A Tutorial and Analysis" (JAES
 // 60(6), 2012). The level is measured, turned into decibels, put through the static gain computer
 // with its quadratic soft knee, and only then smoothed, in decibels, by the smooth branching peak
@@ -99,11 +99,11 @@ const follower = (settings: Ducking, makeup: number, channels: number, moving?: 
 }
 
 /** A compressor's threshold, ratio and makeup at each sample, from the first it follows. */
-export type Moving = (index: number) => Pick<Compression, "threshold" | "ratio" | "makeup">
+export type Moving = (index: number) => Pick<Compression, "threshold" | "ratio" | "makeup"> & { readonly knee?: number }
 
 /** The follower with a threshold, a ratio and a makeup that move, each at the sample it turns. */
 const movingFollower = (settings: Ducking, channels: number, moving: Moving) => {
-  const { sampleRate, knee } = settings
+  const { sampleRate } = settings
   const mean = 1 - coefficient(averaging, sampleRate)
   const attack = coefficient(settings.attack / 1000, sampleRate)
   const release = coefficient(settings.release / 1000, sampleRate)
@@ -114,7 +114,7 @@ const movingFollower = (settings: Ducking, channels: number, moving: Moving) => 
   let followed = 0
   return (sums: Float64Array, count: number, out: Float32Array) => {
     for (let index = 0; index < count; index++, followed++) {
-      const { threshold, ratio, makeup } = moving(followed)
+      const { threshold, ratio, makeup, knee = settings.knee } = moving(followed)
       smooth += mean * ((sums[index] ?? 0) * doubled - smooth)
       power += mean * (smooth - power)
       const target = power > 0 ? curve((decibelsPerNeper / 2) * Math.log(power) - threshold, 1 - 1 / ratio, knee) : 0
@@ -155,8 +155,8 @@ const gains = (key: Channels, length: number, settings: Ducking, makeup: number,
 }
 
 /** The gain under the key signal, carried across blocks. The next call reuses the returned buffer. */
-export const ducker = (settings: Ducking, channels: number) => {
-  const follow = follower(settings, 0, channels)
+export const ducker = (settings: Ducking, channels: number, moving?: Moving) => {
+  const follow = follower(settings, 0, channels, moving)
   let sums = new Float64Array(0)
   let gain = new Float32Array(0)
   return (key: Channels, count: number) => {

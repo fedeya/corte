@@ -550,7 +550,7 @@ export interface LevelOptions {
  * How loud what's listened to is in the frame the moment falls in, in dBFS: the RMS of its samples
  * there, both ears together, so a full-scale sine reads 0 wherever it's panned and silence −120, the
  * least it reads, in steps of 0.6 dB. The whole mix reads at most about −1.5, where its ceiling
- * holds it; a role, a voice or a placement, read before the mix ducks and holds it, may read above
+ * holds it; a role, a voice or a placement, read before the master limiter, may read above
  * 0, up to +33.
  * `None` for a listening this cut doesn't have, as a hand-built cut or the film's in a nest's view
  * doesn't, and for a moment outside the film, as `Cut.time` is.

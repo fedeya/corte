@@ -204,3 +204,45 @@ describe("what of a nest's mix a span needs", () => {
     expect(differingIn({ clips: [clip("dialogue", 2), clip("music", 6)], strips, spans })).toBe(0)
   })
 })
+
+it("keeps a sidechain's earlier key while the detector releases into a trimmed nest", () => {
+  const clips: Array<Clip> = [
+    {
+      name: "bed",
+      role: "music",
+      channels: [new Float32Array(total).fill(0.2)],
+      sampleRate,
+      filters: [],
+      gain: 1,
+      startFrame: 0,
+    },
+    {
+      name: "line",
+      role: "dialogue",
+      channels: [new Float32Array(total / 2).fill(0.5)],
+      sampleRate,
+      filters: [],
+      gain: 1,
+      startFrame: 0,
+    },
+  ]
+  const spans = [{ start: total * 0.6, end: total * 0.7 }]
+  const insert: Insert = {
+    start: 0,
+    end: 1,
+    filters: [
+      {
+        _tag: "Sidechain",
+        sidechain: "dialogue",
+        threshold: -20,
+        ratio: 4,
+        knee: 0,
+        attack: Duration.millis(8),
+        release: Duration.millis(400),
+      },
+    ],
+  }
+  for (const target of ["music", "master"]) {
+    expect(differingIn({ clips, spans, strips: { [target]: { inserts: [insert] } } })).toBe(0)
+  }
+})

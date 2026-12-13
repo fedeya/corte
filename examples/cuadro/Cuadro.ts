@@ -1,3 +1,4 @@
+import { Futz } from "corte-video/kit"
 import { Animation, type Assets, Captions, Cut, Film, Moment, Tempo, Transition, Video, type Scene } from "corte-video"
 import { Effect, Option } from "effect"
 import { Demo, DemoMarks, PixelEra, PixelMarks, TriangleMarks, Triangles } from "./digital.ts"
@@ -332,6 +333,6 @@ const Caption = Video.view({
 export default Film.make({
   video: { width, height, fps },
   defaultFont: Body,
-  timeline,
+  timeline: () => timeline().pipe(Futz.underDialogue()),
   captions: { linger: "0.2 seconds", view: Caption },
 }).pipe(Film.provide([Tempo.layer({ bpm }), ...cast]), Film.entry)

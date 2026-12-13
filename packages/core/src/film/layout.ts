@@ -326,8 +326,8 @@ const isNestName = Schema.is(Scene.AssetId)
  * - **Its sound** is mixed once, alone, in its own time, as a film's is: its groups, voices, fades
  *   and master's inserts are its own. Each placement plays that mix, a stem for each role, as a clip
  *   of footage plays a video's sound: from its in point, at its rate, through its own gain, pan,
- *   fades and filters, each stem out as its role, under the film's changes to that role and ducked
- *   with it. Its captions are the film's where a placement plays its lines.
+ *   fades and filters, each stem out as its role, under the film's changes to that role.
+ *   Its captions are the film's where a placement plays its lines.
  * - **Its value**: what the program returns, in the nest's own time. A moment of it, a shot's start
  *   it marked, is turned into the film's by the placement that plays it: `placed.at(nest.value.mark)`.
  * - **Its keys**: shot keys are the nest's own, so one program can be nested twice.

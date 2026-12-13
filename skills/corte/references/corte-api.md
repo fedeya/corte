@@ -531,8 +531,10 @@ export const payoff = Effect.gen(function* () {
   `Sound.fromSamples(name, { sampleRate, channels })`, `Sound.make(name, { args }, (args) => …)`
   for a kind that differs by a value. Files: `Assets.sound(name, url, { role, points })`. Pass the value
   directly to `Sound.play` or `Sound.loop`. Give distinct sounds distinct names.
-- **Roles:** `effects` (default), `music`, `ambience`, `dialogue`; music and ambience duck under
-  dialogue.
+- **Roles:** `effects` (default), `music`, `ambience`, `dialogue`. Each keeps its level by default.
+  For ducking, wrap the timeline with `.pipe(Futz.underDialogue())` from `corte-video/kit` or
+  `.pipe(Mix.insert("music", Mix.compress({ sidechain: "dialogue" })))` for music alone.
+  A group or voice can trigger a compressor too.
 - **Groups:** `const Church = Mix.group("Church", { role: "music", filters })`, made once; a sound or
   a voice goes `through: Church`, so one reverb is one room for all of it.
   `yield* Mix.stop(Church)` ends current playback through the group, including echo and reverb.

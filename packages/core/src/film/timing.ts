@@ -1,6 +1,7 @@
 import * as PlaybackId from "./playback-id.ts"
 import { Role } from "@corte/assets/internal/media-files"
 import type * as Component from "effect/ui/Component"
+import * as Duration from "effect/Duration"
 import * as Schema from "effect/Schema"
 import * as Easing from "../easing.ts"
 import * as Moment from "../moment.ts"
@@ -8,8 +9,8 @@ import type * as Scene from "../scene.ts"
 import type * as Sound from "../sound.ts"
 import { Hz } from "@corte/audio/Analysis"
 import { Listening } from "../audio/listening.ts"
-import { FadeSchema, GainSchema, PanSchema } from "../audio/level.ts"
-import { Kept as Filter } from "../audio/mix-filter.ts"
+import { levelSchema, FadeSchema, GainSchema, PanSchema } from "../audio/level.ts"
+import { sidechainKnobs, Kept as Filter } from "../audio/mix-filter.ts"
 
 // The data a timeline produces. Cuts can read it without running the recorder.
 
@@ -140,6 +141,23 @@ export const describeTarget = (target: Target): string =>
       ? `the group "${target.name}"`
       : `the voice "${target.voice}"`
 
+const responseTime = Schema.Duration.check(
+  Schema.makeFilter(
+    (time) => (Duration.isFinite(time) && Duration.isPositive(time)) || "expected a finite positive response time",
+  ),
+)
+
+/** A detector refers to a strip in this cut, so only a timeline insert can carry one. */
+export const Sidechain = Schema.TaggedStruct("Sidechain", {
+  sidechain: Schema.Union([Role, StripTarget]),
+  threshold: levelSchema(sidechainKnobs.threshold.range),
+  ratio: levelSchema(sidechainKnobs.ratio.range),
+  knee: levelSchema(sidechainKnobs.knee.range),
+  attack: responseTime,
+  release: responseTime,
+})
+export type Sidechain = typeof Sidechain.Type
+
 const PanNumber = Schema.Finite.check(Schema.isBetween({ minimum: -1, maximum: 1 }))
 
 const Lasts = {
@@ -165,7 +183,7 @@ const Ramps = {
 export const Change = Schema.Union([
   Schema.TaggedStruct("Fade", { ...Lasts, to: NonNegative, ...Ramps }),
   Schema.TaggedStruct("Pan", { ...Lasts, to: PanNumber, ...Ramps }),
-  Schema.TaggedStruct("Insert", { ...Lasts, filters: Schema.Array(Filter) }),
+  Schema.TaggedStruct("Insert", { ...Lasts, filters: Schema.Array(Schema.Union([Filter, Sidechain])) }),
 ])
 export type Change = typeof Change.Type
 

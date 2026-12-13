@@ -4,7 +4,7 @@ summary: Sound effects, synthesized and recorded sounds, voices from local speec
 order: 6
 ---
 
-A film's sound is whatever its timeline plays: sounds, and the lines its voices say. corte mixes them by role, dips the music under dialogue, and captions every line.
+A film's sound is whatever its timeline plays: sounds, and the lines its voices say. corte mixes them by role and captions every line.
 
 ## Playing a sound
 
@@ -144,9 +144,9 @@ For a video's own sound, use `Footage.play` instead, which keeps the picture and
 
 ## The mix
 
-Every sound has a **role**: `dialogue`, `music`, `effects` (the default) or `ambience`. The mix sums each role, dips the music and the ambience under the dialogue, then sums the roles on the **master**, which holds the film's peaks under -1.5 dB.
+Every sound has a **role**: `dialogue`, `music`, `effects` (the default) or `ambience`. Each role keeps its level when another plays. The mix sums each role, then sums the roles on the **master**, which holds the film's peaks under -1.5 dB.
 
-Before its role, a sound can go `through` a **group**, made with `Mix.group(name, { role, gain, pan, filters })`: what goes through it is summed, through its filters, gain and pan, and goes out as the group's role, whatever its own. One reverb on a group puts the choir and the organ in the same church; a group of role `"dialogue"` makes what goes through it dialogue, so the music dips under it. A voice is a strip too: `Speech.Voice<Self>()(key, { gain, pan, filters, through })` sums its lines and sets them in the mix, so a narrator is quieter, to the left or on the radio in every line, and a line can go `through` another dialogue group than its voice's. A strip's own gain, pan and filters are numbers; the changes below move them. A group's and a voice's sum is two channels, as a role's, so its pan goes by the stereo law: a sound of one channel panned all the way on its own is 3 dB quieter than the same sound panned all the way by its group.
+Before its role, a sound can go `through` a **group**, made with `Mix.group(name, { role, gain, pan, filters })`: what goes through it is summed, through its filters, gain and pan, and goes out as the group's role, whatever its own. One reverb on a group puts the choir and the organ in the same church; a group of role `"dialogue"` makes what goes through it dialogue. A voice is a strip too: `Speech.Voice<Self>()(key, { gain, pan, filters, through })` sums its lines and sets them in the mix, so a narrator is quieter, to the left or on the radio in every line, and a line can go `through` another dialogue group than its voice's. A strip's own gain, pan and filters are numbers; the changes below move them. A group's and a voice's sum is two channels, as a role's, so its pan goes by the stereo law: a sound of one channel panned all the way on its own is 3 dB quieter than the same sound panned all the way by its group.
 
 ```ts
 import { Effect } from "effect"
@@ -270,7 +270,32 @@ export const timeline = Film.shot(
 )
 ```
 
-A clip of a nest plays the nest's own mix. The nest is mixed once, alone, in its own time, as a film is: its groups, voices, fades and master's inserts are its own. Its mix comes out a stem for each role, and each clip plays those stems as a clip of footage plays a video's sound, through its own `gain`, `pan`, fades and `filters`: a whole scene turned down, moved to one side, or played twice as fast, its echoes with it. The film's changes to a role, and its ducking, take the nest's stem of that role with the film's own sounds.
+A clip of a nest plays the nest's own mix. The nest is mixed once, alone, in its own time, as a film is: its groups, voices, fades and master's inserts are its own. Its mix comes out a stem for each role, and each clip plays those stems as a clip of footage plays a video's sound, through its own `gain`, `pan`, fades and `filters`: a whole scene turned down, moved to one side, or played twice as fast, its echoes with it. The film's changes to a role take the nest's stem of that role with the film's own sounds.
+
+### Let one sound turn down another
+
+To duck the music under speech, put a compressor on the music and let it listen to dialogue. For a pulsing bass, use the kick as the trigger even if both instruments share the music role.
+
+```ts
+import { Mix } from "corte-video"
+import { Futz } from "corte-video/kit"
+
+export const underVoice = Mix.insert("music", Mix.compress({ sidechain: "dialogue" }))
+
+const Kick = Mix.group("Kick", { role: "music" })
+const Bass = Mix.group("Bass", { role: "music" })
+export const pump = Mix.insert(Bass, Mix.compress({
+  sidechain: Kick, threshold: -30, ratio: 5, release: "250 millis",
+}))
+
+export const underDialogue = Futz.underDialogue()
+```
+
+Apply one to a scene with `scene.pipe(underVoice)` or wrap the whole timeline. Include time for the release. To restore the previous automatic mix, use `timeline().pipe(Futz.underDialogue())`. This recipe puts the same compressor on music and ambience. It takes the same controls, for example `Futz.underDialogue({ release: "400 millis" })`.
+
+A **sidechain** can be a role, a group or a voice. It controls the volume without adding its sound to the target. The compressor measures both channels together after the source's filters, gain and pan, before the next strip. It bypasses other sidechains in the same cut when measuring, so two strips can listen to each other without feedback. Use it with `Mix.insert` or `Mix.insertScoped` on a strip. The master can receive a compressor but cannot trigger one.
+
+By default the compressor reacts around −22.5 dB (`threshold`) with a 9 dB soft transition (`knee`). Above that transition, each 3 dB rise in the trigger (`ratio: 3`) turns the target down another 2 dB. These three controls take envelopes from the start of the insert. The level falls with an `attack` of 8 milliseconds and recovers with a `release` of 150 milliseconds. There is no makeup gain.
 
 ### Filters
 
@@ -547,14 +572,14 @@ export default Film.entry(
 
 `Mix.listen` accepts the same targets as `Mix.fade`, `Mix.pan` and `Mix.insert`. You can listen before any sound starts.
 
-- `"master"` hears the whole soundtrack after ducking, master changes and limiting, before the render adjusts loudness.
+- `"master"` hears the whole soundtrack after master changes and limiting, before the render adjusts loudness.
 - A role like `"music"` hears every sound of that role.
 - A group like `Drums` hears the sounds routed through it together. Adding a bass line elsewhere in `"music"` leaves the drum meter alone.
 - A voice class like `Narrator` hears every line it says.
 
 You can also pass the placement returned by `Sound.play`, `Sound.loop` or `Footage.play` to hear just that sound or clip. Listen to a nested group's sounds inside its nest. The parent hears the nest through the placed clip, roles or master.
 
-Every selection except the master plays as if isolated, including its filters, fades, voice and group processing and role changes, before ducking and master processing. Use `hz` to select a frequency range.
+Every selection except the master plays as if isolated, including its filters, fades, voice and group processing and role changes, before master processing. A sidechain still hears its trigger outside the selection. Listening to music alone lets you measure the dip without hearing the voice. Use `hz` to select a frequency range.
 
 What a view reads, each an `Option`, none for a listening the cut doesn't have:
 
