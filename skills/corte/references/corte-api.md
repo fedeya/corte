@@ -359,7 +359,9 @@ places it. Nothing is measured in the view.
 - `translate` and `transform` move a child from its place without moving the others: animate a
   card in a grid with them. `at` inside a row, column or grid has no say (`layout_ignored`).
 - `corte check` reports what doesn't fit, frame by frame; `corte inspect --at <frame> --json`
-  gives each node's box.
+  gives each node's box. In a test, `yield* Movie.inspect(prepared, Film.FrameIndex.make(30))`
+  gives the scene, `layout`, painted `views`, `errors` and `findings` without drawing pixels. Look up
+  a node by `id`. For labels in lines, `text.fits` checks width and a `cut` finding reports truncation.
 - Where the letters go: `Text.layout(text, { fonts: h.reads.fonts, font, fontSize, width })` is a
   `Result` of the text laid out as a label lays it out: `lines` (stretch, baseline, width) and
   `clusters` (each letter's x, width and outline as a `Path.Region`); `Text.find(layout, "word")`.

@@ -78,17 +78,15 @@ const missingGlyphs = (missing: string) => [
  * its width there; for what its group placed past the group's box, that box, where the clips
  * around it let that show: what's faded out doesn't.
  *
- * @category rendering
+ * @category inspection
  */
-export interface Laid {
+export type InspectedNode = {
   /**
    * Where it is in the frame's tree, as errors name it: `r.0.2` is the third child of the root's
    * first, `r.0~1` the second node of its mask, and `r.3:0.1` the second thing the first texture
    * of the pixels node `r.3` draws.
    */
   readonly node: string
-  /** What it is: its tag in the scene IR, `Group`, `Text`, `Image`, and so on. */
-  readonly kind: Scene.Node["_tag"]
   /** Number of placements in this batch before clipping or fading individual copies. */
   readonly copies?: number
   /** Counts for each selected 2D variant, in first-use order. */
@@ -114,23 +112,6 @@ export interface Laid {
    * nothing. In a texture, in the texture's pixels.
    */
   readonly box: Geometry.Bounds | undefined
-  /**
-   * For text: what it says, the size it's drawn at once fitted, whether each of its words fits the
-   * width it's wrapped at (lines taller than its box are layout's to say), the box its lines cover, cut by the same clips and
-   * whole, where they are whatever cuts them, and the characters its fonts lack, when it has any.
-   * Text along a curve has no lines to fit: only what it says, its size and the characters its font
-   * lacks.
-   */
-  readonly text?: {
-    readonly text: string
-    readonly fontSize: number
-    readonly fits: boolean
-    readonly lines: Geometry.Bounds | undefined
-    readonly whole: Geometry.Bounds | undefined
-    readonly missing?: ReadonlyArray<string>
-    /** It names no font and the film declares none, so it can't be drawn. */
-    readonly fontless?: true
-  }
   /**
    * Where layout put it, in the frame's pixels: its box before its own `translate` and
    * `transform`, which move what's drawn and nothing else. In a texture, in the texture's pixels.
@@ -169,12 +150,45 @@ export interface Laid {
    * nodes sit, or this node's. An instance of several nodes is each of them. Nothing for what a
    * frame built by hand holds.
    */
-  readonly views?: ReadonlyArray<{ readonly name: string; readonly instance: string }>
+  readonly views?: ReadonlyArray<Pick<InspectedView, "name" | "instance">>
   /**
    * For a node that starts a view instance, what it paints, in the frame's pixels: its box with
    * its strokes, blur and shadows, which its box leaves out.
    */
   readonly painted?: Geometry.Bounds
+} & (
+  | {
+      readonly kind: "Text"
+      readonly text: InspectedText & {
+        /** Whether every laid-out line fits the wrapping width. See findings for maxLines cuts. */
+        readonly fits: boolean
+        /** The lines after clipping. */
+        readonly lines: Geometry.Bounds | undefined
+        /** The lines before clipping. */
+        readonly whole: Geometry.Bounds
+      }
+    }
+  | {
+      readonly kind: "TextPath"
+      /** Text along a curve has no line width to check. */
+      readonly text: InspectedText & { readonly fits?: never; readonly lines?: never; readonly whole?: never }
+    }
+  | { readonly kind: Exclude<Scene.Node["_tag"], "Text" | "TextPath">; readonly text?: never }
+)
+
+/**
+ * Glyph information shared by text in lines and text on a path.
+ *
+ * @category inspection
+ */
+export interface InspectedText {
+  readonly text: string
+  /** The size the renderer chose after fitting. */
+  readonly fontSize: number
+  /** Characters missing from the fonts. */
+  readonly missing?: ReadonlyArray<string>
+  /** It names no font and the film declares none, so it can't be drawn. */
+  readonly fontless?: true
 }
 
 // What a group does to what it holds as it draws it: cuts it to its clip and its mask, then blurs it
@@ -218,9 +232,11 @@ const spread = (box: Geometry.Bounds, filters: ReadonlyArray<Filter>): Geometry.
  *
  * @category rendering
  */
-export const layout = (scene: Scene.Frame, fonts: Metrics.Fonts, sizes: Layout.Sizes): ReadonlyArray<Laid> => {
-  const laid = Layout.lay(scene, fonts, sizes)
-  const found: Array<Laid> = []
+export const layout = (scene: Scene.Frame, fonts: Metrics.Fonts, sizes: Layout.Sizes): ReadonlyArray<InspectedNode> =>
+  nodes(Layout.lay(scene, fonts, sizes), fonts)
+
+export const nodes = (laid: Layout.Laid, fonts: Metrics.Fonts): ReadonlyArray<InspectedNode> => {
+  const found: Array<InspectedNode> = []
   const shows = new Map<string, Geometry.Bounds>()
   const holds = new Map<string, Geometry.Bounds>()
   // `seen`: where the groups above clip what they hold to, in the frame's pixels.
@@ -229,7 +245,7 @@ export const layout = (scene: Scene.Frame, fonts: Metrics.Fonts, sizes: Layout.S
     path: string,
     outside: Geometry.Affine,
     seen: Geometry.Bounds | undefined,
-    texture: Laid["texture"],
+    texture: InspectedNode["texture"],
     // The blurs and shadows of the groups around it, outermost first, each in its group's
     // coordinates: they spread what it paints.
     filters: ReadonlyArray<Filter>,
@@ -329,7 +345,7 @@ export const layout = (scene: Scene.Frame, fonts: Metrics.Fonts, sizes: Layout.S
                 Geometry.through({ left: 0, top: 0, right: width, bottom: height }, transform),
             }
           })()
-    const add = (entry: Laid) => {
+    const add = (entry: InspectedNode) => {
       const viewed = views.length === 0 ? entry : { ...entry, views, ...(painted === undefined ? {} : { painted }) }
       const at = {
         ...viewed,
@@ -358,9 +374,6 @@ export const layout = (scene: Scene.Frame, fonts: Metrics.Fonts, sizes: Layout.S
       const text = {
         text: node.text,
         fontSize: node.fontSize,
-        fits: true,
-        lines: undefined,
-        whole: undefined,
         ...(missing.length === 0 ? {} : { missing }),
         ...(node.family === undefined && fonts.defaultFamily === undefined && node.fontSize > 0
           ? { fontless: true as const }
@@ -393,10 +406,11 @@ export const layout = (scene: Scene.Frame, fonts: Metrics.Fonts, sizes: Layout.S
       add({ node: path, kind: node._tag, box, text })
       return
     }
+    const kind = source === undefined || source._tag === "Text" || source._tag === "TextPath" ? node._tag : source._tag
     if (node._tag !== "Group") {
       add({
         node: path,
-        kind: source?._tag ?? node._tag,
+        kind,
         ...(node._tag === "Instances"
           ? { copies: node.placements.length, ...byVariant(Copies.counts(node.placements)) }
           : {}),
@@ -444,7 +458,7 @@ export const layout = (scene: Scene.Frame, fonts: Metrics.Fonts, sizes: Layout.S
     // What it shows is cut by its own clip and mask too.
     add({
       node: path,
-      kind: source?._tag ?? node._tag,
+      kind,
       ...(node.camera === undefined ? {} : { camera: node.camera }),
       box: box === undefined || shownWithin === undefined ? box : Geometry.meet(box, shownWithin),
     })
@@ -473,4 +487,38 @@ export const layout = (scene: Scene.Frame, fonts: Metrics.Fonts, sizes: Layout.S
       ? entry
       : { ...entry, overflows: within }
   })
+}
+
+/**
+ * A view that paints on the frame, including drawings that extend beyond its edges.
+ * Multiple roots of the same instance contribute to a single box.
+ *
+ * @category inspection
+ */
+export interface InspectedView {
+  /** The name supplied to the view. */
+  readonly name: string
+  /** The first node this instance paints. */
+  readonly node: string
+  /** Identifies this instance within the frame. Editing the surrounding tree can change it. */
+  readonly instance: string
+  /** The painted bounds, including stroke, blur and shadow, after ancestor clips. */
+  readonly box: Geometry.Bounds
+}
+
+export const views = (layout: ReadonlyArray<InspectedNode>): ReadonlyArray<InspectedView> => {
+  const found = new Map<string, InspectedView>()
+  for (const { node, views, painted, texture } of layout) {
+    if (views === undefined || painted === undefined || texture !== undefined) continue
+    for (const { name, instance } of views) {
+      const known = found.get(instance)
+      found.set(
+        instance,
+        known === undefined
+          ? { name, node, instance, box: painted }
+          : { ...known, box: Geometry.hull(known.box, painted) },
+      )
+    }
+  }
+  return [...found.values()]
 }

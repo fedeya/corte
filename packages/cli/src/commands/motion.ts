@@ -7,8 +7,7 @@ import * as Flag from "effect/cli/Flag"
 import * as Film from "@corte/core/Film"
 import * as MovieInternal from "@corte/core/internal/movie"
 import * as Output from "@corte/core/internal/output"
-import * as Layout from "@corte/core/internal/layout"
-import * as Inspect from "@corte/core/internal/inspect"
+import * as Movie from "@corte/core/Movie"
 import * as Shots from "@corte/core/internal/shots"
 import * as Still from "@corte/core/internal/still"
 import * as Focus from "../reading/focus.ts"
@@ -65,10 +64,10 @@ export const motion = Command.make(
       const frames = yield* Monitor.spinning(
         `following ${names.join(", ")} over ${indices.length} frames`,
         Effect.forEach(indices, (index) =>
-          Effect.map(prepared.sceneAt(Film.FrameIndex.make(index)), (picture): Motion.Frame => ({
+          Effect.map(Movie.inspect(prepared, Film.FrameIndex.make(index)), ({ views }): Motion.Frame => ({
             frame: index,
             shot: Shots.shotAt(prepared.shots, index)?.key,
-            instances: Focus.instances(Inspect.layout(picture, prepared.assets.fonts, Layout.sizesOf(prepared.assets))),
+            instances: views.map(Focus.rounded),
           })),
         ),
       )

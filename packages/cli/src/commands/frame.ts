@@ -8,8 +8,7 @@ import * as Flag from "effect/cli/Flag"
 import * as Shots from "@corte/core/internal/shots"
 import * as Output from "@corte/core/internal/output"
 import * as Rasterizer from "@corte/core/Rasterizer"
-import * as Layout from "@corte/core/internal/layout"
-import * as Inspect from "@corte/core/internal/inspect"
+import * as Movie from "@corte/core/Movie"
 import * as Still from "@corte/core/internal/still"
 import * as Focus from "../reading/focus.ts"
 import { answer, near, written } from "../terminal/answer.ts"
@@ -47,10 +46,8 @@ export const frame = Command.make(
       const { fps } = prepared.video
       const selected = Option.isSome(named) ? yield* Shots.findShot(prepared, named.value) : undefined
       const index = yield* Shots.globalFrame(selected, yield* Position.toFrame(at, fps))
-      const whole = yield* prepared.sceneAt(index)
-      // Where each view landed, after every transform, in the frame's pixels.
-      const layout = Inspect.layout(whole, prepared.assets.fonts, Layout.sizesOf(prepared.assets))
-      const views = Focus.placed(layout)
+      const { scene: whole, layout, views: instances, time } = yield* Movie.inspect(prepared, index)
+      const views = Focus.placed(instances)
       const batches = layout.flatMap(({ node, copies, box, variants, spatialBatches }) =>
         copies === undefined
           ? (spatialBatches ?? []).map(({ at, copies, variants }) => ({ node: `${node}.${at}`, copies, box, variants }))
@@ -91,7 +88,7 @@ export const frame = Command.make(
           output,
           ...facts,
           frame: index,
-          time: index / fps,
+          time,
           width,
           height,
           views,
