@@ -10,7 +10,7 @@ import type { FramedLayout } from "./cut.ts"
 import { pickShot } from "./timing.ts"
 import * as Moment from "../moment.ts"
 import type * as Scene from "../scene.ts"
-import type { SceneTreeError } from "../effect-ui/renderer.ts"
+import type { SceneTreeError } from "../effect-ui/errors.ts"
 import type { Picture } from "./picture.ts"
 
 /**

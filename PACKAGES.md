@@ -56,7 +56,8 @@ determines where its lines land. Inspection and drawing use the same layout.
 | --- | --- |
 | [time](packages/core/src/time) | Frame rates, clocks, beat grids and conversion between moments and frames. |
 | [film](packages/core/src/film) | Running a timeline, placing shots and nests, selecting clips and drawing a cut. |
-| [effect-ui](packages/core/src/effect-ui) | Builders, providers, replay and the adapter that turns a component tree into a scene. |
+| [effect-ui](packages/core/src/effect-ui) | Builders, providers and replay. The [renderer](packages/core/src/effect-ui/renderer.ts) runs components for export and preview. Both pass their trees to the [scene compiler](packages/core/src/effect-ui/compiler/scene.ts). |
+| [effect-ui/compiler](packages/core/src/effect-ui/compiler) | [Pixels](packages/core/src/effect-ui/compiler/pixels.ts) collects drawing inputs. [World](packages/core/src/effect-ui/compiler/world.ts) builds each 3D sample. [Materials](packages/core/src/effect-ui/compiler/materials.ts) resolves surface overrides and shader inputs. [Resources](packages/core/src/effect-ui/compiler/resources.ts) shares files and drawings across those samples. |
 | [scene](packages/core/src/scene) | Scene data and operations on paths, paint, instances and deformations. |
 | [text](packages/core/src/text) | Font metrics, glyph shaping and measurement. |
 | [layout](packages/core/src/layout) | Sizing, placement, text lines, camera framing, visibility and inspection of the placed nodes. |
