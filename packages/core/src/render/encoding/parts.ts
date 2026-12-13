@@ -4,12 +4,10 @@ import * as Fiber from "effect/Fiber"
 import * as FileSystem from "effect/FileSystem"
 import * as Path from "effect/Path"
 import * as Stream from "effect/Stream"
-import * as ChildProcess from "effect/process/ChildProcess"
-import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner"
 import { audioArgs, encoderError, FfmpegFailedError, logOf, UnsupportedFormatError } from "./encode.ts"
-import * as Media from "../../assets/media.ts"
+import { media } from "@corte/assets/internal/loader"
 import * as Meter from "../../audio/loudness.ts"
-import { FfmpegUnavailableError } from "../../assets/ffmpeg.ts"
+import { diagnostics, FfmpegUnavailableError, spawn } from "@corte/runtime/Ffmpeg"
 import type { Convolve } from "../../audio/dsp/reverb.ts"
 import { soundtrack as clipsOf } from "../../audio/placements.ts"
 import * as Film from "../../film/value.ts"
@@ -157,28 +155,16 @@ export const report = (
 }
 
 const run = Effect.fnUntraced(function* (args: ReadonlyArray<string>, input?: Stream.Stream<Uint8Array>) {
-  const spawner = yield* ChildProcessSpawner.ChildProcessSpawner
-  const command = ChildProcess.make("ffmpeg", ["-hide_banner", "-loglevel", "error", "-nostdin", "-y", ...args], {
+  const child = yield* spawn(["-loglevel", "error", "-y", ...args], {
     stdin: input === undefined ? "ignore" : "pipe",
     stdout: "ignore",
-    forceKillAfter: "2 seconds",
-  })
-  const child = yield* spawner
-    .spawn(command)
-    .pipe(Effect.mapError((cause) => encoderError(new FfmpegUnavailableError({ tool: "ffmpeg", cause }))))
+  }).pipe(Effect.mapError(encoderError))
   const [code, stderr, written] = yield* Effect.all(
     [
       child.exitCode.pipe(
         Effect.mapError((cause) => encoderError(new FfmpegUnavailableError({ tool: "ffmpeg", cause }))),
       ),
-      child.stderr.pipe(
-        Stream.decodeText(),
-        Stream.runFold(
-          () => "",
-          (tail, part) => (tail + part).slice(-8192),
-        ),
-        Effect.orElseSucceed(() => ""),
-      ),
+      diagnostics(child).pipe(Effect.orElseSucceed(() => "")),
       Effect.exit(input === undefined ? Effect.void : Stream.run(input, child.stdin)),
     ],
     { concurrency: 3 },
@@ -227,19 +213,21 @@ export const start = Effect.fnUntraced(function* <E>(
 // A container can change the start time and padding of the decoded samples.
 // Measure the exact movie that will be published, including on every retry.
 const measure = Effect.fnUntraced(function* (temporary: string) {
-  const decoded = yield* Media.samples(temporary, { channels: 2, sampleRate: Soundtrack.sampleRate, video: true }).pipe(
-    Effect.mapError((cause) =>
-      encoderError(
-        cause._tag === "FfmpegUnavailableError"
-          ? cause
-          : new FfmpegFailedError({
-              cause,
-              log: cause.log,
-              ...(cause.exitCode === undefined ? {} : { exitCode: cause.exitCode }),
-            }),
+  const decoded = yield* (yield* media)
+    .samples(temporary, { channels: 2, sampleRate: Soundtrack.sampleRate, video: true })
+    .pipe(
+      Effect.mapError((cause) =>
+        encoderError(
+          cause._tag === "FfmpegUnavailableError"
+            ? cause
+            : new FfmpegFailedError({
+                cause,
+                log: cause.log,
+                ...(cause.exitCode === undefined ? {} : { exitCode: cause.exitCode }),
+              }),
+        ),
       ),
-    ),
-  )
+    )
   return Meter.measure(decoded)
 })
 

@@ -4,7 +4,7 @@ import * as Result from "effect/Result"
 import * as Schema from "effect/Schema"
 import * as Moment from "../moment.ts"
 import * as Rate from "./rate.ts"
-import * as Span_ from "./span.ts"
+import * as Span_ from "@corte/runtime/Span"
 
 // The clock a view reads, and the windows it names on it. Plain data and arithmetic, apart from
 // Effect UI: `Video` shares it with a frame's tree and draws by it, `Animation` animates by it, and

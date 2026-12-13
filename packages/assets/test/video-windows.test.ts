@@ -194,3 +194,50 @@ describe("A clip's frames", () => {
     }).pipe(Effect.scoped, Effect.provide(services)),
   )
 })
+
+it.effect("probes once and shares the first frame and soundtrack between concurrent requests", () =>
+  Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem
+    const path = yield* Path.Path
+    const directory = yield* fs.makeTempDirectoryScoped()
+    const file = path.join(directory, "both.mkv")
+    yield* ffmpeg([
+      "-f",
+      "lavfi",
+      "-i",
+      "color=green:s=32x24:r=30:d=1",
+      "-f",
+      "lavfi",
+      "-i",
+      "sine=sample_rate=44100:duration=1",
+      "-c:v",
+      "ffv1",
+      "-c:a",
+      "pcm_s16le",
+      file,
+    ])
+    const calls: Array<string> = []
+    const actual = yield* ChildProcessSpawner.ChildProcessSpawner
+    const counted = ChildProcessSpawner.make((command) => {
+      if (command._tag === "StandardCommand") calls.push(command.command)
+      return actual.spawn(command)
+    })
+    const loaded = yield* Assets.load(
+      { fonts: [Assets.font("Inter", inter)], videos: [Assets.video("Clip", file)] },
+      { ...format, fps: 30_000 / 1001 },
+    ).pipe(Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, counted))
+    const video = clipOf(loaded, file)
+    if (video?.sound === undefined) return expect.fail("no soundtrack")
+    expect(calls).toEqual(["ffprobe"])
+    const [first, again] = yield* Effect.all([video.frameAt("0 seconds"), video.frameAt("0 seconds")], {
+      concurrency: 2,
+    })
+    expect(first.rgba).toBe(again.rgba)
+    expect(calls).toEqual(["ffprobe", "ffmpeg"])
+    const [sound, repeat] = yield* Effect.all([video.sound, video.sound], { concurrency: 2 })
+    expect(sound).toBe(repeat)
+    expect(sound.sampleRate).toBe(44_100)
+    expect(sound.channels[0].length).toBe(44_100)
+    expect(calls).toEqual(["ffprobe", "ffmpeg", "ffmpeg"])
+  }).pipe(Effect.scoped, Effect.provide(services)),
+)

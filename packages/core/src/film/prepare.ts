@@ -1,4 +1,4 @@
-import * as Span from "../time/span.ts"
+import * as Span from "@corte/runtime/Span"
 import * as Duration from "effect/Duration"
 import * as Effect from "effect/Effect"
 import * as Option from "effect/Option"

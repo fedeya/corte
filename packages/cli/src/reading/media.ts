@@ -1,9 +1,8 @@
 import * as Effect from "effect/Effect"
 import * as Schema from "effect/Schema"
 import * as Stream from "effect/Stream"
-import * as ChildProcess from "effect/process/ChildProcess"
-import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner"
-import * as Metadata from "@corte/core/internal/media"
+import * as Ffmpeg from "@corte/runtime/Ffmpeg"
+import * as Metadata from "@corte/assets/internal/media"
 import * as Find from "./find.ts"
 
 // A picture or a video file as FFmpeg reads it, for `corte find`: its size, its frames' own times
@@ -104,7 +103,7 @@ export interface Timeline {
  */
 export const times = Effect.fn("Media.times")(function* (file: string) {
   const failed = (reason: string) => new MediaError({ file, reason })
-  const json = yield* Metadata.read(file, "packet=pts,dts,duration,flags:stream=time_base:format=start_time", [
+  const json = yield* Ffmpeg.read(file, "packet=pts,dts,duration,flags:stream=time_base:format=start_time", [
     "-select_streams",
     "v:0",
   ]).pipe(Effect.mapError(() => unavailable(file)))
@@ -169,37 +168,26 @@ export interface Scanned {
  * frame to the next still changes once it adds up. Never more than two frames held at once.
  */
 export const scan = Effect.fn("Media.scan")(function* (media: Media, region: Find.Box) {
-  const spawner = yield* ChildProcessSpawner.ChildProcessSpawner
   const { width, height } = scanOf(region)
   const size = width * height
-  const child = yield* spawner
-    .spawn(
-      ChildProcess.make(
-        "ffmpeg",
-        [
-          "-hide_banner",
-          "-nostdin",
-          "-loglevel",
-          "info",
-          "-i",
-          media.file,
-          "-map",
-          "0:v:0",
-          "-vf",
-          `${cut(region)},scale=${width}:${height}:flags=area,showinfo`,
-          // Every frame the file has, at its own time: none made up or dropped to fit a rate.
-          "-fps_mode",
-          "passthrough",
-          "-f",
-          "rawvideo",
-          "-pix_fmt",
-          "gray",
-          "-",
-        ],
-        { stdin: "ignore" },
-      ),
-    )
-    .pipe(Effect.mapError(() => new MediaError({ file: media.file, reason: "ffmpeg didn't run. Install FFmpeg" })))
+  const child = yield* Ffmpeg.spawn([
+    "-loglevel",
+    "info",
+    "-i",
+    media.file,
+    "-map",
+    "0:v:0",
+    "-vf",
+    `${cut(region)},scale=${width}:${height}:flags=area,showinfo`,
+    // Every frame the file has, at its own time: none made up or dropped to fit a rate.
+    "-fps_mode",
+    "passthrough",
+    "-f",
+    "rawvideo",
+    "-pix_fmt",
+    "gray",
+    "-",
+  ]).pipe(Effect.mapError(() => new MediaError({ file: media.file, reason: "ffmpeg didn't run. Install FFmpeg" })))
   const steps: Array<Find.Step> = []
   // The picture a frame is compared with: the last that changed, or the first.
   let reference: Uint8Array | undefined
@@ -291,7 +279,6 @@ export const pictures = <A, E, R>(
   each: (picture: Picture) => Effect.Effect<A, E, R>,
 ) =>
   Effect.gen(function* () {
-    const spawner = yield* ChildProcessSpawner.ChildProcessSpawner
     const width = Math.round(region.right - region.left)
     const height = Math.round(region.bottom - region.top)
     const size = width * height * 3
@@ -310,37 +297,28 @@ export const pictures = <A, E, R>(
       const counted = seek === undefined ? 0 : first
       yield* Effect.scoped(
         Effect.gen(function* () {
-          const child = yield* spawner
-            .spawn(
-              ChildProcess.make(
-                "ffmpeg",
-                [
-                  "-v",
-                  "error",
-                  "-nostdin",
-                  ...(seek === undefined ? [] : ["-ss", seek.toFixed(6)]),
-                  "-i",
-                  media.file,
-                  "-map",
-                  "0:v:0",
-                  "-vf",
-                  `select='${batch.map((index) => `eq(n\\,${index - counted})`).join("+")}',${cut(region)}`,
-                  "-fps_mode",
-                  "passthrough",
-                  "-frames:v",
-                  String(batch.length),
-                  "-f",
-                  "rawvideo",
-                  "-pix_fmt",
-                  "bgr24",
-                  "-",
-                ],
-                { stdin: "ignore" },
-              ),
-            )
-            .pipe(
-              Effect.mapError(() => new MediaError({ file: media.file, reason: "ffmpeg didn't run. Install FFmpeg" })),
-            )
+          const child = yield* Ffmpeg.spawn([
+            "-v",
+            "error",
+            ...(seek === undefined ? [] : ["-ss", seek.toFixed(6)]),
+            "-i",
+            media.file,
+            "-map",
+            "0:v:0",
+            "-vf",
+            `select='${batch.map((index) => `eq(n\\,${index - counted})`).join("+")}',${cut(region)}`,
+            "-fps_mode",
+            "passthrough",
+            "-frames:v",
+            String(batch.length),
+            "-f",
+            "rawvideo",
+            "-pix_fmt",
+            "bgr24",
+            "-",
+          ]).pipe(
+            Effect.mapError(() => new MediaError({ file: media.file, reason: "ffmpeg didn't run. Install FFmpeg" })),
+          )
           let current = new Uint8Array(size)
           let filled = 0
           let given = 0

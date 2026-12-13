@@ -1,3 +1,4 @@
+import { Role } from "@corte/assets/internal/media-files"
 import type * as Component from "effect/ui/Component"
 import * as Schema from "effect/Schema"
 import * as Easing from "../easing.ts"
@@ -23,13 +24,7 @@ export const pickShot = <S extends { readonly key: string; readonly view: string
   shots.find((shot) => shot.view === view && shot.key === (key ?? view)) ??
   (key === undefined ? shots.find((shot) => shot.view === view) : undefined)
 
-/**
- * Who a sound is for in the mix, as Final Cut's roles: a bus and a stem each.
- *
- * @category models
- */
-export const Role = Schema.Literals(["dialogue", "music", "effects", "ambience"])
-export type Role = typeof Role.Type
+export { Role }
 
 const Positive = Schema.Finite.check(Schema.isGreaterThan(0))
 const NonNegative = Schema.Finite.check(Schema.isGreaterThanOrEqualTo(0))

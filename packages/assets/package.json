@@ -10,7 +10,9 @@
     "./internal/files": "./src/files.ts",
     "./internal/fonts": "./src/fonts.ts",
     "./internal/images": "./src/images.ts",
-    "./internal/loader": "./src/loader.ts"
+    "./internal/loader": "./src/loader.ts",
+    "./internal/media": "./src/media.ts",
+    "./internal/media-files": "./src/media-files.ts"
   },
   "scripts": {
     "google-fonts": "bun scripts/google-fonts.ts && oxfmt src/google-fonts.ts"
