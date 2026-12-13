@@ -59,7 +59,7 @@ const mix = Effect.fnUntraced(function* <E>(prepared: Film.Prepared<E>, { segmen
   return { channels, stereo: native?.stereoPcm16 }
 })
 
-// An explicit WAV export or a single encoder whose stdin already carries video.
+// Only an explicit WAV export needs a header and a contiguous buffer.
 export const wav = Effect.fnUntraced(function* <E>(prepared: Film.Prepared<E>, options: MixOptions) {
   const audio = yield* mix(prepared, options)
   return audio === undefined ? undefined : pcm16(audio.channels, Soundtrack.sampleRate, audio.stereo)
@@ -151,20 +151,21 @@ export const join = Effect.fnUntraced(function* (
   return yield* Output.publish(
     output,
     Effect.fnUntraced(function* (temporary) {
-      const directory = yield* fs.makeTempDirectoryScoped({ prefix: "corte-join-" })
-      const list = path.join(directory, "parts.txt")
-      // The concat demuxer's own quoting: a quote inside a path closes, escapes and reopens.
-      yield* fs.writeFileString(
-        list,
-        parts.map((part) => `file '${path.resolve(part).replaceAll("'", String.raw`'\''`)}'\n`).join(""),
-      )
+      const picture =
+        parts.length === 1
+          ? ["-i", path.resolve(parts[0])]
+          : yield* Effect.gen(function* () {
+              const directory = yield* fs.makeTempDirectoryScoped({ prefix: "corte-join-" })
+              const list = path.join(directory, "parts.txt")
+              // The concat demuxer's own quoting: a quote inside a path closes, escapes and reopens.
+              yield* fs.writeFileString(
+                list,
+                parts.map((part) => `file '${path.resolve(part).replaceAll("'", String.raw`'\''`)}'\n`).join(""),
+              )
+              return ["-f", "concat", "-safe", "0", "-i", list]
+            })
       yield* run([
-        "-f",
-        "concat",
-        "-safe",
-        "0",
-        "-i",
-        list,
+        ...picture,
         ...(sound === undefined ? [] : ["-i", path.resolve(sound)]),
         "-map",
         "0:v:0",

@@ -61,18 +61,13 @@ export const render = <E>(prepared: Film.Prepared<E>, options: RenderOptions) =>
       )
       const first = ranges[0]
       if (first === undefined) return yield* Effect.die("a film has at least one frame")
-      const whole = ranges.length === 1 && Range.onePiece(prepared, first)
-      const mix = { segment, loudness }
-      const audible = audio && format !== "gif"
-      const track = audible && !whole ? yield* Parts.start(prepared, { ...mix, output, directory: staging }) : undefined
-      let sound: string | undefined
-      if (audible && whole) {
-        const wave = yield* Parts.wav(prepared, mix)
-        if (wave !== undefined) {
-          sound = path.join(staging, "soundtrack.wav")
-          yield* fs.writeFile(sound, wave)
-        }
-      }
+      // Every movie feeds its mix to the same encoder while its silent picture is recorded.
+      // Only a single piece without a track can be published directly.
+      const track =
+        audio && format !== "gif"
+          ? yield* Parts.start(prepared, { segment, loudness, output, directory: staging })
+          : undefined
+      const whole = track === undefined && ranges.length === 1 && Range.onePiece(prepared, first)
       const source = Source.sourceOf(prepared)
       const url = yield* Source.WorkerUrl
       const fingerprint = ranges.length > 1 && source !== undefined ? yield* Source.fingerprint(prepared) : undefined
@@ -80,7 +75,7 @@ export const render = <E>(prepared: Film.Prepared<E>, options: RenderOptions) =>
       const lanes = ranges.map((range, lane) => {
         const events = workers
           ? Process.spawn(url, { range, source, fingerprint, gpu: device.info._tag === "Gpu", device: device.cacheKey })
-          : Range.record(prepared, range, whole ? { soundtrack: sound, title } : undefined)
+          : Range.record(prepared, range, whole ? { title } : undefined)
         const stream: Stream.Stream<Process.Event, Stream.Error<typeof events>, Stream.Services<typeof events>> = events
         return stream.pipe(Stream.map((event) => ({ lane, range, event })))
       })
@@ -158,8 +153,9 @@ export const render = <E>(prepared: Film.Prepared<E>, options: RenderOptions) =>
         }
         return result
       })
-      return Stream.make<Array<Progress>>(
-        ...(track !== undefined || sound !== undefined ? [{ _tag: "SoundMixed" } as const] : []),
-      ).pipe(Stream.concat(drawn), Stream.concat(Stream.fromEffect(written)))
+      return Stream.make<Array<Progress>>(...(track !== undefined ? [{ _tag: "SoundMixed" } as const] : [])).pipe(
+        Stream.concat(drawn),
+        Stream.concat(Stream.fromEffect(written)),
+      )
     }),
   )

@@ -310,11 +310,8 @@ export interface RecordOptions {
   readonly pieces: readonly [Piece, ...ReadonlyArray<Piece>]
   /** Frames in the works at once, being drawn or encoded. */
   readonly concurrency: number
-  /**
-   * For a movie written whole, in its one piece: the WAV laid under it and its title. Pieces to be
-   * joined carry neither, and are joined over the sound.
-   */
-  readonly whole?: { readonly soundtrack?: string | undefined; readonly title?: string | undefined } | undefined
+  /** A single piece published directly, without a join. */
+  readonly whole?: { readonly title?: string | undefined } | undefined
 }
 
 /** What a recording says: each frame as it's drawn, in no order, and each piece as it's encoded. */
@@ -473,7 +470,7 @@ export const record = <E>(
           encoder,
           threads,
           file: path.resolve(piece.file),
-          sound: whole?.soundtrack === undefined ? undefined : path.resolve(whole.soundtrack),
+          sound: undefined,
           title: whole?.title,
           whole: whole !== undefined,
         }),

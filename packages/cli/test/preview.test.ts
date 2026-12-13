@@ -4,6 +4,7 @@ import { inter } from "../../../examples/hello-video/settings.ts"
 import { Assets, Film, Skia, Video } from "corte-video"
 import { Rasterizer } from "corte-video/Rasterizer"
 import { answerOnce, serve } from "../src/preview/server.ts"
+import nested from "./fixtures/nest.ts"
 import { services } from "../../../tests/support.ts"
 
 const Dot = Video.view({
@@ -61,6 +62,31 @@ it.live("serves the page, the timeline, frames drawn by the export's rasterizer,
     const first = yield* Effect.promise(() => reader?.read() ?? Promise.resolve({ value: undefined, done: true }))
     expect(new TextDecoder().decode(first.value)).toContain("event: hello")
     yield* Effect.promise(() => reader?.cancel() ?? Promise.resolve())
+  }).pipe(Effect.provide(Skia.layer.pipe(Layer.provideMerge(services)))),
+)
+
+it.live("serves a film whose only sound comes from a nest at half speed", () =>
+  Effect.gen(function* () {
+    const port = 40_000 + Math.floor(Math.random() * 20_000)
+    const ready = Effect.gen(function* () {
+      const prepared = yield* Film.prepare(nested, undefined)
+      const canvas = yield* (yield* Rasterizer).prepare(prepared.assets)
+      return { prepared, canvas }
+    })
+    yield* Effect.forkScoped(serve({ prepare: ready, file: "nest.ts", port, json: false }))
+    const get = (route: string) =>
+      Effect.tryPromise((signal) => fetch(`http://localhost:${port}${route}`, { signal })).pipe(
+        Effect.retry({ schedule: Schedule.spaced("50 millis"), times: 60 }),
+      )
+    const timeline = yield* get("/timeline")
+    expect(yield* Effect.tryPromise(() => timeline.json())).toMatchObject({ audio: true })
+    const audio = yield* get("/audio.wav")
+    expect(audio.headers.get("content-type")).toContain("audio/wav")
+    const wav = new DataView(yield* Effect.tryPromise(() => audio.arrayBuffer()))
+    const sample = (at: number) => wav.getInt16(44 + at * 4, true)
+    expect(sample(48_000 + 30)).toBe(0)
+    expect(Math.abs(sample(96_000 + 30))).toBeGreaterThan(100)
+    expect(sample(120_000 + 30)).toBe(0)
   }).pipe(Effect.provide(Skia.layer.pipe(Layer.provideMerge(services)))),
 )
 

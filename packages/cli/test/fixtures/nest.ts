@@ -1,8 +1,10 @@
 import { Effect, Schema } from "effect"
-import { Film, Footage, Video } from "corte-video"
+import { Film, Footage, Sound, Video } from "corte-video"
 import { defaultFont } from "../../../../examples/hello-video/settings.ts"
 
 // A film for the CLI's tests that lays out a nest of two shots, 20 by 20, and plays it at half speed.
+
+const tone = Sound.synth("tone", { length: "0.25 seconds", render: (age) => 0.2 * Math.sin(440 * 2 * Math.PI * age) })
 
 const Red = Video.view({
   name: "Red",
@@ -31,7 +33,7 @@ const film = Film.make({
         "inset",
         Effect.gen(function* () {
           yield* Film.shot(Red, Effect.sleep("1 second"))
-          yield* Film.shot(Blue, Effect.sleep("0.5 seconds"))
+          yield* Film.shot(Blue, Sound.play(tone), { length: "0.5 seconds" })
         }),
         { size: { width: 20, height: 20 } },
       )

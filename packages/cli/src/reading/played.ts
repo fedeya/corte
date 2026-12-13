@@ -1,7 +1,5 @@
 import * as Effect from "effect/Effect"
-import * as Stream from "effect/Stream"
-import * as ChildProcess from "effect/process/ChildProcess"
-import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner"
+import * as Metadata from "@corte/core/internal/media"
 import { MediaError } from "./media.ts"
 import * as Rhythm from "./rhythm.ts"
 
@@ -33,30 +31,18 @@ export interface Read {
   readonly rows: number
 }
 
+const failed = (file: string) => (error: Effect.Error<ReturnType<typeof Metadata.decode>>) =>
+  new MediaError({
+    file,
+    reason:
+      error._tag === "FfmpegUnavailableError"
+        ? error.message
+        : error.log ||
+          (error.exitCode === undefined ? "ffmpeg stopped reading the file" : `ffmpeg exited ${error.exitCode}`),
+  })
+
 const run = (file: string, args: ReadonlyArray<string>, take: (chunk: Uint8Array) => void) =>
-  Effect.gen(function* () {
-    const spawner = yield* ChildProcessSpawner.ChildProcessSpawner
-    const child = yield* spawner
-      .spawn(
-        ChildProcess.make("ffmpeg", ["-hide_banner", "-nostdin", "-v", "error", "-i", file, ...args, "-"], {
-          stdin: "ignore",
-        }),
-      )
-      .pipe(Effect.mapError(() => new MediaError({ file, reason: "ffmpeg didn't run. Install FFmpeg" })))
-    const [, log] = yield* Effect.all(
-      [
-        Stream.runForEach(child.stdout, (chunk) => Effect.sync(() => take(chunk))),
-        child.stderr.pipe(Stream.decodeText(), Stream.mkString),
-      ],
-      { concurrency: 2 },
-    ).pipe(Effect.mapError(() => new MediaError({ file, reason: "ffmpeg stopped while reading it" })))
-    const code = yield* child.exitCode.pipe(
-      Effect.mapError(() => new MediaError({ file, reason: "ffmpeg stopped while reading it" })),
-    )
-    if (code !== 0) {
-      return yield* new MediaError({ file, reason: log.trim().split("\n").at(-1) ?? `ffmpeg exited ${code}` })
-    }
-  }).pipe(Effect.scoped)
+  Metadata.decode(file, args, take).pipe(Effect.mapError(failed(file)))
 
 /** Every frame of the render's picture, in gray at `size`, measured as it comes. */
 export const picture = Effect.fn("Played.picture")(function* (
@@ -297,27 +283,5 @@ export const thumbnails = Effect.fn("Played.thumbnails")(function* (
 })
 
 /** The render's sound, both channels at 48 kHz, as floats. */
-export const sound = Effect.fn("Played.sound")(function* (file: string, seconds: number) {
-  // Room for the length the film has, and more as it comes.
-  let bytes = new Uint8Array(Math.max(8, Math.ceil(seconds * 48_000) * 8))
-  let length = 0
-  yield* run(file, ["-map", "0:a:0", "-ac", "2", "-ar", "48000", "-f", "f32le", "-c:a", "pcm_f32le"], (chunk) => {
-    if (length + chunk.length > bytes.length) {
-      const larger = new Uint8Array(Math.max(bytes.length * 2, length + chunk.length))
-      larger.set(bytes.subarray(0, length))
-      bytes = larger
-    }
-    bytes.set(chunk, length)
-    length += chunk.length
-  })
-  const samples = Math.floor(length / 8)
-  const view = new DataView(bytes.buffer, bytes.byteOffset, samples * 8)
-  const left = new Float32Array(samples)
-  const right = new Float32Array(samples)
-  for (let index = 0; index < samples; index++) {
-    left[index] = view.getFloat32(index * 8, true)
-    right[index] = view.getFloat32(index * 8 + 4, true)
-  }
-  const channels: Rhythm.Sound = [left, right]
-  return channels
-})
+export const sound = (file: string) =>
+  Metadata.samples(file, { channels: 2, sampleRate: 48_000, video: true }).pipe(Effect.mapError(failed(file)))

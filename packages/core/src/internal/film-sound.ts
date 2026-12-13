@@ -162,7 +162,7 @@ const fadesOf = (
  * as it rings; by the cut's end at the latest, so one that plays to the end is heard fading.
  */
 const placementFades = (placed: Placed | Spoken, filmEnd: Moment.Moment) => {
-  const edge = placed.groupStop === undefined ? (placed.ringsTo ?? placed.end) : placed.groupStop.fadesBy
+  const edge = placed.groupStop === undefined ? sourceEnd(placed) : placed.groupStop.fadesBy
   return fadesOf(
     placed.fadeIn,
     edge === undefined ? undefined : placed.fadeOut,
@@ -179,7 +179,7 @@ const at = (level: number | Curve, second: number) => (typeof level === "number"
  * mix plays it: its gain, times the changes made in the cut to its voice, its group, its role and the
  * master. A nest's clip goes out as each of the nest's roles: `role` is the one asked about.
  */
-export const gainOf = (
+const gainOf = (
   timing: Pick<Timing, "changes" | "strips">,
   placed: Pick<Placed, "start" | "gain"> & { readonly role?: Role; readonly voice?: string; readonly group?: string },
 ): ((flicks: number) => number) => {
@@ -192,6 +192,49 @@ export const gainOf = (
   return (flicks) => {
     const second = flicks / Moment.flicksPerSecond
     return gains.reduce((gain, curve) => gain * curve(second), at(own, second))
+  }
+}
+
+// A stop can leave a fade playing. Only the source span extends here, before any filter tails.
+const sourceEnd = (placed: Placed | Spoken) => placed.ringsTo ?? placed.end
+
+// The mix and its readers share the placements, before any samples are made. Keep the original
+// index for listening to a single sound even when an earlier placement was muted or cut away.
+const inputsOf = (timing: Timing) => {
+  const input = (placed: Placed | Spoken, index: number) => {
+    const role = "role" in placed ? placed.role : "dialogue"
+    const start = Moment.max(Moment.zero, placed.start)
+    const end = Moment.min(timing.end, sourceEnd(placed))
+    return { placed, index, role, start, end, timing }
+  }
+  return [...timing.sounds.map(input), ...timing.lines.map(input)].filter(
+    ({ placed, start, end }) => !unheard(placed) && Moment.isLessThan(start, end),
+  )
+}
+
+/** The placements the mixer reads, in film time, through each cut's in point, rate and stop.
+ * These are source spans, not a measurement of silence or of tails added by processing. */
+export const inputs = ({ timing, nests }: Pick<Played, "timing" | "nests">) =>
+  Nests.heardIn(timing, nests, inputsOf, (placed) => !unheard(placed))
+
+/** Gain along a placement's path, evaluated in each cut's own time. */
+export const gainThrough = ({
+  placed,
+  timing,
+  role,
+  through = [],
+}: Nests.Found<{ readonly placed: Placed | Spoken; readonly timing: Timing; readonly role: Role }>) => {
+  const own = gainOf(timing, placed)
+  if (through.length === 0) return own
+  const chain = through.map((step) => ({ placed: step.placed, gain: gainOf(step.cut, { ...step.placed, role }) }))
+  return (flicks: number) => {
+    let point = Moment.fromFlicksUnsafe(Math.round(flicks))
+    let level = 1
+    for (const step of chain) {
+      level *= step.gain(point.flicks)
+      point = Nests.toNest(step.placed, point)
+    }
+    return level * own(point.flicks)
   }
 }
 
@@ -218,12 +261,12 @@ const throughStrip = (start: Moment.Moment, end: Moment.Moment, strip: Strip | u
 const routedSources = (cut: Timing) => {
   const buses = busesFor(cut)
   const strips = stripsOf(cut)
-  const placement = (placed: Placed | Spoken, source: Released["source"]) => {
-    const role = "role" in placed ? placed.role : "dialogue"
+  return inputsOf(cut).map(({ placed, role, index }) => {
+    const source: Released["source"] = "sound" in placed ? { _tag: "Sound", index } : { _tag: "Line", index }
     const { voice, group } = buses(placed)
     const { start, groupStop } = placed
     const cutAtStop = (end: Moment.Moment) => (groupStop === undefined ? end : Moment.min(end, groupStop.at))
-    const own = ringing(placed.ringsTo ?? placed.end, placed.filters)
+    const own = ringing(sourceEnd(placed), placed.filters)
     const voiceEnd = cutAtStop(throughStrip(start, own, voice?.strip))
     const groupEnd = cutAtStop(throughStrip(start, voiceEnd, group?.strip))
     const roleEnd = throughStrip(start, groupEnd, strips[role])
@@ -234,11 +277,7 @@ const routedSources = (cut: Timing) => {
       return "voice" in placed && placed.voice === target.voice ? voiceEnd : undefined
     }
     return { start, end, placed, role, source, timing: cut, on }
-  }
-  return [
-    ...cut.sounds.map((sound, index) => placement(sound, { _tag: "Sound", index })),
-    ...cut.lines.map((line, index) => placement(line, { _tag: "Line", index })),
-  ].filter(({ placed }) => !unheard(placed) && Moment.isLessThan(placed.start, placed.end))
+  })
 }
 
 /** A change nothing reaches, or a mute that abruptly hands back to a source still playing. */
@@ -288,18 +327,12 @@ export const mixProblems = (timing: Timing, nests: Nests.NestTimings): Array<Pro
     const gain = stripOf(timing.changes, target, strips.get(key))?.gain
     if (gain === undefined || gain(seconds(at) - 1 / Moment.flicksPerSecond) !== 0 || gain(seconds(at)) === 0) continue
     for (const found of sources) {
-      const { placed, role, through = [] } = found
+      const { role, through = [] } = found
       const outer = through[0]
       const end =
         outer === undefined ? found.on(target) : target === "master" || target === role ? found.end : undefined
       if (end === undefined || !Moment.isLessThan(found.start, at) || !Moment.isGreaterThan(end, at)) continue
-      let point = at
-      let level = 1
-      for (const hop of through) {
-        level *= gainOf(hop.cut, { ...hop.placed, role })(point.flicks)
-        point = Nests.toNest(hop.placed, point)
-      }
-      if (level === 0 || gainOf(found.timing, placed)(point.flicks) === 0) continue
+      if (gainThrough(found)(at.flicks) === 0) continue
       const source: Released["source"] =
         outer === undefined ? found.source : { _tag: "Nest", index: timing.nests.indexOf(outer.placed) }
       // One warning per placement, even when several of a nest's sources return together.
@@ -375,23 +408,21 @@ const soundtrackAt = (
   const strips = stripsOf(timing)
   const buses = busesFor(timing)
   const planned: Array<Planned> = []
-  for (const [index, placed] of timing.sounds.entries()) {
-    const sound = sounds.get(placed.sound)
+  for (const { index, placed, role } of inputsOf(timing)) {
+    const sound = "sound" in placed ? sounds.get(placed.sound) : undefined
     const reading =
-      sound === undefined || unheard(placed) ? undefined : readingOf(placed, passFor(sound), timing.end, fps)
-    if (reading === undefined) continue
-    const clip = { name: placed.sound, role: placed.role, ...mixOf(placed), ...buses(placed), source: { sound: index } }
-    planned.push({ reading, clip })
-  }
-  for (const line of timing.lines) {
-    const reading = lineReading(line, takes, timing.end, fps)
+      "voice" in placed
+        ? lineReading(placed, takes, timing.end, fps)
+        : sound === undefined
+          ? undefined
+          : readingOf(placed, passFor(sound), timing.end, fps)
     if (reading === undefined) continue
     const clip = {
-      name: line.voice,
-      role: "dialogue" as const,
-      ...mixOf(line),
-      ...buses(line),
-      source: { voice: line.voice },
+      name: "sound" in placed ? placed.sound : placed.voice,
+      role,
+      ...mixOf(placed),
+      ...buses(placed),
+      source: "sound" in placed ? { sound: index } : { voice: placed.voice },
     }
     planned.push({ reading, clip })
   }
@@ -652,7 +683,7 @@ const readingOf = (
   // How far into its samples it starts, at their own rate.
   const into = Duration.toSeconds(placed.from) * own
   // Where it's heard to: its end, or past a stop as far as it rings.
-  const out = seconds(placed.ringsTo ?? placed.end)
+  const out = seconds(sourceEnd(placed))
   const edges = placementFades(placed, filmEnd)
   // What's heard of it: from the film's start, or its own, to the film's end, or its own.
   const first = Math.max(0, Math.ceil(placed.start.flicks / perSample))
@@ -752,7 +783,7 @@ const heardOf = (
   const available = take.channels[0]?.length ?? 0
   const first = Math.max(0, Math.ceil(line.start.flicks / perSample))
   // Where it's heard to: its end, or in the mix, stopped sooner, as far as its fade out rings.
-  const out = seconds((ringing ? line.ringsTo : undefined) ?? line.end)
+  const out = seconds(ringing ? sourceEnd(line) : line.end)
   const last = Math.min(
     Math.ceil(Math.min(out * Moment.flicksPerSecond, filmEnd.flicks) / perSample),
     first + available,
@@ -963,7 +994,7 @@ const lineReading = (
 ): Reading | undefined => {
   const wav = takes.get(line.take)
   const take = wav === undefined ? undefined : read(wav)
-  if (take === undefined || unheard(line)) return undefined
+  if (take === undefined) return undefined
   const heard = heardOf(line, take, filmEnd, fps, true)
   if (heard === undefined) return undefined
   const { rate, perSample, first, last, lead, sampleAt, startFrame } = heard

@@ -6,7 +6,6 @@ import type * as Film from "@corte/core/Film"
 import type * as Easing from "@corte/core/Easing"
 import type * as Mix from "@corte/core/Mix"
 import * as FilmSound from "@corte/core/internal/film-sound"
-import * as Nests from "@corte/core/internal/nests"
 import * as Rate from "@corte/core/internal/rate"
 import * as Shots from "@corte/core/internal/shots"
 import * as Moment from "@corte/core/Moment"
@@ -46,40 +45,17 @@ const secondsOf = (moment: Moment.Moment) => Number(Moment.toSeconds(moment).toF
 // play any of, wholly before or after it, stopped as it starts, or muted, isn't heard, as the
 // soundtrack leaves it out; the warnings say so.
 const filmAudio = (layout: Pick<Film.Layout, "timing" | "nests">, video: Film.Spec): ReadonlyArray<Heard> => {
-  // Heard to its end, or past a stop as far as its fade out rings; one at no gain is placed, and
-  // plays nothing.
-  const heardTo = (placed: Pick<Film.Timing["sounds"][number], "end" | "ringsTo">) => placed.ringsTo ?? placed.end
-  const heardAt = (placed: Pick<Film.Timing["sounds"][number], "start" | "end" | "ringsTo" | "gain">) =>
-    !FilmSound.unheard(placed) && Moment.isGreaterThan(heardTo(placed), placed.start)
-  const own = (timing: Film.Timing) => [
-    ...timing.sounds
-      .filter(heardAt)
-      .map((sound) => ({
-        start: sound.start,
-        end: heardTo(sound),
-        role: sound.role,
-        ...(sound.group === undefined ? {} : { group: sound.group }),
-        source: sound.sound,
-      })),
-    ...timing.lines
-      .filter(heardAt)
-      .map((line) => ({
-        start: line.start,
-        end: heardTo(line),
-        role: "dialogue" as const,
-        ...(line.group === undefined ? {} : { group: line.group }),
-        ...(line.speaker === undefined ? {} : { speaker: line.speaker }),
-        caption: line.caption ?? line.text,
-        source: line.voice,
-      })),
-  ]
-  const heard: ReadonlyArray<Heard> = Nests.heardIn(
-    layout.timing,
-    layout.nests,
-    own,
-    (placed) => !FilmSound.unheard(placed),
-  ).map(({ start, end, cut: _, through: __, ...clip }) => ({
-    ...clip,
+  const heard: ReadonlyArray<Heard> = FilmSound.inputs(layout).map(({ placed, start, end, role, nest }) => ({
+    role,
+    ...(nest === undefined ? {} : { nest }),
+    ...(placed.group === undefined ? {} : { group: placed.group }),
+    ...("sound" in placed
+      ? { source: placed.sound }
+      : {
+          source: placed.voice,
+          caption: placed.caption ?? placed.text,
+          ...(placed.speaker === undefined ? {} : { speaker: placed.speaker }),
+        }),
     startFrame: Math.max(0, Moment.toFrame(start, video.fps)),
     endFrame: Math.min(video.durationInFrames, Shots.framesBefore(end, video.fps)),
     startSeconds: secondsOf(start),
