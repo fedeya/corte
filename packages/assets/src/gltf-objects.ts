@@ -1,6 +1,8 @@
-import { NonNegative, Positive } from "@corte/shapes/Solids"
 import * as Schema from "effect/Schema"
-import type { ModelNode } from "../space.ts"
+import type { ModelNode } from "./mesh-data.ts"
+
+const Positive = Schema.Finite.check(Schema.isGreaterThan(0))
+const NonNegative = Schema.Finite.check(Schema.isGreaterThanOrEqualTo(0))
 
 // Read the authored lens before glTF Transform fills in a missing far plane with 100.
 const Perspective = Schema.Struct({

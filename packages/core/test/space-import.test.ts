@@ -1,3 +1,6 @@
+import { glb } from "../../assets/src/gltf.ts"
+import { obj } from "../../assets/src/obj.ts"
+import { fit } from "../../assets/src/mesh-files.ts"
 import { source as spaceSource } from "../src/space/source.ts"
 import { expect, it } from "@effect/vitest"
 import { Effect, FileSystem, Path, Result } from "effect"
@@ -5,107 +8,9 @@ import { ChildProcess, ChildProcessSpawner } from "effect/process"
 import { Assets, Scene, Space } from "corte-video"
 import { fonts, services, skiaOver } from "../../../tests/support.ts"
 import { spaceReady } from "../../../tests/space-support.ts"
-import * as MeshFiles from "../src/space/mesh-files.ts"
 import { runsOf } from "../src/space/surfaces.ts"
 import { PrepareId } from "../src/pixels/sources.ts"
-
-// A square two units across, facing +z, as glTF: four corners, two triangles, a red material,
-// and a node that moves it half a unit along x.
-const quad = () => {
-  const positions = new Float32Array([-1, -1, 0, 1, -1, 0, 1, 1, 0, -1, 1, 0])
-  const indices = new Uint16Array([0, 1, 2, 0, 2, 3])
-  const binary = new Uint8Array(positions.byteLength + indices.byteLength)
-  binary.set(new Uint8Array(positions.buffer), 0)
-  binary.set(new Uint8Array(indices.buffer), positions.byteLength)
-  const document = (uri?: string) => ({
-    asset: { version: "2.0" },
-    scene: 0,
-    scenes: [{ nodes: [0] }],
-    nodes: [{ mesh: 0, translation: [0.5, 0, 0] }],
-    meshes: [{ primitives: [{ attributes: { POSITION: 0 }, indices: 1, material: 0 }] }],
-    materials: [{ pbrMetallicRoughness: { baseColorFactor: [1, 0, 0, 1] } }],
-    accessors: [
-      { bufferView: 0, componentType: 5126, count: 4, type: "VEC3" },
-      { bufferView: 1, componentType: 5123, count: 6, type: "SCALAR" },
-    ],
-    bufferViews: [
-      { buffer: 0, byteOffset: 0, byteLength: positions.byteLength },
-      { buffer: 0, byteOffset: positions.byteLength, byteLength: indices.byteLength },
-    ],
-    buffers: [{ byteLength: binary.byteLength, ...(uri === undefined ? {} : { uri }) }],
-  })
-  return { binary, document }
-}
-
-/** A GLB: its header, its JSON chunk padded with spaces, its binary chunk padded with zeros. */
-const glbOf = (json: string, binary: Uint8Array) => {
-  const text = new TextEncoder().encode(json)
-  const jsonLength = Math.ceil(text.length / 4) * 4
-  const binaryLength = Math.ceil(binary.length / 4) * 4
-  const bytes = new Uint8Array(12 + 8 + jsonLength + 8 + binaryLength)
-  const view = new DataView(bytes.buffer)
-  bytes.set(new TextEncoder().encode("glTF"), 0)
-  view.setUint32(4, 2, true)
-  view.setUint32(8, bytes.length, true)
-  view.setUint32(12, jsonLength, true)
-  bytes.set(new TextEncoder().encode("JSON"), 16)
-  bytes.fill(0x20, 20, 20 + jsonLength)
-  bytes.set(text, 20)
-  view.setUint32(20 + jsonLength, binaryLength, true)
-  bytes.set(new TextEncoder().encode("BIN\0"), 24 + jsonLength)
-  bytes.set(binary, 28 + jsonLength)
-  return bytes
-}
-
-const cube = `# a cube, its faces as quads, one corner named from the end
-v -1 -1 -1 1 0 0
-v 1 -1 -1 1 0 0
-v 1 1 -1 1 0 0
-v -1 1 -1 1 0 0
-v -1 -1 1 0 0 1
-v 1 -1 1 0 0 1
-v 1 1 1 0 0 1
-v -1 1 1 0 0 1
-f 1 4 3 2
-f 5 6 7 8
-f 1 2 6 5
-f 4 8 7 3
-f 1 5 8 4
-f 2 3 7 -3
-`
-
-const bounds = (mesh: Space.Mesh) => {
-  const low = [Infinity, Infinity, Infinity]
-  const high = [-Infinity, -Infinity, -Infinity]
-  mesh.positions.forEach((value, index) => {
-    low[index % 3] = Math.min(low[index % 3] ?? 0, value)
-    high[index % 3] = Math.max(high[index % 3] ?? 0, value)
-  })
-  return { low, high }
-}
-
-it.effect("reads OBJ faces of any size, colors and normals, and says what's wrong with a broken one", () =>
-  Effect.gen(function* () {
-    const mesh = yield* MeshFiles.obj(cube)
-    expect(mesh.triangles.length / 3).toBe(12)
-    expect(mesh.doubleSided).toBe(true)
-    // The vertices' colors: the back face red, the front one blue.
-    expect(Array.from((mesh.colors ?? []).slice(0, 3))).toEqual([1, 0, 0])
-    expect(bounds(mesh)).toEqual({ low: [-1, -1, -1], high: [1, 1, 1] })
-    // Normals it names win over smooth ones.
-    const named = yield* MeshFiles.obj("v 0 0 0\nv 1 0 0\nv 0 1 0\nvn 0 0 -1\nf 1//1 2//1 3//1\n")
-    expect(Array.from(named.normals.slice(0, 3))).toEqual([0, 0, -1])
-    const smooth = yield* MeshFiles.obj("v 0 0 0\nv 1 0 0\nv 0 1 0\nf 1 2 3\n")
-    expect(Array.from(smooth.normals.slice(0, 3))).toEqual([0, 0, 1])
-
-    const broken = yield* Effect.flip(MeshFiles.obj("v 0 0 0\nf 1 2 3\n"))
-    expect(broken).toMatchObject({
-      _tag: "SpaceError",
-      reason: { _tag: "InvalidObjError", issue: "A face names vertex 2, and there are 1" },
-    })
-    expect((yield* Effect.flip(MeshFiles.obj("# nothing\n"))).message).toBe("The OBJ has no faces")
-  }),
-)
+import { quad, glbOf, cube, bounds, bending, rust, surfaced } from "../../../tests/fixtures/mesh-files.ts"
 
 it.effect("reads a mesh file into a mesh, sized as its source sizes it", () =>
   Effect.gen(function* () {
@@ -123,7 +28,7 @@ it.effect("reads a mesh file into a mesh, sized as its source sizes it", () =>
     yield* fs.writeFileString(path.join(directory, "quad.gltf"), JSON.stringify(document("quad.bin")))
     yield* fs.writeFile(path.join(directory, "quad.bin"), binary)
     yield* fs.writeFile(path.join(directory, "quad.glb"), glbOf(JSON.stringify(document()), binary))
-    const parsed = yield* MeshFiles.glb(glbOf(JSON.stringify(document()), binary))
+    const parsed = yield* glb(glbOf(JSON.stringify(document()), binary))
     for (const name of ["quad.gltf", "quad.glb"]) {
       const quadRead = yield* Space.read(Space.file(path.join(directory, name)))
       expect(quadRead.positions).toEqual(parsed.positions)
@@ -145,39 +50,32 @@ it.effect("reads a mesh file into a mesh, sized as its source sizes it", () =>
   }).pipe(Effect.scoped, Effect.provide(services)),
 )
 
-it.effect(
-  "reads glTF and GLB: buffers embedded or in one file, placed by their nodes, colored by their materials",
-  () =>
-    Effect.gen(function* () {
-      const { binary, document } = quad()
-      let encoded = ""
-      for (const byte of binary) encoded += String.fromCharCode(byte)
-      const embedded = yield* MeshFiles.gltf(
-        JSON.stringify(document(`data:application/octet-stream;base64,${btoa(encoded)}`)),
-      )
-      expect(embedded.triangles.length / 3).toBe(2)
-      expect(bounds(embedded)).toEqual({ low: [-0.5, -1, 0], high: [1.5, 1, 0] })
-      expect(embedded.colors).toBeUndefined()
-      expect(embedded.surfaces?.[0]?.baseColor).toEqual([1, 0, 0])
-      // No normals in the file: worked out from the triangles, facing +z.
-      expect(Array.from(embedded.normals.slice(0, 3))).toEqual([0, 0, 1])
-
-      const packed = yield* MeshFiles.glb(glbOf(JSON.stringify(document()), binary))
-      expect(packed.positions).toEqual(embedded.positions)
-      expect((yield* Effect.flip(MeshFiles.glb(new Uint8Array(64)))).message).toBe(
-        "This isn't a GLB: it doesn't start with glTF",
-      )
-      expect((yield* Effect.flip(MeshFiles.gltf(JSON.stringify(document("quad.bin"))))).message).toBe(
-        "The glTF's buffer \"quad.bin\" isn't embedded",
-      )
-    }),
+it.effect("keeps the format-specific reason when Space reads a broken mesh file", () =>
+  Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem
+    const path = yield* Path.Path
+    const directory = yield* fs.makeTempDirectoryScoped()
+    const failure = Effect.fnUntraced(function* (name: string, contents: string) {
+      const file = path.join(directory, name)
+      yield* fs.writeFileString(file, contents)
+      const error = yield* Effect.flip(Space.read(Space.file(yield* path.toFileUrl(file))))
+      expect(error).toBeInstanceOf(Space.SpaceError)
+      return error.reason
+    })
+    expect(yield* failure("broken.obj", "f 1 2 3")).toBeInstanceOf(Space.InvalidObjError)
+    expect(yield* failure("broken.glb", "not a model")).toBeInstanceOf(Space.InvalidGltfError)
+    expect(yield* failure("unknown.xyz", "")).toBeInstanceOf(Space.UnknownMeshFormatError)
+    const malformed = yield* failure("broken.gltf", JSON.stringify(quad().document("mesh%ZZ.bin")))
+    expect(malformed).toBeInstanceOf(Space.InvalidGltfError)
+    expect(malformed.message).toContain("mesh%ZZ.bin")
+  }).pipe(Effect.scoped, Effect.provide(services)),
 )
 
 it.effect.skipIf(!spaceReady)(
   "fits a model to a size, standing on the ground, and draws both sides only of meshes that ask",
   () =>
     Effect.gen(function* () {
-      const fitted = MeshFiles.fit(yield* MeshFiles.obj(cube), { size: 4 })
+      const fitted = fit(yield* obj(cube), { size: 4 })
       expect(bounds(fitted)).toEqual({ low: [-2, 0, -2], high: [2, 4, 2] })
 
       // A square facing away from the camera: hidden one-sided, drawn two-sided.
@@ -262,84 +160,9 @@ it.effect.skipIf(!spaceReady)("loads models from files with the film's assets, a
   }).pipe(Effect.scoped, Effect.provide(services)),
 )
 
-// A strip two units tall on two bones, the upper one at y = 1, and a clip that bends it a quarter
-// turn round z over a second: the strip's top swings over to the left.
-const bending = (clipName = "bend", attached = false) => {
-  const positions = new Float32Array([-0.1, 0, 0, 0.1, 0, 0, -0.1, 1, 0, 0.1, 1, 0, -0.1, 2, 0, 0.1, 2, 0])
-  const indices = new Uint16Array([0, 1, 3, 0, 3, 2, 2, 3, 5, 2, 5, 4])
-  const joints = new Uint8Array([0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0])
-  const weights = new Float32Array(Array.from({ length: 6 }, () => [1, 0, 0, 0]).flat())
-  const inverse = new Float32Array([
-    1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, -1, 0, 1,
-  ])
-  const times = new Float32Array([0, 1])
-  const turns = new Float32Array([0, 0, 0, 1, 0, 0, Math.SQRT1_2, Math.SQRT1_2])
-  const parts = [positions, indices, joints, weights, inverse, times, turns]
-  const offsets = [0]
-  for (const [index, part] of parts.entries()) offsets.push((offsets[index] ?? 0) + part.byteLength)
-  const binary = new Uint8Array(offsets[parts.length] ?? 0)
-  parts.forEach((part, index) => binary.set(new Uint8Array(part.buffer), offsets[index] ?? 0))
-  const view = (index: number) => ({
-    buffer: 0,
-    byteOffset: offsets[index] ?? 0,
-    byteLength: parts[index]?.byteLength ?? 0,
-  })
-  const document = {
-    asset: { version: "2.0" },
-    scene: 0,
-    scenes: [{ nodes: [0, 1] }],
-    nodes: [
-      { mesh: 0, skin: 0 },
-      { name: "root", children: [2] },
-      { name: "tip", translation: [0, 1, 0], ...(attached ? { children: [3] } : {}) },
-      ...(attached ? [{ name: "Marker", mesh: 1, translation: [0, 1, 0], scale: [1, 0.15, 1] }] : []),
-    ],
-    meshes: [
-      { primitives: [{ attributes: { POSITION: 0, JOINTS_0: 2, WEIGHTS_0: 3 }, indices: 1 }] },
-      ...(attached ? [{ primitives: [{ attributes: { POSITION: 0 }, indices: 1 }] }] : []),
-    ],
-    skins: [{ joints: [1, 2], inverseBindMatrices: 4 }],
-    animations: [
-      {
-        name: clipName,
-        channels: [{ sampler: 0, target: { node: 2, path: "rotation" } }],
-        samplers: [{ input: 5, output: 6 }],
-      },
-    ],
-    accessors: [
-      { bufferView: 0, componentType: 5126, count: 6, type: "VEC3" },
-      { bufferView: 1, componentType: 5123, count: 12, type: "SCALAR" },
-      { bufferView: 2, componentType: 5121, count: 6, type: "VEC4" },
-      { bufferView: 3, componentType: 5126, count: 6, type: "VEC4" },
-      { bufferView: 4, componentType: 5126, count: 2, type: "MAT4" },
-      { bufferView: 5, componentType: 5126, count: 2, type: "SCALAR" },
-      { bufferView: 6, componentType: 5126, count: 2, type: "VEC4" },
-    ],
-    bufferViews: parts.map((_, index) => view(index)),
-    buffers: [{ byteLength: binary.byteLength }],
-  }
-  return glbOf(JSON.stringify(document), binary)
-}
-
-it.effect("reads a glTF skin: its joints, weights and bones, and its animations as clips", () =>
-  Effect.gen(function* () {
-    const mesh = yield* MeshFiles.glb(bending())
-    expect(mesh.scene?.skin?.jointNodes).toEqual([1, 2])
-    expect(mesh.scene?.nodes.map(({ name }) => name)).toEqual(["node 0", "root", "tip"])
-    expect(mesh.scene?.clips["bend"]?.duration).toBe(1)
-    const named = yield* MeshFiles.glb(bending("__proto__"))
-    expect(Object.keys(named.scene?.clips ?? {})).toEqual(["__proto__"])
-    expect([...(mesh.scene?.skin?.joints.subarray(16, 20) ?? [])]).toEqual([1, 0, 0, 0])
-    // Fitting a skinned mesh moves it after it's bent, not its vertices.
-    const fitted = MeshFiles.fit(mesh, { size: 1 })
-    expect(fitted.positions).toEqual(mesh.positions)
-    expect(fitted.scene?.fit?.[0]).toBeCloseTo(0.5)
-  }),
-)
-
 it.effect.skipIf(!spaceReady)("places a rigid attachment and a skinned strip from the same edited joint", () =>
   Effect.gen(function* () {
-    const mesh = yield* MeshFiles.glb(bending("bend", true))
+    const mesh = yield* glb(bending("bend", true))
     const controls: Space.Pose = { animation: { clip: "bend", time: 0 }, nodes: { tip: { rotation: [0, 0, 90] } } }
     const marker = Result.getOrThrow(Space.nodePlacement(mesh, "Marker", controls))([0, 1, 0])
     expect(marker[0]).toBeCloseTo(-1.15)
@@ -378,7 +201,7 @@ it.effect.skipIf(!spaceReady)("places a rigid attachment and a skinned strip fro
 
 it.effect.skipIf(!spaceReady)("bends a skinned mesh as its clip says, at the time a thing plays it", () =>
   Effect.gen(function* () {
-    const Bent = spaceSource("Bent", { meshes: { strip: yield* MeshFiles.glb(bending()) } })
+    const Bent = spaceSource("Bent", { meshes: { strip: yield* glb(bending()) } })
     const drawer = yield* Bent[PrepareId]
     const draw = (time: number) =>
       Effect.gen(function* () {
@@ -411,160 +234,9 @@ it.effect.skipIf(!spaceReady)("bends a skinned mesh as its clip says, at the tim
   }).pipe(Effect.provide(services)),
 )
 
-it.effect("keeps a glTF's base color texture on its surface as it's encoded, for its source to decode", () =>
-  Effect.gen(function* () {
-    const positions = new Float32Array([-1, -1, 0, 1, -1, 0, 1, 1, 0])
-    const coordinates = new Float32Array([0, 1, 1, 1, 1, 0])
-    const picture = new Uint8Array([137, 80, 78, 71, 1, 2, 3, 4])
-    const parts = [positions, coordinates, picture]
-    const offsets = [0]
-    for (const [index, part] of parts.entries()) offsets.push((offsets[index] ?? 0) + part.byteLength)
-    const binary = new Uint8Array(offsets[parts.length] ?? 0)
-    parts.forEach((part, index) => binary.set(new Uint8Array(part.buffer), offsets[index] ?? 0))
-    const document = {
-      asset: { version: "2.0" },
-      meshes: [{ primitives: [{ attributes: { POSITION: 0, TEXCOORD_0: 1 }, material: 0 }] }],
-      materials: [{ pbrMetallicRoughness: { baseColorTexture: { index: 0 } } }],
-      textures: [{ source: 0 }],
-      images: [{ bufferView: 2, mimeType: "image/png" }],
-      accessors: [
-        { bufferView: 0, componentType: 5126, count: 3, type: "VEC3" },
-        { bufferView: 1, componentType: 5126, count: 3, type: "VEC2" },
-      ],
-      bufferViews: parts.map((part, index) => ({
-        buffer: 0,
-        byteOffset: offsets[index] ?? 0,
-        byteLength: part.byteLength,
-      })),
-      buffers: [{ byteLength: binary.byteLength }],
-    }
-    const mesh = yield* MeshFiles.glb(glbOf(JSON.stringify(document), binary))
-    expect([...(mesh.surfaces?.[0]?.image ?? [])]).toEqual([...picture])
-    expect([...(mesh.uvs ?? [])]).toEqual([...coordinates])
-  }),
-)
-
-// The picture a rusty material's metal and roughness are in.
-const rust = new Uint8Array([137, 80, 78, 71, 1, 2, 3, 4])
-
-// Six primitives of one mesh, each the quad again: two of a lacquered plastic, one unlit, one with
-// no material, or rusty too when `rustTwice`, one whose metal and roughness a texture holds, by
-// `texCoord`, and one whose coat a texture holds.
-const surfaced = (options: { readonly rustTwice?: boolean; readonly texCoord?: number } = {}) => {
-  const positions = new Float32Array([-1, -1, 0, 1, -1, 0, 1, 1, 0, -1, 1, 0])
-  const indices = new Uint16Array([0, 1, 2, 0, 2, 3])
-  const coordinates = new Float32Array([0.25, 0.5, 0.25, 0.5, 0.25, 0.5, 0.25, 0.5])
-  const parts = [positions, indices, coordinates, rust]
-  const offsets = [0]
-  for (const [index, part] of parts.entries()) offsets.push((offsets[index] ?? 0) + Math.ceil(part.byteLength / 4) * 4)
-  const binary = new Uint8Array(offsets[parts.length] ?? 0)
-  parts.forEach((part, index) =>
-    binary.set(new Uint8Array(part.buffer, part.byteOffset, part.byteLength), offsets[index] ?? 0),
-  )
-  const primitive = (material?: number) => ({
-    attributes: { POSITION: 0, ...(material === 2 ? { TEXCOORD_0: 2 } : {}) },
-    indices: 1,
-    ...(material === undefined ? {} : { material }),
-  })
-  const document = {
-    asset: { version: "2.0" },
-    // glTF reads an extension only where the file lists it as used.
-    extensionsUsed: ["KHR_materials_clearcoat", "KHR_materials_unlit"],
-    meshes: [
-      {
-        primitives: [
-          primitive(0),
-          primitive(0),
-          primitive(1),
-          primitive(options.rustTwice === true ? 2 : undefined),
-          primitive(2),
-          primitive(3),
-        ],
-      },
-    ],
-    materials: [
-      {
-        name: "Lacquer",
-        pbrMetallicRoughness: { metallicFactor: 0, roughnessFactor: 0.4 },
-        extensions: { KHR_materials_clearcoat: { clearcoatFactor: 0.8, clearcoatRoughnessFactor: 0.1 } },
-      },
-      { name: "Screen", extensions: { KHR_materials_unlit: {} } },
-      {
-        name: "Rust",
-        pbrMetallicRoughness: {
-          roughnessFactor: 0.5,
-          metallicRoughnessTexture: {
-            index: 0,
-            ...(options.texCoord === undefined ? {} : { texCoord: options.texCoord }),
-          },
-        },
-      },
-      {
-        pbrMetallicRoughness: { metallicFactor: 0, roughnessFactor: 0.7 },
-        extensions: {
-          KHR_materials_clearcoat: {
-            clearcoatFactor: 1,
-            clearcoatTexture: { index: 0 },
-            clearcoatRoughnessFactor: 0.2,
-          },
-        },
-      },
-    ],
-    textures: [{ source: 0 }],
-    images: [{ bufferView: 3, mimeType: "image/png" }],
-    accessors: [
-      { bufferView: 0, componentType: 5126, count: 4, type: "VEC3" },
-      { bufferView: 1, componentType: 5123, count: 6, type: "SCALAR" },
-      { bufferView: 2, componentType: 5126, count: 4, type: "VEC2" },
-    ],
-    bufferViews: parts.map((part, index) => ({
-      buffer: 0,
-      byteOffset: offsets[index] ?? 0,
-      byteLength: part.byteLength,
-    })),
-    buffers: [{ byteLength: binary.byteLength }],
-  }
-  return glbOf(JSON.stringify(document), binary)
-}
-
-it.effect("reads what a glTF's surfaces are made of: metal, roughness, clear coat and unlit", () =>
-  Effect.gen(function* () {
-    const mesh = yield* MeshFiles.glb(surfaced())
-    const lacquer = { roughness: 0.4, metalness: 0, coat: { strength: 0.8, roughness: 0.1 } }
-    // Each opaque, as glTF's materials are unless they say.
-    const alpha = "opaque"
-    expect(mesh.surfaces).toEqual([
-      // A surface a primitive, even two of one material, so each is sorted by where it is.
-      { triangles: 2, name: "Lacquer", alpha, material: lacquer },
-      { triangles: 2, name: "Lacquer", alpha, material: lacquer },
-      { triangles: 2, name: "Screen", alpha, material: { unlit: true } },
-      { triangles: 2, alpha },
-      // Metal and roughness from a texture are its finish, read pixel by pixel, times the factors,
-      // glTF's 1 where unsaid.
-      { triangles: 2, name: "Rust", alpha, material: { roughness: 0.5, metalness: 1 }, finish: rust },
-      // A coat from a texture varies across a surface, which a material can't say: unsaid rather
-      // than guessed from the factor the texture scales.
-      { triangles: 2, alpha, material: { roughness: 0.7, metalness: 0 } },
-    ])
-    // One picture, however many surfaces use it.
-    const twice = yield* MeshFiles.glb(surfaced({ rustTwice: true }))
-    expect(twice.surfaces?.[4]?.finish).toBe(twice.surfaces?.[3]?.finish)
-    // A texture read by other texture coordinates can't be painted: matte, not a dull metal.
-    const other = yield* MeshFiles.glb(surfaced({ texCoord: 1 }))
-    expect(other.surfaces?.[4]).toEqual({ triangles: 2, name: "Rust", alpha })
-    // Sized, a model keeps them.
-    expect(MeshFiles.fit(mesh, { size: 2 }).surfaces).toEqual(mesh.surfaces)
-    // A red material with glTF's default finish: all metal, all rough.
-    const { binary, document } = quad()
-    expect((yield* MeshFiles.glb(glbOf(JSON.stringify(document()), binary))).surfaces).toEqual([
-      { triangles: 2, alpha, baseColor: [1, 0, 0], material: { roughness: 1, metalness: 1 } },
-    ])
-  }),
-)
-
 it.effect("combines meshes keeping what each one's surfaces are made of, each part's material over them", () =>
   Effect.gen(function* () {
-    const lacquered = yield* MeshFiles.glb(surfaced())
+    const lacquered = yield* glb(surfaced())
     const box = Space.box()
     const combined = Space.combine([
       { mesh: box },
@@ -623,7 +295,7 @@ it.effect.skipIf(!spaceReady)(
           { triangles: ball.triangles.length / 3 - 137, material: shiny },
         ],
       }
-      const strip = yield* MeshFiles.glb(bending())
+      const strip = yield* glb(bending())
       const skinned: Space.Mesh = {
         ...strip,
         surfaces: [

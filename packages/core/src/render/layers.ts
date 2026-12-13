@@ -1,3 +1,4 @@
+import { fromLinear, toLinear } from "@corte/runtime/Color"
 import * as Sheet from "../layout/sheet.ts"
 // Renderer-neutral layer planning, layer/pixel-source resolution and missing-font validation.
 // Resolves offscreen layers and pixel sources using the shared scene geometry and visibility rules
@@ -5,7 +6,6 @@ import * as Sheet from "../layout/sheet.ts"
 import * as Effect from "effect/Effect"
 import type * as Schema from "effect/Schema"
 import * as Tiles from "../scene/tiles.ts"
-import * as Color from "../scene/color.ts"
 import { FilterTrace } from "../pixels/filter-trace.ts"
 import * as Filters from "../pixels/filters.ts"
 import { type NativeSpaceBinding, type WorldFrame, nativeSpaceBinders } from "../space/gpu.ts"
@@ -598,7 +598,7 @@ const reachOf = (filters: ReadonlyMap<string, Pixels.FilterDrawer>) =>
     return reach
   })
 
-const linearChannel = Float64Array.from({ length: 256 }, (_, channel) => Color.toLinear(channel / 255))
+const linearChannel = Float64Array.from({ length: 256 }, (_, channel) => toLinear(channel / 255))
 
 // Each sample is straight RGBA. Weight linear color by coverage before combining the samples,
 // then return straight RGBA so the frame can composite the result once over what's behind it.
@@ -628,7 +628,7 @@ const averageExposures = <E>(
       const coverage = Math.round(alpha / samples.length)
       if (coverage === 0) continue
       for (let channel = offset; channel < offset + 3; channel++) {
-        pixels[channel] = Math.round(255 * Color.fromLinear((sum[channel] ?? 0) / alpha))
+        pixels[channel] = Math.round(255 * fromLinear((sum[channel] ?? 0) / alpha))
       }
       pixels[offset + 3] = coverage
     }

@@ -1,39 +1,13 @@
+import {
+  InvalidGltfError,
+  InvalidObjError,
+  MeshUnreadableError,
+  UnknownMeshFormatError,
+} from "@corte/assets/internal/meshes"
 import { TextureDecodeError, TextureSizeError, TextureUnreadableError } from "@corte/assets/internal/media-files"
 import { GpuError } from "./gpu.ts"
 import * as Schema from "effect/Schema"
 import { FfmpegUnavailableError } from "@corte/runtime/Ffmpeg"
-
-// Mesh readers and pixel sources share these failures without loading the spatial renderer.
-
-// Why a mesh or a texture can't be read: each reason says what was wrong with the file.
-
-/**
- * An OBJ file's text is wrong.
- *
- * @category errors
- */
-export class InvalidObjError extends Schema.TaggedError<InvalidObjError>("corte/Space/InvalidObjError")(
-  "InvalidObjError",
-  { issue: Schema.String },
-) {
-  override get message(): string {
-    return this.issue
-  }
-}
-
-/**
- * A glTF or GLB file's JSON, buffers or numbers are wrong.
- *
- * @category errors
- */
-export class InvalidGltfError extends Schema.TaggedError<InvalidGltfError>("corte/Space/InvalidGltfError")(
-  "InvalidGltfError",
-  { issue: Schema.String },
-) {
-  override get message(): string {
-    return this.issue
-  }
-}
 
 /**
  * A mesh's `surfaces` are wrong: they count more triangles than it has, or a part of one, or a
@@ -62,33 +36,6 @@ export class InvalidTangentsError extends Schema.TaggedError<InvalidTangentsErro
 ) {
   override get message(): string {
     return this.issue
-  }
-}
-
-/**
- * A file couldn't be read: a mesh, the buffer a glTF names, or a font for text.
- *
- * @category errors
- */
-export class MeshUnreadableError extends Schema.TaggedError<MeshUnreadableError>("corte/Space/MeshUnreadableError")(
-  "MeshUnreadableError",
-  { path: Schema.String, cause: Schema.Defect() },
-) {
-  override get message(): string {
-    return `Cannot read ${this.path}`
-  }
-}
-
-/**
- * A mesh file's extension isn't `.obj`, `.gltf` or `.glb`.
- *
- * @category errors
- */
-export class UnknownMeshFormatError extends Schema.TaggedError<UnknownMeshFormatError>(
-  "corte/Space/UnknownMeshFormatError",
-)("UnknownMeshFormatError", { path: Schema.String }) {
-  override get message(): string {
-    return `${this.path} isn't an .obj, .gltf or .glb file`
   }
 }
 
