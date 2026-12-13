@@ -3,7 +3,8 @@ import * as Result from "effect/Result"
 import type { Mesh, Thing } from "../space.ts"
 import type { Grid, Bounds } from "../deform.ts"
 import { definition, type Registered } from "../scene/deformation.ts"
-import { cross, dot, subtract, unit, point, identity, type Vec } from "./math.ts"
+import { cross, dot, subtract, unit, type Vec } from "@corte/runtime/Vector"
+import { point, identity } from "./math.ts"
 
 const times = ([x, y, z]: Vec, n: number): Vec => [x * n, y * n, z * n]
 const plus = (a: Vec, b: Vec): Vec => [a[0] + b[0], a[1] + b[1], a[2] + b[2]]

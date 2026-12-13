@@ -1,3 +1,4 @@
+import * as V from "@corte/runtime/Vector"
 import type * as Grid from "@corte/shapes/Grid"
 import { PlaneShape, SolidShape, Positive, NonNegative, Vector } from "@corte/shapes/Solids"
 import * as Deform from "./deform.ts"
@@ -9,7 +10,9 @@ import type * as FileSystem from "effect/FileSystem"
 import type * as Path from "effect/Path"
 import * as Result from "effect/Result"
 import * as Schema from "effect/Schema"
-import { MeshUnreadableError, SpaceError } from "./space/errors.ts"
+import { SpaceError } from "./space/errors.ts"
+import type { PrimitiveGeometry, MorphGeometry } from "@corte/assets/internal/mesh-geometry"
+import { type MeshFile, type Clip, type Skin, readMesh } from "@corte/assets/internal/meshes"
 import type * as Spatial from "./effect-ui/space.ts"
 import * as M from "./space/math.ts"
 import * as Objects from "./space/scene-objects.ts"
@@ -178,61 +181,7 @@ export interface ModelNode {
   readonly scale: Vec3
 }
 
-/**
- * How one property of one node moves through an animation: its keys' times, in seconds, and values.
- *
- * @category skeletons
- */
-export interface Track {
-  readonly node: number
-  /** A weights key has one value per node morph, in order. Cubic keys have incoming, value and outgoing groups. */
-  readonly path: "translation" | "rotation" | "scale" | "weights"
-  readonly times: Float32Array
-  readonly values: Float32Array
-  readonly interpolation: "LINEAR" | "STEP" | "CUBICSPLINE"
-}
-
-/**
- * An animation of a model: what each node does, for `duration` seconds.
- *
- * @category skeletons
- */
-export interface Clip {
-  readonly duration: number
-  readonly tracks: ReadonlyArray<Track>
-}
-
-/**
- * A skeleton and how a mesh hangs on it: four joints and four weights a vertex, each joint a node
- * and the inverse of where that node was when the mesh was bound to it, sixteen numbers a joint,
- * column by column. The nodes and clips live on the mesh’s scene.
- *
- * @category skeletons
- */
-export interface Skin {
-  readonly joints: Float32Array
-  readonly weights: Float32Array
-  readonly jointNodes: ReadonlyArray<number>
-  readonly inverseBind: Float32Array
-}
-
-type PrimitiveGeometry = Pick<Mesh, "positions" | "normals" | "triangles" | "tangents" | "colors" | "uvs">
-
-/** A primitive's unmorphed geometry and the offsets in its node's target order. */
-interface MorphGeometry {
-  readonly base: PrimitiveGeometry
-  readonly targets: ReadonlyArray<{
-    readonly positions?: Float32Array
-    readonly normals?: Float32Array
-    /** Three components per vertex. The tangent's handedness stays fixed. */
-    readonly tangents?: Float32Array
-    readonly uvs?: Float32Array
-    /** Linear red, green, blue and alpha deltas per vertex. */
-    readonly colors?: Float32Array
-  }>
-  readonly alpha?: Float32Array
-  readonly generateNormals: boolean
-}
+export type { Track, Clip, Skin } from "@corte/assets/internal/meshes"
 
 /**
  * A glTF scene. Node names are unique within this scene. Unnamed and repeated
@@ -354,7 +303,7 @@ export const combine = (parts: ReadonlyArray<Part>): Mesh => {
       )
       const [nx, ny, nz] = [mesh.normals[index] ?? 0, mesh.normals[index + 1] ?? 0, mesh.normals[index + 2] ?? 0]
       normals.push(
-        ...M.unit([
+        ...V.unit([
           k(0) * nx + k(1) * ny + k(2) * nz,
           k(3) * nx + k(4) * ny + k(5) * nz,
           k(6) * nx + k(7) * ny + k(8) * nz,
@@ -367,7 +316,7 @@ export const combine = (parts: ReadonlyArray<Part>): Mesh => {
         // A tangent lies along the surface, so it turns as its points do; mirrored, `v` goes the other way.
         const t = (k: number) => mesh.tangents?.[vertex * 4 + k] ?? 0
         tangents.push(
-          ...M.unit([
+          ...V.unit([
             m(0) * t(0) + m(1) * t(1) + m(2) * t(2),
             m(4) * t(0) + m(5) * t(1) + m(6) * t(2),
             m(8) * t(0) + m(9) * t(1) + m(10) * t(2),
@@ -405,18 +354,14 @@ export {
   PartUnreadableError,
   InvalidPartError,
   GpuFailedError,
-  InvalidGltfError,
-  InvalidObjError,
   InvalidPanoramaError,
   InvalidSurfacesError,
   InvalidTangentsError,
-  MeshUnreadableError,
   SpaceError,
   TextureDecodeError,
   TextureRangeError,
   TextureSizeError,
   TextureUnreadableError,
-  UnknownMeshFormatError,
 } from "./space/errors.ts"
 /**
  * A rectangular mesh whose vertices follow a deformation grid in row order.
@@ -427,31 +372,14 @@ export {
 export type Plane = Grid.Plane
 export { FfmpegUnavailableError } from "@corte/runtime/Ffmpeg"
 
-/**
- * A mesh in a file, read on first use: OBJ, glTF or GLB, by its extension.
- *
- * @category mesh files
- */
-export interface MeshFile {
-  readonly kind: "file"
-  readonly path: string | URL
-  /**
-   * Its longest side this many units, centered on the y axis and standing on the ground at y = 0:
-   * models come in any size, and this is the one to place them by.
-   */
-  readonly size?: number | undefined
-}
-
-/**
- * A mesh from an `.obj`, `.gltf` or `.glb` file, made `size` across when it says.
- *
- * @category mesh files
- */
-export const file = (path: string | URL, options: { readonly size?: number | undefined } = {}): MeshFile => ({
-  kind: "file",
-  path,
-  ...options,
-})
+export {
+  type MeshFile,
+  file,
+  InvalidGltfError,
+  InvalidObjError,
+  MeshUnreadableError,
+  UnknownMeshFormatError,
+} from "@corte/assets/internal/meshes"
 
 /**
  * A mesh file read into a mesh, for a film's own code to work with: to draw its triangles over it, or
@@ -471,11 +399,7 @@ export const file = (path: string | URL, options: { readonly size?: number | und
  * @category mesh files
  */
 export const read = (file: MeshFile): Effect.Effect<Mesh, SpaceError, FileSystem.FileSystem | Path.Path> =>
-  // Load the mesh decoders only when a film reads a file.
-  Effect.tryPromise({
-    try: () => import("./space/mesh-files.ts"),
-    catch: (cause) => new SpaceError({ reason: new MeshUnreadableError({ path: String(file.path), cause }) }),
-  }).pipe(Effect.flatMap((files) => files.load(file)))
+  readMesh(file).pipe(Effect.mapError((reason) => new SpaceError({ reason })))
 
 // Textures: pictures painted over meshes by their texture coordinates.
 
@@ -1378,7 +1302,7 @@ export const nodeCamera = Objects.nodeCamera
  */
 export const along = (direction: Vec3): Vec3 => {
   if (!direction.every(Number.isFinite)) return [Number.NaN, Number.NaN, Number.NaN]
-  const y = M.unit(direction)
+  const y = V.unit(direction)
   if (y[0] === 0 && y[1] === 0 && y[2] === 0) return [0, 0, 0]
   return M.turnsOf(M.swing([0, 1, 0], y, [1, 0, 0]))
 }
@@ -1415,7 +1339,7 @@ export interface Span extends Placement {
  * @category worlds
  */
 export const between = (a: Vec3, b: Vec3, width: number): Span => {
-  const span = M.subtract(b, a)
+  const span = V.subtract(b, a)
   return {
     position: [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2, (a[2] + b[2]) / 2],
     rotation: along(span),
@@ -1436,8 +1360,8 @@ export const project = (
   point: readonly [number, number, number],
 ): { readonly x: number; readonly y: number; readonly depth: number } | undefined => {
   const view = M.viewOf(camera, box.width / box.height)
-  const relative = M.subtract(point, view.eye)
-  const [vx, vy, vz] = [M.dot(relative, view.right), M.dot(relative, view.up), M.dot(relative, view.forward)]
+  const relative = V.subtract(point, view.eye)
+  const [vx, vy, vz] = [V.dot(relative, view.right), V.dot(relative, view.up), V.dot(relative, view.forward)]
   if (view.perspective && vz <= 0) return undefined
   if (
     vz < (camera.projection.near ?? (view.perspective ? M.near : -Infinity)) ||

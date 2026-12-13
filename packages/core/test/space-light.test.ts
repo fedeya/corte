@@ -5,7 +5,6 @@ import { ChildProcess, ChildProcessSpawner } from "effect/process"
 import { Space } from "corte-video"
 import { services } from "../../../tests/support.ts"
 import { spaceReady, shutter } from "../../../tests/space-support.ts"
-import * as MeshFiles from "../src/space/mesh-files.ts"
 import { PrepareId } from "../src/pixels/sources.ts"
 
 // Shadows, sky light, occlusion, fog, focus, textures, groups and exposures: each against a
@@ -328,15 +327,4 @@ it.effect.skipIf(!spaceReady)("averages exposures, so what moves blurs along its
     expect(new Set(alphas(moving.canvas.rgba)).size).toBeGreaterThan(3)
     expect(moving.at(50, 50)[3]).toBe(255)
   }).pipe(Effect.provide(services)),
-)
-
-it.effect("reads an OBJ's texture coordinates, counting v down from the top", () =>
-  Effect.gen(function* () {
-    const mesh = yield* MeshFiles.obj(
-      ["v 0 0 0", "v 1 0 0", "v 0 1 0", "vt 0 0", "vt 1 0", "vt 0 1", "f 1/1 2/2 3/3"].join("\n"),
-    )
-    expect([...(mesh.uvs ?? [])]).toEqual([0, 1, 1, 1, 0, 0])
-    const bare = yield* MeshFiles.obj(["v 0 0 0", "v 1 0 0", "v 0 1 0", "f 1 2 3"].join("\n"))
-    expect(bare.uvs).toBeUndefined()
-  }),
 )

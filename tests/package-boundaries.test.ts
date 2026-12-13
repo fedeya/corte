@@ -38,6 +38,8 @@ const manifest = Effect.fnUntraced(function* (folder: string) {
   return yield* Schema.decodeEffect(Manifest)(yield* fs.readFileString(file))
 })
 
+const meshDecoders = ["@gltf-transform/core", "@gltf-transform/extensions", "draco3dgltf", "meshoptimizer"]
+const assetReaders = ["wawoff2", "image-size", ...meshDecoders]
 const disciplines = ["effects", "geometry", "motion", "rigging", "speech"]
 const libraries = ["assets", "core", ...disciplines, "kit"]
 const upstreamOf = (folder: string) => {
@@ -113,7 +115,7 @@ it.effect("keeps Runtime and Shapes independent and checks each package’s allo
       const allowed = new Set<string>()
       const upstream = upstreamOf(folder)
       for (const dependency of Object.keys(owner.dependencies)) {
-        if (dependency === "wawoff2" || dependency === "image-size") expect(folder).toBe("assets")
+        if (assetReaders.includes(dependency)) expect(folder).toBe("assets")
         if (dependency === "fft.js") expect(folder).toBe("audio")
         if (dependency === "earcut") expect(folder).toBe("geometry")
         if (dependency.startsWith("@openbone/")) expect(folder).toBe("rigging")
@@ -131,6 +133,8 @@ it.effect("keeps Runtime and Shapes independent and checks each package’s allo
                 "./internal/images",
                 "./internal/loader",
                 "./internal/media-files",
+                "./internal/meshes",
+                "./internal/mesh-geometry",
               ].includes(key)
             ) {
               allowed.add(dependency + key.slice(1))
@@ -152,12 +156,13 @@ it.effect("keeps Runtime and Shapes independent and checks each package’s allo
         const internal = path.join(src, "internal")
         const boundary = folder === "core" && sourcePath.startsWith(internal + path.sep) ? internal : src
         for (const { fileName } of ts.preProcessFile(source, true, true).importedFiles) {
+          const reader = assetReaders.find((name) => fileName === name || fileName.startsWith(name + "/"))
           if (fileName.startsWith(".") || path.isAbsolute(fileName)) {
             if (path.resolve(path.dirname(sourcePath), fileName).startsWith(boundary + path.sep)) continue
           } else if (fileName.startsWith("@corte/")) {
             if (allowed.has(fileName)) continue
-          } else if (fileName === "wawoff2" || fileName === "image-size") {
-            if (folder === "assets" && Object.hasOwn(owner.dependencies, fileName)) continue
+          } else if (reader !== undefined) {
+            if (folder === "assets" && Object.hasOwn(owner.dependencies, reader)) continue
           } else if (fileName === "fft.js") {
             if (folder === "audio" && Object.hasOwn(owner.dependencies, fileName)) continue
           } else if (fileName === "earcut") {
@@ -254,16 +259,16 @@ it.effect("composes disjoint contributions without hiding or replacing a member"
 
 // Vitest and the shared fixtures have already imported the root. Ask a fresh Bun process
 // which modules it actually evaluated, including dependencies reached through other modules.
-const loaded = Effect.fnUntraced(function* (entries: ReadonlyArray<string>) {
+const modulesAfter = Effect.fnUntraced(function* (code: string, args: ReadonlyArray<string>) {
   const spawner = yield* ChildProcessSpawner.ChildProcessSpawner
-  const script = `
-    for (const entry of process.argv.slice(1)) await import(entry)
-    console.log(JSON.stringify(Object.keys(require.cache)))
-  `
-  const output = yield* spawner.string(ChildProcess.make("bun", ["-e", script, ...entries]))
+  const script = code + "\nconsole.log(JSON.stringify(Object.keys(require.cache)))"
+  const output = yield* spawner.string(ChildProcess.make("bun", ["-e", script, ...args]))
   const paths = yield* Schema.decodeEffect(Schema.fromJsonString(Schema.Array(Schema.String)))(output)
   return paths.map((file) => file.replaceAll("\\", "/"))
 })
+
+const loaded = (entries: ReadonlyArray<string>) =>
+  modulesAfter("for (const entry of process.argv.slice(1)) await import(entry)", entries)
 
 it.effect("loads scene and layout data without the code that draws or records it", () =>
   Effect.gen(function* () {
@@ -315,8 +320,8 @@ it.effect("imports filmmaking primitives without bringing in providers, creative
         (file) =>
           [...disciplines, "kit"].some((folder) => file.includes(`/packages/${folder}/src/`)) ||
           (file.includes("/packages/assets/src/") &&
-            !["files.ts", "fonts.ts", "images.ts", "loader.ts", "media-files.ts"].some((entry) =>
-              file.endsWith("/packages/assets/src/" + entry),
+            !["files.ts", "fonts.ts", "images.ts", "loader.ts", "media-files.ts", "meshes.ts", "mesh-geometry.ts"].some(
+              (entry) => file.endsWith("/packages/assets/src/" + entry),
             )) ||
           file.includes("/node_modules/@openbone/") ||
           file.includes("/node_modules/earcut/") ||
@@ -447,13 +452,41 @@ it.effect("reading printed text uses the model runtime independently of speech",
   }).pipe(Effect.provide(services)),
 )
 
+it.effect("loads only the mesh format in use and keeps uncompressed models independent of compression codecs", () =>
+  Effect.gen(function* () {
+    const read = (path: string) =>
+      modulesAfter(
+        `
+      import { Effect } from "effect"
+      import * as BunServices from "@effect/platform-bun/BunServices"
+      import { file, readMesh } from "./packages/assets/src/meshes.ts"
+      await Effect.runPromise(readMesh(file(process.argv[1])).pipe(Effect.provide(BunServices.layer)))
+    `,
+        [path],
+      )
+    const obj = yield* read("examples/features/assets/teapot.obj")
+    const glb = yield* read("examples/turbina/assets/Fox.glb")
+    expect(obj.some((file) => file.endsWith("/packages/assets/src/obj.ts"))).toBe(true)
+    expect(glb.some((file) => file.endsWith("/packages/assets/src/gltf.ts"))).toBe(true)
+    expect(obj.filter((file) => file.includes("/@gltf-transform/") || file.endsWith("/assets/src/gltf.ts"))).toEqual([])
+    expect(glb.filter((file) => file.endsWith("/assets/src/obj.ts"))).toEqual([])
+    expect(
+      [...obj, ...glb].filter(
+        (file) =>
+          /\/packages\/(core|skia|geometry|shapes)\/src\//.test(file) ||
+          /\/node_modules\/(draco3dgltf|meshoptimizer)\//.test(file),
+      ),
+    ).toEqual([])
+  }).pipe(Effect.provide(services)),
+)
+
 it.effect("importing corte leaves Kit, optional speech runtimes and mesh decoders unloaded", () =>
   Effect.gen(function* () {
     const published = yield* manifest("corte")
     const optional = Object.entries(published.peerDependenciesMeta ?? {}).flatMap(([name, peer]) =>
       peer.optional ? [name] : [],
     )
-    const deferred = [...optional, "@gltf-transform/core", "@gltf-transform/extensions", "draco3dgltf", "meshoptimizer"]
+    const deferred = [...optional, ...meshDecoders]
     const files = yield* loaded([published.name])
     expect(files.some((file) => file.endsWith("/packages/corte/src/index.ts"))).toBe(true)
     expect(files.filter((file) => file.includes("/packages/kit/src/"))).toEqual([])

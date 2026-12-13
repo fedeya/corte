@@ -12,19 +12,27 @@
     "./internal/images": "./src/images.ts",
     "./internal/loader": "./src/loader.ts",
     "./internal/media": "./src/media.ts",
-    "./internal/media-files": "./src/media-files.ts"
+    "./internal/media-files": "./src/media-files.ts",
+    "./internal/mesh-geometry": "./src/mesh-geometry.ts",
+    "./internal/meshes": "./src/meshes.ts"
   },
   "scripts": {
     "google-fonts": "bun scripts/google-fonts.ts && oxfmt src/google-fonts.ts"
   },
   "dependencies": {
     "@corte/runtime": "workspace:*",
+    "@gltf-transform/core": "4.5.1",
+    "@gltf-transform/extensions": "4.5.1",
+    "draco3dgltf": "1.5.9",
     "effect": "4.2.0",
+    "gl-matrix": "3.4.4",
     "image-size": "2.3.0",
+    "meshoptimizer": "1.3.0",
     "wawoff2": "2.0.1"
   },
   "devDependencies": {
     "@effect/platform-bun": "4.2.0",
+    "@types/draco3dgltf": "1.4.3",
     "@types/wawoff2": "1.0.2",
     "oxfmt": "0.81.0"
   }

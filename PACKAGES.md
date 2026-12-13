@@ -6,11 +6,11 @@ chooses how the worker reacts. Those decisions belong in different places.
 
 | Who owns the decision | What to put there | What it can depend on |
 | --- | --- | --- |
-| Runtime | Native addon loading, FFmpeg processes, time spans, cache location, trace names, audio codecs, resampling, model downloads and ONNX sessions | Platform and Effect, with no dependency on other corte libraries |
+| Runtime | Native addon loading, FFmpeg processes, time spans, cache location, trace names, color conversion, vector math, audio codecs, resampling, model downloads and ONNX sessions | Platform and Effect, with no dependency on other corte libraries |
 | [Shapes](packages/shapes) | Shared path commands, curve math and mesh constraints | Effect Schema and SVG parsing |
-| [Assets](packages/assets) | File references, font and image preparation, SVG import, audio and video decoding, providers and catalog generation | Runtime, Effect and format readers |
+| [Assets](packages/assets) | File references, font and image preparation, SVG and 3D model import, audio and video decoding, providers and catalog generation | Runtime, Effect and format readers |
 | [Audio](packages/audio) | Synthesis, sample processing, loudness, spectra and onset detection | Runtime, Effect and fft.js |
-| Core | What a shot means, what the renderer can draw or play, and how to prepare and sample it | Runtime, Shapes, Audio, Assets contracts and lazy loader, engine code, platform and format adapters |
+| Core | What a shot means, what the renderer can draw or play, and how to prepare and sample it | Runtime, Shapes, Audio, Assets contracts, mesh geometry and lazy loaders, engine code, platform and format adapters |
 | A discipline | A reusable technique, such as solving a chain of joints for a target | Public Core modules and explicit, acyclic dependencies on other disciplines. Geometry also uses Shapes. Speech also uses Runtime. |
 | [Kit](packages/kit) | An editable creative choice, such as a particular walk, radio sound or title reveal | Public Core and discipline modules |
 | The film | The performance, content and timing of this shot | Any public module |
@@ -61,7 +61,7 @@ determines where its lines land. Inspection and drawing use the same layout.
 | [scene](packages/core/src/scene) | Scene data and operations on paths, paint, instances and deformations. |
 | [text](packages/core/src/text) | Font metrics, glyph shaping and measurement. |
 | [layout](packages/core/src/layout) | Sizing, placement, text lines, camera framing, visibility and inspection of the placed nodes. |
-| [assets](packages/core/src/assets) | Asset binding, font registration and mapping film time to video frames. A 3D mesh reader lives with the mesh model in Space. |
+| [assets](packages/core/src/assets) | Asset binding, font registration and mapping film time to video frames. |
 | [space](packages/core/src/space) | Meshes, surfaces, posing and the GPU renderer for 3D worlds. |
 | [pixels](packages/core/src/pixels) | Pixel sources, filters, shaders and the workers that draw individual sources. |
 | [audio](packages/core/src/audio) | Translating placements into a soundtrack, routing strips, mixing and aligning readings to film time. |
@@ -156,6 +156,12 @@ import each symbol from the package that implements it.
   caches frames and opens the soundtrack on first use. Core supplies the exact frame
   rate and turns a film time into a frame index. Space interprets the decoded pixels
   as a texture or panorama. The CLI reads stream metadata directly from Assets.
+  The [mesh loader](packages/assets/src/mesh-files.ts) selects the [OBJ](packages/assets/src/obj.ts)
+  or [glTF and GLB](packages/assets/src/gltf.ts) reader by extension. It resolves companion files and
+  fits the result to the requested size. The glTF reader loads Draco and Meshopt only when declared.
+  Space uses the [file declarations and errors](packages/assets/src/meshes.ts) and wraps read failures
+  in `SpaceError`. It poses and draws the resulting mesh. Import and posing share
+  [normal generation, tangent checks and morph blending](packages/assets/src/mesh-geometry.ts).
   Run `bun run google-fonts` from the root or `packages/assets` to
   [generate](packages/assets/scripts/google-fonts.ts) the
   [typed families](packages/assets/src/google-fonts.ts) and
@@ -210,6 +216,8 @@ import each symbol from the package that implements it.
   ElevenLabs import can reuse the cache without loading the local model registry.
 - **Runtime** runs [FFmpeg and ffprobe](packages/runtime/src/ffmpeg.ts) and drains
   their pipes. Assets chooses what to decode and Core chooses how to encode a movie.
+  Assets and Space share [vector math](packages/runtime/src/vector.ts) and
+  [sRGB conversion](packages/runtime/src/color.ts) for imported and authored geometry.
   [Span parsing](packages/runtime/src/span.ts) gives sound cues and film timelines
   the same duration syntax. Runtime opens the [native addon](packages/runtime/src/native.ts) once per process
   for Assets, Audio, Core, Skia and the CLI. Runtime and the published package declare the
@@ -235,6 +243,7 @@ import each symbol from the package that implements it.
   and leaves the recipe catalogs to `corte-video/kit`. Direct Film and Assets imports
   leave the SVG reader, raster size reader, Google Fonts catalog and speech models unloaded. Even a root import should
   defer the optional speech runtimes and mesh file decoders until requested.
+  Read an OBJ without loading glTF Transform and an uncompressed GLB without loading Draco or Meshopt.
 - Prepare model outputs, media and simulations before drawing. For stateful motion, key
   prepared data by inputs, seed and timing. A revision invalidates affected data. A frame
   reads that data or replays from a known state so a seek never depends on the last frame drawn.

@@ -26,9 +26,11 @@ Add a module to its owner's `package.json` and `src/index.ts`, then to `packages
 Add them to [`packages/kit`](packages/kit) and the map. In creative packages, import public modules by path
 (`@corte/core/Sound`). Only Core and Geometry share the private `@corte/shapes` modules.
 Combine contributions to Path, Space, Speech and Transition in `packages/corte/src` only.
-Core uses the file, font, image and media contracts and lazy loader from Assets. Runtime is the only corte
-package Assets depends on. Keep format readers, remote clients and generated catalogs out of direct
-Core imports. Assets, Audio, Core and Skia share the native addon through `@corte/runtime/Native`.
+Core uses the file, font, image, media and mesh contracts and lazy loaders from Assets.
+Assets reads OBJ, glTF and GLB files. It shares mesh geometry operations with Space, which
+poses and renders models. Runtime is the only corte package Assets depends on. Keep format
+readers, remote clients and generated catalogs out of direct Core imports.
+Assets, Audio, Core and Skia share the native addon through `@corte/runtime/Native`.
 Assets, Core and the CLI use `@corte/runtime/Ffmpeg` for shared FFmpeg process handling.
 Core and the CLI use `@corte/audio` for sample processing and measurement. Audio depends
 only on Runtime within the workspace. Core maps film time to samples and routes the mix.

@@ -1,3 +1,4 @@
+import * as V from "@corte/runtime/Vector"
 import * as Result from "effect/Result"
 import { mat4 } from "gl-matrix"
 import type { Camera, Mesh, ModelNode, Placement, Pose, Vec3, World } from "../space.ts"
@@ -21,8 +22,8 @@ const axes = (mesh: Mesh, node: Posed, parent: M.Affine) => {
   const position = M.point(M.compose(parent, localPlacement(mesh, node.matrix)), [0, 0, 0])
   const local = node.orientation ? mat4.fromQuat(mat4.create(), node.orientation) : node.matrix
   const matrix = M.compose(parent, localPlacement(mesh, local))
-  const direction = M.unit([-(matrix[2] ?? 0), -(matrix[6] ?? 0), -(matrix[10] ?? 0)])
-  const up = M.unit([matrix[1] ?? 0, matrix[5] ?? 0, matrix[9] ?? 0])
+  const direction = V.unit([-(matrix[2] ?? 0), -(matrix[6] ?? 0), -(matrix[10] ?? 0)])
+  const up = V.unit([matrix[1] ?? 0, matrix[5] ?? 0, matrix[9] ?? 0])
   return { position, direction, up }
 }
 
@@ -43,7 +44,7 @@ const cameraOf = (
     if (!current) return yield* Result.fail(missing(mesh, at, "camera", name))
     const parent = placements.reduce<M.Affine>(M.placeIn, M.identity)
     const { position, direction, up } = axes(mesh, current, parent)
-    if (Math.hypot(...M.cross(direction, up)) < 1e-9) {
+    if (Math.hypot(...V.cross(direction, up)) < 1e-9) {
       return yield* Result.fail(
         new InvalidPartError({
           at,
@@ -126,7 +127,7 @@ export const lampsFor = (world: World<string, string>, models: Models, prefix: s
       M.eachLamp(selection.groups, (matrix, paint) => {
         for (const { name, node, light } of chosen) {
           const { position, direction } = axes(mesh, node, matrix)
-          if (light.kind !== "point" && M.dot(direction, direction) === 0) collapsed = name
+          if (light.kind !== "point" && V.dot(direction, direction) === 0) collapsed = name
           // Fitting changes the units of the file. Keep irradiance at corresponding points.
           const intensity = light.intensity * paint.opacity * (light.kind === "directional" ? 1 : scale * scale)
           lamps.push({
