@@ -1,4 +1,4 @@
-import type * as Duration from "effect/Duration"
+import type * as Moment from "../moment.ts"
 import * as Predicate from "effect/Predicate"
 import type * as Result from "effect/Result"
 import type { Transition } from "../transition.ts"
@@ -7,7 +7,7 @@ import type { TransitionDrawer } from "./film-render.ts"
 /** Internal payload held off a public `Transition` value so specs can't be forged. */
 export interface Bound {
   readonly name: string
-  readonly over: Duration.Input
+  readonly over: Moment.PictureSpan
   readonly easing?: unknown
   readonly definition: object
   readonly encodeProps: (props: unknown, explicit: boolean) => Result.Result<unknown, string>

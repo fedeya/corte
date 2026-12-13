@@ -1,3 +1,4 @@
+import * as Span from "./span.ts"
 import * as Duration from "effect/Duration"
 import * as Option from "effect/Option"
 import * as Schema from "effect/Schema"
@@ -11,8 +12,6 @@ import {
   type Resolved,
   resolve,
   type Scale,
-  type Time,
-  timeOf,
 } from "./level.ts"
 
 // What a sound or a line goes through before it's mixed, as a channel strip's inserts: each filter
@@ -197,7 +196,7 @@ type WrittenAs<F, At extends string> = F extends unknown
         : [Exclude<F[K], number>] extends [Moving]
           ? Level<At>
           : [F[K]] extends [Duration.Duration]
-            ? Time
+            ? Span.Span
             : F[K]
     }
   : never
@@ -288,7 +287,7 @@ const describe = (filter: Filter<string>): string => {
 const knobwise = (
   filter: Filter<string>,
   each: (level: Level<string>, knob: Knob, field: string) => Resolved | string,
-  length: (input: Time, bounds: Length, field: string) => Duration.Duration | string,
+  length: (input: Span.Span, bounds: Length, field: string) => Duration.Duration | string,
 ): Kept | string => {
   // Every knob resolved in turn: the first that can't be stops it.
   let wrong: string | undefined
@@ -301,7 +300,7 @@ const knobwise = (
     }
     return done
   }
-  const time = (input: Time, bounds: Length, field: string): Duration.Duration => {
+  const time = (input: Span.Span, bounds: Length, field: string): Duration.Duration => {
     if (wrong !== undefined) return Duration.zero
     const done = length(input, bounds, field)
     if (typeof done === "string") {
@@ -450,7 +449,7 @@ export const resolveFilter = (filter: Filter<string>, who: string, named: PointT
       return steady ? whole : said(`its ${field} of ${level}: ${range.says}`)
     },
     (input, { shortest, longest }, field) => {
-      const parsed = timeOf(input)
+      const parsed = Span.parse(input)
       if (Option.isNone(parsed)) return said(`its ${field} of ${String(input)}, which isn't a Duration, as "1 second"`)
       const seconds = Duration.toSeconds(parsed.value)
       if (seconds >= shortest && seconds <= longest) return parsed.value

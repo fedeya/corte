@@ -1,3 +1,4 @@
+import * as Cause from "effect/Cause"
 import * as Data from "effect/Data"
 import * as Duration from "effect/Duration"
 import * as Schema from "effect/Schema"
@@ -11,7 +12,15 @@ import type { Timing } from "./timeline.ts"
 
 // A cut belongs to the frame it falls in. Only the last shot holds through a partial final frame.
 // Transitions straddle the start of the cut's frame, blending the frames that start in their span.
-export const shotsAt = (timing: Pick<Timing, "shots" | "end">, fps: Moment.FrameRate): ReadonlyArray<Cut.Shot> => {
+export const shotsAt = (
+  timing: Pick<Timing, "shots" | "end" | "requiredFps">,
+  fps: Moment.FrameRate,
+): ReadonlyArray<Cut.Shot> => {
+  if (timing.requiredFps !== undefined && timing.requiredFps !== fps) {
+    throw new Cause.IllegalArgumentError(
+      `This timeline counts frames at ${timing.requiredFps} fps. Run Film.layout again with { fps: ${fps} } before changing the cut's rate`,
+    )
+  }
   if (isOnFrames(timing) && timing.fps === fps) return timing.shots
   return [...timing.shots]
     .sort((a, b) => Moment.Order(a.start, b.start))
@@ -20,6 +29,17 @@ export const shotsAt = (timing: Pick<Timing, "shots" | "end">, fps: Moment.Frame
       const endFrame = index === ordered.length - 1 ? framesBefore(timing.end, fps) : Moment.toFrame(shot.end, fps)
       const placed = { ...shot, startFrame, durationInFrames: endFrame - startFrame }
       if (transition === undefined) return placed
+      if (!Duration.isDuration(transition.over)) {
+        const count = transition.over.frames
+        return {
+          ...placed,
+          transition: {
+            ...transition,
+            startFrame: FrameIndex.make(Math.max(0, startFrame - Math.floor(count / 2))),
+            durationInFrames: count,
+          },
+        }
+      }
       const cut = Moment.fromFrameUnsafe(startFrame, fps)
       const half = Duration.divideUnsafe(transition.over, 2)
       const first = FrameIndex.make(framesBefore(Moment.subtract(cut, half), fps))

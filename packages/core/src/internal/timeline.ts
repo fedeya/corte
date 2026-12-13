@@ -70,7 +70,7 @@ export { Kept as Filter, type Filter as WrittenFilter } from "./mix-filter.ts"
 export const Transition = Schema.Struct({
   name: Schema.NonEmptyString,
   props: Schema.Unknown,
-  over: Schema.Duration,
+  over: Schema.Union([Schema.Duration, Schema.Struct({ frames: Schema.Int.check(Schema.isGreaterThan(0)) })]),
   easing: Schema.optionalKey(Easing.Easing),
 })
 export type Transition = typeof Transition.Type
@@ -430,6 +430,8 @@ export type Listened = typeof Listened.Type
  * @category models
  */
 export const Timing = Schema.Struct({
+  /** Present when the timeline counted frames. Changing this rate requires a fresh layout. */
+  requiredFps: Schema.optionalKey(Moment.FrameRate),
   /** The cut's length: its picture's. Sound past it is cut. */
   end: Moment.Moment,
   shots: Schema.Array(Shot),
@@ -613,6 +615,8 @@ export const hzOf = (what: InvalidValueError["what"], hz: unknown): Effect.Effec
  * and places. A nest's recording shares its film's; all else a recording holds is its own cut's.
  */
 export interface FilmRecords {
+  requiredFps: Moment.FrameRate | undefined
+  readonly fps: Moment.FrameRate | undefined
   readonly views: Map<string, Component.Any>
   readonly transitions: Map<string, unknown>
   readonly keys: Map<string, Component.SharedKey.Any>
@@ -725,10 +729,45 @@ const makeCut = (
   listenings: new Map(),
 })
 
+/** A frame count binds the edit to this rate, including any nested cuts. */
+export const countAt = (recorder: Recorder, what: InvalidValueError["what"], name: string) => {
+  const fps = recorder.film.fps
+  if (fps === undefined) {
+    return refuse(
+      what,
+      `${name} counts frames. Give Film.layout the film's rate, as in Film.layout(timeline, { fps: 24 }), or use Film.make`,
+    )
+  }
+  recorder.film.requiredFps = fps
+  return Effect.succeed(fps)
+}
+
+/** An edit owns the frame its start falls in, even when the first frame is partly spent. */
+export const frameLength = Effect.fnUntraced(function* (
+  recorder: Recorder,
+  what: "shot" | "footage",
+  name: string,
+  start: Moment.Moment,
+  count: number,
+) {
+  const fps = yield* countAt(recorder, what, name)
+  const end = Moment.fromFrame(Moment.toFrame(start, fps) + count, fps)
+  if (count <= 0 || Option.isNone(end) || !Moment.isGreaterThan(end.value, start)) {
+    return yield* refuse(what, `${name} lasts ${count} frames. Give a positive frame count within the film`)
+  }
+  return Moment.distance(start, end.value)
+})
+
 /** The recording of a film's own cut, with the takes said before this run. */
-export const makeRecorder = (scope: Scope.Scope, takes: ReadonlyMap<string, Take> = new Map()): Recorder =>
+export const makeRecorder = (
+  scope: Scope.Scope,
+  takes: ReadonlyMap<string, Take> = new Map(),
+  fps?: Moment.FrameRate,
+): Recorder =>
   makeCut(
     {
+      fps,
+      requiredFps: undefined,
       views: new Map(),
       transitions: new Map(),
       keys: new Map(),

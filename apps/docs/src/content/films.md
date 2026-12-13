@@ -117,7 +117,7 @@ Slots take builders, child components, and arrays of content. If TypeScript repo
 
 ## The moment
 
-`h.reads.time` is a `Video.Now`. Its `age` is seconds since the shot began and its `remaining` seconds until it ends, so a view doesn't need to know where its shot falls in the film. A view computes with seconds and writes a length of time in words, `"0.4 seconds"`; nothing is counted in frames, so a motion lasts as long at any frame rate.
+`h.reads.time` is a `Video.Now`. Its `age` is seconds since the shot began and its `remaining` seconds until it ends, so a view doesn't need to know where its shot falls in the film. A view computes with seconds and writes a length of time in words, `"0.4 seconds"`, so a motion lasts as long at any frame rate. For a flash that keeps its frame count, write `"1 frame"`.
 
 Its `at` is a `Moment`: a point in the whole film, counted in flicks (1/705,600,000 of a second). Every common frame rate and sample rate divides a second of flicks evenly, so a picture and a sound placed at the same moment land on the same frame. The `Moment` module reads it: `Moment.toSeconds(now.at)`, `Moment.toFrame(now.at, now.fps)`, and `Moment.add(mark, "0.5 seconds")` for the moment half a second later. How far a motion between two moments has gone is `Animation.progress(now, { start, end })` (see [Animation](/docs/animation)).
 
@@ -214,6 +214,12 @@ export const timeline = Effect.gen(function* () {
   yield* Film.shot(Credits, Effect.sleep("2 seconds"), { length: { atLeast: "4 seconds" } }) // 4 seconds, or longer if the program runs longer
 })
 ```
+
+For a one-frame insert, write `Film.shot(Title, { length: "1 frame" })`. The frame containing the cut counts as the first. At 10 fps, an insert starting at 190 ms ends at 200 ms. That leaves its program 10 ms. The same rule applies to a video's or nest's `length`. A source trim (`from` or `to`) and a sound's length stay in time.
+
+`Transition.fade("5 frames")` blends the two frames before the cut and three starting with the cut. A caption can stay up for `linger: "2 frames"`. To inspect the second frame of a shot use `Film.still(prepared, Title, { at: "1 frame" })`.
+
+`Film.make` uses the film's rate. If you run the timeline alone, use `Film.layout(timeline, { fps: 24 })` when it counts frames. Changing that rate requires a fresh layout so sounds and later cuts follow the edit.
 
 A program that runs past a fixed `length` fails the layout with a `ShotOverrunError` that says by how much, so a later cut never moves without you noticing.
 

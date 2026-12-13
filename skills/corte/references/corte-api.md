@@ -108,7 +108,7 @@ const timeline = () =>
       Hook,
       Effect.gen(function* () {
         const punch = yield* Film.now                            // a mark: this moment
-        yield* Sound.play(Foley.impact(), { offset: "66 millis" }) // two frames after it
+        yield* Sound.play(Foley.impact(), { offset: "66 millis" }) // 66 ms after it
         yield* Effect.sleep("0.3 seconds")
         yield* Narrator.say("This is the hook.")                 // waits until it's said
         yield* Tempo.next("bar")                                 // then holds to the next bar line
@@ -140,7 +140,9 @@ export default Film.make({
   from outside in a Layer it provides, `Film.provide([Tempo.layer({ bpm }), script, …])`,
   then `yield* Script` in the timeline. A list kept in a constant is spread into the call:
   `Film.provide([Tempo.layer({ bpm }), ...cast])`.
-- **Nothing counts frames: the timeline is in seconds, beats and marks, and so are the views.** A
+- **Choose the unit the edit should keep.** A shot or footage clip can last `"1 frame"`
+  and a transition can take `"2 frames"`. Count from the frame containing the cut.
+  Use time for a source trim or a sound. A
   pause between lines is time, `Effect.sleep("0.3 seconds")`, the same at any fps. A wait in the
   music is beats, `Tempo.next("bar")` or `Effect.sleep(yield* Tempo.beats(8))`. A sound lined up
   with the picture is a mark: the timeline takes the moment, plays the sound there and returns the
@@ -368,7 +370,9 @@ places it. Nothing is measured in the view.
 What animates takes the view's `now` and a window: a length of time from a mark the timeline
 returned, `{ start: mark, length: "0.4 seconds" }`, so the motion moves with the mark. A length is
 written in words, and a view's arithmetic is in seconds: `now.age` since the shot began,
-`now.remaining` until it ends, `Video.since(now, mark)` since a mark. Nothing is counted in frames.
+`now.remaining` until it ends, `Video.since(now, mark)` since a mark.
+For a flash, use `Video.within(now, { start: hit, length: "1 frame" })`. Frame counts use the
+view's own rate, including in `Video.at`. Avoid converting a count to seconds by hand.
 
 To plant a foot or guide a hand, use `Kinematics.reach({ root, lengths: [65, 65], target, bend: "left", jointAngle: { min: 5, max: 135 } })`. Give root and target in the same drawing space. Draw through the returned `joint` and `end`, or rotate pieces about their starting points with `rotations`. Place attachments at `end` and check `reached` for contact. The two links retain their lengths at every pose.
 

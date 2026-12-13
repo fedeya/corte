@@ -325,15 +325,13 @@ describe("Film.shot's length", () => {
       expect(none.message).toBe(
         `The shot "Black" lasts 0 seconds: a shot's length is some time, finite and more than none. Leave length out for a shot as long as its program (at 0 s)`,
       )
-      // A length in frames, which only the type checker refuses: said to be no span of time, with
-      // what one is, not that a frame is none.
-      // @ts-expect-error a length is time, not frames
       const frame = yield* Effect.flip(Film.layout(shot("1 frame")))
       expect(frame.reason).toMatchObject({ _tag: "InvalidValueError", what: "shot" })
-      expect(frame.message).toBe(
-        `The shot "Black" lasts "1 frame", which isn't a span of time: give seconds or milliseconds ("2 seconds", "500 millis"), a Duration, or a span from Tempo, as yield* Tempo.beats(4). Spans are time, not frames, so a film keeps its timing at another frame rate (at 0 s)`,
-      )
-      const forever = yield* Effect.flip(Film.layout(shot({ atLeast: "Infinity" })))
+      expect(frame.message).toContain("Film.layout(timeline, { fps:")
+      // @ts-expect-error a number cannot say whether it counts seconds or frames
+      const number = yield* Effect.flip(Film.layout(shot(2)))
+      expect(number.message).toContain('"2 seconds"')
+      const forever = yield* Effect.flip(Film.layout(shot({ atLeast: Duration.infinity })))
       expect(forever.reason).toMatchObject({ _tag: "InvalidValueError", what: "shot" })
       expect(ran).toBe(false)
     }),

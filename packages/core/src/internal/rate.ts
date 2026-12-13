@@ -154,9 +154,17 @@ export const frameOf = (flick: number, fps: number): number => {
  * frame's start moved by whole frames is another frame's start.
  */
 export const shift = (flick: number, count: number, fps: number): number => {
-  const { frames, per } = ratioOf(fps)
-  if (!Number.isSafeInteger(count)) return Math.ceil(flick + (count * flicksPerSecond * Number(per)) / Number(frames))
-  return Number(ceilDiv(BigInt(flick) * frames + BigInt(count) * flicks * per, frames))
+  if (!Number.isSafeInteger(count)) {
+    const { frames, per } = ratioOf(fps)
+    return Math.ceil(flick + (count * flicksPerSecond * Number(per)) / Number(frames))
+  }
+  // Rounding a duration up and adding it to an already rounded frame start
+  // can land one flick late. Keep the offset inside the frame instead.
+  const frame = frameOf(flick, fps)
+  const offset = flick - frameStart(frame, fps)
+  const target = frame + count
+  const start = frameStart(target, fps)
+  return offset === 0 ? start : Math.min(start + offset, frameStart(target + 1, fps) - 1)
 }
 
 /**

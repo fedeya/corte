@@ -1,6 +1,6 @@
 import { Filters, Easing, Animation, Moment, Scene, Space, Video } from "corte-video"
 import { Schema } from "effect"
-import { clamp01, cycle, Film, frames, full, lerp, type Part, saidIn, Stamp, Vignette } from "./look.ts"
+import { clamp01, cycle, Film, full, lerp, type Part, saidIn, Stamp, Vignette } from "./look.ts"
 import { Valley } from "./media.ts"
 import { Snow, Stage, type StageThing } from "./sources.ts"
 import { height, width } from "./timeline.ts"
@@ -405,8 +405,8 @@ const Broadcast = (h: Video.H, now: Video.Now, marks: typeof TvMarks.Type) => {
   // The tube warms up: a line shoots across the middle in two frames, and from the second opens to
   // the whole screen by the time the snow comes.
   if (!Video.within(now, { start: marks.snow })) {
-    const across = Animation.progress(now, { length: frames(now, 2) })
-    const open = Animation.progress(now, { start: frames(now, 1), end: marks.snow }, { easing: Easing.easeOut })
+    const across = Animation.progress(now, { length: "2 frames" })
+    const open = Animation.progress(now, { start: "1 frame", end: marks.snow }, { easing: Easing.easeOut })
     return h.group
       .geometry(full)
       .style({ fill: "#000000" })
