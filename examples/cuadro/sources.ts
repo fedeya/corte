@@ -1,4 +1,4 @@
-import { Pixels, Space } from "corte-video"
+import { Assets, Pixels, Space } from "corte-video"
 import { Schema } from "effect"
 
 // Pixels no shape makes, drawn by code as pure functions of their params: a television's snow,
@@ -146,7 +146,7 @@ const star = Space.extrude({
   }),
 })
 
-const letter = (name: string) => Space.file(new URL(`./assets/logo/${name}.glb`, import.meta.url))
+const letter = (name: string) => Assets.model(new URL(`./assets/logo/${name}.glb`, import.meta.url))
 
 /** Every 3D thing in the film, in one set: each era places what it needs. */
 export const models = {
@@ -160,7 +160,7 @@ export const models = {
   vase: vase(40),
   vaseLow: vase(6),
   star,
-  teapot: Space.file(new URL("../features/assets/teapot.obj", import.meta.url), { size: 2.2 }),
+  teapot: Assets.model(new URL("../features/assets/teapot.obj", import.meta.url), { size: 2.2 }),
   c: letter("c"),
   o: letter("o"),
   r: letter("r"),

@@ -804,7 +804,7 @@ it.effect("says what a slot takes when its content is the wrong kind", () =>
 
 it.effect("composes animation and node setters with reusable poses without changing siblings", () =>
   Effect.gen(function* () {
-    const model = Space.file("hinged.glb")
+    const model = Assets.model("hinged.glb")
     const Hinges = Space.view({
       name: "Hinges",
       view: (h) => {

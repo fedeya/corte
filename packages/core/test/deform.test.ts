@@ -3,7 +3,7 @@ import { source as spaceSource } from "../src/space/source.ts"
 import { PrepareId, Using, UseId } from "../src/pixels/sources.ts"
 import { expect, it } from "@effect/vitest"
 import { Effect, Result, Schema } from "effect"
-import { Deform, Pixels, Space, Video, VideoUI } from "corte-video"
+import { Assets, Deform, Pixels, Space, Video, VideoUI } from "corte-video"
 import { fonts, services, skia } from "../../../tests/support.ts"
 import * as Inspect from "../src/layout/inspect.ts"
 
@@ -187,7 +187,9 @@ it.effect.skipIf(!spaceReady)(
       })
       const source = spaceSource("Walker", {
         fields: [Stretch],
-        meshes: { fox: Space.file(new URL("../../../examples/turbina/assets/Fox.glb", import.meta.url), { size: 2 }) },
+        meshes: {
+          fox: Assets.model(new URL("../../../examples/turbina/assets/Fox.glb", import.meta.url), { size: 2 }),
+        },
       })
       const draw = yield* source[PrepareId]
       const frame = Effect.fnUntraced(function* (time: number, params: number) {

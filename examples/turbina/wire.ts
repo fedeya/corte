@@ -1,4 +1,4 @@
-import { Space } from "corte-video"
+import { Assets, Space } from "corte-video"
 import { Effect, Schema } from "effect"
 import type { Vec3 } from "./world.ts"
 
@@ -14,7 +14,7 @@ export type Wire = typeof Wire.Type
 
 /** Spot's mesh, fitted as the source fits it. */
 export const load = (url: URL, size: number) =>
-  Effect.map(Space.read(Space.file(url, { size })), (mesh): Wire => ({
+  Effect.map(Space.read(Assets.model(url, { size })), (mesh): Wire => ({
     positions: Array.from(mesh.positions),
     triangles: Array.from(mesh.triangles),
   }))

@@ -82,6 +82,7 @@ export {
   VideoInfo,
   VideoUnreadableError,
 }
+export { model, ModelFile } from "@corte/assets/internal/meshes"
 export { isSoundFile, isVideoFile, sound, video } from "@corte/assets/internal/media-files"
 export {
   type Font,
