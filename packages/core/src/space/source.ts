@@ -353,6 +353,7 @@ export const source = <
       // Open a fresh stage before the next draw so in-flight frames keep theirs.
       const receive = yield* Receiving
       if (build !== undefined && receive !== undefined) {
+        receive.model = (key) => loaded[key]
         const accept = Effect.fnUntraced(function* ({ name: key, data }: Resource) {
           switch (data.kind) {
             case "field": {

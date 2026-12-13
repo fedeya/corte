@@ -1,3 +1,6 @@
+import * as Result from "effect/Result"
+import { pose } from "../space/pose.ts"
+import type { Models } from "../space/resources.ts"
 import * as Sheet from "./sheet.ts"
 // Scene inspection: where each laid-out node lands in frame pixels, what text fits or lacks
 // glyphs, and which view instances start at each node. Used by `corte inspect`, `check`,
@@ -46,7 +49,15 @@ interface DrawingSummary {
   readonly on: ReadonlyArray<string>
 }
 
-const spatialContents = (node: Scene.Node | undefined) => {
+interface MorphSummary {
+  readonly at: string
+  readonly copies: number
+  readonly name: string
+  readonly visible: boolean
+  readonly targets: ReadonlyArray<{ readonly name: string; readonly weight: number }>
+}
+
+const spatialContents = (node: Scene.Node | undefined, models: Models | undefined) => {
   const world = node === undefined ? undefined : DrawnBy.worlds.get(node)
   if (world === undefined) return {}
   const batches: Array<Count & { at: string }> = []
@@ -61,6 +72,8 @@ const spatialContents = (node: Scene.Node | undefined) => {
       else if (!known.on.includes(at)) known.on.push(at)
     }
   }
+  const morphs: Array<MorphSummary> = []
+  const poseIssues: Array<Space.InvalidPartError> = []
   const visit = (things: Space.World["things"], path: string, parent: number) => {
     things.forEach((thing, index) => {
       const at = `${path}[${index}]`
@@ -68,6 +81,28 @@ const spatialContents = (node: Scene.Node | undefined) => {
         paints(thing, at)
         for (const [name, surface] of Object.entries(thing.materials ?? {})) paints(surface, `${at}.materials.${name}`)
         const shape = thing.mesh
+        if (typeof shape === "string" && parent > 0) {
+          const mesh = models?.(shape)
+          if (mesh?.scene && (thing.nodes || thing.animation || mesh.scene.nodes.some((n) => n.morphs))) {
+            const posed = pose(mesh, thing, at)
+            if (Result.isFailure(posed)) {
+              poseIssues.push(posed.failure)
+              return
+            }
+            for (const [i, part] of mesh.scene.nodes.entries()) {
+              const current = posed.success[i]
+              if (part.morphs && current) {
+                morphs.push({
+                  at,
+                  copies: parent,
+                  name: part.name,
+                  visible: current.visible,
+                  targets: part.morphs.map(({ name, weight }, j) => ({ name, weight: current.weights[j] ?? weight })),
+                })
+              }
+            }
+          }
+        }
         if (typeof shape !== "string" && parent > 0) {
           shapes.push({
             at,
@@ -102,6 +137,8 @@ const spatialContents = (node: Scene.Node | undefined) => {
   return {
     ...(batches.length === 0 ? {} : { spatialBatches: batches }),
     ...(shapes.length === 0 ? {} : { shapes }),
+    ...(morphs.length === 0 ? {} : { morphs }),
+    ...(poseIssues.length === 0 ? {} : { poseIssues }),
     ...(drawings.length === 0 ? {} : { drawings }),
   }
 }
@@ -139,6 +176,10 @@ export type InspectedNode = {
    * things it shows on. What each draws follows as `r.3:0.1`, the first texture's second node.
    */
   readonly drawings?: ReadonlyArray<DrawingSummary>
+  /** Imported nodes and their effective morph weights in the first shutter sample of a prepared film. */
+  readonly morphs?: ReadonlyArray<MorphSummary>
+  /** Invalid clip, node or morph references when inspecting a prepared film. */
+  readonly poseIssues?: ReadonlyArray<Space.InvalidPartError>
   /** Paint and stroke geometry before layout, with the same profile and range drawing reads. */
   readonly fill?: Scene.Paint
   readonly stroke?: Scene.Stroke
@@ -279,7 +320,7 @@ const spread = (box: Geometry.Bounds, filters: ReadonlyArray<Filter>): Geometry.
 export const layout = (scene: Scene.Frame, fonts: Metrics.Fonts, sizes: Layout.Sizes): ReadonlyArray<InspectedNode> =>
   nodes(Layout.lay(scene, fonts, sizes), fonts)
 
-export const nodes = (laid: Layout.Laid, fonts: Metrics.Fonts): ReadonlyArray<InspectedNode> => {
+export const nodes = (laid: Layout.Laid, fonts: Metrics.Fonts, models?: Models): ReadonlyArray<InspectedNode> => {
   const found: Array<InspectedNode> = []
   const shows = new Map<string, Geometry.Bounds>()
   const holds = new Map<string, Geometry.Bounds>()
@@ -458,7 +499,7 @@ export const nodes = (laid: Layout.Laid, fonts: Metrics.Fonts): ReadonlyArray<In
         ...(node._tag === "Instances"
           ? { copies: node.placements.length, ...byVariant(Copies.counts(node.placements)) }
           : {}),
-        ...(source?._tag === "Pixels" ? spatialContents(source) : {}),
+        ...(source?._tag === "Pixels" ? spatialContents(source, models) : {}),
         box,
         ...(node._tag === "Path" && source?._tag === "LinkedPath" ? { path: { d: node.d, transform: outside } } : {}),
         ...(node._tag === "Image" || node._tag === "Video"

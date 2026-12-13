@@ -1,3 +1,4 @@
+import { blend, writeMorph, type Morph } from "./morph.ts"
 import { deform, restOf } from "./deform.ts"
 import { drawnPixelated } from "./resources.ts"
 import type { Registered } from "../scene/deformation.ts"
@@ -114,6 +115,7 @@ const cornersOf = (part: Mesh, vertices?: ReadonlyArray<number>) => {
 }
 
 interface Geometry {
+  readonly morph?: Morph
   readonly mesh: Mesh
   readonly rest: () => ReturnType<typeof restOf>
 }
@@ -274,25 +276,35 @@ const prepare = (
     }
     // runsOf keeps a part's surfaces together. Its staged geometry identifies
     // the owner even when two nodes use the same primitive at different places.
-    let last: { geometry: Geometry; base: number; warped: Mesh } | undefined
-    const warp = (geometry: Geometry, base: number) => {
-      if (thing.deformation === undefined) return { base, warped: undefined }
-      if (last?.geometry === geometry) return last
-      const moved = deform(
-        geometry.mesh,
-        geometry.rest(),
-        staged.fields,
-        thing.deformation,
-        frame.palette,
-        base,
-        (reason) => {
-          throw invalid(here, "deformation", name, reason)
-        },
-      )
-      last = { geometry, base: moved.base, warped: { ...geometry.mesh, positions: moved.positions } }
-      return last
+    const warp = (geometry: Geometry, node?: Posed) => {
+      const skin = geometry.mesh.scene?.skin === undefined ? -1 : skinBase
+      const shape = geometry.morph && node ? blend(geometry.morph, node.weights) : undefined
+      const fail = (reason: string): never => {
+        throw invalid(here, "deformation", name, reason)
+      }
+      const moved =
+        thing.deformation === undefined
+          ? undefined
+          : deform(
+              geometry.mesh,
+              geometry.rest(),
+              staged.fields,
+              thing.deformation,
+              frame.palette,
+              skin,
+              fail,
+              shape?.positions,
+            )
+      const next = moved?.base ?? skin
+      const positions = moved?.positions ?? shape?.positions
+      return {
+        geometry,
+        base: shape === undefined ? next : writeMorph(shape, frame.palette, next, fail),
+        warped: positions === undefined ? undefined : { ...geometry.mesh, positions },
+      }
     }
-    const common = mesh.scene === undefined || mesh.scene.skin !== undefined ? warp(staged, skinBase) : undefined
+    let common: ReturnType<typeof warp> | undefined
+    let last: ReturnType<typeof warp> | undefined
     const named = thing.materials ?? {}
     for (const key of Object.keys(named)) {
       if (staged.names.has(key)) continue
@@ -309,10 +321,13 @@ const prepare = (
     const surfaces = staged.pieces.flatMap((original) => {
       const node = original.node === undefined ? undefined : transforms?.[original.node]
       if (node?.visible === false) return []
+      const geometry = original.local
       const transform =
-        node === undefined || original.local === undefined ? mesh.scene?.fit : localPlacement(mesh, node.matrix)
-      const { base, warped } =
-        original.local === undefined ? (common ?? warp(staged, skinBase)) : warp(original.local, -1)
+        node === undefined || geometry === undefined || geometry.mesh.scene?.skin !== undefined
+          ? mesh.scene?.fit
+          : localPlacement(mesh, node.matrix)
+      if (geometry !== undefined && last?.geometry !== geometry) last = warp(geometry, node)
+      const { base, warped } = geometry === undefined || last === undefined ? (common ??= warp(staged)) : last
       const piece = warped === undefined ? original : { ...original, corners: cornersOf(warped, original.vertices) }
       const override = piece.name === undefined || !Object.hasOwn(named, piece.name) ? undefined : named[piece.name]
       const color = M.linear(override?.color ?? thing.color)
@@ -930,13 +945,36 @@ export const stage = Effect.fnUntraced(function* (
     let rest: ReturnType<typeof restOf> | undefined
     const modelRest = () => (rest ??= restOf(mesh))
     const restPose = mesh.scene === undefined ? undefined : Result.getOrThrow(pose(mesh, {}, name))
-    // Every material run of a rigid part samples the same fitted rest vertices.
-    const locals = mesh.scene?.parts.map(({ local, node }) => {
+    // Keep original vertex indices local to each morphed primitive, even
+    // when its joint palette is shared by the whole character.
+    const scene = mesh.scene
+    const mixed = scene?.parts.some((part) => part.morph !== undefined)
+    const locals = scene?.parts.map(({ local, node, morph, from, to }): Geometry | undefined => {
       const placed = restPose?.[node]
-      if (local === undefined || placed === undefined) return undefined
+      if (placed === undefined) return undefined
       let localRest: ReturnType<typeof restOf> | undefined
+      if (local === undefined) {
+        if (!mixed || !scene.skin) return undefined
+        // A field on an unchanged part must not sample the whole character
+        // again, including the unmorphed vertices of a neighbouring part.
+        if (!morph) {
+          const part = pieceOf(mesh, { from, to })
+          return { mesh: part, rest: () => (localRest ??= restOf(part, scene.fit, modelRest().bounds)) }
+        }
+        const { geometry, firstVertex } = morph
+        const start = firstVertex * 4
+        const end = start + (geometry.base.positions.length / 3) * 4
+        const skin = {
+          ...scene.skin,
+          joints: scene.skin.joints.subarray(start, end),
+          weights: scene.skin.weights.subarray(start, end),
+        }
+        const part = { ...geometry.base, scene: { ...scene, skin } }
+        return { mesh: part, morph: geometry, rest: () => (localRest ??= restOf(part, scene.fit, modelRest().bounds)) }
+      }
       return {
         mesh: local,
+        ...(morph ? { morph: morph.geometry } : {}),
         rest: () =>
           (localRest ??= restOf(
             local,
@@ -951,7 +989,8 @@ export const stage = Effect.fnUntraced(function* (
       const parts = mesh.scene?.parts
       while (parts?.[partIndex] !== undefined && (parts[partIndex]?.to ?? 0) <= run.from) partIndex++
       const part = parts?.[partIndex]
-      const local = part?.local
+      const geometry = locals?.[partIndex]
+      const local = geometry?.mesh
       const original: Array<number> = []
       const piece =
         local === undefined || part === undefined
@@ -995,7 +1034,6 @@ export const stage = Effect.fnUntraced(function* (
         (finish >= 0 ? Finish.roughness | Finish.metalness : 0) |
         (coat >= 0 ? Finish.coat : 0) |
         (coatRoughness >= 0 ? Finish.coatRoughness : 0)
-      const geometry = locals?.[partIndex]
       const entry: Piece = {
         ...(part === undefined ? {} : { node: part.node }),
         ...(geometry === undefined ? {} : { local: geometry }),

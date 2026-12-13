@@ -10,7 +10,8 @@ import * as Chatterbox from "../src/chatterbox.ts"
 import * as SpeechInstall from "../src/install.ts"
 import type { Line } from "../src/line.ts"
 import * as Local from "../src/local.ts"
-import type * as Models from "../src/model.ts"
+import * as Models from "../src/model.ts"
+import { SpeechError } from "../src/error.ts"
 import { registry } from "../src/registry.ts"
 
 // A model that says every line as such a tone, and keeps what it was asked. It has no files, so
@@ -232,6 +233,57 @@ it("says a long line in parts Chatterbox finishes: sentences, then clauses, then
     `${clause}.`,
   ])
 })
+
+it.effect("keeps take order, per-engine pauses and exact PCM when joining phrases", () =>
+  Effect.gen(function* () {
+    const sampleRate = 24_000
+    const takes = ["One. Two.", "Three."].map((text) => ({
+      text,
+      voice: "low",
+      language: "en",
+      speed: undefined,
+      intensity: undefined,
+    }))
+    for (const breath of [0, 0.2, 0.3]) {
+      const audio = yield* Models.speak(takes, {
+        sampleRate,
+        breath,
+        parts: (take) => Models.chunks(take.text, 6),
+        say: (part) => Effect.succeed(Float32Array.of(part === "One." ? 1 : part === "Two." ? -1 : 0.5)),
+      })
+      const first = new Float32Array(2 + sampleRate * breath)
+      first[0] = 1
+      first[first.length - 1] = -1
+      expect(audio).toEqual([
+        Speech.wav({ sampleRate, channels: [first] }),
+        Speech.wav({ sampleRate, channels: [Float32Array.of(0.5)] }),
+      ])
+    }
+  }),
+)
+
+it.effect("stops at a failed phrase and returns the model's error", () =>
+  Effect.gen(function* () {
+    const failure = new SpeechError({ message: "Failed to say the second phrase" })
+    const said: Array<string> = []
+    const result = yield* Effect.flip(
+      Models.speak(
+        [{ text: "One. Two. Three.", voice: "low", language: "en", speed: undefined, intensity: undefined }],
+        {
+          sampleRate: 24_000,
+          breath: 0.2,
+          parts: (take) => Models.chunks(take.text, 6),
+          say: (part) => {
+            said.push(part)
+            return part === "Two." ? Effect.fail(failure) : Effect.succeed(Float32Array.of(0))
+          },
+        },
+      ),
+    )
+    expect(result).toBe(failure)
+    expect(said).toEqual(["One.", "Two."])
+  }),
+)
 
 // An engine of your own that says each line as a short tone, and counts what it was asked.
 const counting = (asked: Array<string>): Speech.Voice.Implementation<"intensity"> => ({

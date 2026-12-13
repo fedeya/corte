@@ -239,7 +239,7 @@ interface Model<M extends Space.Mesh | Space.MeshFile, A = Empty, S = Empty>
   ): Model<M, A, Surfaces<S, P>>
   /** Sample a clip at a time in seconds. Replace the whole sample or pass undefined to clear it. */
   animation<const A extends Play | undefined>(value: AnimationInput<A>): this
-  /** Override local transforms and visibility after animation. Merge by node and field. Pass undefined to release either. */
+  /** Override transforms, visibility and morph weights after animation. Merge by node, field and target. Pass undefined to release one. */
   nodes<const E extends NodeEdits>(value: NodeInput<E>): this
   /** Apply the supplied animation and node edits as a single reusable value. */
   pose<const P extends Space.Pose>(value: CheckedPose<P>): this
@@ -619,7 +619,14 @@ export const vocabulary = (binding: Binding, textures: Textures): Vocabulary => 
           next.delete(name)
           continue
         }
-        const merged = Record.filter(fields(next.get(name), edit), Predicate.isNotUndefined)
+        const before = next.get(name)
+        let patch = edit
+        if (edit.morphs !== undefined) {
+          const prior = Predicate.hasProperty(before, "morphs") ? before.morphs : undefined
+          const weights = Record.filter(fields(prior, edit.morphs), Predicate.isNotUndefined)
+          patch = { ...edit, morphs: Record.isEmptyRecord(weights) ? undefined : weights }
+        }
+        const merged = Record.filter(fields(before, patch), Predicate.isNotUndefined)
         // Keep an explicitly named empty edit so a misspelled node still fails validation.
         if (Record.isEmptyRecord(merged) && Object.keys(edit).length > 0) next.delete(name)
         else next.set(name, merged)

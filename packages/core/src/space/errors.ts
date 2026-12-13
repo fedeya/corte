@@ -167,7 +167,7 @@ export class PartUnreadableError extends Schema.TaggedError<PartUnreadableError>
 }
 
 /**
- * A 3D frame names a mesh, texture, normal map, animation clip, model node, surface or panorama that the source
+ * A 3D frame names a mesh, texture, normal map, animation clip, model node, morph target, surface or panorama that the source
  * doesn't hold, or asks of it what it can't do. `at` is where in the world, as
  * `things[2].texture`, `sky.panorama` or `exposures[1].things[2].texture` for a shutter sample.
  * `field` is the field there, `named` the name it gives, and `issue` says what's wrong.
@@ -184,6 +184,7 @@ export class InvalidPartError extends Schema.TaggedError<InvalidPartError>("cort
       "normalMap",
       "animation",
       "nodes",
+      "morphs",
       "materials",
       "panorama",
       "deformation",

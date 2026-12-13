@@ -55,6 +55,7 @@ const listened: Cards.Listen = {
   lines: [
     { startFrame: 0, margin: 8.3, who: "", text: "A ball, on the beat.", understood: 1 },
     { startFrame: 192, margin: 3.1, who: "BALL: ", text: "Made it!", understood: 0.5, heard: "Make it" },
+    { startFrame: 195, margin: 246, who: "", text: "Faint noise." },
     { startFrame: 200, margin: "Infinity", who: "", text: "Alone at last." },
     { startFrame: 220, margin: "-Infinity", who: "", text: "Too quiet to hear." },
   ],
@@ -79,6 +80,7 @@ const checked: Cards.Check = {
 // A frame written as a JPEG, which showed its transparency black, and measured alone.
 const framedAsJpeg: Cards.Frame = {
   _tag: "Frame",
+  morphs: ["r.things[0] · Face · Smile 0.75 · Blink 0"],
   file: "Film.ts",
   picture: { png, width: 64, height: 36 },
   frame: 48,
@@ -350,11 +352,12 @@ describe("a command's card", () => {
     Effect.gen(function* () {
       const text = (yield* drawn(listened)).join("\n")
       expect(text).toContain("-18.0 LUFS")
-      expect(text).toMatch(/\+3\.1 ✗ BALL: Made it! {2}heard “Make it”/)
+      expect(text).toMatch(/\+3\.1 dB ✗ BALL: Made it! {2}heard “Make it”/)
       expect(text).toContain("The mix is quiet")
+      expect(text).toContain(">99 dB ✓ Faint noise.")
       // A voice with nothing under it is clear; one too quiet to measure isn't.
-      expect(text).toMatch(/\+∞ ✓ Alone at last\./)
-      expect(text).toMatch(/−∞ ▲ Too quiet to hear\./)
+      expect(text).toMatch(/over silence ✓ Alone at last\./)
+      expect(text).toMatch(/silent voice ▲ Too quiet to hear\./)
     }),
   )
 
@@ -453,6 +456,7 @@ describe("a command's card", () => {
   it.effect("says what a frame measured alone took, and what drawing it was made of", () =>
     Effect.gen(function* () {
       const text = (yield* drawn(framedAsJpeg, 120)).join("\n")
+      expect(text).toContain("r.things[0] · Face · Smile 0.75 · Blink 0")
       expect(text).toMatch(/took +scene 0\.6ms · raster 685ms · warm, the middle of 3/)
       expect(text).toMatch(/parts +source Fractal 626ms · raster 52ms/)
     }),

@@ -1,4 +1,4 @@
-import { integrated, kWeighted } from "../loudness.ts"
+import { integrated } from "../loudness.ts"
 import { type Channels, type Param, paramAt } from "./filters.ts"
 
 // `Mix.gate` and `Mix.loudness`: a noise gate as Zölzer's "DAFX" (2nd ed., §4.2.3) draws it, and a
@@ -47,8 +47,7 @@ export const gate = (
 export const loudness = (channels: Channels, lufs: number): Channels => {
   const [left, right] = channels
   if (left === undefined) return []
-  const weighted = kWeighted(left)
-  const measured = integrated(right === undefined ? [weighted, weighted] : [weighted, kWeighted(right)])
+  const measured = integrated([left, right ?? left])
   if (!Number.isFinite(measured)) return channels.map((samples) => samples.slice())
   const gain = 10 ** ((lufs - measured) / 20)
   return channels.map((samples) => samples.map((sample) => sample * gain))

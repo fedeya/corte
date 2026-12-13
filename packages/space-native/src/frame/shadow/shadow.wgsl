@@ -12,19 +12,22 @@ struct Cast {
 struct Caster {
   @builtin(position) clip: vec4<f32>,
   @location(0) uv: vec2<f32>,
+  @location(1) vertex_alpha: f32,
 }
 
 @vertex
 fn vs_shadow(vertex: Vertex, instance: Instance) -> Caster {
   var out: Caster;
-  out.clip = cast_from.view_proj * vec4<f32>(place(vertex, instance).position, 1.0);
-  out.uv = vertex.uv;
+  let placed = place(vertex, instance);
+  out.clip = cast_from.view_proj * vec4<f32>(placed.position, 1.0);
+  out.uv = placed.uv;
+  out.vertex_alpha = placed.color.a;
   return out;
 }
 
 @fragment
 fn fs_shadow(in: Caster) {
-  if (alpha_of(textureSample(albedo_map, albedo_sampler, in.uv)) < own.cutoff) {
+  if (alpha_of(textureSample(albedo_map, albedo_sampler, in.uv) * in.vertex_alpha) < own.cutoff) {
     discard;
   }
 }

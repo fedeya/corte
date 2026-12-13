@@ -59,6 +59,8 @@ struct Instance {
 }
 
 struct Placed {
+  uv: vec2<f32>,
+  color: vec4<f32>,
   position: vec3<f32>,
   normal: vec3<f32>,
   // Its tangent in the world, w flipped where the thing is mirrored.
@@ -71,17 +73,37 @@ fn place(vertex: Vertex, instance: Instance) -> Placed {
   var n = vertex.normal;
   var t = vertex.tangent.xyz;
   var skin = instance.extra.x;
+  var out: Placed;
+  out.uv = vertex.uv;
+  out.color = vec4<f32>(vertex.color.xyz, 1.0);
   // -2 - offset selects a block of rest-space samples. Each carries the
   // derivative, the new position and the joint offset for the next step.
   if (skin < -1.5) {
-    let sample = palette[u32(-skin - 2.0) + u32(vertex.color.w)];
-    let x = sample[0].xyz;
-    let y = sample[1].xyz;
-    let z = sample[2].xyz;
-    p = vec4<f32>(sample[3].xyz, 1.0);
-    n = mat3x3<f32>(cross(y,z), cross(z,x), cross(x,y)) * n;
-    t = mat3x3<f32>(x,y,z) * t;
-    skin = sample[3].w;
+    let index = u32(vertex.color.w);
+    var sample = palette[u32(-skin - 2.0) + index];
+    // Morph rows hold a posed position, normal, tangent delta, UV and linear
+    // color. Alpha plus one distinguishes them from field derivatives. The
+    // next offset selects a field on that shape, its joints, or neither.
+    if (sample[0].w >= 1.0) {
+      p = vec4<f32>(sample[0].xyz, 1.0);
+      n = sample[1].xyz;
+      t += sample[2].xyz;
+      out.uv = vec2<f32>(sample[1].w, sample[2].w);
+      out.color = vec4<f32>(sample[3].xyz, sample[0].w - 1.0);
+      skin = sample[3].w;
+      if (skin < -1.5) {
+        sample = palette[u32(-skin - 2.0) + index];
+      }
+    }
+    if (skin < -1.5) {
+      let x = sample[0].xyz;
+      let y = sample[1].xyz;
+      let z = sample[2].xyz;
+      p = vec4<f32>(sample[3].xyz, 1.0);
+      n = mat3x3<f32>(cross(y,z), cross(z,x), cross(x,y)) * n;
+      t = mat3x3<f32>(x,y,z) * t;
+      skin = sample[3].w;
+    }
   }
   // A vertex its skin doesn't weigh, such as a part of the model no bone moves, stays put.
   let weighed = vertex.weights.x + vertex.weights.y + vertex.weights.z + vertex.weights.w;
@@ -104,7 +126,6 @@ fn place(vertex: Vertex, instance: Instance) -> Placed {
     n = turned;
     t = along;
   }
-  var out: Placed;
   out.position = vec3<f32>(dot(instance.m0, p), dot(instance.m1, p), dot(instance.m2, p));
   out.normal = vec3<f32>(dot(instance.n0.xyz, n), dot(instance.n1.xyz, n), dot(instance.n2.xyz, n));
   // A tangent lies along the surface: it turns as the surface's points do, not as its normals.

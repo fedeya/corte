@@ -62,7 +62,7 @@ it.live("writes the soundtrack at the loudness it's delivered at", () =>
     const channels = [0, 1].map((channel) =>
       Float32Array.from({ length: frames }, (_, index) => view.getInt16(44 + index * 4 + channel * 2, true) / 32_767),
     )
-    expect(Loudness.integrated(channels.map(Loudness.kWeighted))).toBeCloseTo(-16, 1)
+    expect(Loudness.integrated(channels)).toBeCloseTo(-16, 1)
   }).pipe(Effect.provide(services)),
 )
 

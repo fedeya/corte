@@ -92,7 +92,10 @@ export const drawingName = (index: number, sampling?: Sampling) =>
 export const drawnPixelated = (name: string) => name.startsWith("drawing/") && name.endsWith("/pixelated")
 
 // Each prepared film installs its own receiver along with its spatial drawer.
+export const ModelsId = "~corte/Space/model"
+export type Models = (name: string) => Mesh | undefined
 export interface Receiver {
+  model?: Models
   accept?: (resource: Resource) => Effect.Effect<void, Pixels.SourceError, Pixels.Platform>
 }
 export const Receiving = Context.Reference<Receiver | undefined>("corte/Space/Receiving", {

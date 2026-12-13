@@ -25,24 +25,14 @@ import * as Schema from "effect/Schema"
 import { mat3, mat4, type ReadonlyMat4, vec3 } from "gl-matrix"
 import { MeshoptDecoder } from "meshoptimizer/decoder"
 import type { ModelNode, ModelScene, Clip, Material, Mesh, MeshFile, Skin, Surface, Track, Vec3 } from "../space.ts"
-import { laysBy, decoded as linearOf } from "./math.ts"
+import { blend, smoothNormals, type Morph } from "./morph.ts"
+import { laysBy, unit as normalize, decoded as linearOf } from "./math.ts"
 import { InvalidGltfError, InvalidObjError, MeshUnreadableError, SpaceError, UnknownMeshFormatError } from "./errors.ts"
 
 // Mesh files read into meshes, apart from the public module: OBJ, glTF and GLB, each parsed from
 // its text or bytes, and sized as `Space.file`'s `size` asks. `Space.file` names one for a source to
 // read when it gets ready, and `Space.read` reads one into a film's own code. glTF Transform reads
 // glTF, compressed meshes included; this module turns its document into a Space mesh.
-
-const subtract = (a: Vec3, b: Vec3): Vec3 => [a[0] - b[0], a[1] - b[1], a[2] - b[2]]
-const cross = (a: Vec3, b: Vec3): Vec3 => [
-  a[1] * b[2] - a[2] * b[1],
-  a[2] * b[0] - a[0] * b[2],
-  a[0] * b[1] - a[1] * b[0],
-]
-const normalize = (a: Vec3): Vec3 => {
-  const length = Math.hypot(a[0], a[1], a[2])
-  return length === 0 ? [0, 0, 0] : [a[0] / length, a[1] / length, a[2] / length]
-}
 
 const spaceError = (reason: SpaceError["reason"]) => new SpaceError({ reason })
 const unreadable = (cause: unknown) => (Predicate.isError(cause) ? cause.message : String(cause))
@@ -67,31 +57,6 @@ const parse = <A>(
       Result.isSuccess(parsed) ? Effect.succeed(parsed.success) : Effect.fail(spaceError(parsed.failure)),
     ),
   )
-
-/** Normals for every point, each the sum of the faces around it, so the surface shades smooth. */
-const smoothNormals = (positions: ArrayLike<number>, triangles: ArrayLike<number>): Float32Array => {
-  const normals = new Float32Array(positions.length)
-  const point = (index: number): Vec3 => [
-    positions[index * 3] ?? 0,
-    positions[index * 3 + 1] ?? 0,
-    positions[index * 3 + 2] ?? 0,
-  ]
-  for (let triangle = 0; triangle + 2 < triangles.length; triangle += 3) {
-    const corners = [triangles[triangle] ?? 0, triangles[triangle + 1] ?? 0, triangles[triangle + 2] ?? 0]
-    const [a = 0, b = 0, c = 0] = corners
-    const facing = cross(subtract(point(b), point(a)), subtract(point(c), point(a)))
-    for (const index of corners) {
-      for (let axis = 0; axis < 3; axis++) {
-        normals[index * 3 + axis] = (normals[index * 3 + axis] ?? 0) + (facing[axis] ?? 0)
-      }
-    }
-  }
-  for (let index = 0; index < normals.length; index += 3) {
-    const [x, y, z] = normalize([normals[index] ?? 0, normals[index + 1] ?? 0, normals[index + 2] ?? 0])
-    normals.set([x, y, z], index)
-  }
-  return normals
-}
 
 /**
  * A mesh from the text of an OBJ file: its vertices, with colors when they have them
@@ -292,6 +257,160 @@ const valuesOf = (accessor: Accessor): Values => {
   }
 }
 
+const morphsOf = (mesh: GltfMesh, node: Node | undefined) =>
+  Result.gen(function* () {
+    const lists = mesh.listPrimitives().map((primitive) => primitive.listTargets())
+    const targets = lists.find((list) => list.length > 0) ?? []
+    const defaults = mesh.getWeights()
+    const overrides = node?.getWeights() ?? []
+    if (
+      lists.some((list) => list.length !== 0 && list.length !== targets.length) ||
+      [defaults, overrides].some(
+        (weights) => weights.length !== 0 && (weights.length !== targets.length || !weights.every(Number.isFinite)),
+      )
+    ) {
+      return yield* Result.fail(
+        new InvalidGltfError({
+          issue: `Check the morph targets and weights of "${mesh.getName()}". Each list needs ${targets.length} entries.`,
+        }),
+      )
+    }
+    // Names are optional glTF extras. The reader substitutes numeric strings
+    // for omissions, which can collide with names the artist actually supplied.
+    const names = mesh.getExtras()["targetNames"]
+    const authored = Schema.is(Schema.Array(Schema.String))(names) ? names : []
+    return keysOf(
+      targets.map((_, i) => authored[i] ?? ""),
+      "target",
+    ).map((name, i) => ({ name, weight: overrides[i] ?? defaults[i] ?? 0 }))
+  })
+
+const targetsOf = (primitive: Primitive, count: number) =>
+  Result.gen(function* () {
+    const targets: Array<Morph["targets"][number]> = []
+    for (const target of primitive.listTargets()) {
+      const attribute = (semantic: string, width: number) =>
+        Result.gen(function* () {
+          const accessor = target.getAttribute(semantic)
+          if (accessor === null) return undefined
+          const stream = valuesOf(accessor)
+          if (
+            !primitive.getAttribute(semantic) ||
+            stream.count !== count ||
+            (stream.size !== width && !(semantic === "COLOR_0" && stream.size === 3))
+          ) {
+            return yield* Result.fail(
+              new InvalidGltfError({
+                issue: `Morph target "${target.getName()}" needs a matching base ${semantic} and ${count} offsets of the right size.`,
+              }),
+            )
+          }
+          const delta = Float32Array.from({ length: count * width }, (_, i) =>
+            i % width < stream.size ? stream.value(Math.floor(i / width), i % width) : 0,
+          )
+          if (!delta.every(Number.isFinite)) {
+            return yield* Result.fail(
+              new InvalidGltfError({ issue: `Non-finite ${semantic} in morph target "${target.getName()}"` }),
+            )
+          }
+          return delta
+        })
+      const positions = yield* attribute("POSITION", 3)
+      const normals = yield* attribute("NORMAL", 3)
+      const tangents = yield* attribute("TANGENT", 3)
+      const uvs = yield* attribute("TEXCOORD_0", 2)
+      const colors = yield* attribute("COLOR_0", 4)
+      targets.push({
+        ...(positions ? { positions } : {}),
+        ...(normals ? { normals } : {}),
+        ...(tangents ? { tangents } : {}),
+        ...(uvs ? { uvs } : {}),
+        ...(colors ? { colors } : {}),
+      })
+    }
+    return targets
+  })
+
+interface ImportedPrimitive {
+  readonly local: Mesh
+  readonly morph?: Morph
+}
+
+// Decode each primitive once, before any node placement or default expression.
+const primitiveOf = (primitive: Primitive, position: Values): Result.Result<ImportedPrimitive, InvalidGltfError> =>
+  Result.gen(function* () {
+    const { count } = position
+    const attribute = (semantic: string) => {
+      const accessor = primitive.getAttribute(semantic)
+      return accessor === null ? undefined : valuesOf(accessor)
+    }
+    const indexAccessor = primitive.getIndices()
+    const indices = indexAccessor === null ? undefined : valuesOf(indexAccessor)
+    const length = indices?.count ?? count
+    if (length % 3 !== 0) {
+      return yield* Result.fail(
+        new InvalidGltfError({ issue: "A triangle primitive needs three indices per triangle" }),
+      )
+    }
+    const triangles = new Uint32Array(length)
+    for (let i = 0; i < length; i++) {
+      const corner = indices?.value(i, 0) ?? i
+      if (!Number.isInteger(corner) || corner < 0 || corner >= count) {
+        return yield* Result.fail(
+          new InvalidGltfError({ issue: `A glTF triangle names vertex ${corner}, and there are ${count}` }),
+        )
+      }
+      triangles[i] = corner
+    }
+    const stream = (values: Values, width: number) =>
+      Float32Array.from({ length: count * width }, (_, i) => values.value(Math.floor(i / width), i % width))
+    const positions = stream(position, 3)
+    const given = attribute("NORMAL")
+    const normals = given === undefined ? smoothNormals(positions, triangles) : stream(given, 3)
+    const along = attribute("TANGENT")
+    let tangents = along && along.size === 4 ? stream(along, 4) : undefined
+    if (tangents) {
+      for (let i = 0; i < count; i++) {
+        const t = i * 4,
+          n = i * 3
+        if (
+          !laysBy(
+            [tangents[t] ?? 0, tangents[t + 1] ?? 0, tangents[t + 2] ?? 0, tangents[t + 3] ?? 0],
+            [normals[n] ?? 0, normals[n + 1] ?? 0, normals[n + 2] ?? 0],
+          )
+        ) {
+          tangents = undefined
+          break
+        }
+      }
+    }
+    const [r = 1, g = 1, b = 1] = primitive.getMaterial()?.getBaseColorFactor() ?? []
+    const tint: Vec3 = [r, g, b]
+    const shade = attribute("COLOR_0")
+    const colors = Float32Array.from(
+      { length: count * 3 },
+      (_, i) => (tint[i % 3] ?? 1) * (shade?.value(Math.floor(i / 3), i % 3) ?? 1),
+    )
+    const coordinates = attribute("TEXCOORD_0")
+    const local: Mesh = {
+      positions,
+      normals,
+      triangles,
+      colors,
+      ...(coordinates ? { uvs: stream(coordinates, 2) } : {}),
+      ...(tangents ? { tangents } : {}),
+    }
+    if (primitive.listTargets().length === 0) return { local }
+    const morph: Morph = {
+      base: local,
+      targets: yield* targetsOf(primitive, count),
+      tint,
+      generateNormals: given === undefined,
+      ...(shade?.size === 4 ? { alpha: Float32Array.from({ length: count }, (_, i) => shade.value(i, 3)) } : {}),
+    }
+    return { local, morph }
+  })
+
 const identity = mat4.create()
 
 /**
@@ -303,7 +422,8 @@ const fromDocument = (document: Document): Result.Result<Mesh, InvalidGltfError>
   const root = document.getRoot()
   const nodes: Array<Node> = []
   const parts: Array<ModelScene["parts"][number]> = []
-  const primitives = new Map<Primitive, Mesh>()
+  const primitives = new Map<Primitive, ImportedPrimitive>()
+  const defaults = new Map<Node, NonNullable<ModelNode["morphs"]>>()
   const positions: Array<number> = []
   const normals: Array<number> = []
   const colors: Array<number> = []
@@ -330,6 +450,10 @@ const fromDocument = (document: Document): Result.Result<Mesh, InvalidGltfError>
   let jointCount = 0
   const place = (mesh: GltfMesh, placement: ReadonlyMat4, skin: GltfSkin | null, owner?: number) =>
     Result.gen(function* () {
+      const node = owner === undefined ? undefined : nodes[owner]
+      const targets = yield* morphsOf(mesh, node)
+      const restWeights = targets.map(({ weight }) => weight)
+      if (node && targets.length > 0) defaults.set(node, targets)
       for (const primitive of mesh.listPrimitives()) {
         // Only triangles: points, lines, strips and fans draw nothing here.
         if (primitive.getMode() !== Primitive.Mode.TRIANGLES) continue
@@ -372,104 +496,56 @@ const fromDocument = (document: Document): Result.Result<Mesh, InvalidGltfError>
             weights.push(0, 0, 0, 0)
           }
         }
-        // Points move by the whole matrix, directions along the surface by its turn and size, and
-        // normals by the normal matrix, which keeps them square to a surface squashed one way.
+        // Fit and combine see the authored rest shape. The GPU starts from
+        // the shared primitive and applies this occurrence's sampled weights.
+        let decoded = primitives.get(primitive)
+        if (decoded === undefined) {
+          decoded = yield* primitiveOf(primitive, position)
+          primitives.set(primitive, decoded)
+        }
+        const { local, morph } = decoded
+        const rest = morph === undefined ? undefined : blend(morph, restWeights)
+        const points = rest?.positions ?? local.positions
+        const directions = rest?.normals ?? local.normals
+        const shades = rest?.colors ?? local.colors
+        const coordinates = rest?.uvs ?? local.uvs
         const turn = mat3.fromMat4(mat3.create(), matrix)
         const mirror = mat3.determinant(turn) < 0
         const across = mat3.determinant(turn) === 0 ? turn : mat3.normalFromMat4(mat3.create(), matrix)
         const base = positions.length / 3
-        const local: Array<number> = []
         const point = vec3.create()
-        for (let item = 0; item < position.count; item++) {
-          vec3.set(point, position.value(item, 0), position.value(item, 1), position.value(item, 2))
-          local.push(point[0], point[1], point[2])
+        const normal = vec3.create()
+        const tangent = vec3.create()
+        textured ||= coordinates !== undefined
+        everyTangent &&= local.tangents !== undefined
+        for (let i = 0; i < position.count; i++) {
+          const j = 3 * i
+          vec3.set(point, points[j] ?? 0, points[j + 1] ?? 0, points[j + 2] ?? 0)
           vec3.transformMat4(point, point, matrix)
           positions.push(point[0], point[1], point[2])
-        }
-        const indexAccessor = primitive.getIndices()
-        const indices = indexAccessor === null ? undefined : valuesOf(indexAccessor)
-        const corners =
-          indices === undefined
-            ? Array.from({ length: position.count }, (_, index) => index)
-            : Array.from({ length: indices.count }, (_, index) => indices.value(index, 0))
-        if (corners.length % 3 !== 0) {
-          return yield* Result.fail(
-            new InvalidGltfError({ issue: "A triangle primitive needs three indices per triangle" }),
-          )
-        }
-        const normalAccessor = primitive.getAttribute("NORMAL")
-        const given = normalAccessor === null ? undefined : valuesOf(normalAccessor)
-        const own = given === undefined ? smoothNormals(local, corners) : undefined
-        const localNormals = new Float32Array(local.length)
-        const normal = vec3.create()
-        for (let item = 0; item < position.count; item++) {
-          if (given === undefined) {
-            vec3.set(normal, own?.[item * 3] ?? 0, own?.[item * 3 + 1] ?? 0, own?.[item * 3 + 2] ?? 0)
-          } else {
-            vec3.set(normal, given.value(item, 0), given.value(item, 1), given.value(item, 2))
-          }
-          localNormals.set(normal, item * 3)
+          vec3.set(normal, directions[j] ?? 0, directions[j + 1] ?? 0, directions[j + 2] ?? 0)
           vec3.normalize(normal, vec3.transformMat3(normal, normal, across))
           normals.push(normal[0], normal[1], normal[2])
-        }
-        const tangentAccessor = primitive.getAttribute("TANGENT")
-        const along = tangentAccessor === null ? undefined : valuesOf(tangentAccessor)
-        // Keep the primitive's own tangent frame even when another primitive
-        // needs generated tangents or its resting transform collapses an axis.
-        let localTangents: Float32Array | undefined
-        if (along !== undefined && along.size >= 4) {
-          localTangents = new Float32Array(position.count * 4)
-          const tangent = vec3.create()
-          for (let item = 0; item < position.count; item++) {
-            const v: Vec3 = [along.value(item, 0), along.value(item, 1), along.value(item, 2)]
-            const side = along.value(item, 3)
-            const at = item * 3
-            if (!laysBy([...v, side], [localNormals[at] ?? 0, localNormals[at + 1] ?? 0, localNormals[at + 2] ?? 0])) {
-              localTangents = undefined
-              break
-            }
-            localTangents.set([...v, side], item * 4)
-            if (!everyTangent) continue
-            vec3.transformMat3(tangent, v, turn)
-            const i = base * 3 + at
-            everyTangent = laysBy(
-              [tangent[0], tangent[1], tangent[2], side],
-              [normals[i] ?? 0, normals[i + 1] ?? 0, normals[i + 2] ?? 0],
+          colors.push(shades?.[j] ?? 1, shades?.[j + 1] ?? 1, shades?.[j + 2] ?? 1)
+          uvs.push(coordinates?.[i * 2] ?? 0, coordinates?.[i * 2 + 1] ?? 0)
+          if (everyTangent && local.tangents) {
+            const t = 4 * i
+            const side = local.tangents[t + 3] ?? 0
+            vec3.set(
+              tangent,
+              (local.tangents[t] ?? 0) + (rest?.tangents?.[j] ?? 0),
+              (local.tangents[t + 1] ?? 0) + (rest?.tangents?.[j + 1] ?? 0),
+              (local.tangents[t + 2] ?? 0) + (rest?.tangents?.[j + 2] ?? 0),
             )
+            vec3.transformMat3(tangent, tangent, turn)
+            everyTangent = laysBy([tangent[0], tangent[1], tangent[2], side], [normal[0], normal[1], normal[2]])
             vec3.normalize(tangent, tangent)
             tangents.push(tangent[0], tangent[1], tangent[2], side < 0 !== mirror ? -1 : 1)
           }
         }
-        everyTangent &&= localTangents !== undefined
-        const material = primitive.getMaterial()
-        const [r = 1, g = 1, b = 1] = material?.getBaseColorFactor() ?? []
-        const colorAccessor = primitive.getAttribute("COLOR_0")
-        const shade = colorAccessor === null ? undefined : valuesOf(colorAccessor)
-        for (let item = 0; item < position.count; item++) {
-          colors.push(
-            r * (shade?.value(item, 0) ?? 1),
-            g * (shade?.value(item, 1) ?? 1),
-            b * (shade?.value(item, 2) ?? 1),
-          )
-        }
-        const coordinateAccessor = primitive.getAttribute("TEXCOORD_0")
-        const coordinates = coordinateAccessor === null ? undefined : valuesOf(coordinateAccessor)
-        textured ||= coordinates !== undefined
-        for (let item = 0; item < position.count; item++) {
-          uvs.push(coordinates?.value(item, 0) ?? 0, coordinates?.value(item, 1) ?? 0)
-        }
-        for (const corner of corners) {
-          if (corner < 0 || corner >= position.count) {
-            return yield* Result.fail(
-              new InvalidGltfError({
-                issue: `A glTF triangle names vertex ${corner}, and there are ${position.count}`,
-              }),
-            )
-          }
-        }
         const from = triangles.length / 3
-        // A mirrored node's triangles turn the other way: turned back, they face out, as glTF draws
-        // them, and one side of them is culled.
+        // Restore the winding of a mirrored node.
+        const corners = local.triangles
         for (let at = 0; at + 2 < corners.length; at += 3) {
           const [a = 0, b = 0, c = 0] = [corners[at], corners[at + 1], corners[at + 2]]
           if (mirror) triangles.push(base + a, base + c, base + b)
@@ -477,23 +553,15 @@ const fromDocument = (document: Document): Result.Result<Mesh, InvalidGltfError>
         }
         const to = triangles.length / 3
         if (owner !== undefined && to > from) {
-          if (rigid) {
-            let geometry = primitives.get(primitive)
-            if (geometry === undefined) {
-              geometry = {
-                positions: Float32Array.from(local),
-                normals: localNormals,
-                triangles: Uint32Array.from(corners),
-                colors: Float32Array.from(colors.slice(base * 3)),
-                ...(coordinates === undefined ? {} : { uvs: Float32Array.from(uvs.slice(base * 2)) }),
-                ...(localTangents === undefined ? {} : { tangents: localTangents }),
-              }
-              primitives.set(primitive, geometry)
-            }
-            parts.push({ node: owner, from, to, local: geometry })
-          } else parts.push({ node: owner, from, to })
+          parts.push({
+            node: owner,
+            from,
+            to,
+            ...(rigid ? { local } : {}),
+            ...(morph ? { morph: { geometry: morph, firstVertex: base } } : {}),
+          })
         }
-        drawn.push({ triangles: to - from, material, coordinates: coordinates !== undefined })
+        drawn.push({ triangles: to - from, material: made, coordinates: coordinates !== undefined })
       }
     })
   const visit = (node: Node, parent: ReadonlyMat4, depth: number): Result.Result<void, InvalidGltfError> =>
@@ -538,6 +606,7 @@ const fromDocument = (document: Document): Result.Result<Mesh, InvalidGltfError>
     }))
     // Each surface's material says whether it's drawn on both sides, as the file's does; one with
     // no material is drawn on one and opaque, as glTF's default material is.
+    const model = nodes.length === 0 ? undefined : yield* sceneOf(document, nodes, numbered, parts, skin, defaults)
     const mesh: Mesh = {
       positions: Float32Array.from(positions),
       normals: Float32Array.from(normals),
@@ -545,7 +614,7 @@ const fromDocument = (document: Document): Result.Result<Mesh, InvalidGltfError>
       triangles: Uint32Array.from(triangles),
       ...(textured ? { uvs: Float32Array.from(uvs) } : {}),
       ...(textured && everyTangent && tangents.length > 0 ? { tangents: Float32Array.from(tangents) } : {}),
-      ...(nodes.length === 0 ? {} : { scene: sceneOf(document, nodes, numbered, parts, skin) }),
+      ...(model === undefined ? {} : { scene: model }),
       ...(surfaces.some((surface) => Object.keys(surface).length > 1) ? { surfaces } : {}),
     }
     return mesh
@@ -665,11 +734,10 @@ const skinOf = (
 }
 
 // Reserve all unique names first, even ones that look like generated keys.
-const keysOf = (items: ReadonlyArray<{ getName(): string }>, kind: string) => {
+const keysOf = (items: ReadonlyArray<string>, kind: string) => {
   const counts = new Map<string, number>()
-  for (const item of items) counts.set(item.getName(), (counts.get(item.getName()) ?? 0) + 1)
-  return items.map((item, index) => {
-    const name = item.getName()
+  for (const name of items) counts.set(name, (counts.get(name) ?? 0) + 1)
+  return items.map((name, index) => {
     if (name !== "" && counts.get(name) === 1) return name
     let key = name === "" ? `${kind} ${index}` : `${name} [${index}]`
     while (counts.has(key)) key += "#"
@@ -684,11 +752,18 @@ const sceneOf = (
   numbered: ReadonlyMap<Node, number>,
   parts: ModelScene["parts"],
   skin: Skin | undefined,
-): ModelScene => {
+  defaults: ReadonlyMap<Node, NonNullable<ModelNode["morphs"]>>,
+): Result.Result<ModelScene, InvalidGltfError> => {
   const root = document.getRoot()
-  const names = keysOf(nodes, "node")
+  const names = keysOf(
+    nodes.map((node) => node.getName()),
+    "node",
+  )
   const animations = root.listAnimations()
-  const clipNames = keysOf(animations, "clip")
+  const clipNames = keysOf(
+    animations.map((clip) => clip.getName()),
+    "clip",
+  )
   // glTF Transform splits a node's matrix into a move, a turn and a size, so its animations can
   // replace each.
   const parentOf = (node: Node) => {
@@ -697,6 +772,7 @@ const sceneOf = (
   }
   const hierarchy = nodes.map((node, index): ModelNode => ({
     name: names[index] ?? node.getName(),
+    ...(defaults.has(node) ? { morphs: defaults.get(node) ?? [] } : {}),
     parent: parentOf(node),
     translation: node.getTranslation(),
     rotation: node.getRotation(),
@@ -718,26 +794,48 @@ const sceneOf = (
         input === null ||
         output === null ||
         target === undefined ||
-        (path !== "translation" && path !== "rotation" && path !== "scale")
+        (path !== "translation" && path !== "rotation" && path !== "scale" && path !== "weights")
       ) {
         continue
       }
       const [keys, values] = [valuesOf(input), valuesOf(output)]
+      if (path === "weights") {
+        const count = hierarchy[target]?.morphs?.length ?? 0
+        const expected = keys.count * count * (sampler.getInterpolation() === "CUBICSPLINE" ? 3 : 1)
+        if (count === 0 || keys.count === 0 || values.size !== 1 || values.count !== expected) {
+          return Result.fail(
+            new InvalidGltfError({
+              issue: `Clip "${animation.getName()}" needs ${expected} scalar morph weights for "${hierarchy[target]?.name}". Check the target count and keys.`,
+            }),
+          )
+        }
+      }
       const times = Float32Array.from({ length: keys.count }, (_, item) => keys.value(item, 0))
+      const samples = Float32Array.from({ length: values.count * values.size }, (_, at) =>
+        values.value(Math.floor(at / values.size), at % values.size),
+      )
+      if (
+        path === "weights" &&
+        (!samples.every(Number.isFinite) ||
+          !times.every((t, i) => Number.isFinite(t) && t >= 0 && t > (times[i - 1] ?? -1)))
+      ) {
+        return Result.fail(
+          new InvalidGltfError({
+            issue: `Clip "${animation.getName()}" needs finite morph weights and increasing key times.`,
+          }),
+        )
+      }
       duration = Math.max(duration, times.at(-1) ?? 0)
-      tracks.push({
-        node: target,
-        path,
-        times,
-        values: Float32Array.from({ length: values.count * values.size }, (_, at) =>
-          values.value(Math.floor(at / values.size), at % values.size),
-        ),
-        interpolation: sampler.getInterpolation(),
-      })
+      tracks.push({ node: target, path, times, values: samples, interpolation: sampler.getInterpolation() })
     }
     if (tracks.length > 0) clips.set(clipNames[index] ?? animation.getName(), { duration, tracks })
   }
-  return { nodes: hierarchy, parts, clips: Object.fromEntries(clips), ...(skin === undefined ? {} : { skin }) }
+  return Result.succeed({
+    nodes: hierarchy,
+    parts,
+    clips: Object.fromEntries(clips),
+    ...(skin === undefined ? {} : { skin }),
+  })
 }
 
 const ascii = (bytes: Uint8Array, start: number, length: number) =>
