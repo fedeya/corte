@@ -205,6 +205,8 @@ export interface Camera {
 }
 
 export interface Group {
+  /** Set on the root of an offscreen drawing. Ordinary groups inherit its edge coverage. */
+  readonly antialias?: boolean
   readonly camera?: Camera
   readonly deformation?: (typeof Grid.Encoded | { readonly projection: Projection }) & {
     readonly width: number

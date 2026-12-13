@@ -203,6 +203,8 @@ pub trait SpaceBridge {
 }
 
 pub struct Drawing<'a> {
+    /// Coverage at geometry edges on the current raster.
+    pub antialias: bool,
     pub root: &'a scene::Node,
     pub assets: &'a Assets,
     pub layers: &'a HashMap<String, Picture>,

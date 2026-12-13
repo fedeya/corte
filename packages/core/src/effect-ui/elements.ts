@@ -537,9 +537,10 @@ class Layer<Msg, R = never, D extends LayoutMode = undefined> extends Group<Msg,
   declare readonly "~With"?: Layer<Msg, R | this["~Add"], D>
 
   /**
-   * A group's style, and how its pixels are drawn: `resolution`, a share of the frame's pixels;
-   * `sampling`, `"pixelated"` for hard-edged squares; `filters`, what happens to them once drawn, in
-   * order.
+   * Draw at `resolution`, a share of the frame's pixels, apply `filters` in order, then enlarge
+   * with `sampling: "pixelated"` for hard squares. Set `antialias: false` to turn off the default
+   * smoothing of 2D shapes and text inside the layer. Nested layers and 3D worlds each have their
+   * own `antialias` setting.
    */
   override style<This, R2 = never>(this: This, style: Painted<GroupStyle & LayerStyle, Msg, R2>): Styled<This, R2>
   override style(style: Painted<GroupStyle & LayerStyle, Msg, unknown>): unknown {

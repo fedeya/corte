@@ -341,9 +341,12 @@ Every node's style also takes, applied to it and its children after layout: `opa
 ## Pixel art
 
 Draw the whole scene, background included, into a layer at the art's resolution. Each square
-below covers 4 × 4 frame pixels. `pixelated` keeps those squares sharp when enlarged.
-`Dither` with `pattern: "none"` snaps soft edges to the nearest palette shade by brightness.
-Omit `pattern` for a grid of dots between shades. Keep full-resolution titles outside the layer.
+below covers 4 × 4 frame pixels. `antialias: false` gives 2D shapes, strokes and text stepped
+edges. `sampling: "pixelated"` keeps those squares sharp when enlarged. Nested layers and 3D
+worlds each have their own `antialias` setting. Keep full-resolution titles outside the layer.
+
+For a fixed palette, add `Dither` with `pattern: "none"` to pick the nearest shade by brightness.
+Omit `pattern` for a grid of dots between shades. Skip the filter to preserve the original colors.
 
 ```ts
 import { Filters, Video } from "corte-video"
@@ -354,7 +357,7 @@ export const Sunset = Video.view({
   view: (h) => h.layer
     .geometry({ width: "fill", height: "fill" })
     .style({
-      fill: "#872434", resolution: 1 / 4, sampling: "pixelated",
+      fill: "#872434", resolution: 1 / 4, antialias: false, sampling: "pixelated",
       filters: [Filters.Dither.with({ palette, pattern: "none" })],
     })
     .children(h.ellipse.geometry({ width: 180, height: 180 }).style({ fill: "#FFDB94" })),

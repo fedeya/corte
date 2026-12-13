@@ -179,6 +179,29 @@ it.effect.skipIf(!spaceReady)("veils only what's behind a smooth edge with a cle
   }).pipe(Effect.provide(services)),
 )
 
+it.effect.skipIf(!spaceReady)("keeps a world's edge smoothing independent of its 2D layer", () =>
+  Effect.gen(function* () {
+    const { canvas } = yield* skia({ ...fonts, sources: [World] })
+    const size = { width: 64, height: 64 }
+    const coverage = Effect.fnUntraced(function* (antialias: boolean) {
+      const source = World.with({
+        camera: front,
+        antialias,
+        things: [{ mesh: "cube", color: "white", rotation: [0, 0, 27] }],
+      })
+      const root = Scene.Group({
+        ...size,
+        layer: { antialias: !antialias },
+        children: [Scene.Pixels({ ...size, ...source })],
+      })
+      const rgba = yield* canvas.rgba(Scene.Frame({ ...size, root }))
+      return new Set(rgba.filter((_, index) => index % 4 === 3))
+    })
+    expect((yield* coverage(true)).size).toBeGreaterThan(2)
+    expect(yield* coverage(false)).toEqual(new Set([0, 255]))
+  }).pipe(Effect.provide(services)),
+)
+
 it.effect.skipIf(!spaceReady)("draws a world in a frame through a rasterizer, under a layer's dither", () =>
   Effect.gen(function* () {
     const { look } = yield* skia({ ...fonts, sources: [World] })

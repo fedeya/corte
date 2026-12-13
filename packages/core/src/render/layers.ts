@@ -224,6 +224,7 @@ const planLayer = (
       width: columns,
       height: rows,
       root: Drawn.Group({
+        antialias: layer.antialias ?? true,
         translate: origin,
         transform: { scale: resolution },
         ...(backdrop === undefined ? {} : { backdrop }),
@@ -434,6 +435,8 @@ const resolveWith = <A, E>(scene: Drawn.Frame, fonts: Metrics.Fonts, resolver: R
                 width,
                 height,
                 root: Drawn.Group({
+                  // Source inputs start their own raster, including on the native worker.
+                  antialias: true,
                   ...(input.followsSource
                     ? { transform: { scaleX: width / input.width, scaleY: height / input.height } }
                     : {}),
