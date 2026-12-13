@@ -15,11 +15,26 @@ bun run corte listen examples/kit/Station.ts
 | [Foley](src/foley.ts) | A sound to play, such as a chime | `Sound.make` |
 | [Futz](src/futz.ts) | A chain of audio filters, such as a radio | `Mix` |
 | [Look](src/look.ts) | Picture filters for a layer, such as changing grain | `Filters`, `Video.Now`, `Moment`, `Animation` |
+| [Typography](src/typography.ts) | A label that enters, types or highlights timed words | `Video`, `Text.layout`, `Moment`, `Animation` |
 
-Films keep importing `{ Foley, Futz, Look }` from `corte-video` or one module at a time
+Films keep importing `{ Foley, Futz, Look, Typography }` from `corte-video` or one module at a time
 with `import * as Foley from "corte-video/Foley"`. No migration or second install is needed.
 When adapting a recipe in a film, replace the private workspace prefix `@corte/core/` with
 `corte-video/`. Every Core module Kit uses has a public entry point.
+
+## Titles and lyrics
+
+Render three short films with their own soundtracks. Each uses fonts in the checkout.
+
+```sh
+bun run corte render examples/kit/Amanecer.ts --output out/Amanecer.mp4
+bun run corte render examples/kit/Pulso.ts --output out/Pulso.mp4
+bun run corte render examples/kit/Orbita.ts --output out/Orbita.mp4
+```
+
+- Narrow the title in [Amanecer](../../examples/kit/Amanecer.ts). Each new line rises in turn.
+- Change the beat in [Pulso](../../examples/kit/Pulso.ts). The lyric and the band follow it together.
+- Edit the message in [Orbita](../../examples/kit/Orbita.ts). Each click and keystroke share one mark.
 
 ## Where a new piece goes
 

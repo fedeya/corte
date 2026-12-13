@@ -9,8 +9,10 @@ Import every module from `"corte-video"`:
 
 The **Kit** section of the API reference collects editable recipes. Play a sound with
 `Sound.play(Foley.chime(), { filters: Futz.radio() })` or give a layer
-`filters: Look.grain(h.reads.time)` with `reads: { time: Video.Time }`. Import all three
-from `corte-video`. To change the recipe itself, see
+`filters: Look.grain(h.reads.time)` with `reads: { time: Video.Time }`. For an animated title,
+`Typography.Rise(h, { text, time: h.reads.time, stagger: "150 millis" })` returns a label.
+Use `Typography.Typewriter` for keystrokes or `Typography.Highlight` with timed text cues.
+Import these modules from `corte-video`. To change the recipe itself, see
 [the Kit sources](https://github.com/fedeya/corte/tree/main/packages/kit/src) and use
 `corte-video/Sound`, `corte-video/Mix` and the other public modules in your film.
 
