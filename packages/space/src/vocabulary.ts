@@ -59,7 +59,10 @@ type Painting<R = unknown> = {
 // A key a material doesn't have is refused, as on a literal, without reading into the drawings
 // it holds: their builders are too deep to compare, and a check through them loses what was given.
 type Coat = NonNullable<Space.Material["coat"]>
-type Strict<P> = { readonly [K in Exclude<keyof P, keyof Painting>]: never } & (P extends { readonly coat: infer C }
+type NamedPainting = Painting & { readonly reflections?: Scene3D.Reflections }
+type Strict<P, Shape = Painting> = { readonly [K in Exclude<keyof P, keyof Shape>]: never } & (P extends {
+  readonly coat: infer C
+}
   ? { readonly coat: { readonly [K in Exclude<keyof C, keyof Coat>]: never } }
   : unknown)
 /**
@@ -203,7 +206,9 @@ interface Placement {
   up(value: Space.Vec3): this
   placement(value: Scene3D.Placement): this
 }
-interface Solid<Grid = never> extends Placement {
+interface Solid<Grid = never, Reflection = EnvironmentReflection> extends Placement {
+  /** Choose sky or local reflections. Planes also accept a flat mirror. See `Space.Reflections`. */
+  reflections(value: Reflection): this
   /** Move this copy from its rest shape before its animation and placement. */
   deform(value: Deform.Call | Grid): this
   shadow(casts: boolean): this
@@ -214,9 +219,27 @@ type Surfaced<A> = Entry<Uses<A>, "node", Reads<A>, HasClock<Timed<Reads<A>>>>
 type ShapeOf<K extends Space.Shape["kind"]> = Extract<Space.Shape, { readonly kind: K }>
 type Geometry<S> = S extends Space.Shape ? Omit<S, "kind"> & { readonly kind?: never } : never
 type Form = Exclude<Space.Shape["kind"], "text">
-type Figure<K extends Form, Ready extends boolean = false, A = Empty> = Solid<
-  K extends "plane" ? Deform.Grid : never
-> & {
+type EnvironmentReflection = Extract<Scene3D.Reflections, "sky" | "surroundings">
+type Finish<A, Bent extends boolean> = Bent extends true
+  ? EnvironmentReflection
+  : A extends { readonly shader: object }
+    ? EnvironmentReflection
+    : Scene3D.Reflections
+
+// A plane can have one surface program. Select the sky or surroundings to release
+// the mirror, or clear a material shader before adding one.
+interface Plane<A = Empty, Bent extends boolean = false, Mirror extends boolean = false>
+  extends Placement, Surfaced<A> {
+  geometry(value: Geometry<ShapeOf<"plane">>): Plane<A, Bent, Mirror>
+  shadow(casts: boolean): this
+  /** Use `"mirror"` for a sharp mirror or `{ kind: "mirror", strength: 0.6 }` to mix it over the base. */
+  reflections<const R extends Finish<A, Bent>>(value: R): Plane<A, Bent, R extends EnvironmentReflection ? false : true>
+  deform(value: Mirror extends true ? never : Deform.Call | Deform.Grid): Plane<A, true, Mirror>
+  material<const P extends Painting>(
+    value: P & Strict<P> & (Mirror extends true ? { readonly shader?: null } : unknown),
+  ): Plane<Apply<A, P>, Bent, Mirror>
+}
+type Figure<K extends Form, Ready extends boolean = false, A = Empty> = Solid & {
   geometry(value: Geometry<ShapeOf<K>>): Figure<K, true, A>
   material<const P extends Painting>(value: P & Strict<P>): Figure<K, Ready, Apply<A, P>>
 } & (Ready extends true ? Surfaced<A> : unknown)
@@ -293,10 +316,10 @@ interface Model<M extends Space.Mesh | ModelFile, A = Empty, S = Empty>
   extends
     Animated,
     Entry<Uses<A> | Uses<Values<S>>, "node", Reads<A> | Reads<Values<S>>, HasClock<Timed<Reads<A> | Reads<Values<S>>>>>,
-    Solid<[M] extends [Space.Plane] ? Deform.Grid : never> {
+    Solid<[M] extends [Space.Plane] ? Deform.Grid : never, Scene3D.Reflections> {
   material<const P extends Painting>(value: P & Strict<P>): Model<M, Apply<A, P>, S>
-  materials<const P extends Readonly<Record<string, Painting>>>(
-    values: P & { readonly [K in keyof P]: Strict<P[K]> },
+  materials<const P extends Readonly<Record<string, NamedPainting>>>(
+    values: P & { readonly [K in keyof P]: Strict<P[K], NamedPainting> },
   ): Model<M, A, Surfaces<S, P>>
 }
 interface Studio<A = Empty, S = Empty>
@@ -309,8 +332,8 @@ interface Studio<A = Empty, S = Empty>
   /** All punctual lights, or just the named nodes. An empty list leaves the studio dark. */
   lights(names?: ReadonlyArray<string>): Lights
   material<const P extends Painting>(value: P & Strict<P>): Studio<Apply<A, P>, S>
-  materials<const P extends Readonly<Record<string, Painting>>>(
-    values: P & { readonly [K in keyof P]: Strict<P[K]> },
+  materials<const P extends Readonly<Record<string, NamedPainting>>>(
+    values: P & { readonly [K in keyof P]: Strict<P[K], NamedPainting> },
   ): Studio<A, Surfaces<S, P>>
 }
 interface Group<I extends Use = never, R = never, Clock extends boolean = never>
@@ -318,7 +341,7 @@ interface Group<I extends Use = never, R = never, Clock extends boolean = never>
   /**
    * What its shiny surfaces reflect: `"surroundings"`, the world round it as it is at that moment,
    * the things behind the camera too, or `"sky"`, as by default. It doesn't reflect its own things.
-   * See `Space.Reflections`.
+   * Use `"mirror"` on flat surfaces for a reflected camera view. See `Space.Reflections`.
    *
    * ```ts
    * import { Space } from "corte-video"
@@ -418,7 +441,7 @@ export interface Tags {
   readonly box: Figure<"box", true>
   readonly sphere: Figure<"sphere", true>
   readonly cylinder: Figure<"cylinder", true>
-  readonly plane: Figure<"plane", true>
+  readonly plane: Plane
   /** A unit card facing each camera. Use shape "circle" and diameter for a round point.
    * Each enclosing placement's spriteRoll adds to the card's own roll, in degrees. */
   readonly sprite: Facing<"sprite", true>
@@ -734,6 +757,9 @@ export const vocabulary = (binding: WorldBindings): Vocabulary => {
     }
   }
   class Surface extends Placed {
+    reflections(value: Scene3D.Reflections) {
+      return this.prop("reflections", value)
+    }
     deform(value: Deform.Call | Deform.Grid) {
       if (!(definition in value)) {
         return this.prop("field", undefined).prop("deformationError", undefined).prop("deformation", value)
@@ -764,7 +790,7 @@ export const vocabulary = (binding: WorldBindings): Vocabulary => {
       const lamps = new Element<"node">("space-lights").prop("model", this.elementProps)
       return names === undefined ? lamps : lamps.prop("names", names)
     }
-    materials(values: Readonly<Record<string, Painting>>) {
+    materials(values: Readonly<Record<string, NamedPainting>>) {
       const previous = this.elementProps["materials"]
       const next = Record.map(values, paint)
       return this.prop("materials", Predicate.isObject(previous) ? Record.union(previous, next, fields) : next)

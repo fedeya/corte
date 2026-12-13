@@ -10,7 +10,11 @@ import { PrepareId } from "../../core/src/pixels/sources.ts"
 // them: the ball and the panel show the card wherever it is, behind the camera too, as sharp as
 // each surface is smooth, and the studio's sky where the card isn't.
 
-const meshes = { ball: Space.sphere({ segments: 96, rings: 48 }), box: Space.box() }
+const meshes = {
+  ball: Space.sphere({ segments: 96, rings: 48 }),
+  box: Space.box(),
+  wall: Space.plane({ width: 10, height: 10 }),
+}
 const World = spaceSource("Reflections", { meshes, textures: {} })
 
 const width = 192
@@ -96,7 +100,12 @@ it.effect.skipIf(!spaceReady)("reflects a card behind the camera, and follows it
     // The card is out of the picture: with the sky's reflections the ball shows no red at all.
     const plain = red(yield* drawn(world({ things: [ball()], around: [card(behindLeft)], reflections: "sky" })))
     expect(plain.amount).toBe(0)
-    const left = red(yield* drawn(world({ things: [ball()], around: [card(behindLeft)], reflections: "surroundings" })))
+    const lit = yield* drawn(world({ things: [ball()], around: [card(behindLeft)], reflections: "surroundings" }))
+    const left = red(lit)
+    const single = yield* drawn(
+      world({ things: [{ ...ball(), reflections: "surroundings" }], around: [card(behindLeft)] }),
+    )
+    expect(single).toEqual(lit)
     const right = red(
       yield* drawn(world({ things: [ball()], around: [card(behindRight)], reflections: "surroundings" })),
     )
@@ -348,5 +357,44 @@ it.effect.skipIf(!spaceReady)("shows shadows on a card behind the camera in a ch
       const dark = redness(yield* draw(true), width / 2, height / 2)
       expect(bright).toBeGreaterThan(dark + 40)
     }
+  }).pipe(Effect.provide(services)),
+)
+
+it.effect.skipIf(!spaceReady)("shows a mirror's base in local reflections without a second camera bounce", () =>
+  Effect.gen(function* () {
+    // Only the chrome ball can see the mirror behind the eye. Its capture must
+    // not paste the main camera's reflected image onto the back wall.
+    const render = (strength: number) =>
+      drawn(
+        world({
+          things: [ball()],
+          reflections: "surroundings",
+          around: [
+            {
+              mesh: "wall",
+              position: [0, 0, 6],
+              rotation: [0, 180, 0],
+              color: "blue",
+              material: { unlit: true },
+              reflections: { kind: "mirror", strength },
+            },
+            { ...card([0, 0, -3]), scale: 4 },
+          ],
+        }),
+      )
+    const plain = yield* render(0)
+    const mirror = yield* render(1)
+    expect(near(plain, mirror)).toBe(true)
+  }).pipe(Effect.provide(services)),
+)
+
+it.effect.skipIf(!spaceReady)("keeps a group's local lighting when a mirror fades to zero", () =>
+  Effect.gen(function* () {
+    const wall: Space.Thing = { mesh: "wall", material: { metalness: 1, roughness: 0.03 } }
+    const render = (surface: Space.Thing) =>
+      drawn(world({ things: [surface], reflections: "surroundings", around: [card([0, 0, 6])] }))
+    const base = yield* render(wall)
+    expect(red(base).peak).toBeGreaterThan(60)
+    expect(near(base, yield* render({ ...wall, reflections: { kind: "mirror", strength: 0 } }))).toBe(true)
   }).pipe(Effect.provide(services)),
 )

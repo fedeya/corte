@@ -246,14 +246,17 @@ export const frame = Command.make(
           ...morphLines,
           ...studio,
           ...fog,
-          ...reflections.map(({ node, reflects, copies, things }) =>
-            [
-              reflects === "sky"
-                ? `${node} · reflects the sky`
-                : `${node} · reflects its surroundings, seen from the middle of its ${things} ${things === 1 ? "thing" : "things"}, which it leaves out`,
+          ...reflections.map((entry) => {
+            const { node, reflects, copies, things } = entry
+            return [
+              entry.reflects === "mirror"
+                ? `${node} · mirror · strength ${entry.strength} · roughness ${entry.roughness} · blur ${entry.blur}px${entry.excluded.length ? " · excludes " + entry.excluded.join(", ") : ""}`
+                : reflects === "sky"
+                  ? `${node} · reflects the sky`
+                  : `${node} · reflects its surroundings, seen from the middle of its ${things} ${things === 1 ? "thing" : "things"}, which it leaves out`,
               ...(copies === 1 ? [] : [`${copies} copies, each from where it is`]),
-            ].join(" · "),
-          ),
+            ].join(" · ")
+          }),
           ...(crop === undefined || cropRound === undefined
             ? []
             : [

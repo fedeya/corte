@@ -13,8 +13,10 @@ type Parts = ReadonlyArray<Thing | Branch>
 const single = (parts: ReadonlyArray<Thing | Group>): parts is Parts =>
   parts.every(
     (part) =>
-      "mesh" in part ||
-      ("things" in part && part.placements === undefined && part.reflections !== "surroundings" && single(part.things)),
+      (part.reflections === undefined || part.reflections === "sky") &&
+      ("mesh" in part
+        ? !part.materials || !Object.values(part.materials).some((paint) => paint.reflections !== undefined)
+        : "things" in part && part.placements === undefined && single(part.things)),
   )
 
 interface Move {

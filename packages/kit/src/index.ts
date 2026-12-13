@@ -24,8 +24,7 @@ export * as Futz from "./futz.ts"
  */
 export * as Look from "./look.ts"
 /**
- * Editable 3D materials built with Space shaders and camera passes.
- * Apply a mirror to a plane with `.material(Material.reflector())`.
+ * Editable 3D materials built with Space shaders, including `Material.shadowCatcher()`.
  *
  * @category kit
  */

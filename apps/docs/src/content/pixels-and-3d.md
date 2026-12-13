@@ -986,9 +986,9 @@ The default shadow is black. An opaque CSS `color` tints it and `opacity` scales
 
 To make a custom finish, read `input.shadow` in a composite block. It measures the share of diffuse light blocked at the surface using linear Rec. 709 luminance before material color. Sky, ambient and other lights fill in the shadow. Zero means no light blocked, including on unlit surfaces and in complete darkness. One means all of it was blocked. For example, tint the shadows of a solid object with `{ alpha: "preserve", wgsl: "pixel = mix(pixel, vec3f(0.1, 0.04, 0.2), input.shadow);" }`.
 
-### Reflecting what's round a thing
+### Local reflections
 
-A shiny surface reflects the sky by default. Say that a group reflects its `"surroundings"` and its shiny surfaces, base and clear coat alike, show the world round it as it is at that moment instead: a car's paint shows the tunnel's lights going by and the car overtaking it, a chrome kettle the studio's cards, wherever they are, those behind the camera too. Move a light, recolor it or take it away and its reflection follows with it; nothing else needs animating.
+A shiny surface reflects the sky by default. Set `.reflections("surroundings")` on a mesh or group to reflect nearby objects, even those behind the camera. A car's paint then shows the tunnel lights going by and the car overtaking it. Move a light, recolor it or remove it and its reflection follows.
 
 ```ts
 import { Space } from "corte-video"
@@ -1000,40 +1000,41 @@ export const Studio = Space.view({
       .camera({ position: [0, 1.4, 4.5], target: [0, 0.5, 0], projection: { kind: "perspective", fov: 32 } })
       .children(
         h.cylinder.scale([2.4, 0.1, 2.4]).material({ color: "#1E2024", roughness: 0.6 }),
-        h.group
-          .reflections("surroundings")
+        h.sphere
           .position([0, 0.55, 0])
-          .children(h.sphere.material({ color: "#E4E8EC", metalness: 1, roughness: 0.04 })),
-        // A softbox behind the camera: it shows in the ball, not in the picture.
+          .material({ color: "#E4E8EC", metalness: 1, roughness: 0.04 })
+          .reflections("surroundings"),
+        // The softbox behind the camera appears in the ball.
         h.box.position([1.5, 1.5, 7]).target([0, 0.5, 0]).scale([2, 2.5, 0.05]).material({ unlit: true, emission: 3 }),
       ),
 })
 ```
 
-The group doesn't reflect itself: it leaves its own things out of what it sees. Put the parts of one object in one group, as a car's body, wheels and glass, and keep what it stands on, or should show, outside it. What it reflects is seen from the middle of the box round its things at each shutter sample, and corrected for how far each thing is from there, so a thing beside it lands where it should. Each surface blurs it as its roughness says, and a coat by its own roughness. Where nothing is round it, it shows the sky or the panorama, as before.
+The capture leaves out the object itself. Put a car's body, wheels and glass in `h.group.reflections("surroundings").children(body, wheels, glass)` to share a single capture. Keep the road outside so it shows in the paint. At each shutter sample, Space captures the world from the center of the group's bounds, then corrects for the distance to nearby objects. The base and clear coat blur the reflection according to their own roughness. Open areas show the sky or panorama.
 
-The nearest group that says decides: inside a group that reflects its surroundings, a group that says `"sky"` reflects the sky and stays part of the object. Copies placed by `h.instances` reflect from where each one is, and show one another. A reflection has one bounce: in what a group sees, other groups that reflect their surroundings show the sky, and so does everything in a camera pass. `corte frame` names each group that reflects its surroundings and how many things it leaves out.
+A named surface takes precedence over its mesh, which takes precedence over its group. For example, set `"sky"` on a badge inside a reflective group to keep the sky in the badge. Copies placed by `h.instances` see one another. Reflections have one bounce. A local capture sees the base of a flat mirror. Other shiny objects in captures and camera passes reflect the sky.
 
-Each group that reflects its surroundings draws the world six more times, once for each face of a cube about half the picture's height wide, 512 texels at 1080p: about 4 to 5 ms a frame on an M-series GPU, and 34 MB. A world draws what at most 21 of them see at one moment. A flat mirror, a wet road or a floor, is the next section's.
+Each local capture draws six views. At 1080p, a cube with 512 pixels per side uses about 34 MB and took 4 to 5 ms per frame on an M5 Max. A world supports up to 21 simultaneous captures. `corte frame` reports the groups and how many objects each leaves out.
 
-### A reflective material
+### Flat mirrors
 
-Apply `Material.reflector()` from Kit to a flat plane. The camera follows its position, rotation, groups and instance placements at every shutter sample.
+Use `.reflections("mirror")` for a sharp mirror at full strength. Like `"sky"` and `"surroundings"`, this setting can go on a single object, a group or a set of instances. The camera follows each flat surface at every shutter sample.
 
 ```ts
 import { Space } from "corte-video"
-import { Material } from "corte-video/kit"
 
 export const floor = Space.tags.plane
   .geometry({ width: 20, height: 20 })
   .rotation([-90, 0, 0])
   .material({ color: "#192D41" })
-  .material(Material.reflector({ strength: 0.8, roughness: 0.2, blur: 12 }))
+  .reflections({ kind: "mirror", strength: 0.8, roughness: 0.2, blur: 12 })
 ```
 
-With no arguments the mirror is sharp and full strength. Lower `strength` toward zero to see more of the base material. At zero the pass disappears. Raise `roughness` from zero to one to soften distant reflections more than contact points. Add `blur` for a uniform radius in raster pixels, zero by default. Only rough reflections request depth. The shader keeps the existing base color and texture where the reflection is transparent. It replaces any earlier surface shader.
+Lower `strength` toward zero to reveal the base material, including its inherited lighting. At zero the mirror pass disappears. A mirror works over matte and unlit materials too. Where the reflection is transparent, the base stays visible. Raise `roughness` from zero to one to soften distant reflections more than contact points. Add `blur` for a uniform radius in raster pixels, zero by default. Only rough reflections request depth.
 
-Use `exclude: [display]` with a layer from `Space.layer("Display")` to hide a monitor from the mirror. Reflections have one bounce. Surface mirrors omit all other surface mirrors. Coplanar copies with the same exclusions share a view. Each distinct plane needs another full-size view. For an offset, bent or imported surface, specify the reflection plane yourself in a camera pass.
+For a flat mesh with named surfaces, `h.mesh(sign).materials({ Glass: { reflections: "mirror" } })` leaves the frame alone. Use `exclude: [display]` with a layer from `Space.layer("Display")` to hide a monitor from the mirror. Surface mirrors omit one another. Coplanar copies with the same exclusions share a view. Each distinct plane needs another full-size view. `corte frame` reports the receivers, their settings and the views they request.
+
+Automatic mirrors need an undeformed plane in local XY. For an offset, bent or imported surface, specify the reflection plane yourself in a camera pass. To customize the shader on a mirror, read a pass with `mirror: "surface"` in that shader.
 
 ### Camera passes
 

@@ -1,3 +1,4 @@
+import { Layer } from "./pass.ts"
 import * as Schema from "effect/Schema"
 import type * as Assets from "@corte/core/Assets"
 import * as Deform from "@corte/core/Deform"
@@ -68,8 +69,71 @@ const Applied = Schema.Struct({
   shader: Schema.optionalKey(Schema.NullOr(BoundShader)),
 })
 
+const EnvironmentReflection = Schema.Literals(["sky", "surroundings"])
+
+/**
+ * Choose what a surface reflects. Use `"sky"` for the world's sky or panorama (the default),
+ * `"surroundings"` for nearby scenery on shiny materials, or `"mirror"` for a flat mirror.
+ *
+ * - A mesh or group with `"surroundings"` sees the scene from the center of its bounds at
+ *   each shutter sample. It can reflect objects behind the camera. The renderer corrects for
+ *   distance and softens the base and clear coat according to their own roughness.
+ * - A capture leaves out the entire object. Group a car's body, wheels and glass to share
+ *   one capture. Keep the road outside the group so it appears in the paint.
+ * - An inner group can choose `"sky"` and still belongs to the object the outer group omits.
+ *   An inner group with `"surroundings"` gets its own capture. Each copy in `h.instances`
+ *   gets its own view of the other copies.
+ * - Reflections have one bounce. A local capture sees a mirror's base material, and shiny
+ *   surfaces in captures and camera passes reflect the sky.
+ * - `"mirror"` reflects the camera across each flat XY surface, following its placement. For a
+ *   wet floor use `{ kind: "mirror", strength: 0.7, roughness: 0.2, blur: 2 }`. A miss shows
+ *   the base material. Coplanar receivers share a view when their exclusions match. Mirrors
+ *   omit one another. Use `Space.pass` to specify an explicit reflection plane.
+ * - Declare reflections on a single surface, or on a group to share its setting. A surface's
+ *   own setting wins. Use `.materials({ Glass: { reflections: "mirror" } })` to select one
+ *   named part. Mirror strength mixes a camera image over the existing base, including
+ *   inherited lighting. Zero keeps that base and removes the pass. A mirror still works
+ *   over an unlit or matte base. A custom shader needs to read its own `Space.pass` instead.
+ *
+ * ```ts
+ * import { Space } from "corte-video"
+ *
+ * // A chrome kettle on a turntable that shows the plate under it and whatever's round the studio.
+ * export const kettle = (spin: number): Space.Group => ({
+ *   rotation: [0, spin, 0],
+ *   things: [
+ *     { mesh: { kind: "cylinder", radius: 1.2, height: 0.1 }, color: "#222222" },
+ *     {
+ *       reflections: "surroundings",
+ *       position: [0, 0.05, 0],
+ *       things: [{ mesh: { kind: "sphere" }, color: "#E4E8EC", material: { metalness: 1, roughness: 0.04 } }],
+ *     },
+ *   ],
+ * })
+ * ```
+ *
+ * @category worlds
+ */
+export const Reflections = Schema.Union([
+  EnvironmentReflection,
+  Schema.Literal("mirror"),
+  Schema.Struct({
+    kind: Schema.Literal("mirror"),
+    /** Reflected share from 0 to 1. Defaults to 1. Zero removes the mirror pass. */
+    strength: Schema.optionalKey(Share),
+    /** Distance softening from 0 to 1. Defaults to 0, a sharp reflection. */
+    roughness: Schema.optionalKey(Share),
+    /** Additional blur radius in raster pixels. Defaults to 0. */
+    blur: Schema.optionalKey(NonNegative),
+    /** Layers to omit from the reflected view. Their shadows remain. */
+    exclude: Schema.optionalKey(Schema.Array(Layer)),
+  }),
+])
+export type Reflections = typeof Reflections.Type
+
 const NamedThing = Schema.Struct({
   mesh: Schema.NonEmptyString,
+  reflections: Schema.optionalKey(Reflections),
   /** Rest-space field and its encoded parameters, or destinations for a matching plane. */
   deformation: Schema.optionalKey(Schema.Union([Schema.toType(Deform.Grid), Field])),
   ...placed,
@@ -122,6 +186,7 @@ const NamedThing = Schema.Struct({
       Schema.String,
       Schema.Struct({
         ...Applied.fields,
+        reflections: Schema.optionalKey(Reflections),
         color: Schema.optionalKey(Color),
         texture: Schema.optionalKey(Schema.NonEmptyString),
         normalMap: Schema.optionalKey(Schema.NonEmptyString),
@@ -132,6 +197,7 @@ const NamedThing = Schema.Struct({
 })
 const generated = {
   ...NamedThing.fields,
+  reflections: Schema.optionalKey(EnvironmentReflection),
   materials: Schema.optionalKey(Schema.Never),
   animation: Schema.optionalKey(Schema.Never),
   nodes: Schema.optionalKey(Schema.Never),
@@ -147,7 +213,7 @@ const Sprite = Schema.Struct({
 })
 const Ribbon = Schema.Struct({ ...facing, mesh: RibbonShape })
 const Points = Schema.Struct({ ...facing, mesh: PointsShape })
-const InlinePlane = Schema.Struct({ ...generated, mesh: PlaneShape })
+const InlinePlane = Schema.Struct({ ...generated, mesh: PlaneShape, reflections: Schema.optionalKey(Reflections) })
 const InlineShape = Schema.Struct({ ...generated, mesh: SolidShape, deformation: Schema.optionalKey(Field) })
 
 /**
@@ -269,57 +335,9 @@ export type Group<Names extends string = string> = Placement &
       }
   )
 
-/**
- * What the shiny surfaces of a group reflect, its clear coats' included: `"sky"`, the sky or
- * panorama all round the world, as everything does by default; or `"surroundings"`, the world
- * round the group as it is at that moment, the sky where nothing of it is in the way. A car's
- * paint then shows the tunnel's lights going by and the car overtaking it, a chrome kettle the
- * studio's cards, wherever they are, those behind the camera too, sharp off what's smooth and soft
- * off what's rough, as each surface's `roughness` and its coat's say.
- *
- * - The group doesn't reflect itself: its own things are left out of what it reflects. Put the
- *   parts of one object (a car's body, wheels and glass) in one group, and what it stands on, or
- *   whatever it should show, outside it. A part that should show its own object, as a kettle's
- *   body shows its spout, can't.
- * - What it reflects is seen from the middle of the box round its things, at each moment a
- *   shutter samples, and corrected for how far each thing is from there, so a near thing lands
- *   where it should; there's no other point to see it from.
- * - The nearest group that says decides: a group inside one that reflects its surroundings can
- *   say `"sky"` to reflect the sky, and stays part of the outer group, left out of what it sees.
- *   A group inside that reflects its surroundings sees them from its own middle, and the outer
- *   one leaves it out too.
- * - One bounce: in what a group sees, other groups that reflect their surroundings reflect the
- *   sky, and so does everything in the views `Space.pass` draws.
- * - A group placed many times, as `h.instances` does, reflects from where each copy is, and each
- *   copy shows the others.
- * - A flat mirror, as a wet road or a floor, is `Space.pass` with `mirror`, read by the surface's
- *   shader.
- *
- * ```ts
- * import { Space } from "corte-video"
- *
- * // A chrome kettle on a turntable that shows the plate under it and whatever's round the studio.
- * export const kettle = (spin: number): Space.Group => ({
- *   rotation: [0, spin, 0],
- *   things: [
- *     { mesh: { kind: "cylinder", radius: 1.2, height: 0.1 }, color: "#222222" },
- *     {
- *       reflections: "surroundings",
- *       position: [0, 0.05, 0],
- *       things: [{ mesh: { kind: "sphere" }, color: "#E4E8EC", material: { metalness: 1, roughness: 0.04 } }],
- *     },
- *   ],
- * })
- * ```
- *
- * @category worlds
- */
-export const Reflections = Schema.Literals(["sky", "surroundings"])
-export type Reflections = typeof Reflections.Type
-
 /** What a group's shiny surfaces reflect: see `Space.Reflections`. */
 interface Reflecting {
-  /** What its shiny surfaces reflect: `"sky"`, as by default, or `"surroundings"`. See `Space.Reflections`. */
+  /** What the surfaces inside reflect by default. See `Space.Reflections`. */
   readonly reflections?: Reflections
 }
 

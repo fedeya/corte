@@ -1,3 +1,4 @@
+import { localLighting } from "./mirror.ts"
 import * as M from "./math.ts"
 import { bindingOf, pieceOf, materialOver, runsOf, finishOf } from "./surfaces.ts"
 import * as Facing from "./facing.ts"
@@ -196,13 +197,14 @@ interface Frame {
    * Draws a copy of a group that says what it reflects, placed by `matrix`: the rows it places
    * meanwhile reflect that, unless a group inside it says otherwise.
    */
-  readonly reflect?: (reflections: Reflections, matrix: M.Affine, draw: () => void) => void
+  readonly reflect?: (matrix: M.Affine, draw: () => void) => void
   readonly place: (
     row: Instance,
     matrix: M.Affine,
     piece: Piece,
     casts: boolean,
     clear: boolean,
+    surroundings: boolean,
     spriteDepth?: number,
   ) => void
 }
@@ -357,12 +359,15 @@ const prepare = (
   at: string,
   path: Pass.Path = Pass.root,
   instanceCount = 1,
+  inherited?: Reflections,
+  local = false,
 ): Plan => {
   const { textures, normalMaps } = pictures
   const draws: Array<Draw> = []
   let count = 0
   for (const [place, thing] of things.entries()) {
     const here = `${at}[${place}]`
+    const lighting = localLighting(thing.reflections, local)
     if ("variants" in thing) {
       const templates = new Map<string, Plan>()
       const used = Groups.visibleVariants(thing.placements)
@@ -379,6 +384,8 @@ const prepare = (
               `${here}.variants[${index}].things`,
               Pass.under(path, thing, variant.name),
               thing.placements.length,
+              thing.reflections ?? inherited,
+              lighting,
             ),
           )
         }
@@ -395,8 +402,8 @@ const prepare = (
       const { reflect } = frame
       draws.push((parent, paint) =>
         Groups.visitGroup(thing, parent, paint, (matrix, tint, name) =>
-          thing.reflections !== undefined && reflect !== undefined
-            ? reflect(thing.reflections, matrix, () => selected(name).draw(matrix, tint))
+          thing.reflections === "surroundings" && reflect !== undefined
+            ? reflect(matrix, () => selected(name).draw(matrix, tint))
             : selected(name).draw(matrix, tint),
         ),
       )
@@ -413,6 +420,8 @@ const prepare = (
         `${here}.things`,
         Pass.under(path, thing),
         thing.placements?.length ?? instanceCount,
+        thing.reflections ?? inherited,
+        lighting,
       )
       if (nested.count === 0) continue
       count += nested.count * copies
@@ -422,8 +431,8 @@ const prepare = (
           thing,
           parent,
           paint,
-          thing.reflections !== undefined && reflect !== undefined
-            ? (matrix, tint) => reflect(thing.reflections ?? "sky", matrix, () => nested.draw(matrix, tint))
+          thing.reflections === "surroundings" && reflect !== undefined
+            ? (matrix, tint) => reflect(matrix, () => nested.draw(matrix, tint))
             : nested.draw,
         ),
       )
@@ -513,6 +522,7 @@ const prepare = (
     }
     // Each of its surfaces drawn as a thing of its own, where its own box is, the thing's material
     // over the surface's, and its material for the surface's name over both.
+    let capture = thing.reflections === "surroundings"
     const surfaces = staged.pieces.flatMap((original) => {
       const node = original.node === undefined ? undefined : transforms?.[original.node]
       if (node?.visible === false) return []
@@ -524,7 +534,10 @@ const prepare = (
       if (geometry !== undefined && last?.geometry !== geometry) last = warp(geometry, node)
       const { base, warped } = geometry === undefined || last === undefined ? (common ??= warp(staged)) : last
       const piece = warped === undefined ? original : { ...original, corners: cornersOf(warped, original.vertices) }
-      const { override, call, layer } = bindingOf(thing, piece.name)
+      const { override, call, layer } = bindingOf(thing, piece.name, inherited, here)
+      const surroundings = localLighting(override?.reflections, lighting)
+      // All named finishes on one mesh share its capture, including separate material runs.
+      if (surroundings && !lighting) capture = true
       const painted = override?.color ?? thing.color
       const color = painted === undefined ? piece.baseColor : M.linear(painted)
       const chosenTexture = override?.texture ?? thing.texture
@@ -736,6 +749,7 @@ const prepare = (
               bounded,
               false,
               clear,
+              surroundings,
             )
           }
           return
@@ -746,6 +760,7 @@ const prepare = (
           bounded,
           casts,
           clear,
+          surroundings,
           sprite ? Math.abs(m(10)) * (call?.maxDisplacement ?? 0) : undefined,
         )
       }
@@ -757,7 +772,13 @@ const prepare = (
         ? Facing.spriteMatrix(sprite, world, paint.roll + ("roll" in thing ? (thing.roll ?? 0) : 0))
         : world
       const basis = M.normalsOf(matrix)
-      for (const surface of surfaces) surface(matrix, basis, paint)
+      if (capture && frame.reflect && surfaces.length > 0) {
+        frame.reflect(matrix, () => {
+          for (const surface of surfaces) surface(matrix, basis, paint)
+        })
+      } else {
+        for (const surface of surfaces) surface(matrix, basis, paint)
+      }
     })
   }
   return {
@@ -972,14 +993,7 @@ const frameOf = (
     readonly high: [number, number, number]
   }> = []
   const reflecting: Array<number> = []
-  const saying: Array<Reflections> = []
-  const reflect: Frame["reflect"] = (reflections, matrix, draw) => {
-    saying.push(reflections)
-    if (reflections === "sky") {
-      draw()
-      saying.pop()
-      return
-    }
+  const reflect: Frame["reflect"] = (matrix, draw) => {
     const index = captures.length
     const capture = {
       origin: M.point(matrix, [0, 0, 0]),
@@ -991,7 +1005,6 @@ const frameOf = (
     reflecting.push(index)
     draw()
     reflecting.pop()
-    saying.pop()
     capture.last = captures.length - 1
     const outer = captures[reflecting.at(-1) ?? -1]
     if (outer !== undefined) {
@@ -1001,7 +1014,7 @@ const frameOf = (
       }
     }
   }
-  const place: Frame["place"] = (placed, matrix, piece, casts, clear, spriteDepth) => {
+  const place: Frame["place"] = (placed, matrix, piece, casts, clear, surroundings, spriteDepth) => {
     let row = placed
     const within = reflecting.at(-1)
     const capture = captures[within ?? -1]
@@ -1009,7 +1022,7 @@ const frameOf = (
       // Its toon bands, under 16; 16 times one more than the group it's part of, which leaves
       // it out of what it sees; and 512 when it reflects the sky all the same, as scene.wgsl
       // reads them.
-      const sky = saying.at(-1) === "sky" ? 512 : 0
+      const sky = surroundings ? 0 : 512
       row = { ...placed, toon: placed.toon + 16 * (within + 1) + sky }
       for (const local of piece.corners) {
         const corner = M.point(matrix, local)

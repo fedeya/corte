@@ -144,16 +144,21 @@ export interface SpatialContents {
   /** Camera passes in dependency order for the first sample, with the outputs their readers request. */
   readonly passes?: ReadonlyArray<PassSummary>
   /**
-   * The groups that say what their shiny surfaces reflect, in world order: their surroundings,
-   * seen by each copy from the middle of its own things, which it leaves out of what it sees; or
-   * the sky, inside one that reflects its surroundings. `things` counts what one copy holds.
+   * Local lighting choices and effective flat mirror receivers at the first shutter sample.
+   * A group capture omits its own things. A mirror reports the visible copies of its surface.
    */
-  readonly reflections?: ReadonlyArray<{
-    readonly at: string
-    readonly reflects: "sky" | "surroundings"
-    readonly copies: number
-    readonly things: number
-  }>
+  readonly reflections?: ReadonlyArray<
+    { readonly at: string; readonly copies: number; readonly things: number } & (
+      | { readonly reflects: "sky" | "surroundings" }
+      | {
+          readonly reflects: "mirror"
+          readonly strength: number
+          readonly roughness: number
+          readonly blur: number
+          readonly excluded: ReadonlyArray<string>
+        }
+    )
+  >
   /** Active imported lens in world coordinates at the first shutter sample. */
   readonly importedCamera?: Space.Camera & { readonly name: string }
   /** Imported lamps in world coordinates, after node visibility and instance modulation. */

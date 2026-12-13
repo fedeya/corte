@@ -2,6 +2,7 @@ import { build } from "@corte/geometry/internal/build"
 import { checkColumns, describeShader } from "./attributes.ts"
 import { drawnPixelated } from "./resources.ts"
 import { bindingOf, runsOf, materialOver, finishOf } from "./surfaces.ts"
+import { mirrorSettings } from "./mirror.ts"
 import * as M from "./math.ts"
 import * as V from "@corte/runtime/Vector"
 import * as Groups from "./groups.ts"
@@ -43,11 +44,15 @@ const inspectSurfaces = (
   at: string,
   copies: number,
   optics: Array<Optics>,
+  inherited?: Group["reflections"],
 ) => {
   const edits = Object.values(thing.materials ?? {})
-  const named = edits.some((paint) => paint.shader !== undefined || paint.layer !== undefined)
+  const named = edits.some(
+    (paint) => paint.shader !== undefined || paint.layer !== undefined || paint.reflections !== undefined,
+  )
   if (
     !named &&
+    !mirrorSettings(thing.reflections ?? inherited) &&
     !thing.material?.shader &&
     !optical(thing.material) &&
     !edits.some(optical) &&
@@ -62,7 +67,7 @@ const inspectSurfaces = (
     const part = run?.part === undefined ? undefined : mesh?.scene?.parts[run.part]
     if (part !== undefined && nodes?.[part.node]?.visible === false) continue
     surfaces.add(named ? run?.name : undefined)
-    const { call, override } = bindingOf(thing, run?.name)
+    const { call, override } = bindingOf(thing, run?.name, inherited, at)
     const outer = materialOver(override, thing.material)
     const m = materialOver(outer, run?.material)
     if (!m || !optical(m)) continue
@@ -183,13 +188,24 @@ export const inspectWorld =
       placements: Pass.Path,
       instanceCount = 1,
       moving = false,
+      inherited?: Group["reflections"],
     ) => {
       things.forEach((thing, index) => {
         const at = `${path}[${index}]`
+        const mode = thing.reflections
+        const reflects = typeof mode === "object" ? mode.kind : mode
         if ("mesh" in thing) {
+          if (reflects !== undefined && reflects !== "mirror") {
+            reflections.push({ at, reflects, copies: parent, things: 1 })
+          }
           paints(thing, at, thing.material?.shader)
           for (const [name, surface] of Object.entries(thing.materials ?? {})) {
-            paints(surface, `${at}.materials.${name}`, surface.shader)
+            const path = `${at}.materials.${name}`
+            paints(surface, path, surface.shader)
+            const choice = surface.reflections
+            if (choice === "sky" || choice === "surroundings") {
+              reflections.push({ at: path, reflects: choice, copies: parent, things: 1 })
+            }
           }
           const shape = thing.mesh
           const mesh = typeof shape === "string" && parent > 0 ? models?.(shape) : undefined
@@ -217,8 +233,11 @@ export const inspectWorld =
           }
           let reader: number | undefined
           if (visible > 0) {
-            for (const surface of inspectSurfaces(thing, mesh, nodes, at, visible, optics)) {
-              const { call, layer } = bindingOf(thing, surface)
+            for (const surface of inspectSurfaces(thing, mesh, nodes, at, visible, optics, inherited)) {
+              const here = surface === undefined ? at : at + ".materials." + surface
+              const { call, layer, reflection } = bindingOf(thing, surface, inherited, here)
+              const settings = mirrorSettings(reflection)
+              if (settings) reflections.push({ at: here, reflects: "mirror", copies: visible, things: 1, ...settings })
               if (call) {
                 let vertices = mesh ? mesh.positions.length / 3 : undefined
                 // Text tessellation needs the loaded font and runs in the renderer.
@@ -244,7 +263,6 @@ export const inspectWorld =
                 })
                 if (call.passes) {
                   if (surface === undefined) reader = shaders.length
-                  const here = surface === undefined ? at : at + ".materials." + surface
                   Pass.forReader(call, thing, mesh, placements, here, (plane) => {
                     graph.bind(call, shaders.length, layer, here, plane)
                     return shaders.length
@@ -312,13 +330,13 @@ export const inspectWorld =
         // Batch totals describe the authored repetitions. Only visible copies bind shaders.
         const hasTravel = moving || !!thing.placements?.some((row) => row.spriteTravel !== undefined)
         const copies = parent * (thing.placements?.length ?? 1)
-        if (thing.reflections !== undefined) {
+        if (reflects !== undefined && reflects !== "mirror") {
           // One copy's: a batch of variants by its first row's.
           const first = "variants" in thing ? thing.placements[0]?.variant : undefined
           const things = held(
             "things" in thing ? thing.things : (thing.variants.find(({ name }) => name === first)?.things ?? []),
           )
-          reflections.push({ at, reflects: thing.reflections, copies, things })
+          reflections.push({ at, reflects, copies, things })
         }
         if ("things" in thing) {
           if (thing.placements !== undefined) batches.push({ at, copies })
@@ -330,6 +348,7 @@ export const inspectWorld =
             Pass.under(placements, thing),
             thing.placements?.length ?? instanceCount,
             hasTravel,
+            mode ?? inherited,
           )
         } else {
           const counts = variantCounts(thing.placements, parent)
@@ -344,6 +363,7 @@ export const inspectWorld =
               Pass.under(placements, thing, name),
               thing.placements.length,
               hasTravel,
+              mode ?? inherited,
             ),
           )
         }
