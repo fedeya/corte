@@ -63,7 +63,7 @@ impl Scatter {
         let targets = post.targets;
         let scattered = targets.scattered.as_ref().ok_or_else(|| failure("fog drawn on targets made without scattered light"))?;
         // Bound as the clear things' frame, the image it's added to after, not read.
-        let group = scene.frame_group(post.frame, targets, Some(&targets.images[1 - current]));
+        let group = scene.frame_group(post.frame, targets, Some((&targets.images[1 - current], &targets.normal)));
         {
             let mut pass = super::pass(encoder, "scatter", scattered, CLEARED);
             pass.set_pipeline(&self.march);

@@ -62,6 +62,7 @@ pub(super) struct Surface {
     pub(super) layers: scene::Layers,
     pub(super) clear: scene::Lit,
     pub(super) transmission: Option<scene::Lit>,
+    pub(super) pane: scene::Pane,
     pub(super) shadow: shadow::Shadow,
 }
 
@@ -459,6 +460,7 @@ impl Stage {
                     solid: things.lit(scene::Mode::Solid),
                     layers: things.layers(),
                     clear: things.lit(scene::Mode::Blend),
+                    pane: things.pane(),
                     transmission: (pictures <= gpu.layouts.glass_inputs).then(|| things.lit(scene::Mode::Transmission)),
                     shadow: shadow::Shadow::with_source(device, &gpu.layouts, depth, &layout),
                 }))

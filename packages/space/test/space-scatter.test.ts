@@ -9,7 +9,7 @@ import { PrepareId } from "../../core/src/pixels/sources.ts"
 // A headlight aimed across the camera into fog, its lamp outside the frame: the light it shows in
 // the air, what blocks it, what hides it, and the same frame drawn in any order.
 
-const meshes = { cube: Space.box(), floor: Space.plane({ width: 80, height: 80 }) }
+const meshes = { cube: Space.box(), ball: Space.sphere({ radius: 1 }), floor: Space.plane({ width: 80, height: 80 }) }
 const World = spaceSource("World", { meshes, textures: {} })
 
 const drawn = (shot: Space.World | Space.Exposures, width = 160, height = 90) =>
@@ -242,6 +242,39 @@ it.effect.skipIf(!spaceReady)("veils only the light behind each translucent surf
       // Untinted glass behind the beam must not add its light twice.
       const window = { ...pane(-4, { ...glass, ior: 1, thickness: 0.5 }), color: "white" }
       expect(Math.abs((yield* read(window)) - beam)).toBeLessThan(12)
+    }
+  }).pipe(Effect.provide(services)),
+)
+
+it.effect.skipIf(!spaceReady)("frosts a beam behind each pane without blurring the light in front", () =>
+  Effect.gen(function* () {
+    const room = night({
+      camera: { position: [0, 0, 10], target: [0, 0, 0], projection: { kind: "orthographic", height: 4 } },
+      background: "black",
+      sky: { kind: "gradient", shown: false, zenith: "black", horizon: "black", ground: "black" },
+      fog: { color: "black", near: 0, far: 20, scatter: { forward: 0 } },
+      lights: [lamp({ position: [-6, 0, 0], target: [6, 0, 0], angle: 10, range: 24 })],
+    })
+    const pane = (z: number, mesh = "floor"): Space.Thing => ({
+      mesh,
+      position: [0, 0, z],
+      color: "white",
+      shadow: false,
+      material: { transmission: 1, roughness: 1, ior: 1.5, thickness: 0 },
+    })
+    for (const antialias of [true, false]) {
+      const read = (...things: Array<Space.Thing>) => drawn({ ...room, antialias, things }, 321, 181)
+      const beam = yield* read()
+      const behind = yield* read(pane(-4))
+      const front = yield* read(pane(4))
+      const pair = yield* read(pane(-4), pane(4))
+      const curved = yield* read(pane(-4, "ball"))
+      // Just outside the cone, only a pane between camera and light spreads the beam.
+      expect(beam.brightness(160, 64)).toBeLessThan(10)
+      expect(behind.brightness(160, 64)).toBeLessThan(30)
+      expect(front.brightness(160, 64)).toBeGreaterThan(40)
+      expect(pair.brightness(160, 64)).toBeGreaterThan(40)
+      expect(Math.abs(curved.brightness(160, 90) - beam.brightness(160, 90))).toBeLessThan(15)
     }
   }).pipe(Effect.provide(services)),
 )
