@@ -1,8 +1,8 @@
 import { describe, expect, it } from "@effect/vitest"
 import { Effect } from "effect"
-import { limiter, limiting } from "../src/audio/dsp/limiter.ts"
-import { peakOf, point } from "../src/audio/dsp/oversample.ts"
-import { truePeak } from "../src/audio/loudness.ts"
+import { limiter, limiting } from "../src/dsp/limiter.ts"
+import { peakOf, point } from "../src/dsp/oversample.ts"
+import { truePeak } from "../src/loudness.ts"
 import { programme, residue, throughFfmpeg } from "../../../tests/fixtures/through-ffmpeg.ts"
 import { services } from "../../../tests/support.ts"
 

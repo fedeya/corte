@@ -10,7 +10,7 @@ import * as Schema from "effect/Schema"
 import * as Stream from "effect/Stream"
 import type * as Tracer from "effect/Tracer"
 import { type Canvas, type DrawError, type Part, PartError, type Thumbnail } from "../rasterizer.ts"
-import * as Soundtrack from "../../audio/soundtrack.ts"
+import { sampleRate } from "@corte/audio/Signal"
 import { FfmpegUnavailableError } from "@corte/runtime/Ffmpeg"
 import { FrameIndex } from "../../time/frame-index.ts"
 import type * as Film from "../../film/value.ts"
@@ -343,8 +343,6 @@ export const shares = ({ concurrency, encoderCores, pieces, encoder }: RecordOpt
     threads: Math.ceil(encoderCores / encoders),
   }
 }
-
-const { sampleRate } = Soundtrack
 
 // Keep the declared bitrate when copying an encoded track. The movie's edit
 // list counts in samples so it can trim the last AAC packet exactly.

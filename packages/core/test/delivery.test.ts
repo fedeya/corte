@@ -3,7 +3,7 @@ import { Duration, Effect, FileSystem, Path } from "effect"
 import { defaultFont } from "../../../examples/hello-video/settings.ts"
 import { Film, Moment, Movie, Sound, Speech, Video } from "corte-video"
 import { prepare } from "corte-video/Film"
-import * as Loudness from "../src/audio/loudness.ts"
+import * as Loudness from "@corte/audio/Loudness"
 import { services } from "../../../tests/support.ts"
 
 // Delivery loudness: a film's mix brought to the loudness it's delivered at, as BS.1770 measures

@@ -34,7 +34,8 @@ import {
   WrongFrameSizeError,
 } from "./encoding/encode.ts"
 import { diagnostics, FfmpegUnavailableError } from "@corte/runtime/Ffmpeg"
-import * as Meter from "../audio/loudness.ts"
+import { sampleRate } from "@corte/audio/Signal"
+import * as Meter from "@corte/audio/Loudness"
 import * as Measure from "@corte/runtime/Measure"
 import { automatic, clearMargin, Concurrency, defaultConcurrency, platformLoudness, select } from "./plan.ts"
 import * as Rate from "../time/rate.ts"
@@ -232,8 +233,6 @@ export const join = Effect.fn("Movie.join")(function* (
 ) {
   yield* Parts.join(parts, options)
 })
-
-const { sampleRate } = Soundtrack
 
 /**
  * The loudness a film's sound can be delivered at, in LUFS: −14 as video platforms play it, −16 for

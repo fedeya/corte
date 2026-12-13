@@ -6,6 +6,7 @@ import type * as Scope from "effect/Scope"
 import type * as Easing from "./easing.ts"
 import type * as Footage from "./footage.ts"
 import { type Fade, type Level, resolveFade } from "./audio/level.ts"
+import { Hz } from "@corte/audio/Analysis"
 import * as Listening_ from "./audio/listening.ts"
 import type { Filter } from "./audio/mix-filter.ts"
 import { hzOf, isPlayed, listenableOf, stopGroup } from "./audio/playback.ts"
@@ -705,8 +706,8 @@ export const insertScoped = (
  *
  * @category listening
  */
-export const Band = Listening_.Hz
-export type Band = Listening_.Hz
+export const Band = Hz
+export type Band = Hz
 
 /**
  * What the film listens to, as `Mix.listen` gave it, for a view to read with `Cut.level`,
