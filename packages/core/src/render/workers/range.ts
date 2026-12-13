@@ -11,6 +11,7 @@ import * as Movie from "../plan.ts"
 import type * as Process from "./process.ts"
 import * as Rate from "../../time/rate.ts"
 import * as Reuse from "../reuse.ts"
+import * as Trace from "../trace.ts"
 import { Rasterizer } from "../rasterizer.ts"
 // A film's cuts for its pieces: each from a second to four long, cut where a shot starts when
 // that leaves it a second. They depend on the film alone, so every machine writes the same movie.
@@ -55,7 +56,9 @@ export const record = <E>(prepared: Film.Prepared<E>, range: Process.Range, whol
       const starts = new Set(prepared.shots.map((shot) => shot.startFrame - startFrame))
       const [time, keys] = yield* Effect.timed(
         Effect.gen(function* () {
-          if (cache === undefined || format === "gif") return undefined
+          // Segment hits bypass preparation. Only a renderer that already declares
+          // its tracing capability can reuse them before a canvas exists.
+          if (cache === undefined || format === "gif" || !Trace.reports(rasterizer)) return undefined
           const keyOf = yield* cache.keys(prepared.assets)
           const background = Movie.transparent(format) ? undefined : "#000000"
           return yield* Effect.forEach(

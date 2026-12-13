@@ -3,7 +3,6 @@ import * as Tiles from "@corte/core/internal/tiles"
 import { engineOf, layoutText, paddingOf, runMatrix } from "@corte/core/internal/text-lines"
 import { release } from "node:os"
 import * as Context from "effect/Context"
-import * as Duration from "effect/Duration"
 import * as Effect from "effect/Effect"
 import * as Layer from "effect/Layer"
 import * as Option from "effect/Option"
@@ -637,7 +636,7 @@ const prepare = (binding: Binding, assets: Assets.Loaded, onGpu: boolean) =>
                     const span = Effect.withSpan(Measure.drawing.footage, {
                       attributes: { [Measure.name]: node.asset },
                     })
-                    const frame = yield* clip.frameAt(Duration.seconds(node.time)).pipe(span)
+                    const frame = yield* Layers.Trace.frameAt(node.asset, clip, node.time).pipe(span)
                     href = `corte:video:${node.asset}:${frame.index}`
                     rawFrames.set(href, { ...frame, href })
                     frames.set(key, href)
@@ -910,7 +909,7 @@ const prepare = (binding: Binding, assets: Assets.Loaded, onGpu: boolean) =>
       png: (frame) => draw(frame, true),
       record,
     }
-    return canvas
+    return Layers.Trace.reporting(canvas)
   })
 
 const layerFor = (
@@ -920,9 +919,10 @@ const layerFor = (
     Effect.gen(function* () {
       const binding = yield* load()
       const device = yield* select(binding)
-      return Context.make(Rasterizer, {
-        prepare: (assets) => prepare(binding, assets, device.info._tag === "Gpu"),
-      }).pipe(
+      return Context.make(
+        Rasterizer,
+        Layers.Trace.reporting({ prepare: (assets) => prepare(binding, assets, device.info._tag === "Gpu") }),
+      ).pipe(
         Context.add(Device, device),
         Context.add(
           WorkerUrl,

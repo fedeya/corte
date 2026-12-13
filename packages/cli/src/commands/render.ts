@@ -76,7 +76,7 @@ const incremental = Flag.Boolean("incremental").pipe(
     "For a revision of a film rendered before: join the stretches of movie earlier --incremental renders encoded " +
       "whose frames are the same, read back the frames they drew the same, and draw and encode only the rest. " +
       "A frame is the same when its Scene IR, images, fonts, size and renderer are, and its sources of pixels " +
-      "and videos give what they gave. Shader filters must match their bound programs and reach. " +
+      "and videos give what they gave. Shaders must match their programs and inputs. Filters must also match their reach. " +
       "Frames with JavaScript filters are redrawn. The sound is mixed again every time",
   ),
   Flag.withDefault(false),
