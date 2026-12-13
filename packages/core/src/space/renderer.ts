@@ -301,7 +301,7 @@ const prepare = (
       const node = original.node === undefined ? undefined : transforms?.[original.node]
       if (node?.visible === false) return []
       const transform =
-        node === undefined || original.local === undefined ? mesh.scene?.fit : localPlacement(mesh, node)
+        node === undefined || original.local === undefined ? mesh.scene?.fit : localPlacement(mesh, node.matrix)
       const { base, warped } =
         original.local === undefined ? (common ?? warp(staged, skinBase)) : warp(original.local, -1)
       const piece = warped === undefined ? original : { ...original, corners: cornersOf(warped, original.vertices) }
@@ -975,7 +975,13 @@ export const stage = Effect.fnUntraced(function* (
           : {
               local: {
                 mesh: local,
-                rest: () => (localRest ??= restOf(local, localPlacement(mesh, node), modelRest().bounds)),
+                rest: () =>
+                  (localRest ??= restOf(
+                    local,
+                    localPlacement(mesh, node.matrix),
+                    modelRest().bounds,
+                    node.deformationAxes === undefined ? undefined : localPlacement(mesh, node.deformationAxes),
+                  )),
               },
             }),
         vertices:

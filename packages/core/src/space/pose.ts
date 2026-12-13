@@ -78,6 +78,7 @@ export type CheckedPose<P extends Pose> = P &
 
 export interface Posed {
   readonly matrix: ReadonlyMat4
+  readonly deformationAxes?: ReadonlyMat4
   readonly visible: boolean
 }
 
@@ -132,7 +133,15 @@ export const pose = (
     const [sx = 1, sy = 1, sz = 1] = typeof scale === "number" ? [scale, scale, scale] : scale
     const local = mat4.fromRotationTranslationScale(mat4.create(), rotation, [tx, ty, tz], [sx, sy, sz])
     const parent = posed[node.parent]
+    // A part can start at scale zero and open later. Keep its true placement
+    // for sampling, and carry a full set of axes for the field's displacements.
+    let deformationAxes: ReadonlyMat4 | undefined
+    if (sx === 0 || sy === 0 || sz === 0 || parent?.deformationAxes !== undefined) {
+      const axes = mat4.fromRotationTranslationScale(mat4.create(), rotation, [0, 0, 0], [sx || 1, sy || 1, sz || 1])
+      deformationAxes = parent === undefined ? axes : mat4.multiply(axes, parent.deformationAxes ?? parent.matrix, axes)
+    }
     posed.push({
+      ...(deformationAxes === undefined ? {} : { deformationAxes }),
       matrix: parent === undefined ? local : mat4.multiply(mat4.create(), parent.matrix, local),
       visible: parent?.visible !== false && edit?.visible !== false,
     })
@@ -154,7 +163,7 @@ export const paletteOf = (skin: Skin, posed: ReadonlyArray<Posed>): Float32Array
 }
 
 /** gl-matrix uses columns, Space places rows. File fitting follows the pose. */
-export const localPlacement = (mesh: Mesh, { matrix: m }: Posed): M.Affine => {
+export const localPlacement = (mesh: Mesh, m: ReadonlyMat4): M.Affine => {
   const local = [m[0], m[4], m[8], m[12], m[1], m[5], m[9], m[13], m[2], m[6], m[10], m[14]]
   const fit = mesh.scene?.fit
   return fit === undefined ? local : M.compose(fit, local)
@@ -178,6 +187,6 @@ export const nodePlacement = <const P extends Pose>(
         ),
       )
     }
-    const matrix = localPlacement(mesh, node)
+    const matrix = localPlacement(mesh, node.matrix)
     return Result.succeed((point: Vec3) => M.point(matrix, point))
   })

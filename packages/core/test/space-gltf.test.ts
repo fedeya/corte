@@ -2,9 +2,9 @@ import { expect, it } from "@effect/vitest"
 import { Document, Format, WebIO } from "@gltf-transform/core"
 import { EXTMeshoptCompression, KHRDracoMeshCompression } from "@gltf-transform/extensions"
 import { createEncoderModule } from "draco3dgltf"
-import { Effect, FileSystem, Path, Result } from "effect"
+import { Effect, FileSystem, Path, Result, Schema } from "effect"
 import { MeshoptEncoder } from "meshoptimizer"
-import { Space } from "corte-video"
+import { Deform, Space } from "corte-video"
 import { services } from "../../../tests/support.ts"
 import * as MeshFiles from "../src/space/mesh-files.ts"
 import { paletteOf, pose } from "../src/space/pose.ts"
@@ -338,4 +338,41 @@ it.effect.skipIf(!spaceReady)(
       expect(error.reason).toMatchObject({ _tag: "InvalidPartError", at: "things[1].nodes", named: "Typo" })
       expect(error.message).toContain("Base, Hinge, Lid")
     }).pipe(Effect.provide(services)),
+)
+
+it.effect.skipIf(!spaceReady)("keeps local geometry when a deformed model opens from zero scale", () =>
+  Effect.gen(function* () {
+    const { document, node } = square()
+    const pivot = document.createNode("Pivot").setScale([0, 0, 0])
+    document.getRoot().listScenes()[0]?.addChild(pivot.addChild(node))
+    const model = yield* imported(document)
+    const Shift = Deform.field("Shift", { params: Schema.Finite, map: ([x, y, z], by) => [x + by, y, z] })
+    const drawer = yield* source("Reveal", { meshes: { model }, fields: [Shift] })[PrepareId]
+    const draw = Effect.fnUntraced(function* (scale: number, by?: number) {
+      const rgba = new Uint8Array(80 * 80 * 4)
+      yield* drawer.fill(
+        { width: 80, height: 80, rgba },
+        {
+          camera: { position: [0, 0, 6], projection: { kind: "orthographic", height: 4 } },
+          things: [
+            {
+              mesh: "model",
+              color: "#FFFFFF",
+              nodes: { Pivot: { scale } },
+              ...(by === undefined ? {} : { deformation: { name: "Shift", params: by } }),
+            },
+          ],
+        },
+      )
+      return rgba
+    })
+    const open = yield* draw(1)
+    expect(open[4 * (40 * 80 + 25) + 3]).toBe(255)
+    expect(yield* draw(1, 0)).toEqual(open)
+    expect(yield* draw(0, 0)).toEqual(yield* draw(0))
+    const shifted = yield* draw(1, 0.5)
+    expect(shifted[4 * (40 * 80 + 25) + 3]).toBe(0)
+    expect(shifted[4 * (40 * 80 + 65) + 3]).toBe(255)
+    expect(yield* draw(1, 0)).toEqual(open)
+  }).pipe(Effect.provide(services)),
 )

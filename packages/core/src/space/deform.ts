@@ -3,17 +3,19 @@ import * as Result from "effect/Result"
 import type { Mesh, Thing } from "../space.ts"
 import type { Grid, Bounds } from "../deform.ts"
 import { definition, type Registered } from "../scene/deformation.ts"
-import { cross, dot, subtract, unit, point, type Vec } from "./math.ts"
+import { cross, dot, subtract, unit, point, identity, type Vec } from "./math.ts"
 
 const times = ([x, y, z]: Vec, n: number): Vec => [x * n, y * n, z * n]
+const plus = (a: Vec, b: Vec): Vec => [a[0] + b[0], a[1] + b[1], a[2] + b[2]]
 const finite = (value: number) => Number.isFinite(Math.fround(value))
 
-// Mesh files with a skin keep fit separate until after the pose. Evaluate the
-// field in fitted units and take the new position back into bind coordinates.
+// Sample at the fitted rest position. Only displacements and directions need
+// to travel back into local coordinates, even when the rest pose collapses an axis.
 export const restOf = (
   mesh: Mesh,
   placed = mesh.scene?.skin === undefined ? undefined : mesh.scene.fit,
   modelBounds?: Bounds,
+  axes = placed ?? identity,
 ) => {
   const { positions } = mesh
   const at = (i: number): Vec => [positions[3 * i] ?? 0, positions[3 * i + 1] ?? 0, positions[3 * i + 2] ?? 0]
@@ -33,32 +35,18 @@ export const restOf = (
     return { lo, hi, length: hi - lo }
   }
   const bounds = modelBounds ?? { x: axis(0), y: axis(1), z: axis(2) }
-  if (placed === undefined) {
-    return {
-      bounds,
-      at,
-      fit,
-      bind: (p: Vec) => p,
-      step: Math.max(bounds.x.length, bounds.y.length, bounds.z.length) * 1e-5,
-    }
-  }
-  const column = (i: number): Vec => [placed[i] ?? 0, placed[i + 4] ?? 0, placed[i + 8] ?? 0]
+  const column = (i: number): Vec => [axes[i] ?? 0, axes[i + 4] ?? 0, axes[i + 8] ?? 0]
   const x = column(0),
     y = column(1),
-    z = column(2),
-    origin = column(3)
+    z = column(2)
   const a = cross(y, z),
     b = cross(z, x),
     c = cross(x, y)
   const determinant = dot(x, a)
-  const bind = (p: Vec): Vec => {
-    const q = subtract(p, origin)
-    return times([dot(q, a), dot(q, b), dot(q, c)], 1 / determinant)
-  }
-  const step =
-    (Math.max(bounds.x.length, bounds.y.length, bounds.z.length) * 1e-5) /
-    Math.max(Math.hypot(...x), Math.hypot(...y), Math.hypot(...z))
-  return { bounds, at, fit, bind, step }
+  const bind = (v: Vec): Vec => (axes === identity ? v : times([dot(v, a), dot(v, b), dot(v, c)], 1 / determinant))
+  const extent = Math.max(bounds.x.length, bounds.y.length, bounds.z.length)
+  const step = extent === 0 ? 1e-5 : (extent * 1e-5) / Math.max(Math.hypot(...x), Math.hypot(...y), Math.hypot(...z))
+  return { bounds, at, fit, bind, step, x: times(x, step), y: times(y, step), z: times(z, step) }
 }
 
 type Rest = ReturnType<typeof restOf>
@@ -68,15 +56,17 @@ interface Sample {
   readonly y: Vec
   readonly z: Vec
 }
-const continuous = ({ bounds, at, fit, bind, step }: Rest, field: (point: Vec, bounds: Bounds) => Vec) => {
-  const map = (p: Vec) => bind(field(fit(p), bounds))
-  return (index: number): Sample => {
+const continuous =
+  ({ bounds, at, fit, bind, step, x, y, z }: Rest, field: (point: Vec, bounds: Bounds) => Vec) =>
+  (index: number): Sample => {
     const p = at(index)
-    const diff = (a: number, b: number, c: number) =>
-      times(subtract(map([p[0] + a, p[1] + b, p[2] + c]), map([p[0] - a, p[1] - b, p[2] - c])), 0.5 / step)
-    return { position: map(p), x: diff(step, 0, 0), y: diff(0, step, 0), z: diff(0, 0, step) }
+    const center = fit(p)
+    const moved = field(center, bounds)
+    const position = center === p ? moved : plus(p, bind(subtract(moved, center)))
+    const diff = (delta: Vec) =>
+      times(bind(subtract(field(plus(center, delta), bounds), field(subtract(center, delta), bounds))), 0.5 / step)
+    return { position, x: diff(x), y: diff(y), z: diff(z) }
   }
-}
 
 const discrete = ({ bounds }: Rest, { columns, rows, points }: Grid) => {
   const w = bounds.x.length,
