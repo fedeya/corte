@@ -340,6 +340,42 @@ it.effect.skipIf(!spaceReady)(
     }).pipe(Effect.provide(services)),
 )
 
+it.effect.skipIf(!spaceReady)("samples a deformation once per rigid part across its material runs", () =>
+  Effect.gen(function* () {
+    const model = yield* imported(hinged().document)
+    const split = { ...model, surfaces: [{ triangles: 1 }, { triangles: 2 }, { triangles: 1 }] }
+    let samples = 0
+    const Shear = Deform.field("Shear", {
+      params: Schema.Finite,
+      map: ([x, y, z], by) => {
+        samples++
+        return [x + by * y, y, z]
+      },
+    })
+    const drawer = yield* source("Panels", { meshes: { model, split }, fields: [Shear] })[PrepareId]
+    const draw = Effect.fnUntraced(function* (mesh: "model" | "split", visible = true) {
+      const rgba = new Uint8Array(80 * 80 * 4)
+      samples = 0
+      yield* drawer.fill(
+        { width: 80, height: 80, rgba },
+        {
+          camera: { position: [0, 0, 6], projection: { kind: "orthographic", height: 4 } },
+          things: [{ mesh, color: "#FFFFFF", nodes: { Lid: { visible } }, deformation: { name: "Shear", params: 1 } }],
+        },
+      )
+      return { rgba, samples }
+    })
+    const base = yield* draw("split", false)
+    const both = yield* draw("model")
+    // Both nodes reuse the same square, but only the lower one should shift left.
+    expect(base.samples).toBeGreaterThan(0)
+    expect(both.samples).toBe(2 * base.samples)
+    expect(both.rgba[4 * (60 * 80 + 20) + 3]).toBe(255)
+    expect(both.rgba[4 * (40 * 80 + 60) + 3]).toBe(255)
+    expect(yield* draw("split")).toEqual(both)
+  }).pipe(Effect.provide(services)),
+)
+
 it.effect.skipIf(!spaceReady)("keeps local geometry when a deformed model opens from zero scale", () =>
   Effect.gen(function* () {
     const { document, node } = square()

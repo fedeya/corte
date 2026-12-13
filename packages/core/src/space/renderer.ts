@@ -112,6 +112,11 @@ const cornersOf = (part: Mesh, vertices?: ReadonlyArray<number>) => {
   ])
 }
 
+interface Geometry {
+  readonly mesh: Mesh
+  readonly rest: () => ReturnType<typeof restOf>
+}
+
 /**
  * A surface of a mesh, staged as a mesh of its own: its name, what it's made of, the texture of
  * its own it's painted with when a thing names none, or -1, which of its material's numbers its
@@ -120,7 +125,7 @@ const cornersOf = (part: Mesh, vertices?: ReadonlyArray<number>) => {
  */
 interface Piece {
   readonly node?: number
-  readonly local?: { readonly mesh: Mesh; readonly rest: () => ReturnType<typeof restOf> }
+  readonly local?: Geometry
   readonly vertices: ReadonlyArray<number> | undefined
   readonly index: number
   readonly name?: string
@@ -133,11 +138,9 @@ interface Piece {
   readonly corners: ReadonlyArray<M.Vec>
 }
 
-interface Staged {
+interface Staged extends Geometry {
   readonly restPose: ReadonlyArray<Posed> | undefined
-  readonly rest: () => ReturnType<typeof restOf>
   readonly fields: ReadonlyArray<Registered>
-  readonly mesh: Mesh
   /** Its surfaces, each staged as a mesh of its own, with what it's made of. */
   readonly pieces: ReadonlyArray<Piece>
   /** Its surfaces' names, as a thing's `materials` name them. */
@@ -268,8 +271,12 @@ const prepare = (
       skinBase = frame.palette.length / 16
       for (const value of paletteOf(mesh.scene.skin, transforms)) frame.palette.push(value)
     }
-    const warp = (geometry: Pick<Staged, "mesh" | "rest">, base: number) => {
+    // runsOf keeps a part's surfaces together. Its staged geometry identifies
+    // the owner even when two nodes use the same primitive at different places.
+    let last: { geometry: Geometry; base: number; warped: Mesh } | undefined
+    const warp = (geometry: Geometry, base: number) => {
       if (thing.deformation === undefined) return { base, warped: undefined }
+      if (last?.geometry === geometry) return last
       const moved = deform(
         geometry.mesh,
         geometry.rest(),
@@ -281,7 +288,8 @@ const prepare = (
           throw invalid(here, "deformation", name, reason)
         },
       )
-      return { base: moved.base, warped: { ...geometry.mesh, positions: moved.positions } }
+      last = { geometry, base: moved.base, warped: { ...geometry.mesh, positions: moved.positions } }
+      return last
     }
     const common = mesh.scene === undefined || mesh.scene.skin !== undefined ? warp(staged, skinBase) : undefined
     const named = thing.materials ?? {}
@@ -915,6 +923,22 @@ export const stage = Effect.fnUntraced(function* (
     let rest: ReturnType<typeof restOf> | undefined
     const modelRest = () => (rest ??= restOf(mesh))
     const restPose = mesh.scene === undefined ? undefined : Result.getOrThrow(pose(mesh, {}, name))
+    // Every material run of a rigid part samples the same fitted rest vertices.
+    const locals = mesh.scene?.parts.map(({ local, node }) => {
+      const placed = restPose?.[node]
+      if (local === undefined || placed === undefined) return undefined
+      let localRest: ReturnType<typeof restOf> | undefined
+      return {
+        mesh: local,
+        rest: () =>
+          (localRest ??= restOf(
+            local,
+            localPlacement(mesh, placed.matrix),
+            modelRest().bounds,
+            placed.deformationAxes === undefined ? undefined : localPlacement(mesh, placed.deformationAxes),
+          )),
+      }
+    })
     let partIndex = 0
     for (const run of runs.success) {
       const parts = mesh.scene?.parts
@@ -964,26 +988,10 @@ export const stage = Effect.fnUntraced(function* (
         (finish >= 0 ? Finish.roughness | Finish.metalness : 0) |
         (coat >= 0 ? Finish.coat : 0) |
         (coatRoughness >= 0 ? Finish.coatRoughness : 0)
-      // Evaluate a field in the fitted rest model, across material boundaries.
-      // Then the sampled node placement carries those deformed local points.
-      const node = part === undefined ? undefined : restPose?.[part.node]
-      let localRest: ReturnType<typeof restOf> | undefined
+      const geometry = locals?.[partIndex]
       const entry: Piece = {
         ...(part === undefined ? {} : { node: part.node }),
-        ...(local === undefined || node === undefined
-          ? {}
-          : {
-              local: {
-                mesh: local,
-                rest: () =>
-                  (localRest ??= restOf(
-                    local,
-                    localPlacement(mesh, node.matrix),
-                    modelRest().bounds,
-                    node.deformationAxes === undefined ? undefined : localPlacement(mesh, node.deformationAxes),
-                  )),
-              },
-            }),
+        ...(geometry === undefined ? {} : { local: geometry }),
         vertices:
           piece === local || piece === mesh || (local === undefined && mesh.scene?.skin !== undefined)
             ? undefined
