@@ -1,0 +1,29 @@
+{
+  "name": "@corte/audio",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "sideEffects": false,
+  "exports": {
+    "./Analysis": "./src/analysis.ts",
+    "./Compressor": "./src/dsp/compressor.ts",
+    "./Dynamics": "./src/dsp/dynamics.ts",
+    "./Filters": "./src/dsp/filters.ts",
+    "./Inserts": "./src/inserts.ts",
+    "./Limiter": "./src/dsp/limiter.ts",
+    "./Loudness": "./src/loudness.ts",
+    "./Modulation": "./src/dsp/modulation.ts",
+    "./Native": "./src/native.ts",
+    "./Oversample": "./src/dsp/oversample.ts",
+    "./Pan": "./src/dsp/pan.ts",
+    "./Pitch": "./src/dsp/pitch.ts",
+    "./Reverb": "./src/dsp/reverb.ts",
+    "./Signal": "./src/signal.ts",
+    "./Synth": "./src/synth.ts"
+  },
+  "dependencies": {
+    "@corte/runtime": "workspace:*",
+    "effect": "4.2.0",
+    "fft.js": "4.0.4"
+  }
+}

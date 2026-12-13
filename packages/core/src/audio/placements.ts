@@ -1,10 +1,11 @@
+import { sampleRate as mixRate } from "@corte/audio/Signal"
 import * as Duration from "effect/Duration"
 import type * as Captions from "../captions.ts"
 import type { Spec } from "../film/value.ts"
 import * as Moment from "../moment.ts"
 import * as Rate from "../time/rate.ts"
-import type { Convolve } from "./dsp/reverb.ts"
-import type { Channels } from "./dsp/filters.ts"
+import type { Convolve } from "@corte/audio/Reverb"
+import type { Channels } from "@corte/audio/Filters"
 import { reachOf, resamplePart, resamplesInParts } from "@corte/runtime/Resample"
 import type { Bus, Clip, Curve, Mixing, Strip, Strips } from "./soundtrack.ts"
 import * as Soundtrack from "./soundtrack.ts"
@@ -29,7 +30,7 @@ import {
   type Timing,
   voiceTarget,
 } from "../film/timing.ts"
-import * as Synth from "./synth.ts"
+import * as Synth from "@corte/audio/Synth"
 import { read } from "@corte/runtime/Wav"
 
 // What a film's timeline plays, as the mix takes it: every placement of a sound rendered on its own,
@@ -48,8 +49,8 @@ interface Pass {
 export const passOf = (sound: Sound.Sound): Pass => {
   const { source } = sound
   if (source._tag === "Samples") return { rate: source.sampleRate, channels: source.channels }
-  const seconds = Math.max(1 / Synth.sampleRate, Duration.toSeconds(sound.length))
-  return { rate: Synth.sampleRate, channels: [Synth.samples(seconds, source.render, source.seed)] }
+  const seconds = Math.max(1 / mixRate, Duration.toSeconds(sound.length))
+  return { rate: mixRate, channels: [Synth.samples(seconds, source.render, source.seed)] }
 }
 
 /**
@@ -114,7 +115,7 @@ const busesFor = (timing: Pick<Timing, "changes" | "strips">) => {
     const group =
       routed === undefined || placed.groupStop === undefined
         ? routed
-        : { ...routed, stop: Moment.toSample(placed.groupStop.at, Soundtrack.sampleRate) }
+        : { ...routed, stop: Moment.toSample(placed.groupStop.at, mixRate) }
     return { ...(voice === undefined ? {} : { voice }), ...(group === undefined ? {} : { group }) }
   }
 }
@@ -244,7 +245,7 @@ type Released = Extract<Problem, { _tag: "MuteReleased" }>
 // processing order as the mixer, up to the fader being checked. A group's reverb can
 // outlast its input, but it cannot make an earlier change to the voice audible.
 const ringing = (until: Moment.Moment, filters: Clip["filters"]) =>
-  filters.length === 0 ? until : Moment.add(until, Duration.seconds(Soundtrack.ringOf(filters) / Soundtrack.sampleRate))
+  filters.length === 0 ? until : Moment.add(until, Duration.seconds(Soundtrack.ringOf(filters) / mixRate))
 
 const throughStrip = (start: Moment.Moment, end: Moment.Moment, strip: Strip | undefined) => {
   if (strip === undefined) return end
@@ -404,7 +405,7 @@ const soundtrackAt = (
     passes.set(sound.name, pass)
     return pass
   }
-  const samplesAt = (frame: number) => Rate.firstSample(frame, Soundtrack.sampleRate, fps)
+  const samplesAt = (frame: number) => Rate.firstSample(frame, mixRate, fps)
   const strips = stripsOf(timing)
   const buses = busesFor(timing)
   const planned: Array<Planned> = []
@@ -433,7 +434,7 @@ const soundtrackAt = (
     const { nest: name, ...clip } = placed
     const asSound = (role: Role): Placed => ({ ...clip, sound: name, role, loop: false })
     const { video, total } = nestVideo(nest.timing, fps)
-    const stem = (pieces: ReadonlyArray<Soundtrack.Piece>) => ({ rate: Soundtrack.sampleRate, length: total, pieces })
+    const stem = (pieces: ReadonlyArray<Soundtrack.Piece>) => ({ rate: mixRate, length: total, pieces })
     const reading = readingOf(asSound("dialogue"), stem([]), timing.end, fps)
     return reading === undefined ? [] : [{ index, name, nest, video, asSound, stem, reading, filters: placed.filters }]
   })
@@ -508,9 +509,7 @@ const nestVideo = (timing: Timing, fps: Moment.FrameRate) => {
 
 /** How many samples of the mix's rate a clip lasts, resampled to it as the mix resamples it. */
 const sizeOf = (reading: Reading) =>
-  reading.rate === Soundtrack.sampleRate
-    ? reading.length
-    : Math.round((reading.length * Soundtrack.sampleRate) / reading.rate)
+  reading.rate === mixRate ? reading.length : Math.round((reading.length * mixRate) / reading.rate)
 
 /** A clip made whole, at its own rate, from the frame it starts on: as the film's own are. */
 const wholeOf = ({ reading, clip }: Planned): Clip => ({
@@ -528,9 +527,9 @@ const inputOf = (reading: Reading, span: Soundtrack.Span, samplesAt: (frame: num
   const at = samplesAt(reading.startFrame)
   const [start, end] = [Math.max(0, span.start - at), Math.min(sizeOf(reading), span.end - at)]
   if (end <= start) return []
-  if (reading.rate === Soundtrack.sampleRate) return [{ start, end, output: { start, end } }]
-  const reach = reachOf(reading.rate, Soundtrack.sampleRate) + 2
-  const ratio = reading.rate / Soundtrack.sampleRate
+  if (reading.rate === mixRate) return [{ start, end, output: { start, end } }]
+  const reach = reachOf(reading.rate, mixRate) + 2
+  const ratio = reading.rate / mixRate
   return [
     {
       start: Math.max(0, Math.floor(start * ratio) - reach),
@@ -553,14 +552,14 @@ const partsOf = (
   fps: Moment.FrameRate,
 ): ReadonlyArray<Clip> | undefined => {
   if (spans.length === 0) return []
-  if (!resamplesInParts(reading.rate, Soundtrack.sampleRate)) return undefined
+  if (!resamplesInParts(reading.rate, mixRate)) return undefined
   const at = samplesAt(reading.startFrame)
   return spans.flatMap((span) =>
     inputOf(reading, span, samplesAt).flatMap(({ start, end, output }) => {
       const channels =
-        reading.rate === Soundtrack.sampleRate
+        reading.rate === mixRate
           ? reading.fill(start, end)
-          : resamplePart(reading.fill(start, end), reading.rate, Soundtrack.sampleRate, {
+          : resamplePart(reading.fill(start, end), reading.rate, mixRate, {
               at: start,
               start: output.start,
               count: output.end - output.start,
@@ -568,14 +567,14 @@ const partsOf = (
       if (channels === undefined) return []
       // From the frame its first sample falls in, the rest of the frame in silence.
       const first = at + output.start
-      const startFrame = Rate.frameOfSample(first, Soundtrack.sampleRate, fps)
+      const startFrame = Rate.frameOfSample(first, mixRate, fps)
       const lead = first - samplesAt(startFrame)
       const led = channels.map((samples) => {
         const out = new Float32Array(lead + samples.length)
         out.set(samples, lead)
         return out
       })
-      return [{ ...clip, channels: led, sampleRate: Soundtrack.sampleRate, startFrame }]
+      return [{ ...clip, channels: led, sampleRate: mixRate, startFrame }]
     }),
   )
 }

@@ -16,6 +16,7 @@ const decodeManifest = Schema.decodeSync(
 const sourcePaths = Object.fromEntries(
   [
     "assets",
+    "audio",
     "shapes",
     "core",
     "effects",

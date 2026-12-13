@@ -3,7 +3,7 @@ import * as Predicate from "effect/Predicate"
 import * as Schema from "effect/Schema"
 import { type NativeConvolve, nativeConvolution } from "./dsp/reverb.ts"
 import * as Native from "@corte/runtime/Native"
-import type { AddSamples } from "./soundtrack.ts"
+import type { AddSamples } from "./signal.ts"
 import type { StereoPcm16 } from "@corte/runtime/Wav"
 
 const decode = Schema.decodeUnknownEffect(

@@ -1,3 +1,4 @@
+import { sampleRate as mixRate } from "@corte/audio/Signal"
 import * as Effect from "effect/Effect"
 import * as Exit from "effect/Exit"
 import * as Fiber from "effect/Fiber"
@@ -6,13 +7,13 @@ import * as Path from "effect/Path"
 import * as Stream from "effect/Stream"
 import { audioArgs, encoderError, FfmpegFailedError, logOf, UnsupportedFormatError } from "./encode.ts"
 import { media } from "@corte/assets/internal/loader"
-import * as Meter from "../../audio/loudness.ts"
+import * as Meter from "@corte/audio/Loudness"
 import { diagnostics, FfmpegUnavailableError, spawn } from "@corte/runtime/Ffmpeg"
-import type { Convolve } from "../../audio/dsp/reverb.ts"
+import type { Convolve } from "@corte/audio/Reverb"
 import { soundtrack as clipsOf } from "../../audio/placements.ts"
 import * as Film from "../../film/value.ts"
 import { formatOf } from "../plan.ts"
-import * as NativeAudio from "../../audio/native.ts"
+import * as NativeAudio from "@corte/audio/Native"
 import { pcm16, read, samples16 } from "@corte/runtime/Wav"
 import type { Delivery, Span, Written } from "../movie.ts"
 import * as Output from "../output.ts"
@@ -61,7 +62,7 @@ const soundtrack = Effect.fnUntraced(function* <E>(prepared: Film.Prepared<E>, o
   const audio = yield* mix(prepared, options)
   return audio === undefined
     ? undefined
-    : { bytes: pcm16(audio.channels, Soundtrack.sampleRate, audio.stereo), trigger: audio.trigger }
+    : { bytes: pcm16(audio.channels, mixRate, audio.stereo), trigger: audio.trigger }
 })
 
 export const wav = <E>(prepared: Film.Prepared<E>, options: MixOptions) =>
@@ -195,7 +196,7 @@ export const start = Effect.fnUntraced(function* <E>(
         "-f",
         "s16le",
         "-ar",
-        String(Soundtrack.sampleRate),
+        String(mixRate),
         "-ac",
         String(audio.channels.length),
         "-i",
@@ -214,7 +215,7 @@ export const start = Effect.fnUntraced(function* <E>(
 // Measure the exact movie that will be published, including on every retry.
 const measure = Effect.fnUntraced(function* (temporary: string) {
   const decoded = yield* (yield* media)
-    .samples(temporary, { channels: 2, sampleRate: Soundtrack.sampleRate, video: true })
+    .samples(temporary, { channels: 2, sampleRate: mixRate, video: true })
     .pipe(
       Effect.mapError((cause) =>
         encoderError(

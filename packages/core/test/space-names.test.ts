@@ -49,6 +49,31 @@ const Field = Space.view({
     const wrongNode = { nodes: { Lid: { visible: true, translation: [0, 1, 2] } } }
     // @ts-expect-error The animation setter checks extracted values too.
     h.mesh(cow).animation(wrongClip.animation)
+    const blend = [
+      { clip: "Walk", time: 0, weight: 0.5 },
+      { clip: "Run", time: 1 },
+    ]
+    const wrongBlend = [...blend, wrongClip.animation]
+    const badLayer = { Arm: { animation: wrongBlend } }
+    h.mesh(cow)
+      .animation(blend)
+      .nodes({ Arm: { animation: blend } })
+      .nodes({ Arm: { animation: undefined } })
+    h.mesh(cow)
+      .animation([])
+      .pose({ animation: blend, nodes: { Arm: { animation: blend } } })
+    // @ts-expect-error Every sample takes loop, including those in extracted arrays.
+    h.mesh(cow).animation(wrongBlend)
+    // @ts-expect-error Reject a misspelled weight.
+    h.mesh(cow).animation([{ clip: "Walk", time: 0, wieght: 1 }])
+    // @ts-expect-error Reject extra properties in node layers too.
+    h.mesh(cow).nodes(badLayer)
+    // @ts-expect-error Shared poses check every layer.
+    h.mesh(cow).pose({ nodes: badLayer })
+    // @ts-expect-error Shared poses cannot clear a layer with undefined.
+    h.mesh(cow).pose({ nodes: { Arm: { animation: undefined } } })
+    // @ts-expect-error Projection takes exactly the same animation as the builder.
+    Space.nodePlacement(cow, "Arm", { animation: wrongBlend })
     // @ts-expect-error The node setter checks each node's fields.
     h.mesh(cow).nodes(wrongNode.nodes)
     // @ts-expect-error Sampling a clip requires a time.

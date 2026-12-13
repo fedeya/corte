@@ -2,7 +2,7 @@ import * as Span from "@corte/runtime/Span"
 import * as Duration from "effect/Duration"
 import * as Option from "effect/Option"
 import * as Schema from "effect/Schema"
-import * as Meter from "./loudness.ts"
+import * as Meter from "@corte/audio/Loudness"
 import {
   inRange,
   type Level,

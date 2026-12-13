@@ -59,6 +59,9 @@ export const frame = Command.make(
       const drawings = layout.flatMap(({ node, drawings }) =>
         (drawings ?? []).map(({ on, ...drawing }) => ({ node, ...drawing, on: on.map((at) => `${node}.${at}`) })),
       )
+      const animations = layout.flatMap(({ node, animations }) =>
+        (animations ?? []).map(({ at, ...clip }) => ({ node: `${node}.${at}`, ...clip })),
+      )
       const morphs = layout.flatMap(({ node, morphs }) =>
         (morphs ?? []).map(({ at, ...part }) => ({ node: `${node}.${at}`, ...part })),
       )
@@ -89,6 +92,16 @@ export const frame = Command.make(
       const { crop, scale } = focused ?? {}
       const { width, height } = picture
       const facts = stillFacts(still.format, drawn)
+      const clipLines = animations.map(({ node, copies, root, clip, time, weight, matchedTracks }) =>
+        [
+          node,
+          ...(root === undefined ? [] : [root]),
+          ...(copies === 1 ? [] : [`${copies} copies`]),
+          `${clip} at ${Number(time.toPrecision(6))}s`,
+          `weight ${Number(weight.toPrecision(6))}`,
+          `${matchedTracks} matching ${matchedTracks === 1 ? "track" : "tracks"}`,
+        ].join(" · "),
+      )
       const morphLines = morphs.map(({ node, name, visible, copies, targets }) =>
         [
           node,
@@ -110,6 +123,7 @@ export const frame = Command.make(
           ...(batches.length === 0 ? {} : { batches }),
           ...(shapes.length === 0 ? {} : { shapes }),
           ...(drawings.length === 0 ? {} : { drawings }),
+          ...(animations.length === 0 ? {} : { animations }),
           ...(morphs.length === 0 ? {} : { morphs }),
           ...(crop === undefined ? {} : { focus: { views: names, crop, scale } }),
           ...(took === undefined
@@ -149,6 +163,7 @@ export const frame = Command.make(
               `${as === "normalMap" ? "relief" : "color"} of ${on.join(", ")}`,
             ].join(" · "),
           ),
+          ...clipLines,
           ...morphLines,
           ...(crop === undefined
             ? []
@@ -188,6 +203,7 @@ export const frame = Command.make(
             height,
             written: yield* written(output),
             warnings: facts.warnings,
+            animations: clipLines,
             morphs: morphLines,
             ...(took === undefined ? {} : { measure: took }),
           }

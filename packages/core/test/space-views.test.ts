@@ -623,6 +623,8 @@ it.effect("composes animation and node setters with reusable poses without chang
           opened.nodes({ Hinge: { rotation: undefined }, Base: undefined }),
           closed.animation(undefined).nodes({ Hinge: { position: undefined } }),
           h.mesh(model),
+          closed.nodes({ Hinge: { animation: [animation] } }).nodes({ Hinge: { animation: undefined } }),
+          opened.animation([animation, animation]).animation(animation),
         )
       },
     })
@@ -631,7 +633,9 @@ it.effect("composes animation and node setters with reusable poses without chang
     const screen = scene.root.children[0]
     if (screen?._tag !== "Pixels") return yield* Effect.die("Expected a world")
     const world = yield* Schema.decodeUnknownEffect(Space.World)(screen.params)
-    const [direct, combined, mixed, original, released, reset, plain] = world.things
+    const [direct, combined, mixed, original, released, reset, plain, inherited, replaced] = world.things
+    expect(inherited).toEqual(original)
+    expect(replaced).toEqual(direct)
     expect(released && "nodes" in released && released.nodes).toEqual({ Hinge: { position: [1, 0, 0] } })
     expect(released && "animation" in released && released.animation).toEqual({ clip: "Close", time: 1 })
     expect(reset).toEqual(plain)

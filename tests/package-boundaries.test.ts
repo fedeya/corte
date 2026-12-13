@@ -46,7 +46,8 @@ const upstreamOf = (folder: string) => {
     case "shapes":
       return []
     case "core":
-      return ["runtime", "shapes", "assets"]
+      return ["runtime", "shapes", "assets", "audio"]
+    case "audio":
     case "assets":
       return ["runtime"]
     case "speech":
@@ -107,12 +108,13 @@ it.effect("keeps Runtime and Shapes independent and checks each package’s allo
     const packages = path.resolve(import.meta.dirname, "../packages")
     const published = yield* manifest("corte")
     const violations: Array<string> = []
-    for (const folder of ["runtime", "shapes", ...libraries]) {
+    for (const folder of ["runtime", "shapes", "audio", ...libraries]) {
       const owner = yield* manifest(folder)
       const allowed = new Set<string>()
       const upstream = upstreamOf(folder)
       for (const dependency of Object.keys(owner.dependencies)) {
         if (dependency === "wawoff2" || dependency === "image-size") expect(folder).toBe("assets")
+        if (dependency === "fft.js") expect(folder).toBe("audio")
         if (dependency === "earcut") expect(folder).toBe("geometry")
         if (dependency.startsWith("@openbone/")) expect(folder).toBe("rigging")
         if (!dependency.startsWith("@corte/")) continue
@@ -136,7 +138,7 @@ it.effect("keeps Runtime and Shapes independent and checks each package’s allo
             continue
           }
           if (key === "." || key.startsWith("./internal/")) continue
-          if (name === "runtime" || name === "shapes" || Object.hasOwn(published.exports, key)) {
+          if (name === "runtime" || name === "shapes" || name === "audio" || Object.hasOwn(published.exports, key)) {
             allowed.add(dependency + key.slice(1))
           }
         }
@@ -156,6 +158,8 @@ it.effect("keeps Runtime and Shapes independent and checks each package’s allo
             if (allowed.has(fileName)) continue
           } else if (fileName === "wawoff2" || fileName === "image-size") {
             if (folder === "assets" && Object.hasOwn(owner.dependencies, fileName)) continue
+          } else if (fileName === "fft.js") {
+            if (folder === "audio" && Object.hasOwn(owner.dependencies, fileName)) continue
           } else if (fileName === "earcut") {
             if (folder === "geometry" && Object.hasOwn(owner.dependencies, fileName)) continue
           } else if (fileName.startsWith("@openbone/")) {
@@ -320,6 +324,26 @@ it.effect("imports filmmaking primitives without bringing in providers, creative
           file.includes("/node_modules/wawoff2/"),
       ),
     ).toEqual([])
+  }).pipe(Effect.provide(services)),
+)
+
+it.effect("processes and measures samples without loading a film or renderer", () =>
+  Effect.gen(function* () {
+    const audio = yield* manifest("audio")
+    const core = yield* manifest("core")
+    const cli = yield* manifest("cli")
+    for (const consumer of [core, cli]) expect(consumer.dependencies["@corte/audio"]).toBe("workspace:*")
+    expect(core.exports).not.toHaveProperty("./internal/listening")
+    expect(core.exports).not.toHaveProperty("./internal/loudness")
+    const entries = Object.values(audio.exports).map((file) => "./packages/audio/" + file.slice(2))
+    const files = yield* loaded(entries)
+    for (const entry of entries) {
+      expect(
+        files.some((file) => file.endsWith(entry.slice(1))),
+        entry,
+      ).toBe(true)
+    }
+    expect(files.filter((file) => /\/packages\/(core|cli|assets|skia|corte|kit)\/src\//.test(file))).toEqual([])
   }).pipe(Effect.provide(services)),
 )
 

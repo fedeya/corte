@@ -3,7 +3,7 @@ import type { Clip } from "./soundtrack.ts"
 import * as Soundtrack from "./soundtrack.ts"
 import { type Played, soundtrack } from "./placements.ts"
 import { framesBefore } from "../time/frames.ts"
-import { bandOf, type HeardById, hear } from "./listening.ts"
+import { type HeardById, hear } from "./listening.ts"
 import { type Listened, targetKey, type Timing } from "../film/timing.ts"
 
 // What a cut listens to, analysed: the clips the mix plays, the ones each listening hears summed as
@@ -64,7 +64,7 @@ const analyse = (played: Played, fps: Moment.FrameRate): HeardById => {
         ? (mixed ??= Soundtrack.mix({ clips, video, strips }))
         : Soundtrack.summed({ clips: clips.filter(hears(listened.of)), video, strips })
     const { hz } = listened
-    heard[listened.id] = hear(hz === undefined ? channels : bandOf(channels, hz), { frames, fps, hz })
+    heard[listened.id] = hear(channels, { frames, fps, hz })
   }
   return heard
 }

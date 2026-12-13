@@ -9,6 +9,7 @@
   },
   "dependencies": {
     "@corte/assets": "workspace:*",
+    "@corte/audio": "workspace:*",
     "@corte/core": "workspace:*",
     "@corte/runtime": "workspace:*",
     "@corte/skia": "workspace:*",

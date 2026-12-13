@@ -877,7 +877,7 @@ export const open = (seconds: number) =>
     .nodes({ Keyboard: { visible: false } })
 ```
 
-A node edit replaces just the fields it names after the clip plays. Position is relative to the parent in the file's units, before sizing. Rotation is in degrees around x, then y, then z. Hiding a node hides its descendants too. Calling `.animation` again replaces the whole clip sample, including the loop setting. Repeated `.nodes` calls merge edits by name and field.
+A node edit replaces just the fields it names after the clip plays. Position is relative to the parent in the file's units, before sizing. Rotation is in degrees around x, then y, then z. Hiding a node hides its descendants too. Calling `.animation` again replaces the whole selection of clips and their settings. Repeated `.nodes` calls merge edits by name and field.
 
 To let the clip control a joint again, use `.nodes({ Head: { rotation: undefined } })`. This clears the rotation and keeps any other edits. Use `.nodes({ Head: undefined })` to clear every edit on that node, or `.animation(undefined)` to remove the clip and keep node edits.
 
@@ -898,7 +898,18 @@ export const open = (model: Space.Mesh, seconds: number) => {
 }
 ```
 
-Load the mesh once with `yield* Space.read(file)` in the timeline. Inspect `mesh.scene?.nodes` for names and parents and `mesh.scene?.clips` for clip names and durations. Unnamed nodes and duplicate names get distinct keys. A missing name gives an `InvalidPartError` with the available keys. The point returned above is in the fitted model. Use `Space.placement` for its enclosing transforms before projecting it into the frame.
+When the timeline needs the mesh itself, read the file in a layer before film time starts. Provide the layer with `Film.provide(laptopLayer)` and use `const mesh = yield* Laptop` in the timeline.
+
+```ts
+import { Space } from "corte-video"
+import { Context, Layer } from "effect"
+
+export class Laptop extends Context.Service<Laptop, Space.Mesh>()("film/Laptop") {}
+const file = Space.file(new URL("./laptop.glb", import.meta.url))
+export const laptopLayer = Layer.effect(Laptop, Space.read(file))
+```
+
+Inspect `mesh.scene?.nodes` for names and parents and `mesh.scene?.clips` for clip names and durations. Unnamed nodes and duplicate names get distinct keys. A missing name gives an `InvalidPartError` with the available keys. The point returned above is in the fitted model. Use `Space.placement` for its enclosing transforms before projecting it into the frame.
 
 For playback alone, give the file directly to the view.
 
@@ -924,6 +935,39 @@ export const Walk = Video.view({ name: "Walk", view: h => h.space(Fox(h, {})) })
 ```
 
 Base color textures and normal maps come with the model, and its tangents when the file has them; without them, Space makes them as MikkTSpace does, as Blender bakes its maps. A normal map or a metal and roughness texture laid by a second set of texture coordinates (`texCoord` above 0) isn't read. Meshes compressed with Draco or meshopt are read, and textures in PNG, JPEG or WebP, in the file or beside it; KTX2 textures aren't. A file that can't be read fails with a `SpaceError` that says what's wrong.
+
+### Mixing clips and layering a gesture
+
+A character speeds up from a walk to a run and waves without breaking stride. Give each clip its own time in seconds and a weight from 0 to 1. Put the wave on the arm so its tracks for the legs have no effect.
+
+```ts
+import { Space } from "corte-video"
+
+export const performance = (model: Space.Mesh, time: number, run: number, waveTime: number) => {
+  const pose: Space.Pose = {
+    animation: [
+      { clip: "Walk", time, weight: 1 - run },
+      { clip: "Run", time, weight: run },
+    ],
+    nodes: {
+      RightArm: { animation: { clip: "Wave", time: waveTime, loop: false } },
+      Face: { morphs: { Smile: 0.8 } },
+    },
+  }
+  return {
+    actor: Space.tags.mesh(model).pose(pose),
+    hand: Space.nodePlacement(model, "RightHand", pose),
+  }
+}
+```
+
+For the model alone, pass the list directly to `.animation([...])` and put the arm layer in `.nodes({ RightArm: { animation: { clip: "Wave", time } } })`. The clips can start at different times or sample the same action twice. Each loops unless you set `loop: false` to hold its endpoints. To line up footsteps in cycles of different lengths, multiply a shared fraction of the cycle by each clip's duration.
+
+Space mixes translation, rotation, scale and morph weights separately for each node. Only clips with a track for that channel count. A missing weight means 1. If two clips each have weight 1, they contribute equally where both have a track. If only one has a track and its weight is 0.3, the underlying pose contributes 0.7. Rotations take the shortest arc in list order. Each new rotation takes its share of the weight so far, then the underlying rotation fills any remainder.
+
+The whole model starts at rest. Each node layer uses the result so far as its underlying pose and affects that node and its descendants. A hand layer applies after an arm layer regardless of the order you wrote the edits. Explicit transforms and morph edits apply last. An empty list leaves the underlying pose unchanged. Release the arm layer on a builder with `.nodes({ RightArm: { animation: undefined } })`.
+
+Check `animations` in `corte frame --json` or the corresponding layout entry in `Movie.inspect`. Each occurrence reports its clip, sampled time after looping or holding, requested weight, optional subtree root and number of matching tracks in the first shutter sample. Zero matches means the clip has no tracks in that subtree. Counts include tracks suppressed by zero weight or later edits. A misspelled clip name fails even at zero weight.
 
 ### Directing expressions and other shape keys
 

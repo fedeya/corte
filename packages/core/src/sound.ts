@@ -13,7 +13,8 @@ import { resample } from "@corte/runtime/Resample"
 import { passOf } from "./audio/placements.ts"
 import * as Files from "./assets/files.ts"
 import { sameFile } from "@corte/assets/internal/files"
-import * as Listening from "./audio/listening.ts"
+import * as Analysis from "@corte/audio/Analysis"
+import { sampleRate as mixRate } from "@corte/audio/Signal"
 import { rangeOf, rateOf, type Range, type ExactOptions } from "./film/play-range.ts"
 import * as Span from "@corte/runtime/Span"
 import { InvalidValueError, type Role } from "./film/timing.ts"
@@ -376,7 +377,7 @@ export interface Playing<in P extends string = never> {
    * `to`, fails with `Film.InvalidValueError`. Cut on them: `yield* Film.until(onsets[0])`.
    */
   readonly onsets: (options?: {
-    readonly hz?: Listening.Hz | undefined
+    readonly hz?: Analysis.Hz | undefined
   }) => Effect.Effect<ReadonlyArray<Moment.Moment>, InvalidValueError>
 }
 
@@ -593,11 +594,11 @@ const ownOnsets = new WeakMap<Sound, Map<string, ReadonlyArray<number>>>()
 
 const onsetsPlaced = Effect.fnUntraced(function* (
   sound: Sound,
-  hz: Listening.Hz | undefined,
+  hz: Analysis.Hz | undefined,
   start: Moment.Moment,
   clip: Range,
 ) {
-  const range = hz === undefined ? Listening.audible : yield* Playback.hzOf("sound", hz)
+  const range = hz === undefined ? Analysis.audible : yield* Playback.hzOf("sound", hz)
   const { rate } = clip
   const key = `${rate} ${range.from}-${range.to}`
   const known = ownOnsets.get(sound) ?? new Map<string, ReadonlyArray<number>>()
@@ -607,9 +608,8 @@ const onsetsPlaced = Effect.fnUntraced(function* (
     // Heard as it plays, at its rate, so `hz` means what it does to `Mix.listen`; then in its own seconds.
     const pass = passOf(sound)
     const played = pass.rate * rate
-    const atRate =
-      played === Listening.sampleRate ? pass.channels : resample(pass.channels, played, Listening.sampleRate)
-    seconds = Listening.onsetsOf(Listening.bandOf(atRate, range), range).map((second) => second * rate)
+    const atRate = played === mixRate ? pass.channels : resample(pass.channels, played, mixRate)
+    seconds = Analysis.onsetsOf(atRate, range).map((second) => second * rate)
     known.set(key, seconds)
   }
   return seconds

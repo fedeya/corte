@@ -1,4 +1,4 @@
-import * as Meter from "@corte/core/internal/loudness"
+import * as Meter from "@corte/audio/Loudness"
 import * as Screen from "../screen.ts"
 import * as Tui from "../tui.ts"
 import { header } from "./parts.ts"
