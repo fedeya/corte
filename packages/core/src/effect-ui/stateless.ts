@@ -2,7 +2,7 @@ import type * as Component from "effect/ui/Component"
 import * as View from "effect/ui/View"
 import * as Schema from "effect/Schema"
 import * as DrawnBy from "../internal/drawn-by.ts"
-import type { Drawn } from "./elements.ts"
+import type { NonText } from "./elements.ts"
 import type { ViewReads } from "./vocabulary.ts"
 type Empty = Record<never, never>
 export const viewProp = "corte/view"
@@ -14,7 +14,7 @@ export const stateless = <
   Props,
   Sl extends string,
   SR extends ViewReads,
-  C extends Drawn<unknown, unknown>,
+  C extends NonText<unknown, unknown>,
 >(
   define: Component.Define<V>,
   options: {

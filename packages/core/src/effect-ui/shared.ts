@@ -4,7 +4,16 @@ import type * as View from "effect/ui/View"
 import * as Schema from "effect/Schema"
 import * as Clock from "../internal/clock.ts"
 import * as Metrics from "../text/metrics.ts"
-import { component, type Drawn, type Group, type H, type Size, SizeProvider, measured } from "./elements.ts"
+import {
+  component,
+  type Drawn,
+  type Group,
+  type H,
+  type NonText,
+  type Size,
+  SizeProvider,
+  measured,
+} from "./elements.ts"
 
 export { Size, SizeProvider, SizeSchema } from "./elements.ts"
 export { type Edge, frame, makeNow, Now, posterize, since, type Window, within } from "../internal/clock.ts"
@@ -184,17 +193,17 @@ export const FontsProvider = component({
 export function during<Msg, R = never>(
   h: H<Msg>,
   window: Clock.Window & { readonly key?: string },
-  draw: (now: Now) => Drawn<Msg, R>,
+  draw: (now: Now) => NonText<Msg, R>,
 ): View.Child<Msg, Exclude<R, Timed> | Timed>
 export function during<Msg, const W extends object, R = never>(
   h: H<Msg>,
   window: W & { readonly key?: string } & NoInfer<Clock.Checked<W, "key">>,
-  draw: (now: Now) => Drawn<Msg, R>,
+  draw: (now: Now) => NonText<Msg, R>,
 ): View.Child<Msg, Exclude<R, Timed> | Timed>
 export function during<Msg, R = never>(
   h: H<Msg>,
   window: Clock.Written & { readonly key?: string },
-  draw: (now: Now) => Drawn<Msg, R>,
+  draw: (now: Now) => NonText<Msg, R>,
 ): View.Child<Msg, Exclude<R, Timed> | Timed> {
   const read = Clock.read(window)
   return TimeStretch(h, {
@@ -245,24 +254,24 @@ const keyOf = (window: { readonly key?: unknown }, kind: string, read: Clock.Rea
 export function at<Msg, R = never>(
   h: H<Msg>,
   options: { readonly key?: string; readonly now: Now },
-  draw: (now: Now) => Drawn<Msg, R>,
+  draw: (now: Now) => NonText<Msg, R>,
 ): View.Child<Msg, Exclude<R, Timed>>
 export function at<Msg, R = never>(
   h: H<Msg>,
   options: Clock.Window & { readonly key?: string; readonly age?: number },
-  draw: (now: Now) => Drawn<Msg, R>,
+  draw: (now: Now) => NonText<Msg, R>,
 ): View.Child<Msg, Exclude<R, Timed> | Timed>
 export function at<Msg, const W extends object, R = never>(
   h: H<Msg>,
   options: W & { readonly key?: string; readonly age?: number } & NoInfer<Clock.Checked<W, "key" | "age">>,
-  draw: (now: Now) => Drawn<Msg, R>,
+  draw: (now: Now) => NonText<Msg, R>,
 ): View.Child<Msg, Exclude<R, Timed> | Timed>
 export function at<Msg, R = never>(
   h: H<Msg>,
   options:
     | (Clock.Written & { readonly key?: string; readonly age?: number })
     | { readonly key?: string; readonly now: Now },
-  draw: (now: Now) => Drawn<Msg, R>,
+  draw: (now: Now) => NonText<Msg, R>,
 ): View.Child<Msg, Exclude<R, Timed> | Timed> {
   if ("now" in options) {
     const now = Clock.checked(options.now, "Video.at")

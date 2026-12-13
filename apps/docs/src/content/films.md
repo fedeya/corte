@@ -66,6 +66,20 @@ export const Board = Video.view({
 
 Leave the return type off. If you annotate it as `Video.Content`, callers can no longer chain methods like `.style()` on the result.
 
+TypeScript checks the tags of builders you pass directly, including those returned by a view function. A label takes text and spans, a span takes text, and a mask belongs in a group or layer. Preview and export check the actual nodes returned by components and slots.
+
+Effect UI's `.forward()` keeps the inner builder available for more styling. If the wrapper changes what the parent sees, finish the builder with `View.build` before placing it.
+
+```ts
+import { Video } from "corte-video"
+import { View } from "effect/ui"
+
+const Title = (h: Video.H) => {
+  const word = h.span.forward((span) => h.label.children("Puerto ", span))
+  return h.group(View.build(word.children("Sur"), []))
+}
+```
+
 ### Slots
 
 Use a view function to share drawing code, a `Video.view` to give a reusable drawing its own props or reads, and named slots when the view owns the layout and the caller supplies parts of the picture. Both `Video.view` and `Video.component` take the same Effect UI slots.

@@ -3,7 +3,7 @@ import type * as View from "effect/ui/View"
 import type * as Schema from "effect/Schema"
 import { stateless } from "./stateless.ts"
 import type * as Scene from "../scene.ts"
-import { component, type Drawn, type Elements } from "./elements.ts"
+import { component, type Drawn, type Elements, type NonText } from "./elements.ts"
 import type { Provided } from "./shared.ts"
 
 export {
@@ -88,9 +88,8 @@ export const ref = (id: string): DrawingRef => {
 }
 
 /**
- * What a view or a view helper returns: an element, or a builder still taking children. Never bare
- * text. It may hold windows and components that read the moment or the fonts, which VideoUI provides
- * above everything it draws.
+ * A drawing that can stand on its own. Let helpers returning a span or a mask infer their
+ * result so callers can place it inside a label or group. A drawing may read time, size and fonts.
  *
  * @category views
  */
@@ -175,7 +174,7 @@ export const view = <
   Props = Empty,
   const SR extends ViewReads = Empty,
   const Sl extends string = never,
-  C extends Drawn<never, unknown> = Drawn<never>,
+  C extends NonText<never, unknown> = Drawn<never>,
 >(
   options: ViewDefinition<Name, Props, Sl> & {
     /** The props, when the view takes any. */
