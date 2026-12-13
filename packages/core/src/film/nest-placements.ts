@@ -53,43 +53,65 @@ export const toNest = (placed: PlacedNest, moment: Moment.Moment): Moment.Moment
  * What of a span of the cut that places a nest, `from` to `to` flicks, unbounded either way when
  * infinite, the placement plays of the nest, in flicks of the nest's own time: from where it starts,
  * and the cut's, to where it's heard, past a stop as far as it rings, and the cut's end. None when it
- * plays none of it.
+ * plays none of it. `out` is the exclusive end in the parent cut, also in flicks.
  */
 export const heardWindow = (
   placed: PlacedNest,
   from: number,
   to: number,
   cutEnd: Moment.Moment,
-): { readonly from: number; readonly to: number } | undefined => {
+): { readonly from: number; readonly to: number; readonly out: number } | undefined => {
   const rate = placed.rate ?? 1
   const inPoint = Duration.toSeconds(placed.from) * Moment.flicksPerSecond
   const start = Math.max(from, placed.start.flicks, 0)
   const end = Math.min(to, (placed.ringsTo ?? placed.end).flicks, cutEnd.flicks)
   if (end <= start) return undefined
-  return { from: inPoint + (start - placed.start.flicks) * rate, to: inPoint + (end - placed.start.flicks) * rate }
+  return {
+    from: inPoint + (start - placed.start.flicks) * rate,
+    to: inPoint + (end - placed.start.flicks) * rate,
+    out: end,
+  }
 }
 
 /**
- * Each nest placed under `timing`, at any depth, by name, through the first placement a walk meets,
- * depth first: the moment of the walked-from cut a moment of the nest's own time plays at first.
+ * Index every incoming placement once per definition. A parent may crop the first occurrence
+ * inside a child, so only compare times after projecting through the entire path to the root.
  */
-export const firstPlayed = (
-  timing: Timing,
-  nests: NestTimings,
-): ReadonlyMap<string, (moment: Moment.Moment) => Moment.Moment> => {
-  const found = new Map<string, (moment: Moment.Moment) => Moment.Moment>()
-  const walk = (cut: Timing, toRoot: (moment: Moment.Moment) => Moment.Moment) => {
+export const placements = (timing: Timing, nests: NestTimings) => {
+  const incoming = new Map<string, Array<Through & { readonly parent: string | undefined }>>()
+  const walk = (cut: Timing, parent?: string) => {
     for (const placed of cut.nests) {
-      if (found.has(placed.nest)) continue
       const inner = nests.get(placed.nest)
-      if (inner?.timing === timing) continue
-      const played = (moment: Moment.Moment) => toRoot(toPlacing(placed, moment))
-      found.set(placed.nest, played)
-      if (inner !== undefined) walk(inner.timing, played)
+      if (inner === undefined || inner.timing === timing) continue
+      const previous = incoming.get(placed.nest)
+      if (previous !== undefined) previous.push({ cut, placed, parent })
+      else {
+        incoming.set(placed.nest, [{ cut, placed, parent }])
+        walk(inner.timing, placed.nest)
+      }
     }
   }
-  walk(timing, (moment) => moment)
-  return found
+  walk(timing)
+  const first = (
+    name: string,
+    at: Moment.Moment,
+    audio: boolean,
+    path: ReadonlyArray<string> = [],
+  ): Moment.Moment | undefined => {
+    if (path.includes(name)) return undefined
+    let earliest: Moment.Moment | undefined
+    for (const { placed, cut, parent } of incoming.get(name) ?? []) {
+      const window = heardWindow(placed, 0, audio ? Infinity : placed.end.flicks, cut.end)
+      if (window === undefined || at.flicks < window.from || at.flicks >= window.to) continue
+      const projected = toPlacing(placed, at)
+      // Rounding a fractional flick at a fast rate must not cross the exclusive out point.
+      const inside = projected.flicks < window.out ? projected : Moment.fromFlicksUnsafe(window.out - 1)
+      const found = parent === undefined ? inside : first(parent, inside, audio, [...path, name])
+      if (found !== undefined && (earliest === undefined || Moment.isLessThan(found, earliest))) earliest = found
+    }
+    return earliest
+  }
+  return { names: incoming.keys(), first }
 }
 
 /**
@@ -104,11 +126,10 @@ export const playedThrough = (
   end: Moment.Moment,
   cutEnd: Moment.Moment,
 ): { readonly start: Moment.Moment; readonly end: Moment.Moment; readonly cut: boolean } | undefined => {
-  const rate = placed.rate ?? 1
-  const inPoint = Duration.toSeconds(placed.from) * Moment.flicksPerSecond
-  const until = Math.min((placed.ringsTo ?? placed.end).flicks, cutEnd.flicks)
-  const from = Math.max(start.flicks, inPoint, inPoint - placed.start.flicks * rate)
-  const to = Math.min(end.flicks, inPoint + (until - placed.start.flicks) * rate)
+  const window = heardWindow(placed, 0, Infinity, cutEnd)
+  if (window === undefined) return undefined
+  const from = Math.max(start.flicks, window.from)
+  const to = Math.min(end.flicks, window.to)
   if (to <= from) return undefined
   return {
     start: toPlacing(placed, Moment.fromFlicksUnsafe(Math.round(from))),

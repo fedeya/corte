@@ -4,12 +4,13 @@ import * as BunRuntime from "@effect/platform-bun/BunRuntime"
 import * as BunServices from "@effect/platform-bun/BunServices"
 import * as FetchHttpClient from "effect/http/FetchHttpClient"
 import * as Effect from "effect/Effect"
+import * as Logger from "effect/Logger"
 import * as CliOutput from "effect/cli/CliOutput"
 import * as Command from "effect/cli/Command"
 import * as Speech from "@corte/speech/Speech"
 import { doctor } from "./commands/doctor.ts"
 import { generate } from "./commands/generate.ts"
-import { formatter } from "./terminal/answer.ts"
+import { formatter, presenter } from "./terminal/answer.ts"
 import { Json } from "./terminal/report.ts"
 import { RasterDevice } from "./flags.ts"
 import { frame } from "./commands/frame.ts"
@@ -41,6 +42,9 @@ const cli = Command.make("corte").pipe(
   ]),
   Command.withGlobalFlags([Json, RasterDevice]),
   Command.run({ version: corte.version }),
+  // A view failure also reaches the Effect logger. Keep it off the answer channel.
+  Effect.provideService(Logger.LogToStderr, true),
+  Effect.provideServiceEffect(CliOutput.Presenter, presenter),
   // Errors as a card at a terminal.
   Effect.provideServiceEffect(CliOutput.Formatter, formatter),
   // Only `corte listen` needs the transcriber. The film casts its own voices.

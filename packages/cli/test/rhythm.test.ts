@@ -15,11 +15,17 @@ const fixture = fileURLToPath(new URL("./fixtures/rhythm.ts", import.meta.url))
 const corte = Effect.fnUntraced(function* (cwd: string, args: ReadonlyArray<string>) {
   const spawner = yield* ChildProcessSpawner.ChildProcessSpawner
   const child = yield* spawner.spawn(
-    ChildProcess.make(process.execPath, [cli, ...args, "--json"], { cwd, stdin: "ignore", stderr: "ignore" }),
+    ChildProcess.make(process.execPath, [cli, ...args, "--json"], {
+      cwd,
+      stdin: "ignore",
+      stderr: "ignore",
+      extendEnv: true,
+      env: { CORTE_CACHE: `${cwd}/.cache` },
+    }),
   )
   const out = yield* child.stdout.pipe(Stream.decodeText(), Stream.mkString)
   const code = yield* child.exitCode
-  const answer: unknown = JSON.parse(out.trim().split("\n").at(-1) ?? "null")
+  const answer: unknown = JSON.parse(out)
   return { answer, code: Number(code) }
 }, Effect.scoped)
 
@@ -324,12 +330,80 @@ describe("corte rhythm", () => {
       const rhythm = yield* corte(folder, ["rhythm", fixture, "late.mov"])
       expect(rhythm.answer).toMatchObject({
         ok: true,
+        identity: { status: "unverified" },
         sound: { onsets: expect.arrayContaining([60]) },
         flags: expect.arrayContaining([expect.objectContaining({ code: "silence", frame: 90 })]),
       })
       const before = yield* corte(folder, ["listen", "late.mov", "--range", "0:60"])
       expect(before.answer).toMatchObject({ ok: true, loudness: "-Infinity" })
     }).pipe(Effect.provide(services)),
+  )
+
+  it.live(
+    "ties a render to its edit and keeps the last good movie on failure",
+    () =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem
+        yield* fs.makeDirectory(`${root}/out`, { recursive: true })
+        const folder = yield* fs.makeTempDirectoryScoped({ directory: `${root}/out` })
+        const source = [
+          'import { Console, Effect, Schema } from "effect"',
+          'import { Film, Video } from "corte-video"',
+          'import { color } from "./color.ts"',
+          'const Card = Video.view({ name: "Card", view: (h) => {',
+          '  if (color === "broken") throw new Error("Broken revision")',
+          "  return h.group.style({fill: color})",
+          "}})",
+          'const Dark = Video.view({ name: "Dark", view: (h) => h.group.style({fill:"#000000"}) })',
+          "export default Film.entry(Film.make({ video: {width: 40, height: 20, fps: 10},",
+          "  props: Schema.Struct({title: Schema.String}),",
+          "  timeline: () => Effect.gen(function* () {",
+          '    yield* Console.log("Editing the film")',
+          '    yield* Film.shot(Card, {length: "1 second"})',
+          '    yield* Film.shot(Dark, {length: "1 second"})',
+          "  })",
+          "}))",
+        ].join("\n")
+        const color = (value: string) => fs.writeFileString(`${folder}/color.ts`, `export const color = "${value}"`)
+        yield* fs.writeFileString(`${folder}/Film.ts`, source)
+        yield* color("#FFFFFF")
+        const run = (action: string, shot = "Card", title = "one") =>
+          corte(folder, [
+            action,
+            "Film.ts",
+            ...(action === "render" ? ["--output"] : []),
+            "clip.mp4",
+            "--shot",
+            shot,
+            "--input",
+            JSON.stringify({ title }),
+          ])
+        expect((yield* run("render")).answer).toMatchObject({ ok: true })
+        const path = `${folder}/clip.mp4`
+        const original = yield* fs.readFile(path)
+        expect((yield* run("rhythm")).answer).toMatchObject({ identity: { status: "matched" } })
+        for (const mismatch of [yield* run("rhythm", "Dark"), yield* run("rhythm", "Card", "two")]) {
+          expect(mismatch.answer).toMatchObject({ ok: false, code: "render_mismatch_error" })
+        }
+        yield* color("#FF0000")
+        expect((yield* run("rhythm")).answer).toMatchObject({ ok: false, code: "render_mismatch_error" })
+        yield* color("broken")
+        expect((yield* run("render")).answer).toMatchObject({ ok: false, output: path })
+        expect(yield* fs.readFile(path)).toEqual(original)
+        yield* color("#FFFFFF")
+        // Restoring the identical source does not turn the failed attempt into a success.
+        expect((yield* run("rhythm")).answer).toMatchObject({
+          ok: false,
+          message: expect.stringContaining("did not finish"),
+        })
+        expect((yield* run("render", "Dark")).answer).toMatchObject({ ok: true })
+        yield* fs.writeFile(path, original)
+        expect((yield* run("rhythm", "Dark")).answer).toMatchObject({
+          ok: false,
+          message: expect.stringContaining("contents changed"),
+        })
+      }).pipe(Effect.provide(services)),
+    120_000,
   )
 
   it.live(
@@ -346,6 +420,7 @@ describe("corte rhythm", () => {
         expect(read.code).toBe(0)
         expect(read.answer).toMatchObject({
           ok: true,
+          identity: { status: "matched" },
           fps: 30,
           frames: 270,
           // Where each shot after the first starts: the film's own cuts, not a detector's.
@@ -384,6 +459,13 @@ describe("corte rhythm", () => {
         })
         const ranged = yield* corte(folder, ["rhythm", fixture, "part.mp4", "--range", "0:90"])
         expect(ranged.answer).toMatchObject({ ok: true, frames: 90, cuts: [60], startFrame: 0, durationInFrames: 90 })
+        const shifted = yield* corte(folder, ["rhythm", fixture, "part.mp4", "--range", "90:180"])
+        expect(shifted.answer).toMatchObject({
+          ok: false,
+          code: "render_mismatch_error",
+          message: expect.stringContaining("[90, 180)"),
+          next: expect.stringContaining("--range 90:180"),
+        })
         // The whole film read as a part is read whole, and not rendered over with the part.
         const asPart = yield* corte(folder, ["rhythm", fixture, "film.mp4", "--range", "0:90"])
         expect(asPart.answer).toMatchObject({

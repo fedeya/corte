@@ -11,6 +11,7 @@ import * as Rate from "@corte/core/internal/rate"
 import * as Still from "@corte/core/internal/still"
 import * as Media from "../reading/media.ts"
 import * as Played from "../reading/played.ts"
+import * as RenderRecord from "../reading/render-record.ts"
 import * as Position from "../reading/position.ts"
 import * as Rhythm from "../reading/rhythm.ts"
 import * as Chart from "../reading/rhythm-chart.ts"
@@ -19,7 +20,7 @@ import type * as Cards from "../terminal/cards/index.ts"
 import { answering, flagValue, Hinted, quoted } from "../terminal/report.ts"
 import * as Monitor from "../terminal/monitor.ts"
 import { namedShot, range, sourceArgs, stillPath } from "../flags.ts"
-import { canvasFor, prepare } from "../film.ts"
+import { canvasFor } from "../film.ts"
 import { stillFacts, stillOf } from "../still.ts"
 
 // `corte rhythm`: a film's pacing, motion and sound over time, read from the film and its render.
@@ -30,6 +31,7 @@ export class RenderMismatchError extends Schema.TaggedError<RenderMismatchError>
   {
     render: Schema.String,
     film: Schema.String,
+    detail: Schema.optionalKey(Schema.String),
     rendered: Schema.Int,
     /** The frames the film has where the command reads it: in the --shot or --range given, or all. */
     expected: Schema.Int,
@@ -43,6 +45,7 @@ export class RenderMismatchError extends Schema.TaggedError<RenderMismatchError>
   },
 ) {
   override get message(): string {
+    if (this.detail !== undefined) return `${this.render}: ${this.detail} Render the selected edit again.`
     if (this.renderedFps !== undefined) {
       return `${this.render} runs at ${this.renderedFps} fps, and ${this.film} at ${this.fps}: render it again`
     }
@@ -168,7 +171,8 @@ export const rhythm = Command.make(
     function* ({ film, input, nest, render: movie, shot: named, range, output }) {
       const file = yield* near(film)
       const shown = yield* near(movie)
-      const prepared = yield* Monitor.spinning(`preparing ${file}`, prepare(film, input, nest))
+      const edit = yield* Monitor.spinning(`preparing ${file}`, RenderRecord.open(film, input, nest))
+      const { prepared } = edit
       const { fps } = prepared.video
       const span = Option.isSome(range) ? yield* Position.toSpan(range.value, fps) : undefined
       const selected = yield* MovieInternal.select(prepared, { shot: Option.getOrUndefined(named), span })
@@ -185,7 +189,7 @@ export const rhythm = Command.make(
       // What came out: the render's picture, frame by frame, and its sound. A render with other
       // frames, or its frames at another rate, isn't of this film as it is, or not of this part.
       const media = yield* Media.probe(movie)
-      const mismatch = (rendered: number, renderedFps: number | undefined) =>
+      const mismatch = (rendered: number, renderedFps: number | undefined, detail?: string) =>
         Effect.gen(function* () {
           const given = (flags: ReadonlyArray<string>) =>
             Effect.map(
@@ -198,7 +202,10 @@ export const rhythm = Command.make(
           // film, with the same input, nest, shot and range, so a whole render isn't written over
           // with a part.
           const whole =
-            selected !== undefined && renderedFps === undefined && rendered === prepared.video.durationInFrames
+            detail === undefined &&
+            selected !== undefined &&
+            renderedFps === undefined &&
+            rendered === prepared.video.durationInFrames
           const next = whole
             ? ["corte", "rhythm", file, ...(yield* given(["--input", "--nest"])), shown]
             : [
@@ -214,6 +221,7 @@ export const rhythm = Command.make(
               render: shown,
               film: file,
               rendered,
+              ...(detail === undefined ? {} : { detail }),
               expected: frames,
               fps,
               part: selected !== undefined,
@@ -232,6 +240,8 @@ export const rhythm = Command.make(
       const size = Played.sizeOf(media.width, media.height)
       const read = yield* Monitor.spinning(`reading ${shown}`, Played.picture(movie, size, frames))
       if (read.frames !== frames) return yield* mismatch(read.frames, undefined)
+      const identity = yield* RenderRecord.compare(movie, edit, start, frames)
+      if (identity.status === "mismatch") return yield* mismatch(read.frames, undefined, identity.message)
       const sound = media.hasSound ? yield* Monitor.spinning(`listening to ${shown}`, Played.sound(movie)) : undefined
       const report = yield* Monitor.spinning(
         "measuring the rhythm",
@@ -281,6 +291,7 @@ export const rhythm = Command.make(
 
       const facts = `${shown} · ${report.seconds}s · ${media.width}×${media.height} at ${Rate.format(fps)} (a frame is ${Math.round(1000 / fps)} ms)`
       const summary = summaryOf(report)
+      if (identity.status === "unverified") summary.unshift(`Unverified render: ${identity.message}`)
       const strips = stripsOf(report)
       const flags = report.flags.map(({ message }) => message)
       const width = Math.max(...strips.map(({ label }) => label.length)) + 2
@@ -288,6 +299,7 @@ export const rhythm = Command.make(
         {
           file,
           render: shown,
+          identity,
           // The film's frames the render covers: all of them, or a shot's or a range's.
           startFrame: start,
           durationInFrames: frames,

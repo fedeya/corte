@@ -1,8 +1,10 @@
 import * as Config from "effect/Config"
+import * as Console from "effect/Console"
 import * as Effect from "effect/Effect"
 import * as FileSystem from "effect/FileSystem"
 import * as Option from "effect/Option"
 import * as Path from "effect/Path"
+import * as Stdio from "effect/Stdio"
 import * as CliOutput from "effect/cli/CliOutput"
 import type * as Cards from "./cards/index.ts"
 import * as Monitor from "./monitor.ts"
@@ -72,4 +74,26 @@ export const formatter = Effect.gen(function* () {
     formatErrors: base.formatErrors,
   }
   return formatted
+})
+
+// Parse errors happen before Effect provides the global flag settings to a command.
+export const presenter = Effect.gen(function* () {
+  const args = yield* (yield* Stdio.Stdio).args
+  const end = args.indexOf("--")
+  if (!args.slice(0, end < 0 ? args.length : end).some((arg) => arg === "--json" || arg === "--json=true")) {
+    return CliOutput.defaultPresenter
+  }
+  const plain = CliOutput.defaultFormatter({ colors: false })
+  const json: CliOutput.Presenter = {
+    present: (event) => {
+      if (event._tag === "Version") return Console.log(JSON.stringify({ ok: true, version: event.version }))
+      if (event._tag === "Help" && event.reason === "Requested") {
+        return Console.log(JSON.stringify({ ok: true, help: plain.formatHelpDoc(event.helpDoc) }))
+      }
+      const message =
+        event._tag === "InvalidInvocation" ? plain.formatErrors(event.errors) : plain.formatHelpDoc(event.helpDoc)
+      return Console.log(JSON.stringify({ ok: false, code: "invalid_invocation", message }))
+    },
+  }
+  return json
 })

@@ -868,6 +868,49 @@ describe("Film.nest", () => {
     }).pipe(Effect.provide(services)),
   )
 
+  it.effect("projects a warning only through placements that include the local instant", () =>
+    Effect.gen(function* () {
+      for (const replay of [false, true]) {
+        const prepared = yield* Film.prepare(
+          Film.make({
+            video,
+            defaultFont,
+            timeline: () =>
+              Effect.gen(function* () {
+                const caught = yield* Film.nest(
+                  "caught",
+                  Film.shot(
+                    Black,
+                    Effect.gen(function* () {
+                      yield* Effect.sleep("1 second")
+                      yield* Effect.ignore(Mix.fadeScoped("music", { to: -1 }))
+                      yield* Effect.sleep("1 second")
+                    }),
+                  ),
+                  { size: { width: 20, height: 20 } },
+                )
+                yield* Film.shot(Black, Effect.sleep("1 second"))
+                for (const key of replay ? ["trimmed", "full", "again"] : ["trimmed"]) {
+                  yield* Film.shot(
+                    Split,
+                    Effect.gen(function* () {
+                      const left = yield* Footage.play(caught, key === "trimmed" ? { from: "1.5 seconds" } : {})
+                      yield* Film.until(left.end)
+                      return { left, right: left }
+                    }),
+                    { key },
+                  )
+                }
+              }),
+          }),
+        )
+        // [10,15) shows local [15,20). Only the full replay at 15 contains local 10.
+        expect(prepared.warnings.map(({ frame }) => frame)).toEqual(replay ? [25] : [])
+        expect((yield* Film.nestOf(prepared, "caught")).warnings.map(({ frame }) => frame)).toEqual([10])
+      }
+    }).pipe(Effect.provide(services)),
+  )
+
   it.effect("maps an unseen overlay to its placement but keeps one on the nest's partial last frame", () =>
     Effect.gen(function* () {
       const prepared = yield* Film.prepare(
@@ -913,7 +956,7 @@ describe("Film.nest", () => {
     }).pipe(Effect.provide(services)),
   )
 
-  it.effect("reports what a nest placed nowhere found, on the film's first frame", () =>
+  it.effect("keeps the warnings of an unused nest local", () =>
     Effect.gen(function* () {
       const prepared = yield* Film.prepare(
         Film.make({
@@ -940,10 +983,8 @@ describe("Film.nest", () => {
       )
       const messages = prepared.warnings.map(({ frame, message }) => [frame, message.slice(0, 60)])
       expect(messages).toContainEqual([0, expect.stringMatching(/^The nest "caught" is laid out but placed nowhere/)])
-      expect(messages).toContainEqual([
-        0,
-        expect.stringMatching(/^In the nest "caught", in its own time: A fade of the music/),
-      ])
+      expect(messages).toHaveLength(1)
+      expect((yield* Film.nestOf(prepared, "caught")).warnings.map(({ frame }) => frame)).toEqual([10])
     }).pipe(Effect.provide(services)),
   )
 

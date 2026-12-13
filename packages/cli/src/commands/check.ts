@@ -1,4 +1,3 @@
-import * as Console from "effect/Console"
 import * as Effect from "effect/Effect"
 import * as Option from "effect/Option"
 import * as Command from "effect/cli/Command"
@@ -10,6 +9,7 @@ import * as Check from "../reading/check-report.ts"
 import * as Position from "../reading/position.ts"
 import { answer, near } from "../terminal/answer.ts"
 import type * as Cards from "../terminal/cards/index.ts"
+import { reply } from "../terminal/terminal.ts"
 import { answering, Json } from "../terminal/report.ts"
 import * as Monitor from "../terminal/monitor.ts"
 import { namedShot, range, sourceArgs } from "../flags.ts"
@@ -117,7 +117,7 @@ export const check = Command.make(
       })
       if (found === 0) return yield* answer(report, lines, card)
       const message = `${found} ${found === 1 ? "thing" : "things"} to fix: declare what's named, fix the frames that fail, and make what overflows fit`
-      if (yield* Json) yield* Console.log(JSON.stringify({ ok: false, code: "check_failed", message, ...report }))
+      if (yield* Json) yield* reply(JSON.stringify({ ok: false, code: "check_failed", message, ...report }))
       else yield* answer(report, lines, card)
       return yield* new Check.CheckFailed({ message, reported: true })
     },
