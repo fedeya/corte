@@ -66,7 +66,7 @@ type VideoSettings = typeof Format.Encoded & {
 
 interface Settings<Props, E, R> {
   /**
-   * The face for text without an explicit font. Omit for Inter. When Inter is unavailable,
+   * The face for text without an explicit font. Omit for the provider's default. If unavailable,
    * the first fallback sets unstyled text. Labels, spans, captions and
    * `Text.layout` can choose their own face without adding it to the film's fallbacks.
    */

@@ -114,6 +114,9 @@ export const limiting = (
   let samples = Array.from({ length: channels }, () => new Float32Array(capacity))
   let raw = new Float32Array(capacity)
   let levels = new Float32Array(capacity)
+  // Which quarter sample raised a level. Between samples the point raises both
+  // neighbours, so its offset from the second one is negative.
+  let offsets = new Int8Array(capacity)
   let windows = new Float32Array(capacity)
   let floors = new Float32Array(capacity)
   let held = new Float32Array(capacity)
@@ -140,13 +143,15 @@ export const limiting = (
   let reducing = 0
   let heard = 0
   let deepest = 1
+  let trigger = 0
+  let deepestAt: number | undefined
 
   // Room for `more` samples: what no point or window reads any more is dropped from the front.
   const room = (more: number) => {
     const keep = Math.max(0, Math.min(done, pointed - before - 1))
     if (keep > base) {
       const [shift, kept] = [keep - base, received - base]
-      for (const array of [...samples, raw, levels, windows, floors]) array.copyWithin(0, shift, kept)
+      for (const array of [...samples, raw, levels, offsets, windows, floors]) array.copyWithin(0, shift, kept)
       base = keep
     }
     if (received - base + more <= capacity) return
@@ -159,6 +164,9 @@ export const limiting = (
     samples = samples.map(grow)
     raw = grow(raw)
     levels = grow(levels)
+    const larger = new Int8Array(capacity)
+    larger.set(offsets)
+    offsets = larger
     windows = grow(windows)
     floors = grow(floors)
     held = new Float32Array(capacity)
@@ -181,7 +189,13 @@ export const limiting = (
       const loudest = held[index - base] ?? 0
       if (index >= watch.from && index < watch.to && loudest > heard) heard = loudest
       const wanted = loudest > ceiling ? ceiling / loudest : 1
-      if (wanted < previous) climb = (1 - wanted) / releasing
+      if (wanted < previous) {
+        climb = (1 - wanted) / releasing
+        // After the first look-ahead window, only a new point entering on
+        // the right can lower the envelope. Keep its time through release.
+        const source = index === 0 ? levels.indexOf(loudest) : index + lag - base
+        trigger = (base + source) * 4 + (offsets[source] ?? 0)
+      }
       const envelope = wanted < previous ? wanted : Math.min(wanted, previous + climb)
       previous = envelope
       const down = 1 - envelope
@@ -199,7 +213,10 @@ export const limiting = (
       // The running sum drifts by rounding, so when nothing in the window is down it is zero again.
       if (reducing === 0) reduction = 0
       const gain = reducing === 0 ? 1 : 1 - reduction / ahead
-      if (index >= watch.from && index < watch.to && gain < deepest) deepest = gain
+      if (index >= watch.from && index < watch.to && gain < deepest) {
+        deepest = gain
+        deepestAt = trigger
+      }
       for (let channel = 0; channel < channels; channel++) {
         const target = out[channel]
         const source = samples[channel]
@@ -227,9 +244,13 @@ export const limiting = (
         (at, point) => {
           const index = from + (at >> 2)
           if (index < pointed || index >= to) return
-          if (point > (levels[index - base] ?? 0)) levels[index - base] = point
+          if (point > (levels[index - base] ?? 0)) {
+            levels[index - base] = point
+            offsets[index - base] = at % 4
+          }
           if (at % 4 !== 0 && index + 1 < length && point > (levels[index + 1 - base] ?? 0)) {
             levels[index + 1 - base] = point
+            offsets[index + 1 - base] = (at % 4) - 4
           }
         },
         floors.subarray(from - base, end - base),
@@ -244,10 +265,13 @@ export const limiting = (
   return {
     loudest: () => heard,
     deepest: () => deepest,
+    /** The quarter sample responsible for the deepest reduction, possibly before the selection. */
+    deepestAt: () => deepestAt,
     push: (block: Channels, count: number) => {
       room(count)
       const at = received - base
       raw.fill(0, at, at + count)
+      offsets.fill(0, at, at + count)
       for (let channel = 0; channel < channels; channel++) {
         const target = samples[channel]
         const source = block[channel]

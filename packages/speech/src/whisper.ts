@@ -2,6 +2,7 @@ import * as Effect from "effect/Effect"
 import * as FileSystem from "effect/FileSystem"
 import * as Path from "effect/Path"
 import * as Schema from "effect/Schema"
+import * as Resample from "@corte/runtime/Resample"
 import * as Model from "./model.ts"
 import type { Sound } from "@corte/core/Speech"
 import { SpeechError } from "./error.ts"
@@ -121,33 +122,9 @@ export const spectrogram = (samples: Float32Array): Float32Array => {
   return mel
 }
 
-/** One channel at any rate as 16 kHz: low-passed under the new Nyquist frequency, then resampled. */
-export const resample = (samples: Float32Array, from: number): Float32Array => {
-  if (from === rate) return samples
-  const cutoff = ((Math.min(from, rate) / 2) * 0.9) / from
-  const taps = 32
-  const kernel = Float32Array.from({ length: taps * 2 + 1 }, (_, index) => {
-    const n = index - taps
-    const sinc = n === 0 ? 2 * cutoff : Math.sin(2 * Math.PI * cutoff * n) / (Math.PI * n)
-    return sinc * (0.54 - 0.46 * Math.cos((2 * Math.PI * index) / (taps * 2)))
-  })
-  const filtered =
-    from > rate
-      ? Float32Array.from(samples, (_, index) => {
-          let sum = 0
-          for (let k = 0; k < kernel.length; k++) sum += (kernel[k] ?? 0) * (samples[index + k - taps] ?? 0)
-          return sum
-        })
-      : samples
-  const length = Math.floor((samples.length * rate) / from)
-  return Float32Array.from({ length }, (_, index) => {
-    const position = (index * from) / rate
-    const whole = Math.floor(position)
-    const a = filtered[whole] ?? 0
-    const b = filtered[whole + 1] ?? a
-    return a + (b - a) * (position - whole)
-  })
-}
+/** Whisper takes mono at 16 kHz. Keep audio already at that rate in place. */
+export const resample = (samples: Float32Array, from: number): Float32Array =>
+  from === rate ? samples : (Resample.resample([samples], from, rate)[0] ?? new Float32Array(0))
 
 // GPT-2's bytes as printable characters, which its byte-level BPE writes tokens in.
 const bytesOf = (() => {

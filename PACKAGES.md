@@ -8,8 +8,9 @@ chooses how the worker reacts. Those decisions belong in different places.
 | --- | --- | --- |
 | Runtime | Cache location, trace names, audio codecs, resampling, model downloads and ONNX sessions | Platform and Effect, with no dependency on other corte packages |
 | [Shapes](packages/shapes) | Shared path commands, curve math and mesh constraints | Effect Schema and SVG parsing |
-| Core | What a shot means, what the renderer can draw or play, and how to prepare and sample it | Runtime, Shapes, engine code, platform and format adapters |
-| A discipline | A reusable technique, such as solving a chain of joints for a target | Public Core modules and explicit, acyclic dependencies on other disciplines. Geometry also uses Shapes and Speech uses Runtime. |
+| [Assets](packages/assets) | File references, font descriptors and providers, including catalog generation and downloads | Runtime and Effect |
+| Core | What a shot means, what the renderer can draw or play, and how to prepare and sample it | Runtime, Shapes, Assets contracts and lazy loader, engine code, platform and format adapters |
+| A discipline | A reusable technique, such as solving a chain of joints for a target | Public Core modules and explicit, acyclic dependencies on other disciplines. Geometry also uses Shapes. Speech also uses Runtime. |
 | [Kit](packages/kit) | An editable creative choice, such as a particular walk, radio sound or title reveal | Public Core and discipline modules |
 | The film | The performance, content and timing of this shot | Any public module |
 | Analysis, Director, Studio and [CLI](packages/cli) | Inspecting the result, choosing a direction, editing and running commands | The film and engine. The engine runs without them. |
@@ -39,7 +40,7 @@ Some modules contain both a contract and uses of it. Recipe catalogs share one e
 | Typography | [Text](packages/core/src/text.ts), [Captions](packages/core/src/captions.ts) | Core shapes and lays out text and times cues. Typography moves the resulting clusters, words or lines. Kit chooses a title treatment. |
 | Audio | [Sound](packages/core/src/sound.ts), [Mix](packages/core/src/mix.ts) | Core schedules, routes and mixes samples. Audio builds synthesis and processing tools. Kit chooses a particular sound or chain. |
 | Speech | [Speech](packages/speech/src/speech.ts), [ElevenLabs](packages/speech/src/eleven-labs.ts) | Core places lines and consumes takes. Speech owns model preparation, transcription and provider adapters. |
-| Media | [Assets](packages/core/src/assets/assets.ts), [Footage](packages/core/src/footage.ts), [GoogleFonts](packages/core/src/google-fonts.ts) | Core binds resources and samples clips. Assets owns format and provider integrations. Vision derives data such as masks or tracks from media. |
+| Media | [Assets](packages/core/src/assets/assets.ts), [Footage](packages/core/src/footage.ts), [GoogleFonts](packages/assets/src/google-fonts.ts) | Core binds resources and samples clips. Assets owns format and provider integrations. Vision derives data such as masks or tracks from media. |
 | Rendering | [Movie](packages/core/src/render/movie.ts), [Rasterizer](packages/core/src/render/rasterizer.ts), [Skia](packages/skia/src/index.ts) | Core exports a film and defines the rasterizer contract. Skia implements it. Rendering never starts the CLI. |
 | Kit | [Foley](packages/kit/src/foley.ts), [Futz](packages/kit/src/futz.ts), [Look](packages/kit/src/look.ts), [Typography](packages/kit/src/typography.ts) | A film can write each recipe with the same public modules. |
 
@@ -123,6 +124,17 @@ Only the published package combines contributions to [Path](packages/corte/src/P
 Each direct import and the root namespace use the same entry point. Inside the workspace,
 import each symbol from the package that implements it.
 
+- **Assets** owns [file references](packages/assets/src/files.ts),
+  [font descriptors, equality and download errors](packages/assets/src/fonts.ts),
+  [family constructors](packages/assets/src/google-family.ts) and the
+  [default face, download and cache policy](packages/assets/src/provider.ts).
+  Core reads local files, chooses fallback order, shapes and measures text. Its
+  [loader](packages/assets/src/loader.ts) opens the provider only on demand.
+  Run `bun run google-fonts` from the root or `packages/assets` to
+  [generate](packages/assets/scripts/google-fonts.ts) the
+  [typed families](packages/assets/src/google-fonts.ts) and
+  [reference data](packages/assets/google-fonts.jsonl) together. Only the documentation
+  build reads the reference data.
 - **Shapes** is private to Core and Geometry. Both need the same
   [commands](packages/shapes/src/commands.ts), [SVG parser](packages/shapes/src/svg-path.ts)
   and [curve math](packages/shapes/src/curves.ts) for drawing and measurement.
@@ -175,14 +187,13 @@ import each symbol from the package that implements it.
   can combine those lifetimes with `Points.along` and a force to place each spark. Kit can
   choose the colors and glow. The film picks the path and when the trail starts.
 - **Providers.** Add a new voice provider in Speech using `Speech.Voice.Implementation`.
-  Google Fonts relies on the [family adapter](packages/core/src/assets/google-family.ts)
-  to construct font inputs. Keep integrations with their respective disciplines.
+  Keep integrations with their respective disciplines.
 
 ## What to verify
 
 - Import a module directly when checking its dependencies. The root loads OpenBone
-  and leaves the recipe catalogs to `corte-video/kit`. `corte-video/Film` needs the speech error for an
-  invalid take. It can load without the local model registry. Even a root import should
+  and leaves the recipe catalogs to `corte-video/kit`. Direct Film and Assets imports
+  leave the Google Fonts catalog and speech models unloaded. Even a root import should
   defer the optional speech runtimes and mesh file decoders until requested.
 - Prepare model outputs, media and simulations before drawing. For stateful motion, key
   prepared data by inputs, seed and timing. A revision invalidates affected data. A frame

@@ -50,6 +50,7 @@
   "include": [
     "packages/*/src/**/*.ts",
     "packages/*/test/**/*.ts",
+    "packages/*/scripts/**/*.ts",
     "examples/**/*.ts",
     "skills/**/*.ts",
     "tests/**/*.ts",

@@ -11,6 +11,7 @@ export default defineConfig({
   test: {
     projects: [
       project("shapes", "packages/shapes/test/**/*.test.ts"),
+      project("assets", "packages/assets/test/**/*.test.ts"),
       project("core", "packages/core/test/**/*.test.ts"),
       project("effects", "packages/effects/test/**/*.test.ts"),
       project("geometry", "packages/geometry/test/**/*.test.ts"),

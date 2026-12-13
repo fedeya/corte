@@ -1,3 +1,4 @@
+export * from "@corte/assets"
 export * from "@corte/core"
 /**
  * Measure, cut and edit vector paths. Combine and offset filled regions. Both can be read from SVG

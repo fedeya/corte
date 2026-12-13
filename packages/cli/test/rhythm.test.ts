@@ -191,6 +191,18 @@ describe("the rhythm", () => {
     expect(JSON.stringify(second)).not.toMatch(/null|NaN|Infinity/)
   })
 
+  it("points to a true peak at the frame where the decoded samples peak", () => {
+    const samples = new Float32Array(48_000)
+    samples.set([0.8, 0.8, -0.8, -0.8], 32_100)
+    const measured = Rhythm.report(
+      { fps: 30, frames: 30, shots: [{ key: "A", startFrame: 0, frames: 30 }], blends: [], beats: [], tempo: [] },
+      still(30),
+      [samples],
+    )
+    expect(measured.sound?.peakFrame).toBe(20)
+    expect(measured.flags).toContainEqual(expect.objectContaining({ code: "true_peak", frame: 20 }))
+  })
+
   it("takes chance from the frames the lines lie near, bunched or spread", () => {
     // Onsets bunched at 30, 33 and 36 of 300 frames: 3 frames are on one, 9 within a frame of one.
     const bunched = Rhythm.align([100], [30, 33, 36], 300)

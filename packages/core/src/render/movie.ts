@@ -744,9 +744,11 @@ export interface Listening {
    * encoder can reach. Over −1, a platform's AAC may clip it.
    */
   readonly truePeak: number
+  /** Line times are relative to the start of the selection. */
   readonly lines: ReadonlyArray<Heard>
   /** What the film, and each nest, listens to with `Mix.listen`, as their views read it. */
   readonly listened: ReadonlyArray<Listened>
+  /** Warnings point to frames of the whole film. A peak can affect a selection from just outside it. */
   readonly warnings: ReadonlyArray<Film.Warning>
 }
 
@@ -858,6 +860,7 @@ export const listen = Effect.fn("Movie.listen")(function* <E, E2 = never, R = ne
     voice,
     under,
     pulled: squeezed,
+    trigger,
   } = Soundtrack.mixApart({ clips, strips, video, window, loudness: delivery })
   const weighted = { voice: voice.map(Meter.kWeighted), under: under.map(Meter.kWeighted) }
 
@@ -958,14 +961,14 @@ export const listen = Effect.fn("Movie.listen")(function* <E, E2 = never, R = ne
           heard.from < other.heard.to,
       ),
   )
-  const { loudness, truePeak } = Meter.measure(mix)
+  const { loudness, truePeak, peakSeconds } = Meter.measure(mix)
   const warnings: Array<Film.Warning> = []
   const who = (line: Heard) =>
     line._tag === "Line"
       ? `${line.speaker === undefined ? "" : `${line.speaker} `}("${line.text.split("\n")[0] ?? line.text}")`
       : `The recording "${line.name}"`
   // A line already playing when what was listened to starts is warned about on its first frame.
-  const onFrame = (line: Heard) => Film.FrameIndex.make(Math.max(0, line.startFrame))
+  const onFrame = (line: Heard) => Film.FrameIndex.make(offset + Math.max(0, line.startFrame))
   for (const [index, line] of lines.entries()) {
     if (line.margin < clearMargin) {
       warnings.push({
@@ -983,13 +986,15 @@ export const listen = Effect.fn("Movie.listen")(function* <E, E2 = never, R = ne
   }
   if (delivery === undefined && Number.isFinite(loudness) && Math.abs(loudness - platformLoudness) > 4) {
     warnings.push({
-      frame: Film.FrameIndex.make(0),
+      frame: Film.FrameIndex.make(offset),
       message:
         `The mix is ${loudness.toFixed(1)} LUFS; platforms play videos at about ${platformLoudness}, ` +
         (loudness > platformLoudness ? "so they'll turn it down" : "so it will sound quiet next to others") +
         `: deliver it with loudness ${platformLoudness} (corte render --loudness ${platformLoudness}), and listen with it too`,
     })
   }
+  const peakFrame = Film.FrameIndex.make(trigger?.frame ?? offset)
+  const advice = trigger === undefined ? "Check the loudest sounds." : Soundtrack.peakMessage(trigger)
   // Turned up no further than its peaks let it be, the mix stays short of where it's delivered. Over
   // a shot or a span, the film's gain plays it as loud as it is in the film, so only the whole is held to it.
   if (
@@ -1000,8 +1005,8 @@ export const listen = Effect.fn("Movie.listen")(function* <E, E2 = never, R = ne
     Meter.missed(loudness, delivery)
   ) {
     warnings.push({
-      frame: Film.FrameIndex.make(0),
-      message: `Delivered at ${delivery} LUFS, the mix reaches only ${loudness.toFixed(1)}: any louder and the limiter would pull its peaks down more than ${Meter.squashing} dB. Turn the loudest sounds down`,
+      frame: peakFrame,
+      message: `Delivered at ${delivery} LUFS, the mix reaches only ${loudness.toFixed(1)}: any louder and the limiter would pull its peaks down more than ${Meter.squashing} dB. ${advice}`,
     })
   }
   // How far the limiter pulls what's listened to down at most, its release from a peak before it
@@ -1010,13 +1015,13 @@ export const listen = Effect.fn("Movie.listen")(function* <E, E2 = never, R = ne
   const pulled = Math.round(10 * squeezed) / 10
   if (pulled > Meter.squashing) {
     warnings.push({
-      frame: Film.FrameIndex.make(0),
-      message: `The limiter pulls the mix's peaks down ${pulled.toFixed(1)} dB: it may sound squashed. Turn the loudest sounds down`,
+      frame: peakFrame,
+      message: `The limiter pulls the mix's peaks down ${pulled.toFixed(1)} dB: it may sound squashed. ${advice}`,
     })
   }
   if (truePeak > Meter.peakLimit) {
     warnings.push({
-      frame: Film.FrameIndex.make(0),
+      frame: Film.FrameIndex.make(offset + Math.min(video.durationInFrames - 1, Math.floor(peakSeconds * fps))),
       message: `The mix's true peak is ${truePeak.toFixed(1)} dBTP, over −1: an encoder may clip it. Turn the loudest sounds down`,
     })
   }

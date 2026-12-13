@@ -28,8 +28,7 @@ export class MissingAsset extends Schema.TaggedError<MissingAsset>("corte/Raster
 }
 
 /**
- * Text that names no font, in a film that declares none and couldn't download Google's Inter, which
- * it would be set in by default: the film needs a default face, or Inter needs to download.
+ * Text without an explicit font when the film has no default face available.
  * Drawing a frame fails with it, and a render, a strip or `corte frame` adds the frame.
  *
  * @category errors
@@ -43,17 +42,14 @@ export class TextWithoutFontError extends Schema.TaggedError<TextWithoutFontErro
   text: Schema.String,
   /** The frame it happened in, once a render, a strip or `corte frame` knows it. */
   frame: Schema.optionalKey(FrameIndex),
-  /** Why Google's Inter, which a film that declares no font is set in, isn't there. */
+  /** Why the provider could not load the default face. */
   unavailable: Schema.optionalKey(Schema.String),
 }) {
   override get message(): string {
     const said = JSON.stringify(this.text.length > 40 ? `${this.text.slice(0, 39)}…` : this.text)
     const where = this.frame === undefined ? "" : ` in frame ${this.frame}`
-    const why =
-      this.unavailable === undefined
-        ? ""
-        : `, and Google's Inter, which it would be set in, didn't download (${this.unavailable})`
-    return `Text ${said} at ${this.node}${where} has no font: the film has no default font${why}. Connect once to download Inter, or pass a font to .style({ font })`
+    const why = this.unavailable === undefined ? "Set defaultFont on Film.make" : this.unavailable
+    return `Text ${said} at ${this.node}${where} has no font. ${why} or pass a font to .style({ font })`
   }
 
   /** The same error, naming the frame it happened in. */

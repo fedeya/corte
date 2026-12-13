@@ -80,7 +80,8 @@ for (const [format, durationInFrames] of [
         const last = events.at(-1)
         if (last?._tag !== "Written") return expect.unreachable()
         const decoded = yield* Media.samples(output, { channels: 2, sampleRate: 48_000, video: true })
-        expect(last.audio).toEqual({ ...Meter.measure(decoded), attenuationDb: 0 })
+        const { loudness, truePeak } = Meter.measure(decoded)
+        expect(last.audio).toEqual({ loudness, truePeak, attenuationDb: 0 })
         expect(yield* fs.readDirectory(dir)).toEqual([`parallel.${format}`])
         yield* Movie.soundtrack(prepared, { ...selection, output: soundtrack })
         yield* Movie.join([output], { output: reference, soundtrack })
@@ -137,13 +138,16 @@ it.live(
       const last = events.at(-1)
       if (last?._tag !== "Written" || last.audio === undefined) return expect.unreachable()
       const decoded = yield* Media.samples(output, { channels: 2, sampleRate: 48_000, video: true })
-      const measured = Meter.measure(decoded)
+      const { loudness, truePeak } = Meter.measure(decoded)
       expect(last.audio).toMatchObject({
-        ...measured,
+        loudness,
+        truePeak,
         target: { loudness: -14, warning: expect.stringContaining("below") },
       })
       expect(last.audio.attenuationDb).toBeGreaterThan(0)
-      expect(measured.truePeak).toBeLessThanOrEqual(-1)
+      expect(last.audio.target?.warning).toContain('"clicks"')
+      expect(last.audio.target?.warning).toContain("The first encode peaked at")
+      expect(truePeak).toBeLessThanOrEqual(-1)
       expect(Schema.is(Movie.Progress)(last)).toBe(true)
       expect(Schema.is(Movie.Progress)({ ...last, audio: { ...last.audio, truePeak: 0 } })).toBe(false)
       expect(yield* fs.readDirectory(dir)).toEqual(["clicks.mp4"])

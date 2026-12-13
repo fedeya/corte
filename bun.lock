@@ -47,6 +47,18 @@
         "vite-css-modules": "1.16.1",
       },
     },
+    "packages/assets": {
+      "name": "@corte/assets",
+      "version": "0.0.0",
+      "dependencies": {
+        "@corte/runtime": "workspace:*",
+        "effect": "4.2.0",
+      },
+      "devDependencies": {
+        "@effect/platform-bun": "4.2.0",
+        "oxfmt": "0.81.0",
+      },
+    },
     "packages/cli": {
       "name": "@corte/cli",
       "version": "0.0.0",
@@ -66,6 +78,7 @@
       "name": "@corte/core",
       "version": "0.0.0",
       "dependencies": {
+        "@corte/assets": "workspace:*",
         "@corte/runtime": "workspace:*",
         "@corte/shapes": "workspace:*",
         "@effect/platform-bun": "4.2.0",
@@ -127,6 +140,7 @@
         "wawoff2": "2.0.1",
       },
       "devDependencies": {
+        "@corte/assets": "workspace:*",
         "@corte/cli": "workspace:*",
         "@corte/core": "workspace:*",
         "@corte/effects": "workspace:*",
@@ -325,6 +339,8 @@
     "@changesets/write": ["@changesets/write@0.4.0", "", { "dependencies": { "@changesets/types": "^6.1.0", "fs-extra": "^7.0.1", "human-id": "^4.1.1", "prettier": "^2.7.1" } }, "sha512-CdTLvIOPiCNuH71pyDu3rA+Q0n65cmAbXnwWH84rKGiFumFzkmHNT8KHTMEchcxN+Kl8I54xGUhJ7l3E7X396Q=="],
 
     "@cloudflare/oxlint-config": ["@cloudflare/oxlint-config@0.2.0", "", { "dependencies": { "@nkzw/oxlint-config": "4.1.0" }, "peerDependencies": { "oxlint": "^1.94.0", "tsrs": ">=7.1.0-beta.tsrs2", "vite-plus": ">=1.7.0" }, "optionalPeers": ["oxlint", "tsrs", "vite-plus"] }, "sha512-HENc8yIzCuIPvUyQbX47UKv2kgA26iZt1XRsrlQXayJG6cWmBNlnHXfPy7oNCghqWpTBcbFRdGwsHd1Ahe3zhw=="],
+
+    "@corte/assets": ["@corte/assets@workspace:packages/assets"],
 
     "@corte/cli": ["@corte/cli@workspace:packages/cli"],
 

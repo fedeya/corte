@@ -42,7 +42,7 @@ export const Reference = Schema.Array(Module)
 /** The file `scripts/api.ts` writes. */
 export const ReferenceJson = Schema.fromJsonString(Reference)
 
-/** A Google Fonts family, as `corte-video/GoogleFonts` documents its function. */
+/** A row of the metadata generated alongside `corte-video/GoogleFonts`. */
 export const FontFamily = Schema.Struct({
   /** The function's name: `Press_Start_2P`. */
   name: Schema.String,
