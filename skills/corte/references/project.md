@@ -170,8 +170,9 @@ shot can call it and chain on what it returns.
 
 ## Rendering a long film
 
-`bunx corte render Film.ts --output out/film.mp4` renders frames in parallel, one per core. A slow
-source of pixels draws on every core on its own, with the data its `load` made sent once (`sourcesOnThreads` in
+`bunx corte render Film.ts --output out/film.mp4` chooses parallelism from cores, available memory,
+frame size and whether the render is incremental. See `concurrency` in `--json` for the value per
+process. A slow source of pixels draws on worker threads, with the data its `load` made sent once (`sourcesOnThreads` in
 `--json`; one a thread couldn't draw is in `sourcesOnMainThread`, with its reason). A film whose views are costly to build in
 TypeScript renders faster in several processes, `--processes 4`, each its share of the frames, joined without encoding again.
 After a change, `--incremental` draws again only the frames it changed (Rendering a revision, below),

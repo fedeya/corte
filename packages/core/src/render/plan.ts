@@ -1,7 +1,9 @@
+import * as Context from "effect/Context"
 import * as Schema from "effect/Schema"
 import * as Effect from "effect/Effect"
 import * as Film from "../film/value.ts"
-import type { Format, Selection } from "./movie.ts"
+import type { Viewport } from "../scene.ts"
+import type { Format, RenderOptions, Selection } from "./movie.ts"
 import { findShot } from "../film/shots.ts"
 
 // What `corte render` and the Movie module decide a render with, apart from the public module: the
@@ -45,10 +47,34 @@ export const select = Effect.fnUntraced(function* <E>(prepared: Film.Prepared<E>
   }
 })
 
-// One frame in flight per core, up to 16.
+// CPU capacity, also used for work that holds no full frames.
 export const defaultConcurrency = Effect.sync(() =>
   Math.max(1, Math.min(16, globalThis.navigator?.hardwareConcurrency ?? 4)),
 )
+
+// Read when the render starts, after film preparation.
+export const AvailableMemory = Context.Reference<Effect.Effect<number>>("corte/Movie/AvailableMemory", {
+  defaultValue: () => Effect.sync(() => process.availableMemory()),
+})
+
+type Mode = "frames" | "record" | "incremental"
+
+// Estimate the working set in units of an RGBA frame. Streaming pixels needs a surface and
+// readback. Recording also keeps frames ahead of encoders and buffers for conversion. Holding
+// RGBA for a cache write, compressing it and copying it to disk roughly doubles the cost again.
+// On Showcase at 1080p, 16 slots took ~1.4 GiB plain and ~3 GiB incremental, including fixed costs.
+// Reserve half the available memory for the rest of the film and other programs. Cap the frame
+// budget even on large hosts so a 4K render doesn't fill every core with large buffers.
+export const frameBudget = ({ width, height }: Viewport, mode: Mode, available: number) => {
+  const copies = mode === "frames" ? 2 : mode === "record" ? 8 : 16
+  const bytes = Math.min(1024 ** 3, available / 2)
+  return Math.max(1, Math.floor(bytes / (width * height * 4 * copies)))
+}
+
+export const automatic = Effect.fnUntraced(function* (size: Viewport, mode: Mode) {
+  const readMemory = yield* AvailableMemory
+  return Math.min(yield* defaultConcurrency, frameBudget(size, mode, yield* readMemory))
+})
 
 // Under this many dB over what plays under it, a line is hard to make out.
 export const clearMargin = 6
@@ -64,20 +90,22 @@ const decodeCount = Schema.decodeUnknownEffect(Concurrency)
 // The same division feeds the progress display and the renderer. A GIF uses a single palette.
 export const plan = Effect.fnUntraced(function* (
   count: number,
-  options: {
-    readonly output: string
-    readonly concurrency?: number | undefined
-    readonly processes?: number | undefined
-  },
+  size: Viewport,
+  options: Pick<RenderOptions, "output" | "concurrency" | "processes" | "incremental">,
 ) {
-  const cores = yield* defaultConcurrency
   const requested = yield* decodeCount(options.processes ?? 1)
   const processes = formatOf(options.output) === "gif" ? 1 : Math.min(requested, count)
-  const concurrency = yield* decodeCount(options.concurrency ?? Math.max(1, Math.round(cores / processes)))
+  const explicit = options.concurrency === undefined ? undefined : yield* decodeCount(options.concurrency)
+  const concurrency =
+    explicit ??
+    Math.max(1, Math.floor((yield* automatic(size, options.incremental ? "incremental" : "record")) / processes))
+  // x264 can emit different bytes with a different thread count. Only the number of encoders
+  // in parallel should vary with memory pressure, never the threads used to encode a piece.
+  const encoderCores = Math.max(1, Math.round((yield* defaultConcurrency) / processes))
   const shares = Array.from({ length: processes }, (_, lane) => ({
     lane,
     from: Math.floor((count * lane) / processes),
     to: Math.floor((count * (lane + 1)) / processes),
   }))
-  return { shares, concurrency }
+  return { shares, concurrency, encoderCores }
 })

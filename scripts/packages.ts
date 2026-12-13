@@ -1,6 +1,6 @@
 // The packages npm has of corte: what the build, the publish and the release workflow agree on.
 
-import { nativeFilename, nativePackageName } from "../packages/core/src/internal/native.ts"
+import { nativeFilename, nativePackageName } from "../packages/runtime/src/native.ts"
 
 /** corte itself, published from dist/, where `bun run build` writes the manifest npm sees. */
 export const corte = "packages/corte"

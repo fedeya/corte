@@ -137,6 +137,7 @@ export const record = <E>(prepared: Film.Prepared<E>, range: Process.Range, whol
                   format,
                   encoder,
                   concurrency,
+                  encoderCores: range.encoderCores,
                   pieces: [first, ...rest],
                   whole,
                 }).pipe(

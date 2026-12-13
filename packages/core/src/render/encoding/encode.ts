@@ -310,6 +310,7 @@ export interface RecordOptions {
   readonly pieces: readonly [Piece, ...ReadonlyArray<Piece>]
   /** Frames in the works at once, being drawn or encoded. */
   readonly concurrency: number
+  readonly encoderCores: number
   /** A single piece published directly, without a join. */
   readonly whole?: { readonly title?: string | undefined } | undefined
 }
@@ -332,11 +333,15 @@ export type Said =
  * with as many threads. An encoder past a few threads gains little, so the cores go to several of
  * them; how many frames are drawn at once is the canvas's to say, which knows where it draws.
  */
-export const shares = (concurrency: number, pieces: number, encoder: H264Encoder) => {
-  // A hardware encoder takes few sessions at once, and encodes on its own.
-  const most = encoder === "libx264" ? Math.max(1, Math.round(concurrency / 3)) : 2
-  const encoding = Math.max(1, Math.min(pieces, most))
-  return { encoding, threads: Math.max(1, Math.ceil(concurrency / encoding)) }
+export const shares = ({ concurrency, encoderCores, pieces, encoder }: RecordOptions) => {
+  // Keep threads per piece independent of free memory. A hardware encoder takes few sessions.
+  const sessions = (cores: number) =>
+    Math.min(pieces.length, encoder === "libx264" ? Math.max(1, Math.round(cores / 3)) : 2)
+  const encoders = sessions(encoderCores)
+  return {
+    encoding: Math.min(concurrency, sessions(concurrency), encoders),
+    threads: Math.ceil(encoderCores / encoders),
+  }
 }
 
 const { sampleRate } = Soundtrack
@@ -454,7 +459,7 @@ export const record = <E>(
       const path = yield* Path.Path
       const { format, encoder, pieces, whole } = options
       const { width, height, fps } = prepared.video
-      const { encoding, threads } = shares(options.concurrency, pieces.length, encoder)
+      const { encoding, threads } = shares(options)
       yield* Effect.annotateCurrentSpan({
         "corte.encoder.pieces": pieces.length,
         "corte.encoder.at-once": encoding,

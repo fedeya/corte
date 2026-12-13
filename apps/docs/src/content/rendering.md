@@ -54,7 +54,7 @@ It also warns of what a group places past its box or holds past its room, of tex
 
 ### Faster renders
 
-`render` draws one frame per core at a time; `--concurrency` changes that. The output is the same either way.
+`render` chooses parallelism from the CPU count, available memory at the start of the render and frame size. Incremental renders allow extra space for the pixels being compressed for the cache. The estimate covers frame buffers. Assets, effects, encoders and the runtime also use memory, so the process can use more. Under `--json`, `concurrency` reports the frame parallelism budget per process. Use `--concurrency` (1–64) to override it. Changing the frame budget can change how many pieces are encoded at once. The CPU count determines the threads per piece.
 
 Each render says where its time went. At a terminal, its card has a row for each shot, with how fast its frames came, a bar of what one cost to build (magenta) and to rasterize (cyan) and how many cores it kept busy, then the slowest frames, the CPU and the memory. Under `--json`, `scenes` gives each shot's `frames`, `fps`, `sceneMsPerFrame` and `rasterMsPerFrame`, `coresBusy` and `rssMiB`, and `slowestFrames` the costliest frames, each with its `frame` and `scene`, for `corte frame --at` to look at. `cpuSeconds`, `coresBusy` of `cores` and `peakRssMiB` describe the whole render. `drawnOn` identifies the Skia device by `kind`, with `name`, `api` and a `software` flag for a GPU or `reason` and `detail` for the CPU.
 
@@ -62,6 +62,7 @@ Each render says where its time went. At a terminal, its card has a row for each
 {
   "cpuSeconds": 73.398,
   "cores": 18,
+  "concurrency": 8,
   "coresBusy": 1.1,
   "peakRssMiB": 1797.5,
   "shots": [
@@ -201,7 +202,7 @@ const program = Effect.gen(function* () {
 BunRuntime.runMain(program)
 ```
 
-`Movie.open` loads a local module with a default `Film.entry`. It decodes the same JSON as `--input`. Use `Film.nestOf` to choose a nest. With Skia each process can reopen the file, check the edit and run its own scene code. Keep the module and its inputs stable for the render. A film prepared in memory or with `Film.provide` keeps its functions and services in the original process and splits encoding. A GIF uses one process. `concurrency` sets frames in flight per process. The default divides up to 16 cores among the processes.
+`Movie.open` loads a local module with a default `Film.entry`. It decodes the same JSON as `--input`. Use `Film.nestOf` to choose a nest. With Skia each process can reopen the file, check the edit and run its own scene code. Keep the module and its inputs stable for the render. A film prepared in memory or with `Film.provide` keeps its functions and services in the original process and splits encoding. A GIF uses one process. `concurrency` sets the parallelism budget per process. The default shares a budget of up to 16 cores across the processes, reduced for large frames and memory pressure. Each process gets at least one slot.
 
 `incremental` uses the same cache as the command. A custom rasterizer needs a `Rasterizer.Device` with a cache key that identifies its output. For each completed frame `Drawn.origin` is `"drawn"`, `"frame"` for cached pixels, or `"segment"` for an encoded stretch. `Written` reports `processes`, `sceneProcesses` and, when enabled, `incremental.stats` and the space kept in `incremental.kept`.
 

@@ -3,7 +3,7 @@ import * as Option from "effect/Option"
 import type * as Path from "effect/Path"
 import * as Predicate from "effect/Predicate"
 import * as Schema from "effect/Schema"
-import * as Native from "../../internal/native.ts"
+import * as Native from "@corte/runtime/Native"
 
 // Frames of straight RGBA as planar YUV 4:2:0, the way an MP4 stores them, converted by corte's
 // native module on the libuv pool, several at once, so the encoder only encodes. BT.709's matrix in

@@ -9,6 +9,7 @@
     "./GoogleFonts": "./src/google-fonts.ts",
     "./internal/files": "./src/files.ts",
     "./internal/fonts": "./src/fonts.ts",
+    "./internal/images": "./src/images.ts",
     "./internal/loader": "./src/loader.ts"
   },
   "scripts": {
@@ -17,6 +18,7 @@
   "dependencies": {
     "@corte/runtime": "workspace:*",
     "effect": "4.2.0",
+    "image-size": "2.3.0",
     "wawoff2": "2.0.1"
   },
   "devDependencies": {

@@ -2,19 +2,11 @@ import * as Effect from "effect/Effect"
 import * as Predicate from "effect/Predicate"
 import * as Schema from "effect/Schema"
 import * as FontFiles from "@corte/assets/internal/fonts"
-import * as Native from "../internal/native.ts"
+import * as Native from "@corte/runtime/Native"
 import * as Quick from "../internal/quick.ts"
 
-/** The face renderers select from a font file. The film can declare it under any name. */
-export const Face = Schema.Struct({
-  family: Schema.String,
-  weight: Schema.Int,
-  style: Schema.Literals(["normal", "italic"]),
-})
-export type Face = typeof Face.Type
-
 export interface Metrics {
-  readonly face: Face
+  readonly face: FontFiles.Face
   readonly ascent: number
   readonly descent: number
 }
@@ -295,7 +287,7 @@ export const lineWidth = (fonts: Fonts, runs: ReadonlyArray<TextRun>, spacing: n
   return lines.length === 0 ? 0 : Math.max(...lines.map(({ advance }) => advance))
 }
 
-const NativeMetrics = Schema.Struct({ ...Face.fields, ascent: Schema.Finite, descent: Schema.Finite })
+const NativeMetrics = Schema.Struct({ ...FontFiles.Face.fields, ascent: Schema.Finite, descent: Schema.Finite })
 
 type NativeNames = (bytes: Uint8Array, index: number) => FontFiles.FontNames | null | undefined
 type ReadMetrics = (bytes: Uint8Array) => typeof NativeMetrics.Type | FontFiles.Problem

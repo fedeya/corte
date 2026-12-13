@@ -1,12 +1,12 @@
 import { BunRuntime, BunServices } from "@effect/platform-bun"
 import { Console, Effect, Equal, FileSystem, Option, Path, Schema, Stdio } from "effect"
 import { ChildProcess, ChildProcessSpawner } from "effect/process"
-import * as Native from "../packages/core/src/internal/native.ts"
+import * as Native from "../packages/runtime/src/native.ts"
 import { addon, corte, nativeDirectory, natives, type Platform, platforms, renderers } from "./packages.ts"
 
 // corte's native addons, a package per platform, all from the table in packages.ts.
 //   bun scripts/natives.ts sync [--check]   writes each platform's package, and what lists them
-//                                           (corte, core, skia, the changesets' fixed group);
+//                                           (corte, runtime, the changesets' fixed group);
 //                                           --check only says what is out of step, and fails
 //   bun scripts/natives.ts build [--platform <key>]
 //                                           builds the addon into its package (bun run build:native)
@@ -139,7 +139,7 @@ const sync = Effect.fn("Natives.sync")(function* (check: boolean) {
     wanted.set(`${native.directory}/LICENSE`, license)
   }
   const names = natives.map(({ name }) => name)
-  for (const file of [`${corte}/package.json`, "packages/core/package.json", "packages/skia/package.json"]) {
+  for (const file of [`${corte}/package.json`, "packages/runtime/package.json"]) {
     const manifest = yield* Schema.decodeEffect(Manifest)(yield* fs.readFileString(at(file)))
     wanted.set(file, json(listing(manifest, names)))
   }

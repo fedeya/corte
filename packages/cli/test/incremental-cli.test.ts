@@ -148,6 +148,7 @@ describe("corte render --incremental", () => {
             ...flags,
           ])
           expect(run.code, JSON.stringify(run.answer)).toBe(0)
+          expect(run.answer).toMatchObject({ concurrency: flags.includes("--concurrency") ? 2 : expect.any(Number) })
           return yield* spawner.string(
             ChildProcess.make("ffmpeg", [
               "-v",
@@ -169,7 +170,9 @@ describe("corte render --incremental", () => {
         expect(yield* render("first", ["--incremental"])).not.toEqual(expected)
         expect(yield* render("cached", ["--incremental", ...level])).toEqual(expected)
         expect(yield* render("workers", ["--processes", "2", ...level])).toEqual(expected)
-        expect(yield* render("both", ["--incremental", "--processes", "2", ...level])).toEqual(expected)
+        expect(yield* render("both", ["--incremental", "--processes", "2", "--concurrency", "2", ...level])).toEqual(
+          expected,
+        )
       }).pipe(Effect.scoped, Effect.provide(services)),
     120_000,
   )
