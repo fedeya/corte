@@ -221,6 +221,7 @@ const bindShader = (
   frame: Frame,
   texture: number,
   here: string,
+  surface?: Pass.Plane,
 ) => {
   const program = pictures.programs.get(call.name)
   const problem = (message: string) => invalid(here, "shader", call.name, call.name + ": " + message)
@@ -235,7 +236,7 @@ const bindShader = (
     }
     params.push(vector[0] ?? 0, vector[1] ?? 0, vector[2] ?? 0, vector[3] ?? 0)
   }
-  const slots = frame.graph.bind(call, frame.shaders.length + 1, layer, here)
+  const slots = frame.graph.bind(call, frame.shaders.length + 1, layer, here, surface)
   const inputs = program.definition.inputs.map((key) => {
     const slot = slots.get(key)
     if (slot !== undefined) return slot
@@ -277,6 +278,7 @@ const prepare = (
   pictures: Pictures,
   frame: Frame,
   at: string,
+  path: Pass.Path = Pass.root,
 ): Plan => {
   const { textures, normalMaps } = pictures
   const draws: Array<Draw> = []
@@ -291,7 +293,14 @@ const prepare = (
         if (used.has(variant.name)) {
           templates.set(
             variant.name,
-            prepare(variant.things, meshes, pictures, frame, `${here}.variants[${index}].things`),
+            prepare(
+              variant.things,
+              meshes,
+              pictures,
+              frame,
+              `${here}.variants[${index}].things`,
+              Pass.under(path, thing, variant.name),
+            ),
           )
         }
       }
@@ -312,7 +321,7 @@ const prepare = (
     if ("things" in thing) {
       const copies = M.visibleCopies(thing)
       if (copies === 0) continue
-      const nested = prepare(thing.things, meshes, pictures, frame, `${here}.things`)
+      const nested = prepare(thing.things, meshes, pictures, frame, `${here}.things`, Pass.under(path, thing))
       if (nested.count === 0) continue
       count += nested.count * copies
       draws.push((parent, paint) => M.visitGroup(thing, parent, paint, nested.draw))
@@ -441,7 +450,11 @@ const prepare = (
       const outer = materialOver(override, thing.material)
       const material = materialOver(outer, piece.material)
       const mode = 2 * frame.graph.layer(layer) + (material?.unlit === true ? 1 : 0)
-      const shader = call ? bindShader(call, layer, pictures, frame, texture ?? piece.texture, here) : 0
+      const binding = call
+        ? Pass.forReader(call, thing, mesh, path, here, (surface) =>
+            bindShader(call, layer, pictures, frame, texture ?? piece.texture, here, surface),
+          )
+        : 0
       const bounded = expanded(piece, call?.maxDisplacement ?? 0)
       const matte = material?.matte === true
       // The surface's pictures are read for what the thing doesn't say itself, times the surface's
@@ -464,6 +477,7 @@ const prepare = (
       const depth = normalMap === undefined ? material?.normalScale : outer?.normalScale
       const tilt = relief < 0 || material?.unlit === true ? 0 : Math.max(-1000, Math.min(1000, depth ?? 1))
       return (placement: M.Affine, basis: ReturnType<typeof M.normalsOf>, paint: M.Modulation) => {
+        const shader = typeof binding === "number" ? binding : binding()
         const matrix = transform === undefined ? placement : M.compose(placement, transform)
         const { normal, mirrored } = transform === undefined ? basis : M.normalsOf(matrix)
         const m = (index: number) => matrix[index] ?? 0
@@ -946,7 +960,7 @@ const frameOf = (
     antialias: world.antialias ?? true,
     ...mainLens,
     passes: cameras.map(({ node, camera, view, near, far }) => {
-      const { pass, readers, outputs } = node
+      const { pass, outputs } = node
       const clearOrder = transparent
         .map(({ center }, i) => ({
           index: written - transparent.length + i,
@@ -960,7 +974,7 @@ const frameOf = (
         mirrored: view.mirrored,
         clip: view.clip,
         exclude: pass.exclude.map((name) => graph.layer(name)),
-        readers: readers.map((reader) => reader.shader),
+        readers: graph.omitted(node),
         outputs: Array.from(outputs.values()),
         clearOrder,
       }

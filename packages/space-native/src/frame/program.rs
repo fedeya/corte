@@ -44,7 +44,7 @@ const VERTEX: &str = "let changed = filmVertex(FilmVertex(p.xyz, n, t, out.uv, i
   out.tint = vec4f(changed.tint.rgb, instance.tint.a);
   t = changed.tangent;";
 const CUTOUT: &str = "filmCutout(FilmPoint(in.local_position, in.world, normalize(in.normal), in.uv, in.tint), filmParams());";
-const SURFACE: &str = "let painted = filmSurface(FilmInput(in.local_position, in.world, normalize(in.normal), in.uv, in.tint, toward_eye, in.clip.xy / frame.size, in.depth),
+const SURFACE: &str = "let painted = filmSurface(FilmInput(in.local_position, in.world, normalize(in.normal), in.uv, in.tint, toward_eye, in.clip.xy / frame.size, frame.size, in.depth),
     FilmSurface(albedo, glow, normal, roughness, metalness), filmParams());
   shiny = shiny || (in.shiny >= 0.0 && (painted.metalness != metalness || painted.roughness != roughness));
   albedo = painted.color;
@@ -182,7 +182,7 @@ fn filmCutout(input: FilmPoint, params: FilmParams) {",
             block(
                 "surface",
                 "struct FilmSurface { color: vec3f, emission: vec3f, normal: vec3f, roughness: f32, metalness: f32 }
-struct FilmInput { localPosition: vec3f, worldPosition: vec3f, worldNormal: vec3f, uv: vec2f, tint: vec4f, viewDirection: vec3f, screenUV: vec2f, depth: f32 }
+struct FilmInput { localPosition: vec3f, worldPosition: vec3f, worldNormal: vec3f, uv: vec2f, tint: vec4f, viewDirection: vec3f, screenUV: vec2f, screenSize: vec2f, depth: f32 }
 fn filmSurface(input: FilmInput, original: FilmSurface, params: FilmParams) -> FilmSurface {
   var surface = original;",
                 code,

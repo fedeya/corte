@@ -739,7 +739,8 @@ export type Material = typeof Material.Type
  * The `surface` block edits linear `surface.color`, `emission`, world-space `normal`, `roughness`
  * and `metalness` before lighting. Both fragment blocks read `input.uv`, `tint`, `localPosition`,
  * `worldPosition` and `worldNormal`. Only surface reads `input.viewDirection` toward the camera,
- * `input.screenUV` (top left is zero) and `input.depth` (forward distance).
+ * `input.screenUV` (top left is zero), `input.screenSize` (raster width and height
+ * in pixels as a `vec2f`) and `input.depth` (forward distance).
  * Use `passColor`, `passDepth`, `passNormal` and `passMask` for surface-only
  * inputs supplied by `Space.pass`.
  *
@@ -763,6 +764,12 @@ export const shader = Shaders.shader
  * By default it uses the world's camera. Supply a second camera, or reflect the
  * main camera across a plane in world space. A mirror keeps the camera's side
  * of the plane. A clip keeps the side its normal points toward.
+ *
+ * With `mirror: "surface"`, the plane follows the reader's local XY plane,
+ * including groups and visible copies at each shutter sample. Use an undeformed
+ * `h.plane` or a flat XY mesh. Surface mirrors omit one another. Coplanar readers
+ * with the same name and exclusions share a view. Explicit mirrors accept a
+ * world-space `{ point, normal }` or a chain of `{ placements }`, outermost first.
  *
  * `color` is straight linear RGBA before lens effects and tone mapping.
  * `depth` (red, world units along the view axis) and `normal` (view-space XYZ)
@@ -853,7 +860,7 @@ const Pass = Schema.Struct({
   name: Schema.NonEmptyString,
   exclude: Schema.Array(Schema.NonEmptyString),
   camera: Schema.optionalKey(Schema.Union([Camera, CameraNode])),
-  mirror: Schema.optionalKey(PassPlane),
+  mirror: Schema.optionalKey(Schema.Union([PassPlane, Schema.Literal("surface")])),
   clip: Schema.optionalKey(PassPlane),
 }).check(Schema.makeFilter((p) => !p.mirror || (!p.camera && !p.clip) || "A mirror reflects and clips the main camera"))
 const Output = Schema.Struct({

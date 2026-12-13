@@ -1,6 +1,6 @@
 import * as Schema from "effect/Schema"
 import * as Result from "effect/Result"
-import type { Camera, H, Placement, Thing, Vec3 } from "../space.ts"
+import type { Camera, Group, H, Mesh, Placement, Thing, Vec3 } from "../space.ts"
 import { InvalidPartError } from "./errors.ts"
 import * as M from "./math.ts"
 
@@ -10,30 +10,33 @@ const Layer = Schema.TaggedStruct("SpaceLayer", { name: Schema.NonEmptyString })
 type Layer = typeof Layer.Type
 export const layer = (name: string): Layer => ({ _tag: "SpaceLayer", name })
 
-type Plane = { readonly point: Vec3; readonly normal: Vec3 }
-type PlaneInput = Plane | { readonly placements: ReadonlyArray<Placement> }
+export type Plane = { readonly point: Vec3; readonly normal: Vec3 }
+type PlaneInput =
+  | (Plane & { readonly placements?: never })
+  | { readonly placements: ReadonlyArray<Placement>; readonly point?: never; readonly normal?: never }
 type Options = { readonly exclude?: ReadonlyArray<Layer> } & (
   | { readonly camera?: Lens; readonly clip?: PlaneInput; readonly mirror?: never }
-  | { readonly camera?: never; readonly clip?: never; readonly mirror: PlaneInput }
+  | { readonly camera?: never; readonly clip?: never; readonly mirror: PlaneInput | "surface" }
 )
-const plane = (value: PlaneInput): Plane => {
-  if ("point" in value) return value
-  const matrix = value.placements.reduce<M.Affine>(M.placeIn, M.identity)
-  const point = M.point(matrix, [0, 0, 0])
-  const axis = (v: Vec3) => M.subtract(M.point(matrix, v), point)
-  return { point, normal: M.unit(M.cross(axis([1, 0, 0]), axis([0, 1, 0]))) }
+const xyPlane = (m: M.Affine): Plane => {
+  const x: Vec3 = [m[0] ?? 0, m[4] ?? 0, m[8] ?? 0]
+  const y: Vec3 = [m[1] ?? 0, m[5] ?? 0, m[9] ?? 0]
+  return { point: M.point(m, [0, 0, 0]), normal: M.unit(M.cross(x, y)) }
 }
+const plane = (value: PlaneInput): Plane =>
+  value.placements ? xyPlane(value.placements.reduce<M.Affine>(M.placeIn, M.identity)) : value
 const roles = { color: "passColor", depth: "passDepth", normal: "passNormal", mask: "passMask" } as const
 export type Role = (typeof roles)[keyof typeof roles]
 interface View {
   readonly name: string
   readonly camera?: Lens
   readonly exclude: ReadonlyArray<string>
-  readonly mirror?: Plane
+  readonly mirror?: Plane | "surface"
   readonly clip?: Plane
 }
 
 export class Output<R extends Role = Role> {
+  declare private readonly brand: R
   readonly pass: View
   readonly channel: keyof typeof roles
   readonly role: R
@@ -54,7 +57,7 @@ export const make = (name: string, options: Options = {}) => {
     exclude: (options.exclude ?? []).map((l) => l.name),
     ...(options.camera ? { camera: options.camera } : {}),
     ...(options.clip ? { clip: plane(options.clip) } : {}),
-    ...(options.mirror ? { mirror: plane(options.mirror) } : {}),
+    ...(options.mirror ? { mirror: options.mirror === "surface" ? "surface" : plane(options.mirror) } : {}),
   }
   return {
     color: new Output(pass, "color", roles.color),
@@ -66,11 +69,12 @@ export const make = (name: string, options: Options = {}) => {
 
 export type Call = NonNullable<NonNullable<Thing["material"]>["shader"]>
 type Input = NonNullable<Call["passes"]>[string]
-type Description = Input["pass"]
+type Description = Omit<Input["pass"], "mirror"> & { readonly mirror?: Plane }
 interface Reader {
   readonly shader: number
   readonly layer: string | undefined
   readonly at: string
+  readonly automatic: boolean
   readonly names: Set<string>
 }
 interface Channel {
@@ -79,6 +83,7 @@ interface Channel {
   readonly layer: number
 }
 interface Node {
+  readonly automatic: boolean
   readonly pass: Description
   readonly outputs: Map<string, Channel>
   readonly readers: Array<Reader>
@@ -86,12 +91,96 @@ interface Node {
 const problem = (name: string, issue: string) =>
   new InvalidPartError({ field: "shader", named: name, at: "passes." + name, issue })
 
+// Only a surface-relative pass needs to visit copies before drawing. Use the same
+// group, copy and target transforms as the draw, in the same order for each variant.
+type Visit = (matrix: M.Affine, paint: M.Modulation) => void
+export type Path = (visit: Visit) => void
+export const root: Path = (visit) => visit(M.identity, M.unchanged)
+export const under =
+  (parent: Path, group: Group, variant?: string): Path =>
+  (visit) =>
+    parent((matrix, paint) =>
+      M.visitGroup(group, matrix, paint, (next, tint, name) => {
+        if (variant === name) visit(next, tint)
+      }),
+    )
+
+// The same geometric plane can be placed at many positions along its tangent axes.
+// Choose one sign and discard roundoff from quarter turns before comparing planes.
+const equation = ({ point, normal }: Plane) => {
+  const sign = (normal.find((v) => Math.abs(v) > 1e-12) ?? 1) < 0 ? -1 : 1
+  const clean = (v: number) => (Math.abs(v) < 1e-14 ? 0 : Number((sign * v).toPrecision(14)))
+  const n: Vec3 = [clean(normal[0]), clean(normal[1]), clean(normal[2])]
+  return [...n, M.dot(n, point)]
+}
+
+export const forReader = (
+  call: Call,
+  thing: Thing,
+  mesh: Mesh | undefined,
+  path: Path,
+  at: string,
+  bind: (plane?: Plane) => number,
+): number | (() => number) => {
+  if (!call.passes || !Object.values(call.passes).some((output) => output.pass.mirror === "surface")) return bind()
+  const flat =
+    typeof thing.mesh === "string"
+      ? mesh && !mesh.scene && mesh.positions.every((v, i) => i % 3 !== 2 || v === 0)
+      : thing.mesh.kind === "plane"
+  if (!flat || thing.deformation || call.maxDisplacement > 0) {
+    throw new InvalidPartError({
+      at,
+      field: "shader",
+      named: call.name,
+      issue:
+        "A surface mirror needs a flat XY plane. Use h.plane without deformation or supply an explicit mirror plane to Space.pass.",
+    })
+  }
+  const shaders = new Map<string, number>()
+  const copies: Array<number> = []
+  path((parent) => {
+    const surface = xyPlane(M.placeIn(parent, thing))
+    if (Math.hypot(...surface.normal) === 0) throw problem(call.name, "Give the mirror nonzero width and height")
+    const key = JSON.stringify(equation(surface))
+    const shader = shaders.get(key) ?? bind(surface)
+    shaders.set(key, shader)
+    copies.push(shader)
+  })
+  if (shaders.size <= 1) return copies[0] ?? 0
+  let index = 0
+  return () => {
+    const id = copies[index++]
+    if (id === undefined) throw problem(call.name, "Missing a mirror placement")
+    return id
+  }
+}
+
 // Both inspection and drawing plan the effective surface bindings after named overrides.
 export class Graph {
   readonly nodes = new Map<string, Node>()
   readonly layers = new Map<string, number>()
   private readonly readers: Array<Reader> = []
   private slots = 0
+  private readonly mirrors = new Map<string, Map<string, Description>>()
+  private resolve(input: Input["pass"], surface?: Plane): Description {
+    const { mirror, ...rest } = input
+    if (mirror !== "surface") return mirror ? { ...rest, mirror } : rest
+    if (!surface) throw problem(input.name, "Missing a mirror surface")
+    const family = this.mirrors.get(input.name) ?? new Map<string, Description>()
+    this.mirrors.set(input.name, family)
+    const key = JSON.stringify([equation(surface), input.exclude])
+    const known = family.get(key)
+    if (known) return known
+    const name = family.size === 0 ? input.name : input.name + " [" + (family.size + 1) + "]"
+    const pass = { ...rest, name, mirror: surface }
+    family.set(key, pass)
+    return pass
+  }
+  // A reflection has one bounce. Skip all other surface mirrors in that view,
+  // both when ordering dependencies and when issuing GPU draw calls.
+  omitted(node: Node) {
+    return (node.automatic ? this.readers.filter((r) => r.automatic) : node.readers).map((r) => r.shader)
+  }
   layer(name: string | undefined) {
     if (name === undefined) return 0
     const known = this.layers.get(name)
@@ -102,18 +191,20 @@ export class Graph {
     this.layers.set(name, id)
     return id
   }
-  bind(call: Call, shader: number, layer: string | undefined, at: string) {
+  bind(call: Call, shader: number, layer: string | undefined, at: string, surface?: Plane) {
     const slots = new Map<string, number>()
     if (!call.passes) return slots
-    const reader: Reader = { shader, layer, at, names: new Set() }
+    const reader: Reader = { shader, layer, at, automatic: surface !== undefined, names: new Set() }
     this.readers.push(reader)
     for (const [key, output] of Object.entries(call.passes)) {
-      const { pass, channel } = output
+      const { channel } = output
+      const pass = this.resolve(output.pass, surface)
+      const automatic = output.pass.mirror === "surface"
       if (roles[channel] !== call.roles[key] || (channel === "mask") !== (output.layer !== undefined)) {
         throw problem(pass.name, "Bind " + key + " to a matching camera output")
       }
-      const node: Node = this.nodes.get(pass.name) ?? { pass, outputs: new Map(), readers: [] }
-      if (node.pass !== pass && JSON.stringify(node.pass) !== JSON.stringify(pass)) {
+      const node: Node = this.nodes.get(pass.name) ?? { pass, automatic, outputs: new Map(), readers: [] }
+      if (node.automatic !== automatic || (node.pass !== pass && JSON.stringify(node.pass) !== JSON.stringify(pass))) {
         throw problem(pass.name, "Two different views are named " + pass.name + ". Give each pass its own name.")
       }
       this.nodes.set(pass.name, node)
@@ -141,6 +232,7 @@ export class Graph {
       }
       path.push(name)
       for (const reader of this.readers) {
+        if (node.automatic && reader.automatic) continue
         if (reader.names.has(name) || (reader.layer !== undefined && exclude.includes(reader.layer))) continue
         for (const next of reader.names) {
           const dependency = this.nodes.get(next)

@@ -1,30 +1,8 @@
 // A portable radio on smoked glass. The dial and its reflection share one clock.
 import { Assets, Film, Sound, Space, Video } from "corte-video"
+import { Material } from "corte-video/kit"
 import { Effect, Schema } from "effect"
 
-const floor = { rotation: [-90, 0, 0] } satisfies Space.Placement
-const mirror = Space.pass("Glass", { mirror: { placements: [floor] } })
-const Glass = Space.shader("Glass", {
-  params: Schema.Struct({ strength: Schema.Finite }),
-  inputs: { room: "passColor", z: "passDepth" },
-  surface: `
-  let uv = input.screenUV;
-  let depth = sample_z(uv);
-  let travel = max(0.0, depth.r - input.depth);
-  let width = mix(0.003, min(0.006, 0.0012 * travel), depth.a);
-  var reflection = vec4f(0.0);
-  for (var i = 0; i < 16; i++) {
-    let a = f32(i) * 2.399963;
-    let offset = vec2f(cos(a) * 0.56, sin(a)) * sqrt(f32(i)/16.0);
-    let c = sample_room(uv + offset * width);
-    reflection += vec4f(c.rgb * c.a, c.a) / 16.0;
-  }
-  let halo = exp(-2.2 * length(input.worldPosition.xz * vec2f(0.18,0.22)));
-  let backdrop = mix(vec3f(0.011,0.018,0.032),vec3f(0.132,0.26,0.34),1.0-smoothstep(-4.0,0.3,input.worldPosition.z));
-  let base = (backdrop + vec3f(0.15,0.16,0.18)*halo) * (1.0 - 0.7*length(uv-0.5));
-  surface.color = base * (1.0-reflection.a*params.strength);
-  surface.emission = reflection.rgb*params.strength;`,
-})
 const Grille = Space.shader("Grille", {
   params: Schema.Struct({}),
   surface: `
@@ -86,6 +64,12 @@ const Stage = Space.view({
       )
       .rotation([0, 13 * Math.sin(phase + 0.38), 0])
       .position([0.27 * Math.sin(phase), 0, 0])
+    const glass = h.plane
+      .geometry({ width: 220, height: 220 })
+      .rotation([-90, 0, 0])
+      .shadow(false)
+      .material({ color: "#192D41" })
+      .material(Material.reflector({ strength: 0.58, roughness: 0.32, blur: 1.5 }))
     return h.world
       .camera({
         position: [distance * Math.sin(orbit), 4.08 + 0.46 * Math.cos(phase), distance * Math.cos(orbit)],
@@ -99,13 +83,9 @@ const Stage = Space.view({
         bloom: { threshold: 1.2, strength: 0.25, radius: 12 },
       })
       .children(
-        radio,
+        h.group(radio, glass).rotation([1.5 * Math.sin(phase), 0, 3 * Math.sin(phase + 0.5)]),
         h.pointLight.position([3, 4, -2]).style({ color: "#FFF0CF", range: 9, intensity: 2.8 }),
-        h.plane
-          .geometry({ width: 220, height: 220 })
-          .placement(floor)
-          .shadow(false)
-          .material(Glass.with({ strength: 0.45 }, { room: mirror.color, z: mirror.depth })),
+        h.pointLight.position([-1, 2.6, -3]).style({ color: "#89DDFF", range: 8, intensity: 14 }),
       )
   },
 })

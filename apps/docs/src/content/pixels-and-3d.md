@@ -698,6 +698,25 @@ export const mask = Space.tags.box.material(Wipe.with({ progress: 0.4 }, {
 
 Run `corte frame examples/features/Shaders.ts --at 8s --output wind.png --json` in the repository. Its `shaders` section gives the applied programs, their parameter values, displacement bounds and input keys at the first shutter sample. The example also shows a camera-dependent hologram and a dissolving sculpture.
 
+### A reflective material
+
+Apply `Material.reflector()` from Kit to a flat plane. The camera follows its position, rotation, groups and instance placements at every shutter sample.
+
+```ts
+import { Space } from "corte-video"
+import { Material } from "corte-video/kit"
+
+export const floor = Space.tags.plane
+  .geometry({ width: 20, height: 20 })
+  .rotation([-90, 0, 0])
+  .material({ color: "#192D41" })
+  .material(Material.reflector({ strength: 0.8, roughness: 0.2, blur: 12 }))
+```
+
+With no arguments the mirror is sharp and full strength. Lower `strength` toward zero to see more of the base material. At zero the pass disappears. Raise `roughness` from zero to one to soften distant reflections more than contact points. Add `blur` for a uniform radius in raster pixels, zero by default. Only rough reflections request depth. The shader keeps the existing base color and texture where the reflection is transparent. It replaces any earlier surface shader.
+
+Use `exclude: [display]` with a layer from `Space.layer("Display")` to hide a monitor from the mirror. Reflections have one bounce. Surface mirrors omit all other surface mirrors. Coplanar copies with the same exclusions share a view. Each distinct plane needs another full-size view. For an offset, bent or imported surface, specify the reflection plane yourself in a camera pass.
+
 ### Camera passes
 
 A monitor, a mirror and a depth-aware overlay can all use another view of the same world. `Space.pass` describes that view. Bind its outputs to a shader's `surface` block. The GPU draws each requested view once per shutter sample, sharing the main view's posed meshes, lights and shadow maps. Removing the last binding removes the pass.
@@ -706,8 +725,7 @@ A monitor, a mirror and a depth-aware overlay can all use another view of the sa
 import { Space } from "corte-video"
 import { Schema } from "effect"
 
-const floor = { rotation: [-90, 0, 0] } satisfies Space.Placement
-const mirror = Space.pass("Floor", { mirror: { placements: [floor] } })
+const mirror = Space.pass("Floor", { mirror: "surface" })
 const Glass = Space.shader("Glass", {
   params: Schema.Struct({ strength: Schema.Finite }),
   inputs: { room: "passColor" },
@@ -719,15 +737,15 @@ export const stage = Space.tags.world
   .camera({ position: [2, 3, 6], projection: { kind: "perspective", fov: 40 } })
   .children(
     Space.tags.box.position([0, 0.5, 0]).material({ color: "orange" }),
-    Space.tags.plane.geometry({ width: 10, height: 10 }).placement(floor).shadow(false)
+    Space.tags.plane.geometry({ width: 10, height: 10 }).rotation([-90, 0, 0]).shadow(false)
       .material({ color: "#13253A", unlit: true })
       .material(Glass.with({ strength: 0.7 }, { room: mirror.color })),
   )
 ```
 
-The mirror reflects the main camera and clips the far side of the plane. A point on the plane has the same `input.screenUV` in both views. Share the plane's placements, outermost first, so it follows a moving group. You can also give `mirror` a world-space `{ point, normal }`.
+The mirror reflects the main camera and clips the far side of the plane. A point on the plane has the same `input.screenUV` in both views. Use `mirror: "surface"` for the local XY plane of the reader. It follows the final placement even when you apply the material before moving the plane. For a plane independent of its reader, give `mirror` a world-space `{ point, normal }` or `{ placements: [parent, floor] }`, outermost first. Explicit mirrors omit their own readers and respect `exclude`, so you can direct which other mirrors they see.
 
-For a monitor, pass `{ camera }` instead. It accepts the same camera as `h.world.camera`, including `studio.camera("Overhead")`. Sample at `input.uv` to fit the view to the monitor. With no camera or mirror the pass uses the main camera. An optional `clip` keeps the half-space its normal points toward. It takes the same plane shapes as `mirror`.
+For a monitor, pass `{ camera }` instead. It accepts the same camera as `h.world.camera`, including `studio.camera("Overhead")`. Sample at `input.uv` to fit the view to the monitor. With no camera or mirror the pass uses the main camera. An optional `clip` keeps the half-space its normal points toward. It accepts either explicit plane definition.
 
 | Shader input | Binding | What the shader reads |
 | --- | --- | --- |
@@ -736,7 +754,7 @@ For a monitor, pass `{ camera }` instead. It accepts the same camera as `h.world
 | `"passNormal"` | `shot.normal` | Signed XYZ in view space, right, up and forward. Alpha is zero on a miss |
 | `"passMask"` | `shot.mask(product)` | One where the nearest solid belongs to the selected layer, zero elsewhere |
 
-All outputs use the frame size. Screen coordinates start at the top left and run to one at the bottom right. Sampling clamps at the edges. Color uses linear filtering. Data uses the nearest pixel and the closest covered solid sample. Transparent surfaces contribute only to color. Pass inputs are unavailable in vertex and cutout blocks because shadows run before the cameras.
+All outputs use the frame size. Use `input.screenSize`, a `vec2f` of raster width and height, to offset a sample by pixels. Screen coordinates start at the top left and run to one at the bottom right. Sampling clamps at the edges. Color uses linear filtering. Data uses the nearest pixel and the closest covered solid sample. Transparent surfaces contribute only to color. Pass inputs are unavailable in vertex and cutout blocks because shadows run before the cameras.
 
 Create a selection with `const product = Space.layer("Product")` and assign it with `.material({ layer: product })`. An absent or fully hidden layer has an empty mask. Layers are identified by name within the world, up to 1,023 names per sample. A pass omits all surfaces that read it. To keep a second monitor out of a view, assign its surface a layer and list it in `exclude`. Exclusions affect visibility, while shadow maps are shared. Circular dependencies report the involved pass names. Give different views distinct names.
 

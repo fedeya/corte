@@ -130,6 +130,7 @@ const spatialContents = (node: Scene.Node | undefined, models: Models | undefine
   }
   const animations: Array<AnimationSummary> = []
   const shaders: Array<ShaderSummary> = []
+  const graph = new Pass.Graph()
   const morphs: Array<MorphSummary> = []
   const poseIssues: Array<Space.InvalidPartError> = []
   let importedCamera: (Space.Camera & { readonly name: string }) | undefined
@@ -144,7 +145,13 @@ const spatialContents = (node: Scene.Node | undefined, models: Models | undefine
     if (Result.isFailure(lights)) poseIssues.push(lights.failure)
     else importedLights = lights.success
   }
-  const visit = (things: Space.World["things"], path: string, parent: number, visible: number) => {
+  const visit = (
+    things: Space.World["things"],
+    path: string,
+    parent: number,
+    visible: number,
+    placements: Pass.Path,
+  ) => {
     things.forEach((thing, index) => {
       const at = `${path}[${index}]`
       if ("mesh" in thing) {
@@ -187,6 +194,13 @@ const spatialContents = (node: Scene.Node | undefined, models: Models | undefine
                 ...(layer ? { layer } : {}),
                 ...(surface === undefined ? {} : { surface }),
               })
+              if (call.passes) {
+                const here = surface === undefined ? at : at + ".materials." + surface
+                Pass.forReader(call, thing, mesh, placements, here, (plane) => {
+                  graph.bind(call, shaders.length, layer, here, plane)
+                  return shaders.length
+                })
+              }
             }
           }
         }
@@ -204,30 +218,27 @@ const spatialContents = (node: Scene.Node | undefined, models: Models | undefine
       const copies = parent * (thing.placements?.length ?? 1)
       if ("things" in thing) {
         if (thing.placements !== undefined) batches.push({ at, copies })
-        visit(thing.things, `${at}.things`, copies, visible * visibleCopies(thing))
+        visit(thing.things, `${at}.things`, copies, visible * visibleCopies(thing), Pass.under(placements, thing))
       } else {
         const counts = Copies.counts(thing.placements, parent)
         const active = visibleVariants(thing.placements)
         batches.push({ at, copies, ...byVariant(counts) })
         thing.variants.forEach(({ name, things }, i) =>
-          visit(things, `${at}.variants[${i}].things`, counts.get(name) ?? 0, visible * (active.get(name) ?? 0)),
+          visit(
+            things,
+            `${at}.variants[${i}].things`,
+            counts.get(name) ?? 0,
+            visible * (active.get(name) ?? 0),
+            Pass.under(placements, thing, name),
+          ),
         )
       }
     })
   }
-  visit(world.things, "things", 1, 1)
   const passes: Array<PassSummary> = []
-  if (shaders.some((s) => s.passes)) {
-    const graph = new Pass.Graph()
-    try {
-      shaders.forEach((shader, index) =>
-        graph.bind(
-          shader,
-          index + 1,
-          shader.layer,
-          shader.surface === undefined ? shader.at : shader.at + ".materials." + shader.surface,
-        ),
-      )
+  try {
+    visit(world.things, "things", 1, 1, Pass.root)
+    if (graph.nodes.size > 0) {
       const planned = graph.order()
       if (Result.isFailure(planned)) poseIssues.push(planned.failure)
       else {
@@ -253,10 +264,10 @@ const spatialContents = (node: Scene.Node | undefined, models: Models | undefine
           })
         }
       }
-    } catch (error) {
-      if (!(error instanceof InvalidPartError)) throw error
-      poseIssues.push(error)
     }
+  } catch (error) {
+    if (!(error instanceof InvalidPartError)) throw error
+    poseIssues.push(error)
   }
   const inputs = node?._tag === "Pixels" ? (node.inputs ?? []) : []
   // A surface's drawing has a size of its own, never its box's.

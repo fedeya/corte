@@ -97,6 +97,106 @@ it.effect.skipIf(!spaceReady)("reflects a moving product and clips geometry on t
   }).pipe(Effect.provide(services)),
 )
 
+it.effect.skipIf(!spaceReady)("follows a tilted mirror through animated parent transforms and shutter samples", () =>
+  Effect.gen(function* () {
+    const mirror = Space.pass("Tilt", { mirror: "surface" })
+    const Stage = Space.view({
+      name: "TiltStage",
+      reads: { time: Video.Time },
+      view: (h) => {
+        const height = h.reads.time.age
+        return h.world.camera({ ...camera, position: [0, 4, 4] }).children(
+          h.box
+            .position([0, 1, 0])
+            .geometry({ width: 0.4, height: 0.4, depth: 0.4 })
+            .material({ color: "red", unlit: true }),
+          h
+            .group(
+              h
+                .group(panel.rotation([-45, 0, 0]).material(copy.with({}, { feed: mirror.color })))
+                .rotation([-45, 0, 0]),
+            )
+            .scale([-2, 2, 2])
+            .position([0, height, 0]),
+        )
+      },
+    })
+    const Shot = Video.view({
+      name: "MovingMirror",
+      view: (h) => h.space(Stage(h, {})).shutter({ samples: 2, open: 1 }),
+    })
+    const film = yield* Film.prepare(
+      Film.make({
+        video: { width: 96, height: 96, fps: 24 },
+        defaultFont: Inter,
+        timeline: () => Film.shot(Shot, { length: "1 second" }),
+      }),
+    )
+    const { look } = yield* skiaOver(film.assets)
+    const draw = Effect.fnUntraced(function* (index: number) {
+      const { scene, layout } = yield* Movie.inspect(film, Film.FrameIndex.make(index))
+      const [pass] = layout.flatMap((n) => n.passes ?? [])
+      expect(pass?.eye[1]).toBeCloseTo((2 * (index - 0.25)) / 24 - 4)
+      return yield* look(scene)
+    })
+    const later = yield* draw(12)
+    expect(later.at(48, 48)).toEqual([255, 0, 0])
+    const early = yield* draw(6)
+    expect(early.at(48, 56)).toEqual([255, 0, 0])
+    expect(early.at(48, 48)).toEqual([0, 0, 0])
+    expect((yield* draw(12)).pixels).toEqual(later.pixels)
+  }).pipe(Effect.provide(services)),
+)
+
+it.effect.skipIf(!spaceReady)("shares one view per plane across nested, interleaved mirror copies", () =>
+  Effect.gen(function* () {
+    const mirror = Space.pass("Tiles", { mirror: "surface" })
+    const tile = panel
+      .geometry({ width: 1, height: 6 })
+      .rotation([-90, 0, 0])
+      .material(copy.with({}, { feed: mirror.color }))
+    const film = yield* prepare(
+      Space.tags.world.camera({ ...camera, position: [0, 4, 4] }).children(
+        Space.tags.instances.placements([{ position: [0, 0.1, 0] }]).children(
+          Space.tags.instances.variants({ tile, other: Space.tags.box }).placements([
+            { variant: "tile", position: [-1, -0.1, 0] },
+            { variant: "other", position: [10, 0, 0] },
+            { variant: "tile", position: [0, 2, 0], opacity: 0 },
+            { variant: "tile", position: [0, 0.4, 0] },
+            { variant: "tile", position: [1, -0.1, 0] },
+          ]),
+        ),
+        ...[-1, 0, 1].map((x) =>
+          Space.tags.box
+            .position([x, 1, 0])
+            .geometry({ width: 0.4, height: 0.4, depth: 0.4 })
+            .material({ color: "lime", unlit: true }),
+        ),
+      ),
+    )
+    const { scene, layout } = yield* Movie.inspect(film, Film.FrameIndex.make(0))
+    const passes = layout.flatMap((n) => n.passes ?? [])
+    expect(passes.map((p) => p.eye[1])).toEqual([expect.closeTo(-4), expect.closeTo(-3)])
+    const image = yield* (yield* skiaOver(film.assets)).look(scene)
+    for (const x of [24, 72]) expect(image.at(x, 65)).toEqual([0, 255, 0])
+    expect(image.at(48, 48)).toEqual([0, 255, 0])
+    expect(image.at(48, 65)).toEqual([0, 0, 0])
+  }).pipe(Effect.provide(services)),
+)
+
+it.effect.skipIf(!spaceReady)("reports a surface mirror on a nonplanar reader in inspection and rendering", () =>
+  Effect.gen(function* () {
+    const mirror = Space.pass("Round", { mirror: "surface" })
+    const film = yield* prepare(
+      Space.tags.world.camera(camera).children(Space.tags.sphere.material(copy.with({}, { feed: mirror.color }))),
+    )
+    const { scene, layout } = yield* Movie.inspect(film, Film.FrameIndex.make(0))
+    expect(layout.flatMap((n) => n.poseIssues ?? [])[0]?.message).toContain("h.plane")
+    const error = yield* Effect.flip((yield* skiaOver(film.assets)).look(scene))
+    expect(error.message).toContain("h.plane")
+  }).pipe(Effect.provide(services)),
+)
+
 const screens = (a: ReturnType<typeof Space.pass>, b: ReturnType<typeof Space.pass>) =>
   Space.tags.world.camera(camera).children(
     panel
@@ -248,6 +348,14 @@ export const checkCameraInputs = (h: Space.H, mesh: Space.Mesh) => {
   copy.with({}, { feed: Video.texture({ width: 8, height: 8 }, Video.tags.rect) })
   // @ts-expect-error A mirror reflects the main camera.
   Space.pass("Mixed", { camera, mirror: { placements: [] } })
+  const ambiguous = { point: camera.position, normal: camera.position, placements: [] }
+  // @ts-expect-error A plane has one definition, even after a spread.
+  Space.pass("MixedPlane", { mirror: ambiguous })
+  // @ts-expect-error Clip planes also have one definition.
+  Space.pass("MixedClip", { clip: ambiguous })
+  const { pass, channel, layer } = side.depth
+  // @ts-expect-error Relabeling depth as color does not produce a color output.
+  copy.with({}, { feed: { pass, channel, layer, role: side.color.role } })
   // @ts-expect-error An arbitrary string is not a layer.
   side.mask("Product")
   // @ts-expect-error Only a surface block can use a camera pass.
