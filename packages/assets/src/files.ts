@@ -52,3 +52,21 @@ export class AssetUnreadableError extends Schema.TaggedError<AssetUnreadableErro
     return file
   }
 }
+
+/**
+ * The key a declared image or video goes by in a scene: letters, digits, `_` and `-`.
+ *
+ * @category nodes
+ */
+export const AssetId = Schema.NonEmptyString.check(Schema.isPattern(/^[\w-]+$/)).pipe(Schema.brand("AssetId"))
+export type AssetId = typeof AssetId.Type
+
+// Keep the public display path and the kind of input used to open it together.
+export const FromUrl = Symbol.for("corte/Assets/FromUrl")
+export const location = (source: string | URL) => ({ from: String(source), [FromUrl]: typeof source !== "string" })
+export interface Location {
+  readonly from?: string | undefined
+  readonly [FromUrl]?: boolean
+}
+export const matches = (held: Location, file: string | URL) =>
+  held.from === String(file) && (held[FromUrl] ?? false) === (typeof file !== "string")

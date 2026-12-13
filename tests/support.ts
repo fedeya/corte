@@ -1,3 +1,4 @@
+import * as Png from "../packages/core/src/assets/png.ts"
 import { readFileSync } from "node:fs"
 import { BunServices } from "@effect/platform-bun"
 import { ConfigProvider, Effect, FileSystem, Layer } from "effect"
@@ -140,3 +141,10 @@ export const skiaOver = Effect.fnUntraced(function* (loaded: Assets.Loaded) {
   })
   return { loaded, canvas, look }
 })
+
+/** An in-memory PNG for tests that embed or load an image. */
+export const solidPng = (width: number, height: number, color: readonly [number, number, number, number]) => {
+  const rgba = new Uint8Array(width * height * 4)
+  for (let i = 0; i < rgba.length; i += 4) rgba.set(color, i)
+  return Png.encode({ width, height, rgba })
+}

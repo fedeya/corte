@@ -1,39 +1,11 @@
 import * as Context from "effect/Context"
 import * as Effect from "effect/Effect"
 import * as Schema from "effect/Schema"
-import { sameOrigin } from "@corte/assets/internal/fonts"
+import { FromUrl, type Location, matches } from "@corte/assets/internal/files"
+import { ImageFileTypeId, type ImageFonts, sameImageFonts } from "@corte/assets/internal/images"
 import type * as Assets from "./assets.ts"
 
 export const FilmDefaults = Symbol.for("corte/Assets/FilmDefaults")
-export const ImageFileTypeId = "~corte/Assets/ImageFile"
-export const SvgFonts = Symbol.for("corte/Assets/SvgFonts")
-
-// Keep the public display path and the kind of input used to open it together.
-export const FromUrl = Symbol.for("corte/Assets/FromUrl")
-export const location = (source: string | URL) => ({ from: String(source), [FromUrl]: typeof source !== "string" })
-interface Location {
-  readonly from?: string | undefined
-  readonly [FromUrl]?: boolean
-}
-export const matches = (held: Location, file: string | URL) =>
-  held.from === String(file) && (held[FromUrl] ?? false) === (typeof file !== "string")
-
-interface ImageFonts {
-  readonly [SvgFonts]?: ReadonlyArray<Assets.FontFile>
-}
-
-export const sameImageFonts = (image: ImageFonts & { readonly id: string }, file: Assets.ImageFile) => {
-  const held = image[SvgFonts]
-  if (held === undefined) return true
-  const requested = file.fonts ?? []
-  return (
-    held.length === requested.length &&
-    held.every((face, i) => {
-      const other = requested[i]
-      return other !== undefined && face.name === other.name && sameOrigin(face.origin, other.origin)
-    })
-  )
-}
 
 /**
  * Two files under the same name in one preparation, or a file missing from the options of

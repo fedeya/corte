@@ -201,3 +201,24 @@ export class FaceNotFoundError extends Schema.TaggedError<FaceNotFoundError>("co
       : `"${this.asset}" asks for the face "${this.face}", which ${this.path} doesn't hold. Its faces, by full and PostScript name: ${faces}`
   }
 }
+
+/** The face renderers select from a font file. The film can declare it under any name. */
+export const Face = Schema.Struct({
+  family: Schema.String,
+  weight: Schema.Int,
+  style: Schema.Literals(["normal", "italic"]),
+})
+export type Face = typeof Face.Type
+
+/**
+ * A declared font, loaded: its name, the face renderers know it by, and its file, which for a WOFF,
+ * a WOFF2 or a collection is the file of one face made from it in corte's cache.
+ *
+ * @category models
+ */
+export interface Font {
+  readonly name: string
+  readonly face: Face
+  readonly path: string
+  readonly bytes: Uint8Array
+}
