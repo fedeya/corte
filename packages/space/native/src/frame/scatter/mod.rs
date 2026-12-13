@@ -1,0 +1,100 @@
+//! Light the fog scatters: each lamp's and the sun's, marched through the fog in front of each
+//! block of four pixels, where their shadow maps say nothing blocks it, then spread over the
+//! pixels and added to the image. It reads the lamps, the shadow maps and the nearest depths as
+//! the clear things' shaders do, through the same frame group.
+
+use super::CLEARED;
+use super::post::{Kit, Post};
+use super::scene::{Scene, scene_source};
+use crate::gpu::{COLOR, MSAA};
+
+/// Adds the light to the image; where nothing covers, covers it as the light says.
+const ADD: wgpu::BlendState = wgpu::BlendState {
+    color: wgpu::BlendComponent { src_factor: wgpu::BlendFactor::One, dst_factor: wgpu::BlendFactor::One, operation: wgpu::BlendOperation::Add },
+    alpha: wgpu::BlendComponent { src_factor: wgpu::BlendFactor::OneMinusDstAlpha, dst_factor: wgpu::BlendFactor::One, operation: wgpu::BlendOperation::Add },
+};
+
+pub(super) struct Scatter {
+    march: wgpu::RenderPipeline,
+    /// Added a pixel at a time, then to each sample of a pixel.
+    add: [wgpu::RenderPipeline; 2],
+}
+
+impl Scatter {
+    pub(super) fn new(kit: &Kit) -> Self {
+        let source = format!("{}\n{}\n{}", scene_source(), include_str!("../post/post.wgsl"), include_str!("scatter.wgsl"));
+        let device = kit.device;
+        let module = device.create_shader_module(wgpu::ShaderModuleDescriptor { label: Some("scatter"), source: wgpu::ShaderSource::Wgsl(source.into()) });
+        let layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+            label: Some("scatter"),
+            bind_group_layouts: &[Some(&kit.layouts.transmission)],
+            immediate_size: 0,
+        });
+        let march = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+            label: Some("scatter"),
+            layout: Some(&layout),
+            vertex: wgpu::VertexState { module: &module, entry_point: Some("vs_full"), compilation_options: Default::default(), buffers: &[] },
+            primitive: Default::default(),
+            depth_stencil: None,
+            multisample: Default::default(),
+            fragment: Some(wgpu::FragmentState {
+                module: &module,
+                entry_point: Some("fs_scatter"),
+                compilation_options: Default::default(),
+                targets: &[Some(wgpu::ColorTargetState { format: COLOR, blend: None, write_mask: wgpu::ColorWrites::ALL })],
+            }),
+            multiview_mask: None,
+            cache: None,
+        });
+        let add = include_str!("add.wgsl");
+        let textures = &kit.layouts.post[3];
+        Scatter {
+            march,
+            add: [1, MSAA].map(|samples| kit.pipeline("scatter add", add, "fs_scatter_add", textures, COLOR, Some(ADD), samples, false)),
+        }
+    }
+
+    /// Marches the fog of `scene` seen as `post.frame` says, and adds its light to `into`, or to the
+    /// image `current` when there are no samples to add it to.
+    pub(super) fn run(&self, scene: &Scene, post: &Post, encoder: &mut wgpu::CommandEncoder, into: Option<&wgpu::TextureView>, current: usize) {
+        let targets = post.targets;
+        // Bound as the clear things' frame, the image it's added to after, not read.
+        let group = scene.frame_group(post.frame, targets, Some(&targets.images[1 - current]));
+        {
+            let mut pass = super::pass(encoder, "scatter", &targets.scattered, CLEARED);
+            pass.set_pipeline(&self.march);
+            pass.set_bind_group(0, &group, &[]);
+            pass.draw(0..3, 0..1);
+        }
+        let (pipeline, target) = match into {
+            Some(samples) => (&self.add[1], samples),
+            None => (&self.add[0], &targets.images[current]),
+        };
+        post.run(encoder, "scatter add", pipeline, target, &[&targets.scattered, &targets.depth_view, &targets.normal], wgpu::LoadOp::Load);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use wgpu::naga;
+
+    use super::scene_source;
+    use crate::gpu::common;
+
+    fn valid(source: &str) {
+        let module = naga::front::wgsl::parse_str(source).unwrap_or_else(|error| panic!("{}", error.emit_to_string(source)));
+        naga::valid::Validator::new(naga::valid::ValidationFlags::all(), naga::valid::Capabilities::default())
+            .validate(&module)
+            .unwrap_or_else(|error| panic!("{}", error.emit_to_string(source)));
+    }
+
+    #[test]
+    fn the_march_reads_the_frame_group_the_clear_things_read() {
+        valid(&format!("{}\n{}\n{}", scene_source(), include_str!("../post/post.wgsl"), include_str!("scatter.wgsl")));
+    }
+
+    #[test]
+    fn the_light_is_added_as_a_pass_over_the_picture() {
+        valid(&format!("{}\n{}\n{}", common(1, 0), include_str!("../post/post.wgsl"), include_str!("add.wgsl")));
+    }
+}

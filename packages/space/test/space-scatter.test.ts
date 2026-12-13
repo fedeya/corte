@@ -1,0 +1,178 @@
+import { source as spaceSource } from "../src/engine/source.ts"
+import { expect, it } from "@effect/vitest"
+import { Effect, Schema } from "effect"
+import { Space } from "corte-video"
+import { services } from "../../../tests/support.ts"
+import { spaceReady } from "../../../tests/space-support.ts"
+import { PrepareId } from "../../core/src/pixels/sources.ts"
+
+// A headlight aimed across the camera into fog, its lamp outside the frame: the light it shows in
+// the air, what blocks it, what hides it, and the same frame drawn in any order.
+
+const meshes = { cube: Space.box(), floor: Space.plane({ width: 80, height: 80 }) }
+const World = spaceSource("World", { meshes, textures: {} })
+
+const drawn = (shot: Space.World | Space.Exposures, width = 160, height = 90) =>
+  Effect.gen(function* () {
+    const canvas = { width, height, rgba: new Uint8Array(width * height * 4) }
+    yield* (yield* World[PrepareId]).fill(canvas, shot)
+    const at = (x: number, y: number) => [...canvas.rgba.subarray((y * width + x) * 4, (y * width + x) * 4 + 4)]
+    const brightness = (x: number, y: number) => {
+      const [r = 0, g = 0, b = 0] = at(x, y)
+      return r + g + b
+    }
+    return { canvas, at, brightness }
+  })
+
+const fog = { color: "#0C1018", near: 0, far: 30 } as const
+type Spot = typeof Space.SpotLight.Type
+const lamp = (style: Partial<Spot> = {}): Spot => ({
+  kind: "spot",
+  position: [-14, 1.2, 1],
+  target: [10, 1.4, -3],
+  color: "#FFE7B8",
+  intensity: 6,
+  range: 40,
+  angle: 14,
+  softness: 0.4,
+  shadow: true,
+  ...style,
+})
+const night = (world: Partial<Space.World> = {}): Space.World => ({
+  camera: { position: [0, 1.6, 9], target: [0, 1.4, 0], projection: { kind: "perspective", fov: 50 } },
+  light: false,
+  background: "#0C1018",
+  fog: { ...fog, scatter: {} },
+  things: [{ mesh: "floor", rotation: [-90, 0, 0], color: "#55585E" }],
+  lights: [lamp()],
+  ...world,
+})
+const clearFog = { ...night(), fog }
+// A point of empty air in the beam, on the far side of where the barrier stands from the lamp, and
+// one nearer the lamp.
+const beyond: [number, number] = [120, 40]
+const nearer: [number, number] = [10, 41]
+
+it.effect.skipIf(!spaceReady)("shows a lamp's light in the fog it crosses, the lamp out of the frame", () =>
+  Effect.gen(function* () {
+    const plain = yield* drawn(clearFog)
+    const lit = yield* drawn(night())
+    // Empty air where the beam runs is brighter than the fog without it; above the beam, the same.
+    expect(lit.brightness(...beyond)).toBeGreaterThan(plain.brightness(...beyond) + 150)
+    expect(lit.brightness(80, 5)).toBe(plain.brightness(80, 5))
+    // Seen more along the light, it shows brighter: the lamp is to the left, the beam goes away.
+    const ahead = yield* drawn(night({ fog: { ...fog, scatter: { forward: 0.8 } } }))
+    expect(ahead.brightness(...nearer)).toBeGreaterThan(0)
+    const strong = yield* drawn(night({ fog: { ...fog, scatter: { strength: 2 } } }))
+    expect(strong.brightness(...beyond)).toBeGreaterThan(lit.brightness(...beyond))
+  }).pipe(Effect.provide(services)),
+)
+
+it.effect.skipIf(!spaceReady)("is shadowed in the air by what's in the way, and hidden by what's in front", () =>
+  Effect.gen(function* () {
+    const plain = yield* drawn(clearFog)
+    const barrier: Space.Thing = { mesh: "cube", position: [-6, 1.25, -0.6], scale: [0.4, 2.5, 2.6], color: "#8A8F99" }
+    const blocked = yield* drawn(night({ things: [...night().things, barrier] }))
+    // Behind the barrier, from the lamp, the air is the fog's alone.
+    expect(Math.abs(blocked.brightness(...beyond) - plain.brightness(...beyond))).toBeLessThan(6)
+    // Without its shadow the spot's light goes through the barrier, as it does onto things.
+    const through = yield* drawn(night({ things: [...night().things, barrier], lights: [lamp({ shadow: false })] }))
+    expect(through.brightness(...beyond)).toBeGreaterThan(plain.brightness(...beyond) + 150)
+    // A thing between the camera and the beam hides the beam behind it, and only there.
+    const front: Space.Thing = { mesh: "cube", position: [0.5, 1, 4.5], scale: [1, 2, 0.3], color: "#8A8F99" }
+    const hidden = yield* drawn(night({ things: [...night().things, front] }))
+    const covered = yield* drawn({ ...clearFog, things: [...clearFog.things, front] })
+    expect(Math.abs(hidden.brightness(84, 40) - covered.brightness(84, 40))).toBeLessThan(6)
+    expect(hidden.brightness(...beyond)).toBeGreaterThan(plain.brightness(...beyond) + 150)
+  }).pipe(Effect.provide(services)),
+)
+
+it.effect.skipIf(!spaceReady)(
+  "leaves the fog as it was with the lamp off or kept out, and the lamp's light without fog",
+  () =>
+    Effect.gen(function* () {
+      // The same frame as with fog that doesn't scatter, the lamp lighting the road as it did.
+      for (const lights of [[lamp({ intensity: 0 })], [lamp({ scatter: 0 })], []]) {
+        const plain = yield* drawn({ ...clearFog, lights })
+        expect((yield* drawn(night({ lights }))).canvas.rgba).toEqual(plain.canvas.rgba)
+      }
+      // No fog, no light in the air: the lamp lights the road where it falls, as it did before.
+      const { fog: _, ...clear } = night()
+      const dark = yield* drawn({ ...clear, lights: [lamp({ intensity: 0 })] })
+      const road = yield* drawn(clear)
+      expect(road.brightness(...beyond)).toBe(dark.brightness(...beyond))
+      expect(road.brightness(95, 57)).toBeGreaterThan(dark.brightness(95, 57) + 20)
+    }).pipe(Effect.provide(services)),
+)
+
+it.effect.skipIf(!spaceReady)("draws a frame the same alone and in any order, the camera and barrier moving", () =>
+  Effect.gen(function* () {
+    const at = (t: number) =>
+      night({
+        camera: {
+          position: [-3 + 6 * t, 1.6, 9],
+          target: [-1 + 6 * t, 1.3, 0],
+          projection: { kind: "perspective", fov: 50 },
+        },
+        things: [...night().things, { mesh: "cube", position: [-8 + 16 * t, 1.25, -0.6], scale: [0.4, 2.5, 2.6] }],
+      })
+    const times = [0, 0.25, 0.5, 0.75, 1]
+    const forward = []
+    for (const t of times) forward.push([...(yield* drawn(at(t))).canvas.rgba])
+    const backward = []
+    for (const t of [...times].reverse()) backward.unshift([...(yield* drawn(at(t))).canvas.rgba])
+    expect(backward).toEqual(forward)
+  }).pipe(Effect.provide(services)),
+)
+
+it.effect.skipIf(!spaceReady)("shows through clear things and over a clear background", () =>
+  Effect.gen(function* () {
+    const plain = yield* drawn(clearFog)
+    const pane: Space.Thing = {
+      mesh: "cube",
+      position: [0, 1.4, 3],
+      scale: [3, 2, 0.05],
+      color: "#88CCFF",
+      material: { opacity: 0.5 },
+    }
+    for (const antialias of [true, false]) {
+      const veiled = yield* drawn(night({ antialias, things: [...night().things, pane] }))
+      const fogged = yield* drawn({ ...clearFog, antialias, things: [...clearFog.things, pane] })
+      expect(veiled.brightness(80, 40)).toBeGreaterThan(fogged.brightness(80, 40) + 40)
+    }
+    // Where nothing covers and nothing's painted, the light covers as much as it's bright.
+    const { background: _, ...bare } = night()
+    const over = yield* drawn(bare)
+    expect(over.at(...beyond)[3]).toBeGreaterThan(20)
+    expect(over.at(80, 5)[3]).toBe(0)
+    expect(plain.at(80, 5)[3]).toBe(255)
+  }).pipe(Effect.provide(services)),
+)
+
+it.effect.skipIf(!spaceReady)("shows the sun's light in the fog, shadowed in shafts by what blocks it", () =>
+  Effect.gen(function* () {
+    const posts = Array.from({ length: 6 }, (_, i): Space.Thing => ({
+      mesh: "cube",
+      position: [-6 + i * 2.4, 3, -4],
+      scale: [0.6, 6, 0.6],
+    }))
+    const sun: Space.Light = { direction: [0, 1.2, -1], color: "#FFFFFF", ambient: 0, shadow: {} }
+    const world = night({ light: sun, lights: [], things: [...night().things, ...posts] })
+    const hazy = yield* drawn(world)
+    const plain = yield* drawn({ ...world, fog })
+    const kept = yield* drawn({ ...world, light: { ...sun, scatter: 0 } })
+    expect(kept.canvas.rgba).toEqual(plain.canvas.rgba)
+    // Along a row of air above the road, the fog shows lit between the posts' shadows, and darker
+    // in them, where it's the same without scattering.
+    const row = Array.from({ length: 160 }, (_, x) => hazy.brightness(x, 30) - plain.brightness(x, 30))
+    expect(Math.max(...row)).toBeGreaterThan(30)
+    expect(Math.max(...row) - Math.min(...row)).toBeGreaterThan(20)
+  }).pipe(Effect.provide(services)),
+)
+
+it("refuses a scatter that isn't one, saying what it takes", () => {
+  const decode = Schema.decodeUnknownExit(Space.World)
+  const world = { ...night(), fog: { ...fog, scatter: { forward: 1 } } }
+  expect(String(decode(world))).toMatch(/between 0 and 0\.9[\s\S]*"fog"[\s\S]*"scatter"[\s\S]*"forward"/)
+  expect(String(decode({ ...night(), lights: [lamp({ scatter: -1 })] }))).toMatch(/"lights"[\s\S]*"scatter"/)
+})

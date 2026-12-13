@@ -37,6 +37,8 @@ interface Light {
   sun: [number, number, number]
   sky: [number, number, number]
   ground: [number, number, number]
+  /** How much of the sun's light a fog that scatters shows: 1 as much as the fog's own strength. */
+  scatter: number
 }
 
 interface Shadow {
@@ -58,6 +60,8 @@ interface Lamp {
   cosOuter: number
   cosInner: number
   shadow: Array<number> | null
+  /** How much of its light a fog that scatters shows: 1 as much as the fog's own strength. */
+  scatter: number
 }
 
 interface ShaderCall {
@@ -124,6 +128,13 @@ interface Fog {
   far: number
   base: number
   falloff: number
+  /**
+   * How bright the lamps' and the sun's light shows in it: 0 not at all, 1 as bright as a white
+   * wall the light falls on square, where the fog is whole.
+   */
+  scatter: number
+  /** How much more it scatters ahead, along the light, than aside: Henyey and Greenstein's `g`. */
+  forward: number
 }
 
 interface Occlusion {

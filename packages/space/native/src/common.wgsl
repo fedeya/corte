@@ -97,6 +97,10 @@ struct Frame {
   picture_x: vec3<f32>,
   picture_y: vec3<f32>,
   picture_z: vec3<f32>,
+  // Light the fog scatters: how bright, 0 none; how much more ahead than aside; and the sun's share.
+  @align(16) scatter: f32,
+  scatter_forward: f32,
+  sun_scatter: f32,
 }
 
 @group(0) @binding(0) var<uniform> frame: Frame;

@@ -1008,6 +1008,7 @@ const frameOf = (
         cosOuter: -1,
         cosInner: -1,
         shadow: null,
+        scatter: lamp.scatter ?? 1,
       }
     }
     const direction = V.unit(V.subtract(lamp.target ?? [0, 0, 0], lamp.position))
@@ -1041,6 +1042,7 @@ const frameOf = (
       cosOuter: Math.cos(half),
       cosInner: Math.cos(half * (1 - softness)),
       shadow: matrix,
+      scatter: lamp.scatter ?? 1,
     }
   })
   if (world.importedLights?.length) {
@@ -1060,6 +1062,7 @@ const frameOf = (
         cosOuter: lamp.kind === "spot" ? Math.cos((lamp.outer * Math.PI) / 180) : -1,
         cosInner: lamp.kind === "spot" ? Math.cos((lamp.inner * Math.PI) / 180) : -1,
         shadow: null,
+        scatter: 1,
       })
     }
   }
@@ -1138,6 +1141,7 @@ const frameOf = (
       sun: sunless ? [0, 0, 0] : M.linear(light?.color ?? "#FFFFFF"),
       sky: M.linear(sky),
       ground: M.linear(light?.ground ?? sky),
+      scatter: light?.scatter ?? 1,
     },
     shadow,
     lights,
@@ -1162,6 +1166,8 @@ const frameOf = (
             far: world.fog.far,
             base: world.fog.height?.base ?? 0,
             falloff: world.fog.height?.falloff ?? 0,
+            scatter: world.fog.scatter === undefined ? 0 : (world.fog.scatter.strength ?? 1),
+            forward: world.fog.scatter?.forward ?? 0.2,
           },
     occlusion:
       world.occlusion === undefined

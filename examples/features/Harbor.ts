@@ -66,7 +66,7 @@ const Lighthouse = Space.view({
             h.spotLight
               .position([0, 0, 0.58])
               .target({ local: [0, -3.5, 2.8] })
-              .style({ color: "#FFD27C", angle: 33, range: 10, intensity: 9 }),
+              .style({ color: "#FFD27C", angle: 33, range: 10, intensity: 9, shadow: true }),
           ),
         },
       }),
@@ -87,10 +87,11 @@ const Harbor = Space.view({
       })
       .environment({
         background: "#1C3D57",
-        light: { direction: [-0.5, 1, 0.3], color: "#BADBFF", ambient: 0.26, shadow: { softness: 0.08 } },
+        // The dusk's own haze is the fog's color, so the sun stays out of it: only the beams show.
+        light: { direction: [-0.5, 1, 0.3], color: "#BADBFF", ambient: 0.26, shadow: { softness: 0.08 }, scatter: 0 },
         bloom: { threshold: 1, strength: 0.58, radius: 22 },
         tone: "neutral",
-        fog: { near: 13, far: 29, color: "#254B69" },
+        fog: { near: 4, far: 29, color: "#254B69", scatter: { strength: 2 } },
       })
       .children(
         h.mesh(models.sea).rotation([-90, 0, 0]).material({ color: "#286980", roughness: 0.52 }),

@@ -286,6 +286,10 @@ laid_out! {
         _picture_y: f32,
         picture_z: Vec3,
         _picture_z: f32,
+        scatter: f32,
+        scatter_forward: f32,
+        sun_scatter: f32,
+        _scatter: f32,
     }
 }
 
@@ -320,6 +324,8 @@ laid_out! {
         layer: f32,
         directional: f32,
         photometric: f32,
+        scatter: f32,
+        _scatter: [f32; 3],
     }
 }
 

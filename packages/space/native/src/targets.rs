@@ -107,8 +107,9 @@ impl Size {
     fn estimated_bytes(&self) -> u64 {
         let pixels = u64::from(self.width) * u64::from(self.height);
         let samples = u64::from(self.samples);
-        // MSAA color/normal/depth + resolved/post Rgba16Float targets + shadow maps.
-        let main = pixels * (20 * samples + 48 + 8 * (u64::from(self.views) + u64::from(self.depths)));
+        // MSAA color/normal/depth + resolved/post Rgba16Float targets, the scattered light at a quarter
+        // of the pixels, + shadow maps.
+        let main = pixels * (20 * samples + 50 + 8 * (u64::from(self.views) + u64::from(self.depths)));
         let sun = u64::from(self.shadow) * u64::from(self.shadow) * 4;
         let spots = u64::from(self.spots) * u64::from(SPOT_SIZE) * u64::from(SPOT_SIZE) * 4;
         main + sun + spots
@@ -131,6 +132,8 @@ pub(crate) struct Targets {
     /// Where clear things are drawn over the image with several samples a pixel.
     pub(crate) clear: Option<wgpu::TextureView>,
     pub(crate) occlusion_raw: wgpu::TextureView,
+    /// The light the fog scatters, a block of four pixels a texel, with the block's depth.
+    pub(crate) scattered: wgpu::TextureView,
     pub(crate) occlusion: wgpu::TextureView,
     /// Two images the passes after the composite take turns drawing from and into.
     pub(crate) images: [wgpu::TextureView; 2],
@@ -244,6 +247,7 @@ impl Targets {
             depth_view,
             clear: many.then(|| view(sampled("clear samples", COLOR, wgpu::TextureUsages::RENDER_ATTACHMENT))),
             occlusion_raw: view(target("occlusion raw", w, h, 1, SINGLE, drawn)),
+            scattered: view(target("scattered", w.div_ceil(2), h.div_ceil(2), 1, COLOR, drawn)),
             occlusion: view(target("occlusion", w, h, 1, SINGLE, drawn)),
             views: (0..size.views).map(|_| view(target("camera image", w, h, 1, COLOR, drawn))).collect(),
             depths: (0..size.depths).map(|_| view(target("camera depth", w, h, 1, wgpu::TextureFormat::Rg32Float, drawn))).collect(),

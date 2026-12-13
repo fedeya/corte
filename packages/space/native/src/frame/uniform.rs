@@ -34,6 +34,8 @@ pub(super) fn lamps(world: &World) -> Vec<LampUniform> {
                 layer,
                 directional: flag(lamp.directional),
                 photometric: flag(lamp.photometric),
+                scatter: lamp.scatter,
+                _scatter: [0.0; 3],
             }
         })
         .collect()
@@ -101,6 +103,7 @@ pub(super) fn frame(world: &World, picture: Option<(&PictureSky, &StagedSky)>, w
     }
     if let Some(fog) = fog {
         (frame.fog, frame.fog_on, frame.fog_near, frame.fog_far, frame.fog_base, frame.fog_falloff) = (fog.color, 1.0, fog.near, fog.far, fog.base, fog.falloff);
+        (frame.scatter, frame.scatter_forward, frame.sun_scatter) = (fog.scatter, fog.forward, world.light.scatter);
     }
     if let Some(occlusion) = occlusion {
         (frame.occlusion_radius, frame.occlusion_strength, frame.occlusion_on) = (occlusion.radius, occlusion.strength, 1.0);

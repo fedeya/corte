@@ -83,6 +83,7 @@ const framedAsJpeg: Cards.Frame = {
   _tag: "Frame",
   animations: ["r.things[0] · Arm · Wave at 0.5s · weight 1 · 2 matching tracks"],
   studio: ["r · camera Main · perspective · [0, 1, 2]"],
+  fog: ["r · spot · [-14, 1.2, 1] · scatter 1 · shadowed in the fog"],
   passes: ["r · Floor · mirror · color, depth"],
   optics: ["r.0 · transmission 1 · ior 1.5"],
   shaders: ["r.things[0] · Rim · gain 1"],

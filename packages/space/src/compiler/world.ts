@@ -169,11 +169,11 @@ const spatialParts = Effect.fnUntraced(function* (
             ? yield* decodePoint({ ...props, kind: "point" }).pipe(Effect.mapError(invalid))
             : yield* decodeSpot({ ...props, kind: "spot" }).pipe(Effect.mapError(invalid))
         const aim = lamp.kind === "spot" ? yield* decodeAim(props["point"]).pipe(Effect.mapError(invalid)) : undefined
-        // The native lights storage binding takes 64 bytes per LampUniform.
+        // The native lights storage binding takes 80 bytes per LampUniform.
         // Check the product before expanding even the first lamp of a nested batch.
         const count = placements.reduce((n, group) => n * Groups.visibleCopies(group), 1)
         if (count === 0) break
-        if (count + lights.length > (128 * 1024 * 1024) / 64) {
+        if (count + lights.length > (128 * 1024 * 1024) / 80) {
           return yield* treeError("The lights exceed the GPU buffer. Reduce the number of lamp placements", here)
         }
         let coincident = false

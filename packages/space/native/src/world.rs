@@ -44,6 +44,13 @@ pub(crate) struct World {
     pub(crate) exposure: f32,
 }
 
+impl World {
+    /// Whether its fog scatters the light that crosses it.
+    pub(crate) fn scatters(&self) -> bool {
+        self.fog.as_ref().is_some_and(|fog| fog.scatter > 0.0)
+    }
+}
+
 #[derive(Deserialize)]
 #[cfg_attr(test, derive(ts_rs::TS))]
 #[serde(deny_unknown_fields)]
@@ -65,6 +72,8 @@ pub(crate) struct Light {
     pub(crate) sun: Vec3,
     pub(crate) sky: Vec3,
     pub(crate) ground: Vec3,
+    /// How much of the sun's light a fog that scatters shows: 1 as much as the fog's own strength.
+    pub(crate) scatter: f32,
 }
 
 #[derive(Deserialize)]
@@ -94,6 +103,8 @@ pub(crate) struct Lamp {
     pub(crate) cos_outer: f32,
     pub(crate) cos_inner: f32,
     pub(crate) shadow: Option<Matrix>,
+    /// How much of its light a fog that scatters shows: 1 as much as the fog's own strength.
+    pub(crate) scatter: f32,
 }
 
 #[derive(Deserialize)]
@@ -139,6 +150,11 @@ pub(crate) struct Fog {
     pub(crate) far: f32,
     pub(crate) base: f32,
     pub(crate) falloff: f32,
+    /// How bright the lamps' and the sun's light shows in it: 0 not at all, 1 as bright as a white
+    /// wall the light falls on square, where the fog is whole.
+    pub(crate) scatter: f32,
+    /// How much more it scatters ahead, along the light, than aside: Henyey and Greenstein's `g`.
+    pub(crate) forward: f32,
 }
 
 #[derive(Deserialize)]
