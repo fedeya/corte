@@ -1,5 +1,6 @@
 import { Duration, Effect } from "effect"
-import { Assets, Film, Sound, Typography, Video } from "corte-video"
+import { Assets, Film, Sound, Video } from "corte-video"
+import { Typography } from "corte-video/kit"
 import { defaultFont } from "../hello-video/settings.ts"
 
 // A vertical lyric poster. Each line lasts one or two beats of the same clock as the band.

@@ -2,7 +2,8 @@ import { expect, it } from "@effect/vitest"
 import { Effect, Result, Schema } from "effect"
 import type { Component } from "effect/ui"
 import { expectTypeOf } from "vitest"
-import { Assets, Path, Text, Typography, Video, VideoUI } from "corte-video"
+import { Assets, Path, Text, Video, VideoUI } from "corte-video"
+import { Typography } from "corte-video/kit"
 import { services, skia } from "../../../tests/support.ts"
 
 const size = { width: 540, height: 300 }

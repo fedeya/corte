@@ -17,8 +17,16 @@ bun run corte listen examples/kit/Station.ts
 | [Look](src/look.ts) | Picture filters for a layer, such as changing grain | `Filters`, `Video.Now`, `Moment`, `Animation` |
 | [Typography](src/typography.ts) | Animated titles, timed words and transitions between text and shapes | `Video`, `Text.layout`, `Moment`, `Animation`, `Path`, `Points` |
 
-Films keep importing `{ Foley, Futz, Look, Typography }` from `corte-video` or one module at a time
-with `import * as Foley from "corte-video/Foley"`. No migration or second install is needed.
+Import the catalogs you use from the shared Kit entry point in the same installation.
+
+```ts
+import { Film, Sound, Video } from "corte-video"
+import { Foley, Futz, Look, Typography } from "corte-video/kit"
+```
+
+Move existing recipe imports from the package root or individual catalog paths to this entry point.
+Keep the calls themselves unchanged.
+
 When adapting a recipe in a film, replace `@corte/core/` and `@corte/geometry/` with `corte-video/`.
 Use one `corte-video/Path` import for both packages’ path operations.
 

@@ -150,7 +150,8 @@ export declare namespace Voice {
    *
    * ```ts
    * import { Effect } from "effect"
-   * import { Futz, Speech } from "corte-video"
+   * import { Speech } from "corte-video"
+   * import { Futz } from "corte-video/kit"
    *
    * class Caller extends Speech.Voice<Caller>()("film/Caller") {}
    *

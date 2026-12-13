@@ -254,7 +254,7 @@ export const png = Effect.fn(function* <E>(prepared: Film.Prepared<E>, frame: nu
 - `Movie.join` joins parts rendered separately without re-encoding them, with a soundtrack under them. It's what `--processes` does.
 - `Movie.listen` is `corte listen` from a program.
 
-Every module is a namespace of `corte-video` and also its own entry point: `import { Movie } from "corte-video"` and `import * as Movie from "corte-video/Movie"` are the same module.
+Each root namespace has a direct entry point. `import { Movie } from "corte-video"` and `import * as Movie from "corte-video/Movie"` give you the same module. Import recipe catalogs together with `import { Foley, Futz, Look, Typography } from "corte-video/kit"`.
 
 ## Errors
 

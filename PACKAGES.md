@@ -24,7 +24,8 @@ Use several when a change needs both a new capability and a use of it.
 ## Public modules
 
 The links point to the implementation today. The last column says where to put new work.
-Some modules contain both a contract and uses of it.
+Some modules contain both a contract and uses of it. Recipe catalogs share one entry point,
+`import { Foley, Futz, Look, Typography } from "corte-video/kit"`.
 
 | Area | Modules | Boundary |
 | --- | --- | --- |
@@ -106,8 +107,8 @@ import each symbol from the package that implements it.
 
 ## What to verify
 
-- Import a module directly when checking its dependencies. The root namespace aggregates
-  all modules, including Kit and OpenBone. `corte-video/Film` needs the speech error for an
+- Import a module directly when checking its dependencies. The root loads OpenBone
+  and leaves the recipe catalogs to `corte-video/kit`. `corte-video/Film` needs the speech error for an
   invalid take. It can load without the local model registry. Even a root import should
   defer the optional speech runtimes and mesh file decoders until requested.
 - Prepare model outputs, media and simulations before drawing. For stateful motion, key

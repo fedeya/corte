@@ -1,5 +1,6 @@
 import { Effect, Result, Schema } from "effect"
-import { Animation, Assets, Easing, Film, Path, Scene, Sound, Text, Typography, Video } from "corte-video"
+import { Animation, Assets, Easing, Film, Path, Scene, Sound, Text, Video } from "corte-video"
+import { Typography } from "corte-video/kit"
 import { defaultFont } from "../hello-video/settings.ts"
 
 // A night ident. Run the same flight backwards to return to the lettering.

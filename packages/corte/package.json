@@ -36,6 +36,7 @@
   "sideEffects": false,
   "exports": {
     ".": "./src/index.ts",
+    "./kit": "./src/kit.ts",
     "./Animation": "./src/Animation.ts",
     "./Assets": "./src/Assets.ts",
     "./Camera": "./src/Camera.ts",
@@ -45,12 +46,9 @@
     "./ElevenLabs": "./src/ElevenLabs.ts",
     "./Film": "./src/Film.ts",
     "./Filters": "./src/Filters.ts",
-    "./Foley": "./src/Foley.ts",
     "./Footage": "./src/Footage.ts",
-    "./Futz": "./src/Futz.ts",
     "./GoogleFonts": "./src/GoogleFonts.ts",
     "./Kinematics": "./src/Kinematics.ts",
-    "./Look": "./src/Look.ts",
     "./Mix": "./src/Mix.ts",
     "./Moment": "./src/Moment.ts",
     "./Movie": "./src/Movie.ts",
@@ -69,7 +67,6 @@
     "./Tempo": "./src/Tempo.ts",
     "./Text": "./src/Text.ts",
     "./Transition": "./src/Transition.ts",
-    "./Typography": "./src/Typography.ts",
     "./Video": "./src/Video.ts",
     "./VideoUI": "./src/VideoUI.ts"
   },

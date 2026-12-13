@@ -372,7 +372,8 @@ To play something on every beat, use `Tempo.lines`. A sleep of one beat in a loo
 
 ```ts
 import { Effect, Stream } from "effect"
-import { Film, Foley, Sound, Tempo, Video } from "corte-video"
+import { Film, Sound, Tempo, Video } from "corte-video"
+import { Foley } from "corte-video/kit"
 
 const Floor = Video.view({
   name: "Floor",

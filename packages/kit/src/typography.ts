@@ -101,7 +101,8 @@ type SetTitle = { readonly layout: Text.Layout; readonly text?: never; readonly 
  * use a layout and `by: "cluster"`. For lines, give the layout at the width the title has.
  *
  * ```ts
- * import { Typography, Video } from "corte-video"
+ * import { Video } from "corte-video"
+ * import { Typography } from "corte-video/kit"
  *
  * export const Title = Video.view({
  *   name: "Title",
@@ -163,7 +164,8 @@ type SetMessage = { readonly layout: Text.Layout; readonly text?: never }
  * Give a layout instead of text to type a ligature as one keystroke, in source order.
  *
  * ```ts
- * import { Typography, Video } from "corte-video"
+ * import { Video } from "corte-video"
+ * import { Typography } from "corte-video/kit"
  *
  * export const Message = Video.view({
  *   name: "Message",
@@ -203,7 +205,8 @@ type Pattern<M, R> = ReturnType<ReturnType<Video.H<M>["pattern"]["geometry"]>["c
  * Repeated words have their own cues. Times come from the film, never estimated from the text.
  *
  * ```ts
- * import { Typography, Video } from "corte-video"
+ * import { Video } from "corte-video"
+ * import { Typography } from "corte-video/kit"
  *
  * export const Refrain = Video.view({
  *   name: "Refrain",
@@ -321,7 +324,8 @@ const sameInk = (a: Text.Cluster, b: Text.Cluster) => {
  * Non-finite progress or a negative or non-finite arc raises `Cause.IllegalArgumentError`.
  *
  * ```ts
- * import { Animation, Text, Typography, Video } from "corte-video"
+ * import { Animation, Text, Video } from "corte-video"
+ * import { Typography } from "corte-video/kit"
  *
  * export const Switch = (h: Video.H, time: Video.Now, from: Text.Layout, to: Text.Layout) =>
  *   Typography.Rearrange(h, {
@@ -400,7 +404,8 @@ const dots = (drawing: Drawing, offset: Scene.Translation, spacing: number) => {
  * over that limit raise `Cause.IllegalArgumentError`.
  *
  * ```ts
- * import { Animation, Path, Text, Typography, Video } from "corte-video"
+ * import { Animation, Path, Text, Video } from "corte-video"
+ * import { Typography } from "corte-video/kit"
  *
  * export const Logo = (h: Video.H, time: Video.Now, title: Text.Layout, mark: Path.Region) =>
  *   Typography.ParticleMorph(h, {

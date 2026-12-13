@@ -2,12 +2,12 @@ import { Effect } from "effect"
 import {
   type Assets,
   Film,
-  Foley,
   GoogleFonts,
   Sound,
   Transition,
   Video,
 } from "corte-video"
+import { Foley } from "corte-video/kit"
 import { ClacAction, MegaDirects, ink, light, mid } from "../cast.ts"
 
 const Display = GoogleFonts.Limelight()

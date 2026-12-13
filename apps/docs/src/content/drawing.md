@@ -623,7 +623,8 @@ Filters run in order, each on what the one before drew. A filter of your own is 
 `Look` in the **Kit** section of the API reference groups [recipes for picture filters](https://github.com/fedeya/corte/blob/main/packages/kit/src/look.ts). Try `Look.grain(h.reads.time)`, `Look.chalk()`, `Look.boil(h.reads.time)`, `Look.sepia()` and `Look.thermal()`. Each is a list of the filters above, so it goes in `filters` as it is, or beside other looks and filters, `filters: [Look.chalk(), Look.sepia()]`, and any can be copied out and changed:
 
 ```ts
-import { Look, Video } from "corte-video"
+import { Video } from "corte-video"
+import { Look } from "corte-video/kit"
 
 export const Board = Video.view({
   name: "Board",

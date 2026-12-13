@@ -67,7 +67,8 @@ const whooshes = Sound.make("corte/whoosh", { args: { length: Schema.DurationFro
  *
  * ```ts
  * import { Effect } from "effect"
- * import { Foley, Sound } from "corte-video"
+ * import { Sound } from "corte-video"
+ * import { Foley } from "corte-video/kit"
  *
  * // Loudest on the frame the next shot cuts in.
  * export const swish = Effect.gen(function* () {
@@ -105,7 +106,8 @@ export const riser = (options: { readonly length?: Moment.Span | undefined } = {
  * A heavy hit, for things that land: a low thump with a crack on top. Its hit is its start.
  *
  * ```ts
- * import { Foley, Sound } from "corte-video"
+ * import { Sound } from "corte-video"
+ * import { Foley } from "corte-video/kit"
  *
  * // A lighter one, a fifth up.
  * export const land = Sound.play(Foley.impact({ rate: 1.5 }))
@@ -224,7 +226,8 @@ const registers = Sound.make(
  * A cash register: the drawer's clunk, and its bell, `strikes` times, twice by default.
  *
  * ```ts
- * import { Foley, Sound } from "corte-video"
+ * import { Sound } from "corte-video"
+ * import { Foley } from "corte-video/kit"
  *
  * // Higher, and struck once.
  * export const sold = Sound.play(Foley.kaching({ rate: 1.5, strikes: 1 }))

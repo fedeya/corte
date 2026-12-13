@@ -1,5 +1,6 @@
 import { Duration, Effect, Result } from "effect"
-import { Animation, Assets, Easing, Film, Look, Sound, Text, Typography, Video } from "corte-video"
+import { Animation, Assets, Easing, Film, Sound, Text, Video } from "corte-video"
+import { Look, Typography } from "corte-video/kit"
 import { defaultFont } from "../hello-video/settings.ts"
 
 // Four letters, one bar per word. The bass and the lettering land together.

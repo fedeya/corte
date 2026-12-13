@@ -88,7 +88,8 @@ Place and style them like `h.label`. Here the first word starts immediately. The
 
 ```ts
 import { Duration } from "effect"
-import { Typography, Video } from "corte-video"
+import { Video } from "corte-video"
+import { Typography } from "corte-video/kit"
 
 export const Opening = Video.view({
   name: "Opening",
@@ -114,7 +115,8 @@ Give `Typography.Rearrange` two [layouts](#text-as-a-layout). Each occurrence of
 
 ```ts
 import { Result, Schema } from "effect"
-import { Animation, Path, Text, Typography, Video } from "corte-video"
+import { Animation, Path, Text, Video } from "corte-video"
+import { Typography } from "corte-video/kit"
 
 const diamond = Schema.decodeSync(Path.Region)("M0 -100 L80 0 L0 100 L-80 0 Z")
 

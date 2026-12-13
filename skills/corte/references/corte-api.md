@@ -1,11 +1,11 @@
 # corte API, for building
 
 How corte is meant to be written, and what trips people up. It isn't the whole API: for every
-option and field, read the types, `node_modules/corte-video/<Module>.d.ts` (their comments are
+option and field, read the types, `node_modules/corte-video/<Module>.d.ts` or `node_modules/corte-video/kit.d.ts` (their comments are
 the reference, with examples), or let the type checker say (`bunx tsc` with the template's
 `tsconfig.json`). For a command's flags and what its JSON holds, `bunx corte <command> --help`.
-Import every module from `"corte-video"`:
-`import { Animation, Assets, Captions, Cut, Easing, ElevenLabs, Film, Foley, Footage, Futz, GoogleFonts, Kinematics, Look, Mix, Moment, Movie, Pixels, Replay, Rig2D, Scene, Sound, Space, Speech, Tempo, Transition, Video, VideoUI } from "corte-video"`.
+Import filmmaking modules from `"corte-video"`.
+`import { Animation, Assets, Captions, Cut, Easing, ElevenLabs, Film, Footage, GoogleFonts, Kinematics, Mix, Moment, Movie, Pixels, Replay, Rig2D, Scene, Sound, Space, Speech, Tempo, Transition, Video, VideoUI } from "corte-video"`.
 
 The **Kit** section of the API reference collects editable recipes. Play a sound with
 `Sound.play(Foley.chime(), { filters: Futz.radio() })` or give a layer
@@ -15,12 +15,12 @@ Use `Typography.Typewriter` for keystrokes or `Typography.Highlight` with timed 
 Move shared clusters between two `Text.layout` results with `Typography.Rearrange(h, { from, to, progress, fill })`.
 Use `Typography.ParticleMorph` with the same arguments to gather dots into a title or a `Path.Region`.
 Both return a group. Drive `progress` from 0 to 1 with `Animation.progress(h.reads.time, { start, end })`.
-Import these modules from `corte-video`. To change the recipe itself, see
+Import recipes with `import { Foley, Futz, Look, Typography } from "corte-video/kit"`. To change the recipe itself, see
 [the Kit sources](https://github.com/fedeya/corte/tree/main/packages/kit/src) and use
 `corte-video/Sound`, `corte-video/Mix` and the other public modules in your film.
 
 For a reusable technique, see the [module map](https://github.com/fedeya/corte/blob/main/PACKAGES.md).
-Each namespace also has a direct import such as `import * as Rig2D from "corte-video/Rig2D"`.
+Each root namespace also has a direct import such as `import * as Rig2D from "corte-video/Rig2D"`.
 Use direct imports when a tool needs to load just the modules it uses.
 
 ## Contents
@@ -98,7 +98,8 @@ export const Title = Video.view({
 ## A film from its timeline
 
 ```ts
-import { Captions, Film, Foley, GoogleFonts, Moment, Sound, Speech, Tempo, Transition, Video } from "corte-video"
+import { Captions, Film, GoogleFonts, Moment, Sound, Speech, Tempo, Transition, Video } from "corte-video"
+import { Foley } from "corte-video/kit"
 import { Effect, Schema } from "effect"
 
 class Narrator extends Speech.Voice<Narrator>()("film/Narrator", { speaker: "NARRATOR" }) {}
@@ -156,7 +157,8 @@ export default Film.make({
   mark, and the view names a window that opens on it, so the timing is written once.
 
   ```ts
-  import { Animation, Film, Foley, Moment, Sound, Video } from "corte-video"
+  import { Animation, Film, Moment, Sound, Video } from "corte-video"
+  import { Foley } from "corte-video/kit"
   import { Effect, Schema } from "effect"
 
   // The view: the fall between the marks, the dust for a tenth of a second from the landing.
@@ -461,7 +463,8 @@ changes on every frame (`Animation.random(seed, Video.frame(now))`) or a frame c
 ## Sounds, voices, captions
 
 ```ts
-import { Assets, Film, Foley, Mix, Sound, Speech } from "corte-video"
+import { Assets, Film, Mix, Sound, Speech } from "corte-video"
+import { Foley } from "corte-video/kit"
 import { Effect } from "effect"
 
 class Narrator extends Speech.Voice<Narrator>()("film/Narrator", { speaker: "NARRATOR" }) {}

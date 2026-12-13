@@ -1,5 +1,6 @@
 import { Effect } from "effect"
-import { Film, Foley, Sound, Speech, Tempo } from "corte-video"
+import { Film, Sound, Speech, Tempo } from "corte-video"
+import { Foley } from "corte-video/kit"
 import type { Moment } from "corte-video"
 
 // Who says what, and every sound, shot by shot: each shot's script runs from its first frame, in
