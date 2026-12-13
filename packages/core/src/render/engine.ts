@@ -30,7 +30,7 @@ export const render = <E>(prepared: Film.Prepared<E>, options: RenderOptions) =>
       }
       const start = segment?.startFrame ?? 0
       const count = segment?.durationInFrames ?? prepared.video.durationInFrames
-      const { shares, concurrency } = yield* Movie.plan(count, options)
+      const { shares, concurrency, encoderCores } = yield* Movie.plan(count, prepared.video, options)
       const fs = yield* FileSystem.FileSystem
       const path = yield* Path.Path
       const device = Option.getOrUndefined(yield* Effect.serviceOption(Device))
@@ -54,6 +54,7 @@ export const render = <E>(prepared: Film.Prepared<E>, options: RenderOptions) =>
             format,
             encoder,
             concurrency,
+            encoderCores,
             ...(cache === undefined ? {} : { cache }),
           }
           return range
