@@ -1,0 +1,185 @@
+import { describe, expect, it } from "@effect/vitest"
+import { Duration, Effect, Fiber, FileSystem, Path, Stream } from "effect"
+import { ChildProcess, ChildProcessSpawner } from "effect/process"
+import { inter } from "../../../examples/hello-video/settings.ts"
+import { Assets } from "corte-video"
+import { services } from "../../../tests/support.ts"
+
+// Runs of a clip read at once, as pieces of a movie encoded side by side or a clip shown twice in a
+// frame, each keep a decoder: the decoders started follow the runs, never the frames, and every
+// frame is the one a single run from the start would give.
+
+const fps = 25
+const width = 256
+const height = 144
+const stride = width * height * 4
+
+const ffmpeg = Effect.fnUntraced(function* (args: ReadonlyArray<string>) {
+  const spawner = yield* ChildProcessSpawner.ChildProcessSpawner
+  const code = yield* spawner.exitCode(ChildProcess.make("ffmpeg", ["-v", "error", "-nostdin", "-y", ...args]))
+  if (code !== 0) return yield* Effect.die(`ffmpeg exited with ${code} making a test file`)
+})
+
+// Twenty seconds at 25 fps, a keyframe each second.
+const clipFile = Effect.fnUntraced(function* () {
+  const fs = yield* FileSystem.FileSystem
+  const path = yield* Path.Path
+  const directory = yield* fs.makeTempDirectoryScoped()
+  const file = path.join(directory, "clip.mp4")
+  yield* ffmpeg([
+    "-f",
+    "lavfi",
+    "-i",
+    `testsrc2=size=${width}x${height}:rate=${fps}`,
+    "-frames:v",
+    "500",
+    "-c:v",
+    "libx264",
+    "-preset",
+    "ultrafast",
+    "-g",
+    String(fps),
+    "-pix_fmt",
+    "yuv420p",
+    file,
+  ])
+  return file
+})
+
+interface Decoders {
+  /** Where each decoder started, in seconds. */
+  readonly seeks: Array<number>
+  /** Bytes of frames read from the decoders. */
+  bytes: number
+  live: number
+  most: number
+  readonly handles: Array<ChildProcessSpawner.ChildProcessHandle>
+}
+
+// A spawner that counts the clip's decoders, how many run at once and what they gave.
+const counting = Effect.gen(function* () {
+  const actual = yield* ChildProcessSpawner.ChildProcessSpawner
+  const decoders: Decoders = { seeks: [], bytes: 0, live: 0, most: 0, handles: [] }
+  const spawner = ChildProcessSpawner.make((command) => {
+    if (command._tag !== "StandardCommand" || !command.args.includes("-noaccurate_seek")) return actual.spawn(command)
+    decoders.seeks.push(Number(command.args[command.args.indexOf("-ss") + 1]))
+    decoders.live++
+    decoders.most = Math.max(decoders.most, decoders.live)
+    return actual.spawn(command).pipe(
+      Effect.tap((handle) => Effect.sync(() => decoders.handles.push(handle))),
+      Effect.tap(() => Effect.addFinalizer(() => Effect.sync(() => decoders.live--))),
+      Effect.map((handle) =>
+        ChildProcessSpawner.makeHandle({
+          ...handle,
+          stdout: handle.stdout.pipe(
+            Stream.tap((chunk) =>
+              Effect.sync(() => {
+                decoders.bytes += chunk.byteLength
+              }),
+            ),
+          ),
+        }),
+      ),
+    )
+  })
+  return { decoders, spawner }
+})
+
+const load = (file: string, spawner: ChildProcessSpawner.ChildProcessSpawner["Service"]) =>
+  Assets.load({ fonts: [Assets.font("Inter", inter)], videos: [Assets.video("Clip", file)] }, { fps, width }).pipe(
+    Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
+    Effect.map((loaded) => {
+      const [clip] = [...loaded.videos.values()]
+      if (clip === undefined) throw new Error("the clip wasn't loaded")
+      return clip
+    }),
+  )
+
+const at = (frame: number) => Duration.seconds(frame / fps)
+
+// The frames each run gives, read in turns: the first frame of every run, then the second, ...
+const interleaved = (starts: ReadonlyArray<number>, length: number) =>
+  Array.from(
+    { length: length * starts.length },
+    (_, i) => (starts[i % starts.length] ?? 0) + Math.floor(i / starts.length),
+  )
+
+// What one run from the start gives for these frames.
+const fromTheStart = Effect.fnUntraced(function* (file: string, frames: ReadonlyArray<number>) {
+  const clip = yield* load(file, yield* ChildProcessSpawner.ChildProcessSpawner)
+  const last = Math.max(...frames)
+  const all = yield* Effect.forEach(
+    Array.from({ length: last + 1 }, (_, i) => i),
+    (i) => clip.frameAt(at(i)),
+  )
+  return frames.map((frame) => all[frame]?.rgba)
+})
+
+describe("Runs of a clip read at once", () => {
+  it.effect(
+    "start a decoder each, in turns or at once, and give the frames one run would",
+    () =>
+      Effect.gen(function* () {
+        const file = yield* clipFile()
+        const frames = interleaved([0, 100, 200, 300], 100)
+        const expected = yield* fromTheStart(file, frames)
+        for (const concurrency of [1, 12]) {
+          const { decoders, spawner } = yield* counting
+          const clip = yield* load(file, spawner)
+          const read = yield* Effect.forEach(frames, (frame) => clip.frameAt(at(frame)), { concurrency })
+          expect(read.map(({ index }) => index)).toEqual(frames)
+          expect(read.every(({ rgba }, i) => Buffer.compare(rgba, expected[i] ?? new Uint8Array()) === 0)).toBe(true)
+          expect([...decoders.seeks].sort((a, b) => a - b)).toEqual([0, 4, 8, 12])
+          // Each frame decoded once, give or take what a pipe holds ahead of the one asked for.
+          expect(decoders.bytes / stride).toBeGreaterThanOrEqual(400)
+          expect(decoders.bytes / stride).toBeLessThanOrEqual(404)
+        }
+      }).pipe(Effect.scoped, Effect.provide(services)),
+    120_000,
+  )
+
+  it.effect(
+    "keep a bounded number of decoders when there are more runs than decoders, and close them",
+    () =>
+      Effect.gen(function* () {
+        const file = yield* clipFile()
+        // Twelve runs, two seconds apart, read a few frames at a time.
+        const starts = Array.from({ length: 12 }, (_, i) => i * 2 * fps)
+        const frames = interleaved(starts, 6)
+        const expected = yield* fromTheStart(file, frames)
+        const { decoders, spawner } = yield* counting
+        const read = yield* Effect.scoped(
+          Effect.gen(function* () {
+            const clip = yield* load(file, spawner)
+            return yield* Effect.forEach(frames, (frame) => clip.frameAt(at(frame)), { concurrency: 4 })
+          }),
+        )
+        expect(read.every(({ rgba }, i) => Buffer.compare(rgba, expected[i] ?? new Uint8Array()) === 0)).toBe(true)
+        expect(decoders.most).toBeLessThanOrEqual(8)
+        // Every decoder ends with the clip's scope.
+        expect(decoders.live).toBe(0)
+        for (const handle of decoders.handles) expect(yield* handle.isRunning).toBe(false)
+      }).pipe(Effect.scoped, Effect.provide(services)),
+    120_000,
+  )
+
+  it.effect(
+    "give the right frame after a request is interrupted while decoding",
+    () =>
+      Effect.gen(function* () {
+        const file = yield* clipFile()
+        const [expected] = yield* fromTheStart(file, [430])
+        const { decoders, spawner } = yield* counting
+        const clip = yield* load(file, spawner)
+        // Interrupted once its decoder has given some of the frames before it.
+        const fiber = yield* Effect.forkChild(clip.frameAt(at(449)))
+        while (decoders.bytes < stride * 5) yield* Effect.yieldNow
+        yield* Fiber.interrupt(fiber)
+        expect(decoders.live).toBe(0)
+        const frame = yield* clip.frameAt(at(430))
+        expect(frame.index).toBe(430)
+        expect(Buffer.compare(frame.rgba, expected ?? new Uint8Array())).toBe(0)
+      }).pipe(Effect.scoped, Effect.provide(services)),
+    120_000,
+  )
+})
