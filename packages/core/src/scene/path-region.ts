@@ -3,7 +3,7 @@ import * as Effect from "effect/Effect"
 import * as Predicate from "effect/Predicate"
 import * as Schema from "effect/Schema"
 import type * as Scene from "../scene.ts"
-import * as Native from "../internal/native.ts"
+import * as Native from "@corte/runtime/Native"
 import type { profile } from "./stroke.ts"
 
 export type Operation = "union" | "subtract" | "intersect"

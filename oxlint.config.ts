@@ -136,7 +136,7 @@ export default defineConfig({
       // be a guard claiming more than it checks.
       files: [
         "packages/core/src/space/gpu.ts",
-        "packages/core/src/assets/vector.ts",
+        "packages/assets/src/svg.ts",
         "packages/core/src/render/encoding/yuv.ts",
         "packages/skia/src/index.ts",
       ],

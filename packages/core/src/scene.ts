@@ -1,3 +1,4 @@
+import { AssetId } from "@corte/assets/internal/files"
 import * as Steps from "@corte/shapes/Commands"
 import * as Deform from "./deform.ts"
 import * as Copies from "./scene/instances.ts"
@@ -892,13 +893,7 @@ export type RunStyle = typeof RunStyle.Type
 export const Run = Schema.Struct({ text: PlainText, ...RunStyle.fields })
 export type Run = typeof Run.Type
 
-/**
- * The key a declared image or video goes by in a scene: letters, digits, `_` and `-`.
- *
- * @category nodes
- */
-export const AssetId = Schema.NonEmptyString.check(Schema.isPattern(/^[\w-]+$/)).pipe(Schema.brand("AssetId"))
-export type AssetId = typeof AssetId.Type
+export { AssetId }
 
 /**
  * How a picture fills its box: whole and centered (`contain`, the default), cropped to cover it, or

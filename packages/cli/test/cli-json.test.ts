@@ -12,7 +12,7 @@ import { RasterDevice } from "../src/flags.ts"
 import * as Motion from "../src/reading/motion.ts"
 import { answering, Json, problemOf } from "../src/terminal/report.ts"
 import * as Sheet from "../src/generate/sheet.ts"
-import { nativePlatform } from "../../core/src/internal/native.ts"
+import { nativePlatform } from "@corte/runtime/Native"
 import { services } from "../../../tests/support.ts"
 
 const cli = fileURLToPath(new URL("../src/cli.ts", import.meta.url))

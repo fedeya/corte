@@ -6,7 +6,7 @@ import * as SchemaTransformation from "effect/SchemaTransformation"
 import * as Pixels from "../pixels.ts"
 import * as Scene from "../scene.ts"
 import * as Css from "../scene/color.ts"
-import * as Native from "../internal/native.ts"
+import * as Native from "@corte/runtime/Native"
 import * as Sources from "./sources.ts"
 
 // corte's six built-in layer filters (`Dither`, `Grain`, `Posterize`, `GradientMap`, `Displace`,

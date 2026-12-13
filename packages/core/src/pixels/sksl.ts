@@ -2,7 +2,7 @@ import * as Effect from "effect/Effect"
 import * as Predicate from "effect/Predicate"
 import * as Schema from "effect/Schema"
 import type * as Pixels from "../pixels.ts"
-import * as Native from "../internal/native.ts"
+import * as Native from "@corte/runtime/Native"
 
 export interface Program {
   readonly name: string

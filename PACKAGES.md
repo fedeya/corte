@@ -6,9 +6,9 @@ chooses how the worker reacts. Those decisions belong in different places.
 
 | Who owns the decision | What to put there | What it can depend on |
 | --- | --- | --- |
-| Runtime | Cache location, trace names, audio codecs, resampling, model downloads and ONNX sessions | Platform and Effect, with no dependency on other corte packages |
+| Runtime | Native addon loading, cache location, trace names, audio codecs, resampling, model downloads and ONNX sessions | Platform and Effect, with no dependency on other corte libraries |
 | [Shapes](packages/shapes) | Shared path commands, curve math and mesh constraints | Effect Schema and SVG parsing |
-| [Assets](packages/assets) | File references, font descriptors, file preparation, providers and catalog generation | Runtime, Effect and font codecs |
+| [Assets](packages/assets) | File references, font and image preparation, SVG import, providers and catalog generation | Runtime, Effect and format readers |
 | Core | What a shot means, what the renderer can draw or play, and how to prepare and sample it | Runtime, Shapes, Assets contracts and lazy loader, engine code, platform and format adapters |
 | A discipline | A reusable technique, such as solving a chain of joints for a target | Public Core modules and explicit, acyclic dependencies on other disciplines. Geometry also uses Shapes. Speech also uses Runtime. |
 | [Kit](packages/kit) | An editable creative choice, such as a particular walk, radio sound or title reveal | Public Core and discipline modules |
@@ -116,6 +116,13 @@ import each symbol from the package that implements it.
   the resulting single-face files. Only a WOFF2 cache miss loads the WOFF2 codec.
   Core supplies [Skrifa name lookup](packages/core/src/text/metrics.ts),
   chooses fallback order, shapes and measures text.
+  Assets also owns [image files, identity and errors](packages/assets/src/images.ts).
+  The loader checks the file signature before loading either the raster size reader
+  or the [SVG reader](packages/assets/src/svg.ts). The latter handles SVGZ, embedded
+  pictures and font aliases and prepares a reusable Skia picture. Core binds names
+  and supplies the film's font stack. Skia draws the prepared picture directly.
+  The [SVG path parser](packages/shapes/src/svg-path.ts) in Shapes reads path data
+  for geometry, independently of image import.
   Run `bun run google-fonts` from the root or `packages/assets` to
   [generate](packages/assets/scripts/google-fonts.ts) the
   [typed families](packages/assets/src/google-fonts.ts) and
@@ -159,7 +166,9 @@ import each symbol from the package that implements it.
   [SpeechError](packages/speech/src/error.ts), [wav](packages/speech/src/wav.ts), local
   voices, ElevenLabs, the take cache, transcription and model installation. A direct
   ElevenLabs import can reuse the cache without loading the local model registry.
-- **Runtime** shares the [cache location](packages/runtime/src/cache.ts),
+- **Runtime** opens the [native addon](packages/runtime/src/native.ts) once per process
+  for Assets, Core, Skia and the CLI. Runtime and the published package declare the
+  optional platform binaries. Runtime also shares the [cache location](packages/runtime/src/cache.ts),
   [trace names](packages/runtime/src/measure.ts), [WAV codec](packages/runtime/src/wav.ts)
   and [resampler](packages/runtime/src/resample.ts). Speech and the CLI's
   [printed text reader](packages/cli/src/reading/reader.ts) share
@@ -179,7 +188,7 @@ import each symbol from the package that implements it.
 
 - Import a module directly when checking its dependencies. The root loads OpenBone
   and leaves the recipe catalogs to `corte-video/kit`. Direct Film and Assets imports
-  leave the Google Fonts catalog and speech models unloaded. Even a root import should
+  leave the SVG reader, raster size reader, Google Fonts catalog and speech models unloaded. Even a root import should
   defer the optional speech runtimes and mesh file decoders until requested.
 - Prepare model outputs, media and simulations before drawing. For stateful motion, key
   prepared data by inputs, seed and timing. A revision invalidates affected data. A frame

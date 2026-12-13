@@ -8,6 +8,7 @@
     "./Cache": "./src/cache.ts",
     "./Measure": "./src/measure.ts",
     "./Model": "./src/model.ts",
+    "./Native": "./src/native.ts",
     "./Resample": "./src/resample.ts",
     "./Wav": "./src/wav.ts"
   },
@@ -21,5 +22,13 @@
     "onnxruntime-node": {
       "optional": true
     }
+  },
+  "optionalDependencies": {
+    "corte-native-darwin-arm64": "workspace:*",
+    "corte-native-darwin-x64": "workspace:*",
+    "corte-native-linux-arm64-gnu": "workspace:*",
+    "corte-native-linux-x64-gnu": "workspace:*",
+    "corte-native-win32-arm64-msvc": "workspace:*",
+    "corte-native-win32-x64-msvc": "workspace:*"
   }
 }
