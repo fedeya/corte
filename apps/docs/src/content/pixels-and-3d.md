@@ -830,7 +830,30 @@ A named surface can also take its own color, texture or normal map. A video on a
 
 The car is lacquered and its tires are rubber: what `material` says reaches every part, so the tires take the coat off again. A mesh you build yourself names its parts with `combine`, each part's `name` naming its surfaces, which keep their pictures and sides. OBJ files bring no materials.
 
-A glTF model with a skeleton brings its animations. A thing plays one with `.animation({ clip, time })`, in seconds; it loops.
+### Directing a model
+
+A glTF clip can move a whole object, a pivot with children or a skeleton. Sample it at `time` seconds. By default the clip loops. Give it `loop: false` to hold its first and last poses outside the clip, for example to leave a lid open.
+
+A node edit replaces just the fields it names after the clip plays. Position is relative to the parent in the file's units, before sizing. Rotation is in degrees around x, then y, then z. Hiding a node hides its descendants too. A second `.pose` merges edits by node and field and replaces the animation when supplied.
+
+```ts
+import { Space } from "corte-video"
+import { Result } from "effect"
+
+export const open = (model: Space.Mesh, seconds: number) => {
+  const pose: Space.Pose = {
+    animation: { clip: "Open", time: seconds, loop: false },
+    nodes: { Keyboard: { visible: false } },
+  }
+  const laptop = Space.tags.mesh(model).pose(pose)
+  const lid = Space.nodePlacement(model, "Lid", pose)
+  return { laptop, hinge: Result.map(lid, place => place([0, 0, 0])) }
+}
+```
+
+Load the mesh once with `yield* Space.read(file)` in the timeline. Inspect `mesh.scene?.nodes` for names and parents and `mesh.scene?.clips` for clip names and durations. Unnamed nodes and duplicate names get distinct keys. A missing name gives an `InvalidPartError` with the available keys. The point returned above is in the fitted model. Use `Space.placement` for its enclosing transforms before projecting it into the frame.
+
+For playback alone, give the file directly to the view.
 
 ```ts
 import { Space, Video } from "corte-video"
@@ -846,7 +869,7 @@ const Fox = Space.view({
       .environment({ light: { direction: [-0.4, 1, 0.5], shadow: { softness: 0.1 } } })
       .children(
         h.box.geometry({width:40,height:0.1,depth:40}).material({ color: "#7FA55A" }),
-        h.mesh(fox).position([-4 + seconds, 0, 0]).rotation([0, 90, 0]).animation({ clip: "Walk", time: seconds }),
+        h.mesh(fox).position([-4 + seconds, 0, 0]).rotation([0, 90, 0]).pose({ animation: { clip: "Walk", time: seconds } }),
       )
   },
 })

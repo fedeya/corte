@@ -11,6 +11,7 @@ import * as Schema from "effect/Schema"
 import { MeshUnreadableError, SpaceError } from "./space/errors.ts"
 import type * as Spatial from "./effect-ui/space.ts"
 import * as M from "./space/math.ts"
+import * as Posing from "./space/pose.ts"
 import { materialOver, runsOf, surfaceOf } from "./space/surfaces.ts"
 import { Color as Tint, Opaque as Color } from "./scene/color.ts"
 
@@ -64,13 +65,8 @@ export interface Mesh {
    * from its rubber tires, and `combine` keeps each part's.
    */
   readonly surfaces?: ReadonlyArray<Surface>
-  /** A skeleton its vertices follow, as a model's character walks: read from glTF files. */
-  readonly skin?: Skin
-  /**
-   * Where the mesh goes once its skin has bent it, a 3 by 4 matrix row by row: how a file's `size`
-   * fits a skinned mesh without moving the vertices its skeleton expects.
-   */
-  readonly placed?: ReadonlyArray<number>
+  /** The nodes and animation clips of an imported scene, including models without a skeleton. */
+  readonly scene?: ModelScene
 }
 
 /**
@@ -151,11 +147,11 @@ export interface Surface {
 export type Vec3 = readonly [number, number, number]
 
 /**
- * A bone: its parent's index, or -1 at the root, and how it sits on its parent at rest.
+ * A model node, including a joint or an empty pivot. Its parent's index, or -1 at the root, and how it sits on its parent at rest.
  *
  * @category skeletons
  */
-export interface Bone {
+export interface ModelNode {
   readonly name: string
   readonly parent: number
   readonly translation: Vec3
@@ -165,12 +161,12 @@ export interface Bone {
 }
 
 /**
- * How one part of one bone moves through an animation: its keys' times, in seconds, and values.
+ * How one property of one node moves through an animation: its keys' times, in seconds, and values.
  *
  * @category skeletons
  */
 export interface Track {
-  readonly bone: number
+  readonly node: number
   readonly path: "translation" | "rotation" | "scale"
   readonly times: Float32Array
   readonly values: Float32Array
@@ -178,7 +174,7 @@ export interface Track {
 }
 
 /**
- * An animation of a skeleton: what each bone does, for `duration` seconds.
+ * An animation of a model: what each node does, for `duration` seconds.
  *
  * @category skeletons
  */
@@ -188,18 +184,40 @@ export interface Clip {
 }
 
 /**
- * A skeleton and how a mesh hangs on it: four joints and four weights a vertex, each joint a bone
- * and the inverse of where that bone was when the mesh was bound to it, sixteen numbers a joint,
- * column by column. Its animations are clips, by name.
+ * A skeleton and how a mesh hangs on it: four joints and four weights a vertex, each joint a node
+ * and the inverse of where that node was when the mesh was bound to it, sixteen numbers a joint,
+ * column by column. The nodes and clips live on the mesh’s scene.
  *
  * @category skeletons
  */
 export interface Skin {
   readonly joints: Float32Array
   readonly weights: Float32Array
-  readonly bones: ReadonlyArray<Bone>
-  readonly jointBones: ReadonlyArray<number>
+  readonly jointNodes: ReadonlyArray<number>
   readonly inverseBind: Float32Array
+}
+
+/**
+ * A glTF scene. Node names are unique within this scene. Unnamed and repeated
+ * names have an index in their key. Each part associates a range of triangles
+ * in the rest mesh with its owning node. Rigid parts share their local geometry.
+ *
+ * @category meshes
+ */
+export interface ModelScene {
+  /** Parents precede their children. */
+  readonly nodes: ReadonlyArray<ModelNode>
+  /** The joints and weights of a skinned model. */
+  readonly skin?: Skin
+  readonly parts: ReadonlyArray<{
+    readonly node: number
+    readonly from: number
+    readonly to: number
+    /** Absent on skinned parts, whose vertices follow the joints instead. */
+    readonly local?: Pick<Mesh, "positions" | "normals" | "triangles" | "tangents" | "colors" | "uvs">
+  }>
+  /** Model to fitted coordinates, a 3 by 4 matrix in row order, applied after posing. */
+  readonly fit?: ReadonlyArray<number>
   readonly clips: Readonly<Record<string, Clip>>
 }
 
@@ -676,6 +694,38 @@ export const Material = Schema.Struct({
 export type Material = typeof Material.Type
 
 const Field = Schema.Struct({ name: Schema.NonEmptyString, params: Schema.Json })
+/**
+ * A model at a moment in a clip, with optional local node edits. Give the same
+ * value to `h.mesh(model).pose(value)` and `Space.nodePlacement(model, name, value)`.
+ * A later `.pose` replaces the clip if supplied and merges edits by node and field.
+ * Positions use the file's units before fitting. Rotations use degrees around x,
+ * then y, then z. Scale is uniform or one factor per axis.
+ *
+ * @category worlds
+ */
+export const Pose = Schema.Struct({
+  /**
+   * The named clip to sample at `time` seconds. Loops by default. With `loop: false`
+   * it holds the first and last poses outside the clip. Without a clip the model is at rest.
+   */
+  animation: Schema.optionalKey(
+    Schema.Struct({ clip: Schema.NonEmptyString, time: Schema.Finite, loop: Schema.optionalKey(Schema.Boolean) }),
+  ),
+  /** Replace local transform channels after sampling the clip. Hiding a node hides its subtree. */
+  nodes: Schema.optionalKey(
+    Schema.Record(
+      Schema.NonEmptyString,
+      Schema.Struct({
+        position: placed.position,
+        rotation: placed.rotation,
+        scale: placed.scale,
+        visible: Schema.optionalKey(Schema.Boolean),
+      }),
+    ),
+  ),
+})
+export type Pose = typeof Pose.Type
+
 const NamedThing = Schema.Struct({
   mesh: Schema.NonEmptyString,
   /** Rest-space field and its encoded parameters, or destinations for a matching plane. */
@@ -735,16 +785,13 @@ const NamedThing = Schema.Struct({
       }),
     ),
   ),
-  /**
-   * For a mesh with a skin: the clip its skeleton plays, by name, and how far into it, in
-   * seconds; it loops. Without it the mesh stands as it was bound.
-   */
-  animation: Schema.optionalKey(Schema.Struct({ clip: Schema.NonEmptyString, time: Schema.Finite })),
+  ...Pose.fields,
 })
 const generated = {
   ...NamedThing.fields,
   materials: Schema.optionalKey(Schema.Never),
   animation: Schema.optionalKey(Schema.Never),
+  nodes: Schema.optionalKey(Schema.Never),
 }
 const InlinePlane = Schema.Struct({ ...generated, mesh: PlaneShape })
 const InlineShape = Schema.Struct({ ...generated, mesh: SolidShape, deformation: Schema.optionalKey(Field) })
@@ -1173,6 +1220,16 @@ export const placement = (placements: ReadonlyArray<Placement>): ((point: Vec3) 
   const matrix = placements.reduce<M.Affine>((outer, inner) => M.placeIn(outer, inner), M.identity)
   return (point) => M.point(matrix, point)
 }
+
+/**
+ * Place points on a named model node in the fitted mesh, even when hidden. Pass
+ * the same `Pose` as the mesh uses. Apply `Space.placement`
+ * afterwards for the mesh and its enclosing groups. Unknown names fail with
+ * `InvalidPartError` listing available names.
+ *
+ * @category projection
+ */
+export const nodePlacement = Posing.nodePlacement
 
 // Turns from directions, in a group's own axes: what a thing's `rotation` takes to stand along a
 // line or span two points, so nobody guesses at degrees. To face a point, a thing has `target`.

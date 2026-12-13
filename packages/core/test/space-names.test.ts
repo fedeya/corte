@@ -28,6 +28,14 @@ const Field = Space.view({
     h.instances.placements(dots)
     // @ts-expect-error Put the mesh under children, not in the placement list.
     h.instances.placements(things)
+    const wrongClip = { animation: { clip: "Open", time: 0, loops: false } }
+    const wrongNode = { nodes: { Lid: { visible: true, translation: [0, 1, 2] } } }
+    // @ts-expect-error A clip takes loop, even in an extracted value.
+    h.mesh(cow).pose(wrongClip)
+    // @ts-expect-error A node takes position.
+    h.mesh(cow).pose(wrongNode)
+    // @ts-expect-error Projection accepts exactly the same controls.
+    Space.nodePlacement(cow, "Lid", wrongNode)
     // @ts-expect-error Choose a mesh before placing it.
     h.mesh()
     // @ts-expect-error A mesh takes exactly one model.

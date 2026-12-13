@@ -10,8 +10,12 @@ const finite = (value: number) => Number.isFinite(Math.fround(value))
 
 // Mesh files with a skin keep fit separate until after the pose. Evaluate the
 // field in fitted units and take the new position back into bind coordinates.
-export const restOf = (mesh: Mesh) => {
-  const { positions, placed } = mesh
+export const restOf = (
+  mesh: Mesh,
+  placed = mesh.scene?.skin === undefined ? undefined : mesh.scene.fit,
+  modelBounds?: Bounds,
+) => {
+  const { positions } = mesh
   const at = (i: number): Vec => [positions[3 * i] ?? 0, positions[3 * i + 1] ?? 0, positions[3 * i + 2] ?? 0]
   const fit = (p: Vec) => (placed === undefined ? p : point(placed, p))
   const low = [Infinity, Infinity, Infinity],
@@ -28,7 +32,7 @@ export const restOf = (mesh: Mesh) => {
       hi = high[k] ?? 0
     return { lo, hi, length: hi - lo }
   }
-  const bounds = { x: axis(0), y: axis(1), z: axis(2) }
+  const bounds = modelBounds ?? { x: axis(0), y: axis(1), z: axis(2) }
   if (placed === undefined) {
     return {
       bounds,

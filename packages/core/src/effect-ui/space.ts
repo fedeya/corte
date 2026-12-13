@@ -4,6 +4,7 @@ import { definition } from "../scene/deformation.ts"
 import * as Result from "effect/Result"
 import * as Repetition from "./instances.ts"
 import type * as Copies from "../scene/instances.ts"
+import type { CheckedPose } from "../space/pose.ts"
 import type { Capture } from "../space/instances.ts"
 import * as Component from "effect/ui/Component"
 import * as View from "effect/ui/View"
@@ -153,7 +154,8 @@ interface Model<M extends Space.Mesh | Space.MeshFile, A = Empty, S = Empty>
   materials<const P extends Readonly<Record<string, Paint>>>(
     values: P & { [K in keyof P]: Types.NoExcessProperties<Paint, P[K]> },
   ): Model<M, A, Surfaces<S, P>>
-  animation(play: NonNullable<Space.Thing["animation"]>): this
+  /** Replace the animation when supplied and merge local edits by node and channel. */
+  pose<const P extends Space.Pose>(value: CheckedPose<P>): this
 }
 interface Group<I extends Feed = never, R = never, Clock extends boolean = never>
   extends Entry<I, "node", R, Clock>, Placement {
@@ -347,8 +349,11 @@ export const vocabulary = (binding: Binding): Vocabulary => {
       const next = Record.map(values, paint)
       return this.prop("materials", Predicate.isObject(previous) ? Record.union(previous, next, fields) : next)
     }
-    animation(play: NonNullable<Space.Thing["animation"]>) {
-      return this.prop("animation", play)
+    pose({ animation, nodes }: Space.Pose) {
+      const next = animation === undefined ? this : this.prop("animation", animation)
+      if (nodes === undefined) return next
+      const previous = this.elementProps["nodes"]
+      return next.prop("nodes", Predicate.isObject(previous) ? Record.union(previous, nodes, fields) : nodes)
     }
   }
   class Primitive extends Surface {

@@ -291,3 +291,40 @@ it.effect("checks computed drawing names and roles at capture and forgets replac
     expect(captured).toContain("texture/")
   }).pipe(Effect.provide(services)),
 )
+
+it.effect("merges node channels on one copy and replaces a clip without changing its sibling", () =>
+  Effect.gen(function* () {
+    const model = Space.file("hinged.glb")
+    const Hinges = Space.view({
+      name: "Hinges",
+      view: (h) => {
+        const closed = h
+          .mesh(model)
+          .pose({ animation: { clip: "Open", time: 0 }, nodes: { Hinge: { position: [1, 0, 0] } } })
+        return h.world
+          .camera(camera)
+          .children(
+            closed
+              .pose({ nodes: { Hinge: { rotation: [0, 0, 90] }, Base: { visible: false } } })
+              .pose({ animation: { clip: "Close", time: 1, loop: false } }),
+            closed,
+          )
+      },
+    })
+    const Picture = Video.view({ name: "Picture", view: (h) => h.space(Hinges(h, {})) })
+    const { scene } = yield* VideoUI.prerender(Picture, {}, viewport)
+    const screen = scene.root.children[0]
+    if (screen?._tag !== "Pixels") return yield* Effect.die("Expected a world")
+    const world = yield* Schema.decodeUnknownEffect(Space.World)(screen.params)
+    expect(world.things).toMatchObject([
+      {
+        animation: { clip: "Close", time: 1, loop: false },
+        nodes: { Hinge: { position: [1, 0, 0], rotation: [0, 0, 90] }, Base: { visible: false } },
+      },
+      { animation: { clip: "Open", time: 0 }, nodes: { Hinge: { position: [1, 0, 0] } } },
+    ])
+    expect(world.things[1] && "mesh" in world.things[1] && world.things[1].nodes).toEqual({
+      Hinge: { position: [1, 0, 0] },
+    })
+  }).pipe(Effect.provide(services)),
+)
