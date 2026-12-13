@@ -1027,6 +1027,7 @@ class VideoClip<Msg, R = never> extends View.ElementBuilder<Msg, R> {
    * A clip of a nest draws the nest's frame at that time, clipped to its canvas and fitted into
    * the box as `.style({ fit, opacity })` say; it's drawn as shapes, so `sampling` doesn't apply.
    */
+  clip(clip: Clip, now: Now): this & GivenByClip
   clip(clip: Clip, now: Now): this {
     // The clip gives the video, by the name `Footage.play` found it under: a file an earlier
     // `source` asked for is no longer what's drawn, so it's no longer what's checked.
@@ -1084,23 +1085,11 @@ type TextureRequirements<X> = X extends unknown
 type InputsOf<K extends string, X> = X & { [N in InputKeys<X>]?: N extends K ? unknown : never }
 
 // Keep source generic. Needs maps single-argument setters and would erase the input names.
-interface PixelsStart<Msg> {
+interface PixelsStart<Msg> extends Pick<PixelsBuilder<Msg>, "source"> {
   key(key: string): this
   id(id: string): this
   geometry(geometry: GeometryInput): this
   style(style: EffectsInput & Input<typeof Scene.PixelsStyle>): this
-  /**
-   * Draws the source with a drawing for each named input. Give repeated instances
-   * of a source with the same inputs in one view distinct keys with `.key(...)`.
-   */
-  source<K extends string, const X extends { readonly [N in keyof X]: Texture<Msg, unknown> } = Record<never, never>>(
-    call: Pixel.SourceCall<K>,
-    ...args: [K] extends [never]
-      ? []
-      : string extends K
-        ? [inputs?: InputsOf<NoInfer<K>, X>]
-        : [inputs: InputsOf<NoInfer<K>, X> & Record<NoInfer<K>, unknown>]
-  ): Pixels<Msg, TextureRequirements<X>>
 }
 
 interface BatchStyle {
@@ -1175,6 +1164,18 @@ class Pixels<Msg, R = never> extends Textured<Msg, R> {
 }
 
 class PixelsBuilder<Msg> extends Pixels<Msg> {
+  /**
+   * Draws the source with a drawing for each named input. Give repeated instances
+   * of a source with the same inputs in one view distinct keys with `.key(...)`.
+   */
+  source<K extends string, const X extends { readonly [N in keyof X]: Texture<Msg, unknown> } = Record<never, never>>(
+    call: Pixel.SourceCall<K>,
+    ...args: [K] extends [never]
+      ? []
+      : string extends K
+        ? [inputs?: InputsOf<NoInfer<K>, X>]
+        : [inputs: InputsOf<NoInfer<K>, X> & Record<NoInfer<K>, unknown>]
+  ): Pixels<Msg, TextureRequirements<X>>
   source<K extends string>(call: Pixel.SourceCall<K>, inputs: Readonly<Record<string, Texture<Msg, unknown>>> = {}) {
     const node = merge(this, call).prop("corte/bindings", new Sources.Bindings([call[Sources.Owner]]))
     return withInputs(node, call.source, inputs)
@@ -1309,30 +1310,53 @@ export interface Elements extends View.Elements {
   readonly Host: never
 }
 
-const vocabulary: View.Vocabulary<Elements> = {
+const vocabulary: View.Vocabulary<Elements> & { readonly tags: Tags<never> } = {
   name,
   tags: {
-    camera: new CameraBuilder("camera").geometry({ width: "fill", height: "fill" }),
-    group: View.shorthand(new Group("group")),
-    layer: View.shorthand(new Layer("layer")),
-    mask: View.shorthand(new Mask("mask")),
-    rect: new Rect("rect"),
-    ellipse: new Ellipse("ellipse"),
-    path: new PathStart("path"),
-    label: new Label("text"),
-    span: new Span("tspan"),
-    image: new Image("image"),
-    video: new VideoClip("video"),
+    camera: new CameraBuilder<never>("camera").geometry({ width: "fill", height: "fill" }),
+    group: View.shorthand(new Group<never>("group")),
+    layer: View.shorthand(new Layer<never>("layer")),
+    mask: View.shorthand(new Mask<never>("mask")),
+    rect: new Rect<never>("rect"),
+    ellipse: new Ellipse<never>("ellipse"),
+    path: new PathStart<never>("path"),
+    label: new Label<never>("text"),
+    span: new Span<never>("tspan"),
+    image: new Image<never>("image"),
+    video: new VideoClip<never>("video"),
     instances: Repetition.builder<DrawnInput<never, unknown>, Instances<never>>(
       new Instances<never>("instances").forward(Repetition.finish),
       (child) => child,
     ),
-    pixels: new PixelsBuilder("pixels"),
-    space: View.shorthand(new SpaceBuilder("space")),
-    pattern: new PatternBuilder(),
-  },
+    pixels: new PixelsBuilder<never>("pixels"),
+    space: View.shorthand(new SpaceBuilder<never>("space")),
+    pattern: new PatternBuilder<never>(),
+  } satisfies Tags<never>,
   textParents,
 }
+
+/**
+ * The drawing builders on `h`, available outside a view. Styling a drawing leaves
+ * the original unchanged, so views can reuse it independently. Use the view's
+ * `h` for props, shared reads, slots and instance IDs.
+ *
+ * ```ts
+ * import { Video } from "corte-video"
+ *
+ * const dot = Video.tags.ellipse.geometry({ width: 12, height: 12 })
+ *
+ * export const Lights = Video.view({
+ *   name: "Lights",
+ *   view: (h) => h.group.row({ gap: 4 }).children(
+ *     dot.style({ fill: "#E74C3C" }),
+ *     dot.style({ fill: "#27AE60" }),
+ *   ),
+ * })
+ * ```
+ *
+ * @category views
+ */
+export const tags: Tags<never> = vocabulary.tags
 
 /**
  * Defines a video component with a Model and messages, such as one that replays recorded edits.
