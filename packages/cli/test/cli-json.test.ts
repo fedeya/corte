@@ -776,6 +776,12 @@ describe.concurrent("the CLI answers in JSON", { timeout: 60_000 }, () => {
           ],
           nests: [],
         })
+        const edit = yield* corte(root, ["timeline", "tests/fixtures/nested-film.ts", "--nest", "fast", "--json"])
+        expect(edit.code).toBe(0)
+        expect(edit.answer).toMatchObject({
+          video: { durationInFrames: 12 },
+          nests: [{ name: "title", durationInFrames: 24, shots: ["Title"] }],
+        })
         // A nest's shot, asked for on the film, names the nest.
         const elsewhere = yield* corte(root, [
           "frame",

@@ -515,6 +515,21 @@ export const timeline = Effect.gen(function* () {
 
 A nest takes no time on the film's timeline. Its sound is mixed once, alone, in its own time, as a film's is, and each placement plays that mix, a stem for each role, as a clip of footage plays a video's sound. Every command takes `--nest <name>` to work on one nest alone: `corte frame Film.ts --nest edit --at 1s`.
 
+To inspect a nest from code, start with the prepared film. The root lists every definition, even an unused one. Each nest lists the cuts it plays at any depth. The keys of `layout.nests` are the names you can use here.
+
+```ts
+import { Effect } from "effect"
+import { Film } from "corte-video"
+
+export const replayTitle = <E>(film: Film.Prepared<E>) =>
+  Effect.gen(function* () {
+    const replay = yield* Film.nestOf(film, "replay")
+    return yield* Film.nestOf(replay, "title")
+  })
+```
+
+A title played at double speed in the replay still runs at its original speed when opened alone. The same title in another edit shares that prepared film. Every cut keeps its own caption cues. The root draws captions once, over the final picture.
+
 ## Props
 
 A film can take props, from a JSON file given to `corte render --input`. Give `Film.make` a Schema, and its timeline gets the decoded props:

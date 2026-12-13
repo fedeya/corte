@@ -231,6 +231,7 @@ describe("Film.nest", () => {
             ? h.rect.geometry({ at: { x: 0, y: 0 }, width: 20, height: 20 }).style({ fill: green })
             : h.video.clip(h.props.clip, h.reads.time).geometry({ at: { x: 0, y: 0 }, width: 20, height: 20 }),
       })
+      const sourceSize = { width: 20, height: 20, fps: 60 }
       const showing = (inner: Film.Nest<unknown>) =>
         Effect.gen(function* () {
           const clip = yield* Footage.play(inner)
@@ -243,7 +244,7 @@ describe("Film.nest", () => {
         timeline: () =>
           Effect.gen(function* () {
             let inner = yield* Film.nest("n0", Film.shot(Show, Narrator.say("Deep.").pipe(Effect.as({}))), {
-              size: { width: 20, height: 20 },
+              size: sourceSize,
             })
             for (let k = 1; k <= 40; k++) {
               inner = yield* Film.nest(`n${k}`, Film.shot(Show, showing(inner)), { size: { width: 20, height: 20 } })
@@ -258,7 +259,22 @@ describe("Film.nest", () => {
       expect(clips[0]?.channels[0]?.[1000]).toBeGreaterThan(0.1)
       const alone = yield* Film.nestOf(prepared, "n40")
       expect(alone.captions.map(({ text }) => text)).toEqual(["Deep."])
+      const middle = yield* Film.nestOf(alone, "n20")
+      const leaf = yield* Film.nestOf(middle, "n0")
+      expect(leaf).toBe(yield* Film.nestOf(prepared, "n0"))
+      expect(leaf.video.fps).toBe(video.fps)
+      expect(leaf.captions).toEqual(alone.captions)
+      expect(clipsOf(leaf)[0]?.channels[0]?.[1000]).toBeGreaterThan(0.1)
+      const outside = yield* Effect.flip(Film.nestOf(middle, "n40"))
+      expect(outside.reason).toMatchObject({
+        _tag: "UnknownNestError",
+        available: Array.from({ length: 20 }, (_, i) => `n${19 - i}`),
+      })
+      const empty = yield* Effect.flip(Film.nestOf(leaf, "n0"))
+      expect(empty.reason.available).toEqual([])
+      expect(empty.message).toContain("Footage.play")
       const { look } = yield* skiaOver(prepared.assets)
+      expect((yield* look(yield* Film.still(leaf, Show))).at(10, 10)).toEqual([0, 255, 0])
       const pixels = yield* look(yield* prepared.sceneAt(Film.FrameIndex.make(0)))
       expect(pixels.at(10, 10)).toEqual([0, 255, 0])
     }).pipe(Effect.provide(services)),
@@ -971,8 +987,9 @@ describe("Film.nest", () => {
       // The inner's second 1 is the outer's 1 s (0.5 + 1/2), which the film plays at 0.8 s: frame 8.
       expect(prepared.warnings.map(({ frame }) => frame)).toEqual([8])
       // In the outer nest alone, its frame 10; in the inner alone, its own frame 10.
-      expect((yield* Film.nestOf(prepared, "outer")).warnings.map(({ frame }) => frame)).toEqual([10])
-      expect((yield* Film.nestOf(prepared, "inner")).warnings.map(({ frame }) => frame)).toEqual([10])
+      const outer = yield* Film.nestOf(prepared, "outer")
+      expect(outer.warnings.map(({ frame }) => frame)).toEqual([10])
+      expect((yield* Film.nestOf(outer, "inner")).warnings.map(({ frame }) => frame)).toEqual([10])
       // Its cut, from the layout, has the nests too.
       const layout = prepared.layout
       expect(Object.keys(Cut.fromLayout(layout, Moment.FrameRate.make(10)).nests)).toEqual(["inner", "outer"])
