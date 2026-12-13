@@ -45,6 +45,7 @@ import {
 } from "@corte/core/Space"
 import { World, Exposures, type Shot } from "../world.ts"
 import * as Gpu from "./renderer.ts"
+import * as Points from "./points.ts"
 import { type Capture, instances } from "./instances.ts"
 import * as Pixels from "@corte/core/Pixels"
 import type { ImageFile as AssetImage, ModelFile } from "@corte/core/Assets"
@@ -246,7 +247,7 @@ export const source = <
   }: {
     readonly fields?: ReadonlyArray<Registered>
     readonly meshes: Readonly<Record<Names, Mesh | ModelFile>>
-    readonly build?: (shape: Exclude<Shape, { readonly kind: "text" }>) => Mesh
+    readonly build?: (shape: Exclude<Shape, { readonly kind: "text" | "points" }>) => Mesh
     /** Names of drawings supplied on every call. Omit for worlds whose inputs vary from frame to frame. */
     readonly inputs?: A
     readonly roles?: Readonly<Record<string, "texture" | "normalMap">>
@@ -362,9 +363,23 @@ export const source = <
         reliefs[key] = yield* readTexture(key, texture, texture.sampling)
       }
       for (const [key, sky] of Object.entries(skies)) allRound[key] = yield* readSky(key, sky)
+      const clouds = Points.registry()
       const faces = yield* Faces
       const gpu = yield* current
-      const open = Gpu.stage(gpu, name, loaded, pictures, reliefs, held, allRound, frames, roles, programs, shaders)
+      const open = Gpu.stage(
+        gpu,
+        name,
+        loaded,
+        pictures,
+        reliefs,
+        held,
+        allRound,
+        frames,
+        roles,
+        programs,
+        shaders,
+        clouds.get,
+      )
       // A film registers its resources as the view builds. Inspection needs the
       // loaded meshes, but only a draw needs a device. Fixed sources stage
       // their declared resources during preparation as before.
@@ -411,6 +426,9 @@ export const source = <
               if (Object.hasOwn(allRound, key)) return
               allRound[key] = yield* readSky(key, data.value)
               break
+            case "points":
+              clouds.keep(key, data.value)
+              return
             case "texture":
             case "normalMap": {
               const target = data.kind === "texture" ? pictures : reliefs
@@ -425,6 +443,7 @@ export const source = <
         receive.accept = (resource) => lock.withPermits(1)(accept(resource))
       }
       const construct = Effect.fnUntraced(function* (shape: Shape) {
+        if (shape.kind === "points") return Points.template()
         if (shape.kind === "text") {
           const face = faces.find((face) => face.name === shape.font)
           if (face === undefined) {

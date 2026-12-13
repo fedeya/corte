@@ -36,6 +36,9 @@ struct Light {
 @group(2) @binding(2) var glow_map: texture_2d<f32>;
 @group(2) @binding(3) var coat_map: texture_2d<f32>;
 @group(2) @binding(4) var coat_roughness_map: texture_2d<f32>;
+// A cloud's points, two vec4 a point: its position and diameter, then its linear color and
+// opacity. A mesh that draws no points binds one of zeros.
+@group(2) @binding(6) var<storage, read> cloud_points: array<vec4f>;
 @group(3) @binding(0) var normal_map: texture_2d<f32>;
 @group(3) @binding(1) var normal_sampler: sampler;
 
@@ -57,12 +60,39 @@ struct Lit {
   // @film-fields
 }
 
+// A row of a cloud draws its points from `extra.x` on, one card each, at the point placed as
+// the thing is, as wide as the point's diameter times `n0.x` and the thing's scale.
+fn cloud_card(vertex: Vertex, instance: Instance, facing: mat3x3f) -> Placed {
+  var card = place(vertex, instance);
+  let index = u32(instance.extra.x) + u32(vertex.color.w) / 4u;
+  if (index >= arrayLength(&cloud_points) / 2u) {
+    // Past the cloud's last point: four corners at one place cover nothing.
+    card.position = vec3f(instance.m0.w, instance.m1.w, instance.m2.w);
+    card.color.a = 0.0;
+    return card;
+  }
+  let point = cloud_points[index * 2u];
+  let paint = cloud_points[index * 2u + 1u];
+  let at = vec4f(point.xyz, 1.0);
+  let linear = transpose(mat3x3f(instance.m0.xyz, instance.m1.xyz, instance.m2.xyz));
+  let scale = vec3f(length(linear[0]), length(linear[1]), length(linear[2]));
+  let center = vec3f(dot(instance.m0, at), dot(instance.m1, at), dot(instance.m2, at));
+  card.position = center + facing * (card.local_position * scale * (point.w * instance.n0.x));
+  card.normal = facing[2];
+  card.tangent = vec4f(facing[0], 1.0);
+  card.color = vec4f(card.color.rgb * paint.rgb, paint.a);
+  return card;
+}
+
 // Each view expands the same center or path. Keep the object origin in
 // world coordinates while the camera supplies right, up and toward the lens.
 fn face_camera(vertex: Vertex, instance: Instance) -> Placed {
   let axes = transpose(mat3x3f(frame.view[0].xyz, frame.view[1].xyz, frame.view[2].xyz));
   // Derive right from forward and up to keep reflected views mirrored.
   let facing = mat3x3f(cross(axes[2], axes[1]), axes[1], -axes[2]);
+  if (vertex.joints.w <= -4.0) {
+    return cloud_card(vertex, instance, facing);
+  }
   let linear = transpose(mat3x3f(instance.m0.xyz, instance.m1.xyz, instance.m2.xyz));
   if (vertex.joints.w != -3.0) {
     var card = place(vertex, instance);
@@ -154,7 +184,8 @@ fn vs_scene(vertex: Vertex, instance: Instance) -> Lit {
   out.material = instance.material;
   out.extra = vec4f(instance.n2.w, instance.extra.yzw);
   // @film-varyings
-  out.coat = vec4f(instance.n0.w, instance.n1.w, placed.color.a, select(0.0, 1.0, vertex.joints.w == -2.0));
+  let round = vertex.joints.w == -2.0 || vertex.joints.w == -5.0;
+  out.coat = vec4f(instance.n0.w, instance.n1.w, placed.color.a, select(0.0, 1.0, round));
   out.tangent = placed.tangent;
   return out;
 }

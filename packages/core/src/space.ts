@@ -6,6 +6,7 @@ import type { PrimitiveGeometry, MorphGeometry } from "@corte/assets/internal/me
 import type { Clip, Skin } from "@corte/assets/internal/meshes"
 import { Camera } from "./space/camera.ts"
 import { Share } from "./space/pose.ts"
+import { maxPoints } from "./space/resources.ts"
 
 // 3D as a source of pixels: meshes made in TypeScript, a world of them described per frame as
 // data, drawn on the GPU by a renderer corte ships for each platform, light, shadows and all.
@@ -304,13 +305,31 @@ const RibbonShape = Schema.Struct({
   width: Positive,
 })
 
+// A cloud names its captured buffer by key. What a frame needs without reading the buffer is
+// carried beside it: how many points, their box, the range of their own diameters, which the
+// cloud's `diameter` multiplies, and whether they have colors and fade.
+const PointsShape = Schema.Struct({
+  kind: Schema.Literal("points"),
+  data: Schema.NonEmptyString,
+  count: Schema.Int.check(Schema.isBetween({ minimum: 0, maximum: maxPoints })),
+  low: Vector,
+  high: Vector,
+  diameter: Positive,
+  narrowest: NonNegative,
+  widest: NonNegative,
+  shape: Schema.Literals(["circle", "square"]),
+  colored: Schema.Boolean,
+  faded: Schema.Boolean,
+})
+
 /**
  * The geometry a spatial element describes in a captured world. A text element names a
- * face in the film's loaded fonts. Placement, material and deformation belong to the thing.
+ * face in the film's loaded fonts, and a point cloud names its captured buffer. Placement,
+ * material and deformation belong to the thing.
  *
  * @category worlds
  */
-export const Shape = Schema.Union([PlaneShape, SolidShape, SpriteShape, RibbonShape])
+export const Shape = Schema.Union([PlaneShape, SolidShape, SpriteShape, RibbonShape, PointsShape])
 export type Shape = typeof Shape.Type
 export { Camera }
 export { Pose } from "./space/pose.ts"

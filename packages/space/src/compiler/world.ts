@@ -127,6 +127,9 @@ const spatialParts = Effect.fnUntraced(function* (
       case "space-text":
       case "space-mesh": {
         if (typeof props["deformationError"] === "string") return yield* treeError(props["deformationError"], here)
+        if (typeof props["pointsError"] === "string") {
+          return yield* treeError("h.points: " + props["pointsError"], ownerOf(node) ?? here)
+        }
         let geometry = props["mesh"]
         let text = ""
         for (const [child] of visible(node.children, here)) {

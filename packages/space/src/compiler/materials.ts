@@ -66,6 +66,10 @@ export const captureShader = Effect.fnUntraced(function* (
   }
 })
 
+// A cloud's buffer is a resource inside its shape. The world keeps its key.
+const isCloud = (geometry: unknown): geometry is { readonly kind: "points"; readonly data: unknown } =>
+  Predicate.hasProperty(geometry, "kind") && geometry.kind === "points" && Predicate.hasProperty(geometry, "data")
+
 // Resolve the final material and any named surface overrides in the same resource scope.
 // An omitted color leaves the mesh's own vertex paint intact.
 export const meshWithMaterials = Effect.fnUntraced(function* (
@@ -87,7 +91,9 @@ export const meshWithMaterials = Effect.fnUntraced(function* (
     ...props,
     ...(Predicate.isObject(values) ? { materials: Object.fromEntries(named) } : {}),
     ...(props["material"] === undefined ? {} : { material: paint }),
-    mesh: yield* refs.ref(geometry, "mesh", here),
+    mesh: isCloud(geometry)
+      ? { ...geometry, data: yield* refs.ref(geometry.data, "points", here) }
+      : yield* refs.ref(geometry, "mesh", here),
     ...("color" in paint ? { color: paint.color } : {}),
     ...("texture" in paint ? { texture: paint.texture } : {}),
     ...("normalMap" in paint ? { normalMap: paint.normalMap } : {}),

@@ -4,7 +4,8 @@ import * as Facing from "./facing.ts"
 import * as Groups from "./groups.ts"
 import * as V from "@corte/runtime/Vector"
 import * as Pass from "./pass.ts"
-import { type Definition, perspectiveNear, type Registered } from "@corte/core/internal/space-engine"
+import { type Definition, perspectiveNear, type PointBuffer, type Registered } from "@corte/core/internal/space-engine"
+import * as Clouds from "./points.ts"
 import { checkColumns, gatherColumns } from "./attributes.ts"
 import { mapRole } from "../shader.ts"
 import { drawnPixelated } from "./resources.ts"
@@ -180,13 +181,16 @@ interface Staged extends Geometry {
 interface Meshes {
   readonly get: (mesh: string | Shape) => Staged | undefined
   readonly keys: () => Iterable<string>
+  /** A point cloud's buffer, by the key its world names. */
+  readonly cloud: (key: string) => PointBuffer | undefined
 }
 
 type Calls = Array<WorldSettings["shaders"][number]>
 interface Frame {
   readonly graph: Pass.Graph
   readonly shaders: Calls
-  readonly attributes: Map<ReadonlyArray<number>, number>
+  /** The frame's columns of floats: shader attributes, and the buffers of its point clouds. */
+  readonly attributes: Map<ReadonlyArray<number> | Float32Array, number>
   readonly palette: Array<number>
   readonly place: (
     row: Instance,
@@ -414,7 +418,29 @@ const prepare = (
     const shape = typeof thing.mesh === "string" ? undefined : thing.mesh
     const sprite = shape?.kind === "sprite" ? shape : undefined
     const ribbon = shape?.kind === "ribbon" ? Facing.ribbonSample(shape, frame.palette) : undefined
-    const facesCamera = !!sprite || !!ribbon
+    const points = shape?.kind === "points" ? shape : undefined
+    // An empty cloud draws nothing: a population can be empty for a while.
+    if (points?.count === 0) continue
+    const cloud = points && meshes.cloud(points.data)
+    if (points && (cloud === undefined || cloud.data.length !== points.count * Clouds.pointFloats)) {
+      throw invalid(
+        here,
+        "mesh",
+        "points",
+        `The source holds no buffer of ${points.count} points named "${points.data}": draw clouds with h.points in a Space view`,
+      )
+    }
+    // The cloud's box, wide enough for its widest point facing any camera.
+    const reach = points ? (points.diameter * points.widest) / 2 : 0
+    const cloudCorners =
+      points &&
+      [0, 1, 2, 3, 4, 5, 6, 7].map((bits): V.Vec => [
+        bits & 1 ? points.high[0] + reach : points.low[0] - reach,
+        bits & 2 ? points.high[1] + reach : points.low[1] - reach,
+        bits & 4 ? points.high[2] + reach : points.low[2] - reach,
+      ])
+    const rowsPerCopy = points ? Math.ceil(points.count / Clouds.pointsPerRow) : 1
+    const facesCamera = !!sprite || !!ribbon || !!points
     const posed = thing.animation !== undefined || thing.nodes !== undefined ? pose(mesh, thing, here) : undefined
     if (posed !== undefined && Result.isFailure(posed)) throw posed.failure
     const transforms = posed?.success.nodes ?? staged.restPose
@@ -532,7 +558,16 @@ const prepare = (
       const outer = materialOver(override, thing.material)
       const material = materialOver(outer, piece.material)
       const mode = 2 * frame.graph.layer(layer) + (material?.unlit === true ? 1 : 0)
-      const bounded = expanded(ribbon ? { ...piece, corners: ribbon.corners } : piece, call?.maxDisplacement ?? 0)
+      if (points && call?.attributes?.some((column) => column.step === "vertex")) {
+        throw invalid(
+          here,
+          "shader",
+          call.name,
+          `${call.name}: a point cloud has no vertices of its own to give vertex attributes to. Give each point its color, size or opacity in h.points.geometry, or use instance attributes`,
+        )
+      }
+      const corners = ribbon?.corners ?? cloudCorners
+      const bounded = expanded(corners ? { ...piece, corners } : piece, call?.maxDisplacement ?? 0)
       // Blended shaders choose alpha per fragment. Keep them out of solid depth
       // and the shadow maps unless the author explicitly enables casting.
       const blends = call && pictures.programs.get(call.name)?.definition.composite?.alpha === "blend"
@@ -585,6 +620,7 @@ const prepare = (
           !!blends ||
           transmission > 0 ||
           !!ribbon?.faded ||
+          !!points?.faded ||
           (facesCamera && texture !== undefined)
         // Positive values carry a dielectric index. A transmitting row points into the
         // same per-sample palette as skinning and deformation, beyond the matte sentinel.
@@ -630,41 +666,62 @@ const prepare = (
           frame.palette[sample * 4 + 2] = paint.travel[2]
         }
         const casts = !facesCamera && (thing.shadow ?? (!blends && transmission === 0 && opacity >= 0.5))
+        const row: Instance = {
+          mesh: piece.index,
+          points: -1,
+          shader,
+          texture: texture ?? piece.texture,
+          flags:
+            (casts ? InstanceFlags.castsShadow : 0) |
+            (mirrored && !ribbon && !points ? InstanceFlags.mirrored : 0) |
+            (clear ? InstanceFlags.clear : 0) |
+            // Both sides as its material says, or else as its mesh does.
+            ((material?.doubleSided ?? mesh.doubleSided === true) ? InstanceFlags.doubleSided : 0),
+          normalMap: tilt === 0 ? -1 : relief,
+          modelX: [m(0), m(1), m(2), m(3)],
+          modelY: [m(4), m(5), m(6), m(7)],
+          modelZ: [m(8), m(9), m(10), m(11)],
+          normalX: [n(0), n(1), n(2)],
+          coat: material?.coat === undefined ? 0 : (material.coat.strength ?? 1),
+          normalY: [n(3), n(4), n(5)],
+          coatRoughness: material?.coat?.roughness ?? 0.03,
+          normalZ: [n(6), n(7), n(8)],
+          // Program calls share the finish flags. Reuse that lane for the source row
+          // so shadow and camera sorting cannot detach a copy from its attributes.
+          finish: call?.attributes?.length ? paint.row : reads,
+          color: Groups.tinted(color, paint.tint),
+          opacity,
+          roughness,
+          metalness,
+          // A surface that glows in a color of its own glows in it at 1 unless something says.
+          emission: material?.emission ?? (piece.glows ? 1 : 0),
+          toon: material?.toon ?? 0,
+          skin: sample,
+          relief: tilt,
+          optics,
+          unlit: mode,
+        }
+        if (cloud !== undefined && points !== undefined) {
+          // Each row draws the next run of points, from the cloud's column of this frame. Its
+          // normal's first row carries the diameter: a card facing the camera needs no normal.
+          let column = frame.attributes.get(cloud.data)
+          if (column === undefined) {
+            column = frame.attributes.size
+            frame.attributes.set(cloud.data, column)
+          }
+          for (let first = 0; first < points.count; first += Clouds.pointsPerRow) {
+            frame.place(
+              { ...row, points: column, skin: first, normalX: [points.diameter, 0, 0] },
+              matrix,
+              bounded,
+              false,
+              clear,
+            )
+          }
+          return
+        }
         frame.place(
-          {
-            mesh: piece.index,
-            shader,
-            texture: texture ?? piece.texture,
-            flags:
-              (casts ? InstanceFlags.castsShadow : 0) |
-              (mirrored && !ribbon ? InstanceFlags.mirrored : 0) |
-              (clear ? InstanceFlags.clear : 0) |
-              // Both sides as its material says, or else as its mesh does.
-              ((material?.doubleSided ?? mesh.doubleSided === true) ? InstanceFlags.doubleSided : 0),
-            normalMap: tilt === 0 ? -1 : relief,
-            modelX: [m(0), m(1), m(2), m(3)],
-            modelY: [m(4), m(5), m(6), m(7)],
-            modelZ: [m(8), m(9), m(10), m(11)],
-            normalX: [n(0), n(1), n(2)],
-            coat: material?.coat === undefined ? 0 : (material.coat.strength ?? 1),
-            normalY: [n(3), n(4), n(5)],
-            coatRoughness: material?.coat?.roughness ?? 0.03,
-            normalZ: [n(6), n(7), n(8)],
-            // Program calls share the finish flags. Reuse that lane for the source row
-            // so shadow and camera sorting cannot detach a copy from its attributes.
-            finish: call?.attributes?.length ? paint.row : reads,
-            color: Groups.tinted(color, paint.tint),
-            opacity,
-            roughness,
-            metalness,
-            // A surface that glows in a color of its own glows in it at 1 unless something says.
-            emission: material?.emission ?? (piece.glows ? 1 : 0),
-            toon: material?.toon ?? 0,
-            skin: sample,
-            relief: tilt,
-            optics,
-            unlit: mode,
-          },
+          row,
           matrix,
           bounded,
           casts,
@@ -673,7 +730,7 @@ const prepare = (
         )
       }
     })
-    count += surfaces.length
+    count += surfaces.length * rowsPerCopy
     draws.push((parent, paint) => {
       const world = M.placeIn(parent, thing)
       const matrix = sprite
@@ -740,7 +797,12 @@ const surfacesOf = (things: Instances["base"], meshes: Meshes, pictures: Picture
     for (const part of parts) {
       if (part.target !== undefined) return false
       if ("mesh" in part) {
-        if (typeof part.mesh !== "string" && (part.mesh.kind === "sprite" || part.mesh.kind === "ribbon")) return false
+        if (
+          typeof part.mesh !== "string" &&
+          (part.mesh.kind === "sprite" || part.mesh.kind === "ribbon" || part.mesh.kind === "points")
+        ) {
+          return false
+        }
         const staged = meshes.get(part.mesh)
         if (part.material?.shader || Object.values(part.materials ?? {}).some((value) => value.shader)) return false
         if (part.deformation !== undefined || staged === undefined || staged.mesh.scene !== undefined) {
@@ -931,7 +993,7 @@ const frameOf = (
       transparent.push({ index, center: [cx, cy, cz], depth: V.dot(V.subtract([cx, cy, cz], eye), forward) })
     } else writeInstance(rows, written++, row)
   }
-  const attributes = new Map<ReadonlyArray<number>, number>()
+  const attributes: Frame["attributes"] = new Map()
   const frame = { palette, place, shaders, graph, attributes }
   const plan = retained === undefined ? prepare(world.things, meshes, pictures, frame, `${prefix}things`) : undefined
   world.post?.forEach((call, index) => {
@@ -1201,7 +1263,13 @@ const frameOf = (
     json: JSON.stringify(settings),
     rows: retained ?? rows.subarray(0, written * INSTANCE_FLOATS),
     palette: Float32Array.from(palette),
-    ...(attributes.size ? { attributes: Array.from(attributes.keys(), (values) => Float32Array.from(values)) } : {}),
+    ...(attributes.size
+      ? {
+          attributes: Array.from(attributes.keys(), (values) =>
+            Clouds.isFloats(values) ? values : Float32Array.from(values),
+          ),
+        }
+      : {}),
   }
 }
 
@@ -1229,6 +1297,7 @@ export const stage = Effect.fnUntraced(function* (
   roles: Readonly<Record<string, "texture" | "normalMap">> = {},
   fields: ReadonlyArray<Registered> = [],
   shaders: ReadonlyMap<string, Definition> = new Map(),
+  clouds: (key: string) => PointBuffer | undefined = () => undefined,
 ) {
   const failed = failedSource(source)
   const staging = yield* gpu.stage.pipe(Effect.mapError(failed))
@@ -1424,6 +1493,7 @@ export const stage = Effect.fnUntraced(function* (
   const staged: Meshes = {
     get: (value) => (typeof value === "string" ? namedMeshes.get(value) : shapes.get(Facing.shapeKey(value))),
     keys: () => namedMeshes.keys(),
+    cloud: clouds,
   }
   const nativeStage = nativeStages.get(staging)
   const surfaces = new WeakMap<Instances["base"], Surfaces | null>()

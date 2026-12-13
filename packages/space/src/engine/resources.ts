@@ -3,7 +3,13 @@ import * as Schema from "effect/Schema"
 import * as Predicate from "effect/Predicate"
 import type { ImageFile, ModelFile } from "@corte/core/Assets"
 import type { Mesh, Panorama, Texture } from "@corte/core/Space"
-import { isImageFile, isPlane, Resource as BoundResource, type Sampling } from "@corte/core/internal/space-engine"
+import {
+  isImageFile,
+  isPlane,
+  Resource as BoundResource,
+  type PointBuffer,
+  type Sampling,
+} from "@corte/core/internal/space-engine"
 
 const isUrl = Schema.is(Schema.URL)
 
@@ -45,6 +51,7 @@ export class Resource extends BoundResource {
     const data = this.data
     if (data.kind === "field" || data.kind === "shader") return data.value.name
     // An image file goes by the name the film gave it, which is one file in a film.
+    if (data.kind === "points") return "points/" + fingerprint(data.value)
     const picture = isImageFile(data.value) ? "image:" + data.value.name : fingerprint(data.value)
     const pixelated = "sampling" in data && data.sampling === "pixelated"
     return data.kind + "/" + picture + (pixelated ? "/pixelated" : "")
@@ -54,6 +61,7 @@ export const model = (value: Mesh | ModelFile) => new Resource({ kind: "mesh", v
 export const picture = (value: Texture | ImageFile, kind: "texture" | "normalMap", sampling?: Sampling) =>
   new Resource({ kind, value, sampling })
 export const sky = (value: Panorama | Texture | ImageFile) => new Resource({ kind: "panorama", value })
+export const points = (value: PointBuffer) => new Resource({ kind: "points", value })
 
 // A drawing a surface is painted with is one of the frame's own textures, named by its place
 // among them and by how its texels scale, as a stored picture is.
