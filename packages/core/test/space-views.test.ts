@@ -95,9 +95,9 @@ it.effect("keeps sibling transforms and materials separate when they start from 
     const world = yield* Schema.decodeUnknownEffect(Space.World)(screen.params)
     expect(world.things).toEqual([
       { mesh: expect.stringMatching(/^mesh\//), position: [1, 0, 0], color: "#FF0000", material: {} },
-      { mesh: expect.stringMatching(/^mesh\//), scale: 2, color: "#FFFFFF" },
-      { mesh: expect.stringMatching(/^mesh\//), color: "#FFFFFF" },
-      { mesh: expect.stringMatching(/^mesh\//), color: "#FFFFFF" },
+      { mesh: expect.stringMatching(/^mesh\//), scale: 2 },
+      { mesh: expect.stringMatching(/^mesh\//) },
+      { mesh: expect.stringMatching(/^mesh\//) },
     ])
   }).pipe(Effect.provide(services)),
 )
@@ -364,6 +364,28 @@ it.effect("paints a mesh's named surfaces and leaves out a picture given as unde
     expect(inputs).toMatchObject([{ name: "drawing/0", width: 16, height: 8 }])
     expect(things[0]).toMatchObject({ color: "#00FF00", materials: { Glass: { texture: "drawing/0", unlit: true } } })
     expect(things[0]).not.toHaveProperty("texture")
+  }).pipe(Effect.provide(services)),
+)
+
+it.effect("releases a color at either scope without clearing the other material edits", () =>
+  Effect.gen(function* () {
+    const screen = Space.combine([{ name: "Glass", mesh: board }])
+    const { things } = yield* captured(
+      inline("Repaint", (h) => {
+        const program = Video.texture({ width: 16, height: 8 }, h.rect)
+        const sign = Space.tags
+          .mesh(screen)
+          .material({ color: "red", roughness: 0.3 })
+          .materials({ Glass: { color: "white", texture: program } })
+        const restored = sign.materials({ Glass: { color: undefined } })
+        return [sign, restored, restored.material({ color: undefined })]
+      }),
+    )
+    expect(things[0]).toMatchObject({ color: "#FF0000", materials: { Glass: { color: "#FFFFFF" } } })
+    expect(things[1]).toMatchObject({ color: "#FF0000" })
+    expect(things[1]).not.toHaveProperty("materials.Glass.color")
+    expect(things[2]).not.toHaveProperty("color")
+    expect(things[2]).toMatchObject({ material: { roughness: 0.3 }, materials: { Glass: { texture: "drawing/0" } } })
   }).pipe(Effect.provide(services)),
 )
 

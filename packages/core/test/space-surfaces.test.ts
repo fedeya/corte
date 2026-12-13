@@ -39,7 +39,7 @@ const png = (left: Rgba, right: Rgba = left) => encode(strip(left, right))
  */
 const model = (
   make: (document: Document) => ReadonlyArray<Material | null>,
-  { mirrored = false }: { readonly mirrored?: boolean } = {},
+  { mirrored = false, painted }: { readonly mirrored?: boolean; readonly painted?: number } = {},
 ) => {
   const document = new Document()
   const buffer = document.createBuffer()
@@ -49,15 +49,15 @@ const model = (
   const coordinates = accessor("VEC2", new Float32Array([0, 1, 1, 1, 1, 0, 0, 0]))
   const indices = accessor("SCALAR", new Uint16Array([0, 1, 2, 0, 2, 3]))
   const mesh = document.createMesh()
-  for (const material of make(document)) {
-    mesh.addPrimitive(
-      document
-        .createPrimitive()
-        .setAttribute("POSITION", position)
-        .setAttribute("TEXCOORD_0", coordinates)
-        .setIndices(indices)
-        .setMaterial(material),
-    )
+  for (const [index, material] of make(document).entries()) {
+    const primitive = document
+      .createPrimitive()
+      .setAttribute("POSITION", position)
+      .setAttribute("TEXCOORD_0", coordinates)
+      .setIndices(indices)
+      .setMaterial(material)
+    if (painted === index) primitive.setAttribute("COLOR_0", accessor("VEC3", new Float32Array(12).fill(0.25)))
+    mesh.addPrimitive(primitive)
   }
   const node = document.createNode().setMesh(mesh)
   if (mirrored) node.setScale([-1, 1, 1])
@@ -71,6 +71,61 @@ const paint = png([255, 0, 0, 255])
 const rubber = png([0, 0, 255, 255])
 const lights = png([255, 255, 255, 255], [0, 0, 0, 255])
 const lacquer = png([255, 128, 0, 255])
+
+it.effect("keeps base colors out of vertex paint, including unpainted primitives on either side", () =>
+  Effect.gen(function* () {
+    const mesh = yield* model(
+      (document) => [null, document.createMaterial("Body").setBaseColorFactor([0, 0.5, 0, 1]), null],
+      { painted: 1 },
+    )
+    expect(mesh.surfaces?.[1]?.baseColor).toEqual([0, 0.5, 0])
+    expect(mesh.colors).toEqual(new Float32Array(36).fill(1).fill(0.25, 12, 24))
+    const combined = Space.combine([{ mesh, color: "red" }])
+    expect(combined.colors).toEqual(mesh.colors)
+    expect(combined.surfaces?.[1]).toMatchObject({ name: "Body", baseColor: [1, 0, 0] })
+  }),
+)
+
+it.effect.skipIf(!spaceReady)("repaints a black display without losing its picture or vertex paint", () =>
+  Effect.gen(function* () {
+    const display = (document: Document) => [
+      document
+        .createMaterial("Display")
+        .setBaseColorFactor([0, 0, 0, 1])
+        .setBaseColorTexture(document.createTexture().setImage(rubber).setMimeType("image/png"))
+        .setExtension("KHR_materials_unlit", document.createExtension(KHRMaterialsUnlit).createUnlit()),
+    ]
+    const panel = yield* model(display)
+    const shaded = yield* model(display, { painted: 0 })
+    const built = Space.combine([{ mesh: Space.plane(), color: "red", name: "Display" }])
+    const drawer = yield* spaceSource("Monitor", {
+      meshes: { panel, shaded, built, combined: Space.combine([{ mesh: shaded }]) },
+      textures: { face: strip([0, 255, 0, 255]) },
+    })[PrepareId]
+    const draw = Effect.fnUntraced(function* (thing: Space.Thing) {
+      const canvas = { width: 16, height: 16, rgba: new Uint8Array(16 * 16 * 4) }
+      yield* drawer.fill(canvas, {
+        camera: { position: [0, 0, 5], projection: { kind: "orthographic", height: 3 } },
+        things: [thing],
+      })
+      const at = (8 * 16 + 8) * 4
+      return Array.from(canvas.rgba.subarray(at, at + 4))
+    })
+    const face = { Display: { texture: "face" } }
+    const white = { Display: { color: "white", texture: "face" } }
+    expect(yield* draw({ mesh: "panel", materials: face })).toEqual([0, 0, 0, 255])
+    expect(yield* draw({ mesh: "panel", color: "white" })).toEqual([0, 0, 255, 255])
+    expect(yield* draw({ mesh: "panel", color: "white", materials: face })).toEqual([0, 255, 0, 255])
+    expect(yield* draw({ mesh: "panel", color: "red", materials: white })).toEqual([0, 255, 0, 255])
+    for (const mesh of ["shaded", "combined"]) {
+      expect(yield* draw({ mesh, materials: white })).toEqual([0, 137, 0, 255])
+    }
+    expect(yield* draw({ mesh: "built", materials: { Display: { color: "blue", unlit: true } } })).toEqual([
+      0, 0, 255, 255,
+    ])
+    expect(yield* draw({ mesh: "panel" })).toEqual([0, 0, 0, 255])
+  }).pipe(Effect.provide(services)),
+)
 
 it.effect("reads each part's own picture, glow, coat pictures, alpha and sides from its glTF material", () =>
   Effect.gen(function* () {

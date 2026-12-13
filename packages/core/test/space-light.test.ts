@@ -74,8 +74,11 @@ it("combines parts into one mesh, placed and colored", () => {
   expect(mesh.positions.length).toBe(meshes.cube.positions.length * 2)
   expect(mesh.triangles.length).toBe(meshes.cube.triangles.length * 2)
   const half = meshes.cube.positions.length / 3
-  expect([...(mesh.colors?.subarray(0, 3) ?? [])]).toEqual([1, 0, 0])
-  expect([...(mesh.colors?.subarray(half * 3, half * 3 + 3) ?? [])]).toEqual([0, 0, 1])
+  expect(mesh.colors).toBeUndefined()
+  expect(mesh.surfaces?.map((surface) => surface.baseColor)).toEqual([
+    [1, 0, 0],
+    [0, 0, 1],
+  ])
   const second = [...mesh.positions.subarray(half * 3)].filter((_, index) => index % 3 === 1)
   expect([Math.min(...second), Math.max(...second)]).toEqual([-1, 1])
 })

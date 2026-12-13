@@ -127,7 +127,7 @@ it.effect("reads a mesh file into a mesh, sized as its source sizes it", () =>
     for (const name of ["quad.gltf", "quad.glb"]) {
       const quadRead = yield* Space.read(Space.file(path.join(directory, name)))
       expect(quadRead.positions).toEqual(parsed.positions)
-      expect(quadRead.colors).toEqual(parsed.colors)
+      expect(quadRead.surfaces).toEqual(parsed.surfaces)
       // Sized, each format stands on the ground, centered, its longest side `size` across.
       expect(bounds(yield* Space.read(Space.file(path.join(directory, name), { size: 4 })))).toEqual({
         low: [-2, 0, 0],
@@ -157,7 +157,8 @@ it.effect(
       )
       expect(embedded.triangles.length / 3).toBe(2)
       expect(bounds(embedded)).toEqual({ low: [-0.5, -1, 0], high: [1.5, 1, 0] })
-      expect(Array.from((embedded.colors ?? []).slice(0, 3))).toEqual([1, 0, 0])
+      expect(embedded.colors).toBeUndefined()
+      expect(embedded.surfaces?.[0]?.baseColor).toEqual([1, 0, 0])
       // No normals in the file: worked out from the triangles, facing +z.
       expect(Array.from(embedded.normals.slice(0, 3))).toEqual([0, 0, 1])
 
@@ -553,10 +554,10 @@ it.effect("reads what a glTF's surfaces are made of: metal, roughness, clear coa
     expect(other.surfaces?.[4]).toEqual({ triangles: 2, name: "Rust", alpha })
     // Sized, a model keeps them.
     expect(MeshFiles.fit(mesh, { size: 2 }).surfaces).toEqual(mesh.surfaces)
-    // A material that says nothing is glTF's default: all metal, all rough.
+    // A red material with glTF's default finish: all metal, all rough.
     const { binary, document } = quad()
     expect((yield* MeshFiles.glb(glbOf(JSON.stringify(document()), binary))).surfaces).toEqual([
-      { triangles: 2, alpha, material: { roughness: 1, metalness: 1 } },
+      { triangles: 2, alpha, baseColor: [1, 0, 0], material: { roughness: 1, metalness: 1 } },
     ])
   }),
 )
@@ -697,10 +698,7 @@ it.effect.skipIf(!spaceReady)(
           const [red = 0, , blue = 0] = canvas.rgba.subarray((10 * 20 + 10) * 4)
           return { red, blue }
         })
-      const glass = [
-        { mesh: "panes", color: "#FFFFFF" },
-        { mesh: "sheets", color: "#FFFFFF", material: { opacity: 0.6 } },
-      ] as const
+      const glass = [{ mesh: "panes" }, { mesh: "sheets", material: { opacity: 0.6 } }] as const
       for (const thing of glass) {
         const front = yield* seen(6, thing)
         expect(front.red).toBeGreaterThan(front.blue + 30)
@@ -713,6 +711,8 @@ it.effect.skipIf(!spaceReady)(
       const refused = (surfaces: ReadonlyArray<Space.Surface>) =>
         Effect.flip(spaceSource("Broken", { meshes: { ball: { ...ball, surfaces } } })[PrepareId])
       const broken = yield* refused([{ triangles: 10_000 }])
+      const bright = yield* refused([{ triangles: 1, baseColor: [0, 0, 2] }])
+      expect(bright.message).toContain("Surface 0's base color")
       expect(broken.reason).toMatchObject({ _tag: "PartUnreadableError", part: "ball" })
       expect(broken.message).toContain(`Cannot load "ball": Its surfaces count 10000 triangles`)
       const wrong = yield* refused([{ triangles: 1, material: JSON.parse(`{ "roughness": 2 }`) }])

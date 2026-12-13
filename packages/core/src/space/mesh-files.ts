@@ -24,7 +24,7 @@ import * as Result from "effect/Result"
 import * as Schema from "effect/Schema"
 import { mat3, mat4, type ReadonlyMat4, vec3 } from "gl-matrix"
 import { MeshoptDecoder } from "meshoptimizer/decoder"
-import type { ModelNode, ModelScene, Clip, Material, Mesh, MeshFile, Skin, Surface, Track, Vec3 } from "../space.ts"
+import type { ModelNode, ModelScene, Clip, Material, Mesh, MeshFile, Skin, Surface, Track } from "../space.ts"
 import { atNode, decodeObjects } from "./gltf-objects.ts"
 import { blend, smoothNormals, type Morph } from "./morph.ts"
 import { laysBy, unit as normalize, decoded as linearOf } from "./math.ts"
@@ -393,19 +393,13 @@ const primitiveOf = (primitive: Primitive, position: Values): Result.Result<Impo
         }
       }
     }
-    const [r = 1, g = 1, b = 1] = primitive.getMaterial()?.getBaseColorFactor() ?? []
-    const tint: Vec3 = [r, g, b]
     const shade = attribute("COLOR_0")
-    const colors = Float32Array.from(
-      { length: count * 3 },
-      (_, i) => (tint[i % 3] ?? 1) * (shade?.value(Math.floor(i / 3), i % 3) ?? 1),
-    )
     const coordinates = attribute("TEXCOORD_0")
     const local: Mesh = {
       positions,
       normals,
       triangles,
-      colors,
+      ...(shade ? { colors: stream(shade, 3) } : {}),
       ...(coordinates ? { uvs: stream(coordinates, 2) } : {}),
       ...(tangents ? { tangents } : {}),
     }
@@ -413,7 +407,6 @@ const primitiveOf = (primitive: Primitive, position: Values): Result.Result<Impo
     const morph: Morph = {
       base: local,
       targets: yield* targetsOf(primitive, count),
-      tint,
       generateNormals: given === undefined,
       ...(shade?.size === 4 ? { alpha: Float32Array.from({ length: count }, (_, i) => shade.value(i, 3)) } : {}),
     }
@@ -442,7 +435,7 @@ const fromDocument = ({
   const defaults = new Map<Node, NonNullable<ModelNode["morphs"]>>()
   const positions: Array<number> = []
   const normals: Array<number> = []
-  const colors: Array<number> = []
+  let colors: Array<number> | undefined
   const uvs: Array<number> = []
   let textured = false
   // Tangents, kept when every primitive holds its own; otherwise they're made for the whole mesh.
@@ -529,6 +522,8 @@ const fromDocument = ({
         const mirror = mat3.determinant(turn) < 0
         const across = mat3.determinant(turn) === 0 ? turn : mat3.normalFromMat4(mat3.create(), matrix)
         const base = positions.length / 3
+        // Fill earlier primitives with white only when the first painted vertex turns up.
+        if (shades && !colors) colors = new Array<number>(positions.length).fill(1)
         const point = vec3.create()
         const normal = vec3.create()
         const tangent = vec3.create()
@@ -542,7 +537,7 @@ const fromDocument = ({
           vec3.set(normal, directions[j] ?? 0, directions[j + 1] ?? 0, directions[j + 2] ?? 0)
           vec3.normalize(normal, vec3.transformMat3(normal, normal, across))
           normals.push(normal[0], normal[1], normal[2])
-          colors.push(shades?.[j] ?? 1, shades?.[j + 1] ?? 1, shades?.[j + 2] ?? 1)
+          colors?.push(shades?.[j] ?? 1, shades?.[j + 1] ?? 1, shades?.[j + 2] ?? 1)
           uvs.push(coordinates?.[i * 2] ?? 0, coordinates?.[i * 2 + 1] ?? 0)
           if (everyTangent && local.tangents) {
             const t = 4 * i
@@ -627,7 +622,7 @@ const fromDocument = ({
     const mesh: Mesh = {
       positions: Float32Array.from(positions),
       normals: Float32Array.from(normals),
-      colors: Float32Array.from(colors),
+      ...(colors ? { colors: Float32Array.from(colors) } : {}),
       triangles: Uint32Array.from(triangles),
       ...(textured ? { uvs: Float32Array.from(uvs) } : {}),
       ...(textured && everyTangent && tangents.length > 0 ? { tangents: Float32Array.from(tangents) } : {}),
@@ -666,6 +661,7 @@ const laid = (texture: Texture | null, info: TextureInfo | null, coordinates: bo
 const surfaceOf = (material: GltfMaterial, coordinates: boolean): Omit<Surface, "triangles"> => {
   const name = material.getName()
   const image = laid(material.getBaseColorTexture(), material.getBaseColorTextureInfo(), coordinates)
+  const [r, g, b] = material.getBaseColorFactor()
   const alpha = material.getAlpha()
   const mode = material.getAlphaMode()
   // A cutout cuts where the picture's alpha times the base color's is below its cutoff: where the
@@ -673,6 +669,7 @@ const surfaceOf = (material: GltfMaterial, coordinates: boolean): Omit<Surface, 
   const cutoff = alpha > 0 ? share(material.getAlphaCutoff() / alpha) : 0
   const shown: Omit<Surface, "triangles"> = {
     ...(name === "" ? {} : { name }),
+    ...(r === 1 && g === 1 && b === 1 ? {} : { baseColor: [r, g, b] }),
     ...(image === undefined ? {} : { image }),
     alpha: mode === "OPAQUE" ? "opaque" : mode === "BLEND" ? "blend" : { cutoff },
   }
