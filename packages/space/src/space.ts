@@ -22,6 +22,7 @@ export {
   type Placement,
   PointLight,
   Reflections,
+  Shadow,
   Sky,
   SpotLight,
   Thing,

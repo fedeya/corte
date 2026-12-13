@@ -108,7 +108,7 @@ export const isCall = Schema.is(Schema.instanceOf(Call))
  * opacity multiply the alpha you write. Blended surfaces are sorted back to
  * front, write no solid depth and only cast shadows with `.shadow(true)`.
  * Only `composite` reads `input.shadow`, the fraction of diffuse illumination
- * blocked by sun and spot shadows, from 0 to 1. It compares linear Rec. 709
+ * blocked by shadows from the sun, spots and point lights, from 0 to 1. It compares linear Rec. 709
  * luminance before material color, including ambient, sky and other lamps
  * as fill. Unlit surfaces and points with no incident light read zero.
  *

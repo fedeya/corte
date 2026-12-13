@@ -1,5 +1,6 @@
 import { localLighting } from "./mirror.ts"
 import * as M from "./math.ts"
+import * as Shadows from "./shadows.ts"
 import { bindingOf, pieceOf, materialOver, runsOf, finishOf } from "./surfaces.ts"
 import * as Facing from "./facing.ts"
 import * as Groups from "./groups.ts"
@@ -88,7 +89,10 @@ const interleave = (mesh: Mesh, original: ReadonlyArray<number>, marker: number)
       out[at + Vertex.normal + k] = mesh.normals[index * 3 + k] ?? 0
       out[at + Vertex.color + k] = mesh.colors?.[index * 3 + k] ?? 1
     }
-    out[at + Vertex.color + 3] = original[index] ?? index
+    // Its index in the mesh it was cut from, which tangent splits keep: what a morph's, a field's
+    // or a cloud's rows are found by.
+    out[at + Vertex.position + 3] = original[index] ?? index
+    out[at + Vertex.color + 3] = mesh.alphas?.[index] ?? 1
     out[at + Vertex.uv] = mesh.uvs?.[index * 2] ?? 0
     out[at + Vertex.uv + 1] = mesh.uvs?.[index * 2 + 1] ?? 0
     for (let k = 0; k < 4; k++) {
@@ -590,7 +594,8 @@ const prepare = (
       }
       const outer = materialOver(override, thing.material)
       const material = materialOver(outer, piece.material)
-      const mode = 2 * frame.graph.layer(layer) + (material?.unlit === true ? 1 : 0)
+      const mode =
+        4 * frame.graph.layer(layer) + (Shadows.receives(thing.shadow) ? 0 : 2) + (material?.unlit === true ? 1 : 0)
       if (points && call?.attributes?.some((column) => column.step === "vertex")) {
         throw invalid(
           here,
@@ -608,7 +613,7 @@ const prepare = (
       const { shiny, roughness, metalness, transmission, ior, thickness, metallicMap, roughnessMap } = finishOf(
         outer,
         material,
-        (piece.pictured & Finish.metalness) !== 0,
+        { roughness: (piece.pictured & Finish.roughness) !== 0, metalness: (piece.pictured & Finish.metalness) !== 0 },
         !!call,
       )
       const reads =
@@ -698,7 +703,8 @@ const prepare = (
           frame.palette[sample * 4 + 1] = paint.travel[1]
           frame.palette[sample * 4 + 2] = paint.travel[2]
         }
-        const casts = !facesCamera && (thing.shadow ?? (!blends && transmission === 0 && opacity >= 0.5))
+        const casts =
+          !facesCamera && (Shadows.casting(thing.shadow) ?? (!blends && transmission === 0 && opacity >= 0.5))
         const row: Instance = {
           mesh: piece.index,
           points: -1,
@@ -808,6 +814,31 @@ const looking = (eye: V.Vec, right: V.Vec, up: V.Vec, forward: V.Vec) => [
 const basis = (forward: V.Vec) => {
   const right = V.unit(V.cross(forward, Math.abs(forward[1]) < 0.99 ? [0, 1, 0] : [0, 0, -1]))
   return { right, up: V.cross(right, forward) }
+}
+
+// +X, -X, +Y, -Y, +Z, -Z, in the order lamp_face selects in the shader.
+const pointFaces: ReadonlyArray<V.Vec> = [
+  [1, 0, 0],
+  [-1, 0, 0],
+  [0, 1, 0],
+  [0, -1, 0],
+  [0, 0, 1],
+  [0, 0, -1],
+]
+
+const lampView = (position: V.Vec, direction: V.Vec, scale: number, near: number, far: number) => {
+  const { right, up } = basis(direction)
+  return columns(
+    multiply(
+      [
+        [scale, 0, 0, 0],
+        [0, scale, 0, 0],
+        [0, 0, far / (far - near), (-far * near) / (far - near)],
+        [0, 0, 1, 0],
+      ],
+      looking(position, right, up, direction),
+    ),
+  )
 }
 
 // Space requests wgpu's default 256 MiB per vertex buffer. The native batches
@@ -962,6 +993,8 @@ const frameOf = (
   const toward = V.unit(light?.direction ?? [-1, 2, 1.5])
   const sky = light?.sky ?? "#FFFFFF"
   // The sun's shadow map covers what casts shadows, square, and as deep as everything is from the light.
+  const sunlight = Shadows.settings(light?.shadow, "sun")
+  const sunShadow = sunlight?.intensity === 0 ? undefined : sunlight
   let shadow: WorldSettings["shadow"] = null
   const across = V.unit(V.cross(Math.abs(toward[1]) < 0.99 ? [0, 1, 0] : [1, 0, 0], toward))
   const upward = V.cross(toward, across)
@@ -1036,7 +1069,7 @@ const frameOf = (
     let cx = 0,
       cy = 0,
       cz = 0
-    if (!view.perspective || fit.length > 0 || light?.shadow !== undefined || clear) {
+    if (!view.perspective || fit.length > 0 || sunShadow !== undefined || clear) {
       // A sprite lies in each view's own image plane. Only local Z displacement
       // can change its depth. Its unrotated corners would clip a narrow sprite
       // seen from the side and overestimate the depth of a wide one.
@@ -1059,7 +1092,7 @@ const frameOf = (
           pass.near = Math.min(pass.near, distance - radius)
           pass.far = Math.max(pass.far, distance + radius)
         }
-        if (light?.shadow === undefined) continue
+        if (sunShadow === undefined) continue
         const d = -V.dot(corner, toward)
         // The light can see the whole card edge-on. Bound all camera orientations.
         const reach =
@@ -1117,13 +1150,13 @@ const frameOf = (
     written += transparent.length
   }
 
-  if (light?.shadow !== undefined) {
-    const softness = light.shadow.softness ?? 0.05
+  if (sunShadow !== undefined) {
+    const softness = sunShadow.softness ?? 0.05
     if (Number.isFinite(left)) {
       const extent = Math.max(rightmost - left, top - bottom, 1e-6)
       const full = extent + 2 * (extent * 0.02 + softness)
       const [cu, cv] = [(left + rightmost) / 2, (bottom + top) / 2]
-      const size = Math.min(4096, Math.max(1024, 2 * Math.max(width, height)))
+      const size = sunShadow.resolution ?? Math.min(4096, Math.max(1024, 2 * Math.max(width, height)))
       const texel = full / size
       const margin = 0.01 * (farthest - nearest) + 1e-3
       const depth = farthest - nearest + 2 * margin
@@ -1136,18 +1169,34 @@ const frameOf = (
           [0, 0, 0, 1],
         ]),
         texel,
-        radius: Math.max(1, softness / texel),
+        intensity: sunShadow.intensity,
+        bias: sunShadow.bias,
+        normalBias: sunShadow.normalBias ?? texel * 1.5,
+        radius: softness / texel,
         size,
         depth,
       }
     }
   }
-  // Lamps: a spot's shadow map looks from it along its cone, a square as wide as the cone.
+  // Each shadowed lamp supplies one or six views. The renderer packs them at the requested resolution.
   const lights = (world.lights ?? []).map((lamp): WorldSettings["lights"][number] => {
+    const options = Shadows.settings(lamp.shadow, lamp.kind)
+    const map =
+      options && options.intensity > 0
+        ? {
+            size: options.resolution ?? 2048,
+            intensity: options.intensity,
+            bias: options.bias,
+            normalBias: options.normalBias ?? null,
+            softness: options.softness ?? null,
+          }
+        : undefined
     const [red, green, blue] = M.linear(lamp.color)
     const intensity = lamp.intensity ?? 1
     const color: V.Vec = [red * intensity, green * intensity, blue * intensity]
     if (lamp.kind === "point") {
+      // Scale down with small lamps, but keep nearby casters even at long ranges.
+      const near = Math.min(0.05, lamp.range / 4096)
       return {
         spot: false,
         directional: false,
@@ -1158,30 +1207,17 @@ const frameOf = (
         range: lamp.range,
         cosOuter: -1,
         cosInner: -1,
-        shadow: null,
+        // Leave a border around each 90° face for the shadow filter at the seams.
+        shadow: map
+          ? { ...map, views: pointFaces.map((face) => lampView(lamp.position, face, 0.99, near, lamp.range)) }
+          : null,
         scatter: lamp.scatter ?? 1,
       }
     }
     const direction = V.unit(V.subtract(lamp.target ?? [0, 0, 0], lamp.position))
     const half = (lamp.angle * Math.PI) / 360
     const softness = lamp.softness ?? 0.2
-    let matrix: ReadonlyArray<number> | null = null
-    if (lamp.shadow === true) {
-      const { right: r, up: u } = basis(direction)
-      const scale = 1 / Math.tan(Math.min(half * 1.05, Math.PI / 2 - 0.01))
-      const [n, f] = [0.05, lamp.range]
-      matrix = columns(
-        multiply(
-          [
-            [scale, 0, 0, 0],
-            [0, scale, 0, 0],
-            [0, 0, f / (f - n), (-f * n) / (f - n)],
-            [0, 0, 1, 0],
-          ],
-          looking(lamp.position, r, u, direction),
-        ),
-      )
-    }
+    const scale = 1 / Math.tan(Math.min(half * 1.05, Math.PI / 2 - 0.01))
     return {
       spot: true,
       directional: false,
@@ -1192,7 +1228,9 @@ const frameOf = (
       range: lamp.range,
       cosOuter: Math.cos(half),
       cosInner: Math.cos(half * (1 - softness)),
-      shadow: matrix,
+      shadow: map
+        ? { ...map, views: [lampView(lamp.position, direction, scale, Math.min(0.05, lamp.range / 2), lamp.range)] }
+        : null,
       scatter: lamp.scatter ?? 1,
     }
   })
@@ -1471,6 +1509,42 @@ export const stage = Effect.fnUntraced(function* (
     uploaded[holds].set(bytes, index)
     return index
   })
+  // A surface's roughness and metalness maps, read from one picture, its green and its blue: the
+  // picture they share, as a glTF material's metallic-roughness texture is, or the one it has, or,
+  // when they're two, one made of the roughness map's green and the metalness map's blue, as wide
+  // and as high as the larger of them.
+  const paired = new Map<Uint8Array, Map<Uint8Array, number>>()
+  const uploadFinish = Effect.fnUntraced(function* (
+    roughness: Uint8Array | undefined,
+    metalness: Uint8Array | undefined,
+  ) {
+    if (roughness === undefined || metalness === undefined || roughness === metalness) {
+      return yield* upload(roughness ?? metalness, "data")
+    }
+    const [green, blue] = [held.get(roughness), held.get(metalness)]
+    if (green === undefined || blue === undefined) return -1
+    const known = paired.get(roughness)?.get(metalness)
+    if (known !== undefined) return known
+    const [width, height] = [Math.max(green.width, blue.width), Math.max(green.height, blue.height)]
+    // The channel of a picture at this one's pixel, the nearest of its own.
+    const read = (picture: Texture, x: number, y: number, channel: number) => {
+      const column = Math.min(picture.width - 1, Math.floor(((x + 0.5) * picture.width) / width))
+      const row = Math.min(picture.height - 1, Math.floor(((y + 0.5) * picture.height) / height))
+      return picture.rgba[(row * picture.width + column) * 4 + channel] ?? 0
+    }
+    const rgba = new Uint8Array(width * height * 4)
+    for (let y = 0; y < height; y++) {
+      for (let x = 0; x < width; x++) {
+        const at = (y * width + x) * 4
+        rgba[at + 1] = read(green, x, y, 1)
+        rgba[at + 2] = read(blue, x, y, 2)
+        rgba[at + 3] = 255
+      }
+    }
+    const index = yield* add({ width, height, rgba }, false)
+    paired.set(roughness, (paired.get(roughness) ?? new Map<Uint8Array, number>()).set(metalness, index))
+    return index
+  })
   const uploadMesh = Effect.fnUntraced(function* (name: string, mesh: Mesh, shape?: Shape) {
     const marker = Facing.marker(shape)
     const runs = runsOf(mesh)
@@ -1481,7 +1555,9 @@ export const stage = Effect.fnUntraced(function* (
     // A skinned surface can be bent anywhere its skeleton reaches: it keeps the whole mesh's box.
     const whole = cornersOf(mesh)
     const pieces: Array<Piece> = []
-    const names = new Set<string>()
+    // Every surface's name, a surface of no triangles included: a glTF part its cutout hides
+    // everywhere is still there for `materials` to name.
+    const names = new Set(mesh.surfaces?.flatMap(({ name }) => (name === undefined ? [] : [name])))
     const shared = new Map<Mesh, { readonly index: number; readonly surface: Parameters<typeof staging.addMesh>[2] }>()
     let rest: ReturnType<typeof restOf> | undefined
     const modelRest = () => (rest ??= restOf(mesh))
@@ -1541,7 +1617,7 @@ export const stage = Effect.fnUntraced(function* (
           : pieceOf(local, { from: run.from - part.from, to: run.to - part.from }, original)
       // The source refused a picture with no texture coordinates to be laid by.
       const texture = yield* upload(run.image, "color")
-      const finish = yield* upload(run.finish, "data")
+      const finish = yield* uploadFinish(run.roughnessMap, run.metalnessMap)
       const normalMap = yield* upload(run.normalMap, "data")
       const glowMap = yield* upload(run.glowMap, "color")
       const packedCoat = yield* uploadCoat(run.coatMap, run.coatRoughnessMap)
@@ -1573,9 +1649,9 @@ export const stage = Effect.fnUntraced(function* (
               .pipe(Effect.mapError(failed))
       if (piece === local) shared.set(piece, { index, surface })
       const corners = local !== undefined || mesh.scene?.skin === undefined ? cornersOf(piece) : whole
-      if (run.name !== undefined) names.add(run.name)
       const pictured =
-        (finish >= 0 ? Finish.roughness | Finish.metalness : 0) |
+        (finish >= 0 && run.roughnessMap !== undefined ? Finish.roughness : 0) |
+        (finish >= 0 && run.metalnessMap !== undefined ? Finish.metalness : 0) |
         (coat >= 0 ? Finish.coat : 0) |
         (coatRoughness >= 0 ? Finish.coatRoughness : 0)
       // Rigid glTF occurrences share local positions. The first corner survives
@@ -1647,7 +1723,7 @@ export const stage = Effect.fnUntraced(function* (
   const retained = (world: World<string, string>, used: Pictures, graph: Pass.Graph) => {
     // Orthographic depth and sun shadows depend on the transformed bounds. Frame textures
     // have their own numbering and usage checks, and must be resolved on each draw.
-    if (nativeStage === undefined || (world.light && world.light.shadow !== undefined) || used.inputs.size !== 0) {
+    if (nativeStage === undefined || (world.light && world.light.shadow) || used.inputs.size !== 0) {
       return undefined
     }
     // A post effect can introduce an orthographic camera even on a perspective shot.

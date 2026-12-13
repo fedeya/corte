@@ -95,6 +95,22 @@ pub(crate) struct Shadow {
     pub(crate) radius: f32,
     pub(crate) size: u32,
     pub(crate) depth: f32,
+    pub(crate) intensity: f32,
+    pub(crate) bias: f32,
+    pub(crate) normal_bias: f32,
+}
+
+#[derive(Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[serde(deny_unknown_fields)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct LampShadow {
+    pub(crate) views: Vec<Matrix>,
+    pub(crate) size: u32,
+    pub(crate) intensity: f32,
+    pub(crate) softness: Option<f32>,
+    pub(crate) bias: f32,
+    pub(crate) normal_bias: Option<f32>,
 }
 
 #[derive(Deserialize)]
@@ -111,7 +127,7 @@ pub(crate) struct Lamp {
     pub(crate) range: f32,
     pub(crate) cos_outer: f32,
     pub(crate) cos_inner: f32,
-    pub(crate) shadow: Option<Matrix>,
+    pub(crate) shadow: Option<LampShadow>,
     /// How much of its light a fog that scatters shows: 1 as much as the fog's own strength.
     pub(crate) scatter: f32,
 }

@@ -325,27 +325,29 @@ it.effect.skipIf(!spaceReady)("takes h.group.reflections in a view, a planar mir
 
 it.effect.skipIf(!spaceReady)("shows shadows on a card behind the camera in a chrome ball", () =>
   Effect.gen(function* () {
-    for (const kind of ["spot", "sun"] as const) {
+    for (const kind of ["point", "spot", "sun"] as const) {
       // The card and blocker are behind the eye. The only way to see their shadow is in the ball.
       const draw = (cast: boolean) =>
         drawn({
           camera,
           light: kind === "sun" ? { direction: [1, 0, -1], ambient: 0, shadow: { softness: 0 } } : false,
           lights:
-            kind === "spot"
-              ? [
-                  {
-                    kind,
-                    position: [3, 0, 3],
-                    target: [0, 0, 6],
-                    angle: 70,
-                    color: "white",
-                    intensity: 3,
-                    range: 10,
-                    shadow: true,
-                  },
-                ]
-              : [],
+            kind === "point"
+              ? [{ kind, position: [3, 0, 3], color: "white", intensity: 3, range: 10, shadow: true }]
+              : kind === "spot"
+                ? [
+                    {
+                      kind,
+                      position: [3, 0, 3],
+                      target: [0, 0, 6],
+                      angle: 70,
+                      color: "white",
+                      intensity: 3,
+                      range: 10,
+                      shadow: true,
+                    },
+                  ]
+                : [],
           background: "#000000",
           things: [
             { reflections: "surroundings", things: [ball()] },

@@ -104,20 +104,6 @@ fn cone(ray: Ray, lamp: Light, span: vec2f) -> vec2f {
   return inside;
 }
 
-// The share of a spot's light that reaches a point of the air, from its shadow map's layer.
-fn spot_reaches(layer: i32, point: vec3f) -> f32 {
-  let clip = spot_matrices[layer] * vec4f(point, 1.0);
-  if (clip.w <= 0.0) {
-    return 0.0;
-  }
-  let ndc = clip.xyz / clip.w;
-  let uv = vec2f(ndc.x * 0.5 + 0.5, 0.5 - ndc.y * 0.5);
-  if (any(uv < vec2f(0.0)) || any(uv > vec2f(1.0))) {
-    return 0.0;
-  }
-  return textureSampleCompareLevel(spot_maps, shadow_sampler, uv, layer, ndc.z - 0.0004);
-}
-
 // The share of the sun's light that reaches a point of the air, from its shadow map.
 fn sun_reaches(point: vec3f) -> f32 {
   let clip = frame.sun_view_proj * vec4f(point, 1.0);
@@ -127,8 +113,8 @@ fn sun_reaches(point: vec3f) -> f32 {
   }
   // Fog continues beyond the depth fitted to the meshes. At depth 1 the
   // comparison still sees every caster, while empty texels (cleared to 1) pass.
-  let reference = min(clip.z - frame.shadow_texel / frame.shadow_depth, 1.0);
-  return textureSampleCompareLevel(sun_map, shadow_sampler, uv, reference);
+  let reference = min(clip.z - frame.shadow_texel / frame.shadow_depth + frame.shadow_bias, 1.0);
+  return mix(1.0, sun_compare(uv, reference), frame.shadow_intensity);
 }
 
 // The light along `span` of `ray`, from a lamp, or from the sun when `sun`, stepped from `offset`.
@@ -153,7 +139,13 @@ fn along(ray: Ray, span: vec2f, index: u32, sun: bool, offset: f32) -> vec3f {
       travel = -lit.xyz;
       reaching = lamp.color * lit.w * lamp.scatter;
       if (lamp.layer >= 0.0 && lit.w > 0.0) {
-        reaching *= spot_reaches(i32(lamp.layer), point);
+        // Distribute the filter across march steps instead of multiplying their cost.
+        var sample = point;
+        if (lamp.shadow_softness > 0.0 && dot(travel, travel) > 0.0) {
+          sample += shadow_plane(travel) * TAPS[4 + k % 16] * lamp.shadow_softness;
+        }
+        let lit_here = lamp_compare(lamp, lamp_shadow(lamp, sample), vec2f(0.0));
+        reaching *= mix(1.0, lit_here, lamp.shadow_intensity);
       }
     }
     light += reaching * (density(point) * step * phase(travel, ray.back));

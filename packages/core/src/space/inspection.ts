@@ -163,6 +163,26 @@ export interface SpatialContents {
   readonly importedCamera?: Space.Camera & { readonly name: string }
   /** Imported lamps in world coordinates, after node visibility and instance modulation. */
   readonly importedLights?: ReadonlyArray<Lamp>
+  /** Explicit mesh choices at the first shutter sample. Material means each run follows its finish and opacity. */
+  readonly shadowSurfaces?: ReadonlyArray<{
+    readonly at: string
+    readonly cast: boolean | "material"
+    readonly receive: boolean
+  }>
+  /** Lights in world order and whether objects can block them, even in clear air. */
+  readonly lights?: ReadonlyArray<{
+    readonly kind: "sun" | "point" | "spot" | "imported"
+    readonly position?: Space.Vec3
+    readonly scatter: number
+    readonly shadowed: boolean
+    readonly shadow?: {
+      readonly resolution: number | "auto"
+      readonly softness: number | "auto"
+      readonly intensity: number
+      readonly bias: number
+      readonly normalBias: number | "auto"
+    }
+  }>
   /**
    * When the fog scatters light, how much and how far ahead, and each light it shows: the sun,
    * the lamps and imported lamps in world order, with its share and whether what's in its way
@@ -171,12 +191,7 @@ export interface SpatialContents {
   readonly scattering?: {
     readonly strength: number
     readonly forward: number
-    readonly lights: ReadonlyArray<{
-      readonly kind: "sun" | "point" | "spot" | "imported"
-      readonly position?: Space.Vec3
-      readonly scatter: number
-      readonly shadowed: boolean
-    }>
+    readonly lights: NonNullable<SpatialContents["lights"]>
   }
   /** Invalid clip, node, camera, light or morph references when inspecting a prepared film. */
   readonly poseIssues?: ReadonlyArray<Space.InvalidPartError>

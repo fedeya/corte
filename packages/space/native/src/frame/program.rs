@@ -185,7 +185,7 @@ impl Definition {
         }
         writeln!(source, "{declarations}struct FilmAttributes {{\n{members}}}
 fn filmAttributes(vertex: Vertex, instance: Instance) -> FilmAttributes {{
-  let point = u32(vertex.color.w) + u32(filmValues[{offset}].x);
+  let point = u32(vertex.position.w) + u32(filmValues[{offset}].x);
   let copy = u32(instance.n2.w);
   var values: FilmAttributes;
 {load}  return values;

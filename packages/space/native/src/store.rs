@@ -272,7 +272,7 @@ impl Stage {
     pub(crate) fn add_mesh(&self, vertices: &[f32], indices: &[u32], surface: &Surface, make_tangents: bool) -> Result<u32> {
         let gpu = gpu()?;
         if vertices.len() % VERTEX_FLOATS != 0 || indices.len() % 3 != 0 {
-            return Err(failure("a mesh needs twenty-four floats a vertex and three indices a triangle"));
+            return Err(failure(format!("a mesh needs {VERTEX_FLOATS} floats a vertex and three indices a triangle")));
         }
         if let Some(corner) = indices.iter().find(|&&corner| corner as usize >= vertices.len() / VERTEX_FLOATS) {
             return Err(failure(format!("a triangle names vertex {corner}, and there are {}", vertices.len() / VERTEX_FLOATS)));

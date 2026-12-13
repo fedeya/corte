@@ -4,22 +4,26 @@ use bytemuck::Zeroable;
 
 use crate::layout::{FrameUniform, LampUniform};
 use crate::store::StagedSky;
-use crate::world::{Matrix, PictureSky, World};
+use crate::world::{PictureSky, World};
 
 fn flag(on: bool) -> f32 {
     if on { 1.0 } else { 0.0 }
 }
 
-/// The lamps, each with the layer of the spot shadow maps it casts into, or -1.
-pub(super) fn lamps(world: &World) -> Vec<LampUniform> {
-    let mut spot_index = 0.0;
+/// The lamps, each with its shadow layer and first view, or -1.
+pub(super) fn lamps(world: &World, side: u32) -> Vec<LampUniform> {
+    let (mut layers, mut views) = (0, 0);
     world
         .lights
         .iter()
         .map(|lamp| {
-            let layer = if lamp.shadow.is_some() {
-                spot_index += 1.0;
-                spot_index - 1.0
+            let first_view = views as f32;
+            let shadow = lamp.shadow.as_ref();
+            let layer = if let Some(map) = shadow {
+                let start = layers;
+                views += map.views.len();
+                layers += map.layers(side);
+                start as f32
             } else {
                 -1.0
             };
@@ -35,7 +39,13 @@ pub(super) fn lamps(world: &World) -> Vec<LampUniform> {
                 directional: flag(lamp.directional),
                 photometric: flag(lamp.photometric),
                 scatter: lamp.scatter,
-                _scatter: [0.0; 3],
+                first_view,
+                shadow_size: shadow.map_or(0.0, |s| s.size as f32),
+                shadow_columns: shadow.map_or(1.0, |s| s.columns(side) as f32),
+                shadow_intensity: shadow.map_or(0.0, |s| s.intensity),
+                shadow_softness: shadow.and_then(|s| s.softness).unwrap_or(-1.0),
+                shadow_bias: shadow.map_or(0.0, |s| s.bias),
+                shadow_normal_bias: shadow.and_then(|s| s.normal_bias).unwrap_or(-1.0),
             }
         })
         .collect()
@@ -58,11 +68,6 @@ pub(super) fn widened(frame: &FrameUniform, margin: [u32; 2]) -> FrameUniform {
     projection[0] *= x;
     projection[1] *= y;
     FrameUniform { view_proj, projection, size: wide, occlusion_margin: margin, ..*frame }
-}
-
-/// The matrices of the spots that cast shadows, in the order of their layers.
-pub(super) fn shadowed_spots(world: &World) -> Vec<&Matrix> {
-    world.lights.iter().filter_map(|lamp| lamp.shadow.as_ref()).collect()
 }
 
 /// The frame's uniform for a world drawn `width` by `height`, one exposure of `exposures`, under
@@ -103,7 +108,9 @@ pub(super) fn frame(world: &World, picture: Option<(&PictureSky, &StagedSky)>, w
         ground: world.light.ground,
         sky_shown: flag(shown),
         lights: world.lights.len() as f32,
-        shadowed_spots: shadowed_spots(world).len() as f32,
+        shadow_intensity: shadow.map_or(0.0, |s| s.intensity),
+        shadow_bias: shadow.map_or(0.0, |s| s.bias),
+        shadow_normal_bias: shadow.map_or(0.0, |s| s.normal_bias),
         tone: world.tone,
         exposure: world.exposure,
         picture_x: [turn[0], turn[1], turn[2]],

@@ -5,7 +5,7 @@ use std::sync::{Condvar, Mutex, OnceLock};
 use napi::bindgen_prelude::Result;
 
 use crate::failure;
-use crate::gpu::{COLOR, DEPTH, DEPTH_VIEW, LAYER_DEPTHS, NORMAL, OUT, SINGLE, SPOT_SIZE};
+use crate::gpu::{COLOR, DEPTH, DEPTH_VIEW, LAYER_DEPTHS, NORMAL, OUT, SINGLE};
 
 /// Frames drawing on the GPU at once.
 const FRAMES_IN_FLIGHT: usize = 3;
@@ -97,7 +97,8 @@ pub(crate) struct Size {
     pub(crate) height: u32,
     pub(crate) samples: u32,
     pub(crate) shadow: u32,
-    pub(crate) spots: u32,
+    pub(crate) lamp_maps: u32,
+    pub(crate) lamp_size: u32,
     pub(crate) views: u32,
     pub(crate) depths: u32,
     /// The padded layers, only when a world drawn on these targets needs occlusion.
@@ -116,7 +117,7 @@ impl Size {
         // MSAA color/normal/depth + resolved/post Rgba16Float targets + shadow maps.
         let main = pixels * (20 * samples + 48 + 8 * (u64::from(self.views) + u64::from(self.depths)));
         let sun = u64::from(self.shadow) * u64::from(self.shadow) * 4;
-        let spots = u64::from(self.spots) * u64::from(SPOT_SIZE) * u64::from(SPOT_SIZE) * 4;
+        let lamp_maps = if self.lamp_maps == 0 { 0 } else { u64::from(self.lamp_maps.max(2)) * u64::from(self.lamp_size).pow(2) * 4 };
         let blocks = u64::from(self.width.div_ceil(2)) * u64::from(self.height.div_ceil(2));
         let scattered = if self.scatter { blocks * 8 } else { 0 };
         // Occlusion's normals, depths and depth buffer round the picture, and what it finds a quarter
@@ -130,13 +131,13 @@ impl Size {
         // is drawn on, one sample a pixel.
         let face = u64::from(self.capture_size) * u64::from(self.capture_size);
         let captures = if self.captures == 0 { 0 } else { face * (u64::from(self.captures) * 12 * 8 * 4 / 3 + 68) };
-        main + sun + spots + layers + scattered + captures
+        main + sun + lamp_maps + layers + scattered + captures
     }
 
     /// The set a capture's faces are drawn on: square, one sample a pixel, its shadow maps the frame's.
     fn capture(&self) -> Size {
         let side = self.capture_size;
-        Size { width: side, height: side, samples: 1, shadow: 1, spots: 0, views: 0, depths: 0, occlusion: None, scatter: self.scatter, captures: 0, capture_size: 0 }
+        Size { width: side, height: side, samples: 1, shadow: 1, lamp_maps: 0, lamp_size: 1, views: 0, depths: 0, occlusion: None, scatter: self.scatter, captures: 0, capture_size: 0 }
     }
 }
 
@@ -169,8 +170,8 @@ pub(crate) struct Targets {
     pub(crate) glow: [wgpu::TextureView; 2],
     pub(crate) picture: wgpu::TextureView,
     pub(crate) sun: wgpu::TextureView,
-    pub(crate) spots: wgpu::TextureView,
-    pub(crate) spot_layers: Vec<wgpu::TextureView>,
+    pub(crate) lamp_maps: wgpu::TextureView,
+    pub(crate) lamp_layers: Vec<wgpu::TextureView>,
     readback: OnceLock<Readback>,
     /// What occlusion reads, when a world drawn on these targets has it.
     pub(crate) layers: Option<Layers>,
@@ -191,7 +192,7 @@ pub(crate) struct Captures {
 }
 
 impl Captures {
-    fn new(device: &wgpu::Device, size: Size, sun: &wgpu::TextureView, spots: &wgpu::TextureView) -> Self {
+    fn new(device: &wgpu::Device, size: Size, sun: &wgpu::TextureView, lamp_maps: &wgpu::TextureView) -> Self {
         let side = size.capture_size;
         let levels = side.max(1).ilog2() + 1;
         let texture = device.create_texture(&wgpu::TextureDescriptor {
@@ -208,7 +209,7 @@ impl Captures {
         let mut faces = Targets::new(device, size.capture());
         // A face is lit by the frame's shadows, cast once for every view.
         faces.sun = sun.clone();
-        faces.spots = spots.clone();
+        faces.lamp_maps = lamp_maps.clone();
         Captures { faces: Box::new(faces), texture, view, levels }
     }
 
@@ -359,12 +360,12 @@ impl Targets {
         let (tiles_w, tiles_h) = (w.div_ceil(16), h.div_ceil(16));
         let (glow_w, glow_h) = (w.div_ceil(4), h.div_ceil(4));
         // An array texture of one layer is read as a plain one: always keep two.
-        let spot_count = size.spots.max(2);
-        let spot_size = if size.spots == 0 { 1 } else { SPOT_SIZE };
-        let spots = target("spots", spot_size, spot_size, spot_count, DEPTH, drawn);
-        let spot_layers = (0..spot_count)
+        let lamp_count = size.lamp_maps.max(2);
+        let lamp_size = size.lamp_size;
+        let lamp_maps = target("lamp_maps", lamp_size, lamp_size, lamp_count, DEPTH, drawn);
+        let lamp_layers = (0..lamp_count)
             .map(|layer| {
-                spots.create_view(&wgpu::TextureViewDescriptor {
+                lamp_maps.create_view(&wgpu::TextureViewDescriptor {
                     dimension: Some(wgpu::TextureViewDimension::D2),
                     base_array_layer: layer,
                     array_layer_count: Some(1),
@@ -382,10 +383,10 @@ impl Targets {
             (drawn_normal.clone(), drawn_depth.clone())
         };
         let sun = view(target("sun", size.shadow, size.shadow, 1, DEPTH, drawn));
-        let spots = spots.create_view(&wgpu::TextureViewDescriptor { dimension: Some(wgpu::TextureViewDimension::D2Array), ..Default::default() });
+        let lamp_maps = lamp_maps.create_view(&wgpu::TextureViewDescriptor { dimension: Some(wgpu::TextureViewDimension::D2Array), ..Default::default() });
         Self {
             size,
-            captures: (size.captures > 0).then(|| Captures::new(device, size, &sun, &spots)),
+            captures: (size.captures > 0).then(|| Captures::new(device, size, &sun, &lamp_maps)),
             attributes: Default::default(),
             color: view(sampled("color", COLOR, drawn)),
             drawn_normal,
@@ -404,8 +405,8 @@ impl Targets {
             glow: [view(target("glow a", glow_w, glow_h, 1, COLOR, drawn)), view(target("glow b", glow_w, glow_h, 1, COLOR, drawn))],
             picture: view(target("picture", size.width, size.height, 1, COLOR, image)),
             sun,
-            spots,
-            spot_layers,
+            lamp_maps,
+            lamp_layers,
             readback: OnceLock::new(),
             layers: size.occlusion.map(|layer| Layers::new(device, size, layer)),
         }
@@ -417,7 +418,7 @@ mod tests {
     use super::*;
 
     fn size(width: u32, height: u32) -> Size {
-        Size { width, height, samples: 4, shadow: 1, spots: 0, views: 0, depths: 0, occlusion: None, scatter: false, captures: 0, capture_size: 0 }
+        Size { width, height, samples: 4, shadow: 1, lamp_maps: 0, lamp_size: 1, views: 0, depths: 0, occlusion: None, scatter: false, captures: 0, capture_size: 0 }
     }
 
     #[test]

@@ -868,7 +868,7 @@ The base color tints the transmitted light. Use white for colorless glass. A thi
 
 Each camera samples its own image in screen space, including the sky and earlier transparent surfaces drawn back to front. To bend a title or footage, put it on an unlit plane inside that world. A video layer underneath `h.space` is outside the camera image. Samples outside the frame or on a nearer solid fall back to the undisplaced pixel. Intersecting transparent meshes share the usual limits of sorting by surface center. Each transmitting surface needs a snapshot. It leaves solid depth, normals and masks untouched and casts a shadow only with `.shadow(true)`.
 
-Matte and unlit surfaces disable transmission. A fully metallic surface reflects instead. A shader's composite edits the surface light before the view through it is added. Use `corte frame --json` to check `optics` on the first shutter sample. It lists the inherited values before instance fades. Effective transmission accounts for uniform metalness and reports `"per pixel"` when a finish map or shader can vary it.
+Matte and unlit surfaces disable transmission. A fully metallic surface reflects instead. A shader's composite edits the surface light before the view through it is added. Use `corte frame --json` to check `optics` on the first shutter sample. It lists the inherited values before instance fades. Effective transmission accounts for uniform metalness and reports `"per pixel"` when a metalness map or shader can vary it.
 
 For imported glTF materials, corte reads uniform transmission, IOR and thickness factors. Texture-driven transmission or thickness and volume attenuation are unsupported. Set an explicit material value to override a model. To restore it on a revised visor, use `.materials({ Visor: { transmission: undefined } })`. Zero turns transmission off.
 
@@ -964,7 +964,7 @@ Run `corte frame examples/features/Shaders.ts --at 8s --output wind.png --json` 
 
 ### Shadows over a photo or video
 
-Put the world over the footage and leave its background clear. Place a receiver where the photographed floor or wall would be. Turn on shadows for the sun or a spotlight. Only the shadow and the subject cover the footage, even as the camera or light moves.
+Put the world over the footage and leave its background clear. Place a receiver where the photographed floor or wall would be. Turn on shadows for the sun, a point light or a spotlight. Only the shadow and the subject cover the footage, even as the camera or light moves.
 
 ```ts
 import { Space } from "corte-video"
@@ -1138,13 +1138,46 @@ export const dusk = Space.tags.world.camera({ position: [0, 1, 6], projection: {
   rays: { strength: 0.5 },
 }).children(
   Space.tags.box,
-  Space.tags.pointLight.position([2.6, 0.8, 1.2]).style({ color: "#FF4FA8", intensity: 2.5, range: 4 }),
+  Space.tags.pointLight.position([2.6, 0.8, 1.2]).style({ color: "#FF4FA8", intensity: 2.5, range: 4, shadow: true }),
   Space.tags.spotLight.position([-3, 4, 2]).target({ world: [-1.6, 0, 0] })
     .style({ color: "#9FE8FF", intensity: 3, range: 9, angle: 35, shadow: true }),
 )
 ```
 
 The sun sits in the sky where the `light` comes from.
+
+A point light shines in every direction. Give it `shadow: true` to let a wall block the bulb on one side and a table block it below. A point light draws the casters six times, a spot once. Both default to shadows off. To reuse a lamp, set its color and range once, then call `lamp.style({ shadow: true })`. The original lamp keeps its settings. Use `shadow: false` to switch shadows off again. Check `lights` in `corte frame --json` for world positions and which lights cast shadows.
+
+### Shadow controls
+
+The sun, point lights and spots accept the same `Space.Shadow`. Start with `true` and give a light a preset when you need a particular edge or resolution.
+
+```ts
+import { Space } from "corte-video"
+
+const h = Space.tags
+const edge: Space.Shadow = {
+  resolution: 1024,
+  softness: 0.12,
+  intensity: 0.8,
+  bias: -0.00001,
+  normalBias: 0.01,
+}
+
+export const studio = h.group(
+  h.pointLight.position([0, 3, 1]).style({ color: "#FFF1DE", range: 8, shadow: edge }),
+  h.box.position([0, 1, 0]).shadow({ cast: true, receive: false }),
+  h.plane.rotation([-90, 0, 0]).shadow({ cast: false, receive: true }),
+)
+```
+
+- `resolution` is the number of texels per side of each view, an integer from 1 to 4096. A point defaults to 682 per face, a spot to 2048. The sun uses twice the longer side of the picture, between 1024 and 4096. Doubling the resolution quadruples the texels.
+- `shadow.softness` is a filter radius in world units. Use 0 for a sharp edge. The sun defaults to 0.05 on surfaces. Point lights and spots use a small automatic filter. A spot's outer `softness` still controls the fade across the cone.
+- `shadow.intensity` removes a share of the direct light blocked by the caster, in the air and on surfaces. It defaults to 1. At 0 the light skips its shadow maps entirely. The lamp's own `intensity` controls brightness.
+- Leave the offsets automatic unless you see speckles or a gap at a contact. `bias` adds to the normalized comparison depth, between −1 and 1, default 0. A small negative adjustment can reduce speckles. `normalBias` replaces the automatic distance by which the receiver moves along its normal for the lookup, in world units. It applies only to surfaces.
+- Each new `.style({ shadow: … })` replaces the light's whole shadow preset. On a mesh, repeated `.shadow({ cast, receive })` calls update just the fields you give. A boolean edits casting alone. Lit solids receive by default. Blended composites and transmissive surfaces default to casting off, other surfaces cast at opacity 0.5 or greater. Ambient occlusion is independent.
+
+At the first shutter sample, `corte frame --json` reports the light settings in `lights` and explicit mesh choices in `shadowSurfaces`. An `auto` value depends on the picture or the receiver. A cast value of `material` follows each surface's material and opacity.
 
 ### Light in the fog
 
@@ -1182,7 +1215,7 @@ The fog is as thick as it fades things: none before `near`, whole by `far`, thin
 | `scatter.forward` | How much more light goes on ahead than aside, from 0 to 0.9: 0.2 by default. Higher, lamps facing the camera flare and beams seen across dim |
 | a lamp's or the light's `scatter` | Its share, 1 by default. 0 keeps a fill light, or the sun whose haze the fog's color already is, out of the air |
 
-What casts shadows from a light shadows the fog behind it: give a spot `shadow: true`, and the sun a `shadow`. A point lamp lights the fog through things. What stands between the camera and the beam hides the part behind it, and a clear thing veils it. Each frame is worked out from that frame alone, so a seek, a frame drawn alone and a frame drawn in sequence are the same.
+What casts shadows from a light shadows the fog behind it: give a point light or spot `shadow: true`, and the sun a `shadow`. Lights imported from glTF still shine through objects. What stands between the camera and the beam hides the part behind it, and a clear thing veils it. Each frame is worked out from that frame alone, so a seek, a frame drawn alone and a frame drawn in sequence are the same.
 
 `corte frame` lists the lights the fog shows under `fog`, with each one's share and whether it's shadowed in the fog, and says which light the fog through things. A frame takes about a millisecond more at 1080p with two shadowed spots in the fog, and nothing without a `scatter`.
 
@@ -1406,9 +1439,9 @@ export const Spin = Video.view({
 
 Omit `size` to keep the file's coordinates. A positive, finite `size` scales the longest side to that many world units, centers the model on the y axis and rests it on the ground at y = 0.
 
-A glTF model is drawn as its materials say, each part of it apart: its own picture, how metal and how rough it is, its glow, its clear coat, how its picture's alpha shows, which sides of it are drawn, or unlit. A car's tires show their own picture and its body its own. Where its file keeps metal and roughness in a texture, they're read from it pixel by pixel, so rust on a bumper stays rough and the chrome around it shines; its lights glow in their own colors, as its emissive texture paints them, as bright as its `emissive_strength` says; a coat in a texture covers only where it says; and its normal maps lay its seams, rivets and vents on its parts, as deep as the file's `scale` says, while a thing's `normalMap` lays its own instead. On a blended part, the base color's alpha sets coverage. A cutout part has holes where its alpha is below its cutoff. A glass part transmits light according to its transmission factor. A part is drawn on one side unless its material says both, as glTF has it, so a model whose faces point the wrong way shows holes it didn't in a viewer that ignores the rule: a thing's `material: { doubleSided: true }` draws every part of it on both sides, and `materials` just the parts of one name.
+A glTF model is drawn as its materials say, each part of it apart: its own picture, how metal and how rough it is, its glow, its clear coat, how its picture's alpha shows, which sides of it are drawn, or unlit. A car's tires show their own picture and its body its own. Where its file keeps metal and roughness in a texture, they're read from it pixel by pixel, so rust on a bumper stays rough and the chrome around it shines; its lights glow in their own colors, as its emissive texture paints them, as bright as its `emissive_strength` says; a coat in a texture covers only where it says; and its normal maps lay its seams, rivets and vents on its parts, as deep as the file's `scale` says, while a thing's `normalMap` lays its own instead. On a blended part, the base color's alpha sets coverage. A cutout part has holes where its alpha is below its cutoff. Its vertices' alpha, the fourth number of the file's `COLOR_0`, multiplies both, so a blended column of smoke fades up by its vertices and a leaf cut by them has its outline; `Space.read` keeps them in its mesh's `alphas`. A part cut out everywhere draws nothing and keeps its name. A glass part transmits light according to its transmission factor. A part is drawn on one side unless its material says both, as glTF has it, so a model whose faces point the wrong way shows holes it didn't in a viewer that ignores the rule: a thing's `material: { doubleSided: true }` draws every part of it on both sides, and `materials` just the parts of one name.
 
-A thing's own `material` goes over the model's, field by field, so `{ metalness: 1 }` makes all of it metal and keeps each part's roughness, and `{ matte: true }` takes a part back to matte clay. Its `materials` go over the parts of one name, as the file names its materials; a name the model doesn't have fails with an `InvalidPartError` that lists the names it has, and `Space.read` lists them before anything is drawn, in its mesh's `surfaces`:
+A thing's own `material` goes over the model's, field by field, so `{ metalness: 1 }` makes all of it metal and keeps each part's roughness, its roughness map included, and `{ matte: true }` takes a part back to matte clay. Its `materials` go over the parts of one name, as the file names its materials; a name the model doesn't have fails with an `InvalidPartError` that lists the names it has, and `Space.read` lists them before anything is drawn, in its mesh's `surfaces`:
 
 ```ts
 import { Assets, Space } from "corte-video"

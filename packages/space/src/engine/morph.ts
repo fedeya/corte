@@ -8,7 +8,7 @@ export const writeMorph = (
   next: number,
   fail: (reason: string) => never,
 ) => {
-  const { positions, normals, tangents, uvs, colors, alpha } = shape
+  const { positions, normals, tangents, uvs, colors, alphas } = shape
   const start = palette.length / 16
   if (start + positions.length / 3 > 2 ** 21) {
     return fail(
@@ -21,7 +21,7 @@ export const writeMorph = (
       positions[j] ?? 0,
       positions[j + 1] ?? 0,
       positions[j + 2] ?? 0,
-      1 + (alpha?.[i] ?? 1),
+      1 + (alphas?.[i] ?? 1),
       normals[j] ?? 0,
       normals[j + 1] ?? 0,
       normals[j + 2] ?? 0,

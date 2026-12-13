@@ -111,6 +111,7 @@ it.effect.skipIf(!spaceReady)(
       const packed = png([255, 128, 0, 255], [0, 128, 0, 255])
       const onePixel = encode({ width: 1, height: 1, rgba: new Uint8Array([0, 128, 0, 255]) })
       const half = png([255, 0, 0, 255], [255, 0, 0, 100])
+      const worn = png([0, 40, 255, 255])
       const World = spaceSource("Surfaced", {
         meshes: {
           card,
@@ -133,7 +134,12 @@ it.effect.skipIf(!spaceReady)(
           faint: made({ image: png([255, 0, 0, 4]), alpha: "blend" }),
           oneSided: made({ name: "Leaf", material: { doubleSided: false } }),
           twoSided: made({ material: { doubleSided: true } }, { ...card, doubleSided: false }),
-          shiny: made({ name: "Paint", finish: png([0, 40, 255, 255]), material: { roughness: 0.3, metalness: 1 } }),
+          shiny: made({
+            name: "Paint",
+            roughnessMap: worn,
+            metalnessMap: worn,
+            material: { roughness: 0.3, metalness: 1 },
+          }),
         },
         textures: { green: strip([0, 255, 0, 255]) },
       })

@@ -35,7 +35,8 @@ export interface Surface {
   readonly coatMap?: Uint8Array
   readonly coatRoughnessMap?: Uint8Array
   readonly alpha?: "opaque" | "blend" | { readonly cutoff: number }
-  readonly finish?: Uint8Array
+  readonly roughnessMap?: Uint8Array
+  readonly metalnessMap?: Uint8Array
   readonly normalMap?: Uint8Array
 }
 
