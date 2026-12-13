@@ -225,6 +225,31 @@ it.effect.skipIf(!spaceReady)("can remove an inherited shader from one named run
   }).pipe(Effect.provide(services)),
 )
 
+it.effect("rejects conflicting shaders in one world and starts each capture with fresh resources", () =>
+  Effect.gen(function* () {
+    const red = Space.shader("Ink", { params: Schema.Struct({}), surface: "surface.color = vec3f(1., 0., 0.);" })
+    const blue = Space.shader("Ink", { params: Schema.Struct({}), surface: "surface.color = vec3f(0., 0., 1.);" })
+    const Props = Schema.Struct({ conflict: Schema.Boolean })
+    const Stage = Space.view({
+      name: "PaintedPair",
+      props: Props,
+      view: (h) =>
+        h.world
+          .camera(camera)
+          .children(h.box.material(red.with({})), h.plane.material((h.props.conflict ? blue : red).with({}))),
+    })
+    const Shot = Video.view({ name: "PairShot", props: Props, view: (h) => h.space(Stage(h, { props: h.props })) })
+    const mounted = yield* VideoUI.mount(Shot, { conflict: false }, viewport)
+    const { scene } = yield* mounted.capture()
+    const exported = yield* Effect.flip(VideoUI.prerender(Shot, { conflict: true }, viewport))
+    const previewed = yield* Effect.flip(mounted.capture({ props: { conflict: true } }))
+    expect(exported.reason).toMatchObject({ _tag: "InvalidTreeError", view: "PairShot" })
+    expect(exported.message).toContain("Two shaders are named Ink")
+    expect(previewed.message).toBe(exported.message)
+    expect((yield* mounted.capture({ props: { conflict: false } })).scene).toEqual(scene)
+  }),
+)
+
 it.effect("shares shader and material drawings per shutter sample and separates raw channels and sampling", () =>
   Effect.gen(function* () {
     const Tick = Video.view({
