@@ -13,8 +13,8 @@ pub struct LayerFilter(Operation);
 #[serde(tag = "kind", rename_all_fields = "camelCase")]
 enum Operation {
     Dither {
-        #[serde(rename = "colors", deserialize_with = "colors")]
-        palette: Vec<[u8; 3]>,
+        #[serde(rename = "colors", deserialize_with = "dither_palette")]
+        palette: Vec<Shade>,
         pattern: DitherPattern,
         bias: f64,
     },
@@ -324,12 +324,45 @@ fn light_at(r: u8, g: u8, b: u8) -> f64 {
     (f64::from(r) * 0.2126 + f64::from(g) * 0.7152 + f64::from(b) * 0.0722) / 255.0
 }
 
+// Order once when the filter is decoded. RGB breaks ties so a pixel can find its
+// own color even when two different inks have the same brightness.
+type Shade = (f64, [u8; 3]);
+
+fn dither_palette<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Vec<Shade>, D::Error> {
+    let mut palette: Vec<_> = colors(d)?
+        .into_iter()
+        .map(|rgb @ [r, g, b]| (light_at(r, g, b), rgb))
+        .collect();
+    palette.sort_unstable_by(|a, b| a.0.total_cmp(&b.0).then_with(|| a.1.cmp(&b.1)));
+    Ok(palette)
+}
+
+fn dither_color(palette: &[Shade], rgb: [u8; 3], bias: f64, threshold: f64) -> [u8; 3] {
+    let [r, g, b] = rgb;
+    let light = light_at(r, g, b) + bias;
+    let next = palette.partition_point(|&shade| shade < (light, rgb));
+    if next == 0 {
+        return palette[0].1;
+    }
+    let (low, darker) = palette[next - 1];
+    let Some(&(high, lighter)) = palette.get(next) else {
+        return darker;
+    };
+    // The brighter ink covers (light - low) / (high - low) of a Bayer tile.
+    // A constant threshold of 0.5 snaps to the nearest shade without a pattern.
+    if high - light <= threshold * (high - low) {
+        lighter
+    } else {
+        darker
+    }
+}
+
 fn apply_dither(
     rgba: &mut [u8],
     width: usize,
     height: usize,
     placement: Placement,
-    palette: &[[u8; 3]],
+    palette: &[Shade],
     pattern: DitherPattern,
     bias: f64,
 ) {
@@ -338,8 +371,6 @@ fn apply_dither(
     }
     let column = js_round(-placement.box_left) as i32;
     let row = js_round(-placement.box_top) as i32;
-    let steps = palette.len() - 1;
-    let steps_f = steps as f64;
     let (size, thresholds) = bayer_thresholds(pattern);
     let size_i = size as i32;
     for y in 0..height {
@@ -352,9 +383,8 @@ fn apply_dither(
                 continue;
             }
             let threshold = thresholds[across + wrap(column + x as i32, size_i)];
-            let shade = (light_at(rgba[at], rgba[at + 1], rgba[at + 2]) + bias).clamp(0.0, 1.0);
-            let index = ((shade * steps_f + threshold).floor() as usize).min(steps);
-            let [r, g, b] = palette[index];
+            let rgb = [rgba[at], rgba[at + 1], rgba[at + 2]];
+            let [r, g, b] = dither_color(palette, rgb, bias, threshold);
             rgba[at] = r;
             rgba[at + 1] = g;
             rgba[at + 2] = b;

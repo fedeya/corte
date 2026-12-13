@@ -5,7 +5,7 @@ option and field, read the types, `node_modules/corte-video/<Module>.d.ts` or `n
 the reference, with examples), or let the type checker say (`bunx tsc` with the template's
 `tsconfig.json`). For a command's flags and what its JSON holds, `bunx corte <command> --help`.
 Import filmmaking modules from `"corte-video"`.
-`import { Animation, Assets, Captions, Cut, Easing, ElevenLabs, Film, Footage, GoogleFonts, Kinematics, Mix, Moment, Movie, Pixels, Replay, Rig2D, Scene, Sound, Space, Speech, Tempo, Transition, Video, VideoUI } from "corte-video"`.
+`import { Animation, Assets, Captions, Cut, Easing, ElevenLabs, Film, Filters, Footage, GoogleFonts, Kinematics, Mix, Moment, Movie, Pixels, Replay, Rig2D, Scene, Sound, Space, Speech, Tempo, Transition, Video, VideoUI } from "corte-video"`.
 
 The **Kit** section of the API reference collects editable recipes. Play a sound with
 `Sound.play(Foley.chime(), { filters: Futz.radio() })` or give a layer
@@ -30,6 +30,7 @@ Use direct imports when a tool needs to load just the modules it uses.
 - A film from its timeline
 - The vocabulary on `h`
 - Style fields that trip people up
+- Pixel art
 - Text and layout
 - Animation helpers
 - Sounds, voices, captions
@@ -333,9 +334,32 @@ Every node's style also takes, applied to it and its children after layout: `opa
   `h.path`. Give an SVG its own font list with `Assets.image("Logo", url, { fonts: [Brand] })`. The first is its default. Otherwise it inherits the film's default and fallback faces
   (`corte check` warns `svg_font_missing`).
 - Text without a style is 16 px and black, as in CSS: give a label its `fontSize` and `fill`.
-- `fit` is `contain` (default), `cover` or `fill`; `sampling: "pixelated"` for pixel art.
+- `fit` is `contain` (default), `cover` or `fill`; `sampling: "pixelated"` for [pixel art](#pixel-art).
 - A label pinned with `at` sits there by its top-left: `anchor: { y: "baseline" }` puts its
   baseline on the point.
+
+## Pixel art
+
+Draw the whole scene, background included, into a layer at the art's resolution. Each square
+below covers 4 × 4 frame pixels. `pixelated` keeps those squares sharp when enlarged.
+`Dither` with `pattern: "none"` snaps soft edges to the nearest palette shade by brightness.
+Omit `pattern` for a grid of dots between shades. Keep full-resolution titles outside the layer.
+
+```ts
+import { Filters, Video } from "corte-video"
+
+const palette = ["#0E0E10", "#872434", "#FFDB94"]
+export const Sunset = Video.view({
+  name: "Sunset",
+  view: (h) => h.layer
+    .geometry({ width: "fill", height: "fill" })
+    .style({
+      fill: "#872434", resolution: 1 / 4, sampling: "pixelated",
+      filters: [Filters.Dither.with({ palette, pattern: "none" })],
+    })
+    .children(h.ellipse.geometry({ width: 180, height: 180 }).style({ fill: "#FFDB94" })),
+})
+```
 
 ## Text and layout
 

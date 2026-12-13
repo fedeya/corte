@@ -578,6 +578,8 @@ Most of a frame is drawn once, as shapes, at the frame's full resolution. A laye
 
 A layer at its full resolution, moved but not turned or scaled, has the frame's pixels: they land on the frame's as drawn, at any fraction of a pixel it moves by, so a dither or a grain stays as sharp on every frame. A layer that's turned or scaled, or drawn at a lower `resolution`, is resampled into the frame, smoothly unless `sampling: "pixelated"`.
 
+For **pixel art**, draw at the resolution of the artwork. At `1 / 8`, a 1920 × 1080 frame holds 240 × 135 squares. Scaling keeps their edges sharp, but the shapes drawn inside can still have soft edges. Use `Filters.Dither.with({ palette, pattern: "none" })` to snap each square to the nearest shade by brightness. Omit `pattern` to mix neighboring shades in a grid.
+
 ```ts
 import { Filters, Video } from "corte-video"
 
@@ -592,7 +594,7 @@ export const Retro = Video.view({
           fill: "#5B3DD5",
           resolution: 1 / 8,
           sampling: "pixelated",
-          filters: [Filters.Dither.with({ palette: ["#0F380F", "#306230", "#8BAC0F", "#9BBC0F"] })],
+          filters: [Filters.Dither.with({ palette: ["#0F380F", "#306230", "#8BAC0F", "#9BBC0F"], pattern: "none" })],
         })
         .children(
           // The sun rolls across, 240 pixels a second.
@@ -611,7 +613,7 @@ export const Retro = Video.view({
 
 | Filter | Does |
 |---|---|
-| `Filters.Dither.with({ palette, pattern, bias })` | Draws with only the palette's opaque colors, mixing the two closest in an ordered pattern (`bayer2`, `bayer4`, `bayer8`, or `none`). `bias` pushes every pixel toward the first or the last color |
+| `Filters.Dither.with({ palette, pattern, bias })` | Keeps palette colors solid and mixes the shades around each intermediate brightness (`bayer2`, `bayer4`, `bayer8`). `none` picks the nearest shade. `bias` shifts brightness toward the darkest or lightest color |
 | `Filters.Grain.with({ amount, size, seed })` | Film grain from 0 to 1, `size` pixels across (2 by default, classic 35 mm at 1080p; `1` for fine static, `3` for 16 mm). Keep `seed` fixed for paper texture, or step it every 2–3 frames (or use `Look.grain`) for live grain without bloating MP4 files |
 | `Filters.Posterize.with({ levels })` | Keeps `levels` even steps of each of red, green and blue: banded poster colors |
 | `Filters.GradientMap.with({ colors })` | Colors each pixel by how light it is, along the opaque `colors`, darkest first: a duotone, sepia, a thermal camera |
