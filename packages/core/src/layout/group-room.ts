@@ -1,6 +1,7 @@
 import type * as Scene from "../scene.ts"
+import type { MissingSize } from "./diagnostics.ts"
 import { sides } from "./padding.ts"
-import { bound, least, type Axis, type Room } from "./sizing.ts"
+import { bound, hasSize, least, missingAxes, type Axis, type Room } from "./sizing.ts"
 
 /** A group's inside is the basis of its children's percentages and the limit on their sizes. */
 export const groupRoom = (node: Scene.Group, room: Room, width: number | undefined, height: number | undefined) => {
@@ -19,12 +20,27 @@ export const groupRoom = (node: Scene.Group, room: Room, width: number | undefin
     const padding = axis === "width" ? padX : padY
     return size ?? bound(node, axis, content + padding) - padding
   }
+  const inherited = (axis: Axis) => !hasSize(room, axis) && (node[axis] === undefined || node[axis] === "fill")
+  const inheritW = innerW === 0 && inherited("width")
+  const inheritH = innerH === 0 && inherited("height")
   const roomOf = (
     width: number | undefined,
     tightWidth: boolean,
     height: number | undefined,
     tightHeight: boolean,
-  ): Room => ({ width, height, tightWidth, tightHeight, basisWidth: innerW, basisHeight: innerH })
+    missing?: MissingSize,
+  ): Room => ({
+    width,
+    height,
+    tightWidth,
+    tightHeight,
+    basisWidth: innerW,
+    basisHeight: innerH,
+    missing: missingAxes(
+      inheritW || missing === "both" || missing === "width",
+      inheritH || missing === "both" || missing === "height",
+    ),
+  })
 
   return {
     pad,

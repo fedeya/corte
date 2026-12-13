@@ -1088,3 +1088,80 @@ it.effect("grows a label along its row without squeezing the other children of i
     expect(broken.problems).toEqual([["GrowWithoutRoom", "r.0.0.0"]])
   }).pipe(Effect.provide(services)),
 )
+
+it.effect("requires a source on each axis a background fills, including through empty groups", () =>
+  Effect.gen(function* () {
+    const empty = Scene.Group({ children: [] })
+    const card = (...children: ReadonlyArray<Scene.Node>) => Scene.Group({ children })
+    const width = Scene.Group({ width: 64, children: [] })
+    const height = Scene.Group({ height: 32, children: [] })
+    for (const [sibling, side] of [
+      [empty, "width and height"],
+      [card(empty), "width and height"],
+      [width, "height"],
+      [height, "width"],
+      [rect({ width: 64, height: 32, at: { x: "50%", y: 4 } }), "width"],
+      [Scene.Group({ width: "fill", children: [] }), "width and height"],
+    ] as const) {
+      const { laid } = yield* laidOut(card(sibling, rect()))
+      expect(laid.errors).toContainEqual(
+        expect.objectContaining({
+          node: "r.0.1",
+          problem: "FillWithoutRoom",
+          detail: expect.stringContaining("group's " + side + " in pixels"),
+        }),
+      )
+    }
+    for (const value of [0, 64]) {
+      const fill = rect()
+      const sized = yield* laidOut(card(card(Scene.Group({ width: value, children: [] })), height, fill))
+      expect(sized.laid.errors).toEqual([])
+      expect(sized.laid.findings).toEqual([])
+      expect(sized.box(fill)).toMatchObject({ width: value, height: 32 })
+    }
+    const first = rect({ width: 64 })
+    const second = rect({ height: 32 })
+    const sized = yield* laidOut(card(first, second))
+    expect(sized.laid.errors).toEqual([])
+    for (const item of [first, second]) expect(sized.box(item)).toMatchObject({ width: 64, height: 32 })
+  }).pipe(Effect.provide(services)),
+)
+
+it.effect("distinguishes empty tracks and lines from ones sized by an explicit zero", () =>
+  Effect.gen(function* () {
+    const paint = Scene.Group({ fill: "#FF0000", children: [] })
+    const grid = (height?: number) =>
+      Scene.Group({ width: 80, layout: { direction: "grid", columns: 2 }, children: [paint, rect({ height })] })
+    const row = (height?: number) =>
+      Scene.Group({ width: 80, layout: { direction: "row" }, children: [rect({ width: 20, height })] })
+    for (const box of [row, grid]) {
+      const missing = yield* laidOut(box())
+      expect(missing.laid.findings).toContainEqual(expect.objectContaining({ kind: "missingSize", axis: "height" }))
+      for (const height of [0, 20]) {
+        const ok = yield* laidOut(box(height))
+        expect(ok.laid.findings).toEqual([])
+        expect(ok.laid.errors).toEqual([])
+      }
+    }
+    const auto = Scene.Group({ height: 50, layout: { direction: "grid", columns: ["auto"] }, children: [paint] })
+    expect((yield* laidOut(auto)).laid.findings).toMatchObject([{ kind: "missingSize", axis: "width" }])
+  }).pipe(Effect.provide(services)),
+)
+
+it.effect("retains the missing axis through wrappers in a grid cell or row and honors an animated zero", () =>
+  Effect.gen(function* () {
+    for (const direction of ["grid", "row"] as const) {
+      for (const height of [undefined, 0, 10]) {
+        const child = Scene.Group({ width: 40, height: height ?? "fill", children: [rect()] })
+        const layout = direction === "grid" ? { direction, columns: 1 } : { direction }
+        const placed = yield* laidOut(Scene.Group({ width: 100, layout, children: [child] }))
+        expect(placed.laid.errors).toEqual([])
+        expect(placed.laid.findings).toMatchObject(
+          height === undefined ? [{ kind: "missingSize", node: "r.0.0.0", axis: "height" }] : [],
+        )
+      }
+    }
+    const box = Scene.Group({ aspect: 1, fill: "#FF0000", children: [] })
+    expect((yield* laidOut(box)).laid.findings).toMatchObject([{ kind: "missingSize", axis: "both" }])
+  }).pipe(Effect.provide(services)),
+)

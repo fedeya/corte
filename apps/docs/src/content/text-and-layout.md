@@ -48,9 +48,27 @@ export default Film.entry(
 
 Every node has a box. A group lays its children out in its own, the way Flutter and SwiftUI do: it tells each child how much room it has, the child says how big it is, and the group places it. A node's `geometry` says where it goes and how big it is; its `style` says how it looks.
 
-- A **size** is pixels, a share of the group's inside (`"50%"`), or `"fill"`: all the room the group gives. Without one, a node is as big as what it holds: a label its lines, a group its children. `minWidth`, `maxWidth`, `minHeight` and `maxHeight` bound it, and `aspect` keeps width over height.
+- A **size** is pixels, a share of the group's inside (`"50%"`), or `"fill"`: all the room the group gives. Without one, a label fits its lines and a group fits its children unless its parent assigns a size. Rectangles, ellipses, pixel sources and instances without an `aspect` fill each unspecified axis. `minWidth`, `maxWidth`, `minHeight` and `maxHeight` bound it, and `aspect` keeps width over height.
 - A **place** is up to its group. In a row or a column, the group places it. Anywhere, `align` places it in the group's inside (`"center"`, `{ x: "end", y: "start" }`), and in a group whose children overlap, `at` pins it at a point. `anchor` says which point of the node sits there: its `"center"`, `{ x: "end" }`, or `{ y: "baseline" }` for text.
 - The frame's root has the frame's size, unless it has an `align` of its own: then it's as big as it is, placed in the frame. So `h.label.geometry({ align: "center" })` is a title in the middle of the frame, and so is a column with `align: "center"`. A shot's view, an overlay and what a texture holds are laid out as the root is.
+
+For a solid background, use a rectangle in a group that already has a size. To put a background behind just a title, paint the group around the label. Changing the title then changes the size of its background.
+
+```ts
+import { Video } from "corte-video"
+
+export const Title = Video.view({
+  name: "Title",
+  view: (h) => h.group.children(
+    h.rect.style({ fill: "#161616" }),
+    h.group.style({ fill: "#8C2417" }).children(
+      h.label.style({ fontSize: 48, fill: "#FFFFFF" }).children("On air"),
+    ),
+  ),
+})
+```
+
+Each axis needs its own source of size. In a group whose children overlap, one sibling can give it a width and another a height. An empty group supplies neither. Setting a dimension to zero explicitly is useful for animation, such as the start of a progress bar.
 
 ## Lines
 
@@ -445,10 +463,11 @@ Nothing is clipped unless you clip it: what doesn't fit is drawn where it lands,
 - `layout_overflow`: a child its group placed runs past the group's box, or a group holds more than its room gives it. What you pin with `at` or move with `translate` is yours, so it isn't reported.
 - `text_overflow`: text that doesn't fit its box even at its `minFontSize`.
 - `text_cut`: text `maxLines` cut short.
+- `layout_missing_size` means a painted box lacks a source for its width, height or both. The `axis` field identifies which. Give the box content or dimensions, or size its parent and use `"fill"`. A deliberate zero counts as a size.
 - `layout_ignored`: a setting that has no say where it is, such as `grow` in a group whose children overlap, or `at` in a row.
 - `aspect_lost`: a node with an `aspect` that its room couldn't keep.
 
-A layout that contradicts itself, such as a size of `"fill"` where nothing bounds the room, fails as a `FrameLayoutError` that names the node and says what to change. `corte inspect --json` says where every node lands, at what size each text was drawn, and what it found.
+A layout that contradicts itself, such as a size of `"fill"` where nothing bounds the room, fails as a `FrameLayoutError` that names the node and says what to change. `corte inspect --json` says where every node lands and at what size each text was drawn. When the frame has layout warnings, it includes them in `findings`. For `kind: "missingSize"`, read `axis` to see which dimension to set.
 
 ## Text as a layout
 

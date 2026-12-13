@@ -6,7 +6,7 @@ import { gaps, sum } from "./distribution.ts"
 import type { GroupRoom } from "./group-room.ts"
 import { lineShares, type Item, type Request } from "./line-shares.ts"
 import type { MeasureChildren } from "./measurement.ts"
-import { fills, percent, type Axis, type BoxNode, type Sized } from "./sizing.ts"
+import { fills, supplies, percent, type Axis, type BoxNode, type Sized } from "./sizing.ts"
 
 type Flow = Scene.Row | Scene.Column
 type Reports = Pick<Diagnostics, "warn" | "fail">
@@ -29,7 +29,11 @@ const axesOf = (layout: Flow, space: GroupRoom) => {
     tightMain: boolean,
     acrossRoom: number | undefined,
     tightCross: boolean,
-  ) => (row ? roomOf(along, tightMain, acrossRoom, tightCross) : roomOf(acrossRoom, tightCross, along, tightMain))
+    missingCross = false,
+  ) =>
+    row
+      ? roomOf(along, tightMain, acrossRoom, tightCross, missingCross ? "height" : undefined)
+      : roomOf(acrossRoom, tightCross, along, tightMain, missingCross ? "width" : undefined)
   const wrapping = layout.direction === "row" && layout.wrap === true
   const fixedCross = wrapping ? undefined : innerCross
   const crossAlign = (child: BoxNode): Scene.Point | "baseline" => {
@@ -170,7 +174,7 @@ const sizeLines = (
   items: ReadonlyArray<Child>,
   axes: Axes,
   contentMain: boolean,
-  settle: GroupRoom["settle"],
+  space: GroupRoom,
   measurements: MeasureChildren,
 ) => {
   const { main, cross, innerMain, maxMain, fixedCross, maxCross, crossAlign, flowRoom, gap, lineGap } = axes
@@ -181,10 +185,10 @@ const sizeLines = (
     const count = row.filter((item) => !item.empty).length
     const gaps = gap * Math.max(0, count - 1)
     const offers = lineShares(row, main, innerMain ?? maxMain, gaps, take)
-    const layAt = (item: Item, across: number | undefined, tightCross: boolean) => {
+    const layAt = (item: Item, across: number | undefined, tightCross: boolean, missingCross = false) => {
       const { child, where } = item
       const offer = offers.get(item)
-      const given = flowRoom(offer?.size, offer?.tight ?? false, across, tightCross)
+      const given = flowRoom(offer?.size, offer?.tight ?? false, across, tightCross, missingCross)
       const room = item.request.kind === "grow" ? { ...given, shared: main } : given
       const strip = contentMain && grows(child, main)
       if (!tightCross && fills(child, cross)) {
@@ -206,11 +210,16 @@ const sizeLines = (
   })
   if (fixedCross === undefined && lines.length > 0) {
     const content = sum(lines.map((line) => line.extent)) + lineGap * (lines.length - 1)
-    const extra = settle(cross, content) - content
+    const extra = space.settle(cross, content) - content
     for (const line of lines) {
       if (extra > 1e-6) line.extent += extra / lines.length
+      const missing =
+        line.extent === 0 &&
+        (cross === "width" ? space.minWidth : space.minHeight) === undefined &&
+        !line.cells.some(({ item, sized }) => supplies(item.child, sized, cross))
       for (const cell of line.cells) {
-        if (fills(cell.item.child, cross)) cell.sized = line.layAt(cell.item, line.extent, true)
+        if (!fills(cell.item.child, cross)) continue
+        cell.sized = line.layAt(cell.item, line.extent, true, missing)
       }
     }
   }
@@ -271,6 +280,6 @@ export const flow = (
   const axes = axesOf(layout, space)
   const measuringContent = axes.innerMain === undefined && contentMain
   checkFlow(layout, items, axes, measuringContent, { warn, fail })
-  const lines = sizeLines(items, axes, measuringContent, space.settle, measurements)
+  const lines = sizeLines(items, axes, measuringContent, space, measurements)
   return placeLines(lines, layout, axes, space)
 }

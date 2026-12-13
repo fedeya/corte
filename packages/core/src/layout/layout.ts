@@ -13,7 +13,7 @@ import * as Anchors from "./anchors.ts"
 import * as Drawn from "./drawn.ts"
 import { anchorRef, pinOf } from "./alignment.ts"
 import { diagnostics, type FrameLayoutError, type Finding, type Said, type Where } from "./diagnostics.ts"
-import { sizing, tightRoom, type Room, type Sized, type BoxNode } from "./sizing.ts"
+import { allocated, sizing, tightRoom, type Room, type Sized, type BoxNode } from "./sizing.ts"
 import { paints } from "./paint.ts"
 import { measurements } from "./measurement.ts"
 import { groupLayout } from "./groups.ts"
@@ -118,6 +118,7 @@ const layFrame = (frame: Scene.Frame, fonts: Metrics.Fonts, sizes: Sizes): Laid 
       room.basisWidth,
       room.basisHeight,
       room.shared,
+      room.missing,
       where.node,
       where.at,
     ].join("|")
@@ -128,7 +129,7 @@ const layFrame = (frame: Scene.Frame, fonts: Metrics.Fonts, sizes: Sizes): Laid 
       reports.replay(hit.said)
       return remembered(node, hit.sized, where)
     }
-    const { value: sized, said } = reports.capture(() => layOnce(node, room, where))
+    const { value: sized, said } = reports.capture(() => allocated(node, layOnce(node, room, where), room))
     byRoom.set(key, { sized, said })
     return remembered(node, sized, where)
   }

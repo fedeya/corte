@@ -1,6 +1,6 @@
 import type * as Scene from "../scene.ts"
 import { alignOf, positioned, share } from "./alignment.ts"
-import { fills, type BoxNode } from "./sizing.ts"
+import { fills, missingAxes, supplies, type BoxNode } from "./sizing.ts"
 import { gaps, sum, waterLevel } from "./distribution.ts"
 import type { Arrangement, LayoutInput, Placed } from "./arrangement.ts"
 import type { Diagnostics, Where } from "./diagnostics.ts"
@@ -96,14 +96,17 @@ export const grid = (
   // An auto track takes its content. Spanning cells share any unmet width among their auto
   // tracks, shortest spans first. A span crossing a fill track gets that track's flexible room.
   const wants = spec.map(() => 0)
+  const sourced = spec.map((track) => track !== "auto")
   if (spec.includes("auto")) {
     for (const { child, where, column, columns } of [...cells].sort((a, b) => a.columns - b.columns)) {
       const tracks = spec.slice(column, column + columns)
       const auto = tracks.flatMap((track, i) => (track === "auto" ? [column + i] : []))
       if (auto.length === 0 || tracks.includes("fill")) continue
-      const width = measure(() =>
+      const measured = measure(() =>
         lay(byContent(child, ["width", "height"]), roomOf(undefined, false, undefined, false), where),
-      ).width
+      )
+      const width = measured.width
+      if (supplies(child, measured, "width")) for (const c of auto) sourced[c] = true
       const held = sum(tracks.map((track, i) => (typeof track === "number" ? track : (wants[column + i] ?? 0))))
       const extra = Math.max(0, width - held - gapX * (columns - 1)) / auto.length
       for (const c of auto) wants[c] = (wants[c] ?? 0) + extra
@@ -144,18 +147,26 @@ export const grid = (
   const rowCount = edges.at(-1) ?? 0
   const gapHeight = gapY * Math.max(0, rowCount - 1)
   const evenRow = innerH === undefined ? 0 : Math.max(0, (innerH - gapHeight) / Math.max(1, rowCount))
-  const sections = edges.slice(1).map((end, i) => ({ rows: end - (edges[i] ?? 0), height: evenRow }))
+  const sections = edges
+    .slice(1)
+    .map((end, i) => ({
+      rows: end - (edges[i] ?? 0),
+      height: evenRow,
+      sourced: innerH !== undefined || space.minHeight !== undefined,
+    }))
   if (innerH === undefined) {
     for (const cell of [...cells].sort((a, b) => a.rows - b.rows)) {
       const { child, where, row, rows } = cell
       const covered = sections.slice(edgeIndex.get(row), edgeIndex.get(row + rows))
-      const height = measure(() =>
+      const measured = measure(() =>
         lay(
           byContent(child, ["height"]),
           roomOf(widthOf(cell), alignIn(child).x === undefined, undefined, false),
           where,
         ),
-      ).height
+      )
+      const height = measured.height
+      if (supplies(child, measured, "height")) for (const section of covered) section.sourced = true
       const held = sum(covered.map((section) => section.height * section.rows))
       const extra = Math.max(0, height - held - gapY * (rows - 1)) / rows
       for (const section of covered) section.height += extra
@@ -174,9 +185,18 @@ export const grid = (
     const width = widthOf(cell)
     const height = (heightBefore[edgeIndex.get(row + rows) ?? 0] ?? 0) - previousHeight + gapY * (rows - 1)
     const align = alignIn(child)
+    const noWidth = width === 0 && !sourced.slice(column, column + cell.columns).some(Boolean)
+    const noHeight =
+      height === 0 && !sections.slice(edgeIndex.get(row), edgeIndex.get(row + rows)).some((section) => section.sourced)
     const sized = lay(
       child,
-      roomOf(width, align.x === undefined, height, align.y === undefined || fills(child, "height")),
+      roomOf(
+        width,
+        align.x === undefined,
+        height,
+        align.y === undefined || fills(child, "height"),
+        missingAxes(noWidth, noHeight),
+      ),
       where,
     )
     placed.push({

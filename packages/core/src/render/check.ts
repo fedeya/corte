@@ -70,6 +70,10 @@ type PictureError =
       ))
 
 type PictureWarning = Placement & { readonly severity: "warning" } & (
+    | {
+        readonly code: "layout_missing_size"
+        readonly axis: Extract<Movie.LayoutFinding, { kind: "missingSize" }>["axis"]
+      }
     | { readonly code: "layout_overflow" | "text_cut" | "layout_ignored" | "aspect_lost"; readonly within?: Box }
     | {
         readonly code: "text_off_frame" | "text_off_safe_area" | "text_off_texture"
@@ -139,6 +143,8 @@ type FootageFinding = ClipWarning & ClipTime
  *
  * - `layout_overflow`, `layout_ignored`, `aspect_lost` and `text_cut` describe
  *   what layout placed outside a box, ignored, resized or truncated.
+ * - `layout_missing_size` names the `axis` with no source of size for a painted box.
+ *   An explicit zero, such as the start of a growing bar, is a size.
  * - `text_off_frame`, `text_off_safe_area` and `text_off_texture` compare still
  *   lettering to the edges in `within`. A moving entrance is ignored. A span can
  *   inspect one adjacent frame on either side within its shot to detect motion.
@@ -295,6 +301,18 @@ const layoutOf = (
       message: error.message,
     })),
     ...findings.flatMap((finding): ReadonlyArray<Found> => {
+      if (finding.kind === "missingSize") {
+        return [
+          {
+            code: "layout_missing_size",
+            severity: "warning",
+            node: finding.node,
+            box: at(finding.node),
+            message: `${finding.at}: ${finding.detail}`,
+            axis: finding.axis,
+          },
+        ]
+      }
       const found = {
         code: layoutCodes[finding.kind],
         severity: "warning",
@@ -1002,9 +1020,12 @@ export const check = Effect.fn("Movie.check")(function* <E, E2 = never, R = neve
         ? undefined
         : new Map(laid.flatMap(({ node, texture }) => (texture === undefined ? [] : [[node, texture] as const])))
     for (const found of hidden.length === 0 ? findings : [...hidden, ...findings]) {
-      const id = !("missing" in found)
-        ? `${found.code}|${found.node}|${shot ?? ""}`
-        : `${found.code}|${"asset" in found ? found.asset : ""}|${found.missing.join("\n")}|${shot ?? ""}`
+      const id =
+        found.code === "layout_missing_size"
+          ? `${found.code}|${found.axis}|${found.node}|${shot ?? ""}`
+          : !("missing" in found)
+            ? `${found.code}|${found.node}|${shot ?? ""}`
+            : `${found.code}|${"asset" in found ? found.asset : ""}|${found.missing.join("\n")}|${shot ?? ""}`
       let seen = picture.get(id)
       // The same text the frame before at another place in the tree, which moves as what's around it
       // comes and goes: the same finding.

@@ -1,6 +1,6 @@
 import type * as Scene from "../scene.ts"
 import { alignOf, anchorAlong, fixedPoint, pinOf, positioned, share } from "./alignment.ts"
-import { fills, resolve, type Axis, type BoxNode, type Sized } from "./sizing.ts"
+import { fills, hasSize, missingAxes, resolve, type BoxNode, type Sized } from "./sizing.ts"
 import { baselines, type Arrangement, type Child, type LayoutInput, type Placed } from "./arrangement.ts"
 
 export const overlap = (
@@ -55,47 +55,46 @@ export const overlap = (
   // Its size: its placed children's biggest, and as far as what's pinned by `at` reaches from
   // its top-left, as an SVG `<g>`'s drawings and a path's outline do. What's pinned by `align`
   // is placed by its size, so it doesn't size it, as SwiftUI's `overlay` doesn't.
-  const reachOf = (child: BoxNode, sized: Sized) => {
+  // Keep an absent contribution distinct from a measured zero until each axis is settled.
+  let right: number | undefined
+  let bottom: number | undefined
+  const reach = (child: BoxNode, sized: Sized) => {
     const at = fixedPoint(child.at)
-    if (at === undefined) return positioned(child) ? [] : [{ right: sized.width, bottom: sized.height }]
-    const corner = pin(child, sized, 0, 0)
-    return [
-      {
-        right: typeof at.x === "number" ? Math.max(0, corner.x - pad.left + sized.width) : 0,
-        bottom: typeof at.y === "number" ? Math.max(0, corner.y - pad.top + sized.height) : 0,
-      },
-    ]
+    if (at === undefined && positioned(child)) return
+    const corner = at === undefined ? undefined : pin(child, sized, 0, 0)
+    if (!fills(child, "width") && (at === undefined || typeof at.x === "number")) {
+      const x = corner === undefined ? 0 : corner.x - pad.left
+      if (hasSize(sized, "width") || x > 0) right = Math.max(right ?? 0, x + sized.width)
+    }
+    if (!fills(child, "height") && (at === undefined || typeof at.y === "number")) {
+      const y = corner === undefined ? 0 : corner.y - pad.top
+      if (hasSize(sized, "height") || y > 0) bottom = Math.max(bottom ?? 0, y + sized.height)
+    }
   }
-  const reached = [...laid].flatMap(([{ child }, sized]) => reachOf(child, sized))
-  // What waits to fill an axis has a size of its own along the other, which sizes the group
-  // too: measured by its content where it fills, it reaches along the axes it doesn't.
+  for (const [{ child }, sized] of laid) reach(child, sized)
+  // A child waiting to fill one axis can still supply the other.
   const waiting = [...flowing, ...atPinned].filter(({ child }) => waits(child))
-  const partly = waiting.flatMap(({ child, where }) => {
+  for (const { child, where } of waiting) {
     const make = child.at === undefined ? flowRoom : atRoom
     const measured = byContent(child, ["width", "height"])
-    const sized = measure(() => lay(measured, make(measured, innerW, innerH), where))
-    return reachOf(child, sized).map(({ right, bottom }) => ({
-      right: fills(child, "width") ? 0 : right,
-      bottom: fills(child, "height") ? 0 : bottom,
-    }))
-  })
-  const all = [...reached, ...partly]
-  const inW = settle("width", Math.max(0, ...all.map(({ right }) => right)))
-  const inH = settle("height", Math.max(0, ...all.map(({ bottom }) => bottom)))
-  // Whether it has a size along an axis to fill: its own, what it holds, one that doesn't fill
-  // it, or its least.
-  const roomAlong = (axis: Axis) =>
-    (axis === "width" ? innerW : innerH) !== undefined ||
-    reached.length > 0 ||
-    waiting.some(({ child }) => !fills(child, axis)) ||
-    (axis === "width" ? space.minWidth : space.minHeight) !== undefined
+    reach(
+      child,
+      measure(() => lay(measured, make(measured, innerW, innerH), where)),
+    )
+  }
+  const inW = settle("width", right ?? 0)
+  const inH = settle("height", bottom ?? 0)
+  const noWidth = innerW === undefined && right === undefined && space.minWidth === undefined
+  const noHeight = innerH === undefined && bottom === undefined && space.minHeight === undefined
   for (const item of waiting) {
     const { child, where } = item
-    if ((fills(child, "width") && !roomAlong("width")) || (fills(child, "height") && !roomAlong("height"))) {
+    const missing = missingAxes(noWidth && fills(child, "width"), noHeight && fills(child, "height"))
+    if (missing !== undefined) {
+      const side = missing === "both" ? "width and height" : missing
       fail(
         where,
         "FillWithoutRoom",
-        `it fills a group that has no size, and nothing else in the group sizes it: give the group a width and a height, or "fill"`,
+        `it fills a group with no source for its ${side}. Set the group's ${side} in pixels or use "fill"`,
       )
     }
     const make = child.at === undefined ? flowRoom : atRoom
@@ -105,8 +104,8 @@ export const overlap = (
   // proposes its base's size; a group nothing sized has no inside to offer.
   for (const item of alignPinned) {
     const { child, where } = item
-    const width = roomAlong("width") ? inW : undefined
-    const height = roomAlong("height") ? inH : undefined
+    const width = noWidth ? undefined : inW
+    const height = noHeight ? undefined : inH
     laid.set(item, lay(child, roomOf(width, fills(child, "width"), height, fills(child, "height")), where))
   }
   const placedOnes: Array<Placed> = []
@@ -131,5 +130,5 @@ export const overlap = (
   }
   placed.sort((a, b) => a.index - b.index)
   // Its baseline is its highest placed child's, as Flutter's `Stack`'s is.
-  return { placed, inW, inH, ...baselines(placedOnes, layout.direction) }
+  return { placed, inW, inH, missing: missingAxes(noWidth, noHeight), ...baselines(placedOnes, layout.direction) }
 }

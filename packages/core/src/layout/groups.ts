@@ -4,13 +4,42 @@ import * as Drawn from "./drawn.ts"
 import { anchorAlong } from "./alignment.ts"
 import { named, round, type Where, type Diagnostics } from "./diagnostics.ts"
 import { effectsOf, radiusOf, type Inside, type Paints } from "./paint.ts"
-import { fills, least, tightRoom, type Room, type Sized, type Sizing } from "./sizing.ts"
+import {
+  fills,
+  hasSize,
+  missingAxes,
+  least,
+  tightRoom,
+  type Axis,
+  type BoxNode,
+  type Room,
+  type Sized,
+  type Sizing,
+} from "./sizing.ts"
 import { groupRoom } from "./group-room.ts"
 import { partition } from "./arrangement.ts"
 import type { Measurements } from "./measurement.ts"
 import { flow } from "./flow.ts"
 import { grid } from "./grid.ts"
 import { overlap } from "./overlap.ts"
+
+const painted = (child: BoxNode) => {
+  if (child.opacity === 0) return false
+  switch (child._tag) {
+    case "Group":
+    case "Rect":
+    case "Ellipse":
+      return (
+        (child.fill !== undefined && child.fillOpacity !== 0) ||
+        (child.stroke !== undefined && child.stroke.width !== 0)
+      )
+    case "Pixels":
+    case "Instances":
+      return true
+    default:
+      return false
+  }
+}
 
 export const groupLayout = ({
   measurements,
@@ -20,7 +49,7 @@ export const groupLayout = ({
   linkedPath,
 }: {
   readonly measurements: Measurements
-  readonly diagnostics: Pick<Diagnostics, "warn" | "fail" | "ignoreSpan">
+  readonly diagnostics: Pick<Diagnostics, "warn" | "fail" | "ignoreSpan" | "missingSize">
   readonly sizing: Pick<Sizing, "own" | "aspectSized">
   readonly paints: Pick<Paints, "paintIn" | "strokeIn">
   readonly linkedPath: (node: Scene.LinkedPath, where: Where) => Drawn.Node
@@ -71,9 +100,12 @@ export const groupLayout = ({
               Math.max(content.width, content.height * aspect),
               least(room.width, node.maxWidth) ?? Number.POSITIVE_INFINITY,
             )
-      const kept = aspectSized(node, wide, content === undefined ? ownH : undefined, room, here)
-      ownW = kept.width
-      ownH = kept.height
+      // A ratio relates dimensions. It cannot supply a size to an empty group by itself.
+      if (content?.missing !== "both") {
+        const kept = aspectSized(node, wide, content === undefined ? ownH : undefined, room, here)
+        ownW = kept.width
+        ownH = kept.height
+      }
     }
     const childAt =
       whereOf ?? ((child: Scene.Node, index: number) => named(here, child, index, `${here.node}${sign}${index}`))
@@ -84,7 +116,7 @@ export const groupLayout = ({
     }
     const { items, attachments } = partition(node.children, layout, childAt, diagnostics)
     const input = { space, items, measurements, fail }
-    const { inW, inH, placed, baseline, lastBaseline } =
+    const { inW, inH, placed, baseline, lastBaseline, missing } =
       layout.direction === "overlap"
         ? overlap(layout, input)
         : layout.direction === "grid"
@@ -96,6 +128,15 @@ export const groupLayout = ({
     // What its content takes is held to its room, as Flutter's and Compose's are: more is overflow.
     const width = ownW ?? Math.min(inW + padX, room.width ?? Number.POSITIVE_INFINITY)
     const height = ownH ?? Math.min(inH + padY, room.height ?? Number.POSITIVE_INFINITY)
+    // Only layout participants size this group. Attachments are placed afterwards.
+    const absent = (axis: Axis) =>
+      layout.direction === "overlap"
+        ? missing === axis || missing === "both"
+        : !placed.some(({ sized }) => hasSize(sized, axis))
+    const unsized = missingAxes(
+      width === 0 && ownW === undefined && node.minWidth === undefined && node.maxWidth !== 0 && absent("width"),
+      height === 0 && ownH === undefined && node.minHeight === undefined && node.maxHeight !== 0 && absent("height"),
+    )
     // Held by its room to less than what it holds takes, its content runs past its own laid box:
     // check it against its own box, not its parent's, so a squeezed sibling is reported even when it
     // stays inside its parent.
@@ -166,6 +207,13 @@ export const groupLayout = ({
         lineAlign: child._tag === "LinkedPath" ? undefined : anchorAlong(child.anchor),
       })
     }
+    for (const { index, sized } of placed) {
+      if (sized.missing === undefined) continue
+      const child = node.children[index]
+      if (child !== undefined && child._tag !== "LinkedPath" && painted(child)) {
+        diagnostics.missingSize(childAt(child, index), sized.missing)
+      }
+    }
     // Paint by `zIndex`, then in the view's order.
     const depth = (index: number) => node.children[index]?.zIndex ?? 0
     const order = [...placed]
@@ -176,6 +224,7 @@ export const groupLayout = ({
     return {
       width,
       height,
+      missing: unsized,
       ...(baseline === undefined ? {} : { baseline }),
       ...(lastBaseline === undefined ? {} : { lastBaseline }),
       emit: (x, y) => {
