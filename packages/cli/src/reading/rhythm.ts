@@ -345,38 +345,30 @@ export const levels = (values: ReadonlyArray<number>, low?: number, high?: numbe
 // The sound.
 // ---------------------------------------------------------------------------
 
-const hop = 4800
+const hop = Meter.hop
 // A sample this close to full scale clips: −0.1 dBFS.
 const clipping = 10 ** (-0.1 / 20)
 
 /** The sound measured: its loudness, every 100 ms and whole, its range and peak, and its onsets. */
 export const hear = (sound: Sound, fps: number): Measured => {
-  const weighted = sound.map(Meter.kWeighted)
-  const levels = Meter.measure(sound, weighted)
-  const length = sound[0]?.length ?? 0
-  // The power of each 100 ms, summed over the channels.
-  const hops = Float64Array.from({ length: Math.ceil(length / hop) }, (_, at) => {
-    let total = 0
-    for (const channel of weighted) {
-      for (let index = at * hop; index < Math.min(length, (at + 1) * hop); index++) total += (channel[index] ?? 0) ** 2
-    }
-    return total / hop
-  })
+  const meter = Meter.metered(sound)
+  const levels = Meter.peak(sound)
+  const hops = meter.powers()
   const over = (count: number) =>
     Array.from({ length: hops.length }, (_, at) => {
       // Over what there is of the window, at the start.
       const from = Math.max(0, at + 1 - count)
-      return Math.max(-70, Meter.lufs(sum(hops.subarray(from, at + 1)) / (at + 1 - from)))
+      return Math.max(Meter.range.minimum, Meter.lufs(sum(hops.subarray(from, at + 1)) / (at + 1 - from)))
     })
   const momentary = over(4)
   const shortTerm = over(30)
   // EBU Tech 3342: short-term loudness gated at −70 LUFS, then 20 LU under the mean of what's left;
   // the range from its 10th percentile to its 95th.
-  const heard = shortTerm.slice(29).filter((value) => value > -70)
+  const heard = shortTerm.slice(29).filter((value) => value > Meter.range.minimum)
   const gate = Meter.lufs(mean(heard.map((value) => 10 ** ((value + 0.691) / 10)))) - 20
   const kept = heard.filter((value) => value > gate)
   return {
-    loudness: Math.max(-70, levels.loudness),
+    loudness: Math.max(Meter.range.minimum, meter.integrated()),
     range: kept.length < 2 ? 0 : quantile(kept, 0.95) - quantile(kept, 0.1),
     truePeak: Math.max(-100, levels.truePeak),
     peakFrame: Math.floor(levels.peakSeconds * fps),

@@ -2,20 +2,14 @@ import * as Meter from "@corte/core/internal/loudness"
 import * as Screen from "../screen.ts"
 import * as Tui from "../tui.ts"
 import { header } from "./parts.ts"
-import type { Decibels, Listen } from "../shown.ts"
+import { decibels, level, voiceMargin } from "../levels.ts"
+import type { Listen } from "../shown.ts"
 
 const { palette } = Screen
 const { done, wrong, warn } = Tui.marks
 
-/** A level as a number, infinities included. */
-export const level = (decibels: Decibels) =>
-  typeof decibels === "number" ? decibels : decibels === "Infinity" ? Infinity : -Infinity
-
 // The onsets a card lists before it counts the rest.
 const onsetsShown = 24
-
-const decibels = (level: number) =>
-  Number.isFinite(level) ? `${level >= 0 ? "+" : ""}${level.toFixed(1)}` : level > 0 ? "+∞" : "−∞"
 
 export const listen = <M>(h: Tui.H<M>, facts: Listen, width: number) => {
   const span = Math.max(16, Math.min(48, width - 40))
@@ -65,13 +59,14 @@ export const listen = <M>(h: Tui.H<M>, facts: Listen, width: number) => {
                   ? done(h)
                   : wrong(h)
             // What's said, and what was heard instead, wrap under the meter's end.
-            const indent = 11 + 1 + voice + 1 + 5 + 3
+            const label = voiceMargin(margin)
+            const indent = 11 + 1 + voice + 1 + 8 + 3
             const lead = [
               Tui.dim(h, Screen.timecode(each.startFrame, facts.fps)),
               " ",
-              ...Tui.meter(h, margin, 0, 24, facts.clear, voice),
-              " ",
-              Tui.value(h, decibels(margin).padStart(5)),
+              ...(Number.isFinite(margin)
+                ? [...Tui.meter(h, margin, 0, 24, facts.clear, voice), " ", Tui.value(h, label.padStart(8))]
+                : [Tui.value(h, label.padStart(voice + 1 + 8))]),
               " ",
               mark,
               " ",

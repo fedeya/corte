@@ -7,7 +7,7 @@ import { echo, lowpass, shelf, width, crush } from "../src/audio/dsp/filters.ts"
 import { pitch } from "../src/audio/dsp/pitch.ts"
 import { soundtrack } from "../src/audio/placements.ts"
 import type { Kept } from "../src/audio/mix-filter.ts"
-import { integrated, kWeighted, truePeak } from "../src/audio/loudness.ts"
+import { integrated, truePeak } from "../src/audio/loudness.ts"
 import { mix, sampleRate } from "../src/audio/soundtrack.ts"
 import { stereoPcm16 } from "../../../tests/fixtures/wav.ts"
 import { services } from "../../../tests/support.ts"
@@ -98,7 +98,7 @@ describe("the filters new to the mix", () => {
     const quiet = sine(1000, 2, 0.05)
     expect(Mix.loudness(-20)).toEqual({ _tag: "Loudness", lufs: -20 })
     const heard = mixed([quiet], [{ _tag: "Loudness", lufs: -20 }])
-    expect(integrated(heard.map(kWeighted))).toBeCloseTo(-20, 1)
+    expect(integrated(heard)).toBeCloseTo(-20, 1)
     // Silence stays silent.
     expect(loudness([new Float32Array(sampleRate)], -20)[0]?.every((sample) => sample === 0)).toBe(true)
   })

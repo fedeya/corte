@@ -55,6 +55,7 @@ const listened: Cards.Listen = {
   lines: [
     { startFrame: 0, margin: 8.3, who: "", text: "A ball, on the beat.", understood: 1 },
     { startFrame: 192, margin: 3.1, who: "BALL: ", text: "Made it!", understood: 0.5, heard: "Make it" },
+    { startFrame: 195, margin: 246, who: "", text: "Faint noise." },
     { startFrame: 200, margin: "Infinity", who: "", text: "Alone at last." },
     { startFrame: 220, margin: "-Infinity", who: "", text: "Too quiet to hear." },
   ],
@@ -351,11 +352,12 @@ describe("a command's card", () => {
     Effect.gen(function* () {
       const text = (yield* drawn(listened)).join("\n")
       expect(text).toContain("-18.0 LUFS")
-      expect(text).toMatch(/\+3\.1 ✗ BALL: Made it! {2}heard “Make it”/)
+      expect(text).toMatch(/\+3\.1 dB ✗ BALL: Made it! {2}heard “Make it”/)
       expect(text).toContain("The mix is quiet")
+      expect(text).toContain(">99 dB ✓ Faint noise.")
       // A voice with nothing under it is clear; one too quiet to measure isn't.
-      expect(text).toMatch(/\+∞ ✓ Alone at last\./)
-      expect(text).toMatch(/−∞ ▲ Too quiet to hear\./)
+      expect(text).toMatch(/over silence ✓ Alone at last\./)
+      expect(text).toMatch(/silent voice ▲ Too quiet to hear\./)
     }),
   )
 

@@ -133,18 +133,18 @@ const speak = Effect.fnUntraced(function* (directory: string, takes: ReadonlyArr
     )
   })
 
-  return yield* Effect.forEach(
-    takes,
-    Effect.fnUntraced(function* (take) {
+  return yield* Model.speak(takes, {
+    sampleRate,
+    breath: 0.2,
+    parts: (take) => Model.chunks(English.normalize(take.text), 300),
+    say: (part, take) => {
       const style = styles.get(take.voice)
-      if (style === undefined) return yield* new SpeechError({ message: `Kokoro's voice ${take.voice} did not load` })
-      const accent = take.voice.startsWith("b") ? "en-gb" : "en-us"
-      const parts = yield* Effect.forEach(Model.chunks(English.normalize(take.text), 300), (part) =>
-        say(part, style, accent, take.speed ?? 1),
-      )
-      return Model.wav(Model.join(parts, sampleRate, 0.2), sampleRate)
-    }),
-  )
+      if (style === undefined) {
+        return Effect.fail(new SpeechError({ message: `Kokoro's voice ${take.voice} did not load` }))
+      }
+      return say(part, style, take.voice.startsWith("b") ? "en-gb" : "en-us", take.speed ?? 1)
+    },
+  })
 })
 
 export const model: Model.Model = {

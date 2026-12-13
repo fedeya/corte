@@ -682,10 +682,14 @@ export interface Audible {
   /** Where it plays, in the frames of what was listened to. */
   readonly startFrame: number
   readonly endFrame: number
-  /** Its loudness, and that of everything under it while it speaks, in LUFS. */
+  /** Dialogue during this line, including overlapping voices, in LUFS. −Infinity if no speech passes the gate. */
   readonly voice: number
+  /** Mean background during active speech in LUFS. −Infinity if the background is silent or no speech passes the gate. */
   readonly under: number
-  /** How far the voice stands over what's under it, in dB: under 6 it's hard to make out. */
+  /**
+   * Dialogue above background in dB. Below 6 it can be hard to hear.
+   * +Infinity means silent background during speech. −Infinity means no dialogue passed the gate.
+   */
   readonly margin: number
   /** What a model that hears wrote down from the finished mix, when one listened. */
   readonly transcript?: string
@@ -880,26 +884,13 @@ export const listen = Effect.fn("Movie.listen")(function* <E, E2 = never, R = ne
   ].sort((a, b) => a.start - b.start)
   const placed = spoken.filter(({ start, end }) => end > start && start < video.durationInFrames)
   const measured = placed.map(({ line, heard, start, end }) => {
-    const { voice: loud, under: quiet } = Meter.over(
+    const levels = Meter.over(
       weighted.voice,
       weighted.under,
       Rate.firstSample(start, sampleRate, fps),
       Rate.firstSample(end, sampleRate, fps),
     )
-    return {
-      line,
-      heard,
-      start,
-      end,
-      voice: loud,
-      under: quiet,
-      // Too quiet to measure at all, it can't be made out; nothing under it is as clear as it gets.
-      margin: !Number.isFinite(loud)
-        ? Number.NEGATIVE_INFINITY
-        : Number.isFinite(quiet)
-          ? loud - quiet
-          : Number.POSITIVE_INFINITY,
-    }
+    return { line, heard, start, end, ...levels }
   })
 
   // What a model makes of each line, from the finished mix, a little round its edges.
