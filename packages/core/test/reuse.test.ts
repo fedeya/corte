@@ -1,8 +1,9 @@
 import { expect, it } from "@effect/vitest"
 import { Duration, Effect, FileSystem, Path, Schema, Stream } from "effect"
-import { Assets, Film, Movie, Scene, Skia, Transition, Video } from "corte-video"
-import type { Pixels } from "corte-video"
+import { Assets, Film, Movie, Pixels, Scene, Skia, Transition, Video } from "corte-video"
+import { vi } from "vitest"
 import { make as rasterizerOf, Rasterizer } from "corte-video/Rasterizer"
+import * as Trace from "../src/render/trace.ts"
 import * as Reuse from "../src/render/reuse.ts"
 import { assets, defaultFont } from "../../../examples/hello-video/settings.ts"
 import { mono, services } from "../../../tests/support.ts"
@@ -38,16 +39,16 @@ const counting = Effect.gen(function* () {
                   return [input.name, { width, height, rgba: new Uint8Array(width * height * 4) }] as const
                 }),
               )
-              yield* loaded.sources.get(node.source)!.fill(canvas, node.params ?? {}, inputs)
+              yield* Trace.fill(node.source, loaded.sources.get(node.source)!, canvas, node.params ?? {}, inputs)
             }
-            if (node._tag === "Video") yield* loaded.videos.get(node.asset)!.frameAt(Duration.seconds(node.time))
+            if (node._tag === "Video") yield* Trace.frameAt(node.asset, loaded.videos.get(node.asset)!, node.time)
           }
           drawn.count++
           return new Uint8Array(frame.width * frame.height * 4).fill(drawn.count % 256)
         }).pipe(Effect.orDie),
     }),
   )
-  return { drawn, rasterizer }
+  return { drawn, rasterizer: Trace.reporting(rasterizer) }
 })
 
 /** A source of pixels that fills its canvas with `shade`, and a video whose every frame is `shown`. */
@@ -123,6 +124,87 @@ it.live("reads a frame drawn by an earlier render, and draws one it hasn't seen"
     yield* second.canvas.rgba(frameOf(rect("#00FF00")))
     expect(drawn.count).toBe(2)
     expect(yield* second.cache.stats).toMatchObject({ hits: 1, misses: 1 })
+  }).pipe(Effect.scoped, Effect.provide(services)),
+)
+
+it.live("keeps a shader native and checks its program before reusing frames and segments", () =>
+  Effect.gen(function* () {
+    const directory = yield* temporary
+    const fs = yield* FileSystem.FileSystem
+    const path = yield* Path.Path
+    const file = path.join(directory, "segment.mp4")
+    const skia = yield* Effect.service(Rasterizer).pipe(Effect.provide(Skia.layer))
+    const frame = frameOf(Scene.Pixels({ source: "Wash", params: { amount: 1 }, ...size }))
+    const prepare = Effect.fnUntraced(function* (channel: "red" | "blue") {
+      const source = Pixels.source("Wash", {
+        params: Schema.Struct({ amount: Schema.Finite }),
+        sksl: `uniform float amount; half4 main(float2 p) { return half4(${channel === "red" ? "amount,0,0" : "0,0,amount"},1); }`,
+      })
+      const loaded = yield* Assets.load({ sources: [source] }, { fps: 30, width: size.width })
+      const drawer = loaded.sources.get("Wash")
+      if (drawer === undefined) return expect.unreachable()
+      const fill = vi.spyOn(drawer, "fill")
+      const plain = yield* (yield* skia.prepare(loaded)).rgba(frame)
+      const { cache, canvas } = yield* through(directory, skia, loaded)
+      return { loaded, cache, canvas, fill, plain }
+    })
+    const red = yield* prepare("red")
+    expect(Buffer.compare(yield* red.canvas.rgba(frame), red.plain)).toBe(0)
+    expect(yield* red.cache.stats).toMatchObject({ stored: 1 })
+    expect(Buffer.compare(yield* red.canvas.rgba(frame), red.plain)).toBe(0)
+    expect(yield* red.cache.stats).toMatchObject({ hits: 1 })
+    expect(red.fill).not.toHaveBeenCalled()
+    const keyOf = yield* red.cache.keys(red.loaded)
+    const keys = [yield* keyOf(frame, undefined)]
+    const segment = yield* red.cache.segments.keyOf("encoder", keys)
+    yield* fs.writeFile(file, new Uint8Array([1, 2, 3]))
+    yield* red.cache.segments.keep(segment, keys, file, [0xff_00_00])
+    yield* red.cache.stats
+    expect((yield* red.cache.segments.read(segment, red.loaded, file, 1))._tag).toBe("Reused")
+    expect(red.fill).not.toHaveBeenCalled()
+    const blue = yield* prepare("blue")
+    expect((yield* blue.cache.segments.read(segment, blue.loaded, file, 1))._tag).toBe("Changed")
+    expect(blue.plain).not.toEqual(red.plain)
+    expect(Buffer.compare(yield* blue.canvas.rgba(frame), blue.plain)).toBe(0)
+    expect(yield* blue.cache.stats).toMatchObject({ changed: 1, misses: 1 })
+    expect(blue.fill).not.toHaveBeenCalled()
+  }).pipe(Effect.scoped, Effect.provide(services)),
+)
+
+it.live("checks a shader's input video as well as the program that samples it", () =>
+  Effect.gen(function* () {
+    const directory = yield* temporary
+    const skia = yield* Effect.service(Rasterizer).pipe(Effect.provide(Skia.layer))
+    const mirror = Pixels.source("Mirror", {
+      params: Schema.Struct({}),
+      inputs: ["picture"],
+      sksl: "uniform shader picture; half4 main(float2 p) { return picture.eval(p); }",
+    })
+    const clip = Scene.Video({ asset: Scene.AssetId.make("clip"), time: 0.5, ...size })
+    const frame = frameOf(
+      Scene.Pixels({ ...mirror.with({}), ...size, inputs: [{ name: "picture", ...size, children: [clip] }] }),
+    )
+    const draw = Effect.fnUntraced(function* (shown: number) {
+      const loaded = yield* Assets.load({ sources: [mirror] }, { fps: 30, width: size.width })
+      const { canvas, cache } = yield* through(directory, skia, { ...loaded, videos: drawers(1, shown).videos })
+      const rgba = yield* canvas.rgba(frame)
+      return { red: rgba[4 * (8 * size.width + 16)], stats: yield* cache.stats }
+    })
+    expect(yield* draw(255)).toMatchObject({ red: 255, stats: { stored: 1 } })
+    expect(yield* draw(255)).toMatchObject({ red: 255, stats: { hits: 1 } })
+    expect(yield* draw(0)).toMatchObject({ red: 16, stats: { hits: 0, changed: 1 } })
+  }).pipe(Effect.scoped, Effect.provide(services)),
+)
+
+it.live("does not cache a renderer that cannot report its dependencies", () =>
+  Effect.gen(function* () {
+    const directory = yield* temporary
+    const { rasterizer, drawn } = yield* counting
+    const { canvas } = yield* through(directory, { prepare: rasterizer.prepare }, yield* loadedWith())
+    const frame = frameOf(rect("#FF0000"))
+    yield* canvas.rgba(frame)
+    yield* canvas.rgba(frame)
+    expect(drawn.count).toBe(2)
   }).pipe(Effect.scoped, Effect.provide(services)),
 )
 
@@ -293,7 +375,7 @@ it.live("draws again a frame whose entry is corrupt, cut short or gone, and neve
     const first = yield* through(directory, rasterizer, loaded)
     yield* first.canvas.rgba(frame)
     yield* first.cache.stats
-    const frames = path.join(directory, "frames", "v4")
+    const frames = path.join(directory, "frames", "v5")
     const [shard] = (yield* fs.readDirectory(frames)).filter((name) => !name.startsWith("."))
     const [name] = yield* fs.readDirectory(path.join(frames, shard!))
     const file = path.join(frames, shard!, name!)
@@ -327,7 +409,7 @@ it.live("draws again a frame whose entry keeps its source's params or canvas dam
     const first = yield* through(directory, rasterizer, loaded)
     yield* first.canvas.rgba(frame)
     yield* first.cache.stats
-    const frames = path.join(directory, "frames", "v4")
+    const frames = path.join(directory, "frames", "v5")
     const [shard] = (yield* fs.readDirectory(frames)).filter((name) => !name.startsWith("."))
     const [name] = yield* fs.readDirectory(path.join(frames, shard!))
     const file = path.join(frames, shard!, name!)
@@ -462,7 +544,7 @@ it.live("keeps the entries a part of a render read, when the parent prunes after
     yield* first.cache.stats
     // Both written long ago, the red one first: pruned without being marked, it would go.
     const keyOf = yield* first.cache.keys(loaded)
-    const fileOf = (key: string) => path.join(directory, "frames", "v4", key.slice(0, 2), key)
+    const fileOf = (key: string) => path.join(directory, "frames", "v5", key.slice(0, 2), key)
     const redFile = fileOf(yield* keyOf(red, undefined))
     const greenFile = fileOf(yield* keyOf(green, undefined))
     yield* fs.utimes(redFile, new Date(0), new Date(0))
@@ -659,7 +741,7 @@ it.live("joins a kept segment while its frames' sources give what they gave, and
     expect(yield* read(2)).toMatchObject({ found: { _tag: "Changed" }, written: false, stats: { changed: 1 } })
 
     // An entry whose movie doesn't match its digest isn't joined, and is dropped.
-    const segments = path.join(directory, "segments", "v1")
+    const segments = path.join(directory, "segments", "v2")
     const file = path.join(segments, key.slice(0, 2), key)
     const entry = Uint8Array.from(yield* fs.readFile(file))
     entry[entry.length - 1] = 9

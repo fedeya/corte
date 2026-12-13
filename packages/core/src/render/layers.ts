@@ -6,7 +6,7 @@ import * as Sheet from "../layout/sheet.ts"
 import * as Effect from "effect/Effect"
 import type * as Schema from "effect/Schema"
 import * as Tiles from "../scene/tiles.ts"
-import { FilterTrace } from "../pixels/filter-trace.ts"
+import * as Trace from "./trace.ts"
 import * as Filters from "../pixels/filters.ts"
 import { type NativeSpaceBinding, type WorldFrame, nativeSpaceBinders } from "../space/gpu.ts"
 import * as Measure from "@corte/runtime/Measure"
@@ -17,6 +17,8 @@ import * as Drawn from "../layout/drawn.ts"
 import * as Geometry from "../layout/geometry.ts"
 import { MissingAsset, TextWithoutFontError } from "../assets/errors.ts"
 import { layoutText } from "../layout/text-lines.ts"
+
+export { Trace }
 
 /**
  * A layer drawn to pixels: their image href, and the box they cover in the layer group's own
@@ -470,14 +472,26 @@ const resolveWith = <A, E>(scene: Drawn.Frame, fonts: Metrics.Fonts, resolver: R
           const { node } = placement
           const shader = resolver.nativeShader
           const program = shader === undefined ? undefined : yield* shader.bind(node)
-          const space = program === undefined ? resolver.nativeSpace : undefined
+          const trace = yield* Trace.current
+          // A native 3D stage holds opaque resources. When recording dependencies,
+          // a self-contained stage can be verified from its RGBA output.
+          const space =
+            program === undefined && (trace === undefined || inputs.length > 0) ? resolver.nativeSpace : undefined
           const spaceBinding =
             space === undefined ? undefined : yield* space.bind(node, { width: plan.columns, height: plan.rows })
           let href: string
           if (shader !== undefined && program !== undefined) {
             const drawnInputs = yield* resolveInputs()
+            if (trace !== undefined) {
+              yield* trace.shader(
+                program,
+                given(node.params),
+                drawnInputs.map(({ name }) => name),
+              )
+            }
             href = shader.register({ ...plan, program, inputs: drawnInputs })
           } else if (space !== undefined && spaceBinding !== undefined) {
+            trace?.unverifiable()
             const drawnInputs = yield* Effect.forEach(inputs, ({ within, scene }, index) =>
               resolve(scene).pipe(
                 Effect.map((layers) => ({
@@ -590,8 +604,10 @@ const reachOf = (filters: ReadonlyMap<string, Pixels.FilterDrawer>) =>
       const input = given(params)
       const distance = yield* drawer.reach(input).pipe(Effect.mapError(onLayer(path)))
       if (!Filters.isBuiltIn(filter)) {
-        const trace = yield* FilterTrace
-        if (trace !== undefined) yield* trace(filter, drawer, input, distance).pipe(Effect.mapError(onLayer(path)))
+        const trace = yield* Trace.current
+        if (trace !== undefined) {
+          yield* trace.filter(filter, drawer, input, distance).pipe(Effect.mapError(onLayer(path)))
+        }
       }
       reach += distance
     }
@@ -796,7 +812,7 @@ export const resolveLayers = <E>({
       )
       const span = Effect.withSpan(Measure.drawing.source, { attributes: { [Measure.name]: node.source } })
       const canvas = { ...size, rgba: new Uint8Array(size.width * size.height * 4) }
-      yield* source.fill(canvas, given(node.params), canvases).pipe(span)
+      yield* Trace.fill(node.source, source, canvas, given(node.params), canvases).pipe(span)
       return yield* register(canvas)
     }),
   })
