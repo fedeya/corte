@@ -563,7 +563,8 @@ it.effect("says where each drawing shows, for a frame read as text", () =>
 
 it.effect("says what a slot takes when its content is the wrong kind", () =>
   Effect.gen(function* () {
-    // A wrapped slot isn't checked by the call's types, so the frame says what to change.
+    // A slot inside another element of a drawing isn't seen by the call's types, so the frame says
+    // what to change.
     const Wrapped = Space.view({
       name: "Wrapped",
       slots: ["picture", "stand"],
@@ -583,7 +584,11 @@ it.effect("says what a slot takes when its content is the wrong kind", () =>
     expect(part.message).toContain(
       "A video drawing can't contain the 3D part space-mesh. Draw 3D parts in a world with h.space. A slot sized with Video.texture takes a video drawing",
     )
-    const Flat = Video.view({ name: "Flat", view: (h) => h.space(Wrapped(h, { slots: { stand: h.rect } })) })
+    const Flat = Video.view({
+      name: "Flat",
+      // @ts-expect-error A slot placed among parts takes spatial parts.
+      view: (h) => h.space(Wrapped(h, { slots: { stand: h.rect } })),
+    })
     const flat = yield* VideoUI.prerender(Flat, {}, viewport).pipe(Effect.flip)
     expect(flat.message).toContain(
       "A Space group can't contain rect. Use a spatial part, light or group. To show a video drawing on a surface, size it with Video.texture and give it to the material",

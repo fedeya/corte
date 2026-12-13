@@ -760,7 +760,7 @@ export const Living = Video.view({
 })
 ```
 
-A spatial view takes what its screens show from its caller, through a slot. Size the slot with `Video.texture` and paint with that drawing. TypeScript checks the call: a slot the view paints with takes a video drawing, and a slot it places among its parts takes meshes, lights and groups. It reads that from a slot given as it is, `Video.texture(size, h.slots.program)` or `h.group(h.slots.stand)`. Around a slot wrapped in a list or another element the call isn't checked, and content of the wrong kind fails when the frame is drawn, with what the slot takes. A slot is placed once, so make one drawing of it and paint every surface that shows it.
+A spatial view takes what its screens show from its caller, through a slot. Size the slot with `Video.texture` and paint with that drawing. TypeScript checks the call: a slot the view paints with takes a video drawing, and a slot it places among its parts takes meshes, lights and groups. It reads which from the slot itself, alone or in a list. A slot inside another element of the drawing, as in `Video.texture(size, Video.tags.group(h.slots.program))`, isn't seen by the types, because an element doesn't say what its children are: content of the wrong kind there fails when the frame is drawn, with what the slot takes. A slot is placed once, so make one drawing of it and paint every surface that shows it.
 
 ```ts
 import { Space, Video } from "corte-video"

@@ -264,6 +264,18 @@ export const checkVariants = (h: Video.H) => {
   return h.space(e.world.camera(camera).children(herd)).shutter({ samples: 2 })
 }
 
+// A slot in a list is read as the slot alone is.
+const Listed = Space.view({
+  name: "Listed",
+  slots: ["picture"],
+  view: (h) => h.plane.material({ texture: Video.texture({ width: 64, height: 36 }, [h.slots.picture]) }),
+})
+export const checkListed = (h: Video.H) => [
+  Listed(h, { slots: { picture: h.rect } }),
+  // @ts-expect-error A slot painted with takes a video drawing, in a list too.
+  Listed(h, { slots: { picture: e.mesh(cow) } }),
+]
+
 // What a surface is painted with is read through every later edit of its material.
 interface Repaint {
   readonly texture?: Assets.ImageFile

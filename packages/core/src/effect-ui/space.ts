@@ -107,7 +107,10 @@ type DrawingOf<M> = (M extends Sampled<infer S> ? S : M) extends infer P
     ? C
     : never
   : never
-type Painted<M> = DrawingOf<M> extends infer C ? (C extends Slot<infer N> ? { readonly paints: N } : never) : never
+// The slots a drawing is made of: the slot itself, or the ones in a list. An element round a slot
+// doesn't say what its children are, so a slot inside one isn't seen.
+type SlotsIn<C> = C extends Slot<infer N> ? N : C extends ReadonlyArray<infer I> ? SlotsIn<I> : never
+type Painted<M> = SlotsIn<DrawingOf<M>> extends infer N ? (N extends string ? { readonly paints: N } : never) : never
 type Required<M> = Exclude<View.Requirements<DrawingOf<M>>, Component.Shared<"SizeProvider">>
 type Uses<P> = P extends Painting ? Painted<P["texture"]> | Painted<P["normalMap"]> : never
 type Reads<P> = P extends Painting ? Required<P["texture"]> | Required<P["normalMap"]> : never
