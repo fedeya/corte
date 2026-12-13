@@ -3,22 +3,18 @@ import * as Duration from "effect/Duration"
 import * as Effect from "effect/Effect"
 import * as Layer from "effect/Layer"
 import type * as Scope from "effect/Scope"
+import { start as startPlayback } from "../audio/playback.ts"
 import {
   type Group,
-  type InvalidValueError,
-  now,
-  type OpenLine,
   placementOf,
   type PlacementOptions,
-  registerCast,
-  playback,
-  refuse,
   type StripOptions,
   StripTypeId,
   stripTarget,
-  Timeline,
   type VoiceStrip,
-} from "../film/timeline.ts"
+} from "../audio/routing.ts"
+import { now, type OpenLine, registerCast, refuse, Timeline } from "../film/timeline.ts"
+import type { InvalidValueError } from "../film/timing.ts"
 import { placeable } from "../audio/level.ts"
 import { levelsOf } from "../audio/mix-filter.ts"
 import * as Moment from "../moment.ts"
@@ -375,7 +371,7 @@ export const Voice =
         ...(through === undefined ? {} : { group: through.name }),
       }
       recorder.lines.push(record)
-      const { stop: cut, ended } = yield* playback(record, start, end)
+      const { stop: cut, ended } = yield* startPlayback(record, start, end)
       const said: Voice.Said = { start, end, stop: cut, ended }
       if (line.wait === false) return said
       // Waited on by the shot it's said in: if the line runs past the shot's length, that's what ran over.

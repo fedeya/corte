@@ -1,7 +1,7 @@
 import { describe, expect, it } from "@effect/vitest"
 import { Duration } from "effect"
 import { Moment } from "corte-video"
-import type { Filter, Role } from "../src/film/timeline.ts"
+import type { Filter, Role } from "../src/film/timing.ts"
 import {
   type Bus,
   type Clip,

@@ -225,6 +225,7 @@ const cards: ReadonlyArray<Cards.Shown> = [
   { _tag: "Problem", message: "Frame 99999 is outside [0, 236)", next: "corte timeline Film.ts" },
   {
     _tag: "Rendered",
+    audio: ["Audio · -14.1 LUFS · true peak -1.2 dBTP"],
     count: 240,
     fps: 30,
     width: 1920,
@@ -365,11 +366,11 @@ describe("a command's card", () => {
       const delivered = (yield* drawn({ ...listened, loudness: -14, delivery: -14 })).find((line) =>
         line.includes("LUFS"),
       )
-      expect(delivered).toMatch(/-14\.0 LUFS {2}✓ delivered at -14\s*$/)
+      expect(delivered).toMatch(/-14\.0 LUFS {2}✓ target -14\s*$/)
       const short = (yield* drawn({ ...listened, loudness: -15.2, delivery: -14 })).find((line) =>
         line.includes("LUFS"),
       )
-      expect(short).toMatch(/-15\.2 LUFS {2}▲ delivered at -14\s*$/)
+      expect(short).toMatch(/-15\.2 LUFS {2}▲ target -14\s*$/)
     }),
   )
 
@@ -431,6 +432,7 @@ describe("a command's card", () => {
       const rendered = cards.find((card) => card._tag === "Rendered")
       if (rendered === undefined) return expect.unreachable()
       const text = (yield* drawn(rendered, 120)).join("\n")
+      expect(text).toContain("Audio · -14.1 LUFS · true peak -1.2 dBTP")
       // 100 frames in 4 s, each 20 ms of work; 140 in 20 s, each about 152 ms.
       // And what each weighs in the file: the rain takes many more bits than the title.
       expect(text).toMatch(/shots +Title +█+ +25 fps +20ms a frame +1\.1 cores +850 kb\/s/)

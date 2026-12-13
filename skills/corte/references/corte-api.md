@@ -557,7 +557,7 @@ export const payoff = Effect.gen(function* () {
   `h.props.speaker`. Its `Video.Time` starts at zero with each caption. `now.at` stays in film time.
   `corte captions Film.ts --output film.srt` writes SRT or VTT with or without a view.
 - The mix alone: `corte render Film.ts --output out/mix.wav`, or `Movie.soundtrack` in a script;
-  `--loudness -14` (or `loudness: -14`) delivers it at that loudness.
+  `--loudness -14` (or `loudness: -14`) sets a whole-film target. Read `audio.loudness` and `audio.truePeak` from the render for the levels after encoding.
 
 ## Footage
 

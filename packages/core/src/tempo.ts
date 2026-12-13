@@ -4,17 +4,8 @@ import * as Effect from "effect/Effect"
 import * as Layer from "effect/Layer"
 import * as Schema from "effect/Schema"
 import * as Stream from "effect/Stream"
-import {
-  describeTempo as describe,
-  invalid,
-  type InvalidValueError,
-  isTempo,
-  now,
-  type Recorder,
-  refuse,
-  Timeline,
-  type TempoChange,
-} from "./film/timeline.ts"
+import { describeTempo as describe, invalid, isTempo, now, type Recorder, refuse, Timeline } from "./film/timeline.ts"
+import type { InvalidValueError, TempoChange } from "./film/timing.ts"
 import { EndOfInstant } from "./film/scheduler.ts"
 import { onLine } from "./time/frames.ts"
 import { placeOf } from "./time/beats.ts"

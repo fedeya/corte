@@ -95,9 +95,8 @@ describe("corte check", () => {
       expect(titled.picture.map(({ code, node, text, frames }) => [code, node, text, frames])).toEqual([
         ["text_without_font", "r.1", "Hi", 10],
       ])
-      expect(titled.picture[0]?.message).toBe(
-        `Text "Hi" at r.1 has no font: the film has no default font, and Google's Inter, which it would be set in, didn't download. Connect once to download Inter, or pass a font to .style({ font })`,
-      )
+      expect(titled.picture[0]?.message).toContain('Text "Hi" at r.1 has no font. Could not download Inter')
+      expect(titled.picture[0]?.message).toContain("tests run offline")
       // In a clip too, where text with no font measures nothing and has no box.
       const clipped = yield* checked(true, true)
       expect(clipped.picture.map(({ code, node, text }) => [code, node, text])).toEqual([
@@ -129,7 +128,7 @@ describe("corte check", () => {
       const hidden = Check.reportOf(hiddenReport, false)
       expect(hidden.picture).toEqual([])
       expect(hidden.broken.map(({ firstFrame, frames }) => [firstFrame, frames])).toEqual([[0, 10]])
-      expect(hidden.broken[0]?.message).toMatch(/^Text "Hi" at r~0 in frame 0 has no font: /)
+      expect(hidden.broken[0]?.message).toMatch(/^Text "Hi" at r~0 in frame 0 has no font\. Could not download Inter/)
 
       const Nested = Video.view({
         name: "Nested",
@@ -611,7 +610,7 @@ describe("corte check", () => {
         )
         expect(picture[0]?.node).toBe("r.0")
         expect(picture[0]?.message).toBe(
-          'Image "Logo0" at r.0 sets text in "Arial", which none of the SVG’s fonts match, so it\'s drawn in "Inter" instead: pass a face by that name to Assets.image in { fonts: [...] }, its own file (Assets.font("Arial", file)) or a Google face with its metrics ({ name: "Arial" }), or export the SVG\'s text as paths',
+          'Image "Logo0" at r.0 sets text in "Arial", which none of the SVG’s fonts match, so it\'s drawn in "Inter" instead: pass a face by that name to Assets.image in { fonts: [...] }, its own file (Assets.font("Arial", file)) or a font with matching metrics ({ name: "Arial" }), or export the SVG\'s text as paths',
         )
       }).pipe(Effect.scoped, Effect.provide(services)),
     )

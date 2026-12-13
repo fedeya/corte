@@ -1,0 +1,25 @@
+{
+  "name": "@corte/assets",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "sideEffects": false,
+  "exports": {
+    ".": "./src/index.ts",
+    "./GoogleFonts": "./src/google-fonts.ts",
+    "./internal/files": "./src/files.ts",
+    "./internal/fonts": "./src/fonts.ts",
+    "./internal/loader": "./src/loader.ts"
+  },
+  "scripts": {
+    "google-fonts": "bun scripts/google-fonts.ts && oxfmt src/google-fonts.ts"
+  },
+  "dependencies": {
+    "@corte/runtime": "workspace:*",
+    "effect": "4.2.0"
+  },
+  "devDependencies": {
+    "@effect/platform-bun": "4.2.0",
+    "oxfmt": "0.81.0"
+  }
+}

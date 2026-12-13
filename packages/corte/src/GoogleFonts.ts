@@ -1,1 +1,1 @@
-export * from "@corte/core/GoogleFonts"
+export * from "@corte/assets/GoogleFonts"

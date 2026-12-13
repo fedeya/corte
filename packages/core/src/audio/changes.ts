@@ -2,7 +2,7 @@ import * as Duration from "effect/Duration"
 import * as Easing from "../easing.ts"
 import * as Moment from "../moment.ts"
 import { decibels, fromDecibels } from "./level.ts"
-import { type Change, type Strip, type Target, targetKey } from "../film/timeline.ts"
+import { type Change, type Strip, type Target, targetKey } from "../film/timing.ts"
 
 // What the changes made to a strip leave of its gain or its pan at each moment, as a fader's
 // automation does: a change sets its value, ramping `over` its length with its easing from the value

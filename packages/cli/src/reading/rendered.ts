@@ -299,8 +299,7 @@ export const listen = Effect.fn("Rendered.listen")(function* (
   const first = span === undefined ? 0 : sampleAt(startFrame)
   const past = span === undefined ? length : sampleAt(endFrame)
   const channels = whole.map((channel) => channel.subarray(first, past))
-  const loudness = Meter.integrated(channels.map(Meter.kWeighted))
-  const truePeak = Meter.truePeak(channels)
+  const { loudness, truePeak } = Meter.measure(channels)
 
   const phrases =
     transcribe === undefined
@@ -352,10 +351,10 @@ export const listen = Effect.fn("Rendered.listen")(function* (
       message:
         `It's ${loudness.toFixed(1)} LUFS; platforms play videos at about ${platform}, ` +
         (loudness > platform ? "so they'll turn it down" : "so it will sound quiet next to others") +
-        `: render it with --loudness ${platform}`,
+        `. Check the mix with corte listen and compare it with the encoded file`,
     })
   }
-  if (truePeak > -1) {
+  if (truePeak > Meter.peakLimit) {
     warnings.push({
       frame: opening,
       message: `Its true peak is ${truePeak.toFixed(1)} dBTP, over −1: a platform encoding it again may clip it. Turn the loudest sounds down`,

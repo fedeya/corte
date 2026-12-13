@@ -150,7 +150,7 @@ export const listen = Command.make(
         loudness: measured(heard.loudness),
         truePeak: measured(heard.truePeak),
         platform: MovieInternal.platformLoudness,
-        ...(Option.isSome(loudness) ? { delivery: loudness.value } : {}),
+        ...(Option.isSome(loudness) && Option.isNone(named) && span === undefined ? { delivery: loudness.value } : {}),
         clear: MovieInternal.clearMargin,
         fps,
         ...(hint === undefined ? {} : { hint }),
@@ -184,7 +184,7 @@ export const listen = Command.make(
       yield* answer(
         heard,
         [
-          `${decibels(heard.loudness)} LUFS · true peak ${decibels(heard.truePeak)} dBTP · ${Option.isSome(loudness) ? `delivered at ${loudness.value}` : `platforms play at about ${MovieInternal.platformLoudness}`}`,
+          `${decibels(heard.loudness)} LUFS · true peak ${decibels(heard.truePeak)} dBTP · ${Option.isSome(loudness) ? `whole film target ${loudness.value} LUFS` : `platforms play at about ${MovieInternal.platformLoudness}`}`,
           ...(heard.lines.length > 0
             ? [`\nVoices, in dB over what plays under them${transcribe === undefined ? "" : ", and what was heard"}`]
             : []),

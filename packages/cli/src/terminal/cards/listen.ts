@@ -1,3 +1,4 @@
+import * as Meter from "@corte/core/internal/loudness"
 import * as Screen from "../screen.ts"
 import * as Tui from "../tui.ts"
 import { header } from "./parts.ts"
@@ -22,7 +23,7 @@ export const listen = <M>(h: Tui.H<M>, facts: Listen, width: number) => {
   const truePeak = level(facts.truePeak)
   // Delivered at a loudness, it's held to it; otherwise to what platforms play at, give or take.
   const target = facts.delivery ?? facts.platform
-  const close = Math.abs(loudness - target) <= (facts.delivery === undefined ? 4 : 0.5)
+  const close = facts.delivery === undefined ? Math.abs(loudness - target) <= 4 : !Meter.missed(loudness, target)
   const voice = Math.max(8, Math.min(20, Math.floor(span / 2)))
   return [
     header(h, width, "listen", facts.file),
@@ -35,20 +36,17 @@ export const listen = <M>(h: Tui.H<M>, facts: Listen, width: number) => {
       "  ",
       close ? done(h) : warn(h),
       " ",
-      Tui.dim(
-        h,
-        facts.delivery === undefined ? `platforms play at ${facts.platform}` : `delivered at ${facts.delivery}`,
-      ),
+      Tui.dim(h, facts.delivery === undefined ? `platforms play at ${facts.platform}` : `target ${facts.delivery}`),
     ),
     Tui.line(h).children(
       Tui.dim(h, "true peak "),
-      ...Tui.meter(h, truePeak, -24, 0, -1, span),
+      ...Tui.meter(h, truePeak, -24, 0, Meter.peakLimit, span),
       "  ",
       Tui.strong(h, palette.white, `${decibels(truePeak)} dBTP`),
       "  ",
-      truePeak > -1 ? warn(h) : done(h),
+      truePeak > Meter.peakLimit ? warn(h) : done(h),
       " ",
-      Tui.dim(h, "under −1 keeps AAC from clipping"),
+      Tui.dim(h, "check for peaks over −1 after encoding"),
     ),
     ...(facts.lines.length === 0
       ? []
