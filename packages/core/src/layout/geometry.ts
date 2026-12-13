@@ -8,7 +8,8 @@ import * as Metrics from "../text/metrics.ts"
 import { affineOf, compose, invert, type Affine } from "./affine.ts"
 import type * as Drawn from "./drawn.ts"
 import { MissingAsset, TextWithoutFontError } from "../assets/errors.ts"
-import { type Bounds, inspectLines, layoutText, textBounds } from "./text-lines.ts"
+import { strokeReach } from "./stroke.ts"
+import { type Bounds, inspectLines, layoutText, lineBounds, moves, textBounds } from "./text-lines.ts"
 
 export {
   affineOf,
@@ -23,6 +24,7 @@ export {
   type Affine,
 } from "./affine.ts"
 export type { Bounds }
+export { strokeReach }
 
 // Where a node is in its frame: the root, then a child's index, a mask's or an input's, at every
 // level down.
@@ -160,16 +162,6 @@ export interface Sight {
   readonly view: Bounds
 }
 
-/**
- * How far a stroke can reach past its path: half its width, out to a miter's tip at its limit (SVG's
- * default is 4), or a square cap's corner.
- */
-export const strokeReach = (stroke: Drawn.Stroke | undefined) => {
-  if (stroke === undefined) return 0
-  const mitered = stroke.join === undefined || stroke.join === "miter"
-  return (stroke.width / 2) * Math.max(Math.SQRT2, mitered ? (stroke.miterLimit ?? 4) : 1)
-}
-
 /** A shape with neither a fill nor a stroke: it paints nothing, nor casts a shadow. */
 export const unpainted = ({ fill, stroke }: Drawn.ShapeStyle) => fill === undefined && stroke === undefined
 
@@ -224,14 +216,17 @@ export const paintedText = (node: Drawn.Text, layout: ReturnType<typeof layoutTe
   const measured = inspectLines(node, fonts, layout)
   const ink = measured.reduce(
     (bounds, { ink, x, y }) => (ink === undefined ? bounds : hull(bounds, shift(ink, x, y))),
-    textBounds(node, layout),
+    lineBounds(node, layout),
   )
+  // Only stationary strokes expand the lines here. Each moving span carries its strokes through
+  // its own transform, without adding their unscaled widths to the whole paragraph.
+  const still = node.runs?.filter((run) => !moves(run))
   const reach = Math.max(
-    strokeReach(node.stroke),
+    still?.length === 0 ? 0 : strokeReach(node.stroke),
     strokeReach(node.box?.stroke),
-    ...(node.runs ?? []).map(({ box }) => strokeReach(box?.stroke)),
+    ...(still ?? []).map(({ box }) => strokeReach(box?.stroke)),
   )
-  return grow(ink, reach)
+  return textBounds(node, layout, grow(ink, reach))
 }
 
 /**

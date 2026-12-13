@@ -243,6 +243,42 @@ describe("Culling", () => {
     }).pipe(Effect.provide(services)),
   )
 
+  it.effect("keeps a scaled span when only the stroke of its glyphs or badge reaches into the frame", () =>
+    Effect.gen(function* () {
+      const { loaded, look } = yield* skia()
+      const stroke = { paint: white, width: 100, join: "round" } as const
+      for (const badge of [false, true]) {
+        const scene = frame(
+          Scene.Text({
+            at: { x: 520, y: 0 },
+            fontSize: 20,
+            text: "H",
+            fill: white,
+            ...(badge ? {} : { stroke }),
+            runs: [
+              {
+                text: "H",
+                transform: { scale: 10, origin: "start" },
+                ...(badge ? { box: { fill: white, stroke } } : {}),
+              },
+            ],
+          }),
+        )
+        const image = yield* look(scene)
+        expect(lit(image.pixels)).toBeGreaterThan(0)
+        const laid = Layout.lay(scene, loaded.fonts, new Map())
+        const text = laid.frame.root.children[1]
+        if (text?._tag !== "Text") return expect.fail("expected a label")
+        const first = image.inkColumns()[0] ?? 0
+        expect(Geometry.boundsOf(text, loaded.fonts)?.left).toBeLessThanOrEqual(first)
+        const ink = Geometry.paintedOf(text, loaded.fonts)
+        expect(Geometry.visible(frameSight, ink, 1)).toBeDefined()
+        const mask = Geometry.throughMask({ _tag: "Group", children: [], mask: [text] }, frameBox, loaded.fonts)
+        expect(mask?.left).toBeLessThanOrEqual(first)
+      }
+    }).pipe(Effect.provide(services)),
+  )
+
   it.effect("keeps an italic glyph when its ink reaches left of the line into the frame", () =>
     Effect.gen(function* () {
       const italic = new URL("../../../examples/cuadro/assets/fonts/IMFellEnglish-Italic.ttf", import.meta.url)

@@ -838,15 +838,9 @@ const sceneNodeOf = Effect.fnUntraced(function* (
         const split = splitRuns(laid.runs ?? [{ text: laid.text }], runs.length > 0 ? runs : [{ text: laid.text }])
         if (laid.cut !== undefined) {
           // Cut where the layout cut it, its "…" in the style of the letter before.
-          const kept = keptRuns(split, laid.cut)
-          return { ...fields, _tag: "Text", text: `${laid.text.slice(0, laid.cut)}…`, runs: kept }
+          return laidLabel(fields, `${laid.text.slice(0, laid.cut)}…`, keptRuns(split, laid.cut))
         }
-        return {
-          ...fields,
-          _tag: "Text",
-          text: laid.text,
-          ...(laid.runs !== undefined || styled ? { runs: split } : {}),
-        }
+        return laidLabel(fields, laid.text, laid.runs !== undefined || styled ? split : undefined)
       }
       const text = runs.map((run) => run.text).join("")
       if (Predicate.hasProperty(fields, "path") && fields.path !== undefined) {
@@ -883,6 +877,20 @@ const viewName = DrawnBy.viewName
 const spanPaint = new Set(["fill", "opacity", "translate", "transform", "blur", "id"])
 
 type TextRun = Record<string, unknown> & { readonly text: string }
+
+// A row or column gives a growing child its share, overriding its own size. Give that share to
+// a group so the paragraph inside keeps the exact width, alignment and baselines of Text.layout.
+const laidLabel = (fields: object, text: string, runs: ReadonlyArray<TextRun> | undefined) => {
+  const label = { _tag: "Text", text, ...(runs === undefined ? {} : { runs }) }
+  if (!Predicate.hasProperty(fields, "grow") || fields.grow === undefined) return { ...fields, ...label }
+  const entries: ReadonlyArray<readonly [string, unknown]> = Object.entries(fields)
+  const paragraph = (key: string) => key === "width" || Object.hasOwn(Scene.TextStyle.fields, key)
+  return {
+    ...Object.fromEntries(entries.filter(([key]) => !paragraph(key))),
+    _tag: "Group",
+    children: [{ ...Object.fromEntries(entries.filter(([key]) => paragraph(key))), ...label }],
+  }
+}
 
 /**
  * What a label drawn from `Text.layout` keeps of its layout: its text, its faces and sizes, and the
