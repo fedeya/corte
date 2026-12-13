@@ -1,3 +1,4 @@
+import * as Steps from "./internal/path-command.ts"
 import * as Effect from "effect/Effect"
 import * as Predicate from "effect/Predicate"
 import * as Result from "effect/Result"
@@ -8,6 +9,114 @@ import * as SvgPath from "./internal/path-data.ts"
 import * as Scene from "./scene.ts"
 import { profile } from "./internal/stroke.ts"
 import * as Regions from "./internal/path-region.ts"
+
+/**
+ * An absolute path command in the path's local coordinates. `M` moves, `L` draws a line, `Q`
+ * draws a quadratic, `C` draws a cubic, `A` draws an elliptical arc, and `Z` closes the contour.
+ * Use `Path.moveTo`, `Path.lineTo` and the curve constructors to build these tuples. Curve
+ * points are ordered as controls followed by the endpoint. An `A` has nonnegative `radiusX`
+ * and `radiusY`, axis rotation in degrees, a large-arc flag (`1` for the large arc), a sweep
+ * flag (`1` for clockwise), and the endpoint. A zero radius draws a line. Moving an endpoint
+ * reapplies SVG's radii correction if the ellipse needs to grow to reach it.
+ *
+ * @category models
+ */
+export const Command = Steps.numeric.command
+
+/** A path command with finite local coordinates. @category models */
+export type Command = typeof Command.Type
+
+/**
+ * Absolute commands beginning with a move. All coordinates must be finite. Use
+ * `LinkedCommands` when a point depends on layout.
+ *
+ * @category models
+ */
+export const Commands = Steps.numeric.commands
+export type Commands = typeof Commands.Type
+
+/**
+ * A step in a path drawn after layout. Each endpoint and control point can be a coordinate
+ * or a reference to a drawing's box. Decode fragments with `Schema.Array(Path.LinkedCommand)`.
+ *
+ * @category models
+ */
+export const LinkedCommand = Scene.LinkedPath.fields.commands.rest[0]
+export type LinkedCommand = typeof LinkedCommand.Type
+
+/**
+ * A complete path for `h.path.commands`, starting with a move. Coordinates are in the
+ * parent group's pixels. References resolve in that same space after layout.
+ *
+ * @category models
+ */
+export const LinkedCommands = Scene.LinkedPath.fields.commands
+export type LinkedCommands = typeof LinkedCommands.Type
+
+type Point = LinkedCommands[0][1]
+
+/**
+ * Start a contour at a coordinate or a reference to a laid-out box. The constructors build
+ * tuples without validation. `Path.fromCommands` checks coordinates when measuring a path,
+ * and `h.path.commands` checks the steps when building the scene.
+ *
+ * @category constructors
+ */
+export const moveTo = <To extends Point>(to: To) => ["M", to] as const
+
+/** Draw a straight segment to a point. @category constructors */
+export const lineTo = <To extends Point>(to: To) => ["L", to] as const
+
+/** Draw a quadratic Bézier curve with one control point. @category constructors */
+export const quadraticTo = <Control extends Point, To extends Point>({
+  control,
+  to,
+}: {
+  readonly control: Control
+  readonly to: To
+}) => ["Q", control, to] as const
+
+/** Draw a cubic Bézier curve with one control point at each end. @category constructors */
+export const cubicTo = <First extends Point, Second extends Point, To extends Point>({
+  control1,
+  control2,
+  to,
+}: {
+  readonly control1: First
+  readonly control2: Second
+  readonly to: To
+}) => ["C", control1, control2, to] as const
+
+/**
+ * Draw an elliptical arc to a point. Both radii must be nonnegative. A zero radius draws
+ * a line. The ellipse's axes rotate by `rotationDegrees`, which defaults to zero.
+ *
+ * @category constructors
+ */
+export const ellipticalArcTo = <To extends Point>({
+  to,
+  radiusX,
+  radiusY,
+  rotationDegrees = 0,
+  size,
+  direction,
+}: {
+  readonly to: To
+  readonly radiusX: number
+  readonly radiusY: number
+  readonly rotationDegrees?: number
+  readonly size: "small" | "large"
+  readonly direction: "clockwise" | "counterclockwise"
+}) => ["A", radiusX, radiusY, rotationDegrees, size === "large" ? 1 : 0, direction === "clockwise" ? 1 : 0, to] as const
+
+/** Close the contour and return to its starting point. @category constructors */
+export const closePath = () => ["Z"] as const
+
+/** Cubic segments for Geometry's contour schema. @internal @category models */
+export const CubicTo = Steps.numeric.cubic
+
+/** Serialize a measured path's coordinates as SVG path data. @internal @category geometry */
+export const writeCommands = (steps: Commands): string => Steps.write(steps)
 
 /**
  * A path that can be drawn or filled without measuring its curves again.

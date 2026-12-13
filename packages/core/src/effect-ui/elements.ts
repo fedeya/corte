@@ -620,7 +620,7 @@ class Ellipse<Msg, R = never> extends Leaf<Msg, R, ShapeStyleInput> {
  * (0, 0) to its outline's far edges; with one, it's stretched to its box.
  */
 type PathStyle = EffectsInput & Input<typeof Scene.PathStyle>
-type PathPoint = Scene.PathCommands[0][1]
+type PathPoint = VectorPath.LinkedCommands[0][1]
 
 class Path<Msg, R = never> extends Leaf<Msg, R, PathStyle> {
   declare readonly "~Tag"?: "path"
@@ -647,9 +647,9 @@ class LinkedPath<Msg, R = never> extends View.ElementBuilder<Msg, R> {
   declare readonly "~Tag"?: "linked-path"
   declare readonly "~With"?: LinkedPath<Msg, R | this["~Add"]>
   override readonly elementProps: Readonly<Record<string, unknown>>
-  private readonly pathCommands: Scene.PathCommands
+  private readonly pathCommands: VectorPath.LinkedCommands
 
-  constructor(commands: Scene.PathCommands, props: Readonly<Record<string, unknown>>) {
+  constructor(commands: VectorPath.LinkedCommands, props: Readonly<Record<string, unknown>>) {
     super("linked-path")
     this.pathCommands = [...commands]
     this.elementProps = { ...props, pathCommands: this.pathCommands }
@@ -661,38 +661,38 @@ class LinkedPath<Msg, R = never> extends View.ElementBuilder<Msg, R> {
 
   /** Starts another contour at `to`. */
   moveTo(to: PathPoint): this {
-    return this.append([Scene.PathCommand.MoveTo(to)])
+    return this.append([VectorPath.moveTo(to)])
   }
 
   /** Draws a straight segment to `to`. */
   lineTo(to: PathPoint): this {
-    return this.append([Scene.PathCommand.LineTo(to)])
+    return this.append([VectorPath.lineTo(to)])
   }
 
   /** Draws a quadratic Bézier curve with one control point. */
-  quadraticTo(curve: Parameters<typeof Scene.PathCommand.QuadraticTo>[0]): this {
-    return this.append([Scene.PathCommand.QuadraticTo(curve)])
+  quadraticTo(curve: Parameters<typeof VectorPath.quadraticTo>[0]): this {
+    return this.append([VectorPath.quadraticTo(curve)])
   }
 
   /** Draws a cubic Bézier curve with one control point at each end. */
-  cubicTo(curve: Parameters<typeof Scene.PathCommand.CubicTo>[0]): this {
-    return this.append([Scene.PathCommand.CubicTo(curve)])
+  cubicTo(curve: Parameters<typeof VectorPath.cubicTo>[0]): this {
+    return this.append([VectorPath.cubicTo(curve)])
   }
 
   /** Draws an elliptical arc to the endpoint, in the parent group's coordinates. */
-  ellipticalArcTo(arc: Parameters<typeof Scene.PathCommand.EllipticalArcTo>[0]): this {
-    return this.append([Scene.PathCommand.EllipticalArcTo(arc)])
+  ellipticalArcTo(arc: Parameters<typeof VectorPath.ellipticalArcTo>[0]): this {
+    return this.append([VectorPath.ellipticalArcTo(arc)])
   }
 
   /** Closes the current contour and returns its current point to the start. */
   closePath(): this {
-    return this.append([Scene.PathCommand.ClosePath()])
+    return this.append([VectorPath.closePath()])
   }
 
-  /** Continues this path with `Scene.PathCommand` values. An empty list leaves it as it is. */
-  append(commands: ReadonlyArray<Scene.PathCommand>): this {
+  /** Continues this path with `Path.LinkedCommand` values. An empty list leaves it as it is. */
+  append(commands: ReadonlyArray<VectorPath.LinkedCommand>): this {
     if (commands.length === 0) return this
-    const pathCommands: Scene.PathCommands = [...this.pathCommands, ...commands]
+    const pathCommands: VectorPath.LinkedCommands = [...this.pathCommands, ...commands]
     return Object.assign(this.prop("pathCommands", pathCommands), { pathCommands })
   }
 
@@ -729,9 +729,9 @@ class PathStart<Msg> extends View.ElementBuilder<Msg> {
     return this.source(path)
   }
   moveTo(to: PathPoint): LinkedPath<Msg> {
-    return this.commands([Scene.PathCommand.MoveTo(to)])
+    return this.commands([VectorPath.moveTo(to)])
   }
-  commands(commands: Scene.PathCommands): LinkedPath<Msg> {
+  commands(commands: VectorPath.LinkedCommands): LinkedPath<Msg> {
     const path = View.withFields(new LinkedPath<Msg>(commands, this.elementProps), { elementKey: this.elementKey })
     return this.elementProps["corte/tiles"] === undefined ? path : path.forward((node) => attachTiles(node))
   }
@@ -762,8 +762,8 @@ interface PathChoices<Msg, R = never> {
   d(path: string): Path<Msg, R>
   /** Starts a path in the parent group's coordinates after layout, taking no space in its layout. */
   moveTo(to: PathPoint): LinkedPath<Msg, R>
-  /** Draws a complete `Scene.PathCommands` list, starting with a move, after layout. */
-  commands(commands: Scene.PathCommands): LinkedPath<Msg, R>
+  /** Draws a complete `Path.LinkedCommands` list, starting with a move, after layout. */
+  commands(commands: VectorPath.LinkedCommands): LinkedPath<Msg, R>
   /** Identifies the box of a fitted SVG path. */
   id(id: string): PathWithoutSource<Msg, R>
   /** Places a fitted SVG path in a box. */

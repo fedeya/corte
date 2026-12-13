@@ -215,7 +215,25 @@ Start a path with `h.path.moveTo(point)`. Each point is an absolute `{ x, y }` o
 
 Use `h.path.source(svgPathData)` for a path with its own layout box. Pass the value of the SVG `d` attribute, such as `"M 0 0 L 100 50"`. Existing calls to `.d()` use the same setter, and the last call to either method sets the outline. Use `.geometry()` and `.id()` before or after giving the path its source, and `.viewBox()` after it. Both path forms take `.key()` and `.style()` before or after their data.
 
-Use `Scene.PathCommand` to create steps from data. Pass `waypoints.map(Scene.PathCommand.LineTo)` to `.append()` to continue from the current point. For a complete `Scene.PathCommands` list, begin with `Scene.PathCommand.MoveTo(start)` and pass it to `h.path.commands(...)`. `Schema.Array(Scene.PathCommand)` can decode imported fragments before you append them.
+Use the same steps to draw a route and move a marker along it. Start with `Path.moveTo` and pass the list to `h.path.commands`. With numeric coordinates, `Path.fromCommands` can measure it before layout.
+
+```ts
+import { Result } from "effect"
+import { Path, Video } from "corte-video"
+
+const stops = [{ x: 100, y: 20 }, { x: 200, y: 80 }]
+const steps: Path.Commands = [Path.moveTo({ x: 20, y: 80 }), ...stops.map(Path.lineTo)]
+const route = Result.getOrThrow(Path.fromCommands(steps))
+
+const Route = (h: Video.H, progress: number) =>
+  h.group.geometry({ width: 220, height: 100 }).children(
+    h.path.commands(steps).style({ stroke: { paint: "#BCB1FF", width: 3 } }),
+    h.ellipse.geometry({ at: Path.sample(route, progress).position, anchor: "center", width: 12, height: 12 })
+      .style({ fill: "#FFFAED" }),
+  )
+```
+
+To extend an existing path, use `.append(stops.map(Path.lineTo))`. The same constructors accept references from `Video.ref`, even for a curve's control points. Those paths need layout before their coordinates are known. Use `Path.LinkedCommands` to decode a complete list with references or `Schema.Array(Path.LinkedCommand)` to decode a fragment. Arc radii must be nonnegative. A zero radius draws a line.
 
 ## Frame a drawing or a piece of footage
 
@@ -375,7 +393,7 @@ const Bend = (h: Video.H, drop: number) => {
   const updated = steps.map((command): Path.Command => {
     if (command[0] !== "C") return command
     const [, firstHandle, secondHandle, to] = command
-    return ["C", firstHandle, { ...secondHandle, y: secondHandle.y + drop }, to]
+    return Path.cubicTo({ control1: firstHandle, control2: { ...secondHandle, y: secondHandle.y + drop }, to })
   })
   const edited = Result.getOrThrow(Path.fromCommands(updated))
   return h.path.source(edited).geometry({ width: 280, height: 200 })
@@ -383,7 +401,7 @@ const Bend = (h: Video.H, drop: number) => {
 }
 ```
 
-The list begins with a move. Each step has a letter and its arguments, such as `["L", { x: 120, y: 50 }]`. A `Z` closes the current contour and a new `M` starts another. The returned list and its points are immutable. Imported shorthand expands into explicit control points. These coordinates belong to the path's artwork. Use `Scene.PathCommand` and `h.path.commands(...)` for paths whose points depend on other elements after layout.
+The list begins with a move. Each step has a letter and its arguments, such as `["L", { x: 120, y: 50 }]`. A `Z` closes the current contour and a new `M` starts another. The returned list and its points are immutable. Imported shorthand expands into explicit control points. These coordinates belong to the path's artwork. Pass the steps directly to `h.path.commands` to draw in the parent group's coordinates, or pass the measured path to `h.path.source` for a separate layout box.
 
 ## Cut and offset filled shapes
 

@@ -1,24 +1,5 @@
-import * as Schema from "effect/Schema"
 import svgpath from "svgpath"
-
-const Point = Schema.Struct({ x: Schema.Finite, y: Schema.Finite })
-const MoveTo = Schema.Tuple([Schema.Literal("M"), Point])
-export const CubicTo = Schema.Tuple([Schema.Literal("C"), Point, Point, Point])
-const Radius = Schema.Finite.check(Schema.isGreaterThanOrEqualTo(0))
-const ArcFlag = Schema.Literals([0, 1])
-
-export const Command = Schema.Union([
-  MoveTo,
-  Schema.Tuple([Schema.Literal("L"), Point]),
-  Schema.Tuple([Schema.Literal("Q"), Point, Point]),
-  CubicTo,
-  Schema.Tuple([Schema.Literal("A"), Radius, Radius, Schema.Finite, ArcFlag, ArcFlag, Point]),
-  Schema.Tuple([Schema.Literal("Z")]),
-])
-export type Command = typeof Command.Type
-
-export const Commands = Schema.TupleWithRest(Schema.Tuple([MoveTo]), [Command])
-export type Commands = typeof Commands.Type
+import type { Command, Commands } from "@corte/core/Path"
 
 export const read = (svg: string): Commands | undefined => {
   const parsed = svgpath(svg)
@@ -86,8 +67,3 @@ export const freeze = (commands: Commands): Commands => {
   }
   return Object.freeze(commands)
 }
-
-export const write = (commands: Commands): string =>
-  commands
-    .map((command) => command.map((value) => (typeof value === "object" ? `${value.x} ${value.y}` : value)).join(" "))
-    .join(" ")

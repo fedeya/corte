@@ -10,9 +10,19 @@ import * as CommandData from "./internal/path-command.ts"
 import * as Curves from "./internal/path-curves.ts"
 import * as Geometry from "./internal/path-geometry.ts"
 import * as Scene from "@corte/core/Scene"
-import { GeometryError, toSvg, Drawing, type Region } from "@corte/core/Path"
+import { type Command, Commands, CubicTo, GeometryError, toSvg, Drawing, type Region } from "@corte/core/Path"
 
 export {
+  Command,
+  Commands,
+  LinkedCommand,
+  LinkedCommands,
+  moveTo,
+  lineTo,
+  quadraticTo,
+  cubicTo,
+  ellipticalArcTo,
+  closePath,
   type Drawing,
   GeometryError,
   Region,
@@ -80,28 +90,6 @@ export const Path: Schema.Codec<MeasuredPath, string> = Schema.String.pipe(
 export type Path = typeof Path.Type
 
 /**
- * An absolute path command in the path's local coordinates. `M` moves, `L` draws a line, `Q`
- * draws a quadratic, `C` draws a cubic, `A` draws an elliptical arc, and `Z` closes the contour.
- * Tuples follow the order used by `Scene.PathCommand`, with local point coordinates. Curve
- * points are ordered as controls followed by the endpoint. An `A` has nonnegative `radiusX`
- * and `radiusY`, axis rotation in degrees, a large-arc flag (`1` for the large arc), a sweep
- * flag (`1` for clockwise), and the endpoint. A zero radius draws a line. Moving an endpoint
- * reapplies SVG's radii correction if the ellipse needs to grow to reach it.
- *
- * @category models
- */
-export const Command = CommandData.Command
-
-/** A path command with finite local coordinates. @category models */
-export type Command = typeof Command.Type
-
-/** A list of absolute commands that starts with a move. @category models */
-export const Commands = CommandData.Commands
-
-/** Commands for one or more contours, starting with a move. @category models */
-export type Commands = typeof Commands.Type
-
-/**
  * The path's immutable commands in drawing order. Relative coordinates become absolute,
  * horizontal and vertical lines become `L`, and shorthand curves expand into independent
  * control points. When editing a smooth join, move both handles to keep that relationship.
@@ -145,7 +133,9 @@ const decodeCommands = Schema.decodeUnknownResult(
  *
  * const original = Schema.decodeSync(Path.Path)("M10 80 C40 20 120 20 150 80")
  * const steps = Path.commands(original).map((command): Path.Command =>
- *   command[0] === "C" ? ["C", command[1], { ...command[2], y: 45 }, command[3]] : command,
+ *   command[0] === "C"
+ *     ? Path.cubicTo({ control1: command[1], control2: { ...command[2], y: 45 }, to: command[3] })
+ *     : command,
  * )
  * const edited = Result.getOrThrow(Path.fromCommands(steps))
  * const halfway = Path.sample(edited, 0.5)
@@ -166,7 +156,7 @@ export const fromCommands = (steps: ReadonlyArray<Command>): Result.Result<Path,
 export const CubicContour = Schema.Struct({
   start: Scene.Translation,
   closed: Schema.Boolean,
-  curves: Schema.Array(CommandData.CubicTo),
+  curves: Schema.Array(CubicTo),
 })
 
 /** A contour expressed entirely in cubic Bézier curves. @category models */

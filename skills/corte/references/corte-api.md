@@ -249,8 +249,8 @@ size is as big as nothing. Bare text goes only in an `h.label`.
 
 Give a target `.id(ref.id)` where `ref = Video.ref(h.id("target"))`. Use `ref.point({ x: "end", y: "center" })`
 as a path endpoint or as `geometry({ at })` to attach an element outside its group's flow. Use
-`h.path.moveTo(start).append(waypoints.map(Scene.PathCommand.LineTo))` to add generated steps
-to a path. Pass a complete `Scene.PathCommands` list beginning with `Scene.PathCommand.MoveTo(start)`
+`h.path.moveTo(start).append(waypoints.map(Path.lineTo))` to add generated steps
+to a path. Pass a complete `Path.LinkedCommands` list beginning with `Path.moveTo(start)`
 to `h.path.commands(...)`. To verify where a path landed, read `path.d` and `path.transform` in
 `corte inspect --json`.
 
@@ -287,7 +287,9 @@ of a measurable edge, and `Path.toSvg(region)` can supply `clip: { d }`.
 `Path.commands(path)` gives absolute, immutable `M`, `L`, `Q`, `C`, `A` and `Z` steps. Edit or
 generate these steps in local coordinates and pass them to `Path.fromCommands(steps)`. Its `Result`
 gives a measured path for `h.path.source`, `Path.sample` and `Path.trim`. The list must start
-with `M` and draw a positive finite length. Use `Scene.PathCommand` for points that reference layout.
+with `M` and draw a positive finite length. Use the same constructors for drawing and measuring.
+A `Path.Commands` list of numeric points works for both. References to layout, even in curve
+controls, require `h.path.commands`. Both forms require nonnegative arc radii.
 
 Every node's style also takes, applied to it and its children after layout: `opacity`,
 `translate: { x, y }`, `transform: { scale, scaleX, scaleY, skewX, skewY, rotation, origin }`

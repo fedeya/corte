@@ -1,4 +1,4 @@
-import type { Command } from "./path-command.ts"
+import type { Command } from "@corte/core/Path"
 
 export interface Point {
   readonly x: number

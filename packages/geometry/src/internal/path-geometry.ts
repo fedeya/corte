@@ -1,5 +1,6 @@
 import * as Cause from "effect/Cause"
-import * as Commands from "./path-command.ts"
+import { freeze } from "./path-command.ts"
+import { type Command, type Commands, writeCommands } from "@corte/core/Path"
 import * as Curves from "./path-curves.ts"
 
 interface Contour {
@@ -24,14 +25,14 @@ interface MeasuredContour {
 
 export interface Geometry {
   readonly svg: string
-  readonly commands: Commands.Commands
+  readonly commands: Commands
   readonly length: number
   readonly contours: ReadonlyArray<MeasuredContour>
   readonly curves: ReadonlyArray<MeasuredCurve>
   readonly last: MeasuredCurve
 }
 
-export const readContours = (commands: Commands.Commands): ReadonlyArray<Contour> => {
+export const readContours = (commands: Commands): ReadonlyArray<Contour> => {
   const contours: Array<Contour> = []
   let at = { x: 0, y: 0 }
   let start = at
@@ -81,7 +82,7 @@ export const readContours = (commands: Commands.Commands): ReadonlyArray<Contour
   return contours
 }
 
-const contourCommands = ({ curves, closed }: Contour): Array<Commands.Command> => {
+const contourCommands = ({ curves, closed }: Contour): Array<Command> => {
   // Represent the last line of a closed contour by Z so its join stays closed.
   const commands = (closed ? curves.slice(0, -1) : curves).map(Curves.command)
   if (closed) commands.push(["Z"])
@@ -90,7 +91,7 @@ const contourCommands = ({ curves, closed }: Contour): Array<Commands.Command> =
 
 const measure = (
   contours: ReadonlyArray<Contour>,
-  source?: { readonly svg?: string; readonly commands: Commands.Commands },
+  source?: { readonly svg?: string; readonly commands: Commands },
 ): Geometry | undefined => {
   const first = contours[0]
   if (first === undefined) return undefined
@@ -116,15 +117,15 @@ const measure = (
     measured.push({ contour, curves, from, to: distance })
   }
   if (last === undefined) return undefined
-  const commands = Commands.freeze(
+  const commands = freeze(
     source?.commands ?? [
       ["M", first.start],
       ...contourCommands(first),
-      ...contours.slice(1).flatMap((contour): Commands.Commands => [["M", contour.start], ...contourCommands(contour)]),
+      ...contours.slice(1).flatMap((contour): Commands => [["M", contour.start], ...contourCommands(contour)]),
     ],
   )
   return {
-    svg: source?.svg ?? Commands.write(commands),
+    svg: source?.svg ?? writeCommands(commands),
     commands,
     length: distance,
     contours: measured,
@@ -133,7 +134,7 @@ const measure = (
   }
 }
 
-export const read = (commands: Commands.Commands, svg?: string): Geometry | undefined =>
+export const read = (commands: Commands, svg?: string): Geometry | undefined =>
   measure(readContours(commands), { commands, ...(svg === undefined ? {} : { svg }) })
 
 export const at = (path: Geometry, distance: number) => {
