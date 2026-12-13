@@ -117,3 +117,87 @@ export class FontDownloadError extends Schema.TaggedError<FontDownloadError>("co
       : `Google doesn't serve the font "${this.asset}" (${face}): ${this.url} answered ${this.status}. Pick a weight and style its family has, or declare a file with Assets.font`
   }
 }
+
+export const FontNames = Schema.Struct({
+  full: Schema.optionalKey(Schema.String),
+  postscript: Schema.optionalKey(Schema.String),
+})
+export type FontNames = typeof FontNames.Type
+
+/** Why font bytes can't be read. */
+export const Problem = Schema.Literals(["Malformed", "MissingTables", "NoFamilyName", "NoCharacterMap", "NoCharacters"])
+export type Problem = typeof Problem.Type
+
+export const describeProblem = (problem: Problem): string => {
+  switch (problem) {
+    case "Malformed":
+      return "its tables are truncated or malformed"
+    case "MissingTables":
+      return "it lacks one of the head, hhea, hmtx, cmap or name tables"
+    case "NoFamilyName":
+      return "it has no family name"
+    case "NoCharacterMap":
+      return "it has no Unicode character map"
+    case "NoCharacters":
+      return "it maps none of the characters text is measured with"
+  }
+}
+
+/**
+ * A declared font file isn't a font corte can read: `problem` says what's wrong with it.
+ *
+ * @category errors
+ */
+export class NotAFontError extends Schema.TaggedError<NotAFontError>("corte/Assets/NotAFontError")("NotAFontError", {
+  asset: Schema.String,
+  path: Schema.String,
+  problem: Problem,
+}) {
+  override get message(): string {
+    return `"${this.asset}" is not a font corte can read (${describeProblem(this.problem)}): ${this.path}`
+  }
+}
+
+/**
+ * corte couldn't write the font it made from a declared one (a WOFF or WOFF2 unwrapped, a
+ * collection's face cut out) into its cache: `$CORTE_CACHE`, else `$XDG_CACHE_HOME/corte`, else
+ * `~/.cache/corte`. The font itself is fine.
+ *
+ * @category errors
+ */
+export class CacheUnwritableError extends Schema.TaggedError<CacheUnwritableError>("corte/Assets/CacheUnwritableError")(
+  "CacheUnwritableError",
+  { asset: Schema.String, path: Schema.optionalKey(Schema.String), cause: Schema.Defect() },
+) {
+  override get message(): string {
+    const where = this.path === undefined ? "" : ` (${this.path})`
+    return `corte couldn't write the font "${this.asset}" into its cache${where}: set CORTE_CACHE to a folder it can write to`
+  }
+}
+
+/**
+ * A declared font file doesn't hold the face asked for: a collection of faces (TTC, OTC) declared
+ * without `face`, which says which of them to use, or a `face` the file holds no face by. `faces`
+ * lists the faces it holds, by their full and PostScript names.
+ *
+ * @category errors
+ */
+export class FaceNotFoundError extends Schema.TaggedError<FaceNotFoundError>("corte/Assets/FaceNotFoundError")(
+  "FaceNotFoundError",
+  {
+    asset: Schema.String,
+    path: Schema.String,
+    face: Schema.optionalKey(Schema.String),
+    faces: Schema.Array(Schema.Struct({ full: Schema.String, postscript: Schema.optionalKey(Schema.String) })),
+  },
+) {
+  override get message(): string {
+    const faces = this.faces
+      .map(({ full, postscript }) => (postscript === undefined ? `"${full}"` : `"${full}" (${postscript})`))
+      .join(", ")
+    const first = this.faces[0]?.full ?? "…"
+    return this.face === undefined
+      ? `"${this.asset}" is a collection of ${this.faces.length} faces, ${this.path}: say which with Assets.font("${this.asset}", file, { face: "${first}" }), by its full or PostScript name. Its faces: ${faces}`
+      : `"${this.asset}" asks for the face "${this.face}", which ${this.path} doesn't hold. Its faces, by full and PostScript name: ${faces}`
+  }
+}

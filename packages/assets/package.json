@@ -16,10 +16,12 @@
   },
   "dependencies": {
     "@corte/runtime": "workspace:*",
-    "effect": "4.2.0"
+    "effect": "4.2.0",
+    "wawoff2": "2.0.1"
   },
   "devDependencies": {
     "@effect/platform-bun": "4.2.0",
+    "@types/wawoff2": "1.0.2",
     "oxfmt": "0.81.0"
   }
 }
