@@ -12,7 +12,7 @@ import type * as Schema from "effect/Schema"
 import type * as Space from "../space.ts"
 import type * as Pixels from "../pixels.ts"
 import * as Sources from "../internal/sources.ts"
-import type { Drawn } from "./elements.ts"
+import type { NonText } from "./elements.ts"
 import type { ViewReads } from "./vocabulary.ts"
 import { stateless } from "./stateless.ts"
 import type * as Types from "effect/Types"
@@ -66,8 +66,8 @@ export class Entry<T extends Catalog, K extends Kind, R = never, Clock extends b
     readonly clock: Clock
   }
   readonly [owner]: Binding
-  readonly [content]: Drawn<unknown, unknown>
-  constructor(binding: Binding, drawn: Drawn<unknown, unknown>) {
+  readonly [content]: NonText<unknown, unknown>
+  constructor(binding: Binding, drawn: NonText<unknown, unknown>) {
     this[owner] = binding
     this[content] = drawn
   }
@@ -367,7 +367,7 @@ export const catalog = <T extends Catalog>(
     view: <P, SR extends ViewReads, Sl extends string, C extends Entry<T, Kind, unknown, boolean>>(
       options: Options<T, P, SR, Sl, C>,
     ) => {
-      const mount = stateless<Elements<T>, string, P, string, SR, Drawn<unknown, unknown>>(component, {
+      const mount = stateless(component, {
         ...options,
         view: (h: Component.ViewHelper<P, never, Elements<T>, Empty, string, SR>) => {
           const slots = slotEntries<Sl, T>(options.slots ?? [], h.slots, binding)

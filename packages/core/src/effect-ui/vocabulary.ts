@@ -1,19 +1,13 @@
-import { checked } from "./component.ts"
-import type * as Children from "./content.ts"
 import type * as Component from "effect/ui/Component"
 import type * as View from "effect/ui/View"
 import type * as Schema from "effect/Schema"
 import { stateless } from "./stateless.ts"
 import type * as Scene from "../scene.ts"
-import { component as define, type Drawn, type DrawnInput, type Elements } from "./elements.ts"
+import { component, type Drawn, type Elements, type NonText } from "./elements.ts"
 import type { Provided } from "./shared.ts"
 
-/** Defines a video component with a Model and messages, such as one that replays recorded edits.
- * @category views
- */
-export const component = checked(define)
-
 export {
+  component,
   type Drawn,
   type DrawnInput,
   type Elements,
@@ -94,26 +88,12 @@ export const ref = (id: string): DrawingRef => {
 }
 
 /**
- * A drawing that can stand on its own. For helpers returning a span or mask, leave the result
- * inferred so the caller knows which parent it needs. A drawing may read time, size and fonts.
+ * A drawing that can stand on its own. Let helpers returning a span or a mask infer their
+ * result so callers can place it inside a label or group. A drawing may read time, size and fonts.
  *
  * @category views
  */
 export type Content<Msg = never, R = Provided> = Drawn<Msg, R>
-
-/**
- * What a group or layer takes, including masks, holes and arrays. Use it as a constraint
- * to keep the requirements of the supplied child.
- *
- * ```ts
- * import { Video } from "corte-video"
- *
- * const Frame = <M, C extends Video.GroupChild<M>>(h: Video.H<M>, child: C) => h.group(child)
- * ```
- *
- * @category views
- */
-export type GroupChild<Msg = never> = DrawnInput<Msg, Children.GroupItem>
 
 /**
  * What a view reads, by the name `h.reads` has it: an owner, or `{ owner, optional }`. A view has no
@@ -162,15 +142,12 @@ type ViewHelper<Props, Sl extends string, SR extends ViewReads> = Component.View
   Empty,
   Sl,
   SR
-> &
-  Children.Slots<Sl>
+>
 
 /**
  * A video component without state. Read its decoded `h.props` and shared values, such as
  * `h.reads.time` with `reads: { time: Video.Time }`. To let the parent supply part of the drawing,
- * declare `slots: ["body"]` and place `h.slots.body` in the view. The parent of the slot determines
- * what its caller can pass. A label takes text and spans, a span takes text, a group or layer
- * takes drawings and masks, and a mask takes drawings.
+ * declare `slots: ["body"]` and place `h.slots.body` in the view.
  *
  * ```ts
  * import { Animation, Video } from "corte-video"
@@ -197,7 +174,7 @@ export const view = <
   Props = Empty,
   const SR extends ViewReads = Empty,
   const Sl extends string = never,
-  C extends Drawn<never, unknown> = Drawn<never>,
+  C extends NonText<never, unknown> = Drawn<never>,
 >(
   options: ViewDefinition<Name, Props, Sl> & {
     /** The props, when the view takes any. */
@@ -205,10 +182,19 @@ export const view = <
     /** The owners it reads, by the name `h.reads` has them: `{ time: Video.Time, fonts: Video.Fonts }`. */
     readonly reads?: SR | undefined
     readonly view: (h: ViewHelper<NoInfer<Props>, NoInfer<Sl>, NoInfer<SR>>) => C
-  } & Children.Root<C> &
-    (Empty extends NoInfer<Props> ? unknown : { readonly props: Schema.Codec<Props, unknown> }) &
+  } & (Empty extends NoInfer<Props> ? unknown : { readonly props: Schema.Codec<Props, unknown> }) &
     (Empty extends NoInfer<SR> ? unknown : { readonly reads: SR }) &
     ([NoInfer<Sl>] extends [never] ? unknown : { readonly slots: ReadonlyArray<Sl> }),
-): Children.Mounted<Name, Props, View.Requirements<C> | Component.SharedRequirements<SR>, Elements, Sl> => {
-  return stateless(define, options)
+): Component.Component<
+  Name,
+  Props,
+  Empty,
+  never,
+  never,
+  View.Requirements<C> | Component.SharedRequirements<SR>,
+  Elements,
+  Empty,
+  Sl
+> => {
+  return stateless(component, options)
 }

@@ -1,11 +1,19 @@
-import type * as Content from "./content.ts"
 import { Time, TimeAt, Shutter, decodeShutter, type ShutterOptions } from "./samples.ts"
 import * as Component from "effect/ui/Component"
 import type * as View from "effect/ui/View"
 import * as Schema from "effect/Schema"
 import * as Clock from "../internal/clock.ts"
 import * as Metrics from "../text/metrics.ts"
-import { component, type Drawn, type Group, type H, type Size, SizeProvider, measured } from "./elements.ts"
+import {
+  component,
+  type Drawn,
+  type Group,
+  type H,
+  type NonText,
+  type Size,
+  SizeProvider,
+  measured,
+} from "./elements.ts"
 
 export { Size, SizeProvider, SizeSchema } from "./elements.ts"
 export { type Edge, frame, makeNow, Now, posterize, since, type Window, within } from "../internal/clock.ts"
@@ -110,16 +118,16 @@ export { type Rooms, RoomsProvider, roomPrefix } from "./elements.ts"
  *
  * @category layout
  */
-export function room<Msg, R extends Content.Drawing = never>(
+export function room<Msg, R = never>(
   h: H<Msg>,
   draw: (room: Size) => Drawn<Msg, R>,
 ): View.Child<Msg, Exclude<R, Component.Shared<"SizeProvider">>>
-export function room<Msg, R extends Content.Drawing = never>(
+export function room<Msg, R = never>(
   h: H<Msg>,
   options: { readonly key: string },
   draw: (room: Size) => Drawn<Msg, R>,
 ): View.Child<Msg, Exclude<R, Component.Shared<"SizeProvider">>>
-export function room<Msg, R extends Content.Drawing = never>(
+export function room<Msg, R = never>(
   h: H<Msg>,
   ...args: [(room: Size) => Drawn<Msg, R>] | [{ readonly key: string }, (room: Size) => Drawn<Msg, R>]
 ): View.Child<Msg, Exclude<R, Component.Shared<"SizeProvider">>> {
@@ -182,20 +190,20 @@ export const FontsProvider = component({
  *
  * @category timing
  */
-export function during<Msg, R extends Content.GroupItem = never>(
+export function during<Msg, R = never>(
   h: H<Msg>,
   window: Clock.Window & { readonly key?: string },
-  draw: (now: Now) => Drawn<Msg, R>,
+  draw: (now: Now) => NonText<Msg, R>,
 ): View.Child<Msg, Exclude<R, Timed> | Timed>
-export function during<Msg, const W extends object, R extends Content.GroupItem = never>(
+export function during<Msg, const W extends object, R = never>(
   h: H<Msg>,
   window: W & { readonly key?: string } & NoInfer<Clock.Checked<W, "key">>,
-  draw: (now: Now) => Drawn<Msg, R>,
+  draw: (now: Now) => NonText<Msg, R>,
 ): View.Child<Msg, Exclude<R, Timed> | Timed>
-export function during<Msg, R extends Content.GroupItem = never>(
+export function during<Msg, R = never>(
   h: H<Msg>,
   window: Clock.Written & { readonly key?: string },
-  draw: (now: Now) => Drawn<Msg, R>,
+  draw: (now: Now) => NonText<Msg, R>,
 ): View.Child<Msg, Exclude<R, Timed> | Timed> {
   const read = Clock.read(window)
   return TimeStretch(h, {
@@ -246,24 +254,24 @@ const keyOf = (window: { readonly key?: unknown }, kind: string, read: Clock.Rea
 export function at<Msg, R = never>(
   h: H<Msg>,
   options: { readonly key?: string; readonly now: Now },
-  draw: (now: Now) => Drawn<Msg, R>,
+  draw: (now: Now) => NonText<Msg, R>,
 ): View.Child<Msg, Exclude<R, Timed>>
 export function at<Msg, R = never>(
   h: H<Msg>,
   options: Clock.Window & { readonly key?: string; readonly age?: number },
-  draw: (now: Now) => Drawn<Msg, R>,
+  draw: (now: Now) => NonText<Msg, R>,
 ): View.Child<Msg, Exclude<R, Timed> | Timed>
 export function at<Msg, const W extends object, R = never>(
   h: H<Msg>,
   options: W & { readonly key?: string; readonly age?: number } & NoInfer<Clock.Checked<W, "key" | "age">>,
-  draw: (now: Now) => Drawn<Msg, R>,
+  draw: (now: Now) => NonText<Msg, R>,
 ): View.Child<Msg, Exclude<R, Timed> | Timed>
 export function at<Msg, R = never>(
   h: H<Msg>,
   options:
     | (Clock.Written & { readonly key?: string; readonly age?: number })
     | { readonly key?: string; readonly now: Now },
-  draw: (now: Now) => Drawn<Msg, R>,
+  draw: (now: Now) => NonText<Msg, R>,
 ): View.Child<Msg, Exclude<R, Timed> | Timed> {
   if ("now" in options) {
     const now = Clock.checked(options.now, "Video.at")
@@ -309,7 +317,7 @@ export function at<Msg, R = never>(
  *
  * @category timing
  */
-export const shutter = <Msg, R extends Content.Drawing = never>(
+export const shutter = <Msg, R = never>(
   h: H<Msg>,
   {
     key,
@@ -370,7 +378,7 @@ export const shutter = <Msg, R extends Content.Drawing = never>(
  *
  * @category layout
  */
-export const sized = <Msg, R extends Content.Drawing = never>(
+export const sized = <Msg, R = never>(
   h: H<Msg>,
   size: Size & { readonly key?: string | undefined },
   draw: (size: Size) => Drawn<Msg, R>,
