@@ -2,8 +2,7 @@ import { GpuError } from "./gpu.ts"
 import * as Schema from "effect/Schema"
 import { FfmpegUnavailableError } from "./ffmpeg.ts"
 
-// Space's errors live apart from it, so a source of pixels can name them by type: Space imports
-// Pixels, and this module imports neither.
+// Mesh readers and pixel sources share these failures without loading the spatial renderer.
 
 // Why a mesh or a texture can't be read: each reason says what was wrong with the file.
 

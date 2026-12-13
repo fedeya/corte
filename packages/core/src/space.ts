@@ -3,14 +3,13 @@ import { PlaneShape, SolidShape, Positive, NonNegative, Vector } from "@corte/sh
 import * as Deform from "./deform.ts"
 import { Live } from "./internal/space-resources.ts"
 import * as Copies from "./internal/instances.ts"
-import type * as Effect from "effect/Effect"
+import * as Effect from "effect/Effect"
 import type * as FileSystem from "effect/FileSystem"
 import type * as Path from "effect/Path"
 import * as Result from "effect/Result"
 import * as Schema from "effect/Schema"
-import type { SpaceError } from "./internal/space-errors.ts"
+import { MeshUnreadableError, SpaceError } from "./internal/space-errors.ts"
 import type * as Spatial from "./effect-ui/space.ts"
-import { load } from "./internal/space-source.ts"
 import * as M from "./internal/space-math.ts"
 import { materialOver, runsOf, surfaceOf } from "./internal/space-surfaces.ts"
 import { Color as Tint, Opaque as Color } from "./internal/color.ts"
@@ -415,7 +414,12 @@ export const file = (path: string | URL, options: { readonly size?: number | und
  *
  * @category mesh files
  */
-export const read = (file: MeshFile): Effect.Effect<Mesh, SpaceError, FileSystem.FileSystem | Path.Path> => load(file)
+export const read = (file: MeshFile): Effect.Effect<Mesh, SpaceError, FileSystem.FileSystem | Path.Path> =>
+  // Load the mesh decoders only when a film reads a file.
+  Effect.tryPromise({
+    try: () => import("./internal/mesh-files.ts"),
+    catch: (cause) => new SpaceError({ reason: new MeshUnreadableError({ path: String(file.path), cause }) }),
+  }).pipe(Effect.flatMap((files) => files.load(file)))
 
 // Textures: pictures painted over meshes by their texture coordinates.
 

@@ -7,7 +7,7 @@ import * as SvgPath from "@corte/shapes/SvgPath"
 import * as Metrics from "../text/metrics.ts"
 import { affineOf, compose, invert, type Affine } from "./affine.ts"
 import type * as Drawn from "./drawn.ts"
-import { MissingAsset, TextWithoutFontError } from "./rasterizer.ts"
+import { MissingAsset, TextWithoutFontError } from "./asset-errors.ts"
 import { type Bounds, inspectLines, layoutText, textBounds } from "./text-lines.ts"
 
 export {

@@ -93,6 +93,8 @@ export default defineConfig({
   ],
   rules: {
     ...effectRules,
+    // Keep module initialization independent of import order. Type-only imports are erased.
+    "import/no-cycle": "error",
     // Effect turns these off for its own internals; corte keeps them, as an agent's most common
     // shortcuts past the type checker. Where one has to give, a comment on the line says why.
     "typescript/no-explicit-any": "error",

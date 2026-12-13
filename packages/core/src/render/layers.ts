@@ -15,7 +15,7 @@ import * as Pixels from "../pixels.ts"
 import type * as Metrics from "../text/metrics.ts"
 import * as Drawn from "./drawn.ts"
 import * as Geometry from "./geometry.ts"
-import { MissingAsset, TextWithoutFontError } from "./rasterizer.ts"
+import { MissingAsset, TextWithoutFontError } from "./asset-errors.ts"
 import { layoutText } from "./text-lines.ts"
 
 /**

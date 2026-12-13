@@ -12,10 +12,6 @@ import * as Stream from "effect/Stream"
 import * as ChildProcess from "effect/process/ChildProcess"
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner"
 import {
-  type Canvas,
-  type DrawError,
-  type Encoded,
-  type Part,
   PartError,
   ProcessFailedError,
   ProcessKilledError,
@@ -23,10 +19,16 @@ import {
   ProcessNotStartedError,
   RasterError,
   RasterFailedError,
-  type Recordable,
-  type Recorded,
-  type RecordOptions,
-  type Thumbnail,
+} from "../render/raster-errors.ts"
+import type {
+  Canvas,
+  DrawError,
+  Encoded,
+  Part,
+  Recordable,
+  Recorded,
+  RecordOptions,
+  Thumbnail,
 } from "../render/rasterizer.ts"
 import { FrameIndex } from "./frame.ts"
 import * as Yuv from "./yuv.ts"
