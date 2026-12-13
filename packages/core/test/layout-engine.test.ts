@@ -467,6 +467,32 @@ it.effect("cuts text at maxLines with an ellipsis, and says what it lost", () =>
   }).pipe(Effect.provide(services)),
 )
 
+it.effect("reports only the final layout of a wrapping row, once per occurrence of a reused child", () =>
+  Effect.gen(function* () {
+    const label = Scene.Text({
+      text: "first second third fourth",
+      fontSize: 18,
+      fill: "#FFFFFF",
+      maxWidth: 100,
+      maxLines: 1,
+    })
+    const grid = Scene.Group({ layout: { direction: "grid", columns: 2 }, children: [rect({ width: 5, height: 7 })] })
+    // Both grids are measured without a width. Only the growing one gets a width when placed.
+    // The two labels keep their measured sizes and each should report its own cut.
+    const row = Scene.Group({
+      layout: { direction: "row", wrap: true },
+      width: 340,
+      children: [label, { ...grid, grow: 1 }, label, grid],
+    })
+    const { found, problems } = yield* laidOut(row)
+    expect(found).toEqual([
+      ["cut", "r.0.0"],
+      ["cut", "r.0.2"],
+    ])
+    expect(problems).toEqual([["GridWithoutWidth", "r.0.3"]])
+  }).pipe(Effect.provide(services)),
+)
+
 it.effect("says what has no say where it is, and an aspect its room couldn't keep", () =>
   Effect.gen(function* () {
     const ignored = yield* laidOut(rect({ grow: 1, width: 10, height: 10 }))
