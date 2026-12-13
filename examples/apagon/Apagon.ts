@@ -6,10 +6,12 @@ import { Effect, Schema } from "effect"
 
 const video = { width: 1920, height: 1080, fps: 30 }
 const mono = Assets.font("JetBrains Mono", new URL("../cuadro/assets/fonts/JetBrainsMono-Medium.ttf", import.meta.url))
-const commandKeys = [0.23, 0.34, 0.44, 0.56, 0.7, 0.78, 0.9]
+const floors = 25
+const offices = 40
+const commandKeys = [7, 10, 13, 17, 21, 23, 27].map((frame) => frame / video.fps)
 const run = 1.2
 const select = 8.2
-const keys = [8.8, 8.93, 9.1, 9.33, 9.47, 9.67]
+const keys = [264, 268, 273, 280, 284, 290].map((frame) => frame / video.fps)
 const cut = 10.6
 const length = 15
 const result = cut + 1.3
@@ -27,7 +29,7 @@ const Terminal = (h: Video.H, t: number) => {
   const warm = "#ff8a51"
   const paper = "#fff0c9"
   const ice = "#a5dfde"
-  const errors = Math.round(1000 * ramp((t - run - 0.15) / 1.95) ** 2)
+  const errors = Math.round(floors * offices * ramp((t - run - 0.15) / 1.95) ** 2)
   const command = commandKeys.filter((at) => t >= at).length
   const scroll = ease((t - 1.12) / 0.29)
   const typing = keys.filter((at) => t >= at).length
@@ -47,9 +49,9 @@ const Terminal = (h: Video.H, t: number) => {
       t < 5 &&
         Array.from({ length: Math.min(8, errors) }, (_, i) => {
           const n = Math.max(0, errors - 8) + i
-          const file = String(25 - Math.floor(n / 40)).padStart(2, "0")
+          const file = String(floors - Math.floor(n / offices)).padStart(2, "0")
           return line(255 + 30 * i, 17.5, warm, -356).children(
-            h.span.style({ fill: "#b6cacc" }).children(`piso-${file}.ts:${String(10 + (n % 40))}   `),
+            h.span.style({ fill: "#b6cacc" }).children(`piso-${file}.ts:${String(10 + (n % offices))}   `),
             "error TS2322",
             h.span.style({ fill: "#ffbe88" }).children("  'number' no se puede asignar a 'string'"),
           )
@@ -152,7 +154,7 @@ float3 city(float2 p) {
   return sky;
 }
 
-// A single bay. One light per diagnostic. Shade, blinds, computer, chair and people
+// A single bay. One light per diagnostic. Shade, blinds, computer and people
 // vary independently, but the breaker feeds every floor at once.
 float3 office(float2 q,float2 id,float on) {
   float seed=hash(id), row=hash(float2(id.y,12.));
@@ -188,14 +190,19 @@ float3 tower(float2 p) {
   float3 c=ink;
   float2 pos=float2(p.x+520.,p.y-144.);
   if(pos.y>=510.) pos.y-=150.;
-  float2 id=floor(pos/float2(26,30));
-  float2 q=pos-id*float2(26,30);
+  float2 bay=float2(1040./${offices}.,30.);
+  float2 id=floor(pos/bay);
+  float2 q=pos-id*bay;
   bool sign=p.y>=504. && p.y<654.;
   float start=3.42+.055*abs(id.x-19.5)+.084*abs(id.y-8.)+.42*hash(id);
   float on=power*smoothstep(start,start+.24,t);
-  if(!sign && abs(p.x)<520. && p.y>=144.) {
+  if(!sign && abs(p.x)<520. && id.y>=0. && id.y<${floors}.) {
     c=mix(ink,office(q,id,on),reveal);
     c*=1.-.48*box(float2(fract(pos.x/130.)*130.,0.),1.6,1.);
+  }
+  if(id.y>=${floors}.) {
+    c+=float3(.038,.055,.067)*box(float2(0,pos.y-${floors}.*bay.y-2.),535.,1.);
+    c+=float3(.011,.019,.023)*step(.32,fract(pos.x/13.));
   }
   if(sign) {
     c+=float3(.012,.024,.033)*reveal;
@@ -246,7 +253,7 @@ half4 main(float2 xy) {
   pole=max(pole,edge(abs(f.y-943.+.00015*(f.x+350.)*(f.x+350.))-3.));
   pole=max(pole,box(f-float2(716,923),105.,66.));
   c=mix(c,ink*.53,pole*reveal);
-  // Fine rain catches the light, changing speed with distance.
+  // Fine rain catches the light.
   float2 streaks=float2(p.x+.25*p.y+t*24.,p.y-t*510.);
   float2 cell=floor(streaks/float2(22,61));
   float2 rain=fract(streaks/float2(22,61))-float2(hash(cell),hash(cell+12.));
