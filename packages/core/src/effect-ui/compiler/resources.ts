@@ -105,6 +105,27 @@ export class WorldResources {
     return Effect.succeed(value.name)
   }
 
+  // Cameras and lamps may be the only uses of an animated model in the world.
+  selectedModel(model: Readonly<Record<string, unknown>>, at: string) {
+    return Effect.map(this.ref(model["mesh"], "mesh", at), (mesh) => ({
+      mesh,
+      ...("animation" in model ? { animation: model["animation"] } : {}),
+      ...("nodes" in model ? { nodes: model["nodes"] } : {}),
+    }))
+  }
+
+  // The main camera and shader passes resolve imported lenses in the same resource scope.
+  camera(value: unknown, at: string) {
+    const selected = Predicate.isObject(value) ? value : {}
+    if (!("model" in selected)) return Effect.succeed(selected)
+    const model = Predicate.isObject(selected["model"]) ? selected["model"] : {}
+    return Effect.map(this.selectedModel(model, at), (source) => ({
+      ...source,
+      node: selected["node"],
+      placements: selected["placements"],
+    }))
+  }
+
   // A single drawing can change between shutter samples. Only reuse across
   // samples when the two captures draw the same thing.
   beginSample() {

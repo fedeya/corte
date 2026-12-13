@@ -1,4 +1,5 @@
 import * as V from "@corte/runtime/Vector"
+import * as Pass from "./pass.ts"
 import * as Shader from "./shader.ts"
 import { blend, type MorphGeometry as Morph } from "@corte/assets/internal/mesh-geometry"
 import { writeMorph } from "./morph.ts"
@@ -10,7 +11,7 @@ import * as Equal from "effect/Equal"
 import * as Pixels from "../pixels.ts"
 import * as Result from "effect/Result"
 import * as Schema from "effect/Schema"
-import type { Exposures, Group, Material, Mesh, Shape, Panorama, Texture, Thing, World } from "../space.ts"
+import type { Camera, Exposures, Group, Material, Mesh, Shape, Panorama, Texture, Thing, World } from "../space.ts"
 import {
   Finish,
   INSTANCE_FLOATS,
@@ -27,7 +28,7 @@ import type { Instances } from "./instances.ts"
 import * as M from "./math.ts"
 import { cameraFor, lampsFor } from "./scene-objects.ts"
 import { pose, paletteOf, localPlacement, type Posed } from "./pose.ts"
-import { materialOver, pieceOf, runsOf } from "./surfaces.ts"
+import { bindingOf, materialOver, pieceOf, runsOf } from "./surfaces.ts"
 
 // The adapter between Space and the GPU it draws on (`gpu.ts`). TypeScript places the things,
 // nested groups and all, poses their skeletons, works out the camera's matrices and the boxes the
@@ -163,6 +164,7 @@ interface Meshes {
 
 type Calls = Array<WorldSettings["shaders"][number]>
 interface Frame {
+  readonly graph: Pass.Graph
   readonly shaders: Calls
   readonly palette: Array<number>
   readonly place: (row: Instance, matrix: M.Affine, piece: Piece, casts: boolean, clear: boolean) => void
@@ -215,11 +217,13 @@ const usedAs = (pictures: Pictures, name: string, use: "texture" | "normalMap", 
 
 // Pack one vec4 per field, shared by every instance of a material run. Zero means plain.
 const bindShader = (
-  call: typeof Shader.Capture.Type,
+  call: Pass.Call,
+  layer: string | undefined,
   pictures: Pictures,
   frame: Frame,
   texture: number,
   here: string,
+  surface?: Pass.Plane,
 ) => {
   const program = pictures.programs.get(call.name)
   const problem = (message: string) => invalid(here, "shader", call.name, call.name + ": " + message)
@@ -234,7 +238,11 @@ const bindShader = (
     }
     params.push(vector[0] ?? 0, vector[1] ?? 0, vector[2] ?? 0, vector[3] ?? 0)
   }
+  const slots = frame.graph.bind(call, frame.shaders.length + 1, layer, here, surface)
   const inputs = program.definition.inputs.map((key) => {
+    const slot = slots.get(key)
+    if (slot !== undefined) return slot
+    if (program.definition.roles[key]?.startsWith("pass")) throw problem("Missing camera pass for " + key)
     const name = call.inputs[key]
     if (!name) throw problem("Missing input " + key)
     const role = Shader.mapRole(program.definition, key)
@@ -272,6 +280,7 @@ const prepare = (
   pictures: Pictures,
   frame: Frame,
   at: string,
+  path: Pass.Path = Pass.root,
 ): Plan => {
   const { textures, normalMaps } = pictures
   const draws: Array<Draw> = []
@@ -280,14 +289,20 @@ const prepare = (
     const here = `${at}[${place}]`
     if ("variants" in thing) {
       const templates = new Map<string, Plan>()
-      const used = new Set<string>()
-      for (const row of thing.placements) if (M.coverage(row) > 0) used.add(row.variant)
+      const used = M.visibleVariants(thing.placements)
       if (used.size === 0) continue
       for (const [index, variant] of thing.variants.entries()) {
         if (used.has(variant.name)) {
           templates.set(
             variant.name,
-            prepare(variant.things, meshes, pictures, frame, `${here}.variants[${index}].things`),
+            prepare(
+              variant.things,
+              meshes,
+              pictures,
+              frame,
+              `${here}.variants[${index}].things`,
+              Pass.under(path, thing, variant.name),
+            ),
           )
         }
       }
@@ -297,7 +312,7 @@ const prepare = (
         return result
       }
       let total = 0
-      for (const row of thing.placements) if (M.coverage(row) > 0) total += selected(row.variant).count
+      for (const [name, copies] of used) total += selected(name).count * copies
       if (total === 0) continue
       count += total
       draws.push((parent, paint) =>
@@ -308,7 +323,7 @@ const prepare = (
     if ("things" in thing) {
       const copies = M.visibleCopies(thing)
       if (copies === 0) continue
-      const nested = prepare(thing.things, meshes, pictures, frame, `${here}.things`)
+      const nested = prepare(thing.things, meshes, pictures, frame, `${here}.things`, Pass.under(path, thing))
       if (nested.count === 0) continue
       count += nested.count * copies
       draws.push((parent, paint) => M.visitGroup(thing, parent, paint, nested.draw))
@@ -383,7 +398,7 @@ const prepare = (
       if (geometry !== undefined && last?.geometry !== geometry) last = warp(geometry, node)
       const { base, warped } = geometry === undefined || last === undefined ? (common ??= warp(staged)) : last
       const piece = warped === undefined ? original : { ...original, corners: cornersOf(warped, original.vertices) }
-      const override = piece.name === undefined || !Object.hasOwn(named, piece.name) ? undefined : named[piece.name]
+      const { override, call, layer } = bindingOf(thing, piece.name)
       const painted = override?.color ?? thing.color
       const color = painted === undefined ? piece.baseColor : M.linear(painted)
       const chosenTexture = override?.texture ?? thing.texture
@@ -436,8 +451,12 @@ const prepare = (
       }
       const outer = materialOver(override, thing.material)
       const material = materialOver(outer, piece.material)
-      const call = override?.shader === undefined ? thing.material?.shader : override.shader
-      const shader = call ? bindShader(call, pictures, frame, texture ?? piece.texture, here) : 0
+      const mode = 2 * frame.graph.layer(layer) + (material?.unlit === true ? 1 : 0)
+      const binding = call
+        ? Pass.forReader(call, thing, mesh, path, here, (surface) =>
+            bindShader(call, layer, pictures, frame, texture ?? piece.texture, here, surface),
+          )
+        : 0
       const bounded = expanded(piece, call?.maxDisplacement ?? 0)
       const matte = material?.matte === true
       // The surface's pictures are read for what the thing doesn't say itself, times the surface's
@@ -460,6 +479,7 @@ const prepare = (
       const depth = normalMap === undefined ? material?.normalScale : outer?.normalScale
       const tilt = relief < 0 || material?.unlit === true ? 0 : Math.max(-1000, Math.min(1000, depth ?? 1))
       return (placement: M.Affine, basis: ReturnType<typeof M.normalsOf>, paint: M.Modulation) => {
+        const shader = typeof binding === "number" ? binding : binding()
         const matrix = transform === undefined ? placement : M.compose(placement, transform)
         const { normal, mirrored } = transform === undefined ? basis : M.normalsOf(matrix)
         const m = (index: number) => matrix[index] ?? 0
@@ -513,7 +533,7 @@ const prepare = (
             skin: base,
             relief: tilt,
             shiny: shiny ? 1 : matte && shader !== 0 ? -1 : 0,
-            unlit: material?.unlit === true ? 1 : 0,
+            unlit: mode,
           },
           matrix,
           bounded,
@@ -609,7 +629,10 @@ const surfacesOf = (things: Instances["base"], meshes: Meshes, pictures: Picture
     if (clear) translucent = true
     writeInstance(rows, written++, row)
   }
-  prepare(things, meshes, pictures, { palette: [], place, shaders: [] }, "things").draw(M.identity, M.unchanged)
+  prepare(things, meshes, pictures, { palette: [], place, shaders: [], graph: new Pass.Graph() }, "things").draw(
+    M.identity,
+    M.unchanged,
+  )
   if (translucent) return null
   checkRows(count, 1)
   return { rows, place: retain(new Float64Array(nodes), rows) }
@@ -625,6 +648,52 @@ const placements = ({ moved }: Instances) => {
     at += 12
   }
   return changes
+}
+
+const lens = (
+  camera: Camera,
+  view: M.View,
+  width: number,
+  height: number,
+  near: number,
+  far: number,
+): Pick<WorldSettings, "viewProj" | "view" | "eye" | "right" | "up" | "forward" | "projection"> => {
+  const { eye, right, up, forward } = view
+  const viewRows = looking(eye, right, up, forward)
+  const sx = (2 * view.scale * height) / width
+  const sy = 2 * view.scale
+  let projection: ReadonlyArray<ReadonlyArray<number>>
+  if (view.perspective) {
+    // Reversed depth, 1 at near and 0 at far (infinity when omitted).
+    const n = camera.projection.near ?? M.near
+    const f = camera.projection.far
+    const slope = f === undefined ? 0 : -n / (f - n)
+    projection = [
+      [sx, 0, 0, 0],
+      [0, sy, 0, 0],
+      [0, 0, slope, n * (1 - slope)],
+      [0, 0, 1, 0],
+    ]
+  } else {
+    if (!Number.isFinite(near)) [near, far] = [-1, 1]
+    near = camera.projection.near ?? Math.min(near - 1, (camera.projection.far ?? Infinity) - 1)
+    far = camera.projection.far ?? Math.max(far + 1, near + 1)
+    projection = [
+      [sx, 0, 0, 0],
+      [0, sy, 0, 0],
+      [0, 0, -1 / (far - near), far / (far - near)],
+      [0, 0, 0, 1],
+    ]
+  }
+  return {
+    viewProj: columns(multiply(projection, viewRows)),
+    view: columns(viewRows),
+    eye,
+    right,
+    up,
+    forward,
+    projection: [sx, sy, view.perspective ? 1 : 0],
+  }
 }
 
 /** A frame as the renderer reads it: its settings, a row of floats a thing, and its joints. */
@@ -664,9 +733,10 @@ const frameOf = (
     -Infinity,
   ]
   let [near, far] = [Infinity, -Infinity]
+  const graph = new Pass.Graph()
   const shaders: Calls = []
   const palette: Array<number> = []
-  const transparent: Array<{ readonly index: number; readonly depth: number }> = []
+  const transparent: Array<{ readonly index: number; readonly depth: number; readonly center: V.Vec }> = []
   let written = 0
   let casters = 0
   // Stream opaque surfaces into the native buffer. Only translucent rows need
@@ -677,7 +747,7 @@ const frameOf = (
     let cx = 0,
       cy = 0,
       cz = 0
-    if (!view.perspective || light?.shadow !== undefined || clear) {
+    if (!view.perspective || fit.length > 0 || light?.shadow !== undefined || clear) {
       for (const local of piece.corners) {
         const corner = M.point(matrix, local)
         if (clear) {
@@ -689,6 +759,11 @@ const frameOf = (
           const z = V.dot(V.subtract(corner, eye), forward)
           near = Math.min(near, z)
           far = Math.max(far, z)
+        }
+        for (const pass of fit) {
+          const distance = V.dot(V.subtract(corner, pass.view.eye), pass.view.forward)
+          pass.near = Math.min(pass.near, distance)
+          pass.far = Math.max(pass.far, distance)
         }
         if (light?.shadow === undefined) continue
         const d = -V.dot(corner, toward)
@@ -705,13 +780,25 @@ const frameOf = (
     if (clear) {
       const index = count - 1 - transparent.length
       writeInstance(rows, index, row)
-      transparent.push({ index, depth: V.dot(V.subtract([cx, cy, cz], eye), forward) })
+      transparent.push({ index, center: [cx, cy, cz], depth: V.dot(V.subtract([cx, cy, cz], eye), forward) })
     } else writeInstance(rows, written++, row)
   }
   const plan =
     retained === undefined
-      ? prepare(world.things, meshes, pictures, { palette, place, shaders }, `${prefix}things`)
+      ? prepare(world.things, meshes, pictures, { palette, place, shaders, graph }, `${prefix}things`)
       : undefined
+  const ordered = graph.order()
+  if (Result.isFailure(ordered)) throw ordered.failure
+  const cameras = ordered.success.map((node) => {
+    const { pass } = node
+    const selected = pass.camera
+      ? cameraFor(pass.camera, models, prefix + "passes." + pass.name + ".")
+      : Result.succeed(camera)
+    if (Result.isFailure(selected)) throw selected.failure
+    const view = Pass.viewpoint(pass, selected.success, width / height)
+    return { node, camera: selected.success, view, near: Infinity, far: -Infinity }
+  })
+  const fit = cameras.filter((p) => !p.view.perspective)
   const count = plan?.count ?? 0
   checkRows(count, 2)
   const rows = retained ?? new Float32Array(count * INSTANCE_FLOATS)
@@ -729,32 +816,6 @@ const frameOf = (
     written += transparent.length
   }
 
-  const viewRows = looking(eye, right, up, forward)
-  const sx = (2 * view.scale * height) / width
-  const sy = 2 * view.scale
-  let projection: ReadonlyArray<ReadonlyArray<number>>
-  if (view.perspective) {
-    // Reversed depth, 1 at near and 0 at far (infinity when omitted).
-    const n = camera.projection.near ?? M.near
-    const f = camera.projection.far
-    const slope = f === undefined ? 0 : -n / (f - n)
-    projection = [
-      [sx, 0, 0, 0],
-      [0, sy, 0, 0],
-      [0, 0, slope, n * (1 - slope)],
-      [0, 0, 1, 0],
-    ]
-  } else {
-    if (!Number.isFinite(near)) [near, far] = [-1, 1]
-    near = camera.projection.near ?? Math.min(near - 1, (camera.projection.far ?? Infinity) - 1)
-    far = camera.projection.far ?? Math.max(far + 1, near + 1)
-    projection = [
-      [sx, 0, 0, 0],
-      [0, sy, 0, 0],
-      [0, 0, -1 / (far - near), far / (far - near)],
-      [0, 0, 0, 1],
-    ]
-  }
   if (light?.shadow !== undefined) {
     const softness = light.shadow.softness ?? 0.05
     if (Number.isFinite(left)) {
@@ -853,6 +914,8 @@ const frameOf = (
     }
   }
   // Where the sun is in the picture, for its rays: far along the light, from the camera.
+  const mainLens = lens(camera, view, width, height, near, far)
+  const [sx, sy] = mainLens.projection
   let rays: WorldSettings["rays"] = null
   if (world.rays !== undefined) {
     const far: V.Vec = view.perspective ? toward : [0, 0, 0]
@@ -897,13 +960,27 @@ const frameOf = (
   const settings: WorldSettings = {
     shaders,
     antialias: world.antialias ?? true,
-    viewProj: columns(multiply(projection, viewRows)),
-    view: columns(viewRows),
-    eye,
-    right,
-    up,
-    forward,
-    projection: [sx, sy, view.perspective ? 1 : 0],
+    ...mainLens,
+    passes: cameras.map(({ node, camera, view, near, far }) => {
+      const { pass, outputs } = node
+      const clearOrder = transparent
+        .map(({ center }, i) => ({
+          index: written - transparent.length + i,
+          depth: V.dot(V.subtract(center, view.eye), view.forward),
+        }))
+        .sort((a, b) => b.depth - a.depth)
+        .map((item) => item.index)
+      return {
+        ...lens(camera, view, width, height, near, far),
+        name: pass.name,
+        mirrored: view.mirrored,
+        clip: view.clip,
+        exclude: pass.exclude.map((name) => graph.layer(name)),
+        readers: graph.omitted(node),
+        outputs: Array.from(outputs.values()),
+        clearOrder,
+      }
+    }),
     light: {
       toward,
       // Under a picture there's no share: the picture lights at its strength, the sun at its whole.
@@ -1080,12 +1157,9 @@ export const stage = Effect.fnUntraced(function* (
           )),
       }
     })
-    let partIndex = 0
     for (const run of runs.success) {
-      const parts = mesh.scene?.parts
-      while (parts?.[partIndex] !== undefined && (parts[partIndex]?.to ?? 0) <= run.from) partIndex++
-      const part = parts?.[partIndex]
-      const geometry = locals?.[partIndex]
+      const part = run.part === undefined ? undefined : mesh.scene?.parts[run.part]
+      const geometry = run.part === undefined ? undefined : locals?.[run.part]
       const local = geometry?.mesh
       const original: Array<number> = []
       const piece =

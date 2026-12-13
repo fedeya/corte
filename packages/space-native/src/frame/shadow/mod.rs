@@ -92,6 +92,6 @@ impl Shadow {
             multiview_mask: None,
         });
         pass.set_bind_group(0, &group, &[]);
-        scene.draw(&mut pass, &scene.casters, |_, shader| shader.map_or(&self.pipeline, |s| &s.shadow.pipeline))
+        scene.draw(&mut pass, &scene.casters, None, |_, shader| shader.map_or(&self.pipeline, |s| &s.shadow.pipeline))
     }
 }

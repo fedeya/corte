@@ -12,7 +12,7 @@ fn composited(position: vec2<f32>, color: vec3<f32>, drawn: f32, z: f32, open: f
     return vec4<f32>(0.0);
   }
   var shown = color;
-  if (frame.occlusion_on > 0.5 && drawn < 1.5) {
+  if (frame.occlusion_on > 0.5 && (u32(drawn) & 1u) != 0u) {
     shown *= open;
   }
   if (frame.fog_on > 0.5) {

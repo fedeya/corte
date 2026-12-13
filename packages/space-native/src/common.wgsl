@@ -7,6 +7,7 @@ struct Frame {
   // World to view: x right, y up, z forward, in world units.
   view: mat4x4<f32>,
   sun_view_proj: mat4x4<f32>,
+  clip: vec4f,
   // The camera: where it is, and which ways are right, up and forward.
   eye: vec3<f32>,
   right: vec3<f32>,
@@ -14,6 +15,7 @@ struct Frame {
   forward: vec3<f32>,
   // How view space projects: x and y scale, and z 1 for perspective.
   projection: vec3<f32>,
+  mask_layer: f32,
   // The samples' width and height, samples a side, and the weight of one exposure: 1 over the exposures.
   size: vec2<f32>,
   samples: f32,

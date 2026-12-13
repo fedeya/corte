@@ -1,9 +1,11 @@
 import * as Result from "effect/Result"
 import type { SampledClip } from "../space/animation.ts"
 import { cameraFor, lampsFor, type Lamp } from "../space/scene-objects.ts"
-import { pose } from "../space/pose.ts"
-import { runsOf } from "../space/surfaces.ts"
-import type * as Shader from "../space/shader.ts"
+import { pose, type Posed } from "../space/pose.ts"
+import { visibleCopies, visibleVariants } from "../space/math.ts"
+import { bindingOf, runsOf } from "../space/surfaces.ts"
+import * as Pass from "../space/pass.ts"
+import { InvalidPartError } from "../space/errors.ts"
 import type { Models } from "../space/resources.ts"
 import * as Sheet from "./sheet.ts"
 // Scene inspection: where each laid-out node lands in frame pixels, what text fits or lacks
@@ -58,7 +60,17 @@ interface AnimationSummary extends SampledClip {
   readonly copies: number
 }
 
-type ShaderSummary = typeof Shader.Capture.Type & {
+interface PassSummary {
+  readonly name: string
+  readonly outputs: ReadonlyArray<string>
+  readonly readers: ReadonlyArray<string>
+  readonly excluded: ReadonlyArray<string>
+  readonly mirrored: boolean
+  readonly eye: Space.Vec3
+  readonly forward: Space.Vec3
+}
+type ShaderSummary = Pass.Call & {
+  readonly layer?: string
   readonly at: string
   readonly copies: number
   readonly surface?: string
@@ -69,6 +81,25 @@ interface MorphSummary {
   readonly name: string
   readonly visible: boolean
   readonly targets: ReadonlyArray<{ readonly name: string; readonly weight: number }>
+}
+
+// Count a shader once per effective surface, after filtering runs by their posed owner.
+// A material name may be shared by both visible and hidden parts of an imported mesh.
+const shaderSurfaces = (thing: Space.Thing, mesh: Space.Mesh | undefined, nodes: ReadonlyArray<Posed> | undefined) => {
+  const named = Object.values(thing.materials ?? {}).some(
+    (paint) => paint.shader !== undefined || paint.layer !== undefined,
+  )
+  if (!named && !thing.material?.shader) return []
+  if (!mesh) return [undefined]
+  const runs = runsOf(mesh)
+  if (Result.isFailure(runs)) return []
+  const surfaces = new Set<string | undefined>()
+  for (const run of runs.success) {
+    const part = run.part === undefined ? undefined : mesh.scene?.parts[run.part]
+    if (part !== undefined && nodes?.[part.node]?.visible === false) continue
+    surfaces.add(named ? run.name : undefined)
+  }
+  return surfaces
 }
 
 const spatialContents = (node: Scene.Node | undefined, models: Models | undefined) => {
@@ -85,7 +116,7 @@ const spatialContents = (node: Scene.Node | undefined, models: Models | undefine
   const paints = (
     paint: { readonly texture?: string; readonly normalMap?: string },
     at: string,
-    shader?: typeof Shader.Capture.Type | null,
+    shader?: Pass.Call | null,
   ) => {
     for (const role of ["texture", "normalMap"] as const) {
       const name = paint[role]
@@ -99,6 +130,7 @@ const spatialContents = (node: Scene.Node | undefined, models: Models | undefine
   }
   const animations: Array<AnimationSummary> = []
   const shaders: Array<ShaderSummary> = []
+  const graph = new Pass.Graph()
   const morphs: Array<MorphSummary> = []
   const poseIssues: Array<Space.InvalidPartError> = []
   let importedCamera: (Space.Camera & { readonly name: string }) | undefined
@@ -113,7 +145,13 @@ const spatialContents = (node: Scene.Node | undefined, models: Models | undefine
     if (Result.isFailure(lights)) poseIssues.push(lights.failure)
     else importedLights = lights.success
   }
-  const visit = (things: Space.World["things"], path: string, parent: number) => {
+  const visit = (
+    things: Space.World["things"],
+    path: string,
+    parent: number,
+    visible: number,
+    placements: Pass.Path,
+  ) => {
     things.forEach((thing, index) => {
       const at = `${path}[${index}]`
       if ("mesh" in thing) {
@@ -122,38 +160,45 @@ const spatialContents = (node: Scene.Node | undefined, models: Models | undefine
           paints(surface, `${at}.materials.${name}`, surface.shader)
         }
         const shape = thing.mesh
-        if (parent > 0) {
-          const base = thing.material?.shader
-          const overrides = thing.materials ?? {}
-          if (Object.values(overrides).some((paint) => paint.shader !== undefined) && typeof shape === "string") {
-            const mesh = models?.(shape)
-            const runs = mesh && runsOf(mesh)
-            const surfaces = new Set(runs && Result.isSuccess(runs) ? runs.success.map((run) => run.name) : [undefined])
-            for (const surface of surfaces) {
-              const selected = surface === undefined ? undefined : overrides[surface]?.shader
-              const call = selected === undefined ? base : selected
-              if (call) shaders.push({ ...call, at, copies: parent, ...(surface === undefined ? {} : { surface }) })
+        const mesh = typeof shape === "string" && parent > 0 ? models?.(shape) : undefined
+        let nodes: ReadonlyArray<Posed> | undefined
+        if (mesh && (thing.nodes || thing.animation || mesh.scene?.nodes.some((n) => n.morphs))) {
+          const posed = pose(mesh, thing, at)
+          if (Result.isFailure(posed)) {
+            poseIssues.push(posed.failure)
+            return
+          }
+          nodes = posed.success.nodes
+          for (const clip of posed.success.animations) animations.push({ at, copies: parent, ...clip })
+          for (const [i, part] of (mesh.scene?.nodes ?? []).entries()) {
+            const current = posed.success.nodes[i]
+            if (part.morphs && current) {
+              morphs.push({
+                at,
+                copies: parent,
+                name: part.name,
+                visible: current.visible,
+                targets: part.morphs.map(({ name, weight }, j) => ({ name, weight: current.weights[j] ?? weight })),
+              })
             }
-          } else if (base) shaders.push({ ...base, at, copies: parent })
+          }
         }
-        if (typeof shape === "string" && parent > 0) {
-          const mesh = models?.(shape)
-          if (mesh && (thing.nodes || thing.animation || mesh.scene?.nodes.some((n) => n.morphs))) {
-            const posed = pose(mesh, thing, at)
-            if (Result.isFailure(posed)) {
-              poseIssues.push(posed.failure)
-              return
-            }
-            for (const clip of posed.success.animations) animations.push({ at, copies: parent, ...clip })
-            for (const [i, part] of (mesh.scene?.nodes ?? []).entries()) {
-              const current = posed.success.nodes[i]
-              if (part.morphs && current) {
-                morphs.push({
-                  at,
-                  copies: parent,
-                  name: part.name,
-                  visible: current.visible,
-                  targets: part.morphs.map(({ name, weight }, j) => ({ name, weight: current.weights[j] ?? weight })),
+        if (visible > 0) {
+          for (const surface of shaderSurfaces(thing, mesh, nodes)) {
+            const { call, layer } = bindingOf(thing, surface)
+            if (call) {
+              shaders.push({
+                ...call,
+                at,
+                copies: visible,
+                ...(layer ? { layer } : {}),
+                ...(surface === undefined ? {} : { surface }),
+              })
+              if (call.passes) {
+                const here = surface === undefined ? at : at + ".materials." + surface
+                Pass.forReader(call, thing, mesh, placements, here, (plane) => {
+                  graph.bind(call, shaders.length, layer, here, plane)
+                  return shaders.length
                 })
               }
             }
@@ -169,20 +214,61 @@ const spatialContents = (node: Scene.Node | undefined, models: Models | undefine
         }
         return
       }
+      // Batch totals describe the authored repetitions. Only visible copies bind shaders.
       const copies = parent * (thing.placements?.length ?? 1)
       if ("things" in thing) {
         if (thing.placements !== undefined) batches.push({ at, copies })
-        visit(thing.things, `${at}.things`, copies)
+        visit(thing.things, `${at}.things`, copies, visible * visibleCopies(thing), Pass.under(placements, thing))
       } else {
         const counts = Copies.counts(thing.placements, parent)
+        const active = visibleVariants(thing.placements)
         batches.push({ at, copies, ...byVariant(counts) })
         thing.variants.forEach(({ name, things }, i) =>
-          visit(things, `${at}.variants[${i}].things`, counts.get(name) ?? 0),
+          visit(
+            things,
+            `${at}.variants[${i}].things`,
+            counts.get(name) ?? 0,
+            visible * (active.get(name) ?? 0),
+            Pass.under(placements, thing, name),
+          ),
         )
       }
     })
   }
-  visit(world.things, "things", 1)
+  const passes: Array<PassSummary> = []
+  try {
+    visit(world.things, "things", 1, 1, Pass.root)
+    if (graph.nodes.size > 0) {
+      const planned = graph.order()
+      if (Result.isFailure(planned)) poseIssues.push(planned.failure)
+      else {
+        for (const { pass, readers, outputs } of planned.success) {
+          const camera = cameraFor(
+            pass.camera ?? world.camera,
+            models ?? (() => undefined),
+            "passes." + pass.name + ".",
+          )
+          if (Result.isFailure(camera)) {
+            poseIssues.push(camera.failure)
+            continue
+          }
+          const { mirrored, eye, forward } = Pass.viewpoint(pass, camera.success, 1)
+          passes.push({
+            name: pass.name,
+            outputs: Array.from(outputs.keys()),
+            readers: readers.map((r) => r.at),
+            excluded: pass.exclude,
+            mirrored,
+            eye,
+            forward,
+          })
+        }
+      }
+    }
+  } catch (error) {
+    if (!(error instanceof InvalidPartError)) throw error
+    poseIssues.push(error)
+  }
   const inputs = node?._tag === "Pixels" ? (node.inputs ?? []) : []
   // A surface's drawing has a size of its own, never its box's.
   const drawings: Array<DrawingSummary> = inputs.flatMap(({ name, width, height }) => {
@@ -195,6 +281,7 @@ const spatialContents = (node: Scene.Node | undefined, models: Models | undefine
     ...(shapes.length === 0 ? {} : { shapes }),
     ...(animations.length === 0 ? {} : { animations }),
     ...(shaders.length ? { shaders } : {}),
+    ...(passes.length ? { passes } : {}),
     ...(morphs.length === 0 ? {} : { morphs }),
     ...(importedCamera === undefined ? {} : { importedCamera }),
     ...(importedLights === undefined ? {} : { importedLights }),
@@ -242,6 +329,8 @@ export type InspectedNode = {
   readonly morphs?: ReadonlyArray<MorphSummary>
   /** Effective GPU material calls at the first shutter sample, with texture keys and parameter values. */
   readonly shaders?: ReadonlyArray<ShaderSummary>
+  /** Camera passes in dependency order for the first sample, with the outputs their readers request. */
+  readonly passes?: ReadonlyArray<PassSummary>
   /** Active imported lens in world coordinates at the first shutter sample. */
   readonly importedCamera?: Space.Camera & { readonly name: string }
   /** Imported lamps in world coordinates, after node visibility and instance modulation. */

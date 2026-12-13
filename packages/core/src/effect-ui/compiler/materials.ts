@@ -1,9 +1,11 @@
 import * as Effect from "effect/Effect"
 import * as Predicate from "effect/Predicate"
 import * as Record from "effect/Record"
+import * as Pass from "../../space/pass.ts"
 import { Resource } from "../../space/resources.ts"
 import { isCall, mapRole } from "../../space/shader.ts"
 import { treeError } from "../errors.ts"
+import { lens } from "../space.ts"
 import type { WorldResources } from "./resources.ts"
 import { type ElementNode, fieldsOf } from "./tree.ts"
 
@@ -22,13 +24,28 @@ const painted = Effect.fnUntraced(function* (refs: WorldResources, value: unknow
   if (issue !== undefined) return yield* treeError(program.name + ": " + issue, here)
   const name = yield* refs.ref(new Resource({ kind: "shader", value: program }), "shader", here)
   const maps: Array<readonly [string, unknown]> = []
+  const passes: Array<readonly [string, unknown]> = []
   for (const key of program.inputs) {
-    const role = mapRole(program, key)
-    maps.push([key, yield* refs.mapName(bindings?.[key], role, here)])
+    const input = bindings?.[key]
+    if (Pass.isOutput(input)) {
+      const { camera, ...rest } = input.pass
+      const pass = camera === undefined ? rest : { ...rest, camera: yield* refs.camera(lens(camera), here) }
+      passes.push([key, { pass, channel: input.channel, ...(input.layer === undefined ? {} : { layer: input.layer }) }])
+      maps.push([key, Pass.label(input)])
+    } else {
+      maps.push([key, yield* refs.mapName(input, mapRole(program, key), here)])
+    }
   }
   return {
     ...material,
-    shader: { name, params, inputs: Object.fromEntries(maps), roles: program.roles, maxDisplacement },
+    shader: {
+      name,
+      params,
+      inputs: Object.fromEntries(maps),
+      roles: program.roles,
+      maxDisplacement,
+      ...(passes.length ? { passes: Object.fromEntries(passes) } : {}),
+    },
   }
 })
 

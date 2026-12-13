@@ -94,6 +94,8 @@ pub(crate) struct Size {
     pub(crate) samples: u32,
     pub(crate) shadow: u32,
     pub(crate) spots: u32,
+    pub(crate) views: u32,
+    pub(crate) depths: u32,
 }
 
 impl Size {
@@ -102,7 +104,7 @@ impl Size {
         let pixels = u64::from(self.width) * u64::from(self.height);
         let samples = u64::from(self.samples);
         // MSAA color/normal/depth + resolved/post Rgba16Float targets + shadow maps.
-        let main = pixels * (20 * samples + 48);
+        let main = pixels * (20 * samples + 48 + 8 * (u64::from(self.views) + u64::from(self.depths)));
         let sun = u64::from(self.shadow) * u64::from(self.shadow) * 4;
         let spots = u64::from(self.spots) * u64::from(SPOT_SIZE) * u64::from(SPOT_SIZE) * 4;
         main + sun + spots
@@ -127,6 +129,10 @@ pub(crate) struct Targets {
     pub(crate) occlusion: wgpu::TextureView,
     /// Two images the passes after the composite take turns drawing from and into.
     pub(crate) images: [wgpu::TextureView; 2],
+    // A camera's selected outputs live until the end of one exposure. Reuse their
+    // storage for every shutter sample and every subsequent frame of this size.
+    pub(crate) views: Vec<wgpu::TextureView>,
+    pub(crate) depths: Vec<wgpu::TextureView>,
     pub(crate) tiles: wgpu::TextureView,
     pub(crate) reach: wgpu::TextureView,
     pub(crate) glow: [wgpu::TextureView; 2],
@@ -232,6 +238,8 @@ impl Targets {
             clear: many.then(|| view(sampled("clear samples", COLOR, wgpu::TextureUsages::RENDER_ATTACHMENT))),
             occlusion_raw: view(target("occlusion raw", w, h, 1, SINGLE, drawn)),
             occlusion: view(target("occlusion", w, h, 1, SINGLE, drawn)),
+            views: (0..size.views).map(|_| view(target("camera image", w, h, 1, COLOR, drawn))).collect(),
+            depths: (0..size.depths).map(|_| view(target("camera depth", w, h, 1, wgpu::TextureFormat::Rg32Float, drawn))).collect(),
             images: [view(target("image a", w, h, 1, COLOR, drawn)), view(target("image b", w, h, 1, COLOR, drawn))],
             tiles: view(target("tiles", tiles_w, tiles_h, 1, SINGLE, drawn)),
             reach: view(target("reach", tiles_w, tiles_h, 1, SINGLE, drawn)),
@@ -250,7 +258,7 @@ mod tests {
     use super::*;
 
     fn size(width: u32, height: u32) -> Size {
-        Size { width, height, samples: 4, shadow: 1, spots: 0 }
+        Size { width, height, samples: 4, shadow: 1, spots: 0, views: 0, depths: 0 }
     }
 
     #[test]

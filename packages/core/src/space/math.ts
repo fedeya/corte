@@ -33,6 +33,15 @@ type GroupPlacement = Placement & { readonly placements?: ReadonlyArray<typeof I
 export const visibleCopies = (group: GroupPlacement) =>
   group.placements?.reduce((total, row) => total + (coverage(row) > 0 ? 1 : 0), 0) ?? 1
 
+/** Multiplicity of each template that needs preparing, before drawing any of its copies. */
+export const visibleVariants = (rows: ReadonlyArray<Instance<string>>) => {
+  const counts = new Map<string, number>()
+  for (const row of rows) {
+    if (coverage(row) > 0) counts.set(row.variant, (counts.get(row.variant) ?? 0) + 1)
+  }
+  return counts
+}
+
 const modulate = (parent: Modulation, copy: typeof Instance.Type): Modulation => {
   if (copy.tint === undefined && copy.opacity === undefined) return parent
   return {

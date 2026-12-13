@@ -1,8 +1,19 @@
 import * as Result from "effect/Result"
-import type { Material, Mesh, Surface } from "../space.ts"
+import type { Material, Mesh, Surface, Thing } from "../space.ts"
 
 // A mesh's surfaces, each a run of its triangles made of a material of its own: what a thing's or
 // a part's material goes over, and how the GPU draws each run as a mesh of its own.
+
+/** A named surface can replace the thing's shader, clear it with null, or just change its layer. */
+export const bindingOf = (thing: Thing, name: string | undefined) => {
+  const named = thing.materials
+  const override = name !== undefined && named && Object.hasOwn(named, name) ? named[name] : undefined
+  return {
+    override,
+    call: override?.shader === undefined ? thing.material?.shader : override.shader,
+    layer: override?.layer ?? thing.material?.layer,
+  }
+}
 
 /** What a mesh's surfaces are mixed with: `outer` over `inner`, field by field, the coat's too. */
 export const materialOver = (outer: Material | undefined, inner: Material | undefined): Material | undefined => {
@@ -17,10 +28,12 @@ export const materialOver = (outer: Material | undefined, inner: Material | unde
 export interface Run extends Omit<Surface, "triangles"> {
   readonly from: number
   readonly to: number
+  /** Index in scene.parts, shared by inspection and staging even when a material spans nodes. */
+  readonly part?: number
 }
 
 /** A run as a surface again, `triangles` long. */
-export const surfaceOf = ({ from, to, ...rest }: Run): Surface => ({ triangles: to - from, ...rest })
+export const surfaceOf = ({ from, to, part: _, ...rest }: Run): Surface => ({ triangles: to - from, ...rest })
 
 /**
  * A mesh's surfaces as runs of triangles that cover all of them: those past the last surface in
@@ -53,7 +66,7 @@ export const runsOf = (mesh: Mesh): Result.Result<ReadonlyArray<Run>, string> =>
   const split: Array<Run> = []
   let index = 0
   let next = 0
-  for (const part of mesh.scene.parts) {
+  for (const [partIndex, part] of mesh.scene.parts.entries()) {
     if (
       part.from !== next ||
       !Number.isInteger(part.to) ||
@@ -70,7 +83,7 @@ export const runsOf = (mesh: Mesh): Result.Result<ReadonlyArray<Run>, string> =>
       const run = runs[index]
       if (run === undefined) return Result.fail("Missing model surface")
       const to = Math.min(part.to, run.to)
-      split.push({ ...run, from: next, to })
+      split.push({ ...run, from: next, to, part: partIndex })
       if (to === run.to) index++
       next = to
     }

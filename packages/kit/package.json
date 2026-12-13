@@ -9,6 +9,7 @@
     "./Foley": "./src/foley.ts",
     "./Futz": "./src/futz.ts",
     "./Look": "./src/look.ts",
+    "./Material": "./src/material.ts",
     "./Typography": "./src/typography.ts"
   },
   "dependencies": {

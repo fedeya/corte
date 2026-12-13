@@ -24,6 +24,13 @@ export * as Futz from "./futz.ts"
  */
 export * as Look from "./look.ts"
 /**
+ * Editable 3D materials built with Space shaders and camera passes.
+ * Apply a mirror to a plane with `.material(Material.reflector())`.
+ *
+ * @category kit
+ */
+export * as Material from "./material.ts"
+/**
  * Editable titles and captions. Raise words or lines, type a message or light up a lyric
  * in time with the music. Move shared letters between titles or turn a word into a shape.
  *

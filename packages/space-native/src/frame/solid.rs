@@ -38,9 +38,9 @@ impl Solid {
             multiview_mask: None,
         });
         pass.set_bind_group(0, &view.group, &[]);
-        scene.draw(&mut pass, &scene.solids, |batch, shader| {
+        scene.draw(&mut pass, &scene.solids, Some(view), |batch, shader| {
             let pipelines = shader.map_or(&self.pipelines, |s| &s.solid);
-            &pipelines[many][usize::from(batch.double_sided)][usize::from(batch.mirrored)]
+            &pipelines[many][usize::from(batch.double_sided)][usize::from(batch.mirrored != view.mirrored)]
         })
     }
 }

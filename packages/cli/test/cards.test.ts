@@ -82,6 +82,7 @@ const framedAsJpeg: Cards.Frame = {
   _tag: "Frame",
   animations: ["r.things[0] · Arm · Wave at 0.5s · weight 1 · 2 matching tracks"],
   studio: ["r · camera Main · perspective · [0, 1, 2]"],
+  passes: ["r · Floor · mirror · color, depth"],
   shaders: ["r.things[0] · Rim · gain 1"],
   morphs: ["r.things[0] · Face · Smile 0.75 · Blink 0"],
   file: "Film.ts",
@@ -460,6 +461,7 @@ describe("a command's card", () => {
     Effect.gen(function* () {
       const text = (yield* drawn(framedAsJpeg, 120)).join("\n")
       expect(text).toContain("Arm · Wave at 0.5s · weight 1 · 2 matching tracks")
+      expect(text).toContain("r · Floor · mirror · color, depth")
       expect(text).toContain("r.things[0] · Rim · gain 1")
       expect(text).toContain("r.things[0] · Face · Smile 0.75 · Blink 0")
       expect(text).toMatch(/took +scene 0\.6ms · raster 685ms · warm, the middle of 3/)

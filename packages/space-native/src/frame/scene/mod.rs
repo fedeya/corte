@@ -115,6 +115,7 @@ impl<'a> Things<'a> {
 pub(super) struct Batch {
     mesh: usize,
     shader: usize,
+    layer: u32,
     texture: i32,
     normal_map: i32,
     pub(super) mirrored: bool,
@@ -127,19 +128,20 @@ pub(super) struct Batch {
 fn batches(instances: &[Instance], keep: impl Fn(u32) -> bool, ordered: bool) -> (Vec<Batch>, Vec<f32>) {
     let mut rows: Vec<&Instance> = instances.iter().filter(|row| keep(row.flags as u32)).collect();
     if !ordered {
-        let key = |row: &Instance| (row.shader, row.mesh, row.texture, row.normal_map, row.flags as u32 & (MIRRORED | DOUBLE_SIDED));
+        let key = |row: &Instance| (row.shader, row.mesh, row.texture, row.normal_map, row.unlit as u32 / 2, row.flags as u32 & (MIRRORED | DOUBLE_SIDED));
         rows.sort_by(|a, b| key(a).partial_cmp(&key(b)).unwrap_or(std::cmp::Ordering::Equal));
     }
     let mut batches: Vec<Batch> = Vec::new();
     let mut data = Vec::with_capacity(rows.len() * (INSTANCE_FLOATS - INSTANCE_HEADER));
     for (index, row) in rows.iter().enumerate() {
         let shader = row.shader as usize;
+        let layer = row.unlit as u32 / 2;
         let (mesh, texture, normal_map) = (row.mesh as usize, row.texture as i32, row.normal_map as i32);
         let (mirrored, double_sided) = (row.flags as u32 & MIRRORED != 0, row.flags as u32 & DOUBLE_SIDED != 0);
         data.extend_from_slice(&bytemuck::cast_slice::<Instance, f32>(std::slice::from_ref(*row))[INSTANCE_HEADER..]);
         match batches.last_mut() {
-            Some(last) if last.shader == shader && last.mesh == mesh && last.texture == texture && last.normal_map == normal_map && last.mirrored == mirrored && last.double_sided == double_sided => last.count += 1,
-            _ => batches.push(Batch { mesh, shader, texture, normal_map, mirrored, double_sided, first: index as u32, count: 1 }),
+            Some(last) if last.layer == layer && last.shader == shader && last.mesh == mesh && last.texture == texture && last.normal_map == normal_map && last.mirrored == mirrored && last.double_sided == double_sided => last.count += 1,
+            _ => batches.push(Batch { mesh, shader, layer, texture, normal_map, mirrored, double_sided, first: index as u32, count: 1 }),
         }
     }
     (batches, data)
@@ -189,6 +191,10 @@ pub(super) struct Scene<'a> {
 pub(super) struct View {
     pub(super) frame: wgpu::Buffer,
     pub(super) group: wgpu::BindGroup,
+    pub(super) mirrored: bool,
+    pub(super) clears: Option<Instances>,
+    excluded: Vec<u32>,
+    readers: Vec<u32>,
 }
 
 impl<'a> Scene<'a> {
@@ -228,7 +234,19 @@ impl<'a> Scene<'a> {
         ];
         entries.extend(self.sky.bindings(FRAME_SKY, &gpu.sky_sampler));
         let group = gpu.device.create_bind_group(&wgpu::BindGroupDescriptor { label: Some("frame"), layout: &gpu.layouts.frame, entries: &entries });
-        View { frame, group }
+        View { frame, group, mirrored: false, clears: None, excluded: Vec::new(), readers: Vec::new() }
+    }
+
+    pub(super) fn camera(&self, frame: &FrameUniform, targets: &Targets, camera: &crate::world::CameraPass, instances: &[Instance]) -> Result<View> {
+        let mut view = self.view(frame, targets);
+        view.mirrored = camera.mirrored;
+        view.excluded.clone_from(&camera.exclude);
+        view.readers.clone_from(&camera.readers);
+        if !camera.clear_order.is_empty() {
+            let rows = camera.clear_order.iter().map(|&i| instances.get(i as usize).copied().ok_or_else(|| failure("bad transparent surface index"))).collect::<Result<Vec<_>>>()?;
+            view.clears = Some(Instances::new(self.gpu, &rows, |flags| flags & CLEAR != 0, true));
+        }
+        Ok(view)
     }
 
     /// The texture numbered `texture`: the stage's, then the frame's own, or white for -1.
@@ -244,9 +262,12 @@ impl<'a> Scene<'a> {
     }
 
     /// Select a pipeline and bindings for every run, including switches back to plain materials.
-    pub(super) fn draw<'p>(&'p self, pass: &mut wgpu::RenderPass<'_>, instances: &Instances, pick: impl Fn(&Batch, Option<&'p super::program::Program>) -> &'p wgpu::RenderPipeline) -> Result<()> {
+    pub(super) fn draw<'p>(&'p self, pass: &mut wgpu::RenderPass<'_>, instances: &Instances, view: Option<&View>, pick: impl Fn(&Batch, Option<&'p super::program::Program>) -> &'p wgpu::RenderPipeline) -> Result<()> {
         pass.set_vertex_buffer(1, instances.buffer.slice(..));
         for batch in &instances.batches {
+            if view.is_some_and(|v| v.excluded.contains(&batch.layer) || v.readers.contains(&(batch.shader as u32))) {
+                continue;
+            }
             let mesh = self.meshes.get(batch.mesh).ok_or_else(|| failure(format!("no mesh {}", batch.mesh)))?;
             let call = batch.shader.checked_sub(1).map(|i| self.calls.get(i).ok_or_else(|| failure("missing shader call"))).transpose()?;
             pass.set_pipeline(pick(batch, call.map(|c| c.program.as_ref())));

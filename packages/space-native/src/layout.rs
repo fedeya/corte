@@ -120,6 +120,7 @@ laid_out! {
         relief: f32,
         /// 1 when it's shiny at all, and 1 when no light shades it.
         shiny: f32,
+        /// Twice the selection layer plus the unlit bit.
         unlit: f32,
     }
 }
@@ -206,6 +207,7 @@ laid_out! {
         view_proj: Matrix,
         view: Matrix,
         sun_view_proj: Matrix,
+        clip: [f32; 4],
         eye: Vec3,
         _eye: f32,
         right: Vec3,
@@ -215,7 +217,7 @@ laid_out! {
         forward: Vec3,
         _forward: f32,
         projection: Vec3,
-        _projection: f32,
+        mask_layer: f32,
         size: [f32; 2],
         samples: f32,
         weight: f32,

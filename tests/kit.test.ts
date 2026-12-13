@@ -1,14 +1,15 @@
 import { expect, it } from "@effect/vitest"
 import { Effect } from "effect"
 import { Film } from "corte-video"
-import { Foley, Futz, Look, Typography } from "corte-video/kit"
+import { Foley, Futz, Look, Material, Typography } from "corte-video/kit"
 import station from "../examples/kit/Station.ts"
 import { clipsOf } from "./fixtures/mix.ts"
 import { services } from "./support.ts"
 
-it("exports all four recipe catalogs from corte-video/kit", () => {
+it("exports the recipe catalogs from corte-video/kit", () => {
   expect(Foley.chime).toBeTypeOf("function")
   expect(Futz.radio).toBeTypeOf("function")
+  expect(Material.reflector).toBeTypeOf("function")
   expect(Look.grain).toBeTypeOf("function")
   expect(Typography.Rise).toBeTypeOf("function")
   expect(Typography.Rearrange).toBeTypeOf("function")

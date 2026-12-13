@@ -58,18 +58,6 @@ interface WorldState {
   readonly importedLights: Array<unknown>
 }
 
-const selectedModel = Effect.fnUntraced(function* (
-  model: Readonly<Record<string, unknown>>,
-  refs: WorldResources,
-  at: string,
-) {
-  return {
-    mesh: yield* refs.ref(model["mesh"], "mesh", at),
-    ...("animation" in model ? { animation: model["animation"] } : {}),
-    ...("nodes" in model ? { nodes: model["nodes"] } : {}),
-  }
-})
-
 const spatialParts = Effect.fnUntraced(function* (
   nodes: ReadonlyArray<Renderer.ServerNode>,
   parent: string,
@@ -161,7 +149,7 @@ const spatialParts = Effect.fnUntraced(function* (
       case "space-lights": {
         const model = Predicate.isObject(props["model"]) ? props["model"] : {}
         importedLights.push({
-          ...(yield* selectedModel(model, refs, here)),
+          ...(yield* refs.selectedModel(model, here)),
           groups: [...placements, model],
           ...(props["names"] === undefined ? {} : { names: props["names"] }),
         })
@@ -232,12 +220,7 @@ const spatialWorld = Effect.fnUntraced(function* (root: VisibleNode, from: strin
   const importedLights: Array<unknown> = []
   const at = drawnIn(node, view)
   const things = yield* spatialParts(node.children, at, [], { lights, importedLights, refs })
-  const selected = Predicate.isObject(node.props["camera"]) ? node.props["camera"] : {}
-  const model = Predicate.isObject(selected["model"]) ? selected["model"] : {}
-  const camera =
-    "model" in selected
-      ? { ...(yield* selectedModel(model, refs, at)), node: selected["node"], placements: selected["placements"] }
-      : selected
+  const camera = yield* refs.camera(node.props["camera"], at)
   const environment = fieldsOf(node.props["environment"])
   const sky = "sky" in environment ? fieldsOf(environment.sky) : {}
   return {

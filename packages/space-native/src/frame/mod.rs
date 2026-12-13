@@ -20,6 +20,7 @@ use crate::world::World;
 use crate::failure;
 
 mod bloom;
+mod camera;
 mod clear;
 mod composite;
 mod focus;
@@ -135,6 +136,7 @@ const CLEARED: wgpu::LoadOp<wgpu::Color> = wgpu::LoadOp::Clear(wgpu::Color::TRAN
 /// Every pass, its pipelines made once a process.
 pub(crate) struct Passes {
     pub(crate) mipmap: mipmap::Mipmap,
+    cameras: camera::Outputs,
     shadow: shadow::Shadow,
     solid: solid::Solid,
     pick: pick::Pick,
@@ -155,6 +157,7 @@ impl Passes {
         let kit = post::Kit::new(device, layouts);
         Passes {
             mipmap: mipmap::Mipmap::new(device),
+            cameras: camera::Outputs::new(&kit),
             shadow: shadow::Shadow::new(device, layouts),
             solid: solid::Solid::new(&things),
             pick: pick::Pick::new(&kit),
@@ -348,7 +351,15 @@ impl Stage {
             .map(|exposure| exposure.world.lights.iter().filter(|lamp| lamp.shadow.is_some()).count() as u32)
             .max()
             .unwrap_or(0);
-        let size = Size { width, height, samples, shadow, spots };
+        let mut size = Size { width, height, samples, shadow, spots, views: 0, depths: 0 };
+        for exposure in exposures {
+            let (mut views, mut depths) = (0, 0);
+            for output in exposure.world.passes.iter().flat_map(|pass| &pass.outputs) {
+                if output.channel == "depth" { depths += 1 } else { views += 1 }
+            }
+            size.views = size.views.max(views);
+            size.depths = size.depths.max(depths);
+        }
         if width > 8192 || height > 8192 {
             return Err(failure(format!("{width}×{height} is wider than the GPU draws")));
         }
@@ -417,11 +428,23 @@ impl Stage {
             None => None,
         };
         let sky = picture.map_or(&gpu.no_sky, |(_, staged)| &staged.resources);
-        let calls = self.bind_shaders(gpu, world, &materials, frame_materials)?;
+        let outputs = gpu.passes.cameras.bind(world, targets)?;
+        let calls = self.bind_shaders(gpu, world, &materials, frame_materials, &outputs)?;
         let scene = Scene::new(gpu, exposure, &meshes, &materials, frame_materials, sky, &calls);
-        let view = scene.view(&uniform::frame(world, picture, targets.size.width, targets.size.height, exposures), targets);
+        let frame = uniform::frame(world, picture, targets.size.width, targets.size.height, exposures);
+        let view = scene.view(&frame, targets);
         let mut encoder = gpu.device.create_command_encoder(&wgpu::CommandEncoderDescriptor { label: Some("world") });
-        let direct = run(&scene, &view, targets, &mut encoder, &steps(&scene, targets, first, exposures))?;
+        let mut main = steps(&scene, targets, first, exposures);
+        if !world.passes.is_empty() {
+            if matches!(main.first(), Some(Step::Shadows)) {
+                gpu.passes.shadow.run(&scene, &mut encoder, targets)?;
+                main.remove(0);
+            }
+            for camera in &world.passes {
+                gpu.passes.cameras.draw(&scene, targets, &mut encoder, camera, &exposure.instances, &frame, &outputs)?;
+            }
+        }
+        let direct = run(&scene, &view, targets, &mut encoder, &main)?;
         if let Some(image) = direct {
             // All three attachments are interchangeable. Hand the last writer's texture to
             // the output pass without copying it, including when an effect flipped the pair.
