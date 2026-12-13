@@ -38,7 +38,7 @@ Some modules contain both a contract and uses of it.
 | Speech | [Speech](packages/core/src/speech/speech.ts), [ElevenLabs](packages/core/src/eleven-labs.ts) | Core places lines and consumes takes. Speech owns model preparation, transcription and provider adapters. |
 | Media | [Assets](packages/core/src/render/assets.ts), [Footage](packages/core/src/footage.ts), [GoogleFonts](packages/core/src/google-fonts.ts) | Core binds resources and samples clips. Assets owns format and provider integrations. Vision derives data such as masks or tracks from media. |
 | Rendering | [Movie](packages/core/src/render/movie.ts), [Rasterizer](packages/core/src/render/rasterizer.ts), [Skia](packages/skia/src/index.ts) | Core exports a film and defines the rasterizer contract. Skia implements it. Rendering never starts the CLI. |
-| Kit | [Foley](packages/kit/src/foley.ts), [Futz](packages/kit/src/futz.ts), [Look](packages/kit/src/look.ts) | A film can write each recipe with the same public modules. |
+| Kit | [Foley](packages/kit/src/foley.ts), [Futz](packages/kit/src/futz.ts), [Look](packages/kit/src/look.ts), [Typography](packages/kit/src/typography.ts) | A film can write each recipe with the same public modules. |
 
 ## How the packages fit together
 

@@ -1,9 +1,10 @@
 import { expect, it } from "@effect/vitest"
 import { Effect } from "effect"
-import { Film, Foley, Futz, Look } from "corte-video"
+import { Film, Foley, Futz, Look, Typography } from "corte-video"
 import * as DirectFoley from "corte-video/Foley"
 import * as DirectFutz from "corte-video/Futz"
 import * as DirectLook from "corte-video/Look"
+import * as DirectTypography from "corte-video/Typography"
 import station from "../examples/kit/Station.ts"
 import { clipsOf } from "./fixtures/mix.ts"
 import { services } from "./support.ts"
@@ -12,6 +13,7 @@ it("exports the same Kit functions from the package and each module", () => {
   expect(DirectFoley.chime).toBe(Foley.chime)
   expect(DirectFutz.radio).toBe(Futz.radio)
   expect(DirectLook.grain).toBe(Look.grain)
+  expect(DirectTypography.Rise).toBe(Typography.Rise)
 })
 
 it.effect("plays the station jingle through the radio and redraws the same grain after a seek", () =>
