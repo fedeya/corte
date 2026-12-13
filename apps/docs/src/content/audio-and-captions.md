@@ -382,7 +382,11 @@ import { Speech } from "corte-video"
 
 class Narrator extends Speech.Voice<Narrator>()("film/Narrator") {}
 
-declare const say: (text: string) => Effect.Effect<Uint8Array, Speech.SpeechError>
+interface StudioBusy {
+  readonly message: string
+  readonly retryAfter: number
+}
+declare const say: (text: string) => Effect.Effect<Uint8Array, StudioBusy>
 
 export const cast = Narrator.toLayer(
   Speech.cached("my-voice-service/v2/narrator", {
@@ -391,6 +395,8 @@ export const cast = Narrator.toLayer(
   }),
 )
 ```
+
+If the studio fails, `Film.UnsaidError` names the voice and the lines it was asked to say. Its `cause` holds the studio's original error. Use `error.message` for the full explanation, or narrow `error.cause` before reading it. For example, `Schema.is(Speech.SpeechError)(error.cause)` identifies a failure from a built-in provider or the take cache. A custom transcriber passed to `Movie.listen` can also require its own services and returns its errors directly.
 
 A take is kept by the id, the line's text, its speed and its intensity. corte can't see inside the engine, so change the id when it would say a line differently: another voice, another model, other settings.
 

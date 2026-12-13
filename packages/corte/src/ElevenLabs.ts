@@ -1,1 +1,1 @@
-export * from "@corte/core/ElevenLabs"
+export * from "@corte/speech/ElevenLabs"

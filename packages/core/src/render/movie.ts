@@ -34,13 +34,13 @@ import {
 } from "../internal/encoding.ts"
 import { FfmpegUnavailableError } from "../internal/ffmpeg.ts"
 import * as Meter from "../internal/loudness.ts"
-import * as Measure from "../internal/measure.ts"
+import * as Measure from "@corte/runtime/Measure"
 import { clearMargin, Concurrency, defaultConcurrency, platformLoudness, select } from "../internal/movie.ts"
 import * as Rate from "../internal/rate.ts"
 import * as Parts from "../internal/movie-parts.ts"
 import * as Yuv from "../internal/yuv.ts"
 import * as Words from "../internal/words.ts"
-import type { Sound, SpeechError } from "../speech/line.ts"
+import type { Sound } from "../speech/speech.ts"
 import * as Film from "../internal/film-value.ts"
 import type * as Mix from "../mix.ts"
 import * as Moment from "../moment.ts"
@@ -754,13 +754,13 @@ export interface Listened {
 /**
  * What `Movie.listen` listens to, a shot's or a span's mix or all of it, as loud as it would be
  * delivered, and who writes down what each line says, such as `Speech.Transcriber`'s `transcribe`.
+ * `listen` passes through the callback's errors and service requirements.
  *
  * @category listening
  */
-export interface ListenOptions extends Selection, Delivery {
-  readonly transcribe?:
-    | ((sounds: ReadonlyArray<Sound>) => Effect.Effect<ReadonlyArray<string>, SpeechError>)
-    | undefined
+export interface ListenOptions<E = never, R = never> extends Selection, Delivery {
+  /** Return one transcript per sound, in the same order. */
+  readonly transcribe?: ((sounds: ReadonlyArray<Sound>) => Effect.Effect<ReadonlyArray<string>, E, R>) | undefined
 }
 
 // What the film and its nests listen to: the film's over the frames listened to, a nest's over its own.
@@ -806,9 +806,9 @@ const listenedOf = (
  *
  * @category listening
  */
-export const listen = Effect.fn("Movie.listen")(function* <E>(
+export const listen = Effect.fn("Movie.listen")(function* <E, E2 = never, R = never>(
   prepared: Film.Prepared<E>,
-  { shot, span, transcribe, loudness: asked }: ListenOptions = {},
+  { shot, span, transcribe, loudness: asked }: ListenOptions<E2, R> = {},
 ) {
   const delivery = yield* decodeLoudness(asked)
   const segment = yield* select(prepared, { shot, span })

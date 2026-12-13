@@ -164,14 +164,17 @@ describe("Speech.Voice", () => {
           yield* Fox.say("Hola.")
         }),
       )
-      const failing: Speech.Voice.Implementation = {
-        speak: () => Effect.fail(new Speech.SpeechError({ message: "Kokoro is not installed" })),
-      }
+      const busy = { _tag: "Busy", message: "Studio is busy" }
+      const failing: Speech.Voice.Implementation<never, typeof busy> = { speak: () => Effect.fail(busy) }
       const error = yield* Effect.flip(
         Film.layout(timeline).pipe(Effect.provide([Narrator.toLayer(failing), Fox.toLayer(failing)])),
       )
       expect(error.reason._tag).toBe("UnsaidError")
-      expect(error.message).toBe('"film/Narrator" couldn\'t say "Hello.": Kokoro is not installed')
+      if (error.reason._tag === "UnsaidError") {
+        expect(error.reason.cause).toBe(busy)
+        expect(error.reason.lines).toEqual(["Hello."])
+      }
+      expect(error.message).toBe('"film/Narrator" couldn\'t say "Hello.": Studio is busy')
     }),
   )
 

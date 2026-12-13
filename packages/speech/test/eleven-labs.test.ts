@@ -1,6 +1,6 @@
 import { expect, it } from "@effect/vitest"
 import { join } from "node:path"
-import { ConfigProvider, Effect, FileSystem } from "effect"
+import { ConfigProvider, Effect, FileSystem, Schema } from "effect"
 import { wavSeconds } from "../../../tests/fixtures/wav.ts"
 import { FetchHttpClient } from "effect/http"
 import { ElevenLabs, Film, Speech, Video } from "corte-video"
@@ -51,7 +51,9 @@ const cast = Villain.toLayer(ElevenLabs.voice("voice-1", { model: "eleven_v3", l
 const layout = (fetch: typeof globalThis.fetch) =>
   Film.layout(timeline).pipe(Effect.provide(cast), Effect.provideService(FetchHttpClient.Fetch, fetch))
 const reason = (error: Film.LayoutError) =>
-  error.reason._tag === "UnsaidError" ? error.reason.cause.message : error.message
+  error.reason._tag === "UnsaidError" && Schema.is(Speech.SpeechError)(error.reason.cause)
+    ? error.reason.cause.message
+    : error.message
 
 it("acts corte's intensity as ElevenLabs' stability and style, its defaults at 1", () => {
   expect([0, 0.5, 1, 1.5, 2, undefined].map(ElevenLabs.settings)).toEqual([

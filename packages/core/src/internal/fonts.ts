@@ -7,7 +7,7 @@ import * as Schema from "effect/Schema"
 import * as HttpClient from "effect/http/HttpClient"
 import * as HttpClientError from "effect/http/HttpClientError"
 import * as HttpClientResponse from "effect/http/HttpClientResponse"
-import * as Cache from "./cache.ts"
+import * as Cache from "@corte/runtime/Cache"
 import * as Files from "./files.ts"
 
 // The font faces a film declares, as values: `Assets.font` makes one from a file, and

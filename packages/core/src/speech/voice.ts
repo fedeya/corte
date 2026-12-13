@@ -22,7 +22,6 @@ import {
 import { placeable } from "../internal/level.ts"
 import { levelsOf } from "../internal/mix-filter.ts"
 import * as Moment from "../moment.ts"
-import type { SpeechError } from "./line.ts"
 
 // A voice is a role in a film, as a service: its class is the key a timeline asks for, and a Layer
 // casts it, before film time starts. `say` places a line in film time and waits for it; the layout
@@ -35,7 +34,7 @@ import type { SpeechError } from "./line.ts"
  * @category voices
  */
 export interface Voice<in out Self, in out Key extends string, in out Acts extends Voice.Acting = never>
-  extends Context.ServiceClass<Self, Key, Voice.Implementation<Voice.Acting>>, VoiceStrip {
+  extends Context.ServiceClass<Self, Key, Voice.Implementation<Voice.Acting, unknown>>, VoiceStrip {
   readonly key: Key
   /** Who says its lines, as captions name them. */
   readonly speaker: string | undefined
@@ -59,8 +58,8 @@ export interface Voice<in out Self, in out Key extends string, in out Acts exten
    */
   toLayer<const Can extends Voice.Acting = never, E = never, R = never>(
     build:
-      | (Voice.Implementation<Can> & Voice.CanPlay<Acts, Can>)
-      | Effect.Effect<Voice.Implementation<Can> & Voice.CanPlay<Acts, Can>, E, R>,
+      | (Voice.Implementation<Can, unknown> & Voice.CanPlay<Acts, Can>)
+      | Effect.Effect<Voice.Implementation<Can, unknown> & Voice.CanPlay<Acts, Can>, E, R>,
   ): Layer.Layer<Self, E, Exclude<R, Scope.Scope>>
 }
 
@@ -110,11 +109,13 @@ export declare namespace Voice {
    * as the line: the film takes the silence around each take off, unless what says it sets
    * `trim: false`. `Acts` is how it acts a line, which a voice whose lines ask for it needs to be
    * cast with it: `acts` says it for an engine written in place, as the annotation
-   * `Implementation<"intensity">` does for one typed apart.
+   * `Implementation<"intensity">` does for one typed apart. `E` is the error returned by
+   * `speak` and defaults to `never` for an engine that always succeeds. A film may cast several engines with different errors. If one fails, the
+   * original error is available as the cause of `Film.UnsaidError`.
    *
    * @category voices
    */
-  export interface Implementation<Acts extends Acting = never> {
+  export interface Implementation<Acts extends Acting = never, E = never> {
     /** The language its lines are in, an ISO 639-1 code: what `corte listen` hears them in. */
     readonly language?: string | undefined
     /** How it acts a line, for the type checker to cast it with: `["intensity"]`. None unless set. */
@@ -128,7 +129,7 @@ export declare namespace Voice {
      * either way.
      */
     readonly trim?: boolean | undefined
-    readonly speak: (lines: ReadonlyArray<Line<Acts>>) => Effect.Effect<ReadonlyArray<Uint8Array>, SpeechError>
+    readonly speak: (lines: ReadonlyArray<Line<Acts>>) => Effect.Effect<ReadonlyArray<Uint8Array>, E>
   }
 
   /**
@@ -295,7 +296,7 @@ export const Voice =
       readonly acts?: ReadonlyArray<Acts> | undefined
     } & StripOptions = {},
   ): Voice<Self, Key, Acts> => {
-    const Base = Context.Service<Self, Voice.Implementation<Voice.Acting>>()(key)
+    const Base = Context.Service<Self, Voice.Implementation<Voice.Acting, unknown>>()(key)
     const declared: ReadonlyArray<Voice.Acting> = options.acts ?? []
     const say: Voice<Self, Key, Acts>["say"] = Effect.fnUntraced(function* (
       text: string,
@@ -383,7 +384,9 @@ export const Voice =
       return said
     })
     const toLayer = <E = never, R = never>(
-      build: Voice.Implementation<Voice.Acting> | Effect.Effect<Voice.Implementation<Voice.Acting>, E, R>,
+      build:
+        | Voice.Implementation<Voice.Acting, unknown>
+        | Effect.Effect<Voice.Implementation<Voice.Acting, unknown>, E, R>,
     ): Layer.Layer<Self, E, Exclude<R, Scope.Scope>> =>
       Effect.isEffect(build) ? Layer.effect(Base, build) : Layer.succeed(Base, build)
     const voice = Object.assign(Base, {

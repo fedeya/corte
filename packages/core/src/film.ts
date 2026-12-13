@@ -8,6 +8,7 @@ import * as Exit from "effect/Exit"
 import * as Formatter from "effect/Formatter"
 import * as Match from "effect/Match"
 import * as Option from "effect/Option"
+import * as Predicate from "effect/Predicate"
 import * as Result from "effect/Result"
 import * as Schema from "effect/Schema"
 import * as SchemaAST from "effect/SchemaAST"
@@ -36,7 +37,7 @@ import * as Decoded from "./internal/decoded.ts"
 import * as Tiles from "./internal/tiles.ts"
 import * as DrawnBy from "./internal/drawn-by.ts"
 import { pictureFit } from "./internal/picture-fit.ts"
-import * as Measure from "./internal/measure.ts"
+import * as Measure from "@corte/runtime/Measure"
 import { type Nest, NestTypeId } from "./internal/nest.ts"
 import * as Nests from "./internal/nests.ts"
 import {
@@ -95,7 +96,7 @@ import {
   type Timing,
   type Transition,
 } from "./internal/timeline.ts"
-import * as Wav from "./internal/wav.ts"
+import * as Wav from "@corte/runtime/Wav"
 import * as Clock from "./internal/clock.ts"
 import * as Moment from "./moment.ts"
 import * as Sources from "./internal/sources.ts"
@@ -104,7 +105,6 @@ import * as Assets from "./render/assets.ts"
 import * as Laying from "./render/layout.ts"
 import * as Scene from "./scene.ts"
 import * as Sound from "./sound.ts"
-import * as Speech from "./speech/line.ts"
 import { Tempo } from "./tempo.ts"
 import { boundOf as boundTransitionOf } from "./internal/transition-bound.ts"
 import type * as TransitionModule from "./transition.ts"
@@ -1008,20 +1008,28 @@ export class TransitionTooLongError extends Schema.TaggedError<TransitionTooLong
 }
 
 /**
- * A voice couldn't say its lines: its model isn't installed, or failed. `voice` is its key, `lines`
- * what it was asked to say, and `cause` its error, which says what to do.
+ * A voice failed to supply playable takes. `voice` is its key and `lines` the words it
+ * was asked to say. `cause` is the original error from the cast, or an error describing
+ * a missing or invalid take. Narrow it before reading provider-specific fields.
  *
  * @category errors
  */
 export class UnsaidError extends Schema.TaggedError<UnsaidError>("corte/Film/UnsaidError")("UnsaidError", {
   voice: Schema.String,
   lines: Schema.Array(Schema.String),
-  cause: Speech.SpeechError,
+  cause: Schema.Defect(),
 }) {
   override get message(): string {
     const [first] = this.lines
     const what = this.lines.length === 1 && first !== undefined ? `"${first}"` : `its ${this.lines.length} lines`
-    return `"${this.voice}" couldn't say ${what}: ${this.cause.message}`
+    const cause = this.cause
+    const reason =
+      Predicate.hasProperty(cause, "message") && typeof cause.message === "string"
+        ? cause.message
+        : typeof cause === "string"
+          ? cause
+          : Formatter.format(cause)
+    return `"${this.voice}" couldn't say ${what}: ${reason}`
   }
 }
 
@@ -1266,6 +1274,9 @@ const runCut = <A, E, R>(
     },
   )
 
+// Keep 30 ms before and 150 ms after speech above -40 dBFS, whichever channel it is on.
+const speechTrim = { threshold: 0.01, beforeSeconds: 0.03, afterSeconds: 0.15 }
+
 // Asks each voice for the takes a run met without, all of a voice's at once, and keeps them.
 const sayRequested = Effect.fnUntraced(function* (requests: ReadonlyMap<string, Request>, takes: Map<string, Take>) {
   // By voice, each cast once: an implementation two voices share says each one's lines apart.
@@ -1279,7 +1290,7 @@ const sayRequested = Effect.fnUntraced(function* (requests: ReadonlyMap<string, 
     const [first] = asked
     if (first === undefined) continue
     const { voice, implementation } = first[1]
-    const unsaid = (lines: ReadonlyArray<string>, cause: Speech.SpeechError) =>
+    const unsaid = (lines: ReadonlyArray<string>, cause: unknown) =>
       new LayoutError({ reason: new UnsaidError({ voice, lines, cause }) })
     const wavs = yield* implementation.speak(asked.map(([, { line }]) => line)).pipe(
       Effect.mapError((cause) =>
@@ -1293,7 +1304,8 @@ const sayRequested = Effect.fnUntraced(function* (requests: ReadonlyMap<string, 
       // Without the silence around it, unless its voice keeps its takes whole: a line starts when
       // it's said, and its caption lasts as long as the take the film keeps.
       const said = wavs[index]
-      const take = said === undefined ? undefined : Wav.measure(said, implementation.trim !== false)
+      const take =
+        said === undefined ? undefined : Wav.measure(said, implementation.trim === false ? undefined : speechTrim)
       if (take === undefined || take.samples === 0) {
         const message =
           said === undefined
@@ -1301,7 +1313,7 @@ const sayRequested = Effect.fnUntraced(function* (requests: ReadonlyMap<string, 
             : take === undefined
               ? "its voice's take isn't a WAV corte reads: 16-bit PCM or 32-bit float samples, at a sample rate above 0, as Speech.wav writes"
               : "its voice's take has no samples"
-        return yield* unsaid([line.text], new Speech.SpeechError({ message }))
+        return yield* unsaid([line.text], new Error(message))
       }
       takes.set(key, { wav: take.wav, length: Duration.seconds(take.samples / take.sampleRate) })
     }

@@ -1,10 +1,11 @@
+import type { Channels } from "@corte/runtime/Resample"
 import { panWeights } from "./pan.ts"
 
 // The mix's simple filters, each the textbook form of its effect: what goes in, a channel at a time,
 // through a filter whose state starts at rest, into new channels.
 
 /** A clip's sound: one array of samples a channel, from -1 to 1, all at the mix's rate. */
-export type Channels = ReadonlyArray<Float32Array>
+export type { Channels }
 
 /** A filter's knob: a number, or its value at each sample of the clip, the first being 0. */
 export type Param = number | ((index: number) => number)

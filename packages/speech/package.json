@@ -1,0 +1,30 @@
+{
+  "name": "@corte/speech",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "sideEffects": false,
+  "exports": {
+    ".": "./src/index.ts",
+    "./ElevenLabs": "./src/eleven-labs.ts",
+    "./Speech": "./src/speech.ts",
+    "./internal/install": "./src/install.ts"
+  },
+  "dependencies": {
+    "@corte/core": "workspace:*",
+    "@corte/runtime": "workspace:*",
+    "effect": "4.2.0"
+  },
+  "peerDependencies": {
+    "@huggingface/tokenizers": ">=0.2.0",
+    "phonemizer": ">=1.2.1"
+  },
+  "peerDependenciesMeta": {
+    "@huggingface/tokenizers": {
+      "optional": true
+    },
+    "phonemizer": {
+      "optional": true
+    }
+  }
+}

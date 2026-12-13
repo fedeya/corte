@@ -2,7 +2,7 @@ import * as Effect from "effect/Effect"
 import * as FileSystem from "effect/FileSystem"
 import * as Path from "effect/Path"
 import * as Digest from "effect/crypto/Digest"
-import * as Cache from "./cache.ts"
+import * as Cache from "@corte/runtime/Cache"
 
 // Font files whose tables are wrapped or shared, which the renderers can't read as they are: usvg,
 // reading an SVG file, takes a font by path and draws the first face of a file, and Skia and the

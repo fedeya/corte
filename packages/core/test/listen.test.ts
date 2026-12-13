@@ -1,5 +1,5 @@
-import { expect, it } from "@effect/vitest"
-import { Duration, Effect, Layer } from "effect"
+import { expect, expectTypeOf, it } from "@effect/vitest"
+import { Context, Duration, Effect, Layer } from "effect"
 import { defaultFont } from "../../../examples/hello-video/settings.ts"
 import { Film, Mix, Moment, Movie, Sound, Speech, Video } from "corte-video"
 import { clearMargin } from "../src/internal/movie.ts"
@@ -7,7 +7,6 @@ import { prepare } from "corte-video/Film"
 import * as Loudness from "../src/internal/loudness.ts"
 import * as Words from "../src/internal/words.ts"
 import { services } from "../../../tests/support.ts"
-import * as SpeechInstall from "../src/speech/install.ts"
 
 // Listening to a mix: its loudness as BS.1770 measures it, how far each voice stands over what
 // plays under it, and what a model that hears makes of the lines.
@@ -144,6 +143,22 @@ const ears = Layer.succeed(
 )
 
 class English extends Speech.Voice<English>()("listen/English") {}
+
+it.effect("keeps a transcriber's service requirement and original failure", () =>
+  Effect.gen(function* () {
+    class Decoder extends Context.Service<Decoder, string>()("test/Decoder") {}
+    const film = movie(Effect.asVoid(English.say("Hello."))).pipe(
+      Film.provide(English.toLayer(saying(tone(300, 0.3, 1)))),
+    )
+    const prepared = yield* prepare(film, undefined)
+    const busy = { _tag: "Busy", retryAfter: 5 }
+    const heard = Movie.listen(prepared, { transcribe: () => Effect.flatMap(Decoder, () => Effect.fail(busy)) })
+    expectTypeOf<Extract<Effect.Error<typeof heard>, typeof busy>>().toEqualTypeOf<typeof busy>()
+    expectTypeOf<Extract<Effect.Services<typeof heard>, Decoder>>().toEqualTypeOf<Decoder>()
+    expect(yield* Effect.flip(heard.pipe(Effect.provideService(Decoder, "local")))).toBe(busy)
+  }).pipe(Effect.provide(services)),
+)
+
 class Spanish extends Speech.Voice<Spanish>()("listen/Spanish") {}
 
 it.effect("hands each line, from the finished mix, to whatever hears, and compares what it wrote down", () =>
@@ -364,42 +379,4 @@ it.effect("hears a line as the master turns it, and says so when the master take
     expect(messages).toContain('The recording "voice" is too quiet in the mix to be heard: turn it up')
     expect(messages.some((message) => message.includes("Infinity") || message.includes("NaN"))).toBe(false)
   }).pipe(Effect.provide(services)),
-)
-
-// Whisper is 250 MB: this runs where `corte install hearing` put it, with Kokoro to say a line. corte
-// tells where that is from its own config, `CORTE_CACHE` first, as it does when it renders.
-const ready = await Effect.runPromise(
-  Effect.all([SpeechInstall.hearingInstalled, SpeechInstall.installed("kokoro")]).pipe(
-    Effect.map(([hearing, kokoro]) => hearing && kokoro),
-    Effect.provide(services),
-  ),
-)
-
-class Narrator extends Speech.Voice<Narrator>()("listen/Narrator") {}
-
-it.effect.skipIf(!ready)(
-  "hears a line said by Kokoro over quiet music",
-  () =>
-    Effect.gen(function* () {
-      const music = Sound.fromSamples("music", { sampleRate: 48_000, channels: [tone(220, 0.02, 4)], role: "music" })
-      const said = Film.make({
-        video: format,
-        defaultFont,
-        timeline: () =>
-          Film.shot(
-            Black,
-            Effect.gen(function* () {
-              yield* Sound.play(music)
-              yield* Effect.sleep("0.5 seconds")
-              yield* Narrator.say("The herd has noticed.")
-              yield* Effect.sleep("1 second")
-            }),
-          ),
-      }).pipe(Film.provide(Narrator.toLayer(Speech.model("kokoro", { voice: "bm_george" }))))
-      const transcriber = yield* Speech.Transcriber
-      const quiet = yield* Movie.listen(yield* prepare(said, undefined), { transcribe: transcriber.transcribe })
-      expect(quiet.lines[0]).toMatchObject({ _tag: "Line", understood: 1 })
-      expect(quiet.lines[0]?.margin).toBeGreaterThan(10)
-    }).pipe(Effect.provide(Speech.transcriber.pipe(Layer.provideMerge(services)))),
-  120_000,
 )

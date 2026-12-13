@@ -56,14 +56,6 @@ export * as Film from "./film.ts"
  */
 export * as Filters from "./filters.ts"
 /**
- * ElevenLabs' voices, to cast a film's voice with as `Speech.model` casts a local one:
- * `ElevenLabs.voice("voice-id", { model: "eleven_v3", language: "es" })`. It acts an intensity, and
- * keeps each take in corte's cache, so a line is paid for once; new lines need `ELEVENLABS_API_KEY`.
- *
- * @category authoring
- */
-export * as ElevenLabs from "./eleven-labs.ts"
-/**
  * Footage in a film: a clip of a video, its picture and its sound placed together in film time
  * by `Footage.play`, trimmed and sped up from one mapping that a view's `h.video.clip` draws.
  *
@@ -128,13 +120,6 @@ export * as Replay from "./effect-ui/replay.ts"
  * @category authoring
  */
 export * as Scene from "./scene.ts"
-/**
- * A film's voices and what says their lines: `Speech.Voice`, a role; `Speech.model`, a model that
- * runs on this machine; and `Speech.cached`, an engine of your own whose takes corte keeps.
- *
- * @category authoring
- */
-export * as Speech from "./speech/speech.ts"
 /**
  * Sounds as values a film's timeline plays: synthesized in TypeScript, `Sound.synth` and kinds of
  * them by their args, `Sound.make`, and samples in hand, `Sound.fromSamples`; `Sound.play` and
