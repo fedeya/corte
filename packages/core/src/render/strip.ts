@@ -146,28 +146,32 @@ export interface Picture {
 }
 
 /**
- * Lays pictures out as a labeled contact sheet and writes it to `output`, in the format its
- * extension names: a film's frames, as `write` draws them, or a rendered file's. Tiles take the
- * first picture's shape, and each picture keeps its own inside its tile. The labels are set in the default font of `assets`; without one, the
- * pictures go unlabeled.
+ * A contact sheet as `sheetOf` lays it out: the frame to draw, and the pictures its images show.
  *
  * @category contact sheets
  */
-export const lay: (
-  pictures: ReadonlyArray<Picture>,
-  options: { readonly output: string; readonly quality?: number | undefined; readonly assets: Loaded },
-) => Effect.Effect<
-  Sheet,
-  DrawError | RasterError | Still.StillError | PlatformError.PlatformError,
-  FileSystem.FileSystem | Path.Path | Rasterizer
-> = Effect.fn("Strip.lay")(function* (pictures, { output, quality, assets }) {
-  const fs = yield* FileSystem.FileSystem
-  const rasterizer = yield* Rasterizer
+export interface ContactSheet {
+  readonly frame: Scene.Frame
+  readonly images: ReadonlyArray<Image>
+}
+
+/** The narrowest a tile is, either way: room for its label under it, and for a thin crop to show. */
+const narrowest = 160
+
+/**
+ * Lays pictures out as a contact sheet: a frame to draw, and the pictures it shows, by the ids its
+ * images name. Tiles take the first picture's shape, no side under 160 pixels, and each picture
+ * keeps its own shape inside its tile, at least a pixel either way. With `labelled`, each tile has
+ * its label under it, set in the default font.
+ *
+ * @category contact sheets
+ */
+export const sheetOf = (pictures: ReadonlyArray<Picture>, labelled: boolean): ContactSheet => {
   const shape = pictures[0] ?? { width: 16, height: 9 }
   // Each picture keeps the video's shape inside a square tile: wide videos are wide tiles.
   const wide = shape.width >= shape.height
-  const pictureWidth = Math.round(wide ? tile : (tile * shape.width) / shape.height)
-  const pictureHeight = Math.round(wide ? (tile * shape.height) / shape.width : tile)
+  const pictureWidth = Math.max(narrowest, Math.round(wide ? tile : (tile * shape.width) / shape.height))
+  const pictureHeight = Math.max(narrowest, Math.round(wide ? (tile * shape.height) / shape.width : tile))
   const count = Math.max(1, pictures.length)
   const columns = Math.min(count, count > 12 ? 4 : 3)
   const rows = Math.ceil(count / columns)
@@ -181,8 +185,8 @@ export const lay: (
     const y = gutter + Math.floor(i / columns) * (pictureHeight + labelHeight + gutter)
     // A crop that follows a view across frames changes shape: it's fitted in its tile, not stretched.
     const fit = Math.min(pictureWidth / width, pictureHeight / height)
-    const shownWidth = Math.round(width * fit)
-    const shownHeight = Math.round(height * fit)
+    const shownWidth = Math.max(1, Math.round(width * fit))
+    const shownHeight = Math.max(1, Math.round(height * fit))
     const node = Scene.Group({
       children: [
         Scene.Rect({ at: { x, y }, width: pictureWidth, height: pictureHeight, fill: "#000000" }),
@@ -195,9 +199,8 @@ export const lay: (
           width: shownWidth,
           height: shownHeight,
         }),
-        ...(assets.fonts.defaultFamily === undefined
-          ? []
-          : [
+        ...(labelled
+          ? [
               Scene.Text({
                 at: { x: x + 8, y: y + pictureHeight + 22 },
                 anchor: { y: "baseline" },
@@ -205,23 +208,46 @@ export const lay: (
                 fill: "#F4EFFF",
                 text: label,
               }),
-            ]),
+            ]
+          : []),
       ],
     })
     const image: Image = { id, type: "image/png", width, height, bytes: png }
     return { image, node }
   })
+  return {
+    frame: Scene.Frame({
+      ...viewport,
+      root: Scene.Group({ fill: "#161420", children: tiles.map(({ node }) => node) }),
+    }),
+    images: tiles.map(({ image }) => image),
+  }
+}
 
-  const sheet = Scene.Frame({
-    ...viewport,
-    root: Scene.Group({ fill: "#161420", children: tiles.map(({ node }) => node) }),
-  })
+/**
+ * Lays pictures out as a labeled contact sheet, as `sheetOf` does, and writes it to `output`, in
+ * the format its extension names: a film's frames, as `write` draws them, or a rendered file's. The
+ * labels are set in the default font of `assets`; without one, the pictures go unlabeled.
+ *
+ * @category contact sheets
+ */
+export const lay: (
+  pictures: ReadonlyArray<Picture>,
+  options: { readonly output: string; readonly quality?: number | undefined; readonly assets: Loaded },
+) => Effect.Effect<
+  Sheet,
+  DrawError | RasterError | Still.StillError | PlatformError.PlatformError,
+  FileSystem.FileSystem | Path.Path | Rasterizer
+> = Effect.fn("Strip.lay")(function* (pictures, { output, quality, assets }) {
+  const fs = yield* FileSystem.FileSystem
+  const rasterizer = yield* Rasterizer
+  const sheet = sheetOf(pictures, assets.fonts.defaultFamily !== undefined)
   const montage = yield* rasterizer.prepare({
     ...assets,
-    images: new Map(tiles.map(({ image }) => [image.id, image])),
+    images: new Map(sheet.images.map((image) => [image.id, image])),
     videos: new Map(),
   })
-  const drawn = yield* Still.draw(montage, sheet, Still.formatOf(output) ?? "png", quality)
+  const drawn = yield* Still.draw(montage, sheet.frame, Still.formatOf(output) ?? "png", quality)
   yield* Output.publish(output, (temporary) => fs.writeFile(temporary, drawn.bytes))
   return drawn
 }, Effect.scoped)
