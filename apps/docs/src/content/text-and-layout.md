@@ -83,12 +83,13 @@ export const Headline = Video.view({
 
 ## Moving letters and words
 
-Kit's [Typography recipes](https://github.com/fedeya/corte/blob/main/packages/kit/src/typography.ts) return labels.
+Kit's [Typography recipes](https://github.com/fedeya/corte/blob/main/packages/kit/src/typography.ts) include three animated labels.
 Place and style them like `h.label`. Here the first word starts immediately. The rest share one second, however many you write.
 
 ```ts
 import { Duration } from "effect"
-import { Typography, Video } from "corte-video"
+import { Video } from "corte-video"
+import { Typography } from "corte-video/kit"
 
 export const Opening = Video.view({
   name: "Opening",
@@ -107,6 +108,31 @@ For a steady rhythm use `stagger: "150 millis"` or `stagger: "2 frames"` in plac
 When timing comes from the film, pass `cues` with each piece of text and its `start`.
 For a lyric use `Typography.Highlight` with a `fill` and give each cue an `end` too.
 Include the spaces and punctuation in your cues, even when the same word comes twice.
+
+### Turn a title into another title or a shape
+
+Give `Typography.Rearrange` two [layouts](#text-as-a-layout). Each occurrence of a shared letter moves to its counterpart, keeping accents and ligatures together as the font shaped them. Other letters fade. Use `Typography.ParticleMorph` to break the ink into dots. Either end can be a filled `Path.Region`.
+
+```ts
+import { Result, Schema } from "effect"
+import { Animation, Path, Text, Video } from "corte-video"
+import { Typography } from "corte-video/kit"
+
+const diamond = Schema.decodeSync(Path.Region)("M0 -100 L80 0 L0 100 L-80 0 Z")
+
+export const Mark = Video.view({
+  name: "Mark",
+  reads: { time: Video.Time, fonts: Video.Fonts },
+  view: (h) => {
+    const from = Result.getOrThrow(Text.layout("GEMA", { fonts: h.reads.fonts, fontSize: 160 }))
+    const progress = Animation.progress(h.reads.time, { start: "1 second", length: "2 seconds" })
+    return Typography.ParticleMorph(h, { from, to: diamond, progress, spacing: 3, fill: "#FFE7B0" })
+      .geometry({ align: "center" })
+  },
+})
+```
+
+Both recipes center the drawings in a group as wide as the wider one and as tall as the taller one. Reverse the flight with `1 - progress`. Smaller `spacing` captures finer strokes and draws more dots. See [Anagrama](https://github.com/fedeya/corte/blob/main/examples/kit/Anagrama.ts) for moving letters and [Luna](https://github.com/fedeya/corte/blob/main/examples/kit/Luna.ts) for a round trip.
 
 ### Moving spans yourself
 

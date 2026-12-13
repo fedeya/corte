@@ -1,4 +1,5 @@
-import { Film, Foley, Video } from "corte-video"
+import { Film, Video } from "corte-video"
+import { Foley } from "corte-video/kit"
 import type { KeyName } from "../keys.ts"
 import { color, Dust, font, type Format, onTwos, per, Printed, Picture, reel } from "../look.ts"
 import { foley } from "../sounds.ts"

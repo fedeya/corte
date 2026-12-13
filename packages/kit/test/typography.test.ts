@@ -1,6 +1,7 @@
 import { expect, it } from "@effect/vitest"
 import { Duration, Effect, Result } from "effect"
-import { Assets, Moment, Text, Typography, Video, VideoUI } from "corte-video"
+import { Assets, Moment, Text, Video, VideoUI } from "corte-video"
+import { Typography } from "corte-video/kit"
 import { services, skia } from "../../../tests/support.ts"
 
 const size = { width: 540, height: 300 }

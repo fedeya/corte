@@ -20,10 +20,10 @@ and `bun run build` plus `bun run pack:check` when touching exports. `bun run fo
 Fix what the lint reports rather than turn a rule off. `oxlint.config.ts` explains its rules.
 
 The [package map](PACKAGES.md) records which discipline owns each capability.
-Every public module is a namespace of `corte-video` and its own PascalCase entry point
-(`corte-video/Movie`), as in Effect. Add a module to its owner's `package.json` and `src/index.ts`,
-then to `packages/corte/package.json`, `packages/corte/src` and the map. For a recipe, follow
-[`packages/kit`](packages/kit). In creative packages, import public modules by path
+Each root namespace also has a PascalCase entry point (`corte-video/Movie`), as in Effect.
+Add a module to its owner's `package.json` and `src/index.ts`, then to `packages/corte/package.json`,
+`packages/corte/src` and the map. Recipe catalogs are named exports only of `corte-video/kit`.
+Add them to [`packages/kit`](packages/kit) and the map. In creative packages, import public modules by path
 (`@corte/core/Sound`). Only Core and Geometry share the private `@corte/shapes` modules.
 Combine contributions to Path, Space, Speech and Transition in `packages/corte/src` only.
 The [workspace tests](tests/package-boundaries.test.ts) check that boundary.

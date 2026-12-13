@@ -1,10 +1,15 @@
+import * as Cause from "effect/Cause"
+import * as Option from "effect/Option"
 import type * as View from "effect/ui/View"
 import * as Animation from "@corte/core/Animation"
 import * as Easing from "@corte/core/Easing"
 import type * as Moment from "@corte/core/Moment"
+import * as Path from "@corte/core/Path"
 import type * as Scene from "@corte/core/Scene"
 import type * as Text from "@corte/core/Text"
 import * as Video from "@corte/core/Video"
+import * as Geometry from "@corte/geometry/Path"
+import * as Points from "@corte/geometry/Points"
 
 type Tags<M> = Pick<Video.H<M>, "label" | "span">
 type Label<M> = Video.H<M>["label"]
@@ -96,7 +101,8 @@ type SetTitle = { readonly layout: Text.Layout; readonly text?: never; readonly 
  * use a layout and `by: "cluster"`. For lines, give the layout at the width the title has.
  *
  * ```ts
- * import { Typography, Video } from "corte-video"
+ * import { Video } from "corte-video"
+ * import { Typography } from "corte-video/kit"
  *
  * export const Title = Video.view({
  *   name: "Title",
@@ -158,7 +164,8 @@ type SetMessage = { readonly layout: Text.Layout; readonly text?: never }
  * Give a layout instead of text to type a ligature as one keystroke, in source order.
  *
  * ```ts
- * import { Typography, Video } from "corte-video"
+ * import { Video } from "corte-video"
+ * import { Typography } from "corte-video/kit"
  *
  * export const Message = Video.view({
  *   name: "Message",
@@ -198,7 +205,8 @@ type Pattern<M, R> = ReturnType<ReturnType<Video.H<M>["pattern"]["geometry"]>["c
  * Repeated words have their own cues. Times come from the film, never estimated from the text.
  *
  * ```ts
- * import { Typography, Video } from "corte-video"
+ * import { Video } from "corte-video"
+ * import { Typography } from "corte-video/kit"
  *
  * export const Refrain = Video.view({
  *   name: "Refrain",
@@ -228,3 +236,239 @@ export const Highlight = <M, R = never>(
       Video.within(options.time, { start, end }) ? h.span.style({ fill: options.fill }).children(text) : text,
     ),
   )
+
+type Transition<M, R> = {
+  /** Finite, clamped to 0 through 1. Use Animation.progress for a window on the film's clock. */
+  readonly progress: number
+  /** Applied to each drawing in its own coordinates. */
+  readonly fill: Scene.Paint | Pattern<M, R>
+}
+type Drawing = Text.Layout | Path.Region
+type DrawingTags<M> = Pick<Video.H<M>, "group" | "path" | "label">
+type Group<M, R> = View.WithRequirements<Video.H<M>["group"], R>
+
+const amount = (name: string, value: number, positive = false) => {
+  if (!Number.isFinite(value) || value < 0 || (positive && value === 0)) {
+    throw new Cause.IllegalArgumentError(
+      `Typography needs a finite ${positive ? "positive" : "non-negative"} ${name} in pixels`,
+    )
+  }
+  return value
+}
+
+const bounds = (drawing: Drawing) => {
+  if ("clusters" in drawing) return { x: 0, y: 0, width: drawing.width, height: drawing.height }
+  const path = Geometry.boundary(drawing)
+  return Option.isSome(path) ? Geometry.bounds(path.value) : { x: 0, y: 0, width: 0, height: 0 }
+}
+
+const stage = <M, R>(h: DrawingTags<M>, from: Drawing, to: Drawing, { progress, fill }: Transition<M, R>) => {
+  if (!Number.isFinite(progress)) throw new Cause.IllegalArgumentError("Typography needs finite progress")
+  const p = Math.min(1, Math.max(0, progress))
+  const a = bounds(from)
+  const b = bounds(to)
+  const width = Math.max(a.width, b.width)
+  const height = Math.max(a.height, b.height)
+  const offset = (box: typeof a) => ({ x: (width - box.width) / 2 - box.x, y: (height - box.height) / 2 - box.y })
+  const start = offset(a)
+  const end = offset(b)
+  const still = (opacity = 1) => {
+    const drawing = p < 0.5 ? from : to
+    const at = p < 0.5 ? start : end
+    return "clusters" in drawing
+      ? h.label.layout(drawing).geometry({ at }).style({ fill, opacity })
+      : h.path.source(drawing).geometry({ at }).style({ fill, opacity })
+  }
+  return { p, width, height, start, end, still, group: h.group.geometry({ width, height }) }
+}
+
+// Outlines are in layout coordinates. Compare the actual commands relative to the
+// baseline origin so a moved glyph matches, even when its shaping depends on its neighbors.
+const sameInk = (a: Text.Cluster, b: Text.Cluster) => {
+  const dx = b.x - a.x
+  const dy = b.baseline - a.baseline
+  if (dx === 0 && dy === 0) return Path.toSvg(a.outline) === Path.toSvg(b.outline)
+  const left = Geometry.boundary(a.outline)
+  const right = Geometry.boundary(b.outline)
+  if (Option.isNone(left) || Option.isNone(right)) return Option.isNone(left) && Option.isNone(right)
+  const source = Geometry.commands(left.value)
+  const target = Geometry.commands(right.value)
+  if (source.length !== target.length) return false
+  for (const [i, command] of source.entries()) {
+    const other = target[i]
+    if (other === undefined || command.length !== other.length) return false
+    for (const [j, part] of command.entries()) {
+      const next = other[j]
+      if (typeof part !== "object") {
+        if (part !== next) return false
+        continue
+      }
+      // Allow one thousandth of a pixel for rounding in the serialized coordinates.
+      if (
+        typeof next !== "object" ||
+        Math.abs(part.x + dx - next.x) >= 0.001 ||
+        Math.abs(part.y + dy - next.y) >= 0.001
+      ) {
+        return false
+      }
+    }
+  }
+  return true
+}
+
+/**
+ * Move shared letters between two titles. Match the first occurrence of each shaped cluster
+ * to the first in the other layout, then the second to the second, in source order. Letters
+ * crossing in opposite directions take opposite arcs. Unpaired ink fades out or in.
+ * The group centers both layouts in the larger width and height. Place it like any group.
+ * Non-finite progress or a negative or non-finite arc raises `Cause.IllegalArgumentError`.
+ *
+ * ```ts
+ * import { Animation, Text, Video } from "corte-video"
+ * import { Typography } from "corte-video/kit"
+ *
+ * export const Switch = (h: Video.H, time: Video.Now, from: Text.Layout, to: Text.Layout) =>
+ *   Typography.Rearrange(h, {
+ *     from, to, fill: "#FFDA90", arc: 80,
+ *     progress: Animation.progress(time, { start: "1 second", length: "700 millis" }),
+ *   }).geometry({ align: "center" })
+ * ```
+ *
+ * @category titles
+ */
+export const Rearrange = <M, R = never>(
+  h: DrawingTags<M> & Pick<Video.H<M>, "layer">,
+  options: Transition<M, R> & {
+    readonly from: Text.Layout
+    readonly to: Text.Layout
+    /** Maximum lift in pixels. Defaults to half the larger type size. */
+    readonly arc?: number
+  },
+): Group<M, R> => {
+  const { from, to, fill } = options
+  const arc = amount("arc", options.arc ?? Math.max(from.fontSize, to.fontSize) / 2)
+  const { p, start, end, still, group } = stage(h, from, to, options)
+  if (p === 0 || p === 1 || from === to) return group.children(still())
+
+  const order = (layout: Text.Layout) => [...layout.clusters].sort((a, b) => a.start - b.start)
+  const targets = new Map<string, Array<Text.Cluster>>()
+  for (const c of order(to).reverse()) {
+    const matches = targets.get(c.text)
+    if (matches === undefined) targets.set(c.text, [c])
+    else matches.push(c)
+  }
+  // A percentage paint belongs to the whole label, even when only one glyph moves.
+  const draw = (layout: Text.Layout, c: Text.Cluster, x: number, y: number, opacity: number) =>
+    h.path
+      .source(c.outline)
+      .geometry({ at: { x: 0, y: 0 }, width: layout.width, height: layout.height })
+      .style({ fill, opacity, translate: { x, y } })
+  const moving = order(from).map((a) => {
+    const b = targets.get(a.text)?.pop()
+    if (b === undefined) return draw(from, a, start.x, start.y - arc * p, 1 - p)
+    const dx = end.x + b.x - start.x - a.x
+    const dy = end.y + b.baseline - start.y - a.baseline
+    const lift = Math.sign(dx) * Math.min(arc, Math.abs(dx) / 2) * Math.sin(Math.PI * p)
+    const x = start.x + dx * p
+    const y = start.y + dy * p - lift
+    const samePaint =
+      typeof fill === "string" ||
+      (from.width === to.width && from.height === to.height && a.x === b.x && a.baseline === b.baseline)
+    if (samePaint && sameInk(a, b)) return draw(from, a, x, y, 1)
+    // Add the two weighted coverages in isolation, then composite the result once.
+    return h.layer
+      .geometry({ at: { x: 0, y: 0 } })
+      .children(
+        draw(from, a, x, y, 1 - p),
+        draw(to, b, x + a.x - b.x, y + a.baseline - b.baseline, p).style({ blend: "plus" }),
+      )
+  })
+  return group.children(
+    moving,
+    Array.from(targets.values())
+      .flat()
+      .map((c) => draw(to, c, end.x, end.y + arc * (1 - p), p)),
+  )
+}
+
+const dots = (drawing: Drawing, offset: Scene.Translation, spacing: number) => {
+  const regions = "clusters" in drawing ? drawing.clusters.map((c) => c.outline) : [drawing]
+  return regions
+    .flatMap((region) => Points.inside(region, { spacing }))
+    .map(({ x, y }) => ({ x: x + offset.x, y: y + offset.y }))
+    .sort((a, b) => a.x - b.x || a.y - b.y)
+}
+
+/**
+ * Break a title or filled shape into dots and gather them into another. Both drawings are
+ * centered in the larger width and height, using layout boxes for text and ink bounds for
+ * shapes. At progress 0 and 1 the original drawings appear. Ink finer than the grid
+ * may miss the dots. An empty grid dissolves to or from the center.
+ *
+ * Progress, spacing and scatter must be finite, spacing positive and scatter non-negative.
+ * As in `Points.inside`, each shape or cluster bounding box may cover at most one million
+ * grid sites, including holes. Increase spacing for larger boxes. Invalid values or grids
+ * over that limit raise `Cause.IllegalArgumentError`.
+ *
+ * ```ts
+ * import { Animation, Path, Text, Video } from "corte-video"
+ * import { Typography } from "corte-video/kit"
+ *
+ * export const Logo = (h: Video.H, time: Video.Now, title: Text.Layout, mark: Path.Region) =>
+ *   Typography.ParticleMorph(h, {
+ *     from: title, to: mark, fill: "#DDFFEE", spacing: 4,
+ *     progress: Animation.progress(time, { length: "2 seconds" }),
+ *   }).geometry({ align: "center" })
+ * ```
+ *
+ * @category titles
+ */
+export const ParticleMorph = <M, R = never>(
+  h: DrawingTags<M> & Pick<Video.H<M>, "instances" | "ellipse">,
+  options: Transition<M, R> & {
+    readonly from: Drawing
+    readonly to: Drawing
+    /** Pixels between samples. Defaults to 4 or 1/800 of the longer side, whichever is larger. */
+    readonly spacing?: number
+    /** Maximum detour in pixels. Defaults to a quarter of the group height. */
+    readonly scatter?: number
+    /** Repeatable variation of the flight paths. Defaults to 0. */
+    readonly seed?: number
+  },
+): Group<M, R> => {
+  const { from, to, fill, seed = 0 } = options
+  const { p, width, height, start, end, still, group } = stage(h, from, to, options)
+  const spacing = amount("spacing", options.spacing ?? Math.max(4, width / 800, height / 800), true)
+  const scatter = amount("scatter", options.scatter ?? height / 4)
+  if (p === 0 || p === 1) return group.children(still())
+  const a = dots(from, start, spacing)
+  const b = dots(to, end, spacing)
+  const count = Math.max(a.length, b.length)
+  const center = { x: width / 2, y: height / 2 }
+  const wave = Math.sin(Math.PI * p)
+  const fade = Math.min(1, 8 * p, 8 * (1 - p))
+  const opacity = a.length === 0 ? p : b.length === 0 ? 1 - p : 1
+  const pad = scatter + spacing
+  const copies = Array.from({ length: count }, (_, i) => {
+    const left = a[Math.floor((i * a.length) / count)] ?? center
+    const right = b[Math.floor((i * b.length) / count)] ?? center
+    // Neighbors follow the same swirl, with a seeded spread around it.
+    const angle =
+      Math.PI * (2 * p + (3 * i) / count + left.y / Math.max(1, height) + 0.48 * Animation.random(seed, i, 0))
+    const radius = wave * scatter * (0.4 + 0.6 * Animation.random(seed, i, 1))
+    return {
+      x: pad + left.x + (right.x - left.x) * p + radius * Math.cos(angle),
+      y: pad + left.y + (right.y - left.y) * p + radius * Math.sin(angle),
+    }
+  })
+  return group.children(
+    fade < 1 ? still(1 - fade) : undefined,
+    count === 0
+      ? undefined
+      : h.instances
+          .geometry({ at: { x: -pad, y: -pad }, width: width + pad * 2, height: height + pad * 2 })
+          .placements(copies)
+          .style({ opacity: fade * opacity })
+          .children(h.ellipse.geometry({ width: spacing, height: spacing }).style({ fill })),
+  )
+}

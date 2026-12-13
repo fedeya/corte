@@ -396,11 +396,11 @@ export const content = (options: Options): Plugin => {
       if (found === undefined) return undefined
       const { module, catalog } = yield* catalogued(found)
       const encoded = encodeModule(module)
-      const imports = importsOf(module.name)
+      const imports = importsOf(module)
       const code = [
         ...codeBlocks(encoded),
         { code: imports.named, language: "ts" },
-        { code: imports.path, language: "ts" },
+        ...(imports.path === undefined ? [] : [{ code: imports.path, language: "ts" }]),
         ...module.categories.flatMap(({ entries }) =>
           entries.map(({ signature }) => ({ code: signature, language: "ts" })),
         ),
