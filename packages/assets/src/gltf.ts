@@ -358,7 +358,8 @@ const fromDocument = ({
         const made = primitive.getMaterial()
         if (made !== null && made.getAlphaMode() === "MASK" && made.getAlpha() < made.getAlphaCutoff()) {
           cutOut = true
-          drawn.push({ triangles: 0, material: made, coordinates: primitive.getAttribute("TEXCOORD_0") !== null })
+          // No vertices survive to carry UVs, so none of its texture bindings survive either.
+          drawn.push({ triangles: 0, material: made, coordinates: false })
           continue
         }
         const positionAccessor = primitive.getAttribute("POSITION")

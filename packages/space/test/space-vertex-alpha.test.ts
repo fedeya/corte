@@ -6,7 +6,11 @@ import { Space } from "corte-video"
 import { services } from "../../../tests/support.ts"
 import { spaceReady } from "../../../tests/space-support.ts"
 import { PrepareId } from "../../core/src/pixels/sources.ts"
-import { model } from "../../../tests/fixtures/gltf-surfaces.ts"
+import { model, paint } from "../../../tests/fixtures/gltf-surfaces.ts"
+
+const card = (mode: "OPAQUE" | "MASK" | "BLEND") => (document: Document) => [
+  document.createMaterial("Card").setAlphaMode(mode),
+]
 
 // A card two units across, whole along its bottom and clear along its top by its vertices' alpha,
 // drawn white and unlit before nothing, ten pixels a unit: its rows from 10, its top, to 30.
@@ -14,9 +18,6 @@ it.effect.skipIf(!spaceReady)(
   "cuts and fades a glTF model by its vertices' alpha, as its material's alpha mode says",
   () =>
     Effect.gen(function* () {
-      const card = (mode: "OPAQUE" | "MASK" | "BLEND") => (document: Document) => [
-        document.createMaterial("Card").setAlphaMode(mode),
-      ]
       const [opaque, leaf, smoke] = yield* Effect.all([
         model(card("OPAQUE"), { faded: 0 }),
         model(card("MASK"), { faded: 0 }),
@@ -47,6 +48,60 @@ it.effect.skipIf(!spaceReady)(
       // Combined, a mesh keeps its vertices' alpha.
       expect(yield* column("combined")).toEqual(faded)
     }).pipe(Effect.provide(services)),
+)
+
+it.effect.skipIf(!spaceReady)("cuts the shadow of a glTF card by the same vertex alpha as its face", () =>
+  Effect.gen(function* () {
+    const opaque = yield* model(card("OPAQUE"), { faded: 0 })
+    const leaf = yield* model(card("MASK"), { faded: 0 })
+    const drawer = yield* spaceSource("Leaf", { meshes: { opaque, leaf, wall: Space.plane({ width: 8, height: 4 }) } })[
+      PrepareId
+    ]
+    const shadow = Effect.fnUntraced(function* (mesh: string) {
+      const canvas = { width: 80, height: 40, rgba: new Uint8Array(80 * 40 * 4) }
+      yield* drawer.fill(canvas, {
+        antialias: false,
+        camera: { position: [0, 0, 5], projection: { kind: "orthographic", height: 4 } },
+        light: { direction: [1, 0, 1], ambient: 0.1, shadow: { softness: 0 } },
+        things: [
+          { mesh: "wall", color: "#FFFFFF", shadow: false },
+          { mesh, position: [1, 0, 2], color: "#FFFFFF" },
+        ],
+      })
+      // Light from the right puts the shadow two units left of the card, clear of its face.
+      const red = (row: number) => canvas.rgba[(row * 80 + 30) * 4] ?? 0
+      return { top: red(15), bottom: red(25) }
+    })
+    const whole = yield* shadow("opaque")
+    const cut = yield* shadow("leaf")
+    expect(cut.top).toBeGreaterThan(whole.top + 40)
+    expect(cut.bottom).toBeLessThan(cut.top - 40)
+    expect(cut.bottom).toBe(whole.bottom)
+  }).pipe(Effect.provide(services)),
+)
+
+it.effect.skipIf(!spaceReady)("prepares a fully cut-out textured model without requiring unused UVs", () =>
+  Effect.gen(function* () {
+    const hidden = yield* model((document) => {
+      const map = document.createTexture().setImage(paint).setMimeType("image/png")
+      return [
+        document
+          .createMaterial("Badge")
+          .setAlphaMode("MASK")
+          .setAlphaCutoff(0.6)
+          .setBaseColorFactor([1, 1, 1, 0.5])
+          .setBaseColorTexture(map)
+          .setMetallicRoughnessTexture(map),
+      ]
+    })
+    const drawer = yield* spaceSource("Hidden", { meshes: { hidden } })[PrepareId]
+    const canvas = { width: 40, height: 40, rgba: new Uint8Array(40 * 40 * 4) }
+    yield* drawer.fill(canvas, {
+      camera: { position: [0, 0, 5], projection: { kind: "orthographic", height: 4 } },
+      things: [{ mesh: "hidden", color: "#FFFFFF", materials: { Badge: { color: "#FF0000" } } }],
+    })
+    expect(canvas.rgba.some((value) => value !== 0)).toBe(false)
+  }).pipe(Effect.provide(services)),
 )
 
 it.effect.skipIf(!spaceReady)("names a glTF part its cutout hides everywhere, though it draws none of it", () =>
