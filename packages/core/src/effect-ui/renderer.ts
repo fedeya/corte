@@ -618,6 +618,8 @@ const sceneNodeOf = Effect.fnUntraced(function* (
       placedSlots.set(placeholder, slotName)
       return placeholder
     }
+    case "tspan":
+      return yield* treeError("A video span belongs directly inside a label")
     case "mask":
       return yield* treeError("A video mask belongs directly inside a group or a layer")
     case "rect":
