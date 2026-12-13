@@ -3,12 +3,11 @@ import * as Data from "effect/Data"
 import * as Duration from "effect/Duration"
 import * as Schema from "effect/Schema"
 import type * as Cut from "../cut.ts"
-import type { Layout } from "../film.ts"
 import type * as Scene from "../scene.ts"
 import * as Moment from "../moment.ts"
 import { FrameIndex } from "../time/frame-index.ts"
 import { framesBefore } from "../time/frames.ts"
-import type { Timing } from "./timeline.ts"
+import type { Layout, Timing } from "./timing.ts"
 
 // A cut belongs to the frame it falls in. Only the last shot holds through a partial final frame.
 // Transitions straddle the start of the cut's frame, blending the frames that start in their span.

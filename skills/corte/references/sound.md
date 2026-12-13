@@ -83,6 +83,7 @@ Sound does not need to mirror every visible move, nor does every sound need an o
 
 - `corte timeline Film.ts`: sound/line ranges, overlaps, out-of-bounds sounds, `silences`.
 - `corte listen Film.ts [--loudness -14]`: loudness, true peak, per-line dB margins, Whisper ✓/✗.
+- `corte render Film.ts --output out/film.mp4 --loudness -14 --json` reports encoded levels in `audio`. Check `audio.target.warning` for a missed target and `audio.attenuationDb` for gain reduction after checking peaks.
 - `corte rhythm Film.ts out/film.mp4`: `clip`/`true_peak` are technical defects; diagnose `silence`
   and `drop` against the brief.
 - Metrics cannot judge timbre, groove, or synth harshness — invite the user to listen in

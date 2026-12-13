@@ -26,7 +26,7 @@ import { type Convolve, reverb } from "./dsp/reverb.ts"
 import { type Resolved, valueAt } from "./level.ts"
 import { type Knob, keptRange, knobs } from "./mix-filter.ts"
 import * as Rate from "../time/rate.ts"
-import { Filter, type Role } from "../film/timeline.ts"
+import { Filter, type Role } from "../film/timing.ts"
 
 // The film's sound, mixed: each sound and line as a clip, rendered ahead with its fades in it, taken
 // to the mix's rate, through its filters, turned by its gain and set left to right by its pan; a
@@ -1238,7 +1238,9 @@ interface Pass {
   readonly unlimited: number
 }
 
-const delivered = (options: MixOptions, apart: boolean): Stems => {
+// Keep the measurement already made while finding the whole film's gain for the
+// encoder. A selection has that gain, but no programme loudness of its own.
+const delivered = (options: MixOptions, apart: boolean): Stems & { readonly measured?: number } => {
   const { loudness, window, video } = options
   if (loudness === undefined) return run(options, apart, 1)
   const whole =
@@ -1307,9 +1309,9 @@ const delivered = (options: MixOptions, apart: boolean): Stems => {
   const best = fits.reduce((nearest, each) =>
     Math.abs(loudness - each.measured) < Math.abs(loudness - nearest.measured) ? each : nearest,
   )
-  return window === undefined && !apart && best.gain === last.gain
-    ? last.stems
-    : run(options, apart, 10 ** (best.gain / 20))
+  if (window !== undefined || apart) return run(options, apart, 10 ** (best.gain / 20))
+  const stems = best.gain === last.gain ? last.stems : run(options, false, 10 ** (best.gain / 20))
+  return { ...stems, measured: best.measured }
 }
 
 // A gain between a pass under its loudness and one over it: where the line through them meets it,
@@ -1328,7 +1330,9 @@ const between = (under: Pass, over: Pass, loudness: number) => {
  * the limiter keep their history at a cut. With `loudness`, what's given back is turned before the
  * limiter until it measures that.
  */
-export const mix = (options: MixOptions): Channels => delivered(options, false).audio
+export const master = (options: MixOptions) => delivered(options, false)
+
+export const mix = (options: MixOptions): Channels => master(options).audio
 
 /**
  * `clips` mixed as `mix` mixes them, and apart, the dialogue and everything under it, as the master's

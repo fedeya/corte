@@ -5,6 +5,7 @@ import type * as Types from "effect/Types"
 import type { PlayRange } from "../footage.ts"
 import { rates } from "./footage-clip.ts"
 import * as Span from "../time/span.ts"
+import type { InvalidValueError } from "./timing.ts"
 import * as Timeline from "./timeline.ts"
 
 // Check every branch of a union, including saved options shared between calls.
@@ -15,7 +16,7 @@ export type ExactOptions<Allowed, O> = Types.NoExcessProperties<
 
 type Kind = "sound" | "footage"
 
-export const rateOf = (kind: Kind, name: string, rate = 1): Effect.Effect<number, Timeline.InvalidValueError> =>
+export const rateOf = (kind: Kind, name: string, rate = 1): Effect.Effect<number, InvalidValueError> =>
   Number.isFinite(rate) && rate >= rates.minimum && rate <= rates.maximum
     ? Effect.succeed(rate)
     : Timeline.refuse(

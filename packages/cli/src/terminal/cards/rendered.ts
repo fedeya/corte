@@ -21,6 +21,7 @@ export const rendered = <M>(h: Tui.H<M>, facts: Rendered, width: number) => {
   const building = work > 0 ? Math.round((facts.sceneMs / work) * span) : 0
   return [
     ...wrote(h, facts.written, width),
+    ...(facts.audio ?? []).flatMap((line) => Tui.wrapped(h, width, [], 0, line, (row) => Tui.value(h, row))),
     Tui.blank(h),
     Footer.shotNames(h, { shots: facts.shots, count: facts.count }, across),
     strip,

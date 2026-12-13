@@ -1,5 +1,5 @@
 import * as Moment from "../moment.ts"
-import type { TempoChange } from "../film/timeline.ts"
+import type { TempoChange } from "../film/timing.ts"
 
 // The film's beat grid, counted from its changes of tempo: `Cut.beat` reads a moment on it after
 // the layout, and `Tempo.lines` reads each line as the timeline reaches it. Each change starts a grid

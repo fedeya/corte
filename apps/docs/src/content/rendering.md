@@ -30,7 +30,15 @@ Every command takes `--json` and then prints one JSON object on stdout: `ok` and
 
 In `corte timeline Film.ts --json`, each shot has a `startFrame` and an exclusive `endFrame`, just like sounds and overlays. To collect the last frame of each shot for a contact sheet, use `shots[].endFrame - 1`. At 10 fps a cut at 1.05 seconds gives the outgoing shot `endFrame: 10` and the incoming shot `startFrame: 10`. A fade can blend both pictures across that cut.
 
-Positions take a frame (`--at 45`), seconds (`--at 1.5s`) or a timecode (`--at 00:00:01:15`). `--range 4s:16s` renders part of a film, and `--silent` leaves the sound out. `--loudness -14` delivers the sound at that integrated loudness, in LUFS: −14 as video platforms play it, −16 for podcasts, −23 for broadcast. The whole mix is turned by one gain before its limiter, measured over the whole film, so a `--shot` sounds as it does in the film; it's turned up no further than where the limiter would pull the peaks down more than 3 dB, and `corte listen --loudness -14` says how far short that leaves it. `--nest <name>` works on one of the film's nests on its own.
+Positions take a frame (`--at 45`), seconds (`--at 1.5s`) or a timecode (`--at 00:00:01:15`). `--range 4s:16s` renders part of a film, and `--silent` leaves the sound out. `--nest <name>` works on one of the film's nests on its own.
+
+### Checking the exported audio
+
+`--loudness -14` sets a target for the whole mix in LUFS. Common targets include −14 for video, −16 for podcasts and −23 for broadcast. The mix stops gaining volume when the limiter would need to reduce peaks by more than 3 dB. A shot or range keeps the whole film's mix gain. Use `corte listen Film.ts --loudness -14` to measure the mix before encoding, or export it as a WAV.
+
+AAC and Opus can raise peaks. Even without a loudness target, `corte render` measures the encoded track and, if it exceeds −1 dBTP, lowers the gain and encodes the audio again from the original mix. Each selection gets its own peak check. After three unsuccessful corrections the render fails and leaves any existing movie in place.
+
+`corte render --json` and `Movie.render` report the final track in `audio`. Check `loudness` (LUFS), `truePeak` (dBTP) and `attenuationDb` (how much the encoder check turned the mix down). A level below the loudness gate or a silent peak reads as `null`. A movie without an audio track omits `audio`. For a whole film with a target, `audio.target.loudness` gives the requested level and `audio.target.warning` explains a difference greater than 0.5 LU or an unmeasurable level. Use `corte listen out/film.mp4` to check the file later.
 
 ### corte check
 
