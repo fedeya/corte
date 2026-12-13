@@ -1,3 +1,4 @@
+import type * as Content from "./content.ts"
 import type * as Component from "effect/ui/Component"
 import * as View from "effect/ui/View"
 import * as Schema from "effect/Schema"
@@ -22,19 +23,9 @@ export const stateless = <
     readonly props?: Schema.Codec<Props, unknown> | undefined
     readonly slots?: ReadonlyArray<Sl> | undefined
     readonly reads?: SR | undefined
-    readonly view: (h: Component.ViewHelper<Props, never, V, Empty, Sl, SR>) => C
+    readonly view: (h: Component.ViewHelper<Props, never, V, Empty, Sl, SR> & Content.Slots<Sl>) => C
   },
-): Component.Component<
-  Name,
-  Props,
-  Empty,
-  never,
-  never,
-  View.Requirements<C> | Component.SharedRequirements<SR>,
-  V,
-  Empty,
-  Sl
-> => {
+): Content.Mounted<Name, Props, View.Requirements<C> | Component.SharedRequirements<SR>, V, Sl> => {
   const { name, props, reads, slots, view: draw } = options
   DrawnBy.register(name)
   // As Effect UI's own `withElements`: `define` can't infer `reads` again from a generic, so the
@@ -45,7 +36,7 @@ export const stateless = <
     update: {},
     // What it draws carries its name, for an error about a value it drew to name it: a view that
     // keeps no state leaves no other trace in what's drawn.
-    view: (h: Component.ViewHelper<Props, never, V, Empty, Sl, SR>) => {
+    view: (h: Component.ViewHelper<Props, never, V, Empty, Sl, SR> & Content.Slots<Sl>) => {
       const drawn = draw(h)
       return View.isElementBuilder(drawn) ? drawn.prop(viewProp, name) : drawn
     },

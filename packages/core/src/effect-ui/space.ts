@@ -367,7 +367,7 @@ export const catalog = <T extends Catalog>(
     view: <P, SR extends ViewReads, Sl extends string, C extends Entry<T, Kind, unknown, boolean>>(
       options: Options<T, P, SR, Sl, C>,
     ) => {
-      const mount = stateless(component, {
+      const mount = stateless<Elements<T>, string, P, string, SR, Drawn<unknown, unknown>>(component, {
         ...options,
         view: (h: Component.ViewHelper<P, never, Elements<T>, Empty, string, SR>) => {
           const slots = slotEntries<Sl, T>(options.slots ?? [], h.slots, binding)

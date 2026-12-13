@@ -1,3 +1,4 @@
+import type * as Content from "./content.ts"
 import { Time, TimeAt, Shutter, decodeShutter, type ShutterOptions } from "./samples.ts"
 import * as Component from "effect/ui/Component"
 import type * as View from "effect/ui/View"
@@ -109,16 +110,16 @@ export { type Rooms, RoomsProvider, roomPrefix } from "./elements.ts"
  *
  * @category layout
  */
-export function room<Msg, R = never>(
+export function room<Msg, R extends Content.Drawing = never>(
   h: H<Msg>,
   draw: (room: Size) => Drawn<Msg, R>,
 ): View.Child<Msg, Exclude<R, Component.Shared<"SizeProvider">>>
-export function room<Msg, R = never>(
+export function room<Msg, R extends Content.Drawing = never>(
   h: H<Msg>,
   options: { readonly key: string },
   draw: (room: Size) => Drawn<Msg, R>,
 ): View.Child<Msg, Exclude<R, Component.Shared<"SizeProvider">>>
-export function room<Msg, R = never>(
+export function room<Msg, R extends Content.Drawing = never>(
   h: H<Msg>,
   ...args: [(room: Size) => Drawn<Msg, R>] | [{ readonly key: string }, (room: Size) => Drawn<Msg, R>]
 ): View.Child<Msg, Exclude<R, Component.Shared<"SizeProvider">>> {
@@ -181,17 +182,17 @@ export const FontsProvider = component({
  *
  * @category timing
  */
-export function during<Msg, R = never>(
+export function during<Msg, R extends Content.GroupItem = never>(
   h: H<Msg>,
   window: Clock.Window & { readonly key?: string },
   draw: (now: Now) => Drawn<Msg, R>,
 ): View.Child<Msg, Exclude<R, Timed> | Timed>
-export function during<Msg, const W extends object, R = never>(
+export function during<Msg, const W extends object, R extends Content.GroupItem = never>(
   h: H<Msg>,
   window: W & { readonly key?: string } & NoInfer<Clock.Checked<W, "key">>,
   draw: (now: Now) => Drawn<Msg, R>,
 ): View.Child<Msg, Exclude<R, Timed> | Timed>
-export function during<Msg, R = never>(
+export function during<Msg, R extends Content.GroupItem = never>(
   h: H<Msg>,
   window: Clock.Written & { readonly key?: string },
   draw: (now: Now) => Drawn<Msg, R>,
@@ -308,7 +309,7 @@ export function at<Msg, R = never>(
  *
  * @category timing
  */
-export const shutter = <Msg, R = never>(
+export const shutter = <Msg, R extends Content.Drawing = never>(
   h: H<Msg>,
   {
     key,
@@ -369,7 +370,7 @@ export const shutter = <Msg, R = never>(
  *
  * @category layout
  */
-export const sized = <Msg, R = never>(
+export const sized = <Msg, R extends Content.Drawing = never>(
   h: H<Msg>,
   size: Size & { readonly key?: string | undefined },
   draw: (size: Size) => Drawn<Msg, R>,

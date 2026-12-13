@@ -1,3 +1,4 @@
+import type * as Content from "./content.ts"
 import * as Quick from "../internal/quick.ts"
 import * as Option from "effect/Option"
 import * as Copies from "../internal/instances.ts"
@@ -602,6 +603,8 @@ const sceneNodeOf = Effect.fnUntraced(function* (
       placedSlots.set(placeholder, slotName)
       return placeholder
     }
+    case "tspan":
+      return yield* treeError("A video span belongs directly inside a label")
     case "mask":
       return yield* treeError("A video mask belongs directly inside a group or a layer")
     case "rect":
@@ -1226,6 +1229,10 @@ type Givable<O extends ReadonlyArray<Component.SharedKey.Any>> = ([
         readonly "this key's owner receives messages, which a value can't take: draw the component under that owner": never
       })
 
+type Standalone<R> = [Extract<R, Content.Span | Content.InGroup>] extends [never]
+  ? unknown
+  : { readonly "wrap a span in a label or a mask in a group before rendering it": never }
+
 // What a component drawn alone reads that it isn't given: shared state only, since what else it
 // needs, a service, stays in the Effect's requirements, where an Effect asks for one. A list built
 // before the call loses which key is which unless it's `as const`, so the hint says so.
@@ -1404,7 +1411,7 @@ export function prerender<
   R,
   const O extends ReadonlyArray<Component.SharedKey.Any> = [],
 >(
-  component: Rooted<Name, Props, Model, Msg, Events, R> & DrawnAlone<R, O>,
+  component: Rooted<Name, Props, Model, Msg, Events, R> & Standalone<R> & DrawnAlone<R, O>,
   props: Props,
   viewport: Scene.Viewport,
   options?: { readonly shared?: Given<O> | undefined } & Givable<O>,
@@ -1614,7 +1621,7 @@ export interface Mounted<Model, Msg, Props> {
  * @category preview
  */
 export const mount = <Name extends string, Props, Model, Msg, Events, R>(
-  component: Rooted<Name, Props, Model, Msg, Events, R> & MountedAlone<R>,
+  component: Rooted<Name, Props, Model, Msg, Events, R> & Standalone<R> & MountedAlone<R>,
   props: Props,
   viewport: Scene.Viewport,
 ): Effect.Effect<Mounted<Model, Msg, Props>, never, Scope.Scope | R> =>

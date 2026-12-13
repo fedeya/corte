@@ -72,7 +72,6 @@ Use a view function to share drawing code, a `Video.view` to give a reusable dra
 
 ```ts
 import { Video } from "corte-video"
-import { View } from "effect/ui"
 
 const Panel = Video.view({
   name: "Panel",
@@ -91,7 +90,7 @@ export const Board = Video.view({
     Panel(h, {
       slots: {
         title: "Progress",
-        body: View.toNode(h.rect.geometry({ width: Math.min(h.reads.time.age * 120, 352), height: 8 })),
+        body: h.rect.geometry({ width: Math.min(h.reads.time.age * 120, 352), height: 8 }),
       },
     }),
 })
@@ -99,7 +98,7 @@ export const Board = Video.view({
 
 The caller builds slot content with its own `h`. A component passed in a slot reads the caller's time and size. The receiving view controls where the slot is laid out. Place each slot at most once per render. An omitted slot draws nothing, and content for a slot the receiver leaves unplaced does not mount. To preview or prerender the panel with `VideoUI`, draw its caller, `Board` in this example.
 
-Slots take builders, child components, and arrays of content. If TypeScript reports excessive type instantiation for a builder in a slot, `View.toNode(builder)` supplies its finished node with the same drawing and requirements. A slot placed directly in a group takes drawings. To use a plain string, place the outlet inside a label, as with `title` above.
+Pass builders, child components and arrays directly. In a `Video.view`, the parent of an outlet determines what fits there. In the example, `title` accepts text and spans, so you can also pass `title: h.span.style({ fill: "#FFBE63" }).children("Progress")`. The `body` slot sits in a group, where drawings and masks belong. A slot inside a span takes only text.
 
 ## The moment
 

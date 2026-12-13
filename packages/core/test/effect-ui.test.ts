@@ -1,4 +1,4 @@
-import { Command, Component, Subscription, UiSchema, View } from "effect/ui"
+import { Command, Component, Subscription, UiSchema } from "effect/ui"
 import { expect, it } from "@effect/vitest"
 import { Effect, Predicate, Queue, Schema, Stream } from "effect"
 import { expectTypeOf } from "vitest"
@@ -63,7 +63,7 @@ it.effect("places optional slots through keyed components in export and preview"
         const left = Panel(h, {
           key: "left",
           props: { caption: "Left" },
-          slots: { header: " side", body: h.props.filled && View.toNode(bar), extra: Unplaced(h, {}) },
+          slots: { header: " side", body: h.props.filled && bar, extra: Unplaced(h, {}) },
         })
         const right = Panel(h, { key: "right", props: { caption: "Right" } })
         return h.group.row({ gap: 4 }).geometry(viewport).children(left, right)
@@ -132,7 +132,8 @@ it.effect("attributes invalid slot content to the caller in export and preview",
       name: "SlotCaller",
       props: Schema.Struct({ text: Schema.Boolean }),
       view: (h) => {
-        const body = h.props.text ? "bare text" : View.toNode(h.rect.geometry({ width: Infinity, height: 5 }))
+        const body = h.props.text ? "bare text" : h.rect.geometry({ width: Infinity, height: 5 })
+        // @ts-expect-error Exercise the renderer guard for untyped slot content.
         return Video.at(h, { now }, () => Frame(h, { slots: { body } }))
       },
     })
