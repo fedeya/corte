@@ -245,9 +245,10 @@ const sceneNode = Effect.fnUntraced(function* (
   opening: ReadonlyArray<string>,
   placedSlots: PlacedSlots,
   slots?: Readonly<Record<string, Scene.Group>>,
+  inRow: boolean = false,
 ): Effect.fn.Return<unknown, SceneTreeError> {
   const at = drawnIn(node, view)
-  const built = yield* sceneNodeOf(node, at, drawers, starts, placedSlots, slots).pipe(
+  const built = yield* sceneNodeOf(node, at, drawers, starts, placedSlots, slots, inRow).pipe(
     // What's wrong where it's drawn is the innermost view's: a view inside it named it already.
     Effect.mapError((error) => {
       const { reason } = error
@@ -630,7 +631,8 @@ const sceneNodeOf = Effect.fnUntraced(function* (
   drawers: Drawers,
   starts: Starts,
   placedSlots: PlacedSlots,
-  slots?: Readonly<Record<string, Scene.Group>>,
+  slots: Readonly<Record<string, Scene.Group>> | undefined,
+  inRow: boolean,
 ): Effect.fn.Return<unknown, SceneTreeError> {
   if (node._tag === "Text") return yield* treeError("Text belongs inside a video label")
   // Video elements draw what their methods set, such as `geometry` and `style`; HTML attributes would be lost.
@@ -651,6 +653,9 @@ const sceneNodeOf = Effect.fnUntraced(function* (
       if (typeof node.props["deformationError"] === "string") {
         return yield* treeError(node.props["deformationError"], view)
       }
+      const fields = fieldsOf(node.props["paint"])
+      const layout = Predicate.hasProperty(fields, "layout") ? fields.layout : undefined
+      const row = Predicate.hasProperty(layout, "direction") && layout.direction === "row"
       const masks: Array<unknown> = []
       const children: Array<unknown> = []
       for (const [child, at, opening] of visible(node.children, view)) {
@@ -658,9 +663,8 @@ const sceneNodeOf = Effect.fnUntraced(function* (
           for (const [shape, inMask, inside] of visible(child.children, drawnIn(child, at))) {
             masks.push(yield* sceneNode(shape, inMask, drawers, starts, inside, placedSlots, slots))
           }
-        } else children.push(yield* sceneNode(child, at, drawers, starts, opening, placedSlots, slots))
+        } else children.push(yield* sceneNode(child, at, drawers, starts, opening, placedSlots, slots, row))
       }
-      const fields = fieldsOf(node.props["paint"])
       if (node.tag === "camera") {
         const framing = node.props["framing"]
         if (typeof framing === "string") return yield* treeError(framing, view)
@@ -838,9 +842,9 @@ const sceneNodeOf = Effect.fnUntraced(function* (
         const split = splitRuns(laid.runs ?? [{ text: laid.text }], runs.length > 0 ? runs : [{ text: laid.text }])
         if (laid.cut !== undefined) {
           // Cut where the layout cut it, its "…" in the style of the letter before.
-          return laidLabel(fields, `${laid.text.slice(0, laid.cut)}…`, keptRuns(split, laid.cut))
+          return laidLabel(inRow, fields, `${laid.text.slice(0, laid.cut)}…`, keptRuns(split, laid.cut))
         }
-        return laidLabel(fields, laid.text, laid.runs !== undefined || styled ? split : undefined)
+        return laidLabel(inRow, fields, laid.text, laid.runs !== undefined || styled ? split : undefined)
       }
       const text = runs.map((run) => run.text).join("")
       if (Predicate.hasProperty(fields, "path") && fields.path !== undefined) {
@@ -878,11 +882,11 @@ const spanPaint = new Set(["fill", "opacity", "translate", "transform", "blur", 
 
 type TextRun = Record<string, unknown> & { readonly text: string }
 
-// A row or column gives a growing child its share, overriding its own size. Give that share to
-// a group so the paragraph inside keeps the exact width, alignment and baselines of Text.layout.
-const laidLabel = (fields: object, text: string, runs: ReadonlyArray<TextRun> | undefined) => {
+// Only a row overrides a growing label's width. Give its share to a group so the paragraph
+// keeps its lines. A column shares height and needs the paragraph's own width to align it.
+const laidLabel = (inRow: boolean, fields: object, text: string, runs: ReadonlyArray<TextRun> | undefined) => {
   const label = { _tag: "Text", text, ...(runs === undefined ? {} : { runs }) }
-  if (!Predicate.hasProperty(fields, "grow") || fields.grow === undefined) return { ...fields, ...label }
+  if (!inRow || !Predicate.hasProperty(fields, "grow") || fields.grow === undefined) return { ...fields, ...label }
   const entries: ReadonlyArray<readonly [string, unknown]> = Object.entries(fields)
   const paragraph = (key: string) => key === "width" || Object.hasOwn(Scene.TextStyle.fields, key)
   return {
