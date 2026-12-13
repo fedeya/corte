@@ -1,5 +1,5 @@
 import { expect, it } from "@effect/vitest"
-import { Clock, Effect, Exit, FileSystem, Option, Path, Schema, Stream } from "effect"
+import { Clock, Deferred, Effect, Exit, FileSystem, Option, Path, Schema, Stream } from "effect"
 import { ChildProcess, ChildProcessSpawner } from "effect/process"
 import { type Assets, Film, Moment, Scene, Skia } from "corte-video"
 import { type Canvas, type Encoded, make, Rasterizer, type Recorded } from "corte-video/Rasterizer"
@@ -457,6 +457,51 @@ it.live("records parts that leave frames between them, and only those frames", (
       }
     }
   }).pipe(Effect.scoped, Effect.provide(services)),
+)
+
+it.live("holds back kept frames while the reader of a recording is blocked", () =>
+  Effect.gen(function* () {
+    const { canvas, loaded } = yield* skia()
+    for (const recording of [canvas, yield* throughPixels(canvas, loaded)]) {
+      const ahead = yield* Deferred.make<void>()
+      const frames = yield* recording
+        .record(
+          {
+            ...size,
+            pixels: "rgba",
+            parts: [
+              {
+                startFrame: Film.FrameIndex.make(0),
+                durationInFrames: count,
+                command: ["sh", "-c", "cat > /dev/null"],
+              },
+            ],
+            encoding: 1,
+            concurrency: 1,
+          },
+          (frame, record) =>
+            Effect.andThen(
+              frame === 12 ? Deferred.succeed(ahead, undefined) : Effect.void,
+              record({ _tag: "Scene", scene: sceneOf(frame), keep: true }),
+            ),
+        )
+        .pipe(
+          Stream.filter((event) => event._tag === "Recorded"),
+          Stream.tap((event) =>
+            Effect.gen(function* () {
+              expect(Option.isSome(event.rgba)).toBe(true)
+              if (event.frame === 0) {
+                // A recorder without backpressure can request the second half while we hold frame zero.
+                expect(yield* Deferred.await(ahead).pipe(Effect.timeoutOption("250 millis"))).toEqual(Option.none())
+              }
+            }),
+          ),
+          Stream.runCount,
+        )
+      expect(frames).toBe(count)
+      expect(yield* Deferred.isDone(ahead)).toBe(true)
+    }
+  }).pipe(Effect.provide(services)),
 )
 
 it.live("stops a process that takes no frames and never ends, as soon as the recording is interrupted", () =>

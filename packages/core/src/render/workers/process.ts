@@ -9,6 +9,7 @@ import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner"
 import * as Encoding from "../encoding/encode.ts"
 import { FrameIndex } from "../../time/frame-index.ts"
 import * as Measure from "../measure.ts"
+import { Concurrency } from "../plan.ts"
 import { Source } from "../source.ts"
 import * as Reuse from "../reuse.ts"
 
@@ -42,7 +43,8 @@ export const Range = Schema.Struct({
   directory: Schema.String,
   format: Encoding.Format,
   encoder: Encoding.H264Encoder,
-  concurrency: Schema.Int,
+  concurrency: Concurrency,
+  encoderCores: Concurrency,
   cache: Schema.optionalKey(Schema.Struct({ device: Schema.String, directory: Schema.String })),
 })
 export type Range = typeof Range.Type

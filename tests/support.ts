@@ -1,8 +1,9 @@
+import * as Png from "../packages/core/src/assets/png.ts"
 import { readFileSync } from "node:fs"
 import { BunServices } from "@effect/platform-bun"
 import { ConfigProvider, Effect, FileSystem, Layer } from "effect"
 import { HttpClient, HttpClientError, HttpClientResponse } from "effect/http"
-import { Assets, type Pixels, type Scene, Skia } from "corte-video"
+import { Assets, type Pixels, Scene, Skia } from "corte-video"
 import { Rasterizer } from "corte-video/Rasterizer"
 import { inter } from "../examples/hello-video/settings.ts"
 
@@ -69,6 +70,26 @@ export const Mono = Assets.font(mono.family, mono.path)
 /** Inter, the default, and JetBrains Mono. */
 export const fonts = { fonts: [Inter, Mono] } satisfies Assets.Options
 
+/** A sample of narrow letters whose ink reveals which face was used. */
+export const fontLine = (family?: string) =>
+  Scene.Frame({
+    width: 320,
+    height: 80,
+    root: Scene.Group({
+      children: [
+        Scene.Rect({ at: { x: 0, y: 0 }, width: 320, height: 80, fill: "#000000" }),
+        Scene.Text({
+          at: { x: 10, y: 55 },
+          anchor: { y: "baseline" },
+          fontSize: 40,
+          fill: "#FFFFFF",
+          ...(family === undefined ? {} : { family }),
+          text: "iiiiiiii",
+        }),
+      ],
+    }),
+  })
+
 /** Skia, as a render draws with it. */
 const drawing = Skia.layer.pipe(Layer.provide(BunServices.layer))
 
@@ -120,3 +141,10 @@ export const skiaOver = Effect.fnUntraced(function* (loaded: Assets.Loaded) {
   })
   return { loaded, canvas, look }
 })
+
+/** An in-memory PNG for tests that embed or load an image. */
+export const solidPng = (width: number, height: number, color: readonly [number, number, number, number]) => {
+  const rgba = new Uint8Array(width * height * 4)
+  for (let i = 0; i < rgba.length; i += 4) rgba.set(color, i)
+  return Png.encode({ width, height, rgba })
+}

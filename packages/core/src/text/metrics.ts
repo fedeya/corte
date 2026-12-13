@@ -2,19 +2,11 @@ import * as Effect from "effect/Effect"
 import * as Predicate from "effect/Predicate"
 import * as Schema from "effect/Schema"
 import * as FontFiles from "@corte/assets/internal/fonts"
-import * as Native from "../internal/native.ts"
+import * as Native from "@corte/runtime/Native"
 import * as Quick from "../internal/quick.ts"
 
-/** The face renderers select from a font file. The film can declare it under any name. */
-export const Face = Schema.Struct({
-  family: Schema.String,
-  weight: Schema.Int,
-  style: Schema.Literals(["normal", "italic"]),
-})
-export type Face = typeof Face.Type
-
 export interface Metrics {
-  readonly face: Face
+  readonly face: FontFiles.Face
   readonly ascent: number
   readonly descent: number
 }
@@ -236,28 +228,11 @@ export function lay(fonts: unknown, runs: ReadonlyArray<TextRun>, spacing: numbe
   return fonts[LayText](runs, spacing, options)
 }
 
-/** Why font bytes can't be read. */
-export const Problem = Schema.Literals(["Malformed", "MissingTables", "NoFamilyName", "NoCharacterMap", "NoCharacters"])
-export type Problem = typeof Problem.Type
-
-export const describeProblem = (problem: Problem): string => {
-  switch (problem) {
-    case "Malformed":
-      return "its tables are truncated or malformed"
-    case "MissingTables":
-      return "it lacks one of the head, hhea, hmtx, cmap or name tables"
-    case "NoFamilyName":
-      return "it has no family name"
-    case "NoCharacterMap":
-      return "it has no Unicode character map"
-    case "NoCharacters":
-      return "it maps none of the characters text is measured with"
-  }
-}
-
-export class FontMetricsError extends Schema.TaggedError<FontMetricsError>()("FontMetricsError", { problem: Problem }) {
+export class FontMetricsError extends Schema.TaggedError<FontMetricsError>()("FontMetricsError", {
+  problem: FontFiles.Problem,
+}) {
   override get message(): string {
-    return `The font can't be measured: ${describeProblem(this.problem)}`
+    return `The font can't be measured: ${FontFiles.describeProblem(this.problem)}`
   }
 }
 
@@ -312,15 +287,10 @@ export const lineWidth = (fonts: Fonts, runs: ReadonlyArray<TextRun>, spacing: n
   return lines.length === 0 ? 0 : Math.max(...lines.map(({ advance }) => advance))
 }
 
-const FontNames = Schema.Struct({
-  full: Schema.optionalKey(Schema.String),
-  postscript: Schema.optionalKey(Schema.String),
-})
-export type FontNames = typeof FontNames.Type
-const NativeMetrics = Schema.Struct({ ...Face.fields, ascent: Schema.Finite, descent: Schema.Finite })
+const NativeMetrics = Schema.Struct({ ...FontFiles.Face.fields, ascent: Schema.Finite, descent: Schema.Finite })
 
-type NativeNames = (bytes: Uint8Array, index: number) => FontNames | null | undefined
-type ReadMetrics = (bytes: Uint8Array) => typeof NativeMetrics.Type | Problem
+type NativeNames = (bytes: Uint8Array, index: number) => FontFiles.FontNames | null | undefined
+type ReadMetrics = (bytes: Uint8Array) => typeof NativeMetrics.Type | FontFiles.Problem
 const decodeBinding = Schema.decodeUnknownEffect(
   Schema.Struct({
     SkiaText: Schema.declare(Predicate.isFunction),
@@ -328,8 +298,8 @@ const decodeBinding = Schema.decodeUnknownEffect(
     fontMetrics: Schema.declare((value): value is ReadMetrics => Predicate.isFunction(value)),
   }),
 )
-const decodeNames = Schema.decodeUnknownSync(Schema.NullishOr(FontNames))
-const decodeMetrics = Schema.decodeUnknownSync(Schema.Union([NativeMetrics, Problem]))
+const decodeNames = Schema.decodeUnknownSync(Schema.NullishOr(FontFiles.FontNames))
+const decodeMetrics = Schema.decodeUnknownSync(Schema.Union([NativeMetrics, FontFiles.Problem]))
 const binding = Native.open.pipe(
   Effect.flatMap(({ exports, path, platform }) =>
     decodeBinding(exports).pipe(Effect.mapError((cause) => new Native.NativeLoadError({ path, platform, cause }))),

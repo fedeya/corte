@@ -6,7 +6,7 @@ import * as Predicate from "effect/Predicate"
 import * as Schema from "effect/Schema"
 import * as Semaphore from "effect/Semaphore"
 import type { Canvas, Drawer, SourceError } from "../pixels.ts"
-import * as Native from "../internal/native.ts"
+import * as Native from "@corte/runtime/Native"
 
 // Space opens the platform package's wgpu renderer lazily. Only this boundary
 // decodes the native exports. Tests can substitute the internal service.

@@ -1,40 +1,31 @@
 import { expect, it } from "@effect/vitest"
-import { ConfigProvider, Effect, FileSystem, Result, Schema } from "effect"
-import { fileURLToPath } from "node:url"
+import { Effect, Result, Schema } from "effect"
 import { inter } from "../../../examples/hello-video/settings.ts"
 import { Assets, Film, Scene, Text, Video } from "corte-video"
-import { fonts, google, Inter, Mono, mono, services, skia, skiaOver, withCache } from "../../../tests/support.ts"
+import {
+  fontLine,
+  fonts,
+  google,
+  Inter,
+  Mono,
+  mono,
+  services,
+  skia,
+  skiaOver,
+  withCache,
+} from "../../../tests/support.ts"
 import { layoutText } from "../src/layout/text-lines.ts"
 import * as Metrics from "../src/text/metrics.ts"
-
-const line = (family?: string) =>
-  Scene.Frame({
-    width: 320,
-    height: 80,
-    root: Scene.Group({
-      children: [
-        Scene.Rect({ at: { x: 0, y: 0 }, width: 320, height: 80, fill: "#000000" }),
-        Scene.Text({
-          at: { x: 10, y: 55 },
-          anchor: { y: "baseline" },
-          fontSize: 40,
-          fill: "#FFFFFF",
-          ...(family === undefined ? {} : { family }),
-          text: "iiiiiiii",
-        }),
-      ],
-    }),
-  })
 
 it.effect("sets text in an extra font and rejects undeclared ones", () =>
   Effect.gen(function* () {
     const { look } = yield* skia()
-    const proportional = yield* look(line())
-    const monospaced = yield* look(line(mono.family))
+    const proportional = yield* look(fontLine())
+    const monospaced = yield* look(fontLine(mono.family))
     // Eight narrow glyphs take far more room in a monospaced face.
     expect(monospaced.inkColumns().at(-1) ?? 0).toBeGreaterThan((proportional.inkColumns().at(-1) ?? 0) + 60)
 
-    const error = yield* Effect.flip(look(line("Comic Sans")))
+    const error = yield* Effect.flip(look(fontLine("Comic Sans")))
     expect(error).toMatchObject({ _tag: "MissingAsset", kind: "font", key: "Comic Sans" })
     expect(error.message).toBe(`Font "Comic Sans" is not declared in the film's assets`)
   }).pipe(Effect.provide(services)),
@@ -44,9 +35,9 @@ it.effect("names fonts by any key: each draws with the face its file holds", () 
   Effect.gen(function* () {
     // "Heading" isn't the file's family; renderers match JetBrains Mono, weight 500, all the same.
     const aliased = yield* skia({ fonts: [Assets.font("Body", inter), Assets.font("Heading", mono.path)] })
-    const heading = yield* aliased.look(line("Heading"))
+    const heading = yield* aliased.look(fontLine("Heading"))
     const { look } = yield* skia()
-    const named = yield* look(line(mono.family))
+    const named = yield* look(fontLine(mono.family))
     expect(heading.inkColumns()).toEqual(named.inkColumns())
 
     const { files } = yield* Assets.fonts(fonts)
@@ -62,7 +53,7 @@ it.effect("names fonts by any key: each draws with the face its file holds", () 
   }).pipe(Effect.provide(services)),
 )
 
-it.effect("draws a film without text with no font offline, and names the text and the SVG that need one", () =>
+it.effect("draws a film without text with no font offline, and names the text that needs one", () =>
   withCache(
     Effect.gen(function* () {
       // Offline, with nothing cached, the default Inter isn't there: the film loads without a font.
@@ -76,7 +67,7 @@ it.effect("draws a film without text with no font offline, and names the text an
       )
       expect(blank.at(20, 10)).toEqual([255, 0, 0])
 
-      const error = yield* Effect.flip(look(line()))
+      const error = yield* Effect.flip(look(fontLine()))
       expect(error).toMatchObject({ _tag: "TextWithoutFontError", node: "r.1", text: "iiiiiiii" })
       expect(error.message).toMatch(
         /^Text "iiiiiiii" at r\.1 has no font\. Could not download Inter \(.*tests run offline.*\)\. Try again online or pass a font to \.style\(\{ font \}\)$/,
@@ -91,7 +82,7 @@ it.effect("draws a film without text with no font offline, and names the text an
             root: Scene.Group({
               children: [
                 Scene.Rect({ at: { x: 0, y: 0 }, width: 320, height: 80, fill: "#000000" }),
-                { _tag: "Group", layer: {}, children: [line().root.children[1] ?? Scene.Group({ children: [] })] },
+                { _tag: "Group", layer: {}, children: [fontLine().root.children[1] ?? Scene.Group({ children: [] })] },
               ],
             }),
           }),
@@ -140,328 +131,6 @@ it.effect("draws a film without text with no font offline, and names the text an
         }),
       )
       expect(faded.at(20, 10)).toEqual([255, 0, 0])
-
-      const fs = yield* FileSystem.FileSystem
-      const directory = yield* fs.makeTempDirectoryScoped()
-      const svg = (body: string) =>
-        `<svg xmlns="http://www.w3.org/2000/svg" width="40" height="20" viewBox="0 0 40 20">${body}</svg>`
-      yield* fs.writeFileString(`${directory}/dot.svg`, svg('<circle cx="10" cy="10" r="5" fill="#00FF00"/>'))
-      yield* fs.writeFileString(`${directory}/sign.svg`, svg('<text x="0" y="15">Open</text>'))
-      // Text commented out, or with nothing in it, sets nothing.
-      yield* fs.writeFileString(
-        `${directory}/quiet.svg`,
-        svg('<!-- <text x="0" y="15">Open</text> --><text x="0" y="15"> </text><text/><circle cx="5" cy="5" r="2"/>'),
-      )
-      const format = { fps: 30, width: 320 }
-      const loaded = yield* Assets.load(
-        { images: [Assets.image("dot", `${directory}/dot.svg`), Assets.image("quiet", `${directory}/quiet.svg`)] },
-        format,
-      )
-      expect(loaded.fonts).toMatchObject({ families: {} })
-      expect(loaded.fonts.unavailable).toContain("tests run offline")
-      const sign = yield* Effect.flip(Assets.load({ images: [Assets.image("sign", `${directory}/sign.svg`)] }, format))
-      expect(sign.reason).toMatchObject({ _tag: "NoFontsError", asset: "sign", path: `${directory}/sign.svg` })
-      expect(sign.message).toBe(
-        `The SVG "sign" (${directory}/sign.svg) draws text, and there is no font to set it in. Give Assets.image a fonts list or export the text as paths`,
-      )
-      // Text in a CDATA section, what looks like a comment in one included, and text in an SVG
-      // embedded in another beside a shape, need a font too.
-      yield* fs.writeFileString(`${directory}/cdata.svg`, svg('<text x="0" y="15"><![CDATA[Open]]></text>'))
-      yield* fs.writeFileString(
-        `${directory}/remark.svg`,
-        svg('<rect width="40" height="20"/><text x="0" y="15"><![CDATA[<!--Open-->]]></text>'),
-      )
-      const inner = Buffer.from(svg('<text x="0" y="15">Open</text>')).toString("base64")
-      yield* fs.writeFileString(
-        `${directory}/nested.svg`,
-        svg(
-          `<rect width="40" height="20" fill="#FF0000"/><image width="40" height="20" href="data:image/svg+xml;base64,${inner}"/>`,
-        ),
-      )
-      // A `>` in a quoted attribute doesn't end the tag.
-      yield* fs.writeFileString(
-        `${directory}/quoted.svg`,
-        svg('<rect width="40" height="20"/><text x="0" y="15" data-note="a>b">Open</text>'),
-      )
-      // Text defined once and drawn with a <use>, as an icon set draws its labels.
-      yield* fs.writeFileString(
-        `${directory}/used.svg`,
-        svg('<defs><text id="label" x="0" y="15">Open</text></defs><rect width="40" height="20"/><use href="#label"/>'),
-      )
-      // A rule that hides every rect doesn't hide text.
-      yield* fs.writeFileString(
-        `${directory}/typed.svg`,
-        svg('<style>rect { display: none }</style><text x="0" y="15">Open</text><circle cx="5" cy="5" r="2"/>'),
-      )
-      // A span painted where the text around it isn't.
-      yield* fs.writeFileString(
-        `${directory}/spanned.svg`,
-        svg('<text x="0" y="15" fill="none"><tspan fill="#000000">Open</tspan></text><circle cx="5" cy="5" r="2"/>'),
-      )
-      // A rule for text that shows what a rule for its class hides.
-      yield* fs.writeFileString(
-        `${directory}/restored.svg`,
-        svg(
-          "<style>.label { display: none } text.label { display: inline }</style>" +
-            '<text class="label" x="0" y="15">Open</text><circle cx="5" cy="5" r="2"/>',
-        ),
-      )
-      for (const name of ["cdata", "remark", "nested", "quoted", "used", "typed", "spanned", "restored"]) {
-        const error = yield* Effect.flip(
-          Assets.load({ images: [Assets.image(name, `${directory}/${name}.svg`)] }, format),
-        )
-        expect(error.reason).toMatchObject({ _tag: "NoFontsError", asset: name })
-      }
-      // A CDATA section with nothing in it, or only markup-looking characters outside a <text>, sets nothing.
-      yield* fs.writeFileString(
-        `${directory}/blank.svg`,
-        svg(
-          '<style><![CDATA[ <text>rule</text> ]]></style><text x="0" y="15"><![CDATA[]]></text><text data-note="a>b"/><circle cx="5" cy="5" r="2"/>',
-        ),
-      )
-      yield* Assets.load({ images: [Assets.image("blank", `${directory}/blank.svg`)] }, format)
-      // Text the SVG never draws, defined and not used, or hidden by an attribute or by CSS, sets nothing.
-      yield* fs.writeFileString(
-        `${directory}/hidden.svg`,
-        svg(
-          '<style>.off { display: none }</style><defs><text id="unused">Unused</text></defs>' +
-            '<text x="0" y="15" display="none">Hidden</text><g display="none"><text y="15">Hidden</text></g>' +
-            '<text class="off" y="15">Hidden</text><text y="15" style="fill: red; display: none">Hidden</text>' +
-            '<rect width="40" height="20"/>',
-        ),
-      )
-      // Nor does text in an SVG it embeds and never draws, hidden or left in <defs>.
-      yield* fs.writeFileString(
-        `${directory}/unshown.svg`,
-        svg(
-          `<defs><image id="kept" width="40" height="20" href="data:image/svg+xml;base64,${inner}"/></defs>` +
-            `<image display="none" width="40" height="20" href="data:image/svg+xml;base64,${inner}"/>` +
-            '<rect width="40" height="20"/>',
-        ),
-      )
-      yield* Assets.load({ images: [Assets.image("unshown", `${directory}/unshown.svg`)] }, format)
-      yield* Assets.load({ images: [Assets.image("hidden", `${directory}/hidden.svg`)] }, format)
-    }),
-  ).pipe(Effect.scoped, Effect.provide(services)),
-)
-
-// A font's tables, by the directory of its sfnt at `at`: tag, checksum and bytes.
-const tablesOf = (bytes: Uint8Array, at = 0) => {
-  const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength)
-  return {
-    flavor: view.getUint32(at),
-    tables: Array.from({ length: view.getUint16(at + 4) }, (_, index) => {
-      const record = at + 12 + index * 16
-      const offset = view.getUint32(record + 8)
-      return {
-        tag: view.getUint32(record),
-        checksum: view.getUint32(record + 4),
-        data: bytes.slice(offset, offset + view.getUint32(record + 12)),
-      }
-    }),
-  }
-}
-
-const padded = (length: number) => (length + 3) & ~3
-
-const deflate = (data: Uint8Array) =>
-  Effect.promise(
-    async () =>
-      new Uint8Array(
-        await new Response(
-          new Blob([Uint8Array.from(data)]).stream().pipeThrough(new CompressionStream("deflate")),
-        ).arrayBuffer(),
-      ),
-  )
-
-// A WOFF of a TrueType file, as the WOFF 1.0 specification lays one out: each table compressed
-// where that makes it smaller, stored as it is where not.
-const woffOf = Effect.fnUntraced(function* (ttf: Uint8Array) {
-  const { flavor, tables } = tablesOf(ttf)
-  const stored = yield* Effect.forEach(tables, (table) =>
-    Effect.map(deflate(table.data), (packed) => ({
-      ...table,
-      stored: packed.length < table.data.length ? packed : table.data,
-    })),
-  )
-  const header = 44 + 20 * stored.length
-  const out = new Uint8Array(header + stored.reduce((total, { stored }) => total + padded(stored.length), 0))
-  const view = new DataView(out.buffer)
-  view.setUint32(0, 0x77_4f_46_46)
-  view.setUint32(4, flavor)
-  view.setUint32(8, out.length)
-  view.setUint16(12, stored.length)
-  view.setUint32(16, 12 + 16 * tables.length + tables.reduce((total, { data }) => total + padded(data.length), 0))
-  let at = header
-  stored.forEach(({ tag, checksum, data, stored }, index) => {
-    const record = 44 + index * 20
-    view.setUint32(record, tag)
-    view.setUint32(record + 4, at)
-    view.setUint32(record + 8, stored.length)
-    view.setUint32(record + 12, data.length)
-    view.setUint32(record + 16, checksum)
-    out.set(stored, at)
-    at += padded(stored.length)
-  })
-  return out
-})
-
-// A collection of fonts, as a TTC lays one out: a header, then each face's table directory
-// pointing into the tables that follow.
-const collectionOf = (fonts: ReadonlyArray<Uint8Array>) => {
-  const read = fonts.map((bytes) => tablesOf(bytes))
-  const directories = read.map(({ tables }) => 12 + 16 * tables.length)
-  const header = 12 + 4 * fonts.length
-  let at = header + directories.reduce((total, size) => total + size, 0)
-  const placed = read.map(({ tables }) =>
-    tables.map((table) => {
-      const offset = at
-      at += padded(table.data.length)
-      return { ...table, offset }
-    }),
-  )
-  const out = new Uint8Array(at)
-  const view = new DataView(out.buffer)
-  view.setUint32(0, 0x74_74_63_66)
-  view.setUint32(4, 0x00_01_00_00)
-  view.setUint32(8, fonts.length)
-  let directory = header
-  read.forEach(({ flavor }, face) => {
-    view.setUint32(12 + face * 4, directory)
-    view.setUint32(directory, flavor)
-    view.setUint16(directory + 4, placed[face]?.length ?? 0)
-    placed[face]?.forEach(({ tag, checksum, data, offset }, index) => {
-      const record = directory + 12 + index * 16
-      view.setUint32(record, tag)
-      view.setUint32(record + 4, checksum)
-      view.setUint32(record + 8, offset)
-      view.setUint32(record + 12, data.length)
-      out.set(data, offset)
-    })
-    directory += directories[face] ?? 0
-  })
-  return out
-}
-
-it.effect("unwraps a WOFF2 and a WOFF into corte's cache once, and sets each as the font it holds", () =>
-  withCache(
-    Effect.gen(function* () {
-      const fs = yield* FileSystem.FileSystem
-      const folder = yield* fs.makeTempDirectoryScoped()
-      const ttf = yield* fs.readFile(fileURLToPath(mono.path))
-      yield* fs.writeFile(`${folder}/Mono.woff`, yield* woffOf(ttf))
-      const woff2 = new URL("../../../tests/fixtures/JetBrainsMono-Medium.woff2", import.meta.url)
-      const options = { fonts: [Assets.font("Inter", inter), Assets.font("Web", woff2)] }
-      const old = { fonts: [Assets.font("Inter", inter), Assets.font("Web", `${folder}/Mono.woff`)] }
-      const first = yield* Assets.fonts(options)
-      expect(first.files[1]?.face).toEqual({ family: "JetBrains Mono", weight: 500, style: "normal" })
-      expect(first.files[1]?.path).toMatch(/fonts\/woff2\/[0-9a-f]{64}\.ttf$/)
-      const woff = yield* Assets.fonts(old)
-      expect(woff.files[1]?.face).toEqual({ family: "JetBrains Mono", weight: 500, style: "normal" })
-      expect(woff.files[1]?.path).toMatch(/fonts\/woff\/[0-9a-f]{64}\.ttf$/)
-      // A WOFF holds the tables of the file it was made from, byte for byte.
-      const unwrapped = tablesOf(woff.files[1]?.bytes ?? new Uint8Array()).tables
-      const made = [...tablesOf(ttf).tables].sort((a, b) => a.tag - b.tag)
-      const same = (a: Uint8Array, b: Uint8Array | undefined) =>
-        a.length === b?.length && a.every((byte, index) => byte === b[index])
-      expect(unwrapped.length).toBe(made.length)
-      expect(unwrapped.every(({ data }, index) => same(data, made[index]?.data))).toBe(true)
-      // Read from the cache the second time: the same files.
-      expect((yield* Assets.fonts(options)).files[1]?.path).toBe(first.files[1]?.path)
-      expect((yield* Assets.fonts(old)).files[1]?.path).toBe(woff.files[1]?.path)
-      // Nothing left beside them but the files themselves.
-      const name = (path: string | undefined) => path?.split("/").at(-1)
-      const kept = (path: string | undefined) => fs.readDirectory(path?.replace(/\/[^/]+$/, "") ?? "")
-      expect(yield* kept(woff.files[1]?.path)).toEqual([name(woff.files[1]?.path)])
-      expect(yield* kept(first.files[1]?.path)).toEqual([name(first.files[1]?.path)])
-      // Set as the TrueType they were made from is.
-      const ttfLine = yield* (yield* skia({
-        fonts: [Assets.font("Inter", inter), Assets.font("Web", mono.path)],
-      })).look(line("Web"))
-      expect((yield* (yield* skia(options)).look(line("Web"))).inkColumns()).toEqual(ttfLine.inkColumns())
-      expect((yield* (yield* skia(old)).look(line("Web"))).inkColumns()).toEqual(ttfLine.inkColumns())
-
-      // A cache corte can't write to is said to be one, and not taken for a font it can't read.
-      yield* fs.writeFile(`${folder}/file`, new Uint8Array())
-      const unwritable = yield* Effect.flip(
-        Assets.fonts(old).pipe(
-          Effect.provideService(
-            ConfigProvider.ConfigProvider,
-            ConfigProvider.fromUnknown({ CORTE_CACHE: `${folder}/file/cache` }),
-          ),
-        ),
-      )
-      expect(unwritable.reason).toMatchObject({ _tag: "CacheUnwritableError", asset: "Web" })
-      expect(unwritable.message).toMatch(
-        /^corte couldn't write the font "Web" into its cache \(.+\/woff\/[0-9a-f]{64}\.ttf\): set CORTE_CACHE to a folder it can write to$/,
-      )
-      yield* fs.writeFile(`${folder}/Broken.woff2`, new TextEncoder().encode("wOF2 and nothing a font holds"))
-      const broken = yield* Effect.flip(Assets.fonts({ fonts: [Assets.font("Broken", `${folder}/Broken.woff2`)] }))
-      expect(broken.reason).toMatchObject({ _tag: "NotAFontError", problem: "Malformed" })
-      yield* fs.writeFile(`${folder}/Broken.woff`, new TextEncoder().encode("wOFF\u0000\u0001\u0000\u0000"))
-      const short = yield* Effect.flip(Assets.fonts({ fonts: [Assets.font("Short", `${folder}/Broken.woff`)] }))
-      expect(short.reason).toMatchObject({ _tag: "NotAFontError", problem: "Malformed" })
-    }),
-  ).pipe(Effect.scoped, Effect.provide(services)),
-)
-
-it.effect("cuts the face `face` names out of a collection, under any name, and lists the faces when it's missing", () =>
-  withCache(
-    Effect.gen(function* () {
-      const fs = yield* FileSystem.FileSystem
-      const folder = yield* fs.makeTempDirectoryScoped()
-      const ttc = `${folder}/Both.ttc`
-      yield* fs.writeFile(
-        ttc,
-        collectionOf([yield* fs.readFile(fileURLToPath(inter)), yield* fs.readFile(fileURLToPath(mono.path))]),
-      )
-      // By its full name or its PostScript name, under a name of the film's own.
-      const loaded = yield* Assets.fonts({
-        fonts: [
-          Assets.font("Code", ttc, { face: "JetBrains Mono Medium" }),
-          Assets.font("Title", ttc, { face: "Inter-SemiBold" }),
-        ],
-      })
-      expect(loaded.files.map(({ name, face }) => [name, face.family])).toEqual([
-        ["Code", "JetBrains Mono"],
-        ["Title", "Inter"],
-      ])
-      expect(loaded.files[0]?.path).toMatch(/fonts\/collection\/[0-9a-f]{64}-1\.ttf$/)
-      expect(loaded.files[1]?.path).toMatch(/fonts\/collection\/[0-9a-f]{64}-0\.ttf$/)
-      // Set as the file the face came from is.
-      const cut = yield* skia({ fonts: [Assets.font("Code", ttc, { face: "JetBrains Mono Medium" })] })
-      const whole = yield* skia({ fonts: [Assets.font("Code", mono.path)] })
-      expect((yield* cut.look(line("Code"))).inkColumns()).toEqual((yield* whole.look(line("Code"))).inkColumns())
-
-      const faces = '"Inter SemiBold" (Inter-SemiBold), "JetBrains Mono Medium" (JetBrainsMono-Medium)'
-      const missing = yield* Effect.flip(Assets.fonts({ fonts: [Assets.font("Code", ttc)] }))
-      expect(missing.reason).toMatchObject({ _tag: "FaceNotFoundError", asset: "Code" })
-      expect(missing.message).toBe(
-        `"Code" is a collection of 2 faces, ${ttc}: say which with Assets.font("Code", file, { face: "Inter SemiBold" }), by its full or PostScript name. Its faces: ${faces}`,
-      )
-      const wrong = yield* Effect.flip(Assets.fonts({ fonts: [Assets.font("Code", ttc, { face: "Helvetica" })] }))
-      expect(wrong.message).toBe(
-        `"Code" asks for the face "Helvetica", which ${ttc} doesn't hold. Its faces, by full and PostScript name: ${faces}`,
-      )
-      // The same face asked for in another case is the same font, declared once.
-      const twice = yield* Assets.fonts({
-        fonts: [
-          Assets.font("Code", ttc, { face: "JetBrains Mono Medium" }),
-          Assets.font("Code", ttc, { face: "jetbrains mono medium" }),
-        ],
-      })
-      expect(twice.files).toHaveLength(1)
-      // A face left to a value that may be missing reads as none.
-      const maybe: string | undefined = undefined
-      const none = yield* Effect.flip(Assets.fonts({ fonts: [Assets.font("Code", ttc, { face: maybe })] }))
-      expect(none.reason).toMatchObject({ _tag: "FaceNotFoundError" })
-      // On a file of one face, `face` checks it.
-      const single = yield* Effect.flip(
-        Assets.fonts({ fonts: [Assets.font("Code", mono.path, { face: "JetBrains Mono Bold" })] }),
-      )
-      expect(single.reason).toMatchObject({ _tag: "FaceNotFoundError", face: "JetBrains Mono Bold" })
-      const right = yield* Assets.fonts({ fonts: [Assets.font("Code", mono.path, { face: "JetBrainsMono-Medium" })] })
-      expect(right.files[0]?.path).toBe(fileURLToPath(mono.path))
     }),
   ).pipe(Effect.scoped, Effect.provide(services)),
 )
@@ -471,7 +140,7 @@ it.effect("draws the implicit face like the same face from a local file", () =>
     Effect.gen(function* () {
       const { look } = yield* skia({}).pipe(Effect.provide(google({ "Inter 400": inter })))
       const declared = yield* skia({ fonts: [Assets.font("Inter", inter)] })
-      expect((yield* look(line())).inkColumns()).toEqual((yield* declared.look(line())).inkColumns())
+      expect((yield* look(fontLine())).inkColumns()).toEqual((yield* declared.look(fontLine())).inkColumns())
     }),
   ).pipe(Effect.scoped, Effect.provide(services)),
 )
@@ -489,10 +158,9 @@ it.effect("sets text in a face by value, a label's or a stretch's own", () =>
   }).pipe(Effect.provide(services)),
 )
 
-it.effect("takes the first font as the default, one face per name, and checks image ids and formats", () =>
+it.effect("takes the first font as the default, one face per name", () =>
   Effect.gen(function* () {
     const format = { fps: 30, width: 320 }
-    const load = (options: Assets.Options) => Effect.flip(Assets.load(options, format))
     const several = yield* Assets.load(
       { fonts: [Assets.font(mono.family, mono.path), Assets.font("Inter", inter)] },
       format,
@@ -504,11 +172,6 @@ it.effect("takes the first font as the default, one face per name, and checks im
       Assets.fonts({ fonts: [Assets.font("Inter", inter), Assets.font("Inter", mono.path)] }),
     )
     expect(taken.reason).toMatchObject({ _tag: "AssetNameTakenError", key: "Inter", first: "font", second: "font" })
-    const badId = yield* load({ fonts: [Assets.font("Inter", inter)], images: [Assets.image("wave art", inter)] })
-    expect(badId.reason).toMatchObject({ _tag: "InvalidAssetNameError", kind: "image", key: "wave art" })
-    const notAnImage = yield* load({ fonts: [Assets.font("Inter", inter)], images: [Assets.image("wave", inter)] })
-    expect(notAnImage.reason).toMatchObject({ _tag: "NotAnImageError", asset: "wave" })
-    expect(notAnImage.message).toContain("must be a PNG, JPEG, WebP, GIF or SVG")
   }).pipe(Effect.provide(services)),
 )
 
@@ -582,7 +245,7 @@ it.effect("sets a family CSS reads only quoted, such as Press Start 2P", () =>
     // `2P` isn't a CSS identifier, so the family is quoted: read bare, it would fall back to Inter.
     const pixel = new URL("../../../examples/cuadro/assets/fonts/PressStart2P-Regular.ttf", import.meta.url)
     const { look } = yield* skia({ fonts: [Inter, Assets.font("Pixel", pixel)] })
-    const drawn = yield* look(line("Pixel"))
+    const drawn = yield* look(fontLine("Pixel"))
     // Eight glyphs of a wide pixel face run far past where Inter's would end.
     expect(drawn.inkColumns().at(-1) ?? 0).toBeGreaterThan(250)
   }).pipe(Effect.scoped, Effect.provide(services)),

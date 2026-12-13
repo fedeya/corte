@@ -34,7 +34,7 @@ import * as Cache from "@corte/runtime/Cache"
 import type { FrameIndex } from "../time/frame-index.ts"
 import { nativeSpaceBinders } from "../space/gpu.ts"
 import { defaultConcurrency } from "./plan.ts"
-import * as Native from "../internal/native.ts"
+import * as Native from "@corte/runtime/Native"
 
 // Frames rasterized once and reused across renders: a render that asks for it looks each frame up by
 // a key made of everything its pixels depend on, after its Scene IR is built and before it's drawn.
@@ -616,7 +616,7 @@ export const make = Effect.fnUntraced(function* (drawnOn: string, options: Optio
   const asking = yield* Semaphore.make(workers)
   // Entries waiting to be written, each a copy of its frame or its movie: one more waits for a
   // place, so a slow disk holds back the render rather than its frames piling up in memory.
-  const writing = yield* Semaphore.make(2 * workers)
+  const writing = yield* Semaphore.make(workers)
   /** Writes in the background, once there's room for one more. */
   const inBackground = (write: Effect.Effect<void>) =>
     Effect.andThen(writing.take(1), FiberSet.run(storing, Effect.ensuring(write, writing.release(1))))

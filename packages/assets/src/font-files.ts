@@ -3,6 +3,8 @@ import * as FileSystem from "effect/FileSystem"
 import * as Path from "effect/Path"
 import * as Digest from "effect/crypto/Digest"
 import * as Cache from "@corte/runtime/Cache"
+import { AssetUnreadableError } from "./files.ts"
+import { CacheUnwritableError, FaceNotFoundError, type FontNames, NotAFontError } from "./fonts.ts"
 
 // Font files whose tables are wrapped or shared, which the renderers can't read as they are: usvg,
 // reading an SVG file, takes a font by path and draws the first face of a file, and Skia and the
@@ -15,12 +17,12 @@ import * as Cache from "@corte/runtime/Cache"
 // - A collection (TTC, OTC): several faces, sharing tables. One is cut out.
 
 /** What a font file holds: one face's tables as they are (TTF, OTF), wrapped (WOFF, WOFF2), or several faces. */
-export type Container = "sfnt" | "woff" | "woff2" | "collection"
+type Container = "sfnt" | "woff" | "woff2" | "collection"
 
 const signature = (bytes: Uint8Array) => String.fromCharCode(...bytes.subarray(0, 4))
 
 /** What `bytes` hold, by their signature. */
-export const container = (bytes: Uint8Array): Container => {
+const container = (bytes: Uint8Array): Container => {
   switch (signature(bytes)) {
     case "wOF2":
       return "woff2"
@@ -34,7 +36,7 @@ export const container = (bytes: Uint8Array): Container => {
 }
 
 /** Why a font file couldn't be turned into one face: its bytes, or the cache it's kept in. */
-export type UnwrapFailure =
+type UnwrapFailure =
   | { readonly _tag: "Malformed"; readonly cause: unknown }
   | { readonly _tag: "Unwritable"; readonly path?: string; readonly cause: unknown }
 
@@ -74,17 +76,24 @@ const sfntOf = (
 }
 
 /** Where each face's table directory is in a collection, in the order the collection lists them. */
-export const directories = (bytes: Uint8Array) =>
+const directories = (bytes: Uint8Array) =>
   Effect.try({
     try: () => {
       const view = viewOf(bytes)
-      return Array.from({ length: view.getUint32(8) }, (_, face) => view.getUint32(12 + face * 4))
+      const count = view.getUint32(8)
+      const header = 12 + count * 4
+      if (count === 0 || header > bytes.length) throw new RangeError("invalid collection directory")
+      return Array.from({ length: count }, (_, face) => {
+        const offset = view.getUint32(12 + face * 4)
+        if (offset < header || offset + 12 > bytes.length) throw new RangeError("invalid face offset")
+        return offset
+      })
     },
     catch: malformed,
   })
 
 /** The face of a collection whose table directory is at `directory`, as an sfnt of its own. */
-export const faceAt = (bytes: Uint8Array, directory: number) =>
+const faceAt = (bytes: Uint8Array, directory: number) =>
   Effect.try({
     try: () => {
       const view = viewOf(bytes)
@@ -112,7 +121,7 @@ const inflate = (data: Uint8Array) =>
   })
 
 /** A WOFF's tables, each inflated where it was compressed, as an sfnt. */
-export const unwrapWoff = Effect.fnUntraced(function* (bytes: Uint8Array) {
+const unwrapWoff = Effect.fnUntraced(function* (bytes: Uint8Array) {
   const view = viewOf(bytes)
   const read = yield* Effect.try({
     try: () =>
@@ -141,7 +150,7 @@ export const unwrapWoff = Effect.fnUntraced(function* (bytes: Uint8Array) {
 })
 
 /** A WOFF2's tables, unwrapped by Google's decoder, as an sfnt. */
-export const unwrapWoff2 = (bytes: Uint8Array) =>
+const unwrapWoff2 = (bytes: Uint8Array) =>
   Effect.tryPromise({
     // Loaded only when a film has a WOFF2: the codec is WebAssembly, and a megabyte.
     try: async () => {
@@ -152,7 +161,7 @@ export const unwrapWoff2 = (bytes: Uint8Array) =>
   })
 
 /** The hash a font file's bytes are kept under. */
-export const hashOf = (bytes: Uint8Array) =>
+const hashOf = (bytes: Uint8Array) =>
   // With WebCrypto's SHA-256, which every runtime corte runs on has: a font's bytes, not a secret.
   Digest.Digest.use((digest) => digest.digestHex(Digest.sha256, bytes)).pipe(Effect.provide(Digest.layerWebCrypto))
 
@@ -160,7 +169,7 @@ export const hashOf = (bytes: Uint8Array) =>
  * One face, as `make` makes it, kept in corte's cache as `fonts/<kind>/<key>.ttf`: made once, and
  * read from there after. Its path and its bytes.
  */
-export const kept = Effect.fnUntraced(function* <E>(kind: string, key: string, make: Effect.Effect<Uint8Array, E>) {
+const kept = Effect.fnUntraced(function* <E>(kind: string, key: string, make: Effect.Effect<Uint8Array, E>) {
   const fs = yield* FileSystem.FileSystem
   const path = yield* Path.Path
   const root = yield* Cache.directory.pipe(Effect.mapError((cause): UnwrapFailure => ({ _tag: "Unwritable", cause })))
@@ -181,4 +190,76 @@ export const kept = Effect.fnUntraced(function* <E>(kind: string, key: string, m
     Effect.mapError((cause): UnwrapFailure => ({ _tag: "Unwritable", path: file, cause })),
   )
   return { path: file, bytes: sfnt }
+})
+
+// Which of the faces a file holds, by their names, `face` names, by its full or PostScript name,
+// case aside: the only one of a file of one face when `face` is left out.
+const faceOf = Effect.fnUntraced(function* (
+  asset: string,
+  path: string,
+  face: string | undefined,
+  names: ReadonlyArray<FontNames | undefined>,
+) {
+  const wanted = face?.toLowerCase()
+  const found =
+    wanted === undefined
+      ? names.length === 1
+        ? 0
+        : -1
+      : names.findIndex((named) => named?.full?.toLowerCase() === wanted || named?.postscript?.toLowerCase() === wanted)
+  if (found !== -1) return found
+  return yield* new FaceNotFoundError({
+    asset,
+    path,
+    ...(face === undefined ? {} : { face }),
+    // Every face, one without a full name by its PostScript name or its place.
+    faces: names.map((named, index) => ({
+      full: named?.full ?? named?.postscript ?? `face ${index + 1}`,
+      ...(named?.full === undefined || named.postscript === undefined ? {} : { postscript: named.postscript }),
+    })),
+  })
+})
+
+// Skrifa is supplied by the engine. Only named faces and collections need the name reader.
+export type ReadNames = (bytes: Uint8Array, index: number) => Effect.Effect<FontNames | undefined, unknown, Path.Path>
+
+/** Resolve a standalone file for both the byte-based renderers and SVG's path-based reader. */
+export const prepare = Effect.fnUntraced(function* (
+  asset: string,
+  path: string,
+  bytes: Uint8Array,
+  face: string | undefined,
+  readNames: ReadNames,
+) {
+  const failed = (failure: UnwrapFailure) =>
+    failure._tag === "Malformed"
+      ? new NotAFontError({ asset, path, problem: "Malformed" })
+      : new CacheUnwritableError({
+          asset,
+          ...(failure.path === undefined ? {} : { path: failure.path }),
+          cause: failure.cause,
+        })
+  const kind = container(bytes)
+  const unpacked =
+    kind === "woff" || kind === "woff2"
+      ? yield* kept(kind, yield* hashOf(bytes), kind === "woff" ? unwrapWoff(bytes) : unwrapWoff2(bytes)).pipe(
+          Effect.mapError(failed),
+        )
+      : { path, bytes }
+  const namesAt = (index: number) =>
+    readNames(unpacked.bytes, index).pipe(
+      Effect.mapError((cause) => new AssetUnreadableError({ kind: "font", asset, path, cause })),
+    )
+  // WOFF2 may itself contain a collection. Check the decompressed signature.
+  if (container(unpacked.bytes) !== "collection") {
+    if (face !== undefined) yield* faceOf(asset, path, face, [yield* namesAt(0)])
+    return unpacked
+  }
+  const offsets = yield* directories(unpacked.bytes).pipe(Effect.mapError(failed))
+  const names = yield* Effect.forEach(offsets, (_, index) => namesAt(index))
+  const index = yield* faceOf(asset, path, face, names)
+  const offset = offsets[index]
+  if (offset === undefined) return yield* new NotAFontError({ asset, path, problem: "Malformed" })
+  const hash = yield* hashOf(unpacked.bytes)
+  return yield* kept("collection", `${hash}-${index}`, faceAt(unpacked.bytes, offset)).pipe(Effect.mapError(failed))
 })

@@ -35,7 +35,7 @@ import {
 import { FfmpegUnavailableError } from "../assets/ffmpeg.ts"
 import * as Meter from "../audio/loudness.ts"
 import * as Measure from "@corte/runtime/Measure"
-import { clearMargin, Concurrency, defaultConcurrency, platformLoudness, select } from "./plan.ts"
+import { automatic, clearMargin, Concurrency, defaultConcurrency, platformLoudness, select } from "./plan.ts"
 import * as Rate from "../time/rate.ts"
 import * as Parts from "./encoding/parts.ts"
 import * as Yuv from "./encoding/yuv.ts"
@@ -413,7 +413,10 @@ export interface Frame {
  * @category rendering
  */
 export interface FramesOptions extends Selection {
-  /** Frames in flight at once; one per core by default. They still come out in order. */
+  /**
+   * Frames in flight at once (1–64). By default the frame size, available memory and CPU count
+   * set the limit. Frames arrive in order.
+   */
   readonly concurrency?: number | undefined
   /**
    * Leaves what nothing draws on transparent, for a MOV or a WebM to keep. Without it, frames are
@@ -454,7 +457,7 @@ export const frames = <E>(
   Stream.unwrap(
     Effect.gen(function* () {
       const rasterizer = yield* Rasterizer
-      const parallel = yield* decodeConcurrency(options.concurrency ?? (yield* defaultConcurrency))
+      const parallel = yield* decodeConcurrency(options.concurrency ?? (yield* automatic(prepared.video, "frames")))
       const segment = yield* select(prepared, options)
       const canvas = yield* rasterizer.prepare(prepared.assets)
       const startFrame = segment?.startFrame ?? 0
@@ -509,8 +512,10 @@ export interface RenderOptions extends Selection, Delivery {
   /** H.264 encoder for MP4 output (`libx264` by default). Leave it out for other formats. */
   readonly encoder?: H264Encoder | undefined
   /**
-   * Frames in flight per process. By default the processes share a budget of one frame
-   * per core, up to 16 frames, with at least one frame each.
+   * Parallelism per process (1–64). By default the processes share up to 16 cores, with at least
+   * one slot each. Larger frames, incremental caching and low available memory reduce the default.
+   * This controls how many pieces run together. CPU count sets the encoder threads per piece.
+   * The chosen frame parallelism is reported in `Written.concurrency`.
    */
   readonly concurrency?: number | undefined
 }
@@ -578,14 +583,14 @@ export const Progress = Schema.TaggedUnion({
       ),
     ),
     /** Number of shares used, capped at the number of frames. */
-    processes: Schema.Int,
+    processes: Concurrency,
     /** How many runtimes built scenes, including a single runtime for an in-memory film. */
-    sceneProcesses: Schema.Int,
+    sceneProcesses: Concurrency,
     /** The cache's work and size after pruning, present for incremental renders. */
     incremental: Schema.optionalKey(Reuse.Incremental),
     output: Schema.String,
-    /** How many frames were in the works at once: `concurrency`, or what was chosen without it. */
-    concurrency: Schema.Int,
+    /** The frame parallelism budget per process, whether given or chosen automatically. */
+    concurrency: Concurrency,
     wallMs: Schema.Finite,
     /** Added up over the frames, which are drawn several at once: they can exceed `wallMs`. */
     sceneMs: Schema.Finite,
@@ -600,7 +605,7 @@ export const Progress = Schema.TaggedUnion({
 export type Progress = typeof Progress.Type
 
 /**
- * A render's last word: the movie, how many frames were in the works at once, how long it took,
+ * A render reports the movie, the frame parallelism budget per process, how long it took,
  * how long its frames did, added up, what encoding took and the levels of its encoded audio.
  *
  * @category rendering

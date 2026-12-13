@@ -21,7 +21,7 @@ import { answer } from "../terminal/answer.ts"
 import type * as Cards from "../terminal/cards/index.ts"
 import * as Monitor from "../terminal/monitor.ts"
 import { answering } from "../terminal/report.ts"
-import { nativePackageName, nativePlatform } from "@corte/core/internal/native"
+import { nativePackageName, nativePlatform } from "@corte/runtime/Native"
 import { packageName } from "@corte/core/internal/package-name"
 
 // What this machine can do with corte, in one look, before anyone pitches a film it can't make:

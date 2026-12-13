@@ -84,7 +84,7 @@ jobs:
             hashFiles('Cargo.toml', 'Cargo.lock', 'packages/native/**',
             'packages/skia/native/src/**', 'packages/skia/native/Cargo.toml',
             'packages/space-native/src/**', 'packages/space-native/Cargo.toml',
-            'packages/core/src/internal/native.ts', 'scripts/natives.ts', 'scripts/packages.ts',
+            'packages/runtime/src/native.ts', 'scripts/natives.ts', 'scripts/packages.ts',
             '.github/workflows/ci.yml', '.github/workflows/skia.yml', '.github/actions/skia/action.yml',
             '.github/actions/setup/action.yml') }}
       # Skia's text needs fontconfig.

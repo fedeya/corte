@@ -139,8 +139,8 @@ it.effect("reads a mesh file into a mesh, sized as its source sizes it", () =>
     yield* fs.writeFile(path.join(directory, "bending.glb"), bending())
     for (const size of [undefined, 2]) {
       const bent = yield* Space.read(Space.file(path.join(directory, "bending.glb"), { size }))
-      expect(bent.skin?.bones.map(({ name }) => name)).toEqual(["node 0", "root", "tip"])
-      expect(bent.skin?.clips["bend"]?.duration).toBe(1)
+      expect(bent.scene?.nodes.map(({ name }) => name)).toEqual(["node 0", "root", "tip"])
+      expect(bent.scene?.clips["bend"]?.duration).toBe(1)
     }
   }).pipe(Effect.scoped, Effect.provide(services)),
 )
@@ -263,7 +263,7 @@ it.effect.skipIf(!spaceReady)("loads models from files with the film's assets, a
 
 // A strip two units tall on two bones, the upper one at y = 1, and a clip that bends it a quarter
 // turn round z over a second: the strip's top swings over to the left.
-const bending = (clipName = "bend") => {
+const bending = (clipName = "bend", attached = false) => {
   const positions = new Float32Array([-0.1, 0, 0, 0.1, 0, 0, -0.1, 1, 0, 0.1, 1, 0, -0.1, 2, 0, 0.1, 2, 0])
   const indices = new Uint16Array([0, 1, 3, 0, 3, 2, 2, 3, 5, 2, 5, 4])
   const joints = new Uint8Array([0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0])
@@ -290,9 +290,13 @@ const bending = (clipName = "bend") => {
     nodes: [
       { mesh: 0, skin: 0 },
       { name: "root", children: [2] },
-      { name: "tip", translation: [0, 1, 0] },
+      { name: "tip", translation: [0, 1, 0], ...(attached ? { children: [3] } : {}) },
+      ...(attached ? [{ name: "Marker", mesh: 1, translation: [0, 1, 0], scale: [1, 0.15, 1] }] : []),
     ],
-    meshes: [{ primitives: [{ attributes: { POSITION: 0, JOINTS_0: 2, WEIGHTS_0: 3 }, indices: 1 }] }],
+    meshes: [
+      { primitives: [{ attributes: { POSITION: 0, JOINTS_0: 2, WEIGHTS_0: 3 }, indices: 1 }] },
+      ...(attached ? [{ primitives: [{ attributes: { POSITION: 0 }, indices: 1 }] }] : []),
+    ],
     skins: [{ joints: [1, 2], inverseBindMatrices: 4 }],
     animations: [
       {
@@ -319,17 +323,44 @@ const bending = (clipName = "bend") => {
 it.effect("reads a glTF skin: its joints, weights and bones, and its animations as clips", () =>
   Effect.gen(function* () {
     const mesh = yield* MeshFiles.glb(bending())
-    expect(mesh.skin?.jointBones).toEqual([1, 2])
-    expect(mesh.skin?.bones.map(({ name }) => name)).toEqual(["node 0", "root", "tip"])
-    expect(mesh.skin?.clips["bend"]?.duration).toBe(1)
+    expect(mesh.scene?.skin?.jointNodes).toEqual([1, 2])
+    expect(mesh.scene?.nodes.map(({ name }) => name)).toEqual(["node 0", "root", "tip"])
+    expect(mesh.scene?.clips["bend"]?.duration).toBe(1)
     const named = yield* MeshFiles.glb(bending("__proto__"))
-    expect(Object.keys(named.skin?.clips ?? {})).toEqual(["__proto__"])
-    expect([...(mesh.skin?.joints.subarray(16, 20) ?? [])]).toEqual([1, 0, 0, 0])
+    expect(Object.keys(named.scene?.clips ?? {})).toEqual(["__proto__"])
+    expect([...(mesh.scene?.skin?.joints.subarray(16, 20) ?? [])]).toEqual([1, 0, 0, 0])
     // Fitting a skinned mesh moves it after it's bent, not its vertices.
     const fitted = MeshFiles.fit(mesh, { size: 1 })
     expect(fitted.positions).toEqual(mesh.positions)
-    expect(fitted.placed?.[0]).toBeCloseTo(0.5)
+    expect(fitted.scene?.fit?.[0]).toBeCloseTo(0.5)
   }),
+)
+
+it.effect.skipIf(!spaceReady)("places a rigid attachment and a skinned strip from the same edited joint", () =>
+  Effect.gen(function* () {
+    const mesh = yield* MeshFiles.glb(bending("bend", true))
+    const controls: Space.Pose = { animation: { clip: "bend", time: 0 }, nodes: { tip: { rotation: [0, 0, 90] } } }
+    const marker = Result.getOrThrow(Space.nodePlacement(mesh, "Marker", controls))([0, 1, 0])
+    expect(marker[0]).toBeCloseTo(-1.15)
+    expect(marker[1]).toBeCloseTo(1)
+    const drawer = yield* spaceSource("Flag", { meshes: { strip: mesh } })[PrepareId]
+    const draw = (pose: Space.Pose) =>
+      Effect.gen(function* () {
+        const canvas = { width: 200, height: 200, rgba: new Uint8Array(200 * 200 * 4) }
+        yield* drawer.fill(canvas, {
+          camera: { position: [0, 1, 5], target: [0, 1, 0], projection: { kind: "orthographic", height: 4 } },
+          things: [{ mesh: "strip", color: "#FFFFFF", ...pose }],
+        })
+        return canvas.rgba
+      })
+    const turned = yield* draw(controls)
+    expect(turned).toEqual(yield* draw({ animation: { clip: "bend", time: 1, loop: false } }))
+    const bare = yield* draw({ ...controls, nodes: { ...controls.nodes, Marker: { visible: false } } })
+    const opacity = (image: Uint8Array, x: number) => image[4 * (100 * 200 + x) + 3]
+    expect(opacity(turned, 42)).toBe(255)
+    expect(opacity(bare, 42)).toBe(0)
+    expect(opacity(bare, 75)).toBe(255)
+  }).pipe(Effect.provide(services)),
 )
 
 it.effect.skipIf(!spaceReady)("bends a skinned mesh as its clip says, at the time a thing plays it", () =>

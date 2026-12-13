@@ -1,7 +1,7 @@
 import * as Effect from "effect/Effect"
 import * as Metadata from "@corte/core/internal/media"
 import * as Schema from "effect/Schema"
-import * as Native from "@corte/core/internal/native"
+import * as Native from "@corte/runtime/Native"
 import * as Path from "effect/Path"
 import * as Predicate from "effect/Predicate"
 

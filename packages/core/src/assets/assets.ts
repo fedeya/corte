@@ -1,13 +1,12 @@
 import * as Span from "../time/span.ts"
 import type * as Moment from "../moment.ts"
 import { Receiving, isResource, type Receiver } from "../space/resources.ts"
-import * as Arr from "effect/Array"
 import * as Context from "effect/Context"
 import * as Duration from "effect/Duration"
 import * as Effect from "effect/Effect"
 import * as FileSystem from "effect/FileSystem"
 import * as Layer from "effect/Layer"
-import * as Path from "effect/Path"
+import type * as Path from "effect/Path"
 import type * as PlatformError from "effect/PlatformError"
 import * as Predicate from "effect/Predicate"
 import * as Result from "effect/Result"
@@ -21,57 +20,76 @@ import type * as Types from "effect/Types"
 import * as ChildProcess from "effect/process/ChildProcess"
 import type * as HttpClient from "effect/http/HttpClient"
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner"
-import { imageSize } from "image-size"
 import { FfmpegUnavailableError } from "./ffmpeg.ts"
 import { FrameIndex } from "../time/frame-index.ts"
 import * as Media from "./media.ts"
 import * as Measure from "@corte/runtime/Measure"
 import * as Rate from "../time/rate.ts"
 import { Faces } from "./faces.ts"
-import { FileSource } from "@corte/assets/internal/files"
-import { provider } from "@corte/assets/internal/loader"
-import { FontDownloadError, FontFile, sameOrigin } from "@corte/assets/internal/fonts"
+import {
+  AssetId,
+  AssetKind,
+  AssetUnreadableError,
+  FileSource,
+  location,
+  matches,
+  pathOf,
+} from "@corte/assets/internal/files"
+import { provider, readFont, readImage as loadImage } from "@corte/assets/internal/loader"
+import {
+  CacheUnwritableError,
+  Face,
+  FaceNotFoundError,
+  type Font,
+  FontDownloadError,
+  FontFile,
+  NotAFontError,
+  sameOrigin,
+} from "@corte/assets/internal/fonts"
 import * as Files from "./files.ts"
-import { ImageFileTypeId, UndeclaredAssetError } from "./files.ts"
-import * as Vector from "./vector.ts"
-import * as FontFiles from "./font-files.ts"
+import { UndeclaredAssetError } from "./files.ts"
+import {
+  type Image,
+  ImageFile,
+  ImageFileTypeId,
+  ImageInfo,
+  NoFontsError,
+  NotAnImageError,
+  sameImageFonts,
+  UnsupportedSvgError,
+} from "@corte/assets/internal/images"
 import type { Role } from "../film/timing.ts"
 import * as Filters from "../pixels/filters.ts"
 import * as SourceThreads from "../pixels/threads.ts"
 import * as Sources from "../pixels/sources.ts"
 import * as Pixels from "../pixels.ts"
 import type * as Sound from "../sound.ts"
-import { AssetId } from "../scene.ts"
 import * as Metrics from "../text/metrics.ts"
 
 // Why the assets can't load: each reason names the asset and what was wrong with it.
 
 export { FfmpegUnavailableError }
-export { FontDownloadError, FontFile, UndeclaredAssetError }
-export { font, type FontOptions, isFontFile } from "@corte/assets/internal/fonts"
-
-/**
- * What kind of file an asset is.
- *
- * @category models
- */
-export const AssetKind = Schema.Literals(["font", "image", "video", "sound", "source", "filter"])
-export type AssetKind = typeof AssetKind.Type
-
-/**
- * An SVG image draws text without an available font. Give it a font or export its text as paths.
- * `asset` is the image, `path` its file.
- *
- * @category errors
- */
-export class NoFontsError extends Schema.TaggedError<NoFontsError>("corte/Assets/NoFontsError")("NoFontsError", {
-  asset: Schema.String,
-  path: Schema.String,
-}) {
-  override get message(): string {
-    return `The SVG "${this.asset}" (${this.path}) draws text, and there is no font to set it in. Give Assets.image a fonts list or export the text as paths`
-  }
+export { type Font, type Image, ImageFile, ImageInfo, NoFontsError, NotAnImageError, UnsupportedSvgError }
+export {
+  image,
+  type ImageType,
+  isImageFile,
+  isVectorImage,
+  type RasterImage,
+  type RasterType,
+  type VectorImage,
+} from "@corte/assets/internal/images"
+export {
+  AssetKind,
+  AssetUnreadableError,
+  CacheUnwritableError,
+  FaceNotFoundError,
+  FontDownloadError,
+  FontFile,
+  NotAFontError,
+  UndeclaredAssetError,
 }
+export { font, type FontOptions, isFontFile } from "@corte/assets/internal/fonts"
 
 /**
  * Two fonts under different names are the same face, the same family, weight and style: declare it
@@ -82,128 +100,11 @@ export class NoFontsError extends Schema.TaggedError<NoFontsError>("corte/Assets
 export class SameFaceError extends Schema.TaggedError<SameFaceError>("corte/Assets/SameFaceError")("SameFaceError", {
   first: Schema.String,
   second: Schema.String,
-  face: Metrics.Face,
+  face: Face,
 }) {
   override get message(): string {
     const { family, weight, style } = this.face
     return `"${this.first}" and "${this.second}" are the same face to corte (${family} ${weight} ${style}), which tells faces apart by family, weight and style alone, not by width or optical size: declare one of them`
-  }
-}
-
-/**
- * A declared font, image, video or sound couldn't be read from its path.
- *
- * @category errors
- */
-export class AssetUnreadableError extends Schema.TaggedError<AssetUnreadableError>("corte/Assets/AssetUnreadableError")(
-  "AssetUnreadableError",
-  { kind: AssetKind, asset: Schema.String, path: Schema.String, cause: Schema.Defect() },
-) {
-  override get message(): string {
-    const file = `Cannot read the ${this.kind} "${this.asset}": ${this.path}`
-    if (this.kind === "font" && Predicate.isTagged(this.cause, "NativeNotInstalledError")) {
-      return `${file}. The Skia native addon is missing. Reinstall corte with its optional dependencies.`
-    }
-    if (this.kind === "font" && Predicate.isTagged(this.cause, "NativeLoadError")) {
-      return `${file}. The Skia native addon could not open or is out of date. Run corte doctor to check the installation.`
-    }
-    return file
-  }
-}
-
-/**
- * A declared font file isn't a font corte can read: `problem` says what's wrong with it.
- *
- * @category errors
- */
-export class NotAFontError extends Schema.TaggedError<NotAFontError>("corte/Assets/NotAFontError")("NotAFontError", {
-  asset: Schema.String,
-  path: Schema.String,
-  problem: Metrics.Problem,
-}) {
-  override get message(): string {
-    return `"${this.asset}" is not a font corte can read (${Metrics.describeProblem(this.problem)}): ${this.path}`
-  }
-}
-
-/**
- * corte couldn't write the font it made from a declared one (a WOFF or WOFF2 unwrapped, a
- * collection's face cut out) into its cache: `$CORTE_CACHE`, else `$XDG_CACHE_HOME/corte`, else
- * `~/.cache/corte`. The font itself is fine.
- *
- * @category errors
- */
-export class CacheUnwritableError extends Schema.TaggedError<CacheUnwritableError>("corte/Assets/CacheUnwritableError")(
-  "CacheUnwritableError",
-  { asset: Schema.String, path: Schema.optionalKey(Schema.String), cause: Schema.Defect() },
-) {
-  override get message(): string {
-    const where = this.path === undefined ? "" : ` (${this.path})`
-    return `corte couldn't write the font "${this.asset}" into its cache${where}: set CORTE_CACHE to a folder it can write to`
-  }
-}
-
-/**
- * A declared font file doesn't hold the face asked for: a collection of faces (TTC, OTC) declared
- * without `face`, which says which of them to use, or a `face` the file holds no face by. `faces`
- * lists the faces it holds, by their full and PostScript names.
- *
- * @category errors
- */
-export class FaceNotFoundError extends Schema.TaggedError<FaceNotFoundError>("corte/Assets/FaceNotFoundError")(
-  "FaceNotFoundError",
-  {
-    asset: Schema.String,
-    path: Schema.String,
-    face: Schema.optionalKey(Schema.String),
-    faces: Schema.Array(Schema.Struct({ full: Schema.String, postscript: Schema.optionalKey(Schema.String) })),
-  },
-) {
-  override get message(): string {
-    const faces = this.faces
-      .map(({ full, postscript }) => (postscript === undefined ? `"${full}"` : `"${full}" (${postscript})`))
-      .join(", ")
-    const first = this.faces[0]?.full ?? "…"
-    return this.face === undefined
-      ? `"${this.asset}" is a collection of ${this.faces.length} faces, ${this.path}: say which with Assets.font("${this.asset}", file, { face: "${first}" }), by its full or PostScript name. Its faces: ${faces}`
-      : `"${this.asset}" asks for the face "${this.face}", which ${this.path} doesn't hold. Its faces, by full and PostScript name: ${faces}`
-  }
-}
-
-/**
- * A declared image isn't a PNG, JPEG, WebP, GIF or SVG.
- *
- * @category errors
- */
-export class NotAnImageError extends Schema.TaggedError<NotAnImageError>("corte/Assets/NotAnImageError")(
-  "NotAnImageError",
-  { asset: Schema.String, path: Schema.String },
-) {
-  override get message(): string {
-    return `Image "${this.asset}" must be a PNG, JPEG, WebP, GIF or SVG: ${this.path}`
-  }
-}
-
-/**
- * A declared SVG a film can't draw. `kind` says what kind of problem: usvg can't read it or a
- * picture in it (`unreadable`), it links to a picture outside it, which a film doesn't fetch
- * (`linked`), it has what a film doesn't draw, such as a `<foreignObject>` (`unsupported`), usvg
- * would draw nothing of what it has (`dropped`), or it has no size (`sizeless`). `detail` says what
- * it is and what to change.
- *
- * @category errors
- */
-export class UnsupportedSvgError extends Schema.TaggedError<UnsupportedSvgError>("corte/Assets/UnsupportedSvgError")(
-  "UnsupportedSvgError",
-  {
-    asset: Schema.String,
-    path: Schema.String,
-    kind: Schema.Literals(["unreadable", "linked", "unsupported", "dropped", "sizeless"]),
-    detail: Schema.String,
-  },
-) {
-  override get message(): string {
-    return `The SVG "${this.asset}" can't be drawn: ${this.detail}: ${this.path}`
   }
 }
 
@@ -377,75 +278,6 @@ export class AssetError extends Schema.TaggedError<AssetError>("corte/Assets/Ass
 }
 
 type Source = string | URL
-
-/**
- * An image file a film draws. Its name identifies the file and, for an SVG, the ordered
- * list of fonts supplied with it. It's loaded on first use by a view or the timeline. Use this Schema for a view’s props and
- * draw the file with `h.image.source(Logo)`.
- *
- * @category models
- */
-export const ImageFile = Schema.Struct({
-  [ImageFileTypeId]: Schema.Literal(ImageFileTypeId),
-  name: Schema.String,
-  file: FileSource,
-  /** When present, the SVG resolves text exclusively from these faces, default first. */
-  fonts: Schema.optionalKey(Schema.NonEmptyArray(FontFile)),
-})
-export type ImageFile = typeof ImageFile.Type
-
-/**
- * Whether a value is an `Assets.ImageFile`.
- *
- * @category guards
- */
-export const isImageFile = Schema.is(ImageFile)
-
-/**
- * An image file, a PNG, JPEG, WebP, GIF or SVG, for a film to draw. An SVG, a logo or an
- * icon, is drawn as vectors, sharp at any size. For SVG text, pass `{ fonts: [Brand, Body] }`
- * to give that image its own families, default first. Omit or leave empty to inherit the film's
- * default and fallback faces. Raster images ignore this option. An SVG linking to a picture
- * outside it fails to load with `UnsupportedSvgError`. Make it once, as a value,
- * and draw it with `h.image.source(Logo)`. To read its size in the timeline use
- * `yield* Assets.info(Logo)`. The film opens the file on first use, even when the first frame
- * you draw is halfway through a shot. Its name uses letters, digits, `_` and `-`. Within a film,
- * one name identifies one file and one SVG font list. Give two versions of the same logo
- * different names. A conflict fails with `UndeclaredAssetError`.
- *
- * ```ts
- * import { Assets, Film, Video } from "corte-video"
- * import { Effect } from "effect"
- *
- * const Logo = Assets.image("Logo", new URL("./logo.png", import.meta.url))
- *
- * const Card = Video.view({
- *   name: "Card",
- *   view: (h) =>
- *     h.image
- *       .source(Logo)
- *       .geometry({ align: "center", width: 600, height: 600 })
- *       .style({ fit: "contain" }),
- * })
- *
- * export default Film.make({
- *   video: { width: 1920, height: 1080, fps: 30 },
- *   timeline: () => Film.shot(Card, Effect.sleep("2 seconds")),
- * }).pipe(Film.entry)
- * ```
- *
- * @category constructors
- */
-export const image = (
-  name: string,
-  file: Source,
-  options?: { readonly fonts?: ReadonlyArray<FontFile> | undefined },
-): ImageFile => ({
-  [ImageFileTypeId]: ImageFileTypeId,
-  name,
-  file,
-  ...(options?.fonts !== undefined && Arr.isReadonlyArrayNonEmpty(options.fonts) ? { fonts: options.fonts } : {}),
-})
 
 const VideoFileTypeId = "~corte/Assets/VideoFile"
 
@@ -627,92 +459,6 @@ export interface Options<Sources extends Pixels.Any = never> {
 }
 
 /**
- * A declared font, loaded: its name, the face renderers know it by, and its file, which for a WOFF,
- * a WOFF2 or a collection is the file of one face made from it in corte's cache.
- *
- * @category models
- */
-export interface Font {
-  readonly name: string
-  readonly face: Metrics.Face
-  readonly path: string
-  readonly bytes: Uint8Array
-}
-
-/**
- * The formats a declared image may have, by MIME type.
- *
- * @category models
- */
-export type ImageType = RasterType | "image/svg+xml"
-
-/**
- * The formats of an image made of pixels, by MIME type.
- *
- * @category models
- */
-export type RasterType = "image/png" | "image/jpeg" | "image/webp" | "image/gif"
-
-/**
- * A declared image, read: its id, the file it was read from, its format, its size and its bytes. A
- * raster's size is in pixels. An SVG's is its root's `width` and `height`, or its viewBox's, in its
- * own units: a 24 by 24 icon is drawn as big as the box it's given.
- *
- * @category models
- */
-export type Image = RasterImage | VectorImage
-
-interface ImageFields {
-  readonly id: AssetId
-  /** The file it was read from, as declared: its path or URL. None for a picture made in memory. */
-  readonly from?: string
-  readonly width: number
-  readonly height: number
-  readonly bytes: Uint8Array
-}
-
-/**
- * An image made of pixels: a PNG, JPEG, WebP or GIF.
- *
- * @category models
- */
-export interface RasterImage extends ImageFields {
-  readonly type: RasterType
-}
-
-const VectorImageTypeId = Symbol.for("corte-video/Assets/VectorImage")
-
-/**
- * Whether `u` is a loaded `VectorImage` prepared by `Assets.load`.
- *
- * @category guards
- */
-export const isVectorImage = (u: unknown): u is VectorImage => Predicate.hasProperty(u, VectorImageTypeId)
-
-/**
- * An SVG image, parsed once by `Assets.load` and prepared as reusable vector artwork.
- *
- * @category models
- */
-export interface VectorImage extends Omit<ImageFields, "from"> {
-  readonly [VectorImageTypeId]: typeof VectorImageTypeId
-  /** The file it was read from, as declared: its path or URL. */
-  readonly from: string
-  readonly type: "image/svg+xml"
-  /** The faces available to this SVG, in order, including the aliases it uses. */
-  readonly fonts: ReadonlyArray<Font>
-  /** @internal Compare the requested faces even when the image was passed through shot props. */
-  readonly [Files.SvgFonts]: ReadonlyArray<FontFile>
-  /**
-   * The font families its text asks for that are neither the name of one of the SVG's fonts
-   * nor a face of one, which it draws in the default font instead: `corte check` names them. A
-   * family a font is named by is drawn in that font: `GoogleFonts.Arimo({ name: "Arial" })` draws a
-   * logo's Arial in Arimo, which has its metrics.
-   */
-  readonly missingFonts: ReadonlyArray<string>
-}
-
-/**
  * A decoded frame of a video: its index at the film's frame rate and its decoded straight
  * RGBA pixels. `width` and `height` are the decoded pixel dimensions (scaled to the film's
  * requested width, which may be smaller than `DecodedVideo.width` and `DecodedVideo.height`).
@@ -815,58 +561,7 @@ export class Assets extends Context.Service<Assets, Loaded>()("corte-video/Asset
 
 const decodeAssetId = Schema.decodeUnknownEffect(AssetId)
 
-const imageType = (bytes: Uint8Array): RasterType | undefined => {
-  const starts = (...signature: ReadonlyArray<number>) => signature.every((byte, index) => bytes[index] === byte)
-  const ascii = (at: number, text: string) =>
-    new TextEncoder().encode(text).every((byte, index) => bytes[at + index] === byte)
-  if (starts(137, 80, 78, 71, 13, 10, 26, 10)) return "image/png"
-  if (starts(0xff, 0xd8, 0xff)) return "image/jpeg"
-  if (ascii(0, "GIF87a") || ascii(0, "GIF89a")) return "image/gif"
-  if (ascii(0, "RIFF") && ascii(8, "WEBP")) return "image/webp"
-  return undefined
-}
-
 const fail = (reason: AssetError["reason"]) => Effect.fail(new AssetError({ reason }))
-
-const pathOf = (source: Source) =>
-  Effect.gen(function* () {
-    const path = yield* Path.Path
-    return typeof source === "string" ? path.resolve(source) : yield* path.fromFileUrl(source)
-  })
-
-// Whether a failure is one of a font file's, unwrapped or cut out, rather than an AssetError.
-const isUnwrapFailure = (failure: unknown): failure is FontFiles.UnwrapFailure =>
-  Predicate.isTagged(failure, "Malformed") || Predicate.isTagged(failure, "Unwritable")
-
-// Which of the faces a file holds, by their names, `face` names, by its full or PostScript name,
-// case aside: the only one of a file of one face when `face` is left out.
-const faceOf = Effect.fnUntraced(function* (
-  asset: string,
-  path: string,
-  face: string | undefined,
-  names: ReadonlyArray<Metrics.FontNames | undefined>,
-) {
-  const wanted = face?.toLowerCase()
-  const found =
-    wanted === undefined
-      ? names.length === 1
-        ? 0
-        : -1
-      : names.findIndex((named) => named?.full?.toLowerCase() === wanted || named?.postscript?.toLowerCase() === wanted)
-  if (found !== -1) return found
-  return yield* new AssetError({
-    reason: new FaceNotFoundError({
-      asset,
-      path,
-      ...(face === undefined ? {} : { face }),
-      // Every face, one without a full name by its PostScript name or its place.
-      faces: names.map((named, index) => ({
-        full: named?.full ?? named?.postscript ?? `face ${index + 1}`,
-        ...(named?.full === undefined || named.postscript === undefined ? {} : { postscript: named.postscript }),
-      })),
-    }),
-  })
-})
 
 /**
  * Reads the declared fonts, their files and their metrics in fallback order, default first.
@@ -936,63 +631,21 @@ const readFaces = Effect.fnUntraced(function* (declared: ReadonlyArray<FontFile>
   return yield* Effect.forEach([...byName.values()], openFace)
 })
 
-const readFace = Effect.fnUntraced(function* ({ name, origin }: FontFile) {
-  const fs = yield* FileSystem.FileSystem
-  const unreadable = (path: string) => (cause: unknown) =>
-    new AssetError({ reason: new AssetUnreadableError({ kind: "font", asset: name, path, cause }) })
-  const file =
-    origin._tag === "File"
-      ? yield* pathOf(origin.file).pipe(Effect.mapError(unreadable(String(origin.file))))
-      : yield* (yield* provider).resolve(name, origin).pipe(Effect.mapError((reason) => new AssetError({ reason })))
-  const read = yield* fs.readFile(file).pipe(Effect.mapError(unreadable(file)))
-  const notAFont = (problem: Metrics.Problem) =>
-    new AssetError({ reason: new NotAFontError({ asset: name, path: file, problem }) })
-  const failed = (failure: FontFiles.UnwrapFailure) =>
-    failure._tag === "Malformed"
-      ? notAFont("Malformed")
-      : new AssetError({
-          reason: new CacheUnwritableError({
-            asset: name,
-            ...(failure.path === undefined ? {} : { path: failure.path }),
-            cause: failure.cause,
-          }),
-        })
-  // A web font unwrapped, and a collection's face cut out, into a file of one face in corte's
-  // cache: renderers read that.
-  const face = origin._tag === "File" ? origin.face : undefined
-  const { path, bytes } = yield* Effect.gen(function* () {
-    const kind = FontFiles.container(read)
-    const unwrapped =
-      kind === "woff" || kind === "woff2"
-        ? yield* FontFiles.kept(
-            kind,
-            yield* FontFiles.hashOf(read),
-            kind === "woff" ? FontFiles.unwrapWoff(read) : FontFiles.unwrapWoff2(read),
-          )
-        : { path: file, bytes: read }
-    // A WOFF2 may hold a collection too.
-    if (FontFiles.container(unwrapped.bytes) !== "collection") {
-      if (face !== undefined) {
-        const named = yield* Metrics.namesOf(unwrapped.bytes, 0).pipe(Effect.mapError(unreadable(file)))
-        yield* faceOf(name, file, face, [named])
-      }
-      return unwrapped
-    }
-    // Only the face chosen is copied out. Skrifa reads the names in place in the collection.
-    const directories = yield* FontFiles.directories(unwrapped.bytes)
-    const names = yield* Effect.forEach(directories, (_, index) =>
-      Metrics.namesOf(unwrapped.bytes, index).pipe(Effect.mapError(unreadable(file))),
-    )
-    const index = yield* faceOf(name, file, face, names)
-    const hash = yield* FontFiles.hashOf(unwrapped.bytes)
-    return yield* FontFiles.kept(
-      "collection",
-      `${hash}-${index}`,
-      FontFiles.faceAt(unwrapped.bytes, directories[index] ?? 0),
-    )
-  }).pipe(Effect.catchIf(isUnwrapFailure, (failure) => Effect.fail(failed(failure))))
+const readFace = Effect.fnUntraced(function* (font: FontFile) {
+  const { name, origin } = font
+  const { source, path, bytes } = yield* readFont(font, Metrics.namesOf).pipe(
+    Effect.mapError((reason) => new AssetError({ reason })),
+  )
   const metrics = yield* Metrics.parse(bytes, origin).pipe(
-    Effect.mapError((cause) => (cause._tag === "FontMetricsError" ? notAFont(cause.problem) : unreadable(file)(cause))),
+    Effect.mapError(
+      (cause) =>
+        new AssetError({
+          reason:
+            cause._tag === "FontMetricsError"
+              ? new NotAFontError({ asset: name, path: source, problem: cause.problem })
+              : new AssetUnreadableError({ kind: "font", asset: name, path: source, cause }),
+        }),
+    ),
   )
   return { name, face: metrics.face, path, bytes, metrics }
 })
@@ -1180,16 +833,7 @@ const decodeVideo = Effect.fnUntraced(function* (
     audio === undefined
       ? undefined
       : yield* Effect.cached(decodeSamples(id, file, audio, true).pipe(Effect.scoped, Effect.provideContext(services)))
-  const loaded: DecodedVideo = {
-    id,
-    ...Files.location(handle.file),
-    ...display,
-    seconds,
-    frames,
-    alpha,
-    sound,
-    frameAt,
-  }
+  const loaded: DecodedVideo = { id, ...location(handle.file), ...display, seconds, frames, alpha, sound, frameAt }
   return loaded
 })
 
@@ -1295,66 +939,23 @@ const loadAll = Effect.fn("Assets.load")(function* <R, E>(options: Options<Sourc
     const declared = images.get(id)
     // A name is one file: the same file declared twice, even as two values, is loaded once, and
     // another under its name takes it.
-    if (declared !== undefined && Files.matches(declared, handle.file) && Files.sameImageFonts(declared, handle)) {
+    if (declared !== undefined && matches(declared, handle.file) && sameImageFonts(declared, handle)) {
       return
     }
     if (declared !== undefined) {
       return yield* fail(new AssetNameTakenError({ key: id, first: "image", second: "image" }))
     }
-    const unreadable = (path: string) => (cause: unknown) =>
-      new AssetError({ reason: new AssetUnreadableError({ kind: "image", asset: id, path, cause }) })
-    const file = yield* pathOf(handle.file).pipe(Effect.mapError(unreadable(String(handle.file))))
-    const bytes = yield* fs.readFile(file).pipe(Effect.mapError(unreadable(file)))
-    const type = imageType(bytes)
-    const notAnImage = new AssetError({ reason: new NotAnImageError({ asset: id, path: file }) })
-    if (type === undefined) {
-      const text = Vector.svgText(bytes)
-      if (text === undefined) return yield* notAnImage
-      const own = handle.fonts ?? []
-      const svgFonts = own.length === 0 ? files : yield* readFaces(own, openFace)
-      const {
-        width,
-        height,
-        missingFonts,
-        handle: prepared,
-      } = yield* Vector.read(text, svgFonts).pipe(
-        Effect.mapError(
-          ({ kind, detail }) =>
-            new AssetError({
-              reason:
-                kind === "fontless"
-                  ? new NoFontsError({ asset: id, path: file })
-                  : new UnsupportedSvgError({ asset: id, path: file, kind, detail }),
-            }),
-        ),
-      )
-      const image: VectorImage = Vector.attachPrepared(
-        {
-          [VectorImageTypeId]: VectorImageTypeId,
-          [Files.SvgFonts]: own,
-          fonts: svgFonts,
-          id,
-          ...Files.location(handle.file),
-          type: "image/svg+xml",
-          width,
-          height,
-          bytes,
-          missingFonts,
-        },
-        prepared,
-      )
-      images.set(id, image)
-      return
-    }
-    const { width, height } = yield* Effect.try({ try: () => imageSize(bytes), catch: () => notAnImage })
-    images.set(id, { id, ...Files.location(handle.file), type, width, height, bytes })
+    const image = yield* loadImage(id, handle, files, (fonts) => readFaces(fonts, openFace)).pipe(
+      Effect.mapError((reason) => (reason instanceof AssetError ? reason : new AssetError({ reason }))),
+    )
+    images.set(id, image)
   })
   const readVideo = Effect.fnUntraced(function* (handle: VideoFile) {
     const id = yield* decodeAssetId(handle.name).pipe(
       Effect.mapError(() => new AssetError({ reason: new InvalidAssetNameError({ kind: "video", key: handle.name }) })),
     )
     const declared = videos.get(id)
-    if (declared !== undefined && Files.matches(declared, handle.file)) return
+    if (declared !== undefined && matches(declared, handle.file)) return
     if (declared !== undefined) {
       return yield* fail(new AssetNameTakenError({ key: id, first: "video", second: "video" }))
     }
@@ -1485,14 +1086,6 @@ const loadAll = Effect.fn("Assets.load")(function* <R, E>(options: Options<Sourc
   }
   return loaded
 })
-
-/**
- * What loading an image file read: its size in pixels. A Schema, for the props of a view drawn by it.
- *
- * @category models
- */
-export const ImageInfo = Schema.Struct({ width: Schema.Int, height: Schema.Int })
-export type ImageInfo = typeof ImageInfo.Type
 
 /**
  * What probing a video file read: its size in pixels as it's drawn, turned and stretched as a player

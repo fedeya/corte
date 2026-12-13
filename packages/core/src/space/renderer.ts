@@ -1,6 +1,7 @@
 import { deform, restOf } from "./deform.ts"
 import type { Registered } from "../scene/deformation.ts"
 import * as Effect from "effect/Effect"
+import * as Equal from "effect/Equal"
 import * as Pixels from "../pixels.ts"
 import * as Result from "effect/Result"
 import * as Schema from "effect/Schema"
@@ -18,7 +19,7 @@ import { type Gpu, type GpuError, nativeStages, type Retain } from "./gpu.ts"
 import { InvalidPartError, PartUnreadableError, GpuFailedError, InvalidSurfacesError, SpaceError } from "./errors.ts"
 import type { Instances } from "./instances.ts"
 import * as M from "./math.ts"
-import { pose } from "./skin.ts"
+import { pose, paletteOf, localPlacement, type Posed } from "./pose.ts"
 import { materialOver, pieceOf, runsOf } from "./surfaces.ts"
 
 // The adapter between Space and the GPU it draws on (`gpu.ts`). TypeScript places the things,
@@ -53,7 +54,7 @@ export const textMesh = Effect.fnUntraced(function* (
 const interleave = (mesh: Mesh, original: ReadonlyArray<number>): Float32Array => {
   const count = mesh.positions.length / 3
   const out = new Float32Array(count * Vertex.floats)
-  const skin = mesh.skin
+  const skin = mesh.scene?.skin
   for (let index = 0; index < count; index++) {
     const at = index * Vertex.floats
     for (let k = 0; k < 3; k++) {
@@ -91,7 +92,7 @@ const boundsOf = (mesh: Mesh, vertices?: ReadonlyArray<number>) => {
     }
   }
   // A skinned mesh moves beyond where it was bound: half again as much room round it.
-  if (mesh.skin !== undefined) {
+  if (mesh.scene?.skin !== undefined) {
     for (let axis = 0; axis < 3; axis++) {
       const [lo = 0, hi = 0] = [low[axis], high[axis]]
       const pad = (hi - lo) * 0.5
@@ -111,6 +112,11 @@ const cornersOf = (part: Mesh, vertices?: ReadonlyArray<number>) => {
   ])
 }
 
+interface Geometry {
+  readonly mesh: Mesh
+  readonly rest: () => ReturnType<typeof restOf>
+}
+
 /**
  * A surface of a mesh, staged as a mesh of its own: its name, what it's made of, the texture of
  * its own it's painted with when a thing names none, or -1, which of its material's numbers its
@@ -118,6 +124,8 @@ const cornersOf = (part: Mesh, vertices?: ReadonlyArray<number>) => {
  * by its picture's alpha, whether it glows in a color of its own, and its box's corners.
  */
 interface Piece {
+  readonly node?: number
+  readonly local?: Geometry
   readonly vertices: ReadonlyArray<number> | undefined
   readonly index: number
   readonly name?: string
@@ -130,10 +138,9 @@ interface Piece {
   readonly corners: ReadonlyArray<M.Vec>
 }
 
-interface Staged {
-  readonly rest: () => ReturnType<typeof restOf>
+interface Staged extends Geometry {
+  readonly restPose: ReadonlyArray<Posed> | undefined
   readonly fields: ReadonlyArray<Registered>
-  readonly mesh: Mesh
   /** Its surfaces, each staged as a mesh of its own, with what it's made of. */
   readonly pieces: ReadonlyArray<Piece>
   /** Its surfaces' names, as a thing's `materials` name them. */
@@ -256,39 +263,35 @@ const prepare = (
       throw invalid(here, "mesh", name, `No mesh is named "${name}"; ${holding(meshes.keys(), "meshes")}`)
     }
     const { mesh } = staged
-    // A skinned mesh is bent by its joints first, then placed where `fit` put it, then where the thing is.
+    const posed = thing.animation !== undefined || thing.nodes !== undefined ? pose(mesh, thing, here) : undefined
+    if (posed !== undefined && Result.isFailure(posed)) throw posed.failure
+    const transforms = posed?.success ?? staged.restPose
     let skinBase = -1
-    const { skin } = mesh
-    const { animation } = thing
-    if (skin !== undefined) {
-      const clip =
-        animation !== undefined && Object.hasOwn(skin.clips, animation.clip) ? skin.clips[animation.clip] : undefined
-      if (animation !== undefined && clip === undefined) {
-        throw invalid(
-          here,
-          "animation",
-          animation.clip,
-          `The mesh "${name}" has no clip "${animation.clip}"; it has ${Object.keys(skin.clips).join(", ") || "none"}`,
-        )
-      }
+    if (mesh.scene?.skin !== undefined && transforms !== undefined) {
       skinBase = frame.palette.length / 16
-      for (const value of pose(skin, clip, animation?.time ?? 0)) frame.palette.push(value)
-    } else if (animation !== undefined) {
-      throw invalid(
-        here,
-        "animation",
-        animation.clip,
-        `The mesh "${name}" has no skin to play "${animation.clip}" on: only a skinned mesh, as a glTF with joints, plays clips; drop the thing's animation, or give it a skinned mesh`,
+      for (const value of paletteOf(mesh.scene.skin, transforms)) frame.palette.push(value)
+    }
+    // runsOf keeps a part's surfaces together. Its staged geometry identifies
+    // the owner even when two nodes use the same primitive at different places.
+    let last: { geometry: Geometry; base: number; warped: Mesh } | undefined
+    const warp = (geometry: Geometry, base: number) => {
+      if (thing.deformation === undefined) return { base, warped: undefined }
+      if (last?.geometry === geometry) return last
+      const moved = deform(
+        geometry.mesh,
+        geometry.rest(),
+        staged.fields,
+        thing.deformation,
+        frame.palette,
+        base,
+        (reason) => {
+          throw invalid(here, "deformation", name, reason)
+        },
       )
+      last = { geometry, base: moved.base, warped: { ...geometry.mesh, positions: moved.positions } }
+      return last
     }
-    let warped: Mesh | undefined
-    if (thing.deformation !== undefined) {
-      const moved = deform(mesh, staged.rest(), staged.fields, thing.deformation, frame.palette, skinBase, (reason) => {
-        throw invalid(here, "deformation", name, reason)
-      })
-      skinBase = moved.base
-      warped = { ...mesh, positions: moved.positions }
-    }
+    const common = mesh.scene === undefined || mesh.scene.skin !== undefined ? warp(staged, skinBase) : undefined
     const named = thing.materials ?? {}
     for (const key of Object.keys(named)) {
       if (staged.names.has(key)) continue
@@ -302,7 +305,13 @@ const prepare = (
     }
     // Each of its surfaces drawn as a thing of its own, where its own box is, the thing's material
     // over the surface's, and its material for the surface's name over both.
-    const surfaces = staged.pieces.map((original) => {
+    const surfaces = staged.pieces.flatMap((original) => {
+      const node = original.node === undefined ? undefined : transforms?.[original.node]
+      if (node?.visible === false) return []
+      const transform =
+        node === undefined || original.local === undefined ? mesh.scene?.fit : localPlacement(mesh, node.matrix)
+      const { base, warped } =
+        original.local === undefined ? (common ?? warp(staged, skinBase)) : warp(original.local, -1)
       const piece = warped === undefined ? original : { ...original, corners: cornersOf(warped, original.vertices) }
       const override = piece.name === undefined || !Object.hasOwn(named, piece.name) ? undefined : named[piece.name]
       const color = M.linear(override?.color ?? thing.color)
@@ -376,8 +385,9 @@ const prepare = (
       const relief = normalMap ?? piece.normalMap
       const depth = normalMap === undefined ? material?.normalScale : outer?.normalScale
       const tilt = relief < 0 || material?.unlit === true ? 0 : Math.max(-1000, Math.min(1000, depth ?? 1))
-      return (matrix: M.Affine, basis: ReturnType<typeof M.normalsOf>, paint: M.Modulation) => {
-        const { normal, mirrored } = basis
+      return (placement: M.Affine, basis: ReturnType<typeof M.normalsOf>, paint: M.Modulation) => {
+        const matrix = transform === undefined ? placement : M.compose(placement, transform)
+        const { normal, mirrored } = transform === undefined ? basis : M.normalsOf(matrix)
         const m = (index: number) => matrix[index] ?? 0
         const n = (index: number) => normal[index] ?? 0
         const opacity = (material?.opacity ?? 1) * paint.opacity
@@ -425,7 +435,7 @@ const prepare = (
             // A surface that glows in a color of its own glows in it at 1 unless something says.
             emission: material?.emission ?? (piece.glows ? 1 : 0),
             toon: material?.toon ?? 0,
-            skin: skinBase,
+            skin: base,
             relief: tilt,
             shiny: shiny ? 1 : 0,
             unlit: material?.unlit === true ? 1 : 0,
@@ -439,8 +449,7 @@ const prepare = (
     })
     count += surfaces.length
     draws.push((parent, paint) => {
-      const placement = M.placeIn(parent, thing)
-      const matrix = mesh.placed === undefined ? placement : M.compose(placement, mesh.placed)
+      const matrix = M.placeIn(parent, thing)
       const basis = M.normalsOf(matrix)
       for (const surface of surfaces) surface(matrix, basis, paint)
     })
@@ -503,12 +512,7 @@ const surfacesOf = (things: Instances["base"], meshes: Meshes, pictures: Picture
       if (part.target !== undefined) return false
       if ("mesh" in part) {
         const staged = meshes.get(part.mesh)
-        if (
-          part.deformation !== undefined ||
-          staged === undefined ||
-          staged.mesh.placed !== undefined ||
-          staged.mesh.skin !== undefined
-        ) {
+        if (part.deformation !== undefined || staged === undefined || staged.mesh.scene !== undefined) {
           return false
         }
         count += staged.pieces.length
@@ -915,9 +919,37 @@ export const stage = Effect.fnUntraced(function* (
     const whole = cornersOf(mesh)
     const pieces: Array<Piece> = []
     const names = new Set<string>()
+    const shared = new Map<Mesh, { readonly index: number; readonly surface: Parameters<typeof staging.addMesh>[2] }>()
+    let rest: ReturnType<typeof restOf> | undefined
+    const modelRest = () => (rest ??= restOf(mesh))
+    const restPose = mesh.scene === undefined ? undefined : Result.getOrThrow(pose(mesh, {}, name))
+    // Every material run of a rigid part samples the same fitted rest vertices.
+    const locals = mesh.scene?.parts.map(({ local, node }) => {
+      const placed = restPose?.[node]
+      if (local === undefined || placed === undefined) return undefined
+      let localRest: ReturnType<typeof restOf> | undefined
+      return {
+        mesh: local,
+        rest: () =>
+          (localRest ??= restOf(
+            local,
+            localPlacement(mesh, placed.matrix),
+            modelRest().bounds,
+            placed.deformationAxes === undefined ? undefined : localPlacement(mesh, placed.deformationAxes),
+          )),
+      }
+    })
+    let partIndex = 0
     for (const run of runs.success) {
+      const parts = mesh.scene?.parts
+      while (parts?.[partIndex] !== undefined && (parts[partIndex]?.to ?? 0) <= run.from) partIndex++
+      const part = parts?.[partIndex]
+      const local = part?.local
       const original: Array<number> = []
-      const piece = pieceOf(mesh, run, original)
+      const piece =
+        local === undefined || part === undefined
+          ? pieceOf(mesh, run, original)
+          : pieceOf(local, { from: run.from - part.from, to: run.to - part.from }, original)
       // The source refused a picture with no texture coordinates to be laid by.
       const texture = yield* upload(run.image, "color")
       const finish = yield* upload(run.finish, "data")
@@ -927,7 +959,7 @@ export const stage = Effect.fnUntraced(function* (
       const coatRoughness = yield* upload(run.coatRoughnessMap, "data")
       // Tangents are made for every mesh with texture coordinates and none of its own: any frame's
       // own texture input can become a thing's normal map, so which meshes will need them isn't known here.
-      const makeTangents = mesh.uvs !== undefined && mesh.tangents === undefined
+      const makeTangents = piece.uvs !== undefined && piece.tangents === undefined
       // An opaque surface reads no alpha, which a cutoff of 0 says; a blended one reads it all, and
       // its shadow is cut where it's mostly clear.
       const alpha = run.alpha ?? { cutoff: 0.5 }
@@ -942,17 +974,28 @@ export const stage = Effect.fnUntraced(function* (
         blend: alpha === "blend",
         glow,
       }
-      const index = yield* staging
-        .addMesh(interleave(piece, original), piece.triangles, surface, makeTangents)
-        .pipe(Effect.mapError(failed))
-      const corners = mesh.skin === undefined ? cornersOf(piece) : whole
+      const prior = shared.get(piece)
+      const index =
+        prior !== undefined && Equal.equals(prior.surface, surface)
+          ? prior.index
+          : yield* staging
+              .addMesh(interleave(piece, original), piece.triangles, surface, makeTangents)
+              .pipe(Effect.mapError(failed))
+      if (piece === local) shared.set(piece, { index, surface })
+      const corners = local !== undefined || mesh.scene?.skin === undefined ? cornersOf(piece) : whole
       if (run.name !== undefined) names.add(run.name)
       const pictured =
         (finish >= 0 ? Finish.roughness | Finish.metalness : 0) |
         (coat >= 0 ? Finish.coat : 0) |
         (coatRoughness >= 0 ? Finish.coatRoughness : 0)
-      pieces.push({
-        vertices: piece === mesh || mesh.skin !== undefined ? undefined : original,
+      const geometry = locals?.[partIndex]
+      const entry: Piece = {
+        ...(part === undefined ? {} : { node: part.node }),
+        ...(geometry === undefined ? {} : { local: geometry }),
+        vertices:
+          piece === local || piece === mesh || (local === undefined && mesh.scene?.skin !== undefined)
+            ? undefined
+            : original,
         index,
         corners,
         texture,
@@ -962,10 +1005,10 @@ export const stage = Effect.fnUntraced(function* (
         glows: glow !== undefined,
         ...(run.name === undefined ? {} : { name: run.name }),
         ...(run.material === undefined ? {} : { material: run.material }),
-      })
+      }
+      pieces.push(entry)
     }
-    let rest: ReturnType<typeof restOf> | undefined
-    return { mesh, pieces, names, fields, rest: () => (rest ??= restOf(mesh)) }
+    return { mesh, pieces, names, fields, rest: modelRest, restPose }
   })
   const namedMeshes = new Map<string, Staged>()
   const sync = Effect.fnUntraced(function* () {
