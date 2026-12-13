@@ -244,7 +244,7 @@ interface Lights extends Entry<never, "node"> {
 }
 // A camera selection is a prop, never a spatial child or a live model in the captured world.
 const selection = Symbol.for("corte/Space/camera")
-interface CameraSelection {
+export interface CameraSelection {
   readonly [selection]: true
   readonly model: Readonly<Record<string, unknown>>
   readonly node: string

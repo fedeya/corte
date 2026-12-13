@@ -99,6 +99,7 @@ export const Frame = Schema.TaggedStruct("Frame", {
   written: Written,
   warnings: Schema.Array(Schema.String),
   animations: Schema.Array(Schema.String),
+  passes: Schema.Array(Schema.String),
   shaders: Schema.Array(Schema.String),
   morphs: Schema.Array(Schema.String),
   studio: Schema.Array(Schema.String),

@@ -263,3 +263,43 @@ it.effect.skipIf(!spaceReady)(
       expect(invalid.reason).toMatchObject({ field: "lights", named: "Unknown" })
     }).pipe(Effect.provide(services)),
 )
+
+it.effect.skipIf(!spaceReady)("keeps an animated glTF camera used only by a shader pass", () =>
+  Effect.gen(function* () {
+    const mesh = yield* gltf(json)
+    const screen = Space.shader("Monitor", {
+      params: Schema.Struct({}),
+      inputs: { feed: "passColor" },
+      surface: "surface.color = sample_feed(input.uv).rgb;",
+    })
+    const Stage = Space.view({
+      name: "Security",
+      reads: { time: Video.Time },
+      view: (h) => {
+        const camera = h
+          .scene(mesh)
+          .pose(pose(h.reads.time.age))
+          .camera("Main", [{ position: [2, 0, 0] }])
+        const feed = Space.pass("Hall", { camera })
+        return h.world
+          .camera({ position: [0, 0, 5], projection: { kind: "orthographic", height: 4 } })
+          .children(h.plane.material(screen.with({}, { feed: feed.color })), h.box.position([3, 0, 0]))
+      },
+    })
+    const View = Video.view({ name: "Monitor", view: (h) => h.space(Stage(h, {})) })
+    const film = yield* Film.prepare(
+      Film.make({
+        video: { ...viewport, fps: 24 },
+        defaultFont: Inter,
+        timeline: () => Film.shot(View, { length: "1 second" }),
+      }),
+    )
+    const check = Effect.fnUntraced(function* (index: number) {
+      const { scene, layout } = yield* Movie.inspect(film, Film.FrameIndex.make(index))
+      expect(JSON.stringify(scene.root)).not.toContain("triangles")
+      return layout.flatMap((n) => n.passes ?? [])
+    })
+    expect(yield* check(12)).toMatchObject([{ name: "Hall", eye: [3, 0, 4] }])
+    expect(yield* check(0)).toMatchObject([{ name: "Hall", eye: [2, 0, 4] }])
+  }).pipe(Effect.provide(services)),
+)

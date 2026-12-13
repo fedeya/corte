@@ -134,8 +134,14 @@ impl Definition {
             if (shadow_pass || vertex_sampling) && self.roles.get(key).is_some_and(|role| role.starts_with("pass")) {
                 continue;
             }
-            let sample =
-                if vertex_sampling { format!("textureSampleLevel(filmMap{i}, filmSampler{i}, uv, 0.0)") } else { format!("textureSample(filmMap{i}, filmSampler{i}, uv)") };
+            let sample = if self.roles.get(key).is_some_and(|role| role == "passDepth") {
+                // Preserve the full f32 camera distance. The second channel records coverage.
+                format!("vec4f(textureSampleLevel(filmMap{i}, filmSampler{i}, uv, 0.0).rg, 0.0, 0.0).xzwy")
+            } else if vertex_sampling {
+                format!("textureSampleLevel(filmMap{i}, filmSampler{i}, uv, 0.0)")
+            } else {
+                format!("textureSample(filmMap{i}, filmSampler{i}, uv)")
+            };
             writeln!(
                 source,
                 "@group(1) @binding({}) var filmMap{i}: texture_2d<f32>;
@@ -222,17 +228,23 @@ impl Stage {
         let mut entries = vec![storage_entry(2, both)];
         for i in 0..=def.inputs.len() as u32 {
             let binding = if i == 0 { 0 } else { i * 2 + 1 };
-            let visibility = if i == 0 { wgpu::ShaderStages::FRAGMENT } else { both };
+            let role = i.checked_sub(1).and_then(|j| def.roles.get(&def.inputs[j as usize]));
+            let visibility = if i == 0 || role.is_some_and(|r| r.starts_with("pass")) { wgpu::ShaderStages::FRAGMENT } else { both };
+            let depth = role.is_some_and(|r| r == "passDepth");
             entries.push(entry(
                 binding,
                 visibility,
                 wgpu::BindingType::Texture {
-                    sample_type: wgpu::TextureSampleType::Float { filterable: true },
+                    sample_type: wgpu::TextureSampleType::Float { filterable: !depth },
                     view_dimension: wgpu::TextureViewDimension::D2,
                     multisampled: false,
                 },
             ));
-            entries.push(entry(binding + 1, visibility, wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering)));
+            entries.push(entry(
+                binding + 1,
+                visibility,
+                wgpu::BindingType::Sampler(if depth { wgpu::SamplerBindingType::NonFiltering } else { wgpu::SamplerBindingType::Filtering }),
+            ));
         }
         let scope = device.push_error_scope(wgpu::ErrorFilter::Validation);
         let layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor { label: Some(&def.name), entries: &entries });
@@ -254,7 +266,7 @@ impl Stage {
         Ok(index)
     }
 
-    pub(super) fn bind_shaders(&self, gpu: &Gpu, world: &World, materials: &[Material], frame: &[Material], outputs: &[Material]) -> Result<Vec<Bound>> {
+    pub(super) fn bind_shaders(&self, gpu: &Gpu, world: &World, materials: &[Material], frame: &[Material], outputs: &[super::camera::Image]) -> Result<Vec<Bound>> {
         if world.shaders.is_empty() {
             return Ok(Vec::new());
         }
@@ -270,15 +282,20 @@ impl Stage {
                 let values = storage(&gpu.device, "shader values", bytemuck::cast_slice(&call.params), 16);
                 let mut entries = vec![wgpu::BindGroupEntry { binding: 2, resource: values.as_entire_binding() }];
                 for (i, index) in std::iter::once(i64::from(call.texture)).chain(call.inputs.iter().copied().map(i64::from)).enumerate() {
-                    let picture = match usize::try_from(index) {
-                        Err(_) if i == 0 => &gpu.white,
-                        Err(_) => outputs.get((-index - 1) as usize).ok_or_else(|| failure("missing camera pass output"))?,
-                        Ok(j) if j < materials.len() => &materials[j],
-                        Ok(j) => frame.get(j - materials.len()).ok_or_else(|| failure(format!("no shader texture {j}")))?,
+                    let (view, sampler) = if i > 0 && index < 0 {
+                        let output = outputs.get((-index - 1) as usize).ok_or_else(|| failure("missing camera pass output"))?;
+                        (output.view, output.sampler)
+                    } else {
+                        let picture = match usize::try_from(index) {
+                            Err(_) => &gpu.white,
+                            Ok(j) if j < materials.len() => &materials[j],
+                            Ok(j) => frame.get(j - materials.len()).ok_or_else(|| failure(format!("no shader texture {j}")))?,
+                        };
+                        (&picture.view, &picture.sampler)
                     };
                     let binding = if i == 0 { 0 } else { i as u32 * 2 + 1 };
-                    entries.push(wgpu::BindGroupEntry { binding, resource: wgpu::BindingResource::TextureView(&picture.view) });
-                    entries.push(wgpu::BindGroupEntry { binding: binding + 1, resource: wgpu::BindingResource::Sampler(&picture.sampler) });
+                    entries.push(wgpu::BindGroupEntry { binding, resource: wgpu::BindingResource::TextureView(view) });
+                    entries.push(wgpu::BindGroupEntry { binding: binding + 1, resource: wgpu::BindingResource::Sampler(sampler) });
                 }
                 let bindings = gpu.device.create_bind_group(&wgpu::BindGroupDescriptor { label: Some("film material"), layout: &program.layout, entries: &entries });
                 Ok(Bound { program: Arc::clone(program), bindings })
@@ -315,6 +332,21 @@ mod tests {
             assert!(sources.shared.contains("filmCutout(FilmPoint("));
             assert_eq!(sources.shared.contains("filmSurface("), !shadows);
         }
+    }
+
+    #[test]
+    fn only_surface_blocks_can_read_a_camera() {
+        let mut def = shader();
+        def.roles.insert("mask".into(), "passMask".into());
+        let vertex = def.sources(false).err().unwrap();
+        assert!(vertex.reason.contains("Flag vertex line 1"));
+        def.vertex = None;
+        let cutout = def.sources(true).err().unwrap();
+        assert!(cutout.reason.contains("Flag cutout line 1"));
+        def.cutout = None;
+        def.surface = Some("surface.color = sample_mask(input.screenUV).rgb;".into());
+        def.sources(false).unwrap();
+        def.sources(true).unwrap();
     }
 
     #[test]

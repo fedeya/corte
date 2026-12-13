@@ -351,7 +351,15 @@ impl Stage {
             .map(|exposure| exposure.world.lights.iter().filter(|lamp| lamp.shadow.is_some()).count() as u32)
             .max()
             .unwrap_or(0);
-        let size = Size { width, height, samples, shadow, spots };
+        let mut size = Size { width, height, samples, shadow, spots, views: 0, depths: 0 };
+        for exposure in exposures {
+            let (mut views, mut depths) = (0, 0);
+            for output in exposure.world.passes.iter().flat_map(|pass| &pass.outputs) {
+                if output.channel == "depth" { depths += 1 } else { views += 1 }
+            }
+            size.views = size.views.max(views);
+            size.depths = size.depths.max(depths);
+        }
         if width > 8192 || height > 8192 {
             return Err(failure(format!("{width}×{height} is wider than the GPU draws")));
         }
@@ -420,7 +428,7 @@ impl Stage {
             None => None,
         };
         let sky = picture.map_or(&gpu.no_sky, |(_, staged)| &staged.resources);
-        let outputs = gpu.passes.cameras.allocate(gpu, world, targets)?;
+        let outputs = gpu.passes.cameras.bind(world, targets)?;
         let calls = self.bind_shaders(gpu, world, &materials, frame_materials, &outputs)?;
         let scene = Scene::new(gpu, exposure, &meshes, &materials, frame_materials, sky, &calls);
         let frame = uniform::frame(world, picture, targets.size.width, targets.size.height, exposures);

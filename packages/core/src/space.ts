@@ -771,7 +771,7 @@ export const shader = Shaders.shader
  *
  * @category constructors
  */
-export const pass = Passes.make
+export const pass: typeof Passes.make = Passes.make
 
 /**
  * A named selection of surfaces within a world. Share it between materials,

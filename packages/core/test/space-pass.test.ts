@@ -175,3 +175,47 @@ export const checkCameraInputs = (h: Space.H, mesh: Space.Mesh) => {
   // @ts-expect-error Only a surface block can use a camera pass.
   Space.shader("Shadow", { params: Schema.Struct({}), inputs: { z: "passDepth" }, cutout: "discard;" })
 }
+
+it.effect.skipIf(!spaceReady)("keeps full depth precision and identifies pixels without a solid hit", () =>
+  Effect.gen(function* () {
+    const shot = Space.pass("Distant", { camera: { ...camera, position: [0, 0, 70_000] } })
+    const depth = Space.shader("Range", {
+      params: Schema.Struct({}),
+      inputs: { distance: "passDepth" },
+      surface: `
+  let d = sample_distance(input.screenUV);
+  surface.color = vec3f(select(0.0,1.0,d.r == 70000.0),d.a,1.0-d.a);`,
+    })
+    const film = yield* prepare(
+      Space.tags.world
+        .camera(camera)
+        .children(Space.tags.plane, panel.position([0, 0, 1]).material(depth.with({}, { distance: shot.depth }))),
+    )
+    const { look } = yield* skiaOver(film.assets)
+    const frame = yield* look(yield* film.sceneAt(Film.FrameIndex.make(0)))
+    expect(frame.at(48, 48)).toEqual([255, 255, 0])
+    expect(frame.at(12, 48)).toEqual([0, 0, 255])
+  }).pipe(Effect.provide(services)),
+)
+
+it.effect.skipIf(!spaceReady)("re-sorts transparent geometry for the second camera", () =>
+  Effect.gen(function* () {
+    const reverse = Space.pass("Reverse", { camera: { ...camera, position: [0, 0, -5] } })
+    const glass = (z: number, color: string) =>
+      Space.tags.box.position([0, 0, z]).material({ color, opacity: 0.6, unlit: true })
+    const film = yield* prepare(
+      Space.tags.world
+        .camera(camera)
+        .environment({ background: "black" })
+        .children(
+          glass(1, "red"),
+          glass(-1, "blue"),
+          panel.position([0, 0, 2]).material(copy.with({}, { feed: reverse.color })),
+        ),
+    )
+    const frame = yield* (yield* skiaOver(film.assets)).look(yield* film.sceneAt(Film.FrameIndex.make(0)))
+    const [red, , blue] = frame.at(48, 48)
+    expect(blue).toBeGreaterThan(red ?? 255)
+    expect(red).toBeGreaterThan(0)
+  }).pipe(Effect.provide(services)),
+)

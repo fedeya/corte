@@ -3,13 +3,18 @@
 use super::post::{Kit, Post};
 use super::{CLEARED, Scene, Step, run};
 use crate::failure;
-use crate::gpu::{COLOR, Gpu};
+use crate::gpu::COLOR;
 use crate::layout::{FrameUniform, Instance};
-use crate::store::{Material, material};
+
 use crate::targets::Targets;
 use crate::world::{CameraPass, World};
 use napi::bindgen_prelude::Result;
 use wgpu::util::DeviceExt;
+
+pub(super) struct Image<'a> {
+    pub(super) view: &'a wgpu::TextureView,
+    pub(super) sampler: &'a wgpu::Sampler,
+}
 
 pub(super) struct Outputs {
     color: wgpu::RenderPipeline,
@@ -26,7 +31,7 @@ impl Outputs {
         let sampler = |filter| kit.device.create_sampler(&wgpu::SamplerDescriptor { mag_filter: filter, min_filter: filter, ..Default::default() });
         Self {
             color: build("read_color"),
-            depth: build("read_depth"),
+            depth: kit.pass("read_depth", include_str!("output.wgsl"), "read_depth", 3, wgpu::TextureFormat::Rg32Float),
             normal: build("read_normal"),
             mask: build("read_mask"),
             linear: sampler(wgpu::FilterMode::Linear),
@@ -34,28 +39,24 @@ impl Outputs {
         }
     }
 
-    pub(super) fn allocate(&self, gpu: &Gpu, world: &World, targets: &Targets) -> Result<Vec<Material>> {
-        let mut outputs = Vec::new();
-        let mut planned: Vec<_> = world.passes.iter().flat_map(|camera| camera.outputs.iter().map(move |output| (camera, output))).collect();
-        planned.sort_unstable_by_key(|(_, output)| output.slot);
-        for (camera, output) in planned {
-            if output.slot as usize != outputs.len() {
-                return Err(failure("camera output order doesn't match the shader bindings"));
-            }
-            let texture = gpu.device.create_texture(&wgpu::TextureDescriptor {
-                label: Some(&camera.name),
-                size: wgpu::Extent3d { width: targets.size.width, height: targets.size.height, depth_or_array_layers: 1 },
-                mip_level_count: 1,
-                sample_count: 1,
-                dimension: wgpu::TextureDimension::D2,
-                format: COLOR,
-                usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::TEXTURE_BINDING,
-                view_formats: &[],
-            });
-            let sampler = if output.channel == "color" { &self.linear } else { &self.nearest };
-            outputs.push(material(&gpu.device, &gpu.layouts.material, &texture.create_view(&Default::default()), sampler));
-        }
-        Ok(outputs)
+    pub(super) fn bind<'a>(&'a self, world: &World, targets: &'a Targets) -> Result<Vec<Image<'a>>> {
+        let mut views = targets.views.iter();
+        let mut depths = targets.depths.iter();
+        let mut planned: Vec<_> = world.passes.iter().flat_map(|camera| &camera.outputs).collect();
+        planned.sort_unstable_by_key(|output| output.slot);
+        planned
+            .into_iter()
+            .enumerate()
+            .map(|(index, output)| {
+                if output.slot as usize != index {
+                    return Err(failure("camera output order doesn't match the shader bindings"));
+                }
+                let image = if output.channel == "depth" { depths.next() } else { views.next() };
+                let view = image.ok_or_else(|| failure("missing camera target"))?;
+                let sampler = if output.channel == "color" { &self.linear } else { &self.nearest };
+                Ok(Image { view, sampler })
+            })
+            .collect()
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -67,7 +68,7 @@ impl Outputs {
         camera: &CameraPass,
         instances: &[Instance],
         base: &FrameUniform,
-        outputs: &[Material],
+        outputs: &[Image],
     ) -> Result<()> {
         let frame = FrameUniform {
             view_proj: camera.view_proj,
@@ -120,7 +121,7 @@ impl Outputs {
                 _ => return Err(failure("unknown camera output")),
             };
             let post = Post { gpu: scene.gpu, targets, frame: buffer, sky: &scene.sky.group };
-            post.run(encoder, &camera.name, pipeline, &outputs[output.slot as usize].view, &textures, CLEARED);
+            post.run(encoder, &camera.name, pipeline, outputs[output.slot as usize].view, &textures, CLEARED);
         }
         Ok(())
     }

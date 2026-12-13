@@ -232,6 +232,9 @@ export const frame = Command.make(
             written: yield* written(output),
             warnings: facts.warnings,
             animations: clipLines,
+            passes: passes.map(({ node, name, outputs, mirrored }) =>
+              [node, name, mirrored ? "mirror" : "camera", outputs.join(", ")].join(" · "),
+            ),
             shaders: shaders.map(({ node, name, surface, params, inputs }) =>
               [
                 node,
