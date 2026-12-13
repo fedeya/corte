@@ -58,7 +58,7 @@ pub(crate) struct Gpu {
     pub(crate) smooth_sampler: wgpu::Sampler,
     pub(crate) pixelated_sampler: wgpu::Sampler,
     pub(crate) shadow_sampler: wgpu::Sampler,
-    pub(crate) white: wgpu::BindGroup,
+    pub(crate) white: crate::store::Material,
     /// A texel of white, as numbers: what a mesh's surface binds where it has no picture.
     pub(crate) white_view: wgpu::TextureView,
     /// The sets of targets frames draw on, each frame on one of its own, so one frame's textures go
@@ -83,7 +83,7 @@ pub(crate) fn common(group: u32, first: u32) -> String {
     format!("{}\n{sky}", include_str!("common.wgsl"))
 }
 
-fn entry(binding: u32, visibility: wgpu::ShaderStages, ty: wgpu::BindingType) -> wgpu::BindGroupLayoutEntry {
+pub(crate) fn entry(binding: u32, visibility: wgpu::ShaderStages, ty: wgpu::BindingType) -> wgpu::BindGroupLayoutEntry {
     wgpu::BindGroupLayoutEntry { binding, visibility, ty, count: None }
 }
 
@@ -91,7 +91,7 @@ fn uniform_entry(binding: u32, visibility: wgpu::ShaderStages) -> wgpu::BindGrou
     entry(binding, visibility, wgpu::BindingType::Buffer { ty: wgpu::BufferBindingType::Uniform, has_dynamic_offset: false, min_binding_size: None })
 }
 
-fn storage_entry(binding: u32, visibility: wgpu::ShaderStages) -> wgpu::BindGroupLayoutEntry {
+pub(crate) fn storage_entry(binding: u32, visibility: wgpu::ShaderStages) -> wgpu::BindGroupLayoutEntry {
     entry(binding, visibility, wgpu::BindingType::Buffer { ty: wgpu::BufferBindingType::Storage { read_only: true }, has_dynamic_offset: false, min_binding_size: None })
 }
 

@@ -1,3 +1,4 @@
+import * as Shader from "./shader.ts"
 import { Receiving, type Resource, type Sampling, isImageFile } from "./resources.ts"
 import { definition, type Registered } from "../scene/deformation.ts"
 import * as Effect from "effect/Effect"
@@ -267,6 +268,7 @@ export const source = <
       const pictures: Record<string, Gpu.StoredTexture> = {}
       const reliefs: Record<string, Gpu.StoredTexture> = {}
       const allRound: Record<string, Panorama> = {}
+      const shaders = new Map<string, Shader.Definition>()
       const programs = [...(fields ?? [])]
       const issue = (message: string) =>
         new Pixels.SourceError({ source: name, reason: new Pixels.InvalidParamsError({ issue: message }) })
@@ -342,7 +344,7 @@ export const source = <
       for (const [key, sky] of Object.entries(skies)) allRound[key] = yield* readSky(key, sky)
       const faces = yield* Faces
       const gpu = yield* current
-      const open = Gpu.stage(gpu, name, loaded, pictures, reliefs, held, allRound, frames, roles, programs)
+      const open = Gpu.stage(gpu, name, loaded, pictures, reliefs, held, allRound, frames, roles, programs, shaders)
       let draw = yield* open
       const lock = yield* Semaphore.make(1)
       let dirty = false
@@ -356,6 +358,17 @@ export const source = <
         receive.model = (key) => loaded[key]
         const accept = Effect.fnUntraced(function* ({ name: key, data }: Resource) {
           switch (data.kind) {
+            case "shader": {
+              const known = shaders.get(key)
+              if (known !== undefined) {
+                if (!Shader.sameProgram(known, data.value)) {
+                  return yield* issue("Two shaders are named " + key + ". Give each program its own name.")
+                }
+                return
+              }
+              shaders.set(key, data.value)
+              break
+            }
             case "field": {
               const known = programs.find((f) => f.name === key)
               if (known === undefined) programs.push({ name: key, [definition]: data.value })

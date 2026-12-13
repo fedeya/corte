@@ -4,6 +4,7 @@
 use napi::bindgen_prelude::Result;
 use wgpu::util::DeviceExt;
 
+use super::program::Sources;
 use super::scene::{SKIN, Scene, buffers};
 use super::uniform;
 use crate::failure;
@@ -13,29 +14,33 @@ use crate::targets::Targets;
 use crate::world::Matrix;
 
 /// The shadow maps' shaders.
-fn source() -> String {
+pub(super) fn source() -> String {
     format!("{SKIN}\n{}", include_str!("shadow.wgsl"))
 }
 
 pub(super) struct Shadow {
-    pipeline: wgpu::RenderPipeline,
+    pub(super) pipeline: wgpu::RenderPipeline,
 }
 
 impl Shadow {
     pub(super) fn new(device: &wgpu::Device, layouts: &Layouts) -> Self {
-        let module = device.create_shader_module(wgpu::ShaderModuleDescriptor { label: Some("shadow"), source: wgpu::ShaderSource::Wgsl(source().into()) });
+        Self::with_source(device, layouts, Sources::shared(source()), &layouts.material)
+    }
+
+    pub(super) fn with_source(device: &wgpu::Device, layouts: &Layouts, source: Sources, material: &wgpu::BindGroupLayout) -> Self {
+        let (vs, fs) = source.compile(device, "shadow");
         let layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
             label: Some("shadow"),
             // Of the surface only where its alpha cuts it out is read, and the normal map goes
             // unread, but they're bound all the same, as the scene binds them.
-            bind_group_layouts: &[Some(&layouts.cast), Some(&layouts.material), Some(&layouts.surface), Some(&layouts.material)],
+            bind_group_layouts: &[Some(&layouts.cast), Some(material), Some(&layouts.surface), Some(&layouts.material)],
             immediate_size: 0,
         });
         let (vertex, instance) = (vertex_attributes(), instance_attributes());
         let pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
             label: Some("shadow"),
             layout: Some(&layout),
-            vertex: wgpu::VertexState { module: &module, entry_point: Some("vs_shadow"), compilation_options: Default::default(), buffers: &buffers(&vertex, &instance) },
+            vertex: wgpu::VertexState { module: &vs, entry_point: Some("vs_shadow"), compilation_options: Default::default(), buffers: &buffers(&vertex, &instance) },
             primitive: wgpu::PrimitiveState { topology: wgpu::PrimitiveTopology::TriangleList, cull_mode: None, ..Default::default() },
             depth_stencil: Some(wgpu::DepthStencilState {
                 format: DEPTH,
@@ -45,7 +50,7 @@ impl Shadow {
                 bias: Default::default(),
             }),
             multisample: Default::default(),
-            fragment: Some(wgpu::FragmentState { module: &module, entry_point: Some("fs_shadow"), compilation_options: Default::default(), targets: &[] }),
+            fragment: Some(wgpu::FragmentState { module: &fs, entry_point: Some("fs_shadow"), compilation_options: Default::default(), targets: &[] }),
             multiview_mask: None,
             cache: None,
         });
@@ -86,8 +91,7 @@ impl Shadow {
             occlusion_query_set: None,
             multiview_mask: None,
         });
-        pass.set_pipeline(&self.pipeline);
         pass.set_bind_group(0, &group, &[]);
-        scene.draw(&mut pass, &scene.casters, &|_| None)
+        scene.draw(&mut pass, &scene.casters, |_, shader| shader.map_or(&self.pipeline, |s| &s.shadow.pipeline))
     }
 }

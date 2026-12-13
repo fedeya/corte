@@ -3,7 +3,7 @@ import type * as FileSystem from "effect/FileSystem"
 import type * as Path from "effect/Path"
 import * as Predicate from "effect/Predicate"
 import * as Schema from "effect/Schema"
-import * as SchemaAST from "effect/SchemaAST"
+import { components } from "./pixels/uniforms.ts"
 import type * as Scope from "effect/Scope"
 import type * as ChildProcessSpawner from "effect/process/ChildProcessSpawner"
 import * as Css from "./scene/color.ts"
@@ -819,25 +819,6 @@ export type Uniform =
   | readonly [number, number]
   | readonly [number, number, number]
   | readonly [number, number, number, number]
-
-const components = (ast: SchemaAST.AST): number | undefined => {
-  const type = SchemaAST.toType(ast)
-  if (type._tag === "Number") return 1
-  if (type._tag === "String") return 3
-  if (type._tag === "Literal") {
-    if (typeof type.literal === "number") return 1
-    if (typeof type.literal === "string") return 3
-    return undefined
-  }
-  if (type._tag === "Union") {
-    const widths = new Set(type.types.map(components))
-    return widths.size === 1 ? widths.values().next().value : undefined
-  }
-  if (type._tag !== "Arrays" || type.rest.length > 0) return undefined
-  if (!type.elements.every((element) => components(element) === 1)) return undefined
-  const length = type.elements.length
-  return length >= 2 && length <= 4 ? length : undefined
-}
 
 const Name = Schema.String.check(
   Schema.makeFilter((name: string) => /^[A-Za-z_][A-Za-z0-9_]*$/.test(name) || "Expected a SkSL identifier"),

@@ -375,3 +375,47 @@ export const checkPaint = (h: Video.H, edit: Repaint, overrides: Record<string, 
     sized,
   ]
 }
+
+// A shader input carries the same drawing requirements as a regular surface map.
+export const checkShader = (h: Video.H) => {
+  const Ink = Space.shader("Ink", {
+    params: Schema.Struct({ gain: Schema.Finite }),
+    inputs: { logo: "color", grain: "data" },
+    surface: "surface.color = sample_logo(input.uv).rgb * params.gain;",
+  })
+  const Ticker = Video.view({ name: "InkTime", reads: { time: Video.Time }, view: (v) => v.label.children("x") })
+  const images = {
+    logo: Video.texture({ width: 16, height: 16 }, Ticker(h, {})),
+    grain: Assets.image("Grain", "grain.png"),
+  }
+  const paint = Ink.with({ gain: 1 }, images)
+  const model = e.mesh(cow).materials({ Body: paint })
+  h.space(e.world.camera(camera).children(model)).shutter({ samples: 2 })
+  // @ts-expect-error The named surface samples a drawing that reads time.
+  const still: Space.Content = model
+  const cleared: Space.Content = model.materials({ Body: { shader: null } })
+  void [still, cleared]
+  // @ts-expect-error A shader takes a sized drawing, not an element.
+  Ink.with({ gain: 1 }, { logo: h.rect, grain: images.grain })
+  // @ts-expect-error A program needs a stage.
+  Space.shader("Empty", { params: Schema.Struct({}) })
+  // @ts-expect-error Parameter layout requires a value in every sample.
+  Space.shader("Optional", { params: Schema.Struct({ gain: Schema.optionalKey(Schema.Finite) }), surface: "" })
+  const extra = { gain: 1, gaim: 2 }
+  // @ts-expect-error Check extracted parameter names.
+  Ink.with(extra, images)
+  // @ts-expect-error A named input is missing.
+  Ink.with({ gain: 1 }, { logo: sign })
+  const extraInput = { ...images, grainn: sign }
+  // @ts-expect-error Only the declared inputs can be bound, even when extracted.
+  Ink.with({ gain: 1 }, extraInput)
+  const raw = {
+    roughness: 1,
+    shader: { name: "Ink", inputs: { logo: "sign" }, params: { gain: 1 }, maxDisplacement: 0 },
+  }
+  // @ts-expect-error A captured texture key cannot replace the authored binding.
+  e.box.material(raw)
+  // @ts-expect-error Mesh assets carry plain materials.
+  const invalid: Space.Surface = { triangles: 1, material: raw }
+  void invalid
+}

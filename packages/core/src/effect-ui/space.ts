@@ -19,6 +19,7 @@ import type { Provided } from "./shared.ts"
 import type { ViewReads } from "./vocabulary.ts"
 import { stateless } from "./stateless.ts"
 import type { ImageFile } from "../assets/assets.ts"
+import * as Shader from "../space/shader.ts"
 import { Resource, picture, model, sky, type Sampling } from "../space/resources.ts"
 
 export const name = "space"
@@ -34,6 +35,7 @@ type Map<R = unknown> = Picture<R> | Sampled<Picture<R>>
 // What a material takes, whatever its drawings read: a surface keeps what they need.
 // A picture given as `undefined` is left out, as a paint's keys are in a video view.
 type Painting<R = unknown> = Space.Material & {
+  readonly shader?: Shader.Call<Readonly<Record<string, Map<R>>>> | null
   readonly color?: string
   readonly texture?: Map<R> | undefined
   readonly normalMap?: Map<R> | undefined
@@ -112,8 +114,12 @@ type DrawingOf<M> = (M extends Sampled<infer S> ? S : M) extends infer P
 type SlotsIn<C> = C extends Slot<infer N> ? N : C extends ReadonlyArray<infer I> ? SlotsIn<I> : never
 type Painted<M> = SlotsIn<DrawingOf<M>> extends infer N ? (N extends string ? { readonly paints: N } : never) : never
 type Required<M> = Exclude<View.Requirements<DrawingOf<M>>, Component.Shared<"SizeProvider">>
-type Uses<P> = P extends Painting ? Painted<P["texture"]> | Painted<P["normalMap"]> : never
-type Reads<P> = P extends Painting ? Required<P["texture"]> | Required<P["normalMap"]> : never
+type ShaderMaps<C> = C extends Shader.Call<infer B> ? Values<B> : never
+type Maps<P> = P extends unknown
+  ? P[Extract<keyof P, "texture" | "normalMap">] | ShaderMaps<P[Extract<keyof P, "shader">]>
+  : never
+type Uses<P> = Painted<Maps<P>>
+type Reads<P> = Required<Maps<P>>
 // A drawing made inside the world is drawn at each sample of an exposure, as the parts round it.
 type Timed<R> = [R] extends [never] ? never : Component.Shared<"TimeProvider"> extends R ? true : never
 type Paints<U> = U extends { readonly paints: infer N extends string } ? N : never
@@ -445,14 +451,19 @@ export class Drawing {
 }
 export const isDrawing = Schema.is(Schema.instanceOf(Drawing))
 
-/** The drawings a material is painted with, each with what it's for. */
-export const drawingsIn = (material: unknown): ReadonlyArray<readonly [(typeof roles)[number], Drawing]> => {
-  const found: Array<readonly [(typeof roles)[number], Drawing]> = []
+/** All the drawings to mount for the final material, including named shader inputs. */
+const drawingsIn = (material: unknown) => {
+  const found: Array<Drawing> = []
   if (Predicate.hasProperty(material, "texture") && isDrawing(material.texture)) {
-    found.push(["texture", material.texture])
+    found.push(material.texture)
   }
   if (Predicate.hasProperty(material, "normalMap") && isDrawing(material.normalMap)) {
-    found.push(["normalMap", material.normalMap])
+    found.push(material.normalMap)
+  }
+  if (Predicate.hasProperty(material, "shader") && Shader.isCall(material.shader)) {
+    for (const binding of Object.values(material.shader.bindings ?? {})) {
+      if (isDrawing(binding)) found.push(binding)
+    }
   }
   return found
 }
@@ -476,7 +487,7 @@ const drawingsOf = (node: View.Node<unknown, unknown>): ReadonlyArray<Sized> => 
   if (node.tag !== "space-mesh" && node.tag !== "space-text") return none
   let out: Array<Sized> | undefined
   const read = (material: unknown) => {
-    for (const [, { texture }] of drawingsIn(material)) {
+    for (const { texture } of drawingsIn(material)) {
       if (out?.includes(texture) !== true) (out ??= []).push(texture)
     }
   }
@@ -571,8 +582,15 @@ export const vocabulary = (binding: Binding, textures: Textures): Vocabulary => 
     const sampling = sampled ? value.sampling : undefined
     return textures.sized(source) ? new Drawing(source, sampling) : picture(source, role, sampling)
   }
-  const paint = ({ texture, normalMap, ...value }: Painting) => ({
+  // Keep drawings mounted with their owning surface. Resolve only the final paint at capture.
+  const shaderPaint = (call: NonNullable<Painting["shader"]>) => {
+    const { program, bindings, params, maxDisplacement, issue } = call
+    const maps = bindings && Record.map(bindings, (picture, key) => map(picture, Shader.mapRole(program, key)))
+    return new Shader.Call(program, maps, params, maxDisplacement, issue)
+  }
+  const paint = ({ texture, normalMap, shader, ...value }: Painting) => ({
     ...value,
+    ...(shader === undefined ? {} : { shader: shader === null ? null : shaderPaint(shader) }),
     ...(texture === undefined ? {} : { texture: map(texture, "texture") }),
     ...(normalMap === undefined ? {} : { normalMap: map(normalMap, "normalMap") }),
   })

@@ -35,6 +35,101 @@ const rms = (samples: Float32Array | undefined, from: number, to: number) => {
   return Math.sqrt(sum / Math.max(1, to - from))
 }
 
+const hit = (name: string, level: number, startFrame = 0) => {
+  const samples = Float32Array.of(level)
+  return clip({ name, startFrame, channels: [samples, samples] })
+}
+
+describe("what drove the limiter", () => {
+  const group = { name: "group Foley", strip: { inserts: [] } }
+  const peak = (...clips: ReadonlyArray<Clip>) => mixApart({ clips, video: { ...video, durationInFrames: 20 } })
+
+  it("ranks each playback separately even when their names match", () => {
+    const play = (name: string) => peak(hit("tap", 0.6), hit(name, 0.6), hit("bell", 0.95))
+    const same = play("tap")
+    const distinct = play("click")
+    expect(same.trigger).toEqual(distinct.trigger)
+    expect(same.trigger).toMatchObject({ name: "bell", kind: "sound", index: 2 })
+    expect(same.trigger?.level).toBeCloseTo(20 * Math.log10(0.95), 5)
+  })
+
+  it("keeps the first playback when a second joins its group later", () => {
+    const kick = { ...hit("kick", 0.98, 1), group }
+    const later = hit("later", 0.1, 18)
+    const first = peak(kick, later)
+    const both = peak(kick, { ...later, group })
+    expect(both.trigger).toEqual(first.trigger)
+    expect(both.trigger).toMatchObject({ name: "kick", frame: 1, startFrame: 1 })
+  })
+
+  it("never adds a group to a playback that shares its label", () => {
+    const mixed = peak({ ...hit("kick", 0.6), group }, hit(group.name, 0.6), hit("bell", 0.95), {
+      ...hit("later", 0.1, 18),
+      group,
+    })
+    expect(mixed.trigger?.name).toBe("bell")
+  })
+
+  it("follows a line through voice and group faders and the master", () => {
+    const voice = { name: "voice Ana", strip: { inserts: [], gain: () => 0.5 } }
+    const bus = { ...group, strip: { inserts: [], gain: () => 0.5, pan: () => 1 } }
+    const line = (index: number, level: number): Clip => ({
+      ...hit("Ana", level, 2),
+      role: "dialogue",
+      voice,
+      group: bus,
+      source: { kind: "line", name: "Ana", index, startFrame: 2 },
+    })
+    const mixed = mixApart({
+      clips: [line(0, 1), line(1, 3), hit("bell", 1.3, 2)],
+      strips: { master: { inserts: [], gain: () => 0.5 } },
+      video,
+    })
+    expect(mixed.trigger).toMatchObject({ name: "Ana", kind: "line", index: 1, startFrame: 2 })
+    expect(mixed.trigger?.level).toBeCloseTo(20 * Math.log10(0.75), 5)
+  })
+
+  it("keeps voice and group names distinct even when they contain the separator", () => {
+    const routed = (name: string, group: string, gain: number): Clip => ({
+      ...hit(name, 1),
+      role: "dialogue",
+      voice: { name: `voice ${name}`, strip: { inserts: [], gain: () => gain } },
+      group: { name: `group ${group}`, strip: { inserts: [] } },
+    })
+    const mixed = peak(routed("A", "B|:group C", 0.1), routed("A|:group B", "C", 1))
+    expect(mixed.trigger?.name).toBe("A|:group B")
+    expect(mixed.trigger?.level).toBeCloseTo(0, 5)
+  })
+
+  it("attributes a shared filter to its group only while the insert is heard", () => {
+    const filters: Clip["filters"] = [{ _tag: "Width", amount: 0.5 }]
+    const play = (start: number) => {
+      const bus = { ...group, strip: { inserts: [{ filters, start, end: start + 0.1 }] } }
+      return peak(
+        { ...hit("kick", 0.7, 2), group: bus },
+        { ...hit("tap", 0.6, 2), group: bus },
+        { ...hit("later", 0.1, 8), group: bus },
+      )
+    }
+    const shared = play(0.04)
+    expect(shared.trigger).toMatchObject({ kind: "bus", name: group.name })
+    expect(shared.trigger?.level).toBeCloseTo(20 * Math.log10(1.3), 5)
+    expect(play(0.16).trigger).toMatchObject({ kind: "sound", name: "kick" })
+    expect(play(0.08).trigger).toMatchObject({ kind: "sound", name: "kick" })
+  })
+
+  it("keeps a shared filter separate from a sound with the group's name", () => {
+    const filters: Clip["filters"] = [{ _tag: "Width", amount: 0.5 }]
+    const bus = { ...group, strip: { filters, inserts: [] } }
+    const pair = [
+      { ...hit("kick", 0.3), group: bus },
+      { ...hit("tap", 0.3), group: bus },
+    ]
+    expect(peak(...pair, hit(group.name, 0.6), hit("bell", 0.95)).trigger?.name).toBe("bell")
+    expect(peak(...pair, hit("bell", 0.5)).trigger).toMatchObject({ kind: "bus", name: group.name })
+  })
+})
+
 describe("mix", () => {
   it.effect("matches streaming the whole mix through the limiter, including an attack across a block boundary", () =>
     Effect.gen(function* () {

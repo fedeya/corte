@@ -154,25 +154,18 @@ const gains = (key: Channels, length: number, settings: Ducking, makeup: number,
   return out
 }
 
-/**
- * The ducking a block at a time, for a mix that goes through a film in blocks: each call turns the
- * first `count` samples of `main` down in place, by how loud the same samples of `key` are, and
- * carries on from where the last call left off.
- */
+/** The gain under the key signal, carried across blocks. The next call reuses the returned buffer. */
 export const ducker = (settings: Ducking, channels: number) => {
   const follow = follower(settings, 0, channels)
   let sums = new Float64Array(0)
   let gain = new Float32Array(0)
-  return (main: Channels, key: Channels, count: number) => {
+  return (key: Channels, count: number) => {
     if (sums.length < count) {
       sums = new Float64Array(count)
       gain = new Float32Array(count)
     }
     power(key, 0, count, sums)
     follow(sums, count, gain)
-    for (const samples of main) {
-      for (let index = 0; index < count; index++) samples[index] = (samples[index] ?? 0) * (gain[index] ?? 1)
-    }
     return gain
   }
 }

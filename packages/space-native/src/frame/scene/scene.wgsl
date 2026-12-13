@@ -58,6 +58,8 @@ struct Lit {
   // How much its normal map tilts its normals: 0 without one.
   @location(11) relief: f32,
   @location(12) vertex_alpha: f32,
+  @location(13) local_position: vec3f,
+  @location(14) tint: vec4f,
 }
 
 @vertex
@@ -68,8 +70,10 @@ fn vs_scene(vertex: Vertex, instance: Instance) -> Lit {
   out.world = placed.position;
   out.normal = placed.normal;
   out.uv = placed.uv;
+  out.local_position = placed.local_position;
+  out.tint = placed.tint;
   out.vertex_alpha = placed.color.a;
-  out.color = vec4<f32>(placed.color.xyz * instance.tint.rgb, instance.tint.a);
+  out.color = vec4<f32>(placed.color.xyz * placed.tint.rgb, placed.tint.a);
   out.depth = (frame.view * vec4<f32>(placed.position, 1.0)).z;
   out.material = instance.material;
   out.shiny = instance.extra.z;
@@ -202,6 +206,7 @@ fn relieved(in: Lit, normal: vec3<f32>) -> vec3<f32> {
 }
 
 fn shade(in: Lit, front: bool) -> Shaded {
+  // @film-cutout
   let texel = textureSample(albedo_map, albedo_sampler, in.uv);
   // The surface's pictures, each read where its flag says, white where it has none.
   let finish = textureSample(finish_map, surface_sampler, in.uv);
@@ -216,10 +221,20 @@ fn shade(in: Lit, front: bool) -> Shaded {
     surface = -surface;
     normal = -normal;
   }
-  let albedo = texel.rgb * in.color.rgb;
+  var albedo = texel.rgb * in.color.rgb;
   // What it glows in, as much as its emission says: its own color, or the one its surface glows
   // in, pixel by pixel, as a glTF's emissive factor and texture say.
-  let glow = select(albedo, own.glow * glowing, own.glows > 0.5) * in.material.z;
+  var glow = select(albedo, own.glow * glowing, own.glows > 0.5) * in.material.z;
+  // Pictures read pixel by pixel scale what the material says, as a glTF's textures do: the
+  // finish's green the roughness and blue the metalness, the coat's red how much coat, and the
+  // coat roughness's green the coat's, each where its flag says it's read.
+  let reads = u32(in.finish + 0.5);
+  var roughness = clamp(in.material.x * select(1.0, finish.g, (reads & FINISH_ROUGHNESS) != 0u), 0.02, 1.0);
+  var metalness = in.material.y * select(1.0, finish.b, (reads & FINISH_METALNESS) != 0u);
+  let bands = in.material.w;
+  let toward_eye = select(-frame.forward, normalize(frame.eye - in.world), frame.projection.z > 0.5);
+  var shiny = in.shiny > 0.5;
+  // @film-surface
   if (in.unlit > 0.5) {
     // As it is, whatever the light, and glowing on top if it glows.
     var flat: Shaded;
@@ -229,14 +244,6 @@ fn shade(in: Lit, front: bool) -> Shaded {
     flat.color = albedo + glow;
     return flat;
   }
-  // Pictures read pixel by pixel scale what the material says, as a glTF's textures do: the
-  // finish's green the roughness and blue the metalness, the coat's red how much coat, and the
-  // coat roughness's green the coat's, each where its flag says it's read.
-  let reads = u32(in.finish + 0.5);
-  let roughness = clamp(in.material.x * select(1.0, finish.g, (reads & FINISH_ROUGHNESS) != 0u), 0.02, 1.0);
-  let metalness = in.material.y * select(1.0, finish.b, (reads & FINISH_METALNESS) != 0u);
-  let bands = in.material.w;
-  let toward_eye = select(-frame.forward, normalize(frame.eye - in.world), frame.projection.z > 0.5);
   let diffuse = albedo * (1.0 - metalness);
   let f0 = mix(vec3<f32>(0.04), albedo, metalness);
   let glancing_eye = glancing(dot(normal, toward_eye));
@@ -264,7 +271,7 @@ fn shade(in: Lit, front: bool) -> Shaded {
   var glint = vec3<f32>(0.0);
   var coat_glint = vec3<f32>(0.0);
   let sun_glinting = frame.sun * (1.0 - ambient) * 3.14159265;
-  if (in.shiny > 0.5) {
+  if (shiny) {
     var sun_glint = specular(normal, toward_eye, frame.toward, roughness, f0) * sunshine;
     if (bands >= 1.0) {
       sun_glint = vec3<f32>(step(0.5, max(sun_glint.r, max(sun_glint.g, sun_glint.b))));
@@ -316,7 +323,7 @@ fn shade(in: Lit, front: bool) -> Shaded {
     }
     light += lamp.color * banded(facing * strength, bands);
     let lit = facing * strength * lamp.color * 3.14159265;
-    if (in.shiny > 0.5) {
+    if (shiny) {
       glint += specular(normal, toward_eye, l, roughness, f0) * lit;
     }
     if (coated) {
@@ -332,7 +339,7 @@ fn shade(in: Lit, front: bool) -> Shaded {
   // What's around, reflected: sharp off something smooth, the sky's average off something rough;
   // off the coat as smooth as the coat is, and off what's under it through the rest.
   let reflection = reflect(-toward_eye, normal);
-  if (in.shiny > 0.5) {
+  if (shiny) {
     let around = reflected_light(reflection, normal, roughness);
     let fresnel = f0 + (max(vec3<f32>(1.0 - roughness), f0) - f0) * glancing_eye;
     out.reflected = around * fresnel * mix(1.0, 0.5, roughness) * under;

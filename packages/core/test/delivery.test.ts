@@ -1,7 +1,7 @@
 import { expect, it } from "@effect/vitest"
 import { Duration, Effect, FileSystem, Path } from "effect"
 import { defaultFont } from "../../../examples/hello-video/settings.ts"
-import { Film, Moment, Movie, Sound, Speech, Video } from "corte-video"
+import { Film, Footage, Moment, Movie, Sound, Speech, Video } from "corte-video"
 import { prepare } from "corte-video/Film"
 import * as Loudness from "@corte/audio/Loudness"
 import { services } from "../../../tests/support.ts"
@@ -172,7 +172,10 @@ it.effect("says how far the limiter pulls a span down as it comes back from a hi
       undefined,
     )
     const heard = yield* Movie.listen(prepared, { span: { startFrame: 20, durationInFrames: 1 } })
-    expect(heard.warnings).toContainEqual({ frame: 19, message: expect.stringContaining('"hit"') })
+    expect(heard.warnings).toContainEqual({
+      frame: 19,
+      message: expect.stringContaining('"hit" (sound #2, starting at frame 19)'),
+    })
     expect(heard.warnings.map(({ message }) => message)).toContainEqual(
       expect.stringMatching(/^The limiter pulls the mix's peaks down \d+\.\d dB: it may sound squashed/),
     )
@@ -265,6 +268,71 @@ it.effect("measures the whole film: a span gets the film's gain, and sounds as i
 )
 
 class Loud extends Speech.Voice<Loud>()("delivery/Loud") {}
+
+it.effect("combines the stems of one nest while keeping two plays of it separate", () =>
+  Effect.gen(function* () {
+    const film = Film.make({
+      video: format,
+      defaultFont,
+      timeline: () =>
+        Effect.gen(function* () {
+          const samples = tone(1000, 0.5, 0.1)
+          const cut = yield* Film.nest(
+            "theme",
+            Film.shot(
+              Black,
+              Effect.gen(function* () {
+                yield* Sound.play(sine("music", 0.5, 0.1))
+                yield* Sound.play(Sound.fromSamples("beat", { sampleRate: 48_000, channels: [samples, samples] }))
+                yield* Effect.sleep("1 second")
+              }),
+            ),
+            { size: format },
+          )
+          yield* Film.shot(
+            Black,
+            Effect.gen(function* () {
+              yield* at(1)
+              yield* Footage.play(cut, { gain: 0.6 })
+              yield* Footage.play(cut)
+              yield* Sound.play(sine("bell", 0.9, 0.1))
+              yield* at(2)
+            }),
+          )
+        }),
+    })
+    const heard = yield* Movie.listen(yield* prepare(film, undefined))
+    expect(heard.warnings).toContainEqual({
+      frame: 10,
+      message: expect.stringMatching(/"theme" \(nest #2, starting at frame 10\).*0\.0 dBFS before limiting/),
+    })
+  }).pipe(Effect.provide(services)),
+)
+
+it.effect("distinguishes two lines by the same voice in a selection", () =>
+  Effect.gen(function* () {
+    const film = movie(
+      Effect.gen(function* () {
+        yield* Loud.say("First.")
+        yield* at(2)
+        yield* Loud.say("Again.", { gain: 4 })
+      }),
+    ).pipe(
+      Film.provide(
+        Loud.toLayer({
+          speak: (lines) =>
+            Effect.succeed(lines.map(() => Speech.wav({ sampleRate: 48_000, channels: [tone(300, 0.7, 0.2)] }))),
+        }),
+      ),
+    )
+    const prepared = yield* prepare(film, undefined)
+    const heard = yield* Movie.listen(prepared, { span: { startFrame: 19, durationInFrames: 8 } })
+    expect(heard.warnings).toContainEqual({
+      frame: 20,
+      message: expect.stringContaining('"delivery/Loud" (line #2, starting at frame 20)'),
+    })
+  }).pipe(Effect.provide(services)),
+)
 
 it.effect("turns the voices and what's under them alike: a line stands as far over the music", () =>
   Effect.gen(function* () {
