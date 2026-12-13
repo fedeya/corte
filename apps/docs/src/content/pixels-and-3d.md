@@ -188,7 +188,36 @@ When porting a WGSL source, `p / canvasSize` gives the old normalized UV. Multip
 
 ## 3D
 
-Use `Space.make` to name a catalog of meshes and pictures once. Its `.view` defines a component just as `Video.view` does. A component can draw a part, such as a pawn, or a whole world with a camera. Draw the world in a video with `h.space`. The GPU handles light, shadows, fog, focus and motion blur.
+Use `Space.view` to define a component that draws a part or a whole world with a camera. Place that world in a video with `h.space`. The GPU handles light, shadows, fog, focus and motion blur.
+
+```ts
+import { GoogleFonts, Space, Video } from "corte-video"
+import { Schema } from "effect"
+
+const font = GoogleFonts.Bungee()
+const Sign = Space.view({
+  name: "Sign",
+  props: Schema.Struct({ title: Schema.String }),
+  view: h => h.group(
+    h.text.geometry({ font, depth: 0.2 }).material({ color: "gold" }).children(h.props.title),
+    h.box.geometry({ width: 5, height: 0.2 }).position([0, -0.2, 0]),
+  ),
+})
+const Street = Space.view({
+  name: "Street",
+  view: h => h.world.camera({ position: [0, 0, 8], projection: { kind: "perspective", fov: 42 } })
+    .children(Sign(h, { props: { title: "OPEN" } })),
+})
+export const Shot = Video.view({ name: "Shot", view: h => h.space(Street(h, {})) })
+```
+
+The letters use the same `Assets.font` or `GoogleFonts` face as a 2D label. They are centered horizontally, with the baseline at y = 0 and one world unit per em. The default depth is 0.2. Use `spacing` to add space between letters in ems. An empty or blank string draws nothing.
+
+Use `h.box`, `h.plane`, `h.sphere` and `h.cylinder` as they are or set their dimensions with `.geometry(...)`. Give `h.lathe`, `h.extrude`, `h.tube` and `h.sweep` their profile, shape or points in `.geometry(...)`. Each call replaces the geometry settings. Moving or repainting a shape reuses the same mesh. Run `corte frame Film.ts --at 0 --json` to read each shape's path, kind and copy count, plus the words and font of solid text. These describe the tree before camera clipping.
+
+### Named resources
+
+Use `Space.make` to name shared meshes, files, textures or panoramas. Its `.view` also accepts parts built with `Space.view`, such as the sign above. A tube's radius and a sweep's scale are numbers in the tree. To vary them along a path, build a named mesh with `Space.tube` or `Space.sweep` and a function.
 
 ```ts
 import { Space, Video } from "corte-video"
@@ -267,7 +296,6 @@ export const Still = Video.view({
 | `Space.extrude({ shape, depth })` | A flat polygon of `[x, y]` points made solid: arrows, logos |
 | `Space.tube({ points, radius, segments, up, closed, caps, repeat })` | A circle swept through 3D `points`, smooth, its `radius` one for all or a function of how far along it is, 0 to 1, so it tapers: cables, rope, rails, a horn. `closed` makes a loop; otherwise its ends are capped unless `caps` is false |
 | `Space.sweep({ points, shape, scale, up, closed, caps, repeat })` | Any `[x, y]` polygon swept along `points` as a tube sweeps a circle, sharp where it turns more than 30° and smooth elsewhere: rails with an I-section, beams, mouldings |
-| `Space.text(text, { font, depth })` | Solid text from a font file's outlines |
 | `Space.combine(parts)` | Several meshes merged into one, so a crowd of a thousand characters is a thousand things, not a thousand times their parts |
 | `Space.file(path, { size })` | An OBJ, glTF or GLB file (see below) |
 

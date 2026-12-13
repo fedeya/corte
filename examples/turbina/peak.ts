@@ -1,5 +1,6 @@
 import { Easing, Animation, Cut, Moment, Space, Video } from "corte-video"
 import { Option, Schema } from "effect"
+import { Bungee } from "./fonts.ts"
 import { mill } from "./act1.ts"
 import { Fractal } from "./fractal.ts"
 import { beatNow, filmTime, frames, full, into, PampaView, pulse, TripView, Vignette } from "./look.ts"
@@ -73,12 +74,10 @@ const turbineThings = (seconds: number, dropped: number, kick: number, time: num
         .rotation([4 * Math.sin(seconds / 0.3), facing + 4 * Math.sin(seconds * 2.3), 2 * Math.sin(seconds * 4.3)])
         .scale(Math.max(0.001, 1.35 * title * (1 + 0.06 * kick)))
         .children(
-          Pampa.mesh("title").material({
-            color: "#FFC93C",
-            roughness: 0.22,
-            metalness: 1,
-            emission: 0.08 + 0.35 * kick,
-          }),
+          Pampa.text
+            .geometry({ font: Bungee, depth: 0.32, spacing: 0.02 })
+            .material({ color: "#FFC93C", roughness: 0.22, metalness: 1, emission: 0.08 + 0.35 * kick })
+            .children("TURBINA"),
         ),
     )
   }

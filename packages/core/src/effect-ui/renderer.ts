@@ -295,11 +295,11 @@ const leafTags = {
 const fieldsOf = (paint: unknown): object => (typeof paint === "object" && paint !== null ? paint : {})
 
 const Placement = Schema.Struct({
-  position: Space.Thing.fields.position,
-  rotation: Space.Thing.fields.rotation,
-  scale: Space.Thing.fields.scale,
-  target: Space.Thing.fields.target,
-  up: Space.Thing.fields.up,
+  position: Space.Instance.fields.position,
+  rotation: Space.Instance.fields.rotation,
+  scale: Space.Instance.fields.scale,
+  target: Space.Instance.fields.target,
+  up: Space.Instance.fields.up,
 })
 const Aim = Schema.Union([
   Schema.Struct({ local: Space.PointLight.fields.position, world: Schema.optionalKey(Schema.Never) }),
@@ -373,7 +373,12 @@ const spatialParts = Effect.fnUntraced(function* (
     if (node._tag !== "Element") return yield* treeError("A Space group takes meshes, lights and groups", at)
     const here = drawnIn(node, at)
     const invalid = (e: Schema.SchemaError) => treeError(`${node.tag}: ${e.message}`, Host.ownerOf(node) ?? here)
-    if (node.tag !== "space-group" && node.tag !== "instances" && node.children.length > 0) {
+    if (
+      node.tag !== "space-group" &&
+      node.tag !== "instances" &&
+      node.tag !== "space-text" &&
+      node.children.length > 0
+    ) {
       return yield* treeError("Only a Space group or instances element can have parts", here)
     }
     const props = node.props
@@ -411,11 +416,25 @@ const spatialParts = Effect.fnUntraced(function* (
         }
         break
       }
+      case "space-text":
       case "space-mesh": {
         if (typeof props["deformationError"] === "string") return yield* treeError(props["deformationError"], here)
         const paint = fieldsOf(props["material"])
+        let geometry = props["mesh"]
+        if (node.tag === "space-text") {
+          let text = ""
+          for (const [child] of visible(node.children, here)) {
+            if (child._tag !== "Text") return yield* treeError("A solid text element takes a string", here)
+            text += child.text
+          }
+          if (text.trim().length === 0) continue
+          if (typeof props["fontError"] === "string") return yield* treeError(props["fontError"], here)
+          yield* resolveBindings(props["corte/bindings"], here)
+          geometry = { ...fieldsOf(geometry), text }
+        }
         const value = {
           ...props,
+          mesh: geometry,
           color: "color" in paint ? paint.color : "#FFFFFF",
           ...("texture" in paint ? { texture: paint.texture } : {}),
           ...("normalMap" in paint ? { normalMap: paint.normalMap } : {}),

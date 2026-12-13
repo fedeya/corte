@@ -22,14 +22,34 @@ interface Count {
 const byVariant = (counts: ReadonlyMap<string, number>) =>
   counts.size === 0 ? {} : { variants: Array.from(counts, ([name, copies]) => ({ name, copies })) }
 
-const spatialBatches = (node: Scene.Node | undefined) => {
+interface ShapeSummary {
+  readonly at: string
+  readonly copies: number
+  readonly kind: Space.Shape["kind"]
+  readonly text?: string
+  readonly font?: string
+}
+
+const spatialContents = (node: Scene.Node | undefined) => {
   const world = node === undefined ? undefined : DrawnBy.worlds.get(node)
   if (world === undefined) return {}
   const batches: Array<Count & { at: string }> = []
+  const shapes: Array<ShapeSummary> = []
   const visit = (things: Space.World["things"], path: string, parent: number) => {
     things.forEach((thing, index) => {
-      if ("mesh" in thing) return
       const at = `${path}[${index}]`
+      if ("mesh" in thing) {
+        const shape = thing.mesh
+        if (typeof shape !== "string" && parent > 0) {
+          shapes.push({
+            at,
+            copies: parent,
+            kind: shape.kind,
+            ...(shape.kind === "text" ? { text: shape.text, font: shape.font } : {}),
+          })
+        }
+        return
+      }
       const copies = parent * (thing.placements?.length ?? 1)
       if ("things" in thing) {
         if (thing.placements !== undefined) batches.push({ at, copies })
@@ -44,7 +64,7 @@ const spatialBatches = (node: Scene.Node | undefined) => {
     })
   }
   visit(world.things, "things", 1)
-  return batches.length === 0 ? {} : { spatialBatches: batches }
+  return { ...(batches.length === 0 ? {} : { spatialBatches: batches }), ...(shapes.length === 0 ? {} : { shapes }) }
 }
 
 // Spaces, controls and formatting characters can affect shaping without showing a glyph.
@@ -75,6 +95,8 @@ export interface Laid {
   readonly variants?: Count["variants"]
   /** Spatial batches in the first shutter sample. Copies include all enclosing repetitions, before fading or clipping. */
   readonly spatialBatches?: ReadonlyArray<Count & { readonly at: string }>
+  /** Procedural shapes and solid text in the first spatial sample, before clipping. */
+  readonly shapes?: ReadonlyArray<ShapeSummary>
   /** Paint and stroke geometry before layout, with the same profile and range drawing reads. */
   readonly fill?: Scene.Paint
   readonly stroke?: Scene.Stroke
@@ -378,7 +400,7 @@ export const layout = (scene: Scene.Frame, fonts: Metrics.Fonts, sizes: Layout.S
         ...(node._tag === "Instances"
           ? { copies: node.placements.length, ...byVariant(Copies.counts(node.placements)) }
           : {}),
-        ...(source?._tag === "Pixels" ? spatialBatches(source) : {}),
+        ...(source?._tag === "Pixels" ? spatialContents(source) : {}),
         box,
         ...(node._tag === "Path" && source?._tag === "LinkedPath" ? { path: { d: node.d, transform: outside } } : {}),
         ...(node._tag === "Image" || node._tag === "Video"

@@ -1620,7 +1620,7 @@ const loadAll = Effect.fn("Assets.load")(function* <R, E>(options: Options<Sourc
       const drawer = yield* made[Sources.PrepareId].pipe(preparing)
       filters.set(made.name, moving === undefined ? drawer : SourceThreads.spreadFilter(moving, made.name, drawer))
     } else {
-      const drawer = yield* made[Sources.PrepareId].pipe(preparing)
+      const drawer = yield* made[Sources.PrepareId].pipe(Effect.provideService(Fonts.Faces, faces), preparing)
       sources.set(made.name, moving === undefined ? drawer : SourceThreads.spreadSource(moving, made.name, drawer))
     }
   })

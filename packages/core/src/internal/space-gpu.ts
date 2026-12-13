@@ -4,7 +4,7 @@ import * as Effect from "effect/Effect"
 import * as Pixels from "../pixels.ts"
 import * as Result from "effect/Result"
 import * as Schema from "effect/Schema"
-import type { Exposures, Group, Material, Mesh, Panorama, Texture, Thing, World } from "../space.ts"
+import type { Exposures, Group, Material, Mesh, Shape, Panorama, Texture, Thing, World } from "../space.ts"
 import {
   Finish,
   INSTANCE_FLOATS,
@@ -14,7 +14,7 @@ import {
   type WorldSettings,
   writeInstance,
 } from "./generated/space-native.ts"
-import { current, type GpuError, nativeStages, type Retain } from "./gpu.ts"
+import { type Gpu, type GpuError, nativeStages, type Retain } from "./gpu.ts"
 import {
   InvalidPartError,
   PartUnreadableError,
@@ -38,13 +38,13 @@ const failedSource = (source: string) => (cause: GpuError) =>
 
 /** `text`'s outlines in a font, made solid by the GPU's own tessellator. */
 export const textMesh = Effect.fnUntraced(function* (
+  gpu: Gpu["Service"],
   source: string,
   font: Uint8Array,
   text: string,
   depth: number,
   spacing: number,
 ) {
-  const gpu = yield* current
   const { positions, normals, uvs, triangles } = yield* gpu
     .solidText(font, text, { depth, tolerance: 0.002, spacing })
     .pipe(Effect.mapError(failedSource(source)))
@@ -146,6 +146,11 @@ interface Staged {
   readonly names: ReadonlySet<string>
 }
 
+interface Meshes {
+  readonly get: (mesh: string | Shape) => Staged | undefined
+  readonly keys: () => Iterable<string>
+}
+
 interface Frame {
   readonly palette: Array<number>
   readonly place: (row: Instance, matrix: M.Affine, piece: Piece, casts: boolean, clear: boolean) => void
@@ -205,7 +210,7 @@ const holding = (names: Iterable<string>, kind: string) => {
 // sample. Copy order is significant for equal-depth transparent surfaces.
 const prepare = (
   things: ReadonlyArray<Thing | Group>,
-  meshes: ReadonlyMap<string, Staged>,
+  meshes: Meshes,
   pictures: Pictures,
   frame: Frame,
   at: string,
@@ -251,9 +256,10 @@ const prepare = (
       draws.push((parent, paint) => M.visitGroup(thing, parent, paint, nested.draw))
       continue
     }
+    const name = typeof thing.mesh === "string" ? thing.mesh : thing.mesh.kind
     const staged = meshes.get(thing.mesh)
     if (staged === undefined) {
-      throw invalid(here, "mesh", thing.mesh, `No mesh is named "${thing.mesh}"; ${holding(meshes.keys(), "meshes")}`)
+      throw invalid(here, "mesh", name, `No mesh is named "${name}"; ${holding(meshes.keys(), "meshes")}`)
     }
     const { mesh } = staged
     // A skinned mesh is bent by its joints first, then placed where `fit` put it, then where the thing is.
@@ -268,7 +274,7 @@ const prepare = (
           here,
           "animation",
           animation.clip,
-          `The mesh "${thing.mesh}" has no clip "${animation.clip}"; it has ${Object.keys(skin.clips).join(", ") || "none"}`,
+          `The mesh "${name}" has no clip "${animation.clip}"; it has ${Object.keys(skin.clips).join(", ") || "none"}`,
         )
       }
       skinBase = frame.palette.length / 16
@@ -278,13 +284,13 @@ const prepare = (
         here,
         "animation",
         animation.clip,
-        `The mesh "${thing.mesh}" has no skin to play "${animation.clip}" on: only a skinned mesh, as a glTF with joints, plays clips; drop the thing's animation, or give it a skinned mesh`,
+        `The mesh "${name}" has no skin to play "${animation.clip}" on: only a skinned mesh, as a glTF with joints, plays clips; drop the thing's animation, or give it a skinned mesh`,
       )
     }
     let warped: Mesh | undefined
     if (thing.deformation !== undefined) {
       const moved = deform(mesh, staged.rest(), staged.fields, thing.deformation, frame.palette, skinBase, (reason) => {
-        throw invalid(here, "deformation", thing.mesh, reason)
+        throw invalid(here, "deformation", name, reason)
       })
       skinBase = moved.base
       warped = { ...mesh, positions: moved.positions }
@@ -297,7 +303,7 @@ const prepare = (
         here,
         "materials",
         key,
-        `The mesh "${thing.mesh}" has no surface named "${key}"; ${names.length === 0 ? "none of its surfaces has a name" : `its surfaces are named ${names.join(", ")}`}`,
+        `The mesh "${name}" has no surface named "${key}"; ${names.length === 0 ? "none of its surfaces has a name" : `its surfaces are named ${names.join(", ")}`}`,
       )
     }
     // Each of its surfaces drawn as a thing of its own, where its own box is, the thing's material
@@ -327,7 +333,7 @@ const prepare = (
             here,
             "texture",
             chosenTexture,
-            `The mesh "${thing.mesh}" has no texture coordinates to paint "${chosenTexture}" by`,
+            `The mesh "${name}" has no texture coordinates to paint "${chosenTexture}" by`,
           )
         }
       }
@@ -350,7 +356,7 @@ const prepare = (
             here,
             "normalMap",
             chosenMap,
-            `The mesh "${thing.mesh}" has no texture coordinates to lay "${chosenMap}" by`,
+            `The mesh "${name}" has no texture coordinates to lay "${chosenMap}" by`,
           )
         }
       }
@@ -495,12 +501,7 @@ interface Surfaces {
 // can flip winding after a group with zero scale is composed with a rotation.
 // Only keep rows whose order and material are independent of placement. Each
 // node gives its depth, surface count (-1 for groups) and local transform.
-const surfacesOf = (
-  things: Instances["base"],
-  meshes: ReadonlyMap<string, Staged>,
-  pictures: Pictures,
-  retain: Retain,
-): Surfaces | null => {
+const surfacesOf = (things: Instances["base"], meshes: Meshes, pictures: Pictures, retain: Retain): Surfaces | null => {
   let count = 0
   const nodes: Array<number> = []
   const visit = (parts: Instances["base"], depth: number): boolean => {
@@ -558,7 +559,7 @@ const frameOf = (
   world: World<string, string>,
   width: number,
   height: number,
-  meshes: ReadonlyMap<string, Staged>,
+  meshes: Meshes,
   pictures: Pictures,
   prefix: string,
   retained: Float32Array | undefined,
@@ -874,6 +875,7 @@ const frameOf = (
  * of linear light.
  */
 export const stage = Effect.fnUntraced(function* (
+  gpu: Gpu["Service"],
   source: string,
   meshes: Readonly<Record<string, Mesh>>,
   textures: Readonly<Record<string, Texture>>,
@@ -885,7 +887,6 @@ export const stage = Effect.fnUntraced(function* (
   fields: ReadonlyArray<Registered> = [],
 ) {
   const failed = failedSource(source)
-  const gpu = yield* current
   const staging = yield* gpu.stage.pipe(Effect.mapError(failed))
   let statics = 0
   // Pictures hold colors; a finish and a normal map hold numbers.
@@ -915,8 +916,7 @@ export const stage = Effect.fnUntraced(function* (
     uploaded[holds].set(bytes, index)
     return index
   })
-  const staged = new Map<string, Staged>()
-  for (const [name, mesh] of Object.entries(meshes)) {
+  const uploadMesh = Effect.fnUntraced(function* (name: string, mesh: Mesh) {
     const runs = runsOf(mesh)
     if (Result.isFailure(runs)) {
       const cause = new SpaceError({ reason: new InvalidSurfacesError({ issue: runs.failure }) })
@@ -976,7 +976,14 @@ export const stage = Effect.fnUntraced(function* (
       })
     }
     let rest: ReturnType<typeof restOf> | undefined
-    staged.set(name, { mesh, pieces, names, fields, rest: () => (rest ??= restOf(mesh)) })
+    return { mesh, pieces, names, fields, rest: () => (rest ??= restOf(mesh)) }
+  })
+  const namedMeshes = new Map<string, Staged>()
+  for (const [name, mesh] of Object.entries(meshes)) namedMeshes.set(name, yield* uploadMesh(name, mesh))
+  const shapes = new Map<string, Staged>()
+  const staged: Meshes = {
+    get: (value) => (typeof value === "string" ? namedMeshes.get(value) : shapes.get(JSON.stringify(value))),
+    keys: () => namedMeshes.keys(),
   }
   const nativeStage = nativeStages.get(staging)
   const surfaces = new WeakMap<Instances["base"], Surfaces | null>()
@@ -1048,6 +1055,10 @@ export const stage = Effect.fnUntraced(function* (
     return { frames, colors }
   })
   return {
+    shapes,
+    upload: Effect.fnUntraced(function* (key: string, mesh: Mesh) {
+      shapes.set(key, yield* uploadMesh(key, mesh))
+    }),
     fill: (canvas: Pixels.Canvas, shot: Shot, inputs: Pixels.Inputs) => {
       const entries = [...inputs.entries()]
       return prepareFrame(

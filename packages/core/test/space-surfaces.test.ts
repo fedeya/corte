@@ -425,7 +425,7 @@ it.effect.skipIf(!spaceReady)(
 
       // Its sides as its surface's material says, over its mesh, and a thing's material over both,
       // all of it or a part by name.
-      const seen = (mesh: string, z: number, more: Partial<Space.Thing> = {}) =>
+      const seen = (mesh: string, z: number, more: Pick<Space.Thing, "material" | "materials"> = {}) =>
         Effect.map(draw({ mesh, color: "#FFFFFF", ...more }, { z, lit: false }), ({ at }) => at(40)[3])
       expect(yield* seen("oneSided", 6)).toBe(255)
       expect(yield* seen("oneSided", -6)).toBe(0)

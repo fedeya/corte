@@ -1,5 +1,5 @@
 import * as Deform from "@corte/core/Deform"
-import { Plane, type Mesh, type Vec3 } from "@corte/core/Space"
+import { catalog, standalone, type Shape, Plane, type Mesh, type Vec3 } from "@corte/core/Space"
 import earcut from "earcut"
 
 export {
@@ -15,8 +15,7 @@ export {
   type MeshFile,
   file,
   read,
-  type TextShape,
-  text,
+  Shape,
   type Texture,
   type ImageFile,
   image,
@@ -41,7 +40,6 @@ export {
   type H,
   type MeshName,
   type PanoramaName,
-  make,
   type Content,
   type Picture,
   PartUnreadableError,
@@ -825,3 +823,81 @@ export const sweep = ({
   /** How many times its texture shows round it and along it. */
   readonly repeat?: readonly [number, number]
 } & Ends): Mesh => sweepAlong(creased(clockwise(shape)), { points, widths: widthsOf(scale), up, repeat, ends })
+
+const build = (shape: Exclude<Shape, { readonly kind: "text" }>): Mesh => {
+  switch (shape.kind) {
+    case "box":
+      return box(shape)
+    case "sphere":
+      return sphere(shape)
+    case "plane":
+      return plane(shape)
+    case "cylinder":
+      return cylinder(shape)
+    case "extrude":
+      return extrude(shape)
+    case "lathe":
+      return lathe(shape)
+    case "tube":
+      return tube(shape)
+    case "sweep":
+      return sweep(shape)
+  }
+}
+
+/**
+ * The objects and pictures available to a family of spatial views. Name files and shared meshes once. Build shapes directly in a view with the same helpers as `Space.view`.
+ * Each view reads the movie's clock and places meshes, groups and lights in local coordinates.
+ * The catalog also carries the builders for parts that need no props or shared state.
+ *
+ * ```ts
+ * import { Space, Video } from "corte-video"
+ *
+ * const Port = Space.make("Port", { meshes: { lens: Space.sphere() } })
+ * const Beacon = Port.view({
+ *   name: "Beacon",
+ *   reads: { time: Video.Time },
+ *   view: h => h.group.rotation([0, h.reads.time.age * 90, 0]).children(
+ *     h.mesh("lens").material({ color: "#FFE5AC", emission: 2 }),
+ *     h.spotLight.position([0, 0, 1]).target({ local: [0, -1, 5] })
+ *       .style({ color: "#FFE5AC", range: 12, angle: 30 }),
+ *   ),
+ * })
+ * const Harbor = Port.view({
+ *   name: "Harbor",
+ *   view: h => h.world.camera({ position: [0, 3, 8], projection: { kind: "perspective", fov: 42 } })
+ *     .children(Beacon(h, {})),
+ * })
+ * export const Shot = Video.view({ name: "Shot", view: h => h.space(Harbor(h, {})) })
+ * ```
+ *
+ * @category constructors
+ */
+export const make = catalog(build)
+
+/**
+ * A spatial component with no named resources. Draw a world with `h.space` in a video view.
+ * Use `Space.make` for shared meshes, textures, fields or panoramas.
+ *
+ * ```ts
+ * import { GoogleFonts, Space, Video } from "corte-video"
+ * import { Schema } from "effect"
+ *
+ * const face = GoogleFonts.Bungee()
+ * const Sign = Space.view({
+ *   name: "Sign",
+ *   props: Schema.Struct({ title: Schema.String }),
+ *   view: h => h.world.camera({ position: [0, 0, 8], projection: { kind: "perspective", fov: 42 } }).children(
+ *     h.text.geometry({ font: face, depth: 0.2 }).material({ color: "gold" }).children(h.props.title),
+ *     h.box.geometry({ width: 5, height: 0.2 }).position([0, -0.2, 0]),
+ *   ),
+ * })
+ * export const Shot = Video.view({
+ *   name: "Shot",
+ *   view: h => h.space(Sign(h, { props: { title: "OPEN" } })),
+ * })
+ * ```
+ *
+ * @category views
+ */
+export const view = standalone(build)

@@ -330,7 +330,6 @@ export const Pampa = Space.make("Pampa", {
     television,
     turbine,
     cowl: Space.combine([{ mesh: cowl, rotation: [90, 0, 0] }]),
-    title: Space.text("TURBINA", { font: asset("fonts/Bungee-Regular.ttf"), depth: 0.32, spacing: 0.02 }),
   },
   textures: { grass, checker, corrugated, spot: Space.image(asset("spot/spot_texture.png")) },
 })
