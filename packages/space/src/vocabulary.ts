@@ -199,7 +199,24 @@ type ViewClock<C, SR, X> =
 type Names<X> = X extends unknown ? keyof X : never
 interface Placement {
   key(key: string): this
+  /** Where it goes in its group: its origin, or its anchor when it has one. */
   position(value: Space.Vec3): this
+  /**
+   * A point of its own that `position` puts in its group and that its `rotation` and `scale` turn
+   * and size it round: the rear of a part held in a slot, the edge a lid hinges on. `undefined`
+   * takes it away, back to its origin.
+   */
+  anchor(point: Space.Vec3 | undefined): this
+  /**
+   * Run it from `position` along `axis`, a direction in its group's axes, by `travel`, held
+   * between the stops `min` and `max`, in its group's units. `undefined` takes the slide away.
+   */
+  slide(value: Scene3D.Slide | undefined): this
+  /**
+   * Turn it round `axis`, a line of its group's through its anchor, by `angle` degrees, held
+   * between the stops `min` and `max`. `undefined` takes the hinge away.
+   */
+  hinge(value: Scene3D.Hinge | undefined): this
   rotation(degrees: Space.Vec3): this
   scale(value: number | Space.Vec3): this
   target(world: Space.Vec3): this
@@ -247,6 +264,8 @@ type Figure<K extends Form, Ready extends boolean = false, A = Empty> = Solid & 
 interface FacingPlacement {
   key(key: string): this
   position(value: Space.Vec3): this
+  /** Run it from `position` along a direction of its group, held between two stops, as a thing's `slide`. */
+  slide(value: Scene3D.Slide | undefined): this
   scale(value: number | Space.Vec3): this
   /** Turn counterclockwise in the image, in degrees. */
   roll(degrees: number): this
@@ -742,6 +761,21 @@ export const vocabulary = (binding: WorldBindings): Vocabulary => {
     position(value: Space.Vec3) {
       return this.prop("position", value)
     }
+    anchor(value: Space.Vec3 | undefined) {
+      return this.joint("anchor", value)
+    }
+    slide(value: Scene3D.Slide | undefined) {
+      return this.joint("slide", value)
+    }
+    hinge(value: Scene3D.Hinge | undefined) {
+      return this.joint("hinge", value)
+    }
+    // `undefined` takes a joint away, as `.animation(undefined)` takes a clip.
+    private joint(key: "anchor" | "slide" | "hinge", value: unknown) {
+      return value === undefined
+        ? View.withFields(this, { elementProps: Record.remove(this.elementProps, key) })
+        : this.prop(key, value)
+    }
     rotation(value: Space.Vec3) {
       return this.prop("rotation", value)
     }
@@ -756,7 +790,7 @@ export const vocabulary = (binding: WorldBindings): Vocabulary => {
     }
     placement(value: Scene3D.Placement) {
       let next = this
-      for (const key of ["position", "rotation", "scale", "target", "up"] as const) {
+      for (const key of ["position", "anchor", "slide", "hinge", "rotation", "scale", "target", "up"] as const) {
         if (value[key] !== undefined) next = next.prop(key, value[key])
       }
       return next

@@ -728,6 +728,14 @@ export const Swirl = Video.view({
   up and a mesh's front is +z. Don't guess degrees to face something: give the thing a `target`,
   a world point, and its front faces it; animate a look by moving the target.
   `Space.between(a, b, 0.1)` on a cylinder is a rod from `a` to `b`.
+- **Attaching parts:** don't work out an origin from where two parts meet. Give the part its
+  parent's point as `position` and its own point as `anchor`; it turns and scales round the
+  anchor. `slide: { axis, travel, min, max }` runs it along the parent's axes and
+  `hinge: { axis, angle, min, max }` turns it in degrees round a line through the anchor, each
+  resting exactly on a stop when driven past it: drawers, lids, lens barrels, parts fed through a
+  slot. Model nodes take the same in `.nodes({ Lid: { ... } })`. Aim a camera at a part with
+  `Space.placement([...parents, part])(point)` from the same placements, and read `anchors` in
+  `corte frame` for where each anchor landed and which stop held it.
 - Materials: chrome `{ roughness: 0.15, metalness: 1 }`, glass `{ roughness: 0.05, transmission: 1, ior: 1.5, thickness: 0.4 }`,
   car paint `{ roughness: 0.5, metalness: 0.8, coat: {} }`, neon `{ emission: 4 }` with `bloom`,
   cel shading `{ toon: 3 }` with `outline`, clay `{ matte: true }` whatever else says it shines,

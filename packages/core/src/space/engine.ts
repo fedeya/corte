@@ -11,7 +11,7 @@ export {
   maxPoints,
 } from "./resources.ts"
 export { Attribute, BoundShader, type Definition } from "./shader.ts"
-export { placed, Share } from "./pose.ts"
+export { Hinge, placed, Share, Slide } from "./pose.ts"
 export { CameraNode, perspectiveNear } from "./camera.ts"
 export { components } from "../pixels/uniforms.ts"
 export { Color, Opaque, channels, parseOpaque } from "../scene/color.ts"

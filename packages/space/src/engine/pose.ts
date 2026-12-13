@@ -1,4 +1,5 @@
 import * as M from "./math.ts"
+import { unit } from "@corte/runtime/Vector"
 import { mat4, quat, type ReadonlyMat4 } from "gl-matrix"
 import * as Result from "effect/Result"
 import { InvalidPartError, type Mesh, type Skin, type Pose, type Vec3 } from "@corte/core/Space"
@@ -88,15 +89,28 @@ export const pose = (
         ({ name, weight }, i) => (Object.hasOwn(overrides, name) ? overrides[name] : undefined) ?? weights[i] ?? weight,
       )
     }
-    const [tx = 0, ty = 0, tz = 0] = edit?.position ?? current?.translation ?? []
+    const placed = edit?.position ?? current?.translation
+    const [tx = 0, ty = 0, tz = 0] =
+      edit?.slide === undefined ? (placed ?? []) : M.jointAt({ position: placed, slide: edit.slide })
     const [x = 0, y = 0, z = 0, w = 1] = current?.rotation ?? []
-    const rotation =
+    const turned =
       edit?.rotation === undefined
         ? quat.fromValues(x, y, z, w)
         : quat.fromEuler(quat.create(), ...edit.rotation, "zyx")
+    // A hinge turns the node, as it sits, round a line of its parent's through its anchor.
+    const rotation =
+      edit?.hinge === undefined
+        ? turned
+        : quat.multiply(
+            quat.create(),
+            quat.setAxisAngle(quat.create(), unit(edit.hinge.axis), (M.angleOf(edit.hinge) * Math.PI) / 180),
+            turned,
+          )
     const scale = edit?.scale ?? current?.scale ?? []
     const [sx = 1, sy = 1, sz = 1] = typeof scale === "number" ? [scale, scale, scale] : scale
     const local = mat4.fromRotationTranslationScale(mat4.create(), rotation, [tx, ty, tz], [sx, sy, sz])
+    // An anchor of the node's own lands on its position: turned and sized round it.
+    if (edit?.anchor !== undefined) mat4.translate(local, local, [-edit.anchor[0], -edit.anchor[1], -edit.anchor[2]])
     const parent = posed[node.parent]
     // A part can start at scale zero and open later. Keep its true placement
     // for sampling, and carry a full set of axes for the field's displacements.

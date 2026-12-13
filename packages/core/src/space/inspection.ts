@@ -102,6 +102,19 @@ export type ShaderSummary = Omit<typeof BoundShader.Type, "attributes"> & {
   readonly copies: number
   readonly surface?: string
 }
+/**
+ * A part placed by an `anchor`, a `slide` or a `hinge`: a thing, a group, a row of a batch, or a
+ * node of a model, `at.nodes.Barrel`. Where its anchor lands in the world in its first copy, its
+ * origin when it has none, how far its slide ran and its hinge turned: `asked` when a stop held it
+ * short, and the stop it rests on.
+ */
+export interface AnchorSummary {
+  readonly at: string
+  readonly copies: number
+  readonly anchor: Space.Vec3
+  readonly slide?: { readonly travel: number; readonly asked?: number; readonly stop?: "min" | "max" }
+  readonly hinge?: { readonly angle: number; readonly asked?: number; readonly stop?: "min" | "max" }
+}
 export interface MorphSummary {
   readonly at: string
   readonly copies: number
@@ -122,6 +135,8 @@ export interface SpatialContents {
   readonly drawings?: ReadonlyArray<DrawingSummary>
   /** Clips in the first shutter sample, with their sampled times, requested weights and matching track counts. */
   readonly animations?: ReadonlyArray<AnimationSummary>
+  /** Parts placed by an anchor, a slide or a hinge in the first shutter sample, and where each anchor lands. */
+  readonly anchors?: ReadonlyArray<AnchorSummary>
   /** Imported nodes and their effective morph weights in the first shutter sample of a prepared film. */
   readonly morphs?: ReadonlyArray<MorphSummary>
   /** Optical settings before per-copy fades and texture coverage, in visible material runs. */

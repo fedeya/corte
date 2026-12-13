@@ -56,7 +56,8 @@ const same = (a: unknown, b: unknown): boolean => {
   return keys.length === Object.keys(a).length && keys.every((key) => Object.hasOwn(a, key) && same(a[key], b[key]))
 }
 
-const isTransform = (key: string) => key === "position" || key === "rotation" || key === "scale"
+const transforms = ["position", "anchor", "slide", "hinge", "rotation", "scale"] as const
+const isTransform = (key: string) => transforms.some((name) => name === key)
 
 const sameSurface = (before: Thing, next: Thing) => {
   const a: Readonly<Record<string, Thing[keyof Thing]>> = before
@@ -81,10 +82,7 @@ const reuse = (base: Parts, input: Parts) => {
       const next = current[i]
       if (before === undefined || next === undefined) return undefined
       // Number groups before their children, exactly as the native tree does.
-      const changed =
-        !same(before.position, next.position) ||
-        !same(before.rotation, next.rotation) ||
-        !same(before.scale, next.scale)
+      const changed = transforms.some((name) => !same(before[name], next[name]))
       const at = index++
       if ("mesh" in next) {
         if (!("mesh" in before) || !sameSurface(before, next)) return undefined
