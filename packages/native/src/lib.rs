@@ -757,6 +757,15 @@ impl SkiaText {
                             x: f64::from(piece.x),
                             width: f64::from(piece.width),
                             advance: f64::from(piece.advance),
+                            ink: detail
+                                .filter(|_| inspect)
+                                .and_then(|detail| detail.by_run.get(&piece.run))
+                                .map(|ink| TextBounds {
+                                    left: f64::from(ink.left),
+                                    top: f64::from(ink.top),
+                                    right: f64::from(ink.right),
+                                    bottom: f64::from(ink.bottom),
+                                }),
                         })
                         .collect(),
                     clusters: line
@@ -812,6 +821,7 @@ pub struct LaidPiece {
     pub x: f64,
     pub width: f64,
     pub advance: f64,
+    pub ink: Option<TextBounds>,
 }
 
 #[napi(object, object_from_js = false)]

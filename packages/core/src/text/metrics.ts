@@ -45,6 +45,7 @@ const Laid = Schema.Struct({
           x: Schema.Finite,
           width: Schema.Finite,
           advance: Schema.Finite,
+          ink: Schema.optionalKey(Schema.NullOr(TextInk)),
         }),
       ),
       clusters: Schema.Array(
