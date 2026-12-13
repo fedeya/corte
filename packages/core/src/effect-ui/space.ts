@@ -560,9 +560,9 @@ export const rooted = (
       `The slot "${twice}" is placed in two drawings. A slot is placed once: make one drawing of it with Video.texture and paint each surface with that drawing.`,
     )
   }
+  // Beside the root and before it, never among its children: a batch's are its variants, a
+  // surface's its text, and a root may be another view's call.
   const holder = View.toNode(textures.hold(part, key, drawings))
-  if (node._tag === "Element") return { ...node, children: [holder, ...node.children] }
-  // A root that is another view's call has what the parts in its slots are painted with beside it.
   return View.build(View.withContent(new View.ElementBuilder<never>(besideTag), [holder, node]), [])
 }
 

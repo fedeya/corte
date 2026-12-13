@@ -133,11 +133,9 @@ const spatialParts = Effect.fnUntraced(function* (
       case "space-mesh": {
         if (typeof props["deformationError"] === "string") return yield* treeError(props["deformationError"], here)
         let geometry = props["mesh"]
-        // A surface that is its tree's root holds the drawings it's painted with.
         let text = ""
-        for (const [child, at] of visible(node.children, here)) {
-          if (child._tag === "Element" && child.tag === texturesTag) refs.hold(child, at)
-          else if (child._tag === "Text" && node.tag === "space-text") text += child.text
+        for (const [child] of visible(node.children, here)) {
+          if (child._tag === "Text" && node.tag === "space-text") text += child.text
           else {
             return yield* treeError(
               node.tag === "space-text"
@@ -215,8 +213,7 @@ const spatialParts = Effect.fnUntraced(function* (
   return things
 })
 
-// A world that is another view's call comes with what the parts in its slots are painted with held
-// beside it, before it.
+// A world painted with drawings comes with them held beside it, before it.
 const worldRoot = (node: VisibleNode, view: string, refs: WorldResources): readonly [VisibleNode, string] => {
   if (node._tag !== "Element" || node.tag !== besideTag) return [node, view]
   let world: readonly [VisibleNode, string] = [node, view]
