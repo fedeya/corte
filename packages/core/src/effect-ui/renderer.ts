@@ -5,7 +5,7 @@ import * as Option from "effect/Option"
 import * as Copies from "../scene/instances.ts"
 import * as Space from "../space.ts"
 import * as Spatial from "../space/math.ts"
-import { name as spaceName, WorldBindings, isDrawing } from "./space.ts"
+import { name as spaceName, WorldBindings, besideTag, isDrawing } from "./space.ts"
 import type * as Component from "effect/ui/Component"
 import * as MessageLog from "effect/ui/MessageLog"
 import * as Renderer from "effect/ui/Renderer"
@@ -422,7 +422,14 @@ class References {
   readonly resources = new Map<string, Resource>()
   /** The drawings the world's surfaces are painted with, each once, as the space's inputs. */
   readonly inputs: Array<unknown> = []
-  readonly drawn: Array<{ readonly node: ElementNode; readonly use: string; readonly name: string }> = []
+  readonly drawn: Array<{
+    readonly node: ElementNode
+    readonly use: string
+    readonly name: string
+    readonly sample: number
+  }> = []
+  /** Which sample of an exposure is being read: what a drawing shows may differ at each. */
+  sample = 0
   /** Where each drawing is held: the root of the tree its surfaces were written in comes before them. */
   readonly held = new Map<unknown, readonly [ElementNode, string]>()
   readonly draw: (node: ElementNode, at: string) => Effect.Effect<Array<unknown>, SceneTreeError>
@@ -477,9 +484,12 @@ const drawingOf = Effect.fnUntraced(function* (
   const held = node.props[heldProp]
   for (const known of refs.drawn) {
     if (known.use !== use) continue
+    // One drawing held by two roots shows the same at one moment, without comparing what it drew.
     const one =
       known.node === node ||
-      (known.node.props[heldProp] === held && sameValue(known.node.props["paint"], node.props["paint"]))
+      (known.sample === refs.sample &&
+        known.node.props[heldProp] === held &&
+        sameValue(known.node.props["paint"], node.props["paint"]))
     if (one || sameDrawn([known.node], [node])) return known.name
   }
   const made = drawingName(refs.drawn.length, sampling)
@@ -487,7 +497,7 @@ const drawingOf = Effect.fnUntraced(function* (
   const { name: _, ...size }: { readonly name?: unknown } = fieldsOf(node.props["paint"])
   const children = yield* refs.draw(node, texture)
   refs.inputs.push({ ...size, name: made, children })
-  refs.drawn.push({ node, use, name: made })
+  refs.drawn.push({ node, use, name: made, sample: refs.sample })
   return made
 })
 // Regular material maps and program inputs share drawing identity, sampling and file registration.
@@ -539,6 +549,10 @@ const spatialParts = Effect.fnUntraced(function* (
     if (node._tag !== "Element") return yield* treeError("A Space group takes meshes, lights and groups", at)
     if (node.tag === texturesTag) {
       refs.hold(node, at)
+      continue
+    }
+    if (node.tag === besideTag) {
+      things.push(...(yield* spatialParts(node.children, drawnIn(node, at), placements, lights, importedLights, refs)))
       continue
     }
     const here = drawnIn(node, at)
@@ -689,7 +703,19 @@ const spatialParts = Effect.fnUntraced(function* (
   return things
 })
 
-const spatialWorld = Effect.fnUntraced(function* (node: VisibleNode, view: string, refs: References) {
+// A world that is another view's call comes with what the parts in its slots are painted with held
+// beside it, before it.
+const worldOf = (node: VisibleNode, view: string, refs: References): readonly [VisibleNode, string] => {
+  if (node._tag !== "Element" || node.tag !== besideTag) return [node, view]
+  let world: readonly [VisibleNode, string] = [node, view]
+  for (const [child, at] of visible(node.children, drawnIn(node, view))) {
+    if (child._tag === "Element" && child.tag === texturesTag) refs.hold(child, at)
+    else world = worldOf(child, at, refs)
+  }
+  return world
+}
+const spatialWorld = Effect.fnUntraced(function* (root: VisibleNode, from: string, refs: References) {
+  const [node, view] = worldOf(root, from, refs)
   if (node._tag !== "Element" || node.tag !== "space-world") {
     return yield* treeError("h.space takes a world with a camera", view)
   }
@@ -719,7 +745,10 @@ const spatialParams = Effect.fnUntraced(function* (node: VisibleNode, view: stri
   const invalid = (e: Schema.SchemaError) => treeError(e.message, drawnIn(node, view))
   if (node._tag === "Element" && node.tag === "space-samples") {
     const exposures = []
-    for (const [world, at] of visible(node.children, view)) exposures.push(yield* spatialWorld(world, at, refs))
+    for (const [world, at] of visible(node.children, view)) {
+      refs.sample = exposures.length
+      exposures.push(yield* spatialWorld(world, at, refs))
+    }
     return yield* decodeExposures({ exposures }).pipe(Effect.mapError(invalid))
   }
   // spatialParts already decoded every mesh and group placement at its

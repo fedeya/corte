@@ -521,6 +521,150 @@ it.effect("paints several surfaces with one drawing of a slot, and asks for one 
   }).pipe(Effect.provide(services)),
 )
 
+// A monitor owns its casing. Its caller gives it the screen, painted with whatever it shows.
+const Monitor = Space.view({
+  name: "Monitor",
+  props: Schema.Struct({ x: Schema.Finite }),
+  slots: ["screen"],
+  view: (h) => h.group.position([h.props.x, 0, 0]).children(h.box, h.slots.screen),
+})
+const Tick = Video.view({
+  name: "Tick",
+  reads: { time: Video.Time },
+  view: (h) => h.label.children(h.reads.time.age.toFixed(4)),
+})
+const at = (age: number) => ({ shared: [[Video.Time, Video.makeNow({ age, fps: 10, length: "4 seconds" })]] as const })
+
+it.effect("draws once a drawing that paints the parts a view gives to other views", () =>
+  Effect.gen(function* () {
+    const Showroom = Space.view({
+      name: "Showroom",
+      slots: ["program"],
+      view: (h) => {
+        const program = Video.texture({ width: 32, height: 16 }, h.slots.program)
+        const glass = h.plane.material({ texture: program, unlit: true })
+        return h.world
+          .camera(camera)
+          .children(
+            h.plane.material({ texture: program }),
+            Monitor(h, { key: "left", props: { x: -2 }, slots: { screen: glass } }),
+            Monitor(h, { key: "right", props: { x: 0 }, slots: { screen: glass.scale(2) } }),
+            Monitor(h, {
+              key: "pixels",
+              props: { x: 2 },
+              slots: { screen: h.plane.material({ texture: { source: program, sampling: "pixelated" } }) },
+            }),
+          )
+      },
+    })
+    const Shop = Video.view({ name: "Shop", view: (h) => h.space(Showroom(h, { slots: { program: Tick(h, {}) } })) })
+    const { scene } = yield* VideoUI.prerender(Shop, {}, viewport, at(1))
+    // The slot is placed once, in the showroom's drawing: its own surface and every monitor show it.
+    expect(scene.root.children[0]).toMatchObject({
+      inputs: [
+        { name: "drawing/0", children: [{ text: "1.0000" }] },
+        { name: "drawing/1/pixelated", children: [{ text: "1.0000" }] },
+      ],
+      params: {
+        things: [
+          { texture: "drawing/0" },
+          { things: [{}, { texture: "drawing/0" }] },
+          { things: [{}, { texture: "drawing/0" }] },
+          { things: [{}, { texture: "drawing/1/pixelated" }] },
+        ],
+      },
+    })
+  }).pipe(Effect.provide(services)),
+)
+
+it.effect("holds a drawing where it was written, through handed slots, repeated parts and a view's call", () =>
+  Effect.gen(function* () {
+    // A wall hands its own slot on, a floor repeats what it's given, and a room is another view's call.
+    const Wall = Space.view({
+      name: "Wall",
+      slots: ["screen"],
+      view: (h) => h.group(Monitor(h, { props: { x: 1 }, slots: { screen: h.slots.screen } })),
+    })
+    const Floor = Space.view({
+      name: "Floor",
+      slots: ["tile"],
+      view: (h) => h.instances.placements([{}, { position: [1, 0, 0] }]).children(h.slots.tile),
+    })
+    const Stage = Space.view({
+      name: "Stage",
+      slots: ["set"],
+      view: (h) => h.world.camera(camera).children(h.slots.set),
+    })
+    const Room = Space.view({
+      name: "Room",
+      slots: ["program"],
+      view: (h) => {
+        const program = Video.texture({ width: 32, height: 16 }, h.slots.program)
+        const glass = h.plane.material({ texture: program })
+        return Stage(h, {
+          slots: {
+            set: [
+              Wall(h, { slots: { screen: glass } }),
+              Floor(h, { slots: { tile: glass } }),
+              h.instances
+                .variants({ a: glass, b: h.box.material({ texture: program }) })
+                .placements([{ variant: "a" }, { variant: "b", position: [1, 0, 0] }]),
+            ],
+          },
+        })
+      },
+    })
+    const Shown = Video.view({ name: "Shown", view: (h) => h.space(Room(h, { slots: { program: Tick(h, {}) } })) })
+    const { scene } = yield* VideoUI.prerender(Shown, {}, viewport, at(1))
+    const screen = scene.root.children[0]
+    expect(screen).toMatchObject({ inputs: [{ name: "drawing/0", children: [{ text: "1.0000" }] }] })
+    expect(screen).not.toHaveProperty("inputs.1")
+    expect(JSON.stringify(screen).match(/"texture":"drawing\/\d"/g)).toHaveLength(4)
+  }).pipe(Effect.provide(services)),
+)
+
+it.effect("draws a drawing made outside its world at each sample of an exposure", () =>
+  Effect.gen(function* () {
+    const Stage = Space.view({
+      name: "Stage",
+      slots: ["set"],
+      view: (h) => h.world.camera(camera).children(h.slots.set),
+    })
+    // The video view makes the drawing: the part it paints goes into a world's view two levels down,
+    const Handed = Video.view({
+      name: "Handed",
+      view: (h) => {
+        const glass = Space.tags.plane.material({ texture: Video.texture({ width: 32, height: 16 }, Tick(h, {})) })
+        return h
+          .space(Stage(h, { slots: { set: Monitor(h, { props: { x: 0 }, slots: { screen: glass } }) } }))
+          .shutter({ samples: 2 })
+      },
+    })
+    // and a world written in place paints with it directly.
+    const Inline = Video.view({
+      name: "Inline",
+      view: (h) =>
+        h
+          .space(
+            Space.tags.world
+              .camera(camera)
+              .children(Space.tags.plane.material({ texture: Video.texture({ width: 32, height: 16 }, Tick(h, {})) })),
+          )
+          .shutter({ samples: 2 }),
+    })
+    for (const view of [Handed, Inline]) {
+      const { scene } = yield* VideoUI.prerender(view, {}, viewport, at(1))
+      // A clock on a surface is drawn at each sample's moment, an eighth of a frame either side.
+      expect(scene.root.children[0]).toMatchObject({
+        inputs: [
+          { name: "drawing/0", children: [{ text: "0.9875" }] },
+          { name: "drawing/1", children: [{ text: "1.0125" }] },
+        ],
+      })
+    }
+  }).pipe(Effect.provide(services)),
+)
+
 it.effect("says where each drawing shows, for a frame read as text", () =>
   Effect.gen(function* () {
     const screen = Space.combine([{ name: "Glass", mesh: board }])
