@@ -82,7 +82,10 @@ export const frame = Command.make(
       const importedLights = layout.flatMap(({ node, importedLights }) =>
         (importedLights ?? []).map(({ at, ...lamp }) => ({ node: `${node}.${at}`, ...lamp })),
       )
-      // Each light the fog shows, and whether what's in its way shadows the fog.
+      const lights = layout.flatMap(({ node, lights }) => (lights ?? []).map((lamp) => ({ node, ...lamp })))
+      const shadowSurfaces = layout.flatMap(({ node, shadowSurfaces }) =>
+        (shadowSurfaces ?? []).map(({ at, ...surface }) => ({ node: node + "." + at, ...surface })),
+      )
       const scattering = layout.flatMap(({ node, scattering }) =>
         scattering === undefined ? [] : [{ node, ...scattering }],
       )
@@ -91,7 +94,7 @@ export const frame = Command.make(
           ? []
           : [
               `${node} · fog scatters ${scattering.strength} · forward ${scattering.forward}`,
-              ...scattering.lights.map(({ kind, position, scatter, shadowed }) =>
+              ...scattering.lights.map(({ kind, position, scatter, shadowed, shadow }) =>
                 [
                   node,
                   kind,
@@ -99,18 +102,42 @@ export const frame = Command.make(
                   `scatter ${scatter}`,
                   scatter === 0
                     ? "kept out of the fog"
-                    : shadowed
-                      ? "shadowed in the fog"
-                      : kind === "spot"
-                        ? "lights the fog through things: give it shadow: true to have them block it"
-                        : kind === "sun"
-                          ? "lights the fog through things: give the light a shadow to have them block it"
-                          : "lights the fog through things: only spots and the sun cast shadows in it",
+                    : shadow?.intensity === 0
+                      ? "shadow intensity is zero"
+                      : shadowed
+                        ? "shadowed in the fog"
+                        : kind === "spot" || kind === "point"
+                          ? "lights the fog through things: give it shadow: true to have them block it"
+                          : kind === "sun"
+                            ? "lights the fog through things: give the light a shadow to have them block it"
+                            : "imported lights shine through objects in the fog",
                 ].join(" · "),
               ),
             ],
       )
       const studio = [
+        ...shadowSurfaces.map(({ node, cast, receive }) => `${node} · cast ${cast} · receive ${receive}`),
+        ...layout.flatMap(({ node, lights, scattering }) =>
+          scattering
+            ? []
+            : (lights ?? [])
+                .filter(({ kind }) => kind !== "imported")
+                .map(({ kind, position, shadowed, shadow }) =>
+                  [
+                    node,
+                    kind,
+                    ...(position ? [`[${position.join(", ")}]`] : []),
+                    shadowed ? "shadows on" : "shadows off",
+                    ...(shadow
+                      ? [
+                          `resolution ${shadow.resolution}`,
+                          `softness ${shadow.softness}`,
+                          `intensity ${shadow.intensity}`,
+                        ]
+                      : []),
+                  ].join(" · "),
+                ),
+        ),
         ...importedCameras.map(
           ({ node, name, position, projection }) =>
             `${node} · camera ${name} · ${projection.kind} · [${position.join(", ")}]`,
@@ -180,6 +207,8 @@ export const frame = Command.make(
           ...(animations.length === 0 ? {} : { animations }),
           ...(importedCameras.length ? { importedCameras } : {}),
           ...(importedLights.length ? { importedLights } : {}),
+          ...(lights.length ? { lights } : {}),
+          ...(shadowSurfaces.length ? { shadowSurfaces } : {}),
           ...(scattering.length ? { fog: scattering } : {}),
           ...(optics.length ? { optics } : {}),
           ...(shaders.length ? { shaders } : {}),

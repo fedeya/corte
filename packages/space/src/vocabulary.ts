@@ -206,7 +206,8 @@ interface Placement {
 interface Solid<Grid = never> extends Placement {
   /** Move this copy from its rest shape before its animation and placement. */
   deform(value: Deform.Call | Grid): this
-  shadow(casts: boolean): this
+  /** A boolean edits casting. Object fields edit casting and receiving independently. */
+  shadow(value: Scene3D.Participation): this
 }
 // A surface is a part once it has a shape: it uses the slots its pictures are, and needs what
 // its drawings read.
@@ -377,11 +378,16 @@ interface World<I extends Use = never, R = never, Clock extends boolean = never>
 type Target =
   | { readonly local: Space.Vec3; readonly world?: never }
   | { readonly world: Space.Vec3; readonly local?: never }
-type Point = Omit<typeof Scene3D.PointLight.Type, "kind" | "position">
-type Spot = Omit<typeof Scene3D.SpotLight.Type, "kind" | "position" | "target">
+// A shadow preset containing intensity or softness could otherwise be passed
+// directly to style(), changing the bulb's brightness or the cone's falloff.
+type LampStyle = { readonly resolution?: never; readonly bias?: never; readonly normalBias?: never }
+type Point = LampStyle & Omit<Scene3D.PointLight, "kind" | "position">
+type Spot = LampStyle & Omit<Scene3D.SpotLight, "kind" | "position" | "target">
 // A light becomes a child when all its properties are set, in either order.
 type Light<F, Missing extends keyof F = keyof F> = { key(value: string): Light<F, Missing> } & {
-  readonly [K in keyof F]: (value: F[K]) => Light<F, Exclude<Missing, K>>
+  readonly [K in keyof F]: (
+    value: K extends "style" ? (K extends Missing ? F[K] : Partial<F[K]>) : F[K],
+  ) => Light<F, Exclude<Missing, K>>
 } & ([Missing] extends [never] ? Entry<never, "node"> : unknown)
 
 export interface Tags {
@@ -723,8 +729,16 @@ export const vocabulary = (binding: WorldBindings): Vocabulary => {
     material(value: Painting) {
       return this.prop("material", fields(this.elementProps["material"], paint(value)))
     }
-    shadow(casts: boolean) {
-      return this.prop("shadow", casts)
+    shadow(value: Scene3D.Participation) {
+      const previous = this.elementProps["shadow"]
+      if (previous === undefined) return this.prop("shadow", value)
+      return this.prop(
+        "shadow",
+        fields(
+          typeof previous === "boolean" ? { cast: previous } : previous,
+          typeof value === "boolean" ? { cast: value } : value,
+        ),
+      )
     }
   }
   class Mesh extends Surface {
@@ -848,7 +862,7 @@ export const vocabulary = (binding: WorldBindings): Vocabulary => {
     position(value: Space.Vec3) {
       return this.prop("position", value)
     }
-    style(value: Point) {
+    style(value: Partial<Point>) {
       return this.props(value)
     }
   }
@@ -859,7 +873,7 @@ export const vocabulary = (binding: WorldBindings): Vocabulary => {
     target(value: Target) {
       return this.prop("point", value)
     }
-    style(value: Spot) {
+    style(value: Partial<Spot>) {
       return this.props(value)
     }
   }
