@@ -9,6 +9,8 @@ import type { Entry, Film, Format, Prepared, PrepareError, PrepareRequirements }
 
 export const TypeId = "~corte/Film" as const
 
+export const FormatId = "~corte/Film/format" as const
+
 export const PrepareId = "~corte/Film/prepare" as const
 
 // Bound to Layers acquired in this preparation. The renderer keeps their scenes here.
@@ -28,31 +30,43 @@ export const NestsId = "~corte/Film/nests" as const
 // nest, for `corte check` to tell whether a nest it plays is drawn.
 export const UnnestedId = "~corte/Film/unnested" as const
 
-const variance = { _Props: Function.identity, _E: Function.identity, _R: Function.identity }
+const variance = {
+  _HasDefaults: Function.identity,
+  _Props: Function.identity,
+  _E: Function.identity,
+  _R: Function.identity,
+}
 
 /** What preparing a film runs, once its props are decoded. */
 export type Prepare<Props, E, R> = (
   props: Props,
+  format: Format,
 ) => Effect.Effect<Prepared<E>, E | PrepareError, R | PrepareRequirements>
 
-export class FilmImpl<Props, E, R> extends Pipeable.Class implements Film<Props, E, R> {
-  readonly [TypeId] = variance
-  readonly video: typeof Format.Encoded
+export class FilmImpl<Props, E, R, HasDefaults extends boolean>
+  extends Pipeable.Class
+  implements Film<Props, E, R, HasDefaults>
+{
+  readonly [TypeId]: Film<Props, E, R, HasDefaults>[typeof TypeId] = variance
+  readonly [FormatId]: (props: Props) => typeof Format.Encoded
   readonly props: Schema.Codec<Props, unknown>
   readonly [PrepareId]: Prepare<Props, E, R>
 
   constructor(options: {
-    readonly video: typeof Format.Encoded
+    readonly video: (props: Props) => typeof Format.Encoded
     readonly props: Schema.Codec<Props, unknown>
     readonly prepare: Prepare<Props, E, R>
   }) {
     super()
-    this.video = options.video
+    this[FormatId] = options.video
     this.props = options.props
     this[PrepareId] = options.prepare
   }
 }
 
-export class EntryImpl<Props, E, R> extends FilmImpl<Props, E, R> implements Entry<Props, E, R> {
+export class EntryImpl<Props, E, R, HasDefaults extends boolean>
+  extends FilmImpl<Props, E, R, HasDefaults>
+  implements Entry<Props, E, R, HasDefaults>
+{
   readonly [EntryId] = EntryId
 }

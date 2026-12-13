@@ -1,5 +1,5 @@
 import { Film, Video } from "corte-video"
-import { Dust, font, type Format, fps, onTwos, per, Printed, Picture, wide } from "../look.ts"
+import { Dust, type Format, onTwos, per, Printed, Picture, reel } from "../look.ts"
 import { foley, key } from "../sounds.ts"
 import { Card, Crowned, cues, type Cue, during, IdleEyes, linear, ramp, Shadow, Stage } from "../stage.ts"
 import { Boards, Curtains, type Line, Sheet, Spotlight, strokes, Typewriter } from "../typewriter.ts"
@@ -8,7 +8,7 @@ import { Boards, Curtains, type Line, Sheet, Spotlight, strokes, Typewriter } fr
 // the stage. Clac waves a glove in front of it: nothing. It can't see a thing. Clac likes that.
 //
 //   bun run corte render examples/rollo/reel/Director.ts --output examples/rollo/out/reel/2.mp4
-//   bun run corte render examples/rollo/reel/tall/Director.ts --output examples/rollo/out/tall/2.mp4
+//   bun run corte render examples/rollo/reel/Director.ts --input examples/rollo/reel/tall.json --output examples/rollo/out/tall/2.mp4
 
 /**
  * Where Clac and the typewriter stand, and how big. Wide, side by side, Clac crossing to the
@@ -115,7 +115,7 @@ const glanceAt = 13.5
 const backAt = 14.05
 const lookOf = (t: number) => ramp(t, glanceAt, glanceAt + 0.15) * (1 - ramp(t, backAt, backAt + 0.12))
 
-export const director = (f: Format) => {
+const director = (f: Format) => {
   const at = stagingOf(f)
   const meet = per(f, { wide: ["Meet your new director."], tall: ["Meet your", "new director."] })
   const writes = per(f, {
@@ -148,11 +148,7 @@ export const director = (f: Format) => {
       return Printed(h, f, now, Picture(h).children(scene, Dust(h, f, now)))
     },
   })
-  return Film.make({
-    video: { width: f.width, height: f.height, fps },
-    defaultFont: font.sign,
-    timeline: () => Film.shot(Director, cues(sounds), { length: "18 seconds" }),
-  })
+  return Film.shot(Director, cues(sounds), { length: "18 seconds" })
 }
 
 /** The film's sounds, each at its second: the page plays each as the scroll passes it. */
@@ -168,4 +164,4 @@ export const sounds: ReadonlyArray<Cue> = [
   { at: 14.8, sound: foley.chuckle1, gain: 0.75 },
 ]
 
-export default director(wide).pipe(Film.entry)
+export default reel(director).pipe(Film.entry)

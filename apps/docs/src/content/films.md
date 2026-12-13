@@ -538,7 +538,7 @@ A title played at double speed in the replay still runs at its original speed wh
 
 ## Props
 
-A film can take props, from a JSON file given to `corte render --input`. Give `Film.make` a Schema, and its timeline gets the decoded props:
+One film can render in several formats. Give `Film.make` a props Schema and pass a JSON file to `--input`. Both `video` and `timeline` receive the same decoded props. For a fixed format, keep writing `video: { width: 1920, height: 1080, fps: 30 }`.
 
 ```ts
 import { Effect, Schema } from "effect"
@@ -558,19 +558,32 @@ const Title = Video.view({
 
 export default Film.entry(
   Film.make({
-    video: { width: 1080, height: 1080, fps: 30 },
-    props: Schema.Struct({ title: Schema.String }),
+    props: Schema.Struct({
+      title: Schema.String,
+      vertical: Schema.Boolean.pipe(Schema.withDecodingDefaultKey(Effect.succeed(false))),
+    }),
+    video: ({ vertical }) => ({
+      width: vertical ? 1080 : 1920,
+      height: vertical ? 1920 : 1080,
+      fps: 30,
+    }),
     timeline: ({ title }) => Film.shot(Title, Effect.succeed({ text: title }), { length: "3 seconds" }),
   }),
 )
 ```
 
 ```sh
-echo '{ "title": "Hi" }' > props.json
-corte render Promo.ts --input props.json --output promo.mp4
+echo '{ "title": "Hi" }' > wide.json
+echo '{ "title": "Hi", "vertical": true }' > tall.json
+corte render Promo.ts --input wide.json --output wide.mp4
+corte render Promo.ts --input tall.json --output tall.mp4
 ```
 
-An unknown key is an error, not ignored. Give a prop a default with `Schema.withDecodingDefaultKey`. A film without `props` accepts only `{}`.
+The title is required. An omitted `vertical` defaults to `false`. Unknown input keys fail validation. A film without `props` accepts only `{}`.
+
+Keep `video` pure. Its width, height and fps are checked before services start or the timeline runs. The timeline sets the duration using that rate. Views can read the resulting size from `Video.Size`.
+
+In TypeScript, use `yield* Film.format(film, props)` to get the size and frame rate without loading assets. Both `Film.format` and `Film.prepare` take decoded props. Omit them when the schema accepts `{}`. For JSON, first call `yield* Film.decodeInput(film, input)`. After preparation, `prepared.video` also includes `durationInFrames`.
 
 ## Services
 

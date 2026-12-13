@@ -30,7 +30,7 @@ const file = Effect.gen(function* () {
       const fill = frame < 9 ? h.props.color : frame < 16 ? "#FF0000" : frame < 23 ? "#0000FF" : "#FFFFFF"
       return h.group.style({fill})
     }})
-    const film = Film.make({video:${JSON.stringify(video)}, props, timeline:input=>Effect.gen(function*(){
+    const film = Film.make({video:({color})=>({...${JSON.stringify(video)},width:color==="#FF00FF"?64:48}), props, timeline:input=>Effect.gen(function*(){
       yield* Film.shot(Title,Effect.succeed({color:"#00FF00"}),{key:"before",length:"0.5 seconds"})
       yield* Film.shot(Title,Effect.succeed(input),{key:"after",length:"2 seconds"})
     })})
@@ -46,6 +46,7 @@ it.live(
     Effect.gen(function* () {
       const { fs, entry, output, cache } = yield* file
       const prepared = yield* Movie.open(entry, { input })
+      expect(prepared.video.width).toBe(64)
       const options = {
         output,
         title: "Corte",
@@ -91,12 +92,13 @@ it.live(
           "-v",
           "error",
           "-show_entries",
-          "stream=nb_frames:format_tags=title",
+          "stream=width,nb_frames:format_tags=title",
           "-of",
           "compact",
           output,
         ]),
       )
+      expect(metadata).toContain("width=64")
       expect(metadata).toContain("nb_frames=28")
       expect(metadata).toContain("title=Corte")
     }).pipe(Effect.scoped, Effect.provide(drawing)),

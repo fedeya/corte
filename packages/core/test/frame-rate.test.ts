@@ -127,7 +127,7 @@ describe("frame rates", () => {
       defaultFont,
       timeline: () => Film.shot(Red, Effect.sleep("1 second")),
     })
-    expect(written.video.fps).toBe(30_000 / 1001)
+    expect(Effect.runSync(Film.format(written)).fps).toBe(30_000 / 1001)
   })
 
   it("prints a timecode at the nominal rate, non-drop-frame, and the command reads it back as the same frame", () => {

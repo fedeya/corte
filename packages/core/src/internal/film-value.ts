@@ -62,25 +62,32 @@ export const TypeId = Internal.TypeId
  * Effect them. `Props` is what its timeline gets, `E` what it fails with and `R` what it needs that
  * nothing has provided yet, in the order Effect's types have them: `Film.Film` alone is a film
  * without props that can't fail and needs nothing, and `Film.Film<unknown, unknown, unknown>` is
- * any film.
+ * any film. `HasDefaults` records whether the input type allows an empty object.
  *
  * @category models
  */
-export interface Film<out Props = NoProps, out E = never, out R = never> extends Pipeable.Pipeable {
+export interface Film<
+  out Props = NoProps,
+  out E = never,
+  out R = never,
+  out HasDefaults extends boolean = Types.EqualsWith<Props, NoProps, true, boolean>,
+>
+  extends Pipeable.Pipeable {
   readonly [Internal.TypeId]: {
+    readonly _HasDefaults: Types.Covariant<HasDefaults>
     readonly _Props: Types.Covariant<Props>
     readonly _E: Types.Covariant<E>
     readonly _R: Types.Covariant<R>
   }
-  /**
-   * Its size and frame rate, as it was written. How long it lasts is known once it's prepared, and
-   * its rate decoded: `Prepared.video`.
-   */
-  readonly video: typeof Format.Encoded
-  /** The Schema of its props, which `Film.decodeInput` decodes `--input` with. */
+  /** The props codec. Both the format and the timeline see its decoded value. */
   readonly props: Schema.Codec<Props, unknown>
-  /** corte's own: what `Film.prepare` runs, with the props decoded. */
-  [Internal.PrepareId](props: Props): Effect.Effect<Prepared<E>, E | PrepareError, R | PrepareRequirements>
+  /** corte's own. Use `Film.format` to read the format without loading the film's assets. */
+  [Internal.FormatId](props: Props): typeof Format.Encoded
+  /** corte's own. Both arguments are validated before acquiring the film's services. */
+  [Internal.PrepareId](
+    props: Props,
+    format: Format,
+  ): Effect.Effect<Prepared<E>, E | PrepareError, R | PrepareRequirements>
 }
 
 /**
@@ -96,7 +103,12 @@ export type Provided = FileSystem.FileSystem | Path.Path | ChildProcessSpawner.C
  *
  * @category models
  */
-export interface Entry<out Props = NoProps, out E = never, out R = Provided> extends Film<Props, E, R> {
+export interface Entry<
+  out Props = NoProps,
+  out E = never,
+  out R = Provided,
+  out HasDefaults extends boolean = Types.EqualsWith<Props, NoProps, true, boolean>,
+> extends Film<Props, E, R, HasDefaults> {
   readonly [Internal.EntryId]: typeof Internal.EntryId
 }
 
@@ -137,8 +149,10 @@ export type NoProps = typeof NoProps.Type
  *
  * @category constructors
  */
-export const entry = <Props, E, R>(film: Film<Props, E, R> & Unprovided<R>): Entry<Props, E, R> =>
-  new Internal.EntryImpl({ video: film.video, props: film.props, prepare: (props) => film[Internal.PrepareId](props) })
+export const entry = <Props, E, R, HasDefaults extends boolean>(
+  film: Film<Props, E, R, HasDefaults> & Unprovided<R>,
+): Entry<Props, E, R, HasDefaults> =>
+  new Internal.EntryImpl({ video: film[Internal.FormatId], props: film.props, prepare: film[Internal.PrepareId] })
 
 /**
  * What `Film.entry` asks of a film besides being one: nothing when it needs only what the command
@@ -157,7 +171,9 @@ export type Unprovided<R> = [Exclude<R, Provided>] extends [never]
  * @category guards
  */
 export const isFilm = (value: unknown): value is Film<unknown, unknown, unknown> =>
-  Predicate.hasProperty(value, Internal.TypeId) && Predicate.hasProperty(value, Internal.PrepareId)
+  Predicate.hasProperty(value, Internal.TypeId) &&
+  Predicate.hasProperty(value, Internal.FormatId) &&
+  Predicate.hasProperty(value, Internal.PrepareId)
 
 /**
  * True for a film that went through `Film.entry`, which checked that it needs only what the
@@ -207,34 +223,45 @@ export const isEntry = (value: unknown): value is Entry<unknown, unknown> =>
 export const provide: {
   <const Layers extends [Layer.Any, ...Array<Layer.Any>]>(
     layers: Layers,
-  ): <Props, E, R>(
-    self: Film<Props, E, R>,
+  ): <Props, E, R, HasDefaults extends boolean>(
+    self: Film<Props, E, R, HasDefaults>,
   ) => Film<
     Props,
     E | Layer.Error<Layers[number]>,
-    Layer.Services<Layers[number]> | Exclude<R, Layer.Success<Layers[number]>>
+    Layer.Services<Layers[number]> | Exclude<R, Layer.Success<Layers[number]>>,
+    HasDefaults
   >
   <ROut, E2, RIn>(
     layer: Layer.Layer<ROut, E2, RIn>,
-  ): <Props, E, R>(self: Film<Props, E, R>) => Film<Props, E | E2, RIn | Exclude<R, ROut>>
-  <R2>(context: Context.Context<R2>): <Props, E, R>(self: Film<Props, E, R>) => Film<Props, E, Exclude<R, R2>>
-  <Props, E, R, const Layers extends [Layer.Any, ...Array<Layer.Any>]>(
-    self: Film<Props, E, R>,
+  ): <Props, E, R, HasDefaults extends boolean>(
+    self: Film<Props, E, R, HasDefaults>,
+  ) => Film<Props, E | E2, RIn | Exclude<R, ROut>, HasDefaults>
+  <R2>(
+    context: Context.Context<R2>,
+  ): <Props, E, R, HasDefaults extends boolean>(
+    self: Film<Props, E, R, HasDefaults>,
+  ) => Film<Props, E, Exclude<R, R2>, HasDefaults>
+  <Props, E, R, HasDefaults extends boolean, const Layers extends [Layer.Any, ...Array<Layer.Any>]>(
+    self: Film<Props, E, R, HasDefaults>,
     layers: Layers,
   ): Film<
     Props,
     E | Layer.Error<Layers[number]>,
-    Layer.Services<Layers[number]> | Exclude<R, Layer.Success<Layers[number]>>
+    Layer.Services<Layers[number]> | Exclude<R, Layer.Success<Layers[number]>>,
+    HasDefaults
   >
-  <Props, E, R, ROut, E2, RIn>(
-    self: Film<Props, E, R>,
+  <Props, E, R, HasDefaults extends boolean, ROut, E2, RIn>(
+    self: Film<Props, E, R, HasDefaults>,
     layer: Layer.Layer<ROut, E2, RIn>,
-  ): Film<Props, E | E2, RIn | Exclude<R, ROut>>
-  <Props, E, R, R2>(self: Film<Props, E, R>, context: Context.Context<R2>): Film<Props, E, Exclude<R, R2>>
+  ): Film<Props, E | E2, RIn | Exclude<R, ROut>, HasDefaults>
+  <Props, E, R, HasDefaults extends boolean, R2>(
+    self: Film<Props, E, R, HasDefaults>,
+    context: Context.Context<R2>,
+  ): Film<Props, E, Exclude<R, R2>, HasDefaults>
 } = Function.dual(
   2,
-  <Props, E, R>(
-    self: Film<Props, E, R>,
+  <Props, E, R, HasDefaults extends boolean>(
+    self: Film<Props, E, R, HasDefaults>,
     source: AnyLayer | readonly [AnyLayer, ...Array<AnyLayer>] | Context.Context<never>,
   ) =>
     provideLayer(
@@ -249,18 +276,18 @@ const isLayers = (
   layers: AnyLayer | readonly [AnyLayer, ...Array<AnyLayer>],
 ): layers is readonly [AnyLayer, ...Array<AnyLayer>] => !Layer.isLayer(layers)
 
-const provideLayer = <Props, E, R, ROut, E2, RIn>(
-  self: Film<Props, E, R>,
+const provideLayer = <Props, E, R, HasDefaults extends boolean, ROut, E2, RIn>(
+  self: Film<Props, E, R, HasDefaults>,
   layer: Layer.Layer<ROut, E2, RIn>,
-): Film<Props, E | E2, RIn | Exclude<R, ROut>> =>
-  new Internal.FilmImpl({
-    video: self.video,
+): Film<Props, E | E2, RIn | Exclude<R, ROut>, HasDefaults> =>
+  new Internal.FilmImpl<Props, E | E2, RIn | Exclude<R, ROut>, HasDefaults>({
+    video: self[Internal.FormatId],
     props: self.props,
     // Built in the preparation's scope, not just around `prepare`, so the services outlive it and
     // serve every frame: `Effect.provide` would release them as soon as `prepare` returned.
-    prepare: (props) =>
+    prepare: (props, format) =>
       Layer.build(layer).pipe(
-        Effect.flatMap((context) => self[Internal.PrepareId](props).pipe(Effect.provide(context))),
+        Effect.flatMap((context) => self[Internal.PrepareId](props, format).pipe(Effect.provide(context))),
         Effect.map((prepared) => ({ ...prepared, [Internal.BoundId]: true })),
       ),
   })
@@ -270,19 +297,19 @@ const provideLayer = <Props, E, R, ROut, E2, RIn>(
  *
  * @category type-level
  */
-export type Error<F> = F extends Film<infer _Props, infer E, infer _R> ? E : never
+export type Error<F> = F extends Film<infer _Props, infer E, infer _R, boolean> ? E : never
 /**
  * What a film needs that nothing has provided yet.
  *
  * @category type-level
  */
-export type Services<F> = F extends Film<infer _Props, infer _E, infer R> ? R : never
+export type Services<F> = F extends Film<infer _Props, infer _E, infer R, boolean> ? R : never
 /**
  * The props a film's timeline gets.
  *
  * @category type-level
  */
-export type Props<F> = F extends Film<infer P, infer _E, infer _R> ? P : never
+export type Props<F> = F extends Film<infer P, infer _E, infer _R, boolean> ? P : never
 
 // Why a frame can't be had: each reason says what the frame was and what it should have been.
 
@@ -485,8 +512,44 @@ export interface Prepared<E> {
  */
 export type PrepareError = Schema.SchemaError | PlatformError.PlatformError | Assets.LoadError
 
+const decodeFormat = Schema.decodeUnknownEffect(
+  Format.annotate({
+    messageUnexpectedKey:
+      "A film's video takes its width, height and fps alone: it lasts as long as its timeline keeps a shot on screen",
+  }),
+  { onExcessProperty: "error" },
+)
+
+// Omitting input means decoding {}. A decoding default can make a required field
+// optional on the encoded side only. Erased codecs promise no defaults.
+type Arguments<Props, HasDefaults extends boolean> = [HasDefaults] extends [true] ? [props?: Props] : [props: Props]
+
+const resolve = <Props, E, R>(film: Film<Props, E, R, boolean>, args: [props?: Props]) =>
+  (args.length === 0 || (args[0] === undefined && !Schema.is(film.props)(undefined))
+    ? decodeInput(film, undefined)
+    : Schema.decodeUnknownEffect(Schema.toType(film.props))(args[0])
+  ).pipe(
+    Effect.flatMap((decoded) =>
+      decodeFormat(film[Internal.FormatId](decoded)).pipe(
+        Effect.map((video) => ({ props: decoded, video: Object.freeze(video) })),
+      ),
+    ),
+  )
+
 /**
- * Prepares a film with these props, or, without them, the ones `{}` decodes to: loads its assets
+ * Reads the size and frame rate for these decoded props without running the timeline,
+ * loading assets or acquiring the film's services. Omit props when the input accepts `{}`.
+ * The duration is known only after `Film.prepare`.
+ *
+ * @category preparing
+ */
+export const format = <Props, E, R, HasDefaults extends boolean>(
+  film: Film<Props, E, R, HasDefaults>,
+  ...args: Arguments<NoInfer<Props>, NoInfer<HasDefaults>>
+): Effect.Effect<Format, Schema.SchemaError> => Effect.map(resolve(film, args), ({ video }) => video)
+
+/**
+ * Prepares a film with decoded props. Omit them when the input accepts `{}`. Loads its assets
  * and lays its timeline out, which says how long it lasts and what each frame draws. It needs a
  * `Scope`: what the film was provided lasts as long as it. Props from JSON go through
  * `Film.decodeInput` first.
@@ -506,12 +569,12 @@ export type PrepareError = Schema.SchemaError | PlatformError.PlatformError | As
  *
  * @category preparing
  */
-export const prepare = <Props, E, R>(
-  film: Film<Props, E, R>,
-  props?: Props,
+export const prepare = <Props, E, R, HasDefaults extends boolean>(
+  film: Film<Props, E, R, HasDefaults>,
+  ...args: Arguments<NoInfer<Props>, NoInfer<HasDefaults>>
 ): Effect.Effect<Prepared<E>, E | PrepareError, R | PrepareRequirements> =>
-  (props === undefined ? decodeInput(film, undefined) : Schema.decodeEffect(Schema.toType(film.props))(props)).pipe(
-    Effect.flatMap((props) => film[Internal.PrepareId](props)),
+  resolve(film, args).pipe(
+    Effect.flatMap(({ props, video }) => film[Internal.PrepareId](props, video)),
     Effect.withSpan("Film.prepare"),
   )
 
@@ -522,7 +585,7 @@ export const prepare = <Props, E, R>(
  * @category preparing
  */
 export const decodeInput = <Props, E, R>(
-  film: Film<Props, E, R>,
+  film: Film<Props, E, R, boolean>,
   input: unknown,
 ): Effect.Effect<Props, Schema.SchemaError> =>
   Schema.decodeUnknownEffect(Schema.toCodecJson(film.props))(input === undefined ? {} : input, {
