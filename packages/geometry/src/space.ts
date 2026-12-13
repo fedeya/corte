@@ -1,5 +1,5 @@
 import * as Deform from "@corte/core/Deform"
-import { Plane, type Mesh, type Vec3 } from "@corte/core/Space"
+import { vocabulary, type Shape, Plane, type Mesh, type Vec3 } from "@corte/core/Space"
 import earcut from "earcut"
 
 export {
@@ -15,8 +15,8 @@ export {
   type MeshFile,
   file,
   read,
-  type TextShape,
-  text,
+  Shape,
+  input,
   type Texture,
   type ImageFile,
   image,
@@ -38,10 +38,8 @@ export {
   type Span,
   between,
   project,
+  type Environment,
   type H,
-  type MeshName,
-  type PanoramaName,
-  make,
   type Content,
   type Picture,
   PartUnreadableError,
@@ -825,3 +823,61 @@ export const sweep = ({
   /** How many times its texture shows round it and along it. */
   readonly repeat?: readonly [number, number]
 } & Ends): Mesh => sweepAlong(creased(clockwise(shape)), { points, widths: widthsOf(scale), up, repeat, ends })
+
+const build = (shape: Exclude<Shape, { readonly kind: "text" }>): Mesh => {
+  switch (shape.kind) {
+    case "box":
+      return box(shape)
+    case "sphere":
+      return sphere(shape)
+    case "plane":
+      return plane(shape)
+    case "cylinder":
+      return cylinder(shape)
+    case "extrude":
+      return extrude(shape)
+    case "lathe":
+      return lathe(shape)
+    case "tube":
+      return tube(shape)
+    case "sweep":
+      return sweep(shape)
+  }
+}
+
+const spatial = vocabulary(build)
+
+/**
+ * Spatial builders for static parts and helpers outside a view. They take the same
+ * resources as the builders on `h` inside a spatial view.
+ *
+ * @category views
+ */
+export const tags = spatial.tags
+
+/**
+ * A spatial component that draws a part or a world. Draw a world with `h.space` in a video view.
+ * Pass meshes, textures, fields and panoramas directly where the tree uses them.
+ *
+ * ```ts
+ * import { GoogleFonts, Space, Video } from "corte-video"
+ * import { Schema } from "effect"
+ *
+ * const face = GoogleFonts.Bungee()
+ * const Sign = Space.view({
+ *   name: "Sign",
+ *   props: Schema.Struct({ title: Schema.String }),
+ *   view: h => h.world.camera({ position: [0, 0, 8], projection: { kind: "perspective", fov: 42 } }).children(
+ *     h.text.geometry({ font: face, depth: 0.2 }).material({ color: "gold" }).children(h.props.title),
+ *     h.box.geometry({ width: 5, height: 0.2 }).position([0, -0.2, 0]),
+ *   ),
+ * })
+ * export const Shot = Video.view({
+ *   name: "Shot",
+ *   view: h => h.space(Sign(h, { props: { title: "OPEN" } })),
+ * })
+ * ```
+ *
+ * @category views
+ */
+export const view = spatial.view

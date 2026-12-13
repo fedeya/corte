@@ -1171,19 +1171,21 @@ class PixelsBuilder<Msg> extends Pixels<Msg> {
 }
 
 interface SpaceTag<Msg> {
-  /** A spatial world, with a video drawing for each of its catalog's inputs. */
+  /** A spatial world, with a video drawing for each Space.input used in its tree. */
   <
-    T extends Spatial.Catalog,
+    I extends Spatial.Feed,
     R,
     Clock extends boolean,
     const X extends { readonly [N in keyof X]: Texture<Msg, unknown> } = Record<never, never>,
   >(
-    world: Spatial.Entry<T, "world", R, Clock>,
-    ...args: [keyof T["inputs"]] extends [never]
+    world: Spatial.Entry<I, "world", R, Clock>,
+    ...args: [I] extends [never]
       ? []
-      : string extends keyof T["inputs"]
-        ? [inputs?: X]
-        : [inputs: InputsOf<keyof NoInfer<T>["inputs"] & string, X> & Record<keyof NoInfer<T>["inputs"], unknown>]
+      : [
+          inputs: ({ dynamic: true } extends I ? X : InputsOf<NoInfer<Spatial.Keys<I>>, X>) &
+            Record<NoInfer<Spatial.Keys<I>>, unknown> &
+            Record<NoInfer<Spatial.Conflicts<I>>, never>,
+        ]
   ): SpaceDrawing<Msg, R | TextureRequirements<X>, Clock>
 }
 
@@ -1204,8 +1206,8 @@ class SpacePicture<Msg, R = never> extends Pixels<Msg, R> {
 // Each call binds one world and its named drawings. The returned builder holds the
 // video layout and exposure, including properties chained after the call.
 class SpaceBuilder<Msg> extends SpacePicture<Msg> {
-  children<T extends Spatial.Catalog, R>(
-    world: Spatial.Entry<T, "world", R, boolean>,
+  children<I extends Spatial.Feed, R>(
+    world: Spatial.Entry<I, "world", R, boolean>,
     inputs: Readonly<Record<string, Texture<Msg, unknown>>> = {},
   ) {
     const binding = world[Spatial.owner]

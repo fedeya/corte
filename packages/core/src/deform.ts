@@ -37,7 +37,7 @@ export interface Field<Name extends string, Input, Params = Input> {
 
 /**
  * A pure map from a resting point to its new local position. Pass time through the parameters.
- * In Space, declare the field once in the catalog's fields. It runs before joint animation and
+ * In Space, pass the field call to a shape or mesh. It runs before joint animation and
  * placement, in the mesh's fitted coordinates. Keep the map smooth and orientation preserving.
  * Lighting samples both sides of each vertex, including just outside the bounds. Only existing
  * vertices move, so give a bend enough subdivisions to show its curve.
@@ -53,8 +53,7 @@ export interface Field<Name extends string, Input, Params = Input> {
  *   params: Schema.Struct({ amount: Schema.Finite }),
  *   map: ([x, y, z], { amount }, bounds) => [x, y + amount * (x - bounds.x.lo) ** 2, z],
  * })
- * const stage = Space.make("Stage", { fields: [Bend], meshes: { ball: Space.sphere() } })
- * export const bent = stage.mesh("ball").deform(Bend.with({ amount: 0.3 }))
+ * export const bent = Space.tags.sphere.deform(Bend.with({ amount: 0.3 }))
  * ```
  * @category constructors
  */

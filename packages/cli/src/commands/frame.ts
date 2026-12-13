@@ -56,6 +56,9 @@ export const frame = Command.make(
           ? (spatialBatches ?? []).map(({ at, copies, variants }) => ({ node: `${node}.${at}`, copies, box, variants }))
           : [{ node, copies, box, variants }],
       )
+      const shapes = layout.flatMap(({ node, shapes }) =>
+        (shapes ?? []).map(({ at, ...shape }) => ({ node: `${node}.${at}`, ...shape })),
+      )
       const names = Option.isSome(focus) ? focus.value.split(",").map((name) => name.trim()) : []
       const focused = names.length === 0 ? undefined : yield* Focus.focus(whole, views, names, index)
       const picture = focused?.picture ?? whole
@@ -93,6 +96,7 @@ export const frame = Command.make(
           height,
           views,
           ...(batches.length === 0 ? {} : { batches }),
+          ...(shapes.length === 0 ? {} : { shapes }),
           ...(crop === undefined ? {} : { focus: { views: names, crop, scale } }),
           ...(took === undefined
             ? {}
@@ -114,6 +118,14 @@ export const frame = Command.make(
             [`${node} · ${copies} copies`, ...(variants ?? []).map(({ name, copies }) => `${name} × ${copies}`)].join(
               " · ",
             ),
+          ),
+          ...shapes.map(({ node, kind, text, font, copies }) =>
+            [
+              node,
+              kind,
+              ...(text === undefined ? [] : [JSON.stringify(text), font]),
+              ...(copies === 1 ? [] : [`${copies} copies`]),
+            ].join(" · "),
           ),
           ...(crop === undefined
             ? []

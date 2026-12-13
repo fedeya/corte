@@ -42,16 +42,14 @@ const studio = (width: number, height: number): Space.Panorama => {
   return { width, height, rgb }
 }
 
-const Studio = Space.make("Studio", {
-  meshes: {
-    table: Space.cylinder({ radius: 2.4, height: 0.2, segments: 96 }),
-    ball: Space.sphere({ radius: 0.55, segments: 96, rings: 48 }),
-    teapot: Space.file(new URL("../features/assets/teapot.obj", import.meta.url), { size: 1.3 }),
-  },
-  panoramas: { studio: studio(1024, 512) },
-})
+const models = {
+  table: Space.cylinder({ radius: 2.4, height: 0.2, segments: 96 }),
+  ball: Space.sphere({ radius: 0.55, segments: 96, rings: 48 }),
+  teapot: Space.file(new URL("../features/assets/teapot.obj", import.meta.url), { size: 1.3 }),
+}
+const roomLight = studio(1024, 512)
 
-const Table = Studio.view({
+const Table = Space.view({
   name: "Table",
   reads: { time: Video.Time },
   view: (h) => {
@@ -60,7 +58,7 @@ const Table = Studio.view({
     return h.world
       .camera({ position: [0, 2.1, 6.2], target: [0, 0.55, 0], projection: { kind: "perspective", fov: 32 } })
       .environment({
-        sky: { kind: "panorama", panorama: "studio", blur: 0.5 },
+        sky: { kind: "panorama", panorama: roomLight, blur: 0.5 },
         occlusion: { radius: 0.5 },
         tone: "neutral",
       })
@@ -68,10 +66,13 @@ const Table = Studio.view({
         h.group
           .rotation([0, turn, 0])
           .children(
-            h.mesh("table").position([0, -0.1, 0]).material({ color: "#77716B", roughness: 0.45 }),
-            h.mesh("ball").position([-1.35, 0.55, 0.5]).material({ roughness: 0.02, metalness: 1 }),
-            h.mesh("ball").position([1.35, 0.55, 0.5]).material({ color: "#E8B04A", roughness: 0.3, metalness: 1 }),
-            h.mesh("teapot").position([0, 0, -0.7]).material({ color: "#D8CCBE" }),
+            h.mesh(models.table).position([0, -0.1, 0]).material({ color: "#77716B", roughness: 0.45 }),
+            h.mesh(models.ball).position([-1.35, 0.55, 0.5]).material({ roughness: 0.02, metalness: 1 }),
+            h
+              .mesh(models.ball)
+              .position([1.35, 0.55, 0.5])
+              .material({ color: "#E8B04A", roughness: 0.3, metalness: 1 }),
+            h.mesh(models.teapot).position([0, 0, -0.7]).material({ color: "#D8CCBE" }),
           ),
       )
   },

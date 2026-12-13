@@ -8,34 +8,28 @@ const flat = { unlit: true } as const
 
 // Rubber-hose arms and legs, and white gloves and shoes.
 const limb = (x: number, y: number, tilt: number, length: number) =>
-  Clac3D.mesh("limb")
+  Space.tags
+    .mesh(models.limb)
     .position([x, y, 0])
     .rotation([0, 0, tilt])
     .scale([1, length, 1])
     .material({ color: ink, ...toon })
 const ball = (x: number, y: number, z: number, scale: Vec3) =>
-  Clac3D.mesh("ball")
+  Space.tags
+    .mesh(models.ball)
     .position([x, y, z])
     .scale(scale)
     .material({ color: paper, ...toon })
 type Vec3 = readonly [number, number, number]
 // #region show
-const Clac3D = Space.make("Clac3D", {
-  meshes: {
-    slate: Space.box({ width: 3.3, height: 2.6, depth: 0.7, radius: 0.14 }),
-    face: Space.plane({ width: 3, height: 2.3 }),
-    stick: Space.box({
-      width: 3.5,
-      height: 0.48,
-      depth: 0.74,
-      radius: 0.08,
-    }),
-    limb: Space.cylinder({ radius: 0.17, height: 1 }),
-    ball: Space.sphere({ radius: 0.5 }),
-    floor: Space.plane({ width: 200, height: 200 }),
-  },
-  textures: { face, stick },
-})
+const models = {
+  slate: Space.box({ width: 3.3, height: 2.6, depth: 0.7, radius: 0.14 }),
+  face: Space.plane({ width: 3, height: 2.3 }),
+  stick: Space.box({ width: 3.5, height: 0.48, depth: 0.74, radius: 0.08 }),
+  limb: Space.cylinder({ radius: 0.17, height: 1 }),
+  ball: Space.sphere({ radius: 0.5 }),
+  floor: Space.plane({ width: 200, height: 200 }),
+}
 
 const limbs = [
   limb(-1.85, 2.6, -20, 1.5),
@@ -48,7 +42,7 @@ const limbs = [
   ball(0.8, 0.3, 0.35, [1.25, 0.62, 1.7]),
 ]
 
-const Puppet = Clac3D.view({
+const Puppet = Space.view({
   name: "Puppet",
   reads: { time: Video.Time },
   view: (h) => {
@@ -68,30 +62,30 @@ const Puppet = Clac3D.view({
         outline: { color: ink, width: 3 },
       })
       .children(
-        h.mesh("floor").rotation([-90, 0, 0]).material({ color: mid }),
+        h.mesh(models.floor).rotation([-90, 0, 0]).material({ color: mid }),
         h
-          .mesh("slate")
+          .mesh(models.slate)
           .position([0, 2.95, 0])
           .material({ color: dark, ...toon }),
         h
-          .mesh("face")
+          .mesh(models.face)
           .position([0, 2.95, 0.36])
-          .material({ color: paper, texture: "face", ...flat }),
+          .material({ color: paper, texture: face, ...flat }),
         h
-          .mesh("stick")
+          .mesh(models.stick)
           .position([0, 4.5, 0])
-          .material({ color: paper, texture: "stick", ...flat }),
+          .material({ color: paper, texture: stick, ...flat }),
         // The top stick hinges at its left end, and the beret rides on it.
         h.group
           .position([-1.62, 4.74, 0])
           .rotation([0, 0, jaw])
           .children(
             h
-              .mesh("stick")
+              .mesh(models.stick)
               .position([1.7, 0.24, 0])
-              .material({ color: paper, texture: "stick", ...flat }),
+              .material({ color: paper, texture: stick, ...flat }),
             h
-              .mesh("ball")
+              .mesh(models.ball)
               .position([1.75, 0.62, 0])
               .scale([2, 0.62, 1.8])
               .material({ color: ink, ...toon }),

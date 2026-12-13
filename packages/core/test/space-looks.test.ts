@@ -1,10 +1,10 @@
 import { source as spaceSource } from "../src/internal/space-source.ts"
 import { expect, it } from "@effect/vitest"
 import { Effect } from "effect"
-import { Pixels, Scene, Space } from "corte-video"
+import { Assets, Pixels, Scene, Space, Video, VideoUI } from "corte-video"
 import { fonts, skia, services } from "../../../tests/support.ts"
 import { spaceReady } from "../../../tests/space-support.ts"
-import { PrepareId } from "../src/internal/sources.ts"
+import { PrepareId, Using, UseId } from "../src/internal/sources.ts"
 
 // Materials, lamps, glass, toon and outlines, the sky, low fog, bloom, rays, 3D text and the
 // frame's own textures: each against a picture drawn with it and without it.
@@ -17,7 +17,6 @@ const World = spaceSource("World", {
     ball: Space.sphere({ radius: 0.5, segments: 48, rings: 24 }),
     cube: Space.box(),
     card: Space.plane({ width: 2, height: 2 }),
-    title: Space.text("O", { font: inter, depth: 0.2 }),
   },
 })
 
@@ -264,15 +263,24 @@ it.effect.skipIf(!spaceReady)("sends rays of sunlight past what stands in front 
 it.effect.skipIf(!spaceReady)("makes text solid from a font's outlines, the hole in a letter left open", () =>
   Effect.gen(function* () {
     const { lit, at } = yield* Effect.gen(function* () {
-      const canvas = { width: 200, height: 100, rgba: new Uint8Array(200 * 100 * 4) }
-      yield* (yield* World[PrepareId]).fill(canvas, {
-        camera: { position: [0, 0.35, 5], target: [0, 0.35, 0], projection: { kind: "orthographic", height: 1 } },
-        light: { direction: [0, 0, 1], ambient: 1 },
-        things: [{ mesh: "title", color: "#FFFFFF" }],
+      const face = Assets.font("Inter Bold", inter)
+      const Title = Space.view({
+        name: "Title",
+        view: (h) =>
+          h.world
+            .camera({ position: [0, 0.35, 5], target: [0, 0.35, 0], projection: { kind: "orthographic", height: 1 } })
+            .environment({ light: { direction: [0, 0, 1], ambient: 1 } })
+            .children(h.text.geometry({ font: face }).children("O")),
       })
-      const at = (x: number, y: number) => canvas.rgba[(y * 200 + x) * 4 + 3] ?? 0
+      const Shot = Video.view({ name: "Shot", view: (h) => h.space(Title(h, {})) })
+      const { loaded, look } = yield* skia(fonts)
+      const { scene } = yield* VideoUI.prerender(Shot, {}, { width: 200, height: 100 }).pipe(
+        Effect.provideService(Using, loaded[UseId]),
+      )
+      const { pixels } = yield* look(scene)
+      const at = (x: number, y: number) => pixels[(y * 200 + x) * 4 + 3] ?? 0
       let count = 0
-      for (let index = 3; index < canvas.rgba.length; index += 4) if ((canvas.rgba[index] ?? 0) > 0) count++
+      for (let index = 3; index < pixels.length; index += 4) if ((pixels[index] ?? 0) > 0) count++
       return { lit: count, at }
     })
     expect(lit).toBeGreaterThan(1000)

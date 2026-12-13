@@ -20,18 +20,17 @@ const encode = Schema.encodeSync(Space.World)
 
 it.effect("reuses the static mesh when a film draws a moving world with h.space", () =>
   Effect.gen(function* () {
-    const Stage = Space.make("Moving", { meshes: { cube } })
     const view = Video.view({
       name: "MovingView",
       props: Schema.Struct({ x: Schema.Finite }),
       view: (h) =>
         h.space(
-          Stage.world
+          Space.tags.world
             .camera(camera)
             .children(
-              Stage.mesh("cube").material({ color: "tomato" }),
-              Stage.mesh("cube").position([h.props.x, 0, 0]),
-              Stage.group.position([h.props.x, 1, 0]).children(Stage.group(Stage.mesh("cube"))),
+              Space.tags.mesh(cube).material({ color: "tomato" }),
+              Space.tags.mesh(cube).position([h.props.x, 0, 0]),
+              Space.tags.group.position([h.props.x, 1, 0]).children(Space.tags.group(Space.tags.mesh(cube))),
             ),
         ),
     })
@@ -61,14 +60,13 @@ it.effect("reuses the static mesh when a film draws a moving world with h.space"
 
 it.effect("reports invalid nested placements at the component before capturing its world", () =>
   Effect.gen(function* () {
-    const Stage = Space.make("Invalid", { meshes: { cube } })
     const view = Video.view({
       name: "InvalidMotion",
       view: (h) =>
         h.space(
-          Stage.world
+          Space.tags.world
             .camera(camera)
-            .children(Stage.group(Stage.group(Stage.mesh("cube").position([0, Number.NaN, 0])))),
+            .children(Space.tags.group(Space.tags.group(Space.tags.mesh(cube).position([0, Number.NaN, 0])))),
         ),
     })
     const error = yield* Effect.flip(VideoUI.prerender(view, {}, { width: 80, height: 80 }))

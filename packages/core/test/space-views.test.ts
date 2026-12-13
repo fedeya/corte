@@ -3,10 +3,12 @@ import { Effect, Schema } from "effect"
 import { Space, Video, VideoUI } from "corte-video"
 import { services } from "../../../tests/support.ts"
 
-const Port = Space.make("Port", { meshes: { lens: Space.sphere(), board: Space.plane() }, inputs: { sign: "texture" } })
+const lens = Space.sphere()
+const board = Space.plane()
+const sign = Space.input("sign")
 const camera: Space.Camera = { position: [0, 2, 8], projection: { kind: "perspective", fov: 40 } }
-const Lens = (h: Space.H<typeof Port>) => h.mesh("lens").material({ color: "#FFBB00" }).material({ emission: 3 })
-const Swivel = Port.view({
+const Lens = (h: Space.H) => h.mesh(lens).material({ color: "#FFBB00" }).material({ emission: 3 })
+const Swivel = Space.view({
   name: "Swivel",
   slots: ["body"],
   reads: { time: Video.Time },
@@ -17,7 +19,7 @@ const Swivel = Port.view({
       .scale([2, 1, 1])
       .children(h.slots.body),
 })
-const Lighthouse = Port.view({
+const Lighthouse = Space.view({
   name: "Lighthouse",
   props: Schema.Struct({ x: Schema.Finite }),
   view: (h) =>
@@ -40,7 +42,7 @@ const Lighthouse = Port.view({
       }),
     ),
 })
-const Harbor = Port.view({
+const Harbor = Space.view({
   name: "Harbor",
   view: (h) =>
     h.world
@@ -49,7 +51,7 @@ const Harbor = Port.view({
       .children(
         Lighthouse(h, { key: "west", props: { x: -3 } }),
         Lighthouse(h, { key: "east", props: { x: 3 } }),
-        h.mesh("board").material({ texture: "sign", unlit: true }),
+        h.mesh(board).material({ texture: sign, unlit: true }),
       ),
 })
 const Shot = Video.view({
@@ -71,17 +73,16 @@ const draw = Effect.fnUntraced(function* (age: number, samples = 1) {
 })
 it.effect("keeps sibling transforms and materials separate when they start from the same mesh", () =>
   Effect.gen(function* () {
-    const Glass = Space.make("Glass", { meshes: { lens: Space.sphere() } })
-    const Lenses = Glass.view({
+    const Lenses = Space.view({
       name: "Lenses",
       view: (h) =>
         h.world
           .camera(camera)
           .children(
-            h.mesh("lens").position([1, 0, 0]).material({ color: "#FF0000" }),
-            h.mesh("lens").scale(2),
-            h.mesh("lens"),
-            h.mesh("lens"),
+            h.mesh(lens).position([1, 0, 0]).material({ color: "#FF0000" }),
+            h.mesh(lens).scale(2),
+            h.mesh(lens),
+            h.mesh(lens),
           ),
     })
     const Picture = Video.view({ name: "Picture", view: (h) => h.space(Lenses(h, {})) })
@@ -90,10 +91,10 @@ it.effect("keeps sibling transforms and materials separate when they start from 
     if (screen?._tag !== "Pixels") return yield* Effect.die("Expected a world")
     const world = yield* Schema.decodeUnknownEffect(Space.World)(screen.params)
     expect(world.things).toEqual([
-      { mesh: "lens", position: [1, 0, 0], color: "#FF0000", material: {} },
-      { mesh: "lens", scale: 2, color: "#FFFFFF" },
-      { mesh: "lens", color: "#FFFFFF" },
-      { mesh: "lens", color: "#FFFFFF" },
+      { mesh: expect.stringMatching(/^mesh\//), position: [1, 0, 0], color: "#FF0000", material: {} },
+      { mesh: expect.stringMatching(/^mesh\//), scale: 2, color: "#FFFFFF" },
+      { mesh: expect.stringMatching(/^mesh\//), color: "#FFFFFF" },
+      { mesh: expect.stringMatching(/^mesh\//), color: "#FFFFFF" },
     ])
   }).pipe(Effect.provide(services)),
 )
@@ -101,7 +102,7 @@ it.effect("keeps sibling transforms and materials separate when they start from 
 it.effect("keeps the same clock across keyed spatial components and outlets on a seek", () =>
   Effect.gen(function* () {
     const screen = yield* draw(1)
-    expect(screen.source).toBe("Port")
+    expect(screen.source).toBe("corte/Space")
     expect(screen.inputs?.[0]).toMatchObject({ name: "sign", width: 64, height: 32 })
     const a = screen.params
     const b = (yield* draw(0)).params
@@ -124,7 +125,13 @@ it.effect("keeps the same clock across keyed spatial components and outlets on a
       ],
     })
     expect(world.things[0]).toMatchObject({
-      things: [{ things: [{ things: [{ mesh: "lens", color: "#FFBB00", material: { emission: 3 } }] }] }],
+      things: [
+        {
+          things: [
+            { things: [{ mesh: expect.stringMatching(/^mesh\//), color: "#FFBB00", material: { emission: 3 } }] },
+          ],
+        },
+      ],
     })
   }).pipe(Effect.provide(services)),
 )
@@ -160,8 +167,8 @@ it.effect("matches a mounted world and its shutter to fresh renders after seekin
 
 it.effect("leaves an empty outlet when a caller omits a spatial slot", () =>
   Effect.gen(function* () {
-    const Empty = Port.view({ name: "EmptyHarbor", view: (h) => h.world.camera(camera).children(Swivel(h, {})) })
-    const Frame = Video.view({ name: "EmptyHarborFrame", view: (h) => h.space(Empty(h, {}), { sign: h.rect }) })
+    const Empty = Space.view({ name: "EmptyHarbor", view: (h) => h.world.camera(camera).children(Swivel(h, {})) })
+    const Frame = Video.view({ name: "EmptyHarborFrame", view: (h) => h.space(Empty(h, {})) })
     const { scene } = yield* VideoUI.prerender(Frame, {}, viewport, {
       shared: [[Video.Time, Video.makeNow({ age: 0, fps: 10, length: "1 second" })]],
     })
@@ -177,9 +184,9 @@ it.effect("keeps inline worlds, keyed textures and layout independent across cal
         const panel = (key: string, x: number) =>
           h
             .space(
-              Port.world
+              Space.tags.world
                 .camera(camera)
-                .children(Port.group(Port.mesh("board").position([x, 0, 0]).material({ texture: "sign" }))),
+                .children(Space.tags.group(Space.tags.mesh(board).position([x, 0, 0]).material({ texture: sign }))),
               { sign: Video.texture({ width: 32, height: 16 }, h.label.children(key)) },
             )
             .key(key)
@@ -196,11 +203,15 @@ it.effect("keeps inline worlds, keyed textures and layout independent across cal
       expect(screen).toMatchObject({
         _tag: "Pixels",
         key,
-        source: "Port",
+        source: "corte/Space",
         width: 80,
         height: 60,
         resolution: 0.5,
-        params: { things: [{ things: [{ mesh: "board", texture: "sign", position: [2 * i - 1, 0, 0] }] }] },
+        params: {
+          things: [
+            { things: [{ mesh: expect.stringMatching(/^mesh\//), texture: "sign", position: [2 * i - 1, 0, 0] }] },
+          ],
+        },
         inputs: [{ name: "sign", width: 32, height: 16 }],
       })
     }
@@ -248,7 +259,35 @@ it.effect("uses a spatial world as a texture for repeated video drawings", () =>
         { x: 20, y: 20 },
         { x: 60, y: 20 },
       ],
-      inputs: [{ children: [{ _tag: "Pixels", source: "Port", width: 40, height: 40, inputs: [{ name: "sign" }] }] }],
+      inputs: [
+        { children: [{ _tag: "Pixels", source: "corte/Space", width: 40, height: 40, inputs: [{ name: "sign" }] }] },
+      ],
     })
+  }).pipe(Effect.provide(services)),
+)
+
+it.effect("checks computed drawing names and roles at capture and forgets replaced textures", () =>
+  Effect.gen(function* () {
+    const show = (name: string) =>
+      Video.view({
+        name: "Screen",
+        view: (h) => {
+          const panel = Space.tags.plane.material({ texture: Space.input(name, { dynamic: true }) })
+          const bump = Space.tags.box.material({ normalMap: Space.input("relief") })
+          return h.space(Space.tags.world.camera(camera).children(panel, bump), { relief: h.rect, screen: h.rect })
+        },
+      })
+    yield* VideoUI.prerender(show("screen"), {}, viewport)
+    const missing = yield* Effect.flip(VideoUI.prerender(show("other"), {}, viewport))
+    expect(missing.message).toContain('Supply drawing "other"')
+    const conflict = yield* Effect.flip(VideoUI.prerender(show("relief"), {}, viewport))
+    expect(conflict.message).toContain("both colors and normals")
+    const poster = Space.tags.plane.material({ texture: sign }).material({ texture: Space.image("poster.png") })
+    const Still = Video.view({ name: "Poster", view: (h) => h.space(Space.tags.world.camera(camera).children(poster)) })
+    const { scene } = yield* VideoUI.prerender(Still, {}, viewport)
+    const captured = JSON.stringify(scene)
+    expect(captured).not.toContain("poster.png")
+    expect(captured).not.toContain('"sign"')
+    expect(captured).toContain("texture/")
   }).pipe(Effect.provide(services)),
 )

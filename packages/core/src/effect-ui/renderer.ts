@@ -1,3 +1,4 @@
+import { type Resource, isResource, isLive } from "../internal/space-resources.ts"
 import * as Quick from "../internal/quick.ts"
 import * as Option from "effect/Option"
 import * as Copies from "../internal/instances.ts"
@@ -295,11 +296,11 @@ const leafTags = {
 const fieldsOf = (paint: unknown): object => (typeof paint === "object" && paint !== null ? paint : {})
 
 const Placement = Schema.Struct({
-  position: Space.Thing.fields.position,
-  rotation: Space.Thing.fields.rotation,
-  scale: Space.Thing.fields.scale,
-  target: Space.Thing.fields.target,
-  up: Space.Thing.fields.up,
+  position: Space.Instance.fields.position,
+  rotation: Space.Instance.fields.rotation,
+  scale: Space.Instance.fields.scale,
+  target: Space.Instance.fields.target,
+  up: Space.Instance.fields.up,
 })
 const Aim = Schema.Union([
   Schema.Struct({ local: Space.PointLight.fields.position, world: Schema.optionalKey(Schema.Never) }),
@@ -362,18 +363,65 @@ const eachLamp = (
   visit(0, Spatial.identity, Spatial.unchanged)
 }
 
+// A material can be edited repeatedly. Resolve only the values left on
+// the finished element, including overrides on individual model surfaces.
+class References {
+  readonly resources = new Map<string, Resource>()
+  readonly inputs = new Map<string, string>()
+  error: string | undefined
+  ref(value: unknown, role: Resource["data"]["kind"]) {
+    if (isLive(value)) {
+      const before = this.inputs.get(value.name)
+      if (before !== undefined && before !== role) {
+        this.error = `Drawing "${value.name}" supplies both colors and normals. Give each use its own input.`
+      }
+      this.inputs.set(value.name, role)
+      return value.name
+    }
+    if (!isResource(value)) return value
+    if (!Predicate.isObject(value.data.value)) {
+      this.error =
+        role === "mesh"
+          ? "Give h.mesh a model from Space.file or a mesh value."
+          : "Give " + role + " a picture from Space.image, pixels or a live Space.input."
+      return "invalid"
+    }
+    const key = value.data.kind + ":" + value.name
+    const before = this.resources.get(key)
+    if (before?.data.kind === "field" && before.data.value !== value.data.value) {
+      this.error = "Two deformation fields are named " + value.name + ". Give each field its own name."
+    }
+    this.resources.set(key, value)
+    return value.name
+  }
+  paint(value: unknown) {
+    const paint = fieldsOf(value)
+    if (!("texture" in paint || "normalMap" in paint)) return paint
+    return {
+      ...paint,
+      ...("texture" in paint ? { texture: this.ref(paint.texture, "texture") } : {}),
+      ...("normalMap" in paint ? { normalMap: this.ref(paint.normalMap, "normalMap") } : {}),
+    }
+  }
+}
 const spatialParts = Effect.fnUntraced(function* (
   nodes: ReadonlyArray<Renderer.ServerNode>,
   parent: string,
   placements: ReadonlyArray<SpatialGroup>,
   lights: Array<Light>,
+  refs: References,
 ): Effect.fn.Return<Array<SpatialPart>, SceneTreeError> {
   const things: Array<SpatialPart> = []
   for (const [node, at] of visible(nodes, parent)) {
     if (node._tag !== "Element") return yield* treeError("A Space group takes meshes, lights and groups", at)
     const here = drawnIn(node, at)
     const invalid = (e: Schema.SchemaError) => treeError(`${node.tag}: ${e.message}`, Host.ownerOf(node) ?? here)
-    if (node.tag !== "space-group" && node.tag !== "instances" && node.children.length > 0) {
+    if (
+      node.tag !== "space-group" &&
+      node.tag !== "instances" &&
+      node.tag !== "space-text" &&
+      node.children.length > 0
+    ) {
       return yield* treeError("Only a Space group or instances element can have parts", here)
     }
     const props = node.props
@@ -398,7 +446,7 @@ const spatialParts = Effect.fnUntraced(function* (
           const variants = []
           for (const { name, children, at } of templates) {
             const group = { ...placement, placements: byName.get(name) ?? [] }
-            variants.push({ name, things: yield* spatialParts(children, at, [...placements, group], lights) })
+            variants.push({ name, things: yield* spatialParts(children, at, [...placements, group], lights, refs) })
           }
           things.push({ ...placement, placements: rows, variants })
         } else {
@@ -406,20 +454,40 @@ const spatialParts = Effect.fnUntraced(function* (
             node.tag === "instances"
               ? { ...placement, placements: yield* decodeCopies(props["placements"]).pipe(Effect.mapError(invalid)) }
               : placement
-          const nested = yield* spatialParts(node.children, here, [...placements, group], lights)
+          const nested = yield* spatialParts(node.children, here, [...placements, group], lights, refs)
           things.push({ ...group, things: nested })
         }
         break
       }
+      case "space-text":
       case "space-mesh": {
         if (typeof props["deformationError"] === "string") return yield* treeError(props["deformationError"], here)
-        const paint = fieldsOf(props["material"])
+        let geometry = props["mesh"]
+        if (node.tag === "space-text") {
+          let text = ""
+          for (const [child] of visible(node.children, here)) {
+            if (child._tag !== "Text") return yield* treeError("A solid text element takes a string", here)
+            text += child.text
+          }
+          if (text.trim().length === 0) continue
+          if (typeof props["fontError"] === "string") return yield* treeError(props["fontError"], here)
+          yield* resolveBindings(props["corte/bindings"], here)
+          geometry = { ...fieldsOf(geometry), text }
+        }
+        const paint = refs.paint(props["material"])
+        refs.ref(props["field"], "field")
+        const values = props["materials"]
         const value = {
           ...props,
+          ...(Predicate.isObject(values)
+            ? { materials: Object.fromEntries(Object.entries(values).map(([key, v]) => [key, refs.paint(v)])) }
+            : {}),
+          mesh: refs.ref(geometry, "mesh"),
           color: "color" in paint ? paint.color : "#FFFFFF",
           ...("texture" in paint ? { texture: paint.texture } : {}),
           ...("normalMap" in paint ? { normalMap: paint.normalMap } : {}),
         }
+        if (refs.error !== undefined) return yield* treeError(refs.error, here)
         // Decode the common case without suspending the tree walk for each
         // mesh. Schema still reports the full issue at the owning component.
         const mesh = meshOf(value)
@@ -463,36 +531,41 @@ const spatialParts = Effect.fnUntraced(function* (
         break
       }
       default:
-        return yield* treeError(
-          `A Space group can't contain ${node.tag}. Use a mesh, light or group from its catalog`,
-          here,
-        )
+        return yield* treeError(`A Space group can't contain ${node.tag}. Use a spatial part, light or group`, here)
     }
   }
   return things
 })
 
-const spatialWorld = Effect.fnUntraced(function* (node: VisibleNode, view: string) {
+const spatialWorld = Effect.fnUntraced(function* (node: VisibleNode, view: string, refs: References) {
   if (node._tag !== "Element" || node.tag !== "space-world") {
     return yield* treeError("h.space takes a world with a camera", view)
   }
   const lights: Array<Light> = []
   const at = drawnIn(node, view)
-  const things = yield* spatialParts(node.children, at, [], lights)
-  return { ...fieldsOf(node.props["environment"]), camera: node.props["camera"], things, lights }
+  const things = yield* spatialParts(node.children, at, [], lights, refs)
+  const environment = fieldsOf(node.props["environment"])
+  const sky = "sky" in environment ? fieldsOf(environment.sky) : {}
+  return {
+    ...environment,
+    ...("panorama" in sky ? { sky: { ...sky, panorama: refs.ref(sky.panorama, "panorama") } } : {}),
+    camera: node.props["camera"],
+    things,
+    lights,
+  }
 })
 
-const spatialParams = Effect.fnUntraced(function* (node: VisibleNode, view: string) {
+const spatialParams = Effect.fnUntraced(function* (node: VisibleNode, view: string, refs: References) {
   const invalid = (e: Schema.SchemaError) => treeError(e.message, drawnIn(node, view))
   if (node._tag === "Element" && node.tag === "space-samples") {
     const exposures = []
-    for (const [world, at] of visible(node.children, view)) exposures.push(yield* spatialWorld(world, at))
+    for (const [world, at] of visible(node.children, view)) exposures.push(yield* spatialWorld(world, at, refs))
     return yield* decodeExposures({ exposures }).pipe(Effect.mapError(invalid))
   }
   // spatialParts already decoded every mesh and group placement at its
   // component, where errors can name the author. World checks the camera,
   // transformed lights and environment together, independently of the meshes.
-  const input = yield* spatialWorld(node, view)
+  const input = yield* spatialWorld(node, view, refs)
   const settings = yield* decodeWorld({ ...input, things: [] }).pipe(Effect.mapError(invalid))
   return { ...settings, things: input.things }
 })
@@ -648,12 +721,13 @@ const sceneNodeOf = Effect.fnUntraced(function* (
     }
     case "space":
     case "pixels": {
+      const refs = new References()
       let shot: Space.World<string, string> | Space.Exposures<string, string> | undefined
       const inputs: Array<unknown> = []
       const names: Array<string> = []
       for (const [child, at] of visible(node.children, view)) {
         if (node.tag === "space" && shot === undefined) {
-          shot = yield* spatialParams(child, at)
+          shot = yield* spatialParams(child, at, refs)
           continue
         }
         if (child._tag !== "Element" || child.tag !== "texture") {
@@ -675,6 +749,13 @@ const sceneNodeOf = Effect.fnUntraced(function* (
       const check = source !== undefined && Sources.CheckInputs in source ? source[Sources.CheckInputs] : undefined
       if (check !== undefined) yield* check(names).pipe(Effect.mapError((reason) => new SceneTreeError({ reason })))
       if (node.tag === "space" && shot === undefined) return yield* treeError("h.space needs one world")
+      if (shot !== undefined) {
+        if (refs.error !== undefined) return yield* treeError(refs.error, view)
+        for (const name of refs.inputs.keys()) {
+          if (!names.includes(name)) return yield* treeError(`Supply drawing "${name}" to h.space`, view)
+        }
+        if (refs.resources.size > 0) yield* resolveBindings(new Sources.Bindings([...refs.resources.values()]), view)
+      }
       const params =
         shot !== undefined && isWorldBindings(bindings) && !("exposures" in shot) ? bindings.source.capture(shot) : shot
       const pixels = {

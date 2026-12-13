@@ -1,6 +1,5 @@
 import { Cut, Moment, Scene, type Space, Video } from "corte-video"
 import { Duration, Option } from "effect"
-import type { Pampa } from "./world.ts"
 import { Viaje, type Trip } from "./shaders.ts"
 import { height, width } from "./timeline.ts"
 import { Bungee, Inter } from "./fonts.ts"
@@ -109,7 +108,7 @@ export const Vane = (h: Video.H) =>
  */
 export const PampaView = <R, Clock extends boolean>(
   h: Video.H,
-  world: Space.Picture<typeof Pampa, R, Clock>,
+  world: Space.Picture<"skin" | "vane", R, Clock>,
   textures: { readonly skin: Video.Texture },
   box?: typeof frameBox,
 ) =>

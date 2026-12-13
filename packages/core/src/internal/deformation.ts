@@ -1,6 +1,6 @@
 import type * as Schema from "effect/Schema"
 import type * as Result from "effect/Result"
-import type { Bounds, Grid, Point, UV, Call, Perspective, Resolution } from "../deform.ts"
+import type { Bounds, Grid, Point, UV, Perspective, Resolution } from "../deform.ts"
 import type { Mesh, Vec3 } from "../space.ts"
 
 /**
@@ -39,7 +39,6 @@ export const definition = Symbol.for("corte/Deform/definition")
 export interface Registered {
   readonly name: string
   readonly [definition]: Definition
-  readonly with: (input: never) => Call
 }
 export interface Definition<N extends string = string> {
   readonly name: N

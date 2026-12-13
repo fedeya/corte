@@ -52,8 +52,10 @@ Some modules contain both a contract and uses of it.
   closing edges that bend with the joints. A drawing can have zero length. Measuring
   it as a `Path.Path` requires positive length.
 - **Geometry** builds boxes, planes, solids of revolution, extrusions, tubes and
-  sweeps. It owns polygon triangulation. Core's [Space](packages/core/src/space.ts)
-  defines the mesh and combines parts with the renderer's transforms and surface
+  sweeps. It owns polygon triangulation and supplies the mesh builders for
+  `Space.view` and `Space.tags`. Core's [Space](packages/core/src/space.ts)
+  defines the serializable shapes and meshes, resolves solid text with the
+  film's fonts and combines parts with the renderer's transforms and surface
   rules. Geometry also measures, samples, trims and warps paths and distributes
   points. It re-exports Core's [Path](packages/core/src/path.ts) operations on
   filled regions. Boolean operations and offsets retain the native curves between

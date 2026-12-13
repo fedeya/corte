@@ -10,8 +10,7 @@ import { Film, Space, Video } from "corte-video"
 const video = { width: 1280, height: 720, fps: 30 }
 const seconds = 40
 const Input = Schema.Struct({ instances: Schema.Boolean })
-const Boxes = Space.make("Boxes", { meshes: { box: Space.box() } })
-const Grid = Boxes.view({
+const Grid = Space.view({
   name: "Grid",
   props: Input,
   reads: { time: Video.Time },
@@ -36,8 +35,8 @@ const Grid = Boxes.view({
       return world.children(
         h.instances
           .variants({
-            warm: h.mesh("box").scale(0.105).material({ color: "#F2AC45" }),
-            cool: h.mesh("box").scale(0.105).material({ color: "#3BAE99" }),
+            warm: h.box.scale(0.105).material({ color: "#F2AC45" }),
+            cool: h.box.scale(0.105).material({ color: "#3BAE99" }),
           })
           .placements(
             Array.from(
@@ -49,8 +48,7 @@ const Grid = Boxes.view({
     }
     return world.children(
       Array.from({ length: 400 }, (_, i) =>
-        h
-          .mesh("box")
+        h.box
           .scale([0.105, 0.105, 0.105])
           .position(position(i))
           .material({ color: i % 2 ? "#3BAE99" : "#F2AC45" }),

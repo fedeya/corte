@@ -1,4 +1,4 @@
-import { Easing, Animation, Moment, type Space, Video } from "corte-video"
+import { Easing, Animation, Moment, Space, Video } from "corte-video"
 import { Context, Layer, Schema } from "effect"
 import { filmTime, frameBox, full, PampaView, Vignette } from "./look.ts"
 import { Said, Walk } from "./script.ts"
@@ -11,7 +11,8 @@ import {
   air,
   cow,
   dawn,
-  Pampa,
+  models,
+  paints,
   type Entry,
   fenceAlong,
   groundAt,
@@ -252,12 +253,13 @@ export const missing = (seconds: number, at: Vec3 = cubeAt): Entry => {
   const glitch = glitching(seconds)
   // While it glitches it twitches: somewhere new on every frame of the film.
   const jitter = glitch ? 0.04 * (Animation.random(89, Math.round(seconds * fps)) - 0.5) : 0
-  return Pampa.mesh("cube")
+  return Space.tags
+    .mesh(models.cube)
     .position([at[0] + jitter, at[1] + 0.03 * Math.sin(seconds * 2.1), at[2]])
     .rotation([0, seconds * 48, glitch ? 8 : 0])
     .scale(glitch ? [1.15, 0.9, 1.1] : 1)
     .material({
-      texture: "checker",
+      texture: paints.checker,
       unlit: true,
       emission: 0.15 + 0.35 * Math.abs(Math.sin(seconds * 4.3)) + (glitch ? 0.6 : 0),
     })
