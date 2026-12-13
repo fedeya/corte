@@ -93,7 +93,7 @@ const filmOf = (plays: ReadonlyArray<Footage.NestPlayOptions>) =>
     undefined,
   ).pipe(Effect.provide(services))
 
-const nestClips = (clips: ReadonlyArray<Clip>) => clips.filter((clip) => clip.source?.nest !== undefined)
+const nestClips = (clips: ReadonlyArray<Clip>) => clips.filter((clip) => clip.source?.kind === "nest")
 
 describe("a nest played in part", () => {
   it.effect("mixes a shared nest once across different parents", () =>
@@ -164,8 +164,8 @@ describe("a nest played in part", () => {
       soundtrack({ ...layout, timing: { ...layout.timing, end, nests: [whole] } }, fps)
       const fromWhole = nestClips(soundtrack(layout, fps).clips)
       expect(inPart.length).toBeGreaterThan(0)
-      expect(inPart.map(({ role, source }) => [role, source?.nest])).toEqual(
-        fromWhole.map(({ role, source }) => [role, source?.nest]),
+      expect(inPart.map(({ role, source }) => [role, source?.index])).toEqual(
+        fromWhole.map(({ role, source }) => [role, source?.index]),
       )
       for (const [index, clip] of inPart.entries()) {
         const other = fromWhole[index]

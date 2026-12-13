@@ -21,11 +21,11 @@ const hears = (of: Exclude<Listened["of"], "master">): ((clip: Clip) => boolean)
       return (clip) => clip.group?.name === group
     }
     case "Voice":
-      return (clip) => clip.source?.voice === of.voice
+      return (clip) => clip.source?.kind === "line" && clip.source.name === of.voice
     case "Sound":
-      return (clip) => clip.source?.sound === of.index
+      return (clip) => clip.source?.kind === "sound" && clip.source.index === of.index
     case "Nest":
-      return (clip) => clip.source?.nest === of.placement
+      return (clip) => clip.source?.kind === "nest" && clip.source.index === of.placement
   }
 }
 
