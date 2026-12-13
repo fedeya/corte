@@ -210,6 +210,12 @@ export const placeIn = (parent: Affine, placed: Placed): Affine => {
   return compose(faced, own)
 }
 
+/** Transform a direction, omitting the translation. */
+export const direction = (matrix: Affine, [x, y, z]: Vec): Vec => {
+  const m = (index: number) => matrix[index] ?? 0
+  return [m(0) * x + m(1) * y + m(2) * z, m(4) * x + m(5) * y + m(6) * z, m(8) * x + m(9) * y + m(10) * z]
+}
+
 export const point = (matrix: Affine, [x, y, z]: Vec): Vec => {
   const m = (index: number) => matrix[index] ?? 0
   return [

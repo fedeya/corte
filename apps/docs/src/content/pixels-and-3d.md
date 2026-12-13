@@ -274,6 +274,73 @@ ribbons sort as whole objects. Split crossing paths into separate ribbons if the
 In `corte frame --json`, look under `shapes` for the sprite shape, ribbon point count and
 number of copies before clipping.
 
+### Particles from a moving source
+
+`Animation.emit` gives each birth an id and two clocks. `Space.particles` samples the
+launch at `born` and advances it by `life.age` seconds. A wheel can turn after throwing
+water without dragging the drops along. Keep the batch in a stationary group and supply
+the wheel's position and rotation at birth.
+
+```ts
+import { Animation, Space, Video } from "corte-video"
+
+const h = Space.tags
+const spray = Space.particles({
+  seed: 7,
+  from: [0, 0.05, 0],
+  placement: ({ born }) => ({ position: [born.age * 2, 0, 0] }),
+  velocity: [0, 3, -2],
+  spread: 30,
+  acceleration: [0.4, -9.81, 0],
+  collision: { point: [0, 0, 0], normal: [0, 1, 0], response: "kill" },
+})
+
+export const water = (now: Video.Now, beads: boolean) => {
+  const drops = spray(Animation.emit(now, {
+    during: {}, perSecond: 1200, lifetime: "1 second",
+  }))
+  if (beads) {
+    return h.instances.placements(drops.map(({ position }) => ({ position })))
+      .children(h.sphere.scale(0.02))
+  }
+  return h.instances.placements(drops.map(Space.streak("8 millis")))
+    .children(h.sprite.geometry({ shape: "circle", diameter: 0.02 }))
+}
+```
+
+The source can also be a box with full dimensions, as in `from: { box: [8, 0, 4] }` for
+rain across a rectangle, or a mesh surface. A surface uses the area of each triangle
+in the supplied mesh. To launch along its local face normals, use the sampled normal.
+
+```ts
+import { Space } from "corte-video"
+
+export const sparks = Space.particles({
+  seed: 12,
+  from: { surface: Space.sphere() },
+  velocity: ({ normal }) => normal ?? [0, 1, 0],
+  spread: 12,
+  acceleration: [0, -2, 0],
+  collision: {
+    point: [0, -1, 0], normal: [0, 1, 0], response: "bounce", restitution: 0.6,
+  },
+})
+```
+
+Velocity uses local units per second. The launch transform also turns and scales velocity.
+Add any speed inherited from the source explicitly. The cone angle runs from the velocity
+axis to the edge, in degrees. Acceleration is constant in the batch's axes. The plane's
+normal points into the allowed half-space. At contact, `"kill"` removes the drop, `"stop"`
+holds it at the hit and `"bounce"` returns the specified fraction of its normal speed.
+Tangential motion continues through a bounce. Sampling a later time skips earlier impacts.
+
+`Space.streak` projects instantaneous travel for each camera and reflection. It adds that
+length to the sprite's width, centered on the current position. Use shutter samples for
+curved paths or camera motion. Under `shapes` in `corte frame --json`, `travel` reports the
+count and range of added widths in scene units before clipping, per view. The main view
+has no `pass` name. A sprite inherits the nearest supplied `spriteTravel` in nested
+batches. Set it to `[0, 0, 0]` to clear it.
+
 ### Sharing models and pictures
 
 Pass the model to `h.mesh`, and give a material its pictures directly. Use `Assets.model` for an OBJ, glTF or GLB model and `Assets.image` for an image file: the same value `h.image` draws flat. A film loads a resource on first use and shares it across components. Keep reusable meshes and pictures outside the view, and treat their buffers as immutable. To animate the geometry itself, use the shape builders in the tree.

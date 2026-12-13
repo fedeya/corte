@@ -220,6 +220,10 @@ export const Instance = Schema.Struct({
   tint: Schema.optionalKey(Tint),
   /** Additional degrees of camera-relative roll for every sprite in this copy. */
   spriteRoll: Schema.optionalKey(Schema.Finite),
+  /** Displacement over one exposure, in the batch's axes. Each camera
+   * stretches the sprite by its projected length. Nested batches inherit
+   * the nearest supplied travel. Give [0, 0, 0] to clear it. See Space.streak. */
+  spriteTravel: Schema.optionalKey(Vector),
   opacity: Schema.optionalKey(Share),
 })
 

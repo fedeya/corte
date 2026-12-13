@@ -35,6 +35,16 @@ const Windows = Space.shader("CityWindows", {
 // The car stays at the origin; the wheels, light strips, road and competitors
 // move in the same reference frame. Every angle sees the same geometry.
 type View = "main" | "turntable" | "mirror" | "bridge" | "tunnel"
+const rivalAt = (frame: number) =>
+  track(frame, [
+    [585, 10],
+    [629, 5.5],
+    [667, 2.6],
+    [696, -1.7],
+    [735, -10],
+  ])
+const steeringAt = (frame: number) => (frame >= 667 && frame < 736 ? 3 * Math.sin(frame * 0.061) : 0)
+
 export function drive(h: Video.H, f: number, view: View, post: boolean) {
   const g = Space.tags
   const turntable = view === "turntable"
@@ -116,7 +126,7 @@ export function drive(h: Video.H, f: number, view: View, post: boolean) {
                 0.056 + 0.72 * smoothStep(f, 438, 562),
                 0.27,
               ]
-  const steer = back ? 3 * Math.sin(f * 0.061) : 0
+  const steer = turntable ? 0 : steeringAt(f)
   const body = coupe(f, inside ? 0 : 1, undefined, cockpit, !turntable).rotation([0, steer, 0.3 * Math.sin(f * 0.28)])
   const block = (x: number, y: number, z: number, w: number, d: number, l: number, color: string, emission = 0) =>
     g.box.geometry({ width: w, height: d, depth: l }).position([x, y, z]).material({ color, emission, unlit: true })
@@ -228,13 +238,7 @@ export function drive(h: Video.H, f: number, view: View, post: boolean) {
     .shadow(false)
     .material({ color: inside ? "#514d51" : "#283947", unlit: true, layer: road })
     .material(Material.reflector({ strength: inside ? 0.57 : 0.55, roughness: 0.37, blur: 6 }))
-  const rivalZ = track(f, [
-    [585, 10],
-    [629, 5.5],
-    [667, 2.6],
-    [696, -1.7],
-    [735, -10],
-  ])
+  const rivalZ = rivalAt(f)
   const distant =
     cockpit || back
       ? [
@@ -277,7 +281,7 @@ export function drive(h: Video.H, f: number, view: View, post: boolean) {
       floor,
       ...walls,
       ...distant,
-      ...(turntable ? [] : [spray(f, position, target, inside, cockpit, steer, rivalZ)]),
+      ...(turntable ? [] : [spray(f, inside, cockpit, steeringAt, rivalAt)]),
       ...(inside
         ? [block(0, 4.65, -45, 15, 0.3, 120, "#4c4846"), block(0, 4.48, -45, 2, 0.2, 120, "#333238")]
         : [-1, 1].flatMap((j) => [

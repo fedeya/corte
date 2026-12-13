@@ -247,3 +247,100 @@ export const checkFacing = () => {
   // @ts-expect-error View-dependent shapes cannot cast a fixed shadow.
   void line.shadow
 }
+
+it.effect.skipIf(!spaceReady)("projects the same travel independently for each camera and through nested copies", () =>
+  Effect.gen(function* () {
+    const feed = Space.pass("EndOn", { camera: { ...camera, position: [5, 0, 0] } })
+    const compare = Space.shader("CompareStreaks", {
+      params: Schema.Struct({}),
+      inputs: { feed: "passColor" },
+      surface: "surface.color=sample_feed(input.screenUV).rgb;",
+    })
+    const row = Space.streak({ position: [0, 0, 0], velocity: [8, 0, 0] }, "0.25 seconds")
+    const film = yield* prepare(() =>
+      world.children(
+        h.instances.placements([{ ...row, scale: 0.25 }]).children(h.instances.placements([{}]).children(dot)),
+        h.plane
+          .position([0, 0, 2])
+          .geometry({ width: 4, height: 4 })
+          .material({ unlit: true })
+          .material(compare.with({}, { feed: feed.color })),
+      ),
+    )
+    const { layout } = yield* Movie.inspect(film, Film.FrameIndex.make(0))
+    expect(layout.flatMap((x) => x.shapes ?? [])[0]).toMatchObject({
+      kind: "sprite",
+      travel: [
+        { min: 2, max: 2, count: 1 },
+        { pass: "EndOn", min: 0, max: 0, count: 1 },
+      ],
+    })
+    const { look } = yield* skiaOver(film.assets)
+    const image = yield* look(yield* film.sceneAt(Film.FrameIndex.make(0)))
+    expect(image.at(48, 48)).toEqual([255, 0, 0])
+    expect(image.at(61, 48)).toEqual([0, 0, 0])
+    const front = yield* prepare(() => world.children(h.instances.placements([{ ...row, scale: 0.25 }]).children(dot)))
+    const draw = yield* skiaOver(front.assets)
+    const direct = yield* draw.look(yield* front.sceneAt(Film.FrameIndex.make(0)))
+    expect(direct.at(61, 48)).toEqual([255, 0, 0])
+    expect(direct.at(48, 61)).toEqual([0, 0, 0])
+  }).pipe(Effect.provide(services)),
+)
+
+it.effect.skipIf(!spaceReady)("turns travel with a parent, and clears it on explicit zero", () =>
+  Effect.gen(function* () {
+    const film = yield* prepare(() =>
+      world.children(
+        h.instances
+          .rotation([0, 0, 90])
+          .placements([{ spriteTravel: [1, 0, 0] }])
+          .children(
+            h.instances
+              .placements([
+                { position: [0, 1, 0], scale: 0.2 },
+                { position: [0, -1, 0], scale: 0.2, spriteTravel: [0, 0, 0] },
+              ])
+              .children(dot),
+          ),
+      ),
+    )
+    const { look } = yield* skiaOver(film.assets)
+    const image = yield* look(yield* film.sceneAt(Film.FrameIndex.make(0)))
+    expect(image.at(24, 40)).toEqual([255, 0, 0])
+    expect(image.at(72, 40)).toEqual([0, 0, 0])
+    expect(image.at(72, 48)).toEqual([255, 0, 0])
+  }).pipe(Effect.provide(services)),
+)
+
+it.effect.skipIf(!spaceReady)(
+  "projects off-axis motion in perspective and keeps each copy's travel after sorting",
+  () =>
+    Effect.gen(function* () {
+      const rows = Array.from({ length: 6 }, (_, i): Space.Instance => ({
+        position: [0, (i - 2.5) * 0.6, 0],
+        spriteTravel: i % 2 ? [1, 0, 0] : [0, 0.4, 0],
+        opacity: 0.9,
+        scale: 0.1,
+      }))
+      const film = yield* prepare(() => world.children(h.instances.placements(rows).children(dot)))
+      const { look } = yield* skiaOver(film.assets)
+      const image = yield* look(yield* film.sceneAt(Film.FrameIndex.make(0)))
+      for (let i = 0; i < 6; i++) {
+        const y = Math.round(48 - (i - 2.5) * 0.6 * 24)
+        if (i % 2) expect(image.at(55, y)[0]).toBeGreaterThan(200)
+        else expect(image.at(55, y)[0]).toBe(0)
+      }
+      const perspective = yield* prepare(() =>
+        h.world.camera({ position: [0, 0, 5], projection: { kind: "perspective", fov: 45 } }).children(
+          h.instances
+            .placements([
+              { position: [1, 0, 0], spriteTravel: [0, 0, 1] },
+              { position: [1, 0, 0], spriteTravel: [1, 0, -5] },
+            ])
+            .children(dot),
+        ),
+      )
+      const { layout } = yield* Movie.inspect(perspective, Film.FrameIndex.make(0))
+      expect(layout.flatMap((x) => x.shapes ?? [])[0]).toMatchObject({ travel: [{ min: 0, max: 0.2, count: 2 }] })
+    }).pipe(Effect.provide(services)),
+)

@@ -67,9 +67,34 @@ fn face_camera(vertex: Vertex, instance: Instance) -> Placed {
   if (vertex.joints.w != -3.0) {
     var card = place(vertex, instance);
     let center = vec3f(instance.m0.w, instance.m1.w, instance.m2.w);
-    card.position = center + facing * (linear * card.local_position);
-    card.normal = facing * card.normal;
-    card.tangent = vec4f(facing * card.tangent.xyz, card.tangent.w);
+    var basis = facing;
+    var offset = linear * card.local_position;
+    if (instance.extra.x >= 0.0) {
+      // Project travel onto this camera's image plane at the center depth.
+      // In perspective the component along the viewing ray has no image motion.
+      let slot = u32(instance.extra.x);
+      let travel = palette[slot / 4u][slot % 4u].xyz;
+      var projected = travel;
+      let ray = center - frame.eye;
+      let depth = dot(ray, axes[2]);
+      if (frame.projection.z > 0.5 && abs(depth) > 1e-6) {
+        projected -= ray * (dot(travel, axes[2]) / depth);
+      }
+      let delta = vec2f(dot(projected, facing[0]), dot(projected, facing[1]));
+      let span = length(delta);
+      if (span > 1e-6) {
+        let unit = delta / span;
+        let along = facing[0] * unit.x + facing[1] * unit.y;
+        basis = mat3x3f(along, cross(facing[2], along), facing[2]);
+        let width = length(linear[0]);
+        if (width > 0.0) {
+          offset += linear[0] * (card.local_position.x * span / width);
+        }
+      }
+    }
+    card.position = center + basis * offset;
+    card.normal = basis * card.normal;
+    card.tangent = vec4f(basis * card.tangent.xyz, card.tangent.w);
     return card;
   }
 
