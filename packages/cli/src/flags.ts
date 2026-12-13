@@ -9,7 +9,7 @@ import * as GlobalFlag from "effect/cli/GlobalFlag"
 import * as Primitive from "effect/cli/Primitive"
 import * as Movie from "@corte/core/Movie"
 import * as Still from "@corte/core/internal/still"
-import * as Focus from "./reading/focus.ts"
+import * as Region from "./reading/region.ts"
 import * as Position from "./reading/position.ts"
 
 // The flags more than one command takes: the film and its input, when, where to, drawn how.
@@ -111,9 +111,16 @@ export const range = Flag.String("range").pipe(
 )
 
 export const focus = Flag.String("focus").pipe(
-  Flag.withSchema(Focus.FocusText),
+  Flag.map((text): ReadonlyArray<string> => text.split(",").map((name) => name.trim())),
   Flag.withDescription(
-    "Crop round the views named, comma separated (Hand,Hose), wherever they are on each frame, or to a region of the frame in its pixels, width x height + x + y (560x420+0+340, 560 wide from x 0 and y 340), scaled up when small",
+    "Crop round the views named, comma separated (Hand,Hose), wherever they are on each frame, scaled up when small",
+  ),
+  Flag.optional,
+)
+export const region = Flag.String("region").pipe(
+  Flag.withSchema(Region.RegionText),
+  Flag.withDescription(
+    "Crop to a region of the frame, width x height + x + y in its pixels (560x420+0+340, 560 wide and 420 high from x 0 and y 340), for a part no view holds; scaled up when small",
   ),
   Flag.optional,
 )

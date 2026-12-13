@@ -27,8 +27,8 @@ blind screenings and taste files belong to `corte-director`.)
 |---|---|
 | Key poses / cuts | `corte strip Film.ts [--shot <key>] --frames ... --output out/strip.png` |
 | Phone-feed legibility | `corte frame`, then `sips -Z 640 f.png --out small.png` (or `ffmpeg -vf scale=640:-1`) |
-| Fine joints / alignment | `corte frame Film.ts --at <f> --focus Part --output out/part.png`, or a region no view holds (inside a shader, a Space world or a drawing function): `--focus 560x420+0+340`, width x height + x + y |
-| A part across time | `corte strip Film.ts --frames ... --focus Part` follows the view on each frame; `--focus 560x420+0+340` keeps one region, of a film or of `out/film.mp4` |
+| Fine joints / alignment | `corte frame Film.ts --at <f> --focus Part --output out/part.png`, or a region no view holds (inside a shader, a Space world or a drawing function): `--region 560x420+0+340`, width x height + x + y |
+| A part across time | `corte strip Film.ts --frames ... --focus Part` follows the view on each frame; `--region 560x420+0+340` keeps one region, of a film or of `out/film.mp4` |
 | Trajectory & jumps | `corte motion Film.ts --view Name --output out/paths.png` |
 | Revision pixel diff | `corte snapshot save ...` before edit, `corte snapshot check Film.ts --json` after |
 | Layout boxes & sizes | `corte inspect Film.ts --at <f> --json` |
@@ -43,7 +43,7 @@ Always read any PNG you write.
 
 When a drawing has a reference, or a body with hands and joints, don't judge it from the whole
 frame. Crop the parts you drew or changed at full size with `corte frame --focus`, at the poses
-that are new: by the view's name, or by a region, `--focus 120x90+400+210`, when the part is drawn
+that are new: by the view's name, or by a region, `--region 120x90+400+210`, when the part is drawn
 inside one view with the rest, and set each beside the reference: which side of a hand faces us, where a limb meets
 a shoe or a body, what overlaps what. Name what is wrong before saying it looks right.
 

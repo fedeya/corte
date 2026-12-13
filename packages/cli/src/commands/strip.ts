@@ -15,9 +15,10 @@ import { answering, flagValue } from "../terminal/report.ts"
 import * as Monitor from "../terminal/monitor.ts"
 import * as Focus from "../reading/focus.ts"
 import * as Played from "../reading/played.ts"
+import type * as Region from "../reading/region.ts"
 import * as Position from "../reading/position.ts"
 import * as Rendered from "../reading/rendered.ts"
-import { focus, namedShot, quality, sourceArgs, stillPath } from "../flags.ts"
+import { focus, namedShot, quality, region, sourceArgs, stillPath } from "../flags.ts"
 import { stillFacts, stillOf } from "../still.ts"
 import { prepare, rasterizerFor, withMeant } from "../film.ts"
 
@@ -43,17 +44,11 @@ const fromFile = Effect.fn("CLI.strip.fromFile")(function* (
   options: {
     readonly samples: number
     readonly frames: Option.Option<ReadonlyArray<Position.Position>>
-    readonly focus: Option.Option<Focus.Focus>
+    readonly region: Option.Option<Region.Region>
   },
 ) {
-  // A file has pixels, not views: only a region of it can be cropped.
-  if (Option.isSome(options.focus) && options.focus.value._tag === "Views") {
-    return yield* new Rendered.FilmFlagError({ file, flags: [`--focus ${options.focus.value.names.join(",")}`] })
-  }
   const rendered = yield* Monitor.spinning(`reading ${file}`, Rendered.open(file))
-  const region =
-    Option.isSome(options.focus) && options.focus.value._tag === "Region" ? options.focus.value.region : undefined
-  const crop = region === undefined ? undefined : yield* Focus.clamped(region, rendered)
+  const crop = Option.isNone(options.region) ? undefined : yield* Focus.clamped(options.region.value, rendered)
   // Seconds and timecodes by the frame on screen then, at the file's own times.
   const shown = Option.isSome(options.frames)
     ? yield* Effect.forEach(options.frames.value, (position) => Rendered.toFrame(rendered, position))
@@ -61,7 +56,7 @@ const fromFile = Effect.fn("CLI.strip.fromFile")(function* (
   const outside = shown.find((frame) => frame >= rendered.frames)
   if (outside !== undefined) return yield* Rendered.outOfRange(outside, rendered.frames)
   // Read at the size the sheet draws them, so a 4K file isn't held whole 24 times; a small region
-  // scaled up a whole number of times, as `--focus` draws a film's.
+  // scaled up a whole number of times, as `--region` draws a film's.
   const part = crop === undefined ? rendered : { width: crop.right - crop.left, height: crop.bottom - crop.top }
   const wide = part.width >= part.height
   const longest = Math.max(part.width, part.height)
@@ -103,17 +98,19 @@ export const strip = Command.make(
     samples,
     frames: frameList,
     focus,
+    region,
     output: stillPath,
     quality,
   },
   Effect.fn("CLI.strip")(
-    function* ({ film, input, nest, shot: named, samples, frames, focus, output, quality }) {
+    function* ({ film, input, nest, shot: named, samples, frames, focus, region, output, quality }) {
       const still = yield* stillOf(output, quality)
       const file = yield* near(film)
       const { drawn, warnings } = Rendered.isRendered(film)
         ? yield* Effect.gen(function* () {
-            yield* Rendered.filmOnly(file, { "--input": input, "--nest": nest, "--shot": named })
-            const read = yield* fromFile(film, { samples, frames, focus })
+            // A file has pixels, not views: only a region of it can be cropped.
+            yield* Rendered.filmOnly(file, { "--input": input, "--nest": nest, "--shot": named, "--focus": focus })
+            const read = yield* fromFile(film, { samples, frames, region })
             const drawn = yield* Monitor.spinning(
               "drawing the contact sheet",
               Strip.lay(read.pictures, { output, quality: still.quality, assets: read.assets }).pipe(
@@ -136,13 +133,15 @@ export const strip = Command.make(
                   .join(","),
               })),
             )
-            // Each frame cropped as --focus asks: round the views where that frame has them.
-            const picturing = Option.isNone(focus)
-              ? undefined
-              : (frame: Film.FrameIndex) =>
-                  Effect.flatMap(Movie.inspect(prepared, frame), ({ scene, views }) =>
-                    Focus.focus(scene, Focus.placed(views), focus.value, frame),
-                  ).pipe(Effect.map(({ picture }) => picture))
+            // Each frame cropped as asked: round the views where that frame has them, or to the region.
+            const cropRound = yield* Focus.asked(focus, region)
+            const picturing =
+              cropRound === undefined
+                ? undefined
+                : (frame: Film.FrameIndex) =>
+                    Effect.flatMap(Movie.inspect(prepared, frame), ({ scene, views }) =>
+                      Focus.focus(scene, Focus.placed(views), cropRound, frame),
+                    ).pipe(Effect.map(({ picture }) => picture))
             const drawn = yield* Monitor.spinning(
               "drawing the contact sheet",
               Strip.write(
@@ -152,7 +151,7 @@ export const strip = Command.make(
               ).pipe(
                 meantInList,
                 Effect.provide(
-                  rasterizerFor(Option.isNone(focus) ? prepared.video : Focus.drawnAtMost(prepared.video)),
+                  rasterizerFor(cropRound === undefined ? prepared.video : Focus.drawnAtMost(prepared.video)),
                 ),
               ),
             )
@@ -199,7 +198,7 @@ export const strip = Command.make(
       description: "24 frames across a rendered video, each labeled with its timecode",
     },
     {
-      command: "corte strip out/film.mp4 --focus 560x420+0+340 --output out/screen.png",
+      command: "corte strip out/film.mp4 --region 560x420+0+340 --output out/screen.png",
       description: "The same 560 by 420 pixels of a rendered video, from x 0 and y 340, across it",
     },
   ]),

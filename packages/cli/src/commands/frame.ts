@@ -18,7 +18,7 @@ import { answering } from "../terminal/report.ts"
 import * as Monitor from "../terminal/monitor.ts"
 import * as Position from "../reading/position.ts"
 import * as CliMeasure from "../measure.ts"
-import { at, focus, namedShot, quality, sourceArgs, stillPath } from "../flags.ts"
+import { at, focus, namedShot, quality, region, sourceArgs, stillPath } from "../flags.ts"
 import { stillFacts, stillOf } from "../still.ts"
 import { meantAt, prepare, rasterizerFor } from "../film.ts"
 
@@ -30,7 +30,7 @@ const measure = Flag.Boolean("measure").pipe(
 )
 
 // What a crop was made of: the views round which, or the region asked for, and where it landed,
-// as a region `--focus` takes again.
+// as a region `--region` takes again.
 const focusFacts = (asked: Focus.Focus, { crop, scale }: { readonly crop: Region.Region; readonly scale: number }) => ({
   ...(asked._tag === "Views" ? { views: asked.names } : {}),
   crop,
@@ -40,9 +40,10 @@ const focusFacts = (asked: Focus.Focus, { crop, scale }: { readonly crop: Region
 
 export const frame = Command.make(
   "frame",
-  { ...sourceArgs, at, shot: namedShot, focus, output: stillPath, quality, measure },
+  { ...sourceArgs, at, shot: namedShot, focus, region, output: stillPath, quality, measure },
   Effect.fn("CLI.frame")(
-    function* ({ film, input, nest, at, output, shot: named, focus, quality, measure }) {
+    function* ({ film, input, nest, at, output, shot: named, focus, region, quality, measure }) {
+      const cropRound = yield* Focus.asked(focus, region)
       const still = yield* stillOf(output, quality)
       const file = yield* near(film)
       const prepared = yield* Monitor.spinning(`preparing ${file}`, prepare(film, input, nest))
@@ -62,7 +63,7 @@ export const frame = Command.make(
       const morphs = layout.flatMap(({ node, morphs }) =>
         (morphs ?? []).map(({ at, ...part }) => ({ node: `${node}.${at}`, ...part })),
       )
-      const focused = Option.isSome(focus) ? yield* Focus.focus(whole, views, focus.value, index) : undefined
+      const focused = cropRound === undefined ? undefined : yield* Focus.focus(whole, views, cropRound, index)
       const picture = focused?.picture ?? whole
       const rendering = yield* Layer.build(
         rasterizerFor(
@@ -109,7 +110,7 @@ export const frame = Command.make(
           ...(batches.length === 0 ? {} : { batches }),
           ...(shapes.length === 0 ? {} : { shapes }),
           ...(morphs.length === 0 ? {} : { morphs }),
-          ...(focused === undefined || Option.isNone(focus) ? {} : { focus: focusFacts(focus.value, focused) }),
+          ...(focused === undefined || cropRound === undefined ? {} : { focus: focusFacts(cropRound, focused) }),
           ...(took === undefined
             ? {}
             : {
@@ -140,10 +141,10 @@ export const frame = Command.make(
             ].join(" · "),
           ),
           ...morphLines,
-          ...(crop === undefined || Option.isNone(focus)
+          ...(crop === undefined || cropRound === undefined
             ? []
             : [
-                `${focus.value._tag === "Views" ? `${focus.value.names.join(", ")}: ` : ""}${Region.print(crop)} of the frame, ${scale}×`,
+                `${cropRound._tag === "Views" ? `${cropRound.names.join(", ")}: ` : ""}${Region.print(crop)} of the frame, ${scale}×`,
               ]),
           ...(took === undefined
             ? []
@@ -205,7 +206,7 @@ export const frame = Command.make(
       description: "Where the arm meets its glove, up close",
     },
     {
-      command: "corte frame Film.ts --at 2s --focus 560x420+0+340 --output out/screen.png",
+      command: "corte frame Film.ts --at 2s --region 560x420+0+340 --output out/screen.png",
       description: "A part of the frame no view holds, 560 by 420 pixels from x 0 and y 340, at full size",
     },
     {

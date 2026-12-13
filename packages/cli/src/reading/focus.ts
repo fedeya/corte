@@ -1,6 +1,6 @@
 import * as Effect from "effect/Effect"
 import * as Schema from "effect/Schema"
-import * as SchemaTransformation from "effect/SchemaTransformation"
+import * as Option from "effect/Option"
 import * as Scene from "@corte/core/Scene"
 import type * as Movie from "@corte/core/Movie"
 import * as Region from "./region.ts"
@@ -8,7 +8,7 @@ import * as Region from "./region.ts"
 // Where each view landed on a frame, and the frame cropped round some of them: `corte frame --focus
 // Hand` shows a hand up close without guessing where it moved to. An instance of a view covers what
 // the nodes it starts paint, the views inside it included. A part of the frame no view holds, inside a
-// shader, a Space world or a drawing function, is cropped by its place: `--focus 560x420+0+340`.
+// shader, a Space world or a drawing function, is cropped by its place: `--region 560x420+0+340`.
 
 type Placed = Omit<Instance, "instance">
 export type Instance = Omit<Movie.InspectedView, "name"> & { readonly view: string }
@@ -44,36 +44,39 @@ export class FocusError extends Schema.TaggedError<FocusError>("corte/cli/FocusE
   }
 }
 
-/** What `--focus` names: views, wherever they are on each frame, or a region that stays put. */
+/**
+ * What a crop is made round: views by name, `--focus Hand,Hose`, wherever they are on each frame, or
+ * a region that stays put, `--region 560x420+0+340`. Two flags, so a value is never guessed at: a
+ * view may be named anything, `3DScene` included.
+ */
 export type Focus =
   | { readonly _tag: "Views"; readonly names: ReadonlyArray<string> }
   | { readonly _tag: "Region"; readonly region: Region.Region }
 
-const parse = (text: string): Focus =>
-  Region.looksLikeOne(text)
-    ? { _tag: "Region", region: Schema.decodeSync(Region.RegionText)(text) }
-    : { _tag: "Views", names: text.split(",").map((name) => name.trim()) }
+/** `--focus` and `--region` given together: one crop is made round one of them. */
+export class FocusAndRegionError extends Schema.TaggedError<FocusAndRegionError>("corte/cli/FocusAndRegionError")(
+  "FocusAndRegionError",
+  { views: Schema.Array(Schema.String), region: Schema.String },
+) {
+  override get message(): string {
+    return `--focus ${this.views.join(",")} and --region ${this.region} each say what to crop round: give one of them`
+  }
+}
 
-const print = (focus: Focus) => (focus._tag === "Views" ? focus.names.join(",") : Region.print(focus.region))
+/** What the flags ask a crop round, if anything. */
+export const asked = (
+  views: Option.Option<ReadonlyArray<string>>,
+  region: Option.Option<Region.Region>,
+): Effect.Effect<Focus | undefined, FocusAndRegionError> => {
+  if (Option.isSome(views) && Option.isSome(region)) {
+    return Effect.fail(new FocusAndRegionError({ views: views.value, region: Region.print(region.value) }))
+  }
+  if (Option.isSome(views)) return Effect.succeed({ _tag: "Views", names: views.value })
+  if (Option.isSome(region)) return Effect.succeed({ _tag: "Region", region: region.value })
+  return Effect.undefined
+}
 
-// A view's name starts with a letter: a value that starts otherwise is a region, or a mistake.
-const valid = (text: string) =>
-  /^\s*$/.test(text)
-    ? `Expected the views to crop round, comma separated (Hand,Hose), or a region, ${Region.written}`
-    : !Region.looksLikeOne(text) || (Region.problem(text) ?? true)
-
-/** `--focus`: views by name, `Hand,Hose`, or a region, `560x420+0+340`. */
-export const FocusText = Schema.String.check(Schema.makeFilter(valid)).pipe(
-  Schema.decodeTo(
-    Schema.Union([
-      Schema.TaggedStruct("Views", { names: Schema.Array(Schema.String) }),
-      Schema.TaggedStruct("Region", { region: Region.Region }),
-    ]),
-    SchemaTransformation.transform({ decode: parse, encode: print }),
-  ),
-)
-
-/** A `--focus` region with nothing of the frame in it. What the frame spans. */
+/** A `--region` with nothing of the frame in it. What the frame spans. */
 export class RegionError extends Schema.TaggedError<RegionError>("corte/cli/RegionError")("RegionError", {
   region: Schema.String,
   width: Schema.Int,

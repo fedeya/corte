@@ -858,8 +858,8 @@ Run it as `bunx corte <command>` in a project (`bun run corte <command>` in the 
 |---|---|
 | `corte new <dir> [--template film]` | Start a project: one shot, or the film template (`project.md`) |
 | `corte preview Film.ts` | A live preview that redraws on save; start it in the background |
-| `corte frame Film.ts --at 1.6s --output out/f.png` | One frame to look at; `--focus Hand` crops round a view, `--focus 560x420+0+340` a region (width x height + x + y), `--measure` times it |
-| `corte strip Film.ts --frames 0,12,1.5s --output out/s.png` | A contact sheet: the fastest review of motion; given `out/film.mp4`, or any video, its frames labeled with their timecodes; `--focus` crops each frame as `corte frame`'s does |
+| `corte frame Film.ts --at 1.6s --output out/f.png` | One frame to look at; `--focus Hand` crops round a view, `--region 560x420+0+340` a region (width x height + x + y), `--measure` times it |
+| `corte strip Film.ts --frames 0,12,1.5s --output out/s.png` | A contact sheet: the fastest review of motion; given `out/film.mp4`, or any video, its frames labeled with their timecodes; `--focus` and `--region` crop each frame as `corte frame`'s do |
 | `corte timeline Film.ts` | Every shot, sound and line where it lands, and warnings. With `--json`, the last frame of a shot is `endFrame - 1` |
 | `corte check Film.ts` | Every frame built, not drawn: undeclared assets, text that doesn't fit, off the frame or the safe area, footage not shown |
 | `corte inspect Film.ts --at 120 --json` | One frame's scene: each node's box and text |

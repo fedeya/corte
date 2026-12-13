@@ -440,7 +440,7 @@ describe("corte strip and corte listen on a rendered file", () => {
           "wide.mkv",
           "--samples",
           "1",
-          "--focus",
+          "--region",
           "40x30+1880+1050",
           "--output",
           "part.png",
@@ -449,7 +449,7 @@ describe("corte strip and corte listen on a rendered file", () => {
         const partPng = yield* fs.readFile(`${folder}/part.png`)
         const partView = new DataView(partPng.buffer, partPng.byteOffset, partPng.byteLength)
         expect([partView.getUint32(16), partView.getUint32(20)]).toEqual([480 + 16, 360 + 32 + 16])
-        const offFile = yield* corte(folder, ["strip", "wide.mkv", "--focus", "40x30+1920+0", "--output", "off.png"])
+        const offFile = yield* corte(folder, ["strip", "wide.mkv", "--region", "40x30+1920+0", "--output", "off.png"])
         expect(offFile.answer).toMatchObject({
           ok: false,
           code: "region_error",
@@ -493,7 +493,7 @@ describe("corte strip and corte listen on a rendered file", () => {
         expect(named.answer).toMatchObject({
           ok: false,
           code: "film_flag_error",
-          message: expect.stringContaining("--focus Hand is for a film"),
+          message: expect.stringContaining("--focus is for a film"),
         })
 
         const shot = yield* corte(folder, ["strip", "film.mp4", "--shot", "Pulse", "--output", "scene.png"])

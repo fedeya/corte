@@ -1,8 +1,8 @@
 import * as Schema from "effect/Schema"
 import * as SchemaTransformation from "effect/SchemaTransformation"
 
-// A region of a picture as corte's commands take it: `corte find --region`, `corte frame --focus`,
-// `corte strip --focus`. It's written as ImageMagick and X11 write geometry, width x height + x + y,
+// A region of a picture as corte's commands take it: `--region` on `corte find`, `corte frame` and
+// `corte strip`. It's written as ImageMagick and X11 write geometry, width x height + x + y,
 // so it can't be mistaken for the edges corte reports boxes by: `560x420+0+340` is 560 pixels wide
 // and 420 high, from x 0 and y 340. Read, it's a box by its edges, as every box corte reports is.
 
@@ -55,6 +55,3 @@ export const RegionText = Schema.String.check(Schema.makeFilter((text) => proble
  */
 export const ffmpegCrop = (region: Region) =>
   `crop=${Math.round(region.right - region.left)}:${Math.round(region.bottom - region.top)}:${Math.round(region.left)}:${Math.round(region.top)}:exact=1`
-
-/** Whether `text` is written as a region rather than as names, which start with a letter. */
-export const looksLikeOne = (text: string) => /^\s*[\d+-]/.test(text)

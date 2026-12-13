@@ -9,7 +9,6 @@ import * as Generate from "../src/generate/pictures.ts"
 import * as Doctor from "../src/commands/doctor.ts"
 import * as Make from "../src/commands/generate.ts"
 import { RasterDevice } from "../src/flags.ts"
-import * as Focus from "../src/reading/focus.ts"
 import * as Motion from "../src/reading/motion.ts"
 import { answering, Json, problemOf } from "../src/terminal/report.ts"
 import * as Sheet from "../src/generate/sheet.ts"
@@ -1011,14 +1010,6 @@ describe.concurrent("the CLI answers in JSON", { timeout: 60_000 }, () => {
     60_000,
   )
 
-  it("--focus takes views by name or a region, and refuses edges as the answers give boxes", () => {
-    const focusOf = Schema.decodeUnknownSync(Focus.FocusText)
-    expect(focusOf("Hand, Hose")).toEqual({ _tag: "Views", names: ["Hand", "Hose"] })
-    expect(focusOf("560x420+0+340")).toEqual({ _tag: "Region", region: { left: 0, top: 340, right: 560, bottom: 760 } })
-    // Edges, as the answers give boxes, aren't a region: said so, not cropped wrong.
-    expect(() => focusOf("110,50,130,70")).toThrow(/width x height \+ x \+ y in the picture's pixels, 560x420\+0\+340/)
-  })
-
   it.effect(
     "frame: where each view landed, and a crop round the views named, wherever they moved",
     () =>
@@ -1089,7 +1080,7 @@ describe.concurrent("the CLI answers in JSON", { timeout: 60_000 }, () => {
           message: 'Frame 5 shows no "Foot". The views it shows: Stage, Arm, Hand',
         })
         // A part of the frame no view is round, by its place: the left hand's 20 px at frame 5, up close.
-        const region = yield* shot("5", "--focus", "20x20+110+50")
+        const region = yield* shot("5", "--region", "20x20+110+50")
         expect(region.answer).toMatchObject({
           ok: true,
           width: 160,
@@ -1102,15 +1093,15 @@ describe.concurrent("the CLI answers in JSON", { timeout: 60_000 }, () => {
         expect([...yellow.subarray(0, 4)]).toEqual([0xe0, 0xb0, 0x00, 255])
         expect([...yellow.subarray(yellow.length - 4)]).toEqual([0xe0, 0xb0, 0x00, 255])
         // The same region again, by the crop the answer gave: the arm's blue, left of the hand.
-        const again = yield* shot("5", "--focus", "20x10+90+55")
+        const again = yield* shot("5", "--region", "20x10+90+55")
         expect(again.answer).toMatchObject({ focus: { region: "20x10+90+55" } })
         expect([...(yield* rgbaOf(`${folder}/f.png`)).subarray(0, 4)]).toEqual([0x30, 0x70, 0xe0, 255])
         // Past the frame's edge, what of it is on the frame; wholly past it, where the frame's pixels run.
-        const corner = yield* shot("5", "--focus", "50x50-20+160")
+        const corner = yield* shot("5", "--region", "50x50-20+160")
         expect(corner.answer).toMatchObject({
           focus: { crop: { left: 0, top: 160, right: 30, bottom: 180 }, region: "30x20+0+160" },
         })
-        const off = yield* shot("5", "--focus", "100x100+400+0")
+        const off = yield* shot("5", "--region", "100x100+400+0")
         expect(off.code).not.toBe(0)
         expect(off.answer).toMatchObject({
           ok: false,
@@ -1132,6 +1123,26 @@ describe.concurrent("the CLI answers in JSON", { timeout: 60_000 }, () => {
         expect(strip.answer).toMatchObject({ ok: true })
         // Tiles take the first crop's shape, 76 by 36 drawn 7 times larger, fitted in 480 wide.
         expect(sizeOf(yield* fs.readFile(`${folder}/hands.png`))).toEqual([2 * (480 + 8) + 8, 227 + 32 + 16])
+        // A view may be named anything: one whose name starts with a digit is a view, not a region.
+        const digit = yield* corte(root, [
+          "frame",
+          "packages/cli/test/fixtures/digit-view.ts",
+          "--at",
+          "0",
+          "--focus",
+          "3DScene",
+          "--output",
+          `${folder}/scene.png`,
+          "--json",
+        ])
+        expect(digit.answer).toMatchObject({ ok: true, focus: { views: ["3DScene"], region: "36x36+2+2" } })
+        // Round views or to a region, not both.
+        const both = yield* shot("5", "--focus", "Hand", "--region", "20x20+110+50")
+        expect(both.answer).toMatchObject({
+          ok: false,
+          code: "focus_and_region_error",
+          message: "--focus Hand and --region 20x20+110+50 each say what to crop round: give one of them",
+        })
         const across = yield* corte(root, [
           "strip",
           "packages/cli/test/fixtures/views.ts",
