@@ -1,6 +1,7 @@
 import type * as Component from "effect/ui/Component"
 import * as Clock from "effect/Clock"
 import * as Context from "effect/Context"
+import * as Deferred from "effect/Deferred"
 import * as Duration from "effect/Duration"
 import * as Effect from "effect/Effect"
 import * as Option from "effect/Option"
@@ -234,6 +235,10 @@ const Mixed = {
   ringsTo: Schema.optionalKey(Moment.Moment),
 }
 
+// A group stop also cuts processing tails. Preserve the original fade edge so cutting a
+// sound never moves its fade back in time. A running loop has no such edge yet.
+const GroupStop = Schema.Struct({ at: Moment.Moment, fadesBy: Schema.optionalKey(Moment.Moment) })
+
 /**
  * A sound placed in a cut, as the mix plays it: the film's own, or a nest's in the nest's timing.
  *
@@ -242,6 +247,8 @@ const Mixed = {
 export const Placed = Schema.Struct({
   sound: Schema.String,
   role: Role,
+  /** Where the group cuts this placement and its effects, even if only a tail remains. */
+  groupStop: Schema.optionalKey(GroupStop),
   ...Span,
   /** How far into the sound it starts: a sound placed before the film began starts partway. */
   from: Schema.Duration,
@@ -300,6 +307,8 @@ export const Spoken = Schema.Struct({
   /** The take it plays, by its key in `Film.Layout`'s `takes`. */
   take: Schema.String,
   ...Mixed,
+  /** Where the group cuts this placement and its effects, even if only a tail remains. */
+  groupStop: Schema.optionalKey(GroupStop),
   /**
    * The group its voice's strip goes through for it, by name, in the cut it was said in: the line's
    * own, or its voice's.
@@ -340,6 +349,7 @@ const Refusable = Schema.Literals([
   "listening",
 ])
 
+const index = Schema.Int.check(Schema.isGreaterThanOrEqualTo(0))
 const Problems = [
   Schema.TaggedStruct("SoundBeforeStart", { sound: Schema.String, start: Moment.Moment }),
   Schema.TaggedStruct("SoundPastEnd", { sound: Schema.String, end: Moment.Moment }),
@@ -378,6 +388,19 @@ const Problems = [
     at: Moment.Moment,
     because: Schema.Literals(["lastsNoTime", "setsWhatIsInForce", "noFilter", "nothingGoesThrough"]),
   }),
+  /** A zero gain lifts abruptly at `at`. The source is indexed in this cut and may resume until `until`. */
+  Schema.TaggedStruct("MuteReleased", {
+    target: Target,
+    /** Where the mute began. */
+    start: Moment.Moment,
+    at: Moment.Moment,
+    source: Schema.Union([
+      Schema.TaggedStruct("Sound", { index }),
+      Schema.TaggedStruct("Line", { index }),
+      Schema.TaggedStruct("Nest", { index }),
+    ]),
+    until: Moment.Moment,
+  }),
   /** A group or voice with no sources in this cut, even if a nested cut plays some. */
   Schema.TaggedStruct("ListensToUnusedStrip", {
     id: Listening,
@@ -414,8 +437,8 @@ export const Listened = Schema.Struct({
   id: Listening,
   of: Schema.Union([
     Target,
-    Schema.TaggedStruct("Sound", { index: Schema.Int.check(Schema.isGreaterThanOrEqualTo(0)) }),
-    Schema.TaggedStruct("Nest", { name: Schema.String, placement: Schema.Int.check(Schema.isGreaterThanOrEqualTo(0)) }),
+    Schema.TaggedStruct("Sound", { index }),
+    Schema.TaggedStruct("Nest", { name: Schema.String, placement: index }),
   ]),
   hz: Schema.optionalKey(Hz),
 })
@@ -509,8 +532,9 @@ export interface OpenShot {
 }
 
 export type OpenOverlay = Open<Overlay>
-export type OpenSound = Open<Placed>
-export type OpenLine = Open<Spoken>
+type Grouped<T extends Placed | Spoken> = Omit<Open<T>, "groupStop"> & { groupStop?: typeof GroupStop.Type }
+export type OpenSound = Grouped<Placed>
+export type OpenLine = Grouped<Spoken>
 
 /** A take a voice said, and how long it lasts. */
 export interface Take {
@@ -657,6 +681,8 @@ export interface Recorder {
   readonly changes: Array<OpenChange>
   /** Each group it plays through, by its name. */
   readonly groups: Map<string, unknown>
+  /** Placements since each group's last stop. A finished placement can still feed an echo. */
+  readonly grouped: Map<string, Array<{ record: OpenSound | OpenLine; stopped?: Deferred.Deferred<void> }>>
   /** The groups and voices it met so far, each with its own place in its mix, by `targetKey`. */
   readonly strips: Map<string, Strip>
   /** What draws each shot, by its key, made where the view's and the key's types are known. */
@@ -692,6 +718,60 @@ export interface Recorder {
  */
 export type OpenNest = Omit<PlacedNest, "end" | "ringsTo"> & { end: Moment.Moment; ringsTo?: Moment.Moment }
 
+/** Register playback only in the cut that owns it, including placements scheduled for later. */
+export const inGroup = (recorder: Recorder, record: OpenSound | OpenLine, stopped?: Deferred.Deferred<void>) => {
+  if (record.group === undefined) return
+  const group = recorder.grouped.get(record.group) ?? []
+  group.push({ record, ...(stopped === undefined ? {} : { stopped }) })
+  recorder.grouped.set(record.group, group)
+}
+
+/** Close a group's current inputs together, then wake waiters. New starts belong to the next sum. */
+export const stopGroup = (recorder: Recorder, name: string, at: Moment.Moment) => {
+  const group = recorder.grouped.get(name)
+  if (group === undefined) return
+  const pending = group.filter(({ record }) => Moment.isGreaterThan(record.start, at))
+  recorder.grouped.set(name, pending)
+  for (const { record, stopped } of group) {
+    if (Moment.isGreaterThan(record.start, at)) continue
+    const edge = record.ringsTo ?? record.end
+    record.groupStop = { at, ...(record.fadeOut === undefined || edge === undefined ? {} : { fadesBy: edge }) }
+    if (record.ringsTo !== undefined && Moment.isGreaterThan(record.ringsTo, at)) record.ringsTo = at
+    if (record.end === undefined || Moment.isGreaterThan(record.end, at)) {
+      record.end = at
+      if (stopped !== undefined) Deferred.doneUnsafe(stopped, Effect.void)
+    }
+  }
+}
+
+/** A sound, line or clip waits on the same end whether stopped by its handle or by its group. */
+export const playback = Effect.fnUntraced(function* (
+  record: OpenSound | OpenLine | OpenNest | undefined,
+  start: Moment.Moment,
+  end: Moment.Moment,
+) {
+  const recorder = yield* Timeline
+  const stopped = yield* Deferred.make<void>()
+  if (record !== undefined && !("nest" in record)) inGroup(recorder, record, stopped)
+  let silentEnd = end
+  const endsAt = () => record?.end ?? silentEnd
+  const stop = Effect.gen(function* () {
+    const at = yield* now
+    if (Moment.isLessThan(at, endsAt())) {
+      const cut = Moment.max(start, at)
+      if (record === undefined) silentEnd = cut
+      else {
+        record.end = cut
+        const rung = ringsTo(record, at, end)
+        if (rung !== undefined) record.ringsTo = rung
+      }
+    }
+    yield* Deferred.succeed(stopped, undefined)
+  })
+  const untilOrStopped = (moment: Moment.Moment) => Effect.raceFirst(until(moment), Deferred.await(stopped))
+  return { stop, ended: Effect.map(untilOrStopped(end), endsAt), untilOrStopped, endsAt }
+})
+
 /** The recording of a cut, its own and empty, in `film`, from its own zero, with the tempo it starts with. */
 const makeCut = (
   film: FilmRecords,
@@ -711,6 +791,7 @@ const makeCut = (
   tempoWaiters: new Set(),
   changes: [],
   groups: new Map(),
+  grouped: new Map(),
   strips: new Map(),
   drawers: new Map(),
   overlayDrawers: new Map(),

@@ -38,8 +38,9 @@ const film = Film.make({
           yield* Film.overlay(Badge, { key: "badge" })
           yield* Sound.play(tick)
           // Stopped as it starts, between two frames: it plays nothing, so it isn't heard.
-          const silenced = yield* Sound.play(tick)
-          yield* silenced.stop
+          const clicks = Mix.group("Clicks", { role: "effects" })
+          yield* Sound.play(tick, { through: clicks })
+          yield* Mix.stop(clicks)
           // Muted, a sound and a line: placed, and not heard.
           yield* Sound.play(tick, { gain: 0 })
           yield* Narrator.say("Shh.", { gain: 0, wait: false })

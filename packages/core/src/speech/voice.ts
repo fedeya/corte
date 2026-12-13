@@ -1,5 +1,4 @@
 import * as Context from "effect/Context"
-import * as Deferred from "effect/Deferred"
 import * as Duration from "effect/Duration"
 import * as Effect from "effect/Effect"
 import * as Layer from "effect/Layer"
@@ -12,13 +11,12 @@ import {
   placementOf,
   type PlacementOptions,
   registerCast,
-  ringsTo,
+  playback,
   refuse,
   type StripOptions,
   StripTypeId,
   stripTarget,
   Timeline,
-  until,
   type VoiceStrip,
 } from "../internal/timeline.ts"
 import { placeable } from "../internal/level.ts"
@@ -340,24 +338,13 @@ export const Voice =
         ...(through === undefined ? {} : { group: through.name }),
       }
       recorder.lines.push(record)
-      // Cut now, if it's still being said, waking what waits for its end.
-      const stopped = yield* Deferred.make<void>()
-      const cut = Effect.gen(function* () {
-        const here = yield* now
-        if (record.end === undefined || Moment.isLessThan(here, record.end)) {
-          record.end = Moment.max(start, here)
-          const rung = ringsTo(record, here, end)
-          if (rung !== undefined) record.ringsTo = rung
-        }
-        yield* Deferred.succeed(stopped, undefined)
-      })
-      const ended = Effect.map(Effect.raceFirst(until(end), Deferred.await(stopped)), () => record.end ?? end)
+      const { stop: cut, ended } = yield* playback(record, start, end)
       const said: Voice.Said = { start, end, stop: cut, ended }
       if (line.wait === false) return said
       // Waited on by the shot it's said in: if the line runs past the shot's length, that's what ran over.
       const inShot = recorder.shots.filter(({ outcome }) => outcome === "running").at(-1)
       if (inShot !== undefined) recorder.waited.set(record, inShot)
-      yield* Effect.sleep(Moment.distance(start, end)).pipe(Effect.onInterrupt(() => cut))
+      yield* ended.pipe(Effect.onInterrupt(() => cut))
       return said
     })
     const toLayer = <E = never, R = never>(

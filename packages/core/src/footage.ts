@@ -1,4 +1,3 @@
-import * as Deferred from "effect/Deferred"
 import * as Duration from "effect/Duration"
 import * as Effect from "effect/Effect"
 import type * as Scope from "effect/Scope"
@@ -241,12 +240,7 @@ const playNest = Effect.fnUntraced(function* (nest: Nest<unknown>, options: Play
   }
   recorder.placements.push(placement)
   recorder.film.placed.add(nest.name)
-  const made = yield* playing(nest.name, start, end, range, (at) => {
-    placement.end = at
-    // Stopped sooner, its fade out rings past the stop, as a video's sound does.
-    const rung = Timeline.ringsTo(placement, at, end)
-    if (rung !== undefined) placement.ringsTo = rung
-  })
+  const made = yield* playing(nest.name, start, end, range, placement)
   Timeline.registerListenable(made, { _tag: "Nest", recorder, placement })
   return made
 })
@@ -281,12 +275,7 @@ const playVideo = Effect.fnUntraced(function* (video: Assets.VideoFile, options:
     Timeline.registerFootage(recorder, decoded)
     recorder.sounds.push(record)
   }
-  const made = yield* playing(video.name, start, end, range, (at) => {
-    if (record === undefined) return
-    record.end = at
-    const rung = Timeline.ringsTo(record, at, end)
-    if (rung !== undefined) record.ringsTo = rung
-  })
+  const made = yield* playing(video.name, start, end, range, record)
   Timeline.registerListenable(
     made,
     record === undefined ? { _tag: "Silent", recorder, name: video.name } : { _tag: "Sound", recorder, record },
@@ -294,26 +283,16 @@ const playVideo = Effect.fnUntraced(function* (video: Assets.VideoFile, options:
   return made
 })
 
-// What plays from `start` to `end`, a video's clip or a nest's: how to stop it, which `cut` records,
+// What plays from `start` to `end`, a video's clip or a nest's: how to stop it, which `record` keeps,
 // and wait for its end. Its Scope closing stops it.
 const playing = Effect.fnUntraced(function* (
   video: string,
   start: Moment.Moment,
   end: Moment.Moment,
   range: Range,
-  cut: (at: Moment.Moment) => void,
+  record: Timeline.OpenSound | Timeline.OpenNest | undefined,
 ) {
-  // Where it ended: where it was placed, until a stop or its Scope cut it sooner.
-  let endedAt = end
-  const stopped = yield* Deferred.make<void>()
-  const stop = Effect.gen(function* () {
-    const here = yield* Timeline.now
-    if (Moment.isLessThan(here, endedAt)) {
-      endedAt = Moment.max(start, here)
-      cut(endedAt)
-    }
-    yield* Deferred.succeed(stopped, undefined)
-  })
+  const { stop, ended } = yield* Timeline.playback(record, start, end)
   yield* Effect.addFinalizer(() => stop)
   const made: Playing = {
     video,
@@ -327,7 +306,7 @@ const playing = Effect.fnUntraced(function* (
         start,
         range.at(Moment.isMoment(time) ? Moment.toSeconds(time) : Duration.toSeconds(durationOf(time, "Footage.at"))),
       ),
-    ended: Effect.map(Effect.raceFirst(Timeline.until(end), Deferred.await(stopped)), () => endedAt),
+    ended,
   }
   return made
 })

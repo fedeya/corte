@@ -72,6 +72,8 @@ export interface Strip {
 export interface Bus {
   readonly name: string
   readonly strip: Strip
+  /** First sample excluded from this sum, after processing its tails. */
+  readonly stop?: number
 }
 
 /**
@@ -460,8 +462,20 @@ const onBus = (sounds: ReadonlyArray<Going>, bus: Bus, convolve?: Convolve): Pla
   for (const sound of sounds) {
     addInto(sum, stereo(sound.channels), sound.at, sound.gain, at, end - at)
   }
-  return { at, channels: stripped(sum, bus.strip, at, convolve), gain: 1 }
+  const channels = stripped(sum, bus.strip, at, convolve)
+  const stop = bus.stop
+  return {
+    at,
+    channels: stop === undefined ? channels : channels.map((channel) => channel.subarray(0, Math.max(0, stop - at))),
+    gain: 1,
+  }
 }
+
+// A stop separates two sums even when a new source starts on the very sample of the cut.
+// Keep their voice processing separate too, so an old echo cannot feed the next group.
+const groupKey = (group: Bus) => `${group.stop ?? ""}:${group.name}`
+const voiceKey = (sound: Pick<Going, "voice" | "group">) =>
+  `${sound.voice?.name ?? ""}|${sound.group === undefined ? "" : groupKey(sound.group)}`
 
 /**
  * Sounds through their voices' strips and their groups': a voice's lines through one group summed on its strip, then what goes through a group summed on its
@@ -495,15 +509,11 @@ const throughBuses = (sounds: ReadonlyArray<Going>, convolve?: Convolve): Readon
     }
     return out
   }
-  const voiced = summed(
-    sounds,
-    (sound) => sound.voice,
-    (sound, bus) => `${bus.name}|${sound.group?.name ?? ""}`,
-  )
+  const voiced = summed(sounds, (sound) => sound.voice, voiceKey)
   return summed(
     voiced,
     (sound) => sound.group,
-    (_, bus) => bus.name,
+    (_, bus) => groupKey(bus),
   ).map((sound) => ({ ...sound, group: undefined }))
 }
 
@@ -796,7 +806,7 @@ const everything: ReadonlyArray<Span> = [{ start: Number.NEGATIVE_INFINITY, end:
  * How many samples longer `filters` give a sound back than they take it, at most: a reverb's tail, an
  * echo's repeats, a chorus's latest copy. The others give back as many as they take.
  */
-const ringOf = (filters: ReadonlyArray<Filter>): number =>
+export const ringOf = (filters: ReadonlyArray<Filter>): number =>
   filters.reduce((ring, filter) => {
     if (filter._tag === "Reverb") return ring + Math.ceil(Duration.toSeconds(filter.tail) * sampleRate) + 1
     if (filter._tag === "Echo") return ring + 4 * (Math.ceil(Duration.toSeconds(filter.delay) * sampleRate) + 1)
@@ -858,7 +868,6 @@ export const reach = (options: {
   const roleOf = (shape: Shape) => (shape.role === undefined ? anyRole : (byRole.get(shape.role) ?? []))
   const staged = (shape: Shape) => ({ start: shape.at, end: shape.at + shape.length + ringOf(shape.filters) })
   // Where what comes out of each voice and group can be heard, and what's needed of those it goes out as.
-  const voiceKey = (shape: Shape) => `${shape.voice?.name ?? ""}|${shape.group?.name ?? ""}`
   const extents = new Map<string, Span>()
   const widen = (key: string, span: Span) => {
     const known = extents.get(key)
@@ -884,19 +893,19 @@ export const reach = (options: {
   }
   for (const shape of options.shapes) {
     if (shape.voice !== undefined) widen(`voice:${voiceKey(shape)}`, staged(shape))
-    else if (shape.group !== undefined) widen(`group:${shape.group.name}`, staged(shape))
+    else if (shape.group !== undefined) widen(`group:${groupKey(shape.group)}`, staged(shape))
   }
   for (const shape of options.shapes) {
     const voiced = extents.get(`voice:${voiceKey(shape)}`)
     if (shape.voice !== undefined && shape.group !== undefined && voiced !== undefined) {
-      widen(`group:${shape.group.name}`, outOf(shape.voice, voiced))
+      widen(`group:${groupKey(shape.group)}`, outOf(shape.voice, voiced))
     }
   }
   // What's asked of each group: what each role it goes out as needs, once for each role.
   const asked = new Map<string, Set<Role | undefined>>()
   for (const shape of options.shapes) {
     if (shape.group === undefined) continue
-    const key = `group:${shape.group.name}`
+    const key = `group:${groupKey(shape.group)}`
     asked.set(key, (asked.get(key) ?? new Set()).add(shape.role))
   }
   // A bus that only turns and pans gives back what's asked of it; one with filters or inserts, all
@@ -911,11 +920,15 @@ export const reach = (options: {
   const groups = new Map<string, ReadonlyArray<Span>>()
   const ofGroup = (shape: Shape) => {
     if (shape.group === undefined) return roleOf(shape)
-    const key = `group:${shape.group.name}`
+    const key = `group:${groupKey(shape.group)}`
     const known = groups.get(key)
     if (known !== undefined) return known
     const wanted = joined([...(asked.get(key) ?? [])].flatMap((role) => roleOf({ ...shape, role })))
-    const needed = neededOf(shape.group, key, wanted)
+    const needed = neededOf(
+      shape.group,
+      key,
+      shape.group.stop === undefined ? wanted : within(wanted, 0, shape.group.stop),
+    )
     groups.set(key, needed)
     return needed
   }

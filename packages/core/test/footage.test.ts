@@ -339,6 +339,32 @@ describe("Footage", () => {
     }).pipe(Effect.scoped, Effect.provide(services)),
   )
 
+  it.effect("a group stop wakes the clip and cuts the track while its picture keeps playing", () =>
+    Effect.gen(function* () {
+      const directory = yield* (yield* FileSystem.FileSystem).makeTempDirectoryScoped()
+      const { file } = yield* recording(directory, "group-stop", { rate: "30" })
+      const Demo = Assets.video("Demo", file)
+      const Room = Mix.group("Room", { role: "effects" })
+      const prepared = yield* prepare(() =>
+        Film.shot(
+          Screen,
+          Effect.gen(function* () {
+            const clip = yield* Footage.play(Demo, { through: Room })
+            yield* Effect.forkScoped(Effect.andThen(Effect.sleep("2 seconds"), Mix.stop(Room)))
+            expect(seconds(yield* clip.ended)).toBe(2)
+            yield* Film.until(clip.end)
+            return { clip, title: "stopped" }
+          }),
+        ),
+      )
+      expect(seconds(prepared.layout.timing.sounds[0]!.end)).toBe(2)
+      const { seen, heard } = yield* seenAndHeard(prepared, directory)
+      expect(seen).toEqual([30, 90])
+      expect(heard).toHaveLength(1)
+      expect(Math.abs(heard[0]! - 30)).toBeLessThanOrEqual(1)
+    }).pipe(Effect.scoped, Effect.provide(services)),
+  )
+
   it.effect("places its sound as its picture, cut where it's stopped or its shot ends, and mutes at gain 0", () =>
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem

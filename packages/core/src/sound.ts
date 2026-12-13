@@ -1,4 +1,3 @@
-import * as Deferred from "effect/Deferred"
 import * as Duration from "effect/Duration"
 import * as Effect from "effect/Effect"
 import * as MutableHashMap from "effect/MutableHashMap"
@@ -560,25 +559,13 @@ const playSound = Effect.fnUntraced(function* <P extends string>(sound: Sound<P>
     }
     return Moment.add(start, range.at(Duration.toSeconds(found)))
   }
-  // Completed by `stop`, which may come from any fiber: what waits on the sound wakes there.
-  const stopped = yield* Deferred.make<void>()
-  const endsAt = () => record.end ?? end
-  // Waits for a moment, or for the sound to be stopped, whichever comes first.
-  const untilOrStopped = (moment: Moment.Moment) => Effect.raceFirst(Timeline.until(moment), Deferred.await(stopped))
+  const { stop, ended, untilOrStopped, endsAt } = yield* Timeline.playback(record, start, end)
   const playing: Playing<P> = {
     start,
     end,
     at,
-    stop: Effect.gen(function* () {
-      const here = yield* Timeline.now
-      if (record.end === undefined || Moment.isLessThan(here, record.end)) {
-        record.end = Moment.max(start, here)
-        const rung = Timeline.ringsTo(record, here, end)
-        if (rung !== undefined) record.ringsTo = rung
-      }
-      yield* Deferred.succeed(stopped, undefined)
-    }),
-    ended: Effect.map(untilOrStopped(end), endsAt),
+    stop,
+    ended,
     heard: (point) => {
       const moment = at(point)
       // Outside the clip or before the film begins, the point can never be heard.
@@ -720,6 +707,7 @@ const loopSound = Effect.fnUntraced(function* (sound: Sound, options: LoopOption
     ...(rate === 1 ? {} : { rate }),
   }
   recorder.sounds.push(record)
+  Timeline.inGroup(recorder, record)
   const stop = Effect.map(Timeline.now, (stopped) => {
     if (record.end !== undefined) return
     record.end = stopped

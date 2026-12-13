@@ -1,5 +1,5 @@
 import { describe, expect, it } from "@effect/vitest"
-import { Effect, Exit, type Scope } from "effect"
+import { Effect, Exit, Option, type Scope } from "effect"
 import { Film, Footage, Mix, Moment, Sound, Speech, Video } from "corte-video"
 import { soundtrack } from "../src/internal/film-sound.ts"
 import { integrated, kWeighted } from "../src/internal/loudness.ts"
@@ -59,6 +59,7 @@ const mixed = <E>(program: Effect.Effect<unknown, E, Film.Timeline | Scope.Scope
     const prepared = yield* Film.prepare(
       Film.make({
         video,
+        captions: { linger: "0 seconds" },
         timeline: () =>
           Film.shot(
             Black,
@@ -74,7 +75,7 @@ const mixed = <E>(program: Effect.Effect<unknown, E, Film.Timeline | Scope.Scope
     const made = soundtrack(layout, prepared.video.fps)
     const audio = mix({ ...made, video: prepared.video })
     const apart = mixApart({ ...made, video: prepared.video })
-    return { timing: layout.timing, warnings: prepared.warnings, audio, apart }
+    return { timing: layout.timing, warnings: prepared.warnings, captions: prepared.captions, audio, apart }
   }).pipe(Effect.provide(services))
 
 const failure = <A, E>(exit: Exit.Exit<A, E>) => (Exit.isFailure(exit) ? String(exit.cause) : "succeeded")
@@ -392,7 +393,7 @@ describe("a change nothing goes through", () => {
     }),
   )
 
-  it.effect("isn't warned of while what goes through it plays", () =>
+  it.effect("reports an abrupt return instead of an idle change while a source is playing", () =>
     Effect.gen(function* () {
       const Hall = Mix.group("Hall", { role: "effects" })
       const { timing } = yield* mixed(
@@ -401,7 +402,167 @@ describe("a change nothing goes through", () => {
           yield* Effect.sleep("1 second").pipe(Mix.fade(Hall, { to: 0 }))
         }),
       )
-      expect(timing.problems).toEqual([])
+      expect(timing.problems).toEqual([
+        {
+          _tag: "MuteReleased",
+          target: { _tag: "Group", name: "Hall" },
+          start: Moment.zero,
+          at: Moment.makeUnsafe("1 second"),
+          until: Moment.makeUnsafe("4 seconds"),
+          source: { _tag: "Sound", index: 0 },
+        },
+      ])
+    }),
+  )
+})
+
+describe("Mix.stop", () => {
+  const Hall = Mix.group("Hall", { role: "music" })
+  const bell = Sound.synth("bell", {
+    length: "3 seconds",
+    points: { strike: "2 seconds" },
+    render: (t) => 0.1 * Math.sin(2 * Math.PI * 440 * t),
+  })
+
+  it.effect(
+    "cuts playing sounds, loops and an existing fade without moving it earlier or cancelling future starts",
+    () =>
+      Effect.gen(function* () {
+        const { timing, audio } = yield* mixed(
+          Effect.gen(function* () {
+            const first = yield* Sound.play(bell, { through: Hall, fadeOut: "1 second" })
+            const loop = yield* Sound.loop(bell, { through: Hall, fadeOut: "1 second" })
+            yield* Sound.play(bell, { through: Hall, offset: "2 seconds", length: "1 second" })
+            yield* Effect.sleep("0.5 seconds")
+            yield* loop.stop
+            yield* Effect.forkScoped(Effect.andThen(Effect.sleep("0.5 seconds"), Mix.stop(Hall)))
+            expect(Option.isNone(yield* first.heard("strike"))).toBe(true)
+            expect(yield* Film.now).toEqual(Moment.makeUnsafe("1 second"))
+            expect(yield* first.ended).toEqual(yield* Film.now)
+            yield* first.stop
+            yield* Mix.stop(Hall)
+          }),
+        )
+        expect(timing.sounds.map((s) => [Moment.toSeconds(s.end), s.ringsTo && Moment.toSeconds(s.ringsTo)])).toEqual([
+          [1, undefined],
+          [0.5, 1],
+          [3, undefined],
+        ])
+        expect(rms(audio[0], 0.9, 1)).toBeGreaterThan(rms(audio[0], 2.1, 2.9))
+        expect(rms(audio[0], 1, 2)).toBe(0)
+        expect(rms(audio[0], 2.1, 2.9)).toBeGreaterThan(0.04)
+      }),
+  )
+
+  it.effect(
+    "cuts previous echoes, including from finished sources, and preserves the same instant's next play and fader",
+    () =>
+      Effect.gen(function* () {
+        const Room = Mix.group("Room", { role: "music", filters: [Mix.echo({ delay: "0.5 seconds", decay: 0.5 })] })
+        const { audio } = yield* mixed(
+          Effect.gen(function* () {
+            yield* Mix.fadeScoped(Room, { to: 0.5 })
+            yield* Sound.play(bell, { through: Room, length: "0.1 seconds" })
+            yield* Effect.sleep("0.25 seconds")
+            yield* Sound.play(bell, { through: Room })
+            yield* Mix.stop(Room)
+            yield* Sound.play(bell, { through: Room, length: "0.1 seconds" })
+          }),
+        )
+        const dry = rms(audio[0], 0, 0.1)
+        expect(dry).toBeGreaterThan(0.02)
+        expect(rms(audio[0], 0.25, 0.35)).toBeCloseTo(dry, 5)
+        expect(rms(audio[0], 0.5, 0.6)).toBe(0)
+        expect(rms(audio[0], 0.75, 0.85)).toBeCloseTo(dry * 0.5, 5)
+      }),
+  )
+
+  it.effect("wakes a speaking voice and ends its caption at the stop", () =>
+    Effect.gen(function* () {
+      const Radio = Mix.group("Radio", { role: "dialogue" })
+      const { timing, captions, audio } = yield* mixed(
+        Effect.gen(function* () {
+          yield* Effect.forkScoped(Effect.andThen(Effect.sleep("0.5 seconds"), Mix.stop(Radio)))
+          const line = yield* Narrator.say("One two three", { through: Radio, fadeOut: "1 second" })
+          expect(yield* Film.now).toEqual(Moment.makeUnsafe("0.5 seconds"))
+          expect(yield* line.ended).toEqual(yield* Film.now)
+        }),
+      )
+      expect(timing.lines[0]?.end).toEqual(Moment.makeUnsafe("0.5 seconds"))
+      expect(captions[0]?.endFrame).toBe(5)
+      expect(rms(audio[0], 0.2, 0.4)).toBeCloseTo(0.05, 4)
+      expect(rms(audio[0], 0.5, 3)).toBe(0)
+    }),
+  )
+
+  it.effect("leaves a nest's group alone and identifies the nest when its role comes back", () =>
+    Effect.gen(function* () {
+      const { timing, audio } = yield* mixed(
+        Effect.gen(function* () {
+          const inner = yield* Film.nest(
+            "recording",
+            Film.shot(
+              Black,
+              Effect.gen(function* () {
+                yield* Sound.play(bell, { through: Hall })
+                yield* Effect.sleep("2 seconds")
+                yield* Mix.stop(Hall)
+                yield* Effect.sleep("1 second")
+              }),
+            ),
+            { size: video },
+          )
+          yield* Sound.play(bell, { through: Hall })
+          yield* Footage.play(inner, { rate: 2 })
+          yield* Effect.sleep("0.25 seconds")
+          yield* Mix.stop(Hall)
+          yield* Effect.sleep("0.25 seconds").pipe(Mix.fade("music", { to: 0 }))
+        }),
+      )
+      expect(timing.problems).toContainEqual({
+        _tag: "MuteReleased",
+        target: "music",
+        source: { _tag: "Nest", index: 0 },
+        start: Moment.makeUnsafe("0.25 seconds"),
+        at: Moment.makeUnsafe("0.5 seconds"),
+        until: Moment.makeUnsafe("1 second"),
+      })
+      expect(rms(audio[0], 0.6, 0.9)).toBeGreaterThan(0.01)
+      expect(rms(audio[0], 1.1, 1.5)).toBe(0)
+    }),
+  )
+
+  it.effect("identifies repeated placements and ignores stopped, still muted and gradually released sources", () =>
+    Effect.gen(function* () {
+      const { timing, warnings } = yield* mixed(
+        Effect.gen(function* () {
+          yield* Sound.play(bell, { through: Hall })
+          yield* Effect.sleep("0.25 seconds")
+          const mute = yield* Mix.fadeScoped(Hall, { to: 0 })
+          yield* Sound.play(bell, { through: Hall })
+          yield* Effect.sleep("0.25 seconds")
+          yield* mute.stop
+          yield* Effect.sleep("0.1 seconds")
+          yield* Effect.sleep("0.25 seconds").pipe(Mix.fade(Hall, { to: 0, release: "0.2 seconds" }))
+          yield* Mix.fadeScoped("master", { to: 0 })
+          yield* Effect.sleep("0.5 seconds").pipe(Mix.fade(Hall, { to: 0 }))
+          yield* Effect.gen(function* () {
+            yield* Effect.sleep("0.2 seconds")
+            yield* Mix.stop(Hall)
+          }).pipe(Mix.fade(Hall, { to: 0 }))
+        }),
+      )
+      expect(
+        timing.problems.flatMap((p) =>
+          p._tag === "MuteReleased" ? [[p.source.index, Moment.toSeconds(p.at), Moment.toSeconds(p.until)]] : [],
+        ),
+      ).toEqual([
+        [0, 0.5, 1.55],
+        [1, 0.5, 1.55],
+      ])
+      expect(warnings.some(({ message }) => message.includes('Sound #1 "bell"') && message.includes("Mix.stop"))).toBe(
+        true,
+      )
     }),
   )
 })
@@ -411,6 +572,10 @@ describe("the types of a strip", () => {
     const Hall = Mix.group("Hall", { role: "music" })
     const targets: ReadonlyArray<Mix.Target> = ["music", "master", Hall, Narrator]
     expect(targets).toHaveLength(4)
+    // @ts-expect-error a role cannot be stopped
+    expect(Effect.isEffect(Mix.stop("music"))).toBe(true)
+    // @ts-expect-error a voice class cannot be stopped
+    expect(Effect.isEffect(Mix.stop(Narrator))).toBe(true)
     // @ts-expect-error a nest goes out as the roles inside it
     const through: Footage.NestPlayOptions = { through: Hall }
     expect(through).toBeDefined()

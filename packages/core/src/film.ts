@@ -50,7 +50,7 @@ import {
 } from "./internal/film-render.ts"
 import { nestFrame } from "./internal/footage-clip.ts"
 import { findNest, outsideShot, overlayFrames } from "./internal/shots.ts"
-import { captionsOf, unheard } from "./internal/film-sound.ts"
+import { captionsOf, mixProblems, unheard } from "./internal/film-sound.ts"
 import * as Metrics from "./text/metrics.ts"
 import * as Files from "./internal/files.ts"
 import * as FilmTime from "./internal/film-time.ts"
@@ -75,7 +75,6 @@ import {
   type OpenShot,
   type ShotLength,
   pickShot,
-  type Filter,
   type Placed,
   type PlacedNest,
   type Recorder,
@@ -86,9 +85,7 @@ import {
   registerView,
   type Request,
   Spoken,
-  type Strip,
   type Take,
-  type Target,
   targetKey,
   Timeline,
   voiceTarget,
@@ -1463,13 +1460,6 @@ const settle = Effect.fnUntraced(function* (recorder: Recorder) {
           ? ("noFilter" as const)
           : ("setsWhatIsInForce" as const),
     })),
-    ...unheardChanges(changes, sounds, lines, (target) => recorder.strips.get(targetKey(target))).map((change) => ({
-      _tag: "ChangeChangesNothing" as const,
-      target: change.target,
-      change: change._tag,
-      at: change.start,
-      because: "nothingGoesThrough" as const,
-    })),
     ...silentListenings(recorder, used),
     ...recorder.refused.flatMap(({ what, detail, at, shot }) =>
       at === undefined ? [] : [{ _tag: "Refused" as const, what, detail, at, ...(shot === undefined ? {} : { shot }) }],
@@ -1502,6 +1492,7 @@ const settle = Effect.fnUntraced(function* (recorder: Recorder) {
     ...(strips.length === 0 ? {} : { strips }),
     listenings: [...recorder.listenings.values()],
   }
+  problems.push(...mixProblems(timing, recorder.film.nests))
   return timing
 })
 
@@ -1540,51 +1531,6 @@ const silentListenings = (recorder: Recorder, used: ReadonlySet<string>): Array<
     inNest: inNests.has(targetKey(target)),
     at: Moment.zero,
   }))
-}
-
-/**
- * The changes to a group or a voice that nothing of their own timing goes through while they last,
- * their release included: a sound or a line said in a nest goes through the nest's strips, not the
- * film's. A change that already lasts no time is left to that warning. What rings on, through a
- * reverb or an echo of its own, of its voice's, of its group's or inserted on either, may still be
- * heard after it ends, so it goes through every change from its start on.
- */
-const unheardChanges = (
-  changes: ReadonlyArray<Change>,
-  sounds: ReadonlyArray<Placed>,
-  lines: ReadonlyArray<Spoken>,
-  stripOf: (target: Target) => Strip | undefined,
-): ReadonlyArray<Change> => {
-  const rings = (filters: ReadonlyArray<Filter>) =>
-    filters.some((filter) => filter._tag === "Reverb" || filter._tag === "Echo")
-  const ringsOn = (target: Target) =>
-    rings(stripOf(target)?.filters ?? []) ||
-    changes.some(
-      (change) => change._tag === "Insert" && targetKey(change.target) === targetKey(target) && rings(change.filters),
-    )
-  const own = [...sounds, ...lines].flatMap((placed) => {
-    const path = [
-      ...("voice" in placed ? [voiceTarget(placed.voice)] : []),
-      ...(placed.group === undefined ? [] : [groupTarget(placed.group)]),
-    ]
-    return [
-      { placed, heardTo: rings(placed.filters) || path.some(ringsOn) ? undefined : (placed.ringsTo ?? placed.end) },
-    ]
-  })
-  return changes.filter((change) => {
-    const { target } = change
-    if (typeof target === "string" || !Moment.isGreaterThan(change.end, change.start)) return false
-    const until = change._tag === "Insert" ? change.end : Moment.add(change.end, change.release.over)
-    return !own.some(({ placed, heardTo }) => {
-      const through =
-        target._tag === "Group" ? placed.group === target.name : "voice" in placed && placed.voice === target.voice
-      return (
-        through &&
-        Moment.isLessThan(placed.start, until) &&
-        (heardTo === undefined || Moment.isGreaterThan(heardTo, change.start))
-      )
-    })
-  })
 }
 
 // Past a moment by more than a microsecond: a beat or bar line is at its nearest flick, and a length
@@ -2656,12 +2602,7 @@ const prepare = Effect.fnUntraced(function* <E, R>(
   // What the layout found likely wrong, at the frame it's heard: what runs past the end, on the last.
   // A problem's warning, in a cut that ends at `end`, its moments on the film's frames `frameOf` gives,
   // and what runs past its end on `last`.
-  const warningOf = (
-    problem: Problem,
-    end: Moment.Moment,
-    frameOf: (moment: Moment.Moment) => FrameIndex,
-    last: FrameIndex,
-  ) =>
+  const warningOf = (problem: Problem, cut: Timing, frameOf: (moment: Moment.Moment) => FrameIndex, last: FrameIndex) =>
     Match.valueTags(problem, {
       SoundBeforeStart: (problem) => ({
         frame: FrameIndex.make(0),
@@ -2669,11 +2610,11 @@ const prepare = Effect.fnUntraced(function* <E, R>(
       }),
       SoundPastEnd: (problem) => ({
         frame: last,
-        message: `"${problem.sound}" ends ${seconds(Moment.distance(end, problem.end))} past the film's end, and what's past it isn't heard: end it sooner, or let a shot run until it's done`,
+        message: `"${problem.sound}" ends ${seconds(Moment.distance(cut.end, problem.end))} past the film's end, and what's past it isn't heard: end it sooner, or let a shot run until it's done`,
       }),
       LinePastEnd: (problem) => ({
         frame: last,
-        message: `"${problem.voice}" says "${problem.text}" until ${seconds(Moment.distance(end, problem.end))} past the film's end, and what's past it isn't heard: say it sooner, or let a shot run until it's said`,
+        message: `"${problem.voice}" says "${problem.text}" until ${seconds(Moment.distance(cut.end, problem.end))} past the film's end, and what's past it isn't heard: say it sooner, or let a shot run until it's said`,
       }),
       LinesOverlap: (problem) => ({
         frame: frameOf(problem.at),
@@ -2699,6 +2640,21 @@ const prepare = Effect.fnUntraced(function* <E, R>(
                 : "it sets the value already in force. Give it another, or leave it out"
         }`,
       }),
+      MuteReleased: ({ at, start, until, target, source }) => {
+        const name = Match.valueTags(source, {
+          Sound: ({ index }) => cut.sounds[index]?.sound,
+          Line: ({ index }) => cut.lines[index]?.text,
+          Nest: ({ index }) => cut.nests[index]?.nest,
+        })
+        const how =
+          typeof target !== "string" && target._tag === "Group"
+            ? "Use Mix.stop on the group to cut it here"
+            : "Stop the playback to cut it here"
+        return {
+          frame: frameOf(at),
+          message: `The mute on ${describeTarget(target)} from ${secondsAt(start)} lifts at ${secondsAt(at)}. ${source._tag} #${source.index} "${name}" may return for ${seconds(Moment.distance(at, until))}, until ${secondsAt(until)}. ${how}, or set a release to bring it back gradually`,
+        }
+      },
       ListensToUnusedStrip: ({ at, target, inNest }) => ({
         frame: frameOf(at),
         message: `Mix.listen on ${describeTarget(target)} hears nothing: ${
@@ -2726,7 +2682,7 @@ const prepare = Effect.fnUntraced(function* <E, R>(
     frameOf: (moment: Moment.Moment) => FrameIndex,
     last: FrameIndex,
   ) => [
-    ...timing.problems.map((problem) => warningOf(problem, timing.end, frameOf, last)),
+    ...timing.problems.map((problem) => warningOf(problem, timing, frameOf, last)),
     // An overlay on for some time, but within a frame: no frame shows it.
     ...overlays
       .filter(({ overlay, first, last }) => first === last && Moment.isLessThan(overlay.start, overlay.end))
