@@ -11,7 +11,6 @@ import type * as Path from "effect/Path"
 import * as Schema from "effect/Schema"
 import * as Stream from "effect/Stream"
 import * as Rasterizer from "../render/rasterizer.ts"
-import * as Speech from "../speech/speech.ts"
 import * as Measure from "./render-measure.ts"
 import * as Process from "./render-process.ts"
 import * as Range from "./render-range.ts"
@@ -78,7 +77,6 @@ export const run = (
     main.pipe(
       Effect.scoped,
       Effect.tapError((cause) => Console.error(cause instanceof Error ? cause.message : String(cause))),
-      Effect.provide(Speech.layer()),
       Effect.provide([BunServices.layer, BunCrypto.layerDigest, FetchHttpClient.layer]),
     ),
   )

@@ -173,9 +173,9 @@ A render describes each frame in your program and draws and encodes it outside i
 import { BunRuntime, BunServices } from "@effect/platform-bun"
 import { Effect, Layer } from "effect"
 import { FetchHttpClient } from "effect/http"
-import { Movie, Skia, Speech } from "corte-video"
+import { Movie, Skia } from "corte-video"
 
-const services = Layer.merge(Skia.layer, Speech.layer()).pipe(
+const services = Skia.layer.pipe(
   Layer.provideMerge(Layer.merge(BunServices.layer, FetchHttpClient.layer)),
 )
 
