@@ -9,8 +9,7 @@ import * as Internal from "./definition.ts"
 import type { Timeline } from "./timeline.ts"
 import type { InvalidValueError } from "./timing.ts"
 import type * as Sources from "../pixels/sources.ts"
-import * as Assets from "../assets/assets.ts"
-import type * as Fonts from "../assets/fonts.ts"
+import type * as Assets from "../assets/assets.ts"
 import type { LayoutError, ShotBetweenFramesError } from "./errors.ts"
 import { prepare } from "./prepare.ts"
 
@@ -67,7 +66,7 @@ type VideoSettings = typeof Format.Encoded & {
 
 interface Settings<Props, E, R> {
   /**
-   * The face for text without an explicit font. Omit for Inter. When Inter is unavailable,
+   * The face for text without an explicit font. Omit for the provider's default. If unavailable,
    * the first fallback sets unstyled text. Labels, spans, captions and
    * `Text.layout` can choose their own face without adding it to the film's fallbacks.
    */
@@ -95,47 +94,136 @@ interface Settings<Props, E, R> {
  */
 export type Needs<R> = Exclude<Exclude<Exclude<Exclude<R, Assets.Assets>, Sources.Preparation>, Scope.Scope>, Timeline>
 
-export const make = (provider: Fonts.Provider) => {
-  const load = Assets.load(provider)
-  function make<
-    E = never,
-    R = never,
-    const T extends Captions.Options = Captions.Options,
-    const F extends VideoSettings = VideoSettings,
-  >(
-    options: FixedOptions<E, R, F> & CheckCaptions<T>,
-  ): Film<NoProps, Exclude<E, InvalidValueError> | LayoutError | ShotBetweenFramesError | SceneTreeError, Needs<R>>
-  function make<
-    Props,
-    E = never,
-    R = never,
-    const T extends Captions.Options = Captions.Options,
-    Input = unknown,
-    const F extends VideoSettings = VideoSettings,
-    const D extends VideoSettings = VideoSettings,
-  >(
-    options: InputOptions<Props, E, R, Input, F, D> & CheckCaptions<T>,
-  ): Film<
-    Props,
-    Exclude<E, InvalidValueError> | LayoutError | ShotBetweenFramesError | SceneTreeError,
-    Needs<R>,
-    HasDefaults<Input>
-  >
-  function make<Props, E, R, Input>(options: FixedOptions<E, R> | InputOptions<Props, E, R, Input>) {
-    type Failure = Exclude<E, InvalidValueError> | LayoutError | ShotBetweenFramesError | SceneTreeError
-    const build = <P, I>(
-      props: Schema.Codec<P, I>,
-      video: VideoSettings | ((props: P) => VideoSettings),
-      timeline: (props: P) => Effect.Effect<void, E, R>,
-    ): Film<P, Failure, Needs<R>, boolean> =>
-      new Internal.FilmImpl<P, Failure, Needs<R>, boolean>({
-        video: typeof video === "function" ? video : () => video,
-        props,
-        prepare: (input, format) => prepare(load, options, format, timeline(input)),
-      })
-    return options.props === undefined
-      ? build(NoProps, options.video, options.timeline)
-      : build(options.props, options.video, options.timeline)
-  }
-  return make
+/**
+ * A film made from its timeline: it lays the timeline out when it's prepared, lasts as long as its
+ * picture, draws each frame from the shot on screen then, blending two over a transition centred on
+ * their cut, and plays what the timeline plays. A shot is on screen from the frame its start falls
+ * in, so what starts with it is heard on its first frame. Every shot's view reads the moment, the fonts and
+ * the cut (`Cut.Cut`). What the timeline needs, such as a `Tempo`, goes in `R`, for
+ * `Film.provide`. The timeline can run again while the film prepares speech and the files
+ * requested by `Assets.info`, `Footage.play`, `Sound.play` and `Sound.loop`. A view loads an image,
+ * video or font on first use. Prepare other external data in a Layer given with `Film.provide`, built once.
+ *
+ * ```ts
+ * import { Effect, Schema } from "effect"
+ * import { Animation, Film, Moment, Sound, Tempo, Transition, Video } from "corte-video"
+ *
+ * const Title = Video.view({
+ *   name: "Title",
+ *   props: Schema.Struct({ text: Schema.String }),
+ *   reads: { time: Video.Time },
+ *   view: (h) => {
+ *     const { text } = h.props
+ *     return h.label
+ *       .geometry({ align: "center" })
+ *       .style({ fontSize: 96, fill: "#FFFFFF", opacity: Animation.progress(h.reads.time, { length: "0.4 seconds" }) })
+ *       .children(text)
+ *   },
+ * })
+ *
+ * const Ball = Video.view({
+ *   name: "Ball",
+ *   props: Schema.Struct({ drop: Moment.Moment, land: Moment.Moment }),
+ *   reads: { time: Video.Time },
+ *   view: (h) => {
+ *     const { drop, land } = h.props
+ *     const fall = Animation.progress(h.reads.time, { start: drop, end: land })
+ *     return h.ellipse
+ *       .geometry({ at: { x: "50%", y: 100 + 800 * fall * fall }, anchor: "center", width: 120, height: 120 })
+ *       .style({ fill: "#FFFFFF" })
+ *   },
+ * })
+ *
+ * const thud = Sound.synth("thud", {
+ *   length: "0.4 seconds",
+ *   points: { hit: "20 millis" },
+ *   render: (age) => Math.sin(2 * Math.PI * 60 * age) * Math.exp(-age * 12),
+ * })
+ *
+ * export default Film.make({
+ *   video: { width: 1920, height: 1080, fps: 30 },
+ *   timeline: () =>
+ *     Effect.gen(function* () {
+ *       yield* Film.shot(Title, Effect.as(Tempo.next("bar"), { text: "Una pelota" }))
+ *       yield* Film.shot(
+ *         Ball,
+ *         Effect.gen(function* () {
+ *           const drop = yield* Film.now
+ *           yield* Effect.sleep("0.6 seconds")
+ *           yield* Sound.play(thud, { sync: "hit" })
+ *           const land = yield* Film.now
+ *           yield* Effect.sleep("1 second")
+ *           return { drop, land }
+ *         }),
+ *         { transition: Transition.fade("0.4 seconds") },
+ *       )
+ *     }),
+ * }).pipe(Film.provide(Tempo.layer({ bpm: 96 })), Film.entry)
+ * ```
+ *
+ * @category constructors
+ */
+export function make<
+  E = never,
+  R = never,
+  const T extends Captions.Options = Captions.Options,
+  const F extends VideoSettings = VideoSettings,
+>(
+  options: FixedOptions<E, R, F> & CheckCaptions<T>,
+): Film<NoProps, Exclude<E, InvalidValueError> | LayoutError | ShotBetweenFramesError | SceneTreeError, Needs<R>>
+/**
+ * A film with input. The same decoded props determine the video format and the timeline.
+ * Give `video` a fixed format or a pure function that returns the width, height and frame rate.
+ * Read the result with `Film.format` before preparation or `prepared.video` afterwards.
+ *
+ * ```ts
+ * import { Film, Video } from "corte-video"
+ * import { Schema } from "effect"
+ *
+ * const Card = Video.view({ name: "Card", view: (h) => h.group.style({ fill: "#164640" }) })
+ * const film = Film.make({
+ *   props: Schema.Struct({ vertical: Schema.Boolean }),
+ *   video: ({ vertical }) => ({
+ *     width: vertical ? 1080 : 1920,
+ *     height: vertical ? 1920 : 1080,
+ *     fps: 24,
+ *   }),
+ *   timeline: () => Film.shot(Card, { length: "2 seconds" }),
+ * })
+ * const portrait = Film.format(film, { vertical: true })
+ * ```
+ *
+ * @category constructors
+ */
+export function make<
+  Props,
+  E = never,
+  R = never,
+  const T extends Captions.Options = Captions.Options,
+  Input = unknown,
+  const F extends VideoSettings = VideoSettings,
+  const D extends VideoSettings = VideoSettings,
+>(
+  options: InputOptions<Props, E, R, Input, F, D> & CheckCaptions<T>,
+): Film<
+  Props,
+  Exclude<E, InvalidValueError> | LayoutError | ShotBetweenFramesError | SceneTreeError,
+  Needs<R>,
+  HasDefaults<Input>
+>
+export function make<Props, E, R, Input>(options: FixedOptions<E, R> | InputOptions<Props, E, R, Input>) {
+  type Failure = Exclude<E, InvalidValueError> | LayoutError | ShotBetweenFramesError | SceneTreeError
+  const build = <P, I>(
+    props: Schema.Codec<P, I>,
+    video: VideoSettings | ((props: P) => VideoSettings),
+    timeline: (props: P) => Effect.Effect<void, E, R>,
+  ): Film<P, Failure, Needs<R>, boolean> =>
+    new Internal.FilmImpl<P, Failure, Needs<R>, boolean>({
+      video: typeof video === "function" ? video : () => video,
+      props,
+      prepare: (input, format) => prepare(options, format, timeline(input)),
+    })
+  return options.props === undefined
+    ? build(NoProps, options.video, options.timeline)
+    : build(options.props, options.video, options.timeline)
 }

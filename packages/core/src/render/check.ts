@@ -5,6 +5,7 @@ import * as Exit from "effect/Exit"
 import * as Inspectable from "effect/Inspectable"
 import * as Predicate from "effect/Predicate"
 import * as Schema from "effect/Schema"
+import { TextWithoutFontError } from "../assets/errors.ts"
 import type { Timing } from "../film/timing.ts"
 import type { Bounds as Box } from "../layout/geometry.ts"
 import * as Film from "../film/value.ts"
@@ -247,8 +248,9 @@ const pictureOf = (
   before: Before,
   frame: Box,
   safe: Box | undefined,
+  unavailable: string | undefined,
   svg: (asset: Scene.AssetId) => { readonly missingFonts: ReadonlyArray<string>; readonly drawnIn: string } | undefined,
-): ReadonlyArray<Found> => [...layoutOf(laid, layout), ...drawingOf(laid, before, frame, safe, svg)]
+): ReadonlyArray<Found> => [...layoutOf(laid, layout), ...drawingOf(laid, before, frame, safe, unavailable, svg)]
 
 const layoutCodes = {
   overflow: "layout_overflow",
@@ -313,13 +315,18 @@ const drawingOf = (
   before: Before,
   frame: Box,
   safe: Box | undefined,
+  unavailable: string | undefined,
   svg: (asset: Scene.AssetId) => { readonly missingFonts: ReadonlyArray<string>; readonly drawnIn: string } | undefined,
 ) =>
   laid.flatMap(({ node, text, box, texture, asset }): ReadonlyArray<Found> => {
     // Text with no font measures nothing, so a clip around it leaves it no box: it's reported where
     // it would be, and fails the render all the same.
     if (text?.fontless === true) {
-      const quoted = JSON.stringify(text.text.length > 40 ? `${text.text.slice(0, 39)}…` : text.text)
+      const error = new TextWithoutFontError({
+        node,
+        text: text.text,
+        ...(unavailable === undefined ? {} : { unavailable }),
+      })
       return [
         {
           code: "text_without_font",
@@ -327,7 +334,7 @@ const drawingOf = (
           node,
           text: text.text,
           box: box ?? text.whole ?? { left: 0, top: 0, right: 0, bottom: 0 },
-          message: `Text ${quoted} at ${node} has no font: the film has no default font, and Google's Inter, which it would be set in, didn't download. Connect once to download Inter, or pass a font to .style({ font })`,
+          message: error.message,
         },
       ]
     }
@@ -343,7 +350,7 @@ const drawingOf = (
           box,
           missing: drawing.missingFonts,
           asset,
-          message: `Image "${asset}" at ${node} sets text in ${named}, which none of the SVG’s fonts match, so it's drawn in "${drawing.drawnIn}" instead: pass a face by that name to Assets.image in { fonts: [...] }, its own file (Assets.font(${JSON.stringify(drawing.missingFonts[0])}, file)) or a Google face with its metrics ({ name: ${JSON.stringify(drawing.missingFonts[0])} }), or export the SVG's text as paths`,
+          message: `Image "${asset}" at ${node} sets text in ${named}, which none of the SVG’s fonts match, so it's drawn in "${drawing.drawnIn}" instead: pass a face by that name to Assets.image in { fonts: [...] }, its own file (Assets.font(${JSON.stringify(drawing.missingFonts[0])}, file)) or a font with matching metrics ({ name: ${JSON.stringify(drawing.missingFonts[0])} }), or export the SVG's text as paths`,
         },
       ]
     }
@@ -945,7 +952,7 @@ export const check = Effect.fn("Movie.check")(function* <E, E2 = never, R = neve
     // characters, whatever text they're in, and an SVG's missing fonts once for the image, wherever
     // it's drawn.
     const shot = shotAt(frame)
-    const findings = pictureOf(laid, layout, before, whole, safe, svgOf)
+    const findings = pictureOf(laid, layout, before, whole, safe, assets.fonts.unavailable, svgOf)
     const hidden: ReadonlyArray<Found> =
       unreached === undefined
         ? []

@@ -4,12 +4,16 @@ import * as Path from "effect/Path"
 import * as HttpClient from "effect/http/HttpClient"
 import * as HttpClientError from "effect/http/HttpClientError"
 import * as HttpClientResponse from "effect/http/HttpClientResponse"
-import { FontDownloadError } from "@corte/core/Assets"
+import { FontDownloadError } from "./fonts.ts"
 import * as Cache from "@corte/runtime/Cache"
 import { family, type GoogleFace } from "./google-family.ts"
 
 // Keep the default independent of the generated catalog.
 export const defaultFace = family<400>("Inter")()
+
+// A missing default is reported where a frame first needs it.
+export const unavailable = (error: FontDownloadError) =>
+  `Could not download ${error.family} (${error.status === undefined ? String(error.cause) : `HTTP ${error.status}`}). Try again online`
 
 // How long a request to Google gets before the download fails.
 const timeout = "15 seconds"

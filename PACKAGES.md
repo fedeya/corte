@@ -8,8 +8,9 @@ chooses how the worker reacts. Those decisions belong in different places.
 | --- | --- | --- |
 | Runtime | Cache location, trace names, audio codecs, resampling, model downloads and ONNX sessions | Platform and Effect, with no dependency on other corte packages |
 | [Shapes](packages/shapes) | Shared path commands, curve math and mesh constraints | Effect Schema and SVG parsing |
-| Core | What a shot means, what the renderer can draw or play, and how to prepare and sample it | Runtime, Shapes, engine code, platform and format adapters |
-| A discipline | A reusable technique, such as solving a chain of joints for a target | Public Core modules and explicit, acyclic dependencies on other disciplines. Geometry also uses Shapes. Assets and Speech use Runtime. |
+| [Assets](packages/assets) | File references, font descriptors and providers, including catalog generation and downloads | Runtime and Effect |
+| Core | What a shot means, what the renderer can draw or play, and how to prepare and sample it | Runtime, Shapes, Assets contracts and lazy loader, engine code, platform and format adapters |
+| A discipline | A reusable technique, such as solving a chain of joints for a target | Public Core modules and explicit, acyclic dependencies on other disciplines. Geometry also uses Shapes. Speech also uses Runtime. |
 | [Kit](packages/kit) | An editable creative choice, such as a particular walk, radio sound or title reveal | Public Core and discipline modules |
 | The film | The performance, content and timing of this shot | Any public module |
 | Analysis, Director, Studio and [CLI](packages/cli) | Inspecting the result, choosing a direction, editing and running commands | The film and engine. The engine runs without them. |
@@ -105,14 +106,17 @@ Only the published package combines contributions to [Path](packages/corte/src/P
 Each direct import and the root namespace use the same entry point. Inside the workspace,
 import each symbol from the package that implements it.
 
-- **Assets** owns the [Google Fonts catalog](packages/assets/src/google-fonts.ts),
-  [family constructors](packages/assets/src/google-family.ts), default Inter face and
-  [download and cache policy](packages/assets/src/provider.ts). The published
-  [Film](packages/corte/src/Film.ts) and [Assets](packages/corte/src/Assets.ts)
-  bind the provider when a remote or default face is needed. Core owns the
-  [font descriptor and load error](packages/core/src/assets/fonts.ts), local files,
-  fallback order, shaping and measurement. Run `bun run google-fonts` from the root or
-  `packages/assets` to [regenerate the catalog](packages/assets/scripts/google-fonts.ts).
+- **Assets** owns [file references](packages/assets/src/files.ts),
+  [font descriptors, equality and download errors](packages/assets/src/fonts.ts),
+  [family constructors](packages/assets/src/google-family.ts) and the
+  [default face, download and cache policy](packages/assets/src/provider.ts).
+  Core reads local files, chooses fallback order, shapes and measures text. Its
+  [loader](packages/assets/src/loader.ts) opens the provider only on demand.
+  Run `bun run google-fonts` from the root or `packages/assets` to
+  [generate](packages/assets/scripts/google-fonts.ts) the
+  [typed families](packages/assets/src/google-fonts.ts) and
+  [reference data](packages/assets/google-fonts.jsonl) together. Only the documentation
+  build reads the reference data.
 - **Shapes** is private to Core and Geometry. Both need the same
   [commands](packages/shapes/src/commands.ts), [SVG parser](packages/shapes/src/svg-path.ts)
   and [curve math](packages/shapes/src/curves.ts) for drawing and measurement.

@@ -51,7 +51,6 @@
       "name": "@corte/assets",
       "version": "0.0.0",
       "dependencies": {
-        "@corte/core": "workspace:*",
         "@corte/runtime": "workspace:*",
         "effect": "4.2.0",
       },
@@ -64,7 +63,6 @@
       "name": "@corte/cli",
       "version": "0.0.0",
       "dependencies": {
-        "@corte/assets": "workspace:*",
         "@corte/core": "workspace:*",
         "@corte/runtime": "workspace:*",
         "@corte/skia": "workspace:*",
@@ -80,6 +78,7 @@
       "name": "@corte/core",
       "version": "0.0.0",
       "dependencies": {
+        "@corte/assets": "workspace:*",
         "@corte/runtime": "workspace:*",
         "@corte/shapes": "workspace:*",
         "@effect/platform-bun": "4.2.0",

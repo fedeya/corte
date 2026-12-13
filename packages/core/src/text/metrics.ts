@@ -1,8 +1,7 @@
 import * as Effect from "effect/Effect"
 import * as Predicate from "effect/Predicate"
 import * as Schema from "effect/Schema"
-import * as Files from "../assets/files.ts"
-import * as FontFiles from "../assets/fonts.ts"
+import * as FontFiles from "@corte/assets/internal/fonts"
 import * as Native from "../internal/native.ts"
 import * as Quick from "../internal/quick.ts"
 
@@ -169,7 +168,7 @@ export const hasFace = (fonts: FontSet, file: FontFiles.FontFile) => {
   if (!FontFiles.isFontFile(file)) return false
   const metrics = metricsOf(fonts, file.name)
   const origin = metrics === undefined ? undefined : origins.get(metrics)
-  return origin !== undefined && Files.sameOrigin(origin, file.origin)
+  return origin !== undefined && FontFiles.sameOrigin(origin, file.origin)
 }
 export const pending = (fonts: FontSet) => requests.get(fonts)?.pending === true
 export const request = (fonts: FontSet, file: FontFiles.FontFile) => {

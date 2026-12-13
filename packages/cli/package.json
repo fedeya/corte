@@ -8,7 +8,6 @@
     "./terminal-worker": "./src/terminal/terminal-worker.ts"
   },
   "dependencies": {
-    "@corte/assets": "workspace:*",
     "@corte/core": "workspace:*",
     "@corte/runtime": "workspace:*",
     "@corte/skia": "workspace:*",

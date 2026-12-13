@@ -11,6 +11,7 @@ import type { PlayRange } from "./footage.ts"
 import { resample } from "@corte/runtime/Resample"
 import { passOf } from "./audio/placements.ts"
 import * as Files from "./assets/files.ts"
+import { sameFile } from "@corte/assets/internal/files"
 import * as Listening from "./audio/listening.ts"
 import { rangeOf, rateOf, type Range, type ExactOptions } from "./film/play-range.ts"
 import * as Span from "./time/span.ts"
@@ -437,7 +438,7 @@ const fileSound = Effect.fnUntraced(function* <P extends string>(file: Assets.So
   const first = decoded.file
   if (
     first !== file &&
-    (!Files.sameFile(first.file, file.file) ||
+    (!sameFile(first.file, file.file) ||
       first.role !== file.role ||
       first.points.size !== file.points.size ||
       [...first.points].some(([name, point]) => {

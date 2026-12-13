@@ -15,7 +15,7 @@ import * as Files from "../assets/files.ts"
 import { layoutAt } from "./cut.ts"
 import { framesBefore } from "../time/frames.ts"
 import { type Layout, InvalidValueError } from "./timing.ts"
-import type * as Assets from "../assets/assets.ts"
+import * as Assets from "../assets/assets.ts"
 import * as Scene from "../scene.ts"
 import * as Sound from "../sound.ts"
 import { fail } from "./errors.ts"
@@ -45,7 +45,6 @@ const withFootage = Effect.fnUntraced(function* (layout: Layout, footage: Readon
 })
 
 export const prepare = Effect.fnUntraced(function* <E, R>(
-  load: ReturnType<typeof Assets.load>,
   options: {
     readonly defaultFont?: Assets.FontFile | undefined
     readonly fallbackFonts?: ReadonlyArray<Assets.FontFile> | undefined
@@ -86,7 +85,7 @@ export const prepare = Effect.fnUntraced(function* <E, R>(
     fonts: options.defaultFont === undefined ? fallbacks : [options.defaultFont, ...fallbacks],
     [Files.FilmDefaults]: options.defaultFont === undefined,
   }
-  const assets = yield* load(settings, format)
+  const assets = yield* Assets.load(settings, format)
   const { recorded, sizes, bind, withFonts } = yield* loadTimeline(assets, fps, timeline)
   const { layout: timed, footage, nests } = recorded
   const laidOut = layoutAt(yield* withFootage(timed, footage).pipe(Effect.withSpan(Measure.preparing.footage)), fps)

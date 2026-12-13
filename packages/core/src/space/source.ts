@@ -12,7 +12,7 @@ import * as ChildProcess from "effect/process/ChildProcess"
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner"
 import { FfmpegUnavailableError } from "../assets/ffmpeg.ts"
 import * as Media from "../assets/media.ts"
-import { Faces } from "../assets/fonts.ts"
+import { Faces } from "../assets/faces.ts"
 import { current, nativeSpaceBinders } from "./gpu.ts"
 import * as Sources from "../pixels/sources.ts"
 import {

@@ -27,8 +27,10 @@ import { FrameIndex } from "../time/frame-index.ts"
 import * as Media from "./media.ts"
 import * as Measure from "@corte/runtime/Measure"
 import * as Rate from "../time/rate.ts"
-import * as Fonts from "./fonts.ts"
-import { FontDownloadError, isFontFile, FontFile } from "./fonts.ts"
+import { Faces } from "./faces.ts"
+import { FileSource } from "@corte/assets/internal/files"
+import { provider } from "@corte/assets/internal/loader"
+import { FontDownloadError, FontFile, sameOrigin } from "@corte/assets/internal/fonts"
 import * as Files from "./files.ts"
 import { ImageFileTypeId, UndeclaredAssetError } from "./files.ts"
 import * as Vector from "./vector.ts"
@@ -45,7 +47,8 @@ import * as Metrics from "../text/metrics.ts"
 // Why the assets can't load: each reason names the asset and what was wrong with it.
 
 export { FfmpegUnavailableError }
-export { FontDownloadError, FontFile, isFontFile, UndeclaredAssetError }
+export { FontDownloadError, FontFile, UndeclaredAssetError }
+export { font, type FontOptions, isFontFile } from "@corte/assets/internal/fonts"
 
 /**
  * What kind of file an asset is.
@@ -56,9 +59,8 @@ export const AssetKind = Schema.Literals(["font", "image", "video", "sound", "so
 export type AssetKind = typeof AssetKind.Type
 
 /**
- * An SVG image draws text, and there is no font to set it in: the film declares none, and Google's
- * Inter, which it would be set in, didn't download. Connect once, declare a font, or export the
- * SVG's text as paths. `asset` is the image, `path` its file.
+ * An SVG image draws text without an available font. Give it a font or export its text as paths.
+ * `asset` is the image, `path` its file.
  *
  * @category errors
  */
@@ -67,7 +69,7 @@ export class NoFontsError extends Schema.TaggedError<NoFontsError>("corte/Assets
   path: Schema.String,
 }) {
   override get message(): string {
-    return `The SVG "${this.asset}" (${this.path}) draws text, and there is no font to set it in: connect once to download Google's Inter, give Assets.image a fonts list, or export its text as paths`
+    return `The SVG "${this.asset}" (${this.path}) draws text, and there is no font to set it in. Give Assets.image a fonts list or export the text as paths`
   }
 }
 
@@ -377,54 +379,6 @@ export class AssetError extends Schema.TaggedError<AssetError>("corte/Assets/Ass
 type Source = string | URL
 
 /**
- * A font file, TTF, OTF, WOFF or WOFF2, for a film to set text in: one face, under a name.
- * Pass it directly to `.style({ font: Brand })` or `Text.layout`. If an SVG names the face in
- * `font-family`, pass it to `Assets.image` in `{ fonts: [Brand] }` under that name. For example, a face named
- * `Arial` sets the SVG’s `font-family="Arial"` text, whatever the file holds.
- * Google Fonts' faces come from `GoogleFonts`. A web page's own font, WOFF or WOFF2, is unwrapped
- * into corte's cache when the assets load.
- *
- * A collection of faces (TTC, OTC), as Noto's CJK fonts are, needs `face`: which of them, by its
- * full or PostScript name ("Noto Sans CJK JP Bold", "NotoSansCJKjp-Bold"), as CSS's `local()`
- * names one. Without it, or with a name the file holds no face by, loading fails with
- * `FaceNotFoundError`, which lists the faces. On a file of one face, `face` checks it's the one.
- *
- * ```ts
- * import { Assets, Video } from "corte-video"
- *
- * export const Brand = Assets.font("Brand", new URL("./Brand-Bold.otf", import.meta.url))
- * export const Kanji = Assets.font("Kanji", new URL("./NotoSansCJK.ttc", import.meta.url), {
- *   face: "Noto Sans CJK JP Bold",
- * })
- *
- * export const Title = Video.view({
- *   name: "Title",
- *   view: (h) => h.label.style({ font: Brand, fontSize: 72 }).children("corte"),
- * })
- * ```
- *
- * @category constructors
- */
-export const font = (name: string, file: Source, options?: FontOptions): FontFile =>
-  FontFile.make({
-    name,
-    origin: { _tag: "File", file, ...(options?.face === undefined ? {} : { face: options.face }) },
-  })
-
-/**
- * How `Assets.font` reads its file.
- *
- * @category models
- */
-export interface FontOptions {
-  /**
-   * Which face of the file, by its full or PostScript name ("Helvetica Bold", "Helvetica-Bold"):
-   * needed for a collection of faces (TTC, OTC); on a file of one face, checked against it.
-   */
-  readonly face?: string | undefined
-}
-
-/**
  * An image file a film draws. Its name identifies the file and, for an SVG, the ordered
  * list of fonts supplied with it. It's loaded on first use by a view or the timeline. Use this Schema for a view’s props and
  * draw the file with `h.image.source(Logo)`.
@@ -434,7 +388,7 @@ export interface FontOptions {
 export const ImageFile = Schema.Struct({
   [ImageFileTypeId]: Schema.Literal(ImageFileTypeId),
   name: Schema.String,
-  file: Files.FileSource,
+  file: FileSource,
   /** When present, the SVG resolves text exclusively from these faces, default first. */
   fonts: Schema.optionalKey(Schema.NonEmptyArray(FontFile)),
 })
@@ -506,7 +460,7 @@ const VideoFileTypeId = "~corte/Assets/VideoFile"
 export const VideoFile = Schema.Struct({
   [VideoFileTypeId]: Schema.Literal(VideoFileTypeId),
   name: Schema.String,
-  file: Files.FileSource,
+  file: FileSource,
 })
 export type VideoFile = typeof VideoFile.Type
 
@@ -650,9 +604,8 @@ export interface Options<Sources extends Pixels.Any = never> {
   /**
    * The faces text is set in, made with `Assets.font` or `GoogleFonts`: `.style({ font: Bold })`
    * sets text in one. Text that names none is set in the first, and a face that lacks a character
-   * falls back to the next. Left out, text is set in Google's Inter, which the first film to load
-   * on a machine downloads into corte's cache: a film without text needs no font, so when the
-   * download fails it renders all the same.
+   * falls back to the next. Omit the list to use the default face from the font provider.
+   * A film without text still renders when that face is unavailable.
    */
   readonly fonts?: ReadonlyArray<FontFile> | undefined
   /** Image files a raw scene names, made with `Assets.image`. */
@@ -915,11 +868,18 @@ const faceOf = Effect.fnUntraced(function* (
   })
 })
 
-export const fonts = (provider: Fonts.Provider) =>
-  Effect.fn("Assets.fonts")(function* (options: Pick<Options, "fonts">) {
-    const { fonts, files } = yield* readFonts(provider, options, reader(provider))
-    return { fonts, files: files.map(({ name, face, path, bytes }): Font => ({ name, face, path, bytes })) }
-  })
+/**
+ * Reads the declared fonts, their files and their metrics in fallback order, default first.
+ * The same font declared twice loads once. A different face under its name fails, as do two
+ * names for the same face. When the provider's default is unavailable, a film that declares
+ * no font still loads. Only text that needs a font fails, where it's drawn.
+ *
+ * @category loading
+ */
+export const fonts = Effect.fn("Assets.fonts")(function* (options: Pick<Options, "fonts">) {
+  const { fonts, files } = yield* readFonts(options)
+  return { fonts, files: files.map(({ name, face, path, bytes }): Font => ({ name, face, path, bytes })) }
+})
 
 type MeasuredFace = Font & { readonly metrics: Metrics.Metrics }
 // Only explicit faces own names. A default needs a display key for the
@@ -931,9 +891,8 @@ const defaultKey = (family: string, explicit: ReadonlyArray<{ readonly name: str
   return name
 }
 const readFonts = Effect.fnUntraced(function* (
-  provider: Fonts.Provider,
   options: Pick<Options, "fonts"> & { readonly [Files.FilmDefaults]?: boolean },
-  openFace: ReturnType<typeof reader>,
+  openFace: typeof readFace = readFace,
 ) {
   const given = options.fonts ?? []
   const implicit = options[Files.FilmDefaults] ?? given.length === 0
@@ -941,7 +900,7 @@ const readFonts = Effect.fnUntraced(function* (
   let unavailable: string | undefined
   let first: MeasuredFace | undefined
   if (implicit) {
-    const { defaultFace } = yield* provider
+    const { defaultFace, unavailable: explain } = yield* provider
     // Only a failed download can leave a film without its default. A corrupt font still fails.
     const name = options[Files.FilmDefaults] ? defaultKey(defaultFace.name, given) : defaultFace.name
     const opened = yield* openFace({ ...defaultFace, name }).pipe(Effect.result)
@@ -950,7 +909,7 @@ const readFonts = Effect.fnUntraced(function* (
       first = opened.success
     } else {
       if (opened.failure.reason._tag !== "FontDownloadError") return yield* opened.failure
-      unavailable = String(opened.failure.reason.cause)
+      unavailable = explain(opened.failure.reason)
     }
   }
   const files = yield* readFaces(given, openFace)
@@ -965,21 +924,19 @@ const readFonts = Effect.fnUntraced(function* (
 
 // SVGs own a separate family namespace. They need the files and names, without
 // creating a second paragraph engine or registering faces with other views.
-const readFaces = Effect.fnUntraced(function* (declared: ReadonlyArray<FontFile>, openFace: ReturnType<typeof reader>) {
+const readFaces = Effect.fnUntraced(function* (declared: ReadonlyArray<FontFile>, openFace: typeof readFace) {
   const byName = new Map<string, FontFile>()
   for (const font of declared) {
     const other = byName.get(font.name)
     if (other === undefined) byName.set(font.name, font)
-    else if (!Files.sameOrigin(other.origin, font.origin)) {
+    else if (!sameOrigin(other.origin, font.origin)) {
       return yield* fail(new AssetNameTakenError({ key: font.name, first: "font", second: "font" }))
     }
   }
   return yield* Effect.forEach([...byName.values()], openFace)
 })
 
-const reader = (provider: Fonts.Provider) => (font: FontFile) => readFace(provider, font)
-
-const readFace = Effect.fnUntraced(function* (provider: Fonts.Provider, { name, origin }: FontFile) {
+const readFace = Effect.fnUntraced(function* ({ name, origin }: FontFile) {
   const fs = yield* FileSystem.FileSystem
   const unreadable = (path: string) => (cause: unknown) =>
     new AssetError({ reason: new AssetUnreadableError({ kind: "font", asset: name, path, cause }) })
@@ -1278,35 +1235,34 @@ export interface VideoFormat {
   readonly width: number
 }
 
-export const load = (provider: Fonts.Provider) => {
-  function load<Sources extends Pixels.Any = never>(
-    options: Options<Sources>,
-    format: VideoFormat,
-  ): Effect.Effect<
-    Loaded,
-    LoadError | PlatformError.PlatformError | Pixels.Error<Sources>,
-    LoadRequirements | Pixels.Services<Sources>
-  >
-  // What a list of sources needs is the union of what each one does, which the signature above reads
-  // from their union; here they're read as one Source, as TypeScript can't read a type parameter's R.
-  // tests/source-requirements.test.ts checks the signature above against what loading does.
-  function load<R, E>(
-    options: Options<Sources.Any<E, R>>,
-    format: VideoFormat,
-  ): Effect.Effect<Loaded, LoadError | PlatformError.PlatformError | E, LoadRequirements | R> {
-    return loadAll(provider, options, format)
-  }
-  return load
-}
-
-const loadAll = Effect.fn("Assets.load")(function* <R, E>(
-  provider: Fonts.Provider,
+/**
+ * Reads the fonts and images, probes the videos and decodes the sounds, for a film drawn at
+ * `format`.
+ *
+ * @category loading
+ */
+export function load<Sources extends Pixels.Any = never>(
+  options: Options<Sources>,
+  format: VideoFormat,
+): Effect.Effect<
+  Loaded,
+  LoadError | PlatformError.PlatformError | Pixels.Error<Sources>,
+  LoadRequirements | Pixels.Services<Sources>
+>
+// What a list of sources needs is the union of what each one does, which the signature above reads
+// from their union; here they're read as one Source, as TypeScript can't read a type parameter's R.
+// tests/source-requirements.test.ts checks the signature above against what loading does.
+export function load<R, E>(
   options: Options<Sources.Any<E, R>>,
   format: VideoFormat,
-) {
+): Effect.Effect<Loaded, LoadError | PlatformError.PlatformError | E, LoadRequirements | R> {
+  return loadAll(options, format)
+}
+
+const loadAll = Effect.fn("Assets.load")(function* <R, E>(options: Options<Sources.Any<E, R>>, format: VideoFormat) {
   const fs = yield* FileSystem.FileSystem
-  const openFace = Sources.memoize(reader(provider))
-  const { fonts: measured, files, origins, defaultName } = yield* readFonts(provider, options, openFace)
+  const openFace = Sources.memoize(readFace)
+  const { fonts: measured, files, origins, defaultName } = yield* readFonts(options, openFace)
   const implicit = defaultName !== undefined
   const faces = [...files]
   let current = measured
@@ -1314,7 +1270,7 @@ const loadAll = Effect.fn("Assets.load")(function* <R, E>(
   const addFace = Effect.fnUntraced(function* (font: FontFile) {
     const held = origins.get(font.name)
     if (held !== undefined) {
-      if (Files.sameOrigin(held, font.origin)) return
+      if (sameOrigin(held, font.origin)) return
       return yield* fail(new AssetNameTakenError({ key: font.name, first: "font", second: "font" }))
     }
     const face = yield* openFace(font)
@@ -1467,7 +1423,7 @@ const loadAll = Effect.fn("Assets.load")(function* <R, E>(
       filters.set(made.name, moving === undefined ? drawer : SourceThreads.spreadFilter(moving, made.name, drawer))
     } else {
       const drawer = yield* made[Sources.PrepareId].pipe(
-        Effect.provideService(Fonts.Faces, faces),
+        Effect.provideService(Faces, faces),
         Effect.provideService(Receiving, spatial),
         preparing,
       )
@@ -1589,17 +1545,19 @@ export function info(file: ImageFile | VideoFile): Effect.Effect<ImageInfo | Vid
   )
 }
 
-export const layer =
-  (provider: Fonts.Provider) =>
-  <Sources extends Pixels.Any = never>(
-    options: Options<Sources>,
-    format: VideoFormat,
-  ): Layer.Layer<
-    Assets,
-    LoadError | PlatformError.PlatformError | Pixels.Error<Sources>,
-    Exclude<LoadRequirements, Scope.Scope> | Pixels.Services<Sources>
-  > =>
-    Layer.effect(Assets, load(provider)(options, format))
+/**
+ * Loads assets as the `Assets` service, for the life of the layer.
+ *
+ * @category layers
+ */
+export const layer = <Sources extends Pixels.Any = never>(
+  options: Options<Sources>,
+  format: VideoFormat,
+): Layer.Layer<
+  Assets,
+  LoadError | PlatformError.PlatformError | Pixels.Error<Sources>,
+  Exclude<LoadRequirements, Scope.Scope> | Pixels.Services<Sources>
+> => Layer.effect(Assets, load(options, format))
 
 /**
  * Why assets don't load. A source's own `prepare` may fail with its errors besides.
@@ -1608,8 +1566,8 @@ export const layer =
  */
 export type LoadError = AssetError | Pixels.SourceError
 /**
- * What loading assets needs: the file system and paths, processes for FFmpeg, HTTP for Google
- * Fonts' faces not yet in corte's cache, and a scope that what it loads lasts for. The `corte`
+ * What loading assets needs: the file system and paths, processes for FFmpeg, HTTP for remote
+ * faces not yet in corte's cache, and a scope that what it loads lasts for. The `corte`
  * command provides them all; a program of its own provides `FetchHttpClient.layer` besides its
  * platform's services.
  *

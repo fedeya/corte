@@ -1,4 +1,4 @@
-import { FontFile } from "@corte/core/Assets"
+import { type FontFile, make } from "./fonts.ts"
 
 export type GoogleFace = Omit<Extract<FontFile["origin"], { readonly _tag: "Google" }>, "_tag">
 
@@ -36,5 +36,5 @@ export const family =
   <Upright extends number, Italic extends number = never>(name: string): Family<Upright, Italic> =>
   (...[options]: Arguments<Upright, Italic>) => {
     const face: GoogleFace = { family: name, weight: options?.weight ?? 400, style: options?.style ?? "normal" }
-    return FontFile.make({ name: options?.name ?? googleName(face), origin: { _tag: "Google", ...face } })
+    return make(options?.name ?? googleName(face), { _tag: "Google", ...face })
   }

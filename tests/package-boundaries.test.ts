@@ -38,22 +38,23 @@ const manifest = Effect.fnUntraced(function* (folder: string) {
   return yield* Schema.decodeEffect(Manifest)(yield* fs.readFileString(file))
 })
 
-const disciplines = ["assets", "effects", "geometry", "motion", "rigging", "speech"]
-const libraries = ["core", ...disciplines, "kit"]
+const disciplines = ["effects", "geometry", "motion", "rigging", "speech"]
+const libraries = ["assets", "core", ...disciplines, "kit"]
 const upstreamOf = (folder: string) => {
   switch (folder) {
     case "runtime":
     case "shapes":
       return []
     case "core":
-      return ["runtime", "shapes"]
+      return ["runtime", "shapes", "assets"]
     case "assets":
+      return ["runtime"]
     case "speech":
       return ["core", "runtime"]
     case "geometry":
       return ["core", "shapes"]
     case "kit":
-      return ["core", ...disciplines]
+      return ["core", "assets", ...disciplines]
     case "rigging":
       return ["core", "geometry"]
     default:
@@ -119,6 +120,12 @@ it.effect("keeps Runtime and Shapes independent and checks each package’s allo
         expect(owner.dependencies[dependency]).toBe("workspace:*")
         const provider = yield* manifest(name)
         for (const key of Object.keys(provider.exports)) {
+          if (folder === "core" && name === "assets") {
+            if (["./internal/files", "./internal/fonts", "./internal/loader"].includes(key)) {
+              allowed.add(dependency + key.slice(1))
+            }
+            continue
+          }
           if (key === "." || key.startsWith("./internal/")) continue
           if (name === "runtime" || name === "shapes" || Object.hasOwn(published.exports, key)) {
             allowed.add(dependency + key.slice(1))
@@ -203,23 +210,6 @@ it.effect("composes disjoint contributions without hiding or replacing a member"
       const symbol = source && checker.getSymbolAtLocation(source)
       if (!symbol) throw new Error(`Missing module ${file}`)
       return new Map(checker.getExportsOfModule(symbol).map((entry) => [entry.name, entry]))
-    }
-    // These modules bind the provider here. Keep the rest of each Core module intact.
-    const core = yield* manifest("core")
-    for (const [name, bound] of [
-      ["Assets", ["fonts", "load", "layer"]],
-      ["Film", ["make"]],
-    ] as const) {
-      const published = members(`corte/src/${name}.ts`)
-      const original = members(`core/${core.exports["./" + name]}`)
-      expect([...published.keys()].sort()).toEqual([...original.keys()].sort())
-      for (const [key, symbol] of original) {
-        const exported = published.get(key)
-        if (!exported || bound.some((member) => member === key)) continue
-        const target = (member: ts.Symbol) =>
-          member.flags & ts.SymbolFlags.Alias ? checker.getAliasedSymbol(member) : member
-        expect(target(exported) === target(symbol), `${name}.${key}`).toBe(true)
-      }
     }
     for (const [name, folders] of contributors) {
       const published = members(`corte/src/${name}.ts`)
@@ -309,6 +299,8 @@ it.effect("imports filmmaking primitives without bringing in providers, creative
       files.filter(
         (file) =>
           [...disciplines, "kit"].some((folder) => file.includes(`/packages/${folder}/src/`)) ||
+          (file.includes("/packages/assets/src/") &&
+            !["files.ts", "fonts.ts", "loader.ts"].some((entry) => file.endsWith("/packages/assets/src/" + entry))) ||
           file.includes("/node_modules/@openbone/") ||
           file.includes("/node_modules/earcut/"),
       ),
@@ -321,9 +313,11 @@ it.effect("keeps the default font independent of the generated family catalog", 
     const provider = yield* loaded(["./packages/assets/src/provider.ts"])
     expect(provider.some((file) => file.endsWith("/packages/assets/src/provider.ts"))).toBe(true)
     expect(provider.some((file) => file.endsWith("/google-fonts.ts"))).toBe(false)
+    expect(provider.some((file) => file.includes("/packages/core/src/"))).toBe(false)
     const catalog = yield* loaded(["corte-video/GoogleFonts"])
     expect(catalog.some((file) => file.endsWith("/packages/assets/src/google-fonts.ts"))).toBe(true)
     expect(catalog.some((file) => file.endsWith("/packages/assets/src/provider.ts"))).toBe(false)
+    expect(catalog.some((file) => file.includes("/packages/core/src/"))).toBe(false)
   }).pipe(Effect.provide(services)),
 )
 

@@ -79,7 +79,7 @@ it.effect("draws a film without text with no font offline, and names the text an
       const error = yield* Effect.flip(look(line()))
       expect(error).toMatchObject({ _tag: "TextWithoutFontError", node: "r.1", text: "iiiiiiii" })
       expect(error.message).toMatch(
-        /^Text "iiiiiiii" at r\.1 has no font: the film has no default font, and Google's Inter, which it would be set in, didn't download \(.*tests run offline.*\)\. Connect once to download Inter, or pass a font to \.style\(\{ font \}\)$/,
+        /^Text "iiiiiiii" at r\.1 has no font\. Could not download Inter \(.*tests run offline.*\)\. Try again online or pass a font to \.style\(\{ font \}\)$/,
       )
 
       // Text in a layer is named where it is in the frame, not in the layer's own.
@@ -162,7 +162,7 @@ it.effect("draws a film without text with no font offline, and names the text an
       const sign = yield* Effect.flip(Assets.load({ images: [Assets.image("sign", `${directory}/sign.svg`)] }, format))
       expect(sign.reason).toMatchObject({ _tag: "NoFontsError", asset: "sign", path: `${directory}/sign.svg` })
       expect(sign.message).toBe(
-        `The SVG "sign" (${directory}/sign.svg) draws text, and there is no font to set it in: connect once to download Google's Inter, give Assets.image a fonts list, or export its text as paths`,
+        `The SVG "sign" (${directory}/sign.svg) draws text, and there is no font to set it in. Give Assets.image a fonts list or export the text as paths`,
       )
       // Text in a CDATA section, what looks like a comment in one included, and text in an SVG
       // embedded in another beside a shape, need a font too.

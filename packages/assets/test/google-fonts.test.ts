@@ -16,6 +16,7 @@ it("preserves the face through a shot's JSON props", () => {
   })
   expect(Schema.decodeSync(Schema.toCodecJson(Assets.FontFile))(encoded)).toEqual(face)
   expect(Assets.isFontFile(face)).toBe(true)
+  expect(Assets.FontFile.fields["~corte/Assets/FontFile"].literal).toBe("~corte/Assets/FontFile")
 })
 
 it("checks the available weights and styles of each family", () => {
@@ -121,6 +122,11 @@ it.effect("makes Google faces by family, names them by weight and slant, and say
       const unserved = yield* Effect.flip(
         Assets.fonts({ fonts: [GoogleFonts.Inter({ weight: 300 })] }).pipe(Effect.provide(Google)),
       )
+      expect(unserved.reason).toBeInstanceOf(Assets.FontDownloadError)
+      const codec = Schema.toCodecJson(Assets.AssetError)
+      const decoded = yield* Schema.decodeEffect(codec)(yield* Schema.encodeEffect(codec)(unserved))
+      expect(decoded.reason).toBeInstanceOf(Assets.FontDownloadError)
+      expect(decoded.message).toBe(unserved.message)
       expect(unserved.reason).toMatchObject({ _tag: "FontDownloadError", asset: "Inter 300", status: 400 })
       expect(unserved.message).toBe(
         `Google doesn't serve the font "Inter 300" (Inter 300): https://fonts.googleapis.com/css2?family=Inter:wght@300 answered 400. Pick a weight and style its family has, or declare a file with Assets.font`,

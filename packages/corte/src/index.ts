@@ -1,23 +1,6 @@
 export * from "@corte/assets"
 export * from "@corte/core"
 /**
- * The fonts, images, videos and sound files a film declares, loaded once: `Assets.sound`,
- * `Assets.load` and the `Assets` service.
- *
- * @category rendering
- */
-export * as Assets from "./Assets.ts"
-/**
- * A film, from its timeline to its frames. The timeline is an Effect run in film time: `Film.shot`
- * puts a view on screen, `Film.overlay` draws over it, `Film.now` and `Film.until` read and wait on
- * the film's clock. `Film.make` makes a film of it, a value `Film.provide` gives services and
- * `Film.entry` checks for the command, and `Film.prepare` prepares one to render: its frames by
- * number, its shots and its layout.
- *
- * @category authoring
- */
-export * as Film from "./Film.ts"
-/**
  * Measure, cut and edit vector paths. Combine and offset filled regions. Both can be read from SVG
  * path data and drawn with `h.path.source`.
  *

@@ -5,6 +5,13 @@
  */
 export * as Animation from "./animation.ts"
 /**
+ * The fonts, images, videos and sound files a film declares, loaded once: `Assets.sound`,
+ * `Assets.load` and the `Assets` service.
+ *
+ * @category rendering
+ */
+export * as Assets from "./assets/assets.ts"
+/**
  * A film's subtitles, from the lines its voices say: burned into the frames, drawn by `Captions.box()`
  * or a view taking `Captions.Cue` as props, or exported as SRT and WebVTT.
  *
@@ -32,6 +39,16 @@ export * as Deform from "./deform.ts"
  * @category authoring
  */
 export * as Easing from "./easing.ts"
+/**
+ * A film, from its timeline to its frames. The timeline is an Effect run in film time: `Film.shot`
+ * puts a view on screen, `Film.overlay` draws over it, `Film.now` and `Film.until` read and wait on
+ * the film's clock. `Film.make` makes a film of it, a value `Film.provide` gives services and
+ * `Film.entry` checks for the command, and `Film.prepare` prepares one to render: its frames by
+ * number, its shots and its layout.
+ *
+ * @category authoring
+ */
+export * as Film from "./film.ts"
 /**
  * Layer filters. Apply `Filters.Grain.with({ amount: 0.08 })` beside a film's own `Pixels.filter`.
  *
