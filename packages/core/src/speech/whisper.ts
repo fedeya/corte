@@ -3,7 +3,7 @@ import * as FileSystem from "effect/FileSystem"
 import * as Path from "effect/Path"
 import * as Schema from "effect/Schema"
 import * as Model from "./model.ts"
-import { type Sound, SpeechError } from "./synthesizer.ts"
+import { type Sound, SpeechError } from "./line.ts"
 
 // Whisper small (OpenAI, MIT), as onnx-community exported it, quantized: a model that hears speech
 // in 99 languages and writes it down. corte listens to its own mixes with it, to tell whether the

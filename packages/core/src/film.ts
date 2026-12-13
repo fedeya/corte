@@ -102,7 +102,7 @@ import * as Assets from "./render/assets.ts"
 import * as Laying from "./render/layout.ts"
 import * as Scene from "./scene.ts"
 import * as Sound from "./sound.ts"
-import * as Speech from "./speech/synthesizer.ts"
+import * as Speech from "./speech/line.ts"
 import { Tempo } from "./tempo.ts"
 import { boundOf as boundTransitionOf } from "./internal/transition-bound.ts"
 import type * as TransitionModule from "./transition.ts"
@@ -1235,19 +1235,20 @@ const sayRequested = Effect.fnUntraced(function* (requests: ReadonlyMap<string, 
       ),
     )
     for (const [index, [key, { line }]] of asked.entries()) {
-      const wav = wavs[index]
-      const read = wav === undefined ? undefined : Wav.read(wav)
-      const samples = read?.channels[0]?.length ?? 0
-      if (wav === undefined || read === undefined || samples === 0) {
+      // Without the silence around it, unless its voice keeps its takes whole: a line starts when
+      // it's said, and its caption lasts as long as the take the film keeps.
+      const said = wavs[index]
+      const take = said === undefined ? undefined : Wav.measure(said, implementation.trim !== false)
+      if (take === undefined || take.samples === 0) {
         const message =
-          wav === undefined
+          said === undefined
             ? "its voice said nothing for it"
-            : read === undefined
+            : take === undefined
               ? "its voice's take isn't a WAV corte reads: 16-bit PCM or 32-bit float samples, at a sample rate above 0, as Speech.wav writes"
               : "its voice's take has no samples"
         return yield* unsaid([line.text], new Speech.SpeechError({ message }))
       }
-      takes.set(key, { wav, length: Duration.seconds(samples / read.sampleRate) })
+      takes.set(key, { wav: take.wav, length: Duration.seconds(take.samples / take.sampleRate) })
     }
   }
 })

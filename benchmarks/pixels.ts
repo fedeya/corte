@@ -114,10 +114,6 @@ const main = Effect.gen(function* () {
       ].join("  "),
     )
   }
-}).pipe(
-  Effect.scoped,
-  Effect.provide([Speech.layer(), Speech.transcriber]),
-  Effect.provide([BunServices.layer, FetchHttpClient.layer]),
-)
+}).pipe(Effect.scoped, Effect.provide(Speech.transcriber), Effect.provide([BunServices.layer, FetchHttpClient.layer]))
 
 BunRuntime.runMain(main)

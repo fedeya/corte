@@ -6,7 +6,7 @@ import type * as Scope from "effect/Scope"
 import type * as OnnxRuntime from "onnxruntime-node"
 import { mono16 } from "../internal/wav.ts"
 import * as Cache from "./cache.ts"
-import { SpeechError } from "./synthesizer.ts"
+import { SpeechError } from "./line.ts"
 import type { Voice } from "./voice.ts"
 
 /** A file of a model, pinned by its size and SHA-256. */
