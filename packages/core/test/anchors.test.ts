@@ -1,7 +1,7 @@
 import { expect, it } from "@effect/vitest"
 import { Effect, Result, Schema } from "effect"
 import { Film, Path, Scene, Transition, Video, VideoUI } from "corte-video"
-import * as SvgPath from "../src/internal/path-data.ts"
+import * as SvgPath from "@corte/shapes/SvgPath"
 import { pointThrough } from "../src/render/affine.ts"
 import * as Layout from "../src/render/layout.ts"
 import * as Inspect from "../src/render/inspect.ts"
@@ -18,7 +18,7 @@ const line = (from: Scene.AnchorRef, to: Scene.AnchorRef) =>
     ],
   })
 const frame = (...children: ReadonlyArray<Scene.Node>) => Scene.Frame({ ...viewport, root: Scene.Group({ children }) })
-const endpoints = (path: Inspect.Laid["path"]) => {
+const endpoints = (path: Inspect.InspectedNode["path"]) => {
   if (path === undefined) return []
   return (
     SvgPath.read(path.d)?.segments.flatMap((segment) => {

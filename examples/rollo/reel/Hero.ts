@@ -1,5 +1,5 @@
 import { Film, Video } from "corte-video"
-import { Dust, font, type Format, fps, onTwos, per, Printed, Picture, wide } from "../look.ts"
+import { Dust, type Format, onTwos, per, Printed, Picture, reel } from "../look.ts"
 import { Crowned, cues, Shadow, Stage } from "../stage.ts"
 import { Boards, Curtains, Spotlight } from "../typewriter.ts"
 
@@ -9,13 +9,13 @@ import { Boards, Curtains, Spotlight } from "../typewriter.ts"
 // seconds that loop.
 //
 //   bun run corte render examples/rollo/reel/Hero.ts --output examples/rollo/out/reel/hero.mp4
-//   bun run corte render examples/rollo/reel/tall/Hero.ts --output examples/rollo/out/tall/hero.mp4
+//   bun run corte render examples/rollo/reel/Hero.ts --input examples/rollo/reel/tall.json --output examples/rollo/out/tall/hero.mp4
 
 /** Where Clac stands, and how tall: the right third of the wide stage, the foot of the tall one. */
 export const heroClac = (f: Format) =>
   per(f, { wide: { x: 990, tall: 560, ground: f.floor }, tall: { x: 540, tall: 600, ground: f.front + 40 } })
 
-export const hero = (f: Format) => {
+const hero = (f: Format) => {
   const clac = heroClac(f)
   const Waiting = Video.view({
     name: "Waiting",
@@ -41,11 +41,7 @@ export const hero = (f: Format) => {
       )
     },
   })
-  return Film.make({
-    video: { width: f.width, height: f.height, fps },
-    defaultFont: font.sign,
-    timeline: () => Film.shot(Waiting, cues([]), { length: "2 seconds" }),
-  })
+  return Film.shot(Waiting, cues([]), { length: "2 seconds" })
 }
 
-export default hero(wide).pipe(Film.entry)
+export default reel(hero).pipe(Film.entry)

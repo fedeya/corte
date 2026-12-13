@@ -211,7 +211,33 @@ export const render = <E>(prepared: Film.Prepared<E>) =>
 
 `Movie.frames` gives a film's frames as pixels, in order, for a program that wants to look at them or send them elsewhere; `Movie.write` writes a movie from frames of pixels a program has, whatever drew them.
 
-For one frame, ask the `Rasterizer` for a canvas and draw the scene at that frame:
+Use `Movie.inspect` to test a frame without drawing pixels. Give a label an id with
+`h.label.id("title")` and find it even if its position in the tree changes.
+
+```ts
+import { Effect } from "effect"
+import { Film, Movie } from "corte-video"
+
+export const checkTitle = Effect.fn(function* <E>(prepared: Film.Prepared<E>) {
+  const frame = yield* Movie.inspect(prepared, Film.FrameIndex.make(30))
+  const title = frame.layout.find((node) => node.id === "title" && node.texture === undefined)
+  return {
+    errors: frame.errors,
+    fitsWidth: title?.text?.fits === true,
+    cut: frame.findings.some((finding) => finding.node === title?.node && finding.kind === "cut"),
+  }
+})
+```
+
+A line can fit its width even when `maxLines` cut the next one. Text on a path has no line width to check.
+For a clipped drawing, compare `place` (where layout put it before its own transforms) with `box`
+(what it covers after transforms and clips). Each entry in `frame.views` groups the painted bounds
+of one view instance, including strokes and shadows. Boxes inside textures use the texture's coordinates.
+
+A frame outside the film or a scene that fails to build fails the Effect. Layout errors come back
+with the frame so you can examine them together, along with any nodes that could be laid out.
+
+To draw one frame, ask the `Rasterizer` for a canvas and draw the scene at that frame:
 
 ```ts
 import { Effect } from "effect"

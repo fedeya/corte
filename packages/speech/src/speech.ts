@@ -15,7 +15,6 @@ import { SpeechError } from "./error.ts"
 import { voiceOf } from "./local.ts"
 import * as Whisper from "./whisper.ts"
 
-export { type Sound, Voice } from "@corte/core/Speech"
 export { SpeechError } from "./error.ts"
 export { wav } from "./wav.ts"
 export { cached } from "./takes.ts"

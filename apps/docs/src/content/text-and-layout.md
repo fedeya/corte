@@ -83,6 +83,33 @@ export const Headline = Video.view({
 
 ## Moving letters and words
 
+Kit's [Typography recipes](https://github.com/fedeya/corte/blob/main/packages/kit/src/typography.ts) return labels.
+Place and style them like `h.label`. Here the first word starts immediately. The rest share one second, however many you write.
+
+```ts
+import { Duration } from "effect"
+import { Typography, Video } from "corte-video"
+
+export const Opening = Video.view({
+  name: "Opening",
+  reads: { time: Video.Time },
+  view: (h) =>
+    Typography.Rise(h, {
+      time: h.reads.time,
+      text: "Meet me by the river",
+      at: (_, index, count) => Duration.seconds(index / Math.max(1, count - 1)),
+    }).geometry({ align: "center" }).style({ fontSize: 72, fill: "#FFF0CA" }),
+})
+```
+
+For a steady rhythm use `stagger: "150 millis"` or `stagger: "2 frames"` in place of `at`. Give `Rise` a [layout](#text-as-a-layout) and `by: "line"` to follow the actual line breaks, or `by: "cluster"` to keep a ligature together.
+`Typography.Typewriter` reveals a string one grapheme at a time, or a layout one cluster at a time.
+When timing comes from the film, pass `cues` with each piece of text and its `start`.
+For a lyric use `Typography.Highlight` with a `fill` and give each cue an `end` too.
+Include the spaces and punctuation in your cues, even when the same word comes twice.
+
+### Moving spans yourself
+
 A span takes `translate`, `transform` and `blur` as a node does, and they move what it draws from where layout put it. The label is laid out and shaped once, as a whole: its lines, its size and the text around a moving span stay where they are, and the kerning between spans stays. Split a title into a span per word or per letter to move each on its own. Split it with `Intl.Segmenter`, which keeps an accented letter or an emoji whole where `[...text]` cuts it in two, and with `{ granularity: "word" }` gives words. A ligature that joins letters of two spans, as "ffi" in an italic, is drawn with the first, as a browser draws it; to move each glyph on its own in a font with ligatures, split by the clusters of `Text.layout` below, which are what's drawn. A span turns and scales about the middle of its own box; `origin` picks another point. Motion comes after layout, so it never moves a line break: a span that wraps is still one box, the box of all its lines, and moves and turns as a whole. To move each line on its own, give each line a span of its own; to keep two words on one line, join them with a no-break space, `"Effect\u00A0UI"`.
 
 ```ts

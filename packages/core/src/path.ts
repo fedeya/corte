@@ -1,11 +1,11 @@
-import * as Steps from "./internal/path-command.ts"
+import * as Steps from "@corte/shapes/Commands"
 import * as Effect from "effect/Effect"
 import * as Predicate from "effect/Predicate"
 import * as Result from "effect/Result"
 import * as Schema from "effect/Schema"
 import * as SchemaIssue from "effect/SchemaIssue"
 import * as SchemaTransformation from "effect/SchemaTransformation"
-import * as SvgPath from "./internal/path-data.ts"
+import * as SvgPath from "@corte/shapes/SvgPath"
 import * as Scene from "./scene.ts"
 import { profile } from "./internal/stroke.ts"
 import * as Regions from "./internal/path-region.ts"
@@ -112,39 +112,13 @@ export const ellipticalArcTo = <To extends Point>({
 /** Close the contour and return to its starting point. @category constructors */
 export const closePath = () => ["Z"] as const
 
-/** Shared curve geometry for layout and measurement. @internal @category geometry */
-export * as PathCurves from "./internal/path-curves.ts"
-
-/** Read absolute commands without requiring a measurable length. @internal @category geometry */
-export const readCommands = SvgPath.readCommands
-
-/** Cubic segments for Geometry's contour schema. @internal @category models */
-export const CubicTo = Steps.numeric.cubic
-
-/** Serialize a measured path's coordinates as SVG path data. @internal @category geometry */
-export const writeCommands = (steps: Commands): string => Steps.write(steps)
-
 /**
  * A path that can be drawn or filled without measuring its curves again.
  * Decode `Path.Path` to make one. Use `Path.toSvg` to read its SVG path data.
  *
  * @category models
  */
-export abstract class Drawing {
-  readonly #svg: string
-
-  protected constructor(svg: string) {
-    this.#svg = svg
-  }
-
-  static is(path: Drawing | FilledRegion): path is Drawing {
-    return #svg in path
-  }
-
-  static svg(path: Drawing): string {
-    return path.#svg
-  }
-}
+export type Drawing = Steps.Drawing
 
 class FilledRegion {
   readonly #geometry: Regions.Region
@@ -368,4 +342,5 @@ export const offset = (
  *
  * @category encoding
  */
-export const toSvg = (path: Drawing | Region): string => (Drawing.is(path) ? Drawing.svg(path) : FilledRegion.svg(path))
+export const toSvg = (path: Drawing | Region): string =>
+  Steps.Drawing.is(path) ? Steps.Drawing.svg(path) : FilledRegion.svg(path)

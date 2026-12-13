@@ -10,7 +10,7 @@ import * as Effect from "effect/Effect"
 import * as Schema from "effect/Schema"
 import * as DrawnBy from "../internal/drawn-by.ts"
 import { FrameIndex } from "../internal/frame.ts"
-import * as SvgPath from "../internal/path-data.ts"
+import * as SvgPath from "@corte/shapes/SvgPath"
 import type * as Scene from "../scene.ts"
 import type * as Metrics from "../text/metrics.ts"
 import * as Anchors from "./anchors.ts"
@@ -84,8 +84,9 @@ export class FrameLayoutError extends Schema.TaggedError<FrameLayoutError>("cort
   }
 
   /** The same error, naming the frame it happened in. */
-  inFrame(frame: FrameIndex): FrameLayoutError {
-    return new FrameLayoutError({ at: this.at, node: this.node, problem: this.problem, detail: this.detail, frame })
+  inFrame(frame: FrameIndex): FrameLayoutError & { readonly frame: FrameIndex } {
+    const { at, node, problem, detail } = this
+    return Object.assign(new FrameLayoutError({ at, node, problem, detail }), { frame })
   }
 }
 

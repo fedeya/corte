@@ -1,4 +1,4 @@
-import * as Steps from "../internal/path-command.ts"
+import * as Steps from "@corte/shapes/Commands"
 import * as Sheet from "./sheet.ts"
 import * as Framing from "./framing.ts"
 import type * as Scene from "../scene.ts"

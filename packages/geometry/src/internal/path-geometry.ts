@@ -1,5 +1,7 @@
 import * as Cause from "effect/Cause"
-import { type Command, type Commands, PathCurves as Curves, writeCommands } from "@corte/core/Path"
+import type { Command, Commands } from "@corte/core/Path"
+import * as Curves from "@corte/shapes/Curves"
+import { write } from "@corte/shapes/Commands"
 import * as Measure from "./path-curves.ts"
 
 type Contour = Curves.Contour
@@ -82,7 +84,7 @@ const measure = (
   )
   return {
     bounds,
-    svg: source?.svg ?? writeCommands(commands),
+    svg: source?.svg ?? write(commands),
     commands,
     length: distance,
     contours: measured,

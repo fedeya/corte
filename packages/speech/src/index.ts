@@ -7,8 +7,7 @@
  */
 export * as ElevenLabs from "./eleven-labs.ts"
 /**
- * A film's voices and what says their lines: `Speech.Voice`, a role; `Speech.model`, a model that
- * runs on this machine; and `Speech.cached`, an engine of your own whose takes corte keeps.
+ * Synthesize and cache takes with local or hosted voices and transcribe speech with Whisper.
  *
  * @category authoring
  */

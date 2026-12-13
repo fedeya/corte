@@ -9,8 +9,10 @@ Import every module from `"corte-video"`:
 
 The **Kit** section of the API reference collects editable recipes. Play a sound with
 `Sound.play(Foley.chime(), { filters: Futz.radio() })` or give a layer
-`filters: Look.grain(h.reads.time)` with `reads: { time: Video.Time }`. Import all three
-from `corte-video`. To change the recipe itself, see
+`filters: Look.grain(h.reads.time)` with `reads: { time: Video.Time }`. For an animated title,
+`Typography.Rise(h, { text, time: h.reads.time, stagger: "150 millis" })` returns a label.
+Use `Typography.Typewriter` for keystrokes or `Typography.Highlight` with timed text cues.
+Import these modules from `corte-video`. To change the recipe itself, see
 [the Kit sources](https://github.com/fedeya/corte/tree/main/packages/kit/src) and use
 `corte-video/Sound`, `corte-video/Mix` and the other public modules in your film.
 
@@ -225,7 +227,12 @@ export default Film.make({
   exactly its bars is `{ length: yield* Tempo.bars(4) }`; a voice-led one ends its script on
   `Tempo.next("bar", { orNow: true })`.
 - `video.fps` is a whole number, or NTSC's written as the division, `30000 / 1001`; `29.97` fails.
-- `Film.make({ props: Schema, … })` takes props from `--input` as JSON for `timeline(props)`.
+- `Film.make({ props: Schema, … })` decodes JSON for `timeline(props)`. Use `--input '{"columns":2}'`,
+  `--input props.json` or `--input -` to read one JSON value from stdin. Keep a fixed
+  `video` or derive it from the same props with a pure function such as
+  `video: ({ columns }) => ({ width: 960 * columns, height: 1080, fps: 24 })`.
+  Read size and rate with `yield* Film.format(film, props)`. It and `Film.prepare` take decoded
+  props, optional when the input accepts `{}`. The timeline sets the duration.
   `Film.shot(Stage, program, { shares: Key })` gives what the program returns to every component
   inside under an Effect UI shared key instead of props. `Replay.prepare` plays back a
   `Video.component`'s messages recorded by frame.
@@ -361,7 +368,9 @@ places it. Nothing is measured in the view.
 - `translate` and `transform` move a child from its place without moving the others: animate a
   card in a grid with them. `at` inside a row, column or grid has no say (`layout_ignored`).
 - `corte check` reports what doesn't fit, frame by frame; `corte inspect --at <frame> --json`
-  gives each node's box.
+  gives each node's box. In a test, `yield* Movie.inspect(prepared, Film.FrameIndex.make(30))`
+  gives the scene, `layout`, painted `views`, `errors` and `findings` without drawing pixels. Look up
+  a node by `id`. For labels in lines, `text.fits` checks width and a `cut` finding reports truncation.
 - Where the letters go: `Text.layout(text, { fonts: h.reads.fonts, font, fontSize, width })` is a
   `Result` of the text laid out as a label lays it out: `lines` (stretch, baseline, width) and
   `clusters` (each letter's x, width and outline as a `Path.Region`); `Text.find(layout, "word")`.

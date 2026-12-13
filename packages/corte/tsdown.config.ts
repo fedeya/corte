@@ -14,13 +14,15 @@ const decodeManifest = Schema.decodeSync(
   Schema.fromJsonString(Schema.Struct({ name: Schema.String, exports: Schema.Record(Schema.String, Schema.String) })),
 )
 const sourcePaths = Object.fromEntries(
-  ["core", "effects", "geometry", "kit", "motion", "rigging", "runtime", "speech", "skia", "cli"].flatMap((folder) => {
-    const manifest = decodeManifest(readFileSync(resolve(packages, folder, "package.json"), "utf8"))
-    return Object.entries(manifest.exports).map(([subpath, target]) => [
-      manifest.name + subpath.slice(1),
-      [resolve(packages, folder, target)],
-    ])
-  }),
+  ["shapes", "core", "effects", "geometry", "kit", "motion", "rigging", "runtime", "speech", "skia", "cli"].flatMap(
+    (folder) => {
+      const manifest = decodeManifest(readFileSync(resolve(packages, folder, "package.json"), "utf8"))
+      return Object.entries(manifest.exports).map(([subpath, target]) => [
+        manifest.name + subpath.slice(1),
+        [resolve(packages, folder, target)],
+      ])
+    },
+  ),
 )
 
 export default defineConfig({

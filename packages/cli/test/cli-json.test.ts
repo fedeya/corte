@@ -1035,7 +1035,17 @@ describe.concurrent("the CLI answers in JSON", { timeout: 60_000 }, () => {
         expect([size.getUint32(16), size.getUint32(20)]).toEqual([76 * 7, 36 * 7])
         // Through a fade and an overlay, as a film composes them: each shot's view, and the badge over the second.
         const fade = yield* corte(root, ["inspect", "packages/cli/test/fixtures/film.ts", "--at", "9", "--json"])
-        expect(fade.answer).toMatchObject({ views: [{ view: "Red" }, { view: "Blue" }, { view: "Badge" }] })
+        expect(fade.answer).toMatchObject({
+          frame: 9,
+          time: 0.9,
+          scene: { width: 40, height: 20 },
+          layout: expect.arrayContaining([
+            expect.objectContaining({ kind: "Rect", box: { left: 0, top: 0, right: 40, bottom: 20 } }),
+          ]),
+          views: [{ view: "Red" }, { view: "Blue" }, { view: "Badge" }],
+        })
+        expect(fade.answer).not.toHaveProperty("errors")
+        expect(fade.answer).not.toHaveProperty("views.0.instance")
         // A view the frame doesn't draw names those it does.
         const foot = yield* shot("5", "--focus", "Hand,Foot")
         expect(foot.code).not.toBe(0)

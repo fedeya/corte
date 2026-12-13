@@ -273,7 +273,7 @@ interface Before {
 
 /** What's wrong with one frame's picture, before it's gathered over frames. */
 const pictureOf = (
-  laid: ReadonlyArray<Inspect.Laid>,
+  laid: ReadonlyArray<Movie.InspectedNode>,
   layout: Layout.Laid,
   before: Before,
   frame: Box,
@@ -292,7 +292,10 @@ const layoutCodes = {
  * What layout found, where it put each node it names. A child that runs past its group is reported
  * by what of it shows there: nothing when a clip, a mask or a fade hides what runs past.
  */
-const layoutOf = (laid: ReadonlyArray<Inspect.Laid>, { errors, findings }: Layout.Laid): ReadonlyArray<Found> => {
+const layoutOf = (
+  laid: ReadonlyArray<Movie.InspectedNode>,
+  { errors, findings }: Layout.Laid,
+): ReadonlyArray<Found> => {
   if (errors.length === 0 && findings.length === 0) return []
   const byNode = new Map(laid.map((entry) => [entry.node, entry]))
   const nowhere = { left: 0, top: 0, right: 0, bottom: 0 }
@@ -337,7 +340,7 @@ const layoutOf = (laid: ReadonlyArray<Inspect.Laid>, { errors, findings }: Layou
 
 /** What's wrong with what a frame draws, node by node. */
 const drawingOf = (
-  laid: ReadonlyArray<Inspect.Laid>,
+  laid: ReadonlyArray<Movie.InspectedNode>,
   before: Before,
   frame: Box,
   safe: Box | undefined,
@@ -378,7 +381,7 @@ const drawingOf = (
     if (text === undefined) return []
     const quoted = JSON.stringify(text.text.length > 40 ? `${text.text.slice(0, 39)}…` : text.text)
     const found: Array<Found> = []
-    if (!text.fits) {
+    if (text.fits === false) {
       found.push({
         code: "text_overflow",
         severity: "error",
@@ -950,7 +953,7 @@ export const check = Effect.fnUntraced(function* <E>(prepared: Film.Prepared<E>,
             // An undeclared name is found below.
             Effect.orElseSucceed(() => undefined),
           )
-    const laid = Inspect.layout(built.value, assets.fonts, sizes)
+    const laid = Inspect.nodes(layout, assets.fonts)
     // Text with no font is found in the picture, below, where the layout reaches it. Where it doesn't,
     // as text the layout passes by because it can't show, the render still stops on it: it's broken.
     const unreached =

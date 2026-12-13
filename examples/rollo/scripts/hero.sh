@@ -12,7 +12,7 @@ for loop in "Hero:stage" "HeroKnown:known"; do
   file=${loop%%:*}
   name=${loop#*:}
   bun run corte render "examples/rollo/reel/$file.ts" --silent --output "$out/$name.mp4" --json 2>&1 | tail -1 | cut -c1-60
-  bun run corte render "examples/rollo/reel/tall/$file.ts" --silent --output "$out/$name-tall.mp4" --json 2>&1 | tail -1 | cut -c1-60
+  bun run corte render "examples/rollo/reel/$file.ts" --input examples/rollo/reel/tall.json --silent --output "$out/$name-tall.mp4" --json 2>&1 | tail -1 | cut -c1-60
   for kind in ":1440:1050" "-tall:720:1280"; do
     suffix=${kind%%:*}
     size=${kind#*:}

@@ -69,6 +69,7 @@
     "./Tempo": "./src/Tempo.ts",
     "./Text": "./src/Text.ts",
     "./Transition": "./src/Transition.ts",
+    "./Typography": "./src/Typography.ts",
     "./Video": "./src/Video.ts",
     "./VideoUI": "./src/VideoUI.ts"
   },

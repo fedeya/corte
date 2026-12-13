@@ -1,5 +1,5 @@
 import { describe, expect, it } from "@effect/vitest"
-import { Duration, Effect, Option, pipe, Schema } from "effect"
+import { Duration, Effect, Layer, Option, pipe, Schema } from "effect"
 import { Component } from "effect/ui"
 import { defaultFont } from "../../../examples/hello-video/settings.ts"
 import { Cut, Film, Mix, Moment, Sound, Tempo, Transition, Video } from "corte-video"
@@ -37,7 +37,7 @@ const Blue = Video.view({
     ),
 })
 
-const prepare = <Props, E>(film: Film.Film<Props, E>) => Film.prepare(film, undefined)
+const prepare = <E>(film: Film.Film<Film.NoProps, E>) => Film.prepare(film)
 
 describe("Film.make", () => {
   it.effect("draws each frame from the shot on screen, blending two over a transition centred on their cut", () =>
@@ -332,6 +332,114 @@ describe("Film.make", () => {
       expect((yield* Film.prepare(Film.make(options), { seconds: 0.5 })).video.durationInFrames).toBe(5)
     }).pipe(Effect.provide(services)),
   )
+
+  it.effect("uses decoded defaults and each input's rate for both the timeline and nested frames", () =>
+    Effect.gen(function* () {
+      const calls: Array<string> = []
+      const layer = Layer.effectDiscard(Effect.sync(() => calls.push("provide")))
+      const film = Film.make({
+        props: Schema.Struct({
+          rate: Schema.FiniteFromString.pipe(Schema.withDecodingDefaultKey(Effect.succeed("24"))),
+        }),
+        video: ({ rate }) => {
+          calls.push("format")
+          return { width: rate * 2, height: 20, fps: rate }
+        },
+        defaultFont,
+        timeline: ({ rate }) => {
+          calls.push("timeline")
+          return Effect.gen(function* () {
+            yield* Film.nest("flash", Film.shot(Red, { length: "2 frames" }), { size: { width: 40, height: 20 } })
+            yield* Film.shot(Red, { key: String(rate), length: "1 second" })
+            yield* Film.shot(Blue, { length: "1 frame" })
+          })
+        },
+      }).pipe(Film.provide(layer), Film.entry)
+      expect(yield* Film.format(film)).toEqual({ width: 48, height: 20, fps: 24 })
+      expect(calls).toEqual(["format"])
+      const props = yield* Film.decodeInput(film, { rate: "29" })
+      expect(props).toEqual({ rate: 29 })
+      for (const rate of [24, 29]) {
+        calls.length = 0
+        const prepared = yield* rate === 24 ? Film.prepare(film) : Film.prepare(film, props)
+        expect(calls).toEqual(["format", "provide", "timeline"])
+        expect(prepared.video).toEqual({ width: rate * 2, height: 20, fps: rate, durationInFrames: rate + 1 })
+        expect(prepared.shots[0]?.key).toBe(String(rate))
+        expect((yield* Film.nestOf(prepared, "flash")).video).toMatchObject({ fps: rate, durationInFrames: 2 })
+      }
+    }).pipe(Effect.provide(services)),
+  )
+
+  it.effect("checks props before computing the format and the format before acquiring services", () =>
+    Effect.gen(function* () {
+      const calls: Array<string> = []
+      const film = Film.make({
+        props: Schema.Struct({ width: Schema.Finite }),
+        video: ({ width }) => {
+          calls.push("format")
+          return { ...video, width }
+        },
+        timeline: () => {
+          calls.push("timeline")
+          return Film.shot(Red, { length: "1 second" })
+        },
+      }).pipe(Film.provide(Layer.effectDiscard(Effect.sync(() => calls.push("provide")))), Film.entry)
+      expect((yield* Effect.flip(Film.format(film, { width: Number.NaN })))._tag).toBe("SchemaError")
+      expect(calls).toEqual([])
+      expect((yield* Effect.flip(Film.prepare(film, { width: 0 })))._tag).toBe("SchemaError")
+      expect(calls).toEqual(["format"])
+    }).pipe(Effect.provide(services)),
+  )
+
+  it.effect("distinguishes an omitted input from an explicitly decoded undefined", () =>
+    Effect.gen(function* () {
+      const film = Film.make({
+        props: Schema.UndefinedOr(Schema.Struct({})),
+        video: (input) => ({ ...video, width: input === undefined ? 20 : 40 }),
+        timeline: () => Film.shot(Red, { length: "1 second" }),
+      })
+      expect((yield* Film.format(film)).width).toBe(40)
+      expect((yield* Film.format(film, undefined)).width).toBe(20)
+    }),
+  )
+
+  it("requires decoded props unless every possible film accepts an empty input", () => {
+    const timeline = () => Film.shot(Red, { length: "1 second" })
+    const rate = Schema.FiniteFromString
+    const required = Film.make({ video, props: Schema.Struct({ rate }), timeline }).pipe(
+      Film.provide(Layer.empty),
+      Film.entry,
+    )
+    const preset = Film.make({
+      video,
+      props: Schema.Struct({ rate: rate.pipe(Schema.withDecodingDefaultKey(Effect.succeed("24"))) }),
+      timeline,
+    }).pipe(Film.entry)
+    const check = (flag: boolean) => {
+      // @ts-expect-error A required input cannot stand in for a film with defaults.
+      const other: typeof preset = required
+      const stage = { ...video, floor: 10 }
+      // @ts-expect-error A stored format may only give width, height and fps.
+      Film.make({ video: stage, timeline })
+      // @ts-expect-error A computed format also rejects extra keys.
+      Film.make({ props: required.props, video: ({ rate }) => ({ ...video, rate }), timeline })
+      // @ts-expect-error A computed format cannot set the timeline's duration.
+      Film.make({ props: required.props, video: () => ({ ...video, durationInFrames: 24 }), timeline })
+      return [
+        other,
+        // @ts-expect-error The input is required even through provide and entry.
+        Film.prepare(required),
+        // @ts-expect-error Either film may need props.
+        Film.format(flag ? required : preset),
+        // @ts-expect-error Preparation needs the same props as inspection.
+        Film.prepare(flag ? required : preset),
+        // @ts-expect-error Encoded strings must go through decodeInput first.
+        Film.format(required, { rate: "24" }),
+        Film.format(flag ? required : preset, { rate: 24 }),
+      ]
+    }
+    expect(typeof check).toBe("function")
+  })
 
   it.effect("takes props for its timeline from the film's input", () =>
     Effect.gen(function* () {

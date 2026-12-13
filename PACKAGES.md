@@ -7,8 +7,9 @@ chooses how the worker reacts. Those decisions belong in different places.
 | Who owns the decision | What to put there | What it can depend on |
 | --- | --- | --- |
 | Runtime | Cache location, trace names, audio codecs, resampling, model downloads and ONNX sessions | Platform and Effect, with no dependency on other corte packages |
-| Core | What a shot means, what the renderer can draw or play, and how to prepare and sample it | Runtime, platform and format adapters |
-| A discipline | A reusable technique, such as solving a chain of joints for a target | Public Core modules and explicit, acyclic dependencies on other disciplines. Speech also uses Runtime for provider I/O and audio. |
+| [Shapes](packages/shapes) | Shared path commands, curve math and mesh constraints | Effect Schema and SVG parsing |
+| Core | What a shot means, what the renderer can draw or play, and how to prepare and sample it | Runtime, Shapes, engine code, platform and format adapters |
+| A discipline | A reusable technique, such as solving a chain of joints for a target | Public Core modules and explicit, acyclic dependencies on other disciplines. Geometry also uses Shapes and Speech uses Runtime. |
 | [Kit](packages/kit) | An editable creative choice, such as a particular walk, radio sound or title reveal | Public Core and discipline modules |
 | The film | The performance, content and timing of this shot | Any public module |
 | Analysis, Director, Studio and [CLI](packages/cli) | Inspecting the result, choosing a direction, editing and running commands | The film and engine. The engine runs without them. |
@@ -39,10 +40,21 @@ Some modules contain both a contract and uses of it.
 | Speech | [Speech](packages/speech/src/speech.ts), [ElevenLabs](packages/speech/src/eleven-labs.ts) | Core places lines and consumes takes. Speech owns model preparation, transcription and provider adapters. |
 | Media | [Assets](packages/core/src/render/assets.ts), [Footage](packages/core/src/footage.ts), [GoogleFonts](packages/core/src/google-fonts.ts) | Core binds resources and samples clips. Assets owns format and provider integrations. Vision derives data such as masks or tracks from media. |
 | Rendering | [Movie](packages/core/src/render/movie.ts), [Rasterizer](packages/core/src/render/rasterizer.ts), [Skia](packages/skia/src/index.ts) | Core exports a film and defines the rasterizer contract. Skia implements it. Rendering never starts the CLI. |
-| Kit | [Foley](packages/kit/src/foley.ts), [Futz](packages/kit/src/futz.ts), [Look](packages/kit/src/look.ts) | A film can write each recipe with the same public modules. |
+| Kit | [Foley](packages/kit/src/foley.ts), [Futz](packages/kit/src/futz.ts), [Look](packages/kit/src/look.ts), [Typography](packages/kit/src/typography.ts) | A film can write each recipe with the same public modules. |
 
 ## How the packages fit together
 
+Only the published package combines contributions to [Path](packages/corte/src/Path.ts),
+[Space](packages/corte/src/Space.ts), [Speech](packages/corte/src/Speech.ts) and [Transition](packages/corte/src/Transition.ts).
+Each direct import and the root namespace use the same entry point. Inside the workspace,
+import each symbol from the package that implements it.
+
+- **Shapes** is private to Core and Geometry. Both need the same
+  [commands](packages/shapes/src/commands.ts), [SVG parser](packages/shapes/src/svg-path.ts)
+  and [curve math](packages/shapes/src/curves.ts) for drawing and measurement.
+  [Grid](packages/shapes/src/grid.ts) and [Solids](packages/shapes/src/solids.ts) keep
+  vertex limits and subdivision defaults together. Shapes knows nothing about the
+  scene, the renderer or the component tree.
 - **Motion** owns the camera plan, its moves, their order and their timing curves.
   The [camera element](packages/core/src/effect-ui/elements.ts) asks for a framing
   at the current time. [Layout](packages/core/src/render/framing.ts) resolves
@@ -55,21 +67,20 @@ Some modules contain both a contract and uses of it.
 - **Geometry** builds boxes, planes, solids of revolution, extrusions, tubes and
   sweeps. It owns polygon triangulation and supplies the mesh builders for
   `Space.view` and `Space.tags`. Core's [Space](packages/core/src/space.ts)
-  defines the serializable shapes and meshes, resolves solid text with the
+  describes a world of shapes and meshes, resolves solid text with the
   film's fonts and combines parts with the renderer's transforms and surface
   rules. Geometry also measures, samples, trims and warps paths and distributes
-  points. It re-exports Core's [Path](packages/core/src/path.ts) command constructors,
+  points. Core's [Path](packages/core/src/path.ts) owns command constructors,
   schemas and operations on filled regions. Boolean operations and offsets retain
   the native curves between calls. Both `Points.inside` and `Points.scatter` use
   `Path.membership` to test a batch of points in one call. [Drawing](packages/core/src/effect-ui/elements.ts)
   uses the SVG data directly and [text](packages/core/src/text.ts) uses regions.
 - **Effects** builds the six classic transitions with Core's
-  [Transition](packages/core/src/transition.ts) factory and re-exports it alongside
-  them. Core owns the six built-in layer filters and decodes their
+  [Transition](packages/core/src/transition.ts) factory. Core owns the six built-in layer filters and decodes their
   [native operations](packages/core/src/internal/filters.ts) from a saved scene.
   A filter built with public pixel operations belongs in Effects. A recipe
   such as [Look.grain](packages/kit/src/look.ts) can use Core's filters directly.
-- **Speech** exposes two contracts from Core’s [Speech](packages/core/src/speech/speech.ts) module. A
+- **Core** contributes two contracts to [Speech](packages/core/src/speech/speech.ts). A
   [Voice](packages/core/src/speech/voice.ts) places lines in film time. A `Speech.Sound` is
   the audio that `Movie.listen` sends for transcription. Core measures and trims takes and
   reports the voice, lines and original cause when a cast fails. Speech owns
