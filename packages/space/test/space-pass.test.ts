@@ -472,9 +472,9 @@ it.effect.skipIf(!spaceReady)(
 
 it.effect.skipIf(!spaceReady)("edits the full reflection on glass while preserving the view through it", () =>
   Effect.gen(function* () {
-    const render = (opacity: number, wgsl?: string) =>
+    const render = (transmission: number, wgsl?: string, opacity = 1) =>
       Effect.gen(function* () {
-        const glass = Space.tags.plane.material({ color: "black", opacity, coat: {} })
+        const glass = Space.tags.plane.material({ color: "white", transmission, roughness: 0, opacity, coat: {} })
         const edit =
           wgsl === undefined
             ? undefined
@@ -494,15 +494,16 @@ it.effect.skipIf(!spaceReady)("edits the full reflection on glass while preservi
         const frame = yield* (yield* skiaOver(film.assets)).look(yield* film.sceneAt(Film.FrameIndex.make(0)))
         return frame.at(48, 48)
       })
-    for (const opacity of [0.25, 0]) {
-      const original = yield* render(opacity)
+    expect(yield* render(1, undefined, 0)).toEqual([255, 0, 0])
+    for (const strength of [0.75, 1]) {
+      const original = yield* render(strength)
       const [through, , reflection = 0] = original
       expect(through).toBeGreaterThan(0)
-      if (opacity > 0) expect(through).toBeLessThan(255)
+      expect(through).toBeLessThan(255)
       expect(reflection).toBeGreaterThan(0)
-      expect(yield* render(opacity, "pixel *= 1.0;")).toEqual(original)
-      expect(yield* render(opacity, "pixel = vec3f(0.0);")).toEqual([through, 0, 0])
-      expect(yield* render(opacity, "pixel = pixel.rbg;")).toEqual([through, reflection, 0])
+      expect(yield* render(strength, "pixel *= 1.0;")).toEqual(original)
+      expect(yield* render(strength, "pixel = vec3f(0.0);")).toEqual([through, 0, 0])
+      expect(yield* render(strength, "pixel = pixel.rbg;")).toEqual([through, reflection, 0])
     }
   }).pipe(Effect.provide(services)),
 )

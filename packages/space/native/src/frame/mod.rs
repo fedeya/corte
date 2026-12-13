@@ -193,7 +193,7 @@ enum Step<'a> {
     Outline,
     /// The clear things, back to front, over the image: sample by sample into these and averaged
     /// into it, or straight onto it.
-    Clear(Option<&'a wgpu::TextureView>),
+    Clear { samples: Option<&'a wgpu::TextureView>, transmission: bool },
     /// One authored effect on the main camera's assembled image.
     Film(&'a wgpu::RenderPipeline, &'a wgpu::BindGroup, program::Reads),
     /// Rays from the sun.
@@ -214,7 +214,7 @@ fn plan<'a>(mut passes: Vec<Step<'a>>, samples: u32, outline: bool, exposures: u
         let mut before = None;
         for (at, pass) in passes.iter().enumerate().rev() {
             match pass {
-                Step::Occlusion | Step::Outline | Step::Focus => depth = true,
+                Step::Clear { transmission: true, .. } | Step::Occlusion | Step::Outline | Step::Focus => depth = true,
                 Step::CompositeSamples(_) if outline => depth = true,
                 Step::Rays | Step::Film(_, _, program::Reads::Normal) => {},
                 Step::Film(_, _, program::Reads::Depth) => depth = true,
@@ -261,7 +261,7 @@ fn steps<'a>(scene: &'a Scene, targets: &'a Targets, first: bool, exposures: u32
         }
     }
     if clears {
-        steps.push(Step::Clear(clear_samples));
+        steps.push(Step::Clear { samples: clear_samples, transmission: scene.clears.batches.iter().any(|batch| batch.transmits) });
     }
     for call in scene.calls {
         if let program::Pipeline::Post(pipeline, reads) = &call.program.pipeline {
@@ -296,7 +296,7 @@ fn run(scene: &Scene, view: &View, targets: &Targets, encoder: &mut wgpu::Comman
             Step::Composite => passes.composite.run(&post, encoder, many),
             Step::CompositeSamples(samples) => passes.composite.run_samples(&post, encoder, samples),
             Step::Outline => passes.outline.run(&post, encoder, &mut current),
-            Step::Clear(samples) => passes.clear.run(scene, view, targets, encoder, many, samples, current)?,
+            Step::Clear { samples, .. } => passes.clear.run(scene, view, targets, encoder, many, samples, current)?,
             Step::Film(pipeline, inputs, _) => post.film(encoder, &mut current, pipeline, inputs),
             Step::Rays => passes.rays.run(&post, encoder, &mut current),
             Step::Focus => passes.focus.run(&post, encoder, &mut current),

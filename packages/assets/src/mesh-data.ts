@@ -19,6 +19,9 @@ interface Material {
   readonly coat?: { readonly strength: number; readonly roughness?: number }
   readonly emission?: number
   readonly opacity?: number
+  readonly transmission?: number
+  readonly ior?: number
+  readonly thickness?: number
 }
 
 export interface Surface {

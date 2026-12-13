@@ -1,5 +1,5 @@
 import * as M from "./math.ts"
-import { bindingOf, pieceOf, materialOver, runsOf } from "./surfaces.ts"
+import { bindingOf, pieceOf, materialOver, runsOf, finishOf } from "./surfaces.ts"
 import * as Groups from "./groups.ts"
 import * as V from "@corte/runtime/Vector"
 import * as Pass from "./pass.ts"
@@ -155,6 +155,7 @@ interface Piece {
   readonly material?: Material
   readonly baseColor: V.Vec
   readonly texture: number
+  readonly thicknessTransform?: M.Affine
   readonly pictured: number
   readonly normalMap: number
   readonly blend: boolean
@@ -487,17 +488,19 @@ const prepare = (
       // and the shadow maps unless the author explicitly enables casting.
       const blends = call && pictures.programs.get(call.name)?.definition.composite?.alpha === "blend"
       const matte = material?.matte === true
-      // The surface's pictures are read for what the thing doesn't say itself, times the surface's
-      // own numbers, 1 unsaid; a matte thing reads no roughness or metalness.
-      const unsaid = (read: number, said: unknown) => (said === undefined ? read : 0)
+      const { shiny, roughness, metalness, transmission, ior, thickness, metallicMap, roughnessMap } = finishOf(
+        outer,
+        material,
+        (piece.pictured & Finish.metalness) !== 0,
+        !!call,
+      )
       const reads =
         piece.pictured &
-        (matte ? Finish.coat | Finish.coatRoughness : ~0) &
-        (unsaid(Finish.roughness, outer?.roughness) |
-          unsaid(Finish.metalness, outer?.metalness) |
-          unsaid(Finish.coat, outer?.coat?.strength) |
-          unsaid(Finish.coatRoughness, outer?.coat?.roughness))
-      const finished = reads & (Finish.roughness | Finish.metalness)
+        ((roughnessMap ? Finish.roughness : 0) |
+          (metallicMap ? Finish.metalness : 0) |
+          (outer?.coat?.strength === undefined ? Finish.coat : 0) |
+          (outer?.coat?.roughness === undefined ? Finish.coatRoughness : 0))
+      const baked = outer?.thickness === undefined ? piece.thicknessTransform : undefined
       // The thing's normal map over the surface's own, tilting its normals as much as its
       // material says: the surface's depth was its own map's, so the thing's map takes only what
       // the thing says. Nothing tilts an unlit thing, which no light shades. Past a thousand the
@@ -513,25 +516,40 @@ const prepare = (
         const m = (index: number) => matrix[index] ?? 0
         const n = (index: number) => normal[index] ?? 0
         const opacity = (material?.opacity ?? 1) * paint.opacity
-        const translucent = opacity < 1 || piece.blend
-        const clear = translucent || !!blends
-        const shiny =
-          !matte &&
-          (finished !== 0 ||
-            paint.opacity < 1 ||
-            (material !== undefined &&
-              (material.roughness !== undefined || material.metalness !== undefined || translucent)))
-        const roughness = !shiny
-          ? 1
-          : reads & Finish.roughness
-            ? (material?.roughness ?? 1)
-            : (material?.roughness ?? 0.5)
-        const metalness = !shiny
-          ? 0
-          : reads & Finish.metalness
-            ? (material?.metalness ?? 1)
-            : (material?.metalness ?? 0)
-        const casts = thing.shadow ?? (!blends && opacity >= 0.5)
+        const clear = opacity < 1 || piece.blend || !!blends || transmission > 0
+        // Positive values carry a dielectric index. A transmitting row points into the
+        // same per-sample palette as skinning and deformation, beyond the matte sentinel.
+        let optics = shiny ? ior : matte && shader !== 0 ? -1 : 0
+        if (transmission > 0 && (opacity > 0 || shader !== 0)) {
+          optics = -2 - frame.palette.length / 16
+          // The cofactor rows are |det| times the inverse transpose. Convert distances
+          // along the actual refracted direction, including unequal scales and shear.
+          const opticalPlacement = baked ? M.compose(matrix, baked) : matrix
+          const axes = baked ? M.normalsOf(opticalPlacement).normal : normal
+          const a = (i: number) => axes[i] ?? 0
+          const det = Math.abs(
+            (opticalPlacement[0] ?? 0) * a(0) + (opticalPlacement[1] ?? 0) * a(1) + (opticalPlacement[2] ?? 0) * a(2),
+          )
+          frame.palette.push(
+            a(0),
+            a(1),
+            a(2),
+            0,
+            a(3),
+            a(4),
+            a(5),
+            0,
+            a(6),
+            a(7),
+            a(8),
+            0,
+            transmission,
+            ior,
+            thickness * det,
+            0,
+          )
+        }
+        const casts = thing.shadow ?? (!blends && transmission === 0 && opacity >= 0.5)
         frame.place(
           {
             mesh: piece.index,
@@ -562,7 +580,7 @@ const prepare = (
             toon: material?.toon ?? 0,
             skin: base,
             relief: tilt,
-            shiny: shiny ? 1 : matte && shader !== 0 ? -1 : 0,
+            optics,
             unlit: mode,
           },
           matrix,
@@ -1248,6 +1266,7 @@ export const stage = Effect.fnUntraced(function* (
         corners,
         texture,
         pictured,
+        ...(run.thicknessTransform === undefined ? {} : { thicknessTransform: run.thicknessTransform }),
         normalMap,
         blend: alpha === "blend",
         glows: glow !== undefined,

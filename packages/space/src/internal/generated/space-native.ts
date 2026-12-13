@@ -226,8 +226,8 @@ export interface Instance {
   readonly skin: number
   /** How much its normal map tilts its normals: 0 without one. */
   readonly relief: number
-  /** 1 when it's shiny at all, and 1 when no light shades it. */
-  readonly shiny: number
+  /** Dielectric index, 0 for unspecified, -1 for matte, or -2 minus the glass palette index. */
+  readonly optics: number
   /** Twice the selection layer plus the unlit bit. */
   readonly unlit: number
 }
@@ -257,6 +257,6 @@ export const writeInstance = (rows: Float32Array, index: number, instance: Insta
   rows[at + 36] = instance.toon
   rows[at + 37] = instance.skin
   rows[at + 38] = instance.relief
-  rows[at + 39] = instance.shiny
+  rows[at + 39] = instance.optics
   rows[at + 40] = instance.unlit
 }

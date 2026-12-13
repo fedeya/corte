@@ -5,6 +5,9 @@ import {
   KHRMaterialsClearcoat,
   KHRMaterialsEmissiveStrength,
   KHRMaterialsUnlit,
+  KHRMaterialsIOR,
+  KHRMaterialsVolume,
+  KHRMaterialsTransmission,
 } from "@gltf-transform/extensions"
 import { Effect } from "effect"
 import { Space } from "corte-video"
@@ -163,5 +166,27 @@ it.effect("turns a mirrored node's triangles back, so they face as its normals d
     const plain = (document: Document) => [document.createMaterial("Card")]
     expect(facing(yield* model(plain))).toEqual([true, true])
     expect(facing(yield* model(plain, { mirrored: true }))).toEqual([true, true])
+  }),
+)
+
+it.effect("keeps glTF dielectric optics distinct from alpha coverage", () =>
+  Effect.gen(function* () {
+    const mesh = yield* model((doc) => [
+      doc
+        .createMaterial("Visor")
+        .setMetallicFactor(0)
+        .setAlphaMode("BLEND")
+        .setBaseColorFactor([1, 1, 1, 0.4])
+        .setExtension("KHR_materials_ior", doc.createExtension(KHRMaterialsIOR).createIOR().setIOR(1.33))
+        .setExtension(
+          "KHR_materials_volume",
+          doc.createExtension(KHRMaterialsVolume).createVolume().setThicknessFactor(0.2),
+        )
+        .setExtension(
+          "KHR_materials_transmission",
+          doc.createExtension(KHRMaterialsTransmission).createTransmission().setTransmissionFactor(0.8),
+        ),
+    ])
+    expect(mesh.surfaces?.[0]?.material).toMatchObject({ opacity: 0.4, transmission: 0.8, ior: 1.33, thickness: 0.2 })
   }),
 )

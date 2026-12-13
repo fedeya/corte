@@ -220,6 +220,7 @@ impl Targets {
             })
             .collect();
         let many = size.samples > 1;
+        let image = drawn | wgpu::TextureUsages::COPY_SRC | wgpu::TextureUsages::COPY_DST;
         let drawn_normal = view(sampled("normal samples", NORMAL, drawn));
         let drawn_depth = view(sampled("depth samples", DEPTH_VIEW, drawn));
         let (normal, depth_view) = if many {
@@ -240,11 +241,11 @@ impl Targets {
             occlusion: view(target("occlusion", w, h, 1, SINGLE, drawn)),
             views: (0..size.views).map(|_| view(target("camera image", w, h, 1, COLOR, drawn))).collect(),
             depths: (0..size.depths).map(|_| view(target("camera depth", w, h, 1, wgpu::TextureFormat::Rg32Float, drawn))).collect(),
-            images: [view(target("image a", w, h, 1, COLOR, drawn)), view(target("image b", w, h, 1, COLOR, drawn))],
+            images: [view(target("image a", w, h, 1, COLOR, image)), view(target("image b", w, h, 1, COLOR, image))],
             tiles: view(target("tiles", tiles_w, tiles_h, 1, SINGLE, drawn)),
             reach: view(target("reach", tiles_w, tiles_h, 1, SINGLE, drawn)),
             glow: [view(target("glow a", glow_w, glow_h, 1, COLOR, drawn)), view(target("glow b", glow_w, glow_h, 1, COLOR, drawn))],
-            picture: view(target("picture", size.width, size.height, 1, COLOR, drawn)),
+            picture: view(target("picture", size.width, size.height, 1, COLOR, image)),
             sun: view(target("sun", size.shadow, size.shadow, 1, DEPTH, drawn)),
             spots: spots.create_view(&wgpu::TextureViewDescriptor { dimension: Some(wgpu::TextureViewDimension::D2Array), ..Default::default() }),
             spot_layers,

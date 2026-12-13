@@ -618,7 +618,7 @@ export const rod = (a: Space.Vec3, b: Space.Vec3) =>
 
 ### Materials
 
-Without a `material`, a thing is matte, like clay, unless it's a model whose file says what it's made of (see [Models from files](#models-from-files)). Given `roughness` or `metalness`, or glass's `opacity`, it reflects the sky and the lights; a `coat` reflects them over whatever is under it, matte included:
+Without a `material`, a thing is matte, like clay, unless it's a model whose file says what it's made of (see [Models from files](#models-from-files)). Given `roughness`, `metalness`, `ior` or transmission, it reflects the sky and the lights; a `coat` reflects them over whatever is under it, matte included:
 
 ```ts
 import { Space } from "corte-video"
@@ -626,7 +626,7 @@ import { Space } from "corte-video"
 export const samples = Space.tags.group(
   Space.tags.sphere.position([-3, 1, 0]).material({ color: "#E6E9EE", roughness: 0.15, metalness: 1 }),
   Space.tags.box.position([-1, 0.5, 0]).material({ color: "#E8574A", roughness: 0.45 }),
-  Space.tags.sphere.position([1, 1, 0]).material({ color: "#BFE6FF", roughness: 0.05, opacity: 0.2 }),
+  Space.tags.sphere.position([1, 1, 0]).material({ color: "#BFE6FF", roughness: 0.05, transmission: 1, thickness: 0.4 }),
   Space.tags.box.position([3, 0.5, 0]).material({ color: "#4AF2FF", emission: 4 }),
   Space.tags.sphere.position([5, 1, 0]).material({ toon: 3 }),
   Space.tags.sphere.position([7, 1, 0]).material({ color: "#B0102A", roughness: 0.5, metalness: 0.8, coat: {} }),
@@ -639,13 +639,36 @@ export const samples = Space.tags.group(
 | `roughness` | From 0, a mirror, to 1, chalk. 0.5 by default once it shines |
 | `metalness` | From 0 to 1. Metal reflects in its own color |
 | `emission` | Glows in its own color, or in the one a model's part glows in. Above 1 it blooms, with `bloom` on |
-| `opacity` | Below 1 it's glass |
+| `opacity` | Coverage, 0 to 1. Fades the whole surface including reflections. Defaults to 1 |
+| `transmission` | How much of the nonmetallic base lets light through, 0 to 1. Defaults to 0 |
+| `ior` | Index of refraction, at least 1. Affects dielectric reflections even on opaque surfaces. Defaults to 1.5 |
+| `thickness` | Distance traveled along the bent ray in local mesh units. Defaults to 0 for a thin sheet |
 | `matte` | Matte as clay whatever else says it shines, under whatever coat it has: takes a model's part back to it |
 | `coat` | A clear coat on top, as lacquer or varnish: a sharp glint and the sky reflected over whatever is under it, more at a glancing angle. `roughness` is the coat's own, 0.03 by default; `strength`, from 0 to 1, how much coat, 1 by default |
 | `toon` | Light in this many hard bands |
 | `unlit` | Shows its color and texture exactly, ignoring every light: a screen, a sign, a sprite |
 | `doubleSided` | Both sides of its triangles drawn: a leaf or a flag seen from behind. `false` only the side they face. By default as its mesh says: planes, open sweeps and OBJ files both, a glTF model's parts as their materials say, other meshes one |
 | `normalScale` | How much the thing's normal map tilts its light (see Normal maps): 1 by default, 0 flat, 2 twice as deep, below 0 ridges turned into grooves |
+
+#### Glass, refraction and fading
+
+To migrate a pane previously drawn with `opacity: 0.2`, start with `transmission: 0.8` and leave opacity at one. The new material keeps its reflections while transmitting light. Fade it with `opacity` when it leaves the shot.
+
+```ts
+import { Space } from "corte-video"
+
+export const lens = (fade: number, frost: number) => Space.tags.sphere
+  .material({ color: "#E1F9FF", transmission: 1, ior: 1.5, thickness: 0.4 })
+  .material({ opacity: fade, roughness: frost })
+```
+
+The base color tints the transmitted light. Use white for colorless glass. A thin pane can reflect and blur. Give it thickness to displace the image based on its shaded normal and index. At index 1 the ray continues straight. The distance follows mesh placement, including unequal scales, and `Space.combine` carries a part's own thickness along with its geometry. Setting thickness on the resulting mesh uses its new local units. The renderer uses the supplied path length for one bend. It does not trace an exit surface or cast caustics.
+
+Each camera samples its own image in screen space, including the sky and earlier transparent surfaces drawn back to front. To bend a title or footage, put it on an unlit plane inside that world. A video layer underneath `h.space` is outside the camera image. Samples outside the frame or on a nearer solid fall back to the undisplaced pixel. Intersecting transparent meshes share the usual limits of sorting by surface center. Each transmitting surface needs a snapshot. It leaves solid depth, normals and masks untouched and casts a shadow only with `.shadow(true)`.
+
+Matte and unlit surfaces disable transmission. A fully metallic surface reflects instead. A shader's composite edits the surface light before the view through it is added. Use `corte frame --json` to check `optics` on the first shutter sample. It lists the inherited values before instance fades. Effective transmission accounts for uniform metalness and reports `"per pixel"` when a finish map or shader can vary it.
+
+For imported glTF materials, corte reads uniform transmission, IOR and thickness factors. Texture-driven transmission or thickness and volume attenuation are unsupported. Set an explicit material value to override a model. To restore it on a revised visor, use `.materials({ Visor: { transmission: undefined } })`. Zero turns transmission off.
 
 ### Programmable materials
 
@@ -678,7 +701,7 @@ Give each program a distinct name. A number becomes an `f32`, a fixed tuple of t
 - **Surface** also reads `input.viewDirection`, a unit vector toward the camera in world space. Change linear RGB `surface.color` and `surface.emission`, the world-space `surface.normal` after normal mapping, or `surface.metalness` and `surface.roughness`. The usual lighting, fog and post effects follow. An unlit material keeps its color and emission.
 - **Composite** runs after lighting, before fog. Use `composite: { alpha: "preserve", wgsl: "pixel *= vec3f(1.0, 0.8, 0.6);" }` to edit linear RGB while keeping material coverage, depth and casting. With `alpha: "blend"`, `pixel` starts as straight linear RGBA with alpha 1. Set its alpha to control coverage. The renderer multiplies by texture coverage and material and instance opacity, then blends back to front. Blended shaders leave solid depth, normals and masks untouched. They cast only with `.shadow(true)`, using the mesh and its cutout.
 
-A named input takes an `Assets.image`, pixels or a drawing sized with `Video.texture`, just like a material map. Use `"color"` to sample linear light and `"data"` for raw channel values. A program can use up to six inputs on the standard GPU layout. Each `sample_NAME(uv)` returns a `vec4f`. Fragment blocks use the same mip filtering as material maps. Vertex blocks read level zero because vertices have no screen-space derivatives. Reuse the same drawing on several surfaces. Each distinct combination of role and sampling gets its own input.
+A named input takes an `Assets.image`, pixels or a drawing sized with `Video.texture`, just like a material map. Use `"color"` to sample linear light and `"data"` for raw channel values. A surface program can use up to six inputs. Glass also binds three camera textures, leaving three to six inputs depending on the GPU. Each `sample_NAME(uv)` returns a `vec4f`. Fragment blocks use the same mip filtering as material maps. Vertex blocks read level zero because vertices have no screen-space derivatives. Reuse the same drawing on several surfaces. Each distinct combination of role and sampling gets its own input.
 
 ```ts
 import { Assets, Space } from "corte-video"
@@ -1072,7 +1095,7 @@ export const Spin = Video.view({
 
 Omit `size` to keep the file's coordinates. A positive, finite `size` scales the longest side to that many world units, centers the model on the y axis and rests it on the ground at y = 0.
 
-A glTF model is drawn as its materials say, each part of it apart: its own picture, how metal and how rough it is, its glow, its clear coat, how its picture's alpha shows, which sides of it are drawn, or unlit. A car's tires show their own picture and its body its own. Where its file keeps metal and roughness in a texture, they're read from it pixel by pixel, so rust on a bumper stays rough and the chrome around it shines; its lights glow in their own colors, as its emissive texture paints them, as bright as its `emissive_strength` says; a coat in a texture covers only where it says; and its normal maps lay its seams, rivets and vents on its parts, as deep as the file's `scale` says, while a thing's `normalMap` lays its own instead. A blended part is glass, as clear as its base color's alpha, and a cutout part has holes where its alpha is below its cutoff. A part is drawn on one side unless its material says both, as glTF has it, so a model whose faces point the wrong way shows holes it didn't in a viewer that ignores the rule: a thing's `material: { doubleSided: true }` draws every part of it on both sides, and `materials` just the parts of one name.
+A glTF model is drawn as its materials say, each part of it apart: its own picture, how metal and how rough it is, its glow, its clear coat, how its picture's alpha shows, which sides of it are drawn, or unlit. A car's tires show their own picture and its body its own. Where its file keeps metal and roughness in a texture, they're read from it pixel by pixel, so rust on a bumper stays rough and the chrome around it shines; its lights glow in their own colors, as its emissive texture paints them, as bright as its `emissive_strength` says; a coat in a texture covers only where it says; and its normal maps lay its seams, rivets and vents on its parts, as deep as the file's `scale` says, while a thing's `normalMap` lays its own instead. On a blended part, the base color's alpha sets coverage. A cutout part has holes where its alpha is below its cutoff. A glass part transmits light according to its transmission factor. A part is drawn on one side unless its material says both, as glTF has it, so a model whose faces point the wrong way shows holes it didn't in a viewer that ignores the rule: a thing's `material: { doubleSided: true }` draws every part of it on both sides, and `materials` just the parts of one name.
 
 A thing's own `material` goes over the model's, field by field, so `{ metalness: 1 }` makes all of it metal and keeps each part's roughness, and `{ matte: true }` takes a part back to matte clay. Its `materials` go over the parts of one name, as the file names its materials; a name the model doesn't have fails with an `InvalidPartError` that lists the names it has, and `Space.read` lists them before anything is drawn, in its mesh's `surfaces`:
 

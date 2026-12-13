@@ -14,7 +14,14 @@ import {
   PlatformIO,
   Primitive,
 } from "@gltf-transform/core"
-import { ALL_EXTENSIONS, type Clearcoat, type EmissiveStrength } from "@gltf-transform/extensions"
+import {
+  ALL_EXTENSIONS,
+  type Clearcoat,
+  type EmissiveStrength,
+  type IOR,
+  type Transmission,
+  type Volume,
+} from "@gltf-transform/extensions"
 import * as Effect from "effect/Effect"
 import * as Predicate from "effect/Predicate"
 import * as Result from "effect/Result"
@@ -571,7 +578,17 @@ const surfaceOf = (material: GltfMaterial, coordinates: boolean): Omit<Surface, 
       : laid(coat.getClearcoatRoughnessTexture(), coat.getClearcoatRoughnessTextureInfo(), coordinates)
   const coated = coat !== null && (coat.getClearcoatTexture() === null || coatMap !== undefined)
   const coatStrength = coated ? share(coat.getClearcoatFactor()) : 0
+  const transmission = material.getExtension<Transmission>("KHR_materials_transmission")
+  const volume = material.getExtension<Volume>("KHR_materials_volume")
+  const ior = material.getExtension<IOR>("KHR_materials_ior")?.getIOR()
+  // Read uniform optical properties only. A mapped factor is a multiplier,
+  // so applying it to the whole surface would turn opaque frames to glass.
   const made: NonNullable<Surface["material"]> = {
+    ...(ior !== undefined && ior >= 1 ? { ior } : {}),
+    ...(transmission?.getTransmissionTexture() === null
+      ? { transmission: share(transmission.getTransmissionFactor()) }
+      : {}),
+    ...(volume?.getThicknessTexture() === null ? { thickness: volume.getThicknessFactor() } : {}),
     ...(normalMap !== undefined && scale !== 1 ? { normalScale: scale } : {}),
     ...(material.getMetallicRoughnessTexture() === null || finish !== undefined
       ? { roughness: share(material.getRoughnessFactor()), metalness: share(material.getMetallicFactor()) }

@@ -118,8 +118,8 @@ laid_out! {
         skin: f32,
         /// How much its normal map tilts its normals: 0 without one.
         relief: f32,
-        /// 1 when it's shiny at all, and 1 when no light shades it.
-        shiny: f32,
+        /// Dielectric index, 0 for unspecified, -1 for matte, or -2 minus the glass palette index.
+        optics: f32,
         /// Twice the selection layer plus the unlit bit.
         unlit: f32,
     }

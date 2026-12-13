@@ -71,24 +71,26 @@ export const combine = (parts: ReadonlyArray<Part>): Mesh => {
     const sides = part.mesh.doubleSided === true
     const baseColor = part.color === undefined ? undefined : M.linear(part.color)
     // A coat the part says is the coat, as a thing's is: not scaled by its surfaces' coat maps.
+    const matrix = M.affine(part)
     const coat = part.material?.coat
     for (const { material: inner, ...whole } of own) {
-      const { coatMap, coatRoughnessMap, ...surface } = whole
+      const { coatMap, coatRoughnessMap, thicknessTransform, ...surface } = whole
       const maps = {
         ...(coatMap === undefined || coat?.strength !== undefined ? {} : { coatMap }),
         ...(coatRoughnessMap === undefined || coat?.roughness !== undefined ? {} : { coatRoughnessMap }),
       }
       const said = materialOver(part.material, inner)
       const material = said?.doubleSided !== undefined || sides === doubleSided ? said : { ...said, doubleSided: sides }
+      const prior = part.material?.thickness === undefined ? thicknessTransform : undefined
       surfaces.push({
         ...surface,
+        ...((material?.thickness ?? 0) > 0 ? { thicknessTransform: prior ? M.compose(matrix, prior) : matrix } : {}),
         ...maps,
         ...(baseColor === undefined ? {} : { baseColor }),
         ...(part.name === undefined ? {} : { name: part.name }),
         ...(material === undefined ? {} : { material }),
       })
     }
-    const matrix = M.affine(part)
     const { normal, mirrored } = M.normalsOf(matrix)
     const m = (index: number) => matrix[index] ?? 0
     const k = (index: number) => normal[index] ?? 0

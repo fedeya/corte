@@ -74,6 +74,8 @@ export interface Surface {
   /** What its file calls what it's made of, as `materials` names it: `"Tires"`, `"Paint"`. */
   readonly name?: string
   readonly material?: Material & { readonly shader?: never }
+  /** The three affine rows baked by `Space.combine` into this surface's local thickness. */
+  readonly thicknessTransform?: ReadonlyArray<number>
   /**
    * The material's base red, green and blue in linear light, white by default. A glTF supplies
    * the RGB of `baseColorFactor` here. Setting `color` replaces this factor and keeps the
@@ -112,8 +114,8 @@ export interface Surface {
   /**
    * What its picture's alpha does, as a glTF material's `alphaMode` says, a thing's own `texture`
    * included. `{ cutoff }`, from 0 to 1, cuts it out where its alpha is below it, as `"MASK"` and
-   * its `alphaCutoff` do: a leaf's outline, a fence's gaps. `"blend"` lets light through where its
-   * alpha is below 1, drawn over what's behind it as glass is, even at an `opacity` of 1, as
+   * its `alphaCutoff` do: a leaf's outline, a fence's gaps. `"blend"` multiplies coverage by the
+   * picture's alpha, even at an `opacity` of 1, as
    * `"BLEND"` does: a window's painted frame and its pane in one picture, a decal's soft edge.
    * `"opaque"` reads no alpha at all, as `"OPAQUE"` does, so a picture whose alpha holds something
    * else makes no holes. `{ cutoff: 0.5 }` by default.
@@ -283,7 +285,7 @@ export { Pose } from "./space/pose.ts"
 
 /**
  * What a thing is made of. Without one, it's matte, as chalk or clay, unless its mesh's surfaces
- * say otherwise, as a glTF model's do. Given `roughness` or `metalness`, or below full `opacity`,
+ * say otherwise, as a glTF model's do. Given `roughness`, `metalness`, `ior` or transmission,
  * it shines, and reflects the sky around it, sharp when smooth and soft when rough; without them
  * it stays matte under its glow, toon bands or coat.
  *
@@ -314,11 +316,31 @@ export const Material = Schema.Struct({
    */
   emission: Schema.optionalKey(NonNegative),
   /**
-   * How much of what's behind it it hides, from 0 to 1: below 1 it's glass, drawn over what's
-   * behind it, more opaque seen at a glancing angle, as glass and water are. 1 by default. A glTF
-   * material that blends says its base color's alpha here.
+   * Coverage from 0 to 1 (default 1). Fades the entire surface, reflections included.
+   * Multiplies a blended picture's alpha and each copy's opacity. Use transmission for glass.
    */
   opacity: Schema.optionalKey(Share),
+  /**
+   * Fraction of the nonmetallic base that transmits light, from 0 (opaque) to 1 (glass).
+   * The base color tints the view behind the surface and roughness blurs it. Unlit and
+   * matte surfaces do not transmit. Each camera samples its own already drawn image.
+   *
+   * ```ts
+   * import { Space } from "corte-video"
+   *
+   * export const lens = Space.tags.sphere.material({
+   *   color: "#E1F9FF", transmission: 1, ior: 1.5, thickness: 0.4, roughness: 0.05,
+   * })
+   * ```
+   */
+  transmission: Schema.optionalKey(Share),
+  /** Index of refraction, at least 1. Controls dielectric reflection and bending. Defaults to 1.5. */
+  ior: Schema.optionalKey(Schema.Finite.check(Schema.isGreaterThanOrEqualTo(1))),
+  /**
+   * Distance along the refracted ray in the mesh's local units. Zero (default) is a thin
+   * sheet with no displacement. The placement scales this distance with the mesh.
+   */
+  thickness: Schema.optionalKey(NonNegative),
   /**
    * Matte, as chalk or clay, whatever else says it shines: no glints and no reflections, its
    * roughness, metalness and finish unread. It's how a thing without a material is drawn, and

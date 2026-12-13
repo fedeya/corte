@@ -67,6 +67,9 @@ export const frame = Command.make(
         (animations ?? []).map(({ at, ...clip }) => ({ node: `${node}.${at}`, ...clip })),
       )
       const passes = layout.flatMap(({ node, passes }) => (passes ?? []).map((pass) => ({ node, ...pass })))
+      const optics = layout.flatMap(({ node, optics }) =>
+        (optics ?? []).map(({ at, ...material }) => ({ node: node + "." + at, ...material })),
+      )
       const shaders = layout.flatMap(({ node, shaders }) =>
         (shaders ?? []).map(({ at, ...call }) => ({ node: node + "." + at, ...call })),
       )
@@ -149,6 +152,7 @@ export const frame = Command.make(
           ...(animations.length === 0 ? {} : { animations }),
           ...(importedCameras.length ? { importedCameras } : {}),
           ...(importedLights.length ? { importedLights } : {}),
+          ...(optics.length ? { optics } : {}),
           ...(shaders.length ? { shaders } : {}),
           ...(passes.length ? { passes } : {}),
           ...(morphs.length === 0 ? {} : { morphs }),
@@ -234,6 +238,36 @@ export const frame = Command.make(
             animations: clipLines,
             passes: passes.map(({ node, name, outputs, mirrored }) =>
               [node, name, mirrored ? "mirror" : "camera", outputs.join(", ")].join(" · "),
+            ),
+            optics: optics.map(
+              ({
+                node,
+                surface,
+                opacity,
+                transmission,
+                effectiveTransmission,
+                ior,
+                thickness,
+                roughness,
+                metalness,
+                unlit,
+                matte,
+              }) =>
+                [
+                  node,
+                  surface,
+                  "opacity " + opacity,
+                  "transmission " + transmission,
+                  "effective " + effectiveTransmission,
+                  "ior " + ior,
+                  "thickness " + thickness,
+                  "roughness " + roughness,
+                  "metalness " + metalness,
+                  unlit && "unlit",
+                  matte && "matte",
+                ]
+                  .filter(Boolean)
+                  .join(" · "),
             ),
             shaders: shaders.map(({ node, name, surface, params, inputs }) =>
               [

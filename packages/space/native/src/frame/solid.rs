@@ -11,7 +11,7 @@ pub(super) struct Solid {
 
 impl Solid {
     pub(super) fn new(things: &Things) -> Self {
-        Solid { pipelines: things.lit(false) }
+        Solid { pipelines: things.lit(super::scene::Mode::Solid) }
     }
 
     /// Draws the scene's solid things seen through `view` into `targets`, with several samples a

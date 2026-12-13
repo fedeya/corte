@@ -85,20 +85,22 @@ impl Outputs {
         let view = scene.camera(&frame, targets, camera, instances)?;
         let wants = |channel| camera.outputs.iter().any(|out| out.channel == channel);
         let color = wants("color");
+        let batches = &view.clears.as_ref().unwrap_or(&scene.clears).batches;
+        let transmission = color && batches.iter().any(|b| b.transmits && view.sees(b));
         let ambient = color && scene.world.occlusion.is_some();
         let mut steps = vec![Step::Solid];
-        if targets.size.samples > 1 && (ambient || wants("depth") || wants("normal") || wants("mask")) {
-            steps.push(Step::Pick { depth: ambient || wants("depth") });
+        if targets.size.samples > 1 && (ambient || transmission || wants("depth") || wants("normal") || wants("mask")) {
+            steps.push(Step::Pick { depth: ambient || transmission || wants("depth") });
         }
         if ambient {
             steps.push(Step::Occlusion);
         }
         if color {
-            let clear = !scene.clears.batches.is_empty();
+            let clear = batches.iter().any(|b| view.sees(b));
             let samples = targets.clear.as_ref().filter(|_| clear);
             steps.push(samples.map_or(Step::Composite, Step::CompositeSamples));
             if clear {
-                steps.push(Step::Clear(samples));
+                steps.push(Step::Clear { samples, transmission });
             }
         }
         run(scene, &view, targets, encoder, &steps)?;

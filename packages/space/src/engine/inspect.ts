@@ -1,5 +1,5 @@
 import { drawnPixelated } from "./resources.ts"
-import { bindingOf, runsOf } from "./surfaces.ts"
+import { bindingOf, runsOf, materialOver, finishOf } from "./surfaces.ts"
 import * as Groups from "./groups.ts"
 import * as Schema from "effect/Schema"
 import * as Result from "effect/Result"
@@ -24,21 +24,64 @@ import * as Pass from "./pass.ts"
 
 const isInvalidPart = Schema.is(Space.InvalidPartError)
 
-// Count a shader once per effective surface, after filtering runs by their posed owner.
-// A material name may be shared by both visible and hidden parts of an imported mesh.
-const shaderSurfaces = (thing: Thing, mesh: Space.Mesh | undefined, nodes: ReadonlyArray<Posed> | undefined) => {
-  const named = Object.values(thing.materials ?? {}).some(
-    (paint) => paint.shader !== undefined || paint.layer !== undefined,
-  )
-  if (!named && !thing.material?.shader) return []
-  if (!mesh) return [undefined]
-  const runs = runsOf(mesh)
-  if (Result.isFailure(runs)) return []
+type Optics = NonNullable<ReturnType<InspectWorld>["optics"]>[number]
+const optical = (m: Space.Material | undefined) =>
+  m?.transmission !== undefined || m?.ior !== undefined || m?.thickness !== undefined || m?.opacity !== undefined
+
+// Keep the same run and posed-owner boundaries as the renderer. A named
+// shader binds once, but different runs can inherit different materials.
+const inspectSurfaces = (
+  thing: Thing,
+  mesh: Space.Mesh | undefined,
+  nodes: ReadonlyArray<Posed> | undefined,
+  at: string,
+  copies: number,
+  optics: Array<Optics>,
+) => {
+  const edits = Object.values(thing.materials ?? {})
+  const named = edits.some((paint) => paint.shader !== undefined || paint.layer !== undefined)
+  if (
+    !named &&
+    !thing.material?.shader &&
+    !optical(thing.material) &&
+    !edits.some(optical) &&
+    !mesh?.surfaces?.some((run) => optical(run.material))
+  ) {
+    return []
+  }
+  const runs = mesh ? runsOf(mesh) : undefined
+  if (runs && Result.isFailure(runs)) return []
   const surfaces = new Set<string | undefined>()
-  for (const run of runs.success) {
-    const part = run.part === undefined ? undefined : mesh.scene?.parts[run.part]
+  for (const run of runs?.success ?? [undefined]) {
+    const part = run?.part === undefined ? undefined : mesh?.scene?.parts[run.part]
     if (part !== undefined && nodes?.[part.node]?.visible === false) continue
-    surfaces.add(named ? run.name : undefined)
+    surfaces.add(named ? run?.name : undefined)
+    const { call, override } = bindingOf(thing, run?.name)
+    const outer = materialOver(override, thing.material)
+    const m = materialOver(outer, run?.material)
+    if (!m || !optical(m)) continue
+    const {
+      transmission: amount,
+      variable,
+      metalness,
+      ior,
+      thickness,
+      roughness,
+    } = finishOf(outer, m, run?.finish !== undefined, !!call)
+    optics.push({
+      at,
+      copies,
+      ...(run?.name === undefined ? {} : { surface: run.name }),
+      opacity: m.opacity ?? 1,
+      transmission: m.transmission ?? 0,
+      effectiveTransmission: variable && amount > 0 ? "per pixel" : amount * (1 - metalness),
+      ior,
+      thickness,
+      roughness,
+      metalness,
+      matte: m.matte ?? false,
+      unlit: m.unlit ?? false,
+    })
   }
   return surfaces
 }
@@ -71,6 +114,7 @@ export const inspectWorld =
       }
     }
     const animations: Array<AnimationSummary> = []
+    const optics: Array<Optics> = []
     const shaders: Array<ShaderSummary> = []
     const graph = new Pass.Graph()
     const morphs: Array<MorphSummary> = []
@@ -120,7 +164,7 @@ export const inspectWorld =
             }
           }
           if (visible > 0) {
-            for (const surface of shaderSurfaces(thing, mesh, nodes)) {
+            for (const surface of inspectSurfaces(thing, mesh, nodes, at, visible, optics)) {
               const { call, layer } = bindingOf(thing, surface)
               if (call) {
                 shaders.push({
@@ -227,6 +271,7 @@ export const inspectWorld =
       ...(batches.length === 0 ? {} : { spatialBatches: batches }),
       ...(shapes.length === 0 ? {} : { shapes }),
       ...(animations.length === 0 ? {} : { animations }),
+      ...(optics.length ? { optics } : {}),
       ...(shaders.length ? { shaders } : {}),
       ...(passes.length ? { passes } : {}),
       ...(morphs.length === 0 ? {} : { morphs }),

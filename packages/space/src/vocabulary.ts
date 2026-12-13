@@ -44,7 +44,9 @@ type Sampled<S> = { readonly source: S; readonly sampling: Sampling }
 type Map<R = unknown> = Picture<R> | Sampled<Picture<R>>
 // What a material takes, whatever its drawings read: a surface keeps what they need.
 // A picture given as `undefined` is left out, as a paint's keys are in a video view.
-type Painting<R = unknown> = Space.Material & {
+type Painting<R = unknown> = {
+  readonly [K in keyof Space.Material]?: Space.Material[K] | undefined
+} & {
   /** Group surfaces for pass exclusions and object masks. */
   readonly layer?: ReturnType<typeof Pass.layer>
   readonly shader?: Call<Readonly<Record<string, Map<R> | Pass.Output>>> | null
@@ -61,7 +63,8 @@ type Strict<P> = { readonly [K in Exclude<keyof P, keyof Painting>]: never } & (
   : unknown)
 /**
  * What a material takes, as a helper names it: its drawings read `R` of the views above them,
- * by default what every frame gives, the moment and the fonts.
+ * by default what every frame gives, the moment and the fonts. Pass `undefined` for a material
+ * field to remove its override and inherit the underlying surface value.
  */
 export type Paint<R = Provided> = Painting<R>
 type Environment = Scene3D.Environment

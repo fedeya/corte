@@ -41,6 +41,7 @@ enum Alpha {
 pub(super) struct Surface {
     pub(super) solid: scene::Lit,
     pub(super) clear: scene::Lit,
+    pub(super) transmission: Option<scene::Lit>,
     pub(super) shadow: shadow::Shadow,
 }
 
@@ -78,7 +79,7 @@ const VERTEX: &str = "let changed = filmVertex(FilmVertex(p.xyz, n, t, out.uv, i
 const CUTOUT: &str = "filmCutout(FilmPoint(in.local_position, in.world, normalize(in.normal), in.uv, in.tint), filmParams());";
 const SURFACE: &str = "let painted = filmSurface(FilmInput(in.local_position, in.world, normalize(in.normal), in.uv, in.tint, toward_eye, in.clip.xy / frame.size, frame.size, in.depth),
     FilmSurface(albedo, glow, normal, roughness, metalness), filmParams());
-  shiny = shiny || (in.shiny >= 0.0 && (painted.metalness != metalness || painted.roughness != roughness));
+  shiny = shiny || (in.optics >= 0.0 && (painted.metalness != metalness || painted.roughness != roughness));
   albedo = painted.color;
   glow = painted.emission;
   normal = normalize(painted.normal);
@@ -156,14 +157,10 @@ impl Definition {
         }
         if let Some(stage) = composite {
             let apply = match stage.alpha {
-                // Edit straight RGB. A zero-opacity pane can still have an
-                // additive reflection, weighted only by texture coverage.
-                Alpha::Preserve => "let weight = select(alpha, opacity, opacity > 0.0);
-  let edited = filmComposite(sample, color / weight, filmParams());
-  color = select(vec3f(0.0), edited * weight, opacity > 0.0 || any(color != vec3f(0.0)));",
-                Alpha::Blend => "let layer = filmComposite(sample, vec4f(shaded.color, 1.0), filmParams());
-  opacity = clamp(alpha * clamp(layer.a, 0.0, 1.0) * in.color.a, 0.0, 1.0);
-  color = layer.rgb * opacity;",
+                Alpha::Preserve => "color = filmComposite(sample, color, filmParams());",
+                Alpha::Blend => "let layer = filmComposite(sample, vec4f(color, 1.0), filmParams());
+  opacity *= clamp(layer.a, 0.0, 1.0);
+  color = layer.rgb;",
             };
             source = source.replace("// @film-composite", &format!("{COMPOSITE}\n  {apply}"));
         }
@@ -330,6 +327,7 @@ impl Stage {
         let pictures = maps.len();
         let masks = def.inputs.len() - pictures;
         let available = device.limits().max_sampled_textures_per_shader_stage.saturating_sub(if def.post.is_some() { 3 } else { 10 }) as usize;
+        let available = available.min(if def.post.is_some() { 13 } else { 6 });
         if pictures > available {
             return Err(failure(format!("{}: too many texture inputs ({available} available)", def.name)));
         }
@@ -374,8 +372,9 @@ impl Stage {
             ShaderSources::Surface(color, depth) => {
                 let things = scene::Things::with_source(device, &gpu.layouts, color, &layout);
                 Pipeline::Surface(Box::new(Surface {
-                    solid: things.lit(false),
-                    clear: things.lit(true),
+                    solid: things.lit(scene::Mode::Solid),
+                    clear: things.lit(scene::Mode::Blend),
+                    transmission: (pictures + 13 <= device.limits().max_sampled_textures_per_shader_stage as usize).then(|| things.lit(scene::Mode::Transmission)),
                     shadow: shadow::Shadow::with_source(device, &gpu.layouts, depth, &layout),
                 }))
             }

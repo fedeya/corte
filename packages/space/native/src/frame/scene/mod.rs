@@ -20,7 +20,7 @@ pub(super) const SKIN: &str = include_str!("skin.wgsl");
 
 /// The scene's shaders: the solid and the clear things'.
 pub(crate) fn scene_source() -> String {
-    format!("{}{}\n{SKIN}\n{}", wgsl_constants(), common(0, FRAME_SKY), include_str!("scene.wgsl"))
+    format!("{}{}\n{SKIN}\n{}", wgsl_constants(), common(0, FRAME_SKY), concat!(include_str!("scene.wgsl"), "\n", include_str!("transmission.wgsl")))
 }
 
 /// How a pipeline that draws things reads a vertex and an instance, from the attributes given.
@@ -35,53 +35,61 @@ pub(super) fn buffers<'a>(vertex: &'a [wgpu::VertexAttribute], instance: &'a [wg
 /// winding (counterclockwise, then mirrored).
 pub(super) type Lit = [[[wgpu::RenderPipeline; 2]; 2]; 2];
 
+#[derive(Clone, Copy, PartialEq)]
+pub(super) enum Mode {
+    Solid,
+    Blend,
+    Transmission,
+}
+
 /// What the solid and the clear things' pipelines are made with: the scene's shaders, compiled
 /// once for both, and the layout they bind by.
 pub(super) struct Things<'a> {
     device: &'a wgpu::Device,
     vs: wgpu::ShaderModule,
     fs: wgpu::ShaderModule,
-    layout: wgpu::PipelineLayout,
+    layouts: &'a Layouts,
+    material: &'a wgpu::BindGroupLayout,
 }
 
 impl<'a> Things<'a> {
-    pub(super) fn new(device: &'a wgpu::Device, layouts: &Layouts) -> Self {
+    pub(super) fn new(device: &'a wgpu::Device, layouts: &'a Layouts) -> Self {
         Self::with_source(device, layouts, Sources::shared(scene_source()), &layouts.material)
     }
 
-    pub(super) fn with_source(device: &'a wgpu::Device, layouts: &Layouts, source: Sources, material: &wgpu::BindGroupLayout) -> Self {
+    pub(super) fn with_source(device: &'a wgpu::Device, layouts: &'a Layouts, source: Sources, material: &'a wgpu::BindGroupLayout) -> Self {
         let (vs, fs) = source.compile(device, "scene");
-        let layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
-            label: Some("scene"),
-            // The thing's picture, its mesh's surface (its finish, glow and coat pixel by pixel, and
-            // its alpha), and the normal map that tilts its normals pixel by pixel.
-            bind_group_layouts: &[Some(&layouts.frame), Some(material), Some(&layouts.surface), Some(&layouts.material)],
-            immediate_size: 0,
-        });
-        Things { device, vs, fs, layout }
+        Things { device, vs, fs, layouts, material }
     }
 
-    /// Every pipeline that draws solid things, or clear ones when `clear`.
-    pub(super) fn lit(&self, clear: bool) -> Lit {
+    pub(super) fn lit(&self, mode: Mode) -> Lit {
+        let layouts = self.layouts;
+        let frame = if mode == Mode::Transmission { &layouts.transmission } else { &layouts.frame };
+        let layout = self.device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+            label: Some("scene"),
+            bind_group_layouts: &[Some(frame), Some(self.material), Some(&layouts.surface), Some(&layouts.material)],
+            immediate_size: 0,
+        });
         [1, MSAA].map(|samples| {
             [
-                [self.pipeline(clear, true, wgpu::FrontFace::Ccw, samples), self.pipeline(clear, true, wgpu::FrontFace::Cw, samples)],
-                [self.pipeline(clear, false, wgpu::FrontFace::Ccw, samples), self.pipeline(clear, false, wgpu::FrontFace::Cw, samples)],
+                [self.pipeline(&layout, mode, true, wgpu::FrontFace::Ccw, samples), self.pipeline(&layout, mode, true, wgpu::FrontFace::Cw, samples)],
+                [self.pipeline(&layout, mode, false, wgpu::FrontFace::Ccw, samples), self.pipeline(&layout, mode, false, wgpu::FrontFace::Cw, samples)],
             ]
         })
     }
 
-    fn pipeline(&self, clear: bool, cull: bool, front_face: wgpu::FrontFace, samples: u32) -> wgpu::RenderPipeline {
+    fn pipeline(&self, layout: &wgpu::PipelineLayout, mode: Mode, cull: bool, front_face: wgpu::FrontFace, samples: u32) -> wgpu::RenderPipeline {
+        let clear = mode != Mode::Solid;
         let premultiplied = wgpu::BlendState {
             color: wgpu::BlendComponent { src_factor: wgpu::BlendFactor::One, dst_factor: wgpu::BlendFactor::OneMinusSrcAlpha, operation: wgpu::BlendOperation::Add },
             alpha: wgpu::BlendComponent { src_factor: wgpu::BlendFactor::One, dst_factor: wgpu::BlendFactor::OneMinusSrcAlpha, operation: wgpu::BlendOperation::Add },
         };
         let solid_targets = [Some(COLOR.into()), Some(NORMAL.into()), Some(DEPTH_VIEW.into())];
-        let clear_targets = [Some(wgpu::ColorTargetState { format: COLOR, blend: Some(premultiplied), write_mask: wgpu::ColorWrites::ALL })];
+        let clear_targets = [Some(wgpu::ColorTargetState { format: COLOR, blend: (mode == Mode::Blend).then_some(premultiplied), write_mask: wgpu::ColorWrites::ALL })];
         let (vertex, instance) = (vertex_attributes(), instance_attributes());
         self.device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
             label: Some(if clear { "clear" } else { "solid" }),
-            layout: Some(&self.layout),
+            layout: Some(layout),
             vertex: wgpu::VertexState { module: &self.vs, entry_point: Some("vs_scene"), compilation_options: Default::default(), buffers: &buffers(&vertex, &instance) },
             primitive: wgpu::PrimitiveState { topology: wgpu::PrimitiveTopology::TriangleList, front_face, cull_mode: cull.then_some(wgpu::Face::Back), ..Default::default() },
             // Depth reversed: near is 1, far 0, for precision all the way out.
@@ -96,10 +104,11 @@ impl<'a> Things<'a> {
             multisample: wgpu::MultisampleState { count: samples, mask: !0, alpha_to_coverage_enabled: !clear && samples > 1 },
             fragment: Some(wgpu::FragmentState {
                 module: &self.fs,
-                entry_point: Some(match (clear, samples > 1) {
-                    (true, _) => "fs_clear",
-                    (false, false) => "fs_scene",
-                    (false, true) => "fs_scene_covered",
+                entry_point: Some(match mode {
+                    Mode::Transmission => "fs_transmission",
+                    Mode::Blend => "fs_clear",
+                    Mode::Solid if samples > 1 => "fs_scene_covered",
+                    Mode::Solid => "fs_scene",
                 }),
                 compilation_options: Default::default(),
                 targets: if clear { &clear_targets } else { &solid_targets },
@@ -120,6 +129,7 @@ pub(super) struct Batch {
     normal_map: i32,
     pub(super) mirrored: bool,
     pub(super) double_sided: bool,
+    pub(super) transmits: bool,
     first: u32,
     count: u32,
 }
@@ -139,9 +149,12 @@ fn batches(instances: &[Instance], keep: impl Fn(u32) -> bool, ordered: bool) ->
         let (mesh, texture, normal_map) = (row.mesh as usize, row.texture as i32, row.normal_map as i32);
         let (mirrored, double_sided) = (row.flags as u32 & MIRRORED != 0, row.flags as u32 & DOUBLE_SIDED != 0);
         data.extend_from_slice(&bytemuck::cast_slice::<Instance, f32>(std::slice::from_ref(*row))[INSTANCE_HEADER..]);
+        // Each pane reads the accumulated image behind it. Even copies of one mesh
+        // need separate draws so the next pane sees the preceding one.
+        let transmits = ordered && row.optics < -1.5;
         match batches.last_mut() {
-            Some(last) if last.layer == layer && last.shader == shader && last.mesh == mesh && last.texture == texture && last.normal_map == normal_map && last.mirrored == mirrored && last.double_sided == double_sided => last.count += 1,
-            _ => batches.push(Batch { mesh, shader, layer, texture, normal_map, mirrored, double_sided, first: index as u32, count: 1 }),
+            Some(last) if !transmits && !last.transmits && last.layer == layer && last.shader == shader && last.mesh == mesh && last.texture == texture && last.normal_map == normal_map && last.mirrored == mirrored && last.double_sided == double_sided => last.count += 1,
+            _ => batches.push(Batch { mesh, shader, layer, transmits, texture, normal_map, mirrored, double_sided, first: index as u32, count: 1 }),
         }
     }
     (batches, data)
@@ -197,6 +210,12 @@ pub(super) struct View {
     readers: Vec<u32>,
 }
 
+impl View {
+    pub(super) fn sees(&self, batch: &Batch) -> bool {
+        !self.excluded.contains(&batch.layer) && !self.readers.contains(&(batch.shader as u32))
+    }
+}
+
 impl<'a> Scene<'a> {
     pub(super) fn new(gpu: &'static Gpu, exposure: &'a Exposure, meshes: &'a [Mesh], materials: &'a [Material], frame_materials: &'a [Material], sky: &'a SkyResources, calls: &'a [Bound]) -> Self {
         let device = &gpu.device;
@@ -223,6 +242,12 @@ impl<'a> Scene<'a> {
     pub(super) fn view(&self, frame: &FrameUniform, shadows: &Targets) -> View {
         let gpu = self.gpu;
         let frame = gpu.device.create_buffer_init(&wgpu::util::BufferInitDescriptor { label: Some("frame"), contents: bytemuck::bytes_of(frame), usage: wgpu::BufferUsages::UNIFORM });
+        let group = self.frame_group(&frame, shadows, None);
+        View { frame, group, mirrored: false, clears: None, excluded: Vec::new(), readers: Vec::new() }
+    }
+
+    pub(super) fn frame_group(&self, frame: &wgpu::Buffer, shadows: &Targets, behind: Option<&wgpu::TextureView>) -> wgpu::BindGroup {
+        let gpu = self.gpu;
         let mut entries = vec![
             wgpu::BindGroupEntry { binding: 0, resource: frame.as_entire_binding() },
             wgpu::BindGroupEntry { binding: 1, resource: wgpu::BindingResource::TextureView(&shadows.sun) },
@@ -233,8 +258,15 @@ impl<'a> Scene<'a> {
             wgpu::BindGroupEntry { binding: 6, resource: self.palette.as_entire_binding() },
         ];
         entries.extend(self.sky.bindings(FRAME_SKY, &gpu.sky_sampler));
-        let group = gpu.device.create_bind_group(&wgpu::BindGroupDescriptor { label: Some("frame"), layout: &gpu.layouts.frame, entries: &entries });
-        View { frame, group, mirrored: false, clears: None, excluded: Vec::new(), readers: Vec::new() }
+        let layout = if let Some(color) = behind {
+            for (binding, view) in [(11, color), (12, &shadows.depth_view), (13, &shadows.normal)] {
+                entries.push(wgpu::BindGroupEntry { binding, resource: wgpu::BindingResource::TextureView(view) });
+            }
+            &gpu.layouts.transmission
+        } else {
+            &gpu.layouts.frame
+        };
+        gpu.device.create_bind_group(&wgpu::BindGroupDescriptor { label: Some("frame"), layout, entries: &entries })
     }
 
     pub(super) fn camera(&self, frame: &FrameUniform, targets: &Targets, camera: &crate::world::CameraPass, instances: &[Instance]) -> Result<View> {
@@ -263,9 +295,13 @@ impl<'a> Scene<'a> {
 
     /// Select a pipeline and bindings for every run, including switches back to plain materials.
     pub(super) fn draw<'p>(&'p self, pass: &mut wgpu::RenderPass<'_>, instances: &Instances, view: Option<&View>, pick: impl Fn(&Batch, Option<&'p super::program::Surface>) -> &'p wgpu::RenderPipeline) -> Result<()> {
+        self.draw_batches(pass, instances, &instances.batches, view, pick)
+    }
+
+    pub(super) fn draw_batches<'p>(&'p self, pass: &mut wgpu::RenderPass<'_>, instances: &Instances, batches: &[Batch], view: Option<&View>, pick: impl Fn(&Batch, Option<&'p super::program::Surface>) -> &'p wgpu::RenderPipeline) -> Result<()> {
         pass.set_vertex_buffer(1, instances.buffer.slice(..));
-        for batch in &instances.batches {
-            if view.is_some_and(|v| v.excluded.contains(&batch.layer) || v.readers.contains(&(batch.shader as u32))) {
+        for batch in batches {
+            if view.is_some_and(|v| !v.sees(batch)) {
                 continue;
             }
             let mesh = self.meshes.get(batch.mesh).ok_or_else(|| failure(format!("no mesh {}", batch.mesh)))?;
@@ -275,6 +311,9 @@ impl<'a> Scene<'a> {
                 Some(super::program::Pipeline::Post(..)) => return Err(failure("A post effect belongs on the world")),
                 None => None,
             };
+            if batch.transmits && surface.is_some_and(|s| s.transmission.is_none()) {
+                return Err(failure("Too many shader textures for glass on this GPU. Remove inputs to leave three slots for the camera."));
+            }
             pass.set_pipeline(pick(batch, surface));
             let paint = match call {
                 Some(call) => &call.bindings,
