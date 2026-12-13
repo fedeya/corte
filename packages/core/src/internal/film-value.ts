@@ -19,7 +19,7 @@ import * as Internal from "./film-impl.ts"
 import { FrameRate } from "./rate.ts"
 import type * as Assets from "../render/assets.ts"
 import * as Scene from "../scene.ts"
-import type * as Speech from "../speech/speech.ts"
+import type * as Speech from "../speech/synthesizer.ts"
 
 // The film as a value, preparing it, and a prepared film: public as part of `Film`, which exports
 // all of this module. It's apart from `film.ts`, the timeline, so that what renders a prepared film

@@ -32,7 +32,7 @@ import {
 } from "./internal/timeline.ts"
 import type * as Moment from "./moment.ts"
 import type * as Sound from "./sound.ts"
-import type * as Speech from "./speech/speech.ts"
+import type * as Speech from "./speech/voice.ts"
 
 // The mix: where a sound, a clip or a line is placed in it, its gain and pan moving or not; the
 // filters it goes through before it's mixed, as a channel strip's inserts, each knob a number or an

@@ -14,6 +14,10 @@ from `corte-video`. To change the recipe itself, see
 [the Kit sources](https://github.com/fedeya/corte/tree/main/packages/kit/src) and use
 `corte-video/Sound`, `corte-video/Mix` and the other public modules in your film.
 
+For a reusable technique, see the [module map](https://github.com/fedeya/corte/blob/main/PACKAGES.md).
+Each namespace also has a direct import such as `import * as Rig2D from "corte-video/Rig2D"`.
+Use direct imports when a tool needs to load just the modules it uses.
+
 ## Contents
 
 - The model: a timeline, then frames that are functions

@@ -111,6 +111,9 @@ on it.
   a second version or learn a second set of imports.
 - corte's own built-ins go through the contract a film's do: its filters are `Pixels.filter`s
   ([#230]). When a catalog entry or a film needs something private, a primitive is missing.
+- A technique that serves many recipes belongs to its discipline. For example, rigging
+  solves for a pose, and Kit can use it for a walk. The [package map](PACKAGES.md)
+  records what each discipline owns and where the code lives today ([#389]).
 - Dependence runs one way. What is built on corte reaches it through what it exports, and nothing
   underneath depends on what sits on top: no primitive imports a catalog, and drawing a film
   never needs the command, a skill or a Studio ([#419]).
@@ -210,10 +213,10 @@ Don't design as if these were settled. Each is its own decision, with its own AP
   which frame rate each one counts in (the film's, a source's), aren't decided ([#431], [#93]).
 - **Exact time and shown time.** Whether a film asks "when exactly" and "on which frame" with
   different words ([#70]).
-- **Libraries between Core and Kit.** Which fields need libraries of their own, what belongs to
-  each, how they ship and where a Studio fits remain open ([#389]). Principle 5 settles which way
-  dependencies run and where recipes go. A solver that poses a skeleton and a particular
-  character's walk are different decisions.
+- **Packaging creative libraries.** Which disciplines need their own workspace packages,
+  which integrations ship separately and the shape of a Studio remain open. Principle 5
+  settles the dependency direction. Moving rigging first needs a way to share cubic contours
+  with films that edit paths ([#389]).
 - **What corte may decide for a film.** corte works out what follows from what a film said
   (principle 2). Whether it may also do, with no way to say otherwise, something an author could
   want different is being decided on a case: [#430] takes the silence off every take, which can

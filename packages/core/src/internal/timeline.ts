@@ -11,7 +11,7 @@ import * as Easing from "../easing.ts"
 import * as Moment from "../moment.ts"
 import type * as Assets from "../render/assets.ts"
 import type * as Sound from "../sound.ts"
-import type * as Speech from "../speech/speech.ts"
+import type * as Speech from "../speech/voice.ts"
 import type { Drawer, TransitionDrawer } from "./film-render.ts"
 import { Hz } from "./listening.ts"
 import {

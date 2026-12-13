@@ -18,11 +18,12 @@ Use `bun install --frozen-lockfile`, `bun run check`, `bun run lint`, `bun run t
 and `bun run build` plus `bun run pack:check` when touching exports. `bun run format` formats.
 Fix what the lint reports rather than turn a rule off. `oxlint.config.ts` explains its rules.
 
+The [package map](PACKAGES.md) records which discipline owns each capability.
 Every public module is a namespace of `corte-video` and its own PascalCase entry point
 (`corte-video/Movie`), as in Effect. Add a module to its owner's `package.json` and `src/index.ts`,
-then to `packages/corte/package.json` and `packages/corte/src`. For a recipe, follow
+then to `packages/corte/package.json`, `packages/corte/src` and the map. For a recipe, follow
 [`packages/kit`](packages/kit). Within Kit, import public Core modules by path
-(`@corte/core/Sound`). The [workspace tests](tests/kit.test.ts) check that boundary.
+(`@corte/core/Sound`). The [workspace tests](tests/package-boundaries.test.ts) check that boundary.
 
 Put a package's TypeScript tests in its `test/` directory. Site tests sit beside their
 components. Use the root `tests/` for checks of repository tooling, examples and contracts
