@@ -103,6 +103,12 @@ struct Frame {
   @align(16) scatter: f32,
   scatter_forward: f32,
   sun_scatter: f32,
+  // What the groups that reflect what's round them see: 1 where this view's things show it; the
+  // palette's row their matrices start at; and the first and last captures whose things this view
+  // leaves out, a capture's own and the ones inside it, or -1 and -2.
+  @align(16) capture_read: f32,
+  capture_base: f32,
+  capture_hidden: vec2<f32>,
 }
 
 @group(0) @binding(0) var<uniform> frame: Frame;

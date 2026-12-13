@@ -8,7 +8,7 @@ use wgpu::util::DeviceExt;
 use super::program::{Bound, Sources};
 use super::{Exposure, storage, uniform};
 use crate::failure;
-use crate::gpu::{AMBIENT_BINDING, COLOR, DEPTH, DEPTH_VIEW, FRAME_SKY, Gpu, LAYER_DEPTHS, Layouts, MSAA, NORMAL, common, sky_lighting};
+use crate::gpu::{AMBIENT_BINDING, CAPTURES_BINDING, COLOR, DEPTH, DEPTH_VIEW, FRAME_SKY, Gpu, LAYER_DEPTHS, Layouts, MSAA, NORMAL, common, sky_lighting};
 use crate::layout::{CASTS_SHADOW, CLEAR, DOUBLE_SIDED, FrameUniform, LampUniform, INSTANCE_FLOATS, INSTANCE_HEADER, Instance, MIRRORED, VERTEX_FLOATS, instance_attributes, vertex_attributes, wgsl_constants};
 use crate::store::{Material, Mesh, SkyResources};
 use crate::targets::Targets;
@@ -212,6 +212,28 @@ fn batches(instances: &[Instance], keep: impl Fn(u32) -> bool, ordered: bool) ->
     (batches, data)
 }
 
+/// Where the captures' rows start in the exposure's palette, a matrix a row: after its own.
+pub(super) fn capture_base(exposure: &Exposure) -> usize {
+    exposure.palette.len().div_ceil(16)
+}
+
+/// The exposure's palette, and after it a matrix for each capture, as scene.wgsl's `surroundings`
+/// reads it: its middle, and its last level, the roughest.
+fn captured_palette(exposure: &Exposure) -> Vec<f32> {
+    let mut palette = exposure.palette.clone();
+    if exposure.world.captures.is_empty() {
+        return palette;
+    }
+    palette.resize(capture_base(exposure) * 16, 0.0);
+    let last = exposure.world.capture_size.max(1).ilog2() as f32;
+    for capture in &exposure.world.captures {
+        let [x, y, z] = capture.center;
+        palette.extend_from_slice(&[x, y, z, last]);
+        palette.extend_from_slice(&[0.0; 12]);
+    }
+    palette
+}
+
 /// Some of a world's things in batches, and their rows on the GPU as a vertex buffer.
 pub(super) struct Instances {
     pub(super) batches: Vec<Batch>,
@@ -292,7 +314,7 @@ impl<'a> Scene<'a> {
             frame_materials,
             sky,
             clouds,
-            palette: storage(device, "palette", bytemuck::cast_slice(&exposure.palette), 64),
+            palette: storage(device, "palette", bytemuck::cast_slice(&captured_palette(exposure)), 64),
             lights: storage(device, "lights", bytemuck::cast_slice(&uniform::lamps(world)), std::mem::size_of::<LampUniform>()),
             spot_matrices: storage(device, "spot matrices", bytemuck::cast_slice(&spot_matrices), 64),
             casters: Instances::new(gpu, instances, |flags| flags & CASTS_SHADOW != 0, false),
@@ -307,6 +329,14 @@ impl<'a> Scene<'a> {
         let frame = gpu.device.create_buffer_init(&wgpu::util::BufferInitDescriptor { label: Some("frame"), contents: bytemuck::bytes_of(uniform), usage: wgpu::BufferUsages::UNIFORM });
         let group = self.frame_group(&frame, shadows, None);
         View { uniform: *uniform, frame, group, mirrored: false, clears: None, excluded: Vec::new(), readers: Vec::new() }
+    }
+
+    /// The world seen from a face of a capture's cube, as `frame` says, lit by the shadow maps cast
+    /// into `shadows`: a cube's faces turn the other way round from a camera's, as a mirror does.
+    pub(super) fn reflected(&self, uniform: &FrameUniform, shadows: &Targets) -> View {
+        let mut view = self.view(uniform, shadows);
+        view.mirrored = true;
+        view
     }
 
     /// `view` seen `margin` pixels farther round each side, as occlusion reads it: the same things.
@@ -330,6 +360,8 @@ impl<'a> Scene<'a> {
             wgpu::BindGroupEntry { binding: 6, resource: self.palette.as_entire_binding() },
         ];
         entries.extend(sky_lighting(self.sky.bindings(FRAME_SKY, &gpu.sky_sampler)));
+        let captures = shadows.captures.as_ref().map_or(&gpu.no_captures, |captures| &captures.view);
+        entries.push(wgpu::BindGroupEntry { binding: CAPTURES_BINDING, resource: wgpu::BindingResource::TextureView(captures) });
         let layout = if let Some((color, auxiliary)) = behind {
             for (binding, view) in [(11, color), (12, &shadows.depth_view), (13, auxiliary)] {
                 entries.push(wgpu::BindGroupEntry { binding, resource: wgpu::BindingResource::TextureView(view) });

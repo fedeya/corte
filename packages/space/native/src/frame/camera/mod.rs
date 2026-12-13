@@ -80,6 +80,8 @@ impl Outputs {
             projection: camera.projection,
             clip: camera.clip,
             outline_width: 0.0,
+            // One bounce: what another camera sees reflects the sky, not what the groups see.
+            capture_read: 0.0,
             ..*base
         };
         let view = scene.camera(&frame, targets, camera, instances)?;

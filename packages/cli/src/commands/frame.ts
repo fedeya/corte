@@ -82,6 +82,11 @@ export const frame = Command.make(
       const importedLights = layout.flatMap(({ node, importedLights }) =>
         (importedLights ?? []).map(({ at, ...lamp }) => ({ node: `${node}.${at}`, ...lamp })),
       )
+      // The groups that say what they reflect: their surroundings, each copy from the middle of
+      // its own things, which it leaves out; or the sky, inside one that reflects them.
+      const reflections = layout.flatMap(({ node, reflections }) =>
+        (reflections ?? []).map(({ at, ...group }) => ({ node: `${node}.${at}`, ...group })),
+      )
       // Each light the fog shows, and whether what's in its way shadows the fog.
       const scattering = layout.flatMap(({ node, scattering }) =>
         scattering === undefined ? [] : [{ node, ...scattering }],
@@ -181,6 +186,7 @@ export const frame = Command.make(
           ...(importedCameras.length ? { importedCameras } : {}),
           ...(importedLights.length ? { importedLights } : {}),
           ...(scattering.length ? { fog: scattering } : {}),
+          ...(reflections.length ? { reflections } : {}),
           ...(optics.length ? { optics } : {}),
           ...(shaders.length ? { shaders } : {}),
           ...(passes.length ? { passes } : {}),
@@ -240,6 +246,14 @@ export const frame = Command.make(
           ...morphLines,
           ...studio,
           ...fog,
+          ...reflections.map(({ node, reflects, copies, things }) =>
+            [
+              reflects === "sky"
+                ? `${node} · reflects the sky`
+                : `${node} · reflects its surroundings, seen from the middle of its ${things} ${things === 1 ? "thing" : "things"}, which it leaves out`,
+              ...(copies === 1 ? [] : [`${copies} copies, each from where it is`]),
+            ].join(" · "),
+          ),
           ...(crop === undefined || cropRound === undefined
             ? []
             : [

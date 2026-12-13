@@ -198,6 +198,28 @@ fn face_camera(vertex: Vertex, instance: Instance) -> Placed {
   return strip;
 }
 
+// What the groups that reflect what's round them see, two cubes a group: what it sees,
+// premultiplied, its alpha how much of the sky that hides, a mipmap a roughness; and how far that
+// is from the group's middle, in red. frame/capture draws them before the views that read them.
+@group(0) @binding(15) var captures: texture_cube_array<f32>;
+
+// The capture of the group a thing is part of, which leaves it out of what it sees, from its
+// row's toon lane, or -1 for none.
+fn capture_of(packed: f32) -> i32 {
+  return i32(floor(packed / 16.0)) % 32 - 1;
+}
+
+// The capture whose reflections a thing shows: its group's, unless a group inside that one says
+// it reflects the sky; or -1 for none.
+fn reflecting(packed: f32) -> i32 {
+  return select(capture_of(packed), -1, packed >= 512.0);
+}
+
+// A thing's toon bands, from the same lane.
+fn bands_of(packed: f32) -> f32 {
+  return packed - 16.0 * floor(packed / 16.0);
+}
+
 @vertex
 fn vs_scene(vertex: Vertex, instance: Instance) -> Lit {
   var placed: Placed;
@@ -208,6 +230,12 @@ fn vs_scene(vertex: Vertex, instance: Instance) -> Lit {
   }
   var out: Lit;
   out.clip = frame.view_proj * vec4<f32>(placed.position, 1.0);
+  // A capture leaves out the things of its group, and those of the groups inside it: past the
+  // picture's edge, every corner of their triangles is drawn nowhere.
+  let capture = f32(capture_of(instance.material.w));
+  if (capture >= frame.capture_hidden.x && capture <= frame.capture_hidden.y) {
+    out.clip = vec4f(2.0, 2.0, 0.5, 1.0);
+  }
   out.world = placed.position;
   out.normal = placed.normal;
   out.uv = placed.uv;
@@ -375,6 +403,70 @@ fn ambient_open(pixel: vec2f) -> f32 {
   return textureLoad(ambient_map, vec2i(pixel), 0).r;
 }
 
+// How far, from its group's middle, the nearest thing capture `index` sees is in `direction`.
+fn seen_from(index: i32, direction: vec3f) -> f32 {
+  return textureSampleLevel(captures, sky_sampler, direction, index * 2 + 1, 0.0).r;
+}
+
+// What a point `at` of a group that reflects what's round it sees in `direction`, as rough as
+// `roughness`: premultiplied, its alpha how much of the sky it hides. The ray is followed out
+// through what the capture saw from the group's middle, to where it first goes behind something,
+// as Szirmay-Kalos's distance impostors find it, so a near thing is seen where it is from `at`,
+// not where it is from the middle. A ray that leaves before meeting anything sees what's far that
+// way.
+fn surroundings(index: i32, at: vec3f, direction: vec3f, roughness: f32) -> vec4f {
+  let record = palette[u32(frame.capture_base) + u32(index)];
+  let start = at - record[0].xyz;
+  let reach = max(length(start), 1e-3);
+  // Out along the ray in steps that grow, to 16 times as far from the middle as `at` is.
+  var near = 0.0;
+  var near_gap = seen_from(index, start) - length(start);
+  var far = -1.0;
+  var far_gap = 0.0;
+  for (var step = 1; step <= 16; step++) {
+    let share = f32(step) / 17.0;
+    let t = reach * share / (1.0 - share);
+    let point = start + direction * t;
+    let gap = seen_from(index, point) - length(point);
+    if (gap <= 0.0) {
+      far = t;
+      far_gap = gap;
+      break;
+    }
+    near = t;
+    near_gap = gap;
+  }
+  var seen = direction;
+  if (far > 0.0) {
+    // Between the last point in front of what it sees and the first behind, by secants.
+    for (var refine = 0; refine < 4; refine++) {
+      let t = near + (far - near) * near_gap / max(near_gap - far_gap, 1e-6);
+      let point = start + direction * t;
+      let gap = seen_from(index, point) - length(point);
+      if (gap > 0.0) {
+        near = t;
+        near_gap = gap;
+      } else {
+        far = t;
+        far_gap = gap;
+      }
+    }
+    seen = start + direction * far;
+  }
+  return textureSampleLevel(captures, sky_sampler, seen, index * 2, roughness * record[0].w);
+}
+
+// What a surface at `at` facing `normal`, as rough as `roughness`, reflects in `direction`: what's
+// round its group where the group reflects it and something's there, and the sky through the rest.
+fn reflected_around(capture: i32, at: vec3f, direction: vec3f, normal: vec3f, roughness: f32) -> vec3f {
+  let sky = reflected_light(direction, normal, roughness);
+  if (capture < 0 || frame.capture_read < 0.5) {
+    return sky;
+  }
+  let near = surroundings(capture, at, direction, roughness);
+  return near.rgb + (1.0 - near.a) * sky;
+}
+
 // How much of what's all round a surface still reflects off it, `open` of the light from all round
 // reaching it: less in a crevice, the less the rougher, as Lagarde and de Rousiers approximate it.
 fn reflection_open(open: f32, facing_eye: f32, roughness: f32) -> f32 {
@@ -409,7 +501,8 @@ fn illuminate(in: Lit, front: bool, open: f32) -> Shaded {
   let reads = u32(in.extra.x + 0.5);
   var roughness = clamp(in.material.x * select(1.0, finish.g, (reads & FINISH_ROUGHNESS) != 0u), 0.02, 1.0);
   var metalness = in.material.y * select(1.0, finish.b, (reads & FINISH_METALNESS) != 0u);
-  let bands = in.material.w;
+  let bands = bands_of(in.material.w);
+  let capture = reflecting(in.material.w);
   let toward_eye = select(-frame.forward, normalize(frame.eye - in.world), frame.projection.z > 0.5);
   let glass = in.extra.z < -1.5;
   var shiny = in.extra.z > 0.5 || glass;
@@ -515,13 +608,13 @@ fn illuminate(in: Lit, front: bool, open: f32) -> Shaded {
   // off the coat as smooth as the coat is, and off what's under it through the rest.
   let reflection = reflect(-toward_eye, normal);
   if (shiny) {
-    let around = reflected_light(reflection, normal, roughness) * reflection_open(open, dot(normal, toward_eye), roughness);
+    let around = reflected_around(capture, in.world, reflection, normal, roughness) * reflection_open(open, dot(normal, toward_eye), roughness);
     let fresnel = f0 + (max(vec3<f32>(1.0 - roughness), f0) - f0) * glancing_eye;
     reflected = around * fresnel * mix(1.0, 0.5, roughness) * under;
   }
   if (coated) {
     let coat_reflection = reflect(-toward_eye, surface);
-    let coat_around = reflected_light(coat_reflection, surface, coat_roughness) * reflection_open(open, dot(surface, toward_eye), coat_roughness);
+    let coat_around = reflected_around(capture, in.world, coat_reflection, surface, coat_roughness) * reflection_open(open, dot(surface, toward_eye), coat_roughness);
     reflected += coat_around * coat_fresnel * mix(1.0, 0.5, coat_roughness);
   }
   if (glass) {

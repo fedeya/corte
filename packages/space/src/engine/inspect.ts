@@ -9,7 +9,7 @@ import * as Clouds from "./points.ts"
 import * as Schema from "effect/Schema"
 import * as Result from "effect/Result"
 import * as Space from "@corte/core/Space"
-import type { Thing, World } from "../world.ts"
+import type { Group, Thing, World } from "../world.ts"
 import {
   type AnimationSummary,
   type Count,
@@ -109,6 +109,22 @@ export const inspectWorld =
   (world: World<string, string>): InspectWorld =>
   (inputs, models) => {
     const batches: Array<Count & { at: string }> = []
+    const reflections: Array<NonNullable<SpatialContents["reflections"]>[number]> = []
+    // The things one copy of a group holds, its batches' copies counted: a batch of variants by
+    // the one each of its rows selects.
+    const held = (parts: ReadonlyArray<Thing | Group>): number => {
+      let total = 0
+      for (const part of parts) {
+        if ("mesh" in part) total += 1
+        else if ("things" in part) total += held(part.things) * (part.placements?.length ?? 1)
+        else {
+          for (const row of part.placements) {
+            total += held(part.variants.find(({ name }) => name === row.variant)?.things ?? [])
+          }
+        }
+      }
+      return total
+    }
     const shapes: Array<ShapeSummary> = []
     const shown = new Map<string, { readonly as: DrawingSummary["as"]; readonly on: Array<string> }>()
     const show = (name: string, role: DrawingSummary["as"], at: string) => {
@@ -296,6 +312,14 @@ export const inspectWorld =
         // Batch totals describe the authored repetitions. Only visible copies bind shaders.
         const hasTravel = moving || !!thing.placements?.some((row) => row.spriteTravel !== undefined)
         const copies = parent * (thing.placements?.length ?? 1)
+        if (thing.reflections !== undefined) {
+          // One copy's: a batch of variants by its first row's.
+          const first = "variants" in thing ? thing.placements[0]?.variant : undefined
+          const things = held(
+            "things" in thing ? thing.things : (thing.variants.find(({ name }) => name === first)?.things ?? []),
+          )
+          reflections.push({ at, reflects: thing.reflections, copies, things })
+        }
         if ("things" in thing) {
           if (thing.placements !== undefined) batches.push({ at, copies })
           visit(
@@ -414,6 +438,7 @@ export const inspectWorld =
       ...(optics.length ? { optics } : {}),
       ...(shaders.length ? { shaders } : {}),
       ...(passes.length ? { passes } : {}),
+      ...(reflections.length ? { reflections } : {}),
       ...(morphs.length === 0 ? {} : { morphs }),
       ...(importedCamera === undefined ? {} : { importedCamera }),
       ...(importedLights === undefined ? {} : { importedLights }),

@@ -257,6 +257,7 @@ export type Instance<K extends string = never> = Row<Omit<typeof Instance.Type, 
  * @category worlds
  */
 export type Group<Names extends string = string> = Placement &
+  Reflecting &
   (
     | { readonly things: ReadonlyArray<Thing<Names> | Group<Names>>; readonly placements?: ReadonlyArray<Instance> }
     | {
@@ -268,13 +269,69 @@ export type Group<Names extends string = string> = Placement &
       }
   )
 
+/**
+ * What the shiny surfaces of a group reflect, its clear coats' included: `"sky"`, the sky or
+ * panorama all round the world, as everything does by default; or `"surroundings"`, the world
+ * round the group as it is at that moment, the sky where nothing of it is in the way. A car's
+ * paint then shows the tunnel's lights going by and the car overtaking it, a chrome kettle the
+ * studio's cards, wherever they are, those behind the camera too, sharp off what's smooth and soft
+ * off what's rough, as each surface's `roughness` and its coat's say.
+ *
+ * - The group doesn't reflect itself: its own things are left out of what it reflects. Put the
+ *   parts of one object (a car's body, wheels and glass) in one group, and what it stands on, or
+ *   whatever it should show, outside it. A part that should show its own object, as a kettle's
+ *   body shows its spout, can't.
+ * - What it reflects is seen from the middle of the box round its things, at each moment a
+ *   shutter samples, and corrected for how far each thing is from there, so a near thing lands
+ *   where it should; there's no other point to see it from.
+ * - The nearest group that says decides: a group inside one that reflects its surroundings can
+ *   say `"sky"` to reflect the sky, and stays part of the outer group, left out of what it sees.
+ *   A group inside that reflects its surroundings sees them from its own middle, and the outer
+ *   one leaves it out too.
+ * - One bounce: in what a group sees, other groups that reflect their surroundings reflect the
+ *   sky, and so does everything in the views `Space.pass` draws.
+ * - A group placed many times, as `h.instances` does, reflects from where each copy is, and each
+ *   copy shows the others.
+ * - A flat mirror, as a wet road or a floor, is `Space.pass` with `mirror`, read by the surface's
+ *   shader.
+ *
+ * ```ts
+ * import { Space } from "corte-video"
+ *
+ * // A chrome kettle on a turntable that shows the plate under it and whatever's round the studio.
+ * export const kettle = (spin: number): Space.Group => ({
+ *   rotation: [0, spin, 0],
+ *   things: [
+ *     { mesh: { kind: "cylinder", radius: 1.2, height: 0.1 }, color: "#222222" },
+ *     {
+ *       reflections: "surroundings",
+ *       position: [0, 0.05, 0],
+ *       things: [{ mesh: { kind: "sphere" }, color: "#E4E8EC", material: { metalness: 1, roughness: 0.04 } }],
+ *     },
+ *   ],
+ * })
+ * ```
+ *
+ * @category worlds
+ */
+export const Reflections = Schema.Literals(["sky", "surroundings"])
+export type Reflections = typeof Reflections.Type
+
+/** What a group's shiny surfaces reflect: see `Space.Reflections`. */
+interface Reflecting {
+  /** What its shiny surfaces reflect: `"sky"`, as by default, or `"surroundings"`. See `Space.Reflections`. */
+  readonly reflections?: Reflections
+}
+
 const parts = Schema.Array(Schema.Union([Thing, Schema.suspend((): Schema.Codec<Group> => Group)]))
 const single = Schema.Struct({ ...Instance.fields, variant: Schema.optionalKey(Schema.Never) })
 const selected = Schema.Struct({ ...Instance.fields, variant: Schema.NonEmptyString })
+const reflecting = { reflections: Schema.optionalKey(Reflections) }
 export const Group: Schema.Codec<Group> = Schema.Union([
-  Schema.Struct({ ...placed, things: parts, placements: Schema.optionalKey(Schema.Array(single)) }),
+  Schema.Struct({ ...placed, ...reflecting, things: parts, placements: Schema.optionalKey(Schema.Array(single)) }),
   Schema.Struct({
     ...placed,
+    ...reflecting,
     variants: Schema.Array(Schema.Struct({ name: Schema.NonEmptyString, things: parts })),
     placements: Schema.Array(selected),
   }).check(

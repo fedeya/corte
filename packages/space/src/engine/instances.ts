@@ -3,13 +3,19 @@ import type { Group, Placement, Thing, World } from "../world.ts"
 
 // A repeated template can produce a different number of rows per copy. Keep
 // those worlds on the template renderer, including copies nested inside groups.
+// So are groups that reflect what's round them: each draw finds where they see it from.
 interface Branch extends Placement {
   readonly things: Parts
   readonly placements?: never
+  readonly reflections?: "sky"
 }
 type Parts = ReadonlyArray<Thing | Branch>
 const single = (parts: ReadonlyArray<Thing | Group>): parts is Parts =>
-  parts.every((part) => "mesh" in part || ("things" in part && part.placements === undefined && single(part.things)))
+  parts.every(
+    (part) =>
+      "mesh" in part ||
+      ("things" in part && part.placements === undefined && part.reflections !== "surroundings" && single(part.things)),
+  )
 
 interface Move {
   readonly index: number

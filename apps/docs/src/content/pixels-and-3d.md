@@ -986,6 +986,36 @@ The default shadow is black. An opaque CSS `color` tints it and `opacity` scales
 
 To make a custom finish, read `input.shadow` in a composite block. It measures the share of diffuse light blocked at the surface using linear Rec. 709 luminance before material color. Sky, ambient and other lights fill in the shadow. Zero means no light blocked, including on unlit surfaces and in complete darkness. One means all of it was blocked. For example, tint the shadows of a solid object with `{ alpha: "preserve", wgsl: "pixel = mix(pixel, vec3f(0.1, 0.04, 0.2), input.shadow);" }`.
 
+### Reflecting what's round a thing
+
+A shiny surface reflects the sky by default. Say that a group reflects its `"surroundings"` and its shiny surfaces, base and clear coat alike, show the world round it as it is at that moment instead: a car's paint shows the tunnel's lights going by and the car overtaking it, a chrome kettle the studio's cards, wherever they are, those behind the camera too. Move a light, recolor it or take it away and its reflection follows with it; nothing else needs animating.
+
+```ts
+import { Space } from "corte-video"
+
+export const Studio = Space.view({
+  name: "Studio",
+  view: (h) =>
+    h.world
+      .camera({ position: [0, 1.4, 4.5], target: [0, 0.5, 0], projection: { kind: "perspective", fov: 32 } })
+      .children(
+        h.cylinder.scale([2.4, 0.1, 2.4]).material({ color: "#1E2024", roughness: 0.6 }),
+        h.group
+          .reflections("surroundings")
+          .position([0, 0.55, 0])
+          .children(h.sphere.material({ color: "#E4E8EC", metalness: 1, roughness: 0.04 })),
+        // A softbox behind the camera: it shows in the ball, not in the picture.
+        h.box.position([1.5, 1.5, 7]).target([0, 0.5, 0]).scale([2, 2.5, 0.05]).material({ unlit: true, emission: 3 }),
+      ),
+})
+```
+
+The group doesn't reflect itself: it leaves its own things out of what it sees. Put the parts of one object in one group, as a car's body, wheels and glass, and keep what it stands on, or should show, outside it. What it reflects is seen from the middle of the box round its things at each shutter sample, and corrected for how far each thing is from there, so a thing beside it lands where it should. Each surface blurs it as its roughness says, and a coat by its own roughness. Where nothing is round it, it shows the sky or the panorama, as before.
+
+The nearest group that says decides: inside a group that reflects its surroundings, a group that says `"sky"` reflects the sky and stays part of the object. Copies placed by `h.instances` reflect from where each one is, and show one another. A reflection has one bounce: in what a group sees, other groups that reflect their surroundings show the sky, and so does everything in a camera pass. `corte frame` names each group that reflects its surroundings and how many things it leaves out.
+
+Each group that reflects its surroundings draws the world six more times, once for each face of a cube about half the picture's height wide, 512 texels at 1080p: about 4 to 5 ms a frame on an M-series GPU, and 34 MB. A world draws what at most 21 of them see at one moment. A flat mirror, a wet road or a floor, is the next section's.
+
 ### A reflective material
 
 Apply `Material.reflector()` from Kit to a flat plane. The camera follows its position, rotation, groups and instance placements at every shutter sample.

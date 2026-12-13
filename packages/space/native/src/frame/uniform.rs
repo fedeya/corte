@@ -109,6 +109,8 @@ pub(super) fn frame(world: &World, picture: Option<(&PictureSky, &StagedSky)>, w
         picture_x: [turn[0], turn[1], turn[2]],
         picture_y: [turn[3], turn[4], turn[5]],
         picture_z: [turn[6], turn[7], turn[8]],
+        capture_read: flag(!world.captures.is_empty()),
+        capture_hidden: [-1.0, -2.0],
         ..Zeroable::zeroed()
     };
     if let Some(shadow) = shadow {

@@ -315,6 +315,25 @@ interface Studio<A = Empty, S = Empty>
 }
 interface Group<I extends Use = never, R = never, Clock extends boolean = never>
   extends Entry<I, "node", R, HasClock<Clock>>, Placement {
+  /**
+   * What its shiny surfaces reflect: `"surroundings"`, the world round it as it is at that moment,
+   * the things behind the camera too, or `"sky"`, as by default. It doesn't reflect its own things.
+   * See `Space.Reflections`.
+   *
+   * ```ts
+   * import { Space } from "corte-video"
+   *
+   * // A chrome ball that shows the card going round it, wherever the card is.
+   * export const Ball = Space.view({
+   *   name: "Ball",
+   *   view: (h) =>
+   *     h.group
+   *       .reflections("surroundings")
+   *       .children(h.sphere.material({ color: "#D8DCE0", metalness: 1, roughness: 0.05 })),
+   * })
+   * ```
+   */
+  reflections(value: Scene3D.Reflections): this
   children<const C extends Children>(
     ...xs: C
   ): Group<I | UsesOf<C[number]>, R | Needs<C[number]>, Clock | ClockOf<C[number]>>
@@ -328,6 +347,12 @@ type Repeated<
   K extends string | undefined = undefined,
   Placed extends boolean = false,
 > = Placement & {
+  /**
+   * What the shiny surfaces of its copies reflect, as `h.group`'s does: with `"surroundings"`
+   * each copy reflects what's round it, the other copies included, not itself. See
+   * `Space.Reflections`.
+   */
+  reflections(value: Scene3D.Reflections): Repeated<I, R, Clock, K, Placed>
   /** Place one copy of the selected drawing per row, in order. */
   placements<const A extends ReadonlyArray<Scene3D.Instance<Exclude<K, undefined>>>>(
     rows: Rows<Scene3D.Instance<Exclude<K, undefined>>, A>,
@@ -834,12 +859,18 @@ export const vocabulary = (binding: WorldBindings): Vocabulary => {
   }
   class Cluster extends Placed {
     declare readonly "~With"?: Cluster
+    reflections(value: Scene3D.Reflections) {
+      return this.prop("reflections", value)
+    }
     children<const C extends Children>(...xs: C): this {
       return take(this, children(xs))
     }
   }
   class Instances extends Placed {
     declare readonly "~With"?: Instances
+    reflections(value: Scene3D.Reflections) {
+      return this.prop("reflections", value)
+    }
     override key(key: string) {
       return super.key(key).prop("batchKey", key)
     }

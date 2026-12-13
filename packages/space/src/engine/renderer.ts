@@ -30,7 +30,7 @@ import {
   InvalidSurfacesError,
   SpaceError,
 } from "@corte/core/Space"
-import type { Group, Thing, World, Shot } from "../world.ts"
+import type { Group, Reflections, Thing, World, Shot } from "../world.ts"
 import {
   Finish,
   INSTANCE_FLOATS,
@@ -192,6 +192,11 @@ interface Frame {
   /** The frame's columns of floats: shader attributes, and the buffers of its point clouds. */
   readonly attributes: Map<ReadonlyArray<number> | Float32Array, number>
   readonly palette: Array<number>
+  /**
+   * Draws a copy of a group that says what it reflects, placed by `matrix`: the rows it places
+   * meanwhile reflect that, unless a group inside it says otherwise.
+   */
+  readonly reflect?: (reflections: Reflections, matrix: M.Affine, draw: () => void) => void
   readonly place: (
     row: Instance,
     matrix: M.Affine,
@@ -387,8 +392,13 @@ const prepare = (
       for (const [name, copies] of used) total += selected(name).count * copies
       if (total === 0) continue
       count += total
+      const { reflect } = frame
       draws.push((parent, paint) =>
-        Groups.visitGroup(thing, parent, paint, (matrix, tint, name) => selected(name).draw(matrix, tint)),
+        Groups.visitGroup(thing, parent, paint, (matrix, tint, name) =>
+          thing.reflections !== undefined && reflect !== undefined
+            ? reflect(thing.reflections, matrix, () => selected(name).draw(matrix, tint))
+            : selected(name).draw(matrix, tint),
+        ),
       )
       continue
     }
@@ -406,7 +416,17 @@ const prepare = (
       )
       if (nested.count === 0) continue
       count += nested.count * copies
-      draws.push((parent, paint) => Groups.visitGroup(thing, parent, paint, nested.draw))
+      const { reflect } = frame
+      draws.push((parent, paint) =>
+        Groups.visitGroup(
+          thing,
+          parent,
+          paint,
+          thing.reflections !== undefined && reflect !== undefined
+            ? (matrix, tint) => reflect(thing.reflections ?? "sky", matrix, () => nested.draw(matrix, tint))
+            : nested.draw,
+        ),
+      )
       continue
     }
     const name = typeof thing.mesh === "string" ? thing.mesh : thing.mesh.kind
@@ -942,7 +962,63 @@ const frameOf = (
   // Stream opaque surfaces into the native buffer. Only translucent rows need
   // sorting. Accumulate the camera and shadow bounds without retaining eight
   // transformed corners and a JS instance object for every copy.
-  const place: Frame["place"] = (row, matrix, piece, casts, clear, spriteDepth) => {
+  // The groups that reflect what's round them, in the order they're drawn: each hides its own
+  // rows, and those of the groups inside it, from what it sees, from the middle of their box. A
+  // group that says it reflects the sky, inside one, is still part of it, hidden from what it sees.
+  const captures: Array<{
+    readonly origin: V.Vec
+    last: number
+    readonly low: [number, number, number]
+    readonly high: [number, number, number]
+  }> = []
+  const reflecting: Array<number> = []
+  const saying: Array<Reflections> = []
+  const reflect: Frame["reflect"] = (reflections, matrix, draw) => {
+    saying.push(reflections)
+    if (reflections === "sky") {
+      draw()
+      saying.pop()
+      return
+    }
+    const index = captures.length
+    const capture = {
+      origin: M.point(matrix, [0, 0, 0]),
+      last: index,
+      low: [Infinity, Infinity, Infinity] as [number, number, number],
+      high: [-Infinity, -Infinity, -Infinity] as [number, number, number],
+    }
+    captures.push(capture)
+    reflecting.push(index)
+    draw()
+    reflecting.pop()
+    saying.pop()
+    capture.last = captures.length - 1
+    const outer = captures[reflecting.at(-1) ?? -1]
+    if (outer !== undefined) {
+      for (const axis of [0, 1, 2] as const) {
+        outer.low[axis] = Math.min(outer.low[axis], capture.low[axis])
+        outer.high[axis] = Math.max(outer.high[axis], capture.high[axis])
+      }
+    }
+  }
+  const place: Frame["place"] = (placed, matrix, piece, casts, clear, spriteDepth) => {
+    let row = placed
+    const within = reflecting.at(-1)
+    const capture = captures[within ?? -1]
+    if (within !== undefined && capture !== undefined) {
+      // Its toon bands, under 16; 16 times one more than the group it's part of, which leaves
+      // it out of what it sees; and 512 when it reflects the sky all the same, as scene.wgsl
+      // reads them.
+      const sky = saying.at(-1) === "sky" ? 512 : 0
+      row = { ...placed, toon: placed.toon + 16 * (within + 1) + sky }
+      for (const local of piece.corners) {
+        const corner = M.point(matrix, local)
+        for (const axis of [0, 1, 2] as const) {
+          capture.low[axis] = Math.min(capture.low[axis], corner[axis])
+          capture.high[axis] = Math.max(capture.high[axis], corner[axis])
+        }
+      }
+    }
     if (casts) casters++
     let cx = 0,
       cy = 0,
@@ -994,7 +1070,7 @@ const frameOf = (
     } else writeInstance(rows, written++, row)
   }
   const attributes: Frame["attributes"] = new Map()
-  const frame = { palette, place, shaders, graph, attributes }
+  const frame = { palette, place, shaders, graph, attributes, reflect }
   const plan = retained === undefined ? prepare(world.things, meshes, pictures, frame, `${prefix}things`) : undefined
   world.post?.forEach((call, index) => {
     bindShader(call, undefined, pictures, frame, -1, `${prefix}post[${index}]`, "post")
@@ -1262,6 +1338,12 @@ const frameOf = (
             normal: world.outline.normal ?? 0.4,
           },
     rays,
+    captures: captures.map(({ origin, last, low, high }, index) => ({
+      center: low[0] <= high[0] ? [(low[0] + high[0]) / 2, (low[1] + high[1]) / 2, (low[2] + high[2]) / 2] : origin,
+      hides: [index, last],
+    })),
+    // A face of each capture a square power of two, about half the picture's height on a side.
+    captureSize: 2 ** Math.min(9, Math.max(6, Math.round(Math.log2(height / 2)))),
     tone: world.tone === undefined ? 0 : world.tone === "agx" ? 1 : 2,
     exposure: world.exposure ?? 0,
   }

@@ -29,7 +29,8 @@ import { besideTag } from "../vocabulary.ts"
 import { captureShader, meshWithMaterials } from "./materials.ts"
 import { WorldResources } from "./resources.ts"
 
-const Placement = Schema.Struct(placed)
+// A group's or a batch's placement, and what its shiny surfaces reflect.
+const Placement = Schema.Struct({ ...placed, reflections: Schema.optionalKey(Space.Reflections) })
 const Aim = Schema.Union([
   Schema.Struct({ local: Space.PointLight.fields.position, world: Schema.optionalKey(Schema.Never) }),
   Schema.Struct({ world: Space.PointLight.fields.position, local: Schema.optionalKey(Schema.Never) }),
