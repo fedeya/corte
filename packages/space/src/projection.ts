@@ -30,6 +30,60 @@ export const placement = (placements: ReadonlyArray<Placement>): ((point: Vec3) 
   return (point) => M.point(matrix, point)
 }
 
+/**
+ * A point on a surface and the way the surface faces there, its normal: one long, pointing out
+ * of the side the point is seen from. `Space.surfacePoint` places one as the renderer places the part.
+ *
+ * @category models
+ */
+export interface SurfacePoint {
+  readonly point: Vec3
+  readonly normal: Vec3
+}
+
+/**
+ * Where a point of a part's surface lands in the world, and which way the surface faces there,
+ * placed as the source draws the part: by the part, then by each group round it, anchors, slides,
+ * hinges and `target` included. `placements` go from the outermost group in to the part, as in
+ * `Space.placement`. Give the point and its normal in the part's own coordinates, the normal as a
+ * direction of any length; the world's normal comes back one long, turned as the renderer turns
+ * the part's normals, so it stays square to a surface its groups squash or stretch, and keeps to
+ * the side it was on when one mirrors it. A normal of no length comes back with no length.
+ *
+ * It is what something resting on a moving part holds to: a fingertip on a key that is going
+ * down, a foot on a platform that tilts, a label that stands off a panel. Hand it to
+ * `Kinematics.reach3D` as a contact, with a clearance.
+ *
+ * ```ts
+ * import { Space } from "corte-video"
+ *
+ * // A key hinged at its back edge on a keyboard that is itself turned and raised. Its top, near
+ * // its front, as the renderer draws it, pressed 3 degrees.
+ * const keyboard: Space.Placement = { position: [0, 0.8, 0], rotation: [0, 25, 0] }
+ * const key = (angle: number): Space.Placement => ({
+ *   position: [0.22, 0.1, -0.7],
+ *   anchor: [0, 0, -0.7],
+ *   hinge: { axis: [-1, 0, 0], angle, min: 0, max: 4 },
+ * })
+ * export const top = Space.surfacePoint([keyboard, key(3)])({ point: [0, 0.05, 0.6], normal: [0, 1, 0] })
+ * ```
+ *
+ * @category projection
+ */
+export const surfacePoint = (placements: ReadonlyArray<Placement>): ((at: SurfacePoint) => SurfacePoint) => {
+  const matrix = placements.reduce<M.Affine>((outer, inner) => M.placeIn(outer, inner), M.identity)
+  const turn = M.normalsOf(matrix).normal
+  const k = (index: number) => turn[index] ?? 0
+  return ({ point, normal: [x, y, z] }) => ({
+    point: M.point(matrix, point),
+    normal: V.unit([
+      k(0) * x + k(1) * y + k(2) * z,
+      k(3) * x + k(4) * y + k(5) * z,
+      k(6) * x + k(7) * y + k(8) * z,
+    ]),
+  })
+}
+
 // Turns from directions, in a group's own axes: what a thing's `rotation` takes to stand along a
 // line or span two points, so nobody guesses at degrees. To face a point, a thing has `target`.
 

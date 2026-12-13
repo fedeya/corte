@@ -24,6 +24,15 @@ export * as Futz from "./futz.ts"
  */
 export * as Look from "./look.ts"
 /**
+ * Editable gestures for a tip that touches something: `Gesture.press` lands a fingertip on a key,
+ * holds it there while the key goes down and comes back, and lifts it; `Gesture.step` lifts a foot
+ * from one foothold and plants it on the next. Each says how far off the surface the tip is and how
+ * hard it pushes, for `Kinematics.reach3D` to hold it there.
+ *
+ * @category kit
+ */
+export * as Gesture from "./gesture.ts"
+/**
  * Editable 3D materials built with Space shaders, including `Material.shadowCatcher()`.
  *
  * @category kit
