@@ -207,10 +207,8 @@ export const inspectWorld =
         const at = `${path}[${index}]`
         const mode = thing.reflections
         const reflects = typeof mode === "object" ? mode.kind : mode
-        const lighting = localLighting(mode, local)
         const lit = localLighting(thing.ambient, around)
-        // A group that reflects what's round it or is lit by it sees it, for the things inside.
-        const sees = mode === "surroundings" || thing.ambient === "surroundings"
+        const lighting = localLighting(mode, local)
         if ("mesh" in thing) {
           if (visible > 0 && reflects === "sky") reflections.push({ at, reflects, copies: visible, things: 1 })
           if (visible > 0 && thing.ambient === "sky") ambient.push({ at, from: "sky", copies: visible, things: 1 })
@@ -370,6 +368,7 @@ export const inspectWorld =
           }
           return
         }
+        const sees = mode === "surroundings" || thing.ambient === "surroundings"
         // Batch totals describe the authored repetitions. Only visible copies bind shaders.
         const hasTravel = moving || !!thing.placements?.some((row) => row.spriteTravel !== undefined)
         const copies = parent * (thing.placements?.length ?? 1)
