@@ -310,7 +310,7 @@ fn run(scene: &Scene, view: &View, targets: &Targets, encoder: &mut wgpu::Comman
             Step::Occlusion => passes.occlusion.run(scene, view, targets, encoder)?,
             Step::Composite => passes.composite.run(&post, encoder, many),
             Step::CompositeSamples(samples) => passes.composite.run_samples(&post, encoder, samples),
-            Step::Scatter(samples) => passes.scatter.run(scene, &post, encoder, samples, current),
+            Step::Scatter(samples) => passes.scatter.run(scene, &post, encoder, samples, current)?,
             Step::Outline => passes.outline.run(&post, encoder, &mut current),
             Step::Clear { samples, .. } => passes.clear.run(scene, view, targets, encoder, many, samples, current)?,
             Step::Film(pipeline, inputs, _) => post.film(encoder, &mut current, pipeline, inputs),
@@ -381,7 +381,8 @@ impl Stage {
             .max()
             .unwrap_or(0);
         let occlusion = exposures.iter().any(|exposure| exposure.world.occlusion.is_some()).then(|| LayerSize::new(width, height, limit));
-        let mut size = Size { width, height, samples, shadow, spots, views: 0, depths: 0, occlusion };
+        let scatter = exposures.iter().any(|exposure| exposure.world.scatters());
+        let mut size = Size { width, height, samples, shadow, spots, views: 0, depths: 0, occlusion, scatter };
         for exposure in exposures {
             let (mut views, mut depths) = (0, 0);
             for output in exposure.world.passes.iter().flat_map(|pass| &pass.outputs) {

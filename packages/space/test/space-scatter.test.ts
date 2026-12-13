@@ -68,6 +68,40 @@ it.effect.skipIf(!spaceReady)("shows a lamp's light in the fog it crosses, the l
   }).pipe(Effect.provide(services)),
 )
 
+it.effect.skipIf(!spaceReady)("keeps the beam when scattering starts partway through the shutter", () =>
+  Effect.gen(function* () {
+    const lit = night()
+    const dim = (yield* drawn(clearFog)).brightness(...beyond)
+    const bright = (yield* drawn(lit)).brightness(...beyond)
+    const late = yield* drawn({ exposures: [clearFog, lit] })
+    const early = yield* drawn({ exposures: [lit, clearFog] })
+    expect(late.brightness(...beyond)).toBeGreaterThan(dim)
+    expect(late.brightness(...beyond)).toBeLessThan(bright)
+    expect(late.at(...beyond)).toEqual(early.at(...beyond))
+  }).pipe(Effect.provide(services)),
+)
+
+it.effect.skipIf(!spaceReady)("occludes the ambient light at a wall without dimming the headlight in the fog", () =>
+  Effect.gen(function* () {
+    const wall: Space.Thing = { mesh: "cube", position: [0, 1, 0], scale: [1, 2, 1], color: "#AAAAAA" }
+    const road = night({ things: [...night().things, wall] })
+    const occlusion = { radius: 1 }
+    for (const antialias of [true, false]) {
+      // The spot alone lights the road and fog. Neither receives any ambient light to lose.
+      const direct = yield* drawn({ ...road, antialias })
+      const same = yield* drawn({ ...road, antialias, occlusion })
+      expect(Buffer.from(same.canvas.rgba).equals(Buffer.from(direct.canvas.rgba))).toBe(true)
+      // With ambient light the wall darkens its footing, while the beam in empty air stays bright.
+      const scene = { ...road, antialias, light: { direction: [0, 1, 0], ambient: 1, scatter: 0 } } as const
+      const plain = yield* drawn(scene)
+      const shaded = yield* drawn({ ...scene, occlusion })
+      expect(shaded.brightness(80, 59)).toBeLessThan(plain.brightness(80, 59) - 30)
+      expect(shaded.at(...nearer)).toEqual(plain.at(...nearer))
+      expect(shaded.brightness(...nearer)).toBeGreaterThan(150)
+    }
+  }).pipe(Effect.provide(services)),
+)
+
 it.effect.skipIf(!spaceReady)("keeps a spot inside the fog interval when the cone surrounds the ray", () =>
   Effect.gen(function* () {
     // Along the axis, the spot and the point light illuminate the same air from depth 10 to 20.

@@ -3,9 +3,12 @@
 //! pixels and added to the image. It reads the lamps, the shadow maps and the nearest depths as
 //! the clear things' shaders do, through the same frame group.
 
+use napi::bindgen_prelude::Result;
+
 use super::CLEARED;
 use super::post::{Kit, Post};
 use super::scene::{Scene, scene_source};
+use crate::failure;
 use crate::gpu::{COLOR, MSAA};
 
 /// Adds the light to the image; where nothing covers, covers it as the light says.
@@ -56,12 +59,13 @@ impl Scatter {
 
     /// Marches the fog of `scene` seen as `post.frame` says, and adds its light to `into`, or to the
     /// image `current` when there are no samples to add it to.
-    pub(super) fn run(&self, scene: &Scene, post: &Post, encoder: &mut wgpu::CommandEncoder, into: Option<&wgpu::TextureView>, current: usize) {
+    pub(super) fn run(&self, scene: &Scene, post: &Post, encoder: &mut wgpu::CommandEncoder, into: Option<&wgpu::TextureView>, current: usize) -> Result<()> {
         let targets = post.targets;
+        let scattered = targets.scattered.as_ref().ok_or_else(|| failure("fog drawn on targets made without scattered light"))?;
         // Bound as the clear things' frame, the image it's added to after, not read.
         let group = scene.frame_group(post.frame, targets, Some(&targets.images[1 - current]));
         {
-            let mut pass = super::pass(encoder, "scatter", &targets.scattered, CLEARED);
+            let mut pass = super::pass(encoder, "scatter", scattered, CLEARED);
             pass.set_pipeline(&self.march);
             pass.set_bind_group(0, &group, &[]);
             pass.draw(0..3, 0..1);
@@ -70,7 +74,8 @@ impl Scatter {
             Some(samples) => (&self.add[1], samples),
             None => (&self.add[0], &targets.images[current]),
         };
-        post.run(encoder, "scatter add", pipeline, target, &[&targets.scattered, &targets.depth_view, &targets.normal], wgpu::LoadOp::Load);
+        post.run(encoder, "scatter add", pipeline, target, &[scattered, &targets.depth_view, &targets.normal], wgpu::LoadOp::Load);
+        Ok(())
     }
 }
 
