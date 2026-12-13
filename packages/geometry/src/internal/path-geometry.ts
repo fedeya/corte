@@ -31,7 +31,7 @@ export interface Geometry {
   readonly last: MeasuredCurve
 }
 
-const readContours = (commands: Commands.Commands): ReadonlyArray<Contour> => {
+export const readContours = (commands: Commands.Commands): ReadonlyArray<Contour> => {
   const contours: Array<Contour> = []
   let at = { x: 0, y: 0 }
   let start = at

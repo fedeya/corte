@@ -866,7 +866,6 @@ export function filter<S extends Schema.Codec<unknown, Sources.Param>, D, E, R>(
     ),
 ): Filter<S["~type.make.in"]> | Loading<Filter<S["~type.make.in"]>, E, R> {
   const params: S = options.params
-  const encode = Schema.encodeSync(params)
   const decode = Schema.decodeUnknownEffect(params)
   const failed = sourceError(name)
   const decoded = (input: unknown) =>
@@ -899,19 +898,7 @@ export function filter<S extends Schema.Codec<unknown, Sources.Param>, D, E, R>(
             ),
           )
   const drawFailed = (cause: unknown) => failed(new DrawFailedError({ cause }))
-  const ready = (prepare: Filter<never>[typeof Sources.PrepareId]) => {
-    const filter: Filter<S["~type.make.in"]> = {
-      [FilterTypeId]: FilterTypeId,
-      name,
-      with: (value) => ({
-        filter: name,
-        params: Sources.toJson(encode(params.make(value, unchecked), unchecked)),
-        [Sources.Owner]: filter,
-      }),
-      [Sources.PrepareId]: prepare,
-    }
-    return filter
-  }
+  const ready = (prepare: Filter<never>[typeof Sources.PrepareId]) => Sources.filter(name, params, prepare)
   if ("load" in options) {
     const loaded = loading(name, options.load, filling(options.draw))
     const form = SourceThreads.drawnByFunction(name, { kind: "filter", loads: true, bind: loaded.bind })

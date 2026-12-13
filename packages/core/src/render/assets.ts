@@ -838,7 +838,10 @@ export interface Loaded {
   readonly sounds: ReadonlyMap<string, DecodedSound>
   /** The sources prepared so far, by name. */
   readonly sources: ReadonlyMap<string, Pixels.Drawer>
-  /** Built-in filters and the filters prepared so far, by name. */
+  /**
+   * Filters prepared so far, by name. Views prepare a filter on first use. Include it in
+   * `sources` to prepare it up front. Raw scenes can use built-in names without declaring them.
+   */
   readonly filters: ReadonlyMap<string, Pixels.FilterDrawer>
 }
 
@@ -1600,8 +1603,11 @@ const loadAll = Effect.fn("Assets.load")(function* <R, E>(options: Options<Sourc
   // and the thread prepares it from the film by its name. corte's own filters, declared by
   // no film, stay here.
   const threads = yield* SourceThreads.Threads
-  const builtIn: ReadonlySet<Pixels.Any> = new Set(Filters.builtIn)
   const install = Effect.fnUntraced(function* <Extra, Failure>(made: Sources.Any<Failure, Extra>) {
+    const native = Filters.byName.get(made.name)
+    if (native !== undefined && native.filter !== made) {
+      return yield* fail(new AssetNameTakenError({ key: made.name, first: "filter", second: kindOf(made) }))
+    }
     const first = declared.get(made.name)
     if (first === made) return
     if (first !== undefined) {
@@ -1609,7 +1615,7 @@ const loadAll = Effect.fn("Assets.load")(function* <R, E>(options: Options<Sourc
     }
     declared.set(made.name, made)
     const preparing = Effect.withSpan(Measure.preparing.source, { attributes: { [Measure.name]: made.name } })
-    const moving = threads !== undefined && !builtIn.has(made) ? threads : undefined
+    const moving = native === undefined ? threads : undefined
     if (Pixels.isFilter(made)) {
       const drawer = yield* made[Sources.PrepareId].pipe(preparing)
       filters.set(made.name, moving === undefined ? drawer : SourceThreads.spreadFilter(moving, made.name, drawer))
@@ -1618,7 +1624,7 @@ const loadAll = Effect.fn("Assets.load")(function* <R, E>(options: Options<Sourc
       sources.set(made.name, moving === undefined ? drawer : SourceThreads.spreadSource(moving, made.name, drawer))
     }
   })
-  for (const made of [...Filters.builtIn, ...(options.sources ?? [])]) yield* install(made)
+  for (const made of options.sources ?? []) yield* install(made)
   const context = yield* Effect.context<LoadRequirements>()
   // Two frames may ask for distinct values naming the same file at once. Reserve
   // the name before the first read, then share that read for the life of this film.

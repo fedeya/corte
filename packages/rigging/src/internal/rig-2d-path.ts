@@ -1,12 +1,11 @@
 import type { PathAttachment, VertexWeight } from "@openbone/core"
-import { read } from "./path-data.ts"
+import * as Path from "@corte/geometry/Path"
+import * as Result from "effect/Result"
 
-type Point = { readonly x: number; readonly y: number }
-type Cubic = readonly [start: Point, out: Point, incoming: Point, end: Point]
+type Point = Path.CubicContour["start"]
 type Knot = { incoming: Point; at: Point; out: Point }
 
 const between = (a: Point, b: Point, t: number): Point => ({ x: a.x + (b.x - a.x) * t, y: a.y + (b.y - a.y) * t })
-const line = (start: Point, end: Point): Cubic => [start, between(start, end, 1 / 3), between(start, end, 2 / 3), end]
 const knot = (at: Point): Knot => ({ incoming: at, at, out: at })
 
 export const bind = (
@@ -16,21 +15,14 @@ export const bind = (
   bones: readonly [{ name: string; at: Point }, { name: string; at: Point }],
   axis: Point,
 ): ReadonlyArray<PathAttachment> | undefined => {
-  const path = read(d)?.unshort().unarc().abs()
-  if (
-    path === undefined ||
-    path.segments.some((segment) => segment.some((v) => typeof v === "number" && !Number.isFinite(Math.fround(v))))
-  ) {
-    return undefined
-  }
+  const contours = Path.cubicContours(d)
+  if (Result.isFailure(contours)) return undefined
   const [upper, lower] = bones
   const across = (p: Point) => (p.x - lower.at.x) * axis.x + (p.y - lower.at.y) * axis.y
 
   const attachments: Array<PathAttachment> = []
   let knots: Array<Knot> = []
-  let normalized = true
-  let start = { x: 0, y: 0 }
-  const add = ([from, out, incoming, end]: Cubic, depth = 0): void => {
+  const add = (from: Point, out: Point, incoming: Point, end: Point, depth = 0): void => {
     const offsets = [across(from), across(out), across(incoming), across(end)]
     const min = Math.min(...offsets)
     const max = Math.max(...offsets)
@@ -43,8 +35,8 @@ export const bind = (
       const d = between(a, b, 0.5)
       const e = between(b, c, 0.5)
       const middle = between(d, e, 0.5)
-      add([from, a, d, middle], depth + 1)
-      add([middle, e, c, end], depth + 1)
+      add(from, a, d, middle, depth + 1)
+      add(middle, e, c, end, depth + 1)
       return
     }
     const last = knots.at(-1) ?? knot(from)
@@ -59,7 +51,15 @@ export const bind = (
     y: bone.at.y - point.y,
     weight,
   })
-  const flush = (closed: boolean) => {
+  const finite = ({ x, y }: Point) => Number.isFinite(Math.fround(x)) && Number.isFinite(Math.fround(y))
+  for (const { start, closed, curves } of contours.success) {
+    if (!finite(start)) return undefined
+    let from = start
+    for (const [, out, incoming, end] of curves) {
+      if (!finite(out) || !finite(incoming) || !finite(end)) return undefined
+      add(from, out, incoming, end)
+      from = end
+    }
     if (knots.length > 1) {
       const points = knots.flatMap(({ incoming, at, out }) => [incoming, at, out])
       attachments.push({
@@ -78,60 +78,7 @@ export const bind = (
     knots = []
   }
 
-  path.iterate((segment, _index, x, y) => {
-    const from = { x, y }
-    switch (segment[0]) {
-      case "M":
-        flush(false)
-        start = { x: segment[1], y: segment[2] }
-        break
-      case "L":
-        add(line(from, { x: segment[1], y: segment[2] }))
-        break
-      case "H":
-        add(line(from, { x: segment[1], y }))
-        break
-      case "V":
-        add(line(from, { x, y: segment[1] }))
-        break
-      case "C":
-        add([
-          from,
-          { x: segment[1], y: segment[2] },
-          { x: segment[3], y: segment[4] },
-          { x: segment[5], y: segment[6] },
-        ])
-        break
-      case "Q": {
-        const control = { x: segment[1], y: segment[2] }
-        const end = { x: segment[3], y: segment[4] }
-        add([from, between(from, control, 2 / 3), between(end, control, 2 / 3), end])
-        break
-      }
-      case "Z":
-      case "z":
-        if (x !== start.x || y !== start.y) add(line(from, start))
-        flush(true)
-        break
-      // svgpath converts these commands before iteration. Reject unexpected backend output.
-      case "A":
-      case "S":
-      case "T":
-      case "a":
-      case "c":
-      case "h":
-      case "l":
-      case "m":
-      case "q":
-      case "s":
-      case "t":
-      case "v":
-        normalized = false
-        break
-    }
-  })
-  flush(false)
-  return normalized && attachments.length > 0 ? attachments : undefined
+  return attachments.length > 0 ? attachments : undefined
 }
 
 export const toSvg = (v: Float32Array, closed: boolean): string => {

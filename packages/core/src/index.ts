@@ -46,12 +46,6 @@ export * as Deform from "./deform.ts"
  */
 export * as Easing from "./easing.ts"
 /**
- * Layer filters. Apply `Filters.Grain.with({ amount: 0.08 })` beside a film's own `Pixels.filter`.
- *
- * @category authoring
- */
-export * as Filters from "./filters.ts"
-/**
  * A film, from its timeline to its frames. The timeline is an Effect run in film time: `Film.shot`
  * puts a view on screen, `Film.overlay` draws over it, `Film.now` and `Film.until` read and wait on
  * the film's clock. `Film.make` makes a film of it, a value `Film.provide` gives services and
@@ -85,12 +79,6 @@ export * as Footage from "./footage.ts"
  */
 export * as GoogleFonts from "./google-fonts.ts"
 /**
- * Pose articulated 2D drawings with fixed-length links, a target and a limit on how far they bend.
- *
- * @category authoring
- */
-export * as Kinematics from "./kinematics.ts"
-/**
  * The mix and what goes into it: a placement's gain and pan, a number or an `Envelope` moving over
  * time; the filters a sound or a line goes through, `Mix.lowpass(900)` or `Mix.reverb({ tail: "2
  * seconds" })`; the groups it may go through, `Mix.group`; and the changes the timeline makes to a
@@ -114,26 +102,12 @@ export * as Moment from "./moment.ts"
  */
 export * as Movie from "./render/movie.ts"
 /**
- * Measure, cut and edit vector paths. Combine and offset filled regions. Both can be read from SVG
- * path data and drawn with `h.path.source`.
- *
- * @category authoring
- */
-export * as Path from "./path.ts"
-/**
  * Pixels drawn by code: `Pixels.source`, a pure function from params to pixels that a frame shows
  * with `h.pixels`, and `Pixels.filter`, which processes a layer. Both take JavaScript or SkSL.
  *
  * @category authoring
  */
 export * as Pixels from "./pixels.ts"
-/**
- * Place points on a grid, along a path or inside a filled area. Each has an identity to key
- * variation by, whether it places a drawing, starts a motion or sets a control point.
- *
- * @category authoring
- */
-export * as Points from "./points.ts"
 /**
  * The `Rasterizer` service, which draws scene frames to RGBA pixels, and how it fails.
  *
@@ -147,12 +121,6 @@ export * as Rasterizer from "./render/rasterizer.ts"
  * @category authoring
  */
 export * as Replay from "./effect-ui/replay.ts"
-/**
- * Pose a reusable 2D drawing with named joints, target-driven limbs, and deformable SVG paths.
- *
- * @category authoring
- */
-export * as Rig2D from "./rig-2d.ts"
 /**
  * The scene IR every frame is made of: groups, shapes, text, pictures and pixels, as plain data
  * that Skia draws.
@@ -197,15 +165,6 @@ export * as Tempo from "./tempo.ts"
  * @category authoring
  */
 export * as Text from "./text.ts"
-/**
- * Transitions between shots of a film: `Transition.make` defines one as a pure `Video` view from
- * `{ outgoing, incoming, progress }`, and the six classics — `Transition.fade`, `Transition.wipe`,
- * `Transition.slide`, `Transition.iris`, `Transition.slice`, `Transition.zoom` — are built on top
- * of it, so any of them can be copied out and changed.
- *
- * @category authoring
- */
-export * as Transition from "./transition.ts"
 /**
  * The Effect UI vocabulary: `Video.view`, `Video.component` and their `h.group`, `h.rect`,
  * `h.label`, …, and the moment and fonts they read.

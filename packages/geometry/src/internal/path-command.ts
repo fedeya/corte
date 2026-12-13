@@ -1,8 +1,9 @@
 import * as Schema from "effect/Schema"
-import type * as SvgPath from "./path-data.ts"
+import svgpath from "svgpath"
 
 const Point = Schema.Struct({ x: Schema.Finite, y: Schema.Finite })
 const MoveTo = Schema.Tuple([Schema.Literal("M"), Point])
+export const CubicTo = Schema.Tuple([Schema.Literal("C"), Point, Point, Point])
 const Radius = Schema.Finite.check(Schema.isGreaterThanOrEqualTo(0))
 const ArcFlag = Schema.Literals([0, 1])
 
@@ -10,7 +11,7 @@ export const Command = Schema.Union([
   MoveTo,
   Schema.Tuple([Schema.Literal("L"), Point]),
   Schema.Tuple([Schema.Literal("Q"), Point, Point]),
-  Schema.Tuple([Schema.Literal("C"), Point, Point, Point]),
+  CubicTo,
   Schema.Tuple([Schema.Literal("A"), Radius, Radius, Schema.Finite, ArcFlag, ArcFlag, Point]),
   Schema.Tuple([Schema.Literal("Z")]),
 ])
@@ -19,7 +20,9 @@ export type Command = typeof Command.Type
 export const Commands = Schema.TupleWithRest(Schema.Tuple([MoveTo]), [Command])
 export type Commands = typeof Commands.Type
 
-export const read = (parsed: NonNullable<ReturnType<typeof SvgPath.read>>): Commands | undefined => {
+export const read = (svg: string): Commands | undefined => {
+  const parsed = svgpath(svg)
+  if (parsed.err !== "") return undefined
   const commands: Array<Command> = []
   let at = { x: 0, y: 0 }
   let start = at

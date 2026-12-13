@@ -9,8 +9,6 @@ import type { profile } from "./stroke.ts"
 export type Operation = "union" | "subtract" | "intersect"
 export type Join = "round" | "bevel" | "miter"
 
-export const membership = Symbol("corte/Path/membership")
-
 export interface Region {
   readonly membership: (points: Float64Array) => Uint8Array
   readonly toSvg: () => string

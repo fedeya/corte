@@ -30,9 +30,9 @@ Some modules contain both a contract and uses of it.
 | Views | [Video](packages/core/src/effect-ui/vocabulary.ts), [VideoUI](packages/core/src/effect-ui/video-ui.ts), [Replay](packages/core/src/effect-ui/replay.ts) | Core builds and captures views and replays messages. Studio records edits. |
 | Drawing | [Scene](packages/core/src/scene.ts), [Space](packages/core/src/space.ts), [Deform](packages/core/src/deform.ts) | Core draws and deforms geometry and evaluates materials. Geometry computes shapes and fields. Materials builds reusable finishes. |
 | Motion | [Animation](packages/core/src/animation.ts), [Easing](packages/core/src/easing.ts), [Camera](packages/core/src/camera.ts) | Core samples tracks, curves, seeded variation and lifetimes. Motion owns trajectories and framing. Particles owns emitter shapes and forces. Physics owns simulations. |
-| Geometry | [Path](packages/core/src/path.ts), [Points](packages/core/src/points.ts) | Core needs drawable paths, contour data and native region operations. Geometry owns sampling, measurement, edits and point distribution. |
-| Rigging | [Kinematics](packages/core/src/kinematics.ts), [Rig2D](packages/core/src/rig-2d.ts) | Rigging owns joint constraints, pose evaluation and skinning a drawing. Kit can use them for a gesture. |
-| Effects | [Pixels](packages/core/src/pixels.ts), [Filters](packages/core/src/filters.ts), [Transition](packages/core/src/transition.ts) | Core runs shaders, native filters and shot overlaps. Effects builds reusable image operations and transitions. Kit combines them into a look. |
+| Geometry | [Path](packages/geometry/src/path.ts), [Points](packages/geometry/src/points.ts) | Core draws paths and works with native regions. Geometry owns sampling, measurement, edits and point distribution. |
+| Rigging | [Kinematics](packages/rigging/src/kinematics.ts), [Rig2D](packages/rigging/src/rig-2d.ts) | Rigging owns joint constraints, pose evaluation and skinning a drawing. Kit can use them for a gesture. |
+| Effects | [Pixels](packages/core/src/pixels.ts), [Filters](packages/effects/src/filters.ts), [Transition](packages/effects/src/transition.ts) | Core runs shaders, native filters and shot overlaps. Effects builds reusable image operations and transitions. Kit combines them into a look. |
 | Typography | [Text](packages/core/src/text.ts), [Captions](packages/core/src/captions.ts) | Core shapes and lays out text and times cues. Typography moves the resulting clusters, words or lines. Kit chooses a title treatment. |
 | Audio | [Sound](packages/core/src/sound.ts), [Mix](packages/core/src/mix.ts) | Core schedules, routes and mixes samples. Audio builds synthesis and processing tools. Kit chooses a particular sound or chain. |
 | Speech | [Speech](packages/core/src/speech/speech.ts), [ElevenLabs](packages/core/src/eleven-labs.ts) | Core places lines and consumes takes. Speech owns model preparation, transcription and provider adapters. |
@@ -40,28 +40,31 @@ Some modules contain both a contract and uses of it.
 | Rendering | [Movie](packages/core/src/render/movie.ts), [Rasterizer](packages/core/src/render/rasterizer.ts), [Skia](packages/skia/src/index.ts) | Core exports a film and defines the rasterizer contract. Skia implements it. Rendering never starts the CLI. |
 | Kit | [Foley](packages/kit/src/foley.ts), [Futz](packages/kit/src/futz.ts), [Look](packages/kit/src/look.ts) | A film can write each recipe with the same public modules. |
 
-## What can move together
+## How the packages fit together
 
-- **Rigging first.** Only `Rig2D` needs OpenBone. Keep it with `Kinematics`, which only
-  needs Effect. The [binding code](packages/core/src/internal/rig-2d-path.ts) reads SVG through a
-  private parser and converts arcs to cubics. `Path.commands` preserves arcs. A shared
-  conversion to cubic contours would also serve morphing and export. Preserve separate
-  contours, closing edges and the distinction between drawable segments and paths long
-  enough to measure. Test the sleeve and stitching in the button shot at both heights.
-- **Geometry.** [The drawing vocabulary](packages/core/src/effect-ui/elements.ts) and text use
-  `Path` directly. Moving the whole module would make Core depend on Geometry.
-  `Points.inside` and `Points.scatter` both use a private [batch test for points in a
-  region](packages/core/src/internal/path-region.ts). Make that operation available to films for
-  hit testing and distribution before moving those algorithms. Keep one native call per batch.
+- **Rigging** owns OpenBone, the solver and [binding a drawing to a
+  skeleton](packages/rigging/src/internal/rig-2d-path.ts). The binding uses
+  `Path.cubicContours` to turn a drawing into editable cubic curves, including the
+  closing edges that bend with the joints. A drawing can have zero length. Measuring
+  it as a `Path.Path` requires positive length.
+- **Geometry** measures curves, samples, trims and warps paths, and distributes
+  points. It re-exports Core's [Path](packages/core/src/path.ts) operations on
+  filled regions. Boolean operations and offsets retain the native curves between
+  calls. Both `Points.inside` and `Points.scatter` use `Path.membership` to test
+  a batch of points in one call. [Drawing](packages/core/src/effect-ui/elements.ts)
+  uses the SVG data directly and [text](packages/core/src/text.ts) uses regions.
+- **Effects** builds the six classic transitions with Core's
+  [Transition](packages/core/src/transition.ts) factory and re-exports it alongside
+  them. Its filter catalog exposes Core's six [Filters](packages/core/src/filters.ts).
+  Core decodes the [native operations](packages/core/src/internal/filters.ts)
+  from a saved scene without importing Effects. A view prepares only the filters it uses.
+
+## Where to take new work
+
 - **Particles.** In the [trail](examples/features/Particles.ts), `Animation.emit` tells
   the view which births are still alive. It knows nothing about space. A particle library
   can combine those lifetimes with `Points.along` and a force to place each spark. Kit can
   choose the colors and glow. The film picks the path and when the trail starts.
-- **Effects.** The six classic transitions use `Transition.make`. Keep the factory with
-  shot composition and assemble the public namespace at the package boundary if the
-  implementations move. The six [native filters](packages/core/src/internal/filters.ts) also
-  participate in asset preparation and layer rendering. Moving only their names would
-  leave that dependency in place.
 - **Providers.** ElevenLabs already uses public speech operations. Google Fonts relies
   on the [family adapter](packages/core/src/internal/google-family.ts) to construct font inputs.
   Keep integrations with their respective disciplines. Extract the local speech models

@@ -1,6 +1,6 @@
 import { expect, it } from "@effect/vitest"
 import { Effect, Schema } from "effect"
-import { Filters, Pixels, Scene } from "corte-video"
+import { Assets, Filters, Pixels, Scene } from "corte-video"
 import { fonts, services, skia } from "../../../tests/support.ts"
 
 // A layer's filters: corte's own and a film's own, run in order on the layer's pixels, each told
@@ -64,6 +64,13 @@ const card = (at: { readonly x: number; readonly y: number }, scale: number, fil
       ],
     }),
   })
+
+it.effect("prepares a requested built-in once and leaves the rest undeclared", () =>
+  Effect.gen(function* () {
+    const loaded = yield* Assets.load({ sources: [Filters.Grain, Filters.Grain] }, { fps: 30, width: 120 })
+    expect([...loaded.filters.keys()]).toEqual(["corte/Grain"])
+  }).pipe(Effect.provide(services)),
+)
 
 it.effect("tells a film's filter where the layer's box is as the layer moves, scales and runs off the frame", () =>
   Effect.gen(function* () {
@@ -422,7 +429,9 @@ it.effect(
           Filters.Holes.with({ amount: 0.35, softness: 0.6, size: 6, detail: 2, seed: 4, offset: { x: 2, y: 5 } }),
         ],
       ]
-      for (const [label, filter] of builtIns) {
+      const saved = Schema.fromJsonString(Scene.Filter)
+      for (const [label, call] of builtIns) {
+        const filter = yield* Schema.decodeEffect(saved)(yield* Schema.encodeEffect(saved)(call))
         // `[filter]` runs inside `Render::compute`; appending `Nothing` runs through `applyLayerFilters`.
         const native = yield* canvas.rgba(sceneFor([filter]))
         const mixed = yield* canvas.rgba(sceneFor([filter, Nothing.with({})]))

@@ -17,5 +17,14 @@
   "access": "public",
   "baseBranch": "main",
   "updateInternalDependencies": "patch",
-  "ignore": ["@corte/core", "@corte/kit", "@corte/cli", "@corte/skia", "@corte/docs"]
+  "ignore": [
+    "@corte/core",
+    "@corte/effects",
+    "@corte/geometry",
+    "@corte/kit",
+    "@corte/rigging",
+    "@corte/cli",
+    "@corte/skia",
+    "@corte/docs"
+  ]
 }

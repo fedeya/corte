@@ -1,6 +1,6 @@
 import { expect, expectTypeOf, it } from "@effect/vitest"
 import { Effect, Schema } from "effect"
-import { Film, Pixels, type Scene, Video } from "corte-video"
+import { Film, Filters, Pixels, type Scene, Video } from "corte-video"
 import { Inter, Mono, services, skiaOver } from "../../../tests/support.ts"
 
 const video = { width: 20, height: 20, fps: 10 }
@@ -26,6 +26,27 @@ it("requires definitions in views and keeps raw names for scenes", () => {
   expectTypeOf<Scene.PixelsSource>().not.toExtend<Parameters<Video.H["pixels"]["source"]>[0]>()
   expectTypeOf<Scene.Filter>().not.toExtend<Pixels.FilterCall>()
 })
+
+it.effect("prepares only the built-in filters a view uses", () =>
+  Effect.gen(function* () {
+    const Card = Video.view({
+      name: "Card",
+      view: (h) =>
+        h.layer.style({ filters: [Filters.Grain.with({ amount: 0.1 })] }).children(h.rect.style({ fill: "#FF0000" })),
+    })
+    const { assets, sceneAt } = yield* Film.prepare(
+      Film.make({
+        video,
+        defaultFont: Inter,
+        fallbackFonts: [Mono],
+        timeline: () => Film.shot(Card, { length: "1 second" }),
+      }),
+    )
+    expect(assets.filters.size).toBe(0)
+    yield* sceneAt(first)
+    expect([...assets.filters.keys()]).toEqual(["corte/Grain"])
+  }).pipe(Effect.provide(services)),
+)
 
 it.effect("binds copied calls to each film, even when two films draw the same names concurrently", () =>
   Effect.gen(function* () {

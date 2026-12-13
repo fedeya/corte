@@ -2,10 +2,9 @@ import * as Cause from "effect/Cause"
 import * as Option from "effect/Option"
 import * as Result from "effect/Result"
 import * as Schema from "effect/Schema"
-import * as Animation from "./animation.ts"
-import * as Regions from "./internal/path-region.ts"
+import * as Animation from "@corte/core/Animation"
 import * as Path from "./path.ts"
-import * as Scene from "./scene.ts"
+import * as Scene from "@corte/core/Scene"
 
 /**
  * A point in local coordinates. Its zero-based ordinal `id` stays with it when filtering or
@@ -112,7 +111,7 @@ export const inside = (region: Path.Region, { spacing }: { readonly spacing: num
     sites[i * 2] = (x0 + (i % columns) + 0.5) * spacing
     sites[i * 2 + 1] = (y0 + Math.floor(i / columns) + 0.5) * spacing
   }
-  const mask = region[Regions.membership](sites)
+  const mask = Result.getOrThrow(Path.membership(region, sites))
   const points: Array<Point> = []
   for (const [i, hit] of mask.entries()) {
     if (hit) {
@@ -164,7 +163,7 @@ export const scatter = (
       sites[i * 2] = box.x + box.width * Animation.random(seed, tried + i, 0)
       sites[i * 2 + 1] = box.y + box.height * Animation.random(seed, tried + i, 1)
     }
-    for (const [i, hit] of region[Regions.membership](sites).entries()) {
+    for (const [i, hit] of Result.getOrThrow(Path.membership(region, sites)).entries()) {
       if (!hit) continue
       points.push({ id: points.length, x: sites[i * 2] ?? 0, y: sites[i * 2 + 1] ?? 0 })
       if (points.length === count) return Result.succeed(points)

@@ -1,0 +1,17 @@
+{
+  "name": "@corte/geometry",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "sideEffects": false,
+  "exports": {
+    ".": "./src/index.ts",
+    "./Path": "./src/path.ts",
+    "./Points": "./src/points.ts"
+  },
+  "dependencies": {
+    "@corte/core": "workspace:*",
+    "effect": "4.2.0",
+    "svgpath": "2.7.0"
+  }
+}
