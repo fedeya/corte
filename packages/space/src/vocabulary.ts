@@ -59,7 +59,7 @@ type Painting<R = unknown> = {
 // A key a material doesn't have is refused, as on a literal, without reading into the drawings
 // it holds: their builders are too deep to compare, and a check through them loses what was given.
 type Coat = NonNullable<Space.Material["coat"]>
-type NamedPainting = Painting & { readonly reflections?: Scene3D.Reflections }
+type NamedPainting = Painting & { readonly reflections?: Scene3D.Reflections; readonly ambient?: Scene3D.Ambient }
 type Strict<P, Shape = Painting> = { readonly [K in Exclude<keyof P, keyof Shape>]: never } & (P extends {
   readonly coat: infer C
 }
@@ -227,7 +227,14 @@ interface Shadowed extends Placement {
   /** A boolean edits casting. Object fields edit casting and receiving independently. */
   shadow(value: Scene3D.Participation): this
 }
-interface Solid<Grid = never, Reflection = EnvironmentReflection> extends Shadowed {
+interface Ambient {
+  /**
+   * Where its light from all round comes from: `"sky"`, as by default, or `"surroundings"`, what's
+   * round it too, so a lit red panel beside it tints the side toward it red. See `Space.Ambient`.
+   */
+  ambient(value: Scene3D.Ambient): this
+}
+interface Solid<Grid = never, Reflection = EnvironmentReflection> extends Shadowed, Ambient {
   /** Choose sky or local reflections. Planes also accept a flat mirror. See `Space.Reflections`. */
   reflections(value: Reflection): this
   /** Move this copy from its rest shape before its animation and placement. */
@@ -248,7 +255,8 @@ type Finish<A, Bent extends boolean> = Bent extends true
 
 // A plane can have one surface program. Select the sky or surroundings to release
 // the mirror, or clear a material shader before adding one.
-interface Plane<A = Empty, Bent extends boolean = false, Mirror extends boolean = false> extends Shadowed, Surfaced<A> {
+interface Plane<A = Empty, Bent extends boolean = false, Mirror extends boolean = false>
+  extends Shadowed, Ambient, Surfaced<A> {
   geometry(value: Geometry<ShapeOf<"plane">>): Plane<A, Bent, Mirror>
   /** Use `"mirror"` for a sharp mirror or `{ kind: "mirror", strength: 0.6 }` to mix it over the base. */
   reflections<const R extends Finish<A, Bent>>(value: R): Plane<A, Bent, R extends EnvironmentReflection ? false : true>
@@ -377,6 +385,33 @@ interface Group<I extends Use = never, R = never, Clock extends boolean = never>
    * ```
    */
   reflections(value: Scene3D.Reflections): this
+  /**
+   * Where the light from all round of its matte surfaces comes from: `"surroundings"`, what's round
+   * it, as well as the sky, or `"sky"`, as by default. A lit red card beside it tints the side
+   * toward the card red, whether the camera sees the card or not; what stands between them blocks
+   * it, and what's round it hides the sky behind it. It leaves out its own things, as its
+   * reflections do: keep the card out of the group. See `Space.Ambient`.
+   *
+   * ```ts
+   * import { Space } from "corte-video"
+   *
+   * // A white housing, and a red card a spot lights from above it: the housing's side toward the
+   * // card picks up its red, though the spot misses the housing.
+   * export const Housing = Space.view({
+   *   name: "Housing",
+   *   view: (h) =>
+   *     h.world.camera({ position: [1.2, 1.5, 3.5], target: [0.5, 0, 0], projection: { kind: "perspective", fov: 40 } }).children(
+   *       h.group.ambient("surroundings").children(h.box.material({ color: "#E0E0E0" })),
+   *       h.box.position([1.4, -0.3, 0]).rotation([0, 0, 45]).scale([1.2, 0.02, 1.2]).material({ color: "#D02010" }),
+   *       h.spotLight
+   *         .position([1.4, 3.2, 0])
+   *         .target({ world: [1.4, -0.3, 0] })
+   *         .style({ color: "#FFFFFF", intensity: 3, range: 8, angle: 24 }),
+   *     ),
+   * })
+   * ```
+   */
+  ambient(value: Scene3D.Ambient): this
   children<const C extends Children>(
     ...xs: C
   ): Group<I | UsesOf<C[number]>, R | Needs<C[number]>, Clock | ClockOf<C[number]>>
@@ -396,6 +431,12 @@ type Repeated<
    * `Space.Reflections`.
    */
   reflections(value: Scene3D.Reflections): Repeated<I, R, Clock, K, Placed>
+  /**
+   * Where the light from all round of its copies' matte surfaces comes from, as `h.group`'s does:
+   * with `"surroundings"` each copy is lit by what's round it, the other copies included, not itself.
+   * See `Space.Ambient`.
+   */
+  ambient(value: Scene3D.Ambient): Repeated<I, R, Clock, K, Placed>
   /** Place one copy of the selected drawing per row, in order. */
   placements<const A extends ReadonlyArray<Scene3D.Instance<Exclude<K, undefined>>>>(
     rows: Rows<Scene3D.Instance<Exclude<K, undefined>>, A>,
@@ -802,6 +843,9 @@ export const vocabulary = (binding: WorldBindings): Vocabulary => {
     reflections(value: Scene3D.Reflections) {
       return this.prop("reflections", value)
     }
+    ambient(value: Scene3D.Ambient) {
+      return this.prop("ambient", value)
+    }
     deform(value: Deform.Call | Deform.Grid) {
       if (!(definition in value)) {
         return this.prop("field", undefined).prop("deformationError", undefined).prop("deformation", value)
@@ -938,6 +982,9 @@ export const vocabulary = (binding: WorldBindings): Vocabulary => {
     reflections(value: Scene3D.Reflections) {
       return this.prop("reflections", value)
     }
+    ambient(value: Scene3D.Ambient) {
+      return this.prop("ambient", value)
+    }
     children<const C extends Children>(...xs: C): this {
       return take(this, children(xs))
     }
@@ -946,6 +993,9 @@ export const vocabulary = (binding: WorldBindings): Vocabulary => {
     declare readonly "~With"?: Instances
     reflections(value: Scene3D.Reflections) {
       return this.prop("reflections", value)
+    }
+    ambient(value: Scene3D.Ambient) {
+      return this.prop("ambient", value)
     }
     override key(key: string) {
       return super.key(key).prop("batchKey", key)

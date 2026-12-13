@@ -395,7 +395,7 @@ impl Stage {
         let captures = exposures.iter().map(|exposure| exposure.world.captures.len()).max().unwrap_or(0);
         if captures > capture::MOST {
             return Err(failure(format!(
-                "{captures} groups reflect their surroundings at one moment, and a world draws what at most {} of them see: reflect the sky in the others, or put things that reflect together in one group",
+                "{captures} groups reflect their surroundings or are lit by them at one moment, and a world draws what at most {} of them see: reflect the sky in the others and turn their bounce off, or put things that reflect or are lit together in one group",
                 capture::MOST
             )));
         }

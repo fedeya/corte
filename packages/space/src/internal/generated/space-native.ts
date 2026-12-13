@@ -191,6 +191,8 @@ interface Capture {
   near: number
   center: [number, number, number]
   hides: [number, number]
+  reflects: boolean
+  bounce: boolean
 }
 
 /** Readonly all the way down, so readonly values fit. */

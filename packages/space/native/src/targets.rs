@@ -225,6 +225,16 @@ impl Captures {
         })
     }
 
+    /// Every face of every cube, at one level, as layers the gather reads texel by texel.
+    pub(crate) fn layers(&self, level: u32) -> wgpu::TextureView {
+        self.texture.create_view(&wgpu::TextureViewDescriptor {
+            dimension: Some(wgpu::TextureViewDimension::D2Array),
+            base_mip_level: level,
+            mip_level_count: Some(1),
+            ..Default::default()
+        })
+    }
+
     /// What a capture sees, at one level, as a cube.
     pub(crate) fn level(&self, capture: u32, level: u32) -> wgpu::TextureView {
         self.texture.create_view(&wgpu::TextureViewDescriptor {

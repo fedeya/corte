@@ -230,9 +230,10 @@ pub(crate) struct Rays {
     pub(crate) visible: bool,
 }
 
-/// What a group that reflects what's round it sees: the world all round `center`, the middle of
-/// its things, but for the things of the captures `hides` runs from and to, its own and those of
-/// the groups inside it.
+/// What a group that reflects what's round it, or is lit by it, sees: the world all round
+/// `center`, the middle of its things, but for the things of the captures `hides` runs from and
+/// to, its own and those of the groups inside it. `reflects` when its things reflect it, blurred
+/// level by level for rough ones; `bounce` when they're lit by it, gathered into patches.
 #[derive(Deserialize)]
 #[cfg_attr(test, derive(ts_rs::TS))]
 #[serde(deny_unknown_fields)]
@@ -240,6 +241,8 @@ pub(crate) struct Capture {
     pub(crate) near: f32,
     pub(crate) center: Vec3,
     pub(crate) hides: [u32; 2],
+    pub(crate) reflects: bool,
+    pub(crate) bounce: bool,
 }
 
 /// One more view of the same posed meshes. Outputs address frame-local GPU textures.

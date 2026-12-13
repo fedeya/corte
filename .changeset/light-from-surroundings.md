@@ -1,0 +1,5 @@
+---
+"corte-video": patch
+---
+
+A mesh or a group can now be lit from all round by what's round it, not only by the sky: `.ambient("surroundings")`, or `ambient: "surroundings"` on a `Space.Group` or `Space.Thing`. A lit red panel beside a white housing tints the face toward it red, as a bounce card does on a set, whether the camera sees the panel or not; the tint fades as the panel moves away and goes when something opaque stands between them. What glows lights what's round it too. What's round it hides the sky behind it, so a thing in a dark room gets darker, and ambient occlusion doesn't hide that sky a second time. It's one bounce, seen from the middle of the group's things at each shutter sample, as `reflections: "surroundings"` sees it, and a group that sets both draws one view for both. A group's own things don't light each other; a part or a named surface inside it can say `"sky"`, and `h.instances` takes it too. `corte frame` lists the groups lit by their surroundings. `Space.Ambient` is the schema of the choice.

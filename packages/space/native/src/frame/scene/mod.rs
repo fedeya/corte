@@ -22,7 +22,7 @@ pub(super) const SKIN: &str = include_str!("skin.wgsl");
 
 /// The scene's shaders: the solid and the clear things'.
 pub(crate) fn scene_source() -> String {
-    format!("{}{}\n{SKIN}\n{}", wgsl_constants(), common(0, FRAME_SKY), concat!(include_str!("scene.wgsl"), "\n", include_str!("../scatter/light.wgsl"), "\n", include_str!("transmission.wgsl")))
+    format!("{}const PATCHES: u32 = {}u;\n{}\n{SKIN}\n{}", wgsl_constants(), super::capture::PATCHES, common(0, FRAME_SKY), concat!(include_str!("scene.wgsl"), "\n", include_str!("../scatter/light.wgsl"), "\n", include_str!("transmission.wgsl")))
 }
 
 /// How a pipeline that draws things reads a vertex and an instance, from the attributes given.
@@ -114,7 +114,7 @@ impl<'a> Things<'a> {
             alpha: wgpu::BlendComponent { src_factor: wgpu::BlendFactor::One, dst_factor: wgpu::BlendFactor::OneMinusSrcAlpha, operation: wgpu::BlendOperation::Add },
         };
         let solid_targets = [Some(COLOR.into()), Some(NORMAL.into()), Some(DEPTH_VIEW.into())];
-        let clear_depth_targets = [Some(DEPTH_VIEW.into())];
+        let clear_depth_targets = [Some(DEPTH_VIEW.into()), Some(NORMAL.into())];
         let clear_targets = [Some(wgpu::ColorTargetState { format: COLOR, blend: (mode == Mode::Blend).then_some(premultiplied), write_mask: wgpu::ColorWrites::ALL })];
         let layer = |write_mask| Some(wgpu::ColorTargetState { format: LAYER_DEPTHS, blend: None, write_mask });
         let front_targets = [Some(NORMAL.into()), layer(wgpu::ColorWrites::RED)];
@@ -222,22 +222,39 @@ pub(super) fn capture_base(exposure: &Exposure) -> usize {
     exposure.palette.len().div_ceil(16)
 }
 
+/// The row of the palette where each capture's patches start, for those that light their things
+/// with what they see: after the captures' rows, `PATCHES` rows each, in the captures' order.
+pub(super) fn patch_rows(exposure: &Exposure) -> Vec<Option<usize>> {
+    let mut next = capture_base(exposure) + exposure.world.captures.len();
+    exposure.world.captures.iter().map(|capture| capture.bounce.then(|| {
+        let first = next;
+        next += super::capture::PATCHES;
+        first
+    })).collect()
+}
+
 /// The exposure's palette, and after it a matrix for each capture, as scene.wgsl's `surroundings`
-/// reads it: its middle, and its last level, the roughest.
+/// and `bounced` read it: its middle and its last level, the roughest; then the row its patches
+/// start at, or -1 when its things aren't lit by what it sees. The patches' rows follow, zeros
+/// until the capture's gather writes them on the GPU.
 fn captured_palette(exposure: &Exposure) -> Cow<'_, [f32]> {
     if exposure.world.captures.is_empty() {
         return Cow::Borrowed(&exposure.palette);
     }
     let base = capture_base(exposure) * 16;
-    let mut palette = Vec::with_capacity(base + exposure.world.captures.len() * 16);
+    let rows = patch_rows(exposure);
+    let patches = rows.iter().flatten().count() * super::capture::PATCHES;
+    let mut palette = Vec::with_capacity(base + (exposure.world.captures.len() + patches) * 16);
     palette.extend_from_slice(&exposure.palette);
     palette.resize(base, 0.0);
     let last = exposure.world.capture_size.max(1).ilog2() as f32;
-    for capture in &exposure.world.captures {
+    for (capture, first) in exposure.world.captures.iter().zip(&rows) {
         let [x, y, z] = capture.center;
         palette.extend_from_slice(&[x, y, z, last]);
-        palette.extend_from_slice(&[0.0; 12]);
+        palette.extend_from_slice(&[first.map_or(-1.0, |row| row as f32), 0.0, 0.0, 0.0]);
+        palette.extend_from_slice(&[0.0; 8]);
     }
+    palette.resize(palette.len() + patches * 16, 0.0);
     Cow::Owned(palette)
 }
 
@@ -279,6 +296,8 @@ pub(super) struct Scene<'a> {
     /// The surfaces of the exposure's clouds, by the column of points each draws.
     clouds: Vec<(i32, wgpu::BindGroup)>,
     pub(super) palette: wgpu::Buffer,
+    /// The palette's row where each capture's patches start, for those that light their things.
+    pub(super) patches: Vec<Option<usize>>,
     lights: wgpu::Buffer,
     lamp_matrices: wgpu::Buffer,
     /// What casts shadows, what's solid, and what's clear, back to front.
@@ -337,6 +356,7 @@ impl<'a> Scene<'a> {
             sky,
             clouds,
             palette: storage(device, "palette", bytemuck::cast_slice(&captured_palette(exposure)), 64),
+            patches: patch_rows(exposure),
             lights: storage(device, "lights", bytemuck::cast_slice(&uniform::lamps(world, targets.size.lamp_size)), std::mem::size_of::<LampUniform>()),
             lamp_matrices: storage(device, "lamp matrices", bytemuck::cast_slice(&lamp_matrices), 64),
             casters: Instances::new(gpu, instances, |flags| flags & CASTS_SHADOW != 0, false),

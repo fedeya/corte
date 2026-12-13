@@ -209,6 +209,7 @@ interface Frame {
     casts: boolean,
     clear: boolean,
     surroundings: boolean,
+    bounce: boolean,
     spriteDepth?: number,
   ) => void
 }
@@ -366,6 +367,7 @@ const prepare = (
   instanceCount = 1,
   inherited?: Reflections,
   local = false,
+  lit = false,
 ): Plan => {
   const { textures, normalMaps } = pictures
   const draws: Array<Draw> = []
@@ -374,6 +376,9 @@ const prepare = (
   for (const [place, thing] of things.entries()) {
     const here = `${at}[${place}]`
     const lighting = localLighting(thing.reflections, local)
+    const bounce = localLighting(thing.ambient, lit)
+    // A group or a mesh that reflects what's round it, or is lit by it, sees it from its middle.
+    const sees = thing.reflections === "surroundings" || thing.ambient === "surroundings"
     if ("variants" in thing) {
       const templates = new Map<string, Plan>()
       const used = Groups.visibleVariants(thing.placements)
@@ -392,6 +397,7 @@ const prepare = (
               thing.placements.length,
               thing.reflections ?? inherited,
               lighting,
+              bounce,
             ),
           )
         }
@@ -405,14 +411,14 @@ const prepare = (
       for (const [name, copies] of used) {
         const plan = selected(name)
         total += plan.count * copies
-        if (thing.reflections !== "surroundings" && plan.readsParent) readsParent = true
+        if (!sees && plan.readsParent) readsParent = true
       }
       if (total === 0) continue
       count += total
       const { reflect } = frame
       draws.push((parent, paint) =>
         Groups.visitGroup(thing, parent, paint, (matrix, tint, name) =>
-          thing.reflections === "surroundings" && selected(name).readsParent && reflect !== undefined
+          sees && selected(name).readsParent && reflect !== undefined
             ? reflect(matrix, () => selected(name).draw(matrix, tint))
             : selected(name).draw(matrix, tint),
         ),
@@ -432,17 +438,18 @@ const prepare = (
         thing.placements?.length ?? instanceCount,
         thing.reflections ?? inherited,
         lighting,
+        bounce,
       )
       if (nested.count === 0) continue
       count += nested.count * copies
-      if (thing.reflections !== "surroundings" && nested.readsParent) readsParent = true
+      if (!sees && nested.readsParent) readsParent = true
       const { reflect } = frame
       draws.push((parent, paint) =>
         Groups.visitGroup(
           thing,
           parent,
           paint,
-          thing.reflections === "surroundings" && nested.readsParent && reflect !== undefined
+          sees && nested.readsParent && reflect !== undefined
             ? (matrix, tint) => reflect(matrix, () => nested.draw(matrix, tint))
             : nested.draw,
         ),
@@ -600,8 +607,11 @@ const prepare = (
       const material = materialOver(outer, piece.material)
       const source = material?.unlit ? "sky" : reflectionSource(thing.reflections, override?.reflections, lighting)
       const surroundings = source !== "sky"
-      if (source === "mesh") capture = true
-      if (source === "group") readsParent = true
+      // Where its light from all round comes from, by the same rule: an unlit surface takes none.
+      const lights = material?.unlit ? "sky" : reflectionSource(thing.ambient, override?.ambient, bounce)
+      const around = lights !== "sky"
+      if (source === "mesh" || lights === "mesh") capture = true
+      if (source === "group" || lights === "group") readsParent = true
       const mode =
         4 * frame.graph.layer(layer) + (Shadows.receives(thing.shadow) ? 0 : 2) + (material?.unlit === true ? 1 : 0)
       if (points && call?.attributes?.some((column) => column.step === "vertex")) {
@@ -764,6 +774,7 @@ const prepare = (
               false,
               clear,
               surroundings,
+              around,
             )
           }
           return
@@ -775,6 +786,7 @@ const prepare = (
           casts,
           clear,
           surroundings,
+          around,
           sprite ? Math.abs(m(10)) * (call?.maxDisplacement ?? 0) : undefined,
         )
       }
@@ -1031,6 +1043,8 @@ const frameOf = (
   const captures: Array<{
     readonly origin: V.Vec
     last: number
+    reflects: boolean
+    bounce: boolean
     readonly low: [number, number, number]
     readonly high: [number, number, number]
   }> = []
@@ -1040,6 +1054,8 @@ const frameOf = (
     const capture = {
       origin: M.point(matrix, [0, 0, 0]),
       last: index,
+      reflects: false,
+      bounce: false,
       low: [Infinity, Infinity, Infinity] as [number, number, number],
       high: [-Infinity, -Infinity, -Infinity] as [number, number, number],
     }
@@ -1056,16 +1072,18 @@ const frameOf = (
       }
     }
   }
-  const place: Frame["place"] = (placed, matrix, piece, casts, clear, surroundings, spriteDepth) => {
+  const place: Frame["place"] = (placed, matrix, piece, casts, clear, surroundings, bounce, spriteDepth) => {
     let row = placed
     const within = reflecting.at(-1)
     const capture = captures[within ?? -1]
     if (within !== undefined && capture !== undefined) {
       // Its toon bands, under 16; 16 times one more than the group it's part of, which leaves
-      // it out of what it sees; and 512 when it reflects the sky all the same, as scene.wgsl
-      // reads them.
+      // it out of what it sees; 512 when it reflects the sky all the same; and 1024 when it's lit
+      // by what the group sees, as scene.wgsl reads them.
       const sky = surroundings ? 0 : 512
-      row = { ...placed, toon: placed.toon + 16 * (within + 1) + sky }
+      row = { ...placed, toon: placed.toon + 16 * (within + 1) + sky + (bounce ? 1024 : 0) }
+      capture.reflects ||= surroundings
+      capture.bounce ||= bounce
       for (const local of piece.corners) {
         const corner = M.point(matrix, local)
         for (const axis of [0, 1, 2] as const) {
@@ -1395,7 +1413,7 @@ const frameOf = (
             normal: world.outline.normal ?? 0.4,
           },
     rays,
-    captures: captures.map(({ origin, last, low, high }, index) => ({
+    captures: captures.map(({ origin, last, low, high, reflects, bounce }, index) => ({
       center: low[0] <= high[0] ? [(low[0] + high[0]) / 2, (low[1] + high[1]) / 2, (low[2] + high[2]) / 2] : origin,
       // Reversed depth has no finite far plane. Keep the near clip relative to the
       // visible group so a miniature sees the same surroundings as a full-size model.
@@ -1404,9 +1422,14 @@ const frameOf = (
           ? Math.max(1e-12, 1e-5 * Math.max(high[0] - low[0], high[1] - low[1], high[2] - low[2]))
           : 1e-12,
       hides: [index, last],
+      reflects,
+      bounce,
     })),
-    // A face of each capture a square power of two, about half the picture's height on a side.
-    captureSize: 2 ** Math.min(9, Math.max(6, Math.round(Math.log2(height / 2)))),
+    // A face of each capture a square power of two: about half the picture's height on a side
+    // for sharp reflections; for light alone, as many texels as its patches read.
+    captureSize: captures.some(({ reflects }) => reflects)
+      ? 2 ** Math.min(9, Math.max(6, Math.round(Math.log2(height / 2))))
+      : 128,
     tone: world.tone === undefined ? 0 : world.tone === "agx" ? 1 : 2,
     exposure: world.exposure ?? 0,
   }
