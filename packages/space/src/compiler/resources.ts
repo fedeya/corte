@@ -1,14 +1,22 @@
 import * as Effect from "effect/Effect"
 import * as Predicate from "effect/Predicate"
 import type * as Renderer from "effect/ui/Renderer"
-import * as Sources from "../../pixels/sources.ts"
-import { drawingName, isResource, type Resource } from "../../space/resources.ts"
-import { sameProgram } from "../../space/shader.ts"
-import { heldProp, texturesProp } from "../elements.ts"
-import { type SceneTreeError, treeError } from "../errors.ts"
-import { isDrawing } from "../space.ts"
-import { type Drawing, resolveBindings } from "./inputs.ts"
-import { drawnIn, type ElementNode, fieldsOf, visible } from "./tree.ts"
+import { drawingName, isResource, type Resource, sameProgram } from "@corte/core/internal/space-engine"
+import {
+  Bindings,
+  isBindings,
+  heldProp,
+  texturesProp,
+  type SceneTreeError,
+  treeError,
+  type Drawing,
+  resolveBindings,
+  drawnIn,
+  type ElementNode,
+  fieldsOf,
+  visible,
+} from "@corte/core/internal/view"
+import { isDrawing } from "../vocabulary.ts"
 
 type Role = "texture" | "normalMap"
 
@@ -21,7 +29,7 @@ const sameValue = (a: unknown, b: unknown): boolean => {
     return Array.isArray(b) && a.length === b.length && a.every((item, index) => sameValue(item, b[index]))
   }
   // The sources and files an element uses are held in a list of its own.
-  if (Sources.isBindings(a)) return Sources.isBindings(b) && sameValue(a.values, b.values)
+  if (isBindings(a)) return isBindings(b) && sameValue(a.values, b.values)
   if (!isPlain(a) || !isPlain(b)) return false
   const keys = Reflect.ownKeys(a)
   return (
@@ -174,8 +182,6 @@ export class WorldResources {
       this.drawing.drawers.set(input, { node, path: view })
       inputs.push(input)
     }
-    return this.resources.size === 0
-      ? Effect.void
-      : resolveBindings(new Sources.Bindings([...this.resources.values()]), view)
+    return this.resources.size === 0 ? Effect.void : resolveBindings(new Bindings([...this.resources.values()]), view)
   }
 }

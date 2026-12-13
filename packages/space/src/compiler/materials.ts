@@ -1,13 +1,12 @@
 import * as Effect from "effect/Effect"
 import * as Predicate from "effect/Predicate"
 import * as Record from "effect/Record"
-import * as Pass from "../../space/pass.ts"
-import { Resource } from "../../space/resources.ts"
-import { isCall, mapRole } from "../../space/shader.ts"
-import { treeError } from "../errors.ts"
-import { lens } from "../space.ts"
+import * as Pass from "../pass.ts"
+import { lens } from "../vocabulary.ts"
+import { Resource, mapRole } from "@corte/core/internal/space-engine"
+import { treeError, type ElementNode, fieldsOf } from "@corte/core/internal/view"
+import { isCall } from "../shader.ts"
 import type { WorldResources } from "./resources.ts"
-import { type ElementNode, fieldsOf } from "./tree.ts"
 
 const painted = Effect.fnUntraced(function* (refs: WorldResources, value: unknown, here: string) {
   const fields = fieldsOf(value)

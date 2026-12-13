@@ -26,7 +26,7 @@ import * as Host from "./host.ts"
 import type { ReadsOnly } from "./reads.ts"
 import * as Rooms from "./rooms.ts"
 import { Fonts, type Rooms as RoomSizes, Size, Time } from "./shared.ts"
-import { name as spaceName } from "./space.ts"
+import { name as spaceName } from "./world.ts"
 
 const options = { budget: 0, elements: [name, spaceName] } as const
 

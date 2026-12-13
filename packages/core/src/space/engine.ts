@@ -1,0 +1,10 @@
+// The world renderer and the operations the component compiler needs to feed it.
+export type { Capture } from "./instances.ts"
+export { source } from "./source.ts"
+export type { AnimationInput, CheckedPose, NodeEdits, NodeInput, Play } from "./pose.ts"
+export { drawingName, isResource, Resource, picture, model, sky, type Sampling } from "./resources.ts"
+export { type Definition, mapRole, sameProgram } from "./shader.ts"
+export { eachLamp, lampColor, point, visibleCopies } from "./math.ts"
+export { components } from "../pixels/uniforms.ts"
+export { parseOpaque } from "../scene/color.ts"
+export { type Plane, placedPlane } from "./pass.ts"

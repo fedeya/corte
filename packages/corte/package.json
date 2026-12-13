@@ -106,6 +106,7 @@
     "@corte/rigging": "workspace:*",
     "@corte/runtime": "workspace:*",
     "@corte/skia": "workspace:*",
+    "@corte/space": "workspace:*",
     "@corte/speech": "workspace:*",
     "@effect/platform-bun": "4.2.0",
     "effect": "4.2.0",

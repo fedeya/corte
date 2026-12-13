@@ -1,4 +1,4 @@
-import * as Space from "@corte/core/Space"
+import * as Space from "@corte/space/Space"
 import * as Schema from "effect/Schema"
 
 type Finish = Required<Pick<Space.Paint<never>, "shader">>

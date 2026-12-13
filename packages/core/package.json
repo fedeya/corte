@@ -59,7 +59,9 @@
     "./internal/source-threads": "./src/pixels/threads.ts",
     "./internal/still": "./src/render/still.ts",
     "./internal/strip": "./src/render/strip.ts",
-    "./internal/space-view": "./src/effect-ui/space-view.ts"
+    "./internal/view": "./src/effect-ui/view.ts",
+    "./internal/world": "./src/effect-ui/world.ts",
+    "./internal/space-engine": "./src/space/engine.ts"
   },
   "dependencies": {
     "@corte/assets": "workspace:*",

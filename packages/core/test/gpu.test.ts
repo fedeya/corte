@@ -1,4 +1,4 @@
-import { owner } from "../src/effect-ui/space.ts"
+import { owner } from "../src/effect-ui/world.ts"
 import { shutter } from "../../../tests/space-support.ts"
 import { source as spaceSource } from "../src/space/source.ts"
 import * as Gpu from "../src/space/gpu.ts"
@@ -81,7 +81,7 @@ it.effect("shares geometry across simultaneous draws, shutter samples and seeks,
     const { gpu, asked } = recording([10, 20, 30, 255])
     const canvas = () => ({ width: 3, height: 2, rgba: new Uint8Array(24) })
     const camera: Space.Camera = { position: [0, 0, 6], projection: { kind: "perspective", fov: 40 } }
-    const source = Space.tags.world.camera(camera)[owner]
+    const source = Space.tags.world.camera(camera)[owner].source
     const drawer = yield* source[PrepareId].pipe(Effect.provideService(Gpu.Gpu, gpu))
     const world = (width: number, x = 0): Space.World => ({
       camera,

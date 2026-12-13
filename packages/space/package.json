@@ -1,0 +1,16 @@
+{
+  "name": "@corte/space",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "sideEffects": false,
+  "exports": {
+    ".": "./src/index.ts",
+    "./Space": "./src/space.ts"
+  },
+  "dependencies": {
+    "@corte/core": "workspace:*",
+    "@corte/geometry": "workspace:*",
+    "effect": "4.2.0"
+  }
+}

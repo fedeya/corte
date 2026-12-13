@@ -1,8 +1,8 @@
 import { expect, it } from "@effect/vitest"
 import { Effect, Schema } from "effect"
 import { Assets, Space, Video, VideoUI } from "corte-video"
-import * as Inspect from "../src/layout/inspect.ts"
-import * as Metrics from "../src/text/metrics.ts"
+import * as Inspect from "../../core/src/layout/inspect.ts"
+import * as Metrics from "../../core/src/text/metrics.ts"
 import { services } from "../../../tests/support.ts"
 
 const lens = Space.sphere()

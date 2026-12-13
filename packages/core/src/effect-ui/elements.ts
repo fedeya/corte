@@ -3,7 +3,7 @@ import { definition } from "../scene/deformation.ts"
 import * as Result from "effect/Result"
 import * as Repetition from "./instances.ts"
 import type * as Copies from "../scene/instances.ts"
-import * as Spatial from "./space.ts"
+import * as Spatial from "./world.ts"
 import { ShutterOptions, Shutter, TimeAt, decodeShutter } from "./samples.ts"
 import * as Component from "effect/ui/Component"
 import * as View from "effect/ui/View"
@@ -1200,7 +1200,7 @@ class PixelsBuilder<Msg> extends Pixels<Msg> {
 
 interface SpaceTag<Msg> {
   /** A spatial world. Its materials hold the video drawings its surfaces are painted with. */
-  <R, Clock extends boolean>(world: Spatial.Entry<Spatial.Use, "world", R, Clock>): SpaceDrawing<Msg, R, Clock>
+  <R, Clock extends boolean>(world: Spatial.Picture<R, Clock>): SpaceDrawing<Msg, R, Clock>
 }
 
 // Keep the clock through both fluent layout helpers and Effect UI's forward.
@@ -1225,10 +1225,10 @@ class SpacePicture<Msg, R = never> extends Pixels<Msg, R> {
 // Each call binds one world. The returned builder holds the video layout and
 // exposure, including properties chained after the call.
 class SpaceBuilder<Msg> extends SpacePicture<Msg> {
-  children<R>(world: Spatial.Entry<Spatial.Use, "world", R, boolean>) {
+  children<R>(world: Spatial.Picture<R, boolean>) {
     const binding = world[Spatial.owner]
-    const node = merge(this, { source: binding.name }).prop("corte/bindings", new Spatial.WorldBindings(binding))
-    return withInputs(node, binding.name, {}, world[Spatial.content])
+    const node = merge(this, { source: binding.source.name }).prop("corte/bindings", binding)
+    return withInputs(node, binding.source.name, {}, world)
   }
 }
 
@@ -1236,7 +1236,7 @@ const withInputs = <Msg, B extends View.ElementBuilder<Msg, unknown>>(
   node: B,
   source: string,
   inputs: Readonly<Record<string, Texture<Msg, unknown>>>,
-  world?: NonText<unknown, unknown>,
+  world?: Spatial.Picture<unknown, boolean>,
 ) => {
   const entries = Object.entries(inputs)
   if (entries.length === 0 && world === undefined) return node
@@ -1252,10 +1252,10 @@ const withInputs = <Msg, B extends View.ElementBuilder<Msg, unknown>>(
     const exposure = finished.elementProps["exposure"]
     const scene =
       exposure === undefined
-        ? Spatial.rooted(spatialTextures, world, "space", typeof owner === "string" ? owner : "")
+        ? world[Spatial.owner].root(world[Spatial.content], typeof owner === "string" ? owner : "")
         : WorldSamples.view(null, {
             name: source,
-            held: Spatial.rooted(spatialTextures, world),
+            held: world[Spatial.owner].root(world[Spatial.content]),
             options: decodeShutter(exposure),
             key: typeof owner === "string" ? owner : "",
           })
@@ -1554,9 +1554,10 @@ const PaintScope = component({
 })
 
 /** @internal How the spatial vocabulary holds the drawings its surfaces are painted with. */
-export const spatialTextures: Spatial.Textures = {
+export const spatialTextures = {
   sized: isSized,
-  hold: (part, key, drawings) => PaintScope.view(null, { part, key, drawings }),
+  hold: (part: "view" | "space", key: string, drawings: ReadonlyArray<SizedTexture<DrawnInput<never, unknown>>>) =>
+    PaintScope.view(null, { part, key, drawings }),
 }
 
 // A camera samples the world under the same bounded clock as a video shutter.

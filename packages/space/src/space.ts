@@ -1,0 +1,154 @@
+import { source } from "@corte/core/internal/space-engine"
+import { WorldBindings } from "@corte/core/internal/world"
+import { build } from "@corte/geometry/internal/build"
+import * as Passes from "./pass.ts"
+import { compile } from "./compiler/world.ts"
+import * as Spatial from "./vocabulary.ts"
+
+export { shader } from "./shader.ts"
+
+/**
+ * A named view of this world at the current sample. Bind its outputs to surface
+ * shaders. Readers of a view are omitted from it, as are layers in `exclude`.
+ * By default it uses the world's camera. Supply a second camera, or reflect the
+ * main camera across a plane in world space. A mirror keeps the camera's side
+ * of the plane. A clip keeps the side its normal points toward.
+ *
+ * With `mirror: "surface"`, the plane follows the reader's local XY plane,
+ * including groups and visible copies at each shutter sample. Use an undeformed
+ * `h.plane` or a flat XY mesh. Surface mirrors omit one another. Coplanar readers
+ * with the same name and exclusions share a view. Explicit mirrors accept a
+ * world-space `{ point, normal }` or a chain of `{ placements }`, outermost first.
+ *
+ * `color` is straight linear RGBA before lens effects and tone mapping.
+ * `depth` (red, world units along the view axis) and `normal` (view-space XYZ)
+ * describe the nearest solid surface with alpha 0 on a miss. `mask(layer)` is
+ * one where that layer is the nearest solid, zero elsewhere.
+ *
+ * @category constructors
+ */
+export const pass: typeof Passes.make = Passes.make
+
+/**
+ * A named selection of surfaces within a world. Share it between materials,
+ * pass exclusions and masks. A layer with no visible surfaces has an empty mask.
+ *
+ * @category constructors
+ */
+export const layer = Passes.layer
+
+const renderer = source<string, string>("corte/Space", { meshes: {}, build })
+const spatial = Spatial.vocabulary(
+  new WorldBindings(
+    renderer,
+    (input, key) => Spatial.rooted(input, key === undefined ? "view" : "space", key),
+    compile(renderer.capture),
+  ),
+)
+
+/**
+ * Spatial builders for static parts and helpers outside a view. They take the same
+ * resources as the builders on `h` inside a spatial view.
+ *
+ * @category views
+ */
+export const tags = spatial.tags
+
+/**
+ * A spatial component that draws a part or a world. Draw a world with `h.space` in a video view.
+ * Pass meshes, textures, fields and panoramas directly where the tree uses them.
+ *
+ * ```ts
+ * import { GoogleFonts, Space, Video } from "corte-video"
+ * import { Schema } from "effect"
+ *
+ * const face = GoogleFonts.Bungee()
+ * const Sign = Space.view({
+ *   name: "Sign",
+ *   props: Schema.Struct({ title: Schema.String }),
+ *   view: h => h.world.camera({ position: [0, 0, 8], projection: { kind: "perspective", fov: 42 } }).children(
+ *     h.text.geometry({ font: face, depth: 0.2 }).material({ color: "gold" }).children(h.props.title),
+ *     h.box.geometry({ width: 5, height: 0.2 }).position([0, -0.2, 0]),
+ *   ),
+ * })
+ * export const Shot = Video.view({
+ *   name: "Shot",
+ *   view: h => h.space(Sign(h, { props: { title: "OPEN" } })),
+ * })
+ * ```
+ *
+ * Its `slots` take what its caller gives it. A slot placed among the view's parts takes meshes,
+ * lights and groups. A slot sized with `Video.texture` takes a video drawing, for the view's
+ * surfaces to show, and the call's types follow which it is. They read it from the slot itself,
+ * alone or in a list: a slot inside another element of the drawing isn't seen, and the wrong kind
+ * there fails when the frame is drawn. A slot is placed once, so make one
+ * drawing of it and paint every surface that shows it: it's drawn once, by the view where it's
+ * written, the surfaces of the parts that view gives to other views' slots included. Under a
+ * shutter, a world is drawn at each sample's moment, what its surfaces show included.
+ *
+ * ```ts
+ * import { Space, Video } from "corte-video"
+ *
+ * const Television = Space.view({
+ *   name: "Television",
+ *   slots: ["program"],
+ *   view: h => {
+ *     const program = Video.texture({ width: 640, height: 360 }, h.slots.program)
+ *     return h.world.camera({ position: [0, 0, 5], projection: { kind: "perspective", fov: 40 } }).children(
+ *       h.box.geometry({ width: 3.4, height: 2, depth: 0.3 }).material({ color: "#222222" }),
+ *       h.plane.geometry({ width: 3.2, height: 1.8 }).position([0, 0, 0.16]).material({ texture: program, unlit: true }),
+ *     )
+ *   },
+ * })
+ * export const Evening = Video.view({
+ *   name: "Evening",
+ *   view: h => h.space(Television(h, { slots: { program: h.label.children("ON AIR") } })),
+ * })
+ * ```
+ *
+ * @category views
+ */
+export const view = spatial.view
+
+/** The builders and shared helpers inside a spatial view. @category views */
+export type H = Spatial.Helper
+
+/**
+ * A spatial part, for the return type of a helper: what it needs from the views above it, and
+ * whether it moves with the clock. A part painted with a drawing needs what the drawing reads.
+ *
+ * @category views
+ */
+export type Content<R = never, Clock extends boolean = boolean> = Spatial.Entry<never, "node", R, Clock>
+
+/** A complete world. Forward its shared requirements and clock through a drawing helper. @category views */
+export type Picture<R = never, Clock extends boolean = boolean> = Spatial.Entry<never, "world", R, Clock>
+
+/**
+ * What a material takes, for a helper's parameter. `texture` and `normalMap` each take pixels
+ * made in code (a `Space.Texture`), an image file (`Assets.image`) or a video drawing at a size
+ * of its own (`Video.texture`). Wrap one as `{ source, sampling: "pixelated" }` to keep its
+ * texels square where the surface shows them larger.
+ *
+ * `R` is what its drawings may read of the views above them: what every frame gives by default,
+ * the moment and the fonts, and `never` for pictures that read nothing. A helper generic in its
+ * picture keeps what that one reads, so a still image doesn't ask for a clock.
+ *
+ * ```ts
+ * import { Assets, Space, Video } from "corte-video"
+ *
+ * const tiles = Assets.image("Tiles", new URL("./tiles.png", import.meta.url))
+ *
+ * export const Screen = <const P extends Space.Paint<unknown>["texture"]>(picture: P) =>
+ *   Space.tags.plane.geometry({ width: 3.2, height: 1.8 }).material({ texture: picture, unlit: true })
+ *
+ * export const floor = Space.tags.plane
+ *   .geometry({ width: 20, height: 20, repeat: [10, 10] })
+ *   .material({ texture: { source: tiles, sampling: "pixelated" } })
+ * export const still: Space.Content = Screen(tiles)
+ * export const live = Screen(Video.texture({ width: 960, height: 540 }, Video.tags.label.children("LIVE")))
+ * ```
+ *
+ * @category models
+ */
+export type Paint<R = Spatial.Paint extends Spatial.Paint<infer D> ? D : never> = Spatial.Paint<R>

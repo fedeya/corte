@@ -15,6 +15,7 @@
   "dependencies": {
     "@corte/core": "workspace:*",
     "@corte/geometry": "workspace:*",
+    "@corte/space": "workspace:*",
     "effect": "4.2.0"
   }
 }

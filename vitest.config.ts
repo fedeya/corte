@@ -15,6 +15,7 @@ export default defineConfig({
       project("assets", "packages/assets/test/**/*.test.ts"),
       project("core", "packages/core/test/**/*.test.ts"),
       project("effects", "packages/effects/test/**/*.test.ts"),
+      project("space", "packages/space/test/**/*.test.ts"),
       project("geometry", "packages/geometry/test/**/*.test.ts"),
       project("rigging", "packages/rigging/test/**/*.test.ts"),
       project("motion", "packages/motion/test/**/*.test.ts"),
