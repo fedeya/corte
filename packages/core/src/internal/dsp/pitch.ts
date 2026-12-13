@@ -1,5 +1,5 @@
 import type { Channels, Param } from "./filters.ts"
-import { resample, resampleAlong } from "./resample.ts"
+import { resample, resampleAlong } from "@corte/runtime/Resample"
 
 // `Mix.pitch`: a voice made higher or lower and kept as long. It's played faster or slower, which
 // moves its pitch and its length together, then stretched back to its length by WSOLA, Verhelst and

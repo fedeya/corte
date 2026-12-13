@@ -1,6 +1,6 @@
 import type { Film } from "corte-video"
 import { soundtrack } from "../../packages/core/src/internal/film-sound.ts"
-import { pcm16 } from "../../packages/core/src/internal/wav.ts"
+import { pcm16 } from "../../packages/runtime/src/wav.ts"
 
 /**
  * What a prepared film's mix plays: each sound and line from the frame it starts on, with its samples

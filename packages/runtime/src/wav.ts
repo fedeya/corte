@@ -136,24 +136,21 @@ export const read = (
   return { sampleRate, channels }
 }
 
-// -40 dBFS is one percent of full scale in either sample format.
-const quiet = 0.01
-
-/**
- * Measure the audio we keep without decoding whole channels. Trimming leaves 30 ms before
- * the first sample above -40 dBFS and 150 ms after the last. Keep a quiet take whole.
- */
-export const measure = (bytes: Uint8Array, trim: boolean) => {
+/** Measure without decoding whole channels. An entirely quiet recording stays whole. */
+export const measure = (
+  bytes: Uint8Array,
+  trim?: { readonly threshold: number; readonly beforeSeconds: number; readonly afterSeconds: number },
+) => {
   const found = located(bytes)
   if (found === undefined) return undefined
   const { view, count, sampleRate, width, start, length } = found
   const whole = { wav: bytes, samples: length, sampleRate }
-  if (!trim) return whole
+  if (trim === undefined) return whole
   const loud = (frame: number) => {
     for (let channel = 0; channel < count; channel++) {
       const offset = start + (frame * count + channel) * width
       const sample = width === 4 ? view.getFloat32(offset, true) : view.getInt16(offset, true) / 32_768
-      if (Math.abs(sample) > quiet) return true
+      if (Math.abs(sample) > trim.threshold) return true
     }
     return false
   }
@@ -162,8 +159,8 @@ export const measure = (bytes: Uint8Array, trim: boolean) => {
   if (first === length) return whole
   let last = length - 1
   while (last > first && !loud(last)) last--
-  const from = Math.max(0, first - Math.round(0.03 * sampleRate))
-  const to = Math.min(length, last + 1 + Math.round(0.15 * sampleRate))
+  const from = Math.max(0, first - Math.round(trim.beforeSeconds * sampleRate))
+  const to = Math.min(length, last + 1 + Math.round(trim.afterSeconds * sampleRate))
   if (from === 0 && to === length) return whole
   const blockAlign = count * width
   const body = bytes.subarray(start + from * blockAlign, start + to * blockAlign)

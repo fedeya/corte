@@ -1,7 +1,7 @@
+import * as ReaderInstall from "./reader-install.ts"
 import * as Effect from "effect/Effect"
 import * as Schema from "effect/Schema"
-import * as Reading from "@corte/core/internal/reading"
-import * as SpeechInstall from "@corte/core/internal/speech-install"
+import * as Reading from "./reader.ts"
 import * as Find from "./find.ts"
 import * as Media from "./media.ts"
 
@@ -11,7 +11,7 @@ import * as Media from "./media.ts"
 // its characters was read.
 
 const megabytes = (name: Reading.Name) =>
-  Math.round((SpeechInstall.readers.find((reader) => reader.name === name)?.size ?? 0) / 1e6)
+  Math.round((ReaderInstall.readers.find((reader) => reader.name === name)?.size ?? 0) / 1e6)
 
 /** No reader is installed, or not the one asked for. */
 export class ReaderMissingError extends Schema.TaggedError<ReaderMissingError>("corte/cli/ReaderMissingError")(
@@ -20,7 +20,7 @@ export class ReaderMissingError extends Schema.TaggedError<ReaderMissingError>("
 ) {
   override get message(): string {
     return this.reader === undefined
-      ? `corte find --text reads with a model that isn't installed: corte install reading, which asks which, ${SpeechInstall.readers
+      ? `corte find --text reads with a model that isn't installed: corte install reading, which asks which, ${ReaderInstall.readers
           .map((reader) => `${reader.name} (${megabytes(reader.name)} MB${reader.recommended ? ", recommended" : ""})`)
           .join(" or ")}`
       : `The reader ${this.reader} (${megabytes(this.reader)} MB) isn't installed: corte install reading ${this.reader}`
@@ -47,10 +47,10 @@ export class ReadingError extends Schema.TaggedError<ReadingError>("corte/cli/Re
  */
 export const chosen = Effect.fn("Ocr.chosen")(function* (asked: Reading.Name | undefined) {
   if (asked !== undefined) {
-    return (yield* SpeechInstall.readerInstalled(asked)) ? asked : yield* new ReaderMissingError({ reader: asked })
+    return (yield* ReaderInstall.readerInstalled(asked)) ? asked : yield* new ReaderMissingError({ reader: asked })
   }
-  for (const reader of SpeechInstall.readers) {
-    if (yield* SpeechInstall.readerInstalled(reader.name)) return reader.name
+  for (const reader of ReaderInstall.readers) {
+    if (yield* ReaderInstall.readerInstalled(reader.name)) return reader.name
   }
   return yield* new ReaderMissingError({})
 })
@@ -139,7 +139,7 @@ export const rowsOf = (lines: ReadonlyArray<Reading.Line>): ReadonlyArray<Readin
  * `reader`, installed: `offset` is where the picture was cut from a bigger one.
  */
 export const reading = Effect.fn("Ocr.reading")(function* (reader: Reading.Name, wanted: string) {
-  const where = yield* SpeechInstall.readerDirectories(reader)
+  const where = yield* ReaderInstall.readerDirectories(reader)
   const lines = yield* Reading.reader(where.detector, where.recognizer).pipe(
     Effect.mapError((error) => new ReadingError({ reader, reason: error.message })),
   )

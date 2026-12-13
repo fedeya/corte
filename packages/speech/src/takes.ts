@@ -2,9 +2,10 @@ import * as Effect from "effect/Effect"
 import * as FileSystem from "effect/FileSystem"
 import * as Path from "effect/Path"
 import * as Digest from "effect/crypto/Digest"
-import * as Cache from "./cache.ts"
-import { type Line, SpeechError } from "./line.ts"
-import type { Voice } from "./voice.ts"
+import * as Cache from "@corte/runtime/Cache"
+import type { Line } from "./line.ts"
+import type { Voice } from "@corte/core/Speech"
+import { SpeechError } from "./error.ts"
 
 // The takes corte keeps: a line is said once, written into corte's cache under a key of everything
 // that changes how it sounds, and read from there until one of them changes.
@@ -46,15 +47,18 @@ export const engineKey = (id: string, language: string | undefined, line: Voice.
  * written aside and moved into place, so a cut-short run never leaves half a take; then every one is
  * read back, in order.
  */
-export const keep = Effect.fnUntraced(function* <L extends { readonly text: string }>(
+export const keep = Effect.fnUntraced(function* <L extends { readonly text: string }, E>(
   wanted: ReadonlyArray<{ readonly key: string; readonly line: L }>,
-  say: (lines: ReadonlyArray<L>) => Effect.Effect<ReadonlyArray<Uint8Array>, SpeechError>,
+  say: (lines: ReadonlyArray<L>) => Effect.Effect<ReadonlyArray<Uint8Array>, E>,
 ) {
   if (wanted.length === 0) return []
   const fs = yield* FileSystem.FileSystem
   const path = yield* Path.Path
   const failed = (message: string) => (cause: unknown) => new SpeechError({ message, cause })
-  const directory = path.join(yield* Cache.directory, "speech")
+  const directory = path.join(
+    yield* Cache.directory.pipe(Effect.mapError(failed("Cannot tell where to cache speech"))),
+    "speech",
+  )
   yield* fs.makeDirectory(directory, { recursive: true }).pipe(Effect.mapError(failed(`Cannot create ${directory}`)))
   const files = wanted.map(({ key, line }) => ({ line, file: path.join(directory, `${key}.wav`) }))
   const missing = yield* Effect.filter(files, ({ file }) =>
@@ -81,3 +85,54 @@ export const keep = Effect.fnUntraced(function* <L extends { readonly text: stri
     fs.readFile(file).pipe(Effect.mapError(failed(`Cannot read ${file}`))),
   )
 })
+
+/**
+ * An engine of your own whose takes corte keeps in its cache, as it keeps a model's: a line is said
+ * once, and again only when its text, pace or intensity change, or the cast's `id` does. Give a
+ * cloud voice one, so a render doesn't pay for lines already said. The `id` names what says the
+ * lines, such as `"elevenlabs/eleven_v3/George"`: corte can't see inside an engine, so change the
+ * id whenever the engine would say a line differently, with another voice, model or setting.
+ * The cached voice keeps the engine's own errors. Cache failures are `SpeechError`s.
+ * The takes are kept as the engine said them, and its `trim` stays the cast's: whether the film
+ * takes the silence around them off isn't part of the id.
+ *
+ * ```ts
+ * import { Effect } from "effect"
+ * import { Speech } from "corte-video"
+ *
+ * class Narrator extends Speech.Voice<Narrator>()("film/Narrator") {}
+ *
+ * declare const say: (text: string) => Effect.Effect<Uint8Array, Speech.SpeechError>
+ *
+ * export const cast = Narrator.toLayer(
+ *   Speech.cached("my-voice-service/v2/narrator", {
+ *     language: "en",
+ *     speak: (lines) => Effect.forEach(lines, ({ text }) => say(text)),
+ *   }),
+ * )
+ * ```
+ *
+ * @category voices
+ */
+export const cached = <const Acts extends Voice.Acting = never, E = never, R = never, Failure = never>(
+  id: string,
+  build: Voice.Implementation<Acts, Failure> | Effect.Effect<Voice.Implementation<Acts, Failure>, E, R>,
+): Effect.Effect<Voice.Implementation<Acts, Failure | SpeechError>, E, R | FileSystem.FileSystem | Path.Path> =>
+  Effect.gen(function* () {
+    const engine = Effect.isEffect(build) ? yield* build : build
+    const platform = yield* Effect.context<FileSystem.FileSystem | Path.Path>()
+    // Read off the engine and called on it, so one written as a class, with getters and methods
+    // that use `this`, is cached as it is.
+    const { language, acts, trim } = engine
+    const implementation: Voice.Implementation<Acts, Failure | SpeechError> = {
+      ...(language === undefined ? {} : { language }),
+      ...(acts === undefined ? {} : { acts }),
+      ...(trim === undefined ? {} : { trim }),
+      speak: (lines) =>
+        Effect.forEach(lines, (line) => Effect.map(engineKey(id, language, line), (key) => ({ line, key }))).pipe(
+          Effect.flatMap((wanted) => keep(wanted, (missing) => engine.speak(missing))),
+          Effect.provideContext(platform),
+        ),
+    }
+    return implementation
+  })

@@ -11,6 +11,7 @@ import * as Stream from "effect/Stream"
 import * as ChildProcess from "effect/process/ChildProcess"
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner"
 import { FfmpegUnavailableError } from "./ffmpeg.ts"
+import * as Media from "./media.ts"
 import { Faces } from "./fonts.ts"
 import { current, nativeSpaceBinders } from "./gpu.ts"
 import * as Sources from "./sources.ts"
@@ -141,12 +142,6 @@ const shapesIn = (shot: Shot) => {
   return shapes
 }
 
-const Probe = Schema.fromJsonString(
-  Schema.Struct({
-    streams: Schema.NonEmptyArray(Schema.Struct({ width: Schema.Int, height: Schema.Int, codec_name: Schema.String })),
-  }),
-)
-const decodeProbe = Schema.decodeUnknownEffect(Probe)
 const toJson = Schema.decodeUnknownSync(Schema.Json)
 
 /**
@@ -164,31 +159,13 @@ const readImage = Effect.fnUntraced(function* (reference: ImageFile, format: "rg
           .pipe(
             Effect.mapError((cause) => spaceError(new TextureUnreadableError({ path: String(reference.path), cause }))),
           )
-  const unavailable = (tool: FfmpegUnavailableError["tool"]) => (cause: unknown) =>
-    spaceError(new FfmpegUnavailableError({ tool, cause }))
-  const probed = yield* spawner
-    .string(
-      ChildProcess.make("ffprobe", [
-        "-v",
-        "error",
-        "-select_streams",
-        "v:0",
-        "-show_entries",
-        "stream=width,height,codec_name",
-        "-of",
-        "json",
-        file,
-      ]),
-    )
-    .pipe(
-      Effect.mapError(unavailable("ffprobe")),
-      Effect.flatMap((json) =>
-        decodeProbe(json).pipe(
-          Effect.mapError((cause) => spaceError(new TextureUnreadableError({ path: file, cause }))),
-        ),
-      ),
-    )
-  const [{ width, height, codec_name: codec }] = probed.streams
+  const unavailable = (cause: unknown) => spaceError(new FfmpegUnavailableError({ tool: "ffmpeg", cause }))
+  const unreadable = (cause: unknown) => spaceError(new TextureUnreadableError({ path: file, cause }))
+  const { picture } = yield* Media.probe(file, "v:0").pipe(
+    Effect.mapError((error) => (error._tag === "FfmpegUnavailableError" ? spaceError(error) : unreadable(error))),
+  )
+  if (picture?.codec === undefined) return yield* unreadable("The file has no picture with a known codec")
+  const { width, height, codec } = picture
   const pixels = yield* Effect.scoped(
     Effect.gen(function* () {
       const handle = yield* spawner.spawn(
@@ -198,6 +175,8 @@ const readImage = Effect.fnUntraced(function* (reference: ImageFile, format: "rg
           "-nostdin",
           "-i",
           file,
+          "-map",
+          "0:v:0",
           "-frames:v",
           "1",
           "-f",
@@ -209,7 +188,7 @@ const readImage = Effect.fnUntraced(function* (reference: ImageFile, format: "rg
       )
       const [chunks, exitCode] = yield* Effect.all([Stream.runCollect(handle.stdout), handle.exitCode], {
         concurrency: 2,
-      }).pipe(Effect.mapError(unavailable("ffmpeg")))
+      }).pipe(Effect.mapError(unavailable))
       if (exitCode !== 0) return yield* spaceError(new TextureDecodeError({ path: file, exitCode }))
       const joined = new Uint8Array(chunks.reduce((sum, chunk) => sum + chunk.length, 0))
       let offset = 0
@@ -219,7 +198,7 @@ const readImage = Effect.fnUntraced(function* (reference: ImageFile, format: "rg
       }
       return joined
     }),
-  ).pipe(Effect.mapError((cause) => (Schema.is(SpaceError)(cause) ? cause : unavailable("ffmpeg")(cause))))
+  ).pipe(Effect.mapError((cause) => (Schema.is(SpaceError)(cause) ? cause : unavailable(cause))))
   if (pixels.length !== width * height * bytes) {
     return yield* spaceError(
       new TextureSizeError({ path: file, bytes: pixels.length, expected: width * height * bytes }),

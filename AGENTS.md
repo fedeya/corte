@@ -10,8 +10,8 @@ the same reason, they suit agents: a view is a pure function of its inputs, and 
 what a film needs are in the types, so the type checker tells an agent what it got wrong before a
 render does.
 
-This is a Bun workspace. tsdown bundles nine private packages into `packages/corte` —
-Shapes, Core, Effects, Geometry, Motion, Rigging, editable recipes (Kit), the command (CLI) and the
+This is a Bun workspace. tsdown bundles eleven private packages into `packages/corte` —
+Runtime, Shapes, Core, Effects, Geometry, Motion, Rigging, Speech, editable recipes (Kit), the command (CLI) and the
 Skia renderer. Their workspace names are `@corte/core`, `@corte/effects` and so on.
 The published package is `corte-video` until npm grants `corte`. Its command is `corte`.
 Examples, tests and benchmarks import `corte-video` by name.
@@ -25,15 +25,15 @@ Every public module is a namespace of `corte-video` and its own PascalCase entry
 then to `packages/corte/package.json`, `packages/corte/src` and the map. For a recipe, follow
 [`packages/kit`](packages/kit). In creative packages, import public modules by path
 (`@corte/core/Sound`). Only Core and Geometry share the private `@corte/shapes` modules.
-Combine contributions to Path, Space and Transition in `packages/corte/src` only.
+Combine contributions to Path, Space, Speech and Transition in `packages/corte/src` only.
 The [workspace tests](tests/package-boundaries.test.ts) check that boundary.
 
 Put a package's TypeScript tests in its `test/` directory. Site tests sit beside their
 components. Use the root `tests/` for checks of repository tooling, examples and contracts
 between packages, and for fixtures and helpers shared across suites. From the root,
 `bun run test` runs everything and `bun run test --project core` runs one Vitest project.
-The project names are `shapes`, `core`, `effects`, `geometry`, `motion`, `rigging`, `kit`, `cli`, `skia`,
-`corte`, `docs` and `workspace`.
+The project names are `runtime`, `shapes`, `core`, `effects`, `geometry`, `motion`, `rigging`, `speech`, `kit`,
+`cli`, `skia`, `corte`, `docs` and `workspace`.
 
 The API reference is built from the TSDoc, as Effect's is: `scripts/api.ts` runs in
 `bun run check` and fails on what's missing. Every export needs a comment with a `@category`, as

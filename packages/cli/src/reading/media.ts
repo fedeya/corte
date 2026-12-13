@@ -3,6 +3,7 @@ import * as Schema from "effect/Schema"
 import * as Stream from "effect/Stream"
 import * as ChildProcess from "effect/process/ChildProcess"
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner"
+import * as Metadata from "@corte/core/internal/media"
 import * as Find from "./find.ts"
 
 // A picture or a video file as FFmpeg reads it, for `corte find`: its size, its frames' own times
@@ -20,28 +21,11 @@ export class MediaError extends Schema.TaggedError<MediaError>("corte/cli/MediaE
   }
 }
 
-const Rational = Schema.String
-const Probe = Schema.Struct({
-  streams: Schema.optional(
-    Schema.Array(
-      Schema.Struct({
-        width: Schema.Int,
-        height: Schema.Int,
-        avg_frame_rate: Schema.optional(Rational),
-        r_frame_rate: Schema.optional(Rational),
-        sample_aspect_ratio: Schema.optional(Schema.String),
-        side_data_list: Schema.optional(Schema.Array(Schema.Struct({ rotation: Schema.optional(Schema.Finite) }))),
-      }),
-    ),
-  ),
-  format: Schema.Struct({ format_name: Schema.String, duration: Schema.optional(Schema.String) }),
-})
-const decodeProbe = Schema.decodeEffect(Schema.fromJsonString(Probe))
-
 /** A picture or a video, as its file says it is. */
 export interface Media {
   readonly file: string
   readonly kind: "image" | "video"
+  readonly hasSound: boolean
   /** Its size in the pixels it's stored in, upright: what a region of it is measured in. */
   readonly width: number
   readonly height: number
@@ -58,61 +42,30 @@ export interface Media {
   readonly exactRate?: number | undefined
 }
 
-const exact = (text: string | undefined) => {
-  const [over = Number.NaN, under = 1] = (text ?? "").split("/").map(Number)
-  const value = over / under
-  return Number.isFinite(value) && value > 0 ? value : undefined
-}
-const rate = (text: string | undefined) => {
-  const value = exact(text)
-  return value === undefined ? undefined : Math.round(value * 1000) / 1000
-}
-
-const pictureFormats = /(^|,)(image2|png_pipe|jpeg_pipe|webp_pipe|gif|bmp_pipe|tiff_pipe|apng)(,|$)/
+const unavailable = (file: string) =>
+  new MediaError({ file, reason: "ffprobe didn't run. Install FFmpeg and put it on PATH" })
 
 /** What the file is: a picture or a video, its size, length and the rate its header gives. */
 export const probe = Effect.fn("Media.probe")(function* (file: string) {
-  const spawner = yield* ChildProcessSpawner.ChildProcessSpawner
-  const failed = (reason: string) => new MediaError({ file, reason })
-  const json = yield* spawner
-    .string(
-      ChildProcess.make("ffprobe", [
-        "-v",
-        "error",
-        "-select_streams",
-        "v:0",
-        "-show_entries",
-        "stream=width,height,avg_frame_rate,r_frame_rate,sample_aspect_ratio:stream_side_data=rotation:format=format_name,duration",
-        "-of",
-        "json",
-        file,
-      ]),
-    )
-    .pipe(Effect.mapError(() => failed("ffprobe didn't run. Install FFmpeg and put it on PATH")))
-  const probed = yield* decodeProbe(json).pipe(Effect.mapError(() => failed("FFmpeg can't read it")))
-  const stream = probed.streams?.[0]
-  if (stream === undefined) return yield* failed("it has no picture")
-  const seconds = Number(probed.format.duration)
-  const still = pictureFormats.test(probed.format.format_name) && !/gif|apng/.test(probed.format.format_name)
-  // FFmpeg turns a turned video upright as it decodes it: its frames are as it's shown.
-  const turned = (stream.side_data_list ?? []).some(({ rotation }) => Math.abs(rotation ?? 0) % 180 === 90)
-  // Its pixels' aspect ratio, wider or narrower than square: 4:3 for an anamorphic 1440 by 1080.
-  const [across = 1, down = 1] = (stream.sample_aspect_ratio ?? "1:1").split(":").map(Number)
-  const stretch = across > 0 && down > 0 ? across / down : 1
-  const stretched = Math.round(stream.width * stretch)
+  const { picture, seconds, audio } = yield* Metadata.probe(file).pipe(
+    Effect.mapError((error) =>
+      error._tag === "FfmpegUnavailableError"
+        ? unavailable(file)
+        : new MediaError({ file, reason: "FFmpeg can't read it" }),
+    ),
+  )
+  if (picture === undefined) return yield* new MediaError({ file, reason: "it has no picture" })
+  const { width, height, shown, still, exactRate } = picture
   const media: Media = {
     file,
     kind: still ? "image" : "video",
-    width: turned ? stream.height : stream.width,
-    height: turned ? stream.width : stream.height,
-    shown: turned ? { width: stream.height, height: stretched } : { width: stretched, height: stream.height },
-    ...(still || !Number.isFinite(seconds) ? {} : { seconds }),
+    width,
+    height,
+    shown,
+    hasSound: audio !== undefined,
     ...(still
       ? {}
-      : {
-          headerRate: rate(stream.avg_frame_rate) ?? rate(stream.r_frame_rate),
-          exactRate: exact(stream.avg_frame_rate) ?? exact(stream.r_frame_rate),
-        }),
+      : { seconds, exactRate, headerRate: exactRate === undefined ? undefined : Math.round(exactRate * 1000) / 1000 }),
   }
   return media
 })
@@ -128,7 +81,7 @@ const Packets = Schema.Struct({
       }),
     ),
   ),
-  streams: Schema.optional(Schema.Array(Schema.Struct({ time_base: Schema.optional(Rational) }))),
+  streams: Schema.optional(Schema.Array(Schema.Struct({ time_base: Schema.optional(Schema.String) }))),
   format: Schema.optional(Schema.Struct({ start_time: Schema.optional(Schema.String) })),
 })
 const decodePackets = Schema.decodeEffect(Schema.fromJsonString(Packets))
@@ -150,27 +103,15 @@ export interface Timeline {
  * shows for as long as its packet says, a GIF's held one included, or as long as the one before.
  */
 export const times = Effect.fn("Media.times")(function* (file: string) {
-  const spawner = yield* ChildProcessSpawner.ChildProcessSpawner
   const failed = (reason: string) => new MediaError({ file, reason })
-  const json = yield* spawner
-    .string(
-      ChildProcess.make("ffprobe", [
-        "-v",
-        "error",
-        "-select_streams",
-        "v:0",
-        "-show_entries",
-        "packet=pts,dts,duration,flags:stream=time_base:format=start_time",
-        "-of",
-        "json",
-        file,
-      ]),
-    )
-    .pipe(Effect.mapError(() => failed("ffprobe didn't run. Install FFmpeg and put it on PATH")))
+  const json = yield* Metadata.read(file, "packet=pts,dts,duration,flags:stream=time_base:format=start_time", [
+    "-select_streams",
+    "v:0",
+  ]).pipe(Effect.mapError(() => unavailable(file)))
   const read = yield* decodePackets(json).pipe(Effect.mapError(() => failed("FFmpeg can't read it")))
-  const base = exact(read.streams?.[0]?.time_base)
+  const base = Metadata.ratio(read.streams?.[0]?.time_base)
   if (base === undefined) return yield* failed("its picture has no time base")
-  const from = startOf(read.format?.start_time)
+  const from = Metadata.startOf(read.format?.start_time)
   const frames = (read.packets ?? [])
     .flatMap(({ pts, dts, duration, flags }) => {
       const at = pts ?? dts
@@ -187,11 +128,6 @@ export const times = Effect.fn("Media.times")(function* (file: string) {
   return timeline
 })
 
-const startOf = (text: string | undefined) => {
-  const value = Number(text)
-  return Number.isFinite(value) ? value : 0
-}
-
 const Start = Schema.Struct({
   frames: Schema.optional(Schema.Array(Schema.Struct({ pts_time: Schema.optional(Schema.String) }))),
   streams: Schema.optional(Schema.Array(Schema.Struct({ start_time: Schema.optional(Schema.String) }))),
@@ -206,31 +142,19 @@ const decodeStart = Schema.decodeEffect(Schema.fromJsonString(Start))
  * start by some versions of FFmpeg and not by others. None when it carries no sound.
  */
 export const soundStart = Effect.fn("Media.soundStart")(function* (file: string) {
-  const spawner = yield* ChildProcessSpawner.ChildProcessSpawner
   const failed = (reason: string) => new MediaError({ file, reason })
-  const json = yield* spawner
-    .string(
-      ChildProcess.make("ffprobe", [
-        "-v",
-        "error",
-        "-select_streams",
-        "a:0",
-        // Its first few packets decoded: priming may take a whole packet.
-        "-read_intervals",
-        "%+#8",
-        "-show_entries",
-        "frame=pts_time:stream=start_time:format=start_time",
-        "-of",
-        "json",
-        file,
-      ]),
-    )
-    .pipe(Effect.mapError(() => failed("ffprobe didn't run. Install FFmpeg and put it on PATH")))
+  // Decode the first few packets as priming may take a whole packet.
+  const json = yield* Metadata.read(file, "frame=pts_time:stream=start_time:format=start_time", [
+    "-select_streams",
+    "a:0",
+    "-read_intervals",
+    "%+#8",
+  ]).pipe(Effect.mapError(() => unavailable(file)))
   const read = yield* decodeStart(json).pipe(Effect.mapError(() => failed("FFmpeg can't read it")))
   const stream = read.streams?.[0]
   if (stream === undefined) return undefined
   const first = read.frames?.find(({ pts_time }) => Number.isFinite(Number(pts_time)))?.pts_time
-  return startOf(first ?? stream.start_time) - startOf(read.format?.start_time)
+  return Metadata.startOf(first ?? stream.start_time) - Metadata.startOf(read.format?.start_time)
 })
 
 /** Every frame of a region, in gray and scaled to at most this many pixels across. */
