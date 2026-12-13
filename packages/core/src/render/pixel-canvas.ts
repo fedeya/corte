@@ -223,6 +223,8 @@ export const make = Effect.fnUntraced(function* (pixels: Pick<Canvas, "rgba" | "
           }),
         )
       }),
+      // A slow consumer can otherwise queue every kept RGBA frame in the film.
+      { bufferSize: options.concurrency },
     )
   const canvas: Canvas = { rgba: pixels.rgba, png: pixels.png, record }
   return canvas

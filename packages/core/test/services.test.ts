@@ -5,6 +5,7 @@ import { type Prepared, prepare } from "corte-video/Film"
 import { Film, Moment, Movie, Skia, Video } from "corte-video"
 import { make as rasterizerOf, Rasterizer } from "corte-video/Rasterizer"
 import { services } from "../../../tests/support.ts"
+import { AvailableMemory } from "../src/render/plan.ts"
 
 const format = { width: 16, height: 16, fps: 10 }
 
@@ -90,6 +91,15 @@ it.live("rasterizes frames concurrently and gives them in order", () =>
     )
     expect(received).toEqual([0, 1, 2, 3, 4, 5, 6, 7])
     expect(yield* Ref.get(peak)).toBeGreaterThan(1)
+    yield* Ref.set(peak, 0)
+    const tight = yield* Movie.frames(prepared).pipe(
+      Stream.map(({ rgba }) => rgba[0] ?? -1),
+      Stream.runCollect,
+      Effect.provideService(Rasterizer, rasterizer),
+      Effect.provideService(AvailableMemory, Effect.succeed(0)),
+    )
+    expect(tight).toEqual(received)
+    expect(yield* Ref.get(peak)).toBe(1)
   }).pipe(Effect.provide(services)),
 )
 

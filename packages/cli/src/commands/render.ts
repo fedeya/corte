@@ -55,7 +55,9 @@ export class NoSoundToWriteError extends Schema.TaggedError<NoSoundToWriteError>
 }
 const concurrency = Flag.Int("concurrency").pipe(
   Flag.withSchema(Movie.Concurrency),
-  Flag.withDescription("Frames built and rasterized at once (default: one per core); they still reach FFmpeg in order"),
+  Flag.withDescription(
+    "Frame parallelism per process (1–64). Defaults depend on cores, available memory, frame size and incremental caching",
+  ),
   Flag.optional,
 )
 const silent = Flag.Boolean("silent").pipe(Flag.withDescription("Leave the sound out"), Flag.withDefault(false))
@@ -540,7 +542,7 @@ export const render = Command.make(
         encoder: videoEncoder,
         concurrency: Option.getOrUndefined(concurrency),
       }
-      const { shares, concurrency: parallel } = yield* MovieInternal.plan(count, options)
+      const { shares, concurrency: parallel } = yield* MovieInternal.plan(count, prepared.video, options)
       const { info: device } = Context.get(rendering, Rasterizer.Device)
       const how = shares.length > 1 ? `${shares.length} processes × ${parallel}` : `${parallel} at once`
       const plan = yield* planOf({ film, prepared, shot: named, offset, count, how, shares })
@@ -552,7 +554,8 @@ export const render = Command.make(
               `Rendering ${named === undefined ? "" : `${named} · `}${count} frames · ${width}×${height} at ${Rate.format(fps)} · ${how}`,
             )
           }
-          const last = yield* Movie.streamRender(prepared, options).pipe(
+          // Pass through the displayed limit so changing memory pressure can't change the plan.
+          const last = yield* Movie.streamRender(prepared, { ...options, concurrency: parallel }).pipe(
             Stream.onStart(monitor.begin),
             Stream.tap(
               Movie.Progress.match({
@@ -650,6 +653,7 @@ export const render = Command.make(
           ...(onThreads.size === 0 ? {} : { sourcesOnThreads: Object.fromEntries(onThreads) }),
           ...(onMainThread.size === 0 ? {} : { sourcesOnMainThread: Object.fromEntries(onMainThread) }),
           processes: result.processes,
+          concurrency: result.concurrency,
           sceneProcesses: result.sceneProcesses,
           peakRssMiB: rss,
           ...(reusing === undefined ? {} : { incremental: reusing.json }),

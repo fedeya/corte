@@ -118,6 +118,8 @@ it.live(
       expect(frames.filter((e) => e.origin === "frame").length).toBeGreaterThan(0)
       const second = yield* Movie.render(prepared, options)
       expect(second.incremental?.segmented?.framesReused).toBe(24)
+      expect(second.concurrency).toBe(1)
+      expect(Schema.is(Movie.Progress)({ ...second, concurrency: 0 })).toBe(false)
       const gif = yield* Movie.render(prepared, { ...options, output: `${dir}/clip.gif` })
       expect(gif.processes).toBe(1)
       expect(gif.incremental?.segmented).toBeUndefined()
