@@ -6,9 +6,7 @@ export {
   ComponentFailedError,
   InvalidSharedValueError,
   InvalidTreeError,
-  type Mounted,
-  mount,
   PreviewUnavailableError,
-  prerender,
   SceneTreeError,
-} from "./renderer.ts"
+} from "./errors.ts"
+export { type Mounted, mount, prerender } from "./renderer.ts"
