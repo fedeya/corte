@@ -8,7 +8,7 @@ use wgpu::util::DeviceExt;
 use super::program::{Bound, Sources};
 use super::{Exposure, storage, uniform};
 use crate::failure;
-use crate::gpu::{AMBIENT_BINDING, COLOR, DEPTH, DEPTH_VIEW, FRAME_SKY, Gpu, LAYER_DEPTHS, Layouts, MSAA, NORMAL, common};
+use crate::gpu::{AMBIENT_BINDING, COLOR, DEPTH, DEPTH_VIEW, FRAME_SKY, Gpu, LAYER_DEPTHS, Layouts, MSAA, NORMAL, common, sky_lighting};
 use crate::layout::{CASTS_SHADOW, CLEAR, DOUBLE_SIDED, FrameUniform, INSTANCE_FLOATS, INSTANCE_HEADER, Instance, MIRRORED, VERTEX_FLOATS, instance_attributes, vertex_attributes, wgsl_constants};
 use crate::store::{Material, Mesh, SkyResources};
 use crate::targets::Targets;
@@ -317,7 +317,7 @@ impl<'a> Scene<'a> {
             wgpu::BindGroupEntry { binding: 5, resource: self.spot_matrices.as_entire_binding() },
             wgpu::BindGroupEntry { binding: 6, resource: self.palette.as_entire_binding() },
         ];
-        entries.extend(self.sky.bindings(FRAME_SKY, &gpu.sky_sampler));
+        entries.extend(sky_lighting(self.sky.bindings(FRAME_SKY, &gpu.sky_sampler)));
         let layout = if let Some(color) = behind {
             for (binding, view) in [(11, color), (12, &shadows.depth_view), (13, &shadows.normal)] {
                 entries.push(wgpu::BindGroupEntry { binding, resource: wgpu::BindingResource::TextureView(view) });

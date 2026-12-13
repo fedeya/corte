@@ -24,7 +24,7 @@ pub(crate) const LAYER_DEPTHS: wgpu::TextureFormat = wgpu::TextureFormat::Rg32Fl
 pub(crate) const SINGLE: wgpu::TextureFormat = wgpu::TextureFormat::R16Float;
 pub(crate) const OUT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba8Unorm;
 pub(crate) const SPOT_SIZE: u32 = 2048;
-/// Where the sky's four bindings start in the frame's group, after the frame's own.
+/// Where the sky's lighting bindings start in the frame group.
 pub(crate) const FRAME_SKY: u32 = 7;
 /// Where the frame binds how much light from all round reaches each pixel, for the solid things.
 pub(crate) const AMBIENT_BINDING: u32 = 14;
@@ -43,6 +43,9 @@ pub(crate) struct Layouts {
     /// A view of a world: the frame's uniform, the shadow maps, the lamps, the joints and the sky.
     pub(crate) frame: wgpu::BindGroupLayout,
     pub(crate) transmission: wgpu::BindGroupLayout,
+    /// Texture inputs left for authored shaders after binding the scene and material.
+    pub(crate) surface_inputs: usize,
+    pub(crate) glass_inputs: usize,
     /// A shadow map's: the matrix it's seen through, and the joints.
     pub(crate) cast: wgpu::BindGroupLayout,
     /// A texture and how it's sampled.
@@ -133,42 +136,75 @@ pub(crate) fn sampled_layout(device: &wgpu::Device, multisampled: &[bool]) -> wg
     device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor { label: Some("post"), entries: &entries })
 }
 
+fn sky_entries(first: u32) -> [wgpu::BindGroupLayoutEntry; 4] {
+    let filtered = wgpu::TextureSampleType::Float { filterable: true };
+    let fragment = wgpu::ShaderStages::FRAGMENT;
+    [
+        texture_entry(first, filtered, wgpu::TextureViewDimension::D2),
+        texture_entry(first + 1, filtered, wgpu::TextureViewDimension::D2),
+        entry(first + 2, fragment, wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering)),
+        uniform_entry(first + 3, fragment),
+    ]
+}
+
+/// Only the composite draws the sky picture. Keep its binding out of both
+/// scene layouts and their bind groups, leaving room for ambient visibility.
+pub(crate) fn sky_lighting<T>([reflection, _, sampler, harmonics]: [T; 4]) -> [T; 3] {
+    [reflection, sampler, harmonics]
+}
+
+fn frame_entries(transmission: bool) -> Vec<wgpu::BindGroupLayoutEntry> {
+    let both = wgpu::ShaderStages::VERTEX_FRAGMENT;
+    let fragment = wgpu::ShaderStages::FRAGMENT;
+    let mut entries = vec![
+        uniform_entry(0, both),
+        texture_entry(1, wgpu::TextureSampleType::Depth, wgpu::TextureViewDimension::D2),
+        entry(2, fragment, wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Comparison)),
+        storage_entry(3, fragment),
+        texture_entry(4, wgpu::TextureSampleType::Depth, wgpu::TextureViewDimension::D2Array),
+        storage_entry(5, fragment),
+        storage_entry(6, both),
+    ];
+    entries.extend(sky_lighting(sky_entries(FRAME_SKY)));
+    let raw = wgpu::TextureSampleType::Float { filterable: false };
+    if transmission {
+        for binding in 11..=13 {
+            entries.push(texture_entry(binding, raw, wgpu::TextureViewDimension::D2));
+        }
+    } else {
+        entries.push(texture_entry(AMBIENT_BINDING, raw, wgpu::TextureViewDimension::D2));
+    }
+    entries
+}
+
+fn shader_inputs(limit: u32, frame: &[wgpu::BindGroupLayoutEntry]) -> usize {
+    let textures = frame.iter()
+        .filter(|entry| matches!(entry.ty, wgpu::BindingType::Texture { .. }) && entry.visibility.contains(wgpu::ShaderStages::FRAGMENT))
+        .count();
+    // Albedo and normal map each occupy a separate material group.
+    (limit as usize).saturating_sub(textures + SURFACE_PICTURES.len() + 2).min(6)
+}
+
+#[cfg(test)]
+#[test]
+fn six_images_fit_alongside_ambient_visibility_on_a_sixteen_texture_device() {
+    assert_eq!(shader_inputs(16, &frame_entries(false)), 6);
+    assert_eq!(shader_inputs(16, &frame_entries(true)), 4);
+    assert_eq!(shader_inputs(18, &frame_entries(true)), 6);
+}
+
 impl Layouts {
     fn new(device: &wgpu::Device) -> Self {
-        let both = wgpu::ShaderStages::VERTEX_FRAGMENT;
         let fragment = wgpu::ShaderStages::FRAGMENT;
-        // A sky's reflected levels, its picture, how they're sampled, and its harmonics, from `first` on.
         let filtered = wgpu::TextureSampleType::Float { filterable: true };
-        let sky_entries = |first: u32| {
-            [
-                texture_entry(first, filtered, wgpu::TextureViewDimension::D2),
-                texture_entry(first + 1, filtered, wgpu::TextureViewDimension::D2),
-                entry(first + 2, fragment, wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering)),
-                uniform_entry(first + 3, fragment),
-            ]
-        };
-        let mut frame_entries = vec![
-            uniform_entry(0, both),
-            texture_entry(1, wgpu::TextureSampleType::Depth, wgpu::TextureViewDimension::D2),
-            entry(2, fragment, wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Comparison)),
-            storage_entry(3, fragment),
-            texture_entry(4, wgpu::TextureSampleType::Depth, wgpu::TextureViewDimension::D2Array),
-            storage_entry(5, fragment),
-            storage_entry(6, both),
-        ];
-        frame_entries.extend(sky_entries(FRAME_SKY));
-        let raw = wgpu::TextureSampleType::Float { filterable: false };
-        // The solid things read how much light from all round reaches each pixel. Clear things
-        // and glass don't: glass keeps the room for a film's pictures that one more texture takes.
-        let mut solid_entries = frame_entries.clone();
-        solid_entries.push(texture_entry(AMBIENT_BINDING, raw, wgpu::TextureViewDimension::D2));
-        let frame = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor { label: Some("frame"), entries: &solid_entries });
-        for binding in 11..=13 {
-            frame_entries.push(texture_entry(binding, raw, wgpu::TextureViewDimension::D2));
-        }
+        let limit = device.limits().max_sampled_textures_per_shader_stage;
+        let solid = frame_entries(false);
+        let glass = frame_entries(true);
         Layouts {
-            frame,
-            transmission: device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor { label: Some("transmission"), entries: &frame_entries }),
+            frame: device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor { label: Some("frame"), entries: &solid }),
+            transmission: device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor { label: Some("transmission"), entries: &glass }),
+            surface_inputs: shader_inputs(limit, &solid),
+            glass_inputs: shader_inputs(limit, &glass),
             cast: device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
                 label: Some("cast"),
                 entries: &[uniform_entry(0, wgpu::ShaderStages::VERTEX), storage_entry(1, wgpu::ShaderStages::VERTEX)],
@@ -220,7 +256,7 @@ impl Gpu {
                 required_features: wgpu::Features::empty(),
                 required_limits: wgpu::Limits { max_texture_dimension_2d: 8192,
                     // Keep room for the same six film inputs on glass where the device supports it.
-                    max_sampled_textures_per_shader_stage: adapter.limits().max_sampled_textures_per_shader_stage.min(19),
+                    max_sampled_textures_per_shader_stage: adapter.limits().max_sampled_textures_per_shader_stage.min(18),
                     ..wgpu::Limits::default() }.using_resolution(adapter.limits()),
                 ..Default::default()
             })
