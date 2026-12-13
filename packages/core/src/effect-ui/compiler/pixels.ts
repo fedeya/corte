@@ -1,6 +1,7 @@
 import * as Effect from "effect/Effect"
 import * as Option from "effect/Option"
 import * as Predicate from "effect/Predicate"
+import * as Record from "effect/Record"
 import * as Schema from "effect/Schema"
 import type * as Renderer from "effect/ui/Renderer"
 import * as Quick from "../../internal/quick.ts"
@@ -183,7 +184,8 @@ const mapName = Effect.fnUntraced(function* (refs: References, picture: unknown,
 })
 
 const painted = Effect.fnUntraced(function* (refs: References, value: unknown, here: string) {
-  const paint = fieldsOf(value)
+  const fields = fieldsOf(value)
+  const paint = "color" in fields && fields.color === undefined ? Record.remove(fields, "color") : fields
   if (!("texture" in paint || "normalMap" in paint || "shader" in paint)) return paint
   const material = {
     ...paint,
@@ -307,7 +309,7 @@ const spatialParts = Effect.fnUntraced(function* (
           ...(Predicate.isObject(values) ? { materials: Object.fromEntries(named) } : {}),
           ...(props["material"] === undefined ? {} : { material: paint }),
           mesh: refs.ref(geometry, "mesh"),
-          color: "color" in paint ? paint.color : "#FFFFFF",
+          ...("color" in paint ? { color: paint.color } : {}),
           ...("texture" in paint ? { texture: paint.texture } : {}),
           ...("normalMap" in paint ? { normalMap: paint.normalMap } : {}),
         }

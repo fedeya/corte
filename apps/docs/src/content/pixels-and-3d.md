@@ -907,7 +907,11 @@ export const car = Space.tags.mesh(model)
   .materials({ Tires: { matte: true, coat: { strength: 0 } } })
 ```
 
-A named surface can also take its own color, texture or normal map. A video on a dashboard, for example, is `.materials({ Display: { texture: Video.texture({ width: 640, height: 360 }, gauges), unlit: true } })`.
+To put live gauges on a dashboard with black glass, use `.materials({ Display: { color: "white", texture: Video.texture({ width: 640, height: 360 }, gauges), unlit: true } })`. White replaces the glass's black base color so the drawing shows through. `unlit` keeps the lamps from shading it. Changing only the texture keeps the glass black.
+
+Each surface starts with its own base color, white by default. A part's `color` in `Space.combine` replaces it, then `.material({ color: "red" })` paints the whole model red and `.materials({ Body: { color: "blue" } })` paints just the body blue. Omit `color` to keep the current choice. To undo the blue while keeping the body's other edits, use `.materials({ Body: { color: undefined } })`. The body inherits red again.
+
+The texture and vertex colors still multiply the chosen color in linear light. To tint a copy of a multicolored model, use the placement's `tint`. When reading a glTF with `Space.read`, look for the material's linear RGB in `surface.baseColor` and the vertex colors in `mesh.colors`.
 
 The car is lacquered and its tires are rubber: what `material` says reaches every part, so the tires take the coat off again. A mesh you build yourself names its parts with `combine`, each part's `name` naming its surfaces, which keep their pictures and sides. OBJ files bring no materials.
 

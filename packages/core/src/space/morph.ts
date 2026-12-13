@@ -31,7 +31,7 @@ export const smoothNormals = (positions: ArrayLike<number>, triangles: ArrayLike
 // Only allocate streams affected by an active target. Primitives may omit
 // attributes independently. All weights are absolute, including negative ones.
 export const blend = (geometry: Morph, weights: ReadonlyArray<number>) => {
-  const { base, targets, tint } = geometry
+  const { base, targets } = geometry
   let positions: Float32Array | undefined
   let normals: Float32Array | undefined
   let tangents: Float32Array | undefined
@@ -56,14 +56,14 @@ export const blend = (geometry: Morph, weights: ReadonlyArray<number>) => {
       for (let i = 0; i < colors.length; i++) {
         const channel = i % 3
         const first = 4 * Math.floor(i / 3)
-        colors[i] = (colors[i] ?? 0) + weight * (target.colors[first + channel] ?? 0) * (tint[channel] ?? 1)
+        colors[i] = (colors[i] ?? 0) + weight * (target.colors[first + channel] ?? 0)
         if (channel === 0 && alpha) alpha[i / 3] = (alpha[i / 3] ?? 1) + weight * (target.colors[first + 3] ?? 0)
       }
     }
   }
   if (positions && geometry.generateNormals) normals = smoothNormals(positions, base.triangles)
   if (colors) {
-    for (let i = 0; i < colors.length; i++) colors[i] = Math.max(0, Math.min(tint[i % 3] ?? 1, colors[i] ?? 0))
+    for (let i = 0; i < colors.length; i++) colors[i] = Math.max(0, Math.min(1, colors[i] ?? 0))
     if (alpha) for (let i = 0; i < alpha.length; i++) alpha[i] = Math.max(0, Math.min(1, alpha[i] ?? 1))
   }
   if (!positions && !normals && !tangents && !uvs && !colors && !alpha) return undefined

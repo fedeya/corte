@@ -136,6 +136,7 @@ interface Piece {
   readonly index: number
   readonly name?: string
   readonly material?: Material
+  readonly baseColor: M.Vec
   readonly texture: number
   readonly pictured: number
   readonly normalMap: number
@@ -381,7 +382,8 @@ const prepare = (
       const { base, warped } = geometry === undefined || last === undefined ? (common ??= warp(staged)) : last
       const piece = warped === undefined ? original : { ...original, corners: cornersOf(warped, original.vertices) }
       const override = piece.name === undefined || !Object.hasOwn(named, piece.name) ? undefined : named[piece.name]
-      const color = M.linear(override?.color ?? thing.color)
+      const painted = override?.color ?? thing.color
+      const color = painted === undefined ? piece.baseColor : M.linear(painted)
       const chosenTexture = override?.texture ?? thing.texture
       const chosenMap = override?.normalMap ?? thing.normalMap
       // Each named surface can override the mesh's pictures independently.
@@ -1140,6 +1142,7 @@ export const stage = Effect.fnUntraced(function* (
         normalMap,
         blend: alpha === "blend",
         glows: glow !== undefined,
+        baseColor: run.baseColor ?? [1, 1, 1],
         ...(run.name === undefined ? {} : { name: run.name }),
         ...(run.material === undefined ? {} : { material: run.material }),
       }

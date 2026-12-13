@@ -322,7 +322,7 @@ it.effect.skipIf(!spaceReady)("morphs normals, UVs, colors and mask alpha on the
       .setAttribute("TEXCOORD_0", stream("VEC2", repeated(0.25, 0.5)))
       .setAttribute("COLOR_0", stream("VEC4", repeated(1, 1, 1, 1)))
       .setAttribute("TANGENT", stream("VEC4", repeated(1, 0, 0, 1)))
-      .setMaterial(document.createMaterial().setAlphaMode("MASK"))
+      .setMaterial(document.createMaterial().setBaseColorFactor([0, 0, 0, 1]).setAlphaMode("MASK"))
     move
       .setAttribute("TEXCOORD_0", stream("VEC2", repeated(0.5, 0)))
       .setAttribute("NORMAL", stream("VEC3", repeated(0, 1, -1)))

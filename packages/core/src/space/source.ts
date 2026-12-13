@@ -72,10 +72,18 @@ const surfacesIssue = (mesh: Mesh): string | undefined => {
   const runs = runsOf(mesh)
   if (Result.isFailure(runs)) return runs.failure
   for (const [index, surface] of (mesh.surfaces ?? []).entries()) {
-    const { material, glow, alpha } = surface
+    const { material, baseColor, glow, alpha } = surface
     if (material !== undefined) {
       const decoded = Schema.decodeResult(Material)(material)
       if (Result.isFailure(decoded)) return `Surface ${index}'s material is wrong: ${decoded.failure.message}`
+    }
+    if (
+      baseColor !== undefined &&
+      (!Array.isArray(baseColor) ||
+        baseColor.length !== 3 ||
+        !baseColor.every((v) => Number.isFinite(v) && v >= 0 && v <= 1))
+    ) {
+      return `Surface ${index}'s base color needs three numbers of linear light from 0 to 1`
     }
     if (glow !== undefined && (glow.length !== 3 || !glow.every((value) => Number.isFinite(value) && value >= 0))) {
       return `Surface ${index} glows in [${glow.join(", ")}]: it needs three numbers of linear light, 0 or more`
