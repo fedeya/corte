@@ -15,6 +15,7 @@ import {
   UnsupportedFormatError,
 } from "./encoding.ts"
 import { FfmpegUnavailableError } from "./ffmpeg.ts"
+import type { Convolve } from "./dsp/reverb.ts"
 import { soundtrack as clipsOf } from "./film-sound.ts"
 import * as Film from "./film-value.ts"
 import { formatOf } from "./movie.ts"
@@ -25,8 +26,8 @@ import * as Output from "../render/output.ts"
 import * as Soundtrack from "../render/soundtrack.ts"
 
 // What a prepared film plays, as clips for the mix, and the changes made to its roles and its master.
-export const clipsOfPrepared = <E>(prepared: Film.Prepared<E>): Soundtrack.Mixing =>
-  clipsOf(prepared.layout, prepared.video.fps)
+export const clipsOfPrepared = <E>(prepared: Film.Prepared<E>, convolve?: Convolve): Soundtrack.Mixing =>
+  clipsOf(prepared.layout, prepared.video.fps, convolve)
 
 // The video a segment of a prepared film is, and where it is in the whole.
 export const windowOf = <E>(prepared: Film.Prepared<E>, segment: Span | undefined) => ({
@@ -42,14 +43,17 @@ interface MixOptions extends Delivery {
 }
 
 const mix = Effect.fnUntraced(function* <E>(prepared: Film.Prepared<E>, { segment, loudness }: MixOptions) {
-  const { clips, strips } = clipsOfPrepared(prepared)
-  if (clips.length === 0) return undefined
+  const { timing } = prepared.layout
+  if (timing.sounds.length === 0 && timing.lines.length === 0 && timing.nests.length === 0) return undefined
   const native = yield* NativeAudio.audio
+  const { clips, strips } = clipsOfPrepared(prepared, native?.convolve)
+  if (clips.length === 0) return undefined
   const channels = Soundtrack.mix({
     clips,
     strips,
     loudness,
     addSamples: native?.addSamples,
+    convolve: native?.convolve,
     ...windowOf(prepared, segment),
   })
   return { channels, stereo: native?.stereoPcm16 }

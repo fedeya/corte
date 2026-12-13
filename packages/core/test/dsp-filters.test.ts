@@ -1,6 +1,7 @@
 import { describe, expect, it } from "@effect/vitest"
 import { Effect } from "effect"
 import { crush, drive, echo, equalizer, highpass, lowpass, tremolo } from "../src/internal/dsp/filters.ts"
+import * as NativeAudio from "../src/internal/native-audio.ts"
 import { reverb } from "../src/internal/dsp/reverb.ts"
 import { programme, residue, throughFfmpeg } from "../../../tests/fixtures/through-ffmpeg.ts"
 import { services } from "../../../tests/support.ts"
@@ -106,6 +107,31 @@ describe("filters", () => {
 })
 
 describe("reverb", () => {
+  it.effect("reproduces every float across silent blocks, changes of FFT size and moving wet levels", () =>
+    Effect.gen(function* () {
+      const native = yield* NativeAudio.audio
+      if (native?.convolve === undefined) return yield* Effect.die("Missing native convolution")
+      // The impulse at a block's end must ring through the next, silent block.
+      // Halfway through the following block the signal starts again.
+      for (const tail of [0.1, 0.25, 1.6, 0.1]) {
+        const block = Math.round(tail * sampleRate)
+        const samples = new Float32Array(3 * block + 7)
+        samples[block - 1] = 0.75
+        for (let i = Math.floor(block * 2.5); i < samples.length; i++) samples[i] = 0.35 * Math.sin(0.07 * i)
+        const channels = [samples, samples.slice().reverse()]
+        const options = { tail, wet: tail === 0.25 ? (index: number) => index / samples.length : 0.6 }
+        const expected = reverb(channels, sampleRate, options)
+        const actual = reverb(channels, sampleRate, options, native.convolve)
+        expect(actual).toHaveLength(2)
+        for (const [channel, output] of actual.entries()) {
+          expect(output.length).toBe(samples.length + block)
+          expect(output[block]).not.toBe(0)
+          expect(output.every((sample, i) => Object.is(sample, expected[channel]?.[i]))).toBe(true)
+        }
+      }
+    }).pipe(Effect.provide(services)),
+  )
+
   it.effect.each([
     { tail: 0.8, wet: 0.3 },
     { tail: 2.5, wet: 0.5 },

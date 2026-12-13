@@ -1,6 +1,7 @@
 import { describe, expect, it } from "@effect/vitest"
 import { Duration, Effect, Schema } from "effect"
 import { Film, Footage, Mix, Moment, Sound, Video } from "corte-video"
+import * as NativeAudio from "../src/internal/native-audio.ts"
 import { soundtrack } from "../src/internal/film-sound.ts"
 import type { Clip } from "../src/render/soundtrack.ts"
 import { services } from "../../../tests/support.ts"
@@ -146,7 +147,17 @@ describe("a nest played in part", () => {
       ])
       const layout = prepared.layout
       const fps = prepared.video.fps
-      const inPart = nestClips(soundtrack(layout, fps).clips)
+      const native = yield* NativeAudio.audio.pipe(Effect.provide(services))
+      const convolve = native?.convolve
+      if (convolve === undefined) return yield* Effect.die("Missing native convolution")
+      let calls = 0
+      const inPart = nestClips(
+        soundtrack(layout, fps, (input, response) => {
+          calls++
+          return convolve(input, response)
+        }).clips,
+      )
+      expect(calls).toBeGreaterThan(0)
       // The same film once more, after a placement of the nest whole has had it mixed whole.
       const end = layout.nests.get("long")?.timing.end ?? Moment.zero
       const whole = { nest: "long", start: Moment.zero, end, from: Duration.zero, gain: 1, filters: [] }

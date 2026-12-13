@@ -55,7 +55,7 @@ const kernels = Effect.gen(function* () {
       () => compress(input, { sampleRate, threshold: -18, ratio: 4, knee: 9, attack: 5, release: 80, makeup: 6 }),
     ],
     ["duck", () => duck(input, input, { sampleRate, threshold: -22.5, ratio: 3, knee: 9, attack: 8, release: 150 })],
-    ["reverb, 2.5 s tail", () => reverb(input, sampleRate, { tail: 2.5, wet: 0.4 })],
+    ["reverb, 2.5 s tail", () => reverb(input, sampleRate, { tail: 2.5, wet: 0.4 }, native?.convolve)],
     ["pitch, +5", () => pitch(input, 5, sampleRate)],
     ["resample, 24 → 48 kHz (mono)", () => resample([left], 24_000, sampleRate)],
     ["limiter", () => limiter(input, sampleRate, { ceiling: 0.84, attack: 4, release: 65 })],
@@ -68,6 +68,7 @@ const main = Effect.gen(function* () {
   const path = yield* Path.Path
   const native = yield* NativeAudio.audio
   yield* Console.log(native === undefined ? "TypeScript mixing and PCM" : "Native block mixing and PCM")
+  yield* Console.log(native?.convolve === undefined ? "TypeScript reverb" : "Native reverb")
   let over = false
   for (const { source, ffmpeg } of films) {
     const url = yield* path.toFileUrl(path.resolve(source))
@@ -75,9 +76,9 @@ const main = Effect.gen(function* () {
     const film = Predicate.hasProperty(module, "default") ? module.default : undefined
     if (!Film.isEntry(film)) return yield* Effect.die(`${source} exports no film`)
     const prepared = yield* Film.prepare(film, undefined)
-    const { clips, strips } = soundtrack(prepared.layout, prepared.video.fps)
+    const { clips, strips } = soundtrack(prepared.layout, prepared.video.fps, native?.convolve)
     const { median, timings } = time(() =>
-      mix({ clips, strips, video: prepared.video, addSamples: native?.addSamples }),
+      mix({ clips, strips, video: prepared.video, addSamples: native?.addSamples, convolve: native?.convolve }),
     )
     over ||= median > ffmpeg
     yield* Console.log(
