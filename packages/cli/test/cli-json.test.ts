@@ -690,7 +690,7 @@ describe.concurrent("the CLI answers in JSON", { timeout: 60_000 }, () => {
           sounds: [
             { startFrame: 10, endFrame: 11, startSeconds: 1.05, endSeconds: 1.1, role: "effects", source: "tick" },
           ],
-          silences: [],
+          dialogueGaps: [],
           strips: [
             { kind: "group", name: "Clicks", role: "effects", gain: 1, pan: 0, filters: [] },
             { kind: "voice", name: "fixture/Narrator", gain: 1, pan: 0, filters: [] },
@@ -717,16 +717,20 @@ describe.concurrent("the CLI answers in JSON", { timeout: 60_000 }, () => {
   )
 
   it.effect(
-    "timeline: the silences between lines, to the frame and to the second, and what plays under each",
+    "timeline: gaps in scheduled dialogue and the other sources scheduled during them",
     () =>
       Effect.gen(function* () {
         const root = fileURLToPath(new URL("../../..", import.meta.url))
         const { answer, code } = yield* corte(root, ["timeline", "packages/cli/test/fixtures/beats.ts", "--json"])
         expect(code).toBe(0)
-        // Two lines said over each other are one stretch of talk; a pause that holds no frame isn't a
-        // silence; nothing before the first line or after the last is between lines.
+        // The bell's echo falls in the first gap. Only the input itself has a placement.
+        const echo = yield* corte(root, ["listen", "packages/cli/test/fixtures/beats.ts", "--range", "3:4", "--json"])
+        expect(echo.code).toBe(0)
+        expect(echo.answer).toMatchObject({ truePeak: expect.closeTo(-22, 0) })
+        expect(answer).not.toHaveProperty("silences")
+        expect(answer).not.toHaveProperty("dialogueGaps.2.before.caption")
         expect(answer).toMatchObject({
-          silences: [
+          dialogueGaps: [
             {
               startFrame: 1,
               endFrame: 6,
@@ -734,9 +738,9 @@ describe.concurrent("the CLI answers in JSON", { timeout: 60_000 }, () => {
               endSeconds: 0.6,
               frames: 5,
               seconds: 0.5,
-              after: { speaker: "ANA", caption: "One." },
+              after: { source: "fixture/Ana", speaker: "ANA", caption: "One." },
               before: { speaker: "ANA", caption: "Two." },
-              under: [],
+              sources: [],
             },
             {
               startFrame: 8,
@@ -747,7 +751,14 @@ describe.concurrent("the CLI answers in JSON", { timeout: 60_000 }, () => {
               seconds: 0.45,
               after: { speaker: "BETO", caption: "Over." },
               before: { speaker: "ANA", caption: "Three." },
-              under: [{ role: "music", source: "bed" }],
+              sources: [{ role: "music", source: "bed" }],
+            },
+            {
+              startFrame: 15,
+              endFrame: 17,
+              after: { speaker: "BETO", caption: "Four." },
+              before: { source: "Interview" },
+              sources: [],
             },
           ],
         })
