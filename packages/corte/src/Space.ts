@@ -39,7 +39,9 @@ export const tags = spatial.tags
  *
  * Its `slots` take what its caller gives it. A slot placed among the view's parts takes meshes,
  * lights and groups. A slot sized with `Video.texture` takes a video drawing, for the view's
- * surfaces to show, and the call's types follow which it is. A slot is placed once, so make one
+ * surfaces to show, and the call's types follow which it is when the slot is given as it is
+ * (`Video.texture(size, h.slots.program)`, `h.group(h.slots.stand)`). Wrapped in a list or another
+ * element, the wrong kind fails when the frame is drawn. A slot is placed once, so make one
  * drawing of it and paint every surface that shows it: it's drawn once. Under a shutter, a world is
  * drawn at each sample's moment, what its surfaces show included.
  *

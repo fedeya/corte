@@ -654,7 +654,10 @@ const spatialParts = Effect.fnUntraced(function* (
         break
       }
       default:
-        return yield* treeError(`A Space group can't contain ${node.tag}. Use a spatial part, light or group`, here)
+        return yield* treeError(
+          `A Space group can't contain ${node.tag}. Use a spatial part, light or group. To show a video drawing on a surface, size it with Video.texture and give it to the material`,
+          here,
+        )
     }
   }
   return things
@@ -1004,7 +1007,12 @@ const sceneNodeOf = Effect.fnUntraced(function* (
       }
     }
     default:
-      return yield* treeError(`Unsupported video element: <${node.tag}>`)
+      // A spatial part reaches a video drawing through a slot the caller filled with the wrong kind.
+      return yield* treeError(
+        node.tag.startsWith("space-")
+          ? `A video drawing can't contain the 3D part ${node.tag}. Draw 3D parts in a world with h.space. A slot sized with Video.texture takes a video drawing`
+          : `Unsupported video element: <${node.tag}>`,
+      )
   }
 })
 

@@ -561,6 +561,36 @@ it.effect("says where each drawing shows, for a frame read as text", () =>
   }).pipe(Effect.provide(services)),
 )
 
+it.effect("says what a slot takes when its content is the wrong kind", () =>
+  Effect.gen(function* () {
+    // A wrapped slot isn't checked by the call's types, so the frame says what to change.
+    const Wrapped = Space.view({
+      name: "Wrapped",
+      slots: ["picture", "stand"],
+      view: (h) =>
+        h.world
+          .camera(camera)
+          .children(
+            h.plane.material({ texture: Video.texture({ width: 32, height: 16 }, Video.tags.group(h.slots.picture)) }),
+            h.group([h.slots.stand]),
+          ),
+    })
+    const Part = Video.view({
+      name: "Part",
+      view: (h) => h.space(Wrapped(h, { slots: { picture: Space.tags.plane } })),
+    })
+    const part = yield* VideoUI.prerender(Part, {}, viewport).pipe(Effect.flip)
+    expect(part.message).toContain(
+      "A video drawing can't contain the 3D part space-mesh. Draw 3D parts in a world with h.space. A slot sized with Video.texture takes a video drawing",
+    )
+    const Flat = Video.view({ name: "Flat", view: (h) => h.space(Wrapped(h, { slots: { stand: h.rect } })) })
+    const flat = yield* VideoUI.prerender(Flat, {}, viewport).pipe(Effect.flip)
+    expect(flat.message).toContain(
+      "A Space group can't contain rect. Use a spatial part, light or group. To show a video drawing on a surface, size it with Video.texture and give it to the material",
+    )
+  }).pipe(Effect.provide(services)),
+)
+
 it.effect("composes animation and node setters with reusable poses without changing siblings", () =>
   Effect.gen(function* () {
     const model = Space.file("hinged.glb")
