@@ -109,6 +109,27 @@ it.effect("stages a world's meshes on the GPU it's given, and hands it each expo
   }).pipe(Effect.provide(services)),
 )
 
+it.effect("updates ribbon samples and sprite dimensions without uploading new meshes", () =>
+  Effect.gen(function* () {
+    const { gpu, asked } = recording([10, 20, 30, 255])
+    const camera: Space.Camera = { position: [0, 0, 5], projection: { kind: "orthographic", height: 4 } }
+    const source = Space.tags.world.camera(camera)[owner].source
+    const drawer = yield* source[PrepareId].pipe(Effect.provideService(Gpu.Gpu, gpu))
+    for (const x of [0, 1, 0]) {
+      const world: Space.World = {
+        camera,
+        things: [
+          { mesh: { kind: "ribbon", width: 0.1, points: [{ position: [x, 0, 0] }, { position: [x, 1, 0] }] } },
+          { mesh: { kind: "sprite", width: 1 + x } },
+        ],
+      }
+      yield* drawer.fill({ width: 4, height: 4, rgba: new Uint8Array(64) }, source.with(world).params)
+    }
+    expect(asked.meshes).toBe(2)
+    expect(asked.frames.map(([frame]) => frame?.palette[0])).toEqual([0, 1, 0])
+  }).pipe(Effect.provide(services)),
+)
+
 it.effect("shares geometry across simultaneous draws, shutter samples and seeks, and releases old stages", () =>
   Effect.gen(function* () {
     const { gpu, asked } = recording([10, 20, 30, 255])

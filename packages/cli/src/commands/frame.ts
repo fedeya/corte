@@ -178,12 +178,14 @@ export const frame = Command.make(
               " · ",
             ),
           ),
-          ...shapes.map(({ node, kind, text, font, copies }) =>
+          ...shapes.map((item) =>
             [
-              node,
-              kind,
-              ...(text === undefined ? [] : [JSON.stringify(text), font]),
-              ...(copies === 1 ? [] : [`${copies} copies`]),
+              item.node,
+              item.kind,
+              ...(item.kind === "ribbon" ? [`${item.points} points`] : []),
+              ...(item.kind === "sprite" ? [item.shape] : []),
+              ...(item.kind === "text" ? [JSON.stringify(item.text), item.font] : []),
+              ...(item.copies === 1 ? [] : [`${item.copies} copies`]),
             ].join(" · "),
           ),
           ...drawings.map(({ node, name, width, height, as, sampling, on }) =>

@@ -49,17 +49,68 @@ struct Lit {
   @location(5) material: vec4<f32>,
   // Finish map flags, relief, optics, layer and unlit mode are constant across the triangle.
   @location(6) @interpolate(flat) extra: vec4f,
-  // Coat strength and roughness, followed by vertex coverage.
-  @location(7) coat: vec3f,
+  // Coat strength and roughness, vertex coverage and a circular sprite mask.
+  @location(7) coat: vec4f,
   @location(8) tangent: vec4f,
   @location(9) local_position: vec3f,
   @location(10) tint: vec4f,
   // @film-fields
 }
 
+// Each view expands the same center or path. Keep the object origin in
+// world coordinates while the camera supplies right, up and toward the lens.
+fn face_camera(vertex: Vertex, instance: Instance) -> Placed {
+  let axes = transpose(mat3x3f(frame.view[0].xyz, frame.view[1].xyz, frame.view[2].xyz));
+  // Derive right from forward and up to keep reflected views mirrored.
+  let facing = mat3x3f(cross(axes[2], axes[1]), axes[1], -axes[2]);
+  let linear = transpose(mat3x3f(instance.m0.xyz, instance.m1.xyz, instance.m2.xyz));
+  if (vertex.joints.w != -3.0) {
+    var card = place(vertex, instance);
+    let center = vec3f(instance.m0.w, instance.m1.w, instance.m2.w);
+    card.position = center + facing * (linear * card.local_position);
+    card.normal = facing * card.normal;
+    card.tangent = vec4f(facing * card.tangent.xyz, card.tangent.w);
+    return card;
+  }
+
+  // Two edges per sample, in the same order as the two columns of a plane.
+  // Width is in local units. Its support along the projected side follows
+  // the full linear transform, including nonuniform scale.
+  let row = palette[u32(instance.extra.x) + u32(vertex.color.w) / 2u];
+  var point = vertex;
+  point.position = row[0].xyz;
+  point.uv.y = row[1].w;
+  point.color = vec4f(row[3].rgb, vertex.color.w);
+  var strip = place(point, instance);
+  let ray = frame.eye - strip.position;
+  var normal = facing[2];
+  if (frame.projection.z > 0.5 && dot(ray,ray) > 1e-12) { normal = normalize(ray); }
+  let before = cross(normal, linear * (point.position - row[1].xyz));
+  let after = cross(normal, linear * (row[2].xyz - point.position));
+  // A zero-length or end-on segment borrows the other direction. Cap
+  // the miter at twice the half-width, including a reversal at a cusp.
+  let a = before / max(length(before), 1e-8);
+  let b = after / max(length(after), 1e-8);
+  var side = facing[0];
+  if (length(a + b) > 1e-5) { side = normalize(a + b); }
+  else if (length(a) > 0.5) { side = a; }
+  let miter = 1.0 / max(0.5, max(dot(a,side),dot(b,side)));
+  let radius = row[0].w * length(transpose(linear) * side);
+  strip.position += side * ((2.0 * vertex.uv.x - 1.0) * radius * miter);
+  strip.normal = normal;
+  strip.tangent = vec4f(side, -1.0);
+  strip.color.a = row[3].a;
+  return strip;
+}
+
 @vertex
 fn vs_scene(vertex: Vertex, instance: Instance) -> Lit {
-  let placed = place(vertex, instance);
+  var placed: Placed;
+  if (vertex.joints.w < 0.0) {
+    placed = face_camera(vertex, instance);
+  } else {
+    placed = place(vertex, instance);
+  }
   var out: Lit;
   out.clip = frame.view_proj * vec4<f32>(placed.position, 1.0);
   out.world = placed.position;
@@ -72,7 +123,7 @@ fn vs_scene(vertex: Vertex, instance: Instance) -> Lit {
   out.material = instance.material;
   out.extra = vec4f(instance.n2.w, instance.extra.yzw);
   // @film-varyings
-  out.coat = vec3f(instance.n0.w, instance.n1.w, placed.color.a);
+  out.coat = vec4f(instance.n0.w, instance.n1.w, placed.color.a, select(0.0, 1.0, vertex.joints.w == -2.0));
   out.tangent = placed.tangent;
   return out;
 }
@@ -211,6 +262,7 @@ fn relieved(in: Lit, normal: vec3<f32>) -> vec3<f32> {
 
 fn illuminate(in: Lit, front: bool) -> Shaded {
   if (dot(frame.clip, vec4f(in.world, 1.0)) < 0.0) { discard; }
+  if (in.coat.w > 0.5 && distance(in.uv, vec2f(0.5)) > 0.5) { discard; }
   // @film-cutout
   let texel = textureSample(albedo_map, albedo_sampler, in.uv);
   // The surface's pictures, each read where its flag says, white where it has none.

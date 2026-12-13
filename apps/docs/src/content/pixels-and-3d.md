@@ -215,6 +215,65 @@ The letters use the same `Assets.font` or `GoogleFonts` face as a 2D label. They
 
 Use `h.box`, `h.plane`, `h.sphere` and `h.cylinder` as they are or set their dimensions with `.geometry(...)`. Give `h.lathe`, `h.extrude`, `h.tube` and `h.sweep` their profile, shape or points in `.geometry(...)`. Each call replaces the geometry settings. Moving or repainting a shape reuses the same mesh. Run `corte frame Film.ts --at 0 --json` to read each shape's path, kind and copy count, the words and font of solid text, and each drawing a surface is painted with: its size and the things it shows on. These describe the tree before camera clipping.
 
+### Points, sprites and trails
+
+A sprite keeps facing the camera, including in a reflection or a second camera's pass.
+Use a rectangle for a label or an image and a circle for a point. Both default to one world
+unit. Moving a sprite away from a perspective camera makes it smaller. Group rotation moves
+the centers. Use `.roll(15)` to turn the picture counterclockwise by 15 degrees. Each enclosing
+instance adds its own `spriteRoll` in degrees.
+
+```ts
+import { Space } from "corte-video"
+
+const h = Space.tags
+export const stars = h.instances
+  .placements([
+    { position: [-1, 0, 0], tint: "orange" },
+    { position: [1, 1, -2], scale: 2 },
+  ])
+  .children(h.sprite.geometry({ shape: "circle", diameter: 0.1 }).material({ unlit: true }))
+
+export const streak = h.sprite.geometry({ width: 1, height: 0.1 }).roll(15)
+```
+
+A ribbon connects two or more local positions in order. Supply a route directly, or sample
+an object's flight to make a trail. Build the path from film time so a seek or a shutter
+sample produces the same trail as playing from the beginning.
+
+```ts
+import { Animation, Space, Video } from "corte-video"
+import { Predicate } from "effect"
+
+const h = Space.tags
+export const trail = (now: Video.Now, flight: (seconds: number) => Space.Vec3) => {
+  const points = Animation.emit(now, { during: {}, perSecond: 60, lifetime: "0.6 seconds" })
+    .filter(({ born }) => born.age < now.age)
+    .map(({ born, life }) => ({
+      position: flight(born.age),
+      opacity: 1 - Animation.progress(life),
+    }))
+  const position = flight(now.age)
+  points.push({ position, opacity: 1 })
+  return h.group(
+    Predicate.isTupleOfAtLeast(points, 2) &&
+      h.ribbon.geometry({ width: 0.07, points }).material({ color: "orange" }),
+    h.sprite.geometry({ shape: "circle", diameter: 0.12 }).position(position),
+  )
+}
+```
+
+Each point can override the full `width` in local units (zero makes a tip), multiply the
+material by a `tint` and set `opacity`. These values interpolate along the strip. Texture U runs
+across the width and V follows distance along the local path from 0 to 1. Vertex attributes
+use two vertices per point, first U = 0, then U = 1. Paths with the same point count reuse
+the same mesh.
+
+Sprites and ribbons respect depth and receive light. They do not cast shadows. Transparent
+ribbons sort as whole objects. Split crossing paths into separate ribbons if the order matters.
+In `corte frame --json`, look under `shapes` for the sprite shape, ribbon point count and
+number of copies before clipping.
+
 ### Sharing models and pictures
 
 Pass the model to `h.mesh`, and give a material its pictures directly. Use `Assets.model` for an OBJ, glTF or GLB model and `Assets.image` for an image file: the same value `h.image` draws flat. A film loads a resource on first use and shares it across components. Keep reusable meshes and pictures outside the view, and treat their buffers as immutable. To animate the geometry itself, use the shape builders in the tree.

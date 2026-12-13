@@ -1,5 +1,6 @@
-import type * as Grid from "@corte/shapes/Grid"
-import { PlaneShape, SolidShape, NonNegative } from "@corte/shapes/Solids"
+import { Color } from "./scene/color.ts"
+import * as Grid from "@corte/shapes/Grid"
+import { PlaneShape, SolidShape, NonNegative, Positive, Vector } from "@corte/shapes/Solids"
 import * as Schema from "effect/Schema"
 import type { PrimitiveGeometry, MorphGeometry } from "@corte/assets/internal/mesh-geometry"
 import type { Clip, Skin } from "@corte/assets/internal/meshes"
@@ -272,13 +273,44 @@ export interface Panorama {
   readonly rgb: Float32Array
 }
 
+const SpriteShape = Schema.Union([
+  Schema.Struct({
+    kind: Schema.Literal("sprite"),
+    shape: Schema.optionalKey(Schema.Literal("rectangle")),
+    width: Schema.optionalKey(Positive),
+    height: Schema.optionalKey(Positive),
+    diameter: Schema.optionalKey(Schema.Never),
+  }),
+  Schema.Struct({
+    kind: Schema.Literal("sprite"),
+    shape: Schema.Literal("circle"),
+    diameter: Schema.optionalKey(Positive),
+    width: Schema.optionalKey(Schema.Never),
+    height: Schema.optionalKey(Schema.Never),
+  }),
+])
+
+const RibbonPoint = Schema.Struct({
+  position: Vector,
+  width: Schema.optionalKey(NonNegative),
+  tint: Schema.optionalKey(Color),
+  opacity: Schema.optionalKey(Share),
+})
+const RibbonShape = Schema.Struct({
+  kind: Schema.Literal("ribbon"),
+  points: Schema.TupleWithRest(Schema.Tuple([RibbonPoint, RibbonPoint]), [RibbonPoint]).check(
+    Schema.isMaxLength(Grid.maxVertices / 2),
+  ),
+  width: Positive,
+})
+
 /**
  * The geometry a spatial element describes in a captured world. A text element names a
  * face in the film's loaded fonts. Placement, material and deformation belong to the thing.
  *
  * @category worlds
  */
-export const Shape = Schema.Union([PlaneShape, SolidShape])
+export const Shape = Schema.Union([PlaneShape, SolidShape, SpriteShape, RibbonShape])
 export type Shape = typeof Shape.Type
 export { Camera }
 export { Pose } from "./space/pose.ts"
