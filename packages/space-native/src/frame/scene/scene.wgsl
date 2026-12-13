@@ -18,6 +18,8 @@ struct Light {
   // The cosine inside which a spot is full, and its shadow map's layer, or -1.
   cos_inner: f32,
   layer: f32,
+  directional: f32,
+  photometric: f32,
 }
 
 @group(0) @binding(3) var<storage, read> lights: array<Light>;
@@ -280,11 +282,29 @@ fn shade(in: Lit, front: bool) -> Shaded {
     let lamp = lights[index];
     let apart = lamp.position - in.world;
     let distance = length(apart);
-    let l = apart / max(distance, 1e-5);
-    let reach = clamp(1.0 - distance / lamp.range, 0.0, 1.0);
-    var strength = reach * reach;
+    var l = apart / max(distance, 1e-5);
+    var strength = 1.0;
+    if (lamp.directional > 0.5) {
+      l = -lamp.direction;
+    } else if (lamp.photometric > 0.5) {
+      // KHR_lights_punctual uses inverse square falloff. A zero range is unbounded.
+      strength = 1.0 / max(distance * distance, 1e-8);
+      if (lamp.range > 0.0) {
+        let ratio = distance / lamp.range;
+        strength *= max(1.0 - ratio * ratio * ratio * ratio, 0.0);
+      }
+    } else {
+      let reach = clamp(1.0 - distance / lamp.range, 0.0, 1.0);
+      strength = reach * reach;
+    }
     if (lamp.spot > 0.5) {
-      strength *= smoothstep(lamp.cos_outer, lamp.cos_inner, dot(-l, lamp.direction));
+      let angle = dot(-l, lamp.direction);
+      if (lamp.photometric > 0.5) {
+        let cone = clamp((angle - lamp.cos_outer) / max(lamp.cos_inner - lamp.cos_outer, 1e-7), 0.0, 1.0);
+        strength *= cone * cone;
+      } else {
+        strength *= smoothstep(lamp.cos_outer, lamp.cos_inner, angle);
+      }
     }
     let facing = max(dot(normal, l), 0.0);
     let coat_facing = select(0.0, max(dot(surface, l), 0.0), coated);

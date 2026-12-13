@@ -1,12 +1,13 @@
 import * as Native from "./pixels/filters.ts"
 
 /**
- * Draws the layer with a palette of at least two opaque colors, darkest to lightest.
- * Use two for one-bit art or four greens for a Game Boy. A shade in between
- * becomes a pattern of the two colors around it, on a grid of the layer's pixels, and a
- * half-transparent pixel becomes opaque or clear. `pattern` is `bayer2`, `bayer4` (the default)
- * or `bayer8`, ordered grids that hold still from frame to frame, or `none`, the nearest color;
- * `bias`, from -1 to 1, pushes every pixel toward the first color or the last.
+ * Draws the layer with at least two opaque colors, ordered by their brightness. A pixel
+ * already in the palette keeps its color. Shades in between mix the two surrounding colors
+ * in proportion to their brightness, and shades outside the range take the nearest end.
+ * `pattern` is `bayer2`, `bayer4` (the default) or `bayer8`, grids that hold still from frame
+ * to frame. For solid pixel art, `pattern: "none"` picks the nearest shade by brightness.
+ * Each pixel becomes opaque or clear. `bias` shifts brightness before matching, from -1
+ * (all dark) to 1 (all light), with 0 the default.
  *
  * @category filters
  */

@@ -5,7 +5,7 @@ option and field, read the types, `node_modules/corte-video/<Module>.d.ts` or `n
 the reference, with examples), or let the type checker say (`bunx tsc` with the template's
 `tsconfig.json`). For a command's flags and what its JSON holds, `bunx corte <command> --help`.
 Import filmmaking modules from `"corte-video"`.
-`import { Animation, Assets, Captions, Cut, Easing, ElevenLabs, Film, Footage, GoogleFonts, Kinematics, Mix, Moment, Movie, Pixels, Replay, Rig2D, Scene, Sound, Space, Speech, Tempo, Transition, Video, VideoUI } from "corte-video"`.
+`import { Animation, Assets, Captions, Cut, Easing, ElevenLabs, Film, Filters, Footage, GoogleFonts, Kinematics, Mix, Moment, Movie, Pixels, Replay, Rig2D, Scene, Sound, Space, Speech, Tempo, Transition, Video, VideoUI } from "corte-video"`.
 
 The **Kit** section of the API reference collects editable recipes. Play a sound with
 `Sound.play(Foley.chime(), { filters: Futz.radio() })` or give a layer
@@ -30,6 +30,7 @@ Use direct imports when a tool needs to load just the modules it uses.
 - A film from its timeline
 - The vocabulary on `h`
 - Style fields that trip people up
+- Pixel art
 - Text and layout
 - Animation helpers
 - Sounds, voices, captions
@@ -333,9 +334,32 @@ Every node's style also takes, applied to it and its children after layout: `opa
   `h.path`. Give an SVG its own font list with `Assets.image("Logo", url, { fonts: [Brand] })`. The first is its default. Otherwise it inherits the film's default and fallback faces
   (`corte check` warns `svg_font_missing`).
 - Text without a style is 16 px and black, as in CSS: give a label its `fontSize` and `fill`.
-- `fit` is `contain` (default), `cover` or `fill`; `sampling: "pixelated"` for pixel art.
+- `fit` is `contain` (default), `cover` or `fill`; `sampling: "pixelated"` for [pixel art](#pixel-art).
 - A label pinned with `at` sits there by its top-left: `anchor: { y: "baseline" }` puts its
   baseline on the point.
+
+## Pixel art
+
+Draw the whole scene, background included, into a layer at the art's resolution. Each square
+below covers 4 × 4 frame pixels. `pixelated` keeps those squares sharp when enlarged.
+`Dither` with `pattern: "none"` snaps soft edges to the nearest palette shade by brightness.
+Omit `pattern` for a grid of dots between shades. Keep full-resolution titles outside the layer.
+
+```ts
+import { Filters, Video } from "corte-video"
+
+const palette = ["#0E0E10", "#872434", "#FFDB94"]
+export const Sunset = Video.view({
+  name: "Sunset",
+  view: (h) => h.layer
+    .geometry({ width: "fill", height: "fill" })
+    .style({
+      fill: "#872434", resolution: 1 / 4, sampling: "pixelated",
+      filters: [Filters.Dither.with({ palette, pattern: "none" })],
+    })
+    .children(h.ellipse.geometry({ width: 180, height: 180 }).style({ fill: "#FFDB94" })),
+})
+```
 
 ## Text and layout
 
@@ -687,6 +711,7 @@ export const Swirl = Video.view({
   car paint `{ roughness: 0.5, metalness: 0.8, coat: {} }`, neon `{ emission: 4 }` with `bloom`,
   cel shading `{ toon: 3 }` with `outline`, clay `{ matte: true }` whatever else says it shines,
   under whatever coat it has.
+- For a glTF studio, use `const studio = h.scene(file).animation({ clip: "Intro", time })` and `h.world.camera(studio.camera("Main")).children(studio, studio.lights())`. Select by node name. Omit the scene child when only using its camera and lights. `studio.lights(["Key"])` selects a subset and `studio.lights([])` turns them all off. Imported lights replace the default sun and ambient light. Use `Space.nodeCamera(mesh, "Main", pose, placements)` with `Space.project` for labels. Read `importedCameras` and `importedLights` in `corte frame --json`.
 - Use `h.mesh(model).animation({ clip: "Open", time: seconds, loop: false }).nodes({ Keyboard: { visible: false } })` for glTF. Either method works alone. Clips loop by default. Each animation replaces the previous one. Node edits merge by name and field and override local channels after animation. Use `visible: false` to hide a subtree. Clear a node edit with `.nodes({ Head: { rotation: undefined } })` to let the clip drive it again. Inspect `mesh.scene?.nodes` and `mesh.scene?.clips` on a mesh from `Space.read`. Share a `Space.Pose` between `h.mesh(mesh).pose(pose)` and `Space.nodePlacement(mesh, "Lid", pose)` for a point on the moving part, then apply the enclosing placements.
 - Mix clips with `.animation([{ clip: "Walk", time, weight: 1 - run }, { clip: "Run", time, weight: run }])`. Layer a gesture with `.nodes({ Arm: { animation: { clip: "Wave", time } } })` on that subtree. Weights run from 0 to 1 and default to 1. Each animated channel keeps unused weight from the underlying pose and normalizes totals above 1. Explicit transforms and morph edits win. Check `animations` in `corte frame --json` for each sampled time, requested weight and matching track count.
 - For imported shape keys use `.nodes({ Face: { morphs: { Smile: 0.8 } } })` or the same node edit in a shared pose. Read the exact keys and rest weights from each node's `morphs`. Clip weights play with the skeleton. Edits merge per target. On a builder, zero suppresses a target and `undefined` releases it. Check effective weights with `corte frame`. A node placement follows its pivot. A morph can move a vertex relative to it.

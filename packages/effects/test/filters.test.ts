@@ -81,10 +81,33 @@ it.effect(
       // Four colors, each where its shade is.
       const handheld = yield* dithered(Filters.Dither.with({ palette: [...gameBoy], pattern: "bayer8" }))
       expect(colorsOf(handheld)).toEqual(new Set(gameBoy))
-      // The gradient's ends are nearly black and nearly white: a few dots of the next shade show.
-      expect(shareAt(handheld, 0, gameBoy[0])).toBeGreaterThan(0.8)
-      expect(shareAt(handheld, 119, gameBoy[3])).toBeGreaterThan(0.8)
+      // Outside the palette's range, the end colors are solid.
+      expect(shareAt(handheld, 0, gameBoy[0])).toBe(1)
+      expect(shareAt(handheld, 119, gameBoy[3])).toBe(1)
     }).pipe(Effect.provide(services)),
+)
+
+it.effect("keeps each palette color solid, even on a low-resolution pixelated layer", () =>
+  Effect.gen(function* () {
+    const { canvas } = yield* skia()
+    for (const palette of [["#0E0E10", "#FFFFFF"], gameBoy]) {
+      const stripes = palette.map((fill, i) => Scene.Rect({ at: { x: i * 32, y: 0 }, width: 32, height: 32, fill }))
+      const picture = (filters: ReadonlyArray<Scene.Filter>) =>
+        canvas.rgba(
+          Scene.Frame({
+            width: palette.length * 32,
+            height: 32,
+            root: Scene.Group({ children: [layer({ resolution: 1 / 4, sampling: "pixelated", filters }, stripes)] }),
+          }),
+        )
+      const original = yield* picture([])
+      expect(colorsOf(original)).toEqual(new Set(palette))
+      for (const pattern of ["none", "bayer2", "bayer4", "bayer8"] as const) {
+        const filtered = yield* picture([Filters.Dither.with({ palette, pattern })])
+        expect(difference(original, filtered), pattern).toBe(0)
+      }
+    }
+  }).pipe(Effect.provide(services)),
 )
 
 it.effect("dithers half-transparent pixels to opaque or clear, and keeps the pattern on the layer as it moves", () =>

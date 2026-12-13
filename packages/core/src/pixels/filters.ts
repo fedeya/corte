@@ -37,14 +37,14 @@ const finestNoiseDetail = 6
 const Colors = Schema.Array(Css.Opaque).check(Schema.isMinLength(2))
 
 export const DitherParams = Schema.Struct({
-  /** Two colors or more, darkest to lightest: an array, so a palette worked out in code needs no tuple. */
+  /** Two or more colors. The filter orders them by brightness. */
   palette: Colors,
   /**
    * What the shades in between become: an ordered grid of thresholds 2, 4 or 8 of the layer's pixels
-   * across, which holds still from frame to frame (`bayer4` by default), or `none`, the nearest color.
+   * across, which holds still from frame to frame (`bayer4` by default), or `none`, the nearest shade by brightness.
    */
   pattern: Schema.optional(Schema.Literals(["none", "bayer2", "bayer4", "bayer8"])),
-  /** Pushes every pixel toward the palette's first color (-1) or its last (1): animated, it fades through the pattern. */
+  /** Pushes every pixel toward the darkest color (-1) or the lightest (1). Animate it to fade through the pattern. */
   bias: Schema.optional(between(-1, 1)),
 })
 
