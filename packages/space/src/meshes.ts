@@ -71,7 +71,10 @@ export const combine = (parts: ReadonlyArray<Part>): Mesh => {
     // past the last of them in one of nothing of its own.
     const runs = runsOf(part.mesh)
     if (Result.isFailure(runs)) {
-      throw new Cause.IllegalArgumentError(`Space.combine: part ${at}'s surfaces don't fit its mesh. ${runs.failure}`)
+      const named = part.name === undefined ? "" : ` ("${part.name}")`
+      throw new Cause.IllegalArgumentError(
+        `Space.combine: part ${at}${named}'s surfaces don't fit its mesh. ${runs.failure}`,
+      )
     }
     const listed = part.mesh.surfaces ?? []
     const rest = part.mesh.triangles.length / 3 - listed.reduce((sum, { triangles }) => sum + triangles, 0)

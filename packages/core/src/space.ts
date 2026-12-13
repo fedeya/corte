@@ -30,11 +30,13 @@ export interface Mesh {
    */
   readonly colors?: Float32Array
   /**
-   * Vertex alpha, one number from 0 to 1 per vertex, as the alpha of glTF's `COLOR_0` holds it.
-   * It multiplies a surface's picture's alpha where its surface's `alpha` reads one: a cutout cuts
-   * where the product is below its cutoff, and a blended surface shows that much of itself, its
-   * shadow cut where it's mostly clear. An `"opaque"` surface reads none of it. Smoke fading up a
-   * column, a leaf whose tip is cut by its vertices rather than a picture.
+   * Vertex alpha, one number from 0 to 1 per vertex, as the alpha of glTF's `COLOR_0` holds it,
+   * apart from `colors` so each array holds one width and a mesh can fade without a tint. It
+   * multiplies its surface's picture's alpha, which the surface's `alpha` says what to do with: a
+   * cutout, as a surface is by default, cuts where the product is below its cutoff, a leaf's tip
+   * cut by its vertices; a `"blend"` surface shows that much of itself, smoke thinning up a
+   * column; an `"opaque"` one reads none of it. A mesh made in code fades only on a surface that
+   * says `alpha: "blend"`.
    */
   readonly alphas?: Float32Array
   /**
@@ -79,7 +81,10 @@ export interface Mesh {
  * @category meshes
  */
 export interface Surface {
-  /** How many triangles it takes, after the ones the surfaces before it took. */
+  /**
+   * How many triangles it takes, after the ones the surfaces before it took. 0 takes none and
+   * keeps its name, as a glTF part its cutout hides everywhere does, for `materials` to name.
+   */
   readonly triangles: number
   /** What its file calls what it's made of, as `materials` names it: `"Tires"`, `"Paint"`. */
   readonly name?: string

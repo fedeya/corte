@@ -272,8 +272,8 @@ it.effect("combines meshes keeping what each one's surfaces are made of, each pa
     // combination's triangles would let through, one part's material on the other's triangles.
     const over = { ...box, surfaces: [{ triangles: 13, material: { metalness: 1 } }] }
     const short = { ...box, surfaces: [{ triangles: 11, material: { emission: 2 } }] }
-    expect(() => Space.combine([{ mesh: over }, { mesh: short }])).toThrow(
-      "Space.combine: part 0's surfaces don't fit its mesh. Its surfaces count 13 triangles or more, and it has 12",
+    expect(() => Space.combine([{ mesh: over, name: "Hull" }, { mesh: short }])).toThrow(
+      `Space.combine: part 0 ("Hull")'s surfaces don't fit its mesh. Its surfaces count 13 triangles or more, and it has 12`,
     )
     // A surface of no triangles keeps its name, which a thing's materials may name.
     const badge = { ...box, surfaces: [{ triangles: 12 }, { triangles: 0, name: "Badge" }] }
