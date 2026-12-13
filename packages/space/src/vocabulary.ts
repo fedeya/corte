@@ -3,6 +3,7 @@ import { isFontFile, type FontFile, type ImageFile, type ModelFile } from "@cort
 import type * as Space from "@corte/core/Space"
 import type { DrawnInput, SizedTexture, Provided, ViewReads } from "@corte/core/Video"
 import {
+  fieldsOf,
   definition,
   builder,
   finish,
@@ -131,7 +132,8 @@ type DrawingOf<M> = (M extends Sampled<infer S> ? S : M) extends infer P
 // The slots a drawing is made of: the slot itself, or the ones in a list. An element round a slot
 // doesn't say what its children are, so a slot inside one isn't seen.
 type SlotsIn<C> = C extends Slot<infer N> ? N : C extends ReadonlyArray<infer I> ? SlotsIn<I> : never
-type Painted<M> = SlotsIn<DrawingOf<M>> extends infer N ? (N extends string ? { readonly paints: N } : never) : never
+type PaintedSlots<C> = SlotsIn<C> extends infer N ? (N extends string ? { readonly paints: N } : never) : never
+type Painted<M> = PaintedSlots<DrawingOf<M>>
 type Required<M> = Exclude<View.Requirements<DrawingOf<M>>, Component.Shared<"SizeProvider">>
 type ShaderMaps<C> = C extends Call<infer B> ? Values<B> : never
 type Maps<P> = P extends unknown
@@ -146,7 +148,7 @@ type Places<U> = U extends { readonly places: infer N extends string } ? N : nev
 type Kind = "node" | "world"
 // Effect UI's Child carries Msg and R, but loses the vocabulary and root kind. Keep these
 // until the parent unwraps the child. In particular a world isn't a drawing in a 2D group.
-export class Entry<U extends Use, K extends Kind, R = never, Clock extends boolean = never> {
+export class Entry<U extends Use, K extends Kind, R = never, Clock extends boolean = false> {
   declare readonly [entryType]: { readonly uses: U; readonly kind: K; readonly requirements: R; readonly clock: Clock }
   readonly [owner]: WorldBindings
   readonly [content]: NonText<unknown, unknown>
@@ -168,29 +170,25 @@ type KindOf<X> = X extends Entry<infer _T, infer K, unknown, boolean> ? K : neve
 // to a painted slot is painted, and one handed to a placed slot is placed with whatever it holds.
 type Lift<X, U> = X extends unknown
   ? {
-      [K in keyof X]: K extends Paints<U>
-        ? X[K] extends Slot<infer N>
-          ? { readonly paints: N }
-          : never
-        : K extends Places<U>
-          ? UsesOf<X[K]>
-          : never
+      [K in keyof X]: K extends Paints<U> ? PaintedSlots<X[K]> : K extends Places<U> ? UsesOf<X[K]> : never
     }[keyof X]
   : never
 type SlotNeeds<X> = X extends unknown
   ? Needs<X[keyof X]> | Exclude<View.Requirements<X[keyof X]>, Component.Shared<"SizeProvider">>
   : never
 // An optional time reader can move during an exposure without requiring a clock.
-// Static children contribute never, so one timed sibling suffices for the whole world.
+// Static children contribute never to a union, so one timed sibling suffices.
+// Store false on a finished entry. A still must not be assignable to an explicitly timed part.
+type HasClock<C extends boolean> = [C] extends [never] ? false : C
 type ReadsTime<SR> =
   Component.Shared<"TimeProvider"> extends Component.Shared.Of<Component.SharedOwner<SR[keyof SR]>> ? true : never
 type ClockOf<X> =
   X extends ReadonlyArray<infer Y>
     ? ClockOf<Y>
     : X extends Entry<infer _T, infer _K, unknown, infer Clock>
-      ? boolean extends Clock
-        ? never
-        : Clock
+      ? [Clock] extends [true]
+        ? Clock
+        : never
       : never
 // A drawing given to a slot is drawn inside the world, at each sample of an exposure, so one
 // that reads the moment moves during it, as a part that does.
@@ -215,7 +213,7 @@ interface Solid<Grid = never> extends Placement {
 }
 // A surface is a part once it has a shape: it uses the slots its pictures are, and needs what
 // its drawings read.
-type Surfaced<A> = Entry<Uses<A>, "node", Reads<A>, Timed<Reads<A>>>
+type Surfaced<A> = Entry<Uses<A>, "node", Reads<A>, HasClock<Timed<Reads<A>>>>
 type ShapeOf<K extends Space.Shape["kind"]> = Extract<Space.Shape, { readonly kind: K }>
 type Geometry<S> = S extends Space.Shape ? Omit<S, "kind"> & { readonly kind?: never } : never
 type Form = Exclude<Space.Shape["kind"], "text">
@@ -264,7 +262,7 @@ interface Animated {
 interface Model<M extends Space.Mesh | ModelFile, A = Empty, S = Empty>
   extends
     Animated,
-    Entry<Uses<A> | Uses<Values<S>>, "node", Reads<A> | Reads<Values<S>>, Timed<Reads<A> | Reads<Values<S>>>>,
+    Entry<Uses<A> | Uses<Values<S>>, "node", Reads<A> | Reads<Values<S>>, HasClock<Timed<Reads<A> | Reads<Values<S>>>>>,
     Solid<[M] extends [Space.Plane] ? Deform.Grid : never> {
   material<const P extends Painting>(value: P & Strict<P>): Model<M, Apply<A, P>, S>
   materials<const P extends Readonly<Record<string, Painting>>>(
@@ -274,7 +272,7 @@ interface Model<M extends Space.Mesh | ModelFile, A = Empty, S = Empty>
 interface Studio<A = Empty, S = Empty>
   extends
     Animated,
-    Entry<Uses<A> | Uses<Values<S>>, "node", Reads<A> | Reads<Values<S>>, Timed<Reads<A> | Reads<Values<S>>>>,
+    Entry<Uses<A> | Uses<Values<S>>, "node", Reads<A> | Reads<Values<S>>, HasClock<Timed<Reads<A> | Reads<Values<S>>>>>,
     Solid {
   /** Look through this node. Supply enclosing groups outermost first if the scene is nested. */
   camera(name: string, parents?: ReadonlyArray<Space.Placement>): CameraSelection
@@ -286,7 +284,7 @@ interface Studio<A = Empty, S = Empty>
   ): Studio<A, Surfaces<S, P>>
 }
 interface Group<I extends Use = never, R = never, Clock extends boolean = never>
-  extends Entry<I, "node", R, Clock>, Placement {
+  extends Entry<I, "node", R, HasClock<Clock>>, Placement {
   children<const C extends Children>(
     ...xs: C
   ): Group<I | UsesOf<C[number]>, R | Needs<C[number]>, Clock | ClockOf<C[number]>>
@@ -318,10 +316,15 @@ type Repeated<
         templates: Choices<X>,
       ): Repeated<I | UsesOf<X[keyof X]>, R | Needs<X[keyof X]>, Clock | ClockOf<X[keyof X]>, keyof X & string, false>
     },
-    Entry<I, "node", R, Clock>
+    Entry<I, "node", R, HasClock<Clock>>
   >
 
-interface World<I extends Use = never, R = never, Clock extends boolean = never> extends Entry<I, "world", R, Clock> {
+interface World<I extends Use = never, R = never, Clock extends boolean = never> extends Entry<
+  I,
+  "world",
+  R,
+  HasClock<Clock>
+> {
   camera(value: Lens): this
   environment(value: Environment): this
   children<const C extends Children>(
@@ -418,7 +421,7 @@ export interface Vocabulary {
     Lift<X, UsesOf<C>>,
     KindOf<C>,
     Needs<C> | Component.SharedRequirements<SR> | SlotNeeds<X>,
-    ViewClock<C, SR, X>
+    HasClock<ViewClock<C, SR, X>>
   >
 }
 
@@ -553,10 +556,7 @@ export const rooted = (
   return View.build(View.withContent(new View.ElementBuilder<never>(besideTag), [holder, node]), [])
 }
 
-const fields = <A extends object>(previous: unknown, next: A): object => ({
-  ...(typeof previous === "object" && previous !== null ? previous : {}),
-  ...next,
-})
+const fields = (previous: unknown, next: unknown) => ({ ...fieldsOf(previous), ...fieldsOf(next) })
 
 export const vocabulary = (binding: WorldBindings): Vocabulary => {
   const part = (item: Part) => item && unwrap(item)
@@ -617,7 +617,7 @@ export const vocabulary = (binding: WorldBindings): Vocabulary => {
     ...(normalMap === undefined ? {} : { normalMap: map(normalMap, "normalMap") }),
   })
   class Element<K extends Kind> extends View.ElementBuilder<never> {
-    declare readonly [entryType]: Entry<never, K>[typeof entryType]
+    declare readonly [entryType]: Entry<never, K, never, never>[typeof entryType]
     get [owner]() {
       return binding
     }
@@ -856,7 +856,7 @@ export const vocabulary = (binding: WorldBindings): Vocabulary => {
           Lift<X, UsesOf<C>>,
           KindOf<C>,
           Needs<C> | Component.SharedRequirements<SR> | SlotNeeds<X>,
-          ViewClock<C, SR, X>
+          HasClock<ViewClock<C, SR, X>>
         >(binding, mount(from, Object.assign({}, rest, { slots, fallback: undefined })))
       }
     },

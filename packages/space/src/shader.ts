@@ -21,6 +21,8 @@ type Stages<P> = { readonly vertex?: Vertex<P>; readonly surface?: string; reado
 )
 
 export class Call<B extends Readonly<Record<string, unknown>>> {
+  // Spreading the call discards its identity and bypasses .with's binding checks.
+  declare private readonly brand: B
   readonly program: Definition
   readonly bindings: B | undefined
   readonly params: Readonly<Record<string, Uniform>>

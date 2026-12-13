@@ -274,6 +274,11 @@ const OptionalClock = Space.view({
   view: (h) => h.world.camera(camera).children(h.mesh(cow).position([h.reads.time?.age ?? 0, 0, 0])),
 })
 export const checkClock = (h: Video.H, wide: Space.Picture<Video.Provided>) => {
+  // @ts-expect-error A still cannot promise an animated world to a helper.
+  const world: Space.Picture<never, true> = e.world.camera(camera)
+  // @ts-expect-error A still part cannot enable shutter sampling through an annotation.
+  const part: Space.Content<never, true> = e.box
+  void [world, part]
   // @ts-expect-error A list of allowed providers does not establish that a world reads time.
   void h.space(wide).shutter
   return h.space(OptionalClock(h, {})).shutter({ samples: 3 })
@@ -316,7 +321,15 @@ const Listed = Space.view({
   slots: ["picture"],
   view: (h) => h.plane.material({ texture: Video.texture({ width: 64, height: 36 }, [h.slots.picture]) }),
 })
+const Relay = Space.view({
+  name: "Relay",
+  slots: ["feed"],
+  view: (h) => Listed(h, { slots: { picture: [h.slots.feed, Video.tags.label.children("LIVE")] } }),
+})
 export const checkListed = (h: Video.H) => [
+  Relay(h, { slots: { feed: h.rect } }),
+  // @ts-expect-error A list forwarded to a painted slot still requires a video drawing.
+  Relay(h, { slots: { feed: e.box } }),
   Listed(h, { slots: { picture: h.rect } }),
   // @ts-expect-error A slot painted with takes a video drawing, in a list too.
   Listed(h, { slots: { picture: e.mesh(cow) } }),
