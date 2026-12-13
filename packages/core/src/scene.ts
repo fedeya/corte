@@ -474,14 +474,21 @@ export const FrameTarget = Schema.Union([
 export type FrameTarget = typeof FrameTarget.Type
 
 /**
- * What the camera fits on one frame: one target, or the two ends and eased progress of a move.
+ * What the camera fits on one frame. During a move, pan and zoom progress are eased
+ * independently and may overshoot. An anchor makes pan track that target's center on screen.
  * Only targets this frame needs have to be drawn.
  *
  * @category layout
  */
 export const Framing = Schema.Union([
   Schema.TaggedStruct("Hold", { target: FrameTarget }),
-  Schema.TaggedStruct("Move", { from: FrameTarget, to: FrameTarget, progress: Schema.Finite }),
+  Schema.TaggedStruct("Move", {
+    from: FrameTarget,
+    to: FrameTarget,
+    panProgress: Schema.Finite,
+    zoomProgress: Schema.Finite,
+    anchor: Schema.optional(Schema.Literals(["from", "to"])),
+  }),
 ])
 export type Framing = typeof Framing.Type
 

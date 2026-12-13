@@ -90,12 +90,17 @@ export const resolve = (
   if (framing._tag === "Move") {
     const to = fit(framing.to, viewport, point)
     if (to === undefined || typeof to === "string") return to
-    const p = framing.progress
-    x += (to.x - x) * p
-    y += (to.y - y) * p
+    const p = framing.panProgress
+    zoom *= (to.zoom / zoom) ** framing.zoomProgress
+    // The anchored center has zero displacement at its own end, before margins.
+    // Interpolate its displacement at the other end in viewport pixels, then undo
+    // the current zoom. Margins already live in viewport pixels in all three cases.
+    const travel =
+      framing.anchor === "to" ? 1 - (1 - p) * (from.zoom / zoom) : framing.anchor === "from" ? p * (to.zoom / zoom) : p
+    x += (to.x - x) * travel
+    y += (to.y - y) * travel
     offsetX += (to.offsetX - offsetX) * p
     offsetY += (to.offsetY - offsetY) * p
-    zoom *= (to.zoom / zoom) ** p
   }
   x += offsetX / zoom
   y += offsetY / zoom

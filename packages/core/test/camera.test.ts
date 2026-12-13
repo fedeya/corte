@@ -114,6 +114,89 @@ it.effect("reads an absolute push across a cut out of order, holds, then pulls b
   }).pipe(Effect.provide(services)),
 )
 
+it.effect("tracks a moving subject on screen in both directions, independently of zoom and margins", () =>
+  Effect.gen(function* () {
+    const { loaded } = yield* skia()
+    const wide = Camera.fit(Camera.fixed({ left: 0, top: 0, right: 220, bottom: 180 }), { padding: { right: 20 } })
+    const delayed = Easing.piecewise([
+      [0, 0],
+      [0.5, 0],
+      [1, 1],
+    ])
+    const Shot = Video.view({
+      name: "Track",
+      reads: { time: Video.Time },
+      view: (h) => {
+        const card = Video.ref(h.id("card"))
+        const detail = Camera.fit(card.box(), { padding: { left: 40, bottom: 60 } })
+        const plan = Camera.start(wide)
+          .to(detail, { length: "2 seconds" }, { anchor: "to", easing: { pan: Easing.linear, zoom: delayed } })
+          .to(wide, { last: "2 seconds" }, { anchor: "from", easing: Easing.linear })
+        return h.group(
+          h.camera
+            .frame(plan, h.reads.time)
+            .children(h.rect.id(card.id).geometry({ at: { x: h.reads.time.age * 10, y: 15 }, width: 50, height: 30 })),
+          h.rect.id("center").geometry({ at: card.point({ x: "center", y: "center" }), width: 1, height: 1 }),
+        )
+      },
+    })
+    const sample = Effect.fnUntraced(function* (age: number) {
+      const now = Video.makeNow({ age, fps: 30, length: "4 seconds" })
+      const { scene } = yield* VideoUI.prerender(Shot, {}, viewport, { shared: [[Video.Time, now]] })
+      const layout = Inspect.layout(scene, loaded.fonts, sizes)
+      const marker = layout.find(({ id }) => id === "center")?.place
+      return { x: marker?.left, y: marker?.top, zoom: layout.find(({ camera }) => camera)?.camera?.zoom }
+    })
+    // In the wide view the center is (25 + 10 * age, 30); framed, it is (140, 60).
+    expect(yield* sample(3)).toEqual({ x: 97.5, y: 45, zoom: 2 })
+    expect(yield* sample(0)).toEqual({ x: 25, y: 30, zoom: 1 })
+    expect(yield* sample(1)).toEqual({ x: 87.5, y: 45, zoom: 1 })
+    expect(yield* sample(2)).toEqual({ x: 140, y: 60, zoom: 4 })
+    expect(yield* sample(1.5)).toEqual({ x: 115, y: 52.5, zoom: 2 })
+    expect(yield* sample(4)).toEqual({ x: 65, y: 30, zoom: 1 })
+  }).pipe(Effect.provide(services)),
+)
+
+it.effect("lets either curve overshoot and keeps equal-scale moves at constant zoom", () =>
+  Effect.gen(function* () {
+    const { loaded } = yield* skia()
+    const wide = Camera.fixed({ left: 0, top: 0, right: 240, bottom: 180 })
+    const close = Camera.fixed({ left: 0, top: 0, right: 60, bottom: 45 })
+    const next = Camera.fixed({ left: 240, top: 0, right: 300, bottom: 45 })
+    const past = Easing.piecewise([
+      [0, 0],
+      [0.5, 1.5],
+      [1, 1],
+    ])
+    const push = Camera.start(wide).to(close, { length: "1 second" }, { easing: { pan: Easing.linear, zoom: past } })
+    const slide = Camera.start(close).to(next, { length: "1 second" }, { anchor: "from", easing: past })
+    const Shot = Video.view({
+      name: "Overshoot",
+      view: (h) => {
+        const now = Video.makeNow({ age: 0.5, fps: 30, length: "1 second" })
+        return h.group(h.camera.frame(push, now).children(h.rect), h.camera.frame(slide, now).children(h.rect))
+      },
+    })
+    const { scene } = yield* VideoUI.prerender(Shot, {}, viewport)
+    const cameras = Inspect.layout(scene, loaded.fonts, sizes).flatMap(({ camera }) => (camera ? [camera] : []))
+    expect(cameras).toMatchObject([
+      { center: { x: 75, y: 56.25 }, zoom: 8 },
+      { center: { x: 390, y: 22.5 }, zoom: 4 },
+    ])
+  }).pipe(Effect.provide(services)),
+)
+
+it("requires a complete curve pair and a named endpoint", () => {
+  const target = ref.box()
+  const plan = Camera.start(target)
+  // @ts-expect-error give both curves, or use one easing for both
+  plan.to(target, { length: "1 second" }, { easing: { pan: Easing.linear } })
+  // @ts-expect-error zoom alone leaves pan unspecified
+  plan.to(target, { length: "1 second" }, { easing: { zoom: Easing.linear } })
+  // @ts-expect-error the subject is an editorial choice, not inferred from scale
+  plan.to(target, { length: "1 second" }, { anchor: "nearest" })
+})
+
 it.effect("matches a region across two recordings and resolves independent cameras on the same frame", () =>
   Effect.gen(function* () {
     const { loaded } = yield* skia()

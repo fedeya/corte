@@ -13,6 +13,8 @@ it("checks builder tags through helpers, lists and shorthand calls", () => {
     h.layer(h.group(title, h.mask(h.rect)), h.mask.children(h.ellipse))
     // @ts-expect-error a label holds text and spans
     h.label.children(h.rect)
+    // @ts-expect-error a camera is a drawing, even after framing
+    h.label.children(h.camera.frame(Video.ref("card").box()).children(h.rect))
     // @ts-expect-error every item in a list must fit its parent
     h.label.children([Word(h), h.rect])
     // @ts-expect-error a span holds only text

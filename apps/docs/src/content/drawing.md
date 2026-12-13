@@ -257,7 +257,31 @@ export const Command = Video.view({
 - `ref.region(rect)` follows pixels of an image, video or nested film. Measure the original once with `corte find`. Use `ref.point({ x: "center", y: "end" }, { region: rect })` for a label below it. `region()` takes the visible picture without letterboxing. A rectangle that `cover` crops, even partly, fails: switch to `contain` or pick a visible rectangle.
 - `Camera.fixed({ left, top, right, bottom })` holds a rectangle in the camera's own layout coordinates. A drawing can move through it without moving the frame.
 
-Moves use `Video.Window` and ease in and out by default. Pass `{ easing: Easing.linear }` as the third argument of `.to` for constant travel of the center and a constant zoom ratio per second. Moves may touch; overlapping or out-of-order moves fail. During a move both targets must be inside the camera. Between moves only the held target must be there.
+Moves use `Video.Window` and ease in and out by default. Moves may touch; overlapping or out-of-order moves fail. During a move both targets must be inside the camera. Between moves only the held target must be there.
+
+### Direct the movement
+
+Pass `{ easing: Easing.linear }` as the third argument of `.to` to move between stationary layout centers at a constant speed and change zoom by a constant ratio per second. To start panning before zooming, give each its own curve. Here the zoom waits for the first quarter of the push.
+
+```ts
+import { Camera, Easing, Scene } from "corte-video"
+
+const delayed = Easing.piecewise([
+  [0, 0],
+  [0.25, 0],
+  [1, 1, Easing.easeInOut],
+])
+
+export const follow = (wide: Scene.FrameTarget, command: Scene.FrameTarget) =>
+  Camera.start(wide)
+    .to(command, { length: "1 second" }, {
+      anchor: "to",
+      easing: { pan: Easing.easeInOut, zoom: delayed },
+    })
+    .to(wide, { last: "1 second" }, { anchor: "from" })
+```
+
+By default, pan moves between the targets' layout centers. Zooming also moves an off-center subject on screen. Use `anchor` when the **subject's on-screen movement** should follow the pan curve instead. The command is the destination on the way in (`"to"`) and the starting point on the way out (`"from"`). On each frame the camera finds the command's center in both framings, including their margins, and moves it between those screen positions. This can reveal an edge of the recording, especially if the zoom waits.
 
 Across a cut, build the plan with each shot's local references and use the same film marks for a move that spans the cut. To match scale on two same-size recordings drawn the same way, keep the source rectangle's dimensions and change only its position. Fitting two independently measured text boxes instead can change the zoom. Check `layout[].camera` in `corte inspect --json` for the center, zoom and viewport.
 

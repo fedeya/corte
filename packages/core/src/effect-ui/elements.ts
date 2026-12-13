@@ -41,6 +41,7 @@ const textParents = ["text", "tspan"]
 // outlet or built element reveals what it draws only when rendered.
 type DrawingTag =
   | "group"
+  | "camera"
   | "layer"
   | "rect"
   | "ellipse"
@@ -59,7 +60,7 @@ type Child<Msg, R, Tag extends string> = NonText<Msg, R> & { readonly "~Tag"?: T
 type InputList<C> = C | false | null | undefined | ReadonlyArray<C | false | null | undefined>
 
 /**
- * A drawing or a child component. Put spans in a label and masks in a group or layer.
+ * A drawing or a child component. Put spans in a label and masks in a group, layer or camera.
  *
  * @category views
  */
@@ -340,6 +341,7 @@ type FramingInput = [target: Scene.FrameTarget] | [plan: Camera.Plan, now: Now]
 type CameraStyle = Omit<EffectsInput, "clip">
 
 class CameraBuilder<Msg, R = never> extends Holder<Msg, R> {
+  declare readonly "~Tag"?: "camera"
   declare readonly "~With"?: CameraBuilder<Msg, R | this["~Add"]>
 
   id(id: string): this {

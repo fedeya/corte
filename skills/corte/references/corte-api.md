@@ -262,6 +262,10 @@ clips to its room. `Camera.fit(target, { padding: 48 })` leaves 48 viewport pixe
 `Camera.fixed(rect)` holds a rectangle in camera layout pixels instead of following a drawing.
 Use `Camera.start(wide).to(detail, { end: typing, length: "0.6 seconds" }).to(wide, { last: "1 second" })`
 with `h.camera.frame(plan, h.reads.time).children(...)`. Moves must be in order and not overlap.
+The third argument of `.to` accepts `{ easing: Easing.easeOut }` or separate curves such as
+`{ easing: { pan: Easing.easeOut, zoom: Easing.easeInOut } }`. Pan interpolates layout centers
+by default. To direct a subject's center on screen despite zoom, use `anchor: "to"` on the
+push to it and `anchor: "from"` on the pullback. Check for exposed picture edges mid-move.
 Rebind the targets in each shot and share film marks across a cut. Compare `layout[].camera`
 in `corte inspect --json` on both sides. Match source dimensions to keep scale on like recordings.
 

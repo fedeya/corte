@@ -13,25 +13,36 @@ import type * as Scene from "./scene.ts"
 export interface Plan {
   readonly [sample]: Sample
   /** Arrive at `target` over `window`. Moves must be in order and may touch but not overlap.
-   * Interpolates subject centers and margins linearly and zoom geometrically, all eased
-   * with `Easing.easeInOut` unless another curve is given. A zero-length window cuts at its start. */
+   * Pass one `easing` for both pan and geometric zoom (default `Easing.easeInOut`), or
+   * `{ pan, zoom }` to time them separately. By default pan interpolates the targets' layout
+   * centers and viewport margins. With `anchor: "to"` or `"from"`, pan controls where that
+   * target's center travels on screen, even as zoom changes. This can expose picture edges.
+   * A zero-length window cuts at its start. */
   to(target: Scene.FrameTarget, window: Clock.Window, options?: Options): Plan
   to<const W extends object>(target: Scene.FrameTarget, window: W & NoInfer<Clock.Checked<W>>, options?: Options): Plan
 }
 
-interface Options {
-  readonly easing?: Easing.Easing
+interface Curves {
+  readonly pan: Easing.Easing
+  readonly zoom: Easing.Easing
 }
 
-interface Move {
+type Anchor = Pick<Extract<Scene.Framing, { _tag: "Move" }>, "anchor">
+
+interface Options extends Anchor {
+  readonly easing?: Easing.Easing | Curves
+}
+
+interface Move extends Anchor, Curves {
   readonly target: Scene.FrameTarget
   readonly window: Clock.Read
-  readonly easing: Easing.Easing
 }
 
 const plan = (first: Scene.FrameTarget, moves: ReadonlyArray<Move>): Plan => ({
-  to: (target: Scene.FrameTarget, window: Clock.Written, { easing = Easing.easeInOut }: Options = {}) =>
-    plan(first, [...moves, { target, window: Clock.read(window), easing }]),
+  to: (target: Scene.FrameTarget, window: Clock.Written, { easing = Easing.easeInOut, anchor }: Options = {}) => {
+    const { pan, zoom } = "_tag" in easing ? { pan: easing, zoom: easing } : easing
+    return plan(first, [...moves, { target, window: Clock.read(window), pan, zoom, anchor }])
+  },
   [sample]: (now) => {
     let previous: number | undefined
     let current = first
@@ -46,11 +57,15 @@ const plan = (first: Scene.FrameTarget, moves: ReadonlyArray<Move>): Plan => ({
       if (place.opened < 0) continue
       if (place.closed >= 0) current = move.target
       else if (place.opened > 0) {
+        const t = Clock.through(place)
+        const panProgress = Easing.evaluate(move.pan, t)
         active = {
           _tag: "Move",
           from: current,
           to: move.target,
-          progress: Easing.evaluate(move.easing, Clock.through(place)),
+          panProgress,
+          zoomProgress: move.zoom === move.pan ? panProgress : Easing.evaluate(move.zoom, t),
+          ...(move.anchor === undefined ? {} : { anchor: move.anchor }),
         }
       }
     }

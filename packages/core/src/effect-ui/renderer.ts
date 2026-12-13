@@ -621,7 +621,7 @@ const sceneNodeOf = Effect.fnUntraced(function* (
     case "tspan":
       return yield* treeError("A video span belongs directly inside a label")
     case "mask":
-      return yield* treeError("A video mask belongs directly inside a group or a layer")
+      return yield* treeError("A video mask belongs directly inside a group, a layer or a camera")
     case "rect":
     case "ellipse":
     case "path":
