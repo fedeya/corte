@@ -674,10 +674,11 @@ export const Glow = Space.view({
 Give each program a distinct name. A number becomes an `f32`, a fixed tuple of two to four numbers becomes a vector and an opaque CSS color becomes linear `vec3f`. Pass time explicitly so a backward seek gives the same result. Use `.materials({ Glass: { shader: null } })` to clear a whole-model shader on one surface.
 
 - **Vertex** runs after morphs, deformation fields and joints, before placement. Edit `vertex.position`, `vertex.normal` and `vertex.tangent` in local space. Update the directions when bending a surface. You can change `vertex.uv` and the RGB of `vertex.tint`. Tint comes from the instance, including its opacity in alpha. Set opacity on the material or placement so the renderer can sort transparent geometry. Supply `maxDisplacement` as an upper bound on travel in local units for camera depth and shadow fitting. Give the mesh enough vertices to describe the bend.
-- **Cutout** runs in the camera and every shadow map. Put `discard` here. Both fragment blocks read `input.localPosition` after displacement, `input.worldPosition`, `input.worldNormal`, `input.uv` and `input.tint`.
+- **Cutout** runs in the camera and every shadow map. Put `discard` here. All fragment blocks read `input.localPosition` after displacement, `input.worldPosition`, `input.worldNormal`, `input.uv` and `input.tint`.
 - **Surface** also reads `input.viewDirection`, a unit vector toward the camera in world space. Change linear RGB `surface.color` and `surface.emission`, the world-space `surface.normal` after normal mapping, or `surface.metalness` and `surface.roughness`. The usual lighting, fog and post effects follow. An unlit material keeps its color and emission.
+- **Composite** runs after lighting, before fog. Use `composite: { alpha: "preserve", wgsl: "pixel *= vec3f(1.0, 0.8, 0.6);" }` to edit linear RGB while keeping material coverage, depth and casting. With `alpha: "blend"`, `pixel` starts as straight linear RGBA with alpha 1. Set its alpha to control coverage. The renderer multiplies by texture coverage and material and instance opacity, then blends back to front. Blended shaders leave solid depth, normals and masks untouched. They cast only with `.shadow(true)`, using the mesh and its cutout.
 
-A named input takes an `Assets.image`, pixels or a drawing sized with `Video.texture`, just like a material map. Use `"color"` to sample linear light and `"data"` for raw channel values. A program can use up to six inputs on the standard GPU layout. Each `sample_NAME(uv)` returns a `vec4f`. Surface and cutout blocks use the same mip filtering as material maps. Vertex blocks read level zero because vertices have no screen-space derivatives. Reuse the same drawing on several surfaces. Each distinct combination of role and sampling gets its own input.
+A named input takes an `Assets.image`, pixels or a drawing sized with `Video.texture`, just like a material map. Use `"color"` to sample linear light and `"data"` for raw channel values. A program can use up to six inputs on the standard GPU layout. Each `sample_NAME(uv)` returns a `vec4f`. Fragment blocks use the same mip filtering as material maps. Vertex blocks read level zero because vertices have no screen-space derivatives. Reuse the same drawing on several surfaces. Each distinct combination of role and sampling gets its own input.
 
 ```ts
 import { Assets, Space } from "corte-video"
@@ -697,6 +698,30 @@ export const mask = Space.tags.box.material(Wipe.with({ progress: 0.4 }, {
 ```
 
 Run `corte frame examples/features/Shaders.ts --at 8s --output wind.png --json` in the repository. Its `shaders` section gives the applied programs, their parameter values, displacement bounds and input keys at the first shutter sample. The example also shows a camera-dependent hologram and a dissolving sculpture.
+
+### Shadows over a photo or video
+
+Put the world over the footage and leave its background clear. Place a receiver where the photographed floor or wall would be. Turn on shadows for the sun or a spotlight. Only the shadow and the subject cover the footage, even as the camera or light moves.
+
+```ts
+import { Space } from "corte-video"
+import { Material } from "corte-video/kit"
+
+const h = Space.tags
+const floor = h.plane
+  .geometry({ width: 12, height: 12 })
+  .rotation([-90, 0, 0])
+  .material(Material.shadowCatcher({ opacity: 0.7, color: "#18132a" }))
+
+export const stage = h.world
+  .camera({ position: [2, 3, 5], projection: { kind: "perspective", fov: 40 } })
+  .environment({ light: { direction: [-1, 2, 1], shadow: { softness: 0.03 } } })
+  .children(floor, h.box.position([0, 0.5, 0]).material({ color: "orange" }))
+```
+
+The default shadow is black. An opaque CSS `color` tints it and `opacity` scales it from 0 to 1 (default 1). The recipe replaces the shader and enables lighting. Without a shadow the receiver is transparent.
+
+To make a custom finish, read `input.shadow` in a composite block. It measures the share of diffuse light blocked at the surface using linear Rec. 709 luminance before material color. Sky, ambient and other lights fill in the shadow. Zero means no light blocked, including on unlit surfaces and in complete darkness. One means all of it was blocked. For example, tint the shadows of a solid object with `{ alpha: "preserve", wgsl: "pixel = mix(pixel, vec3f(0.1, 0.04, 0.2), input.shadow);" }`.
 
 ### A reflective material
 
@@ -719,7 +744,7 @@ Use `exclude: [display]` with a layer from `Space.layer("Display")` to hide a mo
 
 ### Camera passes
 
-A monitor, a mirror and a depth-aware overlay can all use another view of the same world. `Space.pass` describes that view. Bind its outputs to a shader's `surface` block. The GPU draws each requested view once per shutter sample, sharing the main view's posed meshes, lights and shadow maps. Removing the last binding removes the pass.
+A monitor, a mirror and a depth-aware overlay can all use another view of the same world. `Space.pass` describes that view. Bind its outputs to a shader's `surface` or `composite` block. The GPU draws each requested view once per shutter sample, sharing the main view's posed meshes, lights and shadow maps. Removing the last binding removes the pass.
 
 ```ts
 import { Space } from "corte-video"

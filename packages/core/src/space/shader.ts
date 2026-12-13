@@ -45,5 +45,6 @@ export interface Definition {
   readonly inputs: ReadonlyArray<string>
   readonly vertex?: string
   readonly surface?: string
+  readonly composite?: { readonly alpha: "preserve" | "blend"; readonly wgsl: string }
   readonly cutout?: string
 }
