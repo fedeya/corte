@@ -470,7 +470,7 @@ Choose a camera with `h.world.camera(camera)`, set the light and atmosphere with
 | `sky` | What's all round, by its `kind`: `"gradient"`, drawn, or `"panorama"`, a picture of a place (see A sky from a panorama). It lights the world from everywhere, shows in reflections, and is drawn behind everything unless `shown: false` |
 | `background` | The color behind everything where no sky is drawn; clear without it |
 | `fog` | Things fade into a `color` between `near` and `far`, optionally lying low with a `height` |
-| `occlusion` | Darker corners and creases, within a `radius` |
+| `occlusion` | Less light from all round in corners, creases and under things, within a `radius`; the sun, lamps and glows are untouched |
 | `bloom` | What's brighter than a `threshold` glows |
 | `outline` | Lines where things end and surfaces turn, for a drawn look |
 | `rays` | Sunbeams through the gaps between things |

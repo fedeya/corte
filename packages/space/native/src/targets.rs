@@ -5,7 +5,7 @@ use std::sync::{Condvar, Mutex, OnceLock};
 use napi::bindgen_prelude::Result;
 
 use crate::failure;
-use crate::gpu::{COLOR, DEPTH, DEPTH_VIEW, NORMAL, OUT, SINGLE, SPOT_SIZE};
+use crate::gpu::{COLOR, DEPTH, DEPTH_VIEW, LAYER_DEPTHS, NORMAL, OUT, SINGLE, SPOT_SIZE};
 
 /// Frames drawing on the GPU at once.
 const FRAMES_IN_FLIGHT: usize = 3;
@@ -100,6 +100,8 @@ pub(crate) struct Size {
     pub(crate) spots: u32,
     pub(crate) views: u32,
     pub(crate) depths: u32,
+    /// Whether a world drawn on these targets has occlusion, which reads `Layers` of its own.
+    pub(crate) occlusion: bool,
 }
 
 impl Size {
@@ -111,7 +113,15 @@ impl Size {
         let main = pixels * (20 * samples + 48 + 8 * (u64::from(self.views) + u64::from(self.depths)));
         let sun = u64::from(self.shadow) * u64::from(self.shadow) * 4;
         let spots = u64::from(self.spots) * u64::from(SPOT_SIZE) * u64::from(SPOT_SIZE) * 4;
-        main + sun + spots
+        // Occlusion's normals, depths and depth buffer round the picture, and what it finds a quarter
+        // of the pixels at.
+        let layers = if self.occlusion {
+            let margin = margin(self.width, self.height);
+            u64::from(self.width + 2 * margin) * u64::from(self.height + 2 * margin) * 20 + pixels / 2
+        } else {
+            0
+        };
+        main + sun + spots + layers
     }
 }
 
@@ -130,7 +140,6 @@ pub(crate) struct Targets {
     pub(crate) depth_view: wgpu::TextureView,
     /// Where clear things are drawn over the image with several samples a pixel.
     pub(crate) clear: Option<wgpu::TextureView>,
-    pub(crate) occlusion_raw: wgpu::TextureView,
     pub(crate) occlusion: wgpu::TextureView,
     /// Two images the passes after the composite take turns drawing from and into.
     pub(crate) images: [wgpu::TextureView; 2],
@@ -146,6 +155,27 @@ pub(crate) struct Targets {
     pub(crate) spots: wgpu::TextureView,
     pub(crate) spot_layers: Vec<wgpu::TextureView>,
     readback: OnceLock<Readback>,
+    /// What occlusion reads, when a world drawn on these targets has it.
+    pub(crate) layers: Option<Layers>,
+}
+
+/// What occlusion reads, one sample a pixel, over the picture and `margin` pixels round it: the
+/// nearest surfaces' normals; their depths, and the depths where the things they belong to end,
+/// together (`LAYER_DEPTHS`), so a ray reads both at once; and the depth they're tested against.
+/// Then how open the picture is, found a pixel in each two by two, before it's smoothed to every
+/// pixel.
+pub(crate) struct Layers {
+    pub(crate) margin: u32,
+    pub(crate) normal: wgpu::TextureView,
+    pub(crate) depths: wgpu::TextureView,
+    pub(crate) depth: wgpu::TextureView,
+    pub(crate) raw: wgpu::TextureView,
+}
+
+/// How far past each side of a `width` by `height` picture occlusion looks for what hides the light:
+/// a tenth of its longer side, as far as a thing a typical radius away reaches on the screen.
+pub(crate) fn margin(width: u32, height: u32) -> u32 {
+    width.max(height).div_ceil(10)
 }
 
 pub(crate) struct Readback {
@@ -153,6 +183,36 @@ pub(crate) struct Readback {
     pub(crate) view: wgpu::TextureView,
     pub(crate) buffer: wgpu::Buffer,
     pub(crate) row: u32,
+}
+
+impl Layers {
+    fn new(device: &wgpu::Device, size: Size) -> Self {
+        let margin = margin(size.width, size.height);
+        let (width, height) = (size.width + 2 * margin, size.height + 2 * margin);
+        let sized = |label: &str, (width, height): (u32, u32), format: wgpu::TextureFormat, usage: wgpu::TextureUsages| {
+            device
+                .create_texture(&wgpu::TextureDescriptor {
+                    label: Some(label),
+                    size: wgpu::Extent3d { width, height, depth_or_array_layers: 1 },
+                    mip_level_count: 1,
+                    sample_count: 1,
+                    dimension: wgpu::TextureDimension::D2,
+                    format,
+                    usage,
+                    view_formats: &[],
+                })
+                .create_view(&Default::default())
+        };
+        let texture = |label: &str, format, usage| sized(label, (width, height), format, usage);
+        let drawn = wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::TEXTURE_BINDING;
+        Layers {
+            margin,
+            normal: texture("occlusion normals", NORMAL, drawn),
+            depths: texture("occlusion depths", LAYER_DEPTHS, drawn),
+            depth: texture("occlusion depth", DEPTH, wgpu::TextureUsages::RENDER_ATTACHMENT),
+            raw: sized("occlusion raw", (size.width.div_ceil(2), size.height.div_ceil(2)), SINGLE, drawn),
+        }
+    }
 }
 
 impl Targets {
@@ -243,7 +303,6 @@ impl Targets {
             normal,
             depth_view,
             clear: many.then(|| view(sampled("clear samples", COLOR, wgpu::TextureUsages::RENDER_ATTACHMENT))),
-            occlusion_raw: view(target("occlusion raw", w, h, 1, SINGLE, drawn)),
             occlusion: view(target("occlusion", w, h, 1, SINGLE, drawn)),
             views: (0..size.views).map(|_| view(target("camera image", w, h, 1, COLOR, drawn))).collect(),
             depths: (0..size.depths).map(|_| view(target("camera depth", w, h, 1, wgpu::TextureFormat::Rg32Float, drawn))).collect(),
@@ -256,6 +315,7 @@ impl Targets {
             spots: spots.create_view(&wgpu::TextureViewDescriptor { dimension: Some(wgpu::TextureViewDimension::D2Array), ..Default::default() }),
             spot_layers,
             readback: OnceLock::new(),
+            layers: size.occlusion.then(|| Layers::new(device, size)),
         }
     }
 }
@@ -265,7 +325,7 @@ mod tests {
     use super::*;
 
     fn size(width: u32, height: u32) -> Size {
-        Size { width, height, samples: 4, shadow: 1, spots: 0, views: 0, depths: 0 }
+        Size { width, height, samples: 4, shadow: 1, spots: 0, views: 0, depths: 0, occlusion: false }
     }
 
     #[test]
@@ -279,6 +339,16 @@ mod tests {
             state.release(frame);
             assert!(state.reserve(frame));
         }
+    }
+
+    #[test]
+    fn budgets_occlusion_layers_only_for_worlds_with_occlusion() {
+        let plain = size(1280, 720);
+        let occluded = Size { occlusion: true, ..plain };
+        // Its normals, depths and depth buffer over the picture and a tenth round it, at least.
+        assert!(occluded.estimated_bytes() >= plain.estimated_bytes() + 1408 * 848 * 20);
+        // A set made without them is never handed to a world that needs them.
+        assert!(plain != occluded);
     }
 
     #[test]

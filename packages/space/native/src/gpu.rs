@@ -15,11 +15,16 @@ pub(crate) const COLOR: wgpu::TextureFormat = wgpu::TextureFormat::Rgba16Float;
 pub(crate) const NORMAL: wgpu::TextureFormat = wgpu::TextureFormat::Rgba16Float;
 pub(crate) const DEPTH_VIEW: wgpu::TextureFormat = wgpu::TextureFormat::R32Float;
 pub(crate) const DEPTH: wgpu::TextureFormat = wgpu::TextureFormat::Depth32Float;
+/// A depth and the depth behind it, as occlusion's layers hold them: the nearest surface's in red,
+/// where its thing ends in green.
+pub(crate) const LAYER_DEPTHS: wgpu::TextureFormat = wgpu::TextureFormat::Rg32Float;
 pub(crate) const SINGLE: wgpu::TextureFormat = wgpu::TextureFormat::R16Float;
 pub(crate) const OUT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba8Unorm;
 pub(crate) const SPOT_SIZE: u32 = 2048;
 /// Where the sky's four bindings start in the frame's group, after the frame's own.
 pub(crate) const FRAME_SKY: u32 = 7;
+/// Where the frame binds how much light from all round reaches each pixel, for the solid things.
+pub(crate) const AMBIENT_BINDING: u32 = 14;
 /// Samples a pixel where a world asks for smooth edges: each pixel is lit once, and its edges are
 /// covered by four samples, as wgpu draws on every GPU.
 pub(crate) const MSAA: u32 = 4;
@@ -143,8 +148,12 @@ impl Layouts {
             storage_entry(6, both),
         ];
         frame_entries.extend(sky_entries(FRAME_SKY));
-        let frame = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor { label: Some("frame"), entries: &frame_entries });
         let raw = wgpu::TextureSampleType::Float { filterable: false };
+        // The solid things read how much light from all round reaches each pixel. Clear things
+        // and glass don't: glass keeps the room for a film's pictures that one more texture takes.
+        let mut solid_entries = frame_entries.clone();
+        solid_entries.push(texture_entry(AMBIENT_BINDING, raw, wgpu::TextureViewDimension::D2));
+        let frame = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor { label: Some("frame"), entries: &solid_entries });
         for binding in 11..=13 {
             frame_entries.push(texture_entry(binding, raw, wgpu::TextureViewDimension::D2));
         }

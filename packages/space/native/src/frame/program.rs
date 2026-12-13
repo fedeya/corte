@@ -59,6 +59,7 @@ enum Alpha {
 
 pub(super) struct Surface {
     pub(super) solid: scene::Lit,
+    pub(super) layers: scene::Layers,
     pub(super) clear: scene::Lit,
     pub(super) transmission: Option<scene::Lit>,
     pub(super) shadow: shadow::Shadow,
@@ -454,6 +455,7 @@ impl Stage {
                 let things = scene::Things::with_source(device, &gpu.layouts, color, &layout);
                 Pipeline::Surface(Box::new(Surface {
                     solid: things.lit(scene::Mode::Solid),
+                    layers: things.layers(),
                     clear: things.lit(scene::Mode::Blend),
                     transmission: (pictures + 13 <= device.limits().max_sampled_textures_per_shader_stage as usize).then(|| things.lit(scene::Mode::Transmission)),
                     shadow: shadow::Shadow::with_source(device, &gpu.layouts, depth, &layout),

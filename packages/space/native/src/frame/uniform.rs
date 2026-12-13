@@ -39,6 +39,24 @@ pub(super) fn lamps(world: &World) -> Vec<LampUniform> {
         .collect()
 }
 
+/// `frame` drawn `margin` pixels past the picture on each side: the same camera seeing farther
+/// round, its picture's pixels in the middle of the wider one, for occlusion to find what's just
+/// outside the picture.
+pub(super) fn widened(frame: &FrameUniform, margin: u32) -> FrameUniform {
+    let [width, height] = frame.size;
+    let wide = [width + 2.0 * margin as f32, height + 2.0 * margin as f32];
+    let (x, y) = (width / wide[0], height / wide[1]);
+    let mut view_proj = frame.view_proj;
+    for column in 0..4 {
+        view_proj[column * 4] *= x;
+        view_proj[column * 4 + 1] *= y;
+    }
+    let mut projection = frame.projection;
+    projection[0] *= x;
+    projection[1] *= y;
+    FrameUniform { view_proj, projection, size: wide, occlusion_margin: margin as f32, ..*frame }
+}
+
 /// The matrices of the spots that cast shadows, in the order of their layers.
 pub(super) fn shadowed_spots(world: &World) -> Vec<&Matrix> {
     world.lights.iter().filter_map(|lamp| lamp.shadow.as_ref()).collect()

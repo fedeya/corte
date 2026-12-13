@@ -253,7 +253,7 @@ laid_out! {
         occlusion_radius: f32,
         occlusion_strength: f32,
         occlusion_on: f32,
-        _occlusion: f32,
+        occlusion_margin: f32,
         focus_distance: f32,
         focus_blur: f32,
         focus_widest: f32,
