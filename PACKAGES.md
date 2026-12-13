@@ -57,10 +57,10 @@ Some modules contain both a contract and uses of it.
   defines the serializable shapes and meshes, resolves solid text with the
   film's fonts and combines parts with the renderer's transforms and surface
   rules. Geometry also measures, samples, trims and warps paths and distributes
-  points. It re-exports Core's [Path](packages/core/src/path.ts) operations on
-  filled regions. Boolean operations and offsets retain the native curves between
-  calls. Both `Points.inside` and `Points.scatter` use `Path.membership` to test
-  a batch of points in one call. [Drawing](packages/core/src/effect-ui/elements.ts)
+  points. It re-exports Core's [Path](packages/core/src/path.ts) command constructors,
+  schemas and operations on filled regions. Boolean operations and offsets retain
+  the native curves between calls. Both `Points.inside` and `Points.scatter` use
+  `Path.membership` to test a batch of points in one call. [Drawing](packages/core/src/effect-ui/elements.ts)
   uses the SVG data directly and [text](packages/core/src/text.ts) uses regions.
 - **Effects** builds the six classic transitions with Core's
   [Transition](packages/core/src/transition.ts) factory and re-exports it alongside

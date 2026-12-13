@@ -1,6 +1,6 @@
 import { expect, it } from "@effect/vitest"
-import { Effect, Schema } from "effect"
-import { Film, Scene, Transition, Video, VideoUI } from "corte-video"
+import { Effect, Result, Schema } from "effect"
+import { Film, Path, Scene, Transition, Video, VideoUI } from "corte-video"
 import * as SvgPath from "../src/internal/path-data.ts"
 import { pointThrough } from "../src/render/affine.ts"
 import * as Layout from "../src/render/layout.ts"
@@ -132,10 +132,7 @@ it.effect("can place the same rendered view twice and keeps each line in its pic
         const start = Video.ref(h.id("start"))
         return h.group.children(
           h.rect.id(start.id).geometry({ width: 20, height: 20 }),
-          h.path.commands([
-            Scene.PathCommand.MoveTo(center(start.id)),
-            Scene.PathCommand.LineTo(start.point({ x: "end", y: "end" })),
-          ]),
+          h.path.commands([Path.moveTo(center(start.id)), Path.lineTo(start.point({ x: "end", y: "end" }))]),
         )
       },
     })
@@ -273,9 +270,8 @@ it.effect("composes generated path commands with fluent segments and keeps each 
       name: "Routes",
       props: Schema.Struct({ waypoints: Schema.Array(stop) }),
       view: (h) => {
-        const command = Scene.PathCommand
         const route = h.path.style({ stroke: { paint: "#FFAA00", width: 2 } }).moveTo({ x: 10, y: 30 })
-        const legs = h.props.waypoints.map(command.LineTo)
+        const legs = h.props.waypoints.map(Path.lineTo)
         return h.group.children(
           route.append(legs).quadraticTo({ control: { x: 80, y: 10 }, to: { x: 95, y: 30 } }),
           route
@@ -291,7 +287,7 @@ it.effect("composes generated path commands with fluent segments and keeps each 
               direction: "clockwise",
             }),
           h.path
-            .commands([command.MoveTo({ x: 20, y: 90 }), ...legs, command.ClosePath()])
+            .commands([Path.moveTo({ x: 20, y: 90 }), ...legs, Path.closePath()])
             .style({ stroke: { paint: "#0066FF", width: 2 } }),
         )
       },
@@ -316,18 +312,93 @@ it.effect("composes generated path commands with fluent segments and keeps each 
   }).pipe(Effect.provide(services)),
 )
 
-it("uses the same schema for reusable command fragments and complete paths", () => {
-  const { MoveTo, LineTo, EllipticalArcTo } = Scene.PathCommand
-  const start = MoveTo({ x: 10, y: 20 })
+it.effect("draws and measures the same generated commands in the parent group's coordinates", () =>
+  Effect.gen(function* () {
+    const points = [
+      { x: 30, y: 10 },
+      { x: 50, y: 20 },
+    ]
+    const steps = [
+      Path.moveTo({ x: 10, y: 10 }),
+      ...points.map(Path.lineTo),
+      Path.quadraticTo({ control: { x: 60, y: 0 }, to: { x: 70, y: 30 } }),
+      Path.cubicTo({ control1: { x: 85, y: 5 }, control2: { x: 100, y: 10 }, to: { x: 110, y: 30 } }),
+      Path.ellipticalArcTo({
+        radiusX: 30,
+        radiusY: 20,
+        rotationDegrees: 45,
+        size: "large",
+        direction: "counterclockwise",
+        to: { x: 140, y: 60 },
+      }),
+      Path.closePath(),
+    ] as const
+    const route = Result.getOrThrow(Path.fromCommands(steps))
+    expect(Path.commands(route)).toEqual(steps)
+    expect(Path.sample(route, 10 / Path.length(route)).position).toEqual({ x: 20, y: 10 })
+    const Drawing = Video.view({
+      name: "Drawing",
+      props: Schema.Struct({}),
+      view: (h) => h.group.children(h.path.commands(steps).style({ stroke: { paint: "blue", width: 2 } })),
+    })
+    const { scene } = yield* VideoUI.prerender(Drawing, {}, viewport)
+    const paths = Inspect.layout(scene, Metrics.empty(), new Map()).flatMap(({ path }) =>
+      path === undefined ? [] : [path.d],
+    )
+    expect(paths).toEqual([Path.toSvg(route)])
+    expect(paths).toEqual(["M 10 10 L 30 10 L 50 20 Q 60 0 70 30 C 85 5 100 10 110 30 A 30 20 45 1 0 140 60 Z"])
+  }).pipe(Effect.provide(services)),
+)
+
+it("allows layout references in a curve but requires coordinates for measurement", () => {
+  const point = { x: 10, y: 20 }
   const target = center("card")
-  const arc = EllipticalArcTo({ to: target, radiusX: -5, radiusY: 20, size: "small", direction: "clockwise" })
-  const decodeFragment = Schema.decodeUnknownSync(Schema.Array(Scene.PathCommand))
-  const fragment = decodeFragment([LineTo(target), arc])
+  const steps = [
+    Path.moveTo({ x: 0, y: 0 }),
+    Path.quadraticTo({ control: target, to: point }),
+    Path.cubicTo({ control1: point, control2: target, to: point }),
+    Path.lineTo(target),
+  ] as const
+  expect(Schema.decodeSync(Path.LinkedCommands)(steps)).toEqual(steps)
+  // @ts-expect-error A quadratic control point can only be resolved after layout.
+  expect(Result.isFailure(Path.fromCommands([steps[0], steps[1]]))).toBe(true)
+  // @ts-expect-error A cubic control point can only be resolved after layout.
+  expect(Result.isFailure(Path.fromCommands([steps[0], steps[2]]))).toBe(true)
+  // @ts-expect-error The endpoint still depends on layout.
+  expect(Result.isFailure(Path.fromCommands([steps[0], steps[3]]))).toBe(true)
+})
+
+it.effect("checks the same arc radii before drawing and measuring", () =>
+  Effect.gen(function* () {
+    const arc = (radiusX: number) =>
+      [
+        Path.moveTo({ x: 0, y: 0 }),
+        Path.ellipticalArcTo({ to: { x: 30, y: 40 }, radiusX, radiusY: 20, size: "small", direction: "clockwise" }),
+      ] as const
+    const Drawing = Video.view({
+      name: "Drawing",
+      props: Schema.Struct({ radius: Schema.Finite }),
+      view: (h) => h.group.children(h.path.commands(arc(h.props.radius))),
+    })
+    expect(Result.isFailure(Path.fromCommands(arc(-5)))).toBe(true)
+    const error = yield* Effect.flip(VideoUI.prerender(Drawing, { radius: -5 }, viewport))
+    expect(error.message).toContain("commands")
+    expect(Path.length(Result.getOrThrow(Path.fromCommands(arc(0))))).toBe(50)
+    yield* VideoUI.prerender(Drawing, { radius: 0 }, viewport)
+  }).pipe(Effect.provide(services)),
+)
+
+it("uses the same schema for reusable command fragments and complete paths", () => {
+  const start = Path.moveTo({ x: 10, y: 20 })
+  const target = center("card")
+  const arc = Path.ellipticalArcTo({ to: target, radiusX: 0, radiusY: 20, size: "small", direction: "clockwise" })
+  const decodeFragment = Schema.decodeUnknownSync(Schema.Array(Path.LinkedCommand))
+  const fragment = decodeFragment([Path.lineTo(target), arc])
   expect(fragment).toEqual([
     ["L", target],
     ["A", 0, 20, 0, 0, 1, target],
   ])
-  const decodePath = Schema.decodeUnknownSync(Scene.PathCommands)
+  const decodePath = Schema.decodeUnknownSync(Path.LinkedCommands)
   expect(decodePath([start, ...fragment])).toEqual([start, ...fragment])
   expect(() => decodePath(fragment)).toThrow()
 })
