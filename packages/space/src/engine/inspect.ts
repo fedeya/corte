@@ -20,6 +20,7 @@ import {
   type PassSummary,
   type ShaderSummary,
   type ShapeSummary,
+  type SpatialContents,
   variantCounts,
   byVariant,
 } from "@corte/core/internal/space-engine"
@@ -374,7 +375,39 @@ export const inspectWorld =
       if (use === undefined || typeof width !== "number" || typeof height !== "number") return []
       return [{ name, width, height, as: use.as, sampling: drawnPixelated(name) ? "pixelated" : "smooth", on: use.on }]
     })
+    // The lights the fog shows, as the renderer lights it: the sun unless the world has none, and
+    // the lamps in order.
+    const scatter = world.fog?.scatter
+    const light = world.light || undefined
+    const sunless =
+      world.light === false ||
+      ((world.sky?.kind === "panorama" || !!world.importedLights?.length) && light === undefined)
+    const scattering: SpatialContents["scattering"] =
+      scatter === undefined
+        ? undefined
+        : {
+            strength: scatter.strength ?? 1,
+            forward: scatter.forward ?? 0.2,
+            lights: [
+              ...(sunless
+                ? []
+                : [{ kind: "sun" as const, scatter: light?.scatter ?? 1, shadowed: light?.shadow !== undefined }]),
+              ...(world.lights ?? []).map((lamp) => ({
+                kind: lamp.kind,
+                position: lamp.position,
+                scatter: lamp.scatter ?? 1,
+                shadowed: lamp.kind === "spot" && lamp.shadow === true,
+              })),
+              ...(importedLights ?? []).map((lamp) => ({
+                kind: "imported" as const,
+                position: lamp.position,
+                scatter: 1,
+                shadowed: false,
+              })),
+            ],
+          }
     return {
+      ...(scattering === undefined ? {} : { scattering }),
       ...(batches.length === 0 ? {} : { spatialBatches: batches }),
       ...(shapes.length === 0 ? {} : { shapes }),
       ...(animations.length === 0 ? {} : { animations }),

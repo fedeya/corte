@@ -19,6 +19,15 @@ const Positive = Schema.Finite.check(Schema.isGreaterThan(0))
 const NonNegative = Schema.Finite.check(Schema.isGreaterThanOrEqualTo(0))
 const [PlaneShape, SolidShape, SpriteShape, RibbonShape, PointsShape] = Shape.members
 
+const scatter = {
+  /**
+   * How much of its light shows in a fog that scatters (see `Space.Fog`), as a share of the
+   * fog's `scatter`: 1 by default. 0 keeps it out of the air, as a fill light that's only there to
+   * light things.
+   */
+  scatter: Schema.optionalKey(NonNegative),
+}
+
 /**
  * Light from one direction, the way the sun's comes, plus `ambient` light from everywhere: from
  * the `sky` above and the `ground` below, which can each be colored. A world without one has a
@@ -48,6 +57,7 @@ export const Light = Schema.Struct({
    * spreads, in world units: 0.05 by default, 0 for a hard edge.
    */
   shadow: Schema.optionalKey(Schema.Struct({ softness: Schema.optionalKey(NonNegative) })),
+  ...scatter,
 })
 export type Light = typeof Light.Type
 
@@ -290,6 +300,7 @@ export const PointLight = Schema.Struct({
   intensity: Schema.optionalKey(NonNegative),
   /** How far it reaches, fading to nothing there. */
   range: Positive,
+  ...scatter,
 })
 
 /**
@@ -309,7 +320,9 @@ export const SpotLight = Schema.Struct({
   angle: Schema.Finite.check(Schema.isBetween({ minimum: 1, maximum: 170 })),
   /** The share of the cone its edge fades over: 0.2 by default. */
   softness: Schema.optionalKey(Share),
+  /** Things in the cone cast shadows, on what's behind them and in a fog that scatters its light. */
   shadow: Schema.optionalKey(Schema.Boolean),
+  ...scatter,
 })
 
 const shown = {
@@ -409,6 +422,73 @@ const LampNodes = Schema.Struct({
 })
 
 /**
+ * Fog: things fade into its `color` with distance from the camera, not at all up to `near`,
+ * wholly past `far`, and, with a `height`, it lies low: whole up to `base`, thinning above it, the
+ * faster the greater `falloff`. Its `color` is the light it has from all round.
+ *
+ * Give it a `scatter` and the light of the lamps and the sun shows in it, as it does in real fog:
+ * a lamp's beam, the sun's shafts between trees, headlights in rain, a projector's cone in a
+ * cinema, with the lamp itself in the frame or out of it. Each light lights the fog it crosses as
+ * it lights things. What casts shadows from a light (a spot's `shadow`, the sun's) shadows the
+ * fog behind it too, and what's between the camera and the light hides the part behind it. The
+ * fog is as thick there as it fades things there, so the air nearer the camera than `near` is
+ * clear and shows no light: keep `near` short of the beams.
+ *
+ * - `scatter.strength`: how bright the light shows, 1 by default: as bright as a white wall the
+ *   light falls on square, where the fog is whole. A beam a few units across in a fog `far` sixty
+ *   units off holds little fog, so it shows dim: raise it, or the lamp's `intensity`.
+ * - `scatter.forward`: how much more of the light goes on ahead, along its way, than aside, as
+ *   fog's droplets send it: from 0, the same every way, to 0.9, almost all ahead. 0.2 by default.
+ *   Raise it to make lamps facing the camera flare in the fog and beams seen across dim.
+ *
+ * Each lamp's and the sun's `scatter` scales its share, 1 by default: 0 keeps a fill light out of
+ * the air. The world's `rays` are another thing: streaks from the sun where it shows in the
+ * picture, through clear air, drawn over it.
+ *
+ * ```ts
+ * import { Space, Video } from "corte-video"
+ *
+ * // A lighthouse's beam turning through the night fog over the sea, the lamp above the frame.
+ * export const Beam = Space.view({
+ *   name: "Beam",
+ *   reads: { time: Video.Time },
+ *   view: (h) => {
+ *     const turn = (h.reads.time.age * 40 * Math.PI) / 180
+ *     return h.world
+ *       .camera({ position: [0, 2, 14], target: [0, 4, 0], projection: { kind: "perspective", fov: 50 } })
+ *       .environment({
+ *         light: false,
+ *         background: "#05070C",
+ *         fog: { color: "#0B1220", near: 2, far: 60, height: { base: 3, falloff: 0.2 }, scatter: { strength: 2 } },
+ *       })
+ *       .children(
+ *         h.box.geometry({ width: 2, height: 16, depth: 2 }).position([0, 0, -6]).material({ color: "#D9D4C7" }),
+ *         h.spotLight
+ *           .position([0, 9, -6])
+ *           .target({ world: [Math.sin(turn) * 40, 6, -6 + Math.cos(turn) * 40] })
+ *           .style({ color: "#FFF1D0", intensity: 6, range: 80, angle: 10, softness: 0.5, shadow: true }),
+ *       )
+ *   },
+ * })
+ * ```
+ *
+ * @category worlds
+ */
+export const Fog = Schema.Struct({
+  color: Color,
+  near: NonNegative,
+  far: Positive,
+  height: Schema.optionalKey(Schema.Struct({ base: Schema.Finite, falloff: Positive })),
+  scatter: Schema.optionalKey(
+    Schema.Struct({
+      strength: Schema.optionalKey(NonNegative),
+      forward: Schema.optionalKey(Schema.Finite.check(Schema.isBetween({ minimum: 0, maximum: 0.9 }))),
+    }),
+  ),
+}).check(Schema.makeFilter((fog) => fog.far > fog.near || "Fog's far must be beyond its near"))
+export type Fog = typeof Fog.Type
+
+/**
  * What a 3D source draws each frame. A captured camera or light selection holds a model key,
  * the sampled pose and its enclosing placements, so each shutter sample can stand alone.
  *
@@ -430,17 +510,10 @@ export const World = Schema.Struct({
   antialias: Schema.optionalKey(Schema.Boolean),
   /**
    * Things fade into `color` with distance from the camera: not at all up to `near`, wholly past
-   * `far`. Make the background the same color and the world goes on into a haze.
+   * `far`. Make the background the same color and the world goes on into a haze. Give it a
+   * `scatter` and the light of the lamps and the sun shows in it too: see `Space.Fog`.
    */
-  fog: Schema.optionalKey(
-    Schema.Struct({
-      color: Color,
-      near: NonNegative,
-      far: Positive,
-      /** Fog that lies low: whole up to `base`, thinning above it, the faster the greater `falloff`. */
-      height: Schema.optionalKey(Schema.Struct({ base: Schema.Finite, falloff: Positive })),
-    }).check(Schema.makeFilter((fog) => fog.far > fog.near || "Fog's far must be beyond its near")),
-  ),
+  fog: Schema.optionalKey(Fog),
   /**
    * Ambient occlusion: less of the light from all round reaches a surface where other things
    * crowd it within `radius` world units: in corners and creases, under a lid, where a thing
@@ -486,7 +559,11 @@ export const World = Schema.Struct({
       normal: Schema.optionalKey(Positive),
     }),
   ),
-  /** Rays of sunlight through the gaps between things, as strong as `strength`, fading by `decay`. */
+  /**
+   * Rays of sunlight through the gaps between things, as strong as `strength`, fading by `decay`:
+   * streaks drawn over the picture from where the sun shows in it, in clear air too. For light
+   * seen in the fog it crosses, wherever the sun is, give the fog a `scatter` (see `Space.Fog`).
+   */
   rays: Schema.optionalKey(
     Schema.Struct({ strength: Schema.optionalKey(NonNegative), decay: Schema.optionalKey(Share) }),
   ),

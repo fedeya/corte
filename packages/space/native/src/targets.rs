@@ -102,6 +102,7 @@ pub(crate) struct Size {
     pub(crate) depths: u32,
     /// The padded layers, only when a world drawn on these targets needs occlusion.
     pub(crate) occlusion: Option<LayerSize>,
+    pub(crate) scatter: bool,
 }
 
 impl Size {
@@ -113,14 +114,16 @@ impl Size {
         let main = pixels * (20 * samples + 48 + 8 * (u64::from(self.views) + u64::from(self.depths)));
         let sun = u64::from(self.shadow) * u64::from(self.shadow) * 4;
         let spots = u64::from(self.spots) * u64::from(SPOT_SIZE) * u64::from(SPOT_SIZE) * 4;
+        let blocks = u64::from(self.width.div_ceil(2)) * u64::from(self.height.div_ceil(2));
+        let scattered = if self.scatter { blocks * 8 } else { 0 };
         // Occlusion's normals, depths and depth buffer round the picture, and what it finds a quarter
         // of the pixels at.
         let layers = if let Some(layer) = self.occlusion {
-            u64::from(layer.width) * u64::from(layer.height) * 20 + u64::from(self.width.div_ceil(2)) * u64::from(self.height.div_ceil(2)) * 2
+            u64::from(layer.width) * u64::from(layer.height) * 20 + blocks * 2
         } else {
             0
         };
-        main + sun + spots + layers
+        main + sun + spots + layers + scattered
     }
 }
 
@@ -139,6 +142,8 @@ pub(crate) struct Targets {
     pub(crate) depth_view: wgpu::TextureView,
     /// Where clear things are drawn over the image with several samples a pixel.
     pub(crate) clear: Option<wgpu::TextureView>,
+    /// The light the fog scatters, a block of four pixels a texel, with the block's depth.
+    pub(crate) scattered: Option<wgpu::TextureView>,
     pub(crate) occlusion: wgpu::TextureView,
     /// Two images the passes after the composite take turns drawing from and into.
     pub(crate) images: [wgpu::TextureView; 2],
@@ -312,6 +317,7 @@ impl Targets {
             normal,
             depth_view,
             clear: many.then(|| view(sampled("clear samples", COLOR, wgpu::TextureUsages::RENDER_ATTACHMENT))),
+            scattered: size.scatter.then(|| view(target("scattered", w.div_ceil(2), h.div_ceil(2), 1, COLOR, drawn))),
             occlusion: view(target("occlusion", w, h, 1, SINGLE, drawn)),
             views: (0..size.views).map(|_| view(target("camera image", w, h, 1, COLOR, drawn))).collect(),
             depths: (0..size.depths).map(|_| view(target("camera depth", w, h, 1, wgpu::TextureFormat::Rg32Float, drawn))).collect(),
@@ -334,7 +340,7 @@ mod tests {
     use super::*;
 
     fn size(width: u32, height: u32) -> Size {
-        Size { width, height, samples: 4, shadow: 1, spots: 0, views: 0, depths: 0, occlusion: None }
+        Size { width, height, samples: 4, shadow: 1, spots: 0, views: 0, depths: 0, occlusion: None, scatter: false }
     }
 
     #[test]
@@ -348,6 +354,14 @@ mod tests {
             state.release(frame);
             assert!(state.reserve(frame));
         }
+    }
+
+    #[test]
+    fn reserves_one_scattering_texel_per_block_only_when_the_fog_needs_it() {
+        let plain = size(1279, 719);
+        let fog = Size { scatter: true, ..plain };
+        assert!(plain != fog);
+        assert_eq!(fog.estimated_bytes() - plain.estimated_bytes(), 640 * 360 * 8);
     }
 
     #[test]

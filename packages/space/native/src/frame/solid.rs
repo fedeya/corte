@@ -17,17 +17,23 @@ impl Solid {
     /// Draws the scene's solid things seen through `view` into `targets`, with several samples a
     /// pixel when `many` is 1.
     pub(super) fn run(&self, scene: &Scene, view: &View, targets: &Targets, encoder: &mut wgpu::CommandEncoder, many: usize) -> Result<()> {
-        let clear = |view| {
+        let clear = |view, color| {
             Some(wgpu::RenderPassColorAttachment {
                 view,
                 depth_slice: None,
                 resolve_target: None,
-                ops: wgpu::Operations { load: wgpu::LoadOp::Clear(wgpu::Color::TRANSPARENT), store: wgpu::StoreOp::Store },
+                ops: wgpu::Operations { load: wgpu::LoadOp::Clear(color), store: wgpu::StoreOp::Store },
             })
         };
         let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
             label: Some("solid"),
-            color_attachments: &[clear(&targets.color), clear(&targets.drawn_normal), clear(&targets.drawn_depth)],
+            // Empty rays have no surface in front of any pane. A zero distance is a valid
+            // orthographic hit. Keeping this in depth frees the normal slot for the glass pass.
+            color_attachments: &[
+                clear(&targets.color, wgpu::Color::TRANSPARENT),
+                clear(&targets.drawn_normal, wgpu::Color::TRANSPARENT),
+                clear(&targets.drawn_depth, wgpu::Color { r: f64::from(f32::MAX), ..wgpu::Color::TRANSPARENT }),
+            ],
             depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
                 view: &targets.depth,
                 depth_ops: Some(wgpu::Operations { load: wgpu::LoadOp::Clear(0.0), store: wgpu::StoreOp::Store }),

@@ -20,9 +20,43 @@ struct Light {
   layer: f32,
   directional: f32,
   photometric: f32,
+  // How much of its light a fog that scatters shows.
+  scatter: f32,
 }
 
 @group(0) @binding(3) var<storage, read> lights: array<Light>;
+
+// Toward a lamp from `point`, and how much of its light gets there by distance and by its cone,
+// before anything blocks it: what surfaces and the fog that scatters both receive.
+fn lamp_light(lamp: Light, point: vec3<f32>) -> vec4<f32> {
+  let apart = lamp.position - point;
+  let distance = length(apart);
+  var l = apart / max(distance, 1e-5);
+  var strength = 1.0;
+  if (lamp.directional > 0.5) {
+    l = -lamp.direction;
+  } else if (lamp.photometric > 0.5) {
+    // KHR_lights_punctual uses inverse square falloff. A zero range is unbounded.
+    strength = 1.0 / max(distance * distance, 1e-8);
+    if (lamp.range > 0.0) {
+      let ratio = distance / lamp.range;
+      strength *= max(1.0 - ratio * ratio * ratio * ratio, 0.0);
+    }
+  } else {
+    let reach = clamp(1.0 - distance / lamp.range, 0.0, 1.0);
+    strength = reach * reach;
+  }
+  if (lamp.spot > 0.5) {
+    let angle = dot(-l, lamp.direction);
+    if (lamp.photometric > 0.5) {
+      let cone = clamp((angle - lamp.cos_outer) / max(lamp.cos_inner - lamp.cos_outer, 1e-7), 0.0, 1.0);
+      strength *= cone * cone;
+    } else {
+      strength *= smoothstep(lamp.cos_outer, lamp.cos_inner, angle);
+    }
+  }
+  return vec4<f32>(l, strength);
+}
 @group(0) @binding(4) var spot_maps: texture_depth_2d_array;
 @group(0) @binding(5) var<storage, read> spot_matrices: array<mat4x4<f32>>;
 @group(0) @binding(6) var<storage, read> palette: array<mat4x4<f32>>;
@@ -445,32 +479,9 @@ fn illuminate(in: Lit, front: bool, open: f32) -> Shaded {
   }
   for (var index = 0u; index < u32(frame.lights); index++) {
     let lamp = lights[index];
-    let apart = lamp.position - in.world;
-    let distance = length(apart);
-    var l = apart / max(distance, 1e-5);
-    var strength = 1.0;
-    if (lamp.directional > 0.5) {
-      l = -lamp.direction;
-    } else if (lamp.photometric > 0.5) {
-      // KHR_lights_punctual uses inverse square falloff. A zero range is unbounded.
-      strength = 1.0 / max(distance * distance, 1e-8);
-      if (lamp.range > 0.0) {
-        let ratio = distance / lamp.range;
-        strength *= max(1.0 - ratio * ratio * ratio * ratio, 0.0);
-      }
-    } else {
-      let reach = clamp(1.0 - distance / lamp.range, 0.0, 1.0);
-      strength = reach * reach;
-    }
-    if (lamp.spot > 0.5) {
-      let angle = dot(-l, lamp.direction);
-      if (lamp.photometric > 0.5) {
-        let cone = clamp((angle - lamp.cos_outer) / max(lamp.cos_inner - lamp.cos_outer, 1e-7), 0.0, 1.0);
-        strength *= cone * cone;
-      } else {
-        strength *= smoothstep(lamp.cos_outer, lamp.cos_inner, angle);
-      }
-    }
+    let reaching = lamp_light(lamp, in.world);
+    let l = reaching.xyz;
+    var strength = reaching.w;
     let facing = max(dot(normal, l), 0.0);
     let coat_facing = select(0.0, max(dot(surface, l), 0.0), coated);
     if (strength <= 0.0 || (facing <= 0.0 && coat_facing <= 0.0)) {
@@ -587,7 +598,10 @@ fn fs_clear(in: Lit, @builtin(front_facing) front: bool) -> @location(0) vec4f {
   // Occlusion is found among the solid things, behind what's clear: a clear thing gets all its light.
   let layer = composite(in, illuminate(in, front, 1.0), alpha);
   let color = mix(layer.rgb, frame.fog, mist(in.depth, in.world.y));
-  return vec4f(color * layer.a, layer.a);
+  // The destination already includes all the scattered light. Replace the
+  // covered share of its foreground light so only the air behind us fades.
+  let foreground = scatter_to(in.clip.xy, in.depth);
+  return vec4f((color + foreground) * layer.a, layer.a);
 }
 
 // What the occlusion pass reads, one sample a pixel over a frame wider than the picture: the

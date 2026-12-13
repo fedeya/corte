@@ -3,17 +3,18 @@
 
 use napi::bindgen_prelude::Result;
 
-use super::scene::{Lit, Mode, Scene, Things, View};
+use super::scene::{Lit, Mode, Pane, Scene, Things, View};
 use crate::targets::Targets;
 
 pub(super) struct Clear {
     pipelines: Lit,
     transmission: Lit,
+    fog: Pane,
 }
 
 impl Clear {
     pub(super) fn new(things: &Things) -> Self {
-        Clear { pipelines: things.lit(Mode::Blend), transmission: things.lit(Mode::Transmission) }
+        Clear { pipelines: things.lit(Mode::Blend), transmission: things.lit(Mode::Transmission), fog: things.pane() }
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -22,6 +23,9 @@ impl Clear {
         let behind = &targets.images[1 - current];
         let instances = view.clears.as_ref().unwrap_or(&scene.clears);
         let batches = &instances.batches;
+        // The half-resolution scatter pass has already added its light to the image.
+        // Reuse its storage for one pane at a time, without another texture or binding.
+        let fog = targets.scattered.as_ref().filter(|_| scene.world.scatters());
         let mut glass = None;
         let mut first = 0;
         // Stop before every pane. With MSAA the first pass also resolves the
@@ -32,6 +36,14 @@ impl Clear {
             }
             let pane = first < end && batches[first].transmits && view.sees(&batches[first]);
             if pane {
+                if let Some(cache) = fog.filter(|_| batches[first].may_blur) {
+                    let mut pass = super::pass(encoder, "pane fog", cache, super::CLEARED);
+                    pass.set_bind_group(0, &view.group, &[]);
+                    scene.draw_batches(&mut pass, instances, &batches[first..first+1], Some(view), |batch, shader| {
+                        let pipelines = shader.map_or(&self.fog, |s| &s.pane);
+                        &pipelines[usize::from(batch.double_sided)][usize::from(batch.mirrored != view.mirrored)]
+                    })?;
+                }
                 encoder.copy_texture_to_texture(image.texture().as_image_copy(), behind.texture().as_image_copy(), image.texture().size());
             }
             let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
@@ -52,7 +64,7 @@ impl Clear {
                 multiview_mask: None,
             });
             if pane {
-                let group = glass.get_or_insert_with(|| scene.frame_group(&view.frame, targets, Some(behind)));
+                let group = glass.get_or_insert_with(|| scene.frame_group(&view.frame, targets, Some((behind, fog.unwrap_or(&targets.normal)))));
                 pass.set_bind_group(0, &*group, &[]);
                 scene.draw_batches(&mut pass, instances, &batches[first..first+1], Some(view), |batch, shader| {
                     let pipelines = shader.and_then(|s| s.transmission.as_ref()).unwrap_or(&self.transmission);

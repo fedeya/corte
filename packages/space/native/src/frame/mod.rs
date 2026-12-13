@@ -33,6 +33,7 @@ mod pick;
 mod post;
 mod rays;
 mod resolve;
+mod scatter;
 mod scene;
 pub(crate) mod program;
 mod shadow;
@@ -147,6 +148,7 @@ pub(crate) struct Passes {
     outline: outline::Outline,
     clear: clear::Clear,
     rays: rays::Rays,
+    scatter: scatter::Scatter,
     focus: focus::Focus,
     bloom: bloom::Bloom,
     resolve: resolve::Resolve,
@@ -168,6 +170,7 @@ impl Passes {
             outline: outline::Outline::new(&kit),
             clear: clear::Clear::new(&things),
             rays: rays::Rays::new(&kit),
+            scatter: scatter::Scatter::new(&kit),
             focus: focus::Focus::new(&kit),
             bloom: bloom::Bloom::new(&kit),
             resolve: resolve::Resolve::new(&kit),
@@ -191,6 +194,8 @@ enum Step<'a> {
     Composite,
     /// The composite, outlined, sample by sample into these, for clear things to veil sample by sample.
     CompositeSamples(&'a wgpu::TextureView),
+    /// The light the fog scatters, added to the image, or to each sample of these.
+    Scatter(Option<&'a wgpu::TextureView>),
     /// Outlines, where depths or normals part.
     Outline,
     /// The clear things, back to front, over the image: sample by sample into these and averaged
@@ -216,7 +221,7 @@ fn plan<'a>(mut passes: Vec<Step<'a>>, samples: u32, outline: bool, exposures: u
         let mut before = None;
         for (at, pass) in passes.iter().enumerate().rev() {
             match pass {
-                Step::Clear { transmission: true, .. } | Step::Outline | Step::Focus => depth = true,
+                Step::Clear { transmission: true, .. } | Step::Outline | Step::Focus | Step::Scatter(_) => depth = true,
                 Step::CompositeSamples(_) if outline => depth = true,
                 Step::Rays | Step::Film(_, _, program::Reads::Normal) => {},
                 Step::Film(_, _, program::Reads::Depth) => depth = true,
@@ -254,9 +259,17 @@ fn steps<'a>(scene: &'a Scene, targets: &'a Targets, first: bool, exposures: u32
     }
     steps.push(Step::Solid);
     match clear_samples {
-        Some(samples) => steps.push(Step::CompositeSamples(samples)),
+        Some(samples) => {
+            steps.push(Step::CompositeSamples(samples));
+            if world.scatters() {
+                steps.push(Step::Scatter(Some(samples)));
+            }
+        }
         None => {
             steps.push(Step::Composite);
+            if world.scatters() {
+                steps.push(Step::Scatter(None));
+            }
             if world.outline.is_some() {
                 steps.push(Step::Outline);
             }
@@ -297,6 +310,7 @@ fn run(scene: &Scene, view: &View, targets: &Targets, encoder: &mut wgpu::Comman
             Step::Occlusion => passes.occlusion.run(scene, view, targets, encoder)?,
             Step::Composite => passes.composite.run(&post, encoder, many),
             Step::CompositeSamples(samples) => passes.composite.run_samples(&post, encoder, samples),
+            Step::Scatter(samples) => passes.scatter.run(scene, &post, encoder, samples, current)?,
             Step::Outline => passes.outline.run(&post, encoder, &mut current),
             Step::Clear { samples, .. } => passes.clear.run(scene, view, targets, encoder, many, samples, current)?,
             Step::Film(pipeline, inputs, _) => post.film(encoder, &mut current, pipeline, inputs),
@@ -367,7 +381,8 @@ impl Stage {
             .max()
             .unwrap_or(0);
         let occlusion = exposures.iter().any(|exposure| exposure.world.occlusion.is_some()).then(|| LayerSize::new(width, height, limit));
-        let mut size = Size { width, height, samples, shadow, spots, views: 0, depths: 0, occlusion };
+        let scatter = exposures.iter().any(|exposure| exposure.world.scatters());
+        let mut size = Size { width, height, samples, shadow, spots, views: 0, depths: 0, occlusion, scatter };
         for exposure in exposures {
             let (mut views, mut depths) = (0, 0);
             for output in exposure.world.passes.iter().flat_map(|pass| &pass.outputs) {
@@ -498,5 +513,13 @@ mod tests {
         assert!(matches!(lit.as_slice(), [Occlusion, Solid, Composite]));
         let single = plan(vec![Solid, Composite, Outline], 1, true, 1, true);
         assert!(matches!(single.as_slice(), [Solid, Composite, Outline]));
+    }
+
+    #[test]
+    fn the_fog_marches_to_the_nearest_surface_of_each_pixel() {
+        let scatter = plan(vec![Solid, Composite, Scatter(None), Rays], 4, false, 1, true);
+        assert!(matches!(scatter.as_slice(), [Solid, Composite, Pick { depth: true }, Scatter(None), Rays]));
+        let single = plan(vec![Solid, Composite, Scatter(None)], 1, false, 1, true);
+        assert!(matches!(single.as_slice(), [Solid, Composite, Scatter(None)]));
     }
 }

@@ -44,6 +44,9 @@ export const frame = <M>(h: Tui.H<M>, facts: Frame, width: number, rows: number)
     ...facts.studio.flatMap((line) =>
       Tui.wrapped(h, width, [Tui.dim(h, "studio  ")], 8, line, (row) => Tui.value(h, row)),
     ),
+    ...facts.fog.flatMap((line) =>
+      Tui.wrapped(h, width, [Tui.dim(h, "fog     ")], 8, line, (row) => Tui.value(h, row)),
+    ),
     ...measured(h, facts.measure, width),
     ...losses(h, facts.warnings, width),
   ]

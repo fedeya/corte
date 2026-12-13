@@ -9,7 +9,7 @@ use super::program::{Bound, Sources};
 use super::{Exposure, storage, uniform};
 use crate::failure;
 use crate::gpu::{AMBIENT_BINDING, COLOR, DEPTH, DEPTH_VIEW, FRAME_SKY, Gpu, LAYER_DEPTHS, Layouts, MSAA, NORMAL, common, sky_lighting};
-use crate::layout::{CASTS_SHADOW, CLEAR, DOUBLE_SIDED, FrameUniform, INSTANCE_FLOATS, INSTANCE_HEADER, Instance, MIRRORED, VERTEX_FLOATS, instance_attributes, vertex_attributes, wgsl_constants};
+use crate::layout::{CASTS_SHADOW, CLEAR, DOUBLE_SIDED, FrameUniform, LampUniform, INSTANCE_FLOATS, INSTANCE_HEADER, Instance, MIRRORED, VERTEX_FLOATS, instance_attributes, vertex_attributes, wgsl_constants};
 use crate::store::{Material, Mesh, SkyResources};
 use crate::targets::Targets;
 use crate::world::World;
@@ -20,7 +20,7 @@ pub(super) const SKIN: &str = include_str!("skin.wgsl");
 
 /// The scene's shaders: the solid and the clear things'.
 pub(crate) fn scene_source() -> String {
-    format!("{}{}\n{SKIN}\n{}", wgsl_constants(), common(0, FRAME_SKY), concat!(include_str!("scene.wgsl"), "\n", include_str!("transmission.wgsl")))
+    format!("{}{}\n{SKIN}\n{}", wgsl_constants(), common(0, FRAME_SKY), concat!(include_str!("scene.wgsl"), "\n", include_str!("../scatter/light.wgsl"), "\n", include_str!("transmission.wgsl")))
 }
 
 /// How a pipeline that draws things reads a vertex and an instance, from the attributes given.
@@ -35,6 +35,9 @@ pub(super) fn buffers<'a>(vertex: &'a [wgpu::VertexAttribute], instance: &'a [wg
 /// winding (counterclockwise, then mirrored).
 pub(super) type Lit = [[[wgpu::RenderPipeline; 2]; 2]; 2];
 
+/// Fog up to a pane, by culling and winding, at one sample per block.
+pub(super) type Pane = [[wgpu::RenderPipeline; 2]; 2];
+
 /// Pipelines that draw what occlusion reads, one sample a pixel: the nearest surfaces, culled or
 /// not, by winding; and the faces turned away where one-sided things end, by winding.
 pub(super) struct Layers {
@@ -47,6 +50,7 @@ pub(super) enum Mode {
     Solid,
     Blend,
     Transmission,
+    Pane,
     Front,
     Back,
 }
@@ -71,14 +75,16 @@ impl<'a> Things<'a> {
         Things { device, vs, fs, layouts, material }
     }
 
-    pub(super) fn lit(&self, mode: Mode) -> Lit {
-        let layouts = self.layouts;
-        let frame = if mode == Mode::Transmission { &layouts.transmission } else { &layouts.frame };
-        let layout = self.device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+    fn layout(&self, frame: &wgpu::BindGroupLayout) -> wgpu::PipelineLayout {
+        self.device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
             label: Some("scene"),
-            bind_group_layouts: &[Some(frame), Some(self.material), Some(&layouts.surface), Some(&layouts.material)],
+            bind_group_layouts: &[Some(frame), Some(self.material), Some(&self.layouts.surface), Some(&self.layouts.material)],
             immediate_size: 0,
-        });
+        })
+    }
+
+    pub(super) fn lit(&self, mode: Mode) -> Lit {
+        let layout = self.layout(if mode == Mode::Transmission { &self.layouts.transmission } else { &self.layouts.frame });
         [1, MSAA].map(|samples| {
             [
                 [self.pipeline(&layout, mode, true, wgpu::FrontFace::Ccw, samples), self.pipeline(&layout, mode, true, wgpu::FrontFace::Cw, samples)],
@@ -87,18 +93,19 @@ impl<'a> Things<'a> {
         })
     }
 
+    pub(super) fn pane(&self) -> Pane {
+        let layout = self.layout(&self.layouts.frame);
+        [true, false].map(|cull| [wgpu::FrontFace::Ccw, wgpu::FrontFace::Cw].map(|winding| self.pipeline(&layout, Mode::Pane, cull, winding, 1)))
+    }
+
     pub(super) fn layers(&self) -> Layers {
-        let layout = self.device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
-            label: Some("occlusion layers"),
-            bind_group_layouts: &[Some(&self.layouts.frame), Some(self.material), Some(&self.layouts.surface), Some(&self.layouts.material)],
-            immediate_size: 0,
-        });
+        let layout = self.layout(&self.layouts.frame);
         let windings = |mode, cull| [wgpu::FrontFace::Ccw, wgpu::FrontFace::Cw].map(|winding| self.pipeline(&layout, mode, cull, winding, 1));
         Layers { front: [windings(Mode::Front, true), windings(Mode::Front, false)], back: windings(Mode::Back, true) }
     }
 
     fn pipeline(&self, layout: &wgpu::PipelineLayout, mode: Mode, cull: bool, front_face: wgpu::FrontFace, samples: u32) -> wgpu::RenderPipeline {
-        let clear = matches!(mode, Mode::Blend | Mode::Transmission);
+        let clear = matches!(mode, Mode::Blend | Mode::Transmission | Mode::Pane);
         let premultiplied = wgpu::BlendState {
             color: wgpu::BlendComponent { src_factor: wgpu::BlendFactor::One, dst_factor: wgpu::BlendFactor::OneMinusSrcAlpha, operation: wgpu::BlendOperation::Add },
             alpha: wgpu::BlendComponent { src_factor: wgpu::BlendFactor::One, dst_factor: wgpu::BlendFactor::OneMinusSrcAlpha, operation: wgpu::BlendOperation::Add },
@@ -117,6 +124,7 @@ impl<'a> Things<'a> {
         self.device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
             label: Some(match mode {
                 Mode::Front | Mode::Back => "occlusion layer",
+                Mode::Pane => "pane fog",
                 _ if clear => "clear",
                 _ => "solid",
             }),
@@ -124,7 +132,7 @@ impl<'a> Things<'a> {
             vertex: wgpu::VertexState { module: &self.vs, entry_point: Some("vs_scene"), compilation_options: Default::default(), buffers: &buffers(&vertex, &instance) },
             primitive: wgpu::PrimitiveState { topology: wgpu::PrimitiveTopology::TriangleList, front_face, cull_mode, ..Default::default() },
             // Depth reversed: near is 1, far 0, for precision all the way out.
-            depth_stencil: Some(wgpu::DepthStencilState {
+            depth_stencil: (mode != Mode::Pane).then_some(wgpu::DepthStencilState {
                 format: DEPTH,
                 depth_write_enabled: Some(!clear),
                 depth_compare: Some(wgpu::CompareFunction::Greater),
@@ -139,6 +147,7 @@ impl<'a> Things<'a> {
                     Mode::Front => "fs_front",
                     Mode::Back => "fs_back",
                     Mode::Transmission => "fs_transmission",
+                    Mode::Pane => "fs_pane_fog",
                     Mode::Blend => "fs_clear",
                     Mode::Solid if samples > 1 => "fs_scene_covered",
                     Mode::Solid => "fs_scene",
@@ -170,6 +179,7 @@ pub(super) struct Batch {
     pub(super) mirrored: bool,
     pub(super) double_sided: bool,
     pub(super) transmits: bool,
+    pub(super) may_blur: bool,
     first: u32,
     count: u32,
 }
@@ -192,9 +202,11 @@ fn batches(instances: &[Instance], keep: impl Fn(u32) -> bool, ordered: bool) ->
         // Each pane reads the accumulated image behind it. Even copies of one mesh
         // need separate draws so the next pane sees the preceding one.
         let transmits = ordered && row.optics < -1.5;
+        // A surface shader can raise roughness even on an otherwise polished pane.
+        let may_blur = transmits && (row.roughness > 0.02 || shader != 0);
         match batches.last_mut() {
             Some(last) if !transmits && !last.transmits && last.layer == layer && last.shader == shader && last.mesh == mesh && last.points == points && last.texture == texture && last.normal_map == normal_map && last.mirrored == mirrored && last.double_sided == double_sided => last.count += 1,
-            _ => batches.push(Batch { mesh, points, shader, layer, transmits, texture, normal_map, mirrored, double_sided, first: index as u32, count: 1 }),
+            _ => batches.push(Batch { mesh, points, shader, layer, transmits, may_blur, texture, normal_map, mirrored, double_sided, first: index as u32, count: 1 }),
         }
     }
     (batches, data)
@@ -281,7 +293,7 @@ impl<'a> Scene<'a> {
             sky,
             clouds,
             palette: storage(device, "palette", bytemuck::cast_slice(&exposure.palette), 64),
-            lights: storage(device, "lights", bytemuck::cast_slice(&uniform::lamps(world)), 64),
+            lights: storage(device, "lights", bytemuck::cast_slice(&uniform::lamps(world)), std::mem::size_of::<LampUniform>()),
             spot_matrices: storage(device, "spot matrices", bytemuck::cast_slice(&spot_matrices), 64),
             casters: Instances::new(gpu, instances, |flags| flags & CASTS_SHADOW != 0, false),
             solids: Instances::new(gpu, instances, |flags| flags & CLEAR == 0, false),
@@ -306,7 +318,7 @@ impl<'a> Scene<'a> {
         wide
     }
 
-    pub(super) fn frame_group(&self, frame: &wgpu::Buffer, shadows: &Targets, behind: Option<&wgpu::TextureView>) -> wgpu::BindGroup {
+    pub(super) fn frame_group(&self, frame: &wgpu::Buffer, shadows: &Targets, behind: Option<(&wgpu::TextureView, &wgpu::TextureView)>) -> wgpu::BindGroup {
         let gpu = self.gpu;
         let mut entries = vec![
             wgpu::BindGroupEntry { binding: 0, resource: frame.as_entire_binding() },
@@ -318,8 +330,8 @@ impl<'a> Scene<'a> {
             wgpu::BindGroupEntry { binding: 6, resource: self.palette.as_entire_binding() },
         ];
         entries.extend(sky_lighting(self.sky.bindings(FRAME_SKY, &gpu.sky_sampler)));
-        let layout = if let Some(color) = behind {
-            for (binding, view) in [(11, color), (12, &shadows.depth_view), (13, &shadows.normal)] {
+        let layout = if let Some((color, auxiliary)) = behind {
+            for (binding, view) in [(11, color), (12, &shadows.depth_view), (13, auxiliary)] {
                 entries.push(wgpu::BindGroupEntry { binding, resource: wgpu::BindingResource::TextureView(view) });
             }
             &gpu.layouts.transmission

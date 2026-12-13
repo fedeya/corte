@@ -13,7 +13,7 @@ fn read_color(@builtin(position) p: vec4f) -> @location(0) vec4f {
 fn read_depth(@builtin(position) p: vec4f) -> @location(0) vec4f {
   let pixel = vec2i(p.xy);
   let valid = textureLoad(normals, pixel, 0).w > 0.5;
-  return vec4f(textureLoad(depths, pixel, 0).r, select(0.0, 1.0, valid), 0.0, 0.0);
+  return vec4f(select(0.0, textureLoad(depths, pixel, 0).r, valid), select(0.0, 1.0, valid), 0.0, 0.0);
 }
 
 @fragment

@@ -1,0 +1,35 @@
+// Light the fog scatters toward the camera: each lamp's and the sun's, in the fog along each
+// pixel's ray up to what it meets, where nothing between the light and the air blocks it. Marched
+// at half the picture's size, a block of four pixels at a time, and spread back over its pixels by
+// `fs_scatter_add`. It reads the frame's lamps and shadow maps as the things' shaders do, from
+// scene.wgsl, and the nearest depth and normal of each pixel from transmission.wgsl's bindings.
+
+struct Block {
+  // The block's nearest depth, or the fog's far end where nothing covers or it lies past it.
+  z: f32,
+}
+
+// The nearest of a block of four pixels: what covers the most of the picture there.
+fn block(at: vec2i) -> Block {
+  var out: Block;
+  out.z = frame.fog_far;
+  let limit = vec2i(frame.size) - vec2i(1);
+  for (var index = 0; index < 4; index++) {
+    let pixel = min(at + vec2i(index & 1, index >> 1u), limit);
+    if (textureLoad(scene_aux, pixel, 0).w > 0.5) {
+      out.z = min(out.z, textureLoad(scene_depth, pixel, 0).r);
+    }
+  }
+  return out;
+}
+
+@fragment
+fn fs_scatter(@builtin(position) position: vec4f) -> @location(0) vec4f {
+  let at = vec2i(position.xy) * 2;
+  let seen = block(at);
+  // The middle of the block, in the picture's pixels.
+  let pixel = vec2f(at) + 1.0;
+  // The half-float target can't hold arbitrary world depths. Keep the camera origin at zero
+  // so the depth filter can still distinguish surfaces in front of the fog.
+  return vec4f(scatter_to(pixel, seen.z), seen.z / frame.fog_far);
+}

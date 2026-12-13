@@ -82,6 +82,34 @@ export const frame = Command.make(
       const importedLights = layout.flatMap(({ node, importedLights }) =>
         (importedLights ?? []).map(({ at, ...lamp }) => ({ node: `${node}.${at}`, ...lamp })),
       )
+      // Each light the fog shows, and whether what's in its way shadows the fog.
+      const scattering = layout.flatMap(({ node, scattering }) =>
+        scattering === undefined ? [] : [{ node, ...scattering }],
+      )
+      const fog = layout.flatMap(({ node, scattering }) =>
+        scattering === undefined
+          ? []
+          : [
+              `${node} · fog scatters ${scattering.strength} · forward ${scattering.forward}`,
+              ...scattering.lights.map(({ kind, position, scatter, shadowed }) =>
+                [
+                  node,
+                  kind,
+                  ...(position === undefined ? [] : [`[${position.join(", ")}]`]),
+                  `scatter ${scatter}`,
+                  scatter === 0
+                    ? "kept out of the fog"
+                    : shadowed
+                      ? "shadowed in the fog"
+                      : kind === "spot"
+                        ? "lights the fog through things: give it shadow: true to have them block it"
+                        : kind === "sun"
+                          ? "lights the fog through things: give the light a shadow to have them block it"
+                          : "lights the fog through things: only spots and the sun cast shadows in it",
+                ].join(" · "),
+              ),
+            ],
+      )
       const studio = [
         ...importedCameras.map(
           ({ node, name, position, projection }) =>
@@ -152,6 +180,7 @@ export const frame = Command.make(
           ...(animations.length === 0 ? {} : { animations }),
           ...(importedCameras.length ? { importedCameras } : {}),
           ...(importedLights.length ? { importedLights } : {}),
+          ...(scattering.length ? { fog: scattering } : {}),
           ...(optics.length ? { optics } : {}),
           ...(shaders.length ? { shaders } : {}),
           ...(passes.length ? { passes } : {}),
@@ -210,6 +239,7 @@ export const frame = Command.make(
           ...clipLines,
           ...morphLines,
           ...studio,
+          ...fog,
           ...(crop === undefined || cropRound === undefined
             ? []
             : [
@@ -298,6 +328,7 @@ export const frame = Command.make(
             ),
             morphs: morphLines,
             studio,
+            fog,
             ...(took === undefined ? {} : { measure: took }),
           }
           return card

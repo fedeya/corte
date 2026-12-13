@@ -545,11 +545,11 @@ Choose a camera with `h.world.camera(camera)`, set the light and atmosphere with
 | `light` | The sun: its `direction`, `color`, `ambient` share, the `sky` and `ground` colors that tint ambient light, and `shadow` |
 | `sky` | What's all round, by its `kind`: `"gradient"`, drawn, or `"panorama"`, a picture of a place (see A sky from a panorama). It lights the world from everywhere, shows in reflections, and is drawn behind everything unless `shown: false` |
 | `background` | The color behind everything where no sky is drawn; clear without it |
-| `fog` | Things fade into a `color` between `near` and `far`, optionally lying low with a `height` |
+| `fog` | Things fade into a `color` between `near` and `far`, optionally lying low with a `height`. With a `scatter`, the lamps' and the sun's light shows in it (see Light in the fog) |
 | `occlusion` | Less light from all round in corners, creases and under things, within a `radius`; the sun, lamps and glows are untouched |
 | `bloom` | What's brighter than a `threshold` glows |
 | `outline` | Lines where things end and surfaces turn, for a drawn look |
-| `rays` | Sunbeams through the gaps between things |
+| `rays` | Streaks of sunlight from where the sun shows in the picture, in clear air too; for light seen in the fog, give the fog a `scatter` |
 | `tone` | A curve light goes through on its way to the picture, `"agx"` or `"neutral"`; none by default (see Light and color) |
 | `exposure` | How much brighter the light is before the curve, in stops: 1 doubles it |
 | `antialias` | Smooth edges, on by default; `false` for hard, stepped ones |
@@ -1114,6 +1114,46 @@ export const dusk = Space.tags.world.camera({ position: [0, 1, 6], projection: {
 ```
 
 The sun sits in the sky where the `light` comes from.
+
+### Light in the fog
+
+A lighthouse's beam in fog has a body: the light is seen in the air it crosses, not only where it lands. Give the fog a `scatter` and every lamp and the sun light the fog they cross as they light things. Headlights in rain, a projector's cone over a cinema, a torch in a cave and sunbeams between trees are all this: a lamp and the fog, with nothing drawn for the beam. The lamp can be out of the frame.
+
+```ts
+import { Space, Video } from "corte-video"
+
+export const Crossing = Space.view({
+  name: "Crossing",
+  reads: { time: Video.Time },
+  view: (h) =>
+    h.world
+      .camera({ position: [h.reads.time.age * 2 - 3, 1.6, 9], target: [0, 1.3, 0], projection: { kind: "perspective", fov: 45 } })
+      .environment({
+        light: false,
+        background: "#070A11",
+        fog: { color: "#070A11", near: 1, far: 38, height: { base: 1.5, falloff: 0.35 }, scatter: { forward: 0.35 } },
+      })
+      .children(
+        h.plane.geometry({ width: 80, height: 80 }).rotation([-90, 0, 0]).material({ color: "#3B3F45" }),
+        // A barrier the beam crosses: the air behind it, from the lamp, stays dark.
+        h.box.position([-4, 1.1, -0.6]).scale([0.2, 2.2, 2.4]).material({ color: "#C8CCD2" }),
+        h.spotLight.position([-14, 1.2, 1]).target({ world: [10, 1.4, -3] })
+          .style({ color: "#FFE9C2", intensity: 7, range: 45, angle: 20, softness: 0.5, shadow: true }),
+      ),
+})
+```
+
+The fog is as thick as it fades things: none before `near`, whole by `far`, thinner above its `height`'s base, so the air nearer the camera than `near` shows no light: keep `near` short of the beams. Its `color` is the light it has from all round, and a lamp adds to it where it reaches.
+
+| Field | Says |
+|---|---|
+| `scatter.strength` | How bright the light shows: 1 by default, as bright as a white wall the light falls on square where the fog is whole. A narrow beam holds little fog, so raise it, or the lamp's `intensity` |
+| `scatter.forward` | How much more light goes on ahead than aside, from 0 to 0.9: 0.2 by default. Higher, lamps facing the camera flare and beams seen across dim |
+| a lamp's or the light's `scatter` | Its share, 1 by default. 0 keeps a fill light, or the sun whose haze the fog's color already is, out of the air |
+
+What casts shadows from a light shadows the fog behind it: give a spot `shadow: true`, and the sun a `shadow`. A point lamp lights the fog through things. What stands between the camera and the beam hides the part behind it, and a clear thing veils it. Each frame is worked out from that frame alone, so a seek, a frame drawn alone and a frame drawn in sequence are the same.
+
+`corte frame` lists the lights the fog shows under `fog`, with each one's share and whether it's shadowed in the fog, and says which light the fog through things. A frame takes about a millisecond more at 1080p with two shadowed spots in the fog, and nothing without a `scatter`.
 
 ### A sky from a panorama
 
