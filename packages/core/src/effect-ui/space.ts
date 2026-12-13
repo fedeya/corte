@@ -1,4 +1,3 @@
-import type * as Types from "effect/Types"
 import type * as Deform from "../deform.ts"
 import { definition } from "../internal/deformation.ts"
 import * as Result from "effect/Result"
@@ -26,7 +25,9 @@ type Empty = Record<never, never>
 export type { Sampling }
 // A picture a surface is painted with: pixels made in code, an image file, or a video drawing
 // at a size of its own, which needs `R` of the views above it.
-type Picture<R = unknown> = Space.Texture | ImageFile | SizedTexture<DrawnInput<never, R>>
+// How its texels scale is said where a material takes it, never on the pixels themselves.
+type Pixels = Space.Texture & { readonly source?: never; readonly sampling?: never }
+type Picture<R = unknown> = Pixels | ImageFile | SizedTexture<DrawnInput<never, R>>
 type Sampled<S> = { readonly source: S; readonly sampling: Sampling }
 type Map<R = unknown> = Picture<R> | Sampled<Picture<R>>
 // What a material takes, whatever its drawings read: a surface keeps what they need.
@@ -43,25 +44,47 @@ type Strict<P> = { readonly [K in Exclude<keyof P, keyof Painting>]: never } & (
   ? { readonly coat: { readonly [K in Exclude<keyof C, keyof Coat>]: never } }
   : unknown)
 /**
- * What a material takes, as a helper names it: its drawings read what every frame gives, the
- * moment and the fonts.
+ * What a material takes, as a helper names it: its drawings read `R` of the views above them,
+ * by default what every frame gives, the moment and the fonts.
  */
-export type Paint = Painting<Provided>
+export type Paint<R = Provided> = Painting<R>
 type Environment = Space.Environment
 // Setters merge fields. Track the effective pictures after an edit and
 // distribute over alternative sets of named surfaces before reading them.
-type Apply<A, B> = B extends unknown ? (A extends unknown ? Types.MergeRight<A, B> : never) : never
+// A key an edit may leave out, or gives as `undefined`, keeps what the surface had: both are possible.
+type Kept<A, B, K extends keyof A & keyof B> =
+  Empty extends Pick<B, K>
+    ? A[K] | Exclude<B[K], undefined>
+    : undefined extends B[K]
+      ? A[K] | Exclude<B[K], undefined>
+      : B[K]
+type Merge<A, B> = {
+  readonly [K in keyof A | keyof B]: K extends keyof B
+    ? K extends keyof A
+      ? Kept<A, B, K>
+      : B[K]
+    : K extends keyof A
+      ? A[K]
+      : never
+}
+type Apply<A, B> = B extends unknown ? (A extends unknown ? Merge<A, B> : never) : never
+// Surfaces named at run time may not name one the mesh has, which then keeps what it had, and
+// may name others, kept under a key of their own.
 type Surfaces<A, B> = B extends unknown
   ? A extends unknown
-    ? {
-        [K in keyof A | keyof B]: K extends keyof B
-          ? K extends keyof A
-            ? Apply<A[K], B[K]>
-            : B[K]
-          : K extends keyof A
-            ? A[K]
-            : never
-      }
+    ? string extends keyof B
+      ? {
+          [K in keyof A | "~others"]: K extends keyof A ? A[K] | Apply<A[K], B[keyof B]> : B[keyof B]
+        }
+      : {
+          [K in keyof A | keyof B]: K extends keyof B
+            ? K extends keyof A
+              ? Apply<A[K], B[K]>
+              : B[K]
+            : K extends keyof A
+              ? A[K]
+              : never
+        }
     : never
   : never
 type Values<M> = M extends unknown ? M[keyof M] : never

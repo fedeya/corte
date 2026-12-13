@@ -785,7 +785,9 @@ export const Evening = Video.view({
 })
 ```
 
-A helper that takes a picture as an argument types it as `Space.Paint["texture"]`: `const set = (picture: Space.Paint["texture"]) => h.plane.material({ texture: picture })`.
+A helper that takes a picture as an argument types it as `Space.Paint["texture"]`: `const set = (picture: Space.Paint["texture"]) => h.plane.material({ texture: picture })`. That takes any picture a frame can draw, so the world it's in asks for the frame's clock and fonts. Write the helper generic in its picture, `<const P extends Space.Paint<unknown>["texture"]>(picture: P)`, to keep what each picture reads: a still image then asks for nothing.
+
+`corte frame Film.ts --at 0 --json` lists each drawing under `drawings`: its size, whether it paints the color (`"as": "texture"`) or the relief (`"as": "normalMap"`) of the surfaces in `on`, and how its pixels are scaled.
 
 ### Normal maps
 

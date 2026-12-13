@@ -131,8 +131,13 @@ export const frame = Command.make(
               ...(copies === 1 ? [] : [`${copies} copies`]),
             ].join(" · "),
           ),
-          ...drawings.map(({ node, name, width, height, on }) =>
-            [`${node} · ${name}`, `${width}×${height}`, `on ${on.join(", ")}`].join(" · "),
+          ...drawings.map(({ node, name, width, height, as, sampling, on }) =>
+            [
+              `${node} · ${name}`,
+              `${width}×${height}`,
+              ...(sampling === "pixelated" ? [sampling] : []),
+              `${as === "normalMap" ? "relief" : "color"} of ${on.join(", ")}`,
+            ].join(" · "),
           ),
           ...(crop === undefined
             ? []

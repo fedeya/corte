@@ -228,3 +228,60 @@ export const checkVariants = (h: Video.H) => {
     .placements([{ variant: "cow" }])
   return h.space(e.world.camera(camera).children(herd)).shutter({ samples: 2 })
 }
+
+// What a surface is painted with is read through every later edit of its material.
+interface Repaint {
+  readonly texture?: Assets.ImageFile
+}
+export const checkPaint = (h: Video.H, edit: Repaint, overrides: Record<string, Required<Repaint>>) => {
+  const size = { width: 64, height: 32 }
+  const Ticker = Video.view({ name: "Ticker", reads: { time: Video.Time }, view: (v) => v.label.children("x") })
+  const ticker = Video.texture(size, Ticker(h, {}))
+  const png = Assets.image("Png", "a.png")
+  const board = e.plane.material({ texture: ticker })
+  // @ts-expect-error The drawing reads the clock.
+  const direct: Space.Content = board
+  // @ts-expect-error An edit that may leave the picture out keeps the drawing.
+  const unsafe: Space.Content = board.material(edit)
+  // @ts-expect-error An undefined picture keeps the drawing.
+  const kept: Space.Content = board.material({ texture: undefined })
+  const replaced: Space.Content = board.material({ texture: png })
+  const faced = e.mesh(Space.combine([{ name: "Face", mesh: floor }])).materials({ Face: { texture: ticker } })
+  // @ts-expect-error Surfaces named at run time may not name the one the drawing is on.
+  const loose: Space.Content = faced.materials(overrides)
+  const named: Space.Content = faced.materials({ Face: { texture: png } })
+
+  // A helper that takes any picture keeps what the picture reads.
+  const Board = <const P extends Space.Paint<unknown>["texture"]>(picture: P) => e.plane.material({ texture: picture })
+  const still: Space.Content = Board(png)
+  // @ts-expect-error The helper's drawing reads the clock.
+  const moving: Space.Content = Board(ticker)
+  const timed: Space.Content<Video.Timed> = Board(ticker)
+  const Still = (picture: Space.Paint<never>["texture"]): Space.Content => e.plane.material({ texture: picture })
+  const Any = (picture: Space.Paint["texture"]): Space.Content<Video.Provided> => e.plane.material({ texture: picture })
+  // @ts-expect-error A helper for still pictures takes no drawing that reads the clock.
+  Still(ticker)
+
+  const pixels: Space.Texture = { width: 1, height: 1, rgba: new Uint8Array(4) }
+  e.plane.material({
+    // @ts-expect-error How a picture is sampled is said where the material takes it.
+    texture: { width: 1, height: 1, rgba: new Uint8Array(4), sampling: "pixelated" },
+  })
+  const sized: Video.SizedTexture<unknown> = ticker
+  return [
+    direct,
+    unsafe,
+    kept,
+    replaced,
+    loose,
+    named,
+    still,
+    moving,
+    timed,
+    Still(png),
+    Any(ticker),
+    e.plane.material({ texture: pixels }),
+    e.plane.material({ texture: { source: pixels, sampling: "pixelated" } }),
+    sized,
+  ]
+}

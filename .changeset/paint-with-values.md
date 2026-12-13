@@ -2,7 +2,7 @@
 "corte-video": patch
 ---
 
-Paint a 3D surface with a value: an image from `Assets.image`, pixels made in code, or a video drawing sized with `Video.texture`. One drawing paints any number of surfaces and is drawn once. A spatial view takes a drawing from its caller through a slot. `corte frame --json` lists each drawing with its size and the things it shows on.
+Paint a 3D surface with a value: an image from `Assets.image`, pixels made in code, or a video drawing sized with `Video.texture`. One drawing paints any number of surfaces and is drawn once. A spatial view takes a drawing from its caller through a slot. `corte frame --json` lists each drawing with its size, whether it paints color or relief, and the things it shows on. `Video.SizedTexture` names a sized drawing, and `Space.Paint<R>` says what a material's pictures may read.
 
 **Breaking changes**
 

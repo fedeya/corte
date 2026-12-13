@@ -3,6 +3,7 @@ import * as Sheet from "./sheet.ts"
 // glyphs, and which view instances start at each node. Used by `corte inspect`, `check`,
 // `motion`, `frame --focus`, and `find`, sharing geometry and visibility rules from `geometry.ts`.
 import * as Copies from "../internal/instances.ts"
+import { drawnPixelated } from "../internal/space-resources.ts"
 import * as Tiles from "../internal/tiles.ts"
 import * as DrawnBy from "../internal/drawn-by.ts"
 import type * as Space from "../space.ts"
@@ -30,11 +31,17 @@ interface ShapeSummary {
   readonly font?: string
 }
 
-/** A drawing a world's surfaces are painted with: its input's name, its size, and where it shows. */
+/**
+ * A drawing a world's surfaces are painted with: its input's name, its size, what it paints,
+ * the surfaces' color (`texture`) or their relief (`normalMap`), how its pixels are scaled, and
+ * where it shows.
+ */
 interface DrawingSummary {
   readonly name: string
   readonly width: number
   readonly height: number
+  readonly as: "texture" | "normalMap"
+  readonly sampling: "smooth" | "pixelated"
   /** The things it paints, and a model's named surface as `things[0].materials.Glass`. */
   readonly on: ReadonlyArray<string>
 }
@@ -44,13 +51,14 @@ const spatialContents = (node: Scene.Node | undefined) => {
   if (world === undefined) return {}
   const batches: Array<Count & { at: string }> = []
   const shapes: Array<ShapeSummary> = []
-  const shown = new Map<string, Array<string>>()
+  const shown = new Map<string, { readonly as: DrawingSummary["as"]; readonly on: Array<string> }>()
   const paints = (paint: { readonly texture?: string; readonly normalMap?: string }, at: string) => {
-    for (const name of [paint.texture, paint.normalMap]) {
+    for (const role of ["texture", "normalMap"] as const) {
+      const name = paint[role]
       if (name === undefined) continue
-      const on = shown.get(name)
-      if (on === undefined) shown.set(name, [at])
-      else if (!on.includes(at)) on.push(at)
+      const known = shown.get(name)
+      if (known === undefined) shown.set(name, { as: role, on: [at] })
+      else if (!known.on.includes(at)) known.on.push(at)
     }
   }
   const visit = (things: Space.World["things"], path: string, parent: number) => {
@@ -86,9 +94,11 @@ const spatialContents = (node: Scene.Node | undefined) => {
   visit(world.things, "things", 1)
   const inputs = node?._tag === "Pixels" ? (node.inputs ?? []) : []
   // A surface's drawing has a size of its own, never its box's.
-  const drawings: Array<DrawingSummary> = inputs.flatMap(({ name, width, height }) =>
-    typeof width === "number" && typeof height === "number" ? [{ name, width, height, on: shown.get(name) ?? [] }] : [],
-  )
+  const drawings: Array<DrawingSummary> = inputs.flatMap(({ name, width, height }) => {
+    const use = shown.get(name)
+    if (use === undefined || typeof width !== "number" || typeof height !== "number") return []
+    return [{ name, width, height, as: use.as, sampling: drawnPixelated(name) ? "pixelated" : "smooth", on: use.on }]
+  })
   return {
     ...(batches.length === 0 ? {} : { spatialBatches: batches }),
     ...(shapes.length === 0 ? {} : { shapes }),

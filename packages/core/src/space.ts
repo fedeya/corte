@@ -731,12 +731,12 @@ const NamedThing = Schema.Struct({
   color: Color,
   /**
    * A texture by name, painted over the mesh by its texture coordinates and tinted by `color`:
-   * either a captured picture key or the name of a live drawing supplied to `h.space`.
+   * either a captured picture key or the name of the input a live drawing became.
    */
   texture: Schema.optionalKey(Schema.NonEmptyString),
   /**
    * A normal map by name, laid over the mesh by its texture coordinates as `texture` is.
-   * Use a picture or a live drawing supplied to `h.space` for moving relief such as ripples on water. It's the fine relief of a surface, its
+   * Use a picture, or a live drawing for moving relief such as ripples on water. It's the fine relief of a surface, its
    * weave, grain, scratches or brushing, as light falls on it, without the triangles to make it.
    * Each pixel is a direction, red across the picture, green up it and blue out of the surface, as
    * glTF, three.js and Blender's maps hold them: the flat blue of `#8080FF` leaves the surface as
@@ -1323,8 +1323,7 @@ export type H = Spatial.Helper
 
 /**
  * A spatial part, for the return type of a helper: what it needs from the views above it, and
- * whether it moves with the clock. A part painted with a `Space.Paint` drawing needs what every
- * frame gives: `Space.Content<Video.Provided>`.
+ * whether it moves with the clock. A part painted with a drawing needs what the drawing reads.
  *
  * @category views
  */
@@ -1339,23 +1338,28 @@ export type Picture<R = never, Clock extends boolean = boolean> = Spatial.Entry<
  * of its own (`Video.texture`). Wrap one as `{ source, sampling: "pixelated" }` to keep its
  * texels square where the surface shows them larger.
  *
+ * `R` is what its drawings may read of the views above them: what every frame gives by default,
+ * the moment and the fonts, and `never` for pictures that read nothing. A helper generic in its
+ * picture keeps what that one reads, so a still image doesn't ask for a clock.
+ *
  * ```ts
  * import { Assets, Space, Video } from "corte-video"
  *
  * const tiles = Assets.image("Tiles", new URL("./tiles.png", import.meta.url))
  *
- * export const Screen = (picture: Space.Paint["texture"]): Space.Content<Video.Provided> =>
+ * export const Screen = <const P extends Space.Paint<unknown>["texture"]>(picture: P) =>
  *   Space.tags.plane.geometry({ width: 3.2, height: 1.8 }).material({ texture: picture, unlit: true })
  *
  * export const floor = Space.tags.plane
  *   .geometry({ width: 20, height: 20, repeat: [10, 10] })
  *   .material({ texture: { source: tiles, sampling: "pixelated" } })
+ * export const still: Space.Content = Screen(tiles)
  * export const live = Screen(Video.texture({ width: 960, height: 540 }, Video.tags.label.children("LIVE")))
  * ```
  *
  * @category models
  */
-export type Paint = Spatial.Paint
+export type Paint<R = Spatial.Paint extends Spatial.Paint<infer D> ? D : never> = Spatial.Paint<R>
 
 /** Bind geometry construction to the spatial vocabulary. */
 export const vocabulary = (build: (shape: Exclude<Shape, { readonly kind: "text" }>) => Mesh) =>

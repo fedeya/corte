@@ -1057,7 +1057,6 @@ export interface SizedTexture<C> {
   readonly [fixedSize]: Scene.Viewport
   readonly content: C
 }
-type FixedTexture<C> = SizedTexture<C>
 
 /**
  * Lays a drawing out at a size of its own, in pixels. The drawing reads this size through
@@ -1081,17 +1080,17 @@ type FixedTexture<C> = SizedTexture<C>
 export const texture = <const C extends DrawnInput<unknown, unknown>>(
   size: Scene.Viewport,
   content: C,
-): FixedTexture<C> => ({ [fixedSize]: size, content })
+): SizedTexture<C> => ({ [fixedSize]: size, content })
 
 /**
  * One named input of a pixel source, either a drawing or a drawing with its own size.
  *
  * @category views
  */
-export type Texture<Msg = never, R = Provided> = DrawnInput<Msg, R> | FixedTexture<DrawnInput<Msg, R>>
+export type Texture<Msg = never, R = Provided> = DrawnInput<Msg, R> | SizedTexture<DrawnInput<Msg, R>>
 
 type InputKeys<X> = X extends unknown ? keyof X : never
-type ContentOf<T> = T extends FixedTexture<infer C> ? C : T
+type ContentOf<T> = T extends SizedTexture<infer C> ? C : T
 type TextureRequirements<X> = X extends unknown
   ? Exclude<View.Requirements<ContentOf<X[keyof X]>>, Component.Shared<"SizeProvider">>
   : never
@@ -1210,9 +1209,10 @@ class SpacePicture<Msg, R = never> extends Pixels<Msg, R> {
   declare readonly "~Tag"?: "space"
   declare readonly "~With"?: SpacePicture<Msg, R | this["~Add"]>
   /**
-   * Sample the 3D subtree at the film's exposure times before tone mapping. A drawing a surface is
-   * painted with reads the clock where it was made: one a slot holds reads its caller's, the
-   * frame's, and one made inside the sampled subtree is drawn at each sample that changes it.
+   * Sample the world at the film's exposure times before tone mapping. What its surfaces show is
+   * sampled with it: a view that reads the clock inside a drawing, one a slot holds included, is
+   * drawn at each sample's moment, and a drawing that holds still is drawn once. A value its
+   * caller computed from the frame's time before making the drawing stays the frame's.
    */
   shutter(options: typeof ShutterOptions.Encoded): SpacePicture<Msg, R | Component.Shared<"TimeProvider">> {
     return this.prop("exposure", decodeShutter(options))

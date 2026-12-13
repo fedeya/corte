@@ -529,14 +529,32 @@ it.effect("says where each drawing shows, for a frame read as text", () =>
         const program = Video.texture({ width: 16, height: 8 }, h.label.children("ON AIR"))
         return [
           panel.material({ texture: program }),
-          Space.tags.group(Space.tags.mesh(screen).materials({ Glass: { texture: program, normalMap: program } })),
+          Space.tags.group(
+            Space.tags
+              .mesh(screen)
+              .materials({ Glass: { texture: program, normalMap: { source: program, sampling: "pixelated" } } }),
+          ),
         ]
       }),
     )
     const laid = Inspect.layout(scene, Metrics.empty(), new Map())
     expect(laid.find((node) => node.kind === "Pixels")?.drawings).toEqual([
-      { name: "drawing/0", width: 16, height: 8, on: ["things[0]", "things[1].things[0].materials.Glass"] },
-      { name: "drawing/1", width: 16, height: 8, on: ["things[1].things[0].materials.Glass"] },
+      {
+        name: "drawing/0",
+        width: 16,
+        height: 8,
+        as: "texture",
+        sampling: "smooth",
+        on: ["things[0]", "things[1].things[0].materials.Glass"],
+      },
+      {
+        name: "drawing/1/pixelated",
+        width: 16,
+        height: 8,
+        as: "normalMap",
+        sampling: "pixelated",
+        on: ["things[1].things[0].materials.Glass"],
+      },
     ])
     // What a drawing draws is laid out in its own pixels, after the world it's in.
     expect(laid.filter((node) => node.texture?.name === "drawing/0").map((node) => node.kind)).toContain("Text")
