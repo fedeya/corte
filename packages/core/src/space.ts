@@ -1,5 +1,5 @@
 import * as Deform from "./deform.ts"
-import type { Plane, Registered } from "./internal/deformation.ts"
+import { Live } from "./internal/space-resources.ts"
 import * as Copies from "./internal/instances.ts"
 import type * as Effect from "effect/Effect"
 import type * as FileSystem from "effect/FileSystem"
@@ -342,7 +342,7 @@ export const combine = (parts: ReadonlyArray<Part>): Mesh => {
   }
 }
 
-// Meshes made elsewhere: OBJ and glTF files, read once when their source gets ready.
+// Meshes made elsewhere: OBJ and glTF files, read once on first use.
 
 export {
   PartUnreadableError,
@@ -365,7 +365,7 @@ export { Plane } from "./internal/deformation.ts"
 export { FfmpegUnavailableError } from "./internal/ffmpeg.ts"
 
 /**
- * A mesh in a file, read when its source gets ready: OBJ, glTF or GLB, by its extension.
+ * A mesh in a file, read on first use: OBJ, glTF or GLB, by its extension.
  *
  * @category mesh files
  */
@@ -409,32 +409,6 @@ export const file = (path: string | URL, options: { readonly size?: number | und
  */
 export const read = (file: MeshFile): Effect.Effect<Mesh, SpaceError, FileSystem.FileSystem | Path.Path> => load(file)
 
-/**
- * Text as a solid, made when its source gets ready: the outlines of a font's glyphs, filled and
- * walled.
- *
- * @category meshes
- */
-export interface TextShape {
-  readonly kind: "text"
-  readonly text: string
-  readonly font: string | URL
-  readonly depth?: number
-  readonly spacing?: number
-}
-
-/**
- * `text` in 3D, from the outlines of a font file: filled front and back, walled round, `depth`
- * deep, 0.2 by default. A unit an em, its baseline at y = 0, centered across; `spacing` adds that
- * much between letters, in ems. Titles that stand in the world, cast shadows and shine.
- *
- * @category meshes
- */
-export const text = (
-  text: string,
-  options: { readonly font: string | URL; readonly depth?: number; readonly spacing?: number },
-): TextShape => ({ kind: "text", text, ...options })
-
 // Textures: pictures painted over meshes by their texture coordinates.
 
 /**
@@ -452,8 +426,8 @@ export interface Texture {
 }
 
 /**
- * A picture in a file, read when its source gets ready: PNG, JPEG, WebP or GIF, decoded with
- * FFmpeg; or, for one of a source's `panoramas`, also a Radiance HDR (`.hdr`) or an OpenEXR
+ * A picture in a file, read on first use: PNG, JPEG, WebP or GIF, decoded with
+ * FFmpeg. A panorama can also use a Radiance HDR (`.hdr`) or an OpenEXR
  * (`.exr`), whose light brighter than white lights a world as it was taken. A texture refuses an
  * HDR or an EXR, which it would clip. `sampling` is a texture's: a panorama is always smooth.
  *
@@ -477,7 +451,7 @@ export const image = (path: string | URL, options: { readonly sampling?: "smooth
 })
 
 /**
- * A picture of all round, for one of a source's `panoramas`, made in code: equirectangular, twice
+ * A picture of all round, made in code, equirectangular, twice
  * as wide as it's high, of linear light, where 1 is white and more is brighter, three floats a
  * texel, red, green and blue, row by row from the top. Its middle column is what a camera on +z
  * looking at the origin sees past it, its left and right edges what's behind that camera, its top
@@ -494,10 +468,7 @@ export const image = (path: string | URL, options: { readonly sampling?: "smooth
  * for (let y = 0; y < 16; y++) rgb.fill(4, y * width * 3, (y + 1) * width * 3)
  * const studio: Space.Panorama = { width, height, rgb }
  *
- * export const Studio = Space.make("Studio", {
- *   meshes: { ball: Space.sphere() },
- *   panoramas: { studio },
- * })
+ * export const sky: Space.Environment["sky"] = {kind:"panorama",panorama:studio}
  * ```
  *
  * @category textures
@@ -514,6 +485,96 @@ const Vector = Schema.Tuple([Schema.Finite, Schema.Finite, Schema.Finite])
 const Positive = Schema.Finite.check(Schema.isGreaterThan(0))
 const NonNegative = Schema.Finite.check(Schema.isGreaterThanOrEqualTo(0))
 const Share = Schema.Finite.check(Schema.isBetween({ minimum: 0, maximum: 1 }))
+
+const Pair = Schema.Tuple([Schema.Finite, Schema.Finite])
+const Polygon = Schema.Array(Pair).check(Schema.isMinLength(3))
+const Segments = Schema.Int.check(Schema.isGreaterThanOrEqualTo(3))
+const pathFields = {
+  points: Schema.Array(Vector).check(Schema.isMinLength(2)),
+  up: Schema.optionalKey(Vector),
+  repeat: Schema.optionalKey(Pair),
+}
+const loop = { closed: Schema.Literal(true), caps: Schema.optionalKey(Schema.Never) }
+const open = { closed: Schema.optionalKey(Schema.Literal(false)), caps: Schema.optionalKey(Schema.Boolean) }
+const tube = { ...pathFields, radius: Schema.optionalKey(NonNegative), segments: Schema.optionalKey(Segments) }
+const sweep = { ...pathFields, shape: Polygon, scale: Schema.optionalKey(NonNegative) }
+const size = { width: Schema.optionalKey(Positive), height: Schema.optionalKey(Positive) }
+const round = { radius: Schema.optionalKey(Positive), segments: Schema.optionalKey(Segments) }
+
+const PlaneShape = Schema.Struct({
+  kind: Schema.Literal("plane"),
+  ...size,
+  repeat: Schema.optionalKey(Pair),
+  resolution: Schema.optionalKey(Schema.toType(Deform.Resolution)),
+})
+const Solid = Schema.Union([
+  Schema.Struct({
+    kind: Schema.Literal("box"),
+    ...size,
+    depth: Schema.optionalKey(Positive),
+    radius: Schema.optionalKey(NonNegative),
+    segments: Schema.optionalKey(Schema.Int.check(Schema.isGreaterThan(0))),
+  }),
+  Schema.Struct({
+    kind: Schema.Literal("sphere"),
+    ...round,
+    rings: Schema.optionalKey(Schema.Int.check(Schema.isGreaterThanOrEqualTo(2))),
+  }),
+  Schema.Struct({ kind: Schema.Literal("cylinder"), ...round, height: Schema.optionalKey(Positive) }),
+  Schema.Struct({
+    kind: Schema.Literal("lathe"),
+    profile: Schema.Array(Pair).check(Schema.isMinLength(2)),
+    segments: Schema.optionalKey(Segments),
+  }),
+  Schema.Struct({ kind: Schema.Literal("extrude"), shape: Polygon, depth: Schema.optionalKey(Positive) }),
+  Schema.Struct({ kind: Schema.Literal("tube"), ...tube, ...loop }),
+  Schema.Struct({ kind: Schema.Literal("tube"), ...tube, ...open }),
+  Schema.Struct({ kind: Schema.Literal("sweep"), ...sweep, ...loop }),
+  Schema.Struct({ kind: Schema.Literal("sweep"), ...sweep, ...open }),
+  Schema.Struct({
+    kind: Schema.Literal("text"),
+    font: Schema.NonEmptyString,
+    text: Schema.String,
+    depth: Schema.optionalKey(Positive),
+    spacing: Schema.optionalKey(Schema.Finite),
+  }),
+])
+
+// Bound the tessellation a small frame description can request, as for a plane grid.
+const vertices = (shape: typeof Solid.Type) => {
+  switch (shape.kind) {
+    case "box":
+      return (shape.radius ?? 0) > 0 ? 6 * (2 * ((shape.segments ?? 4) + 1)) ** 2 : 24
+    case "sphere":
+      return ((shape.segments ?? 32) + 1) * ((shape.rings ?? 16) + 1)
+    case "cylinder":
+      return ((shape.segments ?? 32) + 1) * 6
+    case "lathe":
+      return ((shape.segments ?? 32) + 1) * shape.profile.length
+    case "tube":
+      return ((shape.segments ?? 32) + 1) * (shape.points.length + 2)
+    case "sweep":
+      return (2 * shape.shape.length + 1) * (shape.points.length + 2)
+    case "extrude":
+      return 6 * shape.shape.length
+    case "text":
+      return 0
+  }
+}
+const SolidShape = Solid.check(
+  Schema.makeFilter(
+    (shape) => vertices(shape) <= 2 ** 21 || "Reduce the shape's subdivisions to fit 2,097,152 vertices",
+  ),
+)
+
+/**
+ * The geometry a spatial element describes in a captured world. A text element names a
+ * face in the film's loaded fonts. Placement, material and deformation belong to the thing.
+ *
+ * @category worlds
+ */
+export const Shape = Schema.Union([PlaneShape, SolidShape])
+export type Shape = typeof Shape.Type
 
 /**
  * Where the camera is, what it looks at, and how it projects: `orthographic`, showing `height`
@@ -686,62 +747,21 @@ export const Material = Schema.Struct({
 })
 export type Material = typeof Material.Type
 
-/**
- * One thing in the world: a mesh by name, placed, turned, sized and colored.
- *
- * Its mesh is sized by `scale` first, then turned by `rotation`, then moved to `position`. The
- * turns are degrees round x, then y, then z, each round the axes of the world or its group, and
- * each counterclockwise seen from the axis's positive end: round x, +y goes toward +z; round y, +z
- * toward +x; round z, +x toward +y. The world is right-handed, +y up; a mesh's front is its +z and
- * its top its +y, so a camera on +z looking at the origin sees an unturned thing face it, +x to
- * the camera's right, and `rotation: [0, 90, 0]` turns it to face +x.
- *
- * To face a point, give it a `target`, a point of the world, and it looks there wherever its group
- * carries it, its top toward `up`; `rotation` then turns it in its own axes first. To animate where
- * it looks, move the target. `Space.along(direction)` stands +y along a direction, and
- * `Space.between(a, b, width)` places a rod from `a` to `b`.
- *
- * ```ts
- * import { Space } from "corte-video"
- *
- * // A head on a body that turns as it walks: it follows the fly all the same.
- * export const walker = (heading: number, fly: Space.Vec3): Space.Group<"body" | "head"> => ({
- *   rotation: [0, heading, 0],
- *   things: [
- *     { mesh: "body", color: "#3C6E71" },
- *     { mesh: "head", position: [0, 1.6, 0], target: fly, color: "#F2C9A0" },
- *   ],
- * })
- *
- * // A cone, its tip along +y, pointing its tip at a mark: turned so its +y is its front, then faced.
- * export const pointer = (base: Space.Vec3, mark: Space.Vec3): Space.Thing<"cone"> => ({
- *   mesh: "cone",
- *   position: base,
- *   rotation: [90, 0, 0],
- *   target: mark,
- *   color: "#E8574A",
- * })
- * ```
- *
- * @category worlds
- */
-export const Thing = Schema.Struct({
+const Field = Schema.Struct({ name: Schema.NonEmptyString, params: Schema.Json })
+const NamedThing = Schema.Struct({
   mesh: Schema.NonEmptyString,
   /** Rest-space field and its encoded parameters, or destinations for a matching plane. */
-  deformation: Schema.optionalKey(
-    Schema.Union([Schema.toType(Deform.Grid), Schema.Struct({ name: Schema.NonEmptyString, params: Schema.Json })]),
-  ),
+  deformation: Schema.optionalKey(Schema.Union([Schema.toType(Deform.Grid), Field])),
   ...placed,
   color: Color,
   /**
    * A texture by name, painted over the mesh by its texture coordinates and tinted by `color`:
-   * one the source holds, or one of the frame's own, a named input of `h.space`.
+   * either a captured picture key or the name of a live drawing supplied to `h.space`.
    */
   texture: Schema.optionalKey(Schema.NonEmptyString),
   /**
-   * A normal map by name, laid over the mesh by its texture coordinates as `texture` is: one the
-   * source holds in its `normalMaps`, or one of the frame's own, a named input of
-   * `h.space`, for relief that moves, as ripples on water. It's the fine relief of a surface, its
+   * A normal map by name, laid over the mesh by its texture coordinates as `texture` is.
+   * Use a picture or a live drawing supplied to `h.space` for moving relief such as ripples on water. It's the fine relief of a surface, its
    * weave, grain, scratches or brushing, as light falls on it, without the triangles to make it.
    * Each pixel is a direction, red across the picture, green up it and blue out of the surface, as
    * glTF, three.js and Blender's maps hold them: the flat blue of `#8080FF` leaves the surface as
@@ -793,11 +813,62 @@ export const Thing = Schema.Struct({
    */
   animation: Schema.optionalKey(Schema.Struct({ clip: Schema.NonEmptyString, time: Schema.Finite })),
 })
+const generated = {
+  ...NamedThing.fields,
+  materials: Schema.optionalKey(Schema.Never),
+  animation: Schema.optionalKey(Schema.Never),
+}
+const InlinePlane = Schema.Struct({ ...generated, mesh: PlaneShape })
+const InlineShape = Schema.Struct({ ...generated, mesh: SolidShape, deformation: Schema.optionalKey(Field) })
+
+/**
+ * One thing in the world: a named mesh or an inline shape, placed, turned, sized and colored.
+ *
+ * Its mesh is sized by `scale` first, then turned by `rotation`, then moved to `position`. The
+ * turns are degrees round x, then y, then z, each round the axes of the world or its group, and
+ * each counterclockwise seen from the axis's positive end: round x, +y goes toward +z; round y, +z
+ * toward +x; round z, +x toward +y. The world is right-handed, +y up; a mesh's front is its +z and
+ * its top its +y, so a camera on +z looking at the origin sees an unturned thing face it, +x to
+ * the camera's right, and `rotation: [0, 90, 0]` turns it to face +x.
+ *
+ * To face a point, give it a `target`, a point of the world, and it looks there wherever its group
+ * carries it, its top toward `up`; `rotation` then turns it in its own axes first. To animate where
+ * it looks, move the target. `Space.along(direction)` stands +y along a direction, and
+ * `Space.between(a, b, width)` places a rod from `a` to `b`.
+ *
+ * ```ts
+ * import { Space } from "corte-video"
+ *
+ * // A head on a body that turns as it walks: it follows the fly all the same.
+ * export const walker = (heading: number, fly: Space.Vec3): Space.Group<"body" | "head"> => ({
+ *   rotation: [0, heading, 0],
+ *   things: [
+ *     { mesh: "body", color: "#3C6E71" },
+ *     { mesh: "head", position: [0, 1.6, 0], target: fly, color: "#F2C9A0" },
+ *   ],
+ * })
+ *
+ * // A cone, its tip along +y, pointing its tip at a mark: turned so its +y is its front, then faced.
+ * export const pointer = (base: Space.Vec3, mark: Space.Vec3): Space.Thing<"cone"> => ({
+ *   mesh: "cone",
+ *   position: base,
+ *   rotation: [90, 0, 0],
+ *   target: mark,
+ *   color: "#E8574A",
+ * })
+ * ```
+ *
+ * @category worlds
+ */
+export const Thing = Schema.Union([NamedThing, InlinePlane, InlineShape])
 /**
  * One thing in a world drawn by a source whose meshes are `Names`: `Space.Thing<"cow" | "floor">`
  * names one of them, and any other name doesn't compile. Without `Names`, any name.
  */
-export type Thing<Names extends string = string> = Omit<typeof Thing.Type, "mesh"> & { readonly mesh: Names }
+export type Thing<Names extends string = string> =
+  | (Omit<typeof NamedThing.Type, "mesh"> & { readonly mesh: Names })
+  | typeof InlinePlane.Type
+  | typeof InlineShape.Type
 
 /**
  * One copy of a spatial subtree. Its position is relative to the enclosing group.
@@ -808,14 +879,13 @@ export type Thing<Names extends string = string> = Omit<typeof Thing.Type, "mesh
  * ```ts
  * import { Space } from "corte-video"
  *
- * const Pier = Space.make("Pier", { meshes: { post: Space.cylinder() } })
  * const row = Array.from({ length: 12 }, (_, i): Space.Instance => ({
  *   position: [i * 2, 0, 0],
  *   tint: i % 2 ? "#FF693D" : "white",
  * }))
- * export const Posts = Pier.view({
+ * export const Posts = Space.view({
  *   name: "Posts",
- *   view: h => h.instances.placements(row).children(h.mesh("post").scale([0.2, 2, 0.2])),
+ *   view: h => h.instances.placements(row).children(h.cylinder.scale([0.2, 2, 0.2])),
  * })
  * ```
  *
@@ -922,7 +992,7 @@ const shown = {
 /** A sky from a panorama: its schema, for `Space.Sky`. */
 const PanoramaSky = Schema.Struct({
   kind: Schema.Literal("panorama"),
-  /** The name the source's `panoramas` give it. */
+  /** The key of the panorama captured from the sky. */
   panorama: Schema.NonEmptyString,
   /**
    * How bright it is, light and backdrop alike: 1 by default, as it was taken. Half dims both what
@@ -964,32 +1034,28 @@ const GradientSky = Schema.Struct({
  * - `"gradient"`: drawn, from `zenith` overhead through `horizon` to `ground` below, with the sun
  *   where the light comes from. It lights things by the light's `ambient` share, colored by the
  *   light's `sky` and `ground`.
- * - `"panorama"`: one of the source's `panoramas`, by name, a picture of all round as a studio's,
+ * - `"panorama"`: a picture of all round as a studio's,
  *   a room's or the sky's light was taken. It lights things as the place did, soft from a big
  *   window, sharp in chrome from a small lamp, at its own `strength`. It's the world's only light
  *   unless the world has a `light`: give it one, with its `direction` toward the panorama's sun,
- *   for shadows, and turn the light with the panorama when the panorama turns. Its light is worked
- *   out once, when the source gets ready, so a film can't change the picture as it plays: show
- *   another panorama of the source instead, or turn this one, strengthen it or blur it.
+ *   for shadows, and turn the light with the panorama when the panorama turns. Pass another
+ *   panorama to change the place, or turn this one, strengthen it or blur it.
  *
- * Only a panorama a source has compiles: a world for a source without `panoramas` can't name one.
+ * In a view give the sky the image or panorama itself. A captured world stores its key.
  *
  * ```ts
  * import { Space, Video } from "corte-video"
  *
  * // A chrome ball in a studio, lit by the studio's own light, and shown in front of it, blurred,
  * // the studio turning round it ten degrees a second.
- * const Studio = Space.make("Studio", {
- *   meshes: { ball: Space.sphere({ radius: 1, segments: 64, rings: 32 }) },
- *   panoramas: { studio: Space.image(new URL("./studio.hdr", import.meta.url)) },
- * })
+ * const studio = Space.image(new URL("./studio.hdr", import.meta.url))
  *
- * const Ball = Studio.view({
+ * export const Ball = Space.view({
  *   name: "Ball",
  *   reads: { time: Video.Time },
  *   view: h => h.world.camera({ position: [0, 0, 5], projection: { kind: "perspective", fov: 35 } })
- *     .environment({ sky: { kind: "panorama", panorama: "studio", rotation: [0, h.reads.time.age * 10, 0], blur: 0.4 }, tone: "neutral" })
- *     .children(h.mesh("ball").material({ roughness: 0.05, metalness: 1 })),
+ *     .environment({ sky: { kind: "panorama", panorama: studio, rotation: [0, h.reads.time.age * 10, 0], blur: 0.4 }, tone: "neutral" })
+ *     .children(h.sphere.geometry({ radius: 1, segments: 64, rings: 32 }).material({ roughness: 0.05, metalness: 1 })),
  * })
  * ```
  *
@@ -997,10 +1063,10 @@ const GradientSky = Schema.Struct({
  */
 export const Sky = Schema.Union([PanoramaSky, GradientSky])
 /**
- * A sky for a source whose panoramas are `Panoramas`: `Space.Sky<"studio">` may name `studio`.
- * Without `Panoramas`, a drawn sky only, which every source takes.
+ * A captured sky. The panorama key is a string by default.
+ * For the sky supplied to a view use `Space.Environment["sky"]`.
  */
-export type Sky<Panoramas extends string = never> =
+export type Sky<Panoramas extends string | Texture | ImageFile | Panorama = string> =
   | typeof GradientSky.Type
   | (Omit<typeof PanoramaSky.Type, "panorama"> & { readonly panorama: Panoramas })
 
@@ -1107,7 +1173,7 @@ export const World = Schema.Struct({
   ),
 )
 /**
- * A decoded world in a frame. Use `Space.Picture<typeof Set>` for the input of `h.space`.
+ * A decoded world in a frame. Use `Space.Picture` for the input of `h.space`.
  */
 export type World<Names extends string = string, Panoramas extends string = never> = Omit<
   typeof World.Type,
@@ -1272,107 +1338,64 @@ export const project = (
   return { x: box.x + box.width / 2 + vx * factor, y: box.y + box.height / 2 - vy * factor, depth: vz }
 }
 
+/** Lighting, sky and camera effects supplied to a world. Pass a file or pixels for a panorama. @category worlds */
+export type Environment = Omit<World, "camera" | "things" | "lights" | "sky"> & {
+  readonly sky?: Sky<Texture | ImageFile | Panorama>
+}
+
+/** The builders and shared helpers inside a spatial view. @category views */
+export type H = Spatial.Helper
+
 /**
- * The typed 3D builders on a catalog's view helper. Use it to draw a reusable part.
+ * A spatial part. Let the view infer its live inputs, or give a helper the names
+ * it uses, such as `Space.Content<"screen" | { normalMap: "relief" }>`.
  *
  * @category views
  */
-export type H<A> = A extends Spatial.Library<infer T> ? Spatial.Helper<T> : never
+export type Content<Inputs extends Spatial.Feed = never, R = never, Clock extends boolean = boolean> = Spatial.Entry<
+  Inputs,
+  "node",
+  R,
+  Clock
+>
+
+/** A complete world. Forward its live inputs, shared requirements and clock through a drawing helper. @category views */
+export type Picture<Inputs extends Spatial.Feed = never, R = never, Clock extends boolean = boolean> = Spatial.Entry<
+  Inputs,
+  "world",
+  R,
+  Clock
+>
 
 /**
- * The mesh names available in a catalog.
- *
- * @category type-level
- */
-export type MeshName<A> = A extends Spatial.Library<infer T> ? T["meshes"] : never
-
-/**
- * The panorama names available in a catalog.
- *
- * @category type-level
- */
-export type PanoramaName<A> = A extends Spatial.Library<infer T> ? T["panoramas"] : never
-
-/**
- * The objects and pictures available to a family of spatial views. Declare meshes once.
- * Each view reads the movie's clock and places meshes, groups and lights in local coordinates.
- * The catalog also carries the builders for parts that need no props or shared state.
+ * A drawing supplied by the enclosing video view. A name used in a material reaches
+ * `h.space` through groups, instances, components and slots. Give each drawing its own name.
+ * A drawing may provide either colors or normals in a world. For computed names use
+ * `Space.input(name, { dynamic: true })`. The renderer checks those names at capture.
  *
  * ```ts
  * import { Space, Video } from "corte-video"
  *
- * const Port = Space.make("Port", { meshes: { lens: Space.sphere() } })
- * const Beacon = Port.view({
- *   name: "Beacon",
- *   reads: { time: Video.Time },
- *   view: h => h.group.rotation([0, h.reads.time.age * 90, 0]).children(
- *     h.mesh("lens").material({ color: "#FFE5AC", emission: 2 }),
- *     h.spotLight.position([0, 0, 1]).target({ local: [0, -1, 5] })
- *       .style({ color: "#FFE5AC", range: 12, angle: 30 }),
- *   ),
+ * const screen = Space.input("screen")
+ * const Display = Space.view({
+ *   name: "Display",
+ *   view: h => h.world.camera({ position: [0, 0, 4], projection: { kind: "perspective", fov: 40 } })
+ *     .children(h.plane.material({ texture: screen, unlit: true })),
  * })
- * const Harbor = Port.view({
- *   name: "Harbor",
- *   view: h => h.world.camera({ position: [0, 3, 8], projection: { kind: "perspective", fov: 42 } })
- *     .children(Beacon(h, {})),
+ * export const Shot = Video.view({
+ *   name: "Shot",
+ *   view: h => h.space(Display(h, {}), { screen: h.label.children("LIVE") }),
  * })
- * export const Shot = Video.view({ name: "Shot", view: h => h.space(Harbor(h, {})) })
  * ```
  *
- * @category constructors
+ * @category textures
  */
-export const make = <
-  const N extends string,
-  const M extends Readonly<Record<string, Mesh | MeshFile | TextShape>>,
-  const I extends Spatial.Inputs = Record<never, never>,
-  const A extends string = never,
-  const B extends string = never,
-  const P extends string = never,
-  const F extends ReadonlyArray<Registered> = readonly [],
->(
-  name: N,
-  options: {
-    readonly meshes: M
-    /** Deform.field definitions available to each mesh, each with a distinct name. */
-    readonly fields?: F
-    readonly textures?: Readonly<Record<A, Texture | ImageFile>>
-    readonly normalMaps?: Readonly<Record<B, Texture | ImageFile>>
-    readonly panoramas?: Readonly<Record<P, Panorama | Texture | ImageFile>>
-    /** Drawings supplied to h.space on every call, each read as colors or as directions. Use "dynamic" only for names that change per frame. */
-    readonly inputs?: I & Spatial.Checked<I>
-  },
-): Spatial.Library<{
-  name: N
-  meshes: keyof M & string
-  planes: { [K in keyof M]: M[K] extends Plane ? K : never }[keyof M] & string
-  fields: ReturnType<F[number]["with"]>
-  inputs: Spatial.InputMap<I>
-  textures: A
-  normals: B
-  panoramas: P
-}> => {
-  const { inputs = {}, ...resources } = options
-  const roles = inputs === "dynamic" ? {} : { inputs: Object.keys(inputs), roles: inputs }
-  return Spatial.catalog(
-    source<string, string>(name, { ...resources, ...roles }),
-    Object.keys(resources.meshes),
-    options.fields,
-  )
+export function input<const N extends string>(name: N & ("" extends N ? never : unknown)): Live<N>
+export function input(name: string, options: { readonly dynamic: true }): Live<string>
+export function input(name: string): Live<string> {
+  return new Live(name)
 }
 
-/**
- * A part of a catalog, suitable for a group's children. Give R for shared values it needs.
- *
- * @category views
- */
-export type Content<A, R = never, Clock extends boolean = boolean> =
-  A extends Spatial.Library<infer T> ? Spatial.Entry<T, "node", R, Clock> : never
-
-/**
- * A world with its camera, ready for h.space. R carries the requirements of its views.
- * A generic helper can forward Clock to preserve whether the world reads time during an exposure.
- *
- * @category views
- */
-export type Picture<A, R = never, Clock extends boolean = boolean> =
-  A extends Spatial.Library<infer T> ? Spatial.Entry<T, "world", R, Clock> : never
+/** Bind geometry construction to the spatial vocabulary. */
+export const vocabulary = (build: (shape: Exclude<Shape, { readonly kind: "text" }>) => Mesh) =>
+  Spatial.vocabulary(source<string, string>("corte/Space", { meshes: {}, build }))

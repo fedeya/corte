@@ -1,3 +1,4 @@
+import * as Schema from "effect/Schema"
 import * as Effect from "effect/Effect"
 import * as Film from "./film-value.ts"
 import type { Format, Selection } from "../render/movie.ts"
@@ -53,3 +54,30 @@ export const defaultConcurrency = Effect.sync(() =>
 export const clearMargin = 6
 // Platforms play videos at about this loudness, in LUFS.
 export const platformLoudness = -14
+
+/** How many frames can be in flight, or processes can draw them.
+ * @category rendering
+ */
+export const Concurrency = Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 64 }))
+const decodeCount = Schema.decodeUnknownEffect(Concurrency)
+
+// The same division feeds the progress display and the renderer. A GIF uses a single palette.
+export const plan = Effect.fnUntraced(function* (
+  count: number,
+  options: {
+    readonly output: string
+    readonly concurrency?: number | undefined
+    readonly processes?: number | undefined
+  },
+) {
+  const cores = yield* defaultConcurrency
+  const requested = yield* decodeCount(options.processes ?? 1)
+  const processes = formatOf(options.output) === "gif" ? 1 : Math.min(requested, count)
+  const concurrency = yield* decodeCount(options.concurrency ?? Math.max(1, Math.round(cores / processes)))
+  const shares = Array.from({ length: processes }, (_, lane) => ({
+    lane,
+    from: Math.floor((count * lane) / processes),
+    to: Math.floor((count * (lane + 1)) / processes),
+  }))
+  return { shares, concurrency }
+})

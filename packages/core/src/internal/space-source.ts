@@ -1,15 +1,18 @@
-import type { Registered } from "./deformation.ts"
+import { Receiving, type Resource } from "./space-resources.ts"
+import { definition, type Registered } from "./deformation.ts"
 import * as Effect from "effect/Effect"
 import * as FileSystem from "effect/FileSystem"
 import * as Path from "effect/Path"
 import * as Predicate from "effect/Predicate"
 import * as Result from "effect/Result"
 import * as Schema from "effect/Schema"
+import * as Semaphore from "effect/Semaphore"
 import * as Stream from "effect/Stream"
 import * as ChildProcess from "effect/process/ChildProcess"
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner"
 import { FfmpegUnavailableError } from "./ffmpeg.ts"
-import { nativeSpaceBinders } from "./gpu.ts"
+import { Faces } from "./fonts.ts"
+import { current, nativeSpaceBinders } from "./gpu.ts"
 import * as Sources from "./sources.ts"
 import {
   PartUnreadableError,
@@ -34,7 +37,7 @@ import {
   Exposures,
   type Mesh,
   type MeshFile,
-  type TextShape,
+  type Shape,
   type ImageFile,
   type Texture,
   type Panorama,
@@ -114,20 +117,29 @@ const tangentsIssue = ({ tangents, positions, normals }: Mesh): string | undefin
   }
   return undefined
 }
-const shapeText = Effect.fnUntraced(function* (source: string, shape: TextShape) {
-  const fs = yield* FileSystem.FileSystem
-  const path = yield* Path.Path
-  const location =
-    typeof shape.font === "string"
-      ? path.resolve(shape.font)
-      : yield* path
-          .fromFileUrl(shape.font)
-          .pipe(Effect.mapError((cause) => spaceError(new MeshUnreadableError({ path: String(shape.font), cause }))))
-  const font = yield* fs
-    .readFile(location)
-    .pipe(Effect.mapError((cause) => spaceError(new MeshUnreadableError({ path: location, cause }))))
-  return yield* Gpu.textMesh(source, font, shape.text, shape.depth ?? 0.2, shape.spacing ?? 0)
-})
+type Shot = World<string, string> | Exposures<string, string>
+
+// Visit templates once, regardless of how many placements draw them. The schema
+// normalizes key order and strips unrelated fields before a shape reaches here.
+const shapesIn = (shot: Shot) => {
+  const shapes = new Map<string, Shape>()
+  const visit = (parts: World["things"]) => {
+    for (const part of parts) {
+      if ("mesh" in part) {
+        if (typeof part.mesh !== "string") shapes.set(JSON.stringify(part.mesh), part.mesh)
+      } else if ("things" in part) {
+        if (M.visibleCopies(part) > 0) visit(part.things)
+      } else {
+        const used = new Set(part.placements.filter((row) => M.coverage(row) > 0).map((row) => row.variant))
+        for (const variant of part.variants) if (used.has(variant.name)) visit(variant.things)
+      }
+    }
+  }
+  if ("exposures" in shot) {
+    for (const world of shot.exposures) visit(world.things)
+  } else visit(shot.things)
+  return shapes
+}
 
 const Probe = Schema.fromJsonString(
   Schema.Struct({
@@ -285,6 +297,7 @@ export const source = <
   name: string,
   {
     meshes,
+    build,
     fields,
     inputs: declared,
     roles,
@@ -293,7 +306,8 @@ export const source = <
     panoramas,
   }: {
     readonly fields?: ReadonlyArray<Registered>
-    readonly meshes: Readonly<Record<Names, Mesh | MeshFile | TextShape>>
+    readonly meshes: Readonly<Record<Names, Mesh | MeshFile>>
+    readonly build?: (shape: Exclude<Shape, { readonly kind: "text" }>) => Mesh
     /** Names of drawings supplied on every call. Omit for worlds whose inputs vary from frame to frame. */
     readonly inputs?: A
     readonly roles?: Readonly<Record<string, "texture" | "normalMap">>
@@ -336,35 +350,27 @@ export const source = <
     (value) => toJson("exposures" in value ? encodeExposures(value) : capture(encodeWorld(value))),
     Effect.gen(function* () {
       const loaded: Record<string, Mesh> = {}
-      const parts: Readonly<Record<string, Mesh | MeshFile | TextShape>> = meshes
-      for (const [key, mesh] of Object.entries(parts)) {
-        const failed = (cause: SpaceError | Pixels.SourceError) =>
-          Schema.is(Pixels.SourceError)(cause)
-            ? cause
-            : new Pixels.SourceError({ source: name, reason: new PartUnreadableError({ part: key, cause }) })
-        loaded[key] = !("kind" in mesh)
-          ? mesh
-          : mesh.kind === "file"
-            ? yield* load(mesh).pipe(Effect.mapError(failed))
-            : yield* shapeText(name, mesh).pipe(Effect.mapError(failed))
-      }
-      const decodeAll = Effect.fnUntraced(function* (given: Readonly<Record<string, Texture | ImageFile>>) {
-        const decoded: Record<string, Texture> = {}
-        for (const [key, texture] of Object.entries(given)) {
-          decoded[key] =
-            "kind" in texture
-              ? yield* decodeImage(texture).pipe(
-                  Effect.mapError(
-                    (cause) =>
-                      new Pixels.SourceError({ source: name, reason: new PartUnreadableError({ part: key, cause }) }),
-                  ),
-                )
-              : texture
-        }
-        return decoded
+      const pictures: Record<string, Texture> = {}
+      const reliefs: Record<string, Texture> = {}
+      const allRound: Record<string, Panorama> = {}
+      const programs = [...(fields ?? [])]
+      const issue = (message: string) =>
+        new Pixels.SourceError({ source: name, reason: new Pixels.InvalidParamsError({ issue: message }) })
+      const unreadable = (part: string) => (cause: SpaceError) =>
+        new Pixels.SourceError({ source: name, reason: new PartUnreadableError({ part, cause }) })
+      const readTexture = (key: string, value: Texture | ImageFile) =>
+        "kind" in value ? decodeImage(value).pipe(Effect.mapError(unreadable(key))) : Effect.succeed(value)
+      const readSky = Effect.fnUntraced(function* (key: string, picture: Panorama | Texture | ImageFile) {
+        const panorama =
+          "kind" in picture
+            ? yield* decodePanorama(picture).pipe(Effect.mapError(unreadable(key)))
+            : "rgb" in picture
+              ? picture
+              : panoramaOf(picture)
+        const wrong = panoramaIssue(panorama)
+        if (wrong !== undefined) return yield* unreadable(key)(spaceError(new InvalidPanoramaError({ issue: wrong })))
+        return panorama
       })
-      const pictures = yield* decodeAll(textures)
-      const reliefs = yield* decodeAll(normalMaps)
       // A picture a mesh holds, encoded as its file held it, decoded as images are.
       const decodeHeld = (part: string, bytes: Uint8Array) =>
         Effect.scoped(
@@ -384,7 +390,8 @@ export const source = <
           ),
         )
       const held = new Map<Uint8Array, Texture>()
-      for (const [key, mesh] of Object.entries(loaded)) {
+      const readMesh = Effect.fnUntraced(function* (key: string, value: Mesh | MeshFile) {
+        const mesh = "kind" in value ? yield* load(value).pipe(Effect.mapError(unreadable(key))) : value
         const surfaces = surfacesIssue(mesh)
         const tangents = tangentsIssue(mesh)
         const wrong =
@@ -406,23 +413,124 @@ export const source = <
             if (bytes !== undefined && !held.has(bytes)) held.set(bytes, yield* decodeHeld(`${key}'s ${what}`, bytes))
           }
         }
+        return mesh
+      })
+      const parts: Readonly<Record<string, Mesh | MeshFile>> = meshes
+      const skies: Readonly<Record<string, Panorama | Texture | ImageFile>> = panoramas ?? {}
+      for (const [key, mesh] of Object.entries(parts)) loaded[key] = yield* readMesh(key, mesh)
+      for (const [key, texture] of Object.entries(textures)) pictures[key] = yield* readTexture(key, texture)
+      for (const [key, texture] of Object.entries(normalMaps)) reliefs[key] = yield* readTexture(key, texture)
+      for (const [key, sky] of Object.entries(skies)) allRound[key] = yield* readSky(key, sky)
+      const faces = yield* Faces
+      const gpu = yield* current
+      const open = Gpu.stage(gpu, name, loaded, pictures, reliefs, held, allRound, frames, roles, programs)
+      let draw = yield* open
+      const lock = yield* Semaphore.make(1)
+      let dirty = false
+      let addsTextures = false
+      let usesInputs = false
+      // A film resolves each resource once, even if two components construct it
+      // independently. A new static texture changes the indices of live drawings.
+      // Open a fresh stage before the next draw so in-flight frames keep theirs.
+      const receive = yield* Receiving
+      if (build !== undefined && receive !== undefined) {
+        const accept = Effect.fnUntraced(function* ({ name: key, data }: Resource) {
+          switch (data.kind) {
+            case "field": {
+              const known = programs.find((f) => f.name === key)
+              if (known === undefined) programs.push({ name: key, [definition]: data.value })
+              else if (known[definition] !== data.value) {
+                return yield* issue("Two deformation fields are named " + key + ". Give each field its own name.")
+              }
+              return
+            }
+            case "mesh": {
+              if (Object.hasOwn(loaded, key)) return
+              const before = held.size
+              loaded[key] = yield* readMesh(key, data.value)
+              addsTextures ||= held.size !== before
+              break
+            }
+            case "panorama":
+              if (Object.hasOwn(allRound, key)) return
+              allRound[key] = yield* readSky(key, data.value)
+              break
+            case "texture":
+            case "normalMap": {
+              const target = data.kind === "texture" ? pictures : reliefs
+              if (Object.hasOwn(target, key)) return
+              target[key] = yield* readTexture(key, data.value)
+              addsTextures = true
+              break
+            }
+          }
+          dirty = true
+        })
+        receive.accept = (resource) => lock.withPermits(1)(accept(resource))
       }
-      const allRound: Record<string, Panorama> = {}
-      const given: Readonly<Record<string, Panorama | Texture | ImageFile>> = panoramas ?? {}
-      for (const [key, picture] of Object.entries(given)) {
-        const unreadable = (cause: SpaceError) =>
-          new Pixels.SourceError({ source: name, reason: new PartUnreadableError({ part: key, cause }) })
-        const panorama =
-          "kind" in picture
-            ? yield* decodePanorama(picture).pipe(Effect.mapError(unreadable))
-            : "rgb" in picture
-              ? picture
-              : panoramaOf(picture)
-        const issue = panoramaIssue(panorama)
-        if (issue !== undefined) return yield* unreadable(spaceError(new InvalidPanoramaError({ issue })))
-        allRound[key] = panorama
-      }
-      const draw = yield* Gpu.stage(name, loaded, pictures, reliefs, held, allRound, frames, roles, fields)
+      const construct = Effect.fnUntraced(function* (shape: Shape) {
+        if (shape.kind === "text") {
+          const face = faces.find((face) => face.name === shape.font)
+          if (face === undefined) {
+            return yield* issue(
+              `No font named "${shape.font}" is loaded. Give h.text an Assets.font or GoogleFonts face and prepare the frame with its assets.`,
+            )
+          }
+          return yield* Gpu.textMesh(gpu, name, face.bytes, shape.text, shape.depth ?? 0.2, shape.spacing ?? 0)
+        }
+        if (build === undefined) return yield* issue("Use Space.view to draw procedural shapes")
+        return yield* Effect.try({
+          try: () => build(shape),
+          catch: (cause) => issue(`Cannot build ${shape.kind}: ${String(cause)}`),
+        })
+      })
+      // A stage owns immutable GPU buffers. Rotate it when a succession of
+      // different shapes fills the cache. Frames already in flight retain
+      // their own stage, including every sample of a shutter exposure.
+      let bytes = 0
+      const templates = new WeakMap<object, ReturnType<typeof shapesIn>>()
+      const ready = Effect.fnUntraced(function* (world: Shot, live: boolean) {
+        const base = frames.get(world)?.base
+        let shapes = base === undefined ? undefined : templates.get(base)
+        if (shapes === undefined) {
+          shapes = shapesIn(world)
+          if (base !== undefined) templates.set(base, shapes)
+        }
+        if (!dirty && shapes.size === 0) {
+          usesInputs ||= live
+          return draw
+        }
+        const required = shapes
+        return yield* lock.withPermits(1)(
+          Effect.gen(function* () {
+            if (dirty && !(usesInputs && addsTextures)) {
+              yield* draw.sync()
+              dirty = false
+              addsTextures = false
+            }
+            if (!dirty && Array.from(required.keys()).every((key) => draw.shapes.has(key))) {
+              usesInputs ||= live
+              return draw
+            }
+            const previous = draw
+            if (dirty || bytes >= 64 * 1024 * 1024 || draw.shapes.size >= 256) {
+              draw = yield* open
+              dirty = false
+              addsTextures = false
+              usesInputs = false
+              bytes = 0
+            }
+            usesInputs ||= live
+            for (const [key, shape] of required) {
+              if (draw.shapes.has(key)) continue
+              const mesh = previous.shapes.get(key)?.mesh ?? (yield* construct(shape))
+              yield* draw.upload(key, mesh)
+              bytes += (mesh.positions.length / 3) * 24 * 4 + mesh.triangles.byteLength
+            }
+            return draw
+          }),
+        )
+      })
       const shot = (input: unknown) =>
         decode(input).pipe(
           Effect.mapError(
@@ -433,14 +541,19 @@ export const source = <
       const drawer: Pixels.Drawer = {
         fill: (canvas, input, inputs = new Map()) =>
           (check === undefined ? shot(input) : Effect.andThen(check([...inputs.keys()]), shot(input))).pipe(
-            Effect.flatMap((world) => draw.fill(canvas, world, inputs)),
+            Effect.flatMap((world) =>
+              ready(world, inputs.size > 0).pipe(Effect.flatMap((stage) => stage.fill(canvas, world, inputs))),
+            ),
           ),
       }
-      const bind = draw.bind
-      if (bind !== undefined) {
+      if (draw.bind !== undefined) {
         nativeSpaceBinders.set(drawer, (size, input, inputNames) =>
           (check === undefined ? shot(input) : Effect.andThen(check(inputNames), shot(input))).pipe(
-            Effect.flatMap((world) => bind(size, world, inputNames)),
+            Effect.flatMap((world) =>
+              ready(world, inputNames.length > 0).pipe(
+                Effect.flatMap((stage) => stage.bind?.(size, world, inputNames) ?? Effect.undefined),
+              ),
+            ),
           ),
         )
       }

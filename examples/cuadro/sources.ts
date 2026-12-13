@@ -149,26 +149,24 @@ const star = Space.extrude({
 const letter = (name: string) => Space.file(new URL(`./assets/logo/${name}.glb`, import.meta.url))
 
 /** Every 3D thing in the film, in one set: each era places what it needs. */
-export const Stage = Space.make("Stage", {
-  meshes: {
-    box: Space.box(),
-    ball: Space.sphere({ radius: 0.5 }),
-    ballLow: Space.sphere({ radius: 0.5, segments: 7, rings: 4 }),
-    can: Space.cylinder({ radius: 0.5, height: 1 }),
-    octagon: Space.cylinder({ radius: 0.5, height: 1, segments: 8 }),
-    capsule,
-    stand,
-    vase: vase(40),
-    vaseLow: vase(6),
-    star,
-    teapot: Space.file(new URL("../features/assets/teapot.obj", import.meta.url), { size: 2.2 }),
-    c: letter("c"),
-    o: letter("o"),
-    r: letter("r"),
-    t: letter("t"),
-    e: letter("e"),
-  },
-})
+export const models = {
+  box: Space.box(),
+  ball: Space.sphere({ radius: 0.5 }),
+  ballLow: Space.sphere({ radius: 0.5, segments: 7, rings: 4 }),
+  can: Space.cylinder({ radius: 0.5, height: 1 }),
+  octagon: Space.cylinder({ radius: 0.5, height: 1, segments: 8 }),
+  capsule,
+  stand,
+  vase: vase(40),
+  vaseLow: vase(6),
+  star,
+  teapot: Space.file(new URL("../features/assets/teapot.obj", import.meta.url), { size: 2.2 }),
+  c: letter("c"),
+  o: letter("o"),
+  r: letter("r"),
+  t: letter("t"),
+  e: letter("e"),
+}
 
-/** A thing on the Stage: its mesh one of the Stage's. */
-export type StageThing = Space.Content<typeof Stage>
+/** A spatial part shared by the film's eras. */
+export type StageThing = Space.Content

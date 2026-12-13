@@ -125,7 +125,7 @@ export const deform = (
     sample = discrete(rest, value)
   } else {
     const field = fields.find((f) => f.name === value.name)
-    if (field === undefined) return fail("Declare field " + value.name + " in Space.make")
+    if (field === undefined) return fail("No field called " + value.name + " belongs to this world")
     const bound = field[definition].bind(value.params)
     if (Result.isFailure(bound)) return fail(value.name + ": " + bound.failure.message)
     sample = continuous(rest, bound.success)

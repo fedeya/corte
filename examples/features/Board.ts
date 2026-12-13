@@ -59,22 +59,21 @@ const rook = Space.lathe({
     [0, 0.98],
   ],
 })
-const Board = Space.make("Board", { meshes: { square: Space.box(), base: Space.box(), pawn, king, rook } })
 
 const at = (file: number, rank: number, y = 0.1): readonly [number, number, number] => [file - 3.5, y, 3.5 - rank]
 const light = "#FFFFFF"
 const dark = "#262626"
 
 /** The pieces at the start of a game, as files and ranks counted from 0. */
-const lineup: ReadonlyArray<readonly [Space.MeshName<typeof Board>, number, number, string]> = [
-  ...Array.from({ length: 8 }, (_, file) => ["pawn", file, 1, light] as const),
-  ...Array.from({ length: 8 }, (_, file) => ["pawn", file, 6, dark] as const),
-  ["rook", 0, 0, light],
-  ["rook", 7, 0, light],
-  ["king", 4, 0, light],
-  ["rook", 0, 7, dark],
-  ["rook", 7, 7, dark],
-  ["king", 4, 7, dark],
+const lineup: ReadonlyArray<readonly [Space.Mesh, number, number, string]> = [
+  ...Array.from({ length: 8 }, (_, file) => [pawn, file, 1, light] as const),
+  ...Array.from({ length: 8 }, (_, file) => [pawn, file, 6, dark] as const),
+  [rook, 0, 0, light],
+  [rook, 7, 0, light],
+  [king, 4, 0, light],
+  [rook, 0, 7, dark],
+  [rook, 7, 7, dark],
+  [king, 4, 7, dark],
 ]
 
 /**
@@ -110,14 +109,15 @@ const Chess = Video.view({
     const jumping = Video.within(now, { start: jump })
     const jumped = Animation.progress(now, { start: jump, length: "0.8 seconds" }, { easing: Easing.easeInOut })
     const squares = Array.from({ length: 64 }, (_, index) =>
-      Board.mesh("square")
+      Space.tags.box
         .position(at(index % 8, Math.floor(index / 8), 0))
         .scale([1, 0.2, 1])
         .material({ color: ((index % 8) + Math.floor(index / 8)) % 2 === 0 ? "#5A4A3C" : "#CBBFA9" }),
     )
     const pieces = lineup.map(([mesh, file, rank, color]) =>
-      Board.mesh(mesh)
-        .position(mesh === "pawn" && file === 4 && rank === 1 ? jumpAt(jumped) : at(file, rank))
+      Space.tags
+        .mesh(mesh)
+        .position(mesh === pawn && file === 4 && rank === 1 ? jumpAt(jumped) : at(file, rank))
         .material({ color }),
     )
     // The arc the pawn flies, as dots drawn where the camera sees them.
@@ -147,7 +147,7 @@ const Chess = Video.view({
         .children(
           h
             .space(
-              Board.world
+              Space.tags.world
                 .camera(camera)
                 .environment({
                   background: "#FFFFFF",
@@ -155,7 +155,7 @@ const Chess = Video.view({
                   light: { direction: [-0.6, 1.4, 0.8], ambient: 0.1 },
                 })
                 .children(
-                  Board.mesh("base").position([0, -0.35, 0]).scale([8.6, 0.5, 8.6]).material({ color: "#2E211C" }),
+                  Space.tags.box.position([0, -0.35, 0]).scale([8.6, 0.5, 8.6]).material({ color: "#2E211C" }),
                   ...squares,
                   ...pieces,
                 ),

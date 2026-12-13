@@ -1,5 +1,5 @@
 import type * as Measure from "../measure.ts"
-import type { KeptHere } from "../sources/threads.ts"
+import type { KeptHere } from "@corte/core/internal/source-pool"
 import { quoted } from "../terminal/report.ts"
 import * as Screen from "../terminal/screen.ts"
 

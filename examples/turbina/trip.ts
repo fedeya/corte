@@ -1,4 +1,4 @@
-import { Filters, Easing, Animation, Cut, Moment, Scene, type Space, Video } from "corte-video"
+import { Filters, Easing, Animation, Cut, Moment, Scene, Space, Video } from "corte-video"
 import { Option, Schema } from "effect"
 import { landscape, mill, missing, spinAt } from "./act1.ts"
 import {
@@ -17,7 +17,19 @@ import {
   Vignette,
 } from "./look.ts"
 import { Skin } from "./skin.ts"
-import { air, cow, Pampa, type Entry, groundAt, heading, morning, type Sky, type Vec3, windmill } from "./world.ts"
+import {
+  air,
+  cow,
+  models,
+  paints,
+  type Entry,
+  groundAt,
+  heading,
+  morning,
+  type Sky,
+  type Vec3,
+  windmill,
+} from "./world.ts"
 import { Mono, Shrikhand } from "./fonts.ts"
 
 // Act two: the trip, on the beat. Each shot reads the moment it's drawn at and the cut, so the peak
@@ -229,11 +241,11 @@ export const Bit = Video.view({
       {
         rays: { strength: 0 },
         lights: [
-          Pampa.spotLight
+          Space.tags.spotLight
             .position([1.5, 4, 2.5])
             .target({ world: [0, 0.6, 0] })
             .style({ color: "#FFFFFF", intensity: 3, range: 12, angle: 45, shadow: true }),
-          Pampa.pointLight
+          Space.tags.pointLight
             .position([camera.position[0] * 0.8, 1.6, camera.position[2] * 0.8])
             .style({ color: "#FFFFFF", intensity: 1.5, range: 8 }),
         ],
@@ -324,7 +336,7 @@ type Lamp = Entry
 const lamps = (time: number): Array<Lamp> =>
   Array.from({ length: 6 }, (_, index) => {
     const angle = (index / 6) * Math.PI * 2 + time * 0.75
-    return Pampa.pointLight
+    return Space.tags.pointLight
       .position([Math.cos(angle) * 14, 4, Math.sin(angle) * 14])
       .style({ color: `hsl(${index * 60 + time * 90} 100% 60%)`, intensity: 3, range: 26 })
   })
@@ -347,16 +359,17 @@ export const Manada = Video.view({
       up: [Math.sin(turn), 0, Math.cos(turn)],
       projection: perspective(50 - 6 * kick),
     }
-    const world = Pampa.world
+    const world = Space.tags.world
       .camera(camera)
       .environment({ ...night })
       .children(
-        Pampa.mesh("checkerfloor")
+        Space.tags
+          .mesh(models.checkerfloor)
           .rotation([-90, 0, 0])
           .shadow(false)
           .material({
             color: "#6A3A6A",
-            texture: "checker",
+            texture: paints.checker,
             roughness: 0.25,
             metalness: 0.3,
             emission: 0.04 + 0.12 * kick,
@@ -469,7 +482,7 @@ export const Muuu = Video.view({
       34,
       10 * Math.sin(now.age * 1.75),
     )
-    const world = Pampa.world
+    const world = Space.tags.world
       .camera(camera)
       .environment({
         light: { direction: [-0.4, 0.8, 1], color: "#FFFFFF", ambient: 0.26 },

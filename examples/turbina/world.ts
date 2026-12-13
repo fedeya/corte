@@ -5,8 +5,8 @@ import { Animation, Space } from "corte-video"
 
 export type Vec3 = readonly [number, number, number]
 /** A mesh of the pampa's, by name. */
-export type Mesh = Space.MeshName<typeof Pampa>
-export type Entry = Space.Content<typeof Pampa>
+export type Mesh = keyof typeof models
+export type Entry = Space.Content<"vane" | "skin">
 
 const degrees = 180 / Math.PI
 const asset = (path: string) => new URL(`./assets/${path}`, import.meta.url)
@@ -308,32 +308,28 @@ const cowl = Space.lathe({
 // ---------------------------------------------------------------------------------------------
 // The source.
 
-export const Pampa = Space.make("Pampa", {
-  inputs: { vane: "texture", skin: "texture" },
-  meshes: {
-    spot: Space.file(asset("spot/spot_triangulated.obj"), { size: 1.75 }),
-    fox: Space.file(asset("Fox.glb"), { size: 1.45 }),
-    ground: Space.plane({ width: 800, height: 800, repeat: [160, 160] }),
-    checkerfloor: Space.plane({ width: 240, height: 240, repeat: [30, 30] }),
-    card: Space.plane({ width: 1, height: 1 }),
-    cube: Space.box({ width: 0.26, height: 0.26, depth: 0.26, radius: 0.012 }),
-    unit,
-    ball: Space.sphere({ radius: 0.5 }),
-    tower,
-    fan,
-    boom,
-    tank,
-    water,
-    tuft,
-    cortadera,
-    fence,
-    television,
-    turbine,
-    cowl: Space.combine([{ mesh: cowl, rotation: [90, 0, 0] }]),
-    title: Space.text("TURBINA", { font: asset("fonts/Bungee-Regular.ttf"), depth: 0.32, spacing: 0.02 }),
-  },
-  textures: { grass, checker, corrugated, spot: Space.image(asset("spot/spot_texture.png")) },
-})
+export const models = {
+  spot: Space.file(asset("spot/spot_triangulated.obj"), { size: 1.75 }),
+  fox: Space.file(asset("Fox.glb"), { size: 1.45 }),
+  ground: Space.plane({ width: 800, height: 800, repeat: [160, 160] }),
+  checkerfloor: Space.plane({ width: 240, height: 240, repeat: [30, 30] }),
+  card: Space.plane({ width: 1, height: 1 }),
+  cube: Space.box({ width: 0.26, height: 0.26, depth: 0.26, radius: 0.012 }),
+  unit,
+  ball: Space.sphere({ radius: 0.5 }),
+  tower,
+  fan,
+  boom,
+  tank,
+  water,
+  tuft,
+  cortadera,
+  fence,
+  television,
+  turbine,
+  cowl: Space.combine([{ mesh: cowl, rotation: [90, 0, 0] }]),
+}
+export const paints = { grass, checker, corrugated, spot: Space.image(asset("spot/spot_texture.png")) }
 
 // ---------------------------------------------------------------------------------------------
 // Things in the pampa.
@@ -365,14 +361,15 @@ export const cow = ({
   texture = "spot",
   material,
 }: Cow): Entry =>
-  Pampa.group
+  Space.tags.group
     .position(position)
     .rotation([0, turn, 0])
     .scale(scale)
     .children(
-      Pampa.mesh("spot")
+      Space.tags
+        .mesh(models.spot)
         .rotation([-graze, 0, roll])
-        .material({ color, texture, ...material }),
+        .material({ color, texture: texture === "skin" ? Space.input("skin") : paints[texture], ...material }),
     )
 
 /** The windmill at `position`, its fan turned `spin` degrees, facing `facing` degrees round y. */
@@ -380,33 +377,37 @@ export const windmill = ({
   position,
   facing,
   spin,
-  vane = "vane",
   fan = true,
 }: {
   readonly position: Vec3
   readonly facing: number
   readonly spin: number
   readonly fan?: boolean
-  readonly vane?: "vane"
 }): Entry =>
-  Pampa.group
+  Space.tags.group
     .position(position)
     .rotation([0, facing, 0])
     .children(
-      Pampa.mesh("tower").material({ roughness: 0.55, metalness: 0.6 }),
+      Space.tags.mesh(models.tower).material({ roughness: 0.55, metalness: 0.6 }),
       fan &&
-        Pampa.mesh("fan").position([0, 8.05, 0.55]).rotation([0, 0, spin]).material({ roughness: 0.4, metalness: 0.7 }),
-      Pampa.mesh("boom").position([0, 8.05, 0.1]).material({ roughness: 0.5, metalness: 0.6 }),
-      Pampa.mesh("card")
+        Space.tags
+          .mesh(models.fan)
+          .position([0, 8.05, 0.55])
+          .rotation([0, 0, spin])
+          .material({ roughness: 0.4, metalness: 0.7 }),
+      Space.tags.mesh(models.boom).position([0, 8.05, 0.1]).material({ roughness: 0.5, metalness: 0.6 }),
+      Space.tags
+        .mesh(models.card)
         .position([0, 8.2, -2.3])
         .rotation([0, 90, 0])
         .scale([1.5, 0.75, 1])
-        .material({ texture: vane, roughness: 0.6, metalness: 0.3 }),
+        .material({ texture: Space.input("vane"), roughness: 0.6, metalness: 0.3 }),
     )
 
 export const tankAt = (position: Vec3): Array<Entry> => [
-  Pampa.mesh("tank").position(position).material({ texture: "corrugated", roughness: 0.35, metalness: 0.8 }),
-  Pampa.mesh("water")
+  Space.tags.mesh(models.tank).position(position).material({ texture: corrugated, roughness: 0.35, metalness: 0.8 }),
+  Space.tags
+    .mesh(models.water)
     .position([position[0], position[1] + 1.15, position[2]])
     .shadow(false)
     .material({ color: "#3B5F78", roughness: 0.04, metalness: 0.1 }),
@@ -415,7 +416,7 @@ export const tankAt = (position: Vec3): Array<Entry> => [
 /** A fence along x at depth `z`, from `from` to `to`. */
 export const fenceAlong = (z: number, from: number, to: number): Array<Entry> =>
   Array.from({ length: Math.floor((to - from) / 3) }, (_, index) =>
-    Pampa.mesh("fence").position([from + index * 3, 0, z] as Vec3),
+    Space.tags.mesh(models.fence).position([from + index * 3, 0, z] as Vec3),
   )
 
 /** Tufts and cortaderas scattered round `center`, not within `clear` of it, seeded. */
@@ -428,7 +429,8 @@ export const scatter = (center: Vec3, radius: number, count: number, clear: numb
     const big = Animation.random(seed, index, 2) > 0.94
     out.push({
       position,
-      part: Pampa.mesh(big ? "cortadera" : "tuft")
+      part: Space.tags
+        .mesh(big ? models.cortadera : models.tuft)
         .position(position)
         .rotation([0, Animation.random(seed, index, 3) * 360, 0])
         .scale(big ? 0.8 + 0.6 * Animation.random(seed, index, 4) : 0.8 + 0.9 * Animation.random(seed, index, 4))
@@ -495,7 +497,7 @@ export const air = (
     ...extra
   }: Omit<Space.World, "lights" | "camera" | "things"> & { readonly lights?: ReadonlyArray<Entry> } = {},
 ) =>
-  Pampa.world
+  Space.tags.world
     .camera(camera)
     .environment({
       light: { direction: sky.sun, color: sky.sunColor, ambient: 0.21, shadow: { softness: 0.06 } },
@@ -514,4 +516,4 @@ export const air = (
     .children(things, lights)
 
 export const groundAt = (color = "#FFFFFF"): Entry =>
-  Pampa.mesh("ground").rotation([-90, 0, 0]).shadow(false).material({ color, texture: "grass" })
+  Space.tags.mesh(models.ground).rotation([-90, 0, 0]).shadow(false).material({ color, texture: grass })

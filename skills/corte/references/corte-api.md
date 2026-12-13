@@ -78,6 +78,8 @@ export const Title = Video.view({
   moment), `Video.Fonts` (font metrics), `Video.Size` (the size it draws in: the picture's at a shot's root, a room's or `Video.sized`'s below one), `Cut.Cut` (the film laid
   out). Anything else is a prop with a Schema: `props: Schema.Struct({ punch: Moment.Moment })`,
   then read `h.props.punch` in `view: (h) => …`.
+- Build static drawings outside a view with `const dot = Video.tags.ellipse.geometry({ width: 12, height: 12 })`.
+  Each view can style its own copy with `dot.style({ fill })`. Use `h` for props, shared reads, slots and instance IDs.
 - Parts of a view are view functions, as in Effect UI: CapitalCase, `h` first, returning the
   builder with no return type written, so a caller can chain on it:
   `const Card = (h: Video.H, title: string) => h.group(…)`, then `Card(h, "Brief").style({ opacity: 0.8 })`.
@@ -251,8 +253,8 @@ size is as big as nothing. Bare text goes only in an `h.label`.
 
 Give a target `.id(ref.id)` where `ref = Video.ref(h.id("target"))`. Use `ref.point({ x: "end", y: "center" })`
 as a path endpoint or as `geometry({ at })` to attach an element outside its group's flow. Use
-`h.path.moveTo(start).append(waypoints.map(Scene.PathCommand.LineTo))` to add generated steps
-to a path. Pass a complete `Scene.PathCommands` list beginning with `Scene.PathCommand.MoveTo(start)`
+`h.path.moveTo(start).append(waypoints.map(Path.lineTo))` to add generated steps
+to a path. Pass a complete `Path.LinkedCommands` list beginning with `Path.moveTo(start)`
 to `h.path.commands(...)`. To verify where a path landed, read `path.d` and `path.transform` in
 `corte inspect --json`.
 
@@ -289,7 +291,9 @@ of a measurable edge, and `Path.toSvg(region)` can supply `clip: { d }`.
 `Path.commands(path)` gives absolute, immutable `M`, `L`, `Q`, `C`, `A` and `Z` steps. Edit or
 generate these steps in local coordinates and pass them to `Path.fromCommands(steps)`. Its `Result`
 gives a measured path for `h.path.source`, `Path.sample` and `Path.trim`. The list must start
-with `M` and draw a positive finite length. Use `Scene.PathCommand` for points that reference layout.
+with `M` and draw a positive finite length. Use the same constructors for drawing and measuring.
+A `Path.Commands` list of numeric points works for both. References to layout, even in curve
+controls, require `h.path.commands`. Both forms require nonnegative arc radii.
 
 Every node's style also takes, applied to it and its children after layout: `opacity`,
 `translate: { x, y }`, `transform: { scale, scaleX, scaleY, skewX, skewY, rotation, origin }`
@@ -515,7 +519,8 @@ export const payoff = Effect.gen(function* () {
   keeps every take (new lines need `ELEVENLABS_API_KEY`); audio tags such as `[whispers]` go in
   the text, with a `caption` without them. An engine of your own is
   `Narrator.toLayer({ language, speak: (lines) => … })`, one WAV per line, kept with
-  `Speech.cached("service/model/voice", engine)`.
+  `Speech.cached("service/model/voice", engine)`. The film trims the silence around every take;
+  `trim: false` beside `speak` plays them whole, for takes recorded or made by hand.
 
 | Model | Speaks | Voices |
 |---|---|---|
@@ -646,11 +651,11 @@ export const Swirl = Video.view({
   Declare fixed input names with `inputs: ["picture"]` on JavaScript or SkSL sources.
   Use distinct `.key(...)` values for repeated instances of a source with the same input names.
   For an independent size, pass `{ screen: Video.texture({ width: 640, height: 360 }, scene) }`. A compile error names the line in `sksl`.
-- **`const Set = Space.make(name, { meshes, textures, normalMaps, panoramas })`** names the resources shared by 3D components. Use `Space.box`, `plane`, `sphere`, `cylinder`, `lathe`, `extrude`, `tube`, `sweep`, `combine`, `text` and `file(url)` for OBJ, glTF and GLB.
-- `Set.view({ name, props, reads, slots, view })` defines a piece or a world. In its view use `h.mesh("car").position(p).material({ color })` and `h.group.rotation(turn).children(...parts)`. Helpers take `Space.H<typeof Set>`. Use the catalog's own builders for static parts.
+- **`Space.view({ name, props, reads, slots, view })`** defines a 3D part or world. Draw `h.text.geometry({ font, depth: 0.2 }).material({ color: "gold" }).children(h.props.title)` with the same `Assets.font` or `GoogleFonts` face as a label. Use `h.box`, `h.plane`, `h.sphere` or `h.cylinder` directly or call `.geometry(...)`. Give `h.lathe`, `h.extrude`, `h.tube` and `h.sweep` their profile, polygon or path in `.geometry(...)`. Check `shapes` in `corte frame --json` for solid text, font and copies.
+- Use `const car = Space.file(url, { size: 4 })` for OBJ, glTF and GLB, `Space.combine` for multiple meshes and `Space.image(url)` for pictures. Use `h.mesh(car).position(p).material({ texture: paint, normalMap: grain })`, `.deform(Bend.with(params))` and `h.group.rotation(turn).children(...parts)`. Pass a panorama directly in `.environment({ sky: { kind: "panorama", panorama: room } })`. Reuse immutable resources. Helpers take `Space.H`. Outside a spatial view use `Space.tags` for the same builders.
 - `h.world.camera(camera).environment({ light, sky, fog, bloom, outline, tone, exposure }).children(...parts)` draws a world. Put `h.pointLight.position(p).style({ color, range })` or `h.spotLight.position(p).target({ local: q }).style({ color, range, angle })` in any group. Use `{ world: q }` when the target stays fixed.
 - Inside a Space view, `h.instances.placements(rows).children(Tree(h, {}))` repeats the whole subtree. Each `Space.Instance` can set position, rotation, scale, target, up, tint and opacity. Children share one pose per shutter sample. Lamps follow each copy. In a Video view use the same call with `Scene.Placement` rows and a drawing sized by its content, geometry or `Video.sized`. In either vocabulary use `h.instances.variants({ a, b }).placements(rows)` to select a drawing per row with `variant: "a"` or `variant: "b"`.
-- In a Video view use `h.space(World(h, {}))`. For live textures declare `inputs: { screen: "texture" }` in `Space.make`, then `.material({ texture: "screen" })` and `h.space(World(h, {}), { screen: drawing })`. A map of normals takes `"normalMap"`. If the set of names varies by frame, use `inputs: "dynamic"`.
+- In a Video view use `h.space(World(h, {}))`. For live textures use `.material({ texture: Space.input("screen") })` and `h.space(World(h, {}), { screen: drawing })`. Give a live normal map a different input. Use `Space.input(name, { dynamic: true })` for computed names.
 - **Color is linear light**, as in Blender: half the light shows as `#BCBCBC`, so `ambient` (0.07)
   and bloom's `threshold` are small. Light past white clips: `tone: "agx"` with `exposure` in
   stops, or `"neutral"`, rolls it off.
@@ -817,6 +822,9 @@ export const timeline = Effect.gen(function* () {
 
 A nest's time, shots and sound are its own: it can't wait on the film's marks or tempo
 (a `LayoutError` that names the nest), and every command takes `--nest replay` to work on it alone.
+From code, `yield* Film.nestOf(prepared, "replay")` gives a prepared film in its own time.
+Use `Film.nestOf` again on that result for any cut it plays at any depth. Its `layout.nests.keys()`
+lists the choices. Use the root prepared film to find any definition, even an unused one.
 
 ## The CLI
 

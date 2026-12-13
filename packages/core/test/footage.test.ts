@@ -612,31 +612,35 @@ describe("Footage", () => {
           { code: "footage_silent", video: "Demo", shot: "at once", firstFrame: 0, frames: 30 },
         ])
         // A nest that plays it heard and draws something else: the nest is named, as the shot to look in.
-        const nested = yield* Effect.flatMap(
-          Film.prepare(
-            Film.make({
-              video,
-              defaultFont,
-              timeline: () =>
-                Effect.gen(function* () {
-                  const inset = yield* Film.nest(
-                    "inset",
-                    Film.shot(
-                      Black,
-                      Effect.gen(function* () {
-                        const clip = yield* Footage.play(Demo, { to: "1 second" })
-                        yield* Film.until(clip.end)
-                      }),
-                    ),
-                    { size: { width: 64, height: 36 } },
-                  )
-                  yield* shotOf(Footage.play(inset), "outer")
-                }),
-            }),
-            undefined,
-          ),
-          (prepared) => Check.check(prepared),
+        const root = yield* Film.prepare(
+          Film.make({
+            video,
+            defaultFont,
+            timeline: () =>
+              Effect.gen(function* () {
+                const inset = yield* Film.nest(
+                  "inset",
+                  Film.shot(
+                    Black,
+                    Effect.gen(function* () {
+                      const clip = yield* Footage.play(Demo, { to: "1 second" })
+                      yield* Film.until(clip.end)
+                    }),
+                  ),
+                  { size: { width: 64, height: 36 } },
+                )
+                const outer = yield* Film.nest("outer", shotOf(Footage.play(inset), "screen"), {
+                  size: { width: 64, height: 36 },
+                })
+                yield* shotOf(Footage.play(outer), "whole")
+              }),
+          }),
         )
+        const outer = yield* Film.nestOf(root, "outer")
+        const nested = yield* Check.check(outer)
+        expect((yield* Check.check(root)).footage).toEqual(nested.footage)
+        const selected = yield* Check.check(outer, { shot: "screen", span: { startFrame: 5, durationInFrames: 3 } })
+        expect(selected.footage).toMatchObject([{ video: "Demo", nest: "inset", firstFrame: 5, lastFrame: 7 }])
         expect(nested.footage.map(({ code, nest }) => [code, nest])).toEqual([["footage_unseen", "inset"]])
         expect(nested.footage[0]?.message).toContain(`of the nest "inset", heard, and no frame draws it`)
         // A nest played and heard, whose own clip is drawn, and the shot that plays it draws something

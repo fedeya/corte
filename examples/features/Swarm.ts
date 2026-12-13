@@ -3,35 +3,33 @@ import { Effect, Record, Schema } from "effect"
 
 const { sin, cos, PI } = Math
 const { random } = Animation
-const Garden = Space.make("Garden", {
-  meshes: {
-    wing: Space.extrude({
-      shape: [
-        [0, 0.14],
-        [0.22, 0.43],
-        [0.57, 0.66],
-        [0.96, 0.77],
-        [1, 0.65],
-        [0.9, 0.28],
-        [0.71, 0.1],
-        [0.44, -0.02],
-        [0.73, -0.06],
-        [0.78, -0.24],
-        [0.68, -0.43],
-        [0.49, -0.52],
-        [0.37, -0.7],
-        [0.32, -0.51],
-        [0.19, -0.47],
-        [0, -0.15],
-      ],
-      depth: 0.025,
-    }),
-    bead: Space.sphere({ segments: 10, rings: 6 }),
-  },
-})
+const models = {
+  wing: Space.extrude({
+    shape: [
+      [0, 0.14],
+      [0.22, 0.43],
+      [0.57, 0.66],
+      [0.96, 0.77],
+      [1, 0.65],
+      [0.9, 0.28],
+      [0.71, 0.1],
+      [0.44, -0.02],
+      [0.73, -0.06],
+      [0.78, -0.24],
+      [0.68, -0.43],
+      [0.49, -0.52],
+      [0.37, -0.7],
+      [0.32, -0.51],
+      [0.19, -0.47],
+      [0, -0.15],
+    ],
+    depth: 0.025,
+  }),
+  bead: Space.sphere({ segments: 10, rings: 6 }),
+}
 
 // Each flight has its own wingbeat. The two wings and body share one pose across the flight.
-const Butterfly = Garden.view({
+const Butterfly = Space.view({
   name: "Butterfly",
   props: Schema.Struct({ phase: Schema.Finite }),
   reads: { time: Video.Time },
@@ -43,27 +41,31 @@ const Butterfly = Garden.view({
           .scale([side, 1, 1])
           .rotation([0, -flap * side, 0])
           .children(
-            h.mesh("wing").material({ color: "#432954", roughness: 0.85 }),
-            h.mesh("wing").position([0, 0, 0.026]).scale([0.9, 0.88, 1]).material({ color: "#fff4d5", emission: 0.46 }),
-            h.mesh("bead").position([0.63, 0.39, 0.051]).scale([0.18, 0.19, 0.024]).material({ color: "#41204f" }),
-            h.mesh("bead").position([0.62, 0.39, 0.064]).scale([0.092, 0.092, 0.023]).material({ emission: 3 }),
-            h.mesh("bead").position([0.48, -0.26, 0.055]).scale([0.14, 0.14, 0.025]).material({ emission: 2.2 }),
+            h.mesh(models.wing).material({ color: "#432954", roughness: 0.85 }),
+            h
+              .mesh(models.wing)
+              .position([0, 0, 0.026])
+              .scale([0.9, 0.88, 1])
+              .material({ color: "#fff4d5", emission: 0.46 }),
+            h.mesh(models.bead).position([0.63, 0.39, 0.051]).scale([0.18, 0.19, 0.024]).material({ color: "#41204f" }),
+            h.mesh(models.bead).position([0.62, 0.39, 0.064]).scale([0.092, 0.092, 0.023]).material({ emission: 3 }),
+            h.mesh(models.bead).position([0.48, -0.26, 0.055]).scale([0.14, 0.14, 0.025]).material({ emission: 2.2 }),
           ),
       ),
       ...[-1, 1].map((side) =>
         h
-          .mesh("bead")
+          .mesh(models.bead)
           .position([0.07 * side, 0.41, 0.02])
           .scale([0.017, 0.35, 0.017])
           .rotation([0, 0, -24 * side])
           .material({ color: "#41204f" }),
       ),
-      h.mesh("bead").scale([0.105, 0.74, 0.12]).material({ color: "#422545" }),
+      h.mesh(models.bead).scale([0.105, 0.74, 0.12]).material({ color: "#422545" }),
     )
   },
 })
 
-const Flight = Garden.view({
+const Flight = Space.view({
   name: "Flight",
   reads: { time: Video.Time },
   view: (h) => {
@@ -118,7 +120,7 @@ const Flight = Garden.view({
         tone: "neutral",
       })
       .children(
-        h.instances.placements(dust).children(h.mesh("bead").material({ color: "#ffd571", emission: 4 })),
+        h.instances.placements(dust).children(h.mesh(models.bead).material({ color: "#ffd571", emission: 4 })),
         h.instances.variants(wings).placements(flock),
       )
   },

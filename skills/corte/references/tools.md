@@ -22,7 +22,7 @@ with its source, author and license.
 
 Shapes, type, gradients, masks, layers with dither and grain, pixel sources, SkSL shaders
 (`Pixels.source`), 3D meshes made in code (`Space.box`, `lathe`, `extrude`, `tube`, `sweep`,
-`combine`, `text`), synthesized sound effects
+`combine`), synthesized sound effects
 (`Foley.*`, `Sound.synth`), a synthesized score and local voices need no files and no licenses,
 and render the same everywhere. A picture made from shapes also animates: its parts move,
 draw on and recolor. Reach for files when the film needs something corte can't draw well: a
@@ -64,8 +64,8 @@ bpy.ops.export_scene.gltf(filepath=out, export_format="GLB", export_apply=True)
 ```
 
 - 3D text: `bpy.ops.object.text_add()`, set `data.body`, `data.font = bpy.data.fonts.load(path)`
-  and `data.extrude`, then `bpy.ops.object.convert(target="MESH")`. (`Space.text` does this in
-  corte directly.)
+  and `data.extrude`, then `bpy.ops.object.convert(target="MESH")`. In corte use
+  `h.text.geometry({ font, depth }).children(title)` in a spatial view.
 - A rig: `bpy.ops.object.armature_add()`, then `parent_set(type="ARMATURE_AUTO")`; keyframed
   actions export as animation clips that a thing plays with `animation: { clip, time }`.
 - Converting a downloaded model to something corte reads: import it (`import_scene.gltf`,
@@ -238,8 +238,11 @@ rest (the music's license doesn't change).
   `Speech.cached("service/model/voice", engine)` so each line is paid for once, not every render. Their lines are still
   lines: timed, captioned, in the dialogue's mix. Their terms require saying the voice is AI and,
   for commercial use, a paid plan. Piper is local but GPL, with per-voice rights.
-- **A voice the user recorded**: played in the film as dialogue (footage's own sound, or
-  `role: "dialogue"`), `corte listen` measures it against what plays under it and, with
+- **A voice the user recorded**: cut into one WAV per line, it casts a voice as an engine of your
+  own does, `Witness.toLayer({ language: "es", trim: false, speak })` with `speak` returning each
+  line's take: its lines are timed and captioned as any line's, and `trim: false` plays each take
+  whole, its breaths and pauses included. As one long recording, it's played in the film as
+  dialogue (footage's own sound, or `role: "dialogue"`), and `corte listen` measures it against what plays under it and, with
   `corte install hearing`, writes down what it hears of it, without word times. Its captions are
   yours to write: `captions:` and `corte captions` cover lines said with `say`. For the picture to
   hit its words, convert it (`ffmpeg -i take.m4a -ar 16000 -ac 1 -c:a pcm_s16le take.wav`),

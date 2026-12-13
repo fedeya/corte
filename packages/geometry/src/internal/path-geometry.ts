@@ -1,12 +1,8 @@
 import * as Cause from "effect/Cause"
-import * as Commands from "./path-command.ts"
-import * as Curves from "./path-curves.ts"
+import { type Command, type Commands, PathCurves as Curves, writeCommands } from "@corte/core/Path"
+import * as Measure from "./path-curves.ts"
 
-interface Contour {
-  readonly start: Curves.Point
-  readonly curves: ReadonlyArray<Curves.Curve>
-  readonly closed: boolean
-}
+type Contour = Curves.Contour
 
 interface MeasuredCurve {
   readonly curve: Curves.Curve
@@ -23,77 +19,38 @@ interface MeasuredContour {
 }
 
 export interface Geometry {
+  readonly bounds: Curves.Bounds
   readonly svg: string
-  readonly commands: Commands.Commands
+  readonly commands: Commands
   readonly length: number
   readonly contours: ReadonlyArray<MeasuredContour>
   readonly curves: ReadonlyArray<MeasuredCurve>
   readonly last: MeasuredCurve
 }
 
-export const readContours = (commands: Commands.Commands): ReadonlyArray<Contour> => {
-  const contours: Array<Contour> = []
-  let at = { x: 0, y: 0 }
-  let start = at
-  let curves: Array<Curves.Curve> = []
-  let open = false
-  for (const segment of commands) {
-    let curve: Curves.Curve | undefined
-    switch (segment[0]) {
-      case "M":
-        if (open) contours.push({ start, curves, closed: false })
-        start = at = segment[1]
-        curves = []
-        open = true
-        continue
-      case "Z":
-        curves.push(Curves.line(at, start))
-        contours.push({ start, curves, closed: true })
-        at = start
-        curves = []
-        open = false
-        continue
-      case "L":
-        curve = Curves.line(at, segment[1])
-        break
-      case "Q":
-        curve = Curves.quadratic(at, segment[1], segment[2])
-        break
-      case "C":
-        curve = Curves.cubic(at, segment[1], segment[2], segment[3])
-        break
-      case "A":
-        curve = Curves.ellipticalArc(at, segment[6], {
-          radiusX: segment[1],
-          radiusY: segment[2],
-          rotation: segment[3],
-          large: segment[4] === 1,
-          clockwise: segment[5] === 1,
-        })
-        break
-    }
-    if (curve === undefined) continue
-    curves.push(curve)
-    at = curve.end
-    open = true
+/** Freeze commands whose arrays and points are owned by the path. */
+const freeze = (commands: Commands): Commands => {
+  for (const command of commands) {
+    for (const value of command) if (typeof value === "object") Object.freeze(value)
+    Object.freeze(command)
   }
-  if (open) contours.push({ start, curves, closed: false })
-  return contours
+  return Object.freeze(commands)
 }
 
-const contourCommands = ({ curves, closed }: Contour): Array<Commands.Command> => {
+const contourCommands = ({ curves, closed }: Contour): Array<Command> => {
   // Represent the last line of a closed contour by Z so its join stays closed.
-  const commands = (closed ? curves.slice(0, -1) : curves).map(Curves.command)
+  const commands = (closed ? curves.slice(0, -1) : curves).map(Measure.command)
   if (closed) commands.push(["Z"])
   return commands
 }
 
 const measure = (
   contours: ReadonlyArray<Contour>,
-  source?: { readonly svg?: string; readonly commands: Commands.Commands },
+  source?: { readonly svg?: string; readonly commands: Commands },
 ): Geometry | undefined => {
   const first = contours[0]
-  if (first === undefined) return undefined
+  const bounds = Curves.bounds(contours)
+  if (first === undefined || bounds === undefined) return undefined
   let distance = 0
   let last: MeasuredCurve | undefined
   const moving: Array<MeasuredCurve> = []
@@ -102,7 +59,7 @@ const measure = (
     const from = distance
     const curves: Array<MeasuredCurve> = []
     for (const curve of contour.curves) {
-      const length = Curves.length(curve)
+      const length = Measure.length(curve)
       const next = distance + length
       if (!Number.isFinite(next)) return undefined
       const entry = { curve, length, from: distance, to: next }
@@ -116,15 +73,16 @@ const measure = (
     measured.push({ contour, curves, from, to: distance })
   }
   if (last === undefined) return undefined
-  const commands = Commands.freeze(
+  const commands = freeze(
     source?.commands ?? [
       ["M", first.start],
       ...contourCommands(first),
-      ...contours.slice(1).flatMap((contour): Commands.Commands => [["M", contour.start], ...contourCommands(contour)]),
+      ...contours.slice(1).flatMap((contour): Commands => [["M", contour.start], ...contourCommands(contour)]),
     ],
   )
   return {
-    svg: source?.svg ?? Commands.write(commands),
+    bounds,
+    svg: source?.svg ?? writeCommands(commands),
     commands,
     length: distance,
     contours: measured,
@@ -133,30 +91,12 @@ const measure = (
   }
 }
 
-export const read = (commands: Commands.Commands, svg?: string): Geometry | undefined =>
-  measure(readContours(commands), { commands, ...(svg === undefined ? {} : { svg }) })
+export const read = (commands: Commands, svg?: string): Geometry | undefined =>
+  measure(Curves.readContours(commands), { commands, ...(svg === undefined ? {} : { svg }) })
 
 export const at = (path: Geometry, distance: number) => {
   const { curve, from, length, to } = path.curves.find((curve) => curve.to >= distance) ?? path.last
-  return { curve, t: distance === to ? 1 : Curves.parameter(curve, distance - from, length) }
-}
-
-export const bounds = (path: Geometry) => {
-  let left = Infinity
-  let top = Infinity
-  let right = -Infinity
-  let bottom = -Infinity
-  for (const { curves } of path.contours) {
-    for (const { curve } of curves) {
-      for (const { x, y } of Curves.extrema(curve)) {
-        left = Math.min(left, x)
-        top = Math.min(top, y)
-        right = Math.max(right, x)
-        bottom = Math.max(bottom, y)
-      }
-    }
-  }
-  return { x: left, y: top, width: right - left, height: bottom - top }
+  return { curve, t: distance === to ? 1 : Measure.parameter(curve, distance - from, length) }
 }
 
 const subdivisions = (operation: string, parameter: string, spacing: number) => {
@@ -190,7 +130,7 @@ export const resample = (path: Geometry, maxSpacing: number) => {
         entry = curves[++index]
       }
       if (entry !== undefined) {
-        const t = Curves.parameter(entry.curve, distance - traveled, entry.length)
+        const t = Measure.parameter(entry.curve, distance - traveled, entry.length)
         points.push({ ...Curves.position(entry.curve, t) })
       }
     }
@@ -221,7 +161,7 @@ export const warp = (path: Geometry, mapPoint: (point: Curves.Point) => Curves.P
       for (let i = 1; i <= count; i++) {
         const to =
           i < count
-            ? map(Curves.position(curve, Curves.parameter(curve, length * (i / count), length)))
+            ? map(Curves.position(curve, Measure.parameter(curve, length * (i / count), length)))
             : contour.closed && index === curves.length - 1
               ? start
               : map(curve.end)
@@ -242,9 +182,9 @@ const part = (entry: MeasuredCurve, from: number, to: number): Curves.Curve | un
   const lo = Math.max(from, entry.from)
   const hi = Math.min(to, entry.to)
   if (hi <= lo) return undefined
-  const start = Curves.parameter(entry.curve, lo - entry.from, entry.length)
-  const end = hi === entry.to ? 1 : Curves.parameter(entry.curve, hi - entry.from, entry.length)
-  return end > start ? Curves.slice(entry.curve, start, end) : undefined
+  const start = Measure.parameter(entry.curve, lo - entry.from, entry.length)
+  const end = hi === entry.to ? 1 : Measure.parameter(entry.curve, hi - entry.from, entry.length)
+  return end > start ? Measure.slice(entry.curve, start, end) : undefined
 }
 
 export const trim = (path: Geometry, from: number, to: number): Geometry | undefined => {

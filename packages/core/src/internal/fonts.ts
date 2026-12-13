@@ -1,3 +1,4 @@
+import * as Context from "effect/Context"
 import * as Effect from "effect/Effect"
 import * as FileSystem from "effect/FileSystem"
 import * as Path from "effect/Path"
@@ -147,3 +148,9 @@ export const google = Effect.fnUntraced(function* (asset: string, face: GoogleFa
   }).pipe(Effect.mapError(failed(url)))
   return file
 })
+
+// Prepared drawers share the film's live font table. A later frame may add another face.
+export const Faces = Context.Reference<ReadonlyArray<{ readonly name: string; readonly bytes: Uint8Array }>>(
+  "corte/Assets/Faces",
+  { defaultValue: () => [] },
+)

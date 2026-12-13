@@ -6,8 +6,8 @@ import * as Path from "effect/Path"
 import * as RpcClient from "effect/rpc/RpcClient"
 import * as RpcWorker from "effect/rpc/RpcWorker"
 import * as BunWorker from "@effect/platform-bun/BunWorker"
-import * as MovieInternal from "@corte/core/internal/movie"
-import * as SourceThreads from "@corte/core/internal/source-threads"
+import * as MovieInternal from "../movie.ts"
+import * as SourceThreads from "../source-threads.ts"
 import { Drawing, FilmUrl, type KeptReason, NotHere } from "./drawing.ts"
 
 // A render draws its sources on threads, one frame's source on each, as many as frames are drawn
@@ -17,7 +17,9 @@ import { Drawing, FilmUrl, type KeptReason, NotHere } from "./drawing.ts"
 // sources starts none.
 
 // Bun's web `Worker`, which `BunWorker` drives: the workspace's types are Node's, which don't have it.
-declare const Worker: new (url: URL) => { readonly terminate: () => void }
+declare const Worker: typeof globalThis extends { Worker: infer Constructor }
+  ? Constructor
+  : new (url: URL) => { readonly terminate: () => void }
 
 // The worker, from its source: a sibling of this module, built or not.
 const workerUrl = new URL(`./source-worker.${import.meta.url.endsWith(".ts") ? "ts" : "js"}`, import.meta.url)

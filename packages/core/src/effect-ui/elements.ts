@@ -1,5 +1,4 @@
 import * as Deform from "../deform.ts"
-import type * as Camera from "../camera.ts"
 import { definition } from "../internal/deformation.ts"
 import * as Result from "effect/Result"
 import * as Repetition from "./instances.ts"
@@ -336,7 +335,15 @@ class Holder<Msg, R = never, Tag extends string = DrawingTag | "mask"> extends V
   }
 }
 
-type FramingInput = [target: Scene.FrameTarget | Scene.Framing] | [plan: Camera.Plan, now: Now]
+// A view only needs the framing at this instant. The plan owns how to get there.
+interface FramingSource {
+  readonly sample: (now: Now) => Result.Result<Scene.Framing, { readonly message: string }>
+}
+// A target is untagged. A sampled Hold or Move puts its targets inside the sample.
+type CameraFrame =
+  | (Scene.FrameTarget & { readonly _tag?: never })
+  | (Scene.Framing & Partial<Record<keyof Scene.FrameTarget, never>>)
+type FramingInput = [target: CameraFrame] | [plan: FramingSource, now: Now]
 type CameraStyle = Omit<EffectsInput, "clip">
 
 class CameraBuilder<Msg, R = never> extends Holder<Msg, R> {
@@ -352,7 +359,11 @@ class CameraBuilder<Msg, R = never> extends Holder<Msg, R> {
   style(style: CameraStyle): this {
     return merge(this, style)
   }
-  /** Fit a target, draw a sampled framing, or sample a plan with the view’s clock. */
+  /**
+   * Fit a target, draw a sampled framing, or sample a plan with the view’s clock.
+   * A failed sample reports its message on the view. Call the plan's sample method
+   * directly to handle its typed error before drawing.
+   */
   frame(...input: FramingInput): this {
     if (input.length === 1) {
       const [target] = input
@@ -620,7 +631,7 @@ class Ellipse<Msg, R = never> extends Leaf<Msg, R, ShapeStyleInput> {
  * (0, 0) to its outline's far edges; with one, it's stretched to its box.
  */
 type PathStyle = EffectsInput & Input<typeof Scene.PathStyle>
-type PathPoint = Scene.PathCommands[0][1]
+type PathPoint = VectorPath.LinkedCommands[0][1]
 
 class Path<Msg, R = never> extends Leaf<Msg, R, PathStyle> {
   declare readonly "~Tag"?: "path"
@@ -647,9 +658,9 @@ class LinkedPath<Msg, R = never> extends View.ElementBuilder<Msg, R> {
   declare readonly "~Tag"?: "linked-path"
   declare readonly "~With"?: LinkedPath<Msg, R | this["~Add"]>
   override readonly elementProps: Readonly<Record<string, unknown>>
-  private readonly pathCommands: Scene.PathCommands
+  private readonly pathCommands: VectorPath.LinkedCommands
 
-  constructor(commands: Scene.PathCommands, props: Readonly<Record<string, unknown>>) {
+  constructor(commands: VectorPath.LinkedCommands, props: Readonly<Record<string, unknown>>) {
     super("linked-path")
     this.pathCommands = [...commands]
     this.elementProps = { ...props, pathCommands: this.pathCommands }
@@ -661,38 +672,38 @@ class LinkedPath<Msg, R = never> extends View.ElementBuilder<Msg, R> {
 
   /** Starts another contour at `to`. */
   moveTo(to: PathPoint): this {
-    return this.append([Scene.PathCommand.MoveTo(to)])
+    return this.append([VectorPath.moveTo(to)])
   }
 
   /** Draws a straight segment to `to`. */
   lineTo(to: PathPoint): this {
-    return this.append([Scene.PathCommand.LineTo(to)])
+    return this.append([VectorPath.lineTo(to)])
   }
 
   /** Draws a quadratic Bézier curve with one control point. */
-  quadraticTo(curve: Parameters<typeof Scene.PathCommand.QuadraticTo>[0]): this {
-    return this.append([Scene.PathCommand.QuadraticTo(curve)])
+  quadraticTo(curve: Parameters<typeof VectorPath.quadraticTo>[0]): this {
+    return this.append([VectorPath.quadraticTo(curve)])
   }
 
   /** Draws a cubic Bézier curve with one control point at each end. */
-  cubicTo(curve: Parameters<typeof Scene.PathCommand.CubicTo>[0]): this {
-    return this.append([Scene.PathCommand.CubicTo(curve)])
+  cubicTo(curve: Parameters<typeof VectorPath.cubicTo>[0]): this {
+    return this.append([VectorPath.cubicTo(curve)])
   }
 
   /** Draws an elliptical arc to the endpoint, in the parent group's coordinates. */
-  ellipticalArcTo(arc: Parameters<typeof Scene.PathCommand.EllipticalArcTo>[0]): this {
-    return this.append([Scene.PathCommand.EllipticalArcTo(arc)])
+  ellipticalArcTo(arc: Parameters<typeof VectorPath.ellipticalArcTo>[0]): this {
+    return this.append([VectorPath.ellipticalArcTo(arc)])
   }
 
   /** Closes the current contour and returns its current point to the start. */
   closePath(): this {
-    return this.append([Scene.PathCommand.ClosePath()])
+    return this.append([VectorPath.closePath()])
   }
 
-  /** Continues this path with `Scene.PathCommand` values. An empty list leaves it as it is. */
-  append(commands: ReadonlyArray<Scene.PathCommand>): this {
+  /** Continues this path with `Path.LinkedCommand` values. An empty list leaves it as it is. */
+  append(commands: ReadonlyArray<VectorPath.LinkedCommand>): this {
     if (commands.length === 0) return this
-    const pathCommands: Scene.PathCommands = [...this.pathCommands, ...commands]
+    const pathCommands: VectorPath.LinkedCommands = [...this.pathCommands, ...commands]
     return Object.assign(this.prop("pathCommands", pathCommands), { pathCommands })
   }
 
@@ -729,9 +740,9 @@ class PathStart<Msg> extends View.ElementBuilder<Msg> {
     return this.source(path)
   }
   moveTo(to: PathPoint): LinkedPath<Msg> {
-    return this.commands([Scene.PathCommand.MoveTo(to)])
+    return this.commands([VectorPath.moveTo(to)])
   }
-  commands(commands: Scene.PathCommands): LinkedPath<Msg> {
+  commands(commands: VectorPath.LinkedCommands): LinkedPath<Msg> {
     const path = View.withFields(new LinkedPath<Msg>(commands, this.elementProps), { elementKey: this.elementKey })
     return this.elementProps["corte/tiles"] === undefined ? path : path.forward((node) => attachTiles(node))
   }
@@ -762,8 +773,8 @@ interface PathChoices<Msg, R = never> {
   d(path: string): Path<Msg, R>
   /** Starts a path in the parent group's coordinates after layout, taking no space in its layout. */
   moveTo(to: PathPoint): LinkedPath<Msg, R>
-  /** Draws a complete `Scene.PathCommands` list, starting with a move, after layout. */
-  commands(commands: Scene.PathCommands): LinkedPath<Msg, R>
+  /** Draws a complete `Path.LinkedCommands` list, starting with a move, after layout. */
+  commands(commands: VectorPath.LinkedCommands): LinkedPath<Msg, R>
   /** Identifies the box of a fitted SVG path. */
   id(id: string): PathWithoutSource<Msg, R>
   /** Places a fitted SVG path in a box. */
@@ -1016,6 +1027,7 @@ class VideoClip<Msg, R = never> extends View.ElementBuilder<Msg, R> {
    * A clip of a nest draws the nest's frame at that time, clipped to its canvas and fitted into
    * the box as `.style({ fit, opacity })` say; it's drawn as shapes, so `sampling` doesn't apply.
    */
+  clip(clip: Clip, now: Now): this & GivenByClip
   clip(clip: Clip, now: Now): this {
     // The clip gives the video, by the name `Footage.play` found it under: a file an earlier
     // `source` asked for is no longer what's drawn, so it's no longer what's checked.
@@ -1073,23 +1085,11 @@ type TextureRequirements<X> = X extends unknown
 type InputsOf<K extends string, X> = X & { [N in InputKeys<X>]?: N extends K ? unknown : never }
 
 // Keep source generic. Needs maps single-argument setters and would erase the input names.
-interface PixelsStart<Msg> {
+interface PixelsStart<Msg> extends Pick<PixelsBuilder<Msg>, "source"> {
   key(key: string): this
   id(id: string): this
   geometry(geometry: GeometryInput): this
   style(style: EffectsInput & Input<typeof Scene.PixelsStyle>): this
-  /**
-   * Draws the source with a drawing for each named input. Give repeated instances
-   * of a source with the same inputs in one view distinct keys with `.key(...)`.
-   */
-  source<K extends string, const X extends { readonly [N in keyof X]: Texture<Msg, unknown> } = Record<never, never>>(
-    call: Pixel.SourceCall<K>,
-    ...args: [K] extends [never]
-      ? []
-      : string extends K
-        ? [inputs?: InputsOf<NoInfer<K>, X>]
-        : [inputs: InputsOf<NoInfer<K>, X> & Record<NoInfer<K>, unknown>]
-  ): Pixels<Msg, TextureRequirements<X>>
 }
 
 interface BatchStyle {
@@ -1164,6 +1164,18 @@ class Pixels<Msg, R = never> extends Textured<Msg, R> {
 }
 
 class PixelsBuilder<Msg> extends Pixels<Msg> {
+  /**
+   * Draws the source with a drawing for each named input. Give repeated instances
+   * of a source with the same inputs in one view distinct keys with `.key(...)`.
+   */
+  source<K extends string, const X extends { readonly [N in keyof X]: Texture<Msg, unknown> } = Record<never, never>>(
+    call: Pixel.SourceCall<K>,
+    ...args: [K] extends [never]
+      ? []
+      : string extends K
+        ? [inputs?: InputsOf<NoInfer<K>, X>]
+        : [inputs: InputsOf<NoInfer<K>, X> & Record<NoInfer<K>, unknown>]
+  ): Pixels<Msg, TextureRequirements<X>>
   source<K extends string>(call: Pixel.SourceCall<K>, inputs: Readonly<Record<string, Texture<Msg, unknown>>> = {}) {
     const node = merge(this, call).prop("corte/bindings", new Sources.Bindings([call[Sources.Owner]]))
     return withInputs(node, call.source, inputs)
@@ -1171,19 +1183,21 @@ class PixelsBuilder<Msg> extends Pixels<Msg> {
 }
 
 interface SpaceTag<Msg> {
-  /** A spatial world, with a video drawing for each of its catalog's inputs. */
+  /** A spatial world, with a video drawing for each Space.input used in its tree. */
   <
-    T extends Spatial.Catalog,
+    I extends Spatial.Feed,
     R,
     Clock extends boolean,
     const X extends { readonly [N in keyof X]: Texture<Msg, unknown> } = Record<never, never>,
   >(
-    world: Spatial.Entry<T, "world", R, Clock>,
-    ...args: [keyof T["inputs"]] extends [never]
+    world: Spatial.Entry<I, "world", R, Clock>,
+    ...args: [I] extends [never]
       ? []
-      : string extends keyof T["inputs"]
-        ? [inputs?: X]
-        : [inputs: InputsOf<keyof NoInfer<T>["inputs"] & string, X> & Record<keyof NoInfer<T>["inputs"], unknown>]
+      : [
+          inputs: ({ dynamic: true } extends I ? X : InputsOf<NoInfer<Spatial.Keys<I>>, X>) &
+            Record<NoInfer<Spatial.Keys<I>>, unknown> &
+            Record<NoInfer<Spatial.Conflicts<I>>, never>,
+        ]
   ): SpaceDrawing<Msg, R | TextureRequirements<X>, Clock>
 }
 
@@ -1204,8 +1218,8 @@ class SpacePicture<Msg, R = never> extends Pixels<Msg, R> {
 // Each call binds one world and its named drawings. The returned builder holds the
 // video layout and exposure, including properties chained after the call.
 class SpaceBuilder<Msg> extends SpacePicture<Msg> {
-  children<T extends Spatial.Catalog, R>(
-    world: Spatial.Entry<T, "world", R, boolean>,
+  children<I extends Spatial.Feed, R>(
+    world: Spatial.Entry<I, "world", R, boolean>,
     inputs: Readonly<Record<string, Texture<Msg, unknown>>> = {},
   ) {
     const binding = world[Spatial.owner]
@@ -1296,30 +1310,53 @@ export interface Elements extends View.Elements {
   readonly Host: never
 }
 
-const vocabulary: View.Vocabulary<Elements> = {
+const vocabulary: View.Vocabulary<Elements> & { readonly tags: Tags<never> } = {
   name,
   tags: {
-    camera: new CameraBuilder("camera").geometry({ width: "fill", height: "fill" }),
-    group: View.shorthand(new Group("group")),
-    layer: View.shorthand(new Layer("layer")),
-    mask: View.shorthand(new Mask("mask")),
-    rect: new Rect("rect"),
-    ellipse: new Ellipse("ellipse"),
-    path: new PathStart("path"),
-    label: new Label("text"),
-    span: new Span("tspan"),
-    image: new Image("image"),
-    video: new VideoClip("video"),
+    camera: new CameraBuilder<never>("camera").geometry({ width: "fill", height: "fill" }),
+    group: View.shorthand(new Group<never>("group")),
+    layer: View.shorthand(new Layer<never>("layer")),
+    mask: View.shorthand(new Mask<never>("mask")),
+    rect: new Rect<never>("rect"),
+    ellipse: new Ellipse<never>("ellipse"),
+    path: new PathStart<never>("path"),
+    label: new Label<never>("text"),
+    span: new Span<never>("tspan"),
+    image: new Image<never>("image"),
+    video: new VideoClip<never>("video"),
     instances: Repetition.builder<DrawnInput<never, unknown>, Instances<never>>(
       new Instances<never>("instances").forward(Repetition.finish),
       (child) => child,
     ),
-    pixels: new PixelsBuilder("pixels"),
-    space: View.shorthand(new SpaceBuilder("space")),
-    pattern: new PatternBuilder(),
-  },
+    pixels: new PixelsBuilder<never>("pixels"),
+    space: View.shorthand(new SpaceBuilder<never>("space")),
+    pattern: new PatternBuilder<never>(),
+  } satisfies Tags<never>,
   textParents,
 }
+
+/**
+ * The drawing builders on `h`, available outside a view. Styling a drawing leaves
+ * the original unchanged, so views can reuse it independently. Use the view's
+ * `h` for props, shared reads, slots and instance IDs.
+ *
+ * ```ts
+ * import { Video } from "corte-video"
+ *
+ * const dot = Video.tags.ellipse.geometry({ width: 12, height: 12 })
+ *
+ * export const Lights = Video.view({
+ *   name: "Lights",
+ *   view: (h) => h.group.row({ gap: 4 }).children(
+ *     dot.style({ fill: "#E74C3C" }),
+ *     dot.style({ fill: "#27AE60" }),
+ *   ),
+ * })
+ * ```
+ *
+ * @category views
+ */
+export const tags: Tags<never> = vocabulary.tags
 
 /**
  * Defines a video component with a Model and messages, such as one that replays recorded edits.

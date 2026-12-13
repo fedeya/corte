@@ -192,7 +192,7 @@ it.effect.skipIf(!spaceReady)(
   "tells a world that doesn't decode what's wrong with it as a world, not that it lacks exposures",
   () =>
     Effect.gen(function* () {
-      const bad: Space.World<Space.MeshName<typeof World>> = {
+      const bad: Space.World<keyof typeof meshes> = {
         camera: { position: [0, 0, 10], projection: { kind: "perspective", fov: 30 }, focus: { blur: -1 } },
         things: [],
       }

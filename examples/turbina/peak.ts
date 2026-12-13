@@ -1,5 +1,6 @@
 import { Easing, Animation, Cut, Moment, Space, Video } from "corte-video"
 import { Option, Schema } from "effect"
+import { Bungee } from "./fonts.ts"
 import { mill } from "./act1.ts"
 import { Fractal } from "./fractal.ts"
 import { beatNow, filmTime, full, into, PampaView, pulse, TripView, Vignette } from "./look.ts"
@@ -7,7 +8,7 @@ import { Skin } from "./skin.ts"
 import { Tele } from "./tele.ts"
 import { avance } from "./timeline.ts"
 import { acidSky, Bit, Manada, Muuu } from "./trip.ts"
-import { air, Pampa, type Entry, fenceAlong, groundAt, type Vec3, windmill } from "./world.ts"
+import { air, models, type Entry, fenceAlong, groundAt, type Vec3, windmill } from "./world.ts"
 
 // The peak. The windmill spins up until it's a turbine, the turbine says its name where it's heard,
 // and every look of the trip comes back a beat at a time, until the turbine swallows all of it, on
@@ -50,17 +51,20 @@ const turbineThings = (seconds: number, dropped: number, kick: number, time: num
   const spin = spinAt(seconds)
   const title = Animation.progress(dropped, { from: 0, to: 0.85 }, { easing: slam })
   const out: Array<Entry> = [
-    Pampa.mesh("turbine")
+    Space.tags
+      .mesh(models.turbine)
       .position(hub)
       .rotation([0, facing, spin * 1.3])
       .scale(Math.max(0.001, morph * 1.25))
       .material({ color: "#E9E4F2", roughness: 0.12, metalness: 1 }),
-    Pampa.mesh("cowl")
+    Space.tags
+      .mesh(models.cowl)
       .position(along(hub, front, -0.3))
       .rotation([0, facing, 0])
       .scale(Math.max(0.001, morph * 1.25))
       .material({ color: "#B9B2C8", roughness: 0.2, metalness: 1 }),
-    Pampa.mesh("ball")
+    Space.tags
+      .mesh(models.ball)
       .position(along(hub, front, 0.3))
       .scale(0.5 * morph)
       .shadow(false)
@@ -68,17 +72,15 @@ const turbineThings = (seconds: number, dropped: number, kick: number, time: num
   ]
   if (dropped >= 0) {
     out.push(
-      Pampa.group
+      Space.tags.group
         .position(along([hub[0], hub[1] - 1.55, hub[2]], front, 5.2))
         .rotation([4 * Math.sin(seconds / 0.3), facing + 4 * Math.sin(seconds * 2.3), 2 * Math.sin(seconds * 4.3)])
         .scale(Math.max(0.001, 1.35 * title * (1 + 0.06 * kick)))
         .children(
-          Pampa.mesh("title").material({
-            color: "#FFC93C",
-            roughness: 0.22,
-            metalness: 1,
-            emission: 0.08 + 0.35 * kick,
-          }),
+          Space.tags.text
+            .geometry({ font: Bungee, depth: 0.32, spacing: 0.02 })
+            .material({ color: "#FFC93C", roughness: 0.22, metalness: 1, emission: 0.08 + 0.35 * kick })
+            .children("TURBINA"),
         ),
     )
   }
@@ -96,7 +98,7 @@ const peakWorld = (seconds: number, dropped: number, kick: number, time: number,
     {
       bloom: { strength: 1.2, threshold: 0.79, radius: 40 },
       lights: Array.from({ length: 4 }, (_, index) =>
-        Pampa.pointLight
+        Space.tags.pointLight
           .position(along(along(hub, front, 3), side, (index - 1.5) * 4))
           .style({ color: `hsl(${index * 90 + time * 270} 100% 60%)`, intensity: 2 + 6 * kick, range: 14 }),
       ),
@@ -148,7 +150,7 @@ const cameraAt = (now: Video.Now, beats: number, kick: number, drop: Moment.Mome
   }
 }
 
-const Turbine = Pampa.view({
+const Turbine = Space.view({
   name: "Turbine",
   props: Schema.Struct({ drop: Moment.Moment, kick: Schema.Finite, time: Schema.Finite, camera: Space.Camera }),
   reads: { time: Video.Time },

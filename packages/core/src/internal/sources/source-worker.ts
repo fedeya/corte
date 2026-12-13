@@ -5,9 +5,9 @@ import * as RpcServer from "effect/rpc/RpcServer"
 import * as RpcWorker from "effect/rpc/RpcWorker"
 import * as BunRuntime from "@effect/platform-bun/BunRuntime"
 import * as BunWorkerRunner from "@effect/platform-bun/BunWorkerRunner"
-import * as Film from "@corte/core/Film"
-import type * as Pixels from "@corte/core/Pixels"
-import * as SourceThreads from "@corte/core/internal/source-threads"
+import * as Film from "../../film.ts"
+import type * as Pixels from "../../pixels.ts"
+import * as SourceThreads from "../source-threads.ts"
 import { Drawing, FilmUrl, NeedsData, NotHere } from "./drawing.ts"
 
 // A thread that draws a render's sources: it loads the film's module, finds the source it's asked

@@ -1,3 +1,4 @@
+import * as Steps from "../internal/path-command.ts"
 import * as Sheet from "./sheet.ts"
 import * as Framing from "./framing.ts"
 import type * as Scene from "../scene.ts"
@@ -426,17 +427,11 @@ export const resolve = (
     const entry = entries.get(node)
     if (entry?.placement?._tag === "LinkedPath") {
       const { path, where } = entry.placement
-      const commands = path.commands.map(([command, ...args]) => {
-        const parts = args.map((value) => {
-          if (typeof value === "number") return String(value)
-          const point = "x" in value ? value : pointOf(entry, value, where)
-          return point === undefined || point === collapsed ? undefined : `${point.x} ${point.y}`
-        })
-        return parts.some((part) => part === undefined) ? undefined : [command, ...parts].join(" ")
+      const d = Steps.write(path.commands, (ref) => {
+        const point = pointOf(entry, ref, where)
+        return point === collapsed ? undefined : point
       })
-      return commands.some((command) => command === undefined)
-        ? node
-        : keepSource(node, paint(path, commands.join(" ")))
+      return d === undefined ? node : keepSource(node, paint(path, d))
     }
     if (node._tag === "Group") return rewriteGroup(node)
     if ((node._tag === "Pixels" || node._tag === "Instances") && node.inputs !== undefined) {

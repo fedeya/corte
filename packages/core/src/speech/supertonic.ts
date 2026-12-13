@@ -3,7 +3,7 @@ import * as FileSystem from "effect/FileSystem"
 import * as Path from "effect/Path"
 import * as Schema from "effect/Schema"
 import * as Model from "./model.ts"
-import { SpeechError } from "./synthesizer.ts"
+import { SpeechError } from "./line.ts"
 
 // Supertonic 3 (Supertone Inc.): a 99M-parameter, 31-language speech model that runs on the CPU
 // through ONNX Runtime, at several times real time. The inference follows Supertone's own Node.js

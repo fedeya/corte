@@ -50,6 +50,17 @@ export const Card = Video.view({
 
 Calling `.style()` twice merges the two. Setting a key to `undefined` removes it, so a condition reads naturally: `.style({ stroke: selected ? ring : undefined })`.
 
+Use `Video.tags` to build a drawing once outside a view. It has the same drawing builders as `h`. Styling the shape in one view leaves it unchanged in the others. Use `h` inside the view for props, shared reads, slots and instance IDs.
+
+```ts
+import { Video } from "corte-video"
+
+const badge = Video.tags.rect.geometry({ width: 80, height: 24 }).style({ radius: 12 })
+
+export const Live = Video.view({ name: "Live", view: () => badge.style({ fill: "#E74C3C" }) })
+export const Standby = Video.view({ name: "Standby", view: () => badge.style({ fill: "#F1C40F" }) })
+```
+
 Text without a style is 16 pixels and black, as in CSS. The frame's ground is its root group's box: `h.group.style({ fill })` paints the whole frame behind what the group holds. Geometry must be finite numbers. Values that animation pushes slightly out of range, such as an opacity of 1.04 or a width of -0.0001, are clamped instead of rejected.
 
 ## Fills and strokes
@@ -215,7 +226,25 @@ Start a path with `h.path.moveTo(point)`. Each point is an absolute `{ x, y }` o
 
 Use `h.path.source(svgPathData)` for a path with its own layout box. Pass the value of the SVG `d` attribute, such as `"M 0 0 L 100 50"`. Existing calls to `.d()` use the same setter, and the last call to either method sets the outline. Use `.geometry()` and `.id()` before or after giving the path its source, and `.viewBox()` after it. Both path forms take `.key()` and `.style()` before or after their data.
 
-Use `Scene.PathCommand` to create steps from data. Pass `waypoints.map(Scene.PathCommand.LineTo)` to `.append()` to continue from the current point. For a complete `Scene.PathCommands` list, begin with `Scene.PathCommand.MoveTo(start)` and pass it to `h.path.commands(...)`. `Schema.Array(Scene.PathCommand)` can decode imported fragments before you append them.
+Use the same steps to draw a route and move a marker along it. Start with `Path.moveTo` and pass the list to `h.path.commands`. With numeric coordinates, `Path.fromCommands` can measure it before layout.
+
+```ts
+import { Result } from "effect"
+import { Path, Video } from "corte-video"
+
+const stops = [{ x: 100, y: 20 }, { x: 200, y: 80 }]
+const steps: Path.Commands = [Path.moveTo({ x: 20, y: 80 }), ...stops.map(Path.lineTo)]
+const route = Result.getOrThrow(Path.fromCommands(steps))
+
+const Route = (h: Video.H, progress: number) =>
+  h.group.geometry({ width: 220, height: 100 }).children(
+    h.path.commands(steps).style({ stroke: { paint: "#BCB1FF", width: 3 } }),
+    h.ellipse.geometry({ at: Path.sample(route, progress).position, anchor: "center", width: 12, height: 12 })
+      .style({ fill: "#FFFAED" }),
+  )
+```
+
+To extend an existing path, use `.append(stops.map(Path.lineTo))`. The same constructors accept references from `Video.ref`, even for a curve's control points. Those paths need layout before their coordinates are known. Use `Path.LinkedCommands` to decode a complete list with references or `Schema.Array(Path.LinkedCommand)` to decode a fragment. Arc radii must be nonnegative. A zero radius draws a line.
 
 ## Frame a drawing or a piece of footage
 
@@ -258,6 +287,8 @@ export const Command = Video.view({
 - `Camera.fixed({ left, top, right, bottom })` holds a rectangle in the camera's own layout coordinates. A drawing can move through it without moving the frame.
 
 Moves use `Video.Window` and ease in and out by default. Moves may touch; overlapping or out-of-order moves fail. During a move both targets must be inside the camera. Between moves only the held target must be there.
+
+Use `h.camera.frame(plan, now)` to sample the plan and report a failed move on the view. To handle a `Camera.MoveOrderError` yourself, call `plan.sample(now)` and pass the successful framing to `h.camera.frame(framing)`. A custom plan only needs a pure `sample(now)` method returning an Effect `Result` with a `Scene.Framing` on success and a `message` on failure.
 
 ### Direct the movement
 
@@ -358,7 +389,7 @@ const Lights = (h: Video.H, phase: number) => {
 }
 ```
 
-`Path.warp` joins the mapped points with straight segments. Decrease `maxSegmentLength` for a denser approximation. Bounds describe the outline before stroke or layout. A horizontal or vertical path can have a zero dimension, so pad that box before giving it to `.viewBox(...)`.
+`Path.warp` joins the mapped points with straight segments. Decrease `maxSegmentLength` for a denser approximation. Bounds describe the outline before stroke or layout. A move with no segment after it leaves the bounds and the gradient unchanged. A horizontal or vertical path can have a zero dimension, so pad that box before giving it to `.viewBox(...)`.
 
 ## Edit a path's commands
 
@@ -375,7 +406,7 @@ const Bend = (h: Video.H, drop: number) => {
   const updated = steps.map((command): Path.Command => {
     if (command[0] !== "C") return command
     const [, firstHandle, secondHandle, to] = command
-    return ["C", firstHandle, { ...secondHandle, y: secondHandle.y + drop }, to]
+    return Path.cubicTo({ control1: firstHandle, control2: { ...secondHandle, y: secondHandle.y + drop }, to })
   })
   const edited = Result.getOrThrow(Path.fromCommands(updated))
   return h.path.source(edited).geometry({ width: 280, height: 200 })
@@ -383,7 +414,7 @@ const Bend = (h: Video.H, drop: number) => {
 }
 ```
 
-The list begins with a move. Each step has a letter and its arguments, such as `["L", { x: 120, y: 50 }]`. A `Z` closes the current contour and a new `M` starts another. The returned list and its points are immutable. Imported shorthand expands into explicit control points. These coordinates belong to the path's artwork. Use `Scene.PathCommand` and `h.path.commands(...)` for paths whose points depend on other elements after layout.
+The list begins with a move. Each step has a letter and its arguments, such as `["L", { x: 120, y: 50 }]`. A `Z` closes the current contour and a new `M` starts another. The returned list and its points are immutable. Imported shorthand expands into explicit control points. These coordinates belong to the path's artwork. Pass the steps directly to `h.path.commands` to draw in the parent group's coordinates, or pass the measured path to `h.path.source` for a separate layout box.
 
 ## Cut and offset filled shapes
 

@@ -1,10 +1,10 @@
-import { Easing, Animation, Cut, Moment, type Space, Video } from "corte-video"
+import { Easing, Animation, Cut, Moment, Space, Video } from "corte-video"
 import { Schema } from "effect"
 import { landscape, missing } from "./act1.ts"
 import { beatNow, cream, filmTime, full, ink, magenta, PampaView, pulse, Vignette } from "./look.ts"
 import { Said, Walk } from "./script.ts"
 import { Skin, type Eyes } from "./skin.ts"
-import { air, cow, dusk, Pampa, type Entry, heading, type Vec3 } from "./world.ts"
+import { air, cow, dusk, models, type Entry, heading, type Vec3 } from "./world.ts"
 import { CrimsonItalic, Inter, Mono, Monoton } from "./fonts.ts"
 
 // Act three: the comedown. Dusk, the same spot, the same cow. A fox comes to ask. And then the
@@ -25,7 +25,8 @@ const foxAt = (now: Video.Now, walk: Moment.Range): Entry => {
   const position = lerp3(enter, stop, Animation.progress(now, walk, { easing: Easing.easeOut }))
   // Stopped, it turns to her.
   const turned = Animation.progress(now, { start: walk.end, length: "0.5 seconds" }, { easing: Easing.easeInOut })
-  return Pampa.mesh("fox")
+  return Space.tags
+    .mesh(models.fox)
     .position(position)
     .rotation([0, lerp(foxFacing(enter, stop), foxFacing(stop, [0, 0, 0]), turned), 0])
     .animation(
@@ -131,7 +132,7 @@ export const Bajon = Video.view({
       ),
       {
         rays: { strength: 0.5 },
-        lights: [Pampa.pointLight.position([-3, 2.2, 3.5]).style({ color: "#FFB88A", intensity: 1.6, range: 9 })],
+        lights: [Space.tags.pointLight.position([-3, 2.2, 3.5]).style({ color: "#FFB88A", intensity: 1.6, range: 9 })],
       },
     )
     return h.group(
@@ -159,7 +160,8 @@ const FinOutro = (h: Video.H, now: Video.Now, lunge: Moment.Moment, bite: Moment
   const look = Animation.progress(now, { start: "0.25 seconds", length: "0.7 seconds" }, { easing: Easing.easeInOut })
   const pounce = Animation.progress(now, { start: lunge, end: bite }, { easing: Easing.easeIn })
   const position = lerp3(stop, [cubeNearFox[0] - 0.25, 0, cubeNearFox[2] - 0.25], pounce)
-  const fox: Entry = Pampa.mesh("fox")
+  const fox: Entry = Space.tags
+    .mesh(models.fox)
     .position(position)
     .rotation([0, lerp(foxFacing(stop, [0, 0, 0]), foxFacing(stop, cubeNearFox), look), 0])
     .animation(lunged < 0 ? { clip: "Survey", time: now.age + 8.7 } : { clip: "Run", time: lunged })
@@ -184,7 +186,7 @@ const FinOutro = (h: Video.H, now: Video.Now, lunge: Moment.Moment, bite: Moment
     }),
     {
       bloom: { strength: 0.6, threshold: 0.89, radius: 24 },
-      lights: [Pampa.pointLight.position([3.4, 1.6, 0.2]).style({ color: "#FFB88A", intensity: 1.6, range: 8 })],
+      lights: [Space.tags.pointLight.position([3.4, 1.6, 0.2]).style({ color: "#FFB88A", intensity: 1.6, range: 8 })],
     },
   )
   return h.group(PampaView(h, world, { skin: Skin(h, { seconds: now.age }) }), Vignette(h, 0.5))

@@ -5,7 +5,7 @@ import { expectTypeOf } from "vitest"
 import { assets, defaultFont } from "../../../examples/hello-video/settings.ts"
 import { Assets, Film, Pixels, Replay, Video, VideoUI } from "corte-video"
 import * as Inspect from "../src/render/inspect.ts"
-import { Mono, services } from "../../../tests/support.ts"
+import { Mono, services, skia } from "../../../tests/support.ts"
 
 /** Every rect a value holds, in the order its JSON lists them: a scene's, its textures' included. */
 const rectsOf = (value: unknown): ReadonlyArray<{ readonly width: unknown; readonly height: unknown }> => {
@@ -29,6 +29,24 @@ const ProbeMessage = UiSchema.TaggedEnum({ ReadiedChild: {}, ReceivedSubscriptio
 const ProbeModel = Schema.Struct({ ready: Schema.Boolean, subscribed: Schema.Boolean })
 const CommandPhase = Schema.Literals(["init", "update"])
 const viewport = { width: 32, height: 32 }
+
+it.effect("reuses a static drawing across views without sharing style changes", () =>
+  Effect.gen(function* () {
+    expectTypeOf(Video.tags).toEqualTypeOf<View.Tags<Video.Elements, never>>()
+    const tile = Video.tags.rect.geometry({ width: 16, height: 16 })
+    const red = tile.style({ fill: "#FF0000" })
+    const blue = tile.style({ fill: "#0000FF" })
+    const Pair = Video.view({ name: "Pair", view: (h) => h.group.row().children(red, blue) })
+    const Single = Video.view({ name: "Single", view: () => Video.tags.group(red) })
+
+    const { look } = yield* skia()
+    const pair = yield* look((yield* VideoUI.prerender(Pair, {}, viewport)).scene)
+    const single = yield* look((yield* VideoUI.prerender(Single, {}, viewport)).scene)
+    expect(pair.at(8, 8)).toEqual([255, 0, 0])
+    expect(pair.at(24, 8)).toEqual([0, 0, 255])
+    expect(single.at(8, 8)).toEqual([255, 0, 0])
+  }).pipe(Effect.provide(services)),
+)
 
 it.effect("places optional slots through keyed components in export and preview", () =>
   Effect.gen(function* () {

@@ -2,7 +2,7 @@ import { Filters, Easing, Animation, Moment, Scene, Space, Video } from "corte-v
 import { Schema } from "effect"
 import { clamp01, cycle, Film, full, lerp, type Part, saidIn, Stamp, Vignette } from "./look.ts"
 import { Valley } from "./media.ts"
-import { Snow, Stage, type StageThing } from "./sources.ts"
+import { Snow, models, type StageThing } from "./sources.ts"
 import { height, width } from "./timeline.ts"
 import { Deco, Michroma } from "./fonts.ts"
 
@@ -208,22 +208,25 @@ export const Talkie: Part<typeof TalkieMarks.Type> = (h, now, ctx, marks) => {
         : []),
       h
         .space(
-          Stage.world
+          Space.tags.world
             .camera(camera)
             .environment({ light: { direction: [-0.8, 1.2, 1], ambient: 0.05 } })
             .children(
-              Stage.mesh("stand").position([0, 0, 0]).material({ color: "#6E6E6E" }),
-              Stage.mesh("capsule")
+              Space.tags.mesh(models.stand).position([0, 0, 0]).material({ color: "#6E6E6E" }),
+              Space.tags
+                .mesh(models.capsule)
                 .position([0, 3.05, 0])
                 .rotation([0, spin, 0])
                 .scale([1, 1, 0.78])
                 .material({ color: "#D9D9D9" }),
-              Stage.mesh("can")
+              Space.tags
+                .mesh(models.can)
                 .position([0, 3.65, 0])
                 .rotation([0, spin, 0])
                 .scale([0.9, 0.08, 0.72])
                 .material({ color: "#4A4A4A" }),
-              Stage.mesh("box")
+              Space.tags
+                .mesh(models.box)
                 .position([0, 3.0, 0])
                 .rotation([0, spin, 0])
                 .scale([1.08, 0.08, 0.12])
@@ -430,7 +433,8 @@ const Broadcast = (h: Video.H, now: Video.Now, marks: typeof TvMarks.Type) => {
     projection: { kind: "perspective", fov: 40 },
   }
   const craters: ReadonlyArray<StageThing> = Array.from({ length: 14 }, (_, index) =>
-    Stage.mesh("ball")
+    Space.tags
+      .mesh(models.ball)
       .position([(Animation.random(43, index, 0) - 0.5) * 24, -0.06, -Animation.random(43, index, 1) * 18 + 3])
       .scale([1 + Animation.random(43, index, 2) * 3, 0.22, 1 + Animation.random(43, index, 2) * 3])
       .material({ color: index % 2 === 0 ? "#9A9A9A" : "#6C6C6C" }),
@@ -441,39 +445,51 @@ const Broadcast = (h: Video.H, now: Video.Now, marks: typeof TvMarks.Type) => {
     [-1, 1],
     [-1, -1],
   ].flatMap(([x = 0, z = 0]): ReadonlyArray<StageThing> => [
-    Stage.mesh("can")
+    Space.tags
+      .mesh(models.can)
       .position([x * 1.05, 0.6, z * 1.05])
       .rotation([z * 18, 0, -x * 18])
       .scale([0.08, 1.3, 0.08])
       .material({ color: "#CFCFCF" }),
-    Stage.mesh("can")
+    Space.tags
+      .mesh(models.can)
       .position([x * 1.32, 0.03, z * 1.32])
       .scale([0.42, 0.06, 0.42])
       .material({ color: "#CFCFCF" }),
   ])
-  const world = Stage.world
+  const world = Space.tags.world
     .camera(camera)
     .environment({ light: { direction: [-1, 0.55, 0.5], ambient: 0.013 }, background: "#000000" })
     .children(
-      Stage.mesh("box").position([0, -0.05, -6]).scale([80, 0.1, 60]).material({ color: "#8E8E8E" }),
+      Space.tags.mesh(models.box).position([0, -0.05, -6]).scale([80, 0.1, 60]).material({ color: "#8E8E8E" }),
       ...craters,
-      Stage.mesh("octagon")
+      Space.tags
+        .mesh(models.octagon)
         .position([0, 1.15, 0])
         .rotation([0, 24, 0])
         .scale([2.2, 0.95, 2.2])
         .material({ color: "#C9C9C9" }),
-      Stage.mesh("box")
+      Space.tags
+        .mesh(models.box)
         .position([0, 1.95, 0])
         .rotation([0, 24, 0])
         .scale([1.15, 0.75, 1.05])
         .material({ color: "#E2E2E2" }),
-      Stage.mesh("ball").position([0.55, 2.55, 0.15]).scale([0.55, 0.14, 0.55]).material({ color: "#F0F0F0" }),
+      Space.tags
+        .mesh(models.ball)
+        .position([0.55, 2.55, 0.15])
+        .scale([0.55, 0.14, 0.55])
+        .material({ color: "#F0F0F0" }),
       ...legs,
-      Stage.mesh("can").position([-2.4, 1.0, 1.0]).scale([0.04, 2.0, 0.04]).material({ color: "#DADADA" }),
-      Stage.mesh("box").position([-1.95, 1.72, 1.0]).scale([0.9, 0.55, 0.03]).material({ color: "#F4F4F4" }),
-      Stage.mesh("ball").position([-1.3, 1.5, 1.7]).scale(0.42).material({ color: "#F6F6F6" }),
-      Stage.mesh("capsule").position([-1.3, 0.25, 1.7]).scale([0.6, 0.95, 0.5]).material({ color: "#EDEDED" }),
-      Stage.mesh("ball").position([7, 6.5, -22]).scale(4).material({ color: "#E0E0E0" }),
+      Space.tags.mesh(models.can).position([-2.4, 1.0, 1.0]).scale([0.04, 2.0, 0.04]).material({ color: "#DADADA" }),
+      Space.tags.mesh(models.box).position([-1.95, 1.72, 1.0]).scale([0.9, 0.55, 0.03]).material({ color: "#F4F4F4" }),
+      Space.tags.mesh(models.ball).position([-1.3, 1.5, 1.7]).scale(0.42).material({ color: "#F6F6F6" }),
+      Space.tags
+        .mesh(models.capsule)
+        .position([-1.3, 0.25, 1.7])
+        .scale([0.6, 0.95, 0.5])
+        .material({ color: "#EDEDED" }),
+      Space.tags.mesh(models.ball).position([7, 6.5, -22]).scale(4).material({ color: "#E0E0E0" }),
     )
   const scanlines = Array.from({ length: 96 }, (_, index) =>
     h.rect
