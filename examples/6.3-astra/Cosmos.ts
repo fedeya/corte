@@ -82,13 +82,12 @@ const Lens = Pixels.source("Orbit", {
     ex: Schema.Finite,
     ey: Schema.Finite,
     er: Schema.Finite,
-    stage: Schema.Finite,
   }),
   inputs: ["stars", "moon", "earth", "cities", "clouds", "horizon", "hand"],
   sksl: `
   uniform shader stars,moon,earth,cities,clouds,horizon,hand;
   uniform float2 canvasSize,starsSize,moonSize,earthSize,citiesSize,cloudsSize,horizonSize,handSize;
-  uniform float frame,mx,my,mr,ex,ey,er,stage;
+  uniform float frame,mx,my,mr,ex,ey,er;
   ${starMath}
   float noiseCloud(float2 d,float time){
     float2 q=d*7.+float2(time*.012,0.);
@@ -100,8 +99,7 @@ const Lens = Pixels.source("Orbit", {
     float leave=smoothstep(4217.,4246.,t);
     float2 glass=(uv-.5+float2(.012*sin(t*.025),.011*cos(t*.043)))*float2(2.18,2.02)/(1.+.72*leave+.19*(1.-smoothstep(3776.,3804.,t)));
     float ellipse=pow(pow(abs(glass.x),2.38)+pow(abs(glass.y),2.38),1./2.38);
-    float visor=smoothstep(2.,3.,stage);
-    float2 pt=(uv+(uv-.5)*.089*smoothstep(.72,.971,ellipse)*visor)*float2(480.,270.);
+    float2 pt=(uv+(uv-.5)*.089*smoothstep(.72,.971,ellipse))*float2(480.,270.);
     float2 a=(uv-.5)/1.12+.5;
     a.x+=.034*sin((t-3840.)*.015);
     float3 c=stars.eval((a*.72+float2(.26,.135))*starsSize).rgb*float3(1.35,1.11,1.08)+float3(.053,.054,.075);
@@ -140,18 +138,16 @@ const Lens = Pixels.source("Orbit", {
     float city=cities.eval(globe*citiesSize).r;
     float cloud=clouds.eval(globe*cloudsSize).r;
     float3 blue=float3(.044,.054,.089)+atlas*float3(.053,.077,.097)+.051*cloud;
-    blue=mix(atlas*(.17+.77*n.z),blue,smoothstep(.2,1.,stage));
-    city*=smoothstep(.68,1.,stage);
     float haze=0.;
     for(int j=0;j<6;j++){
       float theta=float(j)*1.0472;
       haze+=cities.eval(globe*citiesSize+float2(cos(theta),sin(theta))*3.).r/6.;
     }
-    blue+=float3(1.,.606,.309)*(pow(max(0.,city-.068),1.66)*2.38+haze*haze*.94*smoothstep(.68,1.,stage));
+    blue+=float3(1.,.606,.309)*(pow(max(0.,city-.068),1.66)*2.38+haze*haze*.94);
     float limb=abs(radius-1.);
     float fresnel=pow(max(0.,radius),4.);
     float sunlight=mix(.5-.49*d.x,.5+.49*d.x,smoothstep(4055.,4134.,t));
-    float light=clamp(sunlight-.17,0.,1.)*smoothstep(1.,2.,stage);
+    float light=clamp(sunlight-.17,0.,1.);
     blue+=float3(.086,.139,.274)*min(1.,fresnel)*light;
     blue+=float3(.27,.32,.47)*light*smoothstep(.74,.99,radius)*(.54*noiseCloud(d,t)+1.21*cloud);
     blue+=float3(.20,.29,.39)*smoothstep(.82,1.,radius)*max(0.,-d.y)*light;
@@ -184,13 +180,13 @@ const Lens = Pixels.source("Orbit", {
     float seams=pow(.5+.5*cos(48.*theta+.5),17.);
     rim+=metal*(.12+.35*seams)*exp(-abs(ri+.056)*158.);
     float catchlight=pow(.5+.5*cos(theta*19.+1.3),22.);
-    c+=visor*(.027+.098*seams+.143*catchlight)*metal*exp(-abs(ellipse-.875)*28.);
-    c+=visor*float3(.094,.138,.196)*exp(-abs(ellipse-.89)*24.);
-    c+=smoothstep(2.,3.,stage)*float3(.082,.057,.038)*exp(-abs(glass.x+.74-.14*glass.y)*22.);
-    c=mix(c,rim,smoothstep(.916,.962,ellipse)*visor);
-    c+=visor*float3(.23,.4,.51)*exp(-abs(ellipse-.949)*138.)*(.49+.48*sin(7.*theta));
+    c+=(.027+.098*seams+.143*catchlight)*metal*exp(-abs(ellipse-.875)*28.);
+    c+=float3(.094,.138,.196)*exp(-abs(ellipse-.89)*24.);
+    c+=float3(.082,.057,.038)*exp(-abs(glass.x+.74-.14*glass.y)*22.);
+    c=mix(c,rim,smoothstep(.916,.962,ellipse));
+    c+=float3(.23,.4,.51)*exp(-abs(ellipse-.949)*138.)*(.49+.48*sin(7.*theta));
     float lock=length((glass-float2(-.381,.952))*float2(.68,1.));
-    c=mix(c,float3(.033,.041,.055)+.12*exp(-abs(lock-.062)*91.),visor*(1.-smoothstep(.058,.074,lock)));
+    c=mix(c,float3(.033,.041,.055)+.12*exp(-abs(lock-.062)*91.),1.-smoothstep(.058,.074,lock));
     c+=.023*(grain-.5);
     return half4(c,1.);
   }`,
@@ -228,8 +224,7 @@ const Galaxy = Pixels.source("Galaxy", {
   }`,
 })
 
-export function cosmos(h: Video.H, t: number, end?: { readonly post: boolean; readonly stage?: number }) {
-  const stage = end?.stage ?? 3
+export function cosmos(h: Video.H, t: number, end?: { readonly post: boolean }) {
   const { group, box, photo, text, dot } = pen(h)
   const f = Math.round(t * 60)
   if (!end) {
@@ -414,7 +409,7 @@ export function cosmos(h: Video.H, t: number, end?: { readonly post: boolean; re
       f < 4270
         ? h.pixels
             .geometry(size)
-            .source(Lens.with({ frame: f, mx, my, mr, ex, ey, er, stage }), {
+            .source(Lens.with({ frame: f, mx, my, mr, ex, ey, er }), {
               stars: photo(art.sky),
               hand,
               horizon: cluster,

@@ -338,7 +338,7 @@ export function glove(h: Video.H, t: number, post: boolean) {
   return h.space(handView).geometry({ width: 600, height: 600 })
 }
 
-export function keys(h: Video.H, t: number, lesson: boolean, width = 1280, height = 720, close = false, teach = false) {
+export function keys(h: Video.H, t: number, lesson: boolean, width = 1280, height = 720, teach = false) {
   const { left, right, pressed } = performance(Math.round(t * 60), lesson)
   function lever(note: number) {
     const hit = pressed.get(note)
@@ -372,9 +372,9 @@ export function keys(h: Video.H, t: number, lesson: boolean, width = 1280, heigh
       .position([note * pitch, top, pivot])
   }
   const camera: Space.Camera = {
-    position: close ? [0.64, 1.36, 1.96] : lesson ? [1.06, 6.21, 2.32] : [0, 7, 0.95],
-    target: close ? [2.11, 0.239, 0.34] : [0.18, 0.06, lesson ? 0.59 : 0.29],
-    up: close ? [0, 1, 0] : lesson ? [0.51, 1, -1] : [0, 0, -1],
+    position: lesson ? [1.06, 6.21, 2.32] : [0, 7, 0.95],
+    target: [0.18, 0.06, lesson ? 0.59 : 0.29],
+    up: lesson ? [0.51, 1, -1] : [0, 0, -1],
     projection: { kind: "perspective", fov: lesson ? 32 : 33 },
   }
   const world = g.world

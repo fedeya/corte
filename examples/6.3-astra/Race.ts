@@ -117,11 +117,7 @@ export function drive(h: Video.H, f: number, view: View, post: boolean) {
                 0.27,
               ]
   const steer = back ? 3 * Math.sin(f * 0.061) : 0
-  const body = coupe(f, inside ? 0 : 1, undefined, cockpit, 0, !turntable).rotation([
-    0,
-    steer,
-    0.3 * Math.sin(f * 0.28),
-  ])
+  const body = coupe(f, inside ? 0 : 1, undefined, cockpit, !turntable).rotation([0, steer, 0.3 * Math.sin(f * 0.28)])
   const block = (x: number, y: number, z: number, w: number, d: number, l: number, color: string, emission = 0) =>
     g.box.geometry({ width: w, height: d, depth: l }).position([x, y, z]).material({ color, emission, unlit: true })
   const z0 = -((f * 0.66) % 12)
@@ -242,8 +238,8 @@ export function drive(h: Video.H, f: number, view: View, post: boolean) {
   const distant =
     cockpit || back
       ? [
-          coupe(f, 1, "#a1a5ab", false, 0, true).position([3.4, 0, rivalZ]),
-          coupe(f, 1, "#112332", false, 0, true).position([-1.36, 0, 33 + 0.04 * (f - 585)]),
+          coupe(f, 1, "#a1a5ab", false, true).position([3.4, 0, rivalZ]),
+          coupe(f, 1, "#112332", false, true).position([-1.36, 0, 33 + 0.04 * (f - 585)]),
         ]
       : []
   const world = g.world

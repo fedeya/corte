@@ -154,7 +154,7 @@ const lacquer = Space.shader("Clearcoat", {
     surface.emission+=sky*((0.25+0.72*sweep)*strip+0.087*edge+0.012*max(0.,r.y));
     surface.emission+=surface.color*(0.14+0.45*sweep)*max(0.0,r.y);`,
 })
-export function coupe(f: number, night: number, paint = "#770817", cabinView = false, separate = 0, rolling = false) {
+export function coupe(f: number, night: number, paint = "#770817", cabinView = false, rolling = false) {
   const red = { color: paint, metalness: 0.34, roughness: 0.235, coat: { strength: 1, roughness: 0.115 } }
   const enamel = (mesh: Space.Mesh) =>
     g
@@ -181,7 +181,7 @@ export function coupe(f: number, night: number, paint = "#770817", cabinView = f
         cylinder(0.049, 0.018, 0, 0, 0.197).material(red),
       )
       .rotation([0, side * 90, 0])
-      .position([side * (0.937 + 0.84 * separate), 0.394, z])
+      .position([side * 0.937, 0.394, z])
   const lamps = [-1, 1].map((side) =>
     g
       .group(
@@ -202,7 +202,7 @@ export function coupe(f: number, night: number, paint = "#770817", cabinView = f
             .material({ color: "#fff3cf", emission: 1.45 }),
         ),
       )
-      .position([side * 0.724, 0.688 + 0.26 * separate, 2.165 + 0.71 * separate]),
+      .position([side * 0.724, 0.688, 2.165]),
   )
   const cabinParts = cabinView
     ? []
@@ -260,9 +260,9 @@ export function coupe(f: number, night: number, paint = "#770817", cabinView = f
   return g.group(
     g.box.geometry({ width: 1.68, height: 0.19, depth: 4, radius: 0.052 }).position([0, 0.203, 0]).material(dark),
     enamel(hull),
-    enamel(hood).position([0, 0.5 * separate, 0.25 * separate]),
-    ...pontoons.map((panel, i) => enamel(panel).position([(2 * i - 1) * separate * 0.51, 0.24 * separate, 0])),
-    g.group(...cabinParts).position([0, 0.86 * separate, -0.21 * separate]),
+    enamel(hood),
+    ...pontoons.map(enamel),
+    ...cabinParts,
     g.box
       .geometry({ width: 1.56, height: 0.592, depth: 0.124, radius: 0.06 })
       .position([0, 0.521, -2.148])

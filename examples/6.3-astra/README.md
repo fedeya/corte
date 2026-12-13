@@ -6,15 +6,7 @@
 
 An independent reconstruction of OpenAI’s *GPT-6.3 Astra* launch film with [corte](../../README.md). The original guided the framing, motion and timing. Every shot renders from code and local artwork, without opening the original video or using frames or masks extracted from it.
 
-Move the camera and the scene still works. The coupe that races through the tunnel comes apart panel by panel in the studio. The same piano performance plays from above and from the edge of a key.
-
 [Render the film](#render-the-film) · [Explore the shots](#explore-the-shots) · [Compare camera passes](#what-the-camera-adds) · [Assets and credits](docs/production.md#assets-and-credits)
-
-## Behind the scenes
-
-![Animated breakdown: assembling the coupe, playing the piano, fitting the gripper and lighting Earth](docs/breakdown.webp)
-
-This 16-second [breakdown](Studio.ts) calls the same scene functions as the master. The preview runs at 10 fps. Render it at 60 fps to follow the fingertips through each release.
 
 ## Render the film
 
@@ -36,13 +28,9 @@ bun run corte render examples/6.3-astra/Astra.ts --shot Tunnel --output out/Tunn
 bun run corte render examples/6.3-astra/Turntable.ts --output out/Turntable.mp4
 ```
 
-Two more ways to inspect the animation:
+To inspect the tire spray at one-sixth speed, render the tracking shot at fractional frames:
 
 ```sh
-# Exploded bodywork, piano contact, gripper assembly and the layers of Earth
-bun run corte render examples/6.3-astra/Studio.ts --output out/Breakdown.mp4
-
-# Tire spray at one-sixth speed, sampled between the original frames
 bun run corte render examples/6.3-astra/Slow.ts --output out/Water.mp4
 ```
 

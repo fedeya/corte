@@ -344,7 +344,7 @@ export function piano(h: Video.H, t: number, post: boolean) {
             clip: "box",
             radius: 33 * (1 - show + end),
           })
-          .children(keys(h, t, true, 1280, 720, false, true)),
+          .children(keys(h, t, true, 1280, 720, true)),
     )
 }
 

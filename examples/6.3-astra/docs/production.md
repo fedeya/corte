@@ -2,7 +2,7 @@
 
 [← Astra](../README.md)
 
-## One performance, two views
+## Piano timing
 
 The edit runs at 60 fps. The main composition uses a 1280 × 720 design grid, scaled to 1920 × 1080. Shared timing curves, drawing helpers, fonts and texture bindings live in [art.ts](../art.ts).
 
@@ -20,7 +20,7 @@ The coupe stays near the origin while the road, lights and competitors move. [Ca
 
 [Bench.ts](../Bench.ts) builds the printed parts as hollow channels with ribs and turned mounting rings. The gripper motion is choreographed. The filament, brushed metal, bench top and view through the window use separate shaders.
 
-[Cosmos.ts](../Cosmos.ts) places the celestial bodies on a 480 × 270 tracking grid. The day map, clouds, night lights and atmospheric rim are separate inputs to the final view. Change `stage` in the last chapter of [Studio.ts](../Studio.ts) to inspect how they combine.
+[Cosmos.ts](../Cosmos.ts) places the celestial bodies on a 480 × 270 tracking grid. The day map, clouds, night lights and atmospheric rim are separate inputs to the final view.
 
 ## Soundtrack
 

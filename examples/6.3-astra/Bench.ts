@@ -118,15 +118,11 @@ function jaw(side: number, soft: boolean, opening: number, explode = 0, exchange
     )
     .position([side * (0.718 + opening), 0, 0])
 }
-export function assembly(h: Video.H, t: number, studio = false) {
+export function assembly(h: Video.H, t: number) {
   const open = 1 - smoothStep(t, 23.13, 24.25),
     spin = 37 * Math.sin((t - 23.45) * 2.77)
   const view = g.world
-    .camera({
-      position: [0, 1.42, 5.57],
-      target: [0, studio ? 0.68 : 1.12, 0],
-      projection: { kind: "perspective", fov: studio ? 27 : 24 },
-    })
+    .camera({ position: [0, 1.42, 5.57], target: [0, 1.12, 0], projection: { kind: "perspective", fov: 24 } })
     .environment({
       light: { direction: [-0.5, 1, 0.57], shadow: { softness: 0.042 } },
       sky: { kind: "panorama", panorama: art.studio, strength: 0.72, rotation: [0, 31, 0], shown: false },
@@ -441,7 +437,7 @@ function room(y: number) {
     disc(0, 2 + y, 0, 0.35, 0.14).material(graphite),
   )
 }
-export function bench(h: Video.H, t: number, post = true, w = 1280, d = 720) {
+export function bench(h: Video.H, t: number, post: boolean, w = 1280, d = 720) {
   const f = Math.round(t * 60)
   const real = f >= 1799,
     printing = real && f < 1897,
