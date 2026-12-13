@@ -38,7 +38,7 @@ const timeline: Cards.Timeline = {
       ],
     },
   ],
-  silences: [{ startFrame: 120, endFrame: 150, label: "1.00s" }],
+  dialogueGaps: [{ startFrame: 120, endFrame: 150, label: "1.00s" }],
   nests: ["phone"],
   warnings: [{ frame: 12, message: "Two sounds start on the same frame" }],
 }
@@ -338,7 +338,7 @@ describe("a command's card", () => {
         "music",
         "effects",
         "phone",
-        "silences",
+        "dialogue gaps",
         "1.00s",
       ]) {
         expect(text).toContain(word)

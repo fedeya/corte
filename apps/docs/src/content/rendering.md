@@ -30,6 +30,8 @@ Every command takes `--json` and then prints one JSON object on stdout: `ok` and
 
 In `corte timeline Film.ts --json`, each shot has a `startFrame` and an exclusive `endFrame`, just like sounds and overlays. To collect the last frame of each shot for a contact sheet, use `shots[].endFrame - 1`. At 10 fps a cut at 1.05 seconds gives the outgoing shot `endFrame: 10` and the incoming shot `startFrame: 10`. A fade can blend both pictures across that cut.
 
+`timeline --json` lists `dialogueGaps` between clips with the dialogue role, including recordings. Overlaps form one interval. A gap must contain at least one complete frame. The frame range covers those whole frames and the seconds span the time between clips. Each gap names the sources before and after it, with captions when available. Its `sources` list gives the other scheduled role and source pairs that overlap any part of the gap. An echo can still sound when that list is empty. Use `corte listen Film.ts --range 10:20` to measure the mix on those frames.
+
 Positions take a frame (`--at 45`), seconds (`--at 1.5s`) or a timecode (`--at 00:00:01:15`). `--range 4s:16s` renders part of a film, and `--silent` leaves the sound out. `--nest <name>` works on one of the film's nests on its own.
 
 For a warning inside a nest, the film reports the earliest placement that plays the affected instant, including trims and playback rates at every level. Use `corte timeline Film.ts --nest intro` to see all of that nest's warnings in local time, even those cut out of every placement.

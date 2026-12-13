@@ -87,7 +87,7 @@ Start `bunx corte preview Film.ts` in the background only when the user wants li
 
 | Command | Purpose |
 |---|---|
-| `timeline` | Shot/sound/line ranges, silences, timeline warnings |
+| `timeline` | Shot/sound/line ranges, gaps in scheduled dialogue, timeline warnings |
 | `check [--safe-area]` | Undeclared assets, build errors, overflows, missing glyphs, safe areas |
 | `strip --frames … \| --samples n` | Labeled contact sheet (up to 24 frames) |
 | `frame --at … [--focus View] [--measure]` | Single frame, zoomed crop, or build/raster profiling |
