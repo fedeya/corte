@@ -1,3 +1,4 @@
+import { WorkerUrl } from "@corte/core/internal/render-source"
 import * as Tiles from "@corte/core/internal/tiles"
 import { engineOf, layoutText, paddingOf, runMatrix } from "@corte/core/internal/text-lines"
 import { release } from "node:os"
@@ -913,7 +914,13 @@ const layerFor = (
       const device = yield* select(binding)
       return Context.make(Rasterizer, {
         prepare: (assets) => prepare(binding, assets, device.info._tag === "Gpu"),
-      }).pipe(Context.add(Device, device))
+      }).pipe(
+        Context.add(Device, device),
+        Context.add(
+          WorkerUrl,
+          new URL(`./render-worker.${import.meta.url.endsWith(".ts") ? "ts" : "js"}`, import.meta.url),
+        ),
+      )
     }),
   )
 

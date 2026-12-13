@@ -69,7 +69,7 @@ Once the frames are drawn, the slowest shot's slowest frame is drawn again alone
 
 A frame's costs are how long each part took it, waiting included while other frames are in flight, so they add up to more than the render took; compare them with each other. A slow shot with about one core busy waits on one thread, such as a pixel source drawn in TypeScript, which `--processes` speeds up. With `--processes`, a shot's `fps` and `coresBusy` are one process's, and the totals are the processes' added up.
 
-A pixel source or filter that takes a while is drawn on threads of its own, one for each frame drawn at once, with the data its `load` made sent to them once; `--json` counts its frames there in `sourcesOnThreads`, and names one a thread couldn't draw in `sourcesOnMainThread`, with its reason. Views run on one thread per process. When they're the bottleneck, `--processes 4` splits the frames among four processes and joins the parts without re-encoding. A GIF always renders in one process, since its palette comes from every frame.
+A pixel source or filter that takes a while is drawn on threads of its own, one for each frame drawn at once, with the data its `load` made sent to them once; `--json` counts its frames there in `sourcesOnThreads`, and names one a thread couldn't draw in `sourcesOnMainThread`, with its reason. Views run on one thread per process. When they're the bottleneck, `--processes 4` splits a file among four processes and joins the parts without re-encoding. Films with `Film.provide` keep their layers and scene functions in the original process and split encoding. A GIF always renders in one process, since its palette comes from every frame.
 
 ```sh
 corte render Film.ts --output film.mp4 --processes 4
@@ -89,7 +89,7 @@ What a frame draws from code, a source of pixels or 3D, and the video frames it 
 
 A SkSL filter can reuse frames when its shader, bound uniforms and reach all match. A JavaScript filter can read values captured by its drawing function. Verifying its output requires the pixels of the layer it read, so corte redraws those frames and re-encodes the affected stretches. Other stretches can still be reused.
 
-The movie is cut into stretches of one to six seconds, at each shot's start and where its frames' keys say, so that frames an edit moves keep their stretches; each stretch starts on a keyframe of its own, and is joined to the others without encoding it again, as `--processes` joins its parts. The frames are the ones a clean render draws, encoded the same way, though the file isn't a plain render's byte for byte. A GIF, whose palette comes from all its frames, and each part of a render in `--processes` reuse frames only.
+The movie is cut into stretches of one to six seconds, at each shot's start and where its frames' keys say, so that frames an edit moves keep their stretches; each stretch starts on a keyframe of its own, and is joined to the others without encoding it again, as `--processes` joins its parts. The frames are the ones a clean render draws, encoded the same way, though the file isn't a plain render's byte for byte. A GIF reuses frames only because its palette comes from all its frames. With `--processes`, each process can reuse encoded stretches within its share.
 
 `incremental` in `--json` counts the frames reused (`rasterizationsAvoided`), in stretches joined as kept (`segments.framesReused`) or read back (`hits`), and those drawn (`misses`), of them the ones whose sources, filters or videos changed (`changed`) and the ones not kept because a source or filter needs the rendered input (`unkept`); and says how big the cache is. It keeps 8 GiB of frames and 2 GiB of stretches, dropping those read longest ago; `CORTE_CACHE` moves it. An entry that can't be read, or doesn't check out, is made again. A first `--incremental` render costs about a tenth more than a plain one, writing what the next reuses: the 86 seconds of the Cuadro example, 3D, video and grain, render in 124 s, again unchanged in 9 s, and with one subtitle changed in 10 s.
 
@@ -167,7 +167,33 @@ BunRuntime.runMain(program)
 
 A 3D source opens its device on first use. A film with voices needs `Speech.layer()`.
 
-A render describes each frame in your program and draws and encodes it outside it: the film is cut into pieces of a few seconds, several are drawn and encoded at once, each by an FFmpeg of its own, and they're joined over the sound, mixed once. The pieces depend on the film alone, so every machine writes the same movie. `concurrency` says how many frames are in the works at once, one per core by default.
+A render describes each frame in your program and draws and encodes it outside it: the film is cut into pieces of a few seconds, several are drawn and encoded at once, each by an FFmpeg of its own, and they're joined over the sound, mixed once. To split the work, use the same options as the command.
+
+```ts
+import { BunRuntime, BunServices } from "@effect/platform-bun"
+import { Effect, Layer } from "effect"
+import { FetchHttpClient } from "effect/http"
+import { Movie, Skia, Speech } from "corte-video"
+
+const services = Layer.merge(Skia.layer, Speech.layer()).pipe(
+  Layer.provideMerge(Layer.merge(BunServices.layer, FetchHttpClient.layer)),
+)
+
+const program = Effect.gen(function* () {
+  const prepared = yield* Movie.open("./Title.ts", { input: { title: "Hola" } })
+  return yield* Movie.render(prepared, {
+    output: "title.mp4",
+    incremental: true,
+    processes: 4,
+  })
+}).pipe(Effect.scoped, Effect.provide(services))
+
+BunRuntime.runMain(program)
+```
+
+`Movie.open` loads a local module with a default `Film.entry`. It decodes the same JSON as `--input`. Use `Film.nestOf` to choose a nest. With Skia each process can reopen the file, check the edit and run its own scene code. Keep the module and its inputs stable for the render. A film prepared in memory or with `Film.provide` keeps its functions and services in the original process and splits encoding. A GIF uses one process. `concurrency` sets frames in flight per process. The default divides up to 16 cores among the processes.
+
+`incremental` uses the same cache as the command. A custom rasterizer needs a `Rasterizer.Device` with a cache key that identifies its output. For each completed frame `Drawn.origin` is `"drawn"`, `"frame"` for cached pixels, or `"segment"` for an encoded stretch. `Written` reports `processes`, `sceneProcesses` and, when enabled, `incremental.stats` and the space kept in `incremental.kept`.
 
 `Movie.streamRender` is the same render as a `Stream` of what it does, for a progress bar: `SoundMixed`, a `Drawn` for each frame as it's drawn, in no order, with how many are done, its average colour and now and then a thumbnail of it, and `Written` last, with how long the render took, its frames and its encoding. `Movie.render` is that stream run to its last word, which it returns.
 

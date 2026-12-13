@@ -5,7 +5,6 @@
   "type": "module",
   "exports": {
     ".": "./src/cli.ts",
-    "./source-worker": "./src/sources/source-worker.ts",
     "./terminal-worker": "./src/terminal/terminal-worker.ts"
   },
   "dependencies": {

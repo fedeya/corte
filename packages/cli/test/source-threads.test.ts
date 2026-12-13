@@ -3,7 +3,7 @@ import { fileURLToPath } from "node:url"
 import { Context, Effect, Layer, Schema } from "effect"
 import { BunServices } from "@effect/platform-bun"
 import * as CoreThreads from "../../core/src/internal/source-threads.ts"
-import * as SourceThreads from "../src/sources/threads.ts"
+import * as SourceThreads from "@corte/core/internal/source-pool"
 import { Pixels } from "corte-video"
 import { PrepareId, type Definition } from "../../core/src/internal/sources.ts"
 

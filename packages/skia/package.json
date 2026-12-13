@@ -5,6 +5,7 @@
   "type": "module",
   "exports": {
     ".": "./src/index.ts",
+    "./internal/render-worker": "./src/render-worker.ts",
     "./internal/draw-size": "./src/draw-size.ts"
   },
   "dependencies": {

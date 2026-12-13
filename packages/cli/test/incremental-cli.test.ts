@@ -169,6 +169,7 @@ describe("corte render --incremental", () => {
         expect(yield* render("first", ["--incremental"])).not.toEqual(expected)
         expect(yield* render("cached", ["--incremental", ...level])).toEqual(expected)
         expect(yield* render("workers", ["--processes", "2", ...level])).toEqual(expected)
+        expect(yield* render("both", ["--incremental", "--processes", "2", ...level])).toEqual(expected)
       }).pipe(Effect.scoped, Effect.provide(services)),
     120_000,
   )

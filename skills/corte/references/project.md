@@ -199,7 +199,10 @@ its frames every time.
 The movie is cut into stretches of one to six seconds, at each shot's start and where its frames
 say, so a stretch an edit moves is found again; each starts on a keyframe of its own. The frames are
 the ones a clean render draws, encoded the same way, but the file isn't a plain render's byte for
-byte. A GIF, and each part of a render in `--processes`, reuse frames only.
+byte. A GIF reuses frames only. With `--processes` each process can reuse segments in its share.
+For a program, use `Movie.render(prepared, { output, incremental: true, processes: 4 })`.
+`Movie.open(file)` prepares a file for parallel scene drawing with Skia. In-memory films and
+films with `Film.provide` keep their scene functions in the caller and split encoding.
 
 `incremental` in `--json` says how many frames were reused (`rasterizationsAvoided`): in stretches joined
 as they were kept (`segments.framesReused`) or read back (`hits`). It also says how many were drawn
