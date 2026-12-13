@@ -2,6 +2,7 @@ import * as Effect from "effect/Effect"
 import * as Predicate from "effect/Predicate"
 import type * as Renderer from "effect/ui/Renderer"
 import { isResource, type Resource } from "@corte/core/internal/space-engine"
+import type { PointBuffer } from "../engine/points.ts"
 import { drawingName } from "../engine/resources.ts"
 import { sameProgram } from "../shader.ts"
 import {
@@ -79,6 +80,7 @@ interface SurfaceDrawing {
 // One collection per h.space, shared across its shutter samples. Each drawing stays
 // with the node that supplied it so a bad input can name its author after decoding.
 export class WorldResources {
+  readonly clouds = new Map<string, PointBuffer>()
   private readonly resources = new Map<string, Resource>()
   private readonly drawn: Array<SurfaceDrawing> = []
   private readonly held = new Map<unknown, readonly [ElementNode, string]>()

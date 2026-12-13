@@ -161,6 +161,8 @@ impl<'a> Things<'a> {
 /// or not, and on both sides or one.
 pub(super) struct Batch {
     mesh: usize,
+    /// The exposure's column of points its cards are moved to, or -1.
+    points: i32,
     shader: usize,
     layer: u32,
     texture: i32,
@@ -176,7 +178,7 @@ pub(super) struct Batch {
 fn batches(instances: &[Instance], keep: impl Fn(u32) -> bool, ordered: bool) -> (Vec<Batch>, Vec<f32>) {
     let mut rows: Vec<&Instance> = instances.iter().filter(|row| keep(row.flags as u32)).collect();
     if !ordered {
-        let key = |row: &Instance| (row.shader, row.mesh, row.texture, row.normal_map, row.unlit as u32 / 2, row.flags as u32 & (MIRRORED | DOUBLE_SIDED));
+        let key = |row: &Instance| (row.shader, row.mesh, row.points, row.texture, row.normal_map, row.unlit as u32 / 2, row.flags as u32 & (MIRRORED | DOUBLE_SIDED));
         rows.sort_by(|a, b| key(a).partial_cmp(&key(b)).unwrap_or(std::cmp::Ordering::Equal));
     }
     let mut batches: Vec<Batch> = Vec::new();
@@ -184,15 +186,15 @@ fn batches(instances: &[Instance], keep: impl Fn(u32) -> bool, ordered: bool) ->
     for (index, row) in rows.iter().enumerate() {
         let shader = row.shader as usize;
         let layer = row.unlit as u32 / 2;
-        let (mesh, texture, normal_map) = (row.mesh as usize, row.texture as i32, row.normal_map as i32);
+        let (mesh, points, texture, normal_map) = (row.mesh as usize, row.points as i32, row.texture as i32, row.normal_map as i32);
         let (mirrored, double_sided) = (row.flags as u32 & MIRRORED != 0, row.flags as u32 & DOUBLE_SIDED != 0);
         data.extend_from_slice(&bytemuck::cast_slice::<Instance, f32>(std::slice::from_ref(*row))[INSTANCE_HEADER..]);
         // Each pane reads the accumulated image behind it. Even copies of one mesh
         // need separate draws so the next pane sees the preceding one.
         let transmits = ordered && row.optics < -1.5;
         match batches.last_mut() {
-            Some(last) if !transmits && !last.transmits && last.layer == layer && last.shader == shader && last.mesh == mesh && last.texture == texture && last.normal_map == normal_map && last.mirrored == mirrored && last.double_sided == double_sided => last.count += 1,
-            _ => batches.push(Batch { mesh, shader, layer, transmits, texture, normal_map, mirrored, double_sided, first: index as u32, count: 1 }),
+            Some(last) if !transmits && !last.transmits && last.layer == layer && last.shader == shader && last.mesh == mesh && last.points == points && last.texture == texture && last.normal_map == normal_map && last.mirrored == mirrored && last.double_sided == double_sided => last.count += 1,
+            _ => batches.push(Batch { mesh, points, shader, layer, transmits, texture, normal_map, mirrored, double_sided, first: index as u32, count: 1 }),
         }
     }
     (batches, data)
@@ -228,6 +230,8 @@ pub(super) struct Scene<'a> {
     materials: &'a [Material],
     frame_materials: &'a [Material],
     pub(super) sky: &'a SkyResources,
+    /// The surfaces of the exposure's clouds, by the column of points each draws.
+    clouds: Vec<(i32, wgpu::BindGroup)>,
     pub(super) palette: wgpu::Buffer,
     lights: wgpu::Buffer,
     spot_matrices: wgpu::Buffer,
@@ -256,11 +260,18 @@ impl View {
 }
 
 impl<'a> Scene<'a> {
-    pub(super) fn new(gpu: &'static Gpu, exposure: &'a Exposure, meshes: &'a [Mesh], materials: &'a [Material], frame_materials: &'a [Material], sky: &'a SkyResources, calls: &'a [Bound]) -> Self {
+    pub(super) fn new(gpu: &'static Gpu, exposure: &'a Exposure, meshes: &'a [Mesh], materials: &'a [Material], frame_materials: &'a [Material], sky: &'a SkyResources, calls: &'a [Bound], columns: &crate::attributes::Columns) -> Result<Self> {
         let device = &gpu.device;
         let (world, instances) = (&exposure.world, &exposure.instances);
+        let mut clouds: Vec<(i32, wgpu::BindGroup)> = Vec::new();
+        for row in instances {
+            let column = row.points as i32;
+            if column >= 0 && !clouds.iter().any(|(known, _)| *known == column) {
+                clouds.push((column, crate::store::cloud_group(gpu, columns.get(column as u32)?)));
+            }
+        }
         let spot_matrices: Vec<f32> = uniform::shadowed_spots(world).iter().flat_map(|matrix| matrix.iter().copied()).collect();
-        Scene {
+        Ok(Scene {
             gpu,
             world,
             meshes,
@@ -268,13 +279,14 @@ impl<'a> Scene<'a> {
             materials,
             frame_materials,
             sky,
+            clouds,
             palette: storage(device, "palette", bytemuck::cast_slice(&exposure.palette), 64),
             lights: storage(device, "lights", bytemuck::cast_slice(&uniform::lamps(world)), 64),
             spot_matrices: storage(device, "spot matrices", bytemuck::cast_slice(&spot_matrices), 64),
             casters: Instances::new(gpu, instances, |flags| flags & CASTS_SHADOW != 0, false),
             solids: Instances::new(gpu, instances, |flags| flags & CLEAR == 0, false),
             clears: Instances::new(gpu, instances, |flags| flags & CLEAR != 0, true),
-        }
+        })
     }
 
     /// The world seen as `frame` says, lit by the shadow maps cast into `shadows`.
@@ -369,7 +381,12 @@ impl<'a> Scene<'a> {
                 None => &self.material(batch.texture)?.group,
             };
             pass.set_bind_group(1, paint, &[]);
-            pass.set_bind_group(2, &mesh.surface, &[]);
+            let surface = if batch.points < 0 {
+                &mesh.surface
+            } else {
+                self.clouds.iter().find(|(column, _)| *column == batch.points).map(|(_, group)| group).ok_or_else(|| failure(format!("no column of points {}", batch.points)))?
+            };
+            pass.set_bind_group(2, surface, &[]);
             pass.set_bind_group(3, &self.material(batch.normal_map)?.group, &[]);
             pass.set_vertex_buffer(0, mesh.vertices.slice(..));
             pass.set_index_buffer(mesh.indices.slice(..), wgpu::IndexFormat::Uint32);

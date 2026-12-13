@@ -17,7 +17,7 @@ import {
 const Vector = Camera.fields.position
 const Positive = Schema.Finite.check(Schema.isGreaterThan(0))
 const NonNegative = Schema.Finite.check(Schema.isGreaterThanOrEqualTo(0))
-const [PlaneShape, SolidShape, SpriteShape, RibbonShape] = Shape.members
+const [PlaneShape, SolidShape, SpriteShape, RibbonShape, PointsShape] = Shape.members
 
 /**
  * Light from one direction, the way the sun's comes, plus `ambient` light from everywhere: from
@@ -136,6 +136,7 @@ const Sprite = Schema.Struct({
   up: Schema.optionalKey(Schema.Never),
 })
 const Ribbon = Schema.Struct({ ...facing, mesh: RibbonShape })
+const Points = Schema.Struct({ ...facing, mesh: PointsShape })
 const InlinePlane = Schema.Struct({ ...generated, mesh: PlaneShape })
 const InlineShape = Schema.Struct({ ...generated, mesh: SolidShape, deformation: Schema.optionalKey(Field) })
 
@@ -181,7 +182,7 @@ const InlineShape = Schema.Struct({ ...generated, mesh: SolidShape, deformation:
  *
  * @category worlds
  */
-export const Thing = Schema.Union([NamedThing, InlinePlane, InlineShape, Sprite, Ribbon])
+export const Thing = Schema.Union([NamedThing, InlinePlane, InlineShape, Sprite, Ribbon, Points])
 /**
  * One thing in a world drawn by a source whose meshes are `Names`: `Space.Thing<"cow" | "floor">`
  * names one of them, and any other name doesn't compile. Without `Names`, any name.
@@ -192,6 +193,7 @@ export type Thing<Names extends string = string> =
   | typeof InlineShape.Type
   | typeof Sprite.Type
   | typeof Ribbon.Type
+  | typeof Points.Type
 
 /**
  * One copy of a spatial subtree. Its position is relative to the enclosing group.

@@ -443,7 +443,7 @@ impl Stage {
         targets.attributes.update(gpu, &exposure.attributes)?;
         let outputs = gpu.passes.cameras.bind(world, targets)?;
         let calls = self.bind_shaders(gpu, world, &materials, frame_materials, &outputs, &targets.attributes)?;
-        let scene = Scene::new(gpu, exposure, &meshes, &materials, frame_materials, sky, &calls);
+        let scene = Scene::new(gpu, exposure, &meshes, &materials, frame_materials, sky, &calls, &targets.attributes)?;
         let frame = uniform::frame(world, picture, targets.size.width, targets.size.height, exposures);
         let view = scene.view(&frame, targets);
         let mut encoder = gpu.device.create_command_encoder(&wgpu::CommandEncoderDescriptor { label: Some("world") });

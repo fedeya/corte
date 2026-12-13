@@ -5,6 +5,9 @@ use std::sync::{Arc, OnceLock};
 
 use napi::bindgen_prelude::Result;
 
+use bytemuck::Zeroable;
+use wgpu::util::DeviceExt;
+
 use crate::failure;
 use crate::frame::Passes;
 use crate::sky;
@@ -32,6 +35,8 @@ pub(crate) const MSAA: u32 = 4;
 /// coat's roughness; and where it binds what it says of its glow and its alpha.
 pub(crate) const SURFACE_PICTURES: [u32; 4] = [0, 2, 3, 4];
 pub(crate) const SURFACE_UNIFORM: u32 = 5;
+/// Where a surface group binds the points a cloud's cards are moved to, eight floats a point.
+pub(crate) const SURFACE_POINTS: u32 = 6;
 
 /// The layouts of what the shaders bind that more than one pass, or a stage, binds by.
 pub(crate) struct Layouts {
@@ -68,6 +73,10 @@ pub(crate) struct Gpu {
     pub(crate) white: crate::store::Material,
     /// A texel of white, as numbers: what a mesh's surface binds where it has no picture.
     pub(crate) white_view: wgpu::TextureView,
+    /// What a mesh's surface binds for points when it draws none: one point of zeros.
+    pub(crate) no_points: wgpu::Buffer,
+    /// What a cloud's cards say of their own surface: no glow, and their picture's alpha covers.
+    pub(crate) cloud_surface: wgpu::Buffer,
     /// The sets of targets frames draw on, each frame on one of its own, so one frame's textures go
     /// up and another's pixels come back while the GPU draws a third.
     pub(crate) targets: Pool,
@@ -177,6 +186,7 @@ impl Layouts {
                     texture_entry(SURFACE_PICTURES[2], filtered, wgpu::TextureViewDimension::D2),
                     texture_entry(SURFACE_PICTURES[3], filtered, wgpu::TextureViewDimension::D2),
                     uniform_entry(SURFACE_UNIFORM, fragment),
+                    storage_entry(SURFACE_POINTS, wgpu::ShaderStages::VERTEX),
                 ],
             }),
             sky: device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor { label: Some("sky"), entries: &sky_entries(0) }),
@@ -245,6 +255,11 @@ impl Gpu {
         });
         let white_view = upload_texture(&device, &queue, &passes.mipmap, 1, 1, &[255, 255, 255, 255], Holds::Data);
         let white = material(&device, &layouts.material, &white_view, &smooth_sampler);
+        let no_points = device.create_buffer_init(&wgpu::util::BufferInitDescriptor { label: Some("no points"), contents: &[0; 32], usage: wgpu::BufferUsages::STORAGE });
+        let mut card = crate::layout::SurfaceUniform::zeroed();
+        card.cutoff = 0.5;
+        card.blends = 1.0;
+        let cloud_surface = device.create_buffer_init(&wgpu::util::BufferInitDescriptor { label: Some("cloud surface"), contents: bytemuck::bytes_of(&card), usage: wgpu::BufferUsages::UNIFORM });
         // Round the horizon the picture goes on; at the poles it holds.
         let sky_sampler = device.create_sampler(&wgpu::SamplerDescriptor {
             label: Some("sky"),
@@ -270,6 +285,8 @@ impl Gpu {
             shadow_sampler,
             white,
             white_view,
+            no_points,
+            cloud_surface,
             targets: Pool::new(),
         })
     }

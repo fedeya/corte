@@ -7,13 +7,25 @@ import * as Groups from "./groups.ts"
 export const shapeKey = (shape: Shape) => {
   if (shape.kind === "ribbon") return "ribbon:" + shape.points.length
   if (shape.kind === "sprite") return "sprite:" + (shape.shape ?? "rectangle")
+  // Every cloud of a shape shares one template. Its points come with the frame.
+  if (shape.kind === "points") return "points:" + shape.shape
   return JSON.stringify(shape)
 }
 
 // These templates have no joints. A negative fourth joint selects a view-dependent
 // vertex in scene.wgsl without consuming another slot in the vertex layout.
-export const marker = (shape: Shape | undefined) =>
-  shape?.kind === "sprite" ? (shape.shape === "circle" ? -2 : -1) : shape?.kind === "ribbon" ? -3 : 0
+export const marker = (shape: Shape | undefined) => {
+  switch (shape?.kind) {
+    case "sprite":
+      return shape.shape === "circle" ? -2 : -1
+    case "ribbon":
+      return -3
+    case "points":
+      return shape.shape === "circle" ? -5 : -4
+    default:
+      return 0
+  }
+}
 
 type Sprite = Extract<Shape, { kind: "sprite" }>
 type Ribbon = Extract<Shape, { kind: "ribbon" }>

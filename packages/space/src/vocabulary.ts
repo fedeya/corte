@@ -20,7 +20,8 @@ import {
 import { content, owner, type entryType, name, type WorldBindings as Binding } from "@corte/core/internal/world"
 import type { AnimationInput, CheckedPose, NodeEdits, NodeInput, Play } from "./engine/pose.ts"
 import type { Sampling } from "@corte/core/internal/space-engine"
-import { Resource, picture, model, sky } from "./engine/resources.ts"
+import { Resource, picture, model, sky, PointCloud } from "./engine/resources.ts"
+import * as Clouds from "./engine/points.ts"
 import * as Result from "effect/Result"
 import * as Component from "effect/ui/Component"
 import * as View from "effect/ui/View"
@@ -232,6 +233,26 @@ type Facing<K extends "sprite" | "ribbon", Ready extends boolean, A = Empty> = (
   geometry(value: Geometry<ShapeOf<K>>): Facing<K, true, A>
   material<const P extends Painting>(value: P & Strict<P>): Facing<K, Ready, Apply<A, P>>
 } & (Ready extends true ? Surfaced<A> : unknown)
+/**
+ * Points not yet given: call `.geometry({ positions, diameter })` to place them, as many as
+ * `positions` holds three numbers for.
+ */
+interface PointsWithoutGeometry<A = Empty> extends Placement {
+  /**
+   * The points to draw from `Float32Array`s: `positions` three a point, in local units; `colors`
+   * three a point, red, green and blue in linear light, multiplying the material's color as a
+   * mesh's vertex colors do; `opacities` one a point, from 0 to 1. Each point is a disc facing the
+   * camera, or a square with `shape: "square"`, `diameter` wide in local units, 1 by default, or
+   * each its own width with `diameters`, one a point. The cloud holds what its arrays hold now:
+   * give it new arrays, or the same ones changed, to change it.
+   */
+  geometry(value: Clouds.PointsGeometry): Points<A>
+  material<const P extends Painting>(value: P & Strict<P>): PointsWithoutGeometry<Apply<A, P>>
+}
+interface Points<A> extends Placement, Surfaced<A> {
+  geometry(value: Clouds.PointsGeometry): Points<A>
+  material<const P extends Painting>(value: P & Strict<P>): Points<Apply<A, P>>
+}
 interface Lettering<A = Empty> extends Solid {
   /** Extrude the face in ems. Depth defaults to 0.2, spacing to zero. */
   geometry(value: Omit<ShapeOf<"text">, "kind" | "font" | "text"> & { readonly font: FontFile }): Words<A>
@@ -379,6 +400,12 @@ export interface Tags {
   /** A camera-facing strip through local positions. Each point can override the full width,
    * tint the material and fade it. Supply the entire path at the current instant. */
   readonly ribbon: Facing<"ribbon", false>
+  /**
+   * Many points in one thing, each a disc facing the camera, from arrays: drawn by the GPU from
+   * one buffer, without a node or a placement a point. Place, turn and scale the cloud as any
+   * thing; its points keep their size across a turn, as sprites do.
+   */
+  readonly points: PointsWithoutGeometry
   readonly extrude: Figure<"extrude">
   readonly lathe: Figure<"lathe">
   readonly tube: Figure<"tube">
@@ -586,6 +613,7 @@ export const rooted = (
 }
 
 const fields = (previous: unknown, next: unknown) => ({ ...fieldsOf(previous), ...fieldsOf(next) })
+const decodePoints = Schema.decodeUnknownResult(Clouds.PointsGeometry)
 
 export const vocabulary = (binding: WorldBindings): Vocabulary => {
   const part = (item: Part) => item && unwrap(item)
@@ -761,6 +789,26 @@ export const vocabulary = (binding: WorldBindings): Vocabulary => {
       return this.prop("mesh", { ...value, kind })
     }
   }
+  class Points extends Surface {
+    declare readonly "~With"?: Points
+    geometry(value: Clouds.PointsGeometry) {
+      const decoded = decodePoints(value)
+      if (Result.isFailure(decoded)) {
+        return this.prop("mesh", { kind: "points" }).prop("pointsError", decoded.failure.message)
+      }
+      const { diameter, diameters, shape = "circle", ...arrays } = decoded.success
+      const made = Clouds.cloud(diameters === undefined ? arrays : { ...arrays, diameters })
+      if (Result.isFailure(made)) return this.prop("mesh", { kind: "points" }).prop("pointsError", made.failure)
+      const { buffer, ...seen } = made.success
+      return this.prop("pointsError", undefined).prop("mesh", {
+        kind: "points",
+        shape,
+        data: new PointCloud(buffer),
+        diameter: diameter ?? 1,
+        ...seen,
+      })
+    }
+  }
   class Text extends Surface {
     declare readonly "~With"?: Text
     geometry({
@@ -860,6 +908,7 @@ export const vocabulary = (binding: WorldBindings): Vocabulary => {
     tube: shape("tube"),
     sweep: shape("sweep"),
     text: new Text("space-text"),
+    points: new Points("space-mesh").prop("mesh", { kind: "points" }),
     group: View.shorthand(new Cluster("space-group")),
     instances: builder<Input, Instances>(
       new Instances("instances").forward(finish),

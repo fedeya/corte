@@ -183,6 +183,17 @@ export const frame = Command.make(
               item.node,
               item.kind,
               ...(item.kind === "ribbon" ? [`${item.points} points`] : []),
+              ...(item.kind === "points"
+                ? [
+                    item.shape,
+                    `${item.count} points`,
+                    `${item.diameter[0] === item.diameter[1] ? +item.diameter[0].toFixed(4) : item.diameter.map((v) => +v.toFixed(4)).join(" to ")} wide`,
+                    ...(item.colored ? ["colored"] : []),
+                    ...(item.faded ? ["faded"] : []),
+                    `${(item.bytes / 1024).toFixed(1)} KiB`,
+                    `box [${item.low.map((v) => +v.toFixed(3)).join(", ")}] to [${item.high.map((v) => +v.toFixed(3)).join(", ")}]`,
+                  ]
+                : []),
               ...(item.kind === "sprite" ? [item.shape] : []),
               ...(item.kind === "text" ? [JSON.stringify(item.text), item.font] : []),
               ...(item.copies === 1 ? [] : [`${item.copies} copies`]),

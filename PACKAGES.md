@@ -260,7 +260,8 @@ import each symbol from the package that implements it.
 - **Particles.** `Animation.emit` gives the view live births. Space samples
   [launches and trajectories](packages/space/src/particles.ts) and projects each sprite's
   travel per camera. The [wheel spray](examples/6.3-astra/Spray.ts) chooses the emitters
-  and paints the drops. Reusable looks belong in Kit.
+  and paints the drops. [Point clouds](packages/space/src/engine/points.ts) draw the same
+  samples, or any arrays, as one buffer a frame. Reusable looks belong in Kit.
 - **Providers.** Add a new voice provider in Speech using `Speech.Voice.Implementation`.
   Keep integrations with their respective disciplines.
 
