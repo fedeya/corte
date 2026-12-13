@@ -55,6 +55,10 @@
         "@corte/runtime": "workspace:*",
         "effect": "4.2.0",
       },
+      "devDependencies": {
+        "@effect/platform-bun": "4.2.0",
+        "oxfmt": "0.81.0",
+      },
     },
     "packages/cli": {
       "name": "@corte/cli",

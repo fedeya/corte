@@ -84,7 +84,8 @@ import each symbol from the package that implements it.
   [Film](packages/corte/src/Film.ts) and [Assets](packages/corte/src/Assets.ts)
   bind the provider when a remote or default face is needed. Core owns the
   [font descriptor and load error](packages/core/src/assets/fonts.ts), local files,
-  fallback order, shaping and measurement.
+  fallback order, shaping and measurement. Run `bun run google-fonts` from the root or
+  `packages/assets` to [regenerate the catalog](packages/assets/scripts/google-fonts.ts).
 - **Shapes** is private to Core and Geometry. Both need the same
   [commands](packages/shapes/src/commands.ts), [SVG parser](packages/shapes/src/svg-path.ts)
   and [curve math](packages/shapes/src/curves.ts) for drawing and measurement.
@@ -137,8 +138,7 @@ import each symbol from the package that implements it.
   can combine those lifetimes with `Points.along` and a force to place each spark. Kit can
   choose the colors and glow. The film picks the path and when the trail starts.
 - **Providers.** Add a new voice provider in Speech using `Speech.Voice.Implementation`.
-  Keep integrations with their respective disciplines. Update the font catalog with
-  [the generator](scripts/google-fonts.ts).
+  Keep integrations with their respective disciplines.
 
 ## What to verify
 

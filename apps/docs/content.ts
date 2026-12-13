@@ -36,7 +36,7 @@ export class HighlightError extends Data.TaggedError("HighlightError")<{
   readonly message: string
 }> {}
 
-/** A GoogleFonts family whose TSDoc isn't in the shape `scripts/google-fonts.ts` writes. */
+/** A GoogleFonts family whose TSDoc isn't in the shape `packages/assets/scripts/google-fonts.ts` writes. */
 export class FontFamilyError extends Data.TaggedError("FontFamilyError")<{
   readonly family: string
   readonly message: string
@@ -256,7 +256,7 @@ const exportDefault = (value: unknown) => `export default ${JSON.stringify(value
 const exportConst = (name: string, value: unknown) => `export const ${name} = ${JSON.stringify(value)}\n`
 
 /**
- * A family's TSDoc as `scripts/google-fonts.ts` writes it: `Lora, serif, by Cyreal: weights 400,
+ * A family's TSDoc as `packages/assets/scripts/google-fonts.ts` writes it: `Lora, serif, by Cyreal: weights 400,
  * 500; italic 400, 500.`
  */
 const familyDoc = /^(.+?), ([a-z ]+?)(?:, by (.+))?: weights ([0-9, ]*)(?:; italic ([0-9, ]+))?\.$/
@@ -283,7 +283,7 @@ const catalogued = Effect.fnUntraced(function* (module: Module) {
       if (match === null) {
         return yield* new FontFamilyError({
           family: entry.name,
-          message: `GoogleFonts.${entry.name}'s TSDoc isn't "Family, style, by designers: weights …; italic …." but "${doc}": change the table in content.ts with scripts/google-fonts.ts.`,
+          message: `GoogleFonts.${entry.name}'s TSDoc isn't "Family, style, by designers: weights …; italic …." but "${doc}": update the table in content.ts to match packages/assets/scripts/google-fonts.ts.`,
         })
       }
       return yield* Schema.decodeUnknownEffect(FontFamily)({

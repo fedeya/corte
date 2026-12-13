@@ -9,9 +9,16 @@
     "./GoogleFonts": "./src/google-fonts.ts",
     "./internal/fonts": "./src/provider.ts"
   },
+  "scripts": {
+    "google-fonts": "bun scripts/google-fonts.ts && oxfmt src/google-fonts.ts"
+  },
   "dependencies": {
     "@corte/core": "workspace:*",
     "@corte/runtime": "workspace:*",
     "effect": "4.2.0"
+  },
+  "devDependencies": {
+    "@effect/platform-bun": "4.2.0",
+    "oxfmt": "0.81.0"
   }
 }
