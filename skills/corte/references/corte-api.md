@@ -489,7 +489,8 @@ export const payoff = Effect.gen(function* () {
   `tremolo`. `Futz` chains them into devices and spaces: `filters: Futz.radio()`,
   `[...Futz.telephone(), ...Futz.hall()]`.
 - **A picture that follows the sound:** `Mix.listen(of, { hz })` in the timeline listens to the
-  mix, a role, a voice or a placement, and returns a `Mix.Listening` to give the view as a prop.
+  same targets as `Mix.fade` (a group, a role, a voice or `"master"`) or a playing sound or clip.
+  Pass the returned `Mix.Listening` to the view as a prop.
   The view reads it from the cut: `Cut.level(cut, music, now.at, { relative: true })`,
   `Cut.spectrum`, `Cut.waveform`, `Cut.onset`, each an `Option`. **Read `relative`**, 0 at its
   quiet and 1 at its loud, so the picture survives a new mix. Never compute a level from samples in

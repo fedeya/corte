@@ -4,7 +4,7 @@ import * as Soundtrack from "../render/soundtrack.ts"
 import { type Played, soundtrack } from "./film-sound.ts"
 import { framesBefore } from "./frames.ts"
 import { bandOf, type HeardById, hear } from "./listening.ts"
-import type { Listened, Timing } from "./timeline.ts"
+import { type Listened, targetKey, type Timing } from "./timeline.ts"
 
 // What a cut listens to, analysed: the clips the mix plays, the ones each listening hears summed as
 // they go into the mix, or the whole mix, then what a cut keeps of it. Only what `Mix.listen` asked
@@ -12,20 +12,20 @@ import type { Listened, Timing } from "./timeline.ts"
 
 export type { Played } from "./film-sound.ts"
 
-// Whether a clip is part of what a listening hears.
-const hears = (listened: Listened) => (clip: Clip) => {
-  const { of } = listened
+// Select the clips before summing, so a group processes its inputs together.
+const hears = (of: Exclude<Listened["of"], "master">): ((clip: Clip) => boolean) => {
+  if (typeof of === "string") return (clip) => clip.role === of
   switch (of._tag) {
-    case "Mix":
-      return true
-    case "Role":
-      return clip.role === of.role
+    case "Group": {
+      const group = targetKey(of)
+      return (clip) => clip.group?.name === group
+    }
     case "Voice":
-      return clip.source?.voice === of.voice
+      return (clip) => clip.source?.voice === of.voice
     case "Sound":
-      return clip.source?.sound === of.index
+      return (clip) => clip.source?.sound === of.index
     case "Nest":
-      return clip.source?.nest === of.placement
+      return (clip) => clip.source?.nest === of.placement
   }
 }
 
@@ -59,10 +59,10 @@ const analyse = (played: Played, fps: Moment.FrameRate): HeardById => {
   const heard: Record<string, HeardById[string]> = {}
   let mixed: ReturnType<typeof Soundtrack.mix> | undefined
   for (const listened of timing.listenings) {
-    const all = listened.of._tag === "Mix"
-    const channels = all
-      ? (mixed ??= Soundtrack.mix({ clips, video, strips }))
-      : Soundtrack.summed({ clips: clips.filter(hears(listened)), video, strips })
+    const channels =
+      listened.of === "master"
+        ? (mixed ??= Soundtrack.mix({ clips, video, strips }))
+        : Soundtrack.summed({ clips: clips.filter(hears(listened.of)), video, strips })
     const { hz } = listened
     heard[listened.id] = hear(hz === undefined ? channels : bandOf(channels, hz), { frames, fps, hz })
   }

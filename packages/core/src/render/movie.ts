@@ -39,6 +39,7 @@ import * as Yuv from "../internal/yuv.ts"
 import * as Words from "../internal/words.ts"
 import type { Sound, SpeechError } from "../speech/synthesizer.ts"
 import * as Film from "../internal/film-value.ts"
+import type * as Mix from "../mix.ts"
 import * as Moment from "../moment.ts"
 import * as Scene from "../scene.ts"
 import * as Output from "./output.ts"
@@ -752,11 +753,11 @@ export interface Listening {
  */
 export interface Listened {
   /**
-   * The listening's id: `"mix"`, a role, `"voice <key>"`, `"<sound> #<placement>"` or
+   * The listening's id: `"master"`, a role, `"group <name>"`, `"voice <key>"`, `"<sound> #<placement>"` or
    * `"<nest> #<placement>"`, then its range, `" 30–150 Hz"`, when it hears one, all led by the
    * nest's name, `"intro: "`, when a nest listens to it.
    */
-  readonly id: string
+  readonly id: Mix.Listening
   /** The nest that listens to it, whose own frames `onsets` counts; none for the film. */
   readonly nest?: string
   /**

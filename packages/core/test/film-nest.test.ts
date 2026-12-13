@@ -583,20 +583,22 @@ describe("Film.nest", () => {
     }).pipe(Effect.provide(services)),
   )
 
-  it.effect("warns of a voice the film listens to whose lines only a nest says", () =>
+  it.effect("warns when a voice and group are heard only inside a nest", () =>
     Effect.gen(function* () {
+      const radio = Mix.group("Radio", { role: "dialogue" })
       const film = Film.make({
         video,
         defaultFont,
         timeline: () =>
           Effect.gen(function* () {
-            const said = yield* Film.nest("said", Film.shot(Black, Narrator.say("Hello there.")), {
+            const said = yield* Film.nest("said", Film.shot(Black, Narrator.say("Hello there.", { through: radio })), {
               size: { width: 20, height: 20 },
             })
             yield* Film.shot(
               Split,
               Effect.gen(function* () {
                 yield* Mix.listen(Narrator)
+                yield* Mix.listen(radio)
                 const left = yield* Footage.play(said)
                 yield* Film.until(left.end)
                 return { left, right: left }
@@ -606,9 +608,20 @@ describe("Film.nest", () => {
       }).pipe(Film.provide(Narrator.toLayer(fake([]))))
       const prepared = yield* Film.prepare(film, undefined)
       expect(prepared.layout.timing.problems).toContainEqual(
-        expect.objectContaining({ _tag: "ListensToNoLine", inNest: true }),
+        expect.objectContaining({
+          _tag: "ListensToUnusedStrip",
+          target: { _tag: "Voice", voice: Narrator.key },
+          inNest: true,
+        }),
       )
-      expect(prepared.warnings.map(({ message }) => message).join("\n")).toContain("its lines are said in a Film.nest")
+      expect(prepared.layout.timing.problems).toContainEqual(
+        expect.objectContaining({
+          _tag: "ListensToUnusedStrip",
+          target: { _tag: "Group", name: radio.name },
+          inNest: true,
+        }),
+      )
+      expect(prepared.warnings.map(({ message }) => message).join("\n")).toContain("it is used inside a Film.nest")
       // Inside the nest, the voice is heard, and nothing is warned of.
       const alone = yield* Film.nestOf(prepared, "said")
       expect(alone.layout.timing.problems).toEqual([])

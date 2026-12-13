@@ -174,7 +174,7 @@ describe("Mix.listen and the cut's readers", () => {
             laid(
               Effect.gen(function* () {
                 const quiet = yield* Sound.play(taps)
-                const mix = yield* Mix.listen("mix")
+                const mix = yield* Mix.listen("master")
                 if (loud) yield* Effect.andThen(Effect.sleep("18 seconds"), Sound.play(bang))
                 yield* Film.until(quiet.end)
                 return { mix }
@@ -249,6 +249,82 @@ describe("Mix.listen and the cut's readers", () => {
     }),
   )
 
+  it.effect("isolates groups of one role and follows group and role changes before the master", () =>
+    Effect.gen(function* () {
+      const rave = Mix.group("Rave", { role: "music", gain: 0.5 })
+      const room = Mix.group("Room", { role: "music", filters: [Mix.echo({ delay: "0.5 seconds", decay: 0.5 })] })
+      const tone = samples("tone", 2, (t) => 0.25 * Math.sin(2 * Math.PI * 300 * t))
+      const clap = samples("clap", 0.1, (t) => 0.5 * Math.sin(2 * Math.PI * 900 * t))
+      const { cut, layout, listened } = yield* laid(
+        Effect.gen(function* () {
+          const dry = yield* Mix.listen(rave)
+          const wet = yield* Mix.listen(room)
+          const total = yield* Mix.listen("master")
+          const band = yield* Mix.listen(rave, { hz: { from: 200, to: 400 } })
+          yield* Sound.play(tone, { through: rave })
+          yield* Sound.play(tone, { through: rave })
+          yield* Sound.play(clap, { through: room })
+          yield* Effect.sleep("0.75 seconds")
+          yield* Mix.fadeScoped(rave, { to: 0.05 })
+          yield* Effect.sleep("0.5 seconds")
+          yield* Mix.fadeScoped("music", { to: 0.5 })
+          yield* Effect.sleep("0.5 seconds")
+          yield* Mix.fadeScoped("master", { to: 0 })
+          yield* Effect.sleep("0.25 seconds")
+          return { dry, wet, total, band, again: yield* Mix.listen(rave) }
+        }),
+      )
+      expect(listened.dry).toBe(listened.again)
+      expect(layout.timing.listenings.map(({ id, of }) => [id, of])).toEqual([
+        ["group Rave", { _tag: "Group", name: "Rave" }],
+        ["group Room", { _tag: "Group", name: "Room" }],
+        ["master", "master"],
+        ["group Rave 200–400 Hz", { _tag: "Group", name: "Rave" }],
+      ])
+      const read = (id: Mix.Listening, time: number) => Option.getOrThrow(Cut.level(cut, id, at(time)))
+      expect(read(layout.timing.listenings[0]!.id, 0.3)).toBeCloseTo(-12, 0)
+      expect(read(listened.wet!, 0.3)).toBe(-120)
+      // The first echo is half as loud as the original, with the dry group playing under both.
+      expect(read(listened.wet!, 0.05) - read(listened.wet!, 0.55)).toBeCloseTo(6, 0)
+      expect(read(listened.dry!, 0.55)).toBeCloseTo(-12, 0)
+      expect(read(listened.band!, 0.3) - read(listened.band!, 1)).toBeCloseTo(20, 0)
+      expect(read(listened.dry!, 1)).toBeCloseTo(-32, 0)
+      expect(read(listened.dry!, 1.8)).toBeCloseTo(-38, 0)
+      expect(read(listened.total!, 1.8)).toBe(-120)
+    }),
+  )
+
+  it.effect("warns for an unused group and checks its identity even when only listened to", () =>
+    Effect.gen(function* () {
+      const room = Mix.group("Room", { role: "music" })
+      const { layout, listened } = yield* laid(
+        Effect.gen(function* () {
+          const empty = yield* Mix.listen(room)
+          yield* Effect.sleep("1 second")
+          return { empty }
+        }),
+      )
+      expect(layout.timing.problems).toContainEqual({
+        _tag: "ListensToUnusedStrip",
+        id: listened.empty,
+        target: { _tag: "Group", name: "Room" },
+        inNest: false,
+        at: Moment.zero,
+      })
+      const duplicate = yield* Effect.flip(
+        laid(
+          Effect.gen(function* () {
+            yield* Mix.listen(room)
+            yield* Sound.play(beat, { through: Mix.group("Room", { role: "music" }) })
+            yield* Effect.sleep("1 second")
+            return {}
+          }),
+        ),
+      )
+      expect(String(duplicate)).toContain('Two different groups are named "Room"')
+    }),
+  )
+
   it.effect("hears a role, one placement, or the mix, each apart", () =>
     Effect.gen(function* () {
       const tone = samples("tone", 1, (t) => 0.5 * Math.sin(2 * Math.PI * 440 * t))
@@ -259,7 +335,7 @@ describe("Mix.listen and the cut's readers", () => {
           const once = yield* Mix.listen(first)
           const music = yield* Mix.listen("music")
           const effects = yield* Mix.listen("effects")
-          const mix = yield* Mix.listen("mix")
+          const mix = yield* Mix.listen("master")
           yield* Film.until(first.end)
           yield* Sound.play(tone)
           yield* Effect.sleep("1 second")
@@ -283,7 +359,7 @@ describe("Mix.listen and the cut's readers", () => {
         "tone #0",
         "music",
         "effects",
-        "mix",
+        "master",
       ])
     }),
   )
@@ -362,6 +438,16 @@ describe("Mix.listen and the cut's readers", () => {
       const tone = samples("tone", 1, (t) => 0.5 * Math.sin(2 * Math.PI * 440 * t))
       const refused = (listen: Effect.Effect<unknown, Film.InvalidValueError, Film.Timeline>) =>
         Effect.flip(Film.layout(Film.shot(Floor, Effect.andThen(listen, Effect.sleep("1 second")))))
+      // @ts-expect-error the master has one name for changes and listening
+      expect(String(yield* refused(Mix.listen("mix")))).toContain('"master"')
+      const change = Effect.scoped(
+        Effect.gen(function* () {
+          const fade = yield* Mix.fadeScoped("music", { to: 0.5 })
+          // @ts-expect-error the change itself is not a playing sound
+          return yield* Mix.listen(fade)
+        }),
+      )
+      expect(String(yield* refused(change))).toContain("which no play returned")
       const notPlayed = yield* refused(Effect.flatMap(Sound.play(tone), (played) => Mix.listen({ ...played })))
       expect(String(notPlayed)).toContain("returned: an object with start, end, at, stop")
       const reversed = yield* refused(
@@ -604,7 +690,7 @@ describe("Mix.listen and the cut's readers", () => {
           timeline: () =>
             Effect.gen(function* () {
               // The film's mix, its handle handed to the nest, which listens to its own mix too.
-              const film = yield* Mix.listen("mix")
+              const film = yield* Mix.listen("master")
               // Its tone half a second into its own time, played from a second into the film.
               const inside = yield* Film.nest(
                 "inside",
@@ -613,7 +699,7 @@ describe("Mix.listen and the cut's readers", () => {
                   Effect.gen(function* () {
                     yield* Effect.sleep("0.5 seconds")
                     const played = yield* Sound.play(tone)
-                    const heard = [yield* Mix.listen(played), yield* Mix.listen("mix"), film]
+                    const heard = [yield* Mix.listen(played), yield* Mix.listen("master"), film]
                     ids = [film, ...heard]
                     yield* Film.until(played.end)
                     return { heard }
@@ -639,7 +725,7 @@ describe("Mix.listen and the cut's readers", () => {
         Effect.map(prepared.sceneAt(Film.FrameIndex.make(index)), ({ root }) => texts(root))
       // A second in, the nest is at its own 0: quiet until its tone, at 1.5 s of the film. The film's
       // mix, read in the nest's cut, is nothing there, though the nest's own mix has the same name.
-      expect(ids).toEqual(["mix", "inside: tone #0", "inside: mix", "mix"])
+      expect(ids).toEqual(["master", "inside: tone #0", "inside: master", "master"])
       expect(yield* frame(12)).toEqual(["quiet", "quiet", "none"])
       expect(yield* frame(18)).toEqual(["loud", "loud", "none"])
     }).pipe(Effect.provide(services)),
@@ -647,6 +733,7 @@ describe("Mix.listen and the cut's readers", () => {
 
   it.effect("gives a prepared film's views what it heard, in a still too", () =>
     Effect.gen(function* () {
+      const band = Mix.group("Band", { role: "music" })
       const tone = samples("tone", 1, (t) => 0.5 * Math.sin(2 * Math.PI * 440 * t))
       const Meter = Video.view({
         name: "Meter",
@@ -671,8 +758,8 @@ describe("Mix.listen and the cut's readers", () => {
               Meter,
               Effect.gen(function* () {
                 yield* Effect.sleep("0.5 seconds")
-                const played = yield* Sound.play(tone)
-                const heard = yield* Mix.listen(played)
+                const played = yield* Sound.play(tone, { through: band })
+                const heard = yield* Mix.listen(band)
                 yield* Film.until(played.end)
                 return { heard }
               }),
@@ -687,7 +774,9 @@ describe("Mix.listen and the cut's readers", () => {
       expect(JSON.stringify(early.root)).toContain('"text":"-120"')
       // `corte listen` says how loud it runs and where it starts, for a view's mapping to be chosen.
       const { listened } = yield* Movie.listen(prepared)
-      expect(listened.map(({ id, onsets }) => ({ id, onsets }))).toEqual([{ id: "tone #0", onsets: [5] }])
+      expect(listened.map(({ id, onsets }) => ({ id, onsets }))).toEqual([{ id: "group Band", onsets: [5] }])
+      const cut = Cut.fromLayout(prepared.layout, prepared.video.fps)
+      expect(Option.getOrThrow(Cut.level(cut, listened[0]!.id, at(1)))).toBeCloseTo(-6, 0)
       expect(listened[0]?.quiet).toBeCloseTo(-6, 0)
       expect(listened[0]?.loud).toBeCloseTo(-6, 0)
       // A span lists its own onsets, and the range a view reads, which no span changes.

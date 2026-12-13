@@ -13,7 +13,7 @@ import type * as Assets from "../render/assets.ts"
 import type * as Sound from "../sound.ts"
 import type * as Speech from "../speech/voice.ts"
 import type { Drawer, TransitionDrawer } from "./film-render.ts"
-import { Hz } from "./listening.ts"
+import { Hz, Listening } from "./listening.ts"
 import {
   type Fade as FadeInput,
   FadeSchema,
@@ -134,19 +134,19 @@ export const Overlay = Schema.Struct({
 })
 export type Overlay = typeof Overlay.Type
 
+const StripTarget = Schema.Union([
+  Schema.TaggedStruct("Group", { name: Schema.String }),
+  Schema.TaggedStruct("Voice", { voice: Schema.String }),
+])
+
 /**
- * What a change acts on: a role, the sum of what goes out as it; `"master"`, the sum of every role,
+ * What a change acts on or a cut listens to: a role, the sum of what goes out as it; `"master"`, the sum of every role,
  * which the film's limiter holds; a group, by its name, the sum of what goes through it; or a voice, by
  * its class's key, the sum of its lines. Inside a nest, the nest's own.
  *
  * @category models
  */
-export const Target = Schema.Union([
-  Role,
-  Schema.Literal("master"),
-  Schema.TaggedStruct("Group", { name: Schema.String }),
-  Schema.TaggedStruct("Voice", { voice: Schema.String }),
-])
+export const Target = Schema.Union([Role, Schema.Literal("master"), StripTarget])
 export type Target = typeof Target.Type
 
 /** A group's target, by its name. */
@@ -378,13 +378,10 @@ const Problems = [
     at: Moment.Moment,
     because: Schema.Literals(["lastsNoTime", "setsWhatIsInForce", "noFilter", "nothingGoesThrough"]),
   }),
-  /**
-   * `Mix.listen` of a voice none of the cut's own lines say: it hears nothing. `inNest` when a nest
-   * the cut places says them, whose lines the cut hears in the nest's mix, not by their voice.
-   */
-  Schema.TaggedStruct("ListensToNoLine", {
-    id: Schema.String,
-    voice: Schema.String,
+  /** A group or voice with no sources in this cut, even if a nested cut plays some. */
+  Schema.TaggedStruct("ListensToUnusedStrip", {
+    id: Listening,
+    target: StripTarget,
     inNest: Schema.Boolean,
     at: Moment.Moment,
   }),
@@ -407,21 +404,19 @@ export type Problem = typeof Problem.Type
 
 /**
  * What a cut listens to, as `Mix.listen` recorded it: its id, the one its `Mix.Listening` carries;
- * what it hears, the whole mix, a role, a voice's lines by the voice's key, a placement by its index in
- * the cut's sounds, or a nest's clip, by the nest's name and the clip's index in the cut's `nests`;
+ * what it hears, a mix target, an index in the cut's sounds, or a nest's name and the clip's
+ * index in the cut's `nests`;
  * and the frequencies it hears, all of them when none are given.
  *
  * @category models
  */
 export const Listened = Schema.Struct({
-  id: Schema.String,
-  of: Schema.TaggedUnion({
-    Mix: {},
-    Role: { role: Role },
-    Voice: { voice: Schema.String },
-    Sound: { index: Schema.Int.check(Schema.isGreaterThanOrEqualTo(0)) },
-    Nest: { name: Schema.String, placement: Schema.Int.check(Schema.isGreaterThanOrEqualTo(0)) },
-  }),
+  id: Listening,
+  of: Schema.Union([
+    Target,
+    Schema.TaggedStruct("Sound", { index: Schema.Int.check(Schema.isGreaterThanOrEqualTo(0)) }),
+    Schema.TaggedStruct("Nest", { name: Schema.String, placement: Schema.Int.check(Schema.isGreaterThanOrEqualTo(0)) }),
+  ]),
   hz: Schema.optionalKey(Hz),
 })
 export type Listened = typeof Listened.Type
