@@ -89,8 +89,8 @@ mod tests {
     fn vertex(x: f32, y: f32) -> [f32; VERTEX_FLOATS] {
         let mut vertex = [0.0; VERTEX_FLOATS];
         vertex[..3].copy_from_slice(&[x, y, 0.0]);
-        vertex[3..6].copy_from_slice(&[0.0, 0.0, 1.0]);
-        vertex[6..8].copy_from_slice(&[(x + 1.0) / 2.0, (1.0 - y) / 2.0]);
+        vertex[NORMAL..NORMAL + 3].copy_from_slice(&[0.0, 0.0, 1.0]);
+        vertex[UV..UV + 2].copy_from_slice(&[(x + 1.0) / 2.0, (1.0 - y) / 2.0]);
         vertex
     }
 
@@ -114,7 +114,7 @@ mod tests {
         let mut vertices: Vec<f32> = [vertex(-1.0, -1.0), vertex(1.0, -1.0), vertex(1.0, 1.0), vertex(-1.0, 1.0)].concat();
         for (x, y, u) in [(3.0, -1.0, 0.0), (3.0, 1.0, 0.0)] {
             let mut right = vertex(x, y);
-            right[6] = u;
+            right[UV] = u;
             vertices.extend_from_slice(&right);
         }
         let (out, _) = made(&vertices, &[0, 1, 2, 0, 2, 3, 1, 4, 5, 1, 5, 2]);

@@ -278,11 +278,14 @@ const primitiveOf = (primitive: Primitive, position: Values): Result.Result<Impo
     }
     const shade = attribute("COLOR_0")
     const coordinates = attribute("TEXCOORD_0")
+    // glTF multiplies `COLOR_0`'s alpha into the base color's, which a cutout or a blend reads.
+    const alphas = shade?.size === 4 ? Float32Array.from({ length: count }, (_, i) => shade.value(i, 3)) : undefined
     const local: Mesh = {
       positions,
       normals,
       triangles,
       ...(shade ? { colors: stream(shade, 3) } : {}),
+      ...(alphas?.some((alpha) => alpha < 1) ? { alphas } : {}),
       ...(coordinates ? { uvs: stream(coordinates, 2) } : {}),
       ...(tangents ? { tangents } : {}),
     }
@@ -291,7 +294,6 @@ const primitiveOf = (primitive: Primitive, position: Values): Result.Result<Impo
       base: local,
       targets: yield* targetsOf(primitive, count),
       generateNormals: given === undefined,
-      ...(shade?.size === 4 ? { alpha: Float32Array.from({ length: count }, (_, i) => shade.value(i, 3)) } : {}),
     }
     return { local, morph }
   })
@@ -319,6 +321,7 @@ const fromDocument = ({
   const positions: Array<number> = []
   const normals: Array<number> = []
   let colors: Array<number> | undefined
+  let alphas: Array<number> | undefined
   const uvs: Array<number> = []
   let textured = false
   // Tangents, kept when every primitive holds its own; otherwise they're made for the whole mesh.
@@ -349,11 +352,14 @@ const fromDocument = ({
       for (const primitive of mesh.listPrimitives()) {
         // Only triangles: points, lines, strips and fans draw nothing here.
         if (primitive.getMode() !== Primitive.Mode.TRIANGLES) continue
-        // A cutout whose base color's alpha is below its cutoff is cut out everywhere: glTF draws
-        // none of it, nor its shadow.
+        // A cutout whose base color's alpha is below its cutoff is cut out everywhere, whatever its
+        // texture's and its vertices' alpha, which can only lower it: glTF draws none of it, nor its
+        // shadow. Its surface stays, of no triangles, for `materials` to name.
         const made = primitive.getMaterial()
         if (made !== null && made.getAlphaMode() === "MASK" && made.getAlpha() < made.getAlphaCutoff()) {
           cutOut = true
+          // No vertices survive to carry UVs, so none of its texture bindings survive either.
+          drawn.push({ triangles: 0, material: made, coordinates: false })
           continue
         }
         const positionAccessor = primitive.getAttribute("POSITION")
@@ -400,6 +406,7 @@ const fromDocument = ({
         const points = rest?.positions ?? local.positions
         const directions = rest?.normals ?? local.normals
         const shades = rest?.colors ?? local.colors
+        const shown = rest?.alphas ?? local.alphas
         const coordinates = rest?.uvs ?? local.uvs
         const turn = mat3.fromMat4(mat3.create(), matrix)
         const mirror = mat3.determinant(turn) < 0
@@ -407,6 +414,7 @@ const fromDocument = ({
         const base = positions.length / 3
         // Fill earlier primitives with white only when the first painted vertex turns up.
         if (shades && !colors) colors = new Array<number>(positions.length).fill(1)
+        if (shown && !alphas) alphas = new Array<number>(positions.length / 3).fill(1)
         const point = vec3.create()
         const normal = vec3.create()
         const tangent = vec3.create()
@@ -421,6 +429,7 @@ const fromDocument = ({
           vec3.normalize(normal, vec3.transformMat3(normal, normal, across))
           normals.push(normal[0], normal[1], normal[2])
           colors?.push(shades?.[j] ?? 1, shades?.[j + 1] ?? 1, shades?.[j + 2] ?? 1)
+          alphas?.push(shown?.[i] ?? 1)
           uvs.push(coordinates?.[i * 2] ?? 0, coordinates?.[i * 2 + 1] ?? 0)
           if (everyTangent && local.tangents) {
             const t = 4 * i
@@ -506,6 +515,7 @@ const fromDocument = ({
       positions: Float32Array.from(positions),
       normals: Float32Array.from(normals),
       ...(colors ? { colors: Float32Array.from(colors) } : {}),
+      ...(alphas ? { alphas: Float32Array.from(alphas) } : {}),
       triangles: Uint32Array.from(triangles),
       ...(textured ? { uvs: Float32Array.from(uvs) } : {}),
       ...(textured && everyTangent && tangents.length > 0 ? { tangents: Float32Array.from(tangents) } : {}),
@@ -531,7 +541,8 @@ const laid = (texture: Texture | null, info: TextureInfo | null, coordinates: bo
  * materials say it, an unlit one only its picture and how its alpha shows.
  *
  * Its metalness and roughness are as glTF's defaults of 1 have them when it doesn't say, and its
- * metallic-roughness texture is the surface's finish, which these scale; one that can't be laid
+ * metallic-roughness texture is both the surface's roughness map and its metalness map, one
+ * picture whose green and blue these scale; one that can't be laid
  * leaves the surface matte unless a thing says, as its factors alone would make it a dull metal.
  * Its emissive factor is the surface's glow, at its `emissive_strength`, and its emissive texture
  * the glow map; one that can't be laid leaves it dark, rather than glowing all over. Its clear coat
@@ -610,7 +621,7 @@ const surfaceOf = (material: GltfMaterial, coordinates: boolean): Omit<Surface, 
   return {
     ...shown,
     ...(Object.keys(made).length === 0 ? {} : { material: made }),
-    ...(finish === undefined ? {} : { finish }),
+    ...(finish === undefined ? {} : { roughnessMap: finish, metalnessMap: finish }),
     ...(normalMap === undefined ? {} : { normalMap }),
     ...(made.emission === undefined ? {} : { glow: [red, green, blue] as const }),
     ...(made.emission === undefined || glowMap === undefined ? {} : { glowMap }),

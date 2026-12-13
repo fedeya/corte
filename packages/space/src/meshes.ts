@@ -2,12 +2,13 @@ import * as V from "@corte/runtime/Vector"
 import type * as Assets from "@corte/core/Assets"
 import { type Material, type Mesh, SpaceError, type Surface, type Vec3 } from "@corte/core/Space"
 import { readMesh } from "@corte/assets/internal/meshes"
+import * as Cause from "effect/Cause"
 import * as Effect from "effect/Effect"
 import type * as FileSystem from "effect/FileSystem"
 import type * as Path from "effect/Path"
 import * as Result from "effect/Result"
 import * as M from "./engine/math.ts"
-import { materialOver, runsOf, surfaceOf } from "./engine/surfaces.ts"
+import { materialOver, runsOf } from "./engine/surfaces.ts"
 
 /**
  * A part of a combined mesh: a mesh placed, turned, sized and colored as a thing is.
@@ -23,9 +24,9 @@ export interface Part {
   /** Replaces the base color of each surface in this part, keeping its vertex colors. */
   readonly color?: string
   /**
-   * What it's made of, over what its mesh's surfaces are made of, field by field. A coat's
-   * strength or roughness it says is the coat's, as a thing's is, which its surfaces' coat maps
-   * no longer scale.
+   * What it's made of, over what its mesh's surfaces are made of, field by field. A roughness, a
+   * metalness, or a coat's strength or roughness it says is that one all over, as a thing's is,
+   * which its surfaces' maps of it no longer scale; the maps of what it doesn't say still do.
    */
   readonly material?: Material & { readonly shader?: never }
   /**
@@ -40,10 +41,14 @@ export interface Part {
  * character built from boxes, a tree from a trunk and a crown, a car's lacquered body on rubber
  * wheels. One mesh draws as one thing, so a crowd of a thousand built from one costs a thousand
  * things, not a thousand times its parts, though a part of its own material is drawn apart.
- * Texture coordinates and its meshes' surfaces come along, their pictures and normal maps
- * included, and tangents when every part has its own. A part's surfaces that don't fit its mesh
- * come along as they are, so the source that draws the combination refuses it, counting the
- * combination's triangles, rather than drawing it with that part's surfaces dropped.
+ * Texture coordinates, vertex colors and alphas and its meshes' surfaces come along, their
+ * pictures and normal maps included, a surface of no triangles too, and tangents when every part
+ * has its own.
+ *
+ * Throws `IllegalArgumentError` when a part's surfaces don't fit its mesh, counting more triangles
+ * than it has or a part of one: the combination's count could otherwise hide it, one part's
+ * surfaces short by what another's are over, and give one part's material to the other's
+ * triangles.
  *
  * @category meshes
  */
@@ -51,6 +56,7 @@ export const combine = (parts: ReadonlyArray<Part>): Mesh => {
   const positions: Array<number> = []
   const normals: Array<number> = []
   const colors: Array<number> | undefined = parts.some(({ mesh }) => mesh.colors !== undefined) ? [] : undefined
+  const alphas: Array<number> | undefined = parts.some(({ mesh }) => mesh.alphas !== undefined) ? [] : undefined
   const uvs: Array<number> = []
   const tangents: Array<number> = []
   const triangles: Array<number> = []
@@ -60,27 +66,34 @@ export const combine = (parts: ReadonlyArray<Part>): Mesh => {
   const doubleSided = parts.length > 0 && parts.every(({ mesh }) => mesh.doubleSided === true)
   // Tangents come along when every part has its own; otherwise they're made for the whole.
   const ownTangents = parts.length > 0 && parts.every(({ mesh }) => mesh.tangents !== undefined)
-  // Whether a part's surfaces don't fit its mesh: then they're kept, whatever they say.
-  let broken = false
-  for (const part of parts) {
-    // Its mesh's surfaces, each under the part's own material and named by it. Surfaces that don't
-    // fit their mesh come as they are, which drawing the combination refuses as it refuses the part.
+  for (const [at, part] of parts.entries()) {
+    // Its mesh's surfaces, each under the part's own material and named by it, and its triangles
+    // past the last of them in one of nothing of its own.
     const runs = runsOf(part.mesh)
-    broken ||= Result.isFailure(runs)
-    const own = Result.isSuccess(runs) ? runs.success.map(surfaceOf) : (part.mesh.surfaces ?? [])
+    if (Result.isFailure(runs)) {
+      const named = part.name === undefined ? "" : ` ("${part.name}")`
+      throw new Cause.IllegalArgumentError(
+        `Space.combine: part ${at}${named}'s surfaces don't fit its mesh. ${runs.failure}`,
+      )
+    }
+    const listed = part.mesh.surfaces ?? []
+    const rest = part.mesh.triangles.length / 3 - listed.reduce((sum, { triangles }) => sum + triangles, 0)
+    const own = rest > 0 ? [...listed, { triangles: rest }] : listed
     const sides = part.mesh.doubleSided === true
     const baseColor = part.color === undefined ? undefined : M.linear(part.color)
-    // A coat the part says is the coat, as a thing's is: not scaled by its surfaces' coat maps.
+    // What the part says is that all over, as a thing's is: not scaled by its surfaces' maps of it.
     const matrix = M.affine(part)
-    const coat = part.material?.coat
+    const said = part.material
     for (const { material: inner, ...whole } of own) {
-      const { coatMap, coatRoughnessMap, thicknessTransform, ...surface } = whole
+      const { roughnessMap, metalnessMap, coatMap, coatRoughnessMap, thicknessTransform, ...surface } = whole
       const maps = {
-        ...(coatMap === undefined || coat?.strength !== undefined ? {} : { coatMap }),
-        ...(coatRoughnessMap === undefined || coat?.roughness !== undefined ? {} : { coatRoughnessMap }),
+        ...(roughnessMap === undefined || said?.roughness !== undefined ? {} : { roughnessMap }),
+        ...(metalnessMap === undefined || said?.metalness !== undefined ? {} : { metalnessMap }),
+        ...(coatMap === undefined || said?.coat?.strength !== undefined ? {} : { coatMap }),
+        ...(coatRoughnessMap === undefined || said?.coat?.roughness !== undefined ? {} : { coatRoughnessMap }),
       }
-      const said = materialOver(part.material, inner)
-      const material = said?.doubleSided !== undefined || sides === doubleSided ? said : { ...said, doubleSided: sides }
+      const over = materialOver(said, inner)
+      const material = over?.doubleSided !== undefined || sides === doubleSided ? over : { ...over, doubleSided: sides }
       const prior = part.material?.thickness === undefined ? thicknessTransform : undefined
       surfaces.push({
         ...surface,
@@ -113,6 +126,7 @@ export const combine = (parts: ReadonlyArray<Part>): Mesh => {
       )
       colors?.push(mesh.colors?.[index] ?? 1, mesh.colors?.[index + 1] ?? 1, mesh.colors?.[index + 2] ?? 1)
       const vertex = index / 3
+      alphas?.push(mesh.alphas?.[vertex] ?? 1)
       uvs.push(mesh.uvs?.[vertex * 2] ?? 0, mesh.uvs?.[vertex * 2 + 1] ?? 0)
       if (ownTangents) {
         // A tangent lies along the surface, so it turns as its points do; mirrored, `v` goes the other way.
@@ -142,11 +156,12 @@ export const combine = (parts: ReadonlyArray<Part>): Mesh => {
     positions: Float32Array.from(positions),
     normals: Float32Array.from(normals),
     ...(colors ? { colors: Float32Array.from(colors) } : {}),
+    ...(alphas ? { alphas: Float32Array.from(alphas) } : {}),
     uvs: Float32Array.from(uvs),
     ...(ownTangents ? { tangents: Float32Array.from(tangents) } : {}),
     triangles: Uint32Array.from(triangles),
     ...(doubleSided ? { doubleSided } : {}),
-    ...(broken || surfaces.some((surface) => Object.keys(surface).length > 1) ? { surfaces } : {}),
+    ...(surfaces.some((surface) => Object.keys(surface).length > 1) ? { surfaces } : {}),
   }
 }
 

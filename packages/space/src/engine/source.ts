@@ -66,7 +66,8 @@ const spaceError = (reason: SpaceError["reason"]) => new SpaceError({ reason })
 /** The pictures a surface holds, and what an error that one can't be read calls it. */
 const surfacePictures = [
   ["image", "texture"],
-  ["finish", "finish"],
+  ["roughnessMap", "roughness map"],
+  ["metalnessMap", "metalness map"],
   ["normalMap", "normal map"],
   ["glowMap", "glow map"],
   ["coatMap", "coat map"],

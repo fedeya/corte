@@ -6,6 +6,8 @@ export interface PrimitiveGeometry {
   readonly triangles: Uint32Array
   readonly tangents?: Float32Array
   readonly colors?: Float32Array
+  /** One alpha a vertex, from 0 to 1, as `COLOR_0`'s fourth component holds it. */
+  readonly alphas?: Float32Array
   readonly uvs?: Float32Array
 }
 
@@ -21,7 +23,6 @@ export interface MorphGeometry {
     /** Linear red, green, blue and alpha deltas per vertex. */
     readonly colors?: Float32Array
   }>
-  readonly alpha?: Float32Array
   readonly generateNormals: boolean
 }
 
@@ -69,7 +70,7 @@ export const blend = (geometry: MorphGeometry, weights: ReadonlyArray<number>) =
   let normals: Float32Array | undefined
   let tangents: Float32Array | undefined
   let colors: Float32Array | undefined
-  let alpha = geometry.alpha
+  let alphas: Float32Array | undefined
   let uvs: Float32Array | undefined
   const offset = (out: Float32Array, delta: Float32Array, weight: number) => {
     for (let i = 0; i < out.length; i++) out[i] = (out[i] ?? 0) + weight * (delta[i] ?? 0)
@@ -84,28 +85,28 @@ export const blend = (geometry: MorphGeometry, weights: ReadonlyArray<number>) =
     if (target.colors && base.colors) {
       if (colors === undefined) {
         colors = base.colors.slice()
-        alpha = geometry.alpha?.slice() ?? new Float32Array(base.positions.length / 3).fill(1)
+        alphas = base.alphas?.slice() ?? new Float32Array(base.positions.length / 3).fill(1)
       }
       for (let i = 0; i < colors.length; i++) {
         const channel = i % 3
         const first = 4 * Math.floor(i / 3)
         colors[i] = (colors[i] ?? 0) + weight * (target.colors[first + channel] ?? 0)
-        if (channel === 0 && alpha) alpha[i / 3] = (alpha[i / 3] ?? 1) + weight * (target.colors[first + 3] ?? 0)
+        if (channel === 0 && alphas) alphas[i / 3] = (alphas[i / 3] ?? 1) + weight * (target.colors[first + 3] ?? 0)
       }
     }
   }
   if (positions && geometry.generateNormals) normals = smoothNormals(positions, base.triangles)
   if (colors) {
     for (let i = 0; i < colors.length; i++) colors[i] = Math.max(0, Math.min(1, colors[i] ?? 0))
-    if (alpha) for (let i = 0; i < alpha.length; i++) alpha[i] = Math.max(0, Math.min(1, alpha[i] ?? 1))
+    if (alphas) for (let i = 0; i < alphas.length; i++) alphas[i] = Math.max(0, Math.min(1, alphas[i] ?? 1))
   }
-  if (!positions && !normals && !tangents && !uvs && !colors && !alpha) return undefined
+  if (!positions && !normals && !tangents && !uvs && !colors) return undefined
   return {
     positions: positions ?? base.positions,
     normals: normals ?? base.normals,
     tangents,
     uvs: uvs ?? base.uvs,
     colors: colors ?? base.colors,
-    alpha,
+    alphas: alphas ?? base.alphas,
   }
 }

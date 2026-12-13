@@ -88,7 +88,10 @@ const interleave = (mesh: Mesh, original: ReadonlyArray<number>, marker: number)
       out[at + Vertex.normal + k] = mesh.normals[index * 3 + k] ?? 0
       out[at + Vertex.color + k] = mesh.colors?.[index * 3 + k] ?? 1
     }
-    out[at + Vertex.color + 3] = original[index] ?? index
+    // Its index in the mesh it was cut from, which tangent splits keep: what a morph's, a field's
+    // or a cloud's rows are found by.
+    out[at + Vertex.position + 3] = original[index] ?? index
+    out[at + Vertex.color + 3] = mesh.alphas?.[index] ?? 1
     out[at + Vertex.uv] = mesh.uvs?.[index * 2] ?? 0
     out[at + Vertex.uv + 1] = mesh.uvs?.[index * 2 + 1] ?? 0
     for (let k = 0; k < 4; k++) {
@@ -577,7 +580,7 @@ const prepare = (
       const { shiny, roughness, metalness, transmission, ior, thickness, metallicMap, roughnessMap } = finishOf(
         outer,
         material,
-        (piece.pictured & Finish.metalness) !== 0,
+        { roughness: (piece.pictured & Finish.roughness) !== 0, metalness: (piece.pictured & Finish.metalness) !== 0 },
         !!call,
       )
       const reads =
@@ -1365,6 +1368,42 @@ export const stage = Effect.fnUntraced(function* (
     uploaded[holds].set(bytes, index)
     return index
   })
+  // A surface's roughness and metalness maps, read from one picture, its green and its blue: the
+  // picture they share, as a glTF material's metallic-roughness texture is, or the one it has, or,
+  // when they're two, one made of the roughness map's green and the metalness map's blue, as wide
+  // and as high as the larger of them.
+  const paired = new Map<Uint8Array, Map<Uint8Array, number>>()
+  const uploadFinish = Effect.fnUntraced(function* (
+    roughness: Uint8Array | undefined,
+    metalness: Uint8Array | undefined,
+  ) {
+    if (roughness === undefined || metalness === undefined || roughness === metalness) {
+      return yield* upload(roughness ?? metalness, "data")
+    }
+    const [green, blue] = [held.get(roughness), held.get(metalness)]
+    if (green === undefined || blue === undefined) return -1
+    const known = paired.get(roughness)?.get(metalness)
+    if (known !== undefined) return known
+    const [width, height] = [Math.max(green.width, blue.width), Math.max(green.height, blue.height)]
+    // The channel of a picture at this one's pixel, the nearest of its own.
+    const read = (picture: Texture, x: number, y: number, channel: number) => {
+      const column = Math.min(picture.width - 1, Math.floor(((x + 0.5) * picture.width) / width))
+      const row = Math.min(picture.height - 1, Math.floor(((y + 0.5) * picture.height) / height))
+      return picture.rgba[(row * picture.width + column) * 4 + channel] ?? 0
+    }
+    const rgba = new Uint8Array(width * height * 4)
+    for (let y = 0; y < height; y++) {
+      for (let x = 0; x < width; x++) {
+        const at = (y * width + x) * 4
+        rgba[at + 1] = read(green, x, y, 1)
+        rgba[at + 2] = read(blue, x, y, 2)
+        rgba[at + 3] = 255
+      }
+    }
+    const index = yield* add({ width, height, rgba }, false)
+    paired.set(roughness, (paired.get(roughness) ?? new Map<Uint8Array, number>()).set(metalness, index))
+    return index
+  })
   const uploadMesh = Effect.fnUntraced(function* (name: string, mesh: Mesh, shape?: Shape) {
     const marker = Facing.marker(shape)
     const runs = runsOf(mesh)
@@ -1375,7 +1414,9 @@ export const stage = Effect.fnUntraced(function* (
     // A skinned surface can be bent anywhere its skeleton reaches: it keeps the whole mesh's box.
     const whole = cornersOf(mesh)
     const pieces: Array<Piece> = []
-    const names = new Set<string>()
+    // Every surface's name, a surface of no triangles included: a glTF part its cutout hides
+    // everywhere is still there for `materials` to name.
+    const names = new Set(mesh.surfaces?.flatMap(({ name }) => (name === undefined ? [] : [name])))
     const shared = new Map<Mesh, { readonly index: number; readonly surface: Parameters<typeof staging.addMesh>[2] }>()
     let rest: ReturnType<typeof restOf> | undefined
     const modelRest = () => (rest ??= restOf(mesh))
@@ -1435,7 +1476,7 @@ export const stage = Effect.fnUntraced(function* (
           : pieceOf(local, { from: run.from - part.from, to: run.to - part.from }, original)
       // The source refused a picture with no texture coordinates to be laid by.
       const texture = yield* upload(run.image, "color")
-      const finish = yield* upload(run.finish, "data")
+      const finish = yield* uploadFinish(run.roughnessMap, run.metalnessMap)
       const normalMap = yield* upload(run.normalMap, "data")
       const glowMap = yield* upload(run.glowMap, "color")
       const coat = yield* upload(run.coatMap, "data")
@@ -1466,9 +1507,9 @@ export const stage = Effect.fnUntraced(function* (
               .pipe(Effect.mapError(failed))
       if (piece === local) shared.set(piece, { index, surface })
       const corners = local !== undefined || mesh.scene?.skin === undefined ? cornersOf(piece) : whole
-      if (run.name !== undefined) names.add(run.name)
       const pictured =
-        (finish >= 0 ? Finish.roughness | Finish.metalness : 0) |
+        (finish >= 0 && run.roughnessMap !== undefined ? Finish.roughness : 0) |
+        (finish >= 0 && run.metalnessMap !== undefined ? Finish.metalness : 0) |
         (coat >= 0 ? Finish.coat : 0) |
         (coatRoughness >= 0 ? Finish.coatRoughness : 0)
       // Rigid glTF occurrences share local positions. The first corner survives

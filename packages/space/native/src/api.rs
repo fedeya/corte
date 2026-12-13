@@ -141,8 +141,8 @@ impl Renderer {
         self.stage.add_shader(&json)
     }
 
-    /// A mesh: twenty-four floats a vertex (position, normal, texture coordinates, color, a pad,
-    /// four joints, four weights and a tangent) and three indices a triangle, and what its surface
+    /// A mesh: twenty-five floats a vertex (position and its index, normal, texture coordinates,
+    /// color and alpha, four joints, four weights and a tangent) and three indices a triangle, and what its surface
     /// holds of its own: textures added before it, its glow and where its alpha cuts it out. With
     /// `make_tangents`, its tangents are made as MikkTSpace makes them, as normal maps are baked
     /// against, whatever the vertices say. Its number is the order it was added in. Which of its

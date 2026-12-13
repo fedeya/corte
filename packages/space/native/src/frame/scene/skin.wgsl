@@ -31,9 +31,12 @@ fn clear_alpha_of(texel: vec4<f32>) -> f32 {
 }
 
 struct Vertex {
-  @location(0) position: vec3<f32>,
+  // Where it is, and in w its index in the mesh it was cut from: what a morph's, a field's or a
+  // cloud's rows are found by.
+  @location(0) position: vec4<f32>,
   @location(1) normal: vec3<f32>,
   @location(2) uv: vec2<f32>,
+  // Its linear color, and its alpha, which its surface's alpha reads.
   @location(3) color: vec4<f32>,
   @location(4) joints: vec4<f32>,
   @location(5) weights: vec4<f32>,
@@ -71,18 +74,18 @@ struct Placed {
 
 // A vertex in the world: bent by its joints when the thing has a skin, then placed.
 fn place(vertex: Vertex, instance: Instance) -> Placed {
-  var p = vec4<f32>(vertex.position, 1.0);
+  var p = vec4<f32>(vertex.position.xyz, 1.0);
   var n = vertex.normal;
   var t = vertex.tangent.xyz;
   var skin = instance.extra.x;
   var out: Placed;
   out.uv = vertex.uv;
   out.tint = instance.tint;
-  out.color = vec4<f32>(vertex.color.xyz, 1.0);
+  out.color = vertex.color;
   // -2 - offset selects a block of rest-space samples. Each carries the
   // derivative, the new position and the joint offset for the next step.
   if (skin < -1.5) {
-    let index = u32(vertex.color.w);
+    let index = u32(vertex.position.w);
     var sample = palette[u32(-skin - 2.0) + index];
     // Morph rows hold a posed position, normal, tangent delta, UV and linear
     // color. Alpha plus one distinguishes them from field derivatives. The

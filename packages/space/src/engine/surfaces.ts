@@ -14,17 +14,20 @@ export const materialOver = (outer: Material | undefined, inner: Material | unde
   return { ...inner, ...outer, ...(coat === undefined ? {} : { coat }) }
 }
 
-/** Resolve imported finish factors and film overrides once for drawing and inspection.
- * A uniform metal blocks transmission. A map or surface shader can change that per pixel. */
+/**
+ * Resolve imported finish factors and film overrides once for drawing and inspection: `mapped`
+ * says which of a surface's roughness and metalness maps it has.
+ * A uniform metal blocks transmission. A map or surface shader can change that per pixel.
+ */
 export const finishOf = (
   outer: Material | undefined,
   material: Material | undefined,
-  mapped: boolean,
+  mapped: { readonly roughness: boolean; readonly metalness: boolean },
   shader: boolean,
 ) => {
   const matte = material?.matte === true
-  const metallicMap = mapped && !matte && outer?.metalness === undefined
-  const roughnessMap = mapped && !matte && outer?.roughness === undefined
+  const metallicMap = mapped.metalness && !matte && outer?.metalness === undefined
+  const roughnessMap = mapped.roughness && !matte && outer?.roughness === undefined
   const variable = metallicMap || shader
   const metalness = matte ? 0 : (material?.metalness ?? (metallicMap ? 1 : 0))
   const transmission = matte || material?.unlit || (!variable && metalness === 1) ? 0 : (material?.transmission ?? 0)
@@ -154,6 +157,7 @@ export const pieceOf = (mesh: Mesh, { from, to }: Run, used: Array<number> = [])
     normals: take(mesh.normals, 3),
     triangles,
     ...(mesh.colors === undefined ? {} : { colors: take(mesh.colors, 3) }),
+    ...(mesh.alphas === undefined ? {} : { alphas: take(mesh.alphas, 1) }),
     ...(mesh.uvs === undefined ? {} : { uvs: take(mesh.uvs, 2) }),
     ...(mesh.tangents === undefined ? {} : { tangents: take(mesh.tangents, 4) }),
     ...(mesh.scene?.skin === undefined
