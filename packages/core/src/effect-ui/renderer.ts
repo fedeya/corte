@@ -352,18 +352,6 @@ const decodeExposures = Schema.decodeUnknownEffect(Space.Exposures)
 // The world carries its lamps in world coordinates. Only walk a placement path for
 // a lamp: geometry stays as one subtree with its copies all the way to the GPU adapter.
 type SpatialGroup = Omit<Space.Group, "things">
-const eachLamp = (
-  groups: ReadonlyArray<SpatialGroup>,
-  draw: (matrix: Spatial.Affine, paint: Spatial.Modulation) => void,
-) => {
-  const visit = (index: number, matrix: Spatial.Affine, paint: Spatial.Modulation): void => {
-    const group = groups[index]
-    if (group === undefined) return draw(matrix, paint)
-    Spatial.visitGroup(group, matrix, paint, (next, modulation) => visit(index + 1, next, modulation))
-  }
-  visit(0, Spatial.identity, Spatial.unchanged)
-}
-
 // A material can be edited repeatedly. Resolve only the values left on
 // the finished element, including overrides on individual model surfaces.
 class References {
@@ -405,11 +393,17 @@ class References {
     }
   }
 }
+const selectedModel = (model: Readonly<Record<string, unknown>>, refs: References) => ({
+  mesh: refs.ref(model["mesh"], "mesh"),
+  ...("animation" in model ? { animation: model["animation"] } : {}),
+  ...("nodes" in model ? { nodes: model["nodes"] } : {}),
+})
 const spatialParts = Effect.fnUntraced(function* (
   nodes: ReadonlyArray<Renderer.ServerNode>,
   parent: string,
   placements: ReadonlyArray<SpatialGroup>,
   lights: Array<Light>,
+  importedLights: Array<unknown>,
   refs: References,
 ): Effect.fn.Return<Array<SpatialPart>, SceneTreeError> {
   const things: Array<SpatialPart> = []
@@ -447,7 +441,10 @@ const spatialParts = Effect.fnUntraced(function* (
           const variants = []
           for (const { name, children, at } of templates) {
             const group = { ...placement, placements: byName.get(name) ?? [] }
-            variants.push({ name, things: yield* spatialParts(children, at, [...placements, group], lights, refs) })
+            variants.push({
+              name,
+              things: yield* spatialParts(children, at, [...placements, group], lights, importedLights, refs),
+            })
           }
           things.push({ ...placement, placements: rows, variants })
         } else {
@@ -455,7 +452,7 @@ const spatialParts = Effect.fnUntraced(function* (
             node.tag === "instances"
               ? { ...placement, placements: yield* decodeCopies(props["placements"]).pipe(Effect.mapError(invalid)) }
               : placement
-          const nested = yield* spatialParts(node.children, here, [...placements, group], lights, refs)
+          const nested = yield* spatialParts(node.children, here, [...placements, group], lights, importedLights, refs)
           things.push({ ...group, things: nested })
         }
         break
@@ -495,6 +492,15 @@ const spatialParts = Effect.fnUntraced(function* (
         things.push(Option.isSome(mesh) ? mesh.value : yield* decodeMesh(value).pipe(Effect.mapError(invalid)))
         break
       }
+      case "space-lights": {
+        const model = Predicate.isObject(props["model"]) ? props["model"] : {}
+        importedLights.push({
+          ...selectedModel(model, refs),
+          groups: [...placements, model],
+          ...(props["names"] === undefined ? {} : { names: props["names"] }),
+        })
+        break
+      }
       case "space-point":
       case "space-spot": {
         const lamp =
@@ -510,7 +516,7 @@ const spatialParts = Effect.fnUntraced(function* (
           return yield* treeError("The lights exceed the GPU buffer. Reduce the number of lamp placements", here)
         }
         let coincident = false
-        eachLamp(placements, (matrix, paint) => {
+        Spatial.eachLamp(placements, (matrix, paint) => {
           const position = Spatial.point(matrix, lamp.position)
           const adjusted = {
             ...lamp,
@@ -543,14 +549,22 @@ const spatialWorld = Effect.fnUntraced(function* (node: VisibleNode, view: strin
     return yield* treeError("h.space takes a world with a camera", view)
   }
   const lights: Array<Light> = []
+  const importedLights: Array<unknown> = []
   const at = drawnIn(node, view)
-  const things = yield* spatialParts(node.children, at, [], lights, refs)
+  const things = yield* spatialParts(node.children, at, [], lights, importedLights, refs)
+  const selected = Predicate.isObject(node.props["camera"]) ? node.props["camera"] : {}
+  const model = Predicate.isObject(selected["model"]) ? selected["model"] : {}
+  const camera =
+    "model" in selected
+      ? { ...selectedModel(model, refs), node: selected["node"], placements: selected["placements"] }
+      : selected
   const environment = fieldsOf(node.props["environment"])
   const sky = "sky" in environment ? fieldsOf(environment.sky) : {}
   return {
     ...environment,
     ...("panorama" in sky ? { sky: { ...sky, panorama: refs.ref(sky.panorama, "panorama") } } : {}),
-    camera: node.props["camera"],
+    camera,
+    ...(importedLights.length ? { importedLights } : {}),
     things,
     lights,
   }

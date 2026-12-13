@@ -830,6 +830,33 @@ A named surface can also take its own color, texture or normal map. A video on a
 
 The car is lacquered and its tires are rubber: what `material` says reaches every part, so the tires take the coat off again. A mesh you build yourself names its parts with `combine`, each part's `name` naming its surfaces, which keep their pictures and sides. OBJ files bring no materials.
 
+### Cameras and lights from Blender
+
+Export a glTF or GLB with cameras and punctual lights enabled. Pick the **node names** from `mesh.scene?.nodes` after `Space.read`. Each node can have a `camera` lens or a `light`. A file with just the studio works too.
+
+```ts
+import { Space, Video } from "corte-video"
+
+const file = Space.file(new URL("./studio.glb", import.meta.url))
+export const Studio = Space.view({
+  name: "Studio",
+  reads: { time: Video.Time },
+  view: h => {
+    const time = h.reads.time.age
+    const studio = h.scene(file).animation({ clip: "Intro", time, loop: false })
+    return h.world
+      .camera(studio.camera(time < 2 ? "Main" : "Overhead"))
+      .children(studio, studio.lights(), h.sphere.material({ color: "tomato" }))
+  },
+})
+```
+
+Each selection uses the scene's placement and pose at that sample. Leave `studio` out of the children to use only the camera and lights. Use `studio.lights(["Key", "Rim"])` for a subset and `studio.lights([])` for none. A hidden subtree contributes no lights. Importing lights replaces the default sun and ambient light. Explicit lighting and panoramas still contribute. Use `.environment({ light: false })` to switch off the defaults in any world.
+
+The camera looks down local −Z, with +Y up. Perspective and orthographic lenses keep their clipping planes. A fixed aspect fits inside the picture and reveals more on the extra axis. For a label, pass `Space.nodeCamera(mesh, "Main", pose)` through `Result.map` to `Space.project`. When nesting a scene, pass the enclosing placements outermost first to `studio.camera("Main", [platform])`. Put `studio` and `studio.lights()` in that group. The corresponding query takes the full chain, including the scene's own placement, as its fourth argument.
+
+Directional lights use lux. Points and spots use candela, fade with the square of distance and reach indefinitely when the file omits a range. Fitting a model with `size` converts the lens, distances and intensity to the new units. A studio without geometry keeps the file's units. Inspect `importedCameras` and `importedLights` in `corte frame --json` for world positions, projections, directions and intensities at the first shutter sample.
+
 ### Directing a model
 
 A glTF clip can move a whole object, a pivot with children or a skeleton. Sample it at `time` seconds. By default the clip loops. Give it `loop: false` to hold its first and last poses outside the clip, for example to leave a lid open.

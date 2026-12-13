@@ -81,6 +81,7 @@ const checked: Cards.Check = {
 const framedAsJpeg: Cards.Frame = {
   _tag: "Frame",
   animations: ["r.things[0] · Arm · Wave at 0.5s · weight 1 · 2 matching tracks"],
+  studio: ["r · camera Main · perspective · [0, 1, 2]"],
   morphs: ["r.things[0] · Face · Smile 0.75 · Blink 0"],
   file: "Film.ts",
   picture: { png, width: 64, height: 36 },

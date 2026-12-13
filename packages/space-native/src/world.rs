@@ -69,6 +69,8 @@ pub(crate) struct Shadow {
 #[serde(rename_all = "camelCase")]
 pub(crate) struct Lamp {
     pub(crate) spot: bool,
+    pub(crate) directional: bool,
+    pub(crate) photometric: bool,
     pub(crate) position: Vec3,
     pub(crate) direction: Vec3,
     pub(crate) color: Vec3,

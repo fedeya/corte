@@ -148,18 +148,46 @@ interface Words<A> extends Solid {
 interface Letters<A> extends Solid, Entry<Drawings<A>, "node"> {
   material<const P extends Paint>(value: P & Types.NoExcessProperties<Paint, P>): Letters<Apply<A, P>>
 }
-interface Model<M extends Space.Mesh | Space.MeshFile, A = Empty, S = Empty>
-  extends Entry<Drawings<A> | Drawings<Values<S>>, "node">, Solid<[M] extends [Space.Plane] ? Deform.Grid : never> {
-  material<const P extends Paint>(value: P & Types.NoExcessProperties<Paint, P>): Model<M, Apply<A, P>, S>
-  materials<const P extends Readonly<Record<string, Paint>>>(
-    values: P & { [K in keyof P]: Types.NoExcessProperties<Paint, P[K]> },
-  ): Model<M, A, Surfaces<S, P>>
+// A camera selection is a prop, never a spatial child or a live model in the captured world.
+const selection = Symbol.for("corte/Space/camera")
+interface CameraSelection {
+  readonly [selection]: true
+  readonly model: Readonly<Record<string, unknown>>
+  readonly node: string
+  readonly parents: ReadonlyArray<Space.Placement>
+}
+interface Lights extends Entry<never, "node"> {
+  key(value: string): this
+}
+type Lens = Space.Camera | CameraSelection
+
+interface Animated {
   /** Sample one clip or a weighted mix in seconds. Replace the selection or pass undefined to clear it. */
   animation<const A extends Play | undefined>(value: AnimationInput<A>): this
   /** Layer animation on a subtree or override transforms, visibility and morph weights. Merge by node, field and target. Pass undefined to release one. */
   nodes<const E extends NodeEdits>(value: NodeInput<E>): this
   /** Apply the supplied animation and node edits as a single reusable value. */
   pose<const P extends Space.Pose>(value: CheckedPose<P>): this
+}
+interface Model<M extends Space.Mesh | Space.MeshFile, A = Empty, S = Empty>
+  extends
+    Animated,
+    Entry<Drawings<A> | Drawings<Values<S>>, "node">,
+    Solid<[M] extends [Space.Plane] ? Deform.Grid : never> {
+  material<const P extends Paint>(value: P & Types.NoExcessProperties<Paint, P>): Model<M, Apply<A, P>, S>
+  materials<const P extends Readonly<Record<string, Paint>>>(
+    values: P & { [K in keyof P]: Types.NoExcessProperties<Paint, P[K]> },
+  ): Model<M, A, Surfaces<S, P>>
+}
+interface Studio<A = Empty, S = Empty> extends Animated, Entry<Drawings<A> | Drawings<Values<S>>, "node">, Solid {
+  /** Look through this node. Supply enclosing groups outermost first if the scene is nested. */
+  camera(name: string, parents?: ReadonlyArray<Space.Placement>): CameraSelection
+  /** All punctual lights, or just the named nodes. An empty list leaves the studio dark. */
+  lights(names?: ReadonlyArray<string>): Lights
+  material<const P extends Paint>(value: P & Types.NoExcessProperties<Paint, P>): Studio<Apply<A, P>, S>
+  materials<const P extends Readonly<Record<string, Paint>>>(
+    values: P & { [K in keyof P]: Types.NoExcessProperties<Paint, P[K]> },
+  ): Studio<A, Surfaces<S, P>>
 }
 interface Group<I extends Feed = never, R = never, Clock extends boolean = never>
   extends Entry<I, "node", R, Clock>, Placement {
@@ -198,7 +226,7 @@ type Repeated<
   >
 
 interface World<I extends Feed = never, R = never, Clock extends boolean = never> extends Entry<I, "world", R, Clock> {
-  camera(value: Space.Camera): this
+  camera(value: Lens): this
   environment(value: Environment): this
   children<const C extends Children>(
     ...xs: C
@@ -230,9 +258,11 @@ export interface Tags {
   readonly sweep: Figure<"sweep">
   readonly text: Lettering
   readonly mesh: <M extends Space.Mesh | Space.MeshFile>(value: M) => Model<M>
+  /** A glTF scene. Draw its surfaces as a child, select a camera, or place its lights independently. */
+  readonly scene: (value: Space.Mesh | Space.MeshFile) => Studio
   readonly pointLight: Light<{ position: Space.Vec3; style: Point }>
   readonly spotLight: Light<{ position: Space.Vec3; target: Target; style: Spot }>
-  readonly world: { camera(value: Space.Camera): World }
+  readonly world: { camera(value: Lens): World }
 }
 
 interface Elements extends View.Elements {
@@ -348,6 +378,13 @@ export const vocabulary = (binding: Binding): Vocabulary => {
     children(value: Space.Mesh | Space.MeshFile): Mesh {
       return this.prop("mesh", model(value))
     }
+    camera(node: string, parents: ReadonlyArray<Space.Placement> = []) {
+      return { [selection]: true, model: this.elementProps, node, parents } satisfies CameraSelection
+    }
+    lights(names?: ReadonlyArray<string>) {
+      const lamps = new Element<"node">("space-lights").prop("model", this.elementProps)
+      return names === undefined ? lamps : lamps.prop("names", names)
+    }
     materials(values: Readonly<Record<string, Paint>>) {
       const previous = this.elementProps["materials"]
       const next = Record.map(values, paint)
@@ -448,8 +485,13 @@ export const vocabulary = (binding: Binding): Vocabulary => {
     }
   }
   class WorldRoot extends Element<"world"> {
-    camera(value: Space.Camera) {
-      return this.prop("camera", value)
+    camera(value: Lens) {
+      return this.prop(
+        "camera",
+        selection in value
+          ? { model: value.model, node: value.node, placements: [...value.parents, value.model] }
+          : value,
+      )
     }
     environment(value: Environment) {
       return this.prop(
@@ -481,6 +523,7 @@ export const vocabulary = (binding: Binding): Vocabulary => {
     group: View.shorthand(new Cluster("space-group")),
     instances: Repetition.builder<Input, Instances>(new Instances("instances").forward(Repetition.finish), input),
     mesh: View.shorthand(mesh),
+    scene: View.shorthand(mesh),
     pointLight: new PointLight("space-point"),
     spotLight: new SpotLight("space-spot"),
     world: new WorldRoot("space-world"),

@@ -20,6 +20,7 @@ import { type Gpu, type GpuError, nativeStages, type Retain } from "./gpu.ts"
 import { InvalidPartError, PartUnreadableError, GpuFailedError, InvalidSurfacesError, SpaceError } from "./errors.ts"
 import type { Instances } from "./instances.ts"
 import * as M from "./math.ts"
+import { cameraFor, lampsFor } from "./scene-objects.ts"
 import { pose, paletteOf, localPlacement, type Posed } from "./pose.ts"
 import { materialOver, pieceOf, runsOf } from "./surfaces.ts"
 
@@ -498,9 +499,6 @@ const basis = (forward: M.Vec) => {
   return { right, up: M.cross(right, forward) }
 }
 
-/** Nothing nearer a perspective camera than this is drawn. */
-const NEAR = 1e-3
-
 // Space requests wgpu's default 256 MiB per vertex buffer. The native batches
 // omit the four header floats, and split rows between opaque and clear buffers.
 const bufferRows = Math.floor((256 * 1024 * 1024) / ((INSTANCE_FLOATS - 4) * Float32Array.BYTES_PER_ELEMENT))
@@ -575,14 +573,20 @@ const frameOf = (
   meshes: Meshes,
   pictures: Pictures,
   prefix: string,
-  retained: Float32Array | undefined,
+  reuse: (world: World<string, string>, used: Pictures) => Float32Array | undefined,
 ) => {
-  const view = M.viewOf(world.camera)
+  const models = (key: string) => meshes.get(key)?.mesh
+  const selected = cameraFor(world.camera, models, prefix)
+  if (Result.isFailure(selected)) throw selected.failure
+  const camera = selected.success
+  const view = M.viewOf(camera, width / height)
+  const retained = view.perspective ? reuse(world, pictures) : undefined
   const { eye, right, up, forward } = view
-  const light = world.light
+  const light = world.light || undefined
   // A panorama sky lights the world alone, unless the world has a light: then a sun too.
   const pictured = world.sky?.kind === "panorama" ? world.sky : undefined
-  const sunless = pictured !== undefined && light === undefined
+  const sunless =
+    world.light === false || ((pictured !== undefined || !!world.importedLights?.length) && light === undefined)
   const toward = M.unit(light?.direction ?? [-1, 2, 1.5])
   const sky = light?.sky ?? "#FFFFFF"
   // The sun's shadow map covers what casts shadows, square, and as deep as everything is from the light.
@@ -665,17 +669,20 @@ const frameOf = (
   const sy = 2 * view.scale
   let projection: ReadonlyArray<ReadonlyArray<number>>
   if (view.perspective) {
-    // Depth reversed and endless: 1 at the near plane, toward 0 far away.
+    // Reversed depth, 1 at near and 0 at far (infinity when omitted).
+    const n = camera.projection.near ?? M.near
+    const f = camera.projection.far
+    const slope = f === undefined ? 0 : -n / (f - n)
     projection = [
       [sx, 0, 0, 0],
       [0, sy, 0, 0],
-      [0, 0, 0, NEAR],
+      [0, 0, slope, n * (1 - slope)],
       [0, 0, 1, 0],
     ]
   } else {
     if (!Number.isFinite(near)) [near, far] = [-1, 1]
-    near -= 1
-    far += 1
+    near = camera.projection.near ?? Math.min(near - 1, (camera.projection.far ?? Infinity) - 1)
+    far = camera.projection.far ?? Math.max(far + 1, near + 1)
     projection = [
       [sx, 0, 0, 0],
       [0, sy, 0, 0],
@@ -716,6 +723,8 @@ const frameOf = (
     if (lamp.kind === "point") {
       return {
         spot: false,
+        directional: false,
+        photometric: false,
         position: lamp.position,
         direction: [0, -1, 0],
         color,
@@ -747,6 +756,8 @@ const frameOf = (
     }
     return {
       spot: true,
+      directional: false,
+      photometric: false,
       position: lamp.position,
       direction,
       color,
@@ -756,6 +767,26 @@ const frameOf = (
       shadow: matrix,
     }
   })
+  if (world.importedLights?.length) {
+    const selectedLights = lampsFor(world, models, prefix)
+    if (Result.isFailure(selectedLights)) throw selectedLights.failure
+    for (const lamp of selectedLights.success) {
+      // The shader measures diffuse light after Lambert's 1/π term.
+      const power = lamp.intensity / Math.PI
+      lights.push({
+        spot: lamp.kind === "spot",
+        directional: lamp.kind === "directional",
+        photometric: true,
+        color: M.tinted(lamp.color, [power, power, power]),
+        direction: lamp.direction,
+        position: lamp.position,
+        range: lamp.kind === "directional" ? 0 : (lamp.range ?? 0),
+        cosOuter: lamp.kind === "spot" ? Math.cos((lamp.outer * Math.PI) / 180) : -1,
+        cosInner: lamp.kind === "spot" ? Math.cos((lamp.inner * Math.PI) / 180) : -1,
+        shadow: null,
+      })
+    }
+  }
   // Where the sun is in the picture, for its rays: far along the light, from the camera.
   let rays: WorldSettings["rays"] = null
   if (world.rays !== undefined) {
@@ -770,7 +801,7 @@ const frameOf = (
     }
   }
   // A blur of 0 is all sharp, as no focus is.
-  const focus = world.camera.focus?.blur === 0 ? undefined : world.camera.focus
+  const focus = camera.focus?.blur === 0 ? undefined : camera.focus
   const blur = focus === undefined ? 0 : focus.blur * height
   const skyDrawn = world.sky?.kind === "gradient" ? world.sky : undefined
   const sunSize = ((skyDrawn?.sun?.size ?? 1.5) * Math.PI) / 360
@@ -810,7 +841,7 @@ const frameOf = (
     light: {
       toward,
       // Under a picture there's no share: the picture lights at its strength, the sun at its whole.
-      ambient: pictured === undefined ? (light?.ambient ?? 0.07) : 0,
+      ambient: !sunless && pictured === undefined ? (light?.ambient ?? 0.07) : 0,
       sun: sunless ? [0, 0, 0] : M.linear(light?.color ?? "#FFFFFF"),
       sky: M.linear(sky),
       ground: M.linear(light?.ground ?? sky),
@@ -847,8 +878,7 @@ const frameOf = (
       focus === undefined
         ? null
         : {
-            distance:
-              focus.distance ?? Math.max(1e-3, M.dot(M.subtract(world.camera.target ?? [0, 0, 0], eye), forward)),
+            distance: focus.distance ?? Math.max(1e-3, M.dot(M.subtract(camera.target ?? [0, 0, 0], eye), forward)),
             blur,
             widest: Math.min(blur * 3, height * 0.08),
           },
@@ -1076,12 +1106,7 @@ export const stage = Effect.fnUntraced(function* (
   const retained = (world: World<string, string>, used: Pictures) => {
     // Orthographic depth and sun shadows depend on the transformed bounds. Frame textures
     // have their own numbering and usage checks, and must be resolved on each draw.
-    if (
-      nativeStage === undefined ||
-      world.camera.projection.kind !== "perspective" ||
-      world.light?.shadow !== undefined ||
-      used.inputs.size !== 0
-    ) {
+    if (nativeStage === undefined || (world.light && world.light.shadow !== undefined) || used.inputs.size !== 0) {
       return undefined
     }
     const frame = instances.get(world)
@@ -1123,7 +1148,7 @@ export const stage = Effect.fnUntraced(function* (
       uses: new Map(Object.entries(roles)),
     }
     const draw = (world: World<string, string>, prefix: string) =>
-      frameOf(world, canvas.width, canvas.height, staged, used, prefix, retained(world, used))
+      frameOf(world, canvas.width, canvas.height, staged, used, prefix, retained)
     const frames = yield* Effect.try({
       try: () =>
         "exposures" in shot
