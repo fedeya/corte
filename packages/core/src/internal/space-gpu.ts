@@ -900,13 +900,8 @@ export const stage = Effect.fnUntraced(function* (
       Effect.mapError(failed),
     )
   const pictures = new Map<string, number>()
-  for (const [name, texture] of Object.entries(textures)) pictures.set(name, yield* add(texture))
   const reliefs = new Map<string, number>()
-  for (const [name, texture] of Object.entries(normalMaps)) reliefs.set(name, yield* add(texture, false))
   const allRound = new Map<string, number>()
-  for (const [name, { width, height, rgb }] of Object.entries(panoramas)) {
-    allRound.set(name, yield* staging.addPanorama(width, height, rgb).pipe(Effect.mapError(failed)))
-  }
   // Each picture a surface holds once, however many surfaces read it, as colors or as numbers.
   const uploaded = { color: new Map<Uint8Array, number>(), data: new Map<Uint8Array, number>() }
   const upload = Effect.fnUntraced(function* (bytes: Uint8Array | undefined, holds: "color" | "data") {
@@ -979,7 +974,23 @@ export const stage = Effect.fnUntraced(function* (
     return { mesh, pieces, names, fields, rest: () => (rest ??= restOf(mesh)) }
   })
   const namedMeshes = new Map<string, Staged>()
-  for (const [name, mesh] of Object.entries(meshes)) namedMeshes.set(name, yield* uploadMesh(name, mesh))
+  const sync = Effect.fnUntraced(function* () {
+    for (const [name, texture] of Object.entries(textures)) {
+      if (!pictures.has(name)) pictures.set(name, yield* add(texture))
+    }
+    for (const [name, texture] of Object.entries(normalMaps)) {
+      if (!reliefs.has(name)) reliefs.set(name, yield* add(texture, false))
+    }
+    for (const [name, { width, height, rgb }] of Object.entries(panoramas)) {
+      if (!allRound.has(name)) {
+        allRound.set(name, yield* staging.addPanorama(width, height, rgb).pipe(Effect.mapError(failed)))
+      }
+    }
+    for (const [name, mesh] of Object.entries(meshes)) {
+      if (!namedMeshes.has(name)) namedMeshes.set(name, yield* uploadMesh(name, mesh))
+    }
+  })
+  yield* sync()
   const shapes = new Map<string, Staged>()
   const staged: Meshes = {
     get: (value) => (typeof value === "string" ? namedMeshes.get(value) : shapes.get(JSON.stringify(value))),
@@ -1056,6 +1067,7 @@ export const stage = Effect.fnUntraced(function* (
   })
   return {
     shapes,
+    sync,
     upload: Effect.fnUntraced(function* (key: string, mesh: Mesh) {
       shapes.set(key, yield* uploadMesh(key, mesh))
     }),

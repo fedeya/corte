@@ -1,4 +1,3 @@
-import { owner } from "../src/effect-ui/space.ts"
 import { source as spaceSource } from "../src/internal/space-source.ts"
 import { expect, it } from "@effect/vitest"
 import { Effect } from "effect"
@@ -6,7 +5,7 @@ import { Filters, Scene, Space, Video, VideoUI } from "corte-video"
 import { meshes } from "../../../tests/space-meshes.ts"
 import { fonts, skia, services } from "../../../tests/support.ts"
 import { spaceReady, shutter as sampleWorlds } from "../../../tests/space-support.ts"
-import { PrepareId } from "../src/internal/sources.ts"
+import { PrepareId, Using, UseId } from "../src/internal/sources.ts"
 
 const World = spaceSource("World", { meshes })
 
@@ -228,15 +227,13 @@ it.effect.skipIf(!spaceReady)("draws a world in a frame through a rasterizer, un
 
 it.effect.skipIf(!spaceReady)("draws a named video input on a 3D screen at its own size", () =>
   Effect.gen(function* () {
-    const TV = Space.make("Television", {
-      meshes: { screen: Space.combine([{ name: "Glass", mesh: Space.plane({ width: 1.6, height: 1.6 }) }]) },
-      inputs: { program: "texture" },
-    })
-    const world = TV.world.camera(front).children(
-      TV.mesh("screen")
+    const screen = Space.combine([{ name: "Glass", mesh: Space.plane({ width: 1.6, height: 1.6 }) }])
+    const world = Space.tags.world.camera(front).children(
+      Space.tags
+        .mesh(screen)
         .material({ color: "#00FF00" })
         .materials({ Glass: { color: "#FFFFFF", unlit: true } })
-        .materials({ Glass: { texture: "program" } }),
+        .materials({ Glass: { texture: Space.input("program") } }),
     )
     const Program = Video.view({
       name: "Program",
@@ -253,8 +250,10 @@ it.effect.skipIf(!spaceReady)("draws a named video input on a 3D screen at its o
           .space(world, { program: Video.texture({ width: 32, height: 16 }, Program(h, {})) })
           .style({ resolution: 0.5 }),
     })
-    const { scene } = yield* VideoUI.prerender(Shot, {}, { width: 80, height: 80 })
-    const { look } = yield* skia({ ...fonts, sources: [world[owner]] })
+    const { look, loaded } = yield* skia(fonts)
+    const { scene } = yield* VideoUI.prerender(Shot, {}, { width: 80, height: 80 }).pipe(
+      Effect.provideService(Using, loaded[UseId]),
+    )
     const shown = yield* look(scene)
     const [r, g, b] = shown.at(40, 40)
     expect(r).toBeGreaterThan(200)

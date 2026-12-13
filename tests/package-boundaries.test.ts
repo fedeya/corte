@@ -50,7 +50,9 @@ const shared = new Set(["./Camera", "./Filters", "./Path", "./Space", "./Transit
 it("shares implementations between direct imports and the published namespaces", () => {
   expect(Camera.start).toBe(Corte.Camera.start)
   expect(Camera.MoveOrderError).toBe(Corte.Camera.MoveOrderError)
-  expect(Space.make).toBe(Corte.Space.make)
+  expect(Space.view).toBe(Corte.Space.view)
+  expect(Space.tags).toBe(Corte.Space.tags)
+  expect(Space.input).toBe(Corte.Space.input)
   expect(Space.sweep).toBe(Corte.Space.sweep)
   expect(Filters.Grain).toBe(Corte.Filters.Grain)
   expect(VectorPath.trim).toBe(Corte.Path.trim)

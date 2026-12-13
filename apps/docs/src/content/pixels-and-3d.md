@@ -215,9 +215,11 @@ The letters use the same `Assets.font` or `GoogleFonts` face as a 2D label. They
 
 Use `h.box`, `h.plane`, `h.sphere` and `h.cylinder` as they are or set their dimensions with `.geometry(...)`. Give `h.lathe`, `h.extrude`, `h.tube` and `h.sweep` their profile, shape or points in `.geometry(...)`. Each call replaces the geometry settings. Moving or repainting a shape reuses the same mesh. Run `corte frame Film.ts --at 0 --json` to read each shape's path, kind and copy count, plus the words and font of solid text. These describe the tree before camera clipping.
 
-### Named resources
+### Sharing models and pictures
 
-Use `Space.make` to name shared meshes, files, textures or panoramas. Its `.view` also accepts parts built with `Space.view`, such as the sign above. A tube's radius and a sweep's scale are numbers in the tree. To vary them along a path, build a named mesh with `Space.tube` or `Space.sweep` and a function.
+Pass the model to `h.mesh`, and give a material its pictures directly. Use `Space.file` for an OBJ, glTF or GLB model and `Space.image` for an image file. A film loads a resource on first use and shares it across components. Keep reusable meshes and pictures outside the view, and treat their buffers as immutable. To animate the geometry itself, use the shape builders in the tree.
+
+A tube's radius and a sweep's scale are numbers in the tree. To vary them along a path, pass the mesh made by `Space.tube` or `Space.sweep` with a function to `h.mesh`.
 
 ```ts
 import { Space, Video } from "corte-video"
@@ -236,15 +238,14 @@ const pawn = Space.lathe({
   ],
 })
 
-export const Board = Space.make("Board", { meshes: { square: Space.box(), pawn } })
 
-const Piece = Board.view({
+const Piece = Space.view({
   name: "Piece",
   props: Schema.Struct({ file: Schema.Finite, rank: Schema.Finite }),
-  view: h => h.mesh("pawn").position([h.props.file, 0, h.props.rank]),
+  view: h => h.mesh(pawn).position([h.props.file, 0, h.props.rank]),
 })
 
-const Game = Board.view({
+const Game = Space.view({
   name: "Game",
   reads: { time: Video.Time },
   view: h => {
@@ -256,7 +257,7 @@ const Game = Board.view({
       })
       .environment({ light: { direction: [-0.6, 1.4, 0.8], ambient: 0.1, shadow: { softness: 0.05 } } })
       .children(
-        h.mesh("square").position([0, -0.1, 0]).scale([8, 0.2, 8]).material({ color: "#CBBFA9" }),
+        h.box.position([0, -0.1, 0]).scale([8, 0.2, 8]).material({ color: "#CBBFA9" }),
         Piece(h, { key: "white", props: { file: 0.5, rank: 2.5 } }),
         Piece(h, { key: "black", props: { file: -0.5, rank: -2.5 } }),
       )
@@ -269,19 +270,18 @@ export const Chess = Video.view({
 })
 ```
 
-A misspelled mesh, a world inside a group or a piece passed to `h.space` fails the type check. Give siblings of the same component distinct keys. Inside `Board.view`, use `h.mesh("pawn")`. Inside `Video.view`, the catalog provides those same builders for an inline world. Call `h.space(world)` first, then set the drawing's size, key or style.
+A world inside a group or a piece passed to `h.space` fails the type check. Give siblings of the same component distinct keys. Inside `Space.view`, use `h.mesh(pawn)`. Outside a spatial view, `Space.tags` provides the same builders for an inline world. Call `h.space(world)` first, then set the drawing's size, key or style.
 
 ```ts
 import { Space, Video } from "corte-video"
 
-const Board = Space.make("Board", { meshes: { cube: Space.box() } })
 
 export const Still = Video.view({
   name: "Still",
   view: h => h.space(
-    Board.world
+    Space.tags.world
       .camera({ position: [2, 2, 4], projection: { kind: "perspective", fov: 40 } })
-      .children(Board.mesh("cube").material({ color: "#CB632B" })),
+      .children(Space.tags.box.material({ color: "#CB632B" })),
   ).geometry({ width: 320, height: 180 }),
 })
 ```
@@ -357,19 +357,18 @@ A group moves, turns and scales its children together. Use the same component to
 ```ts
 import { Space, Video } from "corte-video"
 
-const Port = Space.make("Port", { meshes: { lens: Space.sphere({ radius: 0.12 }) } })
-const Swivel = Port.view({
+const Swivel = Space.view({
   name: "Swivel",
   slots: ["body"],
   reads: { time: Video.Time },
   view: h => h.group.rotation([0, h.reads.time.age * 90, 0]).children(h.slots.body),
 })
-export const Beacon = Port.view({
+export const Beacon = Space.view({
   name: "Beacon",
   view: h => Swivel(h, {
     slots: {
       body: h.group(
-        h.mesh("lens").material({ color: "#FFD580", emission: 3 }),
+        h.sphere.geometry({ radius: 0.12 }).material({ color: "#FFD580", emission: 3 }),
         h.spotLight.position([0, 0, 0.15]).target({ local: [0, -2, 6] })
           .style({ color: "#FFD580", angle: 32, range: 12, intensity: 4 }),
       ),
@@ -378,7 +377,7 @@ export const Beacon = Port.view({
 })
 ```
 
-A light's position and its `local` target follow the enclosing group. Use `.target({ world: point })` to keep aiming at a fixed point as the lamp moves. Scaling the group moves its lights and local targets. Their range stays in world units. A helper can take `h: Space.H<typeof Port>` and return `Space.Content<typeof Port>`. The requirements of a component flow through its slots to the video that draws it.
+A light's position and its `local` target follow the enclosing group. Use `.target({ world: point })` to keep aiming at a fixed point as the lamp moves. Scaling the group moves its lights and local targets. Their range stays in world units. A helper can take `h: Space.H` and return `Space.Content`. The requirements of a component flow through its slots to the video that draws it.
 
 ### Bending a drawing or a mesh
 
@@ -399,10 +398,6 @@ const Wave = Deform.field("Wave", {
   },
 })
 const resolution = Deform.Resolution.make({ columns: 48, rows: 12 })
-const Set = Space.make("Set", {
-  meshes: { banner: Space.plane({ width: 2, resolution }), ball: Space.sphere() },
-  fields: [Wave],
-})
 
 export const Flags = Video.view({
   name: "Flags",
@@ -412,9 +407,9 @@ export const Flags = Video.view({
     return h.group.row().children(
       h.group.geometry({ width: 320, height: 160 }).deform(wave, resolution)
         .children(h.label.style({ fontSize: 48 }).children("PORT")),
-      h.space(Set.world.camera({ position: [0, 0, 6], projection: { kind: "orthographic", height: 3 } }).children(
-        Set.mesh("banner").deform(wave),
-        Set.mesh("ball").position([2, 0, 0]).deform(wave),
+      h.space(Space.tags.world.camera({ position: [0, 0, 6], projection: { kind: "orthographic", height: 3 } }).children(
+        Space.tags.plane.geometry({width:2,resolution}).deform(wave),
+        Space.tags.sphere.position([2, 0, 0]).deform(wave),
       )).geometry({ width: 480, height: 240 }),
     )
   },
@@ -442,7 +437,6 @@ import { Deform, Space, Video } from "corte-video"
 import { Result } from "effect"
 
 const resolution = Deform.Resolution.make({ columns: 48, rows: 12 })
-const Stage = Space.make("Banner", { meshes: { cloth: Space.plane({ resolution }) } })
 
 export const banner = (h: Video.H, phase: number) => Result.gen(function* () {
   const sheet = yield* Deform.grid(resolution, ({ u, v }) => ({
@@ -452,7 +446,7 @@ export const banner = (h: Video.H, phase: number) => Result.gen(function* () {
   }))
   const pin = yield* Deform.sample(sheet, { u: 0.87, v: 0.08 })
   const drawing = h.group.deform(sheet).children(h.label.children("PORT"))
-  const cloth = Stage.mesh("cloth").deform(sheet)
+  const cloth = Space.tags.plane.geometry({resolution}).deform(sheet)
   return { drawing, cloth, pin }
 })
 ```
@@ -526,15 +520,14 @@ Inside a Space view, give `h.instances` the placements and put the parts to repe
 ```ts
 import { Animation, Space, Video } from "corte-video"
 
-const Night = Space.make("Night", { meshes: { bead: Space.sphere() } })
-const Spark = Night.view({
+const Spark = Space.view({
   name: "Spark",
   view: h => h.group(
-    h.mesh("bead").scale(0.07).material({ emission: 4 }),
-    h.mesh("bead").position([0, -0.1, 0]).scale([0.03, 0.2, 0.03]).material({ emission: 1 }),
+    h.sphere.scale(0.07).material({ emission: 4 }),
+    h.sphere.position([0, -0.1, 0]).scale([0.03, 0.2, 0.03]).material({ emission: 1 }),
   ),
 })
-export const Fountain = Night.view({
+export const Fountain = Space.view({
   name: "Fountain",
   reads: { time: Video.Time },
   view: h => {
@@ -560,13 +553,12 @@ The children run once per shutter sample. Copies of a component share its pose, 
 ```ts
 import { Space } from "corte-video"
 
-const Park = Space.make("Park", { meshes: { trunk: Space.cylinder(), crown: Space.sphere() } })
-export const Trees = Park.view({
+export const Trees = Space.view({
   name: "Trees",
   view: h => {
     const tree = (width: number) => h.group(
-      h.mesh("trunk").scale([0.2, 2, 0.2]),
-      h.mesh("crown").position([0, 1, 0]).scale([width, 2, width]),
+      h.cylinder.scale([0.2, 2, 0.2]),
+      h.sphere.position([0, 1, 0]).scale([width, 2, width]),
     )
     return h.instances.variants({ oak: tree(2), pine: tree(1) }).placements([
       { variant: "oak", position: [-2, 0, 0] },
@@ -599,23 +591,20 @@ Degrees worked out by hand are guesswork once things follow a track or look at e
 ```ts
 import { Space } from "corte-video"
 
-const Set = Space.make("Set", {
-  meshes: { body: Space.box(), head: Space.sphere(), car: Space.box(), cone: Space.cylinder(), rod: Space.cylinder() },
-})
 export const walker = (heading: number, fly: Space.Vec3) =>
-  Set.group.rotation([0, heading, 0]).children(
-    Set.mesh("body").material({ color: "#3C6E71" }),
-    Set.mesh("head").position([0, 1.6, 0]).target(fly).material({ color: "#F2C9A0" }),
+  Space.tags.group.rotation([0, heading, 0]).children(
+    Space.tags.box.material({ color: "#3C6E71" }),
+    Space.tags.sphere.position([0, 1.6, 0]).target(fly).material({ color: "#F2C9A0" }),
   )
 
 export const car = (here: Space.Vec3, next: Space.Vec3, normal: Space.Vec3) =>
-  Set.mesh("car").position(here).target(next).up(normal).material({ color: "#C8312B" })
+  Space.tags.box.position(here).target(next).up(normal).material({ color: "#C8312B" })
 
 export const pointer = (base: Space.Vec3, mark: Space.Vec3) =>
-  Set.mesh("cone").position(base).rotation([90, 0, 0]).target(mark).material({ color: "#E8574A" })
+  Space.tags.cylinder.position(base).rotation([90, 0, 0]).target(mark).material({ color: "#E8574A" })
 
 export const rod = (a: Space.Vec3, b: Space.Vec3) =>
-  Set.mesh("rod").placement(Space.between(a, b, 0.1)).material({ color: "#D9DDE3" })
+  Space.tags.cylinder.placement(Space.between(a, b, 0.1)).material({ color: "#D9DDE3" })
 ```
 
 | Field or helper | Says |
@@ -634,15 +623,14 @@ Without a `material`, a thing is matte, like clay, unless it's a model whose fil
 ```ts
 import { Space } from "corte-video"
 
-const Shelf = Space.make("Shelf", { meshes: { ball: Space.sphere(), box: Space.box() } })
-export const samples = Shelf.group(
-  Shelf.mesh("ball").position([-3, 1, 0]).material({ color: "#E6E9EE", roughness: 0.15, metalness: 1 }),
-  Shelf.mesh("box").position([-1, 0.5, 0]).material({ color: "#E8574A", roughness: 0.45 }),
-  Shelf.mesh("ball").position([1, 1, 0]).material({ color: "#BFE6FF", roughness: 0.05, opacity: 0.2 }),
-  Shelf.mesh("box").position([3, 0.5, 0]).material({ color: "#4AF2FF", emission: 4 }),
-  Shelf.mesh("ball").position([5, 1, 0]).material({ toon: 3 }),
-  Shelf.mesh("ball").position([7, 1, 0]).material({ color: "#B0102A", roughness: 0.5, metalness: 0.8, coat: {} }),
-  Shelf.mesh("box").position([9, 0.5, 0]).material({ color: "#7A4A22", roughness: 0.9, coat: { roughness: 0.15 } }),
+export const samples = Space.tags.group(
+  Space.tags.sphere.position([-3, 1, 0]).material({ color: "#E6E9EE", roughness: 0.15, metalness: 1 }),
+  Space.tags.box.position([-1, 0.5, 0]).material({ color: "#E8574A", roughness: 0.45 }),
+  Space.tags.sphere.position([1, 1, 0]).material({ color: "#BFE6FF", roughness: 0.05, opacity: 0.2 }),
+  Space.tags.box.position([3, 0.5, 0]).material({ color: "#4AF2FF", emission: 4 }),
+  Space.tags.sphere.position([5, 1, 0]).material({ toon: 3 }),
+  Space.tags.sphere.position([7, 1, 0]).material({ color: "#B0102A", roughness: 0.5, metalness: 0.8, coat: {} }),
+  Space.tags.box.position([9, 0.5, 0]).material({ color: "#7A4A22", roughness: 0.9, coat: { roughness: 0.15 } }),
 )
 ```
 
@@ -664,16 +652,15 @@ export const samples = Shelf.group(
 ```ts
 import { Space } from "corte-video"
 
-const Yard = Space.make("Yard", { meshes: { box: Space.box() } })
-export const dusk = Yard.world.camera({ position: [0, 1, 6], projection: { kind: "perspective", fov: 40 } }).environment({
+export const dusk = Space.tags.world.camera({ position: [0, 1, 6], projection: { kind: "perspective", fov: 40 } }).environment({
   sky: { kind: "gradient", zenith: "#3E6FD6", horizon: "#F7C99B", ground: "#5A4E58", sun: { size: 2.5, glow: 1.5 } },
   fog: { color: "#F2CDA8", near: 6, far: 40, height: { base: 0.2, falloff: 1.2 } },
   bloom: { strength: 0.9, threshold: 1, radius: 30 },
   rays: { strength: 0.5 },
 }).children(
-  Yard.mesh("box"),
-  Yard.pointLight.position([2.6, 0.8, 1.2]).style({ color: "#FF4FA8", intensity: 2.5, range: 4 }),
-  Yard.spotLight.position([-3, 4, 2]).target({ world: [-1.6, 0, 0] })
+  Space.tags.box,
+  Space.tags.pointLight.position([2.6, 0.8, 1.2]).style({ color: "#FF4FA8", intensity: 2.5, range: 4 }),
+  Space.tags.spotLight.position([-3, 4, 2]).target({ world: [-1.6, 0, 0] })
     .style({ color: "#9FE8FF", intensity: 3, range: 9, angle: 35, shadow: true }),
 )
 ```
@@ -682,38 +669,36 @@ The sun sits in the sky where the `light` comes from.
 
 ### A sky from a panorama
 
-A product shot gets most of its look from the room round it: the softboxes that line a chrome edge, the window that falls soft across a matte bottle. A sky can be a picture of such a place, a panorama of all round, and light the world as the place was. Give the source its `panoramas`, by name: an HDR or an EXR file read with `Space.image`, as HDRI sites such as [Poly Haven](https://polyhaven.com/hdris) give them, or a `Space.Panorama` made in code. A world's sky of `kind: "panorama"` names one:
+A product shot gets most of its look from the room round it: the softboxes that line a chrome edge, the window that falls soft across a matte bottle. A sky can be a picture of such a place, a panorama of all round, and light the world as the place was. Use an HDR or an EXR file read with `Space.image`, as HDRI sites such as [Poly Haven](https://polyhaven.com/hdris) give them, or a `Space.Panorama` made in code. Pass the value to the sky.
 
 ```ts
 import { Space, Video } from "corte-video"
 
-const Showroom = Space.make("Showroom", {
-  meshes: { bottle: Space.file(new URL("./bottle.glb", import.meta.url), { size: 2 }) },
-  panoramas: { studio: Space.image(new URL("./studio_small_09_2k.hdr", import.meta.url)) },
-})
+const bottle = Space.file(new URL("./bottle.glb", import.meta.url), { size: 2 })
+const studio = Space.image(new URL("./studio_small_09_2k.hdr", import.meta.url))
 
-const Bottle = Showroom.view({
+const Bottle = Space.view({
   name: "Bottle",
   reads: { time: Video.Time },
   view: h => h.world
     .camera({ position: [0, 1, 5], target: [0, 1, 0], projection: { kind: "perspective", fov: 30 } })
-    .environment({ sky: { kind: "panorama", panorama: "studio", rotation: [0, h.reads.time.age * 8, 0], blur: 0.6 }, tone: "neutral" })
-    .children(h.mesh("bottle")),
+    .environment({ sky: { kind: "panorama", panorama: studio, rotation: [0, h.reads.time.age * 8, 0], blur: 0.6 }, tone: "neutral" })
+    .children(h.mesh(bottle)),
 })
 export const Product = Video.view({ name: "Product", view: h => h.space(Bottle(h, {})) })
 ```
 
 | Field | Says |
 |---|---|
-| `panorama` | Which of the source's `panoramas`: another name doesn't compile |
+| `panorama` | A `Space.image`, `Space.Texture` or `Space.Panorama` |
 | `strength` | How bright it is, its light and where it's drawn alike: 1 by default, as the picture holds it, 2 twice as bright |
 | `rotation` | Turns it round, in degrees, as a thing's `rotation` does: `[0, 90, 0]` brings what was to the right of a camera on +z in front of it |
 | `blur` | From 0 to 1, how blurred it's drawn behind the world, as a lens focused near would; its light stays as it was |
 | `shown` | Drawn where nothing covers, on by default. `false` lights the world with it and leaves the `background`, or nothing, to lay the world over a picture of your own |
 
-The panorama's middle is what a camera on +z looking at the origin sees past it. It lights at its own `strength`, so a world with a panorama sky refuses a light's `ambient`, `sky` and `ground`, and it has no sun unless it has a `light`: give it one, pointing at the panorama's sun or brightest lamp, for shadows, and turn the light with it when you turn the panorama. A matte surface takes the panorama's light from the whole half of it that it faces; a smooth one reflects it sharp, and a rough one as blurred as its roughness. A panorama's light is worked out when its source gets ready, so it can't change as the film plays: to change the place, show another of the source's panoramas. A PNG or a JPEG works too, but holds nothing brighter than white, so a sun or a lamp in it lights no more than a white wall: for light, use an HDR or an EXR. A panorama that isn't twice as wide as it's high fails its source as it gets ready, and so does an HDR or an EXR given as a texture.
+The panorama's middle is what a camera on +z looking at the origin sees past it. It lights at its own `strength`, so a world with a panorama sky refuses a light's `ambient`, `sky` and `ground`, and it has no sun unless it has a `light`: give it one, pointing at the panorama's sun or brightest lamp, for shadows, and turn the light with it when you turn the panorama. A matte surface takes the panorama's light from the whole half of it that it faces; a smooth one reflects it sharp, and a rough one as blurred as its roughness. To change the place as the film plays, pass a different panorama. A PNG or a JPEG works too, but holds nothing brighter than white, so a sun or a lamp in it lights no more than a white wall: for light, use an HDR or an EXR. A panorama that isn't twice as wide as it's high fails its source as it gets ready, and so does an HDR or an EXR given as a texture.
 
-A sky built outside the catalog can use `Space.Sky<Space.PanoramaName<typeof Showroom>>` to keep the available names.
+A sky built outside the tree can use `Space.Environment["sky"]`.
 
 ### Light and color
 
@@ -737,21 +722,15 @@ A mesh's own `colors` and a glTF's colors are linear light already, as glTF says
 
 ### Textures and screens
 
-A thing's `texture` names a picture the source holds: straight RGBA made in code, or an image file through `Space.image`. White things show a texture as it is; a `color` tints it. Clear parts of a texture are holes, so a sprite on a card is a cutout that casts its own shadow.
+Give a material a `texture` made in code with straight RGBA or read from a file with `Space.image`. White surfaces show the original colors. A `color` tints the image. Clear parts are holes, so a sprite on a card casts its own shadow.
 
-A live scene can paint a screen. Name each drawing in `inputs` and supply it to `h.space`. Each entry says whether to read colors (`"texture"`) or directions (`"normalMap"`). If the set of names changes between frames, declare `inputs: "dynamic"` and pass the drawings for that frame. With dynamic names, the renderer checks the references at draw time. Use `Video.texture({ width, height }, drawing)` to lay it out at its own resolution.
+A video drawing can paint a screen. Use `Space.input("screen")` in the material and give `h.space` a drawing called `screen`. TypeScript checks the names used by the whole tree, including components, slots and variants. For names computed at runtime use `Space.input(name, { dynamic: true })`. Corte checks them when it captures the world. Use `Video.texture({ width, height }, drawing)` to lay it out at its own resolution.
 
 ```ts
 import { Space, Video } from "corte-video"
 
-export const Room = Space.make("Room", {
-  inputs: { screen: "texture" },
-  meshes: {
-    floor: Space.plane({ width: 20, height: 20, repeat: [10, 10] }),
-    screen: Space.plane({ width: 3.2, height: 1.8 }),
-  },
-  textures: { tiles: Space.image(new URL("./tiles.png", import.meta.url), { sampling: "pixelated" }) },
-})
+const tiles = Space.image(new URL("./tiles.png", import.meta.url), { sampling: "pixelated" })
+const screen = Space.input("screen")
 
 export const Living = Video.view({
   name: "Living",
@@ -759,12 +738,12 @@ export const Living = Video.view({
   view: (h) =>
     h
       .space(
-        Room.world
+        Space.tags.world
           .camera({ position: [0, 1.6, 5], target: [0, 1, 0], projection: { kind: "perspective", fov: 40 } })
           .environment({ light: { direction: [0.4, 1, 0.6], ambient: 0.13 } })
           .children(
-            Room.mesh("floor").rotation([-90, 0, 0]).material({ texture: "tiles" }),
-            Room.mesh("screen").position([0, 1.2, 0]).material({ texture: "screen", unlit: true }),
+            Space.tags.plane.geometry({width:20,height:20,repeat:[10,10]}).rotation([-90, 0, 0]).material({ texture: tiles }),
+            Space.tags.plane.geometry({width:3.2,height:1.8}).position([0, 1.2, 0]).material({ texture: screen, unlit: true }),
           ),
         {
           screen: Video.texture({ width: 960, height: 540 }, [
@@ -782,25 +761,22 @@ export const Living = Video.view({
 
 ### Normal maps
 
-A normal map gives a surface the fine relief its triangles don't have: the weave of a fabric, the grain of leather, scratches, brushed metal, letters pressed into a plate. Light falls on it as if the relief were there, and moves over it as the thing turns or the light does, but its outline and its shadows stay those of its triangles, so keep real shapes, a lid or a handle, in the mesh. Give the source the pictures in `normalMaps`, beside its `textures`, and a thing names one as its `normalMap`; it's laid by the mesh's texture coordinates, as a `texture` is, and tiled the same way by a plane's `repeat`:
+A normal map gives a surface the fine relief its triangles don't have: the weave of a fabric, the grain of leather, scratches, brushed metal, letters pressed into a plate. Light falls on it as if the relief were there, and moves over it as the thing turns or the light does, but its outline and its shadows stay those of its triangles, so keep real shapes, a lid or a handle, in the mesh. Pass the picture as `normalMap`. It uses the same texture coordinates and repeat settings as the surface color.
 
 ```ts
 import { Space } from "corte-video"
 
-export const Shop = Space.make("Shop", {
-  meshes: { bag: Space.box({ width: 1.2, height: 0.8, depth: 0.4, radius: 0.05 }) },
-  textures: { leather: Space.image(new URL("./leather.jpg", import.meta.url)) },
-  normalMaps: { grain: Space.image(new URL("./leather-normal.png", import.meta.url)) },
-})
+const leather = Space.image(new URL("./leather.jpg", import.meta.url))
+const grain = Space.image(new URL("./leather-normal.png", import.meta.url))
 
-export const bag = Shop.mesh("bag").material({
-  texture: "leather", normalMap: "grain", roughness: 0.6, normalScale: 1.5,
+export const bag = Space.tags.box.geometry({width:1.2,height:0.8,depth:0.4,radius:0.05}).material({
+  texture: leather, normalMap: grain, roughness: 0.6, normalScale: 1.5,
 })
 ```
 
-Each pixel of a normal map is a direction, as glTF, three.js and Blender keep them: red tilts the surface toward the right of the picture, green toward its top, and blue is how much it still faces out, so the flat lilac-blue `#8080FF` leaves it as it is. Its numbers are read as they are, not as colors, which is why normal maps go apart from textures; a name in the wrong one fails, saying where it goes. A map made the other way up, green toward the bottom as DirectX's are, shows its relief upside down along one direction, and nothing fails to say so: libraries such as Poly Haven and ambientCG offer both, so take the OpenGL one (`_NormalGL`), or flip a DirectX map's green with FFmpeg's `-vf lutrgb=g=negval`. `material.normalScale` says how much it tilts the light, 1 as the map was made. A clear coat lies smooth over the relief, as varnish over wood grain.
+Each pixel of a normal map is a direction, as glTF, three.js and Blender keep them: red tilts the surface toward the right of the picture, green toward its top, and blue is how much it still faces out, so the flat lilac-blue `#8080FF` leaves it as it is. The renderer reads the pixel values directly as directions. A map made the other way up, green toward the bottom as DirectX's are, shows its relief upside down along one direction, and nothing fails to say so: libraries such as Poly Haven and ambientCG offer both, so take the OpenGL one (`_NormalGL`), or flip a DirectX map's green with FFmpeg's `-vf lutrgb=g=negval`. `material.normalScale` says how much it tilts the light, 1 as the map was made. A clear coat lies smooth over the relief, as varnish over wood grain.
 
-A normal map can also be made in code, as any texture: a `Space.Texture` whose pixels are the directions. Or it can be drawn every frame, for relief that moves, ripples on water or a flag's folds: a thing's `normalMap` names a drawing passed to `h.space`, as `texture` names a screen, and its pixels are read as directions. One named input is either a picture or a normal map in a frame; to use one drawing as both, draw it twice.
+A normal map can also be made in code, as any texture: a `Space.Texture` whose pixels are the directions. Or it can be drawn every frame, for relief that moves, ripples on water or a flag's folds: use `normalMap: Space.input("ripples")` and supply `ripples` to `h.space`. One named input is either a picture or a normal map in a frame; to use one drawing as both, draw it twice.
 
 ### Focus and motion blur
 
@@ -811,8 +787,7 @@ Put the motion inside a spatial component that reads `Video.Time`. The shutter s
 ```ts
 import { Space, Video } from "corte-video"
 
-const Stage = Space.make("Stage", { meshes: { box: Space.box() } })
-const Moving = Stage.view({
+const Moving = Space.view({
   name: "Moving",
   reads: { time: Video.Time },
   view: h => {
@@ -820,7 +795,7 @@ const Moving = Stage.view({
     return h.world.camera({
       position: [0, 2, 6], target: [0, 0.5, 0], projection: { kind: "perspective", fov: 35 }, focus: { blur: 0.02 },
     }).environment({ light: { direction: [-0.5, 1, 0.7] } }).children(
-      h.mesh("box").position([Math.sin(seconds * 4) * 2, 0.5, 0]).rotation([0, seconds * 180, 0])
+      h.box.position([Math.sin(seconds * 4) * 2, 0.5, 0]).rotation([0, seconds * 180, 0])
         .material({ color: "#E8574A" }),
     )
   },
@@ -844,16 +819,14 @@ A thing's own `material` goes over the model's, field by field, so `{ metalness:
 ```ts
 import { Space } from "corte-video"
 
-export const Garage = Space.make("Garage", {
-  meshes: { car: Space.file(new URL("./car.glb", import.meta.url), { size: 4 }) },
-})
+const model = Space.file(new URL("./car.glb", import.meta.url), { size: 4 })
 
-export const car = Garage.mesh("car")
+export const car = Space.tags.mesh(model)
   .material({ coat: { strength: 1 } })
   .materials({ Tires: { matte: true, coat: { strength: 0 } } })
 ```
 
-A named surface can also take its own color, texture or normal map. A video on a dashboard, for example, can use `.materials({ Display: { texture: "screen", unlit: true } })` with a drawing named `screen`.
+A named surface can also take its own color, texture or normal map. A video on a dashboard, for example, can use `.materials({ Display: { texture: Space.input("screen"), unlit: true } })` with a drawing named `screen`.
 
 The car is lacquered and its tires are rubber: what `material` says reaches every part, so the tires take the coat off again. A mesh you build yourself names its parts with `combine`, each part's `name` naming its surfaces, which keep their pictures and sides. OBJ files bring no materials.
 
@@ -862,14 +835,9 @@ A glTF model with a skeleton brings its animations. A thing plays one with `.ani
 ```ts
 import { Space, Video } from "corte-video"
 
-const Farm = Space.make("Farm", {
-  meshes: {
-    ground: Space.box({ width: 40, height: 0.1, depth: 40 }),
-    fox: Space.file(new URL("./Fox.glb", import.meta.url), { size: 2 }),
-  },
-})
+const fox = Space.file(new URL("./Fox.glb", import.meta.url), { size: 2 })
 
-const Fox = Farm.view({
+const Fox = Space.view({
   name: "Fox",
   reads: { time: Video.Time },
   view: h => {
@@ -877,8 +845,8 @@ const Fox = Farm.view({
     return h.world.camera({ position: [0, 3, 8], target: [0, 1, 0], projection: { kind: "perspective", fov: 40 } })
       .environment({ light: { direction: [-0.4, 1, 0.5], shadow: { softness: 0.1 } } })
       .children(
-        h.mesh("ground").material({ color: "#7FA55A" }),
-        h.mesh("fox").position([-4 + seconds, 0, 0]).rotation([0, 90, 0]).animation({ clip: "Walk", time: seconds }),
+        h.box.geometry({width:40,height:0.1,depth:40}).material({ color: "#7FA55A" }),
+        h.mesh(fox).position([-4 + seconds, 0, 0]).rotation([0, 90, 0]).animation({ clip: "Walk", time: seconds }),
       )
   },
 })

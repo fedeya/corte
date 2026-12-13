@@ -53,7 +53,7 @@ Some modules contain both a contract and uses of it.
   it as a `Path.Path` requires positive length.
 - **Geometry** builds boxes, planes, solids of revolution, extrusions, tubes and
   sweeps. It owns polygon triangulation and supplies the mesh builders for
-  `Space.view` and `Space.make`. Core's [Space](packages/core/src/space.ts)
+  `Space.view` and `Space.tags`. Core's [Space](packages/core/src/space.ts)
   defines the serializable shapes and meshes, resolves solid text with the
   film's fonts and combines parts with the renderer's transforms and surface
   rules. Geometry also measures, samples, trims and warps paths and distributes

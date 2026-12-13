@@ -15,61 +15,59 @@ const ink = "#211915"
 const paper = "#EDE4D3"
 
 const model = (file: string) => new URL(`./assets/${file}`, import.meta.url)
-const ChessSet = Space.make("ChessSet", {
-  meshes: {
-    square: Space.box(),
-    pawn: Space.lathe({
-      profile: [
-        [0, 0],
-        [0.32, 0],
-        [0.32, 0.08],
-        [0.28, 0.12],
-        [0.15, 0.3],
-        [0.11, 0.5],
-        [0.19, 0.56],
-        [0.19, 0.56],
-        [0.15, 0.64],
-        [0.16, 0.74],
-        [0.11, 0.84],
-        [0, 0.88],
-      ],
-    }),
-    king: Space.lathe({
-      profile: [
-        [0, 0],
-        [0.36, 0],
-        [0.36, 0.1],
-        [0.3, 0.14],
-        [0.19, 0.4],
-        [0.14, 0.9],
-        [0.25, 0.98],
-        [0.25, 0.98],
-        [0.17, 1.06],
-        [0.23, 1.22],
-        [0.08, 1.3],
-        [0.08, 1.3],
-        [0.06, 1.46],
-        [0, 1.5],
-      ],
-    }),
-    rook: Space.lathe({
-      profile: [
-        [0, 0],
-        [0.34, 0],
-        [0.34, 0.1],
-        [0.23, 0.22],
-        [0.21, 0.7],
-        [0.29, 0.76],
-        [0.29, 0.98],
-        [0.29, 0.98],
-        [0, 0.98],
-      ],
-    }),
-    // Made elsewhere, read from their files when the assets load, and fitted to a square.
-    cow: Space.file(model("spot.obj"), { size: 0.95 }),
-    teapot: Space.file(model("teapot.obj"), { size: 1.1 }),
-  },
-})
+const models = {
+  square: Space.box(),
+  pawn: Space.lathe({
+    profile: [
+      [0, 0],
+      [0.32, 0],
+      [0.32, 0.08],
+      [0.28, 0.12],
+      [0.15, 0.3],
+      [0.11, 0.5],
+      [0.19, 0.56],
+      [0.19, 0.56],
+      [0.15, 0.64],
+      [0.16, 0.74],
+      [0.11, 0.84],
+      [0, 0.88],
+    ],
+  }),
+  king: Space.lathe({
+    profile: [
+      [0, 0],
+      [0.36, 0],
+      [0.36, 0.1],
+      [0.3, 0.14],
+      [0.19, 0.4],
+      [0.14, 0.9],
+      [0.25, 0.98],
+      [0.25, 0.98],
+      [0.17, 1.06],
+      [0.23, 1.22],
+      [0.08, 1.3],
+      [0.08, 1.3],
+      [0.06, 1.46],
+      [0, 1.5],
+    ],
+  }),
+  rook: Space.lathe({
+    profile: [
+      [0, 0],
+      [0.34, 0],
+      [0.34, 0.1],
+      [0.23, 0.22],
+      [0.21, 0.7],
+      [0.29, 0.76],
+      [0.29, 0.98],
+      [0.29, 0.98],
+      [0, 0.98],
+    ],
+  }),
+  // Made elsewhere, read from their files when the assets load, and fitted to a square.
+  cow: Space.file(model("spot.obj"), { size: 0.95 }),
+  teapot: Space.file(model("teapot.obj"), { size: 1.1 }),
+}
 
 /** The middle of a square, files a to h and ranks 1 to 8 counted from 0, white's side toward +z. */
 const at = (file: number, rank: number, y = 0.1): Vec3 => [file - 3.5, y, 3.5 - rank]
@@ -159,25 +157,27 @@ const Caballo = Video.view({
     const cow = jumpAt(jumped)
 
     const squares = Array.from({ length: 64 }, (_, index) =>
-      ChessSet.mesh("square")
+      Space.tags
+        .mesh(models.square)
         .position(at(index % 8, Math.floor(index / 8), 0))
         .scale([1, 0.2, 1])
         .material({ color: ((index % 8) + Math.floor(index / 8)) % 2 === 0 ? "#585858" : "#B4B4B4" }),
     )
     // The cow's head points along -z, the teapot's spout along +x: turned here to show their sides.
     const pieces = [
-      ChessSet.mesh("cow").position(cow).rotation([0, -40, 0]).material({ color: white }),
+      Space.tags.mesh(models.cow).position(cow).rotation([0, -40, 0]).material({ color: white }),
       // Tipped on its middle, it rises as it pours, so its spout side clears the board.
-      ChessSet.mesh("teapot")
+      Space.tags
+        .mesh(models.teapot)
         .position(at(3, 2, 0.1 + 0.26 * pour))
         .rotation([0, 0, -42 * pour])
         .material({ color: white }),
-      ChessSet.mesh("king").position(at(6, 0)).material({ color: white }),
-      ...[5, 6, 7].map((file) => ChessSet.mesh("pawn").position(at(file, 1)).material({ color: white })),
-      ChessSet.mesh("king").position(at(4, 7)).material({ color: black }),
-      ChessSet.mesh("rook").position(at(0, 7)).material({ color: black }),
-      ChessSet.mesh("cow").position(at(6, 7)).rotation([0, 130, 0]).material({ color: black }),
-      ...[0, 5, 6, 7].map((file) => ChessSet.mesh("pawn").position(at(file, 6)).material({ color: black })),
+      Space.tags.mesh(models.king).position(at(6, 0)).material({ color: white }),
+      ...[5, 6, 7].map((file) => Space.tags.mesh(models.pawn).position(at(file, 1)).material({ color: white })),
+      Space.tags.mesh(models.king).position(at(4, 7)).material({ color: black }),
+      Space.tags.mesh(models.rook).position(at(0, 7)).material({ color: black }),
+      Space.tags.mesh(models.cow).position(at(6, 7)).rotation([0, 130, 0]).material({ color: black }),
+      ...[0, 5, 6, 7].map((file) => Space.tags.mesh(models.pawn).position(at(file, 6)).material({ color: black })),
     ]
 
     // Sharp marks over the world: the jump's trail, then the two pieces the cow attacks from c7.
@@ -256,7 +256,7 @@ const Caballo = Video.view({
         .children(
           h
             .space(
-              ChessSet.world
+              Space.tags.world
                 .camera(camera)
                 .environment({
                   background: white,
@@ -264,7 +264,11 @@ const Caballo = Video.view({
                   light: { direction: [-0.5, 1.3, 0.9], ambient: 0.04 },
                 })
                 .children(
-                  ChessSet.mesh("square").position([0, -0.3, 0]).scale([8.5, 0.4, 8.5]).material({ color: "#1C1C1C" }),
+                  Space.tags
+                    .mesh(models.square)
+                    .position([0, -0.3, 0])
+                    .scale([8.5, 0.4, 8.5])
+                    .material({ color: "#1C1C1C" }),
                   ...squares,
                   ...pieces,
                 ),

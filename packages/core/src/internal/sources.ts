@@ -1,3 +1,4 @@
+import type { Resource } from "./space-resources.ts"
 import * as Context from "effect/Context"
 import * as Effect from "effect/Effect"
 import * as Schema from "effect/Schema"
@@ -21,7 +22,7 @@ export declare const InputNames: unique symbol
 export const Owner = Symbol.for("corte/Pixels/owner")
 
 // The files, sources and filters a film resolves where a view or timeline uses them.
-export type Bound = Ready | Assets.ImageFile | Assets.VideoFile | Assets.FontFile | Assets.SoundFile
+export type Bound = Resource | Ready | Assets.ImageFile | Assets.VideoFile | Assets.FontFile | Assets.SoundFile
 
 export class Bindings {
   readonly values: ReadonlyArray<Bound>

@@ -2,7 +2,7 @@ import { Filters, Easing, Animation, Moment, Scene, Space, Video } from "corte-v
 import { Schema } from "effect"
 import { clamp01, full, lerp, type Part, pose, Stamp, through, Vignette } from "./look.ts"
 import { GallopClip } from "./media.ts"
-import { Stage, type StageThing, Tunnel } from "./sources.ts"
+import { models, type StageThing, Tunnel } from "./sources.ts"
 import { height, width } from "./timeline.ts"
 import { Black, Mono, Pixel, Term } from "./fonts.ts"
 
@@ -363,7 +363,8 @@ export const Triangles: Part<typeof TriangleMarks.Type> = (h, now, ctx, marks) =
   // The teapot pops in where the facets go smooth.
   const appear = Animation.progress(now, { start: marks.smooth, length: "0.91 seconds" }, { easing: teapotPop })
   const floor: ReadonlyArray<StageThing> = Array.from({ length: 144 }, (_, index) =>
-    Stage.mesh("box")
+    Space.tags
+      .mesh(models.box)
       .position([(index % 12) - 5.5, -0.1, Math.floor(index / 12) - 5.5])
       .scale([1, 0.2, 1])
       .material({ color: ((index % 12) + Math.floor(index / 12)) % 2 === 0 ? red : yellow }),
@@ -373,29 +374,35 @@ export const Triangles: Part<typeof TriangleMarks.Type> = (h, now, ctx, marks) =
     ...(!smooth
       ? []
       : [
-          Stage.mesh("teapot")
+          Space.tags
+            .mesh(models.teapot)
             .position([0, 0, 0])
             .rotation([0, 160 + seconds * 18, 0])
             .scale(Math.max(0.001, 1.25 * appear)) satisfies StageThing,
         ]),
-    Stage.mesh(smooth ? "ball" : "ballLow")
+    Space.tags
+      .mesh(smooth ? models.ball : models.ballLow)
       .position(sphere)
       .scale(2.2)
       .material({ color: "#3D8BFF" }),
-    Stage.mesh(smooth ? "ball" : "ballLow")
+    Space.tags
+      .mesh(smooth ? models.ball : models.ballLow)
       .position([-3.1, 0.45, 0.9])
       .scale(0.9)
       .material({ color: "#FF4F5E" }),
-    Stage.mesh(smooth ? "vase" : "vaseLow")
+    Space.tags
+      .mesh(smooth ? models.vase : models.vaseLow)
       .position([-1.9, 0, 3.2])
       .scale(1.4)
       .material({ color: "#2BD47D" }),
-    Stage.mesh("star")
+    Space.tags
+      .mesh(models.star)
       .position([3.4, 2.3 + 0.25 * Math.sin(seconds * 2.5), 1.0])
       .rotation([0, seconds * 90, 0])
       .scale(1.4)
       .material({ color: "#A970FF" }),
-    Stage.mesh("box")
+    Space.tags
+      .mesh(models.box)
       .position([0.3, 0.45, 4.8])
       .rotation([0, 30 + seconds * 15, 0])
       .scale(0.9)
@@ -474,7 +481,7 @@ export const Triangles: Part<typeof TriangleMarks.Type> = (h, now, ctx, marks) =
       .geometry(full),
     h
       .space(
-        Stage.world
+        Space.tags.world
           .camera(camera)
           .environment({ light: { direction: [-0.9, 1.4, -0.5], ambient: 0.17 } })
           .children(things),

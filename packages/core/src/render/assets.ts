@@ -1,3 +1,4 @@
+import { Receiving, isResource, type Receiver } from "../internal/space-resources.ts"
 import * as Arr from "effect/Array"
 import * as Context from "effect/Context"
 import * as Duration from "effect/Duration"
@@ -1595,6 +1596,7 @@ const loadAll = Effect.fn("Assets.load")(function* <R, E>(options: Options<Sourc
   for (const sound of options.sounds ?? []) yield* readSound(sound)
   // Each source and filter gets ready once: a 3D source reads its models here. The same value
   // declared twice is one; another under its name takes it, and corte's own filters take theirs.
+  const spatial: Receiver = {}
   const sources = new Map<string, Pixels.Drawer>()
   const filters = new Map<string, Pixels.FilterDrawer>()
   const declared = new Map<string, Pixels.Any>()
@@ -1620,7 +1622,11 @@ const loadAll = Effect.fn("Assets.load")(function* <R, E>(options: Options<Sourc
       const drawer = yield* made[Sources.PrepareId].pipe(preparing)
       filters.set(made.name, moving === undefined ? drawer : SourceThreads.spreadFilter(moving, made.name, drawer))
     } else {
-      const drawer = yield* made[Sources.PrepareId].pipe(Effect.provideService(Fonts.Faces, faces), preparing)
+      const drawer = yield* made[Sources.PrepareId].pipe(
+        Effect.provideService(Fonts.Faces, faces),
+        Effect.provideService(Receiving, spatial),
+        preparing,
+      )
       sources.set(made.name, moving === undefined ? drawer : SourceThreads.spreadSource(moving, made.name, drawer))
     }
   })
@@ -1647,15 +1653,23 @@ const loadAll = Effect.fn("Assets.load")(function* <R, E>(options: Options<Sourc
     }
     yield* heldIn({ images, videos }, file)
   })
-  const use: Sources.Use = Sources.memoize((made: Sources.Bound): ReturnType<Sources.Use> =>
-    ImageFileTypeId in made || VideoFileTypeId in made
-      ? open(made)
-      : SoundFileTypeId in made
-        ? readSound(made).pipe(Effect.provide(context))
-        : "origin" in made
-          ? addFace(made).pipe(writing.withPermits(1), Effect.provide(context))
-          : install<never, never>(made).pipe(Effect.provide(context)),
-  )
+  const use: Sources.Use = Sources.memoize((made: Sources.Bound): ReturnType<Sources.Use> => {
+    if (isResource(made)) {
+      if (spatial.accept === undefined) {
+        return Effect.fail(
+          new Pixels.SourceError({
+            source: "corte/Space",
+            reason: new Pixels.InvalidParamsError({ issue: "A spatial resource needs a world" }),
+          }),
+        )
+      }
+      return spatial.accept(made).pipe(Effect.provide(context))
+    }
+    if (ImageFileTypeId in made || VideoFileTypeId in made) return open(made)
+    if (SoundFileTypeId in made) return readSound(made).pipe(Effect.provide(context))
+    if ("origin" in made) return addFace(made).pipe(writing.withPermits(1), Effect.provide(context))
+    return install<never, never>(made).pipe(Effect.provide(context))
+  })
   const loaded: Loaded = {
     get fonts() {
       return current

@@ -14,15 +14,15 @@ const Sign = Space.view({
   props: score,
   view: (h) => h.text.geometry({ font: Inter, depth: 0.3 }).material({ color: "red" }).children(h.props.title),
 })
-const City = Space.make("City", { meshes: { roof: Space.box() } })
-const Buildings = City.view({
+const roof = Space.box()
+const Buildings = Space.view({
   name: "Buildings",
   props: score,
   view: (h) =>
     h.world
       .camera(camera)
       .children(
-        h.mesh("roof").position([0, 1, 0]),
+        h.mesh(roof).position([0, 1, 0]),
         h.instances
           .placements([{ position: [1, 0, 0] }, { position: [-1, 0, 0] }])
           .children(Sign(h, { props: h.props })),
@@ -30,7 +30,7 @@ const Buildings = City.view({
 })
 const Skyline = Video.view({ name: "Skyline", props: score, view: (h) => h.space(Buildings(h, { props: h.props })) })
 
-it.effect("reuses a standalone text component in a named catalog and captures its current props", () =>
+it.effect("reuses a standalone text component beside a shared mesh and captures its current props", () =>
   Effect.gen(function* () {
     const live = yield* VideoUI.mount(Skyline, { title: "A" }, viewport)
     for (const title of ["B", "", "A", "B"]) {
@@ -39,7 +39,7 @@ it.effect("reuses a standalone text component in a named catalog and captures it
       if (screen?._tag !== "Pixels") return yield* Effect.die("Expected a spatial world")
       const world = yield* Schema.decodeUnknownEffect(Space.World)(screen.params)
       expect(world.things).toMatchObject([
-        { mesh: "roof" },
+        { mesh: expect.stringMatching(/^mesh\//) },
         {
           things:
             title === ""
@@ -169,26 +169,23 @@ it.effect.skipIf(!spaceReady)("loads one Google face for 2D and 3D, revises the 
 )
 
 function contracts() {
-  const Foreign = Space.make("Foreign", { meshes: { car: Space.box() } })
-  const Book = Space.make("Book", { textures: { jacket: Space.image("cover.png") } })
-  Book.box.material({ texture: "jacket" })
-  // @ts-expect-error A different catalog owns the car.
-  City.group(Foreign.mesh("car"))
-  // @ts-expect-error A catalog without meshes has no named mesh.
-  Book.mesh("unknown")
+  const jacket = Space.image("cover.png")
+  Space.tags.box.material({ texture: jacket })
+  // @ts-expect-error A mesh needs a model value.
+  Space.tags.mesh("unknown")
   // @ts-expect-error A path is required before a tube can be placed.
-  City.group(City.tube)
+  Space.tags.group(Space.tags.tube)
   // @ts-expect-error Text needs its content.
-  City.group(City.text.geometry({ font: Inter }))
+  Space.tags.group(Space.tags.text.geometry({ font: Inter }))
   // @ts-expect-error Use a font value instead of a file path.
-  City.text.geometry({ font: "title.ttf" })
+  Space.tags.text.geometry({ font: "title.ttf" })
   // @ts-expect-error Only the plane follows a grid.
-  City.sphere.deform(sheet)
+  Space.tags.sphere.deform(sheet)
   const sphere: Space.Shape = { kind: "sphere", radius: 1 }
   // @ts-expect-error The element owns the shape kind.
-  City.box.geometry(sphere)
+  Space.tags.box.geometry(sphere)
   // @ts-expect-error The ends of a closed loop cannot be capped.
-  City.tube.geometry({ points: path, closed: true, caps: true })
+  Space.tags.tube.geometry({ points: path, closed: true, caps: true })
 }
 void contracts
 

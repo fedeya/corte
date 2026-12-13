@@ -1,5 +1,5 @@
 import * as Deform from "./deform.ts"
-import type { Plane, Registered } from "./internal/deformation.ts"
+import { Live } from "./internal/space-resources.ts"
 import * as Copies from "./internal/instances.ts"
 import type * as Effect from "effect/Effect"
 import type * as FileSystem from "effect/FileSystem"
@@ -342,7 +342,7 @@ export const combine = (parts: ReadonlyArray<Part>): Mesh => {
   }
 }
 
-// Meshes made elsewhere: OBJ and glTF files, read once when their source gets ready.
+// Meshes made elsewhere: OBJ and glTF files, read once on first use.
 
 export {
   PartUnreadableError,
@@ -365,7 +365,7 @@ export { Plane } from "./internal/deformation.ts"
 export { FfmpegUnavailableError } from "./internal/ffmpeg.ts"
 
 /**
- * A mesh in a file, read when its source gets ready: OBJ, glTF or GLB, by its extension.
+ * A mesh in a file, read on first use: OBJ, glTF or GLB, by its extension.
  *
  * @category mesh files
  */
@@ -426,8 +426,8 @@ export interface Texture {
 }
 
 /**
- * A picture in a file, read when its source gets ready: PNG, JPEG, WebP or GIF, decoded with
- * FFmpeg; or, for one of a source's `panoramas`, also a Radiance HDR (`.hdr`) or an OpenEXR
+ * A picture in a file, read on first use: PNG, JPEG, WebP or GIF, decoded with
+ * FFmpeg. A panorama can also use a Radiance HDR (`.hdr`) or an OpenEXR
  * (`.exr`), whose light brighter than white lights a world as it was taken. A texture refuses an
  * HDR or an EXR, which it would clip. `sampling` is a texture's: a panorama is always smooth.
  *
@@ -451,7 +451,7 @@ export const image = (path: string | URL, options: { readonly sampling?: "smooth
 })
 
 /**
- * A picture of all round, for one of a source's `panoramas`, made in code: equirectangular, twice
+ * A picture of all round, made in code, equirectangular, twice
  * as wide as it's high, of linear light, where 1 is white and more is brighter, three floats a
  * texel, red, green and blue, row by row from the top. Its middle column is what a camera on +z
  * looking at the origin sees past it, its left and right edges what's behind that camera, its top
@@ -468,10 +468,7 @@ export const image = (path: string | URL, options: { readonly sampling?: "smooth
  * for (let y = 0; y < 16; y++) rgb.fill(4, y * width * 3, (y + 1) * width * 3)
  * const studio: Space.Panorama = { width, height, rgb }
  *
- * export const Studio = Space.make("Studio", {
- *   meshes: { ball: Space.sphere() },
- *   panoramas: { studio },
- * })
+ * export const sky: Space.Environment["sky"] = {kind:"panorama",panorama:studio}
  * ```
  *
  * @category textures
@@ -759,13 +756,12 @@ const NamedThing = Schema.Struct({
   color: Color,
   /**
    * A texture by name, painted over the mesh by its texture coordinates and tinted by `color`:
-   * one the source holds, or one of the frame's own, a named input of `h.space`.
+   * either a captured picture key or the name of a live drawing supplied to `h.space`.
    */
   texture: Schema.optionalKey(Schema.NonEmptyString),
   /**
-   * A normal map by name, laid over the mesh by its texture coordinates as `texture` is: one the
-   * source holds in its `normalMaps`, or one of the frame's own, a named input of
-   * `h.space`, for relief that moves, as ripples on water. It's the fine relief of a surface, its
+   * A normal map by name, laid over the mesh by its texture coordinates as `texture` is.
+   * Use a picture or a live drawing supplied to `h.space` for moving relief such as ripples on water. It's the fine relief of a surface, its
    * weave, grain, scratches or brushing, as light falls on it, without the triangles to make it.
    * Each pixel is a direction, red across the picture, green up it and blue out of the surface, as
    * glTF, three.js and Blender's maps hold them: the flat blue of `#8080FF` leaves the surface as
@@ -883,14 +879,13 @@ export type Thing<Names extends string = string> =
  * ```ts
  * import { Space } from "corte-video"
  *
- * const Pier = Space.make("Pier", { meshes: { post: Space.cylinder() } })
  * const row = Array.from({ length: 12 }, (_, i): Space.Instance => ({
  *   position: [i * 2, 0, 0],
  *   tint: i % 2 ? "#FF693D" : "white",
  * }))
- * export const Posts = Pier.view({
+ * export const Posts = Space.view({
  *   name: "Posts",
- *   view: h => h.instances.placements(row).children(h.mesh("post").scale([0.2, 2, 0.2])),
+ *   view: h => h.instances.placements(row).children(h.cylinder.scale([0.2, 2, 0.2])),
  * })
  * ```
  *
@@ -997,7 +992,7 @@ const shown = {
 /** A sky from a panorama: its schema, for `Space.Sky`. */
 const PanoramaSky = Schema.Struct({
   kind: Schema.Literal("panorama"),
-  /** The name the source's `panoramas` give it. */
+  /** The key of the panorama captured from the sky. */
   panorama: Schema.NonEmptyString,
   /**
    * How bright it is, light and backdrop alike: 1 by default, as it was taken. Half dims both what
@@ -1039,32 +1034,28 @@ const GradientSky = Schema.Struct({
  * - `"gradient"`: drawn, from `zenith` overhead through `horizon` to `ground` below, with the sun
  *   where the light comes from. It lights things by the light's `ambient` share, colored by the
  *   light's `sky` and `ground`.
- * - `"panorama"`: one of the source's `panoramas`, by name, a picture of all round as a studio's,
+ * - `"panorama"`: a picture of all round as a studio's,
  *   a room's or the sky's light was taken. It lights things as the place did, soft from a big
  *   window, sharp in chrome from a small lamp, at its own `strength`. It's the world's only light
  *   unless the world has a `light`: give it one, with its `direction` toward the panorama's sun,
- *   for shadows, and turn the light with the panorama when the panorama turns. Its light is worked
- *   out once, when the source gets ready, so a film can't change the picture as it plays: show
- *   another panorama of the source instead, or turn this one, strengthen it or blur it.
+ *   for shadows, and turn the light with the panorama when the panorama turns. Pass another
+ *   panorama to change the place, or turn this one, strengthen it or blur it.
  *
- * Only a panorama a source has compiles: a world for a source without `panoramas` can't name one.
+ * In a view give the sky the image or panorama itself. A captured world stores its key.
  *
  * ```ts
  * import { Space, Video } from "corte-video"
  *
  * // A chrome ball in a studio, lit by the studio's own light, and shown in front of it, blurred,
  * // the studio turning round it ten degrees a second.
- * const Studio = Space.make("Studio", {
- *   meshes: { ball: Space.sphere({ radius: 1, segments: 64, rings: 32 }) },
- *   panoramas: { studio: Space.image(new URL("./studio.hdr", import.meta.url)) },
- * })
+ * const studio = Space.image(new URL("./studio.hdr", import.meta.url))
  *
- * const Ball = Studio.view({
+ * export const Ball = Space.view({
  *   name: "Ball",
  *   reads: { time: Video.Time },
  *   view: h => h.world.camera({ position: [0, 0, 5], projection: { kind: "perspective", fov: 35 } })
- *     .environment({ sky: { kind: "panorama", panorama: "studio", rotation: [0, h.reads.time.age * 10, 0], blur: 0.4 }, tone: "neutral" })
- *     .children(h.mesh("ball").material({ roughness: 0.05, metalness: 1 })),
+ *     .environment({ sky: { kind: "panorama", panorama: studio, rotation: [0, h.reads.time.age * 10, 0], blur: 0.4 }, tone: "neutral" })
+ *     .children(h.sphere.geometry({ radius: 1, segments: 64, rings: 32 }).material({ roughness: 0.05, metalness: 1 })),
  * })
  * ```
  *
@@ -1072,10 +1063,10 @@ const GradientSky = Schema.Struct({
  */
 export const Sky = Schema.Union([PanoramaSky, GradientSky])
 /**
- * A sky for a source whose panoramas are `Panoramas`: `Space.Sky<"studio">` may name `studio`.
- * Without `Panoramas`, a drawn sky only, which every source takes.
+ * A captured sky. The panorama key is a string by default.
+ * For the sky supplied to a view use `Space.Environment["sky"]`.
  */
-export type Sky<Panoramas extends string = never> =
+export type Sky<Panoramas extends string | Texture | ImageFile | Panorama = string> =
   | typeof GradientSky.Type
   | (Omit<typeof PanoramaSky.Type, "panorama"> & { readonly panorama: Panoramas })
 
@@ -1182,7 +1173,7 @@ export const World = Schema.Struct({
   ),
 )
 /**
- * A decoded world in a frame. Use `Space.Picture<typeof Set>` for the input of `h.space`.
+ * A decoded world in a frame. Use `Space.Picture` for the input of `h.space`.
  */
 export type World<Names extends string = string, Panoramas extends string = never> = Omit<
   typeof World.Type,
@@ -1347,91 +1338,64 @@ export const project = (
   return { x: box.x + box.width / 2 + vx * factor, y: box.y + box.height / 2 - vy * factor, depth: vz }
 }
 
+/** Lighting, sky and camera effects supplied to a world. Pass a file or pixels for a panorama. @category worlds */
+export type Environment = Omit<World, "camera" | "things" | "lights" | "sky"> & {
+  readonly sky?: Sky<Texture | ImageFile | Panorama>
+}
+
+/** The builders and shared helpers inside a spatial view. @category views */
+export type H = Spatial.Helper
+
 /**
- * The typed 3D builders on a catalog's view helper. Use it to draw a reusable part.
+ * A spatial part. Let the view infer its live inputs, or give a helper the names
+ * it uses, such as `Space.Content<"screen" | { normalMap: "relief" }>`.
  *
  * @category views
  */
-export type H<A = Spatial.Library<Spatial.Basic>> = A extends Spatial.Library<infer T> ? Spatial.Helper<T> : never
+export type Content<Inputs extends Spatial.Feed = never, R = never, Clock extends boolean = boolean> = Spatial.Entry<
+  Inputs,
+  "node",
+  R,
+  Clock
+>
+
+/** A complete world. Forward its live inputs, shared requirements and clock through a drawing helper. @category views */
+export type Picture<Inputs extends Spatial.Feed = never, R = never, Clock extends boolean = boolean> = Spatial.Entry<
+  Inputs,
+  "world",
+  R,
+  Clock
+>
 
 /**
- * The mesh names available in a catalog.
+ * A drawing supplied by the enclosing video view. A name used in a material reaches
+ * `h.space` through groups, instances, components and slots. Give each drawing its own name.
+ * A drawing may provide either colors or normals in a world. For computed names use
+ * `Space.input(name, { dynamic: true })`. The renderer checks those names at capture.
  *
- * @category type-level
- */
-export type MeshName<A> = A extends Spatial.Library<infer T> ? T["meshes"] : never
-
-/**
- * The panorama names available in a catalog.
+ * ```ts
+ * import { Space, Video } from "corte-video"
  *
- * @category type-level
- */
-export type PanoramaName<A> = A extends Spatial.Library<infer T> ? T["panoramas"] : never
-
-type Build = (shape: Exclude<Shape, { readonly kind: "text" }>) => Mesh
-
-/** A component without named resources can also appear in any catalog's tree. */
-export const standalone = (build: Build) =>
-  Spatial.catalog<Spatial.Basic>(
-    Object.assign(source<string, string>("corte/Space", { meshes: {}, build, inputs: [] }), { portable: true }),
-    [],
-  ).view
-
-/** Bind mesh construction to the spatial vocabulary. */
-export const catalog =
-  (build: Build) =>
-  <
-    const N extends string,
-    const M extends Readonly<Record<string, Mesh | MeshFile>> = Record<never, never>,
-    const I extends Spatial.Inputs = Record<never, never>,
-    const A extends string = never,
-    const B extends string = never,
-    const P extends string = never,
-    const F extends ReadonlyArray<Registered> = readonly [],
-  >(
-    name: N,
-    options: {
-      readonly meshes?: M
-      /** Deform.field definitions available to each mesh, each with a distinct name. */
-      readonly fields?: F
-      readonly textures?: Readonly<Record<A, Texture | ImageFile>>
-      readonly normalMaps?: Readonly<Record<B, Texture | ImageFile>>
-      readonly panoramas?: Readonly<Record<P, Panorama | Texture | ImageFile>>
-      /** Drawings supplied to h.space on every call, each read as colors or as directions. Use "dynamic" only for names that change per frame. */
-      readonly inputs?: I & Spatial.Checked<I>
-    },
-  ): Spatial.Library<{
-    name: N
-    meshes: keyof M & string
-    planes: { [K in keyof M]: M[K] extends Plane ? K : never }[keyof M] & string
-    fields: ReturnType<F[number]["with"]>
-    inputs: Spatial.InputMap<I>
-    textures: A
-    normals: B
-    panoramas: P
-  }> => {
-    const { inputs = {}, meshes = {}, ...resources } = options
-    const roles = inputs === "dynamic" ? {} : { inputs: Object.keys(inputs), roles: inputs }
-    return Spatial.catalog(
-      source<string, string>(name, { meshes, build, ...resources, ...roles }),
-      Object.keys(meshes),
-      options.fields,
-    )
-  }
-
-/**
- * A part of a catalog, suitable for a group's children. Give R for shared values it needs.
+ * const screen = Space.input("screen")
+ * const Display = Space.view({
+ *   name: "Display",
+ *   view: h => h.world.camera({ position: [0, 0, 4], projection: { kind: "perspective", fov: 40 } })
+ *     .children(h.plane.material({ texture: screen, unlit: true })),
+ * })
+ * export const Shot = Video.view({
+ *   name: "Shot",
+ *   view: h => h.space(Display(h, {}), { screen: h.label.children("LIVE") }),
+ * })
+ * ```
  *
- * @category views
+ * @category textures
  */
-export type Content<A = Spatial.Library<Spatial.Basic>, R = never, Clock extends boolean = boolean> =
-  A extends Spatial.Library<infer T> ? Spatial.Node<T, R, Clock> : never
+export function input<const N extends string>(name: N & ("" extends N ? never : unknown)): Live<N>
+export function input(name: string, options: { readonly dynamic: true }): Live<string>
+export function input(name: string): Live<string> {
+  return new Live(name)
+}
 
-/**
- * A world with its camera, ready for h.space. R carries the requirements of its views.
- * A generic helper can forward Clock to preserve whether the world reads time during an exposure.
- *
- * @category views
- */
-export type Picture<A = Spatial.Library<Spatial.Basic>, R = never, Clock extends boolean = boolean> =
-  A extends Spatial.Library<infer T> ? Spatial.Entry<T, "world", R, Clock> : never
+/** Bind geometry construction to the spatial vocabulary. */
+export const vocabulary = (build: (shape: Exclude<Shape, { readonly kind: "text" }>) => Mesh) =>
+  Spatial.vocabulary(source<string, string>("corte/Space", { meshes: {}, build }))

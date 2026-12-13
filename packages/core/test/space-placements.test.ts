@@ -5,10 +5,10 @@ import * as Inspect from "../src/render/inspect.ts"
 import * as Metrics from "../src/text/metrics.ts"
 import { services } from "../../../tests/support.ts"
 
-const Rig = Space.make("Rig", { meshes: { lens: Space.sphere() } })
+const lens = Space.sphere()
 const camera: Space.Camera = { position: [0, 0, 10], projection: { kind: "perspective", fov: 45 } }
 const viewport = { width: 160, height: 90 }
-const Head = Rig.view({
+const Head = Space.view({
   name: "Head",
   reads: { time: Video.Time },
   slots: ["body"],
@@ -31,7 +31,7 @@ const copies: ReadonlyArray<Space.Instance> = [
   { opacity: 0 },
   { tint: "transparent" },
 ]
-const Lamps = Rig.view({
+const Lamps = Space.view({
   name: "Lamps",
   view: (h) =>
     h.world.camera(camera).children(
@@ -39,7 +39,7 @@ const Lamps = Rig.view({
         .children(
           h.instances
             .placements([{ position: [0, 1, 0], opacity: 0.5 }, { position: [0, 3, 0] }])
-            .children(Head(h, { slots: { body: h.mesh("lens") } })),
+            .children(Head(h, { slots: { body: h.mesh(lens) } })),
         )
         .placements([])
         .position([2, 0, 0])
@@ -63,7 +63,7 @@ it.effect("repeats one template including its slot and local lamps, and counts n
     if (screen?._tag !== "Pixels") return yield* Effect.die("Expected a world")
     const world = yield* Schema.decodeUnknownEffect(Space.World)(screen.params)
     expect(world.things).toMatchObject([
-      { things: [{ things: [{ things: [{ mesh: "lens" }] }] }] },
+      { things: [{ things: [{ things: [{ mesh: expect.stringMatching(/^mesh\//) }] }] }] },
       { things: [], placements: [] },
     ])
     expect(world.lights).toHaveLength(8)
@@ -104,7 +104,11 @@ it.effect("rejects invalid rows at the spatial element, including excess fields 
       const Bad = Video.view({
         name: "BadRows",
         view: (h) =>
-          h.space(Rig.world.camera(camera).children(Rig.instances.placements(rows).children(Rig.mesh("lens")))),
+          h.space(
+            Space.tags.world
+              .camera(camera)
+              .children(Space.tags.instances.placements(rows).children(Space.tags.mesh(lens))),
+          ),
       })
       const error = yield* Effect.flip(VideoUI.prerender(Bad, {}, viewport))
       expect(String(error)).toContain("instances")
@@ -116,12 +120,13 @@ it.effect("rejects invalid rows at the spatial element, including excess fields 
 it.effect("rejects oversized nested light batches before expanding them", () =>
   Effect.gen(function* () {
     const rows = Array.from({ length: 2048 }, () => ({}))
-    const lamps = Rig.instances
+    const lamps = Space.tags.instances
       .placements(rows)
-      .children(Rig.pointLight.position([0, 0, 0]).style({ range: 5, color: "white" }))
+      .children(Space.tags.pointLight.position([0, 0, 0]).style({ range: 5, color: "white" }))
     const Bad = Video.view({
       name: "TooManyLights",
-      view: (h) => h.space(Rig.world.camera(camera).children(Rig.instances.placements(rows).children(lamps))),
+      view: (h) =>
+        h.space(Space.tags.world.camera(camera).children(Space.tags.instances.placements(rows).children(lamps))),
     })
     const error = yield* Effect.flip(VideoUI.prerender(Bad, {}, viewport))
     expect(String(error)).toContain("lamp placements")
@@ -135,7 +140,11 @@ it.effect("keeps one mesh template when a mounted batch grows to ten thousand co
       props: Schema.Struct({ count: Schema.Finite }),
       view: (h) => {
         const rows = Array.from({ length: h.props.count }, (_, i): Space.Instance => ({ position: [i, 0, 0] }))
-        return h.space(Rig.world.camera(camera).children(Rig.instances.placements(rows).children(Rig.mesh("lens"))))
+        return h.space(
+          Space.tags.world
+            .camera(camera)
+            .children(Space.tags.instances.placements(rows).children(Space.tags.mesh(lens))),
+        )
       },
     })
     const live = yield* VideoUI.mount(Field, { count: 0 }, viewport)
@@ -148,14 +157,14 @@ it.effect("keeps one mesh template when a mounted batch grows to ten thousand co
       if (batch === undefined || !("things" in batch)) return yield* Effect.die("Expected a repeated group")
       expect(world.things).toHaveLength(1)
       expect(batch.placements).toHaveLength(count)
-      expect(batch.things).toEqual([{ mesh: "lens", color: "#FFFFFF" }])
+      expect(batch.things).toEqual([{ mesh: expect.stringMatching(/^mesh\//), color: "#FFFFFF" }])
     }
   }).pipe(Effect.scoped, Effect.provide(services)),
 )
 
 it.effect("selects the named subtree including nested lights and updates repeated variants on a seek", () =>
   Effect.gen(function* () {
-    const Lamp = Rig.view({
+    const Lamp = Space.view({
       name: "VariantLight",
       props: Schema.Struct({ y: Schema.Finite }),
       reads: { time: Video.Time },
@@ -164,7 +173,7 @@ it.effect("selects the named subtree including nested lights and updates repeate
           .placements([{ position: [0, 0, 1] }, { position: [0, 0, -1] }])
           .children(
             h.pointLight.position([h.reads.time.age, h.props.y, 0]).style({ range: 2, color: "white" }),
-            h.mesh("lens").scale(h.props.y),
+            h.mesh(lens).scale(h.props.y),
           ),
     })
     const LightShow = Video.view({
@@ -172,14 +181,14 @@ it.effect("selects the named subtree including nested lights and updates repeate
       props: Schema.Struct({ age: Schema.Finite }),
       view: (h) =>
         Video.at(h, { now: Video.makeNow({ age: h.props.age, fps: 10, length: "4 seconds" }) }, () => {
-          const lights = Rig.instances
+          const lights = Space.tags.instances
             .variants({ low: Lamp(h, { props: { y: 1 } }), high: Lamp(h, { props: { y: 2 } }) })
             .placements([
               { variant: "low", position: [2, 0, 0] },
               { variant: "high", position: [10, 0, 0] },
               { variant: "low", position: [4, 0, 0] },
             ])
-          return h.space(Rig.world.camera(camera).children(lights)).shutter({ samples: 2, open: 1 })
+          return h.space(Space.tags.world.camera(camera).children(lights)).shutter({ samples: 2, open: 1 })
         }),
     })
     const live = yield* VideoUI.mount(LightShow, { age: 0 }, viewport)
@@ -210,9 +219,11 @@ it.effect("reports an unknown spatial variant with the row index and available n
       name: "BadVariant",
       view: (h) =>
         h.space(
-          Rig.world.camera(camera).children(
-            // @ts-expect-error The spelling is checked again for untyped films.
-            Rig.instances.variants({ lamp: Rig.mesh("lens") }).placements([{ variant: "lamp" }, { variant: "lama" }]),
+          Space.tags.world.camera(camera).children(
+            Space.tags.instances
+              .variants({ lamp: Space.tags.mesh(lens) })
+              // @ts-expect-error The spelling is checked again for untyped films.
+              .placements([{ variant: "lamp" }, { variant: "lama" }]),
           ),
         ),
     })
@@ -221,7 +232,7 @@ it.effect("reports an unknown spatial variant with the row index and available n
   }).pipe(Effect.provide(services)),
 )
 
-const Outlet = Rig.view({
+const Outlet = Space.view({
   name: "LensOutlet",
   slots: ["body"],
   view: (h) => h.instances.variants({ lamp: h.slots.body }).placements([{ variant: "lamp" }]),
@@ -237,7 +248,7 @@ const Picture = Video.view({
   view: (h) =>
     h.group(
       Row(h, { slots: { body: Cell(h, {}) } }),
-      h.space(Rig.world.camera(camera).children(Outlet(h, { slots: { body: Rig.mesh("lens") } }))),
+      h.space(Space.tags.world.camera(camera).children(Outlet(h, { slots: { body: Space.tags.mesh(lens) } }))),
     ),
 })
 
@@ -246,7 +257,10 @@ it.effect("forwards the caller's slot across a named template in each vocabulary
     const { scene } = yield* VideoUI.prerender(Picture, {}, viewport)
     expect(scene.root.children).toMatchObject([
       { _tag: "Instances", inputs: [{ name: "cell", children: [{ _tag: "Rect" }] }] },
-      { _tag: "Pixels", params: { things: [{ variants: [{ name: "lamp", things: [{ mesh: "lens" }] }] }] } },
+      {
+        _tag: "Pixels",
+        params: { things: [{ variants: [{ name: "lamp", things: [{ mesh: expect.stringMatching(/^mesh\//) }] }] }] },
+      },
     ])
   }).pipe(Effect.provide(services)),
 )

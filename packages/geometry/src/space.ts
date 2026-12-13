@@ -1,5 +1,5 @@
 import * as Deform from "@corte/core/Deform"
-import { catalog, standalone, type Shape, Plane, type Mesh, type Vec3 } from "@corte/core/Space"
+import { vocabulary, type Shape, Plane, type Mesh, type Vec3 } from "@corte/core/Space"
 import earcut from "earcut"
 
 export {
@@ -16,6 +16,7 @@ export {
   file,
   read,
   Shape,
+  input,
   type Texture,
   type ImageFile,
   image,
@@ -37,9 +38,8 @@ export {
   type Span,
   between,
   project,
+  type Environment,
   type H,
-  type MeshName,
-  type PanoramaName,
   type Content,
   type Picture,
   PartUnreadableError,
@@ -845,39 +845,19 @@ const build = (shape: Exclude<Shape, { readonly kind: "text" }>): Mesh => {
   }
 }
 
-/**
- * The objects and pictures available to a family of spatial views. Name files and shared meshes once. Build shapes directly in a view with the same helpers as `Space.view`.
- * Each view reads the movie's clock and places meshes, groups and lights in local coordinates.
- * The catalog also carries the builders for parts that need no props or shared state.
- *
- * ```ts
- * import { Space, Video } from "corte-video"
- *
- * const Port = Space.make("Port", { meshes: { lens: Space.sphere() } })
- * const Beacon = Port.view({
- *   name: "Beacon",
- *   reads: { time: Video.Time },
- *   view: h => h.group.rotation([0, h.reads.time.age * 90, 0]).children(
- *     h.mesh("lens").material({ color: "#FFE5AC", emission: 2 }),
- *     h.spotLight.position([0, 0, 1]).target({ local: [0, -1, 5] })
- *       .style({ color: "#FFE5AC", range: 12, angle: 30 }),
- *   ),
- * })
- * const Harbor = Port.view({
- *   name: "Harbor",
- *   view: h => h.world.camera({ position: [0, 3, 8], projection: { kind: "perspective", fov: 42 } })
- *     .children(Beacon(h, {})),
- * })
- * export const Shot = Video.view({ name: "Shot", view: h => h.space(Harbor(h, {})) })
- * ```
- *
- * @category constructors
- */
-export const make = catalog(build)
+const spatial = vocabulary(build)
 
 /**
- * A spatial component with no named resources. Draw a world with `h.space` in a video view.
- * Use `Space.make` for shared meshes, textures, fields or panoramas.
+ * Spatial builders for static parts and helpers outside a view. They take the same
+ * resources as the builders on `h` inside a spatial view.
+ *
+ * @category views
+ */
+export const tags = spatial.tags
+
+/**
+ * A spatial component that draws a part or a world. Draw a world with `h.space` in a video view.
+ * Pass meshes, textures, fields and panoramas directly where the tree uses them.
  *
  * ```ts
  * import { GoogleFonts, Space, Video } from "corte-video"
@@ -900,4 +880,4 @@ export const make = catalog(build)
  *
  * @category views
  */
-export const view = standalone(build)
+export const view = spatial.view

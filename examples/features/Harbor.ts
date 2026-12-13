@@ -2,30 +2,28 @@ import { Animation, Film, Space, Video } from "corte-video"
 import { Effect, Schema } from "effect"
 
 // Both lamps share their geometry. Each moves with its own tower and illuminates the same water.
-const Port = Space.make("Port", {
-  meshes: {
-    block: Space.box({ radius: 0.045 }),
-    drum: Space.cylinder({ segments: 48 }),
-    roof: Space.lathe({
-      profile: [
-        [0, 0],
-        [0.62, 0],
-        [0.62, 0],
-        [0.1, 0.34],
-        [0, 0.34],
-      ],
-    }),
-    bulb: Space.sphere({ radius: 0.2 }),
-    sea: Space.plane({ width: 100, height: 100 }),
-  },
-})
+const models = {
+  block: Space.box({ radius: 0.045 }),
+  drum: Space.cylinder({ segments: 48 }),
+  roof: Space.lathe({
+    profile: [
+      [0, 0],
+      [0.62, 0],
+      [0.62, 0],
+      [0.1, 0.34],
+      [0, 0.34],
+    ],
+  }),
+  bulb: Space.sphere({ radius: 0.2 }),
+  sea: Space.plane({ width: 100, height: 100 }),
+}
 const brass = "#F5B451"
 const ink = "#142239"
 const white = "#FFEDC6"
 const drum = (y: number, width: number, height: number, color: string) =>
-  Port.mesh("drum").position([0, y, 0]).scale([width, height, width]).material({ color })
+  Space.tags.mesh(models.drum).position([0, y, 0]).scale([width, height, width]).material({ color })
 
-const Swivel = Port.view({
+const Swivel = Space.view({
   name: "Swivel",
   props: Schema.Struct({ phase: Schema.Finite }),
   slots: ["lamp"],
@@ -37,7 +35,7 @@ const Swivel = Port.view({
       .children(h.slots.lamp),
 })
 
-const Lighthouse = Port.view({
+const Lighthouse = Space.view({
   name: "Lighthouse",
   props: Schema.Struct({ stripe: Schema.String, phase: Schema.Finite }),
   view: (h) =>
@@ -53,16 +51,18 @@ const Lighthouse = Port.view({
       Array.from({ length: 6 }, (_, i) =>
         h.group
           .rotation([0, i * 60, 0])
-          .children(h.mesh("block").scale([0.038, 0.64, 0.038]).position([0, 3.43, 0.47]).material({ color: ink })),
+          .children(
+            h.mesh(models.block).scale([0.038, 0.64, 0.038]).position([0, 3.43, 0.47]).material({ color: ink }),
+          ),
       ),
-      h.mesh("roof").position([0, 3.74, 0]).material({ color: h.props.stripe }),
+      h.mesh(models.roof).position([0, 3.74, 0]).material({ color: h.props.stripe }),
       drum(4.19, 0.08, 0.3, brass),
       Swivel(h, {
         props: { phase: h.props.phase },
         slots: {
           lamp: h.group(
-            h.mesh("bulb").position([0, 0, 0.26]).material({ color: brass, emission: 7 }),
-            h.mesh("drum").rotation([90, 0, 0]).scale([0.52, 0.36, 0.52]).material({ color: ink }),
+            h.mesh(models.bulb).position([0, 0, 0.26]).material({ color: brass, emission: 7 }),
+            h.mesh(models.drum).rotation([90, 0, 0]).scale([0.52, 0.36, 0.52]).material({ color: ink }),
             h.spotLight
               .position([0, 0, 0.58])
               .target({ local: [0, -3.5, 2.8] })
@@ -73,7 +73,7 @@ const Lighthouse = Port.view({
     ),
 })
 
-const Harbor = Port.view({
+const Harbor = Space.view({
   name: "Harbor",
   reads: { time: Video.Time },
   view: (h) => {
@@ -93,7 +93,7 @@ const Harbor = Port.view({
         fog: { near: 13, far: 29, color: "#254B69" },
       })
       .children(
-        h.mesh("sea").rotation([-90, 0, 0]).material({ color: "#286980", roughness: 0.52 }),
+        h.mesh(models.sea).rotation([-90, 0, 0]).material({ color: "#286980", roughness: 0.52 }),
         h.group
           .position([-2.35, 0, 0.65])
           .children(Lighthouse(h, { key: "west", props: { stripe: "#EF4B39", phase: 25 } })),
@@ -113,7 +113,7 @@ const Harbor = Port.view({
               }
             }),
           )
-          .children(h.mesh("block").shadow(false)),
+          .children(h.mesh(models.block).shadow(false)),
       )
   },
 })
