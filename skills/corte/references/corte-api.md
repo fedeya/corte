@@ -1,21 +1,26 @@
 # corte API, for building
 
 How corte is meant to be written, and what trips people up. It isn't the whole API: for every
-option and field, read the types, `node_modules/corte-video/<Module>.d.ts` (their comments are
+option and field, read the types, `node_modules/corte-video/<Module>.d.ts` or `node_modules/corte-video/kit.d.ts` (their comments are
 the reference, with examples), or let the type checker say (`bunx tsc` with the template's
 `tsconfig.json`). For a command's flags and what its JSON holds, `bunx corte <command> --help`.
-Import every module from `"corte-video"`:
-`import { Animation, Assets, Captions, Cut, Easing, ElevenLabs, Film, Foley, Footage, Futz, GoogleFonts, Kinematics, Look, Mix, Moment, Movie, Pixels, Replay, Rig2D, Scene, Sound, Space, Speech, Tempo, Transition, Video, VideoUI } from "corte-video"`.
+Import filmmaking modules from `"corte-video"`.
+`import { Animation, Assets, Captions, Cut, Easing, ElevenLabs, Film, Footage, GoogleFonts, Kinematics, Mix, Moment, Movie, Pixels, Replay, Rig2D, Scene, Sound, Space, Speech, Tempo, Transition, Video, VideoUI } from "corte-video"`.
 
 The **Kit** section of the API reference collects editable recipes. Play a sound with
 `Sound.play(Foley.chime(), { filters: Futz.radio() })` or give a layer
-`filters: Look.grain(h.reads.time)` with `reads: { time: Video.Time }`. Import all three
-from `corte-video`. To change the recipe itself, see
+`filters: Look.grain(h.reads.time)` with `reads: { time: Video.Time }`. For an animated title,
+`Typography.Rise(h, { text, time: h.reads.time, stagger: "150 millis" })` returns a label.
+Use `Typography.Typewriter` for keystrokes or `Typography.Highlight` with timed text cues.
+Move shared clusters between two `Text.layout` results with `Typography.Rearrange(h, { from, to, progress, fill })`.
+Use `Typography.ParticleMorph` with the same arguments to gather dots into a title or a `Path.Region`.
+Both return a group. Drive `progress` from 0 to 1 with `Animation.progress(h.reads.time, { start, end })`.
+Import recipes with `import { Foley, Futz, Look, Typography } from "corte-video/kit"`. To change the recipe itself, see
 [the Kit sources](https://github.com/fedeya/corte/tree/main/packages/kit/src) and use
 `corte-video/Sound`, `corte-video/Mix` and the other public modules in your film.
 
 For a reusable technique, see the [module map](https://github.com/fedeya/corte/blob/main/PACKAGES.md).
-Each namespace also has a direct import such as `import * as Rig2D from "corte-video/Rig2D"`.
+Each root namespace also has a direct import such as `import * as Rig2D from "corte-video/Rig2D"`.
 Use direct imports when a tool needs to load just the modules it uses.
 
 ## Contents
@@ -93,7 +98,8 @@ export const Title = Video.view({
 ## A film from its timeline
 
 ```ts
-import { Captions, Film, Foley, GoogleFonts, Moment, Sound, Speech, Tempo, Transition, Video } from "corte-video"
+import { Captions, Film, GoogleFonts, Moment, Sound, Speech, Tempo, Transition, Video } from "corte-video"
+import { Foley } from "corte-video/kit"
 import { Effect, Schema } from "effect"
 
 class Narrator extends Speech.Voice<Narrator>()("film/Narrator", { speaker: "NARRATOR" }) {}
@@ -110,7 +116,7 @@ const timeline = () =>
       Hook,
       Effect.gen(function* () {
         const punch = yield* Film.now                            // a mark: this moment
-        yield* Sound.play(Foley.impact(), { offset: "66 millis" }) // two frames after it
+        yield* Sound.play(Foley.impact(), { offset: "66 millis" }) // 66 ms after it
         yield* Effect.sleep("0.3 seconds")
         yield* Narrator.say("This is the hook.")                 // waits until it's said
         yield* Tempo.next("bar")                                 // then holds to the next bar line
@@ -142,14 +148,17 @@ export default Film.make({
   from outside in a Layer it provides, `Film.provide([Tempo.layer({ bpm }), script, …])`,
   then `yield* Script` in the timeline. A list kept in a constant is spread into the call:
   `Film.provide([Tempo.layer({ bpm }), ...cast])`.
-- **Nothing counts frames: the timeline is in seconds, beats and marks, and so are the views.** A
+- **Choose the unit the edit should keep.** A shot or footage clip can last `"1 frame"`
+  and a transition can take `"2 frames"`. Count from the frame containing the cut.
+  Use time for a source trim or a sound. A
   pause between lines is time, `Effect.sleep("0.3 seconds")`, the same at any fps. A wait in the
   music is beats, `Tempo.next("bar")` or `Effect.sleep(yield* Tempo.beats(8))`. A sound lined up
   with the picture is a mark: the timeline takes the moment, plays the sound there and returns the
   mark, and the view names a window that opens on it, so the timing is written once.
 
   ```ts
-  import { Animation, Film, Foley, Moment, Sound, Video } from "corte-video"
+  import { Animation, Film, Moment, Sound, Video } from "corte-video"
+  import { Foley } from "corte-video/kit"
   import { Effect, Schema } from "effect"
 
   // The view: the fall between the marks, the dust for a tenth of a second from the landing.
@@ -223,7 +232,12 @@ export default Film.make({
   exactly its bars is `{ length: yield* Tempo.bars(4) }`; a voice-led one ends its script on
   `Tempo.next("bar", { orNow: true })`.
 - `video.fps` is a whole number, or NTSC's written as the division, `30000 / 1001`; `29.97` fails.
-- `Film.make({ props: Schema, … })` takes props from `--input` as JSON for `timeline(props)`.
+- `Film.make({ props: Schema, … })` decodes JSON for `timeline(props)`. Use `--input '{"columns":2}'`,
+  `--input props.json` or `--input -` to read one JSON value from stdin. Keep a fixed
+  `video` or derive it from the same props with a pure function such as
+  `video: ({ columns }) => ({ width: 960 * columns, height: 1080, fps: 24 })`.
+  Read size and rate with `yield* Film.format(film, props)`. It and `Film.prepare` take decoded
+  props, optional when the input accepts `{}`. The timeline sets the duration.
   `Film.shot(Stage, program, { shares: Key })` gives what the program returns to every component
   inside under an Effect UI shared key instead of props. `Replay.prepare` plays back a
   `Video.component`'s messages recorded by frame.
@@ -341,6 +355,9 @@ places it. Nothing is measured in the view.
 - A shot's root has the picture's size (the film's, or a nest's): `h.label.geometry({ align: "center" })` centers a title,
   `h.group.overlap({ padding: 64, align: { x: "center", y: "end" } })` holds a caption at the
   bottom.
+- Choose one layout per group or layer. Children overlap by default. To switch with the frame,
+  use `wide ? panel.row(spacing) : panel.column(spacing)` on a shared base. Nest groups to combine
+  layouts. Repeat the same layout to refine it, as in `.grid({ columns: 3 }).grid({ gap: 12 })`.
 - Groups that fill the frame, `.column({ padding: 96, gap: 32 }).geometry({ width: "fill", height: "fill" })`,
   make 16:9 and 9:16 from the same view, and a longer title pushes the rest down.
 - A label wraps at its width; `textAlign`, `lineHeight` (1.2), `\n`; `minFontSize` shrinks it to
@@ -358,8 +375,12 @@ places it. Nothing is measured in the view.
   word and the drawing follows it.
 - `translate` and `transform` move a child from its place without moving the others: animate a
   card in a grid with them. `at` inside a row, column or grid has no say (`layout_ignored`).
-- `corte check` reports what doesn't fit, frame by frame; `corte inspect --at <frame> --json`
-  gives each node's box.
+- In a test, `const report = yield* Movie.check(prepared)` runs `corte check` on every frame.
+  Assert `report.errors` is empty and review `report.warnings`. For one shot, pass
+  `{ shot: "Intro", safeArea: 0.05 }`. Use an error's `firstFrame` to inspect it.
+- `corte inspect --at <frame> --json` gives each node's box. In a test, `yield* Movie.inspect(prepared, Film.FrameIndex.make(30))`
+  gives the scene, `layout`, painted `views`, `errors` and `findings` without drawing pixels. Look up
+  a node by `id`. For labels in lines, `text.fits` checks width and a `cut` finding reports truncation.
 - Where the letters go: `Text.layout(text, { fonts: h.reads.fonts, font, fontSize, width })` is a
   `Result` of the text laid out as a label lays it out: `lines` (stretch, baseline, width) and
   `clusters` (each letter's x, width and outline as a `Path.Region`); `Text.find(layout, "word")`.
@@ -372,7 +393,9 @@ places it. Nothing is measured in the view.
 What animates takes the view's `now` and a window: a length of time from a mark the timeline
 returned, `{ start: mark, length: "0.4 seconds" }`, so the motion moves with the mark. A length is
 written in words, and a view's arithmetic is in seconds: `now.age` since the shot began,
-`now.remaining` until it ends, `Video.since(now, mark)` since a mark. Nothing is counted in frames.
+`now.remaining` until it ends, `Video.since(now, mark)` since a mark.
+For a flash, use `Video.within(now, { start: hit, length: "1 frame" })`. Frame counts use the
+view's own rate, including in `Video.at`. Avoid converting a count to seconds by hand.
 
 To plant a foot or guide a hand, use `Kinematics.reach({ root, lengths: [65, 65], target, bend: "left", jointAngle: { min: 5, max: 135 } })`. Give root and target in the same drawing space. Draw through the returned `joint` and `end`, or rotate pieces about their starting points with `rotations`. Place attachments at `end` and check `reached` for contact. The two links retain their lengths at every pose.
 
@@ -445,7 +468,8 @@ changes on every frame (`Animation.random(seed, Video.frame(now))`) or a frame c
 ## Sounds, voices, captions
 
 ```ts
-import { Assets, Film, Foley, Mix, Sound, Speech } from "corte-video"
+import { Assets, Film, Mix, Sound, Speech } from "corte-video"
+import { Foley } from "corte-video/kit"
 import { Effect } from "effect"
 
 class Narrator extends Speech.Voice<Narrator>()("film/Narrator", { speaker: "NARRATOR" }) {}
@@ -533,7 +557,7 @@ export const payoff = Effect.gen(function* () {
   `h.props.speaker`. Its `Video.Time` starts at zero with each caption. `now.at` stays in film time.
   `corte captions Film.ts --output film.srt` writes SRT or VTT with or without a view.
 - The mix alone: `corte render Film.ts --output out/mix.wav`, or `Movie.soundtrack` in a script;
-  `--loudness -14` (or `loudness: -14`) delivers it at that loudness.
+  `--loudness -14` (or `loudness: -14`) sets a whole-film target. Read `audio.loudness` and `audio.truePeak` from the render for the levels after encoding.
 
 ## Footage
 
@@ -863,7 +887,7 @@ Every error says what's wrong and what to change; under `--json` it's a `code`, 
 | `Film.InvalidValueError` | A value the film can't keep (a point the sound lacks, a gain below 0, a recording with conflicting definitions), ending with the shot and second. Caught in the shot, the film plays on without it |
 | `DuplicateNameError` | Two views, sounds or voices share a name: make each once, as a value |
 | `WaitsOutsideError`, `WaitsForeverError` | The timeline waited on a file or a promise (load it in a Layer), or on something that never happens |
-| `UnsaidError` | A voice couldn't say its lines: its model isn't installed, or failed |
+| `UnsaidError` | A voice failed to supply playable takes. Check `voice`, `lines` and `message`. Narrow `cause` to inspect the original error. |
 | `SceneTreeError` | A view drew a `NaN` (often a division by a length that can be 0), or threw; it names the view |
 | `SceneTreeError` with `UndeclaredAssetError` | Two files share a name. The error names the view and both files. Give each file its own name |
 | `AssetError`, `MissingAsset` | A file failed to load during preparation or on the first frame that draws it, or a raw scene names a missing asset |

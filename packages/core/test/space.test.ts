@@ -1,12 +1,12 @@
-import { source as spaceSource } from "../src/internal/space-source.ts"
+import { source as spaceSource } from "../src/space/source.ts"
 import { expect, it } from "@effect/vitest"
 import { Effect, FileSystem, Path } from "effect"
 import { Assets, Filters, Scene, Space, Video, VideoUI } from "corte-video"
 import { meshes } from "../../../tests/space-meshes.ts"
 import { fonts, skia, services } from "../../../tests/support.ts"
 import { spaceReady, shutter as sampleWorlds } from "../../../tests/space-support.ts"
-import { encode } from "../src/internal/png.ts"
-import { PrepareId, Using, UseId } from "../src/internal/sources.ts"
+import { encode } from "../src/assets/png.ts"
+import { PrepareId, Using, UseId } from "../src/pixels/sources.ts"
 
 const World = spaceSource("World", { meshes })
 

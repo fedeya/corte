@@ -6,7 +6,6 @@ import {
   clamp01,
   type Ctx,
   Film,
-  frames,
   full,
   length,
   lerp,
@@ -404,7 +403,7 @@ export const Jam: Part<typeof JamMarks.Type> = (h, now, ctx, marks) => {
           ),
         ]),
     // One frame of white, the one the gate shuts in.
-    ...(Video.within(now, { start: marks.shut, length: frames(now, 1) })
+    ...(Video.within(now, { start: marks.shut, length: "1 frame" })
       ? [h.rect.style({ fill: "#FFF6E0" }).geometry(full)]
       : []),
     Stamp(h, now, ctx, { text: "1896", font: Fell, fill: cream, stroke: { paint: ink, width: 10 }, letterSpacing: 24 }),

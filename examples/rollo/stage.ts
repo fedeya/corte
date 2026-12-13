@@ -26,16 +26,13 @@ export const linear = (t: number, from: number, to: number) => Math.min(1, Math.
 /** Whether `t` is in [`from`, `to`). */
 export const during = (t: number, from: number, to: number) => t >= from && t < to
 
-/** As many frames of the print as a length of time: what flickers by is counted in frames. */
-const framesOf = (now: Video.Now, frames: number) => Duration.seconds(frames / now.fps)
-
 /** Whether the other face is on, when it only flickers by: four frames of the print, from `at` seconds into the shot. */
 export const glimpsed = (now: Video.Now, at: number) =>
-  Video.within(now, { start: Duration.seconds(at), length: framesOf(now, 4) })
+  Video.within(now, { start: Duration.seconds(at), length: "4 frames" })
 
 /** Whether this is the white frame of a cut: one frame of the print, `at` seconds into the shot. */
 export const flashed = (now: Video.Now, at: number) =>
-  Video.within(now, { start: Duration.seconds(at), length: framesOf(now, 1) })
+  Video.within(now, { start: Duration.seconds(at), length: "1 frame" })
 
 /** How far below the floor each of the boards' seams runs: more of them on a tall stage. */
 export const seams = (f: Format) => per(f, { wide: [60, 110], tall: [70, 170, 310, 480] })

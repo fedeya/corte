@@ -36,6 +36,7 @@
   "sideEffects": false,
   "exports": {
     ".": "./src/index.ts",
+    "./kit": "./src/kit.ts",
     "./Animation": "./src/Animation.ts",
     "./Assets": "./src/Assets.ts",
     "./Camera": "./src/Camera.ts",
@@ -45,12 +46,9 @@
     "./ElevenLabs": "./src/ElevenLabs.ts",
     "./Film": "./src/Film.ts",
     "./Filters": "./src/Filters.ts",
-    "./Foley": "./src/Foley.ts",
     "./Footage": "./src/Footage.ts",
-    "./Futz": "./src/Futz.ts",
     "./GoogleFonts": "./src/GoogleFonts.ts",
     "./Kinematics": "./src/Kinematics.ts",
-    "./Look": "./src/Look.ts",
     "./Mix": "./src/Mix.ts",
     "./Moment": "./src/Moment.ts",
     "./Movie": "./src/Movie.ts",
@@ -98,6 +96,7 @@
     "wawoff2": "2.0.1"
   },
   "devDependencies": {
+    "@corte/assets": "workspace:*",
     "@corte/cli": "workspace:*",
     "@corte/core": "workspace:*",
     "@corte/effects": "workspace:*",
@@ -105,7 +104,9 @@
     "@corte/kit": "workspace:*",
     "@corte/motion": "workspace:*",
     "@corte/rigging": "workspace:*",
+    "@corte/runtime": "workspace:*",
     "@corte/skia": "workspace:*",
+    "@corte/speech": "workspace:*",
     "@effect/platform-bun": "4.2.0",
     "effect": "4.2.0",
     "tsdown": "0.23.7"

@@ -2,182 +2,24 @@ import * as Context from "effect/Context"
 import * as Effect from "effect/Effect"
 import type * as Option from "effect/Option"
 import type * as Path from "effect/Path"
-import * as Predicate from "effect/Predicate"
 import * as Schema from "effect/Schema"
 import type * as Scope from "effect/Scope"
 import type * as Stream from "effect/Stream"
 import type * as ChildProcessSpawner from "effect/process/ChildProcessSpawner"
-import { FrameIndex } from "../internal/frame.ts"
-import * as PixelCanvas from "../internal/pixel-canvas.ts"
+import type { FrameIndex } from "../time/frame-index.ts"
+import * as PixelCanvas from "./pixel-canvas.ts"
 import type * as Scene from "../scene.ts"
 import type { SourceError } from "../pixels.ts"
-import type { AssetError, Loaded } from "./assets.ts"
-import type { FrameLayoutError } from "./layout.ts"
+import type { AssetError, Loaded } from "../assets/assets.ts"
+import type { FrameLayoutError } from "../layout/layout.ts"
+import type { MissingAsset, TextWithoutFontError } from "../assets/errors.ts"
+import type { PartError, RasterError } from "./raster-errors.ts"
 
 // Layout and resource errors that the canvas reports before a native draw.
-export { FrameLayoutError } from "./layout.ts"
+export { FrameLayoutError } from "../layout/layout.ts"
 
-const assetKinds = {
-  font: "Font",
-  image: "Image",
-  video: "Video",
-  source: "Source of pixels",
-  filter: "Filter",
-} as const
-
-/**
- * A frame names a font, image, video, source of pixels or filter its film never declared.
- *
- * @category errors
- */
-export class MissingAsset extends Schema.TaggedError<MissingAsset>("corte/Rasterizer/MissingAsset")("MissingAsset", {
-  kind: Schema.Literals(["font", "image", "video", "source", "filter"]),
-  /** The key it was asked for by, which the film's assets don't declare. */
-  key: Schema.String,
-}) {
-  override get message(): string {
-    const declared = `${assetKinds[this.kind]} "${this.key}" is not declared in the film's assets`
-    return this.kind === "filter" || this.kind === "source"
-      ? `${assetKinds[this.kind]} "${this.key}" is missing: pass its definition in the sources list of Assets.load for a raw scene`
-      : declared
-  }
-}
-
-/**
- * Text that names no font, in a film that declares none and couldn't download Google's Inter, which
- * it would be set in by default: the film needs a default face, or Inter needs to download.
- * Drawing a frame fails with it, and a render, a strip or `corte frame` adds the frame.
- *
- * @category errors
- */
-export class TextWithoutFontError extends Schema.TaggedError<TextWithoutFontError>(
-  "corte/Rasterizer/TextWithoutFontError",
-)("TextWithoutFontError", {
-  /** Where the text is in the frame, as `corte inspect` prints the frame. */
-  node: Schema.String,
-  /** What it says. */
-  text: Schema.String,
-  /** The frame it happened in, once a render, a strip or `corte frame` knows it. */
-  frame: Schema.optionalKey(FrameIndex),
-  /** Why Google's Inter, which a film that declares no font is set in, isn't there. */
-  unavailable: Schema.optionalKey(Schema.String),
-}) {
-  override get message(): string {
-    const said = JSON.stringify(this.text.length > 40 ? `${this.text.slice(0, 39)}…` : this.text)
-    const where = this.frame === undefined ? "" : ` in frame ${this.frame}`
-    const why =
-      this.unavailable === undefined
-        ? ""
-        : `, and Google's Inter, which it would be set in, didn't download (${this.unavailable})`
-    return `Text ${said} at ${this.node}${where} has no font: the film has no default font${why}. Connect once to download Inter, or pass a font to .style({ font })`
-  }
-
-  /** The same error, naming the frame it happened in. */
-  inFrame(frame: FrameIndex): TextWithoutFontError {
-    const { node, text, unavailable } = this
-    return new TextWithoutFontError({ node, text, frame, ...(unavailable === undefined ? {} : { unavailable }) })
-  }
-}
-
-// Why Skia couldn't draw: its addon isn't installed, or it failed at one of its steps.
-
-/**
- * What Skia was doing when it failed.
- *
- * @category errors
- */
-export const RasterOperation = Schema.Literals(["readPixels", "createSurface", "registerImage", "draw"])
-export type RasterOperation = typeof RasterOperation.Type
-
-const operations: Record<RasterOperation, string> = {
-  readPixels: "Could not read the drawn pixels",
-  createSurface: "Could not make a surface to draw on",
-  registerImage: "Could not register an image",
-  draw: "Could not draw the frame",
-}
-
-const textOf = (cause: unknown) =>
-  Predicate.hasProperty(cause, "message") && Predicate.isString(cause.message) ? cause.message : String(cause)
-
-/**
- * A step of Skia's drawing failed.
- *
- * @category errors
- */
-export class RasterFailedError extends Schema.TaggedError<RasterFailedError>("corte/Rasterizer/RasterFailedError")(
-  "RasterFailedError",
-  { operation: RasterOperation, cause: Schema.Defect() },
-) {
-  override get message(): string {
-    return `${operations[this.operation]}: ${textOf(this.cause)}`
-  }
-}
-
-/**
- * Skia's addon has no build for this machine, or was installed without it.
- *
- * @category errors
- */
-export class SkiaNotInstalledError extends Schema.TaggedError<SkiaNotInstalledError>(
-  "corte/Rasterizer/SkiaNotInstalledError",
-)("SkiaNotInstalledError", { platform: Schema.String, cause: Schema.Defect() }) {
-  /** Installing corte again, with its optional dependencies, fixes it where corte has a build. */
-  get needsInstall(): boolean {
-    return true
-  }
-
-  override get message(): string {
-    return `no build for ${this.platform}: corte draws on macOS, Linux (glibc) and Windows, on x64 and ARM64`
-  }
-}
-
-/**
- * Skia's addon is installed and couldn't be opened, or isn't the one corte expects.
- *
- * @category errors
- */
-export class SkiaLoadError extends Schema.TaggedError<SkiaLoadError>("corte/Rasterizer/SkiaLoadError")(
-  "SkiaLoadError",
-  { platform: Schema.String, path: Schema.String, cause: Schema.Defect() },
-) {
-  /** Installing corte again fixes it. */
-  get needsInstall(): boolean {
-    return true
-  }
-
-  override get message(): string {
-    return `could not load its addon (${this.path}): reinstall corte`
-  }
-}
-
-/**
- * Skia was asked to draw on the GPU, and the machine has none it can draw on: `cause` says why.
- * Drawing on the CPU instead works anywhere.
- *
- * @category errors
- */
-export class GpuUnavailableError extends Schema.TaggedError<GpuUnavailableError>(
-  "corte/Rasterizer/GpuUnavailableError",
-)("GpuUnavailableError", { cause: Schema.Defect() }) {
-  override get message(): string {
-    return `no GPU to draw on: ${textOf(this.cause)}. Choose the CPU or let Skia select a device.`
-  }
-}
-
-/**
- * Skia couldn't draw, and `reason` says why.
- *
- * @category errors
- */
-export class RasterError extends Schema.TaggedError<RasterError>("corte/Rasterizer/RasterError")("RasterError", {
-  reason: Schema.Union([RasterFailedError, SkiaNotInstalledError, SkiaLoadError, GpuUnavailableError]),
-}) {
-  override readonly cause = this.reason
-
-  override get message(): string {
-    return `Skia: ${this.reason.message}`
-  }
-}
+export * from "../assets/errors.ts"
+export * from "./raster-errors.ts"
 
 /**
  * Why a frame couldn't be drawn: Skia failed, the frame names an asset that isn't there, a source of
@@ -310,82 +152,6 @@ export interface Encoded {
   readonly _tag: "Encoded"
   readonly part: number
   readonly stderr: string
-}
-
-/**
- * A part's process couldn't be started: its program isn't installed, most often. `cause` says why.
- *
- * @category errors
- */
-export class ProcessNotStartedError extends Schema.TaggedError<ProcessNotStartedError>(
-  "corte/Rasterizer/ProcessNotStartedError",
-)("ProcessNotStartedError", { cause: Schema.Defect() }) {
-  override get message(): string {
-    return `its process couldn't be started: ${textOf(this.cause)}`
-  }
-}
-
-/**
- * A part's process exited with an error, whatever it had taken of its frames: its exit `code`, and
- * the end of what it wrote to its standard error.
- *
- * @category errors
- */
-export class ProcessFailedError extends Schema.TaggedError<ProcessFailedError>("corte/Rasterizer/ProcessFailedError")(
-  "ProcessFailedError",
-  { code: Schema.Int, stderr: Schema.String },
-) {
-  override get message(): string {
-    return `its process exited with code ${this.code}`
-  }
-}
-
-/**
- * A part's process was ended by a signal that wasn't the recording's, `SIGKILL` when the system
- * ran out of memory for it: the `signal`, and the end of what it wrote to its standard error.
- *
- * @category errors
- */
-export class ProcessKilledError extends Schema.TaggedError<ProcessKilledError>("corte/Rasterizer/ProcessKilledError")(
-  "ProcessKilledError",
-  { signal: Schema.String, stderr: Schema.String },
-) {
-  override get message(): string {
-    return `its process was ended by ${this.signal}`
-  }
-}
-
-/**
- * A part's process exited with 0 before it was written every frame of its part: what it encoded
- * is short. `stderr` is the end of what it wrote to its standard error. A canvas tells by the
- * write that fails: a process that leaves frames unread which all fit in what its input holds in
- * wait was written them, and its part is told `Encoded`.
- *
- * @category errors
- */
-export class ProcessLeftEarlyError extends Schema.TaggedError<ProcessLeftEarlyError>(
-  "corte/Rasterizer/ProcessLeftEarlyError",
-)("ProcessLeftEarlyError", { stderr: Schema.String }) {
-  override get message(): string {
-    return "its process exited before taking every frame"
-  }
-}
-
-/**
- * A part wasn't encoded, and `reason` says how its process ended. `part` is the part's place
- * among them. A recording fails with the first of its parts that isn't.
- *
- * @category errors
- */
-export class PartError extends Schema.TaggedError<PartError>("corte/Rasterizer/PartError")("PartError", {
-  part: Schema.Int,
-  reason: Schema.Union([ProcessNotStartedError, ProcessFailedError, ProcessKilledError, ProcessLeftEarlyError]),
-}) {
-  override readonly cause = this.reason
-
-  override get message(): string {
-    return `part ${this.part + 1} wasn't encoded: ${this.reason.message}`
-  }
 }
 
 /**

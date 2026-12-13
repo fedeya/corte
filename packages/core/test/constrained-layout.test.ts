@@ -1,8 +1,8 @@
 import { expect, it } from "@effect/vitest"
 import { Effect, Schema } from "effect"
 import { Film, Scene, Video, VideoUI } from "corte-video"
-import * as Layout from "../src/render/layout.ts"
-import * as Inspect from "../src/render/inspect.ts"
+import * as Layout from "../src/layout/layout.ts"
+import * as Inspect from "../src/layout/inspect.ts"
 import { defaultFont } from "../../../examples/hello-video/settings.ts"
 import { Mono, mono, skia, services } from "../../../tests/support.ts"
 

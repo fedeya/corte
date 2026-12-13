@@ -3,7 +3,7 @@ import { describe, expect, it } from "@effect/vitest"
 import { Effect, FileSystem, Stream } from "effect"
 import { Film, Moment } from "corte-video"
 import { ChildProcess, ChildProcessSpawner } from "effect/process"
-import * as Grid from "../../core/src/internal/grid.ts"
+import * as Grid from "../../core/src/time/beats.ts"
 import * as Rhythm from "../src/reading/rhythm.ts"
 import { services } from "../../../tests/support.ts"
 
@@ -191,6 +191,18 @@ describe("the rhythm", () => {
     expect(JSON.stringify(second)).not.toMatch(/null|NaN|Infinity/)
   })
 
+  it("points to a true peak at the frame where the decoded samples peak", () => {
+    const samples = new Float32Array(48_000)
+    samples.set([0.8, 0.8, -0.8, -0.8], 32_100)
+    const measured = Rhythm.report(
+      { fps: 30, frames: 30, shots: [{ key: "A", startFrame: 0, frames: 30 }], blends: [], beats: [], tempo: [] },
+      still(30),
+      [samples],
+    )
+    expect(measured.sound?.peakFrame).toBe(20)
+    expect(measured.flags).toContainEqual(expect.objectContaining({ code: "true_peak", frame: 20 }))
+  })
+
   it("takes chance from the frames the lines lie near, bunched or spread", () => {
     // Onsets bunched at 30, 33 and 36 of 300 frames: 3 frames are on one, 9 within a frame of one.
     const bunched = Rhythm.align([100], [30, 33, 36], 300)
@@ -277,6 +289,49 @@ describe("the rhythm", () => {
 })
 
 describe("corte rhythm", () => {
+  it.live("places a delayed track on the picture's clock in both rhythm and listen", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem
+      const spawner = yield* ChildProcessSpawner.ChildProcessSpawner
+      const folder = yield* fs.makeTempDirectoryScoped()
+      const made = yield* spawner.exitCode(
+        ChildProcess.make(
+          "ffmpeg",
+          [
+            "-v",
+            "error",
+            "-nostdin",
+            "-f",
+            "lavfi",
+            "-i",
+            "color=s=64x64:r=30:d=9",
+            "-itsoffset",
+            "2",
+            "-f",
+            "lavfi",
+            "-i",
+            "sine=frequency=880:sample_rate=44100:duration=1",
+            "-c:v",
+            "libx264",
+            "-c:a",
+            "pcm_s16le",
+            "late.mov",
+          ],
+          { cwd: folder },
+        ),
+      )
+      expect(made).toBe(0)
+      const rhythm = yield* corte(folder, ["rhythm", fixture, "late.mov"])
+      expect(rhythm.answer).toMatchObject({
+        ok: true,
+        sound: { onsets: expect.arrayContaining([60]) },
+        flags: expect.arrayContaining([expect.objectContaining({ code: "silence", frame: 90 })]),
+      })
+      const before = yield* corte(folder, ["listen", "late.mov", "--range", "0:60"])
+      expect(before.answer).toMatchObject({ ok: true, loudness: "-Infinity" })
+    }).pipe(Effect.provide(services)),
+  )
+
   it.live(
     "reads the film's cuts and beats and the render's picture and sound, and flags what's off",
     () =>

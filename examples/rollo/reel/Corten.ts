@@ -1,6 +1,7 @@
-import { Film, Foley, Video } from "corte-video"
+import { Film, Video } from "corte-video"
+import { Foley } from "corte-video/kit"
 import type { KeyName } from "../keys.ts"
-import { color, Dust, font, type Format, fps, onTwos, per, Printed, Picture, wide } from "../look.ts"
+import { color, Dust, font, type Format, onTwos, per, Printed, Picture, reel } from "../look.ts"
 import { foley } from "../sounds.ts"
 import {
   Beret,
@@ -25,7 +26,7 @@ import {
 // sweet at all. Then it takes the beret.
 //
 //   bun run corte render examples/rollo/reel/Corten.ts --output examples/rollo/out/reel/1.mp4
-//   bun run corte render examples/rollo/reel/tall/Corten.ts --output examples/rollo/out/tall/1.mp4
+//   bun run corte render examples/rollo/reel/Corten.ts --input examples/rollo/reel/tall.json --output examples/rollo/out/tall/1.mp4
 
 const shoutAt = 1.5
 const clapAt = 2.5
@@ -184,7 +185,7 @@ const Takes = (h: Video.H, f: Format, at: Staging, t: number) => {
   )
 }
 
-export const corten = (f: Format) => {
+const corten = (f: Format) => {
   const at = stagingOf(f)
   const hi = per(f, {
     wide: ["Hi! I'm Clac,", "corte's friendly mascot!"],
@@ -219,11 +220,7 @@ export const corten = (f: Format) => {
       )
     },
   })
-  return Film.make({
-    video: { width: f.width, height: f.height, fps },
-    defaultFont: font.sign,
-    timeline: () => Film.shot(Corten, cues(sounds), { length: "16 seconds" }),
-  })
+  return Film.shot(Corten, cues(sounds), { length: "16 seconds" })
 }
 
 /** The film's sounds, each at its second: the page plays each as the scroll passes it. */
@@ -242,4 +239,4 @@ export const sounds: ReadonlyArray<Cue> = [
   { at: crowned, sound: foley.tock, gain: 1.4 },
 ]
 
-export default corten(wide).pipe(Film.entry)
+export default reel(corten).pipe(Film.entry)

@@ -54,7 +54,8 @@ const program = Effect.gen(function* () {
   const fs = yield* FileSystem.FileSystem
   const path = yield* Path.Path
   const root = path.resolve(import.meta.dirname, "..")
-  const corte = path.join(root, "packages/corte/src/index.ts")
+  const kitEntry = path.join(root, "packages/corte/src/kit.ts")
+  const entryPoints = [path.join(root, "packages/corte/src/index.ts"), kitEntry]
 
   const config = ts.getParsedCommandLineOfConfigFile(
     path.join(root, "tsconfig.json"),
@@ -63,7 +64,7 @@ const program = Effect.gen(function* () {
   )
   // An example is a module of its own: what it declares and never uses is still the example.
   const options: ts.CompilerOptions = { ...config?.options, noUnusedLocals: false, noUnusedParameters: false }
-  const program = ts.createProgram([corte], options)
+  const program = ts.createProgram(entryPoints, options)
   const checker = program.getTypeChecker()
   // Short names: `MissingAsset`, not `import("./rasterizer.ts").MissingAsset`.
   const flags = ts.TypeFormatFlags.NoTruncation | ts.TypeFormatFlags.UseAliasDefinedOutsideCurrentScope
@@ -338,10 +339,17 @@ const program = Effect.gen(function* () {
     }
   }
 
-  const source = program.getSourceFile(corte)
-  const root_ = source === undefined ? undefined : checker.getSymbolAtLocation(source)
+  const namespaces = entryPoints.flatMap((file) => {
+    const source = program.getSourceFile(file)
+    const entry = source && checker.getSymbolAtLocation(source)
+    if (entry === undefined) {
+      report({ file, line: 1 }, "Missing public entry point")
+      return []
+    }
+    return checker.getExportsOfModule(entry).map((symbol) => ({ symbol, kit: file === kitEntry }))
+  })
   // Every type corte names, before any is described: a type and the values of a Schema of one name.
-  for (const symbol of root_ === undefined ? [] : checker.getExportsOfModule(root_)) {
+  for (const { symbol } of namespaces) {
     if (!(symbol.flags & ts.SymbolFlags.Alias)) continue
     for (const member of checker.getExportsOfModule(checker.getAliasedSymbol(symbol))) {
       const target = member.flags & ts.SymbolFlags.Alias ? checker.getAliasedSymbol(member) : member
@@ -358,7 +366,7 @@ const program = Effect.gen(function* () {
       if (target.flags & ts.SymbolFlags.Variable) name(valuesOf(checker.getTypeOfSymbol(target)))
     }
   }
-  const modules: Array<Module> = (root_ === undefined ? [] : checker.getExportsOfModule(root_)).flatMap((symbol) => {
+  const modules: Array<Module> = namespaces.flatMap(({ symbol, kit }) => {
     const name = symbol.getName()
     const declaration = symbol.declarations?.[0]
     if (declaration === undefined || !ts.isNamespaceExport(declaration)) {
@@ -376,6 +384,13 @@ const program = Effect.gen(function* () {
       .find(Schema.is(Group))
     if (summary === "") report(locate(barrel), `${name} has no summary: a TSDoc comment on its export`)
     if (group === undefined) report(locate(barrel), `${name} needs a @category of ${Group.literals.join(" or ")}`)
+
+    if (group !== undefined && (group === "kit") !== kit) {
+      report(
+        locate(barrel),
+        `${name} belongs in ${group === "kit" ? "corte-video/kit" : "corte-video"} according to its @category`,
+      )
+    }
 
     const entries = checker
       .getExportsOfModule(checker.getAliasedSymbol(symbol))
@@ -434,7 +449,7 @@ const program = Effect.gen(function* () {
     }
   }
 
-  // Each example compiles on its own, against corte as a film imports it: from "corte-video".
+  // Each example compiles on its own against the same public entry points a film uses.
   const files = new Map(examples.map((example, index) => [path.join(root, "scripts/examples", `${index}.ts`), example]))
   const host = ts.createCompilerHost(options)
   const checked = ts.createProgram({

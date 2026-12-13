@@ -1,8 +1,9 @@
+import * as Cause from "effect/Cause"
 import { Time, TimeAt, Shutter, decodeShutter, type ShutterOptions } from "./samples.ts"
 import * as Component from "effect/ui/Component"
 import type * as View from "effect/ui/View"
 import * as Schema from "effect/Schema"
-import * as Clock from "../internal/clock.ts"
+import * as Clock from "../time/clock.ts"
 import * as Metrics from "../text/metrics.ts"
 import {
   component,
@@ -16,12 +17,12 @@ import {
 } from "./elements.ts"
 
 export { Size, SizeProvider, SizeSchema } from "./elements.ts"
-export { type Edge, frame, makeNow, Now, posterize, since, type Window, within } from "../internal/clock.ts"
+export { type Edge, frame, makeNow, Now, posterize, since, type Window, within } from "../time/clock.ts"
 
 // What every part of a frame's tree shares, as Effect UI shared state: the moment it's at, and the
 // fonts it measures text with. Readers name the keys, `reads: { time: Video.Time }`; the owners
 // behind them, named for the keys they adopt, are VideoUI's, `Video.during`'s and `Video.at`'s. The
-// moment itself, and the arithmetic on it, is `internal/clock.ts`'s.
+// moment itself, and the arithmetic on it, is `time/clock.ts`'s.
 
 type Now = Clock.Now
 const Now = Clock.Now
@@ -253,12 +254,14 @@ const keyOf = (window: { readonly key?: unknown }, kind: string, read: Clock.Rea
  */
 export function at<Msg, R = never>(
   h: H<Msg>,
-  options: { readonly key?: string; readonly now: Now },
+  options: { readonly key?: string; readonly now: Now; readonly age?: never } & {
+    readonly [K in keyof Clock.Written]?: never
+  },
   draw: (now: Now) => NonText<Msg, R>,
 ): View.Child<Msg, Exclude<R, Timed>>
 export function at<Msg, R = never>(
   h: H<Msg>,
-  options: Clock.Window & { readonly key?: string; readonly age?: number },
+  options: Clock.Window & { readonly key?: string; readonly age?: number; readonly now?: never },
   draw: (now: Now) => NonText<Msg, R>,
 ): View.Child<Msg, Exclude<R, Timed> | Timed>
 export function at<Msg, const W extends object, R = never>(
@@ -274,6 +277,11 @@ export function at<Msg, R = never>(
   draw: (now: Now) => NonText<Msg, R>,
 ): View.Child<Msg, Exclude<R, Timed> | Timed> {
   if ("now" in options) {
+    if ("age" in options || "length" in options || "start" in options || "end" in options || "last" in options) {
+      throw new Cause.IllegalArgumentError(
+        "Video.at takes either a complete clock in now or a window with an optional age",
+      )
+    }
     const now = Clock.checked(options.now, "Video.at")
     return TimeAt(h, { key: options.key ?? "at", props: { now }, view: () => draw(now) })
   }

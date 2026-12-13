@@ -1,3 +1,4 @@
+import * as Span from "./time/span.ts"
 import * as Component from "effect/ui/Component"
 import * as Function from "effect/Function"
 import * as Option from "effect/Option"
@@ -6,18 +7,18 @@ import * as Record from "effect/Record"
 import * as Result from "effect/Result"
 import * as Schema from "effect/Schema"
 import * as Struct from "effect/Struct"
-import type { Layout, View } from "./film.ts"
+import type { View } from "./film/draw.ts"
 import * as Duration from "effect/Duration"
-import { FrameIndex } from "./internal/frame.ts"
-import { bounds, frameEnd, framesBefore, onLine, shotAt } from "./internal/frames.ts"
-import { shotsAt } from "./internal/cut.ts"
-import { heardOf } from "./internal/heard.ts"
-import * as Listening from "./internal/listening.ts"
-import { type Clip, nestFrame, timeAt } from "./internal/footage-clip.ts"
-import { placeOf } from "./internal/grid.ts"
-import { pickShot, PropsShot, SharesShot, TempoChange, type Timing, Transition } from "./internal/timeline.ts"
+import { FrameIndex } from "./time/frame-index.ts"
+import { bounds, frameEnd, framesBefore, onLine, shotAt } from "./time/frames.ts"
+import { shotsAt } from "./film/cut.ts"
+import { heardOf } from "./audio/heard.ts"
+import * as Listening from "./audio/listening.ts"
+import { type Clip, nestFrame, timeAt } from "./film/footage-clip.ts"
+import { placeOf } from "./time/beats.ts"
+import { pickShot, PropsShot, SharesShot, TempoChange, type Layout, type Timing, Transition } from "./film/timing.ts"
 import type { Listening as Listened } from "./mix.ts"
-import * as Clock from "./internal/clock.ts"
+import * as Clock from "./time/clock.ts"
 import * as Moment from "./moment.ts"
 
 // The laid-out film as Effect UI shared state, for the parts of the picture that read across time:
@@ -54,6 +55,7 @@ export type Shot = typeof Shot.Type
 const single = Schema.Struct({
   end: Moment.Moment,
   fps: Moment.FrameRate,
+  requiredFps: Schema.optionalKey(Moment.FrameRate),
   shots: Schema.Array(Shot),
   tempo: Schema.Array(TempoChange),
   heard: Schema.optionalKey(Listening.HeardById),
@@ -85,7 +87,8 @@ const validFrames = Schema.makeFilter((cut: typeof single.Type) => {
 
 /**
  * A nest's cut, as `Film.nest` laid it out, in its own time. `Cut.nested` reads its shots at
- * the rate of the clock that plays it, even when that differs from the film's.
+ * the rate of the clock that plays it, unless the edit counted frames. In that case
+ * it keeps the rate that placed the shots.
  *
  * @category models
  */
@@ -117,20 +120,28 @@ export const Cut = Component.sharedKey({ name: "CutProvider", schema: Shape })
 /**
  * The cut a layout's `Timing` gives, drawn at `fps` frames a second, with no nests: `Cut.fromLayout`
  * gives a film's with its nests. To build one for a view's test, give just `end`, `shots` and
- * `tempo`. To change the rate, pass that timing and the new rate here again.
+ * `tempo`. A timing with `requiredFps` counted frames. Lay it out again at a
+ * new rate before changing the cut's rate. Other timings can be sampled at any rate.
  *
  * @category constructors
  */
-export const fromTiming = <T extends Pick<Timing, "end" | "shots" | "tempo">>(
+export const fromTiming = <T extends Pick<Timing, "end" | "shots" | "tempo" | "requiredFps">>(
   timing: T,
   fps: Moment.FrameRate,
-): Shape => ({ end: timing.end, fps, shots: shotsAt(timing, fps), tempo: timing.tempo })
+): Shape => ({
+  end: timing.end,
+  fps,
+  ...(timing.requiredFps === undefined ? {} : { requiredFps: timing.requiredFps }),
+  shots: shotsAt(timing, fps),
+  tempo: timing.tempo,
+})
 
 /**
  * The cut a film's layout gives, drawn at `fps` frames a second, with the nests it lays out, by name,
  * for `Cut.nested`, always there, though none, and what it and each nest heard of what their
  * timelines listened to: the cut its views read, for a Story or a Scene of one. A layout made with
  * `Film.layout` has no footage's sound, which `Film.make` decodes once it's laid out.
+ * As with `Cut.fromTiming`, run a frame-counted timeline again before changing its rate.
  *
  * @category constructors
  */
@@ -396,18 +407,20 @@ export const nested: {
   (cut: Shape, clip: Clip, now: Pick<Clock.Now, "at" | "fps">): Option.Option<Nested>
 } = Function.dual(3, (cut: Shape, clip: Clip, now: Pick<Clock.Now, "at" | "fps">): Option.Option<Nested> => {
   // Its own nests only: a video named like a property every object has, `toString`, isn't one.
-  const found = cut.nests === undefined ? Option.none() : Record.get(cut.nests, clip.video)
-  const { at, fps } = now
-  if (Option.isNone(found) || at.flicks < 0 || Moment.toFrame(at, fps) >= framesBefore(cut.end, fps)) {
+  if (cut.nests === undefined) return Option.none()
+  const found = Record.get(cut.nests, clip.video)
+  const { at } = now
+  if (Option.isNone(found) || at.flicks < 0 || Moment.toFrame(at, now.fps) >= framesBefore(cut.end, now.fps)) {
     return Option.none()
   }
   const nest = found.value
+  // A local clock can sample the nest without changing its frame-counted edit.
+  const fps = nest.requiredFps ?? now.fps
   const frame = nestFrame(timeAt(clip, now), fps, nest.end)
-  // The film's nests, the nest's own end, shots and tempo, on the frames `now` samples, as `at` is.
   // What it heard is its own: the film's sound isn't the nest's.
   const shots = fps === nest.fps ? nest.shots : shotsAt(nest, fps)
   return Option.some({
-    cut: { ...cut, ...nest, heard: nest.heard ?? {}, fps, shots },
+    cut: { ...nest, nests: cut.nests, heard: nest.heard ?? {}, fps, shots },
     at: Moment.fromFrameUnsafe(frame, fps),
   })
 })
@@ -702,13 +715,13 @@ export const waveform: {
   (
     listening: Listened,
     moment: Moment.Moment,
-    options: { readonly over: Duration.Input; readonly points: number },
+    options: { readonly over: Moment.Span; readonly points: number },
   ): (cut: Shape) => Option.Option<ReadonlyArray<Slice>>
   (
     cut: Shape,
     listening: Listened,
     moment: Moment.Moment,
-    options: { readonly over: Duration.Input; readonly points: number },
+    options: { readonly over: Moment.Span; readonly points: number },
   ): Option.Option<ReadonlyArray<Slice>>
 } = Function.dual(
   4,
@@ -716,10 +729,10 @@ export const waveform: {
     cut: Shape,
     listening: Listened,
     moment: Moment.Moment,
-    options: { readonly over: Duration.Input; readonly points: number },
+    options: { readonly over: Moment.Span; readonly points: number },
   ): Option.Option<ReadonlyArray<Slice>> => {
     const points = countOf(options.points, Number.MAX_SAFE_INTEGER)
-    const over = Option.getOrUndefined(Duration.fromInput(options.over))
+    const over = Option.getOrUndefined(Span.parse(options.over))
     if (over === undefined || !Duration.isFinite(over) || !Duration.isPositive(over)) {
       throw new RangeError(`Cut.waveform reads over a finite Duration above 0: ${String(options.over)} isn't one`)
     }

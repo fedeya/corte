@@ -8,10 +8,12 @@
     ".": "./src/index.ts",
     "./Foley": "./src/foley.ts",
     "./Futz": "./src/futz.ts",
-    "./Look": "./src/look.ts"
+    "./Look": "./src/look.ts",
+    "./Typography": "./src/typography.ts"
   },
   "dependencies": {
     "@corte/core": "workspace:*",
+    "@corte/geometry": "workspace:*",
     "effect": "4.2.0"
   }
 }

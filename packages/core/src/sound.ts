@@ -8,15 +8,19 @@ import * as Schema from "effect/Schema"
 import type * as Scope from "effect/Scope"
 import type * as Types from "effect/Types"
 import type { PlayRange } from "./footage.ts"
-import { resample } from "./internal/dsp/resample.ts"
-import { passOf } from "./internal/film-sound.ts"
-import * as Files from "./internal/files.ts"
-import * as Listening from "./internal/listening.ts"
-import { rangeOf, rateOf, type Range, type ExactOptions } from "./internal/play-range.ts"
-import * as Span from "./internal/span.ts"
-import * as Timeline from "./internal/timeline.ts"
+import { resample } from "@corte/runtime/Resample"
+import { passOf } from "./audio/placements.ts"
+import * as Files from "./assets/files.ts"
+import { sameFile } from "@corte/assets/internal/files"
+import * as Listening from "./audio/listening.ts"
+import { rangeOf, rateOf, type Range, type ExactOptions } from "./film/play-range.ts"
+import * as Span from "./time/span.ts"
+import { InvalidValueError, type Role } from "./film/timing.ts"
+import * as Playback from "./audio/playback.ts"
+import * as Routing from "./audio/routing.ts"
+import * as Timeline from "./film/timeline.ts"
 import * as Moment from "./moment.ts"
-import * as Assets from "./render/assets.ts"
+import * as Assets from "./assets/assets.ts"
 
 // Sounds as values: synthesized in TypeScript, with no files to find or license, or samples in
 // hand, as a score computed whole. A film's timeline plays them.
@@ -60,7 +64,7 @@ export interface Sound<in Point extends string = never> {
   readonly [TypeId]: { readonly _Point: Types.Contravariant<Point> }
   readonly name: string
   readonly length: Duration.Duration
-  readonly role: Timeline.Role
+  readonly role: Role
   readonly points: ReadonlyMap<string, Duration.Duration>
   readonly source: Source
 }
@@ -80,7 +84,7 @@ export const isSound = (u: unknown): u is Sound => Predicate.hasProperty(u, Type
 export type Point<P extends string> = P | "start" | "end"
 
 /** Points by name, from a sound's start: never `start` or `end`, which every sound has. */
-type Points = Readonly<Record<string, Duration.Input>> & { readonly start?: never; readonly end?: never }
+type Points = Readonly<Record<string, Moment.Span>> & { readonly start?: never; readonly end?: never }
 
 /** The points a sound made with `points` names. */
 type Named<P> = Extract<keyof P, string>
@@ -92,9 +96,9 @@ type Named<P> = Extract<keyof P, string>
  * @category models
  */
 export interface SynthOptions<P extends Points> {
-  readonly length: Duration.Input
+  readonly length: Moment.Span
   /** Its place in the mix: effects by default. */
-  readonly role?: Timeline.Role | undefined
+  readonly role?: Role | undefined
   readonly points?: P | undefined
   readonly render: Play
   /** The seed of its noise: one by default. */
@@ -107,14 +111,16 @@ const unplayable = new WeakMap<Sound, string>()
 const makeSound = <P extends string>(
   name: string,
   length: Duration.Duration,
-  options: { readonly role?: Timeline.Role | undefined; readonly points?: Points | undefined },
+  options: { readonly role?: Role | undefined; readonly points?: Points | undefined },
   source: Source,
 ): Sound<P> => ({
   [TypeId]: { _Point: identity },
   name,
   length,
   role: options.role ?? "effects",
-  points: new Map(Object.entries(options.points ?? {}).map(([point, at]) => [point, Duration.fromInputUnsafe(at)])),
+  points: new Map(
+    Object.entries(options.points ?? {}).map(([point, at]) => [point, Span.durationOf(at, "A sound point")]),
+  ),
   source,
 })
 
@@ -143,7 +149,7 @@ export const synth = <const P extends Points = Record<never, never>>(
   name: string,
   options: SynthOptions<P>,
 ): Sound<Named<P>> =>
-  makeSound(name, Duration.fromInputUnsafe(options.length), options, {
+  makeSound(name, Span.durationOf(options.length, "Sound.synth length"), options, {
     _tag: "Synth",
     render: options.render,
     seed: options.seed ?? 1,
@@ -243,7 +249,7 @@ export const fromSamples = <const P extends Points = Record<never, never>>(
   options: {
     readonly sampleRate: number
     readonly channels: Channels
-    readonly role?: Timeline.Role | undefined
+    readonly role?: Role | undefined
     readonly points?: P | undefined
   },
 ): Sound<Named<P>> => {
@@ -267,7 +273,7 @@ const identity = <A>(a: A) => a
  * How long a sound plays: its length, when it's one. One that can't be played, as samples at a rate
  * that isn't one, a length past forever or a point outside it, fails.
  */
-const lengthOf = (sound: Sound): Effect.Effect<Duration.Duration, Timeline.InvalidValueError> => {
+const lengthOf = (sound: Sound): Effect.Effect<Duration.Duration, InvalidValueError> => {
   const problem = problemOf(sound)
   return problem === undefined ? Effect.succeed(sound.length) : Timeline.refuse("sound", problem)
 }
@@ -299,10 +305,7 @@ const noPoint = (sound: Sound, point: string | undefined) => {
 }
 
 // A span from now, when it's one: an offset past forever, or not a Duration at all, fails.
-const offsetFrom = (
-  sound: Sound,
-  offset: Moment.Span,
-): Effect.Effect<Duration.Duration, Timeline.InvalidValueError> => {
+const offsetFrom = (sound: Sound, offset: Moment.Span): Effect.Effect<Duration.Duration, InvalidValueError> => {
   const span = Span.parse(offset)
   return Option.isSome(span) && Duration.isFinite(span.value)
     ? Effect.succeed(span.value)
@@ -374,7 +377,7 @@ export interface Playing<P extends string> {
    */
   readonly onsets: (options?: {
     readonly hz?: Listening.Hz | undefined
-  }) => Effect.Effect<ReadonlyArray<Moment.Moment>, Timeline.InvalidValueError>
+  }) => Effect.Effect<ReadonlyArray<Moment.Moment>, InvalidValueError>
 }
 
 /**
@@ -387,7 +390,8 @@ export interface Playing<P extends string> {
  * them on it: a car going by is `pan: [["start", -1], ["end", 1]]`.
  *
  * ```ts
- * import { Easing, Foley, Sound } from "corte-video"
+ * import { Easing, Sound } from "corte-video"
+ * import { Foley } from "corte-video/kit"
  *
  * // Its peak on now, coming from the left, loudest there, gone right by its end.
  * export const by = Sound.play(Foley.whoosh({ length: "1.5 seconds" }), {
@@ -400,9 +404,10 @@ export interface Playing<P extends string> {
  *
  * @category models
  */
-export type PlayOptions<P extends string> = PlayRange &
-  Timeline.PlacementOptions<Point<P>> &
-  Timeline.Route & {
+export type PlayOptions<P extends string> = PlayRange & { readonly length?: Moment.Span } & Routing.PlacementOptions<
+    Point<P>
+  > &
+  Routing.Route & {
     /** The point that plays now: the clip's start by default, its end, or a named point within it. */
     readonly sync?: Point<P> | undefined
     /** From now, negative for a sound that leads into a cut. */
@@ -433,7 +438,7 @@ const fileSound = Effect.fnUntraced(function* <P extends string>(file: Assets.So
   const first = decoded.file
   if (
     first !== file &&
-    (!Files.sameFile(first.file, file.file) ||
+    (!sameFile(first.file, file.file) ||
       first.role !== file.role ||
       first.points.size !== file.points.size ||
       [...first.points].some(([name, point]) => {
@@ -495,13 +500,13 @@ export function play<
   options?: O,
 ): Effect.Effect<
   Playing<P>,
-  Timeline.InvalidValueError,
+  InvalidValueError,
   Timeline.Timeline | (S extends Assets.SoundFile<never> ? Assets.Assets : never)
 >
 export function play<P extends string>(
   sound: Sound<P> | Assets.SoundFile<P>,
   options: PlayOptions<P> = {},
-): Effect.Effect<Playing<P>, Timeline.InvalidValueError, Timeline.Timeline | Assets.Assets> {
+): Effect.Effect<Playing<P>, InvalidValueError, Timeline.Timeline | Assets.Assets> {
   // A sound file has its file where a sound has its source.
   return "source" in sound
     ? playSound(sound, options)
@@ -530,8 +535,8 @@ const playSound = Effect.fnUntraced(function* <P extends string>(sound: Sound<P>
     return yield* Timeline.refuse("sound", `"${sound.name}" plays on "${options.sync}", ${synced}`)
   }
   const offset = options.offset === undefined ? Duration.zero : yield* offsetFrom(sound, options.offset)
-  const placement = yield* Timeline.placementOf(`"${sound.name}" plays`, `"${sound.name}"`, options, named)
-  const route = yield* Timeline.routeOf(`"${sound.name}" plays`, options, sound.role)
+  const placement = yield* Routing.placementOf(`"${sound.name}" plays`, `"${sound.name}"`, options, named)
+  const route = yield* Routing.routeOf(`"${sound.name}" plays`, options, sound.role)
   Timeline.registerSound(recorder, sound)
   const here = yield* Timeline.now
   const start = Moment.subtract(Moment.add(here, offset), synced)
@@ -554,12 +559,12 @@ const playSound = Effect.fnUntraced(function* <P extends string>(sound: Sound<P>
     if (point === "end") return end
     const found = sound.points.get(point)
     if (found === undefined) {
-      recorder.invalid ??= new Timeline.InvalidValueError({ what: "sound", detail: noPoint(sound, point), ...where })
+      recorder.invalid ??= new InvalidValueError({ what: "sound", detail: noPoint(sound, point), ...where })
       return start
     }
     return Moment.add(start, range.at(Duration.toSeconds(found)))
   }
-  const { stop, ended, untilOrStopped, endsAt } = yield* Timeline.playback(record, start, end)
+  const { stop, ended, untilOrStopped, endsAt } = yield* Playback.start(record, start, end)
   const playing: Playing<P> = {
     start,
     end,
@@ -578,7 +583,7 @@ const playSound = Effect.fnUntraced(function* <P extends string>(sound: Sound<P>
     },
     onsets: (options = {}) => onsetsPlaced(sound, options.hz, start, range),
   }
-  Timeline.registerListenable(playing, { _tag: "Sound", recorder, record })
+  Playback.registerListenable(playing, { _tag: "Sound", recorder, record })
   return playing
 })
 
@@ -592,7 +597,7 @@ const onsetsPlaced = Effect.fnUntraced(function* (
   start: Moment.Moment,
   clip: Range,
 ) {
-  const range = hz === undefined ? Listening.audible : yield* Timeline.hzOf("sound", hz)
+  const range = hz === undefined ? Listening.audible : yield* Playback.hzOf("sound", hz)
   const { rate } = clip
   const key = `${rate} ${range.from}-${range.to}`
   const known = ownOnsets.get(sound) ?? new Map<string, ReadonlyArray<number>>()
@@ -649,8 +654,8 @@ export interface Looping {
  *
  * @category models
  */
-export type LoopOptions = Timeline.PlacementOptions<"start"> &
-  Timeline.Route & {
+export type LoopOptions = Routing.PlacementOptions<"start"> &
+  Routing.Route & {
     /** How many of its seconds it plays a film second, from 0.1 to 10, as `play`'s `rate`. */
     readonly rate?: number | undefined
   }
@@ -667,13 +672,13 @@ export function loop<S extends Sound | Assets.SoundFile, const O extends ExactOp
   options?: O,
 ): Effect.Effect<
   Looping,
-  Timeline.InvalidValueError,
+  InvalidValueError,
   Timeline.Timeline | Scope.Scope | (S extends Assets.SoundFile<never> ? Assets.Assets : never)
 >
 export function loop(
   sound: Sound | Assets.SoundFile,
   options: LoopOptions = {},
-): Effect.Effect<Looping, Timeline.InvalidValueError, Timeline.Timeline | Scope.Scope | Assets.Assets> {
+): Effect.Effect<Looping, InvalidValueError, Timeline.Timeline | Scope.Scope | Assets.Assets> {
   return "source" in sound
     ? loopSound(sound, options)
     : Effect.flatMap(fileSound(sound), (made) => loopSound(made, options))
@@ -687,13 +692,13 @@ const loopSound = Effect.fnUntraced(function* (sound: Sound, options: LoopOption
   }
   const rate = yield* rateOf("sound", `"${sound.name}"`, options.rate)
   // Its points may name its start; it has no end until its Scope closes, and its own points repeat.
-  const placement = yield* Timeline.placementOf(
+  const placement = yield* Routing.placementOf(
     `"${sound.name}" loops`,
     `"${sound.name}"`,
     options,
     new Map([["start", Duration.zero]]),
   )
-  const route = yield* Timeline.routeOf(`"${sound.name}" loops`, options, sound.role)
+  const route = yield* Routing.routeOf(`"${sound.name}" loops`, options, sound.role)
   Timeline.registerSound(recorder, sound)
   const start = yield* Timeline.now
   const record: Timeline.OpenSound = {
@@ -707,15 +712,15 @@ const loopSound = Effect.fnUntraced(function* (sound: Sound, options: LoopOption
     ...(rate === 1 ? {} : { rate }),
   }
   recorder.sounds.push(record)
-  Timeline.inGroup(recorder, record)
+  Playback.inGroup(recorder, record)
   const stop = Effect.map(Timeline.now, (stopped) => {
     if (record.end !== undefined) return
     record.end = stopped
-    const rung = Timeline.ringsTo(record, stopped, undefined)
+    const rung = Playback.ringsTo(record, stopped, undefined)
     if (rung !== undefined) record.ringsTo = rung
   })
   yield* Effect.addFinalizer(() => stop.pipe(Effect.provideService(Timeline.Timeline, recorder)))
   const looping: Looping = { [LoopTypeId]: LoopTypeId, start, stop }
-  Timeline.registerListenable(looping, { _tag: "Sound", recorder, record })
+  Playback.registerListenable(looping, { _tag: "Sound", recorder, record })
   return looping
 })

@@ -1,3 +1,5 @@
+import * as ReaderInstall from "../reading/reader-install.ts"
+import * as SpeechInstall from "@corte/speech/internal/install"
 import * as Arr from "effect/Array"
 import * as Config from "effect/Config"
 import * as Console from "effect/Console"
@@ -10,11 +12,10 @@ import * as Command from "effect/cli/Command"
 import * as Flag from "effect/cli/Flag"
 import * as Prompt from "effect/cli/Prompt"
 import * as TerminalCapabilities from "effect/cli/TerminalCapabilities"
-import * as Speech from "@corte/core/Speech"
-import * as Reading from "@corte/core/internal/reading"
+import * as Speech from "@corte/speech/Speech"
+import * as Reading from "../reading/reader.ts"
 import { answering, Json, say } from "../terminal/report.ts"
 import * as Skill from "../skill.ts"
-import * as SpeechInstall from "@corte/core/internal/speech-install"
 
 // Like `playwright install`: optional models come down on purpose, into corte's cache, once.
 export const megabytes = (bytes: number) => `${Math.round(bytes / 1e6)} MB`
@@ -110,14 +111,14 @@ const installHearing = Command.make(
   ),
 )
 
-const recommendedReaders = SpeechInstall.readers.filter((reader) => reader.recommended).map((reader) => reader.name)
+const recommendedReaders = ReaderInstall.readers.filter((reader) => reader.recommended).map((reader) => reader.name)
 
 const askForReaders = Effect.gen(function* () {
-  const installed = yield* Effect.forEach(SpeechInstall.readers, (reader) => SpeechInstall.readerInstalled(reader.name))
+  const installed = yield* Effect.forEach(ReaderInstall.readers, (reader) => ReaderInstall.readerInstalled(reader.name))
   return yield* Prompt.run(
     Prompt.MultiSelect<Reading.Name>({
       message: "Which readers should corte find --text read with?",
-      choices: SpeechInstall.readers.map((reader, index) => ({
+      choices: ReaderInstall.readers.map((reader, index) => ({
         title: `${reader.name}${reader.recommended ? " (recommended)" : ""}`,
         value: reader.name,
         description: `${reader.description} · ${megabytes(reader.size)} · ${reader.license}${installed[index] === true ? " · installed" : ""}`,
@@ -134,18 +135,18 @@ const installReading = Command.make(
     readers: Argument.Literals("reader", Reading.Name.literals).pipe(
       Argument.variadic(),
       Argument.withDescription(
-        `Which: ${SpeechInstall.readers.map((reader) => `${reader.name} (${megabytes(reader.size)}${reader.recommended ? ", recommended" : ""})`).join(", ")}. Without one, corte asks; without a terminal to ask in, ${recommendedReaders.join(", ")}`,
+        `Which: ${ReaderInstall.readers.map((reader) => `${reader.name} (${megabytes(reader.size)}${reader.recommended ? ", recommended" : ""})`).join(", ")}. Without one, corte asks; without a terminal to ask in, ${recommendedReaders.join(", ")}`,
       ),
     ),
   },
   Effect.fn("CLI.installReading")(function* ({ readers }) {
     const chosen: ReadonlyArray<Reading.Name> =
       readers.length > 0 ? readers : (yield* asking(false)) ? yield* askForReaders : recommendedReaders
-    const picked = SpeechInstall.readers.filter((reader) => chosen.includes(reader.name))
+    const picked = ReaderInstall.readers.filter((reader) => chosen.includes(reader.name))
     const installed: Array<{ readonly name: string; readonly path: string }> = []
     for (const reader of picked) {
       yield* Console.error(`${reader.title}: ${megabytes(reader.size)}, ${reader.license}`)
-      const where = yield* SpeechInstall.installReader(reader.name)
+      const where = yield* ReaderInstall.installReader(reader.name)
       installed.push({ name: reader.name, path: where.recognizer })
     }
     const missing = yield* missingPackages(picked.flatMap((reader) => reader.packages))

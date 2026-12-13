@@ -1,6 +1,7 @@
-import { Film, Foley, Video } from "corte-video"
+import { Film, Video } from "corte-video"
+import { Foley } from "corte-video/kit"
 import { opening, openingBox, showSize } from "./held.ts"
-import { color, Dust, font, type Format, fps, onTwos, per, Printed, Picture, wide } from "../look.ts"
+import { color, Dust, type Format, onTwos, per, Printed, Picture, reel } from "../look.ts"
 import { foley, key } from "../sounds.ts"
 import { Beret, Burst, Card, Crowned, cues, type Cue, during, Flat, ramp, Shadow, Stage } from "../stage.ts"
 import { Boards, Curtains, type Line, Sheet, Spotlight, strokes, Typewriter } from "../typewriter.ts"
@@ -10,7 +11,7 @@ import { Boards, Curtains, type Line, Sheet, Spotlight, strokes, Typewriter } fr
 // this time it doesn't put the sweet face back on: it stands there, rubbing its gloves.
 //
 //   bun run corte render examples/rollo/reel/Sees.ts --output examples/rollo/out/reel/3.mp4
-//   bun run corte render examples/rollo/reel/tall/Sees.ts --output examples/rollo/out/tall/3.mp4
+//   bun run corte render examples/rollo/reel/Sees.ts --input examples/rollo/reel/tall.json --output examples/rollo/out/tall/3.mp4
 
 /**
  * Where Clac and the typewriter stand, and how big. Wide, side by side; tall, the machine downstage,
@@ -182,7 +183,7 @@ const Stage3 = (h: Video.H, f: Format, at: Staging, t: number, now: Video.Now) =
   )
 }
 
-export const sees = (f: Format) => {
+const sees = (f: Format) => {
   const at = stagingOf(f)
   const tells = per(f, {
     wide: ["corte tells your agent", "what every frame shows", "and how every mix sounds."],
@@ -199,11 +200,7 @@ export const sees = (f: Format) => {
       return Printed(h, f, now, Picture(h).children(scene, Dust(h, f, now)))
     },
   })
-  return Film.make({
-    video: { width: f.width, height: f.height, fps },
-    defaultFont: font.sign,
-    timeline: () => Film.shot(Sees, cues(sounds), { length: "16 seconds" }),
-  })
+  return Film.shot(Sees, cues(sounds), { length: "16 seconds" })
 }
 
 /** The film's sounds, each at its second: the page plays each as the scroll passes it. */
@@ -218,4 +215,4 @@ export const sounds: ReadonlyArray<Cue> = [
   { at: caughtAt, sound: foley.bell, gain: 0.7 },
 ]
 
-export default sees(wide).pipe(Film.entry)
+export default reel(sees).pipe(Film.entry)

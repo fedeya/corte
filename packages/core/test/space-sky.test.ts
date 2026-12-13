@@ -1,11 +1,11 @@
-import { source as spaceSource } from "../src/internal/space-source.ts"
+import { source as spaceSource } from "../src/space/source.ts"
 import { expect, it } from "@effect/vitest"
 import { Effect, FileSystem, Path } from "effect"
 import { Assets, Space, Video, VideoUI } from "corte-video"
 import type { Pixels } from "corte-video"
 import { fonts, services, skia } from "../../../tests/support.ts"
 import { spaceReady } from "../../../tests/space-support.ts"
-import { PrepareId, Using, UseId } from "../src/internal/sources.ts"
+import { PrepareId, Using, UseId } from "../src/pixels/sources.ts"
 
 // A sky from a picture: it lights a world from everywhere as the picture is bright, shines in what
 // is smooth, is drawn where nothing covers unless it isn't shown, and turns, strengthens and blurs.

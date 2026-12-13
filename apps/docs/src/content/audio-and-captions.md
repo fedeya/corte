@@ -12,7 +12,8 @@ A film's sound is whatever its timeline plays: sounds, and the lines its voices 
 
 ```ts
 import { Effect } from "effect"
-import { Film, Foley, Sound, Video } from "corte-video"
+import { Film, Sound, Video } from "corte-video"
+import { Foley } from "corte-video/kit"
 
 const pad = Sound.synth("pad", {
   length: "2.5 seconds",
@@ -61,7 +62,7 @@ export default Film.entry(
 
 ## Sound effects
 
-The **Kit** section of the API reference groups editable recipes. `Foley` synthesizes effects and `Futz` puts them through a device or into a space. Both come with `corte-video`. The [station ID](https://github.com/fedeya/corte/blob/main/examples/kit/Station.ts) plays a chime through a radio and holds the picture until the chime ends.
+The **Kit** section of the API reference groups editable recipes. `Foley` synthesizes effects and `Futz` puts them through a device or into a space. Import both from `corte-video/kit`. The [station ID](https://github.com/fedeya/corte/blob/main/examples/kit/Station.ts) plays a chime through a radio and holds the picture until the chime ends.
 
 | Kind | Effects |
 |---|---|
@@ -149,7 +150,8 @@ Before its role, a sound can go `through` a **group**, made with `Mix.group(name
 
 ```ts
 import { Effect } from "effect"
-import { Film, Foley, Mix, Sound, Speech, Video } from "corte-video"
+import { Film, Mix, Sound, Speech, Video } from "corte-video"
+import { Foley } from "corte-video/kit"
 
 const Church = Mix.group("Church", { role: "music", filters: [Mix.reverb({ tail: "3 seconds", wet: 0.5 })] })
 const Radio = Mix.group("Radio", { role: "dialogue", filters: [Mix.highpass(500), Mix.lowpass(3000)] })
@@ -250,7 +252,8 @@ A point's `at` is a Duration, `"1 second"`, or a point by name: a sound's `"star
 
 ```ts
 import { Effect } from "effect"
-import { Easing, Film, Foley, Sound, Video } from "corte-video"
+import { Easing, Film, Sound, Video } from "corte-video"
+import { Foley } from "corte-video/kit"
 
 const Road = Video.view({ name: "Road", view: (h) => h.group() })
 
@@ -292,7 +295,8 @@ Every number a filter takes, besides a length of time and a loudness, can move a
 
 ```ts
 import { Effect } from "effect"
-import { Easing, Foley, Futz, Mix, Sound, Speech } from "corte-video"
+import { Easing, Mix, Sound, Speech } from "corte-video"
+import { Foley, Futz } from "corte-video/kit"
 
 class Arcade extends Speech.Voice<Arcade>()("film/Arcade", { speaker: "ARCADE" }) {}
 
@@ -382,7 +386,11 @@ import { Speech } from "corte-video"
 
 class Narrator extends Speech.Voice<Narrator>()("film/Narrator") {}
 
-declare const say: (text: string) => Effect.Effect<Uint8Array, Speech.SpeechError>
+interface StudioBusy {
+  readonly message: string
+  readonly retryAfter: number
+}
+declare const say: (text: string) => Effect.Effect<Uint8Array, StudioBusy>
 
 export const cast = Narrator.toLayer(
   Speech.cached("my-voice-service/v2/narrator", {
@@ -391,6 +399,8 @@ export const cast = Narrator.toLayer(
   }),
 )
 ```
+
+If the studio fails, `Film.UnsaidError` names the voice and the lines it was asked to say. Its `cause` holds the studio's original error. Use `error.message` for the full explanation, or narrow `error.cause` before reading it. For example, `Schema.is(Speech.SpeechError)(error.cause)` identifies a failure from a built-in provider or the take cache. A custom transcriber passed to `Movie.listen` can also require its own services and returns its errors directly.
 
 A take is kept by the id, the line's text, its speed and its intensity. corte can't see inside the engine, so change the id when it would say a line differently: another voice, another model, other settings.
 

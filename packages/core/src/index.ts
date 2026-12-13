@@ -10,7 +10,7 @@ export * as Animation from "./animation.ts"
  *
  * @category rendering
  */
-export * as Assets from "./render/assets.ts"
+export * as Assets from "./assets/assets.ts"
 /**
  * A film's subtitles, from the lines its voices say: burned into the frames, drawn by `Captions.box()`
  * or a view taking `Captions.Cue` as props, or exported as SRT and WebVTT.
@@ -56,28 +56,12 @@ export * as Film from "./film.ts"
  */
 export * as Filters from "./filters.ts"
 /**
- * ElevenLabs' voices, to cast a film's voice with as `Speech.model` casts a local one:
- * `ElevenLabs.voice("voice-id", { model: "eleven_v3", language: "es" })`. It acts an intensity, and
- * keeps each take in corte's cache, so a line is paid for once; new lines need `ELEVENLABS_API_KEY`.
- *
- * @category authoring
- */
-export * as ElevenLabs from "./eleven-labs.ts"
-/**
  * Footage in a film: a clip of a video, its picture and its sound placed together in film time
  * by `Footage.play`, trimmed and sped up from one mapping that a view's `h.video.clip` draws.
  *
  * @category authoring
  */
 export * as Footage from "./footage.ts"
-/**
- * Google Fonts' families, one function each, named as \`next/font/google\` names them: \`Inter()\`,
- * \`Press_Start_2P()\`, \`Lora({ weight: 500, style: "italic" })\`. Each call is one face, an
- * \`Assets.FontFile\` for a style or layout, downloaded once into corte’s cache.
- *
- * @category authoring
- */
-export * as GoogleFonts from "./google-fonts.ts"
 /**
  * The mix and what goes into it: a placement's gain and pan, a number or an `Envelope` moving over
  * time; the filters a sound or a line goes through, `Mix.lowpass(900)` or `Mix.reverb({ tail: "2
@@ -128,13 +112,6 @@ export * as Replay from "./effect-ui/replay.ts"
  * @category authoring
  */
 export * as Scene from "./scene.ts"
-/**
- * A film's voices and what says their lines: `Speech.Voice`, a role; `Speech.model`, a model that
- * runs on this machine; and `Speech.cached`, an engine of your own whose takes corte keeps.
- *
- * @category authoring
- */
-export * as Speech from "./speech/speech.ts"
 /**
  * Sounds as values a film's timeline plays: synthesized in TypeScript, `Sound.synth` and kinds of
  * them by their args, `Sound.make`, and samples in hand, `Sound.fromSamples`; `Sound.play` and

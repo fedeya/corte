@@ -1,9 +1,9 @@
 import * as Cause from "effect/Cause"
 import * as Schema from "effect/Schema"
 import * as Easing from "./easing.ts"
-import * as Clock from "./internal/clock.ts"
+import * as Clock from "./time/clock.ts"
 import { hash } from "./internal/hash.ts"
-import * as Span from "./internal/span.ts"
+import * as Rate from "./time/rate.ts"
 import * as Moment from "./moment.ts"
 
 /**
@@ -390,8 +390,11 @@ export type EmissionOptions = (
   | { readonly during: Clock.Window; readonly perSecond: number; readonly at?: never; readonly count?: never }
 ) & {
   readonly lifetime:
-    | Moment.Span
-    | { readonly max: Moment.Span; readonly duration: (birth: Pick<Emission, "id" | "born">) => Moment.Span }
+    | Moment.PictureSpan
+    | {
+        readonly max: Moment.PictureSpan
+        readonly duration: (birth: Pick<Emission, "id" | "born">) => Moment.PictureSpan
+      }
 }
 
 /**
@@ -428,7 +431,10 @@ export const emit = (now: Clock.Now, options: EmissionOptions): ReadonlyArray<Em
   const second = Moment.flicksPerSecond
   const { lifetime } = options
   const variable = typeof lifetime === "object" && "duration" in lifetime
-  const limit = Span.read(variable ? lifetime.max : lifetime, "Animation.emit lifetime")
+  const maximum = Clock.distance(variable ? lifetime.max : lifetime, "Animation.emit lifetime")
+  // A frame spans at most the ceiling of its nominal length. Check each birth
+  // on its own clock below, since adjacent frames need not be equally long.
+  const limit = typeof maximum === "number" ? maximum : Rate.frameStart(maximum.frames, now.fps)
   if (limit <= 0) fail("give a positive lifetime")
   const burst = options.at !== undefined
   if (
@@ -471,8 +477,11 @@ export const emit = (now: Clock.Now, options: EmissionOptions): ReadonlyArray<Em
       at: Moment.fromFlicksUnsafe(now.at.flicks - age),
       fps: now.fps,
     }
-    const length = variable ? Span.read(lifetime.duration({ id, born }), "Animation.emit duration") : limit
-    if (length <= 0 || length > limit) fail(`birth ${id} needs a positive duration at most its lifetime.max`)
+    const longest = -Clock.move(born, 0, maximum, 1)
+    const length = variable
+      ? -Clock.move(born, 0, Clock.distance(lifetime.duration({ id, born }), "Animation.emit duration"), 1)
+      : longest
+    if (length <= 0 || length > longest) fail(`birth ${id} needs a positive duration at most its lifetime.max`)
     if (age < length) {
       live.push({ id, born, life: { age: age / second, remaining: (length - age) / second, at: now.at, fps: now.fps } })
     }

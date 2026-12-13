@@ -1,11 +1,11 @@
 import type * as Config from "effect/Config"
 import * as Cause from "effect/Cause"
-import * as Engine from "../internal/render-engine.ts"
-import * as Reuse from "../internal/reuse.ts"
-import * as Process from "../internal/render-process.ts"
+import * as Engine from "./engine.ts"
+import * as Reuse from "./reuse.ts"
+import * as Process from "./workers/process.ts"
 import * as Effect from "effect/Effect"
 import * as Exit from "effect/Exit"
-import * as FileSystem from "effect/FileSystem"
+import type * as FileSystem from "effect/FileSystem"
 import * as Option from "effect/Option"
 import * as Path from "effect/Path"
 import * as PlatformError from "effect/PlatformError"
@@ -15,10 +15,10 @@ import * as Stream from "effect/Stream"
 import * as Duration from "effect/Duration"
 import * as ChildProcess from "effect/process/ChildProcess"
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner"
-import { linesHeard, recordingsHeard } from "../internal/film-sound.ts"
-import { heardOf } from "../internal/heard.ts"
-import type { Timing } from "../internal/timeline.ts"
-import * as Encoding from "../internal/encoding.ts"
+import { linesHeard, recordingsHeard } from "../audio/placements.ts"
+import { heardOf } from "../audio/heard.ts"
+import type { Timing } from "../film/timing.ts"
+import * as Encoding from "./encoding/encode.ts"
 import {
   EncoderError,
   encoderError,
@@ -31,27 +31,31 @@ import {
   UnsupportedFormatError,
   WrongFrameCountError,
   WrongFrameSizeError,
-} from "../internal/encoding.ts"
-import { FfmpegUnavailableError } from "../internal/ffmpeg.ts"
-import * as Meter from "../internal/loudness.ts"
-import * as Measure from "../internal/measure.ts"
-import { clearMargin, Concurrency, defaultConcurrency, platformLoudness, select } from "../internal/movie.ts"
-import * as Rate from "../internal/rate.ts"
-import * as Parts from "../internal/movie-parts.ts"
-import * as Yuv from "../internal/yuv.ts"
-import * as Words from "../internal/words.ts"
-import type { Sound, SpeechError } from "../speech/line.ts"
-import * as Film from "../internal/film-value.ts"
+} from "./encoding/encode.ts"
+import { FfmpegUnavailableError } from "../assets/ffmpeg.ts"
+import * as Meter from "../audio/loudness.ts"
+import * as Measure from "@corte/runtime/Measure"
+import { automatic, clearMargin, Concurrency, defaultConcurrency, platformLoudness, select } from "./plan.ts"
+import * as Rate from "../time/rate.ts"
+import * as Parts from "./encoding/parts.ts"
+import * as Yuv from "./encoding/yuv.ts"
+import * as Words from "../speech/words.ts"
+import type { Sound } from "../speech/speech.ts"
+import * as Film from "../film/value.ts"
 import type * as Mix from "../mix.ts"
 import * as Moment from "../moment.ts"
 import * as Scene from "../scene.ts"
+import * as Inspect from "../layout/inspect.ts"
+import type { InspectedNode, InspectedView } from "../layout/inspect.ts"
+import type { Finding as LayoutFinding } from "../layout/layout.ts"
+import * as Layout from "../layout/layout.ts"
 import * as Output from "./output.ts"
 import { type DrawError, Rasterizer } from "./rasterizer.ts"
-import * as Soundtrack from "./soundtrack.ts"
+import * as Soundtrack from "../audio/soundtrack.ts"
 
 export { Concurrency }
-export { open, OpenError, EntryError } from "../internal/render-source.ts"
-export { RenderError } from "../internal/render-process.ts"
+export { open, OpenError, EntryError } from "./source.ts"
+export { RenderError } from "./workers/process.ts"
 
 export {
   EncoderError,
@@ -258,13 +262,13 @@ const decodeLoudness = (loudness: number | undefined) =>
 
 /**
  * How loud a film's sound is delivered: `loudness`, the integrated loudness in LUFS the whole film's
- * mix is brought to, as platforms measure it. A shot or a span rendered alone gets the film's gain,
- * so it sounds as it does in the film. The mix is turned by one gain after the master's own changes
- * and before its limiter, so no peak passes the limiter's ceiling and the voices stand as far over
- * the music, and `Movie.listen` with the same `loudness` measures what's delivered. It's turned up
- * no further than where the limiter would pull its peaks down more than 3 dB: a mix with loud peaks
- * over quiet parts stays short of its loudness, and `Movie.listen` says by how much. Without it,
- * the mix is delivered as it's mixed.
+ * mix aims for. A shot or span keeps the whole film's mix gain. The gain goes after the master's
+ * own changes and before the limiter. It stops where the limiter would pull peaks down more than
+ * 3 dB. Without a target the mix keeps its own gain. `Movie.listen` measures this mix.
+ *
+ * AAC and Opus can raise peaks. `Movie.render` checks the encoded track, including for a selection,
+ * and turns it down if needed to keep its true peak at or below −1 dBTP. `Written.audio` reports
+ * what the file plays and how much this last step turned it down.
  *
  * Where it's delivered is the render's to say: the same film goes out at −14 for the web and −23
  * for broadcast. A `Mix.loudness` on the master instead is the film's own level, which every
@@ -278,7 +282,7 @@ export interface Delivery {
 
 /**
  * Where `Movie.soundtrack` writes the WAV, which part of the film's sound, a shot's or a span's
- * only, as a movie of them would carry it, or all of it, and how loud.
+ * only or all of it, and how loud before encoding.
  *
  * @category rendering
  */
@@ -287,7 +291,7 @@ export interface SoundtrackOptions extends Selection, Delivery {
 }
 
 /**
- * A film's mixed soundtrack as a 48 kHz WAV, as its movie would carry it: every sound and line it
+ * A film's mix as a 48 kHz WAV before any gain reduction for AAC or Opus. Every sound and line it
  * plays, from the sample each starts on, the music ducked under the voices. Nothing, and `false`,
  * when it plays none.
  *
@@ -299,10 +303,72 @@ export const soundtrack = Effect.fn("Movie.soundtrack")(function* <E>(
 ) {
   const delivered = yield* decodeLoudness(loudness)
   const segment = yield* select(prepared, { shot, span })
-  const bytes = yield* Parts.wav(prepared, { segment, loudness: delivered })
-  if (bytes === undefined) return false
-  const fs = yield* FileSystem.FileSystem
-  return yield* Output.publish(output, (temporary) => Effect.as(fs.writeFile(temporary, bytes), true))
+  return (yield* Parts.writeWav(prepared, { output, segment, loudness: delivered })) !== undefined
+})
+
+export { check, type CheckOptions, type CheckReport, type CheckError, type CheckWarning, SafeArea } from "./check.ts"
+
+export type { InspectedNode, InspectedText, InspectedView } from "../layout/inspect.ts"
+export { Finding as LayoutFinding } from "../layout/layout.ts"
+
+/**
+ * One frame as the renderer lays it out. All boxes are in frame pixels unless
+ * the node belongs to a texture, which has its own coordinates.
+ *
+ * @category inspection
+ */
+export interface Inspection {
+  /** The requested frame in the prepared film, counted from zero. */
+  readonly frame: Film.FrameIndex
+  /** The start of that frame in seconds. */
+  readonly time: number
+  /** The scene before layout, as returned by `prepared.sceneAt(frame)`. */
+  readonly scene: Scene.Frame
+  /** Nodes in drawing order. Include the texture when identifying a node inside one. */
+  readonly layout: ReadonlyArray<InspectedNode>
+  /** Each painted view instance in the frame, excluding those inside textures. */
+  readonly views: ReadonlyArray<InspectedView>
+  /** Everything that prevents layout. If any errors are present, the layout is partial. */
+  readonly errors: ReadonlyArray<Layout.FrameLayoutError & { readonly frame: Film.FrameIndex }>
+  /** Layout warnings, such as a line cut by `maxLines`. */
+  readonly findings: ReadonlyArray<LayoutFinding>
+}
+
+/**
+ * Inspect a prepared frame as `corte inspect` does, without drawing pixels.
+ * An out-of-range frame or a failure to build its scene fails the Effect.
+ * A scene that cannot be laid out still gives you its layout errors to examine together.
+ *
+ * ```ts
+ * import { Effect } from "effect"
+ * import { Film, Movie } from "corte-video"
+ *
+ * export const titleFitsWidth = Effect.fn(function* <E>(prepared: Film.Prepared<E>) {
+ *   const frame = yield* Movie.inspect(prepared, Film.FrameIndex.make(30))
+ *   const title = frame.layout.find((node) => node.id === "title" && node.texture === undefined)
+ *   return frame.errors.length === 0 && title?.text?.fits === true
+ * })
+ * ```
+ *
+ * @category inspection
+ */
+export const inspect = Effect.fn("Movie.inspect")(function* <E>(
+  prepared: Film.Prepared<E>,
+  frame: Film.FrameIndex,
+): Effect.fn.Return<Inspection, E | Film.FrameError> {
+  const scene = yield* prepared.sceneAt(frame)
+  const { assets } = prepared
+  const laid = Layout.lay(scene, assets.fonts, Layout.sizesOf(assets))
+  const layout = Inspect.nodes(laid, assets.fonts)
+  return {
+    frame,
+    time: frame / prepared.video.fps,
+    scene,
+    layout,
+    views: Inspect.views(layout),
+    errors: laid.errors.map((error) => error.inFrame(frame)),
+    findings: laid.findings,
+  }
 })
 
 // Rendering: a prepared film, through the Rasterizer and the Encoder, to a movie.
@@ -347,7 +413,10 @@ export interface Frame {
  * @category rendering
  */
 export interface FramesOptions extends Selection {
-  /** Frames in flight at once; one per core by default. They still come out in order. */
+  /**
+   * Frames in flight at once (1–64). By default the frame size, available memory and CPU count
+   * set the limit. Frames arrive in order.
+   */
   readonly concurrency?: number | undefined
   /**
    * Leaves what nothing draws on transparent, for a MOV or a WebM to keep. Without it, frames are
@@ -388,7 +457,7 @@ export const frames = <E>(
   Stream.unwrap(
     Effect.gen(function* () {
       const rasterizer = yield* Rasterizer
-      const parallel = yield* decodeConcurrency(options.concurrency ?? (yield* defaultConcurrency))
+      const parallel = yield* decodeConcurrency(options.concurrency ?? (yield* automatic(prepared.video, "frames")))
       const segment = yield* select(prepared, options)
       const canvas = yield* rasterizer.prepare(prepared.assets)
       const startFrame = segment?.startFrame ?? 0
@@ -443,8 +512,10 @@ export interface RenderOptions extends Selection, Delivery {
   /** H.264 encoder for MP4 output (`libx264` by default). Leave it out for other formats. */
   readonly encoder?: H264Encoder | undefined
   /**
-   * Frames in flight per process. By default the processes share a budget of one frame
-   * per core, up to 16 frames, with at least one frame each.
+   * Parallelism per process (1–64). By default the processes share up to 16 cores, with at least
+   * one slot each. Larger frames, incremental caching and low available memory reduce the default.
+   * This controls how many pieces run together. CPU count sets the encoder threads per piece.
+   * The chosen frame parallelism is reported in `Written.concurrency`.
    */
   readonly concurrency?: number | undefined
 }
@@ -482,15 +553,44 @@ export const Progress = Schema.TaggedUnion({
     thumbnail: Schema.Option(Thumbnail),
   },
   Written: {
+    /** Measurements of the encoded track. Absent when the movie carries no audio. */
+    audio: Schema.optionalKey(
+      Schema.Struct({
+        /** Integrated LUFS, null when nothing passes the loudness gate. */
+        loudness: Schema.NullOr(Schema.Finite),
+        /** True peak in dBTP, null for silence. */
+        truePeak: Schema.NullOr(Schema.Finite.check(Schema.isLessThanOrEqualTo(Meter.peakLimit))),
+        /** Extra gain reduction in dB to keep the encoded track at or below −1 dBTP. */
+        attenuationDb: Schema.Finite.check(Schema.isGreaterThanOrEqualTo(0)),
+        /** Requested LUFS for a whole film. A selection has no target of its own. */
+        target: Schema.optionalKey(
+          Schema.Struct({
+            loudness: Loudness,
+            /** Why the track missed its target by more than 0.5 LU or couldn't be measured. */
+            warning: Schema.optionalKey(Schema.String),
+          }),
+        ),
+      }).check(
+        Schema.makeFilter(
+          ({ truePeak, loudness }) => truePeak !== null || loudness === null || "Silence has no measurable loudness",
+        ),
+        Schema.makeFilter(
+          ({ target, loudness }) =>
+            target === undefined ||
+            Meter.missed(loudness, target.loudness) === (target.warning !== undefined) ||
+            "A missed loudness target needs a warning",
+        ),
+      ),
+    ),
     /** Number of shares used, capped at the number of frames. */
-    processes: Schema.Int,
+    processes: Concurrency,
     /** How many runtimes built scenes, including a single runtime for an in-memory film. */
-    sceneProcesses: Schema.Int,
+    sceneProcesses: Concurrency,
     /** The cache's work and size after pruning, present for incremental renders. */
     incremental: Schema.optionalKey(Reuse.Incremental),
     output: Schema.String,
-    /** How many frames were in the works at once: `concurrency`, or what was chosen without it. */
-    concurrency: Schema.Int,
+    /** The frame parallelism budget per process, whether given or chosen automatically. */
+    concurrency: Concurrency,
     wallMs: Schema.Finite,
     /** Added up over the frames, which are drawn several at once: they can exceed `wallMs`. */
     sceneMs: Schema.Finite,
@@ -505,8 +605,8 @@ export const Progress = Schema.TaggedUnion({
 export type Progress = typeof Progress.Type
 
 /**
- * A render's last word: the movie, how many frames were in the works at once, how long it took,
- * how long its frames did, added up, and what encoding took.
+ * A render reports the movie, the frame parallelism budget per process, how long it took,
+ * how long its frames did, added up, what encoding took and the levels of its encoded audio.
  *
  * @category rendering
  */
@@ -558,8 +658,7 @@ export const streamRender = <E>(
 /**
  * Renders a prepared composition to a movie, in the format `output`'s extension asks for, with its
  * mixed sound: all of it, or a `shot`'s or a `span`'s. It's `Movie.streamRender` run to its last
- * word, which it returns: how long the render took, its frames and its encoding. `corte render` is
- * this.
+ * word, which reports the render time and the measured levels of the encoded track in `audio`.
  *
  * ```ts
  * import { BunServices } from "@effect/platform-bun"
@@ -650,9 +749,11 @@ export interface Listening {
    * encoder can reach. Over −1, a platform's AAC may clip it.
    */
   readonly truePeak: number
+  /** Line times are relative to the start of the selection. */
   readonly lines: ReadonlyArray<Heard>
   /** What the film, and each nest, listens to with `Mix.listen`, as their views read it. */
   readonly listened: ReadonlyArray<Listened>
+  /** Warnings point to frames of the whole film. A peak can affect a selection from just outside it. */
   readonly warnings: ReadonlyArray<Film.Warning>
 }
 
@@ -687,13 +788,13 @@ export interface Listened {
 /**
  * What `Movie.listen` listens to, a shot's or a span's mix or all of it, as loud as it would be
  * delivered, and who writes down what each line says, such as `Speech.Transcriber`'s `transcribe`.
+ * `listen` passes through the callback's errors and service requirements.
  *
  * @category listening
  */
-export interface ListenOptions extends Selection, Delivery {
-  readonly transcribe?:
-    | ((sounds: ReadonlyArray<Sound>) => Effect.Effect<ReadonlyArray<string>, SpeechError>)
-    | undefined
+export interface ListenOptions<E = never, R = never> extends Selection, Delivery {
+  /** Return one transcript per sound, in the same order. */
+  readonly transcribe?: ((sounds: ReadonlyArray<Sound>) => Effect.Effect<ReadonlyArray<string>, E, R>) | undefined
 }
 
 // What the film and its nests listen to: the film's over the frames listened to, a nest's over its own.
@@ -726,7 +827,7 @@ const listenedOf = (
 }
 
 /**
- * Listens to a film's mix, or a shot's, or a span's, as a movie of it would carry it. Measures its
+ * Listens to a film's mix, or a shot's or span's, before encoding for a movie. Measures its
  * loudness, and how far every line stands over the music and sounds under it, from the voices and
  * the rest mixed apart, the music ducked as it is in the mix. With `transcribe`, such as
  * `Speech.Transcriber`'s, a model that hears writes down each line from the finished mix, and
@@ -739,9 +840,9 @@ const listenedOf = (
  *
  * @category listening
  */
-export const listen = Effect.fn("Movie.listen")(function* <E>(
+export const listen = Effect.fn("Movie.listen")(function* <E, E2 = never, R = never>(
   prepared: Film.Prepared<E>,
-  { shot, span, transcribe, loudness: asked }: ListenOptions = {},
+  { shot, span, transcribe, loudness: asked }: ListenOptions<E2, R> = {},
 ) {
   const delivery = yield* decodeLoudness(asked)
   const segment = yield* select(prepared, { shot, span })
@@ -764,12 +865,9 @@ export const listen = Effect.fn("Movie.listen")(function* <E>(
     voice,
     under,
     pulled: squeezed,
+    trigger,
   } = Soundtrack.mixApart({ clips, strips, video, window, loudness: delivery })
-  const weighted = {
-    mix: mix.map(Meter.kWeighted),
-    voice: voice.map(Meter.kWeighted),
-    under: under.map(Meter.kWeighted),
-  }
+  const weighted = { voice: voice.map(Meter.kWeighted), under: under.map(Meter.kWeighted) }
 
   // Each line, and each recording played as dialogue, from the frame it's heard on, in the frames
   // of what's listened to.
@@ -868,14 +966,14 @@ export const listen = Effect.fn("Movie.listen")(function* <E>(
           heard.from < other.heard.to,
       ),
   )
-  const loudness = Meter.integrated(weighted.mix)
+  const { loudness, truePeak, peakSeconds } = Meter.measure(mix)
   const warnings: Array<Film.Warning> = []
   const who = (line: Heard) =>
     line._tag === "Line"
       ? `${line.speaker === undefined ? "" : `${line.speaker} `}("${line.text.split("\n")[0] ?? line.text}")`
       : `The recording "${line.name}"`
   // A line already playing when what was listened to starts is warned about on its first frame.
-  const onFrame = (line: Heard) => Film.FrameIndex.make(Math.max(0, line.startFrame))
+  const onFrame = (line: Heard) => Film.FrameIndex.make(offset + Math.max(0, line.startFrame))
   for (const [index, line] of lines.entries()) {
     if (line.margin < clearMargin) {
       warnings.push({
@@ -893,35 +991,42 @@ export const listen = Effect.fn("Movie.listen")(function* <E>(
   }
   if (delivery === undefined && Number.isFinite(loudness) && Math.abs(loudness - platformLoudness) > 4) {
     warnings.push({
-      frame: Film.FrameIndex.make(0),
+      frame: Film.FrameIndex.make(offset),
       message:
         `The mix is ${loudness.toFixed(1)} LUFS; platforms play videos at about ${platformLoudness}, ` +
         (loudness > platformLoudness ? "so they'll turn it down" : "so it will sound quiet next to others") +
         `: deliver it with loudness ${platformLoudness} (corte render --loudness ${platformLoudness}), and listen with it too`,
     })
   }
+  const peakFrame = Film.FrameIndex.make(trigger?.frame ?? offset)
+  const advice = trigger === undefined ? "Check the loudest sounds." : Soundtrack.peakMessage(trigger)
   // Turned up no further than its peaks let it be, the mix stays short of where it's delivered. Over
   // a shot or a span, the film's gain plays it as loud as it is in the film, so only the whole is held to it.
-  if (delivery !== undefined && segment === undefined && Number.isFinite(loudness) && delivery - loudness > 0.5) {
+  if (
+    delivery !== undefined &&
+    segment === undefined &&
+    Number.isFinite(loudness) &&
+    loudness < delivery &&
+    Meter.missed(loudness, delivery)
+  ) {
     warnings.push({
-      frame: Film.FrameIndex.make(0),
-      message: `Delivered at ${delivery} LUFS, the mix reaches only ${loudness.toFixed(1)}: any louder and the limiter would pull its peaks down more than ${Meter.squashing} dB. Turn the loudest sounds down`,
+      frame: peakFrame,
+      message: `Delivered at ${delivery} LUFS, the mix reaches only ${loudness.toFixed(1)}: any louder and the limiter would pull its peaks down more than ${Meter.squashing} dB. ${advice}`,
     })
   }
-  const truePeak = Meter.truePeak(mix)
   // How far the limiter pulls what's listened to down at most, its release from a peak before it
   // included, to the 0.1 dB it's said in: as far as a delivery turns a mix up, and no further, isn't
   // worth a word.
   const pulled = Math.round(10 * squeezed) / 10
   if (pulled > Meter.squashing) {
     warnings.push({
-      frame: Film.FrameIndex.make(0),
-      message: `The limiter pulls the mix's peaks down ${pulled.toFixed(1)} dB: it may sound squashed. Turn the loudest sounds down`,
+      frame: peakFrame,
+      message: `The limiter pulls the mix's peaks down ${pulled.toFixed(1)} dB: it may sound squashed. ${advice}`,
     })
   }
-  if (truePeak > -1) {
+  if (truePeak > Meter.peakLimit) {
     warnings.push({
-      frame: Film.FrameIndex.make(0),
+      frame: Film.FrameIndex.make(offset + Math.min(video.durationInFrames - 1, Math.floor(peakSeconds * fps))),
       message: `The mix's true peak is ${truePeak.toFixed(1)} dBTP, over −1: an encoder may clip it. Turn the loudest sounds down`,
     })
   }

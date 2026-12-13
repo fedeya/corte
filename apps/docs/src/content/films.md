@@ -117,7 +117,7 @@ Slots take builders, child components, and arrays of content. If TypeScript repo
 
 ## The moment
 
-`h.reads.time` is a `Video.Now`. Its `age` is seconds since the shot began and its `remaining` seconds until it ends, so a view doesn't need to know where its shot falls in the film. A view computes with seconds and writes a length of time in words, `"0.4 seconds"`; nothing is counted in frames, so a motion lasts as long at any frame rate.
+`h.reads.time` is a `Video.Now`. Its `age` is seconds since the shot began and its `remaining` seconds until it ends, so a view doesn't need to know where its shot falls in the film. A view computes with seconds and writes a length of time in words, `"0.4 seconds"`, so a motion lasts as long at any frame rate. For a flash that keeps its frame count, write `"1 frame"`.
 
 Its `at` is a `Moment`: a point in the whole film, counted in flicks (1/705,600,000 of a second). Every common frame rate and sample rate divides a second of flicks evenly, so a picture and a sound placed at the same moment land on the same frame. The `Moment` module reads it: `Moment.toSeconds(now.at)`, `Moment.toFrame(now.at, now.fps)`, and `Moment.add(mark, "0.5 seconds")` for the moment half a second later. How far a motion between two moments has gone is `Animation.progress(now, { start, end })` (see [Animation](/docs/animation)).
 
@@ -214,6 +214,12 @@ export const timeline = Effect.gen(function* () {
   yield* Film.shot(Credits, Effect.sleep("2 seconds"), { length: { atLeast: "4 seconds" } }) // 4 seconds, or longer if the program runs longer
 })
 ```
+
+For a one-frame insert, write `Film.shot(Title, { length: "1 frame" })`. The frame containing the cut counts as the first. At 10 fps, an insert starting at 190 ms ends at 200 ms. That leaves its program 10 ms. The same rule applies to a video's or nest's `length`. A source trim (`from` or `to`) and a sound's length stay in time.
+
+`Transition.fade("5 frames")` blends the two frames before the cut and three starting with the cut. A caption can stay up for `linger: "2 frames"`. To inspect the second frame of a shot use `Film.still(prepared, Title, { at: "1 frame" })`.
+
+`Film.make` uses the film's rate. If you run the timeline alone, use `Film.layout(timeline, { fps: 24 })` when it counts frames. Changing that rate requires a fresh layout so sounds and later cuts follow the edit.
 
 A program that runs past a fixed `length` fails the layout with a `ShotOverrunError` that says by how much, so a later cut never moves without you noticing.
 
@@ -366,7 +372,8 @@ To play something on every beat, use `Tempo.lines`. A sleep of one beat in a loo
 
 ```ts
 import { Effect, Stream } from "effect"
-import { Film, Foley, Sound, Tempo, Video } from "corte-video"
+import { Film, Sound, Tempo, Video } from "corte-video"
+import { Foley } from "corte-video/kit"
 
 const Floor = Video.view({
   name: "Floor",
@@ -532,7 +539,7 @@ A title played at double speed in the replay still runs at its original speed wh
 
 ## Props
 
-A film can take props, from a JSON file given to `corte render --input`. Give `Film.make` a Schema, and its timeline gets the decoded props:
+One film can render in several formats. Give `Film.make` a props Schema and pass JSON to `--input` inline, from a file or through standard input. Both `video` and `timeline` receive the same decoded props. For a fixed format, keep writing `video: { width: 1920, height: 1080, fps: 30 }`.
 
 ```ts
 import { Effect, Schema } from "effect"
@@ -552,19 +559,35 @@ const Title = Video.view({
 
 export default Film.entry(
   Film.make({
-    video: { width: 1080, height: 1080, fps: 30 },
-    props: Schema.Struct({ title: Schema.String }),
+    props: Schema.Struct({
+      title: Schema.String,
+      vertical: Schema.Boolean.pipe(Schema.withDecodingDefaultKey(Effect.succeed(false))),
+    }),
+    video: ({ vertical }) => ({
+      width: vertical ? 1080 : 1920,
+      height: vertical ? 1920 : 1080,
+      fps: 30,
+    }),
     timeline: ({ title }) => Film.shot(Title, Effect.succeed({ text: title }), { length: "3 seconds" }),
   }),
 )
 ```
 
 ```sh
-echo '{ "title": "Hi" }' > props.json
-corte render Promo.ts --input props.json --output promo.mp4
+corte render Promo.ts --input '{"title":"Hi"}' --output wide.mp4
+
+echo '{"title":"Hi","vertical":true}' > tall.json
+corte render Promo.ts --input tall.json --output tall.mp4
+cat tall.json | corte timeline Promo.ts --input - --json
 ```
 
-An unknown key is an error, not ignored. Give a prop a default with `Schema.withDecodingDefaultKey`. A film without `props` accepts only `{}`.
+Use `--input -` for one JSON value read from stdin until EOF. An argument that is itself valid JSON is read inline. Use a path like `./true` for a file named `true`, or `./-` for a file named `-`.
+
+The title is required. An omitted `vertical` defaults to `false`. Unknown input keys fail validation. A film without `props` accepts only `{}`.
+
+Keep `video` pure. Its width, height and fps are checked before services start or the timeline runs. The timeline sets the duration using that rate. Views can read the resulting size from `Video.Size`.
+
+In TypeScript, use `yield* Film.format(film, props)` to get the size and frame rate without loading assets. Both `Film.format` and `Film.prepare` take decoded props. Omit them when the schema accepts `{}`. For JSON, first call `yield* Film.decodeInput(film, input)`. After preparation, `prepared.video` also includes `durationInFrames`.
 
 ## Services
 

@@ -1,4 +1,4 @@
-import { Animation, GoogleFonts, Pixels, Video } from "corte-video"
+import { Animation, Film, GoogleFonts, Pixels, Video } from "corte-video"
 import { Effect, Schema } from "effect"
 
 // The look of a 1928 sound cartoon: characters inked and painted flat in black, white and two
@@ -27,6 +27,21 @@ export interface Format {
 }
 export const wide: Format = { name: "wide", width: 1440, height: 1050, floor: 900, front: 900 }
 export const tall: Format = { name: "tall", width: 1080, height: 1920, floor: 1400, front: 1720 }
+
+const props = Schema.Struct({ vertical: Schema.Boolean.pipe(Schema.withDecodingDefaultKey(Effect.succeed(false))) })
+const stageOf = ({ vertical }: typeof props.Type) => (vertical ? tall : wide)
+
+/** Each reel entry plays wide by default. The same input sets the canvas and the staging. */
+export const reel = <E, R>(story: (stage: Format) => Effect.Effect<void, E, R>) =>
+  Film.make({
+    props,
+    video: (input) => {
+      const { width, height } = stageOf(input)
+      return { width, height, fps }
+    },
+    defaultFont: font.sign,
+    timeline: (input) => story(stageOf(input)),
+  })
 
 /** The value for `f`'s format: where a film stages a thing one way wide and another tall. */
 export const per = <A>(f: Format, values: { readonly wide: A; readonly tall: A }): A => values[f.name]

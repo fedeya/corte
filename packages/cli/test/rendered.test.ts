@@ -100,11 +100,18 @@ describe("a rendered file", () => {
         const fs = yield* FileSystem.FileSystem
         yield* fs.makeDirectory(`${root}/out`, { recursive: true })
         const folder = yield* fs.makeTempDirectoryScoped({ directory: `${root}/out` })
-        expect((yield* corte(folder, ["render", fixture, "--output", "film.mp4"])).code).toBe(0)
+        const written = yield* corte(folder, ["render", fixture, "--output", "film.mp4"])
+        expect(written.code).toBe(0)
 
         const rendered = yield* Rendered.open(`${folder}/film.mp4`)
-        expect(rendered).toMatchObject({ width: 320, height: 180, fps: 30, frames: 270, sound: { start: 0 } })
+        expect(rendered).toMatchObject({ width: 320, height: 180, fps: 30, frames: 270, hasSound: true })
         expect(rendered.end).toBeCloseTo(9, 6)
+        const whole = yield* Rendered.listen(rendered, {})
+        expect(written.answer).toMatchObject({ audio: { loudness: whole.loudness, truePeak: whole.truePeak } })
+        const wav = yield* corte(folder, ["render", fixture, "--output", "mix.wav", "--loudness", "-23"])
+        expect(wav.answer).toMatchObject({
+          audio: { loudness: expect.closeTo(-23, 0), attenuationDb: 0, target: { loudness: -23 } },
+        })
 
         // The gray card's last frame, the first black one, the slide's first, and black again.
         const size = { width: 32, height: 18 }
@@ -149,6 +156,14 @@ describe("a rendered file", () => {
           "lavfi",
           "-i",
           "color=c=blue:s=64x36:r=10:d=2",
+          "-f",
+          "lavfi",
+          "-i",
+          "aevalsrc='between(t,3.04,3.06)*sin(2*PI*1000*t)':s=48000:d=4:c=stereo",
+          "-ac",
+          "2",
+          "-c:a",
+          "pcm_s16le",
           "-filter_complex",
           "[0][1]concat=n=2:v=1:a=0",
           "-fps_mode",
@@ -180,6 +195,8 @@ describe("a rendered file", () => {
         expect(yield* at("1.99s")).toBe(59)
         expect(yield* at("2s")).toBe(60)
         expect(yield* at("3s")).toBe(70)
+        const heard = yield* Rendered.listen(rendered, { span: { startFrame: 60, durationInFrames: 20 } })
+        expect(heard.warnings).toContainEqual({ frame: 70, message: expect.stringContaining("true peak") })
         expect(yield* at("00:00:03:00")).toBe(70)
         // Past the last frame's end, the picture has ended.
         expect(yield* at("4s")).toBe(80)
@@ -321,11 +338,7 @@ describe("a rendered file", () => {
         ])
         expect(late).toBe(0)
         const delayed = yield* Rendered.open(`${folder}/late.mkv`)
-        // Its first decoded sample: at 2 s, or 1024 samples of the AAC encoder's priming before,
-        // where FFmpeg's decoder doesn't drop them. Where the tone lands, below, is the same either way.
-        const start = delayed.sound?.start ?? 0
-        expect(start).toBeGreaterThanOrEqual(2 - 1024 / 48_000 - 0.001)
-        expect(start).toBeLessThanOrEqual(2.001)
+        expect(delayed.hasSound).toBe(true)
         const opening = yield* Rendered.listen(delayed, {
           transcribe: (sounds) => Effect.succeed(sounds.map(() => "late")),
         })
@@ -441,7 +454,7 @@ describe("corte strip and corte listen on a rendered file", () => {
             fps: 30,
             frames: 270,
             // Mixed at −18.6 LUFS: a platform would play it quieter than others.
-            warnings: [{ frame: 0, message: expect.stringContaining("render it with --loudness -14") }],
+            warnings: [{ frame: 0, message: expect.stringContaining("compare it with the encoded file") }],
           },
         })
         expect(fromFile.answer).not.toHaveProperty("phrases")

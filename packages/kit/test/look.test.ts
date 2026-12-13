@@ -1,6 +1,7 @@
 import { expect, it } from "@effect/vitest"
 import { Duration, Effect, Schema } from "effect"
-import { Filters, Look, Scene, Video, VideoUI } from "corte-video"
+import { Filters, Scene, Video, VideoUI } from "corte-video"
+import { Look } from "corte-video/kit"
 import { fonts, services, skia } from "../../../tests/support.ts"
 
 // `Look`'s looks: chains of corte's own filters, each drawn over a gray card on a layer.

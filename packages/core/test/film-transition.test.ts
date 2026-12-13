@@ -27,6 +27,28 @@ const Black = Video.view({
 const prepare = <E, R>(film: Film.Film<Film.NoProps, E, R>) => Film.prepare(film, undefined)
 
 describe("Transition.make", () => {
+  it.effect("samples the midpoint on the incoming frame of a one-frame transition", () =>
+    Effect.gen(function* () {
+      const Midpoint = Transition.make("Midpoint", {
+        view: (_h, { outgoing, incoming, progress }) => (progress === 0.5 ? incoming : outgoing),
+      })
+      const prepared = yield* prepare(
+        Film.make({
+          video: { ...video, fps: 29 },
+          defaultFont,
+          timeline: () =>
+            Effect.gen(function* () {
+              yield* Film.shot(Scarlet, { length: "1 frame" })
+              yield* Film.shot(Navy, { length: "1 frame", transition: Midpoint("1 frame") })
+            }),
+        }),
+      )
+      const skia = yield* skiaOver(prepared.assets)
+      expect((yield* skia.look(yield* prepared.sceneAt(Film.FrameIndex.make(0)))).at(20, 10)).toEqual([255, 0, 0])
+      expect((yield* skia.look(yield* prepared.sceneAt(Film.FrameIndex.make(1)))).at(20, 10)).toEqual([0, 0, 255])
+    }).pipe(Effect.provide(services)),
+  )
+
   it.effect("draws a broadcast wipe with custom graphics and typed props across the cut", () =>
     Effect.gen(function* () {
       const timing = Easing.piecewise([

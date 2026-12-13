@@ -45,7 +45,7 @@ import { videoOf } from "@corte/core/internal/encoding"
 import * as Layers from "@corte/core/internal/layers"
 import * as Layout from "@corte/core/internal/layout"
 import * as Native from "@corte/core/internal/native"
-import * as Measure from "@corte/core/internal/measure"
+import * as Measure from "@corte/runtime/Measure"
 import * as Vector from "@corte/core/internal/vector"
 import { DrawSize } from "./draw-size.ts"
 
@@ -784,7 +784,7 @@ const prepare = (binding: Binding, assets: Assets.Loaded, onGpu: boolean) =>
                     encoding: options.encoding,
                     // A GPU draws fast with few frames at once; a CPU needs about half the cores.
                     drawing: onGpu
-                      ? Math.max(2, Math.min(8, Math.round(options.concurrency / 3)))
+                      ? Math.min(options.concurrency, Math.max(2, Math.min(8, Math.round(options.concurrency / 3))))
                       : Math.max(1, Math.round(options.concurrency / 2)),
                   },
                 ]),
@@ -901,6 +901,9 @@ const prepare = (binding: Binding, assets: Assets.Loaded, onGpu: boolean) =>
             })
           }
         }),
+        // Recorded events can carry full RGBA frames. Stop asking for more turns when the
+        // cache or the progress consumer falls behind.
+        { bufferSize: options.concurrency },
       )
     const canvas: Canvas = {
       rgba: (frame, options) =>

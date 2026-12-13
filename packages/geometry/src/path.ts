@@ -9,41 +9,10 @@ import * as SchemaTransformation from "effect/SchemaTransformation"
 import * as Measure from "./internal/path-curves.ts"
 import * as Geometry from "./internal/path-geometry.ts"
 import * as Scene from "@corte/core/Scene"
-import {
-  type Command,
-  Commands,
-  CubicTo,
-  PathCurves as Curves,
-  readCommands,
-  GeometryError,
-  toSvg,
-  Drawing,
-  type Region,
-} from "@corte/core/Path"
-
-export {
-  Command,
-  Commands,
-  LinkedCommand,
-  LinkedCommands,
-  moveTo,
-  lineTo,
-  quadraticTo,
-  cubicTo,
-  ellipticalArcTo,
-  closePath,
-  type Drawing,
-  GeometryError,
-  Region,
-  membership,
-  region,
-  union,
-  subtract,
-  intersect,
-  outline,
-  offset,
-  toSvg,
-} from "@corte/core/Path"
+import { type Command, Commands, GeometryError, toSvg, type Region } from "@corte/core/Path"
+import { Drawing, numeric } from "@corte/shapes/Commands"
+import * as Curves from "@corte/shapes/Curves"
+import { readCommands } from "@corte/shapes/SvgPath"
 
 class MeasuredPath extends Drawing {
   readonly #geometry: Geometry.Geometry
@@ -165,7 +134,7 @@ export const fromCommands = (steps: ReadonlyArray<Command>): Result.Result<Path,
 export const CubicContour = Schema.Struct({
   start: Scene.Translation,
   closed: Schema.Boolean,
-  curves: Schema.Array(CubicTo),
+  curves: Schema.Array(numeric.cubic),
 })
 
 /** A contour expressed entirely in cubic Bézier curves. @category models */

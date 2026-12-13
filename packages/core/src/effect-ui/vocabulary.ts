@@ -20,7 +20,7 @@ export {
   texture,
   type Texture,
 } from "./elements.ts"
-export { window, WindowSample } from "../internal/clock.ts"
+export { window, WindowSample } from "../time/clock.ts"
 export {
   at,
   during,

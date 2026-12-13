@@ -5,32 +5,28 @@ import * as Schema from "effect/Schema"
 import type * as Scope from "effect/Scope"
 import type * as Easing from "./easing.ts"
 import type * as Footage from "./footage.ts"
-import { type Fade, type Level, resolveFade, type Time } from "./internal/level.ts"
-import * as Listening_ from "./internal/listening.ts"
-import type { Filter } from "./internal/mix-filter.ts"
+import { type Fade, type Level, resolveFade } from "./audio/level.ts"
+import * as Listening_ from "./audio/listening.ts"
+import type { Filter } from "./audio/mix-filter.ts"
+import { hzOf, isPlayed, listenableOf, stopGroup } from "./audio/playback.ts"
 import {
-  describeTarget,
   filtersOf,
   gainOf,
   type Group,
-  hzOf,
-  type InvalidValueError,
-  isPlayed,
-  type Listened,
-  listenableOf,
-  now,
-  type OpenChange,
-  refuse,
-  type Role,
   type StripOptions,
   StripTypeId,
-  stopGroup,
   stripTarget,
+  type VoiceStrip,
+} from "./audio/routing.ts"
+import { now, type OpenChange, refuse, Timeline } from "./film/timeline.ts"
+import {
+  describeTarget,
+  type InvalidValueError,
+  type Listened,
+  type Role,
   Target as TimelineTarget,
   targetKey,
-  Timeline,
-  type VoiceStrip,
-} from "./internal/timeline.ts"
+} from "./film/timing.ts"
 import type * as Moment from "./moment.ts"
 import type * as Sound from "./sound.ts"
 
@@ -41,16 +37,10 @@ import type * as Sound from "./sound.ts"
 // open, as a DAW's automation does. Chains of filters made for a voice, a radio or a hall, are in
 // `Futz`.
 
-export {
-  type Group,
-  type PlacementOptions,
-  Role,
-  type Route,
-  type StripOptions,
-  type VoiceStrip,
-} from "./internal/timeline.ts"
-export type { Envelope, Fade, Level, Point } from "./internal/level.ts"
-export type { Filter } from "./internal/mix-filter.ts"
+export type { Group, PlacementOptions, Route, StripOptions, VoiceStrip } from "./audio/routing.ts"
+export { Role } from "./film/timing.ts"
+export type { Envelope, Fade, Level, Point } from "./audio/level.ts"
+export type { Filter } from "./audio/mix-filter.ts"
 
 // A filter's knobs are numbers or envelopes, `Level`, whose points may name the points of what it's
 // placed on: the film checks each where it's played, and fails with a readable error naming it.
@@ -69,7 +59,8 @@ export const highpass = <At extends string = never>(
  * opens up or closes in: a frequency moves by octaves, so a sweep climbs evenly.
  *
  * ```ts
- * import { Easing, Foley, Mix, Sound } from "corte-video"
+ * import { Easing, Mix, Sound } from "corte-video"
+ * import { Foley } from "corte-video/kit"
  *
  * export const muffled = Sound.play(Foley.impact(), { filters: [Mix.lowpass(900)] })
  *
@@ -176,7 +167,7 @@ export const compress = <At extends string = never>(
  */
 export const gate = <At extends string = never>(options: {
   readonly threshold: Level<At>
-  readonly release?: Time | undefined
+  readonly release?: Moment.Span | undefined
 }): Extract<Filter<At>, { readonly _tag: "Gate" }> => ({
   _tag: "Gate",
   threshold: options.threshold,
@@ -265,7 +256,7 @@ export const width = <At extends string = never>(
  * @category filters
  */
 export const echo = <At extends string = never>(options: {
-  readonly delay: Time
+  readonly delay: Moment.Span
   readonly decay: Level<At>
   readonly spread?: Level<At> | undefined
 }): Extract<Filter<At>, { readonly _tag: "Echo" }> => ({
@@ -297,7 +288,7 @@ export const echo = <At extends string = never>(options: {
  * @category filters
  */
 export const reverb = <At extends string = never>(options: {
-  readonly tail: Time
+  readonly tail: Moment.Span
   readonly wet?: Level<At> | undefined
 }): Extract<Filter<At>, { readonly _tag: "Reverb" }> => ({
   _tag: "Reverb",
@@ -341,7 +332,8 @@ export const tremolo = <At extends string = never>(options: {
  *
  * ```ts
  * import { Effect } from "effect"
- * import { Film, Foley, Mix, Sound, Video } from "corte-video"
+ * import { Film, Mix, Sound, Video } from "corte-video"
+ * import { Foley } from "corte-video/kit"
  *
  * const Black = Video.view({ name: "Black", view: (h) => h.group() })
  *
@@ -430,7 +422,7 @@ const targetOf = (
  */
 export interface ChangeOptions {
   readonly to: number
-  readonly over?: Time | undefined
+  readonly over?: Moment.Span | undefined
   readonly easing?: Easing.Easing | undefined
   readonly release?: Fade | undefined
 }

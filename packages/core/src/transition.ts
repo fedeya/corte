@@ -1,6 +1,6 @@
 import type * as Component from "effect/ui/Component"
 import * as Cause from "effect/Cause"
-import type * as Duration from "effect/Duration"
+import type * as Moment from "./moment.ts"
 import * as Exit from "effect/Exit"
 import * as Function from "effect/Function"
 import * as Pipeable from "effect/Pipeable"
@@ -11,9 +11,9 @@ import * as Easing from "./easing.ts"
 import { type Drawn, type H, transitionView } from "./effect-ui/elements.ts"
 import type { Provided } from "./effect-ui/shared.ts"
 import type { ViewReads } from "./effect-ui/vocabulary.ts"
-import { type TransitionDrawer, transitionDrawerOf } from "./internal/film-render.ts"
-import type { ReadsOnly } from "./internal/reads.ts"
-import { type Bound, boundOf, hasBound, setBound } from "./internal/transition-bound.ts"
+import { type TransitionDrawer, transitionDrawerOf } from "./film/draw.ts"
+import type { ReadsOnly } from "./effect-ui/reads.ts"
+import { type Bound, boundOf, hasBound, setBound } from "./film/transition-bound.ts"
 
 /**
  * The key that marks a transition value, for `isTransition`.
@@ -52,8 +52,9 @@ export interface Frame {
 
 /**
  * A transition ready to pass to `Film.shot(..., { transition })`: its name, how long it lasts
- * centred on the cut (`over`, kept as `Duration.Input` until `Film.shot` validates it so factories
- * never throw), and its easing. Pipeable, so
+ * centred on the cut (`over`, kept as `Moment.PictureSpan` until `Film.shot` validates it so factories
+ * never throw), and its easing. A frame count straddles the cut, with an odd
+ * frame on the incoming side. Pipeable, so
  * `Transition.iris("0.6 seconds").pipe(Transition.easing(Easing.easeOut))` overrides its easing without
  * repeating its props.
  *
@@ -62,7 +63,7 @@ export interface Frame {
 export interface Transition extends Pipeable.Pipeable {
   readonly [TypeId]: typeof TypeId
   readonly name: string
-  readonly over: Duration.Input
+  readonly over: Moment.PictureSpan
   readonly easing?: Easing.Easing | undefined
 }
 
@@ -71,7 +72,7 @@ const isEasing = Schema.is(Easing.Easing)
 class TransitionImpl extends Pipeable.Class implements Transition {
   readonly [TypeId]: typeof TypeId = TypeId
   readonly name: string
-  readonly over: Duration.Input
+  readonly over: Moment.PictureSpan
   readonly easing?: Easing.Easing | undefined
 
   constructor(bound: Bound) {
@@ -118,8 +119,8 @@ type OptionalProps<Props> = undefined extends Props ? true : Record<never, never
  */
 export type Factory<Props> =
   OptionalProps<Props> extends true
-    ? (over: Duration.Input, props?: Props) => Transition
-    : (over: Duration.Input, props: Props) => Transition
+    ? (over: Moment.PictureSpan, props?: Props) => Transition
+    : (over: Moment.PictureSpan, props: Props) => Transition
 
 // A view takes props only when its Schema has fields.
 const hasFields = (schema: Schema.Top) => {
@@ -187,7 +188,7 @@ export function make<const Name extends string, const SR extends ViewReads = Rec
     "a transition's view reads only Video.Time, Video.Fonts, Video.Size and Cut.Cut",
     "a transition's view needs no service and no atom: give it what it needs as props"
   >,
-): (over: Duration.Input) => Transition
+): (over: Moment.PictureSpan) => Transition
 export function make<
   const Name extends string,
   S extends Schema.Codec<unknown, unknown>,
@@ -226,7 +227,7 @@ export function make<Props, const SR extends ViewReads = Record<never, never>>(
         readonly easing?: Easing.Easing | undefined
         readonly view: (h: H & Component.SharedHelpers<SR>, frame: Frame, props: Props) => Drawn<never, unknown>
       },
-): (over: Duration.Input, ...args: ReadonlyArray<unknown>) => Transition {
+): (over: Moment.PictureSpan, ...args: ReadonlyArray<unknown>) => Transition {
   const defaultEasing = options.easing
   let drawer: TransitionDrawer
   if (options.props !== undefined) {
@@ -274,7 +275,7 @@ export function make<Props, const SR extends ViewReads = Record<never, never>>(
           `The props given the transition "${name}" don't encode with its Schema: ${Cause.pretty(encoded.cause)}`,
         )
   }
-  return (over: Duration.Input, ...args: ReadonlyArray<unknown>): Transition => {
+  return (over: Moment.PictureSpan, ...args: ReadonlyArray<unknown>): Transition => {
     const props = hasProps ? args[0] : undefined
     const explicit = hasProps && args.length >= 1
     return makeValue({

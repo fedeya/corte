@@ -1,3 +1,5 @@
+import * as ReaderInstall from "../reading/reader-install.ts"
+import * as SpeechInstall from "@corte/speech/internal/install"
 import * as Config from "effect/Config"
 import * as Context from "effect/Context"
 import * as Effect from "effect/Effect"
@@ -21,7 +23,6 @@ import * as Monitor from "../terminal/monitor.ts"
 import { answering } from "../terminal/report.ts"
 import { nativePackageName, nativePlatform } from "@corte/core/internal/native"
 import { packageName } from "@corte/core/internal/package-name"
-import * as SpeechInstall from "@corte/core/internal/speech-install"
 
 // What this machine can do with corte, in one look, before anyone pitches a film it can't make:
 // each tool, what it's for, and the command that brings what's missing.
@@ -267,9 +268,9 @@ export const checks = Effect.gen(function* () {
       ),
     ),
   )
-  const readers = Effect.forEach(SpeechInstall.readers, (reader) => {
+  const readers = Effect.forEach(ReaderInstall.readers, (reader) => {
     const use = `corte find --text${reader.recommended ? ", recommended" : ""}`
-    return SpeechInstall.readerInstalled(reader.name).pipe(
+    return ReaderInstall.readerInstalled(reader.name).pipe(
       Effect.orElseSucceed(() => false),
       Effect.flatMap((ok) =>
         ok

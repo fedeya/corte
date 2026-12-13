@@ -3,7 +3,7 @@ import { Duration, Effect, FileSystem, Path, Schema, Stream } from "effect"
 import { Assets, Film, Movie, Scene, Skia, Transition, Video } from "corte-video"
 import type { Pixels } from "corte-video"
 import { make as rasterizerOf, Rasterizer } from "corte-video/Rasterizer"
-import * as Reuse from "../src/internal/reuse.ts"
+import * as Reuse from "../src/render/reuse.ts"
 import { assets, defaultFont } from "../../../examples/hello-video/settings.ts"
 import { mono, services } from "../../../tests/support.ts"
 
@@ -423,8 +423,7 @@ it.live("holds back drawing while the frames waiting to be written fill their ro
     const colours = Array.from({ length: 12 }, (_, index) => `#${index.toString(16).padStart(2, "0")}0000`)
     yield* Effect.forEach(colours, (colour) => canvas.rgba(frameOf(rect(colour))), { concurrency: "unbounded" })
     expect(yield* cache.stats).toMatchObject({ misses: 12, stored: 12 })
-    // Room for two at one frame drawn at once.
-    expect(writes.most).toBe(2)
+    expect(writes.most).toBe(1)
   }).pipe(Effect.scoped, Effect.provide(services)),
 )
 

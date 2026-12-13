@@ -1,7 +1,12 @@
+import * as Effect from "effect/Effect"
 import * as Schema from "effect/Schema"
+import * as Stdio from "effect/Stdio"
+import * as Stream from "effect/Stream"
 import * as Argument from "effect/cli/Argument"
+import * as CliError from "effect/cli/CliError"
 import * as Flag from "effect/cli/Flag"
 import * as GlobalFlag from "effect/cli/GlobalFlag"
+import * as Primitive from "effect/cli/Primitive"
 import * as Movie from "@corte/core/Movie"
 import * as Still from "@corte/core/internal/still"
 import * as Position from "./reading/position.ts"
@@ -16,12 +21,41 @@ export const RasterDevice = GlobalFlag.Setting("raster-device")({
   ),
 })
 
+const decodeJson = Schema.decodeEffect(Schema.fromJsonString(Schema.Json))
+
+// A valid JSON value wins over a file of the same name. Prefix the path with ./ to
+// disambiguate. Keep syntax errors for broken objects, arrays and quoted strings.
+const readInput = Effect.fnUntraced(function* (value: string) {
+  const invalid = (expected: string) => new CliError.InvalidValue({ kind: "flag", option: "input", value, expected })
+  const parse = (source: string, text: string) =>
+    decodeJson(text).pipe(Effect.mapError((error) => invalid(`valid JSON in ${source}. ${error.message}`)))
+
+  if (value === "-") {
+    const text = yield* Stdio.Stdio.use(({ stdin }) => stdin.pipe(Stream.decodeText(), Stream.mkString)).pipe(
+      Effect.mapError((error) => invalid(`readable stdin. ${error.message}`)),
+    )
+    return yield* parse("stdin", text)
+  }
+  return yield* parse("--input", value).pipe(
+    Effect.catch((error) => {
+      return Primitive.FileText.parse(value).pipe(
+        Effect.mapError((message) =>
+          /^\s*[[{"]/.test(value) ? error : invalid(`JSON, a JSON file or - for stdin. ${message}`),
+        ),
+        Effect.flatMap((text) => parse(value, text)),
+      )
+    }),
+  )
+})
+
 export const sourceArgs = {
   film: Argument.File("film", { mustExist: true }).pipe(
     Argument.withDescription("Local TypeScript module exporting a film as default, `export default Film.entry(film)`"),
   ),
-  input: Flag.FileSchema("input", Schema.Json, { format: "json" }).pipe(
-    Flag.withDescription("JSON for the film's props, which its `props` Schema decodes; without it, {}"),
+  input: Flag.String("input").pipe(
+    Flag.withMetavar("json|file|-"),
+    Flag.withDescription("Film props as inline JSON, a JSON file path or - for stdin. Defaults to {}."),
+    Flag.mapEffect(readInput),
     Flag.optional,
   ),
   nest: Flag.String("nest").pipe(
@@ -62,7 +96,7 @@ export const quality = Flag.Int("quality").pipe(
 export const loudness = Flag.Finite("loudness").pipe(
   Flag.withSchema(Movie.Loudness),
   Flag.withDescription(
-    "Deliver the sound at this integrated loudness, in LUFS: -14 as video platforms play it, -16 for podcasts, -23 for broadcast; without it, as mixed",
+    "Target integrated loudness for the whole mix in LUFS (-14 for video, -16 for podcasts, -23 for broadcast). The render reports the final levels after peak protection.",
   ),
   Flag.optional,
 )

@@ -11,9 +11,9 @@ import * as Pipeable from "effect/Pipeable"
 import * as Predicate from "effect/Predicate"
 import * as Schema from "effect/Schema"
 import * as SchemaTransformation from "effect/SchemaTransformation"
-import * as Rate from "./internal/rate.ts"
-import * as Span_ from "./internal/span.ts"
-import type { FrameRate } from "./internal/rate.ts"
+import * as Rate from "./time/rate.ts"
+import * as Span_ from "./time/span.ts"
+import type { FrameRate } from "./time/rate.ts"
 
 // A point in a film, as `DateTime` is a point in real time: a whole number of flicks since the film
 // began, behind an opaque value as `DateTime` and `Duration` are, so a moment is never taken for a
@@ -37,7 +37,7 @@ export const TypeId = "~corte/Moment" as const
  */
 export const flicksPerSecond = Rate.flicksPerSecond
 
-export { FrameRate } from "./internal/rate.ts"
+export { FrameRate } from "./time/rate.ts"
 
 /**
  * A point in a film: whole flicks since it began. Read it through this module.
@@ -145,6 +145,16 @@ export const zero: Moment = new MomentImpl(0)
  * @category models
  */
 export type Span = Span_.Span
+
+/**
+ * A span of time or a whole number of frames, as `"1 frame"` or `"3 frames"`.
+ * A shot, transition or still counts the film's frames. A view counts its own clock's
+ * frames, even inside a clip with a different rate. Use a time span for sound and for
+ * motion that should last the same time at another rate.
+ *
+ * @category models
+ */
+export type PictureSpan = Span_.PictureSpan
 
 /**
  * The moment `since` into the film, as `DateTime.make` makes a date: `"1.6 seconds"`, or a

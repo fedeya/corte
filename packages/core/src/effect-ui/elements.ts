@@ -1,19 +1,19 @@
 import * as Deform from "../deform.ts"
-import { definition } from "../internal/deformation.ts"
+import { definition } from "../scene/deformation.ts"
 import * as Result from "effect/Result"
 import * as Repetition from "./instances.ts"
-import type * as Copies from "../internal/instances.ts"
+import type * as Copies from "../scene/instances.ts"
 import * as Spatial from "./space.ts"
 import { ShutterOptions, Shutter, TimeAt, decodeShutter } from "./samples.ts"
 import * as Component from "effect/ui/Component"
 import * as View from "effect/ui/View"
 import * as Predicate from "effect/Predicate"
 import * as Schema from "effect/Schema"
-import { type Clip, timeAt } from "../internal/footage-clip.ts"
+import { type Clip, timeAt } from "../film/footage-clip.ts"
 import type * as Pixel from "../pixels.ts"
-import * as Sources from "../internal/sources.ts"
+import * as Sources from "../pixels/sources.ts"
 import * as VectorPath from "../path.ts"
-import type * as Assets from "../render/assets.ts"
+import type * as Assets from "../assets/assets.ts"
 import * as Scene from "../scene.ts"
 import type * as Text from "../text.ts"
 import type { Now, Provided } from "./shared.ts"
@@ -400,8 +400,13 @@ interface Layouts {
   readonly grid: typeof Scene.Grid.Encoded
 }
 
-/** Each layout's Schema, which says what a switch to it keeps. */
-const layouts = { overlap: Scene.Overlap, row: Scene.Row, column: Scene.Column, grid: Scene.Grid }
+// A layout choice stays on the builder when Effect UI adds requirements from children or paint.
+type LayoutMode = keyof Layouts | undefined
+type CanChoose<D extends keyof Layouts> = { readonly "~Layout": D | undefined }
+type LaidOut<B, Msg, R, D extends keyof Layouts> = B extends { readonly "~Tag"?: "layer" }
+  ? Layer<Msg, R, D>
+  : Group<Msg, R, D>
+type GridInput = LayoutInput<Layouts["grid"]>
 
 const isGap = Schema.is(Schema.toEncoded(Scene.Gap))
 
@@ -411,40 +416,25 @@ const gapOver = (previous: unknown, next: unknown) => {
   return { ...(typeof previous === "number" ? { x: previous, y: previous } : previous), ...next }
 }
 
-/**
- * The builder laid out as `direction` says, over what earlier calls set: the same layout merges,
- * another switches and keeps what it takes too, so a row flipped to a column keeps its `gap`, and
- * drops what it doesn't take, a row's `align: "baseline"` in a column.
- */
-// oxlint-disable-next-line typescript/no-explicit-any
-const laidOut = <B extends View.ElementBuilder<unknown, unknown, any, any>>(
-  builder: B,
-  direction: keyof Layouts,
-  options: object,
-): B => {
+/** A second call refines the same layout. A different layout needs its own group. */
+function laidOut(builder: View.ElementBuilder<unknown, unknown>, direction: keyof Layouts, options: object): unknown {
+  if (builder.elementProps["layoutError"] !== undefined) return builder
   const paint = builder.elementProps["paint"]
-  const held: unknown = typeof paint === "object" && paint !== null && "layout" in paint ? paint.layout : undefined
-  const before: ReadonlyArray<readonly [string, unknown]> =
-    typeof held === "object" && held !== null ? Object.entries(held) : []
-  const given: ReadonlyArray<readonly [string, unknown]> = Object.entries(options)
-  const fields: Readonly<Record<string, Schema.Top>> = layouts[direction].fields
-  // What earlier calls set is as given, not yet decoded: a negative padding a spring overshoots
-  // to is still one, which decoding clamps.
-  const takes = (key: string, value: unknown) => {
-    const field = key === "direction" ? undefined : fields[key]
-    return field !== undefined && Schema.is(Schema.toEncoded(field))(value)
+  const held = Predicate.hasProperty(paint, "layout") ? paint.layout : undefined
+  const previous = Predicate.hasProperty(held, "direction") ? held.direction : undefined
+  if (typeof previous === "string" && previous !== direction) {
+    return builder.prop(
+      "layoutError",
+      `This ${builder.tag} already uses .${previous}(). Choose .${previous}() or .${direction}(), or nest another group to use both.`,
+    )
   }
-  const isGiven = (key: string) => given.some(([name]) => name === key)
-  const previousGap = before.find(([key]) => key === "gap")?.[1]
-  // What the new layout takes too, unless given again, then what's given, but for what it unsets.
-  const layout = Object.fromEntries([
-    ["direction", direction],
-    ...before.filter(([key, value]) => value !== undefined && takes(key, value) && !isGiven(key)),
-    ...given.flatMap<readonly [string, unknown]>(([key, value]) =>
-      value === undefined ? [] : [[key, key === "gap" ? gapOver(previousGap, value) : value]],
-    ),
-  ])
-  return merge(builder, { layout })
+  const layout: Record<string, unknown> = Predicate.isObject(held) ? { ...held } : {}
+  const entries: ReadonlyArray<readonly [string, unknown]> = Object.entries(options)
+  for (const [key, value] of entries) {
+    if (value === undefined) delete layout[key]
+    else layout[key] = key === "gap" ? gapOver(layout[key], value) : value
+  }
+  return merge(builder, { layout: { ...layout, direction } })
 }
 
 type GroupStyle = EffectsInput &
@@ -452,11 +442,13 @@ type GroupStyle = EffectsInput &
 
 /**
  * Nodes drawn together, placed as its layout says: over each other, the default, in a row, in a
- * column, or in a grid. Its box can be painted behind them, as a card's.
+ * column, or in a grid. Choose one layout per group. Repeat it to refine its options,
+ * or nest groups to combine layouts. Its box can be painted behind them, as a card's.
  */
-export class Group<Msg, R = never> extends Holder<Msg, R> {
+export class Group<Msg, R = never, D extends LayoutMode = undefined> extends Holder<Msg, R> {
+  declare readonly "~Layout": D
   declare readonly "~Tag"?: "group" | "layer"
-  declare readonly "~With"?: Group<Msg, R | this["~Add"]>
+  declare readonly "~With"?: Group<Msg, R | this["~Add"], D>
 
   /** Warp the group's box, including its background and children. The layout stays at rest.
    * Fields sample the centered unit square, y up. A drawing ignores depth. */
@@ -486,27 +478,35 @@ export class Group<Msg, R = never> extends Holder<Msg, R> {
   }
 
   /**
-   * Its children over each other, the first at the back, each placed by `align`, top-left by
-   * default: the layout a group has until another is set. `fit: "expand"` hands each placed child
+   * Its children over each other, the first at the back. A plain group already draws this way.
+   * `align` places the children at the top left by default. `fit: "expand"` hands each placed child
    * the whole inside, which is how a parent makes a component fill; one with an `align` of its own
    * is placed there at its own size.
    */
-  overlap(options: LayoutInput<Layouts["overlap"]> = {}): this {
+  overlap(this: CanChoose<"overlap">, options?: LayoutInput<Layouts["overlap"]>): LaidOut<this, Msg, R, "overlap">
+  overlap(options: LayoutInput<Layouts["overlap"]> = {}): unknown {
     return laidOut(this, "overlap", options)
   }
 
   /** Its children side by side. With `wrap`, `gap: { x, y }` sets space between children and lines. */
-  row(options: LayoutInput<Layouts["row"]> = {}): this {
+  row(this: CanChoose<"row">, options?: LayoutInput<Layouts["row"]>): LaidOut<this, Msg, R, "row">
+  row(options: LayoutInput<Layouts["row"]> = {}): unknown {
     return laidOut(this, "row", options)
   }
 
   /** Its children one under another, `gap` apart, placed along by `justify` and across by `align`. */
-  column(options: LayoutInput<Layouts["column"]> = {}): this {
+  column(this: CanChoose<"column">, options?: LayoutInput<Layouts["column"]>): LaidOut<this, Msg, R, "column">
+  column(options: LayoutInput<Layouts["column"]> = {}): unknown {
     return laidOut(this, "column", options)
   }
 
-  /** Its children in cells, left to right and then down, honoring each child's geometry `span`. */
-  grid(options: LayoutInput<Layouts["grid"]>): this {
+  /** Its children in cells, left to right and then down, honoring each child's geometry `span`.
+   * Set `columns` on the first call. Later calls can adjust spacing alone. */
+  grid(
+    this: CanChoose<"grid">,
+    options: [D] extends ["grid"] ? Partial<GridInput> : GridInput,
+  ): LaidOut<this, Msg, R, "grid">
+  grid(options: Partial<GridInput>): unknown {
     return laidOut(this, "grid", options)
   }
 
@@ -532,9 +532,9 @@ export class Group<Msg, R = never> extends Holder<Msg, R> {
  * the frame's pixels across, as big squares. Its `translate` and `transform` move and scale its
  * pixels; those inside it move what is drawn on them.
  */
-class Layer<Msg, R = never> extends Group<Msg, R> {
+class Layer<Msg, R = never, D extends LayoutMode = undefined> extends Group<Msg, R, D> {
   declare readonly "~Tag"?: "layer"
-  declare readonly "~With"?: Layer<Msg, R | this["~Add"]>
+  declare readonly "~With"?: Layer<Msg, R | this["~Add"], D>
 
   /**
    * A group's style, and how its pixels are drawn: `resolution`, a share of the frame's pixels;

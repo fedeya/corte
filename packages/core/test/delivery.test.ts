@@ -3,7 +3,7 @@ import { Duration, Effect, FileSystem, Path } from "effect"
 import { defaultFont } from "../../../examples/hello-video/settings.ts"
 import { Film, Moment, Movie, Sound, Speech, Video } from "corte-video"
 import { prepare } from "corte-video/Film"
-import * as Loudness from "../src/internal/loudness.ts"
+import * as Loudness from "../src/audio/loudness.ts"
 import { services } from "../../../tests/support.ts"
 
 // Delivery loudness: a film's mix brought to the loudness it's delivered at, as BS.1770 measures
@@ -90,11 +90,14 @@ it.effect("turns a mix up no further than 3 dB of limiting, and says how far sho
     expect(heard.truePeak).toBeLessThan(-1)
     // As far as it's turned up, the limiter takes 3 dB, which isn't worth a word.
     expect(heard.warnings.map(({ message }) => message).filter((message) => message.includes("squashed"))).toEqual([])
-    expect(heard.warnings.map(({ message }) => message)).toContainEqual(
-      expect.stringMatching(
-        /^Delivered at -14 LUFS, the mix reaches only -2\d\.\d: any louder and the limiter would pull its peaks down more than 3 dB\. Turn the loudest sounds down$/,
-      ),
-    )
+    expect(heard.warnings).toMatchObject([
+      {
+        frame: 20,
+        message: expect.stringMatching(
+          /^Delivered at -14 LUFS, the mix reaches only -2\d\.\d.*At frame 20, "hit".*1\.0 dBFS before limiting/,
+        ),
+      },
+    ])
   }).pipe(Effect.provide(services)),
 )
 
@@ -122,9 +125,34 @@ it.effect("counts a peak between samples in the 3 dB of limiting, as the limiter
     const gain =
       (yield* Movie.listen(prepared, { ...hum, loudness: -14 })).loudness -
       (yield* Movie.listen(prepared, hum)).loudness
+    expect(heard.warnings).toContainEqual({ frame: 20, message: expect.stringContaining('"burst"') })
     expect(gain).toBeGreaterThan(3.5)
     expect(gain).toBeLessThan(4.6)
     expect(heard.warnings.map(({ message }) => message).filter((message) => message.includes("squashed"))).toEqual([])
+  }).pipe(Effect.provide(services)),
+)
+
+it.effect("locates a late peak inside layered sounds and ignores the one that cancels it", () =>
+  Effect.gen(function* () {
+    // All clips start together. The strongest individual signal opposes the
+    // peak on the right, and the left channel is quieter.
+    const layer = (name: string, amplitude: number) => {
+      const right = new Float32Array(48_000 * 4)
+      right.set(tone(1000, amplitude, 0.01), 48_000 * 3)
+      return Sound.fromSamples(name, { sampleRate: 48_000, channels: [new Float32Array(right.length), right] })
+    }
+    const prepared = yield* prepare(
+      movie(
+        Effect.gen(function* () {
+          yield* Sound.play(layer("opposing", -3))
+          yield* Sound.play(layer("clack", 2.5))
+          yield* Sound.play(layer("thud", 2))
+        }),
+      ),
+      undefined,
+    )
+    const heard = yield* Movie.listen(prepared)
+    expect(heard.warnings).toContainEqual({ frame: 30, message: expect.stringContaining('"clack"') })
   }).pipe(Effect.provide(services)),
 )
 
@@ -144,6 +172,7 @@ it.effect("says how far the limiter pulls a span down as it comes back from a hi
       undefined,
     )
     const heard = yield* Movie.listen(prepared, { span: { startFrame: 20, durationInFrames: 1 } })
+    expect(heard.warnings).toContainEqual({ frame: 19, message: expect.stringContaining('"hit"') })
     expect(heard.warnings.map(({ message }) => message)).toContainEqual(
       expect.stringMatching(/^The limiter pulls the mix's peaks down \d+\.\d dB: it may sound squashed/),
     )

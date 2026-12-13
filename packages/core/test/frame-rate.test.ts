@@ -4,7 +4,7 @@ import { ChildProcess, ChildProcessSpawner } from "effect/process"
 import { defaultFont } from "../../../examples/hello-video/settings.ts"
 import { Film, Moment, Movie, Skia, Sound, Video } from "corte-video"
 import * as Position from "../../cli/src/reading/position.ts"
-import { extent } from "../src/render/soundtrack.ts"
+import { extent } from "../src/audio/soundtrack.ts"
 import { clipsOf } from "../../../tests/fixtures/mix.ts"
 import { services } from "../../../tests/support.ts"
 
@@ -127,7 +127,7 @@ describe("frame rates", () => {
       defaultFont,
       timeline: () => Film.shot(Red, Effect.sleep("1 second")),
     })
-    expect(written.video.fps).toBe(30_000 / 1001)
+    expect(Effect.runSync(Film.format(written)).fps).toBe(30_000 / 1001)
   })
 
   it("prints a timecode at the nominal rate, non-drop-frame, and the command reads it back as the same frame", () => {

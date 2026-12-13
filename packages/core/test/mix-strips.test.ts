@@ -1,9 +1,9 @@
 import { describe, expect, it } from "@effect/vitest"
 import { Effect, Exit, Option, type Scope } from "effect"
 import { Film, Footage, Mix, Moment, Sound, Speech, Video } from "corte-video"
-import { soundtrack } from "../src/internal/film-sound.ts"
-import { integrated, kWeighted } from "../src/internal/loudness.ts"
-import { mix, mixApart, sampleRate } from "../src/render/soundtrack.ts"
+import { soundtrack } from "../src/audio/placements.ts"
+import { integrated, kWeighted } from "../src/audio/loudness.ts"
+import { mix, mixApart, sampleRate } from "../src/audio/soundtrack.ts"
 import { services } from "../../../tests/support.ts"
 
 // Groups and voices as strips: what goes through a group summed on it, through its filters, gain and

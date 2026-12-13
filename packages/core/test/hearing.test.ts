@@ -2,7 +2,7 @@ import { describe, expect, it } from "@effect/vitest"
 import { type Duration, Effect, Exit, Option, Schema, type Scope } from "effect"
 import { defaultFont } from "../../../examples/hello-video/settings.ts"
 import { Cut, Film, Footage, Mix, Moment, Movie, type Scene, Sound, Speech, Video } from "corte-video"
-import { recordingsHeard } from "../src/internal/film-sound.ts"
+import { recordingsHeard } from "../src/audio/placements.ts"
 import { services } from "../../../tests/support.ts"
 
 // What a film's pictures read of its sound: `Mix.listen` in the timeline, `Cut.level`, `spectrum`,

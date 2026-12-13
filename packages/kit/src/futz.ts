@@ -33,7 +33,8 @@ export interface Acoustics {
  *
  * ```ts
  * import { Effect } from "effect"
- * import { Futz, Speech } from "corte-video"
+ * import { Speech } from "corte-video"
+ * import { Futz } from "corte-video/kit"
  *
  * class Caller extends Speech.Voice<Caller>()("film/Caller") {}
  *
@@ -67,7 +68,8 @@ export const radio = ({ grit = 0.2 }: Speaker = {}): ReadonlyArray<Mix.Filter> =
  *
  * ```ts
  * import { Effect } from "effect"
- * import { Futz, Speech } from "corte-video"
+ * import { Speech } from "corte-video"
+ * import { Futz } from "corte-video/kit"
  *
  * class Arcade extends Speech.Voice<Arcade>()("film/Arcade") {}
  *
@@ -173,7 +175,8 @@ export const underwater = (): ReadonlyArray<Mix.Filter> => [
  *
  * ```ts
  * import { Effect } from "effect"
- * import { Futz, Speech } from "corte-video"
+ * import { Speech } from "corte-video"
+ * import { Futz } from "corte-video/kit"
  *
  * class Troll extends Speech.Voice<Troll>()("film/Troll") {}
  *

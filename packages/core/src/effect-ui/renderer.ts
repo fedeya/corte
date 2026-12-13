@@ -1,9 +1,9 @@
-import { type Resource, type Sampling, drawingName, isResource } from "../internal/space-resources.ts"
+import { type Resource, type Sampling, drawingName, isResource } from "../space/resources.ts"
 import * as Quick from "../internal/quick.ts"
 import * as Option from "effect/Option"
-import * as Copies from "../internal/instances.ts"
+import * as Copies from "../scene/instances.ts"
 import * as Space from "../space.ts"
-import * as Spatial from "../internal/space-math.ts"
+import * as Spatial from "../space/math.ts"
 import { name as spaceName, WorldBindings, drawingsIn } from "./space.ts"
 import type * as Component from "effect/ui/Component"
 import * as MessageLog from "effect/ui/MessageLog"
@@ -18,17 +18,17 @@ import * as Schema from "effect/Schema"
 import * as SchemaIssue from "effect/SchemaIssue"
 import type * as Scope from "effect/Scope"
 import * as Semaphore from "effect/Semaphore"
-import * as Tiles from "../internal/tiles.ts"
+import * as Tiles from "../scene/tiles.ts"
 import * as Cut from "../cut.ts"
-import { CutProvider } from "../internal/cut-provider.ts"
-import type { ReadsOnly } from "../internal/reads.ts"
-import * as Sources from "../internal/sources.ts"
-import * as Files from "../internal/files.ts"
+import { CutProvider } from "./cut-provider.ts"
+import type { ReadsOnly } from "./reads.ts"
+import * as Sources from "../pixels/sources.ts"
+import * as Files from "../assets/files.ts"
 import * as Pixels from "../pixels.ts"
-import * as Assets from "../render/assets.ts"
+import * as Assets from "../assets/assets.ts"
 import * as Scene from "../scene.ts"
-import * as DrawnBy from "../internal/drawn-by.ts"
-import * as Decoded from "../internal/decoded.ts"
+import * as DrawnBy from "../scene/drawn-by.ts"
+import * as Decoded from "../scene/decoded.ts"
 import * as Metrics from "../text/metrics.ts"
 import {
   component as define,
@@ -43,7 +43,7 @@ import {
   viewProp,
 } from "./elements.ts"
 import * as Host from "./host.ts"
-import * as Laying from "../render/layout.ts"
+import * as Laying from "../layout/layout.ts"
 import {
   Fonts,
   FontsProvider,
@@ -767,6 +767,7 @@ const sceneNodeOf = Effect.fnUntraced(function* (
     case "camera":
     case "group":
     case "layer": {
+      if (typeof node.props["layoutError"] === "string") return yield* treeError(node.props["layoutError"], view)
       if (typeof node.props["deformationError"] === "string") {
         return yield* treeError(node.props["deformationError"], view)
       }

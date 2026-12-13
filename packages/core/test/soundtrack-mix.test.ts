@@ -1,10 +1,10 @@
 import { describe, expect, it } from "@effect/vitest"
 import { Effect } from "effect"
 import { services } from "../../../tests/support.ts"
-import * as NativeAudio from "../src/internal/native-audio.ts"
+import * as NativeAudio from "../src/audio/native.ts"
 import { Film, Moment } from "corte-video"
-import { truePeak } from "../src/internal/loudness.ts"
-import { type Clip, extent, mix, mixApart, sampleRate } from "../src/render/soundtrack.ts"
+import { truePeak } from "../src/audio/loudness.ts"
+import { type Clip, extent, mix, mixApart, sampleRate } from "../src/audio/soundtrack.ts"
 import { programme } from "../../../tests/fixtures/through-ffmpeg.ts"
 
 // The mix itself: where clips land, how they're summed on the buses, the music ducked under the
@@ -53,6 +53,9 @@ describe("mix", () => {
         const actual = mixApart({ clips, video: short, addSamples: native.addSamples })
         expect(actual.peak).toBe(expected.peak)
         expect(actual.pulled).toBe(expected.pulled)
+        expect(actual.trigger).toEqual(expected.trigger)
+        if (peak > 0) expect(actual.trigger?.frame).toBe(6)
+        else expect(actual.trigger).toBeUndefined()
         expect(actual.pulled > 0).toBe(peak > 0)
         for (const [channel, samples] of actual.audio.entries()) {
           expect(samples.every((value, index) => Object.is(value, expected.audio[channel]?.[index]))).toBe(true)
@@ -99,6 +102,23 @@ describe("mix", () => {
     const [a, b] = [tone(1, 0.2), tone(1, 0.2)]
     const audio = mix({ clips: [clip({ channels: [a, a], gain: 0.5 }), clip({ channels: [b, b], gain: 1 })], video })
     expect(rms(audio[0], 0, sampleRate)).toBeCloseTo(0.3 / Math.SQRT2, 3)
+  })
+
+  it("reports the actual level of a music peak after ducking under speech", () => {
+    const hit = new Float32Array(sampleRate * 2)
+    const at = sampleRate * 1.5
+    hit[at] = 8
+    const mixed = mixApart({
+      clips: [
+        clip({ name: "snare", channels: [hit], role: "music" }),
+        clip({ name: "line", channels: [tone(2, 0.25)], role: "dialogue" }),
+      ],
+      video,
+    })
+    expect(mixed.trigger).toMatchObject({ name: "snare", frame: 37 })
+    const under = mixed.under[0]?.[at] ?? 0
+    expect(under).toBeLessThan(8)
+    expect(mixed.trigger?.level).toBeCloseTo(20 * Math.log10(under), 5)
   })
 
   it("ducks the music under the voices, and only while they speak", () => {

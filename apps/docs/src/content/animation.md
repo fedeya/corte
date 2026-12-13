@@ -56,6 +56,8 @@ export const moves = (now: Video.Now, drop: Moment.Moment, land: Moment.Moment, 
 
 A window opens on the frame its start falls in and is closed from the frame its end falls in, so two windows that meet at a mark never both draw on one frame. `Video.within(now, window)` says whether a window is open, for what is on or off: a color, a weight, a count. `Video.during(h, window, (now) => …)` draws only while it's open (see [Films](/docs/films)).
 
+Use `Video.within(now, { start: hit, length: "1 frame" })` for a flash and `Animation.progress(now, { last: "4 frames" })` for a four-frame exit. These count whole frames of the current clock. A 24 fps reel inside a 60 fps film keeps its own rate. A motion written in seconds keeps its duration when the rate changes.
+
 For plain arithmetic a view has three numbers, all in seconds: `now.age` since the shot began, `now.remaining` until it ends, and `Video.since(now, mark)` since a mark, below 0 before it. A wheel that turns a quarter turn a second is `rotation: 90 * now.age`.
 
 `Animation.progress` also takes a number that isn't time, with the two numbers it runs between: `Animation.progress(level, { from: -60, to: 0 }, { easing: Easing.easeOut })` is how full a meter is at a level in dB.

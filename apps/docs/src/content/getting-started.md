@@ -19,7 +19,7 @@ cd my-film
 bun run preview
 ```
 
-One install of `corte-video` gives you the `corte` command and every [public module](https://github.com/fedeya/corte/blob/main/PACKAGES.md). Films can import `{ Film, Video }` from `corte-video`. Tools that need just one module can load it directly with `import * as Film from "corte-video/Film"`.
+One install of `corte-video` gives you the `corte` command and every [public module](https://github.com/fedeya/corte/blob/main/PACKAGES.md). Films can import `{ Film, Video }` from `corte-video` and editable recipes like `{ Look, Typography }` from `corte-video/kit`. Tools that need just one module can load it directly with `import * as Film from "corte-video/Film"`.
 
 `new` creates a directory, installs the dependencies and the `corte` skill for coding agents, and writes a `Film.ts` with one animated shot. The preview redraws when you save `Film.ts` or anything it imports. Run `bun run check` to type-check your changes.
 

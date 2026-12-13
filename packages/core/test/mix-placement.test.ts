@@ -1,9 +1,9 @@
 import { describe, expect, it } from "@effect/vitest"
 import { Duration, Effect, Layer, Schema } from "effect"
 import { Easing, Film, Footage, Moment, Sound, Speech, Video } from "corte-video"
-import { soundtrack } from "../src/internal/film-sound.ts"
-import { GainSchema, panRange, PanSchema, valueAt } from "../src/internal/level.ts"
-import { mix, sampleRate } from "../src/render/soundtrack.ts"
+import { soundtrack } from "../src/audio/placements.ts"
+import { GainSchema, panRange, PanSchema, valueAt } from "../src/audio/level.ts"
+import { mix, sampleRate } from "../src/audio/soundtrack.ts"
 import { services } from "../../../tests/support.ts"
 import { stereoPcm16 } from "../../../tests/fixtures/wav.ts"
 

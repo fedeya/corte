@@ -1,12 +1,14 @@
 import * as Duration from "effect/Duration"
 import * as Schema from "effect/Schema"
 import * as Sound from "@corte/core/Sound"
+import type * as Moment from "@corte/core/Moment"
 
 // A catalog of sound effects, as `GoogleFonts` is of fonts: each one is made with `Sound.make`, from
 // corte's public API and nothing else, so any of them can be copied out and changed. Each is a
 // function of its options, and the same options give the same sound, named under `corte/` so it's
 // never a sound of yours.
 
+const readLength = Schema.decodeUnknownSync(Schema.Union([Schema.Duration, Schema.DurationFromString]))
 const sine = (cycles: number) => Math.sin(2 * Math.PI * cycles)
 const hertz = (note: number) => 440 * 2 ** ((note - 69) / 12)
 const attack = (age: number, rate: number) => Math.min(1, age * rate)
@@ -65,7 +67,8 @@ const whooshes = Sound.make("corte/whoosh", { args: { length: Schema.DurationFro
  *
  * ```ts
  * import { Effect } from "effect"
- * import { Foley, Sound } from "corte-video"
+ * import { Sound } from "corte-video"
+ * import { Foley } from "corte-video/kit"
  *
  * // Loudest on the frame the next shot cuts in.
  * export const swish = Effect.gen(function* () {
@@ -76,8 +79,8 @@ const whooshes = Sound.make("corte/whoosh", { args: { length: Schema.DurationFro
  *
  * @category air
  */
-export const whoosh = (options: { readonly length?: Duration.Input | undefined } = {}): Sound.Sound<"peak"> =>
-  whooshes({ length: Duration.fromInputUnsafe(options.length ?? "450 millis") })
+export const whoosh = (options: { readonly length?: Moment.Span | undefined } = {}): Sound.Sound<"peak"> =>
+  whooshes({ length: readLength(options.length ?? "450 millis") })
 
 const risers = Sound.make("corte/riser", { args: { length: Schema.DurationFromString } }, ({ length }) => {
   const span = Duration.toSeconds(length)
@@ -96,14 +99,15 @@ const risers = Sound.make("corte/riser", { args: { length: Schema.DurationFromSt
  *
  * @category air
  */
-export const riser = (options: { readonly length?: Duration.Input | undefined } = {}): Sound.Sound =>
-  risers({ length: Duration.fromInputUnsafe(options.length ?? "1500 millis") })
+export const riser = (options: { readonly length?: Moment.Span | undefined } = {}): Sound.Sound =>
+  risers({ length: readLength(options.length ?? "1500 millis") })
 
 /**
  * A heavy hit, for things that land: a low thump with a crack on top. Its hit is its start.
  *
  * ```ts
- * import { Foley, Sound } from "corte-video"
+ * import { Sound } from "corte-video"
+ * import { Foley } from "corte-video/kit"
  *
  * // A lighter one, a fifth up.
  * export const land = Sound.play(Foley.impact({ rate: 1.5 }))
@@ -222,7 +226,8 @@ const registers = Sound.make(
  * A cash register: the drawer's clunk, and its bell, `strikes` times, twice by default.
  *
  * ```ts
- * import { Foley, Sound } from "corte-video"
+ * import { Sound } from "corte-video"
+ * import { Foley } from "corte-video/kit"
  *
  * // Higher, and struck once.
  * export const sold = Sound.play(Foley.kaching({ rate: 1.5, strikes: 1 }))
@@ -280,14 +285,10 @@ export const sweep = (
   options: {
     readonly from?: number | undefined
     readonly to?: number | undefined
-    readonly length?: Duration.Input | undefined
+    readonly length?: Moment.Span | undefined
   } = {},
 ): Sound.Sound =>
-  sweeps({
-    from: options.from ?? 1100,
-    to: options.to ?? 0,
-    length: Duration.fromInputUnsafe(options.length ?? "700 millis"),
-  })
+  sweeps({ from: options.from ?? 1100, to: options.to ?? 0, length: readLength(options.length ?? "700 millis") })
 
 /**
  * An electric zap.

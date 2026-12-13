@@ -10,12 +10,6 @@ import { Bungee, Inter } from "./fonts.ts"
 /** The film's time now, in seconds: what goes on through every cut, as a hue turning or the trip's waves. */
 export const filmTime = (now: Video.Now): number => Moment.toSeconds(now.at)
 
-/**
- * A length of `count` frames of the film, whatever its rate: for what is counted in frames, a flash
- * of two.
- */
-export const frames = (now: Video.Now, count: number): Duration.Duration => Duration.seconds(count / now.fps)
-
 /** The moment `seconds` into a shot of the cut, to draw it there with `Video.at`. */
 export const into = (shot: Cut.Placement, fps: Moment.FrameRate, seconds: number): Video.Now =>
   Video.makeNow({

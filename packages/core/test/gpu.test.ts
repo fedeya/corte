@@ -1,12 +1,12 @@
 import { owner } from "../src/effect-ui/space.ts"
 import { shutter } from "../../../tests/space-support.ts"
-import { source as spaceSource } from "../src/internal/space-source.ts"
-import * as Gpu from "../../core/src/internal/gpu.ts"
+import { source as spaceSource } from "../src/space/source.ts"
+import * as Gpu from "../src/space/gpu.ts"
 import { expect, it } from "@effect/vitest"
 import { Effect } from "effect"
 import { Assets, type Pixels, Space, Video, VideoUI } from "corte-video"
 import { fonts, services } from "../../../tests/support.ts"
-import { PrepareId, Using, UseId } from "../src/internal/sources.ts"
+import { PrepareId, Using, UseId } from "../src/pixels/sources.ts"
 
 // The GPU is a service: what Space uses of it, typed. These tests stand others in for
 // corte's renderer, so they never open it and run on any platform: one that has nothing to draw

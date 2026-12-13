@@ -3,7 +3,7 @@ import { Effect, Layer, Result, Schema } from "effect"
 import { Assets, Deform, Film, GoogleFonts, Space, Video, VideoUI } from "corte-video"
 import { Inter, google, services, skiaOver, withCache } from "../../../tests/support.ts"
 import { spaceReady } from "../../../tests/space-support.ts"
-import * as Inspect from "../src/render/inspect.ts"
+import * as Inspect from "../src/layout/inspect.ts"
 import * as Metrics from "../src/text/metrics.ts"
 
 const camera: Space.Camera = { position: [0, 0, 6], projection: { kind: "orthographic", height: 3 } }

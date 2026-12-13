@@ -1,5 +1,6 @@
 import { Duration, Effect } from "effect"
-import { Film, Foley, Futz, Moment, Sound, Speech, Tempo } from "corte-video"
+import { Film, Moment, Sound, Speech, Tempo } from "corte-video"
+import { Foley, Futz } from "corte-video/kit"
 import { blooms, demoscene, hearse, jammed, today } from "./score.ts"
 
 // Who says what, and what everything sounds like, era by era. The narrator is Kokoro; the film's own

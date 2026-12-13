@@ -1,11 +1,11 @@
 import { spaceReady } from "../../../tests/space-support.ts"
-import { source as spaceSource } from "../src/internal/space-source.ts"
-import { PrepareId, Using, UseId } from "../src/internal/sources.ts"
+import { source as spaceSource } from "../src/space/source.ts"
+import { PrepareId, Using, UseId } from "../src/pixels/sources.ts"
 import { expect, it } from "@effect/vitest"
 import { Effect, Result, Schema } from "effect"
 import { Deform, Pixels, Space, Video, VideoUI } from "corte-video"
 import { fonts, services, skia } from "../../../tests/support.ts"
-import * as Inspect from "../src/render/inspect.ts"
+import * as Inspect from "../src/layout/inspect.ts"
 
 const size = { columns: 1, rows: 1 }
 const sheet = Result.getOrThrow(Deform.grid(size, ({ u, v }) => ({ across: u, down: v + u * v, depth: u * v })))

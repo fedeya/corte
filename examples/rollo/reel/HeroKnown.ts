@@ -1,5 +1,5 @@
 import { Film, Video } from "corte-video"
-import { Dust, font, type Format, fps, onTwos, Printed, Picture, wide } from "../look.ts"
+import { Dust, type Format, onTwos, Printed, Picture, reel } from "../look.ts"
 import { Crowned, cues, Flat, Shadow, Stage } from "../stage.ts"
 import { Boards, Curtains, Spotlight } from "../typewriter.ts"
 import { heroClac } from "./Hero.ts"
@@ -9,9 +9,9 @@ import { heroClac } from "./Hero.ts"
 // chuckling on twos, the house lights a little down. Two seconds that loop.
 //
 //   bun run corte render examples/rollo/reel/HeroKnown.ts --output examples/rollo/out/reel/hero-known.mp4
-//   bun run corte render examples/rollo/reel/tall/HeroKnown.ts --output examples/rollo/out/tall/hero-known.mp4
+//   bun run corte render examples/rollo/reel/HeroKnown.ts --input examples/rollo/reel/tall.json --output examples/rollo/out/tall/hero-known.mp4
 
-export const heroKnown = (f: Format) => {
+const heroKnown = (f: Format) => {
   const clac = heroClac(f)
   const Known = Video.view({
     name: "Known",
@@ -38,11 +38,7 @@ export const heroKnown = (f: Format) => {
       )
     },
   })
-  return Film.make({
-    video: { width: f.width, height: f.height, fps },
-    defaultFont: font.sign,
-    timeline: () => Film.shot(Known, cues([]), { length: "2 seconds" }),
-  })
+  return Film.shot(Known, cues([]), { length: "2 seconds" })
 }
 
-export default heroKnown(wide).pipe(Film.entry)
+export default reel(heroKnown).pipe(Film.entry)

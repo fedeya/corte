@@ -12,7 +12,8 @@ import { films as agentFilms, changes, printouts } from "./src/agents.ts"
 import { unmarked } from "./src/printout.ts"
 import { hero, install, tabs } from "./src/features.ts"
 import { GuideFrontmatter, GuideIslands } from "./src/markdown.ts"
-import { type FontCatalog, FontFamily, importsOf, Module, plainText, ReferenceJson } from "./src/reference.ts"
+import { familiesOf } from "./src/font-families.ts"
+import { type FontCatalog, importsOf, Module, ReferenceJson } from "./src/reference.ts"
 import { snippets } from "./src/snippets.ts"
 
 // The guides and the API reference as modules the pages load one at a time, each with its code
@@ -36,12 +37,6 @@ export class HighlightError extends Data.TaggedError("HighlightError")<{
   readonly message: string
 }> {}
 
-/** A GoogleFonts family whose TSDoc isn't in the shape `scripts/google-fonts.ts` writes. */
-export class FontFamilyError extends Data.TaggedError("FontFamilyError")<{
-  readonly family: string
-  readonly message: string
-}> {}
-
 /** A guide's Markdown that the site's parser refuses. */
 export class GuideError extends Data.TaggedError("GuideError")<{
   readonly file: string
@@ -54,6 +49,8 @@ interface Options {
   readonly content: string
   /** The API reference `scripts/api.ts` writes, from the project's root. */
   readonly reference: string
+  /** Structured family metadata written with the Google Fonts module. */
+  readonly fontFamilies: string
   /** The Features and For agents pages' films, from the project's root: Hello.ts, `examples/` and `agents/`. */
   readonly features: string
 }
@@ -256,44 +253,18 @@ const exportDefault = (value: unknown) => `export default ${JSON.stringify(value
 const exportConst = (name: string, value: unknown) => `export const ${name} = ${JSON.stringify(value)}\n`
 
 /**
- * A family's TSDoc as `scripts/google-fonts.ts` writes it: `Lora, serif, by Cyreal: weights 400,
- * 500; italic 400, 500.`
- */
-const familyDoc = /^(.+?), ([a-z ]+?)(?:, by (.+))?: weights ([0-9, ]*)(?:; italic ([0-9, ]+))?\.$/
-
-const weightsIn = (list: string | undefined) =>
-  (list ?? "")
-    .split(",")
-    .map((weight) => weight.trim())
-    .filter((weight) => weight !== "")
-    .map(Number)
-
-/**
  * A module as its page shows it: GoogleFonts with its families out of its categories, in the table
  * they make, and any other module as it is.
  */
-const catalogued = Effect.fnUntraced(function* (module: Module) {
+const catalogued = Effect.fnUntraced(function* (module: Module, file: string, watch: (file: string) => void) {
   const category =
     module.slug === "googlefonts" ? module.categories.find(({ name }) => name === "constructors") : undefined
   if (category === undefined) return { module, catalog: undefined }
-  const families = yield* Effect.forEach(category.entries, (entry) =>
-    Effect.gen(function* () {
-      const doc = plainText(entry.doc)
-      const match = familyDoc.exec(doc)
-      if (match === null) {
-        return yield* new FontFamilyError({
-          family: entry.name,
-          message: `GoogleFonts.${entry.name}'s TSDoc isn't "Family, style, by designers: weights …; italic …." but "${doc}": change the table in content.ts with scripts/google-fonts.ts.`,
-        })
-      }
-      return yield* Schema.decodeUnknownEffect(FontFamily)({
-        name: entry.name,
-        style: match[2],
-        designers: match[3]?.split(", ") ?? [],
-        weights: weightsIn(match[4]),
-        italic: weightsIn(match[5]),
-      })
-    }),
+  watch(file)
+  const fs = yield* FileSystem.FileSystem
+  const families = yield* familiesOf(
+    yield* fs.readFileString(file),
+    category.entries.map((entry) => entry.name),
   )
   const { name, signature } = category.entries.find((entry) => entry.name === "Inter") ??
     category.entries[0] ?? { name: "", signature: "" }
@@ -394,13 +365,13 @@ export const content = (options: Options): Plugin => {
       }
       const found = modules.find((entry) => entry.slug === name.slice("reference/".length))
       if (found === undefined) return undefined
-      const { module, catalog } = yield* catalogued(found)
+      const { module, catalog } = yield* catalogued(found, path.resolve(root, options.fontFamilies), watch)
       const encoded = encodeModule(module)
-      const imports = importsOf(module.name)
+      const imports = importsOf(module)
       const code = [
         ...codeBlocks(encoded),
         { code: imports.named, language: "ts" },
-        { code: imports.path, language: "ts" },
+        ...(imports.path === undefined ? [] : [{ code: imports.path, language: "ts" }]),
         ...module.categories.flatMap(({ entries }) =>
           entries.map(({ signature }) => ({ code: signature, language: "ts" })),
         ),

@@ -1,8 +1,8 @@
 import * as Component from "effect/ui/Component"
 import * as Schema from "effect/Schema"
-import * as Rate from "../internal/rate.ts"
+import * as Rate from "../time/rate.ts"
 import * as MomentValue from "../moment.ts"
-import { Now } from "../internal/clock.ts"
+import { Now } from "../time/clock.ts"
 
 /**
  * The moment of the stretch a component is in: `reads: { time: Video.Time }`, then `h.reads.time`.

@@ -3,7 +3,7 @@ import { Option, Schema } from "effect"
 import { Bungee } from "./fonts.ts"
 import { mill } from "./act1.ts"
 import { Fractal } from "./fractal.ts"
-import { beatNow, filmTime, frames, full, into, PampaView, pulse, TripView, Vignette } from "./look.ts"
+import { beatNow, filmTime, full, into, PampaView, pulse, TripView, Vignette } from "./look.ts"
 import { Tele } from "./tele.ts"
 import { avance } from "./timeline.ts"
 import { acidSky, Bit, Manada, Muuu } from "./trip.ts"
@@ -243,7 +243,7 @@ export const Turbina = Video.view({
       h.rect
         .style({
           fill: "#FFFFFF",
-          opacity: Math.max(whiting, Video.within(now, { start: drop, length: frames(now, 2) }) ? 0.9 : 0),
+          opacity: Math.max(whiting, Video.within(now, { start: drop, length: "2 frames" }) ? 0.9 : 0),
         })
         .geometry(full),
     )

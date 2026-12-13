@@ -38,7 +38,7 @@ export default Film.entry(
 )
 ```
 
-- One value is one face. A weight or an italic is its own value: `GoogleFonts.Lora({ weight: 500, style: "italic" })`. A weight the family doesn't have doesn't compile.
+- One value is one face. A weight or an italic is its own value: `GoogleFonts.Lora({ weight: 500, style: "italic" })`. The generated `GoogleFonts` functions reject weights and styles the family lacks at compile time.
 - A label, span or `Text.layout` loads its own face on demand. In `Film.make`, `defaultFont` sets unstyled text. Omit it for Inter. If Inter cannot download, the first fallback becomes the default. If a character is missing, corte tries the default face and then `fallbackFonts` in order. A face chosen by another label never changes this order.
 - Google fonts download once into corte's cache (`$CORTE_CACHE`, or `~/.cache/corte`) and work offline after that.
 - `Assets.font(name, url)` reads a TTF, OTF, WOFF or WOFF2. The name is yours: it's what the film and an imported SVG's `font-family` call the face. A collection of faces (`.ttc`, `.otc`) needs the one you want, by its full or PostScript name, as CSS's `local()` names one: `Assets.font("Kanji", url, { face: "Noto Sans CJK JP Bold" })`.
@@ -82,6 +82,59 @@ export const Headline = Video.view({
 ```
 
 ## Moving letters and words
+
+Kit's [Typography recipes](https://github.com/fedeya/corte/blob/main/packages/kit/src/typography.ts) include three animated labels.
+Place and style them like `h.label`. Here the first word starts immediately. The rest share one second, however many you write.
+
+```ts
+import { Duration } from "effect"
+import { Video } from "corte-video"
+import { Typography } from "corte-video/kit"
+
+export const Opening = Video.view({
+  name: "Opening",
+  reads: { time: Video.Time },
+  view: (h) =>
+    Typography.Rise(h, {
+      time: h.reads.time,
+      text: "Meet me by the river",
+      at: (_, index, count) => Duration.seconds(index / Math.max(1, count - 1)),
+    }).geometry({ align: "center" }).style({ fontSize: 72, fill: "#FFF0CA" }),
+})
+```
+
+For a steady rhythm use `stagger: "150 millis"` or `stagger: "2 frames"` in place of `at`. Give `Rise` a [layout](#text-as-a-layout) and `by: "line"` to follow the actual line breaks, or `by: "cluster"` to keep a ligature together.
+`Typography.Typewriter` reveals a string one grapheme at a time, or a layout one cluster at a time.
+When timing comes from the film, pass `cues` with each piece of text and its `start`.
+For a lyric use `Typography.Highlight` with a `fill` and give each cue an `end` too.
+Include the spaces and punctuation in your cues, even when the same word comes twice.
+
+### Turn a title into another title or a shape
+
+Give `Typography.Rearrange` two [layouts](#text-as-a-layout). Each occurrence of a shared letter moves to its counterpart, keeping accents and ligatures together as the font shaped them. Other letters fade. Use `Typography.ParticleMorph` to break the ink into dots. Either end can be a filled `Path.Region`.
+
+```ts
+import { Result, Schema } from "effect"
+import { Animation, Path, Text, Video } from "corte-video"
+import { Typography } from "corte-video/kit"
+
+const diamond = Schema.decodeSync(Path.Region)("M0 -100 L80 0 L0 100 L-80 0 Z")
+
+export const Mark = Video.view({
+  name: "Mark",
+  reads: { time: Video.Time, fonts: Video.Fonts },
+  view: (h) => {
+    const from = Result.getOrThrow(Text.layout("GEMA", { fonts: h.reads.fonts, fontSize: 160 }))
+    const progress = Animation.progress(h.reads.time, { start: "1 second", length: "2 seconds" })
+    return Typography.ParticleMorph(h, { from, to: diamond, progress, spacing: 3, fill: "#FFE7B0" })
+      .geometry({ align: "center" })
+  },
+})
+```
+
+Both recipes center the drawings in a group as wide as the wider one and as tall as the taller one. Reverse the flight with `1 - progress`. Smaller `spacing` captures finer strokes and draws more dots. See [Anagrama](https://github.com/fedeya/corte/blob/main/examples/kit/Anagrama.ts) for moving letters and [Luna](https://github.com/fedeya/corte/blob/main/examples/kit/Luna.ts) for a round trip.
+
+### Moving spans yourself
 
 A span takes `translate`, `transform` and `blur` as a node does, and they move what it draws from where layout put it. The label is laid out and shaped once, as a whole: its lines, its size and the text around a moving span stay where they are, and the kerning between spans stays. Split a title into a span per word or per letter to move each on its own. Split it with `Intl.Segmenter`, which keeps an accented letter or an emoji whole where `[...text]` cuts it in two, and with `{ granularity: "word" }` gives words. A ligature that joins letters of two spans, as "ffi" in an italic, is drawn with the first, as a browser draws it; to move each glyph on its own in a font with ligatures, split by the clusters of `Text.layout` below, which are what's drawn. A span turns and scales about the middle of its own box; `origin` picks another point. Motion comes after layout, so it never moves a line break: a span that wraps is still one box, the box of all its lines, and moves and turns as a whole. To move each line on its own, give each line a span of its own; to keep two words on one line, join them with a no-break space, `"Effect\u00A0UI"`.
 
@@ -222,6 +275,27 @@ export const Hero = Video.view({
           ),
         ),
       ),
+})
+```
+
+Choose one layout per group or layer. You can call it again to change an option, as in `.grid({ columns: 3 }).grid({ gap: 12 })`. To combine layouts, nest groups as the row of tags sits inside the column above. Calling `.overlap()` explicitly also counts as a choice.
+
+To change direction with the frame, start both layouts from the same group. This score puts the teams side by side in a wide frame and one above the other in a tall one.
+
+```ts
+import { Video } from "corte-video"
+
+export const Score = Video.view({
+  name: "Score",
+  reads: { size: Video.Size },
+  view: (h) => {
+    const { width, height } = h.reads.size
+    const board = h.group.geometry({ align: "center" })
+    const spacing = { gap: 24, padding: 32 }
+    const teams = width > height ? board.row(spacing) : board.column(spacing)
+    const team = h.label.style({ fontSize: 48, fill: "#FFFAED" })
+    return teams.children(team.children("Home 2"), team.children("Away 1"))
+  },
 })
 ```
 

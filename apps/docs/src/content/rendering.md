@@ -30,7 +30,17 @@ Every command takes `--json` and then prints one JSON object on stdout: `ok` and
 
 In `corte timeline Film.ts --json`, each shot has a `startFrame` and an exclusive `endFrame`, just like sounds and overlays. To collect the last frame of each shot for a contact sheet, use `shots[].endFrame - 1`. At 10 fps a cut at 1.05 seconds gives the outgoing shot `endFrame: 10` and the incoming shot `startFrame: 10`. A fade can blend both pictures across that cut.
 
-Positions take a frame (`--at 45`), seconds (`--at 1.5s`) or a timecode (`--at 00:00:01:15`). `--range 4s:16s` renders part of a film, and `--silent` leaves the sound out. `--loudness -14` delivers the sound at that integrated loudness, in LUFS: −14 as video platforms play it, −16 for podcasts, −23 for broadcast. The whole mix is turned by one gain before its limiter, measured over the whole film, so a `--shot` sounds as it does in the film; it's turned up no further than where the limiter would pull the peaks down more than 3 dB, and `corte listen --loudness -14` says how far short that leaves it. `--nest <name>` works on one of the film's nests on its own.
+Positions take a frame (`--at 45`), seconds (`--at 1.5s`) or a timecode (`--at 00:00:01:15`). `--range 4s:16s` renders part of a film, and `--silent` leaves the sound out. `--nest <name>` works on one of the film's nests on its own.
+
+### Checking the exported audio
+
+`--loudness -14` sets a target for the whole mix in LUFS. Common targets include −14 for video, −16 for podcasts and −23 for broadcast. The mix stops gaining volume when the limiter would need to reduce peaks by more than 3 dB. A shot or range keeps the whole film's mix gain. Use `corte listen Film.ts --loudness -14` to measure the mix before encoding, or export it as a WAV.
+
+When the limiter holds the mix below its target, the warning names the strongest contributor at the peak, its frame and its level in dBFS before limiting. A shared group or insert can be the source. Check its gain at that frame and measure again. Warnings use whole-film frames, even when a peak just outside a selection affects it. Line times in `Movie.listen` stay relative to the selection.
+
+AAC and Opus can raise peaks. Even without a loudness target, `corte render` measures the encoded track and, if it exceeds −1 dBTP, lowers the gain and encodes the audio again from the original mix. Each selection gets its own peak check. After three unsuccessful corrections the render fails and leaves any existing movie in place.
+
+`corte render --json` and `Movie.render` report the final track in `audio`. Check `loudness` (LUFS), `truePeak` (dBTP) and `attenuationDb` (how much the encoder check turned the mix down). A level below the loudness gate or a silent peak reads as `null`. A movie without an audio track omits `audio`. For a whole film with a target, `audio.target.loudness` gives the requested level and `audio.target.warning` explains a difference greater than 0.5 LU or an unmeasurable level. If the first encode needed attenuation, a missed-target warning also gives the time of that encoded peak. Use `corte listen out/film.mp4` to check the file later. Its peak warnings point to the decoded track, where the highest peak can fall on a different frame.
 
 ### corte check
 
@@ -44,7 +54,7 @@ It also warns of what a group places past its box or holds past its room, of tex
 
 ### Faster renders
 
-`render` draws one frame per core at a time; `--concurrency` changes that. The output is the same either way.
+`render` chooses parallelism from the CPU count, available memory at the start of the render and frame size. Incremental renders allow extra space for the pixels being compressed for the cache. The estimate covers frame buffers. Assets, effects, encoders and the runtime also use memory, so the process can use more. Under `--json`, `concurrency` reports the frame parallelism budget per process. Use `--concurrency` (1–64) to override it. Changing the frame budget can change how many pieces are encoded at once. The CPU count determines the threads per piece.
 
 Each render says where its time went. At a terminal, its card has a row for each shot, with how fast its frames came, a bar of what one cost to build (magenta) and to rasterize (cyan) and how many cores it kept busy, then the slowest frames, the CPU and the memory. Under `--json`, `scenes` gives each shot's `frames`, `fps`, `sceneMsPerFrame` and `rasterMsPerFrame`, `coresBusy` and `rssMiB`, and `slowestFrames` the costliest frames, each with its `frame` and `scene`, for `corte frame --at` to look at. `cpuSeconds`, `coresBusy` of `cores` and `peakRssMiB` describe the whole render. `drawnOn` identifies the Skia device by `kind`, with `name`, `api` and a `software` flag for a GPU or `reason` and `detail` for the CPU.
 
@@ -52,6 +62,7 @@ Each render says where its time went. At a terminal, its card has a row for each
 {
   "cpuSeconds": 73.398,
   "cores": 18,
+  "concurrency": 8,
   "coresBusy": 1.1,
   "peakRssMiB": 1797.5,
   "shots": [
@@ -191,7 +202,7 @@ const program = Effect.gen(function* () {
 BunRuntime.runMain(program)
 ```
 
-`Movie.open` loads a local module with a default `Film.entry`. It decodes the same JSON as `--input`. Use `Film.nestOf` to choose a nest. With Skia each process can reopen the file, check the edit and run its own scene code. Keep the module and its inputs stable for the render. A film prepared in memory or with `Film.provide` keeps its functions and services in the original process and splits encoding. A GIF uses one process. `concurrency` sets frames in flight per process. The default divides up to 16 cores among the processes.
+`Movie.open` loads a local module with a default `Film.entry`. It decodes the same JSON as `--input`. Use `Film.nestOf` to choose a nest. With Skia each process can reopen the file, check the edit and run its own scene code. Keep the module and its inputs stable for the render. A film prepared in memory or with `Film.provide` keeps its functions and services in the original process and splits encoding. A GIF uses one process. `concurrency` sets the parallelism budget per process. The default shares a budget of up to 16 cores across the processes, reduced for large frames and memory pressure. Each process gets at least one slot.
 
 `incremental` uses the same cache as the command. A custom rasterizer needs a `Rasterizer.Device` with a cache key that identifies its output. For each completed frame `Drawn.origin` is `"drawn"`, `"frame"` for cached pixels, or `"segment"` for an encoded stretch. `Written` reports `processes`, `sceneProcesses` and, when enabled, `incremental.stats` and the space kept in `incremental.kept`.
 
@@ -211,7 +222,58 @@ export const render = <E>(prepared: Film.Prepared<E>) =>
 
 `Movie.frames` gives a film's frames as pixels, in order, for a program that wants to look at them or send them elsewhere; `Movie.write` writes a movie from frames of pixels a program has, whatever drew them.
 
-For one frame, ask the `Rasterizer` for a canvas and draw the scene at that frame:
+Use `Movie.check` to run the same checks as `corte check` from a test. A title might only overflow
+for a few frames. Check the whole shot, then inspect the first frame where it happened.
+
+```ts
+import { Effect } from "effect"
+import { Film, Movie } from "corte-video"
+
+export const checkIntro = Effect.fn(function* <E>(prepared: Film.Prepared<E>) {
+  const report = yield* Movie.check(prepared, { shot: "Intro", safeArea: 0.05 })
+  const title = report.errors.find((error) => error.code === "text_overflow")
+  const frame = title === undefined ? undefined : yield* Movie.inspect(prepared, title.firstFrame)
+  return { report, frame }
+})
+```
+
+Use `Movie.check(prepared)` for the entire film. A `span` starts relative to the selected shot,
+or to the film when there is no `shot`. The report gives the checked span in film frames.
+A test can assert that `report.errors` is empty and check `report.warnings` separately.
+An invalid selection or margin fails the Effect. A frame that fails to build appears in
+`errors` with its cause, and the check continues.
+
+Each finding gives the first and last affected frames, inclusive. Its `frames` count skips gaps.
+For footage in a nested film, use `warning.local.firstFrame` with the film returned by
+`yield* Film.nestOf(prepared, warning.nest)`. The outer film may play that clip more than once.
+
+Use `Movie.inspect` to test a frame without drawing pixels. Give a label an id with
+`h.label.id("title")` and find it even if its position in the tree changes.
+
+```ts
+import { Effect } from "effect"
+import { Film, Movie } from "corte-video"
+
+export const checkTitle = Effect.fn(function* <E>(prepared: Film.Prepared<E>) {
+  const frame = yield* Movie.inspect(prepared, Film.FrameIndex.make(30))
+  const title = frame.layout.find((node) => node.id === "title" && node.texture === undefined)
+  return {
+    errors: frame.errors,
+    fitsWidth: title?.text?.fits === true,
+    cut: frame.findings.some((finding) => finding.node === title?.node && finding.kind === "cut"),
+  }
+})
+```
+
+A line can fit its width even when `maxLines` cut the next one. Text on a path has no line width to check.
+For a clipped drawing, compare `place` (where layout put it before its own transforms) with `box`
+(what it covers after transforms and clips). Each entry in `frame.views` groups the painted bounds
+of one view instance, including strokes and shadows. Boxes inside textures use the texture's coordinates.
+
+A frame outside the film or a scene that fails to build fails the Effect. Layout errors come back
+with the frame so you can examine them together, along with any nodes that could be laid out.
+
+To draw one frame, ask the `Rasterizer` for a canvas and draw the scene at that frame:
 
 ```ts
 import { Effect } from "effect"
@@ -228,7 +290,7 @@ export const png = Effect.fn(function* <E>(prepared: Film.Prepared<E>, frame: nu
 - `Movie.join` joins parts rendered separately without re-encoding them, with a soundtrack under them. It's what `--processes` does.
 - `Movie.listen` is `corte listen` from a program.
 
-Every module is a namespace of `corte-video` and also its own entry point: `import { Movie } from "corte-video"` and `import * as Movie from "corte-video/Movie"` are the same module.
+Each root namespace has a direct entry point. `import { Movie } from "corte-video"` and `import * as Movie from "corte-video/Movie"` give you the same module. Import recipe catalogs together with `import { Foley, Futz, Look, Typography } from "corte-video/kit"`.
 
 ## Errors
 

@@ -4,8 +4,8 @@ import * as BunServices from "@effect/platform-bun/BunServices"
 import { Console, Effect, Schema } from "effect"
 import { FetchHttpClient } from "effect/http"
 import { Film, Footage, Sound, Video } from "corte-video"
-import { soundtrack } from "../packages/core/src/internal/film-sound.ts"
-import { sampleRate } from "../packages/core/src/render/soundtrack.ts"
+import { soundtrack } from "../packages/core/src/audio/placements.ts"
+import { sampleRate } from "../packages/core/src/audio/soundtrack.ts"
 
 // What a nest's sound costs a film, against the same sounds played in the film itself: the clips
 // the mix is given, built for two long recordings, music and ambience. A nest is mixed only where

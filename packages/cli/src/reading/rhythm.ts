@@ -214,6 +214,7 @@ export interface Measured {
   readonly range: number
   /** True peak, in dBTP: −100 for silence. */
   readonly truePeak: number
+  readonly peakFrame: number
   /** The frames its onsets fall in. */
   readonly onsets: ReadonlyArray<number>
   /** Momentary and short-term loudness every 100 ms, from 0.1 s: the 400 ms and 3 s before each. */
@@ -351,6 +352,7 @@ const clipping = 10 ** (-0.1 / 20)
 /** The sound measured: its loudness, every 100 ms and whole, its range and peak, and its onsets. */
 export const hear = (sound: Sound, fps: number): Measured => {
   const weighted = sound.map(Meter.kWeighted)
+  const levels = Meter.measure(sound, weighted)
   const length = sound[0]?.length ?? 0
   // The power of each 100 ms, summed over the channels.
   const hops = Float64Array.from({ length: Math.ceil(length / hop) }, (_, at) => {
@@ -374,9 +376,10 @@ export const hear = (sound: Sound, fps: number): Measured => {
   const gate = Meter.lufs(mean(heard.map((value) => 10 ** ((value + 0.691) / 10)))) - 20
   const kept = heard.filter((value) => value > gate)
   return {
-    loudness: Math.max(-70, Meter.integrated(weighted)),
+    loudness: Math.max(-70, levels.loudness),
     range: kept.length < 2 ? 0 : quantile(kept, 0.95) - quantile(kept, 0.1),
-    truePeak: Math.max(-100, Meter.truePeak(sound)),
+    truePeak: Math.max(-100, levels.truePeak),
+    peakFrame: Math.floor(levels.peakSeconds * fps),
     onsets: Listening.onsetsOf(sound).map((seconds) => Math.floor(seconds * fps + 1e-6)),
     momentary,
     shortTerm,
@@ -732,11 +735,11 @@ export const report = (plan: Plan, picture: Picture, sound: Sound | undefined): 
         `CLIP samples at full scale in ${clips.length} stretch${clips.length === 1 ? "" : "es"} of 100 ms, the first at ${at(frame, fps)}`,
       )
     }
-    if (heard.truePeak > -1) {
+    if (heard.truePeak > Meter.peakLimit) {
       flag(
         "true_peak",
-        0,
-        `TRUE PEAK ${heard.truePeak.toFixed(1)} dBTP, over −1: deliver with corte render --loudness -14, which holds it under`,
+        Math.min(heard.peakFrame, frames - 1),
+        `TRUE PEAK ${heard.truePeak.toFixed(1)} dBTP, over −1. Lower the loudest sounds and check the encoded track again`,
       )
     }
     // How the picture follows the sound: motion against onsets, frame by frame, at lags of up to half a second.

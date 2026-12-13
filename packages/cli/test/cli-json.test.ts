@@ -1,4 +1,4 @@
-import * as Gpu from "../../core/src/internal/gpu.ts"
+import * as Gpu from "../../core/src/space/gpu.ts"
 import { fileURLToPath } from "node:url"
 import { describe, expect, it } from "@effect/vitest"
 import { Cause, Effect, Exit, FileSystem, Option, Path, Schema, Stream, Terminal } from "effect"
@@ -16,7 +16,7 @@ import { nativePlatform } from "../../core/src/internal/native.ts"
 import { services } from "../../../tests/support.ts"
 
 const cli = fileURLToPath(new URL("../src/cli.ts", import.meta.url))
-const png = fileURLToPath(new URL("../../core/src/internal/png.ts", import.meta.url))
+const png = fileURLToPath(new URL("../../core/src/assets/png.ts", import.meta.url))
 
 // Each describe's tests run at once, each in its own folder and process, and on CI's four cores they
 // wait on each other: a minute each, not the default 5 s.
@@ -764,12 +764,16 @@ describe.concurrent("the CLI answers in JSON", { timeout: 60_000 }, () => {
         expect(film.code).toBe(0)
         expect(film.answer).toMatchObject({
           video: { width: 40, height: 20, fps: 10, durationInFrames: 30 },
+          sounds: [
+            { source: "tone", nest: "inset #0", startFrame: 20, endFrame: 25, startSeconds: 2, endSeconds: 2.5 },
+          ],
           nests: [{ name: "inset", width: 20, height: 20, durationInFrames: 15, seconds: 1.5, shots: ["Red", "Blue"] }],
         })
         const nest = yield* corte(root, ["timeline", "packages/cli/test/fixtures/nest.ts", "--nest", "inset", "--json"])
         expect(nest.code).toBe(0)
         expect(nest.answer).toMatchObject({
           video: { width: 20, height: 20, fps: 10, durationInFrames: 15 },
+          sounds: [{ source: "tone", startFrame: 10, endFrame: 13, startSeconds: 1, endSeconds: 1.25 }],
           shots: [
             { key: "Red", startFrame: 0, endFrame: 10, durationInFrames: 10 },
             { key: "Blue", startFrame: 10, endFrame: 15, durationInFrames: 5 },
@@ -1035,7 +1039,17 @@ describe.concurrent("the CLI answers in JSON", { timeout: 60_000 }, () => {
         expect([size.getUint32(16), size.getUint32(20)]).toEqual([76 * 7, 36 * 7])
         // Through a fade and an overlay, as a film composes them: each shot's view, and the badge over the second.
         const fade = yield* corte(root, ["inspect", "packages/cli/test/fixtures/film.ts", "--at", "9", "--json"])
-        expect(fade.answer).toMatchObject({ views: [{ view: "Red" }, { view: "Blue" }, { view: "Badge" }] })
+        expect(fade.answer).toMatchObject({
+          frame: 9,
+          time: 0.9,
+          scene: { width: 40, height: 20 },
+          layout: expect.arrayContaining([
+            expect.objectContaining({ kind: "Rect", box: { left: 0, top: 0, right: 40, bottom: 20 } }),
+          ]),
+          views: [{ view: "Red" }, { view: "Blue" }, { view: "Badge" }],
+        })
+        expect(fade.answer).not.toHaveProperty("errors")
+        expect(fade.answer).not.toHaveProperty("views.0.instance")
         // A view the frame doesn't draw names those it does.
         const foot = yield* shot("5", "--focus", "Hand,Foot")
         expect(foot.code).not.toBe(0)

@@ -1,9 +1,9 @@
 import { expect, it } from "@effect/vitest"
 import { Effect, Schema } from "effect"
 import { Path, Pixels, Scene, Video, VideoUI } from "corte-video"
-import * as SvgPath from "../src/internal/path-data.ts"
-import * as Layout from "../src/render/layout.ts"
-import * as Inspect from "../src/render/inspect.ts"
+import * as SvgPath from "@corte/shapes/SvgPath"
+import * as Layout from "../src/layout/layout.ts"
+import * as Inspect from "../src/layout/inspect.ts"
 import * as Metrics from "../src/text/metrics.ts"
 import { skia, services } from "../../../tests/support.ts"
 
@@ -317,12 +317,13 @@ it.effect("keeps each gap axis through layout revisions and lets it be unset", (
       props: Schema.Struct({ revision: Schema.Literals(["vertical", "column", "unset", "number"]) }),
       view: (h) => {
         const { revision } = h.props
-        const row = h.group.row({ wrap: true, gap: { x: 16, y: 24 } })
+        const gap = { x: 16, y: 24 }
+        const row = h.group.row({ wrap: true, gap })
         const layout =
           revision === "vertical"
             ? row.row({ gap: { y: 32 } })
             : revision === "column"
-              ? row.column()
+              ? h.group.column({ gap })
               : revision === "unset"
                 ? row.row({ gap: { x: undefined } })
                 : row.row({ gap: 12 }).row({ gap: { x: 8 } })

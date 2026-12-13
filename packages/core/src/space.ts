@@ -1,18 +1,18 @@
+import type * as Grid from "@corte/shapes/Grid"
+import { PlaneShape, SolidShape, Positive, NonNegative, Vector } from "@corte/shapes/Solids"
 import * as Deform from "./deform.ts"
-import type * as Assets from "./render/assets.ts"
-import { spatialTextures } from "./effect-ui/elements.ts"
-import * as Copies from "./internal/instances.ts"
-import type * as Effect from "effect/Effect"
+import type * as Assets from "./assets/assets.ts"
+import * as Copies from "./scene/instances.ts"
+import * as Effect from "effect/Effect"
 import type * as FileSystem from "effect/FileSystem"
 import type * as Path from "effect/Path"
 import * as Result from "effect/Result"
 import * as Schema from "effect/Schema"
-import type { SpaceError } from "./internal/space-errors.ts"
-import * as Spatial from "./effect-ui/space.ts"
-import { load, source } from "./internal/space-source.ts"
-import * as M from "./internal/space-math.ts"
-import { materialOver, runsOf, surfaceOf } from "./internal/space-surfaces.ts"
-import { Color as Tint, Opaque as Color } from "./internal/color.ts"
+import { MeshUnreadableError, SpaceError } from "./space/errors.ts"
+import type * as Spatial from "./effect-ui/space.ts"
+import * as M from "./space/math.ts"
+import { materialOver, runsOf, surfaceOf } from "./space/surfaces.ts"
+import { Color as Tint, Opaque as Color } from "./scene/color.ts"
 
 // 3D as a source of pixels: meshes made in TypeScript, a world of them described per frame as
 // data, drawn on the GPU by a renderer corte ships for each platform, light, shadows and all.
@@ -361,9 +361,15 @@ export {
   TextureSizeError,
   TextureUnreadableError,
   UnknownMeshFormatError,
-} from "./internal/space-errors.ts"
-export { Plane } from "./internal/deformation.ts"
-export { FfmpegUnavailableError } from "./internal/ffmpeg.ts"
+} from "./space/errors.ts"
+/**
+ * A rectangular mesh whose vertices follow a deformation grid in row order.
+ * Construct one with `Space.plane`. A copy with edited buffers is a plain mesh.
+ *
+ * @category meshes
+ */
+export type Plane = Grid.Plane
+export { FfmpegUnavailableError } from "./assets/ffmpeg.ts"
 
 /**
  * A mesh in a file, read on first use: OBJ, glTF or GLB, by its extension.
@@ -408,7 +414,12 @@ export const file = (path: string | URL, options: { readonly size?: number | und
  *
  * @category mesh files
  */
-export const read = (file: MeshFile): Effect.Effect<Mesh, SpaceError, FileSystem.FileSystem | Path.Path> => load(file)
+export const read = (file: MeshFile): Effect.Effect<Mesh, SpaceError, FileSystem.FileSystem | Path.Path> =>
+  // Load the mesh decoders only when a film reads a file.
+  Effect.tryPromise({
+    try: () => import("./space/mesh-files.ts"),
+    catch: (cause) => new SpaceError({ reason: new MeshUnreadableError({ path: String(file.path), cause }) }),
+  }).pipe(Effect.flatMap((files) => files.load(file)))
 
 // Textures: pictures painted over meshes by their texture coordinates.
 
@@ -456,91 +467,7 @@ export interface Panorama {
 
 // The world: a camera, a light and the things in it, as data a frame holds.
 
-const Vector = Schema.Tuple([Schema.Finite, Schema.Finite, Schema.Finite])
-const Positive = Schema.Finite.check(Schema.isGreaterThan(0))
-const NonNegative = Schema.Finite.check(Schema.isGreaterThanOrEqualTo(0))
 const Share = Schema.Finite.check(Schema.isBetween({ minimum: 0, maximum: 1 }))
-
-const Pair = Schema.Tuple([Schema.Finite, Schema.Finite])
-const Polygon = Schema.Array(Pair).check(Schema.isMinLength(3))
-const Segments = Schema.Int.check(Schema.isGreaterThanOrEqualTo(3))
-const pathFields = {
-  points: Schema.Array(Vector).check(Schema.isMinLength(2)),
-  up: Schema.optionalKey(Vector),
-  repeat: Schema.optionalKey(Pair),
-}
-const loop = { closed: Schema.Literal(true), caps: Schema.optionalKey(Schema.Never) }
-const open = { closed: Schema.optionalKey(Schema.Literal(false)), caps: Schema.optionalKey(Schema.Boolean) }
-const tube = { ...pathFields, radius: Schema.optionalKey(NonNegative), segments: Schema.optionalKey(Segments) }
-const sweep = { ...pathFields, shape: Polygon, scale: Schema.optionalKey(NonNegative) }
-const size = { width: Schema.optionalKey(Positive), height: Schema.optionalKey(Positive) }
-const round = { radius: Schema.optionalKey(Positive), segments: Schema.optionalKey(Segments) }
-
-const PlaneShape = Schema.Struct({
-  kind: Schema.Literal("plane"),
-  ...size,
-  repeat: Schema.optionalKey(Pair),
-  resolution: Schema.optionalKey(Schema.toType(Deform.Resolution)),
-})
-const Solid = Schema.Union([
-  Schema.Struct({
-    kind: Schema.Literal("box"),
-    ...size,
-    depth: Schema.optionalKey(Positive),
-    radius: Schema.optionalKey(NonNegative),
-    segments: Schema.optionalKey(Schema.Int.check(Schema.isGreaterThan(0))),
-  }),
-  Schema.Struct({
-    kind: Schema.Literal("sphere"),
-    ...round,
-    rings: Schema.optionalKey(Schema.Int.check(Schema.isGreaterThanOrEqualTo(2))),
-  }),
-  Schema.Struct({ kind: Schema.Literal("cylinder"), ...round, height: Schema.optionalKey(Positive) }),
-  Schema.Struct({
-    kind: Schema.Literal("lathe"),
-    profile: Schema.Array(Pair).check(Schema.isMinLength(2)),
-    segments: Schema.optionalKey(Segments),
-  }),
-  Schema.Struct({ kind: Schema.Literal("extrude"), shape: Polygon, depth: Schema.optionalKey(Positive) }),
-  Schema.Struct({ kind: Schema.Literal("tube"), ...tube, ...loop }),
-  Schema.Struct({ kind: Schema.Literal("tube"), ...tube, ...open }),
-  Schema.Struct({ kind: Schema.Literal("sweep"), ...sweep, ...loop }),
-  Schema.Struct({ kind: Schema.Literal("sweep"), ...sweep, ...open }),
-  Schema.Struct({
-    kind: Schema.Literal("text"),
-    font: Schema.NonEmptyString,
-    text: Schema.String,
-    depth: Schema.optionalKey(Positive),
-    spacing: Schema.optionalKey(Schema.Finite),
-  }),
-])
-
-// Bound the tessellation a small frame description can request, as for a plane grid.
-const vertices = (shape: typeof Solid.Type) => {
-  switch (shape.kind) {
-    case "box":
-      return (shape.radius ?? 0) > 0 ? 6 * (2 * ((shape.segments ?? 4) + 1)) ** 2 : 24
-    case "sphere":
-      return ((shape.segments ?? 32) + 1) * ((shape.rings ?? 16) + 1)
-    case "cylinder":
-      return ((shape.segments ?? 32) + 1) * 6
-    case "lathe":
-      return ((shape.segments ?? 32) + 1) * shape.profile.length
-    case "tube":
-      return ((shape.segments ?? 32) + 1) * (shape.points.length + 2)
-    case "sweep":
-      return (2 * shape.shape.length + 1) * (shape.points.length + 2)
-    case "extrude":
-      return 6 * shape.shape.length
-    case "text":
-      return 0
-  }
-}
-const SolidShape = Solid.check(
-  Schema.makeFilter(
-    (shape) => vertices(shape) <= 2 ** 21 || "Reduce the shape's subdivisions to fit 2,097,152 vertices",
-  ),
-)
 
 /**
  * The geometry a spatial element describes in a captured world. A text element names a
@@ -1360,7 +1287,3 @@ export type Picture<R = never, Clock extends boolean = boolean> = Spatial.Entry<
  * @category models
  */
 export type Paint<R = Spatial.Paint extends Spatial.Paint<infer D> ? D : never> = Spatial.Paint<R>
-
-/** Bind geometry construction to the spatial vocabulary. */
-export const vocabulary = (build: (shape: Exclude<Shape, { readonly kind: "text" }>) => Mesh) =>
-  Spatial.vocabulary(source<string, string>("corte/Space", { meshes: {}, build }), spatialTextures)

@@ -1,6 +1,6 @@
 import * as Effect from "effect/Effect"
 import * as Schema from "effect/Schema"
-import * as Png from "../internal/png.ts"
+import * as Png from "../assets/png.ts"
 import type * as Scene from "../scene.ts"
 import type { Canvas, DrawError } from "./rasterizer.ts"
 

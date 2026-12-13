@@ -1,13 +1,13 @@
-import { source as spaceSource } from "../src/internal/space-source.ts"
+import { source as spaceSource } from "../src/space/source.ts"
 import { expect, it } from "@effect/vitest"
 import { Effect, FileSystem, Path, Result } from "effect"
 import { ChildProcess, ChildProcessSpawner } from "effect/process"
 import { Assets, Scene, Space } from "corte-video"
 import { fonts, services, skiaOver } from "../../../tests/support.ts"
 import { spaceReady } from "../../../tests/space-support.ts"
-import * as MeshFiles from "../src/internal/mesh-files.ts"
-import { runsOf } from "../src/internal/space-surfaces.ts"
-import { PrepareId } from "../src/internal/sources.ts"
+import * as MeshFiles from "../src/space/mesh-files.ts"
+import { runsOf } from "../src/space/surfaces.ts"
+import { PrepareId } from "../src/pixels/sources.ts"
 
 // A square two units across, facing +z, as glTF: four corners, two triangles, a red material,
 // and a node that moves it half a unit along x.

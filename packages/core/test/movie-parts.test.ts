@@ -1,11 +1,13 @@
 import { expect, it } from "@effect/vitest"
-import { Effect, FileSystem, Path, Stream } from "effect"
+import { Effect, FileSystem, Path, Schema, Stream } from "effect"
 import { ChildProcess, ChildProcessSpawner } from "effect/process"
 import { Film, Movie, Skia, Sound, Video } from "corte-video"
 import { services } from "../../../tests/support.ts"
-import * as NativeAudio from "../src/internal/native-audio.ts"
-import * as Parts from "../src/internal/movie-parts.ts"
-import { pcm16, samples16 } from "../src/internal/wav.ts"
+import * as Media from "../src/assets/media.ts"
+import * as Meter from "../src/audio/loudness.ts"
+import * as NativeAudio from "../src/audio/native.ts"
+import * as Parts from "../src/render/encoding/parts.ts"
+import { pcm16, samples16 } from "@corte/runtime/Wav"
 
 it("pipes exactly the WAV samples across blocks, including clipping and short channels", () => {
   const channels = [
@@ -49,9 +51,16 @@ const film = Film.make({ video, timeline: () => Film.shot(Blank, Sound.play(tone
 
 // Compare the packets to the public WAV + Movie.join path. A cut off a packet
 // boundary exercises both AAC edit lists and Opus discard padding.
-for (const format of ["mp4", "mov", "webm"]) {
+for (const [format, durationInFrames] of [
+  ["mp4", 151],
+  ["mov", 151],
+  ["webm", 151],
+  ["mp4", 73],
+  ["mov", 73],
+  ["webm", 73],
+] as const) {
   it.live(
-    `encodes the selected mix once alongside the picture in ${format}`,
+    `encodes the selected mix once alongside ${durationInFrames} frames in ${format}`,
     () =>
       Effect.gen(function* () {
         const fs = yield* FileSystem.FileSystem
@@ -62,13 +71,17 @@ for (const format of ["mp4", "mov", "webm"]) {
         const reference = path.join(dir, `reference.${format}`)
         const soundtrack = path.join(dir, "mix.wav")
         const prepared = yield* Film.prepare(film, undefined)
-        const selection = { span: { startFrame: 13, durationInFrames: 151 }, loudness: -16 }
+        const selection = { span: { startFrame: 13, durationInFrames }, loudness: -16 }
         const events = yield* Movie.streamRender(prepared, { output, ...selection }).pipe(
           Stream.runCollect,
           Effect.provide(Skia.layer),
         )
         expect(events.filter((e) => e._tag === "SoundMixed")).toHaveLength(1)
-        expect(events.at(-1)?._tag).toBe("Written")
+        const last = events.at(-1)
+        if (last?._tag !== "Written") return expect.unreachable()
+        const decoded = yield* Media.samples(output, { channels: 2, sampleRate: 48_000, video: true })
+        const { loudness, truePeak } = Meter.measure(decoded)
+        expect(last.audio).toEqual({ loudness, truePeak, attenuationDb: 0 })
         expect(yield* fs.readDirectory(dir)).toEqual([`parallel.${format}`])
         yield* Movie.soundtrack(prepared, { ...selection, output: soundtrack })
         yield* Movie.join([output], { output: reference, soundtrack })
@@ -95,6 +108,67 @@ for (const format of ["mp4", "mov", "webm"]) {
     30_000,
   )
 }
+
+it.live(
+  "corrects peaks raised by AAC and reports the file's loudness without drawing a frame twice",
+  () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem
+      const dir = yield* fs.makeTempDirectoryScoped()
+      const output = `${dir}/clicks.mp4`
+      // A quiet tone under short, bright clicks. The mix is limited to -1.5 dBTP,
+      // but a single AAC encode can bring the inter-sample peak past full scale.
+      const clicks = Sound.synth("clicks", {
+        length: "6 seconds",
+        render: (age) => {
+          const hz = 1200 + 200 * Math.floor(age * 4)
+          const hit = age % 0.25 < 0.002 ? 0.85 * Math.sign(Math.sin(2 * Math.PI * hz * age)) : 0
+          return 0.05 * Math.sin(2 * Math.PI * 440 * age) + hit
+        },
+      })
+      const prepared = yield* Film.prepare(
+        Film.make({ video, timeline: () => Film.shot(Blank, Sound.play(clicks), { length: "6 seconds" }) }),
+        undefined,
+      )
+      const events = yield* Movie.streamRender(prepared, { output, loudness: -14 }).pipe(
+        Stream.runCollect,
+        Effect.provide(Skia.layer),
+      )
+      expect(events.filter((event) => event._tag === "Drawn")).toHaveLength(180)
+      const last = events.at(-1)
+      if (last?._tag !== "Written" || last.audio === undefined) return expect.unreachable()
+      const decoded = yield* Media.samples(output, { channels: 2, sampleRate: 48_000, video: true })
+      const { loudness, truePeak } = Meter.measure(decoded)
+      expect(last.audio).toMatchObject({
+        loudness,
+        truePeak,
+        target: { loudness: -14, warning: expect.stringContaining("below") },
+      })
+      expect(last.audio.attenuationDb).toBeGreaterThan(0)
+      expect(last.audio.target?.warning).toContain('"clicks"')
+      expect(last.audio.target?.warning).toContain("The first encode peaked at")
+      expect(truePeak).toBeLessThanOrEqual(-1)
+      expect(Schema.is(Movie.Progress)(last)).toBe(true)
+      expect(Schema.is(Movie.Progress)({ ...last, audio: { ...last.audio, truePeak: 0 } })).toBe(false)
+      expect(yield* fs.readDirectory(dir)).toEqual(["clicks.mp4"])
+    }).pipe(Effect.provide(services)),
+  30_000,
+)
+
+it("distinguishes an on-target track, an inaudible track and a selection", () => {
+  const silent = Meter.measure([new Float32Array(4800)])
+  expect(Parts.report(silent, { loudness: -14 })).toEqual({
+    loudness: null,
+    truePeak: null,
+    attenuationDb: 0,
+    target: { loudness: -14, warning: expect.stringContaining("gate") },
+  })
+  const levels = { loudness: -14.5, truePeak: -2 }
+  expect(Parts.report(levels, { loudness: -14 }).target).toEqual({ loudness: -14 })
+  expect(
+    Parts.report(levels, { loudness: -23, segment: { startFrame: 0, durationInFrames: 12 } }).target,
+  ).toBeUndefined()
+})
 
 it.live(
   "preserves the previous movie if the audio encoder cannot create its track",
@@ -124,7 +198,7 @@ it.live(
       const dir = yield* fs.makeTempDirectoryScoped()
       const output = path.join(dir, "stopped.mp4")
       const prepared = yield* Film.prepare(film, undefined)
-      const first = yield* Movie.streamRender(prepared, { output }).pipe(
+      const first = yield* Movie.streamRender(prepared, { output, span: { startFrame: 0, durationInFrames: 73 } }).pipe(
         Stream.take(1),
         Stream.runCollect,
         Effect.provide(Skia.layer),

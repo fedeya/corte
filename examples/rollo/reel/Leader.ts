@@ -1,7 +1,8 @@
-import { Film, Foley, Video } from "corte-video"
+import { Film, Video } from "corte-video"
+import { Foley } from "corte-video/kit"
 import { Hand } from "../hands.ts"
 import { Hose } from "../ink.ts"
-import { color, Dust, font, type Format, fps, onTwos, per, Printed, Picture, wide } from "../look.ts"
+import { color, Dust, font, type Format, onTwos, per, Printed, Picture, reel } from "../look.ts"
 import { foley } from "../sounds.ts"
 import { beat, Card, cardFont, cues, type Cue, during, Flat, linear, ramp } from "../stage.ts"
 
@@ -9,7 +10,7 @@ import { beat, Card, cardFont, cues, type Cue, during, Flat, linear, ramp } from
 // picture presents itself.
 //
 //   bun run corte render examples/rollo/reel/Leader.ts --output examples/rollo/out/reel/0.mp4
-//   bun run corte render examples/rollo/reel/tall/Leader.ts --output examples/rollo/out/tall/0.mp4
+//   bun run corte render examples/rollo/reel/Leader.ts --input examples/rollo/reel/tall.json --output examples/rollo/out/tall/0.mp4
 
 const steal = 5 * beat
 
@@ -58,7 +59,7 @@ const Countdown = (
     )
 }
 
-export const leader = (f: Format) => {
+const leader = (f: Format) => {
   const { width, height } = f
   const cx = width / 2
   const cy = height / 2
@@ -113,11 +114,7 @@ export const leader = (f: Format) => {
       return Printed(h, f, now, scene)
     },
   })
-  return Film.make({
-    video: { width, height, fps },
-    defaultFont: font.sign,
-    timeline: () => Film.shot(Leader, cues(sounds), { length: "8 seconds" }),
-  })
+  return Film.shot(Leader, cues(sounds), { length: "8 seconds" })
 }
 
 /** The main title: "a CLAC cartoon", the name in big slab letters. */
@@ -157,4 +154,4 @@ export const sounds: ReadonlyArray<Cue> = [
   { at: 6, sound: foley.sparkle, gain: 0.6 },
 ]
 
-export default leader(wide).pipe(Film.entry)
+export default reel(leader).pipe(Film.entry)

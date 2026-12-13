@@ -22,3 +22,10 @@ export * as Futz from "./futz.ts"
  * @category kit
  */
 export * as Look from "./look.ts"
+/**
+ * Editable titles and captions. Raise words or lines, type a message or light up a lyric
+ * in time with the music. Move shared letters between titles or turn a word into a shape.
+ *
+ * @category kit
+ */
+export * as Typography from "./typography.ts"

@@ -9,6 +9,9 @@ API details live in `references/corte-api.md`; stock libraries and licenses in `
   broadcast EBU R 128 **−23 LUFS**. Delivered audio is AAC-LC stereo 48 kHz. Pass `--loudness -14`
   on both `corte render` and `corte listen` (skip boosting to −14 LUFS on intentionally silent or
   whisper-quiet room-tone films).
+- If the limiter holds the mix below target, inspect the named sound, group or insert at the
+  reported film frame. The level is its contribution before limiting. Adjust the gain there,
+  measure again, then check the decoded file with `corte listen` for peaks introduced by encoding.
 - **A/V sync (ITU-R BT.1359-1)**: viewers detect audio arriving early much faster (~+45 ms / ~1.3 f
   at 30 fps) than late (~−125 ms / ~3.75 f). Place sharp impact transients on the contact frame (or
   1 f after), never early unless intended as an anticipatory cue.
@@ -83,6 +86,7 @@ Sound does not need to mirror every visible move, nor does every sound need an o
 
 - `corte timeline Film.ts`: sound/line ranges, overlaps, out-of-bounds sounds, `silences`.
 - `corte listen Film.ts [--loudness -14]`: loudness, true peak, per-line dB margins, Whisper ✓/✗.
+- `corte render Film.ts --output out/film.mp4 --loudness -14 --json` reports encoded levels in `audio`. Check `audio.target.warning` for a missed target and `audio.attenuationDb` for gain reduction after checking peaks.
 - `corte rhythm Film.ts out/film.mp4`: `clip`/`true_peak` are technical defects; diagnose `silence`
   and `drop` against the brief.
 - Metrics cannot judge timbre, groove, or synth harshness — invite the user to listen in

@@ -3,7 +3,7 @@ import { Effect, Schema } from "effect"
 import * as Find from "../src/reading/find.ts"
 import * as Ocr from "../src/reading/ocr.ts"
 import * as Seen from "../src/reading/seen.ts"
-import * as Reading from "../../core/src/speech/reading.ts"
+import * as Reading from "../src/reading/reader.ts"
 
 // A gray frame `width` by `height`, all `level`, with boxes painted on it.
 const gray = (

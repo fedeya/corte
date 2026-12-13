@@ -6,7 +6,7 @@ import * as Effect from "effect/Effect"
 import * as Exit from "effect/Exit"
 import * as FileSystem from "effect/FileSystem"
 import * as Layer from "effect/Layer"
-import * as Path from "effect/Path"
+import * as Option from "effect/Option"
 import * as Schema from "effect/Schema"
 import * as Stdio from "effect/Stdio"
 import * as Stream from "effect/Stream"
@@ -18,7 +18,7 @@ import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner"
 import * as Film from "@corte/core/Film"
 import * as FilmSound from "@corte/core/internal/film-sound"
 import * as Rate from "@corte/core/internal/rate"
-import * as Movie from "@corte/core/Movie"
+import * as Parts from "@corte/core/internal/movie-parts"
 import type { Canvas } from "@corte/core/Rasterizer"
 import * as Scene from "@corte/core/Scene"
 import { page } from "./page.ts"
@@ -37,13 +37,29 @@ export const serverFlag = "CORTE_PREVIEW_SERVER"
 /** Whether this process is that server, read from the environment as config: absent, it isn't. */
 export const isServer = Config.Boolean(serverFlag).pipe(Config.withDefault(false))
 
+// A restarted preview cannot read the pipe twice. Keep its contents private and
+// outside the process arguments for the lifetime of the watcher.
+export const watchArgs = Effect.fnUntraced(function* (args: ReadonlyArray<string>, input: Option.Option<Schema.Json>) {
+  if (Option.isNone(input)) return args
+  const at = args.findIndex((word, index) => word === "--input=-" || (word === "--input" && args[index + 1] === "-"))
+  if (at < 0) return args
+  const fs = yield* FileSystem.FileSystem
+  const file = yield* fs.makeTempFileScoped({ suffix: ".json" })
+  yield* fs.writeFileString(file, JSON.stringify(input.value))
+  const end = args[at] === "--input" ? at + 2 : at + 1
+  return [...args.slice(0, at), "--input", file, ...args.slice(end)]
+})
+
 /**
  * Runs the preview server under `bun --watch`, which restarts it whenever the film or a
  * module it imports changes; the page reconnects and redraws.
  */
-export const watch = Effect.fn("CLI.preview.watch")(function* (options: { readonly json: boolean }) {
+export const watch = Effect.fn("CLI.preview.watch")(function* (options: {
+  readonly input: Option.Option<Schema.Json>
+  readonly json: boolean
+}) {
   const spawner = yield* ChildProcessSpawner.ChildProcessSpawner
-  const args = yield* Stdio.Stdio.use(({ args }) => args)
+  const args = yield* watchArgs(yield* Stdio.Stdio.use(({ args }) => args), options.input)
   // Effect's Stdio gives the command's words, not the runtime or the script that runs it.
   const [runtime, cli] = yield* Effect.sync(() => [process.execPath, process.argv[1] ?? ""] as const)
   const command = ChildProcess.make(runtime, ["--watch", "--no-clear-screen", cli, ...args], {
@@ -80,25 +96,16 @@ export const serve = Effect.fn("CLI.preview.serve")(function* <E, R>({
   /** Say where to look as one JSON line on stdout, for an agent, instead of a line for a person. */
   readonly json: boolean
 }) {
-  const fs = yield* FileSystem.FileSystem
-  const path = yield* Path.Path
   const build = yield* Effect.sync(() => Date.now().toString(36))
   // A film that fails to load still gets a page, which shows why and reloads when it's fixed.
   const loaded = yield* Effect.exit(prepare)
-  const directory = yield* fs.makeTempDirectoryScoped({ prefix: "corte-preview-" })
   const soundtrack = Exit.isSuccess(loaded)
-    ? yield* Effect.cached(
-        Effect.gen(function* () {
-          const output = path.join(directory, `${build}.wav`)
-          return (yield* Movie.soundtrack(loaded.value.prepared, { output })) ? yield* fs.readFile(output) : undefined
-        }),
-      )
+    ? yield* Effect.cached(Parts.wav(loaded.value.prepared, {}))
     : Effect.undefined
 
   const timeline = Effect.gen(function* () {
     if (Exit.isFailure(loaded)) return yield* HttpServerResponse.json({ error: describe(Cause.squash(loaded.cause)) })
     const { prepared } = loaded.value
-    const { timing } = prepared.layout
     return yield* HttpServerResponse.json({
       file,
       build,
@@ -106,8 +113,7 @@ export const serve = Effect.fn("CLI.preview.serve")(function* <E, R>({
       // The rate as a person reads it, `29.97 fps (30000/1001)`, for the page to show.
       frameRate: Rate.format(prepared.video.fps),
       shots: prepared.shots.map(({ key, startFrame, durationInFrames }) => ({ key, startFrame, durationInFrames })),
-      // What the mix leaves out plays at no gain.
-      audio: [...timing.sounds, ...timing.lines].some((placed) => !FilmSound.unheard(placed)),
+      audio: FilmSound.inputs(prepared.layout).length > 0,
     })
   })
 
@@ -147,7 +153,6 @@ export const serve = Effect.fn("CLI.preview.serve")(function* <E, R>({
         ? HttpServerResponse.text("This film plays no sound", { status: 404 })
         : HttpServerResponse.uint8Array(bytes, { contentType: "audio/wav", headers: { "cache-control": "no-store" } }),
     ),
-    Effect.catch((error) => Effect.succeed(failure(error))),
   )
 
   // Server-sent events: the build this server is, then a ping now and then. A restart drops the

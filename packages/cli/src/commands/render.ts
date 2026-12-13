@@ -11,6 +11,7 @@ import * as Command from "effect/cli/Command"
 import * as Flag from "effect/cli/Flag"
 import * as Film from "@corte/core/Film"
 import * as Layout from "@corte/core/internal/layout"
+import * as Parts from "@corte/core/internal/movie-parts"
 import * as MovieInternal from "@corte/core/internal/movie"
 import * as Rate from "@corte/core/internal/rate"
 import type * as Reuse from "@corte/core/internal/reuse"
@@ -54,7 +55,9 @@ export class NoSoundToWriteError extends Schema.TaggedError<NoSoundToWriteError>
 }
 const concurrency = Flag.Int("concurrency").pipe(
   Flag.withSchema(Movie.Concurrency),
-  Flag.withDescription("Frames built and rasterized at once (default: one per core); they still reach FFmpeg in order"),
+  Flag.withDescription(
+    "Frame parallelism per process (1–64). Defaults depend on cores, available memory, frame size and incremental caching",
+  ),
   Flag.optional,
 )
 const silent = Flag.Boolean("silent").pipe(Flag.withDescription("Leave the sound out"), Flag.withDefault(false))
@@ -403,12 +406,24 @@ const planOf = Effect.fnUntraced(function* ({
   return plan
 })
 
+const audioLines = (audio: Movie.Written["audio"]) => {
+  if (audio === undefined) return []
+  const level = audio.loudness === null ? "below the loudness gate" : `${audio.loudness.toFixed(1)} LUFS`
+  const peak = audio.truePeak === null ? "silent" : `true peak ${audio.truePeak.toFixed(1)} dBTP`
+  const gain =
+    audio.attenuationDb === 0 || audio.target?.warning !== undefined
+      ? ""
+      : ` · turned down ${audio.attenuationDb.toFixed(1)} dB after checking the encoded peak`
+  return [`Audio · ${level} · ${peak}${gain}`, ...(audio.target?.warning === undefined ? [] : [audio.target.warning])]
+}
+
 /** The card a render leaves on a terminal: its barcode, the file, and where the time went. */
 const renderedOf = Effect.fnUntraced(function* (
   render: Screen.Render,
   spent: Pick<Shown.Rendered, "spent" | "slowest" | "parts" | "prepareParts" | "findings">,
   facts: {
     readonly output: string
+    readonly audio: Movie.Written["audio"]
     readonly milliseconds: number
     readonly prepareMs: number
     readonly sceneMs: number
@@ -428,6 +443,7 @@ const renderedOf = Effect.fnUntraced(function* (
     shots: render.shots,
     colors: Array.from(render.colors),
     written: yield* written(facts.output),
+    audio: audioLines(facts.audio),
     milliseconds: facts.milliseconds,
     prepareMs: facts.prepareMs,
     sceneMs: facts.sceneMs,
@@ -496,21 +512,21 @@ export const render = Command.make(
       const offset = selected?.startFrame ?? 0
       const named = Option.getOrUndefined(shot)
       const prepareMs = Duration.toMillis(prepTime)
-      // The sound alone: mixed as the movie would carry it, its frames never drawn.
+      // The PCM mix before encoding. No picture is drawn.
       if (soundOnly(output)) {
         if (silent) return yield* new NoSoundToWriteError({ output, silent })
-        const [mixTime, wrote] = yield* Effect.timed(
-          Movie.soundtrack(prepared, {
-            output,
-            ...(named === undefined ? {} : { shot: named }),
-            ...(span === undefined ? {} : { span }),
-            loudness: Option.getOrUndefined(loudness),
+        const options = { output, segment: selected, loudness: Option.getOrUndefined(loudness) }
+        const [mixTime, audio] = yield* Effect.timed(
+          Effect.gen(function* () {
+            const wav = yield* Parts.writeWav(prepared, options)
+            if (wav === undefined) return yield* new NoSoundToWriteError({ output, silent })
+            return wav.measure()
           }),
         )
-        if (!wrote) return yield* new NoSoundToWriteError({ output, silent })
         const milliseconds = prepareMs + Duration.toMillis(mixTime)
-        return yield* say({ output, seconds: rounded(count / fps, 3), milliseconds: Math.round(milliseconds) }, [
+        return yield* say({ output, audio, seconds: rounded(count / fps, 3), milliseconds: Math.round(milliseconds) }, [
           `Wrote ${output} · the sound alone · ${seconds(milliseconds)} total`,
+          ...audioLines(audio),
         ])
       }
       const [rasterizerTime, rendering] = yield* Effect.timed(Layer.build(rasterizerFor(prepared.video)))
@@ -526,7 +542,7 @@ export const render = Command.make(
         encoder: videoEncoder,
         concurrency: Option.getOrUndefined(concurrency),
       }
-      const { shares, concurrency: parallel } = yield* MovieInternal.plan(count, options)
+      const { shares, concurrency: parallel } = yield* MovieInternal.plan(count, prepared.video, options)
       const { info: device } = Context.get(rendering, Rasterizer.Device)
       const how = shares.length > 1 ? `${shares.length} processes × ${parallel}` : `${parallel} at once`
       const plan = yield* planOf({ film, prepared, shot: named, offset, count, how, shares })
@@ -538,7 +554,8 @@ export const render = Command.make(
               `Rendering ${named === undefined ? "" : `${named} · `}${count} frames · ${width}×${height} at ${Rate.format(fps)} · ${how}`,
             )
           }
-          const last = yield* Movie.streamRender(prepared, options).pipe(
+          // Pass through the displayed limit so changing memory pressure can't change the plan.
+          const last = yield* Movie.streamRender(prepared, { ...options, concurrency: parallel }).pipe(
             Stream.onStart(monitor.begin),
             Stream.tap(
               Movie.Progress.match({
@@ -625,6 +642,7 @@ export const render = Command.make(
       yield* answer(
         {
           output,
+          ...(result.audio === undefined ? {} : { audio: result.audio }),
           seconds: (prepMs + wallMs) / 1000,
           prepareSeconds: prepMs / 1000,
           sceneSeconds: render.sceneMs / 1000,
@@ -635,6 +653,7 @@ export const render = Command.make(
           ...(onThreads.size === 0 ? {} : { sourcesOnThreads: Object.fromEntries(onThreads) }),
           ...(onMainThread.size === 0 ? {} : { sourcesOnMainThread: Object.fromEntries(onMainThread) }),
           processes: result.processes,
+          concurrency: result.concurrency,
           sceneProcesses: result.sceneProcesses,
           peakRssMiB: rss,
           ...(reusing === undefined ? {} : { incremental: reusing.json }),
@@ -643,6 +662,7 @@ export const render = Command.make(
         },
         [
           `Wrote ${output} · ${seconds(prepMs + wallMs)} total`,
+          ...audioLines(result.audio),
           `Prepare ${seconds(prepMs)} · scene ${seconds(render.sceneMs)} · raster ${seconds(render.rasterMs)}`,
           CliMeasure.drawnOnLine(device),
           ...(reusing === undefined ? [] : [reusing.line]),
@@ -662,6 +682,7 @@ export const render = Command.make(
         ],
         renderedOf(render, spent.card, {
           output,
+          audio: result.audio,
           milliseconds: prepMs + wallMs,
           prepareMs: prepMs,
           sceneMs: render.sceneMs,

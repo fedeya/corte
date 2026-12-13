@@ -93,6 +93,8 @@ export default defineConfig({
   ],
   rules: {
     ...effectRules,
+    // Keep module initialization independent of import order. Type-only imports are erased.
+    "import/no-cycle": "error",
     // Effect turns these off for its own internals; corte keeps them, as an agent's most common
     // shortcuts past the type checker. Where one has to give, a comment on the line says why.
     "typescript/no-explicit-any": "error",
@@ -133,9 +135,9 @@ export default defineConfig({
       // what each returns is unknown until it's decoded with Schema, right there. A typed signature would
       // be a guard claiming more than it checks.
       files: [
-        "packages/core/src/internal/gpu.ts",
-        "packages/core/src/internal/vector.ts",
-        "packages/core/src/internal/yuv.ts",
+        "packages/core/src/space/gpu.ts",
+        "packages/core/src/assets/vector.ts",
+        "packages/core/src/render/encoding/yuv.ts",
         "packages/skia/src/index.ts",
       ],
       rules: { "quality/no-reflect-apply": "off", "quality/no-unknown-returns": "off" },
@@ -143,15 +145,18 @@ export default defineConfig({
     {
       // The Scene IR and the renderers that draw it stay independent of Effect UI, as AGENTS.md says:
       // only the adapter in effect-ui/ talks to it.
-      files: ["packages/core/src/scene.ts", "packages/core/src/render/**"],
+      files: [
+        "packages/core/src/scene.ts",
+        "packages/core/src/{assets,audio,internal,layout,pixels,render,scene,space,speech,text,time}/**",
+      ],
       rules: {
         "eslint/no-restricted-imports": [
           "error",
           {
             patterns: [
               {
-                group: ["effect/ui", "effect/ui/*"],
-                message: "The Scene IR doesn't depend on Effect UI: build it with Effect Schema alone",
+                group: ["effect/ui", "effect/ui/*", "**/effect-ui/**"],
+                message: "Keep Effect UI in the adapter so the engine can process a scene independently",
               },
             ],
           },

@@ -58,20 +58,17 @@ on it.
 - Film time is exact: whole flicks, so a frame at 24000/1001 and an audio sample are both whole
   numbers ([#74]). A moment is shown on the frame it falls in, by one rule everywhere ([#45]). Sound
   starts on the sample its moment falls on, not on a frame.
-- A view counts seconds, a length is written with its unit, and a bare number is refused ([#431], in
-  review).
-- What a film means in frames is written in frames: a flash that lasts one frame, a drawing held
-  on twos, a cut two frames long. Nobody should have to turn those into decimal seconds or divide
-  by the frame rate by hand. Today a view can read its frame number and hold its clock on twos
-  ([#431]), and a length can't be written in frames: films write `${frames / fps} seconds`
-  ([#423]). That is a gap, and how to close it is open, below.
-- Motion written in time is the same motion at any frame rate, up to the frame that samples it.
-  Motion written in frames follows the frame rate, on purpose.
-- A window of time says how long a motion lasts, and an easing says its shape. [#431] removes the
-  spring that stepped once a frame and took as long as its physics did; the curve that gives its
-  bounce back isn't settled there yet.
-- **It costs** whoever thinks in frames a conversion, and at another frame rate a cut can land on
-  a different frame.
+- A view computes with seconds. Write a duration with its unit or as a `Duration`. A bare number
+  is ambiguous and refused ([#431]).
+- A flash can last `"1 frame"`, a transition `"2 frames"`. Cuadro, Rollo and Turbina each divided
+  by the rate by hand. At 29 fps consecutive frames can differ by a flick and a flash written
+  that way could stay up for two frames. Count from the actual frame where it starts.
+- A view counts its local clock's frames. A shot, transition, caption or placed clip counts the
+  film's. A shot or clip owns the frame its start falls in. Its program has only the part of that
+  first frame left to run. Source trims and audio stay in time ([#93]).
+- Changing the rate preserves a motion written in seconds and the count of a motion written in frames.
+- A window of time says how long a motion lasts, and an easing says its shape ([#431]).
+- **It costs** a fresh layout to change the rate of an edit that counts frames.
 - **Turned down:** [Remotion](https://www.remotion.dev/docs/the-fundamentals)'s starting point,
   "to give you a frame number and a blank canvas".
 - **Ask:** does this number mean the same at 24 frames a second and at 60? If it shouldn't, as a
@@ -106,9 +103,11 @@ on it.
 - [Kit](packages/kit) holds the editable recipes in their own workspace package ([#339], [#340]).
   `Foley` makes sound effects, `Futz` chains audio filters and `Look` chains picture filters
   ([#117], [#290]). An entry uses only public primitives and takes arguments so a revision can
-  change it. A film imports these modules and Core's from the same package, `corte-video`.
-  The workspace boundary lets us check those dependencies without asking a film to manage
-  a second version or learn a second set of imports.
+  change it. A film imports all recipe catalogs through `corte-video/kit`, for example
+  `import { Look, Typography } from "corte-video/kit"`. The import shows which choices a film
+  can copy and change, and loading the root leaves those recipes out. This costs a second
+  import line when a film uses both. A single entry point keeps the catalogs together
+  without a second install, a second version or a separate path for each recipe.
 - corte's own built-ins go through the contract a film's do: its filters are `Pixels.filter`s
   ([#230]). When a catalog entry or a film needs something private, a primitive is missing.
 - A technique that serves many recipes belongs to its discipline. For example, rigging
@@ -211,8 +210,8 @@ with its case.
 
 Don't design as if these were settled. Each is its own decision, with its own API review.
 
-- **How a length in frames is written.** Principle 3 says it has to be possible. Which words, and
-  which frame rate each one counts in (the film's, a source's), aren't decided ([#431], [#93]).
+- **Source frame numbers.** Whether to address the original frames of a variable-rate
+  recording directly when trimming footage ([#93]).
 - **Exact time and shown time.** Whether a film asks "when exactly" and "on which frame" with
   different words ([#70]).
 - **Packaging creative libraries.** Effects, Geometry, Motion and Rigging have their own workspace
