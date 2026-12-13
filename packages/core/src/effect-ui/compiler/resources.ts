@@ -1,0 +1,150 @@
+import * as Effect from "effect/Effect"
+import * as Predicate from "effect/Predicate"
+import type * as Renderer from "effect/ui/Renderer"
+import * as Sources from "../../pixels/sources.ts"
+import { drawingName, isResource, type Resource } from "../../space/resources.ts"
+import { sameProgram } from "../../space/shader.ts"
+import { heldProp, texturesProp } from "../elements.ts"
+import { type SceneTreeError, treeError } from "../errors.ts"
+import { isDrawing } from "../space.ts"
+import { type Drawing, resolveBindings } from "./inputs.ts"
+import { drawnIn, type ElementNode, fieldsOf, visible } from "./tree.ts"
+
+type Role = "texture" | "normalMap"
+
+// Whether two captured values hold the same: plain data by what it holds, anything else (a
+// source, a file, a function) by being the one value. Never true of two that could draw apart.
+const sameValue = (a: unknown, b: unknown): boolean => {
+  if (Object.is(a, b)) return true
+  if (typeof a !== "object" || typeof b !== "object" || a === null || b === null) return false
+  if (Array.isArray(a)) {
+    return Array.isArray(b) && a.length === b.length && a.every((item, index) => sameValue(item, b[index]))
+  }
+  // The sources and files an element uses are held in a list of its own.
+  if (Sources.isBindings(a)) return Sources.isBindings(b) && sameValue(a.values, b.values)
+  if (!isPlain(a) || !isPlain(b)) return false
+  const keys = Reflect.ownKeys(a)
+  return (
+    keys.length === Reflect.ownKeys(b).length && keys.every((key) => Object.hasOwn(b, key) && sameValue(a[key], b[key]))
+  )
+}
+const isPlain = (value: object): value is Record<PropertyKey, unknown> => {
+  const proto: unknown = Object.getPrototypeOf(value)
+  return proto === Object.prototype || proto === null
+}
+// Two drawings mounted apart that draw the same: the same elements with the same values. Where
+// each sits in the tree, its range's path, doesn't change its picture.
+const sameDrawn = (a: ReadonlyArray<Renderer.ServerNode>, b: ReadonlyArray<Renderer.ServerNode>): boolean =>
+  a.length === b.length &&
+  a.every((node, index) => {
+    const other = b[index]
+    if (other === undefined || node._tag !== other._tag) return false
+    if (node._tag === "Text") return other._tag === "Text" && node.text === other.text
+    if (node._tag === "Range") return other._tag === "Range" && sameDrawn(node.children, other.children)
+    return (
+      other._tag === "Element" &&
+      node.tag === other.tag &&
+      sameValue(node.attrs, other.attrs) &&
+      sameProps(node.props, other.props) &&
+      sameDrawn(node.children, other.children)
+    )
+  })
+// A texture keeps the drawing it was given, which is the same picture when what it drew is.
+const sameProps = (a: Readonly<Record<string, unknown>>, b: Readonly<Record<string, unknown>>) => {
+  const keys = Object.keys(a).filter((key) => key !== heldProp)
+  return (
+    keys.length === Object.keys(b).filter((key) => key !== heldProp).length &&
+    keys.every((key) => Object.hasOwn(b, key) && sameValue(a[key], b[key]))
+  )
+}
+
+interface SurfaceDrawing {
+  readonly node: ElementNode
+  readonly use: string
+  readonly input: { readonly name: string; readonly children: ReadonlyArray<unknown> }
+}
+
+// One collection per h.space, shared across its shutter samples. Each drawing stays
+// with the node that supplied it so a bad input can name its author after decoding.
+export class WorldResources {
+  private readonly resources = new Map<string, Resource>()
+  private readonly drawn: Array<SurfaceDrawing> = []
+  private readonly held = new Map<unknown, readonly [ElementNode, string]>()
+  private readonly drawing: Drawing
+
+  constructor(drawing: Drawing) {
+    this.drawing = drawing
+  }
+
+  ref(value: unknown, role: Resource["data"]["kind"], view: string): Effect.Effect<unknown, SceneTreeError> {
+    if (!isResource(value)) return Effect.succeed(value)
+    if (!Predicate.isObject(value.data.value)) {
+      const problem =
+        role === "mesh"
+          ? "Give h.mesh a model from Space.file or a mesh value."
+          : "Give " + role + " a picture from Assets.image, pixels made in code, or a drawing sized with Video.texture."
+      return Effect.fail(treeError(problem, view))
+    }
+    const key = value.data.kind + ":" + value.name
+    const before = this.resources.get(key)
+    if (value.data.kind === "field" && before?.data.kind === "field" && before.data.value !== value.data.value) {
+      return Effect.fail(
+        treeError("Two deformation fields are named " + value.name + ". Give each field its own name.", view),
+      )
+    }
+    if (
+      before?.data.kind === "shader" &&
+      value.data.kind === "shader" &&
+      !sameProgram(before.data.value, value.data.value)
+    ) {
+      return Effect.fail(treeError("Two shaders are named " + value.name + ". Give each program its own name.", view))
+    }
+    this.resources.set(key, value)
+    return Effect.succeed(value.name)
+  }
+
+  hold(node: ElementNode, at: string) {
+    const drawings = node.props[texturesProp]
+    if (!Array.isArray(drawings)) return
+    let index = 0
+    for (const [texture, within] of visible(node.children, at)) {
+      if (texture._tag === "Element") this.held.set(drawings[index++], [texture, within])
+    }
+  }
+
+  // Regular materials and shaders share color maps. The same drawing sampled
+  // as data or with different filtering needs its own input.
+  mapName(picture: unknown, role: Role, here: string): Effect.Effect<unknown, SceneTreeError> {
+    if (!isDrawing(picture)) return this.ref(picture, role, here)
+    const texture = this.held.get(picture.texture)
+    if (texture === undefined) return Effect.fail(treeError("A surface lost the drawing it's painted with", here))
+    const [node, at] = texture
+    const { sampling } = picture
+    const use = role + ":" + (sampling ?? "smooth")
+    const held = node.props[heldProp]
+    for (const known of this.drawn) {
+      if (known.use !== use) continue
+      const one =
+        known.node === node ||
+        (known.node.props[heldProp] === held && sameValue(known.node.props["paint"], node.props["paint"]))
+      if (one || sameDrawn([known.node], [node])) return Effect.succeed(known.input.name)
+    }
+    const name = drawingName(this.drawn.length, sampling)
+    const { name: _, ...size }: { readonly name?: unknown } = fieldsOf(node.props["paint"])
+    return Effect.map(this.drawing.children(node.children, drawnIn(node, at)), (children) => {
+      this.drawn.push({ node, use, input: { ...size, name, children } })
+      return name
+    })
+  }
+
+  // Explicit textures come first. Register only the resources still used by the finished world.
+  appendTo(inputs: Array<unknown>, view: string): Effect.Effect<void, SceneTreeError> {
+    for (const { node, input } of this.drawn) {
+      this.drawing.drawers.set(input, { node, path: view })
+      inputs.push(input)
+    }
+    return this.resources.size === 0
+      ? Effect.void
+      : resolveBindings(new Sources.Bindings([...this.resources.values()]), view)
+  }
+}
