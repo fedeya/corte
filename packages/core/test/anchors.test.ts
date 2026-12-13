@@ -18,7 +18,7 @@ const line = (from: Scene.AnchorRef, to: Scene.AnchorRef) =>
     ],
   })
 const frame = (...children: ReadonlyArray<Scene.Node>) => Scene.Frame({ ...viewport, root: Scene.Group({ children }) })
-const endpoints = (path: Inspect.Laid["path"]) => {
+const endpoints = (path: Inspect.InspectedNode["path"]) => {
   if (path === undefined) return []
   return (
     SvgPath.read(path.d)?.segments.flatMap((segment) => {

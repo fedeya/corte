@@ -2,8 +2,7 @@ import * as Effect from "effect/Effect"
 import * as Option from "effect/Option"
 import * as Command from "effect/cli/Command"
 import * as Shots from "@corte/core/internal/shots"
-import * as Layout from "@corte/core/internal/layout"
-import * as Inspect from "@corte/core/internal/inspect"
+import * as Movie from "@corte/core/Movie"
 import * as Focus from "../reading/focus.ts"
 import { answer, near } from "../terminal/answer.ts"
 import type * as Cards from "../terminal/cards/index.ts"
@@ -23,21 +22,20 @@ export const inspect = Command.make(
       const selected = Option.isSome(selection) ? yield* Shots.findShot(prepared, selection.value) : undefined
       const localFrame = yield* Position.toFrame(at, prepared.video.fps)
       const index = yield* Shots.globalFrame(selected, localFrame)
-      const scene = yield* prepared.sceneAt(index)
-      // Where each node lands once laid out, and what layout found wrong or likely not meant.
-      const sizes = Layout.sizesOf(prepared.assets)
-      const layout = Inspect.layout(scene, prepared.assets.fonts, sizes)
-      const { errors, findings } = Layout.lay(scene, prepared.assets.fonts, sizes)
+      const { frame, time, scene, layout, views, errors, findings } = yield* Movie.inspect(prepared, index)
       const result = {
-        frame: index,
-        time: index / prepared.video.fps,
+        frame,
+        time,
         video: withRatio(prepared.video),
         scene,
-        layout,
-        views: Focus.placed(layout),
+        // Preserve the CLI's original JSON for paths, which have no lines to fit.
+        layout: layout.map((entry) =>
+          entry.kind === "TextPath" ? { ...entry, text: { ...entry.text, fits: true } } : entry,
+        ),
+        views: Focus.placed(views),
         ...(errors.length === 0
           ? {}
-          : { errors: errors.map(({ node, at, problem, detail }) => ({ node, at, problem, detail, frame: index })) }),
+          : { errors: errors.map(({ node, at, problem, detail, frame }) => ({ node, at, problem, detail, frame })) }),
         ...(selected === undefined
           ? {}
           : {
@@ -61,7 +59,7 @@ export const inspect = Command.make(
         ...errors.map((error) => `${error.node}: ${error.message}`),
         ...findings.map(({ node, at, detail }) => `${node}: ${at}: ${detail}`),
         ...layout.flatMap(({ node, text }) =>
-          text !== undefined && !text.fits
+          text?.fits === false
             ? [
                 `${node}: text ${JSON.stringify(text.text)} has a word wider than its box at ${text.fontSize.toFixed(1)} px`,
               ]

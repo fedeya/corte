@@ -84,8 +84,9 @@ export class FrameLayoutError extends Schema.TaggedError<FrameLayoutError>("cort
   }
 
   /** The same error, naming the frame it happened in. */
-  inFrame(frame: FrameIndex): FrameLayoutError {
-    return new FrameLayoutError({ at: this.at, node: this.node, problem: this.problem, detail: this.detail, frame })
+  inFrame(frame: FrameIndex): FrameLayoutError & { readonly frame: FrameIndex } {
+    const { at, node, problem, detail } = this
+    return Object.assign(new FrameLayoutError({ at, node, problem, detail }), { frame })
   }
 }
 

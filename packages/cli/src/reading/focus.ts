@@ -1,75 +1,29 @@
 import * as Effect from "effect/Effect"
 import * as Schema from "effect/Schema"
 import * as Scene from "@corte/core/Scene"
-import type * as Inspect from "@corte/core/internal/inspect"
+import type * as Movie from "@corte/core/Movie"
 
 // Where each view landed on a frame, and the frame cropped round some of them: `corte frame --focus
 // Hand` shows a hand up close without guessing where it moved to. An instance of a view covers what
 // the nodes it starts paint, the views inside it included.
 
-/** A box in the frame's pixels. */
-export interface Box {
-  readonly left: number
-  readonly top: number
-  readonly right: number
-  readonly bottom: number
-}
-
-/**
- * One instance of a view on a frame: its view's name, the first node it starts, and what it paints,
- * strokes, blur and shadows included, where the frame or a clip doesn't cut it, off the frame too.
- */
-export interface Placed {
-  readonly view: string
-  readonly node: string
-  readonly box: Box
-}
-
+type Placed = Omit<Instance, "instance">
+export type Instance = Omit<Movie.InspectedView, "name"> & { readonly view: string }
 const tenth = (value: number) => Math.round(value * 10) / 10
 
-/**
- * A view's instance on a frame, and what tells it apart from another of the same view: where it
- * sits in the frame's tree, the same from one frame to the next while the tree around it is.
- */
-export interface Instance extends Placed {
-  readonly instance: string
-}
+// Keep the command's tenth-pixel precision for its reports, crops and motion samples.
+export const rounded = ({ box, name, node, instance }: Movie.InspectedView): Instance => ({
+  view: name,
+  node,
+  instance,
+  box: { left: tenth(box.left), top: tenth(box.top), right: tenth(box.right), bottom: tenth(box.bottom) },
+})
 
-/** The views drawn on a frame, each instance in the order the frame draws them, with its box. */
-export const placed = (layout: ReadonlyArray<Inspect.Laid>): ReadonlyArray<Placed> =>
-  instances(layout).map(({ view, node, box }) => ({ view, node, box }))
-
-/** The views drawn on a frame, each instance with what tells it apart, in the order the frame draws them. */
-export const instances = (layout: ReadonlyArray<Inspect.Laid>): ReadonlyArray<Instance> => {
-  const found = new Map<string, { view: string; node: string; box: Box }>()
-  for (const { node, views, painted: covers, texture } of layout) {
-    // What paints nothing, faded out or without fill or stroke, isn't there to see.
-    if (views === undefined || covers === undefined || texture !== undefined) continue
-    for (const { name, instance } of views) {
-      const known = found.get(instance)
-      found.set(
-        instance,
-        known === undefined
-          ? { view: name, node, box: covers }
-          : {
-              ...known,
-              box: {
-                left: Math.min(known.box.left, covers.left),
-                top: Math.min(known.box.top, covers.top),
-                right: Math.max(known.box.right, covers.right),
-                bottom: Math.max(known.box.bottom, covers.bottom),
-              },
-            },
-      )
-    }
-  }
-  return [...found].map(([instance, { view, node, box }]) => ({
-    view,
-    node,
-    instance,
-    box: { left: tenth(box.left), top: tenth(box.top), right: tenth(box.right), bottom: tenth(box.bottom) },
-  }))
-}
+export const placed = (views: ReadonlyArray<Movie.InspectedView>): ReadonlyArray<Placed> =>
+  views.map((entry) => {
+    const { view, node, box } = rounded(entry)
+    return { view, node, box }
+  })
 
 /**
  * A `--focus` that names a view the frame doesn't show: one it doesn't draw, or draws wholly off

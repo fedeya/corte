@@ -7,9 +7,8 @@ import * as Command from "effect/cli/Command"
 import * as Flag from "effect/cli/Flag"
 import * as Film from "@corte/core/Film"
 import * as Scene from "@corte/core/Scene"
-import * as Layout from "@corte/core/internal/layout"
+import * as Movie from "@corte/core/Movie"
 import * as MovieInternal from "@corte/core/internal/movie"
-import * as Inspect from "@corte/core/internal/inspect"
 import * as Find from "../reading/find.ts"
 import * as Media from "../reading/media.ts"
 import * as Reading from "@corte/core/internal/reading"
@@ -244,14 +243,13 @@ export const find = Command.make(
       // For changes, from the film's start: a change shows against what its playing showed before,
       // though that's before the frames asked for.
       const fromFrame = wantChanges ? 0 : startFrame
-      const sizes = Layout.sizesOf(prepared.assets)
       const drawn = yield* Monitor.spinning(
         `finding ${name} over ${endFrame - fromFrame} frames`,
         Effect.forEach(
           Array.from({ length: endFrame - fromFrame }, (_, at) => fromFrame + at),
           (index) =>
-            Effect.map(prepared.sceneAt(Film.FrameIndex.make(index)), (picture) =>
-              Inspect.layout(picture, prepared.assets.fonts, sizes)
+            Effect.map(Movie.inspect(prepared, Film.FrameIndex.make(index)), ({ layout }) =>
+              layout
                 .filter(
                   (laid) =>
                     laid.kind === "Video" &&

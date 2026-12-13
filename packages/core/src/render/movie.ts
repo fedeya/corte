@@ -45,6 +45,10 @@ import * as Film from "../internal/film-value.ts"
 import type * as Mix from "../mix.ts"
 import * as Moment from "../moment.ts"
 import * as Scene from "../scene.ts"
+import * as Inspect from "./inspect.ts"
+import type { InspectedNode, InspectedView } from "./inspect.ts"
+import type { Finding as LayoutFinding } from "./layout.ts"
+import * as Layout from "./layout.ts"
 import * as Output from "./output.ts"
 import { type DrawError, Rasterizer } from "./rasterizer.ts"
 import * as Soundtrack from "./soundtrack.ts"
@@ -303,6 +307,69 @@ export const soundtrack = Effect.fn("Movie.soundtrack")(function* <E>(
   if (bytes === undefined) return false
   const fs = yield* FileSystem.FileSystem
   return yield* Output.publish(output, (temporary) => Effect.as(fs.writeFile(temporary, bytes), true))
+})
+
+export type { InspectedNode, InspectedText, InspectedView } from "./inspect.ts"
+export { Finding as LayoutFinding } from "./layout.ts"
+
+/**
+ * One frame as the renderer lays it out. All boxes are in frame pixels unless
+ * the node belongs to a texture, which has its own coordinates.
+ *
+ * @category inspection
+ */
+export interface Inspection {
+  /** The requested frame in the prepared film, counted from zero. */
+  readonly frame: Film.FrameIndex
+  /** The start of that frame in seconds. */
+  readonly time: number
+  /** The scene before layout, as returned by `prepared.sceneAt(frame)`. */
+  readonly scene: Scene.Frame
+  /** Nodes in drawing order. Include the texture when identifying a node inside one. */
+  readonly layout: ReadonlyArray<InspectedNode>
+  /** Each painted view instance in the frame, excluding those inside textures. */
+  readonly views: ReadonlyArray<InspectedView>
+  /** Everything that prevents layout. If any errors are present, the layout is partial. */
+  readonly errors: ReadonlyArray<Layout.FrameLayoutError & { readonly frame: Film.FrameIndex }>
+  /** Layout warnings, such as a line cut by `maxLines`. */
+  readonly findings: ReadonlyArray<LayoutFinding>
+}
+
+/**
+ * Inspect a prepared frame as `corte inspect` does, without drawing pixels.
+ * An out-of-range frame or a failure to build its scene fails the Effect.
+ * A scene that cannot be laid out still gives you its layout errors to examine together.
+ *
+ * ```ts
+ * import { Effect } from "effect"
+ * import { Film, Movie } from "corte-video"
+ *
+ * export const titleFitsWidth = Effect.fn(function* <E>(prepared: Film.Prepared<E>) {
+ *   const frame = yield* Movie.inspect(prepared, Film.FrameIndex.make(30))
+ *   const title = frame.layout.find((node) => node.id === "title" && node.texture === undefined)
+ *   return frame.errors.length === 0 && title?.text?.fits === true
+ * })
+ * ```
+ *
+ * @category inspection
+ */
+export const inspect = Effect.fn("Movie.inspect")(function* <E>(
+  prepared: Film.Prepared<E>,
+  frame: Film.FrameIndex,
+): Effect.fn.Return<Inspection, E | Film.FrameError> {
+  const scene = yield* prepared.sceneAt(frame)
+  const { assets } = prepared
+  const laid = Layout.lay(scene, assets.fonts, Layout.sizesOf(assets))
+  const layout = Inspect.nodes(laid, assets.fonts)
+  return {
+    frame,
+    time: frame / prepared.video.fps,
+    scene,
+    layout,
+    views: Inspect.views(layout),
+    errors: laid.errors.map((error) => error.inFrame(frame)),
+    findings: laid.findings,
+  }
 })
 
 // Rendering: a prepared film, through the Rasterizer and the Encoder, to a movie.
