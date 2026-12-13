@@ -20,7 +20,7 @@ pub(super) const SKIN: &str = include_str!("skin.wgsl");
 
 /// The scene's shaders: the solid and the clear things'.
 pub(crate) fn scene_source() -> String {
-    format!("{}{}\n{SKIN}\n{}", wgsl_constants(), common(0, FRAME_SKY), concat!(include_str!("scene.wgsl"), "\n", include_str!("transmission.wgsl")))
+    format!("{}{}\n{SKIN}\n{}", wgsl_constants(), common(0, FRAME_SKY), concat!(include_str!("scene.wgsl"), "\n", include_str!("../scatter/light.wgsl"), "\n", include_str!("transmission.wgsl")))
 }
 
 /// How a pipeline that draws things reads a vertex and an instance, from the attributes given.

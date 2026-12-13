@@ -142,6 +142,46 @@ it.effect.skipIf(!spaceReady)("draws a frame the same alone and in any order, th
   }).pipe(Effect.provide(services)),
 )
 
+it.effect.skipIf(!spaceReady)("veils only the light behind each translucent surface", () =>
+  Effect.gen(function* () {
+    // The beam crosses the camera ray at z = 0. Black panes let us measure just the light in air.
+    const pane = (z: number, material: Space.Material = { opacity: 0.9, unlit: true }): Space.Thing => ({
+      mesh: "floor",
+      position: [0, 0, z],
+      color: "black",
+      material,
+    })
+    for (const antialias of [true, false]) {
+      const room = night({
+        antialias,
+        camera: { position: [0, 0, 10], target: [0, 0, 0], projection: { kind: "orthographic", height: 4 } },
+        background: "black",
+        sky: { kind: "gradient", shown: false, zenith: "black", horizon: "black", ground: "black" },
+        fog: { color: "black", near: 0, far: 20, scatter: { forward: 0 } },
+        lights: [lamp({ position: [-6, 0, 0], target: [6, 0, 0], angle: 20, range: 24, shadow: false })],
+      })
+      const read = (...things: Array<Space.Thing>) =>
+        drawn({ ...room, things }).pipe(Effect.map((image) => image.brightness(80, 45)))
+      const beam = yield* read()
+      const behind = yield* read(pane(-4))
+      const front = yield* read(pane(4))
+      const middle = yield* read(pane(0))
+      expect(beam).toBeGreaterThan(150)
+      expect(Math.abs(behind - beam)).toBeLessThan(12)
+      expect(front).toBeLessThan(beam * 0.5)
+      expect(middle).toBeGreaterThan(front + 30)
+      expect(middle).toBeLessThan(beam - 30)
+      expect(Math.abs((yield* read(pane(-4), pane(4))) - front)).toBeLessThan(12)
+      // A dark glass pane can't tint the light on the camera's side of it either.
+      const glass = { transmission: 1, ior: 1.5, roughness: 0, thickness: 0 }
+      expect(Math.abs((yield* read(pane(-4, glass))) - beam)).toBeLessThan(12)
+      // Untinted glass behind the beam must not add its light twice.
+      const window = { ...pane(-4, { ...glass, ior: 1, thickness: 0.5 }), color: "white" }
+      expect(Math.abs((yield* read(window)) - beam)).toBeLessThan(12)
+    }
+  }).pipe(Effect.provide(services)),
+)
+
 it.effect.skipIf(!spaceReady)("shows through clear things and over a clear background", () =>
   Effect.gen(function* () {
     const plain = yield* drawn(clearFog)

@@ -4,14 +4,21 @@
 @group(0) @binding(12) var scene_depth: texture_2d<f32>;
 @group(0) @binding(13) var scene_normal: texture_2d<f32>;
 
-fn tap_behind(p: vec2i, z: f32, fallback: vec4f) -> vec4f {
+// A sampled ray already includes the light between its pixel and the pane.
+// Only light on the far side of the pane travels through the glass.
+fn beyond_pane(color: vec4f, foreground: vec3f) -> vec4f {
+  if (frame.scatter <= 0.0) { return color; }
+  return vec4f(max(color.rgb - foreground, vec3f(0.0)), color.a);
+}
+
+fn tap_behind(p: vec2i, z: f32, fallback: vec4f, foreground: vec3f) -> vec4f {
   if (any(p < vec2i(0)) || any(p >= vec2i(textureDimensions(behind)))) {
     return fallback;
   }
   if (textureLoad(scene_normal, p, 0).w > 0.5 && textureLoad(scene_depth, p, 0).r < z) {
     return fallback;
   }
-  return textureLoad(behind, p, 0);
+  return beyond_pane(textureLoad(behind, p, 0), foreground);
 }
 
 // Check all four contacts before filtering. This also keeps nearby lettering
@@ -20,8 +27,11 @@ fn behind_at(pixel: vec2f, z: f32, fallback: vec4f) -> vec4f {
   let base = pixel - 0.5;
   let p = vec2i(floor(base));
   let f = fract(base);
-  let top = mix(tap_behind(p, z, fallback), tap_behind(p + vec2i(1, 0), z, fallback), f.x);
-  let bottom = mix(tap_behind(p + vec2i(0, 1), z, fallback), tap_behind(p + vec2i(1, 1), z, fallback), f.x);
+  // The fallback has already had its own foreground removed. Leave it alone
+  // when a tap goes offscreen or hits something in front of the glass.
+  let foreground = scatter_to(pixel, z);
+  let top = mix(tap_behind(p, z, fallback, foreground), tap_behind(p + vec2i(1, 0), z, fallback, foreground), f.x);
+  let bottom = mix(tap_behind(p + vec2i(0, 1), z, fallback, foreground), tap_behind(p + vec2i(1, 1), z, fallback, foreground), f.x);
   return mix(top, bottom, f.y);
 }
 
@@ -30,7 +40,10 @@ fn transmitted(in: Lit, shaded: Shaded, original: vec4f) -> vec4f {
   if (clip.w <= 0.0) { return original; }
   let pixel = (clip.xy / clip.w * vec2f(0.5, -0.5) + 0.5) * frame.size;
   let radius = shaded.blur * frame.size.y * 0.06 - 0.5;
-  if (radius <= 0.0) { return behind_at(pixel, in.depth, original); }
+  if (radius <= 0.0) {
+    if (frame.scatter > 0.0 && all(abs(pixel - in.clip.xy) < vec2f(1e-4))) { return original; }
+    return behind_at(pixel, in.depth, original);
+  }
   // A golden-angle disk, rotated per pixel to break up repeated edges. Keep
   // the pattern fixed across frames, even when the camera moves.
   let angle = 6.2831853 * fract(52.982 * fract(dot(floor(in.clip.xy), vec2f(0.06711056, 0.00583715))));
@@ -53,12 +66,15 @@ fn fs_transmission(in: Lit, @builtin(front_facing) front: bool) -> @location(0) 
   let layer = composite(in, shaded, alpha);
   if (layer.a <= 0.0) { discard; }
   let original = textureLoad(behind, vec2i(in.clip.xy), 0);
-  let back = transmitted(in, shaded, original);
+  let foreground = scatter_to(in.clip.xy, in.depth);
+  let back = transmitted(in, shaded, beyond_pane(original, foreground));
   // The background has already travelled through the fog. Only the light
   // contributed here needs the fog from this surface to the camera.
   let amount = mist(in.depth, in.world.y);
   let surface = mix(layer.rgb, frame.fog * (1.0 - shaded.through), amount);
-  let color = surface + shaded.through * shaded.tint * back.rgb;
+  let color = surface + shaded.through * shaded.tint * back.rgb + foreground;
   let coverage = 1.0 - shaded.through * (1.0 - back.a);
-  return mix(original, vec4f(color, coverage), layer.a);
+  // As in the scatter pass, light in front of a clear background covers it.
+  let air = clamp(max(foreground.r, max(foreground.g, foreground.b)), 0.0, 1.0);
+  return mix(original, vec4f(color, max(coverage, air)), layer.a);
 }

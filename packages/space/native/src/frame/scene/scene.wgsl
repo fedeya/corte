@@ -541,5 +541,8 @@ fn fs_clear(in: Lit, @builtin(front_facing) front: bool) -> @location(0) vec4f {
   if (alpha <= 0.0) { discard; }
   let layer = composite(in, illuminate(in, front), alpha);
   let color = mix(layer.rgb, frame.fog, mist(in.depth, in.world.y));
-  return vec4f(color * layer.a, layer.a);
+  // The destination already includes all the scattered light. Replace the
+  // covered share of its foreground light so only the air behind us fades.
+  let foreground = scatter_to(in.clip.xy, in.depth);
+  return vec4f((color + foreground) * layer.a, layer.a);
 }
