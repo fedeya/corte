@@ -269,12 +269,15 @@ export const frame = Command.make(
                   .filter(Boolean)
                   .join(" · "),
             ),
-            shaders: shaders.map(({ node, name, surface, params, inputs }) =>
+            shaders: shaders.map(({ node, name, surface, params, inputs, attributes }) =>
               [
                 node,
                 surface,
                 name,
                 JSON.stringify(params),
+                ...(attributes ?? []).map(
+                  (a) => a.name + " " + a.step + " " + a.count + "×" + a.size + " (" + a.bytes + " B)",
+                ),
                 ...Object.entries(inputs).map(([key, value]) => key + "=" + value),
               ]
                 .filter(Boolean)

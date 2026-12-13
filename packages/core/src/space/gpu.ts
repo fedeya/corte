@@ -133,6 +133,8 @@ export interface WorldFrame {
   readonly json: string
   readonly rows: Float32Array
   readonly palette: Float32Array
+  /** Packed shader columns in binding order, shared across material runs. */
+  readonly attributes?: ReadonlyArray<Float32Array>
 }
 
 export type Size = Pick<Canvas, "width" | "height">

@@ -25,12 +25,13 @@ struct Frame {
     worlds: Vec<String>,
     instances: Vec<Vec<Instance>>,
     palettes: Vec<Vec<f32>>,
+    attributes: Vec<Vec<Arc<[f32]>>>,
     textures: Vec<FrameTexture>,
 }
 
 impl Frame {
     fn exposures(&mut self) -> Result<Vec<Exposure>> {
-        if self.worlds.is_empty() || self.worlds.len() != self.instances.len() || self.worlds.len() != self.palettes.len() {
+        if self.worlds.is_empty() || self.worlds.len() != self.instances.len() || self.worlds.len() != self.palettes.len() || self.worlds.len() != self.attributes.len() {
             return Err(failure("every world needs its instances and its palette"));
         }
         self
@@ -38,9 +39,10 @@ impl Frame {
             .iter()
             .zip(std::mem::take(&mut self.instances))
             .zip(std::mem::take(&mut self.palettes))
-            .map(|((json, instances), palette)| {
+            .zip(std::mem::take(&mut self.attributes))
+            .map(|(((json, instances), palette), attributes)| {
                 let world = serde_json::from_str::<World>(json).map_err(|error| failure(format!("A world the renderer can't read: {error}")))?;
-                Ok(Exposure { world, instances, palette })
+                Ok(Exposure { world, instances, palette, attributes })
             })
             .collect()
     }
@@ -194,11 +196,15 @@ impl Renderer {
         palettes: Vec<Float32Array>,
         textures: Vec<FrameTexture>,
         into: Uint8Array,
+        attributes: Option<Vec<Vec<Float32Array>>>,
     ) -> Result<AsyncTask<Render>> {
         if u64::from(width) * u64::from(height) != into.len() as u64 / 4 || into.len() % 4 != 0 {
             return Err(failure(format!("a {width}×{height} picture can't be drawn into {} bytes", into.len())));
         }
-        let frame = self.frame(width, height, worlds, instances, palettes, textures)?;
+        let mut frame = self.frame(width, height, worlds, instances, palettes, textures)?;
+        if let Some(columns) = attributes {
+            frame.attributes = columns.iter().map(|row| row.iter().map(|v| Arc::from(v.as_ref())).collect()).collect();
+        }
         Ok(AsyncTask::new(Render { frame, into }))
     }
 }
@@ -230,6 +236,7 @@ impl Renderer {
             stage: Arc::clone(&self.stage),
             width,
             height,
+            attributes: vec![Vec::new(); worlds.len()],
             worlds,
             instances,
             palettes: palettes.iter().map(|rows| rows.to_vec()).collect(),

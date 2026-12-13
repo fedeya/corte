@@ -63,7 +63,15 @@ export interface PassSummary {
   readonly eye: Space.Vec3
   readonly forward: Space.Vec3
 }
-export type ShaderSummary = typeof BoundShader.Type & {
+export type ShaderSummary = Omit<typeof BoundShader.Type, "attributes"> & {
+  readonly attributes?: ReadonlyArray<{
+    readonly name: string
+    readonly step: "vertex" | "instance"
+    readonly size: number
+    readonly count: number
+    readonly bytes: number
+    readonly first: ReadonlyArray<number>
+  }>
   readonly layer?: string
   readonly at: string
   readonly copies: number

@@ -4,6 +4,7 @@ import * as Groups from "./groups.ts"
 import * as V from "@corte/runtime/Vector"
 import * as Pass from "./pass.ts"
 import { type Definition, perspectiveNear, type Registered } from "@corte/core/internal/space-engine"
+import { checkColumns, gatherColumns } from "./attributes.ts"
 import { mapRole } from "../shader.ts"
 import { drawnPixelated } from "./resources.ts"
 import { blend, type MorphGeometry as Morph } from "@corte/assets/internal/mesh-geometry"
@@ -135,6 +136,7 @@ const cornersOf = (part: Mesh, vertices?: ReadonlyArray<number>) => {
 }
 
 interface Geometry {
+  readonly gather?: ReturnType<typeof gatherColumns>
   readonly morph?: Morph
   readonly mesh: Mesh
   readonly rest: () => ReturnType<typeof restOf>
@@ -149,6 +151,7 @@ interface Geometry {
 interface Piece {
   readonly node?: number
   readonly local?: Geometry
+  readonly firstVertex: number
   readonly vertices: ReadonlyArray<number> | undefined
   readonly index: number
   readonly name?: string
@@ -181,6 +184,7 @@ type Calls = Array<WorldSettings["shaders"][number]>
 interface Frame {
   readonly graph: Pass.Graph
   readonly shaders: Calls
+  readonly attributes: Map<ReadonlyArray<number>, number>
   readonly palette: Array<number>
   readonly place: (row: Instance, matrix: M.Affine, piece: Piece, casts: boolean, clear: boolean) => void
 }
@@ -239,6 +243,13 @@ const bindShader = (
   texture: number,
   here: string,
   target?: Pass.Plane | "post",
+  run?: {
+    readonly vertexCount: number
+    readonly instanceCount: number
+    readonly first: number
+    readonly gather: Geometry["gather"]
+    readonly finish: number
+  },
 ) => {
   const program = pictures.programs.get(call.name)
   const problem = (message: string) => invalid(here, "shader", call.name, call.name + ": " + message)
@@ -277,7 +288,27 @@ const bindShader = (
       if (index === undefined) throw problem("Unknown texture for " + key + ": " + name)
       return index
     })
-  return frame.shaders.push({ program: program.index, params, inputs, texture })
+  const layout = program.definition.attributes ?? []
+  if (layout.length !== (call.attributes?.length ?? 0)) throw problem("The attribute layout changed")
+  const attributes: Array<number> = []
+  if (run && call.attributes?.length) {
+    checkColumns(call, here, run.instanceCount, run.vertexCount)
+    params.push(run.first, run.finish, 0, 0)
+    for (const [i, column] of call.attributes.entries()) {
+      const field = layout[i]
+      if (!field || field.name !== column.name || field.step !== column.step || field.size !== column.size) {
+        throw problem("Unexpected attribute " + column.name)
+      }
+      const values = column.step === "vertex" && run.gather ? run.gather(column) : column.values
+      let index = frame.attributes.get(values)
+      if (index === undefined) {
+        index = frame.attributes.size
+        frame.attributes.set(values, index)
+      }
+      attributes.push(index)
+    }
+  }
+  return frame.shaders.push({ program: program.index, params, inputs, texture, attributes })
 }
 
 const expanded = (piece: Piece, margin: number): Piece =>
@@ -307,6 +338,7 @@ const prepare = (
   frame: Frame,
   at: string,
   path: Pass.Path = Pass.root,
+  instanceCount = 1,
 ): Plan => {
   const { textures, normalMaps } = pictures
   const draws: Array<Draw> = []
@@ -328,6 +360,7 @@ const prepare = (
               frame,
               `${here}.variants[${index}].things`,
               Pass.under(path, thing, variant.name),
+              thing.placements.length,
             ),
           )
         }
@@ -349,7 +382,15 @@ const prepare = (
     if ("things" in thing) {
       const copies = Groups.visibleCopies(thing)
       if (copies === 0) continue
-      const nested = prepare(thing.things, meshes, pictures, frame, `${here}.things`, Pass.under(path, thing))
+      const nested = prepare(
+        thing.things,
+        meshes,
+        pictures,
+        frame,
+        `${here}.things`,
+        Pass.under(path, thing),
+        thing.placements?.length ?? instanceCount,
+      )
       if (nested.count === 0) continue
       count += nested.count * copies
       draws.push((parent, paint) => Groups.visitGroup(thing, parent, paint, nested.draw))
@@ -478,11 +519,6 @@ const prepare = (
       const outer = materialOver(override, thing.material)
       const material = materialOver(outer, piece.material)
       const mode = 2 * frame.graph.layer(layer) + (material?.unlit === true ? 1 : 0)
-      const binding = call
-        ? Pass.forReader(call, thing, mesh, path, here, (surface) =>
-            bindShader(call, layer, pictures, frame, texture ?? piece.texture, here, surface),
-          )
-        : 0
       const bounded = expanded(piece, call?.maxDisplacement ?? 0)
       // Blended shaders choose alpha per fragment. Keep them out of solid depth
       // and the shadow maps unless the author explicitly enables casting.
@@ -500,6 +536,17 @@ const prepare = (
           (metallicMap ? Finish.metalness : 0) |
           (outer?.coat?.strength === undefined ? Finish.coat : 0) |
           (outer?.coat?.roughness === undefined ? Finish.coatRoughness : 0))
+      const binding = call
+        ? Pass.forReader(call, thing, mesh, path, here, (surface) =>
+            bindShader(call, layer, pictures, frame, texture ?? piece.texture, here, surface, {
+              vertexCount: mesh.positions.length / 3,
+              instanceCount,
+              first: piece.firstVertex,
+              gather: geometry?.gather,
+              finish: reads,
+            }),
+          )
+        : 0
       const baked = outer?.thickness === undefined ? piece.thicknessTransform : undefined
       // The thing's normal map over the surface's own, tilting its normals as much as its
       // material says: the surface's depth was its own map's, so the thing's map takes only what
@@ -570,7 +617,9 @@ const prepare = (
             normalY: [n(3), n(4), n(5)],
             coatRoughness: material?.coat?.roughness ?? 0.03,
             normalZ: [n(6), n(7), n(8)],
-            finish: reads,
+            // Program calls share the finish flags. Reuse that lane for the source row
+            // so shadow and camera sorting cannot detach a copy from its attributes.
+            finish: call?.attributes?.length ? paint.row : reads,
             color: Groups.tinted(color, paint.tint),
             opacity,
             roughness,
@@ -679,7 +728,7 @@ const surfacesOf = (things: Instances["base"], meshes: Meshes, pictures: Picture
     writeInstance(rows, written++, row)
   }
   const graph = new Pass.Graph()
-  prepare(things, meshes, pictures, { palette: [], place, shaders: [], graph }, "things").draw(
+  prepare(things, meshes, pictures, { palette: [], place, shaders: [], graph, attributes: new Map() }, "things").draw(
     M.identity,
     Groups.unchanged,
   )
@@ -833,7 +882,8 @@ const frameOf = (
       transparent.push({ index, center: [cx, cy, cz], depth: V.dot(V.subtract([cx, cy, cz], eye), forward) })
     } else writeInstance(rows, written++, row)
   }
-  const frame = { palette, place, shaders, graph }
+  const attributes = new Map<ReadonlyArray<number>, number>()
+  const frame = { palette, place, shaders, graph, attributes }
   const plan = retained === undefined ? prepare(world.things, meshes, pictures, frame, `${prefix}things`) : undefined
   world.post?.forEach((call, index) => {
     bindShader(call, undefined, pictures, frame, -1, `${prefix}post[${index}]`, "post")
@@ -1102,6 +1152,7 @@ const frameOf = (
     json: JSON.stringify(settings),
     rows: retained ?? rows.subarray(0, written * INSTANCE_FLOATS),
     palette: Float32Array.from(palette),
+    ...(attributes.size ? { attributes: Array.from(attributes.keys(), (values) => Float32Array.from(values)) } : {}),
   }
 }
 
@@ -1182,8 +1233,13 @@ export const stage = Effect.fnUntraced(function* (
         // A field on an unchanged part must not sample the whole character
         // again, including the unmorphed vertices of a neighbouring part.
         if (!morph) {
-          const part = pieceOf(mesh, { from, to })
-          return { mesh: part, rest: () => (localRest ??= restOf(part, scene.fit, modelRest().bounds)) }
+          const rows: Array<number> = []
+          const part = pieceOf(mesh, { from, to }, rows)
+          return {
+            mesh: part,
+            gather: gatherColumns(rows),
+            rest: () => (localRest ??= restOf(part, scene.fit, modelRest().bounds)),
+          }
         }
         const { geometry, firstVertex } = morph
         const start = firstVertex * 4
@@ -1255,7 +1311,14 @@ export const stage = Effect.fnUntraced(function* (
         (finish >= 0 ? Finish.roughness | Finish.metalness : 0) |
         (coat >= 0 ? Finish.coat : 0) |
         (coatRoughness >= 0 ? Finish.coatRoughness : 0)
+      // Rigid glTF occurrences share local positions. The first corner survives
+      // winding reversal and tells us where this occurrence starts in the flat mesh.
+      const firstVertex =
+        !local || !part || geometry?.gather
+          ? 0
+          : (part.morph?.firstVertex ?? (mesh.triangles[part.from * 3] ?? 0) - (local.triangles[0] ?? 0))
       const entry: Piece = {
+        firstVertex,
         ...(part === undefined ? {} : { node: part.node }),
         ...(geometry === undefined ? {} : { local: geometry }),
         vertices:

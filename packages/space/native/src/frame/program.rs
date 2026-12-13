@@ -17,6 +17,8 @@ struct Definition {
     name: String,
     params: Vec<(String, usize)>,
     inputs: Vec<String>,
+    #[serde(default)]
+    attributes: Vec<Attribute>,
     roles: std::collections::HashMap<String, String>,
     vertex: Option<String>,
     cutout: Option<String>,
@@ -24,6 +26,23 @@ struct Definition {
     composite: Option<Composite>,
     post: Option<String>,
 }
+
+#[derive(Deserialize)]
+struct Attribute {
+    name: String,
+    step: Step,
+    size: usize,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "lowercase")]
+enum Step {
+    Instance,
+    Vertex,
+}
+
+// Bindings 0..14 hold the albedo, parameters and up to six sampled pictures.
+const FIRST_COLUMN: u32 = 15;
 
 #[derive(Deserialize)]
 struct Composite {
@@ -63,6 +82,7 @@ pub(crate) struct Program {
     layout: wgpu::BindGroupLayout,
     floats: usize,
     pictures: usize,
+    attributes: usize,
 }
 
 pub(super) struct Bound {
@@ -70,16 +90,16 @@ pub(super) struct Bound {
     pub(super) bindings: wgpu::BindGroup,
 }
 
-const VERTEX: &str = "let changed = filmVertex(FilmVertex(p.xyz, n, t, out.uv, instance.tint), filmParams());
+const VERTEX: &str = "let changed = filmVertex(FilmVertex(p.xyz, n, t, out.uv, instance.tint), filmParams()/*@vertex-attributes*/);
   p = vec4f(changed.position, 1.0);
   n = changed.normal;
   out.uv = changed.uv;
   out.tint = vec4f(changed.tint.rgb, instance.tint.a);
   t = changed.tangent;";
-const CUTOUT: &str = "filmCutout(FilmPoint(in.local_position, in.world, normalize(in.normal), in.uv, in.tint), filmParams());";
+const CUTOUT: &str = "filmCutout(FilmPoint(in.local_position, in.world, normalize(in.normal), in.uv, in.tint), filmParams()/*@fragment-attributes*/);";
 const SURFACE: &str = "let painted = filmSurface(FilmInput(in.local_position, in.world, normalize(in.normal), in.uv, in.tint, toward_eye, in.clip.xy / frame.size, frame.size, in.depth),
-    FilmSurface(albedo, glow, normal, roughness, metalness), filmParams());
-  shiny = shiny || (in.optics >= 0.0 && (painted.metalness != metalness || painted.roughness != roughness));
+    FilmSurface(albedo, glow, normal, roughness, metalness), filmParams()/*@fragment-attributes*/);
+  shiny = shiny || (in.extra.z >= 0.0 && (painted.metalness != metalness || painted.roughness != roughness));
   albedo = painted.color;
   glow = painted.emission;
   normal = normalize(painted.normal);
@@ -122,6 +142,59 @@ impl Sources {
 }
 
 impl Definition {
+    // Carry one column per varying. Both shader modules and both cameras use
+    // the same locations, even if only one stage reads an attribute.
+    fn columns(&self, source: &mut String, shadow: bool) -> Result<()> {
+        if self.attributes.is_empty() {
+            return Ok(());
+        }
+        if self.attributes.len() > 4 || self.post.is_some() {
+            return Err(failure("Declare up to four attributes on a material shader"));
+        }
+        let offset = self.params.len();
+        let mut declarations = String::new();
+        let mut fields = String::new();
+        let mut members = String::new();
+        let mut outputs = String::new();
+        let mut load = String::new();
+        let mut read = Vec::new();
+        if !shadow {
+            // With attributes n2.w holds the original placement row. The
+            // common finish flags move into the call's parameter block.
+            writeln!(outputs, "out.extra.x = filmValues[{offset}].y;").unwrap();
+        }
+        for (i, column) in self.attributes.iter().enumerate() {
+            let Attribute { name, step, size } = column;
+            let ty = match size {
+                1 => "f32", 2 => "vec2f", 3 => "vec3f", 4 => "vec4f",
+                _ => return Err(failure(format!("Invalid width of attribute {name}"))),
+            };
+            let (qualifier, row) = match step {
+                Step::Instance => ("@interpolate(flat) ", "copy"),
+                Step::Vertex => ("", "point"),
+            };
+            writeln!(declarations, "@group(1) @binding({}) var<storage, read> filmColumn{i}: array<f32>;", FIRST_COLUMN + i as u32).unwrap();
+            writeln!(members, "  {name}: {ty},").unwrap();
+            writeln!(fields, "  @location({}) {qualifier}filmAttr{i}: {ty},", 11 + i).unwrap();
+            writeln!(outputs, "  out.filmAttr{i} = values.{name};").unwrap();
+            let components: Vec<_> = (0..*size).map(|j| format!("filmColumn{i}[{row} * {size}u + {j}u]")).collect();
+            writeln!(load, "  values.{name} = {ty}({});", components.join(", ")).unwrap();
+            read.push(format!("in.filmAttr{i}"));
+        }
+        writeln!(source, "{declarations}struct FilmAttributes {{\n{members}}}
+fn filmAttributes(vertex: Vertex, instance: Instance) -> FilmAttributes {{
+  let point = u32(vertex.color.w) + u32(filmValues[{offset}].x);
+  let copy = u32(instance.n2.w);
+  var values: FilmAttributes;
+{load}  return values;
+}}").unwrap();
+        *source = source.replace("// @film-fields", &fields)
+            .replace("// @film-varyings", &format!("let values = filmAttributes(vertex, instance);\n  {outputs}"))
+            .replace("/*@vertex-attributes*/", ", filmAttributes(vertex, instance)")
+            .replace("/*@fragment-attributes*/", &format!(", FilmAttributes({})", read.join(", ")));
+        Ok(())
+    }
+
     fn sources(&self, shadow_pass: bool) -> Result<Sources> {
         // A vertex has no screen-space derivatives. Only split the module when
         // sample_NAME needs different implementations in the two stages.
@@ -157,8 +230,8 @@ impl Definition {
         }
         if let Some(stage) = composite {
             let apply = match stage.alpha {
-                Alpha::Preserve => "color = filmComposite(sample, color, filmParams());",
-                Alpha::Blend => "let layer = filmComposite(sample, vec4f(color, 1.0), filmParams());
+                Alpha::Preserve => "color = filmComposite(sample, color, filmParams()/*@fragment-attributes*/);",
+                Alpha::Blend => "let layer = filmComposite(sample, vec4f(color, 1.0), filmParams()/*@fragment-attributes*/);
   opacity *= clamp(layer.a, 0.0, 1.0);
   color = layer.rgb;",
             };
@@ -213,10 +286,15 @@ fn sample_{key}(uv: vec2f) -> vec4f {{ return {sample}; }}",
             )
             .unwrap();
         }
+        self.columns(&mut source, shadow_pass)?;
         // Store original offsets separately. Compiler messages should name the author's lines.
         let mut lines = Vec::new();
         let mut block = |name, header: &str, code: &str, tail: &str| {
-            writeln!(source, "{header}").unwrap();
+            if self.attributes.is_empty() {
+                writeln!(source, "{header}").unwrap();
+            } else {
+                writeln!(source, "{}", header.replace("params: FilmParams)", "params: FilmParams, attributes: FilmAttributes)")).unwrap();
+            }
             lines.push((name, source.lines().count() + 1, code.lines().count()));
             writeln!(source, "{code}\n{tail}\n}}").unwrap();
         };
@@ -342,6 +420,9 @@ impl Stage {
         };
         let both = wgpu::ShaderStages::VERTEX_FRAGMENT;
         let mut entries = vec![storage_entry(2, both)];
+        for i in 0..def.attributes.len() {
+            entries.push(storage_entry(FIRST_COLUMN + i as u32, wgpu::ShaderStages::VERTEX));
+        }
         for i in 0..=pictures as u32 {
             let binding = if i == 0 { 0 } else { i * 2 + 1 };
             if i == 0 && def.post.is_some() {
@@ -380,7 +461,7 @@ impl Stage {
             }
             ShaderSources::Post(source, reads) => Pipeline::Post(super::post::Kit::new(device, &gpu.layouts).film(&def.name, &source, &layout), reads),
         };
-        let program = Program { pipeline, layout, floats: (def.params.len() + masks) * 4, pictures };
+        let program = Program { pipeline, layout, floats: (def.params.len() + masks + usize::from(!def.attributes.is_empty())) * 4, pictures, attributes: def.attributes.len() };
         if let Some(error) = pollster::block_on(scope.pop()) {
             return Err(failure(format!("{}: {error}", def.name)));
         }
@@ -390,7 +471,7 @@ impl Stage {
         Ok(index)
     }
 
-    pub(super) fn bind_shaders(&self, gpu: &Gpu, world: &World, materials: &[Material], frame: &[Material], outputs: &[super::camera::Image]) -> Result<Vec<Bound>> {
+    pub(super) fn bind_shaders(&self, gpu: &Gpu, world: &World, materials: &[Material], frame: &[Material], outputs: &[super::camera::Image], columns: &crate::attributes::Columns) -> Result<Vec<Bound>> {
         if world.shaders.is_empty() {
             return Ok(Vec::new());
         }
@@ -400,11 +481,14 @@ impl Stage {
             .iter()
             .map(|call| {
                 let program = programs.get(call.program as usize).ok_or_else(|| failure(format!("no shader {}", call.program)))?;
-                if call.params.len() != program.floats || call.inputs.len() != program.pictures {
+                if call.params.len() != program.floats || call.inputs.len() != program.pictures || call.attributes.len() != program.attributes {
                     return Err(failure("shader arguments disagree with its declaration"));
                 }
                 let values = storage(&gpu.device, "shader values", bytemuck::cast_slice(&call.params), 16);
                 let mut entries = vec![wgpu::BindGroupEntry { binding: 2, resource: values.as_entire_binding() }];
+                for (i, &index) in call.attributes.iter().enumerate() {
+                    entries.push(wgpu::BindGroupEntry { binding: FIRST_COLUMN + i as u32, resource: columns.get(index)? });
+                }
                 for (i, index) in std::iter::once(i64::from(call.texture)).chain(call.inputs.iter().copied().map(i64::from)).enumerate() {
                     if i == 0 && matches!(program.pipeline, Pipeline::Post(..)) {
                         entries.push(wgpu::BindGroupEntry { binding: 1, resource: wgpu::BindingResource::Sampler(&gpu.passes.cameras.linear) });
@@ -439,6 +523,7 @@ mod tests {
     fn shader() -> Definition {
         Definition {
             name: "Flag".into(),
+            attributes: vec![],
             post: None,
             params: vec![("wind".into(), 2), ("ink".into(), 3)],
             inputs: vec!["mask".into()],
@@ -447,6 +532,22 @@ mod tests {
             cutout: Some("if (sample_mask(input.uv).x < 0.5) { discard; }".into()),
             composite: Some(Composite { alpha: Alpha::Blend, wgsl: "pixel.a = input.shadow;".into() }),
             surface: Some("// discard is OK in a comment\nsurface.color = params.ink;".into()),
+        }
+    }
+
+    #[test]
+    fn attributes_cross_split_modules_and_shadow_cutouts() {
+        let mut def = shader();
+        def.attributes = vec![
+            Attribute { name: "fade".into(), step: Step::Instance, size: 1 },
+            Attribute { name: "bend".into(), step: Step::Vertex, size: 3 },
+        ];
+        def.vertex = Some("vertex.position += attributes.bend * sample_mask(vertex.uv).x;".into());
+        def.cutout = Some("if (attributes.fade < 0.1) { discard; }".into());
+        def.surface = Some("surface.emission += attributes.bend;".into());
+        def.composite.as_mut().unwrap().wgsl = "pixel.a *= attributes.fade;".into();
+        for shadow in [true, false] {
+            def.sources(shadow).unwrap();
         }
     }
 

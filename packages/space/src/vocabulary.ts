@@ -619,7 +619,7 @@ export const vocabulary = (binding: WorldBindings): Vocabulary => {
       Record.map(bindings, (picture, key) =>
         Pass.isOutput(picture) || Pass.isLayer(picture) ? picture : map(picture, mapRole(program, key)),
       )
-    return new Call(call.target, program, maps, params, maxDisplacement, issue)
+    return new Call(call.target, program, maps, params, call.attributes, maxDisplacement, issue)
   }
   const paint = ({ texture, normalMap, shader, layer, ...value }: Painting) => ({
     ...(layer === undefined ? {} : { layer: layer.name }),

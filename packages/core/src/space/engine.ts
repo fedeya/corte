@@ -1,7 +1,7 @@
 // Core supplies the data contracts and the film services used by Space.
 export type * from "./inspection.ts"
 export { isResource, Resource, type Sampling, type Models, Receiving, isImageFile, isPlane } from "./resources.ts"
-export { BoundShader, type Definition } from "./shader.ts"
+export { Attribute, BoundShader, type Definition } from "./shader.ts"
 export { placed, Share } from "./pose.ts"
 export { CameraNode, perspectiveNear } from "./camera.ts"
 export { components } from "../pixels/uniforms.ts"

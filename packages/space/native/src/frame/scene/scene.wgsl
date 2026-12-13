@@ -47,19 +47,14 @@ struct Lit {
   @location(3) color: vec4<f32>,
   @location(4) depth: f32,
   @location(5) material: vec4<f32>,
-  @location(6) @interpolate(flat) optics: f32,
-  @location(7) @interpolate(flat) mode: f32,
-  // How much clear coat, and its roughness.
-  @location(8) coat: vec2<f32>,
-  // Which of its roughness, metalness, coat and coat roughness its mesh's pictures scale.
-  @location(9) finish: f32,
-  // The way its texture's `u` grows in the world, w the side its `v` goes.
-  @location(10) tangent: vec4<f32>,
-  // How much its normal map tilts its normals: 0 without one.
-  @location(11) relief: f32,
-  @location(12) vertex_alpha: f32,
-  @location(13) local_position: vec3f,
-  @location(14) tint: vec4f,
+  // Finish map flags, relief, optics, layer and unlit mode are constant across the triangle.
+  @location(6) @interpolate(flat) extra: vec4f,
+  // Coat strength and roughness, followed by vertex coverage.
+  @location(7) coat: vec3f,
+  @location(8) tangent: vec4f,
+  @location(9) local_position: vec3f,
+  @location(10) tint: vec4f,
+  // @film-fields
 }
 
 @vertex
@@ -72,16 +67,13 @@ fn vs_scene(vertex: Vertex, instance: Instance) -> Lit {
   out.uv = placed.uv;
   out.local_position = placed.local_position;
   out.tint = placed.tint;
-  out.vertex_alpha = placed.color.a;
   out.color = vec4<f32>(placed.color.xyz * placed.tint.rgb, placed.tint.a);
   out.depth = (frame.view * vec4<f32>(placed.position, 1.0)).z;
   out.material = instance.material;
-  out.optics = instance.extra.z;
-  out.mode = instance.extra.w;
-  out.coat = vec2<f32>(instance.n0.w, instance.n1.w);
-  out.finish = instance.n2.w;
+  out.extra = vec4f(instance.n2.w, instance.extra.yzw);
+  // @film-varyings
+  out.coat = vec3f(instance.n0.w, instance.n1.w, placed.color.a);
   out.tangent = placed.tangent;
-  out.relief = instance.extra.y;
   return out;
 }
 
@@ -205,12 +197,12 @@ struct Shaded {
 fn relieved(in: Lit, normal: vec3<f32>) -> vec3<f32> {
   let read = textureSample(normal_map, normal_sampler, in.uv).xyz * 2.0 - 1.0;
   let along = in.tangent.xyz - normal * dot(normal, in.tangent.xyz);
-  if (in.relief == 0.0 || dot(along, along) < 1e-12) {
+  if (in.extra.y == 0.0 || dot(along, along) < 1e-12) {
     return normal;
   }
   let tangent = normalize(along);
   let bitangent = cross(normal, tangent) * select(1.0, -1.0, in.tangent.w < 0.0);
-  let tilted = tangent * read.x * in.relief + bitangent * read.y * in.relief + normal * read.z;
+  let tilted = tangent * read.x * in.extra.y + bitangent * read.y * in.extra.y + normal * read.z;
   if (dot(tilted, tilted) < 1e-12) {
     return normal;
   }
@@ -241,24 +233,24 @@ fn illuminate(in: Lit, front: bool) -> Shaded {
   // Pictures read pixel by pixel scale what the material says, as a glTF's textures do: the
   // finish's green the roughness and blue the metalness, the coat's red how much coat, and the
   // coat roughness's green the coat's, each where its flag says it's read.
-  let reads = u32(in.finish + 0.5);
+  let reads = u32(in.extra.x + 0.5);
   var roughness = clamp(in.material.x * select(1.0, finish.g, (reads & FINISH_ROUGHNESS) != 0u), 0.02, 1.0);
   var metalness = in.material.y * select(1.0, finish.b, (reads & FINISH_METALNESS) != 0u);
   let bands = in.material.w;
   let toward_eye = select(-frame.forward, normalize(frame.eye - in.world), frame.projection.z > 0.5);
-  let glass = in.optics < -1.5;
-  var shiny = in.optics > 0.5 || glass;
-  var ior = select(1.5, in.optics, in.optics > 0.5);
+  let glass = in.extra.z < -1.5;
+  var shiny = in.extra.z > 0.5 || glass;
+  var ior = select(1.5, in.extra.z, in.extra.z > 0.5);
   var transmission = 0.0;
   var optics: mat4x4f;
   if (glass) {
-    optics = palette[u32(-in.optics - 2.0)];
+    optics = palette[u32(-in.extra.z - 2.0)];
     transmission = optics[3].x;
     ior = optics[3].y;
   }
   // @film-surface
   shiny = shiny && (ior > 1.0 || metalness > 0.0);
-  if ((u32(in.mode) & 1u) != 0u) {
+  if ((u32(in.extra.w) & 1u) != 0u) {
     // As it is, whatever the light, and glowing on top if it glows.
     var flat: Shaded;
     flat.normal = surface;
@@ -416,14 +408,14 @@ struct Samples {
 
 @fragment
 fn fs_scene(in: Lit, @builtin(front_facing) front: bool) -> Samples {
-  if (alpha_of(textureSample(albedo_map, albedo_sampler, in.uv) * in.vertex_alpha) < own.cutoff) {
+  if (alpha_of(textureSample(albedo_map, albedo_sampler, in.uv) * in.coat.z) < own.cutoff) {
     discard;
   }
   let shaded = illuminate(in, front);
   var out: Samples;
   out.color = composite(in, shaded, 1.0);
   // Zero means empty. The low bit distinguishes lit surfaces from unlit ones in every layer.
-  out.normal = vec4<f32>((frame.view * vec4<f32>(shaded.normal, 0.0)).xyz, 1.0 + in.mode);
+  out.normal = vec4<f32>((frame.view * vec4<f32>(shaded.normal, 0.0)).xyz, 1.0 + in.extra.w);
   out.depth = in.depth;
   return out;
 }
@@ -432,7 +424,7 @@ fn fs_scene(in: Lit, @builtin(front_facing) front: bool) -> Samples {
 // alpha does across the pixel, so its edge is smooth where `fs_scene` cuts it hard.
 @fragment
 fn fs_scene_covered(in: Lit, @builtin(front_facing) front: bool) -> Samples {
-  let alpha = alpha_of(textureSample(albedo_map, albedo_sampler, in.uv) * in.vertex_alpha);
+  let alpha = alpha_of(textureSample(albedo_map, albedo_sampler, in.uv) * in.coat.z);
   // Where its alpha doesn't change across the pixel, there's no edge to smooth: it's covered
   // where it reaches the cutoff, as `fs_scene` has it, an alpha of 1 at a cutoff of 1 included.
   let across = fwidth(alpha);
@@ -444,14 +436,14 @@ fn fs_scene_covered(in: Lit, @builtin(front_facing) front: bool) -> Samples {
   let shaded = illuminate(in, front);
   var out: Samples;
   out.color = vec4<f32>(composite(in, shaded, 1.0).rgb, coverage);
-  out.normal = vec4<f32>((frame.view * vec4<f32>(shaded.normal, 0.0)).xyz, 1.0 + in.mode);
+  out.normal = vec4<f32>((frame.view * vec4<f32>(shaded.normal, 0.0)).xyz, 1.0 + in.extra.w);
   out.depth = in.depth;
   return out;
 }
 
 @fragment
 fn fs_clear(in: Lit, @builtin(front_facing) front: bool) -> @location(0) vec4f {
-  let alpha = clear_alpha_of(textureSample(albedo_map, albedo_sampler, in.uv) * in.vertex_alpha);
+  let alpha = clear_alpha_of(textureSample(albedo_map, albedo_sampler, in.uv) * in.coat.z);
   if (alpha <= 0.0) { discard; }
   let layer = composite(in, illuminate(in, front), alpha);
   let color = mix(layer.rgb, frame.fog, mist(in.depth, in.world.y));

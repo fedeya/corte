@@ -5,10 +5,12 @@ import type { Instance, Placement } from "../world.ts"
 
 /** A copy's color multiplier in linear light and its share of the surface or lamp. */
 export interface Modulation {
+  /** Row of the nearest batch, before visibility, variant selection or camera sorting. */
+  readonly row: number
   readonly tint: Vec
   readonly opacity: number
 }
-export const unchanged: Modulation = { tint: [1, 1, 1], opacity: 1 }
+export const unchanged: Modulation = { row: 0, tint: [1, 1, 1], opacity: 1 }
 
 export const tinted = (color: Vec, tint: Vec): Vec => [color[0] * tint[0], color[1] * tint[1], color[2] * tint[2]]
 
@@ -30,9 +32,9 @@ export const visibleVariants = (rows: ReadonlyArray<Instance<string>>) => {
   return counts
 }
 
-const modulate = (parent: Modulation, copy: typeof Instance.Type): Modulation => {
-  if (copy.tint === undefined && copy.opacity === undefined) return parent
+const modulate = (parent: Modulation, copy: typeof Instance.Type, row: number): Modulation => {
   return {
+    row,
     tint: copy.tint === undefined ? parent.tint : tinted(parent.tint, M.linear(copy.tint)),
     opacity: parent.opacity * coverage(copy),
   }
@@ -60,8 +62,9 @@ export const visitGroup = (
 ) => {
   const base = M.placeIn(parent, group)
   if (group.placements === undefined) return visit(base, paint)
+  let row = 0
   for (const copy of group.placements) {
-    const next = modulate(paint, copy)
+    const next = modulate(paint, copy, row++)
     if (next.opacity > 0) visit(M.placeIn(base, copy), next, copy.variant)
   }
 }
