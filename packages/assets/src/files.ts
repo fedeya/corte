@@ -1,3 +1,6 @@
+import * as Effect from "effect/Effect"
+import * as Path from "effect/Path"
+import * as Predicate from "effect/Predicate"
 import * as Schema from "effect/Schema"
 import * as SchemaTransformation from "effect/SchemaTransformation"
 
@@ -14,3 +17,38 @@ export const FileSource = Schema.Union([
     ),
   ),
 ])
+
+export const pathOf = (source: typeof FileSource.Type) =>
+  Effect.gen(function* () {
+    const path = yield* Path.Path
+    return typeof source === "string" ? path.resolve(source) : yield* path.fromFileUrl(source)
+  })
+
+/**
+ * What kind of file an asset is.
+ *
+ * @category models
+ */
+export const AssetKind = Schema.Literals(["font", "image", "video", "sound", "source", "filter"])
+export type AssetKind = typeof AssetKind.Type
+
+/**
+ * A declared font, image, video or sound couldn't be read from its path.
+ *
+ * @category errors
+ */
+export class AssetUnreadableError extends Schema.TaggedError<AssetUnreadableError>("corte/Assets/AssetUnreadableError")(
+  "AssetUnreadableError",
+  { kind: AssetKind, asset: Schema.String, path: Schema.String, cause: Schema.Defect() },
+) {
+  override get message(): string {
+    const file = `Cannot read the ${this.kind} "${this.asset}": ${this.path}`
+    if (this.kind === "font" && Predicate.isTagged(this.cause, "NativeNotInstalledError")) {
+      return `${file}. The Skia native addon is missing. Reinstall corte with its optional dependencies.`
+    }
+    if (this.kind === "font" && Predicate.isTagged(this.cause, "NativeLoadError")) {
+      return `${file}. The Skia native addon could not open or is out of date. Run corte doctor to check the installation.`
+    }
+    return file
+  }
+}

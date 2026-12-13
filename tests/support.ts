@@ -2,7 +2,7 @@ import { readFileSync } from "node:fs"
 import { BunServices } from "@effect/platform-bun"
 import { ConfigProvider, Effect, FileSystem, Layer } from "effect"
 import { HttpClient, HttpClientError, HttpClientResponse } from "effect/http"
-import { Assets, type Pixels, type Scene, Skia } from "corte-video"
+import { Assets, type Pixels, Scene, Skia } from "corte-video"
 import { Rasterizer } from "corte-video/Rasterizer"
 import { inter } from "../examples/hello-video/settings.ts"
 
@@ -68,6 +68,26 @@ export const Mono = Assets.font(mono.family, mono.path)
 
 /** Inter, the default, and JetBrains Mono. */
 export const fonts = { fonts: [Inter, Mono] } satisfies Assets.Options
+
+/** A sample of narrow letters whose ink reveals which face was used. */
+export const fontLine = (family?: string) =>
+  Scene.Frame({
+    width: 320,
+    height: 80,
+    root: Scene.Group({
+      children: [
+        Scene.Rect({ at: { x: 0, y: 0 }, width: 320, height: 80, fill: "#000000" }),
+        Scene.Text({
+          at: { x: 10, y: 55 },
+          anchor: { y: "baseline" },
+          fontSize: 40,
+          fill: "#FFFFFF",
+          ...(family === undefined ? {} : { family }),
+          text: "iiiiiiii",
+        }),
+      ],
+    }),
+  })
 
 /** Skia, as a render draws with it. */
 const drawing = Skia.layer.pipe(Layer.provide(BunServices.layer))

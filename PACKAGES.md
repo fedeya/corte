@@ -8,7 +8,7 @@ chooses how the worker reacts. Those decisions belong in different places.
 | --- | --- | --- |
 | Runtime | Cache location, trace names, audio codecs, resampling, model downloads and ONNX sessions | Platform and Effect, with no dependency on other corte packages |
 | [Shapes](packages/shapes) | Shared path commands, curve math and mesh constraints | Effect Schema and SVG parsing |
-| [Assets](packages/assets) | File references, font descriptors and providers, including catalog generation and downloads | Runtime and Effect |
+| [Assets](packages/assets) | File references, font descriptors, file preparation, providers and catalog generation | Runtime, Effect and font codecs |
 | Core | What a shot means, what the renderer can draw or play, and how to prepare and sample it | Runtime, Shapes, Assets contracts and lazy loader, engine code, platform and format adapters |
 | A discipline | A reusable technique, such as solving a chain of joints for a target | Public Core modules and explicit, acyclic dependencies on other disciplines. Geometry also uses Shapes. Speech also uses Runtime. |
 | [Kit](packages/kit) | An editable creative choice, such as a particular walk, radio sound or title reveal | Public Core and discipline modules |
@@ -59,7 +59,7 @@ determines where its lines land. Inspection and drawing use the same layout.
 | [scene](packages/core/src/scene) | Scene data and operations on paths, paint, instances and deformations. |
 | [text](packages/core/src/text) | Font metrics, glyph shaping and measurement. |
 | [layout](packages/core/src/layout) | Sizing, placement, text lines, camera framing, visibility and inspection of the placed nodes. |
-| [assets](packages/core/src/assets) | File inputs, fonts, media probing and decoding. A 3D mesh reader lives with the mesh model in Space. |
+| [assets](packages/core/src/assets) | Asset binding, font registration, media probing and decoding. A 3D mesh reader lives with the mesh model in Space. |
 | [space](packages/core/src/space) | Meshes, surfaces, posing and the GPU renderer for 3D worlds. |
 | [pixels](packages/core/src/pixels) | Pixel sources, filters, shaders and the workers that draw individual sources. |
 | [audio](packages/core/src/audio) | Translating placements into a soundtrack, mixing, signal processing and listening. |
@@ -107,11 +107,15 @@ Each direct import and the root namespace use the same entry point. Inside the w
 import each symbol from the package that implements it.
 
 - **Assets** owns [file references](packages/assets/src/files.ts),
-  [font descriptors, equality and download errors](packages/assets/src/fonts.ts),
+  [font descriptors, equality and errors](packages/assets/src/fonts.ts),
   [family constructors](packages/assets/src/google-family.ts) and the
   [default face, download and cache policy](packages/assets/src/provider.ts).
-  Core reads local files, chooses fallback order, shapes and measures text. Its
-  [loader](packages/assets/src/loader.ts) opens the provider only on demand.
+  Its [loader](packages/assets/src/loader.ts) reads font files and opens the remote
+  provider only on demand. [Font preparation](packages/assets/src/font-files.ts)
+  unwraps WOFF and WOFF2, selects a face from TTC and OTC collections and caches
+  the resulting single-face files. Only a WOFF2 cache miss loads the WOFF2 codec.
+  Core supplies [Skrifa name lookup](packages/core/src/text/metrics.ts),
+  chooses fallback order, shapes and measures text.
   Run `bun run google-fonts` from the root or `packages/assets` to
   [generate](packages/assets/scripts/google-fonts.ts) the
   [typed families](packages/assets/src/google-fonts.ts) and
