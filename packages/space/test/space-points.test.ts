@@ -1,7 +1,8 @@
 import { expect, it } from "@effect/vitest"
-import { Effect, Schema } from "effect"
+import { Effect, Result, Schema } from "effect"
 import { Animation, Film, Movie, Space, Video } from "corte-video"
 import { Inter, services, skiaOver } from "../../../tests/support.ts"
+import { cloud } from "../src/engine/points.ts"
 import { spaceReady } from "../../../tests/space-support.ts"
 
 const h = Space.tags
@@ -21,6 +22,20 @@ const prepare = (scene: (age: number) => Space.Picture, fps = 24) => {
 const positions = new Float32Array([-1, 0, 0, 1, 0, 0])
 const colors = new Float32Array([1, 0, 0, 0, 0, 1])
 const pair = h.points.geometry({ positions, colors, diameter: 0.6 }).material({ unlit: true })
+
+it("reuses the last packed sample without caching every color array for fixed positions", () => {
+  const fixed = new Float32Array([0, 0, 0])
+  const red = new Float32Array([1, 0, 0])
+  const pack = (tint: Float32Array<ArrayBuffer>) => Result.getOrThrow(cloud({ positions: fixed, colors: tint })).buffer
+  const initial = pack(red)
+  expect(pack(red)).toBe(initial)
+  const next = pack(new Float32Array([0, 0, 1]))
+  expect(next.data[6]).toBe(1)
+  const again = pack(red)
+  expect(again).not.toBe(initial)
+  expect(again.data).toEqual(initial.data)
+  expect(initial.data[4]).toBe(1)
+})
 
 it.effect("inspects the count, bytes, rows and box of each cloud", () =>
   Effect.gen(function* () {
@@ -245,5 +260,45 @@ it.effect("holds what its arrays held when it was made, even when a film edits o
     expect(yield* low(12)).toBe(-1.5)
     expect(yield* low(0)).toBe(-1)
     expect(yield* low(12)).toBe(-1.5)
+  }).pipe(Effect.provide(services)),
+)
+
+it.effect.skipIf(!spaceReady)("keeps changing colors with each captured shot and its shutter samples", () =>
+  Effect.gen(function* () {
+    const fixed = new Float32Array([0, 0, 0])
+    const Cloud = Space.view({
+      name: "ChangingColors",
+      reads: { time: Video.Time },
+      view: (s) =>
+        world.children(
+          h.instances
+            .placements([{}])
+            .children(
+              h.points
+                .geometry({
+                  positions: fixed,
+                  colors: new Float32Array(s.reads.time.age < 0.5 ? [1, 0, 0] : [0, 0, 1]),
+                })
+                .material({ unlit: true }),
+            ),
+        ),
+    })
+    const Shot = Video.view({ name: "HeldClouds", view: (v) => v.space(Cloud(v, {})).shutter({ samples: 3, open: 1 }) })
+    const film = yield* Film.prepare(
+      Film.make({
+        video: { width: 96, height: 96, fps: 24 },
+        defaultFont: Inter,
+        timeline: () => Film.shot(Shot, { length: "1 second" }),
+      }),
+    )
+    const { look } = yield* skiaOver(film.assets)
+    const first = yield* film.sceneAt(Film.FrameIndex.make(2))
+    const last = yield* film.sceneAt(Film.FrameIndex.make(20))
+    const crossing = yield* film.sceneAt(Film.FrameIndex.make(12))
+    expect((yield* look(last)).at(48, 48)).toEqual([0, 0, 255])
+    expect((yield* look(first)).at(48, 48)).toEqual([255, 0, 0])
+    const mixed = (yield* look(crossing)).at(48, 48)
+    expect(mixed[0]).toBeGreaterThan(0)
+    expect(mixed[2]).toBeGreaterThan(0)
   }).pipe(Effect.provide(services)),
 )

@@ -4,7 +4,7 @@ import * as Facing from "./facing.ts"
 import * as Groups from "./groups.ts"
 import * as V from "@corte/runtime/Vector"
 import * as Pass from "./pass.ts"
-import { type Definition, perspectiveNear, type PointBuffer, type Registered } from "@corte/core/internal/space-engine"
+import { type Definition, perspectiveNear, type Registered } from "@corte/core/internal/space-engine"
 import * as Clouds from "./points.ts"
 import { checkColumns, gatherColumns } from "./attributes.ts"
 import { mapRole } from "../shader.ts"
@@ -182,7 +182,7 @@ interface Meshes {
   readonly get: (mesh: string | Shape) => Staged | undefined
   readonly keys: () => Iterable<string>
   /** A point cloud's buffer, by the key its world names. */
-  readonly cloud: (key: string) => PointBuffer | undefined
+  readonly clouds?: Clouds.Buffers
 }
 
 type Calls = Array<WorldSettings["shaders"][number]>
@@ -421,7 +421,7 @@ const prepare = (
     const points = shape?.kind === "points" ? shape : undefined
     // An empty cloud draws nothing: a population can be empty for a while.
     if (points?.count === 0) continue
-    const cloud = points && meshes.cloud(points.data)
+    const cloud = points && meshes.clouds?.get(points.data)
     if (points && (cloud === undefined || cloud.data.length !== points.count * Clouds.pointFloats)) {
       throw invalid(
         here,
@@ -1297,7 +1297,7 @@ export const stage = Effect.fnUntraced(function* (
   roles: Readonly<Record<string, "texture" | "normalMap">> = {},
   fields: ReadonlyArray<Registered> = [],
   shaders: ReadonlyMap<string, Definition> = new Map(),
-  clouds: (key: string) => PointBuffer | undefined = () => undefined,
+  clouds?: WeakMap<object, Clouds.Buffers>,
 ) {
   const failed = failedSource(source)
   const staging = yield* gpu.stage.pipe(Effect.mapError(failed))
@@ -1493,7 +1493,6 @@ export const stage = Effect.fnUntraced(function* (
   const staged: Meshes = {
     get: (value) => (typeof value === "string" ? namedMeshes.get(value) : shapes.get(Facing.shapeKey(value))),
     keys: () => namedMeshes.keys(),
-    cloud: clouds,
   }
   const nativeStage = nativeStages.get(staging)
   const surfaces = new WeakMap<Instances["base"], Surfaces | null>()
@@ -1556,8 +1555,10 @@ export const stage = Effect.fnUntraced(function* (
       inputs: drawn,
       uses: new Map(Object.entries(roles)),
     }
+    const buffers = clouds?.get(shot)
+    const meshesForShot = buffers === undefined ? staged : { ...staged, clouds: buffers }
     const draw = (world: World<string, string>, prefix: string) =>
-      frameOf(world, canvas.width, canvas.height, staged, used, prefix, retained)
+      frameOf(world, canvas.width, canvas.height, meshesForShot, used, prefix, retained)
     const frames = yield* Effect.try({
       try: () =>
         "exposures" in shot

@@ -20,7 +20,7 @@ import {
 import { content, owner, type entryType, name, type WorldBindings as Binding } from "@corte/core/internal/world"
 import type { AnimationInput, CheckedPose, NodeEdits, NodeInput, Play } from "./engine/pose.ts"
 import type { Sampling } from "@corte/core/internal/space-engine"
-import { Resource, picture, model, sky, points as pointCloud } from "./engine/resources.ts"
+import { Resource, picture, model, sky, PointCloud } from "./engine/resources.ts"
 import * as Clouds from "./engine/points.ts"
 import * as Result from "effect/Result"
 import * as Component from "effect/ui/Component"
@@ -803,7 +803,7 @@ export const vocabulary = (binding: WorldBindings): Vocabulary => {
       return this.prop("pointsError", undefined).prop("mesh", {
         kind: "points",
         shape,
-        data: pointCloud(buffer),
+        data: new PointCloud(buffer),
         diameter: diameter ?? 1,
         ...seen,
       })

@@ -9,7 +9,6 @@ export {
   isImageFile,
   isPlane,
   maxPoints,
-  type PointBuffer,
 } from "./resources.ts"
 export { Attribute, BoundShader, type Definition } from "./shader.ts"
 export { placed, Share } from "./pose.ts"

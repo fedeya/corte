@@ -46,7 +46,7 @@ import {
 import { World, Exposures, type Shot } from "../world.ts"
 import * as Gpu from "./renderer.ts"
 import * as Points from "./points.ts"
-import { type Capture, instances } from "./instances.ts"
+import { instances } from "./instances.ts"
 import * as Pixels from "@corte/core/Pixels"
 import type { ImageFile as AssetImage, ModelFile } from "@corte/core/Assets"
 
@@ -266,7 +266,7 @@ export const source = <
      */
     readonly panoramas?: Readonly<Record<Panoramas, Panorama | Texture | ImageRef>>
   },
-): Pixels.Source<Shot<Names, Panoramas>, InputKeys<A>> & { readonly capture: Capture } => {
+): Pixels.Source<Shot<Names, Panoramas>, InputKeys<A>> & { readonly capture: Points.CaptureShot } => {
   const check = declared === undefined ? undefined : checkInputs(name, declared)
   // Encoded and decoded by shape, so a world that doesn't encode or decode is told what's wrong with
   // it as a world, not also that it lacks the exposures it never meant to have.
@@ -275,6 +275,14 @@ export const source = <
   const decodeExposures = Schema.decodeUnknownEffect(Exposures)
   const encodeWorld = Schema.encodeSync(World)
   const { capture, frames } = instances()
+  // Like the placement cache, keep the buffers alive exactly while their shot
+  // is reachable. All shutter samples belong to the same shot.
+  const clouds = new WeakMap<object, Points.Buffers>()
+  const captureShot: Points.CaptureShot = (input, buffers) => {
+    const shot = "exposures" in input ? input : capture(input)
+    if (buffers.size > 0) clouds.set(shot, buffers)
+    return shot
+  }
   const decode = (input: unknown): Effect.Effect<Shot, Schema.SchemaError> => {
     if (Predicate.hasProperty(input, "exposures")) return decodeExposures(input)
     const known = Predicate.isObject(input) ? frames.get(input) : undefined
@@ -363,7 +371,6 @@ export const source = <
         reliefs[key] = yield* readTexture(key, texture, texture.sampling)
       }
       for (const [key, sky] of Object.entries(skies)) allRound[key] = yield* readSky(key, sky)
-      const clouds = Points.registry()
       const faces = yield* Faces
       const gpu = yield* current
       const open = Gpu.stage(
@@ -378,7 +385,7 @@ export const source = <
         roles,
         programs,
         shaders,
-        clouds.get,
+        clouds,
       )
       // A film registers its resources as the view builds. Inspection needs the
       // loaded meshes, but only a draw needs a device. Fixed sources stage
@@ -426,9 +433,6 @@ export const source = <
               if (Object.hasOwn(allRound, key)) return
               allRound[key] = yield* readSky(key, data.value)
               break
-            case "points":
-              clouds.keep(key, data.value)
-              return
             case "texture":
             case "normalMap": {
               const target = data.kind === "texture" ? pictures : reliefs
@@ -508,6 +512,14 @@ export const source = <
       })
       const shot = (input: unknown) =>
         decode(input).pipe(
+          Effect.map((decoded) => {
+            // Decoding exposures and nested batches can produce a new object.
+            if (decoded !== input && Predicate.isObject(input)) {
+              const held = clouds.get(input)
+              if (held !== undefined) clouds.set(decoded, held)
+            }
+            return decoded
+          }),
           Effect.mapError(
             ({ message }) =>
               new Pixels.SourceError({ source: name, reason: new Pixels.InvalidParamsError({ issue: message }) }),
@@ -536,5 +548,5 @@ export const source = <
     }),
     check,
   )
-  return Object.assign(picture, { capture })
+  return Object.assign(picture, { capture: captureShot })
 }

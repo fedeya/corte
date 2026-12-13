@@ -1,7 +1,15 @@
 import type { Mesh, Vec3 } from "@corte/core/Space"
-import { maxPoints, type PointBuffer } from "@corte/core/internal/space-engine"
+import { maxPoints } from "@corte/core/internal/space-engine"
 import * as Result from "effect/Result"
 import * as Schema from "effect/Schema"
+import type { Shot } from "../world.ts"
+
+/** A cloud's packed data, shared by all copies of the cloud in a shot. */
+export interface PointBuffer {
+  readonly data: Float32Array
+}
+export type Buffers = ReadonlyMap<string, PointBuffer>
+export type CaptureShot = (shot: Shot, buffers: Buffers) => Shot
 
 /** How many points one instance row draws. A cloud takes one row per this many points. */
 export const pointsPerRow = 8192
@@ -50,13 +58,22 @@ type Arrays = Pick<PointsGeometry, "positions" | "colors" | "opacities"> & { rea
 // against what was read before at each call, so a cloud holds what its arrays held when it was
 // made, even when a film edits one in place.
 type Rest = { readonly [K in Exclude<keyof Arrays, "positions">]-?: Arrays[K] | undefined }
-const made = new WeakMap<Float32Array, Array<{ readonly rest: Rest; readonly cloud: Cloud }>>()
+// Keep only the most recent combination. A long-lived position array must not
+// retain every color or opacity sample a film has ever supplied.
+const made = new WeakMap<Float32Array, { readonly rest: Rest; readonly cloud: Cloud }>()
 
 /** Whether a value is a `Float32Array`, as a cloud's arrays must be. */
 export const isFloats = Schema.is(Floats)
 
 const same = ({ positions, colors, diameters, opacities }: Arrays, { buffer: { data }, count }: Cloud) => {
-  if (positions.length !== count * 3) return false
+  if (
+    positions.length !== count * 3 ||
+    (colors !== undefined && colors.length !== count * 3) ||
+    (diameters !== undefined && diameters.length !== count) ||
+    (opacities !== undefined && opacities.length !== count)
+  ) {
+    return false
+  }
   for (let i = 0; i < count; i++) {
     const at = i * pointFloats
     for (let axis = 0; axis < 3; axis++) {
@@ -95,11 +112,16 @@ const check = (
  */
 export const cloud = (given: Arrays): Result.Result<Cloud, string> => {
   const { positions, colors, diameters, opacities } = given
-  const entries = made.get(positions) ?? []
-  const known = entries.find(
-    ({ rest }) => rest.colors === colors && rest.diameters === diameters && rest.opacities === opacities,
-  )
-  if (known !== undefined && same(given, known.cloud)) return Result.succeed(known.cloud)
+  const known = made.get(positions)
+  if (
+    known !== undefined &&
+    known.rest.colors === colors &&
+    known.rest.diameters === diameters &&
+    known.rest.opacities === opacities &&
+    same(given, known.cloud)
+  ) {
+    return Result.succeed(known.cloud)
+  }
   if (positions.length % 3 !== 0) {
     return Result.fail(`positions holds ${positions.length} numbers: give three a point, x, y and z`)
   }
@@ -179,9 +201,8 @@ export const cloud = (given: Arrays): Result.Result<Cloud, string> => {
     colored: colors !== undefined,
     faded,
   }
-  // An entry never holds its own key, which would keep a frame's arrays for longer.
   const rest: Rest = { colors, diameters, opacities }
-  made.set(positions, [...entries.filter((entry) => entry !== known), { rest, cloud: result }])
+  made.set(positions, { rest, cloud: result })
   return Result.succeed(result)
 }
 
@@ -214,37 +235,4 @@ export const template = (): Mesh => {
     triangles.set([first, first + 1, first + 2, first + 2, first + 1, first + 3], quad * 6)
   }
   return { positions, normals, uvs, tangents, triangles }
-}
-
-/**
- * The clouds a source's frames name, by key, the most recently named last. A frame names its
- * clouds as its world is made and reads them as it's drawn, so the ones it named stay: the newest
- * 64 always, and older ones while all of them take less than a gibibyte.
- */
-export const registry = () => {
-  const held = new Map<string, PointBuffer>()
-  let bytes = 0
-  const budget = 1024 * 1024 * 1024
-  const touch = (key: string, buffer: PointBuffer) => {
-    held.delete(key)
-    held.set(key, buffer)
-  }
-  return {
-    keep: (key: string, buffer: PointBuffer) => {
-      const before = held.get(key)
-      if (before !== undefined) return touch(key, before)
-      held.set(key, buffer)
-      bytes += buffer.data.byteLength
-      for (const [old, value] of held) {
-        if (bytes <= budget || held.size <= 64) break
-        held.delete(old)
-        bytes -= value.data.byteLength
-      }
-    },
-    get: (key: string): PointBuffer | undefined => {
-      const buffer = held.get(key)
-      if (buffer !== undefined) touch(key, buffer)
-      return buffer
-    },
-  }
 }
