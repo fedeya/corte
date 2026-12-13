@@ -724,7 +724,7 @@ export type Listening = typeof Listening.Type
  *
  * @category listening
  */
-export type Listenable = Target | Sound.Playing<never> | Sound.Looping | Footage.Playing
+export type Listenable = Target | Sound.Playing | Sound.Looping | Footage.Playing
 
 // A value as a refusal names it: a string as it's written, an object by its fields.
 const described = (value: unknown) =>
