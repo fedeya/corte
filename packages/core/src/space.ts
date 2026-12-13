@@ -12,7 +12,7 @@ import * as Result from "effect/Result"
 import * as Schema from "effect/Schema"
 import { SpaceError } from "./space/errors.ts"
 import type { PrimitiveGeometry, MorphGeometry } from "@corte/assets/internal/mesh-geometry"
-import { type MeshFile, type Clip, type Skin, readMesh } from "@corte/assets/internal/meshes"
+import { type Clip, type Skin, readMesh } from "@corte/assets/internal/meshes"
 import type * as Spatial from "./effect-ui/space.ts"
 import * as M from "./space/math.ts"
 import * as Objects from "./space/scene-objects.ts"
@@ -373,8 +373,6 @@ export type Plane = Grid.Plane
 export { FfmpegUnavailableError } from "@corte/runtime/Ffmpeg"
 
 export {
-  type MeshFile,
-  file,
   InvalidGltfError,
   InvalidObjError,
   MeshUnreadableError,
@@ -382,15 +380,15 @@ export {
 } from "@corte/assets/internal/meshes"
 
 /**
- * A mesh file read into a mesh, for a film's own code to work with: to draw its triangles over it, or
- * a label on a point of it, where `Space.placement` puts it. Sized as `Space.file`'s `size` asks, the
- * way a source draws it, so its points land on what the source draws.
+ * Read a model declared with `Assets.model` to inspect its geometry or scene. The mesh has
+ * the same size and placement as in `h.mesh`, so a film can draw its triangles or place
+ * a label on it with `Space.placement`.
  *
  * ```ts
- * import { Space } from "corte-video"
+ * import { Assets, Space } from "corte-video"
  * import { Effect } from "effect"
  *
- * const cow = Space.file(new URL("./spot.obj", import.meta.url), { size: 1.75 })
+ * const cow = Assets.model(new URL("./spot.obj", import.meta.url), { size: 1.75 })
  *
  * // Her triangles, to draw over her where the source draws her.
  * export const triangles = Effect.map(Space.read(cow), (mesh) => mesh.triangles.length / 3)
@@ -398,7 +396,7 @@ export {
  *
  * @category mesh files
  */
-export const read = (file: MeshFile): Effect.Effect<Mesh, SpaceError, FileSystem.FileSystem | Path.Path> =>
+export const read = (file: Assets.ModelFile): Effect.Effect<Mesh, SpaceError, FileSystem.FileSystem | Path.Path> =>
   readMesh(file).pipe(Effect.mapError((reason) => new SpaceError({ reason })))
 
 // Textures: pictures painted over meshes by their texture coordinates.
@@ -774,10 +772,10 @@ const NamedThing = Schema.Struct({
    * which `Space.read` lists before a frame is drawn; `combine` names a part's.
    *
    * ```ts
-   * import { Space } from "corte-video"
+   * import { Assets, Space } from "corte-video"
    * import { Effect } from "effect"
    *
-   * const car = Space.file(new URL("./car.glb", import.meta.url), { size: 4 })
+   * const car = Assets.model(new URL("./car.glb", import.meta.url), { size: 4 })
    *
    * // Its parts' names, as `materials` takes them: "Paint", "Tires", "Glass".
    * export const parts = Effect.map(Space.read(car), (mesh) => new Set(mesh.surfaces?.flatMap(({ name }) => name ?? [])))

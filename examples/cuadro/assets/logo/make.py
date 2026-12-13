@@ -1,4 +1,4 @@
-# Makes the five letters of "corte" as models for Space.file, one GLB each, so the film can
+# Makes the five letters of "corte" as models for Assets.model, one GLB each, so the film can
 # drop them one by one. Run with:
 #   blender -b --factory-startup --python examples/cuadro/assets/logo/make.py
 import math

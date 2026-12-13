@@ -2,8 +2,27 @@ import { glb, gltf } from "../src/gltf.ts"
 import { obj } from "../src/obj.ts"
 import { fit } from "../src/mesh-files.ts"
 import { expect, it } from "@effect/vitest"
-import { Effect } from "effect"
+import { Assets } from "corte-video"
+import { Effect, Schema } from "effect"
 import { quad, glbOf, cube, bounds, bending, rust, surfaced } from "../../../tests/fixtures/mesh-files.ts"
+
+it("keeps a model's URL distinct from a string path when a view saves its props", () => {
+  const props = Schema.fromJsonString(Schema.Struct({ model: Assets.ModelFile }))
+  const roundTrip = (model: Assets.ModelFile) => Schema.decodeSync(props)(Schema.encodeSync(props)({ model })).model
+  const url = new URL("file:///models/red%20fox.glb")
+  const fox = roundTrip(Assets.model(url, { size: 1.45 }))
+  expect(fox.path).toBeInstanceOf(URL)
+  expect(String(fox.path)).toBe(url.href)
+  expect(fox.size).toBe(1.45)
+  expect(roundTrip(Assets.model(url.href)).path).toBe(url.href)
+  expect(roundTrip(Assets.model("./studio.glb"))).toStrictEqual(Assets.model("./studio.glb", { size: undefined }))
+})
+
+it("rejects model sizes that cannot describe a length", () => {
+  for (const size of [0, -1, Infinity, Number.NaN]) {
+    expect(() => Assets.model("fox.glb", { size })).toThrow(/size/)
+  }
+})
 
 it.effect("reads OBJ faces of any size, colors and normals, and says what's wrong with a broken one", () =>
   Effect.gen(function* () {

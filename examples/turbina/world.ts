@@ -1,4 +1,4 @@
-import { Animation, Space, type Video } from "corte-video"
+import { Animation, Assets, Space, type Video } from "corte-video"
 import { vane } from "./look.ts"
 import { SpotTexture } from "./skin.ts"
 
@@ -316,8 +316,8 @@ const cowl = Space.lathe({
 // The source.
 
 export const models = {
-  spot: Space.file(asset("spot/spot_triangulated.obj"), { size: 1.75 }),
-  fox: Space.file(asset("Fox.glb"), { size: 1.45 }),
+  spot: Assets.model(asset("spot/spot_triangulated.obj"), { size: 1.75 }),
+  fox: Assets.model(asset("Fox.glb"), { size: 1.45 }),
   ground: Space.plane({ width: 800, height: 800, repeat: [160, 160] }),
   checkerfloor: Space.plane({ width: 240, height: 240, repeat: [30, 30] }),
   card: Space.plane({ width: 1, height: 1 }),

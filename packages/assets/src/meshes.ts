@@ -1,31 +1,42 @@
 import * as Effect from "effect/Effect"
 import * as Schema from "effect/Schema"
+import { FileSource } from "./files.ts"
 
 /**
- * A mesh in a file, read on first use: OBJ, glTF or GLB, by its extension.
+ * An OBJ, glTF or GLB file declared with `Assets.model`. Use this schema for a view's props.
+ * A glTF scene can contain cameras and lights even when it has no triangles.
  *
- * @category mesh files
+ * @category models
  */
-export interface MeshFile {
-  readonly kind: "file"
-  readonly path: string | URL
-  /**
-   * Its longest side this many units, centered on the y axis and standing on the ground at y = 0:
-   * models come in any size, and this is the one to place them by.
-   */
-  readonly size?: number | undefined
-}
-
-/**
- * A mesh from an `.obj`, `.gltf` or `.glb` file, made `size` across when it says.
- *
- * @category mesh files
- */
-export const file = (path: string | URL, options: { readonly size?: number | undefined } = {}): MeshFile => ({
-  kind: "file",
-  path,
-  ...options,
+export const ModelFile = Schema.Struct({
+  kind: Schema.Literal("file"),
+  path: FileSource,
+  /** Longest side in world units. Omit to keep the file's coordinates. */
+  size: Schema.optionalKey(Schema.Finite.check(Schema.isGreaterThan(0)).pipe(Schema.brand("ModelSize"))),
 })
+export type ModelFile = typeof ModelFile.Type
+
+// A film supplies a URL directly. Only serialized props use FileSource's encoded URL.
+const decodeModel = Schema.decodeUnknownSync(Schema.toType(ModelFile))
+
+/**
+ * Declare a local 3D model for `h.mesh` or `h.scene`. The film opens it on first use.
+ * Set a positive, finite `size` to scale the longest side to that many units, center the
+ * model on the y axis and rest it on the ground at y = 0. Omit it to keep the original
+ * coordinates. An invalid size throws at declaration. Use `Space.read` to inspect
+ * the geometry and scene in the timeline.
+ *
+ * ```ts
+ * import { Assets } from "corte-video"
+ *
+ * export const fox = Assets.model(new URL("./fox.glb", import.meta.url), { size: 1.45 })
+ * export const studio = Assets.model("./studio.glb")
+ * ```
+ *
+ * @category constructors
+ */
+export const model = (path: string | URL, options: { readonly size?: number | undefined } = {}): ModelFile =>
+  decodeModel({ kind: "file", path, ...(options.size === undefined ? {} : { size: options.size }) })
 
 /**
  * An OBJ file's text is wrong.
@@ -121,7 +132,7 @@ export interface Skin {
 }
 
 // Keep the public file descriptor and errors available without loading either format.
-export const readMesh = (reference: MeshFile) =>
+export const readMesh = (reference: ModelFile) =>
   Effect.tryPromise({
     try: () => import("./mesh-files.ts"),
     catch: (cause) => new MeshUnreadableError({ path: String(reference.path), cause }),

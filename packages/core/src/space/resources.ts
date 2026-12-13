@@ -5,8 +5,8 @@ import * as Context from "effect/Context"
 import type * as Effect from "effect/Effect"
 import * as Predicate from "effect/Predicate"
 import type * as Pixels from "../pixels.ts"
-import type { ImageFile } from "../assets/assets.ts"
-import type { Mesh, MeshFile, Panorama, Texture } from "../space.ts"
+import type { ImageFile, ModelFile } from "../assets/assets.ts"
+import type { Mesh, Panorama, Texture } from "../space.ts"
 import type * as Shader from "./shader.ts"
 import type { Definition } from "../scene/deformation.ts"
 import { ImageFileTypeId } from "@corte/assets/internal/images"
@@ -17,7 +17,7 @@ const isUrl = Schema.is(Schema.URL)
 export type Sampling = "smooth" | "pixelated"
 
 type Value =
-  | { readonly kind: "mesh"; readonly value: Mesh | MeshFile }
+  | { readonly kind: "mesh"; readonly value: Mesh | ModelFile }
   | {
       readonly kind: "texture" | "normalMap"
       readonly value: Texture | ImageFile
@@ -81,7 +81,7 @@ export class Resource {
   }
 }
 export const isResource = Schema.is(Schema.instanceOf(Resource))
-export const model = (value: Mesh | MeshFile) => new Resource({ kind: "mesh", value })
+export const model = (value: Mesh | ModelFile) => new Resource({ kind: "mesh", value })
 export const picture = (value: Texture | ImageFile, kind: "texture" | "normalMap", sampling?: Sampling) =>
   new Resource({ kind, value, sampling })
 export const sky = (value: Panorama | Texture | ImageFile) => new Resource({ kind: "panorama", value })

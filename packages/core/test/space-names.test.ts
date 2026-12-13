@@ -110,7 +110,10 @@ const Field = Space.view({
         .nodes(take === "open" ? { Lid: { rotation: [0, 80, 0] } } : { Base: { visible: false } })
     }
     choose("open")
-    const studio = h.scene(Space.file("studio.glb")).material({ color: "white" }).pose({ animation: clips.close })
+    const file = Assets.model("studio.glb")
+    // @ts-expect-error Set the size through Assets.model so the length is checked.
+    h.mesh({ ...file, size: -1 })
+    const studio = h.scene(file).material({ color: "white" }).pose({ animation: clips.close })
     h.world.camera(studio.camera("Cab")).children(studio, studio.lights(["Headlamp"]))
     // @ts-expect-error A camera selection goes on the world.
     h.group(studio.camera("Cab"))

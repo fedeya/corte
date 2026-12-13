@@ -28,14 +28,13 @@ import { type Capture, instances } from "./instances.ts"
 import * as M from "./math.ts"
 import { runsOf } from "./surfaces.ts"
 import * as Pixels from "../pixels.ts"
-import type { ImageFile as AssetImage } from "../assets/assets.ts"
+import type { ImageFile as AssetImage, ModelFile } from "../assets/assets.ts"
 import {
   read,
   Material,
   World,
   Exposures,
   type Mesh,
-  type MeshFile,
   type Shape,
   type Texture,
   type Panorama,
@@ -231,7 +230,7 @@ export const source = <
     panoramas,
   }: {
     readonly fields?: ReadonlyArray<Registered>
-    readonly meshes: Readonly<Record<Names, Mesh | MeshFile>>
+    readonly meshes: Readonly<Record<Names, Mesh | ModelFile>>
     readonly build?: (shape: Exclude<Shape, { readonly kind: "text" }>) => Mesh
     /** Names of drawings supplied on every call. Omit for worlds whose inputs vary from frame to frame. */
     readonly inputs?: A
@@ -317,7 +316,7 @@ export const source = <
           ),
         )
       const held = new Map<Uint8Array, Texture>()
-      const readMesh = Effect.fnUntraced(function* (key: string, value: Mesh | MeshFile) {
+      const readMesh = Effect.fnUntraced(function* (key: string, value: Mesh | ModelFile) {
         const mesh = "kind" in value ? yield* read(value).pipe(Effect.mapError(unreadable(key))) : value
         const surfaces = surfacesIssue(mesh)
         const tangents = tangentsIssue(mesh)
@@ -342,7 +341,7 @@ export const source = <
         }
         return mesh
       })
-      const parts: Readonly<Record<string, Mesh | MeshFile>> = meshes
+      const parts: Readonly<Record<string, Mesh | ModelFile>> = meshes
       const skies: Readonly<Record<string, Panorama | Texture | ImageRef>> = panoramas ?? {}
       for (const [key, mesh] of Object.entries(parts)) loaded[key] = yield* readMesh(key, mesh)
       for (const [key, texture] of Object.entries(textures)) {

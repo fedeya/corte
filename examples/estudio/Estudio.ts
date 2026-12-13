@@ -1,5 +1,5 @@
 import { Effect } from "effect"
-import { Animation, Film, Space, Video } from "corte-video"
+import { Animation, Assets, Film, Space, Video } from "corte-video"
 
 // Estudio: three things on a turntable in a photo studio, lit by the studio alone. The studio is a
 // panorama made in code, a dark room with two tall softboxes and a long one overhead, brighter than
@@ -45,7 +45,7 @@ const studio = (width: number, height: number): Space.Panorama => {
 const models = {
   table: Space.cylinder({ radius: 2.4, height: 0.2, segments: 96 }),
   ball: Space.sphere({ radius: 0.55, segments: 96, rings: 48 }),
-  teapot: Space.file(new URL("../features/assets/teapot.obj", import.meta.url), { size: 1.3 }),
+  teapot: Assets.model(new URL("../features/assets/teapot.obj", import.meta.url), { size: 1.3 }),
 }
 const roomLight = studio(1024, 512)
 

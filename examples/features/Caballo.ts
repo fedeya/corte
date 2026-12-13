@@ -14,7 +14,7 @@ const { width, height } = video
 const ink = "#211915"
 const paper = "#EDE4D3"
 
-const model = (file: string) => new URL(`./assets/${file}`, import.meta.url)
+const asset = (file: string) => new URL(`./assets/${file}`, import.meta.url)
 const models = {
   square: Space.box(),
   pawn: Space.lathe({
@@ -65,8 +65,8 @@ const models = {
     ],
   }),
   // Made elsewhere, read from their files when the assets load, and fitted to a square.
-  cow: Space.file(model("spot.obj"), { size: 0.95 }),
-  teapot: Space.file(model("teapot.obj"), { size: 1.1 }),
+  cow: Assets.model(asset("spot.obj"), { size: 0.95 }),
+  teapot: Assets.model(asset("teapot.obj"), { size: 1.1 }),
 }
 
 /** The middle of a square, files a to h and ranks 1 to 8 counted from 0, white's side toward +z. */

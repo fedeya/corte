@@ -217,7 +217,7 @@ Use `h.box`, `h.plane`, `h.sphere` and `h.cylinder` as they are or set their dim
 
 ### Sharing models and pictures
 
-Pass the model to `h.mesh`, and give a material its pictures directly. Use `Space.file` for an OBJ, glTF or GLB model and `Assets.image` for an image file: the same value `h.image` draws flat. A film loads a resource on first use and shares it across components. Keep reusable meshes and pictures outside the view, and treat their buffers as immutable. To animate the geometry itself, use the shape builders in the tree.
+Pass the model to `h.mesh`, and give a material its pictures directly. Use `Assets.model` for an OBJ, glTF or GLB model and `Assets.image` for an image file: the same value `h.image` draws flat. A film loads a resource on first use and shares it across components. Keep reusable meshes and pictures outside the view, and treat their buffers as immutable. To animate the geometry itself, use the shape builders in the tree.
 
 A tube's radius and a sweep's scale are numbers in the tree. To vary them along a path, pass the mesh made by `Space.tube` or `Space.sweep` with a function to `h.mesh`.
 
@@ -297,7 +297,7 @@ export const Still = Video.view({
 | `Space.tube({ points, radius, segments, up, closed, caps, repeat })` | A circle swept through 3D `points`, smooth, its `radius` one for all or a function of how far along it is, 0 to 1, so it tapers: cables, rope, rails, a horn. `closed` makes a loop; otherwise its ends are capped unless `caps` is false |
 | `Space.sweep({ points, shape, scale, up, closed, caps, repeat })` | Any `[x, y]` polygon swept along `points` as a tube sweeps a circle, sharp where it turns more than 30° and smooth elsewhere: rails with an I-section, beams, mouldings |
 | `Space.combine(parts)` | Several meshes merged into one, so a crowd of a thousand characters is a thousand things, not a thousand times their parts |
-| `Space.file(path, { size })` | An OBJ, glTF or GLB file (see below) |
+| `Assets.model(path, { size })` | An OBJ, glTF or GLB file (see below) |
 
 A tube is one mesh, however long, with no joints: a helix of track, a cable hung between two towers. It sits where its points are, and a smooth curve takes many of them: three points make an elbow.
 
@@ -725,7 +725,7 @@ A product shot gets most of its look from the room round it: the softboxes that 
 ```ts
 import { Assets, Space, Video } from "corte-video"
 
-const bottle = Space.file(new URL("./bottle.glb", import.meta.url), { size: 2 })
+const bottle = Assets.model(new URL("./bottle.glb", import.meta.url), { size: 2 })
 const studio = Assets.image("Studio", new URL("./studio_small_09_2k.hdr", import.meta.url))
 
 const Bottle = Space.view({
@@ -934,16 +934,18 @@ export const Spin = Video.view({
 
 ### Models from files
 
-`Space.file` loads an `.obj`, `.gltf` or `.glb` file on the first frame that uses that source. `size` scales the model so its longest side is that many units, centered and standing on y = 0.
+`Assets.model` declares a local OBJ, glTF or GLB file. Pass it to `h.mesh` or `h.scene` to load it on first use, or to `Space.read` to inspect the geometry and scene yourself. Use `Assets.ModelFile` in a view's props schema.
+
+Omit `size` to keep the file's coordinates. A positive, finite `size` scales the longest side to that many world units, centers the model on the y axis and rests it on the ground at y = 0.
 
 A glTF model is drawn as its materials say, each part of it apart: its own picture, how metal and how rough it is, its glow, its clear coat, how its picture's alpha shows, which sides of it are drawn, or unlit. A car's tires show their own picture and its body its own. Where its file keeps metal and roughness in a texture, they're read from it pixel by pixel, so rust on a bumper stays rough and the chrome around it shines; its lights glow in their own colors, as its emissive texture paints them, as bright as its `emissive_strength` says; a coat in a texture covers only where it says; and its normal maps lay its seams, rivets and vents on its parts, as deep as the file's `scale` says, while a thing's `normalMap` lays its own instead. A blended part is glass, as clear as its base color's alpha, and a cutout part has holes where its alpha is below its cutoff. A part is drawn on one side unless its material says both, as glTF has it, so a model whose faces point the wrong way shows holes it didn't in a viewer that ignores the rule: a thing's `material: { doubleSided: true }` draws every part of it on both sides, and `materials` just the parts of one name.
 
 A thing's own `material` goes over the model's, field by field, so `{ metalness: 1 }` makes all of it metal and keeps each part's roughness, and `{ matte: true }` takes a part back to matte clay. Its `materials` go over the parts of one name, as the file names its materials; a name the model doesn't have fails with an `InvalidPartError` that lists the names it has, and `Space.read` lists them before anything is drawn, in its mesh's `surfaces`:
 
 ```ts
-import { Space } from "corte-video"
+import { Assets, Space } from "corte-video"
 
-const model = Space.file(new URL("./car.glb", import.meta.url), { size: 4 })
+const model = Assets.model(new URL("./car.glb", import.meta.url), { size: 4 })
 
 export const car = Space.tags.mesh(model)
   .material({ coat: { strength: 1 } })
@@ -963,9 +965,9 @@ The car is lacquered and its tires are rubber: what `material` says reaches ever
 Export a glTF or GLB with cameras and punctual lights enabled. Pick the **node names** from `mesh.scene?.nodes` after `Space.read`. Each node can have a `camera` lens or a `light`. A file with just the studio works too.
 
 ```ts
-import { Space, Video } from "corte-video"
+import { Assets, Space, Video } from "corte-video"
 
-const file = Space.file(new URL("./studio.glb", import.meta.url))
+const file = Assets.model(new URL("./studio.glb", import.meta.url))
 export const Studio = Space.view({
   name: "Studio",
   reads: { time: Video.Time },
@@ -992,9 +994,9 @@ A glTF clip can move a whole object, a pivot with children or a skeleton. Sample
 Use `.animation` to sample a clip and `.nodes` to direct individual parts. Either works on its own.
 
 ```ts
-import { Space } from "corte-video"
+import { Assets, Space } from "corte-video"
 
-const laptop = Space.file(new URL("./laptop.glb", import.meta.url))
+const laptop = Assets.model(new URL("./laptop.glb", import.meta.url))
 
 export const open = (seconds: number) =>
   Space.tags.mesh(laptop)
@@ -1026,11 +1028,11 @@ export const open = (model: Space.Mesh, seconds: number) => {
 When the timeline needs the mesh itself, read the file in a layer before film time starts. Provide the layer with `Film.provide(laptopLayer)` and use `const mesh = yield* Laptop` in the timeline.
 
 ```ts
-import { Space } from "corte-video"
+import { Assets, Space } from "corte-video"
 import { Context, Layer } from "effect"
 
 export class Laptop extends Context.Service<Laptop, Space.Mesh>()("film/Laptop") {}
-const file = Space.file(new URL("./laptop.glb", import.meta.url))
+const file = Assets.model(new URL("./laptop.glb", import.meta.url))
 export const laptopLayer = Layer.effect(Laptop, Space.read(file))
 ```
 
@@ -1039,9 +1041,9 @@ Inspect `mesh.scene?.nodes` for names and parents and `mesh.scene?.clips` for cl
 For playback alone, give the file directly to the view.
 
 ```ts
-import { Space, Video } from "corte-video"
+import { Assets, Space, Video } from "corte-video"
 
-const fox = Space.file(new URL("./Fox.glb", import.meta.url), { size: 2 })
+const fox = Assets.model(new URL("./Fox.glb", import.meta.url), { size: 2 })
 
 const Fox = Space.view({
   name: "Fox",
@@ -1099,9 +1101,9 @@ Check `animations` in `corte frame --json` or the corresponding layout entry in 
 A glTF clip can change the shape of a mesh while its bones move. Play it with `.animation`. To direct just the mouth, set a weight under the node that owns the shape. A separate copy can keep the original performance.
 
 ```ts
-import { Space } from "corte-video"
+import { Assets, Space } from "corte-video"
 
-const actor = Space.file(new URL("./actor.glb", import.meta.url))
+const actor = Assets.model(new URL("./actor.glb", import.meta.url))
 
 export const performance = (seconds: number, opening: number) => {
   const walk = Space.tags.mesh(actor).animation({ clip: "Walk", time: seconds })

@@ -3,7 +3,7 @@ import * as FileSystem from "effect/FileSystem"
 import * as Path from "effect/Path"
 import { pathOf } from "./files.ts"
 import type { Mesh } from "./mesh-data.ts"
-import { type MeshFile, InvalidGltfError, MeshUnreadableError, UnknownMeshFormatError } from "./meshes.ts"
+import { type ModelFile, InvalidGltfError, MeshUnreadableError, UnknownMeshFormatError } from "./meshes.ts"
 
 /**
  * A mesh made `size` units across its longest side, centered on the y axis, and standing on the
@@ -58,7 +58,7 @@ const decode = Effect.fnUntraced(function* (location: string) {
 })
 
 /** Fit only after decoding, so file coordinates remain intact when no size was requested. */
-export const load = Effect.fnUntraced(function* (reference: MeshFile) {
+export const load = Effect.fnUntraced(function* (reference: ModelFile) {
   const location = yield* pathOf(reference.path).pipe(Effect.mapError(unreadable(String(reference.path))))
   const mesh = yield* decode(location)
   return reference.size === undefined ? mesh : fit(mesh, { size: reference.size })

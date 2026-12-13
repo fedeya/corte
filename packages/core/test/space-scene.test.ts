@@ -2,7 +2,7 @@ import { gltf } from "../../assets/src/gltf.ts"
 import { fit } from "../../assets/src/mesh-files.ts"
 import { expect, it } from "@effect/vitest"
 import { Effect, FileSystem, Path, Result, Schema } from "effect"
-import { Film, Movie, Space, Video, VideoUI } from "corte-video"
+import { Assets, Film, Movie, Space, Video, VideoUI } from "corte-video"
 import { Inter, services } from "../../../tests/support.ts"
 import { spaceReady } from "../../../tests/space-support.ts"
 import { lampsFor } from "../src/space/scene-objects.ts"
@@ -107,7 +107,7 @@ it.effect.skipIf(!spaceReady)(
         reads: { time: Video.Time },
         view: (h) => {
           const time = h.reads.time.age
-          const stage = h.scene(Space.file(file)).pose(pose(time))
+          const stage = h.scene(Assets.model(file)).pose(pose(time))
           return h.world
             .camera(stage.camera(time > 0.7 ? "Missing" : "Main"))
             .children(stage.lights([time > 0.7 ? "Main" : "Key"]), h.box)
