@@ -122,9 +122,6 @@ const main = Effect.gen(function* () {
     `A nest played whole costs ${(whole.ms / inFilm.ms).toFixed(1)}× the time of its sounds in the film;` +
       ` played for half a second, ${brief.ms.toFixed(0)} ms against ${short.ms.toFixed(0)} ms.`,
   )
-}).pipe(
-  Effect.scoped,
-  Effect.provide([BunServices.layer, BunCrypto.layerDigest, FetchHttpClient.layer]),
-)
+}).pipe(Effect.scoped, Effect.provide([BunServices.layer, BunCrypto.layerDigest, FetchHttpClient.layer]))
 
 BunRuntime.runMain(main)

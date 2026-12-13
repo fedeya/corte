@@ -89,9 +89,6 @@ const main = Effect.gen(function* () {
   yield* Console.log("Each kernel, on 180 s of stereo:")
   yield* kernels
   if (over) return yield* Effect.die("the mix is slower than FFmpeg's graph was")
-}).pipe(
-  Effect.scoped,
-  Effect.provide([BunServices.layer, BunCrypto.layerDigest, FetchHttpClient.layer]),
-)
+}).pipe(Effect.scoped, Effect.provide([BunServices.layer, BunCrypto.layerDigest, FetchHttpClient.layer]))
 
 BunRuntime.runMain(main)

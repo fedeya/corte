@@ -128,7 +128,7 @@ it.effect(
     Effect.gen(function* () {
       const film = Film.make({
         video,
-        assets: { fonts: [Assets.font("Inter", inter)] },
+        defaultFont: Assets.font("Inter", inter),
         timeline: () =>
           Film.shot(
             Black,

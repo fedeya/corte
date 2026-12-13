@@ -33,14 +33,8 @@ export function* samples16(channels: ReadonlyArray<Float32Array>, stereo?: Stere
   }
 }
 
-/**
- * 16-bit PCM WAV from one channel of samples or more, between -1 and 1 and clipped past them,
- * interleaved. Shorter channels are padded with silence to the longest.
- */
-export const pcm16 = (channels: ReadonlyArray<Float32Array>, sampleRate: number, stereo?: StereoPcm16): Uint8Array => {
-  const count = Math.max(1, channels.length)
-  const length = channels.reduce((longest, channel) => Math.max(longest, channel.length), 0)
-  const blockAlign = count * 2
+const allocate = (count: number, sampleRate: number, length: number, width: 2 | 4) => {
+  const blockAlign = count * width
   const bytes = new Uint8Array(44 + length * blockAlign)
   const view = new DataView(bytes.buffer)
   const ascii = (at: number, text: string) => {
@@ -50,15 +44,26 @@ export const pcm16 = (channels: ReadonlyArray<Float32Array>, sampleRate: number,
   view.setUint32(4, bytes.length - 8, true)
   ascii(8, "WAVEfmt ")
   view.setUint32(16, 16, true)
-  view.setUint16(20, 1, true)
+  view.setUint16(20, width === 4 ? 3 : 1, true)
   view.setUint16(22, count, true)
   view.setUint32(24, sampleRate, true)
   view.setUint32(28, sampleRate * blockAlign, true)
   view.setUint16(32, blockAlign, true)
-  view.setUint16(34, 16, true)
+  view.setUint16(34, width * 8, true)
   ascii(36, "data")
   view.setUint32(40, length * blockAlign, true)
-  if (stereo === undefined) interleave(channels, view, 44, blockAlign)
+  return bytes
+}
+
+/**
+ * 16-bit PCM WAV from one channel of samples or more, between -1 and 1 and clipped past them,
+ * interleaved. Shorter channels are padded with silence to the longest.
+ */
+export const pcm16 = (channels: ReadonlyArray<Float32Array>, sampleRate: number, stereo?: StereoPcm16): Uint8Array => {
+  const count = Math.max(1, channels.length)
+  const length = channels.reduce((longest, channel) => Math.max(longest, channel.length), 0)
+  const bytes = allocate(count, sampleRate, length, 2)
+  if (stereo === undefined) interleave(channels, new DataView(bytes.buffer), 44, count * 2)
   else {
     let offset = 44
     for (const block of samples16(channels, stereo)) {
@@ -100,14 +105,10 @@ const located = (bytes: Uint8Array) => {
       const float = (tag === 3 || tag === 0xff_fe) && bits === 32
       const pcm = (tag === 1 || tag === 0xff_fe) && bits === 16
       if ((!float && !pcm) || count < 1 || sampleRate < 1) return undefined
-      const width = bits / 8
+      const width: 2 | 4 = float ? 4 : 2
       // Streamed WAVs leave the size at its maximum; the bytes on hand are the length.
       const length = Math.floor(Math.min(size, bytes.length - at - 8) / (width * count))
-      const sample = (frame: number, channel: number) => {
-        const offset = at + 8 + (frame * count + channel) * width
-        return float ? view.getFloat32(offset, true) : view.getInt16(offset, true) / 32_768
-      }
-      return { float, count, sampleRate, width, start: at + 8, length, sample }
+      return { view, count, sampleRate, width, start: at + 8, length }
     }
     at += 8 + size + (size % 2)
   }
@@ -123,10 +124,15 @@ export const read = (
 ): { readonly sampleRate: number; readonly channels: ReadonlyArray<Float32Array> } | undefined => {
   const found = located(bytes)
   if (found === undefined) return undefined
-  const { count, sampleRate, length, sample } = found
-  const channels = Array.from({ length: count }, (_, channel) =>
-    Float32Array.from({ length }, (_, frame) => sample(frame, channel)),
-  )
+  const { view, count, sampleRate, length, width, start } = found
+  const channels = Array.from({ length: count }, (_, channel) => {
+    const samples = new Float32Array(length)
+    let offset = start + channel * width
+    for (let frame = 0; frame < length; frame++, offset += count * width) {
+      samples[frame] = width === 4 ? view.getFloat32(offset, true) : view.getInt16(offset, true) / 32_768
+    }
+    return samples
+  })
   return { sampleRate, channels }
 }
 
@@ -134,47 +140,34 @@ export const read = (
 const quiet = 330 / 32_768
 
 /**
- * A WAV without the silence around its sound, written as it was, 16-bit PCM or 32-bit float: it
- * keeps 30 ms before the first sample above -40 dBFS and 150 ms after the last. One that is silent
- * all through, or that `read` doesn't read, is left as it is.
+ * Measure the audio we keep without decoding whole channels. Trimming leaves 30 ms before
+ * the first sample above -40 dBFS and 150 ms after the last. Keep a quiet take whole.
  */
-export const withoutSilence = (bytes: Uint8Array): Uint8Array => {
+export const measure = (bytes: Uint8Array, trim: boolean) => {
   const found = located(bytes)
-  if (found === undefined) return bytes
-  const { float, count, sampleRate, width, start, length, sample } = found
+  if (found === undefined) return undefined
+  const { view, count, sampleRate, width, start, length } = found
+  const whole = { wav: bytes, samples: length, sampleRate }
+  if (!trim) return whole
   const loud = (frame: number) => {
     for (let channel = 0; channel < count; channel++) {
-      if (Math.abs(sample(frame, channel)) > quiet) return true
+      const offset = start + (frame * count + channel) * width
+      const sample = width === 4 ? view.getFloat32(offset, true) : view.getInt16(offset, true) / 32_768
+      if (Math.abs(sample) > quiet) return true
     }
     return false
   }
   let first = 0
   while (first < length && !loud(first)) first++
-  if (first === length) return bytes
+  if (first === length) return whole
   let last = length - 1
   while (last > first && !loud(last)) last--
   const from = Math.max(0, first - Math.round(0.03 * sampleRate))
   const to = Math.min(length, last + 1 + Math.round(0.15 * sampleRate))
-  if (from === 0 && to === length) return bytes
+  if (from === 0 && to === length) return whole
   const blockAlign = count * width
   const body = bytes.subarray(start + from * blockAlign, start + to * blockAlign)
-  const trimmed = new Uint8Array(44 + body.length)
-  const view = new DataView(trimmed.buffer)
-  const ascii = (at: number, text: string) => {
-    for (let index = 0; index < text.length; index++) view.setUint8(at + index, text.charCodeAt(index))
-  }
-  ascii(0, "RIFF")
-  view.setUint32(4, trimmed.length - 8, true)
-  ascii(8, "WAVEfmt ")
-  view.setUint32(16, 16, true)
-  view.setUint16(20, float ? 3 : 1, true)
-  view.setUint16(22, count, true)
-  view.setUint32(24, sampleRate, true)
-  view.setUint32(28, sampleRate * blockAlign, true)
-  view.setUint16(32, blockAlign, true)
-  view.setUint16(34, width * 8, true)
-  ascii(36, "data")
-  view.setUint32(40, body.length, true)
+  const trimmed = allocate(count, sampleRate, to - from, width)
   trimmed.set(body, 44)
-  return trimmed
+  return { wav: trimmed, samples: to - from, sampleRate }
 }
