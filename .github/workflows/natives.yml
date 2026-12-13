@@ -13,7 +13,7 @@ on:
       - packages/space-native/**
       - packages/core/src/internal/generated/**
       - packages/natives/**
-      - packages/core/src/internal/native.ts
+      - packages/runtime/src/native.ts
       - scripts/natives.ts
       - scripts/packages.ts
       - .github/workflows/natives.yml

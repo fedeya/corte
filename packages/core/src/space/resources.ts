@@ -8,7 +8,7 @@ import type * as Pixels from "../pixels.ts"
 import type { ImageFile } from "../assets/assets.ts"
 import type { Mesh, MeshFile, Panorama, Texture } from "../space.ts"
 import type { Definition } from "../scene/deformation.ts"
-import { ImageFileTypeId } from "../assets/files.ts"
+import { ImageFileTypeId } from "@corte/assets/internal/images"
 
 const isUrl = Schema.is(Schema.URL)
 

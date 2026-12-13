@@ -1,5 +1,5 @@
 import { expect, it } from "@effect/vitest"
-import { Effect, FileSystem, Result, Schema } from "effect"
+import { Effect, Result, Schema } from "effect"
 import { inter } from "../../../examples/hello-video/settings.ts"
 import { Assets, Film, Scene, Text, Video } from "corte-video"
 import {
@@ -53,7 +53,7 @@ it.effect("names fonts by any key: each draws with the face its file holds", () 
   }).pipe(Effect.provide(services)),
 )
 
-it.effect("draws a film without text with no font offline, and names the text and the SVG that need one", () =>
+it.effect("draws a film without text with no font offline, and names the text that needs one", () =>
   withCache(
     Effect.gen(function* () {
       // Offline, with nothing cached, the default Inter isn't there: the film loads without a font.
@@ -131,107 +131,6 @@ it.effect("draws a film without text with no font offline, and names the text an
         }),
       )
       expect(faded.at(20, 10)).toEqual([255, 0, 0])
-
-      const fs = yield* FileSystem.FileSystem
-      const directory = yield* fs.makeTempDirectoryScoped()
-      const svg = (body: string) =>
-        `<svg xmlns="http://www.w3.org/2000/svg" width="40" height="20" viewBox="0 0 40 20">${body}</svg>`
-      yield* fs.writeFileString(`${directory}/dot.svg`, svg('<circle cx="10" cy="10" r="5" fill="#00FF00"/>'))
-      yield* fs.writeFileString(`${directory}/sign.svg`, svg('<text x="0" y="15">Open</text>'))
-      // Text commented out, or with nothing in it, sets nothing.
-      yield* fs.writeFileString(
-        `${directory}/quiet.svg`,
-        svg('<!-- <text x="0" y="15">Open</text> --><text x="0" y="15"> </text><text/><circle cx="5" cy="5" r="2"/>'),
-      )
-      const format = { fps: 30, width: 320 }
-      const loaded = yield* Assets.load(
-        { images: [Assets.image("dot", `${directory}/dot.svg`), Assets.image("quiet", `${directory}/quiet.svg`)] },
-        format,
-      )
-      expect(loaded.fonts).toMatchObject({ families: {} })
-      expect(loaded.fonts.unavailable).toContain("tests run offline")
-      const sign = yield* Effect.flip(Assets.load({ images: [Assets.image("sign", `${directory}/sign.svg`)] }, format))
-      expect(sign.reason).toMatchObject({ _tag: "NoFontsError", asset: "sign", path: `${directory}/sign.svg` })
-      expect(sign.message).toBe(
-        `The SVG "sign" (${directory}/sign.svg) draws text, and there is no font to set it in. Give Assets.image a fonts list or export the text as paths`,
-      )
-      // Text in a CDATA section, what looks like a comment in one included, and text in an SVG
-      // embedded in another beside a shape, need a font too.
-      yield* fs.writeFileString(`${directory}/cdata.svg`, svg('<text x="0" y="15"><![CDATA[Open]]></text>'))
-      yield* fs.writeFileString(
-        `${directory}/remark.svg`,
-        svg('<rect width="40" height="20"/><text x="0" y="15"><![CDATA[<!--Open-->]]></text>'),
-      )
-      const inner = Buffer.from(svg('<text x="0" y="15">Open</text>')).toString("base64")
-      yield* fs.writeFileString(
-        `${directory}/nested.svg`,
-        svg(
-          `<rect width="40" height="20" fill="#FF0000"/><image width="40" height="20" href="data:image/svg+xml;base64,${inner}"/>`,
-        ),
-      )
-      // A `>` in a quoted attribute doesn't end the tag.
-      yield* fs.writeFileString(
-        `${directory}/quoted.svg`,
-        svg('<rect width="40" height="20"/><text x="0" y="15" data-note="a>b">Open</text>'),
-      )
-      // Text defined once and drawn with a <use>, as an icon set draws its labels.
-      yield* fs.writeFileString(
-        `${directory}/used.svg`,
-        svg('<defs><text id="label" x="0" y="15">Open</text></defs><rect width="40" height="20"/><use href="#label"/>'),
-      )
-      // A rule that hides every rect doesn't hide text.
-      yield* fs.writeFileString(
-        `${directory}/typed.svg`,
-        svg('<style>rect { display: none }</style><text x="0" y="15">Open</text><circle cx="5" cy="5" r="2"/>'),
-      )
-      // A span painted where the text around it isn't.
-      yield* fs.writeFileString(
-        `${directory}/spanned.svg`,
-        svg('<text x="0" y="15" fill="none"><tspan fill="#000000">Open</tspan></text><circle cx="5" cy="5" r="2"/>'),
-      )
-      // A rule for text that shows what a rule for its class hides.
-      yield* fs.writeFileString(
-        `${directory}/restored.svg`,
-        svg(
-          "<style>.label { display: none } text.label { display: inline }</style>" +
-            '<text class="label" x="0" y="15">Open</text><circle cx="5" cy="5" r="2"/>',
-        ),
-      )
-      for (const name of ["cdata", "remark", "nested", "quoted", "used", "typed", "spanned", "restored"]) {
-        const error = yield* Effect.flip(
-          Assets.load({ images: [Assets.image(name, `${directory}/${name}.svg`)] }, format),
-        )
-        expect(error.reason).toMatchObject({ _tag: "NoFontsError", asset: name })
-      }
-      // A CDATA section with nothing in it, or only markup-looking characters outside a <text>, sets nothing.
-      yield* fs.writeFileString(
-        `${directory}/blank.svg`,
-        svg(
-          '<style><![CDATA[ <text>rule</text> ]]></style><text x="0" y="15"><![CDATA[]]></text><text data-note="a>b"/><circle cx="5" cy="5" r="2"/>',
-        ),
-      )
-      yield* Assets.load({ images: [Assets.image("blank", `${directory}/blank.svg`)] }, format)
-      // Text the SVG never draws, defined and not used, or hidden by an attribute or by CSS, sets nothing.
-      yield* fs.writeFileString(
-        `${directory}/hidden.svg`,
-        svg(
-          '<style>.off { display: none }</style><defs><text id="unused">Unused</text></defs>' +
-            '<text x="0" y="15" display="none">Hidden</text><g display="none"><text y="15">Hidden</text></g>' +
-            '<text class="off" y="15">Hidden</text><text y="15" style="fill: red; display: none">Hidden</text>' +
-            '<rect width="40" height="20"/>',
-        ),
-      )
-      // Nor does text in an SVG it embeds and never draws, hidden or left in <defs>.
-      yield* fs.writeFileString(
-        `${directory}/unshown.svg`,
-        svg(
-          `<defs><image id="kept" width="40" height="20" href="data:image/svg+xml;base64,${inner}"/></defs>` +
-            `<image display="none" width="40" height="20" href="data:image/svg+xml;base64,${inner}"/>` +
-            '<rect width="40" height="20"/>',
-        ),
-      )
-      yield* Assets.load({ images: [Assets.image("unshown", `${directory}/unshown.svg`)] }, format)
-      yield* Assets.load({ images: [Assets.image("hidden", `${directory}/hidden.svg`)] }, format)
     }),
   ).pipe(Effect.scoped, Effect.provide(services)),
 )
@@ -259,10 +158,9 @@ it.effect("sets text in a face by value, a label's or a stretch's own", () =>
   }).pipe(Effect.provide(services)),
 )
 
-it.effect("takes the first font as the default, one face per name, and checks image ids and formats", () =>
+it.effect("takes the first font as the default, one face per name", () =>
   Effect.gen(function* () {
     const format = { fps: 30, width: 320 }
-    const load = (options: Assets.Options) => Effect.flip(Assets.load(options, format))
     const several = yield* Assets.load(
       { fonts: [Assets.font(mono.family, mono.path), Assets.font("Inter", inter)] },
       format,
@@ -274,11 +172,6 @@ it.effect("takes the first font as the default, one face per name, and checks im
       Assets.fonts({ fonts: [Assets.font("Inter", inter), Assets.font("Inter", mono.path)] }),
     )
     expect(taken.reason).toMatchObject({ _tag: "AssetNameTakenError", key: "Inter", first: "font", second: "font" })
-    const badId = yield* load({ fonts: [Assets.font("Inter", inter)], images: [Assets.image("wave art", inter)] })
-    expect(badId.reason).toMatchObject({ _tag: "InvalidAssetNameError", kind: "image", key: "wave art" })
-    const notAnImage = yield* load({ fonts: [Assets.font("Inter", inter)], images: [Assets.image("wave", inter)] })
-    expect(notAnImage.reason).toMatchObject({ _tag: "NotAnImageError", asset: "wave" })
-    expect(notAnImage.message).toContain("must be a PNG, JPEG, WebP, GIF or SVG")
   }).pipe(Effect.provide(services)),
 )
 

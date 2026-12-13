@@ -4,8 +4,8 @@ import * as Effect from "effect/Effect"
 import * as Predicate from "effect/Predicate"
 import * as Result from "effect/Result"
 import * as Schema from "effect/Schema"
-import type { Font, VectorImage } from "./assets.ts"
-import * as Native from "../internal/native.ts"
+import type { Font } from "./fonts.ts"
+import * as Native from "@corte/runtime/Native"
 
 // Imported vector artwork, parsed once with usvg and recorded directly into a reusable Skia
 // picture. The film's own fonts are applied before parsing, embedded SVGs are validated and
@@ -23,7 +23,6 @@ const NativePrepared = Schema.Struct({
   imageErrorDetail: Schema.NullishOr(Schema.String),
 })
 type NativePrepared = typeof NativePrepared.Type
-const decodePrepared = Schema.decodeUnknownSync(NativePrepared)
 const decodeCount = Schema.decodeUnknownSync(Schema.Int)
 const decodeExports = Schema.decodeUnknownEffect(
   Schema.Struct({
@@ -36,7 +35,7 @@ type PrepareSvg = (
   text: string,
   files: ReadonlyArray<string>,
   aliases: ReadonlyArray<string>,
-) => Result.Result<NativePrepared & { readonly handle: unknown }, string>
+) => Result.Result<NativePrepared, string>
 type CountSvgPaths = (text: string) => Result.Result<number, string>
 
 interface Usvg {
@@ -55,7 +54,9 @@ const usvg = Native.open.pipe(
       Result.try({
         try: () => {
           const handle: unknown = Reflect.apply(prepareSvg, undefined, [text, files, aliases])
-          return { ...decodePrepared(handle), handle }
+          // Keep the addon instance itself. A decoded copy would lose its Skia picture.
+          Schema.asserts(NativePrepared, handle)
+          return handle
         },
         catch: textOf,
       }),
@@ -68,26 +69,15 @@ const usvg = Native.open.pipe(
   })),
 )
 
-// Enumerable symbol property so shallow copies (`{ ...image }`) preserve the prepared handle.
-const preparedSymbol = Symbol.for("corte-video/internal/Vector/prepared")
-
-/** Attaches a prepared native vector handle to a loaded `VectorImage`. */
-export const attachPrepared = (image: VectorImage, handle: unknown): VectorImage =>
-  Object.defineProperty(image, preparedSymbol, { value: handle, enumerable: true })
-
-/** Retrieves the prepared native vector handle attached to a loaded `VectorImage`. */
-export const preparedOf = (image: VectorImage): unknown =>
-  Predicate.hasProperty(image, preparedSymbol) ? image[preparedSymbol] : undefined
-
 /** A prepared SVG asset: its intrinsic size, missing font families, and native Skia picture handle. */
-export interface Vector {
+interface Vector {
   /** Its size, its root's `width` and `height`, or its viewBox's. */
   readonly width: number
   readonly height: number
   /** The font families its text asks for that none of its available faces matches: drawn in the default. */
   readonly missingFonts: ReadonlyArray<string>
   /** Opaque native `PreparedSvg` instance for `SkiaRasterizer.addVector`. */
-  readonly handle: unknown
+  readonly handle: NativePrepared
 }
 
 /**
@@ -95,7 +85,7 @@ export interface Vector {
  * A CDATA section is text, never elements: what it holds counts as the characters it is. A `>` in a
  * quoted attribute doesn't end the tag.
  */
-export const textIn = (text: string): boolean =>
+const textIn = (text: string): boolean =>
   /<(?:[\w.-]+:)?text\b(?:[^>"']|"[^"]*"|'[^']*')*(?<!\/)>(?!\s*<\/(?:[\w.-]+:)?text\s*>)/.test(
     // Read from the start, as a parser does: a comment in a CDATA section is characters, and a CDATA
     // section in a comment is commentary.
@@ -324,7 +314,7 @@ const withFonts = (text: string, fonts: Fonts) => {
 }
 
 /** Why an SVG can't be drawn: what kind of problem, and what it is, in words that say what to change. */
-export interface Problem {
+interface Problem {
   /** `fontless`: it draws text, at any depth, and the film has no font to set it in. */
   readonly kind: "unreadable" | "linked" | "unsupported" | "dropped" | "sizeless" | "fontless"
   readonly detail: string
@@ -478,7 +468,7 @@ export const read = Effect.fnUntraced(function* (text: string, files: ReadonlyAr
     aliases,
   )
   if (Result.isFailure(parsed)) return yield* problem("unreadable", `it can't be read as SVG (${parsed.failure})`)
-  const { width, height, linked, hasDrawn, imageErrorKind, imageErrorDetail, handle } = parsed.success
+  const { width, height, linked, hasDrawn, imageErrorKind, imageErrorDetail } = parsed.success
   if (linked.length > 0) {
     const external = [...new Set(linked)]
     return yield* problem(
@@ -501,6 +491,6 @@ export const read = Effect.fnUntraced(function* (text: string, files: ReadonlyAr
   if (!hasDrawn && count(markup.replaceAll(/<(?:[\w.-]+:)?defs\b[\s\S]*?<\/(?:[\w.-]+:)?defs>/g, ""), drawn) > 0) {
     return yield* problem("dropped", "nothing of it draws: check it draws in a browser, or export it again")
   }
-  const vector: Vector = { width, height, missingFonts: [...missingFonts], handle }
+  const vector: Vector = { width, height, missingFonts: [...missingFonts], handle: parsed.success }
   return vector
 })

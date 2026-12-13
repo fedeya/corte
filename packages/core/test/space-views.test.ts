@@ -560,3 +560,54 @@ it.effect("says where each drawing shows, for a frame read as text", () =>
     expect(laid.filter((node) => node.texture?.name === "drawing/0").map((node) => node.kind)).toContain("Text")
   }).pipe(Effect.provide(services)),
 )
+
+it.effect("composes animation and node setters with reusable poses without changing siblings", () =>
+  Effect.gen(function* () {
+    const model = Space.file("hinged.glb")
+    const Hinges = Space.view({
+      name: "Hinges",
+      view: (h) => {
+        const rest: Space.Pose = {
+          animation: { clip: "Open", time: 0, loop: false },
+          nodes: { Hinge: { position: [1, 0, 0] } },
+        }
+        const closed = h.mesh(model).pose(rest)
+        const animation = { clip: "Close", time: 1 }
+        const nodes = { Hinge: { rotation: [0, 0, 90] }, Base: { visible: false } } as const
+        const opened = closed.nodes(nodes).animation(animation)
+        return h.world.camera(camera).children(
+          opened,
+          closed.pose({ animation, nodes }),
+          h
+            .mesh(model)
+            .animation({ clip: "Open", time: 0, loop: false })
+            .nodes({ Hinge: { position: [1, 0, 0] }, Base: { visible: true } })
+            .pose({ animation })
+            .pose({ nodes }),
+          closed,
+          opened.nodes({ Hinge: { rotation: undefined }, Base: undefined }),
+          closed.animation(undefined).nodes({ Hinge: { position: undefined } }),
+          h.mesh(model),
+        )
+      },
+    })
+    const Picture = Video.view({ name: "Picture", view: (h) => h.space(Hinges(h, {})) })
+    const { scene } = yield* VideoUI.prerender(Picture, {}, viewport)
+    const screen = scene.root.children[0]
+    if (screen?._tag !== "Pixels") return yield* Effect.die("Expected a world")
+    const world = yield* Schema.decodeUnknownEffect(Space.World)(screen.params)
+    const [direct, combined, mixed, original, released, reset, plain] = world.things
+    expect(released && "nodes" in released && released.nodes).toEqual({ Hinge: { position: [1, 0, 0] } })
+    expect(released && "animation" in released && released.animation).toEqual({ clip: "Close", time: 1 })
+    expect(reset).toEqual(plain)
+    expect(direct).toEqual(combined)
+    expect(direct).toEqual(mixed)
+    expect(direct && "animation" in direct && direct.animation).toEqual({ clip: "Close", time: 1 })
+    expect(direct && "nodes" in direct && direct.nodes).toEqual({
+      Hinge: { position: [1, 0, 0], rotation: [0, 0, 90] },
+      Base: { visible: false },
+    })
+    expect(original && "animation" in original && original.animation).toEqual({ clip: "Open", time: 0, loop: false })
+    expect(original && "nodes" in original && original.nodes).toEqual({ Hinge: { position: [1, 0, 0] } })
+  }).pipe(Effect.provide(services)),
+)

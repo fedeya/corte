@@ -24,7 +24,7 @@ import * as Result from "effect/Result"
 import * as Schema from "effect/Schema"
 import { mat3, mat4, type ReadonlyMat4, vec3 } from "gl-matrix"
 import { MeshoptDecoder } from "meshoptimizer/decoder"
-import type { Bone, Clip, Material, Mesh, MeshFile, Skin, Surface, Track, Vec3 } from "../space.ts"
+import type { ModelNode, ModelScene, Clip, Material, Mesh, MeshFile, Skin, Surface, Track, Vec3 } from "../space.ts"
 import { laysBy, decoded as linearOf } from "./math.ts"
 import { InvalidGltfError, InvalidObjError, MeshUnreadableError, SpaceError, UnknownMeshFormatError } from "./errors.ts"
 
@@ -295,14 +295,15 @@ const valuesOf = (accessor: Accessor): Values => {
 const identity = mat4.create()
 
 /**
- * Every mesh of a glTF document's scene, placed by its nodes, colored by its materials, as one
- * mesh. Meshes with a skin keep their vertices where the skin expects them, and bring the
- * skeleton, every node a bone, and the document's animations as its clips.
+ * Keep the placed rest mesh for static geometry operations and the local primitives
+ * for posing. A pivot may start at scale zero, so its local geometry cannot in
+ * general be recovered by inverting a placement.
  */
 const fromDocument = (document: Document): Result.Result<Mesh, InvalidGltfError> => {
   const root = document.getRoot()
-  const nodes = root.listNodes()
-  const numbered = new Map(nodes.map((node, index) => [node, index]))
+  const nodes: Array<Node> = []
+  const parts: Array<ModelScene["parts"][number]> = []
+  const primitives = new Map<Primitive, Mesh>()
   const positions: Array<number> = []
   const normals: Array<number> = []
   const colors: Array<number> = []
@@ -327,12 +328,7 @@ const fromDocument = (document: Document): Result.Result<Mesh, InvalidGltfError>
   // Every skin's joints, one after another: where each skin's start.
   const skinStarts = new Map<GltfSkin, number>()
   let jointCount = 0
-  for (const skin of root.listSkins()) {
-    skinStarts.set(skin, jointCount)
-    jointCount += skin.listJoints().length
-  }
-  let skinned = false
-  const place = (mesh: GltfMesh, placement: ReadonlyMat4, skin: GltfSkin | null) =>
+  const place = (mesh: GltfMesh, placement: ReadonlyMat4, skin: GltfSkin | null, owner?: number) =>
     Result.gen(function* () {
       for (const primitive of mesh.listPrimitives()) {
         // Only triangles: points, lines, strips and fans draw nothing here.
@@ -352,11 +348,16 @@ const fromDocument = (document: Document): Result.Result<Mesh, InvalidGltfError>
         const ownJoints = primitive.getAttribute("JOINTS_0")
         const ownWeights = primitive.getAttribute("WEIGHTS_0")
         // A skinned primitive's vertices stay where its skin expects them: its node doesn't move them.
-        const matrix = skin !== null && ownJoints !== null && ownWeights !== null ? identity : placement
+        const rigid = skin === null || ownJoints === null || ownWeights === null
+        const matrix = rigid ? placement : identity
         if (skin !== null && ownJoints !== null && ownWeights !== null) {
-          skinned = true
           const [own, share] = [valuesOf(ownJoints), valuesOf(ownWeights)]
-          const start = skinStarts.get(skin) ?? 0
+          let start = skinStarts.get(skin)
+          if (start === undefined) {
+            start = jointCount
+            skinStarts.set(skin, start)
+            jointCount += skin.listJoints().length
+          }
           for (let item = 0; item < position.count; item++) {
             const values = [0, 1, 2, 3].map((k) => share.value(item, k))
             const total = values.reduce((sum, value) => sum + value, 0) || 1
@@ -391,9 +392,15 @@ const fromDocument = (document: Document): Result.Result<Mesh, InvalidGltfError>
           indices === undefined
             ? Array.from({ length: position.count }, (_, index) => index)
             : Array.from({ length: indices.count }, (_, index) => indices.value(index, 0))
+        if (corners.length % 3 !== 0) {
+          return yield* Result.fail(
+            new InvalidGltfError({ issue: "A triangle primitive needs three indices per triangle" }),
+          )
+        }
         const normalAccessor = primitive.getAttribute("NORMAL")
         const given = normalAccessor === null ? undefined : valuesOf(normalAccessor)
         const own = given === undefined ? smoothNormals(local, corners) : undefined
+        const localNormals = new Float32Array(local.length)
         const normal = vec3.create()
         for (let item = 0; item < position.count; item++) {
           if (given === undefined) {
@@ -401,36 +408,39 @@ const fromDocument = (document: Document): Result.Result<Mesh, InvalidGltfError>
           } else {
             vec3.set(normal, given.value(item, 0), given.value(item, 1), given.value(item, 2))
           }
+          localNormals.set(normal, item * 3)
           vec3.normalize(normal, vec3.transformMat3(normal, normal, across))
           normals.push(normal[0], normal[1], normal[2])
         }
         const tangentAccessor = primitive.getAttribute("TANGENT")
         const along = tangentAccessor === null ? undefined : valuesOf(tangentAccessor)
-        everyTangent &&= along !== undefined && along.size >= 4
-        if (everyTangent && along !== undefined) {
+        // Keep the primitive's own tangent frame even when another primitive
+        // needs generated tangents or its resting transform collapses an axis.
+        let localTangents: Float32Array | undefined
+        if (along !== undefined && along.size >= 4) {
+          localTangents = new Float32Array(position.count * 4)
           const tangent = vec3.create()
           for (let item = 0; item < position.count; item++) {
-            // A tangent lies along the surface, so it turns as its points do; mirrored, `v` goes the other way.
-            vec3.set(tangent, along.value(item, 0), along.value(item, 1), along.value(item, 2))
-            vec3.transformMat3(tangent, tangent, turn)
+            const v: Vec3 = [along.value(item, 0), along.value(item, 1), along.value(item, 2)]
             const side = along.value(item, 3)
-            const at = (base + item) * 3
-            // A file's tangent that can't lay a map, no direction as on a degenerate triangle, one
-            // along the normal, or a side that's neither 1 nor -1, makes its mesh's tangents be made
-            // instead, as MikkTSpace makes them.
-            if (
-              !laysBy(
-                [tangent[0], tangent[1], tangent[2], side],
-                [normals[at] ?? 0, normals[at + 1] ?? 0, normals[at + 2] ?? 0],
-              )
-            ) {
-              everyTangent = false
+            const at = item * 3
+            if (!laysBy([...v, side], [localNormals[at] ?? 0, localNormals[at + 1] ?? 0, localNormals[at + 2] ?? 0])) {
+              localTangents = undefined
               break
             }
+            localTangents.set([...v, side], item * 4)
+            if (!everyTangent) continue
+            vec3.transformMat3(tangent, v, turn)
+            const i = base * 3 + at
+            everyTangent = laysBy(
+              [tangent[0], tangent[1], tangent[2], side],
+              [normals[i] ?? 0, normals[i + 1] ?? 0, normals[i + 2] ?? 0],
+            )
             vec3.normalize(tangent, tangent)
             tangents.push(tangent[0], tangent[1], tangent[2], side < 0 !== mirror ? -1 : 1)
           }
         }
+        everyTangent &&= localTangents !== undefined
         const material = primitive.getMaterial()
         const [r = 1, g = 1, b = 1] = material?.getBaseColorFactor() ?? []
         const colorAccessor = primitive.getAttribute("COLOR_0")
@@ -457,6 +467,7 @@ const fromDocument = (document: Document): Result.Result<Mesh, InvalidGltfError>
             )
           }
         }
+        const from = triangles.length / 3
         // A mirrored node's triangles turn the other way: turned back, they face out, as glTF draws
         // them, and one side of them is culled.
         for (let at = 0; at + 2 < corners.length; at += 3) {
@@ -464,7 +475,25 @@ const fromDocument = (document: Document): Result.Result<Mesh, InvalidGltfError>
           if (mirror) triangles.push(base + a, base + c, base + b)
           else triangles.push(base + a, base + b, base + c)
         }
-        drawn.push({ triangles: Math.floor(corners.length / 3), material, coordinates: coordinates !== undefined })
+        const to = triangles.length / 3
+        if (owner !== undefined && to > from) {
+          if (rigid) {
+            let geometry = primitives.get(primitive)
+            if (geometry === undefined) {
+              geometry = {
+                positions: Float32Array.from(local),
+                normals: localNormals,
+                triangles: Uint32Array.from(corners),
+                colors: Float32Array.from(colors.slice(base * 3)),
+                ...(coordinates === undefined ? {} : { uvs: Float32Array.from(uvs.slice(base * 2)) }),
+                ...(localTangents === undefined ? {} : { tangents: localTangents }),
+              }
+              primitives.set(primitive, geometry)
+            }
+            parts.push({ node: owner, from, to, local: geometry })
+          } else parts.push({ node: owner, from, to })
+        }
+        drawn.push({ triangles: to - from, material, coordinates: coordinates !== undefined })
       }
     })
   const visit = (node: Node, parent: ReadonlyMat4, depth: number): Result.Result<void, InvalidGltfError> =>
@@ -474,17 +503,33 @@ const fromDocument = (document: Document): Result.Result<Mesh, InvalidGltfError>
       }
       const matrix = mat4.multiply(mat4.create(), parent, node.getMatrix())
       const mesh = node.getMesh()
-      if (mesh !== null) yield* place(mesh, matrix, node.getSkin())
+      const owner = nodes.push(node) - 1
+      if (mesh !== null) yield* place(mesh, matrix, node.getSkin(), owner)
       for (const child of node.listChildren()) yield* visit(child, matrix, depth + 1)
     })
   return Result.gen(function* () {
     const scene = root.getDefaultScene() ?? root.listScenes()[0]
     if (scene !== undefined) for (const node of scene.listChildren()) yield* visit(node, identity, 0)
-    else for (const mesh of root.listMeshes()) yield* place(mesh, identity, null)
+    else if (root.listNodes().length > 0) {
+      for (const node of root.listNodes()) if (node.getParentNode() === null) yield* visit(node, identity, 0)
+    } else for (const mesh of root.listMeshes()) yield* place(mesh, identity, null)
     if (triangles.length === 0 && !cutOut) {
       return yield* Result.fail(new InvalidGltfError({ issue: "The glTF has no triangles" }))
     }
-    const skin = skinned ? skinOf(document, numbered, Float32Array.from(joints), Float32Array.from(weights)) : undefined
+    const numbered = new Map(nodes.map((node, index) => [node, index]))
+    for (const skin of skinStarts.keys()) {
+      for (const joint of skin.listJoints()) {
+        if (!numbered.has(joint)) {
+          return yield* Result.fail(
+            new InvalidGltfError({ issue: `The joint "${joint.getName()}" is outside the selected scene` }),
+          )
+        }
+      }
+    }
+    const skin =
+      skinStarts.size === 0
+        ? undefined
+        : skinOf(skinStarts.keys(), numbered, Float32Array.from(joints), Float32Array.from(weights))
     // A surface a primitive, as glTF draws them: each its own, and sorted by where it is when clear.
     // Surfaces that use one texture share its picture.
     const surfaces = drawn.map(({ triangles: count, material, coordinates }): Surface => ({
@@ -500,7 +545,7 @@ const fromDocument = (document: Document): Result.Result<Mesh, InvalidGltfError>
       triangles: Uint32Array.from(triangles),
       ...(textured ? { uvs: Float32Array.from(uvs) } : {}),
       ...(textured && everyTangent && tangents.length > 0 ? { tangents: Float32Array.from(tangents) } : {}),
-      ...(skin === undefined ? {} : { skin }),
+      ...(nodes.length === 0 ? {} : { scene: sceneOf(document, nodes, numbered, parts, skin) }),
       ...(surfaces.some((surface) => Object.keys(surface).length > 1) ? { surfaces } : {}),
     }
     return mesh
@@ -598,43 +643,67 @@ const surfaceOf = (material: GltfMaterial, coordinates: boolean): Omit<Surface, 
   }
 }
 
-/** A glTF document's skeleton, every node a bone, its skins' joints in a row, and its animations. */
 const skinOf = (
-  document: Document,
+  skins: Iterable<GltfSkin>,
   numbered: ReadonlyMap<Node, number>,
   joints: Float32Array,
   weights: Float32Array,
 ): Skin => {
+  const jointNodes: Array<number> = []
+  const inverseBind: Array<number> = []
+  for (const skin of skins) {
+    const matricesAccessor = skin.getInverseBindMatrices()
+    const matrices = matricesAccessor === null ? undefined : valuesOf(matricesAccessor)
+    skin.listJoints().forEach((bone, joint) => {
+      jointNodes.push(numbered.get(bone) ?? 0)
+      for (let k = 0; k < 16; k++) {
+        inverseBind.push(matrices === undefined ? (identity[k] ?? 0) : matrices.value(joint, k))
+      }
+    })
+  }
+  return { joints, weights, jointNodes, inverseBind: Float32Array.from(inverseBind) }
+}
+
+// Reserve all unique names first, even ones that look like generated keys.
+const keysOf = (items: ReadonlyArray<{ getName(): string }>, kind: string) => {
+  const counts = new Map<string, number>()
+  for (const item of items) counts.set(item.getName(), (counts.get(item.getName()) ?? 0) + 1)
+  return items.map((item, index) => {
+    const name = item.getName()
+    if (name !== "" && counts.get(name) === 1) return name
+    let key = name === "" ? `${kind} ${index}` : `${name} [${index}]`
+    while (counts.has(key)) key += "#"
+    counts.set(key, 1)
+    return key
+  })
+}
+
+const sceneOf = (
+  document: Document,
+  nodes: ReadonlyArray<Node>,
+  numbered: ReadonlyMap<Node, number>,
+  parts: ModelScene["parts"],
+  skin: Skin | undefined,
+): ModelScene => {
   const root = document.getRoot()
+  const names = keysOf(nodes, "node")
+  const animations = root.listAnimations()
+  const clipNames = keysOf(animations, "clip")
   // glTF Transform splits a node's matrix into a move, a turn and a size, so its animations can
   // replace each.
   const parentOf = (node: Node) => {
     const parent = node.getParentNode()
     return parent === null ? -1 : (numbered.get(parent) ?? -1)
   }
-  const bones = root
-    .listNodes()
-    .map((node, index): Bone => ({
-      name: node.getName() === "" ? `node ${index}` : node.getName(),
-      parent: parentOf(node),
-      translation: node.getTranslation(),
-      rotation: node.getRotation(),
-      scale: node.getScale(),
-    }))
-  const jointBones: Array<number> = []
-  const inverseBind: Array<number> = []
-  for (const skin of root.listSkins()) {
-    const matricesAccessor = skin.getInverseBindMatrices()
-    const matrices = matricesAccessor === null ? undefined : valuesOf(matricesAccessor)
-    skin.listJoints().forEach((bone, joint) => {
-      jointBones.push(numbered.get(bone) ?? 0)
-      for (let k = 0; k < 16; k++) {
-        inverseBind.push(matrices === undefined ? (identity[k] ?? 0) : matrices.value(joint, k))
-      }
-    })
-  }
+  const hierarchy = nodes.map((node, index): ModelNode => ({
+    name: names[index] ?? node.getName(),
+    parent: parentOf(node),
+    translation: node.getTranslation(),
+    rotation: node.getRotation(),
+    scale: node.getScale(),
+  }))
   const clips = new Map<string, Clip>()
-  for (const [index, animation] of root.listAnimations().entries()) {
+  for (const [index, animation] of animations.entries()) {
     const tracks: Array<Track> = []
     let duration = 0
     for (const channel of animation.listChannels()) {
@@ -643,12 +712,12 @@ const skinOf = (
       const sampler = channel.getSampler()
       const input = sampler?.getInput() ?? null
       const output = sampler?.getOutput() ?? null
-      const bone = node === null ? undefined : numbered.get(node)
+      const target = node === null ? undefined : numbered.get(node)
       if (
         sampler === null ||
         input === null ||
         output === null ||
-        bone === undefined ||
+        target === undefined ||
         (path !== "translation" && path !== "rotation" && path !== "scale")
       ) {
         continue
@@ -657,7 +726,7 @@ const skinOf = (
       const times = Float32Array.from({ length: keys.count }, (_, item) => keys.value(item, 0))
       duration = Math.max(duration, times.at(-1) ?? 0)
       tracks.push({
-        bone,
+        node: target,
         path,
         times,
         values: Float32Array.from({ length: values.count * values.size }, (_, at) =>
@@ -666,16 +735,9 @@ const skinOf = (
         interpolation: sampler.getInterpolation(),
       })
     }
-    clips.set(animation.getName() === "" ? `clip ${index}` : animation.getName(), { duration, tracks })
+    if (tracks.length > 0) clips.set(clipNames[index] ?? animation.getName(), { duration, tracks })
   }
-  return {
-    joints,
-    weights,
-    bones,
-    jointBones,
-    inverseBind: Float32Array.from(inverseBind),
-    clips: Object.fromEntries(clips),
-  }
+  return { nodes: hierarchy, parts, clips: Object.fromEntries(clips), ...(skin === undefined ? {} : { skin }) }
 }
 
 const ascii = (bytes: Uint8Array, start: number, length: number) =>
@@ -728,11 +790,14 @@ export const fit = (mesh: Mesh, { size = 1 }: { readonly size?: number } = {}): 
   const factor = extent > 0 ? size / extent : 1
   const shift = [((low[0] ?? 0) + (high[0] ?? 0)) / 2, low[1] ?? 0, ((low[2] ?? 0) + (high[2] ?? 0)) / 2]
   // A skinned mesh's vertices are where its skeleton expects them: it's moved after it's bent.
-  if (mesh.skin !== undefined) {
-    const [x = 0, y = 0, z = 0] = shift
-    return { ...mesh, placed: [factor, 0, 0, -x * factor, 0, factor, 0, -y * factor, 0, 0, factor, -z * factor] }
+  const [x = 0, y = 0, z = 0] = shift
+  const placed = [factor, 0, 0, -x * factor, 0, factor, 0, -y * factor, 0, 0, factor, -z * factor]
+  if (mesh.scene?.skin !== undefined) return { ...mesh, scene: { ...mesh.scene, fit: placed } }
+  return {
+    ...mesh,
+    ...(mesh.scene === undefined ? {} : { scene: { ...mesh.scene, fit: placed } }),
+    positions: mesh.positions.map((value, index) => (value - (shift[index % 3] ?? 0)) * factor),
   }
-  return { ...mesh, positions: mesh.positions.map((value, index) => (value - (shift[index % 3] ?? 0)) * factor) }
 }
 
 /** Reads a mesh file, and the buffers and pictures a glTF names beside it. */

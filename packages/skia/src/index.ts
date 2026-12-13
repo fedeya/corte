@@ -44,9 +44,9 @@ import type * as Drawn from "@corte/core/internal/drawn"
 import { videoOf } from "@corte/core/internal/encoding"
 import * as Layers from "@corte/core/internal/layers"
 import * as Layout from "@corte/core/internal/layout"
-import * as Native from "@corte/core/internal/native"
+import * as Native from "@corte/runtime/Native"
 import * as Measure from "@corte/runtime/Measure"
-import * as Vector from "@corte/core/internal/vector"
+import { Prepared } from "@corte/assets/internal/images"
 import { DrawSize } from "./draw-size.ts"
 
 const NativeFunction = Schema.declare(Predicate.isFunction)
@@ -433,13 +433,12 @@ const prepare = (binding: Binding, assets: Assets.Loaded, onGpu: boolean) =>
         )
       }
       if (image.type === "image/svg+xml") {
-        const prepared = Vector.preparedOf(image)
-        if (prepared === undefined) {
+        if (!Predicate.hasProperty(image, Prepared) || image[Prepared] === undefined) {
           return yield* failed("registerImage")(new Error(`Vector image "${id}" was not prepared by Assets.load`))
         }
         yield* Effect.try({
           try: () => {
-            Reflect.apply(methods.addVector, native, [href, prepared])
+            Reflect.apply(methods.addVector, native, [href, image[Prepared]])
           },
           catch: failed("registerImage"),
         }).pipe(Effect.withSpan("Skia.prepareVector", { attributes: { [Measure.name]: id } }))
