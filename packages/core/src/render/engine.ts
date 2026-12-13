@@ -120,10 +120,12 @@ export const render = <E>(prepared: Film.Prepared<E>, options: RenderOptions) =>
             new Encoding.WrongFrameCountError({ expected: count, received: sums.done }),
           )
         }
-        if (whole) yield* fs.rename(head, target)
-        else yield* Parts.join([head, ...tail], { output, soundtrack: track, title })
+        const delivered = whole
+          ? yield* Effect.as(fs.rename(head, target), undefined)
+          : yield* Parts.join([head, ...tail], { output, soundtrack: track, title })
         const result: Progress = {
           _tag: "Written",
+          ...(delivered === undefined ? {} : { audio: delivered }),
           output,
           concurrency,
           processes: ranges.length,

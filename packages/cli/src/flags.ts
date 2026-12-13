@@ -96,7 +96,7 @@ export const quality = Flag.Int("quality").pipe(
 export const loudness = Flag.Finite("loudness").pipe(
   Flag.withSchema(Movie.Loudness),
   Flag.withDescription(
-    "Deliver the sound at this integrated loudness, in LUFS: -14 as video platforms play it, -16 for podcasts, -23 for broadcast; without it, as mixed",
+    "Target integrated loudness for the whole mix in LUFS (-14 for video, -16 for podcasts, -23 for broadcast). The render reports the final levels after peak protection.",
   ),
   Flag.optional,
 )

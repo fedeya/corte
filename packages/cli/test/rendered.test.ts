@@ -100,11 +100,18 @@ describe("a rendered file", () => {
         const fs = yield* FileSystem.FileSystem
         yield* fs.makeDirectory(`${root}/out`, { recursive: true })
         const folder = yield* fs.makeTempDirectoryScoped({ directory: `${root}/out` })
-        expect((yield* corte(folder, ["render", fixture, "--output", "film.mp4"])).code).toBe(0)
+        const written = yield* corte(folder, ["render", fixture, "--output", "film.mp4"])
+        expect(written.code).toBe(0)
 
         const rendered = yield* Rendered.open(`${folder}/film.mp4`)
         expect(rendered).toMatchObject({ width: 320, height: 180, fps: 30, frames: 270, hasSound: true })
         expect(rendered.end).toBeCloseTo(9, 6)
+        const whole = yield* Rendered.listen(rendered, {})
+        expect(written.answer).toMatchObject({ audio: { loudness: whole.loudness, truePeak: whole.truePeak } })
+        const wav = yield* corte(folder, ["render", fixture, "--output", "mix.wav", "--loudness", "-23"])
+        expect(wav.answer).toMatchObject({
+          audio: { loudness: expect.closeTo(-23, 0), attenuationDb: 0, target: { loudness: -23 } },
+        })
 
         // The gray card's last frame, the first black one, the slide's first, and black again.
         const size = { width: 32, height: 18 }
@@ -437,7 +444,7 @@ describe("corte strip and corte listen on a rendered file", () => {
             fps: 30,
             frames: 270,
             // Mixed at −18.6 LUFS: a platform would play it quieter than others.
-            warnings: [{ frame: 0, message: expect.stringContaining("render it with --loudness -14") }],
+            warnings: [{ frame: 0, message: expect.stringContaining("compare it with the encoded file") }],
           },
         })
         expect(fromFile.answer).not.toHaveProperty("phrases")

@@ -201,3 +201,16 @@ export const over = (
     active.reduce((sum, index) => sum + (values[index] ?? 0), 0) / Math.max(1, active.length)
   return { voice: lufs(mean(spoken)), under: lufs(mean(rest)) }
 }
+
+/** Measure a mix or a decoded track with the same BS.1770 gate and inter-sample peaks. */
+export const measure = (channels: ReadonlyArray<Float32Array>, weighted = channels.map(kWeighted)) => ({
+  loudness: integrated(weighted),
+  truePeak: truePeak(channels),
+})
+
+/** Highest true peak allowed after encoding, in dBTP. */
+export const peakLimit = -1
+
+/** A whole programme is on target within half a loudness unit. */
+export const missed = (measured: number | null, target: number) =>
+  measured === null || Math.abs(measured - target) > 0.5
