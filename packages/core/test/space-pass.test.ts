@@ -184,6 +184,20 @@ it.effect.skipIf(!spaceReady)("shares one view per plane across nested, interlea
   }).pipe(Effect.provide(services)),
 )
 
+it.effect.skipIf(!spaceReady)("keeps tiles coplanar under an arbitrary common rotation", () =>
+  Effect.gen(function* () {
+    const mirror = Space.pass("Tiles", { mirror: "surface" })
+    const tiles = Space.tags.instances
+      .placements([{ position: [0, 0, 0] }, { position: [3, 1, 0] }, { position: [-2, 5, 0] }])
+      .children(panel.material(copy.with({}, { feed: mirror.color })))
+    const film = yield* prepare(
+      Space.tags.world.camera(camera).children(Space.tags.group(tiles).rotation([31, 20, 14])),
+    )
+    const { layout } = yield* Movie.inspect(film, Film.FrameIndex.make(0))
+    expect(layout.flatMap((n) => n.passes ?? [])).toHaveLength(1)
+  }).pipe(Effect.provide(services)),
+)
+
 it.effect.skipIf(!spaceReady)("reports a surface mirror on a nonplanar reader in inspection and rendering", () =>
   Effect.gen(function* () {
     const mirror = Space.pass("Round", { mirror: "surface" })

@@ -106,13 +106,14 @@ export const under =
       }),
     )
 
-// The same geometric plane can be placed at many positions along its tangent axes.
-// Choose one sign and discard roundoff from quarter turns before comparing planes.
+// Compare n·x = d, independent of the origin chosen along the plane or which
+// side faces forward. Project before rounding n. Tangential travel on a rotated
+// plane can leave cancellation noise in d even when it goes through the origin.
 const equation = ({ point, normal }: Plane) => {
   const sign = (normal.find((v) => Math.abs(v) > 1e-12) ?? 1) < 0 ? -1 : 1
-  const clean = (v: number) => (Math.abs(v) < 1e-14 ? 0 : Number((sign * v).toPrecision(14)))
-  const n: Vec3 = [clean(normal[0]), clean(normal[1]), clean(normal[2])]
-  return [...n, V.dot(n, point)]
+  const clean = (v: number, scale: number) =>
+    Math.abs(v) <= 32 * Number.EPSILON * scale ? 0 : Number((sign * v).toPrecision(13))
+  return [...normal.map((v) => clean(v, 1)), clean(V.dot(normal, point), Math.hypot(...point))]
 }
 
 export const forReader = (
