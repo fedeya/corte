@@ -1,4 +1,6 @@
 import * as Deform from "../deform.ts"
+import type * as Camera from "../camera.ts"
+import { sample as sampleCamera } from "../internal/camera.ts"
 import { definition } from "../internal/deformation.ts"
 import * as Result from "effect/Result"
 import * as Repetition from "./instances.ts"
@@ -35,32 +37,41 @@ export const name = "video"
 /** Where text may go: inside a label or a span, and nowhere else. */
 const textParents = ["text", "tspan"]
 
-/**
- * What a group, a layer, a mask or a texture holds: anything that draws,
- * and child components. Text goes inside a label, so a bare string doesn't compile here.
- *
- * @category views
- */
-export type Drawn<Msg, R = never> =
-  | View.Element<Msg, R>
-  | View.Child<Msg, R>
-  | View.Outlet
-  // A builder's handlers and host node are invariant, so only any matches every kind, as in View.Content.
-  // oxlint-disable-next-line typescript/no-explicit-any
-  | View.ElementBuilder<Msg, R, any, any>
+// Effect UI keeps a builder's tag until it becomes a node. A component,
+// outlet or built element reveals what it draws only when rendered.
+type DrawingTag =
+  | "group"
+  | "camera"
+  | "layer"
+  | "rect"
+  | "ellipse"
+  | "path"
+  | "linked-path"
+  | "text"
+  | "image"
+  | "video"
+  | "instances"
+  | "pixels"
+  | "space"
+  | "slot"
+/** @internal A root in either vocabulary, including spans and masks. */
+export type NonText<Msg, R> = Exclude<View.Content<Msg, R>, View.Text>
+type Child<Msg, R, Tag extends string> = NonText<Msg, R> & { readonly "~Tag"?: Tag }
+type InputList<C> = C | false | null | undefined | ReadonlyArray<C | false | null | undefined>
 
 /**
- * A child of what holds only drawings: one, a hole (`false`, `null`, `undefined`), or an array of
- * them.
+ * A drawing or a child component. Put spans in a label and masks in a group, layer or camera.
  *
  * @category views
  */
-export type DrawnInput<Msg, R = never> =
-  | Drawn<Msg, R>
-  | false
-  | null
-  | undefined
-  | ReadonlyArray<Drawn<Msg, R> | false | null | undefined>
+export type Drawn<Msg, R = never> = Child<Msg, R, DrawingTag>
+
+/**
+ * A drawing, a hole (`false`, `null`, `undefined`), or an array of them.
+ *
+ * @category views
+ */
+export type DrawnInput<Msg, R = never> = InputList<Drawn<Msg, R>>
 
 /**
  * The input of a method that sets part of a paint, from the Scene schema it's checked by. A key
@@ -278,7 +289,7 @@ type Needs<
       ? { geometry(geometry: Geometry): Needs<B, Missing, Joint, Closed> }
       : unknown) &
   (B extends { id(id: string): unknown } ? { id(id: string): Needs<B, Missing, Joint, Closed> } : unknown) & {
-    readonly [K in Missing]: (value: Argument<B[K]>) => Given<B, Exclude<Missing, K>, Joint, Closed>
+    readonly [K in Missing]: (...args: Arguments<B[K]>) => Given<B, Exclude<Missing, K>, Joint, Closed>
   } & {
     readonly [M in keyof Joint as Joint[M] extends Missing ? M : never]: M extends keyof B
       ? (...args: Arguments<B[M]>) => Given<B, Exclude<Missing, Joint[M]>, Joint, Closed | (Joint[M] & keyof B)>
@@ -288,7 +299,6 @@ type Needs<
 /** Other methods that supply a builder's required inputs, and which inputs each gives. */
 type Joints<B> = { readonly [M in keyof B]?: keyof B }
 
-type Argument<Method> = Method extends (value: infer Value) => unknown ? Value : never
 type Arguments<Method> = Method extends (...args: infer Values) => unknown ? Values : never
 type Given<
   B,
@@ -314,16 +324,40 @@ interface GivenByClip {
 }
 
 /** A builder that holds only drawings: text in it is rejected when the view compiles and when it runs. */
-class Holder<Msg, R = never> extends View.ElementBuilder<Msg, R> {
-  declare readonly "~With"?: Holder<Msg, R | this["~Add"]>
+class Holder<Msg, R = never, Tag extends string = DrawingTag | "mask"> extends View.ElementBuilder<Msg, R> {
+  declare readonly "~With"?: Holder<Msg, R | this["~Add"], Tag>
 
   /** Adds drawings and child components after the ones it holds. Text goes in an `h.label`. */
-  children<This, const C extends ReadonlyArray<DrawnInput<Msg, unknown>>>(
+  children<This, const C extends ReadonlyArray<InputList<Child<Msg, unknown, Tag>>>>(
     this: This,
     ...inputs: C
   ): View.WithRequirements<This, View.Requirements<C[number]>>
   children(...inputs: ReadonlyArray<View.Input<Msg, unknown>>): unknown {
     return withDrawings(this, inputs)
+  }
+}
+
+type FramingInput = [target: Scene.FrameTarget] | [plan: Camera.Plan, now: Now]
+type CameraStyle = Omit<EffectsInput, "clip">
+
+class CameraBuilder<Msg, R = never> extends Holder<Msg, R> {
+  declare readonly "~Tag"?: "camera"
+  declare readonly "~With"?: CameraBuilder<Msg, R | this["~Add"]>
+
+  id(id: string): this {
+    return merge(this, { id })
+  }
+  geometry(geometry: GeometryInput): this {
+    return place(this, geometry)
+  }
+  style(style: CameraStyle): this {
+    return merge(this, style)
+  }
+  /** Fit a box or source region, or sample a plan with the view's clock. */
+  frame(...input: FramingInput): this {
+    const framing: Scene.Framing | string =
+      input.length === 1 ? { _tag: "Hold", target: input[0] } : input[0][sampleCamera](input[1])
+    return this.prop("framing", framing)
   }
 }
 
@@ -407,6 +441,7 @@ type GroupStyle = EffectsInput &
  * column, or in a grid. Its box can be painted behind them, as a card's.
  */
 export class Group<Msg, R = never> extends Holder<Msg, R> {
+  declare readonly "~Tag"?: "group" | "layer"
   declare readonly "~With"?: Group<Msg, R | this["~Add"]>
 
   /** Warp the group's box, including its background and children. The layout stays at rest.
@@ -484,6 +519,7 @@ export class Group<Msg, R = never> extends Holder<Msg, R> {
  * pixels; those inside it move what is drawn on them.
  */
 class Layer<Msg, R = never> extends Group<Msg, R> {
+  declare readonly "~Tag"?: "layer"
   declare readonly "~With"?: Layer<Msg, R | this["~Add"]>
 
   /**
@@ -523,7 +559,8 @@ type LayerStyle = Omit<Input<typeof Scene.Layer>, "filters" | "composite"> & {
 }
 
 /** Shows its group's other children only where its own children draw, through their alpha. */
-class Mask<Msg, R = never> extends Holder<Msg, R> {
+class Mask<Msg, R = never> extends Holder<Msg, R, DrawingTag> {
+  declare readonly "~Tag"?: "mask"
   declare readonly "~With"?: Mask<Msg, R | this["~Add"]>
 }
 
@@ -565,11 +602,13 @@ class Rect<Msg, R = never> extends Leaf<
   R,
   ShapeStyleInput & { readonly radius?: typeof Scene.Radius.Encoded | undefined }
 > {
+  declare readonly "~Tag"?: "rect"
   declare readonly "~With"?: Rect<Msg, R | this["~Add"]>
 }
 
 /** An ellipse filling its box, a circle in a square one. Without a size it fills its group, as a rect. */
 class Ellipse<Msg, R = never> extends Leaf<Msg, R, ShapeStyleInput> {
+  declare readonly "~Tag"?: "ellipse"
   declare readonly "~With"?: Ellipse<Msg, R | this["~Add"]>
 }
 
@@ -581,6 +620,7 @@ type PathStyle = EffectsInput & Input<typeof Scene.PathStyle>
 type PathPoint = Scene.PathCommands[0][1]
 
 class Path<Msg, R = never> extends Leaf<Msg, R, PathStyle> {
+  declare readonly "~Tag"?: "path"
   declare readonly "~With"?: Path<Msg, R | this["~Add"]>
 
   /** Its outline, as a measured path, filled region, or SVG path data, in its own box's coordinates. */
@@ -601,6 +641,7 @@ class Path<Msg, R = never> extends Leaf<Msg, R, PathStyle> {
 
 /** A path whose points are resolved in its group's coordinates, after layout. */
 class LinkedPath<Msg, R = never> extends View.ElementBuilder<Msg, R> {
+  declare readonly "~Tag"?: "linked-path"
   declare readonly "~With"?: LinkedPath<Msg, R | this["~Add"]>
   override readonly elementProps: Readonly<Record<string, unknown>>
   private readonly pathCommands: Scene.PathCommands
@@ -726,8 +767,23 @@ interface PathChoices<Msg, R = never> {
   geometry(geometry: GeometryInput): PathWithoutSource<Msg, R>
 }
 
+type Words<Msg> = string | View.Text | View.Outlet | View.Child<Msg, unknown>
+
+class TextParent<Msg, R, C> extends View.ElementBuilder<Msg, R> {
+  declare readonly "~With"?: TextParent<Msg, R | this["~Add"], C>
+
+  children<This, const Inputs extends ReadonlyArray<InputList<C>>>(
+    this: This,
+    ...inputs: Inputs
+  ): View.WithRequirements<This, View.Requirements<Inputs[number]>>
+  children(...inputs: ReadonlyArray<View.Input<Msg, unknown>>): unknown {
+    return View.withContent(this, inputs)
+  }
+}
+
 /** Text, as its children: strings, and `h.span`s for stretches in a style of their own. */
-class Label<Msg, R = never> extends View.ContainerBuilder<Msg, R> {
+class Label<Msg, R = never> extends TextParent<Msg, R, Words<Msg> | Child<Msg, unknown, "tspan">> {
+  declare readonly "~Tag"?: "text"
   declare readonly "~With"?: Label<Msg, R | this["~Add"]>
 
   /** Identifies its box for `Video.ref`. */
@@ -856,7 +912,8 @@ class LaidLabel<Msg, R = never> extends Label<Msg, R> {
 }
 
 /** A stretch inside a label in a style of its own: `h.label.geometry(at).children("a ", h.span.style({ fill }).children("b"))`. */
-class Span<Msg, R = never> extends View.ContainerBuilder<Msg, R> {
+class Span<Msg, R = never> extends TextParent<Msg, R, Words<Msg>> {
+  declare readonly "~Tag"?: "tspan"
   declare readonly "~With"?: Span<Msg, R | this["~Add"]>
 
   /**
@@ -880,6 +937,7 @@ class Span<Msg, R = never> extends View.ContainerBuilder<Msg, R> {
 
 /** A picture loaded from the file the view selects. */
 class Image<Msg, R = never> extends View.ElementBuilder<Msg, R> {
+  declare readonly "~Tag"?: "image"
   declare readonly "~With"?: Image<Msg, R | this["~Add"]>
 
   /** Identifies its box for `Video.ref`. */
@@ -916,6 +974,7 @@ class Image<Msg, R = never> extends View.ElementBuilder<Msg, R> {
 
 /** A frame of the video the view selects. */
 class VideoClip<Msg, R = never> extends View.ElementBuilder<Msg, R> {
+  declare readonly "~Tag"?: "video"
   declare readonly "~With"?: VideoClip<Msg, R | this["~Add"]>
 
   /** Identifies its box for `Video.ref`. */
@@ -1081,6 +1140,7 @@ class Textured<Msg, R = never> extends View.ElementBuilder<Msg, R> {
 }
 
 class Instances<Msg, R = never> extends Textured<Msg, R> {
+  declare readonly "~Tag"?: "instances"
   declare readonly "~With"?: Instances<Msg, R | this["~Add"]>
   override key(key: string) {
     return super.key(key).prop("batchKey", key)
@@ -1091,6 +1151,7 @@ class Instances<Msg, R = never> extends Textured<Msg, R> {
 }
 
 class Pixels<Msg, R = never> extends Textured<Msg, R> {
+  declare readonly "~Tag"?: "pixels" | "space"
   declare readonly "~With"?: Pixels<Msg, R | this["~Add"]>
 
   /** How finely the source draws (`resolution`), how its pixels scale (`sampling`), and how they fade and move. */
@@ -1130,6 +1191,7 @@ interface SpaceLayer<Msg, R, Clock extends boolean> extends Pixels<Msg, R> {
   readonly "~With"?: SpaceDrawing<Msg, R | this["~Add"], Clock>
 }
 class SpacePicture<Msg, R = never> extends Pixels<Msg, R> {
+  declare readonly "~Tag"?: "space"
   declare readonly "~With"?: SpacePicture<Msg, R | this["~Add"]>
   /** Sample the 3D subtree at the film's exposure times before tone mapping. Texture drawings are shared across samples. */
   shutter(options: typeof ShutterOptions.Encoded): SpacePicture<Msg, R | Component.Shared<"TimeProvider">> {
@@ -1153,7 +1215,7 @@ const withInputs = <Msg, B extends View.ElementBuilder<Msg, unknown>>(
   node: B,
   source: string,
   inputs: Readonly<Record<string, Texture<Msg, unknown>>>,
-  world?: Drawn<unknown, unknown>,
+  world?: NonText<unknown, unknown>,
 ) => {
   const entries = Object.entries(inputs)
   if (entries.length === 0 && world === undefined) return node
@@ -1195,7 +1257,7 @@ const inputNode = <Msg>(name: string, input: Texture<Msg, unknown>, key: string)
 }
 
 // A single drawing keeps its own path. Lists need a group to hold them.
-const isContent = (input: unknown): input is Drawn<unknown, unknown> =>
+const isContent = (input: unknown): input is NonText<unknown, unknown> =>
   View.isElementBuilder(input) ||
   (typeof input === "object" &&
     input !== null &&
@@ -1203,6 +1265,8 @@ const isContent = (input: unknown): input is Drawn<unknown, unknown> =>
     (input._tag === "Element" || input._tag === "Child" || input._tag === "Outlet"))
 
 interface Tags<Msg> {
+  /** A clipped viewport. Frame one target, or move between targets with a plan and the current clock. */
+  readonly camera: Needs<CameraBuilder<Msg>, "frame">
   readonly group: View.Shorthand<Group<Msg>>
   readonly layer: View.Shorthand<Layer<Msg>>
   readonly mask: View.Shorthand<Mask<Msg>>
@@ -1232,6 +1296,7 @@ export interface Elements extends View.Elements {
 const vocabulary: View.Vocabulary<Elements> = {
   name,
   tags: {
+    camera: new CameraBuilder("camera").geometry({ width: "fill", height: "fill" }),
     group: View.shorthand(new Group("group")),
     layer: View.shorthand(new Layer("layer")),
     mask: View.shorthand(new Mask("mask")),
@@ -1345,7 +1410,7 @@ const RoomPart = component({
 export const measured = <Msg, R>(
   h: View.HelperBase<Msg, unknown>,
   key: string,
-  draw: (size: Size) => Drawn<Msg, R>,
+  draw: (size: Size) => NonText<Msg, R>,
 ): View.Child<Msg, Exclude<R, Component.Shared<"SizeProvider">>> => {
   return RoomPart(h, {
     key,
@@ -1433,6 +1498,7 @@ export const transitionProp = "corte/transition"
 
 /** Internal placeholder for a pre-rendered shot picture placed inside a `Transition.make` view. */
 class Slot extends View.ElementBuilder<never, never> {
+  declare readonly "~Tag"?: "slot"
   declare readonly "~With"?: Slot
 }
 

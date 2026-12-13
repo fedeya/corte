@@ -12,6 +12,12 @@ export * as Animation from "./animation.ts"
  */
 export * as Assets from "./render/assets.ts"
 /**
+ * Frame a drawing or a region of footage and move between them in film time with `h.camera`.
+ *
+ * @category authoring
+ */
+export * as Camera from "./camera.ts"
+/**
  * A film's subtitles, from the lines its voices say: burned into the frames, drawn by `Captions.box()`
  * or a view taking `Captions.Cue` as props, or exported as SRT and WebVTT.
  *

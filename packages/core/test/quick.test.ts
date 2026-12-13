@@ -182,6 +182,8 @@ const sample = (schema: Schema.Top, next: () => number, depthLimit = 4): Sampled
           if (typeof name !== "string") continue
           // A key the schema fills when it's missing is one that may be left out too.
           const given = type.encoding?.at(-1)?.to ?? type
+          // Mutually exclusive fields (as in a camera target) can only be absent.
+          if (SchemaAST.isNever(given) && SchemaAST.isOptional(type)) continue
           if ((SchemaAST.isOptional(type) || SchemaAST.isOptional(given)) && next() < 0.6) continue
           out[name] = go(type, depth)
         }

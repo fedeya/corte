@@ -35,6 +35,7 @@ import * as Internal from "./internal/film-impl.ts"
 import * as Decoded from "./internal/decoded.ts"
 import * as Tiles from "./internal/tiles.ts"
 import * as DrawnBy from "./internal/drawn-by.ts"
+import { pictureFit } from "./internal/picture-fit.ts"
 import * as Measure from "./internal/measure.ts"
 import { type Nest, NestTypeId } from "./internal/nest.ts"
 import * as Nests from "./internal/nests.ts"
@@ -1818,25 +1819,20 @@ const placedKeys = ["key", "id", ...Struct.keys(Scene.Geometry.fields), ...Struc
 // scaled as the video's fit says, `contain` when it says none, and clipped to the box.
 const placement = (video: Scene.Video, box: Laying.Box, size: Scene.Viewport, root: Scene.Group): Scene.Group => {
   const kept = Struct.pick(video, placedKeys)
-  const across = box.width / size.width
-  const down = box.height / size.height
   const fit = video.fit ?? "contain"
-  const scale = fit === "cover" ? Math.max(across, down) : Math.min(across, down)
-  const scaleX = fit === "fill" ? across : scale
-  const scaleY = fit === "fill" ? down : scale
+  const { scaleX, scaleY, x, y } = pictureFit(size, box, fit)
   // The nested picture, cut to its own frame and fitted into the box: a matrix moves what's drawn,
   // and its clip is in the picture's own pixels.
   const canvas = whole(size, {
     at: { x: 0, y: 0 },
-    transform: {
-      matrix: [scaleX, 0, 0, scaleY, (box.width - size.width * scaleX) / 2, (box.height - size.height * scaleY) / 2],
-    },
+    transform: { matrix: [scaleX, 0, 0, scaleY, x, y] },
     clip: "box",
     children: [root],
   })
   return {
     ...kept,
     _tag: "Group",
+    nestedPicture: { width: size.width, height: size.height, fit },
     width: video.width ?? box.width,
     height: video.height ?? box.height,
     children: [{ _tag: "Group", clip: "box", width: "fill", height: "fill", children: [canvas] }],

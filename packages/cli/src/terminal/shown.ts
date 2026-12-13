@@ -141,6 +141,7 @@ export const Inspect = Schema.TaggedStruct("Inspect", {
   height: Schema.Int,
   version: Schema.Int,
   root: Scene.Node,
+  cameras: Schema.optional(Schema.Array(Schema.String)),
   unfit: Schema.Array(Schema.String),
 })
 

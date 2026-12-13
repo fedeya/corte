@@ -254,6 +254,21 @@ to a path. Pass a complete `Scene.PathCommands` list beginning with `Scene.PathC
 to `h.path.commands(...)`. To verify where a path landed, read `path.d` and `path.transform` in
 `corte inspect --json`.
 
+Frame `ref.box()` for a moving drawing or `ref.region({ left, top, right, bottom })` for a
+rectangle in original image or video pixels from `corte find`. `ref.region()` is the whole
+visible picture without letterboxing; `cover` must not crop an explicit region. Reuse its
+`.corners` for a path outside the camera so its stroke doesn't zoom. `h.camera.frame(target).children(...)`
+clips to its room. `Camera.fit(target, { padding: 48 })` leaves 48 viewport pixels around it.
+`Camera.fixed(rect)` holds a rectangle in camera layout pixels instead of following a drawing.
+Use `Camera.start(wide).to(detail, { end: typing, length: "0.6 seconds" }).to(wide, { last: "1 second" })`
+with `h.camera.frame(plan, h.reads.time).children(...)`. Moves must be in order and not overlap.
+The third argument of `.to` accepts `{ easing: Easing.easeOut }` or separate curves such as
+`{ easing: { pan: Easing.easeOut, zoom: Easing.easeInOut } }`. Pan interpolates layout centers
+by default. To direct a subject's center on screen despite zoom, use `anchor: "to"` on the
+push to it and `anchor: "from"` on the pullback. Check for exposed picture edges mid-move.
+Rebind the targets in each shot and share film marks across a cut. Compare `layout[].camera`
+in `corte inspect --json` on both sides. Match source dimensions to keep scale on like recordings.
+
 Decode a route with `Schema.decodeEffect(Path.Path)(svgPathData)` when preparing the shot.
 `Path.sample(route, progress)` gives `{ position, tangent }` along its length.
 `Path.trim(route, { from: 0, to: progress })` gives an `Option` of a drawable path. Pass the

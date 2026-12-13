@@ -245,7 +245,7 @@ export const Stamp = (h: Video.H, now: Video.Now, ctx: Ctx, options: StampProps)
 export type Token = readonly [text: string, color: string]
 
 /** Code typed `count` characters in, one span per token, so each keeps its color. */
-export const Typed = (h: Video.H, tokens: ReadonlyArray<Token>, count: number): ReadonlyArray<Video.Content> => {
+export const Typed = (h: Video.H, tokens: ReadonlyArray<Token>, count: number) => {
   let left = Math.max(0, Math.floor(count))
   return tokens.flatMap(([text, color]) => {
     const shown = text.slice(0, left)

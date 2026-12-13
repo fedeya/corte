@@ -570,6 +570,7 @@ const sceneNodeOf = Effect.fnUntraced(function* (
   if (bindings !== undefined) yield* resolveBindings(bindings, view)
   if (node.props["corte/tiles"] === true) node = yield* withTiles(node, view, drawers, starts, placedSlots, slots)
   switch (node.tag) {
+    case "camera":
     case "group":
     case "layer": {
       if (typeof node.props["deformationError"] === "string") {
@@ -585,6 +586,21 @@ const sceneNodeOf = Effect.fnUntraced(function* (
         } else children.push(yield* sceneNode(child, at, drawers, starts, opening, placedSlots, slots))
       }
       const fields = fieldsOf(node.props["paint"])
+      if (node.tag === "camera") {
+        const framing = node.props["framing"]
+        if (typeof framing === "string") return yield* treeError(framing, view)
+        if (framing === undefined) return yield* treeError("Give the camera a target with .frame(target)", view)
+        // A fixed viewport clips a moving stage. A mask drawn with the subject moves with it.
+        const stage = {
+          _tag: "Group",
+          width: "fill",
+          height: "fill",
+          framing,
+          children,
+          ...(masks.length > 0 ? { mask: masks } : {}),
+        }
+        return { ...fields, _tag: "Group", clip: "box", children: [stage] }
+      }
       return {
         ...(node.tag === "layer" ? layerFields(fields, node.props["composite"]) : fields),
         _tag: "Group",
@@ -602,8 +618,10 @@ const sceneNodeOf = Effect.fnUntraced(function* (
       placedSlots.set(placeholder, slotName)
       return placeholder
     }
+    case "tspan":
+      return yield* treeError("A video span belongs directly inside a label")
     case "mask":
-      return yield* treeError("A video mask belongs directly inside a group or a layer")
+      return yield* treeError("A video mask belongs directly inside a group, a layer or a camera")
     case "rect":
     case "ellipse":
     case "path":
@@ -960,7 +978,8 @@ const compile = Effect.fnUntraced(function* (
   const node = yield* sceneNode(root, view, drawers, starts, opening, placedSlots, slots)
   // A view may draw a lone label or shape, such as a caption; a frame's root is always a group.
   const group =
-    root._tag === "Element" && (root.tag === "group" || root.tag === "layer" || root.tag === "slot")
+    root._tag === "Element" &&
+    (root.tag === "group" || root.tag === "camera" || root.tag === "layer" || root.tag === "slot")
       ? node
       : { _tag: "Group", children: [node] }
   const scene = { version: 4, width, height, root: group }
@@ -971,6 +990,7 @@ const compile = Effect.fnUntraced(function* (
     if (!Predicate.isObject(raw)) return undefined
     usesAnchors ||=
       "id" in raw ||
+      "framing" in raw ||
       ("_tag" in raw && raw._tag === "LinkedPath") ||
       ("at" in raw && Predicate.hasProperty(raw.at, "_tag") && raw.at._tag === "AnchorRef")
     return starts.get(raw)
