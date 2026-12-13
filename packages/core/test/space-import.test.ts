@@ -699,7 +699,7 @@ it.effect.skipIf(!spaceReady)(
       // Green the roughness, blue the metalness: half as rough, all metal, and on the right no metal.
       const even = yield* picture("even", "0x0080FF")
       const split = yield* picture("split", "0x0080FF", "0x008000")
-      const card = Space.plane({ width: 2, height: 2 })
+      const card: Space.Mesh = Space.plane({ width: 2, height: 2 })
       const made: Space.Material = { roughness: 0.8, metalness: 0.5 }
       // Named by their parts, however many triangles each takes: a rounded body has hundreds.
       const car = Space.combine([

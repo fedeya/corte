@@ -72,7 +72,6 @@
         "@jsquash/webp": "1.5.0",
         "culori": "4.0.2",
         "draco3dgltf": "1.5.9",
-        "earcut": "3.2.4",
         "effect": "4.2.0",
         "fft.js": "4.0.4",
         "gl-matrix": "3.4.4",
@@ -142,6 +141,7 @@
         "@corte/effects": "workspace:*",
         "@corte/geometry": "workspace:*",
         "@corte/kit": "workspace:*",
+        "@corte/motion": "workspace:*",
         "@corte/rigging": "workspace:*",
         "@corte/skia": "workspace:*",
         "@effect/platform-bun": "4.2.0",
@@ -182,6 +182,7 @@
       "version": "0.0.0",
       "dependencies": {
         "@corte/core": "workspace:*",
+        "earcut": "3.2.4",
         "effect": "4.2.0",
         "svgpath": "2.7.0",
       },
@@ -192,6 +193,14 @@
       "dependencies": {
         "@corte/core": "workspace:*",
         "@corte/effects": "workspace:*",
+        "effect": "4.2.0",
+      },
+    },
+    "packages/motion": {
+      "name": "@corte/motion",
+      "version": "0.0.0",
+      "dependencies": {
+        "@corte/core": "workspace:*",
         "effect": "4.2.0",
       },
     },
@@ -296,6 +305,8 @@
     "@corte/geometry": ["@corte/geometry@workspace:packages/geometry"],
 
     "@corte/kit": ["@corte/kit@workspace:packages/kit"],
+
+    "@corte/motion": ["@corte/motion@workspace:packages/motion"],
 
     "@corte/rigging": ["@corte/rigging@workspace:packages/rigging"],
 

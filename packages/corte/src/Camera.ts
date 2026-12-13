@@ -1,1 +1,1 @@
-export * from "@corte/core/Camera"
+export * from "@corte/motion/Camera"

@@ -188,7 +188,7 @@ it.effect.skipIf(!spaceReady)(
   () =>
     Effect.gen(function* () {
       const { uvs: _, ...bare } = Space.plane()
-      const card = Space.plane({ width: 2, height: 2 })
+      const card: Space.Mesh = Space.plane({ width: 2, height: 2 })
       // A glTF square, with the tangents its file holds and with them made, its own map left out.
       const { surfaces: _filed, ...filed } = yield* MeshFiles.glb(relieved({ tangents: true }))
       const { surfaces: _made, ...made } = yield* MeshFiles.glb(relieved())
@@ -356,7 +356,7 @@ it.effect.skipIf(!spaceReady)(
 
 it.effect.skipIf(!spaceReady)("refuses tangents that aren't four numbers a vertex, a direction and a side", () =>
   Effect.gen(function* () {
-    const card = Space.plane()
+    const card: Space.Mesh = Space.plane()
     const wrong = (tangents: Float32Array) =>
       Effect.flip(spaceSource("Tangents", { meshes: { card: { ...card, tangents } } })[PrepareId])
     const three = yield* wrong(new Float32Array(12).fill(1))

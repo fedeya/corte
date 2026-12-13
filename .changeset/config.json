@@ -22,6 +22,7 @@
     "@corte/effects",
     "@corte/geometry",
     "@corte/kit",
+    "@corte/motion",
     "@corte/rigging",
     "@corte/cli",
     "@corte/skia",

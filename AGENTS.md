@@ -10,8 +10,8 @@ the same reason, they suit agents: a view is a pure function of its inputs, and 
 what a film needs are in the types, so the type checker tells an agent what it got wrong before a
 render does.
 
-This is a Bun workspace. tsdown bundles seven private packages into `packages/corte` —
-Core, Effects, Geometry, Rigging, editable recipes (Kit), the command (CLI) and the
+This is a Bun workspace. tsdown bundles eight private packages into `packages/corte` —
+Core, Effects, Geometry, Motion, Rigging, editable recipes (Kit), the command (CLI) and the
 Skia renderer. Their workspace names are `@corte/core`, `@corte/effects` and so on.
 The published package is `corte-video` until npm grants `corte`. Its command is `corte`.
 Examples, tests and benchmarks import `corte-video` by name.
@@ -30,7 +30,7 @@ Put a package's TypeScript tests in its `test/` directory. Site tests sit beside
 components. Use the root `tests/` for checks of repository tooling, examples and contracts
 between packages, and for fixtures and helpers shared across suites. From the root,
 `bun run test` runs everything and `bun run test --project core` runs one Vitest project.
-The project names are `core`, `effects`, `geometry`, `rigging`, `kit`, `cli`, `skia`,
+The project names are `core`, `effects`, `geometry`, `motion`, `rigging`, `kit`, `cli`, `skia`,
 `corte`, `docs` and `workspace`.
 
 The API reference is built from the TSDoc, as Effect's is: `scripts/api.ts` runs in

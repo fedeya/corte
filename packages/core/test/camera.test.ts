@@ -1,5 +1,5 @@
 import { expect, it } from "@effect/vitest"
-import { Duration, Effect } from "effect"
+import { Duration, Effect, Result } from "effect"
 import { Camera, Easing, Moment, Scene, Video, VideoUI } from "corte-video"
 import * as Inspect from "../src/render/inspect.ts"
 import * as Layout from "../src/render/layout.ts"
@@ -186,17 +186,6 @@ it.effect("lets either curve overshoot and keeps equal-scale moves at constant z
   }).pipe(Effect.provide(services)),
 )
 
-it("requires a complete curve pair and a named endpoint", () => {
-  const target = ref.box()
-  const plan = Camera.start(target)
-  // @ts-expect-error give both curves, or use one easing for both
-  plan.to(target, { length: "1 second" }, { easing: { pan: Easing.linear } })
-  // @ts-expect-error zoom alone leaves pan unspecified
-  plan.to(target, { length: "1 second" }, { easing: { zoom: Easing.linear } })
-  // @ts-expect-error the subject is an editorial choice, not inferred from scale
-  plan.to(target, { length: "1 second" }, { anchor: "nearest" })
-})
-
 it.effect("matches a region across two recordings and resolves independent cameras on the same frame", () =>
   Effect.gen(function* () {
     const { loaded } = yield* skia()
@@ -282,4 +271,25 @@ it.effect("rejects overlapping moves even before the first one starts", () =>
     const error = yield* Effect.flip(VideoUI.prerender(Bad, {}, viewport))
     expect(error.message).toContain("moves 1 and 2 overlap")
   }).pipe(Effect.provide(services)),
+)
+
+it.effect("draws the same framing from a checked sample and a plan", () =>
+  Effect.gen(function* () {
+    const wide = Camera.fixed({ left: 0, top: 0, right: 240, bottom: 180 })
+    const close = Camera.fixed({ left: 0, top: 0, right: 60, bottom: 45 })
+    const plan = Camera.start(wide).to(close, { length: "1 second" })
+    for (const age of [0, 0.5, 1]) {
+      const now = Video.makeNow({ age, fps: 30, length: "2 seconds" })
+      const sample = Result.getOrThrow(plan.sample(now))
+      const shot = (checked: boolean) =>
+        Video.view({
+          name: "Sample",
+          view: (h) =>
+            (checked ? h.camera.frame(sample) : h.camera.frame(plan, now)).children(h.rect.style({ fill: "red" })),
+        })
+      const direct = yield* VideoUI.prerender(shot(true), {}, viewport)
+      const automatic = yield* VideoUI.prerender(shot(false), {}, viewport)
+      expect(direct.scene).toEqual(automatic.scene)
+    }
+  }),
 )

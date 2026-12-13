@@ -215,7 +215,7 @@ Don't design as if these were settled. Each is its own decision, with its own AP
   which frame rate each one counts in (the film's, a source's), aren't decided ([#431], [#93]).
 - **Exact time and shown time.** Whether a film asks "when exactly" and "on which frame" with
   different words ([#70]).
-- **Packaging creative libraries.** Effects, Geometry and Rigging have their own workspace
+- **Packaging creative libraries.** Effects, Geometry, Motion and Rigging have their own workspace
   packages. Which other disciplines need one, which integrations ship separately and the
   shape of a Studio remain open ([#389]).
 - **What corte may decide for a film.** corte works out what follows from what a film said

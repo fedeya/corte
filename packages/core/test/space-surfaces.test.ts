@@ -215,7 +215,7 @@ it.effect("turns a mirrored node's triangles back, so they face as its normals d
 )
 
 it("combines parts keeping each one's pictures and sides", () => {
-  const card = Space.plane({ width: 2, height: 2 })
+  const card: Space.Mesh = Space.plane({ width: 2, height: 2 })
   const box = Space.box()
   const pictured: Space.Mesh = {
     ...card,
@@ -269,7 +269,7 @@ it.effect.skipIf(!spaceReady)(
   "draws each surface's own picture, glow, coat, alpha and sides as it says, and matte when a thing says",
   () =>
     Effect.gen(function* () {
-      const card = Space.plane({ width: 2, height: 2 })
+      const card: Space.Mesh = Space.plane({ width: 2, height: 2 })
       const made = (surface: Omit<Space.Surface, "triangles">, mesh: Space.Mesh = card): Space.Mesh => ({
         ...mesh,
         surfaces: [{ triangles: 2, ...surface }],
