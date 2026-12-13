@@ -1,6 +1,6 @@
 import type { Mesh, Vec3 } from "@corte/core/Space"
 import { Plane, Resolution } from "@corte/shapes/Grid"
-import { centroid, enclosure, loftProblem, loftSections, reach, subdivisions } from "@corte/shapes/Solids"
+import { centroid, enclosure, loftProblem, loftSections, loftTolerance, subdivisions } from "@corte/shapes/Solids"
 import earcut from "earcut"
 import * as Cause from "effect/Cause"
 
@@ -912,11 +912,7 @@ export const loft = ({
   const count = given.length
   const sides = given[0]?.length ?? 0
   const middles = given.map(centroid)
-  const size = given.reduce(
-    (most, ring, index) => Math.max(most, reach(ring), Math.hypot(...(middles[index] ?? still))),
-    0,
-  )
-  const tiny = 1e-9 * Math.max(1, size)
+  const tiny = loftTolerance(given)
   // The way on at each section, from the one before it to the one after.
   const ways = middles.map((middle, index) => {
     const before = closed || index > 0 ? middles[(index + count - 1) % count] : middle

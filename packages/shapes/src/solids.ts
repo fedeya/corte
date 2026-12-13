@@ -101,11 +101,13 @@ type Point = readonly [number, number, number]
 
 /** Where `ring`'s points are on average. */
 export const centroid = (ring: ReadonlyArray<Point>): Point => {
+  // Average offsets to avoid accumulating a large translation once per point.
+  const [x, y, z] = ring[0] ?? [0, 0, 0]
   const sum = ring.reduce<Point>(
-    (total, point) => [total[0] + point[0], total[1] + point[1], total[2] + point[2]],
+    (total, point) => [total[0] + (point[0] - x), total[1] + (point[1] - y), total[2] + (point[2] - z)],
     [0, 0, 0],
   )
-  return [sum[0] / ring.length, sum[1] / ring.length, sum[2] / ring.length]
+  return [x + sum[0] / ring.length, y + sum[1] / ring.length, z + sum[2] / ring.length]
 }
 
 /**
@@ -127,13 +129,28 @@ export const enclosure = (ring: ReadonlyArray<Point>): Point => {
 }
 
 /** How far `ring`'s farthest point is from its middle. */
-export const reach = (ring: ReadonlyArray<Point>) => {
+const reach = (ring: ReadonlyArray<Point>) => {
   const middle = centroid(ring)
   let farthest = 0
   for (const point of ring) {
     farthest = Math.max(farthest, Math.hypot(point[0] - middle[0], point[1] - middle[1], point[2] - middle[2]))
   }
   return farthest
+}
+
+/** Use the loft's extent for both validation and tessellation, wherever the film puts it. */
+export const loftTolerance = (sections: ReadonlyArray<ReadonlyArray<Point>>) => {
+  const low: [number, number, number] = [Infinity, Infinity, Infinity]
+  const high: [number, number, number] = [-Infinity, -Infinity, -Infinity]
+  for (const ring of sections) {
+    for (const point of ring) {
+      for (const axis of [0, 1, 2] as const) {
+        low[axis] = Math.min(low[axis], point[axis])
+        high[axis] = Math.max(high[axis], point[axis])
+      }
+    }
+  }
+  return 1e-9 * Math.max(1, high[0] - low[0], high[1] - low[1], high[2] - low[2])
 }
 
 /**
@@ -183,9 +200,10 @@ export const loftProblem = (sections: ReadonlyArray<ReadonlyArray<Point>>, close
   if (closed && joined.length < 3) {
     return `A closed loft comes round from its last section to its first: give it at least three different sections, not ${joined.length}.`
   }
-  // Sizes are compared with the whole loft's, so a section is a point only next to it.
-  const size = joined.reduce((most, section) => Math.max(most, reach(section), Math.hypot(...centroid(section))), 0)
-  const tiny = 1e-9 * Math.max(1, size)
+  const tiny = loftTolerance(joined)
+  if (joined.length === 2 && joined.every((section) => reach(section) <= tiny)) {
+    return "A loft with both ends reduced to points needs a section with some width between them."
+  }
   const pointed = joined.findIndex(
     (section, index) => reach(section) <= tiny && (closed || (index > 0 && index < joined.length - 1)),
   )
@@ -198,15 +216,17 @@ export const loftProblem = (sections: ReadonlyArray<ReadonlyArray<Point>>, close
   // away runs round the other way, or tilts more than a quarter turn, and the surface folds. A twist
   // round the way on turns no section's plane, so it passes.
   const areas = joined.map(enclosure)
-  const flat = (area: Point) => Math.hypot(...area) <= tiny * tiny
   const pairs = joined.flatMap((_, index) =>
     index + 1 < joined.length ? [[index, index + 1] as const] : closed ? [[index, 0] as const] : [],
   )
   for (const [from, to] of pairs) {
     const none: Point = [0, 0, 0]
     const [a, b] = [areas[from] ?? none, areas[to] ?? none]
-    if (flat(a) || flat(b)) continue
-    if (a[0] * b[0] + a[1] * b[1] + a[2] * b[2] < 0) {
+    const [lengthA, lengthB] = [Math.hypot(...a), Math.hypot(...b)]
+    if (lengthA <= tiny * tiny || lengthB <= tiny * tiny) continue
+    // A right angle can round to a slightly negative cosine at the closing seam.
+    const dot = a[0] * b[0] + a[1] * b[1] + a[2] * b[2]
+    if (dot < -1e-12 * lengthA * lengthB) {
       return `sections[${to}] faces away from sections[${from}]: its points run round the other way, or its plane tilts more than a quarter turn from it, and the surface would fold. List its points in the same direction round as the others, keeping the first, or add sections between to bend that far.`
     }
   }

@@ -131,6 +131,23 @@ const bottle = Space.loft({
 })
 
 describe("silhouette", () => {
+  it("preserves caps, normals and texture seams when thin sections move far from the origin", () => {
+    for (const heights of [
+      [0, 1],
+      [0, 1, 2],
+    ]) {
+      const make = (offset: number) => Space.loft({ sections: heights.map((y) => circle(y + offset, 0.0005, 12)) })
+      const local = make(0)
+      for (const offset of [1_000_000, -1_000_000]) {
+        const moved = make(offset)
+        expect(moved.triangles).toEqual(local.triangles)
+        expect(moved.uvs).toEqual(local.uvs)
+        expect(moved.normals).toEqual(local.normals)
+        expect(vertices(moved)).toBe(vertices(local))
+      }
+    }
+  })
+
   it("puts each section's points where they are given, and the surface straight between them", () => {
     const radii = [0.5, 0.8, 0.3, 0.6]
     const mesh = Space.loft({ sections: radii.map((radius, index) => circle(index, radius)) })
@@ -359,6 +376,21 @@ describe("errors", () => {
     expect(refused([circle(0, 1), circle(1, 1).slice(0, 2)])).toContain("sections[1] has 2 points")
   })
 
+  it("accepts quarter turns across the closing seam but rejects bends past them at every scale", () => {
+    for (const radius of [0.0005, 0.2, 500]) {
+      const section = (angle: number) =>
+        circle(0, radius, 12).map(([x, , z]): Vec3 => {
+          const out = radius * 5 + x
+          return [out * Math.cos(angle), z, out * Math.sin(angle)]
+        })
+      const sections = [0, 1, 2, 3].map((i) => section((i * Math.PI) / 2))
+      const loop = Space.loft({ sections, closed: true })
+      sound(loop)
+      expect(watertight(loop)).toBe(true)
+      expect(refused([section(0), section(Math.PI / 2 + 1e-6)])).toContain("faces away")
+    }
+  })
+
   it("takes a twist round the way on, however far, as a section that faces the same way", () => {
     // A square turned half round over four sections, and a blade turned 108° between two.
     const square = (height: number, turn: number): ReadonlyArray<Vec3> =>
@@ -377,6 +409,7 @@ describe("errors", () => {
   })
 
   it("refuses a section between the ends that is a point, and numbers that aren't", () => {
+    expect(refused([circle(0, 0), circle(1, 0)])).toContain("both ends")
     expect(refused([circle(0, 1), circle(1, 0), circle(2, 1)])).toContain("sections[1] comes to a point")
     expect(refused([circle(0, 1), circle(1, 1), circle(2, 1), circle(3, 0)], true)).toContain(
       "would pinch a closed loft",

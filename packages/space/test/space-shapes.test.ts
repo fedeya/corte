@@ -247,6 +247,9 @@ function contracts() {
 void contracts
 
 it("refuses a loft whose sections don't correspond, saying what to change, before drawing", () => {
+  const sections = [0, 1, 2].map((y) => ring(y + 1_000_000, 0.0005))
+  expect(Schema.is(Space.Shape)({ kind: "loft", sections })).toBe(true)
+  expect(Schema.is(Space.Shape)({ kind: "loft", sections: [ring(0, 0), ring(1, 0)] })).toBe(false)
   const mismatched = { kind: "loft", sections: [ring(0, 1), ring(1, 1).slice(1)] }
   expect(Schema.is(Space.Shape)(mismatched)).toBe(false)
   const failure = Schema.decodeUnknownResult(Space.Shape)(mismatched)
