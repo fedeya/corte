@@ -774,7 +774,7 @@ export const timeline = Effect.gen(function* () {
 - `clip.at("15.2 seconds")` is the film moment where the recording's 15.2 s plays. `yield* Film.until(clip.at("15.2 seconds"))` times a callout to something that happens in the recording, and stays right if you change the trim.
 - `gain`, `role` and `filters` work as they do in `Sound.play`.
 - `clip.stop` cuts the sound; the picture is drawn from where the clip was placed, so end the shot there with `yield* clip.ended`.
-- `corte check` warns of a clip that's heard and that no frame draws (`footage_unseen`), and of a picture that plays on after its sound was stopped (`footage_silent`).
+- `corte check` warns of a clip with sound scheduled that no frame references (`footage_unseen`), and of a picture that plays on after its sound was stopped (`footage_silent`). Each `Footage.play` has its own placement, even when two clips play the same frames together. This checks the scene and the sound schedule before master effects.
 
 ## The scene IR
 

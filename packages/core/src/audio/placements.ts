@@ -1,3 +1,4 @@
+import * as PlaybackId from "../film/playback-id.ts"
 import { sampleRate as mixRate } from "@corte/audio/Signal"
 import * as Duration from "effect/Duration"
 import type * as Captions from "../captions.ts"
@@ -206,7 +207,9 @@ const inputsOf = (timing: Timing) => {
     const role = "role" in placed ? placed.role : "dialogue"
     const start = Moment.max(Moment.zero, placed.start)
     const end = Moment.min(timing.end, sourceEnd(placed))
-    return { placed, index, role, start, end, timing }
+    const playback: PlaybackId.Id =
+      "sound" in placed ? PlaybackId.Sound.make({ index }) : PlaybackId.Line.make({ index })
+    return { placed, playback, role, start, end, timing }
   }
   return [...timing.sounds.map(input), ...timing.lines.map(input)].filter(
     ({ placed, start, end }) => !unheard(placed) && Moment.isLessThan(start, end),
@@ -262,8 +265,7 @@ const throughStrip = (start: Moment.Moment, end: Moment.Moment, strip: Strip | u
 const routedSources = (cut: Timing) => {
   const buses = busesFor(cut)
   const strips = stripsOf(cut)
-  return inputsOf(cut).map(({ placed, role, index }) => {
-    const source: Released["source"] = "sound" in placed ? { _tag: "Sound", index } : { _tag: "Line", index }
+  return inputsOf(cut).map(({ placed, role, playback: source }) => {
     const { voice, group } = buses(placed)
     const { start, groupStop } = placed
     const cutAtStop = (end: Moment.Moment) => (groupStop === undefined ? end : Moment.min(end, groupStop.at))
@@ -334,8 +336,7 @@ export const mixProblems = (timing: Timing, nests: Nests.NestTimings): Array<Pro
         outer === undefined ? found.on(target) : target === "master" || target === role ? found.end : undefined
       if (end === undefined || !Moment.isLessThan(found.start, at) || !Moment.isGreaterThan(end, at)) continue
       if (gainThrough(found)(at.flicks) === 0) continue
-      const source: Released["source"] =
-        outer === undefined ? found.source : { _tag: "Nest", index: timing.nests.indexOf(outer.placed) }
+      const source: Released["source"] = outer?.playback ?? found.source
       // One warning per placement, even when several of a nest's sources return together.
       const id = `${key}:${at.flicks}:${source._tag}:${source.index}`
       const until = Moment.min(end, timing.end)
@@ -409,7 +410,7 @@ const soundtrackAt = (
   const strips = stripsOf(timing)
   const buses = busesFor(timing)
   const planned: Array<Planned> = []
-  for (const { index, placed, role } of inputsOf(timing)) {
+  for (const { playback, placed, role } of inputsOf(timing)) {
     const sound = "sound" in placed ? sounds.get(placed.sound) : undefined
     const reading =
       "voice" in placed
@@ -424,7 +425,7 @@ const soundtrackAt = (
       role,
       ...mixOf(placed),
       ...buses(placed),
-      source: { kind: "sound" in placed ? "sound" : "line", index, name, startFrame: reading.startFrame },
+      source: { ...playback, name, startFrame: reading.startFrame },
     }
     planned.push({ reading, clip })
   }
@@ -439,7 +440,7 @@ const soundtrackAt = (
     const reading = readingOf(asSound("dialogue"), stem([]), timing.end, fps)
     if (reading === undefined) return []
     // Every piece of every stem belongs to this one playback of the nest.
-    const source: Clip["source"] = { kind: "nest", index, name, startFrame: reading.startFrame }
+    const source: Clip["source"] = { ...PlaybackId.Nest.make({ index }), name, startFrame: reading.startFrame }
     return [{ source, name, nest, video, asSound, stem, reading, filters: placed.filters }]
   })
   const shapeOf = ({ reading }: { readonly reading: Reading }) => ({
@@ -797,7 +798,8 @@ const heardOf = (
 }
 
 /** Something a cut hears, from the frame it starts on, for so many frames, and exactly when, in seconds of the cut. */
-interface Heard {
+interface Heard<Leaf extends PlaybackId.Id = PlaybackId.Id> {
+  readonly playback: PlaybackId.Path<Leaf>
   readonly startFrame: number
   readonly frames: number
   readonly from: number
@@ -835,7 +837,7 @@ const withNests = <H extends Heard>(
   around: ReadonlyArray<Timing> = [played.timing],
 ): ReadonlyArray<H> => {
   const cutEnd = played.timing.end
-  const nested = played.timing.nests.flatMap((placed) => {
+  const nested = played.timing.nests.flatMap((placed, index) => {
     const nest = played.nests.get(placed.nest)
     if (nest === undefined || around.includes(nest.timing) || unheard(placed)) return []
     const within = Nests.heardWindow(placed, window.from, window.to, cutEnd)
@@ -845,7 +847,15 @@ const withNests = <H extends Heard>(
         const at = heardThrough(placed, heard, cutEnd)
         if (at === undefined) return []
         const startFrame = Math.floor(at.from * fps + 1e-6)
-        return [{ ...heard, ...at, startFrame, frames: Math.max(1, Math.ceil(at.to * fps - 1e-6) - startFrame) }]
+        return [
+          {
+            ...heard,
+            ...at,
+            playback: { ...heard.playback, through: [PlaybackId.Nest.make({ index }), ...heard.playback.through] },
+            startFrame,
+            frames: Math.max(1, Math.ceil(at.to * fps - 1e-6) - startFrame),
+          },
+        ]
       },
     )
   })
@@ -860,12 +870,12 @@ const withNests = <H extends Heard>(
 export const linesHeard = (
   played: Pick<Layout, "timing" | "takes" | "nests">,
   fps: Moment.FrameRate,
-): ReadonlyArray<Heard & { readonly line: Spoken }> =>
+): ReadonlyArray<Heard<typeof PlaybackId.Line.Type> & { readonly line: Spoken }> =>
   withNests({ ...played, sounds: new Map() }, fps, ({ timing, takes }) => ownLines(timing, takes, fps))
 
 const ownLines = (timing: Timing, takes: ReadonlyMap<string, Uint8Array>, fps: Moment.FrameRate) => {
-  const heard: Array<Heard & { readonly line: Spoken }> = []
-  for (const line of timing.lines) {
+  const heard: Array<Heard<typeof PlaybackId.Line.Type> & { readonly line: Spoken }> = []
+  for (const [index, line] of timing.lines.entries()) {
     const wav = unheard(line) ? undefined : takes.get(line.take)
     const take = wav === undefined ? undefined : read(wav)
     const at = take === undefined ? undefined : heardOf(line, take, timing.end, fps)
@@ -873,6 +883,7 @@ const ownLines = (timing: Timing, takes: ReadonlyMap<string, Uint8Array>, fps: M
     // Stopped before its take ends, or by the film's end.
     const cut = at.last - at.first < at.available - 1
     heard.push({
+      playback: { ...PlaybackId.Line.make({ index }), through: [] },
       line,
       startFrame: at.startFrame,
       frames: Math.max(1, Rate.framesOfSamples(at.lead + at.last - at.first, at.rate, fps)),
@@ -909,7 +920,7 @@ export const recordingsHeard = (
   played: Pick<Layout, "timing" | "sounds" | "nests">,
   fps: Moment.FrameRate,
   frames?: { readonly start: number; readonly end: number },
-): ReadonlyArray<Heard & { readonly name: string }> =>
+): ReadonlyArray<Heard<typeof PlaybackId.Sound.Type> & { readonly name: string }> =>
   withNests(
     { ...played, takes: new Map() },
     fps,
@@ -925,8 +936,8 @@ const ownRecordings = (
   sounds: ReadonlyMap<string, Sound.Sound>,
   fps: Moment.FrameRate,
   window: Window,
-): ReadonlyArray<Heard & { readonly name: string }> =>
-  timing.sounds.flatMap((placed) => {
+): ReadonlyArray<Heard<typeof PlaybackId.Sound.Type> & { readonly name: string }> =>
+  timing.sounds.flatMap((placed, index) => {
     const sound = sounds.get(placed.sound)
     if (sound === undefined || placed.role !== "dialogue" || unheard(placed)) return []
     const heard = samplesOf(placed, passOf(sound), timing.end, fps)
@@ -946,6 +957,7 @@ const ownRecordings = (
     if (loudest < silent) return []
     return [
       {
+        playback: { ...PlaybackId.Sound.make({ index }), through: [] },
         name: placed.sound,
         startFrame,
         frames: Math.max(1, Rate.framesOfSamples(lead + last - first, rate, fps)),

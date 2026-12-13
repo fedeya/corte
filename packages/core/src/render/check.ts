@@ -10,12 +10,12 @@ import type { Timing } from "../film/timing.ts"
 import type { Bounds as Box } from "../layout/geometry.ts"
 import * as Film from "../film/value.ts"
 import * as Tiles from "../scene/tiles.ts"
-import * as FilmInternal from "../film/definition.ts"
 import * as Moment from "../moment.ts"
 import * as FilmSound from "../audio/placements.ts"
 import * as Nests from "../film/nest-placements.ts"
 import type * as Movie from "./movie.ts"
 import * as MovieInternal from "./plan.ts"
+import * as PlaybackId from "../film/playback-id.ts"
 import * as Clips from "../film/footage-clip.ts"
 import type * as Scene from "../scene.ts"
 import * as Shots from "../film/shots.ts"
@@ -101,19 +101,19 @@ export type CheckError<E = never> = Undeclared | Broken<E> | (InShot & PictureEr
 /**
  * A clip `Footage.play` placed whose picture and sound came apart, a warning:
  *
- * - `footage_unseen`: its sound is heard, as the mix plays it, the fades of its role and of the master included, and no
- *   frame draws its video while it plays, as when the shot's view never draws the clip with
- *   `h.video.clip`; or a nest is heard and no frame draws the clip `Footage.play` placed it with.
+ * - `footage_unseen`: the clip has sound scheduled at positive gain and no frame references
+ *   the placement while it plays. This checks the schedule and scene, before audio processing
+ *   or rasterization. It cannot establish audibility or visibility.
  * - `footage_silent`: past where its sound ended, a frame draws its picture moving on as it was
- *   placed, and no clip of the video plays then, as when a shot holds to `clip.end` after
- *   `clip.stop`. It moves: the frame next to it is drawn as placed too, so a still of the video
+ *   placed, as when a shot holds to `clip.end` after `clip.stop`. The frame next to it must
+ *   be drawn as placed too, so a still of the video
  *   that falls on the same time once isn't reported, nor a picture held on its last frame, as
  *   past a clip's end.
  *
  * A clip is a sound the timing marks as `footage`, as `Footage.play` places it; a sound file or a
- * synth played with a video's name isn't one. It's drawn when any frame of its video is drawn while
- * it plays. A nest's clips are watched in the nest's own time and frames, as `--nest` checks it,
- * however the film places it; a time past a video's last frame holds that frame, and doesn't move.
+ * synth played with a video's name isn't one. A picture placed by hand can stand in for a clip when
+ * only one placement of that video matches. A nest's clips are watched in the nest's own time
+ * and frames, as `--nest` checks it, however the film places it.
  */
 type ClipTime = Affected & {
   /** The sound interval in seconds and its shot in the same film. */
@@ -126,8 +126,10 @@ interface ClipWarning {
   readonly message: string
   readonly code: "footage_unseen" | "footage_silent"
   readonly severity: "warning"
-  /** The video, by its name, or the nest, for a nest heard and never drawn. */
+  /** The name of the video or nest. */
   readonly video: string
+  /** Which placement of that video or nest in this cut, as returned by Footage.play. */
+  readonly playback: PlaybackId.Picture
 }
 
 type FootageFinding = ClipWarning & ClipTime
@@ -141,7 +143,7 @@ type FootageFinding = ClipWarning & ClipTime
  *   lettering to the edges in `within`. A moving entrance is ignored. A span can
  *   inspect one adjacent frame on either side within its shot to detect motion.
  * - `text_missing_glyphs` and `svg_font_missing` list missing characters or fonts.
- * - `footage_unseen` means a clip is heard without its picture. `footage_silent`
+ * - `footage_unseen` means a clip with sound scheduled has no picture reference. `footage_silent`
  *   means its picture keeps moving after the sound stops.
  *
  * For footage with a `nest`, `local` names the affected frames, shot and sound
@@ -482,6 +484,7 @@ const ownReferences = (node: Scene.Node): ReadonlyArray<Reference> => {
 
 /** A clip `corte check` watches: where it's placed, and what the frames showed of it. */
 interface Watched {
+  readonly playback: PlaybackId.Picture
   readonly video: string
   /** Where its sound plays, in seconds: to where it ended, stopped or not. */
   readonly start: number
@@ -490,7 +493,7 @@ interface Watched {
   readonly placed: Clips.Clip
   /** How loud it plays at a moment, in flicks, as the mix plays it: its gain, and the fades of its role and of the master. */
   readonly loudness: ((flicks: number) => number) | undefined
-  /** The frames its sound is heard on. */
+  /** Frames covered by the scheduled sound. */
   readonly on: Array<number>
   /** How many of them draw its video. */
   drawn: number
@@ -500,17 +503,19 @@ interface Watched {
   readonly past: Array<number>
 }
 
-/** The videos a frame draws, by name, and the time into each it shows. */
-const videosIn = (node: Scene.Node): ReadonlyArray<{ readonly asset: string; readonly time: number }> => [
+// Stop at each nested picture. Its children use the placement indices of their own cut.
+type VideoReference = Pick<Scene.Video, "asset" | "time" | "playback">
+const videosIn = (node: Scene.Node): ReadonlyArray<VideoReference> => [
   ...Tiles.of(node).flatMap((tile) => tile.children.flatMap(videosIn)),
   ...ownVideos(node),
 ]
-const ownVideos = (node: Scene.Node): ReadonlyArray<{ readonly asset: string; readonly time: number }> => {
+const ownVideos = (node: Scene.Node): ReadonlyArray<VideoReference> => {
+  if (node._tag === "Group" && node.nestedPicture?.reference !== undefined) return [node.nestedPicture.reference]
   switch (node._tag) {
     case "Group":
       return [...(node.mask ?? []), ...node.children].flatMap(videosIn)
     case "Video":
-      return [{ asset: node.asset, time: node.time }]
+      return [node]
     case "Instances":
     case "Pixels":
       return (node.inputs ?? []).flatMap((input) => input.children.flatMap(videosIn))
@@ -529,10 +534,8 @@ const shotsOf =
   }
 
 /**
- * Watches the clips `Footage.play` placed in a cut, the film's or a nest's, in its own time: each by
- * its video's sound, which the timing marks as footage. Each frame, what's heard and drawn of each
- * clip, and its picture drawn as it was placed past where its sound ended, with no clip of the video
- * playing then; at the end, what came apart.
+ * Compare the placements scheduled in this cut with references in its own scene.
+ * The schedule includes changes in gain but does not evaluate inserts or the final mix.
  */
 const watchFootage = (prepared: Film.Prepared<unknown>, nest: string | undefined) => {
   const { assets } = prepared
@@ -548,12 +551,13 @@ const watchFootage = (prepared: Film.Prepared<unknown>, nest: string | undefined
     ),
   )
   const { timing } = prepared.layout
-  const seen = timing.sounds.flatMap((placed): ReadonlyArray<Watched> => {
+  const seen = timing.sounds.flatMap((placed, index): ReadonlyArray<Watched> => {
     if (placed.footage !== true) return []
     // Muted placements still have a picture to check for frames drawn after the clip ends.
-    const heard = direct.get(placed)
+    const input = direct.get(placed)
     return [
       {
+        playback: PlaybackId.Sound.make({ index }),
         video: placed.sound,
         start: Moment.toSeconds(placed.start),
         end: Moment.toSeconds(placed.end),
@@ -564,7 +568,7 @@ const watchFootage = (prepared: Film.Prepared<unknown>, nest: string | undefined
           from: placed.from,
           rate: placed.rate ?? 1,
         },
-        loudness: heard === undefined ? undefined : FilmSound.gainThrough(heard),
+        loudness: input === undefined ? undefined : FilmSound.gainThrough(input),
         on: [],
         drawn: 0,
         placedOn: new Set(),
@@ -574,27 +578,25 @@ const watchFootage = (prepared: Film.Prepared<unknown>, nest: string | undefined
   })
   const playsOn = (clip: { readonly start: number; readonly end: number }, frame: number) =>
     clip.start < (frame + 1) / fps - 1e-9 && clip.end > frame / fps + 1e-9
-  // The nests this cut plays, each placement by the sounds and lines heard through it, its nests'
-  // included: heard on a frame one of them plays on and the cut turns its role up on, and drawn on a
-  // frame whose picture, before nests are drawn into it, names the nest.
+  // Count a nest once per frame even when several inputs play through it.
   const nests = new Map<
-    Timing["nests"][number],
+    number,
     { readonly name: string; start: number; end: number; readonly on: Set<number>; drawn: number }
   >()
-  const heardThrough = inputs.flatMap((input) => {
+  const scheduledThrough = inputs.flatMap((input) => {
     const outer = input.through?.[0]
     if (outer === undefined) return []
     return [
       {
         nest: outer.placed.nest,
-        placement: outer.placed,
+        placement: outer.playback.index,
         start: Moment.toSeconds(input.start),
         end: Moment.toSeconds(input.end),
         loudness: FilmSound.gainThrough(input),
       },
     ]
   })
-  for (const { nest: name, placement, start, end } of heardThrough) {
+  for (const { nest: name, placement, start, end } of scheduledThrough) {
     const known = nests.get(placement)
     if (known === undefined) nests.set(placement, { name, start, end, on: new Set(), drawn: 0 })
     else {
@@ -606,42 +608,62 @@ const watchFootage = (prepared: Film.Prepared<unknown>, nest: string | undefined
   // decoder does.
   const moves = (video: string, time: number) =>
     Math.floor(time * fps + 1e-6) < (decoded.get(video) ?? Number.POSITIVE_INFINITY) - 1
-  const frame = (frame: number, root: Scene.Node, unnested: Scene.Node | undefined) => {
-    if (unnested !== undefined) {
-      const named = new Set(videosIn(unnested).map(({ asset }) => asset))
-      for (const through of heardThrough) {
-        const nest = nests.get(through.placement)
-        if (nest === undefined || !playsOn(through, frame) || nest.on.has(frame)) continue
-        if (through.loudness(Math.max(through.start, frame / fps) * Moment.flicksPerSecond) <= 0) continue
-        nest.on.add(frame)
-        if (named.has(through.nest)) nest.drawn++
+  const frame = (frame: number, root: Scene.Node) => {
+    const drawnNow = videosIn(root)
+    for (const through of scheduledThrough) {
+      const nest = nests.get(through.placement)
+      if (nest === undefined || !playsOn(through, frame) || nest.on.has(frame)) continue
+      if (through.loudness(Math.max(through.start, frame / fps) * Moment.flicksPerSecond) <= 0) continue
+      nest.on.add(frame)
+      if (
+        drawnNow.some(
+          ({ asset, playback }) =>
+            asset === through.nest && playback?._tag === "Nest" && playback.index === through.placement,
+        )
+      ) {
+        nest.drawn++
       }
     }
-    const drawnNow = videosIn(root)
     const now = { at: Moment.fromFrameUnsafe(frame, fps), fps }
     for (const clip of seen) {
-      const times = drawnNow.flatMap(({ asset, time }) => (asset === clip.video ? [time] : []))
-      if (times.length === 0) {
-        if (playsOn(clip, frame)) clip.on.push(frame)
-        continue
-      }
       const placed = Clips.timeAt(clip.placed, now)
-      const asPlaced = moves(clip.video, placed) && times.some((time) => Math.abs(time - placed) < 1e-6)
+      const matches = drawnNow.filter(({ asset, playback, time }) => {
+        if (asset !== clip.video) return false
+        if (playback !== undefined) return playback._tag === "Sound" && playback.index === clip.playback.index
+        // A source timed by hand has no placement. Only credit an unambiguous mapping.
+        return (
+          Math.abs(time - placed) < 1e-6 &&
+          !seen.some(
+            (other) =>
+              other !== clip &&
+              other.video === asset &&
+              playsOn(other, frame) &&
+              Math.abs(Clips.timeAt(other.placed, now) - time) < 1e-6,
+          )
+        )
+      })
+      const asPlaced = moves(clip.video, placed) && matches.some(({ time }) => Math.abs(time - placed) < 1e-6)
       if (asPlaced) clip.placedOn.add(frame)
       if (playsOn(clip, frame)) {
         clip.on.push(frame)
-        clip.drawn++
+        if (matches.length > 0) clip.drawn++
       } else if (
         asPlaced &&
         frame / fps + 1e-9 >= clip.end &&
-        !seen.some((other) => other.video === clip.video && playsOn(other, frame))
+        // An intentional continuation can carry the picture into a second, muted clip.
+        !seen.some(
+          (other) =>
+            other.video === clip.video &&
+            playsOn(other, frame) &&
+            Math.abs(Clips.timeAt(other.placed, now) - placed) < 1e-6,
+        )
       ) {
         clip.past.push(frame)
       }
     }
   }
   const nestFindings = (): ReadonlyArray<FootageFinding> =>
-    [...nests.values()].flatMap(({ name, start, end, on, drawn }) => {
+    [...nests].flatMap(([index, { name, start, end, on, drawn }]) => {
       const frames = [...on].sort((a, b) => a - b)
       const [first, last] = [frames[0], frames.at(-1)]
       if (drawn > 0 || first === undefined || last === undefined) return []
@@ -651,40 +673,41 @@ const watchFootage = (prepared: Film.Prepared<unknown>, nest: string | undefined
           code: "footage_unseen" as const,
           severity: "warning" as const,
           video: name,
+          playback: PlaybackId.Nest.make({ index }),
           start,
           end,
           ...(shot === undefined ? {} : { shot }),
           firstFrame: Film.FrameIndex.make(first),
           lastFrame: Film.FrameIndex.make(last),
           frames: frames.length,
-          message: `The nest "${name}" is heard from ${start.toFixed(3)} s to ${end.toFixed(3)} s${nest === undefined ? "" : ` of the nest "${nest}"`}, and no frame draws it: return the clip Footage.play(${name}) gave from the shot and draw it with h.video.clip(clip, h.reads.time)`,
+          message: `The nest "${name}" (nest #${index + 1}) has sound scheduled from ${start.toFixed(3)} s to ${end.toFixed(3)} s${nest === undefined ? "" : ` of the nest "${nest}"`}, but no frame references this playback: return the clip Footage.play(${name}) gave from the shot and draw it with h.video.clip(clip, h.reads.time)`,
         },
       ]
     })
   const clipFindings = (): ReadonlyArray<FootageFinding> =>
-    seen.flatMap(({ video, start, end, loudness, on, drawn, placedOn, past }) => {
-      // Heard: on a frame it plays on, as loud as the mix plays it there, the fades of its role and of the master included.
-      const heard =
+    seen.flatMap(({ video, playback, start, end, loudness, on, drawn, placedOn, past }) => {
+      const scheduled =
         loudness !== undefined &&
         on.some((frame) => loudness(Math.max(start, frame / fps) * Moment.flicksPerSecond) > 0)
       // Moving: a frame drawn as placed next to another, as a still drawn once at the same time isn't.
       const silent = past.filter((frame) => placedOn.has(frame - 1) || placedOn.has(frame + 1))
-      const at = `"${video}" plays from ${start.toFixed(3)} s to ${end.toFixed(3)} s${nest === undefined ? "" : ` of the nest "${nest}"`}`
+      const at = `"${video}" (sound #${playback.index + 1}) plays from ${start.toFixed(3)} s to ${end.toFixed(3)} s${nest === undefined ? "" : ` of the nest "${nest}"`}`
       const found: Array<FootageFinding> = []
       const [first, last] = [on[0], on.at(-1)]
-      if (heard && drawn === 0 && first !== undefined && last !== undefined) {
+      if (scheduled && drawn === 0 && first !== undefined && last !== undefined) {
         const shot = shotAt(first)
         found.push({
           code: "footage_unseen",
           severity: "warning",
           video,
+          playback,
           start,
           end,
           ...(shot === undefined ? {} : { shot }),
           firstFrame: Film.FrameIndex.make(first),
           lastFrame: Film.FrameIndex.make(last),
           frames: on.length,
-          message: `${at}, heard, and no frame draws it: return the clip Footage.play gave from ${nest === undefined ? "the shot" : "the nest's shot"} and draw it with h.video.clip(clip, h.reads.time); for its sound alone, declare the file with Assets.sound and play it with Sound.play`,
+          message: `${at} with sound scheduled, but no frame references this playback: return the clip Footage.play gave from ${nest === undefined ? "the shot" : "the nest's shot"} and draw it with h.video.clip(clip, h.reads.time); for its sound alone, declare the file with Assets.sound and play it with Sound.play`,
         })
       }
       const [from, to] = [silent[0], silent.at(-1)]
@@ -694,6 +717,7 @@ const watchFootage = (prepared: Film.Prepared<unknown>, nest: string | undefined
           code: "footage_silent",
           severity: "warning",
           video,
+          playback,
           start,
           end,
           ...(shot === undefined ? {} : { shot }),
@@ -706,23 +730,7 @@ const watchFootage = (prepared: Film.Prepared<unknown>, nest: string | undefined
       return found
     })
   const findings = (): ReadonlyArray<FootageFinding> => [...clipFindings(), ...nestFindings()]
-  /** Whether a frame's picture before nests are drawn into it is needed: only for a cut that plays nests. */
-  const playsNests = nests.size > 0
-  return { frame, findings, playsNests }
-}
-
-/** A frame's picture before the nests it draws are drawn into it, for a cut that plays nests: none when it fails, as the check names it. */
-const unnestedAt = <E>(
-  prepared: Film.Prepared<E>,
-  footage: { readonly playsNests: boolean },
-  frame: number,
-): Effect.Effect<Scene.Node | undefined> => {
-  return !footage.playsNests
-    ? Effect.undefined
-    : prepared[FilmInternal.UnnestedId](Film.FrameIndex.make(frame)).pipe(
-        Effect.map(({ root }): Scene.Node | undefined => root),
-        Effect.orElseSucceed(() => undefined),
-      )
+  return { frame, findings }
 }
 
 /** A half-open time window in flicks. */
@@ -803,13 +811,21 @@ const nestFootage = Effect.fnUntraced(function* <E>(
   for (const { startFrame, endFrame } of spans) {
     for (let frame = startFrame; frame < endFrame; frame++) {
       const built = yield* Effect.exit(prepared.sceneAt(Film.FrameIndex.make(frame)))
-      if (Exit.isSuccess(built)) footage.frame(frame, built.value.root, yield* unnestedAt(prepared, footage, frame))
+      if (Exit.isSuccess(built)) footage.frame(frame, built.value.root)
       else if (Cause.hasInterrupts(built.cause)) return yield* Effect.interrupt
     }
   }
   return footage
     .findings()
-    .map(({ code, severity, video, message, ...local }) => ({ code, severity, video, message, nest: name, local }))
+    .map(({ code, severity, video, playback, message, ...local }) => ({
+      code,
+      severity,
+      video,
+      playback,
+      message,
+      nest: name,
+      local,
+    }))
 })
 
 const declare = {
@@ -1038,7 +1054,7 @@ export const check = Effect.fn("Movie.check")(function* <E, E2 = never, R = neve
         seen.frames++
       }
     }
-    footage.frame(frame, scene.root, yield* unnestedAt(prepared, footage, frame))
+    footage.frame(frame, scene.root)
     // Each name once a frame.
     const named = new Map(references(scene.root).map((reference) => [`${reference.kind}:${reference.key}`, reference]))
     for (const [id, { kind, key }] of named) {

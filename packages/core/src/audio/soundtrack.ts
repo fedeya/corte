@@ -1,3 +1,4 @@
+import * as PlaybackId from "../film/playback-id.ts"
 import { add, type AddSamples, sampleRate } from "@corte/audio/Signal"
 import * as Duration from "effect/Duration"
 import type { FrameIndex, Spec } from "../film/value.ts"
@@ -94,12 +95,7 @@ export interface Clip {
   readonly source?: Playback | undefined
 }
 
-interface Playback {
-  readonly kind: "sound" | "line" | "nest"
-  readonly index: number
-  readonly name: string
-  readonly startFrame: number
-}
+type Playback = PlaybackId.Id & { readonly name: string; readonly startFrame: number }
 
 /** Part of a film: `video.durationInFrames` of its `totalFrames`, from `startFrame`. */
 export interface Window {
@@ -346,14 +342,14 @@ export interface Mixing {
   readonly strips: Strips
 }
 
-type Contributor = Playback | { readonly kind: "bus" | "insert"; readonly name: string }
+type Contributor = Playback | { readonly _tag: "Bus" | "Insert"; readonly name: string }
 
 /** A clip or a bus from sample `at` of the film, turned by `gain` as it's summed. */
 interface Placed {
   readonly source:
     | Contributor
     | {
-        readonly kind: "sum"
+        readonly _tag: "Sum"
         readonly inputs: ReadonlyArray<Placed>
         readonly bus: Bus
         readonly wets: ReadonlyArray<Wet>
@@ -404,11 +400,11 @@ const onBus = (sounds: ReadonlyArray<Going>, bus: Bus, convolve?: Convolve): Pla
   // A single source owns its filtered output. For sums keep the inputs only
   // where they can be separated without running a shared filter in isolation.
   const source: Placed["source"] =
-    single !== undefined && single.kind !== "sum"
+    single !== undefined && single._tag !== "Sum"
       ? single
       : own
-        ? { kind: "bus", name: bus.name }
-        : { kind: "sum", inputs: sounds, bus, wets }
+        ? { _tag: "Bus", name: bus.name }
+        : { _tag: "Sum", inputs: sounds, bus, wets }
   const stop = bus.stop
   return {
     source,
@@ -596,12 +592,12 @@ const byRoleOf = (clips: ReadonlyArray<Clip>, samplesAt: (frame: number) => numb
   const stems = new Map<Playback, Array<Clip>>()
   for (const clip of clips) {
     const placement = clip.source
-    if (placement?.kind !== "nest" || clip.filters.length === 0) continue
+    if (placement?._tag !== "Nest" || clip.filters.length === 0) continue
     stems.set(placement, [...(stems.get(placement) ?? []), clip])
   }
   for (const [source, together] of stems) sounds.push(...filteredTogether(source, together, samplesAt, convolve))
   for (const [index, clip] of clips.entries()) {
-    if (clip.source?.kind === "nest" && clip.filters.length > 0) continue
+    if (clip.source?._tag === "Nest" && clip.filters.length > 0) continue
     const at = samplesAt(clip.startFrame)
     const atRate = clip.sampleRate === sampleRate ? clip.channels : resample(clip.channels, clip.sampleRate, sampleRate)
     // A gain that doesn't move, with nothing after it but its pan, is applied as the clip is summed:
@@ -614,7 +610,7 @@ const byRoleOf = (clips: ReadonlyArray<Clip>, samplesAt: (frame: number) => numb
       convolve,
     )
     sounds.push({
-      source: clip.source ?? { kind: "sound", index, name: clip.name, startFrame: clip.startFrame },
+      source: clip.source ?? { ...PlaybackId.Sound.make({ index }), name: clip.name, startFrame: clip.startFrame },
       at,
       channels: own,
       gain: steady,
@@ -1081,7 +1077,7 @@ const contributions = (
     const from = Math.max(start, at)
     const to = Math.min(start + count, at + longest(channels))
     if (to <= from) continue
-    if (source.kind !== "sum") {
+    if (source._tag !== "Sum") {
       each(source, part)
       continue
     }
@@ -1094,7 +1090,7 @@ const contributions = (
     contributions(inputs, from, to - from, (target, input) => {
       send(target, summedOn([input], from, to - from), direct)
     })
-    if (wets.length > 0) send({ kind: "bus", name: bus.name }, stereoBlock(to - from), wets)
+    if (wets.length > 0) send({ _tag: "Bus", name: bus.name }, stereoBlock(to - from), wets)
   }
 }
 
@@ -1148,10 +1144,10 @@ const triggerOf = (
       record(source, new Map([[role, { placed: [part], wets: direct }]]), master)
     })
     if (wets.length > 0) {
-      record({ kind: "insert", name: `${role} insert` }, new Map([[role, { placed: [], wets }]]), master)
+      record({ _tag: "Insert", name: `${role} insert` }, new Map([[role, { placed: [], wets }]]), master)
     }
   }
-  if (masterWets.length > 0) record({ kind: "insert", name: "master insert" }, new Map(), masterWets)
+  if (masterWets.length > 0) record({ _tag: "Insert", name: "master insert" }, new Map(), masterWets)
   let strongest: { source: Contributor; level: number } | undefined
   for (const [source, level] of levels) {
     if (level > (strongest?.level ?? 0)) strongest = { source, level }
@@ -1163,7 +1159,9 @@ const triggerOf = (
 
 export const peakMessage = (trigger: Trigger) => {
   const playback =
-    "index" in trigger ? ` (${trigger.kind} #${trigger.index + 1}, starting at frame ${trigger.startFrame})` : ""
+    "index" in trigger
+      ? ` (${trigger._tag.toLowerCase()} #${trigger.index + 1}, starting at frame ${trigger.startFrame})`
+      : ""
   return `At frame ${trigger.frame}, "${trigger.name}"${playback} contributes the most to the peak (${trigger.level.toFixed(1)} dBFS before limiting). Check its gain.`
 }
 

@@ -35,7 +35,12 @@ const placement = (video: Scene.Video, box: Laying.Box, size: Scene.Viewport, ro
   return {
     ...kept,
     _tag: "Group",
-    nestedPicture: { width: size.width, height: size.height, fit },
+    nestedPicture: {
+      width: size.width,
+      height: size.height,
+      fit,
+      reference: Struct.pick(video, ["asset", "time", "playback"]),
+    },
     width: video.width ?? box.width,
     height: video.height ?? box.height,
     children: [{ _tag: "Group", clip: "box", width: "fill", height: "fill", children: [canvas] }],

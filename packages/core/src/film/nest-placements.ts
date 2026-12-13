@@ -1,3 +1,4 @@
+import * as PlaybackId from "./playback-id.ts"
 import * as Duration from "effect/Duration"
 import * as Moment from "../moment.ts"
 import type { PlacedNest, Timing } from "./timing.ts"
@@ -78,7 +79,7 @@ export const heardWindow = (
  * inside a child, so only compare times after projecting through the entire path to the root.
  */
 export const placements = (timing: Timing, nests: NestTimings) => {
-  const incoming = new Map<string, Array<Through & { readonly parent: string | undefined }>>()
+  const incoming = new Map<string, Array<Omit<Through, "playback"> & { readonly parent: string | undefined }>>()
   const walk = (cut: Timing, parent?: string) => {
     for (const placed of cut.nests) {
       const inner = nests.get(placed.nest)
@@ -140,6 +141,7 @@ export const playedThrough = (
 
 /** A placement of a nest, and the cut that places it. */
 export interface Through {
+  readonly playback: typeof PlaybackId.Nest.Type
   readonly placed: PlacedNest
   readonly cut: Timing
 }
@@ -164,6 +166,7 @@ export const heardIn = <A extends { readonly start: Moment.Moment; readonly end:
     ...cut.nests.flatMap((placed, index) => {
       const inner = nests.get(placed.nest)
       if (inner === undefined || around.includes(inner.timing) || !plays(placed)) return []
+      const playback = PlaybackId.Nest.make({ index })
       return walk(inner.timing, [...around, inner.timing]).flatMap((found) => {
         const at = playedThrough(placed, found.start, found.end, cut.end)
         if (at === undefined) return []
@@ -175,7 +178,7 @@ export const heardIn = <A extends { readonly start: Moment.Moment; readonly end:
             end: at.end,
             nest: label,
             cut: at.cut || found.cut === true,
-            through: [{ placed, cut }, ...(found.through ?? [])],
+            through: [{ placed, cut, playback }, ...(found.through ?? [])],
           },
         ]
       })

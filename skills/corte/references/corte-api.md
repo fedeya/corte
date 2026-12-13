@@ -634,7 +634,7 @@ export const demo = Effect.gen(function* () {
   callout to the recording. `corte find screen.mp4 --text "Allow once"` gives that time.
 - A shot that ends before the clip cuts its sound; `stop` cuts it sooner: then end the shot with
   `yield* clip.ended`. `corte check` warns of a picture without its sound (`footage_silent`) and a
-  clip heard and not drawn (`footage_unseen`).
+  clip with sound scheduled that no frame references (`footage_unseen`).
 
 ## Pixels and 3D
 

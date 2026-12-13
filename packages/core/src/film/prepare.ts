@@ -173,7 +173,6 @@ export const prepare = Effect.fnUntraced(function* <E, R>(
       warnings: warningsOf(layout, played, fps),
       [Internal.StillId]: (...args) => bind(Effect.flatMap(still(...args), withNests)),
       [Internal.NestsId]: nestFilms,
-      [Internal.UnnestedId]: (frame) => bind(picture.withOverlays(frame)),
     }
   }
   for (const [name, picture] of nestPictures) {

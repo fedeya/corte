@@ -30,16 +30,13 @@ const Black = Video.view({ name: "Black", view: (h) => h.group() })
 
 // Whisper is 250 MB: this runs where `corte install hearing` put it, with Kokoro to say a line. corte
 // tells where that is from its own config, `CORTE_CACHE` first, as it does when it renders.
-const ready = await Effect.runPromise(
-  Effect.all([SpeechInstall.hearingInstalled, SpeechInstall.installed("kokoro")]).pipe(
-    Effect.map(([hearing, kokoro]) => hearing && kokoro),
-    Effect.provide(services),
-  ),
+const [hearing, kokoro] = await Effect.runPromise(
+  Effect.all([SpeechInstall.hearingInstalled, SpeechInstall.installed("kokoro")]).pipe(Effect.provide(services)),
 )
 
 class Narrator extends Speech.Voice<Narrator>()("listen/Narrator") {}
 
-it.effect.skipIf(!ready)(
+it.effect.skipIf(!hearing || !kokoro)(
   "hears a line said by Kokoro over quiet music",
   () =>
     Effect.gen(function* () {
@@ -62,6 +59,22 @@ it.effect.skipIf(!ready)(
       const quiet = yield* Movie.listen(yield* prepare(said, undefined), { transcribe: transcriber.transcribe })
       expect(quiet.lines[0]).toMatchObject({ _tag: "Line", understood: 1 })
       expect(quiet.lines[0]?.margin).toBeGreaterThan(10)
+    }).pipe(Effect.provide(Speech.transcriber.pipe(Layer.provideMerge(services)))),
+  120_000,
+)
+
+it.effect.skipIf(!hearing)(
+  "lets Whisper return no words for silence and tones, even with a language supplied",
+  () =>
+    Effect.gen(function* () {
+      const transcriber = yield* Speech.Transcriber
+      const samples = tone(1000, 0.1, 1)
+      expect(
+        yield* transcriber.transcribe([
+          { samples: new Float32Array(48_000), sampleRate: 48_000 },
+          { samples, sampleRate: 48_000, language: "en" },
+        ]),
+      ).toEqual(["", ""])
     }).pipe(Effect.provide(Speech.transcriber.pipe(Layer.provideMerge(services)))),
   120_000,
 )
