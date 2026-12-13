@@ -4,6 +4,8 @@ import type { Camera, Group, Mesh, Placement, Thing, Vec3 } from "../space.ts"
 import { InvalidPartError } from "./errors.ts"
 import * as M from "./math.ts"
 
+export const roles = { color: "passColor", depth: "passDepth", normal: "passNormal", mask: "passMask" } as const
+
 export type Plane = { readonly point: Vec3; readonly normal: Vec3 }
 const xyPlane = (m: M.Affine): Plane => {
   const x: Vec3 = [m[0] ?? 0, m[4] ?? 0, m[8] ?? 0]

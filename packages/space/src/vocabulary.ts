@@ -1,7 +1,7 @@
 import type * as Deform from "@corte/core/Deform"
 import { isFontFile, type FontFile, type ImageFile, type ModelFile } from "@corte/core/Assets"
 import type * as Space from "@corte/core/Space"
-import type { ViewReads } from "@corte/core/Video"
+import type { DrawnInput, SizedTexture, Provided, ViewReads } from "@corte/core/Video"
 import {
   definition,
   builder,
@@ -10,12 +10,10 @@ import {
   type Rows,
   type Stage,
   Bindings,
-  type DrawnInput,
   type NonText,
-  type SizedTexture,
-  type Provided,
   stateless,
-  spatialTextures,
+  isSized,
+  isContent,
 } from "@corte/core/internal/view"
 import { content, owner, type entryType, name, type WorldBindings } from "@corte/core/internal/world"
 import {
@@ -38,6 +36,7 @@ import * as Record from "effect/Record"
 import * as Predicate from "effect/Predicate"
 import * as Schema from "effect/Schema"
 import * as Pass from "./pass.ts"
+import { hold } from "./drawings.ts"
 
 import { Call, isCall } from "./shader.ts"
 
@@ -428,11 +427,6 @@ const roles = ["texture", "normalMap"] as const
 const isSampled = (value: Map): value is Sampled<Picture> => "source" in value && "sampling" in value
 const isEntry = (value: unknown): value is Root =>
   Predicate.hasProperty(value, content) && Predicate.hasProperty(value, owner)
-// What a video view may hold: a builder or a node. Text goes in a label.
-const isDrawn = (value: unknown): value is NonText<unknown, unknown> =>
-  View.isElementBuilder(value) ||
-  (Predicate.hasProperty(value, "_tag") &&
-    (value._tag === "Element" || value._tag === "Child" || value._tag === "Outlet"))
 const unwrap = (value: Root) => value[content]
 
 /** A drawing a surface is painted with, as its material keeps it: the view that holds the surface draws it. */
@@ -480,7 +474,7 @@ export const besideTag = "space-beside"
 const slotNodes = (value: unknown): ReadonlyArray<View.Node<unknown, unknown>> =>
   Array.isArray(value)
     ? value.flatMap(slotNodes)
-    : isDrawn(value)
+    : isContent(value)
       ? [View.isElementBuilder(value) ? View.build(value, []) : value]
       : []
 // What a part is painted with: a surface's own materials say, and a group keeps what its parts said.
@@ -555,11 +549,11 @@ export const rooted = (
   }
   // Beside the root and before it, never among its children: a batch's are its variants, a
   // surface's its text, and a root may be another view's call.
-  const holder = View.toNode(spatialTextures.hold(part, key, drawings))
+  const holder = View.toNode(hold(part, key, drawings))
   return View.build(View.withContent(new View.ElementBuilder<never>(besideTag), [holder, node]), [])
 }
 
-const fields = (previous: unknown, next: object) => ({
+const fields = <A extends object>(previous: unknown, next: A): object => ({
   ...(typeof previous === "object" && previous !== null ? previous : {}),
   ...next,
 })
@@ -596,7 +590,7 @@ export const vocabulary = (binding: WorldBindings): Vocabulary => {
   // A slot holds spatial parts or a video drawing. Unwrap the parts and pass a drawing as it is.
   // A part is built here, where it was written, so the view that passes it holds what it's painted with.
   const item = (x: unknown) => {
-    if (!isEntry(x)) return isDrawn(x) ? x : undefined
+    if (!isEntry(x)) return isContent(x) ? x : undefined
     const part = unwrap(x)
     return View.isElementBuilder(part) ? View.build(part, []) : part
   }
@@ -605,16 +599,14 @@ export const vocabulary = (binding: WorldBindings): Vocabulary => {
     const sampled = isSampled(value)
     const source = sampled ? value.source : value
     const sampling = sampled ? value.sampling : undefined
-    return spatialTextures.sized(source) ? new Drawing(source, sampling) : picture(source, role, sampling)
+    return isSized(source) ? new Drawing(source, sampling) : picture(source, role, sampling)
   }
   // Keep drawings mounted with their owning surface. Resolve only the final paint at capture.
   const shaderPaint = (call: NonNullable<Painting["shader"]>) => {
     const { program, bindings, params, maxDisplacement, issue } = call
     const maps =
       bindings &&
-      Record.map(bindings, (picture, key) =>
-        Pass.isOutput(picture) ? picture : map(picture, mapRole(program, key)),
-      )
+      Record.map(bindings, (picture, key) => (Pass.isOutput(picture) ? picture : map(picture, mapRole(program, key))))
     return new Call(program, maps, params, maxDisplacement, issue)
   }
   const paint = ({ texture, normalMap, shader, layer, ...value }: Painting) => ({
@@ -729,7 +721,7 @@ export const vocabulary = (binding: WorldBindings): Vocabulary => {
   }
   class Primitive extends Surface {
     declare readonly "~With"?: Primitive
-    geometry(value: object) {
+    geometry(value: Geometry<ShapeOf<Form>>) {
       const previous = this.elementProps["mesh"]
       const kind = Predicate.hasProperty(previous, "kind") ? previous.kind : undefined
       return this.prop("mesh", { ...value, kind })

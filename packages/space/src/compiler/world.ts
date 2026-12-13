@@ -8,7 +8,6 @@ import {
   type Drawing,
   type SceneTreeError,
   treeError,
-  texturesTag,
   ownerOf,
   resolveBindings,
   drawnIn,
@@ -21,6 +20,7 @@ import {
   check,
 } from "@corte/core/internal/view"
 import { eachLamp, point, visibleCopies, lampColor, type Capture } from "@corte/core/internal/space-engine"
+import { texturesTag } from "../drawings.ts"
 import { besideTag } from "../vocabulary.ts"
 import { meshWithMaterials } from "./materials.ts"
 import { WorldResources } from "./resources.ts"

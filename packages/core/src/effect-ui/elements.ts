@@ -4,7 +4,7 @@ import * as Result from "effect/Result"
 import * as Repetition from "./instances.ts"
 import type * as Copies from "../scene/instances.ts"
 import * as Spatial from "./world.ts"
-import { ShutterOptions, Shutter, TimeAt, decodeShutter } from "./samples.ts"
+import { type ShutterOptions, decodeShutter } from "./samples.ts"
 import * as Component from "effect/ui/Component"
 import * as View from "effect/ui/View"
 import * as Predicate from "effect/Predicate"
@@ -1228,7 +1228,17 @@ class SpaceBuilder<Msg> extends SpacePicture<Msg> {
   children<R>(world: Spatial.Picture<R, boolean>) {
     const binding = world[Spatial.owner]
     const node = merge(this, { source: binding.source.name }).prop("corte/bindings", binding)
-    return withInputs(node, binding.source.name, {}, world)
+    return node.forward((finished) => {
+      const paint = finished.elementProps["paint"]
+      const key = Predicate.hasProperty(paint, "key") && typeof paint.key === "string" ? paint.key : ""
+      const exposure = finished.elementProps["exposure"]
+      const root = binding.root(
+        world[Spatial.content],
+        key,
+        exposure === undefined ? undefined : decodeShutter(exposure),
+      )
+      return View.withContent(finished, [root])
+    })
   }
 }
 
@@ -1236,10 +1246,9 @@ const withInputs = <Msg, B extends View.ElementBuilder<Msg, unknown>>(
   node: B,
   source: string,
   inputs: Readonly<Record<string, Texture<Msg, unknown>>>,
-  world?: Spatial.Picture<unknown, boolean>,
 ) => {
   const entries = Object.entries(inputs)
-  if (entries.length === 0 && world === undefined) return node
+  if (entries.length === 0) return node
   // A helper can add .key after binding the inputs. Effect UI forwards the key to the
   // wrapper, leaving the finished builder's own key in its paint.
   return node.forward((finished) => {
@@ -1248,25 +1257,14 @@ const withInputs = <Msg, B extends View.ElementBuilder<Msg, unknown>>(
     const textures = entries.map(([name, input]) =>
       inputNode(name, input, JSON.stringify([node.tag, source, owner, name])),
     )
-    if (world === undefined) return View.withContent(finished, textures)
-    const exposure = finished.elementProps["exposure"]
-    const scene =
-      exposure === undefined
-        ? world[Spatial.owner].root(world[Spatial.content], typeof owner === "string" ? owner : "")
-        : WorldSamples.view(null, {
-            name: source,
-            held: world[Spatial.owner].root(world[Spatial.content]),
-            options: decodeShutter(exposure),
-            key: typeof owner === "string" ? owner : "",
-          })
-    return View.withContent(finished, [scene, ...textures])
+    return View.withContent(finished, textures)
   })
 }
 
 // The texture element is private to the UI adapter. Its children see the local size.
 class InputNode<Msg> extends View.ElementBuilder<Msg> {}
 
-const inputNode = <Msg>(name: string, input: Texture<Msg, unknown>, key: string) => {
+export const inputNode = <Msg>(name: string, input: Texture<Msg, unknown>, key: string) => {
   const [size, content] =
     typeof input === "object" && input !== null && fixedSize in input
       ? ([input[fixedSize], input.content] as const)
@@ -1278,7 +1276,7 @@ const inputNode = <Msg>(name: string, input: Texture<Msg, unknown>, key: string)
 }
 
 // A single drawing keeps its own path. Lists need a group to hold them.
-const isContent = (input: unknown): input is NonText<unknown, unknown> =>
+export const isContent = (input: unknown): input is NonText<unknown, unknown> =>
   View.isElementBuilder(input) ||
   (typeof input === "object" &&
     input !== null &&
@@ -1508,88 +1506,8 @@ const InputScope = component({
 /** The prop a texture element keeps the drawing it was given under. */
 export const heldProp = "corte/held"
 
-const isSized = (value: unknown): value is SizedTexture<DrawnInput<never, unknown>> =>
+export const isSized = (value: unknown): value is SizedTexture<DrawnInput<never, unknown>> =>
   typeof value === "object" && value !== null && fixedSize in value
-
-// A root holds the drawings its surfaces are painted with in a view of its own: Effect UI tells the
-// children of one view apart by name and key, and what a drawing shares, its size, is a child's to
-// share. A view has one root, so only two inline worlds in one view can meet at one path, and then
-// the error names the fix: "give each PaintedSpace its own `key`".
-const painter = (name: string) =>
-  component({ name, props: Schema.Struct({}), model: Schema.Struct({}), message: Schema.Never }).make({
-    init: () => ({}),
-    update: {},
-    parts: () => ({}),
-  })
-const painters = { view: painter("SurfaceDrawings"), space: painter("PaintedSpace") }
-
-/** Whether a view instance is the one a root holds its surfaces' drawings in. */
-export const isPainter = (name: string): boolean =>
-  name === painters.view.definition.name || name === painters.space.definition.name
-
-/** The element a root's drawings sit in, and the prop that lists them in the same order. */
-export const texturesTag = "textures"
-export const texturesProp = "corte/textures"
-
-const PaintScope = component({
-  name: "PaintScope",
-  model: Schema.Null,
-  message: Schema.Never,
-  props: Schema.Struct({
-    part: Schema.Literals(["view", "space"]),
-    key: Schema.String,
-    drawings: Schema.Array(Schema.declare(isSized)),
-  }),
-}).make({
-  init: () => null,
-  update: {},
-  view: (h) => {
-    const { part, key, drawings } = h.props
-    const held = View.withContent(
-      new InputNode<never>(texturesTag).prop(texturesProp, drawings),
-      drawings.map((texture, index) => inputNode<never>("", texture, String(index))),
-    )
-    return painters[part]<never, unknown>(h, { key, props: {}, view: () => held })
-  },
-})
-
-/** @internal How the spatial vocabulary holds the drawings its surfaces are painted with. */
-export const spatialTextures = {
-  sized: isSized,
-  hold: (part: "view" | "space", key: string, drawings: ReadonlyArray<SizedTexture<DrawnInput<never, unknown>>>) =>
-    PaintScope.view(null, { part, key, drawings }),
-}
-
-// A camera samples the world under the same bounded clock as a video shutter.
-// The GPU combines those worlds before applying the exposure curve once.
-const WorldSamples = component({
-  name: "WorldSamples",
-  model: Schema.Null,
-  message: Schema.Never,
-  props: Schema.Struct({
-    name: Schema.String,
-    key: Schema.String,
-    options: ShutterOptions,
-    held: Schema.declare(isContent),
-  }),
-}).make({
-  init: () => null,
-  update: {},
-  view: (h) => {
-    const { name, key, held, options } = h.props
-    return Shutter<never, unknown>(h, {
-      key: JSON.stringify([name, key]),
-      props: options,
-      view: ({ exposures }) =>
-        View.withContent(
-          new View.ElementBuilder<never>("space-samples"),
-          exposures.map((now, index) =>
-            TimeAt<unknown, unknown>(h, { key: String(index), props: { now }, view: () => held }),
-          ),
-        ),
-    })
-  },
-})
 
 // The prop a view's root element carries its name in, to name the view in an error about what it drew.
 export { viewProp } from "./stateless.ts"

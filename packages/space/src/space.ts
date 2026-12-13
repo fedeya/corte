@@ -3,6 +3,7 @@ import { WorldBindings } from "@corte/core/internal/world"
 import { build } from "@corte/geometry/internal/build"
 import * as Passes from "./pass.ts"
 import { compile } from "./compiler/world.ts"
+import { WorldSamples } from "./drawings.ts"
 import * as Spatial from "./vocabulary.ts"
 
 export { shader } from "./shader.ts"
@@ -41,7 +42,10 @@ const renderer = source<string, string>("corte/Space", { meshes: {}, build })
 const spatial = Spatial.vocabulary(
   new WorldBindings(
     renderer,
-    (input, key) => Spatial.rooted(input, key === undefined ? "view" : "space", key),
+    (input, key, exposure) =>
+      exposure === undefined
+        ? Spatial.rooted(input, "space", key)
+        : WorldSamples.view(null, { name: renderer.name, held: Spatial.rooted(input), options: exposure, key }),
     compile(renderer.capture),
   ),
 )

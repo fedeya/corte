@@ -3,7 +3,8 @@ import * as Predicate from "effect/Predicate"
 import type * as Renderer from "effect/ui/Renderer"
 import * as DrawnBy from "../../scene/drawn-by.ts"
 import { CutProvider } from "../cut-provider.ts"
-import { isPainter, transitionProp, viewProp } from "../elements.ts"
+import { painterNames } from "../world.ts"
+import { transitionProp, viewProp } from "../elements.ts"
 import { treeError } from "../errors.ts"
 import { FontsProvider, SizeProvider, TimeAt } from "../shared.ts"
 
@@ -19,16 +20,15 @@ const providerNames = new Set<string>([
   SizeProvider.definition.name,
   FontsProvider.definition.name,
   CutProvider.definition.name,
+  ...Object.values(painterNames),
 ])
-
-const isProvider = (name: string) => providerNames.has(name) || isPainter(name)
 
 // Server ranges for outlets end in `Receiver[key]/[slot]`. The receiver's parent authored the
 // content, through any of corte's providers that run part of that parent's view.
 const rangeOwner = (path: string): string => {
   if (path[path.lastIndexOf("/") + 1] !== "[") return path
   const segments = path.split("/").slice(0, -2)
-  while (isProvider(DrawnBy.viewName(segments.at(-1) ?? ""))) segments.pop()
+  while (providerNames.has(DrawnBy.viewName(segments.at(-1) ?? ""))) segments.pop()
   return segments.join("/")
 }
 

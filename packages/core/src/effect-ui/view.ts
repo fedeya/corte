@@ -1,15 +1,7 @@
 // Effect UI operations shared by the video and spatial vocabularies.
 export { stateless } from "./stateless.ts"
-export type { Provided } from "./shared.ts"
-export {
-  type DrawnInput,
-  type NonText,
-  type SizedTexture,
-  heldProp,
-  spatialTextures,
-  texturesProp,
-  texturesTag,
-} from "./elements.ts"
+export { type NonText, heldProp, isContent, isSized, inputNode } from "./elements.ts"
+export { Shutter, TimeAt, ShutterOptions } from "./samples.ts"
 export { type SceneTreeError, treeError } from "./errors.ts"
 export { ownerOf } from "./host.ts"
 export { type Drawing, resolveBindings } from "./compiler/inputs.ts"

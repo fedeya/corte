@@ -23,8 +23,8 @@ suite for a film alone. Commit, push or open a pull request only if the user ask
 
 ## Working on corte
 
-This is a Bun workspace. tsdown bundles thirteen private packages into `packages/corte` —
-Runtime, Shapes, Core, Assets, Audio, Effects, Geometry, Motion, Rigging, Speech, editable recipes (Kit), the command (CLI) and the
+This is a Bun workspace. tsdown bundles fourteen private packages into `packages/corte` —
+Runtime, Shapes, Core, Assets, Audio, Effects, Geometry, Motion, Rigging, Space, Speech, editable recipes (Kit), the command (CLI) and the
 Skia renderer. Their workspace names are `@corte/core`, `@corte/effects` and so on.
 The published package is `corte-video` until npm grants `corte`. Its command is `corte`.
 Examples, tests and benchmarks import `corte-video` by name.
@@ -39,6 +39,9 @@ Add a module to its owner's `package.json` and `src/index.ts`, then to `packages
 Add them to [`packages/kit`](packages/kit) and the map. In creative packages, import public modules by path
 (`@corte/core/Sound`). Only Core and Geometry share the private `@corte/shapes` modules.
 Combine contributions to Path, Space, Speech and Transition in `packages/corte/src` only.
+Space owns the 3D component vocabulary and world compiler. Video mounts the world with
+`h.space` and uses the compiler carried by that world. Keep Core independent of `@corte/space`.
+Space uses Core's private view, world and space-engine entry points and Geometry's mesh builder.
 Core uses the file, font, image, media and mesh contracts and lazy loaders from Assets.
 Assets reads OBJ, glTF and GLB files. It shares mesh geometry operations with Space, which
 poses and renders models. Runtime is the only corte package Assets depends on. Keep format
@@ -55,7 +58,7 @@ Put a package's TypeScript tests in its `test/` directory. Site tests sit beside
 components. Use the root `tests/` for checks of repository tooling, examples and contracts
 between packages, and for fixtures and helpers shared across suites. From the root,
 `bun run test` runs everything and `bun run test --project core` runs one Vitest project.
-The project names are `runtime`, `shapes`, `core`, `assets`, `audio`, `effects`, `geometry`, `motion`, `rigging`, `speech`, `kit`,
+The project names are `runtime`, `shapes`, `core`, `assets`, `audio`, `effects`, `geometry`, `motion`, `rigging`, `space`, `speech`, `kit`,
 `cli`, `skia`, `corte`, `docs` and `workspace`.
 
 The API reference is built from the TSDoc, as Effect's is: `scripts/api.ts` runs in

@@ -1,5 +1,5 @@
 import type { Placement } from "@corte/core/Space"
-import { type Plane, placedPlane } from "@corte/core/internal/space-engine"
+import { type Plane, placedPlane, roles } from "@corte/core/internal/space-engine"
 import * as Schema from "effect/Schema"
 import type { Helper } from "./vocabulary.ts"
 
@@ -16,9 +16,7 @@ type Options = { readonly exclude?: ReadonlyArray<Layer> } & (
   | { readonly camera?: Lens; readonly clip?: PlaneInput; readonly mirror?: never }
   | { readonly camera?: never; readonly clip?: never; readonly mirror: PlaneInput | "surface" }
 )
-const plane = (value: PlaneInput): Plane =>
-  value.placements ? placedPlane(value.placements) : value
-const roles = { color: "passColor", depth: "passDepth", normal: "passNormal", mask: "passMask" } as const
+const plane = (value: PlaneInput): Plane => (value.placements ? placedPlane(value.placements) : value)
 export type Role = (typeof roles)[keyof typeof roles]
 interface View {
   readonly name: string
