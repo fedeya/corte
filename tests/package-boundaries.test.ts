@@ -52,7 +52,6 @@ it("shares implementations between direct imports and the published namespaces",
   expect(Camera.MoveOrderError).toBe(Corte.Camera.MoveOrderError)
   expect(Space.view).toBe(Corte.Space.view)
   expect(Space.tags).toBe(Corte.Space.tags)
-  expect(Space.input).toBe(Corte.Space.input)
   expect(Space.sweep).toBe(Corte.Space.sweep)
   for (const name of ["Dither", "Grain", "Posterize", "GradientMap", "Displace", "Holes"] as const) {
     expect(Filters[name]).toBe(Corte.Filters[name])

@@ -144,7 +144,7 @@ export class TextureRangeError extends Schema.TaggedError<TextureRangeError>("co
   { path: Schema.String, codec: Schema.String },
 ) {
   override get message(): string {
-    return `${this.path} is ${this.codec.toUpperCase()}, light brighter than white a texture would clip: give it to the source's panoramas to light a world with it, or save it as a PNG to paint with`
+    return `${this.path} is ${this.codec.toUpperCase()}, light brighter than white a texture would clip: give it to a sky as its panorama to light a world with it, or save it as a PNG to paint with`
   }
 }
 

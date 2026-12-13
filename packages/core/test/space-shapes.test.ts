@@ -1,6 +1,6 @@
 import { expect, it } from "@effect/vitest"
 import { Effect, Layer, Result, Schema } from "effect"
-import { Deform, Film, GoogleFonts, Space, Video, VideoUI } from "corte-video"
+import { Assets, Deform, Film, GoogleFonts, Space, Video, VideoUI } from "corte-video"
 import { Inter, google, services, skiaOver, withCache } from "../../../tests/support.ts"
 import { spaceReady } from "../../../tests/space-support.ts"
 import * as Inspect from "../src/render/inspect.ts"
@@ -169,7 +169,7 @@ it.effect.skipIf(!spaceReady)("loads one Google face for 2D and 3D, revises the 
 )
 
 function contracts() {
-  const jacket = Space.image("cover.png")
+  const jacket = Assets.image("Cover", "cover.png")
   Space.tags.box.material({ texture: jacket })
   // @ts-expect-error A mesh needs a model value.
   Space.tags.mesh("unknown")

@@ -84,36 +84,33 @@ export const cream = "#FFF4E8"
 export const magenta = "#FF00DC"
 
 /** The vane on the windmill's tail, painted with the maker's name. */
-export const Vane = (h: Video.H) =>
-  Video.texture(
-    { width: 512, height: 256 },
-    h.group
-      .overlap({ padding: 10 })
-      .style({ fill: "#C8C0AE" })
-      .children(
-        h.group
-          .geometry(full)
-          .column({ align: "center", justify: "center", gap: 14, padding: { top: 30 } })
-          .style({ stroke: { paint: "#8E2A1F", width: 6 } })
-          .children(
-            h.label.style({ fontSize: 88, fill: "#9B2B20", font: Bungee }).children("TURBINA"),
-            h.label.style({ fontSize: 24, fill: "#5C4A3A", font: Inter, letterSpacing: 6 }).children("AYACUCHO · 1931"),
-          ),
-      ),
-  )
+export const vane = Video.texture(
+  { width: 512, height: 256 },
+  Video.tags.group
+    .overlap({ padding: 10 })
+    .style({ fill: "#C8C0AE" })
+    .children(
+      Video.tags.group
+        .geometry(full)
+        .column({ align: "center", justify: "center", gap: 14, padding: { top: 30 } })
+        .style({ stroke: { paint: "#8E2A1F", width: 6 } })
+        .children(
+          Video.tags.label.style({ fontSize: 88, fill: "#9B2B20", font: Bungee }).children("TURBINA"),
+          Video.tags.label
+            .style({ fontSize: 24, fill: "#5C4A3A", font: Inter, letterSpacing: 6 })
+            .children("AYACUCHO · 1931"),
+        ),
+    ),
+)
 
-/**
- * A world of the pampa, with the textures its frame paints: Spot's skin, the vane, and any screens.
- * It fills what holds it, or stands in `box`, as a screen in the picture does.
- */
+/** A world of the pampa. It fills what holds it, or stands in `box`, as a screen in the picture does. */
 export const PampaView = <R, Clock extends boolean>(
   h: Video.H,
-  world: Space.Picture<"skin" | "vane", R, Clock>,
-  textures: { readonly skin: Video.Texture },
+  world: Space.Picture<R, Clock>,
   box?: typeof frameBox,
 ) =>
   h
-    .space(world, { vane: Vane(h), ...textures })
+    .space(world)
     .geometry(box === undefined ? full : { at: { x: box.x, y: box.y }, width: box.width, height: box.height })
 
 /** `content` seen through the trip: drawn first to a texture, then bent by `Viaje`. */

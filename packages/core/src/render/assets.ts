@@ -167,7 +167,7 @@ export class FaceNotFoundError extends Schema.TaggedError<FaceNotFoundError>("co
 }
 
 /**
- * A declared image isn't a PNG, JPEG, WebP, GIF or SVG.
+ * A declared image isn't a PNG, JPEG, WebP, GIF or SVG, nor an HDR or EXR panorama.
  *
  * @category errors
  */
@@ -176,7 +176,31 @@ export class NotAnImageError extends Schema.TaggedError<NotAnImageError>("corte/
   { asset: Schema.String, path: Schema.String },
 ) {
   override get message(): string {
-    return `Image "${this.asset}" must be a PNG, JPEG, WebP, GIF or SVG: ${this.path}`
+    return `Image "${this.asset}" must be a PNG, JPEG, WebP, GIF or SVG, or an HDR or EXR panorama for a 3D sky: ${this.path}`
+  }
+}
+
+/**
+ * A declared image was used where its format can't go. `use` is where: drawn flat by `h.image`
+ * (`image`), laid on a 3D surface (`texture`, `normalMap`), or all round a 3D world (`panorama`).
+ * An HDR or an EXR holds light brighter than white, which only a sky's panorama keeps. An SVG has
+ * no pixels of its own for a surface or a sky.
+ *
+ * @category errors
+ */
+export class ImageUseError extends Schema.TaggedError<ImageUseError>("corte/Assets/ImageUseError")("ImageUseError", {
+  asset: Schema.String,
+  type: Schema.Literals(["image/svg+xml", "image/vnd.radiance", "image/x-exr"]),
+  use: Schema.Literals(["image", "texture", "normalMap", "panorama"]),
+}) {
+  override get message(): string {
+    if (this.type === "image/svg+xml") {
+      return `Image "${this.asset}" is an SVG, which has no pixels of its own for a 3D ${this.use === "panorama" ? "sky" : "surface"}: draw it with h.image inside Video.texture({ width, height }, …) and paint the surface with that, or export it as a PNG`
+    }
+    const format = this.type === "image/x-exr" ? "EXR" : "HDR"
+    return this.use === "image"
+      ? `Image "${this.asset}" is an ${format}, light for a 3D sky that h.image can't draw: give it to a world's sky as its panorama, or export it as a PNG`
+      : `Image "${this.asset}" is an ${format}, which holds light brighter than white and would clip as a ${this.use === "normalMap" ? "normal map" : "texture"}: give it to a world's sky as its panorama, or export it as a PNG`
   }
 }
 
@@ -352,6 +376,7 @@ export class AssetError extends Schema.TaggedError<AssetError>("corte/Assets/Ass
     FaceNotFoundError,
     CacheUnwritableError,
     NotAnImageError,
+    ImageUseError,
     UnsupportedSvgError,
     NotAFileError,
     InvalidAssetNameError,
@@ -453,6 +478,10 @@ export const isImageFile = Schema.is(ImageFile)
  * you draw is halfway through a shot. Its name uses letters, digits, `_` and `-`. Within a film,
  * one name identifies one file and one SVG font list. Give two versions of the same logo
  * different names. A conflict fails with `UndeclaredAssetError`.
+ *
+ * The same value paints a 3D surface, as a material's `texture` or `normalMap`, and an HDR or
+ * an EXR, light brighter than white, is a 3D sky's panorama. A format where it can't go fails
+ * with `ImageUseError`, which says where it goes: an SVG on a surface, an HDR drawn flat.
  *
  * ```ts
  * import { Assets, Film, Video } from "corte-video"
@@ -684,7 +713,15 @@ export interface Font {
  *
  * @category models
  */
-export type ImageType = RasterType | "image/svg+xml"
+export type ImageType = RasterType | "image/svg+xml" | LightType
+
+/**
+ * The formats of a picture of light, brighter than white where the place was: a Radiance HDR or
+ * an OpenEXR, by MIME type.
+ *
+ * @category models
+ */
+export type LightType = "image/vnd.radiance" | "image/x-exr"
 
 /**
  * The formats of an image made of pixels, by MIME type.
@@ -700,7 +737,7 @@ export type RasterType = "image/png" | "image/jpeg" | "image/webp" | "image/gif"
  *
  * @category models
  */
-export type Image = RasterImage | VectorImage
+export type Image = RasterImage | VectorImage | LightImage
 
 interface ImageFields {
   readonly id: AssetId
@@ -718,6 +755,16 @@ interface ImageFields {
  */
 export interface RasterImage extends ImageFields {
   readonly type: RasterType
+}
+
+/**
+ * A picture of light: an HDR or an EXR, as HDRI sites give panoramas. A 3D world's sky reads its
+ * file. It holds no bytes here, as no flat element draws it.
+ *
+ * @category models
+ */
+export interface LightImage extends Omit<ImageFields, "bytes"> {
+  readonly type: LightType
 }
 
 const VectorImageTypeId = Symbol.for("corte-video/Assets/VectorImage")
@@ -855,7 +902,7 @@ export class Assets extends Context.Service<Assets, Loaded>()("corte-video/Asset
 
 const decodeAssetId = Schema.decodeUnknownEffect(AssetId)
 
-const imageType = (bytes: Uint8Array): RasterType | undefined => {
+const imageType = (bytes: Uint8Array): RasterType | LightType | undefined => {
   const starts = (...signature: ReadonlyArray<number>) => signature.every((byte, index) => bytes[index] === byte)
   const ascii = (at: number, text: string) =>
     new TextEncoder().encode(text).every((byte, index) => bytes[at + index] === byte)
@@ -863,8 +910,48 @@ const imageType = (bytes: Uint8Array): RasterType | undefined => {
   if (starts(0xff, 0xd8, 0xff)) return "image/jpeg"
   if (ascii(0, "GIF87a") || ascii(0, "GIF89a")) return "image/gif"
   if (ascii(0, "RIFF") && ascii(8, "WEBP")) return "image/webp"
+  if (ascii(0, "#?RADIANCE") || ascii(0, "#?RGBE")) return "image/vnd.radiance"
+  if (starts(0x76, 0x2f, 0x31, 0x01)) return "image/x-exr"
   return undefined
 }
+
+// A Radiance picture's size is the line after its header's blank one, its rows first as
+// FFmpeg reads them: "-Y 1024 +X 2048".
+const radianceSize = (bytes: Uint8Array) => {
+  const head = new TextDecoder("latin1").decode(bytes.subarray(0, 4096))
+  const found = /\n\n[-+]Y (\d+) [-+]X (\d+)\n/.exec(head)
+  return found === null ? undefined : { width: Number(found[2]), height: Number(found[1]) }
+}
+// An OpenEXR's header is a list of attributes, each a name, a type and a size before its value.
+// Its `dataWindow` holds the corners of the pixels it has, both included.
+const exrSize = (bytes: Uint8Array) => {
+  const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength)
+  const text = (at: number) => {
+    const end = bytes.indexOf(0, at)
+    return end < 0 ? undefined : { value: new TextDecoder("latin1").decode(bytes.subarray(at, end)), next: end + 1 }
+  }
+  let at = 8
+  while (at < bytes.length) {
+    const name = text(at)
+    if (name === undefined || name.value === "") return undefined
+    const type = text(name.next)
+    if (type === undefined || type.next + 4 > bytes.length) return undefined
+    const size = view.getInt32(type.next, true)
+    const value = type.next + 4
+    if (name.value === "dataWindow" && type.value === "box2i" && value + 16 <= bytes.length) {
+      const [left, top, right, bottom] = [0, 4, 8, 12].map((offset) => view.getInt32(value + offset, true))
+      if (left === undefined || top === undefined || right === undefined || bottom === undefined) return undefined
+      return { width: right - left + 1, height: bottom - top + 1 }
+    }
+    at = value + size
+  }
+  return undefined
+}
+const lightSize = (bytes: Uint8Array, type: LightType) => {
+  const size = type === "image/x-exr" ? exrSize(bytes) : radianceSize(bytes)
+  return size !== undefined && size.width > 0 && size.height > 0 ? size : undefined
+}
+const isLight = (type: ImageType): type is LightType => type === "image/vnd.radiance" || type === "image/x-exr"
 
 const fail = (reason: AssetError["reason"]) => Effect.fail(new AssetError({ reason }))
 
@@ -1546,6 +1633,12 @@ const loadAll = Effect.fn("Assets.load")(function* <R, E>(options: Options<Sourc
       images.set(id, image)
       return
     }
+    if (isLight(type)) {
+      const size = lightSize(bytes, type)
+      if (size === undefined) return yield* notAnImage
+      images.set(id, { id, ...Files.location(handle.file), type, ...size })
+      return
+    }
     const { width, height } = yield* Effect.try({ try: () => imageSize(bytes), catch: () => notAnImage })
     images.set(id, { id, ...Files.location(handle.file), type, width, height, bytes })
   })
@@ -1635,7 +1728,10 @@ const loadAll = Effect.fn("Assets.load")(function* <R, E>(options: Options<Sourc
   // Two frames may ask for distinct values naming the same file at once. Reserve
   // the name before the first read, then share that read for the life of this film.
   const opening = new Map<string, Effect.Effect<void, AssetError>>()
-  const open = Effect.fnUntraced(function* (file: ImageFile | VideoFile) {
+  // An image goes where its format can: light to a sky, pixels to a surface or the frame, and
+  // vectors to the frame.
+  type ImageUse = ImageUseError["use"]
+  const open = Effect.fnUntraced(function* (file: ImageFile | VideoFile, use: ImageUse = "image") {
     const kind = ImageFileTypeId in file ? "image" : "video"
     const other = kind === "image" ? "video" : "image"
     let ready = opening.get(file.name)
@@ -1651,7 +1747,13 @@ const loadAll = Effect.fn("Assets.load")(function* <R, E>(options: Options<Sourc
     if (!held.has(file.name)) {
       return yield* fail(new AssetNameTakenError({ key: file.name, first: other, second: kind }))
     }
-    yield* heldIn({ images, videos }, file)
+    const found = yield* heldIn({ images, videos }, file)
+    if ("seconds" in found) return
+    const { type } = found
+    const fits = isLight(type) ? use === "panorama" : type !== "image/svg+xml" || use === "image"
+    if (!fits && (isLight(type) || type === "image/svg+xml")) {
+      return yield* fail(new ImageUseError({ asset: file.name, type, use }))
+    }
   })
   const use: Sources.Use = Sources.memoize((made: Sources.Bound): ReturnType<Sources.Use> => {
     if (isResource(made)) {
@@ -1663,7 +1765,12 @@ const loadAll = Effect.fn("Assets.load")(function* <R, E>(options: Options<Sourc
           }),
         )
       }
-      return spatial.accept(made).pipe(Effect.provide(context))
+      // A picture read from a file is the film's image of that name, as one drawn flat is.
+      const accepted = spatial.accept(made).pipe(Effect.provide(context))
+      const { data } = made
+      return data.kind !== "field" && data.kind !== "mesh" && ImageFileTypeId in data.value
+        ? Effect.andThen(open(data.value, data.kind), accepted)
+        : accepted
     }
     if (ImageFileTypeId in made || VideoFileTypeId in made) return open(made)
     if (SoundFileTypeId in made) return readSound(made).pipe(Effect.provide(context))

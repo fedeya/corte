@@ -1,11 +1,12 @@
 import { expect, it } from "@effect/vitest"
 import { Effect, Schema } from "effect"
-import { Space, Video, VideoUI } from "corte-video"
+import { Assets, Space, Video, VideoUI } from "corte-video"
+import * as Inspect from "../src/render/inspect.ts"
+import * as Metrics from "../src/text/metrics.ts"
 import { services } from "../../../tests/support.ts"
 
 const lens = Space.sphere()
 const board = Space.plane()
-const sign = Space.input("sign")
 const camera: Space.Camera = { position: [0, 2, 8], projection: { kind: "perspective", fov: 40 } }
 const Lens = (h: Space.H) => h.mesh(lens).material({ color: "#FFBB00" }).material({ emission: 3 })
 const Swivel = Space.view({
@@ -42,8 +43,10 @@ const Lighthouse = Space.view({
       }),
     ),
 })
+// The harbor's sign is whatever its caller draws, at the size the board shows it.
 const Harbor = Space.view({
   name: "Harbor",
+  slots: ["sign"],
   view: (h) =>
     h.world
       .camera(camera)
@@ -51,14 +54,14 @@ const Harbor = Space.view({
       .children(
         Lighthouse(h, { key: "west", props: { x: -3 } }),
         Lighthouse(h, { key: "east", props: { x: 3 } }),
-        h.mesh(board).material({ texture: sign, unlit: true }),
+        h.mesh(board).material({ texture: Video.texture({ width: 64, height: 32 }, h.slots.sign), unlit: true }),
       ),
 })
 const Shot = Video.view({
   name: "Shot",
   props: Schema.Struct({ samples: Schema.Finite }),
   view: (h) => {
-    const screen = h.space(Harbor(h, {}), { sign: Video.texture({ width: 64, height: 32 }, h.label.children("PORT")) })
+    const screen = h.space(Harbor(h, { slots: { sign: h.label.children("PORT") } }))
     return h.props.samples === 1 ? screen : screen.shutter({ samples: h.props.samples, open: 1 })
   },
 })
@@ -103,7 +106,7 @@ it.effect("keeps the same clock across keyed spatial components and outlets on a
   Effect.gen(function* () {
     const screen = yield* draw(1)
     expect(screen.source).toBe("corte/Space")
-    expect(screen.inputs?.[0]).toMatchObject({ name: "sign", width: 64, height: 32 })
+    expect(screen.inputs).toMatchObject([{ name: "drawing/0", width: 64, height: 32 }])
     const a = screen.params
     const b = (yield* draw(0)).params
     const again = (yield* draw(1)).params
@@ -137,8 +140,15 @@ it.effect("keeps the same clock across keyed spatial components and outlets on a
 )
 it.effect("samples moving worlds inside a cut before turning them into pixels", () =>
   Effect.gen(function* () {
-    const { exposures } = yield* Schema.decodeUnknownEffect(Space.Exposures)((yield* draw(0, 2)).params)
+    const screen = yield* draw(0, 2)
+    const { exposures } = yield* Schema.decodeUnknownEffect(Space.Exposures)(screen.params)
     expect(exposures).toHaveLength(2)
+    // The sign draws the same at both samples, so it's one texture for both.
+    expect(screen.inputs).toHaveLength(1)
+    expect(exposures.map((world) => world.things[2])).toMatchObject([
+      { texture: "drawing/0" },
+      { texture: "drawing/0" },
+    ])
     for (const [i, w] of exposures.entries()) {
       expect(w.lights?.[0]?.position[2]).toBeCloseTo(-2 * Math.sin(((i + 0.5) * 0.025 * Math.PI) / 2), 7)
     }
@@ -184,10 +194,14 @@ it.effect("keeps inline worlds, keyed textures and layout independent across cal
         const panel = (key: string, x: number) =>
           h
             .space(
-              Space.tags.world
-                .camera(camera)
-                .children(Space.tags.group(Space.tags.mesh(board).position([x, 0, 0]).material({ texture: sign }))),
-              { sign: Video.texture({ width: 32, height: 16 }, h.label.children(key)) },
+              Space.tags.world.camera(camera).children(
+                Space.tags.group(
+                  Space.tags
+                    .mesh(board)
+                    .position([x, 0, 0])
+                    .material({ texture: Video.texture({ width: 32, height: 16 }, h.label.children(key)) }),
+                ),
+              ),
             )
             .key(key)
             .geometry({ width: 80, height: 60 })
@@ -209,10 +223,10 @@ it.effect("keeps inline worlds, keyed textures and layout independent across cal
         resolution: 0.5,
         params: {
           things: [
-            { things: [{ mesh: expect.stringMatching(/^mesh\//), texture: "sign", position: [2 * i - 1, 0, 0] }] },
+            { things: [{ mesh: expect.stringMatching(/^mesh\//), texture: "drawing/0", position: [2 * i - 1, 0, 0] }] },
           ],
         },
-        inputs: [{ name: "sign", width: 32, height: 16 }],
+        inputs: [{ name: "drawing/0", width: 32, height: 16, children: [{ _tag: "Text", text: key }] }],
       })
     }
   }).pipe(Effect.provide(services)),
@@ -224,7 +238,7 @@ it.effect("keeps a moving world's shutter when a layout helper wraps the drawing
       name: "WrappedHarbor",
       view: (h) =>
         h
-          .space(Harbor(h, {}), { sign: h.rect })
+          .space(Harbor(h, { slots: { sign: h.label.children("PORT") } }))
           .geometry({ width: 100, height: 80 })
           .forward((node) => h.group(node))
           .shutter({ samples: 2, open: 1 }),
@@ -248,7 +262,7 @@ it.effect("uses a spatial world as a texture for repeated video drawings", () =>
             { x: 20, y: 20 },
             { x: 60, y: 20 },
           ])
-          .children(h.space(Harbor(h, {}), { sign: h.rect }).geometry({ width: 40, height: 40 })),
+          .children(h.space(Harbor(h, { slots: { sign: h.rect } })).geometry({ width: 40, height: 40 })),
     })
     const { scene } = yield* VideoUI.prerender(Copies, {}, viewport, {
       shared: [[Video.Time, Video.makeNow({ age: 1, fps: 10, length: "4 seconds" })]],
@@ -260,34 +274,271 @@ it.effect("uses a spatial world as a texture for repeated video drawings", () =>
         { x: 60, y: 20 },
       ],
       inputs: [
-        { children: [{ _tag: "Pixels", source: "corte/Space", width: 40, height: 40, inputs: [{ name: "sign" }] }] },
+        {
+          children: [{ _tag: "Pixels", source: "corte/Space", width: 40, height: 40, inputs: [{ name: "drawing/0" }] }],
+        },
       ],
     })
   }).pipe(Effect.provide(services)),
 )
 
-it.effect("checks computed drawing names and roles at capture and forgets replaced textures", () =>
+const inline = (name: string, parts: (h: Video.H) => ReadonlyArray<Space.Content<Video.Timed>>) =>
+  Video.view({ name, view: (h) => h.space(Space.tags.world.camera(camera).children(...parts(h))) })
+const captured = Effect.fnUntraced(function* (view: ReturnType<typeof inline>) {
+  const { scene } = yield* VideoUI.prerender(view, {}, viewport, {
+    shared: [[Video.Time, Video.makeNow({ age: 1, fps: 10, length: "4 seconds" })]],
+  })
+  const screen = scene.root.children[0]
+  if (screen?._tag !== "Pixels") return yield* Effect.die("Expected a world")
+  const world = yield* Schema.decodeUnknownEffect(Space.World)(screen.params)
+  return { scene, inputs: screen.inputs ?? [], things: world.things }
+})
+const panel = Space.tags.plane
+
+it.effect("draws once a drawing that paints several surfaces, and apart what differs", () =>
   Effect.gen(function* () {
-    const show = (name: string) =>
-      Video.view({
-        name: "Screen",
-        view: (h) => {
-          const panel = Space.tags.plane.material({ texture: Space.input(name, { dynamic: true }) })
-          const bump = Space.tags.box.material({ normalMap: Space.input("relief") })
-          return h.space(Space.tags.world.camera(camera).children(panel, bump), { relief: h.rect, screen: h.rect })
-        },
-      })
-    yield* VideoUI.prerender(show("screen"), {}, viewport)
-    const missing = yield* Effect.flip(VideoUI.prerender(show("other"), {}, viewport))
-    expect(missing.message).toContain('Supply drawing "other"')
-    const conflict = yield* Effect.flip(VideoUI.prerender(show("relief"), {}, viewport))
-    expect(conflict.message).toContain("both colors and normals")
-    const poster = Space.tags.plane.material({ texture: sign }).material({ texture: Space.image("poster.png") })
-    const Still = Video.view({ name: "Poster", view: (h) => h.space(Space.tags.world.camera(camera).children(poster)) })
-    const { scene } = yield* VideoUI.prerender(Still, {}, viewport)
-    const captured = JSON.stringify(scene)
-    expect(captured).not.toContain("poster.png")
-    expect(captured).not.toContain('"sign"')
-    expect(captured).toContain("texture/")
+    const shared = yield* captured(
+      inline("Shared", (h) => {
+        const logo = Video.texture({ width: 32, height: 16 }, h.label.children("A"))
+        return [
+          panel.material({ texture: logo }),
+          panel.material({ texture: logo }),
+          // Made apart, and the same picture.
+          panel.material({ texture: Video.texture({ width: 32, height: 16 }, h.label.children("A")) }),
+          // Another picture, and the same one at another size.
+          panel.material({ texture: Video.texture({ width: 32, height: 16 }, h.label.children("B")) }),
+          panel.material({ texture: Video.texture({ width: 64, height: 16 }, h.label.children("A")) }),
+        ]
+      }),
+    )
+    expect(shared.inputs.map(({ name, width }) => [name, width])).toEqual([
+      ["drawing/0", 32],
+      ["drawing/1", 32],
+      ["drawing/2", 64],
+    ])
+    expect(shared.things.map((thing) => "texture" in thing && thing.texture)).toEqual([
+      "drawing/0",
+      "drawing/0",
+      "drawing/0",
+      "drawing/1",
+      "drawing/2",
+    ])
+  }).pipe(Effect.provide(services)),
+)
+
+it.effect("gives colors, normals and square texels each a texture of their own", () =>
+  Effect.gen(function* () {
+    const { inputs, things } = yield* captured(
+      inline("Roles", (h) => {
+        const relief = Video.texture({ width: 8, height: 8 }, h.rect)
+        return [
+          panel.material({ texture: relief, normalMap: relief }),
+          panel.material({ texture: { source: relief, sampling: "pixelated" } }),
+          panel.material({ texture: { source: relief, sampling: "smooth" } }),
+        ]
+      }),
+    )
+    expect(inputs.map(({ name }) => name)).toEqual(["drawing/0", "drawing/1", "drawing/2/pixelated"])
+    expect(things).toMatchObject([
+      { texture: "drawing/0", normalMap: "drawing/1" },
+      { texture: "drawing/2/pixelated" },
+      { texture: "drawing/0" },
+    ])
+  }).pipe(Effect.provide(services)),
+)
+
+it.effect("paints a mesh's named surfaces and leaves out a picture given as undefined", () =>
+  Effect.gen(function* () {
+    const screen = Space.combine([{ name: "Glass", mesh: board }])
+    const { inputs, things } = yield* captured(
+      inline("Surfaces", (h) => {
+        const program = Video.texture({ width: 16, height: 8 }, h.rect)
+        return [
+          Space.tags
+            .mesh(screen)
+            .material({ texture: undefined, color: "#00FF00" })
+            .materials({ Glass: { texture: program, unlit: true } }),
+        ]
+      }),
+    )
+    expect(inputs).toMatchObject([{ name: "drawing/0", width: 16, height: 8 }])
+    expect(things[0]).toMatchObject({ color: "#00FF00", materials: { Glass: { texture: "drawing/0", unlit: true } } })
+    expect(things[0]).not.toHaveProperty("texture")
+  }).pipe(Effect.provide(services)),
+)
+
+it.effect("draws what a surface shows at each sample of an exposure, and once when it holds still", () =>
+  Effect.gen(function* () {
+    const Tick = Video.view({
+      name: "Tick",
+      reads: { time: Video.Time },
+      view: (h) => h.label.children(h.reads.time.age.toFixed(3)),
+    })
+    const Screen = Space.view({
+      name: "Screen",
+      slots: ["picture", "still"],
+      reads: { time: Video.Time },
+      view: (h) =>
+        h.world
+          .camera({ ...camera, position: [h.reads.time.age, 2, 8] })
+          .children(
+            h.plane.material({ texture: Video.texture({ width: 32, height: 16 }, h.slots.picture) }),
+            h.plane.material({ texture: Video.texture({ width: 32, height: 16 }, h.slots.still) }),
+          ),
+    })
+    const Exposed = Video.view({
+      name: "Exposed",
+      view: (h) =>
+        h
+          .space(Screen(h, { slots: { picture: Tick(h, {}), still: h.label.children("ON AIR") } }))
+          .shutter({ samples: 2, open: 1 }),
+    })
+    const { scene } = yield* VideoUI.prerender(Exposed, {}, viewport, {
+      shared: [[Video.Time, Video.makeNow({ age: 1, fps: 10, length: "4 seconds" })]],
+    })
+    const screen = scene.root.children[0]
+    if (screen?._tag !== "Pixels") return yield* Effect.die("Expected a world")
+    const { exposures } = yield* Schema.decodeUnknownEffect(Space.Exposures)(screen.params)
+    // The clock is drawn at each sample's moment, a quarter of a frame either side of the frame's.
+    expect(screen.inputs).toMatchObject([
+      { name: "drawing/0", children: [{ text: "0.975" }] },
+      { name: "drawing/1", children: [{ text: "ON AIR" }] },
+      { name: "drawing/2", children: [{ text: "1.025" }] },
+    ])
+    expect(exposures.map((world) => world.things.map((thing) => "texture" in thing && thing.texture))).toEqual([
+      ["drawing/0", "drawing/1"],
+      ["drawing/2", "drawing/1"],
+    ])
+  }).pipe(Effect.provide(services)),
+)
+
+it.effect("keeps only the picture a surface ends with, and an image file by its name", () =>
+  Effect.gen(function* () {
+    const Poster = Assets.image("Poster", "poster.png")
+    const { scene, inputs, things } = yield* captured(
+      inline("Poster", (h) => [
+        panel.material({ texture: Video.texture({ width: 8, height: 8 }, h.rect) }).material({ texture: Poster }),
+        panel.material({ texture: { source: Poster, sampling: "pixelated" } }),
+      ]),
+    )
+    expect(inputs).toEqual([])
+    expect(things).toMatchObject([{ texture: "texture/image:Poster" }, { texture: "texture/image:Poster/pixelated" }])
+    expect(JSON.stringify(scene)).not.toContain("poster.png")
+  }).pipe(Effect.provide(services)),
+)
+
+it.effect("holds what a tree's surfaces are painted with at its root, through groups, lists and slots", () =>
+  Effect.gen(function* () {
+    const Tick = Video.view({
+      name: "Tick",
+      reads: { time: Video.Time },
+      props: Schema.Struct({ word: Schema.String }),
+      view: (h) => h.label.children(h.props.word + h.reads.time.age),
+    })
+    const Shelf = Space.view({ name: "Shelf", slots: ["goods"], view: (h) => h.group(h.slots.goods) })
+    // Every drawing holds the same component without a key, as two screens in one room do.
+    const show = (h: Video.H, word: string) => Video.texture({ width: 32, height: 16 }, Tick(h, { props: { word } }))
+    const { inputs, things } = yield* captured(
+      inline("Places", (h) => [
+        panel.material({ texture: show(h, "a") }),
+        Space.tags.group(panel.material({ texture: show(h, "b") }), panel.material({ texture: show(h, "c") })),
+        Space.tags.group(panel.material({ texture: show(h, "d") })),
+        ...["e", "f"].map((word) =>
+          Space.tags.group(panel.key("screen").material({ texture: show(h, word) })).key(word),
+        ),
+        Shelf(h, {
+          slots: { goods: [panel.material({ texture: show(h, "g") }), panel.material({ texture: show(h, "h") })] },
+        }),
+      ]),
+    )
+    expect(inputs.map(({ children }) => children)).toMatchObject(
+      ["a", "b", "c", "d", "e", "f", "g", "h"].map((word) => [{ text: word + "1" }]),
+    )
+    expect(JSON.stringify(things).match(/drawing\/\d/g)).toEqual(inputs.map(({ name }) => name))
+  }).pipe(Effect.provide(services)),
+)
+
+it.effect("asks two painted inline worlds in one view for a key each", () =>
+  Effect.gen(function* () {
+    const room = (h: Video.H, word: string) =>
+      h.space(
+        Space.tags.world
+          .camera(camera)
+          .children(panel.material({ texture: Video.texture({ width: 32, height: 16 }, h.label.children(word)) })),
+      )
+    const Twins = Video.view({ name: "Twins", view: (h) => h.group(room(h, "a"), room(h, "b")) })
+    const failed = yield* VideoUI.prerender(Twins, {}, viewport).pipe(Effect.flip)
+    expect(failed.message).toContain(
+      "/Twins renders two children at PaintedSpace[]. A child without a key must be the only PaintedSpace where it is rendered: give each PaintedSpace its own `key`",
+    )
+    const Keyed = Video.view({ name: "Keyed", view: (h) => h.group(room(h, "a").key("a"), room(h, "b").key("b")) })
+    const { scene } = yield* VideoUI.prerender(Keyed, {}, viewport)
+    expect(scene.root.children).toMatchObject([
+      { inputs: [{ children: [{ text: "a" }] }] },
+      { inputs: [{ children: [{ text: "b" }] }] },
+    ])
+  }).pipe(Effect.provide(services)),
+)
+
+it.effect("paints several surfaces with one drawing of a slot, and asks for one when there are two", () =>
+  Effect.gen(function* () {
+    const Wall = Space.view({
+      name: "Wall",
+      slots: ["picture"],
+      view: (h) => {
+        const program = Video.texture({ width: 32, height: 16 }, h.slots.picture)
+        return h.world
+          .camera(camera)
+          .children(
+            h.plane.material({ texture: program }),
+            h.group(h.plane.material({ texture: program, normalMap: program })),
+          )
+      },
+    })
+    const Shown = Video.view({ name: "Shown", view: (h) => h.space(Wall(h, { slots: { picture: h.rect } })) })
+    const { scene } = yield* VideoUI.prerender(Shown, {}, viewport)
+    expect(scene.root.children[0]).toMatchObject({
+      inputs: [{ name: "drawing/0" }, { name: "drawing/1" }],
+      params: { things: [{ texture: "drawing/0" }, { things: [{ texture: "drawing/0", normalMap: "drawing/1" }] }] },
+    })
+
+    const Twice = Space.view({
+      name: "Twice",
+      slots: ["picture"],
+      view: (h) =>
+        h.world
+          .camera(camera)
+          .children(
+            h.plane.material({ texture: Video.texture({ width: 32, height: 16 }, h.slots.picture) }),
+            h.plane.material({ texture: Video.texture({ width: 32, height: 16 }, h.slots.picture) }),
+          ),
+    })
+    const Failing = Video.view({ name: "Failing", view: (h) => h.space(Twice(h, { slots: { picture: h.rect } })) })
+    const failed = yield* VideoUI.prerender(Failing, {}, viewport).pipe(Effect.flip)
+    expect(failed.message).toBe(
+      'Twice (/Failing/Twice[]) failed in view: The slot "picture" is placed in two drawings. A slot is placed once: make one drawing of it with Video.texture and paint each surface with that drawing.',
+    )
+  }).pipe(Effect.provide(services)),
+)
+
+it.effect("says where each drawing shows, for a frame read as text", () =>
+  Effect.gen(function* () {
+    const screen = Space.combine([{ name: "Glass", mesh: board }])
+    const { scene } = yield* captured(
+      inline("Read", (h) => {
+        const program = Video.texture({ width: 16, height: 8 }, h.label.children("ON AIR"))
+        return [
+          panel.material({ texture: program }),
+          Space.tags.group(Space.tags.mesh(screen).materials({ Glass: { texture: program, normalMap: program } })),
+        ]
+      }),
+    )
+    const laid = Inspect.layout(scene, Metrics.empty(), new Map())
+    expect(laid.find((node) => node.kind === "Pixels")?.drawings).toEqual([
+      { name: "drawing/0", width: 16, height: 8, on: ["things[0]", "things[1].things[0].materials.Glass"] },
+      { name: "drawing/1", width: 16, height: 8, on: ["things[1].things[0].materials.Glass"] },
+    ])
+    // What a drawing draws is laid out in its own pixels, after the world it's in.
+    expect(laid.filter((node) => node.texture?.name === "drawing/0").map((node) => node.kind)).toContain("Text")
   }).pipe(Effect.provide(services)),
 )

@@ -883,7 +883,8 @@ export const make = Effect.fnUntraced(function* (drawnOn: string, options: Optio
           for (const id of needs.images) {
             if (digests.images.has(id)) continue
             const image = assets.images.get(Scene.AssetId.make(id))
-            if (image === undefined) continue
+            // A picture of light is read by a 3D sky from its file, not drawn from here.
+            if (image === undefined || !("bytes" in image)) continue
             const parts = [encoder.encode(image.type), image.bytes]
             if (image.type === "image/svg+xml") {
               for (const font of image.fonts) parts.push(encoder.encode(font.name), font.bytes)

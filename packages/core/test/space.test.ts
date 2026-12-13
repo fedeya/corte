@@ -1,10 +1,11 @@
 import { source as spaceSource } from "../src/internal/space-source.ts"
 import { expect, it } from "@effect/vitest"
-import { Effect } from "effect"
-import { Filters, Scene, Space, Video, VideoUI } from "corte-video"
+import { Effect, FileSystem, Path } from "effect"
+import { Assets, Filters, Scene, Space, Video, VideoUI } from "corte-video"
 import { meshes } from "../../../tests/space-meshes.ts"
 import { fonts, skia, services } from "../../../tests/support.ts"
 import { spaceReady, shutter as sampleWorlds } from "../../../tests/space-support.ts"
+import { encode } from "../src/internal/png.ts"
 import { PrepareId, Using, UseId } from "../src/internal/sources.ts"
 
 const World = spaceSource("World", { meshes })
@@ -225,16 +226,9 @@ it.effect.skipIf(!spaceReady)("draws a world in a frame through a rasterizer, un
   }).pipe(Effect.provide(services)),
 )
 
-it.effect.skipIf(!spaceReady)("draws a named video input on a 3D screen at its own size", () =>
+it.effect.skipIf(!spaceReady)("draws a video drawing on a 3D screen at its own size", () =>
   Effect.gen(function* () {
     const screen = Space.combine([{ name: "Glass", mesh: Space.plane({ width: 1.6, height: 1.6 }) }])
-    const world = Space.tags.world.camera(front).children(
-      Space.tags
-        .mesh(screen)
-        .material({ color: "#00FF00" })
-        .materials({ Glass: { color: "#FFFFFF", unlit: true } })
-        .materials({ Glass: { texture: Space.input("program") } }),
-    )
     const Program = Video.view({
       name: "Program",
       reads: { size: Video.Size },
@@ -247,7 +241,15 @@ it.effect.skipIf(!spaceReady)("draws a named video input on a 3D screen at its o
       name: "TelevisionShot",
       view: (h) =>
         h
-          .space(world, { program: Video.texture({ width: 32, height: 16 }, Program(h, {})) })
+          .space(
+            Space.tags.world.camera(front).children(
+              Space.tags
+                .mesh(screen)
+                .material({ color: "#00FF00" })
+                .materials({ Glass: { color: "#FFFFFF", unlit: true } })
+                .materials({ Glass: { texture: Video.texture({ width: 32, height: 16 }, Program(h, {})) } }),
+            ),
+          )
           .style({ resolution: 0.5 }),
     })
     const { look, loaded } = yield* skia(fonts)
@@ -260,6 +262,62 @@ it.effect.skipIf(!spaceReady)("draws a named video input on a 3D screen at its o
     expect(g).toBeLessThan(10)
     expect(b).toBeLessThan(10)
   }).pipe(Effect.provide(services)),
+)
+
+it.effect.skipIf(!spaceReady)("paints a surface with a film's image or a drawing, smooth or in square texels", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem
+      const path = yield* Path.Path
+      const directory = yield* fs.makeTempDirectoryScoped({ prefix: "corte-space-" })
+      const file = path.join(directory, "halves.png")
+      // Two texels: red on the left, blue on the right.
+      yield* fs.writeFile(file, encode({ width: 2, height: 1, rgba: Uint8Array.of(255, 0, 0, 255, 0, 0, 255, 255) }))
+      const Halves = Assets.image("Halves", file)
+      const wall = Space.tags.plane.geometry({ width: 2, height: 2 })
+      const shot = (name: string, painted: (h: Video.H) => Space.Content) =>
+        Video.view({ name, view: (h) => h.space(Space.tags.world.camera(front).children(painted(h))) })
+      const drawing = (h: Video.H) =>
+        Video.texture(
+          { width: 2, height: 1 },
+          h.group(
+            h.rect.geometry({ at: { x: 0, y: 0 }, width: 1, height: 1 }).style({ fill: "#FF0000" }),
+            h.rect.geometry({ at: { x: 1, y: 0 }, width: 1, height: 1 }).style({ fill: "#0000FF" }),
+          ),
+        )
+      const { look, loaded } = yield* skia(fonts)
+      const middle = Effect.fnUntraced(function* (view: ReturnType<typeof shot>) {
+        const { scene } = yield* VideoUI.prerender(view, {}, { width: 80, height: 80 }).pipe(
+          Effect.provideService(Using, loaded[UseId]),
+        )
+        const shown = yield* look(scene)
+        return [shown.at(39, 40), shown.at(41, 40)]
+      })
+      // Smooth, the two texels blend where they meet. In square texels each keeps its own color.
+      const blends = (pixels: ReadonlyArray<ReadonlyArray<number>>) =>
+        pixels.every(([r = 0, , b = 0]) => r > 60 && b > 60)
+      const squares = [
+        [255, 0, 0],
+        [0, 0, 255],
+      ]
+      expect(blends(yield* middle(shot("File", () => wall.material({ texture: Halves, unlit: true }))))).toBe(true)
+      expect(
+        yield* middle(
+          shot("FileSquare", () => wall.material({ texture: { source: Halves, sampling: "pixelated" }, unlit: true })),
+        ),
+      ).toEqual(squares)
+      expect(blends(yield* middle(shot("Drawn", (h) => wall.material({ texture: drawing(h), unlit: true }))))).toBe(
+        true,
+      )
+      expect(
+        yield* middle(
+          shot("DrawnSquare", (h) =>
+            wall.material({ texture: { source: drawing(h), sampling: "pixelated" }, unlit: true }),
+          ),
+        ),
+      ).toEqual(squares)
+    }),
+  ).pipe(Effect.provide(services)),
 )
 
 it.effect.skipIf(!spaceReady)(

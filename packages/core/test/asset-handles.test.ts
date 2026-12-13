@@ -36,6 +36,62 @@ describe("Asset handles", () => {
     }).pipe(Effect.provide(services)),
   )
 
+  it.effect("reads the size of an HDR and of an EXR, light for a 3D sky", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem
+      const path = yield* Path.Path
+      const directory = yield* fs.makeTempDirectoryScoped()
+      const text = (value: string) => [...new TextEncoder().encode(value)]
+      const int = (value: number) => [...new Uint8Array(Int32Array.of(value).buffer)]
+      // A Radiance header names its rows first. An OpenEXR's is a list of attributes, each a name, a
+      // type and a size before its value: its data window holds the corners of its pixels.
+      const hdr = path.join(directory, "sky.hdr")
+      yield* fs.writeFile(
+        hdr,
+        Uint8Array.from([
+          ...text("#?RADIANCE\nFORMAT=32-bit_rle_rgbe\n\n-Y 2 +X 4\n"),
+          ...new Array<number>(32).fill(128),
+        ]),
+      )
+      const exr = path.join(directory, "sky.exr")
+      yield* fs.writeFile(
+        exr,
+        Uint8Array.from([
+          0x76,
+          0x2f,
+          0x31,
+          0x01,
+          2,
+          0,
+          0,
+          0,
+          ...text("compression"),
+          0,
+          ...text("compression"),
+          0,
+          ...int(1),
+          0,
+          ...text("dataWindow"),
+          0,
+          ...text("box2i"),
+          0,
+          ...int(16),
+          ...int(0),
+          ...int(0),
+          ...int(7),
+          ...int(3),
+          0,
+        ]),
+      )
+      const [Hdr, Exr] = [Assets.image("SkyHdr", hdr), Assets.image("SkyExr", exr)]
+      const loaded = yield* Assets.load({ fonts: [Assets.font("Inter", inter)], images: [Hdr, Exr] }, format)
+      const read = Effect.provideService(Assets.Assets, loaded)
+      expect(yield* read(Assets.info(Hdr))).toEqual({ width: 4, height: 2 })
+      expect(yield* read(Assets.info(Exr))).toEqual({ width: 8, height: 4 })
+      expect([...loaded.images.values()].map((image) => image.type)).toEqual(["image/vnd.radiance", "image/x-exr"])
+    }).pipe(Effect.scoped, Effect.provide(services)),
+  )
+
   it.effect("gives a clip tagged to be turned its size as it's drawn, and fails on one with no picture", () =>
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem

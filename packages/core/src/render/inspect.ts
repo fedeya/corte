@@ -30,15 +30,35 @@ interface ShapeSummary {
   readonly font?: string
 }
 
+/** A drawing a world's surfaces are painted with: its input's name, its size, and where it shows. */
+interface DrawingSummary {
+  readonly name: string
+  readonly width: number
+  readonly height: number
+  /** The things it paints, and a model's named surface as `things[0].materials.Glass`. */
+  readonly on: ReadonlyArray<string>
+}
+
 const spatialContents = (node: Scene.Node | undefined) => {
   const world = node === undefined ? undefined : DrawnBy.worlds.get(node)
   if (world === undefined) return {}
   const batches: Array<Count & { at: string }> = []
   const shapes: Array<ShapeSummary> = []
+  const shown = new Map<string, Array<string>>()
+  const paints = (paint: { readonly texture?: string; readonly normalMap?: string }, at: string) => {
+    for (const name of [paint.texture, paint.normalMap]) {
+      if (name === undefined) continue
+      const on = shown.get(name)
+      if (on === undefined) shown.set(name, [at])
+      else if (!on.includes(at)) on.push(at)
+    }
+  }
   const visit = (things: Space.World["things"], path: string, parent: number) => {
     things.forEach((thing, index) => {
       const at = `${path}[${index}]`
       if ("mesh" in thing) {
+        paints(thing, at)
+        for (const [name, surface] of Object.entries(thing.materials ?? {})) paints(surface, `${at}.materials.${name}`)
         const shape = thing.mesh
         if (typeof shape !== "string" && parent > 0) {
           shapes.push({
@@ -64,7 +84,16 @@ const spatialContents = (node: Scene.Node | undefined) => {
     })
   }
   visit(world.things, "things", 1)
-  return { ...(batches.length === 0 ? {} : { spatialBatches: batches }), ...(shapes.length === 0 ? {} : { shapes }) }
+  const inputs = node?._tag === "Pixels" ? (node.inputs ?? []) : []
+  // A surface's drawing has a size of its own, never its box's.
+  const drawings: Array<DrawingSummary> = inputs.flatMap(({ name, width, height }) =>
+    typeof width === "number" && typeof height === "number" ? [{ name, width, height, on: shown.get(name) ?? [] }] : [],
+  )
+  return {
+    ...(batches.length === 0 ? {} : { spatialBatches: batches }),
+    ...(shapes.length === 0 ? {} : { shapes }),
+    ...(drawings.length === 0 ? {} : { drawings }),
+  }
 }
 
 // Spaces, controls and formatting characters can affect shaping without showing a glyph.
@@ -97,6 +126,11 @@ export interface Laid {
   readonly spatialBatches?: ReadonlyArray<Count & { readonly at: string }>
   /** Procedural shapes and solid text in the first spatial sample, before clipping. */
   readonly shapes?: ReadonlyArray<ShapeSummary>
+  /**
+   * The drawings a world's surfaces are painted with in the first spatial sample, each with the
+   * things it shows on. What each draws follows as `r.3:0.1`, the first texture's second node.
+   */
+  readonly drawings?: ReadonlyArray<DrawingSummary>
   /** Paint and stroke geometry before layout, with the same profile and range drawing reads. */
   readonly fill?: Scene.Paint
   readonly stroke?: Scene.Stroke
