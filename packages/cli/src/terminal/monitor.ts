@@ -5,24 +5,15 @@ import * as Effect from "effect/Effect"
 import * as Exit from "effect/Exit"
 import * as Option from "effect/Option"
 import * as Schedule from "effect/Schedule"
-import * as Schema from "effect/Schema"
 import * as Scope from "effect/Scope"
 import * as Stdio from "effect/Stdio"
-import * as Reuse from "@corte/core/internal/reuse"
-import * as Measure from "../measure.ts"
+import type * as Measure from "../measure.ts"
 import type * as Shown from "./shown.ts"
 import * as Screen from "./screen.ts"
 import { Terminal } from "./terminal.ts"
 
-// How a command reports while it works. At a terminal, a footer the terminal's own thread draws
-// (see `terminal.ts`); for a program or an agent, a line at each tenth of the way; and between
-// `corte render --processes` and its parts, a line for each frame that the parent reads.
-
-/** How a render reports: live on a terminal, in lines to a program, or to its parent process. */
-export type Mode = "live" | "lines" | "part"
-
-/** Set by `corte render --processes` on each part it starts, for the part to report to it. */
-export const partVariable = "CORTE_RENDER_PART"
+/** A live terminal footer or lines to a program. */
+export type Mode = "live" | "lines"
 
 const present = (name: string) =>
   Config.option(Config.String(name)).pipe(
@@ -35,11 +26,10 @@ export const detect = Effect.gen(function* () {
   const stdio = yield* Stdio.Stdio
   const term = yield* Config.option(Config.String("TERM")).pipe(Effect.orElseSucceed(() => Option.none<string>()))
   const dumb = Option.exists(term, (each) => each === "dumb")
-  const part = yield* present(partVariable)
   const stderr = yield* stdio.stderrIsTerminal
   const stdout = yield* stdio.stdoutIsTerminal
   const ci = yield* present("CI")
-  const mode: Mode = part ? "part" : stderr && !dumb && !ci ? "live" : "lines"
+  const mode: Mode = stderr && !dumb && !ci ? "live" : "lines"
   return {
     mode,
     /** Whether the answer on stdout is a card: when it's a terminal too. */
@@ -132,8 +122,6 @@ export interface Monitor {
     /** What drawing it was made of, as the spans round its parts measured it. */
     readonly parts?: ReadonlyArray<Measure.Part> | undefined
   }) => Effect.Effect<void>
-  /** A picture of a frame a process drew, without counting it: what a part sends now and then. */
-  readonly picture: (lane: number, picture: Screen.Picture) => Effect.Effect<void>
   /** What it's doing besides drawing frames, or `undefined` once it's drawing them again. */
   readonly phase: (text: string | undefined) => Effect.Effect<void>
   /**
@@ -142,9 +130,6 @@ export interface Monitor {
    */
   readonly begin: Effect.Effect<void>
 }
-
-// How small a picture a part sends its parent, and how often.
-const thumbnail = { width: 96, height: 54, every: 100 } as const
 
 // How big a picture the footer gets: about what its viewfinder shows, two pixels to a cell.
 const shownWidth = 192
@@ -184,7 +169,7 @@ const snapshot = (render: Screen.Render, now: number, shrunk: (picture: Screen.P
 
 /**
  * Runs a render under its monitor: `body` gets the monitor to tell how far it's got, and the
- * monitor shows it, live, in lines, or to the parent process, as `detect` finds.
+ * monitor shows it, live or in lines, as `detect` finds.
  */
 export const watch = <A, E, R>(plan: Plan, body: (monitor: Monitor) => Effect.Effect<A, E, R>) =>
   Effect.gen(function* () {
@@ -233,7 +218,6 @@ export const watch = <A, E, R>(plan: Plan, body: (monitor: Monitor) => Effect.Ef
         yield* terminal.show(snapshot(render, now, shrink))
       })
     let decile = 0
-    let sentAt = 0
     const drawn: Monitor["drawn"] = (frame) =>
       Effect.gen(function* () {
         const now = yield* Clock.currentTimeMillis
@@ -264,27 +248,7 @@ export const watch = <A, E, R>(plan: Plan, body: (monitor: Monitor) => Effect.Ef
         }
         render.stamps.push(now)
         if (render.stamps.length > 240) render.stamps.splice(0, render.stamps.length - 240)
-        if (mode === "part") {
-          // To the parent: the picture now and then, and every frame's colour.
-          if (frame.picture !== undefined && now - sentAt >= thumbnail.every) {
-            sentAt = now
-            yield* Console.error(
-              picturePart(frame.index, Screen.shrink(frame.picture, thumbnail.width, thumbnail.height)),
-            )
-          }
-          yield* Console.error(
-            framePart({
-              index: frame.index,
-              color: color ?? -1,
-              sceneMs: frame.sceneMs ?? 0,
-              rasterMs: frame.rasterMs ?? 0,
-              waitMs,
-              cpuMs,
-              rssMiB,
-              parts: frame.parts ?? [],
-            }),
-          )
-        } else if (mode === "lines") {
+        if (mode === "lines") {
           const finished = Screen.done(render)
           const reached = Math.floor((finished / Math.max(1, render.count)) * 10)
           if (reached > decile || finished === render.count) {
@@ -292,11 +256,6 @@ export const watch = <A, E, R>(plan: Plan, body: (monitor: Monitor) => Effect.Ef
             yield* Console.error(`Drew ${finished}/${render.count} frames · ${reached * 10}%`)
           }
         } else yield* show(false)
-      })
-    const picture: Monitor["picture"] = (index, shown) =>
-      Effect.sync(() => {
-        const lane = render.lanes[index]
-        if (lane !== undefined) lane.picture = shown
       })
     const phase = (text: string | undefined) =>
       Effect.gen(function* () {
@@ -312,7 +271,7 @@ export const watch = <A, E, R>(plan: Plan, body: (monitor: Monitor) => Effect.Ef
         lane.lastCpuMs = cpuNow
       }
     })
-    const monitor: Monitor = { mode, render, drawn, picture, phase, begin }
+    const monitor: Monitor = { mode, render, drawn, phase, begin }
     if (terminal === undefined) return { result: yield* body(monitor), render }
     // Now and then, the speed and the memory, for the sparkline and the numbers.
     const sample = Effect.gen(function* () {
@@ -342,69 +301,3 @@ export const watch = <A, E, R>(plan: Plan, body: (monitor: Monitor) => Effect.Ef
     )
     return { result, render }
   })
-
-// What starts a part's line to its parent: a record separator no frame of text holds.
-const marker = "\u001ecorte "
-
-/** A frame a part drew, by its place among the part's frames, and its average colour. */
-const PartFrame = Schema.TaggedStruct("Frame", {
-  index: Schema.Int,
-  color: Schema.Int,
-  sceneMs: Schema.Finite,
-  rasterMs: Schema.Finite,
-  /** How long the part waited for it, from its last frame or from when it started drawing. */
-  waitMs: Schema.Finite,
-  /** The CPU the part used in that wait, every thread's, and the memory it held when it came. */
-  cpuMs: Schema.Finite,
-  rssMiB: Schema.Finite,
-  /** What drawing it was made of. */
-  parts: Schema.Array(Measure.Part),
-})
-
-/** A small picture of a frame a part drew, opaque RGBA, in Base64 on the wire. */
-const PartPicture = Schema.TaggedStruct("Picture", {
-  index: Schema.Int,
-  width: Schema.Int,
-  height: Schema.Int,
-  rgba: Schema.Uint8ArrayFromBase64,
-})
-
-/** What reusing frames did in a part, which its parent adds up. */
-const PartReused = Schema.TaggedStruct("Reused", { stats: Reuse.Stats })
-
-/** What a part tells its parent, one JSON object a line after the marker. */
-const PartMessage = Schema.fromJsonString(Schema.Union([PartFrame, PartPicture, PartReused]))
-const encodePart = Schema.encodeSync(PartMessage)
-const decodePart = Schema.decodeUnknownOption(PartMessage)
-
-/** A part's line for a frame it drew. */
-export const framePart = (frame: Omit<typeof PartFrame.Type, "_tag">) => marker + encodePart(PartFrame.make(frame))
-
-/** A part's line with a picture of a frame it drew. */
-export const picturePart = (index: number, picture: Screen.Picture) =>
-  marker + encodePart(PartPicture.make({ index, width: picture.width, height: picture.height, rgba: picture.rgba }))
-
-/** A part's line with what reusing frames did in it. */
-export const reusedPart = (stats: Reuse.Stats) => marker + encodePart(PartReused.make({ stats }))
-
-/** A line from a part, read: a frame it drew, a picture of one, what it reused, or anything else it said. */
-export type PartLine =
-  | typeof PartFrame.Type
-  | typeof PartReused.Type
-  | { readonly _tag: "Picture"; readonly index: number; readonly picture: Screen.Picture }
-  | { readonly _tag: "Said"; readonly line: string }
-
-export const readPart = (line: string): PartLine => {
-  if (!line.startsWith(marker)) return { _tag: "Said", line }
-  const message = decodePart(line.slice(marker.length))
-  if (Option.isNone(message)) return { _tag: "Said", line }
-  const read = message.value
-  if (read._tag === "Frame" || read._tag === "Reused") return read
-  return read.rgba.length === read.width * read.height * 4
-    ? {
-        _tag: "Picture",
-        index: read.index,
-        picture: { width: read.width, height: read.height, rgba: read.rgba, transparent: false },
-      }
-    : { _tag: "Said", line }
-}

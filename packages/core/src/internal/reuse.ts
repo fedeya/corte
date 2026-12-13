@@ -116,14 +116,22 @@ export const add = (a: Stats, b: Stats): Stats => ({
 })
 
 /** Frames' or segments' entries after a render, pruned to their limit. */
-export interface Kept {
-  readonly directory: string
-  readonly entries: number
-  readonly bytes: number
-  readonly limit: number
-  /** Entries dropped to stay under the limit, the least recently used first. */
-  readonly evicted: number
-}
+export const Kept = Schema.Struct({
+  directory: Schema.String,
+  entries: Schema.Int,
+  bytes: Schema.Int,
+  limit: Schema.Int,
+  evicted: Schema.Int,
+})
+export type Kept = typeof Kept.Type
+
+export const Incremental = Schema.Struct({
+  stats: Stats,
+  kept: Schema.Struct({ frames: Kept, segments: Kept }),
+  segmented: Schema.optionalKey(
+    Schema.Struct({ segments: Schema.Int, reused: Schema.Int, framesReused: Schema.Int, planMs: Schema.Finite }),
+  ),
+})
 
 export const empty: Stats = {
   hits: 0,
@@ -478,7 +486,7 @@ export type SegmentRead =
 /** Frames and segments reused across renders, and how a rasterizer draws through them. */
 export interface Reuse {
   /** `rasterizer` drawing through the cache: what it draws for a frame is looked up first. */
-  readonly through: (rasterizer: Rasterizer["Service"]) => Rasterizer["Service"]
+  readonly through: (rasterizer: Rasterizer["Service"], hit?: (frame: number) => void) => Rasterizer["Service"]
   /**
    * How a frame drawn from `assets` is keyed, as `through` keys it: what cutting a movie into
    * segments goes by, before any of it is drawn.
@@ -910,7 +918,7 @@ export const make = Effect.fnUntraced(function* (drawnOn: string, options: Optio
         })
     })
 
-  const through = (rasterizer: Rasterizer["Service"]): Rasterizer["Service"] =>
+  const through = (rasterizer: Rasterizer["Service"], hit?: (frame: number) => void): Rasterizer["Service"] =>
     Rasterizer.of({
       prepare: (assets: Loaded) =>
         Effect.gen(function* () {
@@ -1019,6 +1027,7 @@ export const make = Effect.fnUntraced(function* (drawnOn: string, options: Optio
                   const claimed = yield* claim(key)
                   if (claimed._tag === "Shared") {
                     yield* count((s) => ({ ...s, hits: s.hits + 1 }))
+                    hit?.(index)
                     return yield* record({ _tag: "Pixels", rgba: claimed.rgba })
                   }
                   const { flight } = claimed
@@ -1031,6 +1040,7 @@ export const make = Effect.fnUntraced(function* (drawnOn: string, options: Optio
                       ledger.set(key, found.value.calls)
                       yield* Deferred.succeed(flight, Option.some(found.value.rgba))
                       land(key, flight)
+                      hit?.(index)
                       return yield* record({ _tag: "Pixels", rgba: found.value.rgba })
                     }
                     // Drawn, with what its sources and videos give recorded as they're asked for.

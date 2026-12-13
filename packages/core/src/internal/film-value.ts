@@ -263,6 +263,7 @@ const provideLayer = <Props, E, R, ROut, E2, RIn>(
     prepare: (props) =>
       Layer.build(layer).pipe(
         Effect.flatMap((context) => self[Internal.PrepareId](props).pipe(Effect.provide(context))),
+        Effect.map((prepared) => ({ ...prepared, [Internal.BoundId]: true })),
       ),
   })
 

@@ -1,5 +1,8 @@
+import type * as Config from "effect/Config"
 import * as Cause from "effect/Cause"
-import * as Clock from "effect/Clock"
+import * as Engine from "../internal/render-engine.ts"
+import * as Reuse from "../internal/reuse.ts"
+import * as Process from "../internal/render-process.ts"
 import * as Effect from "effect/Effect"
 import * as Exit from "effect/Exit"
 import * as FileSystem from "effect/FileSystem"
@@ -32,7 +35,7 @@ import {
 import { FfmpegUnavailableError } from "../internal/ffmpeg.ts"
 import * as Meter from "../internal/loudness.ts"
 import * as Measure from "../internal/measure.ts"
-import { clearMargin, defaultConcurrency, platformLoudness, select } from "../internal/movie.ts"
+import { clearMargin, Concurrency, defaultConcurrency, platformLoudness, select } from "../internal/movie.ts"
 import * as Rate from "../internal/rate.ts"
 import * as Parts from "../internal/movie-parts.ts"
 import * as Yuv from "../internal/yuv.ts"
@@ -45,6 +48,10 @@ import * as Scene from "../scene.ts"
 import * as Output from "./output.ts"
 import { type DrawError, Rasterizer } from "./rasterizer.ts"
 import * as Soundtrack from "./soundtrack.ts"
+
+export { Concurrency }
+export { open, OpenError, EntryError } from "../internal/render-source.ts"
+export { RenderError } from "../internal/render-process.ts"
 
 export {
   EncoderError,
@@ -300,12 +307,6 @@ export const soundtrack = Effect.fn("Movie.soundtrack")(function* <E>(
 
 // Rendering: a prepared film, through the Rasterizer and the Encoder, to a movie.
 
-/**
- * How many frames are built and rasterized at once. Frames still reach the encoder in order.
- *
- * @category rendering
- */
-export const Concurrency = Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 64 }))
 const decodeConcurrency = Schema.decodeUnknownEffect(Concurrency)
 
 /**
@@ -427,6 +428,14 @@ export const frames = <E>(
  * @category rendering
  */
 export interface RenderOptions extends Selection, Delivery {
+  /** Reuse unchanged encoded stretches and drawn frames. Sound is always mixed afresh.
+   * The renderer supplies its device identity for the cache. */
+  readonly incremental?: boolean | undefined
+  /** Split the selection across this many processes (1–64). Each has its own encoder.
+   * With Movie.open and Skia each can also build scenes in a separate runtime.
+   * A film prepared in memory or bound to services by Film.provide keeps its functions
+   * here. A GIF always uses one process. */
+  readonly processes?: number | undefined
   readonly output: string
   readonly title?: string | undefined
   /** `false` leaves the sound out, for parts whose soundtrack is laid under them when they're joined. */
@@ -434,8 +443,8 @@ export interface RenderOptions extends Selection, Delivery {
   /** H.264 encoder for MP4 output (`libx264` by default). Leave it out for other formats. */
   readonly encoder?: H264Encoder | undefined
   /**
-   * Frames in the works at once, being drawn or encoded: one per core by default, up to 16. A
-   * render in the background, or beside another, takes fewer.
+   * Frames in flight per process. By default the processes share a budget of one frame
+   * per core, up to 16 frames, with at least one frame each.
    */
   readonly concurrency?: number | undefined
 }
@@ -444,7 +453,7 @@ const Thumbnail = Schema.Struct({ width: Schema.Int, height: Schema.Int, rgba: S
 
 /**
  * What a render says as it goes, each a fact: `SoundMixed` once its sound is mixed, when it has
- * any; `Drawn` for each frame, drawn and on its way to its encoder, in no order, the last of them
+ * any; `Drawn` for each completed frame, including reused ones, in no order, the last of them
  * with `done` at `count`; and `Written`, the last, once the movie is there.
  *
  * @category rendering
@@ -452,6 +461,11 @@ const Thumbnail = Schema.Struct({ width: Schema.Int, height: Schema.Int, rgba: S
 export const Progress = Schema.TaggedUnion({
   SoundMixed: {},
   Drawn: {
+    /** Zero-based process among those rendering the selection. */
+    lane: Schema.Int,
+    /** Newly drawn, read from cached pixels or already in an encoded segment. */
+    origin: Process.Origin,
+    worker: Schema.optionalKey(Process.Work),
     /** Its frame in the composition. */
     frame: Film.FrameIndex,
     /** Its place among the frames drawn, from 0, as they play. */
@@ -468,6 +482,12 @@ export const Progress = Schema.TaggedUnion({
     thumbnail: Schema.Option(Thumbnail),
   },
   Written: {
+    /** Number of shares used, capped at the number of frames. */
+    processes: Schema.Int,
+    /** How many runtimes built scenes, including a single runtime for an in-memory film. */
+    sceneProcesses: Schema.Int,
+    /** The cache's work and size after pruning, present for incremental renders. */
+    incremental: Schema.optionalKey(Reuse.Incremental),
     output: Schema.String,
     /** How many frames were in the works at once: `concurrency`, or what was chosen without it. */
     concurrency: Schema.Int,
@@ -492,30 +512,13 @@ export type Progress = typeof Progress.Type
  */
 export type Written = typeof Progress.cases.Written.Type
 
-// A film's cuts for its pieces: each from a second to four long, cut where a shot starts when
-// that leaves it a second. They depend on the film alone, so every machine writes the same movie.
-const piecesOf = (count: number, starts: ReadonlySet<number>, fps: number): ReadonlyArray<number> => {
-  const least = Math.max(1, Math.round(fps))
-  const most = Math.max(2, Math.round(4 * fps))
-  const cuts = [0]
-  let last = 0
-  for (let frame = 1; frame < count; frame++) {
-    const length = frame - last
-    // The end keeps a piece of its own only when it's a second long.
-    if (count - frame < least) break
-    if ((starts.has(frame) && length >= least) || length >= most) {
-      cuts.push(frame)
-      last = frame
-    }
-  }
-  return cuts
-}
-
 /**
  * Renders a prepared composition to a movie, as `Movie.render` does, and says what it does as it
  * goes: running the stream is the render. Its frames are described here and drawn and encoded
  * where the `Rasterizer` records, several pieces of the film at once, each by an FFmpeg of its
- * own, then joined over the sound, mixed once.
+ * own, then joined over the sound, mixed once. The `origin` of a completed frame tells
+ * whether it was drawn, read from cached pixels (`"frame"`) or part of a reused encoded
+ * stretch (`"segment"`).
  *
  * ```ts
  * import { Effect, Stream } from "effect"
@@ -537,110 +540,19 @@ export const streamRender = <E>(
   options: RenderOptions,
 ): Stream.Stream<
   Progress,
-  E | DrawError | EncoderError | Film.FrameError | Schema.SchemaError | PlatformError.PlatformError,
+  | E
+  | DrawError
+  | EncoderError
+  | Film.FrameError
+  | Schema.SchemaError
+  | PlatformError.PlatformError
+  | Process.RenderError
+  | Config.ConfigError
+  | PlatformError.BadArgument,
   Rasterizer | FileSystem.FileSystem | Path.Path | ChildProcessSpawner.ChildProcessSpawner
 > =>
   Stream.unwrap(
-    Effect.gen(function* () {
-      const { output, title, audio = true } = options
-      const { format, encoder = "libx264" } = yield* decodeOutput(output, options.encoder)
-      const parallel = yield* decodeConcurrency(options.concurrency ?? (yield* defaultConcurrency))
-      const loudness = yield* decodeLoudness(options.loudness)
-      const segment = yield* select(prepared, options)
-      const { width, height, fps } = prepared.video
-      if ((format === "mp4" || format === "webm") && (width % 2 !== 0 || height % 2 !== 0)) {
-        return yield* encoderError(new OddDimensionsError({ format, width, height }))
-      }
-      const fs = yield* FileSystem.FileSystem
-      const path = yield* Path.Path
-      const rasterizer = yield* Rasterizer
-      const canvas = yield* rasterizer.prepare(prepared.assets)
-      const startFrame = segment?.startFrame ?? 0
-      const count = segment?.durationInFrames ?? prepared.video.durationInFrames
-      const started = yield* Clock.currentTimeMillis
-      // A GIF's palette comes from all its frames, and a hardware encoder takes few sessions: those
-      // are written whole, as is a film of one piece. The others in pieces, joined over the sound.
-      const starts = new Set(prepared.shots.map((shot) => shot.startFrame - startFrame))
-      const cuts = format === "gif" || encoder !== "libx264" ? [0] : piecesOf(count, starts, fps)
-      const whole = cuts.length === 1
-      const target = path.resolve(output)
-      yield* fs.makeDirectory(path.dirname(target), { recursive: true })
-      // Beside the movie, so the last step is a move: a failed or interrupted render leaves nothing.
-      const staging = yield* fs.makeTempDirectoryScoped({ directory: path.dirname(target), prefix: ".video-" })
-      const mix = { segment, loudness }
-      const audible = audio && format !== "gif"
-      const track = audible && !whole ? yield* Parts.start(prepared, { ...mix, output, directory: staging }) : undefined
-      let sound: string | undefined
-      if (audible && whole) {
-        const wave = yield* Parts.wav(prepared, mix)
-        if (wave !== undefined) {
-          sound = path.join(staging, "soundtrack.wav")
-          yield* fs.writeFile(sound, wave)
-        }
-      }
-      const fileOf = (at: number) =>
-        whole
-          ? path.join(staging, path.basename(target))
-          : path.join(staging, `piece-${String(at).padStart(5, "0")}.${format}`)
-      const pieces = cuts.map((from, at) => ({
-        startFrame: startFrame + from,
-        durationInFrames: (cuts[at + 1] ?? count) - from,
-        file: fileOf(at),
-      }))
-      const [first, ...rest] = pieces
-      if (first === undefined) return yield* Effect.die("a render has at least one piece")
-      const sums = { done: 0, sceneMs: 0, rasterMs: 0, cpuMs: 0 }
-      const recording = yield* Clock.currentTimeMillis
-      const drawn = Encoding.record(prepared, canvas, {
-        format,
-        encoder,
-        pieces: [first, ...rest],
-        concurrency: parallel,
-        ...(whole ? { whole: { soundtrack: sound, title } } : {}),
-      }).pipe(
-        Stream.map((said) => {
-          if (said._tag === "Encoded") {
-            sums.cpuMs += said.timings?.cpuMs ?? 0
-            return Option.none<Progress>()
-          }
-          sums.done += 1
-          sums.sceneMs += said.sceneMs
-          sums.rasterMs += said.rasterMs
-          return Option.some<Progress>(
-            Progress.cases.Drawn.make({
-              frame: said.frame,
-              index: said.frame - startFrame,
-              done: sums.done,
-              count,
-              sceneMs: said.sceneMs,
-              rasterMs: said.rasterMs,
-              color: said.color,
-              thumbnail: said.thumbnail,
-            }),
-          )
-        }),
-        Stream.filter(Option.isSome),
-        Stream.map(({ value }) => value),
-      )
-      const written = Effect.gen(function* () {
-        const encoded = yield* Clock.currentTimeMillis
-        if (whole) yield* fs.rename(first.file, target)
-        else {
-          yield* Parts.join([first.file, ...rest.map(({ file }) => file)], { output, soundtrack: track, title })
-        }
-        return Progress.cases.Written.make({
-          output,
-          concurrency: parallel,
-          wallMs: (yield* Clock.currentTimeMillis) - started,
-          sceneMs: sums.sceneMs,
-          rasterMs: sums.rasterMs,
-          encoder: { cpuMs: sums.cpuMs, wallMs: encoded - recording },
-        })
-      })
-      return Stream.make<Array<Progress>>(
-        ...(track !== undefined || sound !== undefined ? [Progress.cases.SoundMixed.make({})] : []),
-      ).pipe(Stream.concat(drawn), Stream.concat(Stream.fromEffect(written)))
-    }),
+    Effect.map(decodeLoudness(options.loudness), (loudness) => Engine.render(prepared, { ...options, loudness })),
   ).pipe(Stream.withSpan("Movie.streamRender"))
 
 /**
@@ -656,7 +568,7 @@ export const streamRender = <E>(
  *
  * declare const prepared: Film.Prepared<never>
  *
- * const film = Movie.render(prepared, { output: "film.mp4" }).pipe(
+ * const film = Movie.render(prepared, { output: "film.mp4", incremental: true, processes: 4 }).pipe(
  *   Effect.provide(Skia.layerAuto),
  *   Effect.provide(BunServices.layer),
  * )

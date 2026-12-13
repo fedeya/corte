@@ -146,29 +146,6 @@ describe("what a command logs above the footer", () => {
   })
 })
 
-describe("a render's parts", () => {
-  it("tell their parent each frame and a picture of it, and anything else passes through", () => {
-    const sent = {
-      index: 12,
-      color: 0x33_66_99,
-      sceneMs: 1.5,
-      rasterMs: 40,
-      waitMs: 12.5,
-      cpuMs: 30,
-      rssMiB: 812,
-      parts: [{ kind: "source", name: "Rain", ms: 9 }],
-    }
-    const frame = Monitor.readPart(Monitor.framePart(sent))
-    expect(frame).toEqual({ _tag: "Frame", ...sent })
-    const shown = picture()
-    const read = Monitor.readPart(Monitor.picturePart(3, shown))
-    expect(read._tag).toBe("Picture")
-    if (read._tag === "Picture") expect([...read.picture.rgba]).toEqual([...shown.rgba])
-    expect(Monitor.readPart("Warning: a font fell back")).toEqual({ _tag: "Said", line: "Warning: a font fell back" })
-    expect(Monitor.readPart("\u001ecorte {broken")._tag).toBe("Said")
-  })
-})
-
 // The monitor as a program sees it, and as a terminal does: what it said, and what it showed.
 const run = <A, E>(effect: Effect.Effect<A, E, Stdio.Stdio | Terminal.Terminal>, terminal: boolean) =>
   Effect.gen(function* () {

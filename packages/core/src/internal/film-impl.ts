@@ -11,6 +11,9 @@ export const TypeId = "~corte/Film" as const
 
 export const PrepareId = "~corte/Film/prepare" as const
 
+// Bound to Layers acquired in this preparation. The renderer keeps their scenes here.
+export const BoundId = "~corte/Film/bound" as const
+
 export const EntryId = "~corte/Film/Entry" as const
 
 // What a prepared film draws one shot alone with, for `Film.still`: the shot's view by name, its key

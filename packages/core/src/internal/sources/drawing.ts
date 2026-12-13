@@ -2,7 +2,7 @@ import * as Schema from "effect/Schema"
 import * as Rpc from "effect/rpc/Rpc"
 import * as RpcGroup from "effect/rpc/RpcGroup"
 import * as Transferable from "effect/workers/Transferable"
-import * as Pixels from "@corte/core/Pixels"
+import * as Pixels from "../../pixels.ts"
 
 // What a render asks the threads that draw its sources and filters: one by name, with the params a
 // frame gives it, either a source's inputs or the layer a filter draws over and where it is, and,
