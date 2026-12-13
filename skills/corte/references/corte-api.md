@@ -78,6 +78,8 @@ export const Title = Video.view({
   moment), `Video.Fonts` (font metrics), `Video.Size` (the size it draws in: the picture's at a shot's root, a room's or `Video.sized`'s below one), `Cut.Cut` (the film laid
   out). Anything else is a prop with a Schema: `props: Schema.Struct({ punch: Moment.Moment })`,
   then read `h.props.punch` in `view: (h) => …`.
+- Build static drawings outside a view with `const dot = Video.tags.ellipse.geometry({ width: 12, height: 12 })`.
+  Each view can style its own copy with `dot.style({ fill })`. Use `h` for props, shared reads, slots and instance IDs.
 - Parts of a view are view functions, as in Effect UI: CapitalCase, `h` first, returning the
   builder with no return type written, so a caller can chain on it:
   `const Card = (h: Video.H, title: string) => h.group(…)`, then `Card(h, "Brief").style({ opacity: 0.8 })`.

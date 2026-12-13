@@ -15,6 +15,7 @@ export {
   type FilterInput,
   type H,
   name,
+  tags,
   texture,
   type Texture,
 } from "./elements.ts"

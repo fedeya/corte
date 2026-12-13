@@ -50,6 +50,17 @@ export const Card = Video.view({
 
 Calling `.style()` twice merges the two. Setting a key to `undefined` removes it, so a condition reads naturally: `.style({ stroke: selected ? ring : undefined })`.
 
+Use `Video.tags` to build a drawing once outside a view. It has the same drawing builders as `h`. Styling the shape in one view leaves it unchanged in the others. Use `h` inside the view for props, shared reads, slots and instance IDs.
+
+```ts
+import { Video } from "corte-video"
+
+const badge = Video.tags.rect.geometry({ width: 80, height: 24 }).style({ radius: 12 })
+
+export const Live = Video.view({ name: "Live", view: () => badge.style({ fill: "#E74C3C" }) })
+export const Standby = Video.view({ name: "Standby", view: () => badge.style({ fill: "#F1C40F" }) })
+```
+
 Text without a style is 16 pixels and black, as in CSS. The frame's ground is its root group's box: `h.group.style({ fill })` paints the whole frame behind what the group holds. Geometry must be finite numbers. Values that animation pushes slightly out of range, such as an opacity of 1.04 or a width of -0.0001, are clamped instead of rejected.
 
 ## Fills and strokes
