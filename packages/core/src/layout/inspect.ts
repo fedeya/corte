@@ -1,5 +1,6 @@
 import * as Result from "effect/Result"
 import type { SampledClip } from "../space/animation.ts"
+import { cameraFor, lampsFor, type Lamp } from "../space/scene-objects.ts"
 import { pose } from "../space/pose.ts"
 import type { Models } from "../space/resources.ts"
 import * as Sheet from "./sheet.ts"
@@ -55,6 +56,18 @@ const spatialContents = (node: Scene.Node | undefined, models: Models | undefine
   const animations: Array<AnimationSummary> = []
   const morphs: Array<MorphSummary> = []
   const poseIssues: Array<Space.InvalidPartError> = []
+  let importedCamera: (Space.Camera & { readonly name: string }) | undefined
+  let importedLights: ReadonlyArray<Lamp> | undefined
+  if (models && world.camera.mesh !== undefined) {
+    const camera = cameraFor(world.camera, models, "")
+    if (Result.isFailure(camera)) poseIssues.push(camera.failure)
+    else importedCamera = { name: world.camera.node, ...camera.success }
+  }
+  if (models && world.importedLights?.length) {
+    const lights = lampsFor(world, models, "")
+    if (Result.isFailure(lights)) poseIssues.push(lights.failure)
+    else importedLights = lights.success
+  }
   const visit = (things: Space.World["things"], path: string, parent: number) => {
     things.forEach((thing, index) => {
       const at = `${path}[${index}]`
@@ -112,6 +125,8 @@ const spatialContents = (node: Scene.Node | undefined, models: Models | undefine
     ...(shapes.length === 0 ? {} : { shapes }),
     ...(animations.length === 0 ? {} : { animations }),
     ...(morphs.length === 0 ? {} : { morphs }),
+    ...(importedCamera === undefined ? {} : { importedCamera }),
+    ...(importedLights === undefined ? {} : { importedLights }),
     ...(poseIssues.length === 0 ? {} : { poseIssues }),
   }
 }
@@ -148,7 +163,11 @@ export type InspectedNode = {
   readonly animations?: ReadonlyArray<AnimationSummary>
   /** Imported nodes and their effective morph weights in the first shutter sample of a prepared film. */
   readonly morphs?: ReadonlyArray<MorphSummary>
-  /** Invalid clip, node or morph references when inspecting a prepared film. */
+  /** Active imported lens in world coordinates at the first shutter sample. */
+  readonly importedCamera?: Space.Camera & { readonly name: string }
+  /** Imported lamps in world coordinates, after node visibility and instance modulation. */
+  readonly importedLights?: ReadonlyArray<Lamp>
+  /** Invalid clip, node, camera, light or morph references when inspecting a prepared film. */
   readonly poseIssues?: ReadonlyArray<Space.InvalidPartError>
   /** Paint and stroke geometry before layout, with the same profile and range drawing reads. */
   readonly fill?: Scene.Paint
