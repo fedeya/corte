@@ -484,6 +484,8 @@ export const payoff = Effect.gen(function* () {
   dialogue.
 - **Groups:** `const Church = Mix.group("Church", { role: "music", filters })`, made once; a sound or
   a voice goes `through: Church`, so one reverb is one room for all of it.
+  `yield* Mix.stop(Church)` ends current playback through the group, including echo and reverb.
+  Future starts still play. Interrupt a running score too if it must stop scheduling notes.
 - **Changes** to a role, a group, a voice or the master last while the effect they're piped into
   runs: `Narrator.say("…").pipe(Mix.fade("music", { to: 0.3, release: "0.3 seconds" }))`;
   `yield* Mix.fade(...)` doesn't compile. `Mix.pan` and `Mix.insert(target, filters)` work alike;

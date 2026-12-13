@@ -1,6 +1,5 @@
 import { type Duration, Effect } from "effect"
 import { Film, Mix, Moment, Sound, Speech, Tempo } from "corte-video"
-import { Pampa } from "./score.ts"
 import * as Sounds from "./sounds.ts"
 import { moo, voiceWav } from "./synth.ts"
 import { drop } from "./timeline.ts"
@@ -85,7 +84,7 @@ export const spot = Effect.gen(function* () {
   return { triangles, know }
 })
 
-export const cubo = Effect.gen(function* () {
+export const cubo = Effect.fn("cubo")(function* (endBed: Effect.Effect<void, Film.InvalidValueError, Film.Timeline>) {
   yield* lapwing(815, 0.6, "1.3 seconds")
   yield* Effect.sleep("0.4 seconds")
   yield* say("Every morning, Spot eats the same grass.")
@@ -103,10 +102,10 @@ export const cubo = Effect.gen(function* () {
   yield* say("Spot.", { speed: 0.85, gain: 2 })
   yield* Effect.sleep("0.1 seconds")
   const dont = yield* say("Don't.", { speed: 0.85, gain: 2 })
-  // She eats it: the hum stops, and the pampa with it, until the cut.
+  // She eats it: the hum stops, and the pampa with it.
   yield* hum.stop
   const bite = yield* Sound.play(Sounds.bite)
-  yield* Mix.fadeScoped(Pampa, { to: 0 })
+  yield* endBed
   yield* Effect.sleep("0.4 seconds")
   return { found: hum.start, wide: hum.at("wide"), walk, pov: hum.at("pov"), dont, bite: bite.start }
 })
@@ -180,7 +179,7 @@ export const bajon = Effect.gen(function* () {
  * The fox, the bite, and nothing. Where the script ends, the title comes in on the beat that comes
  * back: Turbina.ts sets its tempo there.
  */
-export const fin = Effect.gen(function* () {
+export const fin = Effect.fn("fin")(function* (endBed: Effect.Effect<void, Film.InvalidValueError, Film.Timeline>) {
   yield* Effect.sleep("0.5 seconds")
   yield* say("Fox.", { speed: 0.85 })
   yield* Effect.sleep("0.3 seconds")
@@ -190,7 +189,7 @@ export const fin = Effect.gen(function* () {
   const lunge = yield* Film.now
   const bite = yield* Sound.play(Sounds.bite, { offset: "0.45 seconds" })
   yield* Film.until(bite.start)
-  yield* Mix.fadeScoped(Pampa, { to: 0 })
+  yield* endBed
   yield* Effect.sleep("0.8 seconds")
   return { lunge, bite: bite.start, title: yield* Film.now }
 })

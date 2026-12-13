@@ -24,6 +24,7 @@ import {
   type Role,
   type StripOptions,
   StripTypeId,
+  stopGroup,
   stripTarget,
   Target as TimelineTarget,
   targetKey,
@@ -368,6 +369,27 @@ export const group = <const R extends Role>(name: string, options: { readonly ro
   pan: options.pan ?? 0,
   filters: options.filters ?? [],
 })
+
+/**
+ * Stops what's playing through `group` now in this cut, including loops, fade-outs and echoes
+ * up to the group's output. A line ends here with the usual caption linger. A video's audio stops and its
+ * `ended` wakes, leaving its picture placement alone. The role and master keep their own tails.
+ *
+ * Already placed sounds that start later still play, as does a new play after the stop at the
+ * very same moment. The group's gain, pan and inserts keep their scopes. A score that keeps
+ * scheduling notes can play again, so interrupt it too when ending a section.
+ *
+ * @category playing
+ */
+export const stop: (group: Group) => Effect.Effect<void, InvalidValueError, Timeline> = Effect.fn("Mix.stop")(
+  function* (group: unknown) {
+    if (!isStrip(group) || group[StripTypeId] !== "group") {
+      return yield* refuse("group", "Mix.stop takes a group made with Mix.group")
+    }
+    yield* stripTarget(group)
+    stopGroup(yield* Timeline, group.name, yield* now)
+  },
+)
 
 /**
  * A role such as `"music"`, the `"master"` output, a group or a voice's class. Each can be
