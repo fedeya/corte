@@ -11,8 +11,8 @@ on:
       - packages/effects/native/**
       - packages/native/**
       - packages/skia/native/**
-      - packages/space-native/**
-      - packages/core/src/internal/generated/**
+      - packages/space/native/**
+      - packages/space/src/internal/generated/**
       - packages/natives/**
       - packages/runtime/src/native.ts
       - scripts/natives.ts

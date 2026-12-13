@@ -1,0 +1,107 @@
+import type * as Scene from "../scene.ts"
+import type * as Space from "../space.ts"
+import type { Models } from "./resources.ts"
+
+export interface SampledClip {
+  readonly clip: string
+  /** Seconds into the clip after looping or holding. */
+  readonly time: number
+  /** Requested influence before normalization, subtree layers and explicit edits. */
+  readonly weight: number
+  /** Root of the affected subtree. Absent for a whole-model mix. */
+  readonly root?: string
+  /** Tracks in scope, including those at weight zero or overridden later. */
+  readonly matchedTracks: number
+}
+
+export type Lamp = NonNullable<Space.ModelNode["light"]> & {
+  readonly at: string
+  readonly name: string
+  readonly position: Space.Vec3
+  readonly direction: Space.Vec3
+}
+
+export interface Count {
+  readonly copies: number
+  readonly variants?: ReadonlyArray<{ readonly name: string; readonly copies: number }>
+}
+export interface ShapeSummary {
+  readonly at: string
+  readonly copies: number
+  readonly kind: Space.Shape["kind"]
+  readonly text?: string
+  readonly font?: string
+}
+
+/**
+ * A drawing a world's surfaces are painted with: its input's name, its size, what it paints,
+ * the surfaces' color (`texture`), relief (`normalMap`) or raw shader channels (`data`), how its pixels are scaled and
+ * where it shows.
+ */
+export interface DrawingSummary {
+  readonly name: string
+  readonly width: number
+  readonly height: number
+  readonly as: "texture" | "normalMap" | "data"
+  readonly sampling: "smooth" | "pixelated"
+  /** The things it paints, and a model's named surface as `things[0].materials.Glass`. */
+  readonly on: ReadonlyArray<string>
+}
+
+export interface AnimationSummary extends SampledClip {
+  readonly at: string
+  readonly copies: number
+}
+
+export interface PassSummary {
+  readonly name: string
+  readonly outputs: ReadonlyArray<string>
+  readonly readers: ReadonlyArray<string>
+  readonly excluded: ReadonlyArray<string>
+  readonly mirrored: boolean
+  readonly eye: Space.Vec3
+  readonly forward: Space.Vec3
+}
+export type ShaderSummary = NonNullable<NonNullable<Space.Thing["material"]>["shader"]> & {
+  readonly layer?: string
+  readonly at: string
+  readonly copies: number
+  readonly surface?: string
+}
+export interface MorphSummary {
+  readonly at: string
+  readonly copies: number
+  readonly name: string
+  readonly visible: boolean
+  readonly targets: ReadonlyArray<{ readonly name: string; readonly weight: number }>
+}
+
+export interface SpatialContents {
+  /** Spatial batches in the first shutter sample. Copies include all enclosing repetitions, before fading or clipping. */
+  readonly spatialBatches?: ReadonlyArray<Count & { readonly at: string }>
+  /** Procedural shapes and solid text in the first spatial sample, before clipping. */
+  readonly shapes?: ReadonlyArray<ShapeSummary>
+  /**
+   * The drawings a world's surfaces are painted with in the first spatial sample, each with the
+   * things it shows on. What each draws follows as `r.3:0.1`, the first texture's second node.
+   */
+  readonly drawings?: ReadonlyArray<DrawingSummary>
+  /** Clips in the first shutter sample, with their sampled times, requested weights and matching track counts. */
+  readonly animations?: ReadonlyArray<AnimationSummary>
+  /** Imported nodes and their effective morph weights in the first shutter sample of a prepared film. */
+  readonly morphs?: ReadonlyArray<MorphSummary>
+  /** Effective GPU material calls at the first shutter sample, with texture keys and parameter values. */
+  readonly shaders?: ReadonlyArray<ShaderSummary>
+  /** Camera passes in dependency order for the first sample, with the outputs their readers request. */
+  readonly passes?: ReadonlyArray<PassSummary>
+  /** Active imported lens in world coordinates at the first shutter sample. */
+  readonly importedCamera?: Space.Camera & { readonly name: string }
+  /** Imported lamps in world coordinates, after node visibility and instance modulation. */
+  readonly importedLights?: ReadonlyArray<Lamp>
+  /** Invalid clip, node, camera, light or morph references when inspecting a prepared film. */
+  readonly poseIssues?: ReadonlyArray<Space.InvalidPartError>
+}
+
+// The prepared film supplies its models at inspection time. The drawings are
+// the decoded inputs of this particular pixels node, including after nesting.
+export type InspectWorld = (inputs: Scene.Pixels["inputs"], models: Models | undefined) => SpatialContents

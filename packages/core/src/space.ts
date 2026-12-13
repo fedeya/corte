@@ -14,8 +14,6 @@ import { SpaceError } from "./space/errors.ts"
 import type { PrimitiveGeometry, MorphGeometry } from "@corte/assets/internal/mesh-geometry"
 import { type Clip, type Skin, readMesh } from "@corte/assets/internal/meshes"
 import * as M from "./space/math.ts"
-import * as Objects from "./space/scene-objects.ts"
-import * as Posing from "./space/pose.ts"
 import { materialOver, runsOf, surfaceOf } from "./space/surfaces.ts"
 import { Color as Tint, Opaque as Color } from "./scene/color.ts"
 
@@ -1250,25 +1248,6 @@ export const placement = (placements: ReadonlyArray<Placement>): ((point: Vec3) 
   const matrix = placements.reduce<M.Affine>((outer, inner) => M.placeIn(outer, inner), M.identity)
   return (point) => M.point(matrix, point)
 }
-
-/**
- * Place points on a named model node in the fitted mesh, even when hidden. Pass
- * the same `Pose` as the mesh uses. This follows the node’s pivot. A morph can move a vertex relative to it. Apply `Space.placement`
- * afterwards for the mesh and its enclosing groups. Unknown names fail with
- * `InvalidPartError` listing available names.
- *
- * @category projection
- */
-export const nodePlacement = Posing.nodePlacement
-
-/**
- * The camera on a named glTF node, ready for `Space.project`. Pass the same pose as the
- * model and its placements from the outermost group to the model itself. An unknown
- * camera fails with the camera nodes available in this scene.
- *
- * @category projection
- */
-export const nodeCamera = Objects.nodeCamera
 
 // Turns from directions, in a group's own axes: what a thing's `rotation` takes to stand along a
 // line or span two points, so nobody guesses at degrees. To face a point, a thing has `target`.

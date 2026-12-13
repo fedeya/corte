@@ -17,19 +17,8 @@ import {
   isContent,
 } from "@corte/core/internal/view"
 import { content, owner, type entryType, name, type WorldBindings } from "@corte/core/internal/world"
-import {
-  type AnimationInput,
-  type CheckedPose,
-  type NodeEdits,
-  type NodeInput,
-  type Play,
-  Resource,
-  picture,
-  model,
-  sky,
-  type Sampling,
-  mapRole,
-} from "@corte/core/internal/space-engine"
+import type { AnimationInput, CheckedPose, NodeEdits, NodeInput, Play } from "./engine/pose.ts"
+import { Resource, picture, model, sky, type Sampling, mapRole } from "@corte/core/internal/space-engine"
 import * as Result from "effect/Result"
 import * as Component from "effect/ui/Component"
 import * as View from "effect/ui/View"

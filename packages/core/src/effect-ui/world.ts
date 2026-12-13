@@ -2,6 +2,7 @@ import type * as Effect from "effect/Effect"
 import type * as View from "effect/ui/View"
 import type * as Pixels from "../pixels.ts"
 import { Bindings } from "../pixels/sources.ts"
+import type { InspectWorld } from "../space/inspection.ts"
 import type * as Space from "../space.ts"
 import type { Drawing } from "./compiler/inputs.ts"
 import type { VisibleNode } from "./compiler/tree.ts"
@@ -32,7 +33,7 @@ type Root = (
 ) => View.Node<unknown, unknown>
 export interface CompiledWorld {
   readonly params: Shot
-  readonly world: Space.World<string, string>
+  readonly inspect: InspectWorld
   readonly inputs: ReadonlyArray<unknown>
 }
 type Compile = (

@@ -1,10 +1,25 @@
-// The world renderer and the operations the component compiler needs to feed it.
-export type { Capture } from "./instances.ts"
-export { source } from "./source.ts"
-export type { AnimationInput, CheckedPose, NodeEdits, NodeInput, Play } from "./pose.ts"
-export { drawingName, isResource, Resource, picture, model, sky, type Sampling } from "./resources.ts"
+// Contracts and operations shared with the world compiler and renderer in Space.
+export type * from "./inspection.ts"
+export {
+  drawingName,
+  isResource,
+  Resource,
+  picture,
+  model,
+  sky,
+  type Sampling,
+  type Models,
+  Receiving,
+  isImageFile,
+  drawnPixelated,
+  isPlane,
+} from "./resources.ts"
 export { type Definition, mapRole, sameProgram } from "./shader.ts"
-export { eachLamp, lampColor, point, visibleCopies } from "./math.ts"
+export * as Math3D from "./math.ts"
+export { type Run, materialOver, runsOf } from "./surfaces.ts"
 export { components } from "../pixels/uniforms.ts"
 export { parseOpaque } from "../scene/color.ts"
-export { type Plane, placedPlane, roles } from "./pass.ts"
+export { counts as variantCounts, byVariant } from "../scene/instances.ts"
+export { definition, type Registered } from "../scene/deformation.ts"
+export { Faces } from "../assets/faces.ts"
+export { checkInputs, picture as pixelsSource, type InputKeys } from "../pixels/sources.ts"

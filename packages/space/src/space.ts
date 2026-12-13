@@ -1,4 +1,6 @@
-import { source } from "@corte/core/internal/space-engine"
+import { source } from "./engine/source.ts"
+import * as Posing from "./engine/pose.ts"
+import * as Objects from "./engine/scene-objects.ts"
 import { WorldBindings } from "@corte/core/internal/world"
 import { build } from "@corte/geometry/internal/build"
 import * as Passes from "./pass.ts"
@@ -7,6 +9,25 @@ import { WorldSamples } from "./drawings.ts"
 import * as Spatial from "./vocabulary.ts"
 
 export { shader } from "./shader.ts"
+
+/**
+ * Place points on a named model node in the fitted mesh, even when hidden. Pass
+ * the same `Pose` as the mesh uses. This follows the node’s pivot. A morph can move a vertex relative to it. Apply `Space.placement`
+ * afterwards for the mesh and its enclosing groups. Unknown names fail with
+ * `InvalidPartError` listing available names.
+ *
+ * @category projection
+ */
+export const nodePlacement = Posing.nodePlacement
+
+/**
+ * The camera on a named glTF node, ready for `Space.project`. Pass the same pose as the
+ * model and its placements from the outermost group to the model itself. An unknown
+ * camera fails with the camera nodes available in this scene.
+ *
+ * @category projection
+ */
+export const nodeCamera = Objects.nodeCamera
 
 /**
  * A named view of this world at the current sample. Bind its outputs to surface

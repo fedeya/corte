@@ -431,6 +431,12 @@ it.effect("draws what a surface shows at each sample of an exposure, and once wh
       ["drawing/0", "drawing/1"],
       ["drawing/2", "drawing/1"],
     ])
+    // Inspection resolves only the first sample against this node's decoded inputs.
+    const layout = Inspect.layout(scene, Metrics.empty(), new Map())
+    expect(layout.flatMap((node) => node.drawings ?? [])).toMatchObject([
+      { name: "drawing/0", width: 32, height: 16, on: ["things[0]"] },
+      { name: "drawing/1", width: 32, height: 16, on: ["things[1]"] },
+    ])
   }).pipe(Effect.provide(services)),
 )
 

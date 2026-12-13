@@ -1,3 +1,4 @@
+import * as Groups from "../engine/groups.ts"
 import * as Effect from "effect/Effect"
 import * as Option from "effect/Option"
 import * as Predicate from "effect/Predicate"
@@ -19,7 +20,9 @@ import {
   decodeUnknownEffect,
   check,
 } from "@corte/core/internal/view"
-import { eachLamp, point, visibleCopies, lampColor, type Capture } from "@corte/core/internal/space-engine"
+import { Math3D as M } from "@corte/core/internal/space-engine"
+import type { Capture } from "../engine/instances.ts"
+import { inspectWorld } from "../engine/inspect.ts"
 import { texturesTag } from "../drawings.ts"
 import { besideTag } from "../vocabulary.ts"
 import { meshWithMaterials } from "./materials.ts"
@@ -173,25 +176,25 @@ const spatialParts = Effect.fnUntraced(function* (
         const aim = lamp.kind === "spot" ? yield* decodeAim(props["point"]).pipe(Effect.mapError(invalid)) : undefined
         // The native lights storage binding takes 64 bytes per LampUniform.
         // Check the product before expanding even the first lamp of a nested batch.
-        const count = placements.reduce((n, group) => n * visibleCopies(group), 1)
+        const count = placements.reduce((n, group) => n * Groups.visibleCopies(group), 1)
         if (count === 0) break
         if (count + lights.length > (128 * 1024 * 1024) / 64) {
           return yield* treeError("The lights exceed the GPU buffer. Reduce the number of lamp placements", here)
         }
         let coincident = false
-        eachLamp(placements, (matrix, paint) => {
-          const position = point(matrix, lamp.position)
+        Groups.eachLamp(placements, (matrix, paint) => {
+          const position = M.point(matrix, lamp.position)
           const adjusted = {
             ...lamp,
             position,
-            color: lampColor(lamp.color, paint.tint),
+            color: Groups.lampColor(lamp.color, paint.tint),
             ...(paint.opacity === 1 ? {} : { intensity: (lamp.intensity ?? 1) * paint.opacity }),
           }
           if (adjusted.kind === "point" || aim === undefined) {
             lights.push(adjusted)
             return
           }
-          const target = aim.world ?? point(matrix, aim.local)
+          const target = aim.world ?? M.point(matrix, aim.local)
           if (position.every((x, i) => x === target[i])) coincident = true
           lights.push({ ...adjusted, target })
         })
@@ -269,7 +272,7 @@ export const compile = (capture: Capture) =>
     yield* resources.appendTo(inputs, view)
     return {
       params: "exposures" in shot ? shot : capture(shot),
-      world: "exposures" in shot ? shot.exposures[0] : shot,
+      inspect: inspectWorld("exposures" in shot ? shot.exposures[0] : shot),
       inputs,
     }
   })

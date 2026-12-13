@@ -6,11 +6,15 @@
   "sideEffects": false,
   "exports": {
     ".": "./src/index.ts",
-    "./Space": "./src/space.ts"
+    "./Space": "./src/space.ts",
+    "./internal/gpu": "./src/engine/gpu.ts"
   },
   "dependencies": {
+    "@corte/assets": "workspace:*",
     "@corte/core": "workspace:*",
     "@corte/geometry": "workspace:*",
-    "effect": "4.2.0"
+    "@corte/runtime": "workspace:*",
+    "effect": "4.2.0",
+    "gl-matrix": "3.4.4"
   }
 }
