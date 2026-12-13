@@ -442,12 +442,19 @@ export const World = Schema.Struct({
   /**
    * Ambient occlusion: less of the light from all round reaches a surface where other things
    * crowd it within `radius` world units: in corners and creases, under a lid, where a thing
-   * stands on the ground. As Blender's ambient occlusion counts it, a ray out of the surface that
-   * meets a thing before it's `radius` long brings none of that light. It hides only the light
-   * from all round, the light's `ambient` share or a sky's and what shiny things reflect of it:
-   * the sun, lamps and what glows reach a surface as they do. It's found from what the camera
-   * sees and a margin round the picture, so a thing wholly hidden behind another hides no light.
-   * `strength` is how much, 1 by default.
+   * stands on the ground. A ray out of the surface that meets a thing before it's `radius` long
+   * brings none of that light, as Blender's ambient occlusion counts it, and `strength`, from 0 to
+   * 1 and 1 by default, is the share of what those rays would bring that's hidden.
+   *
+   * It hides only the light from all round: the light's `ambient` share, a sky's light, and the
+   * sky that shiny things reflect. The sun, lamps and what glows reach a surface as they do, so a
+   * crevice can only grow as dark as that light leaves it: under a light's default `ambient` of
+   * 0.07 it barely shows, and a larger share or a sky makes it plain. Solid things hide the light
+   * from each other, those that cast no shadow too; clear things neither hide it nor lose it, and
+   * `unlit` things don't lose it.
+   *
+   * It's estimated from what the camera sees and from a tenth of the picture past each side, so
+   * a thing wholly hidden behind another, or farther outside the picture, hides no light.
    */
   occlusion: Schema.optionalKey(Schema.Struct({ radius: Positive, strength: Schema.optionalKey(Share) })),
   /** Lamps besides the sun: points and spots, each its own color. */
