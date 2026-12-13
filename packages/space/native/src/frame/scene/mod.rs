@@ -2,6 +2,8 @@
 //! the shadows', the solid and the clear, are made with: the scene's shaders and how they read a
 //! vertex and an instance.
 
+use std::borrow::Cow;
+
 use napi::bindgen_prelude::Result;
 use wgpu::util::DeviceExt;
 
@@ -219,19 +221,21 @@ pub(super) fn capture_base(exposure: &Exposure) -> usize {
 
 /// The exposure's palette, and after it a matrix for each capture, as scene.wgsl's `surroundings`
 /// reads it: its middle, and its last level, the roughest.
-fn captured_palette(exposure: &Exposure) -> Vec<f32> {
-    let mut palette = exposure.palette.clone();
+fn captured_palette(exposure: &Exposure) -> Cow<'_, [f32]> {
     if exposure.world.captures.is_empty() {
-        return palette;
+        return Cow::Borrowed(&exposure.palette);
     }
-    palette.resize(capture_base(exposure) * 16, 0.0);
+    let base = capture_base(exposure) * 16;
+    let mut palette = Vec::with_capacity(base + exposure.world.captures.len() * 16);
+    palette.extend_from_slice(&exposure.palette);
+    palette.resize(base, 0.0);
     let last = exposure.world.capture_size.max(1).ilog2() as f32;
     for capture in &exposure.world.captures {
         let [x, y, z] = capture.center;
         palette.extend_from_slice(&[x, y, z, last]);
         palette.extend_from_slice(&[0.0; 12]);
     }
-    palette
+    Cow::Owned(palette)
 }
 
 /// Some of a world's things in batches, and their rows on the GPU as a vertex buffer.

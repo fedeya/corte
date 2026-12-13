@@ -4,6 +4,7 @@ import { Effect } from "effect"
 import { Space } from "corte-video"
 import { services } from "../../../tests/support.ts"
 import { spaceReady } from "../../../tests/space-support.ts"
+import { encode } from "../../core/src/assets/png.ts"
 import { PrepareId } from "../../core/src/pixels/sources.ts"
 import { model, display, paint, rubber, lights, lacquer, strip, png } from "../../../tests/fixtures/gltf-surfaces.ts"
 
@@ -106,6 +107,9 @@ it.effect.skipIf(!spaceReady)(
         { mesh: made({ image: paint }), position: [-1, 0, 0] },
         { mesh: made({ image: rubber }), position: [1, 0, 0] },
       ])
+      const lacquerPaint = { roughness: 0.6, coat: { strength: 1, roughness: 0.8 } }
+      const packed = png([255, 128, 0, 255], [0, 128, 0, 255])
+      const onePixel = encode({ width: 1, height: 1, rgba: new Uint8Array([0, 128, 0, 255]) })
       const half = png([255, 0, 0, 255], [255, 0, 0, 100])
       const World = spaceSource("Surfaced", {
         meshes: {
@@ -114,6 +118,9 @@ it.effect.skipIf(!spaceReady)(
           glowing: made({ glow: [0, 1, 0] }),
           mapped: made({ glow: [0, 1, 0], glowMap: lights }),
           coated: made({ coatMap: lights, material: { roughness: 0.6, coat: { strength: 1 } } }),
+          shared: made({ coatMap: packed, coatRoughnessMap: packed, material: lacquerPaint }),
+          separate: made({ coatMap: lights, coatRoughnessMap: lacquer, material: lacquerPaint }),
+          differentSizes: made({ coatMap: lights, coatRoughnessMap: onePixel, material: lacquerPaint }),
           roughCoat: made({
             coatRoughnessMap: lights,
             material: { roughness: 0.6, coat: { strength: 1, roughness: 0.8 } },
@@ -205,6 +212,14 @@ it.effect.skipIf(!spaceReady)(
       const roughCoat = yield* draw({ mesh: "roughCoat", color: "#C04020" })
       expect(near(roughCoat.at(33), (yield* rough(0.8)).at(33))).toBe(true)
       expect(near(roughCoat.at(46), (yield* rough(0)).at(46))).toBe(true)
+
+      // The two channels must give the same coat whether the maps share an image or arrive separately.
+      const shared = yield* draw({ mesh: "shared", color: "#C04020" })
+      for (const mesh of ["separate", "differentSizes"]) {
+        expect((yield* draw({ mesh, color: "#C04020" })).rgba).toEqual(shared.rgba)
+      }
+      expect(near(shared.at(33), (yield* rough((0.8 * 128) / 255)).at(33))).toBe(true)
+      expect(near(shared.at(46), none.at(46))).toBe(true)
 
       // A picture's alpha below the cutoff cuts it out: at half by default, not at all when opaque,
       // and all of it but what's fully opaque at 1, which is all there, as without antialiasing.

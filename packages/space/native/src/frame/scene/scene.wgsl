@@ -69,7 +69,6 @@ fn lamp_light(lamp: Light, point: vec3<f32>) -> vec4<f32> {
 @group(2) @binding(1) var surface_sampler: sampler;
 @group(2) @binding(2) var glow_map: texture_2d<f32>;
 @group(2) @binding(3) var coat_map: texture_2d<f32>;
-@group(2) @binding(4) var coat_roughness_map: texture_2d<f32>;
 // A cloud's points, two vec4 a point: its position and diameter, then its linear color and
 // opacity. A mesh that draws no points binds one of zeros.
 @group(2) @binding(6) var<storage, read> cloud_points: array<vec4f>;
@@ -481,8 +480,7 @@ fn illuminate(in: Lit, front: bool, open: f32) -> Shaded {
   // The surface's pictures, each read where its flag says, white where it has none.
   let finish = textureSample(finish_map, surface_sampler, in.uv);
   let glowing = textureSample(glow_map, surface_sampler, in.uv).rgb;
-  let coat_read = textureSample(coat_map, surface_sampler, in.uv).r;
-  let coat_roughness_read = textureSample(coat_roughness_map, surface_sampler, in.uv).g;
+  let coat_read = textureSample(coat_map, surface_sampler, in.uv).rg;
   var surface = normalize(in.normal);
   // The normal map tilts the normal it was made against, the front's; a face seen from behind,
   // drawn on both sides, is lit by its other side, tilted alike.
@@ -532,9 +530,9 @@ fn illuminate(in: Lit, front: bool, open: f32) -> Shaded {
   // under it, which reflects more at a glancing angle and lets through what it doesn't reflect.
   // It lies smooth over the relief a normal map draws, as varnish over wood grain, as glTF's
   // clearcoat, three.js and Blender have it: it's shaded by the surface as it is.
-  let coat = in.coat.x * select(1.0, coat_read, (reads & FINISH_COAT) != 0u);
+  let coat = in.coat.x * select(1.0, coat_read.r, (reads & FINISH_COAT) != 0u);
   let coated = coat > 0.0;
-  let coat_roughness = clamp(in.coat.y * select(1.0, coat_roughness_read, (reads & FINISH_COAT_ROUGHNESS) != 0u), 0.02, 1.0);
+  let coat_roughness = clamp(in.coat.y * select(1.0, coat_read.g, (reads & FINISH_COAT_ROUGHNESS) != 0u), 0.02, 1.0);
   let coat_glancing = glancing(dot(surface, toward_eye));
   let coat_fresnel = coat * (0.04 + 0.96 * coat_glancing);
   let under = 1.0 - coat_fresnel;

@@ -33,9 +33,9 @@ pub(crate) const CAPTURES_BINDING: u32 = 15;
 /// Samples a pixel where a world asks for smooth edges: each pixel is lit once, and its edges are
 /// covered by four samples, as wgpu draws on every GPU.
 pub(crate) const MSAA: u32 = 4;
-/// Where a mesh's surface group binds its pictures: its finish, its glow map, its coat and its
-/// coat's roughness; and where it binds what it says of its glow and its alpha.
-pub(crate) const SURFACE_PICTURES: [u32; 4] = [0, 2, 3, 4];
+/// Where a mesh's surface group binds its pictures: its finish, its glow map, its coat in red and green;
+/// and where it binds what it says of its glow and its alpha.
+pub(crate) const SURFACE_PICTURES: [u32; 3] = [0, 2, 3];
 pub(crate) const SURFACE_UNIFORM: u32 = 5;
 /// Where a surface group binds the points a cloud's cards are moved to, eight floats a point.
 pub(crate) const SURFACE_POINTS: u32 = 6;
@@ -192,11 +192,10 @@ fn shader_inputs(limit: u32, frame: &[wgpu::BindGroupLayoutEntry]) -> usize {
 
 #[cfg(test)]
 #[test]
-fn six_images_fit_alongside_ambient_visibility_and_captures_where_the_device_has_room() {
-    assert_eq!(shader_inputs(16, &frame_entries(false)), 5);
-    assert_eq!(shader_inputs(17, &frame_entries(false)), 6);
-    assert_eq!(shader_inputs(16, &frame_entries(true)), 3);
-    assert_eq!(shader_inputs(19, &frame_entries(true)), 6);
+fn captures_preserve_shader_inputs_on_sixteen_texture_devices() {
+    assert_eq!(shader_inputs(16, &frame_entries(false)), 6);
+    assert_eq!(shader_inputs(16, &frame_entries(true)), 4);
+    assert_eq!(shader_inputs(18, &frame_entries(true)), 6);
 }
 
 impl Layouts {
@@ -226,7 +225,6 @@ impl Layouts {
                     entry(1, fragment, wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering)),
                     texture_entry(SURFACE_PICTURES[1], filtered, wgpu::TextureViewDimension::D2),
                     texture_entry(SURFACE_PICTURES[2], filtered, wgpu::TextureViewDimension::D2),
-                    texture_entry(SURFACE_PICTURES[3], filtered, wgpu::TextureViewDimension::D2),
                     uniform_entry(SURFACE_UNIFORM, fragment),
                     storage_entry(SURFACE_POINTS, wgpu::ShaderStages::VERTEX),
                 ],
@@ -262,7 +260,7 @@ impl Gpu {
                 required_features: wgpu::Features::empty(),
                 required_limits: wgpu::Limits { max_texture_dimension_2d: 8192,
                     // Keep room for the same six film inputs on glass where the device supports it.
-                    max_sampled_textures_per_shader_stage: adapter.limits().max_sampled_textures_per_shader_stage.min(19),
+                    max_sampled_textures_per_shader_stage: adapter.limits().max_sampled_textures_per_shader_stage.min(18),
                     ..wgpu::Limits::default() }.using_resolution(adapter.limits()),
                 ..Default::default()
             })

@@ -1367,6 +1367,39 @@ export interface StoredTexture {
   readonly pixelated: boolean
 }
 
+// Pack two independently sized maps once at staging, keeping the finer grid on each axis.
+// At a different resolution sample texel centers with the same linear repeat as the GPU.
+const coatTexture = (strength: Texture, roughness: Texture): Texture => {
+  const width = Math.max(strength.width, roughness.width)
+  const height = Math.max(strength.height, roughness.height)
+  const rgba = new Uint8Array(width * height * 4)
+  const write = (map: Texture, channel: number) => {
+    if (map.width === width && map.height === height) {
+      for (let i = channel; i < rgba.length; i += 4) rgba[i] = map.rgba[i] ?? 0
+      return
+    }
+    const read = (x: number, y: number) =>
+      map.rgba[4 * (((y + map.height) % map.height) * map.width + ((x + map.width) % map.width)) + channel] ?? 0
+    for (let y = 0; y < height; y++) {
+      const v = ((y + 0.5) * map.height) / height - 0.5
+      const top = Math.floor(v)
+      const dy = v - top
+      for (let x = 0; x < width; x++) {
+        const u = ((x + 0.5) * map.width) / width - 0.5
+        const left = Math.floor(u)
+        const dx = u - left
+        const a = read(left, top) * (1 - dx) + read(left + 1, top) * dx
+        const b = read(left, top + 1) * (1 - dx) + read(left + 1, top + 1) * dx
+        rgba[4 * (y * width + x) + channel] = Math.round(a * (1 - dy) + b * dy)
+      }
+    }
+  }
+  write(strength, 0)
+  write(roughness, 1)
+  for (let i = 3; i < rgba.length; i += 4) rgba[i] = 255
+  return { width, height, rgba }
+}
+
 /**
  * Gets a source's meshes and textures onto the GPU, and returns how it draws a world, or the
  * average of its exposures, into a canvas, with the frame's own textures, its inputs, by name.
@@ -1403,6 +1436,22 @@ export const stage = Effect.fnUntraced(function* (
   const pictures = new Map<string, number>()
   const reliefs = new Map<string, number>()
   const allRound = new Map<string, number>()
+  // The coat's strength and roughness occupy separate channels of one GPU texture. Keep
+  // the original when the material supplies either map alone or shares an image for both.
+  const coats = new Map<Uint8Array, Map<Uint8Array, number>>()
+  const uploadCoat = Effect.fnUntraced(function* (strength: Uint8Array | undefined, roughness: Uint8Array | undefined) {
+    if (strength === undefined || roughness === undefined || strength === roughness) {
+      return yield* upload(strength ?? roughness, "data")
+    }
+    const known = coats.get(strength)?.get(roughness)
+    if (known !== undefined) return known
+    const red = held.get(strength)
+    const green = held.get(roughness)
+    if (red === undefined || green === undefined) return -1
+    const index = yield* add(coatTexture(red, green), false)
+    coats.set(strength, (coats.get(strength) ?? new Map<Uint8Array, number>()).set(roughness, index))
+    return index
+  })
   // Each picture a surface holds once, however many surfaces read it, as colors or as numbers.
   const uploaded = { color: new Map<Uint8Array, number>(), data: new Map<Uint8Array, number>() }
   const upload = Effect.fnUntraced(function* (bytes: Uint8Array | undefined, holds: "color" | "data") {
@@ -1485,8 +1534,10 @@ export const stage = Effect.fnUntraced(function* (
       const finish = yield* upload(run.finish, "data")
       const normalMap = yield* upload(run.normalMap, "data")
       const glowMap = yield* upload(run.glowMap, "color")
-      const coat = yield* upload(run.coatMap, "data")
-      const coatRoughness = yield* upload(run.coatRoughnessMap, "data")
+      const packedCoat = yield* uploadCoat(run.coatMap, run.coatRoughnessMap)
+      // Keep the channels independent when only one map is present or a film overrides one.
+      const coat = run.coatMap === undefined ? -1 : packedCoat
+      const coatRoughness = run.coatRoughnessMap === undefined ? -1 : packedCoat
       // Tangents are made for every mesh with texture coordinates and none of its own: any frame's
       // own texture input can become a thing's normal map, so which meshes will need them isn't known here.
       const makeTangents = piece.uvs !== undefined && piece.tangents === undefined
@@ -1498,8 +1549,7 @@ export const stage = Effect.fnUntraced(function* (
       const surface = {
         finish,
         glowMap,
-        coat,
-        coatRoughness,
+        coat: packedCoat,
         cutoff: alpha === "opaque" ? 0 : alpha === "blend" ? 0.5 : alpha.cutoff,
         blend: marker !== 0 || alpha === "blend",
         glow,

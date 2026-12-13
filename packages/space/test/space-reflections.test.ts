@@ -313,3 +313,40 @@ it.effect.skipIf(!spaceReady)("takes h.group.reflections in a view, a planar mir
     expect(reddest).toBeGreaterThan(60)
   }).pipe(Effect.provide(services)),
 )
+
+it.effect.skipIf(!spaceReady)("shows shadows on a card behind the camera in a chrome ball", () =>
+  Effect.gen(function* () {
+    for (const kind of ["spot", "sun"] as const) {
+      // The card and blocker are behind the eye. The only way to see their shadow is in the ball.
+      const draw = (cast: boolean) =>
+        drawn({
+          camera,
+          light: kind === "sun" ? { direction: [1, 0, -1], ambient: 0, shadow: { softness: 0 } } : false,
+          lights:
+            kind === "spot"
+              ? [
+                  {
+                    kind,
+                    position: [3, 0, 3],
+                    target: [0, 0, 6],
+                    angle: 70,
+                    color: "white",
+                    intensity: 3,
+                    range: 10,
+                    shadow: true,
+                  },
+                ]
+              : [],
+          background: "#000000",
+          things: [
+            { reflections: "surroundings", things: [ball()] },
+            { mesh: "box", position: [0, 0, 6], scale: [3, 3, 0.04], color: "#FF0000", shadow: false },
+            { mesh: "box", position: [1.5, 0, 4.5], scale: 0.85, color: "#000000", shadow: cast },
+          ],
+        })
+      const bright = redness(yield* draw(false), width / 2, height / 2)
+      const dark = redness(yield* draw(true), width / 2, height / 2)
+      expect(bright).toBeGreaterThan(dark + 40)
+    }
+  }).pipe(Effect.provide(services)),
+)
