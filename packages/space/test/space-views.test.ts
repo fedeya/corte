@@ -295,6 +295,18 @@ const captured = Effect.fnUntraced(function* (view: ReturnType<typeof inline>) {
 })
 const panel = Space.tags.plane
 
+it.effect("shares the resource key of rebuilt meshes and distinguishes different surface names", () =>
+  Effect.gen(function* () {
+    const pane = (name: string) => Space.tags.mesh(Space.combine([{ name, mesh: Space.plane() }]))
+    const { things } = yield* captured(inline("Panes", () => [pane("Glass"), pane("Frame"), pane("Glass")]))
+    const keys = things.flatMap((thing) => ("mesh" in thing ? [thing.mesh] : []))
+    expect(keys).toHaveLength(3)
+    expect(keys[0]).toMatch(/^mesh\//)
+    expect(keys[0]).toBe(keys[2])
+    expect(keys[0]).not.toBe(keys[1])
+  }).pipe(Effect.provide(services)),
+)
+
 it.effect("draws once a drawing that paints several surfaces, and apart what differs", () =>
   Effect.gen(function* () {
     const shared = yield* captured(

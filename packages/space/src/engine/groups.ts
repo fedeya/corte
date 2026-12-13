@@ -1,7 +1,7 @@
+import * as M from "./math.ts"
 import { fromLinear } from "@corte/runtime/Color"
 import type { Vec } from "@corte/runtime/Vector"
 import type { Instance, Placement } from "@corte/core/Space"
-import { Math3D as M } from "@corte/core/internal/space-engine"
 
 /** A copy's color multiplier in linear light and its share of the surface or lamp. */
 export interface Modulation {

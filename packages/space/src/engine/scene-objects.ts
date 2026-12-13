@@ -1,3 +1,4 @@
+import * as M from "./math.ts"
 import * as Groups from "./groups.ts"
 import * as V from "@corte/runtime/Vector"
 import * as Result from "effect/Result"
@@ -11,7 +12,7 @@ import {
   type World,
   InvalidPartError,
 } from "@corte/core/Space"
-import { Math3D as M, type Models, type Lamp } from "@corte/core/internal/space-engine"
+import type { Models, Lamp } from "@corte/core/internal/space-engine"
 import { type CheckedPose, localPlacement, type Posed, pose } from "./pose.ts"
 
 const missing = (mesh: Mesh, at: string, field: "camera" | "lights", named: string) => {

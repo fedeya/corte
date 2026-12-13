@@ -1,3 +1,4 @@
+import * as M from "./math.ts"
 import * as Groups from "./groups.ts"
 import * as V from "@corte/runtime/Vector"
 import * as Result from "effect/Result"
@@ -10,7 +11,6 @@ import {
   type Vec3,
   InvalidPartError,
 } from "@corte/core/Space"
-import { Math3D as M } from "@corte/core/internal/space-engine"
 
 export const roles = { color: "passColor", depth: "passDepth", normal: "passNormal", mask: "passMask" } as const
 

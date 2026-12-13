@@ -1,7 +1,7 @@
 import { type Vec, cross, dot, subtract, unit } from "@corte/runtime/Vector"
 import { toLinear } from "@corte/runtime/Color"
-import type { Camera } from "../space.ts"
-import * as Color from "../scene/color.ts"
+import type { Camera } from "@corte/core/Space"
+import { channels } from "@corte/core/internal/space-engine"
 
 // The math Space shares between building meshes, placing things and projecting points: vectors,
 // colors, placements as 3 by 4 matrices, and the camera's view.
@@ -11,7 +11,7 @@ import * as Color from "../scene/color.ts"
  * back as sRGB: `#rrggbb`, or anything else the IR reads, such as `hsl(…)`, each sRGB.
  */
 export const linear = (color: string): Vec => {
-  const [r, g, b] = Color.channels(color)
+  const [r, g, b] = channels(color)
   return [toLinear(r), toLinear(g), toLinear(b)]
 }
 
@@ -27,7 +27,6 @@ export interface View {
   readonly scale: number
 }
 
-export const near = 1e-3
 export const viewOf = (camera: Camera, aspect: number): View => {
   const fit = Math.min(1, aspect / (camera.projection.aspect ?? aspect))
   const eye = camera.position

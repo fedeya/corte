@@ -1,16 +1,11 @@
-import { bindingOf, pieceOf } from "./surfaces.ts"
+import * as M from "./math.ts"
+import { bindingOf, pieceOf, materialOver, runsOf } from "./surfaces.ts"
 import * as Groups from "./groups.ts"
 import * as V from "@corte/runtime/Vector"
 import * as Pass from "./pass.ts"
-import {
-  type Definition,
-  mapRole,
-  drawnPixelated,
-  type Registered,
-  Math3D as M,
-  materialOver,
-  runsOf,
-} from "@corte/core/internal/space-engine"
+import { type Definition, perspectiveNear, type Registered } from "@corte/core/internal/space-engine"
+import { mapRole } from "../shader.ts"
+import { drawnPixelated } from "./resources.ts"
 import { blend, type MorphGeometry as Morph } from "@corte/assets/internal/mesh-geometry"
 import { writeMorph } from "./morph.ts"
 import { deform, restOf } from "./deform.ts"
@@ -687,7 +682,7 @@ const lens = (
   let projection: ReadonlyArray<ReadonlyArray<number>>
   if (view.perspective) {
     // Reversed depth, 1 at near and 0 at far (infinity when omitted).
-    const n = camera.projection.near ?? M.near
+    const n = camera.projection.near ?? perspectiveNear
     const f = camera.projection.far
     const slope = f === undefined ? 0 : -n / (f - n)
     projection = [

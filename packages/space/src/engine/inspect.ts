@@ -1,4 +1,5 @@
-import { bindingOf } from "./surfaces.ts"
+import { drawnPixelated } from "./resources.ts"
+import { bindingOf, runsOf } from "./surfaces.ts"
 import * as Groups from "./groups.ts"
 import * as Schema from "effect/Schema"
 import * as Result from "effect/Result"
@@ -13,8 +14,6 @@ import {
   type PassSummary,
   type ShaderSummary,
   type ShapeSummary,
-  runsOf,
-  drawnPixelated,
   variantCounts,
   byVariant,
 } from "@corte/core/internal/space-engine"

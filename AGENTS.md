@@ -39,7 +39,8 @@ Add a module to its owner's `package.json` and `src/index.ts`, then to `packages
 Add them to [`packages/kit`](packages/kit) and the map. In creative packages, import public modules by path
 (`@corte/core/Sound`). Only Core and Geometry share the private `@corte/shapes` modules.
 Combine contributions to Path, Space, Speech and Transition in `packages/corte/src` only.
-Space owns the 3D vocabulary, compiler, model animation, poses, inspection and renderer.
+Space owns the 3D vocabulary, compiler, mesh composition, projection, model animation,
+poses, inspection and renderer. Core defines the shared world schemas and asset bindings.
 Video mounts a world with `h.space`. Each world supplies its compiler and inspection function.
 Keep Core independent of `@corte/space`. Space uses Core's private view, world, space-engine
 and GPU contracts and Geometry's mesh builder. The Rust renderer in `packages/space/native`

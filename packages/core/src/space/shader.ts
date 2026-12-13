@@ -28,8 +28,3 @@ export interface Definition {
   readonly surface?: string
   readonly cutout?: string
 }
-
-// Raw shader channels share the same GPU upload and sampling path as normal maps.
-export const mapRole = (program: Definition, key: string) => (program.roles[key] === "data" ? "normalMap" : "texture")
-
-export const sameProgram = (a: Definition, b: Definition) => a === b || JSON.stringify(a) === JSON.stringify(b)

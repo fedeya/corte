@@ -8,7 +8,7 @@ import { ChildProcess, ChildProcessSpawner } from "effect/process"
 import { Assets, Scene, Space } from "corte-video"
 import { fonts, services, skiaOver } from "../../../tests/support.ts"
 import { spaceReady } from "../../../tests/space-support.ts"
-import { runsOf } from "../../core/src/space/surfaces.ts"
+import { runsOf } from "../src/engine/surfaces.ts"
 import { PrepareId } from "../../core/src/pixels/sources.ts"
 import { quad, glbOf, cube, bounds, bending, rust, surfaced } from "../../../tests/fixtures/mesh-files.ts"
 

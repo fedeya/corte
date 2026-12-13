@@ -1,3 +1,4 @@
+import * as M from "../engine/math.ts"
 import * as Groups from "../engine/groups.ts"
 import * as Effect from "effect/Effect"
 import * as Option from "effect/Option"
@@ -20,7 +21,6 @@ import {
   decodeUnknownEffect,
   check,
 } from "@corte/core/internal/view"
-import { Math3D as M } from "@corte/core/internal/space-engine"
 import type { Capture } from "../engine/instances.ts"
 import { inspectWorld } from "../engine/inspect.ts"
 import { texturesTag } from "../drawings.ts"
