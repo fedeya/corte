@@ -12,7 +12,21 @@ type Params = Schema.Codec<Readonly<Record<string, Uniform>>, Schema.JsonObject>
   readonly fields: Schema.Struct.Fields & Readonly<Record<symbol, never>>
 }
 type Roles = Definition["roles"]
-type Inputs<I extends Roles> = { readonly [K in keyof I]: I[K] extends Pass.Role ? Pass.Output<I[K]> : SurfaceMap }
+type Inputs<I extends Roles> = {
+  readonly [K in keyof I]: I[K] extends Pass.Role ? Pass.Output<I[K]> : I[K] extends "mask" ? Pass.Layer : SurfaceMap
+}
+// A GPU program has a fixed layout. An open record or union cannot say which
+// keys must be supplied on every call, or what a given key samples.
+type Fixed<I extends Roles> = string extends keyof I
+  ? never
+  : true extends Types.IsUnion<I>
+    ? never
+    : { readonly [K in keyof I]-?: K extends string ? (true extends Types.IsUnion<I[K]> ? never : I[K]) : never }
+type Options<S extends Params, I extends Roles> = {
+  readonly params: S & { readonly Type: { readonly [K in keyof S["fields"]]-?: Uniform } }
+  readonly inputs?: I & Fixed<I>
+}
+type Target = "material" | "post"
 type Vertex<P> = { readonly wgsl: string; readonly maxDisplacement: (params: P) => number }
 type Composite = NonNullable<Definition["composite"]>
 type CameraStage = { readonly surface: string } | { readonly composite: Composite }
@@ -23,9 +37,10 @@ type Stages<P> = {
   readonly composite?: Composite
 } & (CameraStage | { readonly vertex: Vertex<P> } | { readonly cutout: string })
 
-export class Call<B extends Readonly<Record<string, unknown>>> {
+export class Call<B extends Readonly<Record<string, unknown>>, T extends Target = "material"> {
   // Spreading the call discards its identity and bypasses .with's binding checks.
   declare private readonly brand: B
+  readonly target: T
   readonly program: Definition
   readonly bindings: B | undefined
   readonly params: Readonly<Record<string, Uniform>>
@@ -33,12 +48,14 @@ export class Call<B extends Readonly<Record<string, unknown>>> {
   readonly issue: string | undefined
 
   constructor(
+    target: T,
     program: Definition,
     bindings: B | undefined,
     params: Readonly<Record<string, Uniform>>,
     maxDisplacement: number,
     issue: string | undefined,
   ) {
+    this.target = target
     this.program = program
     this.bindings = bindings
     this.params = params
@@ -88,13 +105,57 @@ export const isCall = Schema.is(Schema.instanceOf(Call))
  * ```
  * @category constructors
  */
-export const shader = <S extends Params, const I extends Roles = Record<never, never>>(
+export const shader = <
+  S extends Params,
+  const I extends Readonly<Record<string, Exclude<Roles[string], "mask">>> = Record<never, never>,
+>(
   name: string,
-  options: {
-    readonly params: S & { readonly Type: { readonly [K in keyof S["fields"]]-?: Uniform } }
-    readonly inputs?: I
-  } & Stages<S["Type"]> &
-    (Extract<I[keyof I], Pass.Role> extends never ? unknown : CameraStage),
+  options: Options<S, I> & Stages<S["Type"]> & (Extract<I[keyof I], Pass.Role> extends never ? unknown : CameraStage),
+) => make<S, I, "material">(name, options, "material", options)
+
+/**
+ * A full-screen effect for `world.post(...effects)`. Effects run in order on the main camera
+ * at each shutter sample, after outlines and transparent surfaces and before rays, focus, bloom and tone mapping.
+ * Edit `pixel`, the previous image's straight linear RGBA (`vec4f`). Read `input.screenUV`
+ * from the top left and `input.screenSize` in pixels. Supply time explicitly in `params`.
+ *
+ * `colorAt(uv)` filters the previous image linearly. `depthAt(uv)` gives `.hit` and `.distance` along
+ * the camera's forward axis in world units. `normalAt(uv)` gives view-space XYZ, zero on a miss.
+ * Bind a `"mask"` input to a `Space.layer` for an f32 selection. Geometry reads use the nearest
+ * pixel. Camera reads clamp at the edge. Depth, normals and masks always describe the nearest solid geometry.
+ * Named `"color"` and `"data"` inputs take the same pictures as `Space.shader`. Read named
+ * inputs with `sample_NAME(uv)`. Camera pass inputs work as in `Space.shader`, except a mirror
+ * needs an explicit plane. Use a distinct name for each program. A mask reads the main camera.
+ * Programs declare the uniform layout once. As for materials, `.with` binds one sample's
+ * values and pictures separately so a drawing retains its own view requirements.
+ *
+ * ```ts
+ * import { Space } from "corte-video"
+ * import { Schema } from "effect"
+ *
+ * const hero = Space.layer("Bottle")
+ * const Isolate = Space.post("Isolate", {
+ *   params: Schema.Struct({ gain: Schema.Finite }),
+ *   inputs: { subject: "mask" },
+ *   wgsl: "pixel = vec4f(pixel.rgb * mix(params.gain, 1.0, sample_subject(input.screenUV)), pixel.a);"
+ * })
+ * export const shot = Space.tags.world
+ *   .camera({ position: [0, 0, 5], projection: { kind: "perspective", fov: 40 } })
+ *   .post(Isolate.with({ gain: 0.2 }, { subject: hero }))
+ *   .children(Space.tags.box.material({ layer: hero }))
+ * ```
+ * @category constructors
+ */
+export const post = <S extends Params, const I extends Roles = Record<never, never>>(
+  name: string,
+  options: Options<S, I> & { readonly wgsl: string },
+) => make<S, I, "post">(name, options, "post", { post: options.wgsl })
+
+const make = <S extends Params, I extends Roles, T extends Target>(
+  name: string,
+  options: Options<S, I>,
+  target: T,
+  stages: Partial<Stages<S["Type"]>> & { readonly post?: string },
 ) => {
   const roles = options.inputs ?? {}
   const inputs = Object.keys(roles)
@@ -107,18 +168,19 @@ export const shader = <S extends Params, const I extends Roles = Record<never, n
     params,
     roles,
     inputs,
-    ...(options.vertex === undefined ? {} : { vertex: options.vertex.wgsl }),
-    ...(options.surface === undefined ? {} : { surface: options.surface }),
-    ...(options.composite === undefined
+    ...(stages.post === undefined ? {} : { post: stages.post }),
+    ...(stages.vertex === undefined ? {} : { vertex: stages.vertex.wgsl }),
+    ...(stages.surface === undefined ? {} : { surface: stages.surface }),
+    ...(stages.composite === undefined
       ? {}
-      : { composite: { alpha: options.composite.alpha, wgsl: options.composite.wgsl } }),
-    ...(options.cutout === undefined ? {} : { cutout: options.cutout }),
+      : { composite: { alpha: stages.composite.alpha, wgsl: stages.composite.wgsl } }),
+    ...(stages.cutout === undefined ? {} : { cutout: stages.cutout }),
   }
   const invalidName = [...inputs, ...params.map(([key]) => key)].find((key) => !/^[A-Za-z][A-Za-z0-9_]*$/.test(key))
   const encode = Schema.encodeUnknownResult(options.params)
   const check = (
     values: Readonly<Record<string, Uniform>>,
-    bindings: Readonly<Record<string, SurfaceMap | Pass.Output>> | undefined,
+    bindings: Readonly<Record<string, SurfaceMap | Pass.Output | Pass.Layer>> | undefined,
   ) => {
     if (!name.trim()) return "Give the shader a name"
     const verified = encode(values)
@@ -140,6 +202,9 @@ export const shader = <S extends Params, const I extends Roles = Record<never, n
         return `Supply the texture "${key}"`
       }
       const binding = bindings[key]
+      if (Pass.isLayer(binding) !== (program.roles[key] === "mask")) {
+        return "Bind " + key + " to a Space.layer for a mask or a picture for a texture"
+      }
       if (Pass.isOutput(binding) ? binding.role !== program.roles[key] : program.roles[key]?.startsWith("pass")) {
         return "Give " + key + " a matching " + program.roles[key] + " input"
       }
@@ -154,9 +219,10 @@ export const shader = <S extends Params, const I extends Roles = Record<never, n
     ) {
       const params = options.params.make(values, { disableChecks: true })
       const issue = check(params, textures[0])
-      const extent = issue === undefined ? (options.vertex?.maxDisplacement(params) ?? 0) : 0
+      const extent = issue === undefined ? (stages.vertex?.maxDisplacement(params) ?? 0) : 0
       return {
-        shader: new Call<B>(
+        shader: new Call<NoInfer<B>, T>(
+          target,
           program,
           issue === undefined ? textures[0] : undefined,
           params,

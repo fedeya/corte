@@ -31,15 +31,21 @@ impl<'a> Kit<'a> {
     /// after them when `sky`, drawing `samples` a pixel in `format`, blended by `blend`.
     #[allow(clippy::too_many_arguments)]
     pub(super) fn pipeline(&self, name: &str, source: &str, entry_point: &str, textures: &wgpu::BindGroupLayout, format: wgpu::TextureFormat, blend: Option<wgpu::BlendState>, samples: u32, sky: bool) -> wgpu::RenderPipeline {
-        let device = self.device;
-        let module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
-            label: Some(name),
-            source: wgpu::ShaderSource::Wgsl(format!("{}\n{}\n{source}", self.common, self.prelude).into()),
-        });
         let groups = [Some(textures), Some(&self.layouts.sky)];
+        self.build(name, &format!("{}\n{}\n{source}", self.common, self.prelude), entry_point, if sky { &groups } else { &groups[..1] }, format, blend, samples)
+    }
+
+    pub(super) fn film(&self, name: &str, source: &str, inputs: &wgpu::BindGroupLayout) -> wgpu::RenderPipeline {
+        self.build(name, source, "fs_film", &[Some(&self.layouts.film), Some(inputs)], crate::gpu::COLOR, None, 1)
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn build(&self, name: &str, source: &str, entry_point: &str, groups: &[Option<&wgpu::BindGroupLayout>], format: wgpu::TextureFormat, blend: Option<wgpu::BlendState>, samples: u32) -> wgpu::RenderPipeline {
+        let device = self.device;
+        let module = device.create_shader_module(wgpu::ShaderModuleDescriptor { label: Some(name), source: wgpu::ShaderSource::Wgsl(source.into()) });
         let layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
             label: Some(name),
-            bind_group_layouts: if sky { &groups } else { &groups[..1] },
+            bind_group_layouts: groups,
             immediate_size: 0,
         });
         device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
@@ -80,6 +86,18 @@ impl Post<'_> {
     /// and the sky when `sky`.
     #[allow(clippy::too_many_arguments)]
     pub(super) fn run_in(&self, encoder: &mut wgpu::CommandEncoder, label: &str, pipeline: &wgpu::RenderPipeline, layout: &wgpu::BindGroupLayout, target: &wgpu::TextureView, textures: &[&wgpu::TextureView], load: wgpu::LoadOp<wgpu::Color>, sky: bool) {
+        self.draw(encoder, label, pipeline, layout, target, textures, load, sky.then_some(self.sky));
+    }
+
+    pub(super) fn film(&self, encoder: &mut wgpu::CommandEncoder, current: &mut usize, pipeline: &wgpu::RenderPipeline, inputs: &wgpu::BindGroup) {
+        let targets = self.targets;
+        let textures = [&targets.images[*current], &targets.normal, &targets.depth_view];
+        self.draw(encoder, "film post", pipeline, &self.gpu.layouts.film, &targets.images[1 - *current], &textures, CLEARED, Some(inputs));
+        *current = 1 - *current;
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn draw(&self, encoder: &mut wgpu::CommandEncoder, label: &str, pipeline: &wgpu::RenderPipeline, layout: &wgpu::BindGroupLayout, target: &wgpu::TextureView, textures: &[&wgpu::TextureView], load: wgpu::LoadOp<wgpu::Color>, extra: Option<&wgpu::BindGroup>) {
         let mut entries = vec![wgpu::BindGroupEntry { binding: 0, resource: self.frame.as_entire_binding() }];
         for (index, view) in textures.iter().enumerate() {
             entries.push(wgpu::BindGroupEntry { binding: index as u32 + 1, resource: wgpu::BindingResource::TextureView(view) });
@@ -88,8 +106,8 @@ impl Post<'_> {
         let mut pass = pass(encoder, label, target, load);
         pass.set_pipeline(pipeline);
         pass.set_bind_group(0, &group, &[]);
-        if sky {
-            pass.set_bind_group(1, self.sky, &[]);
+        if let Some(extra) = extra {
+            pass.set_bind_group(1, extra, &[]);
         }
         pass.draw(0..3, 0..1);
     }

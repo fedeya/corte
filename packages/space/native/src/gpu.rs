@@ -44,6 +44,7 @@ pub(crate) struct Layouts {
     pub(crate) sky: wgpu::BindGroupLayout,
     /// The passes over the whole picture, by how many textures they read whole.
     pub(crate) post: Vec<wgpu::BindGroupLayout>,
+    pub(crate) film: wgpu::BindGroupLayout,
 }
 
 pub(crate) struct Gpu {
@@ -163,6 +164,15 @@ impl Layouts {
                 ],
             }),
             sky: device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor { label: Some("sky"), entries: &sky_entries(0) }),
+            film: device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+                label: Some("film camera"),
+                entries: &[
+                    uniform_entry(0, fragment),
+                    texture_entry(1, filtered, wgpu::TextureViewDimension::D2),
+                    texture_entry(2, wgpu::TextureSampleType::Float { filterable: false }, wgpu::TextureViewDimension::D2),
+                    texture_entry(3, wgpu::TextureSampleType::Float { filterable: false }, wgpu::TextureViewDimension::D2),
+                ],
+            }),
             post: (0..=4).map(|textures| sampled_layout(device, &vec![false; textures])).collect(),
         }
     }

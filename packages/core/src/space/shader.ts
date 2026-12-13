@@ -10,7 +10,7 @@ const Value = Schema.Union([
   Schema.Tuple([Schema.Finite, Schema.Finite, Schema.Finite]),
   Schema.Tuple([Schema.Finite, Schema.Finite, Schema.Finite, Schema.Finite]),
 ])
-const Role = Schema.Literals(["color", "data", "passColor", "passDepth", "passNormal", "passMask"])
+const Role = Schema.Literals(["color", "data", "passColor", "passDepth", "passNormal", "passMask", "mask"])
 const PassPlane = Schema.Struct({
   point: Vector,
   normal: Vector.check(Schema.makeFilter((n) => Math.hypot(...n) > 0 || "Give the plane a nonzero normal")),
@@ -43,6 +43,7 @@ export interface Definition {
   readonly roles: Roles
   readonly params: ReadonlyArray<readonly [string, number]>
   readonly inputs: ReadonlyArray<string>
+  readonly post?: string
   readonly vertex?: string
   readonly surface?: string
   readonly composite?: { readonly alpha: "preserve" | "blend"; readonly wgsl: string }

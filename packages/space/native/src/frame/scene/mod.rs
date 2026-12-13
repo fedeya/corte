@@ -172,7 +172,7 @@ impl Instances {
 pub(super) struct Scene<'a> {
     pub(super) gpu: &'static Gpu,
     pub(super) world: &'a World,
-    calls: &'a [Bound],
+    pub(super) calls: &'a [Bound],
     meshes: &'a [Mesh],
     materials: &'a [Material],
     frame_materials: &'a [Material],
@@ -262,7 +262,7 @@ impl<'a> Scene<'a> {
     }
 
     /// Select a pipeline and bindings for every run, including switches back to plain materials.
-    pub(super) fn draw<'p>(&'p self, pass: &mut wgpu::RenderPass<'_>, instances: &Instances, view: Option<&View>, pick: impl Fn(&Batch, Option<&'p super::program::Program>) -> &'p wgpu::RenderPipeline) -> Result<()> {
+    pub(super) fn draw<'p>(&'p self, pass: &mut wgpu::RenderPass<'_>, instances: &Instances, view: Option<&View>, pick: impl Fn(&Batch, Option<&'p super::program::Surface>) -> &'p wgpu::RenderPipeline) -> Result<()> {
         pass.set_vertex_buffer(1, instances.buffer.slice(..));
         for batch in &instances.batches {
             if view.is_some_and(|v| v.excluded.contains(&batch.layer) || v.readers.contains(&(batch.shader as u32))) {
@@ -270,7 +270,12 @@ impl<'a> Scene<'a> {
             }
             let mesh = self.meshes.get(batch.mesh).ok_or_else(|| failure(format!("no mesh {}", batch.mesh)))?;
             let call = batch.shader.checked_sub(1).map(|i| self.calls.get(i).ok_or_else(|| failure("missing shader call"))).transpose()?;
-            pass.set_pipeline(pick(batch, call.map(|c| c.program.as_ref())));
+            let surface = match call.map(|c| &c.program.pipeline) {
+                Some(super::program::Pipeline::Surface(surface)) => Some(surface.as_ref()),
+                Some(super::program::Pipeline::Post(..)) => return Err(failure("A post effect belongs on the world")),
+                None => None,
+            };
+            pass.set_pipeline(pick(batch, surface));
             let paint = match call {
                 Some(call) => &call.bindings,
                 None => &self.material(batch.texture)?.group,

@@ -21,7 +21,7 @@ pub(super) struct Outputs {
     depth: wgpu::RenderPipeline,
     normal: wgpu::RenderPipeline,
     mask: wgpu::RenderPipeline,
-    linear: wgpu::Sampler,
+    pub(super) linear: wgpu::Sampler,
     nearest: wgpu::Sampler,
 }
 

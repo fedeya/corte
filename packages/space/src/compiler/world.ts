@@ -26,7 +26,7 @@ import type { Capture } from "../engine/instances.ts"
 import { inspectWorld } from "../engine/inspect.ts"
 import { texturesTag } from "../drawings.ts"
 import { besideTag } from "../vocabulary.ts"
-import { meshWithMaterials } from "./materials.ts"
+import { captureShader, meshWithMaterials } from "./materials.ts"
 import { WorldResources } from "./resources.ts"
 
 const Placement = Schema.Struct(placed)
@@ -229,9 +229,17 @@ const spatialWorld = Effect.fnUntraced(function* (root: VisibleNode, from: strin
   const things = yield* spatialParts(node.children, at, [], { lights, importedLights, refs })
   const camera = yield* refs.camera(node.props["camera"], at)
   const environment = fieldsOf(node.props["environment"])
+  const effects = node.props["post"]
+  const post = []
+  if (Array.isArray(effects)) {
+    for (const [i, effect] of effects.entries()) {
+      post.push(yield* captureShader(refs, effect, "post", at + ".post[" + i + "]"))
+    }
+  }
   const sky = "sky" in environment ? fieldsOf(environment.sky) : {}
   return {
     ...environment,
+    ...(post.length ? { post } : {}),
     ...("panorama" in sky ? { sky: { ...sky, panorama: yield* refs.ref(sky.panorama, "panorama", at) } } : {}),
     camera,
     ...(importedLights.length ? { importedLights } : {}),

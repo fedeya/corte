@@ -65,6 +65,7 @@ export const inspectWorld =
       }
       if (shader) {
         for (const [key, name] of Object.entries(shader.inputs)) {
+          if (shader.roles[key] === "mask" || shader.passes?.[key]) continue
           show(name, shader.roles[key] === "data" ? "data" : "texture", at + ".shader." + key)
         }
       }
@@ -179,6 +180,12 @@ export const inspectWorld =
     const passes: Array<PassSummary> = []
     try {
       visit(world.things, "things", 1, 1, Pass.root)
+      world.post?.forEach((call, i) => {
+        const at = "post[" + i + "]"
+        shaders.push({ ...call, at, copies: 1 })
+        paints({}, at, call)
+        graph.bind(call, shaders.length, undefined, at, "post")
+      })
       if (graph.nodes.size > 0) {
         const planned = graph.order()
         if (Result.isFailure(planned)) poseIssues.push(planned.failure)

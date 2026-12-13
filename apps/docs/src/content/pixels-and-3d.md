@@ -785,6 +785,53 @@ Create a selection with `const product = Space.layer("Product")` and assign it w
 
 Run `corte frame examples/features/Passes.ts --at 2s --output glass.png --json`. The radio's reflection uses color and depth from a single mirrored camera. The `passes` array shows the planned order, camera directions, outputs, readers and exclusions for the first shutter sample.
 
+### Effects on the main camera
+
+Use `Space.post` to edit the whole view while its depth, normals and layer masks are still available. Here the first effect darkens distant objects. The second warms just the box, using the color left by the first.
+
+```ts
+import { Space } from "corte-video"
+import { Schema } from "effect"
+
+const h = Space.tags
+const hero = Space.layer("Hero")
+const Fade = Space.post("Fade", {
+  params: Schema.Struct({ start: Schema.Finite }),
+  wgsl: `let z = depthAt(input.screenUV);
+    if (z.hit) {
+      let fade = smoothstep(params.start, params.start + 3.0, z.distance);
+      pixel = vec4f(pixel.rgb * (1.0 - 0.7 * fade), pixel.a);
+    }`,
+})
+const Warm = Space.post("Warm", {
+  params: Schema.Struct({}),
+  inputs: { subject: "mask" },
+  wgsl: `let amount = sample_subject(input.screenUV);
+    pixel = vec4f(pixel.rgb * mix(vec3f(1), vec3f(1.4, 1, 0.7), amount), pixel.a);`,
+})
+export const shot = h.world
+  .camera({ position: [0, 0, 5], projection: { kind: "perspective", fov: 40 } })
+  .post(Fade.with({ start: 4 }), Warm.with({}, { subject: hero }))
+  .children(h.box.material({ layer: hero }), h.sphere.position([1.5, 0, -2]))
+```
+
+Each `.post(...effects)` appends in order. Arrays work too, and `false`, `null` and `undefined` skip an effect. The chain runs once per main camera shutter sample, after fog, outlines and translucent surfaces and before light rays, focus, bloom and tone mapping. Pass time in `params` to animate it.
+
+Edit `pixel`, a straight linear RGBA value that can carry highlights above one. Use `input.screenUV` from the top left and `input.screenSize` in pixels. All camera reads clamp at the edges.
+
+| Read | Result |
+| --- | --- |
+| `colorAt(uv)` | Previous color, filtered linearly in premultiplied form and returned as straight RGBA |
+| `depthAt(uv)` | Check `.hit` before using `.distance` along the camera's forward axis in world units. An orthographic camera can see solids at zero or negative distances |
+| `normalAt(uv)` | View-space XYZ, zero on a miss |
+| `sample_subject(uv)` | With the `"mask"` binding above, one where the box is visible and zero elsewhere |
+
+Depth, normals and masks use the nearest pixel and describe the original closest solid. Transparent surfaces contribute to color. Moving color in an earlier effect leaves those geometry reads in place.
+
+You can also bind pictures and `Space.pass` outputs as in a material shader. Only a named pass asks for another view. A mirror needs an explicit plane because a screen effect has no surface. For both `Space.shader` and `Space.post`, declare the input names and roles together, inline or with `as const`, so TypeScript can check every binding. Give each program a distinct name. Use `Space.Environment` for reusable lighting presets and attach effects with `.post`.
+
+Look under `shaders` in `corte frame --json` for `post[0]`, `post[1]` and their parameters and inputs.
+
 ### Lamps and the sky
 
 ```ts

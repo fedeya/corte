@@ -10,7 +10,7 @@ import * as Spatial from "./vocabulary.ts"
 
 export { combine, type Part, read } from "./meshes.ts"
 export { along, between, placement, project, type Span } from "./projection.ts"
-export { shader } from "./shader.ts"
+export { post, shader } from "./shader.ts"
 export {
   type Environment,
   Exposures,
