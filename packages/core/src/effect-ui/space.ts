@@ -480,8 +480,28 @@ const isDrawings = Schema.is(Schema.instanceOf(Drawings))
 const drawingsProp = "corte/drawings"
 const none: ReadonlyArray<Sized> = []
 
+/** The element that holds a root with its drawings beside it. It isn't a part: what it holds is. */
+export const besideTag = "space-beside"
+// What a slot was given, as nodes: a part, a list of them, or a video drawing, which paints nothing here.
+const slotNodes = (value: unknown): ReadonlyArray<View.Node<unknown, unknown>> =>
+  Array.isArray(value)
+    ? value.flatMap(slotNodes)
+    : isDrawn(value)
+      ? [View.isElementBuilder(value) ? View.build(value, []) : value]
+      : []
 // What a part is painted with: a surface's own materials say, and a group keeps what its parts said.
+// A view placed as a part is painted with what the parts in its slots are: they were written where
+// the call was, so the view that calls holds their drawings.
 const drawingsOf = (node: View.Node<unknown, unknown>): ReadonlyArray<Sized> => {
+  if (node._tag === "Child") {
+    const slots: unknown = Predicate.hasProperty(node, "slots") ? node.slots : undefined
+    if (!Predicate.isObject(slots)) return none
+    let found: Array<Sized> | undefined
+    for (const part of Object.values(slots).flatMap(slotNodes)) {
+      for (const drawing of drawingsOf(part)) if (found?.includes(drawing) !== true) (found ??= []).push(drawing)
+    }
+    return found ?? none
+  }
   if (node._tag !== "Element") return none
   const kept = node.props[drawingsProp]
   if (isDrawings(kept)) return kept.all
@@ -519,8 +539,9 @@ const outlets = (input: unknown, found: Array<string>): void => {
  * A root with the drawings its surfaces are painted with. Effect UI tells the children of one view
  * apart by name and key, and what a drawing shares with what it draws, its size, is a child's to
  * share. A surface is an element, though, told apart by its place. So a surface only names its
- * drawings, and the root of the tree it was written in holds them, each once: a view's root, an
- * inline world, a part passed for a slot, a variant of a batch.
+ * drawings, and the root of the tree it was written in holds them, each once: a view's root or an
+ * inline world. A part given to another view's slot and a variant of a batch were written in that
+ * tree too, so one drawing on several of them is made once, where it was written.
  */
 export const rooted = (
   textures: Textures,
@@ -529,7 +550,6 @@ export const rooted = (
   key = "",
 ): Exclude<View.Node<unknown, unknown>, View.Text> => {
   const node = View.isElementBuilder(input) ? View.build(input, []) : input
-  if (node._tag !== "Element") return node
   const drawings = drawingsOf(node)
   if (drawings.length === 0) return node
   const placed: Array<string> = []
@@ -540,7 +560,10 @@ export const rooted = (
       `The slot "${twice}" is placed in two drawings. A slot is placed once: make one drawing of it with Video.texture and paint each surface with that drawing.`,
     )
   }
-  return { ...node, children: [View.toNode(textures.hold(part, key, drawings)), ...node.children] }
+  const holder = View.toNode(textures.hold(part, key, drawings))
+  if (node._tag === "Element") return { ...node, children: [holder, ...node.children] }
+  // A root that is another view's call has what the parts in its slots are painted with beside it.
+  return View.build(View.withContent(new View.ElementBuilder<never>(besideTag), [holder, node]), [])
 }
 
 const fields = (previous: unknown, next: object) => ({
@@ -552,12 +575,10 @@ export const vocabulary = (binding: Binding, textures: Textures): Vocabulary => 
   const part = (item: Part) => item && unwrap(item)
   const input = (x: Input) => (!x || content in x ? part(x) : x.map(part))
   // A group keeps what the parts it takes are painted with, for the root to hold.
-  const take = <B extends View.ElementBuilder<never, unknown>>(
+  const keep = <B extends View.ElementBuilder<never, unknown>>(
     parent: B,
-    inputs: ReadonlyArray<View.Input<unknown, unknown>>,
+    nodes: ReadonlyArray<View.Node<unknown, unknown>>,
   ): B => {
-    const nodes = View.children(inputs)
-    const next = View.withContent(parent, nodes)
     let all: Set<Sized> | undefined
     for (const node of nodes) {
       const drawings = drawingsOf(node)
@@ -568,15 +589,25 @@ export const vocabulary = (binding: Binding, textures: Textures): Vocabulary => 
       }
       for (const drawing of drawings) all.add(drawing)
     }
-    return all === undefined ? next : next.prop(drawingsProp, new Drawings([...all]))
+    return all === undefined ? parent : parent.prop(drawingsProp, new Drawings([...all]))
   }
-  const root = (input: NonText<unknown, unknown>, key = "") => rooted(textures, input, "view", key)
+  const take = <B extends View.ElementBuilder<never, unknown>>(
+    parent: B,
+    inputs: ReadonlyArray<View.Input<unknown, unknown>>,
+  ): B => {
+    const nodes = View.children(inputs)
+    return keep(View.withContent(parent, nodes), nodes)
+  }
+  const root = (input: NonText<unknown, unknown>) => rooted(textures, input)
   const children = (xs: Children) => xs.map(input)
   // A slot holds spatial parts or a video drawing. Unwrap the parts and pass a drawing as it is.
-  // Each part is a root where the slot is placed, so it holds its own drawings.
-  const item = (x: unknown, key = "") => (isEntry(x) ? root(unwrap(x), key) : isDrawn(x) ? x : undefined)
-  const held = (x: unknown): View.Input<unknown, unknown> =>
-    Array.isArray(x) ? x.map((each, index) => item(each, String(index))) : item(x)
+  // A part is built here, where it was written, so the view that passes it holds what it's painted with.
+  const item = (x: unknown) => {
+    if (!isEntry(x)) return isDrawn(x) ? x : undefined
+    const part = unwrap(x)
+    return View.isElementBuilder(part) ? View.build(part, []) : part
+  }
+  const held = (x: unknown): View.Input<unknown, unknown> => (Array.isArray(x) ? x.map(item) : item(x))
   const map = (value: Map, role: (typeof roles)[number]) => {
     const sampled = isSampled(value)
     const source = sampled ? value.source : value
@@ -801,10 +832,8 @@ export const vocabulary = (binding: Binding, textures: Textures): Vocabulary => 
       new Instances("instances").forward(Repetition.finish),
       input,
       (parent, inputs) => take(parent, inputs),
-      (child) => {
-        const held = input(child)
-        return isDrawn(held) ? root(held) : held
-      },
+      // A variant is built once, here, so the batch keeps what it's painted with for the root.
+      (parent, variants) => keep(parent, View.children(variants)),
     ),
     mesh: View.shorthand(mesh),
     scene: View.shorthand(mesh),

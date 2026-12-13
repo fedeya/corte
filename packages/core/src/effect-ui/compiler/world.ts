@@ -10,6 +10,7 @@ import * as Spatial from "../../space/math.ts"
 import { texturesTag } from "../elements.ts"
 import { type SceneTreeError, treeError } from "../errors.ts"
 import * as Host from "../host.ts"
+import { besideTag } from "../space.ts"
 import { resolveBindings } from "./inputs.ts"
 import { meshWithMaterials } from "./materials.ts"
 import type { WorldResources } from "./resources.ts"
@@ -84,6 +85,10 @@ const spatialParts = Effect.fnUntraced(function* (
       continue
     }
     const here = drawnIn(node, at)
+    if (node.tag === besideTag) {
+      for (const part of yield* spatialParts(node.children, here, placements, state)) things.push(part)
+      continue
+    }
     const invalid = (e: Schema.SchemaError) => treeError(`${node.tag}: ${e.message}`, Host.ownerOf(node) ?? here)
     const surface = node.tag === "space-text" || node.tag === "space-mesh"
     if (node.tag !== "space-group" && node.tag !== "instances" && !surface && node.children.length > 0) {
@@ -210,7 +215,19 @@ const spatialParts = Effect.fnUntraced(function* (
   return things
 })
 
-const spatialWorld = Effect.fnUntraced(function* (node: VisibleNode, view: string, refs: WorldResources) {
+// A world that is another view's call comes with what the parts in its slots are painted with held
+// beside it, before it.
+const worldRoot = (node: VisibleNode, view: string, refs: WorldResources): readonly [VisibleNode, string] => {
+  if (node._tag !== "Element" || node.tag !== besideTag) return [node, view]
+  let world: readonly [VisibleNode, string] = [node, view]
+  for (const [child, at] of visible(node.children, drawnIn(node, view))) {
+    if (child._tag === "Element" && child.tag === texturesTag) refs.hold(child, at)
+    else world = worldRoot(child, at, refs)
+  }
+  return world
+}
+const spatialWorld = Effect.fnUntraced(function* (root: VisibleNode, from: string, refs: WorldResources) {
+  const [node, view] = worldRoot(root, from, refs)
   if (node._tag !== "Element" || node.tag !== "space-world") {
     return yield* treeError("h.space takes a world with a camera", view)
   }
@@ -240,7 +257,10 @@ export const worldOf = Effect.fnUntraced(function* (node: VisibleNode, view: str
   const invalid = (e: Schema.SchemaError) => treeError(e.message, drawnIn(node, view))
   if (node._tag === "Element" && node.tag === "space-samples") {
     const exposures = []
-    for (const [world, at] of visible(node.children, view)) exposures.push(yield* spatialWorld(world, at, refs))
+    for (const [world, at] of visible(node.children, view)) {
+      refs.beginSample()
+      exposures.push(yield* spatialWorld(world, at, refs))
+    }
     return yield* decodeExposures({ exposures }).pipe(Effect.mapError(invalid))
   }
   // spatialParts already decoded every mesh and group placement at its

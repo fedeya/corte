@@ -42,8 +42,9 @@ export const tags = spatial.tags
  * surfaces to show, and the call's types follow which it is. They read it from the slot itself,
  * alone or in a list: a slot inside another element of the drawing isn't seen, and the wrong kind
  * there fails when the frame is drawn. A slot is placed once, so make one
- * drawing of it and paint every surface that shows it: it's drawn once. Under a shutter, a world is
- * drawn at each sample's moment, what its surfaces show included.
+ * drawing of it and paint every surface that shows it: it's drawn once, by the view where it's
+ * written, the surfaces of the parts that view gives to other views' slots included. Under a
+ * shutter, a world is drawn at each sample's moment, what its surfaces show included.
  *
  * ```ts
  * import { Space, Video } from "corte-video"

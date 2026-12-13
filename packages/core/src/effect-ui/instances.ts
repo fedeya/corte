@@ -46,8 +46,12 @@ export const builder = <Child, B extends View.ElementBuilder<never, unknown>>(
     parent: T,
     inputs: ReadonlyArray<View.Input<unknown, unknown> | View.Input<never, unknown>>,
   ) => T = View.withContent,
-  // A variant is a tree of its own, under its own child path.
-  root: (child: Child) => View.Input<unknown, unknown> | View.Input<never, unknown> = unwrap,
+  // What the batch keeps of its named variants, which aren't its children: a vocabulary may need
+  // what they hold.
+  keep: <T extends View.ElementBuilder<never, unknown>>(
+    parent: T,
+    variants: ReadonlyArray<View.Input<unknown, unknown> | View.Input<never, unknown>>,
+  ) => T = (parent) => parent,
 ) => {
   type Batch = B & Methods<B, Child>
   const set = <T extends View.ElementBuilder<never, unknown>>(self: T, key: string, value: unknown): T =>
@@ -60,11 +64,15 @@ export const builder = <Child, B extends View.ElementBuilder<never, unknown>>(
       return take(set(this, "templates", "children"), children.map(unwrap))
     },
     variants(templates) {
-      const entries = Object.entries(templates).map(([name, child]) => ({
+      const made = Object.entries(templates).map(([name, child]) => [name, unwrap(child)] as const)
+      const entries = made.map(([name, held]) => ({
         name,
-        held: View.withContent(new Template("instance-variant").key(name).prop("name", name), [root(child)]),
+        held: View.withContent(new Template("instance-variant").key(name).prop("name", name), [held]),
       }))
-      return set(set(this, "templates", "variants"), "variants", entries)
+      return keep(
+        set(set(this, "templates", "variants"), "variants", entries),
+        made.map(([, held]) => held),
+      )
     },
   }
   return Object.assign(base, methods)

@@ -61,6 +61,7 @@ const sameProps = (a: Readonly<Record<string, unknown>>, b: Readonly<Record<stri
 interface SurfaceDrawing {
   readonly node: ElementNode
   readonly use: string
+  readonly sample: number
   readonly input: { readonly name: string; readonly children: ReadonlyArray<unknown> }
 }
 
@@ -71,6 +72,7 @@ export class WorldResources {
   private readonly drawn: Array<SurfaceDrawing> = []
   private readonly held = new Map<unknown, readonly [ElementNode, string]>()
   private readonly drawing: Drawing
+  private sample = 0
 
   constructor(drawing: Drawing) {
     this.drawing = drawing
@@ -103,6 +105,12 @@ export class WorldResources {
     return Effect.succeed(value.name)
   }
 
+  // A single drawing can change between shutter samples. Only reuse across
+  // samples when the two captures draw the same thing.
+  beginSample() {
+    this.sample++
+  }
+
   hold(node: ElementNode, at: string) {
     const drawings = node.props[texturesProp]
     if (!Array.isArray(drawings)) return
@@ -126,13 +134,15 @@ export class WorldResources {
       if (known.use !== use) continue
       const one =
         known.node === node ||
-        (known.node.props[heldProp] === held && sameValue(known.node.props["paint"], node.props["paint"]))
+        (known.sample === this.sample &&
+          known.node.props[heldProp] === held &&
+          sameValue(known.node.props["paint"], node.props["paint"]))
       if (one || sameDrawn([known.node], [node])) return Effect.succeed(known.input.name)
     }
     const name = drawingName(this.drawn.length, sampling)
     const { name: _, ...size }: { readonly name?: unknown } = fieldsOf(node.props["paint"])
     return Effect.map(this.drawing.children(node.children, drawnIn(node, at)), (children) => {
-      this.drawn.push({ node, use, input: { ...size, name, children } })
+      this.drawn.push({ node, use, sample: this.sample, input: { ...size, name, children } })
       return name
     })
   }
