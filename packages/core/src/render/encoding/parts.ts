@@ -6,14 +6,7 @@ import * as Path from "effect/Path"
 import * as Stream from "effect/Stream"
 import * as ChildProcess from "effect/process/ChildProcess"
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner"
-import {
-  type EncoderError,
-  audioArgs,
-  encoderError,
-  FfmpegFailedError,
-  logOf,
-  UnsupportedFormatError,
-} from "./encode.ts"
+import { audioArgs, encoderError, FfmpegFailedError, logOf, UnsupportedFormatError } from "./encode.ts"
 import * as Media from "../../assets/media.ts"
 import * as Meter from "../../audio/loudness.ts"
 import { FfmpegUnavailableError } from "../../assets/ffmpeg.ts"
@@ -210,68 +203,44 @@ export const start = Effect.fnUntraced(function* <E>(
   if (audio === undefined) return undefined
   const path = yield* Path.Path
   const file = path.join(directory, format === "webm" ? "soundtrack.opus" : "soundtrack.m4a")
-  // Always retry from the original mix. A lossy codec can change the peak by a
-  // different amount at a lower gain, so verify every pass before publishing.
-  const encode = Effect.gen(function* () {
-    let attenuationDb = 0
-    let encodedAt: number | undefined
-    for (let attempt = 0; ; attempt++) {
-      const input = Stream.fromIteratorSucceed(samples16(audio.channels, audio.stereo), 1)
-      yield* run(
-        [
-          "-f",
-          "s16le",
-          "-ar",
-          String(Soundtrack.sampleRate),
-          "-ac",
-          String(audio.channels.length),
-          "-i",
-          "pipe:0",
-          ...(attenuationDb === 0 ? [] : ["-af", `volume=-${attenuationDb}dB`]),
-          ...audioArgs(format),
-          file,
-        ],
-        input,
-      )
-      const decoded = yield* Media.samples(file, { channels: 2, sampleRate: Soundtrack.sampleRate, video: true }).pipe(
-        Effect.mapError((cause) =>
-          encoderError(
-            cause._tag === "FfmpegUnavailableError"
-              ? cause
-              : new FfmpegFailedError({
-                  cause,
-                  log: cause.log,
-                  ...(cause.exitCode === undefined ? {} : { exitCode: cause.exitCode }),
-                }),
-          ),
-        ),
-      )
-      const levels = Meter.measure(decoded)
-      if (levels.truePeak <= Meter.peakLimit) {
-        return {
-          file,
-          audio: report(levels, {
-            ...options,
-            attenuationDb,
-            before: audio.measured,
-            trigger: audio.trigger,
-            encodedAt,
-          }),
-        }
-      }
-      encodedAt ??= levels.peakSeconds
-      if (attempt >= 3) {
-        return yield* encoderError(
-          new FfmpegFailedError({
-            log: `The encoded soundtrack still peaks at ${levels.truePeak.toFixed(2)} dBTP after three corrections. Turn the loudest sounds down and render again.`,
-          }),
-        )
-      }
-      // Leave a growing margin for the next encode and differences between true-peak meters.
-      attenuationDb += levels.truePeak - Meter.peakLimit + 0.2 * (attempt + 1)
-    }
-  })
-  return yield* Effect.forkScoped(encode)
+  const encode = (attenuationDb: number) =>
+    run(
+      [
+        "-f",
+        "s16le",
+        "-ar",
+        String(Soundtrack.sampleRate),
+        "-ac",
+        String(audio.channels.length),
+        "-i",
+        "pipe:0",
+        ...(attenuationDb === 0 ? [] : ["-af", `volume=-${attenuationDb}dB`]),
+        ...audioArgs(format),
+        file,
+      ],
+      Stream.fromIteratorSucceed(samples16(audio.channels, audio.stereo), 1),
+    )
+  const first = yield* Effect.forkScoped(encode(0))
+  return { file, first, encode, options: { ...options, before: audio.measured, trigger: audio.trigger } }
+})
+
+// A container can change the start time and padding of the decoded samples.
+// Measure the exact movie that will be published, including on every retry.
+const measure = Effect.fnUntraced(function* (temporary: string) {
+  const decoded = yield* Media.samples(temporary, { channels: 2, sampleRate: Soundtrack.sampleRate, video: true }).pipe(
+    Effect.mapError((cause) =>
+      encoderError(
+        cause._tag === "FfmpegUnavailableError"
+          ? cause
+          : new FfmpegFailedError({
+              cause,
+              log: cause.log,
+              ...(cause.exitCode === undefined ? {} : { exitCode: cause.exitCode }),
+            }),
+      ),
+    ),
+  )
+  return Meter.measure(decoded)
 })
 
 export const join = Effect.fnUntraced(function* (
@@ -282,10 +251,7 @@ export const join = Effect.fnUntraced(function* (
     title,
   }: {
     readonly output: string
-    readonly soundtrack?:
-      | string
-      | Fiber.Fiber<{ readonly file: string; readonly audio: Audio }, EncoderError>
-      | undefined
+    readonly soundtrack?: string | Effect.Success<ReturnType<typeof start>>
     readonly title?: string | undefined
   },
 ) {
@@ -293,7 +259,8 @@ export const join = Effect.fnUntraced(function* (
   if (format === undefined || format === "gif") return yield* encoderError(new UnsupportedFormatError({ output }))
   const fs = yield* FileSystem.FileSystem
   const path = yield* Path.Path
-  const encoded = soundtrack !== undefined && typeof soundtrack !== "string" ? yield* Fiber.join(soundtrack) : undefined
+  const encoded = typeof soundtrack === "string" ? undefined : soundtrack
+  if (encoded !== undefined) yield* Fiber.join(encoded.first)
   const sound = typeof soundtrack === "string" ? soundtrack : encoded?.file
   return yield* Output.publish(
     output,
@@ -311,7 +278,7 @@ export const join = Effect.fnUntraced(function* (
               )
               return ["-f", "concat", "-safe", "0", "-i", list]
             })
-      yield* run([
+      const mux = run([
         ...picture,
         ...(sound === undefined ? [] : ["-i", path.resolve(sound)]),
         "-map",
@@ -325,7 +292,28 @@ export const join = Effect.fnUntraced(function* (
         format,
         temporary,
       ])
-      return encoded?.audio
+      let attenuationDb = 0
+      let encodedAt: number | undefined
+      for (let attempt = 0; ; attempt++) {
+        yield* mux
+        if (encoded === undefined) return undefined
+        const levels = yield* measure(temporary)
+        if (levels.truePeak <= Meter.peakLimit) {
+          return report(levels, { ...encoded.options, attenuationDb, encodedAt })
+        }
+        encodedAt ??= levels.peakSeconds
+        if (attempt >= 3) {
+          return yield* encoderError(
+            new FfmpegFailedError({
+              log: `The encoded soundtrack still peaks at ${levels.truePeak.toFixed(2)} dBTP after three corrections. Turn the loudest sounds down and render again.`,
+            }),
+          )
+        }
+        // Leave a growing margin for the next encode and differences between true-peak meters.
+        attenuationDb += levels.truePeak - Meter.peakLimit + 0.2 * (attempt + 1)
+        // Reuse the silent picture and encode every correction from the original mix.
+        yield* encoded.encode(attenuationDb)
+      }
     }, Effect.scoped),
   )
 })

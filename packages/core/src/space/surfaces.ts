@@ -47,7 +47,35 @@ export const runsOf = (mesh: Mesh): Result.Result<ReadonlyArray<Run>, string> =>
     from = to
   }
   if (from < total) add({ from, to: total })
-  return Result.succeed(runs)
+  // A film may replace the material runs after reading a model. A single run
+  // can then span independently moving nodes, or cover only part of one.
+  if (mesh.scene === undefined) return Result.succeed(runs)
+  const split: Array<Run> = []
+  let index = 0
+  let next = 0
+  for (const part of mesh.scene.parts) {
+    if (
+      part.from !== next ||
+      !Number.isInteger(part.to) ||
+      part.to <= next ||
+      part.to > total ||
+      mesh.scene.nodes[part.node] === undefined ||
+      (part.local === undefined
+        ? mesh.scene.skin === undefined
+        : part.local.triangles.length !== (part.to - part.from) * 3)
+    ) {
+      return Result.fail(`Invalid model part at triangle ${next}. Check the node, triangle range and local geometry`)
+    }
+    while (next < part.to) {
+      const run = runs[index]
+      if (run === undefined) return Result.fail("Missing model surface")
+      const to = Math.min(part.to, run.to)
+      split.push({ ...run, from: next, to })
+      if (to === run.to) index++
+      next = to
+    }
+  }
+  return next === total ? Result.succeed(split) : Result.fail(`No model part owns triangle ${next}`)
 }
 
 /** The triangles of a run as a mesh of their own, with only the vertices they use. */
@@ -79,8 +107,17 @@ export const pieceOf = (mesh: Mesh, { from, to }: Run, used: Array<number> = [])
     ...(mesh.colors === undefined ? {} : { colors: take(mesh.colors, 3) }),
     ...(mesh.uvs === undefined ? {} : { uvs: take(mesh.uvs, 2) }),
     ...(mesh.tangents === undefined ? {} : { tangents: take(mesh.tangents, 4) }),
-    ...(mesh.skin === undefined
+    ...(mesh.scene?.skin === undefined
       ? {}
-      : { skin: { ...mesh.skin, joints: take(mesh.skin.joints, 4), weights: take(mesh.skin.weights, 4) } }),
+      : {
+          scene: {
+            ...mesh.scene,
+            skin: {
+              ...mesh.scene.skin,
+              joints: take(mesh.scene.skin.joints, 4),
+              weights: take(mesh.scene.skin.weights, 4),
+            },
+          },
+        }),
   }
 }
