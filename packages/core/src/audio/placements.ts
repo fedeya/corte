@@ -36,7 +36,7 @@ import { read } from "@corte/runtime/Wav"
 // What a film's timeline plays, as the mix takes it: every placement of a sound rendered on its own,
 // from the sample it starts on, its own fades in it, its gain after its filters; and the changes
 // made to each role and to the master, which the mix makes to their sums. The mix sums the clips by
-// role, ducking the music under the dialogue. Sample-exact: a sample is 14,700 flicks at 48 kHz, so a
+// role, through its changes. Sample-exact: a sample is 14,700 flicks at 48 kHz, so a
 // placement starts on its own sample, not on the frame before it.
 
 /** A sound's samples, a channel each, at their rate: a synthesized one's are mono, at 48 kHz. */
@@ -96,6 +96,13 @@ const ownStrips = (timing: Pick<Timing, "strips">): ReadonlyMap<string, OwnStrip
  */
 const busesFor = (timing: Pick<Timing, "changes" | "strips">) => {
   const own = ownStrips(timing)
+  const keys = new Set(
+    timing.changes.flatMap((change) =>
+      change._tag === "Insert"
+        ? change.filters.flatMap((filter) => (filter._tag === "Sidechain" ? [targetKey(filter.sidechain)] : []))
+        : [],
+    ),
+  )
   const made = new Map<string, Bus | undefined>()
   return (placed: {
     readonly voice?: string | undefined
@@ -106,7 +113,8 @@ const busesFor = (timing: Pick<Timing, "changes" | "strips">) => {
       const name = targetKey(target)
       if (made.has(name)) return made.get(name)
       const strip = stripOf(timing.changes, target, own.get(name))
-      const found = strip === undefined && !always ? undefined : { name, strip: strip ?? { inserts: [] } }
+      const found =
+        strip === undefined && !always && !keys.has(name) ? undefined : { name, strip: strip ?? { inserts: [] } }
       made.set(name, found)
       return found
     }
@@ -244,7 +252,7 @@ type Released = Extract<Problem, { _tag: "MuteReleased" }>
 // An upper bound, not a claim that the samples are loud. Use the same tail lengths and
 // processing order as the mixer, up to the fader being checked. A group's reverb can
 // outlast its input, but it cannot make an earlier change to the voice audible.
-const ringing = (until: Moment.Moment, filters: Clip["filters"]) =>
+const ringing = (until: Moment.Moment, filters: Soundtrack.Insert["filters"]) =>
   filters.length === 0 ? until : Moment.add(until, Duration.seconds(Soundtrack.ringOf(filters) / mixRate))
 
 const throughStrip = (start: Moment.Moment, end: Moment.Moment, strip: Strip | undefined) => {
@@ -595,7 +603,7 @@ const mixedNests = new WeakMap<
 /**
  * A nest's own mix, alone, in its own time, a stem for each role it gives out: its sounds, lines and
  * nests through its voices, groups and roles and its master's changes, as its own film would mix
- * them, before what the cut that places it does to every role, its ducking included. Only `read` of
+ * them, before what the cut that places it does to every role. Only `read` of
  * it is made, the samples its placements play, and what rings into them.
  */
 const stemsOf = (

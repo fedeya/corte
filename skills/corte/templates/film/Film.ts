@@ -1,3 +1,4 @@
+import { Futz } from "corte-video/kit"
 import { Captions, Film, Tempo, Transition } from "corte-video"
 import { Effect } from "effect"
 import { color, font } from "./look.ts"
@@ -52,7 +53,7 @@ const timeline = () =>
 export const film = Film.make({
   video: { width, height, fps },
   defaultFont: font.body,
-  timeline,
+  timeline: () => timeline().pipe(Futz.underDialogue()),
   captions: {
     linger: "0.4 seconds",
     view: Captions.box({

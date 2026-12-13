@@ -62,7 +62,7 @@ const analyse = (played: Played, fps: Moment.FrameRate): HeardById => {
     const channels =
       listened.of === "master"
         ? (mixed ??= Soundtrack.mix({ clips, video, strips }))
-        : Soundtrack.summed({ clips: clips.filter(hears(listened.of)), video, strips })
+        : Soundtrack.summed({ clips: clips.filter(hears(listened.of)), keys: clips, video, strips })
     const { hz } = listened
     heard[listened.id] = hear(channels, { frames, fps, hz })
   }

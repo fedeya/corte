@@ -70,6 +70,13 @@ const says = {
   Tremolo: "a tremolo's frequency is from 0.1 to 20 Hz and its depth from 0 to 1",
 } as const
 
+/** The controls of a compressor triggered by another strip. */
+export const sidechainKnobs = {
+  threshold: knob(-100, 0, "a sidechain threshold is from -100 to 0 dB", "linear"),
+  ratio: knob(1, 100, "a compression ratio is from 1 to 100", "linear"),
+  knee: knob(0, 100, "a soft knee is from 0 to 100 dB", "linear"),
+}
+
 const hertz = (tag: keyof typeof says) => knob(20, 20_000, says[tag], "logarithm")
 const unit = (tag: keyof typeof says) => knob(0, 1, says[tag], "linear")
 const shelf = (tag: "Eq" | "LowShelf" | "HighShelf") => knob(-24, 24, says[tag], "linear")

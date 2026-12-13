@@ -85,7 +85,7 @@ and Windows, x64 and ARM64.
   shading, shadows, fog and bloom, drawn on the GPU.
 - **Media**: images and video clips, and pixel sources drawn from code.
 - **Animation**: easing, tracks, overshoot, seeded noise, all timed in seconds.
-- **Sound**: clips placed in film time, music ducked under voice, synthesized foley, filters
+- **Sound**: clips placed in film time, sidechain compression, synthesized foley, filters
   such as a radio or a hall.
 - **Voices and captions**: lines said on your machine by a model `corte install speech` downloads
   once (Supertonic, Kokoro, Kitten, or Chatterbox, which acts a line from flat to a shout and
