@@ -2,120 +2,100 @@ import * as Cause from "effect/Cause"
 import * as Duration from "effect/Duration"
 import * as Effect from "effect/Effect"
 import * as Exit from "effect/Exit"
+import * as Inspectable from "effect/Inspectable"
+import * as Predicate from "effect/Predicate"
 import * as Schema from "effect/Schema"
-import * as SchemaTransformation from "effect/SchemaTransformation"
-import * as Film from "@corte/core/Film"
-import * as Tiles from "@corte/core/internal/tiles"
-import * as FilmInternal from "@corte/core/internal/film-impl"
-import * as Moment from "@corte/core/Moment"
-import * as FilmSound from "@corte/core/internal/film-sound"
-import * as Nests from "@corte/core/internal/nests"
-import type * as Movie from "@corte/core/Movie"
-import * as MovieInternal from "@corte/core/internal/movie"
-import * as Clips from "@corte/core/internal/footage-clip"
-import type * as Scene from "@corte/core/Scene"
-import * as Shots from "@corte/core/internal/shots"
-import * as Layers from "@corte/core/internal/layers"
-import * as Layout from "@corte/core/internal/layout"
-import * as Inspect from "@corte/core/internal/inspect"
-import { problemOf } from "../terminal/report.ts"
+import type { Timing } from "../internal/timeline.ts"
+import type { Bounds as Box } from "./geometry.ts"
+import * as Film from "../internal/film-value.ts"
+import * as Tiles from "../internal/tiles.ts"
+import * as FilmInternal from "../internal/film-impl.ts"
+import * as Moment from "../moment.ts"
+import * as FilmSound from "../internal/film-sound.ts"
+import * as Nests from "../internal/nests.ts"
+import type * as Movie from "./movie.ts"
+import * as MovieInternal from "../internal/movie.ts"
+import * as Clips from "../internal/footage-clip.ts"
+import type * as Scene from "../scene.ts"
+import * as Shots from "../internal/shots.ts"
+import * as Layers from "./layers.ts"
+import * as Layout from "./layout.ts"
+import * as Inspect from "./inspect.ts"
 
-// What `corte check` finds without drawing a pixel: it builds every frame's Scene IR, as a render
-// would, and names what a frame draws that the film never declared, and the frames that
-// don't build or can't be written. A render would stop at the first of them, at its frame; this lists them all at once. It also lays each frame out as the renderer
-// does, and names what can't be laid out, what lays out but likely isn't meant, such as a node past
-// its group's box, and text cut by the frame's edge.
+// Findings are grouped by what went wrong. They may recur after a gap.
+interface Affected {
+  readonly firstFrame: Film.FrameIndex
+  readonly lastFrame: Film.FrameIndex
+  readonly frames: number
+}
 
-/** What a frame draws with, by the name the film declares it under. */
-export interface Reference {
+type Occurrence = Affected & { readonly message: string }
+
+interface Reference {
   readonly kind: "font" | "image" | "video" | "source" | "filter"
   readonly key: string
 }
 
-/** A name a frame draws with that the film doesn't declare, and the frames that do. */
-export interface Undeclared extends Reference {
-  readonly firstFrame: number
-  readonly lastFrame: number
-  readonly frames: number
-  /** What to change. */
+type Undeclared = Reference & Occurrence & { readonly severity: "error"; readonly code: "undeclared_asset" }
+type Broken<E> = Occurrence & {
+  readonly severity: "error"
+  readonly code: "frame_failed"
+  /** The first failure in this group, including defects thrown by a view. */
+  readonly cause: Cause.Cause<E | Film.FrameError>
+}
+
+interface Placement {
+  /** The node path in Movie.inspect on the first affected frame. */
+  readonly node: string
+  /** For a texture input, the owner and the coordinate system of the box. */
+  readonly texture?: Movie.InspectedNode["texture"]
+  readonly box: Box
   readonly message: string
 }
 
-/** Frames that fail to build, alike: the first, how many, and what they fail with. */
-export interface Broken {
-  readonly firstFrame: number
-  readonly frames: number
-  readonly code: string
-  readonly message: string
+type FontError = Omit<Placement, "box"> & {
+  readonly code: "text_without_font"
+  readonly severity: "error"
+  readonly text: string
+  /** Absent when a mask or a clip prevents measurement. */
+  readonly box?: Box
 }
 
-/** A box in the frame's pixels. */
-export interface Box {
-  readonly left: number
-  readonly top: number
-  readonly right: number
-  readonly bottom: number
-}
+type PictureError =
+  | FontError
+  | (Placement & { readonly severity: "error" } & (
+        | { readonly code: "layout_error" }
+        | { readonly code: "text_overflow"; readonly text: string }
+      ))
+
+type PictureWarning = Placement & { readonly severity: "warning" } & (
+    | { readonly code: "layout_overflow" | "text_cut" | "layout_ignored" | "aspect_lost"; readonly within?: Box }
+    | {
+        readonly code: "text_off_frame" | "text_off_safe_area" | "text_off_texture"
+        readonly text: string
+        readonly within: Box
+      }
+    | { readonly code: "text_missing_glyphs"; readonly text: string; readonly missing: ReadonlyArray<string> }
+    | { readonly code: "svg_font_missing"; readonly asset: string; readonly missing: ReadonlyArray<string> }
+  )
+
+type InShot = Occurrence & { readonly shot?: string }
+type Finding = InShot & (PictureError | PictureWarning)
 
 /**
- * Something wrong with the picture a frame draws, found in the renderer's own layout:
+ * A problem that fails a check. Narrow on `code` to read its details.
  *
- * - `layout_error` (error): a node that can't be laid out, as a fill in a group that has no size;
- *   a render stops at it.
- * - `layout_overflow` (warning): a node whose laid box runs past its group's, when the group has a
- *   size of its own, or past the frame, before its `translate` and `transform`.
- * - `text_cut` (warning): text its `maxLines` cut, ending in "…", with the words it lost.
- * - `layout_ignored` (warning): a value its group has no use for, such as `grow` outside a row or a
- *   column, or an `align` axis a row or a column places by its `justify`.
- * - `aspect_lost` (warning): an `aspect` its room or its sizes overrule.
- * - `text_overflow` (error): text that doesn't fit its box even at its smallest size: a word wider
- *   than it, or lines taller.
- * - `text_off_frame` (warning): text whose lines hold still partly past the frame's edge; the
- *   padding of a box around them doesn't count. Text that moves across it, as an entrance does,
- *   and text wholly off the frame aren't reported.
- * - `text_off_safe_area` (warning, with `--safe-area`): the same, past the safe area's edge.
- * - `text_off_texture` (warning): the same, past the edge of the texture it's drawn in, which
- *   cuts it before a source draws the texture on the frame.
- * - `text_missing_glyphs` (warning): text with characters the renderer couldn't find in its fonts, which draw as
- *   an empty box or nothing.
- * - `svg_font_missing` (warning): an SVG image whose text asks for a font family that is neither
- *   the name of one of the SVG’s fonts nor a face of one, so it's drawn in the default font
- *   instead.
+ * - `undeclared_asset` names the asset's kind and key.
+ * - `frame_failed` keeps the first Effect cause for the reported message.
+ * - `layout_error`, `text_overflow` and `text_without_font` name the node and,
+ *   where measurable, its box in frame pixels or texture pixels.
+ *   Both text errors carry the text itself.
+ *
+ * The shot key is absent during a blend between shots.
+ *
+ * @category checking
  */
-export interface Finding {
-  readonly code:
-    | "layout_error"
-    | "layout_overflow"
-    | "text_cut"
-    | "layout_ignored"
-    | "aspect_lost"
-    | "text_overflow"
-    | "text_off_frame"
-    | "text_off_safe_area"
-    | "text_off_texture"
-    | "text_missing_glyphs"
-    | "svg_font_missing"
-    | "text_without_font"
-  readonly severity: "error" | "warning"
-  /** Where it is in the frame's tree, as `corte inspect --json` prints it. */
-  readonly node: string
-  readonly text?: string
-  /** For `text_missing_glyphs`, the characters its font lacks; for `svg_font_missing`, the families. */
-  readonly missing?: ReadonlyArray<string>
-  /** For `svg_font_missing`, the image asset whose text asks for them. */
-  readonly asset?: string
-  /** The shot it's in, by the key `--shot` takes; none while a transition blends two. */
-  readonly shot?: string
-  readonly firstFrame: number
-  readonly lastFrame: number
-  readonly frames: number
-  /** What it covers on its first frame, in the frame's pixels, or in a texture's for what one draws. */
-  readonly box: Box
-  /** Where it should be: the frame, the safe area, or the texture. */
-  readonly within?: Box
-  /** What's wrong, and what to change. */
-  readonly message: string
-}
+export type CheckError<E = never> = Undeclared | Broken<E> | (InShot & PictureError)
 
 /**
  * A clip `Footage.play` placed whose picture and sound came apart, a warning:
@@ -134,93 +114,82 @@ export interface Finding {
  * it plays. A nest's clips are watched in the nest's own time and frames, as `--nest` checks it,
  * however the film places it; a time past a video's last frame holds that frame, and doesn't move.
  */
-export interface FootageFinding {
+type ClipTime = Affected & {
+  /** The sound interval in seconds and its shot in the same film. */
+  readonly start: number
+  readonly end: number
+  readonly shot?: string
+}
+
+interface ClipWarning {
+  readonly message: string
   readonly code: "footage_unseen" | "footage_silent"
   readonly severity: "warning"
   /** The video, by its name, or the nest, for a nest heard and never drawn. */
   readonly video: string
-  /** The nest that plays it, by the name `--nest` takes; none for the film's own. */
-  readonly nest?: string
-  /** Where its sound plays in the film, or in its nest's time, in seconds. */
-  readonly start: number
-  readonly end: number
-  /** The shot it's in, by the key `--shot` takes, or its nest's shot. */
-  readonly shot?: string
-  /** In the film's frames, or in its nest's; for `footage_unseen`, the frames its sound is heard on; for `footage_silent`, those its picture plays on silent. */
-  readonly firstFrame: number
-  readonly lastFrame: number
-  readonly frames: number
-  /** What's wrong, and what to change. */
-  readonly message: string
 }
 
-/** What `corte check` found. */
-export interface Report {
-  /** How many frames it checked: all of them, or the selected shot or range. */
-  readonly frames: number
-  /** First film frame checked, when checking a shot or range. */
-  readonly startFrame?: number
-  /** Film frame past the last one checked, when checking a shot or range. */
-  readonly endFrame?: number
-  readonly undeclared: ReadonlyArray<Undeclared>
-  readonly broken: ReadonlyArray<Broken>
-  readonly picture: ReadonlyArray<Finding>
-  readonly footage: ReadonlyArray<FootageFinding>
-}
+type FootageFinding = ClipWarning & ClipTime
 
-/** The share of the frame's height or width kept clear at each edge, as a platform's interface needs. */
-export interface Margins {
-  readonly top: number
-  readonly right: number
-  readonly bottom: number
-  readonly left: number
+/**
+ * A warning about a picture or clip. Narrow on `code` to read its details.
+ *
+ * - `layout_overflow`, `layout_ignored`, `aspect_lost` and `text_cut` describe
+ *   what layout placed outside a box, ignored, resized or truncated.
+ * - `text_off_frame`, `text_off_safe_area` and `text_off_texture` compare still
+ *   text to the edges in `within`. A moving entrance is ignored.
+ * - `text_missing_glyphs` and `svg_font_missing` list missing characters or fonts.
+ * - `footage_unseen` means a clip is heard without its picture. `footage_silent`
+ *   means its picture keeps moving after the sound stops.
+ *
+ * For footage with a `nest`, `local` names the affected frames, shot and sound
+ * interval in that nested film. Read it with `Film.nestOf(prepared, warning.nest)`.
+ *
+ * @category checking
+ */
+export type CheckWarning =
+  | (InShot & PictureWarning)
+  | FootageFinding
+  | (ClipWarning & { readonly nest: string; readonly local: ClipTime })
+
+/**
+ * The first film frame checked and the number checked. Each problem lists its
+ * first and last affected frames (inclusive), how many frames were affected
+ * even across gaps, and a message explaining what to change.
+ *
+ * @category checking
+ */
+export interface CheckReport<E = never> extends Movie.Span {
+  readonly startFrame: Film.FrameIndex
+  readonly durationInFrames: number
+  readonly errors: ReadonlyArray<CheckError<E>>
+  readonly warnings: ReadonlyArray<CheckWarning>
 }
 
 const Share = Schema.Finite.check(Schema.isBetween({ minimum: 0, maximum: 0.45 }))
 
 /**
- * `--safe-area` as it's typed: one share for every edge, `0.05`, or four, in CSS's order, top,
- * right, bottom and left: `0.15,0.18,0.35,0.11` is what TikTok, Reels and Shorts all leave clear
- * at 9:16.
+ * Shares of the picture to keep clear of text at each edge, from 0 to 0.45.
+ * Top and bottom are fractions of its height, left and right of its width.
+ *
+ * @category checking
  */
-export const SafeAreaText = Schema.String.check(
-  Schema.makeFilter((text) => {
-    const shares = text.split(",").map((part) => Number(part.trim()))
-    if (shares.length !== 1 && shares.length !== 4) {
-      return `Expected one share for every edge (0.05) or four, top,right,bottom,left (0.15,0.18,0.35,0.11), not "${text}"`
-    }
-    return shares.every((share) => Number.isFinite(share) && share >= 0 && share <= 0.45)
-      ? true
-      : `Each share of "${text}" is a number from 0 to 0.45, a share of the frame's height or width`
-  }),
-).pipe(
-  Schema.decodeTo(
-    Schema.Struct({ top: Share, right: Share, bottom: Share, left: Share }),
-    SchemaTransformation.transform({
-      decode: (text: string): Margins => {
-        const [top = 0, right = top, bottom = top, left = right] = text.split(",").map((part) => Number(part.trim()))
-        return { top, right, bottom, left }
-      },
-      encode: ({ top, right, bottom, left }: Margins) =>
-        top === right && right === bottom && bottom === left ? `${top}` : `${top},${right},${bottom},${left}`,
-    }),
-  ),
-)
+export const SafeArea = Schema.Struct({ top: Share, right: Share, bottom: Share, left: Share })
+export type SafeArea = typeof SafeArea.Type
 
-/** How `corte check` looks at the picture. */
-export interface Options {
-  /** Only this shot, by its key: its view's name unless `Film.shot` gave it one. */
-  readonly shot?: string | undefined
-  /** Only these frames: of the film, or of `shot` when one is named. */
-  readonly span?: Movie.Span | undefined
-  /**
-   * What's kept clear at the edges, as a platform's interface needs: one share of the frame's width
-   * and height for every edge, or a share for each.
-   */
-  readonly safeArea?: number | Margins
-  /** Told how many frames are checked, as each is. */
-  readonly checked?: (frames: number) => Effect.Effect<void>
+/**
+ * Check the whole film, one shot or a span of either.
+ *
+ * @category checking
+ */
+export interface CheckOptions<E = never, R = never> extends Movie.Selection {
+  /** Warn when stationary text crosses these margins. A number sets the same share on all edges. Omit to skip this check. */
+  readonly safeArea?: number | SafeArea
+  /** Called with the number of frames checked, from zero through the selection's length. */
+  readonly onProgress?: (frames: number) => Effect.Effect<void, E, R>
 }
+
+type Mutable<A> = { -readonly [K in keyof A]: A[K] }
 
 // How far, and past which edges, a box runs out of another.
 const past = (box: Box, within: Box) =>
@@ -257,7 +226,7 @@ const holds = (before: Box, now: Box) => {
 }
 
 /** A finding of one frame, and whether the text it's about was found so on the frame before as well. */
-type Found = Omit<Finding, "firstFrame" | "lastFrame" | "frames" | "shot"> & { readonly sinceBefore?: boolean }
+type Found = (PictureError | PictureWarning) & { readonly sinceBefore?: boolean }
 
 /** Where text's lines are: what shows of them, inside the clips around them, and whole. */
 interface Placed {
@@ -475,7 +444,7 @@ const drawingOf = (
  * Every font, image, video, source and filter a node draws with, inputs to sources and masks
  * included.
  */
-export const references = (node: Scene.Node): ReadonlyArray<Reference> => [
+const references = (node: Scene.Node): ReadonlyArray<Reference> => [
   ...Tiles.of(node).flatMap((tile) => tile.children.flatMap(references)),
   ...ownReferences(node),
 ]
@@ -607,7 +576,7 @@ const watchFootage = (prepared: Film.Prepared<unknown>, nest: string | undefined
   const layout = prepared.layout
   // Each sound and line of a cut, as loud as the cut plays it at a moment of its own time: its gain,
   // its voice's, its group's, its role's and the cut's master's.
-  const heardIn = (cut: Film.Timing) =>
+  const heardIn = (cut: Timing) =>
     [...cut.sounds, ...cut.lines.map((line) => ({ ...line, role: "dialogue" as const }))].flatMap((placed) =>
       FilmSound.unheard(placed)
         ? []
@@ -711,12 +680,11 @@ const watchFootage = (prepared: Film.Prepared<unknown>, nest: string | undefined
           code: "footage_unseen" as const,
           severity: "warning" as const,
           video: name,
-          ...(nest === undefined ? {} : { nest }),
           start,
           end,
           ...(shot === undefined ? {} : { shot }),
-          firstFrame: first,
-          lastFrame: last,
+          firstFrame: Film.FrameIndex.make(first),
+          lastFrame: Film.FrameIndex.make(last),
           frames: frames.length,
           message: `The nest "${name}" is heard from ${start.toFixed(3)} s to ${end.toFixed(3)} s${nest === undefined ? "" : ` of the nest "${nest}"`}, and no frame draws it: return the clip Footage.play(${name}) gave from the shot and draw it with h.video.clip(clip, h.reads.time)`,
         },
@@ -729,7 +697,6 @@ const watchFootage = (prepared: Film.Prepared<unknown>, nest: string | undefined
       // Moving: a frame drawn as placed next to another, as a still drawn once at the same time isn't.
       const silent = past.filter((frame) => placedOn.has(frame - 1) || placedOn.has(frame + 1))
       const at = `"${video}" plays from ${start.toFixed(3)} s to ${end.toFixed(3)} s${nest === undefined ? "" : ` of the nest "${nest}"`}`
-      const inNest = nest === undefined ? {} : { nest }
       const found: Array<FootageFinding> = []
       const [first, last] = [on[0], on.at(-1)]
       if (heard && drawn === 0 && first !== undefined && last !== undefined) {
@@ -738,12 +705,11 @@ const watchFootage = (prepared: Film.Prepared<unknown>, nest: string | undefined
           code: "footage_unseen",
           severity: "warning",
           video,
-          ...inNest,
           start,
           end,
           ...(shot === undefined ? {} : { shot }),
-          firstFrame: first,
-          lastFrame: last,
+          firstFrame: Film.FrameIndex.make(first),
+          lastFrame: Film.FrameIndex.make(last),
           frames: on.length,
           message: `${at}, heard, and no frame draws it: return the clip Footage.play gave from ${nest === undefined ? "the shot" : "the nest's shot"} and draw it with h.video.clip(clip, h.reads.time); for its sound alone, declare the file with Assets.sound and play it with Sound.play`,
         })
@@ -755,12 +721,11 @@ const watchFootage = (prepared: Film.Prepared<unknown>, nest: string | undefined
           code: "footage_silent",
           severity: "warning",
           video,
-          ...inNest,
           start,
           end,
           ...(shot === undefined ? {} : { shot }),
-          firstFrame: from,
-          lastFrame: to,
+          firstFrame: Film.FrameIndex.make(from),
+          lastFrame: Film.FrameIndex.make(to),
           frames: silent.length,
           message: `${at}, where its sound ends, and its picture plays on past it as it was placed, without its sound, as when it's stopped: end the shot where it ends, with yield* clip.ended, or play the rest as another clip, with gain: 0 for no sound`,
         })
@@ -811,7 +776,7 @@ const activeNests = (
   const layout = prepared.layout
   const { fps } = prepared.video
   const found = new Map<string, Array<FlickWindow>>()
-  const walk = (timing: Film.Timing, from: number, to: number, around: ReadonlyArray<Film.Timing>) => {
+  const walk = (timing: Timing, from: number, to: number, around: ReadonlyArray<Timing>) => {
     for (const placed of timing.nests) {
       const inner = layout.nests.get(placed.nest)
       if (inner !== undefined && around.includes(inner.timing)) continue
@@ -866,9 +831,12 @@ const nestFootage = Effect.fnUntraced(function* <E>(
     for (let frame = startFrame; frame < endFrame; frame++) {
       const built = yield* Effect.exit(prepared.sceneAt(Film.FrameIndex.make(frame)))
       if (Exit.isSuccess(built)) footage.frame(frame, built.value.root, yield* unnestedAt(prepared, footage, frame))
+      else if (Cause.hasInterrupts(built.cause)) return yield* Effect.interrupt
     }
   }
-  return footage.findings()
+  return footage
+    .findings()
+    .map(({ code, severity, video, message, ...local }) => ({ code, severity, video, message, nest: name, local }))
 })
 
 const declare = {
@@ -881,8 +849,28 @@ const declare = {
   filter: (key: string) => `Filter "${key}" isn't declared: use the filter’s .with(params) in the layer`,
 } as const
 
-/** Builds the Scene IR of each of a prepared film's frames, and says what isn't declared and what doesn't fit. */
-export const check = Effect.fnUntraced(function* <E>(prepared: Film.Prepared<E>, options: Options = {}) {
+/**
+ * Check each frame without drawing pixels, as `corte check` does. Frames that
+ * fail to build are collected in `errors` so other frames can still be checked.
+ * An invalid shot, span or safe area fails the Effect. The optional progress
+ * callback passes its errors and service requirements through to the caller.
+ *
+ * ```ts
+ * import { Effect } from "effect"
+ * import { Film, Movie } from "corte-video"
+ *
+ * export const checkIntro = Effect.fn(function* <E>(prepared: Film.Prepared<E>) {
+ *   const report = yield* Movie.check(prepared, { shot: "Intro", safeArea: 0.05 })
+ *   return report.errors.map((error) => [error.firstFrame, error.message])
+ * })
+ * ```
+ *
+ * @category checking
+ */
+export const check = Effect.fn("Movie.check")(function* <E, E2 = never, R = never>(
+  prepared: Film.Prepared<E>,
+  options: CheckOptions<E2, R> = {},
+): Effect.fn.Return<CheckReport<E>, E2 | Film.FrameError | Schema.SchemaError, R> {
   const selected = yield* MovieInternal.select(prepared, { shot: options.shot, span: options.span })
   const startFrame = selected?.startFrame ?? Film.FrameIndex.make(0)
   const durationInFrames = selected?.durationInFrames ?? prepared.video.durationInFrames
@@ -895,15 +883,33 @@ export const check = Effect.fnUntraced(function* <E>(prepared: Film.Prepared<E>,
     source: assets.sources,
     filter: assets.filters,
   }
-  const undeclared = new Map<string, { -readonly [K in keyof Undeclared]: Undeclared[K] }>()
-  const broken = new Map<string, { -readonly [K in keyof Broken]: Broken[K] }>()
-  const picture = new Map<string, { -readonly [K in keyof Finding]: Finding[K] }>()
+  const undeclared = new Map<string, Mutable<Undeclared>>()
+  const broken = new Map<string, Mutable<Broken<E>>>()
+  const recordFailure = (index: Film.FrameIndex, message: string, cause: Broken<E>["cause"]) => {
+    const seen = broken.get(message)
+    if (seen === undefined) {
+      broken.set(message, {
+        severity: "error",
+        code: "frame_failed",
+        firstFrame: index,
+        lastFrame: index,
+        frames: 1,
+        message,
+        cause,
+      })
+    } else {
+      seen.lastFrame = index
+      seen.frames++
+    }
+  }
+  const picture = new Map<string, Mutable<Finding>>()
   const { width, height } = prepared.video
   const whole: Box = { left: 0, top: 0, right: width, bottom: height }
-  const margins =
+  const area =
     typeof options.safeArea === "number"
       ? { top: options.safeArea, right: options.safeArea, bottom: options.safeArea, left: options.safeArea }
       : options.safeArea
+  const margins = area === undefined ? undefined : yield* Schema.decodeEffect(SafeArea)(area)
   const safe: Box | undefined =
     margins === undefined
       ? undefined
@@ -927,15 +933,20 @@ export const check = Effect.fnUntraced(function* <E>(prepared: Film.Prepared<E>,
   // Where the lines of each text were on the frame before, by the place in the tree and by what they
   // say, to tell text that holds still from text that moves.
   let before: Before = { at: new Map(), saying: new Map() }
-  const checked = options.checked ?? (() => Effect.void)
+  const checked = options.onProgress
   for (let frame = startFrame; frame < endFrame; frame++) {
-    yield* checked(frame - startFrame)
-    const built = yield* Effect.exit(prepared.sceneAt(Film.FrameIndex.make(frame)))
+    if (checked !== undefined) yield* checked(frame - startFrame)
+    const index = Film.FrameIndex.make(frame)
+    const built = yield* Effect.exit(prepared.sceneAt(index))
     if (Exit.isFailure(built)) {
-      const { code, message } = problemOf(Cause.squash(built.cause))
-      const seen = broken.get(message)
-      if (seen === undefined) broken.set(message, { firstFrame: frame, frames: 1, code, message })
-      else seen.frames++
+      if (Cause.hasInterrupts(built.cause)) return yield* Effect.interrupt
+      const failure = Cause.squash(built.cause)
+      const message =
+        Predicate.hasProperty(failure, "message") && typeof failure.message === "string"
+          ? failure.message
+          : Inspectable.toStringUnknown(failure)
+      recordFailure(index, message, built.cause)
+      before = { at: new Map(), saying: new Map() }
       continue
     }
     // The picture, as the renderer lays it out: what can't be laid out is found below, node by node.
@@ -961,32 +972,41 @@ export const check = Effect.fnUntraced(function* <E>(prepared: Film.Prepared<E>,
       laid.some(({ node, text }) => node === stopped.node && text?.fontless === true)
         ? undefined
         : stopped
-    if (unreached !== undefined) {
-      const id = `${unreached._tag}:${unreached.node}`
-      const seen = broken.get(id)
-      if (seen === undefined) {
-        const { code, message } = problemOf(unreached.inFrame(Film.FrameIndex.make(frame)))
-        broken.set(id, { firstFrame: frame, frames: 1, code, message })
-      } else seen.frames++
-    }
     // The picture: each finding once for a node and its shot, missing characters once for the
     // characters, whatever text they're in, and an SVG's missing fonts once for the image, wherever
     // it's drawn.
     const shot = shotAt(frame)
-    for (const { sinceBefore = false, ...found } of pictureOf(laid, layout, before, whole, safe, svgOf)) {
-      const id =
-        found.missing === undefined
-          ? `${found.code}|${found.node}|${shot ?? ""}`
-          : `${found.code}|${found.asset ?? ""}|${found.missing.join("\n")}|${shot ?? ""}`
+    const findings = pictureOf(laid, layout, before, whole, safe, svgOf)
+    const hidden: ReadonlyArray<Found> =
+      unreached === undefined
+        ? []
+        : [
+            {
+              code: "text_without_font",
+              severity: "error",
+              node: unreached.node,
+              text: unreached.text,
+              message: unreached.inFrame(index).message,
+            },
+          ]
+    const textures =
+      findings.length === 0
+        ? undefined
+        : new Map(laid.flatMap(({ node, texture }) => (texture === undefined ? [] : [[node, texture] as const])))
+    for (const { sinceBefore = false, ...found } of hidden.length === 0 ? findings : [...hidden, ...findings]) {
+      const id = !("missing" in found)
+        ? `${found.code}|${found.node}|${shot ?? ""}`
+        : `${found.code}|${"asset" in found ? found.asset : ""}|${found.missing.join("\n")}|${shot ?? ""}`
       let seen = picture.get(id)
       // The same text the frame before at another place in the tree, which moves as what's around it
       // comes and goes: the same finding.
       // Missing characters are told apart by the characters, not the text: never moved.
       const moved =
-        seen === undefined && found.text !== undefined && found.missing === undefined
+        seen === undefined && "text" in found && !("missing" in found)
           ? [...picture].find(
               ([, earlier]) =>
                 earlier.code === found.code &&
+                "text" in earlier &&
                 earlier.text === found.text &&
                 earlier.shot === shot &&
                 earlier.lastFrame === frame - 1,
@@ -1000,18 +1020,20 @@ export const check = Effect.fnUntraced(function* <E>(prepared: Film.Prepared<E>,
       if (seen === undefined) {
         // Text that held still from the frame before, and was found so there too, in the same shot.
         const since = sinceBefore && frame > startFrame && shotAt(frame - 1) === shot ? frame - 1 : frame
+        const texture = textures?.get(found.node)
         picture.set(id, {
           ...found,
+          ...(texture === undefined ? {} : { texture }),
           ...(shot === undefined ? {} : { shot }),
-          firstFrame: since,
-          lastFrame: frame,
+          firstFrame: Film.FrameIndex.make(since),
+          lastFrame: index,
           frames: frame - since + 1,
         })
       } else if (seen.lastFrame !== frame) {
         // Found twice in a frame, as two labels missing the same characters are, it's one frame.
         // Back after a gap, held still from the frame before in the same shot, it was there too.
         const back = sinceBefore && seen.lastFrame < frame - 1 && shotAt(frame - 1) === shot
-        seen.lastFrame = frame
+        seen.lastFrame = index
         seen.frames += back ? 2 : 1
       }
     }
@@ -1031,14 +1053,23 @@ export const check = Effect.fnUntraced(function* <E>(prepared: Film.Prepared<E>,
       if (declared[kind].has(key)) continue
       const seen = undeclared.get(id)
       if (seen === undefined) {
-        undeclared.set(id, { kind, key, firstFrame: frame, lastFrame: frame, frames: 1, message: declare[kind](key) })
+        undeclared.set(id, {
+          severity: "error",
+          code: "undeclared_asset",
+          kind,
+          key,
+          firstFrame: index,
+          lastFrame: index,
+          frames: 1,
+          message: declare[kind](key),
+        })
       } else {
-        seen.lastFrame = frame
+        seen.lastFrame = index
         seen.frames++
       }
     }
   }
-  yield* checked(durationInFrames)
+  if (checked !== undefined) yield* checked(durationInFrames)
   const active = selected === undefined ? undefined : activeNests(prepared, startFrame, endFrame)
   const nests =
     active === undefined
@@ -1049,23 +1080,13 @@ export const check = Effect.fnUntraced(function* <E>(prepared: Film.Prepared<E>,
           const spans = frameSpans(windows, nest.video.fps, nest.video.durationInFrames)
           return spans.length === 0 ? [] : [{ name, nest, spans }]
         })
-  const report: Report = {
-    frames: durationInFrames,
-    ...(selected === undefined ? {} : { startFrame, endFrame }),
-    undeclared: [...undeclared.values()],
-    broken: [...broken.values()],
-    picture: [...picture.values()].sort((a, b) => a.firstFrame - b.firstFrame),
-    footage: [
-      ...footage.findings(),
-      ...(yield* Effect.forEach(nests, ({ name, nest, spans }) => nestFootage(nest, name, spans))).flat(),
-    ],
+  const errors: Array<CheckError<E>> = [...undeclared.values(), ...broken.values()]
+  const warnings: Array<CheckWarning> = []
+  for (const finding of [...picture.values()].sort((a, b) => a.firstFrame - b.firstFrame)) {
+    if (finding.severity === "error") errors.push(finding)
+    else warnings.push(finding)
   }
-  return report
+  warnings.push(...footage.findings())
+  for (const { name, nest, spans } of nests) warnings.push(...(yield* nestFootage(nest, name, spans)))
+  return { startFrame, durationInFrames, errors, warnings }
 })
-
-/** `corte check` found something: its report is out already. */
-export class CheckFailed extends Schema.TaggedError<CheckFailed>()("CheckFailed", {
-  message: Schema.String,
-  /** Its report is out already: say nothing more on stdout. */
-  reported: Schema.Literal(true),
-}) {}

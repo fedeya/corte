@@ -367,8 +367,10 @@ places it. Nothing is measured in the view.
   word and the drawing follows it.
 - `translate` and `transform` move a child from its place without moving the others: animate a
   card in a grid with them. `at` inside a row, column or grid has no say (`layout_ignored`).
-- `corte check` reports what doesn't fit, frame by frame; `corte inspect --at <frame> --json`
-  gives each node's box. In a test, `yield* Movie.inspect(prepared, Film.FrameIndex.make(30))`
+- In a test, `const report = yield* Movie.check(prepared)` runs `corte check` on every frame.
+  Assert `report.errors` is empty and review `report.warnings`. For one shot, pass
+  `{ shot: "Intro", safeArea: 0.05 }`. Use an error's `firstFrame` to inspect it.
+- `corte inspect --at <frame> --json` gives each node's box. In a test, `yield* Movie.inspect(prepared, Film.FrameIndex.make(30))`
   gives the scene, `layout`, painted `views`, `errors` and `findings` without drawing pixels. Look up
   a node by `id`. For labels in lines, `text.fits` checks width and a `cut` finding reports truncation.
 - Where the letters go: `Text.layout(text, { fonts: h.reads.fonts, font, fontSize, width })` is a

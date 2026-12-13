@@ -5,8 +5,15 @@ import { defaultFont } from "../../../examples/hello-video/settings.ts"
 import { Assets, Film, Footage, Mix, Moment, Movie, Skia, Sound, Video } from "corte-video"
 import { soundtrack } from "../src/internal/film-sound.ts"
 import { clipsOf } from "../../../tests/fixtures/mix.ts"
-import * as Check from "../../cli/src/reading/check.ts"
 import { services } from "../../../tests/support.ts"
+
+const checkClips = <E>(prepared: Film.Prepared<E>, options?: Movie.CheckOptions) =>
+  Effect.map(Movie.check(prepared, options), ({ warnings }) => ({
+    warnings,
+    footage: warnings
+      .filter((warning) => "video" in warning)
+      .map((warning) => ("nest" in warning ? { ...warning, ...warning.local } : { ...warning, nest: undefined })),
+  }))
 
 // Footage: a clip of a video, its picture and its sound placed in film time from one mapping.
 // Each check renders the film and finds, in its frames, when the video's flash is seen, and, in its
@@ -565,7 +572,7 @@ describe("Footage", () => {
           timeline: () => Effect.Effect<void, Film.InvalidValueError, Film.Timeline | Assets.Assets | Scope.Scope>,
         ) =>
           Effect.map(
-            Effect.flatMap(prepare(timeline), (prepared) => Check.check(prepared)),
+            Effect.flatMap(prepare(timeline), (prepared) => checkClips(prepared)),
             ({ footage }) =>
               footage.map(({ code, video, shot, firstFrame, frames }) => ({ code, video, shot, firstFrame, frames })),
           )
@@ -637,9 +644,9 @@ describe("Footage", () => {
           }),
         )
         const outer = yield* Film.nestOf(root, "outer")
-        const nested = yield* Check.check(outer)
-        expect((yield* Check.check(root)).footage).toEqual(nested.footage)
-        const selected = yield* Check.check(outer, { shot: "screen", span: { startFrame: 5, durationInFrames: 3 } })
+        const nested = yield* checkClips(outer)
+        expect((yield* checkClips(root)).footage).toEqual(nested.footage)
+        const selected = yield* checkClips(outer, { shot: "screen", span: { startFrame: 5, durationInFrames: 3 } })
         expect(selected.footage).toMatchObject([{ video: "Demo", nest: "inset", firstFrame: 5, lastFrame: 7 }])
         expect(nested.footage.map(({ code, nest }) => [code, nest])).toEqual([["footage_unseen", "inset"]])
         expect(nested.footage[0]?.message).toContain(`of the nest "inset", heard, and no frame draws it`)
@@ -667,7 +674,7 @@ describe("Footage", () => {
             }),
             undefined,
           ),
-          (prepared) => Check.check(prepared),
+          (prepared) => checkClips(prepared),
         )
         expect(
           nestUndrawn.footage.map(({ code, video, nest, shot, frames }) => ({ code, video, nest, shot, frames })),
@@ -701,7 +708,7 @@ describe("Footage", () => {
             }),
             undefined,
           ),
-          (prepared) => Check.check(prepared),
+          (prepared) => checkClips(prepared),
         )
         expect(nestMuted.footage).toEqual([])
         // The same nest in two shots: drawn in the first, not in the second, which is unseen alone.
@@ -728,7 +735,7 @@ describe("Footage", () => {
             }),
             undefined,
           ),
-          (prepared) => Check.check(prepared),
+          (prepared) => checkClips(prepared),
         )
         expect(
           nestTwice.footage.map(({ code, video, shot, firstFrame, frames }) => ({
@@ -769,7 +776,7 @@ describe("Footage", () => {
             }),
             undefined,
           ),
-          (prepared) => Check.check(prepared),
+          (prepared) => checkClips(prepared),
         )
         expect(
           nestedSilent.footage.map(({ code, nest, shot, firstFrame, frames }) => ({
@@ -1011,17 +1018,20 @@ describe("Footage", () => {
         )
         // Shot without the nest skips it completely.
         nestBuilt.length = 0
-        const plainShot = yield* Check.check(nestedScoped, { shot: "plain" })
+        const plainShot = yield* checkClips(nestedScoped, { shot: "plain" })
         expect(plainShot.footage).toEqual([])
         expect(nestBuilt).toEqual([])
         // Shot playing only the clean middle second builds only InsideB and reports no warnings from InsideA/InsideC.
         nestBuilt.length = 0
-        const middleShot = yield* Check.check(nestedScoped, { shot: "middle-slice" })
+        const middleShot = yield* checkClips(nestedScoped, { shot: "middle-slice" })
         expect(middleShot.footage).toEqual([])
         expect([...new Set(nestBuilt)]).toEqual(Array.from({ length: 30 }, (_, frame) => `InsideB:${frame}`))
         // Shot with two disjoint placements builds only those two 15-frame windows and reports both unseen clips.
         nestBuilt.length = 0
-        const twoSlices = yield* Check.check(nestedScoped, { shot: "two-slices" })
+        const twoSlices = yield* checkClips(nestedScoped, { shot: "two-slices" })
+        const inside = twoSlices.warnings.find((warning) => "nest" in warning)
+        expect(inside).toMatchObject({ nest: "inset", local: { shot: "first", firstFrame: 0, lastFrame: 14 } })
+        expect(inside).not.toHaveProperty("firstFrame")
         expect(
           twoSlices.footage.map(({ code, video, nest, shot, firstFrame, lastFrame, frames }) => ({
             code,
@@ -1076,7 +1086,7 @@ describe("Footage", () => {
         ])
         // Overlapping placements merge into one ascending frame span with no duplicate frame builds.
         nestBuilt.length = 0
-        const overlapping = yield* Check.check(nestedScoped, { shot: "overlapping-slices" })
+        const overlapping = yield* checkClips(nestedScoped, { shot: "overlapping-slices" })
         expect(nestBuilt).toEqual(Array.from({ length: 18 }, (_, frame) => `InsideA:${frame}`))
         expect(
           overlapping.footage
