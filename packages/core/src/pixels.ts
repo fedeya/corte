@@ -6,10 +6,10 @@ import * as Schema from "effect/Schema"
 import * as SchemaAST from "effect/SchemaAST"
 import type * as Scope from "effect/Scope"
 import type * as ChildProcessSpawner from "effect/process/ChildProcessSpawner"
-import * as Css from "./internal/color.ts"
-import * as Sksl from "./internal/sksl.ts"
-import * as SourceThreads from "./internal/source-threads.ts"
-import * as Sources from "./internal/sources.ts"
+import * as Css from "./scene/color.ts"
+import * as Sksl from "./pixels/sksl.ts"
+import * as SourceThreads from "./pixels/threads.ts"
+import * as Sources from "./pixels/sources.ts"
 import {
   DrawFailedError,
   InvalidDataError,
@@ -18,7 +18,7 @@ import {
   ShaderCompileError,
   SourceError,
   UnsupportedParamError,
-} from "./internal/sources/errors.ts"
+} from "./pixels/errors.ts"
 import type * as Scene from "./scene.ts"
 
 // Pixels from code: a source is a pure function from its params to pixels, which a frame names
@@ -37,7 +37,7 @@ export interface Canvas {
   readonly rgba: Uint8Array
 }
 
-export * from "./internal/sources/errors.ts"
+export * from "./pixels/errors.ts"
 
 const sourceError =
   (source: string) =>
@@ -145,7 +145,7 @@ export interface Source<P, K extends string = string> extends Sources.Definition
   readonly with: (params: P) => SourceCall<K>
 }
 
-export { FilterTypeId } from "./internal/sources.ts"
+export { FilterTypeId } from "./pixels/sources.ts"
 
 /**
  * A filter with its parameters. A scene keeps only the name and encoded parameters.

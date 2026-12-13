@@ -4,7 +4,7 @@ import { Effect, Predicate, Queue, Schema, Stream } from "effect"
 import { expectTypeOf } from "vitest"
 import { assets, defaultFont } from "../../../examples/hello-video/settings.ts"
 import { Assets, Film, Pixels, Replay, Video, VideoUI } from "corte-video"
-import * as Inspect from "../src/render/inspect.ts"
+import * as Inspect from "../src/layout/inspect.ts"
 import { Mono, services, skia } from "../../../tests/support.ts"
 
 /** Every rect a value holds, in the order its JSON lists them: a scene's, its textures' included. */

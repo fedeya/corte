@@ -1,11 +1,11 @@
 import * as Schema from "effect/Schema"
 import * as Video from "./effect-ui/vocabulary.ts"
-import { FrameIndex } from "./internal/frame.ts"
-import type { OverlayView } from "./internal/film-render.ts"
-import * as Rate from "./internal/rate.ts"
-import type { FrameRate } from "./internal/rate.ts"
+import { FrameIndex } from "./time/frame-index.ts"
+import type { OverlayView } from "./film/draw.ts"
+import * as Rate from "./time/rate.ts"
+import type { FrameRate } from "./time/rate.ts"
 import type * as Moment from "./moment.ts"
-import type * as Assets from "./render/assets.ts"
+import type * as Assets from "./assets/assets.ts"
 import type * as Scene from "./scene.ts"
 
 /**

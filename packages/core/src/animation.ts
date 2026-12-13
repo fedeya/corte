@@ -1,9 +1,9 @@
 import * as Cause from "effect/Cause"
 import * as Schema from "effect/Schema"
 import * as Easing from "./easing.ts"
-import * as Clock from "./internal/clock.ts"
+import * as Clock from "./time/clock.ts"
 import { hash } from "./internal/hash.ts"
-import * as Rate from "./internal/rate.ts"
+import * as Rate from "./time/rate.ts"
 import * as Moment from "./moment.ts"
 
 /**

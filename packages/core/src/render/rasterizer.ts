@@ -6,19 +6,19 @@ import * as Schema from "effect/Schema"
 import type * as Scope from "effect/Scope"
 import type * as Stream from "effect/Stream"
 import type * as ChildProcessSpawner from "effect/process/ChildProcessSpawner"
-import type { FrameIndex } from "../internal/frame.ts"
-import * as PixelCanvas from "../internal/pixel-canvas.ts"
+import type { FrameIndex } from "../time/frame-index.ts"
+import * as PixelCanvas from "./pixel-canvas.ts"
 import type * as Scene from "../scene.ts"
 import type { SourceError } from "../pixels.ts"
-import type { AssetError, Loaded } from "./assets.ts"
-import type { FrameLayoutError } from "./layout.ts"
-import type { MissingAsset, TextWithoutFontError } from "./asset-errors.ts"
+import type { AssetError, Loaded } from "../assets/assets.ts"
+import type { FrameLayoutError } from "../layout/layout.ts"
+import type { MissingAsset, TextWithoutFontError } from "../assets/errors.ts"
 import type { PartError, RasterError } from "./raster-errors.ts"
 
 // Layout and resource errors that the canvas reports before a native draw.
-export { FrameLayoutError } from "./layout.ts"
+export { FrameLayoutError } from "../layout/layout.ts"
 
-export * from "./asset-errors.ts"
+export * from "../assets/errors.ts"
 export * from "./raster-errors.ts"
 
 /**

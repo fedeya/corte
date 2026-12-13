@@ -1,7 +1,7 @@
 import { BunServices } from "@effect/platform-bun"
 import { describe, expect, it } from "@effect/vitest"
 import { Effect } from "effect"
-import { compress, duck, reduction } from "../src/internal/dsp/compressor.ts"
+import { compress, duck, reduction } from "../src/audio/dsp/compressor.ts"
 import { programme, residue, throughFfmpeg } from "../../../tests/fixtures/through-ffmpeg.ts"
 
 // The mix's compressor: its static curve and its ballistics held to what its settings say, and its

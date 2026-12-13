@@ -38,9 +38,37 @@ Some modules contain both a contract and uses of it.
 | Typography | [Text](packages/core/src/text.ts), [Captions](packages/core/src/captions.ts) | Core shapes and lays out text and times cues. Typography moves the resulting clusters, words or lines. Kit chooses a title treatment. |
 | Audio | [Sound](packages/core/src/sound.ts), [Mix](packages/core/src/mix.ts) | Core schedules, routes and mixes samples. Audio builds synthesis and processing tools. Kit chooses a particular sound or chain. |
 | Speech | [Speech](packages/speech/src/speech.ts), [ElevenLabs](packages/speech/src/eleven-labs.ts) | Core places lines and consumes takes. Speech owns model preparation, transcription and provider adapters. |
-| Media | [Assets](packages/core/src/render/assets.ts), [Footage](packages/core/src/footage.ts), [GoogleFonts](packages/core/src/google-fonts.ts) | Core binds resources and samples clips. Assets owns format and provider integrations. Vision derives data such as masks or tracks from media. |
+| Media | [Assets](packages/core/src/assets/assets.ts), [Footage](packages/core/src/footage.ts), [GoogleFonts](packages/core/src/google-fonts.ts) | Core binds resources and samples clips. Assets owns format and provider integrations. Vision derives data such as masks or tracks from media. |
 | Rendering | [Movie](packages/core/src/render/movie.ts), [Rasterizer](packages/core/src/render/rasterizer.ts), [Skia](packages/skia/src/index.ts) | Core exports a film and defines the rasterizer contract. Skia implements it. Rendering never starts the CLI. |
 | Kit | [Foley](packages/kit/src/foley.ts), [Futz](packages/kit/src/futz.ts), [Look](packages/kit/src/look.ts), [Typography](packages/kit/src/typography.ts) | A film can write each recipe with the same public modules. |
+
+## Inside Core
+
+Start from the public module above, then follow the decision that needs to change.
+For example, the [audio placements](packages/core/src/audio/placements.ts) determine
+when a caption appears. The [text layout](packages/core/src/layout/text-lines.ts)
+determines where its lines land. Inspection and drawing use the same layout.
+
+| In [packages/core/src](packages/core/src) | What belongs here |
+| --- | --- |
+| [time](packages/core/src/time) | Frame rates, spans, clocks, beat grids and conversion between moments and frames. |
+| [film](packages/core/src/film) | Running a timeline, placing shots and nests, selecting clips and drawing a cut. |
+| [effect-ui](packages/core/src/effect-ui) | Builders, providers, replay and the adapter that turns a component tree into a scene. |
+| [scene](packages/core/src/scene) | Scene data and operations on paths, paint, instances and deformations. |
+| [text](packages/core/src/text) | Font metrics, glyph shaping and measurement. |
+| [layout](packages/core/src/layout) | Sizing, placement, text lines, camera framing, visibility and inspection of the placed nodes. |
+| [assets](packages/core/src/assets) | File inputs, fonts, media probing and decoding. A 3D mesh reader lives with the mesh model in Space. |
+| [space](packages/core/src/space) | Meshes, surfaces, posing and the GPU renderer for 3D worlds. |
+| [pixels](packages/core/src/pixels) | Pixel sources, filters, shaders and the workers that draw individual sources. |
+| [audio](packages/core/src/audio) | Translating placements into a soundtrack, mixing, signal processing and listening. |
+| [speech](packages/core/src/speech) | Casting a voice, placing its lines and comparing the transcript to the script. Providers live in [Speech](packages/speech). |
+| [render](packages/core/src/render) | Rasterizing frames, reusing them, splitting a render across processes and encoding the result. |
+
+Keep [internal](packages/core/src/internal) for shared helpers that can stand alone
+and generated native bindings. The boundary test checks that these files import no
+Core domain, even for types. An `@corte/core/internal/…` import in another package
+is a private workspace entry point. Its target in [package.json](packages/core/package.json)
+lives with the domain that implements it.
 
 ## How the packages fit together
 
@@ -57,7 +85,7 @@ import each symbol from the package that implements it.
   scene, the renderer or the component tree.
 - **Motion** owns the camera plan, its moves, their order and their timing curves.
   The [camera element](packages/core/src/effect-ui/elements.ts) asks for a framing
-  at the current time. [Layout](packages/core/src/render/framing.ts) resolves
+  at the current time. [Layout](packages/core/src/layout/framing.ts) resolves
   the targets and applies the transform once, including to attached drawings.
 - **Rigging** owns OpenBone, the solver and [binding a drawing to a
   skeleton](packages/rigging/src/internal/rig-2d-path.ts). The binding uses
@@ -77,7 +105,7 @@ import each symbol from the package that implements it.
   uses the SVG data directly and [text](packages/core/src/text.ts) uses regions.
 - **Effects** builds the six classic transitions with Core's
   [Transition](packages/core/src/transition.ts) factory. Core owns the six built-in layer filters and decodes their
-  [native operations](packages/core/src/internal/filters.ts) from a saved scene.
+  [native operations](packages/core/src/pixels/filters.ts) from a saved scene.
   A filter built with public pixel operations belongs in Effects. A recipe
   such as [Look.grain](packages/kit/src/look.ts) can use Core's filters directly.
 - **Core** contributes two contracts to [Speech](packages/core/src/speech/speech.ts). A
@@ -101,7 +129,7 @@ import each symbol from the package that implements it.
   can combine those lifetimes with `Points.along` and a force to place each spark. Kit can
   choose the colors and glow. The film picks the path and when the trail starts.
 - **Providers.** Add a new voice provider in Speech using `Speech.Voice.Implementation`.
-  Google Fonts relies on the [family adapter](packages/core/src/internal/google-family.ts)
+  Google Fonts relies on the [family adapter](packages/core/src/assets/google-family.ts)
   to construct font inputs. Keep integrations with their respective disciplines.
 
 ## What to verify

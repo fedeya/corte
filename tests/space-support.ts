@@ -1,6 +1,6 @@
 import type { Space } from "corte-video"
 import { Effect } from "effect"
-import { probe } from "../packages/core/src/internal/gpu.ts"
+import { probe } from "../packages/core/src/space/gpu.ts"
 import { services } from "./support.ts"
 
 /** Import only from GPU suites. Having the shared addon installed also covers CPU-only machines. */

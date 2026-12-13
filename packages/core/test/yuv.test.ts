@@ -2,7 +2,7 @@ import { expect, it } from "@effect/vitest"
 import { Effect, FileSystem, Option, Path, Stream } from "effect"
 import { ChildProcess, ChildProcessSpawner } from "effect/process"
 import { Movie } from "corte-video"
-import { convert, type ToYuv420, toYuv420, yuv420Bytes } from "../src/internal/yuv.ts"
+import { convert, type ToYuv420, toYuv420, yuv420Bytes } from "../src/render/encoding/yuv.ts"
 import { services } from "../../../tests/support.ts"
 
 const converter = toYuv420.pipe(

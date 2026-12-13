@@ -2,7 +2,7 @@ import { expect, it } from "@effect/vitest"
 import { UiSchema } from "effect/ui"
 import { Effect, Predicate, Schema } from "effect"
 import { Assets, Captions, Film, Speech, Transition, Video, VideoUI } from "corte-video"
-import * as Laying from "../src/render/layout.ts"
+import * as Laying from "../src/layout/layout.ts"
 import * as Metrics from "../src/text/metrics.ts"
 import { Mono, services } from "../../../tests/support.ts"
 

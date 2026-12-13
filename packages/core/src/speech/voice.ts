@@ -18,9 +18,9 @@ import {
   stripTarget,
   Timeline,
   type VoiceStrip,
-} from "../internal/timeline.ts"
-import { placeable } from "../internal/level.ts"
-import { levelsOf } from "../internal/mix-filter.ts"
+} from "../film/timeline.ts"
+import { placeable } from "../audio/level.ts"
+import { levelsOf } from "../audio/mix-filter.ts"
 import * as Moment from "../moment.ts"
 
 // A voice is a role in a film, as a service: its class is the key a timeline asks for, and a Layer

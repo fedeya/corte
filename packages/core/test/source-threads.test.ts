@@ -1,7 +1,7 @@
 import { expect, it } from "@effect/vitest"
 import { Duration, Effect, Schema } from "effect"
 import { Assets, Pixels } from "corte-video"
-import * as SourceThreads from "../src/internal/source-threads.ts"
+import * as SourceThreads from "../src/pixels/threads.ts"
 import { services } from "../../../tests/support.ts"
 
 // When a render has threads, its assets send each source the film draws with a function of its own

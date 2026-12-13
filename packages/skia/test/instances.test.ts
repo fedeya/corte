@@ -1,7 +1,7 @@
 import { expect, it } from "@effect/vitest"
 import { Effect, Schema } from "effect"
 import { Animation, Path, Points, Scene, Video, VideoUI } from "corte-video"
-import * as Inspect from "../../core/src/render/inspect.ts"
+import * as Inspect from "../../core/src/layout/inspect.ts"
 import { services, skia } from "../../../tests/support.ts"
 
 const size = { width: 100, height: 60 }

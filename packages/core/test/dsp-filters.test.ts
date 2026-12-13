@@ -1,8 +1,8 @@
 import { describe, expect, it } from "@effect/vitest"
 import { Effect } from "effect"
-import { crush, drive, echo, equalizer, highpass, lowpass, tremolo } from "../src/internal/dsp/filters.ts"
-import * as NativeAudio from "../src/internal/native-audio.ts"
-import { reverb } from "../src/internal/dsp/reverb.ts"
+import { crush, drive, echo, equalizer, highpass, lowpass, tremolo } from "../src/audio/dsp/filters.ts"
+import * as NativeAudio from "../src/audio/native.ts"
+import { reverb } from "../src/audio/dsp/reverb.ts"
 import { programme, residue, throughFfmpeg } from "../../../tests/fixtures/through-ffmpeg.ts"
 import { services } from "../../../tests/support.ts"
 

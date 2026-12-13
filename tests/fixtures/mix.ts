@@ -1,5 +1,5 @@
 import type { Film } from "corte-video"
-import { soundtrack } from "../../packages/core/src/internal/film-sound.ts"
+import { soundtrack } from "../../packages/core/src/audio/placements.ts"
 import { pcm16 } from "../../packages/runtime/src/wav.ts"
 
 /**

@@ -2,10 +2,10 @@ import { expect, it } from "@effect/vitest"
 import { fileURLToPath } from "node:url"
 import { Context, Effect, Layer, Schema } from "effect"
 import { BunServices } from "@effect/platform-bun"
-import * as CoreThreads from "../../core/src/internal/source-threads.ts"
+import * as CoreThreads from "../../core/src/pixels/threads.ts"
 import * as SourceThreads from "@corte/core/internal/source-pool"
 import { Pixels } from "corte-video"
-import { PrepareId, type Definition } from "../../core/src/internal/sources.ts"
+import { PrepareId, type Definition } from "../../core/src/pixels/sources.ts"
 
 // A render draws a slow source on threads of its own, once three draws in a row, or one very slow
 // one, show it's worth one. Each thread loads the film's module, finds the source among its

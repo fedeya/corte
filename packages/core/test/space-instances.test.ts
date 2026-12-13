@@ -1,12 +1,12 @@
-import { instances } from "../src/internal/space-instances.ts"
-import { source as spaceSource } from "../src/internal/space-source.ts"
+import { instances } from "../src/space/instances.ts"
+import { source as spaceSource } from "../src/space/source.ts"
 import { expect, it } from "@effect/vitest"
 import { Effect, Schema } from "effect"
 import { Space, Video, VideoUI } from "corte-video"
 import { spaceReady } from "../../../tests/space-support.ts"
 import { services } from "../../../tests/support.ts"
-import { nativeSpaceBinders } from "../src/internal/gpu.ts"
-import { PrepareId } from "../src/internal/sources.ts"
+import { nativeSpaceBinders } from "../src/space/gpu.ts"
+import { PrepareId } from "../src/pixels/sources.ts"
 
 const camera: Space.Camera = { position: [0, 0, 5], projection: { kind: "perspective", fov: 40 } }
 const cube = Space.box()

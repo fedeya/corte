@@ -1,7 +1,7 @@
 import type * as Component from "effect/ui/Component"
 import * as View from "effect/ui/View"
 import * as Schema from "effect/Schema"
-import * as DrawnBy from "../internal/drawn-by.ts"
+import * as DrawnBy from "../scene/drawn-by.ts"
 import type { NonText } from "./elements.ts"
 import type { ViewReads } from "./vocabulary.ts"
 type Empty = Record<never, never>

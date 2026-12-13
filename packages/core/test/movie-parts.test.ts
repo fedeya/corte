@@ -3,8 +3,8 @@ import { Effect, FileSystem, Path, Stream } from "effect"
 import { ChildProcess, ChildProcessSpawner } from "effect/process"
 import { Film, Movie, Skia, Sound, Video } from "corte-video"
 import { services } from "../../../tests/support.ts"
-import * as NativeAudio from "../src/internal/native-audio.ts"
-import * as Parts from "../src/internal/movie-parts.ts"
+import * as NativeAudio from "../src/audio/native.ts"
+import * as Parts from "../src/render/encoding/parts.ts"
 import { pcm16, samples16 } from "@corte/runtime/Wav"
 
 it("pipes exactly the WAV samples across blocks, including clipping and short channels", () => {

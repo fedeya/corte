@@ -3,9 +3,9 @@ import { Clock, Effect, Exit, FileSystem, Option, Path, Schema, Stream } from "e
 import { ChildProcess, ChildProcessSpawner } from "effect/process"
 import { type Assets, Film, Moment, Scene, Skia } from "corte-video"
 import { type Canvas, type Encoded, make, Rasterizer, type Recorded } from "corte-video/Rasterizer"
-import * as Encoding from "../../core/src/internal/encoding.ts"
-import * as Reuse from "../../core/src/internal/reuse.ts"
-import { toYuv420 } from "../../core/src/internal/yuv.ts"
+import * as Encoding from "../../core/src/render/encoding/encode.ts"
+import * as Reuse from "../../core/src/render/reuse.ts"
+import { toYuv420 } from "../../core/src/render/encoding/yuv.ts"
 import { services, skia, withCache } from "../../../tests/support.ts"
 
 // Recording: frames drawn and written to the processes that encode them, without their pixels

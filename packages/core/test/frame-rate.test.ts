@@ -4,7 +4,7 @@ import { ChildProcess, ChildProcessSpawner } from "effect/process"
 import { defaultFont } from "../../../examples/hello-video/settings.ts"
 import { Film, Moment, Movie, Skia, Sound, Video } from "corte-video"
 import * as Position from "../../cli/src/reading/position.ts"
-import { extent } from "../src/render/soundtrack.ts"
+import { extent } from "../src/audio/soundtrack.ts"
 import { clipsOf } from "../../../tests/fixtures/mix.ts"
 import { services } from "../../../tests/support.ts"
 

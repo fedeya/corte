@@ -3,7 +3,7 @@ import { Duration, Effect, FileSystem, Path, Schema, Stream } from "effect"
 import { Assets, Film, Movie, Scene, Skia, Transition, Video } from "corte-video"
 import type { Pixels } from "corte-video"
 import { make as rasterizerOf, Rasterizer } from "corte-video/Rasterizer"
-import * as Reuse from "../src/internal/reuse.ts"
+import * as Reuse from "../src/render/reuse.ts"
 import { assets, defaultFont } from "../../../examples/hello-video/settings.ts"
 import { mono, services } from "../../../tests/support.ts"
 

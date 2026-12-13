@@ -1,8 +1,8 @@
 import { expect, it } from "@effect/vitest"
 import { Effect } from "effect"
 import { Scene } from "corte-video"
-import * as Layout from "../src/render/layout.ts"
-import { layoutText } from "../src/render/text-lines.ts"
+import * as Layout from "../src/layout/layout.ts"
+import { layoutText } from "../src/layout/text-lines.ts"
 import * as Metrics from "../src/text/metrics.ts"
 import { mono, skia, services } from "../../../tests/support.ts"
 
