@@ -70,8 +70,6 @@
         "@jsquash/jpeg": "1.6.0",
         "@jsquash/png": "3.1.1",
         "@jsquash/webp": "1.5.0",
-        "@openbone/core": "0.4.20",
-        "@openbone/runtime": "0.4.20",
         "culori": "4.0.2",
         "draco3dgltf": "1.5.9",
         "earcut": "3.2.4",
@@ -141,7 +139,10 @@
       "devDependencies": {
         "@corte/cli": "workspace:*",
         "@corte/core": "workspace:*",
+        "@corte/effects": "workspace:*",
+        "@corte/geometry": "workspace:*",
         "@corte/kit": "workspace:*",
+        "@corte/rigging": "workspace:*",
         "@corte/skia": "workspace:*",
         "@effect/platform-bun": "4.2.0",
         "effect": "4.2.0",
@@ -167,6 +168,22 @@
         "onnxruntime-node",
         "phonemizer",
       ],
+    },
+    "packages/effects": {
+      "name": "@corte/effects",
+      "version": "0.0.0",
+      "dependencies": {
+        "@corte/core": "workspace:*",
+        "effect": "4.2.0",
+      },
+    },
+    "packages/geometry": {
+      "name": "@corte/geometry",
+      "version": "0.0.0",
+      "dependencies": {
+        "@corte/core": "workspace:*",
+        "effect": "4.2.0",
+      },
     },
     "packages/kit": {
       "name": "@corte/kit",
@@ -199,6 +216,16 @@
     "packages/natives/native-win32-x64-msvc": {
       "name": "corte-native-win32-x64-msvc",
       "version": "0.1.2",
+    },
+    "packages/rigging": {
+      "name": "@corte/rigging",
+      "version": "0.0.0",
+      "dependencies": {
+        "@corte/core": "workspace:*",
+        "@openbone/core": "0.4.20",
+        "@openbone/runtime": "0.4.20",
+        "effect": "4.2.0",
+      },
     },
     "packages/skia": {
       "name": "@corte/skia",
@@ -262,7 +289,13 @@
 
     "@corte/docs": ["@corte/docs@workspace:apps/docs"],
 
+    "@corte/effects": ["@corte/effects@workspace:packages/effects"],
+
+    "@corte/geometry": ["@corte/geometry@workspace:packages/geometry"],
+
     "@corte/kit": ["@corte/kit@workspace:packages/kit"],
+
+    "@corte/rigging": ["@corte/rigging@workspace:packages/rigging"],
 
     "@corte/skia": ["@corte/skia@workspace:packages/skia"],
 

@@ -79,12 +79,6 @@ export * as Footage from "./footage.ts"
  */
 export * as GoogleFonts from "./google-fonts.ts"
 /**
- * Pose articulated 2D drawings with fixed-length links, a target and a limit on how far they bend.
- *
- * @category authoring
- */
-export * as Kinematics from "./kinematics.ts"
-/**
  * The mix and what goes into it: a placement's gain and pan, a number or an `Envelope` moving over
  * time; the filters a sound or a line goes through, `Mix.lowpass(900)` or `Mix.reverb({ tail: "2
  * seconds" })`; the groups it may go through, `Mix.group`; and the changes the timeline makes to a
@@ -122,13 +116,6 @@ export * as Path from "./path.ts"
  */
 export * as Pixels from "./pixels.ts"
 /**
- * Place points on a grid, along a path or inside a filled area. Each has an identity to key
- * variation by, whether it places a drawing, starts a motion or sets a control point.
- *
- * @category authoring
- */
-export * as Points from "./points.ts"
-/**
  * The `Rasterizer` service, which draws scene frames to RGBA pixels, and how it fails.
  *
  * @category rendering
@@ -141,12 +128,6 @@ export * as Rasterizer from "./render/rasterizer.ts"
  * @category authoring
  */
 export * as Replay from "./effect-ui/replay.ts"
-/**
- * Pose a reusable 2D drawing with named joints, target-driven limbs, and deformable SVG paths.
- *
- * @category authoring
- */
-export * as Rig2D from "./rig-2d.ts"
 /**
  * The scene IR every frame is made of: groups, shapes, text, pictures and pixels, as plain data
  * that Skia draws.
@@ -191,15 +172,6 @@ export * as Tempo from "./tempo.ts"
  * @category authoring
  */
 export * as Text from "./text.ts"
-/**
- * Transitions between shots of a film: `Transition.make` defines one as a pure `Video` view from
- * `{ outgoing, incoming, progress }`, and the six classics — `Transition.fade`, `Transition.wipe`,
- * `Transition.slide`, `Transition.iris`, `Transition.slice`, `Transition.zoom` — are built on top
- * of it, so any of them can be copied out and changed.
- *
- * @category authoring
- */
-export * as Transition from "./transition.ts"
 /**
  * The Effect UI vocabulary: `Video.view`, `Video.component` and their `h.group`, `h.rect`,
  * `h.label`, …, and the moment and fonts they read.

@@ -1,1 +1,1 @@
-export * from "@corte/core/Kinematics"
+export * from "@corte/rigging/Kinematics"

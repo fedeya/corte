@@ -3,6 +3,7 @@ import type * as SvgPath from "./path-data.ts"
 
 const Point = Schema.Struct({ x: Schema.Finite, y: Schema.Finite })
 const MoveTo = Schema.Tuple([Schema.Literal("M"), Point])
+export const CubicTo = Schema.Tuple([Schema.Literal("C"), Point, Point, Point])
 const Radius = Schema.Finite.check(Schema.isGreaterThanOrEqualTo(0))
 const ArcFlag = Schema.Literals([0, 1])
 
@@ -10,7 +11,7 @@ export const Command = Schema.Union([
   MoveTo,
   Schema.Tuple([Schema.Literal("L"), Point]),
   Schema.Tuple([Schema.Literal("Q"), Point, Point]),
-  Schema.Tuple([Schema.Literal("C"), Point, Point, Point]),
+  CubicTo,
   Schema.Tuple([Schema.Literal("A"), Radius, Radius, Schema.Finite, ArcFlag, ArcFlag, Point]),
   Schema.Tuple([Schema.Literal("Z")]),
 ])

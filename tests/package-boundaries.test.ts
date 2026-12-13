@@ -3,6 +3,10 @@ import { Effect, FileSystem, Path, Schema } from "effect"
 import { ChildProcess, ChildProcessSpawner } from "effect/process"
 import ts from "typescript"
 import * as Corte from "corte-video"
+import * as Kinematics from "corte-video/Kinematics"
+import * as Points from "corte-video/Points"
+import * as Rig2D from "corte-video/Rig2D"
+import * as Transition from "corte-video/Transition"
 import { services } from "./support.ts"
 
 const Manifest = Schema.fromJsonString(
@@ -21,25 +25,42 @@ const manifest = Effect.fnUntraced(function* (folder: string) {
   return yield* Schema.decodeEffect(Manifest)(yield* fs.readFileString(file))
 })
 
+const disciplines = ["effects", "geometry", "rigging"]
+const libraries = ["core", ...disciplines, "kit"]
+
+it("shares implementations between direct imports and the published namespaces", () => {
+  expect(Kinematics.reach).toBe(Corte.Kinematics.reach)
+  expect(Points.scatter).toBe(Corte.Points.scatter)
+  expect(Rig2D.pose).toBe(Corte.Rig2D.pose)
+  expect(Transition.make).toBe(Corte.Transition.make)
+  expect(Transition.fade).toBe(Corte.Transition.fade)
+  expect(Transition.isTransition(Corte.Transition.iris("1 second"))).toBe(true)
+})
+
 // Bun can resolve a sibling workspace through the root, even without a declared dependency.
 // Check the actual imports, including type imports, re-exports and literal dynamic imports.
-it.effect("keeps Core independent and lets Kit use only Core modules a film can import", () =>
+it.effect("keeps Core independent and lets creative libraries use only declared public modules", () =>
   Effect.gen(function* () {
     const fs = yield* FileSystem.FileSystem
     const path = yield* Path.Path
     const packages = path.resolve(import.meta.dirname, "../packages")
-    const core = yield* manifest("core")
-    const kit = yield* manifest("kit")
     const published = yield* manifest("corte")
-    const publicCore = new Set(
-      Object.keys(core.exports)
-        .filter((key) => key !== "." && Object.hasOwn(published.exports, key))
-        .map((key) => core.name + key.slice(1)),
-    )
-    expect(core.dependencies).not.toHaveProperty(kit.name)
-    expect(kit.dependencies[core.name]).toBe("workspace:*")
     const violations: Array<string> = []
-    for (const folder of ["core", "kit"]) {
+    for (const folder of libraries) {
+      const owner = yield* manifest(folder)
+      const allowed = new Set<string>()
+      const upstream = folder === "core" ? [] : folder === "kit" ? ["core", ...disciplines] : ["core"]
+      for (const dependency of Object.keys(owner.dependencies)) {
+        if (dependency.startsWith("@openbone/")) expect(folder).toBe("rigging")
+        if (!dependency.startsWith("@corte/")) continue
+        const name = dependency.slice("@corte/".length)
+        expect(upstream, folder).toContain(name)
+        expect(owner.dependencies[dependency]).toBe("workspace:*")
+        const provider = yield* manifest(name)
+        for (const key of Object.keys(provider.exports)) {
+          if (key !== "." && Object.hasOwn(published.exports, key)) allowed.add(dependency + key.slice(1))
+        }
+      }
       const src = path.join(packages, folder, "src")
       for (const file of yield* fs.readDirectory(src, { recursive: true })) {
         if (!file.endsWith(".ts")) continue
@@ -48,7 +69,9 @@ it.effect("keeps Core independent and lets Kit use only Core modules a film can 
           if (fileName.startsWith(".") || path.isAbsolute(fileName)) {
             if (path.resolve(src, path.dirname(file), fileName).startsWith(src + path.sep)) continue
           } else if (fileName.startsWith("@corte/")) {
-            if (folder === "kit" && publicCore.has(fileName)) continue
+            if (allowed.has(fileName)) continue
+          } else if (fileName.startsWith("@openbone/")) {
+            if (folder === "rigging" && Object.hasOwn(owner.dependencies, fileName)) continue
           } else if (fileName !== published.name && !fileName.startsWith(published.name + "/")) {
             continue
           }
@@ -69,12 +92,13 @@ it.effect("gives every published module one owner, one direct import and a link 
     const modules = Object.keys(Corte).sort()
     expect(Object.keys(published.exports).sort()).toEqual([".", ...modules.map((name) => "./" + name)])
     const owners: Array<string> = []
-    for (const folder of ["core", "kit", "skia"]) {
+    for (const folder of [...libraries, "skia"]) {
       const owner = yield* manifest(folder)
       for (const [key, source] of Object.entries(owner.exports)) {
         if (key.startsWith("./internal/") || (key === "." && folder !== "skia")) continue
         const name = key === "." ? "Skia" : key.slice(2)
-        owners.push(name)
+        // Effects re-exports the Core factory alongside the six built-in transitions.
+        if (folder !== "core" || name !== "Transition") owners.push(name)
         expect(guide).toContain(`[${name}](packages/${folder}/${source.slice(2)})`)
       }
     }
@@ -95,15 +119,17 @@ const loaded = Effect.fnUntraced(function* (entries: ReadonlyArray<string>) {
   return paths.map((file) => file.replaceAll("\\", "/"))
 })
 
-it.effect("imports filmmaking primitives without bringing in providers, rigging or Kit", () =>
+it.effect("imports filmmaking primitives without bringing in providers, creative libraries or Kit", () =>
   Effect.gen(function* () {
     const core = yield* manifest("core")
     const published = yield* manifest("corte")
-    const extensions = ["ElevenLabs", "GoogleFonts", "Kinematics", "Points", "Rig2D", "Speech"]
+    const extensions = ["ElevenLabs", "GoogleFonts", "Speech"]
     const direct: Array<string> = []
     const excluded: Array<string> = []
     for (const [key, source] of Object.entries(core.exports)) {
       if (key === "." || !Object.hasOwn(published.exports, key)) continue
+      // The public Transition entry also loads the catalog. Film uses just the factory's contract.
+      if (key === "./Transition") continue
       if (extensions.includes(key.slice(2))) excluded.push("/packages/core/" + source.slice(2))
       else direct.push(published.name + key.slice(1))
     }
@@ -113,7 +139,7 @@ it.effect("imports filmmaking primitives without bringing in providers, rigging 
       files.filter(
         (file) =>
           excluded.some((suffix) => file.endsWith(suffix)) ||
-          file.includes("/packages/kit/src/") ||
+          [...disciplines, "kit"].some((folder) => file.includes(`/packages/${folder}/src/`)) ||
           file.includes("/node_modules/@openbone/") ||
           file.endsWith("/speech/registry.ts") ||
           file.endsWith("/speech/whisper.ts"),

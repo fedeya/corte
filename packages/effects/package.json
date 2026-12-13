@@ -1,0 +1,15 @@
+{
+  "name": "@corte/effects",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "sideEffects": false,
+  "exports": {
+    ".": "./src/index.ts",
+    "./Transition": "./src/transition.ts"
+  },
+  "dependencies": {
+    "@corte/core": "workspace:*",
+    "effect": "4.2.0"
+  }
+}

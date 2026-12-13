@@ -1,1 +1,1 @@
-export * from "@corte/core/Rig2D"
+export * from "@corte/rigging/Rig2D"

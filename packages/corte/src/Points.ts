@@ -1,1 +1,1 @@
-export * from "@corte/core/Points"
+export * from "@corte/geometry/Points"

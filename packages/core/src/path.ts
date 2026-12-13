@@ -156,10 +156,6 @@ class FilledRegion {
     this.#geometry = geometry
   }
 
-  [Regions.membership](points: Float64Array): Uint8Array {
-    return this.#geometry.membership(points)
-  }
-
   static geometry(region: FilledRegion): Regions.Region {
     return region.#geometry
   }
@@ -171,13 +167,23 @@ class FilledRegion {
 
 /** A geometry operation could not make a usable result. An empty region is a success. @category errors */
 export class GeometryError extends Schema.TaggedError<GeometryError>()("GeometryError", {
-  operation: Schema.Literals(["region", "union", "subtract", "intersect", "offset", "outline", "warp"]),
+  operation: Schema.Literals([
+    "region",
+    "union",
+    "subtract",
+    "intersect",
+    "offset",
+    "outline",
+    "warp",
+    "cubicContours",
+    "membership",
+  ]),
   message: Schema.String,
   cause: Schema.optionalKey(Schema.Defect()),
 }) {}
 
 const regionResult = (
-  operation: Exclude<GeometryError["operation"], "warp">,
+  operation: Regions.Operation | "region" | "outline" | "offset",
   compute: (binding: Effect.Success<typeof Regions.binding>) => Regions.Region,
 ): Result.Result<FilledRegion, GeometryError> =>
   Effect.runSync(
@@ -230,6 +236,115 @@ export const Region: Schema.Codec<FilledRegion, string> = Schema.String.pipe(
 
 /** A drawable filled area, including the empty area. @category models */
 export type Region = typeof Region.Type
+
+/**
+ * Test points in a filled region in one batch, in its local coordinates. The byte at each
+ * input index is 1 in the fill or on its boundary (including the edge of a hole), 0 outside.
+ * A packed Float64Array stores x, y pairs in order. An incomplete pair or a non-finite
+ * coordinate fails with a `GeometryError`.
+ *
+ * ```ts
+ * import { Result, Schema } from "effect"
+ * import { Path, Points } from "corte-video"
+ *
+ * const face = Schema.decodeSync(Path.Region)("M0 0H80V40H0Z")
+ * const dots = Points.grid({ columns: 10, rows: 8, spacing: 10 })
+ * const mask = Result.getOrThrow(Path.membership(face, dots))
+ * const visible = dots.filter((_, i) => mask[i] === 1)
+ * ```
+ *
+ * @category geometry
+ */
+export const membership = (
+  area: Region,
+  points: ReadonlyArray<Scene.Translation> | Float64Array,
+): Result.Result<Uint8Array, GeometryError> => {
+  const invalid = (message: string) => Result.fail(new GeometryError({ operation: "membership", message }))
+  let sites: Float64Array
+  if (ArrayBuffer.isView(points)) {
+    if (points.length % 2 !== 0) return invalid("Path.membership needs complete x, y pairs")
+    sites = points
+  } else {
+    sites = new Float64Array(points.length * 2)
+    for (const [i, point] of points.entries()) {
+      sites[2 * i] = point.x
+      sites[2 * i + 1] = point.y
+    }
+  }
+  for (let i = 0; i < sites.length; i++) {
+    if (!Number.isFinite(sites[i])) {
+      return invalid(`Path.membership needs finite coordinates at point ${Math.floor(i / 2)}`)
+    }
+  }
+  return Result.succeed(FilledRegion.geometry(area).membership(sites))
+}
+
+/**
+ * One contour in local coordinates. Each curve is a cubic `Path.Command` with two
+ * control points and an endpoint. Its start is the previous endpoint or the contour's
+ * start for the first curve. A move alone gives a start with no curves.
+ *
+ * @category models
+ */
+export const CubicContour = Schema.Struct({
+  start: Scene.Translation,
+  closed: Schema.Boolean,
+  curves: Schema.Array(CommandData.CubicTo),
+})
+
+/** A contour expressed entirely in cubic Bézier curves. @category models */
+export type CubicContour = typeof CubicContour.Type
+
+/**
+ * Convert SVG path data or a measured path to cubic Bézier contours for deformation or
+ * export. Lines and quadratics are exact. Elliptical arcs are approximated in spans of at
+ * most a quarter turn. A close adds a straight segment if needed to reach the start.
+ * Unlike a measured path, a drawing may have zero length. Invalid SVG or non-finite
+ * coordinates fail.
+ *
+ * ```ts
+ * import { Result } from "effect"
+ * import { Path } from "corte-video"
+ *
+ * const contours = Result.getOrThrow(Path.cubicContours("M0 0 Q30 60 60 0 Z"))
+ * const handles = contours.flatMap(({ curves }) => curves.flatMap(([, a, b]) => [a, b]))
+ * ```
+ *
+ * @category geometry
+ */
+export const cubicContours = (source: Path | string): Result.Result<ReadonlyArray<CubicContour>, GeometryError> => {
+  const invalid = () =>
+    Result.fail(
+      new GeometryError({
+        operation: "cubicContours",
+        message: "Path.cubicContours needs complete SVG path data with finite coordinates",
+      }),
+    )
+  const parsed = SvgPath.read(typeof source === "string" ? source : toSvg(source))
+  if (parsed === undefined) return invalid()
+  const steps = CommandData.read(parsed.unshort().unarc())
+  if (steps === undefined) return invalid()
+  const contours: Array<CubicContour> = []
+  for (const { start, closed, curves } of Geometry.readContours(steps)) {
+    const cubics: Array<CubicContour["curves"][number]> = []
+    for (const curve of curves) {
+      const { start: from, end } = curve
+      switch (curve.kind) {
+        case "line":
+          if (closed && curve === curves.at(-1) && from.x === end.x && from.y === end.y) continue
+          cubics.push(["C", Curves.position(curve, 1 / 3), Curves.position(curve, 2 / 3), end])
+          break
+        case "cubic":
+          cubics.push(["C", curve.control1, curve.control2, end])
+          break
+        case "arc":
+          return invalid()
+      }
+    }
+    contours.push({ start, closed, curves: cubics })
+  }
+  return Result.succeed(contours)
+}
 
 /**
  * The position on a path and the unit vector in its direction of travel, both in the path's own
