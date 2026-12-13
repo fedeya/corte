@@ -1,10 +1,10 @@
-import { source as spaceSource } from "../src/internal/space-source.ts"
+import { source as spaceSource } from "../src/space/source.ts"
 import { expect, it } from "@effect/vitest"
 import { Effect } from "effect"
 import { Space } from "corte-video"
 import { services } from "../../../tests/support.ts"
 import { spaceReady, shutter } from "../../../tests/space-support.ts"
-import { PrepareId } from "../src/internal/sources.ts"
+import { PrepareId } from "../src/pixels/sources.ts"
 
 // Color in 3D: every color named comes in as sRGB and is lit as linear light, then encoded back
 // as sRGB, through a curve when the world asks for one.

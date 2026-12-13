@@ -1,4 +1,4 @@
-import * as Gpu from "../../core/src/internal/gpu.ts"
+import * as Gpu from "../../core/src/space/gpu.ts"
 import { fileURLToPath } from "node:url"
 import { describe, expect, it } from "@effect/vitest"
 import { Cause, Effect, Exit, FileSystem, Option, Path, Schema, Stream, Terminal } from "effect"
@@ -16,7 +16,7 @@ import { nativePlatform } from "../../core/src/internal/native.ts"
 import { services } from "../../../tests/support.ts"
 
 const cli = fileURLToPath(new URL("../src/cli.ts", import.meta.url))
-const png = fileURLToPath(new URL("../../core/src/internal/png.ts", import.meta.url))
+const png = fileURLToPath(new URL("../../core/src/assets/png.ts", import.meta.url))
 
 // Each describe's tests run at once, each in its own folder and process, and on CI's four cores they
 // wait on each other: a minute each, not the default 5 s.

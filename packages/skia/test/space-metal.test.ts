@@ -1,11 +1,11 @@
-import { source as spaceSource } from "../../core/src/internal/space-source.ts"
+import { source as spaceSource } from "../../core/src/space/source.ts"
 import { expect, it } from "@effect/vitest"
 import { Effect, FileSystem, Layer, Tracer } from "effect"
 import { Filters, Assets, Rasterizer, Scene, Skia, Space } from "corte-video"
-import * as Reuse from "../../core/src/internal/reuse.ts"
+import * as Reuse from "../../core/src/render/reuse.ts"
 import { services } from "../../../tests/support.ts"
 import { spaceReady } from "../../../tests/space-support.ts"
-import { PrepareId } from "../../core/src/internal/sources.ts"
+import { PrepareId } from "../../core/src/pixels/sources.ts"
 
 const Room = spaceSource("Room", { meshes: { box: Space.box() } })
 const RgbaRoom = { ...Room, [PrepareId]: Room[PrepareId].pipe(Effect.map(({ fill }) => ({ fill }))) }

@@ -11,9 +11,9 @@ import * as Easing from "./easing.ts"
 import { type Drawn, type H, transitionView } from "./effect-ui/elements.ts"
 import type { Provided } from "./effect-ui/shared.ts"
 import type { ViewReads } from "./effect-ui/vocabulary.ts"
-import { type TransitionDrawer, transitionDrawerOf } from "./internal/film-render.ts"
-import type { ReadsOnly } from "./internal/reads.ts"
-import { type Bound, boundOf, hasBound, setBound } from "./internal/transition-bound.ts"
+import { type TransitionDrawer, transitionDrawerOf } from "./film/draw.ts"
+import type { ReadsOnly } from "./effect-ui/reads.ts"
+import { type Bound, boundOf, hasBound, setBound } from "./film/transition-bound.ts"
 
 /**
  * The key that marks a transition value, for `isTransition`.

@@ -121,10 +121,14 @@ it.effect("keeps Runtime and Shapes independent and checks each package’s allo
       const src = path.join(packages, folder, "src")
       for (const file of yield* fs.readDirectory(src, { recursive: true })) {
         if (!file.endsWith(".ts")) continue
-        const source = yield* fs.readFileString(path.join(src, file))
+        const sourcePath = path.join(src, file)
+        const source = yield* fs.readFileString(sourcePath)
+        // Core's shared helpers cannot depend on a domain, even for types.
+        const internal = path.join(src, "internal")
+        const boundary = folder === "core" && sourcePath.startsWith(internal + path.sep) ? internal : src
         for (const { fileName } of ts.preProcessFile(source, true, true).importedFiles) {
           if (fileName.startsWith(".") || path.isAbsolute(fileName)) {
-            if (path.resolve(src, path.dirname(file), fileName).startsWith(src + path.sep)) continue
+            if (path.resolve(path.dirname(sourcePath), fileName).startsWith(boundary + path.sep)) continue
           } else if (fileName.startsWith("@corte/")) {
             if (allowed.has(fileName)) continue
           } else if (fileName === "earcut") {
@@ -243,8 +247,8 @@ it.effect("loads scene and layout data without the code that draws or records it
     const unexpected = (files: ReadonlyArray<string>, modules: ReadonlyArray<string>) =>
       modules.filter((name) => files.some((file) => file.endsWith(`/packages/core/src/${name}.ts`)))
     expect({
-      models: unexpected(models, ["pixels", "internal/space-source", "internal/space-gpu"]),
-      text: unexpected(text, ["render/rasterizer", "internal/pixel-canvas"]),
+      models: unexpected(models, ["pixels", "space/source", "space/renderer"]),
+      text: unexpected(text, ["render/rasterizer", "render/pixel-canvas"]),
     }).toEqual({ models: [], text: [] })
   }).pipe(Effect.provide(services)),
 )

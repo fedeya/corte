@@ -11,9 +11,9 @@ import * as Pipeable from "effect/Pipeable"
 import * as Predicate from "effect/Predicate"
 import * as Schema from "effect/Schema"
 import * as SchemaTransformation from "effect/SchemaTransformation"
-import * as Rate from "./internal/rate.ts"
-import * as Span_ from "./internal/span.ts"
-import type { FrameRate } from "./internal/rate.ts"
+import * as Rate from "./time/rate.ts"
+import * as Span_ from "./time/span.ts"
+import type { FrameRate } from "./time/rate.ts"
 
 // A point in a film, as `DateTime` is a point in real time: a whole number of flicks since the film
 // began, behind an opaque value as `DateTime` and `Duration` are, so a moment is never taken for a
@@ -37,7 +37,7 @@ export const TypeId = "~corte/Moment" as const
  */
 export const flicksPerSecond = Rate.flicksPerSecond
 
-export { FrameRate } from "./internal/rate.ts"
+export { FrameRate } from "./time/rate.ts"
 
 /**
  * A point in a film: whole flicks since it began. Read it through this module.

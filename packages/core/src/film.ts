@@ -1,4 +1,4 @@
-import * as Span from "./internal/span.ts"
+import * as Span from "./time/span.ts"
 import type * as Component from "effect/ui/Component"
 import * as Cause from "effect/Cause"
 import * as Context from "effect/Context"
@@ -28,18 +28,18 @@ import {
   type Prepared,
   type Spec,
   UnknownShotError,
-} from "./internal/film-value.ts"
+} from "./film/value.ts"
 import * as Cut from "./cut.ts"
 import type { Elements } from "./effect-ui/elements.ts"
 import { PictureSizes, SceneTreeError } from "./effect-ui/renderer.ts"
-import * as Internal from "./internal/film-impl.ts"
-import * as Decoded from "./internal/decoded.ts"
-import * as Tiles from "./internal/tiles.ts"
-import * as DrawnBy from "./internal/drawn-by.ts"
-import { pictureFit } from "./internal/picture-fit.ts"
+import * as Internal from "./film/definition.ts"
+import * as Decoded from "./scene/decoded.ts"
+import * as Tiles from "./scene/tiles.ts"
+import * as DrawnBy from "./scene/drawn-by.ts"
+import { pictureFit } from "./layout/picture-fit.ts"
 import * as Measure from "@corte/runtime/Measure"
-import { type Nest, NestTypeId } from "./internal/nest.ts"
-import * as Nests from "./internal/nests.ts"
+import { type Nest, NestTypeId } from "./film/nest.ts"
+import * as Nests from "./film/nest-placements.ts"
 import {
   type Given,
   type Draw,
@@ -48,19 +48,19 @@ import {
   drawWithProps,
   type TransitionDraw,
   type TransitionDrawer,
-} from "./internal/film-render.ts"
-import { nestFrame } from "./internal/footage-clip.ts"
-import { findNest, outsideShot, overlayFrames } from "./internal/shots.ts"
-import { captionsOf, mixProblems, unheard } from "./internal/film-sound.ts"
+} from "./film/draw.ts"
+import { nestFrame } from "./film/footage-clip.ts"
+import { findNest, outsideShot, overlayFrames } from "./film/shots.ts"
+import { captionsOf, mixProblems, unheard } from "./audio/placements.ts"
 import * as Metrics from "./text/metrics.ts"
-import * as Files from "./internal/files.ts"
-import * as FilmTime from "./internal/film-time.ts"
-import { type FramedLayout, layoutAt, shotsAt } from "./internal/cut.ts"
-import { bounds, contains, endFrame, framesBefore, onLine, spanAt } from "./internal/frames.ts"
-import * as Rate from "./internal/rate.ts"
-import type { ReadsOnly } from "./internal/reads.ts"
-import { idleChanges } from "./internal/changes.ts"
-import { whole } from "./internal/whole.ts"
+import * as Files from "./assets/files.ts"
+import * as FilmTime from "./film/scheduler.ts"
+import { type FramedLayout, layoutAt, shotsAt } from "./film/cut.ts"
+import { bounds, contains, endFrame, framesBefore, onLine, spanAt } from "./time/frames.ts"
+import * as Rate from "./time/rate.ts"
+import type { ReadsOnly } from "./effect-ui/reads.ts"
+import { idleChanges } from "./audio/changes.ts"
+import { whole } from "./film/whole.ts"
 import {
   type Change,
   now as filmNow,
@@ -95,18 +95,18 @@ import {
   type Problem,
   type Timing,
   type Transition,
-} from "./internal/timeline.ts"
+} from "./film/timeline.ts"
 import * as Wav from "@corte/runtime/Wav"
-import * as Clock from "./internal/clock.ts"
+import * as Clock from "./time/clock.ts"
 import * as Moment from "./moment.ts"
-import * as Sources from "./internal/sources.ts"
+import * as Sources from "./pixels/sources.ts"
 import type * as Pixels from "./pixels.ts"
-import * as Assets from "./render/assets.ts"
-import * as Laying from "./render/layout.ts"
+import * as Assets from "./assets/assets.ts"
+import * as Laying from "./layout/layout.ts"
 import * as Scene from "./scene.ts"
 import * as Sound from "./sound.ts"
 import { Tempo } from "./tempo.ts"
-import { boundOf as boundTransitionOf } from "./internal/transition-bound.ts"
+import { boundOf as boundTransitionOf } from "./film/transition-bound.ts"
 import type * as TransitionModule from "./transition.ts"
 
 // A film's timeline is an ordinary Effect, run in film time: `Effect.sleep` is a pause, `yield*` is
@@ -129,12 +129,12 @@ export {
   Strip,
   Problem,
   InvalidValueError,
-} from "./internal/timeline.ts"
+} from "./film/timeline.ts"
 // Only `Film.layout` provides the timeline's service, so only its type is public: it's what `R` names.
-export type { Timeline } from "./internal/timeline.ts"
+export type { Timeline } from "./film/timeline.ts"
 // The film as a value, preparing it and a prepared film: `Film.Film`, `Film.provide`, `Film.entry`,
 // `Film.prepare`, `Film.Prepared`, `Film.FrameIndex` and the errors a frame fails with.
-export * from "./internal/film-value.ts"
+export * from "./film/value.ts"
 
 /**
  * The film's moment now: one clock for the whole film, from its start.
@@ -1663,7 +1663,7 @@ const overlaps = (lines: ReadonlyArray<Spoken>) => {
 // Nests: cuts the film edits itself, placed as footage.
 // ---------------------------------------------------------------------------
 
-export { isNest, type Nest } from "./internal/nest.ts"
+export { isNest, type Nest } from "./film/nest.ts"
 
 /**
  * What a nest is drawn at: its size, both sides at once, as `Video.Size` is.

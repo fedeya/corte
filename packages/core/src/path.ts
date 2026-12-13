@@ -7,8 +7,8 @@ import * as SchemaIssue from "effect/SchemaIssue"
 import * as SchemaTransformation from "effect/SchemaTransformation"
 import * as SvgPath from "@corte/shapes/SvgPath"
 import * as Scene from "./scene.ts"
-import { profile } from "./internal/stroke.ts"
-import * as Regions from "./internal/path-region.ts"
+import { profile } from "./scene/stroke.ts"
+import * as Regions from "./scene/path-region.ts"
 
 /**
  * An absolute path command in the path's local coordinates. `M` moves, `L` draws a line, `Q`

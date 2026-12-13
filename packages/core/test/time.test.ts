@@ -18,7 +18,7 @@ import {
   Video,
   VideoUI,
 } from "corte-video"
-import * as Shots from "../src/internal/shots.ts"
+import * as Shots from "../src/film/shots.ts"
 import { services } from "../../../tests/support.ts"
 
 const viewport = { width: 40, height: 24 }

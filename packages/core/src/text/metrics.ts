@@ -1,8 +1,8 @@
 import * as Effect from "effect/Effect"
 import * as Predicate from "effect/Predicate"
 import * as Schema from "effect/Schema"
-import * as Files from "../internal/files.ts"
-import * as FontFiles from "../internal/fonts.ts"
+import * as Files from "../assets/files.ts"
+import * as FontFiles from "../assets/fonts.ts"
 import * as Native from "../internal/native.ts"
 import * as Quick from "../internal/quick.ts"
 

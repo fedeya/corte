@@ -2,7 +2,7 @@ import { expect, it } from "@effect/vitest"
 import { Effect, Schema } from "effect"
 import { Pixels, Scene } from "corte-video"
 import { fonts, skia, services } from "../../../tests/support.ts"
-import { PrepareId } from "../src/internal/sources.ts"
+import { PrepareId } from "../src/pixels/sources.ts"
 
 // SkSL sources, with named uniforms and images bound by the renderer.
 

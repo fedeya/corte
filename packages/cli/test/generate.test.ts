@@ -9,7 +9,7 @@ import * as Credits from "../src/generate/credits.ts"
 import * as Generate from "../src/generate/pictures.ts"
 import * as Generators from "../src/generate/generators.ts"
 import * as ImageApis from "../src/generate/image-apis.ts"
-import { encode } from "../../core/src/internal/png.ts"
+import { encode } from "../../core/src/assets/png.ts"
 import { services } from "../../../tests/support.ts"
 
 /** A red disc of radius 60 centered at (128, 140) on light grey, 256 pixels square. */

@@ -1,12 +1,12 @@
-import { source as spaceSource } from "../src/internal/space-source.ts"
+import { source as spaceSource } from "../src/space/source.ts"
 import { expect, it } from "@effect/vitest"
 import { Effect } from "effect"
 import { Space } from "corte-video"
 import type { Pixels } from "corte-video"
 import { services } from "../../../tests/support.ts"
 import { spaceReady } from "../../../tests/space-support.ts"
-import * as MeshFiles from "../src/internal/mesh-files.ts"
-import { PrepareId } from "../src/internal/sources.ts"
+import * as MeshFiles from "../src/space/mesh-files.ts"
+import { PrepareId } from "../src/pixels/sources.ts"
 
 /** A GLB: its header, its JSON chunk padded with spaces, its binary chunk padded with zeros. */
 const glbOf = (json: string, binary: Uint8Array) => {

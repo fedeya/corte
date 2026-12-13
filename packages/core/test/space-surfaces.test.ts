@@ -1,4 +1,4 @@
-import { source as spaceSource } from "../src/internal/space-source.ts"
+import { source as spaceSource } from "../src/space/source.ts"
 import { expect, it } from "@effect/vitest"
 import { Document, type Material, WebIO } from "@gltf-transform/core"
 import {
@@ -12,9 +12,9 @@ import { Effect } from "effect"
 import { Space } from "corte-video"
 import { services } from "../../../tests/support.ts"
 import { spaceReady } from "../../../tests/space-support.ts"
-import * as MeshFiles from "../src/internal/mesh-files.ts"
-import { encode } from "../src/internal/png.ts"
-import { PrepareId } from "../src/internal/sources.ts"
+import * as MeshFiles from "../src/space/mesh-files.ts"
+import { encode } from "../src/assets/png.ts"
+import { PrepareId } from "../src/pixels/sources.ts"
 
 // What a glTF material says of a part besides its metal and roughness: its own picture, its glow,
 // its coat's pictures, how its alpha shows and which sides it's drawn on. Read into surfaces, kept

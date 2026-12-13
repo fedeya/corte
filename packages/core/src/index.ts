@@ -10,7 +10,7 @@ export * as Animation from "./animation.ts"
  *
  * @category rendering
  */
-export * as Assets from "./render/assets.ts"
+export * as Assets from "./assets/assets.ts"
 /**
  * A film's subtitles, from the lines its voices say: burned into the frames, drawn by `Captions.box()`
  * or a view taking `Captions.Cue` as props, or exported as SRT and WebVTT.

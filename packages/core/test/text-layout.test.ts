@@ -1,9 +1,9 @@
 import { expect, it } from "@effect/vitest"
 import { Effect, Result, Schema } from "effect"
 import { Assets, Path, Scene, Text, Video, VideoUI } from "corte-video"
-import type * as Drawn from "../src/render/drawn.ts"
-import * as Laying from "../src/render/layout.ts"
-import { layoutText } from "../src/render/text-lines.ts"
+import type * as Drawn from "../src/layout/drawn.ts"
+import * as Laying from "../src/layout/layout.ts"
+import { layoutText } from "../src/layout/text-lines.ts"
 import * as Metrics from "../src/text/metrics.ts"
 import { services, skia } from "../../../tests/support.ts"
 

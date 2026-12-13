@@ -1,8 +1,8 @@
 import type * as Config from "effect/Config"
 import * as Cause from "effect/Cause"
-import * as Engine from "../internal/render-engine.ts"
-import * as Reuse from "../internal/reuse.ts"
-import * as Process from "../internal/render-process.ts"
+import * as Engine from "./engine.ts"
+import * as Reuse from "./reuse.ts"
+import * as Process from "./workers/process.ts"
 import * as Effect from "effect/Effect"
 import * as Exit from "effect/Exit"
 import * as FileSystem from "effect/FileSystem"
@@ -15,10 +15,10 @@ import * as Stream from "effect/Stream"
 import * as Duration from "effect/Duration"
 import * as ChildProcess from "effect/process/ChildProcess"
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner"
-import { linesHeard, recordingsHeard } from "../internal/film-sound.ts"
-import { heardOf } from "../internal/heard.ts"
-import type { Timing } from "../internal/timeline.ts"
-import * as Encoding from "../internal/encoding.ts"
+import { linesHeard, recordingsHeard } from "../audio/placements.ts"
+import { heardOf } from "../audio/heard.ts"
+import type { Timing } from "../film/timeline.ts"
+import * as Encoding from "./encoding/encode.ts"
 import {
   EncoderError,
   encoderError,
@@ -31,31 +31,31 @@ import {
   UnsupportedFormatError,
   WrongFrameCountError,
   WrongFrameSizeError,
-} from "../internal/encoding.ts"
-import { FfmpegUnavailableError } from "../internal/ffmpeg.ts"
-import * as Meter from "../internal/loudness.ts"
+} from "./encoding/encode.ts"
+import { FfmpegUnavailableError } from "../assets/ffmpeg.ts"
+import * as Meter from "../audio/loudness.ts"
 import * as Measure from "@corte/runtime/Measure"
-import { clearMargin, Concurrency, defaultConcurrency, platformLoudness, select } from "../internal/movie.ts"
-import * as Rate from "../internal/rate.ts"
-import * as Parts from "../internal/movie-parts.ts"
-import * as Yuv from "../internal/yuv.ts"
-import * as Words from "../internal/words.ts"
+import { clearMargin, Concurrency, defaultConcurrency, platformLoudness, select } from "./plan.ts"
+import * as Rate from "../time/rate.ts"
+import * as Parts from "./encoding/parts.ts"
+import * as Yuv from "./encoding/yuv.ts"
+import * as Words from "../speech/words.ts"
 import type { Sound } from "../speech/speech.ts"
-import * as Film from "../internal/film-value.ts"
+import * as Film from "../film/value.ts"
 import type * as Mix from "../mix.ts"
 import * as Moment from "../moment.ts"
 import * as Scene from "../scene.ts"
-import * as Inspect from "./inspect.ts"
-import type { InspectedNode, InspectedView } from "./inspect.ts"
-import type { Finding as LayoutFinding } from "./layout.ts"
-import * as Layout from "./layout.ts"
+import * as Inspect from "../layout/inspect.ts"
+import type { InspectedNode, InspectedView } from "../layout/inspect.ts"
+import type { Finding as LayoutFinding } from "../layout/layout.ts"
+import * as Layout from "../layout/layout.ts"
 import * as Output from "./output.ts"
 import { type DrawError, Rasterizer } from "./rasterizer.ts"
-import * as Soundtrack from "./soundtrack.ts"
+import * as Soundtrack from "../audio/soundtrack.ts"
 
 export { Concurrency }
-export { open, OpenError, EntryError } from "../internal/render-source.ts"
-export { RenderError } from "../internal/render-process.ts"
+export { open, OpenError, EntryError } from "./source.ts"
+export { RenderError } from "./workers/process.ts"
 
 export {
   EncoderError,
@@ -311,8 +311,8 @@ export const soundtrack = Effect.fn("Movie.soundtrack")(function* <E>(
 
 export { check, type CheckOptions, type CheckReport, type CheckError, type CheckWarning, SafeArea } from "./check.ts"
 
-export type { InspectedNode, InspectedText, InspectedView } from "./inspect.ts"
-export { Finding as LayoutFinding } from "./layout.ts"
+export type { InspectedNode, InspectedText, InspectedView } from "../layout/inspect.ts"
+export { Finding as LayoutFinding } from "../layout/layout.ts"
 
 /**
  * One frame as the renderer lays it out. All boxes are in frame pixels unless

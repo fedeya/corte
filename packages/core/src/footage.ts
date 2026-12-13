@@ -1,14 +1,14 @@
 import * as Duration from "effect/Duration"
 import * as Effect from "effect/Effect"
 import type * as Scope from "effect/Scope"
-import * as Clips from "./internal/footage-clip.ts"
-import * as Files from "./internal/files.ts"
-import { isNest, type Nest } from "./internal/nest.ts"
-import { rangeOf, type Range, type ExactOptions } from "./internal/play-range.ts"
-import { durationOf } from "./internal/span.ts"
-import * as Timeline from "./internal/timeline.ts"
+import * as Clips from "./film/footage-clip.ts"
+import * as Files from "./assets/files.ts"
+import { isNest, type Nest } from "./film/nest.ts"
+import { rangeOf, type Range, type ExactOptions } from "./film/play-range.ts"
+import { durationOf } from "./time/span.ts"
+import * as Timeline from "./film/timeline.ts"
 import * as Moment from "./moment.ts"
-import * as Assets from "./render/assets.ts"
+import * as Assets from "./assets/assets.ts"
 
 // Footage in a film: a clip of a video, its picture and its sound placed together in film time,
 // from one mapping. The timeline plays it, `Footage.play`, and the view that shows it draws its

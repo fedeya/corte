@@ -3,7 +3,7 @@ import { describe, expect, it } from "@effect/vitest"
 import { Effect, FileSystem, Stream } from "effect"
 import { Film, Moment } from "corte-video"
 import { ChildProcess, ChildProcessSpawner } from "effect/process"
-import * as Grid from "../../core/src/internal/grid.ts"
+import * as Grid from "../../core/src/time/beats.ts"
 import * as Rhythm from "../src/reading/rhythm.ts"
 import { services } from "../../../tests/support.ts"
 

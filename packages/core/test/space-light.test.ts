@@ -1,12 +1,12 @@
-import { source as spaceSource } from "../src/internal/space-source.ts"
+import { source as spaceSource } from "../src/space/source.ts"
 import { expect, it } from "@effect/vitest"
 import { Effect, FileSystem, Path } from "effect"
 import { ChildProcess, ChildProcessSpawner } from "effect/process"
 import { Space } from "corte-video"
 import { services } from "../../../tests/support.ts"
 import { spaceReady, shutter } from "../../../tests/space-support.ts"
-import * as MeshFiles from "../src/internal/mesh-files.ts"
-import { PrepareId } from "../src/internal/sources.ts"
+import * as MeshFiles from "../src/space/mesh-files.ts"
+import { PrepareId } from "../src/pixels/sources.ts"
 
 // Shadows, sky light, occlusion, fog, focus, textures, groups and exposures: each against a
 // picture drawn with it and without it.

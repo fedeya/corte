@@ -1,18 +1,18 @@
 import type * as Grid from "@corte/shapes/Grid"
 import { PlaneShape, SolidShape, Positive, NonNegative, Vector } from "@corte/shapes/Solids"
 import * as Deform from "./deform.ts"
-import { Live } from "./internal/space-resources.ts"
-import * as Copies from "./internal/instances.ts"
+import { Live } from "./space/resources.ts"
+import * as Copies from "./scene/instances.ts"
 import * as Effect from "effect/Effect"
 import type * as FileSystem from "effect/FileSystem"
 import type * as Path from "effect/Path"
 import * as Result from "effect/Result"
 import * as Schema from "effect/Schema"
-import { MeshUnreadableError, SpaceError } from "./internal/space-errors.ts"
+import { MeshUnreadableError, SpaceError } from "./space/errors.ts"
 import type * as Spatial from "./effect-ui/space.ts"
-import * as M from "./internal/space-math.ts"
-import { materialOver, runsOf, surfaceOf } from "./internal/space-surfaces.ts"
-import { Color as Tint, Opaque as Color } from "./internal/color.ts"
+import * as M from "./space/math.ts"
+import { materialOver, runsOf, surfaceOf } from "./space/surfaces.ts"
+import { Color as Tint, Opaque as Color } from "./scene/color.ts"
 
 // 3D as a source of pixels: meshes made in TypeScript, a world of them described per frame as
 // data, drawn on the GPU by a renderer corte ships for each platform, light, shadows and all.
@@ -361,7 +361,7 @@ export {
   TextureSizeError,
   TextureUnreadableError,
   UnknownMeshFormatError,
-} from "./internal/space-errors.ts"
+} from "./space/errors.ts"
 /**
  * A rectangular mesh whose vertices follow a deformation grid in row order.
  * Construct one with `Space.plane`. A copy with edited buffers is a plain mesh.
@@ -369,7 +369,7 @@ export {
  * @category meshes
  */
 export type Plane = Grid.Plane
-export { FfmpegUnavailableError } from "./internal/ffmpeg.ts"
+export { FfmpegUnavailableError } from "./assets/ffmpeg.ts"
 
 /**
  * A mesh in a file, read on first use: OBJ, glTF or GLB, by its extension.
@@ -417,7 +417,7 @@ export const file = (path: string | URL, options: { readonly size?: number | und
 export const read = (file: MeshFile): Effect.Effect<Mesh, SpaceError, FileSystem.FileSystem | Path.Path> =>
   // Load the mesh decoders only when a film reads a file.
   Effect.tryPromise({
-    try: () => import("./internal/mesh-files.ts"),
+    try: () => import("./space/mesh-files.ts"),
     catch: (cause) => new SpaceError({ reason: new MeshUnreadableError({ path: String(file.path), cause }) }),
   }).pipe(Effect.flatMap((files) => files.load(file)))
 

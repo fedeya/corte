@@ -9,7 +9,7 @@ const fonts = google({
   "Inter 600": inter,
   "Inter 700": new URL("../examples/cuadro/assets/fonts/Inter-Bold.otf", import.meta.url),
 })
-import * as Grid from "../packages/core/src/internal/grid.ts"
+import * as Grid from "../packages/core/src/time/beats.ts"
 import entry, { film } from "../skills/corte/templates/film/Film.ts"
 import { Narrator } from "../skills/corte/templates/film/script.ts"
 import { shots } from "../skills/corte/templates/film/timeline.ts"

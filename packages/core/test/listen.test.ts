@@ -2,10 +2,10 @@ import { expect, expectTypeOf, it } from "@effect/vitest"
 import { Context, Duration, Effect, Layer } from "effect"
 import { defaultFont } from "../../../examples/hello-video/settings.ts"
 import { Film, Mix, Moment, Movie, Sound, Speech, Video } from "corte-video"
-import { clearMargin } from "../src/internal/movie.ts"
+import { clearMargin } from "../src/render/plan.ts"
 import { prepare } from "corte-video/Film"
-import * as Loudness from "../src/internal/loudness.ts"
-import * as Words from "../src/internal/words.ts"
+import * as Loudness from "../src/audio/loudness.ts"
+import * as Words from "../src/speech/words.ts"
 import { services } from "../../../tests/support.ts"
 
 // Listening to a mix: its loudness as BS.1770 measures it, how far each voice stands over what
