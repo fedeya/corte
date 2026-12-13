@@ -126,6 +126,26 @@ it.live("reads a frame drawn by an earlier render, and draws one it hasn't seen"
   }).pipe(Effect.scoped, Effect.provide(services)),
 )
 
+it.live("keys a frame by an image inside a pattern in a masked texture", () =>
+  Effect.gen(function* () {
+    const cache = yield* Reuse.make("cpu", { directory: yield* temporary })
+    const pattern = Scene.Paint.Pattern({ ...size, children: [logo] })
+    const masked = Scene.Group({ mask: [Scene.Rect({ fill: pattern })], children: [rect("#ffffff")] })
+    const copies = Scene.Instances({
+      inputs: [{ name: "badge", children: [masked] }],
+      placements: [{ x: 8, y: 8, variant: "badge" }],
+    })
+    const frame = frameOf(Scene.Pixels({ source: "screen", inputs: [{ name: "map", ...size, children: [copies] }] }))
+    const key = Effect.fnUntraced(function* (byte: number) {
+      const keyOf = yield* cache.keys(yield* loadedWith([png(byte)]))
+      return yield* keyOf(frame, undefined)
+    })
+    const first = yield* key(1)
+    expect(yield* key(1)).toBe(first)
+    expect(yield* key(2)).not.toBe(first)
+  }).pipe(Effect.scoped, Effect.provide(services)),
+)
+
 it.live("keys a frame by its background", () =>
   Effect.gen(function* () {
     const directory = yield* temporary
