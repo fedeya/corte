@@ -54,7 +54,7 @@ struct Instance {
   // Roughness, metalness, emission, toon bands.
   @location(13) material: vec4<f32>,
   // x where its skin's joints start in the palette, or -1 without a skin; y how much its normal
-  // map tilts its normals, 0 without one; z 1 when shiny and -1 when explicitly matte; w twice the layer plus one when unlit.
+  // map tilts its normals, 0 without one; z dielectric index when shiny, -1 when matte, -2 minus the optical palette index for glass; w twice the layer plus one when unlit.
   @location(14) extra: vec4<f32>,
 }
 

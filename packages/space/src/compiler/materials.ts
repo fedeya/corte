@@ -9,8 +9,7 @@ import { isCall, mapRole } from "../shader.ts"
 import type { WorldResources } from "./resources.ts"
 
 const painted = Effect.fnUntraced(function* (refs: WorldResources, value: unknown, here: string) {
-  const fields = fieldsOf(value)
-  const paint = "color" in fields && fields.color === undefined ? Record.remove(fields, "color") : fields
+  const paint = Record.filter(fieldsOf(value), Predicate.isNotUndefined)
   if (!("texture" in paint || "normalMap" in paint || "shader" in paint)) return paint
   const material = {
     ...paint,

@@ -47,7 +47,7 @@ struct Lit {
   @location(3) color: vec4<f32>,
   @location(4) depth: f32,
   @location(5) material: vec4<f32>,
-  @location(6) shiny: f32,
+  @location(6) @interpolate(flat) optics: f32,
   @location(7) @interpolate(flat) mode: f32,
   // How much clear coat, and its roughness.
   @location(8) coat: vec2<f32>,
@@ -76,7 +76,7 @@ fn vs_scene(vertex: Vertex, instance: Instance) -> Lit {
   out.color = vec4<f32>(placed.color.xyz * placed.tint.rgb, placed.tint.a);
   out.depth = (frame.view * vec4<f32>(placed.position, 1.0)).z;
   out.material = instance.material;
-  out.shiny = instance.extra.z;
+  out.optics = instance.extra.z;
   out.mode = instance.extra.w;
   out.coat = vec2<f32>(instance.n0.w, instance.n1.w);
   out.finish = instance.n2.w;
@@ -191,9 +191,11 @@ struct Shaded {
   // material absorbs light. Only a film composite reads this result.
   shadow: f32,
   color: vec3<f32>,
-  // Light reflected off the surface, which glass shows however clear it is.
-  reflected: vec3<f32>,
-  fresnel: f32,
+  // Light that crosses the dielectric base and its coat.
+  through: f32,
+  tint: vec3f,
+  ray: vec3f,
+  blur: f32,
   normal: vec3<f32>,
 }
 
@@ -244,20 +246,30 @@ fn illuminate(in: Lit, front: bool) -> Shaded {
   var metalness = in.material.y * select(1.0, finish.b, (reads & FINISH_METALNESS) != 0u);
   let bands = in.material.w;
   let toward_eye = select(-frame.forward, normalize(frame.eye - in.world), frame.projection.z > 0.5);
-  var shiny = in.shiny > 0.5;
+  let glass = in.optics < -1.5;
+  var shiny = in.optics > 0.5 || glass;
+  var ior = select(1.5, in.optics, in.optics > 0.5);
+  var transmission = 0.0;
+  var optics: mat4x4f;
+  if (glass) {
+    optics = palette[u32(-in.optics - 2.0)];
+    transmission = optics[3].x;
+    ior = optics[3].y;
+  }
   // @film-surface
+  shiny = shiny && (ior > 1.0 || metalness > 0.0);
   if ((u32(in.mode) & 1u) != 0u) {
     // As it is, whatever the light, and glowing on top if it glows.
     var flat: Shaded;
     flat.normal = surface;
-    flat.fresnel = 0.0;
-    flat.reflected = vec3<f32>(0.0);
     flat.color = albedo + glow;
     return flat;
   }
-  let diffuse = albedo * (1.0 - metalness);
-  let f0 = mix(vec3<f32>(0.04), albedo, metalness);
-  let glancing_eye = glancing(dot(normal, toward_eye));
+  let diffuse = albedo * (1.0 - metalness) * (1.0 - transmission);
+  let ratio = (ior - 1.0) / (ior + 1.0);
+  let dielectric = ratio * ratio;
+  let f0 = mix(vec3f(dielectric), albedo, metalness);
+  let glancing_eye = glancing(dot(normal, toward_eye)) * select(metalness, 1.0, ior > 1.0);
   // A clear coat on top, as lacquer: a layer of its own, as shiny as its roughness whatever is
   // under it, which reflects more at a glancing angle and lets through what it doesn't reflect.
   // It lies smooth over the relief a normal map draws, as varnish over wood grain, as glTF's
@@ -356,37 +368,41 @@ fn illuminate(in: Lit, front: bool) -> Shaded {
   out.shadow = dot(blocked, luma) / max(dot(incident, luma), 1e-12);
   // Darker corners and outlines follow the surface's shape, not every bump its map draws.
   out.normal = surface;
-  out.fresnel = 0.0;
-  out.reflected = vec3<f32>(0.0);
+  var reflected = vec3f(0.0);
   // What's around, reflected: sharp off something smooth, the sky's average off something rough;
   // off the coat as smooth as the coat is, and off what's under it through the rest.
   let reflection = reflect(-toward_eye, normal);
   if (shiny) {
     let around = reflected_light(reflection, normal, roughness);
     let fresnel = f0 + (max(vec3<f32>(1.0 - roughness), f0) - f0) * glancing_eye;
-    out.reflected = around * fresnel * mix(1.0, 0.5, roughness) * under;
-    out.fresnel = glancing_eye * (1.0 - roughness);
+    reflected = around * fresnel * mix(1.0, 0.5, roughness) * under;
   }
   if (coated) {
     let coat_reflection = reflect(-toward_eye, surface);
     let coat_around = reflected_light(coat_reflection, surface, coat_roughness);
-    out.reflected += coat_around * coat_fresnel * mix(1.0, 0.5, coat_roughness);
-    out.fresnel = max(out.fresnel, coat * coat_glancing * (1.0 - coat_roughness));
+    reflected += coat_around * coat_fresnel * mix(1.0, 0.5, coat_roughness);
+  }
+  if (glass) {
+    let fresnel = dielectric + (max(1.0 - roughness, dielectric) - dielectric) * glancing_eye;
+    out.through = transmission * (1.0 - metalness) * (1.0 - fresnel) * under;
+    out.tint = albedo;
+    // Snell's law. A mesh-local ray of given length travels farther under
+    // scale. Project its endpoint through this camera, including ortho views.
+    let ray = refract(-toward_eye, faceForward(normal, -toward_eye, normal), 1.0 / ior);
+    let local = mat3x3f(optics[0].xyz, optics[1].xyz, optics[2].xyz) * ray;
+    out.ray = ray * (optics[3].z / max(length(local), 1e-20));
+    out.blur = max(roughness * roughness - 0.0004, 0.0) * clamp(2.0 * (ior - 1.0), 0.0, 1.0);
   }
   // Its own glow is under the coat too, as glTF's clearcoat dims emission.
-  out.color = (diffuse * light + glint + glow) * under + coat_glint + out.reflected;
+  out.color = (diffuse * light + glint + glow) * under + coat_glint + reflected;
   return out;
 }
 
-// Assemble the whole pixel before editing RGB. On glass, opacity attenuates
-// the transmitted color but the surface reflection only sees texture alpha.
-fn composite(in: Lit, shaded: Shaded, alpha: f32, clear: bool) -> vec4f {
-  var opacity = 1.0;
+// The author's edit changes the material. Coverage fades everything it
+// contributes, including highlights, while transmission only replaces diffuse.
+fn composite(in: Lit, shaded: Shaded, alpha: f32) -> vec4f {
+  var opacity = clamp(alpha * in.color.a, 0.0, 1.0);
   var color = shaded.color;
-  if (clear) {
-    opacity = clamp(alpha * (in.color.a + (1.0 - in.color.a) * shaded.fresnel), 0.0, 1.0);
-    color = (shaded.color - shaded.reflected) * opacity + shaded.reflected * alpha;
-  }
   // @film-composite
   return vec4f(color, opacity);
 }
@@ -405,7 +421,7 @@ fn fs_scene(in: Lit, @builtin(front_facing) front: bool) -> Samples {
   }
   let shaded = illuminate(in, front);
   var out: Samples;
-  out.color = composite(in, shaded, 1.0, false);
+  out.color = composite(in, shaded, 1.0);
   // Zero means empty. The low bit distinguishes lit surfaces from unlit ones in every layer.
   out.normal = vec4<f32>((frame.view * vec4<f32>(shaded.normal, 0.0)).xyz, 1.0 + in.mode);
   out.depth = in.depth;
@@ -427,22 +443,17 @@ fn fs_scene_covered(in: Lit, @builtin(front_facing) front: bool) -> Samples {
   }
   let shaded = illuminate(in, front);
   var out: Samples;
-  out.color = vec4<f32>(composite(in, shaded, 1.0, false).rgb, coverage);
+  out.color = vec4<f32>(composite(in, shaded, 1.0).rgb, coverage);
   out.normal = vec4<f32>((frame.view * vec4<f32>(shaded.normal, 0.0)).xyz, 1.0 + in.mode);
   out.depth = in.depth;
   return out;
 }
 
-// What light goes through, blended over what's behind it: its opacity, more at a glancing angle,
-// and what it reflects whatever its opacity. Its picture's alpha is how much of it is there at
-// all, which scales both. Fogged as the samples behind it were.
 @fragment
-fn fs_clear(in: Lit, @builtin(front_facing) front: bool) -> @location(0) vec4<f32> {
+fn fs_clear(in: Lit, @builtin(front_facing) front: bool) -> @location(0) vec4f {
   let alpha = clear_alpha_of(textureSample(albedo_map, albedo_sampler, in.uv) * in.vertex_alpha);
-  if (alpha <= 0.0) {
-    discard;
-  }
-  let layer = composite(in, illuminate(in, front), alpha, true);
-  let amount = mist(in.depth, in.world.y);
-  return vec4f(mix(layer.rgb, frame.fog * layer.a, amount), layer.a);
+  if (alpha <= 0.0) { discard; }
+  let layer = composite(in, illuminate(in, front), alpha);
+  let color = mix(layer.rgb, frame.fog, mist(in.depth, in.world.y));
+  return vec4f(color * layer.a, layer.a);
 }

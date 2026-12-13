@@ -91,6 +91,21 @@ export interface SpatialContents {
   readonly animations?: ReadonlyArray<AnimationSummary>
   /** Imported nodes and their effective morph weights in the first shutter sample of a prepared film. */
   readonly morphs?: ReadonlyArray<MorphSummary>
+  /** Optical settings before per-copy fades and texture coverage, in visible material runs. */
+  readonly optics?: ReadonlyArray<{
+    readonly at: string
+    readonly surface?: string
+    readonly copies: number
+    readonly opacity: number
+    readonly transmission: number
+    readonly effectiveTransmission: number | "per pixel"
+    readonly ior: number
+    readonly thickness: number
+    readonly roughness: number
+    readonly metalness: number
+    readonly matte: boolean
+    readonly unlit: boolean
+  }>
   /** Effective GPU material and ordered post calls at the first shutter sample, with texture keys and parameter values. */
   readonly shaders?: ReadonlyArray<ShaderSummary>
   /** Camera passes in dependency order for the first sample, with the outputs their readers request. */

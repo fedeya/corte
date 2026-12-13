@@ -80,7 +80,15 @@ const surfacesIssue = (mesh: Mesh): string | undefined => {
   const runs = runsOf(mesh)
   if (Result.isFailure(runs)) return runs.failure
   for (const [index, surface] of (mesh.surfaces ?? []).entries()) {
-    const { material, baseColor, glow, alpha } = surface
+    const { material, baseColor, glow, alpha, thicknessTransform } = surface
+    if (
+      thicknessTransform !== undefined &&
+      (!Array.isArray(thicknessTransform) ||
+        thicknessTransform.length !== 12 ||
+        !thicknessTransform.every(Number.isFinite))
+    ) {
+      return `Surface ${index}'s thicknessTransform needs three rows of four finite numbers`
+    }
     if (material !== undefined) {
       const decoded = Schema.decodeResult(Material)(material)
       if (Result.isFailure(decoded)) return `Surface ${index}'s material is wrong: ${decoded.failure.message}`

@@ -81,7 +81,7 @@ const NamedThing = Schema.Struct({
    * hold, as a glTF model's do, on every surface.
    */
   normalMap: Schema.optionalKey(Schema.NonEmptyString),
-  /** Cast a shadow. Defaults to off for a blended composite, otherwise on at opacity 0.5 and above. */
+  /** Cast a shadow. Defaults to off for a blended composite or transmitting surface, otherwise on at opacity 0.5 and above. */
   shadow: Schema.optionalKey(Schema.Boolean),
   /**
    * What it's made of. A mesh whose surfaces say what they're made of, as a glTF model's do, is

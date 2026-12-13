@@ -14,6 +14,41 @@ export const materialOver = (outer: Material | undefined, inner: Material | unde
   return { ...inner, ...outer, ...(coat === undefined ? {} : { coat }) }
 }
 
+/** Resolve imported finish factors and film overrides once for drawing and inspection.
+ * A uniform metal blocks transmission. A map or surface shader can change that per pixel. */
+export const finishOf = (
+  outer: Material | undefined,
+  material: Material | undefined,
+  mapped: boolean,
+  shader: boolean,
+) => {
+  const matte = material?.matte === true
+  const metallicMap = mapped && !matte && outer?.metalness === undefined
+  const roughnessMap = mapped && !matte && outer?.roughness === undefined
+  const variable = metallicMap || shader
+  const metalness = matte ? 0 : (material?.metalness ?? (metallicMap ? 1 : 0))
+  const transmission = matte || material?.unlit || (!variable && metalness === 1) ? 0 : (material?.transmission ?? 0)
+  const shiny =
+    !matte &&
+    (metallicMap ||
+      roughnessMap ||
+      transmission > 0 ||
+      material?.ior !== undefined ||
+      material?.roughness !== undefined ||
+      material?.metalness !== undefined)
+  return {
+    shiny,
+    metalness,
+    transmission,
+    variable,
+    metallicMap,
+    roughnessMap,
+    ior: material?.ior ?? 1.5,
+    thickness: material?.thickness ?? 0,
+    roughness: shiny ? (material?.roughness ?? (roughnessMap ? 1 : 0.5)) : 1,
+  }
+}
+
 /** A run of a mesh's triangles, from the `from`th to before the `to`th, and what it's made of. */
 export interface Run extends Omit<Surface, "triangles"> {
   readonly from: number

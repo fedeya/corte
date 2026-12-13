@@ -32,6 +32,7 @@ pub(crate) const SURFACE_UNIFORM: u32 = 5;
 pub(crate) struct Layouts {
     /// A view of a world: the frame's uniform, the shadow maps, the lamps, the joints and the sky.
     pub(crate) frame: wgpu::BindGroupLayout,
+    pub(crate) transmission: wgpu::BindGroupLayout,
     /// A shadow map's: the matrix it's seen through, and the joints.
     pub(crate) cast: wgpu::BindGroupLayout,
     /// A texture and how it's sampled.
@@ -139,11 +140,17 @@ impl Layouts {
             storage_entry(3, fragment),
             texture_entry(4, wgpu::TextureSampleType::Depth, wgpu::TextureViewDimension::D2Array),
             storage_entry(5, fragment),
-            storage_entry(6, wgpu::ShaderStages::VERTEX),
+            storage_entry(6, both),
         ];
         frame_entries.extend(sky_entries(FRAME_SKY));
+        let frame = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor { label: Some("frame"), entries: &frame_entries });
+        let raw = wgpu::TextureSampleType::Float { filterable: false };
+        for binding in 11..=13 {
+            frame_entries.push(texture_entry(binding, raw, wgpu::TextureViewDimension::D2));
+        }
         Layouts {
-            frame: device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor { label: Some("frame"), entries: &frame_entries }),
+            frame,
+            transmission: device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor { label: Some("transmission"), entries: &frame_entries }),
             cast: device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
                 label: Some("cast"),
                 entries: &[uniform_entry(0, wgpu::ShaderStages::VERTEX), storage_entry(1, wgpu::ShaderStages::VERTEX)],
@@ -192,7 +199,10 @@ impl Gpu {
             .request_device(&wgpu::DeviceDescriptor {
                 label: Some("corte space"),
                 required_features: wgpu::Features::empty(),
-                required_limits: wgpu::Limits { max_texture_dimension_2d: 8192, ..wgpu::Limits::default() }.using_resolution(adapter.limits()),
+                required_limits: wgpu::Limits { max_texture_dimension_2d: 8192,
+                    // Keep room for the same six film inputs on glass where the device supports it.
+                    max_sampled_textures_per_shader_stage: adapter.limits().max_sampled_textures_per_shader_stage.min(19),
+                    ..wgpu::Limits::default() }.using_resolution(adapter.limits()),
                 ..Default::default()
             })
             .await
