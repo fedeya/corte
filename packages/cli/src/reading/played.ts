@@ -2,6 +2,7 @@ import * as Effect from "effect/Effect"
 import * as Ffmpeg from "@corte/runtime/Ffmpeg"
 import * as Metadata from "@corte/assets/internal/media"
 import { MediaError } from "./media.ts"
+import * as Region from "./region.ts"
 import * as Rhythm from "./rhythm.ts"
 
 // A render as `corte rhythm` reads it, through FFmpeg: every frame in gray at a small size, each
@@ -226,7 +227,7 @@ export const stills = Effect.fn("Played.stills")(function* (
           ? [`scale=${size.width}:${size.height}`]
           : [
               `scale=${crop.shown.width}:${crop.shown.height}`,
-              `crop=${crop.region.right - crop.region.left}:${crop.region.bottom - crop.region.top}:${crop.region.left}:${crop.region.top}`,
+              Region.ffmpegCrop(crop.region),
               `scale=${size.width}:${size.height}${size.width > crop.region.right - crop.region.left ? ":flags=neighbor" : ""}`,
             ]),
       ].join(","),

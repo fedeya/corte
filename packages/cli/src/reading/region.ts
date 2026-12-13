@@ -49,5 +49,12 @@ export const RegionText = Schema.String.check(Schema.makeFilter((text) => proble
   Schema.decodeTo(Region, SchemaTransformation.transform({ decode: parse, encode: print })),
 )
 
+/**
+ * FFmpeg's filter that cuts `region` out of a picture: exactly, to the pixel, though a video's color
+ * is often stored at half its size, which would otherwise round an odd edge down and shift the cut.
+ */
+export const ffmpegCrop = (region: Region) =>
+  `crop=${Math.round(region.right - region.left)}:${Math.round(region.bottom - region.top)}:${Math.round(region.left)}:${Math.round(region.top)}:exact=1`
+
 /** Whether `text` is written as a region rather than as names, which start with a letter. */
 export const looksLikeOne = (text: string) => /^\s*[\d+-]/.test(text)
