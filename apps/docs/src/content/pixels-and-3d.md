@@ -880,6 +880,49 @@ export const Evening = Video.view({
 })
 ```
 
+A screen can be a view of its own and still show a drawing made above it. Make the drawing once, paint the screen with it, and give that part to the view through a slot it places: the view owns the casing, and its caller owns what the screen shows. The drawing is made by the view where it's written and drawn once per frame, however many views show it, however far down they are, and in repeated parts too.
+
+```ts
+import { Space, Video } from "corte-video"
+import { Schema } from "effect"
+
+const Monitor = Space.view({
+  name: "Monitor",
+  props: Schema.Struct({ x: Schema.Finite }),
+  slots: ["screen"],
+  view: (h) =>
+    h.group
+      .position([h.props.x, 1, 0])
+      .children(h.box.geometry({ width: 1.8, height: 1.1, depth: 0.1 }).material({ color: "#222222" }), h.slots.screen),
+})
+
+const Control = Space.view({
+  name: "Control",
+  slots: ["program"],
+  view: (h) => {
+    const program = Video.texture({ width: 640, height: 360 }, h.slots.program)
+    const screen = h.plane
+      .geometry({ width: 1.6, height: 0.9 })
+      .position([0, 0, 0.06])
+      .material({ texture: program, unlit: true })
+    return h.world
+      .camera({ position: [0, 1, 6], target: [0, 1, 0], projection: { kind: "perspective", fov: 40 } })
+      .children(
+        Monitor(h, { key: "left", props: { x: -1 }, slots: { screen } }),
+        Monitor(h, { key: "right", props: { x: 1 }, slots: { screen } }),
+      )
+  },
+})
+
+export const Night = Video.view({
+  name: "Night",
+  view: (h) =>
+    h.space(Control(h, { slots: { program: h.label.style({ fontSize: 96, fill: "#DCFF47" }).children("ON AIR") } })),
+})
+```
+
+A monitor that takes only an image file can take it as a prop instead, described by `Assets.ImageFile`, and paint its own screen.
+
 A helper that takes a picture as an argument types it as `Space.Paint["texture"]`: `const set = (picture: Space.Paint["texture"]) => h.plane.material({ texture: picture })`. That takes any picture a frame can draw, so the world it's in asks for the frame's clock and fonts. Write the helper generic in its picture, `<const P extends Space.Paint<unknown>["texture"]>(picture: P)`, to keep what each picture reads: a still image then asks for nothing.
 
 `corte frame Film.ts --at 0 --json` lists each drawing under `drawings`: its size, whether it paints the color (`"as": "texture"`) or the relief (`"as": "normalMap"`) of the surfaces in `on`, and how its pixels are scaled.

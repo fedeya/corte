@@ -376,6 +376,53 @@ export const checkPaint = (h: Video.H, edit: Repaint, overrides: Record<string, 
   ]
 }
 
+// A view that owns the casing takes the screen as a part, painted by its caller.
+const Monitor = Space.view({
+  name: "Monitor",
+  props: Schema.Struct({ x: Schema.Finite }),
+  slots: ["screen"],
+  view: (h) => h.group.position([h.props.x, 0, 0]).children(h.box, h.slots.screen),
+})
+// A view function takes the picture itself, and keeps what it reads.
+const Glass = <const P extends Space.Paint<unknown>["texture"]>(h: Pick<Space.H, "plane">, picture: P) =>
+  h.plane.material({ texture: picture, unlit: true })
+// A view that makes one drawing of its slot and hands the painted parts on.
+const Showroom = Space.view({
+  name: "Showroom",
+  slots: ["program"],
+  view: (h) => {
+    const program = Video.texture({ width: 64, height: 32 }, h.slots.program)
+    return h.group(
+      Monitor(h, { key: "left", props: { x: -1 }, slots: { screen: Glass(h, program) } }),
+      Monitor(h, { key: "right", props: { x: 1 }, slots: { screen: Glass(h, program) } }),
+    )
+  },
+})
+export const checkHanded = (h: Video.H) => {
+  const size = { width: 64, height: 32 }
+  const png = Assets.image("Png", "a.png")
+  const monitor = <const P extends Space.Paint<unknown>["texture"]>(picture: P) =>
+    Monitor(h, { props: { x: 0 }, slots: { screen: Glass(e, picture) } })
+  // What the screen shows decides what the monitor needs: a still image, nothing.
+  const still: Space.Content = monitor(png)
+  // @ts-expect-error A drawing that reads the clock makes the monitor read it.
+  const moving: Space.Content = monitor(Video.texture(size, Ticker(h, {})))
+  const live = monitor(Video.texture(size, Ticker(h, {})))
+  const timed: Space.Content<Video.Timed> = live
+  h.space(blank.children(live)).shutter({ samples: 2 })
+  // @ts-expect-error A still screen adds no clock.
+  void h.space(blank.children(still)).shutter
+  // What a drawing reads of its own is the world's to be given, through the monitor too.
+  const themed = h.space(blank.children(monitor(Video.texture(size, Themed(h, {})))))
+  // @ts-expect-error The drawing's theme isn't among what a frame gives.
+  const frame: Video.Content = themed
+  // The slot is sized where it's handed on, so the call still says what it takes.
+  const shown = Showroom(h, { slots: { program: Ticker(h, {}) } })
+  // @ts-expect-error A slot painted with takes a video drawing, when its parts go to other views too.
+  Showroom(h, { slots: { program: e.mesh(cow) } })
+  return [still, moving, timed, themed, frame, shown]
+}
+
 // A shader input carries the same drawing requirements as a regular surface map.
 export const checkShader = (h: Video.H) => {
   const Ink = Space.shader("Ink", {
