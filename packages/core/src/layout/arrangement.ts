@@ -1,6 +1,6 @@
 import type * as Scene from "../scene.ts"
 import { anchorRef } from "./alignment.ts"
-import type { Diagnostics, Where } from "./diagnostics.ts"
+import type { Diagnostics, MissingSize, Where } from "./diagnostics.ts"
 import type { GroupRoom } from "./group-room.ts"
 import type { MeasureChildren } from "./measurement.ts"
 import type { BoxNode, Sized } from "./sizing.ts"
@@ -29,6 +29,7 @@ export interface Placed {
 }
 
 export interface Arrangement {
+  readonly missing?: MissingSize | undefined
   readonly inW: number
   readonly inH: number
   readonly placed: Array<Placed>

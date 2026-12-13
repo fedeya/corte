@@ -755,8 +755,8 @@ export const nodes = (
   // What layout placed past its group's box, and still shows there: a clip, a mask or a fade can
   // hide it.
   const groups = new Map(
-    laid.findings.flatMap(({ kind, node, group }) =>
-      kind === "overflow" && group !== undefined ? [[node, group]] : [],
+    laid.findings.flatMap((finding) =>
+      finding.kind === "overflow" && finding.group !== undefined ? [[finding.node, finding.group]] : [],
     ),
   )
   if (groups.size === 0) return found

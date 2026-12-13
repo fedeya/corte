@@ -1,12 +1,14 @@
 import type * as Scene from "../scene.ts"
 import type * as Drawn from "./drawn.ts"
-import { kindOf, round, type Diagnostics, type Where } from "./diagnostics.ts"
+import { kindOf, round, type Diagnostics, type MissingSize, type Where } from "./diagnostics.ts"
 
 /**
  * What a parent offers along each axis: at most `width`, or exactly it when tight; none is
  * unbounded. `basis` is the group's inside, what a percentage is of.
  */
 export interface Room {
+  /** A line or track resolved to zero because it lacked content to measure. */
+  readonly missing?: MissingSize | undefined
   readonly width: number | undefined
   readonly height: number | undefined
   readonly tightWidth: boolean
@@ -19,6 +21,8 @@ export interface Room {
 
 /** A node laid out in a room: its size, its baselines, and how to emit it once placed. */
 export interface Sized {
+  /** A content-sized box can collapse without anyone giving it a size. A real zero still counts. */
+  readonly missing?: MissingSize | undefined
   readonly width: number
   readonly height: number
   /** Its first and last baselines, from its top. */
@@ -27,6 +31,11 @@ export interface Sized {
   /** The laid node, its box's top-left at (`x`, `y`) of its parent. */
   readonly emit: (x: number, y: number, lineAlign?: Scene.Point) => Drawn.Node
 }
+
+export const missingAxes = (width: boolean, height: boolean): MissingSize | undefined =>
+  width ? (height ? "both" : "width") : height ? "height" : undefined
+
+export const hasSize = (sized: Pick<Sized, "missing">, axis: Axis) => sized.missing !== "both" && sized.missing !== axis
 
 export type Axis = "width" | "height"
 export type BoxNode = Exclude<Scene.Node, Scene.LinkedPath>
@@ -55,6 +64,23 @@ export const fills = (node: BoxNode, axis: Axis) =>
   node[axis] === "fill" || (isShape(node) && node[axis] === undefined && node.aspect === undefined)
 export const least = (a: number | undefined, b: number | undefined) =>
   a === undefined ? b : b === undefined ? a : Math.min(a, b)
+
+// During a content measurement a shape that normally fills is measured with a synthetic zero.
+export const supplies = (child: BoxNode, size: Sized, axis: Axis) =>
+  size[axis] !== 0 || (hasSize(size, axis) && !(isShape(child) && fills(child, axis)))
+
+// A tight zero allocated by an empty track or line carries the same missing axis into its paint.
+export const allocated = (child: BoxNode, sized: Sized, room: Room): Sized => {
+  if (room.missing === undefined) return sized
+  const absent = (axis: Axis) => sized[axis] === 0 && (child[axis] === undefined || child[axis] === "fill")
+  return {
+    ...sized,
+    missing: missingAxes(
+      !hasSize(sized, "width") || (!hasSize(room, "width") && absent("width")),
+      !hasSize(sized, "height") || (!hasSize(room, "height") && absent("height")),
+    ),
+  }
+}
 
 /** A size clamped to its node's least and most. */
 export const bound = (node: BoxNode, axis: Axis, value: number) => {

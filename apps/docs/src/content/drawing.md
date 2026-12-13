@@ -21,7 +21,7 @@ A frame is a tree of a few primitives. You build it with the elements on `h`, an
 | `h.video` | A frame of a video file |
 | `h.pixels` | Pixels drawn by code, a shader or a 3D world (see [Pixels and 3D](/docs/pixels-and-3d)) |
 
-Every node has a **geometry**, where it goes in its group and how big it is, and a **style**, how it looks. Give a path in its own box, an image, or a video its content with `.source(...)`. A rect or an ellipse without a size is as big as nothing, unless its group stretches it. A helper can return a shape for its caller to place and style.
+Every node has a **geometry**, where it goes in its group and how big it is, and a **style**, how it looks. Give a path in its own box, an image, or a video its content with `.source(...)`. A rectangle or ellipse without an `aspect` fills the available space along each axis you leave unspecified. A group's `fill` paints the box its layout gives it. An empty group inside another group can have no area to paint. A helper can return a shape for its caller to place and style.
 
 ```ts
 import { Scene, Video } from "corte-video"

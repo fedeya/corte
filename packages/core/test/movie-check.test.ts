@@ -232,3 +232,52 @@ it.effect("checking one frame sees a hold on either side and ignores neighboring
     }
   }).pipe(Effect.provide(services)),
 )
+
+it.effect("warns for paint without size, keeping the affected axes separate across frames", () =>
+  Effect.gen(function* () {
+    const Panel = Video.view({
+      name: "Panel",
+      reads: { time: Video.Time },
+      view: (h) => {
+        const frame = Video.frame(h.reads.time)
+        const red = h.group.style({ fill: "#ff0000" })
+        const panel =
+          frame === 0
+            ? red
+            : frame === 1
+              ? red.geometry({ width: 0 })
+              : frame === 2
+                ? red.geometry({ height: 0 })
+                : red.geometry({ width: 0, height: 12 })
+        return h.group.children(
+          panel,
+          h.group(),
+          h.group.style({ fill: "#ffffff", fillOpacity: 0 }),
+          h.rect.geometry({ width: frame * 10, height: 12 }).style({ fill: "#ffffff" }),
+        )
+      },
+    })
+    const prepared = yield* Film.prepare(
+      Film.make({
+        video: { width: 192, height: 108, fps: 10 },
+        timeline: () => Film.shot(Panel, Effect.sleep("400 millis")),
+      }),
+    )
+    const inspection = yield* Movie.inspect(prepared, Film.FrameIndex.make(0))
+    expect(inspection.findings).toMatchObject([{ kind: "missingSize", axis: "both", node: "r.0" }])
+    const report = yield* Movie.check(prepared)
+    expect(report.errors).toEqual([])
+    expect(report.warnings).toMatchObject([
+      {
+        code: "layout_missing_size",
+        axis: "both",
+        firstFrame: 0,
+        frames: 1,
+        node: "r.0",
+        message: expect.stringContaining('.geometry({ width: "fill", height: "fill" })'),
+      },
+      { code: "layout_missing_size", axis: "height", firstFrame: 1, frames: 1, node: "r.0" },
+      { code: "layout_missing_size", axis: "width", firstFrame: 2, frames: 1, node: "r.0" },
+    ])
+  }).pipe(Effect.provide(services)),
+)

@@ -33,6 +33,7 @@ export const inspect = Command.make(
           entry.kind === "TextPath" ? { ...entry, text: { ...entry.text, fits: true } } : entry,
         ),
         views: Focus.placed(views),
+        ...(findings.length === 0 ? {} : { findings }),
         ...(errors.length === 0
           ? {}
           : { errors: errors.map(({ node, at, problem, detail, frame }) => ({ node, at, problem, detail, frame })) }),

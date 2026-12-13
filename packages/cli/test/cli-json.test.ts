@@ -1022,6 +1022,26 @@ describe.concurrent("the CLI answers in JSON", { timeout: 60_000 }, () => {
   )
 
   it.effect(
+    "inspect and check agree on the missing dimension of a painted box",
+    () =>
+      Effect.gen(function* () {
+        const root = fileURLToPath(new URL("../../..", import.meta.url))
+        const file = "packages/cli/test/fixtures/missing-size.ts"
+        const inspected = yield* corte(root, ["inspect", file, "--at", "0", "--json"])
+        expect(inspected.answer).toMatchObject({
+          ok: true,
+          findings: [{ kind: "missingSize", node: "r.0", axis: "height" }],
+        })
+        const checked = yield* corte(root, ["check", file, "--json"])
+        expect(checked.answer).toMatchObject({
+          ok: true,
+          picture: [{ code: "layout_missing_size", severity: "warning", node: "r.0", axis: "height", frames: 2 }],
+        })
+      }).pipe(Effect.scoped, Effect.provide(services)),
+    60_000,
+  )
+
+  it.effect(
     "frame: where each view landed, and a crop round the views named, wherever they moved",
     () =>
       Effect.gen(function* () {

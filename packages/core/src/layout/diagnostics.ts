@@ -70,25 +70,34 @@ export class FrameLayoutError extends Schema.TaggedError<FrameLayoutError>("cort
   }
 }
 
-/**
- * What lays out but likely isn't meant, which `corte check` warns about: a child the layout placed
- * past a group with a size of its own, or one its room holds it to (`overflow`), text `maxLines`
- * cut (`cut`), a value its group has no use for (`ignored`), and an `aspect` its room or its sizes
- * overrule (`aspectLost`).
- *
- * @category models
- */
-export const Finding = Schema.Struct({
-  kind: Schema.Literals(["overflow", "cut", "ignored", "aspectLost"]),
+const location = {
   /** The node, from its view down, as a `FrameLayoutError` names it. */
   at: Schema.String,
   /** Where it is in the frame's tree, as `corte inspect --json` prints it: `r.0.2`. */
   node: Schema.String,
   /** What's likely not meant, and what to change. */
   detail: Schema.String,
-  /** For a node whose drawing runs past a laid box, that box's node: its parent group, or itself when its room held it smaller than its content. */
-  group: Schema.optionalKey(Schema.String),
-})
+}
+
+const axes = Schema.Literals(["width", "height", "both"])
+export type MissingSize = typeof axes.Type
+
+/**
+ * What lays out but likely isn't meant. A child can overflow its group, text can be cut, a
+ * property ignored or an aspect lost. A painted box lacking a source of size on one or both
+ * axes reports `missingSize` with the affected `axis`. An explicit zero counts as a size.
+ *
+ * @category models
+ */
+export const Finding = Schema.Union([
+  Schema.Struct({
+    ...location,
+    kind: Schema.Literals(["overflow", "cut", "ignored", "aspectLost"]),
+    /** For overflow, the parent group or the node held smaller than its content. */
+    group: Schema.optionalKey(Schema.String),
+  }),
+  Schema.Struct({ ...location, kind: Schema.Literal("missingSize"), axis: axes }),
+])
 export type Finding = typeof Finding.Type
 
 /** Where a node is: as a view reads it, and in the frame's tree. */
@@ -159,10 +168,16 @@ export const diagnostics = () => {
   }
   const fail = (where: Where, problem: LayoutProblem, detail: string) =>
     say({ error: new FrameLayoutError({ at: where.at, node: where.node, problem, detail }) })
-  const warn = (where: Where, kind: Finding["kind"], detail: string, group?: Where) =>
+  const warn = (where: Where, kind: Exclude<Finding["kind"], "missingSize">, detail: string, group?: Where) =>
     say({
       finding: { kind, at: where.at, node: where.node, detail, ...(group === undefined ? {} : { group: group.node }) },
     })
+  const missingSize = (where: Where, axis: MissingSize) => {
+    const side = axis === "both" ? "width and height" : axis
+    const size = axis === "both" ? 'width: "fill", height: "fill"' : `${axis}: "fill"`
+    const detail = `its paint has no area because nothing sets its ${side}. Give it content or a size, such as .geometry({ ${size} }) when its parent has room`
+    say({ finding: { kind: "missingSize", ...where, axis, detail } })
+  }
   const ignoreSpan = (where: Where) =>
     warn(where, "ignored", "span needs a grid as its immediate group: remove it, or place this node in a grid")
 
@@ -184,7 +199,18 @@ export const diagnostics = () => {
     for (const item of said) report(item)
   }
 
-  return { errors, findings, fail, warn, ignoreSpan, measure, capture, replay, placing: () => measuring === 0 }
+  return {
+    errors,
+    findings,
+    fail,
+    warn,
+    missingSize,
+    ignoreSpan,
+    measure,
+    capture,
+    replay,
+    placing: () => measuring === 0,
+  }
 }
 
 export type Diagnostics = ReturnType<typeof diagnostics>

@@ -261,8 +261,9 @@ export default Film.make({
 
 Use `.geometry(...)` to place and size boxes and `.style(...)` to paint them. A later `.style`
 adds to an earlier one, and a key given `undefined` unsets it. A path starts with `.source`, `.moveTo`,
-or `.commands`. An image needs `.source` and a video needs `.time` or `.clip`. A rect without a
-size is as big as nothing. Bare text goes only in an `h.label`.
+or `.commands`. An image needs `.source` and a video needs `.time` or `.clip`. A rectangle or ellipse without
+an `aspect` fills each unspecified axis. Use `h.rect.style({ fill: "#161616" })` for a background
+in a sized group. A group's `fill` paints its existing box. An empty nested group can be 0 × 0. Bare text goes only in an `h.label`.
 
 Give a target `.id(ref.id)` where `ref = Video.ref(h.id("target"))`. Use `ref.point({ x: "end", y: "center" })`
 as a path endpoint or as `geometry({ at })` to attach an element outside its group's flow. Use
@@ -375,13 +376,16 @@ places it. Nothing is measured in the view.
   downloaded once. `Assets.font("Brand", url)` is a file of yours. One value is one face, so bold
   is its own value. corte never reads system fonts.
 - **Geometry:** a size is pixels, a share of the group's inside (`"50%"`) or `"fill"`; without
-  one, a node is as big as what it holds. `minWidth`…`maxHeight`, `aspect`, and `grow` in a row or
+  one, a label or group fits its content unless its parent assigns a size. `minWidth`…`maxHeight`, `aspect`, and `grow` in a row or
   column. A node is placed by its row, column or grid, or by `align` in its group, or pinned
   `at: { x, y }` with an `anchor`. Lay frames out with groups and `align`; keep `at` for what moves
   on its own path or follows a point: a title placed by pixels breaks at another aspect.
 - A shot's root has the picture's size (the film's, or a nest's): `h.label.geometry({ align: "center" })` centers a title,
   `h.group.overlap({ padding: 64, align: { x: "center", y: "end" } })` holds a caption at the
   bottom.
+- For `layout_missing_size`, check `axis`. Give the painted box content or set the missing dimension.
+  In an overlap, `"fill"` needs a size from the parent or other children on that axis. An empty sibling
+  supplies neither dimension. A zero set explicitly counts as a size.
 - Choose one layout per group or layer. Children overlap by default. To switch with the frame,
   use `wide ? panel.row(spacing) : panel.column(spacing)` on a shared base. Nest groups to combine
   layouts. Repeat the same layout to refine it, as in `.grid({ columns: 3 }).grid({ gap: 12 })`.
