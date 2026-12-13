@@ -225,7 +225,8 @@ export default Film.make({
   exactly its bars is `{ length: yield* Tempo.bars(4) }`; a voice-led one ends its script on
   `Tempo.next("bar", { orNow: true })`.
 - `video.fps` is a whole number, or NTSC's written as the division, `30000 / 1001`; `29.97` fails.
-- `Film.make({ props: Schema, … })` decodes `--input` JSON for `timeline(props)`. Keep a fixed
+- `Film.make({ props: Schema, … })` decodes JSON for `timeline(props)`. Use `--input '{"columns":2}'`,
+  `--input props.json` or `--input -` to read one JSON value from stdin. Keep a fixed
   `video` or derive it from the same props with a pure function such as
   `video: ({ columns }) => ({ width: 960 * columns, height: 1080, fps: 24 })`.
   Read size and rate with `yield* Film.format(film, props)`. It and `Film.prepare` take decoded

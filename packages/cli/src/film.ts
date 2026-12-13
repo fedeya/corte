@@ -63,12 +63,12 @@ export const canvasFor = (assets: Assets.Loaded, size: Size) =>
   Effect.flatMap(Rasterizer.Rasterizer, (raster) => raster.prepare(assets)).pipe(Effect.provide(rasterizerFor(size)))
 
 // The command resolves flags. The library owns loading, decoding and preparation.
-export const prepare = (source: string, input: Option.Option<unknown>, nest: Option.Option<string>) =>
+export const prepare = (source: string, input: Option.Option<Schema.Json>, nest: Option.Option<string>) =>
   Effect.gen(function* () {
     const path = yield* Path.Path
     const opened = yield* Source.prepare({
       file: path.resolve(source),
-      ...(Option.isSome(input) ? { input: yield* Schema.decodeUnknownEffect(Schema.Json)(input.value) } : {}),
+      ...(Option.isSome(input) ? { input: input.value } : {}),
     })
     return Option.isSome(nest) ? yield* Shots.findNest(opened, nest.value) : opened
   })

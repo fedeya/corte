@@ -538,7 +538,7 @@ A title played at double speed in the replay still runs at its original speed wh
 
 ## Props
 
-One film can render in several formats. Give `Film.make` a props Schema and pass a JSON file to `--input`. Both `video` and `timeline` receive the same decoded props. For a fixed format, keep writing `video: { width: 1920, height: 1080, fps: 30 }`.
+One film can render in several formats. Give `Film.make` a props Schema and pass JSON to `--input` inline, from a file or through standard input. Both `video` and `timeline` receive the same decoded props. For a fixed format, keep writing `video: { width: 1920, height: 1080, fps: 30 }`.
 
 ```ts
 import { Effect, Schema } from "effect"
@@ -573,11 +573,14 @@ export default Film.entry(
 ```
 
 ```sh
-echo '{ "title": "Hi" }' > wide.json
-echo '{ "title": "Hi", "vertical": true }' > tall.json
-corte render Promo.ts --input wide.json --output wide.mp4
+corte render Promo.ts --input '{"title":"Hi"}' --output wide.mp4
+
+echo '{"title":"Hi","vertical":true}' > tall.json
 corte render Promo.ts --input tall.json --output tall.mp4
+cat tall.json | corte timeline Promo.ts --input - --json
 ```
+
+Use `--input -` for one JSON value read from stdin until EOF. An argument that is itself valid JSON is read inline. Use a path like `./true` for a file named `true`, or `./-` for a file named `-`.
 
 The title is required. An omitted `vertical` defaults to `false`. Unknown input keys fail validation. A film without `props` accepts only `{}`.
 
