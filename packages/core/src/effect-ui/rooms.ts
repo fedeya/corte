@@ -5,7 +5,7 @@ import * as Schema from "effect/Schema"
 import type * as Component from "effect/ui/Component"
 import * as Laying from "../layout/layout.ts"
 import type * as Scene from "../scene.ts"
-import * as Tiles from "../scene/tiles.ts"
+import * as Traversal from "../scene/traversal.ts"
 import * as Metrics from "../text/metrics.ts"
 import { component as define, type Elements } from "./elements.ts"
 import { type SceneTreeError, treeError } from "./errors.ts"
@@ -45,27 +45,20 @@ interface Box {
   readonly level: number
 }
 
-// A transition's shots were already measured in their own frames. Skip those
-// subtrees, even when their room ids coincide with one another.
-const collect = (
-  node: Scene.Node,
-  boxes: Array<Box>,
-  settled: ReadonlySet<Scene.Node> | undefined,
-  level: number,
-): void => {
-  if (settled?.has(node)) return
-  for (const tile of Tiles.of(node)) for (const child of tile.children) collect(child, boxes, settled, level)
-  if (node._tag === "Group") {
-    if (node.id?.startsWith(roomPrefix)) {
+const roomsIn = (root: Scene.Node, settled?: ReadonlySet<Scene.Node>) => {
+  const boxes: Array<Box> = []
+  // Transition shots were measured in their own frames, with their own room ids.
+  Traversal.walk(
+    root,
+    0,
+    (node, level) => {
+      if (node._tag !== "Group" || !node.id?.startsWith(roomPrefix)) return level
       boxes.push({ group: node, id: node.id, level })
-      level++
-    }
-    for (const child of node.children) collect(child, boxes, settled, level)
-    for (const child of node.mask ?? []) collect(child, boxes, settled, level)
-  }
-  if (node._tag === "Pixels" || node._tag === "Instances") {
-    for (const input of node.inputs ?? []) for (const child of input.children) collect(child, boxes, settled, level)
-  }
+      return level + 1
+    },
+    settled,
+  )
+  return boxes
 }
 
 /**
@@ -100,8 +93,7 @@ export const settle = Effect.fnUntraced(function* <A extends { readonly scene: S
   let retries = 0
   while (true) {
     const result = yield* draw(known)
-    const boxes: Array<Box> = []
-    collect(result.scene.root, boxes, layout.settled, 0)
+    const boxes = roomsIn(result.scene.root, layout.settled)
     if (boxes.length === 0) return { result, rooms: Object.keys(known).length === 0 ? known : {} }
     const laid = Laying.lay(result.scene, layout.fonts ?? Metrics.empty(), layout.sizes)
     let first = Infinity

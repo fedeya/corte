@@ -9,7 +9,7 @@ import { TextWithoutFontError } from "../assets/errors.ts"
 import type { Timing } from "../film/timing.ts"
 import type { Bounds as Box } from "../layout/geometry.ts"
 import * as Film from "../film/value.ts"
-import * as Tiles from "../scene/tiles.ts"
+import * as Traversal from "../scene/traversal.ts"
 import * as Moment from "../moment.ts"
 import * as FilmSound from "../audio/placements.ts"
 import * as Nests from "../film/nest-placements.ts"
@@ -446,40 +446,49 @@ const drawingOf = (
     return found
   })
 
-/**
- * Every font, image, video, source and filter a node draws with, inputs to sources and masks
- * included.
- */
-const references = (node: Scene.Node): ReadonlyArray<Reference> => [
-  ...Tiles.of(node).flatMap((tile) => tile.children.flatMap(references)),
-  ...ownReferences(node),
-]
-const ownReferences = (node: Scene.Node): ReadonlyArray<Reference> => {
-  switch (node._tag) {
-    case "Group":
-      return [
-        ...(node.layer?.filters ?? []).map(({ filter }) => ({ kind: "filter" as const, key: filter })),
-        ...[...(node.mask ?? []), ...node.children].flatMap(references),
-      ]
-    case "Text":
-    case "TextPath": {
-      const families = [node.family, ...(node._tag === "Text" ? (node.runs ?? []).map((run) => run.family) : [])]
-      return families.flatMap((key) => (key === undefined ? [] : [{ kind: "font" as const, key }]))
-    }
-    case "Image":
-      return [{ kind: "image", key: node.asset }]
-    case "Video":
-      return [{ kind: "video", key: node.asset }]
-    case "Instances":
-      return node.inputs.flatMap((input) => input.children.flatMap(references))
-    case "Pixels":
-      return [
-        { kind: "source", key: node.source },
-        ...(node.inputs ?? []).flatMap((input) => input.children.flatMap(references)),
-      ]
-    default:
-      return []
+type VideoReference = Pick<Scene.Video, "asset" | "time" | "playback">
+
+// Assets belong to the whole frame, but placement indices belong to one cut.
+// When checking a nest on its own timeline we only need its local playbacks.
+const scanFrame = (root: Scene.Node, named?: Map<string, Reference>): ReadonlyArray<VideoReference> => {
+  const videos: Array<VideoReference> = []
+  const add = (kind: Reference["kind"], key: string) => {
+    named?.set(`${kind}:${key}`, { kind, key })
   }
+  const font = (family: string) => add("font", family)
+  Traversal.walk<"cut" | "assets">(root, "cut", (node, scope) => {
+    switch (node._tag) {
+      case "Group":
+        for (const { filter } of node.layer?.filters ?? []) add("filter", filter)
+        if (node.nestedPicture?.reference !== undefined) {
+          if (scope === "cut") videos.push(node.nestedPicture.reference)
+          return named === undefined ? undefined : "assets"
+        }
+        break
+      case "Video":
+        if (scope === "cut") videos.push(node)
+        add("video", node.asset)
+        break
+      case "Image":
+        add("image", node.asset)
+        break
+      case "Text":
+      case "TextPath":
+        Traversal.forEachFont(node, font)
+        break
+      case "Pixels":
+        add("source", node.source)
+        break
+      case "Rect":
+      case "Ellipse":
+      case "Path":
+      case "LinkedPath":
+      case "Instances":
+        break
+    }
+    return scope
+  })
+  return videos
 }
 
 /** A clip `corte check` watches: where it's placed, and what the frames showed of it. */
@@ -501,27 +510,6 @@ interface Watched {
   readonly placedOn: Set<number>
   /** Those of them past its end, with no clip of the video on them. */
   readonly past: Array<number>
-}
-
-// Stop at each nested picture. Its children use the placement indices of their own cut.
-type VideoReference = Pick<Scene.Video, "asset" | "time" | "playback">
-const videosIn = (node: Scene.Node): ReadonlyArray<VideoReference> => [
-  ...Tiles.of(node).flatMap((tile) => tile.children.flatMap(videosIn)),
-  ...ownVideos(node),
-]
-const ownVideos = (node: Scene.Node): ReadonlyArray<VideoReference> => {
-  if (node._tag === "Group" && node.nestedPicture?.reference !== undefined) return [node.nestedPicture.reference]
-  switch (node._tag) {
-    case "Group":
-      return [...(node.mask ?? []), ...node.children].flatMap(videosIn)
-    case "Video":
-      return [node]
-    case "Instances":
-    case "Pixels":
-      return (node.inputs ?? []).flatMap((input) => input.children.flatMap(videosIn))
-    default:
-      return []
-  }
 }
 
 /** The shot each frame is in, by the key `--shot` takes, but none while a transition blends two. */
@@ -608,8 +596,7 @@ const watchFootage = (prepared: Film.Prepared<unknown>, nest: string | undefined
   // decoder does.
   const moves = (video: string, time: number) =>
     Math.floor(time * fps + 1e-6) < (decoded.get(video) ?? Number.POSITIVE_INFINITY) - 1
-  const frame = (frame: number, root: Scene.Node) => {
-    const drawnNow = videosIn(root)
+  const frame = (frame: number, drawnNow: ReadonlyArray<VideoReference>) => {
     for (const through of scheduledThrough) {
       const nest = nests.get(through.placement)
       if (nest === undefined || !playsOn(through, frame) || nest.on.has(frame)) continue
@@ -811,7 +798,7 @@ const nestFootage = Effect.fnUntraced(function* <E>(
   for (const { startFrame, endFrame } of spans) {
     for (let frame = startFrame; frame < endFrame; frame++) {
       const built = yield* Effect.exit(prepared.sceneAt(Film.FrameIndex.make(frame)))
-      if (Exit.isSuccess(built)) footage.frame(frame, built.value.root)
+      if (Exit.isSuccess(built)) footage.frame(frame, scanFrame(built.value.root))
       else if (Cause.hasInterrupts(built.cause)) return yield* Effect.interrupt
     }
   }
@@ -1054,9 +1041,8 @@ export const check = Effect.fn("Movie.check")(function* <E, E2 = never, R = neve
         seen.frames++
       }
     }
-    footage.frame(frame, scene.root)
-    // Each name once a frame.
-    const named = new Map(references(scene.root).map((reference) => [`${reference.kind}:${reference.key}`, reference]))
+    const named = new Map<string, Reference>()
+    footage.frame(frame, scanFrame(scene.root, named))
     for (const [id, { kind, key }] of named) {
       if (declared[kind].has(key)) continue
       const seen = undeclared.get(id)
