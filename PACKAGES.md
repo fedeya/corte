@@ -32,7 +32,7 @@ Some modules contain both a contract and uses of it.
 | Motion | [Animation](packages/core/src/animation.ts), [Easing](packages/core/src/easing.ts), [Camera](packages/motion/src/camera.ts) | Core samples tracks, curves, seeded variation and lifetimes. Motion owns trajectories and framing. Particles owns emitter shapes and forces. Physics owns simulations. |
 | Geometry | [Path](packages/geometry/src/path.ts), [Points](packages/geometry/src/points.ts) | Core draws paths and works with native regions. Geometry owns sampling, measurement, edits and point distribution. |
 | Rigging | [Kinematics](packages/rigging/src/kinematics.ts), [Rig2D](packages/rigging/src/rig-2d.ts) | Rigging owns joint constraints, pose evaluation and skinning a drawing. Kit can use them for a gesture. |
-| Effects | [Pixels](packages/core/src/pixels.ts), [Filters](packages/effects/src/filters.ts), [Transition](packages/effects/src/transition.ts) | Core runs shaders, native filters and shot overlaps. Effects builds reusable image operations and transitions. Kit combines them into a look. |
+| Effects | [Pixels](packages/core/src/pixels.ts), [Filters](packages/core/src/filters.ts), [Transition](packages/effects/src/transition.ts) | Core runs shaders, native filters and shot overlaps. Effects builds reusable image operations and transitions. Kit combines them into a look. |
 | Typography | [Text](packages/core/src/text.ts), [Captions](packages/core/src/captions.ts) | Core shapes and lays out text and times cues. Typography moves the resulting clusters, words or lines. Kit chooses a title treatment. |
 | Audio | [Sound](packages/core/src/sound.ts), [Mix](packages/core/src/mix.ts) | Core schedules, routes and mixes samples. Audio builds synthesis and processing tools. Kit chooses a particular sound or chain. |
 | Speech | [Speech](packages/core/src/speech/speech.ts), [ElevenLabs](packages/core/src/eleven-labs.ts) | Core places lines and consumes takes. Speech owns model preparation, transcription and provider adapters. |
@@ -42,10 +42,10 @@ Some modules contain both a contract and uses of it.
 
 ## How the packages fit together
 
-- **Motion** plans camera moves. Each move samples its window on the view clock.
-  Core's [Camera](packages/core/src/camera.ts) contract lets a view request the
-  current framing. [Layout](packages/core/src/render/framing.ts) resolves the
-  targets and applies the transform once, including to attached drawings.
+- **Motion** owns the camera plan, its moves, their order and their timing curves.
+  The [camera element](packages/core/src/effect-ui/elements.ts) asks for a framing
+  at the current time. [Layout](packages/core/src/render/framing.ts) resolves
+  the targets and applies the transform once, including to attached drawings.
 - **Rigging** owns OpenBone, the solver and [binding a drawing to a
   skeleton](packages/rigging/src/internal/rig-2d-path.ts). The binding uses
   `Path.cubicContours` to turn a drawing into editable cubic curves, including the
@@ -64,9 +64,10 @@ Some modules contain both a contract and uses of it.
   uses the SVG data directly and [text](packages/core/src/text.ts) uses regions.
 - **Effects** builds the six classic transitions with Core's
   [Transition](packages/core/src/transition.ts) factory and re-exports it alongside
-  them. Its filter catalog exposes Core's six [Filters](packages/core/src/filters.ts).
-  Core decodes the [native operations](packages/core/src/internal/filters.ts)
-  from a saved scene without importing Effects. A view prepares only the filters it uses.
+  them. Core owns the six built-in layer filters and decodes their
+  [native operations](packages/core/src/internal/filters.ts) from a saved scene.
+  A filter built with public pixel operations belongs in Effects. A recipe
+  such as [Look.grain](packages/kit/src/look.ts) can use Core's filters directly.
 
 ## Where to take new work
 

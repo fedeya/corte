@@ -50,6 +50,12 @@ export * as Easing from "./easing.ts"
  */
 export * as Film from "./film.ts"
 /**
+ * Layer filters. Apply `Filters.Grain.with({ amount: 0.08 })` beside a film's own `Pixels.filter`.
+ *
+ * @category authoring
+ */
+export * as Filters from "./filters.ts"
+/**
  * ElevenLabs' voices, to cast a film's voice with as `Speech.model` casts a local one:
  * `ElevenLabs.voice("voice-id", { model: "eleven_v3", language: "es" })`. It acts an intensity, and
  * keeps each take in corte's cache, so a line is paid for once; new lines need `ELEVENLABS_API_KEY`.

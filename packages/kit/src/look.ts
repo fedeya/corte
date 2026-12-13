@@ -1,5 +1,5 @@
 import * as Animation from "@corte/core/Animation"
-import * as Filters from "@corte/effects/Filters"
+import * as Filters from "@corte/core/Filters"
 import * as Moment from "@corte/core/Moment"
 import type * as Pixels from "@corte/core/Pixels"
 import type * as Video from "@corte/core/Video"

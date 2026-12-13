@@ -273,6 +273,39 @@ it.effect("rejects overlapping moves even before the first one starts", () =>
   }).pipe(Effect.provide(services)),
 )
 
+function framingContracts(h: Video.H, now: Video.Now) {
+  const target = ref.box()
+  const hold = { _tag: "Hold", target } as const
+  // @ts-expect-error A target by itself cannot describe a move.
+  h.camera.frame({ ...target, _tag: "Move" })
+  // @ts-expect-error Put the padding on the target, not on the sampled framing.
+  h.camera.frame({ ...hold, padding: 48 })
+  // @ts-expect-error A sampling failure must explain what went wrong.
+  h.camera.frame({ sample: () => Result.fail(1) }, now)
+  // @ts-expect-error A sampler needs a clock.
+  h.camera.frame({ sample: () => Result.succeed(hold) })
+}
+void framingContracts
+
+it.effect("asks only for the current framing and reports a sampler's failure", () =>
+  Effect.gen(function* () {
+    const target = { fixed: { left: 0, top: 0, right: 240, bottom: 180 } }
+    const source = {
+      sample: (now: Video.Now): Result.Result<Scene.Framing, { readonly message: string }> =>
+        now.age < 1 ? Result.succeed({ _tag: "Hold", target }) : Result.fail({ message: "Subject left the shot" }),
+    }
+    const shot = (age: number) =>
+      Video.view({
+        name: "Follow",
+        view: (h) => h.camera.frame(source, Video.makeNow({ age, fps: 30, length: "2 seconds" })).children(h.rect),
+      })
+    const { scene } = yield* VideoUI.prerender(shot(0), {}, viewport)
+    expect(scene.root.children[0]).toMatchObject({ framing: { _tag: "Hold", target } })
+    const error = yield* Effect.flip(VideoUI.prerender(shot(1), {}, viewport))
+    expect(error.message).toContain("Subject left the shot")
+  }),
+)
+
 it.effect("draws the same framing from a checked sample and a plan", () =>
   Effect.gen(function* () {
     const wide = Camera.fixed({ left: 0, top: 0, right: 240, bottom: 180 })

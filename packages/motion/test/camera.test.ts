@@ -7,16 +7,30 @@ const wide = Camera.fixed({ left: 0, top: 0, right: 200, bottom: 100 })
 const detail = Camera.fit(ref.box(), { padding: 10 })
 const now = (age: number) => Video.makeNow({ age, fps: 30, length: "4 seconds" })
 
-it("requires a complete curve pair and a named endpoint", () => {
+it("uses the same time window validation as Video.window", () => {
   const target = ref.box()
   const plan = Camera.start(target)
+  // @ts-expect-error A duration needs units, just as in Video.window.
+  expect(() => plan.to(target, { length: 2 })).toThrow("bare number 2")
+  // @ts-expect-error A length needs at most one endpoint.
+  expect(() => plan.to(target, { start: "1 second", end: "3 seconds", length: "2 seconds" })).toThrow(
+    "goes with one end",
+  )
+})
+
+function contracts() {
+  const target = ref.box()
+  const plan = Camera.start(target)
+  // @ts-expect-error A misspelled field must not turn a move into a full shot.
+  plan.to(target, { lenght: "2 seconds" })
   // @ts-expect-error give both curves, or use one easing for both
   plan.to(target, { length: "1 second" }, { easing: { pan: Easing.linear } })
   // @ts-expect-error zoom alone leaves pan unspecified
   plan.to(target, { length: "1 second" }, { easing: { zoom: Easing.linear } })
   // @ts-expect-error the subject is an editorial choice, not inferred from scale
   plan.to(target, { length: "1 second" }, { anchor: "nearest" })
-})
+}
+void contracts
 
 it("samples a plan in either direction, keeping the outgoing subject until the cut", () => {
   const first = Camera.start(wide).to(detail, { end: "2 seconds", length: "1 second" }, { easing: Easing.linear })

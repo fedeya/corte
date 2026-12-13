@@ -277,6 +277,8 @@ export const Command = Video.view({
 
 Moves use `Video.Window` and ease in and out by default. Moves may touch; overlapping or out-of-order moves fail. During a move both targets must be inside the camera. Between moves only the held target must be there.
 
+Use `h.camera.frame(plan, now)` to sample the plan and report a failed move on the view. To handle a `Camera.MoveOrderError` yourself, call `plan.sample(now)` and pass the successful framing to `h.camera.frame(framing)`. A custom plan only needs a pure `sample(now)` method returning an Effect `Result` with a `Scene.Framing` on success and a `message` on failure.
+
 ### Direct the movement
 
 Pass `{ easing: Easing.linear }` as the third argument of `.to` to move between stationary layout centers at a constant speed and change zoom by a constant ratio per second. To start panning before zooming, give each its own curve. Here the zoom waits for the first quarter of the push.
