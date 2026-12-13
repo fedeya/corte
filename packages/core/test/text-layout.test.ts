@@ -206,6 +206,70 @@ it.effect("maps a line cut short to the text it keeps, its ellipsis where the te
   }).pipe(Effect.provide(services)),
 )
 
+it.effect("keeps the longest Chinese prefix that fits with the ellipsis and draws it at the same cut", () =>
+  Effect.gen(function* () {
+    const { loaded } = yield* skia()
+    const text = "我们的电影从一行代码开始然后变得越来越长"
+    const options = { fonts: loaded.fonts, fontSize: 48, width: 240 }
+    for (const [maxLines, lines] of [
+      [1, ["我们的电影从"]],
+      [2, ["我们的电影从一", "行代码开始然"]],
+    ] as const) {
+      const layout = Result.getOrThrow(Text.layout(text, { ...options, maxLines }))
+      expect(layout.lines.map((line) => line.text)).toEqual(lines)
+      const end = lines.join("").length
+      expect(layout.clusters.at(-1)).toMatchObject({ text: "…", start: end, end })
+      const Cut = Video.view({ name: "Cut", view: (h) => h.label.layout(layout) })
+      const { scene } = yield* VideoUI.prerender(Cut, {}, { width: 600, height: 300 })
+      expect(drawnLines(scene, loaded.fonts)).toEqual(lines.map((line, i) => (i === maxLines - 1 ? line + "…" : line)))
+    }
+  }).pipe(Effect.provide(services)),
+)
+
+it.effect("cuts at a hyphen across spans and draws the same ink as the retained text", () =>
+  Effect.gen(function* () {
+    const { loaded, look } = yield* skia()
+    const layout = Result.getOrThrow(
+      Text.layout(["au", "to-mo", "to-cine-foto-radio"], {
+        fonts: loaded.fonts,
+        fontSize: 48,
+        width: 240,
+        maxLines: 1,
+      }),
+    )
+    expect(layout.lines.map((line) => line.text)).toEqual(["auto-"])
+    const Cut = Video.view({ name: "Cut", view: (h) => h.label.layout(layout).style({ fill: "#FFFFFF" }) })
+    const { scene } = yield* VideoUI.prerender(Cut, {}, { width: 600, height: 300 })
+    const drawn = yield* look(frame(scene.root))
+    const expected = yield* look(frame(Scene.Text({ text: "auto-…", width: 240, fontSize: 48, fill: "#FFFFFF" })))
+    expect(drawn.inkColumns()).toEqual(expected.inkColumns())
+    expect(drawn.inkRows()).toEqual(expected.inkRows())
+  }).pipe(Effect.provide(services)),
+)
+
+it.effect("counts the ellipsis in the width and respects nonbreaking spaces and words split across spans", () =>
+  Effect.gen(function* () {
+    const { loaded } = yield* skia()
+    const options = { fonts: loaded.fonts, fontSize: 48, width: 180, maxLines: 1 }
+    for (const content of ["a one\u00a0two three", ["a one", "two three"], "a one-verylongword"]) {
+      const layout = Result.getOrThrow(Text.layout(content, options))
+      expect(layout.lines.map((line) => line.text)).toEqual(["a"])
+    }
+  }).pipe(Effect.provide(services)),
+)
+
+it.effect("maps cuts after supplementary characters and before a literal ellipsis to the source", () =>
+  Effect.gen(function* () {
+    const { loaded } = yield* skia()
+    const options = { fonts: loaded.fonts, fontSize: 48, maxLines: 1 }
+    const whales = Result.getOrThrow(Text.layout("🐳🐳🐳🐳🐳🐳🐳🐳", { ...options, width: 180 }))
+    expect(whales.lines[0]).toMatchObject({ text: "🐳🐳🐳🐳", end: 8 })
+    expect(whales.clusters.at(-1)).toMatchObject({ text: "…", start: 8, end: 8 })
+    const literal = Result.getOrThrow(Text.layout("…hi there", { ...options, width: 60 }))
+    expect(literal.clusters).toMatchObject([{ text: "…", start: 0, end: 0 }])
+  }).pipe(Effect.provide(services)),
+)
+
 it.effect("refuses a span that cuts a glyph the layout drew from two letters", () =>
   Effect.gen(function* () {
     const Fell = Assets.font(

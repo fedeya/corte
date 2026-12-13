@@ -105,7 +105,7 @@ const encoder = new TextEncoder()
 const beyondOneByte = /[\u0080-\u{10FFFF}]/u
 
 /** Each UTF-8 byte offset of `text`, up to its length, as an index into the string. */
-export const offsetsOf = (text: string): ReadonlyArray<number> => {
+const offsetsOf = (text: string): ReadonlyArray<number> => {
   const offsets: Array<number> = []
   let index = 0
   for (const character of text) {
@@ -149,10 +149,8 @@ export const layoutText = (node: Drawn.Text, fonts: Metrics.Fonts) => {
   const paragraph = Metrics.lay(fonts, input, letterSpacing, { width: maxWidth })
   // Text of one byte a character, as most is, is cut where the engine says, without a table.
   const offsets = beyondOneByte.test(paragraph.text) ? offsetsOf(paragraph.text) : undefined
-  const textAt = (start: number, end: number) =>
-    offsets === undefined
-      ? paragraph.text.slice(start, end)
-      : paragraph.text.slice(offsets[start] ?? 0, offsets[end] ?? 0)
+  const indexAt = (byte: number) => offsets?.[byte] ?? byte
+  const textAt = (start: number, end: number) => paragraph.text.slice(indexAt(start), indexAt(end))
   const laidLines = paragraph.lines.length === 0 ? [undefined] : paragraph.lines
   // Text that grows upward puts its last line on `y`.
   const y = node.y - (from === "last" ? (laidLines.length - 1) * fontSize * lineHeight : 0)
@@ -249,6 +247,7 @@ export const layoutText = (node: Drawn.Text, fonts: Metrics.Fonts) => {
     /** What the engine was given and what it laid out, to inspect it or draw it the same. */
     input,
     paragraph,
+    indexAt,
   }
 }
 
@@ -298,12 +297,12 @@ export const textBounds = (node: Drawn.Text, { bounds, lines }: ReturnType<typeo
 /** Where each line puts ink, and which characters no declared face could draw, as the text is drawn. */
 export const inspectLines = (node: Drawn.Text, fonts: Metrics.Fonts, layout: ReturnType<typeof layoutText>) => {
   const inspected = Metrics.lay(fonts, layout.input, node.letterSpacing ?? 0, { width: node.maxWidth, inspect: true })
-  const offsets = offsetsOf(inspected.text)
+  const { indexAt } = layout
   const lines = layout.lines.map((line, index) => {
     const laid = inspected.lines[index]
     const joined = (laid?.clusters ?? [])
       .filter((cluster) => cluster.missing)
-      .map(({ start, end }) => inspected.text.slice(offsets[start] ?? 0, offsets[end] ?? 0))
+      .map(({ start, end }) => inspected.text.slice(indexAt(start), indexAt(end)))
       .join("")
     const missing = Metrics.missingText(joined)
     return {
