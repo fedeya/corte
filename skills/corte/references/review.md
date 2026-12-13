@@ -51,6 +51,10 @@ a shoe or a body, what overlaps what. Name what is wrong before saying it looks 
 bunx corte rhythm Film.ts out/film.mp4 --output out/rhythm.png
 ```
 
+Stop on a failed render. The previous movie can still be at the same path. Use the same input, nest
+and frame selection for `rhythm`. For `render_mismatch_error`, follow `next`. If `identity.status` is
+`unverified`, confirm the edit before using shot labels or cut timing to revise the film.
+
 Never force motion or loudness spikes just to clear flags:
 
 - **Always fix (technical/safety)**: `clip`, `true_peak` (> −1 dBTP), `flash` (> 3/s).

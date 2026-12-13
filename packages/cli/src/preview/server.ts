@@ -21,6 +21,7 @@ import * as Rate from "@corte/core/internal/rate"
 import * as Parts from "@corte/core/internal/movie-parts"
 import type { Canvas } from "@corte/core/Rasterizer"
 import * as Scene from "@corte/core/Scene"
+import { reply } from "../terminal/terminal.ts"
 import { page } from "./page.ts"
 
 const Scale = Schema.FiniteFromString.check(Schema.isBetween({ minimum: 0.1, maximum: 1 }))
@@ -79,9 +80,7 @@ export const watch = Effect.fn("CLI.preview.watch")(function* (options: {
 
 /** The first line to stdout, as the command's answer; every later one to stderr. */
 export const answerOnce = <E, R>(lines: Stream.Stream<string, E, R>) =>
-  Stream.runForEach(Stream.zipWithIndex(lines), ([line, index]) =>
-    index === 0 ? Console.log(line) : Console.error(line),
-  )
+  Stream.runForEach(Stream.zipWithIndex(lines), ([line, index]) => (index === 0 ? reply(line) : Console.error(line)))
 
 /** Serves the preview page, the timeline, and every frame drawn by the export's own rasterizer. */
 export const serve = Effect.fn("CLI.preview.serve")(function* <E, R>({
@@ -183,7 +182,7 @@ export const serve = Effect.fn("CLI.preview.serve")(function* <E, R>({
   )
   const url = `http://localhost:${port}`
   if (json) {
-    yield* Console.log(
+    yield* reply(
       JSON.stringify(
         Exit.isSuccess(loaded)
           ? { ok: true, url, file }

@@ -146,14 +146,25 @@ const until = <Tag extends Reply["_tag"]>(
     ),
   )
 
+// The one reply of a JSON command uses the original console, even while the film's
+// ordinary Effect console messages go to stderr.
+const ReplyConsole = Context.Reference<Console.Console | undefined>("corte/cli/ReplyConsole", {
+  defaultValue: () => undefined,
+})
+export const reply = (line: string) =>
+  Effect.flatMap(ReplyConsole, (original) =>
+    original === undefined ? Console.log(line) : Effect.sync(() => original.log(line)),
+  )
+
 /**
  * Runs `effect` with the terminal: the worker starts the first time something is shown, and gives
  * the terminal back when `effect` ends. Meanwhile what `effect` writes to the console is printed
  * above the footer, so the two never tear.
  */
-export const session = <A, E, R>(
+export const session = <A, E, R, J>(
   effect: Effect.Effect<A, E, R>,
-): Effect.Effect<A, E, Exclude<R, Terminal> | Stdio.Stdio> =>
+  json: Effect.Effect<boolean, never, J>,
+): Effect.Effect<A, E, Exclude<R, Terminal> | Stdio.Stdio | J> =>
   Effect.scoped(
     Effect.gen(function* () {
       const scope = yield* Effect.scope
@@ -184,13 +195,15 @@ export const session = <A, E, R>(
           }),
       })
       const base = yield* Console.Console
+      const reserved = yield* json
       // The footer is on stderr: what goes there is printed above it, and what goes to stdout too
       // when stdout is the same terminal; redirected, stdout keeps what's written to it.
       const stdoutIsTerminal = yield* (yield* Stdio.Stdio).stdoutIsTerminal
       const above =
         (write: (...args: ReadonlyArray<unknown>) => void, stdout = false) =>
         (...args: ReadonlyArray<unknown>) => {
-          if (opened === undefined || (stdout && !stdoutIsTerminal)) write(...args)
+          if (reserved && stdout) base.error(...args)
+          else if (opened === undefined || (stdout && !stdoutIsTerminal)) write(...args)
           else opened.send({ _tag: "Say", text: said(args) })
         }
       const routed: Console.Console = {
@@ -216,6 +229,7 @@ export const session = <A, E, R>(
       }
       return yield* effect.pipe(
         Effect.provideService(Terminal, terminal),
+        Effect.provideService(ReplyConsole, base),
         Effect.provideService(Console.Console, routed),
       )
     }),

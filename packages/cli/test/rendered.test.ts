@@ -29,7 +29,7 @@ const corte = Effect.fnUntraced(function* (
   )
   const out = yield* child.stdout.pipe(Stream.decodeText(), Stream.mkString)
   const code = yield* child.exitCode
-  const answer: unknown = JSON.parse(out.trim().split("\n").at(-1) ?? "null")
+  const answer: unknown = JSON.parse(out)
   return { answer, code: Number(code) }
 }, Effect.scoped)
 

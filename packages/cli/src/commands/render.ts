@@ -19,12 +19,13 @@ import * as Movie from "@corte/core/Movie"
 import * as Rasterizer from "@corte/core/Rasterizer"
 import { answer, near, written } from "../terminal/answer.ts"
 import type * as Cards from "../terminal/cards/index.ts"
-import { again, answering, flagValue, say } from "../terminal/report.ts"
+import { again, answeringWith, flagValue, say } from "../terminal/report.ts"
 import type * as Shown from "../terminal/shown.ts"
 import * as Monitor from "../terminal/monitor.ts"
 import * as Contents from "../reading/contents.ts"
 import * as Bitrate from "../reading/bitrate.ts"
 import * as Findings from "../reading/findings.ts"
+import * as RenderRecord from "../reading/render-record.ts"
 import * as Position from "../reading/position.ts"
 import * as CliMeasure from "../measure.ts"
 import * as Screen from "../terminal/screen.ts"
@@ -486,6 +487,7 @@ export const render = Command.make(
       incremental,
       videoEncoder: requestedEncoder,
     }) {
+      const record = soundOnly(output) ? undefined : yield* RenderRecord.begin(output)
       const videoEncoder = Option.getOrUndefined(requestedEncoder)
       if (videoEncoder !== undefined && MovieInternal.formatOf(output) !== "mp4") {
         return yield* new Movie.EncoderError({
@@ -496,14 +498,15 @@ export const render = Command.make(
       const cpuBefore = yield* Monitor.cpuTime
       // What preparing and each frame are made of, from the spans corte opens round them.
       const measured = yield* CliMeasure.make
-      const [prepTime, { prepared, selected, span }] = yield* Effect.timed(
+      const [prepTime, { prepared, selected, span, edit }] = yield* Effect.timed(
         Monitor.spinning(
           `preparing ${film}`,
           Effect.gen(function* () {
-            const prepared = yield* prepare(film, input, nest)
+            const edit = record === undefined ? undefined : yield* RenderRecord.open(film, input, nest)
+            const prepared = edit?.prepared ?? (yield* prepare(film, input, nest))
             const span = Option.isSome(range) ? yield* Position.toSpan(range.value, prepared.video.fps) : undefined
             const selected = yield* MovieInternal.select(prepared, { shot: Option.getOrUndefined(shot), span })
-            return { prepared, selected, span }
+            return { prepared, selected, span, edit }
           }),
         ).pipe(Effect.withTracer(measured.tracer)),
       )
@@ -513,7 +516,7 @@ export const render = Command.make(
       const named = Option.getOrUndefined(shot)
       const prepareMs = Duration.toMillis(prepTime)
       // The PCM mix before encoding. No picture is drawn.
-      if (soundOnly(output)) {
+      if (record === undefined || edit === undefined) {
         if (silent) return yield* new NoSoundToWriteError({ output, silent })
         const options = { output, segment: selected, loudness: Option.getOrUndefined(loudness) }
         const [mixTime, audio] = yield* Effect.timed(
@@ -547,50 +550,56 @@ export const render = Command.make(
       const how = shares.length > 1 ? `${shares.length} processes × ${parallel}` : `${parallel} at once`
       const plan = yield* planOf({ film, prepared, shot: named, offset, count, how, shares })
       const transparent = MovieInternal.transparent(MovieInternal.formatOf(output) ?? "mp4")
-      const { result, render } = yield* Monitor.watch(plan, (monitor) =>
-        Effect.gen(function* () {
-          if (monitor.mode === "lines") {
-            yield* Console.error(
-              `Rendering ${named === undefined ? "" : `${named} · `}${count} frames · ${width}×${height} at ${Rate.format(fps)} · ${how}`,
-            )
-          }
-          // Pass through the displayed limit so changing memory pressure can't change the plan.
-          const last = yield* Movie.streamRender(prepared, { ...options, concurrency: parallel }).pipe(
-            Stream.onStart(monitor.begin),
-            Stream.tap(
-              Movie.Progress.match({
-                SoundMixed: () => monitor.begin,
-                Drawn: (frame) =>
-                  monitor
-                    .drawn({
-                      lane: frame.lane,
-                      index: frame.index,
-                      color: Number.parseInt(frame.color.slice(1), 16),
-                      sceneMs: frame.sceneMs,
-                      rasterMs: frame.rasterMs,
-                      parts: measured.take(frame.frame),
-                      ...frame.worker,
-                      ...Option.match(frame.thumbnail, {
-                        onNone: () => ({}),
-                        onSome: (thumbnail) => ({ picture: { ...thumbnail, transparent } }),
-                      }),
-                    })
-                    .pipe(
-                      Effect.andThen(
-                        frame.done === frame.count ? monitor.phase("FFmpeg is finishing the file") : Effect.void,
+      const draw = (temporary: string) =>
+        Monitor.watch(plan, (monitor) =>
+          Effect.gen(function* () {
+            if (monitor.mode === "lines") {
+              yield* Console.error(
+                `Rendering ${named === undefined ? "" : `${named} · `}${count} frames · ${width}×${height} at ${Rate.format(fps)} · ${how}`,
+              )
+            }
+            // Pass through the displayed limit so changing memory pressure can't change the plan.
+            const last = yield* Movie.streamRender(prepared, {
+              ...options,
+              output: temporary,
+              concurrency: parallel,
+            }).pipe(
+              Stream.onStart(monitor.begin),
+              Stream.tap(
+                Movie.Progress.match({
+                  SoundMixed: () => monitor.begin,
+                  Drawn: (frame) =>
+                    monitor
+                      .drawn({
+                        lane: frame.lane,
+                        index: frame.index,
+                        color: Number.parseInt(frame.color.slice(1), 16),
+                        sceneMs: frame.sceneMs,
+                        rasterMs: frame.rasterMs,
+                        parts: measured.take(frame.frame),
+                        ...frame.worker,
+                        ...Option.match(frame.thumbnail, {
+                          onNone: () => ({}),
+                          onSome: (thumbnail) => ({ picture: { ...thumbnail, transparent } }),
+                        }),
+                      })
+                      .pipe(
+                        Effect.andThen(
+                          frame.done === frame.count ? monitor.phase("FFmpeg is finishing the file") : Effect.void,
+                        ),
                       ),
-                    ),
-                Written: () => Effect.void,
-              }),
-            ),
-            Stream.runLast,
-            Effect.withTracer(measured.tracer),
-            Effect.provide(rendering),
-          )
-          if (Option.isNone(last) || last.value._tag !== "Written") return yield* Effect.die("Missing render result")
-          return last.value
-        }),
-      )
+                  Written: () => Effect.void,
+                }),
+              ),
+              Stream.runLast,
+              Effect.withTracer(measured.tracer),
+              Effect.provide(rendering),
+            )
+            if (Option.isNone(last) || last.value._tag !== "Written") return yield* Effect.die("Missing render result")
+            return last.value
+          }),
+        )
+      const { result, render } = yield* RenderRecord.publish(record, output, edit, offset, count, draw)
       const { wallMs } = result
       const encoder =
         result.encoder.cpuMs > 0
@@ -694,11 +703,11 @@ export const render = Command.make(
         }),
       )
     },
-    (effect, { film, concurrency }) =>
+    (effect, { film, concurrency, output }) =>
       effect.pipe(
         Effect.provide(SourceThreads.layer(film, Option.getOrUndefined(concurrency))),
         Effect.scoped,
-        answering,
+        (rendering) => answeringWith(rendering, { output }),
       ),
   ),
 ).pipe(
