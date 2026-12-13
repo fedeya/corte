@@ -492,15 +492,19 @@ fn seen_from(index: i32, direction: vec3f) -> f32 {
 fn surroundings(index: i32, at: vec3f, direction: vec3f, roughness: f32) -> vec4f {
   let record = palette[u32(frame.capture_base) + u32(index)];
   let start = at - record[0].xyz;
-  let reach = max(length(start), 1e-3);
-  // Out along the ray in steps that grow, to 16 times as far from the middle as `at` is.
+  let reach = max(length(start), 1e-8);
+  // The first steps cover nearby geometry. Finish the remaining angular span in
+  // texel-sized steps in inverse distance, down to the cube's angular resolution.
+  // The center ray alone can miss small distant objects beside it.
+  let tail = max(1, i32(textureDimensions(captures).x) / 32);
   var near = 0.0;
   var near_gap = seen_from(index, start) - length(start);
   var far = -1.0;
   var far_gap = 0.0;
-  for (var step = 1; step <= 16; step++) {
-    let share = f32(step) / 17.0;
-    let t = reach * share / (1.0 - share);
+  for (var step = 1; step <= 16 + tail; step++) {
+    let remaining = f32(17 + tail - step);
+    let t = reach * select(f32(step) / max(1.0, 17.0 - f32(step)),
+                           16.0 * f32(tail + 1) / remaining, step > 16);
     let point = start + direction * t;
     let gap = seen_from(index, point) - length(point);
     if (gap <= 0.0) {

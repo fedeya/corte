@@ -63,15 +63,16 @@ const inspectSurfaces = (
     return undefined
   }
   const runs = mesh ? runsOf(mesh) : undefined
-  if (runs && Result.isFailure(runs)) return new Set<string | undefined>()
-  const surfaces = new Set<string | undefined>()
+  if (runs && Result.isFailure(runs)) return new Map<string | undefined, boolean>()
+  const surfaces = new Map<string | undefined, boolean>()
   for (const run of runs?.success ?? [undefined]) {
     const part = run?.part === undefined ? undefined : mesh?.scene?.parts[run.part]
     if (part !== undefined && nodes?.[part.node]?.visible === false) continue
-    surfaces.add(named ? run?.name : undefined)
+    const key = named ? run?.name : undefined
     const { call, override } = bindingOf(thing, run?.name, inherited, at)
     const outer = materialOver(override, thing.material)
     const m = materialOver(outer, run?.material)
+    surfaces.set(key, surfaces.get(key) === true || !m?.unlit)
     if (!m || !optical(m)) continue
     const {
       transmission: amount,
@@ -243,10 +244,10 @@ export const inspectWorld =
             const empty = typeof shape !== "string" && shape.kind === "points" && shape.count === 0
             if (!empty && surfaces?.size !== 0) held++
             let captured = false
-            for (const surface of surfaces ?? []) {
+            for (const [surface, lit] of surfaces ?? []) {
               const here = surface === undefined ? at : at + ".materials." + surface
               const { call, layer, reflection, override } = bindingOf(thing, surface, inherited, here)
-              const source = reflectionSource(mode, override?.reflections, lighting)
+              const source = lit ? reflectionSource(mode, override?.reflections, lighting) : "sky"
               if (!empty && source === "group") readsParent = true
               if (!empty && source === "mesh" && !captured) {
                 reflections.push({ at, reflects: "surroundings", copies: visible, things: 1 })

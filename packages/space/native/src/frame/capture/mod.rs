@@ -31,10 +31,6 @@ const FACES: [([f32; 3], [f32; 3], [f32; 3]); 6] = [
     ([0.0, 0.0, -1.0], [-1.0, 0.0, 0.0], [0.0, 1.0, 0.0]),
 ];
 
-/// The nearest a face sees, in world units: the group's own things are left out, so what's next
-/// to them is the nearest there is.
-const NEAR: f32 = 0.005;
-
 fn dot(a: [f32; 3], b: [f32; 3]) -> f32 {
     a[0] * b[0] + a[1] * b[1] + a[2] * b[2]
 }
@@ -47,7 +43,7 @@ pub(super) fn face(base: &FrameUniform, capture: &Capture, face: usize, size: u3
     let (forward, right, up) = FACES[face];
     let eye = capture.center;
     // World to view, row by row; then a perspective as wide as it's tall, depth reversed, its far
-    // plane at infinity: depth is `NEAR / z`. Both as WGSL reads them, column by column.
+    // plane at infinity: depth is `capture.near / z`. Both as WGSL reads them, column by column.
     let rows = [right, up, forward];
     let mut view = [0.0; 16];
     let mut view_proj = [0.0; 16];
@@ -63,7 +59,7 @@ pub(super) fn face(base: &FrameUniform, capture: &Capture, face: usize, size: u3
         view_proj[column * 4 + 1] = view[column * 4 + 1];
         view_proj[column * 4 + 3] = view[column * 4 + 2];
     }
-    view_proj[14] = NEAR;
+    view_proj[14] = capture.near;
     let side = size as f32;
     FrameUniform {
         view_proj,
@@ -271,7 +267,7 @@ mod tests {
 
     #[test]
     fn each_face_draws_a_direction_where_the_cube_reads_it() {
-        let capture = Capture { center: [1.0, -2.0, 3.0], hides: [0, 0] };
+        let capture = Capture { near: 0.001, center: [1.0, -2.0, 3.0], hides: [0, 0] };
         for side in 0..6 {
             let frame = face(&FrameUniform::zeroed(), &capture, side, 64);
             for (s, t) in [(0.0, 0.0), (0.5, -0.25), (-0.75, 0.6)] {
@@ -281,7 +277,7 @@ mod tests {
                 let [ps, pt, depth] = projected(&frame, point);
                 assert!((ps - s).abs() < 1e-5 && (pt - t).abs() < 1e-5, "face {side} draws ({s}, {t}) at ({ps}, {pt})");
                 // Reversed depth: the nearest plane at 1, infinity at 0.
-                assert!((depth - NEAR / distance).abs() < 1e-6);
+                assert!((depth - capture.near / distance).abs() < 1e-6);
             }
         }
     }

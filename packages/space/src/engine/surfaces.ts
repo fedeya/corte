@@ -6,6 +6,23 @@ import { mirrorCall } from "./mirror.ts"
 // A mesh's surfaces, each a run of its triangles made of a material of its own: what a thing's or
 // a part's material goes over, and how the GPU draws each run as a mesh of its own.
 
+interface Grid {
+  readonly width: number
+  readonly height: number
+}
+
+// Keep the finer grid on each axis when possible. With opposing aspect ratios
+// the full grid can be quadratic in the input size. Bound its area by the two
+// original maps together, reducing the resolution of both axes proportionally.
+export const packedGrid = (a: Grid, b: Grid) => {
+  const width = Math.max(a.width, b.width)
+  const height = Math.max(a.height, b.height)
+  const budget = a.width * a.height + b.width * b.height
+  if (width * height <= budget) return { width, height }
+  const ratio = Math.sqrt(budget / (width * height))
+  return { width: Math.max(1, Math.floor(width * ratio)), height: Math.max(1, Math.floor(height * ratio)) }
+}
+
 /** What a mesh's surfaces are mixed with: `outer` over `inner`, field by field, the coat's too. */
 export const materialOver = (outer: Material | undefined, inner: Material | undefined): Material | undefined => {
   if (outer === undefined) return inner

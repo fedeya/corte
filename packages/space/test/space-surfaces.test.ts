@@ -1,3 +1,4 @@
+import { packedGrid } from "../src/engine/surfaces.ts"
 import { source as spaceSource } from "../src/engine/source.ts"
 import { expect, it } from "@effect/vitest"
 import { Effect } from "effect"
@@ -323,3 +324,14 @@ it.effect.skipIf(!spaceReady)(
       expect(String(unlaid.reason.cause)).toContain("has a texture, and its mesh has no uvs")
     }).pipe(Effect.provide(services)),
 )
+
+it("bounds packed material maps by their combined pixel count", () => {
+  const row = { width: 16_384, height: 1 }
+  const column = { width: 1, height: 16_384 }
+  const grid = packedGrid(row, column)
+  expect(grid.width * grid.height).toBeLessThanOrEqual(32_768)
+  expect(grid.width).toBe(grid.height)
+  expect(packedGrid(column, row)).toEqual(grid)
+  expect(packedGrid(row, { width: 1, height: 1 })).toEqual(row)
+  expect(packedGrid({ width: 4, height: 3 }, { width: 3, height: 4 })).toEqual({ width: 4, height: 4 })
+})

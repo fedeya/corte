@@ -237,6 +237,7 @@ pub(crate) struct Rays {
 #[cfg_attr(test, derive(ts_rs::TS))]
 #[serde(deny_unknown_fields)]
 pub(crate) struct Capture {
+    pub(crate) near: f32,
     pub(crate) center: Vec3,
     pub(crate) hides: [u32; 2],
 }

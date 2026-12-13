@@ -1,7 +1,7 @@
 import { localLighting, reflectionSource } from "./mirror.ts"
 import * as M from "./math.ts"
 import * as Shadows from "./shadows.ts"
-import { bindingOf, pieceOf, materialOver, runsOf, finishOf } from "./surfaces.ts"
+import { bindingOf, pieceOf, materialOver, runsOf, finishOf, packedGrid } from "./surfaces.ts"
 import * as Facing from "./facing.ts"
 import * as Groups from "./groups.ts"
 import * as V from "@corte/runtime/Vector"
@@ -546,10 +546,6 @@ const prepare = (
       const { base, warped } = geometry === undefined || last === undefined ? (common ??= warp(staged)) : last
       const piece = warped === undefined ? original : { ...original, corners: cornersOf(warped, original.vertices) }
       const { override, call, layer } = bindingOf(thing, piece.name, inherited, here)
-      const source = reflectionSource(thing.reflections, override?.reflections, lighting)
-      const surroundings = source !== "sky"
-      if (source === "mesh") capture = true
-      if (source === "group") readsParent = true
       const painted = override?.color ?? thing.color
       const color = painted === undefined ? piece.baseColor : M.linear(painted)
       const chosenTexture = override?.texture ?? thing.texture
@@ -602,6 +598,10 @@ const prepare = (
       }
       const outer = materialOver(override, thing.material)
       const material = materialOver(outer, piece.material)
+      const source = material?.unlit ? "sky" : reflectionSource(thing.reflections, override?.reflections, lighting)
+      const surroundings = source !== "sky"
+      if (source === "mesh") capture = true
+      if (source === "group") readsParent = true
       const mode =
         4 * frame.graph.layer(layer) + (Shadows.receives(thing.shadow) ? 0 : 2) + (material?.unlit === true ? 1 : 0)
       if (points && call?.attributes?.some((column) => column.step === "vertex")) {
@@ -1397,6 +1397,12 @@ const frameOf = (
     rays,
     captures: captures.map(({ origin, last, low, high }, index) => ({
       center: low[0] <= high[0] ? [(low[0] + high[0]) / 2, (low[1] + high[1]) / 2, (low[2] + high[2]) / 2] : origin,
+      // Reversed depth has no finite far plane. Keep the near clip relative to the
+      // visible group so a miniature sees the same surroundings as a full-size model.
+      near:
+        low[0] <= high[0]
+          ? Math.max(1e-12, 1e-5 * Math.max(high[0] - low[0], high[1] - low[1], high[2] - low[2]))
+          : 1e-12,
       hides: [index, last],
     })),
     // A face of each capture a square power of two, about half the picture's height on a side.
@@ -1424,11 +1430,10 @@ export interface StoredTexture {
   readonly pixelated: boolean
 }
 
-// Pack two independently sized maps once at staging, keeping the finer grid on each axis.
+// Pack two independently sized maps once at staging.
 // At a different resolution sample texel centers with the same linear repeat as the GPU.
 const coatTexture = (strength: Texture, roughness: Texture): Texture => {
-  const width = Math.max(strength.width, roughness.width)
-  const height = Math.max(strength.height, roughness.height)
+  const { width, height } = packedGrid(strength, roughness)
   const rgba = new Uint8Array(width * height * 4)
   const write = (map: Texture, channel: number) => {
     if (map.width === width && map.height === height) {
@@ -1520,8 +1525,7 @@ export const stage = Effect.fnUntraced(function* (
   })
   // A surface's roughness and metalness maps, read from one picture, its green and its blue: the
   // picture they share, as a glTF material's metallic-roughness texture is, or the one it has, or,
-  // when they're two, one made of the roughness map's green and the metalness map's blue, as wide
-  // and as high as the larger of them.
+  // when they're two, one made of the roughness map's green and the metalness map's blue.
   const paired = new Map<Uint8Array, Map<Uint8Array, number>>()
   const uploadFinish = Effect.fnUntraced(function* (
     roughness: Uint8Array | undefined,
@@ -1534,7 +1538,7 @@ export const stage = Effect.fnUntraced(function* (
     if (green === undefined || blue === undefined) return -1
     const known = paired.get(roughness)?.get(metalness)
     if (known !== undefined) return known
-    const [width, height] = [Math.max(green.width, blue.width), Math.max(green.height, blue.height)]
+    const { width, height } = packedGrid(green, blue)
     // The channel of a picture at this one's pixel, the nearest of its own.
     const read = (picture: Texture, x: number, y: number, channel: number) => {
       const column = Math.min(picture.width - 1, Math.floor(((x + 0.5) * picture.width) / width))

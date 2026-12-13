@@ -431,7 +431,7 @@ it.effect.skipIf(!spaceReady)("composites overlapping panes from the cube face, 
 
 it.effect.skipIf(!spaceReady)("limits the reflection of a small card to the rays that reach it", () =>
   Effect.gen(function* () {
-    const straight: Space.Camera = { position: [0, 0, 4], projection: { kind: "orthographic", height: 4 } }
+    const straight: Space.Camera = { position: [0, 0, 4], projection: { kind: "orthographic", height: 4, near: 0.01 } }
     for (const opacity of [1, 0.8]) {
       const image = yield* drawn(
         world({
@@ -488,6 +488,48 @@ it.effect.skipIf(!spaceReady)("skips unused captures when every child selects th
       things: [{ placements, reflections: "surroundings", things: [{ ...ball(), reflections: "sky" }] }],
     })
     const skyOnly = yield* drawn({ ...world({ things: [] }), things: [{ placements, things: [ball()] }] })
+    expect(near(image, skyOnly)).toBe(true)
+  }).pipe(Effect.provide(services)),
+)
+
+it.effect.skipIf(!spaceReady)("finds a distant off-axis card at the same position across world scales", () =>
+  Effect.gen(function* () {
+    for (const size of [1, 0.0005]) {
+      const image = yield* drawn(
+        world({
+          camera: {
+            position: [0, 0, 4 * size],
+            projection: { kind: "orthographic", height: 4 * size, near: 0.01 * size },
+          },
+          reflections: "surroundings",
+          things: [{ mesh: "wall", scale: size, material: { metalness: 1, roughness: 0.02 } }],
+          around: [
+            {
+              mesh: "wall",
+              position: [0.25 * size, 0, 6 * size],
+              rotation: [0, 180, 0],
+              scale: 0.02 * size,
+              color: "red",
+              material: { unlit: true },
+            },
+          ],
+        }),
+      )
+      expect(redness(image, 104, 64), `scale ${size}`).toBeGreaterThan(60)
+      expect(redness(image, 88, 64), `scale ${size}`).toBeLessThan(5)
+    }
+  }).pipe(Effect.provide(services)),
+)
+
+it.effect.skipIf(!spaceReady)("skips captures for unlit materials even in a reflective group", () =>
+  Effect.gen(function* () {
+    const placements = Array.from({ length: 22 }, (_, i) => ({ position: [i * 2, 0, 0] satisfies Vec3 }))
+    const things = [ball({ unlit: true })]
+    const image = yield* drawn({
+      ...world({ things: [] }),
+      things: [{ placements, reflections: "surroundings", things }],
+    })
+    const skyOnly = yield* drawn({ ...world({ things: [] }), things: [{ placements, things }] })
     expect(near(image, skyOnly)).toBe(true)
   }).pipe(Effect.provide(services)),
 )

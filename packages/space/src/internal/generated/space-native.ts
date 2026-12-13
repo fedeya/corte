@@ -188,6 +188,7 @@ interface Rays {
 }
 
 interface Capture {
+  near: number
   center: [number, number, number]
   hides: [number, number]
 }
