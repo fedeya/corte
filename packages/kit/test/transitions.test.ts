@@ -2,7 +2,7 @@ import { expect, it } from "@effect/vitest"
 import { Effect, Result, Schema } from "effect"
 import type { Component } from "effect/ui"
 import { expectTypeOf } from "vitest"
-import { Assets, Path, Text, Video, VideoUI } from "corte-video"
+import { Assets, Path, Scene, Text, Video, VideoUI } from "corte-video"
 import { Typography } from "corte-video/kit"
 import { services, skia } from "../../../tests/support.ts"
 
@@ -196,6 +196,53 @@ it.effect("mixes changing outlines without brightening their overlap or adding t
       expect(error).toBeLessThanOrEqual(2)
       expect(peak).toBeGreaterThanOrEqual(127)
       expect(peak).toBeLessThanOrEqual(129)
+    }
+  }).pipe(Effect.provide(services)),
+)
+
+it.effect("keeps a gradient across the whole title and follows a change in its width", () =>
+  Effect.gen(function* () {
+    const { loaded, canvas } = yield* skia()
+    const layout = (width: number) =>
+      Result.getOrThrow(Text.layout("HH", { fonts: loaded.fonts, fontSize: 100, width }))
+    const from = layout(200)
+    const gradient = Scene.Paint.Linear({
+      from: { x: 0, y: 0 },
+      to: { x: "100%", y: 0 },
+      stops: [
+        { offset: 0, color: "#000000" },
+        { offset: 1, color: "#FFFFFF" },
+      ],
+    })
+    const shade = (to: Text.Layout, progress: number) =>
+      VideoUI.prerender(
+        Video.view({
+          name: "Gradient",
+          view: (h) =>
+            Typography.Rearrange(h, { from, to, progress, fill: gradient, arc: 0 }).geometry({ align: "center" }),
+        }),
+        {},
+        size,
+      ).pipe(
+        Effect.flatMap(({ scene }) => canvas.rgba(scene)),
+        Effect.map((pixels) => {
+          let total = 0
+          let count = 0
+          for (let i = 0; i < pixels.length; i += 4) {
+            if ((pixels[i + 3] ?? 0) < 250) continue
+            total += pixels[i] ?? 0
+            count++
+          }
+          return total / count
+        }),
+      )
+    for (const to of [layout(200), layout(400)]) {
+      const a = yield* shade(to, 0)
+      const b = yield* shade(to, 1)
+      for (const p of [0.01, 0.5, 0.99]) {
+        const actual = yield* shade(to, p)
+        expect(Math.abs(actual - (a * (1 - p) + b * p))).toBeLessThan(3)
+      }
     }
   }).pipe(Effect.provide(services)),
 )

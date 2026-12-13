@@ -357,30 +357,37 @@ export const Rearrange = <M, R = never>(
     if (matches === undefined) targets.set(c.text, [c])
     else matches.push(c)
   }
-  const draw = (c: Text.Cluster, x: number, y: number, opacity: number) =>
+  // A percentage paint belongs to the whole label, even when only one glyph moves.
+  const draw = (layout: Text.Layout, c: Text.Cluster, x: number, y: number, opacity: number) =>
     h.path
       .source(c.outline)
-      .geometry({ at: { x: 0, y: 0 } })
+      .geometry({ at: { x: 0, y: 0 }, width: layout.width, height: layout.height })
       .style({ fill, opacity, translate: { x, y } })
   const moving = order(from).map((a) => {
     const b = targets.get(a.text)?.pop()
-    if (b === undefined) return draw(a, start.x, start.y - arc * p, 1 - p)
+    if (b === undefined) return draw(from, a, start.x, start.y - arc * p, 1 - p)
     const dx = end.x + b.x - start.x - a.x
     const dy = end.y + b.baseline - start.y - a.baseline
     const lift = Math.sign(dx) * Math.min(arc, Math.abs(dx) / 2) * Math.sin(Math.PI * p)
     const x = start.x + dx * p
     const y = start.y + dy * p - lift
-    if (sameInk(a, b)) return draw(a, x, y, 1)
+    const samePaint =
+      typeof fill === "string" ||
+      (from.width === to.width && from.height === to.height && a.x === b.x && a.baseline === b.baseline)
+    if (samePaint && sameInk(a, b)) return draw(from, a, x, y, 1)
     // Add the two weighted coverages in isolation, then composite the result once.
     return h.layer
       .geometry({ at: { x: 0, y: 0 } })
-      .children(draw(a, x, y, 1 - p), draw(b, x + a.x - b.x, y + a.baseline - b.baseline, p).style({ blend: "plus" }))
+      .children(
+        draw(from, a, x, y, 1 - p),
+        draw(to, b, x + a.x - b.x, y + a.baseline - b.baseline, p).style({ blend: "plus" }),
+      )
   })
   return group.children(
     moving,
     Array.from(targets.values())
       .flat()
-      .map((c) => draw(c, end.x, end.y + arc * (1 - p), p)),
+      .map((c) => draw(to, c, end.x, end.y + arc * (1 - p), p)),
   )
 }
 
