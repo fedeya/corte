@@ -11,22 +11,16 @@ import * as Rasterizer from "@corte/core/Rasterizer"
 import * as Movie from "@corte/core/Movie"
 import * as Still from "@corte/core/internal/still"
 import * as Focus from "../reading/focus.ts"
+import * as Region from "../reading/region.ts"
 import { answer, near, written } from "../terminal/answer.ts"
 import type * as Cards from "../terminal/cards/index.ts"
 import { answering } from "../terminal/report.ts"
 import * as Monitor from "../terminal/monitor.ts"
 import * as Position from "../reading/position.ts"
 import * as CliMeasure from "../measure.ts"
-import { at, namedShot, quality, sourceArgs, stillPath } from "../flags.ts"
+import { at, focus, namedShot, quality, sourceArgs, stillPath } from "../flags.ts"
 import { stillFacts, stillOf } from "../still.ts"
 import { meantAt, prepare, rasterizerFor } from "../film.ts"
-
-const focusViews = Flag.String("focus").pipe(
-  Flag.withDescription(
-    "Crop round the views named, comma separated (Hand,Hose), wherever they are on the frame, scaled up when small",
-  ),
-  Flag.optional,
-)
 
 const measure = Flag.Boolean("measure").pipe(
   Flag.withDescription(
@@ -35,9 +29,18 @@ const measure = Flag.Boolean("measure").pipe(
   Flag.withDefault(false),
 )
 
+// What a crop was made of: the views round which, or the region asked for, and where it landed,
+// as a region `--focus` takes again.
+const focusFacts = (asked: Focus.Focus, { crop, scale }: { readonly crop: Region.Region; readonly scale: number }) => ({
+  ...(asked._tag === "Views" ? { views: asked.names } : {}),
+  crop,
+  region: Region.print(crop),
+  scale,
+})
+
 export const frame = Command.make(
   "frame",
-  { ...sourceArgs, at, shot: namedShot, focus: focusViews, output: stillPath, quality, measure },
+  { ...sourceArgs, at, shot: namedShot, focus, output: stillPath, quality, measure },
   Effect.fn("CLI.frame")(
     function* ({ film, input, nest, at, output, shot: named, focus, quality, measure }) {
       const still = yield* stillOf(output, quality)
@@ -59,8 +62,7 @@ export const frame = Command.make(
       const morphs = layout.flatMap(({ node, morphs }) =>
         (morphs ?? []).map(({ at, ...part }) => ({ node: `${node}.${at}`, ...part })),
       )
-      const names = Option.isSome(focus) ? focus.value.split(",").map((name) => name.trim()) : []
-      const focused = names.length === 0 ? undefined : yield* Focus.focus(whole, views, names, index)
+      const focused = Option.isSome(focus) ? yield* Focus.focus(whole, views, focus.value, index) : undefined
       const picture = focused?.picture ?? whole
       const rendering = yield* Layer.build(
         rasterizerFor(
@@ -107,7 +109,7 @@ export const frame = Command.make(
           ...(batches.length === 0 ? {} : { batches }),
           ...(shapes.length === 0 ? {} : { shapes }),
           ...(morphs.length === 0 ? {} : { morphs }),
-          ...(crop === undefined ? {} : { focus: { views: names, crop, scale } }),
+          ...(focused === undefined || Option.isNone(focus) ? {} : { focus: focusFacts(focus.value, focused) }),
           ...(took === undefined
             ? {}
             : {
@@ -138,10 +140,10 @@ export const frame = Command.make(
             ].join(" · "),
           ),
           ...morphLines,
-          ...(crop === undefined
+          ...(crop === undefined || Option.isNone(focus)
             ? []
             : [
-                `${names.join(", ")}: [${crop.left}, ${crop.top}]–[${crop.right}, ${crop.bottom}] of the frame, ${scale}×`,
+                `${focus.value._tag === "Views" ? `${focus.value.names.join(", ")}: ` : ""}${Region.print(crop)} of the frame, ${scale}×`,
               ]),
           ...(took === undefined
             ? []
@@ -201,6 +203,10 @@ export const frame = Command.make(
     {
       command: "corte frame Film.ts --at 3.05s --focus Hand,Hose --output out/hand.png",
       description: "Where the arm meets its glove, up close",
+    },
+    {
+      command: "corte frame Film.ts --at 2s --focus 560x420+0+340 --output out/screen.png",
+      description: "A part of the frame no view holds, 560 by 420 pixels from x 0 and y 340, at full size",
     },
     {
       command: "corte frame Card.ts --at 0 --output public/og.jpg --quality 80",

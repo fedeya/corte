@@ -434,6 +434,35 @@ describe("corte strip and corte listen on a rendered file", () => {
         const view = new DataView(png.buffer, png.byteOffset, png.byteLength)
         expect([view.getUint32(16), view.getUint32(20)]).toEqual([480 + 16, 270 + 32 + 16])
 
+        // A region of each frame, in the pixels the file is shown at: 40 by 30 is drawn 8 times larger.
+        const part = yield* corte(folder, [
+          "strip",
+          "wide.mkv",
+          "--samples",
+          "1",
+          "--focus",
+          "40x30+1880+1050",
+          "--output",
+          "part.png",
+        ])
+        expect(part.code).toBe(0)
+        const partPng = yield* fs.readFile(`${folder}/part.png`)
+        const partView = new DataView(partPng.buffer, partPng.byteOffset, partPng.byteLength)
+        expect([partView.getUint32(16), partView.getUint32(20)]).toEqual([480 + 16, 360 + 32 + 16])
+        const offFile = yield* corte(folder, ["strip", "wide.mkv", "--focus", "40x30+1920+0", "--output", "off.png"])
+        expect(offFile.answer).toMatchObject({
+          ok: false,
+          code: "region_error",
+          message: expect.stringContaining("off the 1920×1080 frame"),
+        })
+        // A file has pixels, not views.
+        const named = yield* corte(folder, ["strip", "film.mp4", "--focus", "Hand", "--output", "hand.png"])
+        expect(named.answer).toMatchObject({
+          ok: false,
+          code: "film_flag_error",
+          message: expect.stringContaining("--focus Hand is for a film"),
+        })
+
         const shot = yield* corte(folder, ["strip", "film.mp4", "--shot", "Pulse", "--output", "scene.png"])
         expect(shot.code).not.toBe(0)
         expect(shot.answer).toMatchObject({

@@ -9,6 +9,7 @@ import * as GlobalFlag from "effect/cli/GlobalFlag"
 import * as Primitive from "effect/cli/Primitive"
 import * as Movie from "@corte/core/Movie"
 import * as Still from "@corte/core/internal/still"
+import * as Focus from "./reading/focus.ts"
 import * as Position from "./reading/position.ts"
 
 // The flags more than one command takes: the film and its input, when, where to, drawn how.
@@ -105,6 +106,14 @@ export const range = Flag.String("range").pipe(
   Flag.withSchema(Position.RangeText),
   Flag.withDescription(
     "Only start up to end, not counting it (local to --shot): frames, seconds or timecodes, 120:480, 1s:3.5s",
+  ),
+  Flag.optional,
+)
+
+export const focus = Flag.String("focus").pipe(
+  Flag.withSchema(Focus.FocusText),
+  Flag.withDescription(
+    "Crop round the views named, comma separated (Hand,Hose), wherever they are on each frame, or to a region of the frame in its pixels, width x height + x + y (560x420+0+340, 560 wide from x 0 and y 340), scaled up when small",
   ),
   Flag.optional,
 )

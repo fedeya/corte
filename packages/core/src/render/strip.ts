@@ -31,6 +31,14 @@ export interface WriteOptions {
 }
 
 /**
+ * What a sheet draws for each frame chosen, in place of the frame as the film builds it: a part of
+ * it up close, say.
+ *
+ * @category contact sheets
+ */
+export type Picturing<E2> = (frame: FrameIndex) => Effect.Effect<Scene.Frame, E2>
+
+/**
  * How many frames a sheet shows at most.
  *
  * @category contact sheets
@@ -72,53 +80,58 @@ const gutter = 8
  *
  * @category contact sheets
  */
-export const write: <E>(
+export const write: <E, E2 = never>(
   prepared: Prepared<E>,
   options: WriteOptions,
-) => Effect.Effect<Sheet, E | WriteError, FileSystem.FileSystem | Path.Path | Rasterizer> = Effect.fn("Strip.write")(
-  function* <E>(prepared: Prepared<E>, { output, samples = 6, shot, frames, quality }: WriteOptions) {
-    const rasterizer = yield* Rasterizer
-    const { video } = prepared
-    const segment = shot === undefined ? undefined : yield* findShot(prepared, shot)
-    const duration = segment?.durationInFrames ?? video.durationInFrames
-    const picked = frames ?? spread(yield* decodeSamples(samples), duration)
-    const chosen = yield* Effect.forEach(
-      picked,
-      Effect.fnUntraced(function* (local) {
-        const frame = yield* globalFrame(segment, local)
-        if (frame >= video.durationInFrames) {
-          return yield* new FrameError({
-            reason: new FrameOutOfRangeError({ frame, durationInFrames: video.durationInFrames }),
-          })
-        }
-        return frame
-      }),
-    )
+  picturing?: Picturing<E2>,
+) => Effect.Effect<Sheet, E | E2 | WriteError, FileSystem.FileSystem | Path.Path | Rasterizer> = Effect.fn(
+  "Strip.write",
+)(function* <E, E2 = never>(
+  prepared: Prepared<E>,
+  { output, samples = 6, shot, frames, quality }: WriteOptions,
+  picturing?: Picturing<E2>,
+) {
+  const rasterizer = yield* Rasterizer
+  const { video } = prepared
+  const segment = shot === undefined ? undefined : yield* findShot(prepared, shot)
+  const duration = segment?.durationInFrames ?? video.durationInFrames
+  const picked = frames ?? spread(yield* decodeSamples(samples), duration)
+  const chosen = yield* Effect.forEach(
+    picked,
+    Effect.fnUntraced(function* (local) {
+      const frame = yield* globalFrame(segment, local)
+      if (frame >= video.durationInFrames) {
+        return yield* new FrameError({
+          reason: new FrameOutOfRangeError({ frame, durationInFrames: video.durationInFrames }),
+        })
+      }
+      return frame
+    }),
+  )
 
-    const canvas = yield* rasterizer.prepare(prepared.assets)
-    const pictures = yield* Effect.forEach(
-      chosen,
-      Effect.fnUntraced(function* (frame) {
-        const png = yield* canvas
-          .png(yield* prepared.sceneAt(frame))
-          .pipe(
-            Effect.catchTag(["TextWithoutFontError", "FrameLayoutError"], (error) => Effect.fail(error.inFrame(frame))),
-          )
-        const active = segment ?? shotAt(prepared.shots, frame)
-        const label = active === undefined ? `Frame ${frame}` : `${active.key} / ${frame - active.startFrame}`
-        const picture: Picture = {
-          png,
-          width: video.width,
-          height: video.height,
-          label: `${label}  ·  ${(frame / video.fps).toFixed(2)}s`,
-        }
-        return picture
-      }),
-    )
-    return yield* lay(pictures, { output, quality, assets: prepared.assets })
-  },
-  Effect.scoped,
-)
+  const canvas = yield* rasterizer.prepare(prepared.assets)
+  const pictures = yield* Effect.forEach(
+    chosen,
+    Effect.fnUntraced(function* (frame) {
+      const shown = yield* (picturing ?? prepared.sceneAt)(frame)
+      const png = yield* canvas
+        .png(shown)
+        .pipe(
+          Effect.catchTag(["TextWithoutFontError", "FrameLayoutError"], (error) => Effect.fail(error.inFrame(frame))),
+        )
+      const active = segment ?? shotAt(prepared.shots, frame)
+      const label = active === undefined ? `Frame ${frame}` : `${active.key} / ${frame - active.startFrame}`
+      const picture: Picture = {
+        png,
+        width: shown.width,
+        height: shown.height,
+        label: `${label}  ·  ${(frame / video.fps).toFixed(2)}s`,
+      }
+      return picture
+    }),
+  )
+  return yield* lay(pictures, { output, quality, assets: prepared.assets })
+}, Effect.scoped)
 
 /**
  * A picture a contact sheet lays out: a PNG, and the line under it.
@@ -134,8 +147,8 @@ export interface Picture {
 
 /**
  * Lays pictures out as a labeled contact sheet and writes it to `output`, in the format its
- * extension names: a film's frames, as `write` draws them, or a rendered file's. Each keeps
- * the first picture's shape. The labels are set in the default font of `assets`; without one, the
+ * extension names: a film's frames, as `write` draws them, or a rendered file's. Tiles take the
+ * first picture's shape, and each picture keeps its own inside its tile. The labels are set in the default font of `assets`; without one, the
  * pictures go unlabeled.
  *
  * @category contact sheets
@@ -166,10 +179,22 @@ export const lay: (
     const id = Scene.AssetId.make(`picture-${i}`)
     const x = gutter + (i % columns) * (pictureWidth + gutter)
     const y = gutter + Math.floor(i / columns) * (pictureHeight + labelHeight + gutter)
+    // A crop that follows a view across frames changes shape: it's fitted in its tile, not stretched.
+    const fit = Math.min(pictureWidth / width, pictureHeight / height)
+    const shownWidth = Math.round(width * fit)
+    const shownHeight = Math.round(height * fit)
     const node = Scene.Group({
       children: [
         Scene.Rect({ at: { x, y }, width: pictureWidth, height: pictureHeight, fill: "#000000" }),
-        Scene.Image({ asset: id, at: { x, y }, width: pictureWidth, height: pictureHeight }),
+        Scene.Image({
+          asset: id,
+          at: {
+            x: x + Math.floor((pictureWidth - shownWidth) / 2),
+            y: y + Math.floor((pictureHeight - shownHeight) / 2),
+          },
+          width: shownWidth,
+          height: shownHeight,
+        }),
         ...(assets.fonts.defaultFamily === undefined
           ? []
           : [

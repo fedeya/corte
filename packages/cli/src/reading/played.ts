@@ -197,11 +197,17 @@ export const picture = Effect.fn("Played.picture")(function* (
 /**
  * The frames at `indices`, by their place in the file, at `size`, as straight RGBA: in the order
  * asked for, a frame asked for twice given twice. The file is decoded once, up to the last of them.
+ * With `crop`, only that part of each frame, in the pixels of the frame as it's shown (`shown`, an
+ * anamorphic file's stretched), scaled to `size`; a crop scaled up keeps its pixels square and sharp.
  */
 export const stills = Effect.fn("Played.stills")(function* (
   file: string,
   indices: ReadonlyArray<number>,
   size: { readonly width: number; readonly height: number },
+  crop?: {
+    readonly shown: { readonly width: number; readonly height: number }
+    readonly region: { readonly left: number; readonly top: number; readonly right: number; readonly bottom: number }
+  },
 ) {
   const wanted = [...new Set(indices)].sort((one, other) => one - other)
   const bytes = size.width * size.height * 4
@@ -214,7 +220,16 @@ export const stills = Effect.fn("Played.stills")(function* (
       "-map",
       "0:v:0",
       "-vf",
-      `select='${wanted.map((index) => `eq(n\\,${index})`).join("+")}',scale=${size.width}:${size.height}`,
+      [
+        `select='${wanted.map((index) => `eq(n\\,${index})`).join("+")}'`,
+        ...(crop === undefined
+          ? [`scale=${size.width}:${size.height}`]
+          : [
+              `scale=${crop.shown.width}:${crop.shown.height}`,
+              `crop=${crop.region.right - crop.region.left}:${crop.region.bottom - crop.region.top}:${crop.region.left}:${crop.region.top}`,
+              `scale=${size.width}:${size.height}${size.width > crop.region.right - crop.region.left ? ":flags=neighbor" : ""}`,
+            ]),
+      ].join(","),
       "-fps_mode",
       "passthrough",
       "-frames:v",
