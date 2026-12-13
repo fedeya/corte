@@ -7,7 +7,37 @@ import { category, inspectSource } from "../benchmarks/authoring/compiler.ts"
 import { assess, scenarios, type Task } from "../benchmarks/authoring/tasks.ts"
 import { services } from "./support.ts"
 
-const inspect = (code: string) => inspectSource("layout", ts.createSourceFile("Film.ts", code, ts.ScriptTarget.Latest))
+const inspect = (code: string, task: Task = "layout") => {
+  const file = ts.createSourceFile("Film.ts", code, ts.ScriptTarget.Latest, true)
+  const options = { noLib: true, noResolve: true }
+  const host = ts.createCompilerHost(options)
+  host.getSourceFile = () => file
+  const program = ts.createProgram([file.fileName], options, host)
+  return inspectSource(task, file, program.getTypeChecker())
+}
+
+it("counts named corte exports when used directly, aliased or as shorthand values", () => {
+  const source = `import { entry as movie } from "corte-video/Film"
+    import { Time } from "corte-video/Video"
+    movie({ reads: { time: Time }, view: h => h.props.red })`
+  expect(inspect(source, "views").missing).toEqual([])
+  expect(
+    inspect(source.replace("{ Time }", "{ Time as Clock }").replace("time: Time", "Clock"), "views").missing,
+  ).toEqual([])
+})
+
+it("ignores unused, shadowed, type-only and unrelated imports", () => {
+  const source = `import { Time as Clock } from "corte-video/Video"
+    Film.entry({ view: h => h.props.red })`
+  for (const code of [
+    source,
+    source + "\nfunction read(Clock: number) { return Clock }",
+    source + "\ntype T = typeof Clock",
+    source.replace("corte-video/Video", "other") + "\nvoid Clock",
+  ]) {
+    expect(inspect(code, "views").missing).toEqual(["Time"])
+  }
+})
 
 it("distinguishes type escapes from words in strings, comments and import aliases", () => {
   expect(

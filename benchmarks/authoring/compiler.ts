@@ -12,7 +12,23 @@ export const category = (code: number, message: string) => {
   return "other"
 }
 
-export const inspectSource = (task: Task, file: ts.SourceFile) => {
+// A named import counts at its use site. The binding distinguishes an alias from a
+// parameter of the same name and a shorthand property's value from its key.
+const importedMember = (node: ts.Identifier, checker: ts.TypeChecker) => {
+  if (ts.isImportSpecifier(node.parent)) return
+  const symbol = ts.isShorthandPropertyAssignment(node.parent)
+    ? checker.getShorthandAssignmentValueSymbol(node.parent)
+    : checker.getSymbolAtLocation(node)
+  const specifier = symbol?.declarations?.find(ts.isImportSpecifier)
+  if (!specifier || ts.isTypeOnlyImportOrExportDeclaration(specifier) || ts.findAncestor(node, ts.isTypeNode)) return
+  const source = specifier.parent.parent.parent.moduleSpecifier
+  if (ts.isStringLiteral(source) && (source.text === "corte-video" || source.text.startsWith("corte-video/"))) {
+    return (specifier.propertyName ?? specifier.name).text
+  }
+  return undefined
+}
+
+export const inspectSource = (task: Task, file: ts.SourceFile, checker: ts.TypeChecker) => {
   const escapes: Array<{ kind: string; line: number }> = []
   const members = new Set<string>()
   const units = new Set<string>()
@@ -23,6 +39,10 @@ export const inspectSource = (task: Task, file: ts.SourceFile) => {
     if (node.kind === ts.SyntaxKind.AnyKeyword) flag("any", node.getStart(file))
     if (ts.isAsExpression(node) || ts.isTypeAssertionExpression(node)) flag("cast", node.getStart(file))
     if (ts.isNonNullExpression(node)) flag("non-null", node.getStart(file))
+    if (ts.isIdentifier(node)) {
+      const member = importedMember(node, checker)
+      if (member !== undefined) members.add(member)
+    }
     if (ts.isPropertyAccessExpression(node)) members.add(node.name.text)
     if (ts.isBindingElement(node) && ts.isObjectBindingPattern(node.parent)) {
       members.add((node.propertyName ?? node.name).getText(file))
@@ -82,5 +102,5 @@ export const compile = (task: Task, filename: string) => {
       column: site && site.character + 1,
     }
   })
-  return { diagnostics, ...inspectSource(task, file) }
+  return { diagnostics, ...inspectSource(task, file, program.getTypeChecker()) }
 }
