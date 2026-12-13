@@ -2,6 +2,8 @@ import { build } from "@corte/geometry/internal/build"
 import { checkColumns, describeShader } from "./attributes.ts"
 import { drawnPixelated } from "./resources.ts"
 import { bindingOf, runsOf, materialOver, finishOf } from "./surfaces.ts"
+import * as M from "./math.ts"
+import * as V from "@corte/runtime/Vector"
 import * as Groups from "./groups.ts"
 import * as Schema from "effect/Schema"
 import * as Result from "effect/Result"
@@ -88,6 +90,19 @@ const inspectSurfaces = (
   return surfaces
 }
 
+// The added width is the image-plane velocity at the depth of the sprite,
+// before lens scaling. Match the derivative used by face_camera in scene.wgsl.
+const projected = (view: M.View, position: Space.Vec3, travel: Space.Vec3) => {
+  const ray = V.subtract(position, view.eye)
+  const depth = V.dot(ray, view.forward)
+  const rate = view.perspective && Math.abs(depth) > 1e-6 ? V.dot(travel, view.forward) / depth : 0
+  const length = Math.hypot(
+    V.dot(travel, view.right) - rate * V.dot(ray, view.right),
+    V.dot(travel, view.up) - rate * V.dot(ray, view.up),
+  )
+  return length > 1e-6 ? length : 0
+}
+
 export const inspectWorld =
   (world: World<string, string>): InspectWorld =>
   (inputs, models) => {
@@ -133,6 +148,15 @@ export const inspectWorld =
       if (Result.isFailure(lights)) poseIssues.push(lights.failure)
       else importedLights = lights.success
     }
+    const views: Array<{
+      view: M.View
+      pass?: string
+      excluded: ReadonlyArray<string>
+      omitted?: ReadonlySet<number>
+    }> = []
+    const main = world.camera.mesh === undefined ? world.camera : importedCamera
+    if (main) views.push({ view: M.viewOf(main, 1), excluded: [] })
+    const measure: Array<() => void> = []
     const visit = (
       things: World["things"],
       path: string,
@@ -140,6 +164,7 @@ export const inspectWorld =
       visible: number,
       placements: Pass.Path,
       instanceCount = 1,
+      moving = false,
     ) => {
       things.forEach((thing, index) => {
         const at = `${path}[${index}]`
@@ -172,6 +197,7 @@ export const inspectWorld =
               }
             }
           }
+          let reader: number | undefined
           if (visible > 0) {
             for (const surface of inspectSurfaces(thing, mesh, nodes, at, visible, optics)) {
               const { call, layer } = bindingOf(thing, surface)
@@ -198,6 +224,7 @@ export const inspectWorld =
                   ...(surface === undefined ? {} : { surface }),
                 })
                 if (call.passes) {
+                  if (surface === undefined) reader = shaders.length
                   const here = surface === undefined ? at : at + ".materials." + surface
                   Pass.forReader(call, thing, mesh, placements, here, (plane) => {
                     graph.bind(call, shaders.length, layer, here, plane)
@@ -213,9 +240,33 @@ export const inspectWorld =
               case "ribbon":
                 shapes.push({ ...common, kind: shape.kind, points: shape.points.length })
                 break
-              case "sprite":
-                shapes.push({ ...common, kind: shape.kind, shape: shape.shape ?? "rectangle" })
+              case "sprite": {
+                const summary = { ...common, kind: shape.kind, shape: shape.shape ?? "rectangle" }
+                const index = shapes.push(summary) - 1
+                if (moving && visible > 0) {
+                  measure.push(() => {
+                    const layer = thing.material?.layer
+                    const ranges = views.flatMap(({ view, pass, excluded, omitted }) =>
+                      (layer && excluded.includes(layer)) || (reader !== undefined && omitted?.has(reader))
+                        ? []
+                        : [{ view, ...(pass !== undefined ? { pass } : {}), min: Infinity, max: 0, count: 0 }],
+                    )
+                    placements((matrix, paint) => {
+                      if (!paint.travel) return
+                      const center = M.point(matrix, thing.position ?? [0, 0, 0])
+                      for (const range of ranges) {
+                        const length = projected(range.view, center, paint.travel)
+                        range.count++
+                        range.min = Math.min(range.min, length)
+                        range.max = Math.max(range.max, length)
+                      }
+                    })
+                    const travel = ranges.flatMap(({ view: _, ...range }) => (range.count > 0 ? [range] : []))
+                    if (travel.length) shapes[index] = { ...summary, travel }
+                  })
+                }
                 break
+              }
               case "text":
                 shapes.push({ ...common, kind: shape.kind, text: shape.text, font: shape.font })
                 break
@@ -226,6 +277,7 @@ export const inspectWorld =
           return
         }
         // Batch totals describe the authored repetitions. Only visible copies bind shaders.
+        const hasTravel = moving || !!thing.placements?.some((row) => row.spriteTravel !== undefined)
         const copies = parent * (thing.placements?.length ?? 1)
         if ("things" in thing) {
           if (thing.placements !== undefined) batches.push({ at, copies })
@@ -236,6 +288,7 @@ export const inspectWorld =
             visible * Groups.visibleCopies(thing),
             Pass.under(placements, thing),
             thing.placements?.length ?? instanceCount,
+            hasTravel,
           )
         } else {
           const counts = variantCounts(thing.placements, parent)
@@ -249,6 +302,7 @@ export const inspectWorld =
               visible * (active.get(name) ?? 0),
               Pass.under(placements, thing, name),
               thing.placements.length,
+              hasTravel,
             ),
           )
         }
@@ -267,7 +321,8 @@ export const inspectWorld =
         const planned = graph.order()
         if (Result.isFailure(planned)) poseIssues.push(planned.failure)
         else {
-          for (const { pass, readers, outputs } of planned.success) {
+          for (const node of planned.success) {
+            const { pass, readers, outputs } = node
             const camera = cameraFor(
               pass.camera ?? world.camera,
               models ?? (() => undefined),
@@ -277,7 +332,9 @@ export const inspectWorld =
               poseIssues.push(camera.failure)
               continue
             }
-            const { mirrored, eye, forward } = Pass.viewpoint(pass, camera.success, 1)
+            const view = Pass.viewpoint(pass, camera.success, 1)
+            views.push({ view, pass: pass.name, excluded: pass.exclude, omitted: new Set(graph.omitted(node)) })
+            const { mirrored, eye, forward } = view
             passes.push({
               name: pass.name,
               outputs: Array.from(outputs.keys()),
@@ -290,6 +347,7 @@ export const inspectWorld =
           }
         }
       }
+      for (const run of measure) run()
     } catch (error) {
       if (!isInvalidPart(error)) throw error
       poseIssues.push(error)

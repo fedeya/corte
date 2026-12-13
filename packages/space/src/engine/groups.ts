@@ -8,6 +8,7 @@ export interface Modulation {
   /** Row of the nearest batch, before visibility, variant selection or camera sorting. */
   readonly row: number
   readonly roll: number
+  readonly travel?: Vec
   readonly tint: Vec
   readonly opacity: number
 }
@@ -33,9 +34,12 @@ export const visibleVariants = (rows: ReadonlyArray<Instance<string>>) => {
   return counts
 }
 
-const modulate = (parent: Modulation, copy: typeof Instance.Type, row: number): Modulation => {
+const modulate = (parent: Modulation, copy: typeof Instance.Type, row: number, base: M.Affine): Modulation => {
+  // Travel is in the batch frame, independent of the size of the picture.
+  const travel = copy.spriteTravel ? M.direction(base, copy.spriteTravel) : parent.travel
   return {
     row,
+    ...(travel && { travel }),
     roll: parent.roll + (copy.spriteRoll ?? 0),
     tint: copy.tint === undefined ? parent.tint : tinted(parent.tint, M.linear(copy.tint)),
     opacity: parent.opacity * coverage(copy),
@@ -66,7 +70,7 @@ export const visitGroup = (
   if (group.placements === undefined) return visit(base, paint)
   let row = 0
   for (const copy of group.placements) {
-    const next = modulate(paint, copy, row++)
+    const next = modulate(paint, copy, row++, base)
     if (next.opacity > 0) visit(M.placeIn(base, copy), next, copy.variant)
   }
 }

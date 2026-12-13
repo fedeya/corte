@@ -257,10 +257,10 @@ import each symbol from the package that implements it.
 
 ## Where to take new work
 
-- **Particles.** In the [trail](examples/features/Particles.ts), `Animation.emit` tells
-  the view which births are still alive. It knows nothing about space. A particle library
-  can combine those lifetimes with `Points.along` and a force to place each spark. Kit can
-  choose the colors and glow. The film picks the path and when the trail starts.
+- **Particles.** `Animation.emit` gives the view live births. Space samples
+  [launches and trajectories](packages/space/src/particles.ts) and projects each sprite's
+  travel per camera. The [wheel spray](examples/6.3-astra/Spray.ts) chooses the emitters
+  and paints the drops. Reusable looks belong in Kit.
 - **Providers.** Add a new voice provider in Speech using `Speech.Voice.Implementation`.
   Keep integrations with their respective disciplines.
 

@@ -12,7 +12,7 @@ The same pressure curve rotates the key and places the fingertip one pad radius 
 
 ## Rain at one-sixth speed
 
-The coupe stays near the origin while the road, lights and competitors move. [Car.ts](../Car.ts) builds panels from cross sections and integrates the wheel spokes over the exposure. [Spray.ts](../Spray.ts) uses `Animation.emit` for rain, sheets of water leaving the tires and trailing mist. Each drop moves in world space; its streak faces the camera.
+The coupe stays near the origin while the road, lights and competitors move. [Car.ts](../Car.ts) builds panels from cross sections and integrates the wheel spokes over the exposure. [Spray.ts](../Spray.ts) uses `Animation.emit` for rain, sheets of water leaving the tires and trailing mist. `Space.particles` uses the wheel pose at birth and keeps the drop in flight until it reaches the ground. `Space.streak` projects the same motion for the camera and the wet road's reflection.
 
 [Slow.ts](../Slow.ts) samples the same trajectories at fractional frames. It continues the shot past the piano cut, so you can see drops that never appear in the main edit. [Turntable.ts](../Turntable.ts) uses a clean orbit to inspect the body without spray or the custom lens passes.
 

@@ -28,7 +28,17 @@ export interface Count {
 }
 export type ShapeSummary = { readonly at: string; readonly copies: number } & (
   | { readonly kind: "ribbon"; readonly points: number }
-  | { readonly kind: "sprite"; readonly shape: "circle" | "rectangle" }
+  | {
+      readonly kind: "sprite"
+      readonly shape: "circle" | "rectangle"
+      /** Added sprite width in scene units at center depth, before clipping. Omitted pass means the main view. */
+      readonly travel?: ReadonlyArray<{
+        readonly pass?: string
+        readonly count: number
+        readonly min: number
+        readonly max: number
+      }>
+    }
   | { readonly kind: "text"; readonly text: string; readonly font: string }
   | { readonly kind: Exclude<Space.Shape["kind"], "ribbon" | "sprite" | "text"> }
 )

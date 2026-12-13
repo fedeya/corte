@@ -569,6 +569,9 @@ const prepare = (
       const relief = normalMap ?? piece.normalMap
       const depth = normalMap === undefined ? material?.normalScale : outer?.normalScale
       const tilt = relief < 0 || material?.unlit === true ? 0 : Math.max(-1000, Math.min(1000, depth ?? 1))
+      // Unskinned sprite rows address a vec4 in the palette, four per matrix.
+      // Allocate the next matrix only as needed. Other templates can interleave.
+      let travelSlot = 0
       return (placement: M.Affine, basis: ReturnType<typeof M.normalsOf>, paint: Groups.Modulation) => {
         const shader = typeof binding === "number" ? binding : binding()
         const matrix = transform === undefined ? placement : M.compose(placement, transform)
@@ -615,6 +618,17 @@ const prepare = (
             0,
           )
         }
+        let sample = ribbon?.base ?? base
+        if (sprite && paint.travel) {
+          if (travelSlot % 4 === 0) {
+            travelSlot = frame.palette.length / 4
+            frame.palette.push(0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0)
+          }
+          sample = travelSlot++
+          frame.palette[sample * 4] = paint.travel[0]
+          frame.palette[sample * 4 + 1] = paint.travel[1]
+          frame.palette[sample * 4 + 2] = paint.travel[2]
+        }
         const casts = !facesCamera && (thing.shadow ?? (!blends && transmission === 0 && opacity >= 0.5))
         frame.place(
           {
@@ -646,7 +660,7 @@ const prepare = (
             // A surface that glows in a color of its own glows in it at 1 unless something says.
             emission: material?.emission ?? (piece.glows ? 1 : 0),
             toon: material?.toon ?? 0,
-            skin: ribbon?.base ?? base,
+            skin: sample,
             relief: tilt,
             optics,
             unlit: mode,
