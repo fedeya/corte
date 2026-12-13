@@ -10,6 +10,19 @@ the same reason, they suit agents: a view is a pure function of its inputs, and 
 what a film needs are in the types, so the type checker tells an agent what it got wrong before a
 render does.
 
+## Making a film with corte
+
+When the user asks for a film or an edit, follow the [corte skill](skills/corte/SKILL.md).
+Start from the brief and any references the user supplied. Look up material the film needs,
+such as footage or facts about its subject. Skip comparisons with other video tools unless
+the user asks for one.
+
+Use the skill's film checks, inspect the rendered frames and deliver the video and editable
+source locally. This applies even when the film lives in `examples/`. Skip the workspace test
+suite for a film alone. Commit, push or open a pull request only if the user asks.
+
+## Working on corte
+
 This is a Bun workspace. tsdown bundles thirteen private packages into `packages/corte` —
 Runtime, Shapes, Core, Assets, Audio, Effects, Geometry, Motion, Rigging, Speech, editable recipes (Kit), the command (CLI) and the
 Skia renderer. Their workspace names are `@corte/core`, `@corte/effects` and so on.
@@ -108,17 +121,18 @@ that had to be pushed twice, and review loops that didn't end.
   own for what corte should do, a number found by eye), list each one when you hand it over, with
   what corte should have offered instead, and treat it as the previous rule says. Don't wait to
   be asked what corte made hard.
-- **Look outside first.** Before designing an API, a command or anything visual, look at what
-  Remotion, HyperFrames, fframes and the field's references do, and say what you found. They tell
-  you what corte needs, not how its API looks: [DESIGN.md](DESIGN.md), principle 7.
+- **Look outside first.** When designing a corte API, command, interface or rendering capability,
+  look at what Remotion, HyperFrames, fframes and the field's references do, and say what you
+  found. Use those comparisons to identify what corte needs. Follow [DESIGN.md](DESIGN.md),
+  principle 7, for the shape of the API.
 - **Report in plain words.** Write in the user's language. Don't use names the user hasn't seen,
   such as an option's letter, a step's number or an internal term: say what each thing does. Give
   each option for an API a few lines of the code a film would write.
-- **Don't end a turn on a question whose answer is yes.** When a change is done and its checks
-  pass, open its pull request. When the user has asked for it to be merged, take it to `main` with
-  the [ship](.agents/skills/ship/SKILL.md) skill, which also bounds how many rounds of Codex
-  review a pull request gets. Ask only for what is the user's to decide: taste, scope, names users
-  will type, and breaking something the user made.
+- **Don't end a turn on a question whose answer is yes.** When the user asks for a change to
+  corte itself, open its pull request once the checks pass. When the user has asked for it to be
+  merged, take it to `main` with the [ship](.agents/skills/ship/SKILL.md) skill, which also
+  bounds how many rounds of Codex review a pull request gets. Ask only for what is the user's
+  to decide, such as taste, scope, names users will type, and breaking something the user made.
 - **One task per session.** A session works on one issue or pull request. Once it merges, the next
   task starts fresh, with what it needs written in the issue or the pull request.
 

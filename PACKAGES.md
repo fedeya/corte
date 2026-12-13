@@ -159,8 +159,9 @@ import each symbol from the package that implements it.
   The [mesh loader](packages/assets/src/mesh-files.ts) selects the [OBJ](packages/assets/src/obj.ts)
   or [glTF and GLB](packages/assets/src/gltf.ts) reader by extension. It resolves companion files and
   fits the result to the requested size. The glTF reader loads Draco and Meshopt only when declared.
-  Space uses the [file declarations and errors](packages/assets/src/meshes.ts) and wraps read failures
-  in `SpaceError`. It poses and draws the resulting mesh. Import and posing share
+  [`Assets.model`](packages/assets/src/meshes.ts) declares an `Assets.ModelFile` for `h.mesh` and `h.scene`.
+  `Space.read` returns the geometry and scene, wrapping read failures in `SpaceError`.
+  Space poses and draws the resulting mesh. Import and posing share
   [normal generation, tangent checks and morph blending](packages/assets/src/mesh-geometry.ts).
   Run `bun run google-fonts` from the root or `packages/assets` to
   [generate](packages/assets/scripts/google-fonts.ts) the

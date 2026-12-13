@@ -45,7 +45,7 @@ Two limits shape every file you bring in:
 **Blender headless** makes and converts models from a Python script:
 `blender -b --factory-startup -P make.py -- out.glb`. The factory scene starts with a cube, a
 camera and a light: delete them first or they land in the file. Its exports are Y-up and load
-in `Space.file` as they are. Tested with Blender 5.3:
+in `Assets.model` as they are. Tested with Blender 5.3:
 
 ```python
 import sys, bpy

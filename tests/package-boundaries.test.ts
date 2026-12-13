@@ -91,6 +91,7 @@ it("shares implementations between direct imports and the published namespaces",
   sameMembers(Corte.ElevenLabs, ElevenLabs)
   sameMembers(Corte.Transition, Transition)
   expect(VectorPath).not.toHaveProperty("Drawing")
+  expect(Space).not.toHaveProperty("file")
   expect(Space).not.toHaveProperty("Plane")
   for (const name of ["Dither", "Grain", "Posterize", "GradientMap", "Displace", "Holes"] as const) {
     expect(Filters[name]).toBe(Corte.Filters[name])
@@ -459,8 +460,8 @@ it.effect("loads only the mesh format in use and keeps uncompressed models indep
         `
       import { Effect } from "effect"
       import * as BunServices from "@effect/platform-bun/BunServices"
-      import { file, readMesh } from "./packages/assets/src/meshes.ts"
-      await Effect.runPromise(readMesh(file(process.argv[1])).pipe(Effect.provide(BunServices.layer)))
+      import { model, readMesh } from "./packages/assets/src/meshes.ts"
+      await Effect.runPromise(readMesh(model(process.argv[1])).pipe(Effect.provide(BunServices.layer)))
     `,
         [path],
       )

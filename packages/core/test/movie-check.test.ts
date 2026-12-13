@@ -1,6 +1,6 @@
 import { expect, it } from "@effect/vitest"
 import { Cause, Effect } from "effect"
-import { Film, Movie, Video } from "corte-video"
+import { Film, Movie, Scene, Video } from "corte-video"
 import * as Direct from "corte-video/Movie"
 import { Inter, services, skiaOver } from "../../../tests/support.ts"
 
@@ -38,6 +38,42 @@ const prepare = Film.prepare(
         yield* Film.shot(Card, Effect.sleep("1 second"))
       }),
   }),
+)
+
+it.effect("reports each asset once per frame, including textures and the contents of a nested picture", () =>
+  Effect.gen(function* () {
+    const prepared = yield* prepare
+    const size = { width: 12, height: 12 }
+    const image = (name: string) => Scene.Image({ asset: Scene.AssetId.make(name), ...size })
+    const root = Scene.Group({
+      fill: Scene.Paint.Pattern({ ...size, children: [image("tile")] }),
+      mask: [image("mask")],
+      children: [
+        Scene.Instances({
+          inputs: [{ name: "badge", children: [image("badge")] }],
+          placements: [{ x: 6, y: 6, variant: "badge" }],
+        }),
+        Scene.Pixels({ source: "screen", inputs: [{ name: "map", ...size, children: [image("map")] }] }),
+        Scene.Group({
+          nestedPicture: { ...size, fit: "fill", reference: { asset: Scene.AssetId.make("inset"), time: 0 } },
+          children: [Scene.Video({ asset: Scene.AssetId.make("clip"), time: 0 }), image("tile")],
+        }),
+      ],
+    })
+    const scene = Scene.Frame({ width: 240, height: 120, root })
+    const report = yield* Movie.check(
+      { ...prepared, sceneAt: () => Effect.succeed(scene) },
+      { span: { startFrame: 0, durationInFrames: 2 } },
+    )
+    expect(report.errors.flatMap((e) => (e.code === "undeclared_asset" ? [[e.kind, e.key, e.frames]] : []))).toEqual([
+      ["image", "tile", 2],
+      ["image", "mask", 2],
+      ["image", "badge", 2],
+      ["source", "screen", 2],
+      ["image", "map", 2],
+      ["video", "clip", 2],
+    ])
+  }).pipe(Effect.provide(services)),
 )
 
 it.effect("groups repeated errors across gaps and keeps checking after a frame fails", () =>

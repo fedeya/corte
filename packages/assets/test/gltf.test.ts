@@ -5,7 +5,7 @@ import { EXTMeshoptCompression, KHRDracoMeshCompression } from "@gltf-transform/
 import { createEncoderModule } from "draco3dgltf"
 import { Effect, FileSystem, Path } from "effect"
 import { MeshoptEncoder } from "meshoptimizer"
-import { Space } from "corte-video"
+import { Assets, Space } from "corte-video"
 import { services } from "../../../tests/support.ts"
 import { square } from "../../../tests/fixtures/gltf.ts"
 
@@ -132,12 +132,12 @@ it.effect("reads a glTF's pictures from files beside it", () =>
       yield* fs.writeFile(path.join(directory, name), bytes)
     }
     yield* fs.writeFileString(path.join(directory, "square.gltf"), JSON.stringify(written.json))
-    const mesh = yield* Space.read(Space.file(path.join(directory, "square.gltf")))
+    const mesh = yield* Space.read(Assets.model(path.join(directory, "square.gltf")))
     expect(Array.from(mesh.surfaces?.[0]?.image ?? [])).toEqual(Array.from(picture))
 
     // A picture it names that isn't there says which file it couldn't read.
     yield* fs.remove(path.join(directory, "paint.png"))
-    const missing = yield* Effect.flip(Space.read(Space.file(path.join(directory, "square.gltf"))))
+    const missing = yield* Effect.flip(Space.read(Assets.model(path.join(directory, "square.gltf"))))
     expect(missing.reason).toMatchObject({ _tag: "MeshUnreadableError", path: path.join(directory, "paint.png") })
   }).pipe(Effect.scoped, Effect.provide(services)),
 )

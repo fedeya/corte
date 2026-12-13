@@ -2,6 +2,7 @@ import { expect, it } from "@effect/vitest"
 import { Effect, Schema } from "effect"
 import { Filters, Scene, Video, VideoUI } from "corte-video"
 import { skia, services } from "../../../tests/support.ts"
+import * as Traversal from "../src/scene/traversal.ts"
 
 const describe = Scene.Node.match({
   Group: ({ children }) => `a group of ${children.length}`,
@@ -29,6 +30,33 @@ const root = Scene.Group({
     Scene.Video({ at: { x: 0, y: 0 }, asset: Scene.AssetId.make("clip"), width: 10, height: 10, time: 1.5 }),
     Scene.Pixels({ at: { x: 0, y: 0 }, source: "noise", width: 10, height: 10 }),
   ],
+})
+
+it("visits shared drawings in each scope and skips the paint of an excluded shot", () => {
+  const shared = Scene.Rect({ id: "shared" })
+  const fill = Scene.Paint.Pattern({ width: 8, height: 8, children: [shared] })
+  const shot = Scene.Group({ id: "shot", fill, children: [shared] })
+  const nested = Scene.Group({ id: "nest", fill, children: [shared] })
+  const card = Scene.Group({ children: [shared] })
+  const tree = Scene.Group({ children: [shot, nested, card, shared] })
+  const seen: Array<readonly [number, Scene.Node]> = []
+  Traversal.walk(
+    tree,
+    0,
+    (node, level) => {
+      seen.push([level, node])
+      return node === nested ? undefined : level + 1
+    },
+    new Set([shot]),
+  )
+  expect(seen).toEqual([
+    [0, tree],
+    [1, shared],
+    [1, nested],
+    [1, card],
+    [2, shared],
+    [1, shared],
+  ])
 })
 
 it("builds each node with its tag, its fields side by side", () => {

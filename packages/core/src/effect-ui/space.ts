@@ -18,7 +18,7 @@ import type { DrawnInput, NonText, SizedTexture } from "./elements.ts"
 import type { Provided } from "./shared.ts"
 import type { ViewReads } from "./vocabulary.ts"
 import { stateless } from "./stateless.ts"
-import type { ImageFile } from "../assets/assets.ts"
+import type { ImageFile, ModelFile } from "../assets/assets.ts"
 import * as Pass from "../space/pass.ts"
 import * as Shader from "../space/shader.ts"
 import { Resource, picture, model, sky, type Sampling } from "../space/resources.ts"
@@ -263,7 +263,7 @@ interface Animated {
   /** Apply the supplied animation and node edits as a single reusable value. */
   pose<const P extends Space.Pose>(value: CheckedPose<P>): this
 }
-interface Model<M extends Space.Mesh | Space.MeshFile, A = Empty, S = Empty>
+interface Model<M extends Space.Mesh | ModelFile, A = Empty, S = Empty>
   extends
     Animated,
     Entry<Uses<A> | Uses<Values<S>>, "node", Reads<A> | Reads<Values<S>>, Timed<Reads<A> | Reads<Values<S>>>>,
@@ -355,9 +355,9 @@ export interface Tags {
   readonly tube: Figure<"tube">
   readonly sweep: Figure<"sweep">
   readonly text: Lettering
-  readonly mesh: <M extends Space.Mesh | Space.MeshFile>(value: M) => Model<M>
+  readonly mesh: <M extends Space.Mesh | ModelFile>(value: M) => Model<M>
   /** A glTF scene. Draw its surfaces as a child, select a camera, or place its lights independently. */
-  readonly scene: (value: Space.Mesh | Space.MeshFile) => Studio
+  readonly scene: (value: Space.Mesh | ModelFile) => Studio
   readonly pointLight: Light<{ position: Space.Vec3; style: Point }>
   readonly spotLight: Light<{ position: Space.Vec3; target: Target; style: Spot }>
   readonly world: { camera(value: Lens): World }
@@ -691,7 +691,7 @@ export const vocabulary = (binding: Binding, textures: Textures): Vocabulary => 
   }
   class Mesh extends Surface {
     declare readonly "~With"?: Mesh
-    children(value: Space.Mesh | Space.MeshFile): Mesh {
+    children(value: Space.Mesh | ModelFile): Mesh {
       return this.prop("mesh", model(value))
     }
     camera(node: string, parents: ReadonlyArray<Space.Placement> = []) {

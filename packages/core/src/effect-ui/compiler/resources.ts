@@ -83,7 +83,7 @@ export class WorldResources {
     if (!Predicate.isObject(value.data.value)) {
       const problem =
         role === "mesh"
-          ? "Give h.mesh a model from Space.file or a mesh value."
+          ? "Give h.mesh a model from Assets.model or a mesh value."
           : "Give " + role + " a picture from Assets.image, pixels made in code, or a drawing sized with Video.texture."
       return Effect.fail(treeError(problem, view))
     }

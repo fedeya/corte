@@ -5,8 +5,8 @@
  */
 export * as Animation from "./animation.ts"
 /**
- * The fonts, images, videos and sound files a film declares, loaded once: `Assets.sound`,
- * `Assets.load` and the `Assets` service.
+ * Declare fonts, images, 3D models, videos and sounds for a film. Load its files
+ * with `Assets.load` and the `Assets` service.
  *
  * @category rendering
  */

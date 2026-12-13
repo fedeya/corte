@@ -16,7 +16,7 @@ import * as Schema from "effect/Schema"
 import * as Semaphore from "effect/Semaphore"
 import * as Stream from "effect/Stream"
 import * as Digest from "effect/crypto/Digest"
-import * as Tiles from "../scene/tiles.ts"
+import * as Traversal from "../scene/traversal.ts"
 import * as Scene from "../scene.ts"
 import type * as Pixels from "../pixels.ts"
 import type { DecodedVideo, Loaded } from "../assets/assets.ts"
@@ -158,40 +158,17 @@ interface Needs {
 }
 
 // Sources of pixels and videos aren't in the key: what they give is traced as the frame is drawn.
-const walk = (node: Scene.Node, needs: Needs): void => {
-  for (const tile of Tiles.of(node)) for (const child of tile.children) walk(child, needs)
-  switch (node._tag) {
-    case "Group":
-      for (const child of node.children) walk(child, needs)
-      for (const child of node.mask ?? []) walk(child, needs)
-      return
-    case "Instances":
-    case "Pixels":
-      for (const input of node.inputs ?? []) for (const child of input.children) walk(child, needs)
-      return
-    case "Image":
-      needs.images.add(node.asset)
-      return
-    case "Text":
-    case "TextPath":
-      needs.text = true
-      if (node.family !== undefined) needs.fonts.add(node.family)
-      if (node._tag === "Text") {
-        for (const run of node.runs ?? []) if (run.family !== undefined) needs.fonts.add(run.family)
-      }
-      return
-    case "Rect":
-    case "Ellipse":
-    case "Path":
-    case "LinkedPath":
-    case "Video":
-      return
-  }
-}
-
 const needsOf = (frame: Scene.Frame): Needs => {
   const needs: Needs = { images: new Set(), fonts: new Set(), text: false }
-  walk(frame.root, needs)
+  const font = (family: string) => needs.fonts.add(family)
+  Traversal.walk(frame.root, needs, (node, found) => {
+    if (node._tag === "Image") found.images.add(node.asset)
+    if (node._tag === "Text" || node._tag === "TextPath") {
+      found.text = true
+      Traversal.forEachFont(node, font)
+    }
+    return found
+  })
   return needs
 }
 

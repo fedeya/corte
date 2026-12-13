@@ -18,9 +18,9 @@ it.effect("reads a mesh file into a mesh, sized as its source sizes it", () =>
     const path = yield* Path.Path
     const directory = yield* fs.makeTempDirectoryScoped()
     yield* fs.writeFileString(path.join(directory, "cube.obj"), cube)
-    const read = yield* Space.read(Space.file(path.join(directory, "cube.obj"), { size: 4 }))
+    const read = yield* Space.read(Assets.model(path.join(directory, "cube.obj"), { size: 4 }))
     expect(bounds(read)).toEqual({ low: [-2, 0, -2], high: [2, 4, 2] })
-    const missing = yield* Effect.flip(Space.read(Space.file(path.join(directory, "gone.obj"))))
+    const missing = yield* Effect.flip(Space.read(Assets.model(path.join(directory, "gone.obj"))))
     expect(missing.reason._tag).toBe("MeshUnreadableError")
 
     // glTF with its buffer beside it, and GLB, read as their parsers read them, colors included.
@@ -30,11 +30,11 @@ it.effect("reads a mesh file into a mesh, sized as its source sizes it", () =>
     yield* fs.writeFile(path.join(directory, "quad.glb"), glbOf(JSON.stringify(document()), binary))
     const parsed = yield* glb(glbOf(JSON.stringify(document()), binary))
     for (const name of ["quad.gltf", "quad.glb"]) {
-      const quadRead = yield* Space.read(Space.file(path.join(directory, name)))
+      const quadRead = yield* Space.read(Assets.model(path.join(directory, name)))
       expect(quadRead.positions).toEqual(parsed.positions)
       expect(quadRead.surfaces).toEqual(parsed.surfaces)
       // Sized, each format stands on the ground, centered, its longest side `size` across.
-      expect(bounds(yield* Space.read(Space.file(path.join(directory, name), { size: 4 })))).toEqual({
+      expect(bounds(yield* Space.read(Assets.model(path.join(directory, name), { size: 4 })))).toEqual({
         low: [-2, 0, 0],
         high: [2, 4, 0],
       })
@@ -43,7 +43,7 @@ it.effect("reads a mesh file into a mesh, sized as its source sizes it", () =>
     // A skinned GLB keeps its skeleton and its clips, sized or not.
     yield* fs.writeFile(path.join(directory, "bending.glb"), bending())
     for (const size of [undefined, 2]) {
-      const bent = yield* Space.read(Space.file(path.join(directory, "bending.glb"), { size }))
+      const bent = yield* Space.read(Assets.model(path.join(directory, "bending.glb"), { size }))
       expect(bent.scene?.nodes.map(({ name }) => name)).toEqual(["node 0", "root", "tip"])
       expect(bent.scene?.clips["bend"]?.duration).toBe(1)
     }
@@ -58,7 +58,7 @@ it.effect("keeps the format-specific reason when Space reads a broken mesh file"
     const failure = Effect.fnUntraced(function* (name: string, contents: string) {
       const file = path.join(directory, name)
       yield* fs.writeFileString(file, contents)
-      const error = yield* Effect.flip(Space.read(Space.file(yield* path.toFileUrl(file))))
+      const error = yield* Effect.flip(Space.read(Assets.model(yield* path.toFileUrl(file))))
       expect(error).toBeInstanceOf(Space.SpaceError)
       return error.reason
     })
@@ -116,9 +116,9 @@ it.effect.skipIf(!spaceReady)("loads models from files with the film's assets, a
     yield* fs.writeFile(path.join(directory, "quad.glb"), glbOf(JSON.stringify(document()), binary))
     const Models = spaceSource("Models", {
       meshes: {
-        cube: Space.file(path.join(directory, "cube.obj"), { size: 1 }),
-        split: Space.file(path.join(directory, "quad.gltf")),
-        packed: Space.file(path.join(directory, "quad.glb")),
+        cube: Assets.model(path.join(directory, "cube.obj"), { size: 1 }),
+        split: Assets.model(path.join(directory, "quad.gltf")),
+        packed: Assets.model(path.join(directory, "quad.glb")),
       },
     })
     const loaded = yield* Assets.load({ ...fonts, sources: [Models] }, { fps: 30, width: 120 })
@@ -149,7 +149,7 @@ it.effect.skipIf(!spaceReady)("loads models from files with the film's assets, a
       expect(pixels[(50 * 120 + 62) * 4 + 3]).toBe(255)
     }
 
-    const Missing = spaceSource("Missing", { meshes: { ghost: Space.file(path.join(directory, "ghost.obj")) } })
+    const Missing = spaceSource("Missing", { meshes: { ghost: Assets.model(path.join(directory, "ghost.obj")) } })
     const failed = yield* Effect.flip(Assets.load({ ...fonts, sources: [Missing] }, { fps: 30, width: 120 }))
     expect(failed).toMatchObject({
       _tag: "SourceError",

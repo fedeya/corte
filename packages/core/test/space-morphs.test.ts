@@ -1,7 +1,7 @@
 import { expect, it } from "@effect/vitest"
 import { bytesOf, panel, read } from "../../../tests/fixtures/morphs.ts"
 import { Effect, FileSystem, Path, Result, Schema } from "effect"
-import { Deform, Film, Movie, Space, Video, VideoUI } from "corte-video"
+import { Assets, Deform, Film, Movie, Space, Video, VideoUI } from "corte-video"
 import { Inter, services } from "../../../tests/support.ts"
 import { spaceReady } from "../../../tests/space-support.ts"
 import { pose } from "../src/space/pose.ts"
@@ -91,7 +91,7 @@ it.effect("reads STEP and cubic vectors, reserving authored keys for duplicated 
 
 it.effect("releases one target independently on immutable builders", () =>
   Effect.gen(function* () {
-    const model = Space.file("panel.glb")
+    const model = Assets.model("panel.glb")
     const Stage = Space.view({
       name: "PanelStage",
       view: (h) => {
@@ -172,7 +172,7 @@ it.effect.skipIf(!spaceReady)("reports sampled morphs from a file in a prepared 
     const directory = yield* fs.makeTempDirectoryScoped()
     const file = path.join(directory, "face.glb")
     yield* fs.writeFile(file, yield* bytesOf(panel().document))
-    const model = Space.file(file)
+    const model = Assets.model(file)
     const Stage = Space.view({
       name: "FaceStage",
       view: (h) =>
