@@ -207,29 +207,6 @@ export const picture = Effect.fn("Played.picture")(function* (
   return read
 })
 
-/** Whether the render carries sound. */
-export const sounds = Effect.fn("Played.sounds")(function* (file: string) {
-  const spawner = yield* ChildProcessSpawner.ChildProcessSpawner
-  const streams = yield* spawner
-    .string(
-      ChildProcess.make("ffprobe", [
-        "-v",
-        "error",
-        "-select_streams",
-        "a",
-        "-show_entries",
-        "stream=index",
-        "-of",
-        "csv=p=0",
-        file,
-      ]),
-    )
-    .pipe(
-      Effect.mapError(() => new MediaError({ file, reason: "ffprobe didn't run. Install FFmpeg and put it on PATH" })),
-    )
-  return streams.trim() !== ""
-})
-
 /**
  * The frames at `indices`, by their place in the file, at `size`, as straight RGBA: in the order
  * asked for, a frame asked for twice given twice. The file is decoded once, up to the last of them.

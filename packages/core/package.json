@@ -46,6 +46,7 @@
     "./internal/layout": "./src/render/layout.ts",
     "./internal/listening": "./src/internal/listening.ts",
     "./internal/loudness": "./src/internal/loudness.ts",
+    "./internal/media": "./src/internal/media.ts",
     "./internal/movie-parts": "./src/internal/movie-parts.ts",
     "./internal/source-pool": "./src/internal/sources/threads.ts",
     "./internal/source-worker": "./src/internal/sources/source-worker.ts",
