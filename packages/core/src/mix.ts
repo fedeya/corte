@@ -69,7 +69,8 @@ export const highpass = <At extends string = never>(
  * opens up or closes in: a frequency moves by octaves, so a sweep climbs evenly.
  *
  * ```ts
- * import { Easing, Foley, Mix, Sound } from "corte-video"
+ * import { Easing, Mix, Sound } from "corte-video"
+ * import { Foley } from "corte-video/kit"
  *
  * export const muffled = Sound.play(Foley.impact(), { filters: [Mix.lowpass(900)] })
  *
@@ -341,7 +342,8 @@ export const tremolo = <At extends string = never>(options: {
  *
  * ```ts
  * import { Effect } from "effect"
- * import { Film, Foley, Mix, Sound, Video } from "corte-video"
+ * import { Film, Mix, Sound, Video } from "corte-video"
+ * import { Foley } from "corte-video/kit"
  *
  * const Black = Video.view({ name: "Black", view: (h) => h.group() })
  *

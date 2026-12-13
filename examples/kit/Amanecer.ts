@@ -1,5 +1,6 @@
 import { Effect, Result } from "effect"
-import { Animation, Assets, Film, Look, Scene, Sound, Text, Typography, Video } from "corte-video"
+import { Animation, Assets, Film, Scene, Sound, Text, Video } from "corte-video"
+import { Look, Typography } from "corte-video/kit"
 import { defaultFont } from "../hello-video/settings.ts"
 
 // An opening credit. The two lines are chosen by the available width.

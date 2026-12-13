@@ -7,7 +7,7 @@ import { shownOf } from "./content.ts"
 import { type Beat, films as agentFilms, loop, page as agentsPage, sections } from "./src/agents.ts"
 import { departments, page as featuresPage, tabs } from "./src/features.ts"
 import { GuideFrontmatter, GuideIslands } from "./src/markdown.ts"
-import { Group, inlineMarkdown, ReferenceJson } from "./src/reference.ts"
+import { Group, importsOf, inlineMarkdown, ReferenceJson } from "./src/reference.ts"
 import { SiteRoute } from "./src/routes.ts"
 
 // The files a crawler or an agent asks a site for, written once its pages are prerendered:
@@ -85,7 +85,7 @@ const write = Effect.fnUntraced(function* (options: Options & { readonly root: s
   if (missing.length > 0) return yield* missingCards(missing)
 
   const guides = yield* readGuides(path.resolve(options.root, options.content))
-  const features = { ...featuresPage, markdown: featuresAsMarkdown(guideMarkdown) }
+  const features = { ...featuresPage, markdown: featuresAsMarkdown(guideMarkdown, modulePage) }
   const featuresLink = absolute(`${SiteRoute.print(SiteRoute.Features())}.md`)
   // The For agents page's films, as it shows them, by their path under features/.
   const featuresFolder = path.resolve(options.root, options.features)
@@ -127,8 +127,7 @@ const write = Effect.fnUntraced(function* (options: Options & { readonly root: s
       ...modules
         .filter((module) => module.group === group)
         .map(
-          (module) =>
-            `- [${packageName}/${module.name}](${modulePage(module.slug)}): ${inlineMarkdown(module.summary)}`,
+          (module) => `- [${importsOf(module).label}](${modulePage(module.slug)}): ${inlineMarkdown(module.summary)}`,
         ),
       "",
     ]),
@@ -232,7 +231,7 @@ export const readGuides = Effect.fnUntraced(function* (content: string) {
  * The Features page as Markdown that stands alone: its title and summary, then each department,
  * with its guide at `guideMarkdown`.
  */
-const featuresAsMarkdown = (guideMarkdown: (slug: string) => string) =>
+const featuresAsMarkdown = (guideMarkdown: (slug: string) => string, modulePage: (slug: string) => string) =>
   [
     `# ${featuresPage.title}`,
     "",
@@ -250,7 +249,9 @@ const featuresAsMarkdown = (guideMarkdown: (slug: string) => string) =>
         `Guide: ${guideMarkdown(department.guide)}`,
         ...(department.modules.length === 0
           ? []
-          : [`Modules: ${department.modules.map((name) => `\`${packageName}/${name}\``).join(", ")}`]),
+          : [
+              `Modules: ${department.modules.map((name) => `[${name}](${modulePage(name.toLowerCase())})`).join(", ")}`,
+            ]),
       ].join(". ") + ".",
       "",
     ]),

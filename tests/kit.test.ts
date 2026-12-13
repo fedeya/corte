@@ -1,19 +1,18 @@
 import { expect, it } from "@effect/vitest"
 import { Effect } from "effect"
-import { Film, Foley, Futz, Look, Typography } from "corte-video"
-import * as DirectFoley from "corte-video/Foley"
-import * as DirectFutz from "corte-video/Futz"
-import * as DirectLook from "corte-video/Look"
-import * as DirectTypography from "corte-video/Typography"
+import { Film } from "corte-video"
+import { Foley, Futz, Look, Typography } from "corte-video/kit"
 import station from "../examples/kit/Station.ts"
 import { clipsOf } from "./fixtures/mix.ts"
 import { services } from "./support.ts"
 
-it("exports the same Kit functions from the package and each module", () => {
-  expect(DirectFoley.chime).toBe(Foley.chime)
-  expect(DirectFutz.radio).toBe(Futz.radio)
-  expect(DirectLook.grain).toBe(Look.grain)
-  expect(DirectTypography.Rise).toBe(Typography.Rise)
+it("exports all four recipe catalogs from corte-video/kit", () => {
+  expect(Foley.chime).toBeTypeOf("function")
+  expect(Futz.radio).toBeTypeOf("function")
+  expect(Look.grain).toBeTypeOf("function")
+  expect(Typography.Rise).toBeTypeOf("function")
+  expect(Typography.Rearrange).toBeTypeOf("function")
+  expect(Typography.ParticleMorph).toBeTypeOf("function")
 })
 
 it.effect("plays the station jingle through the radio and redraws the same grain after a seek", () =>

@@ -26,7 +26,7 @@ export type Entry = typeof Entry.Type
 export const Category = Schema.Struct({ name: Schema.String, entries: Schema.Array(Entry) })
 export type Category = typeof Category.Type
 
-/** A module of corte, `corte/<name>`: its summary, from its barrel comment, and its exports. */
+/** A public module or recipe catalog: its summary, from its barrel comment, and its exports. */
 export const Module = Schema.Struct({
   /** The URL segment: `movie` for `Movie`. */
   slug: Schema.String,
@@ -65,11 +65,16 @@ export const FontCatalog = Schema.Struct({
 })
 export type FontCatalog = typeof FontCatalog.Type
 
-/** How a module's page says to import it: from corte's package, or from its own entry point. */
-export const importsOf = (name: string) => ({
-  named: `import { ${name} } from "${packageName}"`,
-  path: `"${packageName}/${name}"`,
-})
+/** The import shown in the reference, search results and agent guides. */
+export const importsOf = ({ name, group }: Pick<Module, "name" | "group">) => {
+  const kit = group === "kit"
+  const entry = kit ? `${packageName}/kit` : packageName
+  return {
+    named: `import { ${name} } from "${entry}"`,
+    path: kit ? undefined : `"${packageName}/${name}"`,
+    label: kit ? `${name} from ${entry}` : `${packageName}/${name}`,
+  }
+}
 
 /** A module as the site lists it: in the sidebar, the prerender and its page's route. */
 export const ModuleSummary = Schema.Struct({

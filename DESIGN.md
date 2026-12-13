@@ -103,9 +103,11 @@ on it.
 - [Kit](packages/kit) holds the editable recipes in their own workspace package ([#339], [#340]).
   `Foley` makes sound effects, `Futz` chains audio filters and `Look` chains picture filters
   ([#117], [#290]). An entry uses only public primitives and takes arguments so a revision can
-  change it. A film imports these modules and Core's from the same package, `corte-video`.
-  The workspace boundary lets us check those dependencies without asking a film to manage
-  a second version or learn a second set of imports.
+  change it. A film imports all recipe catalogs through `corte-video/kit`, for example
+  `import { Look, Typography } from "corte-video/kit"`. The import shows which choices a film
+  can copy and change, and loading the root leaves those recipes out. This costs a second
+  import line when a film uses both. A single entry point keeps the catalogs together
+  without a second install, a second version or a separate path for each recipe.
 - corte's own built-ins go through the contract a film's do: its filters are `Pixels.filter`s
   ([#230]). When a catalog entry or a film needs something private, a primitive is missing.
 - A technique that serves many recipes belongs to its discipline. For example, rigging

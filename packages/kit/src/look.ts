@@ -71,7 +71,8 @@ export interface Boil {
  * texture without reading `Video.Time`, use `Filters.Grain.with({ amount: 0.06, size: 2 })`.
  *
  * ```ts
- * import { Look, Video } from "corte-video"
+ * import { Video } from "corte-video"
+ * import { Look } from "corte-video/kit"
  *
  * export const Stock = Video.view({
  *   name: "Stock",
@@ -107,7 +108,8 @@ export const grain = (
  * layer, so the specks show the board.
  *
  * ```ts
- * import { Look, Video } from "corte-video"
+ * import { Video } from "corte-video"
+ * import { Look } from "corte-video/kit"
  *
  * export const Board = Video.view({
  *   name: "Board",
@@ -138,7 +140,8 @@ export const chalk = ({ size = 1.5, seed = 0 }: Chalk = {}): ReadonlyArray<Pixel
  * `h.reads.time`; layers that boil apart take different seeds.
  *
  * ```ts
- * import { Look, Video } from "corte-video"
+ * import { Video } from "corte-video"
+ * import { Look } from "corte-video/kit"
  *
  * export const Sketch = Video.view({
  *   name: "Sketch",

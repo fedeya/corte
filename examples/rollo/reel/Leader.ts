@@ -1,4 +1,5 @@
-import { Film, Foley, Video } from "corte-video"
+import { Film, Video } from "corte-video"
+import { Foley } from "corte-video/kit"
 import { Hand } from "../hands.ts"
 import { Hose } from "../ink.ts"
 import { color, Dust, font, type Format, onTwos, per, Printed, Picture, reel } from "../look.ts"

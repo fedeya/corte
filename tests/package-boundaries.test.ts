@@ -3,6 +3,7 @@ import { Effect, FileSystem, Path, Schema } from "effect"
 import { ChildProcess, ChildProcessSpawner } from "effect/process"
 import ts from "typescript"
 import * as Corte from "corte-video"
+import * as Kit from "corte-video/kit"
 import * as Camera from "corte-video/Camera"
 import * as ElevenLabs from "corte-video/ElevenLabs"
 import * as Speech from "corte-video/Speech"
@@ -145,14 +146,15 @@ it.effect("keeps Runtime and Shapes independent and checks each package’s allo
   }).pipe(Effect.provide(services)),
 )
 
-it.effect("checks each public module against its contributors, direct import and implementation links", () =>
+it.effect("checks public modules and Kit catalogs against their entry points, owners and implementation links", () =>
   Effect.gen(function* () {
     const fs = yield* FileSystem.FileSystem
     const path = yield* Path.Path
     const guide = yield* fs.readFileString(path.resolve(import.meta.dirname, "../PACKAGES.md"))
     const published = yield* manifest("corte")
-    const modules = Object.keys(Corte).sort()
-    expect(Object.keys(published.exports).sort()).toEqual([".", ...modules.map((name) => "./" + name)])
+    const modules = Object.keys(Corte)
+    const recipes = Object.keys(Kit).sort()
+    expect(Object.keys(published.exports).sort()).toEqual([".", "./kit", ...modules.map((name) => "./" + name)].sort())
     const owners = new Map<string, Array<string>>()
     for (const folder of [...libraries, "skia"]) {
       const owner = yield* manifest(folder)
@@ -163,8 +165,9 @@ it.effect("checks each public module against its contributors, direct import and
         expect(guide).toContain(`[${name}](packages/${folder}/${source.slice(2)})`)
       }
     }
-    expect([...owners.keys()].sort()).toEqual(modules)
+    expect([...owners.keys()].sort()).toEqual([...modules, ...recipes].sort())
     for (const [name, folders] of owners) {
+      expect(recipes.includes(name), name).toBe(folders.includes("kit"))
       const expected = contributors.get(name)
       if (expected === undefined) expect(folders, name).toHaveLength(1)
       else {
@@ -314,7 +317,7 @@ it.effect("reading printed text uses the model runtime independently of speech",
   }).pipe(Effect.provide(services)),
 )
 
-it.effect("importing corte leaves optional speech runtimes and mesh decoders unloaded", () =>
+it.effect("importing corte leaves Kit, optional speech runtimes and mesh decoders unloaded", () =>
   Effect.gen(function* () {
     const published = yield* manifest("corte")
     const optional = Object.entries(published.peerDependenciesMeta ?? {}).flatMap(([name, peer]) =>
@@ -323,6 +326,7 @@ it.effect("importing corte leaves optional speech runtimes and mesh decoders unl
     const deferred = [...optional, "@gltf-transform/core", "@gltf-transform/extensions", "draco3dgltf", "meshoptimizer"]
     const files = yield* loaded([published.name])
     expect(files.some((file) => file.endsWith("/packages/corte/src/index.ts"))).toBe(true)
+    expect(files.filter((file) => file.includes("/packages/kit/src/"))).toEqual([])
     expect(files.filter((file) => deferred.some((name) => file.includes(`/node_modules/${name}/`)))).toEqual([])
   }).pipe(Effect.provide(services)),
 )

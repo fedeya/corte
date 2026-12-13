@@ -29,7 +29,6 @@ export * as Space from "./Space.ts"
  * @category authoring
  */
 export * as Transition from "./Transition.ts"
-export * from "@corte/kit"
 export * from "@corte/motion"
 export * from "@corte/rigging"
 /**

@@ -1,7 +1,6 @@
 import { UiSchema } from "effect/ui"
 import { Html, Markdown } from "effect/ui/html"
 import { Schema } from "effect"
-import { packageName } from "@corte/core/internal/package-name"
 import { moduleCard } from "../cards.ts"
 import { Code, codeBlock, CodeSpans } from "../code.ts"
 import { Highlights } from "../highlights.ts"
@@ -105,8 +104,8 @@ const ReferenceMessage = UiSchema.TaggedEnum({ TypedFilter: { value: Schema.Stri
  */
 export const referencePage = (data: unknown) => {
   const { module: current, highlights, catalog } = Schema.decodeUnknownSync(ModuleData)(data)
-  const description = `${packageName}/${current.name}: ${plainText(current.summary)}`
-  const imports = importsOf(current.name)
+  const imports = importsOf(current)
+  const description = `${imports.label}: ${plainText(current.summary)}`
   const total =
     current.categories.reduce((sum, { entries }) => sum + entries.length, 0) + (catalog?.families.length ?? 0)
   // One category needs no heading: Skia's `layer` is all there is.
@@ -188,7 +187,9 @@ export const referencePage = (data: unknown) => {
             .class(styles.moduleSlate)
             .children(
               h.div.children(h.dt.children("Import"), h.dd.children(...CodeSpans(h, highlights, imports.named, "ts"))),
-              h.div.children(h.dt.children("Or"), h.dd.children(...CodeSpans(h, highlights, imports.path, "ts"))),
+              imports.path === undefined
+                ? undefined
+                : h.div.children(h.dt.children("Or"), h.dd.children(...CodeSpans(h, highlights, imports.path, "ts"))),
               h.div.children(h.dt.children("Exports"), h.dd.class(styles.number).children(String(total))),
             ),
           h.input

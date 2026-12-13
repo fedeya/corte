@@ -1,5 +1,6 @@
 import { Duration, Effect, Schema } from "effect"
-import { Animation, Assets, Film, Foley, Moment, Scene, Sound, Typography, Video } from "corte-video"
+import { Animation, Assets, Film, Moment, Scene, Sound, Video } from "corte-video"
+import { Foley, Typography } from "corte-video/kit"
 
 // A message arrives by radio. Every keystroke follows the sound that made it.
 const mono = Assets.font("Terminal", new URL("../cuadro/assets/fonts/VT323-Regular.ttf", import.meta.url))

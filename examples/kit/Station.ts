@@ -1,5 +1,6 @@
 import { Effect } from "effect"
-import { Film, Foley, Futz, Look, Sound, Video } from "corte-video"
+import { Film, Sound, Video } from "corte-video"
+import { Foley, Futz, Look } from "corte-video/kit"
 import { defaultFont } from "../hello-video/settings.ts"
 
 // A station ID. The card lasts as long as the jingle, even if you swap the sound.
