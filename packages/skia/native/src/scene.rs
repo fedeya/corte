@@ -23,6 +23,7 @@ use svgtypes::{SimplePathSegment, SimplifyingPathParser};
 #[serde(tag = "_tag", rename_all_fields = "camelCase")]
 pub enum Node {
     Group {
+        antialias: Option<bool>,
         deformation: Option<sheet::Sheet>,
         translate: Option<Point>,
         transform: Option<Transform>,
@@ -259,7 +260,6 @@ fn solid_paint(hex: &str, opacity: Option<f32>) -> Result<Paint> {
     let alpha = (f32::from(rgb.alpha) * opacity.unwrap_or(1.)).round() as u8;
     let mut paint = Paint::default();
     paint.set_color(Color::from_argb(alpha, rgb.red, rgb.green, rgb.blue));
-    paint.set_anti_alias(true);
     Ok(paint)
 }
 
@@ -340,6 +340,12 @@ struct Stop {
 
 impl Fill {
     fn paint(&self, frame: &Drawing, opacity: Option<f32>, size: (f32, f32)) -> Result<Paint> {
+        let mut paint = self.brush(frame, opacity, size)?;
+        paint.set_anti_alias(frame.antialias);
+        Ok(paint)
+    }
+
+    fn brush(&self, frame: &Drawing, opacity: Option<f32>, size: (f32, f32)) -> Result<Paint> {
         let g = match self {
             Self::Color(c) => return solid_paint(c, opacity),
             Self::Gradient(g) => g,
@@ -377,10 +383,7 @@ impl Fill {
                         &local,
                     )
                     .context("could not repeat pattern")?;
-                paint
-                    .set_anti_alias(true)
-                    .set_alpha_f(opacity.unwrap_or(1.))
-                    .set_shader(shader);
+                paint.set_alpha_f(opacity.unwrap_or(1.)).set_shader(shader);
                 return Ok(paint);
             }
         };
@@ -399,7 +402,6 @@ impl Fill {
             positions.push(last);
         }
         let mut paint = Paint::default();
-        paint.set_anti_alias(true);
         if let Some(c) = colors.last() {
             paint.set_color4f(*c, None);
         }
@@ -694,6 +696,14 @@ impl Style {
             )?;
             let saved = canvas.save();
             canvas.concat(matrix);
+            let mut aliased;
+            let font = if frame.antialias {
+                font
+            } else {
+                aliased = font.clone();
+                aliased.set_edging(sk::font::Edging::Alias);
+                &aliased
+            };
             canvas.draw_glyphs_at(
                 &[glyph],
                 &[sk::Point::default()][..],
@@ -951,11 +961,11 @@ impl LayerGrid {
 }
 
 impl PlacedImage {
-    fn draw(&self, canvas: &Canvas, picture: &Picture) {
+    fn draw(&self, canvas: &Canvas, picture: &Picture, antialias: bool) {
         match picture {
-            Picture::Raster(image) => self.draw_image(canvas, &image.0),
+            Picture::Raster(image) => self.draw_image(canvas, &image.0, antialias),
             Picture::Vector(picture, size) => {
-                self.draw_placed(canvas, (size.width, size.height), |canvas, _| {
+                self.draw_placed(canvas, antialias, (size.width, size.height), |canvas, _| {
                     if let Some(alpha) = self.opacity.filter(|a| *a < 1.) {
                         canvas.save_layer_alpha_f(Rect::from_wh(size.width, size.height), alpha);
                     }
@@ -965,17 +975,31 @@ impl PlacedImage {
         }
     }
 
-    fn draw_image(&self, canvas: &Canvas, image: &sk::Image) {
+    fn draw_image(&self, canvas: &Canvas, image: &sk::Image, antialias: bool) {
         self.draw_placed(
             canvas,
+            antialias,
             (image.width() as f32, image.height() as f32),
             |canvas, rect| {
-                draw_bitmap(canvas, image, rect, self.sampling.as_ref(), self.opacity);
+                draw_bitmap(
+                    canvas,
+                    image,
+                    rect,
+                    self.sampling.as_ref(),
+                    self.opacity,
+                    antialias,
+                );
             },
         );
     }
 
-    fn draw_placed(&self, canvas: &Canvas, (w, h): (f32, f32), draw: impl FnOnce(&Canvas, Rect)) {
+    fn draw_placed(
+        &self,
+        canvas: &Canvas,
+        antialias: bool,
+        (w, h): (f32, f32),
+        draw: impl FnOnce(&Canvas, Rect),
+    ) {
         if self.width <= 0. || self.height <= 0. {
             return;
         }
@@ -989,7 +1013,7 @@ impl PlacedImage {
         canvas.clip_rect(
             Rect::from_xywh(self.x, self.y, self.width, self.height),
             ClipOp::Intersect,
-            true,
+            antialias,
         );
         canvas.translate((
             self.x + (self.width - w * sx) * 0.5,
@@ -1007,6 +1031,7 @@ fn draw_bitmap(
     dst: Rect,
     sampling: Option<&Sampling>,
     opacity: Option<f32>,
+    antialias: bool,
 ) {
     let mode = if matches!(sampling, Some(Sampling::Pixelated))
         || (canvas.local_to_device_as_3x3().is_translate()
@@ -1019,7 +1044,7 @@ fn draw_bitmap(
     };
     let mut paint = Paint::default();
     paint
-        .set_anti_alias(true)
+        .set_anti_alias(antialias)
         .set_alpha_f(opacity.unwrap_or(1.));
     canvas.draw_image_rect_with_sampling_options(
         image,
@@ -1171,7 +1196,14 @@ fn draw_layer(
                 .layer_pixels
                 .borrow_mut()
                 .push(f64::from(columns) * f64::from(rows));
-            place_layer(canvas, image, (columns, rows), &bitmap, full);
+            place_layer(
+                canvas,
+                frame.antialias,
+                image,
+                (columns, rows),
+                &bitmap,
+                full,
+            );
             return Ok(());
         }
     };
@@ -1242,6 +1274,7 @@ fn draw_layer(
         let bitmap = surface.image_snapshot();
         place_layer(
             canvas,
+            frame.antialias,
             image,
             (columns, rows),
             &bitmap,
@@ -1301,6 +1334,7 @@ fn draw_layer(
     };
     place_layer(
         canvas,
+        frame.antialias,
         image,
         (columns, rows),
         &bitmap,
@@ -1311,6 +1345,7 @@ fn draw_layer(
 
 fn place_layer(
     canvas: &Canvas,
+    antialias: bool,
     image: &PlacedImage,
     grid: (i32, i32),
     bitmap: &sk::Image,
@@ -1325,6 +1360,7 @@ fn place_layer(
         bounds,
         image.sampling.as_ref(),
         image.opacity,
+        antialias,
     );
     canvas.restore_to_count(saved);
 }
@@ -1424,7 +1460,14 @@ fn draw_space(
                 frame
                     .space_inputs_cpu
                     .set(frame.space_inputs_cpu.get() + inputs_cpu);
-                place_layer(canvas, image, (columns, rows), &bitmap, bounds);
+                place_layer(
+                    canvas,
+                    frame.antialias,
+                    image,
+                    (columns, rows),
+                    &bitmap,
+                    bounds,
+                );
                 return Ok(());
             }
         }
@@ -1441,7 +1484,14 @@ fn draw_space(
     frame
         .space_inputs_cpu
         .set(frame.space_inputs_cpu.get() + inputs.len() as u32);
-    place_layer(canvas, image, (columns, rows), &bitmap, bounds);
+    place_layer(
+        canvas,
+        frame.antialias,
+        image,
+        (columns, rows),
+        &bitmap,
+        bounds,
+    );
     Ok(())
 }
 
@@ -1604,6 +1654,7 @@ impl Node {
                 }
                 place_layer(
                     canvas,
+                    frame.antialias,
                     image,
                     size,
                     &bitmap,
@@ -1643,6 +1694,7 @@ impl Node {
                 );
             }
             Self::Group {
+                antialias,
                 deformation,
                 translate,
                 transform,
@@ -1660,6 +1712,18 @@ impl Node {
                 if *opacity == Some(0.) {
                     return Ok(());
                 }
+                // A layer or source starts its own raster. Borrow a scoped override so
+                // ordinary groups and masks inherit it and siblings keep their own.
+                let drawing;
+                let frame = if let Some(&antialias) = antialias.as_ref() {
+                    drawing = Drawing {
+                        antialias,
+                        ..*frame
+                    };
+                    &drawing
+                } else {
+                    frame
+                };
                 let saved = canvas.save();
                 if let Some(p) = translate {
                     canvas.translate((p.x, p.y));
@@ -1688,7 +1752,7 @@ impl Node {
                     Ok(())
                 };
                 let draw_children = |target: &Canvas| match deformation {
-                    Some(sheet) => sheet.draw(target, gpu_canvas, draw_rest),
+                    Some(sheet) => sheet.draw(target, gpu_canvas, frame.antialias, draw_rest),
                     None => draw_rest(target),
                 };
                 let alpha = opacity.unwrap_or(1.);
@@ -1732,7 +1796,7 @@ impl Node {
                         if let Some(path) = clip_path {
                             target.save_layer(&SaveLayerRec::default().paint(&keep));
                             let mut ink = Paint::default();
-                            ink.set_anti_alias(true);
+                            ink.set_anti_alias(frame.antialias);
                             target.draw_path(&path, &ink);
                             target.restore();
                         }
@@ -1796,7 +1860,7 @@ impl Node {
                     .get(href)
                     .or_else(|| frame.assets.images.get(href).map(AsRef::as_ref))
                     .with_context(|| format!("missing picture {href}"))?;
-                image.draw(canvas, picture);
+                image.draw(canvas, picture, frame.antialias);
             }
             Self::Layer {
                 image,

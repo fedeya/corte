@@ -66,16 +66,49 @@ fn discard(block: &naga::Block) -> Option<naga::Span> {
     })
 }
 
+pub(super) struct Sources {
+    shared: String,
+    vertex: Option<String>,
+}
+
+impl Sources {
+    pub(super) fn shared(shared: String) -> Self {
+        Self { shared, vertex: None }
+    }
+
+    pub(super) fn compile(self, device: &wgpu::Device, label: &str) -> (wgpu::ShaderModule, wgpu::ShaderModule) {
+        let compile = |source: String| device.create_shader_module(wgpu::ShaderModuleDescriptor { label: Some(label), source: wgpu::ShaderSource::Wgsl(source.into()) });
+        let shared = compile(self.shared);
+        let vertex = self.vertex.map(compile).unwrap_or_else(|| shared.clone());
+        (vertex, shared)
+    }
+}
+
 impl Definition {
-    fn source(&self, shadow_pass: bool) -> Result<String> {
+    fn sources(&self, shadow_pass: bool) -> Result<Sources> {
+        // A vertex has no screen-space derivatives. Only split the module when
+        // sample_NAME needs different implementations in the two stages.
+        let vertices = self.vertex.is_some() && !self.inputs.is_empty();
+        let fragments = self.cutout.is_some() || (!shadow_pass && self.surface.is_some());
+        if vertices && fragments {
+            Ok(Sources { vertex: Some(self.source(shadow_pass, true)?), shared: self.source(shadow_pass, false)? })
+        } else {
+            Ok(Sources::shared(self.source(shadow_pass, vertices)?))
+        }
+    }
+
+    fn source(&self, shadow_pass: bool, vertex_sampling: bool) -> Result<String> {
+        let vertex = self.vertex.as_ref().filter(|_| vertex_sampling || self.inputs.is_empty());
+        let cutout = self.cutout.as_ref().filter(|_| !vertex_sampling);
+        let surface = self.surface.as_ref().filter(|_| !vertex_sampling && !shadow_pass);
         let mut source = if shadow_pass { shadow::source() } else { scene::scene_source() };
-        if self.vertex.is_some() {
+        if vertex.is_some() {
             source = source.replace("// @film-vertex", VERTEX);
         }
-        if self.cutout.is_some() {
+        if cutout.is_some() {
             source = source.replace("// @film-cutout", CUTOUT);
         }
-        if !shadow_pass && self.surface.is_some() {
+        if surface.is_some() {
             source = source.replace("// @film-surface", SURFACE);
         }
         source.push_str("\n@group(1) @binding(2) var<storage, read> filmValues: array<vec4f>;\nstruct FilmParams {\n");
@@ -96,11 +129,13 @@ impl Definition {
         }
         write!(source, "}}\n{init}  return p;\n}}\n").unwrap();
         for (i, key) in self.inputs.iter().enumerate() {
+            let sample =
+                if vertex_sampling { format!("textureSampleLevel(filmMap{i}, filmSampler{i}, uv, 0.0)") } else { format!("textureSample(filmMap{i}, filmSampler{i}, uv)") };
             writeln!(
                 source,
                 "@group(1) @binding({}) var filmMap{i}: texture_2d<f32>;
 @group(1) @binding({}) var filmSampler{i}: sampler;
-fn sample_{key}(uv: vec2f) -> vec4f {{ return textureSampleLevel(filmMap{i}, filmSampler{i}, uv, 0.0); }}",
+fn sample_{key}(uv: vec2f) -> vec4f {{ return {sample}; }}",
                 3 + i * 2,
                 4 + i * 2
             )
@@ -113,7 +148,7 @@ fn sample_{key}(uv: vec2f) -> vec4f {{ return textureSampleLevel(filmMap{i}, fil
             lines.push((name, source.lines().count() + 1, code.lines().count()));
             writeln!(source, "{code}\n{tail}\n}}").unwrap();
         };
-        if let Some(code) = &self.vertex {
+        if let Some(code) = vertex {
             block(
                 "vertex",
                 "struct FilmVertex { position: vec3f, normal: vec3f, tangent: vec3f, uv: vec2f, tint: vec4f }
@@ -123,7 +158,7 @@ fn filmVertex(original: FilmVertex, params: FilmParams) -> FilmVertex {
                 "  return vertex;",
             );
         }
-        if let Some(code) = &self.cutout {
+        if let Some(code) = cutout {
             block(
                 "cutout",
                 "struct FilmPoint { localPosition: vec3f, worldPosition: vec3f, worldNormal: vec3f, uv: vec2f, tint: vec4f }
@@ -132,7 +167,7 @@ fn filmCutout(input: FilmPoint, params: FilmParams) {",
                 "",
             );
         }
-        if !shadow_pass && let Some(code) = &self.surface {
+        if let Some(code) = surface {
             block(
                 "surface",
                 "struct FilmSurface { color: vec3f, emission: vec3f, normal: vec3f, roughness: f32, metalness: f32 }
@@ -176,8 +211,8 @@ impl Stage {
         if def.inputs.len() > available {
             return Err(failure(format!("{}: too many texture inputs ({available} available)", def.name)));
         }
-        let color = def.source(false)?;
-        let depth = def.source(true)?;
+        let color = def.sources(false)?;
+        let depth = def.sources(true)?;
         let both = wgpu::ShaderStages::VERTEX_FRAGMENT;
         let mut entries = vec![storage_entry(2, both)];
         for i in 0..=def.inputs.len() as u32 {
@@ -265,10 +300,13 @@ mod tests {
     fn shares_movement_and_holes_but_only_the_camera_sees_the_finish() {
         let def = shader();
         for shadows in [false, true] {
-            let source = def.source(shadows).unwrap();
-            assert!(source.contains("let changed = filmVertex("));
-            assert!(source.contains("filmCutout(FilmPoint("));
-            assert_eq!(source.contains("filmSurface("), !shadows);
+            let sources = def.sources(shadows).unwrap();
+            let vertex = sources.vertex.unwrap();
+            assert!(vertex.contains("let changed = filmVertex("));
+            assert!(vertex.contains("textureSampleLevel(filmMap0"));
+            assert!(sources.shared.contains("textureSample(filmMap0"));
+            assert!(sources.shared.contains("filmCutout(FilmPoint("));
+            assert_eq!(sources.shared.contains("filmSurface("), !shadows);
         }
     }
 
@@ -282,7 +320,7 @@ mod tests {
                 _ => &mut def.cutout,
             };
             *slot = Some(format!("// first\n{code}"));
-            let error = def.source(false).unwrap_err();
+            let error = def.sources(false).err().unwrap();
             assert!(error.reason.contains(&format!("Flag {stage} line 2")), "{}", error.reason);
         }
     }

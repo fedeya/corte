@@ -5,12 +5,12 @@
 use napi::bindgen_prelude::Result;
 use wgpu::util::DeviceExt;
 
+use super::program::{Bound, Sources};
 use super::{Exposure, storage, uniform};
 use crate::failure;
 use crate::gpu::{COLOR, DEPTH, DEPTH_VIEW, FRAME_SKY, Gpu, Layouts, MSAA, NORMAL, common};
 use crate::layout::{CASTS_SHADOW, CLEAR, DOUBLE_SIDED, FrameUniform, INSTANCE_FLOATS, INSTANCE_HEADER, Instance, MIRRORED, VERTEX_FLOATS, instance_attributes, vertex_attributes, wgsl_constants};
 use crate::store::{Material, Mesh, SkyResources};
-use super::program::Bound;
 use crate::targets::Targets;
 use crate::world::World;
 
@@ -39,17 +39,18 @@ pub(super) type Lit = [[[wgpu::RenderPipeline; 2]; 2]; 2];
 /// once for both, and the layout they bind by.
 pub(super) struct Things<'a> {
     device: &'a wgpu::Device,
-    module: wgpu::ShaderModule,
+    vs: wgpu::ShaderModule,
+    fs: wgpu::ShaderModule,
     layout: wgpu::PipelineLayout,
 }
 
 impl<'a> Things<'a> {
     pub(super) fn new(device: &'a wgpu::Device, layouts: &Layouts) -> Self {
-        Self::with_source(device, layouts, scene_source(), &layouts.material)
+        Self::with_source(device, layouts, Sources::shared(scene_source()), &layouts.material)
     }
 
-    pub(super) fn with_source(device: &'a wgpu::Device, layouts: &Layouts, source: String, material: &wgpu::BindGroupLayout) -> Self {
-        let module = device.create_shader_module(wgpu::ShaderModuleDescriptor { label: Some("scene"), source: wgpu::ShaderSource::Wgsl(source.into()) });
+    pub(super) fn with_source(device: &'a wgpu::Device, layouts: &Layouts, source: Sources, material: &wgpu::BindGroupLayout) -> Self {
+        let (vs, fs) = source.compile(device, "scene");
         let layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
             label: Some("scene"),
             // The thing's picture, its mesh's surface (its finish, glow and coat pixel by pixel, and
@@ -57,7 +58,7 @@ impl<'a> Things<'a> {
             bind_group_layouts: &[Some(&layouts.frame), Some(material), Some(&layouts.surface), Some(&layouts.material)],
             immediate_size: 0,
         });
-        Things { device, module, layout }
+        Things { device, vs, fs, layout }
     }
 
     /// Every pipeline that draws solid things, or clear ones when `clear`.
@@ -81,7 +82,7 @@ impl<'a> Things<'a> {
         self.device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
             label: Some(if clear { "clear" } else { "solid" }),
             layout: Some(&self.layout),
-            vertex: wgpu::VertexState { module: &self.module, entry_point: Some("vs_scene"), compilation_options: Default::default(), buffers: &buffers(&vertex, &instance) },
+            vertex: wgpu::VertexState { module: &self.vs, entry_point: Some("vs_scene"), compilation_options: Default::default(), buffers: &buffers(&vertex, &instance) },
             primitive: wgpu::PrimitiveState { topology: wgpu::PrimitiveTopology::TriangleList, front_face, cull_mode: cull.then_some(wgpu::Face::Back), ..Default::default() },
             // Depth reversed: near is 1, far 0, for precision all the way out.
             depth_stencil: Some(wgpu::DepthStencilState {
@@ -94,7 +95,7 @@ impl<'a> Things<'a> {
             // A cutout covers the samples its alpha does, when there are several.
             multisample: wgpu::MultisampleState { count: samples, mask: !0, alpha_to_coverage_enabled: !clear && samples > 1 },
             fragment: Some(wgpu::FragmentState {
-                module: &self.module,
+                module: &self.fs,
                 entry_point: Some(match (clear, samples > 1) {
                     (true, _) => "fs_clear",
                     (false, false) => "fs_scene",

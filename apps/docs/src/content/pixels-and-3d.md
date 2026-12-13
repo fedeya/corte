@@ -213,11 +213,11 @@ export const Shot = Video.view({ name: "Shot", view: h => h.space(Street(h, {}))
 
 The letters use the same `Assets.font` or `GoogleFonts` face as a 2D label. They are centered horizontally, with the baseline at y = 0 and one world unit per em. The default depth is 0.2. Use `spacing` to add space between letters in ems. An empty or blank string draws nothing.
 
-Use `h.box`, `h.plane`, `h.sphere` and `h.cylinder` as they are or set their dimensions with `.geometry(...)`. Give `h.lathe`, `h.extrude`, `h.tube` and `h.sweep` their profile, shape or points in `.geometry(...)`. Each call replaces the geometry settings. Moving or repainting a shape reuses the same mesh. Run `corte frame Film.ts --at 0 --json` to read each shape's path, kind and copy count, plus the words and font of solid text. These describe the tree before camera clipping.
+Use `h.box`, `h.plane`, `h.sphere` and `h.cylinder` as they are or set their dimensions with `.geometry(...)`. Give `h.lathe`, `h.extrude`, `h.tube` and `h.sweep` their profile, shape or points in `.geometry(...)`. Each call replaces the geometry settings. Moving or repainting a shape reuses the same mesh. Run `corte frame Film.ts --at 0 --json` to read each shape's path, kind and copy count, the words and font of solid text, and each drawing a surface is painted with: its size and the things it shows on. These describe the tree before camera clipping.
 
 ### Sharing models and pictures
 
-Pass the model to `h.mesh`, and give a material its pictures directly. Use `Space.file` for an OBJ, glTF or GLB model and `Space.image` for an image file. A film loads a resource on first use and shares it across components. Keep reusable meshes and pictures outside the view, and treat their buffers as immutable. To animate the geometry itself, use the shape builders in the tree.
+Pass the model to `h.mesh`, and give a material its pictures directly. Use `Space.file` for an OBJ, glTF or GLB model and `Assets.image` for an image file: the same value `h.image` draws flat. A film loads a resource on first use and shares it across components. Keep reusable meshes and pictures outside the view, and treat their buffers as immutable. To animate the geometry itself, use the shape builders in the tree.
 
 A tube's radius and a sweep's scale are numbers in the tree. To vary them along a path, pass the mesh made by `Space.tube` or `Space.sweep` with a function to `h.mesh`.
 
@@ -677,10 +677,10 @@ Give each program a distinct name. A number becomes an `f32`, a fixed tuple of t
 - **Cutout** runs in the camera and every shadow map. Put `discard` here. Both fragment blocks read `input.localPosition` after displacement, `input.worldPosition`, `input.worldNormal`, `input.uv` and `input.tint`.
 - **Surface** also reads `input.viewDirection`, a unit vector toward the camera in world space. Change linear RGB `surface.color` and `surface.emission`, the world-space `surface.normal` after normal mapping, or `surface.metalness` and `surface.roughness`. The usual lighting, fog and post effects follow. An unlit material keeps its color and emission.
 
-A named input takes a picture, a texture or a live drawing. Use `"color"` to sample linear light and `"data"` for raw channel values. A program can use up to six inputs on the standard GPU layout. Each `sample_NAME(uv)` reads a `vec4f` at mip level zero in any block. Give a drawing a separate name for each role.
+A named input takes an `Assets.image`, pixels or a drawing sized with `Video.texture`, just like a material map. Use `"color"` to sample linear light and `"data"` for raw channel values. A program can use up to six inputs on the standard GPU layout. Each `sample_NAME(uv)` returns a `vec4f`. Surface and cutout blocks use the same mip filtering as material maps. Vertex blocks read level zero because vertices have no screen-space derivatives. Reuse the same drawing on several surfaces. Each distinct combination of role and sampling gets its own input.
 
 ```ts
-import { Space } from "corte-video"
+import { Assets, Space } from "corte-video"
 import { Schema } from "effect"
 
 const Wipe = Space.shader("Wipe", {
@@ -692,7 +692,7 @@ const Wipe = Space.shader("Wipe", {
     surface.emission += vec3f(3.0, 0.45, 0.08) * exp(-32.0 * edge);`,
 })
 export const mask = Space.tags.box.material(Wipe.with({ progress: 0.4 }, {
-  noise: Space.image(new URL("./grain.png", import.meta.url)),
+  noise: Assets.image("Grain", new URL("./grain.png", import.meta.url)),
 }))
 ```
 
@@ -720,13 +720,13 @@ The sun sits in the sky where the `light` comes from.
 
 ### A sky from a panorama
 
-A product shot gets most of its look from the room round it: the softboxes that line a chrome edge, the window that falls soft across a matte bottle. A sky can be a picture of such a place, a panorama of all round, and light the world as the place was. Use an HDR or an EXR file read with `Space.image`, as HDRI sites such as [Poly Haven](https://polyhaven.com/hdris) give them, or a `Space.Panorama` made in code. Pass the value to the sky.
+A product shot gets most of its look from the room round it: the softboxes that line a chrome edge, the window that falls soft across a matte bottle. A sky can be a picture of such a place, a panorama of all round, and light the world as the place was. Use an HDR or an EXR file named with `Assets.image`, as HDRI sites such as [Poly Haven](https://polyhaven.com/hdris) give them, or a `Space.Panorama` made in code. Pass the value to the sky.
 
 ```ts
-import { Space, Video } from "corte-video"
+import { Assets, Space, Video } from "corte-video"
 
 const bottle = Space.file(new URL("./bottle.glb", import.meta.url), { size: 2 })
-const studio = Space.image(new URL("./studio_small_09_2k.hdr", import.meta.url))
+const studio = Assets.image("Studio", new URL("./studio_small_09_2k.hdr", import.meta.url))
 
 const Bottle = Space.view({
   name: "Bottle",
@@ -741,13 +741,13 @@ export const Product = Video.view({ name: "Product", view: h => h.space(Bottle(h
 
 | Field | Says |
 |---|---|
-| `panorama` | A `Space.image`, `Space.Texture` or `Space.Panorama` |
+| `panorama` | An image from `Assets.image`, a `Space.Texture` or a `Space.Panorama` |
 | `strength` | How bright it is, its light and where it's drawn alike: 1 by default, as the picture holds it, 2 twice as bright |
 | `rotation` | Turns it round, in degrees, as a thing's `rotation` does: `[0, 90, 0]` brings what was to the right of a camera on +z in front of it |
 | `blur` | From 0 to 1, how blurred it's drawn behind the world, as a lens focused near would; its light stays as it was |
 | `shown` | Drawn where nothing covers, on by default. `false` lights the world with it and leaves the `background`, or nothing, to lay the world over a picture of your own |
 
-The panorama's middle is what a camera on +z looking at the origin sees past it. It lights at its own `strength`, so a world with a panorama sky refuses a light's `ambient`, `sky` and `ground`, and it has no sun unless it has a `light`: give it one, pointing at the panorama's sun or brightest lamp, for shadows, and turn the light with it when you turn the panorama. A matte surface takes the panorama's light from the whole half of it that it faces; a smooth one reflects it sharp, and a rough one as blurred as its roughness. To change the place as the film plays, pass a different panorama. A PNG or a JPEG works too, but holds nothing brighter than white, so a sun or a lamp in it lights no more than a white wall: for light, use an HDR or an EXR. A panorama that isn't twice as wide as it's high fails its source as it gets ready, and so does an HDR or an EXR given as a texture.
+The panorama's middle is what a camera on +z looking at the origin sees past it. It lights at its own `strength`, so a world with a panorama sky refuses a light's `ambient`, `sky` and `ground`, and it has no sun unless it has a `light`: give it one, pointing at the panorama's sun or brightest lamp, for shadows, and turn the light with it when you turn the panorama. A matte surface takes the panorama's light from the whole half of it that it faces; a smooth one reflects it sharp, and a rough one as blurred as its roughness. To change the place as the film plays, pass a different panorama. A PNG or a JPEG works too, but holds nothing brighter than white, so a sun or a lamp in it lights no more than a white wall: for light, use an HDR or an EXR. A panorama that isn't twice as wide as it's high fails as its world gets ready. An HDR or an EXR is light for a sky: given to a material or drawn flat with `h.image`, it fails saying so.
 
 A sky built outside the tree can use `Space.Environment["sky"]`.
 
@@ -773,52 +773,82 @@ A mesh's own `colors` and a glTF's colors are linear light already, as glTF says
 
 ### Textures and screens
 
-Give a material a `texture` made in code with straight RGBA or read from a file with `Space.image`. White surfaces show the original colors. A `color` tints the image. Clear parts are holes, so a sprite on a card casts its own shadow.
+Give a material a `texture`: a picture made in code with straight RGBA, an image file named with `Assets.image`, or a video drawing. White surfaces show the original colors. A `color` tints the image. Clear parts are holes, so a sprite on a card casts its own shadow. A PNG, a JPEG, a WebP or a GIF paints a surface. An SVG has no pixels of its own: draw it with `h.image` in a video drawing.
 
-A video drawing can paint a screen. Use `Space.input("screen")` in the material and give `h.space` a drawing called `screen`. TypeScript checks the names used by the whole tree, including components, slots and variants. For names computed at runtime use `Space.input(name, { dynamic: true })`. Corte checks them when it captures the world. Use `Video.texture({ width, height }, drawing)` to lay it out at its own resolution.
+A picture is smooth between its texels. For pixel art, give it as `{ source: tiles, sampling: "pixelated" }` and its texels stay square on that surface.
+
+A video drawing paints a screen. Size it with `Video.texture({ width, height }, drawing)` and give it to the material: it's drawn at that size every frame, whatever the screen covers on the frame. One drawing can paint several surfaces, and is drawn once.
 
 ```ts
-import { Space, Video } from "corte-video"
+import { Assets, Space, Video } from "corte-video"
 
-const tiles = Space.image(new URL("./tiles.png", import.meta.url), { sampling: "pixelated" })
-const screen = Space.input("screen")
+const tiles = Assets.image("Tiles", new URL("./tiles.png", import.meta.url))
 
 export const Living = Video.view({
   name: "Living",
   reads: { time: Video.Time },
-  view: (h) =>
-    h
+  view: (h) => {
+    const program = Video.texture({ width: 960, height: 540 }, [
+      h.rect.geometry({ width: "fill", height: "fill" }).style({ fill: "#151020" }),
+      h.label
+        .geometry({ align: "center" })
+        .style({ fontSize: 120, fill: "#DCFF47" })
+        .children(`frame ${Video.frame(h.reads.time)}`),
+    ])
+    return h
       .space(
         Space.tags.world
           .camera({ position: [0, 1.6, 5], target: [0, 1, 0], projection: { kind: "perspective", fov: 40 } })
           .environment({ light: { direction: [0.4, 1, 0.6], ambient: 0.13 } })
           .children(
-            Space.tags.plane.geometry({width:20,height:20,repeat:[10,10]}).rotation([-90, 0, 0]).material({ texture: tiles }),
-            Space.tags.plane.geometry({width:3.2,height:1.8}).position([0, 1.2, 0]).material({ texture: screen, unlit: true }),
+            Space.tags.plane.geometry({width:20,height:20,repeat:[10,10]}).rotation([-90, 0, 0])
+              .material({ texture: { source: tiles, sampling: "pixelated" } }),
+            Space.tags.plane.geometry({width:3.2,height:1.8}).position([0, 1.2, 0]).material({ texture: program, unlit: true }),
           ),
-        {
-          screen: Video.texture({ width: 960, height: 540 }, [
-            h.rect.geometry({ width: "fill", height: "fill" }).style({ fill: "#151020" }),
-            h.label
-              .geometry({ align: "center" })
-              .style({ fontSize: 120, fill: "#DCFF47" })
-              .children(`frame ${Video.frame(h.reads.time)}`),
-          ]),
-        },
       )
-      .geometry({ width: "fill", height: "fill" }),
+      .geometry({ width: "fill", height: "fill" })
+  },
 })
 ```
+
+A spatial view takes what its screens show from its caller, through a slot. Size the slot with `Video.texture` and paint with that drawing. TypeScript checks the call: a slot the view paints with takes a video drawing, and a slot it places among its parts takes meshes, lights and groups. It reads which from the slot itself, alone or in a list. A slot inside another element of the drawing, as in `Video.texture(size, Video.tags.group(h.slots.program))`, isn't seen by the types, because an element doesn't say what its children are: content of the wrong kind there fails when the frame is drawn, with what the slot takes. A slot is placed once, so make one drawing of it and paint every surface that shows it.
+
+```ts
+import { Space, Video } from "corte-video"
+
+const Showroom = Space.view({
+  name: "Showroom",
+  slots: ["program"],
+  view: (h) => {
+    const program = Video.texture({ width: 640, height: 360 }, h.slots.program)
+    const set = (x: number) =>
+      h.plane.geometry({ width: 1.6, height: 0.9 }).position([x, 1, 0]).material({ texture: program, unlit: true })
+    return h.world
+      .camera({ position: [0, 1, 6], target: [0, 1, 0], projection: { kind: "perspective", fov: 40 } })
+      .children(set(-1.8), set(0), set(1.8))
+  },
+})
+
+export const Evening = Video.view({
+  name: "Evening",
+  view: (h) =>
+    h.space(Showroom(h, { slots: { program: h.label.style({ fontSize: 96, fill: "#DCFF47" }).children("ON AIR") } })),
+})
+```
+
+A helper that takes a picture as an argument types it as `Space.Paint["texture"]`: `const set = (picture: Space.Paint["texture"]) => h.plane.material({ texture: picture })`. That takes any picture a frame can draw, so the world it's in asks for the frame's clock and fonts. Write the helper generic in its picture, `<const P extends Space.Paint<unknown>["texture"]>(picture: P)`, to keep what each picture reads: a still image then asks for nothing.
+
+`corte frame Film.ts --at 0 --json` lists each drawing under `drawings`: its size, whether it paints the color (`"as": "texture"`) or the relief (`"as": "normalMap"`) of the surfaces in `on`, and how its pixels are scaled.
 
 ### Normal maps
 
 A normal map gives a surface the fine relief its triangles don't have: the weave of a fabric, the grain of leather, scratches, brushed metal, letters pressed into a plate. Light falls on it as if the relief were there, and moves over it as the thing turns or the light does, but its outline and its shadows stay those of its triangles, so keep real shapes, a lid or a handle, in the mesh. Pass the picture as `normalMap`. It uses the same texture coordinates and repeat settings as the surface color.
 
 ```ts
-import { Space } from "corte-video"
+import { Assets, Space } from "corte-video"
 
-const leather = Space.image(new URL("./leather.jpg", import.meta.url))
-const grain = Space.image(new URL("./leather-normal.png", import.meta.url))
+const leather = Assets.image("Leather", new URL("./leather.jpg", import.meta.url))
+const grain = Assets.image("LeatherGrain", new URL("./leather-normal.png", import.meta.url))
 
 export const bag = Space.tags.box.geometry({width:1.2,height:0.8,depth:0.4,radius:0.05}).material({
   texture: leather, normalMap: grain, roughness: 0.6, normalScale: 1.5,
@@ -827,13 +857,13 @@ export const bag = Space.tags.box.geometry({width:1.2,height:0.8,depth:0.4,radiu
 
 Each pixel of a normal map is a direction, as glTF, three.js and Blender keep them: red tilts the surface toward the right of the picture, green toward its top, and blue is how much it still faces out, so the flat lilac-blue `#8080FF` leaves it as it is. The renderer reads the pixel values directly as directions. A map made the other way up, green toward the bottom as DirectX's are, shows its relief upside down along one direction, and nothing fails to say so: libraries such as Poly Haven and ambientCG offer both, so take the OpenGL one (`_NormalGL`), or flip a DirectX map's green with FFmpeg's `-vf lutrgb=g=negval`. `material.normalScale` says how much it tilts the light, 1 as the map was made. A clear coat lies smooth over the relief, as varnish over wood grain.
 
-A normal map can also be made in code, as any texture: a `Space.Texture` whose pixels are the directions. Or it can be drawn every frame, for relief that moves, ripples on water or a flag's folds: use `normalMap: Space.input("ripples")` and supply `ripples` to `h.space`. One named input is either a picture or a normal map in a frame; to use one drawing as both, draw it twice.
+A normal map can also be made in code, as any texture: a `Space.Texture` whose pixels are the directions. Or it can be drawn every frame, for relief that moves, ripples on water or a flag's folds: give `normalMap` a drawing sized with `Video.texture`. One drawing can be a surface's colors and its normals. Colors and directions are read differently, so it's drawn once for each.
 
 ### Focus and motion blur
 
 A camera's `focus` keeps what's at `distance` sharp (the target's distance by default) and blurs the rest. `blur` is how blurry something infinitely far away gets, as a share of the picture's height: 0.01 is soft, 0.03 a portrait, and 0 all sharp, so a depth of field can ease down to none. A curve such as `Easing.backOut` or a spring can take blur below 0 while it overshoots. Hold it at 0 with `Math.max(0, blur)`.
 
-Put the motion inside a spatial component that reads `Video.Time`. The shutter samples that subtree between frames and combines the light before tone mapping. Each sample stays inside the current shot. The texture drawings supplied to the camera are shared across samples. Use `Video.shutter` around the video layer to sample the whole composition, including the texture drawings.
+Put the motion inside a spatial component that reads `Video.Time`. The shutter samples that subtree between frames and combines the light before tone mapping. Each sample stays inside the current shot. What a surface shows is drawn at each sample's moment too, so a clock on a screen blurs as it runs, and a drawing that holds still is drawn once.
 
 ```ts
 import { Space, Video } from "corte-video"
@@ -877,7 +907,7 @@ export const car = Space.tags.mesh(model)
   .materials({ Tires: { matte: true, coat: { strength: 0 } } })
 ```
 
-A named surface can also take its own color, texture or normal map. A video on a dashboard, for example, can use `.materials({ Display: { texture: Space.input("screen"), unlit: true } })` with a drawing named `screen`.
+A named surface can also take its own color, texture or normal map. A video on a dashboard, for example, is `.materials({ Display: { texture: Video.texture({ width: 640, height: 360 }, gauges), unlit: true } })`.
 
 The car is lacquered and its tires are rubber: what `material` says reaches every part, so the tires take the coat off again. A mesh you build yourself names its parts with `combine`, each part's `name` naming its surfaces, which keep their pictures and sides. OBJ files bring no materials.
 

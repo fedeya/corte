@@ -1,5 +1,5 @@
 import * as Shader from "./shader.ts"
-import { Receiving, type Resource } from "./resources.ts"
+import { Receiving, type Resource, type Sampling, isImageFile } from "./resources.ts"
 import { definition, type Registered } from "../scene/deformation.ts"
 import * as Effect from "effect/Effect"
 import * as FileSystem from "effect/FileSystem"
@@ -26,6 +26,7 @@ import { type Capture, instances } from "./instances.ts"
 import * as M from "./math.ts"
 import { runsOf } from "./surfaces.ts"
 import * as Pixels from "../pixels.ts"
+import type { ImageFile as AssetImage } from "../assets/assets.ts"
 import {
   read,
   Material,
@@ -34,11 +35,22 @@ import {
   type Mesh,
   type MeshFile,
   type Shape,
-  type ImageFile,
   type Texture,
   type Panorama,
   type Surface,
 } from "../space.ts"
+
+/** An image file a surface or a sky is read from, by its path. */
+export interface ImageRef {
+  readonly kind: "image"
+  readonly path: string | URL
+}
+/** A picture a source is made with, by name, and how its texels scale when a surface shows them larger. */
+export type Named = (Texture | ImageRef) & { readonly sampling?: Sampling }
+type Stored = Texture | ImageRef | AssetImage
+const refOf = (value: ImageRef | AssetImage): ImageRef =>
+  "kind" in value ? value : { kind: "image", path: value.file }
+const isFile = (value: Panorama | Stored): value is ImageRef | AssetImage => "kind" in value || isImageFile(value)
 const spaceError = (reason: SpaceError["reason"]) => new SpaceError({ reason })
 
 /** The pictures a surface holds, and what an error that one can't be read calls it. */
@@ -136,19 +148,14 @@ const toJson = Schema.decodeUnknownSync(Schema.Json)
 const highRange = new Set(["hdr", "exr"])
 
 /** Reads an image file into a texture, its pixels as RGBA; an HDR or an EXR is refused, as it'd clip. */
-const decodeImage = Effect.fnUntraced(function* (reference: ImageFile) {
+const decodeImage = Effect.fnUntraced(function* (reference: ImageRef) {
   const { width, height, codec, pixels } = yield* (yield* media)
     .readTexture(reference.path, "rgba")
     .pipe(Effect.mapError(spaceError))
   if (highRange.has(codec)) {
     return yield* spaceError(new TextureRangeError({ path: String(reference.path), codec }))
   }
-  const texture: Texture = {
-    width,
-    height,
-    rgba: pixels,
-    ...(reference.sampling === undefined ? {} : { sampling: reference.sampling }),
-  }
+  const texture: Texture = { width, height, rgba: pixels }
   return texture
 })
 
@@ -168,7 +175,7 @@ const panoramaOf = ({ width, height, rgba }: Texture): Panorama => {
  * picture's sRGB colors decoded. Its size and codec from ffprobe, its pixels from FFmpeg as
  * planar floats.
  */
-const decodePanorama = Effect.fnUntraced(function* (reference: ImageFile) {
+const decodePanorama = Effect.fnUntraced(function* (reference: ImageRef) {
   const { width, height, codec, pixels } = yield* (yield* media)
     .readTexture(reference.path, "gbrpf32le")
     .pipe(Effect.mapError(spaceError))
@@ -219,20 +226,20 @@ export const source = <
     /** Names of drawings supplied on every call. Omit for worlds whose inputs vary from frame to frame. */
     readonly inputs?: A
     readonly roles?: Readonly<Record<string, "texture" | "normalMap">>
-    readonly textures?: Readonly<Record<string, Texture | ImageFile>>
+    readonly textures?: Readonly<Record<string, Named>>
     /**
      * Normal maps, by the name a thing's `normalMap` gives: pictures whose pixels are read as
      * directions, as they are, where a texture's are colors. Their alpha goes unread: a normal map
      * makes no holes. Take a map made green up, OpenGL's way, as `_NormalGL` files are.
      */
-    readonly normalMaps?: Readonly<Record<string, Texture | ImageFile>>
+    readonly normalMaps?: Readonly<Record<string, Named>>
     /**
      * Pictures of all round, by the name a world's panorama `sky` gives: twice as wide as they're
      * high, equirectangular, as HDRI sites such as Poly Haven give them. An HDR or an EXR file, or a
      * `Space.Panorama` made in code, lights a world as the place was; a PNG, a JPEG or a texture
      * holds no light brighter than white, so it lights more flatly.
      */
-    readonly panoramas?: Readonly<Record<Panoramas, Panorama | Texture | ImageFile>>
+    readonly panoramas?: Readonly<Record<Panoramas, Panorama | Texture | ImageRef>>
   },
 ): Pixels.Source<World<Names, Panoramas> | Exposures<Names, Panoramas>, Sources.InputKeys<A>> & {
   readonly capture: Capture
@@ -258,8 +265,8 @@ export const source = <
     (value) => toJson("exposures" in value ? encodeExposures(value) : capture(encodeWorld(value))),
     Effect.gen(function* () {
       const loaded: Record<string, Mesh> = {}
-      const pictures: Record<string, Texture> = {}
-      const reliefs: Record<string, Texture> = {}
+      const pictures: Record<string, Gpu.StoredTexture> = {}
+      const reliefs: Record<string, Gpu.StoredTexture> = {}
       const allRound: Record<string, Panorama> = {}
       const shaders = new Map<string, Shader.Definition>()
       const programs = [...(fields ?? [])]
@@ -267,15 +274,16 @@ export const source = <
         new Pixels.SourceError({ source: name, reason: new Pixels.InvalidParamsError({ issue: message }) })
       const unreadable = (part: string) => (cause: SpaceError) =>
         new Pixels.SourceError({ source: name, reason: new PartUnreadableError({ part, cause }) })
-      const readTexture = (key: string, value: Texture | ImageFile) =>
-        "kind" in value ? decodeImage(value).pipe(Effect.mapError(unreadable(key))) : Effect.succeed(value)
-      const readSky = Effect.fnUntraced(function* (key: string, picture: Panorama | Texture | ImageFile) {
-        const panorama =
-          "kind" in picture
-            ? yield* decodePanorama(picture).pipe(Effect.mapError(unreadable(key)))
-            : "rgb" in picture
-              ? picture
-              : panoramaOf(picture)
+      const readTexture = Effect.fnUntraced(function* (key: string, value: Stored, sampling?: Sampling) {
+        const texture = isFile(value) ? yield* decodeImage(refOf(value)).pipe(Effect.mapError(unreadable(key))) : value
+        return { texture, pixelated: sampling === "pixelated" }
+      })
+      const readSky = Effect.fnUntraced(function* (key: string, picture: Panorama | Stored) {
+        const panorama = isFile(picture)
+          ? yield* decodePanorama(refOf(picture)).pipe(Effect.mapError(unreadable(key)))
+          : "rgb" in picture
+            ? picture
+            : panoramaOf(picture)
         const wrong = panoramaIssue(panorama)
         if (wrong !== undefined) return yield* unreadable(key)(spaceError(new InvalidPanoramaError({ issue: wrong })))
         return panorama
@@ -325,10 +333,14 @@ export const source = <
         return mesh
       })
       const parts: Readonly<Record<string, Mesh | MeshFile>> = meshes
-      const skies: Readonly<Record<string, Panorama | Texture | ImageFile>> = panoramas ?? {}
+      const skies: Readonly<Record<string, Panorama | Texture | ImageRef>> = panoramas ?? {}
       for (const [key, mesh] of Object.entries(parts)) loaded[key] = yield* readMesh(key, mesh)
-      for (const [key, texture] of Object.entries(textures)) pictures[key] = yield* readTexture(key, texture)
-      for (const [key, texture] of Object.entries(normalMaps)) reliefs[key] = yield* readTexture(key, texture)
+      for (const [key, texture] of Object.entries(textures)) {
+        pictures[key] = yield* readTexture(key, texture, texture.sampling)
+      }
+      for (const [key, texture] of Object.entries(normalMaps)) {
+        reliefs[key] = yield* readTexture(key, texture, texture.sampling)
+      }
       for (const [key, sky] of Object.entries(skies)) allRound[key] = yield* readSky(key, sky)
       const faces = yield* Faces
       const gpu = yield* current
@@ -380,7 +392,7 @@ export const source = <
             case "normalMap": {
               const target = data.kind === "texture" ? pictures : reliefs
               if (Object.hasOwn(target, key)) return
-              target[key] = yield* readTexture(key, data.value)
+              target[key] = yield* readTexture(key, data.value, data.sampling)
               addsTextures = true
               break
             }

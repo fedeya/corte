@@ -1,6 +1,7 @@
-import type * as Shader from "./shader.ts"
+import * as Shader from "./shader.ts"
 import { blend, writeMorph, type Morph } from "./morph.ts"
 import { deform, restOf } from "./deform.ts"
+import { drawnPixelated } from "./resources.ts"
 import type { Registered } from "../scene/deformation.ts"
 import * as Effect from "effect/Effect"
 import * as Equal from "effect/Equal"
@@ -233,7 +234,7 @@ const bindShader = (
   const inputs = program.definition.inputs.map((key) => {
     const name = call.inputs[key]
     if (!name) throw problem("Missing input " + key)
-    const role = program.definition.roles[key] === "data" ? "normalMap" : "texture"
+    const role = Shader.mapRole(program.definition, key)
     const index =
       usedAs(pictures, name, role, here) ?? (role === "texture" ? pictures.textures : pictures.normalMaps).get(name)
     if (index === undefined) throw problem("Unknown texture for " + key + ": " + name)
@@ -972,6 +973,12 @@ const frameOf = (
   }
 }
 
+/** A picture a source holds, with whether its texels are kept square. */
+export interface StoredTexture {
+  readonly texture: Texture
+  readonly pixelated: boolean
+}
+
 /**
  * Gets a source's meshes and textures onto the GPU, and returns how it draws a world, or the
  * average of its exposures, into a canvas, with the frame's own textures, its inputs, by name.
@@ -982,8 +989,8 @@ export const stage = Effect.fnUntraced(function* (
   gpu: Gpu["Service"],
   source: string,
   meshes: Readonly<Record<string, Mesh>>,
-  textures: Readonly<Record<string, Texture>>,
-  normalMaps: Readonly<Record<string, Texture>>,
+  textures: Readonly<Record<string, StoredTexture>>,
+  normalMaps: Readonly<Record<string, StoredTexture>>,
   held: ReadonlyMap<Uint8Array, Texture>,
   panoramas: Readonly<Record<string, Panorama>>,
   instances: WeakMap<object, Instances>,
@@ -995,8 +1002,8 @@ export const stage = Effect.fnUntraced(function* (
   const staging = yield* gpu.stage.pipe(Effect.mapError(failed))
   let statics = 0
   // Pictures hold colors; a finish and a normal map hold numbers.
-  const add = (texture: Texture, color = true) =>
-    staging.addTexture(texture, texture.sampling === "pixelated", color).pipe(
+  const add = (texture: Texture, color = true, pixelated = false) =>
+    staging.addTexture(texture, pixelated, color).pipe(
       Effect.tap((index) =>
         Effect.sync(() => {
           statics = index + 1
@@ -1153,11 +1160,11 @@ export const stage = Effect.fnUntraced(function* (
         .pipe(Effect.mapError((cause) => problem(cause.message, cause)))
       programs.set(name, { index, definition })
     }
-    for (const [name, texture] of Object.entries(textures)) {
-      if (!pictures.has(name)) pictures.set(name, yield* add(texture))
+    for (const [name, { texture, pixelated }] of Object.entries(textures)) {
+      if (!pictures.has(name)) pictures.set(name, yield* add(texture, true, pixelated))
     }
-    for (const [name, texture] of Object.entries(normalMaps)) {
-      if (!reliefs.has(name)) reliefs.set(name, yield* add(texture, false))
+    for (const [name, { texture, pixelated }] of Object.entries(normalMaps)) {
+      if (!reliefs.has(name)) reliefs.set(name, yield* add(texture, false, pixelated))
     }
     for (const [name, { width, height, rgb }] of Object.entries(panoramas)) {
       if (!allRound.has(name)) {
@@ -1235,9 +1242,13 @@ export const stage = Effect.fnUntraced(function* (
           reason: isInvalidPart(cause) ? cause : new Pixels.DrawFailedError({ cause }),
         }),
     })
-    // Each of the frame's own pictures holds colors, unless its things lay it as a normal map.
-    const colors = inputNames.map((name) => used.uses.get(name) !== "normalMap")
-    return { frames, colors }
+    // Each of the frame's own pictures holds colors, unless its things lay it as a normal map,
+    // and blends its texels, unless the surface it's drawn for keeps them square.
+    const textures = inputNames.map((name) => ({
+      color: used.uses.get(name) !== "normalMap",
+      pixelated: drawnPixelated(name),
+    }))
+    return { frames, textures }
   })
   return {
     shapes,
@@ -1252,12 +1263,16 @@ export const stage = Effect.fnUntraced(function* (
         shot,
         entries.map(([name]) => name),
       ).pipe(
-        Effect.flatMap(({ frames, colors }) =>
+        Effect.flatMap(({ frames, textures }) =>
           staging
             .render(
               canvas,
               frames,
-              entries.map(([, input], index) => ({ canvas: input, color: colors[index] ?? true })),
+              entries.map(([, input], index) => ({
+                canvas: input,
+                color: textures[index]?.color ?? true,
+                pixelated: textures[index]?.pixelated ?? false,
+              })),
             )
             .pipe(Effect.mapError(failed)),
         ),
@@ -1268,7 +1283,7 @@ export const stage = Effect.fnUntraced(function* (
         ? undefined
         : (size: Pick<Pixels.Canvas, "width" | "height">, shot: Shot, inputNames: ReadonlyArray<string>) =>
             prepareFrame(size, shot, inputNames).pipe(
-              Effect.map(({ frames, colors }) => ({ stage: nativeStage.renderer, frames, colors })),
+              Effect.map(({ frames, textures }) => ({ stage: nativeStage.renderer, frames, textures })),
             ),
   }
 })

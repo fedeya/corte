@@ -3,7 +3,7 @@ import { landscape } from "./act1.ts"
 import { type Beat, beatNow, filmTime, frameBox, full, ink, PampaView, pulse, TripView, Vignette } from "./look.ts"
 import { Skin } from "./skin.ts"
 import { acidSky } from "./trip.ts"
-import { air, cow, models, type Entry, heading, type Vec3 } from "./world.ts"
+import { air, cow, models, type Entry, heading, type Picture, type Vec3 } from "./world.ts"
 
 // Spot finds herself on television, watching herself on television. The camera dollies into the
 // screen until the screen is the frame, and the frame is where it started: a loop with no seam.
@@ -34,8 +34,8 @@ const inner = (box: Box, share: number): Box => ({
   height: box.height * share,
 })
 
-/** The set: the television, Spot beside it, and the pampa gone strange. */
-const set = (seconds: number, beat: Beat): Array<Entry> => {
+/** The set: the television, Spot beside it in `skin`, and the pampa gone strange. */
+const set = (seconds: number, beat: Beat, skin: Picture): Array<Entry> => {
   const look =
     Math.floor(beat.index / 8) % 2 === 0
       ? heading([1.25, 0, 0.25], [0, 0.7, 5])
@@ -48,7 +48,7 @@ const set = (seconds: number, beat: Beat): Array<Entry> => {
         .position([0, screen.center[1], screen.center[2] - 0.002])
         .scale([screen.width + 0.04, screen.height + 0.04, 1])
         .material({ color: "#0C0E12" }),
-      cow({ position: [1.25, 0.08 * (1 - beat.phase) ** 2, 0.25], heading: look, texture: "skin" }),
+      cow({ position: [1.25, 0.08 * (1 - beat.phase) ** 2, 0.25], heading: look, texture: skin }),
     ],
     { ground: "#E58AD6", spin: seconds * 270 },
   )
@@ -64,27 +64,21 @@ const TeleScreen = (
   box: Box,
   depth: number,
 ): Video.Content => {
-  const world = air(acidSky(0.85), cameraAt(distance), set(seconds, beat), {
+  const skin = Skin(h, {
+    seconds,
+    missing: 1,
+    rainbow: 0.6,
+    hue: time * 120 + depth * 90,
+    eyes: depth % 2 === 0 ? "spiral" : "wide",
+  })
+  const world = air(acidSky(0.85), cameraAt(distance), set(seconds, beat, skin), {
     bloom: { strength: 0.6, threshold: 0.79, radius: 20 },
   })
   const share = near / distance
   const glass = inner(box, share)
   const level = Math.floor(time * 10) + depth
   return h.group(
-    PampaView(
-      h,
-      world,
-      {
-        skin: Skin(h, {
-          seconds,
-          missing: 1,
-          rainbow: 0.6,
-          hue: time * 120 + depth * 90,
-          eyes: depth % 2 === 0 ? "spiral" : "wide",
-        }),
-      },
-      box,
-    ).key(`screen-${depth}`),
+    PampaView(h, world, box).key(`screen-${depth}`),
     depth <= 0 || glass.height < 2
       ? h.group()
       : h.group.style({ clip: { ...glass, radius: glass.height * 0.04 } }).children(

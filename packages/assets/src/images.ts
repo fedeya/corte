@@ -42,6 +42,10 @@ export const isImageFile = Schema.is(ImageFile)
  * one name identifies one file and one SVG font list. Give two versions of the same logo
  * different names. A conflict fails with `UndeclaredAssetError`.
  *
+ * The same value paints a 3D surface, as a material's `texture` or `normalMap`, and an HDR or
+ * an EXR, light brighter than white, is a 3D sky's panorama. A format where it can't go fails
+ * with `ImageUseError`, which says where it goes: an SVG on a surface, an HDR drawn flat.
+ *
  * ```ts
  * import { Assets, Film, Video } from "corte-video"
  * import { Effect } from "effect"
@@ -81,7 +85,15 @@ export const image = (
  *
  * @category models
  */
-export type ImageType = RasterType | "image/svg+xml"
+export type ImageType = RasterType | "image/svg+xml" | LightType
+
+/**
+ * The formats of a picture of light, brighter than white where the place was: a Radiance HDR or
+ * an OpenEXR, by MIME type.
+ *
+ * @category models
+ */
+export type LightType = "image/vnd.radiance" | "image/x-exr"
 
 /**
  * The formats of an image made of pixels, by MIME type.
@@ -97,7 +109,7 @@ export type RasterType = "image/png" | "image/jpeg" | "image/webp" | "image/gif"
  *
  * @category models
  */
-export type Image = RasterImage | VectorImage
+export type Image = RasterImage | VectorImage | LightImage
 
 interface ImageFields {
   readonly id: AssetId
@@ -116,6 +128,19 @@ interface ImageFields {
 export interface RasterImage extends ImageFields {
   readonly type: RasterType
 }
+
+/**
+ * A picture of light: an HDR or an EXR, as HDRI sites give panoramas. A 3D world's sky reads its
+ * file. It holds no bytes here, as no flat element draws it.
+ *
+ * @category models
+ */
+export interface LightImage extends Omit<ImageFields, "bytes"> {
+  readonly type: LightType
+}
+
+/** Whether a format holds light brighter than white. */
+export const isLight = (type: ImageType): type is LightType => type === "image/vnd.radiance" || type === "image/x-exr"
 
 export const VectorImageTypeId = Symbol.for("corte-video/Assets/VectorImage")
 
@@ -193,7 +218,7 @@ export class NoFontsError extends Schema.TaggedError<NoFontsError>("corte/Assets
 }
 
 /**
- * A declared image isn't a PNG, JPEG, WebP, GIF or SVG.
+ * A declared image isn't a PNG, JPEG, WebP, GIF or SVG, nor an HDR or EXR panorama.
  *
  * @category errors
  */
@@ -202,7 +227,31 @@ export class NotAnImageError extends Schema.TaggedError<NotAnImageError>("corte/
   { asset: Schema.String, path: Schema.String },
 ) {
   override get message(): string {
-    return `Image "${this.asset}" must be a PNG, JPEG, WebP, GIF or SVG: ${this.path}`
+    return `Image "${this.asset}" must be a PNG, JPEG, WebP, GIF or SVG, or an HDR or EXR panorama for a 3D sky: ${this.path}`
+  }
+}
+
+/**
+ * A declared image was used where its format can't go. `use` is where: drawn flat by `h.image`
+ * (`image`), laid on a 3D surface (`texture`, `normalMap`), or all round a 3D world (`panorama`).
+ * An HDR or an EXR holds light brighter than white, which only a sky's panorama keeps. An SVG has
+ * no pixels of its own for a surface or a sky.
+ *
+ * @category errors
+ */
+export class ImageUseError extends Schema.TaggedError<ImageUseError>("corte/Assets/ImageUseError")("ImageUseError", {
+  asset: Schema.String,
+  type: Schema.Literals(["image/svg+xml", "image/vnd.radiance", "image/x-exr"]),
+  use: Schema.Literals(["image", "texture", "normalMap", "panorama"]),
+}) {
+  override get message(): string {
+    if (this.type === "image/svg+xml") {
+      return `Image "${this.asset}" is an SVG, which has no pixels of its own for a 3D ${this.use === "panorama" ? "sky" : "surface"}: draw it with h.image inside Video.texture({ width, height }, …) and paint the surface with that, or export it as a PNG`
+    }
+    const format = this.type === "image/x-exr" ? "EXR" : "HDR"
+    return this.use === "image"
+      ? `Image "${this.asset}" is an ${format}, light for a 3D sky that h.image can't draw: give it to a world's sky as its panorama, or export it as a PNG`
+      : `Image "${this.asset}" is an ${format}, which holds light brighter than white and would clip as a ${this.use === "normalMap" ? "normal map" : "texture"}: give it to a world's sky as its panorama, or export it as a PNG`
   }
 }
 

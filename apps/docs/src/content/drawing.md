@@ -578,7 +578,9 @@ Most of a frame is drawn once, as shapes, at the frame's full resolution. A laye
 
 A layer at its full resolution, moved but not turned or scaled, has the frame's pixels: they land on the frame's as drawn, at any fraction of a pixel it moves by, so a dither or a grain stays as sharp on every frame. A layer that's turned or scaled, or drawn at a lower `resolution`, is resampled into the frame, smoothly unless `sampling: "pixelated"`.
 
-For **pixel art**, draw at the resolution of the artwork. At `1 / 8`, a 1920 × 1080 frame holds 240 × 135 squares. Scaling keeps their edges sharp, but the shapes drawn inside can still have soft edges. Use `Filters.Dither.with({ palette, pattern: "none" })` to snap each square to the nearest shade by brightness. Omit `pattern` to mix neighboring shades in a grid.
+For **pixel art**, draw at the resolution of the artwork. At `1 / 8`, a 1920 × 1080 frame holds 240 × 135 squares. Set `antialias: false` to draw 2D shapes, strokes and text with stepped edges on that grid. Use `sampling: "pixelated"` to keep the squares sharp when enlarged. Each nested layer and 3D world smooths its own edges by default.
+
+These settings preserve the colors you chose, including partial opacity. For a fixed palette, use `Filters.Dither.with({ palette, pattern: "none" })` to snap each square to the nearest shade by brightness. Omit `pattern` to mix neighboring shades in a grid.
 
 ```ts
 import { Filters, Video } from "corte-video"
@@ -593,6 +595,7 @@ export const Retro = Video.view({
         .style({
           fill: "#5B3DD5",
           resolution: 1 / 8,
+          antialias: false,
           sampling: "pixelated",
           filters: [Filters.Dither.with({ palette: ["#0F380F", "#306230", "#8BAC0F", "#9BBC0F"], pattern: "none" })],
         })

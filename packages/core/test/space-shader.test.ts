@@ -1,6 +1,6 @@
 import { expect, it } from "@effect/vitest"
 import { Effect, Schema } from "effect"
-import { Film, Movie, Space, Video, VideoUI } from "corte-video"
+import { Assets, Film, Movie, Space, Video, VideoUI } from "corte-video"
 import { Inter, services, skiaOver } from "../../../tests/support.ts"
 import { spaceReady } from "../../../tests/space-support.ts"
 
@@ -25,6 +25,7 @@ it.effect.skipIf(!spaceReady)(
     Effect.gen(function* () {
       const Stage = Space.view({
         name: "Stage",
+        slots: ["poster"],
         reads: { time: Video.Time },
         view: (h) =>
           h.world
@@ -37,7 +38,7 @@ it.effect.skipIf(!spaceReady)(
                 .material(
                   Sheet.with(
                     { shift: h.reads.time.age * 2, ink: "#000080" },
-                    { logo: Space.input("poster"), height: gray },
+                    { logo: Video.texture({ width: 8, height: 8 }, h.slots.poster), height: gray },
                   ),
                 ),
             ),
@@ -45,12 +46,7 @@ it.effect.skipIf(!spaceReady)(
       const Shot = Video.view({
         name: "SheetTest",
         view: (h) =>
-          h.space(Stage(h, {}), {
-            poster: Video.texture(
-              { width: 8, height: 8 },
-              h.rect.geometry({ width: 8, height: 8 }).style({ fill: "#808080" }),
-            ),
-          }),
+          h.space(Stage(h, { slots: { poster: h.rect.geometry({ width: 8, height: 8 }).style({ fill: "#808080" }) } })),
       })
       const film = yield* Film.prepare(
         Film.make({
@@ -68,8 +64,11 @@ it.effect.skipIf(!spaceReady)(
             name: "Sheet",
             params: { shift: index / 12, ink: "#000080" },
             maxDisplacement: index / 12,
-            inputs: { logo: "poster", height: expect.stringMatching(/^normalMap\//) },
+            inputs: { logo: "drawing/0", height: expect.stringMatching(/^normalMap\//) },
           },
+        ])
+        expect(layout.flatMap((n) => n.drawings ?? [])).toMatchObject([
+          { name: "drawing/0", as: "texture", on: ["things[0].shader.logo"] },
         ])
         expect(JSON.stringify(scene.root)).not.toContain("vertex.position")
         return yield* look(scene)
@@ -140,7 +139,12 @@ it.effect("validates the final paint and drops overridden live inputs", () =>
           .camera(camera)
           .children(
             h.sphere
-              .material(Sheet.with({ shift: 3, ink: "red" }, { logo: Space.input("unused"), height: gray }))
+              .material(
+                Sheet.with(
+                  { shift: 3, ink: "red" },
+                  { logo: Video.texture({ width: 8, height: 8 }, Video.tags.label.children("unused")), height: gray },
+                ),
+              )
               .material({ shader: null }),
           ),
     })
@@ -219,4 +223,96 @@ it.effect.skipIf(!spaceReady)("can remove an inherited shader from one named run
     expect(at(34, 48)).toEqual([255, 0, 0])
     expect(at(62, 48)).toEqual([0, 0, 255])
   }).pipe(Effect.provide(services)),
+)
+
+it.effect("shares shader and material drawings per shutter sample and separates raw channels and sampling", () =>
+  Effect.gen(function* () {
+    const Tick = Video.view({
+      name: "Tick",
+      reads: { time: Video.Time },
+      view: (h) => h.label.children(h.reads.time.age.toFixed(3)),
+    })
+    const Screen = Space.view({
+      name: "Screen",
+      slots: ["picture"],
+      view: (h) => {
+        const drawing = Video.texture({ width: 32, height: 16 }, h.slots.picture)
+        return h.world
+          .camera(camera)
+          .children(
+            h.plane.material({ texture: drawing }),
+            h.plane.material(
+              Sheet.with(
+                { shift: 0, ink: "blue" },
+                { logo: drawing, height: { source: drawing, sampling: "pixelated" } },
+              ),
+            ),
+          )
+      },
+    })
+    const Shot = Video.view({
+      name: "Sampling",
+      view: (h) => h.space(Screen(h, { slots: { picture: Tick(h, {}) } })).shutter({ samples: 2, open: 1 }),
+    })
+    const { scene } = yield* VideoUI.prerender(Shot, {}, viewport, {
+      shared: [[Video.Time, Video.makeNow({ age: 1, fps: 10, length: "4 seconds" })]],
+    })
+    const screen = scene.root.children[0]
+    if (screen?._tag !== "Pixels") return yield* Effect.die("Expected the exposed world")
+    expect(screen.inputs).toMatchObject([
+      { name: "drawing/0", children: [{ text: "0.975" }] },
+      { name: "drawing/1/pixelated", children: [{ text: "0.975" }] },
+      { name: "drawing/2", children: [{ text: "1.025" }] },
+      { name: "drawing/3/pixelated", children: [{ text: "1.025" }] },
+    ])
+    const { exposures } = yield* Schema.decodeUnknownEffect(Space.Exposures)(screen.params)
+    for (const [index, world] of exposures.entries()) {
+      const logo = "drawing/" + 2 * index
+      const height = "drawing/" + (2 * index + 1) + "/pixelated"
+      expect(world.things).toMatchObject([{ texture: logo }, { material: { shader: { inputs: { logo, height } } } }])
+    }
+  }).pipe(Effect.provide(services)),
+)
+
+it.effect.skipIf(!spaceReady)(
+  "loads a shader picture through Assets and shares the image with an ordinary material",
+  () =>
+    Effect.gen(function* () {
+      const file = Assets.image("Wave", new URL("../../../examples/showcase/assets/wave.png", import.meta.url))
+      const Copy = Space.shader("Copy", {
+        params: Schema.Struct({}),
+        inputs: { logo: "color" },
+        surface: "surface.color = sample_logo(input.uv).rgb;",
+      })
+      const Shot = Video.view({
+        name: "Image",
+        view: (h) => {
+          const image = { source: file, sampling: "pixelated" } as const
+          const panel = Space.tags.plane.material({ unlit: true })
+          return h.space(
+            Space.tags.world
+              .camera(camera)
+              .children(
+                panel.position([-1, 0, 0]).material({ texture: image }),
+                panel.position([1, 0, 0]).material(Copy.with({}, { logo: image })),
+              ),
+          )
+        },
+      })
+      const film = yield* Film.prepare(
+        Film.make({
+          video: { ...viewport, fps: 24 },
+          defaultFont: Inter,
+          timeline: () => Film.shot(Shot, { length: "1 second" }),
+        }),
+      )
+      const { scene, layout } = yield* Movie.inspect(film, Film.FrameIndex.make(0))
+      const { at } = yield* (yield* skiaOver(film.assets)).look(scene)
+      expect(film.assets.images.size).toBe(1)
+      expect(layout.flatMap((node) => node.shaders ?? [])).toMatchObject([
+        { inputs: { logo: "texture/image:Wave/pixelated" } },
+      ])
+      expect(JSON.stringify(scene.root)).not.toContain("wave.png")
+      expect(at(24, 48)).toEqual(at(72, 48))
+    }).pipe(Effect.provide(services)),
 )

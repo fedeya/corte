@@ -92,8 +92,9 @@ impl Ribbon {
         // The later visit to a crossing supplies its color. Apply alpha just once
         // when compositing the completed stroke over the picture.
         let vertices = builder.detach();
-        // Skia does not antialias triangle edges. Rasterize just the visible
-        // pixels at twice the device resolution, then average each four samples.
+        // Skia does not antialias triangle edges. Supersample only for smooth
+        // strokes. Both modes need an isolated surface for crossings.
+        let scale = if paint.is_anti_alias() { 2 } else { 1 };
         let matrix = canvas.local_to_device_as_3x3();
         let (covered, _) = matrix.map_rect(vertices.bounds());
         let Some(clip) = canvas.device_clip_bounds() else {
@@ -102,10 +103,11 @@ impl Ribbon {
         let Some(bounds) = IRect::intersect(&covered.round_out(), &clip) else {
             return Ok(());
         };
-        let mut surface = surfaces::raster_n32_premul((bounds.width() * 2, bounds.height() * 2))
-            .context("cannot allocate the visible stroke")?;
+        let mut surface =
+            surfaces::raster_n32_premul((bounds.width() * scale, bounds.height() * scale))
+                .context("cannot allocate the visible stroke")?;
         let target = surface.canvas();
-        target.scale((2., 2.));
+        target.scale((scale as f32, scale as f32));
         target.translate((-(bounds.left as f32), -(bounds.top as f32)));
         target.concat(&matrix);
         paint.set_blend_mode(BlendMode::Src);
@@ -116,7 +118,11 @@ impl Ribbon {
             surface.image_snapshot(),
             None,
             Rect::from_irect(bounds),
-            FilterMode::Linear,
+            if scale == 1 {
+                FilterMode::Nearest
+            } else {
+                FilterMode::Linear
+            },
             &Paint::default(),
         );
         canvas.restore_to_count(saved);

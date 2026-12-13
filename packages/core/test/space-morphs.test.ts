@@ -6,7 +6,7 @@ import { Inter, services } from "../../../tests/support.ts"
 import { spaceReady } from "../../../tests/space-support.ts"
 import { glb } from "../src/space/mesh-files.ts"
 import { pose } from "../src/space/pose.ts"
-import { source } from "../src/space/source.ts"
+import { source, type Named } from "../src/space/source.ts"
 import { PrepareId } from "../src/pixels/sources.ts"
 
 const camera: Space.Camera = { position: [0, 0, 6], projection: { kind: "orthographic", height: 6 } }
@@ -330,7 +330,7 @@ it.effect.skipIf(!spaceReady)("morphs normals, UVs, colors and mask alpha on the
       .setAttribute("COLOR_0", stream("VEC3", repeated(-1, 0, 0)))
     lift.setAttribute("COLOR_0", stream("VEC4", repeated(0, 0, 0, -1)))
     const actor = yield* read(document)
-    const flag: Space.Texture = {
+    const flag: Named = {
       width: 2,
       height: 1,
       sampling: "pixelated",

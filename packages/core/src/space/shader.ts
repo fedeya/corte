@@ -4,8 +4,9 @@ import type * as Types from "effect/Types"
 import type { Uniform } from "../pixels.ts"
 import { components } from "../pixels/uniforms.ts"
 import * as Css from "../scene/color.ts"
-import type { ImageFile, Texture } from "../space.ts"
-import type { Live } from "./resources.ts"
+import type { Paint } from "../space.ts"
+
+type SurfaceMap = NonNullable<Paint<unknown>["texture"]>
 
 const Value = Schema.Union([
   Schema.Finite,
@@ -18,6 +19,7 @@ export const Capture = Schema.Struct({
   name: Schema.NonEmptyString,
   params: Schema.Record(Schema.String, Value),
   inputs: Schema.Record(Schema.String, Schema.NonEmptyString),
+  roles: Schema.Record(Schema.String, Schema.Literals(["color", "data"])),
   maxDisplacement: Schema.Finite.check(Schema.isGreaterThanOrEqualTo(0)),
 })
 
@@ -25,8 +27,7 @@ type Params = Schema.Codec<Readonly<Record<string, Uniform>>, Schema.JsonObject>
   readonly fields: Schema.Struct.Fields & Readonly<Record<symbol, never>>
 }
 type Roles = Readonly<Record<string, "color" | "data">>
-type Picture = Texture | ImageFile | Live<string>
-type Inputs<I extends Roles> = { readonly [K in keyof I]: Picture }
+type Inputs<I extends Roles> = { readonly [K in keyof I]: SurfaceMap }
 type Vertex<P> = { readonly wgsl: string; readonly maxDisplacement: (params: P) => number }
 type Stages<P> = { readonly vertex?: Vertex<P>; readonly surface?: string; readonly cutout?: string } & (
   | { readonly vertex: Vertex<P> }
@@ -44,11 +45,13 @@ export interface Definition {
   readonly cutout?: string
 }
 
+// Raw shader channels share the same GPU upload and sampling path as normal maps.
+export const mapRole = (program: Definition, key: string) => (program.roles[key] === "data" ? "normalMap" : "texture")
+
 export const sameProgram = (a: Definition, b: Definition) => a === b || JSON.stringify(a) === JSON.stringify(b)
 
-export class Call<I extends Roles, B extends Inputs<I>> {
+export class Call<B extends Readonly<Record<string, unknown>>> {
   readonly program: Definition
-  readonly roles: I | undefined
   readonly bindings: B | undefined
   readonly params: Readonly<Record<string, Uniform>>
   readonly maxDisplacement: number
@@ -56,14 +59,12 @@ export class Call<I extends Roles, B extends Inputs<I>> {
 
   constructor(
     program: Definition,
-    roles: I | undefined,
     bindings: B | undefined,
     params: Readonly<Record<string, Uniform>>,
     maxDisplacement: number,
     issue: string | undefined,
   ) {
     this.program = program
-    this.roles = roles
     this.bindings = bindings
     this.params = params
     this.maxDisplacement = maxDisplacement
@@ -99,7 +100,7 @@ export const shader = <S extends Params, const I extends Roles = Record<never, n
   const encode = Schema.encodeUnknownResult(options.params)
   const check = (
     values: Readonly<Record<string, Uniform>>,
-    bindings: Readonly<Record<string, Picture>> | undefined,
+    bindings: Readonly<Record<string, SurfaceMap>> | undefined,
   ) => {
     if (!name.trim()) return "Give the shader a name"
     const verified = encode(values)
@@ -127,16 +128,15 @@ export const shader = <S extends Params, const I extends Roles = Record<never, n
     name,
     with<const A extends S["~type.make.in"], const B extends Inputs<I>>(
       values: A & Types.NoExcessProperties<S["~type.make.in"], A>,
-      ...textures: keyof I extends never ? [] : [inputs: B & Types.NoExcessProperties<Inputs<I>, B>]
+      ...textures: keyof I extends never ? [] : [inputs: B & Readonly<Record<Exclude<keyof B, keyof I>, never>>]
     ) {
       const params = options.params.make(values, { disableChecks: true })
       const issue = check(params, textures[0])
       const extent = issue === undefined ? (options.vertex?.maxDisplacement(params) ?? 0) : 0
       return {
-        shader: new Call<I, B>(
+        shader: new Call<B>(
           program,
-          options.inputs,
-          textures[0],
+          issue === undefined ? textures[0] : undefined,
           params,
           extent,
           issue ??

@@ -129,21 +129,6 @@ export const Efecto = Video.view({
       18 * Math.sin(now.age * 0.75) * level,
     )
     const ground = mix("#FFFFFF", "#FF7AE6", level * 0.85)
-    const things = landscape(
-      [
-        cow({
-          position: [0, 0, 0],
-          heading: heading([0, 0, 0], [0, 0, 3]),
-          graze: 0,
-          scale: 1 + 0.05 * kick,
-          texture: "skin",
-        }),
-        ...cubes(now.age, beat, pulse(cut, now, 0.15)),
-      ],
-      // The windmill goes faster as everything does: up to sixty degrees a second more.
-      { ground, spin: spinAt(time) + 60 * level * level * now.age },
-    )
-    const world = air(acidSky(level), camera, things, { bloom: { strength: 0.4 + level, threshold: 0.79, radius: 30 } })
     const eyes =
       now.age < 1.3
         ? "pinned"
@@ -152,6 +137,29 @@ export const Efecto = Video.view({
           : Option.exists(beat, ({ index }) => index % 4 === 3)
             ? "spiral"
             : "wide"
+    const things = landscape(
+      [
+        cow({
+          position: [0, 0, 0],
+          heading: heading([0, 0, 0], [0, 0, 3]),
+          graze: 0,
+          scale: 1 + 0.05 * kick,
+          texture: Skin(h, {
+            seconds: now.age,
+            missing: clamp01(level * 1.8),
+            // Her hide takes five seconds to turn, from the first beat.
+            rainbow: 0.8 * Animation.progress(now, { start: props.beat, length: "5 seconds" }),
+            hue: time * 90,
+            crawl: level,
+            eyes,
+          }),
+        }),
+        ...cubes(now.age, beat, pulse(cut, now, 0.15)),
+      ],
+      // The windmill goes faster as everything does: up to sixty degrees a second more.
+      { ground, spin: spinAt(time) + 60 * level * level * now.age },
+    )
+    const world = air(acidSky(level), camera, things, { bloom: { strength: 0.4 + level, threshold: 0.79, radius: 30 } })
     return h.group(
       h.group
         .geometry(full)
@@ -171,19 +179,7 @@ export const Efecto = Video.view({
               swirl: 0.25 * level * Math.sin(now.age * 1.4) + 1.4 * spin,
               zoom: 1 + 0.06 * kick + 0.6 * spin,
             },
-            [
-              PampaView(h, world, {
-                skin: Skin(h, {
-                  seconds: now.age,
-                  missing: clamp01(level * 1.8),
-                  // Her hide takes five seconds to turn, from the first beat.
-                  rainbow: 0.8 * Animation.progress(now, { start: props.beat, length: "5 seconds" }),
-                  hue: time * 90,
-                  crawl: level,
-                  eyes,
-                }),
-              }),
-            ],
+            [PampaView(h, world)],
           ),
         ),
       Vignette(h, 0.5),
@@ -235,7 +231,7 @@ export const Bit = Video.view({
           position: [0, 0.25 * (1 - beat.phase) ** 2, 0],
           heading: snap,
           scale: [1 + 0.12 * kick, 1 - 0.14 * kick, 1 + 0.12 * kick],
-          texture: "skin",
+          texture: Skin(h, { seconds: now.age, missing: 1, eyes: "wide" }),
         }),
       ],
       {
@@ -263,7 +259,7 @@ export const Bit = Video.view({
           h.group
             .geometry(full)
             .style({ color: { contrast: 1.35, brightness: 1.1 } })
-            .children(PampaView(h, world, { skin: Skin(h, { seconds: now.age, missing: 1, eyes: "wide" }) })),
+            .children(PampaView(h, world)),
         ),
       h.group.overlap({ padding: { left: 82, top: 50 } }).children(
         h.group
@@ -377,7 +373,7 @@ export const Manada = Video.view({
         cow({
           position: [0, 0.3 * (1 - beat.phase) ** 2, 0],
           heading: time * 180,
-          texture: "skin",
+          texture: Skin(h, { seconds: now.age, missing: 1, rainbow: 0.7, hue: time * 120, eyes: "spiral" }),
           scale: 1.3,
           material: { emission: 0.15 },
         }),
@@ -399,11 +395,7 @@ export const Manada = Video.view({
           hue: time,
           zoom: 1 + 0.08 * kick,
         },
-        [
-          PampaView(h, world, {
-            skin: Skin(h, { seconds: now.age, missing: 1, rainbow: 0.7, hue: time * 120, eyes: "spiral" }),
-          }),
-        ],
+        [PampaView(h, world)],
       ),
       Vignette(h, 0.6),
     )
@@ -493,7 +485,7 @@ export const Muuu = Video.view({
           position: [0, 0, 0],
           heading: heading([0, 0, 0], [0, 0, 3]),
           scale: [1 - 0.06 * moo, 1 + 0.1 * moo + 0.04 * kick, 1],
-          texture: "skin",
+          texture: Skin(h, { seconds: now.age, missing: 1, rainbow: 0.85, hue: time * 180, eyes: "spiral" }),
           material: { toon: 3 },
         }),
       )
@@ -524,9 +516,7 @@ export const Muuu = Video.view({
                   .children(word),
               ),
             ),
-          PampaView(h, world, {
-            skin: Skin(h, { seconds: now.age, missing: 1, rainbow: 0.85, hue: time * 180, eyes: "spiral" }),
-          }),
+          PampaView(h, world),
         ],
       ),
       Vignette(h, 0.5),

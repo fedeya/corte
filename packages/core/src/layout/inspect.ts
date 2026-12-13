@@ -10,6 +10,7 @@ import * as Sheet from "./sheet.ts"
 // glyphs, and which view instances start at each node. Used by `corte inspect`, `check`,
 // `motion`, `frame --focus`, and `find`, sharing geometry and visibility rules from `geometry.ts`.
 import * as Copies from "../scene/instances.ts"
+import { drawnPixelated } from "../space/resources.ts"
 import * as Tiles from "../scene/tiles.ts"
 import * as DrawnBy from "../scene/drawn-by.ts"
 import type * as Space from "../space.ts"
@@ -37,6 +38,21 @@ interface ShapeSummary {
   readonly font?: string
 }
 
+/**
+ * A drawing a world's surfaces are painted with: its input's name, its size, what it paints,
+ * the surfaces' color (`texture`), relief (`normalMap`) or raw shader channels (`data`), how its pixels are scaled and
+ * where it shows.
+ */
+interface DrawingSummary {
+  readonly name: string
+  readonly width: number
+  readonly height: number
+  readonly as: "texture" | "normalMap" | "data"
+  readonly sampling: "smooth" | "pixelated"
+  /** The things it paints, and a model's named surface as `things[0].materials.Glass`. */
+  readonly on: ReadonlyArray<string>
+}
+
 interface AnimationSummary extends SampledClip {
   readonly at: string
   readonly copies: number
@@ -60,6 +76,27 @@ const spatialContents = (node: Scene.Node | undefined, models: Models | undefine
   if (world === undefined) return {}
   const batches: Array<Count & { at: string }> = []
   const shapes: Array<ShapeSummary> = []
+  const shown = new Map<string, { readonly as: DrawingSummary["as"]; readonly on: Array<string> }>()
+  const show = (name: string, role: DrawingSummary["as"], at: string) => {
+    const known = shown.get(name)
+    if (known === undefined) shown.set(name, { as: role, on: [at] })
+    else if (!known.on.includes(at)) known.on.push(at)
+  }
+  const paints = (
+    paint: { readonly texture?: string; readonly normalMap?: string },
+    at: string,
+    shader?: typeof Shader.Capture.Type | null,
+  ) => {
+    for (const role of ["texture", "normalMap"] as const) {
+      const name = paint[role]
+      if (name !== undefined) show(name, role, at)
+    }
+    if (shader) {
+      for (const [key, name] of Object.entries(shader.inputs)) {
+        show(name, shader.roles[key] === "data" ? "data" : "texture", at + ".shader." + key)
+      }
+    }
+  }
   const animations: Array<AnimationSummary> = []
   const shaders: Array<ShaderSummary> = []
   const morphs: Array<MorphSummary> = []
@@ -80,6 +117,9 @@ const spatialContents = (node: Scene.Node | undefined, models: Models | undefine
     things.forEach((thing, index) => {
       const at = `${path}[${index}]`
       if ("mesh" in thing) {
+        paints(thing, at, thing.material?.shader)
+        for (const [name, surface] of Object.entries(thing.materials ?? {}))
+          paints(surface, `${at}.materials.${name}`, surface.shader)
         const shape = thing.mesh
         if (parent > 0) {
           const base = thing.material?.shader
@@ -142,6 +182,13 @@ const spatialContents = (node: Scene.Node | undefined, models: Models | undefine
     })
   }
   visit(world.things, "things", 1)
+  const inputs = node?._tag === "Pixels" ? (node.inputs ?? []) : []
+  // A surface's drawing has a size of its own, never its box's.
+  const drawings: Array<DrawingSummary> = inputs.flatMap(({ name, width, height }) => {
+    const use = shown.get(name)
+    if (use === undefined || typeof width !== "number" || typeof height !== "number") return []
+    return [{ name, width, height, as: use.as, sampling: drawnPixelated(name) ? "pixelated" : "smooth", on: use.on }]
+  })
   return {
     ...(batches.length === 0 ? {} : { spatialBatches: batches }),
     ...(shapes.length === 0 ? {} : { shapes }),
@@ -151,6 +198,7 @@ const spatialContents = (node: Scene.Node | undefined, models: Models | undefine
     ...(importedCamera === undefined ? {} : { importedCamera }),
     ...(importedLights === undefined ? {} : { importedLights }),
     ...(poseIssues.length === 0 ? {} : { poseIssues }),
+    ...(drawings.length === 0 ? {} : { drawings }),
   }
 }
 
@@ -182,6 +230,11 @@ export type InspectedNode = {
   readonly spatialBatches?: ReadonlyArray<Count & { readonly at: string }>
   /** Procedural shapes and solid text in the first spatial sample, before clipping. */
   readonly shapes?: ReadonlyArray<ShapeSummary>
+  /**
+   * The drawings a world's surfaces are painted with in the first spatial sample, each with the
+   * things it shows on. What each draws follows as `r.3:0.1`, the first texture's second node.
+   */
+  readonly drawings?: ReadonlyArray<DrawingSummary>
   /** Clips in the first shutter sample, with their sampled times, requested weights and matching track counts. */
   readonly animations?: ReadonlyArray<AnimationSummary>
   /** Imported nodes and their effective morph weights in the first shutter sample of a prepared film. */

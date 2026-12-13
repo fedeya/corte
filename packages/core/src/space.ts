@@ -2,7 +2,7 @@ import type * as Grid from "@corte/shapes/Grid"
 import { PlaneShape, SolidShape, Positive, NonNegative, Vector } from "@corte/shapes/Solids"
 import * as Deform from "./deform.ts"
 import * as Shaders from "./space/shader.ts"
-import { Live } from "./space/resources.ts"
+import type * as Assets from "./assets/assets.ts"
 import * as Copies from "./scene/instances.ts"
 import * as Effect from "effect/Effect"
 import type * as FileSystem from "effect/FileSystem"
@@ -476,8 +476,9 @@ export const read = (file: MeshFile): Effect.Effect<Mesh, SpaceError, FileSystem
 // Textures: pictures painted over meshes by their texture coordinates.
 
 /**
- * A picture to paint meshes with: straight RGBA, `width` by `height`, row by row from the top.
- * Make one in code, or read one from a file with `Space.image`. Its clear parts are holes.
+ * A picture to paint meshes with, made in code: straight RGBA, `width` by `height`, row by row
+ * from the top. Its clear parts are holes. A picture in a file is an `Assets.image`, and one
+ * drawn every frame a `Video.texture`.
  *
  * @category textures
  */
@@ -485,41 +486,14 @@ export interface Texture {
   readonly width: number
   readonly height: number
   readonly rgba: Uint8Array
-  /** `smooth` blends neighboring texels, the default; `pixelated` keeps them square, for pixel art. */
-  readonly sampling?: "smooth" | "pixelated"
 }
-
-/**
- * A picture in a file, read on first use: PNG, JPEG, WebP or GIF, decoded with
- * FFmpeg. A panorama can also use a Radiance HDR (`.hdr`) or an OpenEXR
- * (`.exr`), whose light brighter than white lights a world as it was taken. A texture refuses an
- * HDR or an EXR, which it would clip. `sampling` is a texture's: a panorama is always smooth.
- *
- * @category textures
- */
-export interface ImageFile {
-  readonly kind: "image"
-  readonly path: string | URL
-  readonly sampling?: "smooth" | "pixelated"
-}
-
-/**
- * A texture from an image file, `pixelated` to keep its pixels square.
- *
- * @category textures
- */
-export const image = (path: string | URL, options: { readonly sampling?: "smooth" | "pixelated" } = {}): ImageFile => ({
-  kind: "image",
-  path,
-  ...options,
-})
 
 /**
  * A picture of all round, made in code, equirectangular, twice
  * as wide as it's high, of linear light, where 1 is white and more is brighter, three floats a
  * texel, red, green and blue, row by row from the top. Its middle column is what a camera on +z
  * looking at the origin sees past it, its left and right edges what's behind that camera, its top
- * row straight up. Read one from an HDR or an EXR file with `Space.image` instead. One that isn't
+ * row straight up. Read one from an HDR or an EXR file with `Assets.image` instead. One that isn't
  * twice as wide as it's high, or whose `rgb` doesn't fill its size, fails its source as it gets
  * ready, with an `InvalidPanoramaError`.
  *
@@ -840,12 +814,12 @@ const NamedThing = Schema.Struct({
   color: Color,
   /**
    * A texture by name, painted over the mesh by its texture coordinates and tinted by `color`:
-   * either a captured picture key or the name of a live drawing supplied to `h.space`.
+   * either a captured picture key or the name of the input a live drawing became.
    */
   texture: Schema.optionalKey(Schema.NonEmptyString),
   /**
    * A normal map by name, laid over the mesh by its texture coordinates as `texture` is.
-   * Use a picture or a live drawing supplied to `h.space` for moving relief such as ripples on water. It's the fine relief of a surface, its
+   * Use a picture, or a live drawing for moving relief such as ripples on water. It's the fine relief of a surface, its
    * weave, grain, scratches or brushing, as light falls on it, without the triangles to make it.
    * Each pixel is a direction, red across the picture, green up it and blue out of the surface, as
    * glTF, three.js and Blender's maps hold them: the flat blue of `#8080FF` leaves the surface as
@@ -1125,11 +1099,11 @@ const GradientSky = Schema.Struct({
  * In a view give the sky the image or panorama itself. A captured world stores its key.
  *
  * ```ts
- * import { Space, Video } from "corte-video"
+ * import { Assets, Space, Video } from "corte-video"
  *
  * // A chrome ball in a studio, lit by the studio's own light, and shown in front of it, blurred,
  * // the studio turning round it ten degrees a second.
- * const studio = Space.image(new URL("./studio.hdr", import.meta.url))
+ * const studio = Assets.image("Studio", new URL("./studio.hdr", import.meta.url))
  *
  * export const Ball = Space.view({
  *   name: "Ball",
@@ -1147,7 +1121,7 @@ export const Sky = Schema.Union([PanoramaSky, GradientSky])
  * A captured sky. The panorama key is a string by default.
  * For the sky supplied to a view use `Space.Environment["sky"]`.
  */
-export type Sky<Panoramas extends string | Texture | ImageFile | Panorama = string> =
+export type Sky<Panoramas extends string | Texture | Assets.ImageFile | Panorama = string> =
   | typeof GradientSky.Type
   | (Omit<typeof PanoramaSky.Type, "panorama"> & { readonly panorama: Panoramas })
 
@@ -1469,58 +1443,48 @@ export const project = (
 
 /** Lighting, sky and camera effects supplied to a world. Pass a file or pixels for a panorama. @category worlds */
 export type Environment = Omit<World, "camera" | "things" | "lights" | "importedLights" | "sky"> & {
-  readonly sky?: Sky<Texture | ImageFile | Panorama>
+  readonly sky?: Sky<Texture | Assets.ImageFile | Panorama>
 }
 
 /** The builders and shared helpers inside a spatial view. @category views */
 export type H = Spatial.Helper
 
 /**
- * A spatial part. Let the view infer its live inputs, or give a helper the names
- * it uses, such as `Space.Content<"screen" | { normalMap: "relief" }>`.
+ * A spatial part, for the return type of a helper: what it needs from the views above it, and
+ * whether it moves with the clock. A part painted with a drawing needs what the drawing reads.
  *
  * @category views
  */
-export type Content<Inputs extends Spatial.Feed = never, R = never, Clock extends boolean = boolean> = Spatial.Entry<
-  Inputs,
-  "node",
-  R,
-  Clock
->
+export type Content<R = never, Clock extends boolean = boolean> = Spatial.Entry<never, "node", R, Clock>
 
-/** A complete world. Forward its live inputs, shared requirements and clock through a drawing helper. @category views */
-export type Picture<Inputs extends Spatial.Feed = never, R = never, Clock extends boolean = boolean> = Spatial.Entry<
-  Inputs,
-  "world",
-  R,
-  Clock
->
+/** A complete world. Forward its shared requirements and clock through a drawing helper. @category views */
+export type Picture<R = never, Clock extends boolean = boolean> = Spatial.Entry<never, "world", R, Clock>
 
 /**
- * A drawing supplied by the enclosing video view. A name used in a material reaches
- * `h.space` through groups, instances, components and slots. Give each drawing its own name.
- * A drawing may provide either colors or normals in a world. For computed names use
- * `Space.input(name, { dynamic: true })`. The renderer checks those names at capture.
+ * What a material takes, for a helper's parameter. `texture` and `normalMap` each take pixels
+ * made in code (a `Space.Texture`), an image file (`Assets.image`) or a video drawing at a size
+ * of its own (`Video.texture`). Wrap one as `{ source, sampling: "pixelated" }` to keep its
+ * texels square where the surface shows them larger.
+ *
+ * `R` is what its drawings may read of the views above them: what every frame gives by default,
+ * the moment and the fonts, and `never` for pictures that read nothing. A helper generic in its
+ * picture keeps what that one reads, so a still image doesn't ask for a clock.
  *
  * ```ts
- * import { Space, Video } from "corte-video"
+ * import { Assets, Space, Video } from "corte-video"
  *
- * const screen = Space.input("screen")
- * const Display = Space.view({
- *   name: "Display",
- *   view: h => h.world.camera({ position: [0, 0, 4], projection: { kind: "perspective", fov: 40 } })
- *     .children(h.plane.material({ texture: screen, unlit: true })),
- * })
- * export const Shot = Video.view({
- *   name: "Shot",
- *   view: h => h.space(Display(h, {}), { screen: h.label.children("LIVE") }),
- * })
+ * const tiles = Assets.image("Tiles", new URL("./tiles.png", import.meta.url))
+ *
+ * export const Screen = <const P extends Space.Paint<unknown>["texture"]>(picture: P) =>
+ *   Space.tags.plane.geometry({ width: 3.2, height: 1.8 }).material({ texture: picture, unlit: true })
+ *
+ * export const floor = Space.tags.plane
+ *   .geometry({ width: 20, height: 20, repeat: [10, 10] })
+ *   .material({ texture: { source: tiles, sampling: "pixelated" } })
+ * export const still: Space.Content = Screen(tiles)
+ * export const live = Screen(Video.texture({ width: 960, height: 540 }, Video.tags.label.children("LIVE")))
  * ```
  *
- * @category textures
+ * @category models
  */
-export function input<const N extends string>(name: N & ("" extends N ? never : unknown)): Live<N>
-export function input(name: string, options: { readonly dynamic: true }): Live<string>
-export function input(name: string): Live<string> {
-  return new Live(name)
-}
+export type Paint<R = Spatial.Paint extends Spatial.Paint<infer D> ? D : never> = Spatial.Paint<R>

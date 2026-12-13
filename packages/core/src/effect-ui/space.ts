@@ -1,4 +1,3 @@
-import type * as Types from "effect/Types"
 import type * as Deform from "../deform.ts"
 import { definition } from "../scene/deformation.ts"
 import * as Result from "effect/Result"
@@ -10,66 +9,121 @@ import * as Component from "effect/ui/Component"
 import * as View from "effect/ui/View"
 import * as Record from "effect/Record"
 import * as Predicate from "effect/Predicate"
-import type * as Schema from "effect/Schema"
+import * as Schema from "effect/Schema"
 import type * as Space from "../space.ts"
 import { isFontFile, type FontFile } from "@corte/assets/internal/fonts"
 import type * as Pixels from "../pixels.ts"
 import * as Sources from "../pixels/sources.ts"
-import type { NonText } from "./elements.ts"
+import type { DrawnInput, NonText, SizedTexture } from "./elements.ts"
+import type { Provided } from "./shared.ts"
 import type { ViewReads } from "./vocabulary.ts"
 import { stateless } from "./stateless.ts"
-import type { Call } from "../space/shader.ts"
-import { type Live, isLive, Resource, picture, model, sky } from "../space/resources.ts"
+import type { ImageFile } from "../assets/assets.ts"
+import * as Shader from "../space/shader.ts"
+import { Resource, picture, model, sky, type Sampling } from "../space/resources.ts"
 
 export const name = "space"
 type Empty = Record<never, never>
-type Roles = Readonly<Record<string, "color" | "data">>
-type Paint = Space.Material & {
-  readonly shader?: Call<Roles, Readonly<Record<string, Space.Texture | Space.ImageFile | Live<string>>>> | null
+export type { Sampling }
+// A picture a surface is painted with: pixels made in code, an image file, or a video drawing
+// at a size of its own, which needs `R` of the views above it.
+// How its texels scale is said where a material takes it, never on the pixels themselves.
+type Pixels = Space.Texture & { readonly source?: never; readonly sampling?: never }
+type Picture<R = unknown> = Pixels | ImageFile | SizedTexture<DrawnInput<never, R>>
+type Sampled<S> = { readonly source: S; readonly sampling: Sampling }
+type Map<R = unknown> = Picture<R> | Sampled<Picture<R>>
+// What a material takes, whatever its drawings read: a surface keeps what they need.
+// A picture given as `undefined` is left out, as a paint's keys are in a video view.
+type Painting<R = unknown> = Space.Material & {
+  readonly shader?: Shader.Call<Readonly<Record<string, Map<R>>>> | null
   readonly color?: string
-  readonly texture?: Space.Texture | Space.ImageFile | Live<string>
-  readonly normalMap?: Space.Texture | Space.ImageFile | Live<string>
+  readonly texture?: Map<R> | undefined
+  readonly normalMap?: Map<R> | undefined
 }
+// A key a material doesn't have is refused, as on a literal, without reading into the drawings
+// it holds: their builders are too deep to compare, and a check through them loses what was given.
+type Coat = NonNullable<Space.Material["coat"]>
+type Strict<P> = { readonly [K in Exclude<keyof P, keyof Painting>]: never } & (P extends { readonly coat: infer C }
+  ? { readonly coat: { readonly [K in Exclude<keyof C, keyof Coat>]: never } }
+  : unknown)
+/**
+ * What a material takes, as a helper names it: its drawings read `R` of the views above them,
+ * by default what every frame gives, the moment and the fonts.
+ */
+export type Paint<R = Provided> = Painting<R>
 type Environment = Space.Environment
 // Setters merge fields. Track the effective pictures after an edit and
-// distribute over alternative sets of named surfaces before extracting keys.
-type Apply<A, B> = B extends unknown ? (A extends unknown ? Types.MergeRight<A, B> : never) : never
+// distribute over alternative sets of named surfaces before reading them.
+// A key an edit may leave out, or gives as `undefined`, keeps what the surface had: both are possible.
+type Kept<A, B, K extends keyof A & keyof B> =
+  Empty extends Pick<B, K>
+    ? A[K] | Exclude<B[K], undefined>
+    : undefined extends B[K]
+      ? A[K] | Exclude<B[K], undefined>
+      : B[K]
+type Merge<A, B> = {
+  readonly [K in keyof A | keyof B]: K extends keyof B
+    ? K extends keyof A
+      ? Kept<A, B, K>
+      : B[K]
+    : K extends keyof A
+      ? A[K]
+      : never
+}
+type Apply<A, B> = B extends unknown ? (A extends unknown ? Merge<A, B> : never) : never
+// Surfaces named at run time may not name one the mesh has, which then keeps what it had, and
+// may name others, kept under a key of their own.
 type Surfaces<A, B> = B extends unknown
   ? A extends unknown
-    ? {
-        [K in keyof A | keyof B]: K extends keyof B
-          ? K extends keyof A
-            ? Apply<A[K], B[K]>
-            : B[K]
-          : K extends keyof A
-            ? A[K]
-            : never
-      }
+    ? string extends keyof B
+      ? {
+          [K in keyof A | "~others"]: K extends keyof A ? A[K] | Apply<A[K], B[keyof B]> : B[keyof B]
+        }
+      : {
+          [K in keyof A | keyof B]: K extends keyof B
+            ? K extends keyof A
+              ? Apply<A[K], B[K]>
+              : B[K]
+            : K extends keyof A
+              ? A[K]
+              : never
+        }
     : never
   : never
 type Values<M> = M extends unknown ? M[keyof M] : never
-// Keep dynamic needs separate so a computed name cannot swallow literal ones.
-export type Feed = string | { readonly normalMap: string } | { readonly dynamic: true }
-type LiveName<X, Normal extends boolean> =
-  X extends Live<infer N>
-    ? string extends N
-      ? { readonly dynamic: true }
-      : Normal extends true
-        ? { readonly normalMap: N }
-        : N
+declare const slot: unique symbol
+/**
+ * What a view does with one of its own slots: place it among its parts, or paint a surface with
+ * the drawing it holds. The view's caller is checked by it.
+ */
+export type Use = { readonly paints: string } | { readonly places: string }
+/**
+ * A slot of a spatial view. Placed as a child it holds spatial parts. Given to `Video.texture`
+ * it holds a video drawing.
+ */
+export interface Slot<N extends string> extends Entry<{ readonly places: N }, "node">, View.Outlet {
+  readonly [slot]: N
+}
+type DrawingOf<M> = (M extends Sampled<infer S> ? S : M) extends infer P
+  ? P extends SizedTexture<infer C>
+    ? C
     : never
-type ShaderDrawings<C> =
-  C extends Call<infer I, infer B>
-    ? {
-        [K in keyof I]: LiveName<B[K], I[K] extends "data" ? true : false>
-      }[keyof I]
-    : never
-type Drawings<P> = P extends Paint
-  ? LiveName<P["texture"], false> | LiveName<P["normalMap"], true> | ShaderDrawings<P["shader"]>
   : never
-type Normals<I> = I extends { readonly normalMap: infer N extends string } ? N : never
-export type Keys<I> = Extract<I, string> | Normals<I>
-export type Conflicts<I> = Extract<I, string> & Normals<I>
+// The slots a drawing is made of: the slot itself, or the ones in a list. An element round a slot
+// doesn't say what its children are, so a slot inside one isn't seen.
+type SlotsIn<C> = C extends Slot<infer N> ? N : C extends ReadonlyArray<infer I> ? SlotsIn<I> : never
+type Painted<M> = SlotsIn<DrawingOf<M>> extends infer N ? (N extends string ? { readonly paints: N } : never) : never
+type Required<M> = Exclude<View.Requirements<DrawingOf<M>>, Component.Shared<"SizeProvider">>
+type ShaderMaps<C> = C extends Shader.Call<infer B> ? Values<B> : never
+type Maps<P> = P extends unknown
+  ? P[Extract<keyof P, "texture" | "normalMap">] | ShaderMaps<P[Extract<keyof P, "shader">]>
+  : never
+type Uses<P> = Painted<Maps<P>>
+type Reads<P> = Required<Maps<P>>
+// A drawing made inside the world is drawn at each sample of an exposure, as the parts round it.
+type Timed<R> = [R] extends [never] ? never : Component.Shared<"TimeProvider"> extends R ? true : never
+type Paints<U> = U extends { readonly paints: infer N extends string } ? N : never
+type Places<U> = U extends { readonly places: infer N extends string } ? N : never
 type Kind = "node" | "world"
 type Binding = Pixels.Source<Space.World<string, string> | Space.Exposures<string, string>> & {
   readonly capture: Capture
@@ -90,8 +144,8 @@ declare const type: unique symbol
 
 // Effect UI's Child carries Msg and R, but loses the vocabulary and root kind. Keep these
 // until the parent unwraps the child. In particular a world isn't a drawing in a 2D group.
-export class Entry<I extends Feed, K extends Kind, R = never, Clock extends boolean = never> {
-  declare readonly [type]: { readonly inputs: I; readonly kind: K; readonly requirements: R; readonly clock: Clock }
+export class Entry<U extends Use, K extends Kind, R = never, Clock extends boolean = never> {
+  declare readonly [type]: { readonly uses: U; readonly kind: K; readonly requirements: R; readonly clock: Clock }
   readonly [owner]: Binding
   readonly [content]: NonText<unknown, unknown>
   constructor(binding: Binding, drawn: NonText<unknown, unknown>) {
@@ -99,17 +153,31 @@ export class Entry<I extends Feed, K extends Kind, R = never, Clock extends bool
     this[content] = drawn
   }
 }
-type Part = Entry<Feed, "node", unknown, boolean> | null | false | undefined
-type Root = Entry<Feed, Kind, unknown, boolean>
+type Part = Entry<Use, "node", unknown, boolean> | null | false | undefined
+type Root = Entry<Use, Kind, unknown, boolean>
 type Input = Part | ReadonlyArray<Part>
 type Children = ReadonlyArray<Input>
-type InputsOf<X> =
-  X extends ReadonlyArray<infer Y> ? InputsOf<Y> : X extends Entry<infer I, Kind, unknown, boolean> ? I : never
-type Used<C, X> = InputsOf<C> | (X extends unknown ? InputsOf<X[keyof X]> : never)
+type UsesOf<X> =
+  X extends ReadonlyArray<infer Y> ? UsesOf<Y> : X extends Entry<infer U, Kind, unknown, boolean> ? U : never
 type Needs<X> =
   X extends ReadonlyArray<infer Y> ? Needs<Y> : X extends Entry<infer _T, infer _K, infer R, boolean> ? R : never
 type KindOf<X> = X extends Entry<infer _T, infer K, unknown, boolean> ? K : never
-type SlotNeeds<X> = X extends unknown ? Needs<X[keyof X]> : never
+// What a caller's slots hold of its own slots, by how this view uses each: a slot handed down
+// to a painted slot is painted, and one handed to a placed slot is placed with whatever it holds.
+type Lift<X, U> = X extends unknown
+  ? {
+      [K in keyof X]: K extends Paints<U>
+        ? X[K] extends Slot<infer N>
+          ? { readonly paints: N }
+          : never
+        : K extends Places<U>
+          ? UsesOf<X[K]>
+          : never
+    }[keyof X]
+  : never
+type SlotNeeds<X> = X extends unknown
+  ? Needs<X[keyof X]> | Exclude<View.Requirements<X[keyof X]>, Component.Shared<"SizeProvider">>
+  : never
 // An optional time reader can move during an exposure without requiring a clock.
 // Static children contribute never, so one timed sibling suffices for the whole world.
 type ReadsTime<SR> =
@@ -122,7 +190,12 @@ type ClockOf<X> =
         ? never
         : Clock
       : never
-type ViewClock<C, SR, X> = ClockOf<C> | ReadsTime<SR> | (X extends unknown ? ClockOf<X[keyof X]> : never)
+// A drawing given to a slot is drawn inside the world, at each sample of an exposure, so one
+// that reads the moment moves during it, as a part that does.
+type ViewClock<C, SR, X> =
+  | ClockOf<C>
+  | ReadsTime<SR>
+  | (X extends unknown ? ClockOf<X[keyof X]> | Timed<View.Requirements<X[keyof X]>> : never)
 type Names<X> = X extends unknown ? keyof X : never
 interface Placement {
   key(key: string): this
@@ -138,6 +211,9 @@ interface Solid<Grid = never> extends Placement {
   deform(value: Deform.Call | Grid): this
   shadow(casts: boolean): this
 }
+// A surface is a part once it has a shape: it uses the slots its pictures are, and needs what
+// its drawings read.
+type Surfaced<A> = Entry<Uses<A>, "node", Reads<A>, Timed<Reads<A>>>
 type ShapeOf<K extends Space.Shape["kind"]> = Extract<Space.Shape, { readonly kind: K }>
 type Geometry<S> = S extends Space.Shape ? Omit<S, "kind"> & { readonly kind?: never } : never
 type Form = Exclude<Space.Shape["kind"], "text">
@@ -145,19 +221,19 @@ type Figure<K extends Form, Ready extends boolean = false, A = Empty> = Solid<
   K extends "plane" ? Deform.Grid : never
 > & {
   geometry(value: Geometry<ShapeOf<K>>): Figure<K, true, A>
-  material<const P extends Paint>(value: P & Types.NoExcessProperties<Paint, P>): Figure<K, Ready, Apply<A, P>>
-} & (Ready extends true ? Entry<Drawings<A>, "node"> : unknown)
+  material<const P extends Painting>(value: P & Strict<P>): Figure<K, Ready, Apply<A, P>>
+} & (Ready extends true ? Surfaced<A> : unknown)
 interface Lettering<A = Empty> extends Solid {
   /** Extrude the face in ems. Depth defaults to 0.2, spacing to zero. */
   geometry(value: Omit<ShapeOf<"text">, "kind" | "font" | "text"> & { readonly font: FontFile }): Words<A>
-  material<const P extends Paint>(value: P & Types.NoExcessProperties<Paint, P>): Lettering<Apply<A, P>>
+  material<const P extends Painting>(value: P & Strict<P>): Lettering<Apply<A, P>>
 }
 interface Words<A> extends Solid {
   children(text: string): Letters<A>
-  material<const P extends Paint>(value: P & Types.NoExcessProperties<Paint, P>): Words<Apply<A, P>>
+  material<const P extends Painting>(value: P & Strict<P>): Words<Apply<A, P>>
 }
-interface Letters<A> extends Solid, Entry<Drawings<A>, "node"> {
-  material<const P extends Paint>(value: P & Types.NoExcessProperties<Paint, P>): Letters<Apply<A, P>>
+interface Letters<A> extends Solid, Surfaced<A> {
+  material<const P extends Painting>(value: P & Strict<P>): Letters<Apply<A, P>>
 }
 // A camera selection is a prop, never a spatial child or a live model in the captured world.
 const selection = Symbol.for("corte/Space/camera")
@@ -183,33 +259,37 @@ interface Animated {
 interface Model<M extends Space.Mesh | Space.MeshFile, A = Empty, S = Empty>
   extends
     Animated,
-    Entry<Drawings<A> | Drawings<Values<S>>, "node">,
+    Entry<Uses<A> | Uses<Values<S>>, "node", Reads<A> | Reads<Values<S>>, Timed<Reads<A> | Reads<Values<S>>>>,
     Solid<[M] extends [Space.Plane] ? Deform.Grid : never> {
-  material<const P extends Paint>(value: P & Types.NoExcessProperties<Paint, P>): Model<M, Apply<A, P>, S>
-  materials<const P extends Readonly<Record<string, Paint>>>(
-    values: P & { [K in keyof P]: Types.NoExcessProperties<Paint, P[K]> },
+  material<const P extends Painting>(value: P & Strict<P>): Model<M, Apply<A, P>, S>
+  materials<const P extends Readonly<Record<string, Painting>>>(
+    values: P & { readonly [K in keyof P]: Strict<P[K]> },
   ): Model<M, A, Surfaces<S, P>>
 }
-interface Studio<A = Empty, S = Empty> extends Animated, Entry<Drawings<A> | Drawings<Values<S>>, "node">, Solid {
+interface Studio<A = Empty, S = Empty>
+  extends
+    Animated,
+    Entry<Uses<A> | Uses<Values<S>>, "node", Reads<A> | Reads<Values<S>>, Timed<Reads<A> | Reads<Values<S>>>>,
+    Solid {
   /** Look through this node. Supply enclosing groups outermost first if the scene is nested. */
   camera(name: string, parents?: ReadonlyArray<Space.Placement>): CameraSelection
   /** All punctual lights, or just the named nodes. An empty list leaves the studio dark. */
   lights(names?: ReadonlyArray<string>): Lights
-  material<const P extends Paint>(value: P & Types.NoExcessProperties<Paint, P>): Studio<Apply<A, P>, S>
-  materials<const P extends Readonly<Record<string, Paint>>>(
-    values: P & { [K in keyof P]: Types.NoExcessProperties<Paint, P[K]> },
+  material<const P extends Painting>(value: P & Strict<P>): Studio<Apply<A, P>, S>
+  materials<const P extends Readonly<Record<string, Painting>>>(
+    values: P & { readonly [K in keyof P]: Strict<P[K]> },
   ): Studio<A, Surfaces<S, P>>
 }
-interface Group<I extends Feed = never, R = never, Clock extends boolean = never>
+interface Group<I extends Use = never, R = never, Clock extends boolean = never>
   extends Entry<I, "node", R, Clock>, Placement {
   children<const C extends Children>(
     ...xs: C
-  ): Group<I | InputsOf<C[number]>, R | Needs<C[number]>, Clock | ClockOf<C[number]>>
+  ): Group<I | UsesOf<C[number]>, R | Needs<C[number]>, Clock | ClockOf<C[number]>>
 }
 // Copies share the children's clock and requirements. Like a light, the batch
 // becomes a spatial part only once its required field has been supplied.
 type Repeated<
-  I extends Feed = never,
+  I extends Use = never,
   R = never,
   Clock extends boolean = never,
   K extends string | undefined = undefined,
@@ -225,23 +305,23 @@ type Repeated<
     {
       children<const C extends readonly [Input, ...Array<Input>]>(
         ...children: C
-      ): Repeated<I | InputsOf<C[number]>, R | Needs<C[number]>, Clock | ClockOf<C[number]>, never, Placed>
+      ): Repeated<I | UsesOf<C[number]>, R | Needs<C[number]>, Clock | ClockOf<C[number]>, never, Placed>
     },
     {
       /** Give each alternative a name. Select one with variant on each row. */
       variants<const X extends Readonly<Record<string, Input>>>(
         templates: Copies.Choices<X>,
-      ): Repeated<I | InputsOf<X[keyof X]>, R | Needs<X[keyof X]>, Clock | ClockOf<X[keyof X]>, keyof X & string, false>
+      ): Repeated<I | UsesOf<X[keyof X]>, R | Needs<X[keyof X]>, Clock | ClockOf<X[keyof X]>, keyof X & string, false>
     },
     Entry<I, "node", R, Clock>
   >
 
-interface World<I extends Feed = never, R = never, Clock extends boolean = never> extends Entry<I, "world", R, Clock> {
+interface World<I extends Use = never, R = never, Clock extends boolean = never> extends Entry<I, "world", R, Clock> {
   camera(value: Lens): this
   environment(value: Environment): this
   children<const C extends Children>(
     ...xs: C
-  ): World<I | InputsOf<C[number]>, R | Needs<C[number]>, Clock | ClockOf<C[number]>>
+  ): World<I | UsesOf<C[number]>, R | Needs<C[number]>, Clock | ClockOf<C[number]>>
 }
 type Target =
   | { readonly local: Space.Vec3; readonly world?: never }
@@ -255,7 +335,7 @@ type Light<F, Missing extends keyof F = keyof F> = { key(value: string): Light<F
 
 export interface Tags {
   readonly group: Omit<Group, never> & {
-    <const C extends Children>(...xs: C): Group<InputsOf<C[number]>, Needs<C[number]>, ClockOf<C[number]>>
+    <const C extends Children>(...xs: C): Group<UsesOf<C[number]>, Needs<C[number]>, ClockOf<C[number]>>
   }
   /** Repeat the same parts at every placement, with a single evaluation per sample. */
   readonly instances: Repeated
@@ -284,7 +364,7 @@ interface Elements extends View.Elements {
 export type Helper<P = unknown, SR extends ViewReads = Empty, S extends string = never> = View.HelperBase<never, P> &
   Tags &
   Component.SharedHelpers<SR> &
-  ([S] extends [never] ? Empty : { readonly slots: { readonly [K in S]: Entry<never, "node"> } })
+  ([S] extends [never] ? Empty : { readonly slots: { readonly [K in S]: Slot<K> } })
 
 type Options<P, SR extends ViewReads, Sl extends string, C> = {
   readonly name: string
@@ -296,9 +376,40 @@ type Options<P, SR extends ViewReads, Sl extends string, C> = {
   (Empty extends NoInfer<SR> ? unknown : { readonly reads: SR }) &
   ([NoInfer<Sl>] extends [never] ? unknown : { readonly slots: ReadonlyArray<Sl> })
 
-type Args<P, Sl extends string, X> = { readonly key?: string } & (0 extends 1 & P ? { readonly props: P } : Empty) &
-  (Empty extends P ? { readonly props?: P } : { readonly props: P }) &
-  ([Sl] extends [never] ? { readonly slots?: never } : { readonly slots?: X & Record<Exclude<Names<X>, Sl>, never> })
+type Args<P> = { readonly key?: string } & (0 extends 1 & P ? { readonly props: P } : Empty) &
+  (Empty extends P ? { readonly props?: P } : { readonly props: P })
+// The slots a call takes: none for a view without them, and otherwise the declared names. A slot
+// the view places takes spatial parts, one it paints with takes a video drawing, and one it uses
+// both ways takes nothing. As Effect UI's `SlotOptions`, the map as passed is checked whole.
+type SlotArgs<Sl extends string, X, U, Msg> = [Sl] extends [never]
+  ? { readonly slots?: never }
+  : { readonly slots?: X & Given<Sl, X, U, Msg> }
+type Given<Sl extends string, X, U, Msg> = {
+  readonly [K in Names<X>]?: K extends Sl ? Fit<Value<X, K>, K, U, Msg> : never
+}
+type Value<X, K> = X extends unknown ? (K extends keyof X ? X[K] : never) : never
+// What a slot was given fits, and is left as it is, or doesn't, and is told what the slot takes.
+// Asked once, as a whole: a drawing's builder is too deep to intersect with every shape it may have.
+type Fit<V, K, U, Msg> =
+  K extends Paints<U>
+    ? K extends Places<U>
+      ? never
+      : Or<V, DrawnInput<Msg, unknown>>
+    : K extends Places<U>
+      ? Or<V, Input>
+      : Or<V, Input | DrawnInput<Msg, unknown>>
+type Or<V, Taken> = [V] extends [Taken] ? unknown : Taken
+
+/** What turns a sized video drawing into the texture a surface holds: the video vocabulary's. */
+export interface Textures {
+  readonly sized: (value: unknown) => value is SizedTexture<DrawnInput<never, unknown>>
+  /** What a painted part holds, in a view of its own named for the part: a surface's drawings. */
+  /**
+   * The view a root holds its drawings in, each at its own size and in order. `part` says whose it
+   * is: a `view`'s, or an inline `space`'s, which two of in one view tell apart by key.
+   */
+  readonly hold: (part: "view" | "space", key: string, drawings: ReadonlyArray<Sized>) => View.Content<never, unknown>
+}
 
 export interface Vocabulary {
   readonly tags: Tags
@@ -306,32 +417,183 @@ export interface Vocabulary {
   view<P = Empty, const SR extends ViewReads = Empty, const Sl extends string = never, C extends Root = Root>(
     this: void,
     options: Options<P, SR, Sl, C>,
-  ): <Msg, const X extends Partial<Record<Sl, Input>> = Empty>(
+  ): <Msg, const X extends object = never>(
     h: View.HelperBase<Msg, unknown>,
-    args: Args<P, Sl, X>,
-  ) => Entry<Used<C, X>, KindOf<C>, Needs<C> | Component.SharedRequirements<SR> | SlotNeeds<X>, ViewClock<C, SR, X>>
+    args: Args<P> & SlotArgs<Sl, X, UsesOf<C>, NoInfer<Msg>>,
+  ) => Entry<
+    Lift<X, UsesOf<C>>,
+    KindOf<C>,
+    Needs<C> | Component.SharedRequirements<SR> | SlotNeeds<X>,
+    ViewClock<C, SR, X>
+  >
 }
 
+type Sized = SizedTexture<DrawnInput<never, unknown>>
+const roles = ["texture", "normalMap"] as const
+const isSampled = (value: Map): value is Sampled<Picture> => "source" in value && "sampling" in value
+const isEntry = (value: unknown): value is Root =>
+  Predicate.hasProperty(value, content) && Predicate.hasProperty(value, owner)
+// What a video view may hold: a builder or a node. Text goes in a label.
+const isDrawn = (value: unknown): value is NonText<unknown, unknown> =>
+  View.isElementBuilder(value) ||
+  (Predicate.hasProperty(value, "_tag") &&
+    (value._tag === "Element" || value._tag === "Child" || value._tag === "Outlet"))
 const unwrap = (value: Root) => value[content]
-const paint = (value: Paint) => ({
-  ...value,
-  ...(value.texture === undefined
-    ? {}
-    : { texture: isLive(value.texture) ? value.texture : picture(value.texture, "texture") }),
-  ...(value.normalMap === undefined
-    ? {}
-    : { normalMap: isLive(value.normalMap) ? value.normalMap : picture(value.normalMap, "normalMap") }),
-})
+
+/** A drawing a surface is painted with, as its material keeps it: the view that holds the surface draws it. */
+export class Drawing {
+  readonly texture: Sized
+  readonly sampling: Sampling | undefined
+  constructor(texture: Sized, sampling: Sampling | undefined) {
+    this.texture = texture
+    this.sampling = sampling
+  }
+}
+export const isDrawing = Schema.is(Schema.instanceOf(Drawing))
+
+/** All the drawings to mount for the final material, including named shader inputs. */
+const drawingsIn = (material: unknown) => {
+  const found: Array<Drawing> = []
+  if (Predicate.hasProperty(material, "texture") && isDrawing(material.texture)) {
+    found.push(material.texture)
+  }
+  if (Predicate.hasProperty(material, "normalMap") && isDrawing(material.normalMap)) {
+    found.push(material.normalMap)
+  }
+  if (Predicate.hasProperty(material, "shader") && Shader.isCall(material.shader)) {
+    for (const binding of Object.values(material.shader.bindings ?? {})) {
+      if (isDrawing(binding)) found.push(binding)
+    }
+  }
+  return found
+}
+
+// The drawings the surfaces below a group are painted with, each once, in the order they come.
+class Drawings {
+  readonly all: ReadonlyArray<Sized>
+  constructor(all: ReadonlyArray<Sized>) {
+    this.all = all
+  }
+}
+const isDrawings = Schema.is(Schema.instanceOf(Drawings))
+const drawingsProp = "corte/drawings"
+const none: ReadonlyArray<Sized> = []
+
+// What a part is painted with: a surface's own materials say, and a group keeps what its parts said.
+const drawingsOf = (node: View.Node<unknown, unknown>): ReadonlyArray<Sized> => {
+  if (node._tag !== "Element") return none
+  const kept = node.props[drawingsProp]
+  if (isDrawings(kept)) return kept.all
+  if (node.tag !== "space-mesh" && node.tag !== "space-text") return none
+  let out: Array<Sized> | undefined
+  const read = (material: unknown) => {
+    for (const { texture } of drawingsIn(material)) {
+      if (out?.includes(texture) !== true) (out ??= []).push(texture)
+    }
+  }
+  read(node.props["material"])
+  const named = node.props["materials"]
+  if (Predicate.isObject(named)) Object.values(named).forEach(read)
+  return out ?? none
+}
+
+// The slots a drawing places, in what it draws and in what it passes on to a child's slots.
+const outlets = (input: unknown, found: Array<string>): void => {
+  if (Array.isArray(input)) {
+    for (const each of input) outlets(each, found)
+  } else if (View.isElementBuilder(input)) {
+    outlets(input.content, found)
+  } else if (Predicate.hasProperty(input, "_tag")) {
+    if (input._tag === "Outlet" && Predicate.hasProperty(input, "name") && typeof input.name === "string") {
+      found.push(input.name)
+    } else if (input._tag === "Element" && Predicate.hasProperty(input, "children")) {
+      outlets(input.children, found)
+    } else if (input._tag === "Child" && Predicate.hasProperty(input, "slots") && Predicate.isObject(input.slots)) {
+      outlets(Object.values(input.slots), found)
+    }
+  }
+}
+
+/**
+ * A root with the drawings its surfaces are painted with. Effect UI tells the children of one view
+ * apart by name and key, and what a drawing shares with what it draws, its size, is a child's to
+ * share. A surface is an element, though, told apart by its place. So a surface only names its
+ * drawings, and the root of the tree it was written in holds them, each once: a view's root, an
+ * inline world, a part passed for a slot, a variant of a batch.
+ */
+export const rooted = (
+  textures: Textures,
+  input: NonText<unknown, unknown>,
+  part: "view" | "space" = "view",
+  key = "",
+): Exclude<View.Node<unknown, unknown>, View.Text> => {
+  const node = View.isElementBuilder(input) ? View.build(input, []) : input
+  if (node._tag !== "Element") return node
+  const drawings = drawingsOf(node)
+  if (drawings.length === 0) return node
+  const placed: Array<string> = []
+  for (const drawing of drawings) outlets(drawing.content, placed)
+  const twice = placed.find((name, index) => placed.indexOf(name) !== index)
+  if (twice !== undefined) {
+    throw new Error(
+      `The slot "${twice}" is placed in two drawings. A slot is placed once: make one drawing of it with Video.texture and paint each surface with that drawing.`,
+    )
+  }
+  return { ...node, children: [View.toNode(textures.hold(part, key, drawings)), ...node.children] }
+}
+
 const fields = (previous: unknown, next: object) => ({
   ...(typeof previous === "object" && previous !== null ? previous : {}),
   ...next,
 })
 
-export const vocabulary = (binding: Binding): Vocabulary => {
+export const vocabulary = (binding: Binding, textures: Textures): Vocabulary => {
   const part = (item: Part) => item && unwrap(item)
   const input = (x: Input) => (!x || content in x ? part(x) : x.map(part))
+  // A group keeps what the parts it takes are painted with, for the root to hold.
+  const take = <B extends View.ElementBuilder<never, unknown>>(
+    parent: B,
+    inputs: ReadonlyArray<View.Input<unknown, unknown>>,
+  ): B => {
+    const nodes = View.children(inputs)
+    const next = View.withContent(parent, nodes)
+    let all: Set<Sized> | undefined
+    for (const node of nodes) {
+      const drawings = drawingsOf(node)
+      if (drawings.length === 0) continue
+      if (all === undefined) {
+        const before = parent.elementProps[drawingsProp]
+        all = new Set(isDrawings(before) ? before.all : none)
+      }
+      for (const drawing of drawings) all.add(drawing)
+    }
+    return all === undefined ? next : next.prop(drawingsProp, new Drawings([...all]))
+  }
+  const root = (input: NonText<unknown, unknown>, key = "") => rooted(textures, input, "view", key)
   const children = (xs: Children) => xs.map(input)
-
+  // A slot holds spatial parts or a video drawing. Unwrap the parts and pass a drawing as it is.
+  // Each part is a root where the slot is placed, so it holds its own drawings.
+  const item = (x: unknown, key = "") => (isEntry(x) ? root(unwrap(x), key) : isDrawn(x) ? x : undefined)
+  const held = (x: unknown): View.Input<unknown, unknown> =>
+    Array.isArray(x) ? x.map((each, index) => item(each, String(index))) : item(x)
+  const map = (value: Map, role: (typeof roles)[number]) => {
+    const sampled = isSampled(value)
+    const source = sampled ? value.source : value
+    const sampling = sampled ? value.sampling : undefined
+    return textures.sized(source) ? new Drawing(source, sampling) : picture(source, role, sampling)
+  }
+  // Keep drawings mounted with their owning surface. Resolve only the final paint at capture.
+  const shaderPaint = (call: NonNullable<Painting["shader"]>) => {
+    const { program, bindings, params, maxDisplacement, issue } = call
+    const maps = bindings && Record.map(bindings, (picture, key) => map(picture, Shader.mapRole(program, key)))
+    return new Shader.Call(program, maps, params, maxDisplacement, issue)
+  }
+  const paint = ({ texture, normalMap, shader, ...value }: Painting) => ({
+    ...value,
+    ...(shader === undefined ? {} : { shader: shader === null ? null : shaderPaint(shader) }),
+    ...(texture === undefined ? {} : { texture: map(texture, "texture") }),
+    ...(normalMap === undefined ? {} : { normalMap: map(normalMap, "normalMap") }),
+  })
   class Element<K extends Kind> extends View.ElementBuilder<never> {
     declare readonly [type]: Entry<never, K>[typeof type]
     get [owner]() {
@@ -377,7 +639,7 @@ export const vocabulary = (binding: Binding): Vocabulary => {
         .prop("deformationError", undefined)
         .prop("deformation", { name: owner.name, params: encoded.success })
     }
-    material(value: Paint) {
+    material(value: Painting) {
       return this.prop("material", fields(this.elementProps["material"], paint(value)))
     }
     shadow(casts: boolean) {
@@ -396,7 +658,7 @@ export const vocabulary = (binding: Binding): Vocabulary => {
       const lamps = new Element<"node">("space-lights").prop("model", this.elementProps)
       return names === undefined ? lamps : lamps.prop("names", names)
     }
-    materials(values: Readonly<Record<string, Paint>>) {
+    materials(values: Readonly<Record<string, Painting>>) {
       const previous = this.elementProps["materials"]
       const next = Record.map(values, paint)
       return this.prop("materials", Predicate.isObject(previous) ? Record.union(previous, next, fields) : next)
@@ -436,6 +698,7 @@ export const vocabulary = (binding: Binding): Vocabulary => {
     }
   }
   class Primitive extends Surface {
+    declare readonly "~With"?: Primitive
     geometry(value: object) {
       const previous = this.elementProps["mesh"]
       const kind = Predicate.hasProperty(previous, "kind") ? previous.kind : undefined
@@ -443,6 +706,7 @@ export const vocabulary = (binding: Binding): Vocabulary => {
     }
   }
   class Text extends Surface {
+    declare readonly "~With"?: Text
     geometry({
       font,
       depth,
@@ -467,7 +731,7 @@ export const vocabulary = (binding: Binding): Vocabulary => {
   class Cluster extends Placed {
     declare readonly "~With"?: Cluster
     children<const C extends Children>(...xs: C): this {
-      return View.withContent(this, children(xs))
+      return take(this, children(xs))
     }
   }
   class Instances extends Placed {
@@ -516,7 +780,7 @@ export const vocabulary = (binding: Binding): Vocabulary => {
       )
     }
     children<const C extends Children>(...xs: C) {
-      return View.withContent(this, children(xs))
+      return take(this, children(xs))
     }
   }
   const mesh = new Mesh("space-mesh")
@@ -532,7 +796,15 @@ export const vocabulary = (binding: Binding): Vocabulary => {
     sweep: shape("sweep"),
     text: new Text("space-text"),
     group: View.shorthand(new Cluster("space-group")),
-    instances: Repetition.builder<Input, Instances>(new Instances("instances").forward(Repetition.finish), input),
+    instances: Repetition.builder<Input, Instances>(
+      new Instances("instances").forward(Repetition.finish),
+      input,
+      (parent, inputs) => take(parent, inputs),
+      (child) => {
+        const held = input(child)
+        return isDrawn(held) ? root(held) : held
+      },
+    ),
     mesh: View.shorthand(mesh),
     scene: View.shorthand(mesh),
     pointLight: new PointLight("space-point"),
@@ -543,26 +815,34 @@ export const vocabulary = (binding: Binding): Vocabulary => {
   return {
     tags,
     view: <P, SR extends ViewReads, Sl extends string, C extends Root>(options: Options<P, SR, Sl, C>) => {
+      // The call below checks the slots by name and by use. The component under it takes any.
+      const names: ReadonlyArray<string> = options.slots ?? []
       const mount = stateless(component, {
         ...options,
+        slots: names,
         view: (h: Component.ViewHelper<P, never, Elements, Empty, string, SR>) => {
           const slots = slotEntries<Sl>(options.slots ?? [], h.slots, binding)
-          return unwrap(options.view(Object.assign(h, { slots })))
+          return root(unwrap(options.view(Object.assign(h, { slots }))))
         },
       })
-      return <Msg, const X extends Partial<Record<Sl, Input>>>(
+      // The call's types check its slots against how the view uses each. Here they're what
+      // they hold: parts to unwrap, or a drawing to pass on.
+      return <Msg, const X extends object = never>(
         h: View.HelperBase<Msg, unknown>,
-        args: Args<P, Sl, X>,
+        args: Args<P> & SlotArgs<Sl, X, UsesOf<C>, NoInfer<Msg>>,
       ) => {
-        const slots: Record<string, View.Input<unknown, unknown>> = args.slots === undefined
-          ? {}
-          : Record.map(args.slots, input)
+        const given: unknown = args.slots
+        const rest: Args<P> = args
+        const slots: Record<string, View.Input<unknown, unknown>> = Predicate.isObject(given)
+          ? Object.fromEntries(Object.entries(given).map(([key, value]) => [key, held(value)]))
+          : {}
+        const from: View.HelperBase<unknown, unknown> = h
         return new Entry<
-          Used<C, X>,
+          Lift<X, UsesOf<C>>,
           KindOf<C>,
           Needs<C> | Component.SharedRequirements<SR> | SlotNeeds<X>,
           ViewClock<C, SR, X>
-        >(binding, mount(h, Object.assign({}, args, { slots, fallback: undefined })))
+        >(binding, mount(from, Object.assign({}, rest, { slots, fallback: undefined })))
       }
     },
   }
@@ -572,7 +852,7 @@ function slotEntries<S extends string>(
   names: ReadonlyArray<S>,
   outlets: Readonly<Record<string, View.Outlet>> | undefined,
   binding: Binding,
-): Record<S, Entry<never, "node">>
+): { readonly [K in S]: Slot<K> }
 function slotEntries(
   names: ReadonlyArray<string>,
   outlets: Readonly<Record<string, View.Outlet>> | undefined,
@@ -581,6 +861,16 @@ function slotEntries(
   return Record.fromIterableWith(names, (key) => {
     const outlet = outlets?.[key]
     if (outlet === undefined) throw new Error(`Missing outlet for Space slot "${key}"`)
-    return [key, new Entry<never, "node">(binding, outlet)]
+    return [key, new Held<string>(binding, outlet)]
   })
+}
+// A slot is the outlet itself, so a video drawing can hold it, with what a spatial parent unwraps.
+class Held<N extends string> extends Entry<{ readonly places: N }, "node"> implements Slot<N> {
+  declare readonly [slot]: N
+  readonly _tag = "Outlet"
+  readonly name: string
+  constructor(binding: Binding, outlet: View.Outlet) {
+    super(binding, outlet)
+    this.name = outlet.name
+  }
 }

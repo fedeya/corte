@@ -4,6 +4,7 @@
 use napi::bindgen_prelude::Result;
 use wgpu::util::DeviceExt;
 
+use super::program::Sources;
 use super::scene::{SKIN, Scene, buffers};
 use super::uniform;
 use crate::failure;
@@ -23,11 +24,11 @@ pub(super) struct Shadow {
 
 impl Shadow {
     pub(super) fn new(device: &wgpu::Device, layouts: &Layouts) -> Self {
-        Self::with_source(device, layouts, source(), &layouts.material)
+        Self::with_source(device, layouts, Sources::shared(source()), &layouts.material)
     }
 
-    pub(super) fn with_source(device: &wgpu::Device, layouts: &Layouts, source: String, material: &wgpu::BindGroupLayout) -> Self {
-        let module = device.create_shader_module(wgpu::ShaderModuleDescriptor { label: Some("shadow"), source: wgpu::ShaderSource::Wgsl(source.into()) });
+    pub(super) fn with_source(device: &wgpu::Device, layouts: &Layouts, source: Sources, material: &wgpu::BindGroupLayout) -> Self {
+        let (vs, fs) = source.compile(device, "shadow");
         let layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
             label: Some("shadow"),
             // Of the surface only where its alpha cuts it out is read, and the normal map goes
@@ -39,7 +40,7 @@ impl Shadow {
         let pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
             label: Some("shadow"),
             layout: Some(&layout),
-            vertex: wgpu::VertexState { module: &module, entry_point: Some("vs_shadow"), compilation_options: Default::default(), buffers: &buffers(&vertex, &instance) },
+            vertex: wgpu::VertexState { module: &vs, entry_point: Some("vs_shadow"), compilation_options: Default::default(), buffers: &buffers(&vertex, &instance) },
             primitive: wgpu::PrimitiveState { topology: wgpu::PrimitiveTopology::TriangleList, cull_mode: None, ..Default::default() },
             depth_stencil: Some(wgpu::DepthStencilState {
                 format: DEPTH,
@@ -49,7 +50,7 @@ impl Shadow {
                 bias: Default::default(),
             }),
             multisample: Default::default(),
-            fragment: Some(wgpu::FragmentState { module: &module, entry_point: Some("fs_shadow"), compilation_options: Default::default(), targets: &[] }),
+            fragment: Some(wgpu::FragmentState { module: &fs, entry_point: Some("fs_shadow"), compilation_options: Default::default(), targets: &[] }),
             multiview_mask: None,
             cache: None,
         });

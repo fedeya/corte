@@ -1,4 +1,4 @@
-import { Space, type Video } from "corte-video"
+import { Assets, Space, type Video } from "corte-video"
 import { color } from "./look.ts"
 
 // Clac in three dimensions: a clapperboard is a box, so it takes one. The slate is a rounded box
@@ -16,8 +16,8 @@ export const models = {
   floor: Space.plane({ width: 200, height: 200 }),
 }
 const paints = {
-  face: Space.image(new URL("./assets/space/face.png", import.meta.url)),
-  stick: Space.image(new URL("./assets/space/stick.png", import.meta.url)),
+  face: Assets.image("Clac3dFace", new URL("./assets/space/face.png", import.meta.url)),
+  stick: Assets.image("Clac3dStick", new URL("./assets/space/stick.png", import.meta.url)),
 }
 
 type Vec3 = readonly [number, number, number]

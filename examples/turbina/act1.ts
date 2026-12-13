@@ -99,7 +99,12 @@ export const Pampas = Video.view({
   view: (h) => {
     const { herd } = h.props
     const now = h.reads.time
-    const hero = cow({ position: [0, 0, 0], heading: 120, graze: 7 + 3 * Math.sin(now.age * 2.7), texture: "skin" })
+    const hero = cow({
+      position: [0, 0, 0],
+      heading: 120,
+      graze: 7 + 3 * Math.sin(now.age * 2.7),
+      texture: Skin(h, { seconds: now.age }),
+    })
     // The cut to the herd comes half a second before its line: the camera drifts in over the pampa
     // until it, and along the herd from it until the shot ends.
     const cut = Moment.subtract(herd.start, "0.5 seconds")
@@ -124,7 +129,7 @@ export const Pampas = Video.view({
       landscape([hero, ...(wide ? [] : nearHerd(now.age))], { spin: spinAt(filmTime(now)) }),
     )
     return h.group(
-      PampaView(h, world, { skin: Skin(h, { seconds: now.age }) }),
+      PampaView(h, world),
       Vignette(h, 0.5),
       Video.during(h, { start: "1 second", end: "5.75 seconds" }, (named) =>
         LowerThird(h, named, { title: "THE PAMPAS", subtitle: "Buenos Aires Province, Argentina" }),
@@ -181,7 +186,12 @@ export const Spot = Video.view({
           { easing: Easing.easeOut },
         ))
     const { d: wire, count: triangles } = lines > 0 ? wireAt(mesh, now, counted.start) : { d: "", count: 0 }
-    const hero = cow({ position: [0, 0, 0], heading: spotHeading, graze: grazeAt(now.age), texture: "skin" })
+    const hero = cow({
+      position: [0, 0, 0],
+      heading: spotHeading,
+      graze: grazeAt(now.age),
+      texture: Skin(h, { seconds: now.age, eyes: blinkAt(now, ["3.2 seconds", "10 seconds", "11.7 seconds"]) }),
+    })
     const world = air(morning, spotCamera(now), landscape([hero], { spin: spinAt(filmTime(now)) }))
     // The count runs up to all of them in two and a half seconds.
     const count = Math.round(
@@ -191,11 +201,7 @@ export const Spot = Video.view({
       h.group
         .geometry(full)
         .style({ color: { brightness: 1 - 0.35 * lines } })
-        .children(
-          PampaView(h, world, {
-            skin: Skin(h, { seconds: now.age, eyes: blinkAt(now, ["3.2 seconds", "10 seconds", "11.7 seconds"]) }),
-          }),
-        ),
+        .children(PampaView(h, world)),
       lines <= 0
         ? h.group()
         : h.group.style({ opacity: lines }).children(
@@ -341,11 +347,11 @@ export const Cubo = Video.view({
     const cube = Video.since(now, found)
     const looking = Video.within(now, { start: pov })
     const { down, ...walk } = spotWalk(now, { wide, walk: walked, dont: dont.start, bite })
-    const hero = cow({ ...walk, texture: "skin" })
     // Wide-eyed from half a second after she notices it, with a blink as the cube first sees her.
     const eyes: Eyes = Video.within(now, { start: Moment.add(wide, "0.5 seconds") })
       ? blinkAt(now, [Moment.add(pov, "0.3 seconds")], "wide")
       : blinkAt(now, ["2 seconds"])
+    const hero = cow({ ...walk, texture: Skin(h, { seconds: now.age, eyes }) })
     let camera: Space.Camera
     if (Video.within(now, { end: found })) {
       // On Spot, drifting in until the camera finds the cube.
@@ -387,6 +393,6 @@ export const Cubo = Video.view({
     const world = air(morning, camera, landscape([hero, missing(cube)], { spin: spinAt(filmTime(now)) }), {
       bloom: { strength: 0.7, threshold: 0.89, radius: 24 },
     })
-    return h.group(PampaView(h, world, { skin: Skin(h, { seconds: now.age, eyes }) }), Vignette(h, looking ? 0.6 : 0.4))
+    return h.group(PampaView(h, world), Vignette(h, looking ? 0.6 : 0.4))
   },
 })
