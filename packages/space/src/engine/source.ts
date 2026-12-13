@@ -1,3 +1,4 @@
+import { shapeKey } from "./facing.ts"
 import * as Groups from "./groups.ts"
 import { toLinear } from "@corte/runtime/Color"
 import { laysBy } from "@corte/assets/internal/mesh-geometry"
@@ -150,7 +151,7 @@ const shapesIn = (shot: Shot) => {
   const visit = (parts: World["things"]) => {
     for (const part of parts) {
       if ("mesh" in part) {
-        if (typeof part.mesh !== "string") shapes.set(JSON.stringify(part.mesh), part.mesh)
+        if (typeof part.mesh !== "string") shapes.set(shapeKey(part.mesh), part.mesh)
       } else if ("things" in part) {
         if (Groups.visibleCopies(part) > 0) visit(part.things)
       } else {
@@ -479,7 +480,7 @@ export const source = <
             for (const [key, shape] of required) {
               if (draw.shapes.has(key)) continue
               const mesh = previous?.shapes.get(key)?.mesh ?? (yield* construct(shape))
-              yield* draw.upload(key, mesh)
+              yield* draw.upload(key, mesh, shape)
               bytes += (mesh.positions.length / 3) * 24 * 4 + mesh.triangles.byteLength
             }
             return draw

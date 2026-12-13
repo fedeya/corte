@@ -26,13 +26,12 @@ export interface Count {
   readonly copies: number
   readonly variants?: ReadonlyArray<{ readonly name: string; readonly copies: number }>
 }
-export interface ShapeSummary {
-  readonly at: string
-  readonly copies: number
-  readonly kind: Space.Shape["kind"]
-  readonly text?: string
-  readonly font?: string
-}
+export type ShapeSummary = { readonly at: string; readonly copies: number } & (
+  | { readonly kind: "ribbon"; readonly points: number }
+  | { readonly kind: "sprite"; readonly shape: "circle" | "rectangle" }
+  | { readonly kind: "text"; readonly text: string; readonly font: string }
+  | { readonly kind: Exclude<Space.Shape["kind"], "ribbon" | "sprite" | "text"> }
+)
 
 /**
  * A drawing a world's surfaces are painted with: its input's name, its size, what it paints,

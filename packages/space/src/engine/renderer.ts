@@ -1,5 +1,6 @@
 import * as M from "./math.ts"
 import { bindingOf, pieceOf, materialOver, runsOf, finishOf } from "./surfaces.ts"
+import * as Facing from "./facing.ts"
 import * as Groups from "./groups.ts"
 import * as V from "@corte/runtime/Vector"
 import * as Pass from "./pass.ts"
@@ -74,7 +75,7 @@ export const textMesh = Effect.fnUntraced(function* (
  * A mesh as the GPU reads it: a vertex's floats interleaved, with its joints, weights and
  * tangents, zero where it has none.
  */
-const interleave = (mesh: Mesh, original: ReadonlyArray<number>): Float32Array => {
+const interleave = (mesh: Mesh, original: ReadonlyArray<number>, marker: number): Float32Array => {
   const count = mesh.positions.length / 3
   const out = new Float32Array(count * Vertex.floats)
   const skin = mesh.scene?.skin
@@ -92,6 +93,7 @@ const interleave = (mesh: Mesh, original: ReadonlyArray<number>): Float32Array =
       out[at + Vertex.joints + k] = skin?.joints[index * 4 + k] ?? 0
       out[at + Vertex.weights + k] = skin?.weights[index * 4 + k] ?? 0
     }
+    if (marker) out[at + Vertex.joints + 3] = marker
     // A tangent goes as a direction of length 1, however long it was given: only its way counts.
     const t = (k: number) => mesh.tangents?.[index * 4 + k] ?? 0
     const length = Math.hypot(t(0), t(1), t(2)) || 1
@@ -186,7 +188,14 @@ interface Frame {
   readonly shaders: Calls
   readonly attributes: Map<ReadonlyArray<number>, number>
   readonly palette: Array<number>
-  readonly place: (row: Instance, matrix: M.Affine, piece: Piece, casts: boolean, clear: boolean) => void
+  readonly place: (
+    row: Instance,
+    matrix: M.Affine,
+    piece: Piece,
+    casts: boolean,
+    clear: boolean,
+    spriteDepth?: number,
+  ) => void
 }
 type Draw = (parent: M.Affine, paint: Groups.Modulation) => void
 interface Plan {
@@ -402,6 +411,10 @@ const prepare = (
       throw invalid(here, "mesh", name, `No mesh is named "${name}"; ${holding(meshes.keys(), "meshes")}`)
     }
     const { mesh } = staged
+    const shape = typeof thing.mesh === "string" ? undefined : thing.mesh
+    const sprite = shape?.kind === "sprite" ? shape : undefined
+    const ribbon = shape?.kind === "ribbon" ? Facing.ribbonSample(shape, frame.palette) : undefined
+    const facesCamera = !!sprite || !!ribbon
     const posed = thing.animation !== undefined || thing.nodes !== undefined ? pose(mesh, thing, here) : undefined
     if (posed !== undefined && Result.isFailure(posed)) throw posed.failure
     const transforms = posed?.success.nodes ?? staged.restPose
@@ -519,7 +532,7 @@ const prepare = (
       const outer = materialOver(override, thing.material)
       const material = materialOver(outer, piece.material)
       const mode = 2 * frame.graph.layer(layer) + (material?.unlit === true ? 1 : 0)
-      const bounded = expanded(piece, call?.maxDisplacement ?? 0)
+      const bounded = expanded(ribbon ? { ...piece, corners: ribbon.corners } : piece, call?.maxDisplacement ?? 0)
       // Blended shaders choose alpha per fragment. Keep them out of solid depth
       // and the shadow maps unless the author explicitly enables casting.
       const blends = call && pictures.programs.get(call.name)?.definition.composite?.alpha === "blend"
@@ -563,7 +576,13 @@ const prepare = (
         const m = (index: number) => matrix[index] ?? 0
         const n = (index: number) => normal[index] ?? 0
         const opacity = (material?.opacity ?? 1) * paint.opacity
-        const clear = opacity < 1 || piece.blend || !!blends || transmission > 0
+        const clear =
+          opacity < 1 ||
+          piece.blend ||
+          !!blends ||
+          transmission > 0 ||
+          !!ribbon?.faded ||
+          (facesCamera && texture !== undefined)
         // Positive values carry a dielectric index. A transmitting row points into the
         // same per-sample palette as skinning and deformation, beyond the matte sentinel.
         let optics = shiny ? ior : matte && shader !== 0 ? -1 : 0
@@ -596,7 +615,7 @@ const prepare = (
             0,
           )
         }
-        const casts = thing.shadow ?? (!blends && transmission === 0 && opacity >= 0.5)
+        const casts = !facesCamera && (thing.shadow ?? (!blends && transmission === 0 && opacity >= 0.5))
         frame.place(
           {
             mesh: piece.index,
@@ -604,7 +623,7 @@ const prepare = (
             texture: texture ?? piece.texture,
             flags:
               (casts ? InstanceFlags.castsShadow : 0) |
-              (mirrored ? InstanceFlags.mirrored : 0) |
+              (mirrored && !ribbon ? InstanceFlags.mirrored : 0) |
               (clear ? InstanceFlags.clear : 0) |
               // Both sides as its material says, or else as its mesh does.
               ((material?.doubleSided ?? mesh.doubleSided === true) ? InstanceFlags.doubleSided : 0),
@@ -627,7 +646,7 @@ const prepare = (
             // A surface that glows in a color of its own glows in it at 1 unless something says.
             emission: material?.emission ?? (piece.glows ? 1 : 0),
             toon: material?.toon ?? 0,
-            skin: base,
+            skin: ribbon?.base ?? base,
             relief: tilt,
             optics,
             unlit: mode,
@@ -636,12 +655,16 @@ const prepare = (
           bounded,
           casts,
           clear,
+          sprite ? Math.abs(m(10)) * (call?.maxDisplacement ?? 0) : undefined,
         )
       }
     })
     count += surfaces.length
     draws.push((parent, paint) => {
-      const matrix = M.placeIn(parent, thing)
+      const world = M.placeIn(parent, thing)
+      const matrix = sprite
+        ? Facing.spriteMatrix(sprite, world, paint.roll + ("roll" in thing ? (thing.roll ?? 0) : 0))
+        : world
       const basis = M.normalsOf(matrix)
       for (const surface of surfaces) surface(matrix, basis, paint)
     })
@@ -703,6 +726,7 @@ const surfacesOf = (things: Instances["base"], meshes: Meshes, pictures: Picture
     for (const part of parts) {
       if (part.target !== undefined) return false
       if ("mesh" in part) {
+        if (typeof part.mesh !== "string" && (part.mesh.kind === "sprite" || part.mesh.kind === "ribbon")) return false
         const staged = meshes.get(part.mesh)
         if (part.material?.shader || Object.values(part.materials ?? {}).some((value) => value.shader)) return false
         if (part.deformation !== undefined || staged === undefined || staged.mesh.scene !== undefined) {
@@ -837,37 +861,48 @@ const frameOf = (
   const palette: Array<number> = []
   const transparent: Array<{ readonly index: number; readonly depth: number; readonly center: V.Vec }> = []
   let written = 0
+  const origin: ReadonlyArray<V.Vec> = [[0, 0, 0]]
   let casters = 0
   // Stream opaque surfaces into the native buffer. Only translucent rows need
   // sorting. Accumulate the camera and shadow bounds without retaining eight
   // transformed corners and a JS instance object for every copy.
-  const place: Frame["place"] = (row, matrix, piece, casts, clear) => {
+  const place: Frame["place"] = (row, matrix, piece, casts, clear, spriteDepth) => {
     if (casts) casters++
     let cx = 0,
       cy = 0,
       cz = 0
     if (!view.perspective || fit.length > 0 || light?.shadow !== undefined || clear) {
-      for (const local of piece.corners) {
+      // A sprite lies in each view's own image plane. Only local Z displacement
+      // can change its depth. Its unrotated corners would clip a narrow sprite
+      // seen from the side and overestimate the depth of a wide one.
+      const corners = spriteDepth === undefined ? piece.corners : origin
+      const radius = spriteDepth ?? 0
+      for (const local of corners) {
         const corner = M.point(matrix, local)
         if (clear) {
-          cx += corner[0] / 8
-          cy += corner[1] / 8
-          cz += corner[2] / 8
+          cx += corner[0] / corners.length
+          cy += corner[1] / corners.length
+          cz += corner[2] / corners.length
         }
         if (!view.perspective) {
           const z = V.dot(V.subtract(corner, eye), forward)
-          near = Math.min(near, z)
-          far = Math.max(far, z)
+          near = Math.min(near, z - radius)
+          far = Math.max(far, z + radius)
         }
         for (const pass of fit) {
           const distance = V.dot(V.subtract(corner, pass.view.eye), pass.view.forward)
-          pass.near = Math.min(pass.near, distance)
-          pass.far = Math.max(pass.far, distance)
+          pass.near = Math.min(pass.near, distance - radius)
+          pass.far = Math.max(pass.far, distance + radius)
         }
         if (light?.shadow === undefined) continue
         const d = -V.dot(corner, toward)
-        nearest = Math.min(nearest, d)
-        farthest = Math.max(farthest, d)
+        // The light can see the whole card edge-on. Bound all camera orientations.
+        const reach =
+          spriteDepth === undefined
+            ? 0
+            : Math.hypot(...V.subtract(M.point(matrix, piece.corners[0] ?? [0, 0, 0]), corner))
+        nearest = Math.min(nearest, d - reach)
+        farthest = Math.max(farthest, d + reach)
         if (!casts) continue
         const [u, v] = [V.dot(corner, across), V.dot(corner, upward)]
         left = Math.min(left, u)
@@ -1206,7 +1241,8 @@ export const stage = Effect.fnUntraced(function* (
     uploaded[holds].set(bytes, index)
     return index
   })
-  const uploadMesh = Effect.fnUntraced(function* (name: string, mesh: Mesh) {
+  const uploadMesh = Effect.fnUntraced(function* (name: string, mesh: Mesh, shape?: Shape) {
+    const marker = Facing.marker(shape)
     const runs = runsOf(mesh)
     if (Result.isFailure(runs)) {
       const cause = new SpaceError({ reason: new InvalidSurfacesError({ issue: runs.failure }) })
@@ -1294,7 +1330,7 @@ export const stage = Effect.fnUntraced(function* (
         coat,
         coatRoughness,
         cutoff: alpha === "opaque" ? 0 : alpha === "blend" ? 0.5 : alpha.cutoff,
-        blend: alpha === "blend",
+        blend: marker !== 0 || alpha === "blend",
         glow,
       }
       const prior = shared.get(piece)
@@ -1302,7 +1338,7 @@ export const stage = Effect.fnUntraced(function* (
         prior !== undefined && Equal.equals(prior.surface, surface)
           ? prior.index
           : yield* staging
-              .addMesh(interleave(piece, original), piece.triangles, surface, makeTangents)
+              .addMesh(interleave(piece, original, marker), piece.triangles, surface, makeTangents)
               .pipe(Effect.mapError(failed))
       if (piece === local) shared.set(piece, { index, surface })
       const corners = local !== undefined || mesh.scene?.skin === undefined ? cornersOf(piece) : whole
@@ -1372,7 +1408,7 @@ export const stage = Effect.fnUntraced(function* (
   yield* sync()
   const shapes = new Map<string, Staged>()
   const staged: Meshes = {
-    get: (value) => (typeof value === "string" ? namedMeshes.get(value) : shapes.get(JSON.stringify(value))),
+    get: (value) => (typeof value === "string" ? namedMeshes.get(value) : shapes.get(Facing.shapeKey(value))),
     keys: () => namedMeshes.keys(),
   }
   const nativeStage = nativeStages.get(staging)
@@ -1461,8 +1497,8 @@ export const stage = Effect.fnUntraced(function* (
   return {
     shapes,
     sync,
-    upload: Effect.fnUntraced(function* (key: string, mesh: Mesh) {
-      shapes.set(key, yield* uploadMesh(key, mesh))
+    upload: Effect.fnUntraced(function* (key: string, mesh: Mesh, shape: Shape) {
+      shapes.set(key, yield* uploadMesh(key, mesh, shape))
     }),
     fill: (canvas: Pixels.Canvas, shot: Shot, inputs: Pixels.Inputs) => {
       const entries = [...inputs.entries()]

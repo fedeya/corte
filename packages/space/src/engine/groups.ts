@@ -7,10 +7,11 @@ import type { Instance, Placement } from "../world.ts"
 export interface Modulation {
   /** Row of the nearest batch, before visibility, variant selection or camera sorting. */
   readonly row: number
+  readonly roll: number
   readonly tint: Vec
   readonly opacity: number
 }
-export const unchanged: Modulation = { row: 0, tint: [1, 1, 1], opacity: 1 }
+export const unchanged: Modulation = { row: 0, roll: 0, tint: [1, 1, 1], opacity: 1 }
 
 export const tinted = (color: Vec, tint: Vec): Vec => [color[0] * tint[0], color[1] * tint[1], color[2] * tint[2]]
 
@@ -35,6 +36,7 @@ export const visibleVariants = (rows: ReadonlyArray<Instance<string>>) => {
 const modulate = (parent: Modulation, copy: typeof Instance.Type, row: number): Modulation => {
   return {
     row,
+    roll: parent.roll + (copy.spriteRoll ?? 0),
     tint: copy.tint === undefined ? parent.tint : tinted(parent.tint, M.linear(copy.tint)),
     opacity: parent.opacity * coverage(copy),
   }

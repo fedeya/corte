@@ -165,6 +165,19 @@ export const facing = (forward: Vec, up: Vec): Basis => {
   return [x, cross(z, x), z]
 }
 
+export const axisScales = (matrix: Affine): Vec => {
+  const p = (index: number) => matrix[index] ?? 0
+  // The group's size along each of its axes: the length of each column, the first made negative
+  // where the group mirrors.
+  const volume =
+    p(0) * (p(5) * p(10) - p(6) * p(9)) - p(1) * (p(4) * p(10) - p(6) * p(8)) + p(2) * (p(4) * p(9) - p(5) * p(8))
+  return [
+    Math.hypot(p(0), p(4), p(8)) * (volume < 0 ? -1 : 1),
+    Math.hypot(p(1), p(5), p(9)),
+    Math.hypot(p(2), p(6), p(10)),
+  ]
+}
+
 /**
  * Where `placed` is in the world, inside a group placed at `parent`. With a `target`, a point of
  * the world, it's moved to its `position` in the group, then faced at the target with its top
@@ -184,13 +197,7 @@ export const placeIn = (parent: Affine, placed: Placed): Affine => {
     p(4) * x + p(5) * y + p(6) * z + p(7),
     p(8) * x + p(9) * y + p(10) * z + p(11),
   ]
-  // The group's size along each of its axes: the length of each column, the first made negative
-  // where the group mirrors.
-  const volume =
-    p(0) * (p(5) * p(10) - p(6) * p(9)) - p(1) * (p(4) * p(10) - p(6) * p(8)) + p(2) * (p(4) * p(9) - p(5) * p(8))
-  const sizes = [0, 1, 2].map(
-    (column) => Math.hypot(p(column), p(column + 4), p(column + 8)) * (column === 0 && volume < 0 ? -1 : 1),
-  )
+  const sizes = axisScales(parent)
   const [right, top, front] = facing(subtract(placed.target, at), placed.up ?? [0, 1, 0])
   const faced: Affine = [0, 1, 2].flatMap((row) => [
     (right[row] ?? 0) * (sizes[0] ?? 1),

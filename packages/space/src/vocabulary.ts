@@ -219,6 +219,19 @@ type Figure<K extends Form, Ready extends boolean = false, A = Empty> = Solid<
   geometry(value: Geometry<ShapeOf<K>>): Figure<K, true, A>
   material<const P extends Painting>(value: P & Strict<P>): Figure<K, Ready, Apply<A, P>>
 } & (Ready extends true ? Surfaced<A> : unknown)
+interface FacingPlacement {
+  key(key: string): this
+  position(value: Space.Vec3): this
+  scale(value: number | Space.Vec3): this
+  /** Turn counterclockwise in the image, in degrees. */
+  roll(degrees: number): this
+}
+type Facing<K extends "sprite" | "ribbon", Ready extends boolean, A = Empty> = (K extends "sprite"
+  ? FacingPlacement
+  : Placement) & {
+  geometry(value: Geometry<ShapeOf<K>>): Facing<K, true, A>
+  material<const P extends Painting>(value: P & Strict<P>): Facing<K, Ready, Apply<A, P>>
+} & (Ready extends true ? Surfaced<A> : unknown)
 interface Lettering<A = Empty> extends Solid {
   /** Extrude the face in ems. Depth defaults to 0.2, spacing to zero. */
   geometry(value: Omit<ShapeOf<"text">, "kind" | "font" | "text"> & { readonly font: FontFile }): Words<A>
@@ -360,6 +373,12 @@ export interface Tags {
   readonly sphere: Figure<"sphere", true>
   readonly cylinder: Figure<"cylinder", true>
   readonly plane: Figure<"plane", true>
+  /** A unit card facing each camera. Use shape "circle" and diameter for a round point.
+   * Each enclosing placement's spriteRoll adds to the card's own roll, in degrees. */
+  readonly sprite: Facing<"sprite", true>
+  /** A camera-facing strip through local positions. Each point can override the full width,
+   * tint the material and fade it. Supply the entire path at the current instant. */
+  readonly ribbon: Facing<"ribbon", false>
   readonly extrude: Figure<"extrude">
   readonly lathe: Figure<"lathe">
   readonly tube: Figure<"tube">
@@ -733,6 +752,9 @@ export const vocabulary = (binding: WorldBindings): Vocabulary => {
   }
   class Primitive extends Surface {
     declare readonly "~With"?: Primitive
+    roll(value: number) {
+      return this.prop("roll", value)
+    }
     geometry(value: Geometry<ShapeOf<Form>>) {
       const previous = this.elementProps["mesh"]
       const kind = Predicate.hasProperty(previous, "kind") ? previous.kind : undefined
@@ -829,6 +851,8 @@ export const vocabulary = (binding: WorldBindings): Vocabulary => {
   const tags = {
     box: shape("box"),
     plane: shape("plane"),
+    sprite: shape("sprite"),
+    ribbon: shape("ribbon"),
     sphere: shape("sphere"),
     cylinder: shape("cylinder"),
     lathe: shape("lathe"),

@@ -208,12 +208,20 @@ export const inspectWorld =
             }
           }
           if (typeof shape !== "string" && parent > 0) {
-            shapes.push({
-              at,
-              copies: parent,
-              kind: shape.kind,
-              ...(shape.kind === "text" ? { text: shape.text, font: shape.font } : {}),
-            })
+            const common = { at, copies: parent }
+            switch (shape.kind) {
+              case "ribbon":
+                shapes.push({ ...common, kind: shape.kind, points: shape.points.length })
+                break
+              case "sprite":
+                shapes.push({ ...common, kind: shape.kind, shape: shape.shape ?? "rectangle" })
+                break
+              case "text":
+                shapes.push({ ...common, kind: shape.kind, text: shape.text, font: shape.font })
+                break
+              default:
+                shapes.push({ ...common, kind: shape.kind })
+            }
           }
           return
         }
