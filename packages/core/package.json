@@ -14,7 +14,6 @@
     "./Film": "./src/film.ts",
     "./Filters": "./src/filters.ts",
     "./Footage": "./src/footage.ts",
-    "./GoogleFonts": "./src/google-fonts.ts",
     "./Mix": "./src/mix.ts",
     "./Moment": "./src/moment.ts",
     "./Movie": "./src/render/movie.ts",

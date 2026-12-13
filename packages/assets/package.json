@@ -1,0 +1,17 @@
+{
+  "name": "@corte/assets",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "sideEffects": false,
+  "exports": {
+    ".": "./src/index.ts",
+    "./GoogleFonts": "./src/google-fonts.ts",
+    "./internal/fonts": "./src/provider.ts"
+  },
+  "dependencies": {
+    "@corte/core": "workspace:*",
+    "@corte/runtime": "workspace:*",
+    "effect": "4.2.0"
+  }
+}

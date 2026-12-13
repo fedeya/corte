@@ -1,4 +1,10 @@
-import * as Fonts from "./fonts.ts"
+import { FontFile } from "@corte/core/Assets"
+
+export type GoogleFace = Omit<Extract<FontFile["origin"], { readonly _tag: "Google" }>, "_tag">
+
+/** The name a Google face goes by unless given one: `Inter`, `Inter 700`, `Inter 700 italic`. */
+const googleName = ({ family, weight, style }: GoogleFace): string =>
+  [family, ...(weight === 400 ? [] : [String(weight)]), ...(style === "italic" ? ["italic"] : [])].join(" ")
 
 // What every function of `corte-video/GoogleFonts` is: a Google Fonts family, whose call makes one of its
 // faces. The family's weights, upright and italic, are its type, so a face it lacks doesn't compile.
@@ -24,13 +30,11 @@ export type Arguments<Upright extends number, Italic extends number> = 400 exten
   : [options: Options<Upright, Italic>]
 
 /** A Google Fonts family: call it for one of its faces, an `Assets.FontFile`. */
-export type Family<Upright extends number, Italic extends number> = (
-  ...options: Arguments<Upright, Italic>
-) => Fonts.FontFile
+export type Family<Upright extends number, Italic extends number> = (...options: Arguments<Upright, Italic>) => FontFile
 
 export const family =
   <Upright extends number, Italic extends number = never>(name: string): Family<Upright, Italic> =>
   (...[options]: Arguments<Upright, Italic>) => {
-    const face: Fonts.GoogleFace = { family: name, weight: options?.weight ?? 400, style: options?.style ?? "normal" }
-    return Fonts.make(options?.name ?? Fonts.googleName(face), { _tag: "Google", ...face })
+    const face: GoogleFace = { family: name, weight: options?.weight ?? 400, style: options?.style ?? "normal" }
+    return FontFile.make({ name: options?.name ?? googleName(face), origin: { _tag: "Google", ...face } })
   }

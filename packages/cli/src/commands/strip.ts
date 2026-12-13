@@ -18,6 +18,8 @@ import { namedShot, quality, sourceArgs, stillPath } from "../flags.ts"
 import { stillFacts, stillOf } from "../still.ts"
 import { prepare, rasterizerFor, withMeant } from "../film.ts"
 
+const load = Assets.load(Effect.promise(() => import("@corte/assets/internal/fonts")))
+
 const samples = Flag.Int("samples").pipe(
   Flag.withSchema(Strip.Samples),
   Flag.withDescription("Number of frames in the contact sheet"),
@@ -51,7 +53,7 @@ const fromFile = Effect.fn("CLI.strip.fromFile")(function* (
   }
   const frames = yield* Monitor.spinning(`reading ${shown.length} frames`, Played.stills(file, shown, size))
   // Labeled in corte's default font, Inter, as a film that declares none is: without it, unlabeled.
-  const assets = yield* Assets.load({}, { width: size.width, fps: rendered.fps })
+  const assets = yield* load({}, { width: size.width, fps: rendered.fps })
   const pictures = frames.map((rgba, index): Strip.Picture => ({
     png: Png.encode({ ...size, rgba }),
     ...size,

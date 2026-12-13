@@ -96,6 +96,7 @@
     "wawoff2": "2.0.1"
   },
   "devDependencies": {
+    "@corte/assets": "workspace:*",
     "@corte/cli": "workspace:*",
     "@corte/core": "workspace:*",
     "@corte/effects": "workspace:*",
