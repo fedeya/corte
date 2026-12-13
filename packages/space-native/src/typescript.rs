@@ -9,8 +9,8 @@ use std::path::Path;
 
 use ts_rs::{Config, TS};
 
-use crate::layout::{CASTS_SHADOW, CLEAR, DOUBLE_SIDED, FINISH_COAT, FINISH_COAT_ROUGHNESS, FINISH_METALNESS, FINISH_ROUGHNESS, Field, INSTANCE_FLOATS, Instance, MIRRORED, VERTEX_FLOATS, Vertex};
-use crate::world::{Bloom, Focus, Fog, Lamp, Light, Occlusion, Outline, PictureSky, Rays, Shadow, Sky, World};
+use crate::layout::{CASTS_SHADOW, CLEAR, DOUBLE_SIDED, FINISH_COAT, FINISH_COAT_ROUGHNESS, FINISH_METALNESS, FINISH_ROUGHNESS, Field, INSTANCE_FLOATS, INSTANCE_HEADER, Instance, MIRRORED, VERTEX_FLOATS, Vertex};
+use crate::world::{Bloom, Focus, Fog, Lamp, Light, Occlusion, Outline, PictureSky, Rays, ShaderCall, Shadow, Sky, World};
 
 const FILE: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../core/src/internal/generated/space-native.ts");
 
@@ -94,6 +94,7 @@ fn typescript() -> String {
         Light::decl(&cfg),
         Shadow::decl(&cfg),
         Lamp::decl(&cfg),
+        ShaderCall::decl(&cfg),
         Sky::decl(&cfg),
         PictureSky::decl(&cfg),
         Fog::decl(&cfg),
@@ -120,7 +121,7 @@ fn typescript() -> String {
     writeln!(out, "/** What a mesh's pictures scale, in an instance's `finish`. */").unwrap();
     writeln!(out, "export const Finish = {{ roughness: {FINISH_ROUGHNESS}, metalness: {FINISH_METALNESS}, coat: {FINISH_COAT}, coatRoughness: {FINISH_COAT_ROUGHNESS} }} as const\n").unwrap();
     writeln!(out, "/** Floats an instance. */").unwrap();
-    writeln!(out, "export const INSTANCE_FLOATS = {INSTANCE_FLOATS}\n").unwrap();
+    writeln!(out, "export const INSTANCE_FLOATS = {INSTANCE_FLOATS}\nexport const INSTANCE_HEADER = {INSTANCE_HEADER}\n").unwrap();
 
     writeln!(out, "/** A thing, as corte-space reads it: a row of floats. */").unwrap();
     writeln!(out, "export interface Instance {{").unwrap();

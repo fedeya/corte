@@ -259,3 +259,37 @@ export const checkVariants = (h: Video.H) => {
     .placements([{ variant: "cow" }])
   return h.space(e.world.camera(camera).children(herd), { sign: ink }).shutter({ samples: 2 })
 }
+
+// A program carries the live drawings left on each surface through to h.space.
+export const checkShader = (h: Video.H) => {
+  const Ink = Space.shader("Ink", {
+    params: Schema.Struct({ gain: Schema.Finite }),
+    inputs: { logo: "color", grain: "data" },
+    surface: "surface.color = sample_logo(input.uv).rgb * params.gain;",
+  })
+  const images = { logo: sign, grain: field }
+  const paint = Ink.with({ gain: 1 }, images)
+  const model = e.mesh(cow).materials({ Body: paint })
+  h.space(e.world.camera(camera).children(model), { sign: h.rect })
+  // @ts-expect-error The named surface samples a drawing.
+  h.space(e.world.camera(camera).children(model))
+  h.space(e.world.camera(camera).children(model.materials({ Body: { shader: null } })))
+  // @ts-expect-error A program needs a stage.
+  Space.shader("Empty", { params: Schema.Struct({}) })
+  // @ts-expect-error Parameter layout requires a value in every sample.
+  Space.shader("Optional", { params: Schema.Struct({ gain: Schema.optionalKey(Schema.Finite) }), surface: "" })
+  const extra = { gain: 1, gaim: 2 }
+  // @ts-expect-error Check extracted parameter names.
+  Ink.with(extra, images)
+  // @ts-expect-error A named input is missing.
+  Ink.with({ gain: 1 }, { logo: sign })
+  const raw = {
+    roughness: 1,
+    shader: { name: "Ink", inputs: { logo: "sign" }, params: { gain: 1 }, maxDisplacement: 0 },
+  }
+  // @ts-expect-error A captured texture key cannot replace the authored binding.
+  e.box.material(raw)
+  // @ts-expect-error Mesh assets carry plain materials.
+  const invalid: Space.Surface = { triangles: 1, material: raw }
+  void invalid
+}

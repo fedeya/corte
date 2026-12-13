@@ -59,6 +59,9 @@ export const frame = Command.make(
       const animations = layout.flatMap(({ node, animations }) =>
         (animations ?? []).map(({ at, ...clip }) => ({ node: `${node}.${at}`, ...clip })),
       )
+      const shaders = layout.flatMap(({ node, shaders }) =>
+        (shaders ?? []).map(({ at, ...call }) => ({ node: node + "." + at, ...call })),
+      )
       const morphs = layout.flatMap(({ node, morphs }) =>
         (morphs ?? []).map(({ at, ...part }) => ({ node: `${node}.${at}`, ...part })),
       )
@@ -138,6 +141,7 @@ export const frame = Command.make(
           ...(animations.length === 0 ? {} : { animations }),
           ...(importedCameras.length ? { importedCameras } : {}),
           ...(importedLights.length ? { importedLights } : {}),
+          ...(shaders.length ? { shaders } : {}),
           ...(morphs.length === 0 ? {} : { morphs }),
           ...(crop === undefined ? {} : { focus: { views: names, crop, scale } }),
           ...(took === undefined
@@ -211,6 +215,17 @@ export const frame = Command.make(
             written: yield* written(output),
             warnings: facts.warnings,
             animations: clipLines,
+            shaders: shaders.map(({ node, name, surface, params, inputs }) =>
+              [
+                node,
+                surface,
+                name,
+                JSON.stringify(params),
+                ...Object.entries(inputs).map(([key, value]) => key + "=" + value),
+              ]
+                .filter(Boolean)
+                .join(" · "),
+            ),
             morphs: morphLines,
             studio,
             ...(took === undefined ? {} : { measure: took }),

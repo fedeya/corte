@@ -2,6 +2,8 @@ import * as Result from "effect/Result"
 import type { SampledClip } from "../space/animation.ts"
 import { cameraFor, lampsFor, type Lamp } from "../space/scene-objects.ts"
 import { pose } from "../space/pose.ts"
+import { runsOf } from "../space/surfaces.ts"
+import type * as Shader from "../space/shader.ts"
 import type { Models } from "../space/resources.ts"
 import * as Sheet from "./sheet.ts"
 // Scene inspection: where each laid-out node lands in frame pixels, what text fits or lacks
@@ -40,6 +42,11 @@ interface AnimationSummary extends SampledClip {
   readonly copies: number
 }
 
+type ShaderSummary = typeof Shader.Capture.Type & {
+  readonly at: string
+  readonly copies: number
+  readonly surface?: string
+}
 interface MorphSummary {
   readonly at: string
   readonly copies: number
@@ -54,6 +61,7 @@ const spatialContents = (node: Scene.Node | undefined, models: Models | undefine
   const batches: Array<Count & { at: string }> = []
   const shapes: Array<ShapeSummary> = []
   const animations: Array<AnimationSummary> = []
+  const shaders: Array<ShaderSummary> = []
   const morphs: Array<MorphSummary> = []
   const poseIssues: Array<Space.InvalidPartError> = []
   let importedCamera: (Space.Camera & { readonly name: string }) | undefined
@@ -73,6 +81,20 @@ const spatialContents = (node: Scene.Node | undefined, models: Models | undefine
       const at = `${path}[${index}]`
       if ("mesh" in thing) {
         const shape = thing.mesh
+        if (parent > 0) {
+          const base = thing.material?.shader
+          const overrides = thing.materials ?? {}
+          if (Object.values(overrides).some((paint) => paint.shader !== undefined) && typeof shape === "string") {
+            const mesh = models?.(shape)
+            const runs = mesh && runsOf(mesh)
+            const surfaces = new Set(runs && Result.isSuccess(runs) ? runs.success.map((run) => run.name) : [undefined])
+            for (const surface of surfaces) {
+              const selected = surface === undefined ? undefined : overrides[surface]?.shader
+              const call = selected === undefined ? base : selected
+              if (call) shaders.push({ ...call, at, copies: parent, ...(surface === undefined ? {} : { surface }) })
+            }
+          } else if (base) shaders.push({ ...base, at, copies: parent })
+        }
         if (typeof shape === "string" && parent > 0) {
           const mesh = models?.(shape)
           if (mesh && (thing.nodes || thing.animation || mesh.scene?.nodes.some((n) => n.morphs))) {
@@ -124,6 +146,7 @@ const spatialContents = (node: Scene.Node | undefined, models: Models | undefine
     ...(batches.length === 0 ? {} : { spatialBatches: batches }),
     ...(shapes.length === 0 ? {} : { shapes }),
     ...(animations.length === 0 ? {} : { animations }),
+    ...(shaders.length ? { shaders } : {}),
     ...(morphs.length === 0 ? {} : { morphs }),
     ...(importedCamera === undefined ? {} : { importedCamera }),
     ...(importedLights === undefined ? {} : { importedLights }),
@@ -163,6 +186,8 @@ export type InspectedNode = {
   readonly animations?: ReadonlyArray<AnimationSummary>
   /** Imported nodes and their effective morph weights in the first shutter sample of a prepared film. */
   readonly morphs?: ReadonlyArray<MorphSummary>
+  /** Effective GPU material calls at the first shutter sample, with texture keys and parameter values. */
+  readonly shaders?: ReadonlyArray<ShaderSummary>
   /** Active imported lens in world coordinates at the first shutter sample. */
   readonly importedCamera?: Space.Camera & { readonly name: string }
   /** Imported lamps in world coordinates, after node visibility and instance modulation. */

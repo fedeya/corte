@@ -1,4 +1,5 @@
-import { type Resource, isResource, isLive } from "../space/resources.ts"
+import { isCall, sameProgram } from "../space/shader.ts"
+import { Resource, isResource, isLive, picture } from "../space/resources.ts"
 import * as Quick from "../internal/quick.ts"
 import * as Option from "effect/Option"
 import * as Copies from "../scene/instances.ts"
@@ -381,14 +382,43 @@ class References {
     if (before?.data.kind === "field" && before.data.value !== value.data.value) {
       this.error = "Two deformation fields are named " + value.name + ". Give each field its own name."
     }
+    if (
+      before?.data.kind === "shader" &&
+      value.data.kind === "shader" &&
+      !sameProgram(before.data.value, value.data.value)
+    ) {
+      this.error = "Two shaders are named " + value.name + ". Give each program its own name."
+    }
     this.resources.set(key, value)
     return value.name
   }
+  shader(call: unknown) {
+    if (call === null) return null
+    if (!isCall(call)) {
+      this.error = "Apply a shader with its .with(params) method."
+      return
+    }
+    const { program, bindings, maxDisplacement, params, issue } = call
+    if (issue !== undefined) {
+      this.error = program.name + ": " + issue
+      return
+    }
+    const name = this.ref(new Resource({ kind: "shader", value: program }), "shader")
+    const inputs = Object.fromEntries(
+      program.inputs.map((key) => {
+        const value = bindings?.[key]
+        const role = program.roles[key] === "data" ? "normalMap" : "texture"
+        return [key, this.ref(value === undefined || isLive(value) ? value : picture(value, role), role)]
+      }),
+    )
+    return { name, params, inputs, maxDisplacement }
+  }
   paint(value: unknown) {
     const paint = fieldsOf(value)
-    if (!("texture" in paint || "normalMap" in paint)) return paint
+    if (!("texture" in paint || "normalMap" in paint || "shader" in paint)) return paint
     return {
       ...paint,
+      ...("shader" in paint ? { shader: this.shader(paint.shader) } : {}),
       ...("texture" in paint ? { texture: this.ref(paint.texture, "texture") } : {}),
       ...("normalMap" in paint ? { normalMap: this.ref(paint.normalMap, "normalMap") } : {}),
     }
@@ -481,6 +511,7 @@ const spatialParts = Effect.fnUntraced(function* (
           ...(Predicate.isObject(values)
             ? { materials: Object.fromEntries(Object.entries(values).map(([key, v]) => [key, refs.paint(v)])) }
             : {}),
+          ...(props["material"] === undefined ? {} : { material: paint }),
           mesh: refs.ref(geometry, "mesh"),
           color: "color" in paint ? paint.color : "#FFFFFF",
           ...("texture" in paint ? { texture: paint.texture } : {}),

@@ -647,6 +647,57 @@ export const samples = Space.tags.group(
 | `doubleSided` | Both sides of its triangles drawn: a leaf or a flag seen from behind. `false` only the side they face. By default as its mesh says: planes, open sweeps and OBJ files both, a glTF model's parts as their materials say, other meshes one |
 | `normalScale` | How much the thing's normal map tilts its light (see Normal maps): 1 by default, 0 flat, 2 twice as deep, below 0 ridges turned into grooves |
 
+### Programmable materials
+
+Use `Space.shader` when a finish needs the mesh, light or camera. Each block contains WGSL statements. The same program can paint many meshes and take different values in each shutter sample. For a filter on the finished image, use `Pixels.filter`.
+
+```ts
+import { Space, Video } from "corte-video"
+import { Schema } from "effect"
+
+const Rim = Space.shader("Rim", {
+  params: Schema.Struct({ ink: Schema.String, gain: Schema.Finite }),
+  surface: `
+    let rim = 1.0 - abs(dot(surface.normal, input.viewDirection));
+    surface.emission += params.ink * params.gain * rim * rim;`,
+})
+
+export const Glow = Space.view({
+  name: "Glow",
+  reads: { time: Video.Time },
+  view: (h) => h.sphere
+    .material({ color: "#091737", roughness: 0.4 })
+    .material(Rim.with({ ink: "#40faff", gain: 2 + Math.sin(h.reads.time.age) })),
+})
+```
+
+Give each program a distinct name. A number becomes an `f32`, a fixed tuple of two to four numbers becomes a vector and an opaque CSS color becomes linear `vec3f`. Pass time explicitly so a backward seek gives the same result. Use `.materials({ Glass: { shader: null } })` to clear a whole-model shader on one surface.
+
+- **Vertex** runs after morphs, deformation fields and joints, before placement. Edit `vertex.position`, `vertex.normal` and `vertex.tangent` in local space. Update the directions when bending a surface. You can change `vertex.uv` and the RGB of `vertex.tint`. Tint comes from the instance, including its opacity in alpha. Set opacity on the material or placement so the renderer can sort transparent geometry. Supply `maxDisplacement` as an upper bound on travel in local units for camera depth and shadow fitting. Give the mesh enough vertices to describe the bend.
+- **Cutout** runs in the camera and every shadow map. Put `discard` here. Both fragment blocks read `input.localPosition` after displacement, `input.worldPosition`, `input.worldNormal`, `input.uv` and `input.tint`.
+- **Surface** also reads `input.viewDirection`, a unit vector toward the camera in world space. Change linear RGB `surface.color` and `surface.emission`, the world-space `surface.normal` after normal mapping, or `surface.metalness` and `surface.roughness`. The usual lighting, fog and post effects follow. An unlit material keeps its color and emission.
+
+A named input takes a picture, a texture or a live drawing. Use `"color"` to sample linear light and `"data"` for raw channel values. A program can use up to six inputs on the standard GPU layout. Each `sample_NAME(uv)` reads a `vec4f` at mip level zero in any block. Give a drawing a separate name for each role.
+
+```ts
+import { Space } from "corte-video"
+import { Schema } from "effect"
+
+const Wipe = Space.shader("Wipe", {
+  params: Schema.Struct({ progress: Schema.Finite }),
+  inputs: { noise: "data" },
+  cutout: "if (sample_noise(input.uv).r < params.progress) { discard; }",
+  surface: `
+    let edge = sample_noise(input.uv).r - params.progress;
+    surface.emission += vec3f(3.0, 0.45, 0.08) * exp(-32.0 * edge);`,
+})
+export const mask = Space.tags.box.material(Wipe.with({ progress: 0.4 }, {
+  noise: Space.image(new URL("./grain.png", import.meta.url)),
+}))
+```
+
+Run `corte frame examples/features/Shaders.ts --at 8s --output wind.png --json` in the repository. Its `shaders` section gives the applied programs, their parameter values, displacement bounds and input keys at the first shutter sample. The example also shows a camera-dependent hologram and a dissolving sculpture.
+
 ### Lamps and the sky
 
 ```ts

@@ -1,0 +1,289 @@
+//! One set of pipelines per film program. Only parameter values and pictures vary per draw.
+use super::{scene, shadow, storage};
+use crate::{
+    failure,
+    gpu::{Gpu, entry, gpu, storage_entry},
+    store::{Material, Stage},
+    world::World,
+};
+use napi::bindgen_prelude::Result;
+use serde::Deserialize;
+use std::fmt::Write;
+use std::sync::Arc;
+use wgpu::naga;
+
+#[derive(Deserialize)]
+struct Definition {
+    name: String,
+    params: Vec<(String, usize)>,
+    inputs: Vec<String>,
+    vertex: Option<String>,
+    surface: Option<String>,
+    cutout: Option<String>,
+}
+
+pub(crate) struct Program {
+    pub(super) solid: scene::Lit,
+    pub(super) clear: scene::Lit,
+    pub(super) shadow: shadow::Shadow,
+    layout: wgpu::BindGroupLayout,
+    floats: usize,
+    pictures: usize,
+}
+
+pub(super) struct Bound {
+    pub(super) program: Arc<Program>,
+    pub(super) bindings: wgpu::BindGroup,
+}
+
+const VERTEX: &str = "let changed = filmVertex(FilmVertex(p.xyz, n, t, out.uv, instance.tint), filmParams());
+  p = vec4f(changed.position, 1.0);
+  n = changed.normal;
+  out.uv = changed.uv;
+  out.tint = vec4f(changed.tint.rgb, instance.tint.a);
+  t = changed.tangent;";
+const CUTOUT: &str = "filmCutout(FilmPoint(in.local_position, in.world, normalize(in.normal), in.uv, in.tint), filmParams());";
+const SURFACE: &str = "let painted = filmSurface(FilmInput(in.local_position, in.world, normalize(in.normal), in.uv, in.tint, toward_eye),
+    FilmSurface(albedo, glow, normal, roughness, metalness), filmParams());
+  shiny = shiny || (in.shiny >= 0.0 && (painted.metalness != metalness || painted.roughness != roughness));
+  albedo = painted.color;
+  glow = painted.emission;
+  normal = normalize(painted.normal);
+  roughness = clamp(painted.roughness, 0.02, 1.0);
+  metalness = clamp(painted.metalness, 0.0, 1.0);";
+
+// A surface-only discard leaves an invisible caster behind. Inspect the parsed
+// statements so comments and local names never trigger the diagnostic.
+fn discard(block: &naga::Block) -> Option<naga::Span> {
+    use naga::Statement;
+    block.span_iter().find_map(|(statement, span)| match statement {
+        Statement::Kill => Some(*span),
+        Statement::Block(nested) => discard(nested),
+        Statement::If { accept, reject, .. } => discard(accept).or_else(|| discard(reject)),
+        Statement::Switch { cases, .. } => cases.iter().find_map(|case| discard(&case.body)),
+        Statement::Loop { body, continuing, .. } => discard(body).or_else(|| discard(continuing)),
+        _ => None,
+    })
+}
+
+impl Definition {
+    fn source(&self, shadow_pass: bool) -> Result<String> {
+        let mut source = if shadow_pass { shadow::source() } else { scene::scene_source() };
+        if self.vertex.is_some() {
+            source = source.replace("// @film-vertex", VERTEX);
+        }
+        if self.cutout.is_some() {
+            source = source.replace("// @film-cutout", CUTOUT);
+        }
+        if !shadow_pass && self.surface.is_some() {
+            source = source.replace("// @film-surface", SURFACE);
+        }
+        source.push_str("\n@group(1) @binding(2) var<storage, read> filmValues: array<vec4f>;\nstruct FilmParams {\n");
+        let mut init = String::from("fn filmParams() -> FilmParams {\n  var p: FilmParams;\n");
+        if self.params.is_empty() {
+            source.push_str("  unused: f32,\n");
+        }
+        for (i, (key, size)) in self.params.iter().enumerate() {
+            let (ty, swizzle) = match size {
+                1 => ("f32", "x"),
+                2 => ("vec2f", "xy"),
+                3 => ("vec3f", "xyz"),
+                4 => ("vec4f", "xyzw"),
+                _ => return Err(failure(format!("{}: invalid width for {key}", self.name))),
+            };
+            writeln!(source, "  {key}: {ty},").unwrap();
+            writeln!(init, "  p.{key} = filmValues[{i}].{swizzle};").unwrap();
+        }
+        write!(source, "}}\n{init}  return p;\n}}\n").unwrap();
+        for (i, key) in self.inputs.iter().enumerate() {
+            writeln!(
+                source,
+                "@group(1) @binding({}) var filmMap{i}: texture_2d<f32>;
+@group(1) @binding({}) var filmSampler{i}: sampler;
+fn sample_{key}(uv: vec2f) -> vec4f {{ return textureSampleLevel(filmMap{i}, filmSampler{i}, uv, 0.0); }}",
+                3 + i * 2,
+                4 + i * 2
+            )
+            .unwrap();
+        }
+        // Store original offsets separately. Compiler messages should name the author's lines.
+        let mut lines = Vec::new();
+        let mut block = |name, header: &str, code: &str, tail: &str| {
+            writeln!(source, "{header}").unwrap();
+            lines.push((name, source.lines().count() + 1, code.lines().count()));
+            writeln!(source, "{code}\n{tail}\n}}").unwrap();
+        };
+        if let Some(code) = &self.vertex {
+            block(
+                "vertex",
+                "struct FilmVertex { position: vec3f, normal: vec3f, tangent: vec3f, uv: vec2f, tint: vec4f }
+fn filmVertex(original: FilmVertex, params: FilmParams) -> FilmVertex {
+  var vertex = original;",
+                code,
+                "  return vertex;",
+            );
+        }
+        if let Some(code) = &self.cutout {
+            block(
+                "cutout",
+                "struct FilmPoint { localPosition: vec3f, worldPosition: vec3f, worldNormal: vec3f, uv: vec2f, tint: vec4f }
+fn filmCutout(input: FilmPoint, params: FilmParams) {",
+                code,
+                "",
+            );
+        }
+        if !shadow_pass && let Some(code) = &self.surface {
+            block(
+                "surface",
+                "struct FilmSurface { color: vec3f, emission: vec3f, normal: vec3f, roughness: f32, metalness: f32 }
+struct FilmInput { localPosition: vec3f, worldPosition: vec3f, worldNormal: vec3f, uv: vec2f, tint: vec4f, viewDirection: vec3f }
+fn filmSurface(input: FilmInput, original: FilmSurface, params: FilmParams) -> FilmSurface {
+  var surface = original;",
+                code,
+                "  return surface;",
+            );
+        }
+        let diagnostic = |at: Option<naga::SourceLocation>, reason: String| {
+            let line = at.map_or(0, |l| l.line_number as usize);
+            let location = lines
+                .iter()
+                .find(|(_, first, n)| (*first..=*first + *n + 1).contains(&line))
+                .map_or_else(|| "bindings".to_owned(), |(stage, first, n)| format!("{stage} line {}", (line + 1 - first).min(*n).max(1)));
+            failure(format!("{} {location}: {reason}", self.name))
+        };
+        let module = naga::front::wgsl::parse_str(&source).map_err(|e| diagnostic(e.location(&source), e.emit_to_string(&source)))?;
+        for (_, function) in module.functions.iter() {
+            if matches!(function.name.as_deref(), Some("filmSurface" | "filmVertex"))
+                && let Some(span) = discard(&function.body)
+            {
+                return Err(diagnostic(Some(span.location(&source)), "Move discard to cutout so the shadow has the same holes".into()));
+            }
+        }
+        naga::valid::Validator::new(naga::valid::ValidationFlags::all(), naga::valid::Capabilities::default())
+            .validate(&module)
+            .map_err(|e| diagnostic(e.location(&source), e.emit_to_string(&source)))?;
+        Ok(source)
+    }
+}
+
+impl Stage {
+    pub(crate) fn add_shader(&self, json: &str) -> Result<u32> {
+        let def: Definition = serde_json::from_str(json).map_err(failure)?;
+        let gpu = gpu()?;
+        let device = &gpu.device;
+        // Shadows, sky, base color, four finish pictures and normal map use ten slots.
+        let available = device.limits().max_sampled_textures_per_shader_stage.saturating_sub(10) as usize;
+        if def.inputs.len() > available {
+            return Err(failure(format!("{}: too many texture inputs ({available} available)", def.name)));
+        }
+        let color = def.source(false)?;
+        let depth = def.source(true)?;
+        let both = wgpu::ShaderStages::VERTEX_FRAGMENT;
+        let mut entries = vec![storage_entry(2, both)];
+        for i in 0..=def.inputs.len() as u32 {
+            let binding = if i == 0 { 0 } else { i * 2 + 1 };
+            let visibility = if i == 0 { wgpu::ShaderStages::FRAGMENT } else { both };
+            entries.push(entry(
+                binding,
+                visibility,
+                wgpu::BindingType::Texture {
+                    sample_type: wgpu::TextureSampleType::Float { filterable: true },
+                    view_dimension: wgpu::TextureViewDimension::D2,
+                    multisampled: false,
+                },
+            ));
+            entries.push(entry(binding + 1, visibility, wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering)));
+        }
+        let scope = device.push_error_scope(wgpu::ErrorFilter::Validation);
+        let layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor { label: Some(&def.name), entries: &entries });
+        let things = scene::Things::with_source(device, &gpu.layouts, color, &layout);
+        let program = Program {
+            solid: things.lit(false),
+            clear: things.lit(true),
+            shadow: shadow::Shadow::with_source(device, &gpu.layouts, depth, &layout),
+            layout,
+            floats: def.params.len() * 4,
+            pictures: def.inputs.len(),
+        };
+        if let Some(error) = pollster::block_on(scope.pop()) {
+            return Err(failure(format!("{}: {error}", def.name)));
+        }
+        let mut programs = self.programs.write().map_err(|_| failure("shader store unavailable"))?;
+        let index = programs.len() as u32;
+        programs.push(Arc::new(program));
+        Ok(index)
+    }
+
+    pub(super) fn bind_shaders(&self, gpu: &Gpu, world: &World, materials: &[Material], frame: &[Material]) -> Result<Vec<Bound>> {
+        if world.shaders.is_empty() {
+            return Ok(Vec::new());
+        }
+        let programs = self.programs.read().map_err(|_| failure("shader store unavailable"))?;
+        world
+            .shaders
+            .iter()
+            .map(|call| {
+                let program = programs.get(call.program as usize).ok_or_else(|| failure(format!("no shader {}", call.program)))?;
+                if call.params.len() != program.floats || call.inputs.len() != program.pictures {
+                    return Err(failure("shader arguments disagree with its declaration"));
+                }
+                let values = storage(&gpu.device, "shader values", bytemuck::cast_slice(&call.params), 16);
+                let mut entries = vec![wgpu::BindGroupEntry { binding: 2, resource: values.as_entire_binding() }];
+                for (i, index) in std::iter::once(i64::from(call.texture)).chain(call.inputs.iter().copied().map(i64::from)).enumerate() {
+                    let picture = match usize::try_from(index) {
+                        Err(_) => &gpu.white,
+                        Ok(j) if j < materials.len() => &materials[j],
+                        Ok(j) => frame.get(j - materials.len()).ok_or_else(|| failure(format!("no shader texture {j}")))?,
+                    };
+                    let binding = if i == 0 { 0 } else { i as u32 * 2 + 1 };
+                    entries.push(wgpu::BindGroupEntry { binding, resource: wgpu::BindingResource::TextureView(&picture.view) });
+                    entries.push(wgpu::BindGroupEntry { binding: binding + 1, resource: wgpu::BindingResource::Sampler(&picture.sampler) });
+                }
+                let bindings = gpu.device.create_bind_group(&wgpu::BindGroupDescriptor { label: Some("film material"), layout: &program.layout, entries: &entries });
+                Ok(Bound { program: Arc::clone(program), bindings })
+            })
+            .collect()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn shader() -> Definition {
+        Definition {
+            name: "Flag".into(),
+            params: vec![("wind".into(), 2), ("ink".into(), 3)],
+            inputs: vec!["mask".into()],
+            vertex: Some("vertex.position.x += params.wind.x * sample_mask(vertex.uv).x;".into()),
+            cutout: Some("if (sample_mask(input.uv).x < 0.5) { discard; }".into()),
+            surface: Some("// discard is OK in a comment\nsurface.color = params.ink;".into()),
+        }
+    }
+
+    #[test]
+    fn shares_movement_and_holes_but_only_the_camera_sees_the_finish() {
+        let def = shader();
+        for shadows in [false, true] {
+            let source = def.source(shadows).unwrap();
+            assert!(source.contains("let changed = filmVertex("));
+            assert!(source.contains("filmCutout(FilmPoint("));
+            assert_eq!(source.contains("filmSurface("), !shadows);
+        }
+    }
+
+    #[test]
+    fn locates_mistakes_in_each_authored_block() {
+        for (stage, code) in [("vertex", "vertex.normal = missing;"), ("surface", "if (input.uv.x > 0.5) { discard; }"), ("cutout", "let direction = input.viewDirection;")] {
+            let mut def = shader();
+            let slot = match stage {
+                "vertex" => &mut def.vertex,
+                "surface" => &mut def.surface,
+                _ => &mut def.cutout,
+            };
+            *slot = Some(format!("// first\n{code}"));
+            let error = def.source(false).unwrap_err();
+            assert!(error.reason.contains(&format!("Flag {stage} line 2")), "{}", error.reason);
+        }
+    }
+}

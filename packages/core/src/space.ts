@@ -1,6 +1,7 @@
 import type * as Grid from "@corte/shapes/Grid"
 import { PlaneShape, SolidShape, Positive, NonNegative, Vector } from "@corte/shapes/Solids"
 import * as Deform from "./deform.ts"
+import * as Shaders from "./space/shader.ts"
 import { Live } from "./space/resources.ts"
 import * as Copies from "./scene/instances.ts"
 import * as Effect from "effect/Effect"
@@ -83,7 +84,7 @@ export interface Surface {
   readonly triangles: number
   /** What its file calls what it's made of, as `materials` names it: `"Tires"`, `"Paint"`. */
   readonly name?: string
-  readonly material?: Material
+  readonly material?: Material & { readonly shader?: never }
   /**
    * The picture it's painted with, as a glTF material's base color texture holds it: a car's
    * body shows its own and its tires theirs. A thing with no `texture` of its own shows it.
@@ -272,7 +273,7 @@ export interface Part {
    * strength or roughness it says is the coat's, as a thing's is, which its surfaces' coat maps
    * no longer scale.
    */
-  readonly material?: Material
+  readonly material?: Material & { readonly shader?: never }
   /**
    * The name of every surface it brings, over the names they had, as a thing's `materials` reach
    * it: `"Tires"`. However its mesh changes, the name stays on its triangles.
@@ -747,6 +748,35 @@ export const Material = Schema.Struct({
 })
 export type Material = typeof Material.Type
 
+/**
+ * A reusable GPU finish. Bind its schema values and named pictures with `.with` and pass that
+ * paint to `.material` or `.materials`. Time is an ordinary parameter, sampled by the view.
+ * Numbers, tuples of two to four numbers and opaque CSS colors become WGSL floats, vectors
+ * and linear RGB. Texture roles are "color" for linearized pictures and "data" for raw channels.
+ *
+ * In `vertex.wgsl`, edit `vertex.position`, `normal` and `tangent` in local space after skinning.
+ * Supply a conservative `maxDisplacement(params)` in local units for fitting depth and shadows.
+ * Both color and shadow passes run this block and `cutout`, which can discard fragments.
+ * The `surface` block edits linear `surface.color`, `emission`, world-space `normal`, `roughness`
+ * and `metalness` before lighting. Both fragment blocks read `input.uv`, `tint`, `localPosition`,
+ * `worldPosition` and `worldNormal`. Only surface reads `input.viewDirection` toward the camera.
+ *
+ * ```ts
+ * import { Space } from "corte-video"
+ * import { Schema } from "effect"
+ *
+ * const Rim = Space.shader("Rim", {
+ *   params: Schema.Struct({ gain: Schema.Finite }),
+ *   surface: "surface.emission += vec3f(params.gain * (1.0 - abs(dot(surface.normal, input.viewDirection))));",
+ * })
+ * export const globe = Space.tags.sphere.material(Rim.with({ gain: 2 }))
+ * ```
+ * @category constructors
+ */
+export const shader = Shaders.shader
+
+const Applied = Schema.Struct({ ...Material.fields, shader: Schema.optionalKey(Schema.NullOr(Shaders.Capture)) })
+
 const Field = Schema.Struct({ name: Schema.NonEmptyString, params: Schema.Json })
 const ClipSample = Schema.Struct({
   clip: Schema.NonEmptyString,
@@ -831,7 +861,7 @@ const NamedThing = Schema.Struct({
    * drawn as they say; this goes over each of them, field by field: `{ metalness: 1 }` makes the
    * whole model metal and keeps each surface's roughness and coat.
    */
-  material: Schema.optionalKey(Material),
+  material: Schema.optionalKey(Applied),
   /**
    * What the surfaces of each name are made of, over what they say and over `material`, field by
    * field: `{ Tires: { matte: true } }` makes a car's tires rubber and leaves its paint alone.
@@ -854,7 +884,7 @@ const NamedThing = Schema.Struct({
     Schema.Record(
       Schema.String,
       Schema.Struct({
-        ...Material.fields,
+        ...Applied.fields,
         color: Schema.optionalKey(Color),
         texture: Schema.optionalKey(Schema.NonEmptyString),
         normalMap: Schema.optionalKey(Schema.NonEmptyString),

@@ -18,11 +18,14 @@ import * as Sources from "../pixels/sources.ts"
 import type { NonText } from "./elements.ts"
 import type { ViewReads } from "./vocabulary.ts"
 import { stateless } from "./stateless.ts"
+import type { Call } from "../space/shader.ts"
 import { type Live, isLive, Resource, picture, model, sky } from "../space/resources.ts"
 
 export const name = "space"
 type Empty = Record<never, never>
+type Roles = Readonly<Record<string, "color" | "data">>
 type Paint = Space.Material & {
+  readonly shader?: Call<Roles, Readonly<Record<string, Space.Texture | Space.ImageFile | Live<string>>>> | null
   readonly color?: string
   readonly texture?: Space.Texture | Space.ImageFile | Live<string>
   readonly normalMap?: Space.Texture | Space.ImageFile | Live<string>
@@ -55,7 +58,15 @@ type LiveName<X, Normal extends boolean> =
         ? { readonly normalMap: N }
         : N
     : never
-type Drawings<P> = P extends Paint ? LiveName<P["texture"], false> | LiveName<P["normalMap"], true> : never
+type ShaderDrawings<C> =
+  C extends Call<infer I, infer B>
+    ? {
+        [K in keyof I]: LiveName<B[K], I[K] extends "data" ? true : false>
+      }[keyof I]
+    : never
+type Drawings<P> = P extends Paint
+  ? LiveName<P["texture"], false> | LiveName<P["normalMap"], true> | ShaderDrawings<P["shader"]>
+  : never
 type Normals<I> = I extends { readonly normalMap: infer N extends string } ? N : never
 export type Keys<I> = Extract<I, string> | Normals<I>
 export type Conflicts<I> = Extract<I, string> & Normals<I>

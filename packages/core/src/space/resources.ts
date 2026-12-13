@@ -6,6 +6,7 @@ import type * as Effect from "effect/Effect"
 import * as Predicate from "effect/Predicate"
 import type * as Pixels from "../pixels.ts"
 import type { ImageFile, Mesh, MeshFile, Panorama, Texture } from "../space.ts"
+import type * as Shader from "./shader.ts"
 import type { Definition } from "../scene/deformation.ts"
 
 export class Live<N extends string> {
@@ -25,12 +26,13 @@ type Value =
   | { readonly kind: "mesh"; readonly value: Mesh | MeshFile }
   | { readonly kind: "texture" | "normalMap"; readonly value: Texture | ImageFile }
   | { readonly kind: "panorama"; readonly value: Panorama | Texture | ImageFile }
+  | { readonly kind: "shader"; readonly value: Shader.Definition }
   | { readonly kind: "field"; readonly value: Definition }
 
 // Cache the fingerprint of immutable buffers by identity. Equal values rebuilt in
 // different frames also get the same key, independently of capture or seek order.
 const fingerprints = new WeakMap<object, string>()
-const fingerprint = (value: Exclude<Value, { kind: "field" }>["value"]) => {
+const fingerprint = (value: Exclude<Value, { kind: "field" | "shader" }>["value"]) => {
   const known = fingerprints.get(value)
   if (known !== undefined) return known
   const hash = createHash("sha256")
@@ -69,7 +71,7 @@ export class Resource {
   }
   get name() {
     const data = this.data
-    return data.kind === "field" ? data.value.name : data.kind + "/" + fingerprint(data.value)
+    return data.kind === "field" || data.kind === "shader" ? data.value.name : data.kind + "/" + fingerprint(data.value)
   }
 }
 export const isResource = Schema.is(Schema.instanceOf(Resource))

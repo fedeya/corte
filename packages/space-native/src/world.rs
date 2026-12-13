@@ -25,6 +25,8 @@ pub(crate) struct World {
     pub(crate) light: Light,
     pub(crate) shadow: Option<Shadow>,
     pub(crate) lights: Vec<Lamp>,
+    #[serde(default)]
+    pub(crate) shaders: Vec<ShaderCall>,
     pub(crate) sky: Option<Sky>,
     pub(crate) picture: Option<PictureSky>,
     pub(crate) fog: Option<Fog>,
@@ -38,6 +40,16 @@ pub(crate) struct World {
     pub(crate) tone: f32,
     /// Stops the light is brightened by before the curve: 1 doubles it.
     pub(crate) exposure: f32,
+}
+
+#[derive(Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[serde(deny_unknown_fields)]
+pub(crate) struct ShaderCall {
+    pub(crate) program: u32,
+    pub(crate) params: Vec<f32>,
+    pub(crate) inputs: Vec<u32>,
+    pub(crate) texture: i32,
 }
 
 #[derive(Deserialize)]

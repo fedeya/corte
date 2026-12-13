@@ -133,6 +133,12 @@ impl Renderer {
         Ok(gpu()?.adapter.clone())
     }
 
+    /// Compile one film-defined material on this stage, shared by its frames and instances.
+    #[napi]
+    pub fn add_shader(&self, json: String) -> Result<u32> {
+        self.stage.add_shader(&json)
+    }
+
     /// A mesh: twenty-four floats a vertex (position, normal, texture coordinates, color, a pad,
     /// four joints, four weights and a tangent) and three indices a triangle, and what its surface
     /// holds of its own: textures added before it, its glow and where its alpha cuts it out. With
