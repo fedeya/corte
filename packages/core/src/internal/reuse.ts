@@ -1,3 +1,4 @@
+import * as Span from "./span.ts"
 import { constants, zstdCompress, zstdDecompress } from "node:zlib"
 import * as Cause from "effect/Cause"
 import * as Clock from "effect/Clock"
@@ -767,7 +768,7 @@ export const make = Effect.fnUntraced(function* (drawnOn: string, options: Optio
                 Effect.gen(function* () {
                   const recording = yield* Effect.serviceOption(Recording)
                   if (Option.isSome(recording)) {
-                    const duration = Duration.fromInputUnsafe(at)
+                    const duration = Span.durationOf(at, "frameAt")
                     const time = Duration.isFinite(duration) ? Duration.toSeconds(duration) : video.seconds
                     recording.value.calls.push({
                       _tag: "DecodedVideo",

@@ -5,7 +5,7 @@ import * as Schema from "effect/Schema"
 import type * as Scope from "effect/Scope"
 import type * as Easing from "./easing.ts"
 import type * as Footage from "./footage.ts"
-import { type Fade, type Level, resolveFade, type Time } from "./internal/level.ts"
+import { type Fade, type Level, resolveFade } from "./internal/level.ts"
 import * as Listening_ from "./internal/listening.ts"
 import type { Filter } from "./internal/mix-filter.ts"
 import {
@@ -176,7 +176,7 @@ export const compress = <At extends string = never>(
  */
 export const gate = <At extends string = never>(options: {
   readonly threshold: Level<At>
-  readonly release?: Time | undefined
+  readonly release?: Moment.Span | undefined
 }): Extract<Filter<At>, { readonly _tag: "Gate" }> => ({
   _tag: "Gate",
   threshold: options.threshold,
@@ -265,7 +265,7 @@ export const width = <At extends string = never>(
  * @category filters
  */
 export const echo = <At extends string = never>(options: {
-  readonly delay: Time
+  readonly delay: Moment.Span
   readonly decay: Level<At>
   readonly spread?: Level<At> | undefined
 }): Extract<Filter<At>, { readonly _tag: "Echo" }> => ({
@@ -297,7 +297,7 @@ export const echo = <At extends string = never>(options: {
  * @category filters
  */
 export const reverb = <At extends string = never>(options: {
-  readonly tail: Time
+  readonly tail: Moment.Span
   readonly wet?: Level<At> | undefined
 }): Extract<Filter<At>, { readonly _tag: "Reverb" }> => ({
   _tag: "Reverb",
@@ -430,7 +430,7 @@ const targetOf = (
  */
 export interface ChangeOptions {
   readonly to: number
-  readonly over?: Time | undefined
+  readonly over?: Moment.Span | undefined
   readonly easing?: Easing.Easing | undefined
   readonly release?: Fade | undefined
 }

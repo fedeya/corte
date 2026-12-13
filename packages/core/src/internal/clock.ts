@@ -21,7 +21,7 @@ const flicksPerSecond = Moment.flicksPerSecond
  *
  * A view computes with seconds: `now.age` since the stretch began, `now.remaining` until it ends,
  * `Video.since(now, mark)` since a mark. A length of time is written in words, `"0.4 seconds"`,
- * and a point of the film is a `Moment`. A frame is never a unit of time: `Video.frame(now)` is
+ * and a point of the film is a `Moment`. A frame count follows this clock. `Video.frame(now)` is
  * there for what is a frame's own.
  *
  * @category shared state
@@ -132,7 +132,9 @@ export const posterize = (
     if (hold.frames !== undefined) {
       const drawn = frame(now)
       const held = Math.floor(drawn / hold.frames) * hold.frames
-      return [held / now.fps, (drawn - held) / now.fps, Rate.shift(now.at.flicks, held - drawn, now.fps)] as const
+      const at = Rate.shift(now.at.flicks - agedOf(now), held, now.fps)
+      const back = (now.at.flicks - at) / flicksPerSecond
+      return [now.age - back, back, at] as const
     }
     const held = Math.floor(whole(now.age * hold.rate)) / hold.rate
     return [held, now.age - held, now.at.flicks - Math.round((now.age - held) * flicksPerSecond)] as const
@@ -175,22 +177,27 @@ export const posterize = (
  */
 export const makeNow = (options: {
   readonly age: number
-  readonly length: Span_.Span
+  readonly length: Moment.PictureSpan
   readonly fps: number
   readonly at?: Moment.Moment
 }): Now => {
   const fps = Option.getOrThrowWith(decodeRate(options.fps), () => mistake(Rate.problem(options.fps)))
   if (!Number.isFinite(options.age)) throw mistake(`Video.makeNow takes an age in seconds, not ${options.age}`)
-  const length = Span_.read(options.length, "Video.makeNow's `length`")
-  if (length < 0) throw mistake(`Video.makeNow takes a length from zero up, not ${String(options.length)}`)
-  return {
-    age: options.age,
-    remaining: length / flicksPerSecond - options.age,
-    fps,
-    // Where the film's frame at that age starts, counted as the film counts it: at a rate whose
-    // frames aren't whole flicks, the nearest flick to the age can fall in the frame before.
-    at: options.at ?? Moment.fromFlicksUnsafe(Rate.frameStart(whole(options.age * fps), fps)),
+  const drawn = whole(options.age * fps)
+  const at = options.at ?? Moment.fromFlicksUnsafe(Rate.frameStart(drawn, fps))
+  // Whole-frame ages and lengths must share their origin, including at rates
+  // where the first flick of a frame is later than its nominal start.
+  const age = Number.isSafeInteger(drawn)
+    ? (at.flicks - Rate.shift(at.flicks, -drawn, fps)) / flicksPerSecond
+    : options.age
+  const start = at.flicks - Math.round(age * flicksPerSecond)
+  const count = Span_.frames(options.length)
+  const length =
+    count === undefined ? Span_.read(options.length, "Video.makeNow's `length`") : Rate.shift(start, count, fps) - start
+  if (!Number.isSafeInteger(length) || length < 0) {
+    throw mistake(`Video.makeNow takes a length from zero up, not ${String(options.length)}`)
   }
+  return { age, remaining: length / flicksPerSecond - age, fps, at }
 }
 
 /**
@@ -282,7 +289,7 @@ export const since = (now: Now, mark: Moment.Moment): number => {
  *
  * @category timing
  */
-export type Edge = Moment.Moment | Span_.Span
+export type Edge = Moment.Moment | Moment.PictureSpan
 
 /**
  * A stretch of time in a view, said one of four ways:
@@ -298,13 +305,17 @@ export type Edge = Moment.Moment | Span_.Span
  * in. A field that's there has a value: a mark that may be missing is told apart first, not
  * passed as `undefined`, which would mean the stretch's own start or end.
  *
- * Every reader of a window counts it the same way, by two rules:
+ * A whole frame count, such as `"1 frame"` or `"2 frames"`, follows the current
+ * clock's rate. Count forward from the start or back from the end, including for
+ * `last`. A window saved with `Video.window` can be sampled at several rates.
+ *
+ * Every reader of a window counts it the same way:
  *
  * - A moment of the film is read as the frame it falls in, as a shot starts on the frame its
  *   start falls in: a window opens on its start's frame, and closes on its end's, so what arrives
  *   at its end arrives on the frame that mark's sound is heard in, and two windows that meet at a
  *   mark, `{ end: mark }` and `{ start: mark }`, never draw on the same frame.
- * - Everything else is exact time from there. A window is open on every frame that starts before
+ * - A time span is exact time from there. A window is open on every frame that starts before
  *   its end: its end is exclusive, as a shot's is, so `{ length: "2 seconds" }` and
  *   `{ start: "2 seconds" }` never draw on the same frame either. A span and a `length` aren't
  *   rounded to frames: `"0.1 seconds"` is three frames at 30 a second and 2.4 at 24, open on three.
@@ -345,9 +356,9 @@ export type Edge = Moment.Moment | Span_.Span
  */
 export type Window =
   | { readonly start?: Edge; readonly end?: Edge; readonly length?: never; readonly last?: never }
-  | { readonly start?: Edge; readonly length: Span_.Span; readonly end?: never; readonly last?: never }
-  | { readonly end: Edge; readonly length: Span_.Span; readonly start?: never; readonly last?: never }
-  | { readonly last: Span_.Span; readonly start?: never; readonly end?: never; readonly length?: never }
+  | { readonly start?: Edge; readonly length: Moment.PictureSpan; readonly end?: never; readonly last?: never }
+  | { readonly end: Edge; readonly length: Moment.PictureSpan; readonly start?: never; readonly last?: never }
+  | { readonly last: Moment.PictureSpan; readonly start?: never; readonly end?: never; readonly length?: never }
 
 // Each reader of a window takes it two ways, the same to whoever calls it. The first is the window
 // as it is, `Video.Window`: a range passed whole, a line or a shot, keeps its other fields, and a
@@ -359,8 +370,8 @@ export type Window =
 export interface Written {
   readonly start?: Edge | undefined
   readonly end?: Edge | undefined
-  readonly length?: Span_.Span | undefined
-  readonly last?: Span_.Span | undefined
+  readonly length?: Moment.PictureSpan | undefined
+  readonly last?: Moment.PictureSpan | undefined
 }
 type Field = "start" | "end" | "length" | "last"
 /** What a wrong argument lacks: a property named for the fix. */
@@ -375,7 +386,7 @@ type Unknown<W, Also extends string> = Exclude<keyof W, Field | Also> & string
 type Missing<W> = { [K in keyof W & Field]: undefined extends W[K] ? K : never }[keyof W & Field]
 // A field whose value isn't what it takes: a bare number for a length, most of all.
 type Wrong<W> = {
-  [K in keyof W & Field]: [Exclude<W[K], undefined>] extends [K extends "length" | "last" ? Span_.Span : Edge]
+  [K in keyof W & Field]: [Exclude<W[K], undefined>] extends [K extends "length" | "last" ? Moment.PictureSpan : Edge]
     ? never
     : K
 }[keyof W & Field]
@@ -397,25 +408,35 @@ export type Checked<W, Also extends string = never> = [Unknown<W, Also>] extends
     : Fix<Takes<Wrong<W>>>
   : Fix<`\`${Unknown<W, Also>}\` isn't a window's field: it has a start, an end, a length or a last`>
 
-// A window as it crosses the runtime, in a component's props: each end a moment of the film or
-// whole flicks into the stretch it's in, each length whole flicks.
+// A window crosses the runtime before it sees its parent clock. Keep frame counts
+// until we know the rate and which frame the window starts on.
+const Distance = Schema.Union([Schema.Int, Schema.Struct({ frames: Schema.Int })])
+type Distance = typeof Distance.Type
+export const distance = (span: Moment.PictureSpan, what: string): Distance => {
+  const frames = Span_.frames(span)
+  if (frames !== undefined) return { frames }
+  if (typeof span === "string" && / frames?$/.test(span)) {
+    throw mistake(`${what} takes a whole frame count, such as "2 frames", not ${span}`)
+  }
+  return Span_.read(span, what)
+}
 const Bound = Schema.Union([
   Schema.TaggedStruct("Mark", { moment: Moment.Moment }),
-  Schema.TaggedStruct("Into", { flicks: Schema.Int }),
+  Schema.TaggedStruct("Into", { offset: Distance }),
 ])
 /** A window read once, as a component's props carry it. */
 export const Read = Schema.Struct({
   start: Schema.optional(Bound),
   end: Schema.optional(Bound),
-  length: Schema.optional(Schema.Int),
-  last: Schema.optional(Schema.Int),
+  length: Schema.optional(Distance),
+  last: Schema.optional(Distance),
 })
 export type Read = typeof Read.Type
 
 const boundOf = (edge: Edge, what: string): typeof Bound.Type =>
   Moment.isMoment(edge)
     ? { _tag: "Mark", moment: edge }
-    : { _tag: "Into", flicks: Span_.read(edge, `${what}, when it isn't a moment of the film,`) }
+    : { _tag: "Into", offset: distance(edge, `${what}, when it isn't a moment of the film,`) }
 
 /**
  * Reads a window as it was written: only its `start`, `end`, `length` and `last`, so a range with
@@ -446,16 +467,19 @@ export const read = (window: Written): Read => {
   return {
     ...(start === undefined ? {} : { start: boundOf(start, "A window's `start`") }),
     ...(end === undefined ? {} : { end: boundOf(end, "A window's `end`") }),
-    ...(length === undefined ? {} : { length: Span_.read(length, "A window's `length`") }),
-    ...(last === undefined ? {} : { last: Span_.read(last, "A window's `last`") }),
+    ...(length === undefined ? {} : { length: distance(length, "A window's `length`") }),
+    ...(last === undefined ? {} : { last: distance(last, "A window's `last`") }),
   }
 }
 
 /** What tells a window from the others of its view: where it opens and how long it lasts. */
 export const keyOf = ({ start, end, length, last }: Read): string => {
+  const key = (d: Distance) => (typeof d === "number" ? String(d) : `${d.frames}f`)
   const bound = (edge: typeof Bound.Type | undefined) =>
-    edge === undefined ? "" : edge._tag === "Mark" ? `@${edge.moment.flicks}` : `${edge.flicks}`
-  return last === undefined ? `${bound(start)}${length === undefined ? "" : `+${length}`}..${bound(end)}` : `-${last}`
+    edge === undefined ? "" : edge._tag === "Mark" ? `@${edge.moment.flicks}` : key(edge.offset)
+  return last === undefined
+    ? `${bound(start)}${length === undefined ? "" : `+${key(length)}`}..${bound(end)}`
+    : `-${key(last)}`
 }
 
 /**
@@ -476,19 +500,35 @@ export interface Place {
   readonly empty: boolean
 }
 
-// Flicks from an end of the window to `now`.
+// Move an edge, expressed as flicks since it passed. Frame lengths depend on the
+// anchor: at 29 fps consecutive frames can differ by a flick.
+export const move = (now: Now, since: number, by: Distance, direction: 1 | -1) => {
+  if (typeof by === "number") return since - direction * by
+  const target = Rate.shift(now.at.flicks - since, direction * by.frames, now.fps)
+  if (!Number.isSafeInteger(target)) throw mistake(`${by.frames} frames goes beyond the time a film can have`)
+  return now.at.flicks - target
+}
+
 const sinceBound = (now: Now, edge: typeof Bound.Type) =>
-  edge._tag === "Mark" ? sinceMark(now, edge.moment) : agedOf(now) - edge.flicks
+  edge._tag === "Mark" ? sinceMark(now, edge.moment) : move(now, agedOf(now), edge.offset, 1)
 
 /** Finds `now` in a window of the stretch it's of. */
 export const place = (now: Now, { start, end, length, last }: Read): Place => {
-  if (last !== undefined) return ordered(-leftOf(now) + last, -leftOf(now), true, false, last <= 0)
+  if (last !== undefined) {
+    const closed = -leftOf(now)
+    const opened = move(now, closed, last, -1)
+    return ordered(opened, closed, true, false, opened <= closed)
+  }
   const opened = start === undefined ? undefined : sinceBound(now, start)
   const closed = end === undefined ? undefined : sinceBound(now, end)
   if (length !== undefined) {
-    return opened === undefined && closed !== undefined
-      ? ordered(closed + length, closed, true, true, length <= 0)
-      : ordered(opened ?? agedOf(now), (opened ?? agedOf(now)) - length, opened !== undefined, true, length <= 0)
+    if (closed !== undefined) {
+      const from = move(now, closed, length, -1)
+      return ordered(from, closed, true, true, from <= closed)
+    }
+    const from = opened ?? agedOf(now)
+    const until = move(now, from, length, 1)
+    return ordered(from, until, opened !== undefined, true, from <= until)
   }
   return ordered(
     opened ?? agedOf(now),
@@ -538,14 +578,11 @@ export const inside = (now: Now, window: Read, age?: number): Now => {
     return { age: opened / flicksPerSecond, remaining: -closed / flicksPerSecond, fps: now.fps, at: now.at }
   }
   if (!Number.isFinite(age)) throw mistake(`Video.at draws a window at an age in seconds, not ${age}`)
-  return {
-    age,
-    remaining: (opened - closed) / flicksPerSecond - age,
-    fps: now.fps,
-    // From where the window opens, counted in frames: an age that is whole frames in is on a
-    // frame's start, at a rate whose frames aren't whole flicks too.
-    at: Moment.fromFlicksUnsafe(Rate.shift(now.at.flicks - opened, whole(age * now.fps), now.fps)),
-  }
+  const start = now.at.flicks - opened
+  const drawn = whole(age * now.fps)
+  const at = Moment.fromFlicksUnsafe(Rate.shift(start, drawn, now.fps))
+  const elapsed = Number.isSafeInteger(drawn) ? (at.flicks - start) / flicksPerSecond : age
+  return { age: elapsed, remaining: (opened - closed) / flicksPerSecond - elapsed, fps: now.fps, at }
 }
 
 /**

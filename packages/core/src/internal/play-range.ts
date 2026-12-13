@@ -23,7 +23,7 @@ export const rateOf = (kind: Kind, name: string, rate = 1): Effect.Effect<number
         `${name} plays at a rate of ${rate}: a rate is from ${rates.minimum} to ${rates.maximum}, 1 as it is and 2 twice as fast`,
       )
 
-const read = (kind: Kind, name: string, field: string, input: Span.Span) => {
+const read = (kind: Kind, name: string, field: string, input: Span.PictureSpan) => {
   const span = Span.parse(input)
   return Option.isSome(span) && Duration.isFinite(span.value)
     ? Effect.succeed(Duration.toSeconds(span.value))
@@ -60,8 +60,13 @@ export const rangeOf = Effect.fnUntraced(function* (kind: Kind, name: string, so
     )
   }
   let to = source
+  let counted: Duration.Duration | undefined
   if ("length" in options) {
-    const film = yield* read(kind, name, "length", options.length)
+    const count = Span.frames(options.length)
+    if (count !== undefined && kind === "footage") {
+      counted = yield* Timeline.frameLength(yield* Timeline.Timeline, kind, name, yield* Timeline.now, count)
+    }
+    const film = counted === undefined ? yield* read(kind, name, "length", options.length) : Duration.toSeconds(counted)
     if (film <= 0) {
       return yield* Timeline.refuse(
         kind,
@@ -87,7 +92,8 @@ export const rangeOf = Effect.fnUntraced(function* (kind: Kind, name: string, so
   }
   to = Math.min(to, source)
   const at = (time: number) => Duration.seconds((time - from) / rate)
-  const length = at(to)
+  // A round trip through playback speed and source time can move a frame edge by a nanosecond.
+  const length = counted ?? at(to)
   if (Duration.isZero(length)) {
     return yield* Timeline.refuse(kind, `${name} plays for less than a nanosecond: select a longer range`)
   }

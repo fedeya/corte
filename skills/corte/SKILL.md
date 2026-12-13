@@ -111,10 +111,9 @@ All commands accept `--json` (`{ ok: true, ... }` or `{ ok: false, code, next | 
 - **Mark-driven timing**: return moments (`Film.now`, line `start`/`end`) from shot programs and
   animate over a window that opens on one, `Animation.progress(now, { start: mark, length: "0.4 seconds" })`
   or `{ start: a, end: b }`.
-- **Seconds, in words**: a view computes with seconds (`now.age`, `now.remaining`,
-  `Video.since(now, mark)`) and writes a length of time in words (`"0.4 seconds"`), never a bare
-  number or a count of frames. `Video.frame(now)` is only for what changes on every frame (grain,
-  a frame counter).
+- **Write durations with units.** A view computes with seconds (`now.age`, `now.remaining`,
+  `Video.since(now, mark)`). Use `"0.4 seconds"` for a move that keeps its speed and `"1 frame"`
+  for a flash that keeps its frame count. Use `Video.frame(now)` for a frame counter or grain.
 - **Paint colors** accept CSS colors with alpha, including `#RRGGBBAA`, `rgba(...)`,
   `rgb(0 0 0 / 50%)` and `transparent`. Opacity multiplies the color's alpha.
 - **Fonts**: pass each face directly to `.style({ font })` (`GoogleFonts.<Family>({ weight })` or static

@@ -514,7 +514,7 @@ describe("Film.layout's transitions", () => {
       // The shot in the middle covers half of each: 0.3 s and 0.3 s of its 0.5 s.
       expect(error.reason).toMatchObject({ _tag: "TransitionTooLongError", key: "short", next: "last" })
       expect(error.message).toBe(
-        `The shot "short" lasts 0.5 seconds, and its transitions take 0.6 seconds of it: half of its own entrance, 0.3 seconds, and half of "last"'s, 0.3 seconds. A transition is centred on its cut; make the shot longer, or a transition shorter`,
+        `The shot "short" lasts 0.5 seconds, and its transitions take 0.6 seconds of it: its entrance takes 0.3 seconds, and the entrance of "last" takes 0.3 seconds. Make the shot longer or shorten a transition`,
       )
     }),
   )
@@ -539,14 +539,14 @@ describe("Film.layout's transitions", () => {
         next: "last",
       })
       expect(error.message).toBe(
-        `The shot "short" lasts 0.2 seconds, and its transitions take 0.28 seconds of it: half of its own entrance, 0.14 seconds, and half of "last"'s, 0.14 seconds. A transition is centred on its cut; make the shot longer, or a transition shorter`,
+        `The shot "short" lasts 0.2 seconds, and its transitions take 0.28 seconds of it: its entrance takes 0.14 seconds, and the entrance of "last" takes 0.14 seconds. Make the shot longer or shorten a transition`,
       )
     }).pipe(Effect.provide(services)),
   )
 
   it.effect("fails a transition over no time, and takes an entrance left undefined as a cut", () =>
     Effect.gen(function* () {
-      const into = (over: Duration.Input) =>
+      const into = (over: Moment.PictureSpan) =>
         Film.layout(
           Effect.gen(function* () {
             yield* Film.shot(Red, Effect.sleep("1 second"))
@@ -554,7 +554,7 @@ describe("Film.layout's transitions", () => {
           }),
         )
       for (const over of [-1, 0]) {
-        const error = yield* Effect.flip(into(over))
+        const error = yield* Effect.flip(into(Duration.millis(over)))
         expect(error.reason).toMatchObject({ _tag: "InvalidValueError", what: "transition" })
       }
       const fade = Transition.fade("0.4 seconds")

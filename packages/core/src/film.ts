@@ -1,3 +1,4 @@
+import * as Span from "./internal/span.ts"
 import type * as Component from "effect/ui/Component"
 import * as Cause from "effect/Cause"
 import * as Context from "effect/Context"
@@ -7,7 +8,6 @@ import * as Exit from "effect/Exit"
 import * as Formatter from "effect/Formatter"
 import * as Match from "effect/Match"
 import * as Option from "effect/Option"
-import * as Predicate from "effect/Predicate"
 import * as Result from "effect/Result"
 import * as Schema from "effect/Schema"
 import * as SchemaAST from "effect/SchemaAST"
@@ -54,7 +54,7 @@ import { captionsOf, mixProblems, unheard } from "./internal/film-sound.ts"
 import * as Metrics from "./text/metrics.ts"
 import * as Files from "./internal/files.ts"
 import * as FilmTime from "./internal/film-time.ts"
-import { type FramedLayout, layoutAt } from "./internal/cut.ts"
+import { type FramedLayout, layoutAt, shotsAt } from "./internal/cut.ts"
 import { bounds, contains, endFrame, framesBefore, onLine, spanAt } from "./internal/frames.ts"
 import * as Rate from "./internal/rate.ts"
 import type { ReadsOnly } from "./internal/reads.ts"
@@ -63,6 +63,8 @@ import { whole } from "./internal/whole.ts"
 import {
   type Change,
   now as filmNow,
+  countAt,
+  frameLength,
   describeTarget,
   describeTempo,
   groupTarget,
@@ -219,7 +221,10 @@ export interface ShotOptions {
    * How long it lasts, from its start, as a sound's `length` is how long it plays. Without it, as
    * long as its program.
    *
-   * - A Duration: exactly that long. A program that returns sooner is held to it. One that runs past
+   * - A whole frame count, as `"2 frames"`: count the frame the shot starts in
+   *   as its first, ending at the next frame boundary after the requested count.
+   *   If the cut falls between samples, that first frame is already partly spent.
+   * - A time span, as `"2 seconds"` or a Duration: exactly that long. A program that returns sooner is held to it. One that runs past
    *   it, by more than a microsecond, fails the layout with a `ShotOverrunError` that says by how
    *   much, so the cuts after it stay where they were. It isn't a timeout: the program isn't cut, as
    *   a line cut off mid-word isn't what a fixed length means.
@@ -230,10 +235,7 @@ export interface ShotOptions {
    * `{ length: yield* Tempo.bars(2) }`; a shot with a length that changes the tempo inside it is
    * warned of. While the shot holds, what its program started in its Scope goes on, a loop included.
    */
-  readonly length?:
-    | Duration.Input
-    | ({ readonly atLeast: Duration.Input } & { readonly [K in keyof Duration.DurationObject]?: never })
-    | undefined
+  readonly length?: Moment.PictureSpan | { readonly atLeast: Moment.PictureSpan } | undefined
 }
 
 /**
@@ -373,7 +375,7 @@ export function shot<Props, A, E, R>(
     const transition =
       options.transition === undefined ? undefined : yield* transitionOf(recorder, key, options.transition)
     const start = yield* filmNow
-    const planned = options.length === undefined ? undefined : yield* lengthOf(key, start, options.length)
+    const planned = options.length === undefined ? undefined : yield* lengthOf(key, start, options.length, recorder)
     const record: OpenShot = {
       key,
       view: name,
@@ -568,90 +570,99 @@ const startOverlay = Effect.fnUntraced(function* <Props>(
 })
 
 // Whether a shot's length is a least one, held longer while its program runs.
-const isAtLeast = (length: NonNullable<ShotOptions["length"]>): length is { readonly atLeast: Duration.Input } =>
+const isAtLeast = (length: NonNullable<ShotOptions["length"]>): length is { readonly atLeast: Moment.PictureSpan } =>
   typeof length === "object" && "atLeast" in length
 
-// What a span that isn't a Duration should have been. A film rendered without its types checked can
-// give one in frames, which corte doesn't take: a film's timing holds at any frame rate.
 const unreadSpan = (input: unknown) =>
-  `${Formatter.format(input)}, which isn't a span of time: give seconds or milliseconds ("2 seconds", "500 millis"), a Duration, or a span from Tempo, as yield* Tempo.beats(4)${
-    Predicate.isString(input) && /\bframes?\b/.test(input)
-      ? ". Spans are time, not frames, so a film keeps its timing at another frame rate"
-      : ""
-  }`
+  `${Formatter.format(input)}. Give a time such as "2 seconds", a Duration or a whole frame count such as "2 frames"`
 
 // A shot's length, some time and finite. Another fails the shot.
-const lengthOf = (
+const lengthOf = Effect.fnUntraced(function* (
   key: string,
   start: Moment.Moment,
   length: NonNullable<ShotOptions["length"]>,
-): Effect.Effect<{ readonly length: ShotLength; readonly due: Moment.Moment }, InvalidValueError> => {
+  recorder: Recorder,
+) {
   const input = isAtLeast(length) ? length.atLeast : length
-  const span = Duration.fromInput(input)
-  if (Option.isNone(span)) return refuse("shot", `The shot "${key}" lasts ${unreadSpan(input)}`)
-  if (Duration.isFinite(span.value) && Duration.toMillis(span.value) > 0) {
-    const due = Option.flatMap(Moment.make(span.value), (offset) => Moment.fromFlicks(start.flicks + offset.flicks))
-    if (Option.isNone(due)) {
-      return refuse("shot", `The shot "${key}" lasts ${String(input)}: its end is too far into the film`)
-    }
-    return Effect.succeed({
-      length: { _tag: isAtLeast(length) ? "AtLeast" : "Exactly", duration: span.value },
-      due: due.value,
-    })
+  const frames = Span.frames(input)
+  const span =
+    frames === undefined
+      ? Span.parse(input)
+      : Option.some(yield* frameLength(recorder, "shot", `The shot "${key}"`, start, frames))
+  if (Option.isNone(span)) return yield* refuse("shot", `The shot "${key}" lasts ${unreadSpan(input)}`)
+  if (!Duration.isFinite(span.value) || !Duration.isPositive(span.value)) {
+    return yield* refuse(
+      "shot",
+      `The shot "${key}" lasts ${String(input)}: a shot's length is some time, finite and more than none. Leave length out for a shot as long as its program`,
+    )
   }
-  return refuse(
-    "shot",
-    `The shot "${key}" lasts ${String(input)}: a shot's length is some time, finite and more than none. Leave length out for a shot as long as its program`,
-  )
-}
+  const due = Option.flatMap(Moment.make(span.value), (offset) => Moment.fromFlicks(start.flicks + offset.flicks))
+  if (Option.isNone(due)) {
+    return yield* refuse("shot", `The shot "${key}" lasts ${String(input)}: its end is too far into the film`)
+  }
+  const planned: ShotLength = { _tag: isAtLeast(length) ? "AtLeast" : "Exactly", duration: span.value }
+  return { length: planned, due: due.value }
+})
 
 const decodeEasing = Schema.decodeUnknownResult(Easing.Easing)
 
 // A shot's transition: any `Transition` value (built-in or made with `Transition.make`), over a
 // finite positive span and an optional easing. Another fails the shot.
-const transitionOf = (
+const transitionOf = Effect.fnUntraced(function* (
   recorder: Recorder,
   key: string,
   given: NonNullable<ShotOptions["transition"]>,
-): Effect.Effect<Transition, InvalidValueError> => {
+) {
   const bound = boundTransitionOf(given)
   if (bound === undefined) {
-    return refuse(
+    return yield* refuse(
       "transition",
       `The shot "${key}" was given a transition that wasn't made with Transition (use Transition.fade("0.5 seconds"), Transition.iris(...), or one made with Transition.make). Leave transition out for a cut`,
     )
   }
   if (bound.name.length === 0) {
-    return refuse("transition", `The shot "${key}" uses an unnamed transition: give Transition.make a non-empty name`)
+    return yield* refuse(
+      "transition",
+      `The shot "${key}" uses an unnamed transition: give Transition.make a non-empty name`,
+    )
   }
-  const over = Duration.fromInput(bound.over)
-  if (Option.isNone(over)) return refuse("transition", `The shot "${key}" transitions over ${unreadSpan(bound.over)}`)
-  if (!Duration.isFinite(over.value) || Duration.toMillis(over.value) <= 0) {
-    return refuse(
+  const frames = Span.frames(bound.over)
+  if (frames !== undefined) yield* countAt(recorder, "transition", `The transition into "${key}"`)
+  const over: Option.Option<Transition["over"]> =
+    frames === undefined ? Span.parse(bound.over) : Option.some({ frames })
+  if (Option.isNone(over)) {
+    return yield* refuse("transition", `The shot "${key}" transitions over ${unreadSpan(bound.over)}`)
+  }
+  if (
+    Duration.isDuration(over.value)
+      ? !Duration.isFinite(over.value) || Duration.toMillis(over.value) <= 0
+      : over.value.frames <= 0
+  ) {
+    return yield* refuse(
       "transition",
       `The shot "${key}" transitions over ${String(bound.over)}: a transition takes some time, finite and more than none. Leave transition out for a cut`,
     )
   }
   const easing = decodeEasing(bound.easing === undefined ? Easing.linear : bound.easing)
   if (Result.isFailure(easing)) {
-    return refuse(
+    return yield* refuse(
       "transition",
       `The transition "${bound.name}" needs an Easing curve, such as Easing.easeOut: ${easing.failure.message}`,
     )
   }
   const encoded = bound.encodeProps(bound.props, bound.explicit)
-  if (Result.isFailure(encoded)) return refuse("transition", encoded.failure)
+  if (Result.isFailure(encoded)) return yield* refuse("transition", encoded.failure)
   registerTransition(recorder, bound.name, bound.definition)
   if (!recorder.transitionDrawers.has(bound.name)) {
     recorder.transitionDrawers.set(bound.name, bound.drawer)
   }
-  return Effect.succeed({
+  return {
     name: bound.name,
     props: encoded.success,
     over: over.value,
     ...(bound.easing === undefined ? {} : { easing: easing.success }),
-  })
-}
+  } satisfies Transition
+})
 
 // A view takes props only when its Schema has fields: one without ignores what its program returns.
 const hasFields = (schema: Schema.Top) => {
@@ -931,9 +942,42 @@ export class NothingToTransitionFromError extends Schema.TaggedError<NothingToTr
   }
 }
 
+// A transition has to fit the picture even when the shot starts between samples.
+// Check a frame-counted edit at layout, others when a film puts them on frames.
+const transitionProblem = (shots: ReadonlyArray<Cut.Shot>, fps: Moment.FrameRate) => {
+  const share = (over: Transition["over"] | undefined, incoming: boolean) =>
+    over === undefined
+      ? Duration.zero
+      : Duration.isDuration(over)
+        ? Duration.divideUnsafe(over, 2)
+        : Duration.seconds((incoming ? Math.ceil(over.frames / 2) : Math.floor(over.frames / 2)) / fps)
+  for (const [index, shot] of shots.entries()) {
+    const next = shots[index + 1]
+    const entering = shot.transition
+    const leaving = next?.transition
+    const enteredUntil = entering === undefined ? shot.startFrame : endFrame(entering)
+    const leavingFrom = leaving === undefined ? endFrame(shot) : leaving.startFrame
+    if (
+      enteredUntil > leavingFrom ||
+      (leaving !== undefined &&
+        !Duration.isDuration(leaving.over) &&
+        Math.floor(leaving.over.frames / 2) > shot.durationInFrames)
+    ) {
+      return new TransitionTooLongError({
+        key: shot.key,
+        length: Duration.seconds(shot.durationInFrames / fps),
+        entering: share(entering?.over, true),
+        leaving: share(leaving?.over, false),
+        ...(next?.transition === undefined ? {} : { next: next.key }),
+      })
+    }
+  }
+  return undefined
+}
+
 /**
- * A shot is too short for its transitions: half of its own entrance falls after its start, half of
- * the next shot's before its end, and together they take more than it lasts. `key` is that shot,
+ * A shot is too short for its transitions. Each transition spans the cut, with an odd frame
+ * going to the incoming shot. Together the two shares exceed the shot's length. `key` is that shot,
  * `next` the one whose entrance it also covers. A film checks it again on its frames, where a shot
  * lasts from the frame its start falls in to the one the next shot's does, a little less than it was
  * laid out at times: `length` is then how long it's on screen.
@@ -946,20 +990,20 @@ export class TransitionTooLongError extends Schema.TaggedError<TransitionTooLong
   key: Schema.String,
   /** How long the shot lasts. */
   length: Schema.Duration,
-  /** Half its own entrance: zero when it cuts in. */
+  /** Its share of its own entrance: zero when it cuts in. */
   entering: Schema.Duration,
-  /** Half the next shot's entrance: zero when the next one cuts in, or there is none. */
+  /** Its share of the next shot's entrance: zero when the next one cuts in, or there is none. */
   leaving: Schema.Duration,
   next: Schema.optionalKey(Schema.String),
 }) {
   override get message(): string {
     const parts = [
-      ...(Duration.isZero(this.entering) ? [] : [`half of its own entrance, ${seconds(this.entering)}`]),
+      ...(Duration.isZero(this.entering) ? [] : [`its entrance takes ${seconds(this.entering)}`]),
       ...(Duration.isZero(this.leaving)
         ? []
-        : [`half of "${this.next ?? "the next shot"}"'s, ${seconds(this.leaving)}`]),
+        : [`the entrance of "${this.next ?? "the next shot"}" takes ${seconds(this.leaving)}`]),
     ]
-    return `The shot "${this.key}" lasts ${seconds(this.length)}, and its transitions take ${seconds(Duration.sum(this.entering, this.leaving))} of it: ${parts.join(", and ")}. A transition is centred on its cut; make the shot longer, or a transition shorter`
+    return `The shot "${this.key}" lasts ${seconds(this.length)}, and its transitions take ${seconds(Duration.sum(this.entering, this.leaving))} of it: ${parts.join(", and ")}. Make the shot longer or shorten a transition`
   }
 }
 
@@ -1128,24 +1172,40 @@ const runs = 8
  * - So what the timeline needs from outside is prepared before it, in a Layer around it (with
  *   `Film.provide` in a film), built once, and read in the timeline as a service.
  *
+ * Give `{ fps: 24 }` for a timeline that counts picture frames. `Film.make` supplies
+ * the rate itself. To revise the rate of a frame-counted edit, run its timeline again.
+ *
  * @category laying out
  */
 export const layout = <E, R>(
   timeline: Effect.Effect<void, E, R>,
+  options?: { readonly fps: number },
 ): Effect.Effect<Layout, LayoutError | Exclude<E, InvalidValueError>, Exclude<Exclude<R, Scope.Scope>, Timeline>> =>
-  Effect.map(run(timeline), ({ layout }) => layout)
+  Effect.gen(function* () {
+    let fps: Moment.FrameRate | undefined
+    if (options !== undefined) {
+      const rate = Schema.decodeOption(Moment.FrameRate)(options.fps)
+      if (Option.isNone(rate)) {
+        return yield* fail(new InvalidValueError({ what: "shot", detail: Rate.problem(options.fps) }))
+      }
+      fps = rate.value
+    }
+    const { layout } = yield* run(timeline, fps)
+    return layout
+  })
 
 // Lays a film out, and keeps what draws each of its shots, for `Film.make`. A line lasts as
 // long as its take, which its voice says between runs: a run that meets lines without takes guesses
 // how long they last, and the layout asks for them and runs the timeline again, until one meets none.
 const run = Effect.fnUntraced(function* <E, R, Failure = never>(
   timeline: Effect.Effect<void, E, R>,
+  fps: Moment.FrameRate | undefined,
   read?: (provisional: boolean) => Effect.Effect<boolean, Failure>,
 ) {
   const context = yield* Effect.context<Exclude<Exclude<R, Scope.Scope>, Timeline>>()
   const takes = new Map<string, Take>()
   for (let round = 1; ;) {
-    const recorder = makeRecorder(yield* Scope.make(), takes)
+    const recorder = makeRecorder(yield* Scope.make(), takes, fps)
     const outcome = runCut(timeline, context, recorder)
     // A file may be chosen by the duration of a line. Discard requests
     // made with guessed durations and discover them again with the takes.
@@ -1366,7 +1426,9 @@ const settle = Effect.fnUntraced(function* (recorder: Recorder) {
   let covered = Moment.zero
   // Half a shot's transition: centred on its cut, half over each shot.
   const half = (shot: { readonly transition?: Transition } | undefined) =>
-    shot?.transition === undefined ? Duration.zero : Duration.divideUnsafe(shot.transition.over, 2)
+    shot?.transition === undefined || !Duration.isDuration(shot.transition.over)
+      ? Duration.zero
+      : Duration.divideUnsafe(shot.transition.over, 2)
   for (const [index, shot] of ordered.entries()) {
     if (!Moment.isGreaterThan(shot.end, shot.start)) return yield* fail(new EmptyShotError({ key: shot.key }))
     if (Moment.isGreaterThan(shot.start, covered)) {
@@ -1381,6 +1443,7 @@ const settle = Effect.fnUntraced(function* (recorder: Recorder) {
     }
     // A shot covers the second half of its own entrance and the first half of the next one's.
     const next = ordered[index + 1]
+    // A frame-counted transition is checked on the occupied frames below, including a partial first frame.
     const entering = half(shot)
     const leaving = half(next)
     const length = Moment.distance(shot.start, shot.end)
@@ -1464,6 +1527,7 @@ const settle = Effect.fnUntraced(function* (recorder: Recorder) {
   for (const change of changes) used.add(targetKey(change.target))
   const strips = [...recorder.strips].flatMap(([key, strip]) => (used.has(key) ? [strip] : []))
   const timing: Timing = {
+    ...(recorder.film.requiredFps !== undefined ? { requiredFps: recorder.film.requiredFps } : {}),
     end,
     shots: shots.map(({ key, view, start, end, value, transition, length }) => {
       const shared = {
@@ -1487,6 +1551,10 @@ const settle = Effect.fnUntraced(function* (recorder: Recorder) {
     problems,
     ...(strips.length === 0 ? {} : { strips }),
     listenings: [...recorder.listenings.values()],
+  }
+  if (timing.requiredFps !== undefined) {
+    const problem = transitionProblem(shotsAt(timing, timing.requiredFps), timing.requiredFps)
+    if (problem !== undefined) return yield* fail(problem)
   }
   problems.push(...mixProblems(timing, recorder.film.nests))
   return timing
@@ -1930,9 +1998,10 @@ export function make<Props, E, R>(
 /**
  * A shot of a prepared film, alone, as the film draws it `at` into the shot: its view under the
  * moment, the fonts and the cut the film gives it on that frame, and the value its shot shares, with
- * no transition and no caption over it, a frame as `sceneAt` gives one. `at` counts from the shot's
- * start, its first frame by default, as `corte frame Film.ts --shot Night --at 0.5s` does; a number
- * is milliseconds, as for any `Duration`. The shot is the one keyed `key`, by default the view's
+ * no transition and no caption over it, a frame as `sceneAt` gives one. Use `at: "1 frame"`
+ * for its second frame. `at` counts from the shot's start, its first frame by default,
+ * as `corte frame Film.ts --shot Night --at 0.5s` does.
+ * The shot is the one keyed `key`, by default the view's
  * name, as `Film.shot` keys it and `--shot` finds it, or, with no key asked and none keyed by the
  * view's name, the view's first, as `Cut.find` finds it. A nest's shots are its own: draw one from
  * the nest `Film.nestOf` gives. When the film has no such shot, or `at` is before the shot or past
@@ -1973,7 +2042,7 @@ export function make<Props, E, R>(
 export const still = <E>(
   prepared: Prepared<E>,
   view: { readonly definition: { readonly name: string } },
-  options: { readonly at?: Duration.Input | undefined; readonly key?: string | undefined } = {},
+  options: { readonly at?: Moment.PictureSpan | undefined; readonly key?: string | undefined } = {},
 ): Effect.Effect<Scene.Frame, E | FrameError> =>
   Effect.suspend(() => prepared[Internal.StillId](view.definition.name, options.key, options.at ?? Duration.zero)).pipe(
     Effect.withSpan("Film.still"),
@@ -2080,9 +2149,13 @@ const prepare = Effect.fnUntraced(function* <E, R>(
     }
   }
   const { linger = "250 millis" } = options.captions ?? {}
-  const lingering =
-    typeof linger === "string" || Duration.isDuration(linger) ? Duration.fromInput(linger) : Option.none()
-  if (Option.isNone(lingering) || !Duration.isFinite(lingering.value) || Duration.isNegative(lingering.value)) {
+  const lingerFrames =
+    Span.frames(linger) ??
+    Option.match(Span.parse(linger), {
+      onNone: () => undefined,
+      onSome: (span) => (Duration.isNegative(span) ? undefined : Math.round(Duration.toSeconds(span) * fps)),
+    })
+  if (lingerFrames === undefined || !Number.isSafeInteger(lingerFrames) || lingerFrames < 0) {
     return yield* fail(
       new InvalidValueError({
         what: "caption",
@@ -2090,7 +2163,6 @@ const prepare = Effect.fnUntraced(function* <E, R>(
       }),
     )
   }
-  const lingerFrames = Math.round(Duration.toSeconds(lingering.value) * fps)
   const fallbacks = options.fallbackFonts ?? []
   const settings = {
     fonts: options.defaultFont === undefined ? fallbacks : [options.defaultFont, ...fallbacks],
@@ -2154,6 +2226,7 @@ const prepare = Effect.fnUntraced(function* <E, R>(
         files: requested,
       }),
     ),
+    fps,
     read,
   ).pipe(Effect.withSpan(Measure.preparing.timeline))
   const bindSource: Sources.Use = (value) => {
@@ -2203,24 +2276,9 @@ const prepare = Effect.fnUntraced(function* <E, R>(
         return yield* new ShotBetweenFramesError({ key: shot.key, length: Moment.distance(shot.start, shot.end), fps })
       }
     }
-    // Cut on frames, a shot can be shorter than it was laid out, by less than a frame: its own transition
-    // and the next one's have to fit in the frames it's on, one after the other, or a frame would show
-    // two transitions, and one of them would lose it.
-    for (const [index, shot] of ordered.entries()) {
-      const next = ordered[index + 1]
-      const enteredUntil = shot.transition === undefined ? shot.startFrame : endFrame(shot.transition)
-      const leavingFrom = next?.transition?.startFrame ?? endFrame(shot)
-      if (enteredUntil > leavingFrom) {
-        return yield* new LayoutError({
-          reason: new TransitionTooLongError({
-            key: shot.key,
-            length: Duration.seconds(shot.durationInFrames / fps),
-            entering: shot.transition === undefined ? Duration.zero : Duration.divideUnsafe(shot.transition.over, 2),
-            leaving: next?.transition === undefined ? Duration.zero : Duration.divideUnsafe(next.transition.over, 2),
-            ...(next?.transition === undefined ? {} : { next: next.key }),
-          }),
-        })
-      }
+    if (timing.requiredFps === undefined) {
+      const problem = transitionProblem(ordered, fps)
+      if (problem !== undefined) return yield* fail(problem)
     }
 
     // Each shot's drawing, its props or the value it shares decoded once, and the frames it's on screen.
@@ -2340,10 +2398,16 @@ const prepare = Effect.fnUntraced(function* <E, R>(
       transition: NonNullable<Cut.Shot["transition"]>,
       frame: number,
     ) {
-      const over = Duration.toSeconds(transition.over) * Moment.flicksPerSecond
-      const from = Moment.fromFrameUnsafe(incoming.shot.startFrame, fps).flicks - over / 2
-      const at = Moment.fromFrameUnsafe(frame, fps).flicks
-      const raw = Math.min(1, Math.max(0, (at - from + frameLength) / (over + frameLength)))
+      let raw: number
+      if (Duration.isDuration(transition.over)) {
+        const over = Duration.toSeconds(transition.over) * Moment.flicksPerSecond
+        const from = Moment.fromFrameUnsafe(incoming.shot.startFrame, fps).flicks - over / 2
+        const at = Moment.fromFrameUnsafe(frame, fps).flicks
+        raw = Math.min(1, Math.max(0, (at - from + frameLength) / (over + frameLength)))
+      } else {
+        // Sample the interior of the blend. A one-frame fade gets exactly half of each picture.
+        raw = (frame - transition.startFrame + 1) / (transition.durationInFrames + 1)
+      }
       const [before, after] = yield* Effect.all([drawShot(outgoing, frame), drawShot(incoming, frame)], {
         concurrency: 2,
       })
@@ -2534,7 +2598,7 @@ const prepare = Effect.fnUntraced(function* <E, R>(
   // One shot of a picture alone, on the frame that shows it there.
   const stillOf =
     ({ timing: { shots: ordered }, shots, drawShot }: Picture, layout: FramedLayout) =>
-    (name: string, key: string | undefined, at: Duration.Input) => {
+    (name: string, key: string | undefined, at: Moment.PictureSpan) => {
       const picked = pickShot(ordered, name, key)
       const placed = picked === undefined ? undefined : shots[ordered.indexOf(picked)]
       if (placed === undefined) {
@@ -2549,10 +2613,12 @@ const prepare = Effect.fnUntraced(function* <E, R>(
         )
       }
       // A span no moment holds, as an infinite one, is past every frame of the shot.
-      const frame = Option.match(Option.flatMap(Duration.fromInput(at), Moment.make), {
-        onNone: () => Number.MAX_SAFE_INTEGER,
-        onSome: (moment) => Moment.toFrame(moment, fps),
-      })
+      const frame =
+        Span.frames(at) ??
+        Option.match(Moment.make(Span.durationOf(at, "Film.still's `at`")), {
+          onNone: () => Number.MAX_SAFE_INTEGER,
+          onSome: (moment) => Moment.toFrame(moment, fps),
+        })
       if (frame < 0 || frame >= placed.shot.durationInFrames) {
         return Effect.fail(new FrameError({ reason: outsideShot(placed.shot, frame) }))
       }

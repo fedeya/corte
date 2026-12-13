@@ -86,7 +86,8 @@ export type NestPlayOptions = PlayRange &
  * The part of a sound, video or nest to play. `from` and `to` select time in the source.
  * Give `length` instead of `to` to keep the same length in the film when you change `rate`.
  * With neither, the clip plays to the end of the source. Omit unused bounds. Give times in
- * words or as Durations.
+ * words or as Durations. A video's or nest's `length` can also count film frames.
+ * As for a shot, the frame it starts in is its first. A sound alone uses time.
  *
  * ```ts
  * import { Assets, Footage, Sound } from "corte-video"
@@ -120,7 +121,7 @@ export type PlayRange = {
     }
   | {
       /** How long to play in the film. At rate 2, two seconds in the film take four from the source. */
-      readonly length: Moment.Span
+      readonly length: Moment.PictureSpan
       readonly to?: never
     }
 )
