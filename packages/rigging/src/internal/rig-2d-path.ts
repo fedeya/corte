@@ -1,5 +1,5 @@
 import type { PathAttachment, VertexWeight } from "@openbone/core"
-import * as Path from "@corte/core/Path"
+import * as Path from "@corte/geometry/Path"
 import * as Result from "effect/Result"
 
 type Point = Path.CubicContour["start"]

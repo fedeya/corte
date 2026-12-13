@@ -10,7 +10,7 @@
     "./Rig2D": "./src/rig-2d.ts"
   },
   "dependencies": {
-    "@corte/core": "workspace:*",
+    "@corte/geometry": "workspace:*",
     "@openbone/core": "0.4.20",
     "@openbone/runtime": "0.4.20",
     "effect": "4.2.0"

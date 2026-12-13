@@ -1,4 +1,4 @@
-import { expect, it } from "@effect/vitest"
+import { expect, expectTypeOf, it } from "@effect/vitest"
 import { Effect, Option, Result, Schema } from "effect"
 import { Path, Video, VideoUI } from "corte-video"
 import * as DirectPath from "corte-video/Path"
@@ -6,6 +6,14 @@ import { services, skia } from "../../../tests/support.ts"
 
 const read = Schema.decodeSync(Path.Path)
 const take = (path: Path.Path, from: number, to: number) => Option.getOrThrow(Path.trim(path, { from, to }))
+
+it("draws measured paths without exposing their representation", () => {
+  expectTypeOf<Path.Path>().toExtend<Path.Drawing>()
+  expectTypeOf<{ "~corte/Path": string }>().not.toExtend<Path.Drawing>()
+  expectTypeOf<typeof DirectPath>().not.toHaveProperty("Drawing")
+  const drawing: Path.Drawing = read("M0 0 L1 1")
+  expect(Path.toSvg(drawing)).toBe("M0 0 L1 1")
+})
 
 it("reads editable commands from relative SVG and keeps curve types and contour order", () => {
   const d = "m5 10 h10 v5 q5 10 10 0 t10 0 s5 12 10 0 a8 4 20 0 1 15 5 z m50 0 l10 0"

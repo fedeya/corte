@@ -1,5 +1,6 @@
 import { describe, expect, it } from "@effect/vitest"
-import { Kinematics, Rig2D } from "corte-video"
+import { Schema } from "effect"
+import { Kinematics, Path, Rig2D } from "corte-video"
 import { expectTypeOf } from "vitest"
 
 const joints = {
@@ -148,4 +149,14 @@ describe("2D rigs", () => {
       Rig2D.make({ joints, chains: { arm }, paths: { sleeve: { d: "M 0 0", chain: "arm", blendWidth: 4 } } }),
     ).toThrow(/path "sleeve".*segment/)
   })
+})
+
+it("keeps a nearly closed arc on the drawing at rest", () => {
+  const drawing = Rig2D.make({
+    joints,
+    chains: { arm },
+    paths: { patch: { d: "M0 0 A100 100 0 1 1 0.000001 0", chain: "arm", blendWidth: 4 } },
+  })
+  const patch = Schema.decodeSync(Path.Path)(Rig2D.pose(drawing).paths.patch)
+  expect(Path.bounds(patch).height).toBeCloseTo(200, 3)
 })

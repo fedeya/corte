@@ -93,10 +93,10 @@ export const ellipticalArc = (
     y: mid.y + sine * rx * centerX + cosine * ry * centerY,
   }
   const startAngle = Math.atan2(y / scale - centerY, x / scale - centerX)
-  const endAngle = Math.atan2(-y / scale - centerY, -x / scale - centerX)
-  let sweep = endAngle - startAngle
-  if (clockwise && sweep < 0) sweep += 2 * Math.PI
-  if (!clockwise && sweep > 0) sweep -= 2 * Math.PI
+  // The half chord in unit-circle space gives the minor angle even when the
+  // endpoint angles round to the same value. The other arc travels the rest of a turn.
+  const minor = 2 * Math.asin(Math.min(1, distance))
+  const sweep = (clockwise ? 1 : -1) * (large ? 2 * Math.PI - minor : minor)
   return { kind: "arc", start, end, center, radiusX: rx, radiusY: ry, rotation, cosine, sine, startAngle, sweep }
 }
 
@@ -136,6 +136,24 @@ const arcVelocity = (curve: Arc, t: number): Point => {
   const x = -curve.radiusX * Math.sin(angle) * curve.sweep
   const y = curve.radiusY * Math.cos(angle) * curve.sweep
   return { x: curve.cosine * x - curve.sine * y, y: curve.sine * x + curve.cosine * y }
+}
+
+// Cubics tangent to the ellipse at both ends and passing through its midpoint.
+// Use the authored endpoints so adjacent segments meet exactly.
+export const arcCubics = (arc: Arc): ReadonlyArray<Cubic> => {
+  const count = Math.max(1, Math.ceil(Math.abs(arc.sweep) / (Math.PI / 2) - Number.EPSILON))
+  const scale = ((4 / 3) * Math.tan(arc.sweep / (4 * count))) / arc.sweep
+  const handle = (point: Point, t: number, factor: number) => {
+    const velocity = arcVelocity(arc, t)
+    return { x: point.x + velocity.x * factor, y: point.y + velocity.y * factor }
+  }
+  return Array.from({ length: count }, (_, index) => {
+    const from = index / count
+    const to = (index + 1) / count
+    const start = position(arc, from)
+    const end = position(arc, to)
+    return cubic(start, handle(start, from, scale), handle(end, to, -scale), end)
+  })
 }
 
 export const tangent = (curve: Curve, t: number): Point => {

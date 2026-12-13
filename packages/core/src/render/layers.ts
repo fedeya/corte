@@ -584,7 +584,7 @@ const reachOf = (filters: ReadonlyMap<string, Pixels.FilterDrawer>) =>
   Effect.fnUntraced(function* ({ layer, path }: LayerPlacement) {
     let reach = 0
     for (const { filter, params } of layer.filters ?? []) {
-      const drawer = filters.get(filter)
+      const drawer = filters.get(filter) ?? Filters.byName.get(filter)?.drawer
       if (drawer === undefined) return yield* new MissingAsset({ kind: "filter", key: filter })
       const input = given(params)
       const distance = yield* drawer.reach(input).pipe(Effect.mapError(onLayer(path)))
@@ -770,9 +770,10 @@ export const resolveLayers = <E>({
       // corte never read neighbors from `layer`, so they write straight into `drawn` without a copy.
       let drawn = { width: plan.columns, height: plan.rows, rgba: pixels }
       for (const { filter, params } of layer.filters ?? []) {
-        const drawer = filters.get(filter)
+        const native = Filters.byName.get(filter)
+        const drawer = filters.get(filter) ?? native?.drawer
         if (drawer === undefined) return yield* new MissingAsset({ kind: "filter", key: filter })
-        const canvas = Filters.inPlace.has(filter)
+        const canvas = native?.inPlace
           ? drawn
           : { width: drawn.width, height: drawn.height, rgba: new Uint8Array(drawn.rgba.length) }
         yield* drawer

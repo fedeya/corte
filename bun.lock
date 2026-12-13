@@ -183,6 +183,7 @@
       "dependencies": {
         "@corte/core": "workspace:*",
         "effect": "4.2.0",
+        "svgpath": "2.7.0",
       },
     },
     "packages/kit": {
@@ -190,6 +191,7 @@
       "version": "0.0.0",
       "dependencies": {
         "@corte/core": "workspace:*",
+        "@corte/effects": "workspace:*",
         "effect": "4.2.0",
       },
     },
@@ -221,7 +223,7 @@
       "name": "@corte/rigging",
       "version": "0.0.0",
       "dependencies": {
-        "@corte/core": "workspace:*",
+        "@corte/geometry": "workspace:*",
         "@openbone/core": "0.4.20",
         "@openbone/runtime": "0.4.20",
         "effect": "4.2.0",

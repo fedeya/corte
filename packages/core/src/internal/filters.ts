@@ -1,5 +1,5 @@
+import * as BunPath from "@effect/platform-bun/BunPath"
 import * as Effect from "effect/Effect"
-import * as Option from "effect/Option"
 import * as Predicate from "effect/Predicate"
 import * as Schema from "effect/Schema"
 import * as SchemaTransformation from "effect/SchemaTransformation"
@@ -181,15 +181,14 @@ const decodeApply = Schema.decodeUnknownEffect(
   Schema.Struct({ applyLayerFilters: Schema.declare(isApplyLayerFilters) }),
 )
 
-// Opened once a process so built-in filters mixed with a custom `Pixels.filter` call the same
-// native Rust implementation as the Skia worker path. Missing addon stays `None` during prepare
-// and only fails if a filter draws without the native addon.
+// Only a mixed chain needs the main thread's binding. An all-native chain runs
+// on the rasterizer's worker, and a film with no filters never opens it here.
 const nativeApply = Effect.runSync(
   Effect.cached(
     Native.open.pipe(
       Effect.flatMap(({ exports }) => decodeApply(exports)),
       Effect.map(({ applyLayerFilters }) => applyLayerFilters),
-      Effect.option,
+      Effect.provide(BunPath.layer),
     ),
   ),
 )
@@ -200,45 +199,33 @@ const nativeFilter = <S extends Schema.Codec<unknown, Sources.Param>>(
   convert: (value: S["Type"]) => NativeFilter,
   reach?: (value: S["Type"]) => number,
 ) => {
-  // The addon, opened when the filter gets ready: a built-in filter draws only where it was
-  // prepared, never on a render's threads.
-  let apply: Option.Option<ApplyLayerFilters> = Option.none()
-  const drawn = Pixels.filter(name, {
-    params,
-    ...(reach === undefined ? {} : { reach }),
-    draw: (canvas, value) => {
-      if (canvas.width <= 0 || canvas.height <= 0) return
-      if (Option.isNone(apply)) {
-        throw new Error(`The filter "${name}" needs corte's native addon installed`)
-      }
-      apply.value(canvas.rgba, canvas.width, canvas.height, canvas.box.left, canvas.box.top, canvas.scale, [
-        convert(value),
-      ])
-    },
-  })
-  const filter: Pixels.Filter<S["~type.make.in"]> = Object.assign(drawn, {
-    [Sources.PrepareId]: nativeApply.pipe(
-      Effect.tap((opened) =>
-        Effect.sync(() => {
-          apply = opened
-        }),
+  const read = Schema.decodeUnknownEffect(params)
+  const decode = (input: unknown) =>
+    read(input === undefined ? {} : input).pipe(
+      Effect.mapError(
+        (error) =>
+          new Pixels.SourceError({ source: name, reason: new Pixels.InvalidParamsError({ issue: error.message }) }),
       ),
-      Effect.andThen(drawn[Sources.PrepareId]),
-    ),
-  })
-  const decode = Schema.decodeUnknownEffect(params)
-  return {
-    filter,
-    inPlace: reach === undefined,
-    decode: (input: unknown) =>
-      decode(input === undefined ? {} : input).pipe(
-        Effect.mapError(
-          (error) =>
-            new Pixels.SourceError({ source: name, reason: new Pixels.InvalidParamsError({ issue: error.message }) }),
-        ),
-        Effect.map(convert),
-      ),
+    )
+  const pass = (input: unknown) => decode(input).pipe(Effect.map(convert))
+  const failed = (cause: unknown) =>
+    new Pixels.SourceError({ source: name, reason: new Pixels.DrawFailedError({ cause }) })
+  const drawer: Pixels.FilterDrawer = {
+    reach: reach === undefined ? () => Effect.succeed(0) : (input) => decode(input).pipe(Effect.map(reach)),
+    fill: (canvas, input, layer, { box, scale }) =>
+      Effect.gen(function* () {
+        const filter = yield* pass(input)
+        if (canvas.width <= 0 || canvas.height <= 0) return
+        const apply = yield* nativeApply.pipe(Effect.mapError(failed))
+        if (canvas.rgba !== layer.rgba) canvas.rgba.set(layer.rgba)
+        yield* Effect.try({
+          try: () => apply(canvas.rgba, canvas.width, canvas.height, box.left, box.top, scale, [filter]),
+          catch: failed,
+        })
+      }),
   }
+  const filter = Sources.filter(name, params, Effect.succeed(drawer))
+  return { filter, drawer, decode: pass, inPlace: reach === undefined }
 }
 
 export const Dither = nativeFilter("corte/Dither", DitherParams, toNative.Dither)
@@ -249,16 +236,12 @@ export const Displace = nativeFilter("corte/Displace", DisplaceParams, toNative.
 export const Holes = nativeFilter("corte/Holes", HolesParams, toNative.Holes)
 
 const catalog = [Dither, Grain, Posterize, GradientMap, Displace, Holes]
-export const builtIn: ReadonlyArray<Pixels.Filter<never>> = catalog.map(({ filter }) => filter)
-const decoders = new Map(catalog.map(({ filter, decode }) => [filter.name, decode]))
-
-/** A filter that never reads a neighbouring pixel can write into the original layer. */
-export const inPlace: ReadonlySet<string> = new Set(
-  catalog.flatMap(({ filter, inPlace }) => (inPlace ? [filter.name] : [])),
+export const byName: ReadonlyMap<string, (typeof catalog)[number]> = new Map(
+  catalog.map((spec) => [spec.filter.name, spec]),
 )
-export const isBuiltIn = (name: string): boolean => decoders.has(name)
+export const isBuiltIn = (name: string): boolean => byName.has(name)
 
 export const decodeNative = (filter: string, params: unknown): Effect.Effect<NativeFilter, Pixels.SourceError> => {
-  const decode = decoders.get(filter)
-  return decode === undefined ? Effect.die(new Error(`Not a built-in filter: ${filter}`)) : decode(params)
+  const spec = byName.get(filter)
+  return spec === undefined ? Effect.die(new Error(`Not a built-in filter: ${filter}`)) : spec.decode(params)
 }

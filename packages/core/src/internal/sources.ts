@@ -106,6 +106,27 @@ export const picture = <P, K extends string = string>(
   return source
 }
 
+// The frame decodes and clamps params with the layer's path available for errors.
+export const filter = <S extends Schema.Codec<unknown, Param>>(
+  name: string,
+  params: S,
+  prepare: Definition<Pixels.FilterDrawer>[typeof PrepareId],
+): Pixels.Filter<S["~type.make.in"]> => {
+  const encode = Schema.encodeSync(params)
+  const unchecked = { disableChecks: true }
+  const definition: Pixels.Filter<S["~type.make.in"]> = {
+    [Pixels.FilterTypeId]: Pixels.FilterTypeId,
+    name,
+    with: (value) => ({
+      filter: name,
+      params: toJson(encode(params.make(value, unchecked), unchecked)),
+      [Owner]: definition,
+    }),
+    [PrepareId]: prepare,
+  }
+  return definition
+}
+
 export class Preparation extends Context.Service<
   Preparation,
   { readonly context: Context.Context<Pixels.Platform | Scope.Scope> }

@@ -3,6 +3,8 @@ import { Effect, FileSystem, Path, Schema } from "effect"
 import { ChildProcess, ChildProcessSpawner } from "effect/process"
 import ts from "typescript"
 import * as Corte from "corte-video"
+import * as Filters from "corte-video/Filters"
+import * as VectorPath from "corte-video/Path"
 import * as Kinematics from "corte-video/Kinematics"
 import * as Points from "corte-video/Points"
 import * as Rig2D from "corte-video/Rig2D"
@@ -27,8 +29,26 @@ const manifest = Effect.fnUntraced(function* (folder: string) {
 
 const disciplines = ["effects", "geometry", "rigging"]
 const libraries = ["core", ...disciplines, "kit"]
+const upstreamOf = (folder: string) => {
+  switch (folder) {
+    case "core":
+      return []
+    case "kit":
+      return ["core", ...disciplines]
+    case "rigging":
+      return ["core", "geometry"]
+    default:
+      return ["core"]
+  }
+}
+
+// The published Filters, Path and Transition modules include the primitives defined in Core.
+const shared = new Set(["./Filters", "./Path", "./Transition"])
 
 it("shares implementations between direct imports and the published namespaces", () => {
+  expect(Filters.Grain).toBe(Corte.Filters.Grain)
+  expect(VectorPath.trim).toBe(Corte.Path.trim)
+  expect(VectorPath.region).toBe(Corte.Path.region)
   expect(Kinematics.reach).toBe(Corte.Kinematics.reach)
   expect(Points.scatter).toBe(Corte.Points.scatter)
   expect(Rig2D.pose).toBe(Corte.Rig2D.pose)
@@ -49,7 +69,7 @@ it.effect("keeps Core independent and lets creative libraries use only declared 
     for (const folder of libraries) {
       const owner = yield* manifest(folder)
       const allowed = new Set<string>()
-      const upstream = folder === "core" ? [] : folder === "kit" ? ["core", ...disciplines] : ["core"]
+      const upstream = upstreamOf(folder)
       for (const dependency of Object.keys(owner.dependencies)) {
         if (dependency.startsWith("@openbone/")) expect(folder).toBe("rigging")
         if (!dependency.startsWith("@corte/")) continue
@@ -97,8 +117,7 @@ it.effect("gives every published module one owner, one direct import and a link 
       for (const [key, source] of Object.entries(owner.exports)) {
         if (key.startsWith("./internal/") || (key === "." && folder !== "skia")) continue
         const name = key === "." ? "Skia" : key.slice(2)
-        // Effects re-exports the Core factory alongside the six built-in transitions.
-        if (folder !== "core" || name !== "Transition") owners.push(name)
+        if (folder !== "core" || !shared.has(key)) owners.push(name)
         expect(guide).toContain(`[${name}](packages/${folder}/${source.slice(2)})`)
       }
     }
@@ -119,6 +138,16 @@ const loaded = Effect.fnUntraced(function* (entries: ReadonlyArray<string>) {
   return paths.map((file) => file.replaceAll("\\", "/"))
 })
 
+it.effect("imports Scene and Film independently of the order of other imports", () =>
+  Effect.gen(function* () {
+    for (const entry of ["Scene", "Film"]) {
+      const files = yield* loaded(["corte-video/" + entry])
+      expect(files.some((file) => file.endsWith("/packages/core/src/" + entry.toLowerCase() + ".ts"))).toBe(true)
+      expect(files.some((file) => file.includes("/packages/effects/src/"))).toBe(false)
+    }
+  }).pipe(Effect.provide(services)),
+)
+
 it.effect("imports filmmaking primitives without bringing in providers, creative libraries or Kit", () =>
   Effect.gen(function* () {
     const core = yield* manifest("core")
@@ -128,8 +157,7 @@ it.effect("imports filmmaking primitives without bringing in providers, creative
     const excluded: Array<string> = []
     for (const [key, source] of Object.entries(core.exports)) {
       if (key === "." || !Object.hasOwn(published.exports, key)) continue
-      // The public Transition entry also loads the catalog. Film uses just the factory's contract.
-      if (key === "./Transition") continue
+      if (shared.has(key)) continue
       if (extensions.includes(key.slice(2))) excluded.push("/packages/core/" + source.slice(2))
       else direct.push(published.name + key.slice(1))
     }

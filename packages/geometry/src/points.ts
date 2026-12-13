@@ -3,7 +3,7 @@ import * as Option from "effect/Option"
 import * as Result from "effect/Result"
 import * as Schema from "effect/Schema"
 import * as Animation from "@corte/core/Animation"
-import * as Path from "@corte/core/Path"
+import * as Path from "./path.ts"
 import * as Scene from "@corte/core/Scene"
 
 /**

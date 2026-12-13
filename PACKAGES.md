@@ -30,9 +30,9 @@ Some modules contain both a contract and uses of it.
 | Views | [Video](packages/core/src/effect-ui/vocabulary.ts), [VideoUI](packages/core/src/effect-ui/video-ui.ts), [Replay](packages/core/src/effect-ui/replay.ts) | Core builds and captures views and replays messages. Studio records edits. |
 | Drawing | [Scene](packages/core/src/scene.ts), [Space](packages/core/src/space.ts), [Deform](packages/core/src/deform.ts) | Core draws and deforms geometry and evaluates materials. Geometry computes shapes and fields. Materials builds reusable finishes. |
 | Motion | [Animation](packages/core/src/animation.ts), [Easing](packages/core/src/easing.ts) | Core samples tracks, curves, seeded variation and lifetimes. Motion owns trajectories and framing. Particles owns emitter shapes and forces. Physics owns simulations. |
-| Geometry | [Path](packages/core/src/path.ts), [Points](packages/geometry/src/points.ts) | Core needs drawable paths, contour data and native region operations. Geometry owns sampling, measurement, edits and point distribution. |
+| Geometry | [Path](packages/geometry/src/path.ts), [Points](packages/geometry/src/points.ts) | Core draws paths and works with native regions. Geometry owns sampling, measurement, edits and point distribution. |
 | Rigging | [Kinematics](packages/rigging/src/kinematics.ts), [Rig2D](packages/rigging/src/rig-2d.ts) | Rigging owns joint constraints, pose evaluation and skinning a drawing. Kit can use them for a gesture. |
-| Effects | [Pixels](packages/core/src/pixels.ts), [Filters](packages/core/src/filters.ts), [Transition](packages/effects/src/transition.ts) | Core runs shaders, native filters and shot overlaps. Effects builds reusable image operations and transitions. Kit combines them into a look. |
+| Effects | [Pixels](packages/core/src/pixels.ts), [Filters](packages/effects/src/filters.ts), [Transition](packages/effects/src/transition.ts) | Core runs shaders, native filters and shot overlaps. Effects builds reusable image operations and transitions. Kit combines them into a look. |
 | Typography | [Text](packages/core/src/text.ts), [Captions](packages/core/src/captions.ts) | Core shapes and lays out text and times cues. Typography moves the resulting clusters, words or lines. Kit chooses a title treatment. |
 | Audio | [Sound](packages/core/src/sound.ts), [Mix](packages/core/src/mix.ts) | Core schedules, routes and mixes samples. Audio builds synthesis and processing tools. Kit chooses a particular sound or chain. |
 | Speech | [Speech](packages/core/src/speech/speech.ts), [ElevenLabs](packages/core/src/eleven-labs.ts) | Core places lines and consumes takes. Speech owns model preparation, transcription and provider adapters. |
@@ -47,15 +47,17 @@ Some modules contain both a contract and uses of it.
   `Path.cubicContours` to turn a drawing into editable cubic curves, including the
   closing edges that bend with the joints. A drawing can have zero length. Measuring
   it as a `Path.Path` requires positive length.
-- **Geometry** owns the distributions in `Points`. Both `inside` and `scatter` use
-  `Path.membership` to test a batch of points against a filled region in one native
-  call. Core keeps the paths and measurements that [drawing](packages/core/src/effect-ui/elements.ts)
-  and text use directly.
-- **Effects** builds the six classic transitions with the public factory in Core's
-  [Transition](packages/core/src/transition.ts) module. It re-exports the factory
-  alongside them, so `Transition.make` and `Transition.fade` share one import and
-  the same contract. Core keeps the [native filters](packages/core/src/internal/filters.ts)
-  that participate in asset preparation and layer rendering.
+- **Geometry** measures curves, samples, trims and warps paths, and distributes
+  points. It re-exports Core's [Path](packages/core/src/path.ts) operations on
+  filled regions. Boolean operations and offsets retain the native curves between
+  calls. Both `Points.inside` and `Points.scatter` use `Path.membership` to test
+  a batch of points in one call. [Drawing](packages/core/src/effect-ui/elements.ts)
+  uses the SVG data directly and [text](packages/core/src/text.ts) uses regions.
+- **Effects** builds the six classic transitions with Core's
+  [Transition](packages/core/src/transition.ts) factory and re-exports it alongside
+  them. Its filter catalog exposes Core's six [Filters](packages/core/src/filters.ts).
+  Core decodes the [native operations](packages/core/src/internal/filters.ts)
+  from a saved scene without importing Effects. A view prepares only the filters it uses.
 
 ## Where to take new work
 

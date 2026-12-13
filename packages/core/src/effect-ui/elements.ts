@@ -584,7 +584,7 @@ class Path<Msg, R = never> extends Leaf<Msg, R, PathStyle> {
   declare readonly "~With"?: Path<Msg, R | this["~Add"]>
 
   /** Its outline, as a measured path, filled region, or SVG path data, in its own box's coordinates. */
-  source(path: VectorPath.Path | VectorPath.Region | string): this {
+  source(path: VectorPath.Drawing | VectorPath.Region | string): this {
     return merge(this, { d: typeof path === "string" ? path : VectorPath.toSvg(path) })
   }
 
@@ -666,7 +666,7 @@ interface PathWithoutSource<Msg, R = never> {
   geometry(geometry: GeometryInput): PathWithoutSource<Msg, R>
   style<R2 = never>(style: Painted<PathStyle, Msg, R2>): PathWithoutSource<Msg, R | R2>
   d(d: string): Path<Msg, R>
-  source(path: VectorPath.Path | VectorPath.Region | string): Path<Msg, R>
+  source(path: VectorPath.Drawing | VectorPath.Region | string): Path<Msg, R>
 }
 
 /** The common options before choosing a fitted SVG path or a path drawn after layout. */
@@ -678,7 +678,7 @@ class PathStart<Msg> extends View.ElementBuilder<Msg> {
   style(style: Painted<PathStyle, Msg, unknown>): unknown {
     return merge(this, style)
   }
-  source(path: VectorPath.Path | VectorPath.Region | string): Path<Msg> {
+  source(path: VectorPath.Drawing | VectorPath.Region | string): Path<Msg> {
     return this.fitted().source(path)
   }
   d(path: string): Path<Msg> {
@@ -713,7 +713,7 @@ interface PathChoices<Msg, R = never> {
    * Draws a measured path, filled region, or SVG path data, laid out in a box. Strings are checked
    * when the view builds its scene. To validate and measure one at setup, decode `Path.Path` first.
    */
-  source(path: VectorPath.Path | VectorPath.Region | string): Path<Msg, R>
+  source(path: VectorPath.Drawing | VectorPath.Region | string): Path<Msg, R>
   /** Alias for supplying SVG path data to `source`. */
   d(path: string): Path<Msg, R>
   /** Starts a path in the parent group's coordinates after layout, taking no space in its layout. */

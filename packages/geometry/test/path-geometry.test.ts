@@ -316,6 +316,8 @@ it("turns SVG into editable cubic commands, preserving moves, closing edges and 
 })
 
 it("preserves an arc's endpoints, then draws shorthand curves from the authored endpoint", () => {
+  const [quarter] = value(Path.cubicContours("M10 0 A10 10 0 0 1 0 10"))
+  expect(quarter?.curves).toHaveLength(1)
   const [arc] = value(Path.cubicContours("M0 0 A10 10 0 0 1 20 0 s5 5 10 0"))
   expect(arc?.curves).toHaveLength(3)
   expect(arc?.curves[0]?.[3]).toEqual({ x: expect.closeTo(10), y: expect.closeTo(-10) })
@@ -324,4 +326,21 @@ it("preserves an arc's endpoints, then draws shorthand curves from the authored 
   if (arc === undefined) throw new Error("missing arc")
   const rebuilt = value(Path.fromCommands([["M", arc.start], ...arc.curves]))
   expect(Path.bounds(rebuilt).width).toBe(30)
+})
+
+it("keeps a long arc when the gap between its endpoints is smaller than a pixel", () => {
+  for (const sweep of [0, 1]) {
+    const svg = `M0 0 A100 100 0 1 ${sweep} 0.000001 0`
+    for (const input of [svg, path(svg)]) {
+      const [circle] = value(Path.cubicContours(input))
+      if (circle === undefined) throw new Error("missing circle")
+      expect(circle.curves).toHaveLength(4)
+      expect(circle.curves.at(-1)?.[3]).toEqual({ x: 0.000001, y: 0 })
+      const rebuilt = value(Path.fromCommands([["M", circle.start], ...circle.curves]))
+      const box = Path.bounds(rebuilt)
+      expect(box.width).toBeCloseTo(200, 5)
+      expect(box.height).toBeCloseTo(200, 5)
+      expect(box.y).toBeCloseTo(sweep === 1 ? -200 : 0, 5)
+    }
+  }
 })
