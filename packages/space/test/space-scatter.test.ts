@@ -227,6 +227,26 @@ it.effect.skipIf(!spaceReady)("shows the sun's light in the fog, shadowed in sha
   }).pipe(Effect.provide(services)),
 )
 
+it.effect.skipIf(!spaceReady)("keeps the sun out of the fog below thin panels and lets it through their gap", () =>
+  Effect.gen(function* () {
+    // The camera sees only fog. Both panels are above the frame, with a gap at x = 0.
+    const panels = [-1.5, 1.5].map((x): Space.Thing => ({ mesh: "cube", position: [x, 3, 0], scale: [1.5, 0.02, 10] }))
+    const room = night({
+      camera: { position: [0, 0, 5], target: [0, 0, 0], projection: { kind: "orthographic", height: 4 } },
+      light: { direction: [0, 1, 0], color: "#FFFFFF", ambient: 0, shadow: {} },
+      lights: [],
+      fog: { ...fog, near: 1, far: 9, scatter: { forward: 0 } },
+      things: panels,
+    })
+    const thin = yield* drawn(room)
+    // A distant mesh changes the sun's depth range without changing what blocks its light.
+    const deep = yield* drawn({ ...room, things: [...panels, { mesh: "cube", position: [0, -15, 0], shadow: false }] })
+    expect(thin.brightness(80, 45)).toBeGreaterThan(thin.brightness(46, 45) + 200)
+    expect(thin.at(46, 45)).toEqual(deep.at(46, 45))
+    expect(thin.at(80, 45)).toEqual(deep.at(80, 45))
+  }).pipe(Effect.provide(services)),
+)
+
 it.effect.skipIf(!spaceReady)("keeps the air behind a mirror out of its reflection", () =>
   Effect.gen(function* () {
     const floor = { rotation: [-90, 0, 0] } satisfies Space.Placement

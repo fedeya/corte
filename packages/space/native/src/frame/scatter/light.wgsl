@@ -122,10 +122,13 @@ fn spot_reaches(layer: i32, point: vec3f) -> f32 {
 fn sun_reaches(point: vec3f) -> f32 {
   let clip = frame.sun_view_proj * vec4f(point, 1.0);
   let uv = vec2f(clip.x * 0.5 + 0.5, 0.5 - clip.y * 0.5);
-  if (any(uv < vec2f(0.0)) || any(uv > vec2f(1.0)) || clip.z > 1.0) {
+  if (any(uv < vec2f(0.0)) || any(uv > vec2f(1.0))) {
     return 1.0;
   }
-  return textureSampleCompareLevel(sun_map, shadow_sampler, uv, clip.z - frame.shadow_texel / frame.shadow_depth);
+  // Fog continues beyond the depth fitted to the meshes. At depth 1 the
+  // comparison still sees every caster, while empty texels (cleared to 1) pass.
+  let reference = min(clip.z - frame.shadow_texel / frame.shadow_depth, 1.0);
+  return textureSampleCompareLevel(sun_map, shadow_sampler, uv, reference);
 }
 
 // The light along `span` of `ray`, from a lamp, or from the sun when `sun`, stepped from `offset`.
