@@ -8,7 +8,8 @@ import type * as Path from "effect/Path"
 import * as Redacted from "effect/Redacted"
 import * as Schedule from "effect/Schedule"
 import * as Schema from "effect/Schema"
-import * as Speech from "./speech/speech.ts"
+import * as Speech from "@corte/core/Speech"
+import { cached } from "./takes.ts"
 
 // ElevenLabs' text to speech, as its HTTP API takes it: one request a line, raw 16-bit PCM back at
 // 24 kHz, which every plan gets. corte keeps each take, as `Speech.cached` does: its `seed` doesn't
@@ -201,8 +202,5 @@ export const voice = (
       ).pipe(Effect.provide(FetchHttpClient.layer)),
   }
   // Every setting that changes a take names the cast in corte's cache; the language is in its key already.
-  return Speech.cached(
-    `elevenlabs/${JSON.stringify([id, model, options.speed ?? null, options.intensity ?? null])}`,
-    engine,
-  )
+  return cached(`elevenlabs/${JSON.stringify([id, model, options.speed ?? null, options.intensity ?? null])}`, engine)
 }

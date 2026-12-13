@@ -1,0 +1,16 @@
+{
+  "name": "@corte/runtime",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "sideEffects": false,
+  "exports": {
+    "./Cache": "./src/cache.ts",
+    "./Measure": "./src/measure.ts",
+    "./Wav": "./src/wav.ts",
+    "./Resample": "./src/resample.ts"
+  },
+  "dependencies": {
+    "effect": "4.2.0"
+  }
+}

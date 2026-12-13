@@ -9,8 +9,8 @@ import * as Ref from "effect/Ref"
 import * as Stream from "effect/Stream"
 import * as FetchHttpClient from "effect/http/FetchHttpClient"
 import * as HttpClient from "effect/http/HttpClient"
-import * as Cache from "../internal/cache.ts"
-import { SpeechError } from "./line.ts"
+import * as Cache from "@corte/runtime/Cache"
+import { SpeechError } from "@corte/core/Speech"
 
 /** Where corte keeps what it downloads and synthesizes: `$CORTE_CACHE`, else `~/.cache/corte`. */
 export const directory = Cache.directory.pipe(

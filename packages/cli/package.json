@@ -9,11 +9,21 @@
   },
   "dependencies": {
     "@corte/core": "workspace:*",
+    "@corte/runtime": "workspace:*",
     "@corte/skia": "workspace:*",
+    "@corte/speech": "workspace:*",
     "@effect/platform-bun": "4.2.0",
     "@effect/ui-opentui": "4.2.0",
     "@opentui/core": "0.9.13",
     "effect": "4.2.0",
     "skills": "1.10.1"
+  },
+  "peerDependencies": {
+    "onnxruntime-node": ">=1.30.0"
+  },
+  "peerDependenciesMeta": {
+    "onnxruntime-node": {
+      "optional": true
+    }
   }
 }

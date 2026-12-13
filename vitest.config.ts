@@ -15,6 +15,8 @@ export default defineConfig({
       project("geometry", "packages/geometry/test/**/*.test.ts"),
       project("rigging", "packages/rigging/test/**/*.test.ts"),
       project("motion", "packages/motion/test/**/*.test.ts"),
+      project("runtime", "packages/runtime/test/**/*.test.ts"),
+      project("speech", "packages/speech/test/**/*.test.ts"),
       project("kit", "packages/kit/test/**/*.test.ts"),
       project("cli", "packages/cli/test/**/*.test.ts"),
       project("skia", "packages/skia/test/**/*.test.ts"),

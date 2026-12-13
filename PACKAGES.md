@@ -6,8 +6,9 @@ chooses how the worker reacts. Those decisions belong in different places.
 
 | Who owns the decision | What to put there | What it can depend on |
 | --- | --- | --- |
-| Core | What a shot means, what the renderer can draw or play, and how to prepare and sample it | Engine code, platform and format adapters |
-| A discipline | A reusable technique, such as solving a chain of joints for a target | Public Core modules and explicit, acyclic dependencies on other disciplines |
+| Runtime | Cache location, trace names, WAV data and resampling shared by the engine and providers | Platform and Effect, with no dependency on other corte packages |
+| Core | What a shot means, what the renderer can draw or play, and how to prepare and sample it | Runtime, platform and format adapters |
+| A discipline | A reusable technique, such as solving a chain of joints for a target | Public Core modules and explicit, acyclic dependencies on other disciplines. Speech also uses Runtime for provider I/O and audio. |
 | [Kit](packages/kit) | An editable creative choice, such as a particular walk, radio sound or title reveal | Public Core and discipline modules |
 | The film | The performance, content and timing of this shot | Any public module |
 | Analysis, Director, Studio and [CLI](packages/cli) | Inspecting the result, choosing a direction, editing and running commands | The film and engine. The engine runs without them. |
@@ -35,7 +36,7 @@ Some modules contain both a contract and uses of it.
 | Effects | [Pixels](packages/core/src/pixels.ts), [Filters](packages/core/src/filters.ts), [Transition](packages/effects/src/transition.ts) | Core runs shaders, native filters and shot overlaps. Effects builds reusable image operations and transitions. Kit combines them into a look. |
 | Typography | [Text](packages/core/src/text.ts), [Captions](packages/core/src/captions.ts) | Core shapes and lays out text and times cues. Typography moves the resulting clusters, words or lines. Kit chooses a title treatment. |
 | Audio | [Sound](packages/core/src/sound.ts), [Mix](packages/core/src/mix.ts) | Core schedules, routes and mixes samples. Audio builds synthesis and processing tools. Kit chooses a particular sound or chain. |
-| Speech | [Speech](packages/core/src/speech/speech.ts), [ElevenLabs](packages/core/src/eleven-labs.ts) | Core places lines and consumes takes. Speech owns model preparation, transcription and provider adapters. |
+| Speech | [Speech](packages/speech/src/speech.ts), [ElevenLabs](packages/speech/src/eleven-labs.ts) | Core places lines and consumes takes. Speech owns model preparation, transcription and provider adapters. |
 | Media | [Assets](packages/core/src/render/assets.ts), [Footage](packages/core/src/footage.ts), [GoogleFonts](packages/core/src/google-fonts.ts) | Core binds resources and samples clips. Assets owns format and provider integrations. Vision derives data such as masks or tracks from media. |
 | Rendering | [Movie](packages/core/src/render/movie.ts), [Rasterizer](packages/core/src/render/rasterizer.ts), [Skia](packages/skia/src/index.ts) | Core exports a film and defines the rasterizer contract. Skia implements it. Rendering never starts the CLI. |
 | Kit | [Foley](packages/kit/src/foley.ts), [Futz](packages/kit/src/futz.ts), [Look](packages/kit/src/look.ts) | A film can write each recipe with the same public modules. |
@@ -68,6 +69,16 @@ Some modules contain both a contract and uses of it.
   [native operations](packages/core/src/internal/filters.ts) from a saved scene.
   A filter built with public pixel operations belongs in Effects. A recipe
   such as [Look.grain](packages/kit/src/look.ts) can use Core's filters directly.
+- **Speech** re-exports the [Speech](packages/core/src/speech/speech.ts) contracts from Core.
+  Core places lines, measures takes and decides how much silence to keep. Speech owns local
+  voices, ElevenLabs, the take cache, Whisper and model installation. A direct ElevenLabs
+  import can reuse the cache without loading the local model registry. The CLI owns
+  [printed text recognition](packages/cli/src/reading/reader.ts) and shares the model download
+  and inference code with Speech.
+- **Runtime** is a private dependency of Core and Speech. Its four modules share the
+  [cache location](packages/runtime/src/cache.ts), [trace names](packages/runtime/src/measure.ts),
+  [WAV codec](packages/runtime/src/wav.ts) and [resampler](packages/runtime/src/resample.ts).
+  The CLI and Skia read the same trace names. Runtime has no film-facing namespace.
 
 ## Where to take new work
 
@@ -75,10 +86,9 @@ Some modules contain both a contract and uses of it.
   the view which births are still alive. It knows nothing about space. A particle library
   can combine those lifetimes with `Points.along` and a force to place each spark. Kit can
   choose the colors and glow. The film picks the path and when the trail starts.
-- **Providers.** ElevenLabs already uses public speech operations. Google Fonts relies
-  on the [family adapter](packages/core/src/internal/google-family.ts) to construct font inputs.
-  Keep integrations with their respective disciplines. Extract the local speech models
-  together with their registry once the provider contract covers selection and preparation.
+- **Providers.** Add a new voice provider in Speech using `Speech.Voice.Implementation`.
+  Google Fonts relies on the [family adapter](packages/core/src/internal/google-family.ts)
+  to construct font inputs. Keep integrations with their respective disciplines.
 
 ## What to verify
 

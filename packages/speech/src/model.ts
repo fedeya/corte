@@ -4,10 +4,9 @@ import * as Path from "effect/Path"
 import * as Schema from "effect/Schema"
 import type * as Scope from "effect/Scope"
 import type * as OnnxRuntime from "onnxruntime-node"
-import { mono16 } from "../internal/wav.ts"
+import { mono16 } from "@corte/runtime/Wav"
 import * as Cache from "./cache.ts"
-import { SpeechError } from "./line.ts"
-import type { Voice } from "./voice.ts"
+import { SpeechError, type Voice } from "@corte/core/Speech"
 
 /** A file of a model, pinned by its size and SHA-256. */
 export interface File {

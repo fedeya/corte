@@ -4,7 +4,7 @@ import * as Schema from "effect/Schema"
 import { type NativeConvolve, nativeConvolution } from "./dsp/reverb.ts"
 import * as Native from "./native.ts"
 import type { AddSamples } from "../render/soundtrack.ts"
-import type { StereoPcm16 } from "./wav.ts"
+import type { StereoPcm16 } from "@corte/runtime/Wav"
 
 const decode = Schema.decodeUnknownEffect(
   Schema.Struct({

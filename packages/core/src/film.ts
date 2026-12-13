@@ -36,7 +36,7 @@ import * as Decoded from "./internal/decoded.ts"
 import * as Tiles from "./internal/tiles.ts"
 import * as DrawnBy from "./internal/drawn-by.ts"
 import { pictureFit } from "./internal/picture-fit.ts"
-import * as Measure from "./internal/measure.ts"
+import * as Measure from "@corte/runtime/Measure"
 import { type Nest, NestTypeId } from "./internal/nest.ts"
 import * as Nests from "./internal/nests.ts"
 import {
@@ -93,7 +93,7 @@ import {
   type Timing,
   type Transition,
 } from "./internal/timeline.ts"
-import * as Wav from "./internal/wav.ts"
+import * as Wav from "@corte/runtime/Wav"
 import * as Clock from "./internal/clock.ts"
 import * as Moment from "./moment.ts"
 import * as Sources from "./internal/sources.ts"
@@ -1206,6 +1206,9 @@ const runCut = <A, E, R>(
     },
   )
 
+// Keep 30 ms before and 150 ms after speech above -40 dBFS, whichever channel it is on.
+const speechTrim = { threshold: 0.01, beforeSeconds: 0.03, afterSeconds: 0.15 }
+
 // Asks each voice for the takes a run met without, all of a voice's at once, and keeps them.
 const sayRequested = Effect.fnUntraced(function* (requests: ReadonlyMap<string, Request>, takes: Map<string, Take>) {
   // By voice, each cast once: an implementation two voices share says each one's lines apart.
@@ -1233,7 +1236,8 @@ const sayRequested = Effect.fnUntraced(function* (requests: ReadonlyMap<string, 
       // Without the silence around it, unless its voice keeps its takes whole: a line starts when
       // it's said, and its caption lasts as long as the take the film keeps.
       const said = wavs[index]
-      const take = said === undefined ? undefined : Wav.measure(said, implementation.trim !== false)
+      const take =
+        said === undefined ? undefined : Wav.measure(said, implementation.trim === false ? undefined : speechTrim)
       if (take === undefined || take.samples === 0) {
         const message =
           said === undefined

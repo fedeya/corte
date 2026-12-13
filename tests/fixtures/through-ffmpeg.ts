@@ -1,6 +1,6 @@
 import { Effect, FileSystem, Path } from "effect"
 import { ChildProcess, ChildProcessSpawner } from "effect/process"
-import { read } from "../../packages/core/src/internal/wav.ts"
+import { read } from "../../packages/runtime/src/wav.ts"
 
 // The reference the mixer's kernels are held to: the same samples through FFmpeg's own filter, as the
 // mix made them before corte mixed in TypeScript.

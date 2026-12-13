@@ -29,7 +29,7 @@ import {
 } from "../render/rasterizer.ts"
 import { FilterTrace } from "./filter-trace.ts"
 import * as Sksl from "./sksl.ts"
-import * as Cache from "./cache.ts"
+import * as Cache from "@corte/runtime/Cache"
 import type { FrameIndex } from "./frame.ts"
 import { nativeSpaceBinders } from "./gpu.ts"
 import { defaultConcurrency } from "./movie.ts"

@@ -3,7 +3,7 @@ import * as Effect from "effect/Effect"
 import { make, type Part } from "@corte/core/internal/render-measure"
 export { Part, added, make, type Measured } from "@corte/core/internal/render-measure"
 import type * as Film from "@corte/core/Film"
-import * as Measure from "@corte/core/internal/measure"
+import * as Measure from "@corte/runtime/Measure"
 import * as SourceThreads from "@corte/core/internal/source-threads"
 import * as Rasterizer from "@corte/core/Rasterizer"
 

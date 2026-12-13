@@ -1,12 +1,12 @@
 import * as Effect from "effect/Effect"
 import * as FileSystem from "effect/FileSystem"
 import * as Path from "effect/Path"
-import * as Measure from "../internal/measure.ts"
+import * as Measure from "@corte/runtime/Measure"
 import * as Models from "./model.ts"
 import { registry } from "./registry.ts"
-import { type Line, SpeechError } from "./line.ts"
+import type { Line } from "./line.ts"
+import { SpeechError, type Voice } from "@corte/core/Speech"
 import { keep, sha256, takeKey } from "./takes.ts"
-import type { Voice } from "./voice.ts"
 
 // A voice of a model that runs on this machine, as `Speech.model` casts one: it says its lines with
 // the model's files in corte's cache, and keeps each take as `Speech.cached` keeps an engine's.

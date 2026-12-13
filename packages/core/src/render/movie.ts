@@ -34,7 +34,7 @@ import {
 } from "../internal/encoding.ts"
 import { FfmpegUnavailableError } from "../internal/ffmpeg.ts"
 import * as Meter from "../internal/loudness.ts"
-import * as Measure from "../internal/measure.ts"
+import * as Measure from "@corte/runtime/Measure"
 import { clearMargin, Concurrency, defaultConcurrency, platformLoudness, select } from "../internal/movie.ts"
 import * as Rate from "../internal/rate.ts"
 import * as Parts from "../internal/movie-parts.ts"

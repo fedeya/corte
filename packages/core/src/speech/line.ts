@@ -3,19 +3,6 @@ import type * as Effect from "effect/Effect"
 import * as Schema from "effect/Schema"
 
 /**
- * A line as a voice says it. Every voice is asked for its text, its pace and how it's acted, which
- * is `Speech.Voice.Line`; a model's voice adds the model, voice and language it's cast with.
- */
-export interface Line {
-  readonly text: string
-  readonly model?: string
-  readonly voice?: string
-  readonly language?: string
-  readonly speed?: number
-  readonly intensity?: number
-}
-
-/**
  * A line couldn't be said or heard: a model isn't installed, or one failed. `message` says why, and
  * `cause` holds what failed.
  *

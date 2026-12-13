@@ -3,8 +3,8 @@ import * as FileSystem from "effect/FileSystem"
 import * as Path from "effect/Path"
 import * as Schema from "effect/Schema"
 import type * as OnnxRuntime from "onnxruntime-node"
-import * as Model from "./model.ts"
-import { SpeechError } from "./line.ts"
+import * as Model from "@corte/speech/internal/model"
+import { SpeechError } from "@corte/core/Speech"
 
 // PP-OCRv6 (PaddlePaddle, Apache-2.0), as PaddlePaddle exported it to ONNX: its tiny detector, which
 // maps where there is text on a picture, and a recognizer that reads a line of it in 50 languages,

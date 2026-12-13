@@ -11,7 +11,6 @@
     "./Captions": "./src/captions.ts",
     "./Cut": "./src/cut.ts",
     "./Easing": "./src/easing.ts",
-    "./ElevenLabs": "./src/eleven-labs.ts",
     "./Film": "./src/film.ts",
     "./Filters": "./src/filters.ts",
     "./Footage": "./src/footage.ts",
@@ -47,7 +46,6 @@
     "./internal/layout": "./src/render/layout.ts",
     "./internal/listening": "./src/internal/listening.ts",
     "./internal/loudness": "./src/internal/loudness.ts",
-    "./internal/measure": "./src/internal/measure.ts",
     "./internal/movie-parts": "./src/internal/movie-parts.ts",
     "./internal/source-pool": "./src/internal/sources/threads.ts",
     "./internal/source-worker": "./src/internal/sources/source-worker.ts",
@@ -62,17 +60,16 @@
     "./internal/native": "./src/internal/native.ts",
     "./internal/nests": "./src/internal/nests.ts",
     "./internal/output": "./src/render/output.ts",
-    "./internal/reading": "./src/speech/reading.ts",
     "./internal/reuse": "./src/internal/reuse.ts",
     "./internal/rate": "./src/internal/rate.ts",
     "./internal/shots": "./src/internal/shots.ts",
     "./internal/source-threads": "./src/internal/source-threads.ts",
-    "./internal/speech-install": "./src/speech/install.ts",
     "./internal/still": "./src/render/still.ts",
     "./internal/strip": "./src/render/strip.ts",
     "./internal/vector": "./src/internal/vector.ts"
   },
   "dependencies": {
+    "@corte/runtime": "workspace:*",
     "@effect/platform-bun": "4.2.0",
     "@gltf-transform/core": "4.5.1",
     "@gltf-transform/extensions": "4.5.1",
@@ -94,22 +91,6 @@
     "@types/culori": "4.0.1",
     "@types/draco3dgltf": "1.4.3",
     "@types/wawoff2": "1.0.2"
-  },
-  "peerDependencies": {
-    "@huggingface/tokenizers": ">=0.2.0",
-    "onnxruntime-node": ">=1.30.0",
-    "phonemizer": ">=1.2.1"
-  },
-  "peerDependenciesMeta": {
-    "@huggingface/tokenizers": {
-      "optional": true
-    },
-    "onnxruntime-node": {
-      "optional": true
-    },
-    "phonemizer": {
-      "optional": true
-    }
   },
   "optionalDependencies": {
     "corte-native-darwin-arm64": "workspace:*",

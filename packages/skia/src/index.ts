@@ -45,7 +45,7 @@ import { videoOf } from "@corte/core/internal/encoding"
 import * as Layers from "@corte/core/internal/layers"
 import * as Layout from "@corte/core/internal/layout"
 import * as Native from "@corte/core/internal/native"
-import * as Measure from "@corte/core/internal/measure"
+import * as Measure from "@corte/runtime/Measure"
 import * as Vector from "@corte/core/internal/vector"
 import { DrawSize } from "./draw-size.ts"
 

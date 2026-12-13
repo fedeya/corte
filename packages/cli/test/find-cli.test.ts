@@ -1,15 +1,15 @@
+import * as ReaderInstall from "../src/reading/reader-install.ts"
 import { fileURLToPath } from "node:url"
 import { describe, expect, it } from "@effect/vitest"
 import { Effect, FileSystem, Schema, Stream } from "effect"
 import { ChildProcess, ChildProcessSpawner } from "effect/process"
 import * as Find from "../src/reading/find.ts"
 import * as Media from "../src/reading/media.ts"
-import * as SpeechInstall from "../../core/src/speech/install.ts"
 import { services } from "../../../tests/support.ts"
 
 // The readers `corte install reading` has put where corte looks for them.
 const readers = await Effect.runPromise(
-  Effect.filter(SpeechInstall.readers, (reader) => SpeechInstall.readerInstalled(reader.name)).pipe(
+  Effect.filter(ReaderInstall.readers, (reader) => ReaderInstall.readerInstalled(reader.name)).pipe(
     Effect.provide(services),
   ),
 )

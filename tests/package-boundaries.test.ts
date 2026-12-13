@@ -4,6 +4,8 @@ import { ChildProcess, ChildProcessSpawner } from "effect/process"
 import ts from "typescript"
 import * as Corte from "corte-video"
 import * as Camera from "corte-video/Camera"
+import * as ElevenLabs from "corte-video/ElevenLabs"
+import * as Speech from "corte-video/Speech"
 import * as Space from "corte-video/Space"
 import * as Filters from "corte-video/Filters"
 import * as VectorPath from "corte-video/Path"
@@ -29,12 +31,16 @@ const manifest = Effect.fnUntraced(function* (folder: string) {
   return yield* Schema.decodeEffect(Manifest)(yield* fs.readFileString(file))
 })
 
-const disciplines = ["effects", "geometry", "motion", "rigging"]
+const disciplines = ["effects", "geometry", "motion", "rigging", "speech"]
 const libraries = ["core", ...disciplines, "kit"]
 const upstreamOf = (folder: string) => {
   switch (folder) {
-    case "core":
+    case "runtime":
       return []
+    case "core":
+      return ["runtime"]
+    case "speech":
+      return ["core", "runtime"]
     case "kit":
       return ["core", ...disciplines]
     case "rigging":
@@ -45,11 +51,16 @@ const upstreamOf = (folder: string) => {
 }
 
 // These public entry points combine Core contracts with their creative implementations.
-const shared = new Set(["./Path", "./Space", "./Transition"])
+const shared = new Set(["./Path", "./Space", "./Speech", "./Transition"])
 
 it("shares implementations between direct imports and the published namespaces", () => {
   expect(Camera.start).toBe(Corte.Camera.start)
   expect(Camera.MoveOrderError).toBe(Corte.Camera.MoveOrderError)
+  expect(Speech.Voice).toBe(Corte.Speech.Voice)
+  expect(Speech.SpeechError).toBe(Corte.Speech.SpeechError)
+  expect(Speech.model).toBe(Corte.Speech.model)
+  expect(Speech.Transcriber).toBe(Corte.Speech.Transcriber)
+  expect(ElevenLabs.voice).toBe(Corte.ElevenLabs.voice)
   expect(Space.view).toBe(Corte.Space.view)
   expect(Space.tags).toBe(Corte.Space.tags)
   expect(Space.input).toBe(Corte.Space.input)
@@ -76,7 +87,7 @@ it.effect("keeps Core independent and lets creative libraries use only declared 
     const packages = path.resolve(import.meta.dirname, "../packages")
     const published = yield* manifest("corte")
     const violations: Array<string> = []
-    for (const folder of libraries) {
+    for (const folder of ["runtime", ...libraries]) {
       const owner = yield* manifest(folder)
       const allowed = new Set<string>()
       const upstream = upstreamOf(folder)
@@ -89,7 +100,9 @@ it.effect("keeps Core independent and lets creative libraries use only declared 
         expect(owner.dependencies[dependency]).toBe("workspace:*")
         const provider = yield* manifest(name)
         for (const key of Object.keys(provider.exports)) {
-          if (key !== "." && Object.hasOwn(published.exports, key)) allowed.add(dependency + key.slice(1))
+          if (key !== "." && (name === "runtime" || Object.hasOwn(published.exports, key))) {
+            allowed.add(dependency + key.slice(1))
+          }
         }
       }
       const src = path.join(packages, folder, "src")
@@ -165,7 +178,7 @@ it.effect("imports filmmaking primitives without bringing in providers, creative
   Effect.gen(function* () {
     const core = yield* manifest("core")
     const published = yield* manifest("corte")
-    const extensions = ["ElevenLabs", "GoogleFonts", "Speech"]
+    const extensions = ["GoogleFonts"]
     const direct: Array<string> = []
     const excluded: Array<string> = []
     for (const [key, source] of Object.entries(core.exports)) {
@@ -182,11 +195,23 @@ it.effect("imports filmmaking primitives without bringing in providers, creative
           excluded.some((suffix) => file.endsWith(suffix)) ||
           [...disciplines, "kit"].some((folder) => file.includes(`/packages/${folder}/src/`)) ||
           file.includes("/node_modules/@openbone/") ||
-          file.includes("/node_modules/earcut/") ||
-          file.endsWith("/speech/registry.ts") ||
-          file.endsWith("/speech/whisper.ts"),
+          file.includes("/node_modules/earcut/"),
       ),
     ).toEqual([])
+  }).pipe(Effect.provide(services)),
+)
+
+it.effect("keeps local models out of Core and a direct ElevenLabs import", () =>
+  Effect.gen(function* () {
+    const core = yield* manifest("core")
+    const speech = yield* manifest("speech")
+    for (const name of ["onnxruntime-node", "phonemizer", "@huggingface/tokenizers"]) {
+      expect(core.peerDependenciesMeta?.[name]).toBeUndefined()
+      expect(speech.peerDependenciesMeta?.[name]?.optional).toBe(true)
+    }
+    const files = yield* loaded(["./packages/core/src/index.ts", "corte-video/ElevenLabs"])
+    expect(files.some((file) => file.endsWith("/packages/speech/src/eleven-labs.ts"))).toBe(true)
+    expect(files.filter((file) => /\/packages\/speech\/src\/(registry|whisper|model)\.ts$/.test(file))).toEqual([])
   }).pipe(Effect.provide(services)),
 )
 

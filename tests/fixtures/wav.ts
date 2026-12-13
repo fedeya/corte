@@ -1,4 +1,4 @@
-import { read } from "../../packages/core/src/internal/wav.ts"
+import { read } from "../../packages/runtime/src/wav.ts"
 
 export const stereoPcm16 = (sampleRate: number, samples: number) => {
   const bytes = new Uint8Array(44 + samples * 4)
