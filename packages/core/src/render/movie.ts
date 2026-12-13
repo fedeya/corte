@@ -309,6 +309,8 @@ export const soundtrack = Effect.fn("Movie.soundtrack")(function* <E>(
   return yield* Output.publish(output, (temporary) => Effect.as(fs.writeFile(temporary, bytes), true))
 })
 
+export { check, type CheckOptions, type CheckReport, type CheckError, type CheckWarning, SafeArea } from "./check.ts"
+
 export type { InspectedNode, InspectedText, InspectedView } from "./inspect.ts"
 export { Finding as LayoutFinding } from "./layout.ts"
 

@@ -1,12 +1,17 @@
 import { describe, expect, it } from "@effect/vitest"
 import { Effect, FileSystem, Schema } from "effect"
-import { Filters, Assets, Film, Pixels, Transition, Video } from "corte-video"
+import { Filters, Assets, Film, Movie, Pixels, Transition, Video } from "corte-video"
 import { defaultFont, inter } from "../../../examples/hello-video/settings.ts"
-import * as Check from "../src/reading/check.ts"
+import * as Check from "../src/reading/check-report.ts"
 import { services, skiaOver, withCache } from "../../../tests/support.ts"
 
 // `corte check` builds every frame's Scene IR, draws nothing, and names everything a render would
 // stop at: what a frame draws that the film doesn't declare, and the frames that don't build.
+
+const check = <E>(prepared: Film.Prepared<E>, options: Movie.CheckOptions = {}) =>
+  Effect.map(Movie.check(prepared, options), (result) =>
+    Check.reportOf(result, options.shot !== undefined || options.span !== undefined),
+  )
 
 const Wave = Assets.image("Wave", new URL("../../../examples/showcase/assets/wave.png", import.meta.url))
 const Mono = Assets.font("Mono", new URL("../../../tests/fixtures/JetBrainsMono-Medium.ttf", import.meta.url))
@@ -52,7 +57,7 @@ const prepare = (fallbackFonts: ReadonlyArray<Assets.FontFile> = []) =>
 describe("corte check", () => {
   it.effect("resolves images, fonts and pixel calls and names each broken frame", () =>
     Effect.gen(function* () {
-      const report = yield* Check.check(yield* prepare())
+      const report = yield* check(yield* prepare())
       expect(report.frames).toBe(10)
       expect(report.undeclared).toEqual([])
       expect(report.broken).toHaveLength(1)
@@ -84,7 +89,7 @@ describe("corte check", () => {
             video: { width: 80, height: 40, fps: 10 },
             timeline: () => Film.shot(Titled(title, clipped), Effect.sleep("1 second")),
           }),
-        ).pipe(Effect.flatMap((prepared) => Check.check(prepared)))
+        ).pipe(Effect.flatMap((prepared) => check(prepared)))
       const titled = yield* checked(true)
       expect(titled.undeclared).toEqual([])
       expect(titled.picture.map(({ code, node, text, frames }) => [code, node, text, frames])).toEqual([
@@ -112,12 +117,16 @@ describe("corte check", () => {
               h.rect.geometry({ at: { x: 0, y: 0 }, width: 40, height: 40 }).style({ fill: "#0000FF" }),
             ),
       })
-      const hidden = yield* Film.prepare(
+      const hiddenFilm = yield* Film.prepare(
         Film.make({
           video: { width: 80, height: 40, fps: 10 },
           timeline: () => Film.shot(Hidden, Effect.sleep("1 second")),
         }),
-      ).pipe(Effect.flatMap((prepared) => Check.check(prepared)))
+      )
+      const hiddenReport = yield* Movie.check(hiddenFilm)
+      expect(hiddenReport.errors).toMatchObject([{ code: "text_without_font", text: "Hi", node: "r~0", frames: 10 }])
+      expect(hiddenReport.errors[0]).not.toHaveProperty("box")
+      const hidden = Check.reportOf(hiddenReport, false)
       expect(hidden.picture).toEqual([])
       expect(hidden.broken.map(({ firstFrame, frames }) => [firstFrame, frames])).toEqual([[0, 10]])
       expect(hidden.broken[0]?.message).toMatch(/^Text "Hi" at r~0 in frame 0 has no font: /)
@@ -137,7 +146,7 @@ describe("corte check", () => {
           timeline: () => Film.shot(Nested, Effect.sleep("1 second")),
         }),
       )
-      const nested = yield* Check.check(prepared)
+      const nested = yield* check(prepared)
       const frame = Film.FrameIndex.make(0)
       const { canvas } = yield* skiaOver(prepared.assets)
       const failure = yield* Effect.flip(canvas.rgba(yield* prepared.sceneAt(frame)))
@@ -150,7 +159,7 @@ describe("corte check", () => {
 
   it.effect("finds nothing once all of it is declared", () =>
     Effect.gen(function* () {
-      const report = yield* Check.check(yield* prepare([Mono]))
+      const report = yield* check(yield* prepare([Mono]))
       expect(report.undeclared).toEqual([])
       expect(report.broken.map(({ firstFrame }) => firstFrame)).toEqual([7])
     }).pipe(Effect.provide(services)),
@@ -221,7 +230,7 @@ describe("corte check", () => {
               defaultFont,
               timeline: () => Film.shot(Poster(fixed), Effect.sleep("2 seconds")),
             }),
-          ).pipe(Effect.flatMap((prepared) => Check.check(prepared, { safeArea: 0.05 })))
+          ).pipe(Effect.flatMap((prepared) => check(prepared, { safeArea: 0.05 })))
 
         const { picture } = yield* checked(false)
         expect(
@@ -274,7 +283,7 @@ describe("corte check", () => {
           timeline: () => Film.shot(Switch, Effect.sleep("0.4 seconds")),
         }),
       )
-      const { picture } = yield* Check.check(prepared)
+      const { picture } = yield* check(prepared)
       expect(picture).toEqual([])
     }).pipe(Effect.provide(services)),
   )
@@ -283,6 +292,7 @@ describe("corte check", () => {
     const decode = Schema.decodeUnknownSync(Check.SafeAreaText)
     expect(decode("0.05")).toEqual({ top: 0.05, right: 0.05, bottom: 0.05, left: 0.05 })
     expect(decode("0.15,0.18,0.35,0.11")).toEqual({ top: 0.15, right: 0.18, bottom: 0.35, left: 0.11 })
+    expect(() => decode("0.1,,0.1,0.1")).toThrow(/from 0 to 0\.45/)
     expect(() => decode("0.5")).toThrow(/from 0 to 0\.45/)
     expect(() => decode("0.1,0.2")).toThrow(/one share for every edge/)
   })
@@ -315,7 +325,7 @@ describe("corte check", () => {
             fallbackFonts: [Bungee],
             timeline: () => Film.shot(Tick(fixed, curved), Effect.sleep("1 second")),
           }),
-        ).pipe(Effect.flatMap((prepared) => Check.check(prepared)))
+        ).pipe(Effect.flatMap((prepared) => check(prepared)))
       const { picture } = yield* checked(false)
       expect(picture.map(({ code, firstFrame, lastFrame, frames }) => [code, firstFrame, lastFrame, frames])).toEqual([
         ["text_missing_glyphs", 0, 9, 10],
@@ -362,7 +372,7 @@ describe("corte check", () => {
             defaultFont,
             timeline: () => Film.shot(Screen(fixed, hidden), Effect.sleep("1 second")),
           }),
-        ).pipe(Effect.flatMap((prepared) => Check.check(prepared, { safeArea: 0.05 })))
+        ).pipe(Effect.flatMap((prepared) => check(prepared, { safeArea: 0.05 })))
 
       const { picture } = yield* checked(false)
       expect(picture.map(({ code, node, within }) => [code, node, within])).toEqual([
@@ -417,7 +427,7 @@ describe("corte check", () => {
               defaultFont,
               timeline: () => Film.shot(Screen(inside), Effect.sleep("1 second")),
             }),
-          ).pipe(Effect.flatMap((prepared) => Check.check(prepared)))
+          ).pipe(Effect.flatMap((prepared) => check(prepared)))
         expect((yield* checked(Caption)).picture).toEqual([])
         // At (160, 162), past the 100×40 texture.
         const { picture } = yield* checked(Placed)
@@ -466,7 +476,7 @@ describe("corte check", () => {
             fallbackFonts: [Bungee],
             timeline: () => Film.shot(Counter, Effect.sleep("1 second")),
           }),
-        ).pipe(Effect.flatMap((prepared) => Check.check(prepared)))
+        ).pipe(Effect.flatMap((prepared) => check(prepared)))
         expect(picture.map(({ code, node, frames }) => [code, node, frames])).toEqual([
           ["text_missing_glyphs", "r.0", 10],
           ["text_off_frame", "r.1", 10],
@@ -593,7 +603,7 @@ describe("corte check", () => {
           [],
           (logos) => [...logos, logos[0]],
         )
-        const { picture } = yield* Check.check(prepared)
+        const { picture } = yield* check(prepared)
         expect(picture.map(({ code, frames, asset, missing }) => [code, frames, asset, missing])).toEqual(
           cases.flatMap(([, missing], index) =>
             missing.length === 0 ? [] : [["svg_font_missing", 10, `Logo${index}`, missing]],
@@ -627,7 +637,7 @@ describe("corte check", () => {
           alone,
         )
         // Every one of them has its font: nothing to say.
-        expect((yield* Check.check(named)).picture).toEqual([])
+        expect((yield* check(named)).picture).toEqual([])
         const [stood, shorthand, large, longhand, important, quoted] = yield* drawn(named, 6)
         // A font declared under the name it asks for draws it, here in another face.
         expect(stood).not.toEqual(fallback)
@@ -642,7 +652,7 @@ describe("corte check", () => {
         expect(quoted).not.toEqual(inInter)
         // A name that needs quotes, in an attribute in single ones.
         const spaced = yield* filmOf([svg("font-family='Logo Sans'")], [Assets.font("Logo Sans", bungee)], alone)
-        expect((yield* Check.check(spaced)).picture).toEqual([])
+        expect((yield* check(spaced)).picture).toEqual([])
       }).pipe(Effect.scoped, Effect.provide(services)),
     )
 
@@ -685,7 +695,7 @@ describe("corte check", () => {
           defaultFont,
           timeline: () => Film.shot(Shifted, Effect.sleep("1 second")),
         }),
-      ).pipe(Effect.flatMap((prepared) => Check.check(prepared)))
+      ).pipe(Effect.flatMap((prepared) => check(prepared)))
       expect(picture.map(({ code, node, firstFrame, frames }) => [code, node, firstFrame, frames])).toEqual([
         ["text_off_frame", "r.0", 0, 10],
       ])
@@ -721,7 +731,7 @@ describe("corte check", () => {
           timeline: () => Film.shot(Cropped, Effect.sleep("0.1 seconds")),
         }),
       )
-      const { picture } = yield* Check.check(prepared)
+      const { picture } = yield* check(prepared)
       expect(picture.map(({ code, within }) => [code, within])).toEqual([
         ["layout_overflow", { left: 10, top: 70, right: 110, bottom: 110 }],
       ])
@@ -747,7 +757,7 @@ describe("corte check", () => {
           timeline: () => Film.shot(Collapsed, Effect.sleep("0.1 seconds")),
         }),
       )
-      expect((yield* Check.check(prepared)).picture).toEqual([])
+      expect((yield* check(prepared)).picture).toEqual([])
     }).pipe(Effect.provide(services)),
   )
 
@@ -774,7 +784,7 @@ describe("corte check", () => {
           timeline: () => Film.shot(Masked, Effect.sleep("0.1 seconds")),
         }),
       )
-      expect((yield* Check.check(prepared)).picture).toEqual([])
+      expect((yield* check(prepared)).picture).toEqual([])
     }).pipe(Effect.provide(services)),
   )
 
@@ -833,7 +843,7 @@ describe("corte check", () => {
           timeline: () => Film.shot(Faded, Effect.sleep("0.1 seconds")),
         }),
       )
-      const { picture } = yield* Check.check(prepared)
+      const { picture } = yield* check(prepared)
       expect(picture.map(({ code, within }) => [code, within])).toEqual([
         ["layout_overflow", { left: 0, top: 150, right: 100, bottom: 190 }],
       ])
@@ -871,7 +881,7 @@ describe("corte check", () => {
           timeline: () => Film.shot(Counter, Effect.sleep("0.5 seconds")),
         }),
       )
-      const { picture } = yield* Check.check(prepared)
+      const { picture } = yield* check(prepared)
       // One for each label, whatever it says, from the first frame it runs past the edge on: the
       // counter that grows fits on the first, "9", and runs past from the second, "99".
       expect(picture.map(({ code, node, text, firstFrame, frames }) => [code, node, text, firstFrame, frames])).toEqual(
@@ -909,7 +919,7 @@ describe("corte check", () => {
           timeline: () => Film.shot(Blink, Effect.sleep("0.6 seconds")),
         }),
       )
-      const { picture } = yield* Check.check(prepared)
+      const { picture } = yield* check(prepared)
       expect(picture.map(({ code, firstFrame, lastFrame, frames }) => [code, firstFrame, lastFrame, frames])).toEqual([
         ["text_off_frame", 0, 5, 4],
       ])
@@ -935,7 +945,7 @@ describe("corte check", () => {
           timeline: () => Film.shot(Slow, Effect.sleep("16 seconds")),
         }),
       )
-      expect((yield* Check.check(prepared)).picture).toEqual([])
+      expect((yield* check(prepared)).picture).toEqual([])
     }).pipe(Effect.provide(services)),
   )
 
@@ -961,7 +971,7 @@ describe("corte check", () => {
           timeline: () => Film.shot(Clipped, Effect.sleep("0.5 seconds")),
         }),
       )
-      expect((yield* Check.check(prepared)).picture).toEqual([])
+      expect((yield* check(prepared)).picture).toEqual([])
     }).pipe(Effect.provide(services)),
   )
 
@@ -988,7 +998,7 @@ describe("corte check", () => {
         }),
       )
       // The fade blends frames 8 to 11: the long text there is in neither shot alone.
-      const { picture } = yield* Check.check(prepared)
+      const { picture } = yield* check(prepared)
       expect(picture.map(({ code, shot, firstFrame, frames }) => [code, shot, firstFrame, frames])).toEqual([
         ["text_overflow", "Long", 0, 8],
         ["text_overflow", undefined, 8, 4],
@@ -1039,7 +1049,7 @@ describe("corte check", () => {
             timeline: () => Film.shot(Squeezed, Effect.sleep("0.6 seconds")),
           }),
         )
-        const { picture } = yield* Check.check(prepared)
+        const { picture } = yield* check(prepared)
         expect(
           picture.map(({ code, node, firstFrame, lastFrame, frames, within }) => [
             code,
@@ -1107,9 +1117,9 @@ describe("corte check", () => {
       // One clean shot: builds only its frames, reports relative progress, and ignores Intro and Lot.
       built.length = 0
       const progress: Array<number> = []
-      const clean = yield* Check.check(prepared, {
+      const clean = yield* check(prepared, {
         shot: "Clean",
-        checked: (done) => Effect.sync(() => void progress.push(done)),
+        onProgress: (done) => Effect.sync(() => void progress.push(done)),
       })
       expect(clean).toEqual({
         frames: 10,
@@ -1125,7 +1135,7 @@ describe("corte check", () => {
 
       // A shot with still text past the edge: attributes its first frame cleanly without crossing startFrame.
       built.length = 0
-      const lot = yield* Check.check(prepared, { shot: "Lot" })
+      const lot = yield* check(prepared, { shot: "Lot" })
       expect(lot.frames).toBe(10)
       expect(lot.startFrame).toBe(20)
       expect(lot.endFrame).toBe(30)
@@ -1138,7 +1148,7 @@ describe("corte check", () => {
 
       // A span inside a shot: frames local to the shot, reported in film frames, never before startFrame.
       built.length = 0
-      const sub = yield* Check.check(prepared, {
+      const sub = yield* check(prepared, {
         shot: "Lot",
         span: { startFrame: Film.FrameIndex.make(2), durationInFrames: 5 },
       })
@@ -1152,9 +1162,7 @@ describe("corte check", () => {
 
       // A span across two shots: reports only findings in the span.
       built.length = 0
-      const across = yield* Check.check(prepared, {
-        span: { startFrame: Film.FrameIndex.make(15), durationInFrames: 10 },
-      })
+      const across = yield* check(prepared, { span: { startFrame: Film.FrameIndex.make(15), durationInFrames: 10 } })
       expect(across.frames).toBe(10)
       expect(across.startFrame).toBe(15)
       expect(across.endFrame).toBe(25)
@@ -1181,12 +1189,12 @@ describe("corte check", () => {
       ])
 
       // An unknown shot and out-of-range span fail with FrameError.
-      const unknown = yield* Effect.flip(Check.check(prepared, { shot: "Missing" }))
-      expect(unknown.reason._tag).toBe("UnknownShotError")
+      const unknown = yield* Effect.flip(check(prepared, { shot: "Missing" }))
+      expect(unknown._tag === "FrameError" && unknown.reason._tag).toBe("UnknownShotError")
       const past = yield* Effect.flip(
-        Check.check(prepared, { shot: "Clean", span: { startFrame: Film.FrameIndex.make(5), durationInFrames: 10 } }),
+        check(prepared, { shot: "Clean", span: { startFrame: Film.FrameIndex.make(5), durationInFrames: 10 } }),
       )
-      expect(past.reason._tag).toBe("FrameOutOfRangeError")
+      expect(past._tag === "FrameError" && past.reason._tag).toBe("FrameOutOfRangeError")
     }).pipe(Effect.provide(services)),
   )
 })

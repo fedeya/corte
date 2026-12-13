@@ -3,9 +3,10 @@ import * as Effect from "effect/Effect"
 import * as Option from "effect/Option"
 import * as Command from "effect/cli/Command"
 import * as Flag from "effect/cli/Flag"
+import * as Movie from "@corte/core/Movie"
 import * as MovieInternal from "@corte/core/internal/movie"
 import * as Rate from "@corte/core/internal/rate"
-import * as Check from "../reading/check.ts"
+import * as Check from "../reading/check-report.ts"
 import * as Position from "../reading/position.ts"
 import { answer, near } from "../terminal/answer.ts"
 import type * as Cards from "../terminal/cards/index.ts"
@@ -33,16 +34,17 @@ export const check = Command.make(
       const span = Option.isSome(range) ? yield* Position.toSpan(range.value, fps) : undefined
       const selected = yield* MovieInternal.select(prepared, { shot: Option.getOrUndefined(named), span })
       const count = selected?.durationInFrames ?? durationInFrames
-      const report = yield* Monitor.progress(`checking ${count} frames`, count, (checked) =>
-        Check.check(prepared, {
-          ...(selected === undefined ? {} : { span: { startFrame: selected.startFrame, durationInFrames: count } }),
+      const result = yield* Monitor.progress(`checking ${count} frames`, count, (checked) =>
+        Movie.check(prepared, {
+          shot: Option.getOrUndefined(named),
+          span,
           ...(Option.isSome(margin) ? { safeArea: margin.value } : {}),
-          checked,
+          onProgress: checked,
         }),
       )
       const at = (frame: number) => `frame ${String(frame).padEnd(6)} ${(frame / fps).toFixed(1).padStart(6)}s`
-      const errors = report.picture.filter(({ severity }) => severity === "error").length
-      const found = report.undeclared.length + report.broken.length + errors
+      const report = Check.reportOf(result, selected !== undefined)
+      const found = result.errors.length
       const scope =
         selected === undefined
           ? `${report.frames} frames`

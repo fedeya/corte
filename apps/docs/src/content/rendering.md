@@ -211,6 +211,31 @@ export const render = <E>(prepared: Film.Prepared<E>) =>
 
 `Movie.frames` gives a film's frames as pixels, in order, for a program that wants to look at them or send them elsewhere; `Movie.write` writes a movie from frames of pixels a program has, whatever drew them.
 
+Use `Movie.check` to run the same checks as `corte check` from a test. A title might only overflow
+for a few frames. Check the whole shot, then inspect the first frame where it happened.
+
+```ts
+import { Effect } from "effect"
+import { Film, Movie } from "corte-video"
+
+export const checkIntro = Effect.fn(function* <E>(prepared: Film.Prepared<E>) {
+  const report = yield* Movie.check(prepared, { shot: "Intro", safeArea: 0.05 })
+  const title = report.errors.find((error) => error.code === "text_overflow")
+  const frame = title === undefined ? undefined : yield* Movie.inspect(prepared, title.firstFrame)
+  return { report, frame }
+})
+```
+
+Use `Movie.check(prepared)` for the entire film. A `span` starts relative to the selected shot,
+or to the film when there is no `shot`. The report gives the checked span in film frames.
+A test can assert that `report.errors` is empty and check `report.warnings` separately.
+An invalid selection or margin fails the Effect. A frame that fails to build appears in
+`errors` with its cause, and the check continues.
+
+Each finding gives the first and last affected frames, inclusive. Its `frames` count skips gaps.
+For footage in a nested film, use `warning.local.firstFrame` with the film returned by
+`yield* Film.nestOf(prepared, warning.nest)`. The outer film may play that clip more than once.
+
 Use `Movie.inspect` to test a frame without drawing pixels. Give a label an id with
 `h.label.id("title")` and find it even if its position in the tree changes.
 
