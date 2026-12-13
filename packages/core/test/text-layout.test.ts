@@ -210,6 +210,43 @@ it.effect("gives a laid label its share of a row without changing its lines or t
   }).pipe(Effect.provide(services)),
 )
 
+it.effect("grows a laid label vertically without shifting its letters in a narrow column", () =>
+  Effect.gen(function* () {
+    const { loaded, look } = yield* skia()
+    const layout = Result.getOrThrow(
+      Text.layout("uno dos tres cuatro cinco seis", { fonts: loaded.fonts, fontSize: 36, width: 300 }),
+    )
+    const Column = Video.view({
+      name: "Column",
+      props: Schema.Struct({ align: Scene.Point, grow: Schema.optional(Schema.Finite) }),
+      view: (h) =>
+        h.group
+          .column({ align: h.props.align })
+          .geometry({ at: { x: 200, y: 0 }, width: 120, height: 240 })
+          .children(h.label.layout(layout).geometry({ grow: h.props.grow }).style({ fill: "#FFFFFF" })),
+    })
+    const draw = Effect.fnUntraced(function* (align: Scene.Point, grow?: number) {
+      const { scene } = yield* VideoUI.prerender(Column, { align, grow }, { width: 600, height: 300 })
+      const [label] = scene.root.children
+      if (label === undefined) return expect.fail("expected a label")
+      const box = Laying.lay(scene, loaded.fonts, new Map()).boxes.get(label)
+      const image = yield* look(scene)
+      return { box, columns: image.inkColumns() }
+    })
+    for (const [align, x] of [
+      ["center", -90],
+      ["end", -180],
+      ["start", 0],
+    ] as const) {
+      const natural = yield* draw(align)
+      const grown = yield* draw(align, 1)
+      expect(natural.columns.length).toBeGreaterThan(0)
+      expect(grown.columns).toEqual(natural.columns)
+      expect(grown.box).toMatchObject({ x, width: 300, height: 240 })
+    }
+  }).pipe(Effect.provide(services)),
+)
+
 it.effect("keeps centered letters in the same pixels when their label grows", () =>
   Effect.gen(function* () {
     const { loaded, look } = yield* skia()
