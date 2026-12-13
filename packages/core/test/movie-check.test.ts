@@ -2,7 +2,7 @@ import { expect, it } from "@effect/vitest"
 import { Cause, Effect } from "effect"
 import { Film, Movie, Video } from "corte-video"
 import * as Direct from "corte-video/Movie"
-import { Inter, services } from "../../../tests/support.ts"
+import { Inter, services, skiaOver } from "../../../tests/support.ts"
 
 const Intro = Video.view({
   name: "Intro",
@@ -117,5 +117,82 @@ it.effect("propagates progress failures separately from errors in a frame", () =
       Movie.check(prepared, { onProgress: (done) => (done === 1 ? Effect.fail("stop") : Effect.void) }),
     )
     expect(stopped).toBe("stop")
+  }).pipe(Effect.provide(services)),
+)
+
+it.effect("checks the lettering at the frame edge against a render with room above it", () =>
+  Effect.gen(function* () {
+    for (const [value, stroked, cut] of [
+      ["8888", false, false],
+      ["ÁÉ", false, true],
+      ["8888", true, true],
+    ] as const) {
+      const Card = Video.view({
+        name: "Card",
+        reads: { time: Video.Time },
+        view: (h) =>
+          h.label
+            .geometry({ at: { x: 20, y: Video.frame(h.reads.time) === 0 ? 20 : 60 }, anchor: { y: "baseline" } })
+            .style({ fontSize: 24, fill: "#FFFFFF", ...(stroked ? { stroke: { width: 10, paint: "#FFFFFF" } } : {}) })
+            .children(value),
+      })
+      const prepared = yield* Film.prepare(
+        Film.make({
+          video: { width: 240, height: 120, fps: 10 },
+          defaultFont: Inter,
+          timeline: () => Film.shot(Card, Effect.sleep("0.2 seconds")),
+        }),
+      )
+      const { look } = yield* skiaOver(prepared.assets)
+      const reference = yield* look(yield* prepared.sceneAt(Film.FrameIndex.make(1)))
+      const top = reference.inkRows()[0]
+      if (top === undefined) return expect.unreachable()
+      const clipped = top < 40
+      expect(clipped).toBe(cut)
+      // Hold the same lettering for a shot of its own, with no moving entrance.
+      const still = yield* Film.prepare(
+        Film.make({
+          video: { width: 240, height: 120, fps: 10 },
+          defaultFont: Inter,
+          timeline: () => Film.shot(Card, Effect.sleep("0.1 seconds")),
+        }),
+      )
+      const report = yield* Movie.check(still)
+      expect(report.warnings.map(({ code }) => code)).toEqual(clipped ? ["text_off_frame"] : [])
+    }
+  }).pipe(Effect.scoped, Effect.provide(services)),
+)
+
+it.effect("checking one frame sees a hold on either side and ignores neighboring failures and moving spans", () =>
+  Effect.gen(function* () {
+    const Edge = Video.view({
+      name: "Edge",
+      reads: { time: Video.Time },
+      view: (h) => {
+        const frame = Video.frame(h.reads.time)
+        if (frame === 3) throw new Error("neighbor")
+        return h.label
+          .geometry({ at: { x: 20, y: 50 } })
+          .style({ fontSize: 24, fill: "#FFFFFF" })
+          .children(h.span.style({ translate: { x: frame === 0 ? -35 : -30, y: 0 } }).children("Caption"))
+      },
+    })
+    const prepared = yield* Film.prepare(
+      Film.make({
+        video: { width: 240, height: 120, fps: 10 },
+        defaultFont: Inter,
+        timeline: () => Film.shot(Edge, Effect.sleep("0.4 seconds")),
+      }),
+    )
+    expect((yield* Movie.check(prepared)).warnings).toMatchObject([
+      { code: "text_off_frame", firstFrame: 1, lastFrame: 2, frames: 2 },
+    ])
+    for (const startFrame of [0, 1, 2]) {
+      const report = yield* Movie.check(prepared, { span: { startFrame, durationInFrames: 1 } })
+      expect(report.errors).toEqual([])
+      expect(report.warnings).toMatchObject(
+        startFrame === 0 ? [] : [{ code: "text_off_frame", firstFrame: startFrame, lastFrame: startFrame, frames: 1 }],
+      )
+    }
   }).pipe(Effect.provide(services)),
 )

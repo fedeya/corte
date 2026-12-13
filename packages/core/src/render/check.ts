@@ -138,7 +138,8 @@ type FootageFinding = ClipWarning & ClipTime
  * - `layout_overflow`, `layout_ignored`, `aspect_lost` and `text_cut` describe
  *   what layout placed outside a box, ignored, resized or truncated.
  * - `text_off_frame`, `text_off_safe_area` and `text_off_texture` compare still
- *   text to the edges in `within`. A moving entrance is ignored.
+ *   lettering to the edges in `within`. A moving entrance is ignored. A span can
+ *   inspect one adjacent frame on either side within its shot to detect motion.
  * - `text_missing_glyphs` and `svg_font_missing` list missing characters or fonts.
  * - `footage_unseen` means a clip is heard without its picture. `footage_silent`
  *   means its picture keeps moving after the sound stops.
@@ -215,42 +216,51 @@ const remedy = (off: string) =>
 // left, right or middle, whichever its anchor holds while what it says changes, as a counter's does.
 // Text that moves, or scales, moves them all. The same but for the rounding of the numbers that place
 // it: text that moves a fraction of a pixel a frame is still moving.
-const holds = (before: Box, now: Box) => {
+const holds = (before: Box, now: Box, changing: boolean) => {
   const same = (one: number, other: number) => Math.abs(one - other) < 1e-3
   return (
     same(before.top, now.top) &&
     same(before.bottom, now.bottom) &&
-    (same(before.left, now.left) ||
-      same(before.right, now.right) ||
-      same(before.left + before.right, now.left + now.right))
+    (changing
+      ? same(before.left, now.left) ||
+        same(before.right, now.right) ||
+        same(before.left + before.right, now.left + now.right)
+      : same(before.left, now.left) && same(before.right, now.right))
   )
 }
 
-/** A finding of one frame, and whether the text it's about was found so on the frame before as well. */
-type Found = (PictureError | PictureWarning) & { readonly sinceBefore?: boolean }
+type Found = PictureError | PictureWarning
 
-/** Where text's lines are: what shows of them, inside the clips around them, and whole. */
-interface Placed {
-  readonly lines: Box
-  readonly whole: Box
+interface Positions {
+  readonly at: Map<string, Inspect.Lettering>
+  readonly saying: Map<string, Array<Inspect.Lettering>>
 }
 
-/** Where the lines of text were on the frame before: by the place in the tree, and by what they say. */
-interface Before {
-  readonly at: Map<string, Placed>
-  readonly saying: Map<string, ReadonlyArray<Placed>>
+const stationary = (positions: Positions, neighbors: ReadonlyArray<Positions>) => (node: string) => {
+  const now = positions.at.get(node)
+  if (now === undefined) return undefined
+  let matched = false
+  for (const neighbor of neighbors) {
+    const at = neighbor.at.get(node)
+    const same = neighbor.saying.get(now.text)
+    if (same?.some(({ whole }) => holds(whole, now.whole, false)) === true) return now.shown
+    if (at !== undefined && at.text !== now.text && holds(at.layout, now.layout, true)) return now.shown
+    if (at !== undefined || same !== undefined) matched = true
+  }
+  // With no other placement to compare, even a one-frame title can be cut.
+  return matched ? undefined : now.shown
 }
 
 /** What's wrong with one frame's picture, before it's gathered over frames. */
 const pictureOf = (
   laid: ReadonlyArray<Movie.InspectedNode>,
   layout: Layout.Laid,
-  before: Before,
+  letters: (node: string) => Box | undefined,
   frame: Box,
   safe: Box | undefined,
   unavailable: string | undefined,
   svg: (asset: Scene.AssetId) => { readonly missingFonts: ReadonlyArray<string>; readonly drawnIn: string } | undefined,
-): ReadonlyArray<Found> => [...layoutOf(laid, layout), ...drawingOf(laid, before, frame, safe, unavailable, svg)]
+): ReadonlyArray<Found> => [...layoutOf(laid, layout), ...drawingOf(laid, letters, frame, safe, unavailable, svg)]
 
 const layoutCodes = {
   overflow: "layout_overflow",
@@ -312,7 +322,7 @@ const layoutOf = (
 /** What's wrong with what a frame draws, node by node. */
 const drawingOf = (
   laid: ReadonlyArray<Movie.InspectedNode>,
-  before: Before,
+  letters: (node: string) => Box | undefined,
   frame: Box,
   safe: Box | undefined,
   unavailable: string | undefined,
@@ -379,18 +389,9 @@ const drawingOf = (
         message: `Text ${quoted} at ${node} has ${characters}, which its fonts couldn't draw: they appear as an empty box or nothing. Use other characters, or pass a font to .style({ font }) that has them`,
       })
     }
-    // The edges are about its lines, not the padding of a box around them. Only text that holds
-    // still: one moving across the edge is on its way in or out. Whether it moves is told from its
-    // lines whole: a clip can hold one edge of what shows still while the text moves.
-    const { lines, whole } = text
-    // Where it was the frame before: at the same place in the tree, as a counter that ticks is,
-    // or saying the same in the same place, wherever the tree, which moves as what's around it comes
-    // and goes, puts it now.
-    if (lines === undefined || whole === undefined) return found
-    const still = (placed: Placed) => holds(placed.whole, whole)
-    const at = before.at.get(node)
-    const previous = (at !== undefined && still(at) ? at : (before.saying.get(text.text) ?? []).find(still))?.lines
-    if (previous === undefined) return found
+    // Fit uses the line advance. A cut or a safe-area violation concerns only visible lettering.
+    const lines = letters(node)
+    if (lines === undefined) return found
     const shown = (box: Box, within: Box) =>
       box.right > within.left && box.left < within.right && box.bottom > within.top && box.top < within.bottom
     if (texture !== undefined) {
@@ -398,7 +399,6 @@ const drawingOf = (
       const edges = { left: 0, top: 0, right: texture.width, bottom: texture.height }
       const off = past(lines, edges)
       if (off === "") return found
-      const sinceBefore = past(previous, edges) !== ""
       // Wholly outside, it was most likely laid out for another size: the frame's.
       const shows = lines.right > 0 && lines.left < texture.width && lines.bottom > 0 && lines.top < texture.height
       const where = `in texture "${texture.name}" (${texture.width}×${texture.height}) of the pixels at ${texture.node}`
@@ -409,7 +409,6 @@ const drawingOf = (
         text: text.text,
         box: lines,
         within: edges,
-        sinceBefore,
         message: shows
           ? `Text ${quoted} at ${node}, ${where}, runs past its ${off}: move it in, make it smaller, or the texture bigger`
           : `Text ${quoted} at ${node}, ${where}, lies wholly outside it, so it doesn't show: a texture's contents are laid out in its own ${texture.width}×${texture.height} pixels, from its top-left corner, as Video.Size inside it says`,
@@ -426,7 +425,6 @@ const drawingOf = (
         text: text.text,
         box: lines,
         within: frame,
-        sinceBefore: past(previous, frame) !== "" && shown(previous, frame),
         message: `Text ${quoted} at ${node} runs past the frame's ${onFrame}: ${remedy(onFrame)}`,
       })
     } else if (safe !== undefined && onScreen) {
@@ -439,7 +437,6 @@ const drawingOf = (
           text: text.text,
           box: lines,
           within: safe,
-          sinceBefore: past(previous, safe) !== "" && shown(previous, frame),
           message: `Text ${quoted} at ${node} runs past the safe area's ${offSafe}: ${remedy(offSafe)}`,
         })
       }
@@ -906,27 +903,53 @@ export const check = Effect.fn("Movie.check")(function* <E, E2 = never, R = neve
   const footage = watchFootage(prepared, undefined)
   // The pictures' natural sizes, which layout sizes them by.
   const sizes = Layout.sizesOf(assets)
-  // Where the lines of each text were on the frame before, by the place in the tree and by what they
-  // say, to tell text that holds still from text that moves.
-  let before: Before = { at: new Map(), saying: new Map() }
+  // A selection limits what we report. Observe one neighbor on each side for motion, without
+  // counting its progress, failures, missing assets or footage. Each frame is built only once.
+  const observe = Effect.fnUntraced(function* (frame: number) {
+    const built = yield* Effect.exit(prepared.sceneAt(Film.FrameIndex.make(frame)))
+    if (Exit.isFailure(built)) {
+      if (Cause.hasInterrupts(built.cause)) return yield* Effect.interrupt
+      return { cause: built.cause }
+    }
+    const layout = Layout.lay(built.value, assets.fonts, sizes)
+    const positions: Positions = { at: new Map(), saying: new Map() }
+    const laid = Inspect.nodes(layout, assets.fonts, undefined, (path, position) => {
+      positions.at.set(path, position)
+      const saying = positions.saying.get(position.text)
+      if (saying === undefined) positions.saying.set(position.text, [position])
+      else saying.push(position)
+    })
+    return { scene: built.value, layout, laid, positions }
+  })
   const checked = options.onProgress
+  let previous =
+    startFrame > 0 && shotAt(startFrame - 1) === shotAt(startFrame) ? yield* observe(startFrame - 1) : undefined
+  let current = yield* observe(startFrame)
   for (let frame = startFrame; frame < endFrame; frame++) {
     if (checked !== undefined) yield* checked(frame - startFrame)
     const index = Film.FrameIndex.make(frame)
-    const built = yield* Effect.exit(prepared.sceneAt(index))
-    if (Exit.isFailure(built)) {
-      if (Cause.hasInterrupts(built.cause)) return yield* Effect.interrupt
+    const shot = shotAt(frame)
+    const next =
+      frame + 1 < endFrame || (frame + 1 < prepared.video.durationInFrames && shotAt(frame + 1) === shot)
+        ? yield* observe(frame + 1)
+        : undefined
+    const built = current
+    const neighbors = [
+      ...(previous?.positions !== undefined && shotAt(frame - 1) === shot ? [previous.positions] : []),
+      ...(next?.positions !== undefined && shotAt(frame + 1) === shot ? [next.positions] : []),
+    ]
+    previous = current
+    if (next !== undefined) current = next
+    if (built.cause !== undefined) {
       const failure = Cause.squash(built.cause)
       const message =
         Predicate.hasProperty(failure, "message") && typeof failure.message === "string"
           ? failure.message
           : Inspectable.toStringUnknown(failure)
       recordFailure(index, message, built.cause)
-      before = { at: new Map(), saying: new Map() }
       continue
     }
-    // The picture, as the renderer lays it out: what can't be laid out is found below, node by node.
-    const layout = Layout.lay(built.value, assets.fonts, sizes)
+    const { layout, laid, positions, scene } = built
     // A render can need a font before its text has measurable ink, for instance in a clipped mask.
     const stopped =
       layout.errors.length > 0
@@ -940,7 +963,6 @@ export const check = Effect.fn("Movie.check")(function* <E, E2 = never, R = neve
             // An undeclared name is found below.
             Effect.orElseSucceed(() => undefined),
           )
-    const laid = Inspect.nodes(layout, assets.fonts)
     // Text with no font is found in the picture, below, where the layout reaches it. Where it doesn't,
     // as text the layout passes by because it can't show, the render still stops on it: it's broken.
     const unreached =
@@ -951,8 +973,15 @@ export const check = Effect.fn("Movie.check")(function* <E, E2 = never, R = neve
     // The picture: each finding once for a node and its shot, missing characters once for the
     // characters, whatever text they're in, and an SVG's missing fonts once for the image, wherever
     // it's drawn.
-    const shot = shotAt(frame)
-    const findings = pictureOf(laid, layout, before, whole, safe, assets.fonts.unavailable, svgOf)
+    const findings = pictureOf(
+      laid,
+      layout,
+      stationary(positions, neighbors),
+      whole,
+      safe,
+      assets.fonts.unavailable,
+      svgOf,
+    )
     const hidden: ReadonlyArray<Found> =
       unreached === undefined
         ? []
@@ -969,7 +998,7 @@ export const check = Effect.fn("Movie.check")(function* <E, E2 = never, R = neve
       findings.length === 0
         ? undefined
         : new Map(laid.flatMap(({ node, texture }) => (texture === undefined ? [] : [[node, texture] as const])))
-    for (const { sinceBefore = false, ...found } of hidden.length === 0 ? findings : [...hidden, ...findings]) {
+    for (const found of hidden.length === 0 ? findings : [...hidden, ...findings]) {
       const id = !("missing" in found)
         ? `${found.code}|${found.node}|${shot ?? ""}`
         : `${found.code}|${"asset" in found ? found.asset : ""}|${found.missing.join("\n")}|${shot ?? ""}`
@@ -994,37 +1023,24 @@ export const check = Effect.fn("Movie.check")(function* <E, E2 = never, R = neve
         seen = moved[1]
       }
       if (seen === undefined) {
-        // Text that held still from the frame before, and was found so there too, in the same shot.
-        const since = sinceBefore && frame > startFrame && shotAt(frame - 1) === shot ? frame - 1 : frame
         const texture = textures?.get(found.node)
         picture.set(id, {
           ...found,
           ...(texture === undefined ? {} : { texture }),
           ...(shot === undefined ? {} : { shot }),
-          firstFrame: Film.FrameIndex.make(since),
+          firstFrame: index,
           lastFrame: index,
-          frames: frame - since + 1,
+          frames: 1,
         })
       } else if (seen.lastFrame !== frame) {
         // Found twice in a frame, as two labels missing the same characters are, it's one frame.
-        // Back after a gap, held still from the frame before in the same shot, it was there too.
-        const back = sinceBefore && seen.lastFrame < frame - 1 && shotAt(frame - 1) === shot
         seen.lastFrame = index
-        seen.frames += back ? 2 : 1
+        seen.frames++
       }
     }
-    before = { at: new Map(), saying: new Map() }
-    for (const { node, text } of laid) {
-      if (text?.lines === undefined || text.whole === undefined) continue
-      const where = { lines: text.lines, whole: text.whole }
-      before.at.set(node, where)
-      before.saying.set(text.text, [...(before.saying.get(text.text) ?? []), where])
-    }
-    footage.frame(frame, built.value.root, yield* unnestedAt(prepared, footage, frame))
+    footage.frame(frame, scene.root, yield* unnestedAt(prepared, footage, frame))
     // Each name once a frame.
-    const named = new Map(
-      references(built.value.root).map((reference) => [`${reference.kind}:${reference.key}`, reference]),
-    )
+    const named = new Map(references(scene.root).map((reference) => [`${reference.kind}:${reference.key}`, reference]))
     for (const [id, { kind, key }] of named) {
       if (declared[kind].has(key)) continue
       const seen = undeclared.get(id)

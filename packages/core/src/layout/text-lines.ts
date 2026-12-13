@@ -316,6 +316,11 @@ export const inspectLines = (node: Drawn.Text, fonts: Metrics.Fonts, layout: Ret
     return {
       ...(laid?.ink === undefined || laid.ink === null ? {} : { ink: laid.ink }),
       missing,
+      // Each run uses the line's origin even in bidi text. A badge has its own origin below.
+      pieces: line.pieces.flatMap((piece, at) => {
+        const ink = laid?.pieces[at]?.ink
+        return piece.run.box !== undefined || ink === undefined || ink === null ? [] : [{ piece, ink }]
+      }),
       x: line.left,
       y: line.baseline,
     }
@@ -324,11 +329,19 @@ export const inspectLines = (node: Drawn.Text, fonts: Metrics.Fonts, layout: Ret
   const badges = layout.lines.flatMap((line) =>
     line.pieces
       .filter(({ run }) => run.box !== undefined)
-      .map((piece) => ({
-        ...Metrics.inspect(fonts, [{ text: piece.text, key: piece.key, size: piece.size }], node.letterSpacing ?? 0),
-        x: piece.x,
-        y: piece.baseline,
-      })),
+      .map((piece) => {
+        const badge = Metrics.inspect(
+          fonts,
+          [{ text: piece.text, key: piece.key, size: piece.size }],
+          node.letterSpacing ?? 0,
+        )
+        return {
+          ...badge,
+          pieces: badge.ink === undefined ? [] : [{ piece, ink: badge.ink }],
+          x: piece.x,
+          y: piece.baseline,
+        }
+      }),
   )
   return [...lines, ...badges]
 }

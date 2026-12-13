@@ -70,6 +70,8 @@ AAC and Opus can raise peaks. Even without a loudness target, `corte render` mea
 
 It also warns of what a group places past its box or holds past its room, of text that `maxLines` cut, of settings that have no say where they are, of footage that's heard and never drawn, or drawn on after its sound was stopped, of text that sits past the frame's edge, characters the font has no glyph for, and SVG text in a font the film doesn't declare. `--safe-area` checks margins too: `0.05` on every side, or `0.15,0.18,0.35,0.11` (top, right, bottom, left) for what TikTok, Reels and Shorts cover at 9:16. Each finding has a stable `code`, its node, its frames and its box.
 
+Frame, texture and safe-area warnings use the bounds of the letters, including their stroke and movement. Line height and padding still count when fitting text in a box. To distinguish a cut from a moving entrance, `check` can inspect one adjacent frame on either side of a range within the same shot. Only the selected frames contribute to the report.
+
 ### Faster renders
 
 `render` chooses parallelism from the CPU count, available memory at the start of the render and frame size. Incremental renders allow extra space for the pixels being compressed for the cache. The estimate covers frame buffers. Assets, effects, encoders and the runtime also use memory, so the process can use more. Under `--json`, `concurrency` reports the frame parallelism budget per process. Use `--concurrency` (1–64) to override it. Changing the frame budget can change how many pieces are encoded at once. The CPU count determines the threads per piece.
