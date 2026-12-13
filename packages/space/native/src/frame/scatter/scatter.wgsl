@@ -29,5 +29,7 @@ fn fs_scatter(@builtin(position) position: vec4f) -> @location(0) vec4f {
   let seen = block(at);
   // The middle of the block, in the picture's pixels.
   let pixel = vec2f(at) + 1.0;
-  return vec4f(scatter_to(pixel, seen.z), seen.z);
+  // The half-float target can't hold arbitrary world depths. Keep the camera origin at zero
+  // so the depth filter can still distinguish surfaces in front of the fog.
+  return vec4f(scatter_to(pixel, seen.z), seen.z / frame.fog_far);
 }

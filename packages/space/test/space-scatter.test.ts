@@ -68,6 +68,36 @@ it.effect.skipIf(!spaceReady)("shows a lamp's light in the fog it crosses, the l
   }).pipe(Effect.provide(services)),
 )
 
+it.effect.skipIf(!spaceReady)("keeps the same sunlit fog at a wall and in empty air across world scales", () =>
+  Effect.gen(function* () {
+    // The wall cuts the fog interval in half on the left. In smaller units both its depth
+    // and the fog's far end exceed the largest finite half float in the scattering texture.
+    const room = (unit: number) =>
+      night({
+        camera: { position: [0, 0, 0], target: [0, 0, -1], projection: { kind: "perspective", fov: 50 } },
+        light: { direction: [0, 1, 0], ambient: 0, color: "#FFFFFF" },
+        lights: [],
+        fog: { ...fog, near: 16 * unit, far: 32 * unit, scatter: { forward: 0, strength: 0.5 } },
+        things: [
+          {
+            mesh: "cube",
+            position: [-8 * unit, 0, -25 * unit],
+            scale: [16 * unit, 16 * unit, 2 * unit],
+            color: "black",
+            material: { unlit: true },
+          },
+        ],
+      })
+    const small = yield* drawn(room(1))
+    const large = yield* drawn(room(4096))
+    expect(small.brightness(50, 45)).toBeGreaterThan(100)
+    expect(small.brightness(110, 45)).toBeGreaterThan(small.brightness(50, 45) + 40)
+    for (const x of [50, 78, 81, 110]) {
+      expect(Math.abs(large.brightness(x, 45) - small.brightness(x, 45))).toBeLessThan(5)
+    }
+  }).pipe(Effect.provide(services)),
+)
+
 it.effect.skipIf(!spaceReady)("keeps the beam when scattering starts partway through the shutter", () =>
   Effect.gen(function* () {
     const lit = night()

@@ -26,7 +26,7 @@ fn fs_scatter_add(@builtin(position) position: vec4f) -> @location(0) vec4f {
     for (var x = -1; x <= 2; x++) {
       let block = textureLoad(scattered, clamp(base + vec2i(x, y), vec2i(0), limit), 0);
       let apart = vec2f(f32(x), f32(y)) - within;
-      let off = abs(block.a - z);
+      let off = abs(block.a * frame.fog_far - z);
       let differs = off / max(z, 1e-3);
       let w = exp(-0.5 * dot(apart, apart)) * exp(-400.0 * differs * differs);
       sum += block.rgb * w;
