@@ -56,6 +56,9 @@ export const frame = Command.make(
       const shapes = layout.flatMap(({ node, shapes }) =>
         (shapes ?? []).map(({ at, ...shape }) => ({ node: `${node}.${at}`, ...shape })),
       )
+      const drawings = layout.flatMap(({ node, drawings }) =>
+        (drawings ?? []).map(({ on, ...drawing }) => ({ node, ...drawing, on: on.map((at) => `${node}.${at}`) })),
+      )
       const animations = layout.flatMap(({ node, animations }) =>
         (animations ?? []).map(({ at, ...clip }) => ({ node: `${node}.${at}`, ...clip })),
       )
@@ -135,6 +138,7 @@ export const frame = Command.make(
           views,
           ...(batches.length === 0 ? {} : { batches }),
           ...(shapes.length === 0 ? {} : { shapes }),
+          ...(drawings.length === 0 ? {} : { drawings }),
           ...(animations.length === 0 ? {} : { animations }),
           ...(importedCameras.length ? { importedCameras } : {}),
           ...(importedLights.length ? { importedLights } : {}),
@@ -167,6 +171,14 @@ export const frame = Command.make(
               kind,
               ...(text === undefined ? [] : [JSON.stringify(text), font]),
               ...(copies === 1 ? [] : [`${copies} copies`]),
+            ].join(" · "),
+          ),
+          ...drawings.map(({ node, name, width, height, as, sampling, on }) =>
+            [
+              `${node} · ${name}`,
+              `${width}×${height}`,
+              ...(sampling === "pixelated" ? [sampling] : []),
+              `${as === "normalMap" ? "relief" : "color"} of ${on.join(", ")}`,
             ].join(" · "),
           ),
           ...clipLines,

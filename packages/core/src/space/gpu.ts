@@ -130,6 +130,8 @@ export class GpuError extends Schema.TaggedError<GpuError>("corte/Space/GpuError
 export interface FrameTexture {
   readonly canvas: Canvas
   readonly color: boolean
+  /** Its texels kept square where a surface shows them larger, rather than blended. */
+  readonly pixelated: boolean
 }
 
 /**
@@ -210,7 +212,8 @@ type Size = Pick<Canvas, "width" | "height">
 export interface NativeSpaceBinding {
   readonly stage: unknown
   readonly frames: ReadonlyArray<WorldFrame>
-  readonly colors: ReadonlyArray<boolean>
+  /** How each of the frame's own textures is read: as colors or numbers, blended or square. */
+  readonly textures: ReadonlyArray<{ readonly color: boolean; readonly pixelated: boolean }>
 }
 
 export type NativeSpaceBinder = (
@@ -360,7 +363,7 @@ const renderer = Effect.fnUntraced(function* (addon: Effect.Effect<unknown, GpuE
       frames.map(({ json }) => json),
       frames.map(({ rows }) => rows),
       frames.map(({ palette }) => palette),
-      textures.map(({ canvas, color }) => ({ ...canvas, pixelated: false, color })),
+      textures.map(({ canvas, color, pixelated }) => ({ ...canvas, pixelated, color })),
     ]
     const staged: Stage = {
       addMesh: (vertices: Float32Array, indices: Uint32Array, surface: MeshSurface, makeTangents: boolean) =>

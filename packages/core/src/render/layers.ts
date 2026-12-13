@@ -483,8 +483,8 @@ const resolveWith = <A, E>(scene: Drawn.Frame, fonts: Metrics.Fonts, resolver: R
                 Effect.map((layers) => ({
                   scene,
                   layers,
-                  pixelated: false,
-                  color: spaceBinding.colors[index] ?? true,
+                  pixelated: spaceBinding.textures[index]?.pixelated ?? false,
+                  color: spaceBinding.textures[index]?.color ?? true,
                 })),
                 Effect.mapError(rebased(within)),
               ),

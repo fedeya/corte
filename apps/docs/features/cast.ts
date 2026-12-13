@@ -1,4 +1,4 @@
-import { Assets, Space } from "corte-video"
+import { Assets } from "corte-video"
 
 // The cast of the Features page's films: Clac and Mega, the home page's cartoon, in poses drawn for
 // these films (assets/, from the cartoon's model sheet: assets/CREDITS.md) and one of the cartoon's
@@ -26,8 +26,14 @@ export const MegaShouts = Assets.image(
 )
 
 /** Clac's face, and his clap stick's stripes, for the 3D Clac to wear. */
-export const face = Space.image(new URL("../../../examples/rollo/assets/space/face.png", import.meta.url))
-export const stick = Space.image(new URL("../../../examples/rollo/assets/space/stick.png", import.meta.url))
+export const face = Assets.image(
+  "Clac3dFace",
+  new URL("../../../examples/rollo/assets/space/face.png", import.meta.url),
+)
+export const stick = Assets.image(
+  "Clac3dStick",
+  new URL("../../../examples/rollo/assets/space/stick.png", import.meta.url),
+)
 
 /** The cartoon's palette: the ink, a face's white, and the greys of the painted stage. */
 export const ink = "#141311"

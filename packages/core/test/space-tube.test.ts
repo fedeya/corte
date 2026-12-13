@@ -1,4 +1,4 @@
-import { source as spaceSource } from "../src/space/source.ts"
+import { source as spaceSource, type Named } from "../src/space/source.ts"
 import { expect, it } from "@effect/vitest"
 import { Effect } from "effect"
 import { Space } from "corte-video"
@@ -10,7 +10,7 @@ import { PrepareId } from "../src/pixels/sources.ts"
 // the right way round seen from outside.
 
 /** Its four quarters red, blue, green and yellow, seen from the front, in a band two texels wide. */
-const quarters: Space.Texture = {
+const quarters: Named = {
   width: 4,
   height: 2,
   rgba: Uint8Array.from(

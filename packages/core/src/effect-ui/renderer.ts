@@ -1,10 +1,10 @@
-import { type Resource, isResource, isLive } from "../space/resources.ts"
+import { type Resource, type Sampling, drawingName, isResource } from "../space/resources.ts"
 import * as Quick from "../internal/quick.ts"
 import * as Option from "effect/Option"
 import * as Copies from "../scene/instances.ts"
 import * as Space from "../space.ts"
 import * as Spatial from "../space/math.ts"
-import { name as spaceName, WorldBindings } from "./space.ts"
+import { name as spaceName, WorldBindings, drawingsIn } from "./space.ts"
 import type * as Component from "effect/ui/Component"
 import * as MessageLog from "effect/ui/MessageLog"
 import * as Renderer from "effect/ui/Renderer"
@@ -31,7 +31,18 @@ import * as DrawnBy from "../scene/drawn-by.ts"
 import * as Decoded from "../scene/decoded.ts"
 import * as Metrics from "../text/metrics.ts"
 import { keptRuns } from "../text/ellipsis.ts"
-import { component as define, type Drawn, type Elements, name, transitionProp, viewProp } from "./elements.ts"
+import {
+  component as define,
+  type Drawn,
+  type Elements,
+  heldProp,
+  isPainter,
+  texturesProp,
+  texturesTag,
+  name,
+  transitionProp,
+  viewProp,
+} from "./elements.ts"
 import * as Host from "./host.ts"
 import * as Laying from "../layout/layout.ts"
 import {
@@ -192,12 +203,14 @@ const providerNames = new Set<string>([
   CutProvider.definition.name,
 ])
 
+const isProvider = (name: string) => providerNames.has(name) || isPainter(name)
+
 // Server ranges for outlets end in `Receiver[key]/[slot]`. The receiver's parent authored the
 // content, through any of corte's providers that run part of that parent's view.
 const rangeOwner = (path: string): string => {
   if (path[path.lastIndexOf("/") + 1] !== "[") return path
   const segments = path.split("/").slice(0, -2)
-  while (providerNames.has(DrawnBy.viewName(segments.at(-1) ?? ""))) segments.pop()
+  while (isProvider(DrawnBy.viewName(segments.at(-1) ?? ""))) segments.pop()
   return segments.join("/")
 }
 
@@ -353,36 +366,93 @@ const decodeExposures = Schema.decodeUnknownEffect(Space.Exposures)
 // The world carries its lamps in world coordinates. Only walk a placement path for
 // a lamp: geometry stays as one subtree with its copies all the way to the GPU adapter.
 type SpatialGroup = Omit<Space.Group, "things">
+type ElementNode = Extract<VisibleNode, { readonly _tag: "Element" }>
+type Role = "texture" | "normalMap"
+
+// Whether two captured values hold the same: plain data by what it holds, anything else (a
+// source, a file, a function) by being the one value. Never true of two that could draw apart.
+const sameValue = (a: unknown, b: unknown): boolean => {
+  if (Object.is(a, b)) return true
+  if (typeof a !== "object" || typeof b !== "object" || a === null || b === null) return false
+  if (Array.isArray(a)) {
+    return Array.isArray(b) && a.length === b.length && a.every((item, index) => sameValue(item, b[index]))
+  }
+  // The sources and files an element uses are held in a list of its own.
+  if (Sources.isBindings(a)) return Sources.isBindings(b) && sameValue(a.values, b.values)
+  if (!isPlain(a) || !isPlain(b)) return false
+  const keys = Reflect.ownKeys(a)
+  return (
+    keys.length === Reflect.ownKeys(b).length && keys.every((key) => Object.hasOwn(b, key) && sameValue(a[key], b[key]))
+  )
+}
+const isPlain = (value: object): value is Record<PropertyKey, unknown> => {
+  const proto: unknown = Object.getPrototypeOf(value)
+  return proto === Object.prototype || proto === null
+}
+// Two drawings mounted apart that draw the same: the same elements with the same values. Where
+// each sits in the tree, its range's path, doesn't change its picture.
+const sameDrawn = (a: ReadonlyArray<Renderer.ServerNode>, b: ReadonlyArray<Renderer.ServerNode>): boolean =>
+  a.length === b.length &&
+  a.every((node, index) => {
+    const other = b[index]
+    if (other === undefined || node._tag !== other._tag) return false
+    if (node._tag === "Text") return other._tag === "Text" && node.text === other.text
+    if (node._tag === "Range") return other._tag === "Range" && sameDrawn(node.children, other.children)
+    return (
+      other._tag === "Element" &&
+      node.tag === other.tag &&
+      sameValue(node.attrs, other.attrs) &&
+      sameProps(node.props, other.props) &&
+      sameDrawn(node.children, other.children)
+    )
+  })
+// A texture keeps the drawing it was given, which is the same picture when what it drew is.
+const sameProps = (a: Readonly<Record<string, unknown>>, b: Readonly<Record<string, unknown>>) => {
+  const keys = Object.keys(a).filter((key) => key !== heldProp)
+  return (
+    keys.length === Object.keys(b).filter((key) => key !== heldProp).length &&
+    keys.every((key) => Object.hasOwn(b, key) && sameValue(a[key], b[key]))
+  )
+}
+
 // A material can be edited repeatedly. Resolve only the values left on
 // the finished element, including overrides on individual model surfaces.
 class References {
   readonly resources = new Map<string, Resource>()
-  readonly inputs = new Map<string, string>()
+  /** The drawings the world's surfaces are painted with, each once, as the space's inputs. */
+  readonly inputs: Array<unknown> = []
+  readonly drawn: Array<{ readonly node: ElementNode; readonly use: string; readonly name: string }> = []
+  /** Where each drawing is held: the root of the tree its surfaces were written in comes before them. */
+  readonly held = new Map<unknown, readonly [ElementNode, string]>()
+  readonly draw: (node: ElementNode, at: string) => Effect.Effect<Array<unknown>, SceneTreeError>
   error: string | undefined
+  constructor(draw: (node: ElementNode, at: string) => Effect.Effect<Array<unknown>, SceneTreeError>) {
+    this.draw = draw
+  }
   ref(value: unknown, role: Resource["data"]["kind"]) {
-    if (isLive(value)) {
-      const before = this.inputs.get(value.name)
-      if (before !== undefined && before !== role) {
-        this.error = `Drawing "${value.name}" supplies both colors and normals. Give each use its own input.`
-      }
-      this.inputs.set(value.name, role)
-      return value.name
-    }
     if (!isResource(value)) return value
     if (!Predicate.isObject(value.data.value)) {
       this.error =
         role === "mesh"
           ? "Give h.mesh a model from Space.file or a mesh value."
-          : "Give " + role + " a picture from Space.image, pixels or a live Space.input."
+          : "Give " + role + " a picture from Assets.image, pixels made in code, or a drawing sized with Video.texture."
       return "invalid"
     }
     const key = value.data.kind + ":" + value.name
     const before = this.resources.get(key)
-    if (before?.data.kind === "field" && before.data.value !== value.data.value) {
+    if (value.data.kind === "field" && before?.data.kind === "field" && before.data.value !== value.data.value) {
       this.error = "Two deformation fields are named " + value.name + ". Give each field its own name."
     }
     this.resources.set(key, value)
     return value.name
+  }
+  hold(node: ElementNode, at: string) {
+    const drawings = node.props[texturesProp]
+    if (!Array.isArray(drawings)) return
+    let index = 0
+    for (const [texture, within] of visible(node.children, at)) {
+      if (texture._tag === "Element") this.held.set(drawings[index++], [texture, within])
+    }
   }
   paint(value: unknown) {
     const paint = fieldsOf(value)
@@ -394,6 +464,46 @@ class References {
     }
   }
 }
+// The name of the input a surface's drawing becomes. A drawing used by several surfaces, the
+// same value or one that draws the same, such as a slot under each sample of an exposure, is
+// one input, drawn once. Colors and normals read pixels differently, so each use has its own.
+const drawingOf = Effect.fnUntraced(function* (
+  refs: References,
+  node: ElementNode,
+  at: string,
+  role: Role,
+  sampling: Sampling | undefined,
+) {
+  const use = role + ":" + (sampling ?? "smooth")
+  const held = node.props[heldProp]
+  for (const known of refs.drawn) {
+    if (known.use !== use) continue
+    const one =
+      known.node === node ||
+      (known.node.props[heldProp] === held && sameValue(known.node.props["paint"], node.props["paint"]))
+    if (one || sameDrawn([known.node], [node])) return known.name
+  }
+  const made = drawingName(refs.drawn.length, sampling)
+  const texture = drawnIn(node, at)
+  const { name: _, ...size }: { readonly name?: unknown } = fieldsOf(node.props["paint"])
+  const children = yield* refs.draw(node, texture)
+  refs.inputs.push({ ...size, name: made, children })
+  refs.drawn.push({ node, use, name: made })
+  return made
+})
+type InputNames = { -readonly [K in Role]?: string }
+// A material as the world keeps it: each drawing it was painted with, by its input's name.
+const painted = Effect.fnUntraced(function* (refs: References, value: unknown, here: string) {
+  const drawings = drawingsIn(value)
+  if (drawings.length === 0 || !Predicate.isObject(value)) return value
+  const names: InputNames = {}
+  for (const [role, picture] of drawings) {
+    const texture = refs.held.get(picture.texture)
+    if (texture === undefined) return yield* treeError("A surface lost the drawing it's painted with", here)
+    names[role] = yield* drawingOf(refs, texture[0], texture[1], role, picture.sampling)
+  }
+  return { ...value, ...names }
+})
 const selectedModel = (model: Readonly<Record<string, unknown>>, refs: References) => ({
   mesh: refs.ref(model["mesh"], "mesh"),
   ...("animation" in model ? { animation: model["animation"] } : {}),
@@ -410,14 +520,14 @@ const spatialParts = Effect.fnUntraced(function* (
   const things: Array<SpatialPart> = []
   for (const [node, at] of visible(nodes, parent)) {
     if (node._tag !== "Element") return yield* treeError("A Space group takes meshes, lights and groups", at)
+    if (node.tag === texturesTag) {
+      refs.hold(node, at)
+      continue
+    }
     const here = drawnIn(node, at)
     const invalid = (e: Schema.SchemaError) => treeError(`${node.tag}: ${e.message}`, Host.ownerOf(node) ?? here)
-    if (
-      node.tag !== "space-group" &&
-      node.tag !== "instances" &&
-      node.tag !== "space-text" &&
-      node.children.length > 0
-    ) {
+    const surface = node.tag === "space-text" || node.tag === "space-mesh"
+    if (node.tag !== "space-group" && node.tag !== "instances" && !surface && node.children.length > 0) {
       return yield* treeError("Only a Space group or instances element can have parts", here)
     }
     const props = node.props
@@ -462,25 +572,38 @@ const spatialParts = Effect.fnUntraced(function* (
       case "space-mesh": {
         if (typeof props["deformationError"] === "string") return yield* treeError(props["deformationError"], here)
         let geometry = props["mesh"]
-        if (node.tag === "space-text") {
-          let text = ""
-          for (const [child] of visible(node.children, here)) {
-            if (child._tag !== "Text") return yield* treeError("A solid text element takes a string", here)
-            text += child.text
+        // A surface that is its tree's root holds the drawings it's painted with.
+        let text = ""
+        for (const [child, at] of visible(node.children, here)) {
+          if (child._tag === "Element" && child.tag === texturesTag) refs.hold(child, at)
+          else if (child._tag === "Text" && node.tag === "space-text") text += child.text
+          else {
+            return yield* treeError(
+              node.tag === "space-text"
+                ? "A solid text element takes a string"
+                : "Only a Space group or instances element can have parts",
+              here,
+            )
           }
+        }
+        if (node.tag === "space-text") {
           if (text.trim().length === 0) continue
           if (typeof props["fontError"] === "string") return yield* treeError(props["fontError"], here)
           yield* resolveBindings(props["corte/bindings"], here)
           geometry = { ...fieldsOf(geometry), text }
         }
-        const paint = refs.paint(props["material"])
+        const paint = refs.paint(yield* painted(refs, props["material"], here))
         refs.ref(props["field"], "field")
         const values = props["materials"]
+        const named: Array<readonly [string, object]> = []
+        if (Predicate.isObject(values)) {
+          for (const [key, v] of Object.entries(values)) {
+            named.push([key, refs.paint(yield* painted(refs, v, here))])
+          }
+        }
         const value = {
           ...props,
-          ...(Predicate.isObject(values)
-            ? { materials: Object.fromEntries(Object.entries(values).map(([key, v]) => [key, refs.paint(v)])) }
-            : {}),
+          ...(Predicate.isObject(values) ? { materials: Object.fromEntries(named) } : {}),
           mesh: refs.ref(geometry, "mesh"),
           color: "color" in paint ? paint.color : "#FFFFFF",
           ...("texture" in paint ? { texture: paint.texture } : {}),
@@ -539,7 +662,10 @@ const spatialParts = Effect.fnUntraced(function* (
         break
       }
       default:
-        return yield* treeError(`A Space group can't contain ${node.tag}. Use a spatial part, light or group`, here)
+        return yield* treeError(
+          `A Space group can't contain ${node.tag}. Use a spatial part, light or group. To show a video drawing on a surface, size it with Video.texture and give it to the material`,
+          here,
+        )
     }
   }
   return things
@@ -585,8 +711,6 @@ const spatialParams = Effect.fnUntraced(function* (node: VisibleNode, view: stri
   const settings = yield* decodeWorld({ ...input, things: [] }).pipe(Effect.mapError(invalid))
   return { ...settings, things: input.things }
 })
-
-type ElementNode = Extract<VisibleNode, { readonly _tag: "Element" }>
 
 // A pattern is a mounted, fixed-size input. Take it out of the ordinary
 // children (which can be text) and put its drawing into the corresponding paint.
@@ -741,7 +865,16 @@ const sceneNodeOf = Effect.fnUntraced(function* (
     }
     case "space":
     case "pixels": {
-      const refs = new References()
+      // A drawing a surface is painted with is a texture of this space, as one given by name.
+      const refs = new References(
+        Effect.fnUntraced(function* (texture: ElementNode, at: string) {
+          const children: Array<unknown> = []
+          for (const [inner, inTexture, opening] of visible(texture.children, at)) {
+            children.push(yield* sceneNode(inner, inTexture, drawers, starts, opening, placedSlots, slots))
+          }
+          return children
+        }),
+      )
       let shot: Space.World<string, string> | Space.Exposures<string, string> | undefined
       const inputs: Array<unknown> = []
       const names: Array<string> = []
@@ -771,8 +904,10 @@ const sceneNodeOf = Effect.fnUntraced(function* (
       if (node.tag === "space" && shot === undefined) return yield* treeError("h.space needs one world")
       if (shot !== undefined) {
         if (refs.error !== undefined) return yield* treeError(refs.error, view)
-        for (const name of refs.inputs.keys()) {
-          if (!names.includes(name)) return yield* treeError(`Supply drawing "${name}" to h.space`, view)
+        for (const [index, input] of refs.inputs.entries()) {
+          const drawn = refs.drawn[index]
+          if (drawn !== undefined) drawers.set(fieldsOf(input), { node: drawn.node, path: view })
+          inputs.push(input)
         }
         if (refs.resources.size > 0) yield* resolveBindings(new Sources.Bindings([...refs.resources.values()]), view)
       }
@@ -885,7 +1020,12 @@ const sceneNodeOf = Effect.fnUntraced(function* (
       }
     }
     default:
-      return yield* treeError(`Unsupported video element: <${node.tag}>`)
+      // A spatial part reaches a video drawing through a slot the caller filled with the wrong kind.
+      return yield* treeError(
+        node.tag.startsWith("space-")
+          ? `A video drawing can't contain the 3D part ${node.tag}. Draw 3D parts in a world with h.space. A slot sized with Video.texture takes a video drawing`
+          : `Unsupported video element: <${node.tag}>`,
+      )
   }
 })
 

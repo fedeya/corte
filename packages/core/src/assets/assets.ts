@@ -53,6 +53,8 @@ import {
   ImageFile,
   ImageFileTypeId,
   ImageInfo,
+  ImageUseError,
+  isLight,
   NoFontsError,
   NotAnImageError,
   sameImageFonts,
@@ -81,12 +83,23 @@ export {
   VideoUnreadableError,
 }
 export { isSoundFile, isVideoFile, sound, video } from "@corte/assets/internal/media-files"
-export { type Font, type Image, ImageFile, ImageInfo, NoFontsError, NotAnImageError, UnsupportedSvgError }
+export {
+  type Font,
+  type Image,
+  ImageFile,
+  ImageInfo,
+  ImageUseError,
+  NoFontsError,
+  NotAnImageError,
+  UnsupportedSvgError,
+}
 export {
   image,
   type ImageType,
   isImageFile,
   isVectorImage,
+  type LightImage,
+  type LightType,
   type RasterImage,
   type RasterType,
   type VectorImage,
@@ -183,6 +196,7 @@ export class AssetError extends Schema.TaggedError<AssetError>("corte/Assets/Ass
     FaceNotFoundError,
     CacheUnwritableError,
     NotAnImageError,
+    ImageUseError,
     UnsupportedSvgError,
     NotAFileError,
     InvalidAssetNameError,
@@ -635,7 +649,10 @@ const loadAll = Effect.fn("Assets.load")(function* <R, E>(options: Options<Sourc
   // Two frames may ask for distinct values naming the same file at once. Reserve
   // the name before the first read, then share that read for the life of this film.
   const opening = new Map<string, Effect.Effect<void, AssetError>>()
-  const open = Effect.fnUntraced(function* (file: ImageFile | VideoFile) {
+  // An image goes where its format can: light to a sky, pixels to a surface or the frame, and
+  // vectors to the frame.
+  type ImageUse = ImageUseError["use"]
+  const open = Effect.fnUntraced(function* (file: ImageFile | VideoFile, use: ImageUse = "image") {
     const kind = ImageFileTypeId in file ? "image" : "video"
     const other = kind === "image" ? "video" : "image"
     let ready = opening.get(file.name)
@@ -651,7 +668,13 @@ const loadAll = Effect.fn("Assets.load")(function* <R, E>(options: Options<Sourc
     if (!held.has(file.name)) {
       return yield* fail(new AssetNameTakenError({ key: file.name, first: other, second: kind }))
     }
-    yield* heldIn({ images, videos }, file)
+    const found = yield* heldIn({ images, videos }, file)
+    if ("seconds" in found) return
+    const { type } = found
+    const fits = isLight(type) ? use === "panorama" : type !== "image/svg+xml" || use === "image"
+    if (!fits && (isLight(type) || type === "image/svg+xml")) {
+      return yield* fail(new ImageUseError({ asset: file.name, type, use }))
+    }
   })
   const use: Sources.Use = Sources.memoize((made: Sources.Bound): ReturnType<Sources.Use> => {
     if (isResource(made)) {
@@ -663,7 +686,12 @@ const loadAll = Effect.fn("Assets.load")(function* <R, E>(options: Options<Sourc
           }),
         )
       }
-      return spatial.accept(made).pipe(Effect.provide(context))
+      // A picture read from a file is the film's image of that name, as one drawn flat is.
+      const accepted = spatial.accept(made).pipe(Effect.provide(context))
+      const { data } = made
+      return data.kind !== "field" && data.kind !== "mesh" && ImageFileTypeId in data.value
+        ? Effect.andThen(open(data.value, data.kind), accepted)
+        : accepted
     }
     if (ImageFileTypeId in made || VideoFileTypeId in made) return open(made)
     if (SoundFileTypeId in made) return readSound(made).pipe(Effect.provide(context))

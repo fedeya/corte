@@ -1046,22 +1046,34 @@ class VideoClip<Msg, R = never> extends View.ElementBuilder<Msg, R> {
   }
 }
 
-// A fixed-size texture is a source input. Its name belongs to the source call.
+// A fixed-size texture is a source input or a surface's picture. A name belongs to the source call.
 const fixedSize = Symbol.for("corte/Video/texture")
-interface FixedTexture<C> {
+/**
+ * A drawing with a size of its own, made by `Video.texture`: an input of a pixel source, or
+ * what a spatial material paints a surface with.
+ *
+ * @category views
+ */
+export interface SizedTexture<C> {
   readonly [fixedSize]: Scene.Viewport
   readonly content: C
 }
 
 /**
- * Draws a source input at its own size. The drawing reads this size through `Video.Size`.
- * Pass a drawing directly when it should follow the source's box and resolution.
+ * Lays a drawing out at a size of its own, in pixels. The drawing reads this size through
+ * `Video.Size`. Give it to a spatial material to paint a surface with it, or to a pixel source
+ * as an input. A source input passed without it follows the source's box and resolution.
  *
  * ```ts
- * import { Video } from "corte-video"
+ * import { Space, Video } from "corte-video"
  *
  * export const screen = (h: Video.H) =>
  *   Video.texture({ width: 640, height: 360 }, h.label.children("Live"))
+ *
+ * // A sign that draws its own face.
+ * export const sign = Space.tags.plane
+ *   .geometry({ width: 3.2, height: 1.8 })
+ *   .material({ texture: Video.texture({ width: 640, height: 360 }, Video.tags.label.children("OPEN")), unlit: true })
  * ```
  *
  * @category views
@@ -1069,17 +1081,17 @@ interface FixedTexture<C> {
 export const texture = <const C extends DrawnInput<unknown, unknown>>(
   size: Scene.Viewport,
   content: C,
-): FixedTexture<C> => ({ [fixedSize]: size, content })
+): SizedTexture<C> => ({ [fixedSize]: size, content })
 
 /**
  * One named input of a pixel source, either a drawing or a drawing with its own size.
  *
  * @category views
  */
-export type Texture<Msg = never, R = Provided> = DrawnInput<Msg, R> | FixedTexture<DrawnInput<Msg, R>>
+export type Texture<Msg = never, R = Provided> = DrawnInput<Msg, R> | SizedTexture<DrawnInput<Msg, R>>
 
 type InputKeys<X> = X extends unknown ? keyof X : never
-type ContentOf<T> = T extends FixedTexture<infer C> ? C : T
+type ContentOf<T> = T extends SizedTexture<infer C> ? C : T
 type TextureRequirements<X> = X extends unknown
   ? Exclude<View.Requirements<ContentOf<X[keyof X]>>, Component.Shared<"SizeProvider">>
   : never
@@ -1184,22 +1196,8 @@ class PixelsBuilder<Msg> extends Pixels<Msg> {
 }
 
 interface SpaceTag<Msg> {
-  /** A spatial world, with a video drawing for each Space.input used in its tree. */
-  <
-    I extends Spatial.Feed,
-    R,
-    Clock extends boolean,
-    const X extends { readonly [N in keyof X]: Texture<Msg, unknown> } = Record<never, never>,
-  >(
-    world: Spatial.Entry<I, "world", R, Clock>,
-    ...args: [I] extends [never]
-      ? []
-      : [
-          inputs: ({ dynamic: true } extends I ? X : InputsOf<NoInfer<Spatial.Keys<I>>, X>) &
-            Record<NoInfer<Spatial.Keys<I>>, unknown> &
-            Record<NoInfer<Spatial.Conflicts<I>>, never>,
-        ]
-  ): SpaceDrawing<Msg, R | TextureRequirements<X>, Clock>
+  /** A spatial world. Its materials hold the video drawings its surfaces are painted with. */
+  <R, Clock extends boolean>(world: Spatial.Entry<Spatial.Use, "world", R, Clock>): SpaceDrawing<Msg, R, Clock>
 }
 
 // Keep the clock through both fluent layout helpers and Effect UI's forward.
@@ -1211,21 +1209,23 @@ interface SpaceLayer<Msg, R, Clock extends boolean> extends Pixels<Msg, R> {
 class SpacePicture<Msg, R = never> extends Pixels<Msg, R> {
   declare readonly "~Tag"?: "space"
   declare readonly "~With"?: SpacePicture<Msg, R | this["~Add"]>
-  /** Sample the 3D subtree at the film's exposure times before tone mapping. Texture drawings are shared across samples. */
+  /**
+   * Sample the world at the film's exposure times before tone mapping. What its surfaces show is
+   * sampled with it: a view that reads the clock inside a drawing, one a slot holds included, is
+   * drawn at each sample's moment, and a drawing that holds still is drawn once. A value its
+   * caller computed from the frame's time before making the drawing stays the frame's.
+   */
   shutter(options: typeof ShutterOptions.Encoded): SpacePicture<Msg, R | Component.Shared<"TimeProvider">> {
     return this.prop("exposure", decodeShutter(options))
   }
 }
-// Each call binds one world and its named drawings. The returned builder holds the
-// video layout and exposure, including properties chained after the call.
+// Each call binds one world. The returned builder holds the video layout and
+// exposure, including properties chained after the call.
 class SpaceBuilder<Msg> extends SpacePicture<Msg> {
-  children<I extends Spatial.Feed, R>(
-    world: Spatial.Entry<I, "world", R, boolean>,
-    inputs: Readonly<Record<string, Texture<Msg, unknown>>> = {},
-  ) {
+  children<R>(world: Spatial.Entry<Spatial.Use, "world", R, boolean>) {
     const binding = world[Spatial.owner]
     const node = merge(this, { source: binding.name }).prop("corte/bindings", new Spatial.WorldBindings(binding))
-    return withInputs(node, binding.name, inputs, world[Spatial.content])
+    return withInputs(node, binding.name, {}, world[Spatial.content])
   }
 }
 
@@ -1249,10 +1249,10 @@ const withInputs = <Msg, B extends View.ElementBuilder<Msg, unknown>>(
     const exposure = finished.elementProps["exposure"]
     const scene =
       exposure === undefined
-        ? world
+        ? Spatial.rooted(spatialTextures, world, "space", typeof owner === "string" ? owner : "")
         : WorldSamples.view(null, {
             name: source,
-            held: world,
+            held: Spatial.rooted(spatialTextures, world),
             options: decodeShutter(exposure),
             key: typeof owner === "string" ? owner : "",
           })
@@ -1497,9 +1497,64 @@ const InputScope = component({
       size === undefined
         ? measured<unknown, unknown>(h, key, () => held)
         : SizeProvider<unknown, unknown>(h, { key, props: { size }, view: () => held })
-    return View.withContent(merge(new InputNode<never>("texture"), paint), [provider])
+    // What it draws, by identity: a surface painted with the same drawing shares its texture.
+    return View.withContent(merge(new InputNode<never>("texture"), paint).prop(heldProp, held), [provider])
   },
 })
+
+/** The prop a texture element keeps the drawing it was given under. */
+export const heldProp = "corte/held"
+
+const isSized = (value: unknown): value is SizedTexture<DrawnInput<never, unknown>> =>
+  typeof value === "object" && value !== null && fixedSize in value
+
+// A root holds the drawings its surfaces are painted with in a view of its own: Effect UI tells the
+// children of one view apart by name and key, and what a drawing shares, its size, is a child's to
+// share. A view has one root, so only two inline worlds in one view can meet at one path, and then
+// the error names the fix: "give each PaintedSpace its own `key`".
+const painter = (name: string) =>
+  component({ name, props: Schema.Struct({}), model: Schema.Struct({}), message: Schema.Never }).make({
+    init: () => ({}),
+    update: {},
+    parts: () => ({}),
+  })
+const painters = { view: painter("SurfaceDrawings"), space: painter("PaintedSpace") }
+
+/** Whether a view instance is the one a root holds its surfaces' drawings in. */
+export const isPainter = (name: string): boolean =>
+  name === painters.view.definition.name || name === painters.space.definition.name
+
+/** The element a root's drawings sit in, and the prop that lists them in the same order. */
+export const texturesTag = "textures"
+export const texturesProp = "corte/textures"
+
+const PaintScope = component({
+  name: "PaintScope",
+  model: Schema.Null,
+  message: Schema.Never,
+  props: Schema.Struct({
+    part: Schema.Literals(["view", "space"]),
+    key: Schema.String,
+    drawings: Schema.Array(Schema.declare(isSized)),
+  }),
+}).make({
+  init: () => null,
+  update: {},
+  view: (h) => {
+    const { part, key, drawings } = h.props
+    const held = View.withContent(
+      new InputNode<never>(texturesTag).prop(texturesProp, drawings),
+      drawings.map((texture, index) => inputNode<never>("", texture, String(index))),
+    )
+    return painters[part]<never, unknown>(h, { key, props: {}, view: () => held })
+  },
+})
+
+/** @internal How the spatial vocabulary holds the drawings its surfaces are painted with. */
+export const spatialTextures: Spatial.Textures = {
+  sized: isSized,
+  hold: (part, key, drawings) => PaintScope.view(null, { part, key, drawings }),
+}
 
 // A camera samples the world under the same bounded clock as a video shutter.
 // The GPU combines those worlds before applying the exposure curve once.

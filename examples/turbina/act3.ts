@@ -116,7 +116,7 @@ export const Bajon = Video.view({
           cow({
             position: [0, 0, 0],
             heading: spotHeading,
-            texture: "skin",
+            texture: Skin(h, { seconds: now.age, eyes }),
             // She grazes while the two of them are in the frame.
             graze: Video.within(now, { start: cuts.back, end: cuts.eye }) ? 4 + 2 * Math.sin(now.age * 3) : 0,
           }),
@@ -136,7 +136,7 @@ export const Bajon = Video.view({
       },
     )
     return h.group(
-      PampaView(h, world, { skin: Skin(h, { seconds: now.age, eyes }) }),
+      PampaView(h, world),
       Vignette(h, 0.5),
       // Out of the white the trip ended on.
       h.rect
@@ -171,7 +171,10 @@ const FinOutro = (h: Video.H, now: Video.Now, lunge: Moment.Moment, bite: Moment
     projection: perspective(36),
     focus: { blur: 0.018 },
   }
-  const things: Array<Entry> = [cow({ position: [0, 0, 0], heading: spotHeading, texture: "skin" }), fox]
+  const things: Array<Entry> = [
+    cow({ position: [0, 0, 0], heading: spotHeading, texture: Skin(h, { seconds: now.age }) }),
+    fox,
+  ]
   // The cube is in its mouth a moment before the bite is heard.
   if (!Video.within(now, { end: bite, length: "0.1 seconds" })) things.push(missing(now.age, cubeNearFox))
   const world = air(
@@ -189,7 +192,7 @@ const FinOutro = (h: Video.H, now: Video.Now, lunge: Moment.Moment, bite: Moment
       lights: [Space.tags.pointLight.position([3.4, 1.6, 0.2]).style({ color: "#FFB88A", intensity: 1.6, range: 8 })],
     },
   )
-  return h.group(PampaView(h, world, { skin: Skin(h, { seconds: now.age }) }), Vignette(h, 0.5))
+  return h.group(PampaView(h, world), Vignette(h, 0.5))
 }
 
 /** How the name comes in: well past its size, and back, ringing. */
