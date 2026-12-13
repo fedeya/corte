@@ -159,6 +159,17 @@ export interface SpatialContents {
         }
     )
   >
+  /**
+   * Where the light from all round comes from, for the groups, things and named surfaces that say
+   * it at the first shutter sample: what's round them, seen from the middle of their things, which
+   * they leave out, or the sky alone inside one that's lit by what's round it.
+   */
+  readonly ambient?: ReadonlyArray<{
+    readonly at: string
+    readonly from: "sky" | "surroundings"
+    readonly copies: number
+    readonly things: number
+  }>
   /** Active imported lens in world coordinates at the first shutter sample. */
   readonly importedCamera?: Space.Camera & { readonly name: string }
   /** Imported lamps in world coordinates, after node visibility and instance modulation. */

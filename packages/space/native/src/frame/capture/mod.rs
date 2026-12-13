@@ -1,7 +1,8 @@
-//! What the groups that reflect what's round them see: for each, the world drawn from the middle of
-//! its things onto the six faces of a cube, its own things left out, kept with how far each texel
-//! is, then blurred level by level for rougher surfaces to read. It's drawn after the other
-//! cameras and before the main view, the only view whose things read it: one bounce.
+//! What the groups that reflect what's round them, or are lit by it, see: for each, the world
+//! drawn from the middle of its things onto the six faces of a cube, its own things left out, kept
+//! with how far each texel is and which way the surface there faces; then blurred level by level
+//! for rougher surfaces to read, and gathered into patches for matte ones to be lit by. It's drawn
+//! after the other cameras and before the main view, the only view whose things read it: one bounce.
 
 use napi::bindgen_prelude::Result;
 use wgpu::util::DeviceExt;
@@ -18,6 +19,14 @@ use crate::world::Capture;
 /// Captures in one array texture, two cubes each, within WebGPU's 256 layers; and fewer than the
 /// 31 a row's toon lane numbers (scene.wgsl's `capture_of`).
 pub(crate) const MOST: usize = 21;
+
+/// Cells on a side of each face that the gather makes a patch each of (gather.wgsl).
+pub(super) const CELLS: u32 = 8;
+/// The patches a capture is gathered into: its six faces' cells.
+pub(super) const PATCHES: usize = 6 * (CELLS * CELLS) as usize;
+/// Texels on a side of each face the gather reads, at most: a level of its colors this wide, and
+/// its distances as far apart.
+const GATHERED: u32 = 128;
 
 /// What each face looks along, and which ways are right and up on it, as cubes lay their faces
 /// out (+x, -x, +y, -y, +z, -z): a texel `s` across and `t` down a face is the direction
@@ -94,12 +103,31 @@ struct Level {
     _size: [f32; 2],
 }
 
+/// What gather.wgsl reads of a capture.
+#[repr(C)]
+#[derive(Clone, Copy, bytemuck::Pod, bytemuck::Zeroable)]
+struct Gather {
+    center: [f32; 3],
+    first: u32,
+    layer: u32,
+    side: u32,
+    stride: u32,
+    _pad: u32,
+}
+
+/// The level of a capture `size` texels a side whose colors the gather reads.
+fn gathered_level(size: u32) -> u32 {
+    (size / GATHERED.min(size)).max(1).ilog2()
+}
+
 pub(super) struct Captured {
     color: wgpu::RenderPipeline,
     distance: wgpu::RenderPipeline,
     clear_depth: Pane,
     blur: wgpu::RenderPipeline,
     blur_layout: wgpu::BindGroupLayout,
+    gather: wgpu::ComputePipeline,
+    gather_layout: wgpu::BindGroupLayout,
 }
 
 impl Captured {
@@ -136,12 +164,40 @@ impl Captured {
             multiview_mask: None,
             cache: None,
         });
+        let compute = wgpu::ShaderStages::COMPUTE;
+        let array = |binding| crate::gpu::entry(
+            binding,
+            compute,
+            wgpu::BindingType::Texture { sample_type: wgpu::TextureSampleType::Float { filterable: false }, view_dimension: wgpu::TextureViewDimension::D2Array, multisampled: false },
+        );
+        let gather_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+            label: Some("capture gather"),
+            entries: &[
+                crate::gpu::entry(0, compute, wgpu::BindingType::Buffer { ty: wgpu::BufferBindingType::Uniform, has_dynamic_offset: false, min_binding_size: None }),
+                array(1),
+                array(2),
+                crate::gpu::entry(3, compute, wgpu::BindingType::Buffer { ty: wgpu::BufferBindingType::Storage { read_only: false }, has_dynamic_offset: false, min_binding_size: None }),
+            ],
+        });
+        let source = include_str!("gather.wgsl").replace("CELLS", &format!("{CELLS}u"));
+        let module = device.create_shader_module(wgpu::ShaderModuleDescriptor { label: Some("capture gather"), source: wgpu::ShaderSource::Wgsl(source.into()) });
+        let layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor { label: Some("capture gather"), bind_group_layouts: &[Some(&gather_layout)], immediate_size: 0 });
+        let gather = device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
+            label: Some("capture gather"),
+            layout: Some(&layout),
+            module: &module,
+            entry_point: Some("gather_patches"),
+            compilation_options: Default::default(),
+            cache: None,
+        });
         Captured {
             color: kit.pass("capture color", store, "store_color", 1, COLOR),
-            distance: kit.pass("capture distance", store, "store_distance", 1, COLOR),
+            distance: kit.pass("capture distance", store, "store_distance", 2, COLOR),
             clear_depth: things.pane(Mode::ClearDepth),
             blur,
             blur_layout,
+            gather,
+            gather_layout,
         }
     }
 
@@ -175,12 +231,20 @@ impl Captured {
                 post.run(encoder, "capture color", &self.color, &color, &[&faces.images[current]], CLEARED);
                 if clears { self.nearest_pane(scene, &view, faces, encoder)?; }
                 let distance = captures.face(index, 1, side as u32, 0);
-                post.run(encoder, "capture distance", &self.distance, &distance, &[&faces.depth_view], CLEARED);
+                post.run(encoder, "capture distance", &self.distance, &distance, &[&faces.depth_view, &faces.normal], CLEARED);
                 ordered = view.clears;
             }
         }
-        for index in 0..scene.world.captures.len() {
-            self.blur(scene, captures, encoder, index as u32);
+        // Each level a rough surface reads, or as many as the gather reads its colors at.
+        let gathered = gathered_level(size);
+        for (index, capture) in scene.world.captures.iter().enumerate() {
+            let levels = if capture.reflects { captures.levels } else if capture.bounce { gathered + 1 } else { 1 };
+            self.blur(scene, captures, encoder, index as u32, levels);
+        }
+        for (index, first) in scene.patches.iter().enumerate() {
+            if let Some(first) = first {
+                self.gather(scene, captures, encoder, index, *first as u32, gathered);
+            }
         }
         Ok(())
     }
@@ -212,11 +276,42 @@ impl Captured {
         })
     }
 
-    /// Each level of what capture `index` sees after the first, from the one before it.
-    fn blur(&self, scene: &Scene, captures: &Captures, encoder: &mut wgpu::CommandEncoder, index: u32) {
+    /// Capture `index`'s patches, into the palette from row `first`, from its colors at `level`.
+    fn gather(&self, scene: &Scene, captures: &Captures, encoder: &mut wgpu::CommandEncoder, index: usize, first: u32, level: u32) {
+        let gpu = scene.gpu;
+        let size = captures.faces.size.width;
+        let uniform = Gather {
+            center: scene.world.captures[index].center,
+            first,
+            layer: 12 * index as u32,
+            side: (size >> level).max(1),
+            stride: 1 << level,
+            _pad: 0,
+        };
+        let buffer = gpu.device.create_buffer_init(&wgpu::util::BufferInitDescriptor { label: Some("capture gather"), contents: bytemuck::bytes_of(&uniform), usage: wgpu::BufferUsages::UNIFORM });
+        let colors = captures.layers(level);
+        let distances = captures.layers(0);
+        let group = gpu.device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("capture gather"),
+            layout: &self.gather_layout,
+            entries: &[
+                wgpu::BindGroupEntry { binding: 0, resource: buffer.as_entire_binding() },
+                wgpu::BindGroupEntry { binding: 1, resource: wgpu::BindingResource::TextureView(&colors) },
+                wgpu::BindGroupEntry { binding: 2, resource: wgpu::BindingResource::TextureView(&distances) },
+                wgpu::BindGroupEntry { binding: 3, resource: scene.palette.as_entire_binding() },
+            ],
+        });
+        let mut pass = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor { label: Some("capture gather"), timestamp_writes: None });
+        pass.set_pipeline(&self.gather);
+        pass.set_bind_group(0, &group, &[]);
+        pass.dispatch_workgroups(1, 1, 6);
+    }
+
+    /// Each level of what capture `index` sees after the first, from the one before it, up to `levels`.
+    fn blur(&self, scene: &Scene, captures: &Captures, encoder: &mut wgpu::CommandEncoder, index: u32, levels: u32) {
         let gpu = scene.gpu;
         let side = captures.faces.size.width;
-        for level in 1..captures.levels {
+        for level in 1..levels.min(captures.levels) {
             let before = captures.level(index, level - 1);
             for face in 0..6u32 {
                 let uniform = Level { face, size: (side >> level).max(1) as f32, _size: [0.0; 2] };
@@ -267,7 +362,7 @@ mod tests {
 
     #[test]
     fn each_face_draws_a_direction_where_the_cube_reads_it() {
-        let capture = Capture { near: 0.001, center: [1.0, -2.0, 3.0], hides: [0, 0] };
+        let capture = Capture { near: 0.001, center: [1.0, -2.0, 3.0], hides: [0, 0], reflects: true, bounce: false };
         for side in 0..6 {
             let frame = face(&FrameUniform::zeroed(), &capture, side, 64);
             for (s, t) in [(0.0, 0.0), (0.5, -0.25), (-0.75, 0.6)] {
@@ -287,6 +382,18 @@ mod tests {
         for (forward, right, up) in FACES {
             let turned = [right[1] * up[2] - right[2] * up[1], right[2] * up[0] - right[0] * up[2], right[0] * up[1] - right[1] * up[0]];
             assert_eq!(turned, forward, "right × up is forward on a cube's face, -forward on a camera");
+        }
+    }
+
+    #[test]
+    fn gathers_colors_at_most_a_level_as_wide_as_it_reads() {
+        assert_eq!(gathered_level(64), 0);
+        assert_eq!(gathered_level(128), 0);
+        assert_eq!(gathered_level(512), 2);
+        assert_eq!(gathered_level(1024), 3);
+        // Each cell reads whole texels of that level.
+        for size in [64, 128, 512, 1024] {
+            assert_eq!((size >> gathered_level(size)) % CELLS, 0);
         }
     }
 

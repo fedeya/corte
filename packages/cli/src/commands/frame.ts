@@ -91,6 +91,11 @@ export const frame = Command.make(
       const reflections = layout.flatMap(({ node, reflections }) =>
         (reflections ?? []).map(({ at, ...group }) => ({ node: `${node}.${at}`, ...group })),
       )
+      // Where the light from all round comes from: what's round a group, seen as its reflections
+      // see it; or the sky alone, inside one lit by what's round it.
+      const ambient = layout.flatMap(({ node, ambient }) =>
+        (ambient ?? []).map(({ at, ...group }) => ({ node: `${node}.${at}`, ...group })),
+      )
       // Each light the fog shows, and whether what's in its way shadows the fog.
       const scattering = layout.flatMap(({ node, scattering }) =>
         scattering === undefined ? [] : [{ node, ...scattering }],
@@ -217,6 +222,7 @@ export const frame = Command.make(
           ...(shadowSurfaces.length ? { shadowSurfaces } : {}),
           ...(scattering.length ? { fog: scattering } : {}),
           ...(reflections.length ? { reflections } : {}),
+          ...(ambient.length ? { ambient } : {}),
           ...(optics.length ? { optics } : {}),
           ...(shaders.length ? { shaders } : {}),
           ...(passes.length ? { passes } : {}),
@@ -287,6 +293,14 @@ export const frame = Command.make(
               ...(copies === 1 ? [] : [`${copies} copies, each from where it is`]),
             ].join(" · ")
           }),
+          ...ambient.map(({ node, from, copies, things }) =>
+            [
+              from === "sky"
+                ? `${node} · lit from all round by the sky alone`
+                : `${node} · lit from all round by its surroundings, seen from the middle of its ${things} ${things === 1 ? "thing" : "things"}, which it leaves out`,
+              ...(copies === 1 ? [] : [`${copies} copies, each from where it is`]),
+            ].join(" · "),
+          ),
           ...(crop === undefined || cropRound === undefined
             ? []
             : [

@@ -108,6 +108,43 @@ const Applied = Schema.Struct({
 const EnvironmentReflection = Schema.Literals(["sky", "surroundings"])
 
 /**
+ * Where a matte surface's light from all round comes from: `"sky"`, the world's sky or panorama
+ * (the default), or `"surroundings"`, what's round it as well. It's the matte twin of
+ * `reflections: "surroundings"`: a lit red panel beside a white housing tints the face toward it
+ * red, as a bounce card does on a set, whether the camera sees the panel or not; less the farther
+ * the panel is or the more it turns away; and not at all past something opaque between them.
+ *
+ * - It replaces light as well as adding it: what's round a thing hides the sky behind it, so a
+ *   thing in a dark room gets darker, and one by a lit wall takes the wall's color. What glows
+ *   lights what's round it too: a screen's blue on a face. The sun and the lamps reach it as before.
+ * - A mesh or a group with `"surroundings"` sees the world from the middle of its bounds at each
+ *   shutter sample, as `"surroundings"` reflections do, and shares that view with them. It leaves
+ *   out its own things, so they don't light each other: keep the panel out of the housing's group,
+ *   or give each part that should pick up another's color its own `"surroundings"`. A part with
+ *   `"sky"` inside such a group isn't lit by what it sees, and still belongs to it.
+ * - What lights it is what the world shows from there: things lit by the sun and lamps, shadows
+ *   and fog included, and their own glow. One bounce: in a mirror, and in what a group sees,
+ *   things are lit by the sky alone.
+ * - Each group or mesh with `"surroundings"` draws the world six more times a frame, small, and a
+ *   world draws what at most 21 of them see. `corte frame` lists them.
+ *
+ * ```ts
+ * import { Space } from "corte-video"
+ *
+ * // A white housing beside a red card a spot lights from above: the face toward the card is
+ * // tinted red, and isn't when the card moves away.
+ * export const housing = (card: Space.Vec3): ReadonlyArray<Space.Thing | Space.Group> => [
+ *   { ambient: "surroundings", things: [{ mesh: { kind: "box" }, color: "#E0E0E0" }] },
+ *   { mesh: { kind: "box" }, position: card, rotation: [0, 0, 45], scale: [1.2, 0.02, 1.2], color: "#D02010" },
+ * ]
+ * ```
+ *
+ * @category worlds
+ */
+export const Ambient = Schema.Literals(["sky", "surroundings"])
+export type Ambient = typeof Ambient.Type
+
+/**
  * Choose what a surface reflects. Use `"sky"` for the world's sky or panorama (the default),
  * `"surroundings"` for nearby scenery on shiny materials, or `"mirror"` for a flat mirror.
  *
@@ -170,6 +207,8 @@ export type Reflections = typeof Reflections.Type
 const NamedThing = Schema.Struct({
   mesh: Schema.NonEmptyString,
   reflections: Schema.optionalKey(Reflections),
+  /** Where its light from all round comes from: the sky, or what's round it too. See `Space.Ambient`. */
+  ambient: Schema.optionalKey(Ambient),
   /** Rest-space field and its encoded parameters, or destinations for a matching plane. */
   deformation: Schema.optionalKey(Schema.Union([Schema.toType(Deform.Grid), Field])),
   ...placed,
@@ -227,6 +266,7 @@ const NamedThing = Schema.Struct({
       Schema.Struct({
         ...Applied.fields,
         reflections: Schema.optionalKey(Reflections),
+        ambient: Schema.optionalKey(Ambient),
         color: Schema.optionalKey(Color),
         texture: Schema.optionalKey(Schema.NonEmptyString),
         normalMap: Schema.optionalKey(Schema.NonEmptyString),
@@ -242,7 +282,12 @@ const generated = {
   animation: Schema.optionalKey(Schema.Never),
   nodes: Schema.optionalKey(Schema.Never),
 }
-const facing = { ...generated, shadow: Schema.optionalKey(Schema.Never), deformation: Schema.optionalKey(Schema.Never) }
+const facing = {
+  ...generated,
+  shadow: Schema.optionalKey(Schema.Never),
+  deformation: Schema.optionalKey(Schema.Never),
+  ambient: Schema.optionalKey(Schema.Never),
+}
 const Sprite = Schema.Struct({
   ...facing,
   mesh: SpriteShape,
@@ -375,16 +420,18 @@ export type Group<Names extends string = string> = Placement &
       }
   )
 
-/** What a group's shiny surfaces reflect: see `Space.Reflections`. */
+/** What a group's shiny surfaces reflect, and where its matte ones' light from all round comes from. */
 interface Reflecting {
   /** What the surfaces inside reflect by default. See `Space.Reflections`. */
   readonly reflections?: Reflections
+  /** Where the light from all round of the surfaces inside comes from by default. See `Space.Ambient`. */
+  readonly ambient?: Ambient
 }
 
 const parts = Schema.Array(Schema.Union([Thing, Schema.suspend((): Schema.Codec<Group> => Group)]))
 const single = Schema.Struct({ ...Instance.fields, variant: Schema.optionalKey(Schema.Never) })
 const selected = Schema.Struct({ ...Instance.fields, variant: Schema.NonEmptyString })
-const reflecting = { reflections: Schema.optionalKey(Reflections) }
+const reflecting = { reflections: Schema.optionalKey(Reflections), ambient: Schema.optionalKey(Ambient) }
 export const Group: Schema.Codec<Group> = Schema.Union([
   Schema.Struct({ ...placed, ...reflecting, things: parts, placements: Schema.optionalKey(Schema.Array(single)) }),
   Schema.Struct({

@@ -225,7 +225,13 @@ fn capture_of(packed: f32) -> i32 {
 // The capture whose reflections a thing shows: its group's, unless a group inside that one says
 // it reflects the sky; or -1 for none.
 fn reflecting(packed: f32) -> i32 {
-  return select(capture_of(packed), -1, packed >= 512.0);
+  return select(capture_of(packed), -1, (u32(packed) & 512u) != 0u);
+}
+
+// The capture whose patches light a thing: its group's, when that group or one round it says its
+// things are lit by what's round them; or -1 for none.
+fn bouncing(packed: f32) -> i32 {
+  return select(-1, capture_of(packed), (u32(packed) & 1024u) != 0u);
 }
 
 // A thing's toon bands, from the same lane.
@@ -558,6 +564,44 @@ fn reflected_around(capture: i32, at: vec3f, direction: vec3f, normal: vec3f, ro
   return near.rgb + (1.0 - near.a) * sky;
 }
 
+// The light the things round a point `at` facing `normal` send it, in red, green and blue, and
+// the share of what's round it they cover, cosine-weighted, in alpha: as capture `index` saw them
+// from its middle and gathered them into patches (capture/gather.wgsl). Each patch lights it as a
+// small surface its size, facing its way, would: by the cosines at both ends over the distance
+// squared, its own area added to keep what touches it finite, as a disc's light is.
+fn bounced(index: i32, at: vec3f, normal: vec3f) -> vec4f {
+  if (index < 0 || frame.capture_read < 0.5) {
+    return vec4f(0.0);
+  }
+  let first = palette[u32(frame.capture_base) + u32(index)][1].x;
+  if (first < 0.0) {
+    return vec4f(0.0);
+  }
+  var light = vec3f(0.0);
+  var covered = 0.0;
+  for (var k = 0u; k < PATCHES; k++) {
+    let sender = palette[u32(first) + k];
+    let area = sender[0].w;
+    if (area <= 0.0) {
+      continue;
+    }
+    let apart = at - sender[1].xyz;
+    let far = dot(apart, apart);
+    let toward = apart * inverseSqrt(max(far, 1e-12));
+    let received = -dot(normal, toward);
+    let sent = dot(sender[2].xyz, toward);
+    if (received <= 0.0 || sent <= 0.0) {
+      continue;
+    }
+    let share = received * sent / (3.14159265 * far + area);
+    light += sender[0].rgb * share;
+    covered += area * share;
+  }
+  // Patches that overlap as seen from here cover no more than all round.
+  let over = max(covered, 1.0);
+  return vec4f(light / over, covered / over);
+}
+
 // How much of what's all round a surface still reflects off it, `open` of the light from all round
 // reaching it: less in a crevice, the less the rougher, as Lagarde and de Rousiers approximate it.
 fn reflection_open(open: f32, facing_eye: f32, roughness: f32) -> f32 {
@@ -637,7 +681,12 @@ fn illuminate(in: Lit, front: bool, open: f32) -> Shaded {
   if ((lambert > 0.0 || (coated && surface_lambert > 0.0)) && receives && frame.sun_shadows > 0.5) {
     shadowed = mix(1.0, sunlit(in.world, surface, surface_lambert, in.clip.xy), frame.shadow_intensity);
   }
-  let fill = ambient_light(normal) * open;
+  // The light from all round: the sky's, and with a group lit by what's round it, the light the
+  // things round it send, which hide that much of the sky. A crevice the occlusion finds hides the
+  // sky's light as much as the things round it do, whichever hides more: both see the same
+  // neighbours. What those things send is their own light, which no neighbour of theirs hides.
+  let round = bounced(bouncing(in.material.w), in.world, normal);
+  let fill = ambient_light(normal) * min(open, 1.0 - round.a) + round.rgb;
   let sunlight = (1.0 - ambient) * frame.sun * max(lambert, 0.0);
   var incident = fill + sunlight;
   var blocked = sunlight * (1.0 - shadowed);

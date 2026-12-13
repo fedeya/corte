@@ -46,13 +46,19 @@ const inspectSurfaces = (
   copies: number,
   optics: Array<Optics>,
   inherited?: Group["reflections"],
+  lit = false,
 ) => {
   const edits = Object.values(thing.materials ?? {})
   const named = edits.some(
-    (paint) => paint.shader !== undefined || paint.layer !== undefined || paint.reflections !== undefined,
+    (paint) =>
+      paint.shader !== undefined ||
+      paint.layer !== undefined ||
+      paint.reflections !== undefined ||
+      paint.ambient !== undefined,
   )
   if (
     !named &&
+    !lit &&
     (thing.reflections ?? inherited) !== "surroundings" &&
     !mirrorSettings(thing.reflections ?? inherited) &&
     !thing.material?.shader &&
@@ -123,6 +129,7 @@ export const inspectWorld =
   (inputs, models) => {
     const batches: Array<Count & { at: string }> = []
     const reflections: Array<NonNullable<SpatialContents["reflections"]>[number]> = []
+    const ambient: Array<NonNullable<SpatialContents["ambient"]>[number]> = []
     const shapes: Array<ShapeSummary> = []
     const shown = new Map<string, { readonly as: DrawingSummary["as"]; readonly on: Array<string> }>()
     const show = (name: string, role: DrawingSummary["as"], at: string) => {
@@ -174,9 +181,12 @@ export const inspectWorld =
     const main = world.camera.mesh === undefined ? world.camera : importedCamera
     if (main) views.push({ view: M.viewOf(main, 1), excluded: [] })
     const measure: Array<() => void> = []
+    // What a group's things read of the view of the nearest group round them that sees what's
+    // round it: its reflections, and its light from all round.
     interface ReflectionUse {
       readonly held: number
       readonly readsParent: boolean
+      readonly litByParent: boolean
     }
     const visit = (
       things: World["things"],
@@ -188,16 +198,22 @@ export const inspectWorld =
       moving = false,
       inherited?: Group["reflections"],
       local = false,
+      around = false,
     ): ReflectionUse => {
       let held = 0
       let readsParent = false
+      let litByParent = false
       things.forEach((thing, index) => {
         const at = `${path}[${index}]`
         const mode = thing.reflections
         const reflects = typeof mode === "object" ? mode.kind : mode
         const lighting = localLighting(mode, local)
+        const lit = localLighting(thing.ambient, around)
+        // A group that reflects what's round it or is lit by it sees it, for the things inside.
+        const sees = mode === "surroundings" || thing.ambient === "surroundings"
         if ("mesh" in thing) {
           if (visible > 0 && reflects === "sky") reflections.push({ at, reflects, copies: visible, things: 1 })
+          if (visible > 0 && thing.ambient === "sky") ambient.push({ at, from: "sky", copies: visible, things: 1 })
           paints(thing, at, thing.material?.shader)
           for (const [name, surface] of Object.entries(thing.materials ?? {})) {
             const path = `${at}.materials.${name}`
@@ -205,6 +221,9 @@ export const inspectWorld =
             const choice = surface.reflections
             if (visible > 0 && choice === "sky") {
               reflections.push({ at: path, reflects: choice, copies: visible, things: 1 })
+            }
+            if (visible > 0 && surface.ambient === "sky") {
+              ambient.push({ at: path, from: "sky", copies: visible, things: 1 })
             }
           }
           const shape = thing.mesh
@@ -240,18 +259,25 @@ export const inspectWorld =
                 receive: Shadows.receives(thing.shadow),
               })
             }
-            const surfaces = inspectSurfaces(thing, mesh, nodes, at, visible, optics, inherited)
+            const surfaces = inspectSurfaces(thing, mesh, nodes, at, visible, optics, inherited, lit)
             const empty = typeof shape !== "string" && shape.kind === "points" && shape.count === 0
             if (!empty && surfaces?.size !== 0) held++
             let captured = false
-            for (const [surface, lit] of surfaces ?? []) {
+            let litHere = false
+            for (const [surface, shaded] of surfaces ?? []) {
               const here = surface === undefined ? at : at + ".materials." + surface
               const { call, layer, reflection, override } = bindingOf(thing, surface, inherited, here)
-              const source = lit ? reflectionSource(mode, override?.reflections, lighting) : "sky"
+              const source = shaded ? reflectionSource(mode, override?.reflections, lighting) : "sky"
+              const lights = shaded ? reflectionSource(thing.ambient, override?.ambient, lit) : "sky"
               if (!empty && source === "group") readsParent = true
+              if (!empty && lights === "group") litByParent = true
               if (!empty && source === "mesh" && !captured) {
                 reflections.push({ at, reflects: "surroundings", copies: visible, things: 1 })
                 captured = true
+              }
+              if (!empty && lights === "mesh" && !litHere) {
+                ambient.push({ at, from: "surroundings", copies: visible, things: 1 })
+                litHere = true
               }
               const settings = mirrorSettings(reflection)
               if (settings) reflections.push({ at: here, reflects: "mirror", copies: visible, things: 1, ...settings })
@@ -350,6 +376,7 @@ export const inspectWorld =
         // Each active variant may hold a different number of visible objects.
         const template = (children: World["things"], path: string, total: number, active: number, variant?: string) => {
           const before = reflections.length
+          const beforeAmbient = ambient.length
           const nested = visit(
             children,
             path + ".things",
@@ -360,15 +387,22 @@ export const inspectWorld =
             hasTravel,
             mode ?? inherited,
             lighting,
+            lit,
           )
           held += nested.held * active
-          if (mode !== "surroundings" && nested.readsParent) readsParent = true
-          if (
-            visible * active > 0 &&
-            nested.held > 0 &&
-            (reflects === "sky" || (reflects === "surroundings" && nested.readsParent))
-          ) {
-            reflections.splice(before, 0, { at: path, reflects, copies: visible * active, things: nested.held })
+          // The nearest group that sees what's round it serves its things' reflections and light
+          // alike, whichever of the two it says.
+          const opens = sees && (nested.readsParent || nested.litByParent)
+          if (!opens && nested.readsParent) readsParent = true
+          if (!opens && nested.litByParent) litByParent = true
+          const shown = visible * active > 0 && nested.held > 0
+          if (shown && (reflects === "sky" || (opens && nested.readsParent))) {
+            const kind = reflects === "sky" ? "sky" : "surroundings"
+            reflections.splice(before, 0, { at: path, reflects: kind, copies: visible * active, things: nested.held })
+          }
+          if (shown && (thing.ambient === "sky" || (opens && nested.litByParent))) {
+            const from = thing.ambient === "sky" ? "sky" : "surroundings"
+            ambient.splice(beforeAmbient, 0, { at: path, from, copies: visible * active, things: nested.held })
           }
         }
         if ("things" in thing) {
@@ -383,7 +417,7 @@ export const inspectWorld =
           )
         }
       })
-      return { held, readsParent }
+      return { held, readsParent, litByParent }
     }
     const passes: Array<PassSummary> = []
     try {
@@ -485,6 +519,7 @@ export const inspectWorld =
       ...(shaders.length ? { shaders } : {}),
       ...(passes.length ? { passes } : {}),
       ...(reflections.length ? { reflections } : {}),
+      ...(ambient.length ? { ambient } : {}),
       ...(morphs.length === 0 ? {} : { morphs }),
       ...(importedCamera === undefined ? {} : { importedCamera }),
       ...(importedLights === undefined ? {} : { importedLights }),

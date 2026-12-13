@@ -30,8 +30,13 @@ import { besideTag } from "../vocabulary.ts"
 import { captureShader, meshWithMaterials } from "./materials.ts"
 import { WorldResources } from "./resources.ts"
 
-// A group's or a batch's placement, and what its shiny surfaces reflect.
-const Placement = Schema.Struct({ ...placed, reflections: Schema.optionalKey(Space.Reflections) })
+// A group's or a batch's placement, what its shiny surfaces reflect, and where its matte ones'
+// light from all round comes from.
+const Placement = Schema.Struct({
+  ...placed,
+  reflections: Schema.optionalKey(Space.Reflections),
+  ambient: Schema.optionalKey(Space.Ambient),
+})
 const Aim = Schema.Union([
   Schema.Struct({ local: Space.PointLight.fields.position, world: Schema.optionalKey(Schema.Never) }),
   Schema.Struct({ world: Space.PointLight.fields.position, local: Schema.optionalKey(Schema.Never) }),

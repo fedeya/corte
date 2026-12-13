@@ -1016,6 +1016,37 @@ A named surface takes precedence over its mesh, which takes precedence over its 
 
 Each local capture draws six views. A group whose visible surfaces all override its lighting needs no capture of its own. Each view sorts transparent surfaces by their centers. When panes overlap, the combined color uses the nearest visible surface for parallax. At 1080p, a cube with 512 pixels per side uses about 34 MB and took 4 to 5 ms per frame on an M5 Max. A world supports up to 21 simultaneous captures. `corte frame` reports the groups and how many objects each leaves out.
 
+### Light from what's round a thing
+
+A matte surface gets its light from all round from the sky by default. Set `.ambient("surroundings")` on a mesh or group to light it with what's round it as well: a lit red panel beside a white housing tints the face toward it red, as a bounce card does on a set. The panel needn't be in the picture. The tint fades as the panel moves away or turns, and goes when something opaque stands between them or the panel's lamp goes out. What glows lights what's round it too, so a screen's blue falls on the face in front of it.
+
+```ts
+import { Space } from "corte-video"
+
+export const Corner = Space.view({
+  name: "Corner",
+  view: (h) =>
+    h.world
+      .camera({ position: [1.2, 1.5, 3.5], target: [0.5, 0, 0], projection: { kind: "perspective", fov: 40 } })
+      .environment({ light: { direction: [0, 1, 0], color: "#000000", ambient: 0.15 } })
+      .children(
+        h.group.ambient("surroundings").children(h.box.material({ color: "#E0E0E0" })),
+        // The spot lights only the panel; the housing's face toward it shows its red.
+        h.box.position([1.4, -0.3, 0]).rotation([0, 0, 45]).scale([1.2, 0.02, 1.2]).material({ color: "#D02010" }),
+        h.spotLight
+          .position([1.4, 3.2, 0])
+          .target({ world: [1.4, -0.3, 0] })
+          .style({ color: "#FFFFFF", intensity: 3, range: 8, angle: 24, shadow: true }),
+      ),
+})
+```
+
+It replaces light as well as adding it. What's round the housing hides the sky behind it, so the face toward the panel loses as much of the sky's light as the panel covers, and a thing in a dark room gets darker. Ambient occlusion and this hide the same sky once, not twice. The sun and the lamps reach the housing as before.
+
+It sees the world as `"surroundings"` reflections do, and shares that view when a group sets both: from the middle of the group's bounds at each shutter sample, leaving out its own things. A group's own things don't light each other, so keep the panel out of the housing's group, or give each part that should take another's color its own `.ambient("surroundings")`. Inside such a group, a part or a named surface can say `"sky"`. Copies placed by `h.instances` light one another. There's one bounce: in a mirror, and in what a group sees, things are lit by the sky alone.
+
+Each such group draws six small views a frame, 128 pixels a side when nothing reflects its surroundings, and shares the 21 views a world supports with the reflections. On an M5 Max at 1080p it added about 1.5 ms to a frame of the corner above, and up to 5 ms with the housing filling the frame. `corte frame` lists each group and how many things it leaves out. `benchmarks/space-bounce.ts` measures the corner against a reference that integrates the panel's light.
+
 ### Flat mirrors
 
 Use `.reflections("mirror")` for a sharp mirror at full strength. Like `"sky"` and `"surroundings"`, this setting can go on a single object, a group or a set of instances. The camera follows each flat surface at every shutter sample.
