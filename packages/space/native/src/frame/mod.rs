@@ -15,7 +15,7 @@ use crate::api::FrameTexture;
 use crate::gpu::{Gpu, Layouts, MSAA, gpu};
 use crate::layout::{INSTANCE_FLOATS, Instance};
 use crate::store::{Holds, Material, Stage, material, upload_texture_into};
-use crate::targets::{Size, Targets};
+use crate::targets::{LayerSize, Size, Targets};
 use crate::world::World;
 use crate::failure;
 
@@ -354,6 +354,10 @@ impl Stage {
     ) -> Result<A> {
         let gpu = gpu()?;
         let device = &gpu.device;
+        let limit = device.limits().max_texture_dimension_2d;
+        if width.max(height) > limit.min(8192) {
+            return Err(failure(format!("{width}×{height} is wider than the GPU draws")));
+        }
         // Smooth edges, from `MSAA` samples a pixel, or hard ones.
         let samples = if exposures.first().is_some_and(|exposure| exposure.world.antialias) { MSAA } else { 1 };
         let shadow = exposures.iter().filter_map(|exposure| exposure.world.shadow.as_ref().map(|shadow| shadow.size)).max().unwrap_or(1);
@@ -362,7 +366,7 @@ impl Stage {
             .map(|exposure| exposure.world.lights.iter().filter(|lamp| lamp.shadow.is_some()).count() as u32)
             .max()
             .unwrap_or(0);
-        let occlusion = exposures.iter().any(|exposure| exposure.world.occlusion.is_some());
+        let occlusion = exposures.iter().any(|exposure| exposure.world.occlusion.is_some()).then(|| LayerSize::new(width, height, limit));
         let mut size = Size { width, height, samples, shadow, spots, views: 0, depths: 0, occlusion };
         for exposure in exposures {
             let (mut views, mut depths) = (0, 0);
@@ -371,9 +375,6 @@ impl Stage {
             }
             size.views = size.views.max(views);
             size.depths = size.depths.max(depths);
-        }
-        if width > 8192 || height > 8192 {
-            return Err(failure(format!("{width}×{height} is wider than the GPU draws")));
         }
         let mut targets = gpu.targets.take(device, size)?;
         let drawn = self.draw(gpu, &mut targets, exposures, frame_textures, output);

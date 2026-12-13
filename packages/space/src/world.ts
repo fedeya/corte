@@ -455,8 +455,8 @@ export const World = Schema.Struct({
    * from each other, those that cast no shadow too; clear things neither hide it nor lose it, and
    * `unlit` things don't lose it.
    *
-   * It's estimated from what the camera sees and from a tenth of the picture past each side, so
-   * a thing wholly hidden behind another, or farther outside the picture, hides no light.
+   * The camera looks up to a tenth of the picture's longer side past each edge, within the GPU's
+   * texture limit. A thing wholly hidden behind another or outside that area hides no light.
    */
   occlusion: Schema.optionalKey(Schema.Struct({ radius: Positive, strength: Schema.optionalKey(Share) })),
   /** Lamps besides the sun: points and spots, each its own color. */

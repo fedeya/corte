@@ -10,7 +10,7 @@
 @fragment
 fn fs_smooth(@builtin(position) position: vec4<f32>) -> @location(0) vec4<f32> {
   let pixel = vec2<i32>(position.xy);
-  let shift = vec2<i32>(i32(frame.occlusion_margin));
+  let shift = vec2<i32>(frame.occlusion_margin);
   let facing = textureLoad(normal_map, pixel + shift, 0);
   if (facing.w < 0.5) {
     return vec4<f32>(1.0);

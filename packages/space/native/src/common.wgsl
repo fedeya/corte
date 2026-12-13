@@ -58,12 +58,12 @@ struct Frame {
   // How many lights, and how many of them cast shadows.
   lights: f32,
   shadowed_spots: f32,
-  // Occlusion: radius, strength, 1 when on; and in the frame it reads its surfaces over, how many
-  // pixels it goes past the picture on each side.
+  // Pixels past the picture on each axis of the widened frame.
+  occlusion_margin: vec2<f32>,
+  // Occlusion: radius, strength, 1 when on.
   @align(16) occlusion_radius: f32,
   occlusion_strength: f32,
   occlusion_on: f32,
-  occlusion_margin: f32,
   // Focus: distance, blur of what's infinitely far in samples, the widest blur, 1 when on.
   @align(16) focus_distance: f32,
   focus_blur: f32,

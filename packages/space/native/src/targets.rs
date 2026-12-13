@@ -100,8 +100,8 @@ pub(crate) struct Size {
     pub(crate) spots: u32,
     pub(crate) views: u32,
     pub(crate) depths: u32,
-    /// Whether a world drawn on these targets has occlusion, which reads `Layers` of its own.
-    pub(crate) occlusion: bool,
+    /// The padded layers, only when a world drawn on these targets needs occlusion.
+    pub(crate) occlusion: Option<LayerSize>,
 }
 
 impl Size {
@@ -115,9 +115,8 @@ impl Size {
         let spots = u64::from(self.spots) * u64::from(SPOT_SIZE) * u64::from(SPOT_SIZE) * 4;
         // Occlusion's normals, depths and depth buffer round the picture, and what it finds a quarter
         // of the pixels at.
-        let layers = if self.occlusion {
-            let margin = margin(self.width, self.height);
-            u64::from(self.width + 2 * margin) * u64::from(self.height + 2 * margin) * 20 + pixels / 2
+        let layers = if let Some(layer) = self.occlusion {
+            u64::from(layer.width) * u64::from(layer.height) * 20 + u64::from(self.width.div_ceil(2)) * u64::from(self.height.div_ceil(2)) * 2
         } else {
             0
         };
@@ -165,17 +164,28 @@ pub(crate) struct Targets {
 /// Then how open the picture is, found a pixel in each two by two, before it's smoothed to every
 /// pixel.
 pub(crate) struct Layers {
-    pub(crate) margin: u32,
+    pub(crate) margin: [u32; 2],
     pub(crate) normal: wgpu::TextureView,
     pub(crate) depths: wgpu::TextureView,
     pub(crate) depth: wgpu::TextureView,
     pub(crate) raw: wgpu::TextureView,
 }
 
-/// How far past each side of a `width` by `height` picture occlusion looks for what hides the light:
-/// a tenth of its longer side, as far as a thing a typical radius away reaches on the screen.
-pub(crate) fn margin(width: u32, height: u32) -> u32 {
-    width.max(height).div_ceil(10)
+#[derive(PartialEq, Clone, Copy)]
+pub(crate) struct LayerSize {
+    width: u32,
+    height: u32,
+    margin: [u32; 2],
+}
+
+impl LayerSize {
+    /// Look a tenth of the longer side past each edge. Keep the picture at full resolution
+    /// and trim only the margin on an axis that would exceed the GPU's texture limit.
+    pub(crate) fn new(width: u32, height: u32, limit: u32) -> Self {
+        let requested = width.max(height).div_ceil(10);
+        let margin = [width, height].map(|side| requested.min(limit.saturating_sub(side) / 2));
+        Self { width: width + 2 * margin[0], height: height + 2 * margin[1], margin }
+    }
 }
 
 pub(crate) struct Readback {
@@ -186,9 +196,8 @@ pub(crate) struct Readback {
 }
 
 impl Layers {
-    fn new(device: &wgpu::Device, size: Size) -> Self {
-        let margin = margin(size.width, size.height);
-        let (width, height) = (size.width + 2 * margin, size.height + 2 * margin);
+    fn new(device: &wgpu::Device, size: Size, layer: LayerSize) -> Self {
+        let LayerSize { width, height, margin } = layer;
         let sized = |label: &str, (width, height): (u32, u32), format: wgpu::TextureFormat, usage: wgpu::TextureUsages| {
             device
                 .create_texture(&wgpu::TextureDescriptor {
@@ -315,7 +324,7 @@ impl Targets {
             spots: spots.create_view(&wgpu::TextureViewDescriptor { dimension: Some(wgpu::TextureViewDimension::D2Array), ..Default::default() }),
             spot_layers,
             readback: OnceLock::new(),
-            layers: size.occlusion.then(|| Layers::new(device, size)),
+            layers: size.occlusion.map(|layer| Layers::new(device, size, layer)),
         }
     }
 }
@@ -325,7 +334,7 @@ mod tests {
     use super::*;
 
     fn size(width: u32, height: u32) -> Size {
-        Size { width, height, samples: 4, shadow: 1, spots: 0, views: 0, depths: 0, occlusion: false }
+        Size { width, height, samples: 4, shadow: 1, spots: 0, views: 0, depths: 0, occlusion: None }
     }
 
     #[test]
@@ -344,11 +353,29 @@ mod tests {
     #[test]
     fn budgets_occlusion_layers_only_for_worlds_with_occlusion() {
         let plain = size(1280, 720);
-        let occluded = Size { occlusion: true, ..plain };
-        // Its normals, depths and depth buffer over the picture and a tenth round it, at least.
-        assert!(occluded.estimated_bytes() >= plain.estimated_bytes() + 1408 * 848 * 20);
+        let occluded = Size { occlusion: Some(LayerSize::new(plain.width, plain.height, 8192)), ..plain };
+        assert_eq!(occluded.estimated_bytes() - plain.estimated_bytes(), 1536 * 976 * 20 + 640 * 360 * 2);
         // A set made without them is never handed to a world that needs them.
         assert!(plain != occluded);
+    }
+
+    #[test]
+    fn fits_occlusion_layers_to_each_texture_axis_without_cropping_the_picture() {
+        for (width, height, limit, padded, margin) in [
+            (7680, 4320, 8192, [8192, 5856], [256, 768]),
+            (4320, 7680, 8192, [5856, 8192], [768, 256]),
+            (8192, 8192, 8192, [8192, 8192], [0, 0]),
+            (8191, 4321, 8192, [8191, 5961], [0, 820]),
+            (7680, 4320, 16384, [9216, 5856], [768, 768]),
+        ] {
+            let layer = LayerSize::new(width, height, limit);
+            assert_eq!([layer.width, layer.height], padded);
+            assert_eq!(layer.margin, margin);
+            let plain = size(width, height);
+            let occluded = Size { occlusion: Some(layer), ..plain };
+            let raw = u64::from(width.div_ceil(2)) * u64::from(height.div_ceil(2)) * 2;
+            assert_eq!(occluded.estimated_bytes() - plain.estimated_bytes(), u64::from(padded[0]) * u64::from(padded[1]) * 20 + raw);
+        }
     }
 
     #[test]

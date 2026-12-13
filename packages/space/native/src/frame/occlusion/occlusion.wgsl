@@ -47,7 +47,7 @@ fn inside(point: vec3<f32>, before: f32, slack: f32, thin: f32, crossed: ptr<fun
 @fragment
 fn fs_occlusion(@builtin(position) position: vec4<f32>) -> @location(0) vec4<f32> {
   // A pixel in each two by two of the picture's, the top left one, in the wider frame.
-  let here = floor(position.xy) * 2.0 + vec2<f32>(0.5 + frame.occlusion_margin);
+  let here = floor(position.xy) * 2.0 + vec2<f32>(0.5) + frame.occlusion_margin;
   let pixel = vec2<i32>(here);
   let facing = textureLoad(normal_map, pixel, 0);
   if (facing.w < 0.5) {

@@ -298,7 +298,7 @@ impl<'a> Scene<'a> {
     }
 
     /// `view` seen `margin` pixels farther round each side, as occlusion reads it: the same things.
-    pub(super) fn widened(&self, view: &View, margin: u32, targets: &Targets) -> View {
+    pub(super) fn widened(&self, view: &View, margin: [u32; 2], targets: &Targets) -> View {
         let mut wide = self.view(&uniform::widened(&view.uniform, margin), targets);
         wide.mirrored = view.mirrored;
         wide.excluded.clone_from(&view.excluded);
