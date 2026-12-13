@@ -994,6 +994,12 @@ export type Filter = typeof FilterSchema.Type
 export const Layer = Schema.Struct({
   /** How finely the layer is drawn, as a share of the frame's pixels: 1, the default, is as sharp as the frame. */
   resolution: Schema.optional(Unit),
+  /**
+   * Smooth the edges of shapes, strokes and text outlines drawn into this layer (true by default).
+   * For pixel art use `false` with `sampling: "pixelated"`. Nested layers, 3D worlds and pixel sources
+   * draw independently. Opacity, filters and image sampling still apply.
+   */
+  antialias: Schema.optional(Schema.Boolean),
   sampling: Schema.optional(Sampling),
   /** What happens to the layer's pixels once they're drawn, in order. */
   filters: Schema.optional(Schema.Array(Filter)),

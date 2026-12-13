@@ -606,6 +606,7 @@ impl Task for Render {
             metal_driver_key,
         };
         let drawing = Drawing {
+            antialias: true,
             root: &self.root,
             assets: &self.assets,
             layers: &layers,
