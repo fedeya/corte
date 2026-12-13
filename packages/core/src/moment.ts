@@ -12,7 +12,7 @@ import * as Predicate from "effect/Predicate"
 import * as Schema from "effect/Schema"
 import * as SchemaTransformation from "effect/SchemaTransformation"
 import * as Rate from "./time/rate.ts"
-import * as Span_ from "./time/span.ts"
+import * as Span_ from "@corte/runtime/Span"
 import type { FrameRate } from "./time/rate.ts"
 
 // A point in a film, as `DateTime` is a point in real time: a whole number of flicks since the film

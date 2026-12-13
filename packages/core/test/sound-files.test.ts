@@ -1,9 +1,9 @@
 import { describe, expect, expectTypeOf, it } from "@effect/vitest"
-import { Duration, Effect, FileSystem, Path, type Scope } from "effect"
-import { assets, defaultFont } from "../../../examples/hello-video/settings.ts"
+import { Duration, Effect, type Scope } from "effect"
+import { defaultFont } from "../../../examples/hello-video/settings.ts"
 import { Assets, Film, Moment, Sound, Video } from "corte-video"
 import { Foley } from "corte-video/kit"
-import { stereoPcm16 } from "../../../tests/fixtures/wav.ts"
+import { writeWav } from "../../../tests/fixtures/wav.ts"
 import { clipsOf } from "../../../tests/fixtures/mix.ts"
 import { services } from "../../../tests/support.ts"
 
@@ -18,20 +18,6 @@ const header = (bytes: Uint8Array) => {
   const view = new DataView(bytes.buffer, bytes.byteOffset)
   return { channels: view.getUint16(22, true), rate: view.getUint32(24, true) }
 }
-
-/** A stereo WAV at 44.1 kHz, half a second long: left at a half, right at a quarter below. */
-const writeWav = Effect.gen(function* () {
-  const fs = yield* FileSystem.FileSystem
-  const path = yield* Path.Path
-  const directory = yield* fs.makeTempDirectoryScoped({ prefix: "corte-sound-files-" })
-  const samples = 22_050
-  const wav = stereoPcm16(44_100, samples)
-  for (let index = 0; index < samples; index++) wav.write(index, 16_384, -8192)
-  const file = path.join(directory, "hit.wav")
-  yield* fs.writeFileString(path.join(directory, "notes.txt"), "not a sound")
-  yield* fs.writeFile(file, wav.bytes)
-  return { directory, file }
-})
 
 const prepare = (timeline: () => Effect.Effect<void, Film.InvalidValueError, Film.Timeline | Assets.Assets>) =>
   Film.prepare(Film.make({ video, defaultFont, timeline }), undefined)
@@ -171,29 +157,6 @@ describe("Sound files", () => {
       ]) {
         expect((yield* Effect.flip(prepare(play(other)))).message).toContain('Two sound files use "hit"')
       }
-    }).pipe(Effect.scoped, Effect.provide(services)),
-  )
-
-  it.effect("fail to load when one can't be read or decoded, or two share a name", () =>
-    Effect.gen(function* () {
-      const { directory, file } = yield* writeWav
-      const path = yield* Path.Path
-      const load = (sounds: ReadonlyArray<Assets.SoundFile>) =>
-        Effect.flip(Assets.load({ ...assets, sounds }, { fps: 10, width: 40 }))
-      const missing = yield* load([Assets.sound("gone", path.join(directory, "gone.wav"))])
-      expect(missing.reason).toMatchObject({ _tag: "AssetUnreadableError", kind: "sound", asset: "gone" })
-      const notes = path.join(directory, "notes.txt")
-      const text = yield* load([Assets.sound("notes", notes)])
-      expect(text.reason._tag).toBe("NoSoundError")
-      expect(text.message).toBe(`The sound "notes" has no sound FFmpeg can read in it: ${notes}`)
-      const folder = yield* load([Assets.sound("folder", directory)])
-      expect(folder.message).toBe(`The sound "folder" is not a regular file: ${directory}`)
-      const twice = yield* load([Assets.sound("hit", file), Assets.sound("hit", file)])
-      expect(twice.message).toBe(`Two sounds are both named "hit"`)
-      // One file declared twice is one file.
-      const Hit = Assets.sound("hit", file)
-      const loaded = yield* Assets.load({ ...assets, sounds: [Hit, Hit] }, { fps: 10, width: 40 })
-      expect([...loaded.sounds.keys()]).toEqual(["hit"])
     }).pipe(Effect.scoped, Effect.provide(services)),
   )
 

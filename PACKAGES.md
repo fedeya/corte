@@ -6,9 +6,9 @@ chooses how the worker reacts. Those decisions belong in different places.
 
 | Who owns the decision | What to put there | What it can depend on |
 | --- | --- | --- |
-| Runtime | Native addon loading, cache location, trace names, audio codecs, resampling, model downloads and ONNX sessions | Platform and Effect, with no dependency on other corte libraries |
+| Runtime | Native addon loading, FFmpeg processes, time spans, cache location, trace names, audio codecs, resampling, model downloads and ONNX sessions | Platform and Effect, with no dependency on other corte libraries |
 | [Shapes](packages/shapes) | Shared path commands, curve math and mesh constraints | Effect Schema and SVG parsing |
-| [Assets](packages/assets) | File references, font and image preparation, SVG import, providers and catalog generation | Runtime, Effect and format readers |
+| [Assets](packages/assets) | File references, font and image preparation, SVG import, audio and video decoding, providers and catalog generation | Runtime, Effect and format readers |
 | Core | What a shot means, what the renderer can draw or play, and how to prepare and sample it | Runtime, Shapes, Assets contracts and lazy loader, engine code, platform and format adapters |
 | A discipline | A reusable technique, such as solving a chain of joints for a target | Public Core modules and explicit, acyclic dependencies on other disciplines. Geometry also uses Shapes. Speech also uses Runtime. |
 | [Kit](packages/kit) | An editable creative choice, such as a particular walk, radio sound or title reveal | Public Core and discipline modules |
@@ -53,13 +53,13 @@ determines where its lines land. Inspection and drawing use the same layout.
 
 | In [packages/core/src](packages/core/src) | What belongs here |
 | --- | --- |
-| [time](packages/core/src/time) | Frame rates, spans, clocks, beat grids and conversion between moments and frames. |
+| [time](packages/core/src/time) | Frame rates, clocks, beat grids and conversion between moments and frames. |
 | [film](packages/core/src/film) | Running a timeline, placing shots and nests, selecting clips and drawing a cut. |
 | [effect-ui](packages/core/src/effect-ui) | Builders, providers, replay and the adapter that turns a component tree into a scene. |
 | [scene](packages/core/src/scene) | Scene data and operations on paths, paint, instances and deformations. |
 | [text](packages/core/src/text) | Font metrics, glyph shaping and measurement. |
 | [layout](packages/core/src/layout) | Sizing, placement, text lines, camera framing, visibility and inspection of the placed nodes. |
-| [assets](packages/core/src/assets) | Asset binding, font registration, media probing and decoding. A 3D mesh reader lives with the mesh model in Space. |
+| [assets](packages/core/src/assets) | Asset binding, font registration and mapping film time to video frames. A 3D mesh reader lives with the mesh model in Space. |
 | [space](packages/core/src/space) | Meshes, surfaces, posing and the GPU renderer for 3D worlds. |
 | [pixels](packages/core/src/pixels) | Pixel sources, filters, shaders and the workers that draw individual sources. |
 | [audio](packages/core/src/audio) | Translating placements into a soundtrack, mixing, signal processing and listening. |
@@ -148,6 +148,12 @@ import each symbol from the package that implements it.
   and supplies the film's font stack. Skia draws the prepared picture directly.
   The [SVG path parser](packages/shapes/src/svg-path.ts) in Shapes reads path data
   for geometry, independently of image import.
+  Assets owns [sound and video files and their errors](packages/assets/src/media-files.ts).
+  Its [media reader](packages/assets/src/media.ts) probes streams, reads audio samples
+  and decodes textures. The [video decoder](packages/assets/src/video.ts) seeks and
+  caches frames and opens the soundtrack on first use. Core supplies the exact frame
+  rate and turns a film time into a frame index. Space interprets the decoded pixels
+  as a texture or panorama. The CLI reads stream metadata directly from Assets.
   Run `bun run google-fonts` from the root or `packages/assets` to
   [generate](packages/assets/scripts/google-fonts.ts) the
   [typed families](packages/assets/src/google-fonts.ts) and
@@ -191,7 +197,10 @@ import each symbol from the package that implements it.
   [SpeechError](packages/speech/src/error.ts), [wav](packages/speech/src/wav.ts), local
   voices, ElevenLabs, the take cache, transcription and model installation. A direct
   ElevenLabs import can reuse the cache without loading the local model registry.
-- **Runtime** opens the [native addon](packages/runtime/src/native.ts) once per process
+- **Runtime** runs [FFmpeg and ffprobe](packages/runtime/src/ffmpeg.ts) and drains
+  their pipes. Assets chooses what to decode and Core chooses how to encode a movie.
+  [Span parsing](packages/runtime/src/span.ts) gives sound cues and film timelines
+  the same duration syntax. Runtime opens the [native addon](packages/runtime/src/native.ts) once per process
   for Assets, Core, Skia and the CLI. Runtime and the published package declare the
   optional platform binaries. Runtime also shares the [cache location](packages/runtime/src/cache.ts),
   [trace names](packages/runtime/src/measure.ts), [WAV codec](packages/runtime/src/wav.ts)

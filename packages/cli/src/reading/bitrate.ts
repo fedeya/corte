@@ -1,5 +1,5 @@
 import * as Effect from "effect/Effect"
-import * as Metadata from "@corte/core/internal/media"
+import * as Ffmpeg from "@corte/runtime/Ffmpeg"
 import * as Schema from "effect/Schema"
 import * as Native from "@corte/runtime/Native"
 import * as Path from "effect/Path"
@@ -34,10 +34,7 @@ const decodePackets = Schema.decodeUnknownEffect(Schema.fromJsonString(Packets))
  */
 export const frameBytes = (file: string) =>
   Effect.gen(function* () {
-    const json = yield* Metadata.read(file, "packet=pts,size:packet_side_data=side_data_type", [
-      "-select_streams",
-      "v:0",
-    ])
+    const json = yield* Ffmpeg.read(file, "packet=pts,size:packet_side_data=side_data_type", ["-select_streams", "v:0"])
     const { packets } = yield* decodePackets(json)
     if (packets.some((packet) => packet.side_data_list?.some((each) => each.side_data_type === unweighed))) {
       return undefined

@@ -32,7 +32,7 @@ import {
   WrongFrameCountError,
   WrongFrameSizeError,
 } from "./encoding/encode.ts"
-import { FfmpegUnavailableError } from "../assets/ffmpeg.ts"
+import { diagnostics, FfmpegUnavailableError } from "@corte/runtime/Ffmpeg"
 import * as Meter from "../audio/loudness.ts"
 import * as Measure from "@corte/runtime/Measure"
 import { automatic, clearMargin, Concurrency, defaultConcurrency, platformLoudness, select } from "./plan.ts"
@@ -191,19 +191,7 @@ export const write = Effect.fn("Movie.write")(function* <E>({
       const child = yield* spawner
         .spawn(ChildProcess.make(program, args, { stdin, stdout: "ignore", forceKillAfter: "2 seconds" }))
         .pipe(Effect.mapError((cause) => encoderError(new FfmpegUnavailableError({ tool: "ffmpeg", cause }))))
-      const [status, stderr] = yield* Effect.all(
-        [
-          Effect.exit(child.exitCode),
-          child.stderr.pipe(
-            Stream.decodeText(),
-            Stream.runFold(
-              () => "",
-              (tail, part) => (tail + part).slice(-8192),
-            ),
-          ),
-        ],
-        { concurrency: 2 },
-      )
+      const [status, stderr] = yield* Effect.all([Effect.exit(child.exitCode), diagnostics(child)], { concurrency: 2 })
       const stopped = yield* Ref.get(frameFailure)
       if (Option.isSome(stopped)) return yield* Effect.failCause(stopped.value)
       const log = Encoding.logOf(stderr)

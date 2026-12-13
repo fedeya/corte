@@ -1,3 +1,4 @@
+import type { Channels } from "@corte/assets/internal/media-files"
 import * as Duration from "effect/Duration"
 import * as Effect from "effect/Effect"
 import * as MutableHashMap from "effect/MutableHashMap"
@@ -14,7 +15,7 @@ import * as Files from "./assets/files.ts"
 import { sameFile } from "@corte/assets/internal/files"
 import * as Listening from "./audio/listening.ts"
 import { rangeOf, rateOf, type Range, type ExactOptions } from "./film/play-range.ts"
-import * as Span from "./time/span.ts"
+import * as Span from "@corte/runtime/Span"
 import { InvalidValueError, type Role } from "./film/timing.ts"
 import * as Playback from "./audio/playback.ts"
 import * as Routing from "./audio/routing.ts"
@@ -44,12 +45,7 @@ export type Source =
   | { readonly _tag: "Synth"; readonly render: Play; readonly seed: number }
   | { readonly _tag: "Samples"; readonly sampleRate: number; readonly channels: Channels }
 
-/**
- * Samples in hand: one channel, or a left and a right.
- *
- * @category models
- */
-export type Channels = readonly [Float32Array] | readonly [left: Float32Array, right: Float32Array]
+export type { Channels }
 
 /**
  * A sound a film plays: its length, its role in the mix, points by name inside it that a placement

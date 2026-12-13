@@ -1,3 +1,4 @@
+import { Effect, FileSystem, Path } from "effect"
 import { read } from "../../packages/runtime/src/wav.ts"
 
 export const stereoPcm16 = (sampleRate: number, samples: number) => {
@@ -30,3 +31,17 @@ export const wavSeconds = (bytes: Uint8Array): number | undefined => {
   const wav = read(bytes)
   return wav === undefined ? undefined : (wav.channels[0]?.length ?? 0) / wav.sampleRate
 }
+
+/** A stereo WAV at 44.1 kHz, half a second long: left at a half, right at a quarter below. */
+export const writeWav = Effect.gen(function* () {
+  const fs = yield* FileSystem.FileSystem
+  const path = yield* Path.Path
+  const directory = yield* fs.makeTempDirectoryScoped({ prefix: "corte-sound-files-" })
+  const samples = 22_050
+  const wav = stereoPcm16(44_100, samples)
+  for (let index = 0; index < samples; index++) wav.write(index, 16_384, -8192)
+  const file = path.join(directory, "hit.wav")
+  yield* fs.writeFileString(path.join(directory, "notes.txt"), "not a sound")
+  yield* fs.writeFile(file, wav.bytes)
+  return { directory, file }
+})
