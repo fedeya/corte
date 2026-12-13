@@ -1,7 +1,7 @@
 // The points between samples, four to a sample, as BS.1770 finds a true peak: each point between two
 // samples is a sinc of the 32 around it under a Kaiser window, the sound a converter would play there.
 
-const taps = 32
+export const taps = 32
 const bessel = (x: number) => {
   let [sum, term] = [1, 1]
   for (let k = 1; k < 30; k++) {
@@ -61,6 +61,43 @@ const [outer0 = 0, outer1 = 0, outer2 = 0, outer3 = 0] = outer.subarray(near)
 const [inner0 = 0, inner1 = 0, inner2 = 0, inner3 = 0] = inner.subarray(near)
 const [centre0 = 0, centre1 = 0, centre2 = 0, centre3 = 0] = centre.subarray(near)
 const [farQuarter = 1, farMiddle = 1, farThreeQuarters = 1] = far
+
+/** The largest absolute level and its position in quarter samples. Only points
+ * above the largest raw sample can change the result. Keep the first tie. */
+export const peakOf = (channels: ReadonlyArray<Float32Array>) => {
+  let level = 0
+  let at = 0
+  for (const channel of channels) {
+    for (let i = 0; i < channel.length; i++) {
+      const value = Math.abs(channel[i] ?? 0)
+      if (value > level || (value === level && i * 4 < at)) {
+        level = value
+        at = i * 4
+      }
+    }
+  }
+  const floor = level
+  // Bound the padded scratch space even for a whole film. Include the
+  // neighbouring taps at each boundary, visiting each interval just once.
+  if (level > 0) {
+    const block = 16_384
+    for (const channel of channels) {
+      for (let start = 0; start < channel.length; start += block) {
+        const from = Math.max(0, start - before)
+        const end = start + block
+        louder(channel.subarray(from, end + taps - before - 1), floor, (position, value) => {
+          const quarter = 4 * from + position
+          if (quarter < start * 4 || quarter >= end * 4) return
+          if (value > level || (value === level && quarter < at)) {
+            level = value
+            at = quarter
+          }
+        })
+      }
+    }
+  }
+  return { level, at }
+}
 
 /** Largest sum of absolute weights across all interpolation phases. */
 export const peakBound = Math.max(

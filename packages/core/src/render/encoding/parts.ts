@@ -50,7 +50,11 @@ const mix = Effect.fnUntraced(function* <E>(prepared: Film.Prepared<E>, { segmen
   const native = yield* NativeAudio.audio
   const { clips, strips } = clipsOfPrepared(prepared, native?.convolve)
   if (clips.length === 0) return undefined
-  const { audio: channels, measured } = Soundtrack.master({
+  const {
+    audio: channels,
+    measured,
+    trigger,
+  } = Soundtrack.master({
     clips,
     strips,
     loudness,
@@ -58,21 +62,27 @@ const mix = Effect.fnUntraced(function* <E>(prepared: Film.Prepared<E>, { segmen
     convolve: native?.convolve,
     ...windowOf(prepared, segment),
   })
-  return { channels, measured, stereo: native?.stereoPcm16 }
+  return { channels, measured, trigger, stereo: native?.stereoPcm16 }
 })
 
 // Only an explicit WAV export needs a header and a contiguous buffer.
-export const wav = Effect.fnUntraced(function* <E>(prepared: Film.Prepared<E>, options: MixOptions) {
+const soundtrack = Effect.fnUntraced(function* <E>(prepared: Film.Prepared<E>, options: MixOptions) {
   const audio = yield* mix(prepared, options)
-  return audio === undefined ? undefined : pcm16(audio.channels, Soundtrack.sampleRate, audio.stereo)
+  return audio === undefined
+    ? undefined
+    : { bytes: pcm16(audio.channels, Soundtrack.sampleRate, audio.stereo), trigger: audio.trigger }
 })
+
+export const wav = <E>(prepared: Film.Prepared<E>, options: MixOptions) =>
+  Effect.map(soundtrack(prepared, options), (track) => track?.bytes)
 
 export const writeWav = Effect.fnUntraced(function* <E>(
   prepared: Film.Prepared<E>,
   { output, ...options }: MixOptions & { readonly output: string },
 ) {
-  const bytes = yield* wav(prepared, options)
-  if (bytes === undefined) return undefined
+  const track = yield* soundtrack(prepared, options)
+  if (track === undefined) return undefined
+  const { bytes, trigger } = track
   const fs = yield* FileSystem.FileSystem
   yield* Output.publish(output, (temporary) => fs.writeFile(temporary, bytes))
   // Movie.soundtrack only needs to know whether it wrote a file. The CLI also
@@ -81,7 +91,7 @@ export const writeWav = Effect.fnUntraced(function* <E>(
     measure: () => {
       const decoded = read(bytes)
       if (decoded === undefined) throw new Error("Invalid PCM soundtrack")
-      return report(Meter.measure(decoded.channels), options)
+      return report(Meter.measure(decoded.channels), { ...options, trigger })
     },
   }
 })
@@ -93,7 +103,11 @@ const targetOf = ({
   target,
   attenuationDb,
   before,
+  trigger,
+  encodedAt,
 }: {
+  readonly trigger: Soundtrack.Stems["trigger"]
+  readonly encodedAt: number | undefined
   readonly measured: number | null
   readonly target: number
   readonly attenuationDb: number
@@ -107,32 +121,36 @@ const targetOf = ({
     `The track is ${Math.abs(target - measured).toFixed(1)} LU ${measured < target ? "below" : "above"} the target of ${target} LUFS.`,
   ]
   if (Number.isFinite(before) && before < target && Meter.missed(before, target)) {
+    if (trigger !== undefined) reasons.push(Soundtrack.peakMessage(trigger))
     reasons.push(
       `The mix reached ${before.toFixed(1)} LUFS with at most ${Meter.squashing} dB of extra limiting allowed.`,
     )
   }
   if (attenuationDb > 0) {
+    if (encodedAt !== undefined) reasons.push(`The first encode peaked at ${encodedAt.toFixed(3)} s.`)
     reasons.push(
       `Corte lowered the gain by ${attenuationDb.toFixed(1)} dB to keep the encoded peak at or below ${Meter.peakLimit} dBTP.`,
     )
   }
   if (reasons.length === 1) reasons.push("Encoding and the loudness gate can change which passages count.")
-  reasons.push(
-    measured < target
-      ? "Turn the loudest sounds down before raising the mix."
-      : "Check the levels of the louder passages.",
-  )
   return { loudness: target, warning: reasons.join(" ") }
 }
 
 export const report = (
-  { loudness, truePeak }: ReturnType<typeof Meter.measure>,
+  { loudness, truePeak }: Pick<ReturnType<typeof Meter.measure>, "loudness" | "truePeak">,
   {
     segment,
     loudness: requested,
     attenuationDb = 0,
     before = loudness,
-  }: MixOptions & { readonly attenuationDb?: number; readonly before?: number | undefined },
+    trigger,
+    encodedAt,
+  }: MixOptions & {
+    readonly attenuationDb?: number
+    readonly before?: number | undefined
+    readonly trigger?: Soundtrack.Stems["trigger"]
+    readonly encodedAt?: number | undefined
+  },
 ): Audio => {
   const measured = Number.isFinite(loudness) ? loudness : null
   return {
@@ -140,7 +158,7 @@ export const report = (
     truePeak: Number.isFinite(truePeak) ? truePeak : null,
     attenuationDb,
     ...(segment === undefined && requested !== undefined
-      ? { target: targetOf({ measured, target: requested, attenuationDb, before }) }
+      ? { target: targetOf({ measured, target: requested, attenuationDb, before, trigger, encodedAt }) }
       : {}),
   }
 }
@@ -196,6 +214,7 @@ export const start = Effect.fnUntraced(function* <E>(
   // different amount at a lower gain, so verify every pass before publishing.
   const encode = Effect.gen(function* () {
     let attenuationDb = 0
+    let encodedAt: number | undefined
     for (let attempt = 0; ; attempt++) {
       const input = Stream.fromIteratorSucceed(samples16(audio.channels, audio.stereo), 1)
       yield* run(
@@ -229,8 +248,18 @@ export const start = Effect.fnUntraced(function* <E>(
       )
       const levels = Meter.measure(decoded)
       if (levels.truePeak <= Meter.peakLimit) {
-        return { file, audio: report(levels, { ...options, attenuationDb, before: audio.measured }) }
+        return {
+          file,
+          audio: report(levels, {
+            ...options,
+            attenuationDb,
+            before: audio.measured,
+            trigger: audio.trigger,
+            encodedAt,
+          }),
+        }
       }
+      encodedAt ??= levels.peakSeconds
       if (attempt >= 3) {
         return yield* encoderError(
           new FfmpegFailedError({

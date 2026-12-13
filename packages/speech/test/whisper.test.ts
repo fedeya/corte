@@ -4,6 +4,7 @@ import { defaultFont } from "../../../examples/hello-video/settings.ts"
 import { Film, Movie, Sound, Speech, Video } from "corte-video"
 import { prepare } from "corte-video/Film"
 import { services } from "../../../tests/support.ts"
+import { resample } from "../src/whisper.ts"
 import * as SpeechInstall from "../src/install.ts"
 
 const format = { width: 32, height: 16, fps: 10 }
@@ -12,6 +13,18 @@ const tone = (hertz: number, amplitude: number, seconds: number) =>
     { length: Math.round(48_000 * seconds) },
     (_, index) => amplitude * Math.sin((2 * Math.PI * hertz * index) / 48_000),
   )
+
+it("keeps Whisper in time at 16 kHz and rejects frequencies above its Nyquist limit", () => {
+  const original = tone(440, 0.5, 1).subarray(0, 16_000)
+  expect(resample(original, 16_000)).toBe(original)
+  const down = resample(tone(12_000, 1, 1), 48_000)
+  expect(down.length).toBe(16_000)
+  expect(down.subarray(100, -100).every((sample) => Math.abs(sample) < 0.001)).toBe(true)
+  const up = resample(Float32Array.of(0, 0.5, 1, 0.5, 0), 8000)
+  expect(up.length).toBe(10)
+  expect(up[4]).toBeCloseTo(1, 4)
+  expect(resample(new Float32Array(44_102), 44_100).length).toBe(16_001)
+})
 
 const Black = Video.view({ name: "Black", view: (h) => h.group() })
 
