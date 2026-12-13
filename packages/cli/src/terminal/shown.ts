@@ -205,13 +205,15 @@ export const Listen = Schema.TaggedStruct("Listen", {
   lines: Schema.Array(
     Schema.Struct({
       startFrame: Schema.Int,
-      margin: Decibels,
+      margin: Schema.Union([Decibels, Schema.Literals(["shared", "silent mix", "below gate"])]),
+      stage: Schema.optional(Schema.String),
       who: Schema.String,
       text: Schema.String,
       understood: Schema.optional(Schema.Finite),
       heard: Schema.optional(Schema.String),
     }),
   ),
+  sounds: Schema.optional(Schema.Array(Schema.String)),
   /** What the film listens to with `Mix.listen`: how loud each runs, in dBFS, and its onsets' frames. */
   listened: Schema.Array(
     Schema.Struct({

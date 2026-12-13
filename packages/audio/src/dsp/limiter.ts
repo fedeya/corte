@@ -94,9 +94,12 @@ export const limiting = (
     channels,
     length,
     watch = { from: 0, to: length },
+    gains: history,
   }: {
     readonly channels: number
     readonly length: number
+    /** Optional gain history relative to the watched samples, for playback metering. */
+    readonly gains?: Float32Array | undefined
     readonly watch?: { readonly from: number; readonly to: number } | undefined
   },
   emit: (out: Channels, at: number, count: number) => void,
@@ -213,6 +216,7 @@ export const limiting = (
       // The running sum drifts by rounding, so when nothing in the window is down it is zero again.
       if (reducing === 0) reduction = 0
       const gain = reducing === 0 ? 1 : 1 - reduction / ahead
+      if (history !== undefined && index >= watch.from && index < watch.to) history[index - watch.from] = gain
       if (index >= watch.from && index < watch.to && gain < deepest) {
         deepest = gain
         deepestAt = trigger

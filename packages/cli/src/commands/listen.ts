@@ -21,6 +21,32 @@ import { megabytes } from "./install.ts"
 // The onsets a line of text lists before it counts the rest; --json has them all.
 const onsetsShown = 16
 
+const voiceLevel = (balance: Movie.Balance) => {
+  switch (balance._tag) {
+    case "Measured":
+      return { margin: measured(balance.margin) }
+    case "Silent":
+      return { margin: "silent mix" as const }
+    case "BelowGate":
+      return { margin: "below gate" as const }
+    case "Shared":
+      return { margin: "shared" as const, stage: balance.stage }
+  }
+}
+
+const label = (balance: Movie.Balance) => {
+  switch (balance._tag) {
+    case "Shared":
+      return `shared (${balance.stage})`
+    case "Silent":
+      return "silent mix"
+    case "BelowGate":
+      return "below gate"
+    case "Measured":
+      return voiceMargin(balance.margin)
+  }
+}
+
 // The words too, when a model that hears is installed.
 const hearer = Effect.gen(function* () {
   const json = yield* Json
@@ -138,8 +164,13 @@ export const listen = Command.make(
         }),
       )
       const { fps } = prepared.video
+      const sounds = heard.sounds.map(({ startFrame, endFrame, name, role, balance }) => {
+        const level = balance._tag === "Measured" ? `${decibels(balance.level)} LUFS · ` : ""
+        return `[${startFrame}, ${endFrame})  ${role} · ${name}  ${level}${label(balance)}`
+      })
       const card = Effect.succeed<Cards.Shown>({
         _tag: "Listen",
+        sounds,
         file,
         loudness: measured(heard.loudness),
         truePeak: measured(heard.truePeak),
@@ -160,14 +191,14 @@ export const listen = Command.make(
           line._tag === "Recording"
             ? {
                 startFrame: line.startFrame,
-                margin: measured(line.margin),
+                ...voiceLevel(line.balance),
                 who: "",
                 text: `(recording ${line.name})`,
                 ...(line.transcript === undefined ? {} : { heard: line.transcript }),
               }
             : {
                 startFrame: line.startFrame,
-                margin: measured(line.margin),
+                ...voiceLevel(line.balance),
                 who: line.speaker === undefined ? "" : `${line.speaker}: `,
                 text: line.text,
                 ...(line.understood === undefined ? {} : { understood: line.understood }),
@@ -180,11 +211,11 @@ export const listen = Command.make(
         [
           `${decibels(heard.loudness)} LUFS · true peak ${decibels(heard.truePeak)} dBTP · ${Option.isSome(loudness) ? `whole film target ${loudness.value} LUFS` : `platforms play at about ${MovieInternal.platformLoudness}`}`,
           ...(heard.lines.length > 0
-            ? [`\nVoices, in dB over what plays under them${transcribe === undefined ? "" : ", and what was heard"}`]
+            ? [`\nVoices, in dB over everything else${transcribe === undefined ? "" : ", and what was heard"}`]
             : []),
           ...heard.lines.map((line) => {
             const range = `[${line.startFrame}, ${line.endFrame})`.padEnd(14)
-            const margin = voiceMargin(line.margin).padStart(12)
+            const margin = label(line.balance).padStart(12)
             if (line._tag === "Recording") {
               // Its words aren't known: what was heard is all there is to read.
               const heardAs = line.transcript === undefined ? "" : `  → "${line.transcript}"`
@@ -196,6 +227,7 @@ export const listen = Command.make(
               line.transcript !== undefined && (line.understood ?? 1) < 1 ? `  → "${line.transcript}"` : ""
             return `${range} ${margin}${mark}  ${who}${line.text.replaceAll("\n", " / ")}${misheard}`
           }),
+          ...(sounds.length > 0 ? ["\nSounds, in LUFS and dB over everything else", ...sounds] : []),
           ...(heard.listened.length > 0
             ? [
                 "\nWhat the film listens to, in dBFS (its quiet and loud where it's heard: 10th and 90th percentile), and its onsets' frames",
@@ -224,7 +256,7 @@ export const listen = Command.make(
   ),
 ).pipe(
   Command.withDescription(
-    "Listen to the mix: its loudness, how far each voice stands over the music, what the film listens to with Mix.listen, and, with a model that hears, the words. Given a rendered video, its loudness, true peak and the words heard, phrase by phrase",
+    "Listen to the mix: its loudness, each playback against everything else, what the film listens to with Mix.listen, and, with a model that hears, the words. Given a rendered video, its loudness, true peak and the words heard, phrase by phrase",
   ),
   Command.withExamples([
     { command: "corte listen Film.ts", description: "The film's mix, line by line" },

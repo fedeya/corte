@@ -46,32 +46,37 @@ export const listen = <M>(h: Tui.H<M>, facts: Listen, width: number) => {
       ? []
       : [
           Tui.blank(h),
-          Tui.line(h).children(Tui.dim(h, "voices, in dB over what plays under them")),
+          Tui.line(h).children(Tui.dim(h, "voices, in dB over everything else")),
           ...facts.lines.flatMap((each) => {
-            const margin = level(each.margin)
-            const clear = margin >= facts.clear
+            const margin =
+              each.margin === "shared" || each.margin === "silent mix" || each.margin === "below gate"
+                ? undefined
+                : level(each.margin)
+            const clear = margin !== undefined && margin >= facts.clear
             const mark =
-              each.understood === undefined
-                ? clear
-                  ? done(h)
-                  : warn(h)
-                : each.understood >= 0.75 && clear
-                  ? done(h)
-                  : wrong(h)
+              each.margin === "shared"
+                ? Tui.dim(h, "·")
+                : each.understood === undefined
+                  ? clear
+                    ? done(h)
+                    : warn(h)
+                  : each.understood >= 0.75 && clear
+                    ? done(h)
+                    : wrong(h)
             // What's said, and what was heard instead, wrap under the meter's end.
-            const label = voiceMargin(margin)
+            const label = margin === undefined ? String(each.margin) : voiceMargin(margin)
             const indent = 11 + 1 + voice + 1 + 8 + 3
             const lead = [
               Tui.dim(h, Screen.timecode(each.startFrame, facts.fps)),
               " ",
-              ...(Number.isFinite(margin)
+              ...(margin !== undefined && Number.isFinite(margin)
                 ? [...Tui.meter(h, margin, 0, 24, facts.clear, voice), " ", Tui.value(h, label.padStart(8))]
                 : [Tui.value(h, label.padStart(voice + 1 + 8))]),
               " ",
               mark,
               " ",
             ]
-            const said = `${each.who}${each.text.replaceAll("\n", " / ")}`
+            const said = `${each.stage === undefined ? "" : `(${each.stage}) `}${each.who}${each.text.replaceAll("\n", " / ")}`
             const heard = each.heard === undefined ? undefined : `heard “${each.heard}”`
             const together =
               Screen.characters(heard === undefined ? said : `${said}  ${heard}`).length <= width - indent
@@ -91,6 +96,13 @@ export const listen = <M>(h: Tui.H<M>, facts: Listen, width: number) => {
                 : Tui.wrapped(h, width, [" ".repeat(indent)], indent, heard, (row) => Tui.fg(h, palette.rec, row))),
             ]
           }),
+        ]),
+    ...(facts.sounds === undefined || facts.sounds.length === 0
+      ? []
+      : [
+          Tui.blank(h),
+          Tui.line(h).children(Tui.dim(h, "sounds, LUFS and dB over the rest")),
+          ...facts.sounds.flatMap((sound) => Tui.wrapped(h, width, ["  "], 2, sound, (row) => Tui.value(h, row))),
         ]),
     ...(facts.phrases === undefined
       ? []

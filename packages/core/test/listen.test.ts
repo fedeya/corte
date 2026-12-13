@@ -106,9 +106,9 @@ it.effect("keeps the warning when the background crosses the programme gate unde
       ).pipe(Film.provide(Soft.toLayer(saying(tone(1000, 0.00056, 1)))))
       const heard = yield* Movie.listen(yield* prepare(film, undefined))
       // A mono sine measures about 3 LU below its peak. The two beds straddle −70 LUFS.
-      expect(heard.lines[0]?.under).toBeCloseTo(level - 3, 1)
-      expect(heard.lines[0]?.margin).toBeCloseTo(-68.02 - (level - 3), 1)
-      expect(heard.warnings).toContainEqual({ frame: 0, message: expect.stringContaining('("Quiet.") stands only') })
+      expect(heard.lines[0]?.dialogue.under).toBeCloseTo(level - 3, 1)
+      expect(heard.lines[0]?.dialogue.margin).toBeCloseTo(-68.02 - (level - 3), 1)
+      expect(heard.warnings).toContainEqual({ frame: 0, message: expect.stringContaining('("Quiet.") is only') })
     }
   }).pipe(Effect.provide(services)),
 )
@@ -124,8 +124,12 @@ it.effect("distinguishes a trace of background from a missing voice", () =>
       }),
     ).pipe(Film.provide([Loud.toLayer(saying(tone(1000, 0.1, 1))), Soft.toLayer(saying(tone(1000, 0, 1)))]))
     const heard = yield* Movie.listen(yield* prepare(film, undefined))
-    expect(heard.lines[0]?.margin).toBeCloseTo(20 * Math.log10(0.1 / 5e-14), 1)
-    expect(heard.lines[1]).toMatchObject({ voice: -Infinity, margin: -Infinity })
+    expect(heard.lines[0]?.dialogue.margin).toBeCloseTo(20 * Math.log10(0.1 / 5e-14), 1)
+    expect(measured(heard.lines[0]?.balance).margin).toBeCloseTo(20 * Math.log10(0.1 / 5e-14), 1)
+    expect(heard.lines[1]).toMatchObject({
+      balance: { _tag: "BelowGate" },
+      dialogue: { voice: -Infinity, margin: -Infinity },
+    })
     expect(heard.warnings.filter(({ message }) => message.includes("too quiet"))).toEqual([
       { frame: 20, message: expect.stringContaining("Missing.") },
     ])
@@ -152,10 +156,10 @@ it.effect("says how far each line stands over what's under it, and warns when it
     expect(first?.startFrame).toBe(5)
     expect(first?.endFrame).toBe(15)
     expect(first).toMatchObject({ _tag: "Line", speaker: "A" })
-    expect(first?.margin).toBeCloseTo(12, 0)
-    expect(second?.margin).toBeCloseTo(-1.9, 0)
+    expect(first?.dialogue.margin).toBeCloseTo(12, 0)
+    expect(second?.dialogue.margin).toBeCloseTo(-1.9, 0)
     expect(heard.warnings.map(({ frame, message }) => `${frame} ${message}`)).toContain(
-      '25 ("Buried.") stands only -1.9 dB over what plays under it: it may be hard to make out',
+      '25 ("Buried.") is 1.9 dB below the rest of the mix and may be hard to make out',
     )
     // Line times are relative to a selection, warnings locate the problem in the film.
     const late = yield* Movie.listen(prepared, { span: { startFrame: 20, durationInFrames: 20 } })
@@ -312,7 +316,7 @@ it.effect("measures a recording played as dialogue, and doesn't hold a stopped o
     expect(recording).toEqual(
       expect.objectContaining({ _tag: "Recording", startFrame: 0, endFrame: 10, transcript: "Wow." }),
     )
-    expect(recording?.margin).toBeGreaterThan(10)
+    expect(recording?.dialogue.margin).toBeGreaterThan(10)
     expect(heard.lines.some((line) => line._tag === "Recording" && line.name === "tail")).toBe(false)
     // Each line heard wrong, none warned about.
     expect(heard.lines.flatMap((line) => (line._tag === "Line" ? [line.understood] : []))).toEqual([0, 0, 0.5])
@@ -361,10 +365,10 @@ it.effect("holds lines said back to back, or over a recording, to their text, an
     const transcriber = yield* Speech.Transcriber
     const heard = yield* Movie.listen(prepared, { transcribe: transcriber.transcribe })
     const interview = heard.lines.find((line) => line._tag === "Recording" && line.name === "interview")
-    expect(interview?.margin).toBeLessThan(clearMargin)
+    expect(interview?.dialogue.margin).toBeLessThan(clearMargin)
     expect(heard.warnings.map(({ message }) => message)).toEqual(
       expect.arrayContaining([
-        expect.stringContaining('The recording "interview" stands only'),
+        expect.stringContaining('The recording "interview" is '),
         expect.stringContaining('("Over the interview.") is heard as "Wow."'),
         expect.stringContaining('("One.") is heard as "Wow."'),
         expect.stringContaining('("Two.") is heard as "Wow."'),
@@ -449,10 +453,11 @@ it.effect("measures and transcribes adjacent dialogue by sample even when both t
           return Effect.succeed(["quiet", "loud"])
         },
       })
-      expect(heard.lines[0]?.margin).toBeCloseTo(-20, 0)
+      expect(heard.lines[0]?.dialogue.margin).toBeCloseTo(-20, 0)
+      expect(measured(heard.lines[0]?.balance).margin).toBeCloseTo(-20, 0)
       expect(heard.lines[0]?.window.end).toEqual(heard.lines[1]?.window.start)
       expect(heard.lines[0]?.window.end).toEqual(Moment.makeUnsafe("150 millis"))
-      margins.push(heard.lines.map(({ margin }) => margin))
+      margins.push(heard.lines.map(({ dialogue }) => dialogue.margin))
     }
     expect(margins[0]).toEqual(margins[1])
   }).pipe(Effect.provide(services)),
@@ -479,7 +484,7 @@ it.effect("skips a silent master interval and keeps later transcripts aligned wh
         return Effect.succeed(["  ", "Two."])
       },
     })
-    expect(heard.lines[0]).toMatchObject({ voice: -Infinity, margin: -Infinity })
+    expect(heard.lines[0]).toMatchObject({ dialogue: { voice: -Infinity, margin: -Infinity } })
     expect(heard.lines.map(({ transcript }) => transcript)).toEqual([undefined, undefined, "Two."])
     expect(heard.lines.map(({ recognition }) => recognition)).toEqual(["silent", "noWords", "recognized"])
     expect(heard.lines[1]).not.toHaveProperty("understood")
@@ -597,8 +602,159 @@ it.effect("checks a scheduled nest without claiming its gated dialogue reached t
       const heard = yield* Movie.listen(prepared, {
         transcribe: () => Effect.die("silent interval sent for transcription"),
       })
-      expect(heard.lines).toMatchObject([{ recognition: "silent", voice: -Infinity, margin: -Infinity }])
+      expect(heard.lines).toMatchObject([
+        { recognition: "silent", balance: { _tag: "Silent" }, dialogue: { voice: -Infinity, margin: -Infinity } },
+      ])
       expect(heard.truePeak).toBe(-Infinity)
     }
+  }).pipe(Effect.provide(services)),
+)
+
+const measured = (balance: Movie.Balance | undefined) => {
+  if (balance?._tag !== "Measured") throw new Error(`Expected playback levels, got ${balance?._tag}`)
+  return balance
+}
+
+const note = (name: string, role: Mix.Role, amplitude = 0.1) =>
+  Sound.fromSamples(name, { role, sampleRate: 48_000, channels: [tone(1000, amplitude, 1)] })
+
+it.effect("compares each overlapping playback against the signed sum of all the others", () =>
+  Effect.gen(function* () {
+    const take = note("same take", "dialogue")
+    const group = Mix.group("booth", { role: "dialogue", gain: 0.5 })
+    const film = movie(
+      Effect.gen(function* () {
+        yield* at(1)
+        yield* Sound.play(take, { through: group, gain: 0.01 })
+        yield* Sound.play(take, { through: group })
+        yield* Sound.play(note("click", "effects", 0.01))
+        yield* Sound.play(note("return", "ambience", -0.01))
+      }),
+    )
+    const heard = yield* Movie.listen(yield* prepare(film, undefined), {
+      span: { startFrame: 10, durationInFrames: 5 },
+    })
+    const [quiet, loud] = heard.lines
+    expect(heard.selectionStart).toBe(10)
+    expect(quiet?.dialogue.margin).toBe(Infinity)
+    expect(loud?.dialogue).toEqual(quiet?.dialogue)
+    expect(measured(quiet?.balance).margin).toBeCloseTo(-40, 2)
+    expect(measured(loud?.balance).margin).toBeCloseTo(40, 2)
+    expect(heard.sounds.map(({ role }) => role)).toEqual(["effects", "ambience"])
+    expect(measured(heard.sounds[0]?.balance).margin).toBeCloseTo(20 * Math.log10(0.01 / 0.0405), 2)
+    expect(heard.warnings.filter(({ message }) => message.includes("same take"))).toEqual([
+      { frame: 10, message: expect.stringContaining("40.0 dB below") },
+    ])
+  }).pipe(Effect.provide(services)),
+)
+
+it.effect("uses the envelope driven by the other role even when measuring the ducked music", () =>
+  Effect.gen(function* () {
+    const film = movie(
+      Effect.gen(function* () {
+        yield* Mix.insertScoped("music", Mix.compress({ sidechain: "dialogue", threshold: -40, ratio: 5 }))
+        yield* Sound.play(note("voice", "dialogue"))
+        yield* Sound.play(note("bed", "music"))
+      }),
+    )
+    const heard = yield* Movie.listen(yield* prepare(film, undefined), { span: { startFrame: 4, durationInFrames: 5 } })
+    const voice = measured(heard.lines[0]?.balance)
+    const music = measured(heard.sounds[0]?.balance)
+    expect(voice.margin).toBeGreaterThan(10)
+    expect(music.level).toBeCloseTo(heard.lines[0]?.dialogue.under ?? Number.NaN, 2)
+    expect(music.margin).toBeCloseTo(-voice.margin, 3)
+  }).pipe(Effect.provide(services)),
+)
+
+it.effect("keeps the real limiter reduction on an individual playback, including in a late selection", () =>
+  Effect.gen(function* () {
+    const prepared = yield* prepare(
+      movie(
+        Effect.gen(function* () {
+          yield* at(1)
+          yield* Sound.play(note("hot", "effects", 4))
+        }),
+      ),
+      undefined,
+    )
+    const whole = yield* Movie.listen(prepared)
+    const cut = yield* Movie.listen(prepared, { span: { startFrame: 13, durationInFrames: 5 } })
+    for (const result of [whole, cut]) {
+      const level = measured(result.sounds[0]?.balance)
+      expect(level.margin).toBe(Infinity)
+      expect(level.level).toBeCloseTo(-1.5, 0)
+    }
+  }).pipe(Effect.provide(services)),
+)
+
+it.effect("names shared processing without assigning a group's level to each voice", () =>
+  Effect.gen(function* () {
+    for (const stage of ["master", "dialogue", "booth"] as const) {
+      const film = movie(
+        Effect.gen(function* () {
+          const filter = Mix.loudness(-20)
+          const through = Mix.group("booth", { role: "dialogue", filters: stage === "booth" ? [filter] : [] })
+          if (stage !== "booth") yield* Mix.insertScoped(stage, filter)
+          yield* Sound.play(note("A", "dialogue"), { through })
+          yield* Sound.play(note("B", "dialogue"), { through })
+        }),
+      )
+      const heard = yield* Movie.listen(yield* prepare(film, undefined))
+      expect(heard.lines.map(({ balance }) => balance)).toEqual(
+        Array(2).fill({ _tag: "Shared", stage: stage === "booth" ? "group booth" : stage }),
+      )
+      expect(heard.warnings.some(({ message }) => message.includes("recording"))).toBe(false)
+    }
+  }).pipe(Effect.provide(services)),
+)
+
+it.effect("follows two voices through the same nested stem at a different rate", () =>
+  Effect.gen(function* () {
+    const film = Film.make({
+      video: format,
+      timeline: () =>
+        Effect.gen(function* () {
+          const scene = yield* Film.nest(
+            "scene",
+            Film.shot(
+              Black,
+              Effect.gen(function* () {
+                yield* Sound.play(note("quiet", "dialogue", 0.01))
+                yield* Sound.play(note("loud", "dialogue"))
+                yield* Effect.sleep("1 second")
+              }),
+            ),
+            { size: format },
+          )
+          yield* Film.shot(
+            Black,
+            Effect.gen(function* () {
+              yield* Footage.play(scene, { rate: 2 })
+              yield* Effect.sleep("1 second")
+            }),
+          )
+        }),
+    })
+    const heard = yield* Movie.listen(yield* prepare(film, undefined))
+    expect(measured(heard.lines[0]?.balance).margin).toBeCloseTo(-20, 2)
+    expect(measured(heard.lines[1]?.balance).margin).toBeCloseTo(20, 2)
+    expect(heard.lines[0]?.endFrame).toBe(5)
+  }).pipe(Effect.provide(services)),
+)
+
+it.effect("measures a return fed by one playback even when another plays on that strip later", () =>
+  Effect.gen(function* () {
+    const film = movie(
+      Effect.gen(function* () {
+        yield* Sound.play(note("first", "dialogue"))
+        yield* Effect.sleep("1 second").pipe(Mix.insert("master", Mix.loudness(-30)))
+        yield* Sound.play(note("next", "dialogue"))
+      }),
+    )
+    const heard = yield* Movie.listen(yield* prepare(film, undefined))
+    const first = measured(heard.lines[0]?.balance)
+    expect(first.level).toBeCloseTo(-30, 0)
+    expect(first.margin).toBe(Infinity)
+    expect(measured(heard.lines[1]?.balance).level).toBeCloseTo(-23, 0)
   }).pipe(Effect.provide(services)),
 )

@@ -88,6 +88,12 @@ export const metering = () => {
   const states: Array<{ readonly weigh: ReturnType<typeof weighting>; readonly sums: Array<number> }> = []
   let total = 0
   const energy = (at: number) => states.reduce((sum, state) => sum + (state.sums[at] ?? 0), 0)
+  const windows = () =>
+    blocks(0, total, (start, end) => {
+      let sum = 0
+      for (let at = start / hop; at * hop < end; at++) sum += energy(at)
+      return sum / (end - start)
+    })
   return {
     push: (channels: ReadonlyArray<Float32Array>, count: number) => {
       for (const [channel, samples] of channels.entries()) {
@@ -110,14 +116,8 @@ export const metering = () => {
     },
     /** Mean square every 100 ms, padding a final partial interval with silence. */
     powers: () => Float64Array.from({ length: Math.ceil(total / hop) }, (_, at) => energy(at) / hop),
-    integrated: () =>
-      gated(
-        blocks(0, total, (start, end) => {
-          let sum = 0
-          for (let at = start / hop; at * hop < end; at++) sum += energy(at)
-          return sum / (end - start)
-        }),
-      ),
+    windows,
+    integrated: () => gated(windows()),
   }
 }
 
@@ -151,8 +151,11 @@ export const over = (
 ) => {
   const powers = (channels: ReadonlyArray<Float32Array>) =>
     blocks(from, to, (start, end) => power(channels, start, end))
-  const spoken = powers(voice)
-  const rest = powers(under)
+  return overWindows(powers(voice), powers(under))
+}
+
+/** Compare 400 ms windows from two streaming meters, gating both on the first signal. */
+export const overWindows = (spoken: ReadonlyArray<number>, rest: ReadonlyArray<number>) => {
   const loudest = lufs(spoken.reduce((maximum, value) => Math.max(maximum, value), 0))
   const active = spoken.flatMap((value, index) => (lufs(value) > Math.max(range.minimum, loudest - 15) ? [index] : []))
   const mean = (values: ReadonlyArray<number>) =>

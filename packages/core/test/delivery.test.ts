@@ -355,8 +355,8 @@ it.effect("turns the voices and what's under them alike: a line stands as far ov
     const delivered = yield* Movie.listen(prepared, { loudness: mixed.loudness + 6 })
     const [line] = mixed.lines
     const [same] = delivered.lines
-    expect(same?.margin).toBeCloseTo(line?.margin ?? Number.NaN, 1)
-    expect((same?.voice ?? 0) - (line?.voice ?? 0)).toBeCloseTo(6, 1)
+    expect(same?.dialogue.margin).toBeCloseTo(line?.dialogue.margin ?? Number.NaN, 1)
+    expect((same?.dialogue.voice ?? 0) - (line?.dialogue.voice ?? 0)).toBeCloseTo(6, 1)
   }).pipe(Effect.provide(services)),
 )
 
