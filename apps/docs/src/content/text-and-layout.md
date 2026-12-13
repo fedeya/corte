@@ -84,7 +84,7 @@ export const Headline = Video.view({
 ## Moving letters and words
 
 Kit's [Typography recipes](https://github.com/fedeya/corte/blob/main/packages/kit/src/typography.ts) return labels.
-Place and style them like `h.label`. Here the last word starts to rise one second in, however many words you write.
+Place and style them like `h.label`. Here the first word starts immediately. The rest share one second, however many you write.
 
 ```ts
 import { Duration } from "effect"
@@ -102,7 +102,7 @@ export const Opening = Video.view({
 })
 ```
 
-For a steady rhythm use `stagger: "150 millis"` in place of `at`. Give `Rise` a [layout](#text-as-a-layout) and `by: "line"` to follow the actual line breaks, or `by: "cluster"` to keep a ligature together.
+For a steady rhythm use `stagger: "150 millis"` or `stagger: "2 frames"` in place of `at`. Give `Rise` a [layout](#text-as-a-layout) and `by: "line"` to follow the actual line breaks, or `by: "cluster"` to keep a ligature together.
 `Typography.Typewriter` reveals a string one grapheme at a time, or a layout one cluster at a time.
 When timing comes from the film, pass `cues` with each piece of text and its `start`.
 For a lyric use `Typography.Highlight` with a `fill` and give each cue an `end` too.

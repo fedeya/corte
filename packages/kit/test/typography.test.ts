@@ -129,3 +129,31 @@ it.effect("lights only the repeated word whose cue is open and keeps typed words
     expect(typed?._tag === "Text" && typed.runs).toBeUndefined()
   }).pipe(Effect.provide(services)),
 )
+
+it.effect("counts a two-frame stagger from its first frame, including at 29 fps", () =>
+  Effect.gen(function* () {
+    const Count = Video.view({
+      name: "Count",
+      reads: { time: Video.Time },
+      view: (h) =>
+        Typography.Typewriter(h, { text: "ABC", time: h.reads.time, start: "1 frame", stagger: "2 frames" }).style({
+          fontSize: 50,
+          fill: "#FFFFFF",
+        }),
+    })
+    for (const fps of [29, 60]) {
+      for (let frame = 0; frame <= 5; frame++) {
+        const time = Video.makeNow({ age: frame / fps, length: "10 frames", fps })
+        const { scene } = yield* VideoUI.prerender(Count, {}, size, { shared: [[Video.Time, time]] })
+        const label = scene.root.children[0]
+        expect(
+          label?._tag === "Text" &&
+            (label.runs ?? [label])
+              .filter((r) => r.opacity !== 0)
+              .map((r) => r.text)
+              .join(""),
+        ).toBe("ABC".slice(0, Math.ceil(frame / 2)))
+      }
+    }
+  }).pipe(Effect.provide(services)),
+)

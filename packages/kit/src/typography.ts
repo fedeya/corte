@@ -1,8 +1,7 @@
 import type * as View from "effect/ui/View"
-import * as Duration from "effect/Duration"
 import * as Animation from "@corte/core/Animation"
 import * as Easing from "@corte/core/Easing"
-import * as Moment from "@corte/core/Moment"
+import type * as Moment from "@corte/core/Moment"
 import type * as Scene from "@corte/core/Scene"
 import type * as Text from "@corte/core/Text"
 import * as Video from "@corte/core/Video"
@@ -12,21 +11,28 @@ type Label<M> = Video.H<M>["label"]
 type Laid<M> = ReturnType<Label<M>["layout"]>
 
 type Timing =
-  | { readonly start?: Video.Edge; readonly stagger?: Moment.Span; readonly at?: never }
+  | { readonly start?: Video.Edge; readonly stagger?: Moment.PictureSpan; readonly at?: never }
   | {
       readonly at: (part: string, index: number, count: number) => Video.Edge
       readonly start?: never
       readonly stagger?: never
     }
 
-const starts = (timing: Timing, step: Moment.Span) => {
-  if (timing.at !== undefined) return timing.at
-  const { start = "0 seconds", stagger = step } = timing
-  const interval = Duration.fromInputUnsafe(stagger)
-  const first = Moment.isMoment(start) ? start : Duration.fromInputUnsafe(start)
+// Read each successive window from the preceding onset. Video.window counts the actual
+// frames at this rate, including when two consecutive frames differ by a flick.
+const partClock = (time: Video.Now, timing: Timing, step: Moment.PictureSpan) => {
+  if (timing.at !== undefined) {
+    const at = timing.at
+    return (part: string, index: number, count: number) => ({
+      ...time,
+      age: Video.window({ start: at(part, index, count) })(time).age,
+    })
+  }
+  const next = Video.window({ start: timing.stagger ?? step })
+  let clock = { ...time, age: Video.window({ start: timing.start ?? "0 seconds" })(time).age }
   return (_part: string, index: number) => {
-    const delay = Duration.times(interval, index)
-    return Moment.isMoment(first) ? Moment.add(first, delay) : Duration.sum(first, delay)
+    if (index > 0) clock = { ...clock, age: next(clock).age }
+    return clock
   }
 }
 
@@ -74,7 +80,7 @@ const laidParts = (layout: Text.Layout, by: "line" | "cluster") => {
 type Entrance = Timing & {
   readonly time: Video.Now
   /** How long each part takes to settle. Defaults to half a second. */
-  readonly length?: Moment.Span
+  readonly length?: Moment.PictureSpan
   /** Pixels below the resting position at the start. Defaults to 48. */
   readonly distance?: number
   /** Starting blur in pixels. Defaults to 8. */
@@ -106,8 +112,8 @@ type SetTitle = { readonly layout: Text.Layout; readonly text?: never; readonly 
 export function Rise<M>(h: Tags<M>, options: Entrance & Title): Label<M>
 export function Rise<M>(h: Tags<M>, options: Entrance & SetTitle): Laid<M>
 export function Rise<M>(h: Tags<M>, options: Entrance & (Title | SetTitle)) {
-  const { time, distance = 48, blur = 8, length = "0.5 seconds" } = options
-  const start = starts(options, "100 millis")
+  const { distance = 48, blur = 8, length = "0.5 seconds" } = options
+  const clock = partClock(options.time, options, "100 millis")
   const { parts, tail } =
     options.layout !== undefined
       ? laidParts(options.layout, options.by)
@@ -116,7 +122,11 @@ export function Rise<M>(h: Tags<M>, options: Entrance & (Title | SetTitle)) {
   let index = 0
   const spans = parts.map((part) => {
     if (part.trim() === "") return part
-    const p = Animation.progress(time, { start: start(part, index++, count), length }, { easing: Easing.easeOut })
+    const p = Animation.progress(
+      clock(part, index++, count),
+      { start: "0 seconds", length },
+      { easing: Easing.easeOut },
+    )
     if (p === 1) return part
     return h.span.style({ opacity: p, translate: { x: 0, y: distance * (1 - p) }, blur: blur * (1 - p) }).children(part)
   })
@@ -164,13 +174,14 @@ type SetMessage = { readonly layout: Text.Layout; readonly text?: never }
 export function Typewriter<M>(h: Tags<M>, options: (Typing & Message) | Keystrokes): Label<M>
 export function Typewriter<M>(h: Tags<M>, options: Typing & SetMessage): Laid<M>
 export function Typewriter<M>(h: Tags<M>, options: (Typing & (Message | SetMessage)) | Keystrokes) {
-  const stroke = ({ text, start }: Cue) =>
-    Video.within(options.time, { start }) ? text : h.span.style({ opacity: 0 }).children(text)
-  if (options.cues !== undefined) return h.label.children(options.cues.map(stroke))
-  const start = starts(options, "60 millis")
+  const stroke = (text: string, on: boolean) => (on ? text : h.span.style({ opacity: 0 }).children(text))
+  if (options.cues !== undefined) {
+    return h.label.children(options.cues.map(({ text, start }) => stroke(text, Video.within(options.time, { start }))))
+  }
+  const clock = partClock(options.time, options, "60 millis")
   const { parts, tail } =
     options.layout !== undefined ? laidParts(options.layout, "cluster") : { parts: characters(options.text), tail: "" }
-  const spans = parts.map((part, index) => stroke({ text: part, start: start(part, index, parts.length) }))
+  const spans = parts.map((part, index) => stroke(part, clock(part, index, parts.length).age >= 0))
   return options.layout === undefined
     ? h.label.children(spans)
     : h.label.layout(options.layout).children(spans, tail || undefined)
