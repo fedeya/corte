@@ -1695,7 +1695,7 @@ impl Node {
                     Ok(())
                 };
                 let draw_children = |target: &Canvas| match deformation {
-                    Some(sheet) => sheet.draw(target, draw_rest),
+                    Some(sheet) => sheet.draw(target, gpu_canvas, draw_rest),
                     None => draw_rest(target),
                 };
                 let alpha = opacity.unwrap_or(1.);
