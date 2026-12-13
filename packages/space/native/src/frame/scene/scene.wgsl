@@ -98,7 +98,7 @@ struct Lit {
 // the thing is, as wide as the point's diameter times `n0.x` and the thing's scale.
 fn cloud_card(vertex: Vertex, instance: Instance, facing: mat3x3f) -> Placed {
   var card = place(vertex, instance);
-  let index = u32(instance.extra.x) + u32(vertex.color.w) / 4u;
+  let index = u32(instance.extra.x) + u32(vertex.position.w) / 4u;
   if (index >= arrayLength(&cloud_points) / 2u) {
     // Past the cloud's last point: four corners at one place cover nothing.
     card.position = vec3f(instance.m0.w, instance.m1.w, instance.m2.w);
@@ -171,17 +171,17 @@ fn face_camera(vertex: Vertex, instance: Instance) -> Placed {
   // Two edges per sample, in the same order as the two columns of a plane.
   // Width is in local units. Its support along the projected side follows
   // the full linear transform, including nonuniform scale.
-  let row = palette[u32(instance.extra.x) + u32(vertex.color.w) / 2u];
+  let row = palette[u32(instance.extra.x) + u32(vertex.position.w) / 2u];
   var point = vertex;
-  point.position = row[0].xyz;
+  point.position = vec4f(row[0].xyz, vertex.position.w);
   point.uv.y = row[1].w;
-  point.color = vec4f(row[3].rgb, vertex.color.w);
+  point.color = vec4f(row[3].rgb, 1.0);
   var strip = place(point, instance);
   let ray = frame.eye - strip.position;
   var normal = facing[2];
   if (frame.projection.z > 0.5 && dot(ray,ray) > 1e-12) { normal = normalize(ray); }
-  let before = cross(normal, linear * (point.position - row[1].xyz));
-  let after = cross(normal, linear * (row[2].xyz - point.position));
+  let before = cross(normal, linear * (point.position.xyz - row[1].xyz));
+  let after = cross(normal, linear * (row[2].xyz - point.position.xyz));
   // A zero-length or end-on segment borrows the other direction. Cap
   // the miter at twice the half-width, including a reversal at a cusp.
   let a = before / max(length(before), 1e-8);

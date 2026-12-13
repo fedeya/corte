@@ -73,7 +73,12 @@ const inspectSurfaces = (
       ior,
       thickness,
       roughness,
-    } = finishOf(outer, m, run?.finish !== undefined, !!call)
+    } = finishOf(
+      outer,
+      m,
+      { roughness: run?.roughnessMap !== undefined, metalness: run?.metalnessMap !== undefined },
+      !!call,
+    )
     optics.push({
       at,
       copies,

@@ -8,7 +8,6 @@ import { ChildProcess, ChildProcessSpawner } from "effect/process"
 import { Assets, Scene, Space } from "corte-video"
 import { fonts, services, skiaOver } from "../../../tests/support.ts"
 import { spaceReady } from "../../../tests/space-support.ts"
-import { runsOf } from "../src/engine/surfaces.ts"
 import { PrepareId } from "../../core/src/pixels/sources.ts"
 import { quad, glbOf, cube, bounds, bending, rust, surfaced } from "../../../tests/fixtures/mesh-files.ts"
 
@@ -252,7 +251,8 @@ it.effect("combines meshes keeping what each one's surfaces are made of, each pa
       { triangles: 2, name: "Lacquer", alpha, material: metal },
       { triangles: 2, name: "Screen", alpha, material: { unlit: true, metalness: 1 } },
       { triangles: 2, alpha, material: { metalness: 1 } },
-      { triangles: 2, name: "Rust", alpha, material: { roughness: 0.5, metalness: 1 }, finish: rust },
+      // The part's metalness is all over: its map goes, and its roughness map stays.
+      { triangles: 2, name: "Rust", alpha, material: { roughness: 0.5, metalness: 1 }, roughnessMap: rust },
       { triangles: 2, alpha, material: { roughness: 0.7, metalness: 1 } },
       { triangles: 12, material: { emission: 2 } },
     ])
@@ -261,21 +261,25 @@ it.effect("combines meshes keeping what each one's surfaces are made of, each pa
       Space.combine([{ mesh: lacquered, material: { coat: { strength: 0.2 } } }]).surfaces?.[0]?.material?.coat,
     ).toEqual({ strength: 0.2, roughness: 0.1 })
     expect(Space.combine([{ mesh: box }, { mesh: box }]).surfaces).toBeUndefined()
-    // A part whose surfaces don't fit it, which drawing it refuses, comes as it is: drawing the
-    // combination refuses it too, rather than draw it with them dropped.
+    // A part whose surfaces don't fit it, which drawing it refuses, is refused, saying which.
     for (const triangles of [Number.NaN, -1, 1.5, 13]) {
       const broken = { ...box, surfaces: [{ triangles, material: { metalness: 1 } }] }
-      const combined = Space.combine([{ mesh: broken }, { mesh: box, material: { emission: 2 } }])
-      expect(combined.surfaces).toEqual([
-        { triangles, material: { metalness: 1 } },
-        { triangles: 12, material: { emission: 2 } },
-      ])
-      expect(Result.isFailure(runsOf(combined))).toBe(true)
+      expect(() => Space.combine([{ mesh: box }, { mesh: broken }])).toThrow(
+        /^Space\.combine: part 1's surfaces don't fit its mesh\. /,
+      )
     }
-    // Even when they say nothing else, which surfaces of nothing of their own would leave out.
-    expect(Space.combine([{ mesh: { ...box, surfaces: [{ triangles: 13 }] } }, { mesh: box }]).surfaces).toEqual([
-      { triangles: 13 },
-      { triangles: 12 },
+    // Even when another part's are short by as much as its are over, which counting the
+    // combination's triangles would let through, one part's material on the other's triangles.
+    const over = { ...box, surfaces: [{ triangles: 13, material: { metalness: 1 } }] }
+    const short = { ...box, surfaces: [{ triangles: 11, material: { emission: 2 } }] }
+    expect(() => Space.combine([{ mesh: over }, { mesh: short }])).toThrow(
+      "Space.combine: part 0's surfaces don't fit its mesh. Its surfaces count 13 triangles or more, and it has 12",
+    )
+    // A surface of no triangles keeps its name, which a thing's materials may name.
+    const badge = { ...box, surfaces: [{ triangles: 12 }, { triangles: 0, name: "Badge" }] }
+    expect(Space.combine([{ mesh: badge, material: { roughness: 0.3 } }]).surfaces).toEqual([
+      { triangles: 12, material: { roughness: 0.3 } },
+      { triangles: 0, name: "Badge", material: { roughness: 0.3 } },
     ])
   }),
 )
@@ -394,7 +398,7 @@ it.effect.skipIf(!spaceReady)(
 )
 
 it.effect.skipIf(!spaceReady)(
-  "reads a surface's finish pixel by pixel, and a thing's materials by its surfaces' names",
+  "reads a surface's roughness and metalness maps pixel by pixel, and a thing's materials by its surfaces' names",
   () =>
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem
@@ -425,11 +429,19 @@ it.effect.skipIf(!spaceReady)(
         [true, "Paint"],
         [false, "Tires"],
       ])
+      const mapped = (roughnessMap: Uint8Array, metalnessMap: Uint8Array): Space.Mesh => ({
+        ...card,
+        surfaces: [{ triangles: 2, material: made, roughnessMap, metalnessMap }],
+      })
       const World = spaceSource("Finished", {
         meshes: {
           card,
-          even: { ...card, surfaces: [{ triangles: 2, material: made, finish: even }] },
-          split: { ...card, surfaces: [{ triangles: 2, material: made, finish: split }] },
+          even: mapped(even, even),
+          split: mapped(split, split),
+          // Two pictures, the roughness's green and the metalness's blue, as one would hold both.
+          paired: mapped(even, split),
+          // A part that says its roughness reads it all over, and its metalness from its map still.
+          smooth: Space.combine([{ mesh: mapped(split, split), material: { roughness: 0.2 } }]),
           car,
         },
       })
@@ -462,6 +474,13 @@ it.effect.skipIf(!spaceReady)(
       expect(near(varied(33), varied(46))).toBe(false)
       const plain = yield* draw({ mesh: "split", color: "#C04020", material: { metalness: 0 } })
       expect(near(plain(33), plain(46))).toBe(true)
+      const paired = yield* draw({ mesh: "paired", color: "#C04020" })
+      for (const x of [33, 46]) expect(paired(x)).toEqual(varied(x))
+      // A part's roughness is the thing's, over the map's, and leaves its metalness map be.
+      const smooth = yield* draw({ mesh: "smooth", color: "#C04020" })
+      const smoothed = yield* draw({ mesh: "split", color: "#C04020", material: { roughness: 0.2 } })
+      expect(near(smooth(33), smooth(46))).toBe(false)
+      for (const x of [33, 46]) expect(smooth(x)).toEqual(smoothed(x))
 
       // A thing's materials by name: the tires glow and the paint doesn't, the thing's material
       // under both.

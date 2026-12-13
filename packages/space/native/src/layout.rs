@@ -56,10 +56,12 @@ laid_out! {
     /// A vertex, as TypeScript interleaves a mesh's and the vertex shader reads it (skin.wgsl's
     /// `Vertex`, at the locations `VERTEX_LOCATIONS` gives).
     pub(crate) struct Vertex {
-        position: Vec3,
+        /// Where it is, and in w its index in the mesh it was cut from, which tangent splits keep:
+        /// what a morph's, a field's or a cloud's rows are found by.
+        position: [f32; 4],
         normal: Vec3,
         uv: [f32; 2],
-        // RGB and the original vertex index, retained through tangent splits.
+        /// Its linear red, green and blue, and its alpha, which its surface's alpha reads.
         color: [f32; 4],
         /// The four joints that bend it, and how much each weighs.
         joints: [f32; 4],

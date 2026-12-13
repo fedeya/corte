@@ -178,14 +178,14 @@ export type WorldSettings = Frozen<World>
 
 /** Floats a vertex, and where each part of it starts. */
 export const Vertex = {
-  floats: 24,
+  floats: 25,
   position: 0,
-  normal: 3,
-  uv: 6,
-  color: 8,
-  joints: 12,
-  weights: 16,
-  tangent: 20,
+  normal: 4,
+  uv: 7,
+  color: 9,
+  joints: 13,
+  weights: 17,
+  tangent: 21,
 } as const
 
 /** What an instance's flags say. */

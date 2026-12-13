@@ -30,6 +30,14 @@ export interface Mesh {
    */
   readonly colors?: Float32Array
   /**
+   * Vertex alpha, one number from 0 to 1 per vertex, as the alpha of glTF's `COLOR_0` holds it.
+   * It multiplies a surface's picture's alpha where its surface's `alpha` reads one: a cutout cuts
+   * where the product is below its cutoff, and a blended surface shows that much of itself, its
+   * shadow cut where it's mostly clear. An `"opaque"` surface reads none of it. Smoke fading up a
+   * column, a leaf whose tip is cut by its vertices rather than a picture.
+   */
+  readonly alphas?: Float32Array
+  /**
    * Texture coordinates, two numbers a vertex: `u` across a texture from its left edge, `v` down
    * from its top, 0 to 1 across the whole of it and repeated past that. A thing with a `texture`
    * is painted by them. Every mesh Space makes has them; files have them when they say.
@@ -114,8 +122,8 @@ export interface Surface {
    */
   readonly coatRoughnessMap?: Uint8Array
   /**
-   * What its picture's alpha does, as a glTF material's `alphaMode` says, a thing's own `texture`
-   * included. `{ cutoff }`, from 0 to 1, cuts it out where its alpha is below it, as `"MASK"` and
+   * What its picture's alpha does, times its mesh's `alphas`, as a glTF material's `alphaMode`
+   * says, a thing's own `texture` included. `{ cutoff }`, from 0 to 1, cuts it out where its alpha is below it, as `"MASK"` and
    * its `alphaCutoff` do: a leaf's outline, a fence's gaps. `"blend"` multiplies coverage by the
    * picture's alpha, even at an `opacity` of 1, as
    * `"BLEND"` does: a window's painted frame and its pane in one picture, a decal's soft edge.
@@ -124,13 +132,22 @@ export interface Surface {
    */
   readonly alpha?: "opaque" | "blend" | { readonly cutoff: number }
   /**
-   * Its roughness and metalness pixel by pixel, as a glTF material's metallic-roughness texture
-   * holds them: a picture encoded as a PNG or a JPEG, painted by the mesh's texture coordinates,
-   * whose green is the roughness and blue the metalness, times the material's own when it says
-   * them. Rust on a bumper, worn paint. A thing whose `material` or `materials` say a roughness or
-   * a metalness sets that one all over, and the picture's goes unread.
+   * Its roughness pixel by pixel: a picture encoded as a PNG or a JPEG, laid by the mesh's texture
+   * coordinates, whose green is the roughness, times its material's `roughness` when it says one.
+   * Worn paint, a scuffed floor. A glTF material's metallic-roughness texture is both this and
+   * `metalnessMap`, one picture read twice. A thing's or a part's `material` or `materials` that
+   * say a `roughness` set it all over, and the picture goes unread, while its metalness stays as
+   * `metalnessMap` has it.
    */
-  readonly finish?: Uint8Array
+  readonly roughnessMap?: Uint8Array
+  /**
+   * Its metalness pixel by pixel: a picture encoded as a PNG or a JPEG, laid by the mesh's texture
+   * coordinates, whose blue is the metalness, times its material's `metalness` when it says one.
+   * Rust on a bumper, where paint wore through to the steel. A thing's or a part's `material` or
+   * `materials` that say a `metalness` set it all over, and the picture goes unread, while its
+   * roughness stays as `roughnessMap` has it.
+   */
+  readonly metalnessMap?: Uint8Array
   /**
    * Its normal map, as a glTF material's `normalTexture` holds it: a picture encoded as a PNG or a
    * JPEG, laid by the mesh's texture coordinates, whose every pixel is a direction that tilts the
@@ -394,7 +411,7 @@ export const Material = Schema.Struct({
   thickness: Schema.optionalKey(NonNegative),
   /**
    * Matte, as chalk or clay, whatever else says it shines: no glints and no reflections, its
-   * roughness, metalness and finish unread. It's how a thing without a material is drawn, and
+   * roughness, metalness and their maps unread. It's how a thing without a material is drawn, and
    * what takes a glTF model's part back to it: `materials: { Tires: { matte: true } }`. Its glow,
    * toon bands and coat stay, a coat a thing's `material` gives all of it included: take it off
    * with `coat: { strength: 0 }`. `false` takes back a `matte: true` under it, as `materials`

@@ -137,16 +137,23 @@ it.effect("reads what a glTF's surfaces are made of: metal, roughness, clear coa
       { triangles: 2, name: "Lacquer", alpha, material: lacquer },
       { triangles: 2, name: "Screen", alpha, material: { unlit: true } },
       { triangles: 2, alpha },
-      // Metal and roughness from a texture are its finish, read pixel by pixel, times the factors,
-      // glTF's 1 where unsaid.
-      { triangles: 2, name: "Rust", alpha, material: { roughness: 0.5, metalness: 1 }, finish: rust },
+      // Metal and roughness from a texture are its roughness and metalness maps, one picture read
+      // pixel by pixel, times the factors, glTF's 1 where unsaid.
+      {
+        triangles: 2,
+        name: "Rust",
+        alpha,
+        material: { roughness: 0.5, metalness: 1 },
+        roughnessMap: rust,
+        metalnessMap: rust,
+      },
       // A coat from a texture varies across a surface, which a material can't say: unsaid rather
       // than guessed from the factor the texture scales.
       { triangles: 2, alpha, material: { roughness: 0.7, metalness: 0 } },
     ])
     // One picture, however many surfaces use it.
     const twice = yield* glb(surfaced({ rustTwice: true }))
-    expect(twice.surfaces?.[4]?.finish).toBe(twice.surfaces?.[3]?.finish)
+    expect(twice.surfaces?.[4]?.roughnessMap).toBe(twice.surfaces?.[3]?.roughnessMap)
     // A texture read by other texture coordinates can't be painted: matte, not a dull metal.
     const other = yield* glb(surfaced({ texCoord: 1 }))
     expect(other.surfaces?.[4]).toEqual({ triangles: 2, name: "Rust", alpha })
