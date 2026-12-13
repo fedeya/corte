@@ -782,6 +782,10 @@ fn composite(in: Lit, shaded: Shaded, alpha: f32) -> vec4f {
   return vec4f(color, opacity);
 }
 
+fn view_normal(in: Lit, shaded: Shaded) -> vec4f {
+  return vec4f((frame.view * vec4<f32>(shaded.normal, 0.0)).xyz, layer_code(in.extra.w));
+}
+
 struct Samples {
   @location(0) color: vec4<f32>,
   // The view-space normal, and 1 where something is drawn.
@@ -798,7 +802,7 @@ fn fs_scene(in: Lit, @builtin(front_facing) front: bool) -> Samples {
   var out: Samples;
   out.color = composite(in, shaded, 1.0);
   // Zero means empty. The low bit distinguishes lit surfaces from unlit ones in every layer.
-  out.normal = vec4<f32>((frame.view * vec4<f32>(shaded.normal, 0.0)).xyz, layer_code(in.extra.w));
+  out.normal = view_normal(in, shaded);
   out.depth = in.depth;
   return out;
 }
@@ -819,7 +823,7 @@ fn fs_scene_covered(in: Lit, @builtin(front_facing) front: bool) -> Samples {
   let shaded = illuminate(in, front, ambient_open(in.clip.xy));
   var out: Samples;
   out.color = vec4<f32>(composite(in, shaded, 1.0).rgb, coverage);
-  out.normal = vec4<f32>((frame.view * vec4<f32>(shaded.normal, 0.0)).xyz, layer_code(in.extra.w));
+  out.normal = view_normal(in, shaded);
   out.depth = in.depth;
   return out;
 }
@@ -838,14 +842,20 @@ fn fs_clear(in: Lit, @builtin(front_facing) front: bool) -> @location(0) vec4f {
 }
 
 // After the last pane has read the solid depth, let the nearest visible
-// transparent contributor supply the distance for the composited cube texel.
+// transparent contributor supply both the distance and orientation of the cube texel.
+struct PaneSurface {
+  @location(0) depth: f32,
+  @location(1) normal: vec4f,
+}
+
 @fragment
-fn fs_clear_depth(in: Lit, @builtin(front_facing) front: bool) -> @location(0) f32 {
+fn fs_clear_depth(in: Lit, @builtin(front_facing) front: bool) -> PaneSurface {
   let alpha = clear_alpha_of(textureSample(albedo_map, albedo_sampler, in.uv) * in.coat.z);
   if (alpha <= 0.0) { discard; }
-  let layer = composite(in, illuminate(in, front, 1.0), alpha);
+  let shaded = illuminate(in, front, 1.0);
+  let layer = composite(in, shaded, alpha);
   if (layer.a <= 0.0) { discard; }
-  return in.depth;
+  return PaneSurface(in.depth, view_normal(in, shaded));
 }
 
 // What the occlusion pass reads, one sample a pixel over a frame wider than the picture: the

@@ -86,6 +86,24 @@ it.effect.skipIf(!spaceReady)(
     }).pipe(Effect.provide(services)),
 )
 
+it.effect.skipIf(!spaceReady)("uses the tilted panel's own normal when it is translucent", () =>
+  Effect.gen(function* () {
+    const shot = world({ name: "translucent", panel: "red", bounce: true, lit: false })
+    const bounced = (opacity: number) => {
+      const things = shot.things.map((thing) =>
+        "mesh" in thing ? { ...thing, material: { unlit: true, opacity } } : thing,
+      )
+      return Effect.map(draw({ ...shot, things }, width, height), (rgba) =>
+        sample(rgba, width, height, cameras.wide, patches.face.at),
+      )
+    }
+    const opaque = yield* bounced(1)
+    const half = yield* bounced(0.5)
+    expect(opaque?.[0]).toBeGreaterThan(0.04)
+    expect(half?.[0]).toBeCloseTo((opaque?.[0] ?? 0) * 0.5, 2)
+  }).pipe(Effect.provide(services)),
+)
+
 it.effect.skipIf(!spaceReady)("lights the face whether the camera sees the panel or not", () =>
   Effect.gen(function* () {
     const shot: Case = { name: "close", panel: "red", framing: "close", bounce: true }

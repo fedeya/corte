@@ -249,17 +249,17 @@ impl Captured {
         Ok(())
     }
 
-    // Only the capture needs this extra depth. Keep the solid depth intact until
+    // Keep the solid depth and normal intact until
     // all glass has sampled it, then depth-test the same rows into the same targets.
     fn nearest_pane(&self, scene: &Scene, view: &View, faces: &Targets, encoder: &mut wgpu::CommandEncoder) -> Result<()> {
         let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
             label: Some("capture clear depth"),
-            color_attachments: &[Some(wgpu::RenderPassColorAttachment {
-                view: &faces.depth_view,
+            color_attachments: &[&faces.depth_view, &faces.normal].map(|view| Some(wgpu::RenderPassColorAttachment {
+                view,
                 depth_slice: None,
                 resolve_target: None,
                 ops: wgpu::Operations { load: wgpu::LoadOp::Load, store: wgpu::StoreOp::Store },
-            })],
+            })),
             depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
                 view: &faces.depth,
                 depth_ops: Some(wgpu::Operations { load: wgpu::LoadOp::Load, store: wgpu::StoreOp::Store }),

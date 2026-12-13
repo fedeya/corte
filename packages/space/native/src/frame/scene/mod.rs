@@ -114,7 +114,7 @@ impl<'a> Things<'a> {
             alpha: wgpu::BlendComponent { src_factor: wgpu::BlendFactor::One, dst_factor: wgpu::BlendFactor::OneMinusSrcAlpha, operation: wgpu::BlendOperation::Add },
         };
         let solid_targets = [Some(COLOR.into()), Some(NORMAL.into()), Some(DEPTH_VIEW.into())];
-        let clear_depth_targets = [Some(DEPTH_VIEW.into())];
+        let clear_depth_targets = [Some(DEPTH_VIEW.into()), Some(NORMAL.into())];
         let clear_targets = [Some(wgpu::ColorTargetState { format: COLOR, blend: (mode == Mode::Blend).then_some(premultiplied), write_mask: wgpu::ColorWrites::ALL })];
         let layer = |write_mask| Some(wgpu::ColorTargetState { format: LAYER_DEPTHS, blend: None, write_mask });
         let front_targets = [Some(NORMAL.into()), layer(wgpu::ColorWrites::RED)];

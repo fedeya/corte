@@ -11,7 +11,7 @@ fn store_color(@builtin(position) position: vec4<f32>) -> @location(0) vec4<f32>
 }
 
 // `first` the nearest depth along the face's axis, glass included, which starts at f32::MAX on
-// empty rays; `second` the nearest solid surface's normal, seen from the face. How far what's there
+// empty rays; `second` the same surface's normal, seen from the face. How far what's there
 // is, in red; in green the weight the reflections filter by, 1 where something is; and in blue and
 // alpha which way it faces in the world, folded onto a square as octahedral normals are, for the
 // gather's patches.
