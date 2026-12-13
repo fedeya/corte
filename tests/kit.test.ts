@@ -14,6 +14,8 @@ it("exports the same Kit functions from the package and each module", () => {
   expect(DirectFutz.radio).toBe(Futz.radio)
   expect(DirectLook.grain).toBe(Look.grain)
   expect(DirectTypography.Rise).toBe(Typography.Rise)
+  expect(DirectTypography.Rearrange).toBe(Typography.Rearrange)
+  expect(DirectTypography.ParticleMorph).toBe(Typography.ParticleMorph)
 })
 
 it.effect("plays the station jingle through the radio and redraws the same grain after a seek", () =>

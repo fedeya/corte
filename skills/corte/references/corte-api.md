@@ -12,6 +12,9 @@ The **Kit** section of the API reference collects editable recipes. Play a sound
 `filters: Look.grain(h.reads.time)` with `reads: { time: Video.Time }`. For an animated title,
 `Typography.Rise(h, { text, time: h.reads.time, stagger: "150 millis" })` returns a label.
 Use `Typography.Typewriter` for keystrokes or `Typography.Highlight` with timed text cues.
+Move shared clusters between two `Text.layout` results with `Typography.Rearrange(h, { from, to, progress, fill })`.
+Use `Typography.ParticleMorph` with the same arguments to gather dots into a title or a `Path.Region`.
+Both return a group. Drive `progress` from 0 to 1 with `Animation.progress(h.reads.time, { start, end })`.
 Import these modules from `corte-video`. To change the recipe itself, see
 [the Kit sources](https://github.com/fedeya/corte/tree/main/packages/kit/src) and use
 `corte-video/Sound`, `corte-video/Mix` and the other public modules in your film.
