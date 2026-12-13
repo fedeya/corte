@@ -36,14 +36,13 @@ import {
   TextureRangeError,
   TextureUnreadableError,
   Material,
-  World,
-  Exposures,
   type Mesh,
   type Shape,
   type Texture,
   type Panorama,
   type Surface,
 } from "@corte/core/Space"
+import { World, Exposures, type Shot } from "../world.ts"
 import * as Gpu from "./renderer.ts"
 import { type Capture, instances } from "./instances.ts"
 import * as Pixels from "@corte/core/Pixels"
@@ -135,7 +134,6 @@ const tangentsIssue = ({ tangents, positions, normals }: Mesh): string | undefin
   }
   return undefined
 }
-type Shot = World<string, string> | Exposures<string, string>
 
 // Visit templates once, regardless of how many placements draw them. The schema
 // normalizes key order and strips unrelated fields before a shape reaches here.
@@ -258,9 +256,7 @@ export const source = <
      */
     readonly panoramas?: Readonly<Record<Panoramas, Panorama | Texture | ImageRef>>
   },
-): Pixels.Source<World<Names, Panoramas> | Exposures<Names, Panoramas>, InputKeys<A>> & {
-  readonly capture: Capture
-} => {
+): Pixels.Source<Shot<Names, Panoramas>, InputKeys<A>> & { readonly capture: Capture } => {
   const check = declared === undefined ? undefined : checkInputs(name, declared)
   // Encoded and decoded by shape, so a world that doesn't encode or decode is told what's wrong with
   // it as a world, not also that it lacks the exposures it never meant to have.
@@ -269,15 +265,13 @@ export const source = <
   const decodeExposures = Schema.decodeUnknownEffect(Exposures)
   const encodeWorld = Schema.encodeSync(World)
   const { capture, frames } = instances()
-  const decode = (
-    input: unknown,
-  ): Effect.Effect<World<string, string> | Exposures<string, string>, Schema.SchemaError> => {
+  const decode = (input: unknown): Effect.Effect<Shot, Schema.SchemaError> => {
     if (Predicate.hasProperty(input, "exposures")) return decodeExposures(input)
     const known = Predicate.isObject(input) ? frames.get(input) : undefined
     if (known !== undefined) return Effect.succeed(known.world)
     return decodeWorld(input)
   }
-  const picture = pixelsSource<World<Names, Panoramas> | Exposures<Names, Panoramas>, InputKeys<A>>(
+  const picture = pixelsSource<Shot<Names, Panoramas>, InputKeys<A>>(
     name,
     (value) => toJson("exposures" in value ? encodeExposures(value) : capture(encodeWorld(value))),
     Effect.gen(function* () {

@@ -1,5 +1,5 @@
 import * as Predicate from "effect/Predicate"
-import type { Group, Placement, Thing, World } from "@corte/core/Space"
+import type { Group, Placement, Thing, World } from "../world.ts"
 
 // A repeated template can produce a different number of rows per copy. Keep
 // those worlds on the template renderer, including copies nested inside groups.
@@ -15,14 +15,14 @@ interface Move {
   readonly index: number
   readonly placement: Placement
 }
-type Shot = World<string, string>
-export type Capture = (world: Shot) => Shot
+type Sample = World<string, string>
+export type Capture = (world: Sample) => Sample
 
 // Every frame carries complete JSON. Its changes refer to a single frozen tree,
 // so seeking and drawing multiple frames at once never depend on the last draw.
 export interface Instances {
   readonly base: Parts
-  readonly world: Shot
+  readonly world: Sample
   readonly moved: ReadonlyArray<Move>
 }
 

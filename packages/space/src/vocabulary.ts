@@ -1,6 +1,7 @@
 import type * as Deform from "@corte/core/Deform"
 import { isFontFile, type FontFile, type ImageFile, type ModelFile } from "@corte/core/Assets"
 import type * as Space from "@corte/core/Space"
+import type * as Scene3D from "./world.ts"
 import type { DrawnInput, SizedTexture, Provided, ViewReads } from "@corte/core/Video"
 import {
   fieldsOf,
@@ -16,7 +17,7 @@ import {
   isSized,
   isContent,
 } from "@corte/core/internal/view"
-import { content, owner, type entryType, name, type WorldBindings } from "@corte/core/internal/world"
+import { content, owner, type entryType, name, type WorldBindings as Binding } from "@corte/core/internal/world"
 import type { AnimationInput, CheckedPose, NodeEdits, NodeInput, Play } from "./engine/pose.ts"
 import type { Sampling } from "@corte/core/internal/space-engine"
 import { Resource, picture, model, sky } from "./engine/resources.ts"
@@ -35,6 +36,8 @@ type Empty = Record<never, never>
 // A picture a surface is painted with: pixels made in code, an image file, or a video drawing
 // at a size of its own, which needs `R` of the views above it.
 // How its texels scale is said where a material takes it, never on the pixels themselves.
+type WorldBindings = Binding<Scene3D.Shot>
+
 type Pixels = Space.Texture & { readonly source?: never; readonly sampling?: never }
 type Picture<R = unknown> = Pixels | ImageFile | SizedTexture<DrawnInput<never, R>>
 type Sampled<S> = { readonly source: S; readonly sampling: Sampling }
@@ -61,7 +64,7 @@ type Strict<P> = { readonly [K in Exclude<keyof P, keyof Painting>]: never } & (
  * by default what every frame gives, the moment and the fonts.
  */
 export type Paint<R = Provided> = Painting<R>
-type Environment = Space.Environment
+type Environment = Scene3D.Environment
 // Setters merge fields. Track the effective pictures after an edit and
 // distribute over alternative sets of named surfaces before reading them.
 // A key an edit may leave out, or gives as `undefined`, keeps what the surface had: both are possible.
@@ -194,7 +197,7 @@ interface Placement {
   scale(value: number | Space.Vec3): this
   target(world: Space.Vec3): this
   up(value: Space.Vec3): this
-  placement(value: Space.Placement): this
+  placement(value: Scene3D.Placement): this
 }
 interface Solid<Grid = never> extends Placement {
   /** Move this copy from its rest shape before its animation and placement. */
@@ -234,7 +237,7 @@ export interface CameraSelection {
   readonly [selection]: true
   readonly model: Readonly<Record<string, unknown>>
   readonly node: string
-  readonly parents: ReadonlyArray<Space.Placement>
+  readonly parents: ReadonlyArray<Scene3D.Placement>
 }
 type Lens = Space.Camera | CameraSelection
 
@@ -265,7 +268,7 @@ interface Studio<A = Empty, S = Empty>
     Entry<Uses<A> | Uses<Values<S>>, "node", Reads<A> | Reads<Values<S>>, HasClock<Timed<Reads<A> | Reads<Values<S>>>>>,
     Solid {
   /** Look through this node. Supply enclosing groups outermost first if the scene is nested. */
-  camera(name: string, parents?: ReadonlyArray<Space.Placement>): CameraSelection
+  camera(name: string, parents?: ReadonlyArray<Scene3D.Placement>): CameraSelection
   /** All punctual lights, or just the named nodes. An empty list leaves the studio dark. */
   lights(names?: ReadonlyArray<string>): Lights
   material<const P extends Painting>(value: P & Strict<P>): Studio<Apply<A, P>, S>
@@ -289,8 +292,8 @@ type Repeated<
   Placed extends boolean = false,
 > = Placement & {
   /** Place one copy of the selected drawing per row, in order. */
-  placements<const A extends ReadonlyArray<Space.Instance<Exclude<K, undefined>>>>(
-    rows: Rows<Space.Instance<Exclude<K, undefined>>, A>,
+  placements<const A extends ReadonlyArray<Scene3D.Instance<Exclude<K, undefined>>>>(
+    rows: Rows<Scene3D.Instance<Exclude<K, undefined>>, A>,
   ): Repeated<I, R, Clock, K, true>
 } & Stage<
     K,
@@ -324,8 +327,8 @@ interface World<I extends Use = never, R = never, Clock extends boolean = never>
 type Target =
   | { readonly local: Space.Vec3; readonly world?: never }
   | { readonly world: Space.Vec3; readonly local?: never }
-type Point = Omit<typeof Space.PointLight.Type, "kind" | "position">
-type Spot = Omit<typeof Space.SpotLight.Type, "kind" | "position" | "target">
+type Point = Omit<typeof Scene3D.PointLight.Type, "kind" | "position">
+type Spot = Omit<typeof Scene3D.SpotLight.Type, "kind" | "position" | "target">
 // A light becomes a child when all its properties are set, in either order.
 type Light<F, Missing extends keyof F = keyof F> = { key(value: string): Light<F, Missing> } & {
   readonly [K in keyof F]: (value: F[K]) => Light<F, Exclude<Missing, K>>
@@ -631,7 +634,7 @@ export const vocabulary = (binding: WorldBindings): Vocabulary => {
     up(value: Space.Vec3) {
       return this.prop("up", value)
     }
-    placement(value: Space.Placement) {
+    placement(value: Scene3D.Placement) {
       let next = this
       for (const key of ["position", "rotation", "scale", "target", "up"] as const) {
         if (value[key] !== undefined) next = next.prop(key, value[key])
@@ -663,7 +666,7 @@ export const vocabulary = (binding: WorldBindings): Vocabulary => {
     children(value: Space.Mesh | ModelFile): Mesh {
       return this.prop("mesh", model(value))
     }
-    camera(node: string, parents: ReadonlyArray<Space.Placement> = []) {
+    camera(node: string, parents: ReadonlyArray<Scene3D.Placement> = []) {
       return { [selection]: true, model: this.elementProps, node, parents } satisfies CameraSelection
     }
     lights(names?: ReadonlyArray<string>) {

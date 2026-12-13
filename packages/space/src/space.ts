@@ -11,6 +11,19 @@ import * as Spatial from "./vocabulary.ts"
 export { combine, type Part, read } from "./meshes.ts"
 export { along, between, placement, project, type Span } from "./projection.ts"
 export { shader } from "./shader.ts"
+export {
+  type Environment,
+  Exposures,
+  Group,
+  Instance,
+  Light,
+  type Placement,
+  PointLight,
+  Sky,
+  SpotLight,
+  Thing,
+  World,
+} from "./world.ts"
 
 /**
  * Place points on a named model node in the fitted mesh, even when hidden. Pass

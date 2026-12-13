@@ -11,7 +11,7 @@ chooses how the worker reacts. Those decisions belong in different places.
 | [Assets](packages/assets) | File references, font and image preparation, SVG and 3D model import, audio and video decoding, providers and catalog generation | Runtime, Effect and format readers |
 | [Audio](packages/audio) | Synthesis, sample processing, loudness, spectra and onset detection | Runtime, Effect and fft.js |
 | Core | What a shot means, what the renderer can draw or play, and how to prepare and sample it | Runtime, Shapes, Audio, Assets contracts, mesh geometry and lazy loaders, engine code, platform and format adapters |
-| [Space](packages/space) | 3D components, compilation, mesh composition, projection, posing, inspection and GPU rendering | Core view and world contracts, Geometry mesh builders, Assets, Runtime and Effect UI |
+| [Space](packages/space) | 3D components, world schemas, compilation, mesh composition, projection, posing, inspection and GPU rendering | Core view and shared 3D contracts, Geometry mesh builders, Assets, Runtime and Effect UI |
 | A discipline | A reusable technique, such as solving a chain of joints for a target | Public Core modules and explicit, acyclic dependencies on other disciplines. Geometry also uses Shapes. Speech also uses Runtime. |
 | [Kit](packages/kit) | An editable creative choice, such as a particular walk, radio sound or title reveal | Public Core and discipline modules |
 | The film | The performance, content and timing of this shot | Any public module |
@@ -63,7 +63,7 @@ determines where its lines land. Inspection and drawing use the same layout.
 | [text](packages/core/src/text) | Font metrics, glyph shaping and measurement. |
 | [layout](packages/core/src/layout) | Sizing, placement, text lines, camera framing, visibility and inspection of the placed nodes. |
 | [assets](packages/core/src/assets) | Asset binding, font registration and mapping film time to video frames. |
-| [space](packages/core/src/space) | World data contracts, asset bindings, inspection types, GPU errors and frame bindings. |
+| [space](packages/core/src/space) | Camera, pose and shader data shared with inspection, asset bindings, GPU errors and frame bindings. |
 | [pixels](packages/core/src/pixels) | Pixel sources, filters, shaders and the workers that draw individual sources. |
 | [audio](packages/core/src/audio) | Translating placements into a soundtrack, routing strips, mixing and aligning readings to film time. |
 | [speech](packages/core/src/speech) | Casting a voice, placing its lines and comparing the transcript to the script. Providers live in [Speech](packages/speech). |
@@ -193,7 +193,12 @@ import each symbol from the package that implements it.
   it as a `Path.Path` requires positive length.
 - **Space** owns [the 3D vocabulary](packages/space/src/vocabulary.ts), including
   `Space.view`, `Space.tags`, slots and spatial helpers. A world carries its compiler
-  into `h.space`. [World](packages/space/src/compiler/world.ts) builds each sample,
+  into `h.space`. [World schemas](packages/space/src/world.ts) describe meshes in a scene,
+  groups and copies, lights, skies, and a shutter's sequence of worlds. The
+  [compiler](packages/space/src/compiler/world.ts) builds each sample and the
+  [pixel source](packages/space/src/engine/source.ts) decodes it with the same schemas.
+  [Video](packages/core/src/effect-ui/world.ts) pairs them by parameter type and forwards
+  the resulting data unchanged.
   [Materials](packages/space/src/compiler/materials.ts) resolves surface overrides,
   [shaders](packages/space/src/shader.ts) and [camera passes](packages/space/src/pass.ts),
   and [Resources](packages/space/src/compiler/resources.ts) shares files and drawings
@@ -210,13 +215,14 @@ import each symbol from the package that implements it.
   The [GPU adapter](packages/space/src/engine/gpu.ts) opens the [Rust renderer](packages/space/native)
   through Runtime. The crate checks its [TypeScript bindings](packages/space/src/internal/generated/space-native.ts)
   in its tests. Video owns the clock, layout and mounting of video drawings. Core shares its
-  [view helpers](packages/core/src/effect-ui/view.ts) and [world contracts](packages/core/src/space/engine.ts)
+  [view helpers](packages/core/src/effect-ui/view.ts) and [shared 3D contracts](packages/core/src/space/engine.ts)
   through private entry points. Importing Video or Movie leaves the spatial engine unloaded.
 - **Geometry** builds boxes, planes, solids of revolution, extrusions, tubes and
   sweeps. It owns polygon triangulation and supplies the mesh builders for
   `Space.view` and `Space.tags`. Core's [Space](packages/core/src/space.ts)
-  describes a world of shapes and meshes. Space resolves solid text with the film's fonts.
-  Geometry also measures, samples, trims and warps paths and distributes points. Core's [Path](packages/core/src/path.ts) owns command constructors,
+  defines the mesh, material and shape contracts shared with Geometry. Space resolves solid
+  text with the film's fonts. Geometry also measures, samples, trims and warps paths and
+  distributes points. Core's [Path](packages/core/src/path.ts) owns command constructors,
   schemas and operations on filled regions. Boolean operations and offsets retain
   the native curves between calls. Both `Points.inside` and `Points.scatter` use
   `Path.membership` to test a batch of points in one call. [Drawing](packages/core/src/effect-ui/elements.ts)

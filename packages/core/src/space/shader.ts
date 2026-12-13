@@ -1,4 +1,6 @@
 import * as Schema from "effect/Schema"
+import { Vector } from "@corte/shapes/Solids"
+import { Camera, CameraNode } from "./camera.ts"
 import * as Css from "../scene/color.ts"
 
 const Value = Schema.Union([
@@ -9,12 +11,29 @@ const Value = Schema.Union([
   Schema.Tuple([Schema.Finite, Schema.Finite, Schema.Finite, Schema.Finite]),
 ])
 const Role = Schema.Literals(["color", "data", "passColor", "passDepth", "passNormal", "passMask"])
-export const Capture = Schema.Struct({
+const PassPlane = Schema.Struct({
+  point: Vector,
+  normal: Vector.check(Schema.makeFilter((n) => Math.hypot(...n) > 0 || "Give the plane a nonzero normal")),
+})
+const Pass = Schema.Struct({
+  name: Schema.NonEmptyString,
+  exclude: Schema.Array(Schema.NonEmptyString),
+  camera: Schema.optionalKey(Schema.Union([Camera, CameraNode])),
+  mirror: Schema.optionalKey(Schema.Union([PassPlane, Schema.Literal("surface")])),
+  clip: Schema.optionalKey(PassPlane),
+}).check(Schema.makeFilter((p) => !p.mirror || (!p.camera && !p.clip) || "A mirror reflects and clips the main camera"))
+const Output = Schema.Struct({
+  pass: Pass,
+  channel: Schema.Literals(["color", "normal", "depth", "mask"]),
+  layer: Schema.optionalKey(Schema.NonEmptyString),
+})
+export const BoundShader = Schema.Struct({
   name: Schema.NonEmptyString,
   params: Schema.Record(Schema.String, Value),
   inputs: Schema.Record(Schema.String, Schema.NonEmptyString),
   roles: Schema.Record(Schema.String, Role),
   maxDisplacement: Schema.Finite.check(Schema.isGreaterThanOrEqualTo(0)),
+  passes: Schema.optionalKey(Schema.Record(Schema.String, Output)),
 })
 
 type Roles = Readonly<Record<string, typeof Role.Type>>

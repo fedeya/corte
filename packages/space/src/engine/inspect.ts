@@ -4,6 +4,7 @@ import * as Groups from "./groups.ts"
 import * as Schema from "effect/Schema"
 import * as Result from "effect/Result"
 import * as Space from "@corte/core/Space"
+import type { Thing, World } from "../world.ts"
 import {
   type AnimationSummary,
   type Count,
@@ -25,7 +26,7 @@ const isInvalidPart = Schema.is(Space.InvalidPartError)
 
 // Count a shader once per effective surface, after filtering runs by their posed owner.
 // A material name may be shared by both visible and hidden parts of an imported mesh.
-const shaderSurfaces = (thing: Space.Thing, mesh: Space.Mesh | undefined, nodes: ReadonlyArray<Posed> | undefined) => {
+const shaderSurfaces = (thing: Thing, mesh: Space.Mesh | undefined, nodes: ReadonlyArray<Posed> | undefined) => {
   const named = Object.values(thing.materials ?? {}).some(
     (paint) => paint.shader !== undefined || paint.layer !== undefined,
   )
@@ -43,7 +44,7 @@ const shaderSurfaces = (thing: Space.Thing, mesh: Space.Mesh | undefined, nodes:
 }
 
 export const inspectWorld =
-  (world: Space.World<string, string>): InspectWorld =>
+  (world: World<string, string>): InspectWorld =>
   (inputs, models) => {
     const batches: Array<Count & { at: string }> = []
     const shapes: Array<ShapeSummary> = []
@@ -85,13 +86,7 @@ export const inspectWorld =
       if (Result.isFailure(lights)) poseIssues.push(lights.failure)
       else importedLights = lights.success
     }
-    const visit = (
-      things: Space.World["things"],
-      path: string,
-      parent: number,
-      visible: number,
-      placements: Pass.Path,
-    ) => {
+    const visit = (things: World["things"], path: string, parent: number, visible: number, placements: Pass.Path) => {
       things.forEach((thing, index) => {
         const at = `${path}[${index}]`
         if ("mesh" in thing) {

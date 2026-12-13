@@ -2,15 +2,8 @@ import * as M from "./math.ts"
 import * as Groups from "./groups.ts"
 import * as V from "@corte/runtime/Vector"
 import * as Result from "effect/Result"
-import {
-  type Camera,
-  type Group,
-  type Mesh,
-  type Placement,
-  type Thing,
-  type Vec3,
-  InvalidPartError,
-} from "@corte/core/Space"
+import { type Camera, type Mesh, type Vec3, InvalidPartError } from "@corte/core/Space"
+import type { Group, Placement, Thing } from "../world.ts"
 
 export const roles = { color: "passColor", depth: "passDepth", normal: "passNormal", mask: "passMask" } as const
 

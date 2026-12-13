@@ -1,4 +1,5 @@
-import type { Camera, Placement, Vec3 } from "@corte/core/Space"
+import type { Camera, Vec3 } from "@corte/core/Space"
+import type { Placement } from "./world.ts"
 import { perspectiveNear } from "@corte/core/internal/space-engine"
 import * as V from "@corte/runtime/Vector"
 import * as M from "./engine/math.ts"

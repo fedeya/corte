@@ -1,5 +1,6 @@
 import type * as Scene from "../scene.ts"
 import type * as Space from "../space.ts"
+import type { BoundShader } from "./shader.ts"
 import type { Models } from "./resources.ts"
 
 export interface SampledClip {
@@ -62,7 +63,7 @@ export interface PassSummary {
   readonly eye: Space.Vec3
   readonly forward: Space.Vec3
 }
-export type ShaderSummary = NonNullable<NonNullable<Space.Thing["material"]>["shader"]> & {
+export type ShaderSummary = typeof BoundShader.Type & {
   readonly layer?: string
   readonly at: string
   readonly copies: number

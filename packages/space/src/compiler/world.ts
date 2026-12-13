@@ -5,7 +5,8 @@ import * as Option from "effect/Option"
 import * as Predicate from "effect/Predicate"
 import * as Schema from "effect/Schema"
 import type * as Renderer from "effect/ui/Renderer"
-import * as Space from "@corte/core/Space"
+import * as Space from "../world.ts"
+import { placed } from "@corte/core/internal/space-engine"
 import {
   type Drawing,
   type SceneTreeError,
@@ -28,13 +29,7 @@ import { besideTag } from "../vocabulary.ts"
 import { meshWithMaterials } from "./materials.ts"
 import { WorldResources } from "./resources.ts"
 
-const Placement = Schema.Struct({
-  position: Space.Instance.fields.position,
-  rotation: Space.Instance.fields.rotation,
-  scale: Space.Instance.fields.scale,
-  target: Space.Instance.fields.target,
-  up: Space.Instance.fields.up,
-})
+const Placement = Schema.Struct(placed)
 const Aim = Schema.Union([
   Schema.Struct({ local: Space.PointLight.fields.position, world: Schema.optionalKey(Schema.Never) }),
   Schema.Struct({ world: Space.PointLight.fields.position, local: Schema.optionalKey(Schema.Never) }),
