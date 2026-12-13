@@ -190,7 +190,6 @@ struct Shaded {
   // Fraction of diffuse illumination blocked by shadow casters, before the
   // material absorbs light. Only a film composite reads this result.
   shadow: f32,
-  coverage: f32,
   color: vec3<f32>,
   // Light reflected off the surface, which glass shows however clear it is.
   reflected: vec3<f32>,
@@ -250,7 +249,6 @@ fn illuminate(in: Lit, front: bool) -> Shaded {
   if ((u32(in.mode) & 1u) != 0u) {
     // As it is, whatever the light, and glowing on top if it glows.
     var flat: Shaded;
-    flat.coverage = 1.0;
     flat.normal = surface;
     flat.fresnel = 0.0;
     flat.reflected = vec3<f32>(0.0);
@@ -355,7 +353,6 @@ fn illuminate(in: Lit, front: bool) -> Shaded {
   // Compare linear luminance with and without the blockers. Other lamps
   // and ambient fill dilute a shadow. A dark scene alone never makes one.
   let luma = vec3f(0.2126, 0.7152, 0.0722);
-  out.coverage = 1.0;
   out.shadow = dot(blocked, luma) / max(dot(incident, luma), 1e-12);
   // Darker corners and outlines follow the surface's shape, not every bump its map draws.
   out.normal = surface;
@@ -381,10 +378,17 @@ fn illuminate(in: Lit, front: bool) -> Shaded {
   return out;
 }
 
-fn shade(in: Lit, front: bool) -> Shaded {
-  var shaded = illuminate(in, front);
+// Assemble the whole pixel before editing RGB. On glass, opacity attenuates
+// the transmitted color but the surface reflection only sees texture alpha.
+fn composite(in: Lit, shaded: Shaded, alpha: f32, clear: bool) -> vec4f {
+  var opacity = 1.0;
+  var color = shaded.color;
+  if (clear) {
+    opacity = clamp(alpha * (in.color.a + (1.0 - in.color.a) * shaded.fresnel), 0.0, 1.0);
+    color = (shaded.color - shaded.reflected) * opacity + shaded.reflected * alpha;
+  }
   // @film-composite
-  return shaded;
+  return vec4f(color, opacity);
 }
 
 struct Samples {
@@ -399,9 +403,9 @@ fn fs_scene(in: Lit, @builtin(front_facing) front: bool) -> Samples {
   if (alpha_of(textureSample(albedo_map, albedo_sampler, in.uv) * in.vertex_alpha) < own.cutoff) {
     discard;
   }
-  let shaded = shade(in, front);
+  let shaded = illuminate(in, front);
   var out: Samples;
-  out.color = vec4<f32>(shaded.color, 1.0);
+  out.color = composite(in, shaded, 1.0, false);
   // Zero means empty. The low bit distinguishes lit surfaces from unlit ones in every layer.
   out.normal = vec4<f32>((frame.view * vec4<f32>(shaded.normal, 0.0)).xyz, 1.0 + in.mode);
   out.depth = in.depth;
@@ -421,9 +425,9 @@ fn fs_scene_covered(in: Lit, @builtin(front_facing) front: bool) -> Samples {
   if (coverage <= 0.0) {
     discard;
   }
-  let shaded = shade(in, front);
+  let shaded = illuminate(in, front);
   var out: Samples;
-  out.color = vec4<f32>(shaded.color, coverage);
+  out.color = vec4<f32>(composite(in, shaded, 1.0, false).rgb, coverage);
   out.normal = vec4<f32>((frame.view * vec4<f32>(shaded.normal, 0.0)).xyz, 1.0 + in.mode);
   out.depth = in.depth;
   return out;
@@ -438,10 +442,7 @@ fn fs_clear(in: Lit, @builtin(front_facing) front: bool) -> @location(0) vec4<f3
   if (alpha <= 0.0) {
     discard;
   }
-  let shaded = shade(in, front);
-  let opacity = clamp(alpha * shaded.coverage * (in.color.a + (1.0 - in.color.a) * shaded.fresnel), 0.0, 1.0);
-  var color = (shaded.color - shaded.reflected) * opacity + shaded.reflected * alpha;
+  let layer = composite(in, illuminate(in, front), alpha, true);
   let amount = mist(in.depth, in.world.y);
-  color = mix(color, frame.fog * opacity, amount);
-  return vec4<f32>(color, opacity);
+  return vec4f(mix(layer.rgb, frame.fog * layer.a, amount), layer.a);
 }

@@ -132,12 +132,14 @@ impl Definition {
         }
         if let Some(stage) = composite {
             let apply = match stage.alpha {
-                Alpha::Preserve => "shaded.color = filmComposite(sample, shaded.color, filmParams());",
+                // Edit straight RGB. A zero-opacity pane can still have an
+                // additive reflection, weighted only by texture coverage.
+                Alpha::Preserve => "let weight = select(alpha, opacity, opacity > 0.0);
+  let edited = filmComposite(sample, color / weight, filmParams());
+  color = select(vec3f(0.0), edited * weight, opacity > 0.0 || any(color != vec3f(0.0)));",
                 Alpha::Blend => "let layer = filmComposite(sample, vec4f(shaded.color, 1.0), filmParams());
-  shaded.color = layer.rgb;
-  shaded.coverage = clamp(layer.a, 0.0, 1.0);
-  shaded.fresnel = 0.0;
-  shaded.reflected = vec3f(0.0);",
+  opacity = clamp(alpha * clamp(layer.a, 0.0, 1.0) * in.color.a, 0.0, 1.0);
+  color = layer.rgb * opacity;",
             };
             source = source.replace("// @film-composite", &format!("{COMPOSITE}\n  {apply}"));
         }
