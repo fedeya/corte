@@ -645,6 +645,46 @@ it.effect("holds a drawing where it was written, through handed slots, repeated 
   }).pipe(Effect.provide(services)),
 )
 
+it.effect("holds a view's drawings whatever its root is, still or under a shutter", () =>
+  Effect.gen(function* () {
+    const Inter = Assets.font(
+      "Inter",
+      new URL("../../../examples/hello-video/assets/Inter-SemiBold.otf", import.meta.url),
+    )
+    const Shelf = Space.view({ name: "Shelf", slots: ["goods"], view: (h) => h.group(h.slots.goods) })
+    const glass = (h: Space.H) => h.plane.material({ texture: Video.texture({ width: 32, height: 16 }, Tick(h, {})) })
+    // Every kind of element a view can end in, and another view's call.
+    const roots = {
+      surface: glass,
+      text: (h) =>
+        h.text
+          .geometry({ font: Inter })
+          .material({ texture: Video.texture({ width: 32, height: 16 }, Tick(h, {})) })
+          .children("ON"),
+      group: (h) => h.group(glass(h)),
+      copies: (h) => h.instances.placements([{}, { position: [1, 0, 0] }]).children(glass(h)),
+      variants: (h) => h.instances.variants({ screen: glass(h) }).placements([{ variant: "screen" }]),
+      call: (h) => Shelf(h, { slots: { goods: glass(h) } }),
+    } satisfies Record<string, (h: Space.H) => Space.Content<Video.Timed, true>>
+    for (const [name, make] of Object.entries(roots)) {
+      const Part = Space.view({ name: "Part", view: make })
+      const World = Space.view({ name: "World", view: (h) => h.world.camera(camera).children(Part(h, {})) })
+      for (const samples of [1, 2]) {
+        const Shown = Video.view({
+          name: "Shown",
+          view: (h) => (samples === 1 ? h.space(World(h, {})) : h.space(World(h, {})).shutter({ samples })),
+        })
+        const { scene } = yield* VideoUI.prerender(Shown, {}, viewport, at(1))
+        const screen = scene.root.children[0]
+        expect(screen?._tag === "Pixels" ? screen.inputs?.map((input) => input.name) : [], name).toEqual(
+          Array.from({ length: samples }, (_, index) => "drawing/" + index),
+        )
+        expect(JSON.stringify(screen).match(/"texture":"drawing\/\d"/g), name).toHaveLength(samples)
+      }
+    }
+  }).pipe(Effect.provide(services)),
+)
+
 it.effect("draws a drawing made outside its world at each sample of an exposure", () =>
   Effect.gen(function* () {
     const Stage = Space.view({

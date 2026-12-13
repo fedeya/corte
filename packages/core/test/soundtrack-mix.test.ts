@@ -1,10 +1,10 @@
 import { describe, expect, it } from "@effect/vitest"
-import { Effect } from "effect"
+import { Duration, Effect } from "effect"
 import { services } from "../../../tests/support.ts"
 import * as NativeAudio from "@corte/audio/Native"
 import { Film, Moment } from "corte-video"
 import { truePeak } from "@corte/audio/Loudness"
-import { type Clip, extent, mix, mixApart } from "../src/audio/soundtrack.ts"
+import { type Clip, type Strips, extent, mix, mixApart } from "../src/audio/soundtrack.ts"
 import { sampleRate } from "@corte/audio/Signal"
 import { programme } from "../../../tests/fixtures/through-ffmpeg.ts"
 
@@ -12,6 +12,28 @@ import { programme } from "../../../tests/fixtures/through-ffmpeg.ts"
 // voices, the sum held under the ceiling, and a part of the film sliced from the whole.
 
 const video = { width: 16, height: 16, fps: Moment.FrameRate.make(25), durationInFrames: 100 }
+
+const ducking: Strips = {
+  music: {
+    inserts: [
+      {
+        start: 0,
+        end: 4,
+        filters: [
+          {
+            _tag: "Sidechain",
+            sidechain: "dialogue",
+            threshold: -22.5,
+            ratio: 3,
+            knee: 9,
+            attack: Duration.millis(8),
+            release: Duration.millis(150),
+          },
+        ],
+      },
+    ],
+  },
+}
 
 const tone = (seconds: number, level: number, rate = sampleRate) =>
   Float32Array.from(
@@ -205,6 +227,7 @@ describe("mix", () => {
     const at = sampleRate * 1.5
     hit[at] = 8
     const mixed = mixApart({
+      strips: ducking,
       clips: [
         clip({ name: "snare", channels: [hit], role: "music" }),
         clip({ name: "line", channels: [tone(2, 0.25)], role: "dialogue" }),
@@ -222,6 +245,7 @@ describe("mix", () => {
     const voice = tone(1, 0.3)
     const alone = mixApart({ clips: [clip({ channels: music, role: "music" })], video })
     const ducked = mixApart({
+      strips: ducking,
       clips: [clip({ channels: music, role: "music" }), clip({ channels: [voice], role: "dialogue", startFrame: 25 })],
       video,
     })

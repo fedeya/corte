@@ -25,11 +25,14 @@ const probe = Schema.fromJsonString(
 const Black = Video.view({ name: "Black", view: (h) => h.group() })
 
 /** 1.8 seconds of film, 45 frames, under what `play` plays. */
-const film = <E>(play: Effect.Effect<void, E, Film.Timeline>) =>
+const film = <E>(play: Effect.Effect<void, E, Film.Timeline>, duck = false) =>
   Film.make({
     video: format,
     defaultFont,
-    timeline: () => Film.shot(Black, Effect.andThen(play, Film.until(Moment.makeUnsafe("1.8 seconds")))),
+    timeline: () => {
+      const shot = Film.shot(Black, Effect.andThen(play, Film.until(Moment.makeUnsafe("1.8 seconds"))))
+      return duck ? shot.pipe(Futz.underDialogue()) : shot
+    },
   })
 
 /** Waits until `seconds` into the film. */
@@ -122,6 +125,7 @@ it.live(
             yield* at(0.36)
             yield* Sound.play(voice, { gain: 0.75, from: "0.28 seconds" })
           }),
+          true,
         ),
         undefined,
       )
@@ -397,6 +401,7 @@ it.live("ducks music and ambience under dialogue, and leaves effects as they are
             yield* at(0.5)
             yield* Sound.play(line)
           }),
+          true,
         ),
         undefined,
       )

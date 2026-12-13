@@ -920,3 +920,47 @@ describe("a nest's dialogue recording", () => {
     }).pipe(Effect.provide(services)),
   )
 })
+
+it.effect("hears the bass under the kick in isolation, keeping its key and excluding the key's sound", () =>
+  Effect.gen(function* () {
+    const Bass = Mix.group("Bass", { role: "music" })
+    const Kick = Mix.group("Kick", { role: "music" })
+    const { cut, listened, layout } = yield* laid(
+      Effect.gen(function* () {
+        const bass = yield* Mix.listen(Bass)
+        const kick = yield* Mix.listen(Kick)
+        yield* Sound.play(
+          samples("bass", 3, (t) => 0.1 * Math.sin(2 * Math.PI * 100 * t)),
+          { through: Bass },
+        )
+        yield* Sound.play(
+          samples("kick", 3, (t) => 0.5 * Math.sin(2 * Math.PI * 60 * t)),
+          { through: Kick },
+        )
+        yield* Effect.sleep("2 seconds").pipe(
+          Mix.insert(
+            Bass,
+            Mix.compress({
+              sidechain: Kick,
+              threshold: -30,
+              ratio: [
+                ["start", 1],
+                ["1 second", 5],
+              ],
+              knee: 0,
+            }),
+          ),
+        )
+        yield* Effect.sleep("1 second")
+        return { bass, kick }
+      }),
+    )
+    expect(layout.timing.changes).toMatchObject([
+      { _tag: "Insert", target: { name: "Bass" }, filters: [{ _tag: "Sidechain", sidechain: { name: "Kick" } }] },
+    ])
+    const level = (id: Mix.Listening, t: number) => Option.getOrThrow(Cut.level(cut, id, at(t)))
+    expect(level(listened.bass!, 1.5)).toBeLessThan(level(listened.bass!, 2.5) - 12)
+    expect(level(listened.bass!, 1.5)).toBeLessThan(level(listened.bass!, 0.1) - 6)
+    expect(level(listened.kick!, 1.5)).toBeCloseTo(level(listened.kick!, 2.5), 1)
+  }),
+)
