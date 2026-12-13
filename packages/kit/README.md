@@ -23,17 +23,13 @@ When adapting a recipe in a film, replace the private workspace prefix `@corte/c
 
 ## Where a new piece goes
 
+See the [package map](../../PACKAGES.md) for the full list of modules and their dependencies.
+
 - Core owns time, layout, rendering and playback. Kit uses the modules a film can import.
   If a recipe needs a private function, find the general capability a film also needs.
-- A technique can serve many recipes. For instance, `Rig2D` uses `Kinematics` and a private
-  path reader. Moving the solver and rig into a rigging library would first require deciding
-  how paths cross that boundary. A particular character's walk belongs in Kit.
-  When a domain has its own library, Kit can use its public modules in the same direction
-  it uses Core. Keep dependencies acyclic.
-- `Path` is also used by text and the drawing vocabulary. Keep the path representation
-  available to Core when separating geometry algorithms. `GoogleFonts` is a provider
-  integration that describes faces for asset loading. A choice of faces for a title could
-  be a recipe.
+- A discipline can serve many recipes. Rigging solves for poses. A particular character's
+  walk belongs in Kit. Google Fonts describes font inputs. A choice of faces for a title
+  could be a recipe.
 - Director chooses what to use. Inspection and Studio tools can read the resulting film.
   Neither Core nor Kit depends on those tools.
 
@@ -45,4 +41,4 @@ When adapting a recipe in a film, replace the private workspace prefix `@corte/c
    [the module conventions](../../AGENTS.md) and use `@category kit` in [the index](src/index.ts).
 3. Demonstrate it in a film. Test the result in `packages/kit/test`, including a revision
    and, for motion, a seek back to the same frame. Run `bun run test --project kit`,
-   `bun run test tests/kit.test.ts` and `bun run check`.
+   `bun run test tests/kit.test.ts tests/package-boundaries.test.ts` and `bun run check`.
