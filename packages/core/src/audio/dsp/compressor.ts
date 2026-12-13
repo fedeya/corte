@@ -173,6 +173,7 @@ export const ducker = (settings: Ducking, channels: number) => {
     for (const samples of main) {
       for (let index = 0; index < count; index++) samples[index] = (samples[index] ?? 0) * (gain[index] ?? 1)
     }
+    return gain
   }
 }
 

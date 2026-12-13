@@ -299,7 +299,7 @@ export const listen = Effect.fn("Rendered.listen")(function* (
   const first = span === undefined ? 0 : sampleAt(startFrame)
   const past = span === undefined ? length : sampleAt(endFrame)
   const channels = whole.map((channel) => channel.subarray(first, past))
-  const { loudness, truePeak } = Meter.measure(channels)
+  const { loudness, truePeak, peakSeconds } = Meter.measure(channels)
 
   const phrases =
     transcribe === undefined
@@ -356,7 +356,9 @@ export const listen = Effect.fn("Rendered.listen")(function* (
   }
   if (truePeak > Meter.peakLimit) {
     warnings.push({
-      frame: opening,
+      frame: Film.FrameIndex.make(
+        Math.min(endFrame - 1, Math.max(startFrame, frameAt(rendered, first / sampleRate + peakSeconds))),
+      ),
       message: `Its true peak is ${truePeak.toFixed(1)} dBTP, over −1: a platform encoding it again may clip it. Turn the loudest sounds down`,
     })
   }

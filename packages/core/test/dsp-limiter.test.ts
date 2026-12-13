@@ -1,12 +1,40 @@
 import { describe, expect, it } from "@effect/vitest"
 import { Effect } from "effect"
 import { limiter, limiting } from "../src/audio/dsp/limiter.ts"
+import { peakOf, point } from "../src/audio/dsp/oversample.ts"
 import { truePeak } from "../src/audio/loudness.ts"
 import { programme, residue, throughFfmpeg } from "../../../tests/fixtures/through-ffmpeg.ts"
 import { services } from "../../../tests/support.ts"
 
 // The mix's last stage held to its ceiling between samples, and to how FFmpeg's alimiter, which the
 // mix ran before, made it sound, with the settings soundtrack.ts gave FFmpeg.
+
+// The full sums remain the oracle for the fast path, including the samples
+// on both sides of a block cut and interpolation against silence at each end.
+it("finds the highest quarter sample on either channel", () => {
+  for (const length of [0, 1, 15, 16, 17, 31, 32, 4097, 16_397]) {
+    const channels = [
+      Float32Array.from({ length }, (_, i) => Math.sin(0.2 * i)),
+      Float32Array.from({ length }, (_, i) => Math.sin(i * i * 0.01) * 1.25),
+    ]
+    let maximum = 0
+    let at = 0
+    for (const channel of channels) {
+      for (let i = 0; i < length * 4; i++) {
+        const sample = Math.floor(i / 4)
+        const value = Math.abs(i % 4 === 0 ? (channel[sample] ?? 0) : point(channel, sample, (i % 4) - 1))
+        if (value > maximum) {
+          maximum = value
+          at = i
+        }
+      }
+    }
+    const peak = peakOf(channels)
+    expect(peak.level).toBeCloseTo(maximum, 12)
+    expect(peak.at).toBe(at)
+  }
+  expect(truePeak([new Float32Array(256)])).toBe(-Infinity)
+})
 
 const sampleRate = 48_000
 const settings = { ceiling: 0.84, attack: 4, release: 65 }

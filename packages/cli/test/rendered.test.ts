@@ -156,6 +156,14 @@ describe("a rendered file", () => {
           "lavfi",
           "-i",
           "color=c=blue:s=64x36:r=10:d=2",
+          "-f",
+          "lavfi",
+          "-i",
+          "aevalsrc='between(t,3.04,3.06)*sin(2*PI*1000*t)':s=48000:d=4:c=stereo",
+          "-ac",
+          "2",
+          "-c:a",
+          "pcm_s16le",
           "-filter_complex",
           "[0][1]concat=n=2:v=1:a=0",
           "-fps_mode",
@@ -187,6 +195,8 @@ describe("a rendered file", () => {
         expect(yield* at("1.99s")).toBe(59)
         expect(yield* at("2s")).toBe(60)
         expect(yield* at("3s")).toBe(70)
+        const heard = yield* Rendered.listen(rendered, { span: { startFrame: 60, durationInFrames: 20 } })
+        expect(heard.warnings).toContainEqual({ frame: 70, message: expect.stringContaining("true peak") })
         expect(yield* at("00:00:03:00")).toBe(70)
         // Past the last frame's end, the picture has ended.
         expect(yield* at("4s")).toBe(80)
