@@ -54,15 +54,78 @@ export type Affine = ReadonlyArray<number>
 
 export const identity: Affine = [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0]
 
+interface Slide {
+  readonly axis: Vec
+  readonly travel: number
+  readonly min: number
+  readonly max: number
+}
+
+interface Hinge {
+  readonly axis: Vec
+  readonly angle: number
+  readonly min: number
+  readonly max: number
+}
+
 interface Placed {
   readonly position?: Vec
+  readonly anchor?: Vec
+  readonly slide?: Slide
+  readonly hinge?: Hinge
   readonly rotation?: Vec
   readonly scale?: number | Vec
   readonly target?: Vec
   readonly up?: Vec
 }
 
-export const affine = ({ position, rotation, scale }: Placed): Affine => {
+/** How far a slide has run: its travel, held at the stop it passed. */
+export const travelOf = ({ travel, min, max }: Slide): number => Math.min(Math.max(travel, min), max)
+
+/** How far a hinge has turned, in degrees: its angle, held at the stop it passed. */
+export const angleOf = ({ angle, min, max }: Hinge): number => Math.min(Math.max(angle, min), max)
+
+/**
+ * A hinge's turn as a 3 by 3 matrix, row by row: round its axis, counterclockwise seen from the
+ * axis's positive end, by the right hand.
+ */
+export const hingeTurn = (hinge: Hinge): ReadonlyArray<number> => {
+  const [x, y, z] = unit(hinge.axis)
+  const radians = (angleOf(hinge) * Math.PI) / 180
+  const c = Math.cos(radians)
+  const s = Math.sin(radians)
+  const t = 1 - c
+  return [
+    c + x * x * t,
+    x * y * t - z * s,
+    x * z * t + y * s,
+    y * x * t + z * s,
+    c + y * y * t,
+    y * z * t - x * s,
+    z * x * t - y * s,
+    z * y * t + x * s,
+    c + z * z * t,
+  ]
+}
+
+/** Where its anchor goes in its group: its `position`, run along its slide. */
+export const jointAt = ({
+  position,
+  slide,
+}: {
+  readonly position?: ReadonlyArray<number> | undefined
+  readonly slide?: Slide | undefined
+}): Vec => {
+  const [x = 0, y = 0, z = 0] = position ?? []
+  if (slide === undefined) return [x, y, z]
+  const [ax, ay, az] = slide.axis
+  const run = travelOf(slide) / Math.hypot(ax, ay, az)
+  return [x + ax * run, y + ay * run, z + az * run]
+}
+
+export const affine = (placed: Placed): Affine => {
+  const { rotation, scale, anchor } = placed
+  const position = placed.slide === undefined ? placed.position : jointAt(placed)
   const sx = typeof scale === "number" ? scale : (scale?.[0] ?? 1)
   const sy = typeof scale === "number" ? scale : (scale?.[1] ?? 1)
   const sz = typeof scale === "number" ? scale : (scale?.[2] ?? 1)
@@ -76,19 +139,45 @@ export const affine = ({ position, rotation, scale }: Placed): Affine => {
   const cz = Math.cos(rz)
   const snz = Math.sin(rz)
   // Rz · Ry · Rx, row by row, each column times its scale.
-  return [
+  const turned = [
     cz * cy * sx,
     (cz * sny * snx - snz * cx) * sy,
     (cz * sny * cx + snz * snx) * sz,
-    position?.[0] ?? 0,
     snz * cy * sx,
     (snz * sny * snx + cz * cx) * sy,
     (snz * sny * cx - cz * snx) * sz,
-    position?.[1] ?? 0,
     -sny * sx,
     cy * snx * sy,
     cy * cx * sz,
-    position?.[2] ?? 0,
+  ]
+  // A hinge turns it, as it sits, round a line through its anchor.
+  const hinge = placed.hinge === undefined ? undefined : hingeTurn(placed.hinge)
+  const linear =
+    hinge === undefined
+      ? turned
+      : [0, 1, 2].flatMap((row) =>
+          [0, 1, 2].map((column) =>
+            [0, 1, 2].reduce((sum, k) => sum + (hinge[row * 3 + k] ?? 0) * (turned[k * 3 + column] ?? 0), 0),
+          ),
+        )
+  const m = (index: number) => linear[index] ?? 0
+  const [px = 0, py = 0, pz = 0] = anchor ?? []
+  // The anchor, turned and sized, lands on the position: the origin goes back by as much.
+  const at = (row: number, moved: number) =>
+    anchor === undefined ? moved : moved - (m(row * 3) * px + m(row * 3 + 1) * py + m(row * 3 + 2) * pz)
+  return [
+    m(0),
+    m(1),
+    m(2),
+    at(0, position?.[0] ?? 0),
+    m(3),
+    m(4),
+    m(5),
+    at(1, position?.[1] ?? 0),
+    m(6),
+    m(7),
+    m(8),
+    at(2, position?.[2] ?? 0),
   ]
 }
 
@@ -180,18 +269,27 @@ export const axisScales = (matrix: Affine): Vec => {
 
 /**
  * Where `placed` is in the world, inside a group placed at `parent`. With a `target`, a point of
- * the world, it's moved to its `position` in the group, then faced at the target with its top
+ * the world, its anchor is moved to its `position` in the group, run along its slide, then faced at the target with its top
  * toward `up`, a direction in the world, whatever the group turns. It keeps the group's size along
  * each of its axes, and its mirroring, as if the group had turned to face the target with it; its
  * own `rotation` and `scale` come first, in its own axes.
  */
 export const placeIn = (parent: Affine, placed: Placed): Affine => {
   if (placed.target === undefined) {
-    if (placed.position === undefined && placed.rotation === undefined && placed.scale === undefined) return parent
+    if (
+      placed.position === undefined &&
+      placed.rotation === undefined &&
+      placed.scale === undefined &&
+      placed.anchor === undefined &&
+      placed.slide === undefined &&
+      placed.hinge === undefined
+    ) {
+      return parent
+    }
     return compose(parent, affine(placed))
   }
   const p = (index: number) => parent[index] ?? 0
-  const [x, y, z] = placed.position ?? [0, 0, 0]
+  const [x, y, z] = jointAt(placed)
   const at: Vec = [
     p(0) * x + p(1) * y + p(2) * z + p(3),
     p(4) * x + p(5) * y + p(6) * z + p(7),
@@ -205,8 +303,14 @@ export const placeIn = (parent: Affine, placed: Placed): Affine => {
     (front[row] ?? 0) * (sizes[2] ?? 1),
     at[row] ?? 0,
   ])
-  // Its own turn and size, without its move, which `at` already holds.
-  const own = affine(placed).map((value, index) => (index % 4 === 3 ? 0 : value))
+  // Its own turn and size round its anchor, without its move, which `at` already holds.
+  const { rotation, scale, anchor, hinge } = placed
+  const own = affine({
+    ...(rotation && { rotation }),
+    ...(scale !== undefined && { scale }),
+    ...(anchor && { anchor }),
+    ...(hinge && { hinge }),
+  })
   return compose(faced, own)
 }
 

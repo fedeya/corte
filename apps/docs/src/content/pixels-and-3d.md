@@ -818,6 +818,85 @@ export const rod = (a: Space.Vec3, b: Space.Vec3) =>
 
 `Space.placement` places things as the renderer does, `target` included, so `Space.placement([group, thing])([0, 0, 1])` is where a thing's front ends up in the world.
 
+### Attaching parts and running them to a stop
+
+A drawer sits on its rails, a lid on its hinge, a barrel in its lens. Say where the two parts meet with one point of each: the parent's point is the part's `position`, in the parent's coordinates, and the part's own point is its `anchor`, in its own coordinates, as an anchor point is in After Effects. The anchor lands on the position, and the part's `rotation` and `scale` turn and size it round that point. No origin has to be worked out by hand: move the slot, deepen the part or shrink it, and it stays attached.
+
+Two joints move it from there, each with a stop at either end:
+
+- A `slide` runs it along a straight line: `axis` is a direction in the parent's axes, the ones its `position` is in, `travel` is how far it has run in the parent's units, and `min` and `max` are its stops.
+- A `hinge` turns it round a line through its anchor: `axis` is a direction in the parent's axes, `angle` is in degrees, counterclockwise seen from the axis's positive end as a `rotation` turns, and `min` and `max` are its stops. The part's own `rotation` turns it first, as it sits on the hinge.
+
+A travel or an angle past a stop rests on that stop, exactly, so a part can be driven past its end and hold there. Both belong to the parent: they turn, move and stretch with it. A part can slide and hinge at once, as a sheet nods forward while it comes out of a slot. Nothing carries from one frame to the next, so a frame drawn alone or after a seek backward places the part the same way.
+
+```ts
+import { Space } from "corte-video"
+
+// A printer's slot and its rear, in its own units. A smaller printer sits with its rear in the
+// slot, runs out until 40% of it is still inside, and nods its front down as it comes.
+const slot: Space.Vec3 = [0, 0.1, 0.6]
+const rear: Space.Vec3 = [0, 0, -0.6]
+export const fed = (run: number): Space.Placement => ({
+  position: slot,
+  anchor: rear,
+  scale: 0.62,
+  slide: { axis: [0, 0, 1], travel: -0.75 + 0.45 * run, min: -0.75, max: -0.3 },
+  hinge: { axis: [1, 0, 0], angle: 16 * run, min: 0, max: 16 },
+})
+
+const printer = (inside?: Space.Content) =>
+  Space.tags.group(Space.tags.box.geometry({ width: 1.6, height: 0.7, depth: 1.2 }), inside)
+
+// A printer feeding a printer feeding a printer: each joint sits on the part before it.
+export const jam = (run: number) =>
+  printer(Space.tags.group.placement(fed(run)).children(printer(Space.tags.group.placement(fed(run)).children(printer()))))
+
+// A lid hinged on its back edge, opening up to 110 degrees.
+export const box = (open: number) =>
+  Space.tags.group(
+    Space.tags.box.geometry({ width: 1, height: 0.5, depth: 1 }),
+    Space.tags.box
+      .geometry({ width: 1, height: 0.05, depth: 1 })
+      .position([0, 0.25, -0.5])
+      .anchor([0, -0.025, -0.5])
+      .hinge({ axis: [-1, 0, 0], angle: open, min: 0, max: 110 }),
+  )
+```
+
+On a builder, `.anchor(point)`, `.slide({ axis, travel, min, max })` and `.hinge({ axis, angle, min, max })` set the same fields, `undefined` takes one away, and `.placement(value)` takes a whole `Space.Placement` with them. Rows of `h.instances` take them too, so each drawer of a cabinet can run its own way. `Space.Slide` and `Space.Hinge` are their types, for a helper's return.
+
+Use the same placements to draw a part and to find where it is. `Space.placement` follows anchors and joints as the renderer does, so a camera can aim at the front of the last printer, or a label can follow it, from the values that drew it:
+
+```ts
+import { Space } from "corte-video"
+
+const fed = (travel: number): Space.Placement => ({
+  position: [0, 0.1, 0.6],
+  anchor: [0, 0, -0.6],
+  scale: 0.62,
+  slide: { axis: [0, 0, 1], travel, min: -0.75, max: -0.3 },
+})
+
+export const camera = (travel: number): Space.Camera => {
+  const chain = [{ rotation: [0, 20, 0] } satisfies Space.Placement, fed(travel), fed(travel)]
+  return {
+    position: [2, 1.6, 3],
+    target: Space.placement(chain)([0, 0, 0.6]),
+    projection: { kind: "perspective", fov: 40 },
+  }
+}
+```
+
+A node of a model takes an `anchor`, a `slide` and a `hinge` among its node edits, in the file's units and its parent node's axes, so the barrels of an imported lens run out of each other with `.nodes({ Barrel: { slide: { axis: [0, 0, 1], travel, min: 0, max: 0.4 } } })`. Share them in a `Space.Pose`, and `Space.nodePlacement(model, "Barrel", pose)` follows them as the drawing does. With an `anchor` on a node, give its `position` too: the anchor goes where the position says.
+
+`corte frame` lists each part placed by an anchor or a joint under `anchors`: where its anchor lands in the world, its origin when it has none, how far its slide ran and its hinge turned, what was asked when a stop held it short, and which stop it rests on. An axis with no length, or stops out of order, fails at the element that has them with what to write instead. A sprite faces the camera and rolls round its middle, so it takes neither an `anchor` nor a `hinge`, though it can slide.
+
+| Field | Says |
+|---|---|
+| `anchor` | A point of the part's own, in its mesh's or its group's coordinates, that `position` puts in the parent and that `rotation`, `scale` and a `hinge` turn and size it round. Its origin when left out |
+| `slide` | `{ axis, travel, min, max }`: a run from `position` along a direction of the parent's, in its units, held between the stops |
+| `hinge` | `{ axis, angle, min, max }`: a turn in degrees round a line of the parent's through the anchor, held between the stops |
+
 ### Materials
 
 Without a `material`, a thing is matte, like clay, unless it's a model whose file says what it's made of (see [Models from files](#models-from-files)). Given `roughness`, `metalness`, `ior` or transmission, it reflects the sky and the lights; a `coat` reflects them over whatever is under it, matte included:

@@ -12,6 +12,8 @@ import {
   placed,
   type Row,
   Share,
+  Hinge as Hinged,
+  Slide as Sliding,
 } from "@corte/core/internal/space-engine"
 
 // A captured world and its shutter samples are the parameters of the spatial pixel source.
@@ -64,6 +66,45 @@ const Participation = Schema.Union([
   Schema.Struct({ cast: Schema.optionalKey(Schema.Boolean), receive: Schema.Boolean }),
 ])
 export type Participation = typeof Participation.Type
+
+/**
+ * A straight run a part moves along from its `position`, in its group's axes and units, with a
+ * stop at either end: a drawer on its rails, a barrel out of a lens, a sheet through a slot.
+ * `travel` is held between `min` and `max`, so a part driven past a stop rests on it, exactly.
+ * Only the direction of `axis` counts. Give it as a thing's or a group's `slide`.
+ *
+ * ```ts
+ * import { Space } from "corte-video"
+ *
+ * // A drawer that runs out of its cabinet toward the front, 0.45 at most.
+ * export const drawer = (travel: number): Space.Slide => ({ axis: [0, 0, 1], travel, min: 0, max: 0.45 })
+ * ```
+ *
+ * @category worlds
+ */
+export const Slide: typeof Sliding = Sliding
+/** @category worlds */
+export type Slide = typeof Sliding.Type
+
+/**
+ * A turn round a line through a part's `anchor`, in degrees, with a stop at either end: a lid on
+ * its hinge, a door, a lever. `axis` is a direction in the part's group's axes; a positive
+ * `angle` is counterclockwise seen from its positive end, as a `rotation` turns. `angle` is held
+ * between `min` and `max`, so a lid swung past its stop rests on it, exactly. Give it as a
+ * thing's or a group's `hinge`.
+ *
+ * ```ts
+ * import { Space } from "corte-video"
+ *
+ * // A lid hinged on its back edge, along x, opening up to 110 degrees.
+ * export const lid = (angle: number): Space.Hinge => ({ axis: [-1, 0, 0], angle, min: 0, max: 110 })
+ * ```
+ *
+ * @category worlds
+ */
+export const Hinge: typeof Hinged = Hinged
+/** @category worlds */
+export type Hinge = typeof Hinged.Type
 
 /**
  * Light from one direction, the way the sun's comes, plus `ambient` light from everywhere: from
@@ -247,6 +288,9 @@ const Sprite = Schema.Struct({
   ...facing,
   mesh: SpriteShape,
   rotation: Schema.optionalKey(Schema.Never),
+  // A card faces the camera and rolls round its middle: it has no point of its own to turn round.
+  anchor: Schema.optionalKey(Schema.Never),
+  hinge: Schema.optionalKey(Schema.Never),
   roll: Schema.optionalKey(Schema.Finite),
   target: Schema.optionalKey(Schema.Never),
   up: Schema.optionalKey(Schema.Never),
@@ -770,7 +814,17 @@ export interface Exposures<Names extends string = string, Panoramas extends stri
  * @category worlds
  */
 export interface Placement {
+  /** Where its origin goes in its group, or its `anchor` when it has one. */
   readonly position?: Vec3
+  /**
+   * A point of its own that `position` puts in its group and that `rotation` and `scale` turn and
+   * size it round, as a thing's `anchor` is.
+   */
+  readonly anchor?: Vec3
+  /** A run along its group's axes from `position`, with a stop at either end, as a thing's `slide` is. */
+  readonly slide?: Slide
+  /** A turn round a line of its group's through its `anchor`, with a stop at either end, as a thing's `hinge` is. */
+  readonly hinge?: Hinge
   /** Turns in degrees round x, then y, then z, as a thing's `rotation` turns. */
   readonly rotation?: Vec3
   readonly scale?: number | Vec3

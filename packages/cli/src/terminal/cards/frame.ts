@@ -41,6 +41,9 @@ export const frame = <M>(h: Tui.H<M>, facts: Frame, width: number, rows: number)
     ...facts.morphs.flatMap((line) =>
       Tui.wrapped(h, width, [Tui.dim(h, "morphs  ")], 8, line, (row) => Tui.value(h, row)),
     ),
+    ...facts.anchors.flatMap((line) =>
+      Tui.wrapped(h, width, [Tui.dim(h, "anchor   ")], 8, line, (row) => Tui.value(h, row)),
+    ),
     ...facts.studio.flatMap((line) =>
       Tui.wrapped(h, width, [Tui.dim(h, "studio  ")], 8, line, (row) => Tui.value(h, row)),
     ),

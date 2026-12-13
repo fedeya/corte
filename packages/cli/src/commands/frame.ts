@@ -76,6 +76,9 @@ export const frame = Command.make(
       const morphs = layout.flatMap(({ node, morphs }) =>
         (morphs ?? []).map(({ at, ...part }) => ({ node: `${node}.${at}`, ...part })),
       )
+      const anchors = layout.flatMap(({ node, anchors }) =>
+        (anchors ?? []).map(({ at, ...part }) => ({ node: `${node}.${at}`, ...part })),
+      )
       const importedCameras = layout.flatMap(({ node, importedCamera }) =>
         importedCamera ? [{ node, ...importedCamera }] : [],
       )
@@ -189,6 +192,25 @@ export const frame = Command.make(
           `${matchedTracks} matching ${matchedTracks === 1 ? "track" : "tracks"}`,
         ].join(" · "),
       )
+      // How far a joint went, what was asked when a stop held it short, and the stop it rests on.
+      const went = (
+        verb: string,
+        unit: string,
+        joint: { readonly asked?: number; readonly stop?: "min" | "max" },
+        value: number,
+      ) => [
+        `${verb} ${+value.toFixed(4)}${unit}${joint.asked === undefined ? "" : ` of ${+joint.asked.toFixed(4)}${unit} asked`}`,
+        ...(joint.stop === undefined ? [] : [`on its ${joint.stop} stop`]),
+      ]
+      const anchorLines = anchors.map(({ node, copies, anchor, slide, hinge }) =>
+        [
+          node,
+          `anchor at [${anchor.map((v) => +v.toFixed(4)).join(", ")}]`,
+          ...(slide === undefined ? [] : went("slid", "", slide, slide.travel)),
+          ...(hinge === undefined ? [] : went("turned", "°", hinge, hinge.angle)),
+          ...(copies === 1 ? [] : [`${copies} copies`]),
+        ].join(" · "),
+      )
       const morphLines = morphs.map(({ node, name, visible, copies, targets }) =>
         [
           node,
@@ -221,6 +243,7 @@ export const frame = Command.make(
           ...(shaders.length ? { shaders } : {}),
           ...(passes.length ? { passes } : {}),
           ...(morphs.length === 0 ? {} : { morphs }),
+          ...(anchors.length === 0 ? {} : { anchors }),
           ...(focused === undefined || cropRound === undefined ? {} : { focus: focusFacts(cropRound, focused) }),
           ...(took === undefined
             ? {}
@@ -274,6 +297,7 @@ export const frame = Command.make(
           ),
           ...clipLines,
           ...morphLines,
+          ...anchorLines,
           ...studio,
           ...fog,
           ...reflections.map((entry) => {
@@ -374,6 +398,7 @@ export const frame = Command.make(
                 .join(" · "),
             ),
             morphs: morphLines,
+            anchors: anchorLines,
             studio,
             fog,
             ...(took === undefined ? {} : { measure: took }),

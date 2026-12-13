@@ -20,6 +20,7 @@ import {
   type Lamp,
   type MorphSummary,
   type PassSummary,
+  type AnchorSummary,
   type ShaderSummary,
   type ShapeSummary,
   type SpatialContents,
@@ -27,10 +28,42 @@ import {
   byVariant,
 } from "@corte/core/internal/space-engine"
 import { cameraFor, lampsFor } from "./scene-objects.ts"
-import { pose, type Posed } from "./pose.ts"
+import { localPlacement, pose, type Posed } from "./pose.ts"
 import * as Pass from "./pass.ts"
 
 const isInvalidPart = Schema.is(Space.InvalidPartError)
+
+type Anchored = Parameters<typeof M.placeIn>[1]
+// How far a joint went, what was asked when a stop held it short, and the stop it rests on.
+const stopped = (value: number, asked: number, { min, max }: { readonly min: number; readonly max: number }) => ({
+  ...(value === asked ? {} : { asked }),
+  ...(value === min ? { stop: "min" as const } : value === max ? { stop: "max" as const } : {}),
+})
+// Where a part placed by an anchor or a joint sits, by the rule the renderer places it with.
+const anchorOf = (at: string, copies: number, placed: Anchored, matrix: M.Affine): AnchorSummary => {
+  const { slide, hinge } = placed
+  const travel = slide && M.travelOf(slide)
+  const angle = hinge && M.angleOf(hinge)
+  return {
+    at,
+    copies,
+    anchor: M.point(matrix, placed.anchor ?? [0, 0, 0]),
+    ...(slide === undefined || travel === undefined
+      ? {}
+      : { slide: { travel, ...stopped(travel, slide.travel, slide) } }),
+    ...(hinge === undefined || angle === undefined ? {} : { hinge: { angle, ...stopped(angle, hinge.angle, hinge) } }),
+  }
+}
+const isAnchored = (placed: Anchored) =>
+  placed.anchor !== undefined || placed.slide !== undefined || placed.hinge !== undefined
+/** The first copy a path draws, as the renderer visits them. */
+const firstOf = (path: Pass.Path): M.Affine | undefined => {
+  let first: M.Affine | undefined
+  path((matrix) => {
+    first ??= matrix
+  })
+  return first
+}
 
 type Optics = NonNullable<ReturnType<InspectWorld>["optics"]>[number]
 const optical = (m: Space.Material | undefined) =>
@@ -152,6 +185,7 @@ export const inspectWorld =
     const shaders: Array<ShaderSummary> = []
     const graph = new Pass.Graph()
     const morphs: Array<MorphSummary> = []
+    const anchors: Array<AnchorSummary> = []
     const poseIssues: Array<Space.InvalidPartError> = []
     let importedCamera: (Space.Camera & { readonly name: string }) | undefined
     let importedLights: ReadonlyArray<Lamp> | undefined
@@ -196,6 +230,15 @@ export const inspectWorld =
         const mode = thing.reflections
         const reflects = typeof mode === "object" ? mode.kind : mode
         const lighting = localLighting(mode, local)
+        const edits = "mesh" in thing ? Object.entries(thing.nodes ?? {}).filter(([, edit]) => isAnchored(edit)) : []
+        const rows = "mesh" in thing ? [] : (thing.placements ?? []).flatMap((row, i) => (isAnchored(row) ? [i] : []))
+        const first = isAnchored(thing) || edits.length > 0 || rows.length > 0 ? firstOf(placements) : undefined
+        const world = first && M.placeIn(first, thing)
+        if (world && isAnchored(thing)) anchors.push(anchorOf(at, parent, thing, world))
+        for (const i of rows) {
+          const row = "mesh" in thing ? undefined : thing.placements?.[i]
+          if (world && row) anchors.push(anchorOf(`${at}.placements[${i}]`, parent, row, M.placeIn(world, row)))
+        }
         if ("mesh" in thing) {
           if (visible > 0 && reflects === "sky") reflections.push({ at, reflects, copies: visible, things: 1 })
           paints(thing, at, thing.material?.shader)
@@ -217,6 +260,13 @@ export const inspectWorld =
               return
             }
             nodes = posed.success.nodes
+            for (const [name, edit] of edits) {
+              const node = posed.success.nodes[mesh.scene?.nodes.findIndex((n) => n.name === name) ?? -1]
+              if (world && node) {
+                const placed = M.compose(world, localPlacement(mesh, node.matrix))
+                anchors.push(anchorOf(`${at}.nodes.${name}`, parent, edit, placed))
+              }
+            }
             for (const clip of posed.success.animations) animations.push({ at, copies: parent, ...clip })
             for (const [i, part] of (mesh.scene?.nodes ?? []).entries()) {
               const current = posed.success.nodes[i]
@@ -321,7 +371,7 @@ export const inspectWorld =
                     )
                     placements((matrix, paint) => {
                       if (!paint.travel) return
-                      const center = M.point(matrix, thing.position ?? [0, 0, 0])
+                      const center = M.point(matrix, M.jointAt(thing))
                       for (const range of ranges) {
                         const length = projected(range.view, center, paint.travel)
                         range.count++
@@ -486,6 +536,7 @@ export const inspectWorld =
       ...(passes.length ? { passes } : {}),
       ...(reflections.length ? { reflections } : {}),
       ...(morphs.length === 0 ? {} : { morphs }),
+      ...(anchors.length === 0 ? {} : { anchors }),
       ...(importedCamera === undefined ? {} : { importedCamera }),
       ...(importedLights === undefined ? {} : { importedLights }),
       ...(poseIssues.length === 0 ? {} : { poseIssues }),
