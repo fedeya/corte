@@ -1,7 +1,8 @@
 import * as M from "./math.ts"
 import { isPlane, definition, type Registered } from "@corte/core/internal/space-engine"
 import * as Result from "effect/Result"
-import type { Mesh, Thing } from "@corte/core/Space"
+import type { Mesh } from "@corte/core/Space"
+import type { Thing } from "../world.ts"
 import type { Grid, Bounds } from "@corte/core/Deform"
 import { cross, dot, subtract, unit, type Vec } from "@corte/runtime/Vector"
 

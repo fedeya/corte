@@ -3,15 +3,8 @@ import * as Groups from "./groups.ts"
 import * as V from "@corte/runtime/Vector"
 import * as Result from "effect/Result"
 import { mat4 } from "gl-matrix"
-import {
-  type Camera,
-  type Mesh,
-  type Placement,
-  type Pose,
-  type Vec3,
-  type World,
-  InvalidPartError,
-} from "@corte/core/Space"
+import { type Camera, type Mesh, type Pose, type Vec3, InvalidPartError } from "@corte/core/Space"
+import type { Placement, World } from "../world.ts"
 import type { Models, Lamp } from "@corte/core/internal/space-engine"
 import { type CheckedPose, localPlacement, type Posed, pose } from "./pose.ts"
 

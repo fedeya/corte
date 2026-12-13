@@ -16,21 +16,18 @@ import * as Result from "effect/Result"
 import * as Schema from "effect/Schema"
 import {
   type Camera,
-  type Exposures,
-  type Group,
   type Material,
   type Mesh,
   type Shape,
   type Panorama,
   type Texture,
-  type Thing,
-  type World,
   InvalidPartError,
   PartUnreadableError,
   GpuFailedError,
   InvalidSurfacesError,
   SpaceError,
 } from "@corte/core/Space"
+import type { Group, Thing, World, Shot } from "../world.ts"
 import {
   Finish,
   INSTANCE_FLOATS,
@@ -1295,7 +1292,6 @@ export const stage = Effect.fnUntraced(function* (
     if (held === null) return undefined
     return frame.moved.length === 0 ? held.rows : held.place(placements(frame))
   }
-  type Shot = World<string, string> | Exposures<string, string>
   const prepareFrame = Effect.fnUntraced(function* (
     canvas: Pick<Pixels.Canvas, "width" | "height">,
     shot: Shot,

@@ -1,5 +1,6 @@
 import * as Result from "effect/Result"
-import type { Material, Mesh, Surface, Thing } from "@corte/core/Space"
+import type { Material, Mesh, Surface } from "@corte/core/Space"
+import type { Thing } from "../world.ts"
 
 // A mesh's surfaces, each a run of its triangles made of a material of its own: what a thing's or
 // a part's material goes over, and how the GPU draws each run as a mesh of its own.

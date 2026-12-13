@@ -1,5 +1,6 @@
 import { Positive, NonNegative, Vector } from "@corte/shapes/Solids"
 import * as Schema from "effect/Schema"
+import { placed, Pose } from "./pose.ts"
 
 export const perspectiveNear = 1e-3
 
@@ -55,3 +56,12 @@ export const Camera = Schema.Struct({
   focus: Schema.optionalKey(Schema.Struct({ distance: Schema.optionalKey(Positive), blur: NonNegative })),
 })
 export type Camera = typeof Camera.Type
+
+export const CameraNode = Schema.Struct({
+  projection: Schema.optionalKey(Schema.Never),
+  position: Schema.optionalKey(Schema.Never),
+  mesh: Schema.NonEmptyString,
+  node: Schema.NonEmptyString,
+  placements: Schema.Array(Schema.Struct(placed)),
+  ...Pose.fields,
+})

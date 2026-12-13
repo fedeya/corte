@@ -1,4 +1,4 @@
-import type { Placement } from "@corte/core/Space"
+import type { Placement } from "./world.ts"
 import { type Plane, placedPlane, roles } from "./engine/pass.ts"
 import * as Schema from "effect/Schema"
 import type { Helper } from "./vocabulary.ts"
