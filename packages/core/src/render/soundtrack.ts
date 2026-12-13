@@ -22,7 +22,7 @@ import { peakBound } from "../internal/dsp/oversample.ts"
 import { panned, panSample } from "../internal/dsp/pan.ts"
 import { pitch } from "../internal/dsp/pitch.ts"
 import { resample } from "../internal/dsp/resample.ts"
-import { reverb } from "../internal/dsp/reverb.ts"
+import { type Convolve, reverb } from "../internal/dsp/reverb.ts"
 import { type Resolved, valueAt } from "../internal/level.ts"
 import { type Knob, keptRange, knobs } from "../internal/mix-filter.ts"
 import * as Rate from "../internal/rate.ts"
@@ -178,7 +178,7 @@ const stereo = (channels: Channels): Channels =>
  * What of `channels`, whose first sample is sample `at` of the film, an insert takes in, through its
  * filters, from where it starts to where it ends: `undefined` when it takes none of them.
  */
-const wetOf = (channels: Channels, insert: Insert, at: number) => {
+const wetOf = (channels: Channels, insert: Insert, at: number, convolve?: Convolve) => {
   const { from, to, share } = windowOf(insert)
   // Over the insert's whole window, silence before and after what it takes in included, as the
   // film's own strips feed theirs: what moves in time, a tremolo's swing or a phaser's sweep, is
@@ -193,14 +193,17 @@ const wetOf = (channels: Channels, insert: Insert, at: number) => {
   })
   return {
     at: first,
-    channels: insert.filters.reduce<Channels>((sound, filter) => through(sound, filter, first, insert.start), taken),
+    channels: insert.filters.reduce<Channels>(
+      (sound, filter) => through(sound, filter, first, insert.start, convolve),
+      taken,
+    ),
   }
 }
 
 // A clip, its first sample sample `at` of the film, through an insert: what it takes in through its
 // filters, the rest by them.
-const inserted = (channels: Channels, insert: Insert, at: number): Channels => {
-  const wet = wetOf(channels, insert, at)
+const inserted = (channels: Channels, insert: Insert, at: number, convolve?: Convolve): Channels => {
+  const wet = wetOf(channels, insert, at, convolve)
   if (wet === undefined) return channels
   const { share } = windowOf(insert)
   const both = wet.channels.length > 1 || channels.length > 1
@@ -219,9 +222,14 @@ const inserted = (channels: Channels, insert: Insert, at: number): Channels => {
 }
 
 // A clip through a strip: its own filters, which keep still, then its changes.
-const stripped = (channels: Channels, { filters = [], inserts, gain, pan }: Strip, at: number): Channels => {
-  const own = filters.reduce((sound, filter) => through(sound, filter, at, 0), channels)
-  const filtered = inserts.reduce((sound, insert) => inserted(sound, insert, at), own)
+const stripped = (
+  channels: Channels,
+  { filters = [], inserts, gain, pan }: Strip,
+  at: number,
+  convolve?: Convolve,
+): Channels => {
+  const own = filters.reduce((sound, filter) => through(sound, filter, at, 0, convolve), channels)
+  const filtered = inserts.reduce((sound, insert) => inserted(sound, insert, at, convolve), own)
   return pannedAt(gain === undefined ? filtered : turned(filtered, gain, at), pan, at)
 }
 
@@ -231,9 +239,10 @@ const stage = (
   channels: Channels,
   { origin, filters, gain, pan }: Pick<Clip, "origin" | "filters" | "gain" | "pan">,
   at: number,
+  convolve?: Convolve,
 ): Channels => {
   const from = origin ?? at / sampleRate
-  const filtered = filters.reduce((sound, filter) => through(sound, filter, at, from), channels)
+  const filtered = filters.reduce((sound, filter) => through(sound, filter, at, from, convolve), channels)
   const louder =
     typeof gain === "number" ? (gain === 1 ? filtered : turned(filtered, () => gain, at)) : turned(filtered, gain, at)
   return pannedAt(louder, pan, at)
@@ -257,7 +266,7 @@ const mapped = (param: Param, map: (value: number) => number): Param =>
 
 // A clip through one of its filters, at the mix's rate, its first sample sample `at` of the film and
 // its knobs' points counted from `origin`, a second of the film.
-const through = (channels: Channels, filter: Filter, at: number, origin: number): Channels => {
+const through = (channels: Channels, filter: Filter, at: number, origin: number, convolve?: Convolve): Channels => {
   const knob = (level: Resolved, which: Knob) => knobAt(level, which, at, origin)
   return Filter.match(filter, {
     Highpass: ({ frequency }) => highpass(channels, sampleRate, knob(frequency, knobs.Highpass.frequency)),
@@ -336,6 +345,7 @@ const through = (channels: Channels, filter: Filter, at: number, origin: number)
         channels.length === 1 ? [channels[0] ?? new Float32Array(0), channels[0] ?? new Float32Array(0)] : channels,
         sampleRate,
         { tail: Duration.toSeconds(tail), wet: knob(wet, knobs.Reverb.wet) },
+        convolve,
       ),
     Pitch: ({ semitones }) => pitch(channels, knob(semitones, knobs.Pitch.semitones), sampleRate),
     Tremolo: ({ frequency, depth }) =>
@@ -441,7 +451,7 @@ interface Going extends Placed {
  * whatever it's given, and a line panned on its own doesn't move its voice's others. With filters of
  * its own, from the start of the mix, so a tremolo swings where it would have.
  */
-const onBus = (sounds: ReadonlyArray<Going>, bus: Bus): Placed => {
+const onBus = (sounds: ReadonlyArray<Going>, bus: Bus, convolve?: Convolve): Placed => {
   const first = sounds.reduce((earliest, sound) => Math.min(earliest, sound.at), Number.POSITIVE_INFINITY)
   const own = (bus.strip.filters ?? []).length > 0
   const at = own ? Math.min(first, 0) : first
@@ -450,14 +460,14 @@ const onBus = (sounds: ReadonlyArray<Going>, bus: Bus): Placed => {
   for (const sound of sounds) {
     addInto(sum, stereo(sound.channels), sound.at, sound.gain, at, end - at)
   }
-  return { at, channels: stripped(sum, bus.strip, at), gain: 1 }
+  return { at, channels: stripped(sum, bus.strip, at, convolve), gain: 1 }
 }
 
 /**
  * Sounds through their voices' strips and their groups': a voice's lines through one group summed on its strip, then what goes through a group summed on its
  * own, which goes out as its role.
  */
-const throughBuses = (sounds: ReadonlyArray<Going>): ReadonlyArray<Going> => {
+const throughBuses = (sounds: ReadonlyArray<Going>, convolve?: Convolve): ReadonlyArray<Going> => {
   const summed = (
     going: ReadonlyArray<Going>,
     busOf: (sound: Going) => Bus | undefined,
@@ -481,7 +491,7 @@ const throughBuses = (sounds: ReadonlyArray<Going>): ReadonlyArray<Going> => {
     const ordered = [...onEach.entries()].sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
     for (const [, { bus, sounds: on }] of ordered) {
       const [first] = on
-      if (first !== undefined) out.push({ ...first, ...onBus(on, bus), voice: undefined })
+      if (first !== undefined) out.push({ ...first, ...onBus(on, bus, convolve), voice: undefined })
     }
     return out
   }
@@ -593,14 +603,18 @@ const throughStrip = (
  * What a strip's inserts give back, in the order they were made, each from what reaches it: what's
  * summed on the strip, `summed` from a sample of the film for so many, through the inserts before it.
  */
-const wetsOf = (strip: Strip | undefined, summed: (start: number, count: number) => Channels): ReadonlyArray<Wet> => {
+const wetsOf = (
+  strip: Strip | undefined,
+  summed: (start: number, count: number) => Channels,
+  convolve?: Convolve,
+): ReadonlyArray<Wet> => {
   const wets: Array<Wet> = []
   for (const insert of strip?.inserts ?? []) {
     const { from, to } = windowOf(insert)
     if (to <= from) continue
     const sum = summed(from, to - from)
     throughStrip(sum, from, to - from, { inserts: [] }, wets)
-    const wet = wetOf(sum, insert, from)
+    const wet = wetOf(sum, insert, from, convolve)
     if (wet !== undefined) wets.push({ insert, at: wet.at, channels: stereo(wet.channels) })
   }
   return wets
@@ -616,7 +630,7 @@ const scaled = (channels: Channels, count: number, gain: number) => {
 
 // Each role's clips as they're summed on it: each through its own way into the mix, then its voice's
 // strip and its group's, summed with the others on them.
-const byRoleOf = (clips: ReadonlyArray<Clip>, samplesAt: (frame: number) => number) => {
+const byRoleOf = (clips: ReadonlyArray<Clip>, samplesAt: (frame: number) => number, convolve?: Convolve) => {
   const byRole = new Map<Role, Array<Placed>>(roles.map((role) => [role, []]))
   const sounds: Array<Going> = []
   // A nest placement's stems with filters go through them together, as one recording's sound.
@@ -626,7 +640,7 @@ const byRoleOf = (clips: ReadonlyArray<Clip>, samplesAt: (frame: number) => numb
     if (placement === undefined || clip.filters.length === 0) continue
     stems.set(placement, [...(stems.get(placement) ?? []), clip])
   }
-  for (const together of stems.values()) sounds.push(...filteredTogether(together, samplesAt))
+  for (const together of stems.values()) sounds.push(...filteredTogether(together, samplesAt, convolve))
   for (const clip of clips) {
     if (clip.source?.nest !== undefined && clip.filters.length > 0) continue
     const at = samplesAt(clip.startFrame)
@@ -638,6 +652,7 @@ const byRoleOf = (clips: ReadonlyArray<Clip>, samplesAt: (frame: number) => numb
       sourceOf(atRate),
       { origin: clip.origin, filters: clip.filters, gain: steady === 1 ? clip.gain : 1, pan: clip.pan },
       at,
+      convolve,
     )
     sounds.push({ at, channels: own, gain: steady, role: clip.role, voice: clip.voice, group: clip.group })
   }
@@ -646,7 +661,7 @@ const byRoleOf = (clips: ReadonlyArray<Clip>, samplesAt: (frame: number) => numb
     channels: [left, right],
     gain,
     role,
-  } of throughBuses(sounds)) {
+  } of throughBuses(sounds, convolve)) {
     // Never panned, one channel is heard as much in each ear, as the middle of the pan law has it.
     byRole.get(role)?.push({ at, channels: left === undefined ? [] : [left, right ?? left], gain })
   }
@@ -658,7 +673,11 @@ const byRoleOf = (clips: ReadonlyArray<Clip>, samplesAt: (frame: number) => numb
  * through them: their sum filtered, each stem back with its share of what they changed, then through
  * its gain and pan.
  */
-const filteredTogether = (clips: ReadonlyArray<Clip>, samplesAt: (frame: number) => number): ReadonlyArray<Going> => {
+const filteredTogether = (
+  clips: ReadonlyArray<Clip>,
+  samplesAt: (frame: number) => number,
+  convolve?: Convolve,
+): ReadonlyArray<Going> => {
   const placed = clips.map((clip) => ({
     clip,
     at: samplesAt(clip.startFrame),
@@ -678,7 +697,7 @@ const filteredTogether = (clips: ReadonlyArray<Clip>, samplesAt: (frame: number)
   })
   const sum = summedTogether(parts)
   const origin = first.clip.origin ?? at / sampleRate
-  const wet = stereo(first.clip.filters.reduce((sound, filter) => through(sound, filter, at, origin), sum))
+  const wet = stereo(first.clip.filters.reduce((sound, filter) => through(sound, filter, at, origin, convolve), sum))
   return sharedOut(parts, sum, wet, 0, () => 1).flatMap((channels, index) => {
     const clip = placed[index]?.clip
     if (clip === undefined) return []
@@ -934,6 +953,7 @@ export const stems = (options: {
   readonly video: Spec
   readonly strips?: Strips | undefined
   readonly spans?: ReadonlyArray<Span> | undefined
+  readonly convolve?: Convolve | undefined
 }): ReadonlyArray<readonly [Role, ReadonlyArray<Piece>]> => {
   const { samplesAt, totalSamples } = extent(options.video)
   const strips = options.strips ?? {}
@@ -941,12 +961,14 @@ export const stems = (options: {
   const master = throughInserts(heard, strips.master?.inserts ?? [], true)
   const beforeMaster = within(master.spans, 0, totalSamples)
   const byRole: Array<readonly [Role, ReadonlyArray<Piece>]> = []
-  for (const [role, placed] of byRoleOf(options.clips, samplesAt)) {
+  for (const [role, placed] of byRoleOf(options.clips, samplesAt, options.convolve)) {
     if (placed.length === 0) continue
     const strip = strips[role]
     const { needed } = throughInserts(beforeMaster, strip?.inserts ?? [], false)
-    const wets = wetsOf(strip === undefined ? undefined : { ...strip, inserts: needed }, (start, count) =>
-      summedOn(placed, start, count),
+    const wets = wetsOf(
+      strip === undefined ? undefined : { ...strip, inserts: needed },
+      (start, count) => summedOn(placed, start, count),
+      options.convolve,
     )
     const pieces = beforeMaster.map(({ start, end }) => {
       const sum = summedOn(placed, start, end - start)
@@ -958,7 +980,7 @@ export const stems = (options: {
   if (strips.master === undefined || byRole.length === 0) {
     return byRole.map(([role, pieces]) => [role, cut(pieces, heard)])
   }
-  for (const insert of master.needed) sharedThrough(byRole, beforeMaster, insert)
+  for (const insert of master.needed) sharedThrough(byRole, beforeMaster, insert, options.convolve)
   const bare = { ...strips.master, inserts: [] }
   return byRole.map(([role, pieces]) => {
     for (const { at, channels } of pieces) throughStrip(channels, at, longest(channels), bare, [])
@@ -973,6 +995,7 @@ const sharedThrough = (
   byRole: ReadonlyArray<readonly [Role, ReadonlyArray<Piece>]>,
   spans: ReadonlyArray<Span>,
   insert: Insert,
+  convolve?: Convolve,
 ) => {
   const { from, share } = windowOf(insert)
   const span = spans.find(({ start, end }) => start <= from && from < end)
@@ -983,7 +1006,7 @@ const sharedThrough = (
     return (piece?.channels ?? []).map((samples) => samples.subarray(from - span.start))
   })
   const sum = summedTogether(parts)
-  const wet = wetOf(sum, insert, from)
+  const wet = wetOf(sum, insert, from, convolve)
   if (wet === undefined) return
   const length = Math.min(span.end - from, wet.at - from + longest(wet.channels))
   const head = (channels: Channels) => channels.map((samples) => samples.subarray(0, length))
@@ -1016,7 +1039,7 @@ const cut = (pieces: ReadonlyArray<Piece>, spans: ReadonlyArray<Span>): Readonly
 }
 
 const run = (
-  { clips, video, window, strips = {}, addSamples }: MixOptions,
+  { clips, video, window, strips = {}, addSamples, convolve }: MixOptions,
   apart: boolean,
   delivery: number,
   metered = false,
@@ -1038,9 +1061,12 @@ const run = (
     }
   }
 
-  const byRole = byRoleOf(clips, samplesAt)
+  const byRole = byRoleOf(clips, samplesAt, convolve)
   const wets = new Map(
-    roles.map((role) => [role, wetsOf(strips[role], (start, count) => summedOn(byRole.get(role) ?? [], start, count))]),
+    roles.map((role) => [
+      role,
+      wetsOf(strips[role], (start, count) => summedOn(byRole.get(role) ?? [], start, count), convolve),
+    ]),
   )
   const heard = (role: Role) => (byRole.get(role) ?? []).length > 0
   const ducks = heard("dialogue") && (heard("music") || heard("ambience"))
@@ -1119,12 +1145,16 @@ const run = (
       for (const { from, channels } of windows) addInto(channels, part, start, 1, from, longest(channels))
     }, false)
   }
-  const masterWets = wetsOf(master, (start, count) => {
-    const kept = windows.find(({ from, channels }) => from === start && longest(channels) === count)
-    return kept === undefined
-      ? [new Float32Array(count), new Float32Array(count)]
-      : kept.channels.map((samples) => samples.slice())
-  })
+  const masterWets = wetsOf(
+    master,
+    (start, count) => {
+      const kept = windows.find(({ from, channels }) => from === start && longest(channels) === count)
+      return kept === undefined
+        ? [new Float32Array(count), new Float32Array(count)]
+        : kept.channels.map((samples) => samples.slice())
+    },
+    convolve,
+  )
   beforeMaster((sum, start, count) => {
     throughStrip(sum, start, count, master, masterWets)
     scaled(sum, count, delivery)
@@ -1163,6 +1193,7 @@ const run = (
 
 /** What's mixed, for how long, and how loud it's delivered. */
 export interface MixOptions {
+  readonly convolve?: Convolve | undefined
   /** Optional native addition into a mixer-owned block. */
   readonly addSamples?: AddSamples | undefined
   readonly clips: ReadonlyArray<Clip>

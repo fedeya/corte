@@ -1,6 +1,7 @@
 mod audio;
 #[cfg(libav)]
 mod av;
+mod convolution;
 mod font;
 mod record;
 mod region;

@@ -4,6 +4,7 @@ import type { Spec } from "./film-value.ts"
 import type * as Film from "../film.ts"
 import * as Moment from "../moment.ts"
 import * as Rate from "./rate.ts"
+import type { Convolve } from "./dsp/reverb.ts"
 import type { Channels } from "./dsp/filters.ts"
 import { reachOf, resamplePart, resamplesInParts } from "./dsp/resample.ts"
 import type { Bus, Clip, Curve, Mixing, Strip, Strips } from "../render/soundtrack.ts"
@@ -202,8 +203,8 @@ export type Played = Pick<Film.Layout, "timing" | "sounds" | "takes" | "nests">
  * through its fades, filters, gain and pan, each stem out as its role. Only what its placements play
  * of it is mixed, and what rings into that, so a long nest played briefly costs what it plays.
  */
-export const soundtrack = (played: Played, fps: Moment.FrameRate): Mixing =>
-  soundtrackAt(played, fps, Nests.hasCycle(played.timing, played.nests) ? [played.timing] : undefined)
+export const soundtrack = (played: Played, fps: Moment.FrameRate, convolve?: Convolve): Mixing =>
+  soundtrackAt(played, fps, convolve, Nests.hasCycle(played.timing, played.nests) ? [played.timing] : undefined)
 
 /** What of a nest's mix is asked for: `spans` of its samples, of the `total` it runs to. */
 interface Asked {
@@ -226,6 +227,7 @@ interface Planned {
 const soundtrackAt = (
   { timing, sounds, takes, nests }: Played,
   fps: Moment.FrameRate,
+  convolve: Convolve | undefined,
   around: ReadonlyArray<Timing> | undefined,
   asked?: Asked,
 ): Mixing => {
@@ -309,7 +311,8 @@ const soundtrackAt = (
   const mixed = new Map<string, ReadonlyArray<readonly [Role, ReadonlyArray<Soundtrack.Piece>]>>()
   const nested = placements.flatMap(({ index, name, nest, video, asSound, stem }, at) => {
     const stems =
-      mixed.get(name) ?? stemsOf({ timing: nest.timing, sounds, takes, nests }, video, around, readOf.get(name) ?? [])
+      mixed.get(name) ??
+      stemsOf({ timing: nest.timing, sounds, takes, nests }, video, around, readOf.get(name) ?? [], convolve)
     mixed.set(name, stems)
     return stems.flatMap(([role, pieces]): ReadonlyArray<readonly [Planned, number]> => {
       // Each stem as a recording of the nest, out as its role.
@@ -436,6 +439,7 @@ const stemsOf = (
   video: Spec,
   around: ReadonlyArray<Timing> | undefined,
   read: ReadonlyArray<Soundtrack.Span>,
+  convolve: Convolve | undefined,
 ): ReadonlyArray<readonly [Role, ReadonlyArray<Soundtrack.Piece>]> => {
   const { totalSamples } = Soundtrack.extent(video)
   const spans = Soundtrack.within(Soundtrack.joined(read), 0, totalSamples)
@@ -460,8 +464,8 @@ const stemsOf = (
   }
   const asked = { spans: same ? Soundtrack.joined([...known.spans, ...spans]) : spans, total: totalSamples }
   const path = around === undefined ? undefined : [...around, played.timing]
-  const { clips, strips } = soundtrackAt(played, video.fps, path, asked)
-  const stems = clips.length === 0 ? [] : Soundtrack.stems({ clips, video, strips, spans: asked.spans })
+  const { clips, strips } = soundtrackAt(played, video.fps, convolve, path, asked)
+  const stems = clips.length === 0 ? [] : Soundtrack.stems({ clips, video, strips, spans: asked.spans, convolve })
   if (around === undefined) mixedNests.set(played.timing, { ...played, fps: video.fps, spans: asked.spans, stems })
   return stems
 }
