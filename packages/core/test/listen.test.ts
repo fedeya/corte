@@ -758,3 +758,126 @@ it.effect("measures a return fed by one playback even when another plays on that
     expect(measured(heard.lines[1]?.balance).level).toBeCloseTo(-23, 0)
   }).pipe(Effect.provide(services)),
 )
+
+const consecutive = (route: "direct" | "group" | "nest", fps: number, together: boolean, rate = 48_000) => {
+  const take = (name: string, role: Mix.Role) =>
+    Sound.fromSamples(name, {
+      role,
+      sampleRate: rate,
+      channels: [Float32Array.from({ length: rate * 0.15 }, (_, i) => 0.1 * Math.sin((i * 2000 * Math.PI) / rate))],
+    })
+  const path = route === "group" ? { through: Mix.group("booth", { role: "dialogue" }) } : {}
+  const voices = Effect.gen(function* () {
+    yield* Sound.play(take("first", "dialogue"), path)
+    yield* Effect.sleep("150 millis")
+    yield* Sound.play(take("next", "dialogue"), path)
+    yield* Effect.sleep("850 millis")
+  })
+  return Film.make({
+    video: { ...format, fps },
+    defaultFont,
+    timeline: () =>
+      Effect.gen(function* () {
+        const scene =
+          route === "nest" ? yield* Film.nest("pair", Film.shot(Black, voices), { size: format }) : undefined
+        yield* Film.shot(
+          Black,
+          Effect.gen(function* () {
+            yield* Sound.play(take("bed", "music"))
+            yield* Effect.forkScoped(
+              Effect.sleep(together ? "300 millis" : "150 millis").pipe(Mix.insert("dialogue", Mix.loudness(-30))),
+            )
+            if (scene === undefined) yield* voices
+            else {
+              yield* Footage.play(scene)
+              yield* Effect.sleep("1 second")
+            }
+          }),
+        )
+      }),
+  })
+}
+
+for (const route of ["direct", "group", "nest"] as const) {
+  it.effect(`counts the samples feeding the effect across frame boundaries (${route})`, () =>
+    Effect.gen(function* () {
+      for (const [fps, rate] of [
+        [10, 48_000],
+        [20, 48_000],
+        [24_000 / 1001, 44_100],
+      ] as const) {
+        const film = yield* prepare(consecutive(route, fps, false, rate), undefined)
+        const heard = yield* Movie.listen(film)
+        const margin = measured(heard.lines[0]?.balance).margin
+        expect(margin).toBeCloseTo(-5.77, 1)
+        expect(margin).toBeCloseTo(-measured(heard.sounds[0]?.balance).margin, 2)
+        expect(heard.warnings.some(({ message }) => message.includes('"first"'))).toBe(true)
+        if (fps === 20) {
+          const cut = yield* Movie.listen(film, { span: { startFrame: 0, durationInFrames: 3 } })
+          expect(cut.lines[0]?.balance).toEqual(heard.lines[0]?.balance)
+        }
+      }
+    }).pipe(Effect.provide(services)),
+  )
+
+  it.effect(`keeps the second input to a shared gain outside the selected interval (${route})`, () =>
+    Effect.gen(function* () {
+      const film = yield* prepare(consecutive(route, 20, true), undefined)
+      const heard = yield* Movie.listen(film, { span: { startFrame: 0, durationInFrames: 3 } })
+      expect(heard.lines[0]?.balance).toEqual({ _tag: "Shared", stage: "dialogue" })
+    }).pipe(Effect.provide(services)),
+  )
+}
+
+it.effect("tracks which roles fed a nested master through a trim and a speed change", () =>
+  Effect.gen(function* () {
+    for (const together of [false, true]) {
+      const film = Film.make({
+        video: format,
+        defaultFont,
+        timeline: () =>
+          Effect.gen(function* () {
+            const scene = yield* Film.nest(
+              "scene",
+              Film.shot(
+                Black,
+                Effect.gen(function* () {
+                  yield* Effect.sleep("200 millis")
+                  yield* Sound.play(note("voice", "dialogue"))
+                  yield* Effect.forkScoped(
+                    Effect.sleep(together ? "2 seconds" : "1 second").pipe(Mix.insert("master", Mix.loudness(-26))),
+                  )
+                  yield* Effect.sleep("1 second")
+                  yield* Sound.play(note("music", "music"))
+                  yield* Effect.sleep("1 second")
+                }),
+              ),
+              { size: format },
+            )
+            yield* Film.shot(
+              Black,
+              Effect.gen(function* () {
+                yield* Footage.play(scene, { from: "200 millis", rate: 2 })
+                yield* Effect.sleep("1 second")
+              }),
+            )
+          }),
+      })
+      const prepared = yield* prepare(film, undefined)
+      for (const durationInFrames of [4, 5]) {
+        const heard = yield* Movie.listen(prepared, { span: { startFrame: 0, durationInFrames } })
+        const line = heard.lines[0]
+        if (line === undefined) throw new Error("Expected the nested recording")
+        if (together) {
+          expect(line.balance).toEqual({ _tag: "Shared", stage: "nest master" })
+        } else if (durationInFrames === 4) {
+          expect(measured(line.balance).margin).toBe(Infinity)
+        } else {
+          // At the cut the resampler can draw on the next frame. Compare
+          // against the actual dialogue stem, including those samples.
+          expect(measured(line.balance).margin).toBeCloseTo(line.dialogue.margin, 6)
+        }
+      }
+    }
+  }).pipe(Effect.provide(services)),
+)

@@ -45,6 +45,9 @@ export const drive = (channels: Channels, amount: Param) => {
 
 const repeats = 4
 
+/** Sample offsets used by the echo, including the direct sound. */
+export const echoOffsets = (delay: number) => Filters.echoOffsets(delay, sampleRate, repeats)
+
 /** Room for every repeat, including rounding at the sample boundary. */
 export const echoTail = (delay: number) => repeats * (Math.ceil(delay * sampleRate) + 1)
 
