@@ -98,6 +98,24 @@ export const Point = Schema.Literals(["start", "center", "end"])
 export type Point = typeof Point.Type
 
 /**
+ * The edges of a nonempty rectangle in pixels, as `corte find` reports them. In `ref.region(rect)`
+ * they're in the original picture; in `Camera.fixed(rect)` they're in the camera's layout.
+ *
+ * @category layout
+ */
+export const Region = Schema.Struct({
+  left: Schema.Finite,
+  top: Schema.Finite,
+  right: Schema.Finite,
+  bottom: Schema.Finite,
+}).check(
+  Schema.makeFilter(
+    ({ left, top, right, bottom }) => (left < right && top < bottom) || "A region needs left < right and top < bottom",
+  ),
+)
+export type Region = typeof Region.Type
+
+/**
  * A point on the laid-out box of a node identified within the frame or texture. The point moves
  * with the node and the groups around it. A percentage is relative to that node's own box.
  *
@@ -106,10 +124,21 @@ export type Point = typeof Point.Type
 export const AnchorRef = Schema.TaggedStruct("AnchorRef", {
   id: Schema.NonEmptyString,
   point: Schema.Struct({ x: Schema.Union([Point, Percent]), y: Schema.Union([Point, Percent]) }),
+  /** Relative to the fitted picture instead of the layout box. */
+  region: Schema.optionalKey(Schema.Union([Schema.Literal("picture"), Region])),
   /** Moves the point in the target box's axes, in pixels, before applying its transforms. */
   offset: Schema.optionalKey(Schema.Struct({ x: Schema.Finite, y: Schema.Finite })),
 })
 export type AnchorRef = typeof AnchorRef.Type
+
+/**
+ * Four corners in drawing order, starting at the top left. Resolve them after layout,
+ * including the drawing's transforms, for framing and annotation alike.
+ *
+ * @category layout
+ */
+export const AnchorBox = Schema.Struct({ corners: Schema.Tuple([AnchorRef, AnchorRef, AnchorRef, AnchorRef]) })
+export type AnchorBox = typeof AnchorBox.Type
 
 /**
  * The point of a box that turns and scales stay on: a point both ways (`"center"`), or each axis
@@ -423,6 +452,38 @@ export const Padding = Schema.Union([
   }),
 ])
 export type Padding = typeof Padding.Type
+
+// A bare box is a target already. Exclude the other branches' keys so a mix of two
+// instructions is rejected in a view, before the strict scene decoder sees it.
+const absent = Schema.optionalKey(Schema.Never)
+const Subject = Schema.Union([
+  Schema.Struct({ ...AnchorBox.fields, fixed: absent, fit: absent, padding: absent }),
+  Schema.Struct({ fixed: Region, corners: absent, fit: absent, padding: absent }),
+])
+
+/**
+ * A live box to follow or a fixed rectangle in the camera's own coordinates, optionally
+ * fitted inside margins in the viewport.
+ *
+ * @category layout
+ */
+export const FrameTarget = Schema.Union([
+  Subject,
+  Schema.Struct({ fit: Subject, padding: Padding, fixed: absent, corners: absent }),
+])
+export type FrameTarget = typeof FrameTarget.Type
+
+/**
+ * What the camera fits on one frame: one target, or the two ends and eased progress of a move.
+ * Only targets this frame needs have to be drawn.
+ *
+ * @category layout
+ */
+export const Framing = Schema.Union([
+  Schema.TaggedStruct("Hold", { target: FrameTarget }),
+  Schema.TaggedStruct("Move", { from: FrameTarget, to: FrameTarget, progress: Schema.Finite }),
+])
+export type Framing = typeof Framing.Type
 
 /**
  * Space between items or wrapped lines, in pixels: the same on both axes, or `{ x, y }`.
@@ -839,6 +900,8 @@ export type AssetId = typeof AssetId.Type
  */
 export const Fit = Schema.Literals(["contain", "cover", "fill"])
 export type Fit = typeof Fit.Type
+
+const NestedPicture = Schema.Struct({ width: Dimension, height: Dimension, fit: Fit })
 
 /**
  * How a picture's pixels are scaled to its box: `smooth`, the default, blends neighbors;
@@ -1266,6 +1329,8 @@ interface NodeOf extends Geometry, Effects {
 }
 
 interface GroupOf<Child> extends NodeOf, ShapeStyle {
+  readonly framing?: Framing | undefined
+  readonly nestedPicture?: typeof NestedPicture.Type | undefined
   readonly deformation?: Deform.Grid | Deform.Perspective | undefined
   readonly _tag: "Group"
   readonly anchorScope?: "isolated" | "inherit" | undefined
@@ -1472,6 +1537,10 @@ export const Pixels: typeof PixelsSchema & ((fields: Omit<Pixels, "_tag">) => Pi
 )
 
 const GroupSchema = Schema.TaggedStruct("Group", {
+  /** Maps this group's content to its size. Its parent clips the viewport. */
+  framing: Schema.optional(Framing),
+  /** A nest replacing a video keeps the video's source-pixel coordinate space. */
+  nestedPicture: Schema.optional(NestedPicture),
   deformation: Schema.optional(Schema.Union([Schema.toType(Deform.Grid), Schema.toType(Deform.Perspective)])),
   ...NodeFields,
   /** `isolated` keeps its contents' IDs private. `inherit` also lets its drawing look up IDs in the enclosing scope. */

@@ -1,4 +1,5 @@
 import * as Schema from "effect/Schema"
+import { pictureFit } from "@corte/core/internal/picture-fit"
 import * as SchemaTransformation from "effect/SchemaTransformation"
 
 // What is where, and when, in a picture or a video, for `corte find`: the moments a region of it
@@ -370,12 +371,9 @@ export const onFrame = (
   const { box: into, fit, transform, shows } = placement
   const across = into.right - into.left
   const down = into.bottom - into.top
-  const contain = Math.min(across / width, down / height)
-  const cover = Math.max(across / width, down / height)
-  const [scaleX, scaleY] =
-    fit === "fill" ? [across / width, down / height] : fit === "cover" ? [cover, cover] : [contain, contain]
-  const left = into.left + (across - width * scaleX) / 2
-  const top = into.top + (down - height * scaleY) / 2
+  const { scaleX, scaleY, x, y } = pictureFit({ width, height }, { width: across, height: down }, fit)
+  const left = into.left + x
+  const top = into.top + y
   // Cut first where it's drawn, before the groups around it move or turn it: `cover` crops the
   // video to the box it fills.
   const local = {

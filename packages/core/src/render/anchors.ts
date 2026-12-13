@@ -1,4 +1,5 @@
 import * as Sheet from "./sheet.ts"
+import * as Framing from "./framing.ts"
 import type * as Scene from "../scene.ts"
 import { affineOf, compose, identity, invert, moved, pointThrough, type Affine } from "./affine.ts"
 import * as Drawn from "./drawn.ts"
@@ -16,14 +17,24 @@ export type Placement =
       readonly id: string | undefined
       readonly at: Scene.AnchorRef | undefined
       readonly pin: Drawn.Point
+      readonly framing?: Scene.Framing | undefined
     }
   | { readonly _tag: "LinkedPath"; readonly where: Where; readonly path: Scene.LinkedPath }
 
-type Attachment = Extract<Placement, { readonly _tag: "Box" }> & { readonly at: Scene.AnchorRef }
+type Box = Extract<Placement, { readonly _tag: "Box" }>
+type Attachment = Box & { readonly at: Scene.AnchorRef }
+const depends = (placement: Placement | undefined): placement is Box =>
+  placement?._tag === "Box" && (placement.at !== undefined || placement.framing !== undefined)
 const isAttachment = (placement: Placement | undefined): placement is Attachment =>
   placement?._tag === "Box" && placement.at !== undefined
 
-type Problem = "MissingAnchor" | "DuplicateAnchor" | "AnchorCycle" | "AnchorTransform"
+type Problem =
+  | "MissingAnchor"
+  | "DuplicateAnchor"
+  | "AnchorCycle"
+  | "AnchorTransform"
+  | "UnavailableRegion"
+  | "InvalidFraming"
 
 /**
  * A label's span with an id: its box on its line, in the label's parent's coordinates, and how it
@@ -45,6 +56,7 @@ interface Entry {
   readonly placement: Placement | undefined
   readonly parent: Entry | undefined
   readonly canvas: Canvas
+  readonly inside: Canvas
 }
 
 const zero: Drawn.Point = { x: 0, y: 0 }
@@ -68,6 +80,7 @@ export const resolve = (
   placements: WeakMap<Drawn.Node, Placement>,
   boxes: WeakMap<Scene.Node, Drawn.Box>,
   sources: WeakMap<Drawn.Node, Drawn.Source>,
+  sizes: Pick<ReadonlyMap<string, Scene.Viewport>, "get">,
   fail: (where: Where, problem: Problem, detail: string) => void,
   paint: (path: Scene.LinkedPath, d: string) => Drawn.Node,
   spansOf: (text: Drawn.Text) => ReadonlyArray<Span> = () => [],
@@ -87,9 +100,9 @@ export const resolve = (
         ? outer
         : { ids: new Map<string, Array<Entry>>(), outer: scope === "inherit" ? outer : undefined }
     const placement = placements.get(node)
-    const entry = { node, placement, parent, canvas: outer }
+    const entry = { node, placement, parent, canvas: outer, inside }
     entries.set(node, entry)
-    if (isAttachment(placement)) attachments.push(entry)
+    if (depends(placement)) attachments.push(entry)
     if (placement?._tag === "Box" && placement.id !== undefined) {
       if (scope !== "inherit") register(outer, placement.id, entry)
       if (inside !== outer) register(inside, placement.id, entry)
@@ -122,6 +135,7 @@ export const resolve = (
           },
           parent: entry,
           canvas: outer,
+          inside: outer,
         }
         entries.set(group, spanEntry)
         register(outer, span.id, spanEntry)
@@ -162,8 +176,13 @@ export const resolve = (
     }
     return []
   }
-  const destination = (entry: Entry, anchor: Scene.AnchorRef, where: Where): Destination | undefined => {
-    const candidates = lookup(entry.canvas, anchor.id)
+  const destination = (
+    entry: Entry,
+    anchor: Scene.AnchorRef,
+    where: Where,
+    framing = false,
+  ): Destination | undefined => {
+    const candidates = lookup(framing ? entry.inside : entry.canvas, anchor.id)
     const [target] = candidates
     if (target === undefined || target.placement?._tag !== "Box") {
       fail(
@@ -182,19 +201,33 @@ export const resolve = (
       )
       return undefined
     }
-    const shared = sharedParent(entry.parent, target)
-    const { width, height } = target.placement.box
+    const parent = framing ? entry : entry.parent
+    const shared = sharedParent(parent, target)
+    if (framing && (shared !== entry || target === entry)) {
+      fail(where, "InvalidFraming", `draw ${JSON.stringify(anchor.id)} inside this camera to frame it`)
+      return undefined
+    }
+    const box = target.placement.box
+    const region =
+      anchor.region === undefined
+        ? { ...box, x: 0, y: 0 }
+        : Framing.fitted(anchor.region, sources.get(target.node)?.node, box, sizes)
+    if (typeof region === "string") {
+      fail(where, "UnavailableRegion", `${JSON.stringify(anchor.id)}: ${region}`)
+      return undefined
+    }
     return {
       point: {
-        x: origin(anchor.point.x, width) + (anchor.offset?.x ?? 0),
-        y: origin(anchor.point.y, height) + (anchor.offset?.y ?? 0),
+        x: region.x + origin(anchor.point.x, region.width) + (anchor.offset?.x ?? 0),
+        y: region.y + origin(anchor.point.y, region.height) + (anchor.offset?.y ?? 0),
       },
       from: route(target, shared),
-      into: route(entry.parent, shared),
+      into: route(parent, shared),
     }
   }
   const shifts = new WeakMap<Entry, Drawn.Point | undefined>()
-  const shiftOf = (entry: Entry) => (isAttachment(entry.placement) ? shifts.get(entry) : zero)
+  const aimed = new WeakMap<Drawn.Group, Drawn.Group>()
+  const shiftOf = (entry: Entry) => (shifts.has(entry) ? shifts.get(entry) : zero)
   const mapAlong = (path: ReadonlyArray<Entry>): Affine | undefined => {
     let map = identity
     for (const entry of path) {
@@ -203,7 +236,7 @@ export const resolve = (
       const { node, placement } = entry
       const local =
         node._tag === "Group"
-          ? affineOf(node)
+          ? affineOf(aimed.get(node) ?? node)
           : placement?._tag === "Box"
             ? moved(placement.box.x, placement.box.y)
             : identity
@@ -261,35 +294,53 @@ export const resolve = (
     return undefined
   }
 
-  // An attachment reads the moves of the attached drawings on both routes. Resolve those first,
+  // A camera reads its targets in stage coordinates. An attachment outside it in turn reads
+  // that camera's move. Resolve the dependencies of both in the same graph,
   // keeping the active route so cycles get a layout error and long chains don't use the call stack.
   interface Step {
     readonly entry: Entry
-    readonly placement: Attachment
-    readonly target: Destination
+    readonly placement: Box
+    readonly targets: ReadonlyMap<Scene.AnchorRef, Destination>
     readonly dependencies: Iterator<Entry>
   }
   const steps: Array<Step> = []
   const active = new Set<Entry>()
   const visit = (entry: Entry) => {
     const { placement } = entry
-    if (!isAttachment(placement) || shifts.has(entry)) return
+    if (!depends(placement) || shifts.has(entry)) return
     if (active.has(entry)) {
       fail(
         placement.where,
         "AnchorCycle",
-        `its placement depends on itself through ${JSON.stringify(placement.at.id)}: attach to a different node`,
+        placement.at === undefined
+          ? "this camera depends on its own movement: frame a drawing positioned independently inside it"
+          : `its placement depends on itself through ${JSON.stringify(placement.at.id)}: attach to a different node`,
       )
       shifts.set(entry, undefined)
       return
     }
-    const target = destination(entry, placement.at, placement.where)
-    if (target === undefined) {
-      shifts.set(entry, undefined)
-      return
+    const targets = new Map<Scene.AnchorRef, Destination>()
+    const dependencies = new Set<Entry>()
+    const { at, framing } = placement
+    const corners = (target: Scene.FrameTarget) => (target.fit ?? target).corners ?? []
+    const refs =
+      framing === undefined
+        ? []
+        : framing._tag === "Hold"
+          ? corners(framing.target)
+          : [...corners(framing.from), ...corners(framing.to)]
+    for (const anchor of at === undefined ? refs : [at, ...refs]) {
+      const target = destination(entry, anchor, placement.where, anchor !== at)
+      if (target === undefined) {
+        shifts.set(entry, undefined)
+        return
+      }
+      targets.set(anchor, target)
+      for (const item of target.from) dependencies.add(item)
+      for (const item of target.into) dependencies.add(item)
     }
     active.add(entry)
-    steps.push({ entry, placement, target, dependencies: [...target.from, ...target.into].values() })
+    steps.push({ entry, placement, targets, dependencies: dependencies.values() })
   }
   for (const attachment of attachments) {
     visit(attachment)
@@ -301,10 +352,26 @@ export const resolve = (
       }
       const {
         entry,
-        placement: { at, where, box, pin },
+        placement: { at, where, box, pin, framing },
+        targets,
       } = step
-      if (!shifts.has(entry)) {
-        const point = pointAt(step.target, where, at.id)
+      const read = (anchor: Scene.AnchorRef) => {
+        const target = targets.get(anchor)
+        return target === undefined ? undefined : pointAt(target, where, anchor.id)
+      }
+      if (!shifts.has(entry) && framing !== undefined && entry.node._tag === "Group") {
+        const camera = Framing.resolve(framing, box, (anchor) => {
+          const point = read(anchor)
+          if (point !== collapsed) return point
+          cannotMap(where, anchor.id)
+          return undefined
+        })
+        if (typeof camera === "string") fail(where, "InvalidFraming", camera)
+        if (camera === undefined || typeof camera === "string") shifts.set(entry, undefined)
+        else aimed.set(entry.node, Framing.aim(entry.node, camera))
+      }
+      if (!shifts.has(entry) && at !== undefined) {
+        const point = read(at)
         const shift =
           point === collapsed
             ? zero
@@ -317,6 +384,7 @@ export const resolve = (
           shifts.set(entry, undefined)
         }
       }
+      if (!shifts.has(entry)) shifts.set(entry, zero)
       active.delete(entry)
       steps.pop()
     }
@@ -344,7 +412,7 @@ export const resolve = (
     const { placement } = entry ?? {}
     const box = isAttachment(placement) ? placement.box : undefined
     const group = Drawn.Group({
-      ...node,
+      ...(aimed.get(node) ?? node),
       ...(shift === zero
         ? {}
         : { translate: { x: (node.translate?.x ?? 0) + shift.x, y: (node.translate?.y ?? 0) + shift.y } }),

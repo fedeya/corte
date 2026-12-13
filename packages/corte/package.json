@@ -38,6 +38,7 @@
     ".": "./src/index.ts",
     "./Animation": "./src/Animation.ts",
     "./Assets": "./src/Assets.ts",
+    "./Camera": "./src/Camera.ts",
     "./Captions": "./src/Captions.ts",
     "./Cut": "./src/Cut.ts",
     "./Easing": "./src/Easing.ts",

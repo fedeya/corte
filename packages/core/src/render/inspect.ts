@@ -80,6 +80,8 @@ export interface Laid {
   readonly stroke?: Scene.Stroke
   /** The identifier a geometry reference can target. */
   readonly id?: string
+  /** The resolved center before magnification, zoom and viewport, in camera-local pixels. */
+  readonly camera?: Drawn.Camera
   /** The oriented box, in corner order, and its enclosing rectangle in frame or texture pixels. */
   readonly geometry?: {
     readonly corners: readonly [Drawn.Point, Drawn.Point, Drawn.Point, Drawn.Point]
@@ -421,6 +423,7 @@ export const layout = (scene: Scene.Frame, fonts: Metrics.Fonts, sizes: Layout.S
     add({
       node: path,
       kind: source?._tag ?? node._tag,
+      ...(node.camera === undefined ? {} : { camera: node.camera }),
       box: box === undefined || shownWithin === undefined ? box : Geometry.meet(box, shownWithin),
     })
     node.children.forEach((child, index) =>

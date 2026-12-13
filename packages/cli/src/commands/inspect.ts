@@ -50,6 +50,13 @@ export const inspect = Command.make(
               localFrame,
             }),
       }
+      const cameras = layout.flatMap(({ node, camera }) =>
+        camera === undefined
+          ? []
+          : [
+              `${node}: camera ${camera.viewport.width}×${camera.viewport.height} · center (${camera.center.x.toFixed(2)}, ${camera.center.y.toFixed(2)}) · zoom ${camera.zoom.toFixed(4)}×`,
+            ],
+      )
       const unfit = [
         ...errors.map((error) => `${error.node}: ${error.message}`),
         ...findings.map(({ node, at, detail }) => `${node}: ${at}: ${detail}`),
@@ -66,6 +73,7 @@ export const inspect = Command.make(
         [
           `${Position.describe(index, prepared.video.fps)} · ${result.time.toFixed(3)}s · ${scene.width}×${scene.height} · scene IR v${scene.version}`,
           JSON.stringify(scene.root, null, 2),
+          ...cameras,
           ...unfit,
         ],
         Effect.succeed<Cards.Shown>({
@@ -77,6 +85,7 @@ export const inspect = Command.make(
           height: scene.height,
           version: scene.version,
           root: scene.root,
+          cameras,
           unfit,
         }),
       )

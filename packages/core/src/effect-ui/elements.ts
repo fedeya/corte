@@ -1,4 +1,6 @@
 import * as Deform from "../deform.ts"
+import type * as Camera from "../camera.ts"
+import { sample as sampleCamera } from "../internal/camera.ts"
 import { definition } from "../internal/deformation.ts"
 import * as Result from "effect/Result"
 import * as Repetition from "./instances.ts"
@@ -278,7 +280,7 @@ type Needs<
       ? { geometry(geometry: Geometry): Needs<B, Missing, Joint, Closed> }
       : unknown) &
   (B extends { id(id: string): unknown } ? { id(id: string): Needs<B, Missing, Joint, Closed> } : unknown) & {
-    readonly [K in Missing]: (value: Argument<B[K]>) => Given<B, Exclude<Missing, K>, Joint, Closed>
+    readonly [K in Missing]: (...args: Arguments<B[K]>) => Given<B, Exclude<Missing, K>, Joint, Closed>
   } & {
     readonly [M in keyof Joint as Joint[M] extends Missing ? M : never]: M extends keyof B
       ? (...args: Arguments<B[M]>) => Given<B, Exclude<Missing, Joint[M]>, Joint, Closed | (Joint[M] & keyof B)>
@@ -288,7 +290,6 @@ type Needs<
 /** Other methods that supply a builder's required inputs, and which inputs each gives. */
 type Joints<B> = { readonly [M in keyof B]?: keyof B }
 
-type Argument<Method> = Method extends (value: infer Value) => unknown ? Value : never
 type Arguments<Method> = Method extends (...args: infer Values) => unknown ? Values : never
 type Given<
   B,
@@ -324,6 +325,29 @@ class Holder<Msg, R = never> extends View.ElementBuilder<Msg, R> {
   ): View.WithRequirements<This, View.Requirements<C[number]>>
   children(...inputs: ReadonlyArray<View.Input<Msg, unknown>>): unknown {
     return withDrawings(this, inputs)
+  }
+}
+
+type FramingInput = [target: Scene.FrameTarget] | [plan: Camera.Plan, now: Now]
+type CameraStyle = Omit<EffectsInput, "clip">
+
+class CameraBuilder<Msg, R = never> extends Holder<Msg, R> {
+  declare readonly "~With"?: CameraBuilder<Msg, R | this["~Add"]>
+
+  id(id: string): this {
+    return merge(this, { id })
+  }
+  geometry(geometry: GeometryInput): this {
+    return place(this, geometry)
+  }
+  style(style: CameraStyle): this {
+    return merge(this, style)
+  }
+  /** Fit a box or source region, or sample a plan with the view's clock. */
+  frame(...input: FramingInput): this {
+    const framing: Scene.Framing | string =
+      input.length === 1 ? { _tag: "Hold", target: input[0] } : input[0][sampleCamera](input[1])
+    return this.prop("framing", framing)
   }
 }
 
@@ -1203,6 +1227,8 @@ const isContent = (input: unknown): input is Drawn<unknown, unknown> =>
     (input._tag === "Element" || input._tag === "Child" || input._tag === "Outlet"))
 
 interface Tags<Msg> {
+  /** A clipped viewport. Frame one target, or move between targets with a plan and the current clock. */
+  readonly camera: Needs<CameraBuilder<Msg>, "frame">
   readonly group: View.Shorthand<Group<Msg>>
   readonly layer: View.Shorthand<Layer<Msg>>
   readonly mask: View.Shorthand<Mask<Msg>>
@@ -1232,6 +1258,7 @@ export interface Elements extends View.Elements {
 const vocabulary: View.Vocabulary<Elements> = {
   name,
   tags: {
+    camera: new CameraBuilder("camera").geometry({ width: "fill", height: "fill" }),
     group: View.shorthand(new Group("group")),
     layer: View.shorthand(new Layer("layer")),
     mask: View.shorthand(new Mask("mask")),
