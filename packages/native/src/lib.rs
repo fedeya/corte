@@ -15,13 +15,13 @@ use std::sync::{Arc, Condvar, Mutex, MutexGuard, OnceLock, PoisonError};
 // The Space crate registers its Node-API exports in this addon.
 use corte_space as _;
 
+use corte_effects::{LayerFilter, Placement};
 use napi::bindgen_prelude::{
     AsyncTask, Buffer, BufferSlice, Error, Float32Array, Result, ToNapiValue, TypeName, Uint8Array,
     Unknown,
 };
 use napi::{Env, JsValue, Task, ValueType, sys};
 use napi_derive::napi;
-use video_skia::layer_filters::{LayerFilter, Placement};
 use video_skia::runtime_shader;
 use video_skia::{
     Assets, Color, Drawing, Gpu, GpuContext, Picture, Rasterizer, Readback, SpaceBridge, SpaceInputImage,
@@ -1125,7 +1125,7 @@ pub fn apply_layer_filters(
     };
     // SAFETY: synchronous N-API call on the JS thread; nothing else aliases `rgba` while this runs.
     let pixels = unsafe { rgba.as_mut() };
-    video_skia::layer_filters::apply(pixels, width, height, placement, &decoded);
+    corte_effects::apply(pixels, width, height, placement, &decoded);
     Ok(())
 }
 
