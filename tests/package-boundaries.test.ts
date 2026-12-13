@@ -3,6 +3,8 @@ import { Effect, FileSystem, Path, Schema } from "effect"
 import { ChildProcess, ChildProcessSpawner } from "effect/process"
 import ts from "typescript"
 import * as Corte from "corte-video"
+import * as Camera from "corte-video/Camera"
+import * as Space from "corte-video/Space"
 import * as Filters from "corte-video/Filters"
 import * as VectorPath from "corte-video/Path"
 import * as Kinematics from "corte-video/Kinematics"
@@ -27,7 +29,7 @@ const manifest = Effect.fnUntraced(function* (folder: string) {
   return yield* Schema.decodeEffect(Manifest)(yield* fs.readFileString(file))
 })
 
-const disciplines = ["effects", "geometry", "rigging"]
+const disciplines = ["effects", "geometry", "motion", "rigging"]
 const libraries = ["core", ...disciplines, "kit"]
 const upstreamOf = (folder: string) => {
   switch (folder) {
@@ -42,10 +44,14 @@ const upstreamOf = (folder: string) => {
   }
 }
 
-// The published Filters, Path and Transition modules include the primitives defined in Core.
-const shared = new Set(["./Filters", "./Path", "./Transition"])
+// These public entry points combine Core contracts with their creative implementations.
+const shared = new Set(["./Camera", "./Filters", "./Path", "./Space", "./Transition"])
 
 it("shares implementations between direct imports and the published namespaces", () => {
+  expect(Camera.start).toBe(Corte.Camera.start)
+  expect(Camera.MoveOrderError).toBe(Corte.Camera.MoveOrderError)
+  expect(Space.make).toBe(Corte.Space.make)
+  expect(Space.sweep).toBe(Corte.Space.sweep)
   expect(Filters.Grain).toBe(Corte.Filters.Grain)
   expect(VectorPath.trim).toBe(Corte.Path.trim)
   expect(VectorPath.region).toBe(Corte.Path.region)
@@ -71,6 +77,7 @@ it.effect("keeps Core independent and lets creative libraries use only declared 
       const allowed = new Set<string>()
       const upstream = upstreamOf(folder)
       for (const dependency of Object.keys(owner.dependencies)) {
+        if (dependency === "earcut") expect(folder).toBe("geometry")
         if (dependency.startsWith("@openbone/")) expect(folder).toBe("rigging")
         if (!dependency.startsWith("@corte/")) continue
         const name = dependency.slice("@corte/".length)
@@ -90,6 +97,8 @@ it.effect("keeps Core independent and lets creative libraries use only declared 
             if (path.resolve(src, path.dirname(file), fileName).startsWith(src + path.sep)) continue
           } else if (fileName.startsWith("@corte/")) {
             if (allowed.has(fileName)) continue
+          } else if (fileName === "earcut") {
+            if (folder === "geometry" && Object.hasOwn(owner.dependencies, fileName)) continue
           } else if (fileName.startsWith("@openbone/")) {
             if (folder === "rigging" && Object.hasOwn(owner.dependencies, fileName)) continue
           } else if (fileName !== published.name && !fileName.startsWith(published.name + "/")) {
@@ -169,6 +178,7 @@ it.effect("imports filmmaking primitives without bringing in providers, creative
           excluded.some((suffix) => file.endsWith(suffix)) ||
           [...disciplines, "kit"].some((folder) => file.includes(`/packages/${folder}/src/`)) ||
           file.includes("/node_modules/@openbone/") ||
+          file.includes("/node_modules/earcut/") ||
           file.endsWith("/speech/registry.ts") ||
           file.endsWith("/speech/whisper.ts"),
       ),

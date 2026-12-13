@@ -28,8 +28,8 @@ Some modules contain both a contract and uses of it.
 | --- | --- | --- |
 | Composition | [Film](packages/core/src/film.ts), [Cut](packages/core/src/cut.ts), [Moment](packages/core/src/moment.ts), [Tempo](packages/core/src/tempo.ts) | Core owns occurrences, exact film time, beats and sampling. Music owns scoring, instruments and beat detection. |
 | Views | [Video](packages/core/src/effect-ui/vocabulary.ts), [VideoUI](packages/core/src/effect-ui/video-ui.ts), [Replay](packages/core/src/effect-ui/replay.ts) | Core builds and captures views and replays messages. Studio records edits. |
-| Drawing | [Scene](packages/core/src/scene.ts), [Space](packages/core/src/space.ts), [Deform](packages/core/src/deform.ts) | Core draws and deforms geometry and evaluates materials. Geometry computes shapes and fields. Materials builds reusable finishes. |
-| Motion | [Animation](packages/core/src/animation.ts), [Easing](packages/core/src/easing.ts), [Camera](packages/core/src/camera.ts) | Core samples tracks, curves, seeded variation and lifetimes. Motion owns trajectories and framing. Particles owns emitter shapes and forces. Physics owns simulations. |
+| Drawing | [Scene](packages/core/src/scene.ts), [Space](packages/geometry/src/space.ts), [Deform](packages/core/src/deform.ts) | Core draws and deforms geometry and evaluates materials. Geometry computes shapes and fields. Materials builds reusable finishes. |
+| Motion | [Animation](packages/core/src/animation.ts), [Easing](packages/core/src/easing.ts), [Camera](packages/motion/src/camera.ts) | Core samples tracks, curves, seeded variation and lifetimes. Motion owns trajectories and framing. Particles owns emitter shapes and forces. Physics owns simulations. |
 | Geometry | [Path](packages/geometry/src/path.ts), [Points](packages/geometry/src/points.ts) | Core draws paths and works with native regions. Geometry owns sampling, measurement, edits and point distribution. |
 | Rigging | [Kinematics](packages/rigging/src/kinematics.ts), [Rig2D](packages/rigging/src/rig-2d.ts) | Rigging owns joint constraints, pose evaluation and skinning a drawing. Kit can use them for a gesture. |
 | Effects | [Pixels](packages/core/src/pixels.ts), [Filters](packages/effects/src/filters.ts), [Transition](packages/effects/src/transition.ts) | Core runs shaders, native filters and shot overlaps. Effects builds reusable image operations and transitions. Kit combines them into a look. |
@@ -42,12 +42,19 @@ Some modules contain both a contract and uses of it.
 
 ## How the packages fit together
 
+- **Motion** plans camera moves. Each move samples its window on the view clock.
+  Core's [Camera](packages/core/src/camera.ts) contract lets a view request the
+  current framing. [Layout](packages/core/src/render/framing.ts) resolves the
+  targets and applies the transform once, including to attached drawings.
 - **Rigging** owns OpenBone, the solver and [binding a drawing to a
   skeleton](packages/rigging/src/internal/rig-2d-path.ts). The binding uses
   `Path.cubicContours` to turn a drawing into editable cubic curves, including the
   closing edges that bend with the joints. A drawing can have zero length. Measuring
   it as a `Path.Path` requires positive length.
-- **Geometry** measures curves, samples, trims and warps paths, and distributes
+- **Geometry** builds boxes, planes, solids of revolution, extrusions, tubes and
+  sweeps. It owns polygon triangulation. Core's [Space](packages/core/src/space.ts)
+  defines the mesh and combines parts with the renderer's transforms and surface
+  rules. Geometry also measures, samples, trims and warps paths and distributes
   points. It re-exports Core's [Path](packages/core/src/path.ts) operations on
   filled regions. Boolean operations and offsets retain the native curves between
   calls. Both `Points.inside` and `Points.scatter` use `Path.membership` to test

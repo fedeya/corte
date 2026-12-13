@@ -2,6 +2,7 @@ export * from "@corte/core"
 export * from "@corte/effects"
 export * from "@corte/geometry"
 export * from "@corte/kit"
+export * from "@corte/motion"
 export * from "@corte/rigging"
 /**
  * Skia draws frames on the CPU or GPU. Its layers provide the `Rasterizer` service.

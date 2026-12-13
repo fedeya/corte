@@ -539,3 +539,22 @@ describe("what the types refuse and plain JavaScript lets through", () => {
     expect(passed({ start: hit }, "1 second")).toEqual([0, 0, -0.1])
   })
 })
+
+it("reads signed distances and progress on the same clock as animation", () => {
+  const now = (age: number) => Video.makeNow({ age, fps: 30, length: "4 seconds" })
+  const finish = Video.window({ last: "1 second" })
+  expect(Schema.is(Video.WindowSample)(finish(now(0)))).toBe(true)
+  const encoded = Schema.encodeSync(Video.WindowSample)(finish(now(3.25)))
+  expect(Schema.decodeSync(Video.WindowSample)(encoded).progress).toBe(0.25)
+  expect(finish(now(0))).toMatchObject({ age: -3, remaining: 4, progress: 0 })
+  expect(finish(now(3.25))).toMatchObject({ age: 0.25, remaining: 0.75, progress: 0.25 })
+  expect(finish(now(5))).toMatchObject({ age: 2, remaining: -1, progress: 1 })
+  const move = { end: Moment.makeUnsafe("2.01 seconds"), length: "1 second" } as const
+  const sample = Video.window(move)
+  for (const age of [0, 1, 1.25, 2, 2.5]) {
+    expect(sample(now(age)).progress).toBe(Animation.progress(now(age), move))
+  }
+  const cut = Video.window({ start: "2 seconds", length: "0 seconds" })
+  expect(cut(now(1)).progress).toBe(0)
+  expect(cut(now(2)).progress).toBe(1)
+})

@@ -12,3 +12,10 @@ export * as Path from "./path.ts"
  * @category authoring
  */
 export * as Points from "./points.ts"
+/**
+ * 3D views with named meshes, materials and lights. Compose the parts under a camera,
+ * animate them on the film clock and draw the world with `h.space`.
+ *
+ * @category authoring
+ */
+export * as Space from "./space.ts"

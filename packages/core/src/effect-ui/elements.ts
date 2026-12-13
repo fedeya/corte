@@ -1,6 +1,5 @@
 import * as Deform from "../deform.ts"
 import type * as Camera from "../camera.ts"
-import { sample as sampleCamera } from "../internal/camera.ts"
 import { definition } from "../internal/deformation.ts"
 import * as Result from "effect/Result"
 import * as Repetition from "./instances.ts"
@@ -337,7 +336,7 @@ class Holder<Msg, R = never, Tag extends string = DrawingTag | "mask"> extends V
   }
 }
 
-type FramingInput = [target: Scene.FrameTarget] | [plan: Camera.Plan, now: Now]
+type FramingInput = [target: Scene.FrameTarget | Scene.Framing] | [plan: Camera.Plan, now: Now]
 type CameraStyle = Omit<EffectsInput, "clip">
 
 class CameraBuilder<Msg, R = never> extends Holder<Msg, R> {
@@ -353,11 +352,15 @@ class CameraBuilder<Msg, R = never> extends Holder<Msg, R> {
   style(style: CameraStyle): this {
     return merge(this, style)
   }
-  /** Fit a box or source region, or sample a plan with the view's clock. */
+  /** Fit a target, draw a sampled framing, or sample a plan with the view’s clock. */
   frame(...input: FramingInput): this {
-    const framing: Scene.Framing | string =
-      input.length === 1 ? { _tag: "Hold", target: input[0] } : input[0][sampleCamera](input[1])
-    return this.prop("framing", framing)
+    if (input.length === 1) {
+      const [target] = input
+      const sampled = Predicate.hasProperty(target, "_tag") && (target._tag === "Hold" || target._tag === "Move")
+      return this.prop("framing", sampled ? target : { _tag: "Hold", target })
+    }
+    const framing = input[0].sample(input[1])
+    return this.prop("framing", Result.isFailure(framing) ? framing.failure.message : framing.success)
   }
 }
 

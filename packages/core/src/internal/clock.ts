@@ -575,3 +575,54 @@ export function within(now: Now, window: Written): boolean {
  */
 export const isClock = (now: Now): boolean =>
   typeof now === "object" && now !== null && "age" in now && "at" in now && !Moment.isMoment(now)
+
+/**
+ * Read a window once and sample it on any view clock. Like `Video.Now`, `age` is seconds
+ * since the start and `remaining` seconds until the end. Either can be negative. Progress
+ * runs from zero to one, jumping to one at the start of an empty window.
+ * Use `Video.within` for visibility under a transition.
+ *
+ * ```ts
+ * import { Video } from "corte-video"
+ *
+ * const finish = Video.window({ last: "1 second" })
+ * export const fade = (now: Video.Now) => 1 - finish(now).progress
+ * ```
+ *
+ * @category timing
+ */
+export function window(input: Window): (now: Now) => WindowSample
+export function window<const W extends object>(input: W & NoInfer<Checked<W>>): (now: Now) => WindowSample
+export function window(input: Written): (now: Now) => WindowSample {
+  const bounds = read(input)
+  return (now) => {
+    const { opened, closed } = place(now, bounds)
+    return new WindowSample({ ageFlicks: opened, remainingFlicks: 0 - closed })
+  }
+}
+
+/**
+ * A window on the current clock. Use `age` and `remaining` for seconds. For exact
+ * comparisons between windows on the same clock, compare the whole flicks.
+ *
+ * @category timing
+ */
+export class WindowSample extends Schema.Class<WindowSample, { readonly brand: unique symbol }>("WindowSample")({
+  ageFlicks: Schema.Int,
+  remainingFlicks: Schema.Int,
+}) {
+  /** Seconds since the window opened, negative before it opens. */
+  get age(): number {
+    return this.ageFlicks / flicksPerSecond
+  }
+
+  /** Seconds until the window closes, negative after it closes. */
+  get remaining(): number {
+    return this.remainingFlicks / flicksPerSecond
+  }
+
+  /** Progress from zero to one, clamped at both ends. */
+  get progress(): number {
+    return through({ opened: this.ageFlicks, closed: -this.remainingFlicks })
+  }
+}

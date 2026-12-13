@@ -1,9 +1,40 @@
 import type * as Schema from "effect/Schema"
 import type * as Result from "effect/Result"
-import type { Bounds, Grid, Point, UV, Call, Perspective } from "../deform.ts"
-import type { Vec3 } from "../space.ts"
+import type { Bounds, Grid, Point, UV, Call, Perspective, Resolution } from "../deform.ts"
+import type { Mesh, Vec3 } from "../space.ts"
 
-export const sheet = Symbol.for("corte/Space/sheet")
+/**
+ * A rectangular mesh whose vertices follow a deformation grid in row order.
+ * Construct one with `Space.plane`. A copy with edited buffers is a plain mesh.
+ *
+ * @category meshes
+ */
+export class Plane implements Mesh {
+  readonly #grid: Resolution
+  readonly positions: Float32Array
+  readonly normals: Float32Array
+  readonly triangles: Uint32Array
+  readonly uvs: Float32Array
+  readonly doubleSided = true
+
+  constructor(mesh: Mesh & { readonly uvs: Float32Array }, resolution: Resolution) {
+    this.#grid = resolution
+    this.positions = mesh.positions
+    this.normals = mesh.normals
+    this.triangles = mesh.triangles
+    this.uvs = mesh.uvs
+  }
+
+  /** The resolution to use with `Deform.grid`. */
+  get grid(): Resolution {
+    return this.#grid
+  }
+
+  static is(mesh: Mesh): mesh is Plane {
+    return #grid in mesh
+  }
+}
+
 export const definition = Symbol.for("corte/Deform/definition")
 export interface Registered {
   readonly name: string

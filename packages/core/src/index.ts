@@ -12,12 +12,6 @@ export * as Animation from "./animation.ts"
  */
 export * as Assets from "./render/assets.ts"
 /**
- * Frame a drawing or a region of footage and move between them in film time with `h.camera`.
- *
- * @category authoring
- */
-export * as Camera from "./camera.ts"
-/**
  * A film's subtitles, from the lines its voices say: burned into the frames, drawn by `Captions.box()`
  * or a view taking `Captions.Cue` as props, or exported as SRT and WebVTT.
  *
@@ -143,13 +137,6 @@ export * as Speech from "./speech/speech.ts"
  * @category authoring
  */
 export * as Sound from "./sound.ts"
-/**
- * 3D views with named meshes, materials and lights. Compose the parts under a camera,
- * animate them on the film clock and draw the world with `h.space`.
- *
- * @category authoring
- */
-export * as Space from "./space.ts"
 /**
  * The beat a film keeps, as a service: `Tempo.layer({ bpm })`, `Tempo.set`, the lengths
  * `Tempo.beats` and `Tempo.bars`, and `Tempo.next` and `Tempo.lines`, which follow its grid.

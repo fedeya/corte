@@ -212,6 +212,15 @@ function contracts() {
   const other = Deform.field("Shift", { params: Schema.Boolean, map: (p) => p })
   // @ts-expect-error A box has no sheet coordinates.
   Stage.mesh("box").deform(sheet)
+  const plane = Space.plane({ resolution: Deform.Resolution.make(size) })
+  const { positions: _, ...rest } = plane
+  const changed = Space.make("Edited", {
+    meshes: { box: { ...Space.box(), grid: plane.grid }, edited: { ...rest, positions: Space.box().positions } },
+  })
+  // @ts-expect-error A resolution alone does not establish sheet topology.
+  changed.mesh("box").deform(sheet)
+  // @ts-expect-error Copying a plane's properties does not preserve the vertex order.
+  changed.mesh("edited").deform(sheet)
   // @ts-expect-error The field name alone cannot erase the parameter type.
   Stage.mesh("box").deform(other.with(true))
   // @ts-expect-error Plane subdivisions must have been checked.

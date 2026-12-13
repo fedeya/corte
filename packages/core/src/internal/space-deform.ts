@@ -1,7 +1,7 @@
 import * as Result from "effect/Result"
 import type { Mesh, Thing } from "../space.ts"
 import type { Grid, Bounds } from "../deform.ts"
-import { definition, sheet, type Registered } from "./deformation.ts"
+import { definition, Plane, type Registered } from "./deformation.ts"
 import { cross, dot, subtract, unit, point, type Vec } from "./space-math.ts"
 
 const times = ([x, y, z]: Vec, n: number): Vec => [x * n, y * n, z * n]
@@ -115,8 +115,9 @@ export const deform = (
   let sample: (index: number) => Sample
   if ("points" in value) {
     if (
-      mesh[sheet]?.columns !== value.columns ||
-      mesh[sheet].rows !== value.rows ||
+      !Plane.is(mesh) ||
+      mesh.grid.columns !== value.columns ||
+      mesh.grid.rows !== value.rows ||
       value.points.length * 3 !== mesh.positions.length
     ) {
       return fail("Give Space.plane the same grid resolution as the deformation")
