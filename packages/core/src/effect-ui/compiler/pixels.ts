@@ -44,6 +44,6 @@ export const pixelsOf = Effect.fnUntraced(function* (drawing: Drawing, node: Ele
     _tag: "Pixels",
     ...(inputs.length === 0 ? {} : { inputs }),
   }
-  if (shot !== undefined) DrawnBy.worlds.set(pixels, shot.world)
+  if (shot !== undefined) DrawnBy.worlds.set(pixels, shot.inspect)
   return pixels
 })

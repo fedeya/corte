@@ -1,5 +1,5 @@
 import { spaceReady } from "../../../tests/space-support.ts"
-import { source as spaceSource } from "../src/space/source.ts"
+import { source as spaceSource } from "../../space/src/engine/source.ts"
 import { PrepareId, Using, UseId } from "../src/pixels/sources.ts"
 import { expect, it } from "@effect/vitest"
 import { Effect, Result, Schema } from "effect"

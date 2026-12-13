@@ -135,7 +135,7 @@ export default defineConfig({
       // what each returns is unknown until it's decoded with Schema, right there. A typed signature would
       // be a guard claiming more than it checks.
       files: [
-        "packages/core/src/space/gpu.ts",
+        "packages/space/src/engine/gpu.ts",
         "packages/assets/src/svg.ts",
         "packages/core/src/render/encoding/yuv.ts",
         "packages/skia/src/index.ts",
@@ -147,6 +147,7 @@ export default defineConfig({
       // only the adapter in effect-ui/ talks to it.
       files: [
         "packages/core/src/scene.ts",
+        "packages/space/src/engine/**",
         "packages/core/src/{assets,audio,internal,layout,pixels,render,scene,space,speech,text,time}/**",
       ],
       rules: {

@@ -11,6 +11,7 @@ import type * as Shader from "./shader.ts"
 import type { Definition } from "../scene/deformation.ts"
 import { ImageFileTypeId } from "@corte/assets/internal/images"
 
+export const isPlane = (mesh: Mesh) => Plane.is(mesh)
 const isUrl = Schema.is(Schema.URL)
 
 /** How a map's texels scale. */
@@ -58,7 +59,7 @@ const fingerprint = (value: Exclude<Value, { kind: "field" | "shader" }>["value"
     } else hash.update(String(JSON.stringify(part)) + ",")
   }
   visit(value)
-  if ("positions" in value && Plane.is(value)) visit(value.grid)
+  if ("positions" in value && isPlane(value)) visit(value.grid)
   const key = hash.digest("hex")
   fingerprints.set(value, key)
   return key

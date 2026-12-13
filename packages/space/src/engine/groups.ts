@@ -1,0 +1,79 @@
+import { fromLinear } from "@corte/runtime/Color"
+import type { Vec } from "@corte/runtime/Vector"
+import type { Instance, Placement } from "@corte/core/Space"
+import { Math3D as M } from "@corte/core/internal/space-engine"
+
+/** A copy's color multiplier in linear light and its share of the surface or lamp. */
+export interface Modulation {
+  readonly tint: Vec
+  readonly opacity: number
+}
+export const unchanged: Modulation = { tint: [1, 1, 1], opacity: 1 }
+
+export const tinted = (color: Vec, tint: Vec): Vec => [color[0] * tint[0], color[1] * tint[1], color[2] * tint[2]]
+
+// Space.Instance normalizes CSS to #RRGGBB or #RRGGBBAA.
+export const coverage = (copy: typeof Instance.Type) =>
+  (copy.opacity ?? 1) * (copy.tint?.length === 9 ? Number.parseInt(copy.tint.slice(7), 16) / 255 : 1)
+
+type GroupPlacement = Placement & { readonly placements?: ReadonlyArray<typeof Instance.Type> }
+
+export const visibleCopies = (group: GroupPlacement) =>
+  group.placements?.reduce((total, row) => total + (coverage(row) > 0 ? 1 : 0), 0) ?? 1
+
+/** Multiplicity of each template that needs preparing, before drawing any of its copies. */
+export const visibleVariants = (rows: ReadonlyArray<Instance<string>>) => {
+  const counts = new Map<string, number>()
+  for (const row of rows) {
+    if (coverage(row) > 0) counts.set(row.variant, (counts.get(row.variant) ?? 0) + 1)
+  }
+  return counts
+}
+
+const modulate = (parent: Modulation, copy: typeof Instance.Type): Modulation => {
+  if (copy.tint === undefined && copy.opacity === undefined) return parent
+  return {
+    tint: copy.tint === undefined ? parent.tint : tinted(parent.tint, M.linear(copy.tint)),
+    opacity: parent.opacity * coverage(copy),
+  }
+}
+
+/** Resolve a lamp back to the RGB representation in the frame's world. */
+export const lampColor = (color: string, tint: Vec) =>
+  tint === unchanged.tint
+    ? color
+    : "#" +
+      tinted(M.linear(color), tint)
+        .map((channel) =>
+          Math.round(255 * fromLinear(channel))
+            .toString(16)
+            .padStart(2, "0"),
+        )
+        .join("")
+
+/** The same order for a whole subtree, including its local lights: parent, group, copy, child. */
+export const visitGroup = (
+  group: GroupPlacement,
+  parent: M.Affine,
+  paint: Modulation,
+  visit: (matrix: M.Affine, paint: Modulation, variant?: string) => void,
+) => {
+  const base = M.placeIn(parent, group)
+  if (group.placements === undefined) return visit(base, paint)
+  for (const copy of group.placements) {
+    const next = modulate(paint, copy)
+    if (next.opacity > 0) visit(M.placeIn(base, copy), next, copy.variant)
+  }
+}
+
+export const eachLamp = (
+  groups: ReadonlyArray<GroupPlacement>,
+  draw: (matrix: M.Affine, paint: Modulation) => void,
+) => {
+  const visit = (index: number, matrix: M.Affine, paint: Modulation): void => {
+    const group = groups[index]
+    if (group === undefined) return draw(matrix, paint)
+    visitGroup(group, matrix, paint, (next, modulation) => visit(index + 1, next, modulation))
+  }
+  visit(0, M.identity, unchanged)
+}

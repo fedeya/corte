@@ -15,6 +15,6 @@ apps/docs/src/generated/
 apps/docs/public/og/
 apps/docs/src/**/*.module.css.d.ts
 .claude/worktrees/
-packages/space-native/target/
+packages/space/native/target/
 # Your taste, which corte's skill writes for you: yours, not the repo's.
 /examples/taste.md

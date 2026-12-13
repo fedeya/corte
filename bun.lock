@@ -83,6 +83,7 @@
         "@corte/core": "workspace:*",
         "@corte/runtime": "workspace:*",
         "@corte/skia": "workspace:*",
+        "@corte/space": "workspace:*",
         "@corte/speech": "workspace:*",
         "@effect/platform-bun": "4.2.0",
         "@effect/ui-opentui": "4.2.0",
@@ -105,7 +106,6 @@
         "@jsquash/webp": "1.5.0",
         "culori": "4.0.2",
         "effect": "4.2.0",
-        "gl-matrix": "3.4.4",
         "n2words": "6.4.0",
       },
       "devDependencies": {
@@ -291,9 +291,12 @@
       "name": "@corte/space",
       "version": "0.0.0",
       "dependencies": {
+        "@corte/assets": "workspace:*",
         "@corte/core": "workspace:*",
         "@corte/geometry": "workspace:*",
+        "@corte/runtime": "workspace:*",
         "effect": "4.2.0",
+        "gl-matrix": "3.4.4",
       },
     },
     "packages/speech": {

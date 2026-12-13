@@ -39,14 +39,16 @@ Add a module to its owner's `package.json` and `src/index.ts`, then to `packages
 Add them to [`packages/kit`](packages/kit) and the map. In creative packages, import public modules by path
 (`@corte/core/Sound`). Only Core and Geometry share the private `@corte/shapes` modules.
 Combine contributions to Path, Space, Speech and Transition in `packages/corte/src` only.
-Space owns the 3D component vocabulary and world compiler. Video mounts the world with
-`h.space` and uses the compiler carried by that world. Keep Core independent of `@corte/space`.
-Space uses Core's private view, world and space-engine entry points and Geometry's mesh builder.
+Space owns the 3D vocabulary, compiler, model animation, poses, inspection and renderer.
+Video mounts a world with `h.space`. Each world supplies its compiler and inspection function.
+Keep Core independent of `@corte/space`. Space uses Core's private view, world, space-engine
+and GPU contracts and Geometry's mesh builder. The Rust renderer in `packages/space/native`
+checks its TypeScript bindings with `cargo test --locked --lib -p corte-space`.
 Core uses the file, font, image, media and mesh contracts and lazy loaders from Assets.
 Assets reads OBJ, glTF and GLB files. It shares mesh geometry operations with Space, which
 poses and renders models. Runtime is the only corte package Assets depends on. Keep format
 readers, remote clients and generated catalogs out of direct Core imports.
-Assets, Audio, Core and Skia share the native addon through `@corte/runtime/Native`.
+Assets, Audio, Core, Skia and Space share the native addon through `@corte/runtime/Native`.
 Assets, Core and the CLI use `@corte/runtime/Ffmpeg` for shared FFmpeg process handling.
 Core and the CLI use `@corte/audio` for sample processing and measurement. Audio depends
 only on Runtime within the workspace. Core maps film time to samples and routes the mix.

@@ -40,6 +40,15 @@ const manifest = Effect.fnUntraced(function* (folder: string) {
 
 const meshDecoders = ["@gltf-transform/core", "@gltf-transform/extensions", "draco3dgltf", "meshoptimizer"]
 const assetReaders = ["wawoff2", "image-size", ...meshDecoders]
+const spaceImports = new Set([
+  "@corte/assets/internal/loader",
+  "@corte/assets/internal/mesh-geometry",
+  "@corte/geometry/internal/build",
+  "@corte/core/internal/view",
+  "@corte/core/internal/world",
+  "@corte/core/internal/space-engine",
+  "@corte/core/internal/gpu",
+])
 const disciplines = ["effects", "geometry", "motion", "rigging", "space", "speech"]
 const libraries = ["assets", "core", ...disciplines, "kit"]
 const upstreamOf = (folder: string) => {
@@ -59,6 +68,7 @@ const upstreamOf = (folder: string) => {
     case "kit":
       return ["core", "assets", ...disciplines]
     case "space":
+      return ["assets", "core", "geometry", "runtime"]
     case "rigging":
       return ["core", "geometry"]
     default:
@@ -128,11 +138,8 @@ it.effect("keeps Runtime and Shapes independent and checks each package’s allo
         const provider = yield* manifest(name)
         for (const key of Object.keys(provider.exports)) {
           if (folder === "space" && key.startsWith("./internal/")) {
-            const shared =
-              name === "geometry"
-                ? ["./internal/build"]
-                : ["./internal/view", "./internal/world", "./internal/space-engine"]
-            if (shared.includes(key)) allowed.add(dependency + key.slice(1))
+            const module = dependency + key.slice(1)
+            if (spaceImports.has(module)) allowed.add(module)
             continue
           }
           if (folder === "core" && name === "assets") {
@@ -280,9 +287,9 @@ const modulesAfter = Effect.fnUntraced(function* (code: string, args: ReadonlyAr
 const loaded = (entries: ReadonlyArray<string>) =>
   modulesAfter("for (const entry of process.argv.slice(1)) await import(entry)", entries)
 
-it.effect("keeps the spatial component tree and compiler out of a Video import", () =>
+it.effect("keeps spatial compilation, posing and rendering out of Video and Movie imports", () =>
   Effect.gen(function* () {
-    const video = yield* loaded(["corte-video/Video", "corte-video/VideoUI"])
+    const video = yield* loaded(["corte-video/Video", "corte-video/VideoUI", "corte-video/Movie"])
     expect(video.filter((file) => file.includes("/packages/space/src/"))).toEqual([])
     const spatial = yield* loaded(["corte-video/Space"])
     for (const entry of [
@@ -290,6 +297,12 @@ it.effect("keeps the spatial component tree and compiler out of a Video import",
       "compiler/world",
       "compiler/materials",
       "compiler/resources",
+      "engine/animation",
+      "engine/pose",
+      "engine/inspect",
+      "engine/renderer",
+      "engine/gpu",
+      "engine/source",
       "shader",
       "pass",
     ]) {
@@ -309,6 +322,7 @@ it.effect("loads scene and layout data without the code that draws or records it
     const cut = yield* loaded(["corte-video/Cut"])
     const picture = yield* loaded(["./packages/core/src/film/picture.ts"])
     expect(models.some((file) => file.endsWith("/packages/core/src/scene.ts"))).toBe(true)
+    expect(models.filter((file) => file.includes("/packages/space/src/"))).toEqual([])
     expect(models.some((file) => file.endsWith("/packages/core/src/space.ts"))).toBe(true)
     expect(text.some((file) => file.endsWith("/packages/core/src/text.ts"))).toBe(true)
     expect(cut.some((file) => file.endsWith("/packages/core/src/cut.ts"))).toBe(true)
@@ -316,7 +330,7 @@ it.effect("loads scene and layout data without the code that draws or records it
     const unexpected = (files: ReadonlyArray<string>, modules: ReadonlyArray<string>) =>
       modules.filter((name) => files.some((file) => file.endsWith(`/packages/core/src/${name}.ts`)))
     expect({
-      models: unexpected(models, ["pixels", "space/source", "space/renderer"]),
+      models: unexpected(models, ["pixels"]),
       text: unexpected(text, ["render/rasterizer", "render/pixel-canvas"]),
       cut: unexpected(cut, ["film/timeline", "film/record", "film/layout", "film/prepare"]),
       picture: unexpected(picture, ["film/settle", "audio/placements", "audio/soundtrack"]),

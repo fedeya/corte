@@ -6,7 +6,7 @@ import * as Arr from "effect/Array"
 import * as Cause from "effect/Cause"
 import * as Predicate from "effect/Predicate"
 import * as Tiles from "./tiles.ts"
-import type * as Space from "../space.ts"
+import type { InspectWorld } from "../space/inspection.ts"
 import type * as Scene from "../scene.ts"
 
 /**
@@ -22,7 +22,7 @@ export interface Instance {
 const started = new WeakMap<object, ReadonlyArray<Instance>>()
 // Only h.space knows its pixels hold a world. Inspection reads the first sample
 // on demand, without guessing from the parameters of a user-defined pixel source.
-export const worlds = new WeakMap<object, Space.World<string, string>>()
+export const worlds = new WeakMap<object, InspectWorld>()
 const owners = new WeakMap<object, string>()
 
 // The names `Video.view` gave the views it made: a range of one of them is an instance of a view,

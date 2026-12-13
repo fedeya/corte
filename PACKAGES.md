@@ -11,7 +11,7 @@ chooses how the worker reacts. Those decisions belong in different places.
 | [Assets](packages/assets) | File references, font and image preparation, SVG and 3D model import, audio and video decoding, providers and catalog generation | Runtime, Effect and format readers |
 | [Audio](packages/audio) | Synthesis, sample processing, loudness, spectra and onset detection | Runtime, Effect and fft.js |
 | Core | What a shot means, what the renderer can draw or play, and how to prepare and sample it | Runtime, Shapes, Audio, Assets contracts, mesh geometry and lazy loaders, engine code, platform and format adapters |
-| [Space](packages/space) | Spatial components, their tree compiler, shader and camera pass declarations | Core view and renderer contracts, Geometry mesh construction and Effect UI |
+| [Space](packages/space) | 3D components, compilation, posing, inspection and GPU rendering | Core view and world contracts, Geometry mesh builders, Assets, Runtime and Effect UI |
 | A discipline | A reusable technique, such as solving a chain of joints for a target | Public Core modules and explicit, acyclic dependencies on other disciplines. Geometry also uses Shapes. Speech also uses Runtime. |
 | [Kit](packages/kit) | An editable creative choice, such as a particular walk, radio sound or title reveal | Public Core and discipline modules |
 | The film | The performance, content and timing of this shot | Any public module |
@@ -34,7 +34,7 @@ Some modules contain both a contract and uses of it. Recipe catalogs share one e
 | --- | --- | --- |
 | Composition | [Film](packages/core/src/film.ts), [Cut](packages/core/src/cut.ts), [Moment](packages/core/src/moment.ts), [Tempo](packages/core/src/tempo.ts) | Core owns occurrences, exact film time, beats and sampling. Music owns scoring, instruments and beat detection. |
 | Views | [Video](packages/core/src/effect-ui/vocabulary.ts), [VideoUI](packages/core/src/effect-ui/video-ui.ts), [Replay](packages/core/src/effect-ui/replay.ts) | Core builds and captures views and replays messages. Studio records edits. |
-| Drawing | [Scene](packages/core/src/scene.ts), [Space](packages/geometry/src/space.ts), [Space](packages/space/src/space.ts), [Deform](packages/core/src/deform.ts) | Core draws and deforms geometry and evaluates materials. Geometry computes shapes and fields. Materials builds reusable finishes. |
+| Drawing | [Scene](packages/core/src/scene.ts), [Space](packages/geometry/src/space.ts), [Space](packages/space/src/space.ts), [Deform](packages/core/src/deform.ts) | Core describes scenes and deformation fields. Space poses and renders 3D worlds. Geometry computes shapes and fields. Materials builds reusable finishes. |
 | Motion | [Animation](packages/core/src/animation.ts), [Easing](packages/core/src/easing.ts), [Camera](packages/motion/src/camera.ts) | Core samples tracks, curves, seeded variation and lifetimes. Motion owns trajectories and framing. Particles owns emitter shapes and forces. Physics owns simulations. |
 | Geometry | [Path](packages/geometry/src/path.ts), [Points](packages/geometry/src/points.ts) | Core draws paths, finds their bounds and works with native regions. Geometry owns length, sampling, edits and point distribution. |
 | Rigging | [Kinematics](packages/rigging/src/kinematics.ts), [Rig2D](packages/rigging/src/rig-2d.ts) | Rigging owns joint constraints, pose evaluation and skinning a drawing. Kit can use them for a gesture. |
@@ -63,14 +63,14 @@ determines where its lines land. Inspection and drawing use the same layout.
 | [text](packages/core/src/text) | Font metrics, glyph shaping and measurement. |
 | [layout](packages/core/src/layout) | Sizing, placement, text lines, camera framing, visibility and inspection of the placed nodes. |
 | [assets](packages/core/src/assets) | Asset binding, font registration and mapping film time to video frames. |
-| [space](packages/core/src/space) | Meshes, surfaces, posing and the GPU renderer for 3D worlds. |
+| [space](packages/core/src/space) | Shared transforms and surface rules, world resources, inspection types, GPU errors and frame bindings. |
 | [pixels](packages/core/src/pixels) | Pixel sources, filters, shaders and the workers that draw individual sources. |
 | [audio](packages/core/src/audio) | Translating placements into a soundtrack, routing strips, mixing and aligning readings to film time. |
 | [speech](packages/core/src/speech) | Casting a voice, placing its lines and comparing the transcript to the script. Providers live in [Speech](packages/speech). |
 | [render](packages/core/src/render) | Rasterizing frames, reusing them, splitting a render across processes and encoding the result. |
 
-Keep [internal](packages/core/src/internal) for shared helpers that can stand alone
-and generated native bindings. The boundary test checks that these files import no
+Keep [internal](packages/core/src/internal) for shared helpers that can stand alone.
+The boundary test checks that these files import no
 Core domain, even for types. An `@corte/core/internal/…` import in another package
 is a private workspace entry point. Its target in [package.json](packages/core/package.json)
 lives with the domain that implements it.
@@ -197,15 +197,21 @@ import each symbol from the package that implements it.
   [Materials](packages/space/src/compiler/materials.ts) resolves surface overrides,
   [shaders](packages/space/src/shader.ts) and [camera passes](packages/space/src/pass.ts),
   and [Resources](packages/space/src/compiler/resources.ts) shares files and drawings
-  across samples. Video owns the clock, layout and mounting of video drawings. The
-  [view helpers](packages/core/src/effect-ui/view.ts) and [engine operations](packages/core/src/space/engine.ts)
-  are shared through private entry points. Importing Video leaves the spatial vocabulary unloaded.
+  across samples. The [renderer](packages/space/src/engine/renderer.ts) and
+  [inspection](packages/space/src/engine/inspect.ts) share [model poses](packages/space/src/engine/pose.ts),
+  [animation sampling](packages/space/src/engine/animation.ts) and camera passes.
+  Each compiled world supplies its own inspection function for the first shutter sample.
+  Core provides the prepared models and the decoded drawing inputs when inspecting a frame.
+  The [GPU adapter](packages/space/src/engine/gpu.ts) opens the [Rust renderer](packages/space/native)
+  through Runtime. The crate checks its [TypeScript bindings](packages/space/src/internal/generated/space-native.ts)
+  in its tests. Video owns the clock, layout and mounting of video drawings. Core shares its
+  [view helpers](packages/core/src/effect-ui/view.ts) and [world operations](packages/core/src/space/engine.ts)
+  through private entry points. Importing Video or Movie leaves the spatial engine unloaded.
 - **Geometry** builds boxes, planes, solids of revolution, extrusions, tubes and
   sweeps. It owns polygon triangulation and supplies the mesh builders for
   `Space.view` and `Space.tags`. Core's [Space](packages/core/src/space.ts)
-  describes a world of shapes and meshes, resolves solid text with the
-  film's fonts and combines parts with the renderer's transforms and surface
-  rules. Geometry also measures, samples, trims and warps paths and distributes
+  describes a world of shapes and meshes and combines parts with the renderer's
+  transforms and surface rules. Space resolves solid text with the film's fonts. Geometry also measures, samples, trims and warps paths and distributes
   points. Core's [Path](packages/core/src/path.ts) owns command constructors,
   schemas and operations on filled regions. Boolean operations and offsets retain
   the native curves between calls. Both `Points.inside` and `Points.scatter` use
@@ -231,7 +237,7 @@ import each symbol from the package that implements it.
   [sRGB conversion](packages/runtime/src/color.ts) for imported and authored geometry.
   [Span parsing](packages/runtime/src/span.ts) gives sound cues and film timelines
   the same duration syntax. Runtime opens the [native addon](packages/runtime/src/native.ts) once per process
-  for Assets, Audio, Core, Skia and the CLI. Runtime and the published package declare the
+  for Assets, Audio, Core, Skia, Space and the CLI. Runtime and the published package declare the
   optional platform binaries. Runtime also shares the [cache location](packages/runtime/src/cache.ts),
   [trace names](packages/runtime/src/measure.ts), [WAV codec](packages/runtime/src/wav.ts)
   and [resampler](packages/runtime/src/resample.ts). Speech and the CLI's

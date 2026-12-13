@@ -1,4 +1,4 @@
-import { source as spaceSource } from "../src/space/source.ts"
+import { source as spaceSource } from "../../space/src/engine/source.ts"
 import { expect, it } from "@effect/vitest"
 import { Effect, Exit, Schema } from "effect"
 import { Scene, Space } from "corte-video"

@@ -1,21 +1,12 @@
-import * as Result from "effect/Result"
-import type { SampledClip } from "../space/animation.ts"
-import { cameraFor, lampsFor, type Lamp } from "../space/scene-objects.ts"
-import { pose, type Posed } from "../space/pose.ts"
-import { visibleCopies, visibleVariants } from "../space/math.ts"
-import { bindingOf, runsOf } from "../space/surfaces.ts"
-import * as Pass from "../space/pass.ts"
-import { InvalidPartError } from "../space/errors.ts"
 import type { Models } from "../space/resources.ts"
 import * as Sheet from "./sheet.ts"
 // Scene inspection: where each laid-out node lands in frame pixels, what text fits or lacks
 // glyphs, and which view instances start at each node. Used by `corte inspect`, `check`,
 // `motion`, `frame --focus`, and `find`, sharing geometry and visibility rules from `geometry.ts`.
 import * as Copies from "../scene/instances.ts"
-import { drawnPixelated } from "../space/resources.ts"
+import type { Count, SpatialContents } from "../space/inspection.ts"
 import * as Tiles from "../scene/tiles.ts"
 import * as DrawnBy from "../scene/drawn-by.ts"
-import type * as Space from "../space.ts"
 import type * as Scene from "../scene.ts"
 import * as Metrics from "../text/metrics.ts"
 import type * as Drawn from "./drawn.ts"
@@ -24,271 +15,6 @@ import * as Layout from "./layout.ts"
 import { inspectLines, layoutText, runMatrix } from "./text-lines.ts"
 
 export type { Affine, Bounds } from "./geometry.ts"
-
-interface Count {
-  readonly copies: number
-  readonly variants?: ReadonlyArray<{ readonly name: string; readonly copies: number }>
-}
-const byVariant = (counts: ReadonlyMap<string, number>) =>
-  counts.size === 0 ? {} : { variants: Array.from(counts, ([name, copies]) => ({ name, copies })) }
-
-interface ShapeSummary {
-  readonly at: string
-  readonly copies: number
-  readonly kind: Space.Shape["kind"]
-  readonly text?: string
-  readonly font?: string
-}
-
-/**
- * A drawing a world's surfaces are painted with: its input's name, its size, what it paints,
- * the surfaces' color (`texture`), relief (`normalMap`) or raw shader channels (`data`), how its pixels are scaled and
- * where it shows.
- */
-interface DrawingSummary {
-  readonly name: string
-  readonly width: number
-  readonly height: number
-  readonly as: "texture" | "normalMap" | "data"
-  readonly sampling: "smooth" | "pixelated"
-  /** The things it paints, and a model's named surface as `things[0].materials.Glass`. */
-  readonly on: ReadonlyArray<string>
-}
-
-interface AnimationSummary extends SampledClip {
-  readonly at: string
-  readonly copies: number
-}
-
-interface PassSummary {
-  readonly name: string
-  readonly outputs: ReadonlyArray<string>
-  readonly readers: ReadonlyArray<string>
-  readonly excluded: ReadonlyArray<string>
-  readonly mirrored: boolean
-  readonly eye: Space.Vec3
-  readonly forward: Space.Vec3
-}
-type ShaderSummary = Pass.Call & {
-  readonly layer?: string
-  readonly at: string
-  readonly copies: number
-  readonly surface?: string
-}
-interface MorphSummary {
-  readonly at: string
-  readonly copies: number
-  readonly name: string
-  readonly visible: boolean
-  readonly targets: ReadonlyArray<{ readonly name: string; readonly weight: number }>
-}
-
-// Count a shader once per effective surface, after filtering runs by their posed owner.
-// A material name may be shared by both visible and hidden parts of an imported mesh.
-const shaderSurfaces = (thing: Space.Thing, mesh: Space.Mesh | undefined, nodes: ReadonlyArray<Posed> | undefined) => {
-  const named = Object.values(thing.materials ?? {}).some(
-    (paint) => paint.shader !== undefined || paint.layer !== undefined,
-  )
-  if (!named && !thing.material?.shader) return []
-  if (!mesh) return [undefined]
-  const runs = runsOf(mesh)
-  if (Result.isFailure(runs)) return []
-  const surfaces = new Set<string | undefined>()
-  for (const run of runs.success) {
-    const part = run.part === undefined ? undefined : mesh.scene?.parts[run.part]
-    if (part !== undefined && nodes?.[part.node]?.visible === false) continue
-    surfaces.add(named ? run.name : undefined)
-  }
-  return surfaces
-}
-
-const spatialContents = (node: Scene.Node | undefined, models: Models | undefined) => {
-  const world = node === undefined ? undefined : DrawnBy.worlds.get(node)
-  if (world === undefined) return {}
-  const batches: Array<Count & { at: string }> = []
-  const shapes: Array<ShapeSummary> = []
-  const shown = new Map<string, { readonly as: DrawingSummary["as"]; readonly on: Array<string> }>()
-  const show = (name: string, role: DrawingSummary["as"], at: string) => {
-    const known = shown.get(name)
-    if (known === undefined) shown.set(name, { as: role, on: [at] })
-    else if (!known.on.includes(at)) known.on.push(at)
-  }
-  const paints = (
-    paint: { readonly texture?: string; readonly normalMap?: string },
-    at: string,
-    shader?: Pass.Call | null,
-  ) => {
-    for (const role of ["texture", "normalMap"] as const) {
-      const name = paint[role]
-      if (name !== undefined) show(name, role, at)
-    }
-    if (shader) {
-      for (const [key, name] of Object.entries(shader.inputs)) {
-        show(name, shader.roles[key] === "data" ? "data" : "texture", at + ".shader." + key)
-      }
-    }
-  }
-  const animations: Array<AnimationSummary> = []
-  const shaders: Array<ShaderSummary> = []
-  const graph = new Pass.Graph()
-  const morphs: Array<MorphSummary> = []
-  const poseIssues: Array<Space.InvalidPartError> = []
-  let importedCamera: (Space.Camera & { readonly name: string }) | undefined
-  let importedLights: ReadonlyArray<Lamp> | undefined
-  if (models && world.camera.mesh !== undefined) {
-    const camera = cameraFor(world.camera, models, "")
-    if (Result.isFailure(camera)) poseIssues.push(camera.failure)
-    else importedCamera = { name: world.camera.node, ...camera.success }
-  }
-  if (models && world.importedLights?.length) {
-    const lights = lampsFor(world, models, "")
-    if (Result.isFailure(lights)) poseIssues.push(lights.failure)
-    else importedLights = lights.success
-  }
-  const visit = (
-    things: Space.World["things"],
-    path: string,
-    parent: number,
-    visible: number,
-    placements: Pass.Path,
-  ) => {
-    things.forEach((thing, index) => {
-      const at = `${path}[${index}]`
-      if ("mesh" in thing) {
-        paints(thing, at, thing.material?.shader)
-        for (const [name, surface] of Object.entries(thing.materials ?? {})) {
-          paints(surface, `${at}.materials.${name}`, surface.shader)
-        }
-        const shape = thing.mesh
-        const mesh = typeof shape === "string" && parent > 0 ? models?.(shape) : undefined
-        let nodes: ReadonlyArray<Posed> | undefined
-        if (mesh && (thing.nodes || thing.animation || mesh.scene?.nodes.some((n) => n.morphs))) {
-          const posed = pose(mesh, thing, at)
-          if (Result.isFailure(posed)) {
-            poseIssues.push(posed.failure)
-            return
-          }
-          nodes = posed.success.nodes
-          for (const clip of posed.success.animations) animations.push({ at, copies: parent, ...clip })
-          for (const [i, part] of (mesh.scene?.nodes ?? []).entries()) {
-            const current = posed.success.nodes[i]
-            if (part.morphs && current) {
-              morphs.push({
-                at,
-                copies: parent,
-                name: part.name,
-                visible: current.visible,
-                targets: part.morphs.map(({ name, weight }, j) => ({ name, weight: current.weights[j] ?? weight })),
-              })
-            }
-          }
-        }
-        if (visible > 0) {
-          for (const surface of shaderSurfaces(thing, mesh, nodes)) {
-            const { call, layer } = bindingOf(thing, surface)
-            if (call) {
-              shaders.push({
-                ...call,
-                at,
-                copies: visible,
-                ...(layer ? { layer } : {}),
-                ...(surface === undefined ? {} : { surface }),
-              })
-              if (call.passes) {
-                const here = surface === undefined ? at : at + ".materials." + surface
-                Pass.forReader(call, thing, mesh, placements, here, (plane) => {
-                  graph.bind(call, shaders.length, layer, here, plane)
-                  return shaders.length
-                })
-              }
-            }
-          }
-        }
-        if (typeof shape !== "string" && parent > 0) {
-          shapes.push({
-            at,
-            copies: parent,
-            kind: shape.kind,
-            ...(shape.kind === "text" ? { text: shape.text, font: shape.font } : {}),
-          })
-        }
-        return
-      }
-      // Batch totals describe the authored repetitions. Only visible copies bind shaders.
-      const copies = parent * (thing.placements?.length ?? 1)
-      if ("things" in thing) {
-        if (thing.placements !== undefined) batches.push({ at, copies })
-        visit(thing.things, `${at}.things`, copies, visible * visibleCopies(thing), Pass.under(placements, thing))
-      } else {
-        const counts = Copies.counts(thing.placements, parent)
-        const active = visibleVariants(thing.placements)
-        batches.push({ at, copies, ...byVariant(counts) })
-        thing.variants.forEach(({ name, things }, i) =>
-          visit(
-            things,
-            `${at}.variants[${i}].things`,
-            counts.get(name) ?? 0,
-            visible * (active.get(name) ?? 0),
-            Pass.under(placements, thing, name),
-          ),
-        )
-      }
-    })
-  }
-  const passes: Array<PassSummary> = []
-  try {
-    visit(world.things, "things", 1, 1, Pass.root)
-    if (graph.nodes.size > 0) {
-      const planned = graph.order()
-      if (Result.isFailure(planned)) poseIssues.push(planned.failure)
-      else {
-        for (const { pass, readers, outputs } of planned.success) {
-          const camera = cameraFor(
-            pass.camera ?? world.camera,
-            models ?? (() => undefined),
-            "passes." + pass.name + ".",
-          )
-          if (Result.isFailure(camera)) {
-            poseIssues.push(camera.failure)
-            continue
-          }
-          const { mirrored, eye, forward } = Pass.viewpoint(pass, camera.success, 1)
-          passes.push({
-            name: pass.name,
-            outputs: Array.from(outputs.keys()),
-            readers: readers.map((r) => r.at),
-            excluded: pass.exclude,
-            mirrored,
-            eye,
-            forward,
-          })
-        }
-      }
-    }
-  } catch (error) {
-    if (!(error instanceof InvalidPartError)) throw error
-    poseIssues.push(error)
-  }
-  const inputs = node?._tag === "Pixels" ? (node.inputs ?? []) : []
-  // A surface's drawing has a size of its own, never its box's.
-  const drawings: Array<DrawingSummary> = inputs.flatMap(({ name, width, height }) => {
-    const use = shown.get(name)
-    if (use === undefined || typeof width !== "number" || typeof height !== "number") return []
-    return [{ name, width, height, as: use.as, sampling: drawnPixelated(name) ? "pixelated" : "smooth", on: use.on }]
-  })
-  return {
-    ...(batches.length === 0 ? {} : { spatialBatches: batches }),
-    ...(shapes.length === 0 ? {} : { shapes }),
-    ...(animations.length === 0 ? {} : { animations }),
-    ...(shaders.length ? { shaders } : {}),
-    ...(passes.length ? { passes } : {}),
-    ...(morphs.length === 0 ? {} : { morphs }),
-    ...(importedCamera === undefined ? {} : { importedCamera }),
-    ...(importedLights === undefined ? {} : { importedLights }),
-    ...(poseIssues.length === 0 ? {} : { poseIssues }),
-    ...(drawings.length === 0 ? {} : { drawings }),
-  }
-}
 
 // Spaces, controls and formatting characters can affect shaping without showing a glyph.
 const missingGlyphs = (missing: string) => [
@@ -303,7 +29,7 @@ const missingGlyphs = (missing: string) => [
  *
  * @category inspection
  */
-export type InspectedNode = {
+export type InspectedNode = SpatialContents & {
   /**
    * Where it is in the frame's tree, as errors name it: `r.0.2` is the third child of the root's
    * first, `r.0~1` the second node of its mask, and `r.3:0.1` the second thing the first texture
@@ -314,29 +40,6 @@ export type InspectedNode = {
   readonly copies?: number
   /** Counts for each selected 2D variant, in first-use order. */
   readonly variants?: Count["variants"]
-  /** Spatial batches in the first shutter sample. Copies include all enclosing repetitions, before fading or clipping. */
-  readonly spatialBatches?: ReadonlyArray<Count & { readonly at: string }>
-  /** Procedural shapes and solid text in the first spatial sample, before clipping. */
-  readonly shapes?: ReadonlyArray<ShapeSummary>
-  /**
-   * The drawings a world's surfaces are painted with in the first spatial sample, each with the
-   * things it shows on. What each draws follows as `r.3:0.1`, the first texture's second node.
-   */
-  readonly drawings?: ReadonlyArray<DrawingSummary>
-  /** Clips in the first shutter sample, with their sampled times, requested weights and matching track counts. */
-  readonly animations?: ReadonlyArray<AnimationSummary>
-  /** Imported nodes and their effective morph weights in the first shutter sample of a prepared film. */
-  readonly morphs?: ReadonlyArray<MorphSummary>
-  /** Effective GPU material calls at the first shutter sample, with texture keys and parameter values. */
-  readonly shaders?: ReadonlyArray<ShaderSummary>
-  /** Camera passes in dependency order for the first sample, with the outputs their readers request. */
-  readonly passes?: ReadonlyArray<PassSummary>
-  /** Active imported lens in world coordinates at the first shutter sample. */
-  readonly importedCamera?: Space.Camera & { readonly name: string }
-  /** Imported lamps in world coordinates, after node visibility and instance modulation. */
-  readonly importedLights?: ReadonlyArray<Lamp>
-  /** Invalid clip, node, camera, light or morph references when inspecting a prepared film. */
-  readonly poseIssues?: ReadonlyArray<Space.InvalidPartError>
   /** Paint and stroke geometry before layout, with the same profile and range drawing reads. */
   readonly fill?: Scene.Paint
   readonly stroke?: Scene.Stroke
@@ -399,24 +102,24 @@ export type InspectedNode = {
    */
   readonly painted?: Geometry.Bounds
 } & (
-  | {
-      readonly kind: "Text"
-      readonly text: InspectedText & {
-        /** Whether every laid-out line fits the wrapping width. See findings for maxLines cuts. */
-        readonly fits: boolean
-        /** The lines after clipping. */
-        readonly lines: Geometry.Bounds | undefined
-        /** The lines before clipping. */
-        readonly whole: Geometry.Bounds
+    | {
+        readonly kind: "Text"
+        readonly text: InspectedText & {
+          /** Whether every laid-out line fits the wrapping width. See findings for maxLines cuts. */
+          readonly fits: boolean
+          /** The lines after clipping. */
+          readonly lines: Geometry.Bounds | undefined
+          /** The lines before clipping. */
+          readonly whole: Geometry.Bounds
+        }
       }
-    }
-  | {
-      readonly kind: "TextPath"
-      /** Text along a curve has no line width to check. */
-      readonly text: InspectedText & { readonly fits?: never; readonly lines?: never; readonly whole?: never }
-    }
-  | { readonly kind: Exclude<Scene.Node["_tag"], "Text" | "TextPath">; readonly text?: never }
-)
+    | {
+        readonly kind: "TextPath"
+        /** Text along a curve has no line width to check. */
+        readonly text: InspectedText & { readonly fits?: never; readonly lines?: never; readonly whole?: never }
+      }
+    | { readonly kind: Exclude<Scene.Node["_tag"], "Text" | "TextPath">; readonly text?: never }
+  )
 
 /**
  * Glyph information shared by text in lines and text on a path.
@@ -693,9 +396,9 @@ export const nodes = (
         node: path,
         kind,
         ...(node._tag === "Instances"
-          ? { copies: node.placements.length, ...byVariant(Copies.counts(node.placements)) }
+          ? { copies: node.placements.length, ...Copies.byVariant(Copies.counts(node.placements)) }
           : {}),
-        ...(source?._tag === "Pixels" ? spatialContents(source, models) : {}),
+        ...(source?._tag === "Pixels" ? DrawnBy.worlds.get(source)?.(source.inputs, models) : {}),
         box,
         ...(node._tag === "Path" && source?._tag === "LinkedPath" ? { path: { d: node.d, transform: outside } } : {}),
         ...(node._tag === "Image" || node._tag === "Video"

@@ -51,3 +51,6 @@ export const counts = (rows: ReadonlyArray<Named>, parent = 1) => {
   for (const { variant } of rows) if (variant !== undefined) totals.set(variant, (totals.get(variant) ?? 0) + parent)
   return totals
 }
+
+export const byVariant = (counts: ReadonlyMap<string, number>) =>
+  counts.size === 0 ? {} : { variants: Array.from(counts, ([name, copies]) => ({ name, copies })) }
