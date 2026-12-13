@@ -70,7 +70,7 @@ export const open = Effect.fn("Rendered.open")(function* (file: string) {
   const fps = Moment.FrameRate.make(Rate.snap(exact) ?? Math.max(1, Math.round(exact)))
   const { times, end } = yield* Media.times(file)
   if (times.length === 0) return yield* new Media.MediaError({ file, reason: "it has no frames" })
-  const start = yield* Media.soundStart(file)
+  const start = media.hasSound ? yield* Media.soundStart(file) : undefined
   const rendered: Rendered = {
     file,
     width: media.shown.width,

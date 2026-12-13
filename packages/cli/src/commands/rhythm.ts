@@ -232,7 +232,7 @@ export const rhythm = Command.make(
       const size = Played.sizeOf(media.width, media.height)
       const read = yield* Monitor.spinning(`reading ${shown}`, Played.picture(movie, size, frames))
       if (read.frames !== frames) return yield* mismatch(read.frames, undefined)
-      const sound = (yield* Played.sounds(movie))
+      const sound = media.hasSound
         ? yield* Monitor.spinning(`listening to ${shown}`, Played.sound(movie, frames / fps))
         : undefined
       const report = yield* Monitor.spinning(

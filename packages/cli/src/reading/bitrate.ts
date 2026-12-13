@@ -1,6 +1,5 @@
 import * as Effect from "effect/Effect"
-import * as ChildProcess from "effect/process/ChildProcess"
-import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner"
+import * as Metadata from "@corte/core/internal/media"
 import * as Schema from "effect/Schema"
 import * as Native from "@corte/core/internal/native"
 import * as Path from "effect/Path"
@@ -35,20 +34,10 @@ const decodePackets = Schema.decodeUnknownEffect(Schema.fromJsonString(Packets))
  */
 export const frameBytes = (file: string) =>
   Effect.gen(function* () {
-    const spawner = yield* ChildProcessSpawner.ChildProcessSpawner
-    const json = yield* spawner.string(
-      ChildProcess.make("ffprobe", [
-        "-v",
-        "error",
-        "-select_streams",
-        "v:0",
-        "-show_entries",
-        "packet=pts,size:packet_side_data=side_data_type",
-        "-of",
-        "json",
-        file,
-      ]),
-    )
+    const json = yield* Metadata.read(file, "packet=pts,size:packet_side_data=side_data_type", [
+      "-select_streams",
+      "v:0",
+    ])
     const { packets } = yield* decodePackets(json)
     if (packets.some((packet) => packet.side_data_list?.some((each) => each.side_data_type === unweighed))) {
       return undefined
