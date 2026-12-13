@@ -9,7 +9,7 @@ use wgpu::util::DeviceExt;
 use bytemuck::Zeroable;
 
 use crate::frame::mipmap::Mipmap;
-use crate::gpu::{Gpu, SURFACE_PICTURES, SURFACE_UNIFORM};
+use crate::gpu::{Gpu, SURFACE_PICTURES, SURFACE_POINTS, SURFACE_UNIFORM};
 use crate::layout::{SurfaceUniform, VERTEX_FLOATS};
 use crate::{failure, gpu, sky, tangents};
 
@@ -191,6 +191,25 @@ pub(crate) struct Mesh {
     pub(crate) surface: wgpu::BindGroup,
 }
 
+/// The surface a cloud's cards are drawn with: no pictures of their own, and `points`, the
+/// exposure's column of its points, to move them to.
+pub(crate) fn cloud_group(gpu: &Gpu, points: wgpu::BindingResource<'_>) -> wgpu::BindGroup {
+    let white = || wgpu::BindingResource::TextureView(&gpu.white_view);
+    gpu.device.create_bind_group(&wgpu::BindGroupDescriptor {
+        label: Some("cloud"),
+        layout: &gpu.layouts.surface,
+        entries: &[
+            wgpu::BindGroupEntry { binding: SURFACE_PICTURES[0], resource: white() },
+            wgpu::BindGroupEntry { binding: 1, resource: wgpu::BindingResource::Sampler(&gpu.smooth_sampler) },
+            wgpu::BindGroupEntry { binding: SURFACE_PICTURES[1], resource: white() },
+            wgpu::BindGroupEntry { binding: SURFACE_PICTURES[2], resource: white() },
+            wgpu::BindGroupEntry { binding: SURFACE_PICTURES[3], resource: white() },
+            wgpu::BindGroupEntry { binding: SURFACE_UNIFORM, resource: gpu.cloud_surface.as_entire_binding() },
+            wgpu::BindGroupEntry { binding: SURFACE_POINTS, resource: points },
+        ],
+    })
+}
+
 /// The meshes, textures and skies one source draws with, each numbered by the order it was added in.
 pub struct Stage {
     pub(crate) meshes: RwLock<Vec<Mesh>>,
@@ -247,6 +266,7 @@ impl Stage {
                 picture(SURFACE_PICTURES[2], coat),
                 picture(SURFACE_PICTURES[3], coat_roughness),
                 wgpu::BindGroupEntry { binding: SURFACE_UNIFORM, resource: said.as_entire_binding() },
+                wgpu::BindGroupEntry { binding: SURFACE_POINTS, resource: gpu.no_points.as_entire_binding() },
             ],
         }))
     }

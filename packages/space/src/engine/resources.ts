@@ -4,13 +4,14 @@ import * as Predicate from "effect/Predicate"
 import type { ImageFile, ModelFile } from "@corte/core/Assets"
 import type { Mesh, Panorama, Texture } from "@corte/core/Space"
 import { isImageFile, isPlane, Resource as BoundResource, type Sampling } from "@corte/core/internal/space-engine"
+import type { PointBuffer } from "./points.ts"
 
 const isUrl = Schema.is(Schema.URL)
 
 // Cache the fingerprint of immutable buffers by identity. Equal values rebuilt in
 // different frames also get the same key, independently of capture or seek order.
 const fingerprints = new WeakMap<object, string>()
-const fingerprint = (value: Exclude<BoundResource["data"], { kind: "field" | "shader" }>["value"]) => {
+const fingerprint = (value: Exclude<BoundResource["data"], { kind: "field" | "shader" }>["value"] | PointBuffer) => {
   const known = fingerprints.get(value)
   if (known !== undefined) return known
   const hash = createHash("sha256")
@@ -50,6 +51,16 @@ export class Resource extends BoundResource {
     return data.kind + "/" + picture + (pixelated ? "/pixelated" : "")
   }
 }
+// The world only carries a content key. Its compiled shot owns the columns.
+export class PointCloud {
+  readonly name: string
+  readonly buffer: PointBuffer
+  constructor(buffer: PointBuffer) {
+    this.buffer = buffer
+    this.name = "points/" + fingerprint(buffer)
+  }
+}
+
 export const model = (value: Mesh | ModelFile) => new Resource({ kind: "mesh", value })
 export const picture = (value: Texture | ImageFile, kind: "texture" | "normalMap", sampling?: Sampling) =>
   new Resource({ kind, value, sampling })

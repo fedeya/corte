@@ -184,8 +184,8 @@ export const InstanceFlags = { castsShadow: 1, mirrored: 2, clear: 4, doubleSide
 export const Finish = { roughness: 1, metalness: 2, coat: 4, coatRoughness: 8 } as const
 
 /** Floats an instance. */
-export const INSTANCE_FLOATS = 41
-export const INSTANCE_HEADER = 5
+export const INSTANCE_FLOATS = 42
+export const INSTANCE_HEADER = 6
 
 /** A thing, as corte-space reads it: a row of floats. */
 export interface Instance {
@@ -199,6 +199,8 @@ export interface Instance {
   readonly normalMap: number
   /** One plus the index of the material program call in this exposure, or zero. */
   readonly shader: number
+  /** The exposure's column of points it draws, a run from `skin` on, or -1. */
+  readonly points: number
   /** The rows of the matrix that places it. */
   readonly modelX: readonly [number, number, number, number]
   readonly modelY: readonly [number, number, number, number]
@@ -241,23 +243,24 @@ export const writeInstance = (rows: Float32Array, index: number, instance: Insta
   rows[at + 2] = instance.flags
   rows[at + 3] = instance.normalMap
   rows[at + 4] = instance.shader
-  rows.set(instance.modelX, at + 5)
-  rows.set(instance.modelY, at + 9)
-  rows.set(instance.modelZ, at + 13)
-  rows.set(instance.normalX, at + 17)
-  rows[at + 20] = instance.coat
-  rows.set(instance.normalY, at + 21)
-  rows[at + 24] = instance.coatRoughness
-  rows.set(instance.normalZ, at + 25)
-  rows[at + 28] = instance.finish
-  rows.set(instance.color, at + 29)
-  rows[at + 32] = instance.opacity
-  rows[at + 33] = instance.roughness
-  rows[at + 34] = instance.metalness
-  rows[at + 35] = instance.emission
-  rows[at + 36] = instance.toon
-  rows[at + 37] = instance.skin
-  rows[at + 38] = instance.relief
-  rows[at + 39] = instance.optics
-  rows[at + 40] = instance.unlit
+  rows[at + 5] = instance.points
+  rows.set(instance.modelX, at + 6)
+  rows.set(instance.modelY, at + 10)
+  rows.set(instance.modelZ, at + 14)
+  rows.set(instance.normalX, at + 18)
+  rows[at + 21] = instance.coat
+  rows.set(instance.normalY, at + 22)
+  rows[at + 25] = instance.coatRoughness
+  rows.set(instance.normalZ, at + 26)
+  rows[at + 29] = instance.finish
+  rows.set(instance.color, at + 30)
+  rows[at + 33] = instance.opacity
+  rows[at + 34] = instance.roughness
+  rows[at + 35] = instance.metalness
+  rows[at + 36] = instance.emission
+  rows[at + 37] = instance.toon
+  rows[at + 38] = instance.skin
+  rows[at + 39] = instance.relief
+  rows[at + 40] = instance.optics
+  rows[at + 41] = instance.unlit
 }
