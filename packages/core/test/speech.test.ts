@@ -304,6 +304,19 @@ it.effect("keeps a model's takes: each said once, with the cast's voice and pace
   ).pipe(Effect.provide(services)),
 )
 
+it.effect("needs neither a voice recording nor a cache directory for an empty batch", () =>
+  withCache((directory) =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem
+      const voice = yield* Speech.model("chatterbox", { voice: pathToFileURL(join(directory, "missing.wav")) })
+      const cached = yield* Speech.cached("test/empty", voice)
+      expect(yield* voice.speak([])).toEqual([])
+      expect(yield* cached.speak([])).toEqual([])
+      expect(yield* fs.readDirectory(directory)).toEqual([])
+    }),
+  ).pipe(Effect.provide(services)),
+)
+
 it("lists every model with what it speaks and needs", () => {
   expect(SpeechInstall.models.map((model) => model.name)).toEqual([...Speech.Model.literals])
   for (const model of SpeechInstall.models) {

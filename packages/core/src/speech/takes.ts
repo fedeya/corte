@@ -50,6 +50,7 @@ export const keep = Effect.fnUntraced(function* <L extends { readonly text: stri
   wanted: ReadonlyArray<{ readonly key: string; readonly line: L }>,
   say: (lines: ReadonlyArray<L>) => Effect.Effect<ReadonlyArray<Uint8Array>, SpeechError>,
 ) {
+  if (wanted.length === 0) return []
   const fs = yield* FileSystem.FileSystem
   const path = yield* Path.Path
   const failed = (message: string) => (cause: unknown) => new SpeechError({ message, cause })

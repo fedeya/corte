@@ -144,6 +144,7 @@ export const voiceOf = Effect.fnUntraced(function* <Acts extends Voice.Acting>(
     acts: engine.acts ?? [],
     speak: (lines) =>
       Effect.gen(function* () {
+        if (lines.length === 0) return []
         const recorded = yield* recording
         const wanted = yield* Effect.forEach(lines, (asked) => {
           // A line's own pace and intensity win over the cast's.
