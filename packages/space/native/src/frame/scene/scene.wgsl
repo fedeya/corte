@@ -86,9 +86,15 @@ fn face_camera(vertex: Vertex, instance: Instance) -> Placed {
         let unit = delta / span;
         let along = facing[0] * unit.x + facing[1] * unit.y;
         basis = mat3x3f(along, cross(facing[2], along), facing[2]);
-        let width = length(linear[0]);
+        // The basis already points along travel. Stretch its X axis after
+        // roll, using the rotated silhouette's full width along that axis.
+        let axes_x = abs(vec2f(linear[0].x, linear[1].x));
+        let width = select(axes_x.x + axes_x.y, length(axes_x), vertex.joints.w == -2.0);
         if (width > 0.0) {
-          offset += linear[0] * (card.local_position.x * span / width);
+          let stretch = 1.0 + span / width;
+          offset.x *= stretch;
+          card.tangent.x *= stretch;
+          card.normal.x /= stretch;
         }
       }
     }

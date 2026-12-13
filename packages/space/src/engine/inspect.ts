@@ -148,7 +148,12 @@ export const inspectWorld =
       if (Result.isFailure(lights)) poseIssues.push(lights.failure)
       else importedLights = lights.success
     }
-    const views: Array<{ view: M.View; pass?: string; excluded: ReadonlyArray<string> }> = []
+    const views: Array<{
+      view: M.View
+      pass?: string
+      excluded: ReadonlyArray<string>
+      omitted?: ReadonlySet<number>
+    }> = []
     const main = world.camera.mesh === undefined ? world.camera : importedCamera
     if (main) views.push({ view: M.viewOf(main, 1), excluded: [] })
     const measure: Array<() => void> = []
@@ -192,6 +197,7 @@ export const inspectWorld =
               }
             }
           }
+          let reader: number | undefined
           if (visible > 0) {
             for (const surface of inspectSurfaces(thing, mesh, nodes, at, visible, optics)) {
               const { call, layer } = bindingOf(thing, surface)
@@ -218,6 +224,7 @@ export const inspectWorld =
                   ...(surface === undefined ? {} : { surface }),
                 })
                 if (call.passes) {
+                  if (surface === undefined) reader = shaders.length
                   const here = surface === undefined ? at : at + ".materials." + surface
                   Pass.forReader(call, thing, mesh, placements, here, (plane) => {
                     graph.bind(call, shaders.length, layer, here, plane)
@@ -239,8 +246,8 @@ export const inspectWorld =
                 if (moving && visible > 0) {
                   measure.push(() => {
                     const layer = thing.material?.layer
-                    const ranges = views.flatMap(({ view, pass, excluded }) =>
-                      layer && excluded.includes(layer)
+                    const ranges = views.flatMap(({ view, pass, excluded, omitted }) =>
+                      (layer && excluded.includes(layer)) || (reader !== undefined && omitted?.has(reader))
                         ? []
                         : [{ view, ...(pass !== undefined ? { pass } : {}), min: Infinity, max: 0, count: 0 }],
                     )
@@ -314,7 +321,8 @@ export const inspectWorld =
         const planned = graph.order()
         if (Result.isFailure(planned)) poseIssues.push(planned.failure)
         else {
-          for (const { pass, readers, outputs } of planned.success) {
+          for (const node of planned.success) {
+            const { pass, readers, outputs } = node
             const camera = cameraFor(
               pass.camera ?? world.camera,
               models ?? (() => undefined),
@@ -325,7 +333,7 @@ export const inspectWorld =
               continue
             }
             const view = Pass.viewpoint(pass, camera.success, 1)
-            views.push({ view, pass: pass.name, excluded: pass.exclude })
+            views.push({ view, pass: pass.name, excluded: pass.exclude, omitted: new Set(graph.omitted(node)) })
             const { mirrored, eye, forward } = view
             passes.push({
               name: pass.name,

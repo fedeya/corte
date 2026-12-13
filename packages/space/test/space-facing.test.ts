@@ -344,3 +344,50 @@ it.effect.skipIf(!spaceReady)(
       expect(layout.flatMap((x) => x.shapes ?? [])[0]).toMatchObject({ travel: [{ min: 0, max: 0.2, count: 2 }] })
     }).pipe(Effect.provide(services)),
 )
+
+it.effect.skipIf(!spaceReady)("keeps streaks along travel when sprite and batch roll turn the artwork", () =>
+  Effect.gen(function* () {
+    const film = yield* prepare(() =>
+      world.children(
+        h.instances.placements([{ scale: 0.25, spriteRoll: 30, spriteTravel: [2, 0, 0] }]).children(dot.roll(60)),
+        h.instances.placements([{ position: [0, 1, 0], scale: 0.25, spriteTravel: [2, 0, 0] }]).children(dot.roll(45)),
+        h.instances
+          .placements([{ position: [0, -1, 0], spriteTravel: [2, 0, 0] }])
+          .children(h.sprite.geometry({ width: 0.5, height: 0.25 }).roll(90).material({ color: "red", unlit: true })),
+      ),
+    )
+    const { look } = yield* skiaOver(film.assets)
+    const image = yield* look(yield* film.sceneAt(Film.FrameIndex.make(0)))
+    for (const y of [48, 24, 72]) {
+      expect(image.at(69, y)).toEqual([255, 0, 0])
+      expect(image.at(77, y)).toEqual([0, 0, 0])
+      expect(image.at(48, y + 9)).toEqual([0, 0, 0])
+    }
+  }).pipe(Effect.provide(services)),
+)
+
+it.effect("omits a streak from the camera it reads while measuring unrelated sprites in that view", () =>
+  Effect.gen(function* () {
+    const hidden = Space.layer("Hidden")
+    const feed = Space.pass("Rain", { exclude: [hidden] })
+    const copy = Space.shader("ReadRain", {
+      params: Schema.Struct({}),
+      inputs: { feed: "passColor" },
+      surface: "surface.color=sample_feed(input.screenUV).rgb;",
+    })
+    const film = yield* prepare(() =>
+      world.children(
+        h.instances
+          .placements([{ spriteTravel: [2, 0, 0] }])
+          .children(dot.material(copy.with({}, { feed: feed.color })), dot, dot.material({ layer: hidden })),
+      ),
+    )
+    const { layout } = yield* Movie.inspect(film, Film.FrameIndex.make(0))
+    const main = { count: 1, min: 2, max: 2 }
+    expect(layout.flatMap((x) => x.shapes ?? [])).toMatchObject([
+      { travel: [main] },
+      { travel: [main, { ...main, pass: "Rain" }] },
+      { travel: [main] },
+    ])
+  }).pipe(Effect.provide(services)),
+)
