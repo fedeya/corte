@@ -473,7 +473,7 @@ Choose a camera with `h.world.camera(camera)`, set the light and atmosphere with
 | `occlusion` | Darker corners and creases, within a `radius` |
 | `bloom` | What's brighter than a `threshold` glows |
 | `outline` | Lines where things end and surfaces turn, for a drawn look |
-| `rays` | Sunbeams through the gaps between things |
+| `rays` | Streaks of sunlight from where the sun shows in the picture, in clear air too; for light seen in the fog, give the fog a `scatter` |
 | `tone` | A curve light goes through on its way to the picture, `"agx"` or `"neutral"`; none by default (see Light and color) |
 | `exposure` | How much brighter the light is before the curve, in stops: 1 doubles it |
 | `antialias` | Smooth edges, on by default; `false` for hard, stepped ones |
@@ -1067,7 +1067,7 @@ export const Crossing = Space.view({
 })
 ```
 
-The fog is as thick as it fades things: none before `near`, whole by `far`, thinner above its `height`'s base. Its `color` is the light it has from all round, and a lamp adds to it where it reaches.
+The fog is as thick as it fades things: none before `near`, whole by `far`, thinner above its `height`'s base, so the air nearer the camera than `near` shows no light: keep `near` short of the beams. Its `color` is the light it has from all round, and a lamp adds to it where it reaches.
 
 | Field | Says |
 |---|---|

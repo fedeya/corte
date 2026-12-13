@@ -189,8 +189,21 @@ fn fs_scatter(@builtin(position) position: vec4f) -> @location(0) vec4f {
   ray.origin = world_of(view_at(pixel, 0.0));
   ray.along = world_of(view_at(pixel, 1.0)) - ray.origin;
   ray.back = select(-frame.forward, -normalize(ray.along), frame.projection.z > 0.5);
-  let near = max(frame.fog_near, 0.0);
-  let far = min(seen.z, frame.fog_far);
+  var near = max(frame.fog_near, 0.0);
+  var far = min(seen.z, frame.fog_far);
+  // A mirror's view keeps the side of its plane its things are kept on, and so does the air.
+  let side = dot(frame.clip, vec4f(ray.origin, 1.0));
+  let rate = dot(frame.clip.xyz, ray.along);
+  if (abs(rate) > 1e-9) {
+    let crossing = -side / rate;
+    if (rate > 0.0) {
+      near = max(near, crossing);
+    } else {
+      far = min(far, crossing);
+    }
+  } else if (side < 0.0) {
+    far = near;
+  }
   if (far <= near) {
     return vec4f(0.0, 0.0, 0.0, seen.z);
   }

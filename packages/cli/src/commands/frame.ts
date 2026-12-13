@@ -83,6 +83,9 @@ export const frame = Command.make(
         (importedLights ?? []).map(({ at, ...lamp }) => ({ node: `${node}.${at}`, ...lamp })),
       )
       // Each light the fog shows, and whether what's in its way shadows the fog.
+      const scattering = layout.flatMap(({ node, scattering }) =>
+        scattering === undefined ? [] : [{ node, ...scattering }],
+      )
       const fog = layout.flatMap(({ node, scattering }) =>
         scattering === undefined
           ? []
@@ -177,7 +180,7 @@ export const frame = Command.make(
           ...(animations.length === 0 ? {} : { animations }),
           ...(importedCameras.length ? { importedCameras } : {}),
           ...(importedLights.length ? { importedLights } : {}),
-          ...(fog.length ? { fog } : {}),
+          ...(scattering.length ? { fog: scattering } : {}),
           ...(optics.length ? { optics } : {}),
           ...(shaders.length ? { shaders } : {}),
           ...(passes.length ? { passes } : {}),

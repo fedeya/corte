@@ -21,7 +21,7 @@ const [PlaneShape, SolidShape, SpriteShape, RibbonShape] = Shape.members
 
 const scatter = {
   /**
-   * How much of its light shows in a fog that scatters (see the world's `fog`), as a share of the
+   * How much of its light shows in a fog that scatters (see `Space.Fog`), as a share of the
    * fog's `scatter`: 1 by default. 0 keeps it out of the air, as a fill light that's only there to
    * light things.
    */
@@ -420,23 +420,28 @@ const LampNodes = Schema.Struct({
 })
 
 /**
- * The light a fog scatters toward the camera: a lamp's beam, the sun's shafts between trees,
- * headlights in rain, a projector's cone in a cinema. Each lamp and the sun light the fog they
- * cross as they light things, and it glows there, wherever it is in the shot, the lamp itself in
- * the frame or not. What casts shadows from a light (a spot's `shadow`, the sun's) shadows the
- * fog behind it too, and what's between the camera and the light hides the part behind it. The
- * fog is as thick as it fades things: from nothing at `near` to whole at `far`, thinning with
- * `height`. Its `color` is the light it has from all round, and a lamp's light adds to it.
+ * Fog: things fade into its `color` with distance from the camera, not at all up to `near`,
+ * wholly past `far`, and, with a `height`, it lies low: whole up to `base`, thinning above it, the
+ * faster the greater `falloff`. Its `color` is the light it has from all round.
  *
- * - `strength`: how bright the light shows, 1 by default: as bright as a white wall the light
- *   falls on square, where the fog is whole. A beam a few units across in a fog `far` sixty
+ * Give it a `scatter` and the light of the lamps and the sun shows in it, as it does in real fog:
+ * a lamp's beam, the sun's shafts between trees, headlights in rain, a projector's cone in a
+ * cinema, with the lamp itself in the frame or out of it. Each light lights the fog it crosses as
+ * it lights things. What casts shadows from a light (a spot's `shadow`, the sun's) shadows the
+ * fog behind it too, and what's between the camera and the light hides the part behind it. The
+ * fog is as thick there as it fades things there, so the air nearer the camera than `near` is
+ * clear and shows no light: keep `near` short of the beams.
+ *
+ * - `scatter.strength`: how bright the light shows, 1 by default: as bright as a white wall the
+ *   light falls on square, where the fog is whole. A beam a few units across in a fog `far` sixty
  *   units off holds little fog, so it shows dim: raise it, or the lamp's `intensity`.
- * - `forward`: how much more of the light goes on ahead, along its way, than aside, as fog's
- *   droplets send it: from 0, the same every way, to 0.9, almost all ahead. 0.2 by default.
+ * - `scatter.forward`: how much more of the light goes on ahead, along its way, than aside, as
+ *   fog's droplets send it: from 0, the same every way, to 0.9, almost all ahead. 0.2 by default.
  *   Raise it to make lamps facing the camera flare in the fog and beams seen across dim.
  *
  * Each lamp's and the sun's `scatter` scales its share, 1 by default: 0 keeps a fill light out of
- * the air.
+ * the air. The world's `rays` are another thing: streaks from the sun where it shows in the
+ * picture, through clear air, drawn over it.
  *
  * ```ts
  * import { Space, Video } from "corte-video"
@@ -467,11 +472,19 @@ const LampNodes = Schema.Struct({
  *
  * @category worlds
  */
-export const FogScatter = Schema.Struct({
-  strength: Schema.optionalKey(NonNegative),
-  forward: Schema.optionalKey(Schema.Finite.check(Schema.isBetween({ minimum: 0, maximum: 0.9 }))),
-})
-export type FogScatter = typeof FogScatter.Type
+export const Fog = Schema.Struct({
+  color: Color,
+  near: NonNegative,
+  far: Positive,
+  height: Schema.optionalKey(Schema.Struct({ base: Schema.Finite, falloff: Positive })),
+  scatter: Schema.optionalKey(
+    Schema.Struct({
+      strength: Schema.optionalKey(NonNegative),
+      forward: Schema.optionalKey(Schema.Finite.check(Schema.isBetween({ minimum: 0, maximum: 0.9 }))),
+    }),
+  ),
+}).check(Schema.makeFilter((fog) => fog.far > fog.near || "Fog's far must be beyond its near"))
+export type Fog = typeof Fog.Type
 
 /**
  * What a 3D source draws each frame. A captured camera or light selection holds a model key,
@@ -496,19 +509,9 @@ export const World = Schema.Struct({
   /**
    * Things fade into `color` with distance from the camera: not at all up to `near`, wholly past
    * `far`. Make the background the same color and the world goes on into a haze. Give it a
-   * `scatter` and the light of the lamps and the sun shows in it too: see `Space.FogScatter`.
+   * `scatter` and the light of the lamps and the sun shows in it too: see `Space.Fog`.
    */
-  fog: Schema.optionalKey(
-    Schema.Struct({
-      color: Color,
-      near: NonNegative,
-      far: Positive,
-      /** Fog that lies low: whole up to `base`, thinning above it, the faster the greater `falloff`. */
-      height: Schema.optionalKey(Schema.Struct({ base: Schema.Finite, falloff: Positive })),
-      /** The light of the lamps and the sun, seen in the fog it crosses: see `Space.FogScatter`. */
-      scatter: Schema.optionalKey(FogScatter),
-    }).check(Schema.makeFilter((fog) => fog.far > fog.near || "Fog's far must be beyond its near")),
-  ),
+  fog: Schema.optionalKey(Fog),
   /**
    * Ambient occlusion: surfaces darken where other things crowd them, within `radius` world
    * units: in corners, under arms, where a thing stands on the ground. `strength` is how much,
@@ -542,7 +545,11 @@ export const World = Schema.Struct({
       normal: Schema.optionalKey(Positive),
     }),
   ),
-  /** Rays of sunlight through the gaps between things, as strong as `strength`, fading by `decay`. */
+  /**
+   * Rays of sunlight through the gaps between things, as strong as `strength`, fading by `decay`:
+   * streaks drawn over the picture from where the sun shows in it, in clear air too. For light
+   * seen in the fog it crosses, wherever the sun is, give the fog a `scatter` (see `Space.Fog`).
+   */
   rays: Schema.optionalKey(
     Schema.Struct({ strength: Schema.optionalKey(NonNegative), decay: Schema.optionalKey(Share) }),
   ),

@@ -15,7 +15,7 @@ export { post, shader } from "./shader.ts"
 export {
   type Environment,
   Exposures,
-  FogScatter,
+  Fog,
   Group,
   Instance,
   Light,

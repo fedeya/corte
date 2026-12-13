@@ -194,7 +194,9 @@ import each symbol from the package that implements it.
 - **Space** owns [the 3D vocabulary](packages/space/src/vocabulary.ts), including
   `Space.view`, `Space.tags`, slots and spatial helpers. A world carries its compiler
   into `h.space`. [World schemas](packages/space/src/world.ts) describe meshes in a scene,
-  groups and copies, lights, skies, and a shutter's sequence of worlds. The
+  groups and copies, lights, skies, the fog and the light it scatters, and a shutter's
+  sequence of worlds. The [renderer](packages/space/native/src/frame/scatter/mod.rs) marches
+  that light through the fog from the lamps and shadow maps the surfaces are lit with. The
   [compiler](packages/space/src/compiler/world.ts) builds each sample and the
   [pixel source](packages/space/src/engine/source.ts) decodes it with the same schemas.
   [Video](packages/core/src/effect-ui/world.ts) pairs them by parameter type and forwards
@@ -275,6 +277,7 @@ import each symbol from the package that implements it.
   prepared data by inputs, seed and timing. A revision invalidates affected data. A frame
   reads that data or replays from a known state so a seek never depends on the last frame drawn.
 - Check the [rig](examples/features/Rig2D.ts), [particles](examples/features/Particles.ts),
+  [headlights in fog](examples/features/Headlights.ts),
   [3D board with a filtered layer and projected text](examples/features/Board.ts) and
   [station jingle](examples/kit/Station.ts). Draw a later frame, the first, then the
   later one again. Compare the two later frames and listen to the mix after a revision.

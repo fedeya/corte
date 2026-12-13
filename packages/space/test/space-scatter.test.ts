@@ -1,8 +1,8 @@
 import { source as spaceSource } from "../src/engine/source.ts"
 import { expect, it } from "@effect/vitest"
 import { Effect, Schema } from "effect"
-import { Space } from "corte-video"
-import { services } from "../../../tests/support.ts"
+import { Film, Space, Video } from "corte-video"
+import { Inter, services, skiaOver } from "../../../tests/support.ts"
 import { spaceReady } from "../../../tests/space-support.ts"
 import { PrepareId } from "../../core/src/pixels/sources.ts"
 
@@ -167,6 +167,59 @@ it.effect.skipIf(!spaceReady)("shows the sun's light in the fog, shadowed in sha
     const row = Array.from({ length: 160 }, (_, x) => hazy.brightness(x, 30) - plain.brightness(x, 30))
     expect(Math.max(...row)).toBeGreaterThan(30)
     expect(Math.max(...row) - Math.min(...row)).toBeGreaterThan(20)
+  }).pipe(Effect.provide(services)),
+)
+
+it.effect.skipIf(!spaceReady)("keeps the air behind a mirror out of its reflection", () =>
+  Effect.gen(function* () {
+    const floor = { rotation: [-90, 0, 0] } satisfies Space.Placement
+    const reflected = Space.pass("Floor", { mirror: { placements: [floor] } })
+    const copy = Space.shader("Copy", {
+      params: Schema.Struct({}),
+      inputs: { feed: "passColor" },
+      surface: "surface.color=sample_feed(input.screenUV).rgb;",
+    })
+    // A beam wholly under the floor, which the floor hides from the camera and the mirror can't see:
+    // the same frame whether the fog shows it or not.
+    const frame = (lit: boolean) => {
+      const Stage = Space.view({
+        name: "Mirror",
+        view: (h) =>
+          h.world
+            .camera({ position: [0, 4, 6], target: [0, 0, 0], projection: { kind: "perspective", fov: 50 } })
+            .environment({
+              light: false,
+              background: "#000000",
+              fog: { color: "#000000", near: 0, far: 20, scatter: {} },
+            })
+            .children(
+              h.plane
+                .geometry({ width: 30, height: 30 })
+                .placement(floor)
+                .material({ unlit: true })
+                .material(copy.with({}, { feed: reflected.color })),
+              h.spotLight
+                .position([-12, -2, 3])
+                .target({ world: [12, -2, 3] })
+                .style({ color: "#FFFFFF", intensity: 8, range: 40, angle: 10, scatter: lit ? 1 : 0 }),
+            ),
+      })
+      const Shot = Video.view({ name: "Shot", view: (h) => h.space(Stage(h, {})) })
+      return Film.prepare(
+        Film.make({
+          video: { width: 64, height: 64, fps: 24 },
+          defaultFont: Inter,
+          timeline: () => Film.shot(Shot, { length: "1 second" }),
+        }),
+      ).pipe(
+        Effect.flatMap((film) =>
+          Effect.flatMap(skiaOver(film.assets), ({ look }) =>
+            Effect.flatMap(film.sceneAt(Film.FrameIndex.make(0)), look),
+          ),
+        ),
+      )
+    }
+    expect((yield* frame(true)).pixels).toEqual((yield* frame(false)).pixels)
   }).pipe(Effect.provide(services)),
 )
 
