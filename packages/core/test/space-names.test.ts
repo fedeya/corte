@@ -1,14 +1,31 @@
 import { expectTypeOf, it } from "@effect/vitest"
-import { Space, Video, VideoUI } from "corte-video"
+import { Assets, Space, Video, VideoUI } from "corte-video"
 import { Schema } from "effect"
+import { Component } from "effect/ui"
 
 const cow = Space.box()
 const floor = Space.plane()
-const field = Space.image("field.hdr")
-const sign = Space.input("sign")
+const field = Assets.image("Field", "field.hdr")
+const sign = Video.texture({ width: 64, height: 32 }, Video.tags.rect)
 const e = Space.tags
 const camera: Space.Camera = { position: [0, 2, 6], projection: { kind: "perspective", fov: 35 } }
 const Pen = Space.view({ name: "Pen", slots: ["inside"], view: (h) => h.group(h.slots.inside) })
+// A slot a view paints a surface with takes a drawing, and one it places takes parts.
+const Screen = Space.view({
+  name: "Screen",
+  slots: ["picture", "stand"],
+  view: (h) =>
+    h.group(
+      h.plane.material({ texture: Video.texture({ width: 64, height: 36 }, h.slots.picture), unlit: true }),
+      h.slots.stand,
+    ),
+})
+// A slot handed down is used as the part it's handed to uses it.
+const Wall = Space.view({
+  name: "Wall",
+  slots: ["picture", "stand"],
+  view: (h) => Screen(h, { slots: { picture: h.slots.picture, stand: Pen(h, { slots: { inside: h.slots.stand } }) } }),
+})
 const Cow = Space.view({
   name: "Cow",
   props: Schema.Struct({ x: Schema.Finite }),
@@ -114,10 +131,26 @@ const Field = Space.view({
     h.mesh("horse")
     // @ts-expect-error A sky needs an image or a panorama.
     h.world.camera(camera).environment({ sky: { kind: "panorama", panorama: "night" } })
-    // @ts-expect-error An input is an opaque value.
+    // @ts-expect-error A picture is a value, not a name in an object.
     h.mesh(cow).material({ normalMap: { name: "sign" } })
     // @ts-expect-error A texture takes a value.
     h.mesh(cow).material({ texture: "sing" })
+    // @ts-expect-error A drawing on a surface has a size of its own.
+    h.mesh(cow).material({ texture: Video.tags.rect })
+    // @ts-expect-error A picture's sampling is one of two.
+    h.mesh(cow).material({ texture: { source: sign, sampling: "nearest" } })
+    // @ts-expect-error A sized picture is wrapped whole, not its source's fields.
+    h.mesh(cow).material({ texture: { source: sign } })
+    h.mesh(cow).material({ texture: { source: field, sampling: "pixelated" }, normalMap: sign })
+    // @ts-expect-error A painted slot takes a drawing, not a part.
+    Screen(h, { slots: { picture: h.mesh(cow) } })
+    // @ts-expect-error A placed slot takes parts, not a drawing.
+    Screen(h, { slots: { stand: Video.tags.rect } })
+    // @ts-expect-error A slot handed down to a painted slot takes a drawing too.
+    Wall(h, { slots: { picture: h.mesh(cow) } })
+    // @ts-expect-error A slot handed down to a placed slot takes parts too.
+    Wall(h, { slots: { stand: Video.tags.rect } })
+    Wall(h, { slots: { picture: Video.tags.rect, stand: h.mesh(cow) } })
     // @ts-expect-error A world needs a camera.
     void h.world.children
     // @ts-expect-error A world can't be nested in a group.
@@ -140,20 +173,18 @@ const Shot = Video.view({
   view: (h) => {
     // @ts-expect-error The video drawing needs a world.
     h.space()
-    // @ts-expect-error The second argument supplies textures, not another world.
+    // @ts-expect-error A space draws one world.
     h.space(Field(h, {}), Field(h, {}))
+    // @ts-expect-error A drawing goes on the surface it paints, not beside the world by name.
+    h.space(Field(h, {}), { sign: h.rect })
     // @ts-expect-error A spatial piece isn't a drawing.
     h.group(Cow(h, { props: { x: 1 } }))
     // @ts-expect-error A piece isn't a complete world.
-    h.space(Cow(h, { props: { x: 1 } }), { sign: h.rect })
-    // @ts-expect-error Missing input.
-    h.space(Field(h, {}))
-    // @ts-expect-error Extra input.
-    h.space(Field(h, {}), { sign: h.rect, copy: h.rect })
-    return h.space(Field(h, {}), { sign: h.rect })
+    h.space(Cow(h, { props: { x: 1 } }))
+    return h.space(Field(h, {}))
   },
 })
-it("tracks live drawings and time requirements through slots", () => {
+it("tracks time requirements through slots", () => {
   // @ts-expect-error Time required by the part supplied in a slot.
   const missing = VideoUI.prerender(Shot, {}, { width: 32, height: 32 })
   expectTypeOf(missing).toBeObject()
@@ -165,7 +196,17 @@ const full = e.world
   .children(e.mesh(cow).material({ texture: sign }))
   .environment({ background: "#111111" })
   .children(e.pointLight.style({ color: "#FFFFFF", range: 5 }).position([0, 1, 0]).key("lamp"))
-export const checkInputs = (h: Video.H, flag: boolean, name: string, maybe: "" | "hello") => {
+const Ticker = Video.view({
+  name: "Ticker",
+  reads: { time: Video.Time },
+  view: (h) => h.label.children(h.reads.time.age.toFixed(2)),
+})
+const Themed = Video.view({
+  name: "Themed",
+  reads: { theme: Component.sharedKey({ name: "Theme", schema: Schema.String }) },
+  view: (h) => h.rect.style({ fill: h.reads.theme }),
+})
+export const checkDrawings = (h: Video.H, flag: boolean) => {
   const span = Space.between([0, 0, 0], [0, 1, 0], 1)
   const herd = e.instances
     .rotation([0, 45, 0])
@@ -175,25 +216,28 @@ export const checkInputs = (h: Video.H, flag: boolean, name: string, maybe: "" |
   const still = e.instances.placements([span]).children(e.mesh(cow))
   // @ts-expect-error Static copies cannot add a clock.
   void h.space(e.world.camera(camera).children(still)).shutter
-  // @ts-expect-error One branch needs sign.
   h.space(flag ? blank : full)
-  // @ts-expect-error A world without inputs accepts no texture map.
-  h.space(blank, { sign: h.rect })
   // @ts-expect-error Reading the time outside a static world cannot produce subframes.
   void h.space(blank).geometry({ width: 100 }).shutter
-  // @ts-expect-error An animated texture alone is not time sampled by a spatial shutter.
-  void h.space(full, { sign: Shot(h, {}) }).shutter
-  // @ts-expect-error Fixed drawing names cannot be empty.
-  Space.input(maybe)
-  // @ts-expect-error A dynamic input must opt into runtime checks.
-  Space.input(name)
-  const dynamic = e.plane.material({ texture: Space.input(name, { dynamic: true }) })
-  const mixed = blank.children(dynamic, e.box.material({ texture: sign }))
-  // @ts-expect-error Dynamic names preserve known requirements.
-  h.space(mixed, { typo: h.rect })
-  h.space(mixed, { sign: h.rect, [name]: h.rect })
+  // A drawing is inside the world it paints: one that reads the moment is drawn at each sample.
+  const ticking = e.plane.material({ texture: Video.texture({ width: 64, height: 32 }, Ticker(h, {})) })
+  h.space(blank.children(ticking)).shutter({ samples: 2 })
+  const Stage = Space.view({
+    name: "Stage",
+    slots: ["screen"],
+    view: (h) => h.world.camera(camera).children(Screen(h, { slots: { picture: h.slots.screen } })),
+  })
+  h.space(Stage(h, { slots: { screen: Ticker(h, {}) } })).shutter({ samples: 2 })
+  // @ts-expect-error A still drawing in a slot adds no clock.
+  void h.space(Stage(h, { slots: { screen: h.rect } })).shutter
+  // What a surface's drawing reads is the world's to be given, whatever the key.
+  const themed = h.space(
+    blank.children(e.plane.material({ texture: Video.texture({ width: 8, height: 8 }, Themed(h, {})) })),
+  )
+  // @ts-expect-error The drawing's theme isn't among what a frame gives.
+  const frame: Video.Content = themed
   const video = e.mesh(cow).material({ texture: sign })
-  const poster = Space.image("poster.png")
+  const poster = Assets.image("Poster", "poster.png")
   h.space(blank.children(video.material({ texture: poster })))
   h.space(
     blank.children(
@@ -205,17 +249,20 @@ export const checkInputs = (h: Video.H, flag: boolean, name: string, maybe: "" |
   )
   // @ts-expect-error Material keys are exact.
   e.box.material({ color: "red", rougness: 0.4 })
+  // @ts-expect-error A coat's keys are exact.
+  e.box.material({ coat: { roughness: 0.1, strenght: 1 } })
   // @ts-expect-error Surface material keys are exact.
   e.mesh(cow).materials({ Display: { color: "red", texure: sign } })
-  const info = Space.input("info")
-  const overrides = flag ? { Front: { texture: sign } } : { Rear: { texture: info } }
-  const screens = blank.children(e.mesh(cow).materials(overrides))
-  // @ts-expect-error A conditional surface still needs its drawings.
-  h.space(screens)
-  h.space(screens, { sign: h.rect, info: h.rect })
-  // @ts-expect-error One input cannot be read as both color and normals.
-  h.space(blank.children(video, e.plane.material({ normalMap: sign })), { sign: h.rect })
-  h.space(blank.children(video, e.plane.material({ normalMap: info })), { sign: h.rect, info: h.rect })
+  // A material kept in a variable, and one a helper takes, keep what they hold.
+  const chalk: Space.Material = { roughness: 1 }
+  const paint: Space.Paint = { texture: sign }
+  const plain: Space.Content = e.box.material(chalk)
+  const painted: Space.Content<Video.Provided> = e.box.material(paint)
+  const overrides = flag ? { Front: { texture: sign } } : { Rear: { texture: poster } }
+  h.space(blank.children(e.mesh(cow).materials(overrides)))
+  // One drawing can be both a surface's colors and its relief: each is drawn for its use.
+  h.space(blank.children(video, e.plane.material({ normalMap: sign })))
+  return [frame, plain, painted]
 }
 
 const OptionalClock = Space.view({
@@ -223,7 +270,7 @@ const OptionalClock = Space.view({
   reads: { time: { owner: Video.Time, optional: true } },
   view: (h) => h.world.camera(camera).children(h.mesh(cow).position([h.reads.time?.age ?? 0, 0, 0])),
 })
-export const checkClock = (h: Video.H, wide: Space.Picture<never, Video.Provided>) => {
+export const checkClock = (h: Video.H, wide: Space.Picture<Video.Provided>) => {
   // @ts-expect-error A list of allowed providers does not establish that a world reads time.
   void h.space(wide).shutter
   return h.space(OptionalClock(h, {})).shutter({ samples: 3 })
@@ -257,5 +304,74 @@ export const checkVariants = (h: Video.H) => {
   const herd = e.instances
     .variants({ cow: Cow(h, { props: { x: 4 } }), floor: e.mesh(floor).material({ texture: sign }) })
     .placements([{ variant: "cow" }])
-  return h.space(e.world.camera(camera).children(herd), { sign: ink }).shutter({ samples: 2 })
+  return h.space(e.world.camera(camera).children(herd)).shutter({ samples: 2 })
+}
+
+// A slot in a list is read as the slot alone is.
+const Listed = Space.view({
+  name: "Listed",
+  slots: ["picture"],
+  view: (h) => h.plane.material({ texture: Video.texture({ width: 64, height: 36 }, [h.slots.picture]) }),
+})
+export const checkListed = (h: Video.H) => [
+  Listed(h, { slots: { picture: h.rect } }),
+  // @ts-expect-error A slot painted with takes a video drawing, in a list too.
+  Listed(h, { slots: { picture: e.mesh(cow) } }),
+]
+
+// What a surface is painted with is read through every later edit of its material.
+interface Repaint {
+  readonly texture?: Assets.ImageFile
+}
+export const checkPaint = (h: Video.H, edit: Repaint, overrides: Record<string, Required<Repaint>>) => {
+  const size = { width: 64, height: 32 }
+  const Ticker = Video.view({ name: "Ticker", reads: { time: Video.Time }, view: (v) => v.label.children("x") })
+  const ticker = Video.texture(size, Ticker(h, {}))
+  const png = Assets.image("Png", "a.png")
+  const board = e.plane.material({ texture: ticker })
+  // @ts-expect-error The drawing reads the clock.
+  const direct: Space.Content = board
+  // @ts-expect-error An edit that may leave the picture out keeps the drawing.
+  const unsafe: Space.Content = board.material(edit)
+  // @ts-expect-error An undefined picture keeps the drawing.
+  const kept: Space.Content = board.material({ texture: undefined })
+  const replaced: Space.Content = board.material({ texture: png })
+  const faced = e.mesh(Space.combine([{ name: "Face", mesh: floor }])).materials({ Face: { texture: ticker } })
+  // @ts-expect-error Surfaces named at run time may not name the one the drawing is on.
+  const loose: Space.Content = faced.materials(overrides)
+  const named: Space.Content = faced.materials({ Face: { texture: png } })
+
+  // A helper that takes any picture keeps what the picture reads.
+  const Board = <const P extends Space.Paint<unknown>["texture"]>(picture: P) => e.plane.material({ texture: picture })
+  const still: Space.Content = Board(png)
+  // @ts-expect-error The helper's drawing reads the clock.
+  const moving: Space.Content = Board(ticker)
+  const timed: Space.Content<Video.Timed> = Board(ticker)
+  const Still = (picture: Space.Paint<never>["texture"]): Space.Content => e.plane.material({ texture: picture })
+  const Any = (picture: Space.Paint["texture"]): Space.Content<Video.Provided> => e.plane.material({ texture: picture })
+  // @ts-expect-error A helper for still pictures takes no drawing that reads the clock.
+  Still(ticker)
+
+  const pixels: Space.Texture = { width: 1, height: 1, rgba: new Uint8Array(4) }
+  e.plane.material({
+    // @ts-expect-error How a picture is sampled is said where the material takes it.
+    texture: { width: 1, height: 1, rgba: new Uint8Array(4), sampling: "pixelated" },
+  })
+  const sized: Video.SizedTexture<unknown> = ticker
+  return [
+    direct,
+    unsafe,
+    kept,
+    replaced,
+    loose,
+    named,
+    still,
+    moving,
+    timed,
+    Still(png),
+    Any(ticker),
+    e.plane.material({ texture: pixels }),
+    e.plane.material({ texture: { source: pixels, sampling: "pixelated" } }),
+    sized,
+  ]
 }

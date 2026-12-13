@@ -169,6 +169,7 @@ impl Sheet {
         &self,
         canvas: &Canvas,
         gpu_canvas: Option<&Canvas>,
+        antialias: bool,
         draw: impl FnOnce(&Canvas) -> Result<()>,
     ) -> Result<()> {
         let (w, h) = (self.width, self.height);
@@ -233,7 +234,7 @@ impl Sheet {
         if let Some(pin) = projection {
             let saved = canvas.save();
             canvas.concat(&pin);
-            ink.set_anti_alias(true);
+            ink.set_anti_alias(antialias);
             canvas.draw_rect(rect, &ink);
             canvas.restore_to_count(saved);
             return Ok(());

@@ -634,6 +634,39 @@ it.effect("draws exact frames of a shot in a strip, counted from the shot's star
   }).pipe(withCache, Effect.scoped, Effect.provide(Skia.layer.pipe(Layer.provideMerge(services)))),
 )
 
+it("lays a contact sheet's pictures out where they show, a crop a pixel thin included", () => {
+  const picture = (width: number, height: number) => ({ png: new Uint8Array(), width, height, label: "x" })
+  // Each tile's image, where it's drawn and how large.
+  const shownOf = (pictures: ReadonlyArray<ReturnType<typeof picture>>) => {
+    const { frame } = Strip.sheetOf(pictures, true)
+    return {
+      sheet: [frame.width, frame.height],
+      images: frame.root.children.map((tile) => {
+        const image = tile._tag === "Group" ? tile.children[1] : undefined
+        const at = image?._tag === "Image" && image.at !== undefined && "x" in image.at ? image.at : undefined
+        return image?._tag === "Image" ? [at?.x, at?.y, image.width, image.height] : undefined
+      }),
+    }
+  }
+  // A film's frames: a 480 by 270 tile each, the picture filling it.
+  expect(shownOf([picture(1920, 1080), picture(1920, 1080)])).toEqual({
+    sheet: [2 * (480 + 8) + 8, 270 + 32 + 16],
+    images: [
+      [8, 8, 480, 270],
+      [496, 8, 480, 270],
+    ],
+  })
+  // A region a pixel wide down a 1080-high frame: a tile wide enough for its label, the pixel in it.
+  expect(shownOf([picture(1, 1080)])).toEqual({ sheet: [160 + 16, 480 + 32 + 16], images: [[87, 8, 1, 480]] })
+  // And a pixel high across one.
+  expect(shownOf([picture(1920, 1)])).toEqual({ sheet: [480 + 16, 160 + 32 + 16], images: [[8, 87, 480, 1]] })
+  // A crop that follows a view changes shape: fitted in the first one's tile, not stretched.
+  expect(shownOf([picture(200, 100), picture(100, 100)]).images).toEqual([
+    [8, 8, 480, 240],
+    [616, 8, 240, 240],
+  ])
+})
+
 it.effect("sizes a group around its label, pinned by its anchor", () =>
   Effect.gen(function* () {
     const boxed = (x: "start" | "center") =>

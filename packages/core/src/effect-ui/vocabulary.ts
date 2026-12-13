@@ -15,6 +15,7 @@ export {
   type FilterInput,
   type H,
   name,
+  type SizedTexture,
   tags,
   texture,
   type Texture,

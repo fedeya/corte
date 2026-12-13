@@ -426,6 +426,12 @@ const prepare = (binding: Binding, assets: Assets.Loaded, onGpu: boolean) =>
     const register = Effect.fnUntraced(function* (id: string, image: Assets.Image) {
       if (registeredImages.has(id)) return
       const href = `corte:image:${id}`
+      // Assets refuses a picture of light where a view draws it. A frame built by hand can still name one.
+      if (!("bytes" in image)) {
+        return yield* failed("registerImage")(
+          new Error(`Image "${id}" is an HDR or EXR, which a 3D sky reads and a flat image can't draw`),
+        )
+      }
       if (image.type === "image/svg+xml") {
         if (!Predicate.hasProperty(image, Prepared) || image[Prepared] === undefined) {
           return yield* failed("registerImage")(new Error(`Vector image "${id}" was not prepared by Assets.load`))

@@ -4,7 +4,6 @@ import { Bungee } from "./fonts.ts"
 import { mill } from "./act1.ts"
 import { Fractal } from "./fractal.ts"
 import { beatNow, filmTime, full, into, PampaView, pulse, TripView, Vignette } from "./look.ts"
-import { Skin } from "./skin.ts"
 import { Tele } from "./tele.ts"
 import { avance } from "./timeline.ts"
 import { acidSky, Bit, Manada, Muuu } from "./trip.ts"
@@ -183,11 +182,7 @@ const Peak = (h: Video.H, now: Video.Now, cut: Cut.Shape, drop: Moment.Moment) =
       kaleido: beats >= 28 && beats < swallow ? 8 : 0,
       spin: time,
     },
-    [
-      PampaView(h, world, {
-        skin: Skin(h, { seconds: now.age, missing: 1, rainbow: 0.8, hue: time * 240, eyes: "spiral" }),
-      }).shutter({ samples: 5, open: 0.7 }),
-    ],
+    [PampaView(h, world).shutter({ samples: 5, open: 0.7 })],
   )
 }
 

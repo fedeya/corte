@@ -1,11 +1,11 @@
 import { source as spaceSource } from "../src/space/source.ts"
 import { expect, it } from "@effect/vitest"
 import { Effect, FileSystem, Path } from "effect"
-import { Space } from "corte-video"
+import { Assets, Space, Video, VideoUI } from "corte-video"
 import type { Pixels } from "corte-video"
-import { services } from "../../../tests/support.ts"
+import { fonts, services, skia } from "../../../tests/support.ts"
 import { spaceReady } from "../../../tests/space-support.ts"
-import { PrepareId } from "../src/pixels/sources.ts"
+import { PrepareId, Using, UseId } from "../src/pixels/sources.ts"
 
 // A sky from a picture: it lights a world from everywhere as the picture is bright, shines in what
 // is smooth, is drawn where nothing covers unless it isn't shown, and turns, strengthens and blurs.
@@ -221,7 +221,7 @@ it.effect.skipIf(!spaceReady)("reads an HDR file's light brighter than white", (
         file,
         radiance(() => [4, 4, 4]),
       )
-      const Bright = spaceSource("Bright", { meshes, panoramas: { bright: Space.image(file) } })
+      const Bright = spaceSource("Bright", { meshes, panoramas: { bright: { kind: "image", path: file } } })
       const { at } = yield* drawn(Bright, {
         camera: front,
         sky: { kind: "panorama", panorama: "bright", strength: 0.125, shown: false },
@@ -307,9 +307,9 @@ it.effect.skipIf(!spaceReady)("refuses a panorama that isn't all round, and an H
         file,
         radiance(() => [4, 4, 4]),
       )
-      const Painted = spaceSource("Painted", { meshes, textures: { bright: Space.image(file) } })
+      const Painted = spaceSource("Painted", { meshes, textures: { bright: { kind: "image", path: file } } })
       const clipped = yield* Painted[PrepareId].pipe(Effect.flip)
-      expect(clipped.message).toContain("give it to the source's panoramas")
+      expect(clipped.message).toContain("give it to a sky as its panorama")
     }),
   ).pipe(Effect.provide(services)),
 )
@@ -324,4 +324,67 @@ it.effect.skipIf(!spaceReady)("says to hide a shown sky to paint a background", 
     }).pipe(Effect.flip)
     expect(String(failed.message)).toContain("give the sky `shown: false`")
   }).pipe(Effect.provide(services)),
+)
+
+it.effect.skipIf(!spaceReady)("lights a world with an HDR that is a film's image, and says where one can't go", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem
+      const path = yield* Path.Path
+      const directory = yield* fs.makeTempDirectoryScoped({ prefix: "corte-sky-" })
+      const file = path.join(directory, "bright.hdr")
+      yield* fs.writeFile(
+        file,
+        radiance(() => [4, 4, 4]),
+      )
+      const Bright = Assets.image("Bright", file)
+      const ball = Space.tags.sphere.geometry({ radius: 1, segments: 64, rings: 32 })
+      const Lit = Video.view({
+        name: "Lit",
+        view: (h) =>
+          h.space(
+            Space.tags.world
+              .camera(front)
+              .environment({ sky: { kind: "panorama", panorama: Bright, strength: 0.125, shown: false } })
+              .children(ball.material({ color: "#FFFFFF" })),
+          ),
+      })
+      const { look, loaded } = yield* skia(fonts)
+      const using = Effect.provideService(Using, loaded[UseId])
+      const frame = { width: 100, height: 100 }
+      const { scene } = yield* using(VideoUI.prerender(Lit, {}, frame))
+      expect(yield* Assets.info(Bright).pipe(Effect.provideService(Assets.Assets, loaded))).toEqual({
+        width: 64,
+        height: 32,
+      })
+      // Four eighths: half light, #BCBCBC.
+      for (const channel of (yield* look(scene)).at(50, 50)) expect(Math.abs(channel - 188)).toBeLessThan(6)
+
+      const Clipped = Video.view({
+        name: "Clipped",
+        view: (h) => h.space(Space.tags.world.camera(front).children(ball.material({ texture: Bright }))),
+      })
+      expect((yield* Effect.flip(using(VideoUI.prerender(Clipped, {}, frame)))).message).toBe(
+        `Image "Bright" is an HDR, which holds light brighter than white and would clip as a texture: give it to a world's sky as its panorama, or export it as a PNG`,
+      )
+      // A vector has no pixels of its own for a surface or a sky.
+      const vector = path.join(directory, "mark.svg")
+      yield* fs.writeFileString(
+        vector,
+        `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 10 10"><rect width="10" height="10"/></svg>`,
+      )
+      const Mark = Assets.image("Mark", vector)
+      const Vector = Video.view({
+        name: "Vector",
+        view: (h) => h.space(Space.tags.world.camera(front).children(ball.material({ normalMap: Mark }))),
+      })
+      expect((yield* Effect.flip(using(VideoUI.prerender(Vector, {}, frame)))).message).toBe(
+        `Image "Mark" is an SVG, which has no pixels of its own for a 3D surface: draw it with h.image inside Video.texture({ width, height }, …) and paint the surface with that, or export it as a PNG`,
+      )
+      const Flat = Video.view({ name: "Flat", view: (h) => h.image.source(Bright) })
+      expect((yield* Effect.flip(using(VideoUI.prerender(Flat, {}, frame)))).message).toBe(
+        `Image "Bright" is an HDR, light for a 3D sky that h.image can't draw: give it to a world's sky as its panorama, or export it as a PNG`,
+      )
+    }),
+  ).pipe(Effect.provide(services)),
 )

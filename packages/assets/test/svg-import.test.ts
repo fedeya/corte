@@ -734,7 +734,9 @@ describe("SVG images", () => {
       expect(yield* refused("Broken", `<svg xmlns="http://www.w3.org/2000/svg"><g></svg>`)).toContain(
         `The SVG "Broken" can't be drawn: it can't be read as SVG`,
       )
-      expect(yield* refused("Text", "not a picture")).toBe(`Image "Text" must be a PNG, JPEG, WebP, GIF or SVG: <file>`)
+      expect(yield* refused("Text", "not a picture")).toBe(
+        `Image "Text" must be a PNG, JPEG, WebP, GIF or SVG, or an HDR or EXR panorama for a 3D sky: <file>`,
+      )
       // What usvg would leave out without a word: HTML inside, a picture it can't decode.
       expect(
         yield* refused(

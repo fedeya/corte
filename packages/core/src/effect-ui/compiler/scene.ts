@@ -27,7 +27,7 @@ interface Frame extends Drawing {
 }
 
 /** What a layer's style sets about its pixels, which its node keeps as its `layer`. */
-const layerKeys = ["resolution", "sampling", "filters"] as const
+const layerKeys = ["resolution", "antialias", "sampling", "filters"] as const
 
 /** A layer's fields: a group's, with how its pixels are drawn apart, as its `layer`. */
 const layerFields = (fields: object, composite: unknown) => {
@@ -197,7 +197,12 @@ const sceneNodeOf = Effect.fnUntraced(function* (
     case "text":
       return yield* label(frame, node, view, inRow)
     default:
-      return yield* treeError(`Unsupported video element: <${node.tag}>`)
+      // A spatial part reaches a video drawing through a slot the caller filled with the wrong kind.
+      return yield* treeError(
+        node.tag.startsWith("space-")
+          ? `A video drawing can't contain the 3D part ${node.tag}. Draw 3D parts in a world with h.space. A slot sized with Video.texture takes a video drawing`
+          : `Unsupported video element: <${node.tag}>`,
+      )
   }
 })
 

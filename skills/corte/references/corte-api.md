@@ -341,9 +341,12 @@ Every node's style also takes, applied to it and its children after layout: `opa
 ## Pixel art
 
 Draw the whole scene, background included, into a layer at the art's resolution. Each square
-below covers 4 × 4 frame pixels. `pixelated` keeps those squares sharp when enlarged.
-`Dither` with `pattern: "none"` snaps soft edges to the nearest palette shade by brightness.
-Omit `pattern` for a grid of dots between shades. Keep full-resolution titles outside the layer.
+below covers 4 × 4 frame pixels. `antialias: false` gives 2D shapes, strokes and text stepped
+edges. `sampling: "pixelated"` keeps those squares sharp when enlarged. Nested layers and 3D
+worlds each have their own `antialias` setting. Keep full-resolution titles outside the layer.
+
+For a fixed palette, add `Dither` with `pattern: "none"` to pick the nearest shade by brightness.
+Omit `pattern` for a grid of dots between shades. Skip the filter to preserve the original colors.
 
 ```ts
 import { Filters, Video } from "corte-video"
@@ -354,7 +357,7 @@ export const Sunset = Video.view({
   view: (h) => h.layer
     .geometry({ width: "fill", height: "fill" })
     .style({
-      fill: "#872434", resolution: 1 / 4, sampling: "pixelated",
+      fill: "#872434", resolution: 1 / 4, antialias: false, sampling: "pixelated",
       filters: [Filters.Dither.with({ palette, pattern: "none" })],
     })
     .children(h.ellipse.geometry({ width: 180, height: 180 }).style({ fill: "#FFDB94" })),
@@ -696,10 +699,10 @@ export const Swirl = Video.view({
   Use distinct `.key(...)` values for repeated instances of a source with the same input names.
   For an independent size, pass `{ screen: Video.texture({ width: 640, height: 360 }, scene) }`. A compile error names the line in `sksl`.
 - **`Space.view({ name, props, reads, slots, view })`** defines a 3D part or world. Draw `h.text.geometry({ font, depth: 0.2 }).material({ color: "gold" }).children(h.props.title)` with the same `Assets.font` or `GoogleFonts` face as a label. Use `h.box`, `h.plane`, `h.sphere` or `h.cylinder` directly or call `.geometry(...)`. Give `h.lathe`, `h.extrude`, `h.tube` and `h.sweep` their profile, polygon or path in `.geometry(...)`. Check `shapes` in `corte frame --json` for solid text, font and copies.
-- Use `const car = Space.file(url, { size: 4 })` for OBJ, glTF and GLB, `Space.combine` for multiple meshes and `Space.image(url)` for pictures. Use `h.mesh(car).position(p).material({ texture: paint, normalMap: grain })`, `.deform(Bend.with(params))` and `h.group.rotation(turn).children(...parts)`. Pass a panorama directly in `.environment({ sky: { kind: "panorama", panorama: room } })`. Reuse immutable resources. Helpers take `Space.H`. Outside a spatial view use `Space.tags` for the same builders.
+- Use `const car = Space.file(url, { size: 4 })` for OBJ, glTF and GLB, `Space.combine` for multiple meshes and `Assets.image("Paint", url)` for pictures, the same value `h.image` draws flat. Use `h.mesh(car).position(p).material({ texture: paint, normalMap: grain })`; `{ source: paint, sampling: "pixelated" }` keeps a picture's texels square, `.deform(Bend.with(params))` and `h.group.rotation(turn).children(...parts)`. Pass a panorama directly in `.environment({ sky: { kind: "panorama", panorama: room } })`. Reuse immutable resources. Helpers take `Space.H`. Outside a spatial view use `Space.tags` for the same builders.
 - `h.world.camera(camera).environment({ light, sky, fog, bloom, outline, tone, exposure }).children(...parts)` draws a world. Put `h.pointLight.position(p).style({ color, range })` or `h.spotLight.position(p).target({ local: q }).style({ color, range, angle })` in any group. Use `{ world: q }` when the target stays fixed.
 - Inside a Space view, `h.instances.placements(rows).children(Tree(h, {}))` repeats the whole subtree. Each `Space.Instance` can set position, rotation, scale, target, up, tint and opacity. Children share one pose per shutter sample. Lamps follow each copy. In a Video view use the same call with `Scene.Placement` rows and a drawing sized by its content, geometry or `Video.sized`. In either vocabulary use `h.instances.variants({ a, b }).placements(rows)` to select a drawing per row with `variant: "a"` or `variant: "b"`.
-- In a Video view use `h.space(World(h, {}))`. For live textures use `.material({ texture: Space.input("screen") })` and `h.space(World(h, {}), { screen: drawing })`. Give a live normal map a different input. Use `Space.input(name, { dynamic: true })` for computed names.
+- In a Video view use `h.space(World(h, {}))`. For a live texture, size a drawing and give it to the material: `const program = Video.texture({ width: 640, height: 360 }, drawing)`, then `.material({ texture: program, unlit: true })` on every surface that shows it; it's drawn once. A spatial view takes it from its caller through a slot: `Video.texture(size, h.slots.program)` in the view, `World(h, { slots: { program: drawing } })` in the call. A slot is placed once, so make one drawing of it. Give `Video.texture` the slot itself, not a group around it, so the call's types check what it takes. Type a helper's picture argument as `Space.Paint["texture"]`, or make the helper generic, `<const P extends Space.Paint<unknown>["texture"]>(picture: P)`, so a still image doesn't ask for a clock. Check `drawings` in `corte frame --json` for each drawing's size, whether it paints color or relief (`as`), its `sampling` and the things it shows on.
 - **Color is linear light**, as in Blender: half the light shows as `#BCBCBC`, so `ambient` (0.07)
   and bloom's `threshold` are small. Light past white clips: `tone: "agx"` with `exposure` in
   stops, or `"neutral"`, rolls it off.
@@ -884,8 +887,8 @@ Run it as `bunx corte <command>` in a project (`bun run corte <command>` in the 
 |---|---|
 | `corte new <dir> [--template film]` | Start a project: one shot, or the film template (`project.md`) |
 | `corte preview Film.ts` | A live preview that redraws on save; start it in the background |
-| `corte frame Film.ts --at 1.6s --output out/f.png` | One frame to look at; `--focus Hand` crops round a view, `--measure` times it |
-| `corte strip Film.ts --frames 0,12,1.5s --output out/s.png` | A contact sheet: the fastest review of motion; given `out/film.mp4`, or any video, its frames labeled with their timecodes |
+| `corte frame Film.ts --at 1.6s --output out/f.png` | One frame to look at; `--focus Hand` crops round a view, `--region 560x420+0+340` a region (width x height + x + y), `--measure` times it |
+| `corte strip Film.ts --frames 0,12,1.5s --output out/s.png` | A contact sheet: the fastest review of motion; given `out/film.mp4`, or any video, its frames labeled with their timecodes; `--focus` and `--region` crop each frame as `corte frame`'s do |
 | `corte timeline Film.ts` | Every shot, sound and line where it lands, and warnings. With `--json`, the last frame of a shot is `endFrame - 1` |
 | `corte check Film.ts` | Every frame built, not drawn: undeclared assets, text that doesn't fit, off the frame or the safe area, footage not shown |
 | `corte inspect Film.ts --at 120 --json` | One frame's scene: each node's box and text |

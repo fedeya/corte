@@ -1,4 +1,4 @@
-import { source as spaceSource } from "../src/space/source.ts"
+import { source as spaceSource, type Named } from "../src/space/source.ts"
 import { expect, it } from "@effect/vitest"
 import { Effect, FileSystem, Path } from "effect"
 import { ChildProcess, ChildProcessSpawner } from "effect/process"
@@ -12,7 +12,7 @@ import { PrepareId } from "../src/pixels/sources.ts"
 // picture drawn with it and without it.
 
 /** Two texels side by side, red and blue, and one clear one below each: a hole and a red. */
-const flag: Space.Texture = {
+const flag: Named = {
   width: 2,
   height: 2,
   rgba: Uint8Array.from([255, 0, 0, 255, 0, 0, 255, 255, 0, 0, 0, 0, 255, 0, 0, 255]),
@@ -246,7 +246,10 @@ it.effect.skipIf(!spaceReady)("reads image files into textures with FFmpeg", () 
     )
     const Pictured = spaceSource("Pictured", {
       meshes,
-      textures: { green: Space.image(file), gone: Space.image(path.join(directory, "gone.png")) },
+      textures: {
+        green: { kind: "image", path: file },
+        gone: { kind: "image", path: path.join(directory, "gone.png") },
+      },
     })
     const failed = yield* Effect.flip(Pictured[PrepareId])
     expect(failed).toMatchObject({
@@ -255,7 +258,7 @@ it.effect.skipIf(!spaceReady)("reads image files into textures with FFmpeg", () 
       reason: { _tag: "PartUnreadableError", part: "gone", cause: { reason: { _tag: "TextureUnreadableError" } } },
     })
     expect(failed.message).toContain('Cannot load "gone"')
-    const Green = spaceSource("Green", { meshes, textures: { green: Space.image(file) } })
+    const Green = spaceSource("Green", { meshes, textures: { green: { kind: "image", path: file } } })
     const canvas = { width: 10, height: 10, rgba: new Uint8Array(400) }
     yield* (yield* Green[PrepareId]).fill(canvas, {
       camera: { position: [0, 0, 5], projection: { kind: "orthographic", height: 2 } },

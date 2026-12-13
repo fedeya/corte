@@ -1,4 +1,6 @@
-import { Animation, Space } from "corte-video"
+import { Animation, Space, type Video } from "corte-video"
+import { vane } from "./look.ts"
+import { SpotTexture } from "./skin.ts"
 
 // The pampa: the meshes and textures every 3D shot draws from, and the world they make at dawn,
 // at dusk, or anywhere in between. One unit is a metre.
@@ -6,7 +8,10 @@ import { Animation, Space } from "corte-video"
 export type Vec3 = readonly [number, number, number]
 /** A mesh of the pampa's, by name. */
 export type Mesh = keyof typeof models
-export type Entry = Space.Content<"vane" | "skin">
+/** A part of the pampa: it may be painted with a drawing, which needs what every frame gives. */
+export type Entry = Space.Content<Video.Provided>
+/** A picture a surface is painted with: pixels, an image file, or a drawing of the frame's. */
+export type Picture = NonNullable<Space.Paint["texture"]>
 
 const degrees = 180 / Math.PI
 const asset = (path: string) => new URL(`./assets/${path}`, import.meta.url)
@@ -18,13 +23,12 @@ const texture = (
   width: number,
   height: number,
   paint: (x: number, y: number) => readonly [number, number, number, number],
-  sampling: "smooth" | "pixelated" = "smooth",
 ): Space.Texture => {
   const rgba = new Uint8Array(width * height * 4)
   for (let y = 0; y < height; y++) {
     for (let x = 0; x < width; x++) rgba.set(paint(x, y), (y * width + x) * 4)
   }
-  return { width, height, rgba, sampling }
+  return { width, height, rgba }
 }
 
 /** Value noise that wraps every `period` cells, so the texture it paints tiles. */
@@ -64,7 +68,10 @@ const grass = (() => {
 export const missingMagenta = "#FF00DC"
 
 /** The texture that's missing: magenta and black, as engines paint what they couldn't load. */
-const checker = texture(8, 8, (x, y) => ((x + y) % 2 === 0 ? [255, 0, 220, 255] : [0, 0, 0, 255]), "pixelated")
+const checker = {
+  source: texture(8, 8, (x, y) => ((x + y) % 2 === 0 ? [255, 0, 220, 255] : [0, 0, 0, 255])),
+  sampling: "pixelated",
+} as const
 
 /** Corrugated iron, for the tank: bright and dark bands that run round it. */
 const corrugated = texture(64, 4, (x) => {
@@ -329,7 +336,7 @@ export const models = {
   turbine,
   cowl: Space.combine([{ mesh: cowl, rotation: [90, 0, 0] }]),
 }
-export const paints = { grass, checker, corrugated, spot: Space.image(asset("spot/spot_texture.png")) }
+export const paints = { grass, checker, corrugated, spot: SpotTexture }
 
 // ---------------------------------------------------------------------------------------------
 // Things in the pampa.
@@ -346,7 +353,8 @@ export interface Cow {
   readonly roll?: number
   readonly scale?: number | Vec3
   readonly color?: string
-  readonly texture?: "spot" | "skin" | "checker"
+  /** What she's painted with: her picture, or the skin a frame draws over it. */
+  readonly texture?: Picture
   readonly material?: Space.Material
 }
 
@@ -358,7 +366,7 @@ export const cow = ({
   roll = 0,
   scale = 1,
   color = "#FFFFFF",
-  texture = "spot",
+  texture = paints.spot,
   material,
 }: Cow): Entry =>
   Space.tags.group
@@ -369,7 +377,7 @@ export const cow = ({
       Space.tags
         .mesh(models.spot)
         .rotation([-graze, 0, roll])
-        .material({ color, texture: texture === "skin" ? Space.input("skin") : paints[texture], ...material }),
+        .material({ color, texture, ...material }),
     )
 
 /** The windmill at `position`, its fan turned `spin` degrees, facing `facing` degrees round y. */
@@ -401,7 +409,7 @@ export const windmill = ({
         .position([0, 8.2, -2.3])
         .rotation([0, 90, 0])
         .scale([1.5, 0.75, 1])
-        .material({ texture: Space.input("vane"), roughness: 0.6, metalness: 0.3 }),
+        .material({ texture: vane, roughness: 0.6, metalness: 0.3 }),
     )
 
 export const tankAt = (position: Vec3): Array<Entry> => [
