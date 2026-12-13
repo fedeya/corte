@@ -81,6 +81,36 @@ it.effect("lays out a room inside a room, a layout for each", () =>
   }).pipe(Effect.provide(services)),
 )
 
+it.effect("settles nested rooms on the first export and capture, including after a resize", () =>
+  Effect.gen(function* () {
+    const Nested = Video.view({
+      name: "Nested",
+      props: Schema.Struct({ depth: Schema.Int, width: Schema.Finite }),
+      view: (h) => {
+        const inside = (depth: number): Video.Drawn<never> =>
+          Video.room(h, { key: "level" + depth }, (room) =>
+            depth === 1
+              ? h.rect.geometry({ width: room.width, height: room.height })
+              : h.group.geometry({ width: room.width - 1, height: room.height }).children(inside(depth - 1)),
+          )
+        return h.group.geometry({ width: h.props.width, height: 100 }).children(inside(h.props.depth))
+      },
+    })
+    for (const depth of [7, 8, 9, 12]) {
+      const props = { depth, width: 600 }
+      const live = yield* VideoUI.mount(Nested, props, viewport)
+      const { scene } = yield* VideoUI.prerender(Nested, props, viewport)
+      expect(rects(scene.root)).toEqual([{ width: 601 - depth, height: 100 }])
+      expect((yield* live.capture()).scene).toEqual(scene)
+      expect((yield* live.capture()).scene).toEqual(scene)
+      const narrower = { depth, width: 300 }
+      const resized = yield* live.capture({ props: narrower })
+      expect(rects(resized.scene.root)).toEqual([{ width: 301 - depth, height: 100 }])
+      expect(resized.scene).toEqual((yield* VideoUI.prerender(Nested, narrower, viewport)).scene)
+    }
+  }).pipe(Effect.provide(services)),
+)
+
 it.effect("names paths as the view drawn at the root when it fails", () =>
   Effect.gen(function* () {
     const Swatch = Video.view({ name: "Swatch", view: (h) => Video.room(h, () => h.rect) })
@@ -249,6 +279,96 @@ it.effect("still tells a room with no room to take apart from one that's empty",
     const { scene } = yield* VideoUI.prerender(Squeezed, {}, viewport)
     const laid = Laying.lay(scene, (yield* Assets.fonts({ fonts: [] })).fonts, new Map())
     expect(JSON.stringify(laid.errors.map(({ problem }) => problem))).toContain("WithoutRoom")
+  }).pipe(Effect.provide(services)),
+)
+
+it.effect("discards tentative room sizes when a mounted drawing fails", () =>
+  Effect.gen(function* () {
+    const Panel = Video.view({
+      name: "Panel",
+      props: Schema.Struct({ width: Schema.Finite }),
+      view: (h) =>
+        h.group
+          .geometry({ width: h.props.width, height: 80 })
+          .children(
+            Video.room(h, (room) =>
+              h.rect.geometry({ width: room.width === 200 ? Number.NaN : room.width, height: 40 }),
+            ),
+          ),
+    })
+    const live = yield* VideoUI.mount(Panel, { width: 100 }, viewport)
+    expect(rects((yield* live.capture()).scene.root)).toEqual([{ width: 100, height: 40 }])
+    const failed = yield* Effect.flip(live.capture({ props: { width: 200 } }))
+    expect(failed.reason._tag).toBe("InvalidTreeError")
+    expect((yield* Effect.flip(live.capture())).message).toBe(failed.message)
+    const props = { width: 300 }
+    expect((yield* live.capture({ props })).scene).toEqual((yield* VideoUI.prerender(Panel, props, viewport)).scene)
+  }).pipe(Effect.provide(services)),
+)
+
+it.effect("measures a returning room before drawing it with new props", () =>
+  Effect.gen(function* () {
+    const Panel = Video.view({
+      name: "Returning",
+      props: Schema.Struct({ width: Schema.Finite, padding: Schema.Finite }),
+      view: (h) =>
+        h.props.width === 0
+          ? h.group()
+          : h.group
+              .geometry({ width: h.props.width, height: 80 })
+              .children(
+                Video.room(h, (room) => h.rect.geometry({ width: 100 / (room.width - h.props.padding), height: 40 })),
+              ),
+    })
+    const live = yield* VideoUI.mount(Panel, { width: 100, padding: 0 }, viewport)
+    expect(rects((yield* live.capture()).scene.root)).toEqual([{ width: 1, height: 40 }])
+    yield* live.capture({ props: { width: 0, padding: 0 } })
+    // The old width, 100, would give the new drawing a zero denominator.
+    const props = { width: 300, padding: 100 }
+    const { scene } = yield* live.capture({ props })
+    expect(rects(scene.root)).toEqual([{ width: 0.5, height: 40 }])
+    expect(scene).toEqual((yield* VideoUI.prerender(Panel, props, viewport)).scene)
+  }).pipe(Effect.provide(services)),
+)
+
+it.effect("allows mount events to revisit a room size and reports a layout that never settles", () =>
+  Effect.gen(function* () {
+    const Events = UiSchema.TaggedEnum({ Ready: {} })
+    const Child = Video.component({ name: "Child", model: Schema.Null, message: Schema.Never, events: Events }).make({
+      init: ($) => $.set(null).emit(Events.Ready()),
+      update: {},
+      view: (h) => h.group(),
+    })
+    const Message = UiSchema.TaggedEnum({ Flip: {} })
+    const Panel = Video.component({
+      name: "Panel",
+      props: Schema.Struct({ loop: Schema.Boolean }),
+      model: Schema.Struct({ flips: Schema.Int }),
+      message: Message,
+    }).make({
+      init: () => ({ flips: 0 }),
+      update: { Flip: ($) => $.evolve({ flips: (n) => n + 1 }) },
+      view: (h, { flips }) =>
+        h.group
+          .geometry({ width: flips % 2 === 0 ? 100 : 200, height: 80 })
+          .children(
+            Video.room(h, (room) =>
+              h.props.loop || flips < 4
+                ? Child(h, { key: String(room.width), onEmit: { Ready: () => Message.Flip() } })
+                : h.rect.geometry({ width: room.width, height: 40 }),
+            ),
+          ),
+    })
+    const finite = yield* VideoUI.mount(Panel, { loop: false }, viewport)
+    const { scene, model } = yield* finite.capture()
+    expect(model.flips).toBe(4)
+    expect(rects(scene.root)).toEqual([{ width: 100, height: 40 }])
+    const live = yield* VideoUI.mount(Panel, { loop: true }, viewport)
+    const failed = yield* Effect.flip(live.capture())
+    expect(failed.reason._tag).toBe("InvalidTreeError")
+    expect(failed.message).toContain("Video.room")
+    expect((yield* Effect.flip(live.capture())).message).toBe(failed.message)
+    expect(rects((yield* live.capture({ props: { loop: false } })).scene.root)).toHaveLength(1)
   }).pipe(Effect.provide(services)),
 )
 
