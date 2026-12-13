@@ -41,7 +41,8 @@ Sound does not need to mirror every visible move, nor does every sound need an o
   crackle/wear. For real-world sounds synthesis can't match, use CC0 recordings (`Assets.sound`) and
   credit them in `assets/CREDITS.md`.
 - Route sounds in the same acoustic space through one `Mix.group("Hall", { role, filters: [Mix.reverb(…)] })`
-  with `through: Hall`.
+  with `through: Hall`. At a hard cut use `yield* Mix.stop(Hall)` to end the sounds and their tails.
+  A fade to zero lets them keep playing underneath. Check `corte timeline` for abrupt returns.
 
 ## Voices
 

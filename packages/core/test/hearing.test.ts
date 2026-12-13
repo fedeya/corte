@@ -249,6 +249,48 @@ describe("Mix.listen and the cut's readers", () => {
     }),
   )
 
+  it.effect("hears a group stop across a cut without muting the other group or losing a later loop", () =>
+    Effect.gen(function* () {
+      const bed = Mix.group("Bed", { role: "ambience" })
+      const other = Mix.group("Other", { role: "ambience" })
+      const wind = samples("wind", 2, (t) => 0.2 * Math.sin(2 * Math.PI * 300 * t))
+      const layout = yield* Film.layout(
+        Effect.gen(function* () {
+          yield* Mix.listen(bed)
+          yield* Mix.listen(other)
+          yield* Sound.loop(wind, { through: bed, fadeOut: "1 second" })
+          yield* Sound.play(wind, { through: other })
+          yield* Film.shot(
+            Floor,
+            Effect.gen(function* () {
+              yield* Effect.sleep("0.5 seconds")
+              yield* Mix.stop(bed)
+              yield* Effect.sleep("0.4 seconds")
+            }),
+            { key: "bite" },
+          )
+          yield* Film.shot(
+            Floor,
+            Effect.gen(function* () {
+              yield* Effect.sleep("0.3 seconds")
+              yield* Sound.loop(wind, { through: bed })
+              yield* Effect.sleep("0.8 seconds")
+            }),
+            { key: "dusk" },
+          )
+        }),
+      )
+      const cut = Cut.fromLayout(layout, fps)
+      const read = (index: number, t: number) =>
+        Option.getOrThrow(Cut.level(cut, layout.timing.listenings[index]!.id, at(t)))
+      expect(read(0, 0.4)).toBeCloseTo(read(1, 0.4), 4)
+      expect(read(0, 0.7)).toBe(-120)
+      expect(read(0, 1)).toBe(-120)
+      expect(read(1, 1)).toBeGreaterThan(-30)
+      expect(read(0, 1.5)).toBeCloseTo(read(1, 1.5), 4)
+    }),
+  )
+
   it.effect("isolates groups of one role and follows group and role changes before the master", () =>
     Effect.gen(function* () {
       const rave = Mix.group("Rave", { role: "music", gain: 0.5 })

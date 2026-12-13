@@ -287,6 +287,13 @@ export const timeline = Command.make(
           does: describeChange(change),
           ...settingsOf(change),
         }))
+      const stops = new Map<string, { group: string; frame: number; seconds: number }>()
+      for (const { group, groupStop } of [...timing.sounds, ...timing.lines]) {
+        if (group === undefined || groupStop === undefined) continue
+        const { at } = groupStop
+        stops.set(`${at.flicks}:${group}`, { group, frame: Moment.toFrame(at, video.fps), seconds: secondsOf(at) })
+      }
+      const groupStops = [...stops.values()].sort((a, b) => a.seconds - b.seconds)
       // The column a change's target takes: as wide as the widest, a role's at least.
       const targetWidth = changes.reduce((widest, change) => Math.max(widest, targetLabel(change.target).length), 8)
       // The groups and voices its sounds and lines go through, each with its own place in the mix.
@@ -363,6 +370,8 @@ export const timeline = Command.make(
           (change) =>
             `${`[${change.startFrame}, ${change.endFrame})`.padEnd(12)} ${interval(change.startSeconds, change.endSeconds)}  ${targetLabel(change.target).padEnd(targetWidth)}  ${change.does}`,
         ),
+        ...(groupStops.length > 0 ? ["\nGroup stops"] : []),
+        ...groupStops.map((stop) => `frame ${String(stop.frame).padEnd(8)} ${stop.seconds} s  group ${stop.group}`),
         ...(warnings.length > 0 ? ["\nWarnings"] : []),
         ...warnings.map(({ frame, message }) => `frame ${String(frame).padEnd(8)} ${message}`),
       ]
@@ -383,7 +392,7 @@ export const timeline = Command.make(
             })),
         }))
       yield* answer(
-        { video: withRatio(video), shots, overlays, nests, sounds, silences, strips, changes, warnings },
+        { video: withRatio(video), shots, overlays, nests, sounds, silences, strips, changes, groupStops, warnings },
         lines,
         Effect.succeed<Cards.Shown>({
           _tag: "Timeline",

@@ -1,5 +1,5 @@
 import { Easing, type Film, Mix, Sound, Tempo } from "corte-video"
-import { Duration, Effect, type Scope, Stream } from "effect"
+import { Duration, Effect, Fiber, type Scope, Stream } from "effect"
 import {
   acid,
   at,
@@ -514,17 +514,13 @@ const beds = {
   Dusk: { wind: 8, windGain: 0.4, chords: [[45, 57, 64]], gain: 0.04, cutoff: 500, crickets: true, windmill: false },
 } as const
 
-/** A sound of the bed's: it plays to its end, or to where the bed's Scope closes, and not past it. */
-const laid = (sound: Sound.Sound, options: { readonly gain: number; readonly pan?: number }) =>
-  Effect.acquireRelease(Sound.play(sound, { through: Pampa, ...options }), (playing) => playing.stop)
+/** Each section schedules notes in its own scope. The bite ends the score and cuts its sound. */
+export const startBed = Effect.fn("startBed")(function* (name: keyof typeof beds) {
+  const playing = yield* Effect.forkScoped(Effect.scoped(bed(name)))
+  return { stop: Effect.andThen(Fiber.interrupt(playing), Mix.stop(Pampa)) }
+})
 
-/**
- * The pampa's bed, at its own slow tempo: wind, a chord a bar, each swelling into the next, the
- * windmill's squeak every five seconds at dawn and crickets at dusk. Fork it in the Scope of the
- * shots it lies under: it plays until that Scope closes and nothing of it rings past there, so
- * what comes next starts from silence. Fade `Pampa` out before, a bite does, or it's cut short.
- */
-export const bed = (name: keyof typeof beds) =>
+const bed = (name: keyof typeof beds) =>
   Effect.gen(function* () {
     const plan = beds[name]
     yield* Tempo.set({ bpm: pampa })
@@ -538,7 +534,9 @@ export const bed = (name: keyof typeof beds) =>
       yield* Effect.forkScoped(
         Effect.andThen(
           Effect.sleep("1.3 seconds"),
-          Effect.forever(Effect.andThen(laid(creaking, { gain: 0.05, pan: -0.4 }), Effect.sleep("5 seconds"))),
+          Effect.forever(
+            Effect.andThen(Sound.play(creaking, { through: Pampa, gain: 0.05, pan: -0.4 }), Effect.sleep("5 seconds")),
+          ),
         ),
       )
     }
@@ -546,7 +544,10 @@ export const bed = (name: keyof typeof beds) =>
     yield* Tempo.lines("bar", { orNow: true }).pipe(
       Stream.zipWithIndex,
       Stream.runForEach(([, index]) =>
-        laid(padOf(plan.chords[index % plan.chords.length] ?? Am, bar + 1.5, plan.cutoff, 1.5), { gain: plan.gain }),
+        Sound.play(padOf(plan.chords[index % plan.chords.length] ?? Am, bar + 1.5, plan.cutoff, 1.5), {
+          through: Pampa,
+          gain: plan.gain,
+        }),
       ),
     )
   })

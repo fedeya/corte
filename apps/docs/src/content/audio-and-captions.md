@@ -165,9 +165,16 @@ export const timeline = Film.shot(
     yield* Sound.play(Foley.chime(), { through: Church })
     yield* Sound.play(Foley.chime({ notes: [48, 55] }), { through: Church, gain: 0.6 })
     yield* Pilot.say("Tower, we have the church in sight.")
+    // Cut the ringing bells and their reverb when the pilot finishes.
+    yield* Mix.stop(Church)
+    yield* Effect.sleep("1 second")
   }),
 )
 ```
+
+Use `yield* Mix.stop(Church)` to end everything already playing through that group in this cut. It cuts loops, placement fades and echoes through the group, even if the original note has ended. The group's next note plays normally, including a play written just after the stop at the same instant. Sounds scheduled to start later still play. If a score keeps adding notes, interrupt the fiber that schedules them when the section ends.
+
+A stop wakes playback waits. A line ends with the usual caption linger. A video keeps its picture placement even though its sound ends. Effects further down the mix on the role or master keep their own tails.
 
 The timeline changes a role, a group, a voice or the master while it plays, as a fader's automation does. `Mix.fade(target, { to })` sets a gain, `Mix.pan(target, { to })` a place left to right, and `Mix.insert(target, filters)` puts filters on it. Each lasts as long as the effect you pipe into it:
 
@@ -194,6 +201,8 @@ export const timeline = Film.shot(
 ```
 
 A change gets to what it sets `over` a length of time, eased by `easing`, from what's heard as it starts, and goes back over `release` when it ends, `"1 second"` or `{ over: "1 second", easing: Easing.easeIn }`; at once without them. What it sets is a value, not a share of what's in force: a dip to 0.4 under a line is 0.4 whatever the scene set the music to. The latest change still lasting wins: a fade inside a scene's fade is heard while it lasts, then the scene's again. A change that ends as another starts hands over to it, so two in a row make a ramp up and down. Inserts don't replace each other: each comes off when it ends, and what went into it rings on, as a reverb's tail does.
+
+A fade to zero silences playback while it lasts. When the mute lifts abruptly, `corte timeline` warns which placements could return and for how long, including possible effects tails. A gradual `release` brings them back intentionally. To end the sound at a cue, stop the group there.
 
 `Mix.fadeScoped`, `Mix.panScoped` and `Mix.insertScoped` last until the Scope they're made in closes, or until you yield their `stop`. One made in a shot ends at its cut. To end one in a later shot, make it in a Scope that shot closes:
 

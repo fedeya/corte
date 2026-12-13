@@ -691,7 +691,11 @@ describe.concurrent("the CLI answers in JSON", { timeout: 60_000 }, () => {
             { startFrame: 10, endFrame: 11, startSeconds: 1.05, endSeconds: 1.1, role: "effects", source: "tick" },
           ],
           silences: [],
-          strips: [{ kind: "voice", name: "fixture/Narrator", gain: 1, pan: 0, filters: [] }],
+          strips: [
+            { kind: "group", name: "Clicks", role: "effects", gain: 1, pan: 0, filters: [] },
+            { kind: "voice", name: "fixture/Narrator", gain: 1, pan: 0, filters: [] },
+          ],
+          groupStops: [{ group: "Clicks", frame: 10, seconds: 1.05 }],
           changes: [
             {
               target: "music",

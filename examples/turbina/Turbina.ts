@@ -5,7 +5,7 @@ import { Bajon, Fin } from "./act3.ts"
 import { Caption } from "./captions.ts"
 import { Fractal } from "./fractal.ts"
 import { Avance, Turbina } from "./peak.ts"
-import { bed, onset, section } from "./score.ts"
+import { onset, Rave, Room, section, startBed } from "./score.ts"
 import * as Script from "./script.ts"
 import { Tele } from "./tele.ts"
 import { fps, height, type ShotName, shot, shots, width } from "./timeline.ts"
@@ -61,13 +61,13 @@ const timeline = () =>
     yield* Effect.scoped(
       Effect.gen(function* () {
         yield* Mix.fadeScoped("music", { to: 0, over: "10 millis" })
-        yield* Effect.forkScoped(bed("Dawn"))
+        const bed = yield* startBed("Dawn")
         yield* Film.shot(Pampas, Script.pampas)
         yield* Film.shot(
           Spot,
           Effect.map(Script.spot, (said) => ({ ...said, mesh })),
         )
-        yield* Film.shot(Cubo, Script.cubo)
+        yield* Film.shot(Cubo, Script.cubo(bed.stop))
       }),
     )
     // The trip: every shot its bars.
@@ -78,12 +78,15 @@ const timeline = () =>
     yield* Film.shot(Tele, scored("Tele", Script.tele), yield* forBars("Tele"))
     yield* Film.shot(Fractal, scored("Fractal", Script.fractal), yield* forBars("Fractal"))
     yield* Film.shot(Turbina, scored("Turbina", Script.turbina), yield* forBars("Turbina"))
+    // The tape has faded to silence. Cut the last notes and the room's reverb before dusk.
+    yield* Mix.stop(Rave)
+    yield* Mix.stop(Room)
     // Act three: dusk, its bed until the fox's bite.
     yield* Effect.scoped(
       Effect.gen(function* () {
-        yield* Effect.forkScoped(bed("Dusk"))
+        const bed = yield* startBed("Dusk")
         yield* Film.shot(Bajon, Script.bajon)
-        yield* Film.shot(Fin, intoBeat("Fin", Script.fin))
+        yield* Film.shot(Fin, intoBeat("Fin", Script.fin(bed.stop)))
       }),
     )
   })
