@@ -138,3 +138,63 @@ it.effect("keeps the default grid within the sampling budget for an 8K mark with
     expect(scene.root.children[0]?._tag).toBe("Instances")
   }).pipe(Effect.provide(services)),
 )
+
+it.effect("paints a shared translucent letter once even when a new layout moves it", () =>
+  Effect.gen(function* () {
+    const { loaded, canvas } = yield* skia()
+    const layout = (text: string) => Result.getOrThrow(Text.layout(text, { fonts: loaded.fonts, fontSize: 98 }))
+    const from = layout("B")
+    for (const to of [layout("B"), layout("    B")]) {
+      for (const progress of [0.25, 0.5, 0.75]) {
+        const { scene } = yield* VideoUI.prerender(
+          Video.view({
+            name: "Shared",
+            view: (h) => Typography.Rearrange(h, { from, to, progress, fill: "#FFFFFF80" }),
+          }),
+          {},
+          size,
+        )
+        const pixels = yield* canvas.rgba(scene)
+        expect(pixels.reduce((peak, byte, i) => (i % 4 === 3 ? Math.max(peak, byte) : peak), 0)).toBe(128)
+        expect(scene.root.children.filter((node) => node._tag === "Path" && node.opacity === 1)).toHaveLength(1)
+      }
+    }
+  }).pipe(Effect.provide(services)),
+)
+
+it.effect("mixes changing outlines without brightening their overlap or adding to the background", () =>
+  Effect.gen(function* () {
+    const { loaded, canvas } = yield* skia()
+    const layout = (fontSize: number) => Result.getOrThrow(Text.layout("H", { fonts: loaded.fonts, fontSize }))
+    const from = layout(90)
+    const to = layout(104)
+    for (const progress of [0.25, 0.5, 0.75]) {
+      const { scene } = yield* VideoUI.prerender(
+        Video.view({
+          name: "Change",
+          view: (h) =>
+            h.group
+              .style({ fill: "#0000FF" })
+              .children(
+                Typography.Rearrange(h, { from, to, progress, fill: "#FF000080", arc: 0 }).geometry({
+                  align: "center",
+                }),
+              ),
+        }),
+        {},
+        size,
+      )
+      const pixels = yield* canvas.rgba(scene)
+      let peak = 0
+      let error = 0
+      for (let i = 0; i < pixels.length; i += 4) {
+        const red = pixels[i] ?? 0
+        if (red > peak) peak = red
+        error = Math.max(error, Math.abs(red + (pixels[i + 2] ?? 0) - 255))
+      }
+      expect(error).toBeLessThanOrEqual(2)
+      expect(peak).toBeGreaterThanOrEqual(127)
+      expect(peak).toBeLessThanOrEqual(129)
+    }
+  }).pipe(Effect.provide(services)),
+)

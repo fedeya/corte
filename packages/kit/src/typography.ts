@@ -4,7 +4,7 @@ import type * as View from "effect/ui/View"
 import * as Animation from "@corte/core/Animation"
 import * as Easing from "@corte/core/Easing"
 import type * as Moment from "@corte/core/Moment"
-import type * as Path from "@corte/core/Path"
+import * as Path from "@corte/core/Path"
 import type * as Scene from "@corte/core/Scene"
 import type * as Text from "@corte/core/Text"
 import * as Video from "@corte/core/Video"
@@ -279,6 +279,40 @@ const stage = <M, R>(h: DrawingTags<M>, from: Drawing, to: Drawing, { progress, 
   return { p, width, height, start, end, still, group: h.group.geometry({ width, height }) }
 }
 
+// Outlines are in layout coordinates. Compare the actual commands relative to the
+// baseline origin so a moved glyph matches, even when its shaping depends on its neighbors.
+const sameInk = (a: Text.Cluster, b: Text.Cluster) => {
+  const dx = b.x - a.x
+  const dy = b.baseline - a.baseline
+  if (dx === 0 && dy === 0) return Path.toSvg(a.outline) === Path.toSvg(b.outline)
+  const left = Geometry.boundary(a.outline)
+  const right = Geometry.boundary(b.outline)
+  if (Option.isNone(left) || Option.isNone(right)) return Option.isNone(left) && Option.isNone(right)
+  const source = Geometry.commands(left.value)
+  const target = Geometry.commands(right.value)
+  if (source.length !== target.length) return false
+  for (const [i, command] of source.entries()) {
+    const other = target[i]
+    if (other === undefined || command.length !== other.length) return false
+    for (const [j, part] of command.entries()) {
+      const next = other[j]
+      if (typeof part !== "object") {
+        if (part !== next) return false
+        continue
+      }
+      // Allow one thousandth of a pixel for rounding in the serialized coordinates.
+      if (
+        typeof next !== "object" ||
+        Math.abs(part.x + dx - next.x) >= 0.001 ||
+        Math.abs(part.y + dy - next.y) >= 0.001
+      ) {
+        return false
+      }
+    }
+  }
+  return true
+}
+
 /**
  * Move shared letters between two titles. Match the first occurrence of each shaped cluster
  * to the first in the other layout, then the second to the second, in source order. Letters
@@ -299,7 +333,7 @@ const stage = <M, R>(h: DrawingTags<M>, from: Drawing, to: Drawing, { progress, 
  * @category titles
  */
 export const Rearrange = <M, R = never>(
-  h: DrawingTags<M>,
+  h: DrawingTags<M> & Pick<Video.H<M>, "layer">,
   options: Transition<M, R> & {
     readonly from: Text.Layout
     readonly to: Text.Layout
@@ -324,7 +358,7 @@ export const Rearrange = <M, R = never>(
       .source(c.outline)
       .geometry({ at: { x: 0, y: 0 } })
       .style({ fill, opacity, translate: { x, y } })
-  const moving = order(from).flatMap((a) => {
+  const moving = order(from).map((a) => {
     const b = targets.get(a.text)?.pop()
     if (b === undefined) return draw(a, start.x, start.y - arc * p, 1 - p)
     const dx = end.x + b.x - start.x - a.x
@@ -332,11 +366,11 @@ export const Rearrange = <M, R = never>(
     const lift = Math.sign(dx) * Math.min(arc, Math.abs(dx) / 2) * Math.sin(Math.PI * p)
     const x = start.x + dx * p
     const y = start.y + dy * p - lift
-    // Carry both outlines through the same baseline when the face or shaping changes.
-    return [
-      draw(a, x, y, Math.min(1, 2 - 2 * p)),
-      draw(b, x + a.x - b.x, y + a.baseline - b.baseline, Math.min(1, 2 * p)),
-    ]
+    if (sameInk(a, b)) return draw(a, x, y, 1)
+    // Add the two weighted coverages in isolation, then composite the result once.
+    return h.layer
+      .geometry({ at: { x: 0, y: 0 } })
+      .children(draw(a, x, y, 1 - p), draw(b, x + a.x - b.x, y + a.baseline - b.baseline, p).style({ blend: "plus" }))
   })
   return group.children(
     moving,
