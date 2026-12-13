@@ -19,6 +19,7 @@ import type { Provided } from "./shared.ts"
 import type { ViewReads } from "./vocabulary.ts"
 import { stateless } from "./stateless.ts"
 import type { ImageFile } from "../assets/assets.ts"
+import * as Pass from "../space/pass.ts"
 import * as Shader from "../space/shader.ts"
 import { Resource, picture, model, sky, type Sampling } from "../space/resources.ts"
 
@@ -35,7 +36,9 @@ type Map<R = unknown> = Picture<R> | Sampled<Picture<R>>
 // What a material takes, whatever its drawings read: a surface keeps what they need.
 // A picture given as `undefined` is left out, as a paint's keys are in a video view.
 type Painting<R = unknown> = Space.Material & {
-  readonly shader?: Shader.Call<Readonly<Record<string, Map<R>>>> | null
+  /** Group surfaces for pass exclusions and object masks. */
+  readonly layer?: ReturnType<typeof Pass.layer>
+  readonly shader?: Shader.Call<Readonly<Record<string, Map<R> | Pass.Output>>> | null
   /** Replaces the base color, keeping vertex colors and texture. Pass `undefined` to clear this edit. */
   readonly color?: string | undefined
   readonly texture?: Map<R> | undefined
@@ -236,6 +239,9 @@ interface Words<A> extends Solid {
 interface Letters<A> extends Solid, Surfaced<A> {
   material<const P extends Painting>(value: P & Strict<P>): Letters<Apply<A, P>>
 }
+interface Lights extends Entry<never, "node"> {
+  key(value: string): this
+}
 // A camera selection is a prop, never a spatial child or a live model in the captured world.
 const selection = Symbol.for("corte/Space/camera")
 interface CameraSelection {
@@ -244,10 +250,10 @@ interface CameraSelection {
   readonly node: string
   readonly parents: ReadonlyArray<Space.Placement>
 }
-interface Lights extends Entry<never, "node"> {
-  key(value: string): this
-}
 type Lens = Space.Camera | CameraSelection
+
+export const lens = (value: Lens) =>
+  selection in value ? { model: value.model, node: value.node, placements: [...value.parents, value.model] } : value
 
 interface Animated {
   /** Sample one clip or a weighted mix in seconds. Replace the selection or pass undefined to clear it. */
@@ -586,10 +592,15 @@ export const vocabulary = (binding: Binding, textures: Textures): Vocabulary => 
   // Keep drawings mounted with their owning surface. Resolve only the final paint at capture.
   const shaderPaint = (call: NonNullable<Painting["shader"]>) => {
     const { program, bindings, params, maxDisplacement, issue } = call
-    const maps = bindings && Record.map(bindings, (picture, key) => map(picture, Shader.mapRole(program, key)))
+    const maps =
+      bindings &&
+      Record.map(bindings, (picture, key) =>
+        Pass.isOutput(picture) ? picture : map(picture, Shader.mapRole(program, key)),
+      )
     return new Shader.Call(program, maps, params, maxDisplacement, issue)
   }
-  const paint = ({ texture, normalMap, shader, ...value }: Painting) => ({
+  const paint = ({ texture, normalMap, shader, layer, ...value }: Painting) => ({
+    ...(layer === undefined ? {} : { layer: layer.name }),
     ...value,
     ...(shader === undefined ? {} : { shader: shader === null ? null : shaderPaint(shader) }),
     ...(texture === undefined ? {} : { texture: map(texture, "texture") }),
@@ -762,12 +773,7 @@ export const vocabulary = (binding: Binding, textures: Textures): Vocabulary => 
   }
   class WorldRoot extends Element<"world"> {
     camera(value: Lens) {
-      return this.prop(
-        "camera",
-        selection in value
-          ? { model: value.model, node: value.node, placements: [...value.parents, value.model] }
-          : value,
-      )
+      return this.prop("camera", lens(value))
     }
     environment(value: Environment) {
       return this.prop(

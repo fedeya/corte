@@ -66,6 +66,7 @@ export const frame = Command.make(
       const animations = layout.flatMap(({ node, animations }) =>
         (animations ?? []).map(({ at, ...clip }) => ({ node: `${node}.${at}`, ...clip })),
       )
+      const passes = layout.flatMap(({ node, passes }) => (passes ?? []).map((pass) => ({ node, ...pass })))
       const shaders = layout.flatMap(({ node, shaders }) =>
         (shaders ?? []).map(({ at, ...call }) => ({ node: node + "." + at, ...call })),
       )
@@ -149,6 +150,7 @@ export const frame = Command.make(
           ...(importedCameras.length ? { importedCameras } : {}),
           ...(importedLights.length ? { importedLights } : {}),
           ...(shaders.length ? { shaders } : {}),
+          ...(passes.length ? { passes } : {}),
           ...(morphs.length === 0 ? {} : { morphs }),
           ...(focused === undefined || cropRound === undefined ? {} : { focus: focusFacts(cropRound, focused) }),
           ...(took === undefined

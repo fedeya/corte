@@ -27,6 +27,8 @@ pub(crate) struct World {
     pub(crate) lights: Vec<Lamp>,
     #[serde(default)]
     pub(crate) shaders: Vec<ShaderCall>,
+    #[serde(default)]
+    pub(crate) passes: Vec<CameraPass>,
     pub(crate) sky: Option<Sky>,
     pub(crate) picture: Option<PictureSky>,
     pub(crate) fog: Option<Fog>,
@@ -48,7 +50,7 @@ pub(crate) struct World {
 pub(crate) struct ShaderCall {
     pub(crate) program: u32,
     pub(crate) params: Vec<f32>,
-    pub(crate) inputs: Vec<u32>,
+    pub(crate) inputs: Vec<i32>,
     pub(crate) texture: i32,
 }
 
@@ -183,4 +185,34 @@ pub(crate) struct Rays {
     pub(crate) decay: f32,
     pub(crate) sun: [f32; 2],
     pub(crate) visible: bool,
+}
+
+/// One more view of the same posed meshes. Outputs address frame-local GPU textures.
+#[derive(Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[serde(deny_unknown_fields, rename_all = "camelCase")]
+pub(crate) struct CameraPass {
+    pub(crate) name: String,
+    pub(crate) view_proj: Matrix,
+    pub(crate) view: Matrix,
+    pub(crate) eye: Vec3,
+    pub(crate) right: Vec3,
+    pub(crate) up: Vec3,
+    pub(crate) forward: Vec3,
+    pub(crate) projection: Vec3,
+    pub(crate) clip: [f32; 4],
+    pub(crate) mirrored: bool,
+    pub(crate) exclude: Vec<u32>,
+    pub(crate) readers: Vec<u32>,
+    pub(crate) clear_order: Vec<u32>,
+    pub(crate) outputs: Vec<PassOutput>,
+}
+
+#[derive(Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[serde(deny_unknown_fields)]
+pub(crate) struct PassOutput {
+    pub(crate) slot: u32,
+    pub(crate) channel: String,
+    pub(crate) layer: u32,
 }

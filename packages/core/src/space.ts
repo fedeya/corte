@@ -1,6 +1,7 @@
 import type * as Grid from "@corte/shapes/Grid"
 import { PlaneShape, SolidShape, Positive, NonNegative, Vector } from "@corte/shapes/Solids"
 import * as Deform from "./deform.ts"
+import * as Passes from "./space/pass.ts"
 import * as Shaders from "./space/shader.ts"
 import type * as Assets from "./assets/assets.ts"
 import * as Copies from "./scene/instances.ts"
@@ -737,7 +738,10 @@ export type Material = typeof Material.Type
  * Both color and shadow passes run this block and `cutout`, which can discard fragments.
  * The `surface` block edits linear `surface.color`, `emission`, world-space `normal`, `roughness`
  * and `metalness` before lighting. Both fragment blocks read `input.uv`, `tint`, `localPosition`,
- * `worldPosition` and `worldNormal`. Only surface reads `input.viewDirection` toward the camera.
+ * `worldPosition` and `worldNormal`. Only surface reads `input.viewDirection` toward the camera,
+ * `input.screenUV` (top left is zero) and `input.depth` (forward distance).
+ * Use `passColor`, `passDepth`, `passNormal` and `passMask` for surface-only
+ * inputs supplied by `Space.pass`.
  *
  * ```ts
  * import { Space } from "corte-video"
@@ -753,7 +757,29 @@ export type Material = typeof Material.Type
  */
 export const shader = Shaders.shader
 
-const Applied = Schema.Struct({ ...Material.fields, shader: Schema.optionalKey(Schema.NullOr(Shaders.Capture)) })
+/**
+ * A named view of this world at the current sample. Bind its outputs to surface
+ * shaders. Readers of a view are omitted from it, as are layers in `exclude`.
+ * By default it uses the world's camera. Supply a second camera, or reflect the
+ * main camera across a plane in world space. A mirror keeps the camera's side
+ * of the plane. A clip keeps the side its normal points toward.
+ *
+ * `color` is straight linear RGBA before lens effects and tone mapping.
+ * `depth` (red, world units along the view axis) and `normal` (view-space XYZ)
+ * describe the nearest solid surface with alpha 0 on a miss. `mask(layer)` is
+ * one where that layer is the nearest solid, zero elsewhere.
+ *
+ * @category constructors
+ */
+export const pass = Passes.make
+
+/**
+ * A named selection of surfaces within a world. Share it between materials,
+ * pass exclusions and masks. A layer with no visible surfaces has an empty mask.
+ *
+ * @category constructors
+ */
+export const layer = Passes.layer
 
 const Field = Schema.Struct({ name: Schema.NonEmptyString, params: Schema.Json })
 const ClipSample = Schema.Struct({
@@ -809,6 +835,41 @@ export const Pose = Schema.Struct({
   ),
 })
 export type Pose = typeof Pose.Type
+
+const CameraNode = Schema.Struct({
+  projection: Schema.optionalKey(Schema.Never),
+  position: Schema.optionalKey(Schema.Never),
+  mesh: Schema.NonEmptyString,
+  node: Schema.NonEmptyString,
+  placements: Schema.Array(Schema.Struct(placed)),
+  ...Pose.fields,
+})
+
+const PassPlane = Schema.Struct({
+  point: Vector,
+  normal: Vector.check(Schema.makeFilter((n) => Math.hypot(...n) > 0 || "Give the plane a nonzero normal")),
+})
+const Pass = Schema.Struct({
+  name: Schema.NonEmptyString,
+  exclude: Schema.Array(Schema.NonEmptyString),
+  camera: Schema.optionalKey(Schema.Union([Camera, CameraNode])),
+  mirror: Schema.optionalKey(PassPlane),
+  clip: Schema.optionalKey(PassPlane),
+}).check(Schema.makeFilter((p) => !p.mirror || (!p.camera && !p.clip) || "A mirror reflects and clips the main camera"))
+const Output = Schema.Struct({
+  pass: Pass,
+  channel: Schema.Literals(["color", "normal", "depth", "mask"]),
+  layer: Schema.optionalKey(Schema.NonEmptyString),
+})
+const BoundShader = Schema.Struct({
+  ...Shaders.Capture.fields,
+  passes: Schema.optionalKey(Schema.Record(Schema.String, Output)),
+})
+const Applied = Schema.Struct({
+  ...Material.fields,
+  layer: Schema.optionalKey(Schema.NonEmptyString),
+  shader: Schema.optionalKey(Schema.NullOr(BoundShader)),
+})
 
 const NamedThing = Schema.Struct({
   mesh: Schema.NonEmptyString,
@@ -1133,14 +1194,6 @@ export type Sky<Panoramas extends string | Texture | Assets.ImageFile | Panorama
   | typeof GradientSky.Type
   | (Omit<typeof PanoramaSky.Type, "panorama"> & { readonly panorama: Panoramas })
 
-const CameraNode = Schema.Struct({
-  projection: Schema.optionalKey(Schema.Never),
-  position: Schema.optionalKey(Schema.Never),
-  mesh: Schema.NonEmptyString,
-  node: Schema.NonEmptyString,
-  placements: Schema.Array(Schema.Struct(placed)),
-  ...Pose.fields,
-})
 const LampNodes = Schema.Struct({
   mesh: Schema.NonEmptyString,
   names: Schema.optionalKey(Schema.Array(Schema.NonEmptyString)),

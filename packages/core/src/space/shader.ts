@@ -4,6 +4,7 @@ import type * as Types from "effect/Types"
 import type { Uniform } from "../pixels.ts"
 import { components } from "../pixels/uniforms.ts"
 import * as Css from "../scene/color.ts"
+import * as Pass from "./pass.ts"
 import type { Paint } from "../space.ts"
 
 type SurfaceMap = NonNullable<Paint<unknown>["texture"]>
@@ -15,19 +16,20 @@ const Value = Schema.Union([
   Schema.Tuple([Schema.Finite, Schema.Finite, Schema.Finite]),
   Schema.Tuple([Schema.Finite, Schema.Finite, Schema.Finite, Schema.Finite]),
 ])
+const Role = Schema.Literals(["color", "data", "passColor", "passDepth", "passNormal", "passMask"])
 export const Capture = Schema.Struct({
   name: Schema.NonEmptyString,
   params: Schema.Record(Schema.String, Value),
   inputs: Schema.Record(Schema.String, Schema.NonEmptyString),
-  roles: Schema.Record(Schema.String, Schema.Literals(["color", "data"])),
+  roles: Schema.Record(Schema.String, Role),
   maxDisplacement: Schema.Finite.check(Schema.isGreaterThanOrEqualTo(0)),
 })
 
 type Params = Schema.Codec<Readonly<Record<string, Uniform>>, Schema.JsonObject> & {
   readonly fields: Schema.Struct.Fields & Readonly<Record<symbol, never>>
 }
-type Roles = Readonly<Record<string, "color" | "data">>
-type Inputs<I extends Roles> = { readonly [K in keyof I]: SurfaceMap }
+type Roles = Readonly<Record<string, typeof Role.Type>>
+type Inputs<I extends Roles> = { readonly [K in keyof I]: I[K] extends Pass.Role ? Pass.Output<I[K]> : SurfaceMap }
 type Vertex<P> = { readonly wgsl: string; readonly maxDisplacement: (params: P) => number }
 type Stages<P> = { readonly vertex?: Vertex<P>; readonly surface?: string; readonly cutout?: string } & (
   | { readonly vertex: Vertex<P> }
@@ -79,7 +81,8 @@ export const shader = <S extends Params, const I extends Roles = Record<never, n
   options: {
     readonly params: S & { readonly Type: { readonly [K in keyof S["fields"]]-?: Uniform } }
     readonly inputs?: I
-  } & Stages<S["Type"]>,
+  } & Stages<S["Type"]> &
+    (Extract<I[keyof I], Pass.Role> extends never ? unknown : { readonly surface: string }),
 ) => {
   const roles = options.inputs ?? {}
   const inputs = Object.keys(roles)
@@ -100,7 +103,7 @@ export const shader = <S extends Params, const I extends Roles = Record<never, n
   const encode = Schema.encodeUnknownResult(options.params)
   const check = (
     values: Readonly<Record<string, Uniform>>,
-    bindings: Readonly<Record<string, SurfaceMap>> | undefined,
+    bindings: Readonly<Record<string, SurfaceMap | Pass.Output>> | undefined,
   ) => {
     if (!name.trim()) return "Give the shader a name"
     const verified = encode(values)
@@ -120,6 +123,10 @@ export const shader = <S extends Params, const I extends Roles = Record<never, n
     for (const key of inputs) {
       if (!bindings || !Object.hasOwn(bindings, key) || bindings[key] === undefined) {
         return `Supply the texture "${key}"`
+      }
+      const binding = bindings[key]
+      if (Pass.isOutput(binding) ? binding.role !== program.roles[key] : program.roles[key]?.startsWith("pass")) {
+        return "Give " + key + " a matching " + program.roles[key] + " input"
       }
     }
     return undefined

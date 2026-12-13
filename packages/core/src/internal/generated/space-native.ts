@@ -15,6 +15,7 @@ interface World {
   shadow: Shadow | null
   lights: Array<Lamp>
   shaders: Array<ShaderCall>
+  passes: Array<CameraPass>
   sky: Sky | null
   picture: PictureSky | null
   fog: Fog | null
@@ -64,6 +65,29 @@ interface ShaderCall {
   params: Array<number>
   inputs: Array<number>
   texture: number
+}
+
+interface CameraPass {
+  name: string
+  viewProj: Array<number>
+  view: Array<number>
+  eye: [number, number, number]
+  right: [number, number, number]
+  up: [number, number, number]
+  forward: [number, number, number]
+  projection: [number, number, number]
+  clip: [number, number, number, number]
+  mirrored: boolean
+  exclude: Array<number>
+  readers: Array<number>
+  clearOrder: Array<number>
+  outputs: Array<PassOutput>
+}
+
+interface PassOutput {
+  slot: number
+  channel: string
+  layer: number
 }
 
 interface Sky {
@@ -204,6 +228,7 @@ export interface Instance {
   readonly relief: number
   /** 1 when it's shiny at all, and 1 when no light shades it. */
   readonly shiny: number
+  /** Twice the selection layer plus the unlit bit. */
   readonly unlit: number
 }
 

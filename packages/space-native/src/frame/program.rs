@@ -17,6 +17,7 @@ struct Definition {
     name: String,
     params: Vec<(String, usize)>,
     inputs: Vec<String>,
+    roles: std::collections::HashMap<String, String>,
     vertex: Option<String>,
     surface: Option<String>,
     cutout: Option<String>,
@@ -43,7 +44,7 @@ const VERTEX: &str = "let changed = filmVertex(FilmVertex(p.xyz, n, t, out.uv, i
   out.tint = vec4f(changed.tint.rgb, instance.tint.a);
   t = changed.tangent;";
 const CUTOUT: &str = "filmCutout(FilmPoint(in.local_position, in.world, normalize(in.normal), in.uv, in.tint), filmParams());";
-const SURFACE: &str = "let painted = filmSurface(FilmInput(in.local_position, in.world, normalize(in.normal), in.uv, in.tint, toward_eye),
+const SURFACE: &str = "let painted = filmSurface(FilmInput(in.local_position, in.world, normalize(in.normal), in.uv, in.tint, toward_eye, in.clip.xy / frame.size, in.depth),
     FilmSurface(albedo, glow, normal, roughness, metalness), filmParams());
   shiny = shiny || (in.shiny >= 0.0 && (painted.metalness != metalness || painted.roughness != roughness));
   albedo = painted.color;
@@ -129,6 +130,10 @@ impl Definition {
         }
         write!(source, "}}\n{init}  return p;\n}}\n").unwrap();
         for (i, key) in self.inputs.iter().enumerate() {
+            // The shadow pass must be independent of every view that uses its shadows.
+            if (shadow_pass || vertex_sampling) && self.roles.get(key).is_some_and(|role| role.starts_with("pass")) {
+                continue;
+            }
             let sample =
                 if vertex_sampling { format!("textureSampleLevel(filmMap{i}, filmSampler{i}, uv, 0.0)") } else { format!("textureSample(filmMap{i}, filmSampler{i}, uv)") };
             writeln!(
@@ -171,7 +176,7 @@ fn filmCutout(input: FilmPoint, params: FilmParams) {",
             block(
                 "surface",
                 "struct FilmSurface { color: vec3f, emission: vec3f, normal: vec3f, roughness: f32, metalness: f32 }
-struct FilmInput { localPosition: vec3f, worldPosition: vec3f, worldNormal: vec3f, uv: vec2f, tint: vec4f, viewDirection: vec3f }
+struct FilmInput { localPosition: vec3f, worldPosition: vec3f, worldNormal: vec3f, uv: vec2f, tint: vec4f, viewDirection: vec3f, screenUV: vec2f, depth: f32 }
 fn filmSurface(input: FilmInput, original: FilmSurface, params: FilmParams) -> FilmSurface {
   var surface = original;",
                 code,
@@ -249,7 +254,7 @@ impl Stage {
         Ok(index)
     }
 
-    pub(super) fn bind_shaders(&self, gpu: &Gpu, world: &World, materials: &[Material], frame: &[Material]) -> Result<Vec<Bound>> {
+    pub(super) fn bind_shaders(&self, gpu: &Gpu, world: &World, materials: &[Material], frame: &[Material], outputs: &[Material]) -> Result<Vec<Bound>> {
         if world.shaders.is_empty() {
             return Ok(Vec::new());
         }
@@ -266,7 +271,8 @@ impl Stage {
                 let mut entries = vec![wgpu::BindGroupEntry { binding: 2, resource: values.as_entire_binding() }];
                 for (i, index) in std::iter::once(i64::from(call.texture)).chain(call.inputs.iter().copied().map(i64::from)).enumerate() {
                     let picture = match usize::try_from(index) {
-                        Err(_) => &gpu.white,
+                        Err(_) if i == 0 => &gpu.white,
+                        Err(_) => outputs.get((-index - 1) as usize).ok_or_else(|| failure("missing camera pass output"))?,
                         Ok(j) if j < materials.len() => &materials[j],
                         Ok(j) => frame.get(j - materials.len()).ok_or_else(|| failure(format!("no shader texture {j}")))?,
                     };
@@ -290,6 +296,7 @@ mod tests {
             name: "Flag".into(),
             params: vec![("wind".into(), 2), ("ink".into(), 3)],
             inputs: vec!["mask".into()],
+            roles: Default::default(),
             vertex: Some("vertex.position.x += params.wind.x * sample_mask(vertex.uv).x;".into()),
             cutout: Some("if (sample_mask(input.uv).x < 0.5) { discard; }".into()),
             surface: Some("// discard is OK in a comment\nsurface.color = params.ink;".into()),

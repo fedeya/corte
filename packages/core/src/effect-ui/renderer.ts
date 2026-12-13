@@ -1,3 +1,4 @@
+import * as Pass from "../space/pass.ts"
 import { isCall, sameProgram, mapRole } from "../space/shader.ts"
 import { Resource, type Sampling, drawingName, isResource } from "../space/resources.ts"
 import * as Quick from "../internal/quick.ts"
@@ -5,7 +6,7 @@ import * as Option from "effect/Option"
 import * as Copies from "../scene/instances.ts"
 import * as Space from "../space.ts"
 import * as Spatial from "../space/math.ts"
-import { name as spaceName, WorldBindings, isDrawing } from "./space.ts"
+import { name as spaceName, WorldBindings, isDrawing, lens } from "./space.ts"
 import type * as Component from "effect/ui/Component"
 import * as MessageLog from "effect/ui/MessageLog"
 import * as Renderer from "effect/ui/Renderer"
@@ -514,13 +515,28 @@ const painted = Effect.fnUntraced(function* (refs: References, value: unknown, h
   if (issue !== undefined) return yield* treeError(program.name + ": " + issue, here)
   const name = refs.ref(new Resource({ kind: "shader", value: program }), "shader")
   const maps: Array<readonly [string, unknown]> = []
+  const passes: Array<readonly [string, unknown]> = []
   for (const key of program.inputs) {
-    const role = mapRole(program, key)
-    maps.push([key, yield* mapName(refs, bindings?.[key], role, here)])
+    const value = bindings?.[key]
+    if (Pass.isOutput(value)) {
+      const { camera, ...rest } = value.pass
+      const pass = camera === undefined ? rest : { ...rest, camera: capturedCamera(lens(camera), refs) }
+      passes.push([key, { pass, channel: value.channel, ...(value.layer === undefined ? {} : { layer: value.layer }) }])
+      maps.push([key, Pass.label(value)])
+    } else {
+      maps.push([key, yield* mapName(refs, value, mapRole(program, key), here)])
+    }
   }
   return {
     ...material,
-    shader: { name, params, inputs: Object.fromEntries(maps), roles: program.roles, maxDisplacement },
+    shader: {
+      name,
+      params,
+      inputs: Object.fromEntries(maps),
+      roles: program.roles,
+      maxDisplacement,
+      ...(passes.length ? { passes: Object.fromEntries(passes) } : {}),
+    },
   }
 })
 const selectedModel = (model: Readonly<Record<string, unknown>>, refs: References) => ({
@@ -528,6 +544,13 @@ const selectedModel = (model: Readonly<Record<string, unknown>>, refs: Reference
   ...("animation" in model ? { animation: model["animation"] } : {}),
   ...("nodes" in model ? { nodes: model["nodes"] } : {}),
 })
+const capturedCamera = (value: unknown, refs: References) => {
+  const selected = Predicate.isObject(value) ? value : {}
+  const model = Predicate.isObject(selected["model"]) ? selected["model"] : {}
+  return "model" in selected
+    ? { ...selectedModel(model, refs), node: selected["node"], placements: selected["placements"] }
+    : selected
+}
 const spatialParts = Effect.fnUntraced(function* (
   nodes: ReadonlyArray<Renderer.ServerNode>,
   parent: string,
@@ -699,12 +722,7 @@ const spatialWorld = Effect.fnUntraced(function* (node: VisibleNode, view: strin
   const importedLights: Array<unknown> = []
   const at = drawnIn(node, view)
   const things = yield* spatialParts(node.children, at, [], lights, importedLights, refs)
-  const selected = Predicate.isObject(node.props["camera"]) ? node.props["camera"] : {}
-  const model = Predicate.isObject(selected["model"]) ? selected["model"] : {}
-  const camera =
-    "model" in selected
-      ? { ...selectedModel(model, refs), node: selected["node"], placements: selected["placements"] }
-      : selected
+  const camera = capturedCamera(node.props["camera"], refs)
   const environment = fieldsOf(node.props["environment"])
   const sky = "sky" in environment ? fieldsOf(environment.sky) : {}
   return {

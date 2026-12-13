@@ -48,7 +48,7 @@ struct Lit {
   @location(4) depth: f32,
   @location(5) material: vec4<f32>,
   @location(6) shiny: f32,
-  @location(7) unlit: f32,
+  @location(7) @interpolate(flat) mode: f32,
   // How much clear coat, and its roughness.
   @location(8) coat: vec2<f32>,
   // Which of its roughness, metalness, coat and coat roughness its mesh's pictures scale.
@@ -77,7 +77,7 @@ fn vs_scene(vertex: Vertex, instance: Instance) -> Lit {
   out.depth = (frame.view * vec4<f32>(placed.position, 1.0)).z;
   out.material = instance.material;
   out.shiny = instance.extra.z;
-  out.unlit = instance.extra.w;
+  out.mode = instance.extra.w;
   out.coat = vec2<f32>(instance.n0.w, instance.n1.w);
   out.finish = instance.n2.w;
   out.tangent = placed.tangent;
@@ -206,6 +206,7 @@ fn relieved(in: Lit, normal: vec3<f32>) -> vec3<f32> {
 }
 
 fn shade(in: Lit, front: bool) -> Shaded {
+  if (dot(frame.clip, vec4f(in.world, 1.0)) < 0.0) { discard; }
   // @film-cutout
   let texel = textureSample(albedo_map, albedo_sampler, in.uv);
   // The surface's pictures, each read where its flag says, white where it has none.
@@ -235,7 +236,7 @@ fn shade(in: Lit, front: bool) -> Shaded {
   let toward_eye = select(-frame.forward, normalize(frame.eye - in.world), frame.projection.z > 0.5);
   var shiny = in.shiny > 0.5;
   // @film-surface
-  if (in.unlit > 0.5) {
+  if ((u32(in.mode) & 1u) != 0u) {
     // As it is, whatever the light, and glowing on top if it glows.
     var flat: Shaded;
     flat.normal = surface;
@@ -371,8 +372,8 @@ fn fs_scene(in: Lit, @builtin(front_facing) front: bool) -> Samples {
   let shaded = shade(in, front);
   var out: Samples;
   out.color = vec4<f32>(shaded.color, 1.0);
-  // 1 where something is drawn, 2 where it's unlit, which nothing darkens.
-  out.normal = vec4<f32>((frame.view * vec4<f32>(shaded.normal, 0.0)).xyz, select(1.0, 2.0, in.unlit > 0.5));
+  // Zero means empty. The low bit distinguishes lit surfaces from unlit ones in every layer.
+  out.normal = vec4<f32>((frame.view * vec4<f32>(shaded.normal, 0.0)).xyz, 1.0 + in.mode);
   out.depth = in.depth;
   return out;
 }
@@ -393,7 +394,7 @@ fn fs_scene_covered(in: Lit, @builtin(front_facing) front: bool) -> Samples {
   let shaded = shade(in, front);
   var out: Samples;
   out.color = vec4<f32>(shaded.color, coverage);
-  out.normal = vec4<f32>((frame.view * vec4<f32>(shaded.normal, 0.0)).xyz, select(1.0, 2.0, in.unlit > 0.5));
+  out.normal = vec4<f32>((frame.view * vec4<f32>(shaded.normal, 0.0)).xyz, 1.0 + in.mode);
   out.depth = in.depth;
   return out;
 }
