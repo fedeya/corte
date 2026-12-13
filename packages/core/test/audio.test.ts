@@ -119,7 +119,7 @@ it.live(
           Effect.gen(function* () {
             yield* Sound.play(music, { gain: 0.5 })
             yield* at(0.36)
-            yield* Sound.play(voice, { gain: 0.75, trimStart: "0.28 seconds" })
+            yield* Sound.play(voice, { gain: 0.75, from: "0.28 seconds" })
           }),
         ),
         undefined,

@@ -143,14 +143,14 @@ describe("Mix.listen and the cut's readers", () => {
           yield* Effect.sleep("1 second")
           // Twice as fast, from two seconds into it: its kick at 2.25 s is at 1 + 0.25 / 2, and an
           // octave up, so its lows are 60 to 300 Hz as the film plays them.
-          const track = yield* Sound.play(beat, { rate: 2, trimStart: "2 seconds" })
+          const track = yield* Sound.play(beat, { rate: 2, from: "2 seconds", to: "10 seconds" })
           placed = yield* track.onsets({ hz: { from: 60, to: 300 } })
           const lows = yield* Mix.listen(track, { hz: { from: 60, to: 300 } })
           yield* Film.until(track.end)
           return { lows }
         }),
       )
-      const expected = kicks.filter((kick) => kick >= 2).map((kick) => 1 + (kick - 2) / 2)
+      const expected = kicks.filter((kick) => kick >= 2 && kick < 10).map((kick) => 1 + (kick - 2) / 2)
       expect(scored(expected, placed.map(seconds))).toEqual({ found: expected.length, extra: 0 })
       // The same range means the same frequencies to both: what's placed is what the cut hears.
       expect(scored(expected, onsetsRead(cut, listened.lows!))).toEqual({ found: expected.length, extra: 0 })

@@ -132,15 +132,43 @@ describe("Waiting for where a line or a sound ends", () => {
     }),
   )
 
+  it.effect("places the selected end, keeps cut markers addressable and never waits for them", () =>
+    Effect.gen(function* () {
+      const { seen } = yield* program(
+        Effect.gen(function* () {
+          yield* Effect.sleep("1 second")
+          const track = yield* Sound.play(swell, { from: "0.5 seconds", to: "1 second", sync: "end", rate: 2 }).pipe(
+            Effect.orDie,
+          )
+          expect(seconds(track.start)).toBe(0.75)
+          expect(seconds(track.at("end"))).toBe(1)
+          expect(seconds(track.at("peak"))).toBe(1.25)
+          expect(yield* track.heard("peak")).toEqual(Option.none())
+          const edge = yield* Sound.play(swell, { to: "1.5 seconds", sync: "peak", gain: [["peak", 0]] }).pipe(
+            Effect.orDie,
+          )
+          expect(edge.at("peak")).toEqual(edge.end)
+          expect(yield* edge.heard("peak")).toEqual(Option.none())
+          const next = yield* Sound.play(swell, { to: "1 second" }).pipe(Effect.orDie)
+          expect(yield* next.heard("peak")).toEqual(Option.none())
+          const now = yield* Film.now
+          expect(seconds(yield* next.ended)).toBe(2)
+          return seconds(now)
+        }),
+      )
+      expect(seen).toBe(1)
+    }),
+  )
+
   it.effect("waits for a point heard, and says at once when it won't be", () =>
     Effect.gen(function* () {
       const { seen } = yield* program(
         Effect.gen(function* () {
           const at = () => Effect.map(Film.now, seconds)
           // Trimmed from 1 s, it starts with its peak 0.5 s in; the start itself isn't heard.
-          const trimmed = yield* Sound.play(swell, { trimStart: "1 second" }).pipe(Effect.orDie)
+          const trimmed = yield* Sound.play(swell, { from: "1 second" }).pipe(Effect.orDie)
           const start = Option.map(yield* trimmed.heard("start"), seconds)
-          const intro = yield* Sound.play(swell, { trimStart: "1.6 seconds" }).pipe(Effect.orDie)
+          const intro = yield* Sound.play(swell, { from: "1.6 seconds" }).pipe(Effect.orDie)
           const cutOff = yield* intro.heard("peak")
           const startedAt = yield* at()
           const peak = Option.map(yield* trimmed.heard("peak"), seconds)

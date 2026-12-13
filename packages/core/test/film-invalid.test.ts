@@ -14,6 +14,31 @@ const refused = <A, R>(operation: Effect.Effect<A, Film.InvalidValueError, R>) =
   Effect.map(Effect.flip(operation), ({ _tag, what, detail }) => ({ _tag, what, detail }))
 
 describe("Film.InvalidValueError", () => {
+  it.effect("refuses ambiguous or missing bounds even from JavaScript", () =>
+    Effect.gen(function* () {
+      const stale = { trimStart: "0.1 seconds", rate: 2 } as const
+      const errors = yield* Effect.all([
+        // @ts-expect-error saved options must migrate too
+        refused(Sound.play(thud, stale)),
+        // @ts-expect-error either a source out point or a film duration
+        refused(Sound.play(thud, { to: "0.3 seconds", length: "0.2 seconds" })),
+        // @ts-expect-error a bare number is ambiguous
+        refused(Sound.play(thud, { from: 2 })),
+        // @ts-expect-error a missing point must not select the entire source
+        refused(Sound.play(thud, { from: thud.points.get("typo") })),
+        // @ts-expect-error an offset also needs a unit
+        refused(Sound.play(thud, { offset: 2 })),
+      ])
+      expect(errors.map(({ detail }) => detail)).toEqual([
+        expect.stringContaining("use from instead"),
+        expect.stringContaining("both to and length"),
+        expect.stringContaining("from of 2"),
+        expect.stringContaining("from of undefined"),
+        expect.stringContaining("offset of 2"),
+      ])
+    }).pipe((checks) => Film.layout(Film.shot(Black, Effect.andThen(checks, Effect.sleep("1 second")))), Effect.asVoid),
+  )
+
   it.effect("fails each operation given a value no film keeps, saying what to change", () =>
     Effect.gen(function* () {
       const seen: Array<{ readonly _tag: string; readonly what: string; readonly detail: string }> = []
@@ -25,7 +50,7 @@ describe("Film.InvalidValueError", () => {
             refused(Sound.play(thud, { gain: -1 })),
             // @ts-expect-error the type names a sound's points, so only a cast or `any` reaches this
             refused(Sound.play(thud, { sync: "peek" })),
-            refused(Sound.play(thud, { trimStart: "1 second" })),
+            refused(Sound.play(thud, { from: "1 second" })),
             refused(Sound.play(thud, { filters: [Mix.highpass(5)] })),
             refused(Tempo.set({ bpm: 0 })),
             refused(Tempo.bars(Number.NaN)),
@@ -55,8 +80,7 @@ describe("Film.InvalidValueError", () => {
         {
           _tag: "InvalidValueError",
           what: "sound",
-          detail:
-            '"thud" is played with a trimStart of 1 second: a trim is from none up to less than its length, 400ms',
+          detail: '"thud" plays from 1 second: a clip starts from 0 up to before its end, 400ms',
         },
         {
           _tag: "InvalidValueError",

@@ -51,7 +51,8 @@ export default Film.entry(
 
 - `sync` picks which point of the sound lands on the current moment: its start (the default), its `"end"`, or a point it names, such as a whoosh's `peak`.
 - `offset` shifts it, negative for a sound that leads into a cut.
-- `trimStart` starts it partway in: a song from its chorus.
+- `from` and `to` select a section of the source, just as in `Footage.play`. At `rate: 2`, `{ from: "2 seconds", to: "6 seconds" }` plays for two seconds.
+- Use `length` instead of `to` to hold the duration in the film steady as the speed changes. The selected section defines `"start"` and `"end"` for sync and envelopes.
 - `rate` plays it faster or slower, its pitch following, as a tape's: 2 is twice as fast and an octave up.
 - `role` sends it out as another role than its own: a chime that is music in this scene.
 - `gain`, `pan`, `fadeIn`, `fadeOut` and `filters` place it in the mix: see [Placing a sound in the mix](#placing-a-sound-in-the-mix).

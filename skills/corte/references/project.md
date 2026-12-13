@@ -98,7 +98,7 @@ hits land on it.
   grid (on beats or deliberate syncopations); accidental drift by a few frames feels imprecise.
 - Using a track you were given: find its BPM (it is often in the file name or metadata; otherwise
   count beats over 30 seconds) and where its first downbeat is, in seconds, then play it from
-  there on a bar line, `Sound.play(track, { trimStart: "0.42 seconds" })`.
+  there on a bar line, `Sound.play(track, { from: "0.42 seconds" })`.
 - Shot lengths in bars also make the edit legible as a list: you can see a 2-bar shot is a
   punch and an 8-bar one is a scene that has to earn it.
 

@@ -8,11 +8,13 @@ import * as Result from "effect/Result"
 import * as Schema from "effect/Schema"
 import type * as Scope from "effect/Scope"
 import type * as Types from "effect/Types"
+import type { PlayRange } from "./footage.ts"
 import { resample } from "./internal/dsp/resample.ts"
 import { passOf } from "./internal/film-sound.ts"
 import * as Files from "./internal/files.ts"
-import * as Clips from "./internal/footage-clip.ts"
 import * as Listening from "./internal/listening.ts"
+import { rangeOf, rateOf, type Range, type ExactOptions } from "./internal/play-range.ts"
+import * as Span from "./internal/span.ts"
 import * as Timeline from "./internal/timeline.ts"
 import * as Moment from "./moment.ts"
 import * as Assets from "./render/assets.ts"
@@ -292,56 +294,17 @@ const problemOf = (sound: Sound): string | undefined => {
   return undefined
 }
 
-/** Where a point is inside a sound, from its start, when it has it. */
-const offsetOf = (
-  sound: Sound,
-  length: Duration.Duration,
-  point: string | undefined,
-): Duration.Duration | undefined => {
-  if (point === undefined || point === "start") return Duration.zero
-  if (point === "end") return length
-  const at = sound.points.get(point)
-  return at === undefined ? undefined : Duration.min(at, length)
-}
-
-// A point the sound has, or the operation fails, naming the ones it has.
-const pointOf = (
-  sound: Sound,
-  length: Duration.Duration,
-  point: string | undefined,
-): Effect.Effect<Duration.Duration, Timeline.InvalidValueError> => {
-  const at = offsetOf(sound, length, point)
-  return at === undefined ? Timeline.refuse("sound", noPoint(sound, point)) : Effect.succeed(at)
-}
-
 const noPoint = (sound: Sound, point: string | undefined) => {
   const named = [...sound.points.keys()].map((name) => `"${name}"`)
   return `"${sound.name}" has no point "${point}": play it on its "start" or "end"${named.length === 0 ? "" : `, or on ${named.join(", ")}`}`
 }
 
-// How much of a sound's start a play cuts: from none up to its length, not all of it.
-const trimOf = (
-  sound: Sound,
-  length: Duration.Duration,
-  trimStart: Duration.Input | undefined,
-): Effect.Effect<Duration.Duration, Timeline.InvalidValueError> => {
-  if (trimStart === undefined) return Effect.succeed(Duration.zero)
-  const trim = Duration.fromInput(trimStart)
-  if (Option.isSome(trim) && Duration.isGreaterThanOrEqualTo(trim.value, Duration.zero)) {
-    if (Duration.isLessThan(trim.value, length)) return Effect.succeed(trim.value)
-  }
-  return Timeline.refuse(
-    "sound",
-    `"${sound.name}" is played with a trimStart of ${String(trimStart)}: a trim is from none up to less than its length, ${Duration.format(length)}`,
-  )
-}
-
 // A span from now, when it's one: an offset past forever, or not a Duration at all, fails.
 const offsetFrom = (
   sound: Sound,
-  offset: Duration.Input,
+  offset: Moment.Span,
 ): Effect.Effect<Duration.Duration, Timeline.InvalidValueError> => {
-  const span = Duration.fromInput(offset)
+  const span = Span.parse(offset)
   return Option.isSome(span) && Duration.isFinite(span.value)
     ? Effect.succeed(span.value)
     : Timeline.refuse(
@@ -367,7 +330,7 @@ const offsetFrom = (
  * export const drop = Film.shot(
  *   Black,
  *   Effect.gen(function* () {
- *     const track = yield* Sound.play(swell, { trimStart: "1 second" })
+ *     const track = yield* Sound.play(swell, { from: "1 second" })
  *     // A cue stops the swell at 2 s, before its drop: the shot ends there, not at 3 s.
  *     yield* Effect.forkScoped(Effect.andThen(Effect.sleep("2 seconds"), track.stop))
  *     yield* track.heard("drop")
@@ -397,13 +360,13 @@ export interface Playing<P extends string> {
   readonly ended: Effect.Effect<Moment.Moment, never, Timeline.Timeline>
   /**
    * Waits for a point to be heard and returns its moment, or `Option.none()` as soon as it won't be:
-   * cut off by `trimStart`, placed before the film starts, as `sync` can place it, or stopped
+   * outside the selected range, placed before the film starts, as `sync` can place it, or stopped
    * before it, while waiting or before. A point already heard
    * returns at once.
    */
   readonly heard: (point: Point<P>) => Effect.Effect<Option.Option<Moment.Moment>, never, Timeline.Timeline>
   /**
-   * Where the sound's own onsets are placed in the film, from where it's heard from on, heard or not,
+   * Where the sound's own onsets are placed in the film, within the selected range, including its start and excluding its end,
    * as `at` places its points: found in the sound itself, so a stop doesn't take one away and nothing
    * else the film plays adds one. `hz` hears only those frequencies as the film plays them, at the
    * placement's `rate`, as `Mix.listen`'s `hz` does: a kick is 30 to 150 Hz. They're found before
@@ -416,8 +379,9 @@ export interface Playing<P extends string> {
 }
 
 /**
- * Where a sound is placed: which of its points lines up with now, `sync`, how far off, `offset`, how
- * much of its start isn't heard, `trimStart`, how fast it plays, `rate`, the role it goes out as,
+ * Which part of a sound plays, as in `Footage.play`: `from` and `to` in the sound, or `length` in
+ * the film, at `rate`. The selected part has its own `"start"` and `"end"`. Choose which point
+ * lines up with now, `sync`, how far off, `offset`, and the role it goes out as,
  * `role`, or the group it goes `through`, and its place in the mix: `gain`, `pan`, `fadeIn`, `fadeOut` and `filters`. Its `gain` and
  * its `pan` may move, as points counted from where it's heard from, each at a Duration or at one of
  * its points by name, `"start"`, `"end"` or one it names, so a longer sound or another rate keeps
@@ -437,26 +401,14 @@ export interface Playing<P extends string> {
  *
  * @category models
  */
-export type PlayOptions<P extends string> = Timeline.PlacementOptions<Point<P>> & Timeline.Route & PlayPlace<P>
-
-/** Where a sound plays and how fast: `PlayOptions` past its place in the mix. */
-interface PlayPlace<P extends string> {
-  /** The point that plays now: the sound's start by default, its end, or one it names. */
-  readonly sync?: Point<P> | undefined
-  /** From now; negative is before, as a sound that leads into a cut. */
-  readonly offset?: Duration.Input | undefined
-  /**
-   * How much of its start isn't heard, as a song played from its chorus: it's heard from there,
-   * which is its `start` now, and its other points stay where they are in it. None by default.
-   */
-  readonly trimStart?: Duration.Input | undefined
-  /**
-   * How many of its seconds it plays a film second, from 0.1 to 10: 2 twice as fast and an octave
-   * higher, as a tape's. `trimStart` and its points count in its own time, its envelopes and fades
-   * in the film's; an envelope's point at one of its points by name is where that point plays.
-   */
-  readonly rate?: number | undefined
-}
+export type PlayOptions<P extends string> = PlayRange &
+  Timeline.PlacementOptions<Point<P>> &
+  Timeline.Route & {
+    /** The point that plays now: the clip's start by default, its end, or a named point within it. */
+    readonly sync?: Point<P> | undefined
+    /** From now, negative for a sound that leads into a cut. */
+    readonly offset?: Moment.Span | undefined
+  }
 
 // Each decoded file's sound, made once: a film finds one sound under its name however often it's
 // played. Kept as naming any point, so it's the sound of whichever points its file names.
@@ -524,6 +476,10 @@ const decodedSound = (decoded: Assets.DecodedSound): Sound<string> => {
  * shot if it gets there. What it returns says where it is in the film, so the timeline can wait for
  * one of its points: `yield* Film.until(track.at("drop"))`.
  *
+ * The selected start and end can both anchor `sync` and envelope points, including a named
+ * point exactly at the out point. A point there can align the next cut, though `heard` returns
+ * `None` for it. No sample at the out point plays.
+ *
  * Pass an `Assets.sound` directly. The film decodes it on first use.
  *
  * A gain, a point, a trim or a filter a film can't keep, or conflicting files with the same name,
@@ -531,9 +487,13 @@ const decodedSound = (decoded: Assets.DecodedSound): Sound<string> => {
  *
  * @category playing
  */
-export function play<P extends string, S extends Sound<P> | Assets.SoundFile<P>>(
+export function play<
+  P extends string,
+  S extends Sound<P> | Assets.SoundFile<P>,
+  const O extends ExactOptions<PlayOptions<NoInfer<P>>, O>,
+>(
   sound: S & (Sound<P> | Assets.SoundFile<P>),
-  options?: PlayOptions<NoInfer<P>>,
+  options?: O,
 ): Effect.Effect<
   Playing<P>,
   Timeline.InvalidValueError,
@@ -549,79 +509,57 @@ export function play<P extends string>(
     : Effect.flatMap(fileSound(sound), (made) => playSound(made, options))
 }
 
-/** A rate a sound plays at, when it's one, as a clip of footage's. */
-const rateOf = (sound: Sound, rate: number | undefined): Effect.Effect<number, Timeline.InvalidValueError> =>
-  rate === undefined
-    ? Effect.succeed(1)
-    : Number.isFinite(rate) && rate >= Clips.rates.minimum && rate <= Clips.rates.maximum
-      ? Effect.succeed(rate)
-      : Timeline.refuse(
-          "sound",
-          `"${sound.name}" plays at a rate of ${rate}: a rate is from ${Clips.rates.minimum} to ${Clips.rates.maximum}, 1 as it is and 2 twice as fast`,
-        )
-
 const playSound = Effect.fnUntraced(function* <P extends string>(sound: Sound<P>, options: PlayOptions<P>) {
   const recorder = yield* Timeline.Timeline
   const length = yield* lengthOf(sound)
-  const trim = yield* trimOf(sound, length, options.trimStart)
-  // Where its synced point is: its start is where it's heard from.
-  const synced =
-    options.sync === undefined || options.sync === "start" ? trim : yield* pointOf(sound, length, options.sync)
-  if (Duration.isLessThan(synced, trim)) {
-    return yield* Timeline.refuse(
-      "sound",
-      `"${sound.name}" plays on "${options.sync}", ${Duration.format(synced)} into it, which its trimStart of ${Duration.format(trim)} cuts`,
-    )
-  }
-  const offset = options.offset === undefined ? Duration.zero : yield* offsetFrom(sound, options.offset)
-  const rate = yield* rateOf(sound, options.rate)
-  // Its own time in the film's: played faster, each of its seconds takes less of the film.
-  const inFilm = (duration: Duration.Duration) => Duration.seconds(Duration.toSeconds(duration) / rate)
-  // Its points, where an envelope may name them: in the film, from where it's heard.
-  const named = new Map<string, Duration.Duration | string>([
-    ["start", Duration.zero],
-    ["end", inFilm(Duration.subtract(length, trim))],
-  ])
+  const range = yield* rangeOf("sound", `"${sound.name}"`, Duration.toSeconds(length), options)
+  const { from, to, rate } = range
+  // Sync and envelopes use the same points, relative to the selected start in film time.
+  const named = range.points
   for (const [point, at] of sound.points) {
-    const into = Duration.min(at, length)
+    const time = Duration.toSeconds(at)
     named.set(
       point,
-      Duration.isLessThan(into, trim)
-        ? `${Duration.format(into)} into it, which its trimStart of ${Duration.format(trim)} cuts`
-        : inFilm(Duration.subtract(into, trim)),
+      time < from || time > to
+        ? `${Duration.format(at)} into it, outside the selected range from ${Duration.format(Duration.seconds(from))} to ${Duration.format(Duration.seconds(to))}`
+        : range.at(time),
     )
   }
+  const synced = named.get(options.sync ?? "start")
+  if (synced === undefined) return yield* Timeline.refuse("sound", noPoint(sound, options.sync))
+  if (typeof synced === "string") {
+    return yield* Timeline.refuse("sound", `"${sound.name}" plays on "${options.sync}", ${synced}`)
+  }
+  const offset = options.offset === undefined ? Duration.zero : yield* offsetFrom(sound, options.offset)
   const placement = yield* Timeline.placementOf(`"${sound.name}" plays`, `"${sound.name}"`, options, named)
   const route = yield* Timeline.routeOf(`"${sound.name}" plays`, options, sound.role)
   Timeline.registerSound(recorder, sound)
   const here = yield* Timeline.now
-  // Where the sound's own start falls, heard or not.
-  const zero = Moment.subtract(Moment.add(here, offset), inFilm(synced))
-  const start = Moment.add(zero, inFilm(trim))
-  const end = Moment.add(zero, inFilm(length))
+  const start = Moment.subtract(Moment.add(here, offset), synced)
+  const end = Moment.add(start, range.length)
   const record: Timeline.OpenSound = {
     sound: sound.name,
     ...route,
     start,
     end,
-    from: trim,
+    from: Duration.seconds(from),
     ...placement,
     loop: false,
     ...(rate === 1 ? {} : { rate }),
   }
   recorder.sounds.push(record)
-  // A point's start is where it's heard from. A point its type names that the sound lacks, as a
-  // sound whose points came from a record can, makes the film invalid: the layout fails with it.
+  // A point outside the cut still has a position. A point promised by a record may be missing.
   const where = yield* Timeline.here
-  const into = (point: string) => {
-    if (point === "start") return trim
-    const found = offsetOf(sound, length, point)
-    if (found === undefined && recorder.invalid === undefined) {
-      recorder.invalid = new Timeline.InvalidValueError({ what: "sound", detail: noPoint(sound, point), ...where })
+  const at = (point: Point<P>) => {
+    if (point === "start") return start
+    if (point === "end") return end
+    const found = sound.points.get(point)
+    if (found === undefined) {
+      recorder.invalid ??= new Timeline.InvalidValueError({ what: "sound", detail: noPoint(sound, point), ...where })
+      return start
     }
-    return found ?? Duration.zero
+    return Moment.add(start, range.at(Duration.toSeconds(found)))
   }
-  const at = (point: Point<P>) => Moment.add(zero, inFilm(into(point)))
   // Completed by `stop`, which may come from any fiber: what waits on the sound wakes there.
   const stopped = yield* Deferred.make<void>()
   const endsAt = () => record.end ?? end
@@ -643,13 +581,15 @@ const playSound = Effect.fnUntraced(function* <P extends string>(sound: Sound<P>
     ended: Effect.map(untilOrStopped(end), endsAt),
     heard: (point) => {
       const moment = at(point)
-      // Before its start, or before the film's, which the soundtrack begins at: never heard.
-      if (Moment.isLessThan(moment, start) || moment.flicks < 0) return Effect.succeedNone
+      // Outside the clip or before the film begins, the point can never be heard.
+      if (Moment.isLessThan(moment, start) || moment.flicks < 0 || !Moment.isLessThan(moment, end)) {
+        return Effect.succeedNone
+      }
       return Effect.map(untilOrStopped(moment), () =>
         Moment.isLessThan(moment, endsAt()) ? Option.some(moment) : Option.none(),
       )
     },
-    onsets: (options = {}) => onsetsPlaced(sound, options.hz, { zero, trim, rate, inFilm }),
+    onsets: (options = {}) => onsetsPlaced(sound, options.hz, start, range),
   }
   Timeline.registerListenable(playing, { _tag: "Sound", recorder, record })
   return playing
@@ -662,15 +602,11 @@ const ownOnsets = new WeakMap<Sound, Map<string, ReadonlyArray<number>>>()
 const onsetsPlaced = Effect.fnUntraced(function* (
   sound: Sound,
   hz: Listening.Hz | undefined,
-  placed: {
-    readonly zero: Moment.Moment
-    readonly trim: Duration.Duration
-    readonly rate: number
-    readonly inFilm: (duration: Duration.Duration) => Duration.Duration
-  },
+  start: Moment.Moment,
+  clip: Range,
 ) {
   const range = hz === undefined ? Listening.audible : yield* Timeline.hzOf("sound", hz)
-  const { rate } = placed
+  const { rate } = clip
   const key = `${rate} ${range.from}-${range.to}`
   const known = ownOnsets.get(sound) ?? new Map<string, ReadonlyArray<number>>()
   ownOnsets.set(sound, known)
@@ -684,10 +620,9 @@ const onsetsPlaced = Effect.fnUntraced(function* (
     seconds = Listening.onsetsOf(Listening.bandOf(atRate, range), range).map((second) => second * rate)
     known.set(key, seconds)
   }
-  const from = Duration.toSeconds(placed.trim)
   return seconds
-    .filter((second) => second >= from)
-    .map((second) => Moment.add(placed.zero, placed.inFilm(Duration.seconds(second))))
+    .filter((second) => second >= clip.from && second < clip.to)
+    .map((second) => Moment.add(start, clip.at(second)))
 })
 
 /**
@@ -737,9 +672,9 @@ export type LoopOptions = Timeline.PlacementOptions<"start"> &
  *
  * @category playing
  */
-export function loop<S extends Sound | Assets.SoundFile>(
+export function loop<S extends Sound | Assets.SoundFile, const O extends ExactOptions<LoopOptions, O>>(
   sound: S,
-  options?: LoopOptions,
+  options?: O,
 ): Effect.Effect<
   Looping,
   Timeline.InvalidValueError,
@@ -757,7 +692,10 @@ export function loop(
 const loopSound = Effect.fnUntraced(function* (sound: Sound, options: LoopOptions) {
   const recorder = yield* Timeline.Timeline
   yield* lengthOf(sound)
-  const rate = yield* rateOf(sound, options.rate)
+  if ("from" in options || "to" in options || "length" in options || "trimStart" in options) {
+    return yield* Timeline.refuse("sound", `"${sound.name}" loops the whole sound: use Sound.play to select a range`)
+  }
+  const rate = yield* rateOf("sound", `"${sound.name}"`, options.rate)
   // Its points may name its start; it has no end until its Scope closes, and its own points repeat.
   const placement = yield* Timeline.placementOf(
     `"${sound.name}" loops`,
