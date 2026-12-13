@@ -1,4 +1,4 @@
-//! Shadow maps: the depth of what casts shadows, seen from the sun and from each spot that casts
+//! Shadow maps: the depth of what casts shadows, seen from the sun and from each lamp that casts
 //! them.
 
 use napi::bindgen_prelude::Result;
@@ -6,7 +6,6 @@ use wgpu::util::DeviceExt;
 
 use super::program::Sources;
 use super::scene::{SKIN, Scene, buffers};
-use super::uniform;
 use crate::failure;
 use crate::gpu::{DEPTH, Layouts};
 use crate::layout::{instance_attributes, vertex_attributes};
@@ -57,28 +56,25 @@ impl Shadow {
         Shadow { pipeline }
     }
 
-    /// Casts the scene's shadow maps into `targets`: the sun's, and each shadowed spot's in its layer.
+    /// Casts the scene's shadow maps into `targets`: the sun's, and one layer per shadowed lamp.
     pub(super) fn run(&self, scene: &Scene, encoder: &mut wgpu::CommandEncoder, targets: &Targets) -> Result<()> {
         if let Some(shadow) = scene.world.shadow.as_ref() {
-            self.cast(scene, encoder, &shadow.view_proj, &targets.sun)?;
+            self.cast(scene, encoder, std::slice::from_ref(&shadow.view_proj), &targets.sun)?;
         }
-        for (layer, matrix) in uniform::shadowed_spots(scene.world).iter().enumerate() {
-            let target = targets.spot_layers.get(layer).ok_or_else(|| failure("no spot shadow layer"))?;
-            self.cast(scene, encoder, matrix, target)?;
+        for (layer, lamp) in scene.world.lights.iter().filter(|lamp| !lamp.shadow.is_empty()).enumerate() {
+            if lamp.shadow.len() != if lamp.spot { 1 } else { 6 } {
+                return Err(failure("a spot needs one shadow view and a point light needs six"));
+            }
+            let target = targets.lamp_layers.get(layer).ok_or_else(|| failure("no lamp shadow layer"))?;
+            self.cast(scene, encoder, &lamp.shadow, target)?;
         }
         Ok(())
     }
 
-    /// Draws the depth of the scene's casters seen through `view_proj` into `target`, bent by the
+    /// Draws the depth of the scene's casters seen through `views` into `target`, bent by the
     /// joints of their skins.
-    fn cast(&self, scene: &Scene, encoder: &mut wgpu::CommandEncoder, view_proj: &Matrix, target: &wgpu::TextureView) -> Result<()> {
+    fn cast(&self, scene: &Scene, encoder: &mut wgpu::CommandEncoder, views: &[Matrix], target: &wgpu::TextureView) -> Result<()> {
         let gpu = scene.gpu;
-        let uniform = gpu.device.create_buffer_init(&wgpu::util::BufferInitDescriptor { label: Some("cast"), contents: bytemuck::cast_slice(view_proj), usage: wgpu::BufferUsages::UNIFORM });
-        let group = gpu.device.create_bind_group(&wgpu::BindGroupDescriptor {
-            label: Some("cast"),
-            layout: &gpu.layouts.cast,
-            entries: &[wgpu::BindGroupEntry { binding: 0, resource: uniform.as_entire_binding() }, wgpu::BindGroupEntry { binding: 1, resource: scene.palette.as_entire_binding() }],
-        });
         let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
             label: Some("shadow"),
             color_attachments: &[],
@@ -91,7 +87,23 @@ impl Shadow {
             occlusion_query_set: None,
             multiview_mask: None,
         });
-        pass.set_bind_group(0, &group, &[]);
-        scene.draw(&mut pass, &scene.casters, None, |_, shader| shader.map_or(&self.pipeline, |s| &s.shadow.pipeline))
+        // A point light shares one layer across six square viewports in a 3 by 2 grid.
+        let side = target.texture().width() / 3;
+        for (face, view_proj) in views.iter().enumerate() {
+            if views.len() == 6 {
+                let (x, y) = (face as u32 % 3 * side, face as u32 / 3 * side);
+                pass.set_scissor_rect(x, y, side, side);
+                pass.set_viewport(x as f32, y as f32, side as f32, side as f32, 0.0, 1.0);
+            }
+            let uniform = gpu.device.create_buffer_init(&wgpu::util::BufferInitDescriptor { label: Some("cast"), contents: bytemuck::cast_slice(view_proj), usage: wgpu::BufferUsages::UNIFORM });
+            let group = gpu.device.create_bind_group(&wgpu::BindGroupDescriptor {
+                label: Some("cast"),
+                layout: &gpu.layouts.cast,
+                entries: &[wgpu::BindGroupEntry { binding: 0, resource: uniform.as_entire_binding() }, wgpu::BindGroupEntry { binding: 1, resource: scene.palette.as_entire_binding() }],
+            });
+            pass.set_bind_group(0, &group, &[]);
+            scene.draw(&mut pass, &scene.casters, None, |_, shader| shader.map_or(&self.pipeline, |s| &s.shadow.pipeline))?;
+        }
+        Ok(())
     }
 }

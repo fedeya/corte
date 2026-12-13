@@ -102,7 +102,7 @@ pub(crate) struct Lamp {
     pub(crate) range: f32,
     pub(crate) cos_outer: f32,
     pub(crate) cos_inner: f32,
-    pub(crate) shadow: Option<Matrix>,
+    pub(crate) shadow: Vec<Matrix>,
     /// How much of its light a fog that scatters shows: 1 as much as the fog's own strength.
     pub(crate) scatter: f32,
 }

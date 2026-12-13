@@ -57,7 +57,7 @@ struct Frame {
   shadow_depth: f32,
   // How many lights, and how many of them cast shadows.
   lights: f32,
-  shadowed_spots: f32,
+  shadowed_lamps: f32,
   // Pixels past the picture on each axis of the widened frame.
   occlusion_margin: vec2<f32>,
   // Occlusion: radius, strength, 1 when on.

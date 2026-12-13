@@ -300,6 +300,11 @@ export const PointLight = Schema.Struct({
   intensity: Schema.optionalKey(NonNegative),
   /** How far it reaches, fading to nothing there. */
   range: Positive,
+  /**
+   * Cast shadows in all directions on surfaces and in scattering fog. Off by default.
+   * A point light draws casters from six directions, a spot from just one.
+   */
+  shadow: Schema.optionalKey(Schema.Boolean),
   ...scatter,
 })
 
@@ -429,7 +434,7 @@ const LampNodes = Schema.Struct({
  * Give it a `scatter` and the light of the lamps and the sun shows in it, as it does in real fog:
  * a lamp's beam, the sun's shafts between trees, headlights in rain, a projector's cone in a
  * cinema, with the lamp itself in the frame or out of it. Each light lights the fog it crosses as
- * it lights things. What casts shadows from a light (a spot's `shadow`, the sun's) shadows the
+ * it lights things. What casts shadows from a point light, a spot or the sun shadows the
  * fog behind it too, and what's between the camera and the light hides the part behind it. The
  * fog is as thick there as it fades things there, so the air nearer the camera than `near` is
  * clear and shows no light: keep `near` short of the beams.

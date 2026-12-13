@@ -181,7 +181,7 @@ impl Passes {
 
 /// A pass of an exposure. What an exposure draws is a list of these, which `run` plays in order.
 enum Step<'a> {
-    /// Shadow maps, from the sun and from each spot that casts shadows: depth only.
+    /// Shadow maps, from the sun and from each lamp that casts shadows: depth only.
     Shadows,
     /// How much of the light from all round reaches each pixel, for the solid things to be lit with.
     Occlusion,
@@ -251,7 +251,7 @@ fn steps<'a>(scene: &'a Scene, targets: &'a Targets, first: bool, exposures: u32
     // leaves to it. Otherwise the image is composited and outlined a pixel at a time.
     let clear_samples = targets.clear.as_ref().filter(|_| clears);
     let mut steps = Vec::with_capacity(10);
-    if world.shadow.is_some() || world.lights.iter().any(|lamp| lamp.shadow.is_some()) {
+    if world.shadow.is_some() || world.lights.iter().any(|lamp| !lamp.shadow.is_empty()) {
         steps.push(Step::Shadows);
     }
     if world.occlusion.is_some() {
@@ -375,14 +375,17 @@ impl Stage {
         // Smooth edges, from `MSAA` samples a pixel, or hard ones.
         let samples = if exposures.first().is_some_and(|exposure| exposure.world.antialias) { MSAA } else { 1 };
         let shadow = exposures.iter().filter_map(|exposure| exposure.world.shadow.as_ref().map(|shadow| shadow.size)).max().unwrap_or(1);
-        let spots = exposures
+        let lamp_maps = exposures
             .iter()
-            .map(|exposure| exposure.world.lights.iter().filter(|lamp| lamp.shadow.is_some()).count() as u32)
+            .map(|exposure| exposure.world.lights.iter().filter(|lamp| !lamp.shadow.is_empty()).count() as u32)
             .max()
             .unwrap_or(0);
+        if lamp_maps > device.limits().max_texture_array_layers {
+            return Err(failure(format!("Too many shadow maps for this GPU ({lamp_maps}). Turn off shadow on some lamps")));
+        }
         let occlusion = exposures.iter().any(|exposure| exposure.world.occlusion.is_some()).then(|| LayerSize::new(width, height, limit));
         let scatter = exposures.iter().any(|exposure| exposure.world.scatters());
-        let mut size = Size { width, height, samples, shadow, spots, views: 0, depths: 0, occlusion, scatter };
+        let mut size = Size { width, height, samples, shadow, lamp_maps, views: 0, depths: 0, occlusion, scatter };
         for exposure in exposures {
             let (mut views, mut depths) = (0, 0);
             for output in exposure.world.passes.iter().flat_map(|pass| &pass.outputs) {

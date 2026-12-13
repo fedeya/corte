@@ -250,7 +250,7 @@ laid_out! {
         shadow_size: f32,
         shadow_depth: f32,
         lights: f32,
-        shadowed_spots: f32,
+        shadowed_lamps: f32,
         occlusion_margin: [f32; 2],
         occlusion_radius: f32,
         occlusion_strength: f32,
@@ -327,7 +327,8 @@ laid_out! {
         directional: f32,
         photometric: f32,
         scatter: f32,
-        _scatter: [f32; 3],
+        first_view: f32,
+        _scatter: [f32; 2],
     }
 }
 

@@ -246,7 +246,7 @@ pub(super) struct Scene<'a> {
     clouds: Vec<(i32, wgpu::BindGroup)>,
     pub(super) palette: wgpu::Buffer,
     lights: wgpu::Buffer,
-    spot_matrices: wgpu::Buffer,
+    lamp_matrices: wgpu::Buffer,
     /// What casts shadows, what's solid, and what's clear, back to front.
     pub(super) casters: Instances,
     pub(super) solids: Instances,
@@ -282,7 +282,7 @@ impl<'a> Scene<'a> {
                 clouds.push((column, crate::store::cloud_group(gpu, columns.get(column as u32)?)));
             }
         }
-        let spot_matrices: Vec<f32> = uniform::shadowed_spots(world).iter().flat_map(|matrix| matrix.iter().copied()).collect();
+        let lamp_matrices: Vec<f32> = world.lights.iter().flat_map(|lamp| lamp.shadow.iter().flatten().copied()).collect();
         Ok(Scene {
             gpu,
             world,
@@ -294,7 +294,7 @@ impl<'a> Scene<'a> {
             clouds,
             palette: storage(device, "palette", bytemuck::cast_slice(&exposure.palette), 64),
             lights: storage(device, "lights", bytemuck::cast_slice(&uniform::lamps(world)), std::mem::size_of::<LampUniform>()),
-            spot_matrices: storage(device, "spot matrices", bytemuck::cast_slice(&spot_matrices), 64),
+            lamp_matrices: storage(device, "lamp matrices", bytemuck::cast_slice(&lamp_matrices), 64),
             casters: Instances::new(gpu, instances, |flags| flags & CASTS_SHADOW != 0, false),
             solids: Instances::new(gpu, instances, |flags| flags & CLEAR == 0, false),
             clears: Instances::new(gpu, instances, |flags| flags & CLEAR != 0, true),
@@ -325,8 +325,8 @@ impl<'a> Scene<'a> {
             wgpu::BindGroupEntry { binding: 1, resource: wgpu::BindingResource::TextureView(&shadows.sun) },
             wgpu::BindGroupEntry { binding: 2, resource: wgpu::BindingResource::Sampler(&gpu.shadow_sampler) },
             wgpu::BindGroupEntry { binding: 3, resource: self.lights.as_entire_binding() },
-            wgpu::BindGroupEntry { binding: 4, resource: wgpu::BindingResource::TextureView(&shadows.spots) },
-            wgpu::BindGroupEntry { binding: 5, resource: self.spot_matrices.as_entire_binding() },
+            wgpu::BindGroupEntry { binding: 4, resource: wgpu::BindingResource::TextureView(&shadows.lamp_maps) },
+            wgpu::BindGroupEntry { binding: 5, resource: self.lamp_matrices.as_entire_binding() },
             wgpu::BindGroupEntry { binding: 6, resource: self.palette.as_entire_binding() },
         ];
         entries.extend(sky_lighting(self.sky.bindings(FRAME_SKY, &gpu.sky_sampler)));

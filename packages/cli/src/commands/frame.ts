@@ -82,7 +82,7 @@ export const frame = Command.make(
       const importedLights = layout.flatMap(({ node, importedLights }) =>
         (importedLights ?? []).map(({ at, ...lamp }) => ({ node: `${node}.${at}`, ...lamp })),
       )
-      // Each light the fog shows, and whether what's in its way shadows the fog.
+      const lights = layout.flatMap(({ node, lights }) => (lights ?? []).map((lamp) => ({ node, ...lamp })))
       const scattering = layout.flatMap(({ node, scattering }) =>
         scattering === undefined ? [] : [{ node, ...scattering }],
       )
@@ -101,16 +101,30 @@ export const frame = Command.make(
                     ? "kept out of the fog"
                     : shadowed
                       ? "shadowed in the fog"
-                      : kind === "spot"
+                      : kind === "spot" || kind === "point"
                         ? "lights the fog through things: give it shadow: true to have them block it"
                         : kind === "sun"
                           ? "lights the fog through things: give the light a shadow to have them block it"
-                          : "lights the fog through things: only spots and the sun cast shadows in it",
+                          : "imported lights shine through objects in the fog",
                 ].join(" · "),
               ),
             ],
       )
       const studio = [
+        ...layout.flatMap(({ node, lights, scattering }) =>
+          scattering
+            ? []
+            : (lights ?? [])
+                .filter(({ kind }) => kind !== "imported")
+                .map(({ kind, position, shadowed }) =>
+                  [
+                    node,
+                    kind,
+                    ...(position ? [`[${position.join(", ")}]`] : []),
+                    shadowed ? "shadows on" : "shadows off",
+                  ].join(" · "),
+                ),
+        ),
         ...importedCameras.map(
           ({ node, name, position, projection }) =>
             `${node} · camera ${name} · ${projection.kind} · [${position.join(", ")}]`,
@@ -180,6 +194,7 @@ export const frame = Command.make(
           ...(animations.length === 0 ? {} : { animations }),
           ...(importedCameras.length ? { importedCameras } : {}),
           ...(importedLights.length ? { importedLights } : {}),
+          ...(lights.length ? { lights } : {}),
           ...(scattering.length ? { fog: scattering } : {}),
           ...(optics.length ? { optics } : {}),
           ...(shaders.length ? { shaders } : {}),

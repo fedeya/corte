@@ -111,8 +111,8 @@ export interface ShadowCatcher {
 }
 
 /**
- * Show only the shadows falling on this surface. Turn on shadows for the sun or
- * a spotlight. Ambient light and other lamps soften the darkness of the shadow.
+ * Show only the shadows falling on this surface. Turn on shadows for the sun,
+ * a point light or a spotlight. Ambient light and other lamps soften the darkness of the shadow.
  * This replaces the shader, enables lighting and leaves the mesh's opacity in effect.
  * The surface casts no shadow of its own unless you call `.shadow(true)`.
  *

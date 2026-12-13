@@ -23,7 +23,7 @@ pub(crate) const DEPTH: wgpu::TextureFormat = wgpu::TextureFormat::Depth32Float;
 pub(crate) const LAYER_DEPTHS: wgpu::TextureFormat = wgpu::TextureFormat::Rg32Float;
 pub(crate) const SINGLE: wgpu::TextureFormat = wgpu::TextureFormat::R16Float;
 pub(crate) const OUT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba8Unorm;
-pub(crate) const SPOT_SIZE: u32 = 2048;
+pub(crate) const LAMP_SIZE: u32 = 2048;
 /// Where the sky's lighting bindings start in the frame group.
 pub(crate) const FRAME_SKY: u32 = 7;
 /// Where the frame binds how much light from all round reaches each pixel, for the solid things.

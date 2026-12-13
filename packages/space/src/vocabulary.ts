@@ -381,7 +381,9 @@ type Point = Omit<typeof Scene3D.PointLight.Type, "kind" | "position">
 type Spot = Omit<typeof Scene3D.SpotLight.Type, "kind" | "position" | "target">
 // A light becomes a child when all its properties are set, in either order.
 type Light<F, Missing extends keyof F = keyof F> = { key(value: string): Light<F, Missing> } & {
-  readonly [K in keyof F]: (value: F[K]) => Light<F, Exclude<Missing, K>>
+  readonly [K in keyof F]: (
+    value: K extends "style" ? (K extends Missing ? F[K] : Partial<F[K]>) : F[K],
+  ) => Light<F, Exclude<Missing, K>>
 } & ([Missing] extends [never] ? Entry<never, "node"> : unknown)
 
 export interface Tags {
@@ -848,7 +850,7 @@ export const vocabulary = (binding: WorldBindings): Vocabulary => {
     position(value: Space.Vec3) {
       return this.prop("position", value)
     }
-    style(value: Point) {
+    style(value: Partial<Point>) {
       return this.props(value)
     }
   }
@@ -859,7 +861,7 @@ export const vocabulary = (binding: WorldBindings): Vocabulary => {
     target(value: Target) {
       return this.prop("point", value)
     }
-    style(value: Spot) {
+    style(value: Partial<Spot>) {
       return this.props(value)
     }
   }

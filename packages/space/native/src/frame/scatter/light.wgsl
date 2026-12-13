@@ -104,20 +104,6 @@ fn cone(ray: Ray, lamp: Light, span: vec2f) -> vec2f {
   return inside;
 }
 
-// The share of a spot's light that reaches a point of the air, from its shadow map's layer.
-fn spot_reaches(layer: i32, point: vec3f) -> f32 {
-  let clip = spot_matrices[layer] * vec4f(point, 1.0);
-  if (clip.w <= 0.0) {
-    return 0.0;
-  }
-  let ndc = clip.xyz / clip.w;
-  let uv = vec2f(ndc.x * 0.5 + 0.5, 0.5 - ndc.y * 0.5);
-  if (any(uv < vec2f(0.0)) || any(uv > vec2f(1.0))) {
-    return 0.0;
-  }
-  return textureSampleCompareLevel(spot_maps, shadow_sampler, uv, layer, ndc.z - 0.0004);
-}
-
 // The share of the sun's light that reaches a point of the air, from its shadow map.
 fn sun_reaches(point: vec3f) -> f32 {
   let clip = frame.sun_view_proj * vec4f(point, 1.0);
@@ -153,7 +139,10 @@ fn along(ray: Ray, span: vec2f, index: u32, sun: bool, offset: f32) -> vec3f {
       travel = -lit.xyz;
       reaching = lamp.color * lit.w * lamp.scatter;
       if (lamp.layer >= 0.0 && lit.w > 0.0) {
-        reaching *= spot_reaches(i32(lamp.layer), point);
+        let at = lamp_shadow(lamp, point);
+        if (at.z >= 0.0) {
+          reaching *= textureSampleCompareLevel(lamp_maps, shadow_sampler, at.xy, i32(lamp.layer), at.z);
+        }
       }
     }
     light += reaching * (density(point) * step * phase(travel, ray.back));

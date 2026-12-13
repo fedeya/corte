@@ -964,7 +964,7 @@ Run `corte frame examples/features/Shaders.ts --at 8s --output wind.png --json` 
 
 ### Shadows over a photo or video
 
-Put the world over the footage and leave its background clear. Place a receiver where the photographed floor or wall would be. Turn on shadows for the sun or a spotlight. Only the shadow and the subject cover the footage, even as the camera or light moves.
+Put the world over the footage and leave its background clear. Place a receiver where the photographed floor or wall would be. Turn on shadows for the sun, a point light or a spotlight. Only the shadow and the subject cover the footage, even as the camera or light moves.
 
 ```ts
 import { Space } from "corte-video"
@@ -1107,13 +1107,15 @@ export const dusk = Space.tags.world.camera({ position: [0, 1, 6], projection: {
   rays: { strength: 0.5 },
 }).children(
   Space.tags.box,
-  Space.tags.pointLight.position([2.6, 0.8, 1.2]).style({ color: "#FF4FA8", intensity: 2.5, range: 4 }),
+  Space.tags.pointLight.position([2.6, 0.8, 1.2]).style({ color: "#FF4FA8", intensity: 2.5, range: 4, shadow: true }),
   Space.tags.spotLight.position([-3, 4, 2]).target({ world: [-1.6, 0, 0] })
     .style({ color: "#9FE8FF", intensity: 3, range: 9, angle: 35, shadow: true }),
 )
 ```
 
 The sun sits in the sky where the `light` comes from.
+
+A point light shines in every direction. Give it `shadow: true` to let a wall block the bulb on one side and a table block it below. A point light draws the casters six times, a spot once. Both default to shadows off. To reuse a lamp, set its color and range once, then call `lamp.style({ shadow: true })`. The original lamp keeps its settings. Use `shadow: false` to switch shadows off again. Check `lights` in `corte frame --json` for world positions and which lights cast shadows.
 
 ### Light in the fog
 
@@ -1151,7 +1153,7 @@ The fog is as thick as it fades things: none before `near`, whole by `far`, thin
 | `scatter.forward` | How much more light goes on ahead than aside, from 0 to 0.9: 0.2 by default. Higher, lamps facing the camera flare and beams seen across dim |
 | a lamp's or the light's `scatter` | Its share, 1 by default. 0 keeps a fill light, or the sun whose haze the fog's color already is, out of the air |
 
-What casts shadows from a light shadows the fog behind it: give a spot `shadow: true`, and the sun a `shadow`. A point lamp lights the fog through things. What stands between the camera and the beam hides the part behind it, and a clear thing veils it. Each frame is worked out from that frame alone, so a seek, a frame drawn alone and a frame drawn in sequence are the same.
+What casts shadows from a light shadows the fog behind it: give a point light or spot `shadow: true`, and the sun a `shadow`. Lights imported from glTF still shine through objects. What stands between the camera and the beam hides the part behind it, and a clear thing veils it. Each frame is worked out from that frame alone, so a seek, a frame drawn alone and a frame drawn in sequence are the same.
 
 `corte frame` lists the lights the fog shows under `fog`, with each one's share and whether it's shadowed in the fog, and says which light the fog through things. A frame takes about a millisecond more at 1080p with two shadowed spots in the fog, and nothing without a `scatter`.
 

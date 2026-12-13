@@ -59,7 +59,7 @@ interface Lamp {
   range: number
   cosOuter: number
   cosInner: number
-  shadow: Array<number> | null
+  shadow: Array<Array<number>>
   /** How much of its light a fog that scatters shows: 1 as much as the fog's own strength. */
   scatter: number
 }

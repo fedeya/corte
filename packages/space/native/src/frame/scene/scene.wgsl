@@ -22,6 +22,7 @@ struct Light {
   photometric: f32,
   // How much of its light a fog that scatters shows.
   scatter: f32,
+  first_view: f32,
 }
 
 @group(0) @binding(3) var<storage, read> lights: array<Light>;
@@ -57,8 +58,8 @@ fn lamp_light(lamp: Light, point: vec3<f32>) -> vec4<f32> {
   }
   return vec4<f32>(l, strength);
 }
-@group(0) @binding(4) var spot_maps: texture_depth_2d_array;
-@group(0) @binding(5) var<storage, read> spot_matrices: array<mat4x4<f32>>;
+@group(0) @binding(4) var lamp_maps: texture_depth_2d_array;
+@group(0) @binding(5) var<storage, read> lamp_matrices: array<mat4x4<f32>>;
 @group(0) @binding(6) var<storage, read> palette: array<mat4x4<f32>>;
 
 @group(1) @binding(0) var albedo_map: texture_2d<f32>;
@@ -267,23 +268,48 @@ fn sunlit(world: vec3<f32>, normal: vec3<f32>, lambert: f32, pixel: vec2<f32>) -
   return lit / 20.0;
 }
 
-// The share of a spot's light that reaches a point, from its shadow map's layer.
-fn spotlit(layer: i32, world: vec3<f32>, normal: vec3<f32>, pixel: vec2<f32>) -> f32 {
-  let clip = spot_matrices[layer] * vec4<f32>(world + normal * 0.02, 1.0);
-  if (clip.w <= 0.0) {
-    return 0.0;
-  }
+// The dominant axis selects one of the point light's six views, ordered as pointFaces.
+fn lamp_face(ray: vec3f) -> u32 {
+  let a = abs(ray);
+  if (a.x >= max(a.y, a.z)) { return select(1u, 0u, ray.x >= 0.0); }
+  if (a.y >= a.z) { return select(3u, 2u, ray.y >= 0.0); }
+  return select(5u, 4u, ray.z >= 0.0);
+}
+
+// Both fog and surfaces look up the same shadow. A spot takes the whole layer.
+// Each point face extends past its 90° edge so the filter stays inside its tile.
+fn lamp_shadow(lamp: Light, world: vec3f) -> vec3f {
+  let point = lamp.spot < 0.5;
+  let face = select(0u, lamp_face(world - lamp.position), point);
+  let projection = lamp_matrices[u32(lamp.first_view) + face];
+  let clip = projection * vec4f(world, 1.0);
+  if (clip.w <= 0.0) { return vec3f(0.0, 0.0, -1.0); }
   let ndc = clip.xyz / clip.w;
-  let uv = vec2<f32>(ndc.x * 0.5 + 0.5, 0.5 - ndc.y * 0.5);
-  if (any(uv < vec2<f32>(0.0)) || any(uv > vec2<f32>(1.0))) {
-    return 0.0;
+  let uv = ndc.xy * vec2f(0.5, -0.5) + 0.5;
+  if (point) {
+    let size = f32(textureDimensions(lamp_maps).x);
+    let tile = vec2f(f32(face % 3u), f32(face / 3u));
+    // A fixed bias in perspective depth would detach distant shadows. Scale
+    // the offset with the distance represented by one texel at this depth.
+    // On an axis-aligned face the depth coefficient is +/- far / (far - near).
+    let bias = 0.002 * (abs(projection[face / 2u].z) - ndc.z);
+    return vec3f((tile + uv) * (floor(size / 3.0) / size), ndc.z - bias);
   }
+  if (any(uv < vec2f(0.0)) || any(uv > vec2f(1.0))) { return vec3f(0.0, 0.0, -1.0); }
+  return vec3f(uv, ndc.z - 0.0004);
+}
+
+fn lamp_visibility(lamp: Light, world: vec3f, normal: vec3f, pixel: vec2f) -> f32 {
+  let size = f32(textureDimensions(lamp_maps).x);
+  let offset = select(4.0 * length(world - lamp.position) / floor(size / 3.0), 0.02, lamp.spot > 0.5);
+  let at = lamp_shadow(lamp, world + normal * offset);
+  if (at.z < 0.0) { return 1.0; }
   let angle = noise(pixel) * 6.2831853;
-  let turn = mat2x2<f32>(cos(angle), sin(angle), -sin(angle), cos(angle));
+  let turn = mat2x2f(vec2f(cos(angle), sin(angle)), vec2f(-sin(angle), cos(angle)));
   var lit = 0.0;
   for (var index = 0; index < 12; index++) {
-    let offset = turn * TAPS[index + 4] * 1.5 / 2048.0;
-    lit += textureSampleCompareLevel(spot_maps, shadow_sampler, uv + offset, layer, ndc.z - 0.0004);
+    let tap = turn * TAPS[index + 4] * 1.5 / size;
+    lit += textureSampleCompareLevel(lamp_maps, shadow_sampler, at.xy + tap, i32(lamp.layer), at.z);
   }
   return lit / 12.0;
 }
@@ -489,7 +515,7 @@ fn illuminate(in: Lit, front: bool, open: f32) -> Shaded {
     }
     incident += lamp.color * facing * strength;
     if (lamp.layer >= 0.0) {
-      let visibility = spotlit(i32(lamp.layer), in.world, surface, in.clip.xy);
+      let visibility = lamp_visibility(lamp, in.world, surface, in.clip.xy);
       blocked += lamp.color * facing * strength * (1.0 - visibility);
       strength *= visibility;
     }

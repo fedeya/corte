@@ -769,6 +769,31 @@ const basis = (forward: V.Vec) => {
   return { right, up: V.cross(right, forward) }
 }
 
+// +X, -X, +Y, -Y, +Z, -Z, in the order lamp_face selects in the shader.
+const pointFaces: ReadonlyArray<V.Vec> = [
+  [1, 0, 0],
+  [-1, 0, 0],
+  [0, 1, 0],
+  [0, -1, 0],
+  [0, 0, 1],
+  [0, 0, -1],
+]
+
+const lampView = (position: V.Vec, direction: V.Vec, scale: number, near: number, far: number) => {
+  const { right, up } = basis(direction)
+  return columns(
+    multiply(
+      [
+        [scale, 0, 0, 0],
+        [0, scale, 0, 0],
+        [0, 0, far / (far - near), (-far * near) / (far - near)],
+        [0, 0, 1, 0],
+      ],
+      looking(position, right, up, direction),
+    ),
+  )
+}
+
 // Space requests wgpu's default 256 MiB per vertex buffer. The native batches
 // omit the instance header, and split rows between opaque and clear buffers.
 const bufferRows = Math.floor(
@@ -1053,12 +1078,14 @@ const frameOf = (
       }
     }
   }
-  // Lamps: a spot's shadow map looks from it along its cone, a square as wide as the cone.
+  // Each lamp takes one shadow layer. A point light packs six overlapping views into it.
   const lights = (world.lights ?? []).map((lamp): WorldSettings["lights"][number] => {
     const [red, green, blue] = M.linear(lamp.color)
     const intensity = lamp.intensity ?? 1
     const color: V.Vec = [red * intensity, green * intensity, blue * intensity]
     if (lamp.kind === "point") {
+      // Scale down with small lamps, but keep nearby casters even at long ranges.
+      const near = Math.min(0.05, lamp.range / 4096)
       return {
         spot: false,
         directional: false,
@@ -1069,30 +1096,15 @@ const frameOf = (
         range: lamp.range,
         cosOuter: -1,
         cosInner: -1,
-        shadow: null,
+        // Leave a border around each 90° face for the shadow filter at the seams.
+        shadow: lamp.shadow ? pointFaces.map((face) => lampView(lamp.position, face, 0.99, near, lamp.range)) : [],
         scatter: lamp.scatter ?? 1,
       }
     }
     const direction = V.unit(V.subtract(lamp.target ?? [0, 0, 0], lamp.position))
     const half = (lamp.angle * Math.PI) / 360
     const softness = lamp.softness ?? 0.2
-    let matrix: ReadonlyArray<number> | null = null
-    if (lamp.shadow === true) {
-      const { right: r, up: u } = basis(direction)
-      const scale = 1 / Math.tan(Math.min(half * 1.05, Math.PI / 2 - 0.01))
-      const [n, f] = [0.05, lamp.range]
-      matrix = columns(
-        multiply(
-          [
-            [scale, 0, 0, 0],
-            [0, scale, 0, 0],
-            [0, 0, f / (f - n), (-f * n) / (f - n)],
-            [0, 0, 1, 0],
-          ],
-          looking(lamp.position, r, u, direction),
-        ),
-      )
-    }
+    const scale = 1 / Math.tan(Math.min(half * 1.05, Math.PI / 2 - 0.01))
     return {
       spot: true,
       directional: false,
@@ -1103,7 +1115,9 @@ const frameOf = (
       range: lamp.range,
       cosOuter: Math.cos(half),
       cosInner: Math.cos(half * (1 - softness)),
-      shadow: matrix,
+      shadow: lamp.shadow
+        ? [lampView(lamp.position, direction, scale, Math.min(0.05, lamp.range / 2), lamp.range)]
+        : [],
       scatter: lamp.scatter ?? 1,
     }
   })
@@ -1123,7 +1137,7 @@ const frameOf = (
         range: lamp.kind === "directional" ? 0 : (lamp.range ?? 0),
         cosOuter: lamp.kind === "spot" ? Math.cos((lamp.outer * Math.PI) / 180) : -1,
         cosInner: lamp.kind === "spot" ? Math.cos((lamp.inner * Math.PI) / 180) : -1,
-        shadow: null,
+        shadow: [],
         scatter: 1,
       })
     }
