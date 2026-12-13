@@ -1,4 +1,5 @@
 import type * as Effect from "effect/Effect"
+import * as Inspectable from "effect/Inspectable"
 import * as Predicate from "effect/Predicate"
 import * as Schema from "effect/Schema"
 import type { Canvas, Drawer, SourceError } from "../pixels.ts"
@@ -102,9 +103,13 @@ export class GpuCallError extends Schema.TaggedError<GpuCallError>("corte/Space/
 }) {
   override get message(): string {
     const said = operations[this.operation]
-    return this.answered
-      ? `${said}: it answered with something else`
-      : `${said}: ${Predicate.isError(this.cause) ? this.cause.message : String(this.cause)}`
+    if (this.answered) return `${said}: it answered with something else`
+    const cause = this.cause
+    const reason =
+      Predicate.hasProperty(cause, "message") && typeof cause.message === "string"
+        ? cause.message
+        : Inspectable.toStringUnknown(cause)
+    return `${said}: ${reason}`
   }
 }
 
