@@ -1,0 +1,255 @@
+import * as Effect from "effect/Effect"
+import * as Option from "effect/Option"
+import * as Predicate from "effect/Predicate"
+import * as Schema from "effect/Schema"
+import type * as Renderer from "effect/ui/Renderer"
+import * as Quick from "../../internal/quick.ts"
+import * as Copies from "../../scene/instances.ts"
+import * as Space from "../../space.ts"
+import * as Spatial from "../../space/math.ts"
+import { texturesTag } from "../elements.ts"
+import { type SceneTreeError, treeError } from "../errors.ts"
+import * as Host from "../host.ts"
+import { besideTag } from "../space.ts"
+import { resolveBindings } from "./inputs.ts"
+import { meshWithMaterials } from "./materials.ts"
+import type { WorldResources } from "./resources.ts"
+import { drawnIn, fieldsOf, templatesOf, visible, type VisibleNode } from "./tree.ts"
+
+const Placement = Schema.Struct({
+  position: Space.Instance.fields.position,
+  rotation: Space.Instance.fields.rotation,
+  scale: Space.Instance.fields.scale,
+  target: Space.Instance.fields.target,
+  up: Space.Instance.fields.up,
+})
+const Aim = Schema.Union([
+  Schema.Struct({ local: Space.PointLight.fields.position, world: Schema.optionalKey(Schema.Never) }),
+  Schema.Struct({ world: Space.PointLight.fields.position, local: Schema.optionalKey(Schema.Never) }),
+])
+type Light = NonNullable<Space.World["lights"]>[number]
+type SpatialPart = Space.Thing | Space.Group
+const decodePlacement = Quick.decodeUnknownEffect(Placement)
+const decodeCopies = Quick.decodeUnknownEffect(
+  Schema.Array(Schema.Struct({ ...Space.Instance.fields, variant: Schema.optionalKey(Schema.Never) })),
+  { onExcessProperty: "error" },
+)
+const decodeNamed = Quick.decodeUnknownEffect(
+  Schema.Array(Schema.Struct({ ...Space.Instance.fields, variant: Schema.NonEmptyString })),
+  { onExcessProperty: "error" },
+)
+
+const meshOf = Quick.decoder(Space.Thing)
+const decodeMesh = Schema.decodeUnknownEffect(Space.Thing)
+const decodePoint = Schema.decodeUnknownEffect(Space.PointLight)
+const decodeSpot = Schema.decodeUnknownEffect(Space.SpotLight)
+const decodeAim = Schema.decodeUnknownEffect(Aim)
+const decodeWorld = Schema.decodeUnknownEffect(Space.World)
+const decodeExposures = Schema.decodeUnknownEffect(Space.Exposures)
+
+// The world carries its lamps in world coordinates. Only walk a placement path for
+// a lamp: geometry stays as one subtree with its copies all the way to the GPU adapter.
+type SpatialGroup = Omit<Space.Group, "things">
+
+// Each shutter sample has its own lights, even when it shares textures with other samples.
+interface WorldState {
+  readonly refs: WorldResources
+  readonly lights: Array<Light>
+  readonly importedLights: Array<unknown>
+}
+
+const spatialParts = Effect.fnUntraced(function* (
+  nodes: ReadonlyArray<Renderer.ServerNode>,
+  parent: string,
+  placements: ReadonlyArray<SpatialGroup>,
+  state: WorldState,
+): Effect.fn.Return<Array<SpatialPart>, SceneTreeError> {
+  const { refs, lights, importedLights } = state
+  const things: Array<SpatialPart> = []
+  for (const [node, at] of visible(nodes, parent)) {
+    if (node._tag !== "Element") return yield* treeError("A Space group takes meshes, lights and groups", at)
+    if (node.tag === texturesTag) {
+      refs.hold(node, at)
+      continue
+    }
+    const here = drawnIn(node, at)
+    if (node.tag === besideTag) {
+      for (const part of yield* spatialParts(node.children, here, placements, state)) things.push(part)
+      continue
+    }
+    const invalid = (e: Schema.SchemaError) => treeError(`${node.tag}: ${e.message}`, Host.ownerOf(node) ?? here)
+    const surface = node.tag === "space-text" || node.tag === "space-mesh"
+    if (node.tag !== "space-group" && node.tag !== "instances" && !surface && node.children.length > 0) {
+      return yield* treeError("Only a Space group or instances element can have parts", here)
+    }
+    const props = node.props
+    switch (node.tag) {
+      case "instances":
+      case "space-group": {
+        const placement = yield* decodePlacement(props).pipe(Effect.mapError(invalid))
+        const templates = node.tag === "instances" ? yield* templatesOf(node, here) : undefined
+        if (templates !== undefined) {
+          const rows = yield* decodeNamed(props["placements"]).pipe(Effect.mapError(invalid))
+          const valid = Copies.check(
+            rows,
+            templates.map((t) => t.name),
+          )
+          if (valid !== true) return yield* treeError(valid, here)
+          const byName = new Map<string, Array<Space.Instance<string>>>()
+          for (const row of rows) {
+            const bucket = byName.get(row.variant)
+            if (bucket === undefined) byName.set(row.variant, [row])
+            else bucket.push(row)
+          }
+          const variants = []
+          for (const { name, children, at } of templates) {
+            const group = { ...placement, placements: byName.get(name) ?? [] }
+            variants.push({ name, things: yield* spatialParts(children, at, [...placements, group], state) })
+          }
+          things.push({ ...placement, placements: rows, variants })
+        } else {
+          const group =
+            node.tag === "instances"
+              ? { ...placement, placements: yield* decodeCopies(props["placements"]).pipe(Effect.mapError(invalid)) }
+              : placement
+          const nested = yield* spatialParts(node.children, here, [...placements, group], state)
+          things.push({ ...group, things: nested })
+        }
+        break
+      }
+      case "space-text":
+      case "space-mesh": {
+        if (typeof props["deformationError"] === "string") return yield* treeError(props["deformationError"], here)
+        let geometry = props["mesh"]
+        // A surface that is its tree's root holds the drawings it's painted with.
+        let text = ""
+        for (const [child, at] of visible(node.children, here)) {
+          if (child._tag === "Element" && child.tag === texturesTag) refs.hold(child, at)
+          else if (child._tag === "Text" && node.tag === "space-text") text += child.text
+          else {
+            return yield* treeError(
+              node.tag === "space-text"
+                ? "A solid text element takes a string"
+                : "Only a Space group or instances element can have parts",
+              here,
+            )
+          }
+        }
+        if (node.tag === "space-text") {
+          if (text.trim().length === 0) continue
+          if (typeof props["fontError"] === "string") return yield* treeError(props["fontError"], here)
+          yield* resolveBindings(props["corte/bindings"], here)
+          geometry = { ...fieldsOf(geometry), text }
+        }
+        const value = yield* meshWithMaterials(refs, props, geometry, here)
+        // Decode the common case without suspending the tree walk for each
+        // mesh. Schema still reports the full issue at the owning component.
+        const mesh = meshOf(value)
+        things.push(Option.isSome(mesh) ? mesh.value : yield* decodeMesh(value).pipe(Effect.mapError(invalid)))
+        break
+      }
+      case "space-lights": {
+        const model = Predicate.isObject(props["model"]) ? props["model"] : {}
+        importedLights.push({
+          ...(yield* refs.selectedModel(model, here)),
+          groups: [...placements, model],
+          ...(props["names"] === undefined ? {} : { names: props["names"] }),
+        })
+        break
+      }
+      case "space-point":
+      case "space-spot": {
+        const lamp =
+          node.tag === "space-point"
+            ? yield* decodePoint({ ...props, kind: "point" }).pipe(Effect.mapError(invalid))
+            : yield* decodeSpot({ ...props, kind: "spot" }).pipe(Effect.mapError(invalid))
+        const aim = lamp.kind === "spot" ? yield* decodeAim(props["point"]).pipe(Effect.mapError(invalid)) : undefined
+        // The native lights storage binding takes 64 bytes per LampUniform.
+        // Check the product before expanding even the first lamp of a nested batch.
+        const count = placements.reduce((n, group) => n * Spatial.visibleCopies(group), 1)
+        if (count === 0) break
+        if (count + lights.length > (128 * 1024 * 1024) / 64) {
+          return yield* treeError("The lights exceed the GPU buffer. Reduce the number of lamp placements", here)
+        }
+        let coincident = false
+        Spatial.eachLamp(placements, (matrix, paint) => {
+          const position = Spatial.point(matrix, lamp.position)
+          const adjusted = {
+            ...lamp,
+            position,
+            color: Spatial.lampColor(lamp.color, paint.tint),
+            ...(paint.opacity === 1 ? {} : { intensity: (lamp.intensity ?? 1) * paint.opacity }),
+          }
+          if (adjusted.kind === "point" || aim === undefined) {
+            lights.push(adjusted)
+            return
+          }
+          const target = aim.world ?? Spatial.point(matrix, aim.local)
+          if (position.every((x, i) => x === target[i])) coincident = true
+          lights.push({ ...adjusted, target })
+        })
+        if (coincident) {
+          return yield* treeError("Aim the spot light at a point other than its position", here)
+        }
+        break
+      }
+      default:
+        return yield* treeError(
+          `A Space group can't contain ${node.tag}. Use a spatial part, light or group. To show a video drawing on a surface, size it with Video.texture and give it to the material`,
+          here,
+        )
+    }
+  }
+  return things
+})
+
+// A world that is another view's call comes with what the parts in its slots are painted with held
+// beside it, before it.
+const worldRoot = (node: VisibleNode, view: string, refs: WorldResources): readonly [VisibleNode, string] => {
+  if (node._tag !== "Element" || node.tag !== besideTag) return [node, view]
+  let world: readonly [VisibleNode, string] = [node, view]
+  for (const [child, at] of visible(node.children, drawnIn(node, view))) {
+    if (child._tag === "Element" && child.tag === texturesTag) refs.hold(child, at)
+    else world = worldRoot(child, at, refs)
+  }
+  return world
+}
+const spatialWorld = Effect.fnUntraced(function* (root: VisibleNode, from: string, refs: WorldResources) {
+  const [node, view] = worldRoot(root, from, refs)
+  if (node._tag !== "Element" || node.tag !== "space-world") {
+    return yield* treeError("h.space takes a world with a camera", view)
+  }
+  const lights: Array<Light> = []
+  const importedLights: Array<unknown> = []
+  const at = drawnIn(node, view)
+  const things = yield* spatialParts(node.children, at, [], { lights, importedLights, refs })
+  const camera = yield* refs.camera(node.props["camera"], at)
+  const environment = fieldsOf(node.props["environment"])
+  const sky = "sky" in environment ? fieldsOf(environment.sky) : {}
+  return {
+    ...environment,
+    ...("panorama" in sky ? { sky: { ...sky, panorama: yield* refs.ref(sky.panorama, "panorama", at) } } : {}),
+    camera,
+    ...(importedLights.length ? { importedLights } : {}),
+    things,
+    lights,
+  }
+})
+
+export const worldOf = Effect.fnUntraced(function* (node: VisibleNode, view: string, refs: WorldResources) {
+  const invalid = (e: Schema.SchemaError) => treeError(e.message, drawnIn(node, view))
+  if (node._tag === "Element" && node.tag === "space-samples") {
+    const exposures = []
+    for (const [world, at] of visible(node.children, view)) {
+      refs.beginSample()
+      exposures.push(yield* spatialWorld(world, at, refs))
+    }
+    return yield* decodeExposures({ exposures }).pipe(Effect.mapError(invalid))
+  }
+  // spatialParts already decoded every mesh and group placement at its
+  // component, where errors can name the author. World checks the camera,
+  // transformed lights and environment together, independently of the meshes.
+  const input = yield* spatialWorld(node, view, refs)
+  const settings = yield* decodeWorld({ ...input, things: [] }).pipe(Effect.mapError(invalid))
+  return { ...settings, things: input.things }
+})

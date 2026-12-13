@@ -164,6 +164,36 @@ it.effect("attributes invalid slot content to the caller in export and preview",
   }),
 )
 
+it.effect("keeps the drawing view across an instance, a span and its pattern in export and preview", () =>
+  Effect.gen(function* () {
+    const Props = Schema.Struct({ broken: Schema.Boolean })
+    const Stripe = Video.view({
+      name: "Stripe",
+      props: Props,
+      view: (h) => h.rect.geometry({ width: h.props.broken ? Infinity : 2, height: 4 }),
+    })
+    const Badges = Video.view({
+      name: "Badges",
+      props: Props,
+      view: (h) => {
+        const fill = h.pattern.geometry({ width: 4, height: 4 }).children(Stripe(h, { props: h.props }))
+        const badge = h.label.children(h.span.style({ fill }).children("A"))
+        return h.instances.variants({ badge }).placements([{ x: 0, y: 0, variant: "badge" }])
+      },
+    })
+    const mounted = yield* VideoUI.mount(Badges, { broken: false }, viewport)
+    const { scene } = yield* VideoUI.prerender(Badges, { broken: false }, viewport)
+    expect(rectsOf(scene)).toEqual([{ width: 2, height: 4 }])
+    expect((yield* mounted.capture()).scene).toEqual(scene)
+
+    const exported = yield* Effect.flip(VideoUI.prerender(Badges, { broken: true }, viewport))
+    const previewed = yield* Effect.flip(mounted.capture({ props: { broken: true } }))
+    expect(exported.reason).toMatchObject({ _tag: "InvalidTreeError", view: "Stripe" })
+    expect(previewed.message).toBe(exported.message)
+    expect((yield* mounted.capture({ props: { broken: false } })).scene).toEqual(scene)
+  }),
+)
+
 it("checks slot names and carries requirements from the supplied content", () => {
   const Panel = Video.view({ name: "TypedPanel", slots: ["body"], view: (h) => h.group(h.slots.body) })
   const Clock = Video.view({

@@ -287,6 +287,13 @@ it.effect.skipIf(!spaceReady)("keeps an animated glTF camera used only by a shad
       },
     })
     const View = Video.view({ name: "Monitor", view: (h) => h.space(Stage(h, {})) })
+    const Preview = Video.view({
+      name: "MonitorPreview",
+      props: Schema.Struct({ age: Schema.Finite }),
+      view: (h) =>
+        Video.at(h, { now: Video.makeNow({ age: h.props.age, fps: 24, length: "1 second" }) }, () => View(h, {})),
+    })
+    const live = yield* VideoUI.mount(Preview, { age: 0 }, viewport)
     const film = yield* Film.prepare(
       Film.make({
         video: { ...viewport, fps: 24 },
@@ -296,10 +303,14 @@ it.effect.skipIf(!spaceReady)("keeps an animated glTF camera used only by a shad
     )
     const check = Effect.fnUntraced(function* (index: number) {
       const { scene, layout } = yield* Movie.inspect(film, Film.FrameIndex.make(index))
+      const preview = (yield* live.capture({ props: { age: index / 24 } })).scene.root.children[0]
+      const exported = scene.root.children[0]
+      if (preview?._tag !== "Pixels" || exported?._tag !== "Pixels") return yield* Effect.die("Expected two worlds")
+      expect(preview.params).toEqual(exported.params)
       expect(JSON.stringify(scene.root)).not.toContain("triangles")
       return layout.flatMap((n) => n.passes ?? [])
     })
     expect(yield* check(12)).toMatchObject([{ name: "Hall", eye: [3, 0, 4] }])
     expect(yield* check(0)).toMatchObject([{ name: "Hall", eye: [2, 0, 4] }])
-  }).pipe(Effect.provide(services)),
+  }).pipe(Effect.scoped, Effect.provide(services)),
 )
