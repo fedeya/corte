@@ -2,13 +2,12 @@ import type * as Component from "effect/ui/Component"
 import * as Effect from "effect/Effect"
 import * as Schema from "effect/Schema"
 import { Shape } from "../cut.ts"
-import { component } from "../effect-ui/elements.ts"
+import { component, type Elements } from "../effect-ui/elements.ts"
 import { prerender, prerenderWithSlots, type SceneTreeError } from "../effect-ui/renderer.ts"
 import { whole } from "./whole.ts"
 import { type Provided, type Fonts, FontsProvider, Now, SizeProvider, TimeAt } from "../effect-ui/shared.ts"
 import * as Metrics from "../text/metrics.ts"
 import { CutProvider } from "../effect-ui/cut-provider.ts"
-import type { View } from "../film.ts"
 import * as Scene from "../scene.ts"
 
 // How a film draws a shot: its view under everything a shot has above it, the moment, the fonts, the
@@ -107,6 +106,22 @@ export const transitionDrawerOf = <Props, Model, Msg, Events>(
 
 /** What a film gives every shot and overlay. */
 export type Given = Provided | Component.Shared<"CutProvider">
+
+/**
+ * A view a film draws as a shot: corte's elements, reading what every shot has above it, the moment,
+ * the fonts and the cut, and what its shot shares, `S`.
+ *
+ * @category type-level
+ */
+export type View<Name extends string, Props, Model, Msg, Events, S = never> = Component.Component<
+  Name,
+  Props,
+  Model,
+  Msg,
+  Events,
+  Given | S,
+  Elements
+>
 
 /** Mountable erases the vocabulary. Keep both places a component carries it, including the
  * required `head`, so even a child widened to a host-independent Mountable can't slip through. */

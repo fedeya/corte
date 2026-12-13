@@ -868,6 +868,51 @@ describe("Film.nest", () => {
     }).pipe(Effect.provide(services)),
   )
 
+  it.effect("maps an unseen overlay to its placement but keeps one on the nest's partial last frame", () =>
+    Effect.gen(function* () {
+      const prepared = yield* Film.prepare(
+        Film.make({
+          video,
+          defaultFont,
+          timeline: () =>
+            Effect.gen(function* () {
+              const nested = yield* Film.nest(
+                "titles",
+                Film.shot(
+                  Black,
+                  Effect.gen(function* () {
+                    yield* Effect.sleep("100 millis")
+                    const brief = yield* Film.overlay(Black, { key: "brief" })
+                    yield* Effect.sleep("50 millis")
+                    yield* brief.stop
+                    yield* Effect.sleep("50 millis")
+                    yield* Film.overlay(Black, { key: "last" })
+                    yield* Effect.sleep("50 millis")
+                  }),
+                ),
+                { size: { width: 20, height: 20 } },
+              )
+              yield* Film.shot(Black, Effect.sleep("500 millis"))
+              yield* Film.shot(
+                Split,
+                Effect.gen(function* () {
+                  const left = yield* Footage.play(nested)
+                  yield* Film.until(left.end)
+                  return { left, right: left }
+                }),
+              )
+            }),
+        }),
+      )
+      const alone = yield* Film.nestOf(prepared, "titles")
+      expect(alone.video.durationInFrames).toBe(3)
+      expect(alone.warnings.map(({ frame }) => frame)).toEqual([1])
+      expect(alone.warnings[0]?.message).toContain('The overlay "brief"')
+      expect(prepared.warnings.map(({ frame }) => frame)).toEqual([6])
+      expect(prepared.warnings[0]?.message).toContain('In the nest "titles"')
+    }).pipe(Effect.provide(services)),
+  )
+
   it.effect("reports what a nest placed nowhere found, on the film's first frame", () =>
     Effect.gen(function* () {
       const prepared = yield* Film.prepare(

@@ -241,15 +241,21 @@ it.effect("loads scene and layout data without the code that draws or records it
     // The published Space also installs the spatial builders. Check Core's contribution alone.
     const models = yield* loaded(["corte-video/Scene", "./packages/core/src/space.ts"])
     const text = yield* loaded(["corte-video/Text"])
+    const cut = yield* loaded(["corte-video/Cut"])
+    const picture = yield* loaded(["./packages/core/src/film/picture.ts"])
     expect(models.some((file) => file.endsWith("/packages/core/src/scene.ts"))).toBe(true)
     expect(models.some((file) => file.endsWith("/packages/core/src/space.ts"))).toBe(true)
     expect(text.some((file) => file.endsWith("/packages/core/src/text.ts"))).toBe(true)
+    expect(cut.some((file) => file.endsWith("/packages/core/src/cut.ts"))).toBe(true)
+    expect(picture.some((file) => file.endsWith("/packages/core/src/film/picture.ts"))).toBe(true)
     const unexpected = (files: ReadonlyArray<string>, modules: ReadonlyArray<string>) =>
       modules.filter((name) => files.some((file) => file.endsWith(`/packages/core/src/${name}.ts`)))
     expect({
       models: unexpected(models, ["pixels", "space/source", "space/renderer"]),
       text: unexpected(text, ["render/rasterizer", "render/pixel-canvas"]),
-    }).toEqual({ models: [], text: [] })
+      cut: unexpected(cut, ["film/timeline", "film/record", "film/layout", "film/prepare"]),
+      picture: unexpected(picture, ["film/settle", "audio/placements", "audio/soundtrack"]),
+    }).toEqual({ models: [], text: [], cut: [], picture: [] })
   }).pipe(Effect.provide(services)),
 )
 

@@ -4,7 +4,7 @@ import * as Soundtrack from "./soundtrack.ts"
 import { type Played, soundtrack } from "./placements.ts"
 import { framesBefore } from "../time/frames.ts"
 import { bandOf, type HeardById, hear } from "./listening.ts"
-import { type Listened, targetKey, type Timing } from "../film/timeline.ts"
+import { type Listened, targetKey, type Timing } from "../film/timing.ts"
 
 // What a cut listens to, analysed: the clips the mix plays, the ones each listening hears summed as
 // they go into the mix, or the whole mix, then what a cut keeps of it. Only what `Mix.listen` asked

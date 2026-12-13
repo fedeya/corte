@@ -1,6 +1,6 @@
 import * as Duration from "effect/Duration"
 import * as Moment from "../moment.ts"
-import type { PlacedNest, Timing } from "./timeline.ts"
+import type { PlacedNest, Timing } from "./timing.ts"
 
 // Where a cut's nests play: each placement of a nest, wherever it is in the film's tree of cuts, and
 // how a moment of the nest's own time maps to the cut that's walked from. A cut holds only what it
