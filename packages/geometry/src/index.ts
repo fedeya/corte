@@ -13,8 +13,7 @@ export * as Path from "./path.ts"
  */
 export * as Points from "./points.ts"
 /**
- * 3D views with named meshes, materials and lights. Compose the parts under a camera,
- * animate them on the film clock and draw the world with `h.space`.
+ * Build meshes for spatial views from geometric primitives, profiles and paths.
  *
  * @category authoring
  */

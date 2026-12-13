@@ -1,65 +1,7 @@
-import * as Deform from "@corte/core/Deform"
-import { vocabulary, type Shape, Plane, type Mesh, type Vec3 } from "@corte/core/Space"
+import type { Mesh, Vec3 } from "@corte/core/Space"
+import { Plane, Resolution } from "@corte/shapes/Grid"
+import { subdivisions } from "@corte/shapes/Solids"
 import earcut from "earcut"
-
-export {
-  type Mesh,
-  type Surface,
-  type Vec3,
-  type Bone,
-  type Track,
-  type Clip,
-  type Skin,
-  type Part,
-  combine,
-  type MeshFile,
-  file,
-  read,
-  Shape,
-  input,
-  type Texture,
-  type ImageFile,
-  image,
-  type Panorama,
-  Camera,
-  Light,
-  Material,
-  Thing,
-  Instance,
-  Group,
-  PointLight,
-  SpotLight,
-  Sky,
-  World,
-  Exposures,
-  type Placement,
-  placement,
-  along,
-  type Span,
-  between,
-  project,
-  type Environment,
-  type H,
-  type Content,
-  type Picture,
-  PartUnreadableError,
-  InvalidPartError,
-  GpuFailedError,
-  InvalidGltfError,
-  InvalidObjError,
-  InvalidPanoramaError,
-  InvalidSurfacesError,
-  InvalidTangentsError,
-  MeshUnreadableError,
-  SpaceError,
-  TextureDecodeError,
-  TextureRangeError,
-  TextureSizeError,
-  TextureUnreadableError,
-  UnknownMeshFormatError,
-  type Plane,
-  FfmpegUnavailableError,
-} from "@corte/core/Space"
 
 const plus = (a: Vec3, b: Vec3): Vec3 => [a[0] + b[0], a[1] + b[1], a[2] + b[2]]
 const subtract = (a: Vec3, b: Vec3): Vec3 => [a[0] - b[0], a[1] - b[1], a[2] - b[2]]
@@ -153,7 +95,7 @@ export const box = ({
   height = 1,
   depth = 1,
   radius = 0,
-  segments = 4,
+  segments = subdivisions.bevel,
 }: {
   readonly width?: number
   readonly height?: number
@@ -236,12 +178,12 @@ export const plane = ({
   width = 1,
   height = 1,
   repeat = [1, 1],
-  resolution = Deform.Resolution.make({ columns: 1, rows: 1 }),
+  resolution = Resolution.make({ columns: 1, rows: 1 }),
 }: {
   readonly width?: number
   readonly height?: number
   readonly repeat?: readonly [number, number]
-  readonly resolution?: Deform.Resolution
+  readonly resolution?: Resolution
 } = {}): Plane & Mesh => {
   const mesh = builder()
   const [x, y] = [width / 2, height / 2]
@@ -275,7 +217,7 @@ export const plane = ({
  */
 export const lathe = ({
   profile,
-  segments = 32,
+  segments = subdivisions.round,
 }: {
   readonly profile: ReadonlyArray<readonly [number, number]>
   readonly segments?: number
@@ -337,8 +279,8 @@ export const lathe = ({
  */
 export const sphere = ({
   radius = 0.5,
-  segments = 32,
-  rings = 16,
+  segments = subdivisions.round,
+  rings = subdivisions.rings,
 }: { readonly radius?: number; readonly segments?: number; readonly rings?: number } = {}): Mesh =>
   lathe({
     segments,
@@ -356,7 +298,7 @@ export const sphere = ({
 export const cylinder = ({
   radius = 0.5,
   height = 1,
-  segments = 32,
+  segments = subdivisions.round,
 }: { readonly radius?: number; readonly height?: number; readonly segments?: number } = {}): Mesh =>
   lathe({
     segments,
@@ -761,7 +703,7 @@ const clockwise = (shape: ReadonlyArray<readonly [number, number]>) => {
 export const tube = ({
   points,
   radius = 0.1,
-  segments = 32,
+  segments = subdivisions.round,
   up,
   repeat = [1, 1],
   ...ends
@@ -823,61 +765,3 @@ export const sweep = ({
   /** How many times its texture shows round it and along it. */
   readonly repeat?: readonly [number, number]
 } & Ends): Mesh => sweepAlong(creased(clockwise(shape)), { points, widths: widthsOf(scale), up, repeat, ends })
-
-const build = (shape: Exclude<Shape, { readonly kind: "text" }>): Mesh => {
-  switch (shape.kind) {
-    case "box":
-      return box(shape)
-    case "sphere":
-      return sphere(shape)
-    case "plane":
-      return plane(shape)
-    case "cylinder":
-      return cylinder(shape)
-    case "extrude":
-      return extrude(shape)
-    case "lathe":
-      return lathe(shape)
-    case "tube":
-      return tube(shape)
-    case "sweep":
-      return sweep(shape)
-  }
-}
-
-const spatial = vocabulary(build)
-
-/**
- * Spatial builders for static parts and helpers outside a view. They take the same
- * resources as the builders on `h` inside a spatial view.
- *
- * @category views
- */
-export const tags = spatial.tags
-
-/**
- * A spatial component that draws a part or a world. Draw a world with `h.space` in a video view.
- * Pass meshes, textures, fields and panoramas directly where the tree uses them.
- *
- * ```ts
- * import { GoogleFonts, Space, Video } from "corte-video"
- * import { Schema } from "effect"
- *
- * const face = GoogleFonts.Bungee()
- * const Sign = Space.view({
- *   name: "Sign",
- *   props: Schema.Struct({ title: Schema.String }),
- *   view: h => h.world.camera({ position: [0, 0, 8], projection: { kind: "perspective", fov: 42 } }).children(
- *     h.text.geometry({ font: face, depth: 0.2 }).material({ color: "gold" }).children(h.props.title),
- *     h.box.geometry({ width: 5, height: 0.2 }).position([0, -0.2, 0]),
- *   ),
- * })
- * export const Shot = Video.view({
- *   name: "Shot",
- *   view: h => h.space(Sign(h, { props: { title: "OPEN" } })),
- * })
- * ```
- *
- * @category views
- */
-export const view = spatial.view

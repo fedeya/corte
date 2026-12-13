@@ -8,10 +8,12 @@
     ".": "./src/index.ts",
     "./Path": "./src/path.ts",
     "./Points": "./src/points.ts",
-    "./Space": "./src/space.ts"
+    "./Space": "./src/space.ts",
+    "./internal/build": "./src/internal/build.ts"
   },
   "dependencies": {
     "@corte/core": "workspace:*",
+    "@corte/shapes": "workspace:*",
     "earcut": "3.2.4",
     "effect": "4.2.0"
   }

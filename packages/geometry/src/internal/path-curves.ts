@@ -1,4 +1,5 @@
-import { PathCurves, type Command } from "@corte/core/Path"
+import type { Command } from "@corte/core/Path"
+import * as PathCurves from "@corte/shapes/Curves"
 
 type Point = PathCurves.Point
 type Curve = PathCurves.Curve

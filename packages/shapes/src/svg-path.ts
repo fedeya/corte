@@ -1,6 +1,6 @@
 import svgpath from "svgpath"
-import type { Command, Commands } from "../path.ts"
-import * as Curves from "./path-curves.ts"
+import type { Command, Commands } from "./commands.ts"
+import * as Curves from "./curves.ts"
 
 /** svgpath's reading of path data, when it's path data that draws: none for anything else. */
 export const read = (data: string): ReturnType<typeof svgpath> | undefined => {

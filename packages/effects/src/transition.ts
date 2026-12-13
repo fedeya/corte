@@ -4,8 +4,6 @@ import * as Transition from "@corte/core/Transition"
 import * as Video from "@corte/core/Video"
 import * as Schema from "effect/Schema"
 
-export * from "@corte/core/Transition"
-
 /**
  * Which side of the frame a wipe or slide enters from.
  *
