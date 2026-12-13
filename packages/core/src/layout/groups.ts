@@ -1,0 +1,237 @@
+import { projection } from "../scene/deformation.ts"
+import type * as Scene from "../scene.ts"
+import * as Drawn from "./drawn.ts"
+import { anchorAlong } from "./alignment.ts"
+import { named, round, type Where, type Diagnostics } from "./diagnostics.ts"
+import { effectsOf, radiusOf, type Inside, type Paints } from "./paint.ts"
+import { fills, least, tightRoom, type Room, type Sized, type Sizing } from "./sizing.ts"
+import { groupRoom } from "./group-room.ts"
+import { partition } from "./arrangement.ts"
+import type { Measurements } from "./measurement.ts"
+import { flow } from "./flow.ts"
+import { grid } from "./grid.ts"
+import { overlap } from "./overlap.ts"
+
+export const groupLayout = ({
+  measurements,
+  diagnostics,
+  sizing: { own, aspectSized },
+  paints: { paintIn, strokeIn },
+  linkedPath,
+}: {
+  readonly measurements: Measurements
+  readonly diagnostics: Pick<Diagnostics, "warn" | "fail" | "ignoreSpan">
+  readonly sizing: Pick<Sizing, "own" | "aspectSized">
+  readonly paints: Pick<Paints, "paintIn" | "strokeIn">
+  readonly linkedPath: (node: Scene.LinkedPath, where: Where) => Drawn.Node
+}) => {
+  const { measure, lay } = measurements
+  const { warn, fail } = diagnostics
+  /**
+   * Nodes laid out in a box of their own, `width` by `height`, tight, as a frame's root is: each laid
+   * node at its index, and the order they're painted in when their `zIndex` changes it.
+   */
+  const layInside = (
+    children: ReadonlyArray<Scene.Node>,
+    width: number,
+    height: number,
+    where: Where,
+    sign = ".",
+    layout?: Scene.Overlap,
+  ): Inside => {
+    const inside: Scene.Group = { _tag: "Group", width, height, children, ...(layout === undefined ? {} : { layout }) }
+    const laid = layGroup(inside, tightRoom(width, height), where, sign)
+    const drawn = laid.emit(0, 0)
+    if (drawn._tag !== "Group") return { children: [drawn] }
+    return drawn.order === undefined ? { children: drawn.children } : { children: drawn.children, order: drawn.order }
+  }
+
+  const layGroup = (
+    node: Scene.Group,
+    room: Room,
+    here: Where,
+    sign = ".",
+    whereOf?: (child: Scene.Node, index: number) => Where,
+  ): Sized => {
+    const layout: Scene.Layout = node.layout ?? { direction: "overlap" }
+    let ownW = own(node, "width", room, here)
+    let ownH = own(node, "height", room, here)
+    const { aspect } = node
+    if (aspect !== undefined) {
+      // Sized by what it holds, it's the least box of its aspect around that, as wide as its room
+      // and its most let it be: a group keeps its aspect as a leaf does.
+      const content =
+        ownW === undefined && ownH === undefined
+          ? measure(() => layGroup({ ...node, aspect: undefined }, room, here, sign, whereOf))
+          : undefined
+      const wide =
+        content === undefined
+          ? ownW
+          : Math.min(
+              Math.max(content.width, content.height * aspect),
+              least(room.width, node.maxWidth) ?? Number.POSITIVE_INFINITY,
+            )
+      const kept = aspectSized(node, wide, content === undefined ? ownH : undefined, room, here)
+      ownW = kept.width
+      ownH = kept.height
+    }
+    const childAt =
+      whereOf ?? ((child: Scene.Node, index: number) => named(here, child, index, `${here.node}${sign}${index}`))
+    const space = groupRoom(node, room, ownW, ownH)
+    const { padX, padY } = space
+    if ((ownW !== undefined && padX > ownW + 1e-6) || (ownH !== undefined && padY > ownH + 1e-6)) {
+      warn(here, "overflow", `its padding is bigger than its box, ${round(ownW ?? 0)} by ${round(ownH ?? 0)}`)
+    }
+    const { items, attachments } = partition(node.children, layout, childAt, diagnostics)
+    const input = { space, items, measurements, fail }
+    const { inW, inH, placed, baseline, lastBaseline } =
+      layout.direction === "overlap"
+        ? overlap(layout, input)
+        : layout.direction === "grid"
+          ? grid(layout, input, { warn, here })
+          : flow(layout, input, {
+              warn,
+              contentMain: measurements.measuredByContent(node, layout.direction === "row" ? "width" : "height"),
+            })
+    // What its content takes is held to its room, as Flutter's and Compose's are: more is overflow.
+    const width = ownW ?? Math.min(inW + padX, room.width ?? Number.POSITIVE_INFINITY)
+    const height = ownH ?? Math.min(inH + padY, room.height ?? Number.POSITIVE_INFINITY)
+    // Held by its room to less than what it holds takes, its content runs past its own laid box:
+    // check it against its own box, not its parent's, so a squeezed sibling is reported even when it
+    // stays inside its parent.
+    const heldW = ownW === undefined && inW + padX > width + 0.5
+    const heldH = ownH === undefined && inH + padY > height + 0.5
+    if (heldW || heldH) {
+      warn(
+        here,
+        "overflow",
+        `what it holds takes ${round(inW + padX)} by ${round(inH + padY)}, more than the ${round(width)} by ${round(height)} its group gives it: give it more room, or hold less`,
+        here,
+      )
+    }
+    // A group with a size of its own, or held to its most, says what it places runs past it.
+    const sizedOwn =
+      ownW !== undefined || ownH !== undefined || node.maxWidth !== undefined || node.maxHeight !== undefined
+    if (!heldW && !heldH && sizedOwn) {
+      for (const { index, sized: child, x, y } of placed) {
+        const past = [
+          x < -0.5 ? "left" : undefined,
+          y < -0.5 ? "top" : undefined,
+          x + child.width > width + 0.5 ? "right" : undefined,
+          y + child.height > height + 0.5 ? "bottom" : undefined,
+        ].filter((side) => side !== undefined)
+        const kid = node.children[index]
+        // A child pinned with `at` is where its author put it: only what the layout placed is its to answer for.
+        if (past.length > 0 && kid !== undefined && kid._tag !== "LinkedPath" && kid.at === undefined) {
+          warn(
+            childAt(kid, index),
+            "overflow",
+            `it runs past its group's ${past.join(" and ")} edge${past.length > 1 ? "s" : ""}: it's ${round(child.width)} by ${round(child.height)} at (${round(x)}, ${round(y)}) in a group ${round(width)} by ${round(height)}`,
+            here,
+          )
+        }
+      }
+    }
+    // References use the finished group's room, without contributing to its size.
+    for (const { child, index, where } of attachments) {
+      let sized: Sized
+      if (child._tag === "LinkedPath") {
+        sized = { width: 0, height: 0, emit: () => linkedPath(child, where) }
+      } else {
+        if (child.grow !== undefined || child.span !== undefined) {
+          warn(where, "ignored", "an anchored node is outside the group's layout: remove its grow or span")
+        }
+        const basisWidth = Math.max(0, width - padX)
+        const basisHeight = Math.max(0, height - padY)
+        const fillWidth = fills(child, "width")
+        const fillHeight = fills(child, "height")
+        sized = lay(
+          child,
+          {
+            width: fillWidth ? basisWidth : undefined,
+            height: fillHeight ? basisHeight : undefined,
+            tightWidth: fillWidth,
+            tightHeight: fillHeight,
+            basisWidth,
+            basisHeight,
+          },
+          where,
+        )
+      }
+      placed.push({
+        index,
+        sized,
+        x: 0,
+        y: 0,
+        lineAlign: child._tag === "LinkedPath" ? undefined : anchorAlong(child.anchor),
+      })
+    }
+    // Paint by `zIndex`, then in the view's order.
+    const depth = (index: number) => node.children[index]?.zIndex ?? 0
+    const order = [...placed]
+      .sort((a, b) => depth(a.index) - depth(b.index) || a.index - b.index)
+      .map(({ index }) => index)
+    const reordered = order.some((index, position) => index !== position)
+    const { fill, stroke, fillOpacity } = node
+    return {
+      width,
+      height,
+      ...(baseline === undefined ? {} : { baseline }),
+      ...(lastBaseline === undefined ? {} : { lastBaseline }),
+      emit: (x, y) => {
+        const byIndex = new Map(placed.map((entry) => [entry.index, entry]))
+        const children = node.children.map((_, index) => {
+          const entry = byIndex.get(index)
+          return entry === undefined
+            ? Drawn.Group({ children: [] })
+            : entry.sized.emit(entry.x, entry.y, entry.lineAlign)
+        })
+        // A mask lets through the alpha it paints, the same in any order.
+        const mask =
+          node.mask === undefined
+            ? undefined
+            : layInside(node.mask, width, height, { at: `${here.at} › mask`, node: here.node }, "~").children
+        return Drawn.Group({
+          ...effectsOf(node, { width, height }, x, y),
+          ...(node.deformation === undefined
+            ? {}
+            : {
+                deformation: {
+                  ...("points" in node.deformation
+                    ? {
+                        columns: node.deformation.columns,
+                        rows: node.deformation.rows,
+                        points: node.deformation.points,
+                      }
+                    : { projection: projection(node.deformation) }),
+                  width,
+                  height,
+                },
+              }),
+          ...(mask === undefined ? {} : { mask }),
+          ...(node.layer === undefined ? {} : { layer: node.layer, size: { width, height } }),
+          ...(fill === undefined && stroke === undefined
+            ? {}
+            : {
+                backdrop: {
+                  _tag: "Rect",
+                  x: 0,
+                  y: 0,
+                  width,
+                  height,
+                  ...radiusOf(node.radius, width, height),
+                  ...(fill === undefined ? {} : { fill: paintIn(fill, 0, 0, width, height) }),
+                  ...(fillOpacity === undefined ? {} : { fillOpacity }),
+                  ...(stroke === undefined ? {} : { stroke: strokeIn(stroke, 0, 0, width, height) }),
+                },
+              }),
+          ...(reordered ? { order } : {}),
+          children,
+        })
+      },
+    }
+  }
+  return { layInside, layGroup }
+}
+
+export type Groups = ReturnType<typeof groupLayout>
