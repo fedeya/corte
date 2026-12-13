@@ -1,6 +1,5 @@
 import * as Schema from "effect/Schema"
 import { pictureFit } from "@corte/core/internal/picture-fit"
-import * as SchemaTransformation from "effect/SchemaTransformation"
 
 // What is where, and when, in a picture or a video, for `corte find`: the moments a region of it
 // changes, and where a text shows. Pure: the frames come in gray, as FFmpeg decoded them, with the
@@ -26,40 +25,6 @@ export const rounded = ({ left, top, right, bottom }: Box): Box => ({
   right: tenth(right),
   bottom: tenth(bottom),
 })
-
-const regionParts = (text: string) => {
-  const parts = text.split(",").map((part) => part.trim())
-  const numbers = parts.map(Number)
-  return parts.length === 4 && parts.every((part) => part !== "") && numbers.every(Number.isFinite)
-    ? numbers
-    : undefined
-}
-
-/** `left,top,right,bottom` in a picture's pixels, as `--region` takes it. */
-export const RegionText = Schema.String.check(
-  Schema.makeFilter((text) => {
-    const numbers = regionParts(text)
-    if (numbers === undefined) {
-      return `A region is left,top,right,bottom in the picture's pixels, 0,0,470,1040; got "${text}"`
-    }
-    const [left = 0, top = 0, right = 0, bottom = 0] = numbers
-    return (
-      (right > left && bottom > top) ||
-      `The region ${text} is empty: its right edge must be past its left, its bottom past its top`
-    )
-  }),
-).pipe(
-  Schema.decodeTo(
-    Box,
-    SchemaTransformation.transform({
-      decode: (text: string): Box => {
-        const [left = 0, top = 0, right = 0, bottom = 0] = regionParts(text) ?? []
-        return { left, top, right, bottom }
-      },
-      encode: ({ left, top, right, bottom }: Box) => `${left},${top},${right},${bottom}`,
-    }),
-  ),
-)
 
 // --- Changes ------------------------------------------------------------------------------------
 

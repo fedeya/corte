@@ -125,9 +125,9 @@ describe.concurrent("corte find", { timeout: 60_000 }, () => {
           warnings: [expect.stringContaining("didn't come evenly")],
         })
         // A region that leaves the boxes out sees nothing; one past the picture is refused.
-        const elsewhere = yield* corte(folder, ["find", "screen.mp4", "--changes", "--region", "120,0,180,180"])
+        const elsewhere = yield* corte(folder, ["find", "screen.mp4", "--changes", "--region", "60x180+120+0"])
         expect(elsewhere.answer).toMatchObject({ ok: true, changes: [] })
-        const past = yield* corte(folder, ["find", "screen.mp4", "--changes", "--region", "0,0,400,180"])
+        const past = yield* corte(folder, ["find", "screen.mp4", "--changes", "--region", "400x180+0+0"])
         expect(past.code).not.toBe(0)
         expect(past.answer).toMatchObject({ ok: false, code: "region_outside_error" })
 
@@ -149,7 +149,7 @@ describe.concurrent("corte find", { timeout: 60_000 }, () => {
         // The film as it renders shows them there: the frames its decoder picks are the ones said.
         const rendered = yield* corte(folder, ["render", "Film.ts", "--output", "film.mp4", "--silent"])
         expect(rendered.code).toBe(0)
-        const seen = yield* corte(folder, ["find", "film.mp4", "--changes", "--region", "100,50,260,140"])
+        const seen = yield* corte(folder, ["find", "film.mp4", "--changes", "--region", "160x90+100+50"])
         expect(seen.answer).toMatchObject({
           changes: [
             { frames: [31, 31], box: halved },
@@ -253,7 +253,7 @@ describe.concurrent("corte find", { timeout: 60_000 }, () => {
         "5",
         "late.mp4",
       ])
-      const late = yield* corte(folder, ["find", "late.mp4", "--changes", "--region", "1,1,101,101"])
+      const late = yield* corte(folder, ["find", "late.mp4", "--changes", "--region", "100x100+1+1"])
       expect(late.answer).toMatchObject({
         ok: true,
         changes: [{ start: 1.04, frames: [26, 26], box: { left: 40, top: 40, right: 100, bottom: 70 } }],
@@ -371,7 +371,7 @@ describe.concurrent("corte find", { timeout: 60_000 }, () => {
         // The film as it renders shows it there, and no flash.
         const rendered = yield* corte(folder, ["render", "Film.ts", "--output", "film.mp4", "--silent"])
         expect(rendered.code).toBe(0)
-        const seen = yield* corte(folder, ["find", "film.mp4", "--changes", "--region", "100,50,260,140"])
+        const seen = yield* corte(folder, ["find", "film.mp4", "--changes", "--region", "160x90+100+50"])
         expect(seen.answer).toMatchObject({ changes: [{ frames: [1, 1], box: halved }] })
         expect(seen.answer).toHaveProperty("changes.length", 1)
       }).pipe(Effect.scoped, Effect.provide(services)),

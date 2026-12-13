@@ -90,7 +90,7 @@ Start `bunx corte preview Film.ts` in the background only when the user wants li
 | `timeline` | Shot/sound/line ranges, gaps in scheduled dialogue, timeline warnings |
 | `check [--safe-area]` | Undeclared assets, build errors, overflows, missing glyphs, safe areas |
 | `strip --frames … \| --samples n` | Labeled contact sheet (up to 24 frames) |
-| `frame --at … [--focus View] [--measure]` | Single frame, zoomed crop, or build/raster profiling |
+| `frame --at … [--focus View] [--region 560x420+0+340] [--measure]` | Single frame, zoomed crop, or build/raster profiling |
 | `motion --view Name [--output paths.png]` | Trajectories, speeds, unexpected jumps |
 | `inspect --at … --json` | Layout boxes, drawn font sizes, off-frame geometry |
 | `snapshot save \| check \| forget` | Pixel-diff approved frames across revisions |

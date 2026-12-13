@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest"
 import { Effect, Schema } from "effect"
 import * as Find from "../src/reading/find.ts"
+import * as Region from "../src/reading/region.ts"
 import * as Ocr from "../src/reading/ocr.ts"
 import * as Seen from "../src/reading/seen.ts"
 import * as Reading from "../src/reading/reader.ts"
@@ -423,11 +424,14 @@ describe("corte find", () => {
     ])
   })
 
-  it("takes a region as left,top,right,bottom, and says what's wrong with one it can't", () => {
-    const decode = Schema.decodeUnknownSync(Find.RegionText)
-    expect(decode("0, 0,470,1040")).toEqual(box(0, 0, 470, 1040))
-    expect(() => decode("0,0,470")).toThrow(/left,top,right,bottom/)
-    expect(() => decode("10,0,5,20")).toThrow(/is empty/)
+  it("takes a region as width x height + x + y, and says what's wrong with one it can't", () => {
+    const decode = Schema.decodeUnknownSync(Region.RegionText)
+    expect(decode("470x1040+0+0")).toEqual(box(0, 0, 470, 1040))
+    expect(decode("40×30-10+20.5")).toEqual(box(-10, 20.5, 30, 50.5))
+    expect(Region.print(box(-10, 20, 30, 50))).toBe("40x30-10+20")
+    // Edges, as the answers give boxes, aren't a region: said so, not read as a wrong one.
+    expect(() => decode("0,0,470,1040")).toThrow(/width x height \+ x \+ y/)
+    expect(() => decode("0x20+10+0")).toThrow(/is empty/)
   })
 
   it("keeps what the film's frames as drawn show: a change or a text the film draws over isn't", () => {

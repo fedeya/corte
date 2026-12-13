@@ -434,6 +434,68 @@ describe("corte strip and corte listen on a rendered file", () => {
         const view = new DataView(png.buffer, png.byteOffset, png.byteLength)
         expect([view.getUint32(16), view.getUint32(20)]).toEqual([480 + 16, 270 + 32 + 16])
 
+        // A region of each frame, in the pixels the file is shown at: 40 by 30 is drawn 8 times larger.
+        const part = yield* corte(folder, [
+          "strip",
+          "wide.mkv",
+          "--samples",
+          "1",
+          "--region",
+          "40x30+1880+1050",
+          "--output",
+          "part.png",
+        ])
+        expect(part.code).toBe(0)
+        const partPng = yield* fs.readFile(`${folder}/part.png`)
+        const partView = new DataView(partPng.buffer, partPng.byteOffset, partPng.byteLength)
+        expect([partView.getUint32(16), partView.getUint32(20)]).toEqual([480 + 16, 360 + 32 + 16])
+        const offFile = yield* corte(folder, ["strip", "wide.mkv", "--region", "40x30+1920+0", "--output", "off.png"])
+        expect(offFile.answer).toMatchObject({
+          ok: false,
+          code: "region_error",
+          message: expect.stringContaining("off the 1920×1080 frame"),
+        })
+        // A region cut to the pixel, though the file keeps its color at half size: a black line 1 px
+        // wide at an odd x is there, and a region 2 px wide from x 10 has white, then the line.
+        const stripe = yield* ffmpeg(folder, [
+          "-f",
+          "lavfi",
+          "-i",
+          "color=c=white:s=32x16:r=30:d=0.1,drawbox=x=11:y=0:w=1:h=16:color=black:t=fill",
+          "-pix_fmt",
+          "yuv420p",
+          "-c:v",
+          "ffv1",
+          "stripe.mkv",
+        ])
+        expect(stripe).toBe(0)
+        const shown = { width: 32, height: 16 }
+        const [line = new Uint8Array()] = yield* Played.stills(
+          `${folder}/stripe.mkv`,
+          [0],
+          { width: 8, height: 64 },
+          { shown, region: { left: 11, top: 0, right: 12, bottom: 8 } },
+        )
+        expect(Math.max(...line.filter((_, index) => index % 4 === 0))).toBeLessThan(40)
+        const [pair = new Uint8Array()] = yield* Played.stills(
+          `${folder}/stripe.mkv`,
+          [0],
+          { width: 2, height: 8 },
+          { shown, region: { left: 10, top: 0, right: 12, bottom: 8 } },
+        )
+        expect([pair[0], pair[4]]).toEqual([
+          expect.toSatisfy((red: number) => red > 215),
+          expect.toSatisfy((red: number) => red < 40),
+        ])
+
+        // A file has pixels, not views.
+        const named = yield* corte(folder, ["strip", "film.mp4", "--focus", "Hand", "--output", "hand.png"])
+        expect(named.answer).toMatchObject({
+          ok: false,
+          code: "film_flag_error",
+          message: expect.stringContaining("--focus is for a film"),
+        })
+
         const shot = yield* corte(folder, ["strip", "film.mp4", "--shot", "Pulse", "--output", "scene.png"])
         expect(shot.code).not.toBe(0)
         expect(shot.answer).toMatchObject({
