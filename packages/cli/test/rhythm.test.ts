@@ -277,6 +277,49 @@ describe("the rhythm", () => {
 })
 
 describe("corte rhythm", () => {
+  it.live("places a delayed track on the picture's clock in both rhythm and listen", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem
+      const spawner = yield* ChildProcessSpawner.ChildProcessSpawner
+      const folder = yield* fs.makeTempDirectoryScoped()
+      const made = yield* spawner.exitCode(
+        ChildProcess.make(
+          "ffmpeg",
+          [
+            "-v",
+            "error",
+            "-nostdin",
+            "-f",
+            "lavfi",
+            "-i",
+            "color=s=64x64:r=30:d=9",
+            "-itsoffset",
+            "2",
+            "-f",
+            "lavfi",
+            "-i",
+            "sine=frequency=880:sample_rate=44100:duration=1",
+            "-c:v",
+            "libx264",
+            "-c:a",
+            "pcm_s16le",
+            "late.mov",
+          ],
+          { cwd: folder },
+        ),
+      )
+      expect(made).toBe(0)
+      const rhythm = yield* corte(folder, ["rhythm", fixture, "late.mov"])
+      expect(rhythm.answer).toMatchObject({
+        ok: true,
+        sound: { onsets: expect.arrayContaining([60]) },
+        flags: expect.arrayContaining([expect.objectContaining({ code: "silence", frame: 90 })]),
+      })
+      const before = yield* corte(folder, ["listen", "late.mov", "--range", "0:60"])
+      expect(before.answer).toMatchObject({ ok: true, loudness: "-Infinity" })
+    }).pipe(Effect.provide(services)),
+  )
+
   it.live(
     "reads the film's cuts and beats and the render's picture and sound, and flags what's off",
     () =>

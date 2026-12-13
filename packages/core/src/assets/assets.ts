@@ -1084,12 +1084,7 @@ const decodeVideo = Effect.fnUntraced(function* (
   const spawner = yield* ChildProcessSpawner.ChildProcessSpawner
   const unreadable = (cause: unknown) =>
     new AssetError({ reason: new VideoUnreadableError({ asset: id, path: file, cause }) })
-  const {
-    picture,
-    seconds,
-    audio,
-    start: fileStart,
-  } = yield* Media.probe(file).pipe(
+  const { picture, seconds, audio } = yield* Media.probe(file).pipe(
     Effect.mapError((error) =>
       error._tag === "FfmpegUnavailableError" ? new AssetError({ reason: error }) : unreadable(error),
     ),
@@ -1219,17 +1214,12 @@ const decodeVideo = Effect.fnUntraced(function* (
     )
   // Its sound, when it has one, starts where its stream does in the file: its frames are counted
   // from the file's start, as seeking counts them, and its picture's stream may start later.
-  // Decoded once, when it's asked for, with what loading had: its files last only as long as reading them.
-  const services = yield* Effect.context<FileSystem.FileSystem | Path.Path | ChildProcessSpawner.ChildProcessSpawner>()
+  // Decode once on demand with the spawner that loaded the video.
+  const services = yield* Effect.context<ChildProcessSpawner.ChildProcessSpawner>()
   const sound =
     audio === undefined
       ? undefined
-      : yield* Effect.cached(
-          decodeSamples(id, file, audio, { kind: "video", lead: Media.startOf(audio.start_time) - fileStart }).pipe(
-            Effect.scoped,
-            Effect.provideContext(services),
-          ),
-        )
+      : yield* Effect.cached(decodeSamples(id, file, audio, true).pipe(Effect.scoped, Effect.provideContext(services)))
   const loaded: DecodedVideo = {
     id,
     ...Files.location(handle.file),
@@ -1243,73 +1233,20 @@ const decodeVideo = Effect.fnUntraced(function* (
   return loaded
 })
 
-// A file's first sound, decoded with FFmpeg into 32-bit floats at its own rate: mono stays mono, and
-// more than two channels are mixed down to two. `lead` is how many seconds it starts after the
-// file's picture: its samples are moved by as much, so they line up with it.
-const decodeSamples = Effect.fnUntraced(function* (
-  asset: string,
-  file: string,
-  stream: Media.Audio,
-  { kind, lead }: { readonly kind: "video" | "sound"; readonly lead: number },
-) {
-  const fs = yield* FileSystem.FileSystem
-  const path = yield* Path.Path
-  const spawner = yield* ChildProcessSpawner.ChildProcessSpawner
+// Keep mono sources mono and mix multichannel sources down to stereo at their native rate.
+const decodeSamples = Effect.fnUntraced(function* (asset: string, file: string, stream: Media.Audio, video: boolean) {
   const sampleRate = Math.round(stream.sample_rate)
-  const count = stream.channels === 1 ? 1 : 2
-  const directory = yield* fs
-    .makeTempDirectoryScoped({ prefix: "corte-sound-" })
-    .pipe(
-      Effect.mapError(
-        (cause) => new AssetError({ reason: new AssetUnreadableError({ kind, asset, path: file, cause }) }),
-      ),
-    )
-  const output = path.join(directory, "samples.f32")
-  const exitCode = yield* spawner
-    .exitCode(
-      ChildProcess.make("ffmpeg", [
-        "-v",
-        "error",
-        "-nostdin",
-        "-y",
-        "-i",
-        file,
-        "-map",
-        "0:a:0",
-        "-ac",
-        String(count),
-        "-f",
-        "f32le",
-        "-c:a",
-        "pcm_f32le",
-        output,
-      ]),
-    )
-    .pipe(Effect.mapError(ffmpegUnavailable))
-  if (exitCode !== 0) {
-    return yield* new AssetError({ reason: new SoundDecodeError({ asset, path: file, exitCode }) })
-  }
-  const bytes = yield* fs
-    .readFile(output)
-    .pipe(
-      Effect.mapError(
-        (cause) => new AssetError({ reason: new AssetUnreadableError({ kind, asset, path: output, cause }) }),
-      ),
-    )
-  // Interleaved little-endian floats, a frame of `count` samples at a time, moved by its lead: a
-  // sound that starts after the picture waits in silence, one that starts before it loses as much.
-  const shift = Math.round(lead * sampleRate)
-  const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength)
-  const decoded = Math.floor(bytes.byteLength / (4 * count))
-  const frames = Math.max(0, decoded + shift)
-  const left = new Float32Array(frames)
-  const right = new Float32Array(count === 2 ? frames : 0)
-  for (let frame = Math.max(0, -shift); frame < decoded; frame++) {
-    left[frame + shift] = view.getFloat32(frame * 4 * count, true)
-    if (count === 2) right[frame + shift] = view.getFloat32(frame * 8 + 4, true)
-  }
-  const samples: Samples = { sampleRate, channels: count === 2 ? [left, right] : [left] }
-  return samples
+  const channels = yield* Media.samples(file, { sampleRate, channels: stream.channels === 1 ? 1 : 2, video }).pipe(
+    Effect.mapError((error) => {
+      if (error._tag === "FfmpegUnavailableError") return new AssetError({ reason: error })
+      const reason =
+        error.exitCode === undefined
+          ? new AssetUnreadableError({ kind: video ? "video" : "sound", asset, path: file, cause: error })
+          : new SoundDecodeError({ asset, path: file, exitCode: error.exitCode })
+      return new AssetError({ reason })
+    }),
+  )
+  return { sampleRate, channels }
 })
 
 // A sound file's first sound, decoded: a file without one is no sound file.
@@ -1321,7 +1258,7 @@ const decodeSound = Effect.fnUntraced(function* (sound: SoundFile, file: string)
     ),
   )
   if (stream === undefined) return yield* noSound()
-  const samples = yield* decodeSamples(sound.name, file, stream, { kind: "sound", lead: 0 })
+  const samples = yield* decodeSamples(sound.name, file, stream, false)
   const decoded: DecodedSound = { file: sound, path: file, ...samples }
   return decoded
 })

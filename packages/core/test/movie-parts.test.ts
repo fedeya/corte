@@ -49,9 +49,16 @@ const film = Film.make({ video, timeline: () => Film.shot(Blank, Sound.play(tone
 
 // Compare the packets to the public WAV + Movie.join path. A cut off a packet
 // boundary exercises both AAC edit lists and Opus discard padding.
-for (const format of ["mp4", "mov", "webm"]) {
+for (const [format, durationInFrames] of [
+  ["mp4", 151],
+  ["mov", 151],
+  ["webm", 151],
+  ["mp4", 73],
+  ["mov", 73],
+  ["webm", 73],
+] as const) {
   it.live(
-    `encodes the selected mix once alongside the picture in ${format}`,
+    `encodes the selected mix once alongside ${durationInFrames} frames in ${format}`,
     () =>
       Effect.gen(function* () {
         const fs = yield* FileSystem.FileSystem
@@ -62,7 +69,7 @@ for (const format of ["mp4", "mov", "webm"]) {
         const reference = path.join(dir, `reference.${format}`)
         const soundtrack = path.join(dir, "mix.wav")
         const prepared = yield* Film.prepare(film, undefined)
-        const selection = { span: { startFrame: 13, durationInFrames: 151 }, loudness: -16 }
+        const selection = { span: { startFrame: 13, durationInFrames }, loudness: -16 }
         const events = yield* Movie.streamRender(prepared, { output, ...selection }).pipe(
           Stream.runCollect,
           Effect.provide(Skia.layer),
@@ -124,7 +131,7 @@ it.live(
       const dir = yield* fs.makeTempDirectoryScoped()
       const output = path.join(dir, "stopped.mp4")
       const prepared = yield* Film.prepare(film, undefined)
-      const first = yield* Movie.streamRender(prepared, { output }).pipe(
+      const first = yield* Movie.streamRender(prepared, { output, span: { startFrame: 0, durationInFrames: 73 } }).pipe(
         Stream.take(1),
         Stream.runCollect,
         Effect.provide(Skia.layer),

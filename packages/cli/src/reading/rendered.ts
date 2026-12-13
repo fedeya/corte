@@ -54,16 +54,10 @@ export interface Rendered {
   readonly end: number
   /** How many frames it has. */
   readonly frames: number
-  /** Its length in seconds, its sound's included. */
-  readonly seconds: number
-  /**
-   * Its sound, when it carries one: when it starts, in seconds from the file's start, which may be
-   * after the picture's first frame. Its first sample plays then.
-   */
-  readonly sound: { readonly start: number } | undefined
+  readonly hasSound: boolean
 }
 
-/** What the file is: its size, when each frame shows, the rate a timecode counts in, and when its sound starts. */
+/** The picture's size and timing, and whether the file carries sound. */
 export const open = Effect.fn("Rendered.open")(function* (file: string) {
   const media = yield* Media.probe(file)
   if (media.kind === "image") return yield* new Media.MediaError({ file, reason: "it's a picture, not a video" })
@@ -71,7 +65,6 @@ export const open = Effect.fn("Rendered.open")(function* (file: string) {
   const fps = Moment.FrameRate.make(Rate.snap(exact) ?? Math.max(1, Math.round(exact)))
   const { times, end } = yield* Media.times(file)
   if (times.length === 0) return yield* new Media.MediaError({ file, reason: "it has no frames" })
-  const start = media.hasSound ? yield* Media.soundStart(file) : undefined
   const rendered: Rendered = {
     file,
     width: media.shown.width,
@@ -80,8 +73,7 @@ export const open = Effect.fn("Rendered.open")(function* (file: string) {
     times,
     end,
     frames: times.length,
-    seconds: Math.max(media.seconds ?? 0, end),
-    sound: start === undefined ? undefined : { start },
+    hasSound: media.hasSound,
   }
   return rendered
 })
@@ -298,15 +290,12 @@ export const listen = Effect.fn("Rendered.listen")(function* (
     ...(transcribe === undefined ? {} : { phrases: [] }),
     warnings: [],
   }
-  if (rendered.sound === undefined) return silent
-  // Its sound as decoded starts where its stream does, which may be after the picture's first frame.
-  const { start } = rendered.sound
-  const whole = yield* Played.sound(rendered.file, rendered.seconds)
+  if (!rendered.hasSound) return silent
+  const whole = yield* Played.sound(rendered.file)
   const length = whole[0]?.length ?? 0
   // From when its first frame starts to when the frame after its last does, at the file's own times,
   // as samples of the sound: none before it starts, none after it ends.
-  const sampleAt = (frame: number) =>
-    Math.min(length, Math.max(0, Math.round((timeOf(rendered, frame) - start) * sampleRate)))
+  const sampleAt = (frame: number) => Math.min(length, Math.max(0, Math.round(timeOf(rendered, frame) * sampleRate)))
   const first = span === undefined ? 0 : sampleAt(startFrame)
   const past = span === undefined ? length : sampleAt(endFrame)
   const channels = whole.map((channel) => channel.subarray(first, past))
@@ -331,7 +320,7 @@ export const listen = Effect.fn("Rendered.listen")(function* (
           )
           // When a sample of what's listened to plays, in seconds into the file: a phrase's time is
           // its sound's, which may run on after the picture ends.
-          const secondsOf = (sample: number) => start + (first + sample) / sampleRate
+          const secondsOf = (sample: number) => (first + sample) / sampleRate
           // The frames it's heard over, at the file's own times: after the picture ends, the last
           // frame, which stays on screen, and never one the file doesn't have.
           const last = rendered.frames - 1

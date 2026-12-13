@@ -128,35 +128,6 @@ export const times = Effect.fn("Media.times")(function* (file: string) {
   return timeline
 })
 
-const Start = Schema.Struct({
-  frames: Schema.optional(Schema.Array(Schema.Struct({ pts_time: Schema.optional(Schema.String) }))),
-  streams: Schema.optional(Schema.Array(Schema.Struct({ start_time: Schema.optional(Schema.String) }))),
-  format: Schema.optional(Schema.Struct({ start_time: Schema.optional(Schema.String) })),
-})
-const decodeStart = Schema.decodeEffect(Schema.fromJsonString(Start))
-
-/**
- * When the file's sound starts, in seconds from the file's start: when its first decoded sample
- * plays, which may be after the picture's first frame. That's its first frame's time once decoded,
- * not its stream's start: an AAC encoder's priming, which decoding drops, is counted in the stream's
- * start by some versions of FFmpeg and not by others. None when it carries no sound.
- */
-export const soundStart = Effect.fn("Media.soundStart")(function* (file: string) {
-  const failed = (reason: string) => new MediaError({ file, reason })
-  // Decode the first few packets as priming may take a whole packet.
-  const json = yield* Metadata.read(file, "frame=pts_time:stream=start_time:format=start_time", [
-    "-select_streams",
-    "a:0",
-    "-read_intervals",
-    "%+#8",
-  ]).pipe(Effect.mapError(() => unavailable(file)))
-  const read = yield* decodeStart(json).pipe(Effect.mapError(() => failed("FFmpeg can't read it")))
-  const stream = read.streams?.[0]
-  if (stream === undefined) return undefined
-  const first = read.frames?.find(({ pts_time }) => Number.isFinite(Number(pts_time)))?.pts_time
-  return Metadata.startOf(first ?? stream.start_time) - Metadata.startOf(read.format?.start_time)
-})
-
 /** Every frame of a region, in gray and scaled to at most this many pixels across. */
 const scanWidth = 960
 

@@ -484,10 +484,8 @@ interface Watched {
   readonly end: number
   /** Its mapping, carried on past its end, as a picture drawn from where it was placed shows it. */
   readonly placed: Clips.Clip
-  /** Whether its video has sound. */
-  readonly sounds: boolean
   /** How loud it plays at a moment, in flicks, as the mix plays it: its gain, and the fades of its role and of the master. */
-  readonly loudness: (flicks: number) => number
+  readonly loudness: ((flicks: number) => number) | undefined
   /** The frames its sound is heard on. */
   readonly on: Array<number>
   /** How many of them draw its video. */
@@ -536,92 +534,61 @@ const watchFootage = (prepared: Film.Prepared<unknown>, nest: string | undefined
   const { assets } = prepared
   const fps = prepared.video.fps
   const shotAt = shotsOf(prepared)
-  const decoded = new Map<string, { readonly frames: number; readonly heard: boolean }>(
-    [...assets.videos.values()].map(({ id, frames, sound }) => [id, { frames, heard: sound !== undefined }]),
+  const decoded = new Map<string, number>([...assets.videos.values()].map(({ id, frames }) => [id, frames]))
+  const inputs = FilmSound.inputs(prepared.layout)
+  const direct = new Map(
+    inputs.flatMap((input) =>
+      input.through === undefined && "sound" in input.placed && input.placed.footage === true
+        ? [[input.placed, input] as const]
+        : [],
+    ),
   )
   const { timing } = prepared.layout
-  const seen = timing.sounds.flatMap((placed): ReadonlyArray<Watched> =>
-    placed.footage === true
-      ? [
-          {
-            video: placed.sound,
-            start: Moment.toSeconds(placed.start),
-            end: Moment.toSeconds(placed.end),
-            placed: {
-              video: placed.sound,
-              start: placed.start,
-              end: Moment.add(placed.start, Duration.days(1)),
-              from: placed.from,
-              rate: placed.rate ?? 1,
-            },
-            sounds: decoded.get(placed.sound)?.heard === true,
-            loudness: FilmSound.gainOf(timing, placed),
-            on: [],
-            drawn: 0,
-            placedOn: new Set(),
-            past: [],
-          },
-        ]
-      : [],
-  )
+  const seen = timing.sounds.flatMap((placed): ReadonlyArray<Watched> => {
+    if (placed.footage !== true) return []
+    // Muted placements still have a picture to check for frames drawn after the clip ends.
+    const heard = direct.get(placed)
+    return [
+      {
+        video: placed.sound,
+        start: Moment.toSeconds(placed.start),
+        end: Moment.toSeconds(placed.end),
+        placed: {
+          video: placed.sound,
+          start: placed.start,
+          end: Moment.add(placed.start, Duration.days(1)),
+          from: placed.from,
+          rate: placed.rate ?? 1,
+        },
+        loudness: heard === undefined ? undefined : FilmSound.gainThrough(heard),
+        on: [],
+        drawn: 0,
+        placedOn: new Set(),
+        past: [],
+      },
+    ]
+  })
   const playsOn = (clip: { readonly start: number; readonly end: number }, frame: number) =>
     clip.start < (frame + 1) / fps - 1e-9 && clip.end > frame / fps + 1e-9
   // The nests this cut plays, each placement by the sounds and lines heard through it, its nests'
   // included: heard on a frame one of them plays on and the cut turns its role up on, and drawn on a
   // frame whose picture, before nests are drawn into it, names the nest.
   const nests = new Map<
-    string,
+    Timing["nests"][number],
     { readonly name: string; start: number; end: number; readonly on: Set<number>; drawn: number }
   >()
-  const layout = prepared.layout
-  // Each sound and line of a cut, as loud as the cut plays it at a moment of its own time: its gain,
-  // its voice's, its group's, its role's and the cut's master's.
-  const heardIn = (cut: Timing) =>
-    [...cut.sounds, ...cut.lines.map((line) => ({ ...line, role: "dialogue" as const }))].flatMap((placed) =>
-      FilmSound.unheard(placed)
-        ? []
-        : [
-            {
-              start: placed.start,
-              end: placed.ringsTo ?? placed.end,
-              role: placed.role,
-              own: FilmSound.gainOf(cut, placed),
-            },
-          ],
-    )
-  const heardThrough = timing.nests.flatMap((placed, index) => {
-    const inner = layout.nests.get(placed.nest)
-    if (inner === undefined || FilmSound.unheard(placed)) return []
-    return Nests.heardIn(inner.timing, layout.nests, heardIn, (within) => !FilmSound.unheard(within)).flatMap(
-      ({ start, end, role, own, through = [] }) => {
-        const at = Nests.playedThrough(placed, start, end, timing.end)
-        if (at === undefined) return []
-        // Through each placement down to the sound, outermost first: each as loud as the cut
-        // that places it plays it, then the sound as its own cut plays it.
-        const chain = [{ placed, cut: timing }, ...through].map((step) => ({
-          ...step,
-          gain: FilmSound.gainOf(step.cut, { start: step.placed.start, gain: step.placed.gain, role }),
-        }))
-        const loudness = (flicks: number) => {
-          let moment = Moment.fromFlicksUnsafe(Math.round(flicks))
-          let gain = 1
-          for (const step of chain) {
-            gain *= step.gain(moment.flicks)
-            moment = Nests.toNest(step.placed, moment)
-          }
-          return gain * own(moment.flicks)
-        }
-        return [
-          {
-            nest: placed.nest,
-            placement: String(index),
-            start: Moment.toSeconds(at.start),
-            end: Moment.toSeconds(at.end),
-            loudness,
-          },
-        ]
+  const heardThrough = inputs.flatMap((input) => {
+    const outer = input.through?.[0]
+    if (outer === undefined) return []
+    return [
+      {
+        nest: outer.placed.nest,
+        placement: outer.placed,
+        start: Moment.toSeconds(input.start),
+        end: Moment.toSeconds(input.end),
+        loudness: FilmSound.gainThrough(input),
       },
-    )
+    ]
   })
   for (const { nest: name, placement, start, end } of heardThrough) {
     const known = nests.get(placement)
@@ -634,7 +601,7 @@ const watchFootage = (prepared: Film.Prepared<unknown>, nest: string | undefined
   // Where the video has more to show: before its last frame, which a time past it holds, as the
   // decoder does.
   const moves = (video: string, time: number) =>
-    Math.floor(time * fps + 1e-6) < (decoded.get(video)?.frames ?? Number.POSITIVE_INFINITY) - 1
+    Math.floor(time * fps + 1e-6) < (decoded.get(video) ?? Number.POSITIVE_INFINITY) - 1
   const frame = (frame: number, root: Scene.Node, unnested: Scene.Node | undefined) => {
     if (unnested !== undefined) {
       const named = new Set(videosIn(unnested).map(({ asset }) => asset))
@@ -691,9 +658,11 @@ const watchFootage = (prepared: Film.Prepared<unknown>, nest: string | undefined
       ]
     })
   const clipFindings = (): ReadonlyArray<FootageFinding> =>
-    seen.flatMap(({ video, start, end, sounds, loudness, on, drawn, placedOn, past }) => {
+    seen.flatMap(({ video, start, end, loudness, on, drawn, placedOn, past }) => {
       // Heard: on a frame it plays on, as loud as the mix plays it there, the fades of its role and of the master included.
-      const heard = sounds && on.some((frame) => loudness(Math.max(start, frame / fps) * Moment.flicksPerSecond) > 0)
+      const heard =
+        loudness !== undefined &&
+        on.some((frame) => loudness(Math.max(start, frame / fps) * Moment.flicksPerSecond) > 0)
       // Moving: a frame drawn as placed next to another, as a still drawn once at the same time isn't.
       const silent = past.filter((frame) => placedOn.has(frame - 1) || placedOn.has(frame + 1))
       const at = `"${video}" plays from ${start.toFixed(3)} s to ${end.toFixed(3)} s${nest === undefined ? "" : ` of the nest "${nest}"`}`

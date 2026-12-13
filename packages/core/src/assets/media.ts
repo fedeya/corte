@@ -1,4 +1,5 @@
 import * as Effect from "effect/Effect"
+import * as Stream from "effect/Stream"
 import * as Schema from "effect/Schema"
 import * as ChildProcess from "effect/process/ChildProcess"
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner"
@@ -7,11 +8,7 @@ import { FfmpegUnavailableError } from "./ffmpeg.ts"
 // Read the container and its streams together. Decode only the first picture and sound,
 // the streams selected by -map 0:v:0 and -map 0:a:0 when the file is played.
 const Header = Schema.Struct({
-  format: Schema.Struct({
-    format_name: Schema.String,
-    duration: Schema.optionalKey(Schema.String),
-    start_time: Schema.optionalKey(Schema.String),
-  }),
+  format: Schema.Struct({ format_name: Schema.String, duration: Schema.optionalKey(Schema.String) }),
   streams: Schema.Array(Schema.Unknown),
 })
 const isPicture = Schema.is(Schema.Struct({ codec_type: Schema.Literal("video") }))
@@ -32,11 +29,7 @@ const Video = Schema.Struct({
     ),
   ),
 })
-const Audio = Schema.Struct({
-  sample_rate: Schema.FiniteFromString,
-  channels: Schema.Int,
-  start_time: Schema.optionalKey(Schema.String),
-})
+const Audio = Schema.Struct({ sample_rate: Schema.FiniteFromString, channels: Schema.Int })
 export type Audio = typeof Audio.Type
 
 /** ffprobe can leave a timestamp out or give it as N/A. */
@@ -106,8 +99,8 @@ export const read = Effect.fnUntraced(function* (file: string, entries: string, 
 })
 
 const entries = [
-  "format=format_name,duration,start_time",
-  "stream=codec_type,codec_name,width,height,pix_fmt,avg_frame_rate,r_frame_rate,sample_aspect_ratio,sample_rate,channels,start_time",
+  "format=format_name,duration",
+  "stream=codec_type,codec_name,width,height,pix_fmt,avg_frame_rate,r_frame_rate,sample_aspect_ratio,sample_rate,channels",
   "stream_tags=alpha_mode",
   "stream_side_data=rotation,displaymatrix",
 ].join(":")
@@ -124,7 +117,92 @@ export const probe = Effect.fn("Media.header")(function* (file: string, select?:
   return {
     picture: video === undefined ? undefined : picture(yield* decodeVideo(video), format.format_name),
     audio: audio === undefined ? undefined : yield* decodeAudio(audio),
-    start: startOf(format.start_time),
     seconds: Number.isFinite(duration) ? duration : undefined,
   }
+})
+
+/** FFmpeg started but couldn't decode the requested stream. */
+export class DecodeError extends Schema.TaggedError<DecodeError>("corte/media/DecodeError")("DecodeError", {
+  exitCode: Schema.optionalKey(Schema.Int),
+  log: Schema.String,
+}) {}
+
+/** Consume one FFmpeg output as it arrives, draining diagnostics alongside it. */
+export const decode = Effect.fnUntraced(function* (
+  file: string,
+  args: ReadonlyArray<string>,
+  take: (chunk: Uint8Array) => void,
+) {
+  const spawner = yield* ChildProcessSpawner.ChildProcessSpawner
+  const unavailable = (cause: unknown) => new FfmpegUnavailableError({ tool: "ffmpeg", cause })
+  const child = yield* spawner
+    .spawn(
+      ChildProcess.make("ffmpeg", ["-hide_banner", "-nostdin", "-v", "error", "-i", file, ...args, "-"], {
+        stdin: "ignore",
+        forceKillAfter: "2 seconds",
+      }),
+    )
+    .pipe(Effect.mapError(unavailable))
+  const [, log, exitCode] = yield* Effect.all(
+    [
+      Stream.runForEach(child.stdout, (chunk) => Effect.sync(() => take(chunk))),
+      child.stderr.pipe(
+        Stream.decodeText(),
+        Stream.runFold(
+          () => "",
+          (tail, part) => (tail + part).slice(-8192),
+        ),
+      ),
+      child.exitCode,
+    ],
+    { concurrency: 3 },
+  ).pipe(Effect.mapError(() => new DecodeError({ log: "FFmpeg stopped while reading the file" })))
+  if (exitCode !== 0) return yield* new DecodeError({ exitCode, log: log.trim() })
+}, Effect.scoped)
+
+/**
+ * Read the first audio track directly into channel buffers. For video, FFmpeg aligns the first
+ * decoded sample to file time, including encoder delay. A standalone sound starts at sample zero.
+ */
+export const samples = Effect.fn("Media.samples")(function* (
+  file: string,
+  { sampleRate, channels, video }: { readonly sampleRate: number; readonly channels: 1 | 2; readonly video: boolean },
+) {
+  const stride = 4 * channels
+  let length = 0
+  let left = new Float32Array(16_384)
+  let right = channels === 2 ? new Float32Array(left.length) : undefined
+  // A pipe read can split even a single float. Carry just the incomplete sample frame.
+  const empty = new Uint8Array(0)
+  let rest = empty
+  const args = ["-map", "0:a:0", "-ac", String(channels), "-ar", String(sampleRate)]
+  if (video) args.push("-af", "aresample=first_pts=0")
+  yield* decode(file, [...args, "-f", "f32le", "-c:a", "pcm_f32le"], (chunk) => {
+    const bytes = rest.length === 0 ? chunk : new Uint8Array(rest.length + chunk.length)
+    if (rest.length > 0) {
+      bytes.set(rest)
+      bytes.set(chunk, rest.length)
+    }
+    const frames = Math.floor(bytes.length / stride)
+    rest = frames * stride === bytes.length ? empty : new Uint8Array(bytes.subarray(frames * stride))
+    const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength)
+    if (length + frames > left.length) {
+      const size = Math.max(left.length * 2, length + frames)
+      const grow = (channel: Float32Array) => {
+        const result = new Float32Array(size)
+        result.set(channel)
+        return result
+      }
+      left = grow(left)
+      if (right !== undefined) right = grow(right)
+    }
+    for (let i = 0; i < frames; i++) {
+      left[length] = view.getFloat32(i * stride, true)
+      if (right !== undefined) right[length] = view.getFloat32(i * stride + 4, true)
+      length++
+    }
+  })
+  if (rest.length > 0) return yield* new DecodeError({ log: "Incomplete audio sample from FFmpeg" })
+  const first = left.subarray(0, length)
+  return right === undefined ? ([first] as const) : ([first, right.subarray(0, length)] as const)
 })

@@ -764,12 +764,16 @@ describe.concurrent("the CLI answers in JSON", { timeout: 60_000 }, () => {
         expect(film.code).toBe(0)
         expect(film.answer).toMatchObject({
           video: { width: 40, height: 20, fps: 10, durationInFrames: 30 },
+          sounds: [
+            { source: "tone", nest: "inset #0", startFrame: 20, endFrame: 25, startSeconds: 2, endSeconds: 2.5 },
+          ],
           nests: [{ name: "inset", width: 20, height: 20, durationInFrames: 15, seconds: 1.5, shots: ["Red", "Blue"] }],
         })
         const nest = yield* corte(root, ["timeline", "packages/cli/test/fixtures/nest.ts", "--nest", "inset", "--json"])
         expect(nest.code).toBe(0)
         expect(nest.answer).toMatchObject({
           video: { width: 20, height: 20, fps: 10, durationInFrames: 15 },
+          sounds: [{ source: "tone", startFrame: 10, endFrame: 13, startSeconds: 1, endSeconds: 1.25 }],
           shots: [
             { key: "Red", startFrame: 0, endFrame: 10, durationInFrames: 10 },
             { key: "Blue", startFrame: 10, endFrame: 15, durationInFrames: 5 },

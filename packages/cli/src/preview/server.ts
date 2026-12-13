@@ -7,7 +7,6 @@ import * as Exit from "effect/Exit"
 import * as FileSystem from "effect/FileSystem"
 import * as Layer from "effect/Layer"
 import * as Option from "effect/Option"
-import * as Path from "effect/Path"
 import * as Schema from "effect/Schema"
 import * as Stdio from "effect/Stdio"
 import * as Stream from "effect/Stream"
@@ -19,7 +18,7 @@ import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner"
 import * as Film from "@corte/core/Film"
 import * as FilmSound from "@corte/core/internal/film-sound"
 import * as Rate from "@corte/core/internal/rate"
-import * as Movie from "@corte/core/Movie"
+import * as Parts from "@corte/core/internal/movie-parts"
 import type { Canvas } from "@corte/core/Rasterizer"
 import * as Scene from "@corte/core/Scene"
 import { page } from "./page.ts"
@@ -97,25 +96,16 @@ export const serve = Effect.fn("CLI.preview.serve")(function* <E, R>({
   /** Say where to look as one JSON line on stdout, for an agent, instead of a line for a person. */
   readonly json: boolean
 }) {
-  const fs = yield* FileSystem.FileSystem
-  const path = yield* Path.Path
   const build = yield* Effect.sync(() => Date.now().toString(36))
   // A film that fails to load still gets a page, which shows why and reloads when it's fixed.
   const loaded = yield* Effect.exit(prepare)
-  const directory = yield* fs.makeTempDirectoryScoped({ prefix: "corte-preview-" })
   const soundtrack = Exit.isSuccess(loaded)
-    ? yield* Effect.cached(
-        Effect.gen(function* () {
-          const output = path.join(directory, `${build}.wav`)
-          return (yield* Movie.soundtrack(loaded.value.prepared, { output })) ? yield* fs.readFile(output) : undefined
-        }),
-      )
+    ? yield* Effect.cached(Parts.wav(loaded.value.prepared, {}))
     : Effect.undefined
 
   const timeline = Effect.gen(function* () {
     if (Exit.isFailure(loaded)) return yield* HttpServerResponse.json({ error: describe(Cause.squash(loaded.cause)) })
     const { prepared } = loaded.value
-    const { timing } = prepared.layout
     return yield* HttpServerResponse.json({
       file,
       build,
@@ -123,8 +113,7 @@ export const serve = Effect.fn("CLI.preview.serve")(function* <E, R>({
       // The rate as a person reads it, `29.97 fps (30000/1001)`, for the page to show.
       frameRate: Rate.format(prepared.video.fps),
       shots: prepared.shots.map(({ key, startFrame, durationInFrames }) => ({ key, startFrame, durationInFrames })),
-      // What the mix leaves out plays at no gain.
-      audio: [...timing.sounds, ...timing.lines].some((placed) => !FilmSound.unheard(placed)),
+      audio: FilmSound.inputs(prepared.layout).length > 0,
     })
   })
 
@@ -164,7 +153,6 @@ export const serve = Effect.fn("CLI.preview.serve")(function* <E, R>({
         ? HttpServerResponse.text("This film plays no sound", { status: 404 })
         : HttpServerResponse.uint8Array(bytes, { contentType: "audio/wav", headers: { "cache-control": "no-store" } }),
     ),
-    Effect.catch((error) => Effect.succeed(failure(error))),
   )
 
   // Server-sent events: the build this server is, then a ping now and then. A restart drops the

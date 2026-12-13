@@ -103,7 +103,7 @@ describe("a rendered file", () => {
         expect((yield* corte(folder, ["render", fixture, "--output", "film.mp4"])).code).toBe(0)
 
         const rendered = yield* Rendered.open(`${folder}/film.mp4`)
-        expect(rendered).toMatchObject({ width: 320, height: 180, fps: 30, frames: 270, sound: { start: 0 } })
+        expect(rendered).toMatchObject({ width: 320, height: 180, fps: 30, frames: 270, hasSound: true })
         expect(rendered.end).toBeCloseTo(9, 6)
 
         // The gray card's last frame, the first black one, the slide's first, and black again.
@@ -321,11 +321,7 @@ describe("a rendered file", () => {
         ])
         expect(late).toBe(0)
         const delayed = yield* Rendered.open(`${folder}/late.mkv`)
-        // Its first decoded sample: at 2 s, or 1024 samples of the AAC encoder's priming before,
-        // where FFmpeg's decoder doesn't drop them. Where the tone lands, below, is the same either way.
-        const start = delayed.sound?.start ?? 0
-        expect(start).toBeGreaterThanOrEqual(2 - 1024 / 48_000 - 0.001)
-        expect(start).toBeLessThanOrEqual(2.001)
+        expect(delayed.hasSound).toBe(true)
         const opening = yield* Rendered.listen(delayed, {
           transcribe: (sounds) => Effect.succeed(sounds.map(() => "late")),
         })
