@@ -5,6 +5,7 @@ edition = "2024"
 publish = false
 
 [dependencies]
+corte-effects = { path = "../../effects/native" }
 anyhow = "1"
 parley = { version = "0.14", default-features = false, features = ["std", "complex-scripts"] }
 kurbo = "0.13"

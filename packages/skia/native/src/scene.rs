@@ -867,7 +867,7 @@ pub struct LayerGrid {
 #[serde(tag = "kind")]
 pub enum LayerFilters {
     BuiltIn {
-        passes: Vec<crate::layer_filters::LayerFilter>,
+        passes: Vec<corte_effects::LayerFilter>,
     },
     SkSL {
         passes: Vec<runtime_shader::Program>,
@@ -934,8 +934,8 @@ struct Origin {
     height: f64,
 }
 impl LayerGrid {
-    pub fn placement(&self, x: i32, y: i32) -> crate::layer_filters::Placement {
-        crate::layer_filters::Placement {
+    pub fn placement(&self, x: i32, y: i32) -> corte_effects::Placement {
+        corte_effects::Placement {
             box_left: self.origin.left - f64::from(x),
             box_top: self.origin.top - f64::from(y),
             scale: self.scale,
@@ -1193,14 +1193,7 @@ fn draw_layer(
         canvas.restore_to_count(saved);
         return Ok(());
     }
-    let reach = filters
-        .iter()
-        .map(|f| match f {
-            crate::layer_filters::LayerFilter::Displace { amount, .. } => amount * grid.scale,
-            _ => 0.,
-        })
-        .sum::<f64>()
-        .ceil() as f32;
+    let reach = corte_effects::reach(filters, grid.scale);
     // Smooth interpolation needs its neighbouring transparent texel when the layer is resampled.
     let pad = reach
         + if !aligned && !matches!(image.sampling, Some(Sampling::Pixelated)) {
@@ -1232,7 +1225,7 @@ fn draw_layer(
             .push(f64::from(w) * f64::from(h));
         let (mut surface, info, mut bytes) = average_pictures(&pictures, rect)?;
         if !filters.is_empty() {
-            crate::layer_filters::apply(
+            corte_effects::apply(
                 &mut bytes,
                 w as u32,
                 h as u32,
@@ -1291,7 +1284,7 @@ fn draw_layer(
             surface.read_pixels(&info, &mut bytes, info.min_row_bytes(), (0, 0)),
             "could not read layer pixels"
         );
-        crate::layer_filters::apply(
+        corte_effects::apply(
             &mut bytes,
             w as u32,
             h as u32,

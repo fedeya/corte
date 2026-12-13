@@ -9,12 +9,9 @@ import * as Css from "../scene/color.ts"
 import * as Native from "@corte/runtime/Native"
 import * as Sources from "./sources.ts"
 
-// corte's six built-in layer filters (`Dither`, `Grain`, `Posterize`, `GradientMap`, `Displace`,
-// `Holes`). Their pixel math lives in one place — Skia's native Rust module
-// (`layer_filters.rs`) — so there is no duplicated TypeScript implementation. Layers whose filters
-// are all built-in run directly on the addon's worker threads without round-tripping pixels
-// through JS; layers that mix a built-in filter with a custom `Pixels.filter` call the same Rust
-// function via `applyLayerFilters`.
+// Core decodes built-ins by name, including in saved scenes. Both paths run the same
+// corte-effects operations. Skia runs a built-in chain on its worker. A mixed chain
+// calls applyLayerFilters between the film's custom passes.
 
 // Animation lands on the edges of these ranges, as on a scene's: decoding clamps the params.
 const clampTo = (minimum: number, maximum: number) =>
@@ -109,44 +106,23 @@ export const HolesParams = Schema.Struct({
   ...NoiseFields,
 })
 
-/** A decoded built-in filter in the flat shape the native addon takes. */
-export interface NativeFilter {
-  readonly kind: "Dither" | "Grain" | "Posterize" | "GradientMap" | "Displace" | "Holes"
-  readonly amount?: number | undefined
-  readonly size?: number | undefined
-  readonly detail?: number | undefined
-  readonly seed?: number | undefined
-  readonly softness?: number | undefined
-  readonly offsetX?: number | undefined
-  readonly offsetY?: number | undefined
-  readonly levels?: number | undefined
-  readonly pattern?: "none" | "bayer2" | "bayer4" | "bayer8" | undefined
-  readonly bias?: number | undefined
-  readonly colors?: ReadonlyArray<number> | undefined
-}
-
 const packHex = (color: string): number => Number.parseInt(color.slice(1), 16)
 
 const toNative = {
-  Dither: ({ palette, pattern = "bayer4", bias = 0 }: typeof DitherParams.Type): NativeFilter => ({
-    kind: "Dither",
+  Dither: ({ palette, pattern = "bayer4", bias = 0 }: typeof DitherParams.Type) => ({
+    kind: "Dither" as const,
     colors: palette.map(packHex),
     pattern,
     bias,
   }),
-  Grain: ({ amount, size = 2, seed = 0 }: typeof GrainParams.Type): NativeFilter => ({
-    kind: "Grain",
-    amount,
-    size,
-    seed,
-  }),
-  Posterize: ({ levels }: typeof PosterizeParams.Type): NativeFilter => ({ kind: "Posterize", levels }),
-  GradientMap: ({ colors }: typeof GradientMapParams.Type): NativeFilter => ({
-    kind: "GradientMap",
+  Grain: ({ amount, size = 2, seed = 0 }: typeof GrainParams.Type) => ({ kind: "Grain" as const, amount, size, seed }),
+  Posterize: ({ levels }: typeof PosterizeParams.Type) => ({ kind: "Posterize" as const, levels }),
+  GradientMap: ({ colors }: typeof GradientMapParams.Type) => ({
+    kind: "GradientMap" as const,
     colors: colors.map(packHex),
   }),
-  Displace: ({ amount, size, detail = 2, seed = 0, offset }: typeof DisplaceParams.Type): NativeFilter => ({
-    kind: "Displace",
+  Displace: ({ amount, size, detail = 2, seed = 0, offset }: typeof DisplaceParams.Type) => ({
+    kind: "Displace" as const,
     amount,
     size,
     detail,
@@ -154,8 +130,8 @@ const toNative = {
     offsetX: offset?.x ?? 0,
     offsetY: offset?.y ?? 0,
   }),
-  Holes: ({ amount, softness = 0.2, size, detail = 2, seed = 0, offset }: typeof HolesParams.Type): NativeFilter => ({
-    kind: "Holes",
+  Holes: ({ amount, softness = 0.2, size, detail = 2, seed = 0, offset }: typeof HolesParams.Type) => ({
+    kind: "Holes" as const,
     amount,
     softness,
     size,
@@ -165,6 +141,9 @@ const toNative = {
     offsetY: offset?.y ?? 0,
   }),
 }
+
+/** The native pass for each built-in, with its decoded parameters and defaults. */
+export type NativeFilter = Readonly<ReturnType<(typeof toNative)[keyof typeof toNative]>>
 
 type ApplyLayerFilters = (
   rgba: Uint8Array,
@@ -194,7 +173,7 @@ const nativeApply = Effect.runSync(
 )
 
 const nativeFilter = <S extends Schema.Codec<unknown, Sources.Param>>(
-  name: string,
+  name: `corte/${NativeFilter["kind"]}`,
   params: S,
   convert: (value: S["Type"]) => NativeFilter,
   reach?: (value: S["Type"]) => number,

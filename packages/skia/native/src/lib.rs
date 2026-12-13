@@ -2,7 +2,6 @@
 
 mod filter;
 mod gpu;
-pub mod layer_filters;
 mod lettering;
 pub mod paragraph;
 mod render;

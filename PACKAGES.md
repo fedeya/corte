@@ -37,7 +37,7 @@ Some modules contain both a contract and uses of it. Recipe catalogs share one e
 | Motion | [Animation](packages/core/src/animation.ts), [Easing](packages/core/src/easing.ts), [Camera](packages/motion/src/camera.ts) | Core samples tracks, curves, seeded variation and lifetimes. Motion owns trajectories and framing. Particles owns emitter shapes and forces. Physics owns simulations. |
 | Geometry | [Path](packages/geometry/src/path.ts), [Points](packages/geometry/src/points.ts) | Core draws paths, finds their bounds and works with native regions. Geometry owns length, sampling, edits and point distribution. |
 | Rigging | [Kinematics](packages/rigging/src/kinematics.ts), [Rig2D](packages/rigging/src/rig-2d.ts) | Rigging owns joint constraints, pose evaluation and skinning a drawing. Kit can use them for a gesture. |
-| Effects | [Pixels](packages/core/src/pixels.ts), [Filters](packages/core/src/filters.ts), [Transition](packages/effects/src/transition.ts) | Core runs shaders, native filters and shot overlaps. Effects builds reusable image operations and transitions. Kit combines them into a look. |
+| Effects | [Pixels](packages/core/src/pixels.ts), [Filters](packages/core/src/filters.ts), [Transition](packages/effects/src/transition.ts) | Core runs shaders, decodes layer filters and schedules shot overlaps. Effects implements the filters and transitions. Kit combines them into a look. |
 | Typography | [Text](packages/core/src/text.ts), [Captions](packages/core/src/captions.ts) | Core shapes and lays out text and times cues. Typography moves the resulting clusters, words or lines. Kit chooses a title treatment. |
 | Audio | [Sound](packages/core/src/sound.ts), [Mix](packages/core/src/mix.ts) | Core schedules, routes and mixes samples. Audio synthesizes, filters and measures samples. Kit chooses a particular sound or chain. |
 | Speech | [Speech](packages/speech/src/speech.ts), [ElevenLabs](packages/speech/src/eleven-labs.ts) | Core places lines and consumes takes. Speech owns model preparation, transcription and provider adapters. |
@@ -194,10 +194,12 @@ import each symbol from the package that implements it.
   `Path.membership` to test a batch of points in one call. [Drawing](packages/core/src/effect-ui/elements.ts)
   uses the SVG data directly and [text](packages/core/src/text.ts) uses regions.
 - **Effects** builds the six classic transitions with Core's
-  [Transition](packages/core/src/transition.ts) factory. Core owns the six built-in layer filters and decodes their
-  [native operations](packages/core/src/pixels/filters.ts) from a saved scene.
-  A filter built with public pixel operations belongs in Effects. A recipe
-  such as [Look.grain](packages/kit/src/look.ts) can use Core's filters directly.
+  [Transition](packages/core/src/transition.ts) factory. Its [native crate](packages/effects/native/src/lib.rs)
+  implements the six built-in layer filters and calculates how far a chain can move pixels.
+  Skia calls it for a whole chain. The addon calls it between custom passes in a mixed chain.
+  Core keeps the [names, schemas and defaults](packages/core/src/pixels/filters.ts) so it can
+  decode saved scenes without loading a creative package. Filters built with public pixel
+  operations belong in Effects. Kit chooses the settings for a look such as [Look.grain](packages/kit/src/look.ts).
 - **Core** contributes two contracts to [Speech](packages/core/src/speech/speech.ts). A
   [Voice](packages/core/src/speech/voice.ts) places lines in film time. A `Speech.Sound` is
   the audio that `Movie.listen` sends for transcription. Core measures and trims takes and

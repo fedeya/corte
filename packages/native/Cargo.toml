@@ -8,6 +8,7 @@ publish = false
 crate-type = ["cdylib"]
 
 [dependencies]
+corte-effects = { path = "../effects/native" }
 i_curve = "0.2.2"
 kurbo = "0.13"
 svgtypes = "0.16"
