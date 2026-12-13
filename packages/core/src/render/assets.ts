@@ -1,3 +1,5 @@
+import * as Span from "../internal/span.ts"
+import type * as Moment from "../moment.ts"
 import { Receiving, isResource, type Receiver } from "../internal/space-resources.ts"
 import * as Arr from "effect/Array"
 import * as Context from "effect/Context"
@@ -550,7 +552,7 @@ export interface SoundFile<in Point extends string = never> {
 export const isSoundFile = (u: unknown): u is SoundFile => Predicate.hasProperty(u, SoundFileTypeId)
 
 /** Points by name, from a sound's start: never `start` or `end`, which every sound has. */
-type Points = Readonly<Record<string, Duration.Input>> & { readonly start?: never; readonly end?: never }
+type Points = Readonly<Record<string, Moment.Span>> & { readonly start?: never; readonly end?: never }
 interface SoundOptions {
   readonly role?: Timeline.Role | undefined
   readonly points?: Points | undefined
@@ -606,7 +608,9 @@ export const sound = <const O extends SoundOptions = Record<never, never>>(
   name,
   file,
   role: options?.role ?? "effects",
-  points: new Map(Object.entries(options?.points ?? {}).map(([point, at]) => [point, Duration.fromInputUnsafe(at)])),
+  points: new Map(
+    Object.entries(options?.points ?? {}).map(([point, at]) => [point, Span.durationOf(at, "A sound point")]),
+  ),
 })
 
 const identity = <A>(a: A) => a
@@ -795,7 +799,7 @@ export interface DecodedVideo {
    * `[0, seconds)` clamp to the first or last frame. Backed by a decoder bound to the `Scope` that
    * loaded the assets; do not mutate the returned `rgba` buffer.
    */
-  readonly frameAt: (at: Exclude<Duration.Input, number | bigint>) => Effect.Effect<VideoFrame, AssetError>
+  readonly frameAt: (at: Moment.Span) => Effect.Effect<VideoFrame, AssetError>
 }
 
 /**
@@ -1232,10 +1236,10 @@ const decodeVideo = Effect.fnUntraced(function* (
     cursor = undefined
     return old === undefined ? Effect.void : Scope.close(old.owner, Exit.void)
   })
-  const frameAt = (at: Exclude<Duration.Input, number | bigint>) =>
+  const frameAt = (at: Moment.Span) =>
     lock.withPermits(1)(
       Effect.gen(function* () {
-        const duration = Duration.fromInputUnsafe(at)
+        const duration = Span.durationOf(at, "frameAt")
         const time = Duration.isFinite(duration) ? Duration.toSeconds(duration) : seconds
         let index = Math.min(frames - 1, Math.max(0, Math.floor(time * fps + 1e-6)))
         while (index >= 0) {

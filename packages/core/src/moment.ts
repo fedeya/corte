@@ -147,6 +147,16 @@ export const zero: Moment = new MomentImpl(0)
 export type Span = Span_.Span
 
 /**
+ * A span of time or a whole number of frames, as `"1 frame"` or `"3 frames"`.
+ * A shot, transition or still counts the film's frames. A view counts its own clock's
+ * frames, even inside a clip with a different rate. Use a time span for sound and for
+ * motion that should last the same time at another rate.
+ *
+ * @category models
+ */
+export type PictureSpan = Span_.PictureSpan
+
+/**
  * The moment `since` into the film, as `DateTime.make` makes a date: `"1.6 seconds"`, or a
  * `Duration`. Exact for whole milliseconds, to the nearest flick otherwise; `None` for an infinite
  * span, or one longer than a moment holds.

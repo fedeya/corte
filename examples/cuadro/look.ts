@@ -1,5 +1,5 @@
 import { Filters, Animation, type Assets, Easing, type Moment, Scene, Text, Video } from "corte-video"
-import { Duration, Result } from "effect"
+import { Result } from "effect"
 import { type Era, height, width } from "./timeline.ts"
 
 // What every era shares: how a part of the film is drawn, old film stock, the year that opens
@@ -41,12 +41,6 @@ export const lerp = (from: number, to: number, share: number) => from + (to - fr
  * past its end under a transition, and a move that runs through the shot keeps moving there.
  */
 export const through = (now: Video.Now) => now.age / (now.age + now.remaining)
-
-/**
- * So many frames of the film, as a length of time: for what is counted in frames whatever the
- * film's rate, as a flash that lasts one.
- */
-export const frames = (now: Video.Now, count: number) => Duration.seconds(count / now.fps)
 
 // Seconds since a mark are a hair off the numbers they stand for, as 1.4 + 0.2 is short of 1.6: a
 // count that has just come to a whole number is that number, not the one before it.

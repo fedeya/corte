@@ -1,3 +1,4 @@
+import * as Span from "./span.ts"
 import * as Duration from "effect/Duration"
 import * as Option from "effect/Option"
 import * as Result from "effect/Result"
@@ -11,9 +12,6 @@ import * as Easing from "../easing.ts"
 // moves in decibels, so a fade sounds even; a pan moves as it is. An easing that overshoots is held
 // to the value's range: a gain never below silence, a pan never past a side.
 
-/** A length of time, as `"1 second"`: a bare number isn't one, since a Duration reads it as milliseconds. */
-export type Time = Exclude<Duration.Input, number | bigint>
-
 /**
  * A point of an envelope: `[at, value]`, or `[at, value, easing]` to ease the way to it. `at` is a
  * Duration from where what it moves starts, as `"1 second"`, or one of its points by name, as a
@@ -21,7 +19,7 @@ export type Time = Exclude<Duration.Input, number | bigint>
  *
  * @category models
  */
-export type Point<At extends string = never> = readonly [at: Time | At, value: number, easing?: Easing.Easing]
+export type Point<At extends string = never> = readonly [at: Span.Span | At, value: number, easing?: Easing.Easing]
 
 /**
  * A value moving over time: points `[at, value, easing?]`, in order, the first without an easing,
@@ -32,7 +30,7 @@ export type Point<At extends string = never> = readonly [at: Time | At, value: n
  * @category models
  */
 export type Envelope<At extends string = never> = readonly [
-  readonly [at: Time | At, value: number],
+  readonly [at: Span.Span | At, value: number],
   ...ReadonlyArray<Point<At>>,
 ]
 
@@ -48,7 +46,7 @@ export type Level<At extends string = never> = number | Envelope<At>
  *
  * @category models
  */
-export type Fade = Time | { readonly over: Time; readonly easing?: Easing.Easing | undefined }
+export type Fade = Span.Span | { readonly over: Span.Span; readonly easing?: Easing.Easing | undefined }
 
 /**
  * The values a level may take, a gain's from 0 up and a pan's from -1 to 1, whole numbers only when
@@ -115,13 +113,6 @@ export const inRange = (value: number, { minimum, maximum, whole }: Range) =>
 
 const decodeEasing = Schema.decodeUnknownResult(Easing.Easing)
 
-// A Duration said in words, as `"1 second"`, when it's one.
-const fromWords = Schema.decodeUnknownOption(Schema.DurationFromString)
-
-/** A time as a Duration, in words or as one, when it's one. */
-export const timeOf = (time: Time): Option.Option<Duration.Duration> =>
-  typeof time === "string" ? fromWords(time) : Duration.fromInput(time)
-
 const say = (value: unknown) =>
   Duration.isDuration(value) ? Duration.format(value) : typeof value === "string" ? `"${value}"` : String(value)
 
@@ -143,8 +134,7 @@ export const resolve = (
   for (const [at, value, easing] of level) {
     const found = typeof at === "string" ? named.get(at) : undefined
     if (typeof found === "string") return `${what} with a point at "${String(at)}", ${found}`
-    const time =
-      found !== undefined ? Option.some(found) : typeof at === "string" ? fromWords(at) : Duration.fromInput(at)
+    const time = found !== undefined ? Option.some(found) : Span.parse(at)
     if (Option.isNone(time) || !Duration.isFinite(time.value) || Duration.isNegative(time.value)) {
       const names = [...named.keys()].map((name) => `"${name}"`)
       const or = names.length === 0 ? "" : `, or a point by name: ${names.join(", ")}`
@@ -196,8 +186,7 @@ export const placeable = (
       if (at === name) return undefined
       const found = typeof at === "string" ? named.get(at) : undefined
       if (typeof found === "string") return undefined
-      const time =
-        found !== undefined ? Option.some(found) : typeof at === "string" ? fromWords(at) : Duration.fromInput(at)
+      const time = found !== undefined ? Option.some(found) : Span.parse(at)
       return Option.getOrUndefined(time)
     })
     for (const [index, [at]] of level.entries()) {
@@ -212,7 +201,7 @@ export const placeable = (
 /** A fade as the timing keeps it, or why it can't be: a length that isn't a finite Duration from 0 up. */
 export const resolveFade = (fade: Fade, what: string): ResolvedFade | string => {
   const given = typeof fade === "object" && fade !== null && "over" in fade ? fade : { over: fade, easing: undefined }
-  const over = Duration.fromInput(given.over)
+  const over = Span.parse(given.over)
   if (Option.isNone(over) || !Duration.isFinite(over.value) || Duration.isNegative(over.value)) {
     return `${what} over ${say(given.over)}: a fade takes a finite Duration from 0 up, as "1 second"`
   }

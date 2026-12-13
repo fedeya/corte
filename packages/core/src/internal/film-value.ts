@@ -1,5 +1,5 @@
 import * as Context from "effect/Context"
-import type * as Duration from "effect/Duration"
+import type * as Moment from "../moment.ts"
 import * as Effect from "effect/Effect"
 import type * as FileSystem from "effect/FileSystem"
 import * as Function from "effect/Function"
@@ -465,7 +465,7 @@ export interface Prepared<E> {
   readonly [Internal.StillId]: (
     view: string,
     key: string | undefined,
-    at: Duration.Input,
+    at: Moment.PictureSpan,
   ) => Effect.Effect<Scene.Frame, E | FrameError>
   /** corte's own: one shared index of prepared cuts. Only names in this layout's nests are in scope. */
   readonly [Internal.NestsId]: ReadonlyMap<string, Prepared<E>>

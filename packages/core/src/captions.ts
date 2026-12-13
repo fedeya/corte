@@ -49,8 +49,8 @@ export type Cue = typeof Cue.Type
  * @category drawing
  */
 export interface Options {
-  /** How long to stay after the line, up to the next caption or the film's end. Defaults to 250 ms. */
-  readonly linger?: Moment.Span | undefined
+  /** How long to stay after the line, up to the next caption or the film's end. Count film frames or give a time. Defaults to 250 ms. */
+  readonly linger?: Moment.PictureSpan | undefined
   /** A view with `props: Captions.Cue`, such as `Captions.box()`. */
   readonly view?: OverlayView<Cue> | undefined
 }

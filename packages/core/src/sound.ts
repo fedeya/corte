@@ -80,7 +80,7 @@ export const isSound = (u: unknown): u is Sound => Predicate.hasProperty(u, Type
 export type Point<P extends string> = P | "start" | "end"
 
 /** Points by name, from a sound's start: never `start` or `end`, which every sound has. */
-type Points = Readonly<Record<string, Duration.Input>> & { readonly start?: never; readonly end?: never }
+type Points = Readonly<Record<string, Moment.Span>> & { readonly start?: never; readonly end?: never }
 
 /** The points a sound made with `points` names. */
 type Named<P> = Extract<keyof P, string>
@@ -92,7 +92,7 @@ type Named<P> = Extract<keyof P, string>
  * @category models
  */
 export interface SynthOptions<P extends Points> {
-  readonly length: Duration.Input
+  readonly length: Moment.Span
   /** Its place in the mix: effects by default. */
   readonly role?: Timeline.Role | undefined
   readonly points?: P | undefined
@@ -114,7 +114,9 @@ const makeSound = <P extends string>(
   name,
   length,
   role: options.role ?? "effects",
-  points: new Map(Object.entries(options.points ?? {}).map(([point, at]) => [point, Duration.fromInputUnsafe(at)])),
+  points: new Map(
+    Object.entries(options.points ?? {}).map(([point, at]) => [point, Span.durationOf(at, "A sound point")]),
+  ),
   source,
 })
 
@@ -143,7 +145,7 @@ export const synth = <const P extends Points = Record<never, never>>(
   name: string,
   options: SynthOptions<P>,
 ): Sound<Named<P>> =>
-  makeSound(name, Duration.fromInputUnsafe(options.length), options, {
+  makeSound(name, Span.durationOf(options.length, "Sound.synth length"), options, {
     _tag: "Synth",
     render: options.render,
     seed: options.seed ?? 1,
@@ -400,8 +402,9 @@ export interface Playing<P extends string> {
  *
  * @category models
  */
-export type PlayOptions<P extends string> = PlayRange &
-  Timeline.PlacementOptions<Point<P>> &
+export type PlayOptions<P extends string> = PlayRange & { readonly length?: Moment.Span } & Timeline.PlacementOptions<
+    Point<P>
+  > &
   Timeline.Route & {
     /** The point that plays now: the clip's start by default, its end, or a named point within it. */
     readonly sync?: Point<P> | undefined
