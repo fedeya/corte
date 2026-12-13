@@ -10,5 +10,8 @@ export const level = (decibels: Decibels) =>
 export const decibels = (value: number) =>
   Number.isFinite(value) ? `${value > 0 ? "+" : ""}${value.toFixed(1)}` : value > 0 ? "+∞" : "−∞"
 
-export const voiceMargin = (margin: number) =>
-  Number.isFinite(margin) ? `${decibels(margin)} dB` : margin > 0 ? "over silence" : "silent voice"
+export const voiceMargin = (margin: number) => {
+  if (!Number.isFinite(margin)) return margin > 0 ? "over silence" : "silent voice"
+  // Keep the label within the meter's eight columns even for a trace of background.
+  return margin > 99 ? ">99 dB" : `${decibels(margin)} dB`
+}

@@ -157,10 +157,14 @@ export const over = (
   const mean = (values: ReadonlyArray<number>) =>
     active.reduce((sum, index) => sum + (values[index] ?? 0), 0) / Math.max(1, active.length)
   const loud = lufs(mean(spoken))
+  // The gate selects speech blocks. Even a background below it can mask a quiet voice.
   const background = lufs(mean(rest))
-  const quiet = background > range.minimum ? background : Number.NEGATIVE_INFINITY
   // A silent line is inaudible even with nothing underneath it.
-  return { voice: loud, under: quiet, margin: Number.isFinite(loud) ? loud - quiet : Number.NEGATIVE_INFINITY }
+  return {
+    voice: loud,
+    under: background,
+    margin: Number.isFinite(loud) ? loud - background : Number.NEGATIVE_INFINITY,
+  }
 }
 
 /** Measure a mix or a decoded track with the same BS.1770 gate and inter-sample peaks. */

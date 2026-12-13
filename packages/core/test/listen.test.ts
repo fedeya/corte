@@ -94,7 +94,26 @@ it.effect("says how far the limiter pulls a mix too loud for it down", () =>
 class Loud extends Speech.Voice<Loud>()("listen/Loud", { speaker: "A" }) {}
 class Soft extends Speech.Voice<Soft>()("listen/Soft") {}
 
-it.effect("treats an inaudible bed like silence and keeps a missing voice distinct", () =>
+it.effect("keeps the warning when the background crosses the programme gate under a quiet voice", () =>
+  Effect.gen(function* () {
+    for (const level of [-66.9, -67.1]) {
+      const bed = tone(1000, 10 ** (level / 20), 4)
+      const film = movie(
+        Effect.gen(function* () {
+          yield* Sound.play(Sound.fromSamples("bed", { sampleRate: 48_000, channels: [bed] }))
+          yield* Soft.say("Quiet.")
+        }),
+      ).pipe(Film.provide(Soft.toLayer(saying(tone(1000, 0.00056, 1)))))
+      const heard = yield* Movie.listen(yield* prepare(film, undefined))
+      // A mono sine measures about 3 LU below its peak. The two beds straddle −70 LUFS.
+      expect(heard.lines[0]?.under).toBeCloseTo(level - 3, 1)
+      expect(heard.lines[0]?.margin).toBeCloseTo(-68.02 - (level - 3), 1)
+      expect(heard.warnings).toContainEqual({ frame: 0, message: expect.stringContaining('("Quiet.") stands only') })
+    }
+  }).pipe(Effect.provide(services)),
+)
+
+it.effect("distinguishes a trace of background from a missing voice", () =>
   Effect.gen(function* () {
     const film = movie(
       Effect.gen(function* () {
@@ -105,7 +124,7 @@ it.effect("treats an inaudible bed like silence and keeps a missing voice distin
       }),
     ).pipe(Film.provide([Loud.toLayer(saying(tone(1000, 0.1, 1))), Soft.toLayer(saying(tone(1000, 0, 1)))]))
     const heard = yield* Movie.listen(yield* prepare(film, undefined))
-    expect(heard.lines[0]).toMatchObject({ under: -Infinity, margin: Infinity })
+    expect(heard.lines[0]?.margin).toBeCloseTo(20 * Math.log10(0.1 / 5e-14), 1)
     expect(heard.lines[1]).toMatchObject({ voice: -Infinity, margin: -Infinity })
     expect(heard.warnings.filter(({ message }) => message.includes("too quiet"))).toEqual([
       { frame: 20, message: expect.stringContaining("Missing.") },

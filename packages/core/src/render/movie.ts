@@ -695,11 +695,11 @@ export interface Audible {
   readonly endFrame: number
   /** Dialogue during this line, including overlapping voices, in LUFS. −Infinity if no speech passes the gate. */
   readonly voice: number
-  /** Mean background during active speech in LUFS. −Infinity if at or below −70 LUFS or if no speech passes the gate. */
+  /** Mean background during active speech in LUFS. −Infinity if the background is silent or no speech passes the gate. */
   readonly under: number
   /**
    * Dialogue above background in dB. Below 6 it can be hard to hear.
-   * +Infinity means the background is below the meter's threshold, −Infinity that the dialogue is.
+   * +Infinity means silent background during speech. −Infinity means no dialogue passed the gate.
    */
   readonly margin: number
   /** What a model that hears wrote down from the finished mix, when one listened. */

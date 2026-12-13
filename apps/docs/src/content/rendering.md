@@ -36,7 +36,7 @@ Positions take a frame (`--at 45`), seconds (`--at 1.5s`) or a timecode (`--at 0
 
 `--loudness -14` sets a target for the whole mix in LUFS. Common targets include −14 for video, −16 for podcasts and −23 for broadcast. The mix stops gaining volume when the limiter would need to reduce peaks by more than 3 dB. A shot or range keeps the whole film's mix gain. Use `corte listen Film.ts --loudness -14` to measure the mix before encoding, or export it as a WAV.
 
-For dialogue, `corte listen` measures the background during active speech. It says `over silence` when that background averages −70 LUFS or less and `silent voice` when no dialogue passes the gate. The corresponding `margin` values in `--json` are `"Infinity"` and `"-Infinity"`. Overlapping voices count together.
+For dialogue, `corte listen` compares voices with the background during active speech. Overlapping voices count together. Even a background below −70 LUFS can make a quiet line hard to hear. The terminal shortens margins above 99 dB to `>99 dB`, while `--json` keeps the measured value. A silent background gives `over silence` (`"Infinity"` in JSON). If no dialogue passes the gate, the result is `silent voice` (`"-Infinity"`).
 
 When the limiter holds the mix below its target, the warning names the strongest contributor at the peak, its frame and its level in dBFS before limiting. A shared group or insert can be the source. Check its gain at that frame and measure again. Warnings use whole-film frames, even when a peak just outside a selection affects it. Line times in `Movie.listen` stay relative to the selection.
 

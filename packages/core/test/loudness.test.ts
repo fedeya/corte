@@ -25,11 +25,13 @@ it("makes the same gate decision for the file and every partition of the mix", (
   expect(Meter.measure([edge]).loudness).toBe(-Infinity)
 })
 
-it("uses the mean background during speech and keeps measurable margins above the gate", () => {
+it("keeps every nonzero background in the dialogue margin, even below the programme gate", () => {
   const voice = [wave.map((sample) => sample * 0.1)]
   const over = (gain: number) => Meter.over(voice, [wave.map((sample) => sample * gain)], 0, wave.length)
-  expect(over(0.0004)).toMatchObject({ under: -Infinity, margin: Infinity })
-  expect(over(0.0005).margin).toBeCloseTo(20 * Math.log10(0.1 / 0.0005), 4)
+  for (const gain of [0.0005, 0.0004, 5e-14]) {
+    expect(over(gain).margin).toBeCloseTo(20 * Math.log10(0.1 / gain), 4)
+  }
+  expect(over(0)).toMatchObject({ under: -Infinity, margin: Infinity })
   expect(Meter.over([new Float32Array(wave.length)], voice, 0, wave.length)).toEqual({
     voice: -Infinity,
     under: -Infinity,
