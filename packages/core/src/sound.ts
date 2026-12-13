@@ -318,6 +318,10 @@ const offsetFrom = (sound: Sound, offset: Moment.Span): Effect.Effect<Duration.D
  * drawn from them doesn't follow a `stop` made later. What's heard is what `ended` and `heard` wait
  * for: a sound that may be stopped, by a cue forked anywhere in the timeline, is waited on with them.
  *
+ * A helper that stops any sound can take `Sound.Playing`. Its `at` and `heard` know only
+ * `"start"` and `"end"`. Use `Sound.Playing<"drop">` when the helper needs a point called
+ * `"drop"`. `Sound.play` infers the points from the sound.
+ *
  * ```ts
  * import { Effect } from "effect"
  * import { Film, Sound, Video } from "corte-video"
@@ -338,7 +342,7 @@ const offsetFrom = (sound: Sound, offset: Moment.Span): Effect.Effect<Duration.D
  *
  * @category models
  */
-export interface Playing<P extends string> {
+export interface Playing<in P extends string = never> {
   /** Where it's placed to start. */
   readonly start: Moment.Moment
   /** Where it's placed to end: its length from `start`. `stop` doesn't move it; `ended` waits for where it ends. */

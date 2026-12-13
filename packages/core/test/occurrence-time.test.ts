@@ -205,12 +205,10 @@ describe("Waiting for where a line or a sound ends", () => {
 
   it.effect("stops a sound from the shot after the one it was played in, across the cut", () =>
     Effect.gen(function* () {
-      const long = Sound.synth("long", { length: "3 seconds", render: () => 0 })
+      const long = Sound.synth("long", { length: "3 seconds", points: { drop: "2 seconds" }, render: () => 0 })
       let ended: number | undefined
-      const timeline = Effect.gen(function* () {
-        // Played in the first shot, it rings past the cut at 1 s; the next shot stops it at 1.5 s.
-        const track = yield* Film.shot(Black, Sound.play(long), { length: "1 second" })
-        yield* Film.shot(
+      const secondShot = (track: Sound.Playing) =>
+        Film.shot(
           Red,
           Effect.gen(function* () {
             yield* Effect.sleep("0.5 seconds")
@@ -219,6 +217,10 @@ describe("Waiting for where a line or a sound ends", () => {
             yield* Effect.sleep("0.5 seconds")
           }),
         )
+      const timeline = Effect.gen(function* () {
+        const track = yield* Film.shot(Black, Sound.play(long), { length: "1 second" })
+        yield* secondShot(track)
+        expect(yield* track.heard("drop")).toEqual(Option.none())
       })
       const { timing } = yield* Film.layout(timeline)
       expect(spans(timing)).toEqual([

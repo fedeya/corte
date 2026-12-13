@@ -4,11 +4,7 @@ import * as Framing from "./framing.ts"
 import type * as Scene from "../scene.ts"
 import { affineOf, compose, identity, invert, moved, pointThrough, type Affine } from "./affine.ts"
 import * as Drawn from "./drawn.ts"
-
-interface Where {
-  readonly at: string
-  readonly node: string
-}
+import type { Where } from "./diagnostics.ts"
 
 export type Placement =
   | {

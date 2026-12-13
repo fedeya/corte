@@ -99,6 +99,31 @@ start with the stage that owns the decision.
   failed. [warnings](packages/core/src/film/warnings.ts) uses the timing of each
   cut to locate problems on the frames of a film that can still play.
 
+### Following a frame through layout
+
+[Layout](packages/core/src/layout/layout.ts) caches a frame by its fonts and picture sizes.
+Within the frame it reuses each node's measurement in the same room and at the same
+position in the tree. [Diagnostics](packages/core/src/layout/diagnostics.ts) keeps errors
+and findings with those measurements so only the placements that survive are reported.
+
+- [Sizing](packages/core/src/layout/sizing.ts) resolves constraints and aspect ratios.
+  [Measurement](packages/core/src/layout/measurement.ts) lets a group measure a
+  child by its content before the parent knows how much space it can offer.
+- [Groups](packages/core/src/layout/groups.ts) compute their
+  [inner space](packages/core/src/layout/group-room.ts) and
+  [set aside attachments](packages/core/src/layout/arrangement.ts) before placing
+  children by [overlap](packages/core/src/layout/overlap.ts),
+  [grid](packages/core/src/layout/grid.ts) or [row and column](packages/core/src/layout/flow.ts).
+  Each placement carries its own line alignment so a label can appear in several groups.
+- A row breaks into lines before [sharing space](packages/core/src/layout/line-shares.ts)
+  among the children on each line. Rows, columns and grids use the same
+  [distribution rules](packages/core/src/layout/distribution.ts) when content needs to shrink.
+- [Text](packages/core/src/layout/text.ts) fits lines to the available space and records
+  their baselines. [Leaves](packages/core/src/layout/leaves.ts) sizes shapes and media.
+  [Paint](packages/core/src/layout/paint.ts) resolves styles against the placed boxes.
+- [Anchors](packages/core/src/layout/anchors.ts) resolves references once the boxes
+  are known. Drawing and inspection share the [laid tree](packages/core/src/layout/drawn.ts).
+
 ## How the packages fit together
 
 Only the published package combines contributions to [Path](packages/corte/src/Path.ts),
