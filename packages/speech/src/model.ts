@@ -1,19 +1,14 @@
 import * as Effect from "effect/Effect"
-import * as FileSystem from "effect/FileSystem"
-import * as Path from "effect/Path"
+import type * as FileSystem from "effect/FileSystem"
+import type * as Path from "effect/Path"
 import * as Schema from "effect/Schema"
 import type * as Scope from "effect/Scope"
-import type * as OnnxRuntime from "onnxruntime-node"
 import { mono16 } from "@corte/runtime/Wav"
-import * as Cache from "./cache.ts"
-import { SpeechError, type Voice } from "@corte/core/Speech"
+import * as Runtime from "@corte/runtime/Model"
+import type { Voice } from "@corte/core/Speech"
+import { SpeechError } from "./error.ts"
 
-/** A file of a model, pinned by its size and SHA-256. */
-export interface File {
-  readonly path: string
-  readonly size: number
-  readonly sha256: string
-}
+export { type Download, type Session, type Tensor, Float32Data, size } from "@corte/runtime/Model"
 
 /** A line to say, with its voice and language settled and checked against the model. */
 export interface Take {
@@ -25,25 +20,8 @@ export interface Take {
   readonly intensity: number | undefined
 }
 
-/** A model that corte downloads into its cache, once, and runs on this machine. */
-export interface Download {
-  /** What `corte install` calls it. */
-  readonly name: string
-  readonly title: string
-  /** One line for `corte install`. */
-  readonly description: string
-  /** The license of the weights, and what it asks of the videos made with them. */
-  readonly license: string
-  /** The Hugging Face repository, pinned to a commit. */
-  readonly repository: string
-  readonly revision: string
-  readonly files: ReadonlyArray<File>
-  /** The npm packages it runs on, which a project that uses it installs next to corte. */
-  readonly packages: ReadonlyArray<string>
-}
-
 /** A speech model that corte installs into its cache and runs on this machine. */
-export interface Model<Acts extends Voice.Acting = never> extends Download {
+export interface Model<Acts extends Voice.Acting = never> extends Runtime.Download {
   readonly voices: ReadonlyArray<string>
   readonly languages: ReadonlyArray<string>
   /** The voice and language of a line that names none. */
@@ -67,78 +45,22 @@ export interface Model<Acts extends Voice.Acting = never> extends Download {
 
 export const failed = (message: string) => (cause: unknown) => new SpeechError({ message, cause })
 
-/** How much `corte install speech` downloads for a model, in bytes. */
-export const size = (model: Download) => model.files.reduce((total, file) => total + file.size, 0)
+const speechError = (cause: Runtime.ModelError) => new SpeechError({ message: cause.message, cause })
 
-/** Where a model lives in corte's cache: one directory per model and commit. */
-export const directory = (model: Download) =>
-  Effect.gen(function* () {
-    const path = yield* Path.Path
-    return path.join(yield* Cache.directory, "models", `${model.name}-${model.revision.slice(0, 7)}`)
-  })
-
-/**
- * Downloads a model into corte's cache, checking every file against its SHA-256. Files already
- * there are kept. Returns the model's directory.
- */
-export const install = Effect.fn("Speech.install")(function* (model: Download) {
-  const path = yield* Path.Path
-  const root = yield* directory(model)
-  yield* Effect.forEach(
-    model.files,
-    (file) =>
-      Cache.download({
-        url: `https://huggingface.co/${model.repository}/resolve/${model.revision}/${file.path}`,
-        file: path.join(root, file.path),
-        size: file.size,
-        sha256: file.sha256,
-      }),
-    { discard: true },
-  )
-  return root
-})
-
-/** Whether every file of a model is in the cache, at its size. */
-export const installed = (model: Download) =>
-  Effect.gen(function* () {
-    const fs = yield* FileSystem.FileSystem
-    const path = yield* Path.Path
-    const root = yield* directory(model)
-    const present = yield* Effect.forEach(model.files, (file) =>
-      fs.stat(path.join(root, file.path)).pipe(
-        Effect.map((info) => Number(info.size) === file.size),
-        Effect.orElseSucceed(() => false),
-      ),
-    )
-    return present.every(Boolean)
-  })
-
-/** A tensor's data, when the model gives floats. */
-export const Float32Data = Schema.instanceOf(Float32Array)
-
-export type Ort = typeof OnnxRuntime
-export type Tensor = InstanceType<Ort["Tensor"]>
-export type Session = OnnxRuntime.InferenceSession
-
-// The runtime loads only when a line is said: a film without speech never needs it.
-export const runtime = Effect.tryPromise({
-  try: (): Promise<Ort> => import("onnxruntime-node"),
-  catch: failed("Speech runs on onnxruntime-node. Install it next to corte: bun add onnxruntime-node"),
-})
-
-/** An ONNX session for the scope that says the lines. */
-export const session = (ort: Ort, file: string) =>
-  Effect.acquireRelease(
-    Effect.tryPromise({ try: () => ort.InferenceSession.create(file), catch: failed(`Cannot load ${file}`) }),
-    (loaded) => Effect.promise(() => loaded.release()),
-  )
+export const directory = (model: Runtime.Download) => Runtime.directory(model).pipe(Effect.mapError(speechError))
+export const installed = (model: Runtime.Download) => Runtime.installed(model).pipe(Effect.mapError(speechError))
+export const runtime: Effect.Effect<Runtime.Ort, SpeechError> = Runtime.runtime("Speech").pipe(
+  Effect.mapError(speechError),
+)
+export const session = (ort: Runtime.Ort, file: string): Effect.Effect<Runtime.Session, SpeechError, Scope.Scope> =>
+  Runtime.session(ort, file).pipe(Effect.mapError(speechError))
 
 /** Runs a session and takes one float output. */
-export const run = (title: string, session: Session, feeds: Record<string, Tensor>, output: string) =>
+export const run = (title: string, session: Runtime.Session, feeds: Record<string, Runtime.Tensor>, output: string) =>
   Effect.tryPromise({ try: () => session.run(feeds), catch: failed(`${title} failed to say a line`) }).pipe(
     Effect.flatMap((result) => {
       const data = result[output]?.data
-      return Schema.is(Float32Data)(data)
+      return Schema.is(Runtime.Float32Data)(data)
         ? Effect.succeed(data)
         : Effect.fail(new SpeechError({ message: `${title} returned no ${output}` }))
     }),

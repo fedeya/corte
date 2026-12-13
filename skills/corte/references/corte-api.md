@@ -863,7 +863,7 @@ Every error says what's wrong and what to change; under `--json` it's a `code`, 
 | `Film.InvalidValueError` | A value the film can't keep (a point the sound lacks, a gain below 0, a recording with conflicting definitions), ending with the shot and second. Caught in the shot, the film plays on without it |
 | `DuplicateNameError` | Two views, sounds or voices share a name: make each once, as a value |
 | `WaitsOutsideError`, `WaitsForeverError` | The timeline waited on a file or a promise (load it in a Layer), or on something that never happens |
-| `UnsaidError` | A voice couldn't say its lines: its model isn't installed, or failed |
+| `UnsaidError` | A voice failed to supply playable takes. Check `voice`, `lines` and `message`. Narrow `cause` to inspect the original error. |
 | `SceneTreeError` | A view drew a `NaN` (often a division by a length that can be 0), or threw; it names the view |
 | `SceneTreeError` with `UndeclaredAssetError` | Two files share a name. The error names the view and both files. Give each file its own name |
 | `AssetError`, `MissingAsset` | A file failed to load during preparation or on the first frame that draws it, or a raw scene names a missing asset |

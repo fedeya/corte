@@ -1,5 +1,5 @@
 import * as Effect from "effect/Effect"
-import * as Models from "@corte/speech/internal/model"
+import * as Models from "@corte/runtime/Model"
 import * as Reading from "./reader.ts"
 
 /**

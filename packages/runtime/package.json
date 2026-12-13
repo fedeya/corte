@@ -7,10 +7,19 @@
   "exports": {
     "./Cache": "./src/cache.ts",
     "./Measure": "./src/measure.ts",
-    "./Wav": "./src/wav.ts",
-    "./Resample": "./src/resample.ts"
+    "./Model": "./src/model.ts",
+    "./Resample": "./src/resample.ts",
+    "./Wav": "./src/wav.ts"
   },
   "dependencies": {
     "effect": "4.2.0"
+  },
+  "peerDependencies": {
+    "onnxruntime-node": ">=1.30.0"
+  },
+  "peerDependenciesMeta": {
+    "onnxruntime-node": {
+      "optional": true
+    }
   }
 }

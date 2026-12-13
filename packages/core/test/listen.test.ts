@@ -1,5 +1,5 @@
-import { expect, it } from "@effect/vitest"
-import { Duration, Effect, Layer } from "effect"
+import { expect, expectTypeOf, it } from "@effect/vitest"
+import { Context, Duration, Effect, Layer } from "effect"
 import { defaultFont } from "../../../examples/hello-video/settings.ts"
 import { Film, Mix, Moment, Movie, Sound, Speech, Video } from "corte-video"
 import { clearMargin } from "../src/internal/movie.ts"
@@ -143,6 +143,22 @@ const ears = Layer.succeed(
 )
 
 class English extends Speech.Voice<English>()("listen/English") {}
+
+it.effect("keeps a transcriber's service requirement and original failure", () =>
+  Effect.gen(function* () {
+    class Decoder extends Context.Service<Decoder, string>()("test/Decoder") {}
+    const film = movie(Effect.asVoid(English.say("Hello."))).pipe(
+      Film.provide(English.toLayer(saying(tone(300, 0.3, 1)))),
+    )
+    const prepared = yield* prepare(film, undefined)
+    const busy = { _tag: "Busy", retryAfter: 5 }
+    const heard = Movie.listen(prepared, { transcribe: () => Effect.flatMap(Decoder, () => Effect.fail(busy)) })
+    expectTypeOf<Extract<Effect.Error<typeof heard>, typeof busy>>().toEqualTypeOf<typeof busy>()
+    expectTypeOf<Extract<Effect.Services<typeof heard>, Decoder>>().toEqualTypeOf<Decoder>()
+    expect(yield* Effect.flip(heard.pipe(Effect.provideService(Decoder, "local")))).toBe(busy)
+  }).pipe(Effect.provide(services)),
+)
+
 class Spanish extends Speech.Voice<Spanish>()("listen/Spanish") {}
 
 it.effect("hands each line, from the finished mix, to whatever hears, and compares what it wrote down", () =>

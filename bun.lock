@@ -61,12 +61,6 @@
         "effect": "4.2.0",
         "skills": "1.10.1",
       },
-      "peerDependencies": {
-        "onnxruntime-node": ">=1.30.0",
-      },
-      "optionalPeers": [
-        "onnxruntime-node",
-      ],
     },
     "packages/core": {
       "name": "@corte/core",
@@ -241,6 +235,12 @@
       "dependencies": {
         "effect": "4.2.0",
       },
+      "peerDependencies": {
+        "onnxruntime-node": ">=1.30.0",
+      },
+      "optionalPeers": [
+        "onnxruntime-node",
+      ],
     },
     "packages/skia": {
       "name": "@corte/skia",
@@ -269,12 +269,10 @@
       },
       "peerDependencies": {
         "@huggingface/tokenizers": ">=0.2.0",
-        "onnxruntime-node": ">=1.30.0",
         "phonemizer": ">=1.2.1",
       },
       "optionalPeers": [
         "@huggingface/tokenizers",
-        "onnxruntime-node",
         "phonemizer",
       ],
     },

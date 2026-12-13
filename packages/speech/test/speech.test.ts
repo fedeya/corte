@@ -1,4 +1,4 @@
-import { expect, it } from "@effect/vitest"
+import { expect, expectTypeOf, it } from "@effect/vitest"
 import { join } from "node:path"
 import { pathToFileURL } from "node:url"
 import { ConfigProvider, Context, Effect, FileSystem, Layer } from "effect"
@@ -353,8 +353,33 @@ it.effect("keeps the takes of an engine written as a class, its methods called o
   ).pipe(Effect.provide(services)),
 )
 
+it.effect("keeps cache failures and the engine's own failures distinct", () =>
+  withCache(() =>
+    Effect.gen(function* () {
+      const tone = yield* Speech.cached("tone", counting([]))
+      expectTypeOf<Effect.Error<ReturnType<typeof tone.speak>>>().toEqualTypeOf<Speech.SpeechError>()
+      const busy = { _tag: "Busy", retryAfter: 5 }
+      const engine = yield* Speech.cached("busy", { speak: () => Effect.fail(busy) })
+      const take = engine.speak([{ text: "Hello." }])
+      expectTypeOf<Effect.Error<typeof take>>().toEqualTypeOf<typeof busy | Speech.SpeechError>()
+      expect(yield* Effect.flip(take)).toBe(busy)
+    }),
+  ).pipe(Effect.provide(services)),
+)
+
 // A cached engine still acts only what it acts.
 class Shouter extends Speech.Voice<Shouter>()("film/Shouter", { acts: ["intensity"] }) {}
+export const chooseCast = (name: "chatterbox" | "kokoro") => [
+  Speech.model(name, { language: "en" }),
+  // @ts-expect-error Kokoro cannot act an intensity
+  Shouter.toLayer(Speech.model(name)),
+  // @ts-expect-error Chatterbox does not have this Kokoro voice
+  Speech.model(name, { voice: "af_heart" }),
+  // @ts-expect-error Kokoro does not speak Spanish
+  Speech.model(name, { language: "es" }),
+  // @ts-expect-error intensity is only available on Chatterbox
+  Speech.model(name, { intensity: 1.5 }),
+]
 export const actingCast = Shouter.toLayer(Speech.cached("counting/v1", counting([])))
 export const flatCast = Shouter.toLayer(
   // @ts-expect-error an engine that doesn't act an intensity doesn't play a voice that asks for one

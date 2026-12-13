@@ -5,7 +5,7 @@ import * as Schema from "effect/Schema"
 import { resample } from "@corte/runtime/Resample"
 import * as Wav from "@corte/runtime/Wav"
 import * as Model from "./model.ts"
-import { SpeechError } from "@corte/core/Speech"
+import { SpeechError } from "./error.ts"
 
 // Chatterbox Multilingual (Resemble AI), as onnx-community exported it: a 0.5B Llama that writes
 // speech tokens from the text, a voice copied from a recording, and how much it acts, which it

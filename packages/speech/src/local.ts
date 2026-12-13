@@ -5,7 +5,8 @@ import * as Measure from "@corte/runtime/Measure"
 import * as Models from "./model.ts"
 import { registry } from "./registry.ts"
 import type { Line } from "./line.ts"
-import { SpeechError, type Voice } from "@corte/core/Speech"
+import type { Voice } from "@corte/core/Speech"
+import { SpeechError } from "./error.ts"
 import { keep, sha256, takeKey } from "./takes.ts"
 
 // A voice of a model that runs on this machine, as `Speech.model` casts one: it says its lines with
@@ -107,7 +108,7 @@ export const sayer = (engine: Models.Model<Voice.Acting>, line: Line) => {
 export const voiceOf = Effect.fnUntraced(function* <Acts extends Voice.Acting>(
   engine: Models.Model<Acts>,
   options: Options = {},
-): Effect.fn.Return<Voice.Implementation<Acts>, never, FileSystem.FileSystem | Path.Path> {
+): Effect.fn.Return<Voice.Implementation<Acts, SpeechError>, never, FileSystem.FileSystem | Path.Path> {
   const platform = yield* Effect.context<FileSystem.FileSystem | Path.Path>()
   // Read as any model's: what the types allowed this one is checked again when a line is said.
   const model: Models.Model<Voice.Acting> = engine
@@ -139,7 +140,7 @@ export const voiceOf = Effect.fnUntraced(function* <Acts extends Voice.Acting>(
           return yield* sha256(bytes)
         })
       : Effect.undefined
-  const implementation: Voice.Implementation<Acts> = {
+  const implementation: Voice.Implementation<Acts, SpeechError> = {
     language: options.language ?? engine.language,
     acts: engine.acts ?? [],
     speak: (lines) =>

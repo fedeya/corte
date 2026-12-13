@@ -6,6 +6,7 @@ import * as Corte from "corte-video"
 import * as Camera from "corte-video/Camera"
 import * as ElevenLabs from "corte-video/ElevenLabs"
 import * as Speech from "corte-video/Speech"
+import * as CoreSpeech from "../packages/core/src/speech/speech.ts"
 import * as Space from "corte-video/Space"
 import * as Filters from "corte-video/Filters"
 import * as VectorPath from "corte-video/Path"
@@ -204,14 +205,27 @@ it.effect("imports filmmaking primitives without bringing in providers, creative
 it.effect("keeps local models out of Core and a direct ElevenLabs import", () =>
   Effect.gen(function* () {
     const core = yield* manifest("core")
+    expect(Object.keys(CoreSpeech)).toEqual(["Voice"])
+    expect(CoreSpeech.Voice).toBe(Speech.Voice)
     const speech = yield* manifest("speech")
+    const runtime = yield* manifest("runtime")
     for (const name of ["onnxruntime-node", "phonemizer", "@huggingface/tokenizers"]) {
       expect(core.peerDependenciesMeta?.[name]).toBeUndefined()
-      expect(speech.peerDependenciesMeta?.[name]?.optional).toBe(true)
+      const owner = name === "onnxruntime-node" ? runtime : speech
+      expect(owner.peerDependenciesMeta?.[name]?.optional).toBe(true)
     }
     const files = yield* loaded(["./packages/core/src/index.ts", "corte-video/ElevenLabs"])
     expect(files.some((file) => file.endsWith("/packages/speech/src/eleven-labs.ts"))).toBe(true)
+    expect(files.some((file) => file.endsWith("/packages/runtime/src/model.ts"))).toBe(false)
     expect(files.filter((file) => /\/packages\/speech\/src\/(registry|whisper|model)\.ts$/.test(file))).toEqual([])
+  }).pipe(Effect.provide(services)),
+)
+
+it.effect("reading printed text uses the model runtime independently of speech", () =>
+  Effect.gen(function* () {
+    const files = yield* loaded(["./packages/cli/src/reading/reader-install.ts"])
+    expect(files.some((file) => file.endsWith("/packages/runtime/src/model.ts"))).toBe(true)
+    expect(files.filter((file) => file.includes("/packages/speech/src/"))).toEqual([])
   }).pipe(Effect.provide(services)),
 )
 

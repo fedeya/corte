@@ -6,7 +6,7 @@ chooses how the worker reacts. Those decisions belong in different places.
 
 | Who owns the decision | What to put there | What it can depend on |
 | --- | --- | --- |
-| Runtime | Cache location, trace names, WAV data and resampling shared by the engine and providers | Platform and Effect, with no dependency on other corte packages |
+| Runtime | Cache location, trace names, audio codecs, resampling, model downloads and ONNX sessions | Platform and Effect, with no dependency on other corte packages |
 | Core | What a shot means, what the renderer can draw or play, and how to prepare and sample it | Runtime, platform and format adapters |
 | A discipline | A reusable technique, such as solving a chain of joints for a target | Public Core modules and explicit, acyclic dependencies on other disciplines. Speech also uses Runtime for provider I/O and audio. |
 | [Kit](packages/kit) | An editable creative choice, such as a particular walk, radio sound or title reveal | Public Core and discipline modules |
@@ -69,16 +69,19 @@ Some modules contain both a contract and uses of it.
   [native operations](packages/core/src/internal/filters.ts) from a saved scene.
   A filter built with public pixel operations belongs in Effects. A recipe
   such as [Look.grain](packages/kit/src/look.ts) can use Core's filters directly.
-- **Speech** re-exports the [Speech](packages/core/src/speech/speech.ts) contracts from Core.
-  Core places lines, measures takes and decides how much silence to keep. Speech owns local
-  voices, ElevenLabs, the take cache, Whisper and model installation. A direct ElevenLabs
-  import can reuse the cache without loading the local model registry. The CLI owns
-  [printed text recognition](packages/cli/src/reading/reader.ts) and shares the model download
-  and inference code with Speech.
-- **Runtime** is a private dependency of Core and Speech. Its four modules share the
-  [cache location](packages/runtime/src/cache.ts), [trace names](packages/runtime/src/measure.ts),
-  [WAV codec](packages/runtime/src/wav.ts) and [resampler](packages/runtime/src/resample.ts).
-  The CLI and Skia read the same trace names. Runtime has no film-facing namespace.
+- **Speech** exposes two contracts from Core’s [Speech](packages/core/src/speech/speech.ts) module. A
+  [Voice](packages/core/src/speech/voice.ts) places lines in film time. A `Speech.Sound` is
+  the audio that `Movie.listen` sends for transcription. Core measures and trims takes and
+  reports the voice, lines and original cause when a cast fails. Speech owns
+  [SpeechError](packages/speech/src/error.ts), [wav](packages/speech/src/wav.ts), local
+  voices, ElevenLabs, the take cache, transcription and model installation. A direct
+  ElevenLabs import can reuse the cache without loading the local model registry.
+- **Runtime** shares the [cache location](packages/runtime/src/cache.ts),
+  [trace names](packages/runtime/src/measure.ts), [WAV codec](packages/runtime/src/wav.ts)
+  and [resampler](packages/runtime/src/resample.ts). Speech and the CLI's
+  [printed text reader](packages/cli/src/reading/reader.ts) share
+  [model downloads and ONNX sessions](packages/runtime/src/model.ts). Each reports its
+  own errors. Runtime has no film-facing namespace.
 
 ## Where to take new work
 

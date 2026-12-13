@@ -8,7 +8,9 @@ import type * as Path from "effect/Path"
 import * as Redacted from "effect/Redacted"
 import * as Schedule from "effect/Schedule"
 import * as Schema from "effect/Schema"
-import * as Speech from "@corte/core/Speech"
+import type { Voice } from "@corte/core/Speech"
+import { SpeechError } from "./error.ts"
+import { wav } from "./wav.ts"
 import { cached } from "./takes.ts"
 
 // ElevenLabs' text to speech, as its HTTP API takes it: one request a line, raw 16-bit PCM back at
@@ -134,20 +136,20 @@ const floats = (bytes: Uint8Array) => {
 export const voice = (
   id: string,
   options: Options = {},
-): Effect.Effect<Speech.Voice.Implementation<"intensity">, never, FileSystem.FileSystem | Path.Path> => {
+): Effect.Effect<Voice.Implementation<"intensity", SpeechError>, never, FileSystem.FileSystem | Path.Path> => {
   const model = options.model ?? "eleven_multilingual_v2"
-  const say = Effect.fnUntraced(function* (line: Speech.Voice.Line<"intensity">) {
+  const say = Effect.fnUntraced(function* (line: Voice.Line<"intensity">) {
     const speed = line.speed ?? options.speed
     // v4 doesn't apply a speed, ElevenLabs says: a slower line would come out at its own pace, paid for.
     if (speed !== undefined && speed !== 1 && model.startsWith("eleven_v4")) {
-      return yield* new Speech.SpeechError({
+      return yield* new SpeechError({
         message: `${model} keeps its own pace, and "${line.text}" is said at a speed of ${speed}: use eleven_multilingual_v2 or eleven_flash_v2_5, which apply one, or leave speed out`,
       })
     }
     const key = yield* Config.Redacted("ELEVENLABS_API_KEY").pipe(
       Effect.mapError(
         (cause) =>
-          new Speech.SpeechError({
+          new SpeechError({
             message: `ElevenLabs needs an API key to say "${line.text}": set ELEVENLABS_API_KEY to one from elevenlabs.io`,
             cause,
           }),
@@ -163,22 +165,20 @@ export const voice = (
       }),
     )
     const response = yield* HttpClient.execute(request).pipe(
-      Effect.mapError(
-        (cause) => new Speech.SpeechError({ message: `Cannot reach ElevenLabs: ${cause.message}`, cause }),
-      ),
+      Effect.mapError((cause) => new SpeechError({ message: `Cannot reach ElevenLabs: ${cause.message}`, cause })),
     )
     if (response.status !== 200) {
       const body = yield* response.text.pipe(Effect.orElseSucceed(() => ""))
       const { code, message } = refusalOf(body)
       if (response.status === 429 && code !== "daily_generation_limit_reached") return yield* new Busy({ message })
-      return yield* new Speech.SpeechError({ message: what(response.status, code, message) })
+      return yield* new SpeechError({ message: what(response.status, code, message) })
     }
     const pcm = yield* response.arrayBuffer.pipe(
-      Effect.mapError((cause) => new Speech.SpeechError({ message: `ElevenLabs cut off "${line.text}"`, cause })),
+      Effect.mapError((cause) => new SpeechError({ message: `ElevenLabs cut off "${line.text}"`, cause })),
     )
-    return Speech.wav({ sampleRate, channels: [floats(new Uint8Array(pcm))] })
+    return wav({ sampleRate, channels: [floats(new Uint8Array(pcm))] })
   })
-  const engine: Speech.Voice.Implementation<"intensity"> = {
+  const engine: Voice.Implementation<"intensity", SpeechError> = {
     ...(options.language === undefined ? {} : { language: options.language }),
     acts: ["intensity"],
     speak: (lines) =>
@@ -193,9 +193,7 @@ export const voice = (
               times: 5,
             }),
             Effect.catchTag("Busy", ({ message }) =>
-              Effect.fail(
-                new Speech.SpeechError({ message: `ElevenLabs stayed too busy to say "${line.text}": ${message}` }),
-              ),
+              Effect.fail(new SpeechError({ message: `ElevenLabs stayed too busy to say "${line.text}": ${message}` })),
             ),
           ),
         { concurrency: 2 },

@@ -2,9 +2,7 @@ import * as Effect from "effect/Effect"
 import * as FileSystem from "effect/FileSystem"
 import * as Path from "effect/Path"
 import * as Schema from "effect/Schema"
-import type * as OnnxRuntime from "onnxruntime-node"
-import * as Model from "@corte/speech/internal/model"
-import { SpeechError } from "@corte/core/Speech"
+import * as Model from "@corte/runtime/Model"
 
 // PP-OCRv6 (PaddlePaddle, Apache-2.0), as PaddlePaddle exported it to ONNX: its tiny detector, which
 // maps where there is text on a picture, and a recognizer that reads a line of it in 50 languages,
@@ -388,19 +386,11 @@ const recognitionInput = (picture: Picture, box: Box, size: { readonly drawn: nu
   return input
 }
 
-const failed = (message: string) => (cause: unknown) => new SpeechError({ message, cause })
-
-// The runtime loads only when text is read.
-const runtime = Effect.tryPromise({
-  try: (): Promise<typeof OnnxRuntime> => import("onnxruntime-node"),
-  catch: failed("Reading text runs on onnxruntime-node. Install it next to corte: bun add onnxruntime-node"),
-})
-
-const output = (result: OnnxRuntime.InferenceSession.OnnxValueMapType, name: string, title: string) => {
+const output = (result: Model.Outputs, name: string, title: string) => {
   const value = result[name]
   return value !== undefined && Schema.is(Model.Float32Data)(value.data)
     ? Effect.succeed({ data: value.data, dims: value.dims })
-    : Effect.fail(new SpeechError({ message: `The ${title} returned no ${name}` }))
+    : Effect.fail(new Model.ModelError({ message: `The ${title} returned no ${name}` }))
 }
 
 /**
@@ -414,18 +404,18 @@ export const reader = Effect.fn("Reading.reader")(function* (detectorDirectory: 
   const characters = dictionary(
     yield* fs
       .readFileString(path.join(recognizerDirectory, recognizerFiles.config))
-      .pipe(Effect.mapError(failed("Cannot read the recognizer's inference.yml"))),
+      .pipe(Effect.mapError(Model.failed("Cannot read the recognizer's inference.yml"))),
   )
   if (characters.length === 0) {
-    return yield* new SpeechError({ message: "The recognizer's inference.yml lists no characters" })
+    return yield* new Model.ModelError({ message: "The recognizer's inference.yml lists no characters" })
   }
-  const ort = yield* runtime
+  const ort = yield* Model.runtime("Reading text")
   const detect = yield* Model.session(ort, path.join(detectorDirectory, detectorFiles.model.path))
   const recognize = yield* Model.session(ort, path.join(recognizerDirectory, recognizerFiles.model))
   const run = (session: Model.Session, input: Float32Array, dims: ReadonlyArray<number>, title: string) =>
     Effect.tryPromise({
       try: () => session.run({ [session.inputNames[0] ?? "x"]: new ort.Tensor("float32", input, dims) }),
-      catch: failed(`The ${title} failed to read a picture`),
+      catch: Model.failed(`The ${title} failed to read a picture`),
     }).pipe(Effect.flatMap((result) => output(result, session.outputNames[0] ?? "", title)))
 
   return Effect.fnUntraced(function* (picture: Picture) {

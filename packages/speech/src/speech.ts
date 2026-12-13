@@ -1,3 +1,4 @@
+import * as Context from "effect/Context"
 import * as Effect from "effect/Effect"
 import type * as FileSystem from "effect/FileSystem"
 import * as Layer from "effect/Layer"
@@ -7,13 +8,16 @@ import type * as Chatterbox from "./chatterbox.ts"
 import type * as Kitten from "./kitten.ts"
 import type * as Kokoro from "./kokoro.ts"
 import * as Models from "./model.ts"
-import { registry } from "./registry.ts"
+import { registry, type Shared } from "./registry.ts"
 import type * as Supertonic from "./supertonic.ts"
-import { SpeechError, Transcriber, type Voice } from "@corte/core/Speech"
+import type { Sound, Voice } from "@corte/core/Speech"
+import { SpeechError } from "./error.ts"
 import { voiceOf } from "./local.ts"
 import * as Whisper from "./whisper.ts"
 
-export * from "@corte/core/Speech"
+export { type Sound, Voice } from "@corte/core/Speech"
+export { SpeechError } from "./error.ts"
+export { wav } from "./wav.ts"
 export { cached } from "./takes.ts"
 
 /**
@@ -48,6 +52,20 @@ export interface Cast {
 
 const megabytes = (model: Models.Download) => `${Math.round(Models.size(model) / 1e6)} MB`
 const failed = (message: string) => new SpeechError({ message })
+
+/**
+ * Hears speech and writes it down: a local model, a cloud service, or a fake in a test.
+ * `Speech.transcriber` runs the model `corte install hearing` downloads, on this machine.
+ *
+ * @category services
+ */
+export class Transcriber extends Context.Service<
+  Transcriber,
+  {
+    /** What each sound says, in order. */
+    readonly transcribe: (sounds: ReadonlyArray<Sound>) => Effect.Effect<ReadonlyArray<string>, SpeechError>
+  }
+>()("corte/Speech/Transcriber") {}
 
 /**
  * Writes down what sounds say with Whisper small, on this machine, from the files `corte install
@@ -103,11 +121,11 @@ export const model = <const M extends Model>(
      * Supertonic's are `F1`–`F5` and `M1`–`M5`; Kokoro's, `af_heart` and 27 more; Kitten's, `Leo`
      * and 7 more; Chatterbox's, `default`, or a WAV's file URL, whose voice it copies.
      */
-    readonly voice?: Cast[M]["voice"] | undefined
+    readonly voice?: Shared<M, "voice"> | undefined
     /** An ISO 639-1 code, such as `en` or `es`. */
-    readonly language?: Cast[M]["language"] | undefined
+    readonly language?: Shared<M, "language"> | undefined
     /** 1 is the model's own pace; above is faster. A line's own speed wins. Chatterbox keeps its own. */
     readonly speed?: number | undefined
-  } & Pick<Voice.Acted, Cast[M]["acts"]>,
-): Effect.Effect<Voice.Implementation<Cast[M]["acts"]>, never, FileSystem.FileSystem | Path.Path> =>
+  } & Pick<Voice.Acted, Shared<M, "acts">>,
+): Effect.Effect<Voice.Implementation<Shared<M, "acts">, SpeechError>, never, FileSystem.FileSystem | Path.Path> =>
   voiceOf(registry[name], options)

@@ -1,5 +1,5 @@
 import * as Effect from "effect/Effect"
-import * as Models from "./model.ts"
+import * as Models from "@corte/runtime/Model"
 import { registry } from "./registry.ts"
 import { Model } from "./speech.ts"
 import * as Whisper from "./whisper.ts"

@@ -102,7 +102,6 @@ import * as Assets from "./render/assets.ts"
 import * as Laying from "./render/layout.ts"
 import * as Scene from "./scene.ts"
 import * as Sound from "./sound.ts"
-import * as Speech from "./speech/line.ts"
 import { Tempo } from "./tempo.ts"
 import { boundOf as boundTransitionOf } from "./internal/transition-bound.ts"
 import type * as TransitionModule from "./transition.ts"
@@ -964,20 +963,28 @@ export class TransitionTooLongError extends Schema.TaggedError<TransitionTooLong
 }
 
 /**
- * A voice couldn't say its lines: its model isn't installed, or failed. `voice` is its key, `lines`
- * what it was asked to say, and `cause` its error, which says what to do.
+ * A voice failed to supply playable takes. `voice` is its key and `lines` the words it
+ * was asked to say. `cause` is the original error from the cast, or an error describing
+ * a missing or invalid take. Narrow it before reading provider-specific fields.
  *
  * @category errors
  */
 export class UnsaidError extends Schema.TaggedError<UnsaidError>("corte/Film/UnsaidError")("UnsaidError", {
   voice: Schema.String,
   lines: Schema.Array(Schema.String),
-  cause: Speech.SpeechError,
+  cause: Schema.Defect(),
 }) {
   override get message(): string {
     const [first] = this.lines
     const what = this.lines.length === 1 && first !== undefined ? `"${first}"` : `its ${this.lines.length} lines`
-    return `"${this.voice}" couldn't say ${what}: ${this.cause.message}`
+    const cause = this.cause
+    const reason =
+      Predicate.hasProperty(cause, "message") && typeof cause.message === "string"
+        ? cause.message
+        : typeof cause === "string"
+          ? cause
+          : Formatter.format(cause)
+    return `"${this.voice}" couldn't say ${what}: ${reason}`
   }
 }
 
@@ -1222,7 +1229,7 @@ const sayRequested = Effect.fnUntraced(function* (requests: ReadonlyMap<string, 
     const [first] = asked
     if (first === undefined) continue
     const { voice, implementation } = first[1]
-    const unsaid = (lines: ReadonlyArray<string>, cause: Speech.SpeechError) =>
+    const unsaid = (lines: ReadonlyArray<string>, cause: unknown) =>
       new LayoutError({ reason: new UnsaidError({ voice, lines, cause }) })
     const wavs = yield* implementation.speak(asked.map(([, { line }]) => line)).pipe(
       Effect.mapError((cause) =>
@@ -1245,7 +1252,7 @@ const sayRequested = Effect.fnUntraced(function* (requests: ReadonlyMap<string, 
             : take === undefined
               ? "its voice's take isn't a WAV corte reads: 16-bit PCM or 32-bit float samples, at a sample rate above 0, as Speech.wav writes"
               : "its voice's take has no samples"
-        return yield* unsaid([line.text], new Speech.SpeechError({ message }))
+        return yield* unsaid([line.text], new Error(message))
       }
       takes.set(key, { wav: take.wav, length: Duration.seconds(take.samples / take.sampleRate) })
     }
