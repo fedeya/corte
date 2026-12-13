@@ -197,6 +197,13 @@ describe("Sound files", () => {
     }).pipe(Effect.scoped, Effect.provide(services)),
   )
 
+  it("allows any playing sound where only the common points are needed", () => {
+    expectTypeOf<Sound.Playing<"drop">>().toExtend<Sound.Playing>()
+    expectTypeOf<Sound.Playing>().not.toExtend<Sound.Playing<"drop">>()
+    expectTypeOf<Sound.Playing["at"]>().parameter(0).toEqualTypeOf<"start" | "end">()
+    expectTypeOf<Sound.Playing["heard"]>().parameter(0).toEqualTypeOf<"start" | "end">()
+  })
+
   it("name their points, which a placement checks, and need the film's assets to play", () => {
     const Track = Assets.sound("track", "track.wav", { role: "music", points: { drop: "12 seconds" } })
     expectTypeOf(Sound.play(Track, { sync: "drop" })).toEqualTypeOf<
@@ -206,12 +213,12 @@ describe("Sound files", () => {
     const peek = Sound.play(Track, { sync: "peek" })
     expect(Effect.isEffect(peek)).toBe(true)
     expectTypeOf(Sound.play(Foley.impact())).toEqualTypeOf<
-      Effect.Effect<Sound.Playing<never>, Film.InvalidValueError, Film.Timeline>
+      Effect.Effect<Sound.Playing, Film.InvalidValueError, Film.Timeline>
     >()
     // Either kind plays, and a file in it needs the film's assets.
     const either = (sound: Sound.Sound | Assets.SoundFile) => Sound.play(sound)
     expectTypeOf(either).returns.toEqualTypeOf<
-      Effect.Effect<Sound.Playing<never>, Film.InvalidValueError, Film.Timeline | Assets.Assets>
+      Effect.Effect<Sound.Playing, Film.InvalidValueError, Film.Timeline | Assets.Assets>
     >()
     expectTypeOf(Sound.loop(Track)).toEqualTypeOf<
       Effect.Effect<Sound.Looping, Film.InvalidValueError, Film.Timeline | Scope.Scope | Assets.Assets>
