@@ -418,12 +418,13 @@ const soundtrackAt = (
           ? undefined
           : readingOf(placed, passFor(sound), timing.end, fps)
     if (reading === undefined) continue
-    const clip = {
-      name: "sound" in placed ? placed.sound : placed.voice,
+    const name = "sound" in placed ? placed.sound : placed.voice
+    const clip: Planned["clip"] = {
+      name,
       role,
       ...mixOf(placed),
       ...buses(placed),
-      source: "sound" in placed ? { sound: index } : { voice: placed.voice },
+      source: { kind: "sound" in placed ? "sound" : "line", index, name, startFrame: reading.startFrame },
     }
     planned.push({ reading, clip })
   }
@@ -436,7 +437,10 @@ const soundtrackAt = (
     const { video, total } = nestVideo(nest.timing, fps)
     const stem = (pieces: ReadonlyArray<Soundtrack.Piece>) => ({ rate: mixRate, length: total, pieces })
     const reading = readingOf(asSound("dialogue"), stem([]), timing.end, fps)
-    return reading === undefined ? [] : [{ index, name, nest, video, asSound, stem, reading, filters: placed.filters }]
+    if (reading === undefined) return []
+    // Every piece of every stem belongs to this one playback of the nest.
+    const source: Clip["source"] = { kind: "nest", index, name, startFrame: reading.startFrame }
+    return [{ source, name, nest, video, asSound, stem, reading, filters: placed.filters }]
   })
   const shapeOf = ({ reading }: { readonly reading: Reading }) => ({
     at: samplesAt(reading.startFrame),
@@ -473,7 +477,7 @@ const soundtrackAt = (
     }
   }
   const mixed = new Map<string, ReadonlyArray<readonly [Role, ReadonlyArray<Soundtrack.Piece>]>>()
-  const nested = placements.flatMap(({ index, name, nest, video, asSound, stem }, at) => {
+  const nested = placements.flatMap(({ source, name, nest, video, asSound, stem }, at) => {
     const stems =
       mixed.get(name) ??
       stemsOf({ timing: nest.timing, sounds, takes, nests }, video, around, readOf.get(name) ?? [], convolve)
@@ -482,9 +486,7 @@ const soundtrackAt = (
       // Each stem as a recording of the nest, out as its role.
       const reading = readingOf(asSound(role), stem(pieces), timing.end, fps)
       if (reading === undefined) return []
-      return [
-        [{ reading, clip: { name, role, ...mixOf(asSound(role)), source: { nest: index } } }, planned.length + at],
-      ]
+      return [[{ reading, clip: { name, role, ...mixOf(asSound(role)), source } }, planned.length + at]]
     })
   })
   const clips: Array<Clip> = []
