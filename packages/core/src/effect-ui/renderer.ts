@@ -1,5 +1,4 @@
 import type * as Cause from "effect/Cause"
-import * as Context from "effect/Context"
 import * as Effect from "effect/Effect"
 import * as Predicate from "effect/Predicate"
 import * as Ref from "effect/Ref"
@@ -11,9 +10,7 @@ import type * as Component from "effect/ui/Component"
 import * as MessageLog from "effect/ui/MessageLog"
 import * as Renderer from "effect/ui/Renderer"
 import * as Cut from "../cut.ts"
-import * as Laying from "../layout/layout.ts"
 import type * as Scene from "../scene.ts"
-import * as Tiles from "../scene/tiles.ts"
 import * as Metrics from "../text/metrics.ts"
 import { compile } from "./compiler/scene.ts"
 import { component as define, type Drawn, type Elements, name } from "./elements.ts"
@@ -24,11 +21,11 @@ import {
   InvalidSharedValueError,
   PreviewUnavailableError,
   SceneTreeError,
-  treeError,
 } from "./errors.ts"
 import * as Host from "./host.ts"
 import type { ReadsOnly } from "./reads.ts"
-import { Fonts, RoomsProvider, roomPrefix, Size, SizeSchema, Time } from "./shared.ts"
+import * as Rooms from "./rooms.ts"
+import { Fonts, type Rooms as RoomSizes, Size, Time } from "./shared.ts"
 import { name as spaceName } from "./space.ts"
 
 const options = { budget: 0, elements: [name, spaceName] } as const
@@ -83,145 +80,54 @@ const failure = (failed: MessageLog.Failed) =>
     }),
   })
 
-// Every tree is drawn under the rooms its layout gave its `Video.room`s. The owner sits above the
-// root, so a path is the root's own once the owner's part of it is taken off.
-const roomsOwner = "/Rooms/RoomsProvider[]"
-const underRooms = <Name extends string, Props, Model, Msg, Events, R>(
-  component: Rooted<Name, Props, Model, Msg, Events, R>,
-) =>
-  define({
-    name: "Rooms",
-    props: Schema.Struct({ rooms: Schema.Record(Schema.String, SizeSchema), props: component.props }),
-    model: Schema.Struct({}),
-    message: Schema.Never,
-  }).make({
-    init: () => ({}),
-    update: {},
-    view: (h) =>
-      RoomsProvider(h, { props: { rooms: h.props.rooms }, view: () => component(h, { props: h.props.props }) }),
-  })
-
-/** The fonts a frame's root carries, to lay its rooms out with: a shot's, a caption's, or given ones. */
-const fontsIn = (props: unknown): Metrics.Fonts | undefined =>
-  Predicate.hasProperty(props, "fonts") && Schema.is(Metrics.Fonts)(props.fonts) ? props.fonts : undefined
-
-/**
- * The boxes `Video.room`s left in a frame, by id: each one's room is where layout put it. Every node
- * a frame holds is visited: a group's children and its mask, and what a source of pixels is given;
- * but not the pictures in `settled`, drawn already with their own rooms, as a transition's shots.
- */
-const roomBoxesIn = (
-  node: Scene.Node,
-  found: Array<Scene.Group>,
-  settled: ReadonlySet<Scene.Node> = new Set(),
-): Array<Scene.Group> => {
-  if (settled.has(node)) return found
-  for (const tile of Tiles.of(node)) for (const child of tile.children) roomBoxesIn(child, found, settled)
-  if (node._tag === "Group") {
-    if (node.id?.startsWith(roomPrefix) === true) found.push(node)
-    for (const child of node.children) roomBoxesIn(child, found, settled)
-    for (const child of node.mask ?? []) roomBoxesIn(child, found, settled)
-  }
-  if (node._tag === "Pixels" || node._tag === "Instances") {
-    for (const input of node.inputs ?? []) for (const child of input.children) roomBoxesIn(child, found, settled)
-  }
-  return found
-}
-
-/**
- * @internal The natural sizes of the pictures a frame may place, by asset id, which layout sizes them
- * by: a film gives its declared images', videos' and nests', so a `Video.room` beside a picture gets
- * the room the picture leaves it. Drawn alone, a component's pictures have none.
- */
-export const PictureSizes = Context.Reference<Laying.Sizes>("corte/internal/PictureSizes", {
-  defaultValue: () => new Map(),
-})
-
-/** How deep rooms may sit in rooms: each one deeper is one more layout of the frame. */
-const roomDepth = 8
-
-const tooDeep = () =>
-  treeError(`Video.room is nested more than ${roomDepth} deep: draw a room's contents without a room inside`)
-
-/**
- * Lays a frame out to learn the room each `Video.room` is offered, and gives the ones that differ
- * from what they were drawn with, `known`: none once every room is drawn with its own. A room's box
- * takes all it's offered whatever it holds, so one layout says each room as it is now.
- */
-const roomsChanged = (
-  scene: Scene.Frame,
-  known: ReadonlyMap<string, Size>,
-  fonts: Metrics.Fonts | undefined,
-  sizes: Laying.Sizes,
-  settled?: ReadonlySet<Scene.Node>,
-): ReadonlyArray<readonly [string, Size]> => {
-  const boxes = roomBoxesIn(scene.root, [], settled)
-  if (boxes.length === 0) return []
-  const laid = Laying.lay(scene, fonts ?? Metrics.empty(), sizes)
-  return boxes.flatMap((box) => {
-    if (box.id === undefined) return []
-    const placed = laid.boxes.get(box)
-    const room = { width: placed?.width ?? 0, height: placed?.height ?? 0 }
-    const was = known.get(box.id)
-    return was !== undefined && was.width === room.width && was.height === room.height ? [] : [[box.id, room] as const]
-  })
-}
-
 const render = Effect.fnUntraced(function* <Name extends string, Props, Model, Msg, Events, R>(
   component: Rooted<Name, Props, Model, Msg, Events, R>,
   props: Props,
   viewport: Scene.Viewport,
   slots?: Readonly<Record<string, Scene.Group>>,
   // What its rooms are measured with: the fonts its root takes, or those given it under `Video.Fonts`.
-  fonts: Metrics.Fonts | undefined = fontsIn(props),
+  fonts: Metrics.Fonts | undefined = Rooms.fontsIn(props),
 ) {
-  const root = underRooms(component)
-  const name = component.definition.name
-  const own = `${roomsOwner}/${name}[]`
-  // A path as it is with the component drawn at the root.
-  const local = (path: string) =>
-    path === own || path.startsWith(`${own}/`) ? `/${name}${path.slice(own.length)}` : path
-  const rooms = new Map<string, Size>()
+  const { root, name, own, local } = Rooms.wrap(component)
+  const sizes = yield* Rooms.PictureSizes
   // The pictures put in its slots were drawn with their rooms already.
   const settled = new Set<Scene.Node>(Object.values(slots ?? {}))
-  for (let pass = 0; ; pass++) {
-    const trouble: Trouble = { failed: [], issued: [], changed: [], models: new Map(), instances: new Map() }
-    const result = yield* Renderer.prerender(
-      root,
-      Effect.succeed({ rooms: Object.fromEntries(rooms), props }),
-      options,
-    ).pipe(Effect.provideService(MessageLog.MessageLog, watch(trouble)))
-    const [failed] = trouble.failed
-    if (failed !== undefined) {
-      const error = failure({ ...failed, path: local(failed.path) })
-      const { reason } = error
-      // Effect UI names paths in what it throws too: say them as the component drawn at the root.
-      if (
-        reason._tag === "ComponentFailedError" &&
-        reason.cause instanceof Error &&
-        reason.cause.message.includes(own)
-      ) {
-        reason.cause.message = reason.cause.message.replaceAll(own, `/${name}`)
+  const { result } = yield* Rooms.settle(
+    { initial: {}, fonts, sizes, settled },
+    Effect.fnUntraced(function* (rooms: RoomSizes) {
+      const trouble: Trouble = { failed: [], issued: [], changed: [], models: new Map(), instances: new Map() }
+      const result = yield* Renderer.prerender(root, Effect.succeed({ rooms, props }), options).pipe(
+        Effect.provideService(MessageLog.MessageLog, watch(trouble)),
+      )
+      const [failed] = trouble.failed
+      if (failed !== undefined) {
+        const error = failure({ ...failed, path: local(failed.path) })
+        const { reason } = error
+        // Effect UI names paths in what it throws too: say them as the component drawn at the root.
+        if (
+          reason._tag === "ComponentFailedError" &&
+          reason.cause instanceof Error &&
+          reason.cause.message.includes(own)
+        ) {
+          reason.cause.message = reason.cause.message.replaceAll(own, `/${name}`)
+        }
+        return yield* error
       }
-      return yield* error
-    }
-    const [command] = trouble.issued
-    if (command !== undefined) {
-      return yield* new SceneTreeError({ reason: new CommandIssuedError({ ...command, path: local(command.path) }) })
-    }
-    const deferred = result.state["~deferred"] ?? []
-    const models = new Map([...trouble.models].map(([path, model]) => [local(path), model] as const))
-    if (deferred.length > 0) {
-      return yield* new SceneTreeError({ reason: new ComponentDeferredError({ paths: deferred.map(local) }) })
-    }
-    const model = yield* modelAt(component, models, `/${name}`)
-    const scene = yield* compile(viewport, result.nodes, slots)
-    // Lay the frame out to learn each room, and draw it again until every one is drawn with its own.
-    const changed = roomsChanged(scene, rooms, fonts, yield* PictureSizes, settled)
-    if (changed.length === 0) return { scene, model, models }
-    if (pass + 1 >= roomDepth) return yield* tooDeep()
-    for (const [id, room] of changed) rooms.set(id, room)
-  }
+      const [command] = trouble.issued
+      if (command !== undefined) {
+        return yield* new SceneTreeError({ reason: new CommandIssuedError({ ...command, path: local(command.path) }) })
+      }
+      const deferred = result.state["~deferred"] ?? []
+      const models = new Map([...trouble.models].map(([path, model]) => [local(path), model] as const))
+      if (deferred.length > 0) {
+        return yield* new SceneTreeError({ reason: new ComponentDeferredError({ paths: deferred.map(local) }) })
+      }
+      const model = yield* modelAt(component, models, `/${name}`)
+      const scene = yield* compile(viewport, result.nodes, slots)
+      return { scene, model, models }
+    }),
+  )
+  return result
 })
 
 /** @internal Renders a component tree that places pre-rendered picture slots, as `Transition.make` does. */
@@ -500,18 +406,17 @@ const mountTree = Effect.fnUntraced(function* <Name extends string, Props, Model
   const host = Host.make()
   const mutex = yield* Semaphore.make(1)
   const trouble: Trouble = { failed: [], issued: [], changed: [], models: new Map(), instances: new Map() }
-  // Mounted under the rooms its layout gives its `Video.room`s, as a frame is drawn: props reach it
-  // through the owner, messages go to it straight, and paths read as its own.
-  const name = component.definition.name
-  const own = `${roomsOwner}/${name}[]`
-  const local = (path: string) =>
-    path === own || path.startsWith(`${own}/`) ? `/${name}${path.slice(own.length)}` : path
-  const sizes = yield* PictureSizes
+  const { root: wrapped, name, own, local } = Rooms.wrap(component)
+  const sizes = yield* Rooms.PictureSizes
   let current = props
-  const rooms = new Map<string, Size>()
-  const root = yield* Renderer.mount(underRooms(component), Effect.succeed({ rooms: {}, props }), host.container, {
-    head: false,
-  }).pipe(Effect.provide(Renderer.layer(host.host)), Effect.provideService(MessageLog.MessageLog, watch(trouble)))
+  // The live tree may have received tentative sizes when a draw failed.
+  // Only seed the next capture from the last successful one.
+  let rooms: RoomSizes = {}
+  let applied = rooms
+  const root = yield* Renderer.mount(wrapped, Effect.succeed({ rooms, props }), host.container, { head: false }).pipe(
+    Effect.provide(Renderer.layer(host.host)),
+    Effect.provideService(MessageLog.MessageLog, watch(trouble)),
+  )
   host.trackOwners(root)
   const self = Effect.sync(() => {
     const number = trouble.instances.get(own)
@@ -545,9 +450,10 @@ const mountTree = Effect.fnUntraced(function* <Name extends string, Props, Model
     const before = trouble.models.get(own)
     const revision = host.committed().revision
 
-    if (next !== undefined) {
-      current = next
-      root.setProps({ rooms: Object.fromEntries(rooms), props: current })
+    if (next !== undefined || applied !== rooms) {
+      if (next !== undefined) current = next
+      applied = rooms
+      root.setProps({ rooms, props: current })
     }
     if (messages.length > 0) {
       const target = yield* self
@@ -565,26 +471,26 @@ const mountTree = Effect.fnUntraced(function* <Name extends string, Props, Model
       return yield* new SceneTreeError({ reason: new PreviewUnavailableError({ component: name, closed: false }) })
     }
 
-    // Rooms are laid out again on every capture, as what's around one may have changed, and drawn
-    // again only when one did: what they hold stays mounted, with its state.
-    for (let pass = 0; ; pass++) {
-      const scene = yield* compile(viewport, host.committed().nodes)
-      const changed = roomsChanged(scene, rooms, fontsIn(current), sizes)
-      if (changed.length === 0) {
-        // The Model as this last commit left it: what a room's contents did as they mounted included.
-        const model = trouble.models.get(own)
-        if (!Schema.is(component.model)(model)) {
-          return yield* new SceneTreeError({ reason: new PreviewUnavailableError({ component: name, closed: false }) })
+    const { result, rooms: measured } = yield* Rooms.settle(
+      { initial: rooms, fonts: Rooms.fontsIn(current), sizes },
+      Effect.fnUntraced(function* (measures: RoomSizes) {
+        if (measures !== applied) {
+          applied = measures
+          root.setProps({ rooms: measures, props: current })
+          yield* afterFlush
+          const later = troubled()
+          if (later !== undefined) return yield* later
         }
-        return { scene, model }
-      }
-      if (pass + 1 >= roomDepth) return yield* tooDeep()
-      for (const [id, room] of changed) rooms.set(id, room)
-      root.setProps({ rooms: Object.fromEntries(rooms), props: current })
-      yield* afterFlush
-      const later = troubled()
-      if (later !== undefined) return yield* later
+        return { scene: yield* compile(viewport, host.committed().nodes) }
+      }),
+    )
+    // The Model as this last commit left it, including events from children mounted in rooms.
+    const model = trouble.models.get(own)
+    if (!Schema.is(component.model)(model)) {
+      return yield* new SceneTreeError({ reason: new PreviewUnavailableError({ component: name, closed: false }) })
     }
+    rooms = measured
+    return { scene: result.scene, model }
   })
 
   return {
