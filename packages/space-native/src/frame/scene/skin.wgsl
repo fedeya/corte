@@ -54,11 +54,13 @@ struct Instance {
   // Roughness, metalness, emission, toon bands.
   @location(13) material: vec4<f32>,
   // x where its skin's joints start in the palette, or -1 without a skin; y how much its normal
-  // map tilts its normals, 0 without one; z 1 when shiny at all; w 1 when unlit.
+  // map tilts its normals, 0 without one; z 1 when shiny and -1 when explicitly matte; w 1 when unlit.
   @location(14) extra: vec4<f32>,
 }
 
 struct Placed {
+  tint: vec4f,
+  local_position: vec3f,
   uv: vec2<f32>,
   color: vec4<f32>,
   position: vec3<f32>,
@@ -75,6 +77,7 @@ fn place(vertex: Vertex, instance: Instance) -> Placed {
   var skin = instance.extra.x;
   var out: Placed;
   out.uv = vertex.uv;
+  out.tint = instance.tint;
   out.color = vec4<f32>(vertex.color.xyz, 1.0);
   // -2 - offset selects a block of rest-space samples. Each carries the
   // derivative, the new position and the joint offset for the next step.
@@ -126,6 +129,8 @@ fn place(vertex: Vertex, instance: Instance) -> Placed {
     n = turned;
     t = along;
   }
+  // @film-vertex
+  out.local_position = p.xyz;
   out.position = vec3<f32>(dot(instance.m0, p), dot(instance.m1, p), dot(instance.m2, p));
   out.normal = vec3<f32>(dot(instance.n0.xyz, n), dot(instance.n1.xyz, n), dot(instance.n2.xyz, n));
   // A tangent lies along the surface: it turns as the surface's points do, not as its normals.

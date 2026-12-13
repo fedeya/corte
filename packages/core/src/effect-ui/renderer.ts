@@ -1,10 +1,11 @@
-import { type Resource, type Sampling, drawingName, isResource } from "../space/resources.ts"
+import { isCall, sameProgram, mapRole } from "../space/shader.ts"
+import { Resource, type Sampling, drawingName, isResource } from "../space/resources.ts"
 import * as Quick from "../internal/quick.ts"
 import * as Option from "effect/Option"
 import * as Copies from "../scene/instances.ts"
 import * as Space from "../space.ts"
 import * as Spatial from "../space/math.ts"
-import { name as spaceName, WorldBindings, drawingsIn } from "./space.ts"
+import { name as spaceName, WorldBindings, isDrawing } from "./space.ts"
 import type * as Component from "effect/ui/Component"
 import * as MessageLog from "effect/ui/MessageLog"
 import * as Renderer from "effect/ui/Renderer"
@@ -443,6 +444,13 @@ class References {
     if (value.data.kind === "field" && before?.data.kind === "field" && before.data.value !== value.data.value) {
       this.error = "Two deformation fields are named " + value.name + ". Give each field its own name."
     }
+    if (
+      before?.data.kind === "shader" &&
+      value.data.kind === "shader" &&
+      !sameProgram(before.data.value, value.data.value)
+    ) {
+      this.error = "Two shaders are named " + value.name + ". Give each program its own name."
+    }
     this.resources.set(key, value)
     return value.name
   }
@@ -452,15 +460,6 @@ class References {
     let index = 0
     for (const [texture, within] of visible(node.children, at)) {
       if (texture._tag === "Element") this.held.set(drawings[index++], [texture, within])
-    }
-  }
-  paint(value: unknown) {
-    const paint = fieldsOf(value)
-    if (!("texture" in paint || "normalMap" in paint)) return paint
-    return {
-      ...paint,
-      ...("texture" in paint ? { texture: this.ref(paint.texture, "texture") } : {}),
-      ...("normalMap" in paint ? { normalMap: this.ref(paint.normalMap, "normalMap") } : {}),
     }
   }
 }
@@ -491,18 +490,36 @@ const drawingOf = Effect.fnUntraced(function* (
   refs.drawn.push({ node, use, name: made })
   return made
 })
-type InputNames = { -readonly [K in Role]?: string }
-// A material as the world keeps it: each drawing it was painted with, by its input's name.
+// Regular material maps and program inputs share drawing identity, sampling and file registration.
+const mapName = Effect.fnUntraced(function* (refs: References, picture: unknown, role: Role, here: string) {
+  if (!isDrawing(picture)) return refs.ref(picture, role)
+  const texture = refs.held.get(picture.texture)
+  if (texture === undefined) return yield* treeError("A surface lost the drawing it's painted with", here)
+  return yield* drawingOf(refs, texture[0], texture[1], role, picture.sampling)
+})
+
 const painted = Effect.fnUntraced(function* (refs: References, value: unknown, here: string) {
-  const drawings = drawingsIn(value)
-  if (drawings.length === 0 || !Predicate.isObject(value)) return value
-  const names: InputNames = {}
-  for (const [role, picture] of drawings) {
-    const texture = refs.held.get(picture.texture)
-    if (texture === undefined) return yield* treeError("A surface lost the drawing it's painted with", here)
-    names[role] = yield* drawingOf(refs, texture[0], texture[1], role, picture.sampling)
+  const paint = fieldsOf(value)
+  if (!("texture" in paint || "normalMap" in paint || "shader" in paint)) return paint
+  const material = {
+    ...paint,
+    ...("texture" in paint ? { texture: yield* mapName(refs, paint.texture, "texture", here) } : {}),
+    ...("normalMap" in paint ? { normalMap: yield* mapName(refs, paint.normalMap, "normalMap", here) } : {}),
   }
-  return { ...value, ...names }
+  if (!("shader" in paint) || paint.shader === null) return material
+  if (!isCall(paint.shader)) return yield* treeError("Apply a shader with its .with(params) method.", here)
+  const { program, bindings, maxDisplacement, params, issue } = paint.shader
+  if (issue !== undefined) return yield* treeError(program.name + ": " + issue, here)
+  const name = refs.ref(new Resource({ kind: "shader", value: program }), "shader")
+  const maps: Array<readonly [string, unknown]> = []
+  for (const key of program.inputs) {
+    const role = mapRole(program, key)
+    maps.push([key, yield* mapName(refs, bindings?.[key], role, here)])
+  }
+  return {
+    ...material,
+    shader: { name, params, inputs: Object.fromEntries(maps), roles: program.roles, maxDisplacement },
+  }
 })
 const selectedModel = (model: Readonly<Record<string, unknown>>, refs: References) => ({
   mesh: refs.ref(model["mesh"], "mesh"),
@@ -592,18 +609,19 @@ const spatialParts = Effect.fnUntraced(function* (
           yield* resolveBindings(props["corte/bindings"], here)
           geometry = { ...fieldsOf(geometry), text }
         }
-        const paint = refs.paint(yield* painted(refs, props["material"], here))
+        const paint = yield* painted(refs, props["material"], here)
         refs.ref(props["field"], "field")
         const values = props["materials"]
         const named: Array<readonly [string, object]> = []
         if (Predicate.isObject(values)) {
           for (const [key, v] of Object.entries(values)) {
-            named.push([key, refs.paint(yield* painted(refs, v, here))])
+            named.push([key, yield* painted(refs, v, here)])
           }
         }
         const value = {
           ...props,
           ...(Predicate.isObject(values) ? { materials: Object.fromEntries(named) } : {}),
+          ...(props["material"] === undefined ? {} : { material: paint }),
           mesh: refs.ref(geometry, "mesh"),
           color: "color" in paint ? paint.color : "#FFFFFF",
           ...("texture" in paint ? { texture: paint.texture } : {}),

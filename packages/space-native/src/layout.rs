@@ -77,7 +77,7 @@ pub(crate) const VERTEX_LOCATIONS: [(&str, u32); 7] =
     [("position", 0), ("normal", 1), ("uv", 2), ("color", 3), ("joints", 4), ("weights", 5), ("tangent", 15)];
 
 laid_out! {
-    /// A thing, as TypeScript places it: a row of floats. The first four say what it's drawn with
+    /// A thing, as TypeScript places it: a row of floats. The header says what it's drawn with
     /// and how, and only this side reads them. The vertex shader reads the rest, four floats an
     /// attribute (`INSTANCE_ATTRIBUTES`), so their order is the shader's: skin.wgsl's `Instance`
     /// reads `coat` as `n0.w`, for one.
@@ -90,6 +90,8 @@ laid_out! {
         flags: f32,
         /// The texture that tilts its normals, or -1.
         normal_map: f32,
+        /// One plus the index of the material program call in this exposure, or zero.
+        shader: f32,
         /// The rows of the matrix that places it.
         model_x: [f32; 4],
         model_y: [f32; 4],

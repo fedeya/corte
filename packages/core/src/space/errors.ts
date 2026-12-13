@@ -181,6 +181,7 @@ export class InvalidPartError extends Schema.TaggedError<InvalidPartError>("cort
     field: Schema.Literals([
       "mesh",
       "texture",
+      "shader",
       "normalMap",
       "animation",
       "nodes",

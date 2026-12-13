@@ -145,15 +145,22 @@ fn sky_bindings<'a>(first: u32, reflected: &'a wgpu::TextureView, picture: &'a w
     ]
 }
 
-pub(crate) fn material(device: &wgpu::Device, layout: &wgpu::BindGroupLayout, view: &wgpu::TextureView, sampler: &wgpu::Sampler) -> wgpu::BindGroup {
-    device.create_bind_group(&wgpu::BindGroupDescriptor {
+pub(crate) struct Material {
+    pub(crate) group: wgpu::BindGroup,
+    pub(crate) view: wgpu::TextureView,
+    pub(crate) sampler: wgpu::Sampler,
+}
+
+pub(crate) fn material(device: &wgpu::Device, layout: &wgpu::BindGroupLayout, view: &wgpu::TextureView, sampler: &wgpu::Sampler) -> Material {
+    let group = device.create_bind_group(&wgpu::BindGroupDescriptor {
         label: Some("material"),
         layout,
         entries: &[
             wgpu::BindGroupEntry { binding: 0, resource: wgpu::BindingResource::TextureView(view) },
             wgpu::BindGroupEntry { binding: 1, resource: wgpu::BindingResource::Sampler(sampler) },
         ],
-    })
+    });
+    Material { group, view: view.clone(), sampler: sampler.clone() }
 }
 
 /// What a mesh's surface holds of its own, as `api::Renderer::add_mesh` takes it: the textures
@@ -187,9 +194,8 @@ pub(crate) struct Mesh {
 /// The meshes, textures and skies one source draws with, each numbered by the order it was added in.
 pub struct Stage {
     pub(crate) meshes: RwLock<Vec<Mesh>>,
-    pub(crate) materials: RwLock<Vec<wgpu::BindGroup>>,
-    /// The textures `materials` bind, for a mesh's surface to bind as well.
-    views: RwLock<Vec<wgpu::TextureView>>,
+    pub(crate) materials: RwLock<Vec<Material>>,
+    pub(crate) programs: RwLock<Vec<std::sync::Arc<crate::frame::program::Program>>>,
     pub(crate) skies: RwLock<Vec<StagedSky>>,
 }
 
@@ -205,19 +211,19 @@ pub(crate) struct StagedSky {
 
 impl Stage {
     pub(crate) fn new() -> Self {
-        Self { meshes: RwLock::new(Vec::new()), materials: RwLock::new(Vec::new()), views: RwLock::new(Vec::new()), skies: RwLock::new(Vec::new()) }
+        Self { programs: RwLock::default(), meshes: RwLock::new(Vec::new()), materials: RwLock::new(Vec::new()), skies: RwLock::new(Vec::new()) }
     }
 
     /// A mesh's surface as the scene binds it: its pictures, white where it has none, and what it
     /// says of its glow and its alpha.
     fn surface_group(&self, gpu: &Gpu, surface: &Surface) -> Result<wgpu::BindGroup> {
-        let views = self.views.read().map_err(|_| failure("the textures are unusable after a panic"))?;
+        let views = self.materials.read().map_err(|_| failure("the textures are unusable after a panic"))?;
         let pictures = [("finish", surface.finish), ("glow map", surface.glow_map), ("coat", surface.coat), ("coat roughness", surface.coat_roughness)]
             .map(|(what, index)| match index {
                 -1 => Ok(&gpu.white_view),
                 index => usize::try_from(index)
                     .ok()
-                    .and_then(|index| views.get(index))
+                    .and_then(|index| views.get(index)).map(|texture| &texture.view)
                     .ok_or_else(|| failure(format!("no texture {index} to read a mesh's {what} from; there are {}", views.len()))),
             });
         let [finish, glow_map, coat, coat_roughness] = pictures;
@@ -282,9 +288,7 @@ impl Stage {
         let sampler = if pixelated { &gpu.pixelated_sampler } else { &gpu.smooth_sampler };
         let group = material(&gpu.device, &gpu.layouts.material, &view, sampler);
         let mut materials = self.materials.write().map_err(|_| failure("the textures are unusable after a panic"))?;
-        let mut views = self.views.write().map_err(|_| failure("the textures are unusable after a panic"))?;
         materials.push(group);
-        views.push(view);
         Ok(materials.len() as u32 - 1)
     }
 

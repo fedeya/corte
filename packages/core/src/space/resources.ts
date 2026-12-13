@@ -7,6 +7,7 @@ import * as Predicate from "effect/Predicate"
 import type * as Pixels from "../pixels.ts"
 import type { ImageFile } from "../assets/assets.ts"
 import type { Mesh, MeshFile, Panorama, Texture } from "../space.ts"
+import type * as Shader from "./shader.ts"
 import type { Definition } from "../scene/deformation.ts"
 import { ImageFileTypeId } from "@corte/assets/internal/images"
 
@@ -23,16 +24,17 @@ type Value =
       readonly sampling?: Sampling | undefined
     }
   | { readonly kind: "panorama"; readonly value: Panorama | Texture | ImageFile }
+  | { readonly kind: "shader"; readonly value: Shader.Definition }
   | { readonly kind: "field"; readonly value: Definition }
 
 /** Whether a picture is an image file a film declared with `Assets.image`. */
-export const isImageFile = (value: Exclude<Value, { kind: "field" }>["value"]): value is ImageFile =>
+export const isImageFile = (value: Exclude<Value, { kind: "field" | "shader" }>["value"]): value is ImageFile =>
   ImageFileTypeId in value
 
 // Cache the fingerprint of immutable buffers by identity. Equal values rebuilt in
 // different frames also get the same key, independently of capture or seek order.
 const fingerprints = new WeakMap<object, string>()
-const fingerprint = (value: Exclude<Value, { kind: "field" }>["value"]) => {
+const fingerprint = (value: Exclude<Value, { kind: "field" | "shader" }>["value"]) => {
   const known = fingerprints.get(value)
   if (known !== undefined) return known
   const hash = createHash("sha256")
@@ -71,7 +73,7 @@ export class Resource {
   }
   get name() {
     const data = this.data
-    if (data.kind === "field") return data.value.name
+    if (data.kind === "field" || data.kind === "shader") return data.value.name
     // An image file goes by the name the film gave it, which is one file in a film.
     const picture = isImageFile(data.value) ? "image:" + data.value.name : fingerprint(data.value)
     const pixelated = "sampling" in data && data.sampling === "pixelated"

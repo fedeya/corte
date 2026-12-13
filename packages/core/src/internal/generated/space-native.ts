@@ -14,6 +14,7 @@ interface World {
   light: Light
   shadow: Shadow | null
   lights: Array<Lamp>
+  shaders: Array<ShaderCall>
   sky: Sky | null
   picture: PictureSky | null
   fog: Fog | null
@@ -56,6 +57,13 @@ interface Lamp {
   cosOuter: number
   cosInner: number
   shadow: Array<number> | null
+}
+
+interface ShaderCall {
+  program: number
+  params: Array<number>
+  inputs: Array<number>
+  texture: number
 }
 
 interface Sky {
@@ -151,7 +159,8 @@ export const InstanceFlags = { castsShadow: 1, mirrored: 2, clear: 4, doubleSide
 export const Finish = { roughness: 1, metalness: 2, coat: 4, coatRoughness: 8 } as const
 
 /** Floats an instance. */
-export const INSTANCE_FLOATS = 40
+export const INSTANCE_FLOATS = 41
+export const INSTANCE_HEADER = 5
 
 /** A thing, as corte-space reads it: a row of floats. */
 export interface Instance {
@@ -163,6 +172,8 @@ export interface Instance {
   readonly flags: number
   /** The texture that tilts its normals, or -1. */
   readonly normalMap: number
+  /** One plus the index of the material program call in this exposure, or zero. */
+  readonly shader: number
   /** The rows of the matrix that places it. */
   readonly modelX: readonly [number, number, number, number]
   readonly modelY: readonly [number, number, number, number]
@@ -203,23 +214,24 @@ export const writeInstance = (rows: Float32Array, index: number, instance: Insta
   rows[at + 1] = instance.texture
   rows[at + 2] = instance.flags
   rows[at + 3] = instance.normalMap
-  rows.set(instance.modelX, at + 4)
-  rows.set(instance.modelY, at + 8)
-  rows.set(instance.modelZ, at + 12)
-  rows.set(instance.normalX, at + 16)
-  rows[at + 19] = instance.coat
-  rows.set(instance.normalY, at + 20)
-  rows[at + 23] = instance.coatRoughness
-  rows.set(instance.normalZ, at + 24)
-  rows[at + 27] = instance.finish
-  rows.set(instance.color, at + 28)
-  rows[at + 31] = instance.opacity
-  rows[at + 32] = instance.roughness
-  rows[at + 33] = instance.metalness
-  rows[at + 34] = instance.emission
-  rows[at + 35] = instance.toon
-  rows[at + 36] = instance.skin
-  rows[at + 37] = instance.relief
-  rows[at + 38] = instance.shiny
-  rows[at + 39] = instance.unlit
+  rows[at + 4] = instance.shader
+  rows.set(instance.modelX, at + 5)
+  rows.set(instance.modelY, at + 9)
+  rows.set(instance.modelZ, at + 13)
+  rows.set(instance.normalX, at + 17)
+  rows[at + 20] = instance.coat
+  rows.set(instance.normalY, at + 21)
+  rows[at + 24] = instance.coatRoughness
+  rows.set(instance.normalZ, at + 25)
+  rows[at + 28] = instance.finish
+  rows.set(instance.color, at + 29)
+  rows[at + 32] = instance.opacity
+  rows[at + 33] = instance.roughness
+  rows[at + 34] = instance.metalness
+  rows[at + 35] = instance.emission
+  rows[at + 36] = instance.toon
+  rows[at + 37] = instance.skin
+  rows[at + 38] = instance.relief
+  rows[at + 39] = instance.shiny
+  rows[at + 40] = instance.unlit
 }

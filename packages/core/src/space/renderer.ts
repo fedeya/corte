@@ -1,3 +1,4 @@
+import * as Shader from "./shader.ts"
 import { blend, writeMorph, type Morph } from "./morph.ts"
 import { deform, restOf } from "./deform.ts"
 import { drawnPixelated } from "./resources.ts"
@@ -11,6 +12,7 @@ import type { Exposures, Group, Material, Mesh, Shape, Panorama, Texture, Thing,
 import {
   Finish,
   INSTANCE_FLOATS,
+  INSTANCE_HEADER,
   type Instance,
   InstanceFlags,
   Vertex,
@@ -156,7 +158,9 @@ interface Meshes {
   readonly keys: () => Iterable<string>
 }
 
+type Calls = Array<WorldSettings["shaders"][number]>
 interface Frame {
+  readonly shaders: Calls
   readonly palette: Array<number>
   readonly place: (row: Instance, matrix: M.Affine, piece: Piece, casts: boolean, clear: boolean) => void
 }
@@ -172,6 +176,7 @@ interface Plan {
  * frame is a texture or a normal map as its things use it, and `uses` keeps which.
  */
 interface Pictures {
+  readonly programs: ReadonlyMap<string, { readonly index: number; readonly definition: Shader.Definition }>
   readonly textures: ReadonlyMap<string, number>
   readonly normalMaps: ReadonlyMap<string, number>
   /** The source's panoramas, numbered apart from its textures. */
@@ -204,6 +209,51 @@ const usedAs = (pictures: Pictures, name: string, use: "texture" | "normalMap", 
   pictures.uses.set(name, use)
   return index
 }
+
+// Pack one vec4 per field, shared by every instance of a material run. Zero means plain.
+const bindShader = (
+  call: typeof Shader.Capture.Type,
+  pictures: Pictures,
+  frame: Frame,
+  texture: number,
+  here: string,
+) => {
+  const program = pictures.programs.get(call.name)
+  const problem = (message: string) => invalid(here, "shader", call.name, call.name + ": " + message)
+  if (!program) throw problem("No program is registered with this name")
+  const params: Array<number> = []
+  for (const [key, width] of program.definition.params) {
+    const value = call.params[key]
+    if (value === undefined) throw problem("Missing parameter " + key)
+    const vector = typeof value === "string" ? M.linear(value) : typeof value === "number" ? [value] : value
+    if (vector.length !== width || vector.some((x) => !Number.isFinite(Math.fround(x)))) {
+      throw problem("Invalid value for " + key)
+    }
+    params.push(vector[0] ?? 0, vector[1] ?? 0, vector[2] ?? 0, vector[3] ?? 0)
+  }
+  const inputs = program.definition.inputs.map((key) => {
+    const name = call.inputs[key]
+    if (!name) throw problem("Missing input " + key)
+    const role = Shader.mapRole(program.definition, key)
+    const index =
+      usedAs(pictures, name, role, here) ?? (role === "texture" ? pictures.textures : pictures.normalMaps).get(name)
+    if (index === undefined) throw problem("Unknown texture for " + key + ": " + name)
+    return index
+  })
+  return frame.shaders.push({ program: program.index, params, inputs, texture })
+}
+
+const expanded = (piece: Piece, margin: number): Piece =>
+  margin === 0
+    ? piece
+    : {
+        ...piece,
+        corners: piece.corners.map(([x, y, z], i): M.Vec => [
+          x + (i & 1 ? margin : -margin),
+          y + (i & 2 ? margin : -margin),
+          z + (i & 4 ? margin : -margin),
+        ]),
+      }
 
 /** What a source holds by these names, for an error that names what's there: "there are wood, tiles". */
 const holding = (names: Iterable<string>, kind: string) => {
@@ -382,6 +432,9 @@ const prepare = (
       }
       const outer = materialOver(override, thing.material)
       const material = materialOver(outer, piece.material)
+      const call = override?.shader === undefined ? thing.material?.shader : override.shader
+      const shader = call ? bindShader(call, pictures, frame, texture ?? piece.texture, here) : 0
+      const bounded = expanded(piece, call?.maxDisplacement ?? 0)
       const matte = material?.matte === true
       // The surface's pictures are read for what the thing doesn't say itself, times the surface's
       // own numbers, 1 unsaid; a matte thing reads no roughness or metalness.
@@ -428,6 +481,7 @@ const prepare = (
         frame.place(
           {
             mesh: piece.index,
+            shader,
             texture: texture ?? piece.texture,
             flags:
               (casts ? InstanceFlags.castsShadow : 0) |
@@ -454,11 +508,11 @@ const prepare = (
             toon: material?.toon ?? 0,
             skin: base,
             relief: tilt,
-            shiny: shiny ? 1 : 0,
+            shiny: shiny ? 1 : matte && shader !== 0 ? -1 : 0,
             unlit: material?.unlit === true ? 1 : 0,
           },
           matrix,
-          piece,
+          bounded,
           casts,
           clear,
         )
@@ -501,8 +555,10 @@ const basis = (forward: M.Vec) => {
 }
 
 // Space requests wgpu's default 256 MiB per vertex buffer. The native batches
-// omit the four header floats, and split rows between opaque and clear buffers.
-const bufferRows = Math.floor((256 * 1024 * 1024) / ((INSTANCE_FLOATS - 4) * Float32Array.BYTES_PER_ELEMENT))
+// omit the instance header, and split rows between opaque and clear buffers.
+const bufferRows = Math.floor(
+  (256 * 1024 * 1024) / ((INSTANCE_FLOATS - INSTANCE_HEADER) * Float32Array.BYTES_PER_ELEMENT),
+)
 const checkRows = (count: number, buffers: number) => {
   if (count > bufferRows * buffers) {
     throw new RangeError("The surfaces exceed the GPU buffer. Reduce the number of placements or surfaces per copy")
@@ -526,6 +582,7 @@ const surfacesOf = (things: Instances["base"], meshes: Meshes, pictures: Picture
       if (part.target !== undefined) return false
       if ("mesh" in part) {
         const staged = meshes.get(part.mesh)
+        if (part.material?.shader || Object.values(part.materials ?? {}).some((value) => value.shader)) return false
         if (part.deformation !== undefined || staged === undefined || staged.mesh.scene !== undefined) {
           return false
         }
@@ -548,7 +605,7 @@ const surfacesOf = (things: Instances["base"], meshes: Meshes, pictures: Picture
     if (clear) translucent = true
     writeInstance(rows, written++, row)
   }
-  prepare(things, meshes, pictures, { palette: [], place }, "things").draw(M.identity, M.unchanged)
+  prepare(things, meshes, pictures, { palette: [], place, shaders: [] }, "things").draw(M.identity, M.unchanged)
   if (translucent) return null
   checkRows(count, 1)
   return { rows, place: retain(new Float64Array(nodes), rows) }
@@ -603,6 +660,7 @@ const frameOf = (
     -Infinity,
   ]
   let [near, far] = [Infinity, -Infinity]
+  const shaders: Calls = []
   const palette: Array<number> = []
   const transparent: Array<{ readonly index: number; readonly depth: number }> = []
   let written = 0
@@ -647,7 +705,9 @@ const frameOf = (
     } else writeInstance(rows, written++, row)
   }
   const plan =
-    retained === undefined ? prepare(world.things, meshes, pictures, { palette, place }, `${prefix}things`) : undefined
+    retained === undefined
+      ? prepare(world.things, meshes, pictures, { palette, place, shaders }, `${prefix}things`)
+      : undefined
   const count = plan?.count ?? 0
   checkRows(count, 2)
   const rows = retained ?? new Float32Array(count * INSTANCE_FLOATS)
@@ -831,6 +891,7 @@ const frameOf = (
     }
   }
   const settings: WorldSettings = {
+    shaders,
     antialias: world.antialias ?? true,
     viewProj: columns(multiply(projection, viewRows)),
     view: columns(viewRows),
@@ -935,6 +996,7 @@ export const stage = Effect.fnUntraced(function* (
   instances: WeakMap<object, Instances>,
   roles: Readonly<Record<string, "texture" | "normalMap">> = {},
   fields: ReadonlyArray<Registered> = [],
+  shaders: ReadonlyMap<string, Shader.Definition> = new Map(),
 ) {
   const failed = failedSource(source)
   const staging = yield* gpu.stage.pipe(Effect.mapError(failed))
@@ -1086,7 +1148,18 @@ export const stage = Effect.fnUntraced(function* (
     return { mesh, pieces, names, fields, rest: modelRest, restPose }
   })
   const namedMeshes = new Map<string, Staged>()
+  const programs = new Map<string, { readonly index: number; readonly definition: Shader.Definition }>()
   const sync = Effect.fnUntraced(function* () {
+    for (const [name, definition] of shaders) {
+      if (programs.has(name)) continue
+      const problem = (report: string, cause?: unknown) =>
+        new Pixels.SourceError({ source, reason: new Pixels.ShaderCompileError({ shader: name, report, cause }) })
+      if (!staging.addShader) return yield* problem(name + ": This GPU adapter doesn't support Space.shader")
+      const index = yield* staging
+        .addShader(JSON.stringify(definition))
+        .pipe(Effect.mapError((cause) => problem(cause.message, cause)))
+      programs.set(name, { index, definition })
+    }
     for (const [name, { texture, pixelated }] of Object.entries(textures)) {
       if (!pictures.has(name)) pictures.set(name, yield* add(texture, true, pixelated))
     }
@@ -1148,6 +1221,7 @@ export const stage = Effect.fnUntraced(function* (
       drawn.set(name, statics + index)
     }
     const used: Pictures = {
+      programs,
       textures: named,
       normalMaps: reliefs,
       panoramas: allRound,

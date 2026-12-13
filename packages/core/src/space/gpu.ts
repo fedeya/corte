@@ -76,11 +76,20 @@ export class GpuOutdatedError extends Schema.TaggedError<GpuOutdatedError>("cort
  *
  * @category services
  */
-export const GpuOperation = Schema.Literals(["start", "addMesh", "addTexture", "addPanorama", "draw", "solidText"])
+export const GpuOperation = Schema.Literals([
+  "start",
+  "addShader",
+  "addMesh",
+  "addTexture",
+  "addPanorama",
+  "draw",
+  "solidText",
+])
 export type GpuOperation = typeof GpuOperation.Type
 
 const operations: Record<GpuOperation, string> = {
   start: "The 3D renderer couldn't start",
+  addShader: "The renderer could not compile a shader",
   addMesh: "The renderer didn't take a mesh",
   addTexture: "The renderer didn't take a texture",
   addPanorama: "The renderer didn't take a panorama",
@@ -178,6 +187,8 @@ export interface Stage {
    * Its number is the order it was added in. Which of its sides are drawn is each thing's, in
    * its instance's flags.
    */
+  /** Compile a film material once for this stage. */
+  readonly addShader?: (definition: string) => Effect.Effect<number, GpuError>
   readonly addMesh: (
     vertices: Float32Array,
     indices: Uint32Array,
@@ -280,6 +291,7 @@ const decodeSpace = Schema.decodeUnknownEffect(
 )
 const decodeStage = Schema.decodeUnknownEffect(
   Schema.Struct({
+    addShader: NativeFunction,
     addMesh: NativeFunction,
     addTexture: NativeFunction,
     addPanorama: NativeFunction,
@@ -366,6 +378,8 @@ const renderer = Effect.fnUntraced(function* (addon: Effect.Effect<unknown, GpuE
       textures.map(({ canvas, color, pixelated }) => ({ ...canvas, pixelated, color })),
     ]
     const staged: Stage = {
+      addShader: (json: string) =>
+        call("addShader", decodeIndex, (): unknown => Reflect.apply(methods.addShader, made, [json])),
       addMesh: (vertices: Float32Array, indices: Uint32Array, surface: MeshSurface, makeTangents: boolean) =>
         call("addMesh", decodeIndex, (): unknown =>
           Reflect.apply(methods.addMesh, made, [

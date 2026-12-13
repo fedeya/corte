@@ -689,7 +689,8 @@ const loadAll = Effect.fn("Assets.load")(function* <R, E>(options: Options<Sourc
       // A picture read from a file is the film's image of that name, as one drawn flat is.
       const accepted = spatial.accept(made).pipe(Effect.provide(context))
       const { data } = made
-      return data.kind !== "field" && data.kind !== "mesh" && ImageFileTypeId in data.value
+      return (data.kind === "texture" || data.kind === "normalMap" || data.kind === "panorama") &&
+        ImageFileTypeId in data.value
         ? Effect.andThen(open(data.value, data.kind), accepted)
         : accepted
     }

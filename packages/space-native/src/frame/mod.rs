@@ -14,7 +14,7 @@ use wgpu::util::DeviceExt;
 use crate::api::FrameTexture;
 use crate::gpu::{Gpu, Layouts, MSAA, gpu};
 use crate::layout::{INSTANCE_FLOATS, Instance};
-use crate::store::{Holds, Stage, material, upload_texture_into};
+use crate::store::{Holds, Material, Stage, material, upload_texture_into};
 use crate::targets::{Size, Targets};
 use crate::world::World;
 use crate::failure;
@@ -33,6 +33,7 @@ mod post;
 mod rays;
 mod resolve;
 mod scene;
+pub(crate) mod program;
 mod shadow;
 mod solid;
 mod straight;
@@ -368,7 +369,7 @@ impl Stage {
         let device = &gpu.device;
         let scope = device.push_error_scope(wgpu::ErrorFilter::Validation);
         // Textures of this frame, such as screens showing scenes: prepared in one GPU batch.
-        let frame_materials: Vec<wgpu::BindGroup> = if frame_textures.is_empty() {
+        let frame_materials: Vec<Material> = if frame_textures.is_empty() {
             Vec::new()
         } else {
             let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor { label: Some("frame textures") });
@@ -403,7 +404,7 @@ impl Stage {
     }
 
     /// Draws one world into the picture, added to it with the weight of one exposure of `exposures`.
-    fn expose(&self, gpu: &'static Gpu, targets: &mut Targets, exposure: &Exposure, frame_materials: &[wgpu::BindGroup], first: bool, exposures: u32) -> Result<()> {
+    fn expose(&self, gpu: &'static Gpu, targets: &mut Targets, exposure: &Exposure, frame_materials: &[Material], first: bool, exposures: u32) -> Result<()> {
         let world = &exposure.world;
         let meshes = self.meshes.read().map_err(|_| failure("the meshes are unusable after a panic"))?;
         let materials = self.materials.read().map_err(|_| failure("the textures are unusable after a panic"))?;
@@ -416,7 +417,8 @@ impl Stage {
             None => None,
         };
         let sky = picture.map_or(&gpu.no_sky, |(_, staged)| &staged.resources);
-        let scene = Scene::new(gpu, exposure, &meshes, &materials, frame_materials, sky);
+        let calls = self.bind_shaders(gpu, world, &materials, frame_materials)?;
+        let scene = Scene::new(gpu, exposure, &meshes, &materials, frame_materials, sky, &calls);
         let view = scene.view(&uniform::frame(world, picture, targets.size.width, targets.size.height, exposures), targets);
         let mut encoder = gpu.device.create_command_encoder(&wgpu::CommandEncoderDescriptor { label: Some("world") });
         let direct = run(&scene, &view, targets, &mut encoder, &steps(&scene, targets, first, exposures))?;

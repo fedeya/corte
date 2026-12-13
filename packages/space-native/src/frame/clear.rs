@@ -40,7 +40,9 @@ impl Clear {
             multiview_mask: None,
         });
         pass.set_bind_group(0, &view.group, &[]);
-        let pipelines = &self.pipelines[many];
-        scene.draw(&mut pass, &scene.clears, &|batch| Some(&pipelines[usize::from(batch.double_sided)][usize::from(batch.mirrored)]))
+        scene.draw(&mut pass, &scene.clears, |batch, shader| {
+            let pipelines = shader.map_or(&self.pipelines, |s| &s.clear);
+            &pipelines[many][usize::from(batch.double_sided)][usize::from(batch.mirrored)]
+        })
     }
 }
