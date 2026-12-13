@@ -1,3 +1,4 @@
+import type * as Effect from "effect/Effect"
 import * as Mix from "@corte/core/Mix"
 
 // A catalog of what a sound or a line goes through, as `Foley` is of sound effects: a voice on the
@@ -226,3 +227,26 @@ export const ghost = ({ tail = "3 seconds", wet = 0.6 }: Acoustics = {}): Readon
   Mix.tremolo({ frequency: 5, depth: 0.4 }),
   Mix.reverb({ tail, wet }),
 ]
+
+/**
+ * Lower music and ambience under dialogue while the wrapped timeline runs. Tune the two
+ * compressors together, or use `Mix.insert` directly for a different pairing.
+ *
+ * ```ts
+ * import { Effect } from "effect"
+ * import { Film, Video } from "corte-video"
+ * import { Futz } from "corte-video/kit"
+ *
+ * const Title = Video.view({ name: "Title", view: (h) => h.group() })
+ * export const scene = Film.shot(Title, Effect.sleep("4 seconds")).pipe(
+ *   Futz.underDialogue({ release: "400 millis" }),
+ * )
+ * ```
+ *
+ * @category mixing
+ */
+export const underDialogue = (options: Omit<Mix.Sidechain, "_tag" | "sidechain"> = {}) => {
+  const compressor = Mix.compress({ ...options, sidechain: "dialogue" })
+  return <A, E, R>(scene: Effect.Effect<A, E, R>) =>
+    scene.pipe(Mix.insert("music", compressor), Mix.insert("ambience", compressor))
+}

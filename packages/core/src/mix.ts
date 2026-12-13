@@ -1,3 +1,5 @@
+import * as Span from "@corte/runtime/Span"
+import * as Option from "effect/Option"
 import * as Duration from "effect/Duration"
 import * as Effect from "effect/Effect"
 import * as Predicate from "effect/Predicate"
@@ -5,20 +7,12 @@ import * as Schema from "effect/Schema"
 import type * as Scope from "effect/Scope"
 import type * as Easing from "./easing.ts"
 import type * as Footage from "./footage.ts"
-import { type Fade, type Level, resolveFade } from "./audio/level.ts"
+import { type Fade, type Level, resolve, resolveFade } from "./audio/level.ts"
 import { Hz } from "@corte/audio/Analysis"
 import * as Listening_ from "./audio/listening.ts"
-import type { Filter } from "./audio/mix-filter.ts"
+import { type Filter, resolveFilter, sidechainKnobs } from "./audio/mix-filter.ts"
 import { hzOf, isPlayed, listenableOf, stopGroup } from "./audio/playback.ts"
-import {
-  filtersOf,
-  gainOf,
-  type Group,
-  type StripOptions,
-  StripTypeId,
-  stripTarget,
-  type VoiceStrip,
-} from "./audio/routing.ts"
+import { gainOf, type Group, type StripOptions, StripTypeId, stripTarget, type VoiceStrip } from "./audio/routing.ts"
 import { now, type OpenChange, refuse, Timeline } from "./film/timeline.ts"
 import {
   describeTarget,
@@ -26,6 +20,7 @@ import {
   type Listened,
   type Role,
   Target as TimelineTarget,
+  type Sidechain as RecordedSidechain,
   targetKey,
 } from "./film/timing.ts"
 import type * as Moment from "./moment.ts"
@@ -150,14 +145,56 @@ export const crush = <At extends string = never>(options: {
 })
 
 /**
- * Evens out its loud and quiet parts, `amount` from 0, untouched, to 1, flat and close: a radio
- * host, a voice in your ear.
+ * A compressor on a mix strip triggered by another strip. Use with `Mix.insert` or
+ * `Mix.insertScoped`. Its levels can move from the start of the insert.
+ *
+ * @category models
+ */
+export interface Sidechain {
+  readonly _tag: "Sidechain"
+  readonly amount?: never
+  /** The role, group or voice to listen to in this cut. */
+  readonly sidechain: Exclude<Target, "master">
+  /** The level where compression begins, -100 to 0 dB. Default -22.5. */
+  readonly threshold?: Level<"start"> | undefined
+  /** The input change per dB of output above threshold, 1 to 100. Default 3. */
+  readonly ratio?: Level<"start"> | undefined
+  /** Width of the soft knee in dB, 0 to 100. Default 9. */
+  readonly knee?: Level<"start"> | undefined
+  /** How fast the level drops, a positive duration. Default 8 milliseconds. */
+  readonly attack?: Moment.Span | undefined
+  /** How fast it returns, a positive duration. Default 150 milliseconds. */
+  readonly release?: Moment.Span | undefined
+}
+
+/**
+ * Even out a sound with an amount from 0 to 1, or turn a mix strip down in response to another
+ * strip with `sidechain`. The detector hears its source after ordinary filters, gain and pan,
+ * bypassing sidechains in this cut. Both channels follow the same RMS detector. It adds no sound or makeup gain. A silent source leaves the
+ * target alone. Insert it around the time to process, including the release you want to hear.
+ *
+ * ```ts
+ * import { Mix } from "corte-video"
+ *
+ * const Kick = Mix.group("Kick", { role: "music" })
+ * const Bass = Mix.group("Bass", { role: "music" })
+ * export const pump = Mix.insert(Bass, Mix.compress({ sidechain: Kick, ratio: 5, release: "250 millis" }))
+ * export const narration = Mix.insert("music", Mix.compress({ sidechain: "dialogue" }))
+ * ```
  *
  * @category filters
  */
-export const compress = <At extends string = never>(
+export function compress(options: Omit<Sidechain, "_tag">): Sidechain
+export function compress<At extends string = never>(
   amount: Level<At>,
-): Extract<Filter<At>, { readonly _tag: "Compress" }> => ({ _tag: "Compress", amount })
+): Extract<Filter<At>, { readonly _tag: "Compress" }>
+export function compress<At extends string = never>(
+  input: Level<At> | Omit<Sidechain, "_tag">,
+): Sidechain | Extract<Filter<At>, { readonly _tag: "Compress" }> {
+  return typeof input === "object" && "sidechain" in input
+    ? { ...input, _tag: "Sidechain" }
+    : { _tag: "Compress", amount: input }
+}
 
 /**
  * Silences it while it's quieter than `threshold` decibels, from -80 to 0, opening at once when it's
@@ -563,11 +600,51 @@ const panOf = (given: Target, options: ChangeOptions) =>
     return yield* begin((start) => ({ _tag: "Pan", target, start, end: undefined, to: options.to, ...ramps }))
   })
 
-const insertOf = (given: Target, filters: Filter<"start"> | ReadonlyArray<Filter<"start">>) =>
+type InsertFilter = Filter<"start"> | Sidechain
+type InsertInput = InsertFilter | ReadonlyArray<InsertFilter>
+
+const responseTime = (time: Moment.Span, field: string) => {
+  const parsed = Span.parse(time)
+  return Option.isSome(parsed) && Duration.isFinite(parsed.value) && Duration.isPositive(parsed.value)
+    ? Effect.succeed(parsed.value)
+    : refuse("filter", `A sidechain's ${field} must be a positive duration, such as "10 millis"`)
+}
+
+const insertOf = (given: Target, filters: InsertInput) =>
   Effect.gen(function* () {
     const target = yield* targetOf(given, "filter")
-    const list: ReadonlyArray<Filter<"start">> = "_tag" in filters ? [filters] : filters
-    const resolved = yield* filtersOf(describeTarget(target), list, new Map([["start", Duration.zero]]))
+    const list: ReadonlyArray<InsertFilter> = "_tag" in filters ? [filters] : filters
+    const named = new Map([["start", Duration.zero]])
+    const who = describeTarget(target)
+    const resolved = yield* Effect.forEach(list, (filter) =>
+      Effect.gen(function* () {
+        if (filter._tag !== "Sidechain") {
+          const done = resolveFilter(filter, who, named)
+          if (typeof done === "string") return yield* refuse("filter", done)
+          return done
+        }
+        const sidechain = yield* targetOf(filter.sidechain, "filter")
+        if (sidechain === "master") return yield* refuse("filter", "A sidechain listens to a role, group or voice")
+        const level = (field: keyof typeof sidechainKnobs, fallback: number) => {
+          const value = resolve(
+            filter[field] ?? fallback,
+            sidechainKnobs[field].range,
+            `Sidechain on ${who}, ${field}`,
+            named,
+          )
+          return typeof value === "string" ? refuse("filter", value) : Effect.succeed(value)
+        }
+        return {
+          _tag: "Sidechain",
+          sidechain,
+          threshold: yield* level("threshold", -22.5),
+          ratio: yield* level("ratio", 3),
+          knee: yield* level("knee", 9),
+          attack: yield* responseTime(filter.attack ?? "8 millis", "attack"),
+          release: yield* responseTime(filter.release ?? "150 millis", "release"),
+        } satisfies RecordedSidechain
+      }),
+    )
     return yield* begin((start) => ({ _tag: "Insert", target, start, end: undefined, filters: resolved }))
   })
 
@@ -687,7 +764,7 @@ export const panScoped = (
  *
  * @category changes
  */
-export const insert: Changing<Filter<"start"> | ReadonlyArray<Filter<"start">>> = changing(insertOf)
+export const insert: Changing<InsertInput> = changing(insertOf)
 
 /**
  * Puts a filter or a chain on `target` from now until the Scope it's made in closes, or until its
@@ -697,7 +774,7 @@ export const insert: Changing<Filter<"start"> | ReadonlyArray<Filter<"start">>> 
  */
 export const insertScoped = (
   target: Target,
-  filters: Filter<"start"> | ReadonlyArray<Filter<"start">>,
+  filters: InsertInput,
 ): Effect.Effect<Lasting, InvalidValueError, Timeline | Scope.Scope> => scoped(insertOf(target, filters))
 
 /**
@@ -767,8 +844,8 @@ const listenedOf = Effect.fnUntraced(function* (of: unknown, recorder: Timeline[
  * Listens to what the film plays, for a view to read with `Cut.level`, `Cut.spectrum`,
  * `Cut.waveform` and `Cut.onset`: return what it gives in the shot's props, as a `Footage.Clip` is.
  *
- * - `"master"` hears the whole mix, sample for sample as the soundtrack has it: the music ducked under
- *   the voices, the master's changes made, the sum held under its ceiling, before a render's
+ * - `"master"` hears the whole mix, sample for sample as the soundtrack has it: the master's changes
+ *   made, the sum held under its ceiling, before a render's
  *   `loudness` turns it.
  * - A group hears everything routed through it. A role like `"music"` hears all its groups
  *   and ungrouped sounds. A voice class hears its lines.
@@ -776,8 +853,8 @@ const listenedOf = Effect.fnUntraced(function* (of: unknown, recorder: Timeline[
  *   or clip. Listen to a nest's groups and voices inside the nest. The parent can hear the
  *   placed clip, each role or the master.
  * - Each selection other than the master plays as if alone, through its own gain, fades,
- *   filters and pan, its voice and group processing and its role's changes, before ducking
- *   and master processing.
+ *   filters and pan, its voice and group processing and its role's changes, before master processing. A sidechain
+ *   still hears its source from the full cut without adding that source to the selection.
  * - `hz` hears only those frequencies, four poles at each edge: a kick is `{ from: 30, to: 150 }`.
  *
  * The film analyses what it listens to once, when it's prepared, and only that: a film that listens

@@ -39,8 +39,8 @@ const arrangement: Readonly<
 }
 
 /**
- * The score's bus, its level in the mix: every part goes through it and out as music, so it ducks
- * under the voices, in one small room.
+ * The score's bus, its level in the mix: every part goes through it and out as music in one small room.
+ * The timeline uses Futz.underDialogue() to lower it under the voices.
  */
 export const Score = Mix.group("Score", {
   role: "music",

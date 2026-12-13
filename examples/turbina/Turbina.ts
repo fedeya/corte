@@ -1,3 +1,4 @@
+import { Futz } from "corte-video/kit"
 import { Film, Mix, Tempo } from "corte-video"
 import { Effect, Fiber } from "effect"
 import { Cubo, Pampas, Spot, SpotMesh } from "./act1.ts"
@@ -94,6 +95,6 @@ const timeline = () =>
 export default Film.make({
   video: { width, height, fps },
   defaultFont: Inter,
-  timeline,
+  timeline: () => timeline().pipe(Futz.underDialogue()),
   captions: { linger: "333 millis", view: Caption },
 }).pipe(Film.provide([Tempo.layer({ bpm: shots[0].bpm }), ...Script.cast, SpotMesh.layer]), Film.entry)

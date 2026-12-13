@@ -112,7 +112,7 @@ describe("a group", () => {
     }),
   )
 
-  it.effect("goes out as its role: dialogue through a dialogue group ducks the music", () =>
+  it.effect("sends an effect through a dialogue group to the dialogue stem", () =>
     Effect.gen(function* () {
       const Room = Mix.group("Room", { role: "dialogue" })
       const { apart } = yield* mixed(Sound.play(tone("a", 440, "effects"), { through: Room }))
@@ -579,4 +579,94 @@ describe("the types of a strip", () => {
     const through: Footage.NestPlayOptions = { through: Hall }
     expect(through).toBeDefined()
   })
+})
+
+describe("sidechain compression", () => {
+  it("keeps sidechains on strips and separates their controls from the ordinary compressor", () => {
+    const options = { sidechain: "dialogue", amount: 0.5 } as const
+    // @ts-expect-error the amount belongs to the ordinary compressor
+    Mix.compress(options)
+    // @ts-expect-error the master is downstream of every strip
+    Mix.compress({ sidechain: "master" })
+    // @ts-expect-error a clip filter cannot depend on another strip
+    const filter: Mix.Filter = Mix.compress({ sidechain: "music" })
+    expect(filter).toBeDefined()
+  })
+
+  it.effect("processes a sidechain in order with the other filters in a scoped insert", () =>
+    Effect.gen(function* () {
+      const scene = Effect.gen(function* () {
+        yield* Sound.play(tone("bed", 220, "music"))
+        yield* Sound.play(tone("key", 440, "dialogue"))
+        yield* Effect.sleep("1 second")
+        const insert = yield* Mix.insertScoped("music", [
+          Mix.highpass(60),
+          Mix.compress({ sidechain: "dialogue", threshold: -40 }),
+          Mix.lowpass(1200),
+        ])
+        yield* Effect.sleep("2 seconds")
+        yield* insert.stop
+        yield* Effect.sleep("1 second")
+      })
+      const { apart } = yield* mixed(scene)
+      const bed = rms(apart.under[0], 0.25, 0.75)
+      expect(rms(apart.under[0], 1.5, 2.5)).toBeLessThan(bed * 0.5)
+      expect(rms(apart.under[0], 3.25, 3.75)).toBeCloseTo(bed, 5)
+    }),
+  )
+
+  it.effect("leaves the music alone by default and follows only the named voice", () =>
+    Effect.gen(function* () {
+      const scene = Effect.gen(function* () {
+        yield* Sound.play(tone("bed", 220, "music"))
+        yield* Narrator.say("Key")
+        yield* Effect.sleep("1 second")
+      })
+      const plain = yield* mixed(scene)
+      const bed = rms(plain.apart.under[0], 1, 2)
+      expect(bed).toBeCloseTo(rms(plain.apart.under[0], 3.5, 3.9), 5)
+      const other = yield* mixed(scene.pipe(Mix.insert("music", Mix.compress({ sidechain: Quiet, threshold: -40 }))))
+      expect(rms(other.apart.under[0], 1, 2)).toBeCloseTo(bed, 5)
+      const keyed = yield* mixed(scene.pipe(Mix.insert("music", Mix.compress({ sidechain: Narrator, threshold: -40 }))))
+      expect(rms(keyed.apart.under[0], 1, 2)).toBeLessThan(bed * 0.5)
+      expect(rms(keyed.apart.voice[0], 1, 2)).toBeCloseTo(rms(plain.apart.voice[0], 1, 2), 5)
+    }),
+  )
+  it.effect("reads the key after its fader and bypasses the other sidechain on reciprocal routes", () =>
+    Effect.gen(function* () {
+      const scene = Effect.gen(function* () {
+        yield* Sound.play(tone("bed", 220, "music"))
+        yield* Sound.play(tone("voice", 440, "dialogue"))
+        yield* Effect.sleep("2 seconds")
+        yield* Effect.sleep("2 seconds").pipe(Mix.fade("dialogue", { to: 0 }))
+      })
+      const compressor = Mix.compress({ sidechain: "dialogue", threshold: -40, ratio: 5 })
+      const one = yield* mixed(scene.pipe(Mix.insert("music", compressor)))
+      const both = yield* mixed(
+        scene.pipe(
+          Mix.insert("music", compressor),
+          Mix.insert("dialogue", Mix.compress({ sidechain: "music", threshold: -40 })),
+        ),
+      )
+      expect(rms(both.apart.under[0], 1, 1.9)).toBeCloseTo(rms(one.apart.under[0], 1, 1.9), 5)
+      expect(rms(both.apart.voice[0], 1, 1.9)).toBeLessThan(rms(one.apart.voice[0], 1, 1.9) * 0.5)
+      expect(rms(one.apart.under[0], 1, 1.9)).toBeLessThan(rms(one.apart.under[0], 3.5, 3.9) * 0.5)
+    }),
+  )
+  it.effect("validates controls during layout and keeps the same checks on scoped inserts", () =>
+    Effect.gen(function* () {
+      for (const bad of [
+        { ratio: 0.5 },
+        { threshold: 1 },
+        { knee: -1 },
+        { release: "0 seconds" },
+        { attack: "-5 millis" },
+      ] as const) {
+        const exit = yield* Effect.exit(
+          mixed(Mix.insertScoped("music", Mix.compress({ sidechain: "dialogue", ...bad }))),
+        )
+        expect(failure(exit)).toContain(Object.keys(bad)[0]!)
+      }
+    }),
+  )
 })

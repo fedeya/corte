@@ -129,16 +129,33 @@ const describeGap = ({ frames, sources }: DialogueGap) =>
 
 // What a change sets, in numbers, for whoever reads the timeline as JSON: a fade's or a pan's value
 // and its ramps, in seconds; an insert's filters, by name.
-const settingsOf = (change: Film.Change) =>
-  change._tag === "Insert"
-    ? { filters: change.filters.map(({ _tag }) => _tag.toLowerCase()) }
-    : {
-        to: change.to,
-        overSeconds: Duration.toSeconds(change.over),
-        ...(change.easing === undefined ? {} : { easing: change.easing }),
-        releaseSeconds: Duration.toSeconds(change.release.over),
-        ...(change.release.easing === undefined ? {} : { releaseEasing: change.release.easing }),
-      }
+const settingsOf = (change: Film.Change) => {
+  if (change._tag !== "Insert") {
+    return {
+      to: change.to,
+      overSeconds: Duration.toSeconds(change.over),
+      ...(change.easing === undefined ? {} : { easing: change.easing }),
+      releaseSeconds: Duration.toSeconds(change.release.over),
+      ...(change.release.easing === undefined ? {} : { releaseEasing: change.release.easing }),
+    }
+  }
+  const filters = change.filters.map(({ _tag }) => _tag.toLowerCase())
+  const sidechains = change.filters.flatMap((filter, index) => {
+    if (filter._tag !== "Sidechain") return []
+    return [
+      {
+        index,
+        source: targetLabel(filter.sidechain),
+        threshold: filter.threshold,
+        ratio: filter.ratio,
+        knee: filter.knee,
+        attackSeconds: Duration.toSeconds(filter.attack),
+        releaseSeconds: Duration.toSeconds(filter.release),
+      },
+    ]
+  })
+  return sidechains.length === 0 ? { filters } : { filters, sidechains }
+}
 
 const describeEasing = (easing: Easing.Easing | undefined) => {
   switch (easing?._tag) {
@@ -163,7 +180,7 @@ const describeChange = (change: Film.Change) => {
   if (change._tag === "Insert") {
     return change.filters.length === 0
       ? "insert nothing"
-      : `insert ${change.filters.map(({ _tag }) => _tag.toLowerCase()).join(", ")}`
+      : `insert ${change.filters.map((f) => (f._tag === "Sidechain" ? `compress from ${targetLabel(f.sidechain)}` : f._tag.toLowerCase())).join(", ")}`
   }
   const over = Duration.isZero(change.over) ? "" : ` over ${length(change.over)}${describeEasing(change.easing)}`
   const back = Duration.isZero(change.release.over)

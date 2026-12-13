@@ -1,3 +1,4 @@
+import { Futz } from "corte-video/kit"
 import { Effect, Option, Schema } from "effect"
 import { Animation, Cut, Film, Mix, Moment, Sound, Speech, Tempo, Transition, Video } from "corte-video"
 import { defaultFont } from "../hello-video/settings.ts"
@@ -150,7 +151,11 @@ const timeline = Effect.gen(function* () {
   )
 })
 
-export default Film.make({ video: { width, height, fps: 30 }, defaultFont, timeline: () => timeline }).pipe(
+export default Film.make({
+  video: { width, height, fps: 30 },
+  defaultFont,
+  timeline: () => timeline.pipe(Futz.underDialogue()),
+}).pipe(
   Film.provide([
     Tempo.layer({ bpm: 96 }),
     Narrator.toLayer(Speech.model("kokoro", { voice: "af_heart" })),

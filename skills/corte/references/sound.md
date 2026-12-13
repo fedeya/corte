@@ -16,8 +16,8 @@ API details live in `references/corte-api.md`; stock libraries and licenses in `
   at 30 fps) than late (~−125 ms / ~3.75 f). Place sharp impact transients on the contact frame (or
   1 f after), never early unless intended as an anticipatory cue.
 - **Speech intelligibility**: when narration must be effortlessly understood, target **≥ 10 LU**
-  above music and ~15 LU above ambience (corte auto-ducks `music`/`ambience` under lines; verify
-  per-line margins in `corte listen`). Start music gain around `0.3–0.5` under voice (`0.1–0.2` for
+  above music and ~15 LU above ambience. For automatic ducking, wrap the timeline with
+  `.pipe(Futz.underDialogue())` from `corte-video/kit`. Verify margins in `corte listen`. Start music gain around `0.3–0.5` under voice (`0.1–0.2` for
   dense synth loops) and `0.6–0.9` in instrumental stretches.
 
 ## Spotting & silence (choose what fits the brief)

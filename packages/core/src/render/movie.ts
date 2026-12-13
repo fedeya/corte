@@ -280,7 +280,7 @@ export interface SoundtrackOptions extends Selection, Delivery {
 
 /**
  * A film's mix as a 48 kHz WAV before any gain reduction for AAC or Opus. Every sound and line it
- * plays, from the sample each starts on, the music ducked under the voices. Nothing, and `false`,
+ * plays, from the sample each starts on, through the timeline’s mix changes. Nothing, and `false`,
  * when it plays none.
  *
  * @category rendering
@@ -821,7 +821,7 @@ const listenedOf = (
 /**
  * Listens to a film's mix, or a shot's or span's, before encoding for a movie. Measures its
  * loudness, and how far every line stands over the music and sounds under it, from the voices and
- * the rest mixed apart, the music ducked as it is in the mix. With `transcribe`, such as
+ * the rest mixed apart, with the same role inserts as the mix. With `transcribe`, such as
  * `Speech.Transcriber`'s, a model that hears writes down each line from the finished mix, and
  * `understood` says how much of what the line says came through. A recording played as dialogue is
  * heard too, as a `HeardRecording`, unless it says nothing there. Voices are measured together, so a
