@@ -1,9 +1,27 @@
 import * as Result from "effect/Result"
 import type { Material, Mesh, Surface } from "@corte/core/Space"
-import type { Thing } from "../world.ts"
+import type { Thing, Reflections } from "../world.ts"
+import { mirrorCall } from "./mirror.ts"
 
 // A mesh's surfaces, each a run of its triangles made of a material of its own: what a thing's or
 // a part's material goes over, and how the GPU draws each run as a mesh of its own.
+
+interface Grid {
+  readonly width: number
+  readonly height: number
+}
+
+// Keep the finer grid on each axis when possible. With opposing aspect ratios
+// the full grid can be quadratic in the input size. Bound its area by the two
+// original maps together, reducing the resolution of both axes proportionally.
+export const packedGrid = (a: Grid, b: Grid) => {
+  const width = Math.max(a.width, b.width)
+  const height = Math.max(a.height, b.height)
+  const budget = a.width * a.height + b.width * b.height
+  if (width * height <= budget) return { width, height }
+  const ratio = Math.sqrt(budget / (width * height))
+  return { width: Math.max(1, Math.floor(width * ratio)), height: Math.max(1, Math.floor(height * ratio)) }
+}
 
 /** What a mesh's surfaces are mixed with: `outer` over `inner`, field by field, the coat's too. */
 export const materialOver = (outer: Material | undefined, inner: Material | undefined): Material | undefined => {
@@ -120,12 +138,15 @@ export const runsOf = (mesh: Mesh): Result.Result<ReadonlyArray<Run>, string> =>
 }
 
 /** A named surface can replace the thing's shader, clear it with null, or just change its layer. */
-export const bindingOf = (thing: Thing, name: string | undefined) => {
+export const bindingOf = (thing: Thing, name: string | undefined, inherited: Reflections | undefined, at: string) => {
   const named = thing.materials
   const override = name !== undefined && named && Object.hasOwn(named, name) ? named[name] : undefined
+  const reflection = override?.reflections ?? thing.reflections ?? inherited
+  const shader = override?.shader === undefined ? thing.material?.shader : override.shader
   return {
     override,
-    call: override?.shader === undefined ? thing.material?.shader : override.shader,
+    reflection,
+    call: mirrorCall(reflection, shader, at),
     layer: override?.layer ?? thing.material?.layer,
   }
 }

@@ -14,7 +14,7 @@ pub(super) struct Clear {
 
 impl Clear {
     pub(super) fn new(things: &Things) -> Self {
-        Clear { pipelines: things.lit(Mode::Blend), transmission: things.lit(Mode::Transmission), fog: things.pane() }
+        Clear { pipelines: things.lit(Mode::Blend), transmission: things.lit(Mode::Transmission), fog: things.pane(Mode::Pane) }
     }
 
     #[allow(clippy::too_many_arguments)]

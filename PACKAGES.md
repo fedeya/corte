@@ -211,7 +211,8 @@ import each symbol from the package that implements it.
   [surface runs](packages/space/src/engine/surfaces.ts).
   The [renderer](packages/space/src/engine/renderer.ts) and
   [inspection](packages/space/src/engine/inspect.ts) share [model poses](packages/space/src/engine/pose.ts),
-  [animation sampling](packages/space/src/engine/animation.ts) and camera passes.
+  [animation sampling](packages/space/src/engine/animation.ts), camera passes and
+  [flat mirror bindings](packages/space/src/engine/mirror.ts).
   Each compiled world supplies its own inspection function for the first shutter sample.
   Core provides the prepared models and the decoded drawing inputs when inspecting a frame.
   The [GPU adapter](packages/space/src/engine/gpu.ts) opens the [Rust renderer](packages/space/native)

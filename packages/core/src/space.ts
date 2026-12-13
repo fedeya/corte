@@ -427,7 +427,8 @@ export const Material = Schema.Struct({
   toon: Schema.optionalKey(Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 8 }))),
   /**
    * Shows its color and texture as they are, whatever the light: no sun, lamps, shading,
-   * reflections or darker corners, though fog still veils it with distance. A screen showing a
+   * environment lighting or darker corners, though fog still veils it with distance.
+   * An explicit flat mirror still mixes its camera image over this base. A screen showing a
    * scene, a sign, a sprite, a backdrop. `emission` still makes it glow on top.
    */
   unlit: Schema.optionalKey(Schema.Boolean),

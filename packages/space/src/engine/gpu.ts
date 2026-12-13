@@ -48,7 +48,6 @@ export interface MeshSurface {
   readonly finish: number
   readonly glowMap: number
   readonly coat: number
-  readonly coatRoughness: number
   readonly glow?: readonly [number, number, number] | undefined
   readonly cutoff: number
   readonly blend: boolean

@@ -27,12 +27,14 @@ pub(crate) const OUT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba8Unorm;
 pub(crate) const FRAME_SKY: u32 = 7;
 /// Where the frame binds how much light from all round reaches each pixel, for the solid things.
 pub(crate) const AMBIENT_BINDING: u32 = 14;
+/// Where the frame binds what the groups that reflect what's round them see, as cubes.
+pub(crate) const CAPTURES_BINDING: u32 = 15;
 /// Samples a pixel where a world asks for smooth edges: each pixel is lit once, and its edges are
 /// covered by four samples, as wgpu draws on every GPU.
 pub(crate) const MSAA: u32 = 4;
-/// Where a mesh's surface group binds its pictures: its finish, its glow map, its coat and its
-/// coat's roughness; and where it binds what it says of its glow and its alpha.
-pub(crate) const SURFACE_PICTURES: [u32; 4] = [0, 2, 3, 4];
+/// Where a mesh's surface group binds its pictures: its finish, its glow map, its coat in red and green;
+/// and where it binds what it says of its glow and its alpha.
+pub(crate) const SURFACE_PICTURES: [u32; 3] = [0, 2, 3];
 pub(crate) const SURFACE_UNIFORM: u32 = 5;
 /// Where a surface group binds the points a cloud's cards are moved to, eight floats a point.
 pub(crate) const SURFACE_POINTS: u32 = 6;
@@ -77,6 +79,8 @@ pub(crate) struct Gpu {
     pub(crate) white_view: wgpu::TextureView,
     /// What a mesh's surface binds for points when it draws none: one point of zeros.
     pub(crate) no_points: wgpu::Buffer,
+    /// What a frame binds for its captures when it has none: one cube of nothing.
+    pub(crate) no_captures: wgpu::TextureView,
     /// What a cloud's cards say of their own surface: no glow, and their picture's alpha covers.
     pub(crate) cloud_surface: wgpu::Buffer,
     /// The sets of targets frames draw on, each frame on one of its own, so one frame's textures go
@@ -165,6 +169,7 @@ fn frame_entries(transmission: bool) -> Vec<wgpu::BindGroupLayoutEntry> {
         storage_entry(6, both),
     ];
     entries.extend(sky_lighting(sky_entries(FRAME_SKY)));
+    entries.push(texture_entry(CAPTURES_BINDING, wgpu::TextureSampleType::Float { filterable: true }, wgpu::TextureViewDimension::CubeArray));
     let raw = wgpu::TextureSampleType::Float { filterable: false };
     if transmission {
         for binding in 11..=13 {
@@ -186,7 +191,7 @@ fn shader_inputs(limit: u32, frame: &[wgpu::BindGroupLayoutEntry]) -> usize {
 
 #[cfg(test)]
 #[test]
-fn six_images_fit_alongside_ambient_visibility_on_a_sixteen_texture_device() {
+fn captures_preserve_shader_inputs_on_sixteen_texture_devices() {
     assert_eq!(shader_inputs(16, &frame_entries(false)), 6);
     assert_eq!(shader_inputs(16, &frame_entries(true)), 4);
     assert_eq!(shader_inputs(18, &frame_entries(true)), 6);
@@ -219,7 +224,6 @@ impl Layouts {
                     entry(1, fragment, wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering)),
                     texture_entry(SURFACE_PICTURES[1], filtered, wgpu::TextureViewDimension::D2),
                     texture_entry(SURFACE_PICTURES[2], filtered, wgpu::TextureViewDimension::D2),
-                    texture_entry(SURFACE_PICTURES[3], filtered, wgpu::TextureViewDimension::D2),
                     uniform_entry(SURFACE_UNIFORM, fragment),
                     storage_entry(SURFACE_POINTS, wgpu::ShaderStages::VERTEX),
                 ],
@@ -307,6 +311,18 @@ impl Gpu {
         });
         let dark = || [sky::Picture { width: 1, height: 1, rgb: vec![[0.0; 3]] }];
         let no_sky = SkyResources::new(&device, &queue, &layouts.sky, &sky_sampler, &dark(), &dark(), &[[0.0; 4]; 9]);
+        let no_captures = device
+            .create_texture(&wgpu::TextureDescriptor {
+                label: Some("no captures"),
+                size: wgpu::Extent3d { width: 1, height: 1, depth_or_array_layers: 6 },
+                mip_level_count: 1,
+                sample_count: 1,
+                dimension: wgpu::TextureDimension::D2,
+                format: COLOR,
+                usage: wgpu::TextureUsages::TEXTURE_BINDING,
+                view_formats: &[],
+            })
+            .create_view(&wgpu::TextureViewDescriptor { dimension: Some(wgpu::TextureViewDimension::CubeArray), ..Default::default() });
         Ok(Self {
             adapter: format!("{} ({:?})", info.name, info.backend),
             device,
@@ -321,6 +337,7 @@ impl Gpu {
             white,
             white_view,
             no_points,
+            no_captures,
             cloud_surface,
             targets: Pool::new(),
         })

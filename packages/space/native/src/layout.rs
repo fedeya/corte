@@ -115,7 +115,9 @@ laid_out! {
         opacity: f32,
         roughness: f32,
         metalness: f32,
-        /// How much it glows, and its toon bands, 0 for smooth light.
+        /// How much it glows; and its toon bands, 0 for smooth light, under 16, plus 16 times one more
+        /// than the capture of the group it's part of, or 0, plus 512 when it reflects the sky all
+        /// the same (scene.wgsl's `capture_of` and `reflecting`).
         emission: f32,
         toon: f32,
         /// Where its skin's joints start in the palette, or -1 without a skin.
@@ -297,6 +299,9 @@ laid_out! {
         scatter_forward: f32,
         sun_scatter: f32,
         _scatter: f32,
+        capture_read: f32,
+        capture_base: f32,
+        capture_hidden: [f32; 2],
     }
 }
 

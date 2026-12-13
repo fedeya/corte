@@ -1,6 +1,5 @@
 // A portable radio on smoked glass. The dial and its reflection share one clock.
 import { Assets, Film, Sound, Space, Video } from "corte-video"
-import { Material } from "corte-video/kit"
 import { Effect, Schema } from "effect"
 
 const Grille = Space.shader("Grille", {
@@ -69,7 +68,7 @@ const Stage = Space.view({
       .rotation([-90, 0, 0])
       .shadow(false)
       .material({ color: "#192D41" })
-      .material(Material.reflector({ strength: 0.58, roughness: 0.32, blur: 1.5 }))
+      .reflections({ kind: "mirror", strength: 0.58, roughness: 0.32, blur: 1.5 })
     return h.world
       .camera({
         position: [distance * Math.sin(orbit), 4.08 + 0.46 * Math.cos(phase), distance * Math.cos(orbit)],

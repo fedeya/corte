@@ -1,3 +1,4 @@
+import { mirrorProgram } from "./mirror.ts"
 import { shapeKey } from "./facing.ts"
 import * as Groups from "./groups.ts"
 import { toLinear } from "@corte/runtime/Color"
@@ -148,24 +149,34 @@ const tangentsIssue = ({ tangents, positions, normals }: Mesh): string | undefin
 
 // Visit templates once, regardless of how many placements draw them. The schema
 // normalizes key order and strips unrelated fields before a shape reaches here.
-const shapesIn = (shot: Shot) => {
+const resourcesIn = (shot: Shot) => {
   const shapes = new Map<string, Shape>()
-  const visit = (parts: World["things"]) => {
+  const mirrors = new Set<Definition>()
+  const visit = (parts: World["things"], inherited?: World["things"][number]["reflections"]) => {
     for (const part of parts) {
+      const reflection = part.reflections ?? inherited
       if ("mesh" in part) {
+        const mirror = mirrorProgram(reflection)
+        if (mirror) mirrors.add(mirror)
+        if (part.materials) {
+          for (const paint of Object.values(part.materials)) {
+            const selected = mirrorProgram(paint.reflections)
+            if (selected) mirrors.add(selected)
+          }
+        }
         if (typeof part.mesh !== "string") shapes.set(shapeKey(part.mesh), part.mesh)
       } else if ("things" in part) {
-        if (Groups.visibleCopies(part) > 0) visit(part.things)
+        if (Groups.visibleCopies(part) > 0) visit(part.things, reflection)
       } else {
         const used = Groups.visibleVariants(part.placements)
-        for (const variant of part.variants) if (used.has(variant.name)) visit(variant.things)
+        for (const variant of part.variants) if (used.has(variant.name)) visit(variant.things, reflection)
       }
     }
   }
   if ("exposures" in shot) {
     for (const world of shot.exposures) visit(world.things)
   } else visit(shot.things)
-  return shapes
+  return { shapes, mirrors }
 }
 
 const toJson = Schema.decodeUnknownSync(Schema.Json)
@@ -468,21 +479,30 @@ export const source = <
       // different shapes fills the cache. Frames already in flight retain
       // their own stage, including every sample of a shutter exposure.
       let bytes = 0
-      const templates = new WeakMap<object, ReturnType<typeof shapesIn>>()
+      const templates = new WeakMap<object, ReturnType<typeof resourcesIn>>()
       const ready = Effect.fnUntraced(function* (world: Shot, live: boolean) {
         const base = frames.get(world)?.base
-        let shapes = base === undefined ? undefined : templates.get(base)
-        if (shapes === undefined) {
-          shapes = shapesIn(world)
-          if (base !== undefined) templates.set(base, shapes)
+        let resources = base === undefined ? undefined : templates.get(base)
+        if (resources === undefined) {
+          resources = resourcesIn(world)
+          if (base !== undefined) templates.set(base, resources)
         }
-        if (draw && !dirty && shapes.size === 0) {
+        if (draw && !dirty && resources.shapes.size === 0 && resources.mirrors.size === 0) {
           usesInputs ||= live
           return draw
         }
-        const required = shapes
+        const { shapes: required, mirrors } = resources
         return yield* lock.withPermits(1)(
           Effect.gen(function* () {
+            for (const shader of mirrors) {
+              const before = shaders.get(shader.name)
+              if (before === shader) continue
+              if (before) {
+                return yield* issue("A custom shader uses the mirror program name " + shader.name + ". Rename it.")
+              }
+              shaders.set(shader.name, shader)
+              dirty = true
+            }
             const previous = draw
             if (previous && dirty && !(usesInputs && addsTextures)) {
               yield* previous.sync()

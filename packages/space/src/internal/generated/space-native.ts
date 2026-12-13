@@ -16,6 +16,8 @@ interface World {
   lights: Array<Lamp>
   shaders: Array<ShaderCall>
   passes: Array<CameraPass>
+  /** Centers of transparent rows in main view order, for sorting secondary views. */
+  clearCenters: Array<[number, number, number]>
   sky: Sky | null
   picture: PictureSky | null
   fog: Fog | null
@@ -25,6 +27,10 @@ interface World {
   bloom: Bloom | null
   outline: Outline | null
   rays: Rays | null
+  /** What the groups that reflect what's round them see, in the order their rows name them. */
+  captures: Array<Capture>
+  /** Texels on a side of each face of each capture: a power of two. */
+  captureSize: number
   /** The curve light goes through on its way to the picture: 0 none, 1 AgX, 2 Khronos PBR Neutral. */
   tone: number
   /** Stops the light is brightened by before the curve: 1 doubles it. */
@@ -97,7 +103,6 @@ interface CameraPass {
   mirrored: boolean
   exclude: Array<number>
   readers: Array<number>
-  clearOrder: Array<number>
   outputs: Array<PassOutput>
 }
 
@@ -182,6 +187,12 @@ interface Rays {
   visible: boolean
 }
 
+interface Capture {
+  near: number
+  center: [number, number, number]
+  hides: [number, number]
+}
+
 /** Readonly all the way down, so readonly values fit. */
 type Frozen<T> = T extends object ? { readonly [K in keyof T]: Frozen<T[K]> } : T
 
@@ -247,7 +258,11 @@ export interface Instance {
   readonly opacity: number
   readonly roughness: number
   readonly metalness: number
-  /** How much it glows, and its toon bands, 0 for smooth light. */
+  /**
+   * How much it glows; and its toon bands, 0 for smooth light, under 16, plus 16 times one more
+   * than the capture of the group it's part of, or 0, plus 512 when it reflects the sky all
+   * the same (scene.wgsl's `capture_of` and `reflecting`).
+   */
   readonly emission: number
   readonly toon: number
   /** Where its skin's joints start in the palette, or -1 without a skin. */

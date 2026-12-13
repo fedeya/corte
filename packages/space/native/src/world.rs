@@ -29,6 +29,9 @@ pub(crate) struct World {
     pub(crate) shaders: Vec<ShaderCall>,
     #[serde(default)]
     pub(crate) passes: Vec<CameraPass>,
+    /// Centers of transparent rows in main view order, for sorting secondary views.
+    #[serde(default)]
+    pub(crate) clear_centers: Vec<[f64; 3]>,
     pub(crate) sky: Option<Sky>,
     pub(crate) picture: Option<PictureSky>,
     pub(crate) fog: Option<Fog>,
@@ -38,6 +41,12 @@ pub(crate) struct World {
     pub(crate) bloom: Option<Bloom>,
     pub(crate) outline: Option<Outline>,
     pub(crate) rays: Option<Rays>,
+    /// What the groups that reflect what's round them see, in the order their rows name them.
+    #[serde(default)]
+    pub(crate) captures: Vec<Capture>,
+    /// Texels on a side of each face of each capture: a power of two.
+    #[serde(default)]
+    pub(crate) capture_size: u32,
     /// The curve light goes through on its way to the picture: 0 none, 1 AgX, 2 Khronos PBR Neutral.
     pub(crate) tone: f32,
     /// Stops the light is brightened by before the curve: 1 doubles it.
@@ -221,6 +230,18 @@ pub(crate) struct Rays {
     pub(crate) visible: bool,
 }
 
+/// What a group that reflects what's round it sees: the world all round `center`, the middle of
+/// its things, but for the things of the captures `hides` runs from and to, its own and those of
+/// the groups inside it.
+#[derive(Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[serde(deny_unknown_fields)]
+pub(crate) struct Capture {
+    pub(crate) near: f32,
+    pub(crate) center: Vec3,
+    pub(crate) hides: [u32; 2],
+}
+
 /// One more view of the same posed meshes. Outputs address frame-local GPU textures.
 #[derive(Deserialize)]
 #[cfg_attr(test, derive(ts_rs::TS))]
@@ -238,7 +259,6 @@ pub(crate) struct CameraPass {
     pub(crate) mirrored: bool,
     pub(crate) exclude: Vec<u32>,
     pub(crate) readers: Vec<u32>,
-    pub(crate) clear_order: Vec<u32>,
     pub(crate) outputs: Vec<PassOutput>,
 }
 

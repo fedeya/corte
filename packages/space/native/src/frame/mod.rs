@@ -21,6 +21,7 @@ use crate::failure;
 
 mod bloom;
 mod camera;
+mod capture;
 mod clear;
 mod composite;
 mod focus;
@@ -140,6 +141,7 @@ const CLEARED: wgpu::LoadOp<wgpu::Color> = wgpu::LoadOp::Clear(wgpu::Color::TRAN
 pub(crate) struct Passes {
     pub(crate) mipmap: mipmap::Mipmap,
     cameras: camera::Outputs,
+    captures: capture::Captured,
     shadow: shadow::Shadow,
     solid: solid::Solid,
     pick: pick::Pick,
@@ -162,6 +164,7 @@ impl Passes {
         Passes {
             mipmap: mipmap::Mipmap::new(device),
             cameras: camera::Outputs::new(&kit),
+            captures: capture::Captured::new(&kit, &things),
             shadow: shadow::Shadow::new(device, layouts),
             solid: solid::Solid::new(&things),
             pick: pick::Pick::new(&kit),
@@ -389,7 +392,15 @@ impl Stage {
         }
         let occlusion = exposures.iter().any(|exposure| exposure.world.occlusion.is_some()).then(|| LayerSize::new(width, height, limit));
         let scatter = exposures.iter().any(|exposure| exposure.world.scatters());
-        let mut size = Size { width, height, samples, shadow, lamp_maps, lamp_size, views: 0, depths: 0, occlusion, scatter };
+        let captures = exposures.iter().map(|exposure| exposure.world.captures.len()).max().unwrap_or(0);
+        if captures > capture::MOST {
+            return Err(failure(format!(
+                "{captures} groups reflect their surroundings at one moment, and a world draws what at most {} of them see: reflect the sky in the others, or put things that reflect together in one group",
+                capture::MOST
+            )));
+        }
+        let capture_size = if captures == 0 { 0 } else { exposures.iter().map(|exposure| exposure.world.capture_size).max().unwrap_or(0).clamp(1, 1024).next_power_of_two() };
+        let mut size = Size { width, height, samples, shadow, lamp_maps, lamp_size, views: 0, depths: 0, occlusion, scatter, captures: captures as u32, capture_size };
         for exposure in exposures {
             let (mut views, mut depths) = (0, 0);
             for output in exposure.world.passes.iter().flat_map(|pass| &pass.outputs) {
@@ -467,17 +478,23 @@ impl Stage {
         let outputs = gpu.passes.cameras.bind(world, targets)?;
         let calls = self.bind_shaders(gpu, world, &materials, frame_materials, &outputs, &targets.attributes)?;
         let scene = Scene::new(gpu, exposure, &meshes, &materials, frame_materials, sky, &calls, targets)?;
-        let frame = uniform::frame(world, picture, targets.size.width, targets.size.height, exposures);
+        let mut frame = uniform::frame(world, picture, targets.size.width, targets.size.height, exposures);
+        frame.capture_base = scene::capture_base(exposure) as f32;
         let view = scene.view(&frame, targets);
         let mut encoder = gpu.device.create_command_encoder(&wgpu::CommandEncoderDescriptor { label: Some("world") });
         let mut main = steps(&scene, targets, first, exposures);
-        if !world.passes.is_empty() {
+        // Other cameras, then what the groups that reflect what's round them see, then the main
+        // view, which reads both: each lit by shadows cast once.
+        if !world.passes.is_empty() || !world.captures.is_empty() {
             if matches!(main.first(), Some(Step::Shadows)) {
                 gpu.passes.shadow.run(&scene, &mut encoder, targets)?;
                 main.remove(0);
             }
             for camera in &world.passes {
-                gpu.passes.cameras.draw(&scene, targets, &mut encoder, camera, &exposure.instances, &frame, &outputs)?;
+                gpu.passes.cameras.draw(&scene, targets, &mut encoder, camera, &frame, &outputs)?;
+            }
+            if !world.captures.is_empty() {
+                gpu.passes.captures.draw(&scene, targets, &mut encoder, &frame)?;
             }
         }
         let direct = run(&scene, &view, targets, &mut encoder, &main)?;

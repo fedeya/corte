@@ -1,5 +1,4 @@
 import { Pixels, Space, type Video } from "corte-video"
-import { Material } from "corte-video/kit"
 import { Schema } from "effect"
 import {
   heavy,
@@ -237,7 +236,7 @@ export function drive(h: Video.H, f: number, view: View, post: boolean) {
     .rotation([-90, 0, 0])
     .shadow(false)
     .material({ color: inside ? "#514d51" : "#283947", unlit: true, layer: road })
-    .material(Material.reflector({ strength: inside ? 0.57 : 0.55, roughness: 0.37, blur: 6 }))
+    .reflections({ kind: "mirror", strength: inside ? 0.57 : 0.55, roughness: 0.37, blur: 6 })
   const rivalZ = rivalAt(f)
   const distant =
     cockpit || back

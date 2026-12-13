@@ -16,6 +16,11 @@ export const checkBindings = () => {
   const pass = Space.pass("Monitor")
   const paint = copy.with({}, { feed: pass.color })
   panel.material({ ...paint, layer: product })
+  // @ts-expect-error A custom shader and a mirror would both own the surface program.
+  panel.material(paint).reflections("mirror")
+  // @ts-expect-error A mirror already has a surface program.
+  panel.reflections("mirror").material(paint)
+  panel.material(paint).material({ shader: null }).reflections("mirror")
   const { program, params, maxDisplacement, issue } = paint.shader
   // @ts-expect-error A reconstructed call bypasses the shader's channel check.
   panel.material({ shader: { program, params, maxDisplacement, issue, bindings: { feed: pass.depth } } })
@@ -505,5 +510,18 @@ it.effect.skipIf(!spaceReady)("edits the full reflection on glass while preservi
       expect(yield* render(strength, "pixel = vec3f(0.0);")).toEqual([through, 0, 0])
       expect(yield* render(strength, "pixel = pixel.rbg;")).toEqual([through, reflection, 0])
     }
+  }).pipe(Effect.provide(services)),
+)
+
+it.effect.skipIf(!spaceReady)("reports inherited mirrors that would replace a custom surface shader", () =>
+  Effect.gen(function* () {
+    const screen = panel.material(copy.with({}, { feed: Space.pass("Monitor").color }))
+    const film = yield* prepare(
+      Space.tags.world.camera(camera).children(Space.tags.group.reflections("mirror").children(screen)),
+    )
+    const { scene, layout } = yield* Movie.inspect(film, Film.FrameIndex.make(0))
+    expect(layout.flatMap((n) => n.poseIssues ?? [])[0]?.message).toContain("Space.pass")
+    const error = yield* Effect.flip((yield* skiaOver(film.assets)).look(scene))
+    expect(error.message).toContain("Space.pass")
   }).pipe(Effect.provide(services)),
 )

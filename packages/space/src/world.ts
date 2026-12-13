@@ -1,3 +1,4 @@
+import { Layer } from "./pass.ts"
 import * as Schema from "effect/Schema"
 import type * as Assets from "@corte/core/Assets"
 import * as Deform from "@corte/core/Deform"
@@ -104,8 +105,71 @@ const Applied = Schema.Struct({
   shader: Schema.optionalKey(Schema.NullOr(BoundShader)),
 })
 
+const EnvironmentReflection = Schema.Literals(["sky", "surroundings"])
+
+/**
+ * Choose what a surface reflects. Use `"sky"` for the world's sky or panorama (the default),
+ * `"surroundings"` for nearby scenery on shiny materials, or `"mirror"` for a flat mirror.
+ *
+ * - A mesh or group with `"surroundings"` sees the scene from the center of its bounds at
+ *   each shutter sample. It can reflect objects behind the camera. The renderer corrects for
+ *   distance and softens the base and clear coat according to their own roughness.
+ * - A capture leaves out the entire object. Group a car's body, wheels and glass to share
+ *   one capture. Keep the road outside the group so it appears in the paint.
+ * - An inner group can choose `"sky"` and still belongs to the object the outer group omits.
+ *   An inner group with `"surroundings"` gets its own capture. Each copy in `h.instances`
+ *   gets its own view of the other copies.
+ * - Reflections have one bounce. A local capture sees a mirror's base material, and shiny
+ *   surfaces in captures and camera passes reflect the sky.
+ * - `"mirror"` reflects the camera across each flat XY surface, following its placement. For a
+ *   wet floor use `{ kind: "mirror", strength: 0.7, roughness: 0.2, blur: 2 }`. A miss shows
+ *   the base material. Coplanar receivers share a view when their exclusions match. Mirrors
+ *   omit one another. Use `Space.pass` to specify an explicit reflection plane.
+ * - Declare reflections on a single surface, or on a group to share its setting. A surface's
+ *   own setting wins. Use `.materials({ Glass: { reflections: "mirror" } })` to select one
+ *   named part. Mirror strength mixes a camera image over the existing base, including
+ *   inherited lighting. Zero keeps that base and removes the pass. A mirror still works
+ *   over an unlit or matte base. A custom shader needs to read its own `Space.pass` instead.
+ *
+ * ```ts
+ * import { Space } from "corte-video"
+ *
+ * // A chrome kettle on a turntable that shows the plate under it and whatever's round the studio.
+ * export const kettle = (spin: number): Space.Group => ({
+ *   rotation: [0, spin, 0],
+ *   things: [
+ *     { mesh: { kind: "cylinder", radius: 1.2, height: 0.1 }, color: "#222222" },
+ *     {
+ *       reflections: "surroundings",
+ *       position: [0, 0.05, 0],
+ *       things: [{ mesh: { kind: "sphere" }, color: "#E4E8EC", material: { metalness: 1, roughness: 0.04 } }],
+ *     },
+ *   ],
+ * })
+ * ```
+ *
+ * @category worlds
+ */
+export const Reflections = Schema.Union([
+  EnvironmentReflection,
+  Schema.Literal("mirror"),
+  Schema.Struct({
+    kind: Schema.Literal("mirror"),
+    /** Reflected share from 0 to 1. Defaults to 1. Zero removes the mirror pass. */
+    strength: Schema.optionalKey(Share),
+    /** Distance softening from 0 to 1. Defaults to 0, a sharp reflection. */
+    roughness: Schema.optionalKey(Share),
+    /** Additional blur radius in raster pixels. Defaults to 0. */
+    blur: Schema.optionalKey(NonNegative),
+    /** Layers to omit from the reflected view. Their shadows remain. */
+    exclude: Schema.optionalKey(Schema.Array(Layer)),
+  }),
+])
+export type Reflections = typeof Reflections.Type
+
 const NamedThing = Schema.Struct({
   mesh: Schema.NonEmptyString,
+  reflections: Schema.optionalKey(Reflections),
   /** Rest-space field and its encoded parameters, or destinations for a matching plane. */
   deformation: Schema.optionalKey(Schema.Union([Schema.toType(Deform.Grid), Field])),
   ...placed,
@@ -162,6 +226,7 @@ const NamedThing = Schema.Struct({
       Schema.String,
       Schema.Struct({
         ...Applied.fields,
+        reflections: Schema.optionalKey(Reflections),
         color: Schema.optionalKey(Color),
         texture: Schema.optionalKey(Schema.NonEmptyString),
         normalMap: Schema.optionalKey(Schema.NonEmptyString),
@@ -172,6 +237,7 @@ const NamedThing = Schema.Struct({
 })
 const generated = {
   ...NamedThing.fields,
+  reflections: Schema.optionalKey(EnvironmentReflection),
   materials: Schema.optionalKey(Schema.Never),
   animation: Schema.optionalKey(Schema.Never),
   nodes: Schema.optionalKey(Schema.Never),
@@ -187,7 +253,7 @@ const Sprite = Schema.Struct({
 })
 const Ribbon = Schema.Struct({ ...facing, mesh: RibbonShape })
 const Points = Schema.Struct({ ...facing, mesh: PointsShape })
-const InlinePlane = Schema.Struct({ ...generated, mesh: PlaneShape })
+const InlinePlane = Schema.Struct({ ...generated, mesh: PlaneShape, reflections: Schema.optionalKey(Reflections) })
 const InlineShape = Schema.Struct({ ...generated, mesh: SolidShape, deformation: Schema.optionalKey(Field) })
 
 /**
@@ -297,6 +363,7 @@ export type Instance<K extends string = never> = Row<Omit<typeof Instance.Type, 
  * @category worlds
  */
 export type Group<Names extends string = string> = Placement &
+  Reflecting &
   (
     | { readonly things: ReadonlyArray<Thing<Names> | Group<Names>>; readonly placements?: ReadonlyArray<Instance> }
     | {
@@ -308,13 +375,21 @@ export type Group<Names extends string = string> = Placement &
       }
   )
 
+/** What a group's shiny surfaces reflect: see `Space.Reflections`. */
+interface Reflecting {
+  /** What the surfaces inside reflect by default. See `Space.Reflections`. */
+  readonly reflections?: Reflections
+}
+
 const parts = Schema.Array(Schema.Union([Thing, Schema.suspend((): Schema.Codec<Group> => Group)]))
 const single = Schema.Struct({ ...Instance.fields, variant: Schema.optionalKey(Schema.Never) })
 const selected = Schema.Struct({ ...Instance.fields, variant: Schema.NonEmptyString })
+const reflecting = { reflections: Schema.optionalKey(Reflections) }
 export const Group: Schema.Codec<Group> = Schema.Union([
-  Schema.Struct({ ...placed, things: parts, placements: Schema.optionalKey(Schema.Array(single)) }),
+  Schema.Struct({ ...placed, ...reflecting, things: parts, placements: Schema.optionalKey(Schema.Array(single)) }),
   Schema.Struct({
     ...placed,
+    ...reflecting,
     variants: Schema.Array(Schema.Struct({ name: Schema.NonEmptyString, things: parts })),
     placements: Schema.Array(selected),
   }).check(

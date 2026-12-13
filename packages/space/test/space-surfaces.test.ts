@@ -1,9 +1,11 @@
+import { packedGrid } from "../src/engine/surfaces.ts"
 import { source as spaceSource } from "../src/engine/source.ts"
 import { expect, it } from "@effect/vitest"
 import { Effect } from "effect"
 import { Space } from "corte-video"
 import { services } from "../../../tests/support.ts"
 import { spaceReady } from "../../../tests/space-support.ts"
+import { encode } from "../../core/src/assets/png.ts"
 import { PrepareId } from "../../core/src/pixels/sources.ts"
 import { model, display, paint, rubber, lights, lacquer, strip, png } from "../../../tests/fixtures/gltf-surfaces.ts"
 
@@ -106,6 +108,9 @@ it.effect.skipIf(!spaceReady)(
         { mesh: made({ image: paint }), position: [-1, 0, 0] },
         { mesh: made({ image: rubber }), position: [1, 0, 0] },
       ])
+      const lacquerPaint = { roughness: 0.6, coat: { strength: 1, roughness: 0.8 } }
+      const packed = png([255, 128, 0, 255], [0, 128, 0, 255])
+      const onePixel = encode({ width: 1, height: 1, rgba: new Uint8Array([0, 128, 0, 255]) })
       const half = png([255, 0, 0, 255], [255, 0, 0, 100])
       const worn = png([0, 40, 255, 255])
       const World = spaceSource("Surfaced", {
@@ -115,6 +120,9 @@ it.effect.skipIf(!spaceReady)(
           glowing: made({ glow: [0, 1, 0] }),
           mapped: made({ glow: [0, 1, 0], glowMap: lights }),
           coated: made({ coatMap: lights, material: { roughness: 0.6, coat: { strength: 1 } } }),
+          shared: made({ coatMap: packed, coatRoughnessMap: packed, material: lacquerPaint }),
+          separate: made({ coatMap: lights, coatRoughnessMap: lacquer, material: lacquerPaint }),
+          differentSizes: made({ coatMap: lights, coatRoughnessMap: onePixel, material: lacquerPaint }),
           roughCoat: made({
             coatRoughnessMap: lights,
             material: { roughness: 0.6, coat: { strength: 1, roughness: 0.8 } },
@@ -212,6 +220,14 @@ it.effect.skipIf(!spaceReady)(
       expect(near(roughCoat.at(33), (yield* rough(0.8)).at(33))).toBe(true)
       expect(near(roughCoat.at(46), (yield* rough(0)).at(46))).toBe(true)
 
+      // The two channels must give the same coat whether the maps share an image or arrive separately.
+      const shared = yield* draw({ mesh: "shared", color: "#C04020" })
+      for (const mesh of ["separate", "differentSizes"]) {
+        expect((yield* draw({ mesh, color: "#C04020" })).rgba).toEqual(shared.rgba)
+      }
+      expect(near(shared.at(33), (yield* rough((0.8 * 128) / 255)).at(33))).toBe(true)
+      expect(near(shared.at(46), none.at(46))).toBe(true)
+
       // A picture's alpha below the cutoff cuts it out: at half by default, not at all when opaque,
       // and all of it but what's fully opaque at 1, which is all there, as without antialiasing.
       const alpha = (mesh: string, antialias = true) =>
@@ -308,3 +324,14 @@ it.effect.skipIf(!spaceReady)(
       expect(String(unlaid.reason.cause)).toContain("has a texture, and its mesh has no uvs")
     }).pipe(Effect.provide(services)),
 )
+
+it("bounds packed material maps by their combined pixel count", () => {
+  const row = { width: 16_384, height: 1 }
+  const column = { width: 1, height: 16_384 }
+  const grid = packedGrid(row, column)
+  expect(grid.width * grid.height).toBeLessThanOrEqual(32_768)
+  expect(grid.width).toBe(grid.height)
+  expect(packedGrid(column, row)).toEqual(grid)
+  expect(packedGrid(row, { width: 1, height: 1 })).toEqual(row)
+  expect(packedGrid({ width: 4, height: 3 }, { width: 3, height: 4 })).toEqual({ width: 4, height: 4 })
+})
