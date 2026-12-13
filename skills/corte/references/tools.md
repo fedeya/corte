@@ -33,8 +33,9 @@ Two limits shape every file you bring in:
 - **3D** from glTF or GLB brings geometry, vertex colors, UVs, skins and animations, and each
   primitive as a surface of its own with its material: its base color and texture, its metallic
   and roughness factors and texture, its normal map, a clear coat, or unlit. Textures are PNG,
-  JPEG or WebP, in the file or beside it. Draco and meshopt compression come through; KTX2
-  textures and morph targets don't.
+  JPEG or WebP, in the file or beside it. Draco and meshopt compression come through. Use
+  `.nodes({ Face: { morphs: { Smile: 0.8 } } })` to override a glTF shape key during playback.
+  Convert KTX2 textures before importing.
 - **Sound** files are anything FFmpeg reads, decoded on first use, at their own rate,
   mono or stereo: pass `Assets.sound(name, file, { role, points })` directly to
   `Sound.play` or `Sound.loop`. Trim a file's silence first (below), so it lasts as long as it sounds.

@@ -100,6 +100,7 @@ export const deform = (
   palette: Array<number>,
   skin: number,
   fail: (reason: string) => never,
+  positions?: Float32Array,
 ) => {
   const base = palette.length / 16
   if (base + mesh.positions.length / 3 > 2 ** 21) {
@@ -123,7 +124,10 @@ export const deform = (
     if (field === undefined) return fail("No field called " + value.name + " belongs to this world")
     const bound = field[definition].bind(value.params)
     if (Result.isFailure(bound)) return fail(value.name + ": " + bound.failure.message)
-    sample = continuous(rest, bound.success)
+    // The field sees the morphed point in the same fitted coordinates and
+    // reference bounds as the original. Bones then carry the result.
+    const at = (i: number): Vec => [positions?.[3 * i] ?? 0, positions?.[3 * i + 1] ?? 0, positions?.[3 * i + 2] ?? 0]
+    sample = continuous(positions === undefined ? rest : { ...rest, at }, bound.success)
   }
   const moved = new Float32Array(mesh.positions.length)
   for (let i = 0; i < moved.length / 3; i++) {

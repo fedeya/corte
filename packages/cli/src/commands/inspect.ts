@@ -58,6 +58,7 @@ export const inspect = Command.make(
       const unfit = [
         ...errors.map((error) => `${error.node}: ${error.message}`),
         ...findings.map(({ node, at, detail }) => `${node}: ${at}: ${detail}`),
+        ...layout.flatMap(({ node, poseIssues }) => (poseIssues ?? []).map((error) => `${node}: ${error.message}`)),
         ...layout.flatMap(({ node, text }) =>
           text?.fits === false
             ? [

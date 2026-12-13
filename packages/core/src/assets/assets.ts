@@ -1,6 +1,6 @@
 import * as Span from "@corte/runtime/Span"
 import type * as Moment from "../moment.ts"
-import { Receiving, isResource, type Receiver } from "../space/resources.ts"
+import { ModelsId, Receiving, isResource, type Models, type Receiver } from "../space/resources.ts"
 import * as Context from "effect/Context"
 import * as Duration from "effect/Duration"
 import * as Effect from "effect/Effect"
@@ -312,6 +312,8 @@ export interface DecodedVideo {
 export interface Loaded {
   /** @internal Resolve calls made by views against this preparation. */
   readonly [Sources.UseId]: Sources.Use
+  /** @internal Inspect the models already opened by this film. */
+  readonly [ModelsId]?: Models
   /** The metrics of every loaded face. Views see only the fixed fallback list in `Video.Fonts.families`. */
   readonly fonts: Metrics.Fonts
   /** The default face followed by its fallbacks. An SVG inherits these unless given its own fonts. */
@@ -680,6 +682,7 @@ const loadAll = Effect.fn("Assets.load")(function* <R, E>(options: Options<Sourc
     sources,
     filters,
     [Sources.UseId]: use,
+    [ModelsId]: (name) => spatial.model?.(name),
   }
   return loaded
 })

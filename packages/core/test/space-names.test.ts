@@ -38,6 +38,11 @@ const Field = Space.view({
     h.mesh(cow).animation({ clip: "Open" })
     // @ts-expect-error Removal applies to a builder, never a shared pose.
     h.mesh(cow).pose({ nodes: { Lid: { rotation: undefined } } })
+    h.mesh(cow).nodes({ Face: { morphs: { Smile: undefined, Blink: 0 } } })
+    // @ts-expect-error A shared pose carries numeric weights, never builder removals.
+    h.mesh(cow).pose({ nodes: { Face: { morphs: { Smile: undefined } } } })
+    // @ts-expect-error Morph weights are numbers.
+    h.mesh(cow).nodes({ Face: { morphs: { Smile: true } } })
     // @ts-expect-error A generated shape has no imported nodes.
     void h.box.geometry({}).nodes
     // @ts-expect-error A clip takes loop, even in an extracted value.

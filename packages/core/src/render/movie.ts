@@ -1,3 +1,4 @@
+import { ModelsId } from "../space/resources.ts"
 import type * as Config from "effect/Config"
 import * as Cause from "effect/Cause"
 import * as Engine from "./engine.ts"
@@ -347,7 +348,7 @@ export const inspect = Effect.fn("Movie.inspect")(function* <E>(
   const scene = yield* prepared.sceneAt(frame)
   const { assets } = prepared
   const laid = Layout.lay(scene, assets.fonts, Layout.sizesOf(assets))
-  const layout = Inspect.nodes(laid, assets.fonts)
+  const layout = Inspect.nodes(laid, assets.fonts, assets[ModelsId])
   return {
     frame,
     time: frame / prepared.video.fps,

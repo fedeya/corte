@@ -56,6 +56,9 @@ export const frame = Command.make(
       const shapes = layout.flatMap(({ node, shapes }) =>
         (shapes ?? []).map(({ at, ...shape }) => ({ node: `${node}.${at}`, ...shape })),
       )
+      const morphs = layout.flatMap(({ node, morphs }) =>
+        (morphs ?? []).map(({ at, ...part }) => ({ node: `${node}.${at}`, ...part })),
+      )
       const names = Option.isSome(focus) ? focus.value.split(",").map((name) => name.trim()) : []
       const focused = names.length === 0 ? undefined : yield* Focus.focus(whole, views, names, index)
       const picture = focused?.picture ?? whole
@@ -83,6 +86,15 @@ export const frame = Command.make(
       const { crop, scale } = focused ?? {}
       const { width, height } = picture
       const facts = stillFacts(still.format, drawn)
+      const morphLines = morphs.map(({ node, name, visible, copies, targets }) =>
+        [
+          node,
+          name,
+          ...(visible ? [] : ["hidden"]),
+          ...(copies === 1 ? [] : [`${copies} copies`]),
+          ...targets.map((target) => `${target.name} ${target.weight}`),
+        ].join(" · "),
+      )
       yield* answer(
         {
           output,
@@ -94,6 +106,7 @@ export const frame = Command.make(
           views,
           ...(batches.length === 0 ? {} : { batches }),
           ...(shapes.length === 0 ? {} : { shapes }),
+          ...(morphs.length === 0 ? {} : { morphs }),
           ...(crop === undefined ? {} : { focus: { views: names, crop, scale } }),
           ...(took === undefined
             ? {}
@@ -124,6 +137,7 @@ export const frame = Command.make(
               ...(copies === 1 ? [] : [`${copies} copies`]),
             ].join(" · "),
           ),
+          ...morphLines,
           ...(crop === undefined
             ? []
             : [
@@ -162,6 +176,7 @@ export const frame = Command.make(
             height,
             written: yield* written(output),
             warnings: facts.warnings,
+            morphs: morphLines,
             ...(took === undefined ? {} : { measure: took }),
           }
           return card
