@@ -66,6 +66,11 @@ const section: ReadonlyArray<readonly [number, number]> = [
   [0.5, 1],
   [1, 0],
 ]
+const ring = (height: number, radius: number): ReadonlyArray<Space.Vec3> =>
+  Array.from({ length: 12 }, (_, i) => {
+    const angle = (i / 12) * Math.PI * 2
+    return [radius * Math.cos(angle), height, radius * Math.sin(angle)] as const
+  })
 const sheet = Result.getOrThrow(Deform.grid({ columns: 1, rows: 1 }, ({ u, v }) => ({ across: u, down: v, depth: 0 })))
 const Gallery = Space.view({
   name: "Gallery",
@@ -81,11 +86,12 @@ const Gallery = Space.view({
         h.extrude.geometry({ shape: section }),
         h.tube.geometry({ points: path, caps: false }).geometry({ points: path, closed: true }),
         h.sweep.geometry({ points: path, shape: section }),
+        h.loft.geometry({ sections: [ring(0, 0.5), ring(0.5, 0.3), ring(1, 0)] }),
       ),
 })
 const Shapes = Video.view({ name: "Shapes", view: (h) => h.space(Gallery(h, {})) })
 
-it.effect("keeps all eight descriptions in a serializable scene with no mesh catalog", () =>
+it.effect("keeps all nine descriptions in a serializable scene with no mesh catalog", () =>
   Effect.gen(function* () {
     const { scene } = yield* VideoUI.prerender(Shapes, {}, viewport)
     const screen = scene.root.children[0]
@@ -100,6 +106,7 @@ it.effect("keeps all eight descriptions in a serializable scene with no mesh cat
       "extrude",
       "tube",
       "sweep",
+      "loft",
     ])
     expect(world.things[6]).toMatchObject({ mesh: { closed: true } })
     expect(world.things[6]).not.toHaveProperty("mesh.caps")
@@ -118,6 +125,52 @@ it.effect.skipIf(!spaceReady)("renders every inline primitive and a plane grid o
     const { look } = yield* skiaOver(film.assets)
     const { pixels } = yield* look(yield* film.sceneAt(Film.FrameIndex.make(0)))
     expect(pixels.some((channel) => channel > 0)).toBe(true)
+  }).pipe(Effect.provide(services)),
+)
+
+// A palm-like loft whose sections are a function of the time alone, described in the tree.
+const Wave = Space.view({
+  name: "Wave",
+  reads: { time: Video.Time },
+  view: (h) => {
+    const age = h.reads.time.age
+    return h.world
+      .camera({ position: [0, 1, 4], projection: { kind: "orthographic", height: 3 } })
+      .children(
+        h.loft
+          .geometry({
+            sections: Array.from({ length: 8 }, (_, index) =>
+              ring(index / 4 - 1, 0.3 + 0.2 * Math.sin(age * 3 + index)).map(
+                ([x, y, z]) => [x, y + 0.4 * x * Math.sin(age * 2), z] as const,
+              ),
+            ),
+          })
+          .material({ color: "#d08a5b", roughness: 0.3 }),
+      )
+  },
+})
+
+it.effect.skipIf(!spaceReady)("draws an animated loft the same alone, in order and out of order", () =>
+  Effect.gen(function* () {
+    const make = () =>
+      Film.prepare(
+        Film.make({
+          video: { ...viewport, fps: 24 },
+          defaultFont: Inter,
+          timeline: () =>
+            Film.shot(Video.view({ name: "Waves", view: (h) => h.space(Wave(h, {})) }), { length: "1 second" }),
+        }),
+      )
+    const pixels = Effect.fnUntraced(function* (film: Effect.Success<ReturnType<typeof make>>, at: number) {
+      const { look } = yield* skiaOver(film.assets)
+      return (yield* look(yield* film.sceneAt(Film.FrameIndex.make(at)))).pixels
+    })
+    const alone = yield* pixels(yield* make(), 12)
+    const film = yield* make()
+    const seen = []
+    for (const at of [20, 0, 12, 5, 12]) seen.push({ at, pixels: yield* pixels(film, at) })
+    for (const { at, pixels: drawn } of seen) if (at === 12) expect(drawn).toEqual(alone)
+    expect(seen[0]?.pixels).not.toEqual(alone)
   }).pipe(Effect.provide(services)),
 )
 
@@ -186,8 +239,23 @@ function contracts() {
   Space.tags.box.geometry(sphere)
   // @ts-expect-error The ends of a closed loop cannot be capped.
   Space.tags.tube.geometry({ points: path, closed: true, caps: true })
+  // @ts-expect-error A closed loft has no ends to cap.
+  Space.tags.loft.geometry({ sections: [ring(0, 1), ring(1, 1), ring(2, 1)], closed: true, caps: true })
+  // @ts-expect-error A loft takes loops of 3D points.
+  Space.tags.loft.geometry({ sections: [section, section] })
 }
 void contracts
+
+it("refuses a loft whose sections don't correspond, saying what to change, before drawing", () => {
+  const mismatched = { kind: "loft", sections: [ring(0, 1), ring(1, 1).slice(1)] }
+  expect(Schema.is(Space.Shape)(mismatched)).toBe(false)
+  const failure = Schema.decodeUnknownResult(Space.Shape)(mismatched)
+  expect(Result.isFailure(failure) && String(failure.failure)).toContain(
+    "sections[1] has 11 points and sections[0] has 12. Point i of each section joins point i of the next",
+  )
+  expect(Schema.is(Space.Shape)({ kind: "loft", sections: [ring(0, 1), [...ring(1, 1)].reverse()] })).toBe(false)
+  expect(Schema.is(Space.Shape)({ kind: "loft", sections: [ring(0, 1), ring(1, 0), ring(2, 1)] })).toBe(false)
+})
 
 it("checks shape-specific capabilities and rejects excessive subdivisions before drawing", () => {
   expect(Schema.is(Space.Shape)({ kind: "sphere", segments: 4096, rings: 4096 })).toBe(false)

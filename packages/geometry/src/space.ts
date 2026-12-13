@@ -1,7 +1,8 @@
 import type { Mesh, Vec3 } from "@corte/core/Space"
 import { Plane, Resolution } from "@corte/shapes/Grid"
-import { subdivisions } from "@corte/shapes/Solids"
+import { centroid, enclosure, loftProblem, loftSections, reach, subdivisions } from "@corte/shapes/Solids"
 import earcut from "earcut"
+import * as Cause from "effect/Cause"
 
 const plus = (a: Vec3, b: Vec3): Vec3 => [a[0] + b[0], a[1] + b[1], a[2] + b[2]]
 const subtract = (a: Vec3, b: Vec3): Vec3 => [a[0] - b[0], a[1] - b[1], a[2] - b[2]]
@@ -35,8 +36,9 @@ const builder = () => {
     positions[index * 3 + 2] ?? 0,
   ]
   const triangle = (a: number, b: number, c: number, outward?: Vec3) => {
+    if (outward === undefined) return void triangles.push(a, b, c)
     const facing = cross(subtract(point(b), point(a)), subtract(point(c), point(a)))
-    if (outward !== undefined && dot(facing, outward) < 0) triangles.push(a, c, b)
+    if (dot(facing, outward) < 0) triangles.push(a, c, b)
     else triangles.push(a, b, c)
   }
   const build = () => ({
@@ -47,6 +49,7 @@ const builder = () => {
   })
   return { vertex, point, triangle, build, positions, normals, triangles }
 }
+type Builder = ReturnType<typeof builder>
 
 // A box's faces: each one's outward normal, and which ways are right and up seen from outside,
 // which its texture is laid by.
@@ -454,6 +457,120 @@ const reflect = (vector: Vec3, across: Vec3) =>
   subtract(vector, times(across, (2 * dot(across, vector)) / dot(across, across)))
 
 /**
+ * Rings of as many points each joined into a surface, point i of each ring to point i of the
+ * next, and the last ring to the first when `closed`. Each ring runs clockwise seen with the next
+ * coming toward you, so the surface faces out. Every ring gets a copy of its first vertex at its
+ * end, the seam where the texture's edges meet, and a closed surface a copy of its first ring at
+ * its end. `uv` says each vertex's texture coordinate, by ring and side, seam copies included.
+ * Returns the vertices, ring by ring.
+ */
+const bridge = (
+  mesh: Builder,
+  rings: ReadonlyArray<ReadonlyArray<Vec3>>,
+  options: {
+    readonly closed: boolean
+    readonly uv: (ring: number, side: number) => readonly [number, number]
+    /** Which way a vertex faces where no quad of any size touches it. */
+    readonly facing: (ring: number, side: number) => Vec3
+  },
+): ReadonlyArray<ReadonlyArray<number>> => {
+  const count = rings.length
+  const sides = rings[0]?.length ?? 0
+  const total = options.closed ? count + 1 : count
+  const grid = Array.from({ length: total }, (_, ring) =>
+    Array.from({ length: sides + 1 }, (_, side) =>
+      mesh.vertex(rings[ring % count]?.[side % sides] ?? still, still, options.uv(ring, side)),
+    ),
+  )
+  // Each quad adds the cross of its diagonals to its four corners, so a vertex weighs the quads
+  // round it alike and a straight tube's normals point straight out. A quad of no size, where a
+  // point or a ring repeats, adds nothing and draws nothing: that's a sharp edge.
+  const normals = mesh.normals
+  const normalAt = (index: number): Vec3 => [
+    normals[index * 3] ?? 0,
+    normals[index * 3 + 1] ?? 0,
+    normals[index * 3 + 2] ?? 0,
+  ]
+  const setNormal = (index: number, normal: Vec3) => {
+    normals[index * 3] = normal[0]
+    normals[index * 3 + 1] = normal[1]
+    normals[index * 3 + 2] = normal[2]
+  }
+  // Run once a quad: arithmetic on the coordinates themselves, with nothing allocated.
+  const at = mesh.positions
+  const coordinate = (index: number, axis: number) => at[index * 3 + axis] ?? 0
+  const face = (a: number, b: number, c: number) => {
+    const abx = coordinate(b, 0) - coordinate(a, 0)
+    const aby = coordinate(b, 1) - coordinate(a, 1)
+    const abz = coordinate(b, 2) - coordinate(a, 2)
+    const acx = coordinate(c, 0) - coordinate(a, 0)
+    const acy = coordinate(c, 1) - coordinate(a, 1)
+    const acz = coordinate(c, 2) - coordinate(a, 2)
+    const area = Math.hypot(aby * acz - abz * acy, abz * acx - abx * acz, abx * acy - aby * acx)
+    if (area > 1e-9 * Math.hypot(abx, aby, abz) * Math.hypot(acx, acy, acz)) mesh.triangle(a, b, c)
+  }
+  const add = (corner: number, x: number, y: number, z: number) => {
+    normals[corner * 3] = (normals[corner * 3] ?? 0) + x
+    normals[corner * 3 + 1] = (normals[corner * 3 + 1] ?? 0) + y
+    normals[corner * 3 + 2] = (normals[corner * 3 + 2] ?? 0) + z
+  }
+  for (let ring = 0; ring + 1 < total; ring++) {
+    const lower = grid[ring] ?? []
+    const upper = grid[ring + 1] ?? []
+    for (let side = 0; side < sides; side++) {
+      const a = lower[side] ?? 0
+      const b = lower[side + 1] ?? 0
+      const c = upper[side + 1] ?? 0
+      const d = upper[side] ?? 0
+      const ux = coordinate(d, 0) - coordinate(b, 0)
+      const uy = coordinate(d, 1) - coordinate(b, 1)
+      const uz = coordinate(d, 2) - coordinate(b, 2)
+      const vx = coordinate(c, 0) - coordinate(a, 0)
+      const vy = coordinate(c, 1) - coordinate(a, 1)
+      const vz = coordinate(c, 2) - coordinate(a, 2)
+      const [nx, ny, nz] = [uy * vz - uz * vy, uz * vx - ux * vz, ux * vy - uy * vx]
+      add(a, nx, ny, nz)
+      add(b, nx, ny, nz)
+      add(c, nx, ny, nz)
+      add(d, nx, ny, nz)
+      face(a, d, c)
+      face(a, c, b)
+    }
+  }
+  // Copies on a seam share their sums, so it doesn't show.
+  const share = (one: number, other: number) => {
+    const sum = plus(normalAt(one), normalAt(other))
+    setNormal(one, sum)
+    setNormal(other, sum)
+  }
+  for (const ring of grid) share(ring[0] ?? 0, ring[sides] ?? 0)
+  if (options.closed) for (let side = 0; side <= sides; side++) share(grid[0]?.[side] ?? 0, grid[count]?.[side] ?? 0)
+  grid.forEach((vertices, ring) =>
+    vertices.forEach((vertex, side) => {
+      const normal = normalize(normalAt(vertex))
+      setNormal(vertex, dot(normal, normal) > 0.5 ? normal : normalize(options.facing(ring, side)))
+    }),
+  )
+  return grid
+}
+
+/**
+ * A flat cap over the vertices `corners` of a ring, cut into the triangles `pieces` of them,
+ * facing `outward`, with each corner's texture coordinate `uv`.
+ */
+const cap = (
+  mesh: Builder,
+  ring: ReadonlyArray<number>,
+  corners: ReadonlyArray<number>,
+  pieces: ReadonlyArray<readonly [number, number, number]>,
+  outward: Vec3,
+  uv: (side: number) => readonly [number, number],
+) => {
+  const vertices = corners.map((side) => mesh.vertex(mesh.point(ring[side] ?? 0), outward, uv(side)))
+  for (const [a, b, c] of pieces) mesh.triangle(vertices[a] ?? 0, vertices[b] ?? 0, vertices[c] ?? 0, outward)
+}
+
+/**
  * `profile` swept along `points`, sized by `widths`. The profile runs clockwise seen with the path
  * coming toward you, x to its right and y up: the way a texture's u runs round it seen from
  * outside, so the texture shows the right way round, with v along the path from its start.
@@ -558,58 +675,17 @@ const sweepAlong = (
   for (let index = 0; index < sides; index++) round.push((round[index] ?? 0) + (lengths[index] ?? 0))
   const [across, down] = options.repeat
 
-  // A ring of the profile at each point, and one more to close a loop, each with a copy of its
-  // first vertex at its end: the seam, where the texture's edges meet.
-  const rings = closed ? count + 1 : count
-  const grid = Array.from({ length: rings }, (_, ring) => {
+  // The profile placed at each point, across the bend as a miter is.
+  const placed = Array.from({ length: count }, (_, ring) => {
     const { up, right, joint } = frameAt(ring)
     const [bend, stretch] = [joint?.bend ?? still, joint?.stretch ?? 1]
-    const width = widths[ring % count] ?? 0
-    return Array.from({ length: sides + 1 }, (_, side) => {
-      const [x = 0, y = 0] = profile[side % sides] ?? []
+    const width = widths[ring] ?? 0
+    return profile.map(([x, y]) => {
       const offset = plus(times(right, x), times(up, y))
       const mitered = plus(offset, times(bend, (stretch - 1) * dot(offset, bend)))
-      const uv = [((round[side] ?? 0) / perimeter) * across, ((along[ring] ?? 0) / total) * down] as const
-      return mesh.vertex(plus(pointAt(ring), times(mitered, width)), still, uv)
+      return plus(pointAt(ring), times(mitered, width))
     })
   })
-
-  // Each quad adds the cross of its diagonals to its four corners, so a vertex weighs the quads
-  // round it alike and a straight tube's normals point straight out. A quad of no size, where a
-  // profile point repeats, adds nothing and draws nothing: that's a sharp edge.
-  const normals = mesh.normals
-  const normalAt = (index: number): Vec3 => [
-    normals[index * 3] ?? 0,
-    normals[index * 3 + 1] ?? 0,
-    normals[index * 3 + 2] ?? 0,
-  ]
-  const setNormal = (index: number, normal: Vec3) => normals.splice(index * 3, 3, ...normal)
-  const face = (a: number, b: number, c: number) => {
-    const [ab, ac] = [subtract(mesh.point(b), mesh.point(a)), subtract(mesh.point(c), mesh.point(a))]
-    if (Math.hypot(...cross(ab, ac)) > 1e-9 * Math.hypot(...ab) * Math.hypot(...ac)) mesh.triangle(a, b, c)
-  }
-  for (let ring = 0; ring + 1 < rings; ring++) {
-    for (let side = 0; side < sides; side++) {
-      const [a = 0, b = 0, c = 0, d = 0] = [
-        grid[ring]?.[side],
-        grid[ring]?.[side + 1],
-        grid[ring + 1]?.[side + 1],
-        grid[ring + 1]?.[side],
-      ]
-      const normal = cross(subtract(mesh.point(d), mesh.point(b)), subtract(mesh.point(c), mesh.point(a)))
-      for (const corner of [a, b, c, d]) setNormal(corner, plus(normalAt(corner), normal))
-      face(a, d, c)
-      face(a, c, b)
-    }
-  }
-  // Copies on a seam share their sums, so it doesn't show.
-  const share = (one: number, other: number) => {
-    const sum = plus(normalAt(one), normalAt(other))
-    setNormal(one, sum)
-    setNormal(other, sum)
-  }
-  for (const ring of grid) share(ring[0] ?? 0, ring[sides] ?? 0)
-  if (closed) for (let side = 0; side <= sides; side++) share(grid[0]?.[side] ?? 0, grid[count]?.[side] ?? 0)
   // A vertex no quad of any size touches, as where the path is 0 wide twice running, faces the
   // way its profile does there.
   const facing = profile.map(([x, y], index) => {
@@ -618,13 +694,14 @@ const sweepAlong = (
     const length = Math.hypot(nx - px, ny - py)
     return length > 0 ? ([(py - ny) / length, (nx - px) / length] as const) : ([0, 1] as const)
   })
-  grid.forEach((vertices, ring) => {
-    const { up, right } = frameAt(ring)
-    vertices.forEach((vertex, side) => {
+  const grid = bridge(mesh, placed, {
+    closed,
+    uv: (ring, side) => [((round[side] ?? 0) / perimeter) * across, ((along[ring] ?? 0) / total) * down],
+    facing: (ring, side) => {
+      const { up, right } = frameAt(ring)
       const [x = 0, y = 1] = facing[side % sides] ?? []
-      const normal = normalize(normalAt(vertex))
-      setNormal(vertex, dot(normal, normal) > 0.5 ? normal : plus(times(right, x), times(up, y)))
-    })
+      return plus(times(right, x), times(up, y))
+    },
   })
 
   // Caps: the profile at each end, less its repeats, filled flat and facing on along the path,
@@ -646,12 +723,10 @@ const sweepAlong = (
   )
   const [wide, tall] = [right - left || 1, top - bottom || 1]
   for (const { ring, outward, mirrored } of caps) {
-    const cap = outline.map((side) => {
+    cap(mesh, grid[ring] ?? [], outline, pieces, outward, (side) => {
       const [x = 0, y = 0] = profile[side] ?? []
-      const u = mirrored ? (right - x) / wide : (x - left) / wide
-      return mesh.vertex(mesh.point(grid[ring]?.[side] ?? 0), outward, [u, (top - y) / tall])
+      return [mirrored ? (right - x) / wide : (x - left) / wide, (top - y) / tall]
     })
-    for (const [a, b, c] of pieces) mesh.triangle(cap[a] ?? 0, cap[b] ?? 0, cap[c] ?? 0, outward)
   }
   // An open end shows the inside, so both sides of its walls are drawn.
   return { ...mesh.build(), ...(!closed && !capped ? { doubleSided: true } : {}) }
@@ -765,3 +840,174 @@ export const sweep = ({
   /** How many times its texture shows round it and along it. */
   readonly repeat?: readonly [number, number]
 } & Ends): Mesh => sweepAlong(creased(clockwise(shape)), { points, widths: widthsOf(scale), up, repeat, ends })
+
+/**
+ * A surface through changing cross sections: `sections` are loops of 3D points, from one end to the
+ * other, and point i of each joins point i of the next, so each can change its size, its
+ * proportions and its outline. A car's body from its tail to its nose, a forearm into a palm, a
+ * bottle from a square base to a round neck, a boat's hull, a leaf's stem. The sections sit
+ * where their points are, in any direction and at any tilt; give them as many as the outline
+ * needs, and more where the silhouette curves: from one to the next the surface runs straight.
+ *
+ * Every section has the same number of points, in the same order round: start each at the same
+ * place round, or the surface twists between them, as a hyperboloid is drawn on purpose. Which
+ * way they run round doesn't matter, as long as all run the same way: the surface faces out.
+ * Repeat a point in every section to keep the edge through it sharp, as a box's corner is; where
+ * the outline is round the repeat shows no more than its facets do. Unlike `sweep`, a loft keeps no
+ * corner sharp by itself: its sections can change from frame to frame, and an edge that came and
+ * went as an outline turned past an angle would flicker. Repeat a section for a sharp edge all round, as
+ * a lid's rim has. The first or the last section may close to a point, a fingertip or the tip of
+ * a nose cone; one between can't.
+ *
+ * Each end is capped flat, unless `caps` is false and it's left open to see into; `closed` joins
+ * the last section to the first, a ring of changing sections with no ends. A texture runs round
+ * each section once from its first point, by its length, and along the surface once from the
+ * first section, or `repeat` times round and along; a cap shows the texture once, upright seen
+ * from outside. Sections that don't fit raise `Cause.IllegalArgumentError`, saying what to
+ * change.
+ *
+ * ```ts
+ * import { Space } from "corte-video"
+ *
+ * // A bottle: square at its base, rounding into a round neck. Each section repeats the points
+ * // at the square's corners, so the base keeps sharp edges.
+ * const round = 48 // a multiple of 8, so a point lands on each corner
+ * const section = (height: number, width: number, squareness: number) =>
+ *   Array.from({ length: round }, (_, i) => {
+ *     const angle = (i / round) * Math.PI * 2
+ *     const [x, z] = [Math.cos(angle), Math.sin(angle)]
+ *     // Out to the square along the same ray, then partway back to the circle.
+ *     const square = 1 / Math.max(Math.abs(x), Math.abs(z))
+ *     const reach = width * (1 + (square - 1) * squareness)
+ *     return [x * reach, height, z * reach] as const
+ *   }).flatMap((point, i) => (i % (round / 4) === round / 8 ? [point, point] : [point]))
+ * export const bottle = Space.loft({
+ *   sections: [
+ *     section(0, 0.4, 1),
+ *     section(0.9, 0.4, 1),
+ *     section(1.15, 0.33, 0.5),
+ *     section(1.35, 0.16, 0),
+ *     section(1.7, 0.13, 0),
+ *   ],
+ * })
+ * ```
+ *
+ * @category meshes
+ */
+export const loft = ({
+  sections,
+  repeat = [1, 1],
+  ...ends
+}: {
+  /** Loops of points, one end to the other; point i of each joins point i of the next. */
+  readonly sections: ReadonlyArray<ReadonlyArray<Vec3>>
+  /** How many times its texture shows round it and along it: once each way by default. */
+  readonly repeat?: readonly [number, number]
+} & Ends): Mesh => {
+  const closed = ends.closed === true
+  const problem = loftProblem(sections, closed)
+  if (problem !== undefined) throw new Cause.IllegalArgumentError(`Space.loft: ${problem}`)
+  const given = loftSections(sections, closed)
+  const capped = !closed && (ends.caps ?? true)
+  const count = given.length
+  const sides = given[0]?.length ?? 0
+  const middles = given.map(centroid)
+  const size = given.reduce(
+    (most, ring, index) => Math.max(most, reach(ring), Math.hypot(...(middles[index] ?? still))),
+    0,
+  )
+  const tiny = 1e-9 * Math.max(1, size)
+  // The way on at each section, from the one before it to the one after.
+  const ways = middles.map((middle, index) => {
+    const before = closed || index > 0 ? middles[(index + count - 1) % count] : middle
+    const after = closed || index < count - 1 ? middles[(index + 1) % count] : middle
+    return subtract(after ?? middle, before ?? middle)
+  })
+  // The bridge takes rings clockwise seen with the way on toward you; sections that run the other
+  // way are turned round, each keeping its first point.
+  const turning = given.reduce((sum, ring, index) => sum + dot(enclosure(ring), ways[index] ?? still), 0)
+  const rings = turning > 0 ? given.map((ring) => [...ring.slice(0, 1), ...ring.slice(1).reverse()]) : given
+  const areas = rings.map(enclosure)
+
+  // u round each section by its length, from its first point; a section that is a point takes
+  // its neighbour's, so the texture doesn't swirl into it.
+  const fractions = rings.map((ring) => {
+    const round = [0]
+    for (let side = 0; side < sides; side++) {
+      const [from = still, to = from] = [ring[side], ring[(side + 1) % sides]]
+      round.push((round[side] ?? 0) + Math.hypot(...subtract(to, from)))
+    }
+    const perimeter = round[sides] ?? 0
+    return perimeter > tiny ? round.map((length) => length / perimeter) : undefined
+  })
+  const sized = fractions.flatMap((fraction, index) => (fraction === undefined ? [] : [index]))
+  const rounds = fractions.map((fraction, ring) => {
+    if (fraction !== undefined) return fraction
+    const nearest = sized.reduce((best, index) => (Math.abs(index - ring) < Math.abs(best - ring) ? index : best))
+    return fractions[nearest] ?? []
+  })
+  // v along by how far the sections' points go from one to the next, on average.
+  const spans = closed ? count : count - 1
+  const along = [0]
+  for (let span = 0; span < spans; span++) {
+    const [from = [], to = []] = [rings[span], rings[(span + 1) % count]]
+    const step = from.reduce((sum, point, side) => sum + Math.hypot(...subtract(to[side] ?? point, point)), 0) / sides
+    along.push((along[span] ?? 0) + step)
+  }
+  const length = along[spans] || 1
+  const [across, down] = repeat
+
+  const mesh = builder()
+  const grid = bridge(mesh, rings, {
+    closed,
+    uv: (ring, side) => [(rounds[ring % count]?.[side] ?? 0) * across, ((along[ring] ?? 0) / length) * down],
+    // Where no quad of any size touches a vertex: out from its section, square to the way on.
+    facing: (ring, side) => {
+      const at = rings[ring % count] ?? []
+      const way = ways[ring % count] ?? still
+      const edge = subtract(at[(side + 1) % sides] ?? still, at[(side + sides - 1) % sides] ?? still)
+      const out = cross(way, edge)
+      return Math.hypot(...out) > 0 ? out : Math.hypot(...way) > 0 ? way : [0, 1, 0]
+    },
+  })
+
+  // Caps: an end that encloses something, filled flat, facing out along its plane, the texture
+  // laid on it upright seen from outside.
+  const lids = capped
+    ? [
+        { ring: 0, outward: normalize(areas[0] ?? still) },
+        { ring: count - 1, outward: normalize(times(areas[count - 1] ?? still, -1)) },
+      ].filter(({ ring }) => Math.hypot(...(areas[ring] ?? still)) > tiny * tiny)
+    : []
+  for (const { ring, outward } of lids) {
+    const points = rings[ring] ?? []
+    // Its outline less its repeats, a last point that repeats the first included.
+    const same = (one: number, other: number) =>
+      Math.hypot(...subtract(points[one] ?? still, points[other] ?? still)) <= tiny
+    const corners = points.flatMap((_, side) =>
+      (side > 0 && same(side, side - 1)) || (side === sides - 1 && same(side, 0)) ? [] : [side],
+    )
+    const middle = middles[ring] ?? still
+    const up = squareTo(outward)
+    const right = cross(up, outward)
+    const flat = points.map((point) => {
+      const offset = subtract(point, middle)
+      return [dot(offset, right), dot(offset, up)] as const
+    })
+    const [left, rightmost, bottom, top] = corners.reduce(
+      ([l, r, b, t], side) => {
+        const [x = 0, y = 0] = flat[side] ?? []
+        return [Math.min(l, x), Math.max(r, x), Math.min(b, y), Math.max(t, y)] as const
+      },
+      [Infinity, -Infinity, Infinity, -Infinity] as const,
+    )
+    const [wide, tall] = [rightmost - left || 1, top - bottom || 1]
+    const pieces = triangulate(corners.map((side) => flat[side] ?? [0, 0]))
+    cap(mesh, grid[ring] ?? [], corners, pieces, outward, (side) => {
+      const [x = 0, y = 0] = flat[side] ?? []
+      return [(x - left) / wide, (top - y) / tall]
+    })
+  }
+  // An open end shows the inside, so both sides of its walls are drawn.
+  return { ...mesh.build(), ...(!closed && !capped ? { doubleSided: true } : {}) }
+}

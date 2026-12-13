@@ -19,54 +19,28 @@ const key = (x: number, y: number, z: number, w: number, d: number, l: number, r
   g.box.geometry({ width: w, height: d, depth: l, radius: r, segments: 3 }).position([x, y, z])
 
 // Elliptical cross sections from the forearm to the knuckles. The wrist
-// can lead the palm without pulling a planted fingertip off its note.
+// can lead the palm without pulling a planted fingertip off its note, and
+// rolls each ellipse about its own center.
 type Section = readonly [number, number, number, number, number]
-function handMesh(rows: ReadonlyArray<Section>, roll: number): Space.Mesh {
-  const pos: Array<number> = [],
-    normals: Array<number> = [],
-    tri: Array<number> = []
-  const steps = 32
-  rows.forEach(([x, y, z, w, d], j) => {
-    const before = rows[j - 1] ?? rows[j],
-      after = rows[j + 1] ?? rows[j]
-    if (!before || !after) return
-    for (let i = 0; i < steps; i++) {
-      const a = (i * 2 * Math.PI) / steps,
-        u = Math.cos(a),
-        v = Math.sin(a)
-      const k = j * steps + i,
-        next = j * steps + ((i + 1) % steps)
-      pos.push(x + w * u, y + d * v + roll * w * u, z)
-      const nx = u / w - (roll * v) / d,
-        ny = v / d
-      const nz =
-        (nx * (after[0] - before[0] + u * (after[3] - before[3])) +
-          ny * (after[1] - before[1] + v * (after[4] - before[4]))) /
-        (before[2] - after[2])
-      const length = Math.hypot(nx, ny, nz)
-      normals.push(nx / length, ny / length, nz / length)
-      if (j + 1 < rows.length) tri.push(k, k + steps, next, next, k + steps, next + steps)
-    }
-  })
-  return {
-    positions: Float32Array.from(pos),
-    normals: Float32Array.from(normals),
-    triangles: Uint32Array.from(tri),
-    doubleSided: true,
-  }
-}
+const handSections = (rows: ReadonlyArray<Section>, roll: number) =>
+  rows.map(([x, y, z, w, d]) =>
+    many(32, (i) => {
+      const a = (i * 2 * Math.PI) / 32
+      return [x + w * Math.cos(a), y + d * Math.sin(a) + roll * w * Math.cos(a), z] as const
+    }),
+  )
 
 const wrist = (pose: Pose): Space.Vec3 => [
   pose.wristX,
   0.445 + 0.52 * pose.wristLift - 0.032 * pose.weight,
   pose.palmZ + 0.47,
 ]
-function play(pose: Pose, glass: boolean) {
-  const { side, palmX: x, palmY: y, palmZ: z, wristX: wx, wristLift } = pose
-  const roll = pose.roll * 0.036
+/** The palm's sections from the forearm, or the wrist without glass, to the knuckles. */
+export function palmSections(pose: Pose, glass: boolean, roll = pose.roll * 0.036) {
+  const { side, palmX: x, palmY: y, palmZ: z, wristX: wx } = pose
   const [, wy, wz] = wrist(pose)
   const forearm = (glass && side < 0 ? 0.15 : side * 1.88) + 0.29 * (wx - side * 1.88)
-  const body = handMesh(
+  return handSections(
     [
       ...(glass
         ? ([
@@ -81,12 +55,22 @@ function play(pose: Pose, glass: boolean) {
       [x, y, z, 0.389, 0.156],
       [x + side * 0.038, y + 0.018, z - 0.125, 0.383, 0.134],
       [x + side * 0.05, y + 0.022, z - 0.177, 0.344, 0.103],
-      [x + side * 0.05, y + 0.018, z - 0.218, 0.307, 0.062],
-      [x + side * 0.05, y + 0.018, z - 0.243, 0.22, 0.035],
-      [x + side * 0.05, y + 0.018, z - 0.252, 0.001, 0.001],
+      // The knuckles round over a quarter of an ellipse, closing to a point.
+      ...many(5, (k): Section => {
+        const turn = (k / 4) * (Math.PI / 2)
+        const [out, over] = [Math.cos(turn), Math.sin(turn)]
+        return [x + side * 0.05, y + 0.018, z - 0.218 - 0.036 * over, 0.307 * out, 0.062 * out]
+      }),
     ],
     roll,
   )
+}
+function play(pose: Pose, glass: boolean) {
+  const { side, palmX: x, palmY: y, palmZ: z, wristX: wx, wristLift } = pose
+  const roll = pose.roll * 0.036
+  const [, wy, wz] = wrist(pose)
+  const forearm = (glass && side < 0 ? 0.15 : side * 1.88) + 0.29 * (wx - side * 1.88)
+  const sections = palmSections(pose, glass, roll)
   const warm = side < 0
   const coat = rim.with({ warm: warm ? 0.66 : 0.035 })
   const mat = glass
@@ -104,7 +88,8 @@ function play(pose: Pose, glass: boolean) {
     const part = g.tube.geometry({ points, radius, segments: 18 }).material(mat)
     return glass ? part.material(coat) : part
   }
-  const palm = g.mesh(body).material(mat)
+  // Glass shows the palm's far wall through its near one.
+  const palm = g.loft.geometry({ sections }).material({ ...mat, doubleSided: glass })
   const lineColor = warm ? "#ffc77c" : "#acddff"
   const digits = pose.fingers.map((finger, i) => {
     const thumb = i === 4,

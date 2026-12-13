@@ -213,7 +213,7 @@ export const Shot = Video.view({ name: "Shot", view: h => h.space(Street(h, {}))
 
 The letters use the same `Assets.font` or `GoogleFonts` face as a 2D label. They are centered horizontally, with the baseline at y = 0 and one world unit per em. The default depth is 0.2. Use `spacing` to add space between letters in ems. An empty or blank string draws nothing.
 
-Use `h.box`, `h.plane`, `h.sphere` and `h.cylinder` as they are or set their dimensions with `.geometry(...)`. Give `h.lathe`, `h.extrude`, `h.tube` and `h.sweep` their profile, shape or points in `.geometry(...)`. Each call replaces the geometry settings. Moving or repainting a shape reuses the same mesh. Run `corte frame Film.ts --at 0 --json` to read each shape's path, kind and copy count, the words and font of solid text, and each drawing a surface is painted with: its size and the things it shows on. These describe the tree before camera clipping.
+Use `h.box`, `h.plane`, `h.sphere` and `h.cylinder` as they are or set their dimensions with `.geometry(...)`. Give `h.lathe`, `h.extrude`, `h.tube`, `h.sweep` and `h.loft` their profile, shape, points or sections in `.geometry(...)`. Each call replaces the geometry settings. Moving or repainting a shape reuses the same mesh. Run `corte frame Film.ts --at 0 --json` to read each shape's path, kind and copy count, the words and font of solid text, and each drawing a surface is painted with: its size and the things it shows on. These describe the tree before camera clipping.
 
 ### Points, sprites and trails
 
@@ -498,6 +498,7 @@ export const Still = Video.view({
 | `Space.extrude({ shape, depth })` | A flat polygon of `[x, y]` points made solid: arrows, logos |
 | `Space.tube({ points, radius, segments, up, closed, caps, repeat })` | A circle swept through 3D `points`, smooth, its `radius` one for all or a function of how far along it is, 0 to 1, so it tapers: cables, rope, rails, a horn. `closed` makes a loop; otherwise its ends are capped unless `caps` is false |
 | `Space.sweep({ points, shape, scale, up, closed, caps, repeat })` | Any `[x, y]` polygon swept along `points` as a tube sweeps a circle, sharp where it turns more than 30° and smooth elsewhere: rails with an I-section, beams, mouldings |
+| `Space.loft({ sections, closed, caps, repeat })` | Loops of 3D points joined section to section, each its own size and outline: a car's body, a forearm into a palm, a bottle from a square base to a round neck |
 | `Space.combine(parts)` | Several meshes merged into one, so a crowd of a thousand characters is a thousand things, not a thousand times their parts |
 | `Assets.model(path, { size })` | An OBJ, glTF or GLB file (see below) |
 
@@ -534,6 +535,47 @@ export const horn = Space.tube({
 It's carried from point to point by parallel transport, the least turn that keeps it square to the path, so it doesn't twist or flip on a curve, and it keeps its width round a corner of up to 120°; sharper, it narrows, and turned straight back it folds. `up` is the way its top faces where it starts. `radius` is one number, or a function of how far along the tube a point is, 0 at the start to 1 at the end by length, so a taper stays put when the path gets more points. A texture wraps round it once, its middle along the top and its seam beneath, and runs its length once from the start, or `repeat: [round, along]` times: stripes on a scarf, ties under a rail.
 
 `Space.sweep` carries any polygon the same way. A corner of the polygon that turns more than 30° stays sharp, as `Space.extrude`'s do, and gentler ones shade smooth, so a square makes a beam and a 16-sided polygon a round rod; repeat a point to make any corner sharp.
+
+### A surface through changing sections
+
+A sweep carries one shape. When the outline itself changes along the way, as a car's body does from its tail to its nose, give `Space.loft` the sections: each a loop of 3D points, wherever and however tilted it sits, from one end to the other. Point i of each section joins point i of the next, so every section has the same number of points in the same order round, starting at the same place; from one section to the next the surface runs straight, so give more sections where the silhouette curves.
+
+```ts
+import { Space } from "corte-video"
+
+// A bottle: square at its base, rounding into a round neck. Each section repeats the points at
+// the square's corners, so the base keeps sharp edges; on the round neck the repeats don't show.
+const round = 48 // a multiple of 8, so a point lands on each corner
+const section = (height: number, width: number, squareness: number) =>
+  Array.from({ length: round }, (_, i) => {
+    const angle = (i / round) * Math.PI * 2
+    const [x, z] = [Math.cos(angle), Math.sin(angle)]
+    const reach = width * (1 + (1 / Math.max(Math.abs(x), Math.abs(z)) - 1) * squareness)
+    return [x * reach, height, z * reach] as const
+  }).flatMap((point, i) => (i % (round / 4) === round / 8 ? [point, point] : [point]))
+
+export const bottle = Space.loft({
+  sections: [section(0, 0.4, 1), section(0.9, 0.4, 1), section(1.15, 0.33, 0.5), section(1.35, 0.16, 0), section(1.7, 0.13, 0)],
+})
+
+// A ring whose section swells three times round: `closed` joins the last section to the first.
+export const wreath = Space.loft({
+  closed: true,
+  sections: Array.from({ length: 60 }, (_, i) => {
+    const turn = (i / 60) * Math.PI * 2
+    const thickness = 0.15 + 0.06 * Math.cos(turn * 3)
+    return Array.from({ length: 16 }, (_, j) => {
+      const around = (j / 16) * Math.PI * 2
+      const out = 1 + thickness * Math.cos(around)
+      return [out * Math.cos(turn), thickness * Math.sin(around), out * Math.sin(turn)] as const
+    })
+  }),
+})
+```
+
+A revision changes the sections, and the mesh follows: widen one section and only its ring moves. The surface faces out whichever way the sections run round, as long as all run the same way. Repeat a point in every section for an edge through it that stays sharp, or a whole section for an edge all round. Unlike a sweep, a loft keeps no corner sharp by itself, so an animated outline doesn't grow and lose edges as it turns. The first or the last section may close to a point; each other end is capped flat, unless `caps` is false. A texture runs round each section once from its first point, by length, and along the surface by how far the sections are apart, or `repeat: [round, along]` times. To change the sections every frame, as a palm does while the wrist moves, describe them in the tree with `h.loft.geometry({ sections })`.
+
+Sections with different numbers of points, a section that runs round the other way, or one between the ends that comes to a point fail with what to change, `Space.loft` when it's called and `h.loft` before the frame is drawn.
 
 ### The world
 
