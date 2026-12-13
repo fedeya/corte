@@ -192,7 +192,10 @@ const turning = (interpolation: Space.Track["interpolation"], values: ReadonlyAr
     },
   }
   return (time: number) =>
-    paletteOf(skin, Result.getOrThrow(pose({ ...Space.box(), scene }, { animation: { clip: "turn", time } }, "test")))
+    paletteOf(
+      skin,
+      Result.getOrThrow(pose({ ...Space.box(), scene }, { animation: { clip: "turn", time } }, "test")).nodes,
+    )
 }
 
 /** The angle round z, in degrees, a posed joint turns by. */

@@ -154,9 +154,9 @@ interface Model<M extends Space.Mesh | Space.MeshFile, A = Empty, S = Empty>
   materials<const P extends Readonly<Record<string, Paint>>>(
     values: P & { [K in keyof P]: Types.NoExcessProperties<Paint, P[K]> },
   ): Model<M, A, Surfaces<S, P>>
-  /** Sample a clip at a time in seconds. Replace the whole sample or pass undefined to clear it. */
+  /** Sample one clip or a weighted mix in seconds. Replace the selection or pass undefined to clear it. */
   animation<const A extends Play | undefined>(value: AnimationInput<A>): this
-  /** Override transforms, visibility and morph weights after animation. Merge by node, field and target. Pass undefined to release one. */
+  /** Layer animation on a subtree or override transforms, visibility and morph weights. Merge by node, field and target. Pass undefined to release one. */
   nodes<const E extends NodeEdits>(value: NodeInput<E>): this
   /** Apply the supplied animation and node edits as a single reusable value. */
   pose<const P extends Space.Pose>(value: CheckedPose<P>): this

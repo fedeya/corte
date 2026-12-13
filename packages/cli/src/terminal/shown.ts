@@ -98,6 +98,7 @@ export const Frame = Schema.TaggedStruct("Frame", {
   shot: Schema.optional(Schema.String),
   written: Written,
   warnings: Schema.Array(Schema.String),
+  animations: Schema.Array(Schema.String),
   morphs: Schema.Array(Schema.String),
   /** With `--measure`: what building and drawing it took, warm, and what drawing it was made of. */
   measure: Schema.optional(
