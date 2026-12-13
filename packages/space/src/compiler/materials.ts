@@ -18,15 +18,34 @@ const painted = Effect.fnUntraced(function* (refs: WorldResources, value: unknow
     ...("normalMap" in paint ? { normalMap: yield* refs.mapName(paint.normalMap, "normalMap", here) } : {}),
   }
   if (!("shader" in paint) || paint.shader === null) return material
-  if (!isCall(paint.shader)) return yield* treeError("Apply a shader with its .with(params) method.", here)
-  const { program, bindings, maxDisplacement, params, issue } = paint.shader
+  return { ...material, shader: yield* captureShader(refs, paint.shader, "material", here) }
+})
+
+export const captureShader = Effect.fnUntraced(function* (
+  refs: WorldResources,
+  call: unknown,
+  target: "material" | "post",
+  here: string,
+) {
+  if (!isCall(call) || call.target !== target) {
+    return yield* treeError("Apply a " + target + " shader with its .with(params) method.", here)
+  }
+  const { program, bindings, maxDisplacement, params, issue } = call
   if (issue !== undefined) return yield* treeError(program.name + ": " + issue, here)
   const name = yield* refs.ref(new Resource({ kind: "shader", value: program }), "shader", here)
   const maps: Array<readonly [string, unknown]> = []
   const passes: Array<readonly [string, unknown]> = []
   for (const key of program.inputs) {
     const input = bindings?.[key]
-    if (Pass.isOutput(input)) {
+    if (Pass.isLayer(input)) {
+      maps.push([key, input.name])
+    } else if (Pass.isOutput(input)) {
+      if (target === "post" && input.pass.mirror === "surface") {
+        return yield* treeError(
+          program.name + ": Give the mirror an explicit plane. A post effect has no surface.",
+          here,
+        )
+      }
       const { camera, ...rest } = input.pass
       const pass = camera === undefined ? rest : { ...rest, camera: yield* refs.camera(lens(camera), here) }
       passes.push([key, { pass, channel: input.channel, ...(input.layer === undefined ? {} : { layer: input.layer }) }])
@@ -36,15 +55,12 @@ const painted = Effect.fnUntraced(function* (refs: WorldResources, value: unknow
     }
   }
   return {
-    ...material,
-    shader: {
-      name,
-      params,
-      inputs: Object.fromEntries(maps),
-      roles: program.roles,
-      maxDisplacement,
-      ...(passes.length ? { passes: Object.fromEntries(passes) } : {}),
-    },
+    name,
+    params,
+    inputs: Object.fromEntries(maps),
+    roles: program.roles,
+    maxDisplacement,
+    ...(passes.length ? { passes: Object.fromEntries(passes) } : {}),
   }
 })
 

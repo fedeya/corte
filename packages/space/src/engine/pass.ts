@@ -141,11 +141,13 @@ export class Graph {
     this.layers.set(name, id)
     return id
   }
-  bind(call: Call, shader: number, layer: string | undefined, at: string, surface?: Plane) {
+  bind(call: Call, shader: number, layer: string | undefined, at: string, target?: Plane | "post") {
     const slots = new Map<string, number>()
     if (!call.passes) return slots
+    const surface = target === "post" ? undefined : target
     const reader: Reader = { shader, layer, at, automatic: surface !== undefined, names: new Set() }
-    this.readers.push(reader)
+    // A main-camera effect consumes a pass, but never runs inside any pass.
+    if (target !== "post") this.readers.push(reader)
     for (const [key, output] of Object.entries(call.passes)) {
       const { channel } = output
       const pass = this.resolve(output.pass, surface)

@@ -83,7 +83,7 @@ export interface SpatialContents {
   /** Procedural shapes and solid text in the first spatial sample, before clipping. */
   readonly shapes?: ReadonlyArray<ShapeSummary>
   /**
-   * The drawings a world's surfaces are painted with in the first spatial sample, each with the
+   * The drawings used by surfaces and camera effects in the first spatial sample, each with the
    * things it shows on. What each draws follows as `r.3:0.1`, the first texture's second node.
    */
   readonly drawings?: ReadonlyArray<DrawingSummary>
@@ -91,7 +91,7 @@ export interface SpatialContents {
   readonly animations?: ReadonlyArray<AnimationSummary>
   /** Imported nodes and their effective morph weights in the first shutter sample of a prepared film. */
   readonly morphs?: ReadonlyArray<MorphSummary>
-  /** Effective GPU material calls at the first shutter sample, with texture keys and parameter values. */
+  /** Effective GPU material and ordered post calls at the first shutter sample, with texture keys and parameter values. */
   readonly shaders?: ReadonlyArray<ShaderSummary>
   /** Camera passes in dependency order for the first sample, with the outputs their readers request. */
   readonly passes?: ReadonlyArray<PassSummary>

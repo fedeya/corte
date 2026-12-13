@@ -395,6 +395,7 @@ const LampNodes = Schema.Struct({
  * @category worlds
  */
 export const World = Schema.Struct({
+  post: Schema.optionalKey(Schema.Array(BoundShader)),
   camera: Schema.Union([Camera, CameraNode]),
   importedLights: Schema.optionalKey(Schema.Array(LampNodes)),
   /** Set false to omit the default sun and ambient light even without an imported rig. */
@@ -547,7 +548,8 @@ export interface Placement {
 }
 
 /** Lighting, sky and camera effects supplied to a world. Pass a file or pixels for a panorama. @category worlds */
-export type Environment = Omit<World, "camera" | "things" | "lights" | "importedLights" | "sky"> & {
+export type Environment = Omit<World, "camera" | "things" | "lights" | "importedLights" | "sky" | "post"> & {
+  readonly post?: never
   readonly sky?: Sky<Texture | Assets.ImageFile | Panorama>
 }
 

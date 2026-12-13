@@ -194,6 +194,8 @@ enum Step<'a> {
     /// The clear things, back to front, over the image: sample by sample into these and averaged
     /// into it, or straight onto it.
     Clear(Option<&'a wgpu::TextureView>),
+    /// One authored effect on the main camera's assembled image.
+    Film(&'a wgpu::RenderPipeline, &'a wgpu::BindGroup, program::Reads),
     /// Rays from the sun.
     Rays,
     /// Depth of field.
@@ -214,7 +216,8 @@ fn plan<'a>(mut passes: Vec<Step<'a>>, samples: u32, outline: bool, exposures: u
             match pass {
                 Step::Occlusion | Step::Outline | Step::Focus => depth = true,
                 Step::CompositeSamples(_) if outline => depth = true,
-                Step::Rays => {},
+                Step::Rays | Step::Film(_, _, program::Reads::Normal) => {},
+                Step::Film(_, _, program::Reads::Depth) => depth = true,
                 _ => continue,
             }
             before = Some(at);
@@ -232,7 +235,7 @@ fn plan<'a>(mut passes: Vec<Step<'a>>, samples: u32, outline: bool, exposures: u
 
 /// What an exposure of `scene` draws into `targets`, in order: the first exposure of the frame's
 /// when `first`.
-fn steps<'a>(scene: &Scene, targets: &'a Targets, first: bool, exposures: u32) -> Vec<Step<'a>> {
+fn steps<'a>(scene: &'a Scene, targets: &'a Targets, first: bool, exposures: u32) -> Vec<Step<'a>> {
     let world = scene.world;
     let clears = !scene.clears.batches.is_empty();
     // With several samples a pixel and clear things to draw over them, each sample is composited
@@ -259,6 +262,11 @@ fn steps<'a>(scene: &Scene, targets: &'a Targets, first: bool, exposures: u32) -
     }
     if clears {
         steps.push(Step::Clear(clear_samples));
+    }
+    for call in scene.calls {
+        if let program::Pipeline::Post(pipeline, reads) = &call.program.pipeline {
+            steps.push(Step::Film(pipeline, &call.bindings, *reads));
+        }
     }
     if world.rays.is_some() {
         steps.push(Step::Rays);
@@ -289,6 +297,7 @@ fn run(scene: &Scene, view: &View, targets: &Targets, encoder: &mut wgpu::Comman
             Step::CompositeSamples(samples) => passes.composite.run_samples(&post, encoder, samples),
             Step::Outline => passes.outline.run(&post, encoder, &mut current),
             Step::Clear(samples) => passes.clear.run(scene, view, targets, encoder, many, samples, current)?,
+            Step::Film(pipeline, inputs, _) => post.film(encoder, &mut current, pipeline, inputs),
             Step::Rays => passes.rays.run(&post, encoder, &mut current),
             Step::Focus => passes.focus.run(&post, encoder, &mut current),
             Step::Bloom => passes.bloom.run(&post, encoder, current),

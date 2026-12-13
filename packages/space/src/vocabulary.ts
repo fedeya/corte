@@ -128,7 +128,7 @@ type SlotsIn<C> = C extends Slot<infer N> ? N : C extends ReadonlyArray<infer I>
 type PaintedSlots<C> = SlotsIn<C> extends infer N ? (N extends string ? { readonly paints: N } : never) : never
 type Painted<M> = PaintedSlots<DrawingOf<M>>
 type Required<M> = Exclude<View.Requirements<DrawingOf<M>>, Component.Shared<"SizeProvider">>
-type ShaderMaps<C> = C extends Call<infer B> ? Values<B> : never
+type ShaderMaps<C> = C extends Call<infer B, infer _T> ? Values<B> : never
 type Maps<P> = P extends unknown
   ? P[Extract<keyof P, "texture" | "normalMap">] | ShaderMaps<P[Extract<keyof P, "shader">]>
   : never
@@ -312,6 +312,11 @@ type Repeated<
     Entry<I, "node", R, HasClock<Clock>>
   >
 
+type PostEffect = { readonly shader: Call<Readonly<Record<string, Map | Pass.Layer | Pass.Output>>, "post"> }
+type OptionalPost = PostEffect | null | false | undefined
+type PostInput = OptionalPost | ReadonlyArray<OptionalPost>
+type PostMaps<C> = C extends ReadonlyArray<infer X> ? Maps<X> : Maps<C>
+
 interface World<I extends Use = never, R = never, Clock extends boolean = never> extends Entry<
   I,
   "world",
@@ -320,6 +325,14 @@ interface World<I extends Use = never, R = never, Clock extends boolean = never>
 > {
   camera(value: Lens): this
   environment(value: Environment): this
+  /** Append effects in order to the main camera. A false or absent effect is skipped. */
+  post<const C extends ReadonlyArray<PostInput>>(
+    ...effects: C
+  ): World<
+    I | Painted<PostMaps<C[number]>>,
+    R | Required<PostMaps<C[number]>>,
+    Clock | Timed<Required<PostMaps<C[number]>>>
+  >
   children<const C extends Children>(
     ...xs: C
   ): World<I | UsesOf<C[number]>, R | Needs<C[number]>, Clock | ClockOf<C[number]>>
@@ -460,6 +473,7 @@ class Drawings {
     this.all = all
   }
 }
+const isPostList = Schema.is(Schema.Array(Schema.instanceOf(Call)))
 const isDrawings = Schema.is(Schema.instanceOf(Drawings))
 const drawingsProp = "corte/drawings"
 const none: ReadonlyArray<Sized> = []
@@ -595,12 +609,14 @@ export const vocabulary = (binding: WorldBindings): Vocabulary => {
     return isSized(source) ? new Drawing(source, sampling) : picture(source, role, sampling)
   }
   // Keep drawings mounted with their owning surface. Resolve only the final paint at capture.
-  const shaderPaint = (call: NonNullable<Painting["shader"]>) => {
+  const shaderPaint = (call: NonNullable<Painting["shader"]> | PostEffect["shader"]) => {
     const { program, bindings, params, maxDisplacement, issue } = call
     const maps =
       bindings &&
-      Record.map(bindings, (picture, key) => (Pass.isOutput(picture) ? picture : map(picture, mapRole(program, key))))
-    return new Call(program, maps, params, maxDisplacement, issue)
+      Record.map(bindings, (picture, key) =>
+        Pass.isOutput(picture) || Pass.isLayer(picture) ? picture : map(picture, mapRole(program, key)),
+      )
+    return new Call(call.target, program, maps, params, maxDisplacement, issue)
   }
   const paint = ({ texture, normalMap, shader, layer, ...value }: Painting) => ({
     ...(layer === undefined ? {} : { layer: layer.name }),
@@ -777,6 +793,18 @@ export const vocabulary = (binding: WorldBindings): Vocabulary => {
   class WorldRoot extends Element<"world"> {
     camera(value: Lens) {
       return this.prop("camera", lens(value))
+    }
+    post(...effects: ReadonlyArray<PostInput>) {
+      const added = effects.flat().flatMap((effect) => (effect ? [shaderPaint(effect.shader)] : []))
+      if (added.length === 0) return this
+      const previous = this.elementProps["post"]
+      const kept = this.elementProps[drawingsProp]
+      const all = new Set(isDrawings(kept) ? kept.all : none)
+      for (const shader of added) {
+        for (const drawing of drawingsIn({ shader })) all.add(drawing.texture)
+      }
+      const world = this.prop("post", [...(isPostList(previous) ? previous : []), ...added])
+      return all.size ? world.prop(drawingsProp, new Drawings([...all])) : world
     }
     environment(value: Environment) {
       return this.prop(

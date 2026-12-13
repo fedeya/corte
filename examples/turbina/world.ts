@@ -500,10 +500,7 @@ export const air = (
   sky: Sky,
   camera: Space.Camera,
   things: ReadonlyArray<Entry>,
-  {
-    lights = [],
-    ...extra
-  }: Omit<Space.World, "lights" | "camera" | "things"> & { readonly lights?: ReadonlyArray<Entry> } = {},
+  { lights = [], ...extra }: Space.Environment & { readonly lights?: ReadonlyArray<Entry> } = {},
 ) =>
   Space.tags.world
     .camera(camera)

@@ -237,11 +237,14 @@ const bindShader = (
   frame: Frame,
   texture: number,
   here: string,
-  surface?: Pass.Plane,
+  target?: Pass.Plane | "post",
 ) => {
   const program = pictures.programs.get(call.name)
   const problem = (message: string) => invalid(here, "shader", call.name, call.name + ": " + message)
   if (!program) throw problem("No program is registered with this name")
+  if ((program.definition.post !== undefined) !== (target === "post")) {
+    throw problem("Apply post effects to the world and material shaders to surfaces")
+  }
   const params: Array<number> = []
   for (const [key, width] of program.definition.params) {
     const value = call.params[key]
@@ -252,19 +255,27 @@ const bindShader = (
     }
     params.push(vector[0] ?? 0, vector[1] ?? 0, vector[2] ?? 0, vector[3] ?? 0)
   }
-  const slots = frame.graph.bind(call, frame.shaders.length + 1, layer, here, surface)
-  const inputs = program.definition.inputs.map((key) => {
-    const slot = slots.get(key)
-    if (slot !== undefined) return slot
-    if (program.definition.roles[key]?.startsWith("pass")) throw problem("Missing camera pass for " + key)
-    const name = call.inputs[key]
-    if (!name) throw problem("Missing input " + key)
-    const role = mapRole(program.definition, key)
-    const index =
-      usedAs(pictures, name, role, here) ?? (role === "texture" ? pictures.textures : pictures.normalMaps).get(name)
-    if (index === undefined) throw problem("Unknown texture for " + key + ": " + name)
-    return index
-  })
+  const slots = frame.graph.bind(call, frame.shaders.length + 1, layer, here, target)
+  const inputs = program.definition.inputs
+    .filter((key) => {
+      if (program.definition.roles[key] !== "mask") return true
+      const name = call.inputs[key]
+      if (!name) throw problem("Missing layer for " + key)
+      params.push(frame.graph.layer(name), 0, 0, 0)
+      return false
+    })
+    .map((key) => {
+      const slot = slots.get(key)
+      if (slot !== undefined) return slot
+      if (program.definition.roles[key]?.startsWith("pass")) throw problem("Missing camera pass for " + key)
+      const name = call.inputs[key]
+      if (!name) throw problem("Missing input " + key)
+      const role = mapRole(program.definition, key)
+      const index =
+        usedAs(pictures, name, role, here) ?? (role === "texture" ? pictures.textures : pictures.normalMaps).get(name)
+      if (index === undefined) throw problem("Unknown texture for " + key + ": " + name)
+      return index
+    })
   return frame.shaders.push({ program: program.index, params, inputs, texture })
 }
 
@@ -609,6 +620,7 @@ const checkRows = (count: number, buffers: number) => {
 }
 
 interface Surfaces {
+  readonly layers: ReadonlyMap<string, number>
   readonly rows: Float32Array
   readonly place: (changes: Float64Array) => Float32Array
 }
@@ -648,13 +660,14 @@ const surfacesOf = (things: Instances["base"], meshes: Meshes, pictures: Picture
     if (clear) translucent = true
     writeInstance(rows, written++, row)
   }
-  prepare(things, meshes, pictures, { palette: [], place, shaders: [], graph: new Pass.Graph() }, "things").draw(
+  const graph = new Pass.Graph()
+  prepare(things, meshes, pictures, { palette: [], place, shaders: [], graph }, "things").draw(
     M.identity,
     Groups.unchanged,
   )
   if (translucent) return null
   checkRows(count, 1)
-  return { rows, place: retain(new Float64Array(nodes), rows) }
+  return { rows, layers: graph.layers, place: retain(new Float64Array(nodes), rows) }
 }
 
 // Preorder index and a 3 by 4 local matrix per change, as read in placement.rs.
@@ -723,14 +736,15 @@ const frameOf = (
   meshes: Meshes,
   pictures: Pictures,
   prefix: string,
-  reuse: (world: World<string, string>, used: Pictures) => Float32Array | undefined,
+  reuse: (world: World<string, string>, used: Pictures, graph: Pass.Graph) => Float32Array | undefined,
 ) => {
   const models = (key: string) => meshes.get(key)?.mesh
   const selected = cameraFor(world.camera, models, prefix)
   if (Result.isFailure(selected)) throw selected.failure
   const camera = selected.success
   const view = M.viewOf(camera, width / height)
-  const retained = view.perspective ? reuse(world, pictures) : undefined
+  const graph = new Pass.Graph()
+  const retained = view.perspective ? reuse(world, pictures, graph) : undefined
   const { eye, right, up, forward } = view
   const light = world.light || undefined
   // A panorama sky lights the world alone, unless the world has a light: then a sun too.
@@ -752,7 +766,6 @@ const frameOf = (
     -Infinity,
   ]
   let [near, far] = [Infinity, -Infinity]
-  const graph = new Pass.Graph()
   const shaders: Calls = []
   const palette: Array<number> = []
   const transparent: Array<{ readonly index: number; readonly depth: number; readonly center: V.Vec }> = []
@@ -802,10 +815,11 @@ const frameOf = (
       transparent.push({ index, center: [cx, cy, cz], depth: V.dot(V.subtract([cx, cy, cz], eye), forward) })
     } else writeInstance(rows, written++, row)
   }
-  const plan =
-    retained === undefined
-      ? prepare(world.things, meshes, pictures, { palette, place, shaders, graph }, `${prefix}things`)
-      : undefined
+  const frame = { palette, place, shaders, graph }
+  const plan = retained === undefined ? prepare(world.things, meshes, pictures, frame, `${prefix}things`) : undefined
+  world.post?.forEach((call, index) => {
+    bindShader(call, undefined, pictures, frame, -1, `${prefix}post[${index}]`, "post")
+  })
   const ordered = graph.order()
   if (Result.isFailure(ordered)) throw ordered.failure
   const cameras = ordered.success.map((node) => {
@@ -1281,10 +1295,23 @@ export const stage = Effect.fnUntraced(function* (
   }
   const nativeStage = nativeStages.get(staging)
   const surfaces = new WeakMap<Instances["base"], Surfaces | null>()
-  const retained = (world: World<string, string>, used: Pictures) => {
+  const retained = (world: World<string, string>, used: Pictures, graph: Pass.Graph) => {
     // Orthographic depth and sun shadows depend on the transformed bounds. Frame textures
     // have their own numbering and usage checks, and must be resolved on each draw.
     if (nativeStage === undefined || (world.light && world.light.shadow !== undefined) || used.inputs.size !== 0) {
+      return undefined
+    }
+    // A post effect can introduce an orthographic camera even on a perspective shot.
+    // Imported cameras also need their projection resolved before we can skip the bounds.
+    if (
+      world.post?.some(
+        (call) =>
+          call.passes &&
+          Object.values(call.passes).some(
+            ({ pass: { camera } }) => camera !== undefined && camera.projection?.kind !== "perspective",
+          ),
+      )
+    ) {
       return undefined
     }
     const frame = instances.get(world)
@@ -1295,6 +1322,8 @@ export const stage = Effect.fnUntraced(function* (
       surfaces.set(frame.base, held)
     }
     if (held === null) return undefined
+    // Reuse the exact layer indices written into the retained instance rows.
+    if (world.post?.length) for (const [name, id] of held.layers) graph.layers.set(name, id)
     return frame.moved.length === 0 ? held.rows : held.place(placements(frame))
   }
   const prepareFrame = Effect.fnUntraced(function* (

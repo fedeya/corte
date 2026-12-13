@@ -6,7 +6,8 @@ import type { Helper } from "./vocabulary.ts"
 type Lens = Parameters<Helper["world"]["camera"]>[0]
 
 const Layer = Schema.TaggedStruct("SpaceLayer", { name: Schema.NonEmptyString })
-type Layer = typeof Layer.Type
+export const isLayer = Schema.is(Layer)
+export type Layer = typeof Layer.Type
 export const layer = (name: string): Layer => ({ _tag: "SpaceLayer", name })
 
 type PlaneInput =
