@@ -1,4 +1,3 @@
-import * as Console from "effect/Console"
 import * as Effect from "effect/Effect"
 import * as FileSystem from "effect/FileSystem"
 import * as Option from "effect/Option"
@@ -15,6 +14,7 @@ import * as Snapshot from "../reading/snapshot.ts"
 import * as Answer from "../terminal/answer.ts"
 import { answer, near, written } from "../terminal/answer.ts"
 import type * as Cards from "../terminal/cards/index.ts"
+import { reply } from "../terminal/terminal.ts"
 import { answering, Json } from "../terminal/report.ts"
 import * as Monitor from "../terminal/monitor.ts"
 import * as Position from "../reading/position.ts"
@@ -309,7 +309,7 @@ const snapshotCheck = Command.make(
       })
       if (failing === 0) return yield* answer(report, lines, card)
       const message = `${summary}. Look at each diff; approve what was meant with corte snapshot save, and fix the rest`
-      if (json) yield* Console.log(JSON.stringify({ ok: false, code: "snapshot_mismatch", message, ...report }))
+      if (json) yield* reply(JSON.stringify({ ok: false, code: "snapshot_mismatch", message, ...report }))
       else yield* answer(report, lines, card)
       return yield* new SnapshotMismatch({ message, reported: true })
     },

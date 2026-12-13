@@ -1,0 +1,12 @@
+import { Assets, Film, Video } from "corte-video"
+
+const badge = Assets.image("Badge", new URL("./logo.svg", import.meta.url))
+const Card = Video.view({
+  name: "Card",
+  view: (h) => h.group.style({ fill: "#000000" }).children(h.image.source(badge).geometry({ align: "center" })),
+})
+
+export default Film.entry(Film.make({
+  video: { width: 160, height: 90, fps: 10 },
+  timeline: () => Film.shot(Card, { length: "6 frames" }),
+}))

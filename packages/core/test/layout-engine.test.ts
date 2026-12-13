@@ -666,6 +666,23 @@ it.effect("keeps the space between runs when maxLines cuts the text", () =>
   }).pipe(Effect.provide(services)),
 )
 
+it.effect("keeps a badge whole when maxLines needs room for the ellipsis", () =>
+  Effect.gen(function* () {
+    const badge = { text: "A B", box: { fill: "#FF0000" } }
+    const text = Scene.Text({
+      text: "A B one-two-three",
+      runs: [badge, { text: " one-two-three" }],
+      fontSize: 48,
+      fill: "#FFFFFF",
+      width: 220,
+      maxLines: 1,
+    })
+    const { laid } = yield* laidOut(text)
+    expect(laid.frame.root.children[0]).toMatchObject({ text: "A B…", runs: [badge, { text: "…" }] })
+    expect(laid.findings[0]?.detail).toContain("one-two-three")
+  }).pipe(Effect.provide(services)),
+)
+
 it.effect("sizes a picture at its natural width by the aspect it's given", () =>
   Effect.gen(function* () {
     const image = Scene.Image({ asset: Scene.AssetId.make("a"), aspect: 2 })

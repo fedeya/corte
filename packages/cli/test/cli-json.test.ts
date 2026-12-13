@@ -175,7 +175,7 @@ const corte = Effect.fnUntraced(function* (
   const out = yield* child.stdout.pipe(Stream.decodeText(), Stream.mkString)
   const code = yield* child.exitCode
   const lines = out.trim().split("\n")
-  const answer: unknown = JSON.parse(lines.at(-1) ?? "null")
+  const answer: unknown = JSON.parse(out)
   return { answer, lines: lines.length, code: Number(code) }
 }, Effect.scoped)
 
@@ -1629,6 +1629,25 @@ describe.concurrent("the CLI answers in JSON", { timeout: 60_000 }, () => {
           undeclared: [],
         })
 
+        for (const args of [
+          ["frame", "Film.ts", "--at", "2", "--output", "bad.png"],
+          ["render", "Film.ts", "--range", "2:3", "--processes", "1", "--output", "bad.mp4"],
+        ]) {
+          const failed = yield* corte(folder, [...args, "--json"])
+          expect(failed.code).not.toBe(0)
+          expect(failed.answer).toMatchObject({
+            ok: false,
+            code: "scene_tree_error",
+            message: expect.stringContaining("Shot one fails"),
+          })
+        }
+        const invalid = yield* corte(folder, ["frame", "Film.ts", "--invalid", "--json"])
+        expect(invalid.code).not.toBe(0)
+        expect(invalid.answer).toMatchObject({
+          ok: false,
+          code: "invalid_invocation",
+          message: expect.stringContaining("--invalid"),
+        })
         // An unknown shot and a reversed range fail cleanly before checking frames.
         const unknown = yield* corte(folder, ["check", "Film.ts", "--shot", "Nowhere", "--json"])
         expect(unknown.code).not.toBe(0)

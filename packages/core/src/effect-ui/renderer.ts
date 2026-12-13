@@ -30,6 +30,7 @@ import * as Scene from "../scene.ts"
 import * as DrawnBy from "../scene/drawn-by.ts"
 import * as Decoded from "../scene/decoded.ts"
 import * as Metrics from "../text/metrics.ts"
+import { keptRuns } from "../text/ellipsis.ts"
 import {
   component as define,
   type Drawn,
@@ -1035,21 +1036,6 @@ const isLaid = (
   readonly joined?: ReadonlyArray<readonly [number, number]>
   readonly cut?: number
 } => Predicate.hasProperty(value, "text") && typeof value.text === "string"
-
-/** Runs up to `cut` characters of their text, the last ending in "…". */
-const keptRuns = (runs: ReadonlyArray<TextRun>, cut: number): Array<TextRun> => {
-  const kept: Array<TextRun> = []
-  let at = 0
-  for (const run of runs) {
-    if (at >= cut) break
-    kept.push({ ...run, text: run.text.slice(0, cut - at) })
-    at += run.text.length
-  }
-  const last = kept.at(-1)
-  if (last === undefined) return [{ text: "…" }]
-  kept[kept.length - 1] = { ...last, text: `${last.text}…` }
-  return kept
-}
 
 /**
  * One text split two ways at once, into runs with both one's fields and the other's: a layout's

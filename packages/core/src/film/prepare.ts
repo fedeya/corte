@@ -136,7 +136,7 @@ export const prepare = Effect.fnUntraced(function* <E, R>(
   const nestFilms = new Map<string, Prepared<SceneTreeError>>()
   const prepareCut = (picture: Picture, nest?: Scene.AssetId): Prepared<SceneTreeError> => {
     const { timing, viewport, durationInFrames } = picture
-    const played = Nests.firstPlayed(timing, laidOut.nests)
+    const played = Nests.placements(timing, laidOut.nests)
     const layout =
       nest === undefined
         ? laidOut
@@ -144,7 +144,7 @@ export const prepare = Effect.fnUntraced(function* <E, R>(
             ...laidOut,
             timing,
             nests: new Map(
-              Array.from(played.keys()).flatMap((name) => {
+              Array.from(played.names).flatMap((name) => {
                 const found = laidOut.nests.get(name)
                 return found === undefined ? [] : [[name, found] as const]
               }),

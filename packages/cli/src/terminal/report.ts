@@ -32,7 +32,7 @@ const replacer = (_: string, value: unknown) =>
 
 /** Answers with `result` under --json, else with `lines`. */
 export const say = Effect.fnUntraced(function* <Answer extends object>(result: Answer, lines: ReadonlyArray<string>) {
-  if (yield* Json) return yield* Console.log(JSON.stringify({ ok: true, ...result }, replacer))
+  if (yield* Json) return yield* Terminal.reply(JSON.stringify({ ok: true, ...result }, replacer))
   for (const line of lines) yield* Console.log(line)
 })
 
@@ -176,7 +176,9 @@ export const shownErrors = new WeakSet<CliError.CliError>()
  * The command's work runs on a fiber of its own and is joined, so a defect that empties that
  * fiber's stack (a non-Effect where an Effect goes) still reaches this handler as a value.
  */
-export const answering = <A, E, R>(effect: Effect.Effect<A, E, R>) =>
+export const answering = <A, E, R>(effect: Effect.Effect<A, E, R>) => answeringWith(effect)
+
+export const answeringWith = <A, E, R>(effect: Effect.Effect<A, E, R>, details?: { readonly output: string }) =>
   Terminal.session(
     Effect.catchCause(Effect.flatMap(Effect.forkChild(effect), joined), (cause) =>
       Effect.gen(function* () {
@@ -190,7 +192,7 @@ export const answering = <A, E, R>(effect: Effect.Effect<A, E, R>) =>
         const json = yield* Json
         // An error whose report is out already adds nothing to stdout.
         const reported = Predicate.hasProperty(error, "reported") && error.reported === true
-        if (json && !reported) yield* Console.log(JSON.stringify({ ok: false, ...problem }, replacer))
+        if (json && !reported) yield* Terminal.reply(JSON.stringify({ ok: false, ...problem, ...details }, replacer))
         const hints = [
           problem.next === undefined ? "" : `\nNext: ${problem.next}`,
           problem.ask === undefined ? "" : `\nAsk first: ${problem.ask}`,
@@ -209,6 +211,7 @@ export const answering = <A, E, R>(effect: Effect.Effect<A, E, R>) =>
         return yield* failed
       }),
     ),
+    Json,
   )
 
 // The command's fiber, joined; stopped, it's stopped and waited for, so what it does as it stops is
