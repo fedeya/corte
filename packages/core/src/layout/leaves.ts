@@ -15,15 +15,15 @@ export const leafLayout = ({
   sizes,
   fonts,
   sizing: { own, aspectKept, aspectSized },
-  diagnostics: { warn },
+  warn,
   paints: { paintOf, glyphsOf },
   groups: { layGroup, layInside },
 }: {
   readonly sizes: Sizes
   readonly fonts: Metrics.Fonts
-  readonly sizing: Sizing
-  readonly diagnostics: Diagnostics
-  readonly paints: Paints
+  readonly sizing: Pick<Sizing, "own" | "aspectKept" | "aspectSized">
+  readonly warn: Diagnostics["warn"]
+  readonly paints: Pick<Paints, "paintOf" | "glyphsOf">
   readonly groups: Groups
 }) => {
   const leafOf = (

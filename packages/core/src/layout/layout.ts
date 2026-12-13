@@ -15,7 +15,7 @@ import { anchorRef, pinOf } from "./alignment.ts"
 import { diagnostics, type FrameLayoutError, type Finding, type Said, type Where } from "./diagnostics.ts"
 import { sizing, tightRoom, type Room, type Sized, type BoxNode } from "./sizing.ts"
 import { paints } from "./paint.ts"
-import { childLayout } from "./group-room.ts"
+import { measurements } from "./measurement.ts"
 import { groupLayout } from "./groups.ts"
 import { leafLayout, type Sizes } from "./leaves.ts"
 import { textLayout } from "./text.ts"
@@ -70,7 +70,6 @@ const layFrame = (frame: Scene.Frame, fonts: Metrics.Fonts, sizes: Sizes): Laid 
   const anchors = new WeakMap<Drawn.Node, Anchors.Placement>()
   let hasReferences = false
   const size = sizing(reports)
-  const children = childLayout(lay, reports)
   const paint = paints((name, tile) => {
     const inside = groups.layInside(tile.children, tile.width, tile.height, { at: name, node: name }, ".", {
       direction: "overlap",
@@ -79,10 +78,16 @@ const layFrame = (frame: Scene.Frame, fonts: Metrics.Fonts, sizes: Sizes): Laid 
     if (!hasReferences) return inside
     return { ...inside, children: resolve(Drawn.Group(inside)).children }
   })
-  const groups = groupLayout({ children, sizing: size, paints: paint, linkedPath })
+  const groups = groupLayout({
+    measurements: measurements(lay, reports.measure),
+    diagnostics: reports,
+    sizing: size,
+    paints: paint,
+    linkedPath,
+  })
   const { layGroup } = groups
-  const { layText, spansOf } = textLayout({ fonts, sizing: size, paints: paint, diagnostics: reports })
-  const layLeaf = leafLayout({ fonts, sizes, sizing: size, paints: paint, diagnostics: reports, groups })
+  const { layText, spansOf } = textLayout({ fonts, sizing: size, paints: paint, warn })
+  const layLeaf = leafLayout({ fonts, sizes, sizing: size, paints: paint, warn, groups })
 
   function resolve(top: Drawn.Group) {
     return Anchors.resolve(top, anchors, boxes, sources, sizes, fail, paint.paintLinkedPath, spansOf)

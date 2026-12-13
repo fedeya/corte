@@ -1,25 +1,19 @@
 import type * as Scene from "../scene.ts"
-import * as Drawn from "./drawn.ts"
 import { alongX, alongY, positioned, share } from "./alignment.ts"
-import { fills, bound, percent, type Axis, type BoxNode, type Sized } from "./sizing.ts"
-import {
-  baselines as groupBaselines,
-  gaps,
-  sum,
-  waterLevel,
-  type Arrangement,
-  type Children,
-  type GroupRoom,
-  type Placed,
-} from "./group-room.ts"
+import { baselines, type Arrangement, type Child, type LayoutInput, type Placed } from "./arrangement.ts"
+import type { Diagnostics } from "./diagnostics.ts"
+import { gaps, sum } from "./distribution.ts"
+import type { GroupRoom } from "./group-room.ts"
+import { lineShares, type Item, type Request } from "./line-shares.ts"
+import type { MeasureChildren } from "./measurement.ts"
+import { fills, percent, type Axis, type BoxNode, type Sized } from "./sizing.ts"
 
-type Point = Scene.Point
-const nothing: Sized = { width: 0, height: 0, emit: () => Drawn.Group({ children: [] }) }
+type Flow = Scene.Row | Scene.Column
+type Reports = Pick<Diagnostics, "warn" | "fail">
 
-export const flow = (layout: Scene.Row | Scene.Column, space: GroupRoom, children: Children): Arrangement => {
-  const { lay, measure, fail, warn, byContent, measuredByContent } = children
-  const { node, pad, padX, padY, innerW, innerH, maxW, maxH, childAt, settle, flowingChildren, roomOf } = space
-  const placed: Array<Placed> = []
+/** Work in main and cross coordinates until the parent places the line. */
+const axesOf = (layout: Flow, space: GroupRoom) => {
+  const { innerW, innerH, maxW, maxH, roomOf } = space
   const row = layout.direction === "row"
   const main: Axis = row ? "width" : "height"
   const cross: Axis = row ? "height" : "width"
@@ -30,27 +24,42 @@ export const flow = (layout: Scene.Row | Scene.Column, space: GroupRoom, childre
   const spacing = gaps(layout.gap)
   const gap = row ? spacing.x : spacing.y
   const lineGap = row ? spacing.y : spacing.x
-  const sizeMain = (sized: Sized) => (row ? sized.width : sized.height)
-  const sizeCross = (sized: Sized) => (row ? sized.height : sized.width)
   const flowRoom = (
     along: number | undefined,
     tightMain: boolean,
     acrossRoom: number | undefined,
     tightCross: boolean,
   ) => (row ? roomOf(along, tightMain, acrossRoom, tightCross) : roomOf(acrossRoom, tightCross, along, tightMain))
+  const wrapping = layout.direction === "row" && layout.wrap === true
+  const fixedCross = wrapping ? undefined : innerCross
+  const crossAlign = (child: BoxNode): Scene.Point | "baseline" => {
+    const mine = row ? alongY(child.align) : alongX(child.align)
+    return mine ?? layout.align ?? "start"
+  }
+  return { row, main, cross, innerMain, maxMain, maxCross, gap, lineGap, flowRoom, wrapping, fixedCross, crossAlign }
+}
+type Axes = ReturnType<typeof axesOf>
 
-  const all = flowingChildren
-  for (const { child, index } of all) {
+const grows = (child: BoxNode, main: Axis) => child.grow !== undefined || fills(child, main)
+
+const checkFlow = (
+  layout: Flow,
+  all: ReadonlyArray<Child>,
+  { row, main, innerMain }: Axes,
+  contentMain: boolean,
+  { warn, fail }: Reports,
+) => {
+  for (const { child, where } of all) {
     if (positioned(child)) {
       warn(
-        childAt(child, index),
+        where,
         "ignored",
         `a ${layout.direction} places its children, so this one's at and anchor have no say: remove them, or put it in a group whose children overlap, the default`,
       )
     }
     if (child.grow !== undefined && child[main] !== undefined && child[main] !== "fill") {
       warn(
-        childAt(child, index),
+        where,
         "ignored",
         `it grows along its ${layout.direction}, which gives it its share as its ${main}, so its own ${main} has no say: remove it, or grow`,
       )
@@ -59,246 +68,165 @@ export const flow = (layout: Scene.Row | Scene.Column, space: GroupRoom, childre
     const ignored = row ? alongX(child.align) : alongY(child.align)
     if (ignored !== undefined) {
       warn(
-        childAt(child, index),
+        where,
         "ignored",
         `a ${layout.direction} places its children along it by its justify, so its align's ${row ? "x" : "y"} has no say: remove it`,
       )
     }
   }
-  const grows = (child: BoxNode) => child.grow !== undefined || fills(child, main)
-  const weight = (child: BoxNode) => child.grow ?? (fills(child, main) ? 1 : 0)
-  const unbounded = innerMain === undefined
-  const contentMain = unbounded && measuredByContent(node, main)
-  if (!contentMain) {
-    for (const { child, index } of all.filter(({ child }) => grows(child) && unbounded)) {
+  if (innerMain === undefined && !contentMain) {
+    for (const { child, where } of all) {
+      if (!grows(child, main)) continue
       fail(
-        childAt(child, index),
+        where,
         "GrowWithoutRoom",
         `it ${child.grow === undefined ? "fills" : "grows"} along a ${layout.direction} that has no ${main}, so there's nothing to share: give the ${layout.direction} a ${main}, or "fill"`,
       )
     }
   }
-  const flexes = (child: BoxNode) => grows(child) && !unbounded
-  const sizedAlong = (child: BoxNode) => typeof child[main] === "number" || percent(child[main]) !== undefined
-  const fillsAcross = (child: BoxNode) => fills(child, cross)
-  const wrapping = layout.direction === "row" && layout.wrap === true
-  const crossKnown = innerCross !== undefined && !wrapping
-  const crossAlign = (child: BoxNode): Point | "baseline" => {
-    const mine = row ? alongY(child.align) : alongX(child.align)
-    return mine ?? layout.align ?? "start"
-  }
-  // While measuring a child along `main`, keep its final cross size when the cross axis is
-  // already known, so a filling row inside a column measures at its real width instead of
-  // collapsing its growing children.
-  const measureAcross = (child: BoxNode, stripMain: boolean) => {
-    const known = fillsAcross(child) && crossKnown
+}
+
+/** Measure at the final cross size when it is known, including when trying a narrower line. */
+const measureItems = (axes: Axes, contentMain: boolean, { byContent, measure, lay }: MeasureChildren) => {
+  const { main, cross, innerMain, fixedCross, maxCross, flowRoom, wrapping } = axes
+  const naturalSize = ({ child, where }: Child, limit?: number) => {
+    const stripMain = grows(child, main) && (contentMain || innerMain !== undefined)
+    const stuck = grows(child, main) && innerMain === undefined && !contentMain
+    const known = fills(child, cross) && fixedCross !== undefined
     const strip: ReadonlyArray<Axis> = stripMain ? (known ? [main] : [cross, main]) : known ? [] : [cross]
     const mark: ReadonlyArray<Axis> = stripMain ? [main] : []
+    const measured = strip.length === 0 ? child : byContent(child, strip, mark)
+    const room = flowRoom(stuck ? 0 : limit, stuck, known ? fixedCross : maxCross, known)
+    return measure(() => lay(measured, room, where))
+  }
+  const requestOf = (child: BoxNode, natural: number): Request => {
+    if (grows(child, main) && innerMain !== undefined) return { kind: "grow", weight: child.grow ?? 1 }
+    if (typeof child[main] === "number" || percent(child[main]) !== undefined) return { kind: "fixed", size: natural }
+    if (grows(child, main) && !contentMain) return { kind: "fixed", size: 0 }
+    return { kind: "content" }
+  }
+  const itemOf = (entry: Child): Item => {
+    const flexes = innerMain !== undefined && grows(entry.child, main)
+    const sized = flexes && !wrapping ? undefined : naturalSize(entry)
+    const natural = sized?.[main] ?? 0
     return {
-      measured: strip.length === 0 && mark.length === 0 ? child : byContent(child, strip, mark),
-      across: known ? innerCross : maxCross,
-      tightCross: known,
+      ...entry,
+      natural,
+      request: requestOf(entry.child, natural),
+      empty: !flexes && sized?.width === 0 && sized.height === 0,
     }
   }
+  return { itemOf, take: (item: Item, limit: number) => naturalSize(item, limit)[main] }
+}
 
-  // 1. What each takes along by its content. What grows is measured too where lines wrap, to
-  //    know where they break, as Yoga and Compose's FlowRow do.
-  const natural = new Map<number, Sized>()
-  for (const { child, index } of all.filter(({ child }) => !flexes(child) || wrapping)) {
-    const stuck = grows(child) && unbounded && !contentMain
-    const { measured, across, tightCross } = measureAcross(child, flexes(child) || (grows(child) && contentMain))
-    natural.set(
-      index,
-      measure(() => lay(measured, flowRoom(stuck ? 0 : undefined, stuck, across, tightCross), childAt(child, index))),
-    )
+/** A zero-size child takes no gap and cannot force a break. */
+const breakLines = (items: ReadonlyArray<Item>, { wrapping, maxMain, gap }: Axes) => {
+  if (!wrapping) return [items]
+  const lines: Array<Array<Item>> = []
+  let used = 0
+  let shown = 0
+  for (const item of items) {
+    const line = lines.at(-1)
+    if (
+      line === undefined ||
+      (maxMain !== undefined && !item.empty && shown > 0 && used + gap + item.natural > maxMain)
+    ) {
+      lines.push([item])
+      used = item.natural
+      shown = item.empty ? 0 : 1
+    } else {
+      line.push(item)
+      used += item.empty || shown === 0 ? item.natural : gap + item.natural
+      if (!item.empty) shown++
+    }
   }
-  // What measures nothing either way, text at no size, takes no gap, as SwiftUI's empty views:
-  // a title animated up from 0 doesn't push the rest a gap away.
-  const empty = new Set(
-    all.flatMap(({ child, index }) => {
-      const sized = natural.get(index)
-      return !flexes(child) && sized !== undefined && sized.width === 0 && sized.height === 0 ? [index] : []
-    }),
+  return lines
+}
+
+interface Cell {
+  readonly item: Item
+  readonly align: Scene.Point | "baseline"
+  sized: Sized
+}
+
+interface Line {
+  readonly cells: ReadonlyArray<Cell>
+  readonly count: number
+  readonly gaps: number
+  extent: number
+}
+
+const baselineOf = (cells: ReadonlyArray<Cell>) => {
+  const held = cells.flatMap(({ align, sized }) =>
+    align === "baseline" && sized.baseline !== undefined ? [sized] : [],
   )
-  const gapsIn = (line: ReadonlyArray<{ index: number }>) =>
-    gap * Math.max(0, line.filter(({ index }) => !empty.has(index)).length - 1)
-  const lines: Array<Array<{ child: BoxNode; index: number }>> = []
-  if (wrapping) {
-    // What's empty takes no gap here either, so it moves no break.
-    let used = 0
-    let shown = 0
-    for (const entry of all) {
-      const along = sizeMain(natural.get(entry.index) ?? nothing)
-      const blank = empty.has(entry.index)
-      const line = lines.at(-1)
-      if (line === undefined || (maxMain !== undefined && !blank && shown > 0 && used + gap + along > maxMain)) {
-        lines.push([entry])
-        used = along
-        shown = blank ? 0 : 1
-      } else {
-        line.push(entry)
-        used += blank || shown === 0 ? along : gap + along
-        if (!blank) shown++
-      }
-    }
-  } else lines.push(all)
-  const lineOf = new Map(lines.flatMap((line, n) => line.map(({ index }) => [index, n] as const)))
+  const above = Math.max(0, ...held.map((s) => s.baseline ?? 0))
+  const below = Math.max(0, ...held.map((s) => s.height - (s.baseline ?? 0)))
+  return { above, below }
+}
 
-  // 2. Shares along, line by line: what doesn't fit its content gets at most a water level of
-  //    what's left, so a long title wraps instead of pushing out the rest; what grows shares the
-  //    remainder by weight, 0 included.
-  const along = new Map<number, { readonly size: number; readonly tight: boolean; readonly capped: boolean }>()
-  for (const line of lines) {
-    const gaps = gapsIn(line)
-    const fixed = line.filter(({ child }) => !flexes(child) && sizedAlong(child))
-    const auto = line.filter(({ child }) => !flexes(child) && !sizedAlong(child))
-    const flexing = line.filter(({ child }) => flexes(child))
-    const fixedSum = sum(fixed.map(({ index }) => sizeMain(natural.get(index) ?? nothing)))
-    const bounded = innerMain ?? maxMain
-    for (const { index } of fixed) {
-      along.set(index, { size: sizeMain(natural.get(index) ?? nothing), tight: true, capped: false })
-    }
-    let autoSum = 0
-    // One that grows where there's nothing to share was reported: it gets nothing.
-    for (const { index } of auto.filter(({ child }) => grows(child) && !contentMain)) {
-      along.set(index, { size: 0, tight: true, capped: false })
-    }
-    // Beside what grows, one that doesn't gets at most an even share, as SwiftUI's stacks offer
-    // their least flexible children first. One that can't shrink to its share, text at its
-    // smallest size, keeps what it takes, and the rest share what that leaves.
-    let pending = auto.filter(({ child }) => !grows(child) || contentMain)
-    let room = bounded === undefined ? undefined : Math.max(0, bounded - gaps - fixedSum)
-    const growing = sum(flexing.map(({ child }) => weight(child)))
-    while (pending.length > 0) {
-      const level =
-        room === undefined
-          ? Number.POSITIVE_INFINITY
-          : waterLevel(
-              pending.map(({ index }) => sizeMain(natural.get(index) ?? nothing)),
-              room,
-              growing,
-            )
-      const shares = pending.map(({ child, index }) => {
-        const want = sizeMain(natural.get(index) ?? nothing)
-        if (want <= level) return { index, size: want, capped: false }
-        // Capped, it wraps to its cap and may take less: what grows beside it gets the rest.
-        const { measured, across, tightCross } = measureAcross(child, grows(child) && contentMain)
-        const taken = sizeMain(
-          measure(() => lay(measured, flowRoom(level, false, across, tightCross), childAt(child, index))),
-        )
-        return { index, size: taken, capped: true }
-      })
-      const stubborn = shares.filter(({ size, capped }) => capped && size > level + 0.5)
-      if (stubborn.length === 0 || stubborn.length === pending.length) {
-        for (const { index, size, capped } of shares) {
-          along.set(index, { size, tight: false, capped })
-          autoSum += size
-        }
-        break
+/** Size every line before stretching its filling children to their final cross extent. */
+const sizeLines = (
+  items: ReadonlyArray<Child>,
+  axes: Axes,
+  contentMain: boolean,
+  settle: GroupRoom["settle"],
+  measurements: MeasureChildren,
+) => {
+  const { main, cross, innerMain, maxMain, fixedCross, maxCross, crossAlign, flowRoom, gap, lineGap } = axes
+  const { lay, measure, byContent } = measurements
+  const { itemOf, take } = measureItems(axes, contentMain, measurements)
+  const rows = breakLines(items.map(itemOf), axes)
+  const shares = rows.map((row) => {
+    const count = row.filter((item) => !item.empty).length
+    const gaps = gap * Math.max(0, count - 1)
+    const offers = lineShares(row, main, innerMain ?? maxMain, gaps, take)
+    const layAt = (item: Item, across: number | undefined, tightCross: boolean) => {
+      const { child, where } = item
+      const offer = offers.get(item)
+      const given = flowRoom(offer?.size, offer?.tight ?? false, across, tightCross)
+      const room = item.request.kind === "grow" ? { ...given, shared: main } : given
+      const strip = contentMain && grows(child, main)
+      if (!tightCross && fills(child, cross)) {
+        const measured = byContent(child, strip ? [cross, main] : [cross], strip ? [main] : [])
+        return measure(() => lay(measured, room, where))
       }
-      for (const { index, size } of stubborn) {
-        along.set(index, { size, tight: false, capped: true })
-        autoSum += size
-      }
-      room = room === undefined ? undefined : Math.max(0, room - sum(stubborn.map(({ size }) => size)))
-      pending = pending.filter(({ index }) => !stubborn.some((taken) => taken.index === index))
+      return lay(strip ? byContent(child, [main], [main]) : child, room, where)
     }
-    // What grows shares what's left by weight. One its least or most holds is held there, and the
-    // rest share what that leaves, as CSS's flexbox resolves flexible lengths: all held to their
-    // most when they'd take too much in all, to their least when too little.
-    let leftover = Math.max(0, (innerMain ?? 0) - gaps - fixedSum - autoSum)
-    let open = flexing
-    while (open.length > 0) {
-      const weights = sum(open.map(({ child }) => weight(child)))
-      const shares = open.map(({ child, index }) => {
-        // Weights that add up to less than 1 take only that share of what's left, as CSS's flex-grow.
-        const part = weights === 0 ? 0 : weights < 1 ? weight(child) : weight(child) / weights
-        const want = leftover * part
-        return { index, want, size: bound(child, main, want) }
-      })
-      const off = sum(shares.map(({ want, size }) => size - want))
-      const held = shares.filter(({ want, size }) =>
-        Math.abs(off) < 1e-6 ? Math.abs(size - want) > 1e-6 : off > 0 ? size > want + 1e-6 : size < want - 1e-6,
-      )
-      if (held.length === 0) {
-        for (const { index, size } of shares) along.set(index, { size, tight: true, capped: false })
-        break
-      }
-      for (const { index, size } of held) along.set(index, { size, tight: true, capped: false })
-      leftover = Math.max(0, leftover - sum(held.map(({ size }) => size)))
-      open = open.filter(({ index }) => !held.some((one) => one.index === index))
-    }
-  }
-
-  // 3. Across: its own size, or the line's biggest child, those that fill across measured by
-  //    their content, as CSS's stretch is. Then what fills across takes the line's.
-  const layAt = (index: number, child: BoxNode, acrossRoom: number | undefined, tightCross: boolean) => {
-    const { size, tight, capped } = along.get(index) ?? { size: 0, tight: true, capped: false }
-    const room = flowRoom(tight || capped ? size : undefined, tight, acrossRoom, tightCross)
-    // What grows takes its share, whatever size it says along, as Flutter's `Expanded` does.
-    return lay(child, flexes(child) ? { ...room, shared: main } : room, childAt(child, index))
-  }
-  const laid = new Map<number, Sized>()
-  for (const { child, index } of all) {
-    const stripMain = grows(child) && contentMain
-    const target = stripMain ? byContent(child, [main], [main]) : child
-    laid.set(
-      index,
-      fillsAcross(child) && crossKnown
-        ? layAt(index, target, innerCross, true)
-        : fillsAcross(child)
-          ? measure(() =>
-              layAt(
-                index,
-                byContent(child, stripMain ? [cross, main] : [cross], stripMain ? [main] : []),
-                maxCross,
-                false,
-              ),
-            )
-          : layAt(index, target, maxCross, false),
-    )
-  }
-  // By baseline, a line reaches from its highest ascent to its lowest descent, as Flutter's rows do.
-  // What has no baseline sits at the top, so its height counts as any child's, not as a descent.
-  const byBaseline = (line: ReadonlyArray<{ child: BoxNode; index: number }>) => {
-    const held = line.flatMap(({ child, index }) => {
-      const sized = laid.get(index)
-      return crossAlign(child) === "baseline" && sized?.baseline !== undefined ? [sized] : []
+    return { row, count, gaps, layAt }
+  })
+  const lines = shares.map(({ row, count, gaps, layAt }) => {
+    const cells = row.map((item) => {
+      const tight = fixedCross !== undefined && fills(item.child, cross)
+      return { item, align: crossAlign(item.child), sized: layAt(item, tight ? fixedCross : maxCross, tight) }
     })
-    const above = Math.max(0, ...held.map((sized) => sized.baseline ?? 0))
-    return above + Math.max(0, ...held.map((sized) => sized.height - (sized.baseline ?? 0)))
+    const { above, below } = baselineOf(cells)
+    const extent = fixedCross ?? Math.max(0, above + below, ...cells.map(({ sized }) => sized[cross]))
+    return { cells, count, gaps, extent, layAt }
+  })
+  if (fixedCross === undefined && lines.length > 0) {
+    const content = sum(lines.map((line) => line.extent)) + lineGap * (lines.length - 1)
+    const extra = settle(cross, content) - content
+    for (const line of lines) {
+      if (extra > 1e-6) line.extent += extra / lines.length
+      for (const cell of line.cells) {
+        if (fills(cell.item.child, cross)) cell.sized = line.layAt(cell.item, line.extent, true)
+      }
+    }
   }
-  const lineCross = lines.map((line) =>
-    crossKnown
-      ? (innerCross ?? 0)
-      : Math.max(0, byBaseline(line), ...line.map(({ index }) => sizeCross(laid.get(index) ?? nothing))),
-  )
-  // Its least, or its own size where its lines wrap, may make it bigger across than its lines:
-  // they share the rest, as CSS's lines stretch, before what fills across takes theirs.
-  if (!crossKnown && lines.length > 0) {
-    const content = sum(lineCross) + lineGap * (lines.length - 1)
-    const extra = settle(cross, innerCross, content, row ? padY : padX) - content
-    if (extra > 1e-6) lineCross.forEach((size, n) => (lineCross[n] = size + extra / lines.length))
-  }
-  for (const { child, index } of all.filter(({ child }) => fillsAcross(child) && !crossKnown)) {
-    const target = grows(child) && contentMain ? byContent(child, [main], [main]) : child
-    laid.set(index, layAt(index, target, lineCross[lineOf.get(index) ?? 0] ?? 0, true))
-  }
+  return lines
+}
 
-  // 4. Place, line by line.
-  const used = (line: ReadonlyArray<{ index: number }>) =>
-    sum(line.map(({ index }) => sizeMain(laid.get(index) ?? nothing))) + gapsIn(line)
-  const mainInside = settle(main, innerMain, Math.max(0, ...lines.map(used)), row ? padX : padY)
-  const crossInside = settle(
-    cross,
-    innerCross,
-    sum(lineCross) + lineGap * Math.max(0, lines.length - 1),
-    row ? padY : padX,
-  )
+const placeLines = (lines: ReadonlyArray<Line>, layout: Flow, axes: Axes, { pad, settle }: GroupRoom): Arrangement => {
+  const { row, main, cross, lineGap, gap } = axes
+  const placed: Array<Placed> = []
+  const used = (line: Line) => sum(line.cells.map(({ sized }) => sized[main])) + line.gaps
+  const mainInside = settle(main, Math.max(0, ...lines.map(used)))
+  const crossInside = settle(cross, sum(lines.map((line) => line.extent)) + lineGap * Math.max(0, lines.length - 1))
   let lineStart = row ? pad.top : pad.left
-  for (const [n, line] of lines.entries()) {
+  for (const line of lines) {
     const spare = Math.max(0, mainInside - used(line))
-    const k = Math.max(1, line.filter(({ index }) => !empty.has(index)).length)
+    const k = Math.max(1, line.count)
     const justify = layout.justify ?? "start"
     const [lead, between] =
       justify === "between"
@@ -308,24 +236,22 @@ export const flow = (layout: Scene.Row | Scene.Column, space: GroupRoom, childre
           : justify === "evenly"
             ? [spare / (k + 1), spare / (k + 1)]
             : [share(justify) * spare, 0]
-    const acrossLine = lines.length === 1 ? crossInside : (lineCross[n] ?? 0)
-    const baselines = line.map(({ index }) => laid.get(index)?.baseline)
-    const top = Math.max(
-      0,
-      ...line.flatMap(({ child }, i) => (crossAlign(child) === "baseline" ? [baselines[i] ?? 0] : [])),
-    )
+    const acrossLine = lines.length === 1 ? crossInside : line.extent
+    const { above } = baselineOf(line.cells)
     let cursor = (row ? pad.left : pad.top) + lead
-    for (const [i, { child, index }] of line.entries()) {
-      const sized = laid.get(index) ?? nothing
-      const align = crossAlign(child)
-      // By baseline, what has none sits at the top, as Flutter's children do.
-      const offset = align === "baseline" ? top - (baselines[i] ?? top) : share(align) * (acrossLine - sizeCross(sized))
+    for (const {
+      item: { index, empty },
+      sized,
+      align,
+    } of line.cells) {
+      const offset =
+        align === "baseline" ? above - (sized.baseline ?? above) : share(align) * (acrossLine - sized[cross])
       placed.push(
         row
           ? { index, sized, x: cursor, y: lineStart + offset, lineAlign: undefined }
           : { index, sized, x: lineStart + offset, y: cursor, lineAlign: align === "baseline" ? undefined : align },
       )
-      cursor += sizeMain(sized) + (empty.has(index) ? 0 : gap + between)
+      cursor += sized[main] + (empty ? 0 : gap + between)
     }
     lineStart += acrossLine + lineGap
   }
@@ -333,6 +259,18 @@ export const flow = (layout: Scene.Row | Scene.Column, space: GroupRoom, childre
     placed,
     inW: row ? mainInside : crossInside,
     inH: row ? crossInside : mainInside,
-    ...groupBaselines(placed, layout.direction),
+    ...baselines(placed, layout.direction),
   }
+}
+
+export const flow = (
+  layout: Flow,
+  { space, items, measurements, fail }: LayoutInput,
+  { warn, contentMain }: { readonly warn: Diagnostics["warn"]; readonly contentMain: boolean },
+): Arrangement => {
+  const axes = axesOf(layout, space)
+  const measuringContent = axes.innerMain === undefined && contentMain
+  checkFlow(layout, items, axes, measuringContent, { warn, fail })
+  const lines = sizeLines(items, axes, measuringContent, space.settle, measurements)
+  return placeLines(lines, layout, axes, space)
 }

@@ -41,13 +41,13 @@ const wordsOf = (runs: ReadonlyArray<Scene.Run>) =>
 export const textLayout = ({
   fonts,
   sizing: { own },
-  diagnostics: { warn },
+  warn,
   paints: { paintIn, glyphsOf },
 }: {
   readonly fonts: Metrics.Fonts
-  readonly sizing: Sizing
-  readonly diagnostics: Diagnostics
-  readonly paints: Paints
+  readonly sizing: Pick<Sizing, "own">
+  readonly warn: Diagnostics["warn"]
+  readonly paints: Pick<Paints, "paintIn" | "glyphsOf">
 }) => {
   const layText = (node: Scene.Text, room: Room, where: Where): Sized => {
     const givenW = own(node, "width", room, where)

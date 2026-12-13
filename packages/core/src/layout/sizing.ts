@@ -86,7 +86,7 @@ export const naturally = (node: BoxNode, natural: { readonly width: number; read
   return { width: natural.width * scale, height: natural.height * scale }
 }
 
-export const sizing = ({ fail, warn }: Diagnostics) => {
+export const sizing = ({ fail, warn }: Pick<Diagnostics, "warn" | "fail">) => {
   /** Its size along one axis before its content: its own, a share, or its room when it fills or the room is tight. */
   const own = (node: BoxNode, axis: Axis, room: Room, where: Where): number | undefined => {
     const extent = node[axis]

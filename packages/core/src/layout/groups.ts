@@ -2,26 +2,31 @@ import { projection } from "../scene/deformation.ts"
 import type * as Scene from "../scene.ts"
 import * as Drawn from "./drawn.ts"
 import { anchorAlong } from "./alignment.ts"
-import { named, round, type Where } from "./diagnostics.ts"
+import { named, round, type Where, type Diagnostics } from "./diagnostics.ts"
 import { effectsOf, radiusOf, type Inside, type Paints } from "./paint.ts"
 import { fills, least, tightRoom, type Room, type Sized, type Sizing } from "./sizing.ts"
-import { groupRoom, type Children } from "./group-room.ts"
+import { groupRoom } from "./group-room.ts"
+import { partition } from "./arrangement.ts"
+import type { Measurements } from "./measurement.ts"
 import { flow } from "./flow.ts"
 import { grid } from "./grid.ts"
 import { overlap } from "./overlap.ts"
 
 export const groupLayout = ({
-  children,
+  measurements,
+  diagnostics,
   sizing: { own, aspectSized },
   paints: { paintIn, strokeIn },
   linkedPath,
 }: {
-  readonly children: Children
-  readonly sizing: Sizing
-  readonly paints: Paints
+  readonly measurements: Measurements
+  readonly diagnostics: Pick<Diagnostics, "warn" | "fail" | "ignoreSpan">
+  readonly sizing: Pick<Sizing, "own" | "aspectSized">
+  readonly paints: Pick<Paints, "paintIn" | "strokeIn">
   readonly linkedPath: (node: Scene.LinkedPath, where: Where) => Drawn.Node
 }) => {
-  const { measure, warn, lay } = children
+  const { measure, lay } = measurements
+  const { warn, fail } = diagnostics
   /**
    * Nodes laid out in a box of their own, `width` by `height`, tight, as a frame's root is: each laid
    * node at its index, and the order they're painted in when their `zIndex` changes it.
@@ -72,14 +77,22 @@ export const groupLayout = ({
     }
     const childAt =
       whereOf ?? ((child: Scene.Node, index: number) => named(here, child, index, `${here.node}${sign}${index}`))
-    const space = groupRoom({ node, room, here, childAt, layout, ownW, ownH, children })
-    const { padX, padY, flowByIndex, attachedChildren } = space
+    const space = groupRoom(node, room, ownW, ownH)
+    const { padX, padY } = space
+    if ((ownW !== undefined && padX > ownW + 1e-6) || (ownH !== undefined && padY > ownH + 1e-6)) {
+      warn(here, "overflow", `its padding is bigger than its box, ${round(ownW ?? 0)} by ${round(ownH ?? 0)}`)
+    }
+    const { items, attachments } = partition(node.children, layout, childAt, diagnostics)
+    const input = { space, items, measurements, fail }
     const { inW, inH, placed, baseline, lastBaseline } =
       layout.direction === "overlap"
-        ? overlap(layout, space, children)
+        ? overlap(layout, input)
         : layout.direction === "grid"
-          ? grid(layout, space, children)
-          : flow(layout, space, children)
+          ? grid(layout, input, { warn, here })
+          : flow(layout, input, {
+              warn,
+              contentMain: measurements.measuredByContent(node, layout.direction === "row" ? "width" : "height"),
+            })
     // What its content takes is held to its room, as Flutter's and Compose's are: more is overflow.
     const width = ownW ?? Math.min(inW + padX, room.width ?? Number.POSITIVE_INFINITY)
     const height = ownH ?? Math.min(inH + padY, room.height ?? Number.POSITIVE_INFINITY)
@@ -107,9 +120,9 @@ export const groupLayout = ({
           x + child.width > width + 0.5 ? "right" : undefined,
           y + child.height > height + 0.5 ? "bottom" : undefined,
         ].filter((side) => side !== undefined)
-        const kid = flowByIndex.get(index)
+        const kid = node.children[index]
         // A child pinned with `at` is where its author put it: only what the layout placed is its to answer for.
-        if (past.length > 0 && kid !== undefined && kid.at === undefined) {
+        if (past.length > 0 && kid !== undefined && kid._tag !== "LinkedPath" && kid.at === undefined) {
           warn(
             childAt(kid, index),
             "overflow",
@@ -120,8 +133,7 @@ export const groupLayout = ({
       }
     }
     // References use the finished group's room, without contributing to its size.
-    for (const { child, index } of attachedChildren) {
-      const where = childAt(child, index)
+    for (const { child, index, where } of attachments) {
       let sized: Sized
       if (child._tag === "LinkedPath") {
         sized = { width: 0, height: 0, emit: () => linkedPath(child, where) }

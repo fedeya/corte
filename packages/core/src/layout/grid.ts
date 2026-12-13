@@ -1,7 +1,9 @@
 import type * as Scene from "../scene.ts"
 import { alignOf, positioned, share } from "./alignment.ts"
 import { fills, type BoxNode } from "./sizing.ts"
-import { gaps, sum, waterLevel, type Arrangement, type Children, type GroupRoom, type Placed } from "./group-room.ts"
+import { gaps, sum, waterLevel } from "./distribution.ts"
+import type { Arrangement, LayoutInput, Placed } from "./arrangement.ts"
+import type { Diagnostics, Where } from "./diagnostics.ts"
 
 /** The first place after the cursor where all the columns of a cell are free. */
 const nextCell = (
@@ -40,11 +42,13 @@ const trackTotals = (sizes: ReadonlyArray<number>) => {
   return totals
 }
 
-export const grid = (layout: Scene.Grid, space: GroupRoom, children: Children): Arrangement => {
-  const { lay, measure, fail, warn, byContent } = children
-  const { here, pad, padX, padY, innerW, innerH, maxW, childAt, settle, flowingChildren, roomOf, ignoreGrow } = space
+export const grid = (
+  layout: Scene.Grid,
+  { space, items, measurements: { lay, measure, byContent }, fail }: LayoutInput,
+  { warn, here }: { readonly warn: Diagnostics["warn"]; readonly here: Where },
+): Arrangement => {
+  const { pad, innerW, innerH, maxW, settle, roomOf } = space
   const placed: Array<Placed> = []
-  for (const { child, index } of flowingChildren) ignoreGrow(child, index)
   const { x: gapX, y: gapY } = gaps(layout.gap)
   const across = innerW ?? maxW
   if (across === undefined) {
@@ -66,10 +70,10 @@ export const grid = (layout: Scene.Grid, space: GroupRoom, children: Children): 
     typeof columns === "number" || "min" in columns ? Array.from({ length: count }, () => "fill" as const) : columns
   const occupiedUntil: Array<number> = []
   let cursor = { row: 0, column: 0 }
-  const cells = flowingChildren.map(({ child, index }) => {
+  const cells = items.map(({ child, index, where }) => {
     if (positioned(child)) {
       warn(
-        childAt(child, index),
+        where,
         "ignored",
         "a grid places its cells, so this one's at and anchor have no say: remove them, or put it in a group whose children overlap, the default",
       )
@@ -77,7 +81,7 @@ export const grid = (layout: Scene.Grid, space: GroupRoom, children: Children): 
     const requested = child.span?.columns ?? 1
     if (requested > count) {
       fail(
-        childAt(child, index),
+        where,
         "GridSpanTooWide",
         `its span takes ${requested} columns and its grid has ${count}: reduce its span or give the grid more columns`,
       )
@@ -87,18 +91,18 @@ export const grid = (layout: Scene.Grid, space: GroupRoom, children: Children): 
     const { column, row } = nextCell(cursor, occupiedUntil, count, columns)
     for (let c = column; c < column + columns; c++) occupiedUntil[c] = row + rows
     cursor = { row, column: column + columns }
-    return { child, index, column, row, columns, rows }
+    return { child, index, where, column, row, columns, rows }
   })
   // An auto track takes its content. Spanning cells share any unmet width among their auto
   // tracks, shortest spans first. A span crossing a fill track gets that track's flexible room.
   const wants = spec.map(() => 0)
   if (spec.includes("auto")) {
-    for (const { child, index, column, columns } of [...cells].sort((a, b) => a.columns - b.columns)) {
+    for (const { child, where, column, columns } of [...cells].sort((a, b) => a.columns - b.columns)) {
       const tracks = spec.slice(column, column + columns)
       const auto = tracks.flatMap((track, i) => (track === "auto" ? [column + i] : []))
       if (auto.length === 0 || tracks.includes("fill")) continue
       const width = measure(() =>
-        lay(byContent(child, ["width", "height"]), roomOf(undefined, false, undefined, false), childAt(child, index)),
+        lay(byContent(child, ["width", "height"]), roomOf(undefined, false, undefined, false), where),
       ).width
       const held = sum(tracks.map((track, i) => (typeof track === "number" ? track : (wants[column + i] ?? 0))))
       const extra = Math.max(0, width - held - gapX * (columns - 1)) / auto.length
@@ -143,13 +147,13 @@ export const grid = (layout: Scene.Grid, space: GroupRoom, children: Children): 
   const sections = edges.slice(1).map((end, i) => ({ rows: end - (edges[i] ?? 0), height: evenRow }))
   if (innerH === undefined) {
     for (const cell of [...cells].sort((a, b) => a.rows - b.rows)) {
-      const { child, index, row, rows } = cell
+      const { child, where, row, rows } = cell
       const covered = sections.slice(edgeIndex.get(row), edgeIndex.get(row + rows))
       const height = measure(() =>
         lay(
           byContent(child, ["height"]),
           roomOf(widthOf(cell), alignIn(child).x === undefined, undefined, false),
-          childAt(child, index),
+          where,
         ),
       ).height
       const held = sum(covered.map((section) => section.height * section.rows))
@@ -158,12 +162,12 @@ export const grid = (layout: Scene.Grid, space: GroupRoom, children: Children): 
     }
     // Its least may make it taller than its rows, so they share the rest.
     const content = sum(sections.map(({ rows, height }) => height * rows)) + gapHeight
-    const extra = settle("height", undefined, content, padY) - content
+    const extra = settle("height", content) - content
     if (extra > 1e-6) for (const section of sections) section.height += extra / rowCount
   }
   const heightBefore = trackTotals(sections.map(({ rows, height }) => height * rows))
   for (const cell of cells) {
-    const { child, index, row, rows, column } = cell
+    const { child, index, where, row, rows, column } = cell
     const previousHeight = heightBefore[edgeIndex.get(row) ?? 0] ?? 0
     const x = (widthBefore[column] ?? 0) + gapX * column
     const y = previousHeight + gapY * row
@@ -173,7 +177,7 @@ export const grid = (layout: Scene.Grid, space: GroupRoom, children: Children): 
     const sized = lay(
       child,
       roomOf(width, align.x === undefined, height, align.y === undefined || fills(child, "height")),
-      childAt(child, index),
+      where,
     )
     placed.push({
       index,
@@ -183,7 +187,7 @@ export const grid = (layout: Scene.Grid, space: GroupRoom, children: Children): 
       y: pad.top + y + share(align.y) * (height - sized.height),
     })
   }
-  const inW = settle("width", innerW, (widthBefore.at(-1) ?? 0) + gapX * (count - 1), padX)
-  const inH = settle("height", innerH, (heightBefore.at(-1) ?? 0) + gapHeight, padY)
+  const inW = settle("width", (widthBefore.at(-1) ?? 0) + gapX * (count - 1))
+  const inH = settle("height", (heightBefore.at(-1) ?? 0) + gapHeight)
   return { placed, inW, inH }
 }
