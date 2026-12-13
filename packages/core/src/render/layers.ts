@@ -345,8 +345,6 @@ export interface NativeSpace {
   }>
 }
 
-export type { NativeFilter } from "../pixels/filters.ts"
-
 /**
  * How layers are resolved: `frame` draws or writes a frame whose own layers are resolved, and
  * `layer` and `pixels` make the href of a layer's picture and of a pixels node's from what it gave.

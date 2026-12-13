@@ -3,11 +3,13 @@ import type { Task } from "./tasks.ts"
 
 // Compiler errors point at symptoms. Keep the location and message for manual root-cause review.
 export const category = (code: number, message: string) => {
+  if (message.includes("this view's requirements are unknown")) return "view inference"
   if (code === 2339 && message.includes("Property 'reads'")) return "dependency"
   if ([2339, 2551, 2305, 2724].includes(code)) return "unknown member"
   if ([2353, 2561].includes(code)) return "unknown option"
   if (code === 2307 || /required.*(service|provider)|TimeProvider|SizeProvider/i.test(message)) return "dependency"
-  if (/Duration|Span|FrameCount|ShotLength/.test(message)) return "unit"
+  // The text builder is Span<Msg, R> (Span$1<Msg, R> in bundled declarations).
+  if (/Duration|Span(?!(?:\$\d+)?<)|FrameCount|ShotLength/.test(message)) return "unit"
   if ([2314, 2344, 2558].includes(code)) return "generic"
   return "other"
 }

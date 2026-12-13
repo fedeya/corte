@@ -1,5 +1,6 @@
 import * as Result from "effect/Result"
 import type { SampledClip } from "../space/animation.ts"
+import { cameraFor, lampsFor, type Lamp } from "../space/scene-objects.ts"
 import { pose } from "../space/pose.ts"
 import type { Models } from "../space/resources.ts"
 import * as Sheet from "./sheet.ts"
@@ -16,7 +17,7 @@ import * as Metrics from "../text/metrics.ts"
 import type * as Drawn from "./drawn.ts"
 import * as Geometry from "./geometry.ts"
 import * as Layout from "./layout.ts"
-import { inspectLines, layoutText } from "./text-lines.ts"
+import { inspectLines, layoutText, runMatrix } from "./text-lines.ts"
 
 export type { Affine, Bounds } from "./geometry.ts"
 
@@ -81,6 +82,18 @@ const spatialContents = (node: Scene.Node | undefined, models: Models | undefine
   const animations: Array<AnimationSummary> = []
   const morphs: Array<MorphSummary> = []
   const poseIssues: Array<Space.InvalidPartError> = []
+  let importedCamera: (Space.Camera & { readonly name: string }) | undefined
+  let importedLights: ReadonlyArray<Lamp> | undefined
+  if (models && world.camera.mesh !== undefined) {
+    const camera = cameraFor(world.camera, models, "")
+    if (Result.isFailure(camera)) poseIssues.push(camera.failure)
+    else importedCamera = { name: world.camera.node, ...camera.success }
+  }
+  if (models && world.importedLights?.length) {
+    const lights = lampsFor(world, models, "")
+    if (Result.isFailure(lights)) poseIssues.push(lights.failure)
+    else importedLights = lights.success
+  }
   const visit = (things: Space.World["things"], path: string, parent: number) => {
     things.forEach((thing, index) => {
       const at = `${path}[${index}]`
@@ -147,6 +160,8 @@ const spatialContents = (node: Scene.Node | undefined, models: Models | undefine
     ...(shapes.length === 0 ? {} : { shapes }),
     ...(animations.length === 0 ? {} : { animations }),
     ...(morphs.length === 0 ? {} : { morphs }),
+    ...(importedCamera === undefined ? {} : { importedCamera }),
+    ...(importedLights === undefined ? {} : { importedLights }),
     ...(poseIssues.length === 0 ? {} : { poseIssues }),
     ...(drawings.length === 0 ? {} : { drawings }),
   }
@@ -189,7 +204,11 @@ export type InspectedNode = {
   readonly animations?: ReadonlyArray<AnimationSummary>
   /** Imported nodes and their effective morph weights in the first shutter sample of a prepared film. */
   readonly morphs?: ReadonlyArray<MorphSummary>
-  /** Invalid clip, node or morph references when inspecting a prepared film. */
+  /** Active imported lens in world coordinates at the first shutter sample. */
+  readonly importedCamera?: Space.Camera & { readonly name: string }
+  /** Imported lamps in world coordinates, after node visibility and instance modulation. */
+  readonly importedLights?: ReadonlyArray<Lamp>
+  /** Invalid clip, node, camera, light or morph references when inspecting a prepared film. */
   readonly poseIssues?: ReadonlyArray<Space.InvalidPartError>
   /** Paint and stroke geometry before layout, with the same profile and range drawing reads. */
   readonly fill?: Scene.Paint
@@ -331,7 +350,42 @@ const spread = (box: Geometry.Bounds, filters: ReadonlyArray<Filter>): Geometry.
 export const layout = (scene: Scene.Frame, fonts: Metrics.Fonts, sizes: Layout.Sizes): ReadonlyArray<InspectedNode> =>
   nodes(Layout.lay(scene, fonts, sizes), fonts)
 
-export const nodes = (laid: Layout.Laid, fonts: Metrics.Fonts, models?: Models): ReadonlyArray<InspectedNode> => {
+/** Keep the line box for counters, the unclipped lettering for motion and the clipped lettering for edges. */
+export interface Lettering {
+  readonly text: string
+  readonly layout: Geometry.Bounds
+  readonly whole: Geometry.Bounds
+  readonly shown: Geometry.Bounds
+}
+
+const lettering = (
+  node: Drawn.Text,
+  shaped: ReturnType<typeof inspectLines>,
+  outside: Geometry.Affine,
+  seen: Geometry.Bounds | undefined,
+) => {
+  const pieces = shaped.flatMap(({ pieces, x, y }) =>
+    pieces.flatMap(({ piece, ink }) => {
+      if (piece.run.opacity === 0) return []
+      const matrix = runMatrix(piece.run, piece.span)
+      const map = matrix === undefined ? outside : Geometry.compose(outside, Geometry.transformAffine({ matrix }))
+      if (Geometry.invert(map) === undefined) return []
+      const stroked = Geometry.grow(Geometry.shift(ink, x, y), (node.stroke?.width ?? 0) / 2)
+      const whole = Geometry.through(stroked, map)
+      return [{ whole, shown: seen === undefined ? whole : Geometry.meet(whole, seen) }]
+    }),
+  )
+  const whole = Geometry.union(pieces.map(({ whole }) => whole))
+  const shown = Geometry.union(pieces.map(({ shown }) => shown))
+  return whole === undefined || shown === undefined ? undefined : { whole, shown }
+}
+
+export const nodes = (
+  laid: Layout.Laid,
+  fonts: Metrics.Fonts,
+  models?: Models,
+  onLetters?: (path: string, letters: Lettering) => void,
+): ReadonlyArray<InspectedNode> => {
   const found: Array<InspectedNode> = []
   const shows = new Map<string, Geometry.Bounds>()
   const holds = new Map<string, Geometry.Bounds>()
@@ -488,6 +542,10 @@ export const nodes = (laid: Layout.Laid, fonts: Metrics.Fonts, models?: Models):
       const lines = seen === undefined ? own : Geometry.meet(own, seen)
       const shaped = inspectLines(node, fonts, layout)
       const missing = missingGlyphs(shaped.map(({ missing }) => missing).join(""))
+      if (onLetters !== undefined) {
+        const letters = lettering(node, shaped, outside, seen)
+        if (letters !== undefined) onLetters(path, { text: node.text, layout: own, ...letters })
+      }
       const fontless = node.family === undefined && fonts.defaultFamily === undefined && node.fontSize > 0
       const { maxWidth } = node
       const text = {

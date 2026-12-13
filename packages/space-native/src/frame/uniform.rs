@@ -32,7 +32,8 @@ pub(super) fn lamps(world: &World) -> Vec<LampUniform> {
                 range: lamp.range,
                 cos_inner: lamp.cos_inner,
                 layer,
-                ..Zeroable::zeroed()
+                directional: flag(lamp.directional),
+                photometric: flag(lamp.photometric),
             }
         })
         .collect()

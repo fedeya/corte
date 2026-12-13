@@ -110,6 +110,19 @@ const Field = Space.view({
         .nodes(take === "open" ? { Lid: { rotation: [0, 80, 0] } } : { Base: { visible: false } })
     }
     choose("open")
+    const studio = h.scene(Space.file("studio.glb")).material({ color: "white" }).pose({ animation: clips.close })
+    h.world.camera(studio.camera("Cab")).children(studio, studio.lights(["Headlamp"]))
+    // @ts-expect-error A camera selection goes on the world.
+    h.group(studio.camera("Cab"))
+    // @ts-expect-error Light filters take a list, including an empty one for darkness.
+    studio.lights("Headlamp")
+    // @ts-expect-error Camera queries check the same pose edits.
+    Space.nodeCamera(cow, "Cab", wrongNode)
+    // @ts-expect-error A captured selection names a registered model.
+    const missingCamera: Space.World<"car">["camera"] = { mesh: "bike", node: "Cab", placements: [] }
+    // @ts-expect-error Choose one named camera or an explicit lens.
+    const ambiguous: Space.World["camera"] = { ...camera, mesh: "car", node: "Cab", placements: [] }
+    void [missingCamera, ambiguous]
     // @ts-expect-error Choose a mesh before placing it.
     h.mesh()
     // @ts-expect-error A mesh takes exactly one model.

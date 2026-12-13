@@ -11,6 +11,7 @@ import * as Schema from "effect/Schema"
 import { MeshUnreadableError, SpaceError } from "./space/errors.ts"
 import type * as Spatial from "./effect-ui/space.ts"
 import * as M from "./space/math.ts"
+import * as Objects from "./space/scene-objects.ts"
 import * as Posing from "./space/pose.ts"
 import { materialOver, runsOf, surfaceOf } from "./space/surfaces.ts"
 import { Color as Tint, Opaque as Color } from "./scene/color.ts"
@@ -154,6 +155,14 @@ export type Vec3 = readonly [number, number, number]
 export interface ModelNode {
   readonly name: string
   readonly parent: number
+  /** Lens on this node. The node looks down local −Z with +Y up. */
+  readonly camera?: Camera["projection"]
+  /** Linear RGB and intensity in lux for a sun, candela for bulbs. Cone half-angles are degrees. */
+  readonly light?: { readonly color: Vec3; readonly intensity: number } & (
+    | { readonly kind: "directional" }
+    | { readonly kind: "point"; readonly range?: number }
+    | { readonly kind: "spot"; readonly range?: number; readonly inner: number; readonly outer: number }
+  )
   /** Target keys in file order and their weights at rest, taking node defaults before mesh defaults. */
   readonly morphs?: ReadonlyArray<{ readonly name: string; readonly weight: number }>
   readonly translation: Vec3
@@ -523,23 +532,43 @@ export type Shape = typeof Shape.Type
 /**
  * Where the camera is, what it looks at, and how it projects: `orthographic`, showing `height`
  * world units from the bottom of the picture to the top, so far things are as big as near ones,
- * or `perspective`, with a vertical field of view of `fov` degrees.
+ * or `perspective`, with a vertical field of view of `fov` degrees. An optional `aspect` keeps
+ * the whole authored frame visible, extending the view on the extra axis. `near` and `far`
+ * clip by distance along the view direction.
  *
  * @category worlds
  */
 export const Camera = Schema.Struct({
+  mesh: Schema.optionalKey(Schema.Never),
+  node: Schema.optionalKey(Schema.Never),
   position: Vector,
   /** What it looks at: the origin by default. */
   target: Schema.optionalKey(Vector),
   /** Which way is up in the picture: +y by default. */
   up: Schema.optionalKey(Vector),
   projection: Schema.Union([
-    Schema.Struct({ kind: Schema.Literal("orthographic"), height: Positive }),
+    Schema.Struct({
+      kind: Schema.Literal("orthographic"),
+      height: Positive,
+      aspect: Schema.optionalKey(Positive),
+      near: Schema.optionalKey(NonNegative),
+      far: Schema.optionalKey(Positive),
+    }),
     Schema.Struct({
       kind: Schema.Literal("perspective"),
-      fov: Schema.Finite.check(Schema.isBetween({ minimum: 1, maximum: 179 })),
+      fov: Positive.check(Schema.isLessThan(180)),
+      aspect: Schema.optionalKey(Positive),
+      near: Schema.optionalKey(Positive),
+      far: Schema.optionalKey(Positive),
     }),
-  ]),
+  ]).check(
+    Schema.makeFilter(
+      (p) =>
+        p.far === undefined ||
+        p.far > (p.near ?? (p.kind === "perspective" ? M.near : 0)) ||
+        "A camera's far plane must be beyond its near plane",
+    ),
+  ),
   /**
    * Depth of field: what's `distance` in front of the camera is sharp, the target's distance by
    * default, and the rest blurs the farther it is from there. `blur` is how wide the blur of
@@ -556,7 +585,8 @@ export type Camera = typeof Camera.Type
 /**
  * Light from one direction, the way the sun's comes, plus `ambient` light from everywhere: from
  * the `sky` above and the `ground` below, which can each be colored. A world without one has a
- * white sun from the upper left, in front, unless its sky is a panorama, which lights it alone.
+ * white sun from the upper left, in front, unless it uses a panorama or imported lights.
+ * Importing lights, even an empty selection, replaces both default sun and ambient light.
  *
  * @category worlds
  */
@@ -1065,14 +1095,32 @@ export type Sky<Panoramas extends string | Texture | Assets.ImageFile | Panorama
   | typeof GradientSky.Type
   | (Omit<typeof PanoramaSky.Type, "panorama"> & { readonly panorama: Panoramas })
 
+const CameraNode = Schema.Struct({
+  projection: Schema.optionalKey(Schema.Never),
+  position: Schema.optionalKey(Schema.Never),
+  mesh: Schema.NonEmptyString,
+  node: Schema.NonEmptyString,
+  placements: Schema.Array(Schema.Struct(placed)),
+  ...Pose.fields,
+})
+const LampNodes = Schema.Struct({
+  mesh: Schema.NonEmptyString,
+  names: Schema.optionalKey(Schema.Array(Schema.NonEmptyString)),
+  groups: Schema.Array(Schema.Struct({ ...placed, placements: Schema.optionalKey(Schema.Array(Instance)) })),
+  ...Pose.fields,
+})
+
 /**
- * What a 3D source draws each frame.
+ * What a 3D source draws each frame. A captured camera or light selection holds a model key,
+ * the sampled pose and its enclosing placements, so each shutter sample can stand alone.
  *
  * @category worlds
  */
 export const World = Schema.Struct({
-  camera: Camera,
-  light: Schema.optionalKey(Light),
+  camera: Schema.Union([Camera, CameraNode]),
+  importedLights: Schema.optionalKey(Schema.Array(LampNodes)),
+  /** Set false to omit the default sun and ambient light even without an imported rig. */
+  light: Schema.optionalKey(Schema.Union([Light, Schema.Literal(false)])),
   things: Schema.Array(Schema.Union([Thing, Group])),
   /** Paints what no thing covers, where no sky is drawn; clear by default. */
   background: Schema.optionalKey(Color),
@@ -1162,7 +1210,7 @@ export const World = Schema.Struct({
   Schema.makeFilter(
     ({ sky, light }) =>
       sky?.kind !== "panorama" ||
-      light === undefined ||
+      !light ||
       (light.ambient === undefined && light.sky === undefined && light.ground === undefined) ||
       "A panorama sky lights the world from everywhere itself, so a light's `ambient`, `sky` and `ground` would do nothing: take them off the light, and set the sky's `strength` instead",
   ),
@@ -1172,8 +1220,13 @@ export const World = Schema.Struct({
  */
 export type World<Names extends string = string, Panoramas extends string = never> = Omit<
   typeof World.Type,
-  "things" | "sky"
-> & { readonly things: ReadonlyArray<Thing<Names> | Group<Names>>; readonly sky?: Sky<Panoramas> }
+  "things" | "sky" | "camera" | "importedLights"
+> & {
+  readonly things: ReadonlyArray<Thing<Names> | Group<Names>>
+  readonly sky?: Sky<Panoramas>
+  readonly camera: Camera | (typeof CameraNode.Type & { readonly mesh: Names })
+  readonly importedLights?: ReadonlyArray<typeof LampNodes.Type & { readonly mesh: Names }>
+}
 
 /**
  * A world seen at several moments, averaged into one picture: what moves blurs along its path.
@@ -1251,6 +1304,15 @@ export const placement = (placements: ReadonlyArray<Placement>): ((point: Vec3) 
  */
 export const nodePlacement = Posing.nodePlacement
 
+/**
+ * The camera on a named glTF node, ready for `Space.project`. Pass the same pose as the
+ * model and its placements from the outermost group to the model itself. An unknown
+ * camera fails with the camera nodes available in this scene.
+ *
+ * @category projection
+ */
+export const nodeCamera = Objects.nodeCamera
+
 // Turns from directions, in a group's own axes: what a thing's `rotation` takes to stand along a
 // line or span two points, so nobody guesses at degrees. To face a point, a thing has `target`.
 
@@ -1326,7 +1388,7 @@ export const between = (a: Vec3, b: Vec3, width: number): Span => {
 /**
  * Where a point of the world lands in a box the world is drawn in: its x and y in the box's own
  * coordinates, and its depth, the distance in front of the camera. Nothing for a point behind a
- * perspective camera. Labels, captions and 2D shapes follow 3D things with it.
+ * perspective camera or outside the clipping planes. Labels, captions and 2D shapes follow 3D things with it.
  *
  * @category projection
  */
@@ -1335,16 +1397,22 @@ export const project = (
   box: { readonly x: number; readonly y: number; readonly width: number; readonly height: number },
   point: readonly [number, number, number],
 ): { readonly x: number; readonly y: number; readonly depth: number } | undefined => {
-  const view = M.viewOf(camera)
+  const view = M.viewOf(camera, box.width / box.height)
   const relative = M.subtract(point, view.eye)
   const [vx, vy, vz] = [M.dot(relative, view.right), M.dot(relative, view.up), M.dot(relative, view.forward)]
-  if (view.perspective && vz <= 1e-6) return undefined
+  if (view.perspective && vz <= 0) return undefined
+  if (
+    vz < (camera.projection.near ?? (view.perspective ? M.near : -Infinity)) ||
+    vz > (camera.projection.far ?? Infinity)
+  ) {
+    return undefined
+  }
   const factor = view.perspective ? (view.scale * box.height) / vz : view.scale * box.height
   return { x: box.x + box.width / 2 + vx * factor, y: box.y + box.height / 2 - vy * factor, depth: vz }
 }
 
 /** Lighting, sky and camera effects supplied to a world. Pass a file or pixels for a panorama. @category worlds */
-export type Environment = Omit<World, "camera" | "things" | "lights" | "sky"> & {
+export type Environment = Omit<World, "camera" | "things" | "lights" | "importedLights" | "sky"> & {
   readonly sky?: Sky<Texture | Assets.ImageFile | Panorama>
 }
 

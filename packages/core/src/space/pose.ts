@@ -36,6 +36,7 @@ export interface Posed {
   readonly weights: ReadonlyArray<number>
   readonly matrix: ReadonlyMat4
   readonly deformationAxes?: ReadonlyMat4
+  readonly orientation?: quat
   readonly visible: boolean
 }
 
@@ -63,6 +64,7 @@ export const pose = (
   if (Result.isFailure(playback)) return Result.fail(playback.failure)
   const { moved, animations } = playback.success
   const posed: Array<Posed> = []
+  const oriented = nodes.some((node) => node.camera || node.light)
   for (const [index, node] of nodes.entries()) {
     const edit = edits !== undefined && Object.hasOwn(edits, node.name) ? edits[node.name] : undefined
     const current = moved[index]
@@ -105,6 +107,10 @@ export const pose = (
     }
     posed.push({
       weights,
+      // A glTF lens or light inherits turns, independent of the scale used to place its pivot.
+      ...(oriented
+        ? { orientation: parent?.orientation ? quat.multiply(quat.create(), parent.orientation, rotation) : rotation }
+        : {}),
       ...(deformationAxes === undefined ? {} : { deformationAxes }),
       matrix: parent === undefined ? local : mat4.multiply(mat4.create(), parent.matrix, local),
       visible: parent?.visible !== false && edit?.visible !== false,

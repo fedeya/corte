@@ -38,7 +38,7 @@ const timeline: Cards.Timeline = {
       ],
     },
   ],
-  silences: [{ startFrame: 120, endFrame: 150, label: "1.00s" }],
+  dialogueGaps: [{ startFrame: 120, endFrame: 150, label: "1.00s" }],
   nests: ["phone"],
   warnings: [{ frame: 12, message: "Two sounds start on the same frame" }],
 }
@@ -81,6 +81,7 @@ const checked: Cards.Check = {
 const framedAsJpeg: Cards.Frame = {
   _tag: "Frame",
   animations: ["r.things[0] · Arm · Wave at 0.5s · weight 1 · 2 matching tracks"],
+  studio: ["r · camera Main · perspective · [0, 1, 2]"],
   morphs: ["r.things[0] · Face · Smile 0.75 · Blink 0"],
   file: "Film.ts",
   picture: { png, width: 64, height: 36 },
@@ -338,7 +339,7 @@ describe("a command's card", () => {
         "music",
         "effects",
         "phone",
-        "silences",
+        "dialogue gaps",
         "1.00s",
       ]) {
         expect(text).toContain(word)

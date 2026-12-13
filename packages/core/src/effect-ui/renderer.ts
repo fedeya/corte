@@ -258,9 +258,10 @@ const sceneNode = Effect.fnUntraced(function* (
   opening: ReadonlyArray<string>,
   placedSlots: PlacedSlots,
   slots?: Readonly<Record<string, Scene.Group>>,
+  inRow: boolean = false,
 ): Effect.fn.Return<unknown, SceneTreeError> {
   const at = drawnIn(node, view)
-  const built = yield* sceneNodeOf(node, at, drawers, starts, placedSlots, slots).pipe(
+  const built = yield* sceneNodeOf(node, at, drawers, starts, placedSlots, slots, inRow).pipe(
     // What's wrong where it's drawn is the innermost view's: a view inside it named it already.
     Effect.mapError((error) => {
       const { reason } = error
@@ -365,18 +366,6 @@ const decodeExposures = Schema.decodeUnknownEffect(Space.Exposures)
 // The world carries its lamps in world coordinates. Only walk a placement path for
 // a lamp: geometry stays as one subtree with its copies all the way to the GPU adapter.
 type SpatialGroup = Omit<Space.Group, "things">
-const eachLamp = (
-  groups: ReadonlyArray<SpatialGroup>,
-  draw: (matrix: Spatial.Affine, paint: Spatial.Modulation) => void,
-) => {
-  const visit = (index: number, matrix: Spatial.Affine, paint: Spatial.Modulation): void => {
-    const group = groups[index]
-    if (group === undefined) return draw(matrix, paint)
-    Spatial.visitGroup(group, matrix, paint, (next, modulation) => visit(index + 1, next, modulation))
-  }
-  visit(0, Spatial.identity, Spatial.unchanged)
-}
-
 type ElementNode = Extract<VisibleNode, { readonly _tag: "Element" }>
 type Role = "texture" | "normalMap"
 
@@ -515,11 +504,17 @@ const painted = Effect.fnUntraced(function* (refs: References, value: unknown, h
   }
   return { ...value, ...names }
 })
+const selectedModel = (model: Readonly<Record<string, unknown>>, refs: References) => ({
+  mesh: refs.ref(model["mesh"], "mesh"),
+  ...("animation" in model ? { animation: model["animation"] } : {}),
+  ...("nodes" in model ? { nodes: model["nodes"] } : {}),
+})
 const spatialParts = Effect.fnUntraced(function* (
   nodes: ReadonlyArray<Renderer.ServerNode>,
   parent: string,
   placements: ReadonlyArray<SpatialGroup>,
   lights: Array<Light>,
+  importedLights: Array<unknown>,
   refs: References,
 ): Effect.fn.Return<Array<SpatialPart>, SceneTreeError> {
   const things: Array<SpatialPart> = []
@@ -557,7 +552,10 @@ const spatialParts = Effect.fnUntraced(function* (
           const variants = []
           for (const { name, children, at } of templates) {
             const group = { ...placement, placements: byName.get(name) ?? [] }
-            variants.push({ name, things: yield* spatialParts(children, at, [...placements, group], lights, refs) })
+            variants.push({
+              name,
+              things: yield* spatialParts(children, at, [...placements, group], lights, importedLights, refs),
+            })
           }
           things.push({ ...placement, placements: rows, variants })
         } else {
@@ -565,7 +563,7 @@ const spatialParts = Effect.fnUntraced(function* (
             node.tag === "instances"
               ? { ...placement, placements: yield* decodeCopies(props["placements"]).pipe(Effect.mapError(invalid)) }
               : placement
-          const nested = yield* spatialParts(node.children, here, [...placements, group], lights, refs)
+          const nested = yield* spatialParts(node.children, here, [...placements, group], lights, importedLights, refs)
           things.push({ ...group, things: nested })
         }
         break
@@ -618,6 +616,15 @@ const spatialParts = Effect.fnUntraced(function* (
         things.push(Option.isSome(mesh) ? mesh.value : yield* decodeMesh(value).pipe(Effect.mapError(invalid)))
         break
       }
+      case "space-lights": {
+        const model = Predicate.isObject(props["model"]) ? props["model"] : {}
+        importedLights.push({
+          ...selectedModel(model, refs),
+          groups: [...placements, model],
+          ...(props["names"] === undefined ? {} : { names: props["names"] }),
+        })
+        break
+      }
       case "space-point":
       case "space-spot": {
         const lamp =
@@ -633,7 +640,7 @@ const spatialParts = Effect.fnUntraced(function* (
           return yield* treeError("The lights exceed the GPU buffer. Reduce the number of lamp placements", here)
         }
         let coincident = false
-        eachLamp(placements, (matrix, paint) => {
+        Spatial.eachLamp(placements, (matrix, paint) => {
           const position = Spatial.point(matrix, lamp.position)
           const adjusted = {
             ...lamp,
@@ -669,14 +676,22 @@ const spatialWorld = Effect.fnUntraced(function* (node: VisibleNode, view: strin
     return yield* treeError("h.space takes a world with a camera", view)
   }
   const lights: Array<Light> = []
+  const importedLights: Array<unknown> = []
   const at = drawnIn(node, view)
-  const things = yield* spatialParts(node.children, at, [], lights, refs)
+  const things = yield* spatialParts(node.children, at, [], lights, importedLights, refs)
+  const selected = Predicate.isObject(node.props["camera"]) ? node.props["camera"] : {}
+  const model = Predicate.isObject(selected["model"]) ? selected["model"] : {}
+  const camera =
+    "model" in selected
+      ? { ...selectedModel(model, refs), node: selected["node"], placements: selected["placements"] }
+      : selected
   const environment = fieldsOf(node.props["environment"])
   const sky = "sky" in environment ? fieldsOf(environment.sky) : {}
   return {
     ...environment,
     ...("panorama" in sky ? { sky: { ...sky, panorama: refs.ref(sky.panorama, "panorama") } } : {}),
-    camera: node.props["camera"],
+    camera,
+    ...(importedLights.length ? { importedLights } : {}),
     things,
     lights,
   }
@@ -754,7 +769,8 @@ const sceneNodeOf = Effect.fnUntraced(function* (
   drawers: Drawers,
   starts: Starts,
   placedSlots: PlacedSlots,
-  slots?: Readonly<Record<string, Scene.Group>>,
+  slots: Readonly<Record<string, Scene.Group>> | undefined,
+  inRow: boolean,
 ): Effect.fn.Return<unknown, SceneTreeError> {
   if (node._tag === "Text") return yield* treeError("Text belongs inside a video label")
   // Video elements draw what their methods set, such as `geometry` and `style`; HTML attributes would be lost.
@@ -775,6 +791,9 @@ const sceneNodeOf = Effect.fnUntraced(function* (
       if (typeof node.props["deformationError"] === "string") {
         return yield* treeError(node.props["deformationError"], view)
       }
+      const fields = fieldsOf(node.props["paint"])
+      const layout = Predicate.hasProperty(fields, "layout") ? fields.layout : undefined
+      const row = Predicate.hasProperty(layout, "direction") && layout.direction === "row"
       const masks: Array<unknown> = []
       const children: Array<unknown> = []
       for (const [child, at, opening] of visible(node.children, view)) {
@@ -782,9 +801,8 @@ const sceneNodeOf = Effect.fnUntraced(function* (
           for (const [shape, inMask, inside] of visible(child.children, drawnIn(child, at))) {
             masks.push(yield* sceneNode(shape, inMask, drawers, starts, inside, placedSlots, slots))
           }
-        } else children.push(yield* sceneNode(child, at, drawers, starts, opening, placedSlots, slots))
+        } else children.push(yield* sceneNode(child, at, drawers, starts, opening, placedSlots, slots, row))
       }
-      const fields = fieldsOf(node.props["paint"])
       if (node.tag === "camera") {
         const framing = node.props["framing"]
         if (typeof framing === "string") return yield* treeError(framing, view)
@@ -973,15 +991,9 @@ const sceneNodeOf = Effect.fnUntraced(function* (
         const split = splitRuns(laid.runs ?? [{ text: laid.text }], runs.length > 0 ? runs : [{ text: laid.text }])
         if (laid.cut !== undefined) {
           // Cut where the layout cut it, its "…" in the style of the letter before.
-          const kept = keptRuns(split, laid.cut)
-          return { ...fields, _tag: "Text", text: `${laid.text.slice(0, laid.cut)}…`, runs: kept }
+          return laidLabel(inRow, fields, `${laid.text.slice(0, laid.cut)}…`, keptRuns(split, laid.cut))
         }
-        return {
-          ...fields,
-          _tag: "Text",
-          text: laid.text,
-          ...(laid.runs !== undefined || styled ? { runs: split } : {}),
-        }
+        return laidLabel(inRow, fields, laid.text, laid.runs !== undefined || styled ? split : undefined)
       }
       const text = runs.map((run) => run.text).join("")
       if (Predicate.hasProperty(fields, "path") && fields.path !== undefined) {
@@ -1023,6 +1035,20 @@ const viewName = DrawnBy.viewName
 const spanPaint = new Set(["fill", "opacity", "translate", "transform", "blur", "id"])
 
 type TextRun = Record<string, unknown> & { readonly text: string }
+
+// Only a row overrides a growing label's width. Give its share to a group so the paragraph
+// keeps its lines. A column shares height and needs the paragraph's own width to align it.
+const laidLabel = (inRow: boolean, fields: object, text: string, runs: ReadonlyArray<TextRun> | undefined) => {
+  const label = { _tag: "Text", text, ...(runs === undefined ? {} : { runs }) }
+  if (!inRow || !Predicate.hasProperty(fields, "grow") || fields.grow === undefined) return { ...fields, ...label }
+  const entries: ReadonlyArray<readonly [string, unknown]> = Object.entries(fields)
+  const paragraph = (key: string) => key === "width" || Object.hasOwn(Scene.TextStyle.fields, key)
+  return {
+    ...Object.fromEntries(entries.filter(([key]) => !paragraph(key))),
+    _tag: "Group",
+    children: [{ ...Object.fromEntries(entries.filter(([key]) => paragraph(key))), ...label }],
+  }
+}
 
 /**
  * What a label drawn from `Text.layout` keeps of its layout: its text, its faces and sizes, and the
@@ -1458,14 +1484,14 @@ type Givable<O extends ReadonlyArray<Component.SharedKey.Any>> = ([
 // needs, a service, stays in the Effect's requirements, where an Effect asks for one. A list built
 // before the call loses which key is which unless it's `as const`, so the hint says so.
 type DrawnAlone<R, O extends ReadonlyArray<Component.SharedKey.Any>> = ReadsOnly<
-  Extract<Exclude<R, Component.Shared.Of<O[number]>>, Component.Shared.Any>,
+  Exclude<R, Component.Shared.Of<O[number]>>,
   "it reads shared state it isn't given: give a value by its key, { shared: [[Key, value]] }, written in the call or as const"
 >
 
 // What a mounted component reads that's above it in a film or another component: nothing gives it a
 // value here, so a component that reads the moment is mounted inside one that takes it as a prop.
 type MountedAlone<R> = ReadsOnly<
-  Extract<R, Component.Shared.Any>,
+  R,
   "mounted, it reads only what's above it: mount a view that takes what it reads as a prop and draws it under its owner, such as Video.at, or draw it once with VideoUI.prerender"
 >
 

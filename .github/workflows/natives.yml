@@ -8,6 +8,7 @@ on:
     paths:
       - Cargo.toml
       - Cargo.lock
+      - packages/effects/native/**
       - packages/native/**
       - packages/skia/native/**
       - packages/space-native/**

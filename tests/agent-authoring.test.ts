@@ -68,8 +68,72 @@ it("separates unknown options and members from missing reads, units and generic 
   expect(category(2551, "Unknown method")).toBe("unknown member")
   expect(category(2339, "Property 'reads' does not exist on type 'ViewHelper'")).toBe("dependency")
   expect(category(2769, "expected a Duration")).toBe("unit")
+  expect(category(2345, "expected a PictureSpan")).toBe("unit")
+  expect(category(2322, "Type 'Span$1<never, never>[]' is not assignable to type 'string'")).toBe("other")
   expect(category(2314, "type requires an argument")).toBe("generic")
 })
+
+it.effect("points back to a broken text helper wherever its view is used (#318)", () =>
+  Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem
+    const path = yield* Path.Path
+    const directory = path.resolve(import.meta.dirname, "../out")
+    yield* fs.makeDirectory(directory, { recursive: true })
+    const dir = yield* fs.makeTempDirectoryScoped({ directory })
+    const look = path.join(dir, "look.ts")
+    const film = path.join(dir, "Film.ts")
+    yield* fs.writeFileString(
+      look,
+      `import { Video } from "corte-video"
+      export const Rich = (h: Video.H, text: string) =>
+        h.label.children(...text.split("*").flatMap((part, i) => i % 2 ? [h.span.children(part)] : [part]))
+      export const Card = Video.view({ name: "Card", view: h => h.group(Rich(h, "a *b* c")) })`,
+    )
+    yield* fs.writeFileString(
+      film,
+      `import { Film, Transition, Video, VideoUI } from "corte-video"
+      import { Atom } from "effect/reactivity"
+      import { UiAtom } from "effect/ui"
+      import { Schema } from "effect"
+      import { Card, Rich } from "./look.js"
+      Film.shot(Card, { length: "1 second" })
+      Film.overlay(Card)
+      Transition.make("Title", { view: h => h.group(Rich(h, "*Hi*")) })
+      const viewport = { width: 320, height: 180 }
+      VideoUI.mount(Card, {}, viewport)
+      VideoUI.prerender(Card, {}, viewport)
+      const count = UiAtom.share(Atom.make(0), { name: "Count", schema: Schema.Int })
+      const Counter = Video.view({ name: "Counter", reads: { count }, view: h => h.group() })
+      VideoUI.mount(Counter, {}, viewport)
+      VideoUI.prerender(Counter, {}, viewport)
+      Film.shot(Counter, { length: "1 second" })`,
+    )
+    const program = ts.createProgram([film], {
+      module: ts.ModuleKind.NodeNext,
+      strict: true,
+      exactOptionalPropertyTypes: true,
+      allowImportingTsExtensions: true,
+      noEmit: true,
+    })
+    const errors = (name: string) => {
+      const source = program.getSourceFile(name)
+      if (!source) throw new Error(`Missing source ${name}`)
+      return program.getSemanticDiagnostics(source).map((d) => {
+        const message = ts.flattenDiagnosticMessageText(d.messageText, "\n")
+        return { message, category: category(d.code, message) }
+      })
+    }
+    const calls = errors(film)
+    expect(calls).toHaveLength(6)
+    for (const error of calls.slice(0, -1)) {
+      expect(error.category).toBe("view inference")
+      expect(error.message).toContain("Check the view and its helpers")
+      expect(error.message).not.toContain("needs no service")
+    }
+    expect(calls.at(-1)?.message).toContain("needs no service and no atom")
+    expect(errors(look)).toContainEqual({ message: expect.stringContaining("Span<"), category: "other" })
+  }).pipe(Effect.scoped, Effect.provide(services)),
+)
 
 const scenario = (task: Task, index = 0) => {
   const scene = scenarios(task)[index]

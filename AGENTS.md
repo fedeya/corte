@@ -32,6 +32,8 @@ Core imports. Assets, Audio, Core and Skia share the native addon through `@cort
 Assets, Core and the CLI use `@corte/runtime/Ffmpeg` for shared FFmpeg process handling.
 Core and the CLI use `@corte/audio` for sample processing and measurement. Audio depends
 only on Runtime within the workspace. Core maps film time to samples and routes the mix.
+Effects owns the built-in layer filters in `packages/effects/native`. Skia and the addon
+both call that Rust crate. Core decodes the filter names and parameters in saved scenes.
 The [workspace tests](tests/package-boundaries.test.ts) check that boundary.
 
 Put a package's TypeScript tests in its `test/` directory. Site tests sit beside their

@@ -185,6 +185,8 @@ export class InvalidPartError extends Schema.TaggedError<InvalidPartError>("cort
       "animation",
       "nodes",
       "morphs",
+      "camera",
+      "lights",
       "materials",
       "panorama",
       "deformation",

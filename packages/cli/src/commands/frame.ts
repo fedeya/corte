@@ -65,6 +65,22 @@ export const frame = Command.make(
       const morphs = layout.flatMap(({ node, morphs }) =>
         (morphs ?? []).map(({ at, ...part }) => ({ node: `${node}.${at}`, ...part })),
       )
+      const importedCameras = layout.flatMap(({ node, importedCamera }) =>
+        importedCamera ? [{ node, ...importedCamera }] : [],
+      )
+      const importedLights = layout.flatMap(({ node, importedLights }) =>
+        (importedLights ?? []).map(({ at, ...lamp }) => ({ node: `${node}.${at}`, ...lamp })),
+      )
+      const studio = [
+        ...importedCameras.map(
+          ({ node, name, position, projection }) =>
+            `${node} · camera ${name} · ${projection.kind} · [${position.join(", ")}]`,
+        ),
+        ...importedLights.map(
+          ({ node, name, kind, intensity }) =>
+            `${node} · ${kind} ${name} · ${intensity} ${kind === "directional" ? "lux" : "cd"}`,
+        ),
+      ]
       const names = Option.isSome(focus) ? focus.value.split(",").map((name) => name.trim()) : []
       const focused = names.length === 0 ? undefined : yield* Focus.focus(whole, views, names, index)
       const picture = focused?.picture ?? whole
@@ -124,6 +140,8 @@ export const frame = Command.make(
           ...(shapes.length === 0 ? {} : { shapes }),
           ...(drawings.length === 0 ? {} : { drawings }),
           ...(animations.length === 0 ? {} : { animations }),
+          ...(importedCameras.length ? { importedCameras } : {}),
+          ...(importedLights.length ? { importedLights } : {}),
           ...(morphs.length === 0 ? {} : { morphs }),
           ...(crop === undefined ? {} : { focus: { views: names, crop, scale } }),
           ...(took === undefined
@@ -165,6 +183,7 @@ export const frame = Command.make(
           ),
           ...clipLines,
           ...morphLines,
+          ...studio,
           ...(crop === undefined
             ? []
             : [
@@ -205,6 +224,7 @@ export const frame = Command.make(
             warnings: facts.warnings,
             animations: clipLines,
             morphs: morphLines,
+            studio,
             ...(took === undefined ? {} : { measure: took }),
           }
           return card

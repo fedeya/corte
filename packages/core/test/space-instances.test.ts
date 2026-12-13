@@ -171,7 +171,9 @@ it("preserves schema errors when a checked placement, material or camera becomes
   ] satisfies Array<Partial<Space.Thing>>) {
     expect(() => stage.with({ camera, things: [{ ...thing, ...change }] })).toThrow(/things/)
   }
-  expect(() => stage.with({ camera: { ...camera, position: [0, Number.NaN, 0] }, things: [thing] })).toThrow(/camera/)
+  expect(() => stage.with({ camera: { ...camera, position: [0, Number.NaN, 0] as const }, things: [thing] })).toThrow(
+    /camera/,
+  )
 })
 
 it.effect.skipIf(!spaceReady)(

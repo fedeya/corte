@@ -227,12 +227,21 @@ dependencies = [
 ]
 
 [[package]]
+name = "corte-effects"
+version = "0.1.0"
+dependencies = [
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "corte-native"
 version = "0.1.0"
 dependencies = [
  "anyhow",
  "bindgen",
  "clang-sys",
+ "corte-effects",
  "corte-space",
  "i_curve",
  "kurbo",
@@ -2184,6 +2193,7 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "ash",
+ "corte-effects",
  "image",
  "kurbo",
  "lyon_tessellation",
