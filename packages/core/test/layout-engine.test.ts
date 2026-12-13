@@ -430,6 +430,52 @@ it.effect("centers a text's lines where it's centered, and pins text as wide as 
   }).pipe(Effect.provide(services)),
 )
 
+it.effect("aligns a reused label independently in each group, including through a transform", () =>
+  Effect.gen(function* () {
+    const { look } = yield* skia()
+    const label = Scene.Text({ text: "Hi", width: 150, fontSize: 20, fill: "#FFFFFF", translate: { x: 2, y: 0 } })
+    const layouts: ReadonlyArray<Scene.Layout> = [
+      { direction: "overlap", align: "center" },
+      { direction: "row" },
+      { direction: "grid", columns: 1, align: "end" },
+      { direction: "column" },
+      { direction: "overlap", align: "center" },
+      { direction: "overlap" },
+    ]
+    const draw = (reuse: boolean) =>
+      look(
+        Scene.Frame({
+          width: 180,
+          height: 40 * layouts.length,
+          root: Scene.Group({
+            children: layouts.map((layout, index) =>
+              Scene.Group({
+                at: { x: 0, y: index * 40 },
+                width: 180,
+                height: 40,
+                layout,
+                children: [reuse ? label : { ...label }],
+              }),
+            ),
+          }),
+        }),
+      )
+    const shared = yield* draw(true)
+    const separate = yield* draw(false)
+    const firstInk = (row: number) => {
+      const start = row * 40 * 180 * 4
+      const alpha = shared.pixels.subarray(start, start + 40 * 180 * 4)
+      return Math.floor(alpha.findIndex((byte, i) => i % 4 === 3 && byte > 0) / 4) % 180
+    }
+    const left = firstInk(1)
+    expect(left).toBeGreaterThanOrEqual(0)
+    expect(firstInk(0)).toBeGreaterThan(left)
+    expect(firstInk(2)).toBeGreaterThan(firstInk(0))
+    expect([firstInk(3), firstInk(4), firstInk(5)]).toEqual([left, firstInk(0), left])
+    expect(shared.pixels.every((byte, index) => byte === separate.pixels[index])).toBe(true)
+  }).pipe(Effect.provide(services)),
+)
+
 it.effect("draws by zIndex, then in the view's order", () =>
   Effect.gen(function* () {
     const { look } = yield* skia()

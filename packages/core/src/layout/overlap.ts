@@ -4,7 +4,7 @@ import { fills, resolve, type Axis, type BoxNode, type Sized } from "./sizing.ts
 import { baselines, type Arrangement, type Children, type GroupRoom, type Placed } from "./group-room.ts"
 
 export const overlap = (layout: Scene.Overlap, space: GroupRoom, children: Children): Arrangement => {
-  const { lay, measure, fail, placeAlong, byContent } = children
+  const { lay, measure, fail, byContent } = children
   const {
     node,
     pad,
@@ -24,8 +24,6 @@ export const overlap = (layout: Scene.Overlap, space: GroupRoom, children: Child
   const placed: Array<Placed> = []
   for (const { child, index } of flowingChildren) {
     ignoreGrow(child, index)
-    const explicit = anchorAlong(child.anchor)
-    placeAlong(child, child.at === undefined ? (explicit ?? alignOf(child.align, layout.align).x) : explicit)
   }
   const flowing = flowingChildren.filter(({ child }) => !positioned(child))
   const atPinned = flowingChildren.filter(({ child }) => child.at !== undefined)
@@ -130,12 +128,15 @@ export const overlap = (layout: Scene.Overlap, space: GroupRoom, children: Child
     const child = flowByIndex.get(index) ?? node
     if (positioned(child)) {
       const at = pin(child, sized, inW, inH)
-      placed.push({ index, sized, x: at.x, y: at.y })
+      const lineAlign =
+        anchorAlong(child.anchor) ?? (child.at === undefined ? alignOf(child.align, layout.align).x : undefined)
+      placed.push({ index, sized, x: at.x, y: at.y, lineAlign })
     } else {
       const align = alignOf(child.align, layout.align)
       placed.push({
         index,
         sized,
+        lineAlign: align.x,
         x: pad.left + share(align.x) * (inW - sized.width),
         y: pad.top + share(align.y) * (inH - sized.height),
       })

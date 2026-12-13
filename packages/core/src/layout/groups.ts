@@ -21,7 +21,7 @@ export const groupLayout = ({
   readonly paints: Paints
   readonly linkedPath: (node: Scene.LinkedPath, where: Where) => Drawn.Node
 }) => {
-  const { measure, warn, placeAlong, lay } = children
+  const { measure, warn, lay } = children
   /**
    * Nodes laid out in a box of their own, `width` by `height`, tight, as a frame's root is: each laid
    * node at its index, and the order they're painted in when their `zIndex` changes it.
@@ -131,7 +131,6 @@ export const groupLayout = ({
         }
         const basisWidth = Math.max(0, width - padX)
         const basisHeight = Math.max(0, height - padY)
-        placeAlong(child, anchorAlong(child.anchor))
         const fillWidth = fills(child, "width")
         const fillHeight = fills(child, "height")
         sized = lay(
@@ -147,7 +146,13 @@ export const groupLayout = ({
           where,
         )
       }
-      placed.push({ index, sized, x: 0, y: 0 })
+      placed.push({
+        index,
+        sized,
+        x: 0,
+        y: 0,
+        lineAlign: child._tag === "LinkedPath" ? undefined : anchorAlong(child.anchor),
+      })
     }
     // Paint by `zIndex`, then in the view's order.
     const depth = (index: number) => node.children[index]?.zIndex ?? 0
@@ -165,7 +170,9 @@ export const groupLayout = ({
         const byIndex = new Map(placed.map((entry) => [entry.index, entry]))
         const children = node.children.map((_, index) => {
           const entry = byIndex.get(index)
-          return entry === undefined ? Drawn.Group({ children: [] }) : entry.sized.emit(entry.x, entry.y)
+          return entry === undefined
+            ? Drawn.Group({ children: [] })
+            : entry.sized.emit(entry.x, entry.y, entry.lineAlign)
         })
         // A mask lets through the alpha it paints, the same in any order.
         const mask =

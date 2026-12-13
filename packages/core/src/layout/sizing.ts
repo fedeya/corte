@@ -25,7 +25,7 @@ export interface Sized {
   readonly baseline?: number | undefined
   readonly lastBaseline?: number | undefined
   /** The laid node, its box's top-left at (`x`, `y`) of its parent. */
-  readonly emit: (x: number, y: number) => Drawn.Node
+  readonly emit: (x: number, y: number, lineAlign?: Scene.Point) => Drawn.Node
 }
 
 export type Axis = "width" | "height"

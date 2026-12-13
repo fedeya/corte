@@ -41,7 +41,7 @@ const trackTotals = (sizes: ReadonlyArray<number>) => {
 }
 
 export const grid = (layout: Scene.Grid, space: GroupRoom, children: Children): Arrangement => {
-  const { lay, measure, fail, warn, placeAlong, byContent } = children
+  const { lay, measure, fail, warn, byContent } = children
   const { here, pad, padX, padY, innerW, innerH, maxW, childAt, settle, flowingChildren, roomOf, ignoreGrow } = space
   const placed: Array<Placed> = []
   for (const { child, index } of flowingChildren) ignoreGrow(child, index)
@@ -67,7 +67,6 @@ export const grid = (layout: Scene.Grid, space: GroupRoom, children: Children): 
   const occupiedUntil: Array<number> = []
   let cursor = { row: 0, column: 0 }
   const cells = flowingChildren.map(({ child, index }) => {
-    placeAlong(child, alignOf(child.align, layout.align).x)
     if (positioned(child)) {
       warn(
         childAt(child, index),
@@ -179,6 +178,7 @@ export const grid = (layout: Scene.Grid, space: GroupRoom, children: Children): 
     placed.push({
       index,
       sized,
+      lineAlign: align.x,
       x: pad.left + x + share(align.x) * (width - sized.width),
       y: pad.top + y + share(align.y) * (height - sized.height),
     })

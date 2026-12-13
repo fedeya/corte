@@ -1,6 +1,6 @@
 import type * as Scene from "../scene.ts"
 import * as Drawn from "./drawn.ts"
-import { alignOf, alongX, alongY, positioned, share } from "./alignment.ts"
+import { alongX, alongY, positioned, share } from "./alignment.ts"
 import { fills, bound, percent, type Axis, type BoxNode, type Sized } from "./sizing.ts"
 import {
   baselines as groupBaselines,
@@ -17,7 +17,7 @@ type Point = Scene.Point
 const nothing: Sized = { width: 0, height: 0, emit: () => Drawn.Group({ children: [] }) }
 
 export const flow = (layout: Scene.Row | Scene.Column, space: GroupRoom, children: Children): Arrangement => {
-  const { lay, measure, fail, warn, placeAlong, byContent, measuredByContent } = children
+  const { lay, measure, fail, warn, byContent, measuredByContent } = children
   const { node, pad, padX, padY, innerW, innerH, maxW, maxH, childAt, settle, flowingChildren, roomOf } = space
   const placed: Array<Placed> = []
   const row = layout.direction === "row"
@@ -40,7 +40,6 @@ export const flow = (layout: Scene.Row | Scene.Column, space: GroupRoom, childre
   ) => (row ? roomOf(along, tightMain, acrossRoom, tightCross) : roomOf(acrossRoom, tightCross, along, tightMain))
 
   const all = flowingChildren
-  if (!row) for (const { child } of all) placeAlong(child, alignOf(child.align, layout.align).x)
   for (const { child, index } of all) {
     if (positioned(child)) {
       warn(
@@ -322,7 +321,9 @@ export const flow = (layout: Scene.Row | Scene.Column, space: GroupRoom, childre
       // By baseline, what has none sits at the top, as Flutter's children do.
       const offset = align === "baseline" ? top - (baselines[i] ?? top) : share(align) * (acrossLine - sizeCross(sized))
       placed.push(
-        row ? { index, sized, x: cursor, y: lineStart + offset } : { index, sized, x: lineStart + offset, y: cursor },
+        row
+          ? { index, sized, x: cursor, y: lineStart + offset, lineAlign: undefined }
+          : { index, sized, x: lineStart + offset, y: cursor, lineAlign: align === "baseline" ? undefined : align },
       )
       cursor += sizeMain(sized) + (empty.has(index) ? 0 : gap + between)
     }

@@ -4,13 +4,13 @@ import { anchorRef } from "./alignment.ts"
 import { sides } from "./padding.ts"
 import { bound, fills, isShape, least, type Axis, type BoxNode, type Lay, type Room, type Sized } from "./sizing.ts"
 
-type Point = Scene.Point
-
 export interface Placed {
   readonly index: number
   readonly sized: Sized
   readonly x: number
   readonly y: number
+  /** How a label aligns its lines in this occurrence, unless it sets textAlign. */
+  readonly lineAlign: Scene.Point | undefined
 }
 
 export interface Arrangement {
@@ -64,13 +64,6 @@ export const waterLevel = (wants: ReadonlyArray<number>, room: number, growing =
 
 /** Share measurements across groups for this frame, including each child's content-only sizes. */
 export const childLayout = (lay: Lay, { measure, fail, warn, ignoreSpan }: Diagnostics) => {
-  // Where its group places each text across, which its lines follow unless it says `textAlign`: a
-  // title centered in its group, or pinned by its middle, has its lines centered too.
-  const placedAlong = new WeakMap<BoxNode, Point>()
-  const placeAlong = (child: BoxNode, point: Point | undefined) => {
-    if (child._tag === "Text" && point !== undefined) placedAlong.set(child, point)
-  }
-
   // A child measured by its content along the axes it would fill, as CSS's stretch measures it.
   // Axes marked here are being measured by content on behalf of a parent that doesn't know its size
   // yet, so growing grandchildren inside don't collapse to zero while measured.
@@ -94,13 +87,10 @@ export const childLayout = (lay: Lay, { measure, fail, warn, ignoreSpan }: Diagn
     }
     strippedAxes.set(made, marked)
     held.set(key, made)
-    const placed = placedAlong.get(child)
-    if (placed !== undefined) placedAlong.set(made, placed)
     return made
   }
-  const alignmentOf = (child: Scene.Text) => placedAlong.get(child)
   const measuredByContent = (child: BoxNode, axis: Axis) => strippedAxes.get(child)?.has(axis) === true
-  return { lay, measure, fail, warn, ignoreSpan, alignmentOf, placeAlong, byContent, measuredByContent }
+  return { lay, measure, fail, warn, ignoreSpan, byContent, measuredByContent }
 }
 export type Children = ReturnType<typeof childLayout>
 

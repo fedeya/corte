@@ -81,13 +81,7 @@ const layFrame = (frame: Scene.Frame, fonts: Metrics.Fonts, sizes: Sizes): Laid 
   })
   const groups = groupLayout({ children, sizing: size, paints: paint, linkedPath })
   const { layGroup } = groups
-  const { layText, spansOf } = textLayout({
-    fonts,
-    sizing: size,
-    paints: paint,
-    diagnostics: reports,
-    alignmentOf: children.alignmentOf,
-  })
+  const { layText, spansOf } = textLayout({ fonts, sizing: size, paints: paint, diagnostics: reports })
   const layLeaf = leafLayout({ fonts, sizes, sizing: size, paints: paint, diagnostics: reports, groups })
 
   function resolve(top: Drawn.Group) {
@@ -137,9 +131,9 @@ const layFrame = (frame: Scene.Frame, fonts: Metrics.Fonts, sizes: Sizes): Laid 
   /** The node, emitted where it's placed, remembered with its box and what it was laid out from. */
   const remembered = (node: BoxNode, sized: Sized, where: Where): Sized => ({
     ...sized,
-    emit: (x, y) => {
+    emit: (x, y, lineAlign) => {
       const box = { x, y, width: sized.width, height: sized.height }
-      const drawn = sized.emit(x, y)
+      const drawn = sized.emit(x, y, lineAlign)
       const source: Drawn.Source = { node, box: placing() ? box : undefined }
       if (placing()) {
         boxes.set(node, box)

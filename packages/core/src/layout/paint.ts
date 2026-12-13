@@ -4,7 +4,7 @@ import * as Drawn from "./drawn.ts"
 import { profile } from "../scene/stroke.ts"
 import { transformAffine, identity } from "./affine.ts"
 import { anchorRef, share } from "./alignment.ts"
-import { resolve } from "./sizing.ts"
+import { resolve, type Sized } from "./sizing.ts"
 
 type Point = Scene.Point
 
@@ -48,7 +48,7 @@ const withoutOpacity = (node: Drawn.Node): Drawn.Node => {
 export const withEffects = (
   node: Scene.Node,
   size: { readonly width: number; readonly height: number },
-  leaf: (x: number, y: number) => Drawn.Node,
+  leaf: Sized["emit"],
 ) => {
   const { translate, transform, clip, blur, shadow, blend, color } = node
   const wrapped =
@@ -60,9 +60,9 @@ export const withEffects = (
     shadow !== undefined ||
     blend !== undefined ||
     color !== undefined
-  return (x: number, y: number): Drawn.Node => {
-    if (!wrapped) return leaf(x, y)
-    const inner = leaf(0, 0)
+  return (x: number, y: number, lineAlign?: Scene.Point): Drawn.Node => {
+    if (!wrapped) return leaf(x, y, lineAlign)
+    const inner = leaf(0, 0, lineAlign)
     const wrapper = Drawn.Group({ same: true, ...effectsOf(node, size, x, y), children: [withoutOpacity(inner)] })
     return wrapper
   }

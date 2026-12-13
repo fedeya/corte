@@ -43,13 +43,11 @@ export const textLayout = ({
   sizing: { own },
   diagnostics: { warn },
   paints: { paintIn, glyphsOf },
-  alignmentOf,
 }: {
   readonly fonts: Metrics.Fonts
   readonly sizing: Sizing
   readonly diagnostics: Diagnostics
   readonly paints: Paints
-  readonly alignmentOf: (node: Scene.Text) => Scene.Point | undefined
 }) => {
   const layText = (node: Scene.Text, room: Room, where: Where): Sized => {
     const givenW = own(node, "width", room, where)
@@ -163,13 +161,13 @@ export const textLayout = ({
     // A line alone in a box as wide as it has nowhere to move, and keeps its ink on its box; in a
     // wider one, its own width, a tight room's or its least, it follows where it's placed.
     const follows = lines.length > 1 || node.width !== undefined || width > bounds.width + 1e-6
-    const align = node.textAlign ?? (follows ? alignmentOf(node) : undefined) ?? "start"
     return {
       width,
       height: boxHeight,
       baseline: firstBaseline,
       lastBaseline,
-      emit: withEffects(node, { width, height: boxHeight }, (x, y) => {
+      emit: withEffects(node, { width, height: boxHeight }, (x, y, lineAlign) => {
+        const align = node.textAlign ?? (follows ? lineAlign : undefined) ?? "start"
         // Its spans' gradients, as its own, are in its box.
         const text = set(runs, scale, (fill, along) => paintIn(fill, x, y, width, boxHeight, along))
         return {
