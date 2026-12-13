@@ -1014,7 +1014,7 @@ The capture leaves out the object itself. Put a car's body, wheels and glass in 
 
 A named surface takes precedence over its mesh, which takes precedence over its group. For example, set `"sky"` on a badge inside a reflective group to keep the sky in the badge. Copies placed by `h.instances` see one another. Reflections have one bounce. A local capture sees the base of a flat mirror. Other shiny objects in captures and camera passes reflect the sky.
 
-Each local capture draws six views. At 1080p, a cube with 512 pixels per side uses about 34 MB and took 4 to 5 ms per frame on an M5 Max. A world supports up to 21 simultaneous captures. `corte frame` reports the groups and how many objects each leaves out.
+Each local capture draws six views. A group whose visible surfaces all override its lighting needs no capture of its own. Each view sorts transparent surfaces by their centers. When panes overlap, the combined color uses the nearest visible surface for parallax. At 1080p, a cube with 512 pixels per side uses about 34 MB and took 4 to 5 ms per frame on an M5 Max. A world supports up to 21 simultaneous captures. `corte frame` reports the groups and how many objects each leaves out.
 
 ### Flat mirrors
 

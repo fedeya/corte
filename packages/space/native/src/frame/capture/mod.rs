@@ -7,6 +7,7 @@ use napi::bindgen_prelude::Result;
 use wgpu::util::DeviceExt;
 
 use super::post::{Kit, Post};
+use super::scene::{Mode, Pane, Things, View};
 use super::{CLEARED, Scene, Step, pass, run};
 use crate::failure;
 use crate::gpu::COLOR;
@@ -100,12 +101,13 @@ struct Level {
 pub(super) struct Captured {
     color: wgpu::RenderPipeline,
     distance: wgpu::RenderPipeline,
+    clear_depth: Pane,
     blur: wgpu::RenderPipeline,
     blur_layout: wgpu::BindGroupLayout,
 }
 
 impl Captured {
-    pub(super) fn new(kit: &Kit) -> Self {
+    pub(super) fn new(kit: &Kit, things: &Things) -> Self {
         let device = kit.device;
         let store = include_str!("store.wgsl");
         let blur_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
@@ -140,7 +142,8 @@ impl Captured {
         });
         Captured {
             color: kit.pass("capture color", store, "store_color", 1, COLOR),
-            distance: kit.pass("capture distance", store, "store_distance", 2, COLOR),
+            distance: kit.pass("capture distance", store, "store_distance", 1, COLOR),
+            clear_depth: things.pane(Mode::ClearDepth),
             blur,
             blur_layout,
         }
@@ -174,8 +177,9 @@ impl Captured {
                 let index = index as u32;
                 let color = captures.face(index, 0, side as u32, 0);
                 post.run(encoder, "capture color", &self.color, &color, &[&faces.images[current]], CLEARED);
+                if clears { self.nearest_pane(scene, &view, faces, encoder)?; }
                 let distance = captures.face(index, 1, side as u32, 0);
-                post.run(encoder, "capture distance", &self.distance, &distance, &[&faces.normal, &faces.depth_view], CLEARED);
+                post.run(encoder, "capture distance", &self.distance, &distance, &[&faces.depth_view], CLEARED);
                 ordered = view.clears;
             }
         }
@@ -183,6 +187,33 @@ impl Captured {
             self.blur(scene, captures, encoder, index as u32);
         }
         Ok(())
+    }
+
+    // Only the capture needs this extra depth. Keep the solid depth intact until
+    // all glass has sampled it, then depth-test the same rows into the same targets.
+    fn nearest_pane(&self, scene: &Scene, view: &View, faces: &Targets, encoder: &mut wgpu::CommandEncoder) -> Result<()> {
+        let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+            label: Some("capture clear depth"),
+            color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                view: &faces.depth_view,
+                depth_slice: None,
+                resolve_target: None,
+                ops: wgpu::Operations { load: wgpu::LoadOp::Load, store: wgpu::StoreOp::Store },
+            })],
+            depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
+                view: &faces.depth,
+                depth_ops: Some(wgpu::Operations { load: wgpu::LoadOp::Load, store: wgpu::StoreOp::Store }),
+                stencil_ops: None,
+            }),
+            timestamp_writes: None,
+            occlusion_query_set: None,
+            multiview_mask: None,
+        });
+        pass.set_bind_group(0, &view.group, &[]);
+        scene.draw(&mut pass, &scene.clears, Some(view), |batch, shader| {
+            let pipelines = shader.map_or(&self.clear_depth, |s| &s.clear_depth);
+            &pipelines[usize::from(batch.double_sided)][usize::from(batch.mirrored != view.mirrored)]
+        })
     }
 
     /// Each level of what capture `index` sees after the first, from the one before it.

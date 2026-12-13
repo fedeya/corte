@@ -1,4 +1,4 @@
-import { localLighting } from "./mirror.ts"
+import { localLighting, reflectionSource } from "./mirror.ts"
 import * as M from "./math.ts"
 import * as Shadows from "./shadows.ts"
 import { bindingOf, pieceOf, materialOver, runsOf, finishOf } from "./surfaces.ts"
@@ -214,6 +214,7 @@ interface Frame {
 }
 type Draw = (parent: M.Affine, paint: Groups.Modulation) => void
 interface Plan {
+  readonly readsParent: boolean
   readonly count: number
   readonly draw: Draw
 }
@@ -368,6 +369,7 @@ const prepare = (
 ): Plan => {
   const { textures, normalMaps } = pictures
   const draws: Array<Draw> = []
+  let readsParent = false
   let count = 0
   for (const [place, thing] of things.entries()) {
     const here = `${at}[${place}]`
@@ -400,13 +402,17 @@ const prepare = (
         return result
       }
       let total = 0
-      for (const [name, copies] of used) total += selected(name).count * copies
+      for (const [name, copies] of used) {
+        const plan = selected(name)
+        total += plan.count * copies
+        if (thing.reflections !== "surroundings" && plan.readsParent) readsParent = true
+      }
       if (total === 0) continue
       count += total
       const { reflect } = frame
       draws.push((parent, paint) =>
         Groups.visitGroup(thing, parent, paint, (matrix, tint, name) =>
-          thing.reflections === "surroundings" && reflect !== undefined
+          thing.reflections === "surroundings" && selected(name).readsParent && reflect !== undefined
             ? reflect(matrix, () => selected(name).draw(matrix, tint))
             : selected(name).draw(matrix, tint),
         ),
@@ -429,13 +435,14 @@ const prepare = (
       )
       if (nested.count === 0) continue
       count += nested.count * copies
+      if (thing.reflections !== "surroundings" && nested.readsParent) readsParent = true
       const { reflect } = frame
       draws.push((parent, paint) =>
         Groups.visitGroup(
           thing,
           parent,
           paint,
-          thing.reflections === "surroundings" && reflect !== undefined
+          thing.reflections === "surroundings" && nested.readsParent && reflect !== undefined
             ? (matrix, tint) => reflect(matrix, () => nested.draw(matrix, tint))
             : nested.draw,
         ),
@@ -526,7 +533,7 @@ const prepare = (
     }
     // Each of its surfaces drawn as a thing of its own, where its own box is, the thing's material
     // over the surface's, and its material for the surface's name over both.
-    let capture = thing.reflections === "surroundings"
+    let capture = false
     const surfaces = staged.pieces.flatMap((original) => {
       const node = original.node === undefined ? undefined : transforms?.[original.node]
       if (node?.visible === false) return []
@@ -539,9 +546,10 @@ const prepare = (
       const { base, warped } = geometry === undefined || last === undefined ? (common ??= warp(staged)) : last
       const piece = warped === undefined ? original : { ...original, corners: cornersOf(warped, original.vertices) }
       const { override, call, layer } = bindingOf(thing, piece.name, inherited, here)
-      const surroundings = localLighting(override?.reflections, lighting)
-      // All named finishes on one mesh share its capture, including separate material runs.
-      if (surroundings && !lighting) capture = true
+      const source = reflectionSource(thing.reflections, override?.reflections, lighting)
+      const surroundings = source !== "sky"
+      if (source === "mesh") capture = true
+      if (source === "group") readsParent = true
       const painted = override?.color ?? thing.color
       const color = painted === undefined ? piece.baseColor : M.linear(painted)
       const chosenTexture = override?.texture ?? thing.texture
@@ -789,6 +797,7 @@ const prepare = (
   }
   return {
     count,
+    readsParent,
     draw: (parent, paint) => {
       for (const draw of draws) draw(parent, paint)
     },

@@ -476,7 +476,11 @@ fn ambient_open(pixel: vec2f) -> f32 {
 
 // How far, from its group's middle, the nearest thing capture `index` sees is in `direction`.
 fn seen_from(index: i32, direction: vec3f) -> f32 {
-  return textureSampleLevel(captures, sky_sampler, direction, index * 2 + 1, 0.0).r;
+  if (dot(direction, direction) < 1e-16) { return 60000.0; }
+  // Normalize by the weight of occupied texels. Filtering a distance together with
+  // an empty texel must not invent a far-away surface at a silhouette.
+  let hit = textureSampleLevel(captures, sky_sampler, direction, index * 2 + 1, 0.0).rg;
+  return select(60000.0, hit.x / max(hit.y, 1e-6), hit.y > 0.001);
 }
 
 // What a point `at` of a group that reflects what's round it sees in `direction`, as rough as
@@ -508,10 +512,18 @@ fn surroundings(index: i32, at: vec3f, direction: vec3f, roughness: f32) -> vec4
     near_gap = gap;
   }
   var seen = direction;
-  if (far > 0.0) {
+  if (far < 0.0) {
+    // Beyond the march, estimate the remaining travel from the distant sample.
+    // A nearby object visible only from the cube center is a miss, not a hit.
+    let distance = seen_from(index, direction);
+    let travel = distance - dot(start, direction);
+    if (travel <= near) { return vec4f(0.0); }
+    seen = start + direction * travel;
+  } else {
     // Between the last point in front of what it sees and the first behind, by secants.
     for (var refine = 0; refine < 4; refine++) {
-      let t = near + (far - near) * near_gap / max(near_gap - far_gap, 1e-6);
+      let fraction = clamp(near_gap / max(near_gap - far_gap, 1e-6), 0.1, 0.9);
+      let t = mix(near, far, fraction);
       let point = start + direction * t;
       let gap = seen_from(index, point) - length(point);
       if (gap > 0.0) {
@@ -523,6 +535,10 @@ fn surroundings(index: i32, at: vec3f, direction: vec3f, roughness: f32) -> vec4
       }
     }
     seen = start + direction * far;
+    // Crossing a silhouette can jump from empty space to well behind a card.
+    // Reject the discontinuity instead of stretching the card over the receiver.
+    let tolerance = max(far - near, 2.0 * length(seen) / f32(textureDimensions(captures).x));
+    if (-far_gap > tolerance) { return vec4f(0.0); }
   }
   return textureSampleLevel(captures, sky_sampler, seen, index * 2, roughness * record[0].w);
 }
@@ -766,6 +782,17 @@ fn fs_clear(in: Lit, @builtin(front_facing) front: bool) -> @location(0) vec4f {
   // covered share of its foreground light so only the air behind us fades.
   let foreground = scatter_to(in.clip.xy, in.depth);
   return vec4f((color + foreground) * layer.a, layer.a);
+}
+
+// After the last pane has read the solid depth, let the nearest visible
+// transparent contributor supply the distance for the composited cube texel.
+@fragment
+fn fs_clear_depth(in: Lit, @builtin(front_facing) front: bool) -> @location(0) f32 {
+  let alpha = clear_alpha_of(textureSample(albedo_map, albedo_sampler, in.uv) * in.coat.z);
+  if (alpha <= 0.0) { discard; }
+  let layer = composite(in, illuminate(in, front, 1.0), alpha);
+  if (layer.a <= 0.0) { discard; }
+  return in.depth;
 }
 
 // What the occlusion pass reads, one sample a pixel over a frame wider than the picture: the

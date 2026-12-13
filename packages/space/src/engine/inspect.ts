@@ -2,7 +2,7 @@ import { build } from "@corte/geometry/internal/build"
 import { checkColumns, describeShader } from "./attributes.ts"
 import { drawnPixelated } from "./resources.ts"
 import { bindingOf, runsOf, materialOver, finishOf } from "./surfaces.ts"
-import { mirrorSettings } from "./mirror.ts"
+import { localLighting, mirrorSettings, reflectionSource } from "./mirror.ts"
 import * as M from "./math.ts"
 import * as Shadows from "./shadows.ts"
 import * as V from "@corte/runtime/Vector"
@@ -53,16 +53,17 @@ const inspectSurfaces = (
   )
   if (
     !named &&
+    (thing.reflections ?? inherited) !== "surroundings" &&
     !mirrorSettings(thing.reflections ?? inherited) &&
     !thing.material?.shader &&
     !optical(thing.material) &&
     !edits.some(optical) &&
     !mesh?.surfaces?.some((run) => optical(run.material))
   ) {
-    return []
+    return undefined
   }
   const runs = mesh ? runsOf(mesh) : undefined
-  if (runs && Result.isFailure(runs)) return []
+  if (runs && Result.isFailure(runs)) return new Set<string | undefined>()
   const surfaces = new Set<string | undefined>()
   for (const run of runs?.success ?? [undefined]) {
     const part = run?.part === undefined ? undefined : mesh?.scene?.parts[run.part]
@@ -121,21 +122,6 @@ export const inspectWorld =
   (inputs, models) => {
     const batches: Array<Count & { at: string }> = []
     const reflections: Array<NonNullable<SpatialContents["reflections"]>[number]> = []
-    // The things one copy of a group holds, its batches' copies counted: a batch of variants by
-    // the one each of its rows selects.
-    const held = (parts: ReadonlyArray<Thing | Group>): number => {
-      let total = 0
-      for (const part of parts) {
-        if ("mesh" in part) total += 1
-        else if ("things" in part) total += held(part.things) * (part.placements?.length ?? 1)
-        else {
-          for (const row of part.placements) {
-            total += held(part.variants.find(({ name }) => name === row.variant)?.things ?? [])
-          }
-        }
-      }
-      return total
-    }
     const shapes: Array<ShapeSummary> = []
     const shown = new Map<string, { readonly as: DrawingSummary["as"]; readonly on: Array<string> }>()
     const show = (name: string, role: DrawingSummary["as"], at: string) => {
@@ -187,6 +173,10 @@ export const inspectWorld =
     const main = world.camera.mesh === undefined ? world.camera : importedCamera
     if (main) views.push({ view: M.viewOf(main, 1), excluded: [] })
     const measure: Array<() => void> = []
+    interface ReflectionUse {
+      readonly held: number
+      readonly readsParent: boolean
+    }
     const visit = (
       things: World["things"],
       path: string,
@@ -196,22 +186,24 @@ export const inspectWorld =
       instanceCount = 1,
       moving = false,
       inherited?: Group["reflections"],
-    ) => {
+      local = false,
+    ): ReflectionUse => {
+      let held = 0
+      let readsParent = false
       things.forEach((thing, index) => {
         const at = `${path}[${index}]`
         const mode = thing.reflections
         const reflects = typeof mode === "object" ? mode.kind : mode
+        const lighting = localLighting(mode, local)
         if ("mesh" in thing) {
-          if (reflects !== undefined && reflects !== "mirror") {
-            reflections.push({ at, reflects, copies: parent, things: 1 })
-          }
+          if (visible > 0 && reflects === "sky") reflections.push({ at, reflects, copies: visible, things: 1 })
           paints(thing, at, thing.material?.shader)
           for (const [name, surface] of Object.entries(thing.materials ?? {})) {
             const path = `${at}.materials.${name}`
             paints(surface, path, surface.shader)
             const choice = surface.reflections
-            if (choice === "sky" || choice === "surroundings") {
-              reflections.push({ at: path, reflects: choice, copies: parent, things: 1 })
+            if (visible > 0 && choice === "sky") {
+              reflections.push({ at: path, reflects: choice, copies: visible, things: 1 })
             }
           }
           const shape = thing.mesh
@@ -247,9 +239,19 @@ export const inspectWorld =
                 receive: Shadows.receives(thing.shadow),
               })
             }
-            for (const surface of inspectSurfaces(thing, mesh, nodes, at, visible, optics, inherited)) {
+            const surfaces = inspectSurfaces(thing, mesh, nodes, at, visible, optics, inherited)
+            const empty = typeof shape !== "string" && shape.kind === "points" && shape.count === 0
+            if (!empty && surfaces?.size !== 0) held++
+            let captured = false
+            for (const surface of surfaces ?? []) {
               const here = surface === undefined ? at : at + ".materials." + surface
-              const { call, layer, reflection } = bindingOf(thing, surface, inherited, here)
+              const { call, layer, reflection, override } = bindingOf(thing, surface, inherited, here)
+              const source = reflectionSource(mode, override?.reflections, lighting)
+              if (!empty && source === "group") readsParent = true
+              if (!empty && source === "mesh" && !captured) {
+                reflections.push({ at, reflects: "surroundings", copies: visible, things: 1 })
+                captured = true
+              }
               const settings = mirrorSettings(reflection)
               if (settings) reflections.push({ at: here, reflects: "mirror", copies: visible, things: 1, ...settings })
               if (call) {
@@ -344,44 +346,43 @@ export const inspectWorld =
         // Batch totals describe the authored repetitions. Only visible copies bind shaders.
         const hasTravel = moving || !!thing.placements?.some((row) => row.spriteTravel !== undefined)
         const copies = parent * (thing.placements?.length ?? 1)
-        if (reflects !== undefined && reflects !== "mirror") {
-          // One copy's: a batch of variants by its first row's.
-          const first = "variants" in thing ? thing.placements[0]?.variant : undefined
-          const things = held(
-            "things" in thing ? thing.things : (thing.variants.find(({ name }) => name === first)?.things ?? []),
-          )
-          reflections.push({ at, reflects, copies, things })
-        }
-        if ("things" in thing) {
-          if (thing.placements !== undefined) batches.push({ at, copies })
-          visit(
-            thing.things,
-            `${at}.things`,
-            copies,
-            visible * Groups.visibleCopies(thing),
-            Pass.under(placements, thing),
+        // Each active variant may hold a different number of visible objects.
+        const template = (children: World["things"], path: string, total: number, active: number, variant?: string) => {
+          const before = reflections.length
+          const nested = visit(
+            children,
+            path + ".things",
+            total,
+            visible * active,
+            Pass.under(placements, thing, variant),
             thing.placements?.length ?? instanceCount,
             hasTravel,
             mode ?? inherited,
+            lighting,
           )
+          held += nested.held * active
+          if (mode !== "surroundings" && nested.readsParent) readsParent = true
+          if (
+            visible * active > 0 &&
+            nested.held > 0 &&
+            (reflects === "sky" || (reflects === "surroundings" && nested.readsParent))
+          ) {
+            reflections.splice(before, 0, { at: path, reflects, copies: visible * active, things: nested.held })
+          }
+        }
+        if ("things" in thing) {
+          if (thing.placements !== undefined) batches.push({ at, copies })
+          template(thing.things, at, copies, Groups.visibleCopies(thing))
         } else {
           const counts = variantCounts(thing.placements, parent)
           const active = Groups.visibleVariants(thing.placements)
           batches.push({ at, copies, ...byVariant(counts) })
           thing.variants.forEach(({ name, things }, i) =>
-            visit(
-              things,
-              `${at}.variants[${i}].things`,
-              counts.get(name) ?? 0,
-              visible * (active.get(name) ?? 0),
-              Pass.under(placements, thing, name),
-              thing.placements.length,
-              hasTravel,
-              mode ?? inherited,
-            ),
+            template(things, `${at}.variants[${i}]`, counts.get(name) ?? 0, active.get(name) ?? 0, name),
           )
         }
       })
+      return { held, readsParent }
     }
     const passes: Array<PassSummary> = []
     try {

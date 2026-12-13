@@ -428,3 +428,66 @@ it.effect.skipIf(!spaceReady)("composites overlapping panes from the cube face, 
     expect(difference(tinted)).toBeGreaterThan(50)
   }).pipe(Effect.provide(services)),
 )
+
+it.effect.skipIf(!spaceReady)("limits the reflection of a small card to the rays that reach it", () =>
+  Effect.gen(function* () {
+    const straight: Space.Camera = { position: [0, 0, 4], projection: { kind: "orthographic", height: 4 } }
+    for (const opacity of [1, 0.8]) {
+      const image = yield* drawn(
+        world({
+          camera: straight,
+          reflections: "surroundings",
+          things: [{ mesh: "wall", material: { metalness: 1, roughness: 0.02 } }],
+          around: [
+            {
+              mesh: "wall",
+              position: [0, 0, 6],
+              rotation: [0, 180, 0],
+              scale: 0.1,
+              color: "red",
+              material: { unlit: true, opacity },
+            },
+          ],
+        }),
+      )
+      expect(redness(image, 96, 64)).toBeGreaterThan(80)
+      expect(redness(image, 105, 64)).toBeGreaterThan(80)
+      expect(redness(image, 122, 64)).toBeLessThan(5)
+      expect(redness(image, 154, 64)).toBeLessThan(5)
+    }
+  }).pipe(Effect.provide(services)),
+)
+
+it.effect.skipIf(!spaceReady)("replaces the entire lit base including the coat at full mirror strength", () =>
+  Effect.gen(function* () {
+    const render = (strength: number) =>
+      drawn({
+        camera,
+        light: false,
+        sky: { kind: "gradient", zenith: "white", horizon: "white", ground: "white" },
+        things: [
+          {
+            mesh: "wall",
+            material: { metalness: 1, roughness: 0.04, coat: { strength: 1, roughness: 0.02 } },
+            reflections: { kind: "mirror", strength },
+          },
+          { mesh: "wall", position: [0, 0, 6], rotation: [0, 180, 0], color: "black", material: { unlit: true } },
+        ],
+      })
+    const center = (width * (height / 2) + width / 2) * 4
+    expect((yield* render(0))[center]).toBeGreaterThan(200)
+    expect((yield* render(1))[center]).toBeLessThan(3)
+  }).pipe(Effect.provide(services)),
+)
+
+it.effect.skipIf(!spaceReady)("skips unused captures when every child selects the sky", () =>
+  Effect.gen(function* () {
+    const placements = Array.from({ length: 22 }, (_, i) => ({ position: [i * 2, 0, 0] satisfies Vec3 }))
+    const image = yield* drawn({
+      ...world({ things: [] }),
+      things: [{ placements, reflections: "surroundings", things: [{ ...ball(), reflections: "sky" }] }],
+    })
+    const skyOnly = yield* drawn({ ...world({ things: [] }), things: [{ placements, things: [ball()] }] })
+    expect(near(image, skyOnly)).toBe(true)
+  }).pipe(Effect.provide(services)),
+)

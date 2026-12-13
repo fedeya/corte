@@ -164,7 +164,7 @@ impl Passes {
         Passes {
             mipmap: mipmap::Mipmap::new(device),
             cameras: camera::Outputs::new(&kit),
-            captures: capture::Captured::new(&kit),
+            captures: capture::Captured::new(&kit, &things),
             shadow: shadow::Shadow::new(device, layouts),
             solid: solid::Solid::new(&things),
             pick: pick::Pick::new(&kit),

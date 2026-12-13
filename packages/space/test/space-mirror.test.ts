@@ -154,3 +154,25 @@ export const checkMirrorGeometry = (bend: Parameters<typeof floor.deform>[0]) =>
   floor.reflections("mirror").reflections("sky").deform(bend)
   return box
 }
+
+it.effect("counts visible reflection receivers separately for each instance variant", () =>
+  Effect.gen(function* () {
+    const h = Space.tags
+    const batch = h.instances
+      .reflections("surroundings")
+      .variants({ single: h.sphere, triple: h.group(h.box, h.sphere, h.cylinder), sky: h.sphere.reflections("sky") })
+      .placements([
+        { variant: "single" },
+        { variant: "single", opacity: 0 },
+        { variant: "triple" },
+        { variant: "triple" },
+        { variant: "sky" },
+      ])
+    const film = yield* prepare(batch)
+    const { layout } = yield* Movie.inspect(film, Film.FrameIndex.make(0))
+    expect(layout.flatMap((n) => n.reflections ?? []).filter((entry) => entry.reflects === "surroundings")).toEqual([
+      { at: "things[1].variants[0]", reflects: "surroundings", copies: 1, things: 1 },
+      { at: "things[1].variants[1]", reflects: "surroundings", copies: 2, things: 3 },
+    ])
+  }).pipe(Effect.provide(services)),
+)

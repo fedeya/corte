@@ -3,7 +3,7 @@ import type { Definition } from "@corte/core/internal/space-engine"
 import type { Reflections } from "../world.ts"
 import type { Call } from "./pass.ts"
 
-const program = (name: string, surface: string, depth = false): Definition => ({
+const program = (name: string, edit: string, depth = false): Definition => ({
   name,
   params: [
     ["strength", 1],
@@ -14,16 +14,18 @@ const program = (name: string, surface: string, depth = false): Definition => ({
   inputs: depth ? ["room", "z"] : ["room"],
   // A capture sees the base of a mirror. Its six faces cannot reuse the main
   // camera's reflected image. Only cube faces have a nonnegative hidden range.
-  surface: `if (frame.capture_hidden.x >= 0.0) { return original; }
-  ${surface}`,
+  composite: {
+    alpha: "preserve",
+    wgsl: `if (frame.capture_hidden.x >= 0.0) { return original; }
+  ${edit}`,
+  },
 })
 
 // Reflected light has already been lit. Composite in linear light, weighting
 // by coverage before averaging so a transparent background leaves the base alone.
 const finish = `
   let keep = 1.0 - params.strength * reflection.a;
-  surface.color *= keep;
-  surface.emission = surface.emission * keep + params.strength * reflection.rgb;`
+  pixel = pixel * keep + params.strength * reflection.rgb;`
 
 const sharp = program(
   "corte/Reflector",
@@ -79,6 +81,13 @@ export const mirrorSettings = (value: Reflections | undefined) => {
 // the same as the mirror fades, including any surrounding group capture.
 export const localLighting = (value: Reflections | undefined, parent: boolean) =>
   value === "surroundings" || (value !== "sky" && parent)
+
+// Named surfaces on one mesh share one capture. A group only needs a capture
+// when some visible surface uses its lighting instead of overriding it.
+export const reflectionSource = (mesh: Reflections | undefined, named: Reflections | undefined, lighting: boolean) => {
+  if (!localLighting(named, lighting)) return "sky"
+  return !lighting || mesh === "surroundings" ? "mesh" : "group"
+}
 
 export const mirrorCall = (value: Reflections | undefined, custom: Call | null | undefined, at: string) => {
   const definition = mirrorProgram(value)

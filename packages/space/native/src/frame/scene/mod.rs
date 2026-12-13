@@ -53,6 +53,7 @@ pub(super) enum Mode {
     Blend,
     Transmission,
     Pane,
+    ClearDepth,
     Front,
     Back,
 }
@@ -95,9 +96,9 @@ impl<'a> Things<'a> {
         })
     }
 
-    pub(super) fn pane(&self) -> Pane {
+    pub(super) fn pane(&self, mode: Mode) -> Pane {
         let layout = self.layout(&self.layouts.frame);
-        [true, false].map(|cull| [wgpu::FrontFace::Ccw, wgpu::FrontFace::Cw].map(|winding| self.pipeline(&layout, Mode::Pane, cull, winding, 1)))
+        [true, false].map(|cull| [wgpu::FrontFace::Ccw, wgpu::FrontFace::Cw].map(|winding| self.pipeline(&layout, mode, cull, winding, 1)))
     }
 
     pub(super) fn layers(&self) -> Layers {
@@ -113,6 +114,7 @@ impl<'a> Things<'a> {
             alpha: wgpu::BlendComponent { src_factor: wgpu::BlendFactor::One, dst_factor: wgpu::BlendFactor::OneMinusSrcAlpha, operation: wgpu::BlendOperation::Add },
         };
         let solid_targets = [Some(COLOR.into()), Some(NORMAL.into()), Some(DEPTH_VIEW.into())];
+        let clear_depth_targets = [Some(DEPTH_VIEW.into())];
         let clear_targets = [Some(wgpu::ColorTargetState { format: COLOR, blend: (mode == Mode::Blend).then_some(premultiplied), write_mask: wgpu::ColorWrites::ALL })];
         let layer = |write_mask| Some(wgpu::ColorTargetState { format: LAYER_DEPTHS, blend: None, write_mask });
         let front_targets = [Some(NORMAL.into()), layer(wgpu::ColorWrites::RED)];
@@ -150,12 +152,14 @@ impl<'a> Things<'a> {
                     Mode::Back => "fs_back",
                     Mode::Transmission => "fs_transmission",
                     Mode::Pane => "fs_pane_fog",
+                    Mode::ClearDepth => "fs_clear_depth",
                     Mode::Blend => "fs_clear",
                     Mode::Solid if samples > 1 => "fs_scene_covered",
                     Mode::Solid => "fs_scene",
                 }),
                 compilation_options: Default::default(),
                 targets: match mode {
+                    Mode::ClearDepth => &clear_depth_targets,
                     Mode::Front => &front_targets,
                     Mode::Back => &back_targets,
                     _ if clear => &clear_targets,
