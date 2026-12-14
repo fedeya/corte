@@ -155,11 +155,25 @@ struct AreaLit {
   incident: vec3f,
   glint: vec3f,
   coat_glint: vec3f,
+  // The sheen's fibres' light, as radiance, which `illuminate` adds to the lamps'.
+  sheen: vec3f,
+}
+
+// The inverse of stretching directions along `t`, a unit vector, `wider` times: what turns a
+// lobe that much wider along `t` back into the round one.
+fn area_unstretch(t: vec3f, wider: f32) -> mat3x3f {
+  let shrink = 1.0 - 1.0 / wider;
+  return mat3x3f(vec3f(1.0, 0.0, 0.0), vec3f(0.0, 1.0, 0.0), vec3f(0.0, 0.0, 1.0)) - mat3x3f(t * t.x, t * t.y, t * t.z) * shrink;
 }
 
 // The light of every rectangle light on a point `at` whose shading normal is `normal` and whose
-// coat lies along `surface`, seen from `eye`, a unit vector toward it.
-fn area_lighting(at: vec3f, normal: vec3f, surface: vec3f, eye: vec3f, roughness: f32, f0: vec3f, shiny: bool, coat: f32, coat_roughness: f32, bands: f32) -> AreaLit {
+// coat lies along `surface`, seen from `eye`, a unit vector toward it, through the layers its
+// material has (layers.wgsl), as a lamp's light goes through them. Stretched highlights are GGX's
+// round lobe stretched along the surface (anisotropy.wgsl), so the face, shrunk back the same way,
+// covers of the round lobe what it covers of the stretched one. A film colors what the lobe
+// reflects as it colors the reflections of what's round it, and the sheen's fibres send the light
+// of the face's middle, as much as the face covers.
+fn area_lighting(at: vec3f, normal: vec3f, surface: vec3f, eye: vec3f, roughness: f32, f0: vec3f, shiny: bool, coat: f32, coat_roughness: f32, bands: f32, response: Response) -> AreaLit {
   var out: AreaLit;
   let count = u32(frame.area_lights);
   if (count == 0u) {
@@ -167,7 +181,18 @@ fn area_lighting(at: vec3f, normal: vec3f, surface: vec3f, eye: vec3f, roughness
   }
   let axes = area_axes(normal, eye);
   let lobe = area_lobe(roughness, dot(normal, eye));
-  let reflects = f0 * (lobe.norm - lobe.fresnel) + lobe.fresnel;
+  var gloss = lobe.inverse * axes;
+  let along = response.along - normal * dot(response.along, normal);
+  if (response.anisotropy > 0.0 && dot(along, along) > 1e-12) {
+    let alpha_b = max(roughness * roughness, 0.002);
+    let alpha_t = mix(alpha_b, 1.0, response.anisotropy * response.anisotropy);
+    gloss = gloss * area_unstretch(normalize(along), alpha_t / alpha_b);
+  }
+  var reflects = f0 * (lobe.norm - lobe.fresnel) + lobe.fresnel;
+  if (response.iridescence > 0.0) {
+    reflects = mix(reflects, response.environment_film * lobe.norm, response.iridescence);
+  }
+  let sheening = any(response.sheen > vec3f(0.0));
   let coat_axes = area_axes(surface, eye);
   let coat_lobe = area_lobe(coat_roughness, dot(surface, eye));
   let coat_reflects = coat * (0.04 * (coat_lobe.norm - coat_lobe.fresnel) + coat_lobe.fresnel);
@@ -191,7 +216,10 @@ fn area_lighting(at: vec3f, normal: vec3f, surface: vec3f, eye: vec3f, roughness
     out.incident += lamp.color * matte;
     out.light += lamp.color * banded(matte, bands);
     if (shiny) {
-      out.glint += lamp.color * reflects * area_covered_by(lobe.inverse, la, lb, lc, ld);
+      out.glint += lamp.color * reflects * area_covered_by(gloss, a, b, c, d);
+    }
+    if (sheening) {
+      out.sheen += response.sheen * sheen_lobe(normal, eye, normalize(middle), response.sheen_roughness) * lamp.color * matte * 3.14159265;
     }
     if (coat > 0.0) {
       out.coat_glint += lamp.color * coat_reflects * area_covered_by(coat_lobe.inverse * coat_axes, a, b, c, d);

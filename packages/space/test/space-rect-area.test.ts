@@ -320,6 +320,59 @@ it.effect.skipIf(!spaceReady)("shapes a smooth surface's highlight as the panel 
   }).pipe(Effect.provide(services)),
 )
 
+// How many pixels show a color, not a grey: their channels more than 12 levels apart.
+const colorful = (rgba: Uint8Array) => {
+  let parted = 0
+  for (let i = 0; i < rgba.length; i += 4) {
+    const [r = 0, g = 0, b = 0] = [rgba[i], rgba[i + 1], rgba[i + 2]]
+    if (Math.max(r, g, b) - Math.min(r, g, b) > 12) parted++
+  }
+  return parted
+}
+
+it.effect.skipIf(!spaceReady)("shapes its light by a material's layers, as a lamp's", () =>
+  Effect.gen(function* () {
+    const light = panel({ position: [0, 0, 1], width: 0.5, height: 0.5, radiance: 1 })
+    const look = (material: Space.Material) => drawn({ lights: [light], things: [card(material)] })
+    const total = (rgba: Uint8Array, channel: number) => {
+      let sum = 0
+      for (let i = channel; i < rgba.length; i += 4) sum += rgba[i] ?? 0
+      return sum
+    }
+    const metal = { roughness: 0.2, metalness: 1 }
+    const plain = yield* look(metal)
+    // Layers at nothing are the plain material.
+    const none = yield* look({
+      ...metal,
+      anisotropy: { strength: 0 },
+      iridescence: { strength: 0 },
+      sheen: { strength: 0 },
+    })
+    expect(none.rgba).toEqual(plain.rgba)
+    // A sheen's fibres send light of their own, on top of what the metal reflects.
+    const sheen = yield* look({ ...metal, sheen: {} })
+    expect(total(sheen.rgba, 0)).toBeGreaterThan(total(plain.rgba, 0) * 1.02)
+    // A film colors a black glaze's highlight: its channels part. (Over a white mirror it can't:
+    // the mirror sends back all the film lets through.)
+    const glaze = (material: Space.Material) =>
+      drawn({ lights: [light], things: [card({ roughness: 0.2, ...material }, "#000000")] })
+    expect(colorful((yield* glaze({})).rgba)).toBe(0)
+    const film = yield* glaze({ iridescence: { thickness: 380, ior: 1.33 } })
+    expect(colorful(film.rgba)).toBeGreaterThan(20)
+    // Stretched highlights run along the card's tangent, its texture's u, even seen square on.
+    const spread = (red: (x: number, y: number) => number) => ({
+      row: Array.from({ length: SIDE }, (_, x) => red(x, SIDE / 2)).filter((value) => value > 40).length,
+      column: Array.from({ length: SIDE }, (_, y) => red(SIDE / 2, y)).filter((value) => value > 40).length,
+    })
+    const round = spread(plain.red)
+    expect(Math.abs(round.row - round.column)).toBeLessThanOrEqual(2)
+    const along = spread((yield* look({ ...metal, anisotropy: { strength: 0.9 } })).red)
+    expect(along.row).toBeGreaterThan(along.column * 1.5)
+    const turned = spread((yield* look({ ...metal, anisotropy: { strength: 0.9, rotation: 90 } })).red)
+    expect(turned.column).toBeGreaterThan(turned.row * 1.5)
+  }).pipe(Effect.provide(services)),
+)
+
 it.effect.skipIf(!spaceReady)("draws the same pixels each time, and none of its own when dark", () =>
   Effect.gen(function* () {
     const world = {

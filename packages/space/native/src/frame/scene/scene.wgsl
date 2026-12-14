@@ -786,11 +786,12 @@ fn illuminate(in: Lit, front: bool, open: f32) -> Shaded {
     }
   }
   // The rectangle lights, which nothing shadows (area/area.wgsl).
-  let area = area_lighting(in.world, normal, surface, toward_eye, roughness, f0, shiny, coat, coat_roughness, bands);
+  let area = area_lighting(in.world, normal, surface, toward_eye, roughness, f0, shiny, coat, coat_roughness, bands, response);
   incident += area.incident;
   light += area.light;
   glint += area.glint;
   coat_glint += area.coat_glint;
+  sheen_light += area.sheen;
   var out: Shaded;
   // Compare linear luminance with and without the blockers. Other lamps
   // and ambient fill dilute a shadow. A dark scene alone never makes one.
