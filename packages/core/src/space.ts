@@ -1,12 +1,13 @@
 import { Color } from "./scene/color.ts"
 import * as Grid from "@corte/shapes/Grid"
-import { PlaneShape, SolidShape, NonNegative, Positive, Vector } from "@corte/shapes/Solids"
+import { Wall as WallSchema, PlaneShape, SolidShape, NonNegative, Positive, Vector } from "@corte/shapes/Solids"
 import * as Schema from "effect/Schema"
 import type { PrimitiveGeometry, MorphGeometry } from "@corte/assets/internal/mesh-geometry"
 import type { Clip, Skin } from "@corte/assets/internal/meshes"
 import { Camera } from "./space/camera.ts"
 import { Share } from "./space/pose.ts"
 import { maxPoints } from "./space/resources.ts"
+import { ComputedColumn } from "./space/shader.ts"
 
 // 3D as a source of pixels: meshes made in TypeScript, a world of them described per frame as
 // data, drawn on the GPU by a renderer corte ships for each platform, light, shadows and all.
@@ -170,6 +171,28 @@ export interface Surface {
 export type Vec3 = readonly [number, number, number]
 
 /**
+ * A point on a surface and the way the surface faces there, its normal, a direction pointing out of
+ * the side the point is touched from: the top of a key, the deck of a platform, the side of a part
+ * a gripper closes on. `Space.surfacePoint` places one as the renderer places the part it's on, and
+ * a `Kinematics.Contact` is one with a clearance.
+ *
+ * @category worlds
+ */
+export const SurfacePoint = Schema.Struct({
+  /** The point, in the coordinates of the part it's on. */
+  point: Vector,
+  /** The way the surface faces there. Only its direction counts, not its length. */
+  normal: Vector,
+})
+
+/**
+ * A point on a surface and its normal, as {@link SurfacePoint} decodes them.
+ *
+ * @category worlds
+ */
+export type SurfacePoint = typeof SurfacePoint.Type
+
+/**
  * A model node, including a joint or an empty pivot. Its parent's index, or -1 at the root, and how it sits on its parent at rest.
  *
  * @category skeletons
@@ -327,12 +350,20 @@ const RibbonShape = Schema.Struct({
   width: Positive,
 })
 
-// A cloud names its captured buffer by key. What a frame needs without reading the buffer is
-// carried beside it: how many points, their box, the range of their own diameters, which the
-// cloud's `diameter` multiplies, and whether they have colors and fade.
+// A cloud names its captured buffer by key, or the columns the GPU packs its points from: a
+// captured buffer's key or a compute run's output each. What a frame needs without reading the
+// points is carried beside it: how many points, their box, the range of their own diameters,
+// which the cloud's `diameter` multiplies, and whether they have colors and fade.
+const PointColumn = Schema.Union([Schema.NonEmptyString, ComputedColumn])
+const PointColumns = Schema.Struct({
+  positions: PointColumn,
+  colors: Schema.optionalKey(PointColumn),
+  diameters: Schema.optionalKey(PointColumn),
+  opacities: Schema.optionalKey(PointColumn),
+})
 const PointsShape = Schema.Struct({
   kind: Schema.Literal("points"),
-  data: Schema.NonEmptyString,
+  data: Schema.Union([Schema.NonEmptyString, PointColumns]),
   count: Schema.Int.check(Schema.isBetween({ minimum: 0, maximum: maxPoints })),
   low: Vector,
   high: Vector,
@@ -343,6 +374,17 @@ const PointsShape = Schema.Struct({
   colored: Schema.Boolean,
   faded: Schema.Boolean,
 })
+
+/**
+ * Give a surface a wall of positive `thickness`, measured perpendicular to it in local units.
+ * `side` places it behind the surface (the default), in front, or half on each side with
+ * `"center"`. Give the back or rim a name in `names` to paint it with `.materials(...)`.
+ * Used by procedural shapes and `Space.thicken`.
+ *
+ * @category models
+ */
+export const Wall = WallSchema
+export type Wall = typeof Wall.Type
 
 /**
  * The geometry a spatial element describes in a captured world. A text element names a

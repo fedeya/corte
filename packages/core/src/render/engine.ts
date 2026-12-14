@@ -9,6 +9,7 @@ import * as Encoding from "./encoding/encode.ts"
 import * as Film from "../film/value.ts"
 import * as Movie from "./plan.ts"
 import * as Parts from "./encoding/parts.ts"
+import * as Audio from "./workers/audio.ts"
 import * as Process from "./workers/process.ts"
 import * as Range from "./workers/range.ts"
 import * as Source from "./source.ts"
@@ -22,7 +23,16 @@ export const render = <E>(prepared: Film.Prepared<E>, options: RenderOptions) =>
   Stream.unwrap(
     Effect.gen(function* () {
       const { output, title, audio = true, incremental = false, loudness } = options
-      const { format, encoder = "libx264" } = yield* Encoding.decodeOutput(output, options.encoder)
+      const {
+        format,
+        encoder = "libx264",
+        crf,
+        maxBitrate,
+      } = yield* Encoding.decodeOutput(output, {
+        encoder: options.encoder,
+        crf: options.crf,
+        maxBitrate: options.maxBitrate,
+      })
       const segment = yield* Movie.select(prepared, options)
       const { width, height } = prepared.video
       if ((format === "mp4" || format === "webm") && (width % 2 !== 0 || height % 2 !== 0)) {
@@ -53,6 +63,8 @@ export const render = <E>(prepared: Film.Prepared<E>, options: RenderOptions) =>
             directory,
             format,
             encoder,
+            ...(crf === undefined ? {} : { crf }),
+            ...(maxBitrate === undefined ? {} : { maxBitrate }),
             concurrency,
             encoderCores,
             ...(cache === undefined ? {} : { cache }),
@@ -73,9 +85,21 @@ export const render = <E>(prepared: Film.Prepared<E>, options: RenderOptions) =>
       const url = yield* Source.WorkerUrl
       const fingerprint = ranges.length > 1 && source !== undefined ? yield* Source.fingerprint(prepared) : undefined
       const workers = fingerprint !== undefined && source !== undefined && url !== undefined && device !== undefined
+      // A selected nest reopens the entire file before selecting its cut. Only
+      // the root owns the complete set of readings for that preparation.
+      const readings = workers && source.nest === undefined && (yield* Audio.share(staging, prepared))
+      const takes = workers && source.roles !== undefined ? yield* Audio.write(staging, prepared.layout.takes) : []
       const lanes = ranges.map((range, lane) => {
         const events = workers
-          ? Process.spawn(url, { range, source, fingerprint, gpu: device.info._tag === "Gpu", device: device.cacheKey })
+          ? Process.spawn(url, {
+              range,
+              source,
+              takes,
+              readings,
+              fingerprint,
+              gpu: device.info._tag === "Gpu",
+              device: device.cacheKey,
+            })
           : Range.record(prepared, range, whole ? { title } : undefined)
         const stream: Stream.Stream<Process.Event, Stream.Error<typeof events>, Stream.Services<typeof events>> = events
         return stream.pipe(Stream.map((event) => ({ lane, range, event })))
@@ -124,10 +148,20 @@ export const render = <E>(prepared: Film.Prepared<E>, options: RenderOptions) =>
         const delivered = whole
           ? yield* Effect.as(fs.rename(head, target), undefined)
           : yield* Parts.join([head, ...tail], { output, soundtrack: track, title })
+        const bytes = yield* fs.stat(target).pipe(
+          Effect.map((info) => Number(info.size)),
+          Effect.orElseSucceed(() => undefined),
+        )
+        const bitrateKbps =
+          bytes !== undefined && count > 0 && prepared.video.fps > 0
+            ? Math.round((bytes * 8 * prepared.video.fps) / count / 1000)
+            : undefined
         const result: Progress = {
           _tag: "Written",
           ...(delivered === undefined ? {} : { audio: delivered }),
           output,
+          ...(bytes === undefined ? {} : { bytes }),
+          ...(bitrateKbps === undefined ? {} : { bitrateKbps }),
           concurrency,
           processes: ranges.length,
           sceneProcesses: workers ? ranges.length : 1,

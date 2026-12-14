@@ -4,6 +4,7 @@ import * as Effect from "effect/Effect"
 import * as Option from "effect/Option"
 import type * as Captions from "../captions.ts"
 import type { Format, Prepared, Spec } from "./value.ts"
+import * as Heard from "../audio/heard.ts"
 import * as Cut from "../cut.ts"
 import type { SceneTreeError } from "../effect-ui/errors.ts"
 import * as Internal from "./definition.ts"
@@ -93,6 +94,8 @@ export const prepare = Effect.fnUntraced(function* <E, R>(
   const drawCue = captionView === undefined ? undefined : drawWithProps(captionView)
   // Every nest's cut, by name, for `Cut.nested`: in the film's cut and in each nest's; and what the
   // film and each nest heard of what they listened to.
+  const shared = yield* Heard.Shared
+  if (shared !== undefined) Heard.restore(laidOut, fps, shared)
   const laidCut = yield* Effect.sync(() => Cut.fromLayout(laidOut, fps)).pipe(
     Effect.withSpan(Measure.preparing.listening),
   )

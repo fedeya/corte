@@ -119,6 +119,7 @@
         "corte": "./src/cli.ts",
       },
       "dependencies": {
+        "@dimforge/rapier3d-deterministic-compat": "0.21.0",
         "@effect/ui-opentui": "4.2.0",
         "@gltf-transform/core": "4.5.1",
         "@gltf-transform/extensions": "4.5.1",
@@ -148,6 +149,7 @@
         "@corte/geometry": "workspace:*",
         "@corte/kit": "workspace:*",
         "@corte/motion": "workspace:*",
+        "@corte/physics": "workspace:*",
         "@corte/rigging": "workspace:*",
         "@corte/runtime": "workspace:*",
         "@corte/skia": "workspace:*",
@@ -202,6 +204,7 @@
       "dependencies": {
         "@corte/core": "workspace:*",
         "@corte/geometry": "workspace:*",
+        "@corte/rigging": "workspace:*",
         "@corte/space": "workspace:*",
         "effect": "4.2.0",
       },
@@ -238,11 +241,24 @@
       "name": "corte-native-win32-x64-msvc",
       "version": "0.1.2",
     },
+    "packages/physics": {
+      "name": "@corte/physics",
+      "version": "0.0.0",
+      "dependencies": {
+        "@corte/core": "workspace:*",
+        "@corte/runtime": "workspace:*",
+        "@corte/space": "workspace:*",
+        "@dimforge/rapier3d-deterministic-compat": "0.21.0",
+        "effect": "4.2.0",
+      },
+    },
     "packages/rigging": {
       "name": "@corte/rigging",
       "version": "0.0.0",
       "dependencies": {
+        "@corte/core": "workspace:*",
         "@corte/geometry": "workspace:*",
+        "@corte/runtime": "workspace:*",
         "@openbone/core": "0.4.20",
         "@openbone/runtime": "0.4.20",
         "effect": "4.2.0",
@@ -374,6 +390,8 @@
 
     "@corte/motion": ["@corte/motion@workspace:packages/motion"],
 
+    "@corte/physics": ["@corte/physics@workspace:packages/physics"],
+
     "@corte/rigging": ["@corte/rigging@workspace:packages/rigging"],
 
     "@corte/runtime": ["@corte/runtime@workspace:packages/runtime"],
@@ -385,6 +403,8 @@
     "@corte/space": ["@corte/space@workspace:packages/space"],
 
     "@corte/speech": ["@corte/speech@workspace:packages/speech"],
+
+    "@dimforge/rapier3d-deterministic-compat": ["@dimforge/rapier3d-deterministic-compat@0.21.0", "", {}, "sha512-n7JuU62Obljlgq+OeH2DHhTmRSjRzwuJPl54tS9pFIzVQyvXsO5CH+a5KkIRBtnFWDbg1Zicv9BulG0jfBAopA=="],
 
     "@effect/platform-bun": ["@effect/platform-bun@4.2.0", "", { "dependencies": { "@effect/platform-node-shared": "4.2.0" }, "peerDependencies": { "effect": "^4.2.0" } }, "sha512-cfkZD1TAMFbLqujyMjTrMKiawBS3I6Yaf8piaGXdZvGSyMXYjnGoQaqxi0RB8BG53MWnGnEgprWgQUm/8Rzd9w=="],
 

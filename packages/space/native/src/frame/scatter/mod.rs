@@ -53,7 +53,7 @@ impl Scatter {
         let textures = &kit.layouts.post[3];
         Scatter {
             march,
-            add: [1, MSAA].map(|samples| kit.pipeline("scatter add", add, "fs_scatter_add", textures, COLOR, Some(ADD), samples, false)),
+            add: [1, MSAA].map(|samples| kit.pipeline("scatter add", add, "fs_scatter_add", textures, [COLOR], Some(ADD), samples, false)),
         }
     }
 

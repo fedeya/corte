@@ -23,8 +23,14 @@ fn fs_pick_normal(@builtin(position) position: vec4<f32>) -> @location(0) vec4<f
   return textureLoad(normal_map, pixel, nearest(pixel));
 }
 
+struct Surface {
+  @location(0) normal: vec4<f32>,
+  @location(1) depth: f32,
+}
+
 @fragment
-fn fs_pick_depth(@builtin(position) position: vec4<f32>) -> @location(0) vec4<f32> {
+fn fs_pick_both(@builtin(position) position: vec4<f32>) -> Surface {
   let pixel = vec2<i32>(position.xy);
-  return vec4<f32>(textureLoad(depth_map, pixel, nearest(pixel)).r, 0.0, 0.0, 0.0);
+  let sample = nearest(pixel);
+  return Surface(textureLoad(normal_map, pixel, sample), textureLoad(depth_map, pixel, sample).r);
 }

@@ -1,0 +1,204 @@
+import type { ComputedColumn, ComputeRun, ComputeSummary, Definition } from "@corte/core/internal/space-engine"
+import type { Shape } from "@corte/core/Space"
+import type { WorldSettings } from "../internal/generated/space-native.ts"
+import * as M from "./math.ts"
+import { type Buffers, isFloats } from "./points.ts"
+
+// What a frame asks the GPU to compute before it draws: the runs its columns come from, in an
+// order where each run comes after the runs it reads, and the clouds packed from columns. A run
+// is named by value, so the same program with the same values, count and inputs runs once,
+// however many clouds and shaders read it.
+
+/** Room a run or a pack writes on the GPU: a column of `floats` the frame uploads nothing for. */
+export interface Written {
+  readonly _tag: "Written"
+  readonly floats: number
+}
+const room = (floats: number): Written => ({ _tag: "Written", floats })
+const isWritten = (key: Key): key is Written => "_tag" in key
+
+/** A column's key in a frame: numbers it uploads, or room the GPU writes. */
+export type Key = ReadonlyArray<number> | Float32Array | Written
+
+export interface Work {
+  /** The frame's columns, numbered in the order they were first named. */
+  readonly attributes: Map<Key, number>
+  readonly computes: Array<WorldSettings["computes"][number]>
+  readonly packs: Array<WorldSettings["packs"][number]>
+  /** Each run's output columns, by the run's value. */
+  readonly runs: Map<string, ReadonlyMap<string, number>>
+}
+
+export const work = (): Work => ({ attributes: new Map(), computes: [], packs: [], runs: new Map() })
+
+/** A run of no elements writes nothing; whatever reads it reads one zero, and draws nothing. */
+const none = Float32Array.of(0)
+
+/** The column a key names in the frame, numbered the first time. */
+export const columnFor = (frame: Pick<Work, "attributes">, key: Key) => {
+  let index = frame.attributes.get(key)
+  if (index === undefined) {
+    index = frame.attributes.size
+    frame.attributes.set(key, index)
+  }
+  return index
+}
+
+/** A program's parameter values as the GPU reads them, a vec4 each: colors in linear light. */
+export const uniforms = (
+  params: Definition["params"],
+  values: Readonly<Record<string, string | number | ReadonlyArray<number>>>,
+  problem: (message: string) => Error,
+) => {
+  const out: Array<number> = []
+  for (const [key, width] of params) {
+    const value = values[key]
+    if (value === undefined) throw problem("Missing parameter " + key)
+    const vector = typeof value === "string" ? M.linear(value) : typeof value === "number" ? [value] : value
+    if (vector.length !== width || vector.some((x) => !Number.isFinite(Math.fround(x)))) {
+      throw problem("Invalid value for " + key)
+    }
+    out.push(vector[0] ?? 0, vector[1] ?? 0, vector[2] ?? 0, vector[3] ?? 0)
+  }
+  return out
+}
+
+interface Sources {
+  readonly programs: ReadonlyMap<string, { readonly index: number; readonly definition: Definition }>
+  readonly buffers: Buffers | undefined
+  readonly problem: (message: string) => Error
+}
+
+/** An array the shot holds, as a column of the frame. */
+export const heldColumn = (frame: Work, key: string, floats: number, { buffers, problem }: Sources) => {
+  const held = buffers?.get(key)
+  if (held === undefined || held.data.length !== floats) {
+    throw problem(`The source holds no array of ${floats} numbers named "${key}": give arrays in a Space view`)
+  }
+  return columnFor(frame, held.data)
+}
+
+/** The columns a run writes, running it once in the frame, after the runs it reads. */
+const runOf = (frame: Work, run: ComputeRun, sources: Sources): ReadonlyMap<string, number> => {
+  const key = JSON.stringify(run)
+  const known = frame.runs.get(key)
+  if (known !== undefined) return known
+  const program = sources.programs.get(run.name)
+  const stage = program?.definition.compute
+  if (program === undefined || stage === undefined) {
+    throw sources.problem(`No compute program is registered as ${run.name}: make it with Space.compute`)
+  }
+  const fail = (message: string) => sources.problem(run.name + ": " + message)
+  const written = new Map<string, number>()
+  if (run.count === 0) {
+    for (const { name } of stage.outputs) written.set(name, columnFor(frame, none))
+    frame.runs.set(key, written)
+    return written
+  }
+  const attributes = (program.definition.attributes ?? []).map(({ name, size }) => {
+    const column = run.attributes[name]?.column
+    if (column === undefined) throw fail("Missing attribute " + name)
+    if (typeof column === "string") return heldColumn(frame, column, run.count * size, sources)
+    if (column.run.count !== run.count) {
+      throw fail(`attribute ${name} has ${column.run.count} elements, not ${run.count}`)
+    }
+    return computedColumn(frame, column, sources)
+  })
+  const outputs = stage.outputs.map(({ name, size }) => {
+    const index = columnFor(frame, room(run.count * size))
+    written.set(name, index)
+    return index
+  })
+  const bounds = stage.outputs.map(({ name, size }) => {
+    const box = run.bounds[name]
+    if (box === undefined) return []
+    if (box.low.length !== size || box.high.length !== size) throw fail(`bounds of ${name} need ${size} numbers each`)
+    return [...box.low, ...box.high]
+  })
+  frame.computes.push({
+    program: program.index,
+    params: uniforms(program.definition.params, run.params, fail),
+    count: run.count,
+    attributes,
+    outputs,
+    bounds,
+  })
+  frame.runs.set(key, written)
+  return written
+}
+
+/** The column one output of a run writes in the frame. */
+export const computedColumn = (frame: Work, column: ComputedColumn, sources: Sources) => {
+  const index = runOf(frame, column.run, sources).get(column.output)
+  if (index === undefined) throw sources.problem(`${column.run.name} has no output named ${column.output}`)
+  return index
+}
+
+type Columns = Exclude<Extract<Shape, { readonly kind: "points" }>["data"], string>
+const lanes = [
+  ["colors", 3],
+  ["diameters", 1],
+  ["opacities", 1],
+] as const
+
+/** The column a cloud's points are packed into on the GPU, once a frame for the same columns. */
+export const packedColumn = (frame: Work, label: string, count: number, columns: Columns, sources: Sources) => {
+  const key = JSON.stringify(columns)
+  const known = frame.runs.get(key)?.get("points")
+  if (known !== undefined) return known
+  const columnOf = (column: string | ComputedColumn, size: number) => {
+    if (typeof column === "string") return heldColumn(frame, column, count * size, sources)
+    if (column.run.count !== count) {
+      throw sources.problem(
+        `${label}: ${column.run.name}.${column.output} has ${column.run.count} elements for ${count} points`,
+      )
+    }
+    return computedColumn(frame, column, sources)
+  }
+  const positions = columnOf(columns.positions, 3)
+  const [colors = -1, diameters = -1, opacities = -1] = lanes.map(([lane, size]) => {
+    const column = columns[lane]
+    return column === undefined ? -1 : columnOf(column, size)
+  })
+  const into = columnFor(frame, room(count * 8))
+  frame.packs.push({ label, count, positions, colors, diameters, opacities, into })
+  frame.runs.set(key, new Map([["points", into]]))
+  return into
+}
+
+/** The frame's columns as the renderer takes them: numbers to upload, or nothing for room the GPU writes. */
+export const columnsOf = (frame: Pick<Work, "attributes">) =>
+  Array.from(frame.attributes.keys(), (key) =>
+    isWritten(key) ? new Float32Array(0) : isFloats(key) ? key : Float32Array.from(key),
+  )
+
+/** A compute output as inspection names it: `Swirl.position`. */
+export const labelOf = (column: ComputedColumn) => column.run.name + "." + column.output
+
+/** The runs a world's columns come from, each once, a run after the runs it reads. */
+export const summaries = () => {
+  const seen = new Set<string>()
+  const list: Array<ComputeSummary> = []
+  const visit = (run: ComputeRun) => {
+    const key = JSON.stringify(run)
+    if (seen.has(key)) return
+    seen.add(key)
+    for (const { column } of Object.values(run.attributes)) if (typeof column !== "string") visit(column.run)
+    const bytes = (size: number) => run.count * size * Float32Array.BYTES_PER_ELEMENT
+    list.push({
+      program: run.name,
+      count: run.count,
+      params: run.params,
+      attributes: Object.entries(run.attributes).map(([name, { size, column }]) =>
+        typeof column === "string"
+          ? { name, from: "array", bytes: bytes(size) }
+          : { name, from: labelOf(column), bytes: 0 },
+      ),
+      outputs: Object.entries(run.outputs).map(([name, size]) => {
+        const bounds = run.bounds[name]
+        return { name, size, bytes: bytes(size), ...(bounds === undefined ? {} : { bounds }) }
+      }),
+    })
+  }
+  return { add: (column: ComputedColumn) => visit(column.run), list }
+}

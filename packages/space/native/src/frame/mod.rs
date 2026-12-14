@@ -24,7 +24,9 @@ mod camera;
 mod capture;
 mod clear;
 mod composite;
+pub(crate) mod compute;
 mod focus;
+mod link;
 #[cfg(target_os = "macos")]
 pub(crate) mod metal;
 pub(crate) mod mipmap;
@@ -46,6 +48,21 @@ use post::Post;
 use scene::{Scene, Things, View};
 #[cfg(test)]
 pub(crate) use scene::scene_source;
+
+/// What frames have asked of the GPU, counted for benchmarks: see `api::space_counters`.
+pub(crate) struct Counters {
+    pub(crate) uploaded: std::sync::atomic::AtomicU64,
+    pub(crate) draws: std::sync::atomic::AtomicU64,
+    pub(crate) dispatches: std::sync::atomic::AtomicU64,
+    pub(crate) columns: std::sync::atomic::AtomicU64,
+}
+
+pub(crate) static COUNTERS: Counters = Counters {
+    uploaded: std::sync::atomic::AtomicU64::new(0),
+    draws: std::sync::atomic::AtomicU64::new(0),
+    dispatches: std::sync::atomic::AtomicU64::new(0),
+    columns: std::sync::atomic::AtomicU64::new(0),
+};
 
 /// One exposure's raw inputs validated on the JS thread and parsed into `Exposure` off-thread.
 pub struct PreparedFrame {
@@ -111,14 +128,18 @@ pub(crate) struct Exposure {
 }
 
 pub(crate) fn pass<'a>(encoder: &'a mut wgpu::CommandEncoder, label: &str, target: &'a wgpu::TextureView, load: wgpu::LoadOp<wgpu::Color>) -> wgpu::RenderPass<'a> {
+    pass_into(encoder, label, [target], load)
+}
+
+fn pass_into<'a, const N: usize>(encoder: &'a mut wgpu::CommandEncoder, label: &str, targets: [&'a wgpu::TextureView; N], load: wgpu::LoadOp<wgpu::Color>) -> wgpu::RenderPass<'a> {
     encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
         label: Some(label),
-        color_attachments: &[Some(wgpu::RenderPassColorAttachment {
-            view: target,
+        color_attachments: &targets.map(|view| Some(wgpu::RenderPassColorAttachment {
+            view,
             depth_slice: None,
             resolve_target: None,
             ops: wgpu::Operations { load, store: wgpu::StoreOp::Store },
-        })],
+        })),
         depth_stencil_attachment: None,
         timestamp_writes: None,
         occlusion_query_set: None,
@@ -155,6 +176,7 @@ pub(crate) struct Passes {
     bloom: bloom::Bloom,
     resolve: resolve::Resolve,
     straight: straight::Straight,
+    pack: compute::Pack,
 }
 
 impl Passes {
@@ -178,6 +200,7 @@ impl Passes {
             bloom: bloom::Bloom::new(&kit),
             resolve: resolve::Resolve::new(&kit),
             straight: straight::Straight::new(&kit),
+            pack: compute::Pack::new(device),
         }
     }
 }
@@ -454,14 +477,21 @@ impl Stage {
             }
             materials
         };
+        let mut checks = compute::Checks::default();
         for (index, exposure) in exposures.iter().enumerate() {
-            self.expose(gpu, targets, exposure, &frame_materials, index == 0, exposures.len() as u32)?;
+            self.expose(gpu, targets, exposure, &frame_materials, index == 0, exposures.len() as u32, &mut checks)?;
         }
-        output(gpu, targets, scope)
+        let drawn = output(gpu, targets, scope)?;
+        // What the computes counted, read back only when the frame ran any.
+        if !checks.is_empty() {
+            checks.read(gpu)?;
+        }
+        Ok(drawn)
     }
 
     /// Draws one world into the picture, added to it with the weight of one exposure of `exposures`.
-    fn expose(&self, gpu: &'static Gpu, targets: &mut Targets, exposure: &Exposure, frame_materials: &[Material], first: bool, exposures: u32) -> Result<()> {
+    #[allow(clippy::too_many_arguments)]
+    fn expose(&self, gpu: &'static Gpu, targets: &mut Targets, exposure: &Exposure, frame_materials: &[Material], first: bool, exposures: u32, checks: &mut compute::Checks) -> Result<()> {
         let world = &exposure.world;
         let meshes = self.meshes.read().map_err(|_| failure("the meshes are unusable after a panic"))?;
         let materials = self.materials.read().map_err(|_| failure("the textures are unusable after a panic"))?;
@@ -474,7 +504,13 @@ impl Stage {
             None => None,
         };
         let sky = picture.map_or(&gpu.no_sky, |(_, staged)| &staged.resources);
-        targets.attributes.update(gpu, &exposure.attributes)?;
+        let written = self.written(world)?;
+        let uploads = targets.attributes.update(gpu, &exposure.attributes, &written)?;
+        COUNTERS.uploaded.fetch_add(
+            uploads.bytes + (exposure.instances.len() * std::mem::size_of::<Instance>() + exposure.palette.len() * 4) as u64,
+            std::sync::atomic::Ordering::Relaxed,
+        );
+        COUNTERS.columns.store(targets.attributes.bytes(), std::sync::atomic::Ordering::Relaxed);
         let outputs = gpu.passes.cameras.bind(world, targets)?;
         let calls = self.bind_shaders(gpu, world, &materials, frame_materials, &outputs, &targets.attributes)?;
         let scene = Scene::new(gpu, exposure, &meshes, &materials, frame_materials, sky, &calls, targets)?;
@@ -482,6 +518,7 @@ impl Stage {
         frame.capture_base = scene::capture_base(exposure) as f32;
         let view = scene.view(&frame, targets);
         let mut encoder = gpu.device.create_command_encoder(&wgpu::CommandEncoderDescriptor { label: Some("world") });
+        compute::record(self, gpu, world, &targets.attributes, &mut encoder, checks)?;
         let mut main = steps(&scene, targets, first, exposures);
         // Other cameras, then what the groups that reflect what's round them see, then the main
         // view, which reads both: each lit by shadows cast once.
@@ -505,6 +542,23 @@ impl Stage {
         }
         gpu.queue.submit([encoder.finish()]);
         Ok(())
+    }
+}
+
+impl Stage {
+    /// The exposure's columns its computes and packs write, by index, with the floats each holds.
+    fn written(&self, world: &World) -> Result<Vec<(usize, u64)>> {
+        let mut written = Vec::new();
+        for call in &world.computes {
+            let program = self.compute_program(call.program)?;
+            for (column, (_, size)) in call.outputs.iter().zip(&program.outputs) {
+                written.push((*column as usize, u64::from(call.count) * *size as u64));
+            }
+        }
+        for cloud in &world.packs {
+            written.push((cloud.into as usize, u64::from(cloud.count) * 8));
+        }
+        Ok(written)
     }
 }
 

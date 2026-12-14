@@ -22,7 +22,7 @@ with its source, author and license.
 
 Shapes, type, gradients, masks, layers with dither and grain, pixel sources, SkSL shaders
 (`Pixels.source`), 3D meshes made in code (`Space.box`, `lathe`, `extrude`, `tube`, `sweep`, `loft`,
-`combine`), synthesized sound effects
+`thicken`, `combine`), synthesized sound effects
 (`Foley.*`, `Sound.synth`), a synthesized score and local voices need no files and no licenses,
 and render the same everywhere. A picture made from shapes also animates: its parts move,
 draw on and recolor. Reach for files when the film needs something corte can't draw well: a
@@ -333,7 +333,9 @@ ffmpeg -i in.mp4 -vf fps=2 frames/%05d.png
 corte strip film.mp4 --samples 24 --output sheet.png
 # Loudness of a file corte didn't make (corte listen in.mp4 measures it), brought to -14 LUFS, the picture copied
 ffmpeg -i in.mp4 -c:v copy -af loudnorm=I=-14:TP=-1.5:LRA=11 -ar 48000 -c:a aac -b:a 192k out.mp4
-# Smaller, for X: a cap on the bitrate, keyframes every 2 s
+# Smaller, for X or web: prefer encoding once during render with --crf and --max-bitrate
+corte render Film.ts --output film-x.mp4 --crf 20 --max-bitrate 12M
+# Or re-encode an existing file with a bitrate cap and keyframes every 2 s
 ffmpeg -i film.mp4 -c:v libx264 -profile:v high -crf 20 -maxrate 12M -bufsize 24M -pix_fmt yuv420p -g 60 -c:a copy -movflags +faststart film-x.mp4
 ```
 

@@ -488,3 +488,12 @@ export const emit = (now: Clock.Now, options: EmissionOptions): ReadonlyArray<Em
   }
   return live
 }
+
+export {
+  sample,
+  simulate,
+  type Simulation,
+  SimulationError,
+  type SimulationOptions,
+  type Stepper,
+} from "./time/simulation.ts"

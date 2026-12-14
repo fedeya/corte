@@ -23,6 +23,7 @@ const sourcePaths = Object.fromEntries(
     "geometry",
     "kit",
     "motion",
+    "physics",
     "rigging",
     "runtime",
     "space",

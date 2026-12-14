@@ -82,6 +82,35 @@ it.effect.skipIf(!spaceReady)(
     }).pipe(Effect.provide(services)),
 )
 
+it.effect.skipIf(!spaceReady)("picks the nearer surface's normal and depth together at a multisampled edge", () =>
+  Effect.gen(function* () {
+    const surface = Space.post("Surface", {
+      params,
+      wgsl: `let z = depthAt(input.screenUV);
+        let tilted = abs(normalAt(input.screenUV).y) > 0.5;
+        pixel = vec4f(select(0.0, 1.0, tilted), select(0.0, 1.0, z.hit && z.distance < 4.5), 0, 1);`,
+    })
+    // Both edges of the tilted plane split pixels so the nearest sample changes sides.
+    const halfPixel = 4 / video.width / 2
+    const film = yield* prepare(
+      h.world
+        .camera(camera)
+        .environment({ antialias: true })
+        .children(
+          h.plane.geometry({ width: 3, height: 2 }),
+          h.plane.geometry({ width: 1, height: 1 }).rotation([45, 0, 0]).position([halfPixel, 0, 1]),
+        )
+        .post(surface.with({})),
+    )
+    const { look } = yield* skiaOver(film.assets)
+    const shot = yield* look(yield* film.sceneAt(Film.FrameIndex.make(0)))
+    expect(shot.at(35, 48)).toEqual([0, 0, 0])
+    expect(shot.at(36, 48)).toEqual([255, 255, 0])
+    expect(shot.at(60, 48)).toEqual([255, 255, 0])
+    expect(shot.at(61, 48)).toEqual([0, 0, 0])
+  }).pipe(Effect.provide(services)),
+)
+
 it.effect.skipIf(!spaceReady)("distinguishes zero depth from empty space and runs without geometry", () =>
   Effect.gen(function* () {
     const hit = Space.post("Zero", {

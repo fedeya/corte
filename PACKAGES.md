@@ -12,7 +12,7 @@ chooses how the worker reacts. Those decisions belong in different places.
 | [Audio](packages/audio) | Synthesis, sample processing, loudness, spectra and onset detection | Runtime, Effect and fft.js |
 | Core | What a shot means, what the renderer can draw or play, and how to prepare and sample it | Runtime, Shapes, Audio, Assets contracts, mesh geometry and lazy loaders, engine code, platform and format adapters |
 | [Space](packages/space) | 3D components, world schemas, compilation, mesh composition, projection, posing, inspection and GPU rendering | Core view and shared 3D contracts, Geometry mesh builders, Assets, Runtime and Effect UI |
-| A discipline | A reusable technique, such as solving a chain of joints for a target | Public Core modules and explicit, acyclic dependencies on other disciplines. Geometry also uses Shapes. Speech also uses Runtime. |
+| A discipline | A reusable technique, such as solving a chain of joints for a target | Public Core modules and explicit, acyclic dependencies on other disciplines. Geometry also uses Shapes. Speech and Rigging also use Runtime. |
 | [Kit](packages/kit) | An editable creative choice, such as a particular walk, radio sound or title reveal | Public Core and discipline modules |
 | The film | The performance, content and timing of this shot | Any public module |
 | Analysis, Director, Studio and [CLI](packages/cli) | Inspecting the result, choosing a direction, editing and running commands | The film and engine. The engine runs without them. |
@@ -28,23 +28,23 @@ Use several when a change needs both a new capability and a use of it.
 
 The links point to the implementation today. The last column says where to put new work.
 Some modules contain both a contract and uses of it. Recipe catalogs share one entry point,
-`import { Foley, Futz, Look, Material, Typography } from "corte-video/kit"`.
+`import { Foley, Futz, Gesture, Look, Material, Typography } from "corte-video/kit"`.
 
 | Area | Modules | Boundary |
 | --- | --- | --- |
 | Composition | [Film](packages/core/src/film.ts), [Cut](packages/core/src/cut.ts), [Moment](packages/core/src/moment.ts), [Tempo](packages/core/src/tempo.ts) | Core owns occurrences, exact film time, beats and sampling. Music owns scoring, instruments and beat detection. |
 | Views | [Video](packages/core/src/effect-ui/vocabulary.ts), [VideoUI](packages/core/src/effect-ui/video-ui.ts), [Replay](packages/core/src/effect-ui/replay.ts) | Core builds and captures views and replays messages. Studio records edits. |
 | Drawing | [Scene](packages/core/src/scene.ts), [Space](packages/geometry/src/space.ts), [Space](packages/space/src/space.ts), [Deform](packages/core/src/deform.ts) | Core describes scenes and deformation fields. Space poses and renders 3D worlds. Geometry computes shapes and fields. Materials builds reusable finishes. |
-| Motion | [Animation](packages/core/src/animation.ts), [Easing](packages/core/src/easing.ts), [Camera](packages/motion/src/camera.ts) | Core samples tracks, curves, seeded variation and lifetimes. Motion owns trajectories and framing. Particles owns emitter shapes and forces. Physics owns simulations. |
+| Motion | [Animation](packages/core/src/animation.ts), [Easing](packages/core/src/easing.ts), [Camera](packages/motion/src/camera.ts), [Physics](packages/physics/src/physics.ts) | Core samples tracks, curves, seeded variation and lifetimes, and steps and samples any simulation at a fixed rate. Motion owns trajectories and framing. Particles owns emitter shapes and forces. Physics owns the solver and what it simulates: bodies, shapes, contacts. |
 | Geometry | [Path](packages/geometry/src/path.ts), [Points](packages/geometry/src/points.ts) | Core draws paths, finds their bounds and works with native regions. Geometry owns length, sampling, edits and point distribution. |
-| Rigging | [Kinematics](packages/rigging/src/kinematics.ts), [Rig2D](packages/rigging/src/rig-2d.ts) | Rigging owns joint constraints, pose evaluation and skinning a drawing. Kit can use them for a gesture. |
+| Rigging | [Kinematics](packages/rigging/src/kinematics.ts), [Rig2D](packages/rigging/src/rig-2d.ts) | Rigging owns joint constraints, pose evaluation, holding a chain on a contact and skinning a drawing. Space says where a part's surface is. Kit times a press or a step. |
 | Effects | [Pixels](packages/core/src/pixels.ts), [Filters](packages/core/src/filters.ts), [Transition](packages/effects/src/transition.ts) | Core runs shaders, decodes layer filters and schedules shot overlaps. Effects implements the filters and transitions. Kit combines them into a look. |
 | Typography | [Text](packages/core/src/text.ts), [Captions](packages/core/src/captions.ts) | Core shapes and lays out text and times cues. Typography moves the resulting clusters, words or lines. Kit chooses a title treatment. |
 | Audio | [Sound](packages/core/src/sound.ts), [Mix](packages/core/src/mix.ts) | Core schedules, routes and mixes samples. Audio synthesizes, filters and measures samples. Kit chooses a particular sound or chain. |
 | Speech | [Speech](packages/speech/src/speech.ts), [ElevenLabs](packages/speech/src/eleven-labs.ts) | Core places lines and consumes takes. Speech owns model preparation, transcription and provider adapters. |
 | Media | [Assets](packages/core/src/assets/assets.ts), [Footage](packages/core/src/footage.ts), [GoogleFonts](packages/assets/src/google-fonts.ts) | Core binds resources and samples clips. Assets owns format and provider integrations. Vision derives data such as masks or tracks from media. |
 | Rendering | [Movie](packages/core/src/render/movie.ts), [Rasterizer](packages/core/src/render/rasterizer.ts), [Skia](packages/skia/src/index.ts) | Core exports a film and defines the rasterizer contract. Skia implements it. Rendering never starts the CLI. |
-| Kit | [Foley](packages/kit/src/foley.ts), [Futz](packages/kit/src/futz.ts), [Look](packages/kit/src/look.ts), [Material](packages/kit/src/material.ts), [Typography](packages/kit/src/typography.ts) | A film can write each recipe with the same public modules. |
+| Kit | [Foley](packages/kit/src/foley.ts), [Futz](packages/kit/src/futz.ts), [Gesture](packages/kit/src/gesture.ts), [Look](packages/kit/src/look.ts), [Material](packages/kit/src/material.ts), [Typography](packages/kit/src/typography.ts) | A film can write each recipe with the same public modules. |
 
 ## Inside Core
 
@@ -182,12 +182,22 @@ import each symbol from the package that implements it.
   [Grid](packages/shapes/src/grid.ts) and [Solids](packages/shapes/src/solids.ts) keep
   vertex limits and subdivision defaults together. Shapes knows nothing about the
   scene, the renderer or the component tree.
+- **Physics** owns Rapier, in the build that gives the same numbers on every machine, and what it
+  [simulates](packages/physics/src/physics.ts): bodies, their shapes, contacts and when a pile
+  settles. Space owns [the rigid body tree](packages/space/src/rigid.ts), infers collision shapes
+  from its children and puts the recorded poses back in each parent's coordinates. Physics
+  reads this contract without making Space depend on Rapier. It steps through Core's [fixed-rate simulation](packages/core/src/time/simulation.ts),
+  which keeps every step for a frame to read, and reads turns back with Runtime's vector math as
+  Space places them. Its engine is a service a Layer builds before film time starts.
 - **Motion** owns the camera plan, its moves, their order and their timing curves.
   The [camera element](packages/core/src/effect-ui/elements.ts) asks for a framing
   at the current time. [Layout](packages/core/src/layout/framing.ts) resolves
   the targets and applies the transform once, including to attached drawings.
-- **Rigging** owns OpenBone, the solver and [binding a drawing to a
-  skeleton](packages/rigging/src/internal/rig-2d-path.ts). The binding uses
+- **Rigging** owns OpenBone, the solvers and [binding a drawing to a
+  skeleton](packages/rigging/src/internal/rig-2d-path.ts). A chain in 3D reaches a point or a
+  contact that `Space.surfacePoint` places with the renderer's transforms, and comes back as
+  placements turned by the [Runtime's turns](packages/runtime/src/vector.ts), the ones Space
+  draws with, so a part on a link lands where the solver put it. The binding uses
   `Path.cubicContours` to turn a drawing into editable cubic curves, including the
   closing edges that bend with the joints. A drawing can have zero length. Measuring
   it as a `Path.Path` requires positive length.
@@ -202,7 +212,9 @@ import each symbol from the package that implements it.
   [Video](packages/core/src/effect-ui/world.ts) pairs them by parameter type and forwards
   the resulting data unchanged.
   [Materials](packages/space/src/compiler/materials.ts) resolves surface overrides,
-  [shaders](packages/space/src/shader.ts) and [camera passes](packages/space/src/pass.ts),
+  [shaders](packages/space/src/shader.ts), [compute runs](packages/space/src/compute.ts)
+  (planned into each frame by [computes](packages/space/src/engine/computes.ts)) and
+  [camera passes](packages/space/src/pass.ts),
   and [Resources](packages/space/src/compiler/resources.ts) shares files and drawings
   across samples. Space assigns [stable resource keys](packages/space/src/engine/resources.ts)
   to rebuilt meshes and textures. [Mesh composition](packages/space/src/meshes.ts) and
@@ -278,7 +290,10 @@ import each symbol from the package that implements it.
 - Prepare model outputs, media and simulations before drawing. For stateful motion, key
   prepared data by inputs, seed and timing. A revision invalidates affected data. A frame
   reads that data or replays from a known state so a seek never depends on the last frame drawn.
+  `Animation.simulate` and `Physics.simulate` step again each time the timeline runs and keep
+  every step, so nothing is cached between runs for an edit to leave stale.
 - Check the [rig](examples/features/Rig2D.ts), [particles](examples/features/Particles.ts),
+  [toppled crates](examples/features/Topple.ts),
   [headlights in fog](examples/features/Headlights.ts),
   [3D board with a filtered layer and projected text](examples/features/Board.ts) and
   [station jingle](examples/kit/Station.ts). Draw a later frame, the first, then the

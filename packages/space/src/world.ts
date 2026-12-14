@@ -2,7 +2,7 @@ import { Layer } from "./pass.ts"
 import * as Schema from "effect/Schema"
 import type * as Assets from "@corte/core/Assets"
 import * as Deform from "@corte/core/Deform"
-import { Camera, Material, type Panorama, Pose, Shape, type Texture, type Vec3 } from "@corte/core/Space"
+import { Camera, Material, type Panorama, Pose, Shape, type Wall, type Texture, type Vec3 } from "@corte/core/Space"
 import {
   BoundShader,
   CameraNode,
@@ -245,6 +245,14 @@ export const Reflections = Schema.Union([
 ])
 export type Reflections = typeof Reflections.Type
 
+const NamedMaterial = Schema.Struct({
+  ...Applied.fields,
+  reflections: Schema.optionalKey(Reflections),
+  ambient: Schema.optionalKey(Ambient),
+  color: Schema.optionalKey(Color),
+  texture: Schema.optionalKey(Schema.NonEmptyString),
+  normalMap: Schema.optionalKey(Schema.NonEmptyString),
+})
 const NamedThing = Schema.Struct({
   mesh: Schema.NonEmptyString,
   reflections: Schema.optionalKey(Reflections),
@@ -301,19 +309,7 @@ const NamedThing = Schema.Struct({
    * export const parts = Effect.map(Space.read(car), (mesh) => new Set(mesh.surfaces?.flatMap(({ name }) => name ?? [])))
    * ```
    */
-  materials: Schema.optionalKey(
-    Schema.Record(
-      Schema.String,
-      Schema.Struct({
-        ...Applied.fields,
-        reflections: Schema.optionalKey(Reflections),
-        ambient: Schema.optionalKey(Ambient),
-        color: Schema.optionalKey(Color),
-        texture: Schema.optionalKey(Schema.NonEmptyString),
-        normalMap: Schema.optionalKey(Schema.NonEmptyString),
-      }),
-    ),
-  ),
+  materials: Schema.optionalKey(Schema.Record(Schema.String, NamedMaterial)),
   ...Pose.fields,
 })
 const generated = {
@@ -342,8 +338,39 @@ const Sprite = Schema.Struct({
 })
 const Ribbon = Schema.Struct({ ...facing, mesh: RibbonShape })
 const Points = Schema.Struct({ ...facing, mesh: PointsShape })
-const InlinePlane = Schema.Struct({ ...generated, mesh: PlaneShape, reflections: Schema.optionalKey(Reflections) })
-const InlineShape = Schema.Struct({ ...generated, mesh: SolidShape, deformation: Schema.optionalKey(Field) })
+// A wall turns even a plane into a solid. Only the original sheet has a
+// deformation grid or can act as a mirror. Only a wall has named surfaces.
+const InlinePlane = Schema.Struct({
+  ...generated,
+  mesh: Schema.Struct({ ...PlaneShape.fields, wall: Schema.optionalKey(Schema.Never) }),
+  reflections: Schema.optionalKey(Reflections),
+})
+const InlineShape = Schema.Struct({
+  ...generated,
+  mesh: SolidShape.pipe(
+    Schema.refine((shape): shape is typeof shape & { readonly wall?: never } => !("wall" in shape)),
+    Schema.toType,
+  ),
+  deformation: Schema.optionalKey(Field),
+})
+const Modeled = Schema.Union([PlaneShape, SolidShape])
+const Walled = Schema.Struct({
+  ...generated,
+  mesh: Modeled.pipe(
+    Schema.refine(
+      (shape): shape is Exclude<typeof shape, { readonly kind: "text" }> & { readonly wall: Wall } =>
+        shape.kind !== "text" && "wall" in shape,
+    ),
+    Schema.toType,
+  ),
+  deformation: Schema.optionalKey(Field),
+  materials: Schema.optionalKey(
+    Schema.Record(
+      Schema.String,
+      Schema.Struct({ ...NamedMaterial.fields, reflections: Schema.optionalKey(EnvironmentReflection) }),
+    ),
+  ),
+})
 
 /**
  * One thing in the world: a named mesh or an inline shape, placed, turned, sized and colored.
@@ -387,7 +414,7 @@ const InlineShape = Schema.Struct({ ...generated, mesh: SolidShape, deformation:
  *
  * @category worlds
  */
-export const Thing = Schema.Union([NamedThing, InlinePlane, InlineShape, Sprite, Ribbon, Points])
+export const Thing = Schema.Union([NamedThing, InlinePlane, InlineShape, Walled, Sprite, Ribbon, Points])
 /**
  * One thing in a world drawn by a source whose meshes are `Names`: `Space.Thing<"cow" | "floor">`
  * names one of them, and any other name doesn't compile. Without `Names`, any name.
@@ -396,6 +423,7 @@ export type Thing<Names extends string = string> =
   | (Omit<typeof NamedThing.Type, "mesh"> & { readonly mesh: Names })
   | typeof InlinePlane.Type
   | typeof InlineShape.Type
+  | typeof Walled.Type
   | typeof Sprite.Type
   | typeof Ribbon.Type
   | typeof Points.Type

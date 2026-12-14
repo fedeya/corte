@@ -136,6 +136,12 @@ what lets corte draw several pieces at once ([#429]), keep the frames a revision
   voice's take is kept. Whatever is random has a seed.
 - A recording is data like any other. `Replay` draws a log of the messages a component received,
   and a frame of it is the Model after its messages and nothing else.
+- A simulation is a recording too ([#592]). It starts when the timeline runs it. A film can wait
+  for a collision or for the last body to come to rest. Each render process must be able to make
+  the same recording from the same inputs. `Physics.simulate` uses the deterministic build of Rapier.
+  Today `Animation.simulate` and `Physics.simulate` keep every fixed step in memory. A frame reads
+  just the steps on either side of its moment. Each preparation starts fresh, so an edit can't
+  reuse stale records.
 - **It costs** state: nothing carries from one frame to the next, so a simulation has to be
   prepared or replayed. And a faster path that can't promise the same pixels isn't taken: with
   `--incremental`, "every doubt draws again" ([#232]).
@@ -229,7 +235,9 @@ Don't design as if these were settled. Each is its own decision, with its own AP
 - **What a film can assert about itself.** Checks a film declares (this shot starts on the
   downbeat, this title stays inside the frame) are proposed, not designed: what they compare, how
   much of the film they sample, and what they say when they can't tell ([#47], [#436]).
-- **State between frames.** What a simulation has to promise to keep principle 6 ([#387]).
+- **Simulations longer than memory.** A simulation keeps every step (principle 6). Whether a long
+  or crowded one keeps snapshots instead and steps again from the nearest, and whether one is cached
+  on disk between preparations, is open ([#387]).
 
 ## Changing this page
 
@@ -283,3 +291,4 @@ asking what result would make corte choose the other way.
 [#437]: https://github.com/fedeya/corte/issues/437
 [#438]: https://github.com/fedeya/corte/issues/438
 [#439]: https://github.com/fedeya/corte/issues/439
+[#592]: https://github.com/fedeya/corte/pull/592

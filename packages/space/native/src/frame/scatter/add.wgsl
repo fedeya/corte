@@ -6,6 +6,27 @@
 @group(0) @binding(2) var depth_map: texture_2d<f32>;
 @group(0) @binding(3) var normal_map: texture_2d<f32>;
 
+struct Filter {
+  sum: vec3f,
+  weight: f32,
+  nearest: vec3f,
+  closest: f32,
+}
+
+fn tap(fog: ptr<function, Filter>, base: vec2i, limit: vec2i, within: vec2f, z: f32, offset: vec2i) {
+  let block = textureLoad(scattered, clamp(base + offset, vec2i(0), limit), 0);
+  let apart = vec2f(offset) - within;
+  let off = abs(block.a * frame.fog_far - z);
+  let differs = off / max(z, 1e-3);
+  let w = exp(-0.5 * dot(apart, apart)) * exp(-400.0 * differs * differs);
+  (*fog).sum += block.rgb * w;
+  (*fog).weight += w;
+  if (off < (*fog).closest) {
+    (*fog).closest = off;
+    (*fog).nearest = block.rgb;
+  }
+}
+
 @fragment
 fn fs_scatter_add(@builtin(position) position: vec4f) -> @location(0) vec4f {
   let pixel = vec2i(position.xy);
@@ -18,26 +39,16 @@ fn fs_scatter_add(@builtin(position) position: vec4f) -> @location(0) vec4f {
   let base = vec2i(floor(at));
   let within = at - vec2f(base);
   let limit = vec2i(textureDimensions(scattered)) - vec2i(1);
-  var sum = vec3f(0.0);
-  var weight = 0.0;
-  var nearest = vec3f(0.0);
-  var closest = 3.4e38;
+  var fog = Filter(vec3f(0.0), 0.0, vec3f(0.0), 3.4e38);
+  // Spell out each row so the GPU can schedule its four reads together.
+  // Left to right keeps the sum and the first match at equal depths unchanged.
   for (var y = -1; y <= 2; y++) {
-    for (var x = -1; x <= 2; x++) {
-      let block = textureLoad(scattered, clamp(base + vec2i(x, y), vec2i(0), limit), 0);
-      let apart = vec2f(f32(x), f32(y)) - within;
-      let off = abs(block.a * frame.fog_far - z);
-      let differs = off / max(z, 1e-3);
-      let w = exp(-0.5 * dot(apart, apart)) * exp(-400.0 * differs * differs);
-      sum += block.rgb * w;
-      weight += w;
-      if (off < closest) {
-        closest = off;
-        nearest = block.rgb;
-      }
-    }
+    tap(&fog, base, limit, within, z, vec2i(-1, y));
+    tap(&fog, base, limit, within, z, vec2i(0, y));
+    tap(&fog, base, limit, within, z, vec2i(1, y));
+    tap(&fog, base, limit, within, z, vec2i(2, y));
   }
-  let light = select(nearest, sum / weight, weight > 1e-4);
+  let light = select(fog.nearest, fog.sum / fog.weight, fog.weight > 1e-4);
   // Where nothing is behind, the light covers as much as it's bright, to show over a picture.
   return vec4f(light, clamp(max(light.r, max(light.g, light.b)), 0.0, 1.0));
 }

@@ -342,6 +342,86 @@ count and range of added widths in scene units before clipping, per view. The ma
 has no `pass` name. A sprite inherits the nearest supplied `spriteTravel` in nested
 batches. Set it to `[0, 0, 0]` to clear it.
 
+### Bodies that fall, hit and stack
+
+Wrap the parts that move together in `h.rigidBody`. Space uses their geometry for collisions.
+Run `Physics.simulate` in the timeline at the moment the action starts. [Rapier](https://rapier.rs)
+steps at a fixed rate and records the motion. Any camera can draw the same action with
+`Physics.at`, even if the shot starts halfway through the fall. Give a body a name to follow it
+in world coordinates with `Physics.follow`.
+
+```ts
+import { Film, Physics, Space, Video } from "corte-video"
+import { Effect } from "effect"
+
+const h = Space.tags
+const scene = h.group.children(
+  h.rigidBody.type("fixed").name("floor").position([0, -0.1, 0])
+    .children(h.box.geometry({ width: 40, height: 0.2, depth: 40 })),
+  h.rigidBody.name("ball").position([-2, 3, 0]).velocity([2, 0, 0]).bounce(0.7)
+    .children(h.sphere.geometry({ radius: 0.4 }).material({ color: "#C08040" })),
+)
+
+export default Film.make({
+  video: { width: 1280, height: 720, fps: 30 },
+  timeline: () =>
+    Effect.gen(function* () {
+      const fall = yield* Physics.simulate({ scene, length: "6 seconds" })
+      const ball = yield* Physics.follow(fall, "ball")
+      const Wreck = Space.view({
+        name: "Wreck",
+        reads: { time: Video.Time },
+        view: (h) => h.world
+          .camera({ position: [2, 2, 7], target: ball(h.reads.time).position, projection: { kind: "perspective", fov: 40 } })
+          .children(Physics.at(fall, h.reads.time)),
+      })
+      const Shot = Video.view({ name: "Shot", view: (h) => h.space(Wreck(h, {})) })
+      yield* Film.shot(Shot, { length: "6 seconds" })
+    }),
+}).pipe(Film.provide(Physics.layer))
+```
+
+Bodies are dynamic by default. Use `.type("fixed")` for floors and walls. For a paddle or a hand
+that pushes other bodies, use `.type("kinematic").placement(now => ({ position: ... }))`.
+Set friction and bounce on the body. Dynamic bodies also accept density, drag, velocity, spin and pushes.
+
+A body with several meshes has several collision shapes that move as one. Boxes, spheres and
+cylinders use their dimensions. Other meshes use their convex hull, or their triangles for a
+fixed body. To give a detailed model a simpler shape, use `.collider({ kind: "sphere", radius: 1 })`
+or pass an array of shapes with local positions and rotations. Use an explicit collider for a
+child view whose geometry is only available when drawing. Put uneven scales inside the body.
+For a simulation without drawings, pass `bodies` in place of `scene` and read named poses with
+`Physics.at` for use with `.placement`.
+
+`contacts` lists the moments when two bodies start touching, in order. Each hit's `speed` measures
+how fast they met along the contact normal, including rotation. A swinging door can land a hard
+hit even when its hinge stays still. Use that speed to pick which impacts to play and how loud
+to make them. If all the dynamic bodies come to rest before `end`, `settled` gives you the moment
+to time the end of the shot.
+
+```ts
+import { Effect, Option } from "effect"
+import { Film, Moment, Physics, Sound } from "corte-video"
+import { Foley } from "corte-video/kit"
+
+export const knocks = <B extends Physics.Bodies>(fall: Physics.Simulation<B>) =>
+  Effect.gen(function* () {
+    for (const hit of fall.contacts.filter((contact) => contact.speed > 1.5)) {
+      yield* Effect.forkScoped(
+        Effect.andThen(Film.until(hit.at), Sound.play(Foley.clack(), { gain: Math.min(1, hit.speed / 6) })),
+      )
+    }
+    yield* Film.until(Moment.add(Option.getOrElse(fall.settled, () => fall.end), "1 second"))
+  })
+```
+
+Each render process runs the simulation when it prepares the timeline. Each recorded pose takes
+28 bytes per body per step, including the initial pose. At 120 steps a second, ten seconds of
+a hundred bodies take about 3.2 MiB for poses. Reading a frame only needs the two neighboring
+steps. Run `bun benchmarks/physics.ts` in the repository to measure both costs on your machine.
+Nothing is kept between runs, so an edit to the world always simulates again. There are no
+joints, locked axes or 2D bodies yet.
+
 ### Point clouds from arrays
 
 `h.points` draws many points as one thing, from arrays, the way a Drei `<Points positions
@@ -416,6 +496,71 @@ In `corte frame --json`, a cloud is under `shapes` with its `count`, its narrowe
 `diameter`, whether it is `colored` and `faded`, the `low` and `high` corners of its points'
 box, and the `bytes` of its buffer. A positions array of the wrong length, a color below 0 or an opacity above 1 fails
 the frame with `h.points:` and what to give, naming the view.
+
+### Numbers worked out on the GPU
+
+To move a million birds every frame, give the GPU a rule for each bird. `Space.compute` runs
+that rule once per element at each shutter sample, before drawing. Point clouds and shaders
+consume the resulting columns directly on the GPU. JavaScript can supply just the time and a
+seed. The renderer waits for the GPU to return validation counts each frame. The size of that
+readback depends on the number of outputs and clouds, even when a cloud grows to a million points.
+
+```ts
+import { Space } from "corte-video"
+import { Schema } from "effect"
+
+const Swirl = Space.compute("Swirl", {
+  params: Schema.Struct({ time: Schema.Finite, seed: Schema.Finite }),
+  outputs: {
+    position: { size: 3, bounds: { low: [-3, -0.2, -3], high: [3, 0.2, 3] } },
+    color: { size: 3 },
+  },
+  wgsl: `
+    let seed = u32(params.seed);
+    let r = 3.0 * sqrt(random(input.index, seed));
+    let a = random(input.index, seed + 1u) * 6.2831853 + params.time / (0.4 + r);
+    output.position = vec3f(cos(a) * r, 0.4 * random(input.index, seed + 2u) - 0.2, sin(a) * r);
+    output.color = vec3f(1.0, 0.6 + 0.4 * r / 3.0, 0.3);`,
+})
+
+const h = Space.tags
+export const galaxy = (time: number) => {
+  const swirl = Swirl.with({ time, seed: 5 }, { count: 1_000_000 })
+  return h.points.geometry({ positions: swirl.position, colors: swirl.color, diameter: 0.01 })
+}
+```
+
+- The block reads `input.index`, from 0, and `input.count`, the program's `params` and its
+  `attributes`, and writes each declared `output.NAME`, which starts at zero. Sizes 1 to 4 give
+  `f32`, `vec2f`, `vec3f` or `vec4f`. `random(index, seed)` gives a number from 0 up to 1 for two
+  `u32`s, the same on every run: give a whole seed.
+- Nothing carries from one sample to the next. Give the time and a seed as parameters: the same
+  values make the same elements on any frame, alone or in any order, and every camera, shadow and
+  reflection of a sample reads what its runs wrote.
+- `.with(params, { count, ...attributes })` returns one `Space.Computed` per output, typed by its
+  size. Give it to `h.points.geometry` as `positions`, `colors`, `diameters` or `opacities`,
+  beside arrays if you like, to a `Space.shader` instance attribute (a run's elements are copies,
+  not a mesh's vertices), or to another program's attribute. A run with attributes takes its
+  count from them; give `count` only to a run without any.
+  The same program with the same values, count and attributes runs once a sample, however many
+  things read it.
+- An attribute takes an array, which the GPU receives once and then only where its numbers
+  change, or another run's output with the same count.
+- Declare `bounds` for an output that places or sizes things: Space culls, sorts and fits
+  shadows by them, so a cloud's computed `positions` and `diameters` need them. Give the corners
+  as numbers, or as a function of the parameters. A shader whose vertex block reads a computed
+  attribute sees its two corners in `maxDisplacement`.
+- The GPU counts every element whose output isn't a finite number or falls outside its bounds,
+  and every point whose color, diameter or opacity is out of range. The frame then fails with the
+  program, the output and how many elements, and a mistake in the block names its line.
+
+Up to four attributes and four outputs, six together, and up to 4,194,304 elements a run. In
+`corte frame` each run is listed once with its count, what it reads and the bytes and bounds of
+what it writes, and a cloud says which of its columns are packed on the GPU and from where. Run
+`corte frame examples/features/Compute.ts --at 3s --output flock.png` in the repository for a
+million birds over a field of grass a computed wind bends. A computed attribute spares the film
+its numbers, but `h.instances` still lays out each copy on the CPU, so tens of thousands of
+copies cost what they did: a cloud is the way to draw millions.
 
 ### Sharing models and pictures
 
@@ -499,6 +644,7 @@ export const Still = Video.view({
 | `Space.tube({ points, radius, segments, up, closed, caps, repeat })` | A circle swept through 3D `points`, smooth, its `radius` one for all or a function of how far along it is, 0 to 1, so it tapers: cables, rope, rails, a horn. `closed` makes a loop; otherwise its ends are capped unless `caps` is false |
 | `Space.sweep({ points, shape, scale, up, closed, caps, repeat })` | Any `[x, y]` polygon swept along `points` as a tube sweeps a circle, sharp where it turns more than 30° and smooth elsewhere: rails with an I-section, beams, mouldings |
 | `Space.loft({ sections, closed, caps, repeat })` | Loops of 3D points joined section to section, each its own size and outline: a car's body, a forearm into a palm, a bottle from a square base to a round neck |
+| `Space.thicken(mesh, { thickness, side, names })` | An open surface given a wall, with a rim along its open edges, so it's a closed solid: a housing, a hull, a cup's body. Returns a `Result` |
 | `Space.combine(parts)` | Several meshes merged into one, so a crowd of a thousand characters is a thousand things, not a thousand times their parts |
 | `Assets.model(path, { size })` | An OBJ, glTF or GLB file (see below) |
 
@@ -576,6 +722,39 @@ export const wreath = Space.loft({
 A revision changes the sections, and the mesh follows: widen one section and only its ring moves. The surface faces out whichever way the sections run round, as long as all run the same way. Repeat a point in every section for an edge through it that stays sharp, or a whole section for an edge all round. Unlike a sweep, a loft keeps no corner sharp by itself, so an animated outline doesn't grow and lose edges as it turns. The first or the last section may close to a point; each other end is capped flat, unless `caps` is false. A texture runs round each section once from its first point, by length, and along the surface by how far the sections are apart, or `repeat: [round, along]` times. To change the sections every frame, as a palm does while the wrist moves, describe them in the tree with `h.loft.geometry({ sections })`.
 
 Sections with different numbers of points, a section that runs round the other way, or one between the ends that comes to a point fail with what to change, `Space.loft` when it's called and `h.loft` before the frame is drawn.
+
+### A wall for a surface
+
+Give a loft, a lathe or another procedural shape a `.wall(...)` to make it solid. A second surface faces the other way and a rim joins the two along each open edge. Measure `thickness` perpendicular to the surface in local units, before scaling the part.
+
+```ts
+import { Space } from "corte-video"
+
+// A housing modeled as its outside skin: rounded-rectangle sections, open at the base, doming to a
+// point. The wall goes inside it, so the outside keeps the size it was modeled at.
+const section = (y: number, scale: number) =>
+  Array.from({ length: 48 }, (_, i) => {
+    const angle = (i / 48) * Math.PI * 2
+    const [x, z] = [Math.cos(angle), Math.sin(angle)]
+    const reach = scale / (Math.abs(x) ** 3 + Math.abs(z) ** 3) ** (1 / 3)
+    return [x * reach * 0.6, y, z * reach * 0.36] as const
+  })
+const sections = [section(0, 1), section(0.12, 1), section(0.3, 0.9), section(0.4, 0.6), section(0.42, 0)]
+export const housing = (thickness: number) =>
+  Space.tags.loft
+    .geometry({ sections, caps: false })
+    .wall({ thickness, names: { rim: "Lip" } })
+    .material({ color: "#d9d3c7" })
+    .materials({ Lip: { color: "#e8603c" } })
+```
+
+The default `side: "back"` keeps the outside dimensions. Use `"front"` to keep the inside dimensions of a cup or `"center"` for half the wall on each side. A closed shape becomes hollow and has no rim. Use `caps: false` to leave the ends of a loft open. A section reduced to a single point still closes that end.
+
+Pass the thickness at the current instant to animate it. Replacing the geometry keeps the wall. Calling `.wall(undefined)` removes the wall and its named paints. Check `shapes[].wall` in `corte frame --json` for the thickness, side and surface names. A plane with a wall is a solid, so it cannot be a flat mirror or a deformation grid.
+
+Name the inside with `names.back` and each open edge with the shared `names.rim` to paint them independently of the face. The back keeps the face's texture coordinates. The rim's coordinates run along each edge by length and across the thickness.
+
+For a mesh you already have, or to work with the resulting triangles, use `Space.thicken(mesh, wall)`. It returns a `Result`. A `ThickenError` gives the reason, location when known, and what to change. For example, when the surface curves too tightly, `fits` gives the maximum thickness there. Use `Effect.fromResult` to carry the error in an Effect. Models animated by a skeleton, morph targets or clips need a static mesh first.
 
 ### The world
 
@@ -939,6 +1118,94 @@ A node of a model takes an `anchor`, a `slide` and a `hinge` among its node edit
 | `slide` | `{ axis, travel, min, max }`: a run from `position` along a direction of the parent's, in its units, held between the stops |
 | `hinge` | `{ axis, angle, min, max }`: a turn in degrees round a line of the parent's through the anchor, held between the stops |
 
+### Holding a tip on a moving part
+
+A fingertip on a key that is going down, a foot on a platform that slides, a gripper's jaw on a part that turns: something holds to a point of a part that moves, for part of a performance, then lets go. Say the point on the part, and corte works out where the tip goes and how the chain that holds it bends.
+
+- `Space.surfacePoint(placements)` places a point of a part's surface and the way the surface faces there, its normal, with the transforms the renderer draws the part with: anchors, slides and hinges included. With `{ in: placements }`, it gives them in another part's coordinates instead of the world's: the hand a finger hangs from. `Space.placement` takes the same `in`.
+- `Kinematics.reach3D` poses a chain of links of fixed lengths to put its tip on a point, or on a contact: a surface point with a `clearance`, how far the tip stays off it, a pad's radius for a fingertip. Its joints bend toward `bend`, a direction, within each joint's `min` and `max`, and share the bend by their `share`. It never stretches a link: a tip that can't get there stops as near as it can, and the pose says by how much it missed, as `miss`, split into `contact.gap` along the normal and `contact.slip` across the surface.
+- `Gesture.touch`, from `corte-video/kit`, says where a tip holds through a run of holds: it comes down onto each surface before its `down`, stays on it while it gives and while it comes back from `up`, and only then rises and crosses to the next. Its `pressures` say how far each surface has given, to turn the key by.
+
+Solve a chain in the coordinates of the part it hangs from and draw it inside that part's group, as a finger is drawn inside its hand. Move the hand and the finger goes with it; move the key and the fingertip follows the key:
+
+```ts
+import { Film, Kinematics, Space, Video } from "corte-video"
+import { Gesture } from "corte-video/kit"
+
+const g = Space.tags
+const skin = { color: "#bc8668", roughness: 0.6 }
+const keyboard: Space.Placement = { rotation: [6, -8, 0] }
+// A key hinged along its back edge, pressed by `pressure` from 0 to 1.
+const key = (note: number, pressure: number): Space.Placement => ({
+  position: [note * 0.22, 0.11, -0.73],
+  hinge: { axis: [1, 0, 0], angle: 3.6 * pressure, min: 0, max: 3.6 },
+})
+const top: Space.SurfacePoint = { point: [0, 0, 0.95], normal: [0, 1, 0] }
+
+const Playing = Video.view({
+  name: "Playing",
+  reads: { time: Video.Time },
+  view: (h) => {
+    const time = h.reads.time
+    // The wrist drifts to the right while the finger plays.
+    const hand: Space.Placement = { position: [0.1 + 0.1 * time.age, 0.47, 1.08], rotation: [-12, 0, 0] }
+    const tip = Gesture.touch({
+      time,
+      clearance: 0.077,
+      hover: 0.09,
+      holds: [
+        { on: (pressure) => Space.surfacePoint([keyboard, key(0, pressure)], { in: [hand] })(top), down: "0.4 seconds", up: "1 second" },
+        { on: (pressure) => Space.surfacePoint([keyboard, key(1, pressure)], { in: [hand] })(top), down: "1.5 seconds", up: "2 seconds" },
+      ],
+    })
+    const finger = Kinematics.reach3D({
+      root: [0, 0, -0.5],
+      lengths: [0.25, 0.16, 0.12],
+      joints: [{ min: 0, max: 105 }, { min: -8, max: 85, share: 0.67 }],
+      bend: [0, 1, 0.45],
+      target: tip.target,
+    })
+    return h.space(
+      g.world
+        .camera({ position: [2.4, 1.4, 1.6], target: [0.3, 0.2, 0.3], projection: { kind: "perspective", fov: 30 } })
+        .environment({ light: { direction: [-0.3, 1, 0.5], ambient: 0.2 } })
+        .children(
+          g.group.placement(keyboard).children(
+            // Each key turns by the pressure of the hold that plays it, in the order of the holds.
+            ...[0, 1].map((note, hold) =>
+              g.group
+                .placement(key(note, tip.pressures[hold] ?? 0))
+                .children(g.box.geometry({ width: 0.2, height: 0.2, depth: 1.57 }).position([0, -0.1, 0.79])),
+            ),
+          ),
+          g.group.placement(hand).children(
+            g.sphere.geometry({ segments: 24 }).scale([0.6, 0.2, 0.66]).position([0, 0, -0.22]).material(skin),
+            g.tube.geometry({ points: finger.points, radius: 0.077 }).material(skin),
+          ),
+        ),
+    )
+  },
+})
+
+export default Film.entry(
+  Film.make({ video: { width: 1280, height: 720, fps: 30 }, timeline: () => Film.shot(Playing, { length: "2.5 seconds" }) }),
+)
+```
+
+`finger.points` run from the knuckle through each joint to the tip, for a tube through them. `finger.links` place a part on each link, at its start with its +y along the link and its +z the way its joint points, so a nail goes on the last one with `g.group.placement(finger.links[2]).children(nail)`. `finger.joints` say how far each joint bends, in degrees, and which rest on a stop. A foot planted on a platform is the same: a contact on the platform's top, a leg of two links that bends forward, and a sole stood along the normal with `Space.along(target.normal)`.
+
+What to read back, each frame:
+
+| Field | Says |
+|---|---|
+| `reached` | The tip is on its target |
+| `miss` | How far the tip is from its target, `0` when reached. A chain too short points straight at it; one too long curls as far as its joints let it |
+| `contact.gap` | How far off the surface the tip is beyond its clearance: positive above, negative pressed in |
+| `contact.slip` | How far across the surface the tip is from its point |
+| `joints[i].stop` | `"min"` or `"max"` when a joint rests on that stop |
+
+A frame depends only on its time, so a frame drawn alone, out of order or between two others holds its tips the same way. Near full stretch a little more reach straightens the joints a lot, as in any chain; leave a chain some bend where it holds a contact. The [contact study](https://github.com/fedeya/corte/blob/main/examples/6.3-astra/Contact.ts) plays two of Astra's fingertips on keys of a keyboard that tilts while the wrist leads, and steps a foot onto a platform that slides and tilts, with the gap and slip of each printed under the picture.
+
 ### Materials
 
 Without a `material`, a thing is matte, like clay, unless it's a model whose file says what it's made of (see [Models from files](#models-from-files)). Given `roughness`, `metalness`, `ior` or transmission, it reflects the sky and the lights; a `coat` reflects them over whatever is under it, matte included:
@@ -1082,6 +1349,59 @@ Declare up to four attributes. Size 1 gives an `f32`, sizes 2–4 give `vec2f`, 
 Check `shaders[].attributes` in `corte frame --json` for each name, step, size, row count, byte length and first row. Byte length describes the bound values. Actual transfers depend on the buffers available for that frame.
 
 Run `corte frame examples/features/Shaders.ts --at 8s --output wind.png --json` in the repository. Its `shaders` section gives the applied programs, their parameter values, displacement bounds and input keys at the first shutter sample. The example also shows a camera-dependent hologram and a dissolving sculpture.
+
+#### Functions shared between programs
+
+Write a function once with `Space.wgsl` and list it in the `uses` of each program that calls it, under the name its code calls. A material and a camera effect can then share one seeded field, each at its own scale and coordinates. A declaration that calls another lists it in its own `uses` the same way.
+
+```ts
+import { Space } from "corte-video"
+import { Schema } from "effect"
+
+const hash = Space.wgsl(`fn hash(cell: vec3i, seed: u32) -> f32 {
+  let h = bitcast<vec3u>(cell) * vec3u(1597334673u, 3812015801u, 2798796415u);
+  return f32(((h.x ^ h.y ^ h.z ^ seed) * 747796405u) >> 8u) / 16777216.0;
+}`)
+const noise = Space.wgsl(`fn noise(p: vec3f, seed: u32) -> f32 {
+  let i = vec3i(floor(p));
+  let s = smoothstep(vec3f(0.0), vec3f(1.0), fract(p));
+  let a = mix(hash(i, seed), hash(i + vec3i(1, 0, 0), seed), s.x);
+  let b = mix(hash(i + vec3i(0, 1, 0), seed), hash(i + vec3i(1, 1, 0), seed), s.x);
+  let c = mix(hash(i + vec3i(0, 0, 1), seed), hash(i + vec3i(1, 0, 1), seed), s.x);
+  let d = mix(hash(i + vec3i(0, 1, 1), seed), hash(i + vec3i(1, 1, 1), seed), s.x);
+  return mix(mix(a, b, s.y), mix(c, d, s.y), s.z);
+}`, { uses: { hash } })
+
+const Patchy = Space.shader("Patchy", {
+  params: Schema.Struct({ seed: Schema.Int }),
+  uses: { noise },
+  surface: `
+    let wide = noise(input.worldPosition * 0.9, u32(params.seed));
+    let fine = noise(vec3f(input.uv * 36.0, 0.5), u32(params.seed) + 1u);
+    surface.roughness = mix(0.06, 0.78, 0.7 * wide + 0.3 * fine);`,
+})
+const Heat = Space.post("Heat", {
+  params: Schema.Struct({ seed: Schema.Int, time: Schema.Finite }),
+  uses: { noise },
+  wgsl: `
+    let n = noise(vec3f(input.screenUV * vec2f(7.0, 19.0), params.time), u32(params.seed));
+    pixel = colorAt(input.screenUV + vec2f(n - 0.5, 0.0) * 0.007);`,
+})
+
+const h = Space.tags
+export const shot = (time: number) => h.world
+  .camera({ position: [0, 2, 6], target: [0, 0, 0], projection: { kind: "perspective", fov: 38 } })
+  .post(Heat.with({ seed: 7, time }))
+  .children(h.box.geometry({ width: 6, height: 0.1, depth: 4 }).material({ metalness: 1 }).material(Patchy.with({ seed: 7 })))
+```
+
+Each `Space.wgsl` holds one `fn`, `struct`, `const` or `alias`. Code sees only what it lists: a block that calls `hash` without `hash` in the program's `uses` doesn't compile, even when `noise` uses it. The key is the name the code calls, so `uses: { grain: hash }` calls `hash` as `grain`. Each declaration gets a name of its own in the compiled program, so two declarations with one name, or a name corte uses inside, never collide.
+
+A function reads only its arguments, so pass it `params`, `input` and positions. It can call `colorAt` or a `sample_NAME` input of the program that calls it, and it takes that block's limits: a function with `discard` belongs in a cutout, one that samples a camera pass runs where the calling block may, and `dpdx` or `fwidth` works only in fragment blocks.
+
+A program receives each declaration once, however many `uses` lead to it, and each compiled stage only what its blocks call, so an unused declaration adds nothing. A compile error names the declaration and its line. `shaders[].declarations` in `corte frame --json` lists what each program links, dependencies first.
+
+Procedural detail isn't filtered. Fade a fine scale where one pixel spans more than a cell, using `dpdx` and `dpdy` of its coordinates, or it swims as the camera moves. [`examples/features/Fields.ts`](https://github.com/fedeya/corte/blob/main/examples/features/Fields.ts) does this. Integer arithmetic, as in `hash` above, gives the same values on every GPU. SkSL has no unsigned integers or bit operators, so a `Pixels.source` needs a float hash of its own. Don't expect it to match WGSL pixel for pixel: the same float hash agreed within one 8-bit step between SkSL on the GPU and WGSL, but Skia on the CPU differed in 0.03% of pixels.
 
 ### Shadows over a photo or video
 

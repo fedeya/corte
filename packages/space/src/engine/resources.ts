@@ -4,7 +4,7 @@ import * as Predicate from "effect/Predicate"
 import type { ImageFile, ModelFile } from "@corte/core/Assets"
 import type { Mesh, Panorama, Texture } from "@corte/core/Space"
 import { isImageFile, isPlane, Resource as BoundResource, type Sampling } from "@corte/core/internal/space-engine"
-import type { PointBuffer } from "./points.ts"
+import type { Columns, PointBuffer } from "./points.ts"
 
 const isUrl = Schema.is(Schema.URL)
 
@@ -59,6 +59,25 @@ export class PointCloud {
     this.buffer = buffer
     this.name = "points/" + fingerprint(buffer)
   }
+}
+
+// A cloud packed on the GPU each sample: the world keeps its columns' keys and runs.
+export class PackedCloud {
+  readonly columns: Columns
+  constructor(columns: Columns) {
+    this.columns = columns
+  }
+}
+
+// An array a packed cloud or a compute run reads, held by the shot and named by what it holds.
+const held = new WeakMap<Float32Array, PointBuffer>()
+export const column = (data: Float32Array) => {
+  let buffer = held.get(data)
+  if (buffer === undefined) {
+    buffer = { data }
+    held.set(data, buffer)
+  }
+  return { name: "column/" + fingerprint(buffer), buffer }
 }
 
 export const model = (value: Mesh | ModelFile) => new Resource({ kind: "mesh", value })

@@ -10,8 +10,10 @@ import * as Spatial from "./vocabulary.ts"
 
 export { particles, streak, Particle, type ParticleOptions } from "./particles.ts"
 export { combine, type Part, read } from "./meshes.ts"
-export { along, between, placement, project, type Span } from "./projection.ts"
-export { post, shader } from "./shader.ts"
+export { along, between, placement, project, type Span, surfacePoint, type PlacementOptions } from "./projection.ts"
+export { post, shader, wgsl, type Uses, type Wgsl } from "./shader.ts"
+export { compute } from "./compute.ts"
+export type { Computed } from "./computed.ts"
 export {
   Ambient,
   type Environment,

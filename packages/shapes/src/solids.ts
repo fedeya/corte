@@ -7,10 +7,19 @@ export const subdivisions = { bevel: 4, round: 32, rings: 16 } as const
 export const Vector = Schema.Tuple([Schema.Finite, Schema.Finite, Schema.Finite])
 export const Positive = Schema.Finite.check(Schema.isGreaterThan(0))
 export const NonNegative = Schema.Finite.check(Schema.isGreaterThanOrEqualTo(0))
+export const Wall = Schema.Struct({
+  thickness: Positive,
+  side: Schema.optionalKey(Schema.Literals(["back", "front", "center"])),
+  names: Schema.optionalKey(
+    Schema.Struct({ back: Schema.optionalKey(Schema.NonEmptyString), rim: Schema.optionalKey(Schema.NonEmptyString) }),
+  ),
+})
+const wall = Schema.optionalKey(Wall)
 const Pair = Schema.Tuple([Schema.Finite, Schema.Finite])
 const Polygon = Schema.Array(Pair).check(Schema.isMinLength(3))
 const Segments = Schema.Int.check(Schema.isGreaterThanOrEqualTo(3))
 const pathFields = {
+  wall,
   points: Schema.Array(Vector).check(Schema.isMinLength(2)),
   up: Schema.optionalKey(Vector),
   repeat: Schema.optionalKey(Pair),
@@ -20,6 +29,7 @@ const open = { closed: Schema.optionalKey(Schema.Literal(false)), caps: Schema.o
 const tube = { ...pathFields, radius: Schema.optionalKey(NonNegative), segments: Schema.optionalKey(Segments) }
 const sweep = { ...pathFields, shape: Polygon, scale: Schema.optionalKey(NonNegative) }
 const loft = {
+  wall,
   sections: Schema.Array(Schema.Array(Vector).check(Schema.isMinLength(3))).check(Schema.isMinLength(2)),
   repeat: Schema.optionalKey(Pair),
 }
@@ -28,6 +38,7 @@ const round = { radius: Schema.optionalKey(Positive), segments: Schema.optionalK
 
 export const PlaneShape = Schema.Struct({
   kind: Schema.Literal("plane"),
+  wall,
   ...size,
   repeat: Schema.optionalKey(Pair),
   resolution: Schema.optionalKey(Schema.toType(Resolution)),
@@ -35,6 +46,7 @@ export const PlaneShape = Schema.Struct({
 const Solid = Schema.Union([
   Schema.Struct({
     kind: Schema.Literal("box"),
+    wall,
     ...size,
     depth: Schema.optionalKey(Positive),
     radius: Schema.optionalKey(NonNegative),
@@ -42,16 +54,18 @@ const Solid = Schema.Union([
   }),
   Schema.Struct({
     kind: Schema.Literal("sphere"),
+    wall,
     ...round,
     rings: Schema.optionalKey(Schema.Int.check(Schema.isGreaterThanOrEqualTo(2))),
   }),
-  Schema.Struct({ kind: Schema.Literal("cylinder"), ...round, height: Schema.optionalKey(Positive) }),
+  Schema.Struct({ kind: Schema.Literal("cylinder"), wall, ...round, height: Schema.optionalKey(Positive) }),
   Schema.Struct({
     kind: Schema.Literal("lathe"),
+    wall,
     profile: Schema.Array(Pair).check(Schema.isMinLength(2)),
     segments: Schema.optionalKey(Segments),
   }),
-  Schema.Struct({ kind: Schema.Literal("extrude"), shape: Polygon, depth: Schema.optionalKey(Positive) }),
+  Schema.Struct({ kind: Schema.Literal("extrude"), wall, shape: Polygon, depth: Schema.optionalKey(Positive) }),
   Schema.Struct({ kind: Schema.Literal("tube"), ...tube, ...loop }),
   Schema.Struct({ kind: Schema.Literal("tube"), ...tube, ...open }),
   Schema.Struct({ kind: Schema.Literal("sweep"), ...sweep, ...loop }),

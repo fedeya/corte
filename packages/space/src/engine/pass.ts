@@ -76,7 +76,7 @@ export const forReader = (
   const flat =
     typeof thing.mesh === "string"
       ? mesh && !mesh.scene && mesh.positions.every((v, i) => i % 3 !== 2 || v === 0)
-      : thing.mesh.kind === "plane"
+      : thing.mesh.kind === "plane" && !thing.mesh.wall
   if (!flat || thing.deformation || call.maxDisplacement > 0) {
     throw new InvalidPartError({
       at,

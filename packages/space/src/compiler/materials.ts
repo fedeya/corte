@@ -4,8 +4,10 @@ import * as Predicate from "effect/Predicate"
 import * as Record from "effect/Record"
 import * as Pass from "../pass.ts"
 import { lens } from "../vocabulary.ts"
-import { PointCloud, Resource } from "../engine/resources.ts"
-import { treeError, type ElementNode, fieldsOf } from "@corte/core/internal/view"
+import { PackedCloud, PointCloud, Resource } from "../engine/resources.ts"
+import { type Computed, isComputed, type Run, RunOf } from "../computed.ts"
+import type { ComputedColumn, ComputeRun } from "@corte/core/internal/space-engine"
+import { treeError, type ElementNode, fieldsOf, type SceneTreeError } from "@corte/core/internal/view"
 import { isCall, mapRole } from "../shader.ts"
 import type { WorldResources } from "./resources.ts"
 
@@ -58,27 +60,81 @@ export const captureShader = Effect.fnUntraced(function* (
     name,
     params,
     ...(program.attributes
-      ? { attributes: program.attributes.map((field) => ({ ...field, values: call.attributes[field.name] })) }
+      ? {
+          attributes: yield* Effect.forEach(program.attributes, (field): Effect.Effect<object, SceneTreeError> => {
+            const column = call.attributes[field.name]
+            return isComputed(column)
+              ? Effect.map(captureComputed(refs, column, here), (computed) => ({ ...field, computed }))
+              : Effect.succeed({ ...field, values: column })
+          }),
+        }
       : {}),
     inputs: Object.fromEntries(maps),
     roles: program.roles,
     maxDisplacement,
     ...(passes.length ? { passes: Object.fromEntries(passes) } : {}),
+    ...(program.declarations?.length ? { declarations: program.declarations.map((d) => d.name) } : {}),
   }
 })
 
+// A run as the world names it, by value: its program registered by name, its arrays held by the
+// shot under their content's key, and the runs it reads named the same way.
+const captureRun = (refs: WorldResources, run: Run, here: string): Effect.Effect<ComputeRun, SceneTreeError> =>
+  Effect.gen(function* () {
+    const known = refs.runs.get(run)
+    if (known !== undefined) return known
+    if (run.issue !== undefined) return yield* treeError(run.program.name + ": " + run.issue, here)
+    yield* refs.ref(new Resource({ kind: "shader", value: run.program }), "shader", here)
+    const attributes: Record<string, ComputeRun["attributes"][string]> = {}
+    for (const { name: key, size } of run.program.attributes ?? []) {
+      const column = run.attributes[key]
+      if (column === undefined) return yield* treeError(`${run.program.name}: give attributes.${key}`, here)
+      attributes[key] = {
+        size,
+        column: isComputed(column) ? yield* captureComputed(refs, column, here) : refs.column(column),
+      }
+    }
+    const captured: ComputeRun = {
+      name: run.program.name,
+      params: run.params,
+      count: run.count,
+      attributes,
+      outputs: Object.fromEntries((run.program.compute?.outputs ?? []).map(({ name: key, size }) => [key, size])),
+      bounds: run.bounds,
+    }
+    refs.runs.set(run, captured)
+    return captured
+  })
+const captureComputed = (refs: WorldResources, column: Computed, here: string) =>
+  Effect.map(captureRun(refs, column[RunOf], here), (run): ComputedColumn => ({ run, output: column.output }))
+
 // A cloud's buffer is a resource inside its shape. The world keeps its key.
 const isPointCloud = Schema.is(Schema.instanceOf(PointCloud))
+const isPackedCloud = Schema.is(Schema.instanceOf(PackedCloud))
 const captureGeometry = (refs: WorldResources, geometry: unknown, here: string) => {
   if (
     Predicate.hasProperty(geometry, "kind") &&
     geometry.kind === "points" &&
-    Predicate.hasProperty(geometry, "data") &&
-    isPointCloud(geometry.data)
+    Predicate.hasProperty(geometry, "data")
   ) {
     const { data } = geometry
-    refs.clouds.set(data.name, data.buffer)
-    return Effect.succeed({ ...geometry, data: data.name })
+    if (isPointCloud(data)) {
+      refs.clouds.set(data.name, data.buffer)
+      return Effect.succeed({ ...geometry, data: data.name })
+    }
+    if (isPackedCloud(data)) {
+      return Effect.gen(function* () {
+        const columns: Record<string, string | ComputedColumn> = {}
+        const lanes: ReadonlyArray<readonly [string, Float32Array | Computed | undefined]> = Object.entries(
+          data.columns,
+        )
+        for (const [lane, column] of lanes) {
+          if (column === undefined) continue
+          columns[lane] = isComputed(column) ? yield* captureComputed(refs, column, here) : refs.column(column)
+        }
+        return { ...geometry, data: columns }
+      })
+    }
   }
   return refs.ref(geometry, "mesh", here)
 }

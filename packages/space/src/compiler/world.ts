@@ -92,6 +92,12 @@ const spatialParts = Effect.fnUntraced(function* (
       continue
     }
     const invalid = (e: Schema.SchemaError) => treeError(`${node.tag}: ${e.message}`, ownerOf(node) ?? here)
+    if (node.tag === "space-rigid-body") {
+      return yield* treeError(
+        "Prepare h.rigidBody with Physics.simulate({ scene, length }) in the timeline, then draw Physics.at(simulation, time)",
+        here,
+      )
+    }
     const surface = node.tag === "space-text" || node.tag === "space-mesh"
     if (node.tag !== "space-group" && node.tag !== "instances" && !surface && node.children.length > 0) {
       return yield* treeError("Only a Space group or instances element can have parts", here)

@@ -1,6 +1,6 @@
 import { describe, expect, it } from "@effect/vitest"
 import { Effect } from "effect"
-import { resample } from "../src/resample.ts"
+import { resample, resampledSpans } from "../src/resample.ts"
 import { residue, throughFfmpeg } from "../../../tests/fixtures/through-ffmpeg.ts"
 import { services } from "../../../tests/support.ts"
 
@@ -96,6 +96,31 @@ const ratios = [
 ]
 
 describe("resample", () => {
+  it.each([[48_000, 48_000], ...ratios])("maps input intervals to the actual outputs at %s → %s Hz", (from, to) => {
+    const length = 249
+    // Impulses expose the nonzero taps even when an output falls exactly on a
+    // copied input sample. Check both edges of the buffer and an interior gap.
+    const positions = [0, 90, 91, 123, length - 1]
+    const inputs = positions.map((index) => {
+      const impulse = new Float32Array(length)
+      impulse[index] = 1
+      return impulse
+    })
+    const outputs = resample(inputs, from, to)
+    for (const [i, start] of positions.entries()) {
+      const output = outputs[i]
+      if (!output) throw new Error("Missing resampled impulse")
+      const mask = new Uint8Array(output.length)
+      for (const span of resampledSpans(from, to, length, { start, end: start + 1 })) {
+        expect(span.start).toBeGreaterThanOrEqual(0)
+        expect(span.end).toBeLessThanOrEqual(output.length)
+        mask.fill(1, span.start, span.end)
+      }
+      expect(mask).toEqual(Uint8Array.from(output, (value) => Number(value !== 0)))
+    }
+    expect(resampledSpans(from, to, length, { start: 100, end: 100 })).toEqual([])
+  })
+
   it.each(ratios)("gives round(length × to / from) samples from %s to %s Hz", (from, to) => {
     for (const length of [0, 1, 7, 1001, 44_101]) {
       const [out] = resample([new Float32Array(length)], from, to)

@@ -68,6 +68,27 @@ it.effect.skipIf(!spaceReady)("shows a lamp's light in the fog it crosses, the l
   }).pipe(Effect.provide(services)),
 )
 
+it.effect.skipIf(!spaceReady)("spreads a single lit fog block across all four columns of the filter", () =>
+  Effect.gen(function* () {
+    // The 18 by 18 picture has nine fog blocks on each axis, one world unit apart.
+    // Only the middle block sees the lamp. Each of the four columns spans two pixels.
+    const room = night({
+      camera: { position: [0, 0, 5], target: [0, 0, 0], projection: { kind: "orthographic", height: 9 } },
+      background: "black",
+      fog: { color: "black", near: 0, far: 10, scatter: { forward: 0 } },
+      lights: [{ kind: "point", position: [0, 0, 0], color: "white", intensity: 10, range: 0.75 }],
+      things: [],
+    })
+    const { brightness } = yield* drawn(room, 18, 18)
+    expect(brightness(4, 9)).toBe(0)
+    expect(brightness(13, 9)).toBe(0)
+    for (let x = 5; x <= 8; x++) {
+      expect(brightness(x, 9)).toBeGreaterThan(0)
+      expect(Math.abs(brightness(x, 9) - brightness(17 - x, 9))).toBeLessThan(4)
+    }
+  }).pipe(Effect.provide(services)),
+)
+
 it.effect.skipIf(!spaceReady)("keeps the same sunlit fog at a wall and in empty air across world scales", () =>
   Effect.gen(function* () {
     // The wall cuts the fog interval in half on the left. In smaller units both its depth

@@ -1,4 +1,4 @@
-import { type Vec, cross, dot, subtract, unit } from "@corte/runtime/Vector"
+import { type Vec, cross, facing, subtract, unit } from "@corte/runtime/Vector"
 import { toLinear } from "@corte/runtime/Color"
 import type { Camera } from "@corte/core/Space"
 import { channels } from "@corte/core/internal/space-engine"
@@ -181,78 +181,8 @@ export const affine = (placed: Placed): Affine => {
   ]
 }
 
-// Turns read back: the degrees `affine` turns by, from where a turn carries the three axes.
-
-/** A turn as where it carries +x, +y and +z: its matrix's columns, each one long, square to each other. */
-export type Basis = readonly [Vec, Vec, Vec]
-
-/** An angle in (-180, 180]. */
-const wrap = (degrees: number) => 180 - ((((180 - degrees) % 360) + 360) % 360)
-
-/**
- * The degrees round x, then y, then z whose turn Rz · Ry · Rx carries the axes as `basis` says.
- * The turn round z is read first, then y, then x from what z and y leave, so each angle agrees
- * with the others even where y is a quarter turn and x and z turn round the same line. Of the two
- * triples every turn has, it gives the one with the least turning: [0, 180, 0] rather than
- * [180, 0, 180], as a person would write it.
- */
-export const turnsOf = ([x, y, z]: Basis): Vec => {
-  const across = Math.hypot(x[0], x[1])
-  const aroundZ = across < 1e-12 ? 0 : Math.atan2(x[1], x[0])
-  const aroundY = Math.atan2(-x[2], across)
-  const [cosine, sine] = [Math.cos(aroundZ), Math.sin(aroundZ)]
-  const aroundX = Math.atan2(sine * z[0] - cosine * z[1], cosine * y[1] - sine * y[0])
-  const toDegrees = 180 / Math.PI
-  const near: Vec = [aroundX * toDegrees, aroundY * toDegrees, aroundZ * toDegrees]
-  const far: Vec = [wrap(near[0] + 180), wrap(180 - near[1]), wrap(near[2] + 180)]
-  const turning = (turns: Vec) => Math.abs(turns[0]) + Math.abs(turns[1]) + Math.abs(turns[2])
-  const [a, b, c] = turning(far) < turning(near) ? far : near
-  // `+ 0` makes -0 a plain 0.
-  return [a + 0, b + 0, c + 0]
-}
-
-/**
- * The least turn that carries `from`, one of the axes, onto the direction `to`, one long: round
- * the line square to both. Opposite them, it's half a turn round `pivot`, another axis.
- */
-export const swing = (from: Vec, to: Vec, pivot: Vec): Basis => {
-  const normal = cross(from, to)
-  const sine = Math.hypot(normal[0], normal[1], normal[2])
-  const cosine = dot(from, to)
-  const [axis, s, c]: readonly [Vec, number, number] =
-    sine > 1e-12 ? [unit(normal), sine, cosine] : cosine > 0 ? [from, 0, 1] : [pivot, 0, -1]
-  // Rodrigues: v cos + (axis × v) sin + axis (axis · v)(1 − cos).
-  const turn = (v: Vec): Vec => {
-    const [side, along] = [cross(axis, v), dot(axis, v) * (1 - c)]
-    return [
-      v[0] * c + side[0] * s + axis[0] * along,
-      v[1] * c + side[1] * s + axis[1] * along,
-      v[2] * c + side[2] * s + axis[2] * along,
-    ]
-  }
-  return [turn([1, 0, 0]), turn([0, 1, 0]), turn([0, 0, 1])]
-}
-
-/**
- * The turn that faces +z along `forward` with +y as near `up` as it goes. Where `up` lies along
- * `forward` it can't say which way the top goes, so it turns the least it can from facing +z:
- * facing up, its top goes to -z, as a thing on its back; facing down, to +z, as a thing on its
- * face. No `forward` at all leaves it unturned.
- */
-export const facing = (forward: Vec, up: Vec): Basis => {
-  const z = unit(forward)
-  if (z[0] === 0 && z[1] === 0 && z[2] === 0) {
-    return [
-      [1, 0, 0],
-      [0, 1, 0],
-      [0, 0, 1],
-    ]
-  }
-  const left = cross(unit(up), z)
-  if (Math.hypot(left[0], left[1], left[2]) < 1e-12) return swing([0, 0, 1], z, [0, 1, 0])
-  const x = unit(left)
-  return [x, cross(z, x), z]
-}
+// Turns read back from axes, shared with Rigging, which places links as Space places things.
+export { type Basis, facing, swing, turnsOf } from "@corte/runtime/Vector"
 
 export const axisScales = (matrix: Affine): Vec => {
   const p = (index: number) => matrix[index] ?? 0
@@ -326,6 +256,57 @@ export const point = (matrix: Affine, [x, y, z]: Vec): Vec => {
     m(0) * x + m(1) * y + m(2) * z + m(3),
     m(4) * x + m(5) * y + m(6) * z + m(7),
     m(8) * x + m(9) * y + m(10) * z + m(11),
+  ]
+}
+
+/**
+ * The placement that undoes `matrix`: a point of the world back into the coordinates `matrix`
+ * places from. One that flattens a part to no size has no inverse, and gives numbers that aren't.
+ */
+export const inverse = (matrix: Affine): Affine => {
+  const m = (index: number) => matrix[index] ?? 0
+  const [a, b, c, tx, d, e, f, ty, g, h, i, tz] = [
+    m(0),
+    m(1),
+    m(2),
+    m(3),
+    m(4),
+    m(5),
+    m(6),
+    m(7),
+    m(8),
+    m(9),
+    m(10),
+    m(11),
+  ]
+  const determinant = a * (e * i - f * h) - b * (d * i - f * g) + c * (d * h - e * g)
+  const k = 1 / determinant
+  // The adjugate over the determinant, row by row.
+  const r = [
+    (e * i - f * h) * k,
+    (c * h - b * i) * k,
+    (b * f - c * e) * k,
+    (f * g - d * i) * k,
+    (a * i - c * g) * k,
+    (c * d - a * f) * k,
+    (d * h - e * g) * k,
+    (b * g - a * h) * k,
+    (a * e - b * d) * k,
+  ]
+  const q = (index: number) => r[index] ?? 0
+  return [
+    q(0),
+    q(1),
+    q(2),
+    -(q(0) * tx + q(1) * ty + q(2) * tz),
+    q(3),
+    q(4),
+    q(5),
+    -(q(3) * tx + q(4) * ty + q(5) * tz),
+    q(6),
+    q(7),
+    q(8),
+    -(q(6) * tx + q(7) * ty + q(8) * tz),
   ]
 }
 

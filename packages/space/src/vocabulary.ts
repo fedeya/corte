@@ -1,3 +1,4 @@
+import * as Rigid from "./rigid-model.ts"
 import type * as Deform from "@corte/core/Deform"
 import { isFontFile, type FontFile, type ImageFile, type ModelFile } from "@corte/core/Assets"
 import type * as Space from "@corte/core/Space"
@@ -20,7 +21,8 @@ import {
 import { content, owner, type entryType, name, type WorldBindings as Binding } from "@corte/core/internal/world"
 import type { AnimationInput, CheckedPose, NodeEdits, NodeInput, Play } from "./engine/pose.ts"
 import type { Sampling } from "@corte/core/internal/space-engine"
-import { Resource, picture, model, sky, PointCloud } from "./engine/resources.ts"
+import { Resource, picture, model, sky, PointCloud, PackedCloud } from "./engine/resources.ts"
+import { isComputed } from "./computed.ts"
 import * as Clouds from "./engine/points.ts"
 import * as Result from "effect/Result"
 import * as Component from "effect/ui/Component"
@@ -244,7 +246,9 @@ interface Solid<Grid = never, Reflection = EnvironmentReflection> extends Shadow
 // its drawings read.
 type Surfaced<A> = Entry<Uses<A>, "node", Reads<A>, HasClock<Timed<Reads<A>>>>
 type ShapeOf<K extends Space.Shape["kind"]> = Extract<Space.Shape, { readonly kind: K }>
-type Geometry<S> = S extends Space.Shape ? Omit<S, "kind"> & { readonly kind?: never } : never
+type Geometry<S> = S extends Space.Shape
+  ? Omit<S, "kind" | "wall"> & { readonly kind?: never; readonly wall?: never }
+  : never
 type Form = Exclude<Space.Shape["kind"], "text">
 type EnvironmentReflection = Extract<Scene3D.Reflections, "sky" | "surroundings">
 type Finish<A, Bent extends boolean> = Bent extends true
@@ -253,22 +257,52 @@ type Finish<A, Bent extends boolean> = Bent extends true
     ? EnvironmentReflection
     : Scene3D.Reflections
 
-// A plane can have one surface program. Select the sky or surroundings to release
-// the mirror, or clear a material shader before adding one.
-interface Plane<A = Empty, Bent extends boolean = false, Mirror extends boolean = false>
-  extends Shadowed, Ambient, Surfaced<A> {
-  geometry(value: Geometry<ShapeOf<"plane">>): Plane<A, Bent, Mirror>
-  /** Use `"mirror"` for a sharp mirror or `{ kind: "mirror", strength: 0.6 }` to mix it over the base. */
-  reflections<const R extends Finish<A, Bent>>(value: R): Plane<A, Bent, R extends EnvironmentReflection ? false : true>
-  deform(value: Mirror extends true ? never : Deform.Call | Deform.Grid): Plane<A, true, Mirror>
-  material<const P extends Painting>(
-    value: P & Strict<P> & (Mirror extends true ? { readonly shader?: null } : unknown),
-  ): Plane<Apply<A, P>, Bent, Mirror>
-}
-type Figure<K extends Form, Ready extends boolean = false, A = Empty> = Solid & {
-  geometry(value: Geometry<ShapeOf<K>>): Figure<K, true, A>
-  material<const P extends Painting>(value: P & Strict<P>): Figure<K, Ready, Apply<A, P>>
-} & (Ready extends true ? Surfaced<A> : unknown)
+// Only an unbent sheet can be a mirror or take a deformation grid. Giving it
+// a wall makes a solid with a second face and a rim.
+type Sheet<K, W> = K extends "plane" ? ([W] extends [undefined] ? true : false) : false
+type WallNames<W> = W extends Space.Wall ? Extract<Values<NonNullable<W["names"]>>, string> : never
+type WallPaint = NamedPainting & { readonly reflections?: EnvironmentReflection }
+type CheckedWall<W, S> = W extends Space.Wall
+  ? Strict<W, Space.Wall> &
+      (W extends { readonly names: infer N }
+        ? { readonly names: Strict<N, NonNullable<Space.Wall["names"]>> }
+        : unknown) &
+      (Exclude<keyof S, WallNames<W>> extends never ? unknown : never)
+  : unknown
+type Figure<
+  K extends Form,
+  Ready extends boolean = false,
+  A = Empty,
+  W extends Space.Wall | undefined = undefined,
+  S = Empty,
+  Bend extends "flat" | "grid" | "field" = "flat",
+  Mirror extends boolean = false,
+> = Shadowed &
+  Ambient & {
+    geometry(value: Geometry<ShapeOf<K>>): Figure<K, true, A, W, S, Bend, Mirror>
+    /** Give the surface a back and a rim at each open edge. Clear the wall and its paints with undefined. */
+    wall<const Next extends Space.Wall | undefined>(
+      value: Mirror extends true ? never : Bend extends "grid" ? never : Next & CheckedWall<Next, S>,
+    ): Figure<K, Ready, A, Next, Next extends undefined ? Empty : S, Bend, Mirror>
+    /** Use a flat plane as a mirror, or choose sky or local reflections for a solid. */
+    reflections<
+      const R extends (Sheet<K, W> extends true
+        ? Finish<A, Bend extends "flat" ? false : true>
+        : EnvironmentReflection),
+    >(
+      value: R,
+    ): Figure<K, Ready, A, W, S, Bend, R extends EnvironmentReflection ? false : true>
+    deform<const D extends Deform.Call | (Sheet<K, W> extends true ? Deform.Grid : never)>(
+      value: Mirror extends true ? never : D,
+    ): Figure<K, Ready, A, W, S, D extends Deform.Grid ? "grid" : "field", Mirror>
+    material<const P extends Painting>(
+      value: P & Strict<P> & (Mirror extends true ? { readonly shader?: null } : unknown),
+    ): Figure<K, Ready, Apply<A, P>, W, S, Bend, Mirror>
+    /** Paint the back and rim by the names given in the wall. */
+    materials<const P extends Readonly<Record<string, WallPaint>>>(
+      values: P & { readonly [N in keyof P]: N extends WallNames<W> ? Strict<P[N], WallPaint> : never },
+    ): Figure<K, Ready, A, W, Surfaces<S, P>, Bend, Mirror>
+  } & (Ready extends true ? Surfaced<A | Values<S>> : unknown)
 interface FacingPlacement {
   key(key: string): this
   position(value: Space.Vec3): this
@@ -296,6 +330,10 @@ interface PointsWithoutGeometry<A = Empty> extends Placement {
    * camera, or a square with `shape: "square"`, `diameter` wide in local units, 1 by default, or
    * each its own width with `diameters`, one a point. The cloud holds what its arrays hold now:
    * give it new arrays, or the same ones changed, to change it.
+   *
+   * Any of the arrays can instead be an output of a `Space.compute` run of the same size: the GPU
+   * writes it at each shutter sample and packs the points from it, with nothing read back or
+   * built a point at a time in JavaScript. Computed `positions` and `diameters` need bounds.
    */
   geometry(value: Clouds.PointsGeometry): Points<A>
   material<const P extends Painting>(value: P & Strict<P>): PointsWithoutGeometry<Apply<A, P>>
@@ -498,7 +536,51 @@ type Light<F, Missing extends keyof F = keyof F> = { key(value: string): Light<F
   ) => Light<F, Exclude<Missing, K>>
 } & ([Missing] extends [never] ? Entry<never, "node"> : unknown)
 
+// A position or rotation still allows a fixed or dynamic body. A fixed body
+// cannot take a velocity, and a kinematic one needs a clock-driven placement.
+type BodyBuilder<K extends Rigid.Kind | "initial" | "placed" = "initial", Ready extends boolean = true> = {
+  key(value: string): BodyBuilder<K, Ready>
+  name(value: string): BodyBuilder<K, Ready>
+  friction(value: number): BodyBuilder<K, Ready>
+  bounce(value: number): BodyBuilder<K, Ready>
+  collider(value: Rigid.Colliders<K extends "fixed" | "kinematic" ? Rigid.Shape : Rigid.Solid>): BodyBuilder<K, Ready>
+} & (K extends "initial"
+  ? {
+      type(kind: "fixed"): BodyBuilder<"fixed">
+      type(kind: "dynamic"): BodyBuilder<"dynamic">
+      type(kind: "kinematic"): BodyBuilder<"kinematic", false>
+    }
+  : K extends "placed"
+    ? { type(kind: "fixed"): BodyBuilder<"fixed">; type(kind: "dynamic"): BodyBuilder<"dynamic"> }
+    : unknown) &
+  (K extends "kinematic"
+    ? { placement(value: NonNullable<Rigid.Options["placement"]>): BodyBuilder<K> }
+    : {
+        position(value: Space.Vec3): BodyBuilder<K extends "initial" ? "placed" : K>
+        rotation(value: Space.Vec3): BodyBuilder<K extends "initial" ? "placed" : K>
+      }) &
+  (K extends "dynamic" | "initial" | "placed"
+    ? {
+        velocity(value: Space.Vec3): BodyBuilder<"dynamic">
+        spin(value: Space.Vec3): BodyBuilder<"dynamic">
+        density(value: number): BodyBuilder<"dynamic">
+        drag(value: number): BodyBuilder<"dynamic">
+        pushes(value: ReadonlyArray<Rigid.Push>): BodyBuilder<"dynamic">
+      }
+    : unknown) &
+  (Ready extends true
+    ? {
+        children<const C extends Children>(
+          ...xs: C
+        ): Entry<UsesOf<C[number]>, "node", Needs<C[number]>, HasClock<ClockOf<C[number]>>>
+      }
+    : unknown)
+
 export interface Tags {
+  /** One moving assembly. Give the tree to Physics.simulate({ scene, length }) and draw
+   * Physics.at(recording, time). Each mesh contributes a collider unless .collider sets one
+   * for the whole body. Defaults to dynamic. Set .type("fixed") for the floor. */
+  readonly rigidBody: BodyBuilder
   readonly group: Omit<Group, never> & {
     <const C extends Children>(...xs: C): Group<UsesOf<C[number]>, Needs<C[number]>, ClockOf<C[number]>>
   }
@@ -507,7 +589,7 @@ export interface Tags {
   readonly box: Figure<"box", true>
   readonly sphere: Figure<"sphere", true>
   readonly cylinder: Figure<"cylinder", true>
-  readonly plane: Plane
+  readonly plane: Figure<"plane", true>
   /** A unit card facing each camera. Use shape "circle" and diameter for a round point.
    * Each enclosing placement's spriteRoll adds to the card's own roll, in degrees. */
   readonly sprite: Facing<"sprite", true>
@@ -729,7 +811,7 @@ export const rooted = (
 }
 
 const fields = (previous: unknown, next: unknown) => ({ ...fieldsOf(previous), ...fieldsOf(next) })
-const decodePoints = Schema.decodeUnknownResult(Clouds.PointsGeometry)
+const decodePoints = Schema.decodeUnknownResult(Clouds.PointsInput)
 
 export const vocabulary = (binding: WorldBindings): Vocabulary => {
   const part = (item: Part) => item && unwrap(item)
@@ -860,6 +942,11 @@ export const vocabulary = (binding: WorldBindings): Vocabulary => {
     material(value: Painting) {
       return this.prop("material", fields(this.elementProps["material"], paint(value)))
     }
+    materials(values: Readonly<Record<string, NamedPainting>>) {
+      const previous = this.elementProps["materials"]
+      const next = Record.map(values, paint)
+      return this.prop("materials", Predicate.isObject(previous) ? Record.union(previous, next, fields) : next)
+    }
     shadow(value: Scene3D.Participation) {
       const previous = this.elementProps["shadow"]
       if (previous === undefined) return this.prop("shadow", value)
@@ -883,11 +970,6 @@ export const vocabulary = (binding: WorldBindings): Vocabulary => {
     lights(names?: ReadonlyArray<string>) {
       const lamps = new Element<"node">("space-lights").prop("model", this.elementProps)
       return names === undefined ? lamps : lamps.prop("names", names)
-    }
-    materials(values: Readonly<Record<string, NamedPainting>>) {
-      const previous = this.elementProps["materials"]
-      const next = Record.map(values, paint)
-      return this.prop("materials", Predicate.isObject(previous) ? Record.union(previous, next, fields) : next)
     }
     animation(value: Play | undefined) {
       return value === undefined
@@ -928,10 +1010,22 @@ export const vocabulary = (binding: WorldBindings): Vocabulary => {
     roll(value: number) {
       return this.prop("roll", value)
     }
+    wall(value: Space.Wall | undefined) {
+      const mesh = this.elementProps["mesh"]
+      if (!Predicate.isObject(mesh)) return this
+      if (value !== undefined) return this.prop("mesh", { ...mesh, wall: value })
+      return View.withFields(this, {
+        elementProps: Record.remove(this.prop("mesh", Record.remove(mesh, "wall")).elementProps, "materials"),
+      })
+    }
     geometry(value: Geometry<ShapeOf<Form>>) {
       const previous = this.elementProps["mesh"]
       const kind = Predicate.hasProperty(previous, "kind") ? previous.kind : undefined
-      return this.prop("mesh", { ...value, kind })
+      return this.prop("mesh", {
+        ...value,
+        kind,
+        ...(Predicate.hasProperty(previous, "wall") ? { wall: previous.wall } : {}),
+      })
     }
   }
   class Points extends Surface {
@@ -941,8 +1035,31 @@ export const vocabulary = (binding: WorldBindings): Vocabulary => {
       if (Result.isFailure(decoded)) {
         return this.prop("mesh", { kind: "points" }).prop("pointsError", decoded.failure.message)
       }
-      const { diameter, diameters, shape = "circle", ...arrays } = decoded.success
-      const made = Clouds.cloud(diameters === undefined ? arrays : { ...arrays, diameters })
+      const { diameter, diameters, shape = "circle", positions, colors, opacities } = decoded.success
+      const computed = [positions, colors, diameters, opacities].some(isComputed)
+      if (computed) {
+        const made = Clouds.packed({
+          positions,
+          ...(colors === undefined ? {} : { colors }),
+          ...(diameters === undefined ? {} : { diameters }),
+          ...(opacities === undefined ? {} : { opacities }),
+        })
+        if (Result.isFailure(made)) return this.prop("mesh", { kind: "points" }).prop("pointsError", made.failure)
+        const { columns, ...seen } = made.success
+        return this.prop("pointsError", undefined).prop("mesh", {
+          kind: "points",
+          shape,
+          data: new PackedCloud(columns),
+          diameter: diameter ?? 1,
+          ...seen,
+        })
+      }
+      const made = Clouds.cloud({
+        positions: isComputed(positions) ? new Float32Array() : positions,
+        ...(colors === undefined || isComputed(colors) ? {} : { colors }),
+        ...(opacities === undefined || isComputed(opacities) ? {} : { opacities }),
+        ...(diameters === undefined || isComputed(diameters) ? {} : { diameters }),
+      })
       if (Result.isFailure(made)) return this.prop("mesh", { kind: "points" }).prop("pointsError", made.failure)
       const { buffer, ...seen } = made.success
       return this.prop("pointsError", undefined).prop("mesh", {
@@ -975,6 +1092,55 @@ export const vocabulary = (binding: WorldBindings): Vocabulary => {
     }
     children(text: string) {
       return View.withContent(this, [text])
+    }
+  }
+  class RigidElement extends Element<"node"> {
+    declare readonly "~With"?: RigidElement
+    private setting(change: Rigid.Options) {
+      const previous = this.elementProps["body"]
+      return this.prop("body", new Rigid.Body({ ...(Rigid.isBody(previous) ? previous.options : {}), ...change }))
+    }
+    name(name: string) {
+      return this.setting({ name })
+    }
+    type(kind: Rigid.Kind) {
+      return this.setting({ kind })
+    }
+    collider(collider: Rigid.Colliders<Rigid.Shape>) {
+      return this.setting({ collider })
+    }
+    position(position: Space.Vec3) {
+      return this.setting({ position })
+    }
+    rotation(rotation: Space.Vec3) {
+      return this.setting({ rotation })
+    }
+    placement(placement: NonNullable<Rigid.Options["placement"]>) {
+      return this.setting({ placement })
+    }
+    friction(friction: number) {
+      return this.setting({ friction })
+    }
+    bounce(bounce: number) {
+      return this.setting({ bounce })
+    }
+    density(density: number) {
+      return this.setting({ density })
+    }
+    drag(drag: number) {
+      return this.setting({ drag })
+    }
+    velocity(velocity: Space.Vec3) {
+      return this.setting({ velocity })
+    }
+    spin(spin: Space.Vec3) {
+      return this.setting({ spin })
+    }
+    pushes(pushes: ReadonlyArray<Rigid.Push>) {
+      return this.setting({ pushes })
+    }
+    children<const C extends Children>(...xs: C): this {
+      return take(this, children(xs))
     }
   }
   class Cluster extends Placed {
@@ -1067,6 +1233,7 @@ export const vocabulary = (binding: WorldBindings): Vocabulary => {
     loft: shape("loft"),
     text: new Text("space-text"),
     points: new Points("space-mesh").prop("mesh", { kind: "points" }),
+    rigidBody: new RigidElement("space-rigid-body"),
     group: View.shorthand(new Cluster("space-group")),
     instances: builder<Input, Instances>(
       new Instances("instances").forward(finish),

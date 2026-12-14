@@ -31,6 +31,7 @@ export * as Space from "./Space.ts"
  */
 export * as Transition from "./Transition.ts"
 export * from "@corte/motion"
+export * from "@corte/physics"
 export * from "@corte/rigging"
 /**
  * ElevenLabs' voices, to cast a film's voice with as `Speech.model` casts a local one:
