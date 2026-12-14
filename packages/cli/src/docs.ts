@@ -16,6 +16,8 @@ import { packageName } from "@corte/core/internal/package-name"
 export const Member = Schema.Struct({
   name: Schema.String,
   signature: Schema.String,
+  /** Which variants accept the field, for example kind = "panorama". */
+  when: Schema.optionalKey(Schema.String),
   /** Its TSDoc, as Markdown. Empty when it has none. */
   doc: Schema.String,
   /** The key in `types` of what goes inside it, when anything documented does. */
@@ -113,6 +115,7 @@ export type Found =
       /** The full name, `Space.Material.coat`. */
       readonly name: string
       readonly signature: string
+      readonly when?: string
       readonly doc: string
       readonly inside: ReadonlyArray<Listed>
     }
@@ -151,11 +154,19 @@ export const find = (reference: Reference, asked: string | undefined): Result.Re
     }))
   let name = `${module.name}.${entry.name}`
   let { signature, doc } = entry
+  let when: string | undefined
   let inside = listedOf(name, entry.inside)
   for (const part of more) {
     const member = inside.find((each) => each.name === part)
     if (member === undefined) {
+      // A required builder step may be missing, as in world.environment without camera.
       const owner = name
+      const next = inside.flatMap((step) =>
+        insideOf(reference, step.inside).some((child) => child.name === part) ? [`${owner}.${step.name}.${part}`] : [],
+      )
+      if (next.length > 0) {
+        return Result.fail(new UnknownName({ asked: text, found: owner, suggestions: next.slice(0, 5) }))
+      }
       return Result.fail(
         unknown(
           text,
@@ -165,11 +176,12 @@ export const find = (reference: Reference, asked: string | undefined): Result.Re
       )
     }
     name = `${name}.${member.name}`
+    when = member.when
     signature = member.signature
     doc = member.doc
     inside = listedOf(name, member.inside)
   }
-  return Result.succeed({ _tag: "Item", name, signature, doc, inside })
+  return Result.succeed({ _tag: "Item", name, signature, doc, inside, ...(when === undefined ? {} : { when }) })
 }
 
 const insideOf = (reference: Reference, key: string | undefined): ReadonlyArray<Member> =>
@@ -187,7 +199,7 @@ const definedBy = (reference: Reference) => {
   return owners
 }
 
-// A category this long is a catalog of names, GoogleFonts' families: listed by name, searched by name.
+// Keep large catalogs such as GoogleFonts out of the default index.
 const catalogSize = 60
 
 /**
@@ -201,11 +213,10 @@ const everything = (reference: Reference) => {
   let level: Array<{ readonly name: string; readonly key: string }> = []
   for (const module of reference.modules) {
     for (const category of module.categories) {
-      const catalog = category.entries.length > catalogSize
       for (const entry of category.entries) {
         const name = `${module.name}.${entry.name}`
-        all.push({ name, doc: catalog ? "" : entry.doc, depth: 0 })
-        if (entry.inside !== undefined && !catalog) level.push({ name, key: entry.inside })
+        all.push({ name, doc: entry.doc, depth: 0 })
+        if (entry.inside !== undefined) level.push({ name, key: entry.inside })
       }
     }
   }
@@ -308,19 +319,19 @@ const unknown = (asked: string, found: string, candidates: ReadonlyArray<string>
   })
 
 /** How a module is imported: by path for a module, from `corte-video/kit` for a catalog. */
-export const importOf = (module: Pick<Module, "name" | "group">) =>
+const importOf = (module: Pick<Module, "name" | "group">) =>
   module.group === "kit"
     ? `import { ${module.name} } from "${packageName}/kit"`
     : `import { ${module.name} } from "${packageName}"`
 
 /** A doc's first paragraph, on one line: what a list of members shows of each. */
-export const firstParagraph = (doc: string) => {
+const firstParagraph = (doc: string) => {
   const paragraph = doc.split(/\n\s*\n/)[0] ?? ""
   return paragraph.startsWith("```") ? "" : paragraph.replaceAll(/\s*\n\s*/g, " ").trim()
 }
 
 /** A doc's first sentence: what a list of exports shows of each. */
-export const firstSentence = (doc: string) => {
+const firstSentence = (doc: string) => {
   const paragraph = firstParagraph(doc)
   const end = /[.!?:](?=\s+[A-Z`*(]|$)/.exec(paragraph)
   return end === null ? paragraph : paragraph.slice(0, end.index + 1).replace(/:$/, ".")
@@ -332,70 +343,141 @@ const groups = [
   { group: "rendering", title: "Rendering and files" },
 ] as const
 
-/** What was found, as Markdown to read. */
-export const markdown = (found: Found, corte: string): string => {
+/** Both output formats show the requested item whole. Only its index expands with --full. */
+export const answer = (found: Found, full: boolean) => {
   switch (found._tag) {
-    case "Modules": {
-      const vocabularies = found.modules.flatMap((module) =>
-        module.categories.some((category) => category.entries.some((entry) => entry.name === "H"))
-          ? [`\`${module.name}.H\``]
-          : [],
-      )
+    case "Modules":
+      return {
+        kind: "modules" as const,
+        modules: found.modules.map((module) => ({
+          name: module.name,
+          group: module.group,
+          import: importOf(module),
+          summary: full ? module.summary : firstSentence(module.summary),
+          vocabulary: module.categories.some((category) => category.entries.some((entry) => entry.name === "H")),
+        })),
+      }
+    case "Module":
+      return {
+        kind: "module" as const,
+        module: found.module.name,
+        import: importOf(found.module),
+        summary: full ? found.module.summary : firstSentence(found.module.summary),
+        categories: found.module.categories.map(({ name, entries }) => {
+          if (!full && entries.length > catalogSize) return { name, count: entries.length }
+          return {
+            name,
+            exports: entries.map((entry) => ({
+              name: entry.name,
+              kind: entry.kind,
+              ...(full ? { summary: firstSentence(entry.doc) } : {}),
+            })),
+          }
+        }),
+      }
+    case "Item": {
+      const item = {
+        kind: "item" as const,
+        name: found.name,
+        signature: found.signature,
+        doc: found.doc,
+        when: found.when,
+      }
+      return full
+        ? {
+            ...item,
+            full: true as const,
+            inside: found.inside.map(({ name, signature, doc, path, inside, when }) => ({
+              name,
+              when,
+              signature,
+              doc,
+              path,
+              hasInside: inside !== undefined,
+            })),
+          }
+        : { ...item, full: false as const, inside: found.inside.map(({ name, when }) => ({ name, when })) }
+    }
+    case "Search":
+      return { kind: "search" as const, asked: found.asked, matches: found.matches }
+  }
+}
+
+const label = (item: { readonly name: string; readonly when?: string | undefined }) =>
+  item.when === undefined ? item.name : `${item.name} (\`${item.when}\`)`
+const names = (items: ReadonlyArray<{ readonly name: string; readonly when?: string | undefined }>) =>
+  items.map(label).join(", ")
+
+/** What was found, as Markdown to read. */
+export const markdown = (result: ReturnType<typeof answer>, corte: string): string => {
+  switch (result.kind) {
+    case "modules": {
+      const vocabularies = result.modules.filter((module) => module.vocabulary).map((module) => `\`${module.name}.H\``)
       const lines = [
         `# ${packageName} ${corte}`,
         "",
-        "Each module, with what it's for. `corte docs <Module>` lists its exports, `corte docs <Module>.<export>`",
-        "shows one with what goes inside it, and text that isn't a name searches.",
+        "`corte docs <Module>` lists exports. Add `--full` for descriptions.",
+        "`corte docs <Module>.<export>` shows one. Other text searches the API.",
         `The vocabulary a view writes with, \`h\`: ${vocabularies.join(", ")}.`,
       ]
       for (const { group, title } of groups) {
-        const modules = found.modules.filter((module) => module.group === group)
+        const modules = result.modules.filter((module) => module.group === group)
         if (modules.length === 0) continue
         lines.push("", `## ${title}`, "")
-        for (const module of modules) lines.push(`- **${module.name}**: ${firstSentence(module.summary)}`)
+        for (const module of modules) lines.push(`- **${module.name}**: ${module.summary}`)
       }
       return lines.join("\n")
     }
-    case "Module": {
-      const { module } = found
-      const lines = [`# ${module.name}`, "", "```ts", importOf(module), "```", "", module.summary]
-      for (const category of module.categories) {
+    case "module": {
+      const lines = [`# ${result.module}`, "", "```ts", result.import, "```", "", result.summary]
+      for (const category of result.categories) {
         lines.push("", `## ${category.name}`, "")
-        if (category.entries.length > catalogSize) {
-          lines.push(category.entries.map((entry) => entry.name).join(", "))
-          continue
-        }
-        for (const entry of category.entries) {
-          const first = firstSentence(entry.doc)
-          lines.push(`- **${entry.name}**${first === "" ? "" : `: ${first}`}`)
+        if (category.exports === undefined) {
+          lines.push(
+            `${category.count} names. Search by name or list them with \`corte docs ${result.module} --full\`.`,
+          )
+        } else if (category.exports.some((entry) => entry.summary !== undefined)) {
+          for (const entry of category.exports) {
+            lines.push(`- **${entry.name}**${entry.summary ? `: ${entry.summary}` : ""}`)
+          }
+        } else {
+          lines.push(names(category.exports))
         }
       }
-      lines.push("", `\`corte docs ${module.name}.<export>\` shows one with its signature and what goes inside it.`)
+      lines.push("", `\`corte docs ${result.module}.<export>\` shows one. Add \`--full\` to expand an index.`)
       return lines.join("\n")
     }
-    case "Item": {
-      const lines = [`# ${found.name}`, "", "```ts", found.signature, "```"]
-      if (found.doc !== "") lines.push("", found.doc)
-      if (found.inside.length > 0) {
-        lines.push("", "## Inside", "")
-        // Each with its signature and its first paragraph; its name shows the rest.
-        for (const member of found.inside) {
-          lines.push(`### ${member.name}`, "", "```ts", member.signature, "```")
-          const first = firstParagraph(member.doc)
-          if (first !== "") lines.push("", first)
-          const more = first !== member.doc.replaceAll(/\s*\n\s*/g, " ").trim() || member.inside !== undefined
-          if (more) lines.push("", `More: \`corte docs ${member.path}\``)
+    case "item": {
+      const lines = [`# ${label(result)}`, "", "```ts", result.signature, "```"]
+      if (result.doc !== "") lines.push("", result.doc)
+      const first = result.inside[0]
+      if (first === undefined) return lines.join("\n")
+      lines.push("", "## Inside", "")
+      if (!result.full) {
+        lines.push(
+          names(result.inside),
+          "",
+          `\`corte docs ${result.name}.${first.name}\` shows one. \`corte docs ${result.name} --full\` expands this index.`,
+        )
+      } else {
+        for (const member of result.inside) {
+          lines.push(`### ${label(member)}`, "", "```ts", member.signature, "```")
+          const paragraph = firstParagraph(member.doc)
+          if (paragraph !== "") lines.push("", paragraph)
+          if (paragraph !== member.doc.replaceAll(/\s*\n\s*/g, " ").trim() || member.hasInside) {
+            lines.push("", `More: \`corte docs ${member.path}\``)
+          }
           lines.push("")
         }
       }
       return lines.join("\n").trimEnd()
     }
-    case "Search": {
-      if (found.matches.length === 0) {
-        return `# Search: ${found.asked}\n\nNothing in corte is named or documented with it. \`corte docs\` lists the modules.`
+    case "search": {
+      if (result.matches.length === 0) {
+        return `# Search: ${result.asked}\n\nNothing in corte is named or documented with it. \`corte docs\` lists the modules.`
       }
-      const lines = [`# Search: ${found.asked}`, ""]
-      for (const match of found.matches) {
+      const lines = [`# Search: ${result.asked}`, ""]
+      for (const match of result.matches) {
         lines.push(`- **${match.name}**${match.summary === "" ? "" : `: ${match.summary}`}`)
       }
       lines.push("", "`corte docs <name>` shows one.")

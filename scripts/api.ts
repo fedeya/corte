@@ -321,8 +321,14 @@ const program = Effect.gen(function* () {
       return file.startsWith(packagesFolder) && !file.includes(`${path.sep}node_modules${path.sep}`)
     })
   const hidden = (name: string) => name.startsWith("~") || name.startsWith("__@") || name === "pipe"
-  const isNever = (property: ts.Symbol) =>
-    (checker.getNonNullableType(checker.getTypeOfSymbol(property)).flags & ts.TypeFlags.Never) !== 0
+  // An optional never field forbids an option. Preserve a real definition from any union arm.
+  const forbidden = (property: ts.Symbol) => {
+    const flags = checker.getTypeOfSymbol(property).flags
+    return (
+      (flags & ts.TypeFlags.Never) !== 0 ||
+      ((property.flags & ts.SymbolFlags.Optional) !== 0 && (flags & ts.TypeFlags.Undefined) !== 0)
+    )
+  }
   /**
    * The members corte declares on these types, by name: of a union's arms or an overload's
    * parameters, each once, as the arm that takes it says, never as one that rules it out (`never`).
@@ -336,10 +342,40 @@ const program = Effect.gen(function* () {
     const byName = new Map<string, ts.Symbol>()
     for (const property of all) {
       if (!inCorte(property) || hidden(property.name)) continue
-      const known = byName.get(property.name)
-      if (known === undefined || (isNever(known) && !isNever(property))) byName.set(property.name, property)
+      if (!byName.has(property.name) && !forbidden(property)) byName.set(property.name, property)
     }
     return [...byName.values()]
+  }
+  // A flat list would tell an author a gradient sky accepts a panorama's strength. Find
+  // the field whose literal values identify the arms, and label only arm-specific members.
+  const variantsOf = (types: ReadonlyArray<ts.Type>) => {
+    const arms = types.flatMap((type) => (type.isUnion() ? type.types : [type]))
+    const first = arms[0]
+    if (!first || arms.length < 2) return undefined
+    for (const field of checker.getPropertiesOfType(first)) {
+      if (hidden(field.name) || !checker.getTypeOfSymbol(field).isStringLiteral()) continue
+      const variants = arms.flatMap((arm) => {
+        const tag = checker.getPropertyOfType(arm, field.name)
+        if (!tag || tag.flags & ts.SymbolFlags.Optional) return []
+        const literal = checker.getTypeOfSymbol(tag)
+        return literal.isStringLiteral() ? [{ arm, value: JSON.stringify(literal.value) }] : []
+      })
+      if (variants.length !== arms.length || new Set(variants.map(({ value }) => value)).size !== arms.length) continue
+      return {
+        name: field.name,
+        values: variants.map(({ value }) => value).join(" | "),
+        condition: (name: string) => {
+          const allowed = variants.filter(({ arm }) => {
+            const member = checker.getPropertyOfType(arm, name)
+            return member !== undefined && !forbidden(member)
+          })
+          return allowed.length === arms.length
+            ? undefined
+            : `${field.name} = ${allowed.map(({ value }) => value).join(" | ")}`
+        },
+      }
+    }
+    return undefined
   }
   const elementOf = (type: ts.Type) => {
     const value = checker.getNonNullableType(type)
@@ -486,6 +522,7 @@ const program = Effect.gen(function* () {
         at: locate(property.valueDeclaration ?? property.declarations?.[0] ?? at),
       })),
     )
+    const variants = variantsOf(subject.types)
     types[key] = properties.map((property) => {
       const declaration = property.valueDeclaration ?? property.declarations?.[0] ?? at
       const name = `${owner}.${property.name}`
@@ -501,9 +538,14 @@ const program = Effect.gen(function* () {
       const propertyType = checker.getTypeOfSymbol(property)
       const own = subject.types.length === 1 ? subject.types[0] : undefined
       const inside = insideOf(subjectOf(propertyType, own), name, declaration, depth + 1)
+      const when = variants?.condition(property.name)
       return {
         name: property.name,
-        signature: memberSignature(property, propertyType, subject.types, declaration),
+        ...(when === undefined ? {} : { when }),
+        signature:
+          variants?.name === property.name
+            ? `${property.name}: ${variants.values}`
+            : memberSignature(property, propertyType, subject.types, declaration),
         doc: text,
         ...(inside === undefined ? {} : { inside }),
       }
@@ -853,7 +895,9 @@ const program = Effect.gen(function* () {
   // `Video.H.label`, is one `corte docs` finds: a page that names what's gone, or never was, teaches it.
   const moduleNames = new Set(docs.modules.map((module) => module.name))
   for (const { file, text } of writings) {
-    for (const match of text.matchAll(/`(?:(?:bunx )?corte docs )?([A-Z][A-Za-z0-9]*(?:\.[A-Za-z_$][\w$]*)*)`/g)) {
+    for (const match of text.matchAll(
+      /`(?:(?:bunx )?corte docs )?([A-Z][A-Za-z0-9]*(?:\.[A-Za-z_$][\w$]*)*)(?: --full)?`/g,
+    )) {
       const name = match[1] ?? ""
       // A file, `Film.ts`, isn't a name.
       if (!moduleNames.has(name.split(".")[0] ?? "") || /\.(ts|tsx|md|json|sh|png|mp4|wav)$/.test(name)) continue

@@ -2,4 +2,6 @@
 "corte-video": patch
 ---
 
-Add `corte docs`, which prints corte's API from the installed copy's TSDoc: the modules, a module's exports, or one export with its signature, its examples and what goes inside it, down any field, option or method (`corte docs Space.Material.coat`, `corte docs Video.H.label.style`). A path that goes nowhere fails with the nearest names, and text that isn't a name searches names and TSDoc (`corte docs softbox`). Every tag of the views' vocabulary, `Video.H` and `Space.H`, and every method on what a tag makes now has its TSDoc. The corte skill is rewritten around it: it says how a film is written and reads the API from `corte docs`, and its long API reference is gone.
+Browse the installed API with `corte docs`. Use `corte docs Space` to list exports, `corte docs Space.Material` for one signature, examples and field names, or `corte docs Space.Material.coat` for a field. Add `--full` to expand the index or search by intent with `corte docs softbox`.
+
+The corte skill now looks up the API in the package's TSDoc and opens separate guides to 3D lighting, motion and sound as needed. Run `corte install skill` to refresh an existing installation.

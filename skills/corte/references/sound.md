@@ -1,53 +1,46 @@
-# Sound
+# Directing sound
 
-Delivery specs, voice casting, foley/sync mechanics, mixing, and audio-reactive views in corte.
-The API is in `corte docs` (`corte docs Sound`, `corte docs Mix`, `corte docs Speech`); stock libraries and licenses in `references/tools.md`.
+## Spot the cut
 
-## Delivery & perceptual specs
+Watch a strip in silence. Mark where the viewer should feel contact, enter a new place or
+anticipate a change. Give each cue a job. Try the cut with just the most important cue before
+adding a bed. On a quiet scene, a little room tone can make a pause feel inhabited. On a
+music-led cut, drop an effect if the track already supplies its attack.
 
-- **Loudness & headroom**: web/social **−14 LUFS** (true peak ≤ −1.5 dBTP), AES online **−16 ±1 LUFS**,
-  broadcast EBU R 128 **−23 LUFS**. Delivered audio is AAC-LC stereo 48 kHz. Pass `--loudness -14`
-  on both `corte render` and `corte listen` (skip boosting to −14 LUFS on intentionally silent or
-  whisper-quiet room-tone films).
-- If the limiter holds the mix below target, inspect the named sound, group or insert at the
-  reported film frame. The level is its contribution before limiting. Adjust the gain there,
-  measure again, then check the decoded file with `corte listen` for peaks introduced by encoding.
-- **A/V sync (ITU-R BT.1359-1)**: viewers detect audio arriving early much faster (~+45 ms / ~1.3 f
-  at 30 fps) than late (~−125 ms / ~3.75 f). Place sharp impact transients on the contact frame (or
-  1 f after), never early unless intended as an anticipatory cue.
-- **Speech intelligibility**: when narration must be effortlessly understood, target **≥ 10 LU**
-  above music and ~15 LU above ambience. For automatic ducking, wrap the timeline with
-  `.pipe(Futz.underDialogue())` from `corte-video/kit`. Verify margins in `corte listen`. Start music gain around `0.3–0.5` under voice (`0.1–0.2` for
-  dense synth loops) and `0.6–0.9` in instrumental stretches.
+Choose the sound by material. A ceramic cup touching wood has a short hard attack, a pitched
+ring and a dull knock. Try the knock alone, then add just enough ring to identify the cup.
+Shorten the ring before turning down the whole event if it masks the next word. A sequence of
+deliberately identical ticks can imply a machine. For hand work vary pitch, length or force
+slightly, keeping the timing on the same marks.
 
-## Spotting & silence (choose what fits the brief)
+## Put the attack on contact
 
-Sound does not need to mirror every visible move, nor does every sound need an on-screen source
-(off-screen ambience, room tone, and J/L cuts build space and anticipation):
+- Record `Film.now` at the impact and return it to the picture. `Sound.play` starts a sound
+  and lets the timeline continue. A whoosh can start earlier and peak there with
+  `Sound.play(Foley.whoosh({ length: "0.8 seconds" }), { sync: "peak" })`. Leave room for the
+  lead-in. Check `Sound.play.options.sync` for which point to align.
+- For a pulse, provide a tempo with `Film.provide` and `Tempo.layer`. Place the first hit where
+  the brief asks, then wait with `Tempo.next`. Check the last hit as well as the first.
+- Start a bed before the shot to carry it across the cut. For a hard stop, stop the shared
+  group with `Mix.stop`. For a breath before a reveal, try a brief `Mix.fade` and listen to
+  how the room returns. Check the final tail against the end of the picture.
 
-- **Selective spotting**: accent key turns/interactions; leave routine slides silent.
-- **Minimal / quiet / silent**: room tone or silence when the brief wants calm or restraint.
-- **Kinetic foley / music-led**: dense tactile hits for playful promos, or let a strong track carry
-  the edit with minimal foley.
-- **Silence patterns**: trailer stopdown (`Effect.sleep("0.5 seconds").pipe(Mix.fade("music", { to: 0, over: "0.15 seconds" }))`
-  before a reveal — effective when earned, clichéd if used everywhere), sustained quiet, abrupt cut
-  to silence, or letting a final tail ring out.
+## Build depth and leave space
 
-## Built-in effects & custom `Sound.synth`
-
-- Use `sync` instead of manual math: `Sound.play(Foley.riser({ length: "2 seconds" }), { sync: "end" })`,
-  `Sound.play(Foley.whoosh({ length: "0.8 seconds" }), { sync: "peak" })`.
-- Built-ins (`Foley.*`): `whoosh`, `impact`, `click`, `clack`, `snip`, `shing`, `zap`, `powerDown`,
-  `chop`, `kaching`, `chime`, `sweep`, `riser`, `pop`.
-- World-specific textures take a few lines of `Sound.synth(name, { length, render: (age, noise) => sample })`:
-  filtered noise beds (`Sound.loop`), sine tones, rhythmic noise mechanisms, formant buzzes, or
-  crackle/wear. For real-world sounds synthesis can't match, use CC0 recordings (`Assets.sound`) and
-  credit them in `assets/CREDITS.md`.
-- Route sounds in the same acoustic space through one `Mix.group("Hall", { role, filters: [Mix.reverb(…)] })`
-  with `through: Hall`. At a hard cut use `yield* Mix.stop(Hall)` to end the sounds and their tails.
-  A fade to zero lets them keep playing underneath. Check `corte timeline` for abrupt returns.
+- Choose a source by ear. Search `corte docs Foley` for simple accents, `Sound.synth` for a
+  repeatable texture, `Assets.sound` for a recording. Credit recordings in `assets/CREDITS.md`.
+- Route sounds in one room through a shared `Mix.group`. Compare a dry close sound with a
+  softer, darker version carrying more of the room. A distant source should still have a
+  recognizable attack. Keep a centered voice clear on a small speaker.
+- Balance speech first, then music, then effects. Check the busiest line and the quietest.
+  If a word is lost, try moving an accent, thinning the arrangement or ducking music with
+  `Futz.underDialogue`. Raising the master also raises the masker.
 
 ## Voices
+
+Cast a role once with `Speech.Voice` and `Film.provide`. Use a line's returned range for its
+picture and let captions follow the spoken words. Try two readings of a short line with a
+difficult name and a pause before committing to a full take. See `references/tools.md` for setup.
 
 | Model | Use for |
 |---|---|
@@ -74,8 +67,6 @@ Sound does not need to mirror every visible move, nor does every sound need an o
 
 ## Music on the grid & audio-reactive views
 
-- Seconds/beat = `60 / BPM` (a whole number of frames at 30 fps: 60, 72, 75, 90, 100, 120, 150, 180). Wait
-  in beats (`Tempo.beats`, `Tempo.next("beat")`) and align supplied tracks with `from`.
 - Audio-reactive visuals (`Mix.listen` → `Mix.Listening` prop → `Cut.level`, `Cut.spectrum`,
   `Cut.waveform`, `Cut.onset`):
   - Listen to the narrowest source (voice for mouth, `{ hz: { from: 30, to: 150 } }` for kick).
@@ -83,6 +74,11 @@ Sound does not need to mirror every visible move, nor does every sound need an o
     `Video.since(now, on.from)`, in seconds) rather than raw thresholds for transient hits.
 
 ## Verifying audio without ears
+
+Use the delivery spec. A common web target is −14 LUFS, EBU R 128 broadcast −23 LUFS.
+Use the same loudness setting for measurement and render. Leave intentional quiet alone.
+If sparse clicks hit the limiter before reaching target, compare the peak and the body of
+each sound. A softer transient or longer body changes that balance. Recheck encoded peaks.
 
 - `corte timeline Film.ts`: sound/line ranges, overlaps, out-of-bounds sounds, `dialogueGaps`. An empty `sources` list can still have an echo. Measure the mix with `listen --range`.
 - `corte listen Film.ts [--loudness -14]`: loudness, true peak, each playback against the rest (other voices included), Whisper ✓/✗.

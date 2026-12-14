@@ -6,7 +6,7 @@ import { BunServices } from "@effect/platform-bun"
 // the API is in `corte docs`, read from the TSDoc. A feature documents itself there, so the skill
 // only grows when the way a film is written changes: past this, something it holds belongs in a
 // TSDoc or in one of the references an agent opens when it needs it.
-const most = 20_000
+const most = 8000
 
 it.effect("keeps the corte skill, which an agent reads whole, under its budget", () =>
   Effect.gen(function* () {

@@ -51,3 +51,18 @@ What's held fixed: the model, the prompt, the brief and its sounds, and each too
 version with its docs at a pinned commit (see `setup.sh`). What's measured: whether the film passes,
 renders, tokens, tool uses and time, and for a revision, the lines it changed, the lines with a
 number in them, and anything that passed before and fails after.
+
+## Comparing two versions of the corte skill
+
+Pack each build from `packages/corte/dist`. Install the tarballs and their skills in fresh
+projects with neutral names. Keep the same renderer, assets, model, tool permissions and prompt
+on both sides. Include both a shot that needs a specialist guide and one that can skip it.
+Save the first type check, final render checks and which references the agent actually opened.
+
+Count usage across the whole session, through verification. Tool replies, including documentation
+and rendered frames, enter the model as input on subsequent requests. Count each model response
+once by ID even if the transcript splits it into several records. For providers with separate
+counters for uncached input, cache writes, cache reads and output, sum those four for `tokens`.
+If the input counter already includes cached tokens, count them only once. Keep the breakdown
+beside the score so repeated reads can be distinguished from new input. Report missing usage as
+unknown. File size and the number of lookups alone cannot measure the cost of a session.

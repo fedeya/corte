@@ -22,6 +22,7 @@ const reference: Docs.Reference = {
               doc: "What a thing is made of.\n\nWithout one, it's matte.",
               inside: "material",
             },
+            { name: "Sky", kind: "type", signature: "type Sky = Gradient | Panorama", doc: "", inside: "sky" },
             { name: "H", kind: "type", signature: "export type H = Spatial.Helper", doc: "", inside: "h" },
           ],
         },
@@ -40,6 +41,10 @@ const reference: Docs.Reference = {
     },
   ],
   types: {
+    sky: [
+      { name: "kind", signature: 'kind: "gradient" | "panorama"', doc: "" },
+      { name: "strength", signature: "strength?: number", when: 'kind = "panorama"', doc: "The brightness." },
+    ],
     material: [
       { name: "roughness", signature: "roughness?: number", doc: "How rough its surface is, from 0 to 1." },
       {
@@ -56,8 +61,8 @@ const reference: Docs.Reference = {
 }
 
 // The Markdown a name shows, the item it finds, or the error it gets.
-const shown = (name: string | undefined) =>
-  Docs.markdown(Result.getOrThrow(Docs.find(reference, name)), reference.corte)
+const shown = (name: string | undefined, full = false) =>
+  Docs.markdown(Docs.answer(Result.getOrThrow(Docs.find(reference, name)), full), reference.corte)
 const found = (name: string) => Result.getOrThrow(Docs.find(reference, name))
 const item = (name: string) => {
   const result = found(name)
@@ -81,11 +86,50 @@ describe("corte docs", () => {
     const text = shown("Foley")
     expect(text).toContain('import { Foley } from "corte-video/kit"')
     expect(text).toContain("## effects")
-    expect(text).toContain("- **whoosh**: Air moving past.")
+    expect(text).toContain("whoosh")
+    expect(text).not.toContain("Air moving past.")
+    expect(shown("Foley", true)).toContain("- **whoosh**: Air moving past.")
+  })
+
+  it("summarizes a large catalog without hiding its descriptions from search or --full", () => {
+    const entries = Array.from({ length: 100 }, (_, index) => ({
+      name: `Face${index}`,
+      kind: "function" as const,
+      signature: `function Face${index}()`,
+      doc: index === 42 ? "A condensed face." : "An upright face.",
+    }))
+    const module: Docs.Module = {
+      name: "Fonts",
+      group: "authoring",
+      summary: "Fonts.",
+      categories: [{ name: "families", entries }],
+    }
+    const catalog: Docs.Found = { _tag: "Module", module }
+    const brief = Docs.markdown(Docs.answer(catalog, false), reference.corte)
+    expect(brief).toContain("100 names")
+    expect(brief).toContain("corte docs Fonts --full")
+    expect(brief).not.toContain("Face42")
+    expect(Docs.markdown(Docs.answer(catalog, true), reference.corte)).toContain("**Face42**: A condensed face.")
+    expect(Docs.search({ ...reference, modules: [module] }, "condensed")[0]?.name).toBe("Fonts.Face42")
+  })
+
+  it("keeps an item's own docs and indexes children until asked to expand them", () => {
+    const text = shown("Space.Material")
+    expect(text).toContain("Without one, it's matte.")
+    expect(text).toContain("roughness, coat")
+    expect(text).toContain("corte docs Space.Material --full")
+    expect(text).not.toContain("A clear coat")
+    expect(shown("Space.Material.coat")).toContain("As lacquer on a car.")
+    const compact = Docs.answer(found("Space.Material"), false)
+    expect(compact.kind === "item" && compact.inside).toEqual([{ name: "roughness" }, { name: "coat" }])
+    expect(Docs.answer(found("Space.Material"), true)).toMatchObject({
+      kind: "item",
+      inside: [{ path: "Space.Material.roughness" }, { path: "Space.Material.coat" }],
+    })
   })
 
   it("shows an export whole, and what goes inside it by its first paragraph, pointing at the rest", () => {
-    const text = shown("Space.Material")
+    const text = shown("Space.Material", true)
     expect(text).toContain("Without one, it's matte.")
     expect(text).toContain("### roughness")
     expect(text).toContain("A clear coat over it.")
@@ -100,6 +144,17 @@ describe("corte docs", () => {
     expect(coat.doc).toBe("A clear coat over it.\n\nAs lacquer on a car.")
     expect(coat.inside.map((member) => member.name)).toEqual(["roughness"])
     expect(item("Space.H.box.material").doc).toBe("What it's made of.")
+  })
+
+  it("keeps variant restrictions in the index, the expanded list and the field itself", () => {
+    for (const text of [shown("Space.Sky"), shown("Space.Sky", true), shown("Space.Sky.strength")]) {
+      expect(text).toContain('strength (`kind = "panorama"`)')
+    }
+    expect(Docs.answer(found("Space.Sky.strength"), false)).toMatchObject({ when: 'kind = "panorama"' })
+  })
+
+  it("suggests a missing intermediate step without accepting an invalid path", () => {
+    expect(unknown("Space.H.material").next).toBe("corte docs Space.H.box.material")
   })
 
   it("points a member at the export that defines what's inside it", () => {
