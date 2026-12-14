@@ -407,7 +407,15 @@ const program = Effect.gen(function* () {
   const undocumented = new Set<string>()
   const checkedMembers = new Set<string>()
   // Types as the reference writes them: the ones corte exports by their public names, `Moment.Span`.
-  const written = (type: ts.Type, at: ts.Node) => show(type, at, 1)
+  // A type too long to read on a line, a tree of every node a scene holds, is written by its alias,
+  // as TypeScript shortens it: what goes inside it is listed under it anyway.
+  const readable = 300
+  const written = (type: ts.Type, at: ts.Node) => {
+    const shown = show(type, at, 1)
+    if (shown.length <= readable) return shown
+    const aliased = checker.typeToString(type, at, ts.TypeFormatFlags.UseAliasDefinedOutsideCurrentScope)
+    return aliased.length <= readable ? aliased : `${aliased.slice(0, readable)}…`
+  }
   const memberSignature = (property: ts.Symbol, type: ts.Type, owner: ReadonlyArray<ts.Type>, at: ts.Node) => {
     const value = checker.getNonNullableType(type)
     // A builder's method gives back the builder: its return says nothing a reader needs.
@@ -858,7 +866,15 @@ const program = Effect.gen(function* () {
 
   const docsOutput = path.join(root, "packages/cli/generated", Docs.fileName)
   yield* fs.makeDirectory(path.dirname(docsOutput), { recursive: true })
-  yield* fs.writeFileString(docsOutput, `${yield* Schema.encodeEffect(Docs.ReferenceJson)(docs)}\n`)
+  const docsText = `${yield* Schema.encodeEffect(Docs.ReferenceJson)(docs)}\n`
+  yield* fs.writeFileString(docsOutput, docsText)
+  // Every install ships it: a type written out whole where its name would do once made it 93 MB.
+  const mostBytes = 8_000_000
+  if (docsText.length > mostBytes) {
+    problems.push(
+      `${path.relative(root, docsOutput)}  is ${docsText.length} bytes, over ${mostBytes}: a member's signature is likely a type written out whole`,
+    )
+  }
   yield* Console.log(
     `corte docs: ${Object.keys(types).length} kinds of inside, ${undocumented.size} members without TSDoc`,
   )
