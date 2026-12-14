@@ -1,4 +1,5 @@
 import * as M from "./math.ts"
+import * as Detail from "./detail.ts"
 import * as Groups from "./groups.ts"
 import * as V from "@corte/runtime/Vector"
 import * as Result from "effect/Result"
@@ -43,15 +44,27 @@ const problem = (name: string, issue: string) =>
 // Only a surface-relative pass needs to visit copies before drawing. Use the same
 // group, copy and target transforms as the draw, in the same order for each variant.
 type Visit = (matrix: M.Affine, paint: Groups.Modulation) => void
-export type Path = (visit: Visit) => void
+// When counting detail for a view, traverse only the levels it chose on the way here.
+export type Path = (visit: Visit, view?: M.View) => void
 export const root: Path = (visit) => visit(M.identity, Groups.unchanged)
 export const under =
-  (parent: Path, group: Group, variant?: string): Path =>
-  (visit) =>
-    parent((matrix, paint) =>
-      Groups.visitGroup(group, matrix, paint, (next, tint, name) => {
-        if (variant === name) visit(next, tint)
-      }),
+  (parent: Path, group: Group, variant?: string, level?: number): Path =>
+  (visit, view) =>
+    parent(
+      (matrix, paint) =>
+        Groups.visitGroup(group, matrix, paint, (next, tint, name) => {
+          if (variant !== name) return
+          if (
+            view &&
+            level !== undefined &&
+            "levels" in group &&
+            Detail.levelAt(group.levels, Detail.pictureHeight(next, view)) !== level
+          ) {
+            return
+          }
+          visit(next, tint)
+        }),
+      view,
     )
 
 // Compare n·x = d, independent of the origin chosen along the plane or which

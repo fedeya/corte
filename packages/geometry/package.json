@@ -9,7 +9,8 @@
     "./Path": "./src/path.ts",
     "./Points": "./src/points.ts",
     "./Space": "./src/space.ts",
-    "./internal/build": "./src/internal/build.ts"
+    "./internal/build": "./src/internal/build.ts",
+    "./internal/curve": "./src/internal/curve.ts"
   },
   "dependencies": {
     "@corte/core": "workspace:*",

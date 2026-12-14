@@ -34,6 +34,10 @@ pub(crate) struct World {
     /// what they wrote.
     #[serde(default)]
     pub(crate) computes: Vec<ComputeCall>,
+    /// Simulations read at the exposure's moment, before its computes: each writes the columns of
+    /// its state that the computes, clouds and shaders read.
+    #[serde(default)]
+    pub(crate) simulations: Vec<SimulationCall>,
     /// Clouds whose points are packed on the GPU from columns, after the computes.
     #[serde(default)]
     pub(crate) packs: Vec<PointPack>,
@@ -95,6 +99,31 @@ pub(crate) struct ComputeCall {
     pub(crate) count: u32,
     pub(crate) attributes: Vec<u32>,
     pub(crate) outputs: Vec<u32>,
+    pub(crate) bounds: Vec<Vec<f32>>,
+}
+
+/// A simulation read at a moment: its program, its run's identity (`key`, everything but the
+/// moment, which with the program's source names the run across the process), how many elements,
+/// its steps a second and its last step, the step at or before the moment and how far toward the
+/// next (0 at a step). `params` names the column holding its table of parameters, a row of
+/// vec4s a step, and `attributes` the columns of its attributes: both are read once, when the
+/// process first meets the run. `outputs` names, for each field of its state, the column it's
+/// copied into, or -1 where no one reads it, and `bounds` the field's lowest then highest values,
+/// or nothing.
+#[derive(Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[serde(deny_unknown_fields)]
+pub(crate) struct SimulationCall {
+    pub(crate) key: String,
+    pub(crate) program: u32,
+    pub(crate) count: u32,
+    pub(crate) rate: u32,
+    pub(crate) steps: u32,
+    pub(crate) step: u32,
+    pub(crate) toward: f32,
+    pub(crate) params: u32,
+    pub(crate) attributes: Vec<u32>,
+    pub(crate) outputs: Vec<i32>,
     pub(crate) bounds: Vec<Vec<f32>>,
 }
 
@@ -322,6 +351,9 @@ pub(crate) struct CameraPass {
     pub(crate) projection: Vec3,
     pub(crate) clip: [f32; 4],
     pub(crate) mirrored: bool,
+    /// Its bit in an instance's `views`: the rows of a level of detail it didn't choose carry
+    /// others, and it leaves them out.
+    pub(crate) views: u32,
     pub(crate) exclude: Vec<u32>,
     pub(crate) readers: Vec<u32>,
     pub(crate) outputs: Vec<PassOutput>,

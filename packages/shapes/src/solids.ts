@@ -1,10 +1,11 @@
 import * as Schema from "effect/Schema"
 import { Resolution, maxVertices } from "./grid.ts"
+import { ClosedCurve, Curve, OpenCurve, ringsOf, Vector } from "./spline.ts"
 
 // The frame validator and the mesh constructors must count the same subdivisions.
 export const subdivisions = { bevel: 4, round: 32, rings: 16 } as const
 
-export const Vector = Schema.Tuple([Schema.Finite, Schema.Finite, Schema.Finite])
+export { Vector }
 export const Positive = Schema.Finite.check(Schema.isGreaterThan(0))
 export const NonNegative = Schema.Finite.check(Schema.isGreaterThanOrEqualTo(0))
 export const Wall = Schema.Struct({
@@ -23,11 +24,22 @@ const pathFields = {
   points: Schema.Array(Vector).check(Schema.isMinLength(2)),
   up: Schema.optionalKey(Vector),
   repeat: Schema.optionalKey(Pair),
+  curve: Schema.optionalKey(Schema.Never),
 }
 const loop = { closed: Schema.Literal(true), caps: Schema.optionalKey(Schema.Never) }
 const open = { closed: Schema.optionalKey(Schema.Literal(false)), caps: Schema.optionalKey(Schema.Boolean) }
 const tube = { ...pathFields, radius: Schema.optionalKey(NonNegative), segments: Schema.optionalKey(Segments) }
 const sweep = { ...pathFields, shape: Polygon, scale: Schema.optionalKey(NonNegative) }
+// Along a curve, the curve says where it goes, whether it comes round and where its top is.
+const curved = {
+  points: Schema.optionalKey(Schema.Never),
+  up: Schema.optionalKey(Schema.Never),
+  closed: Schema.optionalKey(Schema.Never),
+}
+const aroundCurve = { ...curved, curve: ClosedCurve, caps: Schema.optionalKey(Schema.Never) }
+const alongCurve = { ...curved, curve: OpenCurve, caps: Schema.optionalKey(Schema.Boolean) }
+// A curve that may be either: capped if it's open.
+const onCurve = { ...curved, curve: Curve, caps: Schema.optionalKey(Schema.Never) }
 const loft = {
   wall,
   sections: Schema.Array(Schema.Array(Vector).check(Schema.isMinLength(3))).check(Schema.isMinLength(2)),
@@ -68,8 +80,14 @@ const Solid = Schema.Union([
   Schema.Struct({ kind: Schema.Literal("extrude"), wall, shape: Polygon, depth: Schema.optionalKey(Positive) }),
   Schema.Struct({ kind: Schema.Literal("tube"), ...tube, ...loop }),
   Schema.Struct({ kind: Schema.Literal("tube"), ...tube, ...open }),
+  Schema.Struct({ kind: Schema.Literal("tube"), ...tube, ...aroundCurve }),
+  Schema.Struct({ kind: Schema.Literal("tube"), ...tube, ...alongCurve }),
+  Schema.Struct({ kind: Schema.Literal("tube"), ...tube, ...onCurve }),
   Schema.Struct({ kind: Schema.Literal("sweep"), ...sweep, ...loop }),
   Schema.Struct({ kind: Schema.Literal("sweep"), ...sweep, ...open }),
+  Schema.Struct({ kind: Schema.Literal("sweep"), ...sweep, ...aroundCurve }),
+  Schema.Struct({ kind: Schema.Literal("sweep"), ...sweep, ...alongCurve }),
+  Schema.Struct({ kind: Schema.Literal("sweep"), ...sweep, ...onCurve }),
   Schema.Struct({ kind: Schema.Literal("loft"), ...loft, ...loop }),
   Schema.Struct({ kind: Schema.Literal("loft"), ...loft, ...open }),
   Schema.Struct({
@@ -82,6 +100,8 @@ const Solid = Schema.Union([
 ])
 
 // Bound the tessellation a small frame description can request, as for a plane grid.
+const stations = (path: { readonly points: ReadonlyArray<unknown> } | { readonly curve: Curve }) =>
+  "curve" in path ? ringsOf(path.curve).points.length + 1 : path.points.length
 const vertices = (shape: typeof Solid.Type) => {
   switch (shape.kind) {
     case "box":
@@ -93,9 +113,9 @@ const vertices = (shape: typeof Solid.Type) => {
     case "lathe":
       return ((shape.segments ?? subdivisions.round) + 1) * shape.profile.length
     case "tube":
-      return ((shape.segments ?? subdivisions.round) + 1) * (shape.points.length + 2)
+      return ((shape.segments ?? subdivisions.round) + 1) * (stations(shape) + 2)
     case "sweep":
-      return (2 * shape.shape.length + 1) * (shape.points.length + 2)
+      return (2 * shape.shape.length + 1) * (stations(shape) + 2)
     case "loft":
       return ((shape.sections[0]?.length ?? 0) + 1) * (shape.sections.length + 1) + 2 * (shape.sections[0]?.length ?? 0)
     case "extrude":

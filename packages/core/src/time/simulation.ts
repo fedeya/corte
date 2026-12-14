@@ -205,9 +205,11 @@ const run = <E, R>(
  * toward the next, from 0 up to 1. Its start shows on the frame it falls in, as a shot's does, and
  * before it is the start; past its last step, the last.
  */
-const position = (simulation: Simulation, now: Now) => {
+export const position = (simulation: Pick<Simulation, "start" | "rate" | "steps">, now: Now) => {
   const along = Math.min(Math.max(since(now, simulation.start) * simulation.rate, 0), simulation.steps)
-  const step = Math.min(Math.floor(along), Math.max(simulation.steps - 1, 0))
+  // At the endpoint read the last state directly. A custom interpolator may hold
+  // the earlier state all the way up to the next step.
+  const step = Math.floor(along)
   return { step, toward: along - step }
 }
 

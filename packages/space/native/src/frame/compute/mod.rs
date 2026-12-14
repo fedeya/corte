@@ -50,6 +50,7 @@ impl Pack {
 enum Counted {
     Program { name: String, outputs: Vec<String>, count: u32 },
     Cloud { label: String, count: u32 },
+    Simulation { name: String, fields: Vec<String>, count: u32, step: u32, rate: u32 },
 }
 
 struct Check {
@@ -64,6 +65,11 @@ pub(crate) struct Checks(Vec<Check>);
 impl Checks {
     pub(crate) fn is_empty(&self) -> bool {
         self.0.is_empty()
+    }
+
+    /// Counts a simulation's read wrote: two a field, values that aren't finite and values outside its bounds.
+    pub(crate) fn simulation(&mut self, buffer: wgpu::Buffer, name: String, fields: Vec<String>, count: u32, step: u32, rate: u32) {
+        self.0.push(Check { buffer, counted: Counted::Simulation { name, fields, count, step, rate } });
     }
 
     /// Reads every count back after the frame's work, and fails with the first that isn't zero.
@@ -110,6 +116,17 @@ impl Counted {
                     Some(format!("{name}: {wrong} of {count} elements wrote a {output} that isn't a finite number (NaN or infinity). Keep every component finite: guard divisions, square roots and logarithms"))
                 } else if outside > 0 {
                     Some(format!("{name}: {outside} of {count} elements wrote a {output} outside the bounds the program declares for it. Widen outputs.{output}.bounds, or keep the values inside them: Space culls, sorts and fits shadows by them"))
+                } else {
+                    None
+                }
+            }),
+            Counted::Simulation { name, fields, count, step, rate } => fields.iter().enumerate().find_map(|(j, field)| {
+                let (wrong, outside) = (counts[2 * j], counts[2 * j + 1]);
+                let seconds = f64::from(*step) / f64::from(*rate);
+                if wrong > 0 {
+                    Some(format!("{name}: {wrong} of {count} elements hold a {field} that isn't a finite number (NaN or infinity) at step {step}, {seconds} s into the simulation. Keep every component finite: guard divisions, square roots and logarithms, and shorten the step with a higher rate if the state blows up"))
+                } else if outside > 0 {
+                    Some(format!("{name}: {outside} of {count} elements hold a {field} outside the bounds the simulation declares for it at step {step}, {seconds} s into the simulation. Widen state.{field}.bounds, or keep the values inside them: Space culls, sorts and fits shadows by them"))
                 } else {
                     None
                 }
