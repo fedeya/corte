@@ -1,6 +1,7 @@
-// A six-second exhibition bout. Render with --input '{"opponent":"hyperframes"}' for the second bill.
-import { Film, Scene, Sound, Video } from "corte-video"
-import { Foley } from "corte-video/kit"
+// Install the local announcer with `corte install speech kokoro`.
+// Render or export captions with --input '{"opponent":"hyperframes"}' for the second bill.
+import { Film, GoogleFonts, Scene, Sound, Speech, Video } from "corte-video"
+import { Foley, Futz } from "corte-video/kit"
 import { Effect, Schema } from "effect"
 
 const h = Video.tags
@@ -154,13 +155,6 @@ const rival = (frames: boolean, blink: boolean) =>
     place(frames ? 12 : -12, 0).children(face(blink)),
   )
 
-// Each exchange uses one clock for the wind-up, the two-frame hold, the recoil and the sound.
-const beats = [
-  { at: 30, side: 1 },
-  { at: 56, side: -1 },
-  { at: 83, side: -1 },
-  { at: 109, side: 0 },
-]
 const ramp = (t: number, a: number, b: number) => {
   const x = Math.min(1, Math.max(0, (t - a) / (b - a)))
   return x * x * (3 - 2 * x)
@@ -221,35 +215,6 @@ const flash = (age: number, side: number) => {
   )
 }
 const bolt = shape("M11 -83 L-39 7 L-8 4 L-21 82 L39 -12 L6 -8 L35 -83Z", gold, 6)
-const props = Schema.Struct({ opponent: Schema.optional(Schema.Literals(["remotion", "hyperframes"])) })
-const Bout = Video.view({
-  name: "Ringside",
-  props,
-  reads: { time: Video.Time },
-  view: ({ reads, props }) => {
-    const f = Math.round(reads.time.age * 24)
-    const frames = props.opponent === "hyperframes"
-    const beat = beats.find((b) => f >= b.at - 12 && f < b.at + 14)
-    const age = f - (beat?.at ?? -30)
-    const side = beat?.side ?? 0
-    const zoom = (1 - ramp(age, 2, 14)) * ramp(age, -6, 0) * (side === 0 ? 0.14 : 0.07)
-    const shake = age >= 0 ? Math.sin(age * 2.2) * 6 * (1 - ramp(age, 0, 6)) : 0
-    return h.group
-      .style({ transform: { origin: { x: 720, y: 265 }, scale: 1 + zoom, rotation: shake * 0.12 } })
-      .children(
-        ring,
-        ...repeat(8, (i) =>
-          place(120 + i * 170, 107 + ((i * 23) % 71), 0, 0.28 + 0.26 * Math.cos((f * Math.PI) / 24 + i * 5)).children(
-            star,
-          ),
-        ),
-        f < 22 || f > 124 ? place(720, 255, 0, 1 - ramp(f, 15, 22) + ramp(f, 124, 131)).children(bolt) : null,
-        boxer(f, 1, frames, age, side),
-        boxer(f, -1, frames, age, side),
-        age >= 0 && age < 10 ? flash(age, side) : null,
-      )
-  },
-})
 const bell = Sound.synth("Ringside bell", {
   length: "900 millis",
   render: (t) =>
@@ -262,19 +227,248 @@ const bell = Sound.synth("Ringside bell", {
 const swish = Foley.whoosh({ length: "250 millis" })
 const jab = Foley.impact({ rate: 1.6 })
 const bump = Foley.impact({ rate: 0.9 })
-export default Film.entry(
-  Film.make({
-    props,
-    video: { width: 1440, height: 560, fps: 24 },
-    timeline: (cast) =>
-      Effect.gen(function* () {
-        yield* Sound.play(bell, { gain: 0.48 })
-        for (const { at, side } of beats) {
-          yield* Sound.play(swish, { offset: `${(at - 5) / 24} seconds`, gain: 0.37 })
-          yield* Sound.play(side === 0 ? bump : jab, { offset: `${at / 24} seconds` })
-        }
-        yield* Sound.play(bell, { offset: "5 seconds", gain: 0.48 })
-        yield* Film.shot(Bout, Effect.as(Effect.sleep("6 seconds"), cast))
-      }),
-  }),
-)
+
+// The announcer sets the length of each round. The drawings use the same three beats in each
+// film: pose the problem, demonstrate the edit and show where the other workflow fits.
+const scripts = {
+  remotion: [
+    ["corte or Remotion? Watch the clock."],
+    ["Two shots, sixty frames each.", "In corte, a twelve-frame fade keeps all 120."],
+    ["Remotion’s Transition Series overlaps the shots.", "You get 108 frames. Need 120? Add twelve."],
+    ["Building a React editor?", "Remotion Player previews each keystroke."],
+    ["corte for fixed timing.", "Remotion for live previews."],
+  ],
+  hyperframes: [
+    ["corte or HyperFrames? The voice-over changed."],
+    ["One extra second of speech.", "In corte, the next cut can follow it automatically."],
+    ["Want to shape the fade yourself?", "Drag the volume curve in HyperFrames Studio."],
+    ["New take? Those points may need moving.", "In corte, my voice can turn the music down."],
+    ["corte for voice-driven edits.", "HyperFrames for visual control."],
+  ],
+}
+// A plucked bass and offbeat chords. The dialogue compressor ducks the actual accompaniment.
+const band = Sound.synth("Ringside trio", {
+  length: "4 seconds",
+  role: "music",
+  render: (age) => {
+    const step = Math.floor(age * 4)
+    const local = age - step / 4
+    const notes = step % 2 === 0 ? [87, 131, 110, 147, 98, 146, 131, 98] : [349, 440, 523]
+    const play = (hz: number) => Math.sin(2 * Math.PI * hz * local)
+    const pulse = step % 2 === 0 ? play(notes[step / 2] ?? 87) : notes.reduce((sum, note) => sum + play(note), 0) * 0.24
+    return pulse * Math.min(1, local * 150, (0.25 - local) * 70) * Math.exp(-local * 12)
+  },
+})
+const props = Schema.Struct({ opponent: Schema.optional(Schema.Literals(["remotion", "hyperframes"])) })
+class Announcer extends Speech.Voice<Announcer>()("Ringside/Announcer") {}
+const display = GoogleFonts.Limelight()
+const bold = GoogleFonts.Barlow_Condensed({ weight: 700 })
+const label = (text: string, x: number, y: number, fontSize: number, fill = ivory, font = bold) =>
+  h.label.geometry({ at: { x, y }, anchor: "center" }).style({ font, fontSize, fill }).children(text)
+const block = (x: number, y: number, width: number, height: number, fill: string, radius = 8) =>
+  h.rect.geometry({ at: { x, y }, width, height }).style({ fill, radius })
+
+// Twelve of 120 frames are blended in both films. Only the overlapping sequences move the end.
+const dissolve = (overlap: boolean, t: number) => {
+  const shift = overlap ? 72 * t : 0
+  const end = 1080 - shift
+  const mid = overlap ? 720 - shift / 2 : 720
+  return h.group(
+    block(360, 219, 720, 92, "#393748"),
+    block(360, 219, 360, 92, red.dark),
+    block(720 - shift, 219, 360, 92, blue.dark),
+    label("60", 526, 263, 60),
+    label("60", end - 166, 263, 60),
+    block(mid - 36, 219, 72, 92, gold).style({ opacity: t }),
+    line(`M${mid} 205 v120`, 5, ivory),
+    line(`M360 333 H${end} v-12`, 4, ivory),
+    label(
+      overlap
+        ? t === 1
+          ? "108 frames  ·  12 shorter"
+          : `${Math.round(120 - shift / 6)} frames`
+        : "Fixed cut  ·  120 frames",
+      720,
+      383,
+      58,
+      gold,
+    ),
+  )
+}
+
+const narration = (t: number) => {
+  const cut = 735 + 180 * t
+  return h.group(
+    block(328, 212, cut - 328, 109, red.dark),
+    block(cut, 212, 1112 - cut, 109, "#355c6a"),
+    ...repeat(44, (i) =>
+      place(350 + i * 8, 266).children(
+        oval(0, 0, 2.5, 5 + 27 * Math.abs(Math.sin(i * 0.35) * Math.cos(i * 0.16)), ivory),
+      ),
+    ),
+    ...repeat(22, (i) =>
+      place(742 + i * 7.5, 266)
+        .style({ opacity: ramp(t, i / 24, (i + 2) / 24) })
+        .children(oval(0, 0, 2.5, 5 + 29 * Math.abs(Math.sin(i * 0.4)), gold)),
+    ),
+    label("Next shot", (cut + 1112) / 2, 264, 42),
+    line(`M${cut} 197 v139`, 6, gold),
+    label(`Next cut at ${(2 + t).toFixed(1)} seconds`, 720, 383, 57, gold),
+  )
+}
+const pointer = shape("M0 0 L4 55 L18 42 L29 63 L43 55 L31 35 L51 34Z", ivory, 4)
+const volume = (manual: boolean, t: number) => {
+  const x = manual ? 750 + 125 * t : 750
+  const y = manual ? 221 + 84 * t : 308
+  return h.group(
+    ...repeat(76, (i) =>
+      place(346 + 10 * i, 267).children(oval(0, 0, 3, 9 + 46 * Math.abs(Math.cos(i) * Math.sin(i * 0.11)), "#425265")),
+    ),
+    line(
+      manual
+        ? `M344 216 H542 Q610 216 ${x} ${y} H1096`
+        : "M344 214 H491 Q523 214 537 294 Q540 308 574 308 H874 Q906 308 932 220 L1096 214",
+      7,
+      gold,
+    ),
+    manual
+      ? h.group(oval(542, 216, 11, 11, ivory, 3), oval(x, y, 13, 13, gold, 3), place(x, y).children(pointer))
+      : h.group(
+          block(526, 202, 397, 79, red.dark),
+          label("Dialogue", 724, 238, 51),
+          line(`M${344 + 752 * t} 193 v142`, 5, ivory),
+        ),
+    label(manual ? "Drag the volume curve" : "Speech lowers the music", 720, 382, 57, gold),
+  )
+}
+const player = (t: number) => {
+  const name = "Luna".slice(0, Math.floor(t * 4.99))
+  return h.group(
+    block(318, 221, 254, 88, ivory),
+    label(name + "|", 445, 262, 56, ink),
+    shape("M596 254 H638 V232 L675 265 L638 298 V276 H596Z", gold),
+    block(702, 201, 419, 127, blue.dark),
+    label(name ? `Hi, ${name}!` : "Hi!", 912, 262, 58, ivory, display),
+    label("Live preview in React", 720, 382, 57, gold),
+  )
+}
+const results = (frames: boolean) =>
+  h.group(
+    label("Choose your corner", 720, 116, 64, gold, display),
+    line("M720 195 V372", 3, "#a29680"),
+    label("corte", 505, 225, 59, red.shine, display),
+    label(frames ? "Voice-driven" : "Fixed", 505, 307, 53),
+    label(frames ? "edits" : "timing", 505, 364, 53),
+    label(frames ? "HyperFrames" : "Remotion", 937, 227, 59, frames ? green.shine : blue.shine),
+    label(frames ? "Visual" : "Live React", 937, 307, 53),
+    label(frames ? "keyframes" : "previews", 937, 364, 53),
+  )
+const score = (frames: boolean, round: number, age: number, progress: number) => {
+  const t = ramp(progress, 0.24, 0.65)
+  const panel = (engine: string, title: string, demo: Video.Content) =>
+    h.group(
+      label(
+        `0${round}    /    ${engine}`,
+        720,
+        88,
+        47,
+        engine === "corte" ? red.shine : frames ? green.shine : blue.shine,
+      ),
+      label(title, 720, 153, 59, ivory, display),
+      demo,
+    )
+  const diagram = () => {
+    if (round === 4) return results(frames)
+    if (frames) {
+      if (round === 1) return panel("corte", "A longer voice-over", narration(t))
+      if (round === 2) return panel("HyperFrames Studio", "Shape a music fade", volume(true, t))
+      return panel("corte", "Mix a whole series", volume(false, ramp(progress, 0.15, 0.9)))
+    }
+    if (round === 1) return panel("corte", "A 12-frame fade", dissolve(false, t))
+    if (round === 2) {
+      return panel("Remotion TransitionSeries", "12 frames overlap", dissolve(true, ramp(progress, 0.2, 0.47)))
+    }
+    return panel("Remotion Player", "Edit a title live", player(t))
+  }
+  return h
+    .group(
+      block(264, 30, 912, 424, ink, 24),
+      block(274, 40, 892, 404, "#182434", 16).style({ stroke: pen(3, "#ebd6a2") }),
+      diagram(),
+    )
+    .style({ transform: { origin: { x: 720, y: 240 }, scale: 0.95 + 0.05 * ramp(age, 0, 5) } })
+}
+const contact = 12
+const Bout = Video.view({
+  name: "Ringside",
+  props: Schema.Struct({ frames: Schema.Boolean, round: Schema.Int }),
+  reads: { time: Video.Time },
+  view: ({ reads: { time }, props: { frames, round } }) => {
+    const f = Math.round(time.age * 24)
+    const age = f - contact
+    const side = round === 0 || round === 4 ? 0 : round === 1 || (round === 3 && frames) ? 1 : -1
+    const zoom = (1 - ramp(age, 2, 12)) * ramp(age, -6, 0) * 0.1
+    const reveal = round === 0 ? 0 : ramp(age, 3, 10) * ramp(time.remaining, 0, 0.24)
+    const progress = time.age / (time.age + time.remaining)
+    return h.group(
+      h.group
+        .style({ transform: { origin: { x: 720, y: 265 }, scale: 1 + zoom } })
+        .children(
+          ring,
+          ...repeat(8, (i) =>
+            place(120 + i * 170, 107 + ((i * 23) % 71), 0, 0.28 + 0.26 * Math.cos((f * Math.PI) / 24 + i * 5)).children(
+              star,
+            ),
+          ),
+          ...[1, -1].map((corner) =>
+            h.group
+              .style({
+                transform: { origin: { x: 720 - 295 * corner, y: 420 }, scale: 1 - 0.49 * reveal },
+                translate: { x: -292 * corner * reveal, y: 0 },
+              })
+              .children(boxer(f, corner, frames, age, side)),
+          ),
+          age >= 0 && age < 10 ? flash(age, side) : null,
+        ),
+      round === 0
+        ? h.group(
+            age < 0 || age > 12 ? place(720, 255, 0, 1 - ramp(age, -6, 0) + ramp(age, 12, 18)).children(bolt) : null,
+            label(frames ? "corte vs HyperFrames" : "corte vs Remotion", 720, 60, 53, ivory, display),
+          )
+        : reveal > 0
+          ? score(frames, round, age - 3, progress).style({ opacity: reveal })
+          : null,
+    )
+  },
+})
+export default Film.make({
+  props,
+  video: { width: 1440, height: 560, fps: 24 },
+  timeline: ({ opponent = "remotion" }) =>
+    Effect.gen(function* () {
+      const frames = opponent === "hyperframes"
+      yield* Sound.loop(band, { gain: 0.095 })
+      for (const [round, lines] of scripts[opponent].entries()) {
+        yield* Film.shot(
+          Bout,
+          Effect.gen(function* () {
+            if (round === 0) yield* Sound.play(bell, { gain: 0.21 })
+            yield* Sound.play(swish, { offset: `${(contact - 5) / 24} seconds`, gain: 0.13 })
+            yield* Sound.play(round === 4 ? bump : jab, { offset: `${contact / 24} seconds`, gain: 0.27 })
+            yield* Effect.sleep(round === 0 ? "250 millis" : "625 millis")
+            for (const caption of lines) {
+              const spoken = caption
+                .replaceAll("corte", "Cortay")
+                .replaceAll("HyperFrames", "Hyper Frames")
+                .replaceAll("Remotion", "Re-motion")
+              yield* Announcer.say(spoken, { caption })
+            }
+            if (round === 4) yield* Sound.play(bell, { gain: 0.2 })
+            yield* Effect.sleep(round === 4 ? "1 second" : "300 millis")
+            return { frames, round }
+          }),
+          { key: `Round${round}` },
+        )
+      }
+    }).pipe(Futz.underDialogue({ threshold: -32, ratio: 5, release: "270 millis" })),
+}).pipe(Film.provide(Announcer.toLayer(Speech.model("kokoro", { voice: "bm_george", speed: 1.16 }))), Film.entry)

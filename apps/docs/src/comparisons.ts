@@ -172,8 +172,11 @@ export const comparison = (engine: Competitor) => {
       movie: `/compare/ringside-${engine}.mp4`,
       poster: `/compare/ringside-${engine}.jpg`,
       source: "/compare/Ringside.ts",
-      captions: "/compare/ringside.vtt",
-      description: `Clac spars with a ${engine === "remotion" ? "blue play button" : "stack of green frames"}. They touch gloves at the bell.`,
+      captions: `/compare/ringside-${engine}.vtt`,
+      description:
+        engine === "remotion"
+          ? "corte vs Remotion. Compare the length of a 12-frame fade and see how live title editing works in React."
+          : "corte vs HyperFrames. Compare voice-driven cuts, automatic music ducking and hand-edited volume curves.",
     },
     setup: setup + (engine === "hyperframes" ? " The HTML loads GSAP 3.13.0 from jsDelivr." : ""),
     rows: rows.map((row) => ({

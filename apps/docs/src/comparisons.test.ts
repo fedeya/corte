@@ -20,6 +20,10 @@ it.effect("keeps comparison excerpts and downloads in step with the films", () =
       for (const asset of [page.ringside.movie, page.ringside.poster, page.ringside.source, page.ringside.captions]) {
         expect(files).toContain(path.basename(asset))
       }
+      const captions = yield* source(path.basename(page.ringside.captions))
+      expect(captions).toMatch(/^WEBVTT/)
+      expect(captions).toContain(page.name)
+      expect(captions).toContain("corte")
       for (const demo of page.demos) {
         expect(unindent(yield* source(path.basename(demo.source)))).toContain(demo.code)
         expect(files).toContain(`${demo.id}.mp4`)

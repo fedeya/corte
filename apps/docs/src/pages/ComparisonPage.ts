@@ -60,6 +60,9 @@ const Fight = <M>(h: Html.H<M>, { ringside, corteVersion }: Comparison) =>
       h.strong.children("Ringside"),
       h.span.children(`Made with corte ${corteVersion}`),
       h.a.attrs({ href: ringside.movie, download: "Ringside.mp4" }).children("MP4"),
+      h.a
+        .attrs({ href: ringside.captions, download: "Ringside.vtt", "aria-label": "Download English captions" })
+        .children("CC"),
       h.a.attrs({ href: ringside.source, download: "Ringside.ts" }).children("Ringside.ts"),
     ),
   )
