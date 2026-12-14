@@ -74,7 +74,7 @@ const upstreamOf = (folder: string) => {
     case "space":
       return ["assets", "core", "geometry", "runtime"]
     case "rigging":
-      return ["core", "geometry"]
+      return ["core", "geometry", "runtime"]
     default:
       return ["core"]
   }

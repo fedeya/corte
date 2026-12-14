@@ -15,7 +15,7 @@ Use `Typography.Typewriter` for keystrokes or `Typography.Highlight` with timed 
 Move shared clusters between two `Text.layout` results with `Typography.Rearrange(h, { from, to, progress, fill })`.
 Use `Typography.ParticleMorph` with the same arguments to gather dots into a title or a `Path.Region`.
 Both return a group. Drive `progress` from 0 to 1 with `Animation.progress(h.reads.time, { start, end })`.
-Import recipes with `import { Foley, Futz, Look, Material, Typography } from "corte-video/kit"`. To change the recipe itself, see
+Import recipes with `import { Foley, Futz, Gesture, Look, Material, Typography } from "corte-video/kit"`. To change the recipe itself, see
 [the Kit sources](https://github.com/fedeya/corte/tree/main/packages/kit/src) and use
 `corte-video/Sound`, `corte-video/Mix` and the other public modules in your film.
 
@@ -428,7 +428,7 @@ written in words, and a view's arithmetic is in seconds: `now.age` since the sho
 For a flash, use `Video.within(now, { start: hit, length: "1 frame" })`. Frame counts use the
 view's own rate, including in `Video.at`. Avoid converting a count to seconds by hand.
 
-To plant a foot or guide a hand, use `Kinematics.reach({ root, lengths: [65, 65], target, bend: "left", jointAngle: { min: 5, max: 135 } })`. Give root and target in the same drawing space. Draw through the returned `joint` and `end`, or rotate pieces about their starting points with `rotations`. Place attachments at `end` and check `reached` for contact. The two links retain their lengths at every pose.
+To plant a foot or guide a hand, use `Kinematics.reach({ root, lengths: [65, 65], target, bend: "left", jointAngle: { min: 5, max: 135 } })`. Give root and target in the same drawing space. Draw through the returned `joint` and `end`, or rotate pieces about their starting points with `rotations`. Place attachments at `end` and check `reached` for contact, `miss` for how far it fell short. The two links retain their lengths at every pose.
 
 For a reusable character, prepare `Rig2D.make({ joints, chains, paths })` once. Give each joint an absolute `rest` point and every child a named `parent`. Each chain names three consecutive joints and a `bend` side. Each SVG path names its `chain` and a `blendWidth` in pixels around the middle joint. In the view, call `Rig2D.pose(rig, { root: { at }, targets: { arm: target } })`. Draw `posed.paths.sleeve` with `h.path.source`, place a glove at `posed.joints.wrist.at`, and read `posed.reached.arm` for contact.
 
@@ -739,6 +739,17 @@ export const Swirl = Video.view({
   slot. Model nodes take the same in `.nodes({ Lid: { ... } })`. Aim a camera at a part with
   `Space.placement([...parents, part])(point)` from the same placements, and read `anchors` in
   `corte frame` for where each anchor landed and which stop held it.
+- **Holding a tip on a moving part:** a fingertip on a key that goes down, a foot on a platform
+  that slides. Don't compute the key's tilted plane or offset the tip by hand. Take the surface
+  with `Space.surfacePoint([...parents, key], { in: [hand] })({ point, normal })`, from the
+  placements that draw the key, in the coordinates of the part the chain hangs from. Time the
+  touches with `Gesture.touch({ time, clearance: pad, hover, holds: [{ on: (pressure) => surface,
+  down, up }, ...] })` from `corte-video/kit`, which lands, holds while the key gives and comes
+  back, then lifts and crosses to the next hold, and turn each key by its `pressures`. Pose the
+  chain with `Kinematics.reach3D({ root, lengths, joints: [{ min, max, share }], bend, target:
+  tip.target })` and draw it inside the hand's group: `points` for a tube, `links` as placements
+  for parts on a link. Read `reached`, `miss`, `contact.gap` and `contact.slip` to check it holds;
+  a link never stretches, so a key out of reach shows up as a miss.
 - Materials: chrome `{ roughness: 0.15, metalness: 1 }`, glass `{ roughness: 0.05, transmission: 1, ior: 1.5, thickness: 0.4 }`,
   car paint `{ roughness: 0.5, metalness: 0.8, coat: {} }`, neon `{ emission: 4 }` with `bloom`,
   cel shading `{ toon: 3 }` with `outline`, clay `{ matte: true }` whatever else says it shines,

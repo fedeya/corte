@@ -1118,6 +1118,94 @@ A node of a model takes an `anchor`, a `slide` and a `hinge` among its node edit
 | `slide` | `{ axis, travel, min, max }`: a run from `position` along a direction of the parent's, in its units, held between the stops |
 | `hinge` | `{ axis, angle, min, max }`: a turn in degrees round a line of the parent's through the anchor, held between the stops |
 
+### Holding a tip on a moving part
+
+A fingertip on a key that is going down, a foot on a platform that slides, a gripper's jaw on a part that turns: something holds to a point of a part that moves, for part of a performance, then lets go. Say the point on the part, and corte works out where the tip goes and how the chain that holds it bends.
+
+- `Space.surfacePoint(placements)` places a point of a part's surface and the way the surface faces there, its normal, with the transforms the renderer draws the part with: anchors, slides and hinges included. With `{ in: placements }`, it gives them in another part's coordinates instead of the world's: the hand a finger hangs from. `Space.placement` takes the same `in`.
+- `Kinematics.reach3D` poses a chain of links of fixed lengths to put its tip on a point, or on a contact: a surface point with a `clearance`, how far the tip stays off it, a pad's radius for a fingertip. Its joints bend toward `bend`, a direction, within each joint's `min` and `max`, and share the bend by their `share`. It never stretches a link: a tip that can't get there stops as near as it can, and the pose says by how much it missed, as `miss`, split into `contact.gap` along the normal and `contact.slip` across the surface.
+- `Gesture.touch`, from `corte-video/kit`, says where a tip holds through a run of holds: it comes down onto each surface before its `down`, stays on it while it gives and while it comes back from `up`, and only then rises and crosses to the next. Its `pressures` say how far each surface has given, to turn the key by.
+
+Solve a chain in the coordinates of the part it hangs from and draw it inside that part's group, as a finger is drawn inside its hand. Move the hand and the finger goes with it; move the key and the fingertip follows the key:
+
+```ts
+import { Film, Kinematics, Space, Video } from "corte-video"
+import { Gesture } from "corte-video/kit"
+
+const g = Space.tags
+const skin = { color: "#bc8668", roughness: 0.6 }
+const keyboard: Space.Placement = { rotation: [6, -8, 0] }
+// A key hinged along its back edge, pressed by `pressure` from 0 to 1.
+const key = (note: number, pressure: number): Space.Placement => ({
+  position: [note * 0.22, 0.11, -0.73],
+  hinge: { axis: [1, 0, 0], angle: 3.6 * pressure, min: 0, max: 3.6 },
+})
+const top: Space.SurfacePoint = { point: [0, 0, 0.95], normal: [0, 1, 0] }
+
+const Playing = Video.view({
+  name: "Playing",
+  reads: { time: Video.Time },
+  view: (h) => {
+    const time = h.reads.time
+    // The wrist drifts to the right while the finger plays.
+    const hand: Space.Placement = { position: [0.1 + 0.1 * time.age, 0.47, 1.08], rotation: [-12, 0, 0] }
+    const tip = Gesture.touch({
+      time,
+      clearance: 0.077,
+      hover: 0.09,
+      holds: [
+        { on: (pressure) => Space.surfacePoint([keyboard, key(0, pressure)], { in: [hand] })(top), down: "0.4 seconds", up: "1 second" },
+        { on: (pressure) => Space.surfacePoint([keyboard, key(1, pressure)], { in: [hand] })(top), down: "1.5 seconds", up: "2 seconds" },
+      ],
+    })
+    const finger = Kinematics.reach3D({
+      root: [0, 0, -0.5],
+      lengths: [0.25, 0.16, 0.12],
+      joints: [{ min: 0, max: 105 }, { min: -8, max: 85, share: 0.67 }],
+      bend: [0, 1, 0.45],
+      target: tip.target,
+    })
+    return h.space(
+      g.world
+        .camera({ position: [2.4, 1.4, 1.6], target: [0.3, 0.2, 0.3], projection: { kind: "perspective", fov: 30 } })
+        .environment({ light: { direction: [-0.3, 1, 0.5], ambient: 0.2 } })
+        .children(
+          g.group.placement(keyboard).children(
+            // Each key turns by the pressure of the hold that plays it, in the order of the holds.
+            ...[0, 1].map((note, hold) =>
+              g.group
+                .placement(key(note, tip.pressures[hold] ?? 0))
+                .children(g.box.geometry({ width: 0.2, height: 0.2, depth: 1.57 }).position([0, -0.1, 0.79])),
+            ),
+          ),
+          g.group.placement(hand).children(
+            g.sphere.geometry({ segments: 24 }).scale([0.6, 0.2, 0.66]).position([0, 0, -0.22]).material(skin),
+            g.tube.geometry({ points: finger.points, radius: 0.077 }).material(skin),
+          ),
+        ),
+    )
+  },
+})
+
+export default Film.entry(
+  Film.make({ video: { width: 1280, height: 720, fps: 30 }, timeline: () => Film.shot(Playing, { length: "2.5 seconds" }) }),
+)
+```
+
+`finger.points` run from the knuckle through each joint to the tip, for a tube through them. `finger.links` place a part on each link, at its start with its +y along the link and its +z the way its joint points, so a nail goes on the last one with `g.group.placement(finger.links[2]).children(nail)`. `finger.joints` say how far each joint bends, in degrees, and which rest on a stop. A foot planted on a platform is the same: a contact on the platform's top, a leg of two links that bends forward, and a sole stood along the normal with `Space.along(target.normal)`.
+
+What to read back, each frame:
+
+| Field | Says |
+|---|---|
+| `reached` | The tip is on its target |
+| `miss` | How far the tip is from its target, `0` when reached. A chain too short points straight at it; one too long curls as far as its joints let it |
+| `contact.gap` | How far off the surface the tip is beyond its clearance: positive above, negative pressed in |
+| `contact.slip` | How far across the surface the tip is from its point |
+| `joints[i].stop` | `"min"` or `"max"` when a joint rests on that stop |
+
+A frame depends only on its time, so a frame drawn alone, out of order or between two others holds its tips the same way. Near full stretch a little more reach straightens the joints a lot, as in any chain; leave a chain some bend where it holds a contact. The [contact study](https://github.com/fedeya/corte/blob/main/examples/6.3-astra/Contact.ts) plays two of Astra's fingertips on keys of a keyboard that tilts while the wrist leads, and steps a foot onto a platform that slides and tilts, with the gap and slip of each printed under the picture.
+
 ### Materials
 
 Without a `material`, a thing is matte, like clay, unless it's a model whose file says what it's made of (see [Models from files](#models-from-files)). Given `roughness`, `metalness`, `ior` or transmission, it reflects the sky and the lights; a `coat` reflects them over whatever is under it, matte included:

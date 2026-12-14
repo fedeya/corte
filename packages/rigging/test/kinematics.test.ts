@@ -26,6 +26,8 @@ describe("two-link kinematics", () => {
     const near = Kinematics.reach({ ...chain, target: { x: 25, y: 0 }, jointAngle })
     expect(far.end.x).toBeCloseTo(50 * Math.sqrt(3))
     expect(near.end.x).toBeCloseTo(50)
+    expect(far.miss).toBeCloseTo(100 - 50 * Math.sqrt(3))
+    expect(near.miss).toBeCloseTo(25)
     expect(far.rotations[1] - far.rotations[0]).toBeCloseTo(60)
     expect(near.rotations[1] - near.rotations[0]).toBeCloseTo(120)
     for (const pose of [near, far]) {
@@ -37,7 +39,7 @@ describe("two-link kinematics", () => {
 
   it("gives a reproducible fold at the root and chooses the nearest tip for unequal links", () => {
     const equal = Kinematics.reach({ ...chain, target: root })
-    expect(equal).toEqual({ joint: { x: 0, y: -50 }, end: root, rotations: [-90, 90], reached: true })
+    expect(equal).toEqual({ joint: { x: 0, y: -50 }, end: root, rotations: [-90, 90], reached: true, miss: 0 })
     const longFirst = Kinematics.reach({ ...chain, lengths: [70, 30], target: root })
     const longSecond = Kinematics.reach({ ...chain, lengths: [30, 70], target: root })
     expect(longFirst).toMatchObject({ joint: { x: 70, y: 0 }, reached: false })

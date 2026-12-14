@@ -171,6 +171,28 @@ export interface Surface {
 export type Vec3 = readonly [number, number, number]
 
 /**
+ * A point on a surface and the way the surface faces there, its normal, a direction pointing out of
+ * the side the point is touched from: the top of a key, the deck of a platform, the side of a part
+ * a gripper closes on. `Space.surfacePoint` places one as the renderer places the part it's on, and
+ * a `Kinematics.Contact` is one with a clearance.
+ *
+ * @category worlds
+ */
+export const SurfacePoint = Schema.Struct({
+  /** The point, in the coordinates of the part it's on. */
+  point: Vector,
+  /** The way the surface faces there. Only its direction counts, not its length. */
+  normal: Vector,
+})
+
+/**
+ * A point on a surface and its normal, as {@link SurfacePoint} decodes them.
+ *
+ * @category worlds
+ */
+export type SurfacePoint = typeof SurfacePoint.Type
+
+/**
  * A model node, including a joint or an empty pivot. Its parent's index, or -1 at the root, and how it sits on its parent at rest.
  *
  * @category skeletons
