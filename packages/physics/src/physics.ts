@@ -635,14 +635,22 @@ const carriedBy = (
 
 type Joints<B extends Bodies> = NonNullable<World<B>["joints"]>
 
-const linksOf = <B extends Bodies>(joints: Joints<B>, entries: ReadonlyArray<Entry<B>>) =>
+const linksOf = <B extends Bodies>(joints: Joints<B>, { entries, slots }: Layout<B>) =>
   Effect.gen(function* () {
-    const places = new Map(entries.map(({ part }, index) => [named(part), index]))
+    // A displayed name such as "chain[0]" may also be a standalone body.
+    const places = new Map(slots.map((slot) => [slot.name, slot]))
+    const find = ({ body, index }: Part<B>) => {
+      const slot = places.get(body)
+      if (slot === undefined) return undefined
+      if (index === undefined) return slot.count === undefined ? slot.first : undefined
+      return slot.count !== undefined && Number.isInteger(index) && index >= 0 && index < slot.count
+        ? slot.first + index
+        : undefined
+    }
     const links: Array<Link> = []
     for (const [name, joint] of Object.entries(joints)) {
       const refuse = (reason: string) => Effect.fail(new JointError({ joint: name, reason }))
-      const find = (part: Part<B>) => places.get(named(part))
-      const available = () => [...places.keys()].join(", ")
+      const available = () => entries.map(({ part }) => named(part)).join(", ")
       if (!kinds.includes(joint.kind)) {
         return yield* refuse(`its kind is "${joint.kind}": give "hinge", "slide", "ball" or "weld"`)
       }
@@ -747,9 +755,10 @@ const run = <B extends Bodies>(
     const rate = world.rate ?? 120
     const length = Span.read(world.length, "Physics.simulate length") / Moment.flicksPerSecond
     const gravity = finite(world.gravity, "gravity") ?? [0, -9.81, 0]
-    const { entries, slots } = layoutOf(world.bodies)
+    const layout = layoutOf(world.bodies)
+    const { entries, slots } = layout
     if (entries.length === 0) mistake("give the world at least one body")
-    const links = yield* linksOf(world.joints ?? {}, entries)
+    const links = yield* linksOf(world.joints ?? {}, layout)
     const joints: Array<Hinged> = []
     const stops: Array<{ readonly at: number; readonly joint: string; readonly end: "min" | "max"; speed: number }> = []
     const contacts: Array<{ readonly at: number; readonly between: readonly [Part<B>, Part<B>]; speed: number }> = []

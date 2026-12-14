@@ -371,6 +371,20 @@ layer(Layer.mergeAll(Physics.layer, services, Digest.layerWebCrypto))("Joints", 
     }),
   )
 
+  it.effect("distinguishes a list member from a body named like its label", () =>
+    Effect.gen(function* () {
+      const box = { kind: "dynamic", shape: { kind: "box" } } as const
+      const made = yield* Physics.simulate({
+        length: "1 second",
+        bodies: { chain: [{ ...box, position: [0, 2, 0] }], "chain[0]": { ...box, position: [3, 2, 0] } },
+        joints: { pin: { kind: "weld", body: { body: "chain", index: 0 } } },
+      })
+      const end = Physics.at(made, now(1, "1 second"))
+      expect(end.chain[0]?.position[1]).toBeCloseTo(2, 3)
+      expect(end["chain[0]"].position[1]).toBeLessThan(0)
+    }),
+  )
+
   it.effect("joins bodies of a world given as data, by their names and places in a list", () =>
     Effect.gen(function* () {
       const link = { kind: "dynamic", shape: { kind: "box", width: 0.5, height: 0.1, depth: 0.1 } } as const
