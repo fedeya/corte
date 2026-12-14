@@ -197,6 +197,9 @@ const resourcesIn = (shot: Shot) => {
         if (typeof part.mesh !== "string") shapes.set(shapeKey(part.mesh), part.mesh)
       } else if ("things" in part) {
         if (Groups.visibleCopies(part) > 0) visit(part.things, reflection)
+      } else if ("levels" in part) {
+        // Any view may choose any level, so the stage holds the shapes of them all.
+        for (const level of part.levels) visit(level.things, reflection)
       } else {
         const used = Groups.visibleVariants(part.placements)
         for (const variant of part.variants) if (used.has(variant.name)) visit(variant.things, reflection)

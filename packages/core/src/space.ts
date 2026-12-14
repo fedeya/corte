@@ -1,6 +1,7 @@
 import { Color, Opaque } from "./scene/color.ts"
 import * as Grid from "@corte/shapes/Grid"
 import { Wall as WallSchema, PlaneShape, SolidShape, NonNegative, Positive, Vector } from "@corte/shapes/Solids"
+import { type ClosedCurve, Curve, type OpenCurve } from "@corte/shapes/Spline"
 import * as Schema from "effect/Schema"
 import type { PrimitiveGeometry, MorphGeometry } from "@corte/assets/internal/mesh-geometry"
 import type { Clip, Skin } from "@corte/assets/internal/meshes"
@@ -464,6 +465,7 @@ export const Shape = Schema.Union([PlaneShape, SolidShape, SpriteShape, RibbonSh
 export type Shape = typeof Shape.Type
 export { Camera }
 export { Pose } from "./space/pose.ts"
+export { type ClosedCurve, Curve, type OpenCurve }
 
 /**
  * What a thing is made of. Without one, it's matte, as chalk or clay, unless its mesh's surfaces

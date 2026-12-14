@@ -96,6 +96,9 @@ laid_out! {
         shader: f32,
         /// The exposure's column of points it draws, a run from `skin` on, or -1.
         points: f32,
+        /// Which views draw it, a bit each: 1 the camera, then each pass's `views`. 0 for all of
+        /// them. A level of detail is drawn only by the views that chose it.
+        views: f32,
         /// The rows of the matrix that places it.
         model_x: [f32; 4],
         model_y: [f32; 4],
