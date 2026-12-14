@@ -287,15 +287,73 @@ export interface Measured {
 
 const measuredCurves = new WeakMap<object, Measured>()
 
+// A curve is decoded again wherever a frame's scene is decoded: on each of its shutter's samples,
+// as the pixel source binds it, and on every thread, each time a new object with the same points.
+// So measurements are also kept by what the curve is, its points, ends and top, for the curves
+// last measured, and a decoded copy finds the table its original made.
+interface Kept {
+  readonly curve: Curve
+  readonly measured: Measured
+}
+const keptByContent = new Map<string, Array<Kept>>()
+const keptLimit = 512
+let keptCount = 0
+
+/** A hash of a curve's numbers: where to look, never what decides; `sameCurve` decides. */
+const contentKey = (curve: Curve) => {
+  let a = 2_166_136_261
+  let b = 16_777_619
+  const mix = (value: number) => {
+    const bits = Math.fround(value) * 10_000
+    a = Math.imul(a ^ (bits | 0), 16_777_619)
+    b = Math.imul(b ^ ((bits / 4_294_967_296) | 0) ^ (a >>> 7), 1_540_483_477)
+  }
+  for (const [x, y, z] of curve.points) {
+    mix(x)
+    mix(y)
+    mix(z)
+  }
+  return `${curve.points.length}:${curve.closed ? 1 : 0}:${curve.level === true ? 1 : 0}:${curve.up?.join(",") ?? ""}:${a >>> 0}:${b >>> 0}`
+}
+
+const samePoint = (p: Point, q: Point) => p[0] === q[0] && p[1] === q[1] && p[2] === q[2]
+const sameCurve = (one: Curve, other: Curve) =>
+  one.closed === other.closed &&
+  (one.level === true) === (other.level === true) &&
+  (one.up === undefined ? other.up === undefined : other.up !== undefined && samePoint(one.up, other.up)) &&
+  one.points.length === other.points.length &&
+  one.points.every((point, index) => {
+    const there = other.points[index]
+    return there !== undefined && samePoint(point, there)
+  })
+
 /**
- * `curve` measured, once per curve value: the same curve gives the same table wherever it's
- * measured, and a new one, as a revision makes, is measured again.
+ * `curve` measured, once per curve: the same curve gives the same table wherever it's measured,
+ * also when it was decoded again into a new object, and a new one, as a revision makes, is
+ * measured again.
  */
 export const measure = (curve: Curve): Measured => {
   const known = measuredCurves.get(curve)
   if (known !== undefined) return known
+  const key = contentKey(curve)
+  const bucket = keptByContent.get(key)
+  const kept = bucket?.find((entry) => sameCurve(entry.curve, curve))
+  if (kept !== undefined) {
+    measuredCurves.set(curve, kept.measured)
+    return kept.measured
+  }
   const measured = measureNew(curve)
   measuredCurves.set(curve, measured)
+  // The oldest go first once there are as many as `keptLimit`.
+  if (keptCount >= keptLimit) {
+    const oldest = keptByContent.keys().next()
+    if (oldest.done !== true) {
+      keptCount -= keptByContent.get(oldest.value)?.length ?? 0
+      keptByContent.delete(oldest.value)
+    }
+  }
+  keptByContent.set(key, [...(bucket ?? []), { curve, measured }])
+  keptCount++
   return measured
 }
 
