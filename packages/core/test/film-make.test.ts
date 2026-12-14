@@ -239,7 +239,10 @@ describe("Film.make", () => {
       expect(loop).toMatchObject({ startFrame: 0, role: "music", name: "bed", gain: 0.8 })
       const bedAt = samples(loop)
       expect(bedAt(23_999)).toBeCloseTo(full, 3)
-      expect(bedAt(47_999)).toBeCloseTo(full, 3)
+      // Only the film cut fades the loop. It stays full up to the final 4 ms (192 samples).
+      expect(bedAt(48_000 - 192 - 1)).toBeCloseTo(full, 3)
+      expect(bedAt(48_000 - 96 - 1)).toBeCloseTo(full / 2, 3)
+      expect(bedAt(47_999)).toBe(0)
       const gain = stripsOf(prepared).music?.gain
       if (gain === undefined) return expect.fail("the music's fade moves its gain")
       expect([gain(0.49), gain(0.5), gain(0.99)]).toEqual([1, 0.5, 0.5])
