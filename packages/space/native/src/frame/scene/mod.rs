@@ -188,12 +188,25 @@ pub(super) struct Batch {
     pub(super) double_sided: bool,
     pub(super) transmits: bool,
     pub(super) may_blur: bool,
+    /// The copies placed on the GPU whose rows it draws, or none for the instance buffer's.
+    copies: Option<usize>,
+    first: u32,
+    count: u32,
+}
+
+/// Where a template row's copies are drawn from: the copies it belongs to, and the run of their rows.
+#[derive(Clone, Copy)]
+struct Copied {
+    copies: usize,
     first: u32,
     count: u32,
 }
 
 /// Instances sorted into batches, or kept in order when `ordered`, and their rows as the GPU reads them.
-fn batches(mut rows: Vec<&Instance>, ordered: bool) -> (Vec<Batch>, Vec<f32>) {
+/// A row that's a template of copies placed on the GPU is a batch of its own, of the rows they wrote.
+fn batches(rows: Vec<(&Instance, Option<Copied>)>, ordered: bool) -> (Vec<Batch>, Vec<f32>) {
+    let (copied, mut rows): (Vec<_>, Vec<_>) = rows.into_iter().partition(|(_, copied)| copied.is_some());
+    let mut rows: Vec<&Instance> = rows.drain(..).map(|(row, _)| row).collect();
     if !ordered {
         let key = |row: &Instance| (row.shader, row.mesh, row.points, row.texture, row.normal_map, row.unlit as u32 / 4, row.views as u32, row.flags as u32 & (MIRRORED | DOUBLE_SIDED));
         rows.sort_by(|a, b| key(a).partial_cmp(&key(b)).unwrap_or(std::cmp::Ordering::Equal));
@@ -214,8 +227,27 @@ fn batches(mut rows: Vec<&Instance>, ordered: bool) -> (Vec<Batch>, Vec<f32>) {
         let may_blur = transmits && (row.roughness > 0.02 || shader != 0);
         match batches.last_mut() {
             Some(last) if !transmits && !last.transmits && last.layer == layer && last.views == views && last.shader == shader && last.mesh == mesh && last.points == points && last.texture == texture && last.normal_map == normal_map && last.mirrored == mirrored && last.double_sided == double_sided => last.count += 1,
-            _ => batches.push(Batch { mesh, points, shader, layer, views, transmits, may_blur, texture, normal_map, mirrored, double_sided, first: index as u32, count: 1 }),
+            _ => batches.push(Batch { mesh, points, shader, layer, views, transmits, may_blur, texture, normal_map, mirrored, double_sided, copies: None, first: index as u32, count: 1 }),
         }
+    }
+    for (row, copied) in copied {
+        let Some(Copied { copies, first, count }) = copied else { continue };
+        batches.push(Batch {
+            mesh: row.mesh as usize,
+            points: row.points as i32,
+            shader: row.shader as usize,
+            layer: row.unlit as u32 / 4,
+            views: row.views as u32,
+            transmits: false,
+            may_blur: false,
+            texture: row.texture as i32,
+            normal_map: row.normal_map as i32,
+            mirrored: row.flags as u32 & MIRRORED != 0,
+            double_sided: row.flags as u32 & DOUBLE_SIDED != 0,
+            copies: Some(copies),
+            first,
+            count,
+        });
     }
     (batches, data)
 }
@@ -269,12 +301,12 @@ pub(super) struct Instances {
 
 impl Instances {
     /// The things whose flags `keep`, sorted into batches, or kept in order when `ordered`.
-    fn new(gpu: &Gpu, instances: &[Instance], keep: impl Fn(&Instance) -> bool, ordered: bool) -> Self {
-        let rows = instances.iter().filter(|row| keep(row)).collect();
+    fn new(gpu: &Gpu, instances: &[Instance], copied: &[Option<Copied>], keep: impl Fn(&Instance) -> bool, ordered: bool) -> Self {
+        let rows = instances.iter().zip(copied).filter(|(row, _)| keep(row)).map(|(row, copied)| (row, *copied)).collect();
         Self::from_rows(gpu, rows, ordered)
     }
 
-    fn from_rows(gpu: &Gpu, rows: Vec<&Instance>, ordered: bool) -> Self {
+    fn from_rows(gpu: &Gpu, rows: Vec<(&Instance, Option<Copied>)>, ordered: bool) -> Self {
         let (batches, data) = batches(rows, ordered);
         let buffer = gpu.device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
             label: Some("instances"),
@@ -298,6 +330,8 @@ pub(super) struct Scene<'a> {
     pub(super) sky: &'a SkyResources,
     /// The surfaces of the exposure's clouds, by the column of points each draws.
     clouds: Vec<(i32, wgpu::BindGroup)>,
+    /// The rows each of the exposure's copies placed on the GPU are written to.
+    copies: Vec<wgpu::Buffer>,
     pub(super) palette: wgpu::Buffer,
     /// The palette's row where each capture's patches start, for those that light their things.
     pub(super) patches: Vec<Option<usize>>,
@@ -354,6 +388,25 @@ impl<'a> Scene<'a> {
         if clear_rows.len() != world.clear_centers.len() {
             return Err(failure("expected one center per transparent surface for secondary views"));
         }
+        // Each template row's run among the rows its copies wrote: its copies together, in order.
+        let mut next = vec![0u32; world.copies.len()];
+        let mut copied = Vec::with_capacity(instances.len());
+        for row in instances {
+            copied.push(match usize::try_from(row.copies as i32) {
+                Ok(index) => {
+                    let batch = world.copies.get(index).ok_or_else(|| failure(format!("no copies {index}")))?;
+                    if row.flags as u32 & CLEAR != 0 {
+                        return Err(failure(format!("{}: copies placed on the GPU can't be sorted back to front", batch.label)));
+                    }
+                    let slot = &mut next[index];
+                    let first = *slot * batch.count;
+                    *slot += 1;
+                    Some(Copied { copies: index, first, count: batch.count })
+                }
+                Err(_) => None,
+            });
+        }
+        let copies = world.copies.iter().map(|batch| columns.buffer(batch.into)).collect::<Result<Vec<_>>>()?;
         let lamp_matrices: Vec<f32> = world.lights.iter().filter_map(|lamp| lamp.shadow.as_ref()).flat_map(|s| s.views.iter().flatten().copied()).collect();
         Ok(Scene {
             gpu,
@@ -364,13 +417,14 @@ impl<'a> Scene<'a> {
             frame_materials,
             sky,
             clouds,
+            copies,
             palette: storage(device, "palette", bytemuck::cast_slice(&captured_palette(exposure)), 64),
             patches: patch_rows(exposure),
             lights: storage(device, "lights", bytemuck::cast_slice(&uniform::lamps(world, targets.size.lamp_size)), std::mem::size_of::<LampUniform>()),
             lamp_matrices: storage(device, "lamp matrices", bytemuck::cast_slice(&lamp_matrices), 64),
-            casters: Instances::new(gpu, instances, |row| row.flags as u32 & CASTS_SHADOW != 0, false),
-            solids: Instances::new(gpu, instances, |row| row.flags as u32 & CLEAR == 0, false),
-            clears: Instances::new(gpu, instances, |row| row.flags as u32 & CLEAR != 0, true),
+            casters: Instances::new(gpu, instances, &copied, |row| row.flags as u32 & CASTS_SHADOW != 0, false),
+            solids: Instances::new(gpu, instances, &copied, |row| row.flags as u32 & CLEAR == 0, false),
+            clears: Instances::new(gpu, instances, &copied, |row| row.flags as u32 & CLEAR != 0, true),
             clear_rows,
         })
     }
@@ -441,7 +495,7 @@ impl<'a> Scene<'a> {
             return None;
         }
         order.sort_by(|a, b| b.1.partial_cmp(&a.1).unwrap_or(std::cmp::Ordering::Equal));
-        let rows = order.into_iter().map(|(row, _)| row).collect();
+        let rows = order.into_iter().map(|(row, _)| (row, None)).collect();
         Some(Instances::from_rows(self.gpu, rows, true))
     }
 
@@ -473,10 +527,18 @@ impl<'a> Scene<'a> {
     }
 
     pub(super) fn draw_batches<'b, 'p>(&'p self, pass: &mut wgpu::RenderPass<'_>, instances: &Instances, batches: impl IntoIterator<Item = &'b Batch>, view: Option<&View>, pick: impl Fn(&Batch, Option<&'p super::program::Surface>) -> &'p wgpu::RenderPipeline) -> Result<()> {
-        pass.set_vertex_buffer(1, instances.buffer.slice(..));
+        let mut bound: Option<Option<usize>> = None;
         for batch in batches {
             if view.is_some_and(|v| !v.sees(batch)) {
                 continue;
+            }
+            if bound != Some(batch.copies) {
+                let rows = match batch.copies {
+                    Some(index) => self.copies.get(index).ok_or_else(|| failure(format!("no copies {index}")))?.slice(..),
+                    None => instances.buffer.slice(..),
+                };
+                pass.set_vertex_buffer(1, rows);
+                bound = Some(batch.copies);
             }
             let mesh = self.meshes.get(batch.mesh).ok_or_else(|| failure(format!("no mesh {}", batch.mesh)))?;
             let call = batch.shader.checked_sub(1).map(|i| self.calls.get(i).ok_or_else(|| failure("missing shader call"))).transpose()?;

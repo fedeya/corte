@@ -4,7 +4,7 @@ import { Space } from "corte-video"
 import { PrepareId } from "../packages/core/src/pixels/sources.ts"
 import * as Gpu from "../packages/space/src/engine/gpu.ts"
 import { source } from "../packages/space/src/engine/source.ts"
-import { INSTANCE_FLOATS } from "../packages/space/src/internal/generated/space-native.ts"
+import { INSTANCE_FLOATS, InstanceOffsets } from "../packages/space/src/internal/generated/space-native.ts"
 
 // Levels of detail on a forest of 1600 trees, each crown a sphere of 16384 triangles up close.
 // For a camera flying in and back out it prints, a frame each, the triangles the GPU drew with
@@ -84,7 +84,7 @@ const counting = Effect.gen(function* () {
   })
   const triangles = () => {
     let count = 0
-    for (let at = 0; at < last.length; at += INSTANCE_FLOATS) count += sizes[last[at] ?? -1] ?? 0
+    for (let at = 0; at < last.length; at += INSTANCE_FLOATS) count += sizes[last[at + InstanceOffsets.mesh] ?? -1] ?? 0
     return count
   }
   return { gpu, triangles }

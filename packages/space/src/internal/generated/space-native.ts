@@ -28,6 +28,11 @@ interface World {
   simulations: Array<SimulationCall>
   /** Clouds whose points are packed on the GPU from columns, after the computes. */
   packs: Array<PointPack>
+  /**
+   * Copies of things placed on the GPU from columns, after the computes: each instance row
+   * that names one is drawn once a copy, from the rows the pack writes.
+   */
+  copies: Array<CopyPack>
   passes: Array<CameraPass>
   /** Centers of transparent rows in main view order, for sorting secondary views. */
   clearCenters: Array<[number, number, number]>
@@ -134,6 +139,21 @@ interface PointPack {
   colors: number
   diameters: number
   opacities: number
+  into: number
+}
+
+interface CopyPack {
+  /** Where the batch is in the world, for what a failed check says. */
+  label: string
+  first: number
+  count: number
+  rows: number
+  outer: Array<number>
+  positions: number
+  rotations: number
+  scales: number
+  scaleSize: number
+  tints: number
   into: number
 }
 
@@ -274,8 +294,39 @@ export const InstanceFlags = { castsShadow: 1, mirrored: 2, clear: 4, doubleSide
 export const Finish = { roughness: 1, metalness: 2, coat: 4, coatRoughness: 8 } as const
 
 /** Floats an instance. */
-export const INSTANCE_FLOATS = 43
-export const INSTANCE_HEADER = 7
+export const INSTANCE_FLOATS = 44
+export const INSTANCE_HEADER = 8
+
+/** Where each field of an instance starts in its row, in floats: what reads a row back reads by these. */
+export const InstanceOffsets = {
+  mesh: 0,
+  texture: 1,
+  flags: 2,
+  normalMap: 3,
+  shader: 4,
+  points: 5,
+  copies: 6,
+  views: 7,
+  modelX: 8,
+  modelY: 12,
+  modelZ: 16,
+  normalX: 20,
+  coat: 23,
+  normalY: 24,
+  coatRoughness: 27,
+  normalZ: 28,
+  finish: 31,
+  color: 32,
+  opacity: 35,
+  roughness: 36,
+  metalness: 37,
+  emission: 38,
+  toon: 39,
+  skin: 40,
+  relief: 41,
+  optics: 42,
+  unlit: 43,
+} as const
 
 /** A thing, as corte-space reads it: a row of floats. */
 export interface Instance {
@@ -291,6 +342,11 @@ export interface Instance {
   readonly shader: number
   /** The exposure's column of points it draws, a run from `skin` on, or -1. */
   readonly points: number
+  /**
+   * The exposure's copies placed on the GPU it's drawn once for each of (`World::copies`),
+   * or -1. Its matrix then places it within a copy, and the pack writes a row a copy.
+   */
+  readonly copies: number
   /**
    * Which views draw it, a bit each: 1 the camera, then each pass's `views`. 0 for all of
    * them. A level of detail is drawn only by the views that chose it.
@@ -343,24 +399,25 @@ export const writeInstance = (rows: Float32Array, index: number, instance: Insta
   rows[at + 3] = instance.normalMap
   rows[at + 4] = instance.shader
   rows[at + 5] = instance.points
-  rows[at + 6] = instance.views
-  rows.set(instance.modelX, at + 7)
-  rows.set(instance.modelY, at + 11)
-  rows.set(instance.modelZ, at + 15)
-  rows.set(instance.normalX, at + 19)
-  rows[at + 22] = instance.coat
-  rows.set(instance.normalY, at + 23)
-  rows[at + 26] = instance.coatRoughness
-  rows.set(instance.normalZ, at + 27)
-  rows[at + 30] = instance.finish
-  rows.set(instance.color, at + 31)
-  rows[at + 34] = instance.opacity
-  rows[at + 35] = instance.roughness
-  rows[at + 36] = instance.metalness
-  rows[at + 37] = instance.emission
-  rows[at + 38] = instance.toon
-  rows[at + 39] = instance.skin
-  rows[at + 40] = instance.relief
-  rows[at + 41] = instance.optics
-  rows[at + 42] = instance.unlit
+  rows[at + 6] = instance.copies
+  rows[at + 7] = instance.views
+  rows.set(instance.modelX, at + 8)
+  rows.set(instance.modelY, at + 12)
+  rows.set(instance.modelZ, at + 16)
+  rows.set(instance.normalX, at + 20)
+  rows[at + 23] = instance.coat
+  rows.set(instance.normalY, at + 24)
+  rows[at + 27] = instance.coatRoughness
+  rows.set(instance.normalZ, at + 28)
+  rows[at + 31] = instance.finish
+  rows.set(instance.color, at + 32)
+  rows[at + 35] = instance.opacity
+  rows[at + 36] = instance.roughness
+  rows[at + 37] = instance.metalness
+  rows[at + 38] = instance.emission
+  rows[at + 39] = instance.toon
+  rows[at + 40] = instance.skin
+  rows[at + 41] = instance.relief
+  rows[at + 42] = instance.optics
+  rows[at + 43] = instance.unlit
 }

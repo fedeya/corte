@@ -15,6 +15,7 @@ export { onCurve, type OnCurve } from "./curve.ts"
 export { post, shader, wgsl, type Uses, type Wgsl } from "./shader.ts"
 export { compute } from "./compute.ts"
 export type { Computed } from "./computed.ts"
+export type { InstanceColumns } from "./engine/copies.ts"
 export { sample, simulation, type Simulation } from "./simulation.ts"
 export {
   Ambient,
