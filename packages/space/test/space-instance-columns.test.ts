@@ -3,8 +3,6 @@ import { Effect, Schema } from "effect"
 import { Film, Movie, Space, Video } from "corte-video"
 import { Inter, services, skiaOver } from "../../../tests/support.ts"
 import { spaceReady } from "../../../tests/space-support.ts"
-import { source as spaceSource } from "../src/engine/source.ts"
-import { PrepareId } from "../../core/src/pixels/sources.ts"
 
 // Copies of h.instances placed from columns, on the GPU, against the same copies placed by rows.
 
@@ -555,47 +553,120 @@ it.effect("names a simulation's state when a field that places copies has no bou
   }).pipe(Effect.provide(services)),
 )
 
-it.effect("refuses h.detail among copies placed from columns before anything is drawn", () =>
+// A tree near, a blue box far: each copy's level by how tall the picture is where it stands.
+const leveled = () =>
+  h.detail.levels([
+    { pictureHeight: 18, children: tree },
+    { children: h.box.position([0, 0.5, 0]).material({ color: "#0000FF", unlit: true }) },
+  ])
+const untinted = grid.map(({ position, rotation, scale }) => ({ position, rotation, scale }))
+
+it.effect.skipIf(!spaceReady)("chooses each copy's level on the GPU as rows choose it on the CPU", () =>
   Effect.gen(function* () {
-    const grove = () => Grove.with({ time: 0 }, { count: 12 }).position
-    const levels = () => h.detail.levels([{ pictureHeight: 4, children: h.sphere }, { children: h.box }])
-    for (const scene of [
-      () => world.children(h.instances.placements({ position: grove() }).children(levels())),
-      () => world.children(h.instances.placements({ position: grove() }).children(h.group.children(levels()))),
-    ]) {
-      const film = yield* prepare(scene)
-      const failure = yield* Effect.flip(film.sceneAt(Film.FrameIndex.make(0)))
-      expect(failure.message).toContain("h.detail among copies placed on the GPU from columns")
+    const { position, rotation, scale } = columns
+    for (const inner of [leveled, () => h.group.position([0, 0.1, 0]).children(leveled())]) {
+      const byRows = yield* draw(() => world.children(ground, h.instances.placements(untinted).children(inner())))
+      const byColumns = yield* draw(() =>
+        world.children(ground, h.instances.placements({ position, rotation, scale }).children(inner())),
+      )
+      const { largest, differ } = compare(byColumns.pixels, byRows.pixels)
+      expect(largest).toBeLessThanOrEqual(2)
+      expect(differ).toBeLessThan(byRows.pixels.length / 200)
+      // Both levels were drawn: the far copies' blue boxes and the near ones' lit trees.
+      let boxes = 0
+      let trees = 0
+      for (let i = 0; i < byColumns.pixels.length; i += 4) {
+        const [r = 0, g = 0, b = 0] = [byColumns.pixels[i], byColumns.pixels[i + 1], byColumns.pixels[i + 2]]
+        if (b > 200 && r < 40 && g < 40) boxes++
+        else if (r > 150 && g > 150 && b > 150) trees++
+      }
+      expect(boxes).toBeGreaterThan(20)
+      expect(trees).toBeGreaterThan(20)
     }
   }).pipe(Effect.provide(services)),
 )
 
-it.effect.skipIf(!spaceReady)("refuses a world whose copies placed from columns hold levels of detail", () =>
+it.effect("tells that copies from columns choose their levels on the GPU, which inspection can't count", () =>
   Effect.gen(function* () {
-    const drawer = yield* spaceSource("Copied levels", { meshes: { box: Space.box() } })[PrepareId]
-    const failure = yield* Effect.flip(
-      drawer.fill(
-        { width: 8, height: 8, rgba: new Uint8Array(8 * 8 * 4) },
-        {
-          camera,
-          things: [
-            {
-              copies: {
-                count: 1,
-                positions: "unread",
-                scaleSize: 1,
-                low: [0, 0, 0],
-                high: [0, 0, 0],
-                scale: [1, 1, 1],
-                turned: false,
-              },
-              things: [{ levels: [{ things: [{ mesh: "box" }] }] }],
-            },
-          ],
+    const { position } = columns
+    const film = yield* prepare(() => world.children(h.instances.placements({ position }).children(leveled())))
+    const { layout } = yield* Movie.inspect(film, Film.FrameIndex.make(0))
+    expect(layout.flatMap((node) => node.details ?? [])).toEqual([
+      { at: "things[0].things[0]", copies: 12, levels: [{ pictureHeight: 18 }, {}], chosenOnGpu: true, views: [] },
+    ])
+  }).pipe(Effect.provide(services)),
+)
+
+it.effect.skipIf(!spaceReady)("lets a pass choose each copy's level from its own camera, as rows do", () =>
+  Effect.gen(function* () {
+    const show = Space.shader("Show", {
+      params: Schema.Struct({}),
+      inputs: { feed: "passColor" },
+      surface: "surface.color=sample_feed(input.screenUV).rgb;",
+    })
+    const fine = h.sphere.scale(0.8).material({ color: "#FF0000", unlit: true })
+    const coarse = h.box.scale(0.8).material({ color: "#0000FF", unlit: true })
+    const spots = [-1.2, 0, 1.2]
+    const Monitor = (placed: "rows" | "columns") =>
+      Space.view({
+        name: "Monitor",
+        view: (h) => {
+          // The pass sees the copies through a picture 12 tall, 15 in their units: each chooses its
+          // box, where the camera, 6 away, sees them through one about 5 tall and draws their balls.
+          const wide = Space.pass("Wide", {
+            camera: { position: [0, 0, 50], projection: { kind: "orthographic", height: 12 } },
+          })
+          const levels = h.detail.levels([{ pictureHeight: 10, children: fine }, { children: coarse }])
+          const copies =
+            placed === "rows"
+              ? h.instances.placements(spots.map((x) => ({ position: [x, 0, 0] as const }))).children(levels)
+              : h.instances
+                  .placements({ position: Float32Array.from(spots.flatMap((x) => [x, 0, 0])) })
+                  .children(levels)
+          return h.world
+            .camera({ position: [0, 0, 6], projection: { kind: "perspective", fov: 40 } })
+            .environment({ background: "black" })
+            .children(
+              copies,
+              h.plane
+                .geometry({ width: 0.8, height: 0.8 })
+                // In front of the middle copy: it shows the pass's picture where the copy is.
+                .position([0, 0, 2])
+                .material({ unlit: true })
+                .material(show.with({}, { feed: wide.color })),
+            )
         },
-      ),
-    )
-    expect(String(failure.message) + JSON.stringify(failure)).toContain("is h.detail")
+      })
+    const look = (placed: "rows" | "columns") =>
+      Effect.gen(function* () {
+        const Part = Monitor(placed)
+        const Shot = Video.view({ name: "Shot", view: (v) => v.space(Part(v, {})) })
+        const film = yield* Film.prepare(
+          Film.make({
+            video: { width: 96, height: 96, fps: 24 },
+            defaultFont: Inter,
+            timeline: () => Film.shot(Shot, { length: "1 second" }),
+          }),
+        )
+        const { look } = yield* skiaOver(film.assets)
+        return yield* look(yield* film.sceneAt(Film.FrameIndex.make(0)))
+      })
+    const byRows = yield* look("rows")
+    const byColumns = yield* look("columns")
+    expect(compare(byColumns.pixels, byRows.pixels).largest).toBeLessThanOrEqual(2)
+    // The camera drew the red balls; the screen shows the blue boxes the pass chose.
+    const colors = (pixels: Uint8Array) => {
+      let reds = 0
+      let blues = 0
+      for (let i = 0; i < pixels.length; i += 4) {
+        if ((pixels[i] ?? 0) > 200 && (pixels[i + 2] ?? 0) < 50) reds++
+        if ((pixels[i + 2] ?? 0) > 200 && (pixels[i] ?? 0) < 50) blues++
+      }
+      return { reds, blues }
+    }
+    const seen = colors(byColumns.pixels)
+    expect(seen.reds).toBeGreaterThan(100)
+    expect(seen.blues).toBeGreaterThan(0)
   }).pipe(Effect.provide(services)),
 )
 

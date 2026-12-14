@@ -191,6 +191,11 @@ export interface DetailSummary {
   readonly at: string
   readonly copies: number
   readonly levels: ReadonlyArray<{ readonly pictureHeight?: number }>
+  /**
+   * Among copies placed on the GPU from columns, each copy chooses its level there, for each view,
+   * by where the GPU places it: inspection knows no copy's place, so `views` is empty.
+   */
+  readonly chosenOnGpu?: true
   readonly views: ReadonlyArray<{
     /** The pass that chose, by name; none for the camera. */
     readonly pass?: string

@@ -553,7 +553,9 @@ type Repeated<
    * field of grass or a crowd that moves every frame. Every copy is the same children, so a batch
    * of `.variants` takes rows. The copies can't be sorted or face the camera one by one: their
    * surfaces must be opaque, not sprites, ribbons or points, nor reflect or be lit by what's round
-   * each copy, and lamps among them need rows.
+   * each copy, and lamps among them need rows. An `h.detail` among them chooses its level on the
+   * GPU for each copy and each view, as it does for copies by rows, so near trees draw their fine
+   * version and far ones their coarse one.
    *
    * ```ts
    * import { Schema } from "effect"
@@ -774,8 +776,8 @@ export interface Tags {
    * One part in versions of less and less detail, each drawn by the views where it looks smaller
    * than the one before: give them with `.levels([{ pictureHeight, children }, …])`, finest first.
    * Each view, the camera and each `Space.pass`, chooses one level of each copy at each shutter
-   * sample, by how tall its picture is where the part stands, in the part's own units. `corte
-   * frame` lists what each chose.
+   * sample, by how tall its picture is where the part stands, in the part's own units, copies placed
+   * on the GPU from columns included. `corte frame` lists what each chose of copies placed by rows.
    */
   readonly detail: Detail
   readonly box: Figure<"box", true>

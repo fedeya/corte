@@ -25,14 +25,15 @@ struct Packer {
 }
 
 impl Packer {
-    /// From `source`, reading a uniform, then `reads` columns, then writing a column and its checks.
-    fn new(device: &wgpu::Device, label: &str, source: &str, reads: u32) -> Self {
+    /// From `source`, reading a uniform, then `reads` columns, then writing `writes`: a column, its
+    /// checks and what else the source counts.
+    fn new(device: &wgpu::Device, label: &str, source: &str, reads: u32, writes: u32) -> Self {
         let buffer = |binding: u32, ty: wgpu::BufferBindingType| entry(binding, wgpu::ShaderStages::COMPUTE, wgpu::BindingType::Buffer { ty, has_dynamic_offset: false, min_binding_size: None });
         let read = wgpu::BufferBindingType::Storage { read_only: true };
         let write = wgpu::BufferBindingType::Storage { read_only: false };
         let mut entries = vec![buffer(0, wgpu::BufferBindingType::Uniform)];
         entries.extend((1..=reads).map(|binding| buffer(binding, read)));
-        entries.extend([buffer(reads + 1, write), buffer(reads + 2, write)]);
+        entries.extend((reads + 1..=reads + writes).map(|binding| buffer(binding, write)));
         let layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor { label: Some(label), entries: &entries });
         let module = device.create_shader_module(wgpu::ShaderModuleDescriptor { label: Some(label), source: wgpu::ShaderSource::Wgsl(source.into()) });
         let pipeline_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor { label: Some(label), bind_group_layouts: &[Some(&layout)], immediate_size: 0 });
@@ -56,7 +57,7 @@ pub(crate) struct Pack {
 
 impl Pack {
     pub(crate) fn new(device: &wgpu::Device) -> Self {
-        Pack { points: Packer::new(device, "pack points", include_str!("pack.wgsl"), 4), copies: Packer::new(device, "place copies", include_str!("copies.wgsl"), 5) }
+        Pack { points: Packer::new(device, "pack points", include_str!("pack.wgsl"), 4, 2), copies: Packer::new(device, "place copies", include_str!("copies.wgsl"), 5, 3) }
     }
 }
 
@@ -204,7 +205,9 @@ fn expect(columns: &Columns, index: u32, count: u32, size: usize, what: impl FnO
 }
 
 /// Records the exposure's computes and packs into `encoder`, before anything it draws.
-pub(crate) fn record(stage: &Stage, gpu: &Gpu, world: &World, instances: &[Instance], columns: &Columns, encoder: &mut wgpu::CommandEncoder, checks: &mut Checks) -> Result<()> {
+/// `draws` are each batch of copies' indirect draws, for the batches with levels of detail.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn record(stage: &Stage, gpu: &Gpu, world: &World, instances: &[Instance], columns: &Columns, draws: &[Option<wgpu::Buffer>], encoder: &mut wgpu::CommandEncoder, checks: &mut Checks) -> Result<()> {
     if world.computes.is_empty() && world.packs.is_empty() && world.copies.is_empty() {
         return Ok(());
     }
@@ -318,7 +321,7 @@ pub(crate) fn record(stage: &Stage, gpu: &Gpu, world: &World, instances: &[Insta
             Ok(())
         };
         holds(batch.positions, 3, "positions")?;
-        expect(columns, batch.into, batch.count * batch.rows, COPY_ROW_FLOATS, || format!("{label}: its rows"))?;
+        expect(columns, batch.into, batch.count * batch.rows * batch.views(), COPY_ROW_FLOATS, || format!("{label}: its rows"))?;
         let mut present = 0u32;
         let mut optional = |index: i32, size: usize, bit: u32, what: &str| -> Result<wgpu::BindingResource<'_>> {
             match u32::try_from(index) {
@@ -337,7 +340,27 @@ pub(crate) fn record(stage: &Stage, gpu: &Gpu, world: &World, instances: &[Insta
             size => return Err(failure(format!("{label}: a scale takes 1 or 3 numbers a copy, not {size}"))),
         };
         let tints = optional(batch.tints, 3, 8, "tints")?;
-        let mut uniform: Vec<u32> = vec![batch.count, stride, batch.rows, present, batch.first, 0, 0, 0];
+        // What chooses the levels follows the template rows, as copies.wgsl's `choice` reads it.
+        let mut rows = rows;
+        let (views, details) = match &batch.levels {
+            Some(levels) => {
+                let views = levels.views.len() / 12;
+                let details = levels.details.len() / 24;
+                if views == 0 || levels.views.len() % 12 != 0 || levels.details.len() % 24 != 0 || levels.conditions.len() != batch.rows as usize * 8 {
+                    return Err(failure(format!("{label}: its levels of detail disagree with its {} rows", batch.rows)));
+                }
+                rows.extend_from_slice(&levels.views);
+                rows.extend_from_slice(&levels.details);
+                rows.extend_from_slice(&levels.conditions);
+                (views as u32, details as u32)
+            }
+            None => (0, 0),
+        };
+        let indirect = match draws.get(index) {
+            Some(Some(buffer)) => buffer.clone(),
+            _ => counter(gpu, 5),
+        };
+        let mut uniform: Vec<u32> = vec![batch.count, stride, batch.rows, present, batch.first, views, details, 0];
         uniform.extend(batch.outer.iter().map(|value| value.to_bits()));
         let uniform = gpu.device.create_buffer_init(&wgpu::util::BufferInitDescriptor { label: Some("place copies"), contents: bytemuck::cast_slice(&uniform), usage: wgpu::BufferUsages::UNIFORM });
         let templates = gpu.device.create_buffer_init(&wgpu::util::BufferInitDescriptor { label: Some("copied rows"), contents: bytemuck::cast_slice(&rows), usage: wgpu::BufferUsages::STORAGE });
@@ -355,6 +378,7 @@ pub(crate) fn record(stage: &Stage, gpu: &Gpu, world: &World, instances: &[Insta
                 wgpu::BindGroupEntry { binding: 5, resource: tints },
                 wgpu::BindGroupEntry { binding: 6, resource: columns.get(batch.into)? },
                 wgpu::BindGroupEntry { binding: 7, resource: check.as_entire_binding() },
+                wgpu::BindGroupEntry { binding: 8, resource: indirect.as_entire_binding() },
             ],
         });
         checks.0.push(Check { buffer: check, counted: Counted::Copies { label: label.clone(), count: batch.count } });

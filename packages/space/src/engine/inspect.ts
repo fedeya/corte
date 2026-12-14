@@ -340,6 +340,8 @@ export const inspectWorld =
       inherited?: Group["reflections"],
       local = false,
       around = false,
+      // Among copies placed on the GPU from columns, where no copy has a place here.
+      onGpu = false,
     ): ReflectionUse => {
       let held = 0
       let readsParent = false
@@ -582,6 +584,7 @@ export const inspectWorld =
             mode ?? inherited,
             lighting,
             lit,
+            onGpu || placed !== undefined,
           )
           held += nested.held * active
           // The nearest group that sees what's round it serves its things' reflections and light
@@ -602,7 +605,7 @@ export const inspectWorld =
         if ("levels" in thing) {
           // Each level as what a view may draw; which each view drew is counted once the passes are known.
           thing.levels.forEach((level, i) => template(level.things, `${at}.levels[${i}]`, copies, 1, undefined, i))
-          details.push({ at, copies, levels: thing.levels, path: Pass.under(placements, thing) })
+          details.push({ at, copies, levels: thing.levels, path: Pass.under(placements, thing), onGpu })
         } else if ("things" in thing) {
           if (placed !== undefined) {
             const from = (column: string | Parameters<typeof Computes.labelOf>[0]) => {
@@ -641,6 +644,7 @@ export const inspectWorld =
       readonly copies: number
       readonly levels: ReadonlyArray<Detail.Level>
       readonly path: Pass.Path
+      readonly onGpu: boolean
     }> = []
     try {
       visit(world.things, "things", 1, 1, Pass.root)
@@ -689,7 +693,16 @@ export const inspectWorld =
     // What each view drew of each part with levels, chosen as the renderer chooses.
     const chosen: Array<DetailSummary> = []
     try {
-      for (const { at, copies, levels, path } of details) {
+      for (const { at, copies, levels, path, onGpu } of details) {
+        const summary = {
+          at,
+          copies,
+          levels: levels.map(({ pictureHeight }) => (pictureHeight === undefined ? {} : { pictureHeight })),
+        }
+        if (onGpu) {
+          chosen.push({ ...summary, chosenOnGpu: true, views: [] })
+          continue
+        }
         const seen = views.map(({ pass }) => ({
           pass,
           drawn: levels.map(() => 0),

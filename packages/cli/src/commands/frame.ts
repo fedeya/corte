@@ -259,23 +259,25 @@ export const frame = Command.make(
         least === most
           ? `picture ${+least.toFixed(3)} tall`
           : `picture ${+least.toFixed(3)} to ${+most.toFixed(3)} tall`
-      const detailLines = details.flatMap(({ node, copies, levels, views }) =>
-        views.map(({ pass, drawn, none, pictureHeight }) =>
-          [
-            node,
-            pass === undefined ? "camera" : `pass ${pass}`,
-            ...drawn.flatMap((count, level) => {
-              const limit = levels[level]?.pictureHeight
-              return count === 0
-                ? []
-                : [
-                    `level ${level}${copies === 1 ? "" : ` ×${count}`} (${limit === undefined ? "any height" : `under ${limit}`})`,
-                  ]
-            }),
-            ...(none === 0 ? [] : [`none${copies === 1 ? "" : ` ×${none}`}`]),
-            ...(pictureHeight === undefined ? [] : [tall(pictureHeight)]),
-          ].join(" · "),
-        ),
+      const detailLines = details.flatMap(({ node, copies, levels, views, chosenOnGpu }) =>
+        chosenOnGpu
+          ? [`${node} · ${copies} copies, each choosing among ${levels.length} levels on the GPU for each view`]
+          : views.map(({ pass, drawn, none, pictureHeight }) =>
+              [
+                node,
+                pass === undefined ? "camera" : `pass ${pass}`,
+                ...drawn.flatMap((count, level) => {
+                  const limit = levels[level]?.pictureHeight
+                  return count === 0
+                    ? []
+                    : [
+                        `level ${level}${copies === 1 ? "" : ` ×${count}`} (${limit === undefined ? "any height" : `under ${limit}`})`,
+                      ]
+                }),
+                ...(none === 0 ? [] : [`none${copies === 1 ? "" : ` ×${none}`}`]),
+                ...(pictureHeight === undefined ? [] : [tall(pictureHeight)]),
+              ].join(" · "),
+            ),
       )
       const morphLines = morphs.map(({ node, name, visible, copies, targets }) =>
         [

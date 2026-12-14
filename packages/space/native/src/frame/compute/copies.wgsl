@@ -4,8 +4,16 @@
 // z then y then x, as a placement turns) and sized by its scale, each from a column or, where
 // `present` says there is none, none; its tint multiplies the row's color.
 // The copies from `first` on, `count` of them: the columns hold the batch's every copy.
-struct Copies { count: u32, stride: u32, rows: u32, present: u32, first: u32, unused0: u32, unused1: u32, unused2: u32, outer: array<vec4f, 3> }
+//
+// With levels of detail among the copies (`views` above 0), each copy chooses for each view the
+// level of each h.detail in it, as engine/detail.ts chooses for a part placed by rows: by how tall
+// the view's picture is where the detail stands, in the detail's own units. A template row inside
+// levels is written once for each view whose choice draws it, after the rows of the copies that
+// view drew before it, in that view's run of the row's copies, and counted into the row's indirect
+// draw for the view; a row inside no levels is written once, as without levels, and drawn by all.
+struct Copies { count: u32, stride: u32, rows: u32, present: u32, first: u32, views: u32, details: u32, unused: u32, outer: array<vec4f, 3> }
 @group(0) @binding(0) var<uniform> copies: Copies;
+// The template rows, nine vec4 a row; then, with levels of detail, what chooses them (`choice`).
 @group(0) @binding(1) var<storage, read> templates: array<vec4f>;
 @group(0) @binding(2) var<storage, read> positions: array<f32>;
 @group(0) @binding(3) var<storage, read> rotations: array<f32>;
@@ -14,6 +22,19 @@ struct Copies { count: u32, stride: u32, rows: u32, present: u32, first: u32, un
 @group(0) @binding(6) var<storage, read_write> rows: array<vec4f>;
 // Copies whose scale is below 0, whose tint is below 0, and whose rows came out not finite.
 @group(0) @binding(7) var<storage, read_write> status: array<atomic<u32>>;
+// Each view's indirect draw of each template row, five words: its indices, how many copies drew
+// it (counted here), its first index, base vertex and first copy.
+@group(0) @binding(8) var<storage, read_write> draws: array<atomic<u32>>;
+
+// What chooses the levels, after the template rows: the views that choose, three vec4 a view: its
+// eye and 1 in perspective or 0, its forward and its scale (engine/math.ts's `View`), its up. Then
+// each detail, six vec4: its matrix in a copy, three rows; its levels' picture heights, eight,
+// the largest float for the last level when it goes without; and how many levels it has. Then each template
+// row's conditions, two vec4: the details whose levels hold it, outermost first, -1 past the
+// last, and the level of each.
+fn choice(at: u32) -> vec4f {
+  return templates[copies.rows * ROW + at];
+}
 
 const ROTATIONS: u32 = 1u;
 const SCALES: u32 = 2u;
@@ -25,6 +46,62 @@ const ROW: u32 = 9u;
 fn finite(v: vec4f) -> bool {
   // A NaN fails every comparison, an infinity this one.
   return all(abs(v) <= vec4f(3.4e38));
+}
+
+// The level view `v` draws of detail `d`, placed by `placed` (the batch's, then the copy's
+// matrix): how tall the view's picture is at the detail's origin, in its own units, against its
+// levels' heights; -1 for none, past the last level's height, as detail.ts's `levelAt`.
+fn level_of(d: u32, v: u32, placed: array<vec4f, 3>) -> i32 {
+  let at = copies.views * 3u + d * 6u;
+  var w: array<vec4f, 3>;
+  for (var r = 0u; r < 3u; r++) {
+    let p = placed[r];
+    w[r] = p.x * choice(at) + p.y * choice(at + 1u) + p.z * choice(at + 2u) + vec4f(0.0, 0.0, 0.0, p.w);
+  }
+  let eye = choice(v * 3u);
+  let forward = choice(v * 3u + 1u);
+  let up = choice(v * 3u + 2u).xyz;
+  let origin = vec3f(w[0].w, w[1].w, w[2].w);
+  var tall = 1.0 / forward.w;
+  if (eye.w > 0.5) {
+    tall = abs(dot(origin - eye.xyz, forward.xyz)) / forward.w;
+  }
+  // The view's up in the detail's own units: the inverse of its matrix's turn and size, by cofactors.
+  let a = w[0].x; let b = w[0].y; let c = w[0].z;
+  let d0 = w[1].x; let e = w[1].y; let f = w[1].z;
+  let g = w[2].x; let h = w[2].y; let i = w[2].z;
+  let determinant = a * (e * i - f * h) - b * (d0 * i - f * g) + c * (d0 * h - e * g);
+  let inverse_up = vec3f(
+    (e * i - f * h) * up.x - (b * i - c * h) * up.y + (b * f - c * e) * up.z,
+    -(d0 * i - f * g) * up.x + (a * i - c * g) * up.y - (a * f - c * d0) * up.z,
+    (d0 * h - e * g) * up.x - (a * h - b * g) * up.y + (a * e - b * d0) * up.z,
+  ) / determinant;
+  let height = tall * length(inverse_up);
+  if (height != height) { return -1; }
+  let levels = u32(choice(at + 5u).x);
+  var heights = array<vec4f, 2>(choice(at + 3u), choice(at + 4u));
+  for (var l = 0u; l < levels; l++) {
+    if (height < heights[l / 4u][l % 4u]) { return i32(l); }
+  }
+  return -1;
+}
+
+// Whether view `v` draws template row `t` of a copy placed by `placed`: whether each detail
+// holding it chose the level it's in.
+fn drawn(t: u32, v: u32, placed: array<vec4f, 3>) -> bool {
+  let at = copies.views * 3u + copies.details * 6u + t * 2u;
+  let held = choice(at);
+  let levels = choice(at + 1u);
+  for (var k = 0u; k < 4u; k++) {
+    if (held[k] < 0.0) { break; }
+    if (level_of(u32(held[k]), v, placed) != i32(levels[k])) { return false; }
+  }
+  return true;
+}
+
+// Whether template row `t` is inside levels of detail.
+fn chosen(t: u32) -> bool {
+  return copies.views > 0u && choice(copies.views * 3u + copies.details * 6u + t * 2u).x >= 0.0;
 }
 
 @compute @workgroup_size(64)
@@ -64,9 +141,21 @@ fn main(@builtin(global_invocation_id) id: vec3u) {
     placed[r] = o.x * copy[0] + o.y * copy[1] + o.z * copy[2] + vec4f(0.0, 0.0, 0.0, o.w);
   }
   var bad = false;
-  for (var t = 0u; t < copies.rows; t++) {
+  // Each template row once, or once for each view that draws it.
+  let views = max(copies.views, 1u);
+  for (var step = 0u; step < copies.rows * views; step++) {
+    let t = step % copies.rows;
+    let v = step / copies.rows;
     let source = t * ROW;
-    let into = (t * copies.count + local) * ROW;
+    var into = (t * copies.count + local) * ROW;
+    if (chosen(t)) {
+      if (!drawn(t, v, placed)) { continue; }
+      let draw = v * copies.rows + t;
+      let slot = atomicAdd(&draws[draw * 5u + 1u], 1u);
+      into = (draw * copies.count + slot) * ROW;
+    } else if (v > 0u) {
+      continue;
+    }
     var m: array<vec4f, 3>;
     for (var r = 0u; r < 3u; r++) {
       let p = placed[r];

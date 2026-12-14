@@ -1335,9 +1335,11 @@ export const reeds = (time: number) => {
 - What needs each copy's place on the CPU takes rows instead, and Space refuses it with columns,
   saying what to change: clear surfaces, which are sorted back to front copy by copy; sprites,
   ribbons and points; a part that reflects or is lit by what's round each copy; a mirror on a
-  copy's surface; lamps; `.variants`; and `h.detail`, whose views choose a level by where the
-  part is. Put the columns inside the levels instead: each view then draws every copy of the
-  level it chose for the batch.
+  copy's surface; lamps; and `.variants`.
+- An `h.detail` among the copies chooses its level on the GPU, for each copy and each view, by
+  the same rule as copies by rows: near trees of a forest draw their fine version, far ones
+  their coarse one, and each view draws only the triangles of the levels it chose. `corte frame`
+  says the copies chose on the GPU, without counting them.
 - A copy with a negative scale or tint fails the frame, saying how many. To mirror copies,
   mirror the template or the batch.
 
@@ -1372,7 +1374,7 @@ The height is the one the part looks at, so the lens counts as much as the dista
 
 Each view chooses one level of each copy for itself, at each shutter sample: the camera, and each `Space.pass` from its own camera or mirror, so a monitor showing the part small draws its coarse version while the camera draws the fine one. A switch during a shutter blends the two levels. Shadows are cast by the levels the camera chose. A light can't be inside a level, since every view sees the same light: place it beside `h.detail`.
 
-`corte frame` lists what each view drew of each part with levels: the level of each copy, how many drew none, and how tall the picture was where they stood. Every level is made ready, so a switch costs nothing, and a view draws only the triangles of the level it chose. The levels are versions you made: corte doesn't simplify a mesh for you. See `examples/features/Detail.ts`.
+`corte frame` lists what each view drew of each part with levels: the level of each copy, how many drew none, and how tall the picture was where they stood. Copies placed on the GPU from columns choose there, so `corte frame` says so instead of counting them. Every level is made ready, so a switch costs nothing, and a view draws only the triangles of the level it chose. The levels are versions you made: corte doesn't simplify a mesh for you. See `examples/features/Detail.ts`.
 
 ### Turning and aiming
 
