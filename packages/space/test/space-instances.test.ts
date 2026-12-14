@@ -182,7 +182,7 @@ it.effect.skipIf(!spaceReady)(
     Effect.gen(function* () {
       const stage = source()
       const drawer = yield* stage[PrepareId]
-      const bind = nativeSpaceBinders.get(drawer)
+      const bind = nativeSpaceBinders.get(drawer)?.bind
       if (bind === undefined) throw new Error("Expected the native GPU stage")
       const canvas = { width: 80, height: 80, rgba: new Uint8Array(80 * 80 * 4) }
       const frame = (x: number, scale: number | Space.Vec3, rotation: Space.Vec3) =>

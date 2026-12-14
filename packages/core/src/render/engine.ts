@@ -23,7 +23,16 @@ export const render = <E>(prepared: Film.Prepared<E>, options: RenderOptions) =>
   Stream.unwrap(
     Effect.gen(function* () {
       const { output, title, audio = true, incremental = false, loudness } = options
-      const { format, encoder = "libx264" } = yield* Encoding.decodeOutput(output, options.encoder)
+      const {
+        format,
+        encoder = "libx264",
+        crf,
+        maxBitrate,
+      } = yield* Encoding.decodeOutput(output, {
+        encoder: options.encoder,
+        crf: options.crf,
+        maxBitrate: options.maxBitrate,
+      })
       const segment = yield* Movie.select(prepared, options)
       const { width, height } = prepared.video
       if ((format === "mp4" || format === "webm") && (width % 2 !== 0 || height % 2 !== 0)) {
@@ -54,6 +63,8 @@ export const render = <E>(prepared: Film.Prepared<E>, options: RenderOptions) =>
             directory,
             format,
             encoder,
+            ...(crf === undefined ? {} : { crf }),
+            ...(maxBitrate === undefined ? {} : { maxBitrate }),
             concurrency,
             encoderCores,
             ...(cache === undefined ? {} : { cache }),
@@ -137,10 +148,20 @@ export const render = <E>(prepared: Film.Prepared<E>, options: RenderOptions) =>
         const delivered = whole
           ? yield* Effect.as(fs.rename(head, target), undefined)
           : yield* Parts.join([head, ...tail], { output, soundtrack: track, title })
+        const bytes = yield* fs.stat(target).pipe(
+          Effect.map((info) => Number(info.size)),
+          Effect.orElseSucceed(() => undefined),
+        )
+        const bitrateKbps =
+          bytes !== undefined && count > 0 && prepared.video.fps > 0
+            ? Math.round((bytes * 8 * prepared.video.fps) / count / 1000)
+            : undefined
         const result: Progress = {
           _tag: "Written",
           ...(delivered === undefined ? {} : { audio: delivered }),
           output,
+          ...(bytes === undefined ? {} : { bytes }),
+          ...(bitrateKbps === undefined ? {} : { bitrateKbps }),
           concurrency,
           processes: ranges.length,
           sceneProcesses: workers ? ranges.length : 1,

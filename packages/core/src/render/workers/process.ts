@@ -43,6 +43,8 @@ export const Range = Schema.Struct({
   directory: Schema.String,
   format: Encoding.Format,
   encoder: Encoding.H264Encoder,
+  crf: Schema.optionalKey(Encoding.Crf),
+  maxBitrate: Schema.optionalKey(Encoding.Bitrate),
   concurrency: Concurrency,
   encoderCores: Concurrency,
   cache: Schema.optionalKey(Schema.Struct({ device: Schema.String, directory: Schema.String })),

@@ -10,6 +10,7 @@ import * as Stream from "effect/Stream"
 import * as Command from "effect/cli/Command"
 import * as Flag from "effect/cli/Flag"
 import * as Film from "@corte/core/Film"
+import * as Encoding from "@corte/core/internal/encoding"
 import * as Layout from "@corte/core/internal/layout"
 import * as Parts from "@corte/core/internal/movie-parts"
 import * as MovieInternal from "@corte/core/internal/movie"
@@ -84,6 +85,23 @@ const incremental = Flag.Boolean("incremental").pipe(
 
 const videoEncoder = Flag.Literals("encoder", Movie.H264Encoder.literals).pipe(
   Flag.withDescription("H.264 encoder for MP4 output: libx264 (default), h264_nvenc, or h264_videotoolbox"),
+  Flag.optional,
+)
+
+const crf = Flag.Int("crf").pipe(
+  Flag.withSchema(Encoding.Crf),
+  Flag.withDescription(
+    "Constant Rate Factor: lower keeps more detail (0–51 for MP4 with libx264 or h264_nvenc, default 18; 0–63 for WebM, default 28; try 20–24 for web)",
+  ),
+  Flag.optional,
+)
+
+const maxBitrate = Flag.String("max-bitrate").pipe(
+  Flag.withMetavar("rate"),
+  Flag.withSchema(Movie.Bitrate),
+  Flag.withDescription(
+    "Cap the video's bitrate with its unit, e.g. 12M, 8000k or '12 Mbps' (MP4 and WebM; try 12M for X, 8M for web)",
+  ),
   Flag.optional,
 )
 
@@ -353,7 +371,7 @@ const reusedOf = (
     ...(stats.changed + stats.segments.changed === 0
       ? []
       : [`${stats.changed + stats.segments.changed} whose sources, filters or videos changed`]),
-    ...(stats.unkept === 0 ? [] : [`${stats.unkept} not kept, their sources or filters need rendered inputs`]),
+    ...(stats.unkept === 0 ? [] : [`${stats.unkept} not kept, their inputs could not be verified before drawing`]),
     ...(stats.rejected + stats.segments.rejected === 0
       ? []
       : [`${stats.rejected + stats.segments.rejected} unreadable entries made again`]),
@@ -419,11 +437,11 @@ const audioLines = (audio: Movie.Written["audio"]) => {
 }
 
 /** The card a render leaves on a terminal: its barcode, the file, and where the time went. */
-const renderedOf = Effect.fnUntraced(function* (
+const renderedOf = (
   render: Screen.Render,
   spent: Pick<Shown.Rendered, "spent" | "slowest" | "parts" | "prepareParts" | "findings">,
   facts: {
-    readonly output: string
+    readonly written: Shown.Rendered["written"]
     readonly audio: Movie.Written["audio"]
     readonly milliseconds: number
     readonly prepareMs: number
@@ -434,8 +452,8 @@ const renderedOf = Effect.fnUntraced(function* (
     readonly memory: number | undefined
     readonly cpu: Shown.Rendered["cpu"]
   },
-) {
-  const card: Cards.Shown = {
+): Effect.Effect<Cards.Shown> =>
+  Effect.succeed({
     _tag: "Rendered",
     count: render.count,
     fps: render.fps,
@@ -443,7 +461,7 @@ const renderedOf = Effect.fnUntraced(function* (
     height: render.height,
     shots: render.shots,
     colors: Array.from(render.colors),
-    written: yield* written(facts.output),
+    written: facts.written,
     audio: audioLines(facts.audio),
     milliseconds: facts.milliseconds,
     prepareMs: facts.prepareMs,
@@ -454,9 +472,7 @@ const renderedOf = Effect.fnUntraced(function* (
     ...(facts.memory === undefined ? {} : { memory: facts.memory }),
     ...(facts.cpu === undefined ? {} : { cpu: facts.cpu }),
     ...spent,
-  }
-  return card
-})
+  })
 
 export const render = Command.make(
   "render",
@@ -471,6 +487,8 @@ export const render = Command.make(
     processes,
     incremental,
     videoEncoder,
+    crf,
+    maxBitrate,
   },
   Effect.fn("CLI.render")(
     function* ({
@@ -486,14 +504,28 @@ export const render = Command.make(
       processes,
       incremental,
       videoEncoder: requestedEncoder,
+      crf: requestedCrf,
+      maxBitrate: requestedMaxBitrate,
     }) {
-      const record = soundOnly(output) ? undefined : yield* RenderRecord.begin(output)
       const videoEncoder = Option.getOrUndefined(requestedEncoder)
-      if (videoEncoder !== undefined && MovieInternal.formatOf(output) !== "mp4") {
-        return yield* new Movie.EncoderError({
-          reason: new Movie.EncoderRequiresMp4Error({ output, encoder: videoEncoder }),
-        })
+      const videoCrf = Option.getOrUndefined(requestedCrf)
+      const videoMaxBitrate = Option.getOrUndefined(requestedMaxBitrate)
+      if (soundOnly(output)) {
+        if (videoEncoder !== undefined) {
+          return yield* new Movie.EncoderError({
+            reason: new Movie.EncoderRequiresMp4Error({ output, encoder: videoEncoder }),
+          })
+        }
+        if (videoCrf !== undefined || videoMaxBitrate !== undefined) {
+          const option = videoCrf !== undefined ? "crf" : "maxBitrate"
+          return yield* new Movie.EncoderError({
+            reason: new Movie.UnsupportedEncodingOptionError({ output, option, format: "wav" }),
+          })
+        }
+      } else {
+        yield* Encoding.decodeOutput(output, { encoder: videoEncoder, crf: videoCrf, maxBitrate: videoMaxBitrate })
       }
+      const record = soundOnly(output) ? undefined : yield* RenderRecord.begin(output)
       // The CPU loading corte took, which the render's isn't.
       const cpuBefore = yield* Monitor.cpuTime
       // What preparing and each frame are made of, from the spans corte opens round them.
@@ -534,6 +566,10 @@ export const render = Command.make(
       }
       const [rasterizerTime, rendering] = yield* Effect.timed(Layer.build(rasterizerFor(prepared.video)))
       const prepMs = prepareMs + Duration.toMillis(rasterizerTime)
+      const encoding: Movie.EncodingOptions =
+        videoEncoder === "h264_videotoolbox"
+          ? { encoder: "h264_videotoolbox", maxBitrate: videoMaxBitrate }
+          : { encoder: videoEncoder, crf: videoCrf, maxBitrate: videoMaxBitrate }
       const options: Movie.RenderOptions = {
         output,
         shot: named,
@@ -542,7 +578,7 @@ export const render = Command.make(
         processes,
         audio: !silent,
         loudness: Option.getOrUndefined(loudness),
-        encoder: videoEncoder,
+        ...encoding,
         concurrency: Option.getOrUndefined(concurrency),
       }
       const { shares, concurrency: parallel } = yield* MovieInternal.plan(count, prepared.video, options)
@@ -641,16 +677,23 @@ export const render = Command.make(
         alone,
         onMainThread,
       })
-      const spent = spentOf(
-        breakdown,
-        measured.prepared(),
-        yield* contentsOf(prepared, breakdown),
-        found,
-        yield* weightsOf(output, render),
-      )
+      const weights = yield* weightsOf(output, render)
+      const spent = spentOf(breakdown, measured.prepared(), yield* contentsOf(prepared, breakdown), found, weights)
+      const file = yield* written(output)
+      const fileBytes = result.bytes ?? file.size
+      const fileBitrateKbps =
+        result.bitrateKbps ??
+        (fileBytes !== undefined && count > 0 && fps > 0 ? Math.round((fileBytes * 8 * fps) / count / 1000) : undefined)
+      const videoBitrateKbps =
+        weights !== undefined && count > 0 && fps > 0
+          ? Math.round((weights.reduce((sum, weight) => sum + weight.bytes, 0) * 8 * fps) / count / 1000)
+          : undefined
       yield* answer(
         {
           output,
+          ...(fileBytes === undefined ? {} : { bytes: fileBytes }),
+          ...(fileBitrateKbps === undefined ? {} : { bitrateKbps: fileBitrateKbps }),
+          ...(videoBitrateKbps === undefined ? {} : { videoBitrateKbps }),
           ...(result.audio === undefined ? {} : { audio: result.audio }),
           seconds: (prepMs + wallMs) / 1000,
           prepareSeconds: prepMs / 1000,
@@ -670,7 +713,7 @@ export const render = Command.make(
           ...aloneJson(alone),
         },
         [
-          `Wrote ${output} · ${seconds(prepMs + wallMs)} total`,
+          `Wrote ${output}${fileBytes === undefined ? "" : ` · ${Screen.bytes(fileBytes)}`}${fileBitrateKbps === undefined ? "" : ` · ${Screen.bitrate(fileBitrateKbps)}`} · ${seconds(prepMs + wallMs)} total`,
           ...audioLines(result.audio),
           `Prepare ${seconds(prepMs)} · scene ${seconds(render.sceneMs)} · raster ${seconds(render.rasterMs)}`,
           CliMeasure.drawnOnLine(device),
@@ -690,7 +733,7 @@ export const render = Command.make(
           ...spent.lines,
         ],
         renderedOf(render, spent.card, {
-          output,
+          written: file,
           audio: result.audio,
           milliseconds: prepMs + wallMs,
           prepareMs: prepMs,
@@ -714,6 +757,10 @@ export const render = Command.make(
   Command.withDescription("Export a film to MP4, MOV, WebM or GIF with FFmpeg, or its sound alone to WAV"),
   Command.withExamples([
     { command: "corte render Film.ts --output out/film.mp4", description: "The whole film" },
+    {
+      command: "corte render Film.ts --output out/film.mp4 --crf 20 --max-bitrate 12M",
+      description: "Encoded once for web or X with a bitrate cap",
+    },
     {
       command: "corte render Film.ts --shot title --silent --output out/title.mp4",
       description: "One shot, without sound",

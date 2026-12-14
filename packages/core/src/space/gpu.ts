@@ -158,4 +158,11 @@ export type NativeSpaceBinder = (
 ) => Effect.Effect<NativeSpaceBinding | undefined, SourceError>
 
 // The layer renderer can send a prepared drawer straight to the native compositor.
-export const nativeSpaceBinders = new WeakMap<Drawer, NativeSpaceBinder>()
+export const nativeSpaceBinders = new WeakMap<
+  Drawer,
+  {
+    readonly bind: NativeSpaceBinder
+    /** Resources outside the scene, or undefined when the draw reads opaque state. */
+    readonly key: (params: Schema.Json) => string | undefined
+  }
+>()

@@ -3,6 +3,7 @@ import * as FileSystem from "effect/FileSystem"
 import * as Option from "effect/Option"
 import * as Path from "effect/Path"
 import * as Digest from "effect/crypto/Digest"
+import { nativeSpaceBinders } from "../../space/gpu.ts"
 import * as Traversal from "../../scene/traversal.ts"
 import * as Scene from "../../scene.ts"
 import * as Native from "@corte/runtime/Native"
@@ -12,14 +13,24 @@ import { format, segmentFormat, type Reuse } from "./model.ts"
 interface Needs {
   readonly images: Set<string>
   readonly fonts: Set<string>
+  readonly space: Array<string | null>
+  verifiable: boolean
   text: boolean
 }
 
-// Sources of pixels and videos aren't in the key: what they give is traced as the frame is drawn.
-const needsOf = (frame: Scene.Frame): Needs => {
-  const needs: Needs = { images: new Set(), fonts: new Set(), text: false }
+// Space can describe its resources before drawing. Other pixel sources
+// and videos report their output as the frame is drawn.
+const needsOf = (frame: Scene.Frame, assets: Loaded): Needs => {
+  const needs: Needs = { images: new Set(), fonts: new Set(), text: false, space: [], verifiable: true }
   const font = (family: string) => needs.fonts.add(family)
   Traversal.walk(frame.root, needs, (node, found) => {
+    if (node._tag === "Pixels") {
+      const drawer = assets.sources.get(node.source)
+      const stage = drawer === undefined ? undefined : nativeSpaceBinders.get(drawer)
+      const key = stage?.key(node.params === undefined ? {} : node.params)
+      if (stage !== undefined && key === undefined) found.verifiable = false
+      found.space.push(key ?? null)
+    }
     if (node._tag === "Image") found.images.add(node.asset)
     if (node._tag === "Text" || node._tag === "TextPath") {
       found.text = true
@@ -126,14 +137,14 @@ export const make = Effect.fnUntraced(function* (drawnOn: string) {
 
   // Each film's assets digested once, for every frame's key.
   const digested = new WeakMap<Loaded, Effect.Success<ReturnType<typeof assetDigests>>>()
-  const keys: Reuse["keys"] = (assets) =>
+  const identify = (assets: Loaded) =>
     Effect.gen(function* () {
       const known = digested.get(assets)
       const digests = known ?? (yield* assetDigests(assets).pipe(Effect.provideService(Digest.Digest, digest)))
       digested.set(assets, digests)
-      return (frame, background) =>
+      return (frame: Scene.Frame, background: string | undefined) =>
         Effect.gen(function* () {
-          const needs = needsOf(frame)
+          const needs = needsOf(frame, assets)
           for (const id of needs.images) {
             if (digests.images.has(id)) continue
             const image = assets.images.get(Scene.AssetId.make(id))
@@ -157,7 +168,7 @@ export const make = Effect.fnUntraced(function* (drawnOn: string) {
           }
           const ids = Array.from(needs.images).sort()
           const images = ids.map((id) => [id, digests.images.get(id) ?? "missing"] as const)
-          return yield* hash(
+          const key = yield* hash(
             encoder.encode(
               JSON.stringify([
                 format,
@@ -166,14 +177,19 @@ export const make = Effect.fnUntraced(function* (drawnOn: string) {
                 background ?? null,
                 needs.text ? [digests.fonts, faces] : null,
                 images,
+                needs.space,
+                needs.verifiable,
                 frame,
               ]),
             ),
           )
+          return { key, verifiable: needs.verifiable }
         })
     })
 
+  const keys: Reuse["keys"] = (assets) =>
+    Effect.map(identify(assets), (of) => (frame, background) => Effect.map(of(frame, background), ({ key }) => key))
   const segmentKey: Reuse["segments"]["keyOf"] = (encoding, frames) =>
     hash(encoder.encode(JSON.stringify([segmentFormat, code, encoding, frames])))
-  return { keys, segmentKey, hash }
+  return { keys, identify, segmentKey, hash }
 })
