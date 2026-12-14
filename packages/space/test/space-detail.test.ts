@@ -58,6 +58,8 @@ it("measures the picture where the part stands, through the lens, in the part's 
   for (const distance of [5, 20, 80]) {
     expect(at(looking([0, 0, distance], (2 * Math.atan(10 / distance / 2) * 180) / Math.PI))).toBeCloseTo(10, 9)
   }
+  // Lateral travel at constant depth keeps the same projected height.
+  expect(at(looking([0, 0, 10], 90), [{ position: [10, 0, 0] }])).toBeCloseTo(20, 9)
   // An orthographic camera's picture is its height, wherever it stands along the way it looks.
   for (const z of [3, 300]) {
     expect(at({ position: [0, 0, z], projection: { kind: "orthographic", height: 12 } })).toBe(12)
@@ -362,6 +364,60 @@ it.effect.skipIf(!spaceReady)(
         expect(pass.casting).toBe(1)
       }).pipe(Effect.provideService(Gpu.Gpu, gpu))
     }).pipe(Effect.provide(services)),
+)
+
+it.effect("counts only copies reaching a nested level in each view", () =>
+  Effect.gen(function* () {
+    const Hall = Space.view({
+      name: "Hall",
+      view: (h) =>
+        h.world
+          .camera(looking([0, 0, 5]))
+          .children(
+            h.instances
+              .placements([{ position: [0, 0, 0] }, { position: [0, 0, -20] }])
+              .children(
+                h.detail.levels([
+                  { pictureHeight: 10, children: h.group(h.detail.levels([{ children: h.sphere }])) },
+                  { children: h.box },
+                ]),
+              ),
+          ),
+    })
+    const film = yield* prepare(Hall)
+    const { layout } = yield* Movie.inspect(film, Film.FrameIndex.make(0))
+    const details = layout.flatMap((n) => n.details ?? [])
+    expect(details.find((d) => d.levels.length === 1)?.views).toEqual([
+      { drawn: [1], none: 0, pictureHeight: { least: expect.closeTo(5, 9), most: expect.closeTo(5, 9) } },
+    ])
+  }).pipe(Effect.provide(services)),
+)
+
+it.effect("inspects a turned source through its own rounded raster aspect", () =>
+  Effect.gen(function* () {
+    const Hall = Space.view({
+      name: "Hall",
+      view: (h) =>
+        h.world
+          .camera({ position: [0, 0, 5], projection: { kind: "orthographic", height: 10, aspect: 2 } })
+          .children(h.detail.levels([{ pictureHeight: 14, children: h.sphere }, { children: h.box }])),
+    })
+    const Shot = Video.view({
+      name: "Shot",
+      view: (v) => v.space(Hall(v, {})).style({ resolution: 0.31, transform: { rotation: 90 } }),
+    })
+    const film = yield* Film.prepare(
+      Film.make({
+        video: { width: 160, height: 90, fps: 24 },
+        defaultFont: Inter,
+        timeline: () => Film.shot(Shot, { length: "1 second" }),
+      }),
+    )
+    const { layout } = yield* Movie.inspect(film, Film.FrameIndex.make(0))
+    const details = layout.flatMap((n) => n.details ?? [])
+    expect(details[0]?.views[0]?.drawn).toEqual([1, 0])
+    expect(details[0]?.views[0]?.pictureHeight?.least).toBeCloseTo((10 * 2 * 28) / 50, 9)
+  }).pipe(Effect.provide(services)),
 )
 
 it.effect("measures a mirror's view from the camera reflected in it", () =>

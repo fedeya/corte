@@ -40,13 +40,13 @@ export const issue = (levels: ReadonlyArray<Level>): string | undefined => {
 /**
  * How tall `view`'s picture is where the part `matrix` places stands, in the part's own units: how
  * much of the part's world the picture takes in, top to bottom, at the part's origin. A perspective
- * camera's grows with its distance and its field of view, an orthographic one's is its `height`.
+ * camera's grows with depth along its axis and its field of view, an orthographic one's is its `height`.
  * The part's own size counts: one scaled up twice sees the picture half as tall in its units, as
  * it looks twice as big. A part flattened to no size has no finite height.
  */
 export const pictureHeight = (matrix: M.Affine, view: M.View): number => {
   const tall = view.perspective
-    ? Math.hypot(...V.subtract(view.eye, M.point(matrix, [0, 0, 0]))) / view.scale
+    ? Math.abs(V.dot(V.subtract(M.point(matrix, [0, 0, 0]), view.eye), view.forward)) / view.scale
     : 1 / view.scale
   return tall * Math.hypot(...M.direction(M.inverse(matrix), view.up))
 }

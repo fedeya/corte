@@ -392,6 +392,7 @@ export const nodes = (
     }
     const kind = source === undefined || source._tag === "Text" || source._tag === "TextPath" ? node._tag : source._tag
     if (node._tag !== "Group") {
+      const raster = node._tag === "Pixels" ? Geometry.pixelSize(node, outside) : undefined
       add({
         node: path,
         kind,
@@ -402,7 +403,7 @@ export const nodes = (
           ? DrawnBy.worlds.get(source)?.(
               source.inputs,
               models,
-              box === undefined ? undefined : (box.right - box.left) / (box.bottom - box.top),
+              raster === undefined ? undefined : raster.columns / raster.rows,
             )
           : {}),
         box,

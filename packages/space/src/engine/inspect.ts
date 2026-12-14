@@ -456,7 +456,14 @@ export const inspectWorld =
         const hasTravel = moving || !!copied?.some((row) => row.spriteTravel !== undefined)
         const copies = parent * (copied?.length ?? 1)
         // Each active variant may hold a different number of visible objects.
-        const template = (children: World["things"], path: string, total: number, active: number, variant?: string) => {
+        const template = (
+          children: World["things"],
+          path: string,
+          total: number,
+          active: number,
+          variant?: string,
+          level?: number,
+        ) => {
           const before = reflections.length
           const beforeAmbient = ambient.length
           const nested = visit(
@@ -464,7 +471,7 @@ export const inspectWorld =
             path + ".things",
             total,
             visible * active,
-            Pass.under(placements, thing, variant),
+            Pass.under(placements, thing, variant, level),
             copied?.length ?? instanceCount,
             hasTravel,
             mode ?? inherited,
@@ -489,7 +496,7 @@ export const inspectWorld =
         }
         if ("levels" in thing) {
           // Each level as what a view may draw; which each view drew is counted once the passes are known.
-          thing.levels.forEach((level, i) => template(level.things, `${at}.levels[${i}]`, copies, 1))
+          thing.levels.forEach((level, i) => template(level.things, `${at}.levels[${i}]`, copies, 1, undefined, i))
           details.push({ at, copies, levels: thing.levels, path: Pass.under(placements, thing) })
         } else if ("things" in thing) {
           if (thing.placements !== undefined) batches.push({ at, copies })
@@ -567,10 +574,10 @@ export const inspectWorld =
           least: Infinity,
           most: -Infinity,
         }))
-        path((matrix) => {
-          views.forEach(({ view }, index) => {
-            const each = seen[index]
-            if (each === undefined) return
+        views.forEach(({ view }, index) => {
+          const each = seen[index]
+          if (each === undefined) return
+          path((matrix) => {
             const height = Detail.pictureHeight(matrix, view)
             const level = Detail.levelAt(levels, height)
             if (level < 0) each.none++
@@ -578,7 +585,7 @@ export const inspectWorld =
             if (!Number.isFinite(height)) return
             each.least = Math.min(each.least, height)
             each.most = Math.max(each.most, height)
-          })
+          }, view)
         })
         chosen.push({
           at,
