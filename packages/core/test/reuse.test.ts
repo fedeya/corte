@@ -5,6 +5,7 @@ import { vi } from "vitest"
 import { make as rasterizerOf, Rasterizer } from "corte-video/Rasterizer"
 import * as Trace from "../src/render/trace.ts"
 import * as Reuse from "../src/render/reuse.ts"
+import { format } from "../src/render/cache/model.ts"
 import { assets, defaultFont } from "../../../examples/hello-video/settings.ts"
 import { mono, services } from "../../../tests/support.ts"
 
@@ -375,7 +376,7 @@ it.live("draws again a frame whose entry is corrupt, cut short or gone, and neve
     const first = yield* through(directory, rasterizer, loaded)
     yield* first.canvas.rgba(frame)
     yield* first.cache.stats
-    const frames = path.join(directory, "frames", "v5")
+    const frames = path.join(directory, "frames", `v${format}`)
     const [shard] = (yield* fs.readDirectory(frames)).filter((name) => !name.startsWith("."))
     const [name] = yield* fs.readDirectory(path.join(frames, shard!))
     const file = path.join(frames, shard!, name!)
@@ -409,7 +410,7 @@ it.live("draws again a frame whose entry keeps its source's params or canvas dam
     const first = yield* through(directory, rasterizer, loaded)
     yield* first.canvas.rgba(frame)
     yield* first.cache.stats
-    const frames = path.join(directory, "frames", "v5")
+    const frames = path.join(directory, "frames", `v${format}`)
     const [shard] = (yield* fs.readDirectory(frames)).filter((name) => !name.startsWith("."))
     const [name] = yield* fs.readDirectory(path.join(frames, shard!))
     const file = path.join(frames, shard!, name!)
@@ -544,7 +545,7 @@ it.live("keeps the entries a part of a render read, when the parent prunes after
     yield* first.cache.stats
     // Both written long ago, the red one first: pruned without being marked, it would go.
     const keyOf = yield* first.cache.keys(loaded)
-    const fileOf = (key: string) => path.join(directory, "frames", "v5", key.slice(0, 2), key)
+    const fileOf = (key: string) => path.join(directory, "frames", `v${format}`, key.slice(0, 2), key)
     const redFile = fileOf(yield* keyOf(red, undefined))
     const greenFile = fileOf(yield* keyOf(green, undefined))
     yield* fs.utimes(redFile, new Date(0), new Date(0))

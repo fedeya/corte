@@ -371,7 +371,7 @@ const reusedOf = (
     ...(stats.changed + stats.segments.changed === 0
       ? []
       : [`${stats.changed + stats.segments.changed} whose sources, filters or videos changed`]),
-    ...(stats.unkept === 0 ? [] : [`${stats.unkept} not kept, their sources or filters need rendered inputs`]),
+    ...(stats.unkept === 0 ? [] : [`${stats.unkept} not kept, their inputs could not be verified before drawing`]),
     ...(stats.rejected + stats.segments.rejected === 0
       ? []
       : [`${stats.rejected + stats.segments.rejected} unreadable entries made again`]),
