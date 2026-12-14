@@ -272,7 +272,7 @@ impl Captured {
         pass.set_bind_group(0, &view.group, &[]);
         scene.draw(&mut pass, &scene.clears, Some(view), |batch, shader| {
             let pipelines = shader.map_or(&self.clear_depth, |s| &s.clear_depth);
-            &pipelines[usize::from(batch.double_sided)][usize::from(batch.mirrored != view.mirrored)]
+            pipelines.get(batch.double_sided, batch.mirrored != view.mirrored)
         })
     }
 

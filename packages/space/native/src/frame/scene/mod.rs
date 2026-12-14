@@ -3,6 +3,7 @@
 //! vertex and an instance.
 
 use std::borrow::Cow;
+use std::sync::Arc;
 
 use napi::bindgen_prelude::Result;
 use wgpu::util::DeviceExt;
@@ -42,18 +43,72 @@ pub(super) fn buffers<'a>(vertex: &'a [wgpu::VertexAttribute], instance: &'a [wg
     ]
 }
 
-/// Pipelines that draw things lit: by samples a pixel (one, then `MSAA`), culled or not, by
-/// winding (counterclockwise, then mirrored).
-pub(super) type Lit = [[[wgpu::RenderPipeline; 2]; 2]; 2];
+/// What makes the pipelines that draw things: the scene's shaders, compiled once, and the layouts
+/// they bind by. Making a pipeline compiles its shaders for the GPU, a tenth of a second or more
+/// each, and a world draws in few of the ways there are (glass, fog, both sides, mirrored, several
+/// samples), so each is made the first time a frame draws that way, then kept.
+struct Maker {
+    device: wgpu::Device,
+    vs: wgpu::ShaderModule,
+    fs: wgpu::ShaderModule,
+    frame: wgpu::PipelineLayout,
+    transmission: wgpu::PipelineLayout,
+}
 
-/// Fog up to a pane, by culling and winding, at one sample per block.
-pub(super) type Pane = [[wgpu::RenderPipeline; 2]; 2];
+/// A pipeline made the first time it's asked for.
+type Made = std::sync::OnceLock<wgpu::RenderPipeline>;
 
-/// Pipelines that draw what occlusion reads, one sample a pixel: the nearest surfaces, culled or
-/// not, by winding; and the faces turned away where one-sided things end, by winding.
+/// Pipelines that draw things lit, in `mode`: by samples a pixel (one, then `MSAA`), on both sides
+/// or one, and by winding (counterclockwise, then mirrored).
+pub(super) struct Lit {
+    maker: Arc<Maker>,
+    mode: Mode,
+    made: [[[Made; 2]; 2]; 2],
+}
+
+impl Lit {
+    /// The pipeline for `many` (0 for one sample a pixel, 1 for `MSAA`), made now if no frame has
+    /// drawn this way yet.
+    pub(super) fn get(&self, many: usize, double_sided: bool, mirrored: bool) -> &wgpu::RenderPipeline {
+        let samples = if many == 0 { 1 } else { MSAA };
+        self.made[many][usize::from(double_sided)][usize::from(mirrored)].get_or_init(|| self.maker.pipeline(self.mode, !double_sided, winding(mirrored), samples))
+    }
+}
+
+/// Pipelines that draw at one sample a pixel in `mode`, on both sides or one, by winding: fog up to
+/// a pane, the depth of clear things, and the faces turned away where one-sided things end.
+pub(super) struct Pane {
+    maker: Arc<Maker>,
+    mode: Mode,
+    made: [[Made; 2]; 2],
+}
+
+impl Pane {
+    pub(super) fn get(&self, double_sided: bool, mirrored: bool) -> &wgpu::RenderPipeline {
+        self.made[usize::from(double_sided)][usize::from(mirrored)].get_or_init(|| self.maker.pipeline(self.mode, !double_sided, winding(mirrored), 1))
+    }
+}
+
+/// Pipelines that draw what occlusion reads, one sample a pixel: the nearest surfaces, on both
+/// sides or one, by winding; and the faces turned away where one-sided things end, by winding.
 pub(super) struct Layers {
-    pub(super) front: [[wgpu::RenderPipeline; 2]; 2],
-    pub(super) back: [wgpu::RenderPipeline; 2],
+    front: Pane,
+    back: Pane,
+}
+
+impl Layers {
+    pub(super) fn front(&self, double_sided: bool, mirrored: bool) -> &wgpu::RenderPipeline {
+        self.front.get(double_sided, mirrored)
+    }
+
+    /// One-sided things only: the back pipeline culls the faces toward the camera.
+    pub(super) fn back(&self, mirrored: bool) -> &wgpu::RenderPipeline {
+        self.back.get(false, mirrored)
+    }
+}
+
+fn winding(mirrored: bool) -> wgpu::FrontFace {
+    if mirrored { wgpu::FrontFace::Cw } else { wgpu::FrontFace::Ccw }
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -68,55 +123,47 @@ pub(super) enum Mode {
 }
 
 /// What the solid and the clear things' pipelines are made with: the scene's shaders, compiled
-/// once for both, and the layout they bind by.
-pub(super) struct Things<'a> {
-    device: &'a wgpu::Device,
-    vs: wgpu::ShaderModule,
-    fs: wgpu::ShaderModule,
-    layouts: &'a Layouts,
-    material: &'a wgpu::BindGroupLayout,
+/// once for all of them, and the layouts they bind by. Each set of pipelines it hands out makes
+/// its own as frames ask for them.
+pub(super) struct Things {
+    maker: Arc<Maker>,
 }
 
-impl<'a> Things<'a> {
-    pub(super) fn new(device: &'a wgpu::Device, layouts: &'a Layouts) -> Self {
+impl Things {
+    pub(super) fn new(device: &wgpu::Device, layouts: &Layouts) -> Self {
         Self::with_source(device, layouts, Sources::shared(scene_source()), &layouts.material)
     }
 
-    pub(super) fn with_source(device: &'a wgpu::Device, layouts: &'a Layouts, source: Sources, material: &'a wgpu::BindGroupLayout) -> Self {
+    pub(super) fn with_source(device: &wgpu::Device, layouts: &Layouts, source: Sources, material: &wgpu::BindGroupLayout) -> Self {
         let (vs, fs) = source.compile(device, "scene");
-        Things { device, vs, fs, layouts, material }
-    }
-
-    fn layout(&self, frame: &wgpu::BindGroupLayout) -> wgpu::PipelineLayout {
-        self.device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
-            label: Some("scene"),
-            bind_group_layouts: &[Some(frame), Some(self.material), Some(&self.layouts.surface), Some(&self.layouts.material)],
-            immediate_size: 0,
-        })
+        let layout = |frame: &wgpu::BindGroupLayout| {
+            device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+                label: Some("scene"),
+                bind_group_layouts: &[Some(frame), Some(material), Some(&layouts.surface), Some(&layouts.material)],
+                immediate_size: 0,
+            })
+        };
+        let maker = Maker { device: device.clone(), vs, fs, frame: layout(&layouts.frame), transmission: layout(&layouts.transmission) };
+        Things { maker: Arc::new(maker) }
     }
 
     pub(super) fn lit(&self, mode: Mode) -> Lit {
-        let layout = self.layout(if mode == Mode::Transmission { &self.layouts.transmission } else { &self.layouts.frame });
-        [1, MSAA].map(|samples| {
-            [
-                [self.pipeline(&layout, mode, true, wgpu::FrontFace::Ccw, samples), self.pipeline(&layout, mode, true, wgpu::FrontFace::Cw, samples)],
-                [self.pipeline(&layout, mode, false, wgpu::FrontFace::Ccw, samples), self.pipeline(&layout, mode, false, wgpu::FrontFace::Cw, samples)],
-            ]
-        })
+        Lit { maker: self.maker.clone(), mode, made: Default::default() }
     }
 
     pub(super) fn pane(&self, mode: Mode) -> Pane {
-        let layout = self.layout(&self.layouts.frame);
-        [true, false].map(|cull| [wgpu::FrontFace::Ccw, wgpu::FrontFace::Cw].map(|winding| self.pipeline(&layout, mode, cull, winding, 1)))
+        Pane { maker: self.maker.clone(), mode, made: Default::default() }
     }
 
     pub(super) fn layers(&self) -> Layers {
-        let layout = self.layout(&self.layouts.frame);
-        let windings = |mode, cull| [wgpu::FrontFace::Ccw, wgpu::FrontFace::Cw].map(|winding| self.pipeline(&layout, mode, cull, winding, 1));
-        Layers { front: [windings(Mode::Front, true), windings(Mode::Front, false)], back: windings(Mode::Back, true) }
+        Layers { front: self.pane(Mode::Front), back: self.pane(Mode::Back) }
     }
+}
 
-    fn pipeline(&self, layout: &wgpu::PipelineLayout, mode: Mode, cull: bool, front_face: wgpu::FrontFace, samples: u32) -> wgpu::RenderPipeline {
+impl Maker {
+    fn pipeline(&self, mode: Mode, cull: bool, front_face: wgpu::FrontFace, samples: u32) -> wgpu::RenderPipeline {
+        let layout = if mode == Mode::Transmission { &self.transmission } else { &self.frame };
+        super::COUNTERS.pipelines.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         let clear = matches!(mode, Mode::Blend | Mode::Transmission | Mode::Pane);
         let premultiplied = wgpu::BlendState {
             color: wgpu::BlendComponent { src_factor: wgpu::BlendFactor::One, dst_factor: wgpu::BlendFactor::OneMinusSrcAlpha, operation: wgpu::BlendOperation::Add },
