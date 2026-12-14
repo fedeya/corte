@@ -27,7 +27,8 @@ export interface Part {
    * What it's made of, over what its mesh's surfaces are made of, field by field. A roughness, a
    * metalness, or a coat's, a film's or a sheen's number it says is that one all over, as a
    * thing's is, which its surfaces' maps of it no longer scale; the maps of what it doesn't say
-   * still do. A sheen's `color` it says replaces its surfaces' sheen colors, which tints their
+   * still do. Setting `anisotropy.strength` keeps the directions from its map.
+   * A sheen's `color` replaces its surfaces' sheen colors and tints their
    * sheen color maps, as its `color` tints their pictures.
    */
   readonly material?: Material & { readonly shader?: never }
@@ -101,9 +102,11 @@ export const combine = (parts: ReadonlyArray<Part>): Mesh => {
         thicknessTransform,
         ...surface
       } = whole
-      // An anisotropy map's directions stay read under a strength said all over: the part keeps
-      // it, and its renderer leaves its blue unread only for a thing that says one.
       const maps = {
+        // Only the blue channel is replaced. Keep this choice through further combinations.
+        ...(surface.anisotropyMap !== undefined && said?.anisotropy?.strength !== undefined
+          ? { anisotropyDirectionOnly: true }
+          : {}),
         ...(roughnessMap === undefined || said?.roughness !== undefined ? {} : { roughnessMap }),
         ...(metalnessMap === undefined || said?.metalness !== undefined ? {} : { metalnessMap }),
         ...(coatMap === undefined || said?.coat?.strength !== undefined ? {} : { coatMap }),

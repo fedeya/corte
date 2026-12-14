@@ -1,3 +1,4 @@
+import { layerMaps } from "../src/engine/layers.ts"
 import { source as spaceSource } from "../src/engine/source.ts"
 import { expect, it } from "@effect/vitest"
 import { Effect, Schema } from "effect"
@@ -12,7 +13,20 @@ import { PrepareId } from "../../core/src/pixels/sources.ts"
 
 const ball = Space.sphere({ radius: 1, segments: 64, rings: 32 })
 const whole = ball.triangles.length / 3
+const weak = { ...ball, surfaces: [{ triangles: whole, anisotropyMap: png([128, 255, 0, 255]) }] }
+const strong = { anisotropy: { strength: 1 } }
+const combined = Space.combine([{ mesh: weak, material: strong }])
+const checkered = {
+  ...ball,
+  surfaces: [{ triangles: whole, sheenColorMap: png([0, 0, 0, 255], [255, 255, 255, 255]) }],
+}
 const meshes = {
+  weak,
+  combined,
+  nested: Space.combine([{ mesh: combined, material: { anisotropy: { rotation: 0 } } }]),
+  // Sample on the seam between black and white and far enough away to read the last mip.
+  seam: { ...checkered, uvs: new Float32Array((ball.positions.length / 3) * 2).fill(0.5) },
+  distant: { ...checkered, uvs: Float32Array.from(ball.uvs ?? [], (value) => value * 1024) },
   ball,
   // The same ball, its highlights' direction said pixel by pixel: up the picture, at full strength.
   drawnUp: { ...ball, surfaces: [{ triangles: whole, anisotropyMap: png([128, 255, 255, 255]) }] },
@@ -114,6 +128,21 @@ it.effect.skipIf(!spaceReady)("stretches a highlight along the tangent, turned b
   }).pipe(Effect.provide(services)),
 )
 
+it.effect.skipIf(!spaceReady)("keeps the mapped direction and a uniform strength through repeated combinations", () =>
+  Effect.gen(function* () {
+    const render = (mesh: string, material: Space.Material) => {
+      const world = lamped(material)
+      return drawn({ ...world, things: [{ ...world.things[0]!, mesh }] })
+    }
+    const reference = yield* render("weak", strong)
+    expect(reference.rgba).toEqual((yield* render("drawnUp", { anisotropy: {} })).rgba)
+    expect(reference.rgba).not.toEqual((yield* render("weak", { anisotropy: {} })).rgba)
+    for (const mesh of ["combined", "nested"]) {
+      expect((yield* render(mesh, {})).rgba).toEqual(reference.rgba)
+    }
+  }).pipe(Effect.provide(services)),
+)
+
 /** A white ball under a white sky, reflecting it. */
 const sky = (material: Space.Material): Space.World => ({
   camera: front,
@@ -165,6 +194,26 @@ const rim = (material: Space.Material, mesh = "ball"): Space.World => ({
 })
 const brightness = (picture: { readonly at: (x: number, y: number) => ReadonlyArray<number> }, x: number, y: number) =>
   picture.at(x, y).reduce((sum, channel) => sum + channel, 0)
+
+it("resizes sheen RGB in linear light while preserving roughness and the other layers as data", () => {
+  const color = { width: 2, height: 1, rgba: Uint8Array.of(0, 128, 255, 0, 255, 128, 0, 0) }
+  const data = { width: 3, height: 1, rgba: new Uint8Array(12).fill(128) }
+  const packed = layerMaps({ sheenColor: color, sheenRoughness: data, anisotropy: data })
+  expect(packed?.rgba.slice(16, 20)).toEqual(Uint8Array.of(128, 128, 128, 255))
+  expect(packed?.rgba.slice(28, 32)).toEqual(Uint8Array.of(128, 55, 128, 128))
+})
+
+it.effect.skipIf(!spaceReady)("averages black and white sheen to half the light at a seam and in the last mip", () =>
+  Effect.gen(function* () {
+    const half = yield* drawn(rim({ sheen: { roughness: 0.4, strength: 0.5 } }))
+    for (const mesh of ["seam", "distant"]) {
+      const mapped = yield* drawn(rim({ sheen: { roughness: 0.4 } }, mesh))
+      let most = 0
+      for (const [i, level] of mapped.rgba.entries()) most = Math.max(most, Math.abs(level - (half.rgba[i] ?? 0)))
+      expect(most).toBeLessThanOrEqual(2)
+    }
+  }).pipe(Effect.provide(services)),
+)
 
 it.effect.skipIf(!spaceReady)("lights a sheen at the edges, where the fibres catch light, and less face on", () =>
   Effect.gen(function* () {

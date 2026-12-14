@@ -57,10 +57,8 @@ fn layers_at(row: u32, uv: vec2f) -> Layers {
   }
   if ((layers.maps & (LAYER_SHEEN_COLOR | LAYER_SHEEN_ROUGHNESS)) != 0u) {
     let fibres = textureSample(layer_maps, surface_sampler, uv, 2);
-    // The colors are encoded as sRGB, as glTF's sheen color texture holds them.
-    let encoded = fibres.rgb;
-    let linear = select(pow((encoded + 0.055) / 1.055, vec3f(2.4)), encoded / 12.92, encoded <= vec3f(0.04045));
-    layers.sheen *= select(vec3f(1.0), linear, (layers.maps & LAYER_SHEEN_COLOR) != 0u);
+    // Packed in linear light before resizing, generating mipmaps or sampling.
+    layers.sheen *= select(vec3f(1.0), fibres.rgb, (layers.maps & LAYER_SHEEN_COLOR) != 0u);
     layers.sheen_roughness *= select(1.0, fibres.a, (layers.maps & LAYER_SHEEN_ROUGHNESS) != 0u);
   }
   return layers;

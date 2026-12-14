@@ -137,6 +137,8 @@ export interface Surface {
    * the picture's directions, which stay read.
    */
   readonly anisotropyMap?: Uint8Array
+  /** `combine` keeps the map's directions but ignores its blue channel when a part sets a uniform strength. */
+  readonly anisotropyDirectionOnly?: boolean
   /**
    * How much of it has a thin film pixel by pixel, as a glTF material's `iridescenceTexture`
    * holds it: its red, times its material's `iridescence.strength`. A thing whose `material` or

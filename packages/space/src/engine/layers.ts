@@ -1,4 +1,5 @@
 import type { Material, Surface, Texture } from "@corte/core/Space"
+import { toLinear } from "@corte/runtime/Color"
 import type * as V from "@corte/runtime/Vector"
 import { LayerMaps, Optics } from "../internal/generated/space-native.ts"
 import * as M from "./math.ts"
@@ -18,6 +19,7 @@ const filmRange = [100, 400] as const
 export type Own = Pick<
   Surface,
   | "anisotropyMap"
+  | "anisotropyDirectionOnly"
   | "iridescenceMap"
   | "iridescenceThicknessMap"
   | "iridescenceThickness"
@@ -30,7 +32,9 @@ export type Own = Pick<
 
 /** Which of a surface's layer maps it has (`LayerMaps`), before what a thing says over them. */
 export const mapsOf = (own: Own) =>
-  (own.anisotropyMap === undefined ? 0 : LayerMaps.anisotropy | LayerMaps.anisotropyStrength) |
+  (own.anisotropyMap === undefined
+    ? 0
+    : LayerMaps.anisotropy | (own.anisotropyDirectionOnly ? 0 : LayerMaps.anisotropyStrength)) |
   (own.iridescenceMap === undefined ? 0 : LayerMaps.iridescence) |
   (own.iridescenceThicknessMap === undefined ? 0 : LayerMaps.iridescenceThickness) |
   (own.sheenColorMap === undefined ? 0 : LayerMaps.sheenColor) |
@@ -163,17 +167,33 @@ export const opticsBlock = (options: {
   ]
 }
 
+// The array texture also carries scalar data. Decode only sheen RGB before any
+// filtering, including the resize here and the GPU's mip and bilinear filters.
+const linearBytes = Float64Array.from({ length: 256 }, (_, value) => 255 * toLinear(value / 255))
+
 /**
  * A channel of `map` at the texel centres of a picture `width` by `height`, bilinearly and
  * repeated as the GPU samples it: the map itself where the sizes agree.
  */
-const resample = (map: Texture, channel: number, width: number, height: number, into: Uint8Array, to: number) => {
+const resample = (
+  map: Texture,
+  channel: number,
+  width: number,
+  height: number,
+  into: Uint8Array,
+  to: number,
+  color: boolean,
+) => {
+  const value = (offset: number) => {
+    const byte = map.rgba[offset + channel] ?? 0
+    return color ? (linearBytes[byte] ?? 0) : byte
+  }
   if (map.width === width && map.height === height) {
-    for (let i = 0; i < width * height; i++) into[i * 4 + to] = map.rgba[i * 4 + channel] ?? 0
+    for (let i = 0; i < width * height; i++) into[i * 4 + to] = Math.round(value(i * 4))
     return
   }
   const read = (x: number, y: number) =>
-    map.rgba[4 * (((y + map.height) % map.height) * map.width + ((x + map.width) % map.width)) + channel] ?? 0
+    value(4 * (((y + map.height) % map.height) * map.width + ((x + map.width) % map.width)))
   for (let y = 0; y < height; y++) {
     const v = ((y + 0.5) * map.height) / height - 0.5
     const top = Math.floor(v)
@@ -216,15 +236,16 @@ export const layerMaps = (sources: Sources): Texture | undefined => {
   const { width, height } = given.slice(1).reduce(packedGrid, first)
   const size = width * height * 4
   const rgba = new Uint8Array(size * LayerMaps.layers).fill(255)
-  const lay = (map: Texture | undefined, channel: number, layer: number, to: number = channel) => {
-    if (map !== undefined) resample(map, channel, width, height, rgba.subarray(layer * size, (layer + 1) * size), to)
+  const lay = (map: Texture | undefined, channel: number, layer: number, to: number = channel, color = false) => {
+    if (map === undefined) return
+    resample(map, channel, width, height, rgba.subarray(layer * size, (layer + 1) * size), to, color)
   }
   lay(sources.coat, 0, 0)
   lay(sources.coatRoughness, 1, 0)
   lay(sources.iridescence, 0, 0, 2)
   lay(sources.iridescenceThickness, 1, 0, 3)
   for (const channel of [0, 1, 2]) lay(sources.anisotropy, channel, 1)
-  for (const channel of [0, 1, 2]) lay(sources.sheenColor, channel, 2)
+  for (const channel of [0, 1, 2]) lay(sources.sheenColor, channel, 2, channel, true)
   lay(sources.sheenRoughness, 3, 2)
   lay(sources.transmission, 0, 3)
   lay(sources.thickness, 1, 3)

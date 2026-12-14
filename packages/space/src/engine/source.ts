@@ -93,6 +93,9 @@ const surfacesIssue = (mesh: Mesh): string | undefined => {
   if (Result.isFailure(runs)) return runs.failure
   for (const [index, surface] of (mesh.surfaces ?? []).entries()) {
     const { material, baseColor, glow, alpha, thicknessTransform, sheenColor, iridescenceThickness, unread } = surface
+    if (surface.anisotropyDirectionOnly !== undefined && typeof surface.anisotropyDirectionOnly !== "boolean") {
+      return `Surface ${index}'s anisotropyDirectionOnly needs true to ignore the map's strength or false to use it`
+    }
     if (unread !== undefined && (!Array.isArray(unread) || !unread.every((note) => typeof note === "string"))) {
       return `Surface ${index}'s unread needs a list of sentences, each a string`
     }
