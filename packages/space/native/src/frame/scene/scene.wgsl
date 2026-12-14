@@ -702,7 +702,9 @@ fn illuminate(in: Lit, front: bool, open: f32) -> Shaded {
   let coat_roughness = clamp(in.coat.y * select(1.0, coat_read.g, (reads & FINISH_COAT_ROUGHNESS) != 0u), 0.02, 1.0);
   let coat_glancing = glancing(dot(surface, toward_eye));
   let coat_fresnel = coat * (0.04 + 0.96 * coat_glancing);
-  let under = 1.0 - coat_fresnel;
+  let under_coat = 1.0 - coat_fresnel;
+  // The base reflects and transmits through the same sheen and clear coat.
+  let under_layers = response.sheen_under * under_coat;
   let ambient = frame.ambient;
   let lambert = dot(normal, frame.toward);
   let surface_lambert = dot(surface, frame.toward);
@@ -804,12 +806,7 @@ fn illuminate(in: Lit, front: bool, open: f32) -> Shaded {
     if (response.iridescence > 0.0) {
       fresnel = mix(fresnel, response.environment_film, response.iridescence);
     }
-    reflected = around * fresnel * mix(1.0, 0.5, roughness) * under;
-  }
-  // What's under the sheen shows through as much as the sheen doesn't reflect: what it reflected
-  // of what's round it too, its coat's apart.
-  if (sheening) {
-    reflected *= response.sheen_under;
+    reflected = around * fresnel * mix(1.0, 0.5, roughness) * under_layers;
   }
   if (coated) {
     let coat_reflection = reflect(-toward_eye, surface);
@@ -820,7 +817,7 @@ fn illuminate(in: Lit, front: bool, open: f32) -> Shaded {
     let base = dielectric + (max(1.0 - roughness, dielectric) - dielectric) * glancing_eye;
     // Leave coverage for the reflection even when the view behind the film is clear.
     let fresnel = mix(base, film_share, response.iridescence);
-    out.through = transmission * (1.0 - metalness) * (1.0 - fresnel) * under;
+    out.through = transmission * (1.0 - metalness) * (1.0 - fresnel) * under_layers;
     out.tint = albedo;
     // Snell's law. A mesh-local ray of given length travels farther under
     // scale. Project its endpoint through this camera, including ortho views.
@@ -835,11 +832,12 @@ fn illuminate(in: Lit, front: bool, open: f32) -> Shaded {
       out.ray_blue = refracted(toward_eye, normal, ior + spread, optics);
     }
   }
-  // Its own glow is under the coat too, as glTF's clearcoat dims emission.
-  out.color = (diffuse * light + glint + glow) * under + coat_glint + reflected;
+  // The clear coat covers the sheen and the surface's own glow as well.
+  let base_light = diffuse * light + glint;
+  out.color = (base_light + glow) * under_coat + coat_glint + reflected;
   if (sheening) {
-    // The sheen over what's under it, which it dims, and under the coat; the glow shows through.
-    out.color = ((diffuse * light + glint) * response.sheen_under + sheen_light + response.sheen * response.sheen_albedo * fill + glow) * under + coat_glint + reflected;
+    let fibres = sheen_light + response.sheen * response.sheen_albedo * fill;
+    out.color = base_light * under_layers + (fibres + glow) * under_coat + coat_glint + reflected;
   }
   return out;
 }

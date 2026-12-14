@@ -342,6 +342,36 @@ it.effect.skipIf(!spaceReady)("lights a sheen at the edges, where the fibres cat
   }).pipe(Effect.provide(services)),
 )
 
+it.effect.skipIf(!spaceReady)("lets the same share through a sheen over clear and opaque backgrounds", () =>
+  Effect.gen(function* () {
+    // Only the sheen sends red to the eye. Blue comes solely from behind the pane.
+    const render = (strength: number, opaque: boolean) =>
+      drawn({
+        ...sky({}),
+        sky: { kind: "gradient", zenith: "white", horizon: "white", ground: "white", shown: false },
+        ...(opaque ? { background: "#0000FF" } : {}),
+        things: [
+          {
+            mesh: "pane",
+            rotation: [0, 80, 0],
+            color: "white",
+            material: { transmission: 1, ior: 1, sheen: { color: "#FF0000", strength } },
+          },
+        ],
+      })
+    for (const strength of [0, 0.5, 1]) {
+      const clear = yield* render(strength, false)
+      const blue = yield* render(strength, true)
+      const alpha = clear.rgba[(48 * size + 48) * 4 + 3]! / 255
+      if (strength === 0) expect(alpha).toBe(0)
+      else expect(alpha).toBeGreaterThan(0.02)
+      const [red = 0, , transmitted = 0] = blue.at(48, 48)
+      expect(Math.abs(linear(red) - linear(clear.at(48, 48)[0]!) * alpha)).toBeLessThan(0.01)
+      expect(Math.abs(linear(transmitted) - (1 - alpha))).toBeLessThan(0.01)
+    }
+  }).pipe(Effect.provide(services)),
+)
+
 it.effect.skipIf(!spaceReady)("splits the view through clear glass into colors by its dispersion", () =>
   Effect.gen(function* () {
     const behind = (material: Space.Material): Space.World => ({
