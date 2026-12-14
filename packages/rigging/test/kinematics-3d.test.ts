@@ -159,6 +159,43 @@ describe("chains in 3D", () => {
     expect(folded.miss).toBeLessThan(1e-12)
   })
 
+  it("finds the first fold even when the reach only touches the target distance", () => {
+    const chain = { root: [0, 0, 0], lengths: [1, 1, 1], bend: [0, 1, 0] } as const
+    for (const distance of [0, 0.001, 0.01]) {
+      const pose = Kinematics.reach3D({ ...chain, target: [distance, 0, 0] })
+      expect(pose.reached).toBe(true)
+      expect(pose.miss).toBeLessThan(1e-12)
+      // Three equal links reach 1 + 2 cos(angle) before they close a triangle.
+      expect(pose.joints[0].angle).toBeCloseTo((Math.acos((distance - 1) / 2) * 180) / Math.PI, 9)
+      expect(pose.joints[1].angle).toBe(pose.joints[0].angle)
+    }
+  })
+
+  it("finds the closest fold between joint stops when the target is too near", () => {
+    // Squared reach is 1.25 + 3 cos(angle) + 2 cos²(angle), minimized at cos(angle) = -0.75.
+    const chain = { root: [0, 0, 0], lengths: [1, 1, 0.5], bend: [0, 1, 0] } as const
+    const minimum = Math.sqrt(0.125)
+    const pose = Kinematics.reach3D({ ...chain, target: [0, 0, 0] })
+    expect(pose.reached).toBe(false)
+    expect(pose.miss).toBeCloseTo(minimum, 12)
+    expect(pose.joints[0].angle).toBeCloseTo((Math.acos(-0.75) * 180) / Math.PI, 9)
+    const onLimit = Kinematics.reach3D({ ...chain, target: [minimum, 0, 0] })
+    expect(onLimit.reached).toBe(true)
+  })
+
+  it("keeps the first solution when a slow joint makes the full curl range very large", () => {
+    const pose = Kinematics.reach3D({
+      root: [0, 0, 0],
+      lengths: [1, 1, 1],
+      bend: [0, 1, 0],
+      target: [2.9, 0, 0],
+      joints: [{ max: 60 }, { share: 0.00001 }],
+    })
+    expect(pose.reached).toBe(true)
+    expect(pose.joints[0].angle).toBeLessThan(60)
+    expect(pose.joints[1].angle).toBeCloseTo(0.00001 * pose.joints[0].angle, 10)
+  })
+
   it("refuses what it can't solve, saying what to write", () => {
     expect(() => Kinematics.reach3D({ ...finger, bend: [0, 0, 0] })).toThrow(
       "`bend` has no length: give the way the joints point, as [0, 1, 0] for joints that point up",

@@ -80,6 +80,32 @@ describe("a touch", () => {
     expect(previous).toEqual({ point: [1, 0, 0], normal: [0, 1, 0], clearance: 0.08 })
   })
 
+  it("fits the return and crossing into a gap shorter than the release", () => {
+    const quick = (age: number) =>
+      Gesture.touch({
+        time: at(age),
+        hover: 0.1,
+        clearance: 0.08,
+        holds: [
+          { on: key, down: s(1), up: s(2) },
+          { on: next, down: s(2.03) },
+        ],
+      })
+    const returning = quick(2.01)
+    expect(returning.touching).toBe(true)
+    expect(returning.pressures[0]).toBeGreaterThan(0)
+    expect(returning.target.point[0]).toBe(0)
+    const crossing = quick(2.0225)
+    expect(crossing.touching).toBe(false)
+    expect(crossing.pressures[0]).toBe(0)
+    expect(crossing.target.point[0]).toBeCloseTo(0.5, 8)
+    expect(crossing.target.clearance).toBeGreaterThan(0.08)
+    expect(quick(2.03)).toMatchObject({ touching: true, target: { point: next.point, clearance: 0.08 } })
+    expect(() => Gesture.touch({ ...sheet, time: at(2), holds: [sheet.holds[0], { on: next, down: s(2) }] })).toThrow(
+      "leave time",
+    )
+  })
+
   it("moves smoothly and gives the same touch for a frame drawn alone, out of order or in between", () => {
     const ages = Array.from({ length: 900 }, (_, index) => 0.5 + index / 200)
     const inOrder = ages.map((age) => touch(age))

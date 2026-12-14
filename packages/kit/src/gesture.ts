@@ -87,12 +87,13 @@ export interface Touch {
  * `up` with the tip still on it; only then does the tip rise. Between two holds it rises to
  * `hover`, crosses to the next surface over the top and comes down on it in time for its `down`,
  * with no slide while it touches; when two holds are closer than a rise and a descent, it rises
- * less and crosses as it goes. Contact and pressure are apart, so a key that is back still has the
+ * and crosses at the same time. A return takes at most half the gap between holds, leaving
+ * the rest for the crossing. Contact and pressure are apart, so a key that is back still has the
  * fingertip on it. Every part eases in and out, and the same frame gives the same touch whether
  * drawn alone, out of order or between two others.
  *
  * Copy it to change its shape: a press that skids, a step that drags its toe, a grip that squeezes.
- * Throws `IllegalArgumentError` when a hold starts before the one before it is let go.
+ * Throws `IllegalArgumentError` when consecutive holds leave no time to cross.
  *
  * ```ts
  * import { Kinematics, Space, type Moment, type Video } from "corte-video"
@@ -155,13 +156,25 @@ export const touch = (options: TouchOptions): Touch => {
         `Gesture.touch: hold ${index + 1} has no up, so it lasts and hold ${index + 2} can't follow it: give it an up`,
       )
     }
+    if (next !== undefined && next.down === up) {
+      throw new Cause.IllegalArgumentError(
+        `Gesture.touch: holds ${index + 1} and ${index + 2} meet at the same instant: leave time to cross between them`,
+      )
+    }
     if (next !== undefined && next.down > up) {
       throw new Cause.IllegalArgumentError(
         `Gesture.touch: hold ${index + 2} goes down ${(next.down - up).toFixed(3)} seconds before hold ${index + 1} comes up: a tip holds one surface at a time, so give them in order`,
       )
     }
   })
-  const pressures = marks.map(({ down, up }) => through(down, travel) * (1 - through(up, back)))
+  // Keep the tip on the returning surface until its pressure reaches zero.
+  // Use the same shortened return for motion, pressure and contact.
+  const timed = marks.map(({ down, up }, index) => {
+    const next = marks[index + 1]
+    const release = next === undefined ? back : Math.min(back, (up - next.down) / 2)
+    return { down, leaving: up - release, pressure: through(down, travel) * (1 - through(up, release)) }
+  })
+  const pressures = timed.map(({ pressure }) => pressure)
   const surface = ({ on }: Hold, index: number) => (typeof on === "function" ? on(pressures[index] ?? 0) : on)
   const head = surface(holds[0], 0)
   const surfaces = holds.map(surface)
@@ -175,7 +188,7 @@ export const touch = (options: TouchOptions): Touch => {
       clearance: clearance + hover * risen,
     }
   }
-  const touching = marks.some(({ down, up }) => down >= 0 && up - back <= 0)
+  const touching = timed.some(({ down, leaving }) => down >= 0 && leaving <= 0)
   const first = marks[0]
   // Before the first hold: over it, coming down onto it.
   if (first === undefined || first.down < 0) {
@@ -184,14 +197,14 @@ export const touch = (options: TouchOptions): Touch => {
   }
   const last = marks.length - 1
   for (let index = 0; index < last; index++) {
-    const leaving = (marks[index]?.up ?? 0) - back
+    const leaving = timed[index]?.leaving ?? 0
     const arriving = -(marks[index + 1]?.down ?? 0)
     if (leaving < 0 || arriving < 0) continue
     // Between two holds: up, across at the top, and down, all within the time between them.
     const between = leaving + arriving
     const fit = Math.min(1, between / (lift + approach))
     const [rise, fall] = [lift * fit, approach * fit]
-    const level = between - rise - fall
+    const level = Math.max(0, between - (lift + approach))
     const risen = through(leaving, rise) * (1 - through(leaving - rise - level, fall))
     const across = level > 0 ? through(leaving - rise, level) : through(leaving, between)
     return { target: target(index, index + 1, across, risen), pressures, touching }
@@ -201,6 +214,6 @@ export const touch = (options: TouchOptions): Touch => {
   marks.forEach(({ down }, index) => {
     if (down >= 0) at = index
   })
-  const risen = at === last ? through((marks[last]?.up ?? 0) - back, lift) : 0
+  const risen = at === last ? through(timed[last]?.leaving ?? 0, lift) : 0
   return { target: target(at, at, 0, risen), pressures, touching }
 }

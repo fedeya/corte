@@ -168,7 +168,7 @@ const Turn = Schema.Finite.check(Schema.isBetween({ minimum: -180, maximum: 180 
 /**
  * A point on a surface a chain's tip holds to: a `Space.SurfacePoint`, its `point` and the
  * `normal` the surface faces there, with the tip's `clearance`, how far the tip stays off the
- * surface along the normal. A fingertip with a pad 0.08 across rests on a key with a clearance of
+ * surface along the normal. A fingertip with a pad of radius 0.08 rests on a key with a clearance of
  * 0.08; a larger clearance hovers over it, a negative one presses into it. Leave it out for 0.
  * Give all three in the coordinates the chain is solved in: `Space.surfacePoint` with `in` gives
  * the surface of a moving part in those of the part the chain hangs from.
@@ -352,6 +352,20 @@ const across = (axis: Vec3): Vec3 => {
   return V.unit(add(pick, axis, -V.dot(pick, axis)))
 }
 
+// A zero bracketed by opposite signs, for either the reach error or its turning points.
+const bisect = (value: (t: number) => number, a: number, b: number) => {
+  const sign = Math.sign(value(a))
+  for (let i = 0; i < 100; i++) {
+    const mid = (a + b) / 2
+    if (mid === a || mid === b) break
+    const v = value(mid)
+    if (v === 0) return mid
+    if (Math.sign(v) === sign) a = mid
+    else b = mid
+  }
+  return Math.abs(value(a)) <= Math.abs(value(b)) ? a : b
+}
+
 /**
  * Poses a chain of links of fixed lengths, in 3D, to put its tip on `target`, bending its joints
  * toward `bend` and within their limits, or as near as it can. The joints bend in one plane, the
@@ -414,69 +428,95 @@ export function reach3D(options: Reach3DOptions): Pose3D {
       min: limits[index]?.min ?? -180,
       max: limits[index]?.max ?? 180,
     }))
-  const bends = (s: number) => joints.map(({ share, min, max }) => Math.min(max, Math.max(min, share * s)))
+  const bends = (s: number) =>
+    joints.map(({ share, min, max }) => {
+      if (share === 0) return Math.min(max, Math.max(min, 0))
+      if (s <= min / share) return min
+      if (s >= max / share) return max
+      return share * s
+    })
   // The chain laid in its plane from the origin along +x, each joint turning it clockwise, so
   // the joints stand out on the +y side of the line from its root to its tip.
-  const laid = (angles: ReadonlyArray<number>) => {
+  const laid = (angles: ReadonlyArray<number>, change?: ReadonlyArray<number>) => {
     const points: Array<readonly [number, number]> = [[0, 0]]
     const headings: Array<number> = []
     let [x, y, heading] = [0, 0, 0]
+    let [dx, dy, turn] = [0, 0, 0]
     lengths.forEach((length, index) => {
-      if (index > 0) heading -= ((angles[index - 1] ?? 0) * Math.PI) / 180
-      x += length * Math.cos(heading)
-      y += length * Math.sin(heading)
+      if (index > 0) {
+        heading -= ((angles[index - 1] ?? 0) * Math.PI) / 180
+        turn -= change?.[index - 1] ?? 0
+      }
+      const u = length * Math.cos(heading)
+      const v = length * Math.sin(heading)
+      x += u
+      y += v
+      dx -= turn * v
+      dy += turn * u
       points.push([x, y])
       headings.push(heading)
     })
-    return { points, headings, reach: Math.hypot(x, y) }
+    // The derivative of squared reach, up to a positive constant. It changes sign
+    // at a fold even when the tip just touches the target radius and turns back.
+    return { points, headings, reach: Math.hypot(x, y), slope: x * dx + y * dy }
   }
-  const reachAt = (s: number) => laid(bends(s)).reach
-
-  // The curl runs from every joint on its least bend to every joint on its most.
-  const curling = joints.filter(({ share }) => share > 0)
-  const lowest = Math.min(0, ...curling.map(({ min, share }) => min / share))
-  const highest = Math.max(0, ...curling.map(({ max, share }) => max / share))
-  const start = Math.min(highest, Math.max(lowest, 0))
   const total = lengths.reduce((sum, length) => sum + length, 0)
-  const samples = 128
-  // Look for the target's distance curling toward `bend` first, then the other way, and keep the
-  // least curl that reaches it; with none, the curl whose tip comes nearest.
-  const search = (from: number, to: number) => {
-    let [a, ra] = [from, reachAt(from) - distance]
-    if (ra === 0) return a
-    for (let step = 1; step <= samples; step++) {
-      const b = from + ((to - from) * step) / samples
-      const rb = reachAt(b) - distance
-      if (rb === 0) return b
-      if (Math.sign(ra) !== Math.sign(rb)) {
-        let [lo, hi, rlo] = [a, b, ra]
-        for (let i = 0; i < 200; i++) {
-          const mid = (lo + hi) / 2
-          if (mid === lo || mid === hi) break
-          const rm = reachAt(mid) - distance
-          if (rm === 0) return mid
-          if (Math.sign(rm) === Math.sign(rlo)) [lo, rlo] = [mid, rm]
-          else hi = mid
+  const straight = bends(0)
+  let closest = straight
+  let miss = Math.abs(laid(straight).reach - distance)
+  // Split where a joint starts or stops turning. In each piece the angles vary
+  // linearly. Search to each extremum before continuing past it, so two nearby
+  // solutions between samples give the first one, and a near miss gets the best fold.
+  const search = (direction: number) => {
+    const stops = new Set<number>()
+    for (const { share, min, max } of joints) {
+      if (share === 0) continue
+      for (const angle of [min, max]) if (angle * direction > 0) stops.add(angle / share)
+    }
+    let start = straight
+    for (const stop of [...stops].sort((a, b) => direction * (a - b))) {
+      const end = bends(stop)
+      const change = end.map((angle, i) => angle - (start[i] ?? 0))
+      const sweep = change.reduce((sum, angle) => sum + Math.abs(angle), 0)
+      if (sweep === 0) continue
+      const at = (t: number) => (t === 1 ? end : start.map((angle, i) => angle + t * (change[i] ?? 0)))
+      const slope = (t: number) => laid(at(t), change).slope
+      const error = (t: number) => laid(at(t)).reach - distance
+      let from = 0
+      let previous = error(from)
+      const visit = (to: number) => {
+        const next = error(to)
+        if (next === 0) return at(to)
+        if (Math.sign(previous) !== Math.sign(next)) return at(bisect(error, from, to))
+        if (Math.abs(next) < miss) {
+          closest = at(to)
+          miss = Math.abs(next)
         }
-        return Math.abs(rlo) <= Math.abs(reachAt(hi) - distance) ? lo : hi
+        from = to
+        previous = next
+        return undefined
       }
-      ;[a, ra] = [b, rb]
+      // Bound the last link's angular travel per interval independently of
+      // the number of joints or how unevenly they share the curl.
+      const steps = Math.max(2, Math.ceil(sweep / 5))
+      let last = slope(0)
+      for (let i = 1; i <= steps; i++) {
+        const t = i / steps
+        const next = slope(t)
+        if (next === 0 || (last !== 0 && Math.sign(last) !== Math.sign(next))) {
+          const turn = next === 0 ? t : bisect(slope, (i - 1) / steps, t)
+          const found = visit(turn)
+          if (found !== undefined) return found
+        }
+        last = next
+      }
+      const found = visit(1)
+      if (found !== undefined) return found
+      start = end
     }
     return undefined
   }
-  const nearest = () => {
-    let [best, error] = [start, Math.abs(reachAt(start) - distance)]
-    for (const to of [highest, lowest]) {
-      for (let step = 1; step <= samples; step++) {
-        const s = start + ((to - start) * step) / samples
-        const e = Math.abs(reachAt(s) - distance)
-        if (e < error) [best, error] = [s, e]
-      }
-    }
-    return best
-  }
-  const curl = search(start, highest) ?? (lowest < start ? search(start, lowest) : undefined) ?? nearest()
-  const angles = bends(curl)
+  const angles = miss === 0 ? straight : (search(1) ?? search(-1) ?? closest)
   const flat = laid(angles)
 
   // The plane: `forward` from the root to the target, `side` the part of `bend` across it.
