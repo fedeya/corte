@@ -45,6 +45,13 @@ const Meadow = Space.compute("Meadow", {
     output.tint = select(select(yellow, white, hue > 0.4), violet, hue > 0.75);`,
 })
 
+// Only the petals use the color. Each stem keeps its own material in the same batch.
+const Petals = Space.shader("Petals", {
+  params: Schema.Struct({}),
+  attributes: { color: { step: "instance", size: 3 } },
+  surface: "surface.color *= attributes.color;",
+})
+
 // Trees, in a wood on the north side: a trunk leans little, from its foot.
 const Wood = Space.compute("Wood", {
   params: Params,
@@ -73,7 +80,7 @@ const Glade = Space.view({
     const time = h.reads.time.age
     const width = 60
     const grass = Meadow.with({ time, width, lean: 28, seed: 3 }, { count: 200_000 })
-    const flowers = Meadow.with({ time, width, lean: 22, seed: 9 }, { count: 30_000 })
+    const { tint: color, ...flowers } = Meadow.with({ time, width, lean: 22, seed: 9 }, { count: 30_000 })
     const trees = Wood.with({ time, width, lean: 4, seed: 17 }, { count: 1500 })
     // A slow walk along the meadow, looking toward the wood.
     const walk = time * 0.9 - 4
@@ -103,13 +110,16 @@ const Glade = Space.view({
               .position([0, 0.22, 0])
               .material({ color: "#6B8A2E", roughness: 0.7, doubleSided: true }),
           ),
-        // The flowers' stems and their heads, from the same run: only the heads take its colors.
-        h.instances
-          .placements({ position: flowers.position, rotation: flowers.rotation, scale: flowers.scale })
-          .children(h.cylinder.position([0, 0.3, 0]).scale([0.012, 0.6, 0.012]).material({ color: "#4F6B22" })),
         h.instances
           .placements(flowers)
-          .children(h.sphere.position([0, 0.62, 0]).scale(0.045).material({ color: "#FFFFFF", roughness: 0.5 })),
+          .children(
+            h.cylinder.position([0, 0.3, 0]).scale([0.012, 0.6, 0.012]).material({ color: "#4F6B22" }),
+            h.sphere
+              .position([0, 0.62, 0])
+              .scale(0.045)
+              .material({ color: "#FFFFFF", roughness: 0.5 })
+              .material(Petals.with({}, { color })),
+          ),
         h.instances
           .placements(trees)
           .children(
