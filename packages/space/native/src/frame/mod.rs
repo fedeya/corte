@@ -525,7 +525,7 @@ impl Stage {
         let mut encoder = gpu.device.create_command_encoder(&wgpu::CommandEncoderDescriptor { label: Some("world") });
         // A simulation steps and copies its state in submissions of its own, before this one.
         simulate::record(self, gpu, &world.simulations, &exposure.attributes, &targets.attributes, checks)?;
-        compute::record(self, gpu, world, &exposure.instances, &targets.attributes, &mut encoder, checks)?;
+        compute::record(self, gpu, world, &exposure.instances, &targets.attributes, scene.copy_draws(), &mut encoder, checks)?;
         let mut main = steps(&scene, targets, first, exposures);
         // Other cameras, then what the groups that reflect what's round them see, then the main
         // view, which reads both: each lit by shadows cast once.
@@ -566,7 +566,7 @@ impl Stage {
             written.push((cloud.into as usize, u64::from(cloud.count) * 8));
         }
         for batch in &world.copies {
-            written.push((batch.into as usize, u64::from(batch.count) * u64::from(batch.rows) * compute::COPY_ROW_FLOATS as u64));
+            written.push((batch.into as usize, u64::from(batch.count) * u64::from(batch.rows) * u64::from(batch.views()) * compute::COPY_ROW_FLOATS as u64));
         }
         for call in &world.simulations {
             let program = self.simulation_program(call.program)?;

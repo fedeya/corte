@@ -540,6 +540,7 @@ describe("solid booleans in a world", () => {
           at: "things[0].things[0].things[0]",
           copies: 2,
           levels: [{ pictureHeight: 10 }, {}],
+          chosen: "counted",
           views: [
             { drawn: [1, 1], none: 0, pictureHeight: { least: expect.closeTo(5, 9), most: expect.closeTo(25, 9) } },
           ],

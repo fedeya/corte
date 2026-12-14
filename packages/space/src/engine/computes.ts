@@ -257,6 +257,40 @@ export const copyRowFloats = INSTANCE_FLOATS - INSTANCE_HEADER
  * instance rows each, within the batch's matrix `outer`: the index of the frame's copies the rows
  * name. The GPU writes their rows into a column of its own, `rows` times as many as copies.
  */
+/**
+ * The levels of detail among copies placed on the GPU, as copies.wgsl's `choosing` reads them: the
+ * views that choose, each h.detail in a copy (its matrix in the copy, its levels' picture heights
+ * and how many), and each template row's details and levels, outermost first.
+ */
+export interface CopyLevels {
+  readonly views: ReadonlyArray<M.View>
+  readonly details: ReadonlyArray<{ readonly matrix: M.Affine; readonly heights: ReadonlyArray<number> }>
+  readonly conditions: ReadonlyArray<ReadonlyArray<readonly [detail: number, level: number]>>
+}
+
+// Laid out as copies.wgsl's `choice` reads them, a vec4 a slot: each view, each detail, each row,
+// then the entries the details and rows point at.
+const levelsOf = ({ views, details, conditions }: CopyLevels) => {
+  const entries: Array<number> = []
+  const enter = (values: ReadonlyArray<readonly [number, number?]>) => {
+    const first = entries.length / 4
+    for (const [x, y = 0] of values) entries.push(x, y, 0, 0)
+    return first
+  }
+  return {
+    views: views.flatMap((view) => [...view.eye, view.perspective ? 1 : 0, ...view.forward, view.scale, ...view.up, 0]),
+    details: details.flatMap(({ matrix, heights }) => [
+      ...matrix,
+      heights.length,
+      enter(heights.map((height) => [height])),
+      0,
+      0,
+    ]),
+    rows: conditions.flatMap((held) => [held.length, enter(held), 0, 0]),
+    entries,
+  }
+}
+
 export const placedCopies = (
   frame: Work,
   label: string,
@@ -265,6 +299,7 @@ export const placedCopies = (
   rows: number,
   outer: ReadonlyArray<number>,
   sources: Sources,
+  levels?: CopyLevels,
 ) => {
   const columnOf = (column: string | ComputedColumn, size: number) => {
     if (typeof column === "string") return heldColumn(frame, column, copies.count * size, sources)
@@ -288,7 +323,9 @@ export const placedCopies = (
     scales: optional(copies.scales, copies.scaleSize),
     scaleSize: copies.scaleSize,
     tints: optional(copies.tints, 3),
-    into: columnFor(frame, room(run.count * rows * copyRowFloats)),
+    // With levels, a run of every row for each view: the rows a view drew, the rest unwritten.
+    into: columnFor(frame, room(run.count * rows * copyRowFloats * (levels?.views.length ?? 1))),
+    levels: levels === undefined ? null : levelsOf(levels),
   })
   return frame.copies.length - 1
 }

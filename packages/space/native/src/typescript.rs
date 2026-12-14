@@ -10,7 +10,7 @@ use std::path::Path;
 use ts_rs::{Config, TS};
 
 use crate::layout::{CASTS_SHADOW, CLEAR, DOUBLE_SIDED, FINISH_COAT, FINISH_COAT_ROUGHNESS, FINISH_METALNESS, FINISH_ROUGHNESS, Field, INSTANCE_FLOATS, INSTANCE_HEADER, Instance, LAYER_ANISOTROPY, LAYER_ANISOTROPY_STRENGTH, LAYER_IRIDESCENCE, LAYER_IRIDESCENCE_THICKNESS, LAYER_MAPS, LAYER_SHEEN_COLOR, LAYER_SHEEN_ROUGHNESS, LAYER_THICKNESS, LAYER_TRANSMISSION, MIRRORED, OPTICS_LAYERS, OPTICS_MATTE, OPTICS_SHINY, TRANSMITS, VERTEX_FLOATS, Vertex};
-use crate::world::{AreaLamp, CameraPass, Capture, PassOutput, Bloom, Focus, Fog, Lamp, LampShadow, Light, Occlusion, Outline, PictureSky, Rays, ShaderCall, ComputeCall, SimulationCall, PointPack, CopyPack, Shadow, Sky, World};
+use crate::world::{AreaLamp, CameraPass, Capture, PassOutput, Bloom, Focus, Fog, Lamp, LampShadow, Light, Occlusion, Outline, PictureSky, Rays, ShaderCall, ComputeCall, SimulationCall, PointPack, CopyPack, CopyLevels, Shadow, Sky, World};
 
 const FILE: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../src/internal/generated/space-native.ts");
 
@@ -101,6 +101,7 @@ fn typescript() -> String {
         SimulationCall::decl(&cfg),
         PointPack::decl(&cfg),
         CopyPack::decl(&cfg),
+        CopyLevels::decl(&cfg),
         CameraPass::decl(&cfg),
         PassOutput::decl(&cfg),
         Sky::decl(&cfg),

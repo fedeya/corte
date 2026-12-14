@@ -214,6 +214,11 @@ interface Frame extends Computes.Work {
    * meanwhile reflect that, unless a group inside it says otherwise.
    */
   readonly reflect?: (matrix: M.Affine, draw: () => void) => void
+  /**
+   * Draws each of an h.detail's levels among copies placed on the GPU, placed by `matrix` in a
+   * copy: every level is written, and each copy chooses for itself, on the GPU, which it draws.
+   */
+  readonly copyLevels?: (matrix: M.Affine, levels: ReadonlyArray<Detail.Level>, draw: (level: number) => void) => void
   readonly place: (
     row: Instance,
     matrix: M.Affine,
@@ -387,7 +392,12 @@ const needsPlaces = (things: ReadonlyArray<Thing | Group>, at: string): string |
       continue
     }
     if ("levels" in thing) {
-      return `${here} is h.detail, whose views each choose a level by where the part is, and the GPU alone knows where each copy is: put the copies inside h.detail's levels, or place them with rows`
+      // Each copy chooses its level on the GPU: what each level holds is copied as any part is.
+      for (const [i, level] of thing.levels.entries()) {
+        const found = needsPlaces(level.things, `${here}.levels[${i}].things`)
+        if (found !== undefined) return found
+      }
+      continue
     }
     if (thing.copies !== undefined) {
       return `${here} places copies on the GPU within copies placed on the GPU: give the inner copies rows, or make one batch of every copy`
@@ -491,9 +501,18 @@ const prepare = (
           "a mirror on a copy's surface needs to know where each copy is, and the GPU places them: give the mirror a plane of its own in Space.pass, or place the copies with rows",
         )
       }
-      // The batch being drawn: its copies' index in the frame, its matrix, and the rows written so far.
+      // The batch being drawn: its copies' index in the frame, its matrix, the rows written so far,
+      // the h.detail among them, which of their levels hold what's placed now, and each row's.
       let current:
-        | { readonly index: number; readonly outer: M.Affine; readonly mirrored: boolean; rows: number }
+        | {
+            readonly index: number
+            readonly outer: M.Affine
+            readonly mirrored: boolean
+            rows: number
+            readonly details: Array<{ readonly matrix: M.Affine; readonly heights: ReadonlyArray<number> }>
+            readonly held: Array<readonly [number, number]>
+            readonly conditions: Array<ReadonlyArray<readonly [number, number]>>
+          }
         | undefined
       const template: Frame = {
         ...frame,
@@ -501,6 +520,17 @@ const prepare = (
           throw refuse(
             'a part in it reflects what\'s round each copy, from where the copy is: give it reflections of "sky", or place the copies with rows',
           )
+        },
+        copyLevels: (matrix, levels, draw) => {
+          if (current === undefined) throw refuse("a level of detail was drawn outside its copies")
+          const detail = current.details.length
+          // The last level, drawn at any size, as tall a picture as a float holds: JSON has no Infinity.
+          current.details.push({ matrix, heights: levels.map((level) => level.pictureHeight ?? 3.4e38) })
+          for (const index of levels.keys()) {
+            current.held.push([detail, index])
+            draw(index)
+            current.held.pop()
+          }
         },
         place: (row, inner, piece, casts, clear, surroundings, around) => {
           if (current === undefined) throw refuse("a row was placed outside its copies")
@@ -527,6 +557,7 @@ const prepare = (
           ])
           const mirrored = ((row.flags & InstanceFlags.mirrored) !== 0) !== current.mirrored
           current.rows++
+          current.conditions.push([...current.held])
           frame.place(
             {
               ...row,
@@ -542,6 +573,9 @@ const prepare = (
           )
         },
       }
+      // Whether the copies hold levels of detail, which each copy chooses on the GPU for each view.
+      const usedBefore = frame.detail.used
+      frame.detail.used = false
       const nested = prepare(
         thing.things,
         meshes,
@@ -554,29 +588,48 @@ const prepare = (
         lighting,
         bounce,
       )
+      const holdsLevels = frame.detail.used
+      frame.detail.used ||= usedBefore
       if (nested.count === 0) continue
-      // A buffer the GPU writes rows into binds at most 128 MiB: more copies go in runs of as many as fit.
-      const perRun = Math.floor(maxCopyRows / nested.count)
-      if (perRun === 0) {
+      // A buffer the GPU writes rows into binds at most 128 MiB: more copies go in runs of as many as
+      // fit. With levels of detail, each view that chooses has a run of every row of its own; the
+      // views are known once the world's passes are, so its rows are kept for as many as can choose.
+      const runOf = (views: number) => Math.floor(maxCopyRows / (nested.count * views))
+      if (runOf(holdsLevels ? Detail.views : 1) === 0) {
         throw refuse(
-          `a copy of it has ${nested.count} surfaces, and the GPU places at most ${maxCopyRows} rows at once: copy fewer surfaces`,
+          holdsLevels
+            ? `a copy of it has ${nested.count} surfaces among its levels of detail, and the GPU places at most ${maxCopyRows} rows at once, for each of up to ${Detail.views} views: copy fewer surfaces`
+            : `a copy of it has ${nested.count} surfaces, and the GPU places at most ${maxCopyRows} rows at once: copy fewer surfaces`,
         )
       }
-      count += nested.count * Math.ceil(copies.count / perRun)
+      count += nested.count * Math.ceil(copies.count / runOf(holdsLevels ? Detail.views : 1))
       if (nested.readsParent) readsParent = true
       const sources = { programs: pictures.programs, buffers: frame.buffers, problem: refuse }
       draws.push((parent, paint) => {
         const outer = M.placeIn(parent, thing)
         const mirrored = M.normalsOf(outer).mirrored
+        const perRun = runOf(holdsLevels ? frame.detail.seen.length : 1)
         for (let first = 0; first < copies.count; first += perRun) {
-          const batch = { index: frame.copies.length, outer, mirrored, rows: 0 }
+          const batch = {
+            index: frame.copies.length,
+            outer,
+            mirrored,
+            rows: 0,
+            details: [],
+            held: [],
+            conditions: [],
+          } satisfies NonNullable<typeof current>
           current = batch
           // A copy's shader reads its own row of instance attributes: the GPU writes it where this says.
           nested.draw(M.identity, { ...paint, row: -1 })
           current = undefined
           if (batch.rows === 0) return
           const run = { first, count: Math.min(perRun, copies.count - first) }
-          Computes.placedCopies(frame, label, copies, run, batch.rows, outer, sources)
+          const levels =
+            batch.details.length === 0
+              ? undefined
+              : { views: frame.detail.seen, details: batch.details, conditions: batch.conditions }
+          Computes.placedCopies(frame, label, copies, run, batch.rows, outer, sources, levels)
         }
       })
       continue
@@ -584,7 +637,7 @@ const prepare = (
     if ("levels" in thing) {
       // Every level is made ready, since any view may choose any; each copy draws only the levels
       // its views chose, each once, with the bits of the views that chose it.
-      const { detail, reflect } = frame
+      const { detail, reflect, copyLevels } = frame
       detail.used = true
       detail.depth++
       const plans = thing.levels.map((level, index) =>
@@ -610,6 +663,10 @@ const prepare = (
       const levels = thing.levels
       draws.push((parent, paint) => {
         const matrix = M.placeIn(parent, thing)
+        if (copyLevels !== undefined) {
+          copyLevels(matrix, levels, (index) => plans[index]?.draw(matrix, paint))
+          return
+        }
         const outer = detail.mask
         const chosen = Detail.masks(levels, matrix, detail.seen, outer)
         const every = 2 ** detail.seen.length - 1

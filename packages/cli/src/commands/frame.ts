@@ -255,28 +255,44 @@ export const frame = Command.make(
       )
       // What each view drew of a part with levels: the level of each copy, and how tall its picture
       // was where they stood, in their own units.
-      const tall = ({ least, most }: { readonly least: number; readonly most: number }) =>
-        least === most
-          ? `picture ${+least.toFixed(3)} tall`
-          : `picture ${+least.toFixed(3)} to ${+most.toFixed(3)} tall`
-      const detailLines = details.flatMap(({ node, copies, levels, views }) =>
-        views.map(({ pass, drawn, none, pictureHeight }) =>
+      const tall = ({ least, most }: { readonly least: number; readonly most?: number }) =>
+        most === undefined
+          ? `picture ${+least.toFixed(3)} tall or more`
+          : least === most
+            ? `picture ${+least.toFixed(3)} tall`
+            : `picture ${+least.toFixed(3)} to ${+most.toFixed(3)} tall`
+      const limitOf = (levels: ReadonlyArray<{ readonly pictureHeight?: number }>, level: number) => {
+        const limit = levels[level]?.pictureHeight
+        return limit === undefined ? "any height" : `under ${limit}`
+      }
+      const detailLines = details.flatMap((detail) => {
+        const { node, copies, levels } = detail
+        const viewOf = (pass: string | undefined) => (pass === undefined ? "camera" : `pass ${pass}`)
+        if (detail.chosen === "within bounds") {
+          // Copies the GPU places from its own runs: what each view may draw within their bounds.
+          return detail.views.map(({ pass, possible, none, pictureHeight }) =>
+            [
+              node,
+              viewOf(pass),
+              `${copies === 1 ? "1 copy" : `${copies} copies`} chosen on the GPU`,
+              ...possible.map((level) => `level ${level} may draw (${limitOf(levels, level)})`),
+              ...(none ? ["none may draw"] : []),
+              ...(pictureHeight === undefined ? [] : [tall(pictureHeight) + " within the bounds"]),
+            ].join(" · "),
+          )
+        }
+        return detail.views.map(({ pass, drawn, none, pictureHeight }) =>
           [
             node,
-            pass === undefined ? "camera" : `pass ${pass}`,
-            ...drawn.flatMap((count, level) => {
-              const limit = levels[level]?.pictureHeight
-              return count === 0
-                ? []
-                : [
-                    `level ${level}${copies === 1 ? "" : ` ×${count}`} (${limit === undefined ? "any height" : `under ${limit}`})`,
-                  ]
-            }),
+            viewOf(pass),
+            ...drawn.flatMap((count, level) =>
+              count === 0 ? [] : [`level ${level}${copies === 1 ? "" : ` ×${count}`} (${limitOf(levels, level)})`],
+            ),
             ...(none === 0 ? [] : [`none${copies === 1 ? "" : ` ×${none}`}`]),
             ...(pictureHeight === undefined ? [] : [tall(pictureHeight)]),
           ].join(" · "),
-        ),
-      )
+        )
+      })
       const morphLines = morphs.map(({ node, name, visible, copies, targets }) =>
         [
           node,

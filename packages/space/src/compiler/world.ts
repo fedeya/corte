@@ -82,10 +82,6 @@ type SpatialGroup = Omit<Space.Group, "things">
 // placed from columns are.
 const copiedLamp =
   "A lamp among copies placed on the GPU from columns can't be placed once a copy: Space places each lamp before the GPU places the copies. Give the lamps a batch of their own with rows"
-// Each view chooses a level of h.detail by where the part stands, and only the GPU knows where
-// each copy placed from columns stands.
-const copiedDetail =
-  "h.detail among copies placed on the GPU from columns: each view chooses a level by where the part stands, and only the GPU knows where each copy is. Put h.instances inside h.detail's levels, or place the copies with rows"
 
 // Each shutter sample has its own lights, even when it shares textures with other samples.
 interface WorldState {
@@ -198,9 +194,6 @@ const spatialParts = Effect.fnUntraced(function* (
         things.push(yield* solidPart(node, here, refs))
         break
       case "space-detail": {
-        if (placements.some((group) => group.copies !== undefined)) {
-          return yield* treeError(copiedDetail, ownerOf(node) ?? here)
-        }
         const placement = yield* decodePlacement(props).pipe(Effect.mapError(invalid))
         const levels: Array<Space.DetailLevel> = []
         for (const [level, at] of visible(node.children, here)) {
@@ -442,7 +435,7 @@ export const compile = (capture: CaptureShot) =>
     yield* resources.appendTo(inputs, view)
     return {
       params: capture(shot, resources.clouds),
-      inspect: inspectWorld("exposures" in shot ? shot.exposures[0] : shot, resources.pieces),
+      inspect: inspectWorld("exposures" in shot ? shot.exposures[0] : shot, resources.pieces, resources.clouds),
       inputs,
     }
   })

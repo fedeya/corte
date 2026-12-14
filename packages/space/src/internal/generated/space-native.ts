@@ -170,6 +170,15 @@ interface CopyPack {
   scaleSize: number
   tints: number
   into: number
+  /** The levels of detail among the copies, which each copy chooses for itself, or none. */
+  levels: CopyLevels | null
+}
+
+interface CopyLevels {
+  views: Array<number>
+  details: Array<number>
+  rows: Array<number>
+  entries: Array<number>
 }
 
 interface CameraPass {
