@@ -296,3 +296,36 @@ export const fadeAt = ({ over, easing }: ResolvedFade, direction: "in" | "out"):
     return Math.min(1, fromDecibels(floor - floor * gain))
   }
 }
+
+/** How long a cut edge ramps between silence and full level, so a hard cut doesn't click. */
+export const cutEdgeSeconds = 0.004
+
+/**
+ * Raised-cosine micro-fade at sample `offset` inside a `count`-sample span at `rate` Hz.
+ * Applied only where corte cuts into or cuts off a waveform; returns `undefined` when neither edge
+ * is cut so whole sounds pass through unchanged sample for sample.
+ */
+export const cutEdgeGain = (
+  rate: number,
+  count: number,
+  cutIn: boolean,
+  cutOut: boolean,
+): ((offset: number) => number) | undefined => {
+  if ((!cutIn && !cutOut) || count <= 0) return undefined
+  const ramp = Math.round(cutEdgeSeconds * rate)
+  const cap = cutIn && cutOut ? Math.max(1, Math.floor(count / 2)) : count
+  const fadeIn = cutIn ? Math.min(ramp, cap) : 0
+  const fadeOut = cutOut ? Math.min(ramp, cap) : 0
+  if (fadeIn === 0 && fadeOut === 0) return undefined
+  const tail = count - fadeOut
+  return (offset) => {
+    let gain = 1
+    if (fadeIn > 0 && offset < fadeIn) {
+      gain *= 0.5 * (1 - Math.cos((Math.PI * offset) / fadeIn))
+    }
+    if (fadeOut > 0 && offset >= tail) {
+      gain *= 0.5 * (1 - Math.cos((Math.PI * (count - 1 - offset)) / fadeOut))
+    }
+    return gain
+  }
+}
