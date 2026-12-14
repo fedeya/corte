@@ -46,6 +46,8 @@ export const BoundShader = Schema.Struct({
   roles: Schema.Record(Schema.String, Role),
   maxDisplacement: Schema.Finite.check(Schema.isGreaterThanOrEqualTo(0)),
   passes: Schema.optionalKey(Schema.Record(Schema.String, Output)),
+  // The names of the film's own declarations the program links, dependencies first.
+  declarations: Schema.optionalKey(Schema.Array(Schema.NonEmptyString)),
 })
 
 type Roles = Readonly<Record<string, typeof Role.Type>>
@@ -61,4 +63,12 @@ export interface Definition {
   readonly surface?: string
   readonly composite?: { readonly alpha: "preserve" | "blend"; readonly wgsl: string }
   readonly cutout?: string
+  // A film's own declarations, dependencies first, each once. Each one's uses and
+  // the program's own map the names code calls to positions in the list.
+  readonly declarations?: ReadonlyArray<{
+    readonly name: string
+    readonly wgsl: string
+    readonly uses: Readonly<Record<string, number>>
+  }>
+  readonly uses?: Readonly<Record<string, number>>
 }

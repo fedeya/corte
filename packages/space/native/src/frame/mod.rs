@@ -25,6 +25,7 @@ mod capture;
 mod clear;
 mod composite;
 mod focus;
+mod link;
 #[cfg(target_os = "macos")]
 pub(crate) mod metal;
 pub(crate) mod mipmap;
