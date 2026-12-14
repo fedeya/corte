@@ -243,9 +243,13 @@ const spatialParts = Effect.fnUntraced(function* (
             coincident = true
             return
           }
-          // `up` is a direction in its group, as its position is a point there; its sides take the
-          // group's size along them, and it stays a rectangle.
-          const up = V.unit(M.direction(matrix, given ?? [0, 1, 0]))
+          // Resolve the top in the group's axes first. Even when up and aim coincide, the
+          // fallback direction turns with the group. A stretch can skew it, so square it again.
+          const forward = V.subtract(target, position)
+          const undo = M.inverse(matrix)
+          const local = aim.local === undefined ? M.direction(undo, forward) : V.subtract(aim.local, lamp.position)
+          const [, localTop] = M.facing(local, given ?? [0, 1, 0])
+          const [right, top] = M.facing(forward, M.direction(matrix, localTop))
           // A group sized the same every way sizes it by that much; one stretched sizes each side
           // by how much the group stretches along it.
           const [sx, sy, sz] = M.axisScales(matrix).map(Math.abs)
@@ -255,8 +259,6 @@ const spatialParts = Effect.fnUntraced(function* (
             sz !== undefined &&
             Math.abs(sx - sy) <= 1e-12 * sx &&
             Math.abs(sx - sz) <= 1e-12 * sx
-          const [right, top] = M.facing(V.subtract(target, position), up)
-          const undo = M.inverse(matrix)
           const along = (side: V.Vec) => (even ? (sx ?? 1) : 1 / Math.hypot(...M.direction(undo, side)))
           const width = lamp.width * along(right)
           const height = lamp.height * along(top)
@@ -266,7 +268,7 @@ const spatialParts = Effect.fnUntraced(function* (
             ...lamp,
             position,
             target,
-            up,
+            up: top,
             width,
             height,
             color: Groups.lampColor(lamp.color, paint.tint),

@@ -410,6 +410,45 @@ it.effect("places, turns and sizes a rectangle light with its group, and tells w
   }).pipe(Effect.provide(services)),
 )
 
+it.effect("turns a ceiling panel with its group even when its up and aim are parallel", () =>
+  Effect.gen(function* () {
+    const h = Space.tags
+    const style = { width: 3, height: 1, color: "#FFFFFF" } as const
+    const panel = h.rectAreaLight.position([0, 2, 0])
+    const Room = Video.view({
+      name: "Ceiling",
+      view: (v) =>
+        v.space(
+          h.world
+            .camera(camera)
+            .environment({ light: false })
+            .children(
+              h.group
+                .rotation([0, 90, 0])
+                .scale([2, 1, 3])
+                .children(
+                  panel.target({ local: [0, 0, 0] }).style(style),
+                  panel
+                    .target({ world: [0, 0, 0] })
+                    .up([0, -1, 0])
+                    .style(style),
+                ),
+              h.plane,
+            ),
+        ),
+    })
+    const { scene } = yield* VideoUI.prerender(Room, {}, viewport)
+    const view = Inspect.layout(scene, Metrics.empty(), new Map()).find((n) => n.kind === "Pixels")
+    expect(view?.lights).toHaveLength(2)
+    for (const light of view?.lights ?? []) {
+      if (light.kind !== "rectArea") return yield* Effect.die("Expected a rectangle light")
+      expect(light.up[0]).toBeCloseTo(1, 10)
+      expect(light.width).toBeCloseTo(6, 10)
+      expect(light.height).toBeCloseTo(3, 10)
+    }
+  }).pipe(Effect.provide(services)),
+)
+
 it.effect("refuses a shadow, a size of nothing and a panel aimed at its own middle, saying what to change", () =>
   Effect.gen(function* () {
     const h = Space.tags
