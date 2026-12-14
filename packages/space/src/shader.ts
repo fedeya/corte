@@ -239,6 +239,10 @@ export const isPicture = (value: Binding): value is Picture =>
  * `composite` reads `input.shadow`, the fraction of diffuse illumination blocked by shadows from
  * the sun, spots and point lights, from 0 to 1.
  *
+ * `corte frame --json` lists the shaders a frame draws with under `shaders`: each surface's
+ * program, the values and pictures it was given, and its `attributes` with their first row or the
+ * compute output they read.
+ *
  * ```ts
  * import { Space } from "corte-video"
  * import { Schema } from "effect"
@@ -308,6 +312,8 @@ export const shader = <
  * solid. Geometry reads use the nearest pixel. Camera reads clamp at the edge. It reads grids,
  * lists, pictures and other cameras' passes as `Space.shader` does, except a mirror needs an
  * explicit plane. Use a distinct name for each program.
+ * `corte frame --json` lists the effects with the surface shaders under `shaders`, in the order
+ * they run, at `post[0]`, `post[1]` and so on.
  *
  * ```ts
  * import { Space } from "corte-video"

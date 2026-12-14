@@ -51,7 +51,12 @@ export type Cue = typeof Cue.Type
 export interface Options {
   /** How long to stay after the line, up to the next caption or the film's end. Count film frames or give a time. Defaults to 250 ms. */
   readonly linger?: Moment.PictureSpan | undefined
-  /** A view with `props: Captions.Cue`, such as `Captions.box()`. */
+  /**
+   * A view with `props: Captions.Cue`, such as `Captions.box({ fontSize: 46 })`, or one of your
+   * own that reads `h.props.text` and `h.props.speaker`. Its `Video.Time` starts at zero with each
+   * caption and runs through its linger; `now.at` stays in film time. Without a view the captions
+   * aren't drawn, and `corte captions Film.ts --output film.srt` still writes them as SRT or VTT.
+   */
   readonly view?: OverlayView<Cue> | undefined
 }
 

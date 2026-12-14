@@ -51,8 +51,11 @@ import type * as Scene from "./scene.ts"
  * @category sources
  */
 export interface Canvas {
+  /** How many pixels across. */
   readonly width: number
+  /** How many pixels down. */
   readonly height: number
+  /** Four bytes a pixel, red, green, blue and alpha, not premultiplied, row by row from the top left. */
   readonly rgba: Uint8Array
 }
 
@@ -382,10 +385,14 @@ export function source<
 >(
   name: string,
   options: {
+    /** The Schema for the values the film passes to `.with`. Supply time or a seed explicitly. */
     readonly params: S
     readonly sksl?: never
+    /** Data to prepare once with `Pixels.load`. The timeline yields `Source.prepare`. */
     readonly load: Load<D, E, R>
+    /** Fill the canvas from the parameters, input drawings and prepared data, in any frame order. */
     readonly draw: Draw<S["Type"], D, Sources.InputKeys<A>>
+    /** Names of drawings passed to `h.pixels.source` as a second argument. */
     readonly inputs?: A
   },
 ): Loading<Source<S["~type.make.in"], Sources.InputKeys<A>>, E, Exclude<R, Platform | Scope.Scope>>
@@ -626,7 +633,13 @@ export type FilterDraw<P, D = undefined> = (canvas: Placed, params: P, layer: Ca
 const lengthOf = (reach: number): number => (Number.isNaN(reach) ? 0 : Math.max(0, reach))
 
 type FilterParams<S extends Schema.Codec<unknown, unknown>> = {
+  /** The Schema its params decode with: `Filter.with(params)` takes them, and the frame decodes them when it draws. */
   readonly params: S
+  /**
+   * How far around a pixel it reads, in the layer's units, for these params: the layer is drawn
+   * that much past what the frame shows, so the edge isn't read as empty. Reaches of a layer's
+   * filters add up.
+   */
   readonly reach?: ((params: S["Type"]) => number) | undefined
 }
 
@@ -744,6 +757,7 @@ export function filter<S extends Schema.Codec<unknown, Sources.Param>, D, E = ne
   options: FilterParams<S> & {
     readonly sksl?: never
     readonly load: Load<D, E, R>
+    /** Draw from the layer, parameters and prepared data without relying on earlier frames. */
     readonly draw: FilterDraw<S["Type"], D>
   },
 ): Loading<Filter<S["~type.make.in"]>, E, Exclude<R, Platform | Scope.Scope>>
@@ -934,6 +948,7 @@ const emptyParams = Schema.Struct({})
 type ShaderOptions<S extends SkslParams, R, B extends string> = {
   readonly params?: S & { readonly fields: { readonly [K in B | Program.ReadInputs<NoInfer<R>>["name"]]?: never } }
   readonly inputs?: never
+  /** A `Pixels.sksl` template returning premultiplied RGBA. Bind its named inputs in `.with`. */
   readonly sksl: Program.Code<R>
   readonly draw?: never
   readonly load?: never

@@ -8,6 +8,12 @@ import { FileSource } from "./files.ts"
 /**
  * Who a sound is for in the mix, as Final Cut's roles: a bus and a stem each.
  *
+ * `"effects"` unless a sound says otherwise, `"music"`, `"ambience"`, or `"dialogue"`, where every
+ * line goes. Each keeps its level: nothing ducks under speech unless the film says so, with
+ * `Futz.underDialogue()` from `corte-video/kit` piped onto the timeline, or for the music alone
+ * `Mix.insert("music", Mix.compress({ sidechain: "dialogue" }))`. A mix change, `Mix.fade` and the
+ * rest, takes a role as its target.
+ *
  * @category models
  */
 export const Role = Schema.Literals(["dialogue", "music", "effects", "ambience"])

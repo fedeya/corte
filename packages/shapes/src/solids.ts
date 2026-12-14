@@ -9,8 +9,11 @@ export { Vector }
 export const Positive = Schema.Finite.check(Schema.isGreaterThan(0))
 export const NonNegative = Schema.Finite.check(Schema.isGreaterThanOrEqualTo(0))
 export const Wall = Schema.Struct({
+  /** How thick the wall is, measured square to the surface, in its local units. */
   thickness: Positive,
+  /** Where the wall goes: behind the surface, `"back"`, by default, in front, or half each side, `"center"`. */
   side: Schema.optionalKey(Schema.Literals(["back", "front", "center"])),
+  /** Names for its back and its rim, so `.materials({ [name]: … })` paints them apart from the front. */
   names: Schema.optionalKey(
     Schema.Struct({ back: Schema.optionalKey(Schema.NonEmptyString), rim: Schema.optionalKey(Schema.NonEmptyString) }),
   ),
@@ -21,38 +24,95 @@ const Polygon = Schema.Array(Pair).check(Schema.isMinLength(3))
 const Segments = Schema.Int.check(Schema.isGreaterThanOrEqualTo(3))
 const pathFields = {
   wall,
+  /** The path it follows, two points or more, in its local units; a smooth path takes many. A `curve` instead is smooth through a few. */
   points: Schema.Array(Vector).check(Schema.isMinLength(2)),
+  /** Where its top faces at its start: +y by default. */
   up: Schema.optionalKey(Vector),
+  /** How many times its texture shows round it and along it: `[1, 1]` by default. */
   repeat: Schema.optionalKey(Pair),
   curve: Schema.optionalKey(Schema.Never),
 }
-const loop = { closed: Schema.Literal(true), caps: Schema.optionalKey(Schema.Never) }
-const open = { closed: Schema.optionalKey(Schema.Literal(false)), caps: Schema.optionalKey(Schema.Boolean) }
-const tube = { ...pathFields, radius: Schema.optionalKey(NonNegative), segments: Schema.optionalKey(Segments) }
-const sweep = { ...pathFields, shape: Polygon, scale: Schema.optionalKey(NonNegative) }
+const loop = {
+  /** Joins its end to its start: a ring, a loop of track. */
+  closed: Schema.Literal(true),
+  caps: Schema.optionalKey(Schema.Never),
+}
+const open = {
+  closed: Schema.optionalKey(Schema.Literal(false)),
+  /** Caps each open end flat: on by default; `false` leaves it open to see into. */
+  caps: Schema.optionalKey(Schema.Boolean),
+}
+const tube = {
+  ...pathFields,
+  /** How thick it is, from its middle: 0.1 by default. */
+  radius: Schema.optionalKey(NonNegative),
+  /** Steps round it: 32 by default. */
+  segments: Schema.optionalKey(Segments),
+}
+const sweep = {
+  ...pathFields,
+  /** The section it sweeps: a simple polygon of `[x, y]` points, x to the path's right and y up. */
+  shape: Polygon,
+  /** How big the section is, times its size: 1 by default. */
+  scale: Schema.optionalKey(NonNegative),
+}
 // Along a curve, the curve says where it goes, whether it comes round and where its top is.
 const curved = {
   points: Schema.optionalKey(Schema.Never),
   up: Schema.optionalKey(Schema.Never),
   closed: Schema.optionalKey(Schema.Never),
 }
-const aroundCurve = { ...curved, curve: ClosedCurve, caps: Schema.optionalKey(Schema.Never) }
-const alongCurve = { ...curved, curve: OpenCurve, caps: Schema.optionalKey(Schema.Boolean) }
+const aroundCurve = {
+  ...curved,
+  /** The `Space.curve` it follows: equal distances along it are equal steps, and its top is the curve's. */
+  curve: ClosedCurve,
+  caps: Schema.optionalKey(Schema.Never),
+}
+const alongCurve = {
+  ...curved,
+  /** The `Space.curve` it follows: equal distances along it are equal steps, and its top is the curve's. */
+  curve: OpenCurve,
+  /** Caps each end flat: on by default; `false` leaves it open to see into. */
+  caps: Schema.optionalKey(Schema.Boolean),
+}
 // A curve that may be either: capped if it's open.
-const onCurve = { ...curved, curve: Curve, caps: Schema.optionalKey(Schema.Never) }
+const onCurve = {
+  ...curved,
+  /** The `Space.curve` it follows: equal distances along it are equal steps, and its top is the curve's. */
+  curve: Curve,
+  caps: Schema.optionalKey(Schema.Never),
+}
 const loft = {
   wall,
+  /**
+   * Loops of 3D points from one end to the other, at least two, each with the same number of
+   * points in the same order round: point i of each joins point i of the next. The first or last
+   * may close to a point, a section of size 0.
+   */
   sections: Schema.Array(Schema.Array(Vector).check(Schema.isMinLength(3))).check(Schema.isMinLength(2)),
+  /** How many times its texture shows round it and along it: `[1, 1]` by default. */
   repeat: Schema.optionalKey(Pair),
 }
-const size = { width: Schema.optionalKey(Positive), height: Schema.optionalKey(Positive) }
-const round = { radius: Schema.optionalKey(Positive), segments: Schema.optionalKey(Segments) }
+const size = {
+  /** How wide it is, along x: 1 by default. */
+  width: Schema.optionalKey(Positive),
+  /** How tall it is, along y: 1 by default. */
+  height: Schema.optionalKey(Positive),
+}
+const round = {
+  /** How far its surface is from its middle: 0.5 by default. */
+  radius: Schema.optionalKey(Positive),
+  /** Steps round it: 32 by default. */
+  segments: Schema.optionalKey(Segments),
+}
 
 export const PlaneShape = Schema.Struct({
   kind: Schema.Literal("plane"),
   wall,
   ...size,
+  /** How many times its texture shows across and down, tiled: `[1, 1]` by default. */
   repeat: Schema.optionalKey(Pair),
+  /** Cells across and down, for a `.deform` to bend: one cell by default. */
   resolution: Schema.optionalKey(Schema.toType(Resolution)),
 })
 const Solid = Schema.Union([
@@ -60,24 +120,43 @@ const Solid = Schema.Union([
     kind: Schema.Literal("box"),
     wall,
     ...size,
+    /** How deep it is, along z: 1 by default. */
     depth: Schema.optionalKey(Positive),
+    /** Rounds its edges to this radius: 0, sharp, by default. */
     radius: Schema.optionalKey(NonNegative),
+    /** Steps each rounded edge takes: 4 by default. */
     segments: Schema.optionalKey(Schema.Int.check(Schema.isGreaterThan(0))),
   }),
   Schema.Struct({
     kind: Schema.Literal("sphere"),
     wall,
     ...round,
+    /** Steps from pole to pole: 16 by default. */
     rings: Schema.optionalKey(Schema.Int.check(Schema.isGreaterThanOrEqualTo(2))),
   }),
-  Schema.Struct({ kind: Schema.Literal("cylinder"), wall, ...round, height: Schema.optionalKey(Positive) }),
+  Schema.Struct({
+    kind: Schema.Literal("cylinder"),
+    wall,
+    ...round,
+    /** How tall it is, along y: 1 by default. */
+    height: Schema.optionalKey(Positive),
+  }),
   Schema.Struct({
     kind: Schema.Literal("lathe"),
     wall,
+    /** Its outline as `[radius, height]` points, bottom to top, turned round y. Start and end at radius 0 to close it. */
     profile: Schema.Array(Pair).check(Schema.isMinLength(2)),
+    /** Steps round it: 32 by default. */
     segments: Schema.optionalKey(Segments),
   }),
-  Schema.Struct({ kind: Schema.Literal("extrude"), wall, shape: Polygon, depth: Schema.optionalKey(Positive) }),
+  Schema.Struct({
+    kind: Schema.Literal("extrude"),
+    wall,
+    /** The outline it pushes out: a simple polygon of `[x, y]` points. */
+    shape: Polygon,
+    /** How far it's pushed along z, centered there: 0.2 by default. */
+    depth: Schema.optionalKey(Positive),
+  }),
   Schema.Struct({ kind: Schema.Literal("tube"), ...tube, ...loop }),
   Schema.Struct({ kind: Schema.Literal("tube"), ...tube, ...open }),
   Schema.Struct({ kind: Schema.Literal("tube"), ...tube, ...aroundCurve }),

@@ -28,7 +28,16 @@ export type Options<Props = NoProps, E = never, R = never, Input = unknown> = Ty
 >
 
 type FixedOptions<E, R, F extends VideoSettings = VideoSettings> = Settings<Record<never, never>, E, R> & {
+  /**
+   * A film that takes input gives the Schema of its props: `--input` decodes JSON with it, as
+   * `--input '{"columns":2}'`, `--input props.json` or `--input -` for stdin, and the timeline gets
+   * the decoded value. Left out, the film takes none.
+   */
   readonly props?: undefined
+  /**
+   * The picture's size in pixels and its frame rate, `{ width: 1920, height: 1080, fps: 30 }`. It
+   * has no duration: the film lasts as long as its timeline keeps a shot on screen.
+   */
   readonly video: StrictVideo<F>
 }
 type InputOptions<
@@ -39,9 +48,18 @@ type InputOptions<
   F extends VideoSettings = VideoSettings,
   D extends VideoSettings = VideoSettings,
 > = Settings<Props, E, R> & {
-  /** The props `--input` gives as JSON, decoded with this Schema's JSON form. */
+  /**
+   * The props `--input` gives as JSON, decoded with this Schema's JSON form: `--input
+   * '{"columns":2}'`, `--input props.json`, or `--input -` for one JSON value from stdin. The
+   * timeline gets the decoded value, and `Film.format` and `Film.prepare` take it, left out when
+   * the Schema accepts `{}`.
+   */
   readonly props: Schema.Codec<Props, Input>
-  /** A fixed format or a pure function of the decoded props, evaluated before the timeline. */
+  /**
+   * A fixed format or a pure function of the decoded props, evaluated before the timeline:
+   * `video: ({ columns }) => ({ width: 960 * columns, height: 1080, fps: 24 })`. It has no
+   * duration: the timeline sets it.
+   */
   readonly video: StrictVideo<F> | ((props: NoInfer<Props>) => StrictVideo<D>)
 }
 

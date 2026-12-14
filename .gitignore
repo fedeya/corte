@@ -18,3 +18,4 @@ apps/docs/src/**/*.module.css.d.ts
 packages/space/native/target/
 # Your taste, which corte's skill writes for you: yours, not the repo's.
 /examples/taste.md
+packages/cli/generated/

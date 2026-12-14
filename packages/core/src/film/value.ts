@@ -35,7 +35,14 @@ const PositiveInt = Schema.Int.check(Schema.isGreaterThan(0))
  *
  * @category models
  */
-export const Format = Schema.Struct({ ...Scene.Viewport.fields, fps: FrameRate })
+export const Format = Schema.Struct({
+  ...Scene.Viewport.fields,
+  /**
+   * Frames a second: a whole number, or NTSC's written as the division, `30000 / 1001`. `29.97`
+   * isn't a rate corte keeps exactly and fails with what to write instead.
+   */
+  fps: FrameRate,
+})
 export type Format = typeof Format.Type
 
 /**

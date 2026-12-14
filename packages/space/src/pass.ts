@@ -13,9 +13,30 @@ export const layer = (name: string): Layer => ({ _tag: "SpaceLayer", name })
 type PlaneInput =
   | (Plane & { readonly placements?: never })
   | { readonly placements: ReadonlyArray<Placement>; readonly point?: never; readonly normal?: never }
-type Options = { readonly exclude?: ReadonlyArray<Layer> } & (
-  | { readonly camera?: Lens; readonly clip?: PlaneInput; readonly mirror?: never }
-  | { readonly camera?: never; readonly clip?: never; readonly mirror: PlaneInput | "surface" }
+type Options = {
+  /** Layers this view leaves out, `Space.layer`s: a monitor that would show itself. */
+  readonly exclude?: ReadonlyArray<Layer>
+} & (
+  | {
+      /** Another camera to see the world from, as `h.world.camera` takes one: the world's when left out. */
+      readonly camera?: Lens
+      /** A plane, `{ point, normal }` or `{ placements }`; the view keeps what's on its normal's side. */
+      readonly clip?: PlaneInput
+      /** The world's camera reflected across a plane: not with `camera` or `clip`. */
+      readonly mirror?: never
+    }
+  | {
+      /** Not with `mirror`: a mirror sees from the world's camera, reflected. */
+      readonly camera?: never
+      /** Not with `mirror`, which keeps the camera's side of its plane. */
+      readonly clip?: never
+      /**
+       * The world's camera reflected across a plane: `"surface"`, the plane of the reader itself,
+       * a flat `h.plane`, or a plane in the world, `{ point, normal }`, or one that moves with a
+       * part, `{ placements }`, outermost first.
+       */
+      readonly mirror: PlaneInput | "surface"
+    }
 )
 const plane = (value: PlaneInput): Plane => (value.placements ? placedPlane(value.placements) : value)
 export type Role = (typeof roles)[keyof typeof roles]

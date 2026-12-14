@@ -1,13 +1,34 @@
-# Motion
+# Staging motion
 
-Corte motion patterns, timing regimes, and cut mechanics. A view computes with seconds and writes
-a length of time in words (`"0.4 seconds"`), so a motion lasts as long at 24 fps as at 60.
+## Pick the landing first
 
-## Technical invariant: mark-driven timing
+Draw the settled frame. Name the one thing the eye should reach, then work backward to the
+pose that sets it up. At a cut, try keeping that point in the same region of the frame. A jump
+to the opposite side can sell surprise, but costs the viewer time to find the subject again.
 
-Drive motion from timeline **marks** (`Film.now`, line `start`/`end`), never from a time of the
-film written inside a view, so upstream edits propagate automatically. A view says when with a
-**window**, and every reader takes the same four forms:
+- **Contact.** If an object hits on a sound, its approach ends at the mark. A rebound starts
+  there. Starting an entrance at the click makes the landing late. For a reveal triggered by
+  the click, opening the window there is exactly right.
+- **Weight.** A heavy part commits early and takes time to stop. A loose strap or sleeve can
+  follow through after the body settles. Move the parent for the main action and delay only
+  what has a reason to lag. Compare the frame before contact, contact itself and the next two.
+- **Type.** Lay out the final line with all its words present. Reveal spans in place so earlier
+  words stay put. Decide which word owns punctuation. Keep the final line still long enough
+  to read at phone size. Attach an accent to its word with `Video.ref` so a font change moves
+  both. Check descenders and line wraps. Split graphemes with `Intl.Segmenter`.
+- **Music.** Pick the beats that change meaning. A long hold across several beats gives the
+  next accent more force. For a deliberate sequence of equal hits, mark each in the timeline
+  with `Tempo.next`. Don't round a beat to a fixed number of frames.
+
+## Shape the approach
+
+Try a quick entrance and a longer hold for a fact, a slow reveal for a landscape, a snap
+followed by stillness for punctuation. Shorten travel before speeding up a move the eye loses.
+For overlapping entrances, decide whether the viewer should perceive a group or read a sequence.
+Increase the stagger until the order is clear, then check the last item still has time to settle.
+
+Use a mark shared with the sound or line. A lead-in that starts before the shot needs more
+room in the timeline. These are alternative ways to relate the picture to that mark.
 
 ```ts
 import { Animation, Easing, Video } from "corte-video"
@@ -29,96 +50,24 @@ export const moves = (now: Video.Now, drop: Moment.Moment, land: Moment.Moment, 
 })
 ```
 
-`Video.during(h, window, (now) => …)` draws only while a window is open, and gives a `now` whose
-`age` counts from where it opens. For plain arithmetic, `now.age` is seconds since the shot (or
-window) began, `now.remaining` seconds until it ends, and `Video.since(now, mark)` seconds since a
-mark: a turn of `Video.since(now, mark) * 90` degrees, a shake that dies away.
+- Keep constant speed for a conveyor, credits or a camera already moving across a cut.
+  Ease into a hit and out of a reveal. Let a spring overshoot scale or position only if the
+  material yields. Keep opacity and color within range. See `Easing.spring` and `Easing.cubicBezier`.
+- For stop motion hold a pose across frames with `Video.posterize`. For a fixed number of jumps
+  across a varying duration use `Easing.steps`. Change the shot's frame rate as a test. Only
+  frame-counted actions should change duration.
+- For particles, use `Animation.emit` and seed variation by birth ID. For a crowd use
+  `Video.H.instances` or `Space.H.instances`. Check a late frame in isolation.
+- A slow pan needs a clear foreground or a destination. Follow a drawing with `Camera` and
+  `Video.ref`. Before adding motion blur inspect the unblurred trajectory. Use `Video.shutter`
+  on the moving part or the shutter on the mounted world for 3D.
 
-## Corte motion code patterns
+## Cut and verify
 
-- **Easing**: `Animation.progress(now, { start: mark, length: "0.4 seconds" }, { easing: Easing.easeOut })`.
-  Use `Easing.cubicBezier({ x1, y1, x2, y2 })` for a custom curve or `Easing.piecewise` to join curves.
-  - Linear is valid for dolly/slider camera moves, steady pans, mechanical loops, scrolling credits,
-    and deadpan graphic wipes.
-  - Never overshoot `opacity` or color (clamping at `[0, 1]` stutters): give them a curve that
-    stays between 0 and 1, such as `Easing.easeOut`.
-- **Overshoot** (a pop, a slam, a settle): what runs past its end and comes back is the easing,
-  and the window's length says how long it takes. `Easing.backOut` runs about a tenth past and
-  comes back once: `Animation.progress(now, { start: mark, length: "0.4 seconds" }, { easing: Easing.backOut })`.
-  `Easing.spring({ overshoot: 0.2 })` runs a fifth past, swings back under and settles by the
-  window's end; a larger `overshoot` goes further and rings for longer. Use it for what lands with
-  weight, a title slammed down or a letter dropped:
+Try a hard cut on matching action. Let sound lead a cut to introduce the next space, or trail it
+to connect the two. For a deliberate overlap use `Transition.fade` or `Transition.make` so the
+edit keeps its length. Inspect both sides for a repeated pose or an interrupted gesture.
 
-```ts
-import { Animation, Easing, Video } from "corte-video"
-import type { Moment } from "corte-video"
-
-const bounce = Easing.spring({ overshoot: 0.2 })
-
-export const pop = (now: Video.Now, mark: Moment.Moment) =>
-  Animation.progress(now, { start: mark, length: "0.7 seconds" }, { easing: bounce })
-```
-
-- **Stepped time** (on twos/threes): `Video.posterize(now, { frames: 2 })` gives a `now` held at
-  each pose's start; read it as any `now` (`Animation.progress(held, …)`, `Video.since(held, mark)`)
-  for a tactile/stop-motion/editorial feel. For a fixed number of jumps over a window, use
-  `Easing.steps(count)` as the curve.
-- **Staggered group helper**:
-
-```ts
-import { Duration } from "effect"
-import { Animation, Easing, Moment, Video } from "corte-video"
-
-/** Staggered progress for item `index`: each enters `step` seconds after the one before, from `enter`. */
-export const shown = (now: Video.Now, enter: Moment.Moment, index: number, step = 0.1) =>
-  Animation.progress(
-    now,
-    { start: Moment.add(enter, Duration.seconds(index * step)), length: "0.35 seconds" },
-    { easing: Easing.easeOut },
-  )
-```
-
-- **A frame's own**: `Video.frame(now)` is the frame's number, only for what changes on every
-  frame, such as grain (`Animation.random(seed, Video.frame(now))`) or a frame counter. It is not
-  a unit of time: a motion written with it changes speed with the frame rate.
-- **Expressive techniques in corte code** (use only when they fit the material — skip for crisp
-  minimal or formal graphics):
-
-| Technique | In corte |
-|---|---|
-| Anticipation | `Animation.interpolate(Video.since(now, mark), [[0, 0], [0.1, -0.08, Easing.easeOut], [0.5, 1, Easing.easeOut]])`, its points in seconds |
-| Follow-through / overlap | The same curve on child parts, each window starting 0.07–0.13 s later: `{ start: Moment.add(mark, "0.1 seconds"), length: "0.4 seconds" }` |
-| Squash & stretch | `.style({ transform: { scaleX: 1 + s, scaleY: 1 / (1 + s), origin: { x: "center", y: "end" } } })` |
-| Camera push / pan / drift / shake | Wrapper `h.group.style({ transform: { scale, translate, origin } })`; handheld drift/shake via `Animation.noise` |
-| Motion blur | `Video.shutter(h, { open: 0.5, samples: 8 }, (now) => …)` for a moving part of a view, using `now` to animate it. `h.space(World(h, {})).shutter({ samples: 8 })` for a moving 3D world. |
-
-For particles, `Animation.emit(now, { during: {}, perSecond: 200, lifetime: "2 seconds" })` gives the live births on any seek. Use each `id` for stable randomness and `life.age` for motion. In a Space view, map them to `Space.Instance` rows and use `h.instances.placements(rows).children(Spark(h, {}))`. For 2D, use the same call with `Scene.Placement` rows. To interleave different drawings, use `h.instances.variants({ dot, streak }).placements(rows)` with a `variant` name on each row.
-
-## Choosing a timing regime (match material & genre)
-
-Match each element's motion to its **material and role** (heavy objects, crisp UI, and cameras
-should not be forced onto one curve). Do not extrapolate interactive UI speeds to every genre:
-
-- **Snappy UI / product**: entrances ~0.25–0.6 s, exits ~60–80% faster, tight 0.07–0.1 s stagger.
-- **Editorial / contemplative / cinema**: slow reveals 0.8–2+ s, unhurried camera drift, generous holds.
-- **Punchy / kinetic / music**: instant snaps of 0–0.13 s, hard cuts, sharp burst-vs-freeze contrast.
-- **Physical / characterful**: anticipation + varied mass timing + follow-through settle.
-
-## Stillness, reading time, and cuts
-
-- **Accidental drift vs. living motion**: avoid unintended creep on settled titles; intentional
-  stillness, hand-drawn boil (`Look.boil`), slow camera drift, or beat pulse (`Cut.beat`) are all valid.
-- **Informational text hold**: allow ~0.5 s + ~0.3–0.4 s/word once legible (~15–20 CPS) when the
-  viewer must read every word (rapid kinetic/lyric flashes are valid exceptions).
-- **Cuts & transitions**: hard cuts keep momentum; transitions (`fade`, `slide`, `wipe`, `zoom`,
-  `iris`, `slice`) work best as a deliberate visual language. Use `transition: Transition.fade(over)` (or `Transition.make`) so cut
-  timing and total duration stay exact. Match-on-action and eye-trace hide cuts; breaking continuity
-  creates deliberate shock or graphic punctuation.
-- **J and L cuts**: sounds continue across shot cuts; trigger J-cuts with `{ offset: "-0.25 seconds" }`
-  on the incoming shot or let outgoing audio ring naturally. Mix on-beat cuts with syncopation or
-  multi-bar holds so beat edits don't feel mechanical.
-
-## Execution defects to avoid
-
-Clipped animations at shot ends, opacity overshoot, mid-shot coordinate pops (`corte motion`),
-uncoordinated simultaneous clutter, and informational text exiting before it can be read.
+Use `corte timeline` to locate the event, `corte strip` for consecutive frames and `corte motion`
+for unexpected jumps. If a title drifts, inspect its parent and camera too. Change a pause or
+the tempo and check the same event again. A move tied to the right mark will follow it.

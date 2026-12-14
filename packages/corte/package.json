@@ -72,7 +72,7 @@
     "./VideoUI": "./src/VideoUI.ts"
   },
   "scripts": {
-    "build": "tsdown && bun ../../scripts/manifest.ts"
+    "build": "bun ../../scripts/api.ts && tsdown && bun ../../scripts/manifest.ts"
   },
   "dependencies": {
     "@dimforge/rapier3d-deterministic-compat": "0.21.0",

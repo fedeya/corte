@@ -237,7 +237,7 @@ its intensity curve should have the troughs and the peak where the script put th
   that repeats what's shown.
 - **A cold open from the peak**: the first seconds show a moment from the climax, then the film
   starts from the beginning. In corte it's the peak's part drawn at its own moment
-  (the corte skill's `references/corte-api.md`, Frames of the film inside the film).
+  (`corte docs Cut.find` and `corte docs Video.at`).
 - **The film inside the film**: earlier scenes playing on a screen in a later one, a wall of every
   shot, a TV showing the shot it's in.
 - **The world's own detail**: numbers, names and places that only this world has ("five thousand,

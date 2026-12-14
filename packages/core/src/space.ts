@@ -473,6 +473,33 @@ export { type ClosedCurve, Curve, type OpenCurve }
  * anisotropy or iridescence, it shines, and reflects the sky around it, sharp when smooth and soft
  * when rough; without them it stays matte under its glow, toon bands, sheen or coat.
  *
+ * Give it with a thing's `.material(...)`, beside `color`, `texture` and `normalMap`, or a part's
+ * by name with `.materials({ Tires: … })`. Each layer, `coat`, `anisotropy`, `iridescence` and
+ * `sheen`, is an object: there means on, `strength: 0` off. A field given `undefined` takes an edit
+ * back. Where to start, by what it should look like:
+ *
+ * ```ts
+ * import type { Space } from "corte-video"
+ *
+ * export const looks = {
+ *   chrome: { roughness: 0.15, metalness: 1 },
+ *   glass: { roughness: 0.05, transmission: 1, ior: 1.5, thickness: 0.4 },
+ *   frosted: { roughness: 0.4, transmission: 1, ior: 1.5, thickness: 0.4 },
+ *   carPaint: { roughness: 0.5, metalness: 0.8, coat: {} },
+ *   neon: { emission: 4 }, // with the world's `bloom`
+ *   cel: { toon: 3 }, // with the world's `outline`
+ *   clay: { matte: true },
+ *   brushedSteel: { metalness: 1, roughness: 0.3, anisotropy: { strength: 0.8 } },
+ *   soapFilm: { iridescence: { thickness: 380, ior: 1.33 } }, // strongest on a dark base or metal
+ *   velvet: { matte: true, sheen: { color: "#FFB0C8", roughness: 0.6 } },
+ *   prism: { transmission: 1, thickness: 0.5, ior: 1.6, dispersion: 0.6 },
+ * } satisfies Record<string, Space.Material>
+ * ```
+ *
+ * `corte frame --json` says how each visible surface resolved it: `optics` (opacity, transmission,
+ * ior, thickness, dispersion and `effectiveDispersion`), `layers` (anisotropy, its direction
+ * `along`, `"none"` where the mesh has no texture coordinates, iridescence and sheen) and `unread`.
+ *
  * @category worlds
  */
 export const Material = Schema.Struct({

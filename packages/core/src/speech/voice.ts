@@ -208,6 +208,14 @@ export declare namespace Voice {
  * out through the dialogue group it goes `through`, or as dialogue; `Mix.fade(Narrator, { to })`
  * and the other changes act on it.
  *
+ * `Narrator.say(text, options)` says a line now and waits until it's said; `wait: false` goes on
+ * at once. Its options are `speed`, `caption` (what the captions show instead of its text, none
+ * with `false`), `intensity` for a voice that acts it, and the mix's `gain`, `pan`, `fadeIn`,
+ * `fadeOut`, `filters` and `through` (`Speech.Voice.SayOptions`). It returns `{ start, end, stop,
+ * ended }` (`Speech.Voice.Said`): give the view `{ start, end }`, the marks it keys to, and keep
+ * `stop` and `ended` in the timeline. Each take is said once, kept in corte's cache, trimmed and
+ * captioned with its text. A voice no Layer casts is a type error at `Film.entry` that names it.
+ *
  * ```ts
  * import { Film, Speech, Video } from "corte-video"
  * import { Effect } from "effect"

@@ -87,7 +87,9 @@ export class GpuUnavailableError extends Schema.TaggedError<GpuUnavailableError>
 }
 
 /**
- * Skia couldn't draw, and `reason` says why.
+ * Skia couldn't draw, and `reason` says why: its addon missing or failing to load, no GPU where
+ * one was asked for, or a step that failed. `corte doctor` says what this machine lacks and how to
+ * get it.
  *
  * @category errors
  */

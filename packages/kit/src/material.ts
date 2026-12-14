@@ -26,6 +26,13 @@ export interface ShadowCatcher {
  * This replaces the shader, enables lighting and leaves the mesh's opacity in effect.
  * The surface casts no shadow of its own unless you call `.shadow(true)`.
  *
+ * Elsewhere it's clear, so things set in footage or a photo cast their shadows on it: give the
+ * world no `background` and no shown sky, and draw it over the picture, as `h.space` over an
+ * `h.video` in one group. It's a `Space.shader` with a `composite` block that writes
+ * `pixel = vec4f(color, opacity * input.shadow)` with `alpha: "blend"`: copy it to tint the shadow
+ * or keep the surface's own color, with `alpha: "preserve"` to change only its color and keep its
+ * depth and the shadows it casts.
+ *
  * ```ts
  * import { Space } from "corte-video"
  * import { Material } from "corte-video/kit"

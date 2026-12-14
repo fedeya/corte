@@ -163,6 +163,16 @@ type ViewHelper<Props, Sl extends string, SR extends ViewReads> = Component.View
  * `h.reads.time` with `reads: { time: Video.Time }`. To let the parent supply part of the drawing,
  * declare `slots: ["body"]` and place `h.slots.body` in the view.
  *
+ * - **What it reads**: a shot's view reads what the whole film shares, `Video.Time` (the moment),
+ *   `Video.Fonts`, `Video.Size` and `Cut.Cut`. Anything else is a prop with a Schema,
+ *   `props: Schema.Struct({ punch: Moment.Moment })`, read as `h.props.punch`. A view that reads
+ *   what its place doesn't give fails to compile at the call, with a property named for what to do.
+ * - **Drawn inside another**, it's a child: `Title(h, { key: "title", props: { text } })`. With
+ *   slots, `Panel(h, { slots: { body: Title(h, {}) } })`; what a slot is given reads its caller's
+ *   shared values.
+ * - **Alone**, it's a film of one shot:
+ *   `Film.make({ video, timeline: () => Film.shot(Title, { length: "3 seconds" }) })`.
+ *
  * ```ts
  * import { Animation, Video } from "corte-video"
  * import { Schema } from "effect"
@@ -191,10 +201,24 @@ export const view = <
   C extends NonText<never, unknown> = Drawn<never>,
 >(
   options: ViewDefinition<Name, Props, Sl> & {
-    /** The props, when the view takes any. */
+    /**
+     * The props, when the view takes any: a Schema, `Schema.Struct({ punch: Moment.Moment })`, read
+     * as `h.props.punch`. A shot's props are what its program returns.
+     */
     readonly props?: Schema.Codec<Props, unknown> | undefined
-    /** The owners it reads, by the name `h.reads` has them: `{ time: Video.Time, fonts: Video.Fonts }`. */
+    /**
+     * The owners it reads, by the name `h.reads` has them: `{ time: Video.Time, fonts: Video.Fonts }`.
+     * What the film shares with every shot's view: `Video.Time`, the moment; `Video.Fonts`, the
+     * fonts' metrics; `Video.Size`, the size it draws in (the picture's at a shot's root, a room's
+     * or `Video.sized`'s below); and `Cut.Cut`, the film laid out. Anything else is a prop, or what
+     * its shot shares with `{ shares: Key }`.
+     */
     readonly reads?: SR | undefined
+    /**
+     * What it draws, from `h`: its props, its reads, its slots and the vocabulary, `h.group`,
+     * `h.label`, …. A pure function of them, drawn for any frame in any order: it reads no clock
+     * and keeps nothing between frames.
+     */
     readonly view: (h: ViewHelper<NoInfer<Props>, NoInfer<Sl>, NoInfer<SR>>) => C
   } & (Empty extends NoInfer<Props> ? unknown : { readonly props: Schema.Codec<Props, unknown> }) &
     (Empty extends NoInfer<SR> ? unknown : { readonly reads: SR }) &

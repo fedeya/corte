@@ -105,7 +105,32 @@ export const nodeCamera = Objects.nodeCamera
  * `color` is straight linear RGBA before lens effects and tone mapping.
  * `depth` (red, world units along the view axis) and `normal` (view-space XYZ)
  * describe the nearest solid surface with alpha 0 on a miss. `mask(layer)` is
- * one where that layer is the nearest solid, zero elsewhere.
+ * one where that layer is the nearest solid, zero elsewhere: mark the surfaces it selects with
+ * `.material({ layer })`, `layer` a `Space.layer`.
+ *
+ * Declare a matching `Space.input.pass` and interpolate its sampler in a `Space.wgsl` block.
+ * Bind the output by name with `.with`. For a mirror sample at `input.screenUV` and use
+ * `input.screenSize` for offsets in raster pixels. For a monitor, map the other camera's
+ * picture to the screen's texture coordinates, `input.uv`. `corte frame --json`
+ * lists the views a frame draws under `passes`, in the order they're drawn, with their readers,
+ * what each reads and what each leaves out.
+ *
+ * ```ts
+ * import { Space } from "corte-video"
+ *
+ * // A monitor showing what a second camera, off to the side, sees.
+ * const side = Space.pass("Side", {
+ *   camera: { position: [5, 1, 0], target: [0, 0, 0], projection: { kind: "perspective", fov: 40 } },
+ * })
+ * const feed = Space.input.pass("feed", "color")
+ * const Feed = Space.shader("Feed", {
+ *   surface: Space.wgsl`surface.emission = ${feed.sample}(input.uv).rgb;`,
+ * })
+ * export const monitor = Space.tags.plane
+ *   .geometry({ width: 1.6, height: 0.9 })
+ *   .material({ color: "#000000" })
+ *   .material(Feed.with({ feed: side.color }))
+ * ```
  *
  * @category constructors
  */

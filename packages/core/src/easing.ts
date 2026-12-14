@@ -111,7 +111,11 @@ export const easeInOut = preset("easeInOut")
  */
 export const backIn = preset("backIn")
 
-/** Runs past 1 and then settles back.
+/**
+ * Runs past 1 and then settles back: about a tenth past, once, as CSS's `easeOutBack` does, a
+ * pop. The window it's read over says how long that takes. Where nothing should pass its end, as
+ * an opacity, use `easeOut`; for a swing back under, `Easing.spring`.
+ *
  * @category presets
  */
 export const backOut = preset("backOut")
