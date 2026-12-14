@@ -7,15 +7,16 @@ import { spaceReady } from "../../../tests/space-support.ts"
 const viewport = { width: 96, height: 96 }
 const camera: Space.Camera = { position: [0, 0, 5], projection: { kind: "orthographic", height: 4 } }
 const gray = { width: 1, height: 1, rgba: new Uint8Array([128, 128, 128, 255]) }
+const logo = Space.input.picture("logo", { read: "color" })
+const height = Space.input.picture("height", { read: "data" })
 const Sheet = Space.shader("Sheet", {
   params: Schema.Struct({ shift: Schema.Finite, ink: Schema.String }),
-  inputs: { logo: "color", height: "data" },
   vertex: {
     maxDisplacement: ({ shift }) => Math.abs(shift),
-    wgsl: "vertex.position.x += params.shift * sample_height(vertex.uv).r;",
+    wgsl: Space.wgsl`vertex.position.x += params.shift * ${height.sample}(vertex.uv).r;`,
   },
-  cutout: "if (input.uv.x < 0.5) { discard; }",
-  surface: `surface.color = vec3f(sample_logo(input.uv).r, sample_height(input.uv).r, params.ink.b);
+  cutout: Space.wgsl`if (input.uv.x < 0.5) { discard; }`,
+  surface: Space.wgsl`surface.color = vec3f(${logo.sample}(input.uv).r, ${height.sample}(input.uv).r, params.ink.b);
     surface.color *= input.tint.rgb * dot(input.worldNormal, input.viewDirection);`,
 })
 
@@ -36,10 +37,12 @@ it.effect.skipIf(!spaceReady)(
                 .geometry({ width: 2, height: 2 })
                 .material({ unlit: true })
                 .material(
-                  Sheet.with(
-                    { shift: h.reads.time.age * 2, ink: "#000080" },
-                    { logo: Video.texture({ width: 8, height: 8 }, h.slots.poster), height: gray },
-                  ),
+                  Sheet.with({
+                    shift: h.reads.time.age * 2,
+                    ink: "#000080",
+                    logo: Video.texture({ width: 8, height: 8 }, h.slots.poster),
+                    height: gray,
+                  }),
                 ),
             ),
       })
@@ -64,7 +67,10 @@ it.effect.skipIf(!spaceReady)(
             name: "Sheet",
             params: { shift: index / 12, ink: "#000080" },
             maxDisplacement: index / 12,
-            inputs: { logo: "drawing/0", height: expect.stringMatching(/^normalMap\//) },
+            data: {
+              logo: { kind: "picture", picture: "drawing/0", read: "color" },
+              height: { kind: "picture", picture: expect.stringMatching(/^normalMap\//), read: "data" },
+            },
           },
         ])
         expect(layout.flatMap((n) => n.drawings ?? [])).toMatchObject([
@@ -89,8 +95,11 @@ it.effect.skipIf(!spaceReady)(
     Effect.gen(function* () {
       const Slide = Space.shader("Slide", {
         params: Schema.Struct({ offset: Schema.Finite, cut: Schema.Finite }),
-        vertex: { maxDisplacement: ({ offset }) => Math.abs(offset), wgsl: "vertex.position.x += params.offset;" },
-        cutout: "if(input.uv.x < params.cut){discard;}",
+        vertex: {
+          maxDisplacement: ({ offset }) => Math.abs(offset),
+          wgsl: Space.wgsl`vertex.position.x += params.offset;`,
+        },
+        cutout: Space.wgsl`if(input.uv.x < params.cut){discard;}`,
       })
       const Stage = Space.view({
         name: "Shadows",
@@ -140,10 +149,12 @@ it.effect("validates the final paint and drops overridden live inputs", () =>
           .children(
             h.sphere
               .material(
-                Sheet.with(
-                  { shift: 3, ink: "red" },
-                  { logo: Video.texture({ width: 8, height: 8 }, Video.tags.label.children("unused")), height: gray },
-                ),
+                Sheet.with({
+                  shift: 3,
+                  ink: "red",
+                  logo: Video.texture({ width: 8, height: 8 }, Video.tags.label.children("unused")),
+                  height: gray,
+                }),
               )
               .material({ shader: null }),
           ),
@@ -156,7 +167,7 @@ it.effect("validates the final paint and drops overridden live inputs", () =>
       view: (h) =>
         h.world
           .camera(camera)
-          .children(h.box.material(Sheet.with({ shift: 3, ink: "transparent" }, { logo: gray, height: gray }))),
+          .children(h.box.material(Sheet.with({ shift: 3, ink: "transparent", logo: gray, height: gray }))),
     })
     const Invalid = Video.view({ name: "InvalidPaint", view: (h) => h.space(Bad(h, {})) })
     expect((yield* Effect.flip(VideoUI.prerender(Invalid, {}, viewport))).message).toMatch(/Sheet.*ink/)
@@ -166,12 +177,12 @@ it.effect("validates the final paint and drops overridden live inputs", () =>
 it.effect.skipIf(!spaceReady)("reports a compiler error against the film's own stage and line", () =>
   Effect.gen(function* () {
     const Broken = Space.shader("Broken", {
-      params: Schema.Struct({}),
-      surface: "let x = 0.3;\nsurface.color = missingColor;",
+      surface: Space.wgsl`let x = 0.3;
+surface.color = missingColor;`,
     })
     const Stage = Space.view({
       name: "Wrong",
-      view: (h) => h.world.camera(camera).children(h.box.material(Broken.with({}))),
+      view: (h) => h.world.camera(camera).children(h.box.material(Broken.with())),
     })
     const Shot = Video.view({ name: "BrokenShot", view: (h) => h.space(Stage(h, {})) })
     const error = yield* Effect.flip(
@@ -197,7 +208,7 @@ it.effect.skipIf(!spaceReady)("can remove an inherited shader from one named run
       { name: "Left", mesh: Space.plane(), position: [-0.6, 0, 0] },
       { name: "Right", mesh: Space.plane(), position: [0.6, 0, 0] },
     ])
-    const Red = Space.shader("Red", { params: Schema.Struct({}), surface: "surface.color = vec3f(1.0,0.0,0.0);" })
+    const Red = Space.shader("Red", { surface: Space.wgsl`surface.color = vec3f(1.0,0.0,0.0);` })
     const Stage = Space.view({
       name: "Runs",
       view: (h) =>
@@ -205,7 +216,7 @@ it.effect.skipIf(!spaceReady)("can remove an inherited shader from one named run
           h
             .mesh(model)
             .material({ unlit: true, color: "blue" })
-            .material(Red.with({}))
+            .material(Red.with())
             .materials({ Right: { shader: null } }),
         ),
     })
@@ -227,8 +238,8 @@ it.effect.skipIf(!spaceReady)("can remove an inherited shader from one named run
 
 it.effect("rejects conflicting shaders in one world and starts each capture with fresh resources", () =>
   Effect.gen(function* () {
-    const red = Space.shader("Ink", { params: Schema.Struct({}), surface: "surface.color = vec3f(1., 0., 0.);" })
-    const blue = Space.shader("Ink", { params: Schema.Struct({}), surface: "surface.color = vec3f(0., 0., 1.);" })
+    const red = Space.shader("Ink", { surface: Space.wgsl`surface.color = vec3f(1., 0., 0.);` })
+    const blue = Space.shader("Ink", { surface: Space.wgsl`surface.color = vec3f(0., 0., 1.);` })
     const Props = Schema.Struct({ conflict: Schema.Boolean })
     const Stage = Space.view({
       name: "PaintedPair",
@@ -236,7 +247,7 @@ it.effect("rejects conflicting shaders in one world and starts each capture with
       view: (h) =>
         h.world
           .camera(camera)
-          .children(h.box.material(red.with({})), h.plane.material((h.props.conflict ? blue : red).with({}))),
+          .children(h.box.material(red.with()), h.plane.material((h.props.conflict ? blue : red).with({}))),
     })
     const Shot = Video.view({ name: "PairShot", props: Props, view: (h) => h.space(Stage(h, { props: h.props })) })
     const mounted = yield* VideoUI.mount(Shot, { conflict: false }, viewport)
@@ -267,10 +278,7 @@ it.effect("shares shader and material drawings per shutter sample and separates 
           .children(
             h.plane.material({ texture: drawing, normalMap: drawing }),
             h.plane.material(
-              Sheet.with(
-                { shift: 0, ink: "blue" },
-                { logo: drawing, height: { source: drawing, sampling: "pixelated" } },
-              ),
+              Sheet.with({ shift: 0, ink: "blue", logo: drawing, height: { source: drawing, sampling: "pixelated" } }),
             ),
           )
       },
@@ -299,7 +307,7 @@ it.effect("shares shader and material drawings per shutter sample and separates 
       const height = "drawing/" + (3 * index + 2) + "/pixelated"
       expect(world.things).toMatchObject([
         { texture: logo, normalMap },
-        { material: { shader: { inputs: { logo, height } } } },
+        { material: { shader: { data: { logo: { picture: logo }, height: { picture: height } } } } },
       ])
     }
   }).pipe(Effect.provide(services)),
@@ -310,11 +318,7 @@ it.effect.skipIf(!spaceReady)(
   () =>
     Effect.gen(function* () {
       const file = Assets.image("Wave", new URL("../../../examples/showcase/assets/wave.png", import.meta.url))
-      const Copy = Space.shader("Copy", {
-        params: Schema.Struct({}),
-        inputs: { logo: "color" },
-        surface: "surface.color = sample_logo(input.uv).rgb;",
-      })
+      const Copy = Space.shader("Copy", { surface: Space.wgsl`surface.color = ${logo.sample}(input.uv).rgb;` })
       const Shot = Video.view({
         name: "Image",
         view: (h) => {
@@ -325,7 +329,7 @@ it.effect.skipIf(!spaceReady)(
               .camera(camera)
               .children(
                 panel.position([-1, 0, 0]).material({ texture: image }),
-                panel.position([1, 0, 0]).material(Copy.with({}, { logo: image })),
+                panel.position([1, 0, 0]).material(Copy.with({ logo: image })),
               ),
           )
         },
@@ -341,7 +345,7 @@ it.effect.skipIf(!spaceReady)(
       const { at } = yield* (yield* skiaOver(film.assets)).look(scene)
       expect(film.assets.images.size).toBe(1)
       expect(layout.flatMap((node) => node.shaders ?? [])).toMatchObject([
-        { inputs: { logo: "texture/image:Wave/pixelated" } },
+        { data: { logo: { kind: "picture", picture: "texture/image:Wave/pixelated" } } },
       ])
       expect(JSON.stringify(scene.root)).not.toContain("wave.png")
       expect(at(24, 48)).toEqual(at(72, 48))
@@ -352,18 +356,22 @@ it.effect.skipIf(!spaceReady)(
   "keeps six shader inputs on points with reflections, occlusion and a visible panorama",
   () =>
     Effect.gen(function* () {
+      const a = Space.input.picture("a", { read: "color" })
+      const b = Space.input.picture("b", { read: "color" })
+      const c = Space.input.picture("c", { read: "color" })
+      const d = Space.input.picture("d", { read: "color" })
+      const e = Space.input.picture("e", { read: "color" })
+      const f = Space.input.picture("f", { read: "color" })
       const Six = Space.shader("Six", {
-        params: Schema.Struct({}),
-        inputs: { a: "color", b: "color", c: "color", d: "color", e: "color", f: "color" },
-        surface: `surface.color = (sample_a(input.uv) + sample_b(input.uv) + sample_c(input.uv)
-        + sample_d(input.uv) + sample_e(input.uv) + sample_f(input.uv)).rgb / 6.0;`,
+        surface: Space.wgsl`surface.color = (${a.sample}(input.uv) + ${b.sample}(input.uv) + ${c.sample}(input.uv)
+        + ${d.sample}(input.uv) + ${e.sample}(input.uv) + ${f.sample}(input.uv)).rgb / 6.0;`,
       })
       const panorama = { width: 2, height: 1, rgba: new Uint8Array([0, 0, 255, 255, 0, 0, 255, 255]) }
       const h = Space.tags
       const cloud = h.points
         .geometry({ positions: new Float32Array([0, 0, 0]) })
         .material({ unlit: true })
-        .material(Six.with({}, { a: gray, b: gray, c: gray, d: gray, e: gray, f: gray }))
+        .material(Six.with({ a: gray, b: gray, c: gray, d: gray, e: gray, f: gray }))
       const room = h.world
         .camera(camera)
         .environment({ sky: { kind: "panorama", panorama }, occlusion: { radius: 0.2 } })

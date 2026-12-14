@@ -588,11 +588,10 @@ describe("solid booleans in a world", () => {
       const aimed = yield* failing("Aimed", h.subtract(h.box, h.box.target([0, 0, 1])))
       expect(aimed.message).toMatch(/Give it a rotation, not a target/)
       const dye = Space.shader("Dye", {
-        params: Schema.Struct({}),
         attributes: { red: { step: "vertex", size: 1 } },
-        surface: "surface.color.r = attributes.red;",
+        surface: Space.wgsl`surface.color.r = attributes.red;`,
       })
-      const short = yield* failing("Short", h.subtract(h.box.material(dye.with({}, { red: [1] })), h.box))
+      const short = yield* failing("Short", h.subtract(h.box.material(dye.with({ red: [1] })), h.box))
       expect(short.message).toContain("Dye: attribute red needs 24 vertex rows on the original operand")
       const misnamed = yield* failing("Misnamed", housing(0.018, 0.24).materials({ Rim: { color: "#ff0000" } }))
       expect(misnamed.message).toMatch(/no operand has a surface named "Rim". Its surfaces are "Lip"/)
@@ -602,16 +601,15 @@ describe("solid booleans in a world", () => {
   it.effect("remaps a mirrored operand even when the vertex count stays the same", () =>
     Effect.gen(function* () {
       const shader = Space.shader("OriginalPoint", {
-        params: Schema.Struct({}),
         attributes: { point: { step: "vertex", size: 3 } },
-        surface: "surface.color = attributes.point + vec3f(0.5);",
+        surface: Space.wgsl`surface.color = attributes.point + vec3f(0.5);`,
       })
       const box = Space.box()
       const scale: Vec3 = [-2, 1, 1]
       const part = h
         .mesh(box)
         .scale(scale)
-        .material(shader.with({}, { point: box.positions }))
+        .material(shader.with({ point: box.positions }))
       const { scene } = yield* captureSolids(h.union(part))
       const screen = scene.root.children[0]
       if (screen?._tag !== "Pixels") return yield* Effect.die("Expected a world")
@@ -630,9 +628,8 @@ describe("solid booleans in a world", () => {
     () =>
       Effect.gen(function* () {
         const gradient = Space.shader("CutGradient", {
-          params: Schema.Struct({}),
           attributes: { coord: { step: "vertex", size: 2 }, blue: { step: "instance", size: 1 } },
-          surface: "surface.color = vec3f(attributes.coord, attributes.blue);",
+          surface: Space.wgsl`surface.color = vec3f(attributes.coord, attributes.blue);`,
         })
         const box = Space.box()
         const named = { ...box, surfaces: [{ name: "Panel", triangles: box.triangles.length / 3 }] }
@@ -648,7 +645,7 @@ describe("solid booleans in a world", () => {
                   view: (v) => {
                     const age = v.reads.time.age
                     const coord = Array.from(box.positions).flatMap((x, i) => (i % 3 === 0 ? [x + 0.5, age] : []))
-                    const paint = gradient.with({}, { coord, blue: [0, 1] })
+                    const paint = gradient.with({ coord, blue: [0, 1] })
                     // Keep the left half of the box. Its new edge is halfway between red 0 and 1.
                     const left = h
                       .subtract(h.mesh(named).materials({ Panel: paint }), h.box.position([0.5, 0, 0]).scale([1, 2, 2]))

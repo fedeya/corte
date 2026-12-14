@@ -14,8 +14,27 @@ export { intersect, SolidError, subtract, union } from "./solids.ts"
 export { along, between, placement, project, type Span, surfacePoint, type PlacementOptions } from "./projection.ts"
 export { hit, Hit, hits, hittable, type Hittable, nearest, ray, Ray, UnhittablePartError } from "./query/query.ts"
 export { onCurve, type OnCurve } from "./curve.ts"
-export { post, shader, wgsl, type Uses, type Wgsl } from "./shader.ts"
+export { post, shader, type Program } from "./shader.ts"
+export {
+  type CameraRead,
+  type Code,
+  type CountedRead,
+  declare,
+  type Declaration,
+  type GridInput,
+  type GridsInput,
+  input,
+  type LayerInput,
+  type ListInput,
+  type MainRead,
+  type PassInput,
+  type Piece,
+  type PictureInput,
+  type Read,
+  wgsl,
+} from "./wgsl.ts"
 export { compute } from "./compute.ts"
+export { grid, grids, list, type At, type Edge, type Grid, type Grids, type List } from "./data.ts"
 export type { Computed } from "./computed.ts"
 export type { InstanceColumns } from "./engine/copies.ts"
 export { sample, simulation, type Simulation } from "./simulation.ts"

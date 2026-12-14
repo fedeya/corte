@@ -6,7 +6,14 @@ import * as Pass from "../pass.ts"
 import { lens } from "../vocabulary.ts"
 import { PackedCloud, PointCloud, Resource } from "../engine/resources.ts"
 import { type Computed, isComputed, type Run, RunOf } from "../computed.ts"
-import type { ComputedColumn, ComputeRun } from "@corte/core/internal/space-engine"
+import type {
+  ComputedColumn,
+  ComputeRun,
+  DataBinding,
+  Definition,
+  GridBinding,
+} from "@corte/core/internal/space-engine"
+import { type Edge, type Grid, isGrid, isGrids, isList, isMounted } from "../data.ts"
 import { treeError, type ElementNode, fieldsOf, type SceneTreeError } from "@corte/core/internal/view"
 import { interpolate, type VertexMap } from "../internal/solids.ts"
 import { isCall, mapRole } from "../shader.ts"
@@ -34,14 +41,14 @@ export const captureShader = Effect.fnUntraced(function* (
   vertices?: VertexMap,
 ) {
   if (!isCall(call) || call.target !== target) {
-    return yield* treeError("Apply a " + target + " shader with its .with(params) method.", here)
+    return yield* treeError("Apply a " + target + " shader with its .with(values) method.", here)
   }
   const { program, bindings, maxDisplacement, params, issue } = call
   if (issue !== undefined) return yield* treeError(program.name + ": " + issue, here)
   const name = yield* refs.ref(new Resource({ kind: "shader", value: program }), "shader", here)
   const maps: Array<readonly [string, unknown]> = []
   const passes: Array<readonly [string, unknown]> = []
-  for (const key of program.inputs) {
+  for (const [key] of program.camera) {
     const input = bindings?.[key]
     if (Pass.isLayer(input)) {
       maps.push([key, input.name])
@@ -57,9 +64,17 @@ export const captureShader = Effect.fnUntraced(function* (
       passes.push([key, { pass, channel: input.channel, ...(input.layer === undefined ? {} : { layer: input.layer }) }])
       maps.push([key, Pass.label(input)])
     } else {
-      maps.push([key, yield* refs.mapName(input, mapRole(program, key), here)])
+      return yield* treeError(`${program.name}: give camera.${key} a Space.pass output or a Space.layer`, here)
     }
   }
+  const data = yield* captureData(refs, program, bindings ?? {}, here, ({ picture, read, edge }) =>
+    Effect.map(refs.mapName(picture, mapRole(read), here), (name) => ({
+      kind: "picture" as const,
+      picture: name,
+      read,
+      edge,
+    })),
+  )
   return {
     name,
     params,
@@ -82,8 +97,9 @@ export const captureShader = Effect.fnUntraced(function* (
           }),
         }
       : {}),
-    inputs: Object.fromEntries(maps),
-    roles: program.roles,
+    camera: Object.fromEntries(maps),
+    roles: Object.fromEntries(program.camera),
+    ...(program.inputs.length ? { data } : {}),
     maxDisplacement,
     ...(passes.length ? { passes: Object.fromEntries(passes) } : {}),
     ...(program.declarations?.length ? { declarations: program.declarations.map((d) => d.name) } : {}),
@@ -108,6 +124,7 @@ const captureRun = (refs: WorldResources, run: Run, here: string): Effect.Effect
       }
     }
     const stepped = run.simulation
+    const data = yield* runData(refs, run, here)
     const captured: ComputeRun = {
       name: run.program.name,
       params: run.params,
@@ -117,6 +134,7 @@ const captureRun = (refs: WorldResources, run: Run, here: string): Effect.Effect
         (run.program.compute?.outputs ?? run.program.simulation?.state ?? []).map(({ name: key, size }) => [key, size]),
       ),
       bounds: run.bounds,
+      data,
       ...(stepped === undefined
         ? {}
         : {
@@ -132,7 +150,64 @@ const captureRun = (refs: WorldResources, run: Run, here: string): Effect.Effect
     refs.runs.set(run, captured)
     return captured
   })
-const captureComputed = (refs: WorldResources, column: Computed, here: string) =>
+/**
+ * What a call gives the inputs its program reads by position, as the world names it: numbers as
+ * held arrays or runs' outputs, and, where `picture` names them, pictures as the world's textures.
+ */
+const captureData = <P>(
+  refs: WorldResources,
+  program: Definition,
+  given: Readonly<Record<string, unknown>>,
+  here: string,
+  picture: (given: {
+    readonly picture: unknown
+    readonly read: "color" | "data"
+    readonly edge: Edge
+  }) => Effect.Effect<P, SceneTreeError>,
+): Effect.Effect<Record<string, DataBinding | P>, SceneTreeError> =>
+  Effect.gen(function* () {
+    const numbers = (values: Float32Array | Computed): Effect.Effect<string | ComputedColumn, SceneTreeError> =>
+      isComputed(values) ? captureComputed(refs, values, here) : Effect.succeed(refs.column(values))
+    const out: Record<string, DataBinding | P> = {}
+    const grid = (value: Grid, edge: Edge): Effect.Effect<GridBinding, SceneTreeError> =>
+      Effect.map(numbers(value.values), (values) => ({
+        kind: "grid" as const,
+        cells: value.cells,
+        low: value.low,
+        high: value.high,
+        at: value.at,
+        edge,
+        values,
+      }))
+    for (const input of program.inputs) {
+      const value = given[input.name]
+      if (isList(value)) {
+        out[input.name] = { kind: "list", count: value.count, values: yield* numbers(value.values) }
+      } else if (isGrid(value) && input.kind === "grid") {
+        out[input.name] = yield* grid(value, input.edge)
+      } else if (isGrids(value) && input.kind === "grids") {
+        const { edge } = input
+        out[input.name] = { kind: "grids", grids: yield* Effect.forEach(value.grids, (one) => grid(one, edge)) }
+      } else if (isMounted(value) && input.kind === "picture") {
+        out[input.name] = yield* picture({ picture: value.picture, read: input.read, edge: input.edge })
+      } else {
+        return yield* treeError(`${program.name}: ${input.name} has no value of its kind`, here)
+      }
+    }
+    return out
+  })
+
+// A run reads numbers: it runs before any picture is drawn.
+const runData = (refs: WorldResources, run: Run, here: string) =>
+  captureData(refs, run.program, run.data, here, () =>
+    Effect.fail(treeError(`${run.program.name}: a compute program or a simulation reads grids of numbers`, here)),
+  )
+
+const captureComputed = (
+  refs: WorldResources,
+  column: Computed,
+  here: string,
+): Effect.Effect<ComputedColumn, SceneTreeError> =>
   Effect.map(captureRun(refs, column[RunOf], here), (run): ComputedColumn => ({ run, output: column.output }))
 
 /** Copies given as columns, as the world names them: each column a held array's key or a run's output. */

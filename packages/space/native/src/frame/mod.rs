@@ -26,6 +26,7 @@ mod capture;
 mod clear;
 mod composite;
 pub(crate) mod compute;
+pub(crate) mod data;
 mod focus;
 mod link;
 #[cfg(target_os = "macos")]
@@ -518,6 +519,11 @@ impl Stage {
         COUNTERS.columns.store(targets.attributes.bytes(), std::sync::atomic::Ordering::Relaxed);
         let outputs = gpu.passes.cameras.bind(world, targets)?;
         let calls = self.bind_shaders(gpu, world, &materials, frame_materials, &outputs, &targets.attributes)?;
+        for call in &calls {
+            if let Some((buffer, lists)) = &call.status {
+                checks.lists(buffer.clone(), call.program.name.clone(), lists.clone());
+            }
+        }
         let scene = Scene::new(gpu, exposure, &meshes, &materials, frame_materials, sky, &calls, targets)?;
         let mut frame = uniform::frame(world, picture, targets.size.width, targets.size.height, exposures);
         frame.capture_base = scene::capture_base(exposure) as f32;
@@ -525,7 +531,11 @@ impl Stage {
         let mut encoder = gpu.device.create_command_encoder(&wgpu::CommandEncoderDescriptor { label: Some("world") });
         // A simulation steps and copies its state in submissions of its own, before this one.
         simulate::record(self, gpu, &world.simulations, &exposure.attributes, &targets.attributes, checks)?;
-        compute::record(self, gpu, world, &exposure.instances, &targets.attributes, scene.copy_draws(), &mut encoder, checks)?;
+        compute::record(self, gpu, world, &exposure.instances, &materials, frame_materials, &targets.attributes, scene.copy_draws(), &mut encoder, checks)?;
+        // What the shaders read by position, copied from the columns once the computes wrote them.
+        for call in &calls {
+            call.fill(&mut encoder);
+        }
         let mut main = steps(&scene, targets, first, exposures);
         // Other cameras, then what the groups that reflect what's round them see, then the main
         // view, which reads both: each lit by shadows cast once.

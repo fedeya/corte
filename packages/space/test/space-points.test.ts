@@ -1,5 +1,5 @@
 import { expect, it } from "@effect/vitest"
-import { Effect, Result, Schema } from "effect"
+import { Effect, Result } from "effect"
 import { Animation, Film, Movie, Space, Video } from "corte-video"
 import { Inter, services, skiaOver } from "../../../tests/support.ts"
 import { cloud } from "../src/engine/points.ts"
@@ -217,13 +217,12 @@ it.effect.skipIf(!spaceReady)("draws particle samples as points beside streaked 
   }).pipe(Effect.provide(services)),
 )
 
+const feedInput = Space.input.pass("feed", "color")
 it.effect.skipIf(!spaceReady)("shows a cloud to a second camera that reads it as a pass", () =>
   Effect.gen(function* () {
     const feed = Space.pass("Side", { camera: { ...camera, position: [5, 0, 0] } })
     const copy = Space.shader("CopyCloud", {
-      params: Schema.Struct({}),
-      inputs: { feed: "passColor" },
-      surface: "surface.color=sample_feed(input.screenUV).rgb;",
+      surface: Space.wgsl`surface.color=${feedInput.sample}(input.screenUV).rgb;`,
     })
     // Seen from the side, the two points stand one behind the other at the middle.
     const film = yield* prepare(() =>
@@ -233,7 +232,7 @@ it.effect.skipIf(!spaceReady)("shows a cloud to a second camera that reads it as
           .position([0, 0, 2])
           .geometry({ width: 4, height: 4 })
           .material({ unlit: true })
-          .material(copy.with({}, { feed: feed.color })),
+          .material(copy.with({ feed: feed.color })),
       ),
     )
     const { look } = yield* skiaOver(film.assets)

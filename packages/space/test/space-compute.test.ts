@@ -25,7 +25,7 @@ const Pair = Space.compute("Pair", {
     position: { size: 3, bounds: ({ spread }) => ({ low: [-spread, 0, 0], high: [spread, 0, 0] }) },
     color: { size: 3 },
   },
-  wgsl: `
+  wgsl: Space.wgsl`
     let side = f32(input.index) * 2.0 - 1.0;
     output.position = vec3f(side * params.spread, 0.0, 0.0);
     output.color = select(vec3f(1.0, 0.0, 0.0), vec3f(0.0, 0.0, 1.0), input.index == 1u);`,
@@ -38,7 +38,7 @@ const Ring = Space.compute("Ring", {
     position: { size: 3, bounds: { low: [-1.5, -1.5, 0], high: [1.5, 1.5, 0] } },
     opacity: { size: 1, bounds: { low: [0], high: [1] } },
   },
-  wgsl: `
+  wgsl: Space.wgsl`
     let a = random(input.index, u32(params.seed)) * 6.2831853 + params.time;
     output.position = vec3f(cos(a) * 1.5, sin(a) * 1.5, 0.0);
     output.opacity = random(input.index, u32(params.seed) + 1u);`,
@@ -47,7 +47,7 @@ const Ring = Space.compute("Ring", {
 it.effect("inspects each run once, with what it reads, writes and promises", () =>
   Effect.gen(function* () {
     const film = yield* prepare(() => {
-      const pair = Pair.with({ spread: 1 }, { count: 2 })
+      const pair = Pair.with({ spread: 1, count: 2 })
       return world.children(
         h.points.geometry({ positions: pair.position, colors: pair.color, diameter: 0.6 }),
         h.points.geometry({ positions: pair.position, diameter: 0.2 }),
@@ -82,16 +82,15 @@ it.effect("inspects each run once, with what it reads, writes and promises", () 
 it.effect.skipIf(!spaceReady)("keeps the sign of zero when an input buffer changes in place", () =>
   Effect.gen(function* () {
     const Signed = Space.compute("Signed", {
-      params: Schema.Struct({}),
       attributes: { sample: { size: 1 } },
       outputs: { position: { size: 3, bounds: { low: [-1, 0, 0], high: [1, 0, 0] } } },
-      wgsl: `let negative = bitcast<u32>(attributes.sample) == 0x80000000u;
+      wgsl: Space.wgsl`let negative = bitcast<u32>(attributes.sample) == 0x80000000u;
         output.position = vec3f(select(1.0, -1.0, negative), 0.0, 0.0);`,
     })
     const sample = new Float32Array(1)
     const film = yield* prepare((age) => {
       sample[0] = age === 0 ? -0 : 0
-      const { position } = Signed.with({}, { sample })
+      const { position } = Signed.with({ sample })
       return world.children(h.points.geometry({ positions: position, diameter: 0.6 }).material({ unlit: true }))
     })
     const { look } = yield* skiaOver(film.assets)
@@ -103,7 +102,7 @@ it.effect.skipIf(!spaceReady)("keeps the sign of zero when an input buffer chang
 )
 
 const changingCount = (age: number) => {
-  const pair = Pair.with({ spread: 1 }, { count: age === 0.5 ? 0 : 2 })
+  const pair = Pair.with({ spread: 1, count: age === 0.5 ? 0 : 2 })
   return world.children(
     h.points.geometry({ positions: pair.position, colors: pair.color, diameter: 0.6 }).material({ unlit: true }),
   )
@@ -141,7 +140,7 @@ it.effect.skipIf(!spaceReady)("draws a computed cloud as the same cloud from arr
         diameter: 0.6,
       })
       .material({ unlit: true })
-    const pair = Pair.with({ spread: 1 }, { count: 2 })
+    const pair = Pair.with({ spread: 1, count: 2 })
     const computed = h.points
       .geometry({ positions: pair.position, colors: pair.color, diameter: 0.6 })
       .material({ unlit: true })
@@ -163,7 +162,7 @@ it.effect.skipIf(!spaceReady)("draws a computed cloud as the same cloud from arr
 it.effect.skipIf(!spaceReady)("draws a changing computed cloud the same in sequence, out of order and again", () =>
   Effect.gen(function* () {
     const film = yield* prepare((age) => {
-      const ring = Ring.with({ time: age, seed: 7 }, { count: 20_000 })
+      const ring = Ring.with({ time: age, seed: 7, count: 20_000 })
       return world.children(
         h.points
           .geometry({ positions: ring.position, opacities: ring.opacity, diameter: 0.04 })
@@ -186,29 +185,27 @@ it.effect.skipIf(!spaceReady)("moves instanced meshes by a computed attribute an
     // One run places copies along x; a second reads it and lifts each copy, as a shader
     // attribute moves the copy's vertices.
     const Row = Space.compute("Row", {
-      params: Schema.Struct({}),
       outputs: { at: { size: 3, bounds: { low: [-1.5, 0, 0], high: [1.5, 0, 0] } } },
-      wgsl: "output.at = vec3f(f32(input.index) * 1.5 - 1.5, 0.0, 0.0);",
+      wgsl: Space.wgsl`output.at = vec3f(f32(input.index) * 1.5 - 1.5, 0.0, 0.0);`,
     })
     const Lift = Space.compute("Lift", {
       params: Schema.Struct({ height: Schema.Finite }),
       attributes: { at: { size: 3 } },
       outputs: { offset: { size: 3, bounds: ({ height }) => ({ low: [-1.5, 0, 0], high: [1.5, height, 0] }) } },
-      wgsl: "output.offset = attributes.at + vec3f(0.0, params.height * f32(input.index) / 2.0, 0.0);",
+      wgsl: Space.wgsl`output.offset = attributes.at + vec3f(0.0, params.height * f32(input.index) / 2.0, 0.0);`,
     })
     const Offset = Space.shader("Offset", {
-      params: Schema.Struct({}),
       attributes: { offset: { step: "instance", size: 3 } },
       vertex: {
         maxDisplacement: (_, { offset }) => Math.max(...offset.map(Math.abs)),
-        wgsl: "vertex.position += attributes.offset;",
+        wgsl: Space.wgsl`vertex.position += attributes.offset;`,
       },
     })
-    const row = Row.with({}, { count: 3 })
-    const lifted = Lift.with({ height: 1 }, { at: row.at })
+    const row = Row.with({ count: 3 })
+    const lifted = Lift.with({ height: 1, at: row.at })
     const copies = h.instances
       .placements([{}, {}, {}])
-      .children(h.box.material({ color: "white", unlit: true }).material(Offset.with({}, { offset: lifted.offset })))
+      .children(h.box.material({ color: "white", unlit: true }).material(Offset.with({ offset: lifted.offset })))
     const film = yield* prepare(() => world.children(copies))
     const { look } = yield* skiaOver(film.assets)
     const image = yield* look(yield* film.sceneAt(Film.FrameIndex.make(0)))
@@ -233,12 +230,12 @@ it.effect.skipIf(!spaceReady)("reads arrays beside computed columns and uploads 
       params: Schema.Struct({ scale: Schema.Finite }),
       attributes: { home: { size: 3 } },
       outputs: { position: { size: 3, bounds: ({ scale }) => ({ low: [-scale, 0, 0], high: [scale, 0, 0] }) } },
-      wgsl: "output.position = attributes.home * params.scale;",
+      wgsl: Space.wgsl`output.position = attributes.home * params.scale;`,
     })
     const home = new Float32Array([-1, 0, 0, 1, 0, 0])
     const colors = new Float32Array([1, 0, 0, 0, 0, 1])
     const film = yield* prepare(() => {
-      const spread = Spread.with({ scale: 1 }, { home })
+      const spread = Spread.with({ scale: 1, home })
       return world.children(
         h.points.geometry({ positions: spread.position, colors, diameter: 0.6 }).material({ unlit: true }),
       )
@@ -259,7 +256,7 @@ it.effect.skipIf(!spaceReady)("fails a frame whose outputs aren't finite or leav
     const Wild = Space.compute("Wild", {
       params: Schema.Struct({ spread: Schema.Finite, shade: Schema.Finite }),
       outputs: { position: { size: 3, bounds: { low: [-1, -1, -1], high: [1, 1, 1] } }, color: { size: 3 } },
-      wgsl: `
+      wgsl: Space.wgsl`
         output.position = vec3f(f32(input.index) * params.spread, 0.0, 0.0);
         output.color = vec3f(1.0 / (params.shade - 2.0));`,
     })
@@ -270,7 +267,7 @@ it.effect.skipIf(!spaceReady)("fails a frame whose outputs aren't finite or leav
     ] as const
     for (const [spread, shade, message] of cases) {
       const film = yield* prepare(() => {
-        const wild = Wild.with({ spread, shade }, { count: 10 })
+        const wild = Wild.with({ spread, shade, count: 10 })
         return world.children(h.points.geometry({ positions: wild.position, colors: wild.color, diameter: 0.1 }))
       })
       const { look } = yield* skiaOver(film.assets)
@@ -283,29 +280,28 @@ it.effect.skipIf(!spaceReady)("fails a frame whose outputs aren't finite or leav
 it.effect("refuses runs and clouds that don't fit, naming the view and what to give", () =>
   Effect.gen(function* () {
     const Loose = Space.compute("Loose", {
-      params: Schema.Struct({}),
       attributes: { home: { size: 3 } },
       outputs: { position: { size: 3 }, size: { size: 1 } },
-      wgsl: "output.position = attributes.home;",
+      wgsl: Space.wgsl`output.position = attributes.home;`,
     })
-    const bounded = Pair.with({ spread: 1 }, { count: 2 })
+    const bounded = Pair.with({ spread: 1, count: 2 })
     const wrong: ReadonlyArray<readonly [() => ReturnType<typeof h.points.geometry>, string]> = [
       [
         () => {
-          const loose = Loose.with({}, { count: 2, home: new Float32Array(6) })
+          const loose = Loose.with({ home: new Float32Array(6), count: 2 })
           return h.points.geometry({ positions: loose.position })
         },
         "Loose.position places the points on the GPU: declare outputs.position.bounds",
       ],
       [
         () => {
-          const loose = Loose.with({}, { count: 2, home: new Float32Array(6) })
+          const loose = Loose.with({ home: new Float32Array(6), count: 2 })
           return h.points.geometry({ positions: bounded.position, diameters: loose.size })
         },
         "Loose.size sizes the points on the GPU: declare outputs.size.bounds",
       ],
       [
-        () => h.points.geometry({ positions: Loose.with({}, { count: 2, home: new Float32Array(5) }).position }),
+        () => h.points.geometry({ positions: Loose.with({ home: new Float32Array(5), count: 2 }).position }),
         "attributes.home holds 5 numbers for 2 elements: give 3 an element",
       ],
       [
@@ -313,7 +309,7 @@ it.effect("refuses runs and clouds that don't fit, naming the view and what to g
         "colors has 3 points and the cloud's other columns 2",
       ],
       [
-        () => h.points.geometry({ positions: Pair.with({ spread: 1 }, { count: 1.5 }).position }),
+        () => h.points.geometry({ positions: Pair.with({ spread: 1, count: 1.5 }).position }),
         "count is 1.5: give a whole number of elements",
       ],
     ]
@@ -329,12 +325,12 @@ it.effect("refuses runs and clouds that don't fit, naming the view and what to g
 it.effect.skipIf(!spaceReady)("names the line of a mistake in a compute block", () =>
   Effect.gen(function* () {
     const Broken = Space.compute("Broken", {
-      params: Schema.Struct({}),
       outputs: { position: { size: 3, bounds: { low: [0, 0, 0], high: [0, 0, 0] } } },
-      wgsl: "let fine = 1.0;\noutput.position = vec3f(fine, missing, 0.0);",
+      wgsl: Space.wgsl`let fine = 1.0;
+output.position = vec3f(fine, missing, 0.0);`,
     })
     const film = yield* prepare(() =>
-      world.children(h.points.geometry({ positions: Broken.with({}, { count: 4 }).position })),
+      world.children(h.points.geometry({ positions: Broken.with({ count: 4 }).position })),
     )
     const { look } = yield* skiaOver(film.assets)
     const failure = yield* Effect.flip(film.sceneAt(Film.FrameIndex.make(0)).pipe(Effect.flatMap(look)))
@@ -343,27 +339,27 @@ it.effect.skipIf(!spaceReady)("names the line of a mistake in a compute block", 
 )
 
 it("refuses at the type level an output of the wrong size and an attribute named count", () => {
-  const ring = Ring.with({ time: 0, seed: 1 }, { count: 4 })
+  const ring = Ring.with({ time: 0, seed: 1, count: 4 })
   // @ts-expect-error a cloud's positions take three numbers an element, and opacity gives one
   h.points.geometry({ positions: ring.opacity })
   const reserved = { count: { size: 1 } } as const
   const short = { a: { size: 3, bounds: { low: [0], high: [1] } } } as const
   // @ts-expect-error count is how many elements a run has
-  Space.compute("Bad", { params: Schema.Struct({}), attributes: reserved, outputs: { a: { size: 1 } }, wgsl: "" })
+  Space.compute("Bad", { attributes: reserved, outputs: { a: { size: 1 } }, wgsl: Space.wgsl`` })
   const Bend = Space.shader("Bend", {
-    params: Schema.Struct({}),
     attributes: { bend: { step: "vertex", size: 3 } },
-    vertex: { maxDisplacement: () => 1, wgsl: "vertex.position += attributes.bend;" },
+    vertex: { maxDisplacement: () => 1, wgsl: Space.wgsl`vertex.position += attributes.bend;` },
   })
   // @ts-expect-error a run computes copies, not a mesh's vertices
-  Bend.with({}, { bend: ring.position })
+  Bend.with({ bend: ring.position })
   // @ts-expect-error a run without attributes says how many elements it has
-  Ring.with({ time: 0, seed: 1 }, {})
+  Ring.with({ time: 0, seed: 1 })
   // @ts-expect-error bounds give as many numbers as the output has components
-  Space.compute("Short", { params: Schema.Struct({}), outputs: short, wgsl: "" })
+  Space.compute("Short", { outputs: short, wgsl: Space.wgsl`` })
   expect(ring.position.size).toBe(3)
 })
 
+const feedInput = Space.input.pass("feed", "color")
 it.effect.skipIf(!spaceReady)("gives a camera pass and a shadow map the columns the main view reads", () =>
   Effect.gen(function* () {
     // The same scene twice: a card slid by an instance attribute from an array, then from a run.
@@ -371,31 +367,28 @@ it.effect.skipIf(!spaceReady)("gives a camera pass and a shadow map the columns 
       params: Schema.Struct({ by: Schema.Finite }),
       // Bounds as tight as the array's numbers, so both fit the sun's shadow map alike.
       outputs: { shift: { size: 1, bounds: ({ by }) => ({ low: [by], high: [by] }) } },
-      wgsl: "output.shift = params.by;",
+      wgsl: Space.wgsl`output.shift = params.by;`,
     })
     const Slide = Space.shader("Slide", {
-      params: Schema.Struct({}),
       attributes: { shift: { step: "instance", size: 1 } },
       vertex: {
         maxDisplacement: (_, { shift }) => Math.max(...shift.map(Math.abs)),
-        wgsl: "vertex.position.x += attributes.shift;",
+        wgsl: Space.wgsl`vertex.position.x += attributes.shift;`,
       },
     })
     const side = Space.pass("Side", { camera: { ...camera, position: [5, 0, 1] } })
     const Copy = Space.shader("CopySide", {
-      params: Schema.Struct({}),
-      inputs: { feed: "passColor" },
-      surface: "surface.emission = sample_feed(input.screenUV).rgb;",
+      surface: Space.wgsl`surface.emission = ${feedInput.sample}(input.screenUV).rgb;`,
     })
     const scene = (shift: Float32Array | Space.Computed<1>) =>
       world.environment({ light: { direction: [0, 1, 1], ambient: 0.12, shadow: { softness: 0.01 } } }).children(
         h.plane.geometry({ width: 4, height: 4 }).shadow(false),
-        h.plane.position([0, 0.5, 1.25]).material({ color: "red" }).material(Slide.with({}, { shift })),
+        h.plane.position([0, 0.5, 1.25]).material({ color: "red" }).material(Slide.with({ shift })),
         h.plane
           .geometry({ width: 1, height: 1 })
           .position([-1.4, -1.4, 0.1])
           .material({ unlit: true, color: "black" })
-          .material(Copy.with({}, { feed: side.color })),
+          .material(Copy.with({ feed: side.color })),
       )
     const draw = (picture: Space.Picture, frame: number) =>
       Effect.gen(function* () {
@@ -405,7 +398,7 @@ it.effect.skipIf(!spaceReady)("gives a camera pass and a shadow map the columns 
       })
     for (const by of [0, 0.75]) {
       const fromArray = yield* draw(scene(new Float32Array([by])), 0)
-      const fromRun = yield* draw(scene(Shift.with({ by }, { count: 1 }).shift), 0)
+      const fromRun = yield* draw(scene(Shift.with({ by, count: 1 }).shift), 0)
       expect(fromRun.pixels).toEqual(fromArray.pixels)
     }
   }).pipe(Effect.provide(services)),

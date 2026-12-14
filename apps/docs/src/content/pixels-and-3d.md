@@ -591,7 +591,7 @@ const Swirl = Space.compute("Swirl", {
     position: { size: 3, bounds: { low: [-3, -0.2, -3], high: [3, 0.2, 3] } },
     color: { size: 3 },
   },
-  wgsl: `
+  wgsl: Space.wgsl`
     let seed = u32(params.seed);
     let r = 3.0 * sqrt(random(input.index, seed));
     let a = random(input.index, seed + 1u) * 6.2831853 + params.time / (0.4 + r);
@@ -601,7 +601,7 @@ const Swirl = Space.compute("Swirl", {
 
 const h = Space.tags
 export const galaxy = (time: number) => {
-  const swirl = Swirl.with({ time, seed: 5 }, { count: 1_000_000 })
+  const swirl = Swirl.with({ time, seed: 5, count: 1_000_000 })
   return h.points.geometry({ positions: swirl.position, colors: swirl.color, diameter: 0.01 })
 }
 ```
@@ -613,8 +613,8 @@ export const galaxy = (time: number) => {
 - Nothing carries from one sample to the next. Give the time and a seed as parameters: the same
   values make the same elements on any frame, alone or in any order, and every camera, shadow and
   reflection of a sample reads what its runs wrote.
-- `.with(params, { count, ...attributes })` returns one `Space.Computed` per output, typed by its
-  size. Give it to `h.points.geometry` as `positions`, `colors`, `diameters` or `opacities`,
+- `.with(values)` returns one `Space.Computed` per output, typed by its size. `values` holds the
+  program's parameters, attributes and inputs, by name, and the run's `count`, in one object. Give it to `h.points.geometry` as `positions`, `colors`, `diameters` or `opacities`,
   beside arrays if you like, to a `Space.shader` instance attribute (a run's elements are copies,
   not a mesh's vertices), or to another program's attribute. A run with attributes takes its
   count from them; give `count` only to a run without any.
@@ -656,10 +656,10 @@ const Fall = Space.simulation("Fall", {
     position: { size: 3, bounds: { low: [-4, 0, -4], high: [4, 6, 4] } },
     velocity: { size: 3 },
   },
-  init: `
+  init: Space.wgsl`
     let s = u32(params.seed);
     output.position = vec3f(random(input.index, s) * 8.0 - 4.0, 2.0 + 4.0 * random(input.index, s + 1u), 0.0);`,
-  update: `
+  update: Space.wgsl`
     output.velocity = state.velocity - vec3f(0.0, 9.8, 0.0) * input.seconds;
     output.position = state.position + output.velocity * input.seconds;
     if (output.position.y < 0.0) {
@@ -683,7 +683,7 @@ export default Film.make({
   video: { width: 1280, height: 720, fps: 30 },
   timeline: () =>
     Effect.gen(function* () {
-      const fall = yield* Fall.simulate({ seed: 3 }, { count: 2_000, rate: 120, length: "8 seconds" })
+      const fall = yield* Fall.simulate({ seed: 3, count: 2_000, rate: 120, length: "8 seconds" })
       const View = Balls(fall)
       // The shot lasts as long as the simulation runs.
       yield* Film.shot(Video.view({ name: "Shot", view: (h) => h.space(View(h, {})) }), Film.until(fall.end))
@@ -693,21 +693,27 @@ export default Film.make({
 
 - `init` writes `output`, which starts at zero. `update` writes `output`, which starts at
   `state`, the element's last state, and can read any element's last state with `stateAt(i)`.
+  An index past the last element fails the frames from the step that read it, naming the step.
   Each element writes only its own next state from the last one, so nothing races whatever it
   reads. Both read `input.index`, `input.count`, `input.step` (the step being written),
   `input.time` (its seconds since the start), `input.seconds` (a step's length), `params` and
   `attributes`, as a compute block does.
+- A block reads whole grids and lists of numbers, such as an obstacle's distance field or a
+  path, by interpolating a `Space.input`'s reads. Give each a `Space.grid` or a `Space.list` in
+  `.simulate`'s values, beside the parameters and attributes. The run reads them for its whole
+  length. See [grids, lists and pictures](#grids-lists-and-pictures-a-program-reads).
 - The state at step n is `update` applied n times to `init`, with nothing else entering. Frame
   500 is the same drawn alone, after every frame before it, after a later one, in parallel, or
   in a shutter's samples: the renderer steps forward from the nearest state it kept.
 - A moment between two steps blends each field in a straight line, as `Animation.sample` does.
   Give a `between` block to keep a jump, such as a drop that started again at the top: it writes
   `output` from `before`, `after` and `input.toward`.
-- `params` are values, or a function of each step's moment that gives them, sampled once a step
+- A parameter is a value, or a function of each step's moment that gives it, sampled once a step
   in the timeline as Physics' moving bodies are: the same function that draws an umbrella can
-  move the one the rain hits. Its `now.age` counts from the run's start and `now.fps` is the step
-  rate, so write what has to match the picture on `now.at` or on marks. Attributes are arrays an
-  element, given once.
+  move the one the rain hits, as in `.simulate({ seed: 3, umbrella: umbrellaAt, count, rate, length })`. Its
+  `now.age` counts from the run's start and `now.fps` is the step rate, so write what has to
+  match the picture on `now.at` or on marks. Attributes are arrays an element, and inputs are
+  grids and lists, given once for the whole run.
 - Read past its `end`, a run holds its last step: time the shot by it, `Film.until(rain.end)`,
   rather than writing its length twice.
 - The GPU keeps each run once a process, whichever view reads it, and keeps its state every so
@@ -1300,7 +1306,7 @@ const Gust = Space.compute("Gust", {
     rotation: { size: 3 },
     scale: { size: 1, bounds: { low: [0.7], high: [1.3] } },
   },
-  wgsl: `
+  wgsl: Space.wgsl`
     let x = f32(input.index % 200u) / 10.0 - 10.0;
     let z = f32(input.index / 200u) / 10.0 - 10.0;
     output.position = vec3f(x, 0.0, z);
@@ -1310,7 +1316,7 @@ const Gust = Space.compute("Gust", {
 
 const h = Space.tags
 export const reeds = (time: number) => {
-  const gust = Gust.with({ time }, { count: 40_000 })
+  const gust = Gust.with({ time, count: 40_000 })
   return h.instances
     .placements(gust)
     .children(h.box.position([0, 0.5, 0]).scale([0.02, 1, 0.02]).material({ color: "#7A8F3A" }))
@@ -1718,7 +1724,7 @@ For imported glTF materials, corte reads transmission, IOR and thickness, their 
 
 ### Programmable materials
 
-Use `Space.shader` when a finish needs the mesh, light or camera. Each block contains WGSL statements. The same program can paint many meshes and take different values in each shutter sample. For a filter on the finished image, use `Pixels.filter`.
+Use `Space.shader` when a finish needs the mesh, light or camera. Each block holds WGSL statements, written with the `Space.wgsl` tag, so what a block reads is part of its type. The same program can paint many meshes and take different values in each shutter sample. For a filter on the finished image, use `Pixels.filter`.
 
 ```ts
 import { Space, Video } from "corte-video"
@@ -1726,7 +1732,7 @@ import { Schema } from "effect"
 
 const Rim = Space.shader("Rim", {
   params: Schema.Struct({ ink: Schema.String, gain: Schema.Finite }),
-  surface: `
+  surface: Space.wgsl`
     let rim = 1.0 - abs(dot(surface.normal, input.viewDirection));
     surface.emission += params.ink * params.gain * rim * rim;`,
 })
@@ -1745,25 +1751,58 @@ Give each program a distinct name. A number becomes an `f32`, a fixed tuple of t
 - **Vertex** runs after morphs, deformation fields and joints, before placement. Edit `vertex.position`, `vertex.normal` and `vertex.tangent` in local space. Update the directions when bending a surface. You can change `vertex.uv` and the RGB of `vertex.tint`. Tint comes from the instance, including its opacity in alpha. Set opacity on the material or placement so the renderer can sort transparent geometry. Supply `maxDisplacement` as an upper bound on travel in local units for camera depth and shadow fitting. Give the mesh enough vertices to describe the bend.
 - **Cutout** runs in the camera and every shadow map. Put `discard` here. All fragment blocks read `input.localPosition` after displacement, `input.worldPosition`, `input.worldNormal`, `input.uv` and `input.tint`.
 - **Surface** also reads `input.viewDirection`, a unit vector toward the camera in world space. Change linear RGB `surface.color` and `surface.emission`, the world-space `surface.normal` after normal mapping, or `surface.metalness` and `surface.roughness`. The usual lighting, fog and post effects follow. An unlit material keeps its color and emission.
-- **Composite** runs after lighting, before fog. Use `composite: { alpha: "preserve", wgsl: "pixel *= vec3f(1.0, 0.8, 0.6);" }` to edit linear RGB while keeping material coverage, depth and casting. With `alpha: "blend"`, `pixel` starts as straight linear RGBA with alpha 1. Set its alpha to control coverage. The renderer multiplies by texture coverage and material and instance opacity, then blends back to front. Blended shaders leave solid depth, normals and masks untouched. They cast only with `.shadow(true)`, using the mesh and its cutout.
+- **Composite** runs after lighting, before fog. Use ``composite: { alpha: "preserve", wgsl: Space.wgsl`pixel *= vec3f(1.0, 0.8, 0.6);` }`` to edit linear RGB while keeping material coverage, depth and casting. With `alpha: "blend"`, `pixel` starts as straight linear RGBA with alpha 1. Set its alpha to control coverage. The renderer multiplies by texture coverage and material and instance opacity, then blends back to front. Blended shaders leave solid depth, normals and masks untouched. They cast only with `.shadow(true)`, using the mesh and its cutout.
 
-A named input takes an `Assets.image`, pixels or a drawing sized with `Video.texture`, just like a material map. Use `"color"` to sample linear light and `"data"` for raw channel values. A surface program can use up to six inputs. Glass binds three camera textures and skips the ambient occlusion map, leaving four to six inputs depending on the GPU. Each `sample_NAME(uv)` returns a `vec4f`. Fragment blocks use the same mip filtering as material maps. Vertex blocks read level zero because vertices have no screen-space derivatives. Reuse the same drawing on several surfaces. Each distinct combination of role and sampling gets its own input.
+#### Grids, lists and pictures a program reads
+
+Every kind of program reads whole grids, lists and pictures the same way: `Space.shader`, `Space.post`, `Space.compute` and `Space.simulation`. Make each input once, with its name and shape, and interpolate its reads in a block: `${field.sample}(p)`. What a program's blocks interpolate is what it reads, and `.with` takes a value for each, by that name, beside the parameters and attributes. An input whose name isn't written out, or two inputs of one name and different shapes, fail the types. A program reads one input of a name: two made apart, even of one shape, are refused, so a declaration from a recipe never reads a film's own input by chance. Make an input once and interpolate it wherever it's read. A compute run and a simulation keep `count`, `rate` and `length` for themselves: an input or a parameter can't take those names.
+
+- **A grid** holds numbers in cells along one, two or three axes over a box of the world: `Space.input.grid("field", { dimensions: 3, size: 1 })`, where `size` is the floats in a cell (1 by default). Past its box the input holds the edge cell, starts again from the other side or reads zeros, as its `edge` says: `"clamp"` (the default), `"repeat"` or `"zero"`. Give it a `Space.grid(values, { cells, low, high })`. The numbers run x fastest, then y, then z. `${field.sample}(point)` reads between the cells, `${field.load}(cell)` reads one cell and `${field.cells}()` counts them. Each number holds at its cell's middle; with `at: "corners"` the numbers sit on a lattice from `low` to `high` instead, the first at `low` and the last at `high`, as a color table (a `.cube` LUT) or heights measured at points are.
+- **Grids** are many grids of one shape, each over a box of its own, read by index: `Space.input.grids("obstacles", { dimensions: 3, edge: "zero" })`, its `edge` for each. Give them `Space.grids([...])`. `${obstacles.sample}(i, point)` reads grid `i` and `${obstacles.count}()` counts them; a read past the last fails the frame, as a list's does.
+- **A picture** is read over the 0–1 picture space, with `v` = 0 at the top, as `input.uv` reads it: `Space.input.picture("photo", { read: "color" })` for linear light or `read: "data"` for raw channels, with an `edge` as a grid's. Give it an `Assets.image`, pixels or a drawing sized with `Video.texture`, as a material map takes. Fragment blocks use the same mip filtering as material maps. Vertex blocks read level zero because vertices have no screen-space derivatives. A compute run or a simulation runs before anything is drawn, so it reads no pictures.
+- **A list** holds entries in order: `Space.input.list("colors", { size: 3 })`, with `size` 1 by default. Give it a `Space.list(values, { size })`, read entry `i` with `${colors.load}(i)` and count them with `${colors.count}()`. A read past the last entry fails the frame, naming the program and the list. A vertex block can't count, so the types refuse a list there.
+
+The numbers can be an array, a `Float32Array` or a `Space.compute` output, which stays on the GPU. A simulation reads numbers it holds, for its whole run. A program reads up to eight inputs. A surface program can sample up to six pictures. Glass binds three camera textures and skips the ambient occlusion map, leaving four to six pictures depending on the GPU.
 
 ```ts
 import { Assets, Space } from "corte-video"
 import { Schema } from "effect"
 
+const noise = Space.input.picture("noise", { read: "data" })
 const Wipe = Space.shader("Wipe", {
   params: Schema.Struct({ progress: Schema.Finite }),
-  inputs: { noise: "data" },
-  cutout: "if (sample_noise(input.uv).r < params.progress) { discard; }",
-  surface: `
-    let edge = sample_noise(input.uv).r - params.progress;
+  cutout: Space.wgsl`if (${noise.sample}(input.uv).r < params.progress) { discard; }`,
+  surface: Space.wgsl`
+    let edge = ${noise.sample}(input.uv).r - params.progress;
     surface.emission += vec3f(3.0, 0.45, 0.08) * exp(-32.0 * edge);`,
 })
-export const mask = Space.tags.box.material(Wipe.with({ progress: 0.4 }, {
-  noise: Assets.image("Grain", new URL("./grain.png", import.meta.url)),
-}))
+const grain = Assets.image("Grain", new URL("./grain.png", import.meta.url))
+export const mask = Space.tags.box.material(Wipe.with({ progress: 0.4, noise: grain }))
+```
+
+A grid of numbers places a field in the world. Here a height map 64 cells a side tints the ground, and a list of three colors picks a band:
+
+```ts
+import { Space } from "corte-video"
+import { Schema } from "effect"
+
+const side = 64
+const heights = Float32Array.from({ length: side * side }, (_, i) =>
+  Math.sin((i % side) / 6) * Math.cos(Math.floor(i / side) / 6),
+)
+const height = Space.input.grid("height", { dimensions: 2 })
+const colors = Space.input.list("colors", { size: 3 })
+const Bands = Space.shader("Bands", {
+  surface: Space.wgsl`
+    let h = ${height.sample}(input.worldPosition.xz) * 0.5 + 0.5;
+    surface.color = ${colors.load}(min(u32(h * 3.0), ${colors.count}() - 1u));`,
+})
+export const ground = Space.tags.plane.geometry({ width: 8, height: 8 }).rotation([-90, 0, 0]).material(
+  Bands.with({
+    height: Space.grid(heights, { cells: [side, side], low: [-4, -4], high: [4, 4] }),
+    colors: Space.list([0.1, 0.3, 0.1, 0.5, 0.45, 0.3, 0.9, 0.9, 0.95], { size: 3 }),
+  }),
+)
 ```
 
 #### Attributes that vary across vertices and copies
@@ -1782,7 +1821,7 @@ const Wind = Space.shader("Wind", {
   },
   vertex: {
     maxDisplacement: (_, { flex }) => flex.reduce((peak, n) => Math.max(peak, Math.abs(n)), 0),
-    wgsl: "vertex.position.x += attributes.flex * sin(params.time + attributes.phase);",
+    wgsl: Space.wgsl`vertex.position.x += attributes.flex * sin(params.time + attributes.phase);`,
   },
 })
 
@@ -1790,17 +1829,14 @@ const blades = [{ x: -1, phase: 0 }, { x: 0, phase: 1 }, { x: 1, phase: 2 }]
 const h = Space.tags
 export const meadow = (time: number) => h.instances
   .placements(blades.map(({ x }): Space.Instance => ({ position: [x, 0, 0] })))
-  .children(h.plane.material(Wind.with({ time }, {
-    phase: blades.map(({ phase }) => phase),
-    flex: new Float32Array([0.3, 0.3, 0, 0]),
-  })))
+  .children(h.plane.material(Wind.with({ time, phase: blades.map(({ phase }) => phase), flex: new Float32Array([0.3, 0.3, 0, 0]) })))
 ```
 
 Pass the same ordered collection to both projections when you sort or filter the blades. An instance attribute has one row per placement in the nearest batch, including invisible rows and rows for other variants. A nested batch starts its own numbering. Outside a batch use one row. Each camera and shadow map keeps the original row through sorting.
 
 A vertex attribute has one row per vertex in the original mesh's `positions`, even when painting only a named material. The GPU interpolates these rows across triangles. Instance values stay constant. Read both as `attributes.NAME` in vertex, cutout, surface and composite blocks.
 
-Declare up to four attributes. Size 1 gives an `f32`, sizes 2–4 give `vec2f`, `vec3f` or `vec4f`. Supply packed numbers in row order as a flat array or `Float32Array`, alongside any textures in the second argument of `.with`. Give each binding its own name. Keep the first argument `{}` for an empty parameter schema. Each call captures a complete sample, so you can reuse the input array. The displacement bound receives the same values rounded to GPU precision. The renderer compares each column with its previous contents and uploads only changed pages when it can reuse the buffer.
+Declare up to four attributes. Size 1 gives an `f32`, sizes 2–4 give `vec2f`, `vec3f` or `vec4f`. Supply packed numbers in row order as a flat array or `Float32Array`, in the one object `.with` takes, beside the parameters and inputs. Give each its own name. Each call captures a complete sample, so you can reuse the input array. The displacement bound receives the same values rounded to GPU precision. The renderer compares each column with its previous contents and uploads only changed pages when it can reuse the buffer.
 
 Check `shaders[].attributes` in `corte frame --json` for each name, step, size, row count, byte length and first row. Byte length describes the bound values. Actual transfers depend on the buffers available for that frame.
 
@@ -1808,39 +1844,37 @@ Run `corte frame examples/features/Shaders.ts --at 8s --output wind.png --json` 
 
 #### Functions shared between programs
 
-Write a function once with `Space.wgsl` and list it in the `uses` of each program that calls it, under the name its code calls. A material and a camera effect can then share one seeded field, each at its own scale and coordinates. A declaration that calls another lists it in its own `uses` the same way.
+Write a function once with `Space.declare` and interpolate it where code calls it: `${noise}(p, seed)`. A material and a camera effect can then share one seeded field, each at its own scale and coordinates. A declaration that calls another interpolates it the same way.
 
 ```ts
 import { Space } from "corte-video"
 import { Schema } from "effect"
 
-const hash = Space.wgsl(`fn hash(cell: vec3i, seed: u32) -> f32 {
+const hash = Space.declare`fn hash(cell: vec3i, seed: u32) -> f32 {
   let h = bitcast<vec3u>(cell) * vec3u(1597334673u, 3812015801u, 2798796415u);
   return f32(((h.x ^ h.y ^ h.z ^ seed) * 747796405u) >> 8u) / 16777216.0;
-}`)
-const noise = Space.wgsl(`fn noise(p: vec3f, seed: u32) -> f32 {
+}`
+const noise = Space.declare`fn noise(p: vec3f, seed: u32) -> f32 {
   let i = vec3i(floor(p));
   let s = smoothstep(vec3f(0.0), vec3f(1.0), fract(p));
-  let a = mix(hash(i, seed), hash(i + vec3i(1, 0, 0), seed), s.x);
-  let b = mix(hash(i + vec3i(0, 1, 0), seed), hash(i + vec3i(1, 1, 0), seed), s.x);
-  let c = mix(hash(i + vec3i(0, 0, 1), seed), hash(i + vec3i(1, 0, 1), seed), s.x);
-  let d = mix(hash(i + vec3i(0, 1, 1), seed), hash(i + vec3i(1, 1, 1), seed), s.x);
+  let a = mix(${hash}(i, seed), ${hash}(i + vec3i(1, 0, 0), seed), s.x);
+  let b = mix(${hash}(i + vec3i(0, 1, 0), seed), ${hash}(i + vec3i(1, 1, 0), seed), s.x);
+  let c = mix(${hash}(i + vec3i(0, 0, 1), seed), ${hash}(i + vec3i(1, 0, 1), seed), s.x);
+  let d = mix(${hash}(i + vec3i(0, 1, 1), seed), ${hash}(i + vec3i(1, 1, 1), seed), s.x);
   return mix(mix(a, b, s.y), mix(c, d, s.y), s.z);
-}`, { uses: { hash } })
+}`
 
 const Patchy = Space.shader("Patchy", {
   params: Schema.Struct({ seed: Schema.Int }),
-  uses: { noise },
-  surface: `
-    let wide = noise(input.worldPosition * 0.9, u32(params.seed));
-    let fine = noise(vec3f(input.uv * 36.0, 0.5), u32(params.seed) + 1u);
+  surface: Space.wgsl`
+    let wide = ${noise}(input.worldPosition * 0.9, u32(params.seed));
+    let fine = ${noise}(vec3f(input.uv * 36.0, 0.5), u32(params.seed) + 1u);
     surface.roughness = mix(0.06, 0.78, 0.7 * wide + 0.3 * fine);`,
 })
 const Heat = Space.post("Heat", {
   params: Schema.Struct({ seed: Schema.Int, time: Schema.Finite }),
-  uses: { noise },
-  wgsl: `
-    let n = noise(vec3f(input.screenUV * vec2f(7.0, 19.0), params.time), u32(params.seed));
+  wgsl: Space.wgsl`
+    let n = ${noise}(vec3f(input.screenUV * vec2f(7.0, 19.0), params.time), u32(params.seed));
     pixel = colorAt(input.screenUV + vec2f(n - 0.5, 0.0) * 0.007);`,
 })
 
@@ -1851,11 +1885,11 @@ export const shot = (time: number) => h.world
   .children(h.box.geometry({ width: 6, height: 0.1, depth: 4 }).material({ metalness: 1 }).material(Patchy.with({ seed: 7 })))
 ```
 
-Each `Space.wgsl` holds one `fn`, `struct`, `const` or `alias`. Code sees only what it lists: a block that calls `hash` without `hash` in the program's `uses` doesn't compile, even when `noise` uses it. The key is the name the code calls, so `uses: { grain: hash }` calls `hash` as `grain`. Each declaration gets a name of its own in the compiled program, so two declarations with one name, or a name corte uses inside, never collide.
+Each `Space.declare` holds one `fn`, `struct`, `const` or `alias`; `Space.wgsl` holds a block's statements, or a fragment of them that goes in where another block interpolates it. Code reaches only what it interpolates: a block that writes `hash(...)` by name doesn't compile, even when `noise` calls it. Each declaration gets a name of its own in the compiled program, so two declarations with one name, or a name corte uses inside, never collide.
 
-A function reads only its arguments, so pass it `params`, `input` and positions. It can call `colorAt` or a `sample_NAME` input of the program that calls it, and it takes that block's limits: a function with `discard` belongs in a cutout, one that samples a camera pass runs where the calling block may, and `dpdx` or `fwidth` works only in fragment blocks.
+A declaration can read inputs too: what it interpolates, a program that interpolates it reads, and `.with` asks for. A function that should read whichever grid it's given is a TypeScript function that makes a declaration for each: ``const height = (ground: typeof terrain) => Space.declare`fn height(p: vec3f) -> f32 { return ${ground.sample}(p.xz); }` ``. Pass a function `params`, `input` and positions as arguments. It can call `colorAt`, and it takes the limits of the block that calls it: a function with `discard` belongs in a cutout, one that samples a camera pass runs where the calling block may, and `dpdx` or `fwidth` works only in fragment blocks.
 
-A program receives each declaration once, however many `uses` lead to it, and each compiled stage only what its blocks call, so an unused declaration adds nothing. A compile error names the declaration and its line. `shaders[].declarations` in `corte frame --json` lists what each program links, dependencies first.
+A program receives each declaration once, however many paths lead to it, and each compiled stage only what its blocks call, so an unused declaration adds nothing. A compile error names the declaration and its line. `shaders[].declarations` in `corte frame --json` lists what each program links, dependencies first.
 
 Procedural detail isn't filtered. Fade a fine scale where one pixel spans more than a cell, using `dpdx` and `dpdy` of its coordinates, or it swims as the camera moves. [`examples/features/Fields.ts`](https://github.com/fedeya/corte/blob/main/examples/features/Fields.ts) does this. Integer arithmetic, as in `hash` above, gives the same values on every GPU. SkSL has no unsigned integers or bit operators, so a `Pixels.source` needs a float hash of its own. Don't expect it to match WGSL pixel for pixel: the same float hash agreed within one 8-bit step between SkSL on the GPU and WGSL, but Skia on the CPU differed in 0.03% of pixels.
 
@@ -1973,11 +2007,11 @@ import { Space } from "corte-video"
 import { Schema } from "effect"
 
 const mirror = Space.pass("Floor", { mirror: "surface" })
+const room = Space.input.pass("room", "color")
 const Glass = Space.shader("Glass", {
   params: Schema.Struct({ strength: Schema.Finite }),
-  inputs: { room: "passColor" },
-  surface: `
-    let reflected = sample_room(input.screenUV);
+  surface: Space.wgsl`
+    let reflected = ${room.sample}(input.screenUV);
     surface.color = mix(surface.color, reflected.rgb, reflected.a * params.strength);`,
 })
 export const stage = Space.tags.world
@@ -1986,7 +2020,7 @@ export const stage = Space.tags.world
     Space.tags.box.position([0, 0.5, 0]).material({ color: "orange" }),
     Space.tags.plane.geometry({ width: 10, height: 10 }).rotation([-90, 0, 0]).shadow(false)
       .material({ color: "#13253A", unlit: true })
-      .material(Glass.with({ strength: 0.7 }, { room: mirror.color })),
+      .material(Glass.with({ strength: 0.7, room: mirror.color })),
   )
 ```
 
@@ -1994,14 +2028,14 @@ The mirror reflects the main camera and clips the far side of the plane. A point
 
 For a monitor, pass `{ camera }` instead. It accepts the same camera as `h.world.camera`, including `studio.camera("Overhead")`. Sample at `input.uv` to fit the view to the monitor. With no camera or mirror the pass uses the main camera. An optional `clip` keeps the half-space its normal points toward. It accepts either explicit plane definition.
 
-| Shader input | Binding | What the shader reads |
+| Channel | Value | What the shader reads |
 | --- | --- | --- |
-| `"passColor"` | `shot.color` | Straight linear RGBA, including translucent surfaces, fog and background, before outlines, lens effects and tone mapping |
-| `"passDepth"` | `shot.depth` | Red holds the distance along the camera's forward axis in world units, like `input.depth`. Alpha is zero on a miss |
-| `"passNormal"` | `shot.normal` | Signed XYZ in view space, right, up and forward. Alpha is zero on a miss |
-| `"passMask"` | `shot.mask(product)` | One where the nearest solid belongs to the selected layer, zero elsewhere |
+| `"color"` | `shot.color` | Straight linear RGBA, including translucent surfaces, fog and background, before outlines, lens effects and tone mapping |
+| `"depth"` | `shot.depth` | Red holds the distance along the camera's forward axis in world units, like `input.depth`. Alpha is zero on a miss |
+| `"normal"` | `shot.normal` | Signed XYZ in view space, right, up and forward. Alpha is zero on a miss |
+| `"mask"` | `shot.mask(product)` | One where the nearest solid belongs to the selected layer, zero elsewhere |
 
-All outputs use the frame size. Use `input.screenSize`, a `vec2f` of raster width and height, to offset a sample by pixels. Screen coordinates start at the top left and run to one at the bottom right. Sampling clamps at the edges. Color uses linear filtering. Data uses the nearest pixel and the closest covered solid sample. Transparent surfaces contribute only to color. Pass inputs are unavailable in vertex and cutout blocks because shadows run before the cameras.
+All outputs use the frame size. Use `input.screenSize`, a `vec2f` of raster width and height, to offset a sample by pixels. Screen coordinates start at the top left and run to one at the bottom right. Sampling clamps at the edges. Color uses linear filtering. Data uses the nearest pixel and the closest covered solid sample. Transparent surfaces contribute only to color. Make each read with `Space.input.pass(name, channel)`, as `Space.input.pass("room", "color")`, interpolate `${room.sample}(uv)` in a block, and give `.with` the pass's output under that name. The types refuse a camera read in vertex and cutout blocks, because shadows run before the cameras, and in `Space.compute` and `Space.simulation`, which run before any camera draws.
 
 Create a selection with `const product = Space.layer("Product")` and assign it with `.material({ layer: product })`. An absent or fully hidden layer has an empty mask. Layers are identified by name within the world, up to 1,023 names per sample. A pass omits all surfaces that read it. To keep a second monitor out of a view, assign its surface a layer and list it in `exclude`. Exclusions affect visibility, while shadow maps are shared. Circular dependencies report the involved pass names. Give different views distinct names.
 
@@ -2019,21 +2053,20 @@ const h = Space.tags
 const hero = Space.layer("Hero")
 const Fade = Space.post("Fade", {
   params: Schema.Struct({ start: Schema.Finite }),
-  wgsl: `let z = depthAt(input.screenUV);
+  wgsl: Space.wgsl`let z = depthAt(input.screenUV);
     if (z.hit) {
       let fade = smoothstep(params.start, params.start + 3.0, z.distance);
       pixel = vec4f(pixel.rgb * (1.0 - 0.7 * fade), pixel.a);
     }`,
 })
+const subject = Space.input.layer("subject")
 const Warm = Space.post("Warm", {
-  params: Schema.Struct({}),
-  inputs: { subject: "mask" },
-  wgsl: `let amount = sample_subject(input.screenUV);
+  wgsl: Space.wgsl`let amount = ${subject.sample}(input.screenUV);
     pixel = vec4f(pixel.rgb * mix(vec3f(1), vec3f(1.4, 1, 0.7), amount), pixel.a);`,
 })
 export const shot = h.world
   .camera({ position: [0, 0, 5], projection: { kind: "perspective", fov: 40 } })
-  .post(Fade.with({ start: 4 }), Warm.with({}, { subject: hero }))
+  .post(Fade.with({ start: 4 }), Warm.with({ subject: hero }))
   .children(h.box.material({ layer: hero }), h.sphere.position([1.5, 0, -2]))
 ```
 
@@ -2046,13 +2079,13 @@ Edit `pixel`, a straight linear RGBA value that can carry highlights above one. 
 | `colorAt(uv)` | Previous color, filtered linearly in premultiplied form and returned as straight RGBA |
 | `depthAt(uv)` | Check `.hit` before using `.distance` along the camera's forward axis in world units. An orthographic camera can see solids at zero or negative distances |
 | `normalAt(uv)` | View-space XYZ, zero on a miss |
-| `sample_subject(uv)` | With the `"mask"` binding above, one where the box is visible and zero elsewhere |
+| `${subject.sample}(uv)` | For a `Space.input.layer` given a `Space.layer`, as above: one where the box is visible and zero elsewhere |
 
 Depth, normals and masks use the nearest pixel and describe the original closest solid. Transparent surfaces contribute to color. Moving color in an earlier effect leaves those geometry reads in place.
 
-You can also bind pictures and `Space.pass` outputs as in a material shader. Only a named pass asks for another view. A mirror needs an explicit plane because a screen effect has no surface. For both `Space.shader` and `Space.post`, declare the input names and roles together, inline or with `as const`, so TypeScript can check every binding. Give each program a distinct name. Use `Space.Environment` for reusable lighting presets and attach effects with `.post`.
+You can also read grids, lists, pictures and `Space.pass` outputs as in a material shader. Only a named pass asks for another view. A mirror needs an explicit plane because a screen effect has no surface. Only an effect reads a layer of the main camera: a material is drawn in that camera, so it reads a `Space.pass` mask instead. Give each program a distinct name. Use `Space.Environment` for reusable lighting presets and attach effects with `.post`.
 
-Look under `shaders` in `corte frame --json` for `post[0]`, `post[1]` and their parameters and inputs.
+Look under `shaders` in `corte frame --json` for `post[0]`, `post[1]` and their parameters, camera reads and inputs.
 
 ### Lamps and the sky
 

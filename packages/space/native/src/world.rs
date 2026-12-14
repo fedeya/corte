@@ -86,8 +86,29 @@ pub(crate) struct ShaderCall {
     #[serde(default)]
     pub(crate) attributes: Vec<u32>,
     pub(crate) params: Vec<f32>,
+    /// The pictures it samples: its camera reads that aren't masks, then the pictures its grids hold.
     pub(crate) inputs: Vec<i32>,
     pub(crate) texture: i32,
+    /// What it reads by position, in its program's order.
+    pub(crate) data: Vec<DataCall>,
+}
+
+/// What a call gives one input its program reads by position: the column holding a grid's or a
+/// list's numbers, or, at -1, a picture, the next of the call's pictures, which fills a 2D grid
+/// over its picture space. `cells` holds a grid's cells on each axis, then ones, or a list's
+/// entries, then ones. `low` and `high` hold a grid's box, then zeros and ones: a picture's is
+/// 0 to 1. `edge` says how a grid reads past its edges: 0 holds the edge, 1 repeats, 2 reads zero.
+#[derive(Deserialize, Clone)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[serde(deny_unknown_fields)]
+pub(crate) struct DataCall {
+    pub(crate) column: i32,
+    pub(crate) cells: [u32; 3],
+    pub(crate) low: [f32; 3],
+    pub(crate) high: [f32; 3],
+    pub(crate) edge: u32,
+    /// For grids read by index, each grid, as a grid's call; for anything else, none.
+    pub(crate) parts: Vec<DataCall>,
 }
 
 /// A run of a compute program over `count` elements. `params` holds a vec4 a parameter, as a
@@ -104,6 +125,10 @@ pub(crate) struct ComputeCall {
     pub(crate) attributes: Vec<u32>,
     pub(crate) outputs: Vec<u32>,
     pub(crate) bounds: Vec<Vec<f32>>,
+    /// What it reads by position, in its program's order.
+    pub(crate) data: Vec<DataCall>,
+    /// The pictures its grids hold, in order.
+    pub(crate) pictures: Vec<i32>,
 }
 
 /// A simulation read at a moment: its program, its run's identity (`key`, everything but the
@@ -129,6 +154,8 @@ pub(crate) struct SimulationCall {
     pub(crate) attributes: Vec<u32>,
     pub(crate) outputs: Vec<i32>,
     pub(crate) bounds: Vec<Vec<f32>>,
+    /// What it reads by position, in its program's order: columns read once, with its attributes.
+    pub(crate) data: Vec<DataCall>,
 }
 
 /// A cloud's points packed as the cards read them, eight floats a point, into the column `into`:

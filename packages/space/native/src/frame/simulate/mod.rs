@@ -20,7 +20,7 @@ pub(crate) mod source;
 
 use crate::{failure, gpu::{Gpu, entry}};
 use napi::bindgen_prelude::Result;
-use source::{FIELDS, FIRST_ATTRIBUTE, Shape};
+use source::{FIELDS, FIRST_ATTRIBUTE, MISSES, Shape};
 use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
 use std::sync::atomic::{AtomicU64, Ordering::Relaxed};
 use std::sync::{Arc, Mutex, OnceLock};
@@ -57,6 +57,8 @@ pub(crate) struct Pipelines {
     read: wgpu::ComputePipeline,
     pub(crate) state: Vec<(String, usize)>,
     pub(crate) attributes: Vec<usize>,
+    /// What it reads by position, after its table.
+    inputs: Vec<super::data::Input>,
     /// vec4s of parameters in a row of the table.
     pub(crate) params: usize,
     stride: usize,
@@ -120,6 +122,7 @@ pub(crate) fn compile(gpu: &Gpu, shape: &Shape<'_>) -> Result<Arc<Pipelines>> {
         read,
         state: shape.state.to_vec(),
         attributes: shape.attributes.iter().map(|(_, size)| *size).collect(),
+        inputs: shape.inputs.to_vec(),
         params: shape.params.len().max(1),
         stride: source::stride(shape.state),
         identity: source.clone(),
@@ -189,8 +192,13 @@ fn state_buffer(gpu: &Gpu, label: &str, bytes: u64) -> wgpu::Buffer {
     gpu.device.create_buffer(&wgpu::BufferDescriptor { label: Some(label), size: bytes, usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_SRC | wgpu::BufferUsages::COPY_DST, mapped_at_creation: false })
 }
 
-fn zeros(gpu: &Gpu, label: &str, words: usize) -> wgpu::Buffer {
-    gpu.device.create_buffer_init(&wgpu::util::BufferInitDescriptor { label: Some(label), contents: &vec![0; words.max(4) * 4], usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_SRC })
+/// A run's checks: two counts a field from zero, then the first step that read past the end of
+/// its state and of each input, from `u32::MAX`, none.
+fn counts(gpu: &Gpu, label: &str, inputs: usize) -> wgpu::Buffer {
+    let mut words = vec![0u32; MISSES];
+    words.resize(MISSES + 1 + inputs, u32::MAX);
+    words.resize(words.len().max(4), 0);
+    gpu.device.create_buffer_init(&wgpu::util::BufferInitDescriptor { label: Some(label), contents: bytemuck::cast_slice(&words), usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_SRC })
 }
 
 fn reserve(bytes: u64) -> bool {
@@ -228,7 +236,9 @@ pub(crate) struct Entry {
     held: [Option<u32>; 2],
     cur: usize,
     scratch: wgpu::Buffer,
-    quiet: wgpu::Buffer,
+    /// What its steps checked, across every step it ran: their counts of fields go unread, and
+    /// the first step that read past an end fails the frames that read it or a later step.
+    steps: wgpu::Buffer,
     every: u32,
     most: usize,
     saved: BTreeMap<u32, wgpu::Buffer>,
@@ -257,6 +267,16 @@ impl Entry {
         if table.len() % row != 0 {
             return Err(failure(format!("{name}: its table of parameters holds {} floats, not rows of {row}", table.len())));
         }
+        // Its inputs follow the table, read once for the whole run.
+        let packed = super::data::pack(name, &pipelines.inputs, &call.data, table.len() as u64, 0, |column| Ok(held(column, "inputs")?.len() as u64))?;
+        let mut values: Vec<f32> = Vec::with_capacity(packed.floats as usize);
+        values.extend_from_slice(table);
+        values.extend_from_slice(&packed.headers);
+        values.resize(packed.floats as usize, 0.0);
+        for (column, at, floats) in &packed.copies {
+            let numbers = held(*column, "inputs")?;
+            values[*at as usize..(*at + *floats) as usize].copy_from_slice(numbers);
+        }
         if call.attributes.len() != pipelines.attributes.len() {
             return Err(failure(format!("{name}: the call disagrees with its program's attributes")));
         }
@@ -280,20 +300,20 @@ impl Entry {
         }
         let saved = (PER_RUN / bytes).min(SAVES) as u32;
         let every = if saved == 0 { u32::MAX } else { call.steps.div_ceil(saved).max(1) };
-        let resident = table.len() as u64 * 4 + attributes.iter().map(wgpu::Buffer::size).sum::<u64>() + 3 * bytes;
+        let resident = values.len() as u64 * 4 + attributes.iter().map(wgpu::Buffer::size).sum::<u64>() + 3 * bytes;
         RESIDENT.fetch_add(resident, Relaxed);
         Ok(Entry {
             count: call.count,
             rate: call.rate,
             rows: (table.len() / row) as u32,
             bytes,
-            table: gpu.device.create_buffer_init(&wgpu::util::BufferInitDescriptor { label: Some("simulation parameters"), contents: bytemuck::cast_slice(table), usage: wgpu::BufferUsages::STORAGE }),
+            table: gpu.device.create_buffer_init(&wgpu::util::BufferInitDescriptor { label: Some("simulation parameters"), contents: bytemuck::cast_slice(&values), usage: wgpu::BufferUsages::STORAGE }),
             attributes,
             working: [state_buffer(gpu, "simulation state", bytes), state_buffer(gpu, "simulation state", bytes)],
             held: [None, None],
             cur: 0,
             scratch: state_buffer(gpu, "simulation read", bytes),
-            quiet: zeros(gpu, "simulation steps", 2 * FIELDS),
+            steps: counts(gpu, "simulation steps", pipelines.inputs.len()),
             every,
             most: saved as usize,
             saved: BTreeMap::new(),
@@ -444,7 +464,7 @@ impl Entry {
         let header = self.header(gpu, base, 0.0, &[])?;
         let [a, b] = &self.working;
         // From working state 0 into 1, and from 1 into 0; `init` writes either, reading nothing.
-        let groups = [self.group(gpu, &header, a, a, b, &self.quiet), self.group(gpu, &header, b, b, a, &self.quiet)];
+        let groups = [self.group(gpu, &header, a, a, b, &self.steps), self.group(gpu, &header, b, b, a, &self.steps)];
         let init = |into: usize| if into == 0 { &groups[1] } else { &groups[0] };
         let align = ticks(gpu).align;
         let mut encoder = gpu.device.create_command_encoder(&wgpu::CommandEncoderDescriptor { label: Some("simulation steps") });
@@ -522,7 +542,7 @@ impl Entry {
         let (after, before) = (self.cur, if blend { 1 - self.cur } else { self.cur });
         let (across, down, grid) = grid(gpu, self.count);
         let header = self.header(gpu, n, if blend { call.toward } else { 0.0 }, &call.bounds)?;
-        let status = zeros(gpu, "simulation check", 2 * FIELDS);
+        let status = counts(gpu, "simulation check", self.pipelines.inputs.len());
         let group = self.group(gpu, &header, &self.working[before], &self.working[after], &self.scratch, &status);
         let mut encoder = gpu.device.create_command_encoder(&wgpu::CommandEncoderDescriptor { label: Some("simulation read") });
         {
@@ -562,7 +582,9 @@ impl Entry {
         self.remember(gpu, &mut encoder, n, before);
         super::COUNTERS.dispatches.fetch_add(1, Relaxed);
         gpu.queue.submit([encoder.finish()]);
-        checks.simulation(status, self.pipelines.name.clone(), self.pipelines.state.iter().map(|(name, _)| name.clone()).collect(), self.count, n, self.rate);
+        let lists = self.pipelines.inputs.iter().map(|input| input.name().to_owned()).collect::<Vec<_>>();
+        checks.simulation(status, self.pipelines.name.clone(), self.pipelines.state.iter().map(|(name, _)| name.clone()).collect(), lists.clone(), self.count, n, self.rate);
+        checks.simulation_steps(self.steps.clone(), self.pipelines.name.clone(), lists, n, self.rate);
         Ok(())
     }
 }

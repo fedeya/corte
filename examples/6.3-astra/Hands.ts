@@ -7,7 +7,7 @@ import { action, performance, pitch, type Pose } from "./Fingering.ts"
 const g = Space.tags
 const rim = Space.shader("Wrist", {
   params: Schema.Struct({ warm: Schema.Finite }),
-  surface: `
+  surface: Space.wgsl`
     let edge=pow(1.0-abs(dot(surface.normal,input.viewDirection)),2.8);
     let silk=pow(abs(dot(surface.normal,normalize(vec3f(-.42,.75,.62)))),4.);
     surface.emission+=mix(vec3f(.39,.67,1.1),vec3f(1.0,.62,.26),params.warm)*(edge*1.84+.38*silk);

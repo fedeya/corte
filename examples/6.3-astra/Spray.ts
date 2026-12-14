@@ -1,18 +1,17 @@
 import { Animation, Space, Video } from "corte-video"
-import { Duration, Schema } from "effect"
+import { Duration } from "effect"
 import { seededRandom, smoothStep } from "./art.ts"
 
 // Fade the water at the lens of each view, including the wet road's reflection.
 const waterDrop = Space.shader("WaterDrop", {
-  params: Schema.Struct({}),
   composite: {
     alpha: "blend",
-    wgsl: `
+    wgsl: Space.wgsl`
       let p = input.uv * 2.0 - 1.0;
       pixel.a = pow(max(0.0, 1.0 - dot(p, p)), 2.6) * smoothstep(0.46, 1.4, input.depth);`,
   },
 })
-const sprite = Space.tags.sprite.material({ unlit: true }).material(waterDrop.with({}))
+const sprite = Space.tags.sprite.material({ unlit: true }).material(waterDrop.with())
 const ground = { point: [0, 0, 0], normal: [0, 1, 0], response: "kill" } as const
 const rain = Space.particles({
   seed: 139,

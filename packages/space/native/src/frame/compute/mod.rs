@@ -6,12 +6,13 @@
 //! frame is drawn: the frame fails with what to change, and nothing else is read back.
 
 use super::program::{Program, WORKGROUP};
+use super::simulate::source::FIELDS;
 use crate::{
     attributes::Columns,
     failure,
     gpu::{Gpu, entry},
     layout::{INSTANCE_FLOATS, INSTANCE_HEADER, Instance},
-    store::Stage,
+    store::{Material, Stage},
     world::World,
 };
 use napi::bindgen_prelude::Result;
@@ -61,6 +62,9 @@ impl Pack {
     }
 }
 
+/// A run's values, and what's copied into them from columns before it runs.
+type Fill = (wgpu::Buffer, Vec<(wgpu::Buffer, u64, u64)>);
+
 /// Floats a copy's row takes on the GPU: an instance without its header.
 pub(crate) const COPY_ROW_FLOATS: usize = INSTANCE_FLOATS - INSTANCE_HEADER;
 
@@ -71,10 +75,14 @@ pub(crate) fn templates(instances: &[Instance], pack: usize) -> impl Iterator<It
 
 /// What a run counts, and how to say what its counts mean.
 enum Counted {
-    Program { name: String, outputs: Vec<String>, count: u32 },
+    Program { name: String, outputs: Vec<String>, lists: Vec<Option<String>>, count: u32 },
     Cloud { label: String, count: u32 },
     Copies { label: String, count: u32 },
-    Simulation { name: String, fields: Vec<String>, count: u32, step: u32, rate: u32 },
+    Simulation { name: String, fields: Vec<String>, inputs: Vec<String>, count: u32, step: u32, rate: u32 },
+    /// What a material's or an effect's fragments read past its lists' ends.
+    Lists { name: String, lists: Vec<Option<String>> },
+    /// What a simulation's steps read past an end, up to the step read.
+    Steps { name: String, inputs: Vec<String>, step: u32, rate: u32 },
 }
 
 struct Check {
@@ -92,8 +100,18 @@ impl Checks {
     }
 
     /// Counts a simulation's read wrote: two a field, values that aren't finite and values outside its bounds.
-    pub(crate) fn simulation(&mut self, buffer: wgpu::Buffer, name: String, fields: Vec<String>, count: u32, step: u32, rate: u32) {
-        self.0.push(Check { buffer, counted: Counted::Simulation { name, fields, count, step, rate } });
+    pub(crate) fn simulation(&mut self, buffer: wgpu::Buffer, name: String, fields: Vec<String>, inputs: Vec<String>, count: u32, step: u32, rate: u32) {
+        self.0.push(Check { buffer, counted: Counted::Simulation { name, fields, inputs, count, step, rate } });
+    }
+
+    /// What a material's or an effect's fragments counted of reads past each list's end.
+    pub(crate) fn lists(&mut self, buffer: wgpu::Buffer, name: String, lists: Vec<Option<String>>) {
+        self.0.push(Check { buffer, counted: Counted::Lists { name, lists } });
+    }
+
+    /// The first step a simulation's steps read past an end at, which fails a read of that step or a later one.
+    pub(crate) fn simulation_steps(&mut self, buffer: wgpu::Buffer, name: String, inputs: Vec<String>, step: u32, rate: u32) {
+        self.0.push(Check { buffer, counted: Counted::Steps { name, inputs, step, rate } });
     }
 
     /// Reads every count back after the frame's work, and fails with the first that isn't zero.
@@ -134,7 +152,7 @@ impl Checks {
 impl Counted {
     fn problem(&self, counts: &[u32]) -> Option<String> {
         match self {
-            Counted::Program { name, outputs, count } => outputs.iter().enumerate().find_map(|(j, output)| {
+            Counted::Program { name, outputs, lists, count } => outputs.iter().enumerate().find_map(|(j, output)| {
                 let (wrong, outside) = (counts[2 * j], counts[2 * j + 1]);
                 if wrong > 0 {
                     Some(format!("{name}: {wrong} of {count} elements wrote a {output} that isn't a finite number (NaN or infinity). Keep every component finite: guard divisions, square roots and logarithms"))
@@ -143,8 +161,10 @@ impl Counted {
                 } else {
                     None
                 }
-            }),
-            Counted::Simulation { name, fields, count, step, rate } => fields.iter().enumerate().find_map(|(j, field)| {
+            }).or_else(|| missed(name, lists, &counts[2 * outputs.len()..])),
+            Counted::Lists { name, lists } => missed(name, lists, counts),
+            Counted::Steps { name, inputs, step, rate } => past(name, inputs, &counts[2 * FIELDS..], *step, *rate),
+            Counted::Simulation { name, fields, inputs, count, step, rate } => fields.iter().enumerate().find_map(|(j, field)| {
                 let (wrong, outside) = (counts[2 * j], counts[2 * j + 1]);
                 let seconds = f64::from(*step) / f64::from(*rate);
                 if wrong > 0 {
@@ -154,7 +174,7 @@ impl Counted {
                 } else {
                     None
                 }
-            }),
+            }).or_else(|| past(name, inputs, &counts[2 * FIELDS..], *step, *rate)),
             Counted::Cloud { label, count } => {
                 let [colors, diameters, opacities] = [counts[0], counts[1], counts[2]];
                 if colors > 0 {
@@ -183,6 +203,27 @@ impl Counted {
     }
 }
 
+/// What a simulation read past an end at or before `step`: its state's, then each input's, from
+/// the first step each was read past, `u32::MAX` where none was.
+fn past(name: &str, inputs: &[String], firsts: &[u32], step: u32, rate: u32) -> Option<String> {
+    let at = |first: u32| (first <= step).then(|| (first, f64::from(first) / f64::from(rate)));
+    if let Some((first, seconds)) = firsts.first().copied().and_then(at) {
+        return Some(format!("{name}: at step {first}, {seconds} s into the simulation, an element read stateAt(i) past the last element. Read stateAt(i) for i below input.count"));
+    }
+    inputs.iter().zip(&firsts[1.min(firsts.len())..]).find_map(|(input, &first)| {
+        let (first, seconds) = at(first)?;
+        Some(format!("{name}: at step {first}, {seconds} s into the simulation, an element read {input} past its end. Read it at indexes below its count"))
+    })
+}
+
+/// What a program read past the end of its lists, from a count an input: the first list read past.
+pub(crate) fn missed(name: &str, lists: &[Option<String>], counts: &[u32]) -> Option<String> {
+    lists.iter().zip(counts).find_map(|(list, &reads)| {
+        let list = list.as_ref().filter(|_| reads > 0)?;
+        Some(format!("{name}: {reads} reads of {list} went past its end. Read it at indexes below its count"))
+    })
+}
+
 /// Workgroups across, down and the elements a row of them covers, for `count` elements: rows of
 /// workgroups when one row is wider than the GPU dispatches.
 fn grid(gpu: &Gpu, count: u32) -> (u32, u32, u32) {
@@ -207,11 +248,11 @@ fn expect(columns: &Columns, index: u32, count: u32, size: usize, what: impl FnO
 /// Records the exposure's computes and packs into `encoder`, before anything it draws.
 /// `draws` are each batch of copies' indirect draws, for the batches with levels of detail.
 #[allow(clippy::too_many_arguments)]
-pub(crate) fn record(stage: &Stage, gpu: &Gpu, world: &World, instances: &[Instance], columns: &Columns, draws: &[Option<wgpu::Buffer>], encoder: &mut wgpu::CommandEncoder, checks: &mut Checks) -> Result<()> {
+pub(crate) fn record(stage: &Stage, gpu: &Gpu, world: &World, instances: &[Instance], materials: &[Material], frame: &[Material], columns: &Columns, draws: &[Option<wgpu::Buffer>], encoder: &mut wgpu::CommandEncoder, checks: &mut Checks) -> Result<()> {
     if world.computes.is_empty() && world.packs.is_empty() && world.copies.is_empty() {
         return Ok(());
     }
-    let mut runs: Vec<(Arc<Program>, wgpu::BindGroup, (u32, u32))> = Vec::with_capacity(world.computes.len());
+    let mut runs: Vec<(Arc<Program>, wgpu::BindGroup, (u32, u32), Fill)> = Vec::with_capacity(world.computes.len());
     for call in &world.computes {
         let program = stage.compute_program(call.program)?;
         let name = &program.name;
@@ -249,16 +290,34 @@ pub(crate) fn record(stage: &Stage, gpu: &Gpu, world: &World, instances: &[Insta
         }
         values.extend_from_slice(&[call.count as f32, stride as f32, bounded as f32, 0.0]);
         values.extend_from_slice(&limits);
-        let values = gpu.device.create_buffer_init(&wgpu::util::BufferInitDescriptor { label: Some("compute values"), contents: bytemuck::cast_slice(&values), usage: wgpu::BufferUsages::STORAGE });
-        let check = counter(gpu, 2 * program.outputs.len());
+        let pictures = call.pictures.len();
+        let packed = super::data::pack(name, &program.data, &call.data, values.len() as u64, pictures, |column| columns.floats(column))?;
+        let (values, copies) = super::program::values(gpu, "compute values", &values, &packed, columns)?;
+        let check = counter(gpu, 2 * program.outputs.len() + program.data.len());
         let mut entries = vec![wgpu::BindGroupEntry { binding: 0, resource: values.as_entire_binding() }];
         for (i, column) in call.attributes.iter().chain(&call.outputs).enumerate() {
             entries.push(wgpu::BindGroupEntry { binding: 1 + i as u32, resource: columns.get(*column)? });
         }
         entries.push(wgpu::BindGroupEntry { binding: entries.len() as u32, resource: check.as_entire_binding() });
+        // A picture for each 2D grid of four floats: the call's next, or white where numbers fill it.
+        let mut given = call.pictures.iter();
+        let mut held = Vec::new();
+        for _ in program.data.iter().filter(|input| input.pictured()) {
+            let picture = match given.next().map(|&index| usize::try_from(index)) {
+                None | Some(Err(_)) => &gpu.white,
+                Some(Ok(j)) if j < materials.len() => &materials[j],
+                Some(Ok(j)) => frame.get(j - materials.len()).ok_or_else(|| failure(format!("{name}: no picture {j}")))?,
+            };
+            held.push(picture);
+        }
+        for picture in &held {
+            entries.push(wgpu::BindGroupEntry { binding: entries.len() as u32, resource: wgpu::BindingResource::TextureView(&picture.view) });
+            entries.push(wgpu::BindGroupEntry { binding: entries.len() as u32, resource: wgpu::BindingResource::Sampler(&picture.sampler) });
+        }
         let bindings = gpu.device.create_bind_group(&wgpu::BindGroupDescriptor { label: Some(name), layout: &program.layout, entries: &entries });
-        checks.0.push(Check { buffer: check, counted: Counted::Program { name: name.clone(), outputs: program.outputs.iter().map(|(output, _)| output.clone()).collect(), count: call.count } });
-        runs.push((program, bindings, (across, down)));
+        let lists = program.data.iter().map(|input| input.counted().then(|| input.name().to_owned())).collect();
+        checks.0.push(Check { buffer: check, counted: Counted::Program { name: name.clone(), outputs: program.outputs.iter().map(|(output, _)| output.clone()).collect(), lists, count: call.count } });
+        runs.push((program, bindings, (across, down), (values, copies)));
     }
     let pack = &gpu.passes.pack;
     let mut packs = Vec::with_capacity(world.packs.len());
@@ -384,9 +443,18 @@ pub(crate) fn record(stage: &Stage, gpu: &Gpu, world: &World, instances: &[Insta
         checks.0.push(Check { buffer: check, counted: Counted::Copies { label: label.clone(), count: batch.count } });
         placed.push((bindings, (across, down)));
     }
-    // One pass: wgpu orders the dispatches' writes before the reads of the next.
-    let mut pass = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor { label: Some("computes"), timestamp_writes: None });
-    for (program, bindings, (across, down)) in &runs {
+    // As few passes as can be: wgpu orders the dispatches' writes before the reads of the next,
+    // and a run whose grids or lists come from columns starts a pass after copying them, so it
+    // reads what the runs before it wrote.
+    let mut pass = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor { label: Some("computes"), timestamp_writes: None }).forget_lifetime();
+    for (program, bindings, (across, down), (values, copies)) in &runs {
+        if !copies.is_empty() {
+            drop(pass);
+            for (column, at, bytes) in copies {
+                encoder.copy_buffer_to_buffer(column, 0, values, *at, *bytes);
+            }
+            pass = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor { label: Some("computes"), timestamp_writes: None }).forget_lifetime();
+        }
         if let super::program::Pipeline::Compute(pipeline) = &program.pipeline {
             pass.set_pipeline(pipeline);
             pass.set_bind_group(0, bindings, &[]);

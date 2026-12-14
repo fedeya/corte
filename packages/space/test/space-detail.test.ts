@@ -283,11 +283,8 @@ it.effect.skipIf(!spaceReady)("chooses again at each shutter sample, so a switch
   }).pipe(Effect.provide(services)),
 )
 
-const copy = Space.shader("Copy", {
-  params: Schema.Struct({}),
-  inputs: { feed: "passColor" },
-  surface: "surface.color=sample_feed(input.screenUV).rgb;",
-})
+const feedInput = Space.input.pass("feed", "color")
+const copy = Space.shader("Copy", { surface: Space.wgsl`surface.color=${feedInput.sample}(input.screenUV).rgb;` })
 // The ball 8 away through a lens as tall as far, and a screen in the middle of the picture showing
 // it from a pass's own orthographic camera, whose picture is 40 tall.
 const Monitor = Space.view({
@@ -309,7 +306,7 @@ const Monitor = Space.view({
         .geometry({ width: 0.8, height: 0.8 })
         .position([0, 0, 4])
         .material({ unlit: true })
-        .material(copy.with({}, { feed: wide.color })),
+        .material(copy.with({ feed: wide.color })),
     )
   },
 })
@@ -439,7 +436,7 @@ it.effect("measures a mirror's view from the camera reflected in it", () =>
             .placement(back)
             .scale(40)
             .material({ unlit: true })
-            .material(copy.with({}, { feed: mirror.color })),
+            .material(copy.with({ feed: mirror.color })),
         ),
     })
     const film = yield* prepare(Hall)

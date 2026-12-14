@@ -4,39 +4,35 @@ import { Effect, Schema } from "effect"
 // One seeded field, written once, drives the roughness of a steel plate in the
 // first shot and the shimmer of hot air in the second. Each program combines
 // two scales of it at coordinates of its own.
-const hash = Space.wgsl(`fn hash(cell: vec3i, seed: u32) -> f32 {
+const hash = Space.declare`fn hash(cell: vec3i, seed: u32) -> f32 {
   // Integer arithmetic gives the same value on every GPU.
   let h = bitcast<vec3u>(cell) * vec3u(1597334673u, 3812015801u, 2798796415u);
   return f32(((h.x ^ h.y ^ h.z ^ (seed * 2654435769u)) * 747796405u) >> 8u) / 16777216.0;
-}`)
+}`
 // Value noise from 0 to 1, smooth across lattice cells one unit wide.
-const noise = Space.wgsl(
-  `fn noise(p: vec3f, seed: u32) -> f32 {
+const noise = Space.declare`fn noise(p: vec3f, seed: u32) -> f32 {
   let i = vec3i(floor(p));
   let f = fract(p);
   let s = f * f * (3.0 - 2.0 * f);
-  let x00 = mix(hash(i, seed), hash(i + vec3i(1, 0, 0), seed), s.x);
-  let x10 = mix(hash(i + vec3i(0, 1, 0), seed), hash(i + vec3i(1, 1, 0), seed), s.x);
-  let x01 = mix(hash(i + vec3i(0, 0, 1), seed), hash(i + vec3i(1, 0, 1), seed), s.x);
-  let x11 = mix(hash(i + vec3i(0, 1, 1), seed), hash(i + vec3i(1, 1, 1), seed), s.x);
+  let x00 = mix(${hash}(i, seed), ${hash}(i + vec3i(1, 0, 0), seed), s.x);
+  let x10 = mix(${hash}(i + vec3i(0, 1, 0), seed), ${hash}(i + vec3i(1, 1, 0), seed), s.x);
+  let x01 = mix(${hash}(i + vec3i(0, 0, 1), seed), ${hash}(i + vec3i(1, 0, 1), seed), s.x);
+  let x11 = mix(${hash}(i + vec3i(0, 1, 1), seed), ${hash}(i + vec3i(1, 1, 1), seed), s.x);
   return mix(mix(x00, x10, s.y), mix(x01, x11, s.y), s.z);
-}`,
-  { uses: { hash } },
-)
+}`
 const seed = 7
 
 // Wide patches follow the plate in world space. Fine grain follows its UVs.
 const Steel = Space.shader("Steel", {
   params: Schema.Struct({ seed: Schema.Int, patches: Schema.Finite, grain: Schema.Finite }),
-  uses: { noise },
-  surface: `
+  surface: Space.wgsl`
     let s = u32(params.seed);
-    let wide = noise(input.worldPosition * params.patches, s);
+    let wide = ${noise}(input.worldPosition * params.patches, s);
     // Procedural detail isn't filtered: fade the grain where a pixel spans a cell,
     // or it swims as the camera moves.
     let cells = input.uv * params.grain;
     let blur = smoothstep(0.35, 0.9, max(length(dpdx(cells)), length(dpdy(cells))));
-    let fine = mix(noise(vec3f(cells, 0.5), s + 1u), 0.5, blur);
+    let fine = mix(${noise}(vec3f(cells, 0.5), s + 1u), 0.5, blur);
     let field = 0.7 * wide + 0.3 * fine;
     surface.roughness = mix(0.06, 0.78, smoothstep(0.25, 0.75, field));`,
 })
@@ -45,13 +41,12 @@ const Steel = Space.shader("Steel", {
 // Distant surfaces shimmer most.
 const Heat = Space.post("Heat", {
   params: Schema.Struct({ seed: Schema.Int, time: Schema.Finite, amount: Schema.Finite }),
-  uses: { noise },
-  wgsl: `
+  wgsl: Space.wgsl`
     let uv = input.screenUV;
     let s = u32(params.seed);
     let rise = vec2f(0.0, params.time * 0.9);
-    let wide = noise(vec3f(uv * vec2f(7.0, 19.0) + rise, params.time * 0.6), s);
-    let fine = noise(vec3f(uv * vec2f(23.0, 61.0) + 2.0 * rise, params.time * 1.3), s + 1u);
+    let wide = ${noise}(vec3f(uv * vec2f(7.0, 19.0) + rise, params.time * 0.6), s);
+    let fine = ${noise}(vec3f(uv * vec2f(23.0, 61.0) + 2.0 * rise, params.time * 1.3), s + 1u);
     let z = depthAt(uv);
     let far = select(1.0, smoothstep(12.0, 60.0, z.distance), z.hit);
     let bend = (0.7 * wide + 0.3 * fine - 0.5) * params.amount * far;

@@ -23,7 +23,6 @@ const prepare = (scene: (age: number) => Space.Picture) => {
   )
 }
 const Shader = Space.shader("Bend", {
-  params: Schema.Struct({}),
   attributes: {
     slide: { step: "instance", size: 1 },
     ink: { step: "instance", size: 3 },
@@ -32,11 +31,11 @@ const Shader = Space.shader("Bend", {
   },
   vertex: {
     maxDisplacement: (_, { slide }) => slide.reduce((a, b) => Math.max(a, Math.abs(b)), 0) + 1,
-    wgsl: "vertex.position += vec3f(attributes.slide + attributes.lift.x, attributes.lift.y, 0.0);",
+    wgsl: Space.wgsl`vertex.position += vec3f(attributes.slide + attributes.lift.x, attributes.lift.y, 0.0);`,
   },
-  cutout: "if (attributes.mask.w < 0.5) { discard; }",
-  surface: "surface.color = attributes.ink;",
-  composite: { alpha: "preserve", wgsl: "pixel *= attributes.mask.rgb;" },
+  cutout: Space.wgsl`if (attributes.mask.w < 0.5) { discard; }`,
+  surface: Space.wgsl`surface.color = attributes.ink;`,
+  composite: { alpha: "preserve", wgsl: Space.wgsl`pixel *= attributes.mask.rgb;` },
 })
 const plane = h.plane.material({ unlit: true })
 const lift = [0, 0, 0, 0, 0, 0, 0, 0]
@@ -47,7 +46,7 @@ it.effect.skipIf(!spaceReady)(
     Effect.gen(function* () {
       const film = yield* prepare((age) => {
         const ink = new Float32Array([0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1])
-        const paint = Shader.with({}, { slide: [0, 0, age * 2, 0], ink, lift, mask })
+        const paint = Shader.with({ slide: [0, 0, age * 2, 0], ink, lift, mask })
         ink.fill(0)
         const batch = h.instances.variants({ drop: h.group(plane.material(paint)), other: plane }).placements([
           { variant: "drop", opacity: 0 },
@@ -95,16 +94,15 @@ it.effect.skipIf(!spaceReady)(
         { name: "Right", mesh: Space.plane(), position: [0.75, 0, 0] },
       ])
       const gradient = Space.shader("Gradient", {
-        params: Schema.Struct({}),
         attributes: { weight: { step: "vertex", size: 1 } },
-        surface: "surface.color=vec3f(attributes.weight,0.0,1.0-attributes.weight);",
+        surface: Space.wgsl`surface.color=vec3f(attributes.weight,0.0,1.0-attributes.weight);`,
       })
       const film = yield* prepare((age) =>
         world.children(
           h
             .mesh(model)
             .material({ unlit: true })
-            .material(gradient.with({}, { weight: [0, 1, 0, 1, age, age, age, age] })),
+            .material(gradient.with({ weight: [0, 1, 0, 1, age, age, age, age] })),
         ),
       )
       const { look } = yield* skiaOver(film.assets)
@@ -137,16 +135,15 @@ it.effect.skipIf(!spaceReady)("preserves mesh rows on a reindexed skin next to a
     mesh.removePrimitive(primitive).addPrimitive(fixed).addPrimitive(primitive)
     const model = yield* read(document)
     const Paint = Space.shader("Paint", {
-      params: Schema.Struct({}),
       attributes: { red: { step: "vertex", size: 1 } },
-      surface: "surface.color=vec3f(attributes.red,0.,1.-attributes.red);",
+      surface: Space.wgsl`surface.color=vec3f(attributes.red,0.,1.-attributes.red);`,
     })
     const film = yield* prepare(() =>
       world.children(
         h
           .mesh(model)
           .material({ unlit: true })
-          .material(Paint.with({}, { red: [1, 1, 1, 0, 0, 0, 0] })),
+          .material(Paint.with({ red: [1, 1, 1, 0, 0, 0, 0] })),
       ),
     )
     const { look } = yield* skiaOver(film.assets)
@@ -159,7 +156,7 @@ it.effect.skipIf(!spaceReady)("preserves mesh rows on a reindexed skin next to a
 it.effect("names a bad column and the number of rows on inspection", () =>
   Effect.gen(function* () {
     const film = yield* prepare(() =>
-      world.children(plane.material(Shader.with({}, { slide: [1, 2], ink: [1, 0, 0], lift, mask }))),
+      world.children(plane.material(Shader.with({ slide: [1, 2], ink: [1, 0, 0], lift, mask }))),
     )
     const { layout } = yield* Movie.inspect(film, Film.FrameIndex.make(0))
     expect(layout.flatMap((n) => n.poseIssues ?? [])[0]?.message).toMatch(/Bend.*slide.*1 instance.*got 2/)
@@ -169,7 +166,7 @@ it.effect("names a bad column and the number of rows on inspection", () =>
 it.effect("checks procedural vertex counts during inspection", () =>
   Effect.gen(function* () {
     const film = yield* prepare(() =>
-      world.children(plane.material(Shader.with({}, { slide: [1], ink: [1, 0, 0], lift: [0, 1], mask }))),
+      world.children(plane.material(Shader.with({ slide: [1], ink: [1, 0, 0], lift: [0, 1], mask }))),
     )
     const { layout } = yield* Movie.inspect(film, Film.FrameIndex.make(0))
     expect(layout.flatMap((n) => n.poseIssues ?? [])[0]?.message).toMatch(/Bend.*lift.*4 vertex.*got 2/)
@@ -177,22 +174,21 @@ it.effect("checks procedural vertex counts during inspection", () =>
 )
 
 it("refuses nonfinite numbers, incomplete vectors and unsupported layouts", () => {
-  expect(Shader.with({}, { slide: [Infinity], ink: [1, 0, 0], lift, mask }).shader.issue).toContain("slide")
-  expect(Shader.with({}, { slide: [1], ink: [1, 0], lift, mask }).shader.issue).toContain("ink")
+  expect(Shader.with({ slide: [Infinity], ink: [1, 0, 0], lift, mask }).shader.issue).toContain("slide")
+  expect(Shader.with({ slide: [1], ink: [1, 0], lift, mask }).shader.issue).toContain("ink")
 })
 
+const imageInput = Space.input.picture("image", { read: "data" })
 it.effect.skipIf(!spaceReady)("uses the same columns for a camera, shadow caster and textured fragment shader", () =>
   Effect.gen(function* () {
     const Slide = Space.shader("Slide", {
-      params: Schema.Struct({}),
-      inputs: { image: "data" },
       attributes: { shift: { step: "instance", size: 1 }, keep: { step: "vertex", size: 1 } },
       vertex: {
         maxDisplacement: (_, { shift }) => Math.abs(shift[0] ?? 0),
-        wgsl: "vertex.position.x += attributes.shift * sample_image(vertex.uv).r;",
+        wgsl: Space.wgsl`vertex.position.x += attributes.shift * ${imageInput.sample}(vertex.uv).r;`,
       },
-      cutout: "if(attributes.keep < 0.5){discard;}",
-      surface: "surface.color *= sample_image(input.uv).rgb;",
+      cutout: Space.wgsl`if(attributes.keep < 0.5){discard;}`,
+      surface: Space.wgsl`surface.color *= ${imageInput.sample}(input.uv).rgb;`,
     })
     const image = { width: 1, height: 1, rgba: new Uint8Array([255, 255, 255, 255]) }
     const film = yield* prepare((age) =>
@@ -202,7 +198,7 @@ it.effect.skipIf(!spaceReady)("uses the same columns for a camera, shadow caster
           .position([0, 0.5, 1.25])
           .material({ color: "red" })
           .material(
-            Slide.with({}, { image, shift: [age === 0 ? 0 : 1], keep: new Float32Array(4).fill(age > 0.6 ? 0 : 1) }),
+            Slide.with({ image, shift: [age === 0 ? 0 : 1], keep: new Float32Array(4).fill(age > 0.6 ? 0 : 1) }),
           ),
       ),
     )
@@ -220,26 +216,28 @@ it.effect.skipIf(!spaceReady)("uses the same columns for a camera, shadow caster
 )
 
 const params = Schema.Struct({})
+const ink = Space.input.list("ink", { size: 1 })
 export const checkBindings = (
-  opts: { params: typeof params; inputs?: { image: "color" }; surface: string },
-  other: { params: typeof params; attributes?: { weight: { step: "instance"; size: 1 } }; surface: string },
+  other: { params: typeof params; attributes?: { weight: { step: "instance"; size: 1 } }; surface: Space.Code<never> },
   step: "instance" | "vertex",
 ) => {
-  const surface = "surface.color *= attributes.weight;"
-  // @ts-expect-error The texture layout may be absent at runtime.
-  Space.shader("Optional", opts)
+  const surface = Space.wgsl`surface.color *= attributes.weight;`
   // @ts-expect-error The attribute layout must be known at definition time.
   Space.shader("Optional", other)
-  // @ts-expect-error A name cannot identify both a picture and an attribute.
-  Space.shader("Dup", { params, surface, inputs: { ink: "data" }, attributes: { ink: { step: "instance", size: 1 } } })
+  const Dup = Space.shader("Dup", {
+    surface: Space.wgsl`surface.color *= ${ink.load}(0u).x;`,
+    attributes: { ink: { step: "instance", size: 1 } },
+  })
+  // @ts-expect-error A name cannot identify both an input and an attribute.
+  Dup.with({ ink: [1] })
   // @ts-expect-error The GPU needs one fixed step mode.
   Space.shader("Vary", { params, surface, attributes: { a: { step, size: 1 } } })
   // @ts-expect-error The four declared attributes are required.
-  Shader.with({})
+  Shader.with()
   // @ts-expect-error Unknown attribute.
-  Shader.with({}, { slide: [1], ink: [1, 0, 0], lift, mask, extra: [2] })
+  Shader.with({ slide: [1], ink: [1, 0, 0], lift, mask, extra: [2] })
   // @ts-expect-error The rows must be floats.
-  Shader.with({}, { slide: ["red"], ink: [1, 0, 0], lift, mask })
+  Shader.with({ slide: ["red"], ink: [1, 0, 0], lift, mask })
   // @ts-expect-error Camera effects have no vertex or instance rows.
-  Space.post("Post", { params, wgsl: "", attributes: { x: { step: "vertex", size: 1 } } })
+  Space.post("Post", { params, wgsl: Space.wgsl``, attributes: { x: { step: "vertex", size: 1 } } })
 }

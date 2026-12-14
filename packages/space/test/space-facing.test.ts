@@ -113,14 +113,11 @@ it.effect.skipIf(!spaceReady)(
     }).pipe(Effect.provide(services)),
 )
 
+const feedInput = Space.input.pass("feed", "color")
 it.effect.skipIf(!spaceReady)("expands the same geometry in the reading camera and a separate side pass", () =>
   Effect.gen(function* () {
     const feed = Space.pass("Side", { camera: { ...camera, position: [5, 0, 0] } })
-    const copy = Space.shader("Copy", {
-      params: Schema.Struct({}),
-      inputs: { feed: "passColor" },
-      surface: "surface.color=sample_feed(input.screenUV).rgb;",
-    })
+    const copy = Space.shader("Copy", { surface: Space.wgsl`surface.color=${feedInput.sample}(input.screenUV).rgb;` })
     const film = yield* prepare(() =>
       world.children(
         dot,
@@ -129,7 +126,7 @@ it.effect.skipIf(!spaceReady)("expands the same geometry in the reading camera a
           .position([0, 0, 2])
           .geometry({ width: 4, height: 4 })
           .material({ unlit: true })
-          .material(copy.with({}, { feed: feed.color })),
+          .material(copy.with({ feed: feed.color })),
       ),
     )
     const { look } = yield* skiaOver(film.assets)
@@ -165,10 +162,9 @@ it.effect.skipIf(!spaceReady)("keeps the join unchanged when a moving point paus
 it.effect.skipIf(!spaceReady)("fits displaced sprites in the depth range of a side camera", () =>
   Effect.gen(function* () {
     const move = Space.shader("Slide", {
-      params: Schema.Struct({}),
       attributes: { slide: { step: "instance", size: 1 } },
-      vertex: { maxDisplacement: () => 3, wgsl: "vertex.position.z += attributes.slide;" },
-      surface: "surface.color = vec3f(1.0, 0.0, 0.0);",
+      vertex: { maxDisplacement: () => 3, wgsl: Space.wgsl`vertex.position.z += attributes.slide;` },
+      surface: Space.wgsl`surface.color = vec3f(1.0, 0.0, 0.0);`,
     })
     const film = yield* prepare(() =>
       side.children(
@@ -176,7 +172,7 @@ it.effect.skipIf(!spaceReady)("fits displaced sprites in the depth range of a si
           h.sprite
             .geometry({ width: 0.2 })
             .material({ unlit: true })
-            .material(move.with({}, { slide: [3, -3] })),
+            .material(move.with({ slide: [3, -3] })),
         ),
       ),
     )
@@ -187,14 +183,13 @@ it.effect.skipIf(!spaceReady)("fits displaced sprites in the depth range of a si
   }).pipe(Effect.provide(services)),
 )
 
+const feedInput_ = Space.input.pass("feed", "color")
 it.effect.skipIf(!spaceReady)("shows a sprite in the main and reflected views", () =>
   Effect.gen(function* () {
     const floor = { rotation: [-90, 0, 0] } satisfies Space.Placement
     const reflected = Space.pass("Floor", { mirror: { placements: [floor] } })
     const copy = Space.shader("Mirror", {
-      params: Schema.Struct({}),
-      inputs: { feed: "passColor" },
-      surface: "surface.color=sample_feed(input.screenUV).rgb;",
+      surface: Space.wgsl`surface.color=${feedInput_.sample}(input.screenUV).rgb;`,
     })
     const film = yield* prepare(() =>
       h.world.camera({ ...camera, position: [0, 4, 4] }).children(
@@ -203,7 +198,7 @@ it.effect.skipIf(!spaceReady)("shows a sprite in the main and reflected views", 
           .geometry({ width: 10, height: 10 })
           .placement(floor)
           .material({ unlit: true })
-          .material(copy.with({}, { feed: reflected.color })),
+          .material(copy.with({ feed: reflected.color })),
       ),
     )
     const { look } = yield* skiaOver(film.assets)
@@ -248,13 +243,12 @@ export const checkFacing = () => {
   void line.shadow
 }
 
+const feedInput__ = Space.input.pass("feed", "color")
 it.effect.skipIf(!spaceReady)("projects the same travel independently for each camera and through nested copies", () =>
   Effect.gen(function* () {
     const feed = Space.pass("EndOn", { camera: { ...camera, position: [5, 0, 0] } })
     const compare = Space.shader("CompareStreaks", {
-      params: Schema.Struct({}),
-      inputs: { feed: "passColor" },
-      surface: "surface.color=sample_feed(input.screenUV).rgb;",
+      surface: Space.wgsl`surface.color=${feedInput__.sample}(input.screenUV).rgb;`,
     })
     const row = Space.streak({ position: [0, 0, 0], velocity: [8, 0, 0] }, "0.25 seconds")
     const film = yield* prepare(() =>
@@ -264,7 +258,7 @@ it.effect.skipIf(!spaceReady)("projects the same travel independently for each c
           .position([0, 0, 2])
           .geometry({ width: 4, height: 4 })
           .material({ unlit: true })
-          .material(compare.with({}, { feed: feed.color })),
+          .material(compare.with({ feed: feed.color })),
       ),
     )
     const { layout } = yield* Movie.inspect(film, Film.FrameIndex.make(0))
@@ -366,20 +360,19 @@ it.effect.skipIf(!spaceReady)("keeps streaks along travel when sprite and batch 
   }).pipe(Effect.provide(services)),
 )
 
+const feedInput___ = Space.input.pass("feed", "color")
 it.effect("omits a streak from the camera it reads while measuring unrelated sprites in that view", () =>
   Effect.gen(function* () {
     const hidden = Space.layer("Hidden")
     const feed = Space.pass("Rain", { exclude: [hidden] })
     const copy = Space.shader("ReadRain", {
-      params: Schema.Struct({}),
-      inputs: { feed: "passColor" },
-      surface: "surface.color=sample_feed(input.screenUV).rgb;",
+      surface: Space.wgsl`surface.color=${feedInput___.sample}(input.screenUV).rgb;`,
     })
     const film = yield* prepare(() =>
       world.children(
         h.instances
           .placements([{ spriteTravel: [2, 0, 0] }])
-          .children(dot.material(copy.with({}, { feed: feed.color })), dot, dot.material({ layer: hidden })),
+          .children(dot.material(copy.with({ feed: feed.color })), dot, dot.material({ layer: hidden })),
       ),
     )
     const { layout } = yield* Movie.inspect(film, Film.FrameIndex.make(0))

@@ -27,11 +27,11 @@ const Rain = Space.simulation("Rain", {
     velocity: { size: 3 },
     hits: { size: 1 },
   },
-  init: `
+  init: Space.wgsl`
     let s = u32(params.seed);
     output.position = vec3f(random(input.index, s) * 12.0 - 6.0, random(input.index, s + 1u) * 7.0, random(input.index, s + 2u) * 6.0 - 3.0);
     output.velocity = vec3f(0.0, -6.0, 0.0);`,
-  update: `
+  update: Space.wgsl`
     var v = state.velocity + vec3f(0.3, -9.8, 0.0) * input.seconds;
     var p = state.position + v * input.seconds;
     if (p.y < 0.0) { p.y = -p.y; v = vec3f(v.x * 0.4, -v.y * 0.3, v.z * 0.4); output.hits = state.hits + 1.0; }
@@ -50,7 +50,7 @@ const film = (count: number) =>
     video,
     timeline: () =>
       Effect.gen(function* () {
-        const rain = yield* Rain.simulate({ seed: 3 }, { count, rate, length: "20 seconds" })
+        const rain = yield* Rain.simulate({ seed: 3, count, rate, length: "20 seconds" })
         const Street = Space.view({
           name: "Street",
           reads: { time: Video.Time },

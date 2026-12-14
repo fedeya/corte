@@ -306,26 +306,26 @@ const bindShader = (
   const params = Computes.uniforms(program.definition.params, call.params, problem)
   const sources = { programs: pictures.programs, buffers: frame.buffers, problem }
   const slots = frame.graph.bind(call, frame.shaders.length + 1, layer, here, target)
-  const inputs = program.definition.inputs
-    .filter((key) => {
-      if (program.definition.roles[key] !== "mask") return true
-      const name = call.inputs[key]
+  // The camera's pictures, then the pictures the grids hold: a mask is a value of the call's own.
+  const inputs: Array<number> = []
+  for (const [key, role] of program.definition.camera) {
+    if (role === "mask") {
+      const name = call.camera[key]
       if (!name) throw problem("Missing layer for " + key)
       params.push(frame.graph.layer(name), 0, 0, 0)
-      return false
-    })
-    .map((key) => {
-      const slot = slots.get(key)
-      if (slot !== undefined) return slot
-      if (program.definition.roles[key]?.startsWith("pass")) throw problem("Missing camera pass for " + key)
-      const name = call.inputs[key]
-      if (!name) throw problem("Missing input " + key)
-      const role = mapRole(program.definition, key)
-      const index =
-        usedAs(pictures, name, role, here) ?? (role === "texture" ? pictures.textures : pictures.normalMaps).get(name)
-      if (index === undefined) throw problem("Unknown texture for " + key + ": " + name)
-      return index
-    })
+      continue
+    }
+    const slot = slots.get(key)
+    if (slot === undefined) throw problem("Missing camera pass for " + key)
+    inputs.push(slot)
+  }
+  const picture = (name: string, read: "color" | "data") => {
+    const role = mapRole(read)
+    const index =
+      usedAs(pictures, name, role, here) ?? (role === "texture" ? pictures.textures : pictures.normalMaps).get(name)
+    if (index === undefined) throw problem("Unknown picture: " + name)
+    return index
+  }
   const layout = program.definition.attributes ?? []
   if (layout.length !== (call.attributes?.length ?? 0)) throw problem("The attribute layout changed")
   const attributes: Array<number> = []
@@ -345,7 +345,9 @@ const bindShader = (
       attributes.push(Computes.columnFor(frame, values))
     }
   }
-  return frame.shaders.push({ program: program.index, params, inputs, texture, attributes })
+  const data = Computes.dataCalls(frame, program.definition.inputs, call.data ?? {}, sources, picture)
+  inputs.push(...data.pictures)
+  return frame.shaders.push({ program: program.index, params, inputs, texture, attributes, data: data.calls })
 }
 
 const expanded = (piece: Piece, margin: number): Piece =>

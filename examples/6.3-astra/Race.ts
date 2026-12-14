@@ -19,8 +19,7 @@ import { spray } from "./Spray.ts"
 import { road, wetLens, wetRoad } from "./Optics.ts"
 
 const Windows = Space.shader("CityWindows", {
-  params: Schema.Struct({}),
-  surface: `
+  surface: Space.wgsl`
     let grid=input.uv*vec2f(24.,43.);
     let w=fract(grid);
     let l=fract(sin(dot(floor(grid),vec2f(35.43,75.91)))*4132.);
@@ -210,7 +209,7 @@ export function drive(h: Video.H, f: number, view: View, post: boolean) {
               .geometry({ width: 13, height: 37 + 15 * seededRandom(i), depth: 15 })
               .position([side * (20 + 7 * seededRandom(i, 4)), 5, i * 17 - 85 - ((f * 0.66) % 17)])
               .material({ unlit: true })
-              .material(Windows.with({})),
+              .material(Windows.with()),
           ),
           ...many(4, (i) => {
             const z = 47 * i - 66 - ((f * 0.66) % 47)
@@ -272,7 +271,7 @@ export function drive(h: Video.H, f: number, view: View, post: boolean) {
       exposure: -0.42,
     })
     .post(
-      useOptics && wetRoad.with({ frame: f, tunnel: inside ? 1 : 0 }, { asphalt: road }),
+      useOptics && wetRoad.with({ frame: f, tunnel: inside ? 1 : 0, asphalt: road }),
       useOptics && wetLens.with({ strength: inside ? 0.46 : 0.37 }),
     )
     .children(
@@ -288,7 +287,7 @@ export function drive(h: Video.H, f: number, view: View, post: boolean) {
               .geometry({ width: 19, height: 37, depth: 5 })
               .position([j * 14, 11, 46])
               .material({ unlit: true })
-              .material(Windows.with({})),
+              .material(Windows.with()),
             ...many(4, (i) => {
               const z = 24 * i - 21 - ((f * 0.66) % 24)
               return g.group(

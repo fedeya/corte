@@ -1,9 +1,25 @@
 import * as Schema from "effect/Schema"
-import type * as Types from "effect/Types"
 import type { Uniform } from "@corte/core/Pixels"
-import { components, type Definition, maxPoints } from "@corte/core/internal/space-engine"
+import { type Definition, maxPoints } from "@corte/core/internal/space-engine"
 import { type Bounds, Computed, isComputed, type Run, type Size, snapshot } from "./computed.ts"
-import { type Empty, type Fixed, type Params, paramsIssue } from "./shader.ts"
+import {
+  type Empty,
+  extraIssue,
+  type Fixed,
+  inputIssue,
+  noParams,
+  type NoParams,
+  type Params,
+  paramsIssue,
+  paramsOf,
+  type Refuse,
+  type ValuesWith,
+  type GivenValues,
+  type Args,
+  type WithRun,
+} from "./shader.ts"
+import { type Grid, type Grids, isGrid, isGrids, isList, type List } from "./data.ts"
+import { type CameraRead, type Code, link, type MainRead, type PictureInput } from "./wgsl.ts"
 
 /** `N` numbers, one a component. */
 export type Tuple<N extends Size> = N extends 1
@@ -25,14 +41,19 @@ type Declared<P, Z extends Sizes> = {
 }
 /** An open record can't say which outputs a run writes. */
 export type Known<Z> = string extends keyof Z ? never : unknown
-// A run's count follows from its attributes when it has any: give it only to say so twice.
-type Inputs<A extends Layout> = keyof A extends never
-  ? { readonly count: number }
-  : { readonly count?: number } & {
-      readonly [K in keyof A]: Float32Array | ReadonlyArray<number> | Computed<A[K]["size"]>
-    }
-// What `.with` was given, read by name: the count and each attribute's column.
-type Given = Readonly<Record<string, number | Float32Array | ReadonlyArray<number> | Computed | undefined>>
+/** Each attribute's column: numbers, or another run's output of its size. */
+export type Elements<A extends Layout> = {
+  readonly [K in keyof A]: Float32Array | ReadonlyArray<number> | Computed<A[K]["size"]>
+}
+/** A run's options: how many elements, which follows from its attributes when it has any. */
+type RunOptions<A extends Layout> = keyof A extends never ? { readonly count: number } : { readonly count?: number }
+/** Code a run or a simulation can run: no camera has drawn yet, and no picture. */
+export type BeforeCameras<R> = Refuse<
+  R,
+  CameraRead | MainRead,
+  "a compute run or a simulation runs before any camera draws"
+> &
+  Refuse<R, PictureInput<string>, "a compute run or a simulation reads grids of numbers, not pictures">
 type Written<Z extends Sizes> = { readonly [K in keyof Z]: Computed<Z[K]> }
 
 export const identifier = /^[A-Za-z][A-Za-z0-9_]*$/
@@ -48,12 +69,11 @@ const writes = <P, Z extends Sizes>(
 }
 export const packed = Schema.is(Schema.Union([Schema.instanceOf(Float32Array), Schema.Array(Schema.Finite)]))
 
-/** The count a run is given, or the one its first attribute holds. */
-const countOf = (
+/** The count its first attribute holds. */
+export const countOf = <G>(
   attributes: ReadonlyArray<{ readonly name: string; readonly size: number }>,
-  inputs: Given,
+  inputs: Readonly<Record<string, G>>,
 ): number => {
-  if (typeof inputs["count"] === "number") return inputs["count"]
   const [first] = attributes
   if (first === undefined) return Number.NaN
   const given = inputs[first.name]
@@ -83,15 +103,21 @@ export const boundsIssue = (output: string, size: number, bounds: Bounds, declar
  * and a seed as parameters, and the same values make the same elements on any frame, in any
  * order. `random(index, seed)` gives a number from 0 up to 1 for two `u32`s: give a whole seed.
  *
- * `.with(params, { count, ...attributes })` returns one `Space.Computed` per output. Give them
- * to `h.points.geometry`, to a `Space.shader` instance attribute, or to another program's
- * attributes. With attributes, `count` follows from them and can be left out.
+ * Write its block with `Space.wgsl`. `.with(values)` returns one `Space.Computed` per output:
+ * `values` holds its parameters, attributes and inputs, by name, and `count`, how many elements,
+ * in one object. Give the outputs to `h.points.geometry`, to a `Space.shader` instance attribute,
+ * or to another program's attributes. With attributes, `count` follows from them.
  * Computed columns stay on the GPU. The renderer waits for the GPU to return validation
  * counts each frame. Attributes can be arrays or another run's outputs with the same count.
  * Space uploads array values when they change. Declare `bounds` for an output that
  * places things, such as a cloud's positions: Space culls, sorts and fits shadows by them. The
  * GPU counts every element whose output isn't finite or falls outside its bounds, and the frame
  * fails, saying which output and how many.
+ *
+ * It reads whole grids and lists of numbers as `Space.shader` does, through `Space.input`s its
+ * block interpolates, and calls the `Space.declare` declarations it interpolates. A read past a
+ * list's end fails the frame, naming the list. It runs before any camera draws: it can't read a
+ * camera or a picture.
  *
  * ```ts
  * import { Space } from "corte-video"
@@ -103,14 +129,14 @@ export const boundsIssue = (output: string, size: number, bounds: Bounds, declar
  *     position: { size: 3, bounds: { low: [-2, -0.5, -2], high: [2, 0.5, 2] } },
  *     color: { size: 3 },
  *   },
- *   wgsl: `
+ *   wgsl: Space.wgsl`
  *     let r = 2.0 * sqrt(random(input.index, u32(params.seed)));
  *     let turn = random(input.index, u32(params.seed) + 1u) * 6.2832 + params.time / max(r, 0.2);
  *     output.position = vec3f(r * cos(turn), 0.5 * random(input.index, 7u) - 0.25, r * sin(turn));
  *     output.color = mix(vec3f(1.0, 0.6, 0.2), vec3f(0.3, 0.5, 1.0), r / 2.0);`,
  * })
  *
- * const swirl = Swirl.with({ time: 1.5, seed: 4 }, { count: 50_000 })
+ * const swirl = Swirl.with({ time: 1.5, seed: 4, count: 50_000 })
  * export const cloud = Space.tags.points.geometry({
  *   positions: swirl.position,
  *   colors: swirl.color,
@@ -119,19 +145,22 @@ export const boundsIssue = (output: string, size: number, bounds: Bounds, declar
  * ```
  * @category constructors
  */
-export const compute = <S extends Params, const Z extends Sizes, const A extends Layout = Empty>(
+export const compute = <
+  S extends Params = NoParams,
+  const Z extends Sizes = Sizes,
+  const A extends Layout = Empty,
+  R = never,
+>(
   name: string,
   options: {
-    readonly params: S & { readonly Type: { readonly [K in keyof S["fields"]]-?: Uniform } }
+    readonly params?: S & { readonly Type: { readonly [K in keyof S["fields"]]-?: Uniform } }
     readonly attributes?: A & Fixed<A> & { readonly count?: never }
     readonly outputs: Declared<NoInfer<S["Type"]>, Z> & Known<Z>
-    readonly wgsl: string
+    readonly wgsl: Code<R> & BeforeCameras<R>
   },
 ) => {
-  const params = Object.entries(options.params.fields).map(([key, field]): readonly [string, number] => [
-    key,
-    components(field.ast) ?? 0,
-  ])
+  const schema = options.params ?? noParams
+  const params = paramsOf(schema)
   const attributes = Object.entries(options.attributes ?? {}).map(([key, { size }]) => ({
     name: key,
     step: "instance" as const,
@@ -140,73 +169,98 @@ export const compute = <S extends Params, const Z extends Sizes, const A extends
   const declared: Declared<S["Type"], Z> = options.outputs
   const specs: Readonly<Record<string, Declared<S["Type"], Z>[keyof Z]>> = declared
   const outputs = Object.entries(specs).map(([key, { size }]) => ({ name: key, size }))
+  const linked = link(name, { compute: options.wgsl })
   const program: Definition = {
     name,
     params,
-    roles: {},
-    inputs: [],
+    ...linked.program,
     ...(attributes.length ? { attributes } : {}),
-    compute: { wgsl: options.wgsl, outputs },
+    compute: { wgsl: linked.blocks["compute"] ?? "", outputs },
   }
-  const encode = Schema.encodeUnknownResult(options.params)
+  const encode = Schema.encodeUnknownResult(schema)
   const sizes = [...attributes, ...outputs].map(({ size }) => size)
   const invalid = [...params.map(([key]) => key), ...attributes, ...outputs]
     .map((field) => (typeof field === "string" ? field : field.name))
     .find((key) => !identifier.test(key))
+  const named = [
+    ...params.map(([key]) => key),
+    ...attributes.map(({ name: key }) => key),
+    ...linked.inputs.map(({ name: key }) => key),
+  ]
+  const known = [...named, "count"]
+  const twice = named.find((key, i) => named.indexOf(key) !== i)
   const shape = !name.trim()
     ? "Give the compute program a name"
-    : invalid !== undefined
-      ? `Give "${invalid}" a WGSL identifier starting with a letter`
-      : outputs.length === 0
-        ? "Declare one or more outputs, each with its size"
-        : attributes.length > 4 || outputs.length > 4 || attributes.length + outputs.length > 6
-          ? "Use up to four attributes and four outputs, six together"
-          : attributes.some(({ name: key }) => key === "count")
-            ? `"count" is how many elements a run has: give the attribute another name`
-            : sizes.some((size) => ![1, 2, 3, 4].includes(size))
-              ? "Give each attribute and output a size from 1 to 4"
-              : undefined
+    : linked.issue !== undefined
+      ? linked.issue
+      : twice !== undefined
+        ? `${twice} names two things: give each parameter, attribute and input its own name`
+        : named.includes("count")
+          ? `"count" is a run's own: give the parameter, attribute or input another name`
+          : invalid !== undefined
+            ? `Give "${invalid}" a WGSL identifier starting with a letter`
+            : outputs.length === 0
+              ? "Declare one or more outputs, each with its size"
+              : attributes.length > 4 || outputs.length > 4 || attributes.length + outputs.length > 6
+                ? "Use up to four attributes and four outputs, six together"
+                : sizes.some((size) => ![1, 2, 3, 4].includes(size))
+                  ? "Give each attribute and output a size from 1 to 4"
+                  : undefined
   return {
     name,
-    with<const P extends S["~type.make.in"], const B extends Inputs<A>>(
-      values: P & Types.NoExcessProperties<S["~type.make.in"], P>,
-      inputs: B & Readonly<Record<Exclude<keyof B, keyof A | "count">, never>>,
+    /**
+     * Runs the program with its values, by name in one object: its parameters, attributes and
+     * inputs, and `count`, how many elements, which its attributes give when it has any.
+     */
+    with<const V extends WithRun<ValuesWith<S["~type.make.in"], R, Elements<A>>, RunOptions<A>>>(
+      ...values: Args<WithRun<ValuesWith<S["~type.make.in"], R, Elements<A>>, RunOptions<A>>, V>
     ): Written<Z> {
-      const made = options.params.make(values, { disableChecks: true })
-      const bound: Given = inputs
-      const count = countOf(attributes, bound)
+      const bound: GivenValues = values[0] ?? {}
+      const paramValues = Object.fromEntries(params.flatMap(([key]) => (key in bound ? [[key, bound[key]]] : [])))
+      const made = schema.make(paramValues, { disableChecks: true })
+      const given = typeof bound["count"] === "number" ? bound["count"] : undefined
+      const count = given ?? countOf(attributes, bound)
       const read: Record<string, Float32Array | Computed> = {}
       const bounds: Record<string, Bounds> = {}
+      const data: Record<string, Grid | Grids | List> = {}
       const check = () => {
         if (shape !== undefined) return shape
+        const extra = extraIssue(name, bound, known)
+        if (extra !== undefined) return extra
         const wrong = paramsIssue(params, made, encode)
         if (wrong !== undefined) return wrong
         if (!Number.isInteger(count) || count < 0 || count > maxPoints) {
-          return bound["count"] === undefined && attributes.length > 0
+          return given === undefined && attributes.length > 0
             ? `attributes.${attributes[0]?.name} doesn't say how many elements there are: give it ${attributes[0]?.size} numbers an element, or give count`
             : `count is ${count}: give a whole number of elements from 0 to ${maxPoints}`
         }
         for (const { name: key, size } of attributes) {
-          const given = bound[key]
-          if (isComputed(given)) {
-            if (given.issue !== undefined) return given.issue
-            if (given.size !== size) {
-              return `attributes.${key} takes ${size} floats an element, and ${given.label} gives ${given.size}`
+          const column = bound[key]
+          if (isComputed(column)) {
+            if (column.issue !== undefined) return column.issue
+            if (column.size !== size) {
+              return `attributes.${key} takes ${size} floats an element, and ${column.label} gives ${column.size}`
             }
-            if (given.count !== count) {
-              return `attributes.${key} comes from ${given.label}, which has ${given.count} elements, and this run has ${count}: give both the same count`
+            if (column.count !== count) {
+              return `attributes.${key} comes from ${column.label}, which has ${column.count} elements, and this run has ${count}: give both the same count`
             }
-            read[key] = given
+            read[key] = column
             continue
           }
-          if (!packed(given)) return `Give attributes.${key} an array of numbers or a Space.compute output`
-          if (given.length !== count * size) {
-            return `attributes.${key} holds ${given.length} numbers for ${count} elements: give ${size} an element`
+          if (!packed(column)) return `Give attributes.${key} an array of numbers or a Space.compute output`
+          if (column.length !== count * size) {
+            return `attributes.${key} holds ${column.length} numbers for ${count} elements: give ${size} an element`
           }
-          const copy = snapshot(given)
+          const copy = snapshot(column)
           const at = copy.findIndex((value) => !Number.isFinite(value))
-          if (at >= 0) return `attributes.${key}[${at}] is ${given[at]}: give finite GPU numbers`
+          if (at >= 0) return `attributes.${key}[${at}] is ${column[at]}: give finite GPU numbers`
           read[key] = copy
+        }
+        for (const input of linked.inputs) {
+          const value = bound[input.name]
+          const issue = inputIssue(input, value, true)
+          if (issue !== undefined) return issue
+          if (isGrid(value) || isGrids(value) || isList(value)) data[input.name] = value
         }
         for (const [key, { size, bounds: declare }] of Object.entries(specs)) {
           if (declare === undefined) continue
@@ -224,6 +278,7 @@ export const compute = <S extends Params, const Z extends Sizes, const A extends
         count: Number.isInteger(count) ? count : 0,
         attributes: Object.freeze(read),
         bounds: Object.freeze(bounds),
+        data: Object.freeze(data),
         issue,
       }
       const written: Record<string, Computed> = {}

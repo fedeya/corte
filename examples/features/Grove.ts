@@ -34,7 +34,7 @@ const Meadow = Space.compute("Meadow", {
     scale: { size: 1, bounds: { low: [0.5], high: [1.5] } },
     tint: { size: 3 },
   },
-  wgsl: `
+  wgsl: Space.wgsl`
     let seed = u32(params.seed);
     ${plant}
     output.position = vec3f(at.x, 0.0, at.y);
@@ -49,9 +49,8 @@ const Meadow = Space.compute("Meadow", {
 
 // Only the petals use the color. Each stem keeps its own material in the same batch.
 const Petals = Space.shader("Petals", {
-  params: Schema.Struct({}),
   attributes: { color: { step: "instance", size: 3 } },
-  surface: "surface.color *= attributes.color;",
+  surface: Space.wgsl`surface.color *= attributes.color;`,
 })
 
 // Trees, in a wood on the north side: a trunk leans little, from its foot.
@@ -63,7 +62,7 @@ const Wood = Space.compute("Wood", {
     scale: { size: 3, bounds: { low: [0.6, 0.6, 0.6], high: [1.3, 1.8, 1.3] } },
     tint: { size: 3 },
   },
-  wgsl: `
+  wgsl: Space.wgsl`
     let seed = u32(params.seed);
     ${plant}
     // Squeeze the square into the strip north of the meadow.
@@ -81,15 +80,15 @@ const Glade = Space.view({
   view: (h) => {
     const time = h.reads.time.age
     const width = 60
-    const grass = Meadow.with({ time, width, lean: 28, seed: 3 }, { count: 200_000 })
-    const { tint: color, ...flowers } = Meadow.with({ time, width, lean: 22, seed: 9 }, { count: 30_000 })
-    const trees = Wood.with({ time, width, lean: 4, seed: 17 }, { count: 1500 })
+    const grass = Meadow.with({ time, width, lean: 28, seed: 3, count: 200_000 })
+    const { tint: color, ...flowers } = Meadow.with({ time, width, lean: 22, seed: 9, count: 30_000 })
+    const trees = Wood.with({ time, width, lean: 4, seed: 17, count: 1500 })
     const head = (ball: typeof h.sphere) =>
       ball
         .position([0, 0.62, 0])
         .scale(0.045)
         .material({ color: "#FFFFFF", roughness: 0.5 })
-        .material(Petals.with({}, { color }))
+        .material(Petals.with({ color }))
     // A slow walk along the meadow, looking toward the wood.
     const walk = time * 0.9 - 4
     return h.world

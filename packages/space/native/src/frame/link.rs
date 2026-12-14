@@ -15,7 +15,7 @@ use std::ops::Range;
 pub(super) const PREFIX: &str = "film_own_";
 
 #[derive(Deserialize, Clone)]
-pub(super) struct Declaration {
+pub(crate) struct Declaration {
     /// The name the source declares.
     pub(super) name: String,
     pub(super) wgsl: String,

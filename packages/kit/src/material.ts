@@ -5,7 +5,7 @@ const share = Schema.Finite.check(Schema.isBetween({ minimum: 0, maximum: 1 }))
 
 const shadow = Space.shader("corte/ShadowCatcher", {
   params: Schema.Struct({ opacity: share, color: Schema.String }),
-  composite: { alpha: "blend", wgsl: "pixel = vec4f(params.color, params.opacity * input.shadow);" },
+  composite: { alpha: "blend", wgsl: Space.wgsl`pixel = vec4f(params.color, params.opacity * input.shadow);` },
 })
 
 /**

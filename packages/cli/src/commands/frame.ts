@@ -556,7 +556,7 @@ export const frame = Command.make(
                 notes.map((note) => [node, surface, "not drawn: " + note].filter(Boolean).join(" · ")),
               ),
             ],
-            shaders: shaders.map(({ node, name, surface, params, inputs, attributes }) =>
+            shaders: shaders.map(({ node, name, surface, params, camera, data, attributes }) =>
               [
                 node,
                 surface,
@@ -573,7 +573,16 @@ export const frame = Command.make(
                     a.size +
                     (a.computed === undefined ? " (" + a.bytes + " B)" : " from " + a.computed),
                 ),
-                ...Object.entries(inputs).map(([key, value]) => key + "=" + value),
+                ...Object.entries(camera).map(([key, value]) => key + "=" + value),
+                ...Object.entries(data ?? {}).map(([key, given]) =>
+                  given.kind === "picture"
+                    ? `${key}=${given.picture} (${given.read})`
+                    : given.kind === "list"
+                      ? `${key}=list of ${given.count}`
+                      : given.kind === "grids"
+                        ? `${key}=${given.grids.length} grids`
+                        : `${key}=grid ${given.cells.join("×")} from [${given.low.join(", ")}] to [${given.high.join(", ")}]${given.at === "corners" ? " on corners" : ""}${given.edge === "clamp" ? "" : " " + given.edge}`,
+                ),
               ]
                 .filter(Boolean)
                 .join(" · "),
