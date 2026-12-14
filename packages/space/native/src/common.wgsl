@@ -220,8 +220,10 @@ fn pixel_of(point: vec3<f32>) -> vec2<f32> {
 }
 
 // How wide, in samples, the blur of what's at depth `z` is; what nothing covers is infinitely far.
-fn disc(z: f32, covered: bool) -> f32 {
-  if (!covered) {
+// The solid pass clears empty samples to f32::MAX, which survives the nearest-sample pick.
+// This also distinguishes an empty ray from an orthographic hit at zero or negative depth.
+fn disc(z: f32) -> f32 {
+  if (z == bitcast<f32>(0x7f7fffffu)) {
     return frame.focus_blur;
   }
   return min(frame.focus_widest, frame.focus_blur * abs(1.0 - frame.focus_distance / max(z, 1e-6)));

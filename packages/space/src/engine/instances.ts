@@ -36,7 +36,6 @@ export type Capture = (world: Sample) => Sample
 // so seeking and drawing multiple frames at once never depend on the last draw.
 export interface Instances {
   readonly base: Parts
-  readonly world: Sample
   readonly moved: ReadonlyArray<Move>
 }
 
@@ -127,7 +126,7 @@ export const instances = () => {
     if (base === undefined || kept === undefined) base = input.things
     const world = kept === undefined ? input : { ...input, things: kept.things }
     freeze(world)
-    frames.set(world, { world, base, moved: kept?.moved ?? [] })
+    frames.set(world, { base, moved: kept?.moved ?? [] })
     return world
   }
   return { capture, frames }

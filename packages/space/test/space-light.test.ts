@@ -190,6 +190,38 @@ it.effect.skipIf(!spaceReady)("keeps what's in focus sharp and blurs what isn't"
   }).pipe(Effect.provide(services)),
 )
 
+it.effect.skipIf(!spaceReady)("gathers foreground blur even from beyond the neighbouring tile", () =>
+  Effect.gen(function* () {
+    // One world unit per pixel. A sharp black card spans columns 64–95.
+    // The empty background on the left gives columns 64–79 a 30-pixel
+    // spiral, long enough to reach the white card two tiles to the right.
+    const camera: Space.Camera = {
+      position: [0, 0, 5],
+      projection: { kind: "orthographic", height: 501 },
+      focus: { distance: 5, blur: 0.06 },
+    }
+    const card = (x: number, z: number, color: string): Space.Thing => ({
+      mesh: "card",
+      position: [x, 0, z],
+      scale: [16, 251, 1],
+      color,
+      material: { unlit: true },
+    })
+    for (const antialias of [false, true]) {
+      const picture = (z: number) =>
+        drawn(
+          { camera, antialias, background: "#000000", things: [card(16, 0, "#000000"), card(48, z, "#FFFFFF")] },
+          128,
+          501,
+        )
+      const near = yield* picture(4)
+      const far = yield* picture(-10)
+      expect(near.brightness(78, 250)).toBeGreaterThan(0)
+      expect(far.brightness(78, 250)).toBe(0)
+    }
+  }).pipe(Effect.provide(services)),
+)
+
 it.effect.skipIf(!spaceReady)("shares a frame's focus and occlusion out between its shutter's samples", () =>
   Effect.gen(function* () {
     // Each sample gathers its share of the blur's taps and the occlusion's rays, the shares

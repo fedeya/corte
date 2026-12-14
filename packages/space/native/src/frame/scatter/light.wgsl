@@ -64,8 +64,10 @@ fn cone(ray: Ray, lamp: Light, span: vec2f) -> vec2f {
   let a = da * da - c2 * dot(ray.along, ray.along);
   let b = 2.0 * (da * wa - c2 * dot(ray.along, w));
   let c = wa * wa - c2 * dot(w, w);
-  var cuts = array<f32, 4>(span.x, span.y, span.y, span.y);
-  var count = 2;
+  // Two ordered cuts give at most three intervals. Insert crossings
+  // inside the span as we go instead of building and sorting a list
+  // for every transparent fragment and every spot.
+  var cuts = span.yy;
   if (abs(a) > 1e-12) {
     let disc = b * b - 4.0 * a * c;
     if (disc >= 0.0) {
@@ -73,33 +75,25 @@ fn cone(ray: Ray, lamp: Light, span: vec2f) -> vec2f {
       for (var sign = -1.0; sign < 2.0; sign += 2.0) {
         let at = (-b + sign * root) / (2.0 * a);
         if (at > span.x && at < span.y) {
-          cuts[count] = at;
-          count++;
+          cuts = vec2f(min(cuts.x, at), max(cuts.x, at));
         }
       }
     }
   } else if (abs(b) > 1e-12) {
-    let at = -c / b;
-    if (at > span.x && at < span.y) {
-      cuts[count] = at;
-      count++;
-    }
+    cuts.x = clamp(-c / b, span.x, span.y);
   }
-  // Sort the few cuts, then keep the pieces whose middle is inside.
-  for (var i = 1; i < count; i++) {
-    for (var j = i; j > 0 && cuts[j - 1] > cuts[j]; j--) {
-      let swap = cuts[j];
-      cuts[j] = cuts[j - 1];
-      cuts[j - 1] = swap;
-    }
-  }
-  // Start empty within the already clipped span. Only accepted cuts can widen it.
+  let lo = vec3f(span.x, cuts);
+  let hi = vec3f(cuts, span.y);
+  let middle = 0.5 * (lo + hi);
   var inside = span.yx;
-  for (var i = 0; i + 1 < count; i++) {
-    let middle = 0.5 * (cuts[i] + cuts[i + 1]);
-    if (cuts[i + 1] > cuts[i] && coned(lamp, ray.origin + ray.along * middle)) {
-      inside = vec2f(min(inside.x, cuts[i]), max(inside.y, cuts[i + 1]));
-    }
+  if (hi.x > lo.x && coned(lamp, ray.origin + ray.along * middle.x)) {
+    inside = vec2f(lo.x, hi.x);
+  }
+  if (hi.y > lo.y && coned(lamp, ray.origin + ray.along * middle.y)) {
+    inside = vec2f(min(inside.x, lo.y), hi.y);
+  }
+  if (hi.z > lo.z && coned(lamp, ray.origin + ray.along * middle.z)) {
+    inside = vec2f(min(inside.x, lo.z), hi.z);
   }
   return inside;
 }
