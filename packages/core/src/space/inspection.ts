@@ -333,20 +333,12 @@ export interface SpatialContents {
     readonly cast: boolean | "material"
     readonly receive: boolean
   }>
-  /** Lights in world order and whether objects can block them, even in clear air. */
-  readonly lights?: ReadonlyArray<{
-    readonly kind: "sun" | "point" | "spot" | "imported"
-    readonly position?: Space.Vec3
-    readonly scatter: number
-    readonly shadowed: boolean
-    readonly shadow?: {
-      readonly resolution: number | "auto"
-      readonly softness: number | "auto"
-      readonly intensity: number
-      readonly bias: number
-      readonly normalBias: number | "auto"
-    }
-  }>
+  /**
+   * Lights in world order and whether objects can block them, even in clear air. A rectangle
+   * light gives its size, the way its face points, `facing`, and the way its height runs, `up`,
+   * both in the world, and how bright it lights where it's aimed; it casts no shadow.
+   */
+  readonly lights?: ReadonlyArray<LampLight | RectangleLight>
   /**
    * When the fog scatters light, how much and how far ahead, and each light it shows: the sun,
    * the lamps and imported lamps in world order, with its share and whether what's in its way
@@ -359,6 +351,36 @@ export interface SpatialContents {
   }
   /** Invalid clip, node, camera, light or morph references when inspecting a prepared film. */
   readonly poseIssues?: ReadonlyArray<Space.InvalidPartError>
+}
+
+/** The sun, a point light, a spot or an imported lamp, as a world's inspection lists it. */
+export interface LampLight {
+  readonly kind: "sun" | "point" | "spot" | "imported"
+  readonly position?: Space.Vec3
+  readonly scatter: number
+  readonly shadowed: boolean
+  readonly shadow?: {
+    readonly resolution: number | "auto"
+    readonly softness: number | "auto"
+    readonly intensity: number
+    readonly bias: number
+    readonly normalBias: number | "auto"
+  }
+}
+
+/** A rectangle light, as a world's inspection lists it, in world units and directions. */
+export interface RectangleLight {
+  readonly kind: "rectArea"
+  readonly position: Space.Vec3
+  readonly width: number
+  readonly height: number
+  readonly facing: Space.Vec3
+  readonly up: Space.Vec3
+  readonly color: string
+  readonly intensity: number
+  readonly scatter: number
+  readonly shadowed: false
+  readonly shadow?: never
 }
 
 // The prepared film supplies its models at inspection time. The drawings are

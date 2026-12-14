@@ -199,6 +199,7 @@ fn scatter_to(pixel: vec2f, depth: f32) -> vec3f {
       light += along(ray, span, index, false, fract(offset + f32(index) * 0.618034));
     }
   }
+  light += area_scatter(ray, whole, offset);
   if (frame.sun_scatter > 0.0 && any(frame.sun > vec3f(0.0))) {
     light += along(ray, whole, 0u, true, offset);
   }

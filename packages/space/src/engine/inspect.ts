@@ -14,7 +14,8 @@ import * as Computes from "./computes.ts"
 import * as Schema from "effect/Schema"
 import * as Result from "effect/Result"
 import * as Space from "@corte/core/Space"
-import type { Group, Thing, World } from "../world.ts"
+import type { Group, RectAreaLight, Thing, World } from "../world.ts"
+import * as Area from "./area.ts"
 import {
   type AnimationSummary,
   type Count,
@@ -24,6 +25,7 @@ import {
   type MorphSummary,
   type DetailSummary,
   type PassSummary,
+  type RectangleLight,
   type AnchorSummary,
   type ShaderSummary,
   type ShapeSummary,
@@ -748,16 +750,36 @@ export const inspectWorld =
             },
           }
         : { shadowed: false }
+    // A rectangle light's sides and face, as the renderer lays them out.
+    const rectangle = (lamp: RectAreaLight): RectangleLight => {
+      const { right, top } = Area.panelOf(lamp)
+      return {
+        kind: "rectArea",
+        position: lamp.position,
+        width: lamp.width,
+        height: lamp.height,
+        facing: V.unit(V.cross(right, top)),
+        up: V.unit(top),
+        color: lamp.color,
+        intensity: lamp.intensity ?? 1,
+        scatter: lamp.scatter ?? 1,
+        shadowed: false,
+      }
+    }
     const lights: NonNullable<SpatialContents["lights"]> = [
       ...(sunless
         ? []
         : [{ kind: "sun" as const, scatter: light?.scatter ?? 1, ...report(Shadows.settings(light?.shadow, "sun")) }]),
-      ...(world.lights ?? []).map((lamp) => ({
-        kind: lamp.kind,
-        position: lamp.position,
-        scatter: lamp.scatter ?? 1,
-        ...report(Shadows.settings(lamp.shadow, lamp.kind)),
-      })),
+      ...(world.lights ?? []).map((lamp) =>
+        lamp.kind === "rectArea"
+          ? rectangle(lamp)
+          : {
+              kind: lamp.kind,
+              position: lamp.position,
+              scatter: lamp.scatter ?? 1,
+              ...report(Shadows.settings(lamp.shadow, lamp.kind)),
+            },
+      ),
       ...(importedLights ?? []).map((lamp) => ({
         kind: "imported" as const,
         position: lamp.position,

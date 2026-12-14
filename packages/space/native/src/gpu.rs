@@ -87,6 +87,8 @@ pub(crate) struct Gpu {
     pub(crate) no_captures: wgpu::TextureView,
     /// What a cloud's cards say of their own surface: no glow, and their picture's alpha covers.
     pub(crate) cloud_surface: wgpu::Buffer,
+    /// The table rectangle lights read their glossy light from (frame/area).
+    pub(crate) area_table: wgpu::Buffer,
     /// The sets of targets frames draw on, each frame on one of its own, so one frame's textures go
     /// up and another's pixels come back while the GPU draws a third.
     pub(crate) targets: Pool,
@@ -171,6 +173,8 @@ fn frame_entries(transmission: bool) -> Vec<wgpu::BindGroupLayoutEntry> {
         texture_entry(4, wgpu::TextureSampleType::Depth, wgpu::TextureViewDimension::D2Array),
         storage_entry(5, fragment),
         storage_entry(6, both),
+        storage_entry(crate::frame::area::LIGHTS_BINDING, fragment),
+        storage_entry(crate::frame::area::TABLE_BINDING, fragment),
     ];
     entries.extend(sky_lighting(sky_entries(FRAME_SKY)));
     entries.push(texture_entry(CAPTURES_BINDING, wgpu::TextureSampleType::Float { filterable: true }, wgpu::TextureViewDimension::CubeArray));
@@ -328,6 +332,7 @@ impl Gpu {
                 view_formats: &[],
             })
             .create_view(&wgpu::TextureViewDescriptor { dimension: Some(wgpu::TextureViewDimension::CubeArray), ..Default::default() });
+        let area_table = device.create_buffer_init(&wgpu::util::BufferInitDescriptor { label: Some("area table"), contents: bytemuck::cast_slice(&crate::frame::area::table()), usage: wgpu::BufferUsages::STORAGE });
         Ok(Self {
             adapter: format!("{} ({:?})", info.name, info.backend),
             device,
@@ -345,6 +350,7 @@ impl Gpu {
             no_points,
             no_captures,
             cloud_surface,
+            area_table,
             targets: Pool::new(),
         })
     }

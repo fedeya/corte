@@ -673,12 +673,19 @@ type Target =
 type LampStyle = { readonly resolution?: never; readonly bias?: never; readonly normalBias?: never }
 type Point = LampStyle & Omit<Scene3D.PointLight, "kind" | "position">
 type Spot = LampStyle & Omit<Scene3D.SpotLight, "kind" | "position" | "target">
-// A light becomes a child when all its properties are set, in either order.
-type Light<F, Missing extends keyof F = keyof F> = { key(value: string): Light<F, Missing> } & {
+// A rectangle light casts no shadow, so it takes none.
+type Rect = LampStyle & { readonly shadow?: never } & Omit<Scene3D.RectAreaLight, "kind" | "position" | "target" | "up">
+// A light becomes a child when all its properties are set, in either order; `Optional` ones it
+// takes whenever.
+type Light<F, Missing extends keyof F = keyof F, Optional = Record<never, never>> = {
+  key(value: string): Light<F, Missing, Optional>
+} & {
   readonly [K in keyof F]: (
     value: K extends "style" ? (K extends Missing ? F[K] : Partial<F[K]>) : F[K],
-  ) => Light<F, Exclude<Missing, K>>
-} & ([Missing] extends [never] ? Entry<never, "node"> : unknown)
+  ) => Light<F, Exclude<Missing, K>, Optional>
+} & { readonly [K in keyof Optional]: (value: Optional[K]) => Light<F, Missing, Optional> } & ([Missing] extends [never]
+    ? Entry<never, "node">
+    : unknown)
 
 // A position or rotation still allows a fixed or dynamic body. A fixed body
 // cannot take a velocity, and a kinematic one needs a clock-driven placement.
@@ -815,6 +822,31 @@ export interface Tags {
   readonly scene: (value: Space.Mesh | ModelFile) => Studio
   readonly pointLight: Light<{ position: Space.Vec3; style: Point }>
   readonly spotLight: Light<{ position: Space.Vec3; target: Target; style: Spot }>
+  /**
+   * A lit rectangle, as a softbox or a panel: its middle at `position`, its face toward `target`,
+   * its size and how bright it lights where it's aimed in `style` (see `Space.RectAreaLight`).
+   * `.up(direction)`, in its group's axes as its position is, turns it round its aim: its height
+   * runs as near to it as it can, `[0, 1, 0]` by default. In a group it's placed, turned and sized
+   * with the group, and stays a rectangle.
+   *
+   * ```ts
+   * import { Space } from "corte-video"
+   *
+   * export const Key = Space.view({
+   *   name: "Key",
+   *   view: (h) =>
+   *     h.rectAreaLight
+   *       .position([-2, 2.5, 2])
+   *       .target({ local: [0, 0.5, 0] })
+   *       .style({ width: 1.5, height: 1, color: "#FFF4E8" }),
+   * })
+   * ```
+   */
+  readonly rectAreaLight: Light<
+    { position: Space.Vec3; target: Target; style: Rect },
+    "position" | "target" | "style",
+    { up: Space.Vec3 }
+  >
   readonly world: { camera(value: Lens): World }
 }
 
@@ -933,6 +965,10 @@ export const levelTag = "space-level"
 
 /** The element that holds a root with its drawings beside it. It isn't a part: what it holds is. */
 export const besideTag = "space-beside"
+
+/** Lights affect every camera and contribute no geometry of their own. */
+export const isLightTag = (tag: string) =>
+  tag === "space-point" || tag === "space-spot" || tag === "space-rect-area" || tag === "space-lights"
 // What a slot was given, as nodes: a part, a list of them, or a video drawing, which paints nothing here.
 const slotNodes = (value: unknown): ReadonlyArray<View.Node<unknown, unknown>> =>
   Array.isArray(value)
@@ -1456,6 +1492,20 @@ export const vocabulary = (binding: WorldBindings): Vocabulary => {
       return this.props(value)
     }
   }
+  class RectAreaLight extends Element<"node"> {
+    position(value: Space.Vec3) {
+      return this.prop("position", value)
+    }
+    target(value: Target) {
+      return this.prop("point", value)
+    }
+    up(value: Space.Vec3) {
+      return this.prop("up", value)
+    }
+    style(value: Partial<Rect>) {
+      return this.props(value)
+    }
+  }
   class WorldRoot extends Element<"world"> {
     camera(value: Lens) {
       return this.prop("camera", lens(value))
@@ -1521,6 +1571,7 @@ export const vocabulary = (binding: WorldBindings): Vocabulary => {
     scene: View.shorthand(mesh),
     pointLight: new PointLight("space-point"),
     spotLight: new SpotLight("space-spot"),
+    rectAreaLight: new RectAreaLight("space-rect-area"),
     world: new WorldRoot("space-world"),
   } satisfies Tags
   const component = Component.withElements<Elements>({ name, tags, textParents: ["space-text"] })

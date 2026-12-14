@@ -122,16 +122,30 @@ export const frame = Command.make(
       const scattering = layout.flatMap(({ node, scattering }) =>
         scattering === undefined ? [] : [{ node, ...scattering }],
       )
+      // A rectangle light's size, the ways its face points and its height runs, and how bright it
+      // lights where it's aimed.
+      const direction = (v: ReadonlyArray<number>) => `[${v.map(round).join(", ")}]`
+      const panel = (lamp: NonNullable<(typeof layout)[number]["lights"]>[number]) =>
+        lamp.kind === "rectArea"
+          ? [
+              `${lamp.width} × ${lamp.height}`,
+              `facing ${direction(lamp.facing)}`,
+              `up ${direction(lamp.up)}`,
+              `${lamp.color} · intensity ${lamp.intensity}`,
+            ]
+          : []
       const fog = layout.flatMap(({ node, scattering }) =>
         scattering === undefined
           ? []
           : [
               `${node} · fog scatters ${scattering.strength} · forward ${scattering.forward}`,
-              ...scattering.lights.map(({ kind, position, scatter, shadowed, shadow }) =>
-                [
+              ...scattering.lights.map((lamp) => {
+                const { kind, position, scatter, shadowed, shadow } = lamp
+                return [
                   node,
                   kind,
                   ...(position === undefined ? [] : [`[${position.join(", ")}]`]),
+                  ...panel(lamp),
                   `scatter ${scatter}`,
                   scatter === 0
                     ? "kept out of the fog"
@@ -141,11 +155,13 @@ export const frame = Command.make(
                         ? "shadowed in the fog"
                         : kind === "spot" || kind === "point"
                           ? "lights the fog through things: give it shadow: true to have them block it"
-                          : kind === "sun"
-                            ? "lights the fog through things: give the light a shadow to have them block it"
-                            : "imported lights shine through objects in the fog",
-                ].join(" · "),
-              ),
+                          : kind === "rectArea"
+                            ? "lights the fog through things: a rectangle light casts no shadow"
+                            : kind === "sun"
+                              ? "lights the fog through things: give the light a shadow to have them block it"
+                              : "imported lights shine through objects in the fog",
+                ].join(" · ")
+              }),
             ],
       )
       const studio = [
@@ -155,12 +171,14 @@ export const frame = Command.make(
             ? []
             : (lights ?? [])
                 .filter(({ kind }) => kind !== "imported")
-                .map(({ kind, position, shadowed, shadow }) =>
-                  [
+                .map((lamp) => {
+                  const { kind, position, shadowed, shadow } = lamp
+                  return [
                     node,
                     kind,
                     ...(position ? [`[${position.join(", ")}]`] : []),
-                    shadowed ? "shadows on" : "shadows off",
+                    ...panel(lamp),
+                    kind === "rectArea" ? "casts no shadow" : shadowed ? "shadows on" : "shadows off",
                     ...(shadow
                       ? [
                           `resolution ${shadow.resolution}`,
@@ -168,8 +186,8 @@ export const frame = Command.make(
                           `intensity ${shadow.intensity}`,
                         ]
                       : []),
-                  ].join(" · "),
-                ),
+                  ].join(" · ")
+                }),
         ),
         ...importedCameras.map(
           ({ node, name, position, projection }) =>

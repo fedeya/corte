@@ -25,6 +25,8 @@ pub(crate) struct World {
     pub(crate) light: Light,
     pub(crate) shadow: Option<Shadow>,
     pub(crate) lights: Vec<Lamp>,
+    /// Lit rectangles, each lighting surfaces and a fog that scatters from its face.
+    pub(crate) area_lights: Vec<AreaLamp>,
     #[serde(default)]
     pub(crate) shaders: Vec<ShaderCall>,
     /// Programs run on the GPU before anything is drawn, in order: each writes columns that later
@@ -229,6 +231,25 @@ pub(crate) struct Lamp {
     pub(crate) cos_outer: f32,
     pub(crate) cos_inner: f32,
     pub(crate) shadow: Option<LampShadow>,
+    /// How much of its light a fog that scatters shows: 1 as much as the fog's own strength.
+    pub(crate) scatter: f32,
+}
+
+/// A lit rectangle: a face that sends the same light from each of its points, toward the side
+/// `right` × `top` points to.
+#[derive(Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[serde(deny_unknown_fields)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct AreaLamp {
+    /// Its middle, in the world.
+    pub(crate) center: Vec3,
+    /// Half its width, along its right edge.
+    pub(crate) right: Vec3,
+    /// Half its height, along its top edge.
+    pub(crate) top: Vec3,
+    /// The light each point of its face sends: its color times its intensity, linear.
+    pub(crate) color: Vec3,
     /// How much of its light a fog that scatters shows: 1 as much as the fog's own strength.
     pub(crate) scatter: f32,
 }

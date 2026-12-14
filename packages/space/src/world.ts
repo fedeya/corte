@@ -645,6 +645,64 @@ export const SpotLight = Schema.Struct({
 
 export type SpotLight = typeof SpotLight.Type
 
+/**
+ * A lit rectangle `width` by `height`, its middle at `position` and its face toward `target`, as a
+ * softbox, an LED panel or a window is. Each point of its face sends the same light, so the light
+ * round its target follows from its size and where it is, as light does: a big or near panel wraps
+ * a soft, wide gradient round a thing, a small or far one a harder, narrower one that falls off by
+ * the square of the distance, and a shiny thing shows it as a highlight its shape and size, sharp
+ * on a smooth one and spread on a rough one.
+ *
+ * - `intensity` is how bright it lights where it's aimed, 1 by default: a white matte card at its
+ *   `target`, facing its middle, looks as bright as its `color`, whatever its size and distance. So
+ *   making it bigger makes its light softer, not brighter there, and moving it keeps its target lit
+ *   alike; what's nearer it than its target is brighter, what's farther darker.
+ * - It shines from its front only, nothing in its way blocks it, and it isn't drawn: put a plane
+ *   there, `unlit`, to see the panel itself. It shows in a fog that scatters, as lamps do.
+ * - `up` turns it round its aim: its height runs as near to `up` as it can, `[0, 1, 0]` by default.
+ *   Aimed straight along `up`, as a top light aimed down is, its height runs along z: give it an
+ *   `up` to choose.
+ *
+ * ```ts
+ * import { Space } from "corte-video"
+ *
+ * const key: Space.RectAreaLight = {
+ *   kind: "rectArea",
+ *   position: [-2, 2.5, 2],
+ *   target: [0, 0.5, 0],
+ *   width: 1.5,
+ *   height: 1,
+ *   color: "#FFF4E8",
+ * }
+ * ```
+ *
+ * @category worlds
+ */
+export const RectAreaLight = Schema.Struct({
+  kind: Schema.Literal("rectArea"),
+  /** Where its middle is. */
+  position: Vector,
+  /** What its face points at: the origin by default. */
+  target: Schema.optionalKey(Vector),
+  /** Which way its height runs, as near as it can while it faces its target: `[0, 1, 0]` by default. */
+  up: Schema.optionalKey(Vector),
+  /** How wide it is, along its bottom edge. */
+  width: Positive,
+  /** How tall it is, toward `up`. */
+  height: Positive,
+  color: Color,
+  /** How bright it lights its target: 1 by default, a white card there as bright as its color. */
+  intensity: Schema.optionalKey(NonNegative),
+  ...scatter,
+}).check(
+  Schema.makeFilter(
+    ({ position, target = [0, 0, 0] }) =>
+      position.some((x, i) => x !== target[i]) || "Aim the rectangle light at a point other than its middle",
+  ),
+)
+
+export type RectAreaLight = typeof RectAreaLight.Type
+
 const shown = {
   /**
    * Drawn where nothing covers: on by default. Turn it off to light the world with the sky and
@@ -852,8 +910,8 @@ export const World = Schema.Struct({
    * texture limit. A thing wholly hidden behind another or outside that area hides no light.
    */
   occlusion: Schema.optionalKey(Schema.Struct({ radius: Positive, strength: Schema.optionalKey(Share) })),
-  /** Lamps besides the sun: points and spots, each its own color. */
-  lights: Schema.optionalKey(Schema.Array(Schema.Union([PointLight, SpotLight]))),
+  /** Lamps besides the sun: points, spots and lit rectangles, each its own color. */
+  lights: Schema.optionalKey(Schema.Array(Schema.Union([PointLight, SpotLight, RectAreaLight]))),
   /** What's all round the world, lighting it from everywhere: see `Space.Sky`. */
   sky: Schema.optionalKey(Sky),
   /**

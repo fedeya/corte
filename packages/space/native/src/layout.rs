@@ -290,7 +290,7 @@ laid_out! {
         horizon: Vec3,
         sun_glow: f32,
         below: Vec3,
-        _below: f32,
+        area_lights: f32,
         background: Vec3,
         background_on: f32,
         fog: Vec3,
@@ -397,6 +397,20 @@ laid_out! {
     }
 }
 
+laid_out! {
+    /// A rectangle light, as area.wgsl's `AreaLight` reads it.
+    pub(crate) struct AreaUniform {
+        center: Vec3,
+        scatter: f32,
+        right: Vec3,
+        _right: f32,
+        top: Vec3,
+        _top: f32,
+        color: Vec3,
+        _color: f32,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use wgpu::naga;
@@ -449,6 +463,11 @@ mod tests {
     #[test]
     fn a_lamp_is_laid_out_as_the_shaders_read_it() {
         same_as_shaders(LampUniform::FIELDS, size_of::<LampUniform>(), "Light");
+    }
+
+    #[test]
+    fn a_rectangle_light_is_laid_out_as_the_shaders_read_it() {
+        same_as_shaders(AreaUniform::FIELDS, size_of::<AreaUniform>(), "AreaLight");
     }
 
     #[test]

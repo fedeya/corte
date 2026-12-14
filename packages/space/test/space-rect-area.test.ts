@@ -1,0 +1,576 @@
+import { source as spaceSource } from "../src/engine/source.ts"
+import { expect, it } from "@effect/vitest"
+import { Effect, Schema } from "effect"
+import { Space, Video, VideoUI } from "corte-video"
+import { services } from "../../../tests/support.ts"
+import { spaceReady } from "../../../tests/space-support.ts"
+import { PrepareId } from "../../core/src/pixels/sources.ts"
+import { fromLinear } from "../../runtime/src/color.ts"
+import * as Inspect from "../../core/src/layout/inspect.ts"
+import * as Metrics from "../../core/src/text/metrics.ts"
+
+// Rectangle lights, drawn and measured against the light a rectangle sends, added up point by point
+// over its face: a white card under a panel, seen square on, each pixel's color the radiance its
+// point sends the eye.
+
+type Vec = readonly [number, number, number]
+const add = (a: Vec, b: Vec): Vec => [a[0] + b[0], a[1] + b[1], a[2] + b[2]]
+const sub = (a: Vec, b: Vec): Vec => [a[0] - b[0], a[1] - b[1], a[2] - b[2]]
+const times = (a: Vec, k: number): Vec => [a[0] * k, a[1] * k, a[2] * k]
+const dot = (a: Vec, b: Vec) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2]
+const cross = (a: Vec, b: Vec): Vec => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]]
+const unit = (a: Vec) => times(a, 1 / Math.hypot(...a))
+
+/** A finish as scene.wgsl shades it: matte, or glossy at `roughness` with `f0` straight on. */
+type Finish = { readonly albedo: number } & (
+  | { readonly roughness?: never }
+  | { readonly roughness: number; readonly f0: number }
+)
+
+/** Space's glossy reflection times the cosine toward the light, as scene.wgsl's GGX has it. */
+const glossy = (roughness: number, f0: number, n: Vec, v: Vec, l: Vec) => {
+  const nl = dot(n, l)
+  const nv = Math.max(dot(n, v), 1e-4)
+  if (nl <= 0) return 0
+  const h = unit(add(v, l))
+  const nh = Math.max(dot(n, h), 0)
+  const alpha = Math.max(roughness * roughness, 0.002)
+  const a2 = alpha * alpha
+  const d = nh * nh * (a2 - 1) + 1
+  const k = ((roughness + 1) * (roughness + 1)) / 8
+  const g = (nv / (nv * (1 - k) + k)) * (nl / (nl * (1 - k) + k))
+  const fresnel = f0 + (1 - f0) * Math.pow(1 - Math.min(Math.max(dot(h, v), 0), 1), 5)
+  return ((a2 / (Math.PI * d * d)) * g * fresnel) / (4 * nv)
+}
+
+/** A panel as the renderer sends it: its middle, half sides, and the radiance of its face. */
+interface Panel {
+  readonly center: Vec
+  readonly right: Vec
+  readonly top: Vec
+  readonly radiance: number
+}
+
+// Its middle and half sides, its face toward its target.
+const sidesOf = (light: Space.RectAreaLight) => {
+  const z = unit(sub(light.target ?? [0, 0, 0], light.position))
+  const x = unit(cross(light.up ?? [0, 1, 0], z))
+  return { center: light.position, right: times(x, light.width / 2), top: times(cross(z, x), light.height / 2) }
+}
+
+/** The share of all round a white card at the light's target, facing its middle, gets from its face. */
+const covered = (light: Space.RectAreaLight) => {
+  const target = light.target ?? [0, 0, 0]
+  const facing = unit(sub(light.position, target))
+  return reference({ ...sidesOf(light), radiance: 1 }, target, facing, facing, { albedo: 1 }, 400)
+}
+
+/** The panel as the renderer sends it: `intensity` is how bright it lights its target. */
+const panelOf = (light: Space.RectAreaLight): Panel => ({
+  ...sidesOf(light),
+  radiance: (light.intensity ?? 1) / covered(light),
+})
+
+/** The radiance a point `p` facing `n` sends toward `v`, summed over `steps`² points of the panel. */
+const reference = (panel: Panel, p: Vec, n: Vec, v: Vec, finish: Finish, steps = 400) => {
+  const face = unit(cross(panel.right, panel.top))
+  const area = 4 * Math.hypot(...cross(panel.right, panel.top))
+  if (dot(sub(p, panel.center), face) <= 0) return 0
+  let sum = 0
+  for (let i = 0; i < steps; i++) {
+    for (let j = 0; j < steps; j++) {
+      const s = add(
+        panel.center,
+        add(times(panel.right, (2 * (i + 0.5)) / steps - 1), times(panel.top, (2 * (j + 0.5)) / steps - 1)),
+      )
+      const w = sub(s, p)
+      const r2 = dot(w, w)
+      const l = times(w, 1 / Math.sqrt(r2))
+      const emitted = -dot(l, face)
+      const received = dot(n, l)
+      if (emitted <= 0 || received <= 0) continue
+      const solid = (emitted * area) / (steps * steps * r2)
+      const matte = (finish.albedo / Math.PI) * received
+      const shine = finish.roughness === undefined ? 0 : glossy(finish.roughness, finish.f0, n, v, l)
+      sum += (matte + shine) * solid
+    }
+  }
+  return panel.radiance * sum
+}
+
+const World = spaceSource("Rectangle lights", { meshes: { card: Space.plane({ width: 8, height: 8 }) }, textures: {} })
+const SIDE = 40
+const camera: Space.Camera = { position: [0, 0, 5], projection: { kind: "orthographic", height: 4 } }
+// The point of the card a pixel shows, and the 8-bit level its radiance shows as.
+const pointAt = (x: number, y: number): Vec => [((x + 0.5) / SIDE) * 4 - 2, 2 - ((y + 0.5) / SIDE) * 4, 0]
+const level = (radiance: number) => Math.round(255 * fromLinear(Math.min(Math.max(radiance, 0), 1)))
+
+// No sun and a black sky, so shiny things reflect nothing but the panels.
+const dark: Space.Light = { direction: [0, 1, 0], color: "#000000", ambient: 0, sky: "#000000" }
+
+const drawn = (world: Omit<Space.World, "camera">) =>
+  Effect.gen(function* () {
+    const canvas = { width: SIDE, height: SIDE, rgba: new Uint8Array(SIDE * SIDE * 4) }
+    yield* (yield* World[PrepareId]).fill(canvas, { camera, light: dark, ...world })
+    return { rgba: canvas.rgba, red: (x: number, y: number) => canvas.rgba[(y * SIDE + x) * 4] ?? 0 }
+  })
+
+const card = (material: Space.Material | undefined, color = "#FFFFFF"): Space.Thing => ({
+  mesh: "card",
+  color,
+  ...(material === undefined ? {} : { material }),
+})
+
+// Each pixel of a grid across the card against the reference, within `tolerance` 8-bit levels where
+// the reference shows between `low` and `high`; and how many pixels were compared.
+const compare = (
+  red: (x: number, y: number) => number,
+  light: Space.RectAreaLight,
+  finish: Finish,
+  tolerance: number,
+  step = 6,
+) => {
+  const panel = panelOf(light)
+  let compared = 0
+  for (let y = 2; y < SIDE; y += step) {
+    for (let x = 2; x < SIDE; x += step) {
+      const expected = reference(panel, pointAt(x, y), [0, 0, 1], [0, 0, 1], finish, 160)
+      if (expected < 0.01 || expected > 0.95) continue
+      expect(Math.abs(red(x, y) - level(expected)), `pixel ${x}, ${y}: ${expected}`).toBeLessThanOrEqual(tolerance)
+      compared++
+    }
+  }
+  return compared
+}
+
+// A panel by how bright its face is, `radiance`, given as the `intensity` that makes it so.
+const panel = ({ radiance = 1, ...fields }: Partial<Space.RectAreaLight> & { readonly radiance?: number }) => {
+  const light: Space.RectAreaLight = {
+    kind: "rectArea",
+    position: [0, 0, 1],
+    target: [0, 0, 0],
+    width: 1,
+    height: 1,
+    color: "#FFFFFF",
+    ...fields,
+  }
+  return { ...light, intensity: radiance * covered(light) }
+}
+
+it.effect.skipIf(!spaceReady)(
+  "lights a white card at its target as bright as its intensity, whatever its size or distance",
+  () =>
+    Effect.gen(function* () {
+      for (const [side, distance] of [
+        [0.5, 1],
+        [2, 1],
+        [1, 3],
+        [3, 0.5],
+      ] as const) {
+        const light: Space.RectAreaLight = {
+          kind: "rectArea",
+          position: [0, 0, distance],
+          width: side,
+          height: side,
+          color: "#FFFFFF",
+          intensity: 0.5,
+        }
+        const { red } = yield* drawn({ lights: [light], things: [card(undefined)] })
+        // The two pixels either side of the target, each a twentieth of a unit off it.
+        for (const x of [19, 20]) {
+          expect(Math.abs(red(x, 20) - level(0.5)), `${side} at ${distance}`).toBeLessThanOrEqual(2)
+        }
+      }
+    }).pipe(Effect.provide(services)),
+)
+
+it.effect.skipIf(!spaceReady)("lights a matte card as the light of every point of its face adds up", () =>
+  Effect.gen(function* () {
+    const dark = yield* drawn({ things: [card(undefined)] })
+    expect(dark.red(20, 20)).toBe(0)
+    // Near and far, small and big, square on and tilted, each against the sum over its face.
+    const cases = [
+      panel({ radiance: 2 }),
+      panel({ position: [0, 0, 2.5], width: 2, height: 2, radiance: 4 }),
+      panel({ position: [-1, 0.5, 0.6], target: [0.5, 0, 0], width: 1.6, height: 0.4, radiance: 3 }),
+      panel({ position: [0.5, -0.5, 1.5], target: [0, 0, 0], up: [1, 0, 0], width: 2, height: 0.3, radiance: 6 }),
+    ]
+    for (const light of cases) {
+      const { red } = yield* drawn({ lights: [light], things: [card(undefined)] })
+      expect(compare(red, light, { albedo: 1 }, 2)).toBeGreaterThan(20)
+    }
+  }).pipe(Effect.provide(services)),
+)
+
+it.effect.skipIf(!spaceReady)("shines in glossy things by their roughness, as the reference's GGX does", () =>
+  Effect.gen(function* () {
+    // A white metal reflects with its own color, all of it: nothing matte to hide the highlight.
+    for (const roughness of [0.15, 0.4, 0.8]) {
+      const light = panel({ position: [0.4, 0.2, 1.2], width: 1.2, height: 0.6, radiance: 0.6 })
+      const { red } = yield* drawn({ lights: [light], things: [card({ roughness, metalness: 1 })] })
+      expect(compare(red, light, { albedo: 0, roughness, f0: 1 }, 4, 2), `roughness ${roughness}`).toBeGreaterThan(20)
+    }
+    // A black dielectric shows only its Fresnel glint: 4% square on, more toward the edge.
+    const light = panel({ position: [0, 0, 0.8], width: 2, height: 2, radiance: 12 })
+    const { red } = yield* drawn({ lights: [light], things: [card({ roughness: 0.3 }, "#000000")] })
+    expect(compare(red, light, { albedo: 0, roughness: 0.3, f0: 0.04 }, 4, 3)).toBeGreaterThan(20)
+  }).pipe(Effect.provide(services)),
+)
+
+it.effect.skipIf(!spaceReady)(
+  "keeps a glossy highlight seen at a slant near the reference: close at 30°, looser at 60°",
+  () =>
+    Effect.gen(function* () {
+      // An orthographic camera tilted `degrees` from the card's normal, toward -y, and the panel where
+      // the card's middle mirrors it.
+      for (const [degrees, mean, worst] of [
+        [30, 1, 2],
+        [60, 4, 10],
+      ] as const) {
+        const turn = (degrees * Math.PI) / 180
+        const eye: Vec = [0, -5 * Math.sin(turn), 5 * Math.cos(turn)]
+        const forward = unit(sub([0, 0, 0], eye))
+        const right = unit(cross(forward, [0, 1, 0]))
+        const up = cross(right, forward)
+        const at = (x: number, y: number): Vec => {
+          const start = add(eye, add(times(right, ((x + 0.5) / SIDE) * 4 - 2), times(up, 2 - ((y + 0.5) / SIDE) * 4)))
+          return add(start, times(forward, -start[2] / forward[2]))
+        }
+        for (const roughness of [0.1, 0.3, 0.6]) {
+          const light = panel({
+            position: [0, 1.4 * Math.sin(turn), 1.4 * Math.cos(turn)],
+            width: 1,
+            height: 0.5,
+            radiance: 0.5,
+          })
+          const canvas = { width: SIDE, height: SIDE, rgba: new Uint8Array(SIDE * SIDE * 4) }
+          yield* (yield* World[PrepareId]).fill(canvas, {
+            camera: { position: eye, target: [0, 0, 0], projection: { kind: "orthographic", height: 4 } },
+            light: dark,
+            lights: [light],
+            things: [card({ roughness, metalness: 1 })],
+          })
+          const differences: Array<number> = []
+          for (let y = 1; y < SIDE; y += 2) {
+            for (let x = 1; x < SIDE; x += 2) {
+              const expected = reference(
+                panelOf(light),
+                at(x, y),
+                [0, 0, 1],
+                times(forward, -1),
+                { albedo: 0, roughness, f0: 1 },
+                160,
+              )
+              if (expected < 0.02 || expected > 0.95) continue
+              differences.push(Math.abs((canvas.rgba[(y * SIDE + x) * 4] ?? 0) - level(expected)))
+            }
+          }
+          const label = `${degrees}°, roughness ${roughness}`
+          expect(differences.length, label).toBeGreaterThan(10)
+          expect(differences.reduce((sum, d) => sum + d, 0) / differences.length, label).toBeLessThanOrEqual(mean)
+          expect(Math.max(...differences), label).toBeLessThanOrEqual(worst)
+        }
+      }
+    }).pipe(Effect.provide(services)),
+)
+
+it.effect.skipIf(!spaceReady)("lights more when nearer or bigger, less when turned away, none from behind", () =>
+  Effect.gen(function* () {
+    const at = (light: Space.RectAreaLight) =>
+      drawn({ lights: [light], things: [card(undefined)] }).pipe(Effect.map(({ red }) => red(20, 20)))
+    const near = yield* at(panel({ position: [0, 0, 1], radiance: 2 }))
+    const far = yield* at(panel({ position: [0, 0, 2], radiance: 2 }))
+    const big = yield* at(panel({ position: [0, 0, 2], width: 2, height: 2, radiance: 2 }))
+    const tilted = yield* at(panel({ position: [0, 0, 2], target: [0, 3, 0], radiance: 2 }))
+    expect(near).toBeGreaterThan(far)
+    expect(big).toBeGreaterThan(far)
+    expect(tilted).toBeLessThan(far)
+    // Facing away, the card is behind its face.
+    expect(yield* at(panel({ position: [0, 0, 1], target: [0, 0, 2], radiance: 50 }))).toBe(0)
+    // A long panel lights farther along its length than across it.
+    const strip = (up: Vec) =>
+      drawn({
+        lights: [panel({ position: [0, 0, 0.5], width: 0.2, height: 3, up, radiance: 3 })],
+        things: [card(undefined)],
+      })
+    const upright = yield* strip([0, 1, 0])
+    const lying = yield* strip([1, 0, 0])
+    expect(upright.red(20, 6)).toBeGreaterThan(upright.red(6, 20))
+    expect(lying.red(6, 20)).toBeGreaterThan(lying.red(20, 6))
+  }).pipe(Effect.provide(services)),
+)
+
+it.effect.skipIf(!spaceReady)("shapes a smooth surface's highlight as the panel and widens it with roughness", () =>
+  Effect.gen(function* () {
+    const across = (roughness: number, up: Vec) =>
+      Effect.gen(function* () {
+        const light = panel({ position: [0, 0, 1], width: 0.3, height: 1.6, up, radiance: 1 })
+        const { red } = yield* drawn({ lights: [light], things: [card({ roughness, metalness: 1 })] })
+        // How many pixels of the middle row and column are lit.
+        const row = Array.from({ length: SIDE }, (_, x) => red(x, 20)).filter((value) => value > 40).length
+        const column = Array.from({ length: SIDE }, (_, y) => red(20, y)).filter((value) => value > 40).length
+        return { row, column }
+      })
+    const upright = yield* across(0.05, [0, 1, 0])
+    expect(upright.column).toBeGreaterThan(2 * upright.row)
+    const lying = yield* across(0.05, [1, 0, 0])
+    expect(lying.row).toBeGreaterThan(2 * lying.column)
+    const rough = yield* across(0.5, [0, 1, 0])
+    expect(rough.row).toBeGreaterThan(upright.row)
+  }).pipe(Effect.provide(services)),
+)
+
+// How many pixels show a color, not a grey: their channels more than 12 levels apart.
+const colorful = (rgba: Uint8Array) => {
+  let parted = 0
+  for (let i = 0; i < rgba.length; i += 4) {
+    const [r = 0, g = 0, b = 0] = [rgba[i], rgba[i + 1], rgba[i + 2]]
+    if (Math.max(r, g, b) - Math.min(r, g, b) > 12) parted++
+  }
+  return parted
+}
+
+it.effect.skipIf(!spaceReady)("shapes its light by a material's layers, as a lamp's", () =>
+  Effect.gen(function* () {
+    const light = panel({ position: [0, 0, 1], width: 0.5, height: 0.5, radiance: 1 })
+    const look = (material: Space.Material) => drawn({ lights: [light], things: [card(material)] })
+    const total = (rgba: Uint8Array, channel: number) => {
+      let sum = 0
+      for (let i = channel; i < rgba.length; i += 4) sum += rgba[i] ?? 0
+      return sum
+    }
+    const metal = { roughness: 0.2, metalness: 1 }
+    const plain = yield* look(metal)
+    // Layers at nothing are the plain material.
+    const none = yield* look({
+      ...metal,
+      anisotropy: { strength: 0 },
+      iridescence: { strength: 0 },
+      sheen: { strength: 0 },
+    })
+    expect(none.rgba).toEqual(plain.rgba)
+    // A sheen's fibres send light of their own, on top of what the metal reflects.
+    const sheen = yield* look({ ...metal, sheen: {} })
+    expect(total(sheen.rgba, 0)).toBeGreaterThan(total(plain.rgba, 0) * 1.02)
+    // A film colors a black glaze's highlight: its channels part. (Over a white mirror it can't:
+    // the mirror sends back all the film lets through.)
+    const glaze = (material: Space.Material) =>
+      drawn({ lights: [light], things: [card({ roughness: 0.2, ...material }, "#000000")] })
+    expect(colorful((yield* glaze({})).rgba)).toBe(0)
+    const film = yield* glaze({ iridescence: { thickness: 380, ior: 1.33 } })
+    expect(colorful(film.rgba)).toBeGreaterThan(20)
+    // Stretched highlights run along the card's tangent, its texture's u, even seen square on.
+    const spread = (red: (x: number, y: number) => number) => ({
+      row: Array.from({ length: SIDE }, (_, x) => red(x, SIDE / 2)).filter((value) => value > 40).length,
+      column: Array.from({ length: SIDE }, (_, y) => red(SIDE / 2, y)).filter((value) => value > 40).length,
+    })
+    const round = spread(plain.red)
+    expect(Math.abs(round.row - round.column)).toBeLessThanOrEqual(2)
+    const along = spread((yield* look({ ...metal, anisotropy: { strength: 0.9 } })).red)
+    expect(along.row).toBeGreaterThan(along.column * 1.5)
+    const turned = spread((yield* look({ ...metal, anisotropy: { strength: 0.9, rotation: 90 } })).red)
+    expect(turned.column).toBeGreaterThan(turned.row * 1.5)
+  }).pipe(Effect.provide(services)),
+)
+
+it.effect.skipIf(!spaceReady)("draws the same pixels each time, and none of its own when dark", () =>
+  Effect.gen(function* () {
+    const world = {
+      lights: [panel({ radiance: 3 }), panel({ position: [1, 1, 1], target: [1, 1, 0], radiance: 2 })],
+      things: [card({ roughness: 0.3 })],
+    }
+    const first = yield* drawn(world)
+    const second = yield* drawn(world)
+    expect(Buffer.from(second.rgba).equals(Buffer.from(first.rgba))).toBe(true)
+    // A panel with no light changes nothing: the world draws as without it.
+    const lit = { light: { direction: [0, 0, 1], ambient: 0.2 }, things: [card({ roughness: 0.3 })] } as const
+    const without = yield* drawn(lit)
+    const off = yield* drawn({ ...lit, lights: [panel({ radiance: 0 })] })
+    expect(Buffer.from(off.rgba).equals(Buffer.from(without.rgba))).toBe(true)
+  }).pipe(Effect.provide(services)),
+)
+
+it.effect.skipIf(!spaceReady)("shows in a fog that scatters in front of its face, and not behind it", () =>
+  Effect.gen(function* () {
+    const fog = { color: "#000000", near: 0, far: 40, scatter: { strength: 1 } } as const
+    const lamp = (target: Vec) => panel({ position: [0, 0, 2], target, width: 2, height: 2, radiance: 4 })
+    const ahead = yield* drawn({ fog, lights: [lamp([0, 0, 0])], things: [] })
+    const away = yield* drawn({ fog, lights: [lamp([0, 0, 4])], things: [] })
+    // The camera looks down -z through the panel: ahead, the air between the panel and the camera
+    // is behind its face; the air past it, toward the card, is lit.
+    expect(ahead.red(20, 20)).toBeGreaterThan(0)
+    expect(away.red(20, 20)).toBeGreaterThan(0)
+    const kept = yield* drawn({ fog, lights: [{ ...lamp([0, 0, 0]), scatter: 0 }], things: [] })
+    expect(kept.red(20, 20)).toBe(0)
+  }).pipe(Effect.provide(services)),
+)
+
+const viewport = { width: SIDE, height: SIDE }
+
+it.effect("places, turns and sizes a rectangle light with its group, and tells what it is", () =>
+  Effect.gen(function* () {
+    const h = Space.tags
+    const Room = Video.view({
+      name: "Room",
+      view: (v) =>
+        v.space(
+          h.world
+            .camera(camera)
+            .environment({ light: false })
+            .children(
+              h.group
+                .position([0, 0, 1])
+                .rotation([0, 0, 90])
+                .scale(2)
+                .children(
+                  h.rectAreaLight
+                    .position([0, 0, 0.5])
+                    .target({ local: [0, 0, 0] })
+                    .up([0, 1, 0])
+                    .style({ width: 0.5, height: 0.25, color: "#FFFFFF", intensity: 3 }),
+                ),
+              h.plane,
+            ),
+        ),
+    })
+    const { scene } = yield* VideoUI.prerender(Room, {}, viewport)
+    const screen = scene.root.children[0]
+    if (screen?._tag !== "Pixels") return yield* Effect.die("Expected a world")
+    const world = yield* Schema.decodeUnknownEffect(Space.World)(screen.params)
+    const [lamp] = world.lights ?? []
+    if (lamp?.kind !== "rectArea") return yield* Effect.die("Expected a rectangle light")
+    const round = (values: ReadonlyArray<number> | undefined) => values?.map((x) => Math.round(x * 1e6) / 1e6 + 0)
+    expect(round(lamp.position)).toEqual([0, 0, 2])
+    expect(round(lamp.target)).toEqual([0, 0, 1])
+    // A quarter turn round z takes its height's way, +y, to -x; the group doubles its sides.
+    expect(round(lamp.up)).toEqual([-1, 0, 0])
+    expect(round([lamp.width, lamp.height])).toEqual([1, 0.5])
+    const view = Inspect.layout(scene, Metrics.empty(), new Map()).find((n) => n.kind === "Pixels")
+    const [listed] = view?.lights ?? []
+    if (listed?.kind !== "rectArea") return yield* Effect.die("Expected a rectangle light listed")
+    expect({ ...listed, facing: round(listed.facing), up: round(listed.up) }).toEqual({
+      kind: "rectArea",
+      position: lamp.position,
+      width: lamp.width,
+      height: lamp.height,
+      facing: [0, 0, -1],
+      up: [-1, 0, 0],
+      color: "#FFFFFF",
+      intensity: 3,
+      scatter: 1,
+      shadowed: false,
+    })
+  }).pipe(Effect.provide(services)),
+)
+
+it.effect("turns a ceiling panel with its group even when its up and aim are parallel", () =>
+  Effect.gen(function* () {
+    const h = Space.tags
+    const style = { width: 3, height: 1, color: "#FFFFFF" } as const
+    const panel = h.rectAreaLight.position([0, 2, 0])
+    const Room = Video.view({
+      name: "Ceiling",
+      view: (v) =>
+        v.space(
+          h.world
+            .camera(camera)
+            .environment({ light: false })
+            .children(
+              h.group
+                .rotation([0, 90, 0])
+                .scale([2, 1, 3])
+                .children(
+                  panel.target({ local: [0, 0, 0] }).style(style),
+                  panel
+                    .target({ world: [0, 0, 0] })
+                    .up([0, -1, 0])
+                    .style(style),
+                ),
+              h.plane,
+            ),
+        ),
+    })
+    const { scene } = yield* VideoUI.prerender(Room, {}, viewport)
+    const view = Inspect.layout(scene, Metrics.empty(), new Map()).find((n) => n.kind === "Pixels")
+    expect(view?.lights).toHaveLength(2)
+    for (const light of view?.lights ?? []) {
+      if (light.kind !== "rectArea") return yield* Effect.die("Expected a rectangle light")
+      expect(light.up[0]).toBeCloseTo(1, 10)
+      expect(light.width).toBeCloseTo(6, 10)
+      expect(light.height).toBeCloseTo(3, 10)
+    }
+  }).pipe(Effect.provide(services)),
+)
+
+it.effect("refuses a shadow, a size of nothing and a panel aimed at its own middle, saying what to change", () =>
+  Effect.gen(function* () {
+    const h = Space.tags
+    const style = { width: 1, height: 1, color: "#FFFFFF" } as const
+    const sample = h.rectAreaLight
+      .position([0, 1, 0])
+      .target({ local: [0, 0, 0] })
+      .style(style)
+    const failure = (light: typeof sample) =>
+      Effect.flip(
+        VideoUI.prerender(
+          Video.view({ name: "Bad", view: (v) => v.space(h.world.camera(camera).children(light)) }),
+          {},
+          viewport,
+        ),
+      ).pipe(Effect.map(String))
+    // The types refuse a shadow, and so does the light when code without them gives it one.
+    const aimed = h.rectAreaLight.position([0, 1, 0]).target({ local: [0, 0, 0] })
+    // @ts-expect-error A rectangle light casts no shadow.
+    const shadowed = aimed.style({ ...style, shadow: true })
+    expect(yield* failure(shadowed)).toMatch(/casts no shadow/)
+    expect(
+      yield* failure(
+        h.rectAreaLight
+          .position([0, 1, 0])
+          .target({ local: [0, 0, 0] })
+          .style({ ...style, width: 0 }),
+      ),
+    ).toMatch(/width/)
+    expect(
+      yield* failure(
+        h.rectAreaLight
+          .position([0, 1, 0])
+          .target({ local: [0, 1, 0] })
+          .style(style),
+      ),
+    ).toMatch(/other than its middle/)
+  }).pipe(Effect.provide(services)),
+)
+
+it("takes its place, aim and style before it's a light, and no shadow settings", () => {
+  const tag = Space.tags.rectAreaLight
+  const style = { width: 1, height: 1, color: "#FFFFFF" } as const
+  Space.view({
+    name: "Typed",
+    view: (h) =>
+      h.group.children(
+        h.rectAreaLight
+          .position([0, 1, 0])
+          .target({ world: [0, 0, 0] })
+          .up([0, 0, -1])
+          .style(style),
+        // Later styles add to what's set.
+        h.rectAreaLight
+          .position([0, 1, 0])
+          .target({ local: [0, 0, 0] })
+          .style(style)
+          .style({ intensity: 4 }),
+      ),
+  })
+  // @ts-expect-error Without a target it isn't a light yet.
+  Space.view({ name: "Unaimed", view: (h) => h.group.children(h.rectAreaLight.position([0, 1, 0]).style(style)) })
+  // @ts-expect-error A rectangle light casts no shadow.
+  tag.style({ ...style, shadow: true })
+  const aimed = tag.position([0, 1, 0]).target({ local: [0, 0, 0] })
+  // @ts-expect-error Its size is part of its first style.
+  aimed.style({ color: "#FFFFFF" })
+  // @ts-expect-error A target is one point, in the group's axes or the world's.
+  tag.target({ local: [0, 0, 0], world: [0, 0, 0] })
+  // @ts-expect-error Shadow settings belong to lights that cast them.
+  tag.style({ ...style, resolution: 512 })
+})

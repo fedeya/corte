@@ -149,7 +149,7 @@ it.effect("edits a configured lamp immutably and reports shadows in clear air", 
       shadow: { resolution: 256, softness: 0.1, intensity: 0.5 },
       position: [1, 1, 0],
     })
-    expect(world.lights?.[1]?.shadow).toBeUndefined()
+    expect(world.lights?.[1]).not.toHaveProperty("shadow")
     const view = Inspect.layout(scene, Metrics.empty(), new Map()).find((n) => n.kind === "Pixels")
     expect(view?.scattering).toBeUndefined()
     expect(view?.lights?.[0]?.shadow).toEqual({

@@ -1,4 +1,5 @@
 import * as M from "../engine/math.ts"
+import * as V from "@corte/runtime/Vector"
 import * as Groups from "../engine/groups.ts"
 import * as Arr from "effect/Array"
 import * as Effect from "effect/Effect"
@@ -27,7 +28,7 @@ import type { CaptureShot } from "../engine/points.ts"
 import { LAMP_BYTES } from "../internal/generated/space-native.ts"
 import { inspectWorld } from "../engine/inspect.ts"
 import { texturesTag } from "../drawings.ts"
-import { besideTag, levelTag, solidTag } from "../vocabulary.ts"
+import { besideTag, isLightTag, levelTag, solidTag } from "../vocabulary.ts"
 import * as Detail from "../engine/detail.ts"
 import { solidPart } from "./solids.ts"
 import { captureCopies, captureShader, meshWithMaterials } from "./materials.ts"
@@ -67,6 +68,9 @@ const decodeMesh = Schema.decodeUnknownEffect(Space.Thing)
 const decodePoint = Schema.decodeUnknownEffect(Space.PointLight)
 const decodeSpot = Schema.decodeUnknownEffect(Space.SpotLight)
 const decodeAim = Schema.decodeUnknownEffect(Aim)
+// Its own fields, checked whole once it's placed: before, its target is still an `Aim`.
+const decodeRect = Schema.decodeUnknownEffect(Schema.Struct(Space.RectAreaLight.fields))
+const decodeUp = Schema.decodeUnknownEffect(Schema.UndefinedOr(Space.PointLight.fields.position))
 const decodeWorld = Schema.decodeUnknownEffect(Space.World)
 const decodeExposures = Schema.decodeUnknownEffect(Space.Exposures)
 
@@ -123,6 +127,10 @@ const spatialParts = Effect.fnUntraced(function* (
         "Prepare h.rigidBody with Physics.simulate({ scene, length }) in the timeline, then draw Physics.at(simulation, time)",
         here,
       )
+    }
+    if (isLightTag(node.tag)) {
+      if (state.level === true) return yield* treeError(inLevel, here)
+      if (placements.some((group) => group.copies !== undefined)) return yield* treeError(copiedLamp, here)
     }
     const surface = node.tag === "space-text" || node.tag === "space-mesh"
     if (
@@ -244,8 +252,6 @@ const spatialParts = Effect.fnUntraced(function* (
         break
       }
       case "space-lights": {
-        if (placements.some((group) => group.copies !== undefined)) return yield* treeError(copiedLamp, here)
-        if (state.level === true) return yield* treeError(inLevel, here)
         const model = Predicate.isObject(props["model"]) ? props["model"] : {}
         importedLights.push({
           ...(yield* refs.selectedModel(model, here)),
@@ -256,7 +262,6 @@ const spatialParts = Effect.fnUntraced(function* (
       }
       case "space-point":
       case "space-spot": {
-        if (state.level === true) return yield* treeError(inLevel, here)
         if ("resolution" in props || "bias" in props || "normalBias" in props) {
           return yield* treeError("Put shadow settings inside .style({ shadow: settings })", here)
         }
@@ -265,7 +270,6 @@ const spatialParts = Effect.fnUntraced(function* (
             ? yield* decodePoint({ ...props, kind: "point" }).pipe(Effect.mapError(invalid))
             : yield* decodeSpot({ ...props, kind: "spot" }).pipe(Effect.mapError(invalid))
         const aim = lamp.kind === "spot" ? yield* decodeAim(props["point"]).pipe(Effect.mapError(invalid)) : undefined
-        if (placements.some((group) => group.copies !== undefined)) return yield* treeError(copiedLamp, here)
         // Check the product before expanding even the first lamp of a nested batch.
         const count = placements.reduce((n, group) => n * Groups.visibleCopies(group), 1)
         if (count === 0) break
@@ -291,6 +295,66 @@ const spatialParts = Effect.fnUntraced(function* (
         })
         if (coincident) {
           return yield* treeError("Aim the spot light at a point other than its position", here)
+        }
+        break
+      }
+      case "space-rect-area": {
+        if (["shadow", "resolution", "bias", "normalBias"].some((key) => key in props)) {
+          return yield* treeError(
+            "h.rectAreaLight casts no shadow: nothing blocks its light. For a shadow, light the scene with a spot or point light with shadow too",
+            here,
+          )
+        }
+        const lamp = yield* decodeRect({ ...props, kind: "rectArea" }).pipe(Effect.mapError(invalid))
+        const aim = yield* decodeAim(props["point"]).pipe(Effect.mapError(invalid))
+        const given = yield* decodeUp(props["up"]).pipe(Effect.mapError(invalid))
+        const count = placements.reduce((n, group) => n * Groups.visibleCopies(group), 1)
+        if (count === 0) break
+        if (count + lights.length > (128 * 1024 * 1024) / LAMP_BYTES) {
+          return yield* treeError("The lights exceed the GPU buffer. Reduce the number of lamp placements", here)
+        }
+        let coincident = false
+        Groups.eachLamp(placements, (matrix, paint) => {
+          const position = M.point(matrix, lamp.position)
+          const target = aim.world ?? M.point(matrix, aim.local)
+          if (position.every((x, i) => x === target[i])) {
+            coincident = true
+            return
+          }
+          // Resolve the top in the group's axes first. Even when up and aim coincide, the
+          // fallback direction turns with the group. A stretch can skew it, so square it again.
+          const forward = V.subtract(target, position)
+          const undo = M.inverse(matrix)
+          const local = aim.local === undefined ? M.direction(undo, forward) : V.subtract(aim.local, lamp.position)
+          const [, localTop] = M.facing(local, given ?? [0, 1, 0])
+          const [right, top] = M.facing(forward, M.direction(matrix, localTop))
+          // A group sized the same every way sizes it by that much; one stretched sizes each side
+          // by how much the group stretches along it.
+          const [sx, sy, sz] = M.axisScales(matrix).map(Math.abs)
+          const even =
+            sx !== undefined &&
+            sy !== undefined &&
+            sz !== undefined &&
+            Math.abs(sx - sy) <= 1e-12 * sx &&
+            Math.abs(sx - sz) <= 1e-12 * sx
+          const along = (side: V.Vec) => (even ? (sx ?? 1) : 1 / Math.hypot(...M.direction(undo, side)))
+          const width = lamp.width * along(right)
+          const height = lamp.height * along(top)
+          // A group flattened to nothing has no panel left to shine.
+          if (!(width > 0 && height > 0 && Number.isFinite(width) && Number.isFinite(height))) return
+          lights.push({
+            ...lamp,
+            position,
+            target,
+            up: top,
+            width,
+            height,
+            color: Groups.lampColor(lamp.color, paint.tint),
+            ...(paint.opacity === 1 ? {} : { intensity: (lamp.intensity ?? 1) * paint.opacity }),
+          })
+        })
+        if (coincident) {
+          return yield* treeError("Aim the rectangle light at a point other than its middle", here)
         }
         break
       }

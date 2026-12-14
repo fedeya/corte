@@ -5,6 +5,7 @@ import { bindingOf, pieceOf, materialOver, runsOf, finishOf, packedGrid, type Ru
 import * as Layers from "./layers.ts"
 import * as Facing from "./facing.ts"
 import * as Groups from "./groups.ts"
+import * as Area from "./area.ts"
 import * as Detail from "./detail.ts"
 import * as V from "@corte/runtime/Vector"
 import * as Pass from "./pass.ts"
@@ -37,7 +38,7 @@ import {
   InvalidSurfacesError,
   SpaceError,
 } from "@corte/core/Space"
-import type { Group, Reflections, Thing, World, Shot } from "../world.ts"
+import type { Group, PointLight, Reflections, SpotLight, Thing, World, Shot } from "../world.ts"
 import {
   Finish,
   INSTANCE_FLOATS,
@@ -1471,7 +1472,27 @@ const frameOf = (
     }
   }
   // Each shadowed lamp supplies one or six views. The renderer packs them at the requested resolution.
-  const lights = (world.lights ?? []).map((lamp): WorldSettings["lights"][number] => {
+  // Rectangle lights go to the shaders by their middle and two half sides, their face toward the
+  // side right × top points to: what `facing` makes, aimed at the target.
+  const areaLights: Array<WorldSettings["areaLights"][number]> = []
+  const lamps: Array<PointLight | SpotLight> = []
+  for (const lamp of world.lights ?? []) {
+    if (lamp.kind !== "rectArea") {
+      lamps.push(lamp)
+      continue
+    }
+    const panel = Area.panelOf(lamp)
+    const radiance = Area.radianceOf(lamp, panel)
+    const [red, green, blue] = M.linear(lamp.color)
+    areaLights.push({
+      center: panel.center,
+      right: panel.right,
+      top: panel.top,
+      color: [red * radiance, green * radiance, blue * radiance],
+      scatter: lamp.scatter ?? 1,
+    })
+  }
+  const lights = lamps.map((lamp): WorldSettings["lights"][number] => {
     const options = Shadows.settings(lamp.shadow, lamp.kind)
     const map =
       options && options.intensity > 0
@@ -1628,6 +1649,7 @@ const frameOf = (
     },
     shadow,
     lights,
+    areaLights,
     sky:
       skyDrawn === undefined
         ? null

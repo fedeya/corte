@@ -7,7 +7,7 @@ import { build } from "@corte/geometry/internal/build"
 import * as V from "@corte/runtime/Vector"
 import * as Schema from "effect/Schema"
 import * as View from "effect/ui/View"
-import { Entry } from "./vocabulary.ts"
+import { Entry, isLightTag } from "./vocabulary.ts"
 import * as M from "./engine/math.ts"
 import { Resource } from "./engine/resources.ts"
 import * as Rigid from "./rigid-model.ts"
@@ -113,7 +113,7 @@ const loose = "Put h.joint directly in the h.rigidBody it holds, not in a group 
 
 const infer = (name: string, node: Node, parent: M.Affine, moving: boolean, parts: Array<Part>) => {
   if (node._tag !== "Element") return fail(name, "A mounted view needs an explicit .collider(...) on h.rigidBody")
-  if (node.tag === "space-point" || node.tag === "space-spot") return
+  if (isLightTag(node.tag)) return
   if (node.tag === "space-joint") return unjoined(jointName(node), loose)
   if (node.tag === "space-rigid-body") {
     return fail(name, "A rigid body cannot contain another body. Put them side by side in h.group")

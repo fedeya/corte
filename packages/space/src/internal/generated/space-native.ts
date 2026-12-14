@@ -14,6 +14,8 @@ interface World {
   light: Light
   shadow: Shadow | null
   lights: Array<Lamp>
+  /** Lit rectangles, each lighting surfaces and a fog that scatters from its face. */
+  areaLights: Array<AreaLamp>
   shaders: Array<ShaderCall>
   /**
    * Programs run on the GPU before anything is drawn, in order: each writes columns that later
@@ -96,6 +98,19 @@ interface Lamp {
   cosOuter: number
   cosInner: number
   shadow: LampShadow | null
+  /** How much of its light a fog that scatters shows: 1 as much as the fog's own strength. */
+  scatter: number
+}
+
+interface AreaLamp {
+  /** Its middle, in the world. */
+  center: [number, number, number]
+  /** Half its width, along its right edge. */
+  right: [number, number, number]
+  /** Half its height, along its top edge. */
+  top: [number, number, number]
+  /** The light each point of its face sends: its color times its intensity, linear. */
+  color: [number, number, number]
   /** How much of its light a fog that scatters shows: 1 as much as the fog's own strength. */
   scatter: number
 }

@@ -108,6 +108,7 @@ pub(super) fn frame(world: &World, picture: Option<(&PictureSky, &StagedSky)>, w
         ground: world.light.ground,
         sky_shown: flag(shown),
         lights: world.lights.len() as f32,
+        area_lights: world.area_lights.len() as f32,
         shadow_intensity: shadow.map_or(0.0, |s| s.intensity),
         shadow_bias: shadow.map_or(0.0, |s| s.bias),
         shadow_normal_bias: shadow.map_or(0.0, |s| s.normal_bias),
