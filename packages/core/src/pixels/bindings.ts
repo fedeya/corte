@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto"
 import * as Effect from "effect/Effect"
 import * as Schema from "effect/Schema"
 import * as Predicate from "effect/Predicate"
@@ -90,15 +91,20 @@ ${type} ${sample}(${float} p) {
   return { source, report, widths: Object.fromEntries(uniforms), children }
 }
 
-const Float = Schema.Finite.check(
-  Schema.makeFilter((n) => Number.isFinite(Math.fround(n)) || "Expected a finite GPU number"),
-)
-const List = Schema.Struct({
-  kind: Schema.tag("list"),
-  size: Schema.Int,
-  count: Schema.Natural,
-  values: Schema.Array(Float),
-})
+// A scene and its cache key carry only the content address. The live entry
+// owns the typed array by symbol, like a call owns its authoring definition.
+// Cache verification can rebuild the program from the address alone.
+export const floats = Symbol.for("corte/Pixels/floats")
+const addresses = new WeakMap<Float32Array, string>()
+const address = (values: Float32Array) => {
+  const known = addresses.get(values)
+  if (known !== undefined) return known
+  const key = createHash("sha256").update(values).digest("hex")
+  addresses.set(values, key)
+  return key
+}
+
+const List = Schema.Struct({ kind: Schema.tag("list"), size: Schema.Int, count: Schema.Natural, buffer: Schema.String })
 const Grid = Schema.Struct({
   kind: Schema.tag("grid"),
   size: Schema.Int,
@@ -106,12 +112,11 @@ const Grid = Schema.Struct({
   low: Schema.Array(Schema.Finite),
   high: Schema.Array(Schema.Finite),
   at: Schema.Literals(["centers", "corners"]),
-  values: Schema.Array(Float),
+  buffer: Schema.String,
 })
 const decode = Schema.decodeUnknownEffect(Schema.Union([List, Grid, Schema.Struct({ issue: Schema.String })]))
 
-// These values cross the same JSON boundary as the ordinary parameters. Drawings
-// travel as mounted children, so they never end up in the parameter encoder.
+// Drawings travel as mounted children, independently of the numeric buffers.
 const isList = Schema.is(Schema.instanceOf(Data.List<Data.Size, unknown>))
 const isGrid = Schema.is(Schema.instanceOf(Data.Grid<1 | 2 | 3, Data.Size, unknown>))
 const isFloats = Schema.is(Schema.instanceOf(Float32Array))
@@ -128,7 +133,7 @@ export const encodeData = (linked: Linked, value: unknown): Record<string, Schem
             if (isList(item) || isGrid(item)) {
               if (item.issue !== undefined) return [name, { issue: item.issue }]
               if (isFloats(item.values)) {
-                const entry = { size: item.size, values: Array.from(item.values) }
+                const entry = { size: item.size, buffer: address(item.values), [floats]: item.values }
                 if (isList(item)) {
                   return [
                     name,
@@ -149,7 +154,8 @@ export interface Image {
   readonly width: number
   readonly height: number
   readonly size: number
-  readonly values: ReadonlyArray<number>
+  readonly buffer: string
+  readonly [floats]: Float32Array | undefined
 }
 export const bindData = Effect.fnUntraced(function* (program: string, linked: Linked, params: unknown) {
   const uniforms: Record<string, ReadonlyArray<number>> = {}
@@ -159,11 +165,14 @@ export const bindData = Effect.fnUntraced(function* (program: string, linked: Li
     const key = input.name
     const fail = (issue: string) =>
       new SourceError({ source: program, reason: new InvalidParamsError({ issue: `${key}: ${issue}` }) })
-    const value = yield* decode(Predicate.hasProperty(data, key) ? data[key] : undefined).pipe(
-      Effect.mapError((e) => fail(e.message)),
-    )
+    const entry = Predicate.hasProperty(data, key) ? data[key] : undefined
+    const value = yield* decode(entry).pipe(Effect.mapError((e) => fail(e.message)))
     if ("issue" in value) return yield* fail(value.issue)
-    const { size, values } = value
+    const { size, buffer } = value
+    const values = Predicate.hasProperty(entry, floats) && isFloats(entry[floats]) ? entry[floats] : undefined
+    if (values !== undefined && address(values) !== buffer) {
+      return yield* fail("The float buffer does not match its key")
+    }
     if (size !== input.size || input.kind !== value.kind) {
       return yield* fail(`Give a ${input.kind} of ${input.size} floats per entry`)
     }
@@ -173,13 +182,16 @@ export const bindData = Effect.fnUntraced(function* (program: string, linked: Li
           `The list has ${value.count} entries, more than its maximum of ${input.max}. Raise max or give fewer entries`,
         )
       }
-      if (values.length !== value.count * size) return yield* fail("The list length does not match its values")
+      if (values !== undefined && values.length !== value.count * size) {
+        return yield* fail("The list length does not match its values")
+      }
       uniforms[`corte_length_${key}`] = [value.count]
       images[image(key)] = {
         width: Math.max(1, value.count),
         height: 1,
         size,
-        values: value.count === 0 ? Array.from({ length: size }, () => 0) : values,
+        buffer,
+        [floats]: value.count === 0 ? new Float32Array(size) : values,
       }
     } else if (input.kind === "grid" && value.kind === "grid") {
       const { cells, low, high, at } = value
@@ -188,14 +200,14 @@ export const bindData = Effect.fnUntraced(function* (program: string, linked: Li
       }
       const issue = Data.gridShape("Pixels", { cells, low, high, at, size: input.size })
       if (issue !== undefined) return yield* fail(issue)
-      if (values.length !== cells.reduce((total, count) => total * count, size)) {
+      if (values !== undefined && values.length !== cells.reduce((total, count) => total * count, size)) {
         return yield* fail("The grid dimensions do not match its values")
       }
       uniforms[dimensions(key)] = cells
       uniforms[`corte_low_${key}`] = low
       uniforms[`corte_high_${key}`] = high
       uniforms[`corte_corner_${key}`] = [at === "corners" ? 1 : 0]
-      images[image(key)] = { width: cells[0] ?? 1, height: cells[1] ?? 1, size, values }
+      images[image(key)] = { width: cells[0] ?? 1, height: cells[1] ?? 1, size, buffer, [floats]: values }
     }
   }
   return { uniforms, images }

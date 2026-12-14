@@ -29,16 +29,54 @@ enum Edge {
     Zero,
 }
 
-#[derive(serde::Deserialize)]
+#[derive(Clone, Copy, Eq, Ord, PartialEq, PartialOrd, serde::Deserialize)]
 struct Field {
     width: i32,
     height: i32,
     size: usize,
-    values: Vec<f32>,
+    buffer: usize,
+}
+
+/// A frame borrows packed floats until the draw completes. Skia may retain the
+/// resulting image longer, so it owns the packed RGBA bytes. Multiple passes
+/// reading the same buffer with the same shape share one image.
+pub struct Fields<'a> {
+    buffers: Vec<&'a [f32]>,
+    images: RefCell<BTreeMap<Field, Image>>,
+}
+
+impl<'a> Fields<'a> {
+    pub fn new(buffers: impl Iterator<Item = &'a [f32]>) -> Self {
+        Self {
+            buffers: buffers.collect(),
+            images: RefCell::default(),
+        }
+    }
+
+    fn shader(&self, field: Field, mode: TileMode) -> Result<sk::Shader> {
+        let mut images = self.images.borrow_mut();
+        let image = match images.entry(field) {
+            std::collections::btree_map::Entry::Occupied(entry) => entry.into_mut(),
+            std::collections::btree_map::Entry::Vacant(entry) => {
+                let values = self
+                    .buffers
+                    .get(field.buffer)
+                    .context("missing float buffer")?;
+                entry.insert(field.image(values)?)
+            }
+        };
+        image
+            .to_raw_shader(
+                (mode, mode),
+                sk::SamplingOptions::from(sk::FilterMode::Linear),
+                None,
+            )
+            .context("could not read the float image")
+    }
 }
 
 impl Field {
-    fn shader(&self, mode: TileMode) -> Result<sk::Shader> {
+    fn image(self, values: &[f32]) -> Result<Image> {
         ensure!(
             (1..=8192).contains(&self.width)
                 && (1..=8192).contains(&self.height)
@@ -47,7 +85,7 @@ impl Field {
         );
         let cells = self.width as usize * self.height as usize;
         ensure!(
-            self.values.len() == cells * self.size && self.values.iter().all(|x| x.is_finite()),
+            values.len() == cells * self.size && values.iter().all(|x| x.is_finite()),
             "expected {} finite floats",
             cells * self.size
         );
@@ -58,22 +96,14 @@ impl Field {
             None,
         );
         let mut bytes = Vec::with_capacity(info.compute_min_byte_size());
-        for entry in self.values.chunks_exact(self.size) {
+        for entry in values.chunks_exact(self.size) {
             for value in entry {
                 bytes.extend_from_slice(&value.to_ne_bytes());
             }
             bytes.resize(bytes.len() + (4 - self.size) * 4, 0);
         }
-        let image =
-            sk::images::raster_from_data(&info, sk::Data::new_copy(&bytes), info.min_row_bytes())
-                .context("could not make a float image")?;
-        image
-            .to_raw_shader(
-                (mode, mode),
-                sk::SamplingOptions::from(sk::FilterMode::Linear),
-                None,
-            )
-            .context("could not read the float image")
+        sk::images::raster_from_data(&info, sk::Data::new_with_owner(bytes), info.min_row_bytes())
+            .context("could not make a float image")
     }
 }
 
@@ -163,6 +193,7 @@ fn child_shader(
     program: &Program,
     name: &str,
     pictures: &BTreeMap<String, Image>,
+    fields: &Fields,
 ) -> Result<sk::Shader> {
     let key = name
         .strip_prefix("corte_image_")
@@ -177,7 +208,9 @@ fn child_shader(
         Edge::Zero => TileMode::Decal,
     };
     if let Some(data) = program.images.get(name) {
-        return data.shader(mode).with_context(|| format!("reading {key}"));
+        return fields
+            .shader(*data, mode)
+            .with_context(|| format!("reading {key}"));
     }
     pictures
         .get(key)
@@ -252,6 +285,7 @@ pub fn apply<'a>(
     target: &Canvas,
     size: (i32, i32),
     grid: &LayerGrid,
+    fields: &Fields,
     filters: impl IntoIterator<Item = (&'a Program, &'a BTreeMap<String, Image>)>,
     contents: impl FnOnce(&Canvas) -> Result<()>,
 ) -> Result<()> {
@@ -299,7 +333,7 @@ pub fn apply<'a>(
                     builder
                         .set_child(
                             name,
-                            ChildPtr::Shader(child_shader(filter, name, pictures)?),
+                            ChildPtr::Shader(child_shader(filter, name, pictures, fields)?),
                         )
                         .context("could not bind a filter input")?;
                 }
@@ -336,6 +370,7 @@ pub fn rgba(
     grid: &LayerGrid,
     filter: &Program,
     pictures: &BTreeMap<String, Image>,
+    fields: &Fields,
 ) -> Result<Vec<u8>> {
     let image = from_rgba(input, size)?;
     let mut output =
@@ -344,6 +379,7 @@ pub fn rgba(
         output.canvas(),
         size,
         grid,
+        fields,
         [(filter, pictures)],
         |target| {
             target.draw_image(&image, (0, 0), None);
@@ -378,6 +414,7 @@ pub fn draw_source(
     size: (i32, i32),
     shader: &Program,
     inputs: &BTreeMap<String, Image>,
+    fields: &Fields,
 ) -> Result<()> {
     let paint = paint(
         shader,
@@ -387,7 +424,7 @@ pub fn draw_source(
             }
             picture_size(name, inputs)
         },
-        |name| child_shader(shader, name, inputs),
+        |name| child_shader(shader, name, inputs, fields),
     )
     .with_context(|| format!("the SkSL source \"{}\"", shader.name))?;
     target.draw_paint(&paint);
@@ -397,6 +434,7 @@ pub fn draw_source(
 pub fn source_rgba<'a>(
     size: (i32, i32),
     shader: &Program,
+    fields: &Fields,
     inputs: impl IntoIterator<Item = (String, (i32, i32), &'a [u8])>,
 ) -> Result<Vec<u8>> {
     let images = inputs
@@ -405,6 +443,56 @@ pub fn source_rgba<'a>(
         .collect::<Result<BTreeMap<_, _>>>()?;
     let mut output =
         sk::surfaces::raster_n32_premul(size).context("could not allocate the RGBA canvas")?;
-    draw_source(output.canvas(), size, shader, &images)?;
+    draw_source(output.canvas(), size, shader, &images, fields)?;
     read_rgba(&mut output, size)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn reuses_the_image_across_edge_modes_but_keeps_each_shape() -> Result<()> {
+        let samples = [0.5, -0.25, 2.0, 0.0];
+        let fields = Fields::new(std::iter::once(samples.as_slice()));
+        let field = Field {
+            width: 2,
+            height: 1,
+            size: 2,
+            buffer: 0,
+        };
+        let _ = fields.shader(field, TileMode::Repeat)?;
+        let _ = fields.shader(field, TileMode::Clamp)?;
+        assert_eq!(fields.images.borrow().len(), 1);
+        let _ = fields.shader(
+            Field {
+                width: 1,
+                height: 2,
+                ..field
+            },
+            TileMode::Clamp,
+        )?;
+        assert_eq!(fields.images.borrow().len(), 2);
+        Ok(())
+    }
+
+    #[test]
+    fn rejects_missing_short_and_non_finite_buffers_before_sampling() {
+        let samples = [1.0, f32::INFINITY];
+        let fields = Fields::new(std::iter::once(samples.as_slice()));
+        let field = Field {
+            width: 1,
+            height: 1,
+            size: 2,
+            buffer: 0,
+        };
+        for invalid in [
+            field,
+            Field { size: 4, ..field },
+            Field { buffer: 1, ..field },
+        ] {
+            assert!(fields.shader(invalid, TileMode::Clamp).is_err());
+        }
+        assert!(fields.images.borrow().is_empty());
+    }
 }

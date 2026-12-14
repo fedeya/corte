@@ -1210,7 +1210,7 @@ fn draw_layer(
                 .map(|pass| draw_inputs(&pass.inputs, frame, gpu_canvas, gpu_context, retained))
                 .collect::<Result<Vec<_>>>()?;
             let bound = passes.iter().map(|pass| &pass.shader).zip(&images);
-            runtime_shader::apply(surface.canvas(), size, grid, bound, |target| {
+            runtime_shader::apply(surface.canvas(), size, grid, frame.fields, bound, |target| {
                 if let Some(bitmap) = &averaged {
                     target.draw_image(bitmap, (0, 0), None);
                     Ok(())
@@ -1668,7 +1668,7 @@ impl Node {
                 let drawn = draw_inputs(inputs, frame, gpu_canvas, gpu_context, retained)?;
                 let size = (*columns, *rows);
                 let mut surface = runtime_shader::surface(gpu_canvas, size)?;
-                runtime_shader::draw_source(surface.canvas(), size, shader, &drawn)?;
+                runtime_shader::draw_source(surface.canvas(), size, shader, &drawn, frame.fields)?;
                 let bitmap = surface.image_snapshot();
                 if bitmap.is_texture_backed() {
                     frame.sksl_gpu_sources.set(frame.sksl_gpu_sources.get() + 1);

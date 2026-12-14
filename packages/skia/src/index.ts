@@ -249,7 +249,7 @@ type RasterLayer = {
 type Shader = Pick<Layers.NativeShader, "columns" | "rows"> & {
   readonly _tag: "Shader"
   readonly image: Image
-  readonly shader: Layers.NativeShader["program"]
+  readonly shader: Layers.NativeProgram
   readonly inputs: Readonly<Record<string, { readonly width: number; readonly height: number; readonly root: Command }>>
 }
 type SpaceCommand = Pick<Layers.NativeSpace, "columns" | "rows"> & {
@@ -467,6 +467,7 @@ const prepare = (binding: Binding, assets: Assets.Loaded, onGpu: boolean) =>
         const tiles = new Map<string, string>()
         const stages: Array<unknown> = []
         const stageIndex = new Map<unknown, number>()
+        const fields = new Layers.ShaderFields()
         const spaces: Array<{ readonly stage: number; readonly frames: Layers.NativeSpace["frames"] }> = []
         const pictures = (values: Layers.NativeShader["inputs"]): Effect.Effect<Shader["inputs"], DrawError> =>
           Effect.forEach(values, ({ name, scene, layers }) =>
@@ -548,7 +549,7 @@ const prepare = (binding: Binding, assets: Assets.Loaded, onGpu: boolean) =>
                       image,
                       columns: native.columns,
                       rows: native.rows,
-                      shader: native.program,
+                      shader: yield* fields.register(native.program),
                       inputs: yield* pictures(native.inputs),
                     } satisfies Shader
                   })
@@ -601,7 +602,7 @@ const prepare = (binding: Binding, assets: Assets.Loaded, onGpu: boolean) =>
                               : {
                                   kind: "SkSL",
                                   passes: yield* Effect.forEach(native.filters.passes, ({ shader, inputs }) =>
-                                    pictures(inputs).pipe(Effect.map((inputs) => ({ shader, inputs }))),
+                                    Effect.all({ shader: fields.register(shader), inputs: pictures(inputs) }),
                                   ),
                                 },
                           root:
@@ -665,7 +666,7 @@ const prepare = (binding: Binding, assets: Assets.Loaded, onGpu: boolean) =>
           if (visibleLayers.has(bitmap.href)) pixels.push(bitmap)
         }
         pixels.push(...rawFrames.values())
-        return { root, pixels, stages, spaces }
+        return { root, pixels, stages, spaces, buffers: fields.buffers }
       })
     const drawWith = (
       scene: Drawn.Frame,
@@ -676,7 +677,7 @@ const prepare = (binding: Binding, assets: Assets.Loaded, onGpu: boolean) =>
       background?: number,
     ) =>
       Effect.gen(function* () {
-        const { root, pixels, stages, spaces } = yield* described(scene, layers, registered, nativeDraws)
+        const { root, pixels, stages, spaces, buffers } = yield* described(scene, layers, registered, nativeDraws)
         return yield* Effect.tryPromise({
           try: (): Promise<typeof Rendered.Type> =>
             Promise.resolve(
@@ -689,6 +690,7 @@ const prepare = (binding: Binding, assets: Assets.Loaded, onGpu: boolean) =>
                 background,
                 stages,
                 spaces,
+                buffers,
               ]),
             ),
           catch: failed("draw"),
@@ -818,7 +820,7 @@ const prepare = (binding: Binding, assets: Assets.Loaded, onGpu: boolean) =>
               Effect.flatMap(({ scene, layers, registered, nativeDraws }) =>
                 described(scene, layers, registered, nativeDraws),
               ),
-              Effect.flatMap(({ root, pixels, stages, spaces }) =>
+              Effect.flatMap(({ root, pixels, stages, spaces, buffers }) =>
                 Effect.try({
                   try: () => {
                     Reflect.apply(recorder.draw, recording, [
@@ -829,6 +831,7 @@ const prepare = (binding: Binding, assets: Assets.Loaded, onGpu: boolean) =>
                       stages,
                       spaces,
                       source.keep === true,
+                      buffers,
                     ])
                   },
                   catch: failed("draw"),

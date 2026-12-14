@@ -19,6 +19,7 @@ import { MissingAsset, TextWithoutFontError } from "../assets/errors.ts"
 import { layoutText } from "../layout/text-lines.ts"
 
 export { Trace }
+export { Fields as ShaderFields, type NativeProgram } from "../pixels/sksl.ts"
 
 /**
  * A layer drawn to pixels: their image href, and the box they cover in the layer group's own

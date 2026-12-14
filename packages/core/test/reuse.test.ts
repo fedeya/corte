@@ -172,6 +172,39 @@ it.live("keeps a shader native and checks its program before reusing frames and 
   }).pipe(Effect.scoped, Effect.provide(services)),
 )
 
+it.live("keys a shader source and a filter by the contents of their buffers across renders", () =>
+  Effect.gen(function* () {
+    const directory = yield* temporary
+    const skia = yield* Effect.service(Rasterizer).pipe(Effect.provide(Skia.layer))
+    const colors = Pixels.input.list("colors", { size: 3, max: 4 })
+    const curve = Pixels.input.grid("curve", { dimensions: 1 })
+    const Ink = Pixels.source("Ink", {
+      sksl: Pixels.sksl`half4 main(float2 p) { return half4(${colors.load}(0), 1); }`,
+    })
+    const Grade = Pixels.filter("Grade", {
+      sksl: Pixels.sksl`half4 main(float2 p) { return layer.eval(p) * half4(${curve.load}(0), 1, 1, 1); }`,
+    })
+    const frame = (red: number, gain: number) =>
+      frameOf(
+        Scene.Group({
+          ...size,
+          layer: { filters: [Grade.with({ curve: Pixels.grid([gain], { cells: [1], low: [0], high: [1] }) })] },
+          children: [Scene.Pixels({ ...size, ...Ink.with({ colors: Pixels.list([red, 0, 0], { size: 3 }) }) })],
+        }),
+      )
+    const loaded = yield* Assets.load({ sources: [Ink, Grade] }, { fps: 30, width: size.width })
+    const first = yield* through(directory, skia, loaded)
+    const original = yield* first.canvas.rgba(frame(1, 1))
+    expect(original[0]).toBe(255)
+    expect(yield* first.cache.stats).toMatchObject({ stored: 1 })
+    const second = yield* through(directory, skia, loaded)
+    expect((yield* second.canvas.rgba(frame(1, 1)))[0]).toBe(255)
+    expect((yield* second.canvas.rgba(frame(0, 1)))[0]).toBe(0)
+    expect((yield* second.canvas.rgba(frame(1, 0.25)))[0]).toBeCloseTo(64, 0)
+    expect(yield* second.cache.stats).toMatchObject({ hits: 1, misses: 2 })
+  }).pipe(Effect.scoped, Effect.provide(services)),
+)
+
 it.live("checks a shader's input video as well as the program that samples it", () =>
   Effect.gen(function* () {
     const directory = yield* temporary

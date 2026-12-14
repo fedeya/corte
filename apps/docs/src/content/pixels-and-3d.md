@@ -219,6 +219,8 @@ SkSL loops need a constant bound. `${points.max}` supplies it. The count can cha
 
 For a curve, make `Pixels.input.grid("curve", { dimensions: 1 })` and give it `Pixels.grid([0, 0.7, 1], { cells: [3], low: [0], high: [1], at: "corners" })`. A 2D field uses two axes, x fastest. `sample` blends across the box and `load` reads one cell. Values sit at cell centers by default. Use `edge: "repeat"` or `"zero"` on a picture or grid input to change the default clamp. Lists and grids hold one to four floats per entry and up to 8192 entries per axis. Skia samples raw float32 images without color conversion. Sampling can have half precision on the GPU.
 
+Keep a list or grid that stays the same outside the view and reuse it across frames. Corte takes a snapshot of the numbers at construction. Treat that snapshot as immutable. Skia receives the packed floats directly and shares a buffer across reads in the same frame. The scene JSON keeps the shape and a key for the contents. If you save the scene separately from the film, keep the numeric data too and supply it again with `.with` when drawing.
+
 ## 3D
 
 Use `Space.view` to define a component that draws a part or a whole world with a camera. Place that world in a video with `h.space`. The GPU handles light, shadows, fog, focus and motion blur.

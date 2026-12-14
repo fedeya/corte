@@ -959,7 +959,9 @@ const shadedSource = (name: string, params: SkslParams, code: Program.Code<unkno
         Effect.gen(function* () {
           const program = yield* bind(input, [...images.keys()])
           const rgba = yield* draw(canvas, program, images).pipe(
-            Effect.mapError((cause) => sourceError(name)(new DrawFailedError({ cause }))),
+            Effect.mapError((cause) =>
+              cause._tag === "SourceError" ? cause : sourceError(name)(new DrawFailedError({ cause })),
+            ),
           )
           canvas.rgba.set(rgba)
         }),
@@ -997,7 +999,9 @@ const shadedFilter = <S extends SkslParams>(
         Effect.gen(function* () {
           yield* check([...images.keys()])
           const program = yield* bind(input)
-          const rgba = yield* apply(layer, placement, program, images).pipe(Effect.mapError(drawFailed))
+          const rgba = yield* apply(layer, placement, program, images).pipe(
+            Effect.mapError((cause) => (cause._tag === "SourceError" ? cause : drawFailed(cause))),
+          )
           canvas.rgba.set(rgba)
         }),
     }
