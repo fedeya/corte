@@ -94,12 +94,7 @@ fn identifiers(code: &str) -> Vec<Token> {
             while i < bytes.len() && (bytes[i].is_ascii_alphanumeric() || bytes[i] == b'_') {
                 i += 1;
             }
-            let mut next = i;
-            while next < bytes.len() && bytes[next].is_ascii_whitespace() {
-                next += 1;
-            }
-            let field = fields == Some(depth) && bytes.get(next) == Some(&b':');
-            let renamed = before != b'.' && before != b'@' && attribute.is_none() && !field;
+            let renamed = before != b'.' && before != b'@' && attribute.is_none();
             // Arguments like @size(N) are expressions and can refer to shared
             // constants. Only symbolic arguments live outside the program's scope.
             if before == b'@' && matches!(&code[start..i], "builtin" | "interpolate" | "diagnostic") {
@@ -110,6 +105,13 @@ fn identifiers(code: &str) -> Vec<Token> {
             continue;
         }
         match c {
+            // The colon follows the field name, even with intervening comments.
+            // Mark the preceding token here, after the scanner has skipped them.
+            b':' if fields == Some(depth) => {
+                if let Some(field) = tokens.last_mut() {
+                    field.renamed = false;
+                }
+            }
             b'{' => {
                 depth += 1;
                 if fields.is_none() && tokens.len() >= 2 && is_struct_header(code, &tokens) {
@@ -252,6 +254,13 @@ fn x_noise(p: vec2f) -> x_Field { // noise in a comment
 @must_use fn other(@builtin(position) x_position: vec4f) {}"
         );
         assert_eq!(renamed.lines().count(), code.lines().count());
+    }
+
+    #[test]
+    fn recognizes_fields_across_nested_and_line_comments() {
+        let scope = [("scale", "shared_scale".to_owned())].into();
+        let code = "struct Cell { scale /* /* units */ */ // size\n: f32, data: array<f32, scale> }";
+        assert_eq!(rename(code, &scope), code.replace("f32, scale>", "f32, shared_scale>"));
     }
 
     #[test]
