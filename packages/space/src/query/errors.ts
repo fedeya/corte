@@ -14,3 +14,18 @@ export class UnhittablePartError extends Schema.TaggedError<UnhittablePartError>
     return `${this.at}: ${this.issue}`
   }
 }
+
+/**
+ * Parts `Space.distanceField` can't measure as asked, and what to change: a cell or a margin it
+ * can't lay out, more cells than a GPU binds, or parts with no triangles.
+ *
+ * @category errors
+ */
+export class DistanceFieldError extends Schema.TaggedError<DistanceFieldError>("corte/Space/DistanceFieldError")(
+  "DistanceFieldError",
+  { issue: Schema.String },
+) {
+  override get message(): string {
+    return `Space.distanceField: ${this.issue}`
+  }
+}

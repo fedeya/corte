@@ -106,6 +106,7 @@ it.effect("inspects where a simulation is read, its steps and the bytes of its s
         count: 12,
         params: { seed: 7, gravity: 9.8 },
         attributes: [],
+        inputs: [],
         outputs: [
           { name: "position", size: 3, bytes: 144, bounds: { low: [-2.5, 0, -1], high: [2.5, 4.5, 1] } },
           { name: "velocity", size: 3, bytes: 144 },

@@ -106,6 +106,8 @@ export interface ComputeSummary {
     readonly bytes: number
     readonly bounds?: { readonly low: ReadonlyArray<number>; readonly high: ReadonlyArray<number> }
   }>
+  /** What it reads by position, by name: grids by their cells and box, lists by their entries. */
+  readonly inputs: ReadonlyArray<InputSummary>
   /**
    * For a simulation's state: its steps a second, its last step, the step read and how far toward
    * the next, and the bytes of one state on the GPU (`params` are then its first step's).
@@ -118,6 +120,26 @@ export interface ComputeSummary {
     readonly stateBytes: number
   }
 }
+
+/**
+ * An input a GPU run reads, as inspection names it: a grid's cells, box, where its numbers sit and
+ * how it reads past its edges; how many grids a `Space.grids` holds; a list's entries; a picture's
+ * name. `from` is `"array"` for numbers the film holds, or the run output they come from.
+ */
+export type InputSummary =
+  | {
+      readonly name: string
+      readonly kind: "grid"
+      readonly cells: ReadonlyArray<number>
+      readonly low: ReadonlyArray<number>
+      readonly high: ReadonlyArray<number>
+      readonly at: "centers" | "corners"
+      readonly edge: "clamp" | "repeat" | "zero"
+      readonly from: string
+    }
+  | { readonly name: string; readonly kind: "grids"; readonly grids: number }
+  | { readonly name: string; readonly kind: "list"; readonly count: number; readonly from: string }
+  | { readonly name: string; readonly kind: "picture"; readonly picture: string; readonly read: "color" | "data" }
 
 /**
  * A drawing a world's surfaces are painted with: its input's name, its size, what it paints,

@@ -414,7 +414,7 @@ export const frame = Command.make(
               `${as === "normalMap" ? "relief" : as === "data" ? "data" : "color"} of ${on.join(", ")}`,
             ].join(" · "),
           ),
-          ...computes.map(({ node, program, count, attributes, outputs, simulation }) =>
+          ...computes.map(({ node, program, count, attributes, outputs, inputs, simulation }) =>
             [
               simulation === undefined
                 ? `${node} · computes ${program} over ${count} elements`
@@ -426,6 +426,20 @@ export const frame = Command.make(
                   ? `reads ${name} (${(bytes / 1024).toFixed(1)} KiB array)`
                   : `reads ${name} from ${from}`,
               ),
+              ...inputs.map((input) => {
+                const box = (values: ReadonlyArray<number>) => `[${values.map((v) => +v.toFixed(4)).join(", ")}]`
+                const source = (from: string) => (from === "array" ? "" : ` from ${from}`)
+                switch (input.kind) {
+                  case "grid":
+                    return `reads ${input.name} grid ${input.cells.join("×")} over ${box(input.low)} to ${box(input.high)}${input.at === "corners" ? " on corners" : ""}, ${input.edge} past it${source(input.from)}`
+                  case "grids":
+                    return `reads ${input.name} ${input.grids} grids`
+                  case "list":
+                    return `reads ${input.name} list of ${input.count}${source(input.from)}`
+                  default:
+                    return `reads ${input.name} picture ${input.picture} (${input.read})`
+                }
+              }),
               ...outputs.map(
                 ({ name, size, bytes, bounds }) =>
                   `${simulation === undefined ? "writes" : "holds"} ${name} ${count}×${size} (${(bytes / 1024).toFixed(1)} KiB on the GPU${

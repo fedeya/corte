@@ -2,6 +2,7 @@ import type {
   ComputedColumn,
   ComputeRun,
   ComputeSummary,
+  InputSummary,
   DataBinding,
   Definition,
   GridBinding,
@@ -484,6 +485,21 @@ export const summaries = () => {
       outputs: Object.entries(run.outputs).map(([name, size]) => {
         const bounds = run.bounds[name]
         return { name, size, bytes: bytes(size), ...(bounds === undefined ? {} : { bounds }) }
+      }),
+      inputs: Object.entries(run.data).map(([name, binding]): InputSummary => {
+        const from = (values: string | ComputedColumn) => (typeof values === "string" ? "array" : labelOf(values))
+        switch (binding.kind) {
+          case "grid": {
+            const { cells, low, high, at, edge, values } = binding
+            return { name, kind: "grid", cells, low, high, at, edge, from: from(values) }
+          }
+          case "grids":
+            return { name, kind: "grids", grids: binding.grids.length }
+          case "list":
+            return { name, kind: "list", count: binding.count, from: from(binding.values) }
+          default:
+            return { name, kind: "picture", picture: binding.picture, read: binding.read }
+        }
       }),
     })
   }

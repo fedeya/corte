@@ -70,6 +70,7 @@ it.effect("inspects each run once, with what it reads, writes and promises", () 
         count: 2,
         params: { spread: 1 },
         attributes: [],
+        inputs: [],
         outputs: [
           { name: "position", size: 3, bytes: 24, bounds: { low: [-1, 0, 0], high: [1, 0, 0] } },
           { name: "color", size: 3, bytes: 24 },

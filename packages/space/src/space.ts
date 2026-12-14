@@ -22,7 +22,20 @@ export {
   surfacePoint,
   type PlacementOptions,
 } from "./projection.ts"
-export { hit, Hit, hits, hittable, type Hittable, nearest, ray, Ray, UnhittablePartError } from "./query/query.ts"
+export {
+  DistanceFieldError,
+  distanceField,
+  type DistanceFieldOptions,
+  hit,
+  Hit,
+  hits,
+  hittable,
+  type Hittable,
+  nearest,
+  ray,
+  Ray,
+  UnhittablePartError,
+} from "./query/query.ts"
 export { onCurve, type OnCurve } from "./curve.ts"
 export { post, shader, type Program } from "./shader.ts"
 export {

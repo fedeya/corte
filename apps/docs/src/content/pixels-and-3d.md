@@ -714,6 +714,17 @@ export default Film.make({
   `now.age` counts from the run's start and `now.fps` is the step rate, so write what has to
   match the picture on `now.at` or on marks. Attributes are arrays an element, and inputs are
   grids and lists, given once for the whole run.
+- To meet the world's real shapes, measure them once into a signed distance field with
+  `Space.hittable(parts).pipe(Result.flatMap(Space.distanceField({ cell: 0.1 })))`: each cell
+  holds the way out of the parts and how far their surface is, below 0 inside. Read it with a
+  `Space.input.grid("train", { dimensions: 3, size: 4 })`, `let out = ${train.sample}(p);`, and
+  push a drop that's inside (`out.w < 0.0`) back out along `normalize(out.xyz)`, keeping what of
+  its speed it keeps: bouncing, sliding, sticking and dripping from an edge are a few lines of
+  the block's own. A part that moves is measured standing still and read where it is at each
+  step: give a `Space.Matrix` parameter the function `(now) => Space.matrix([], { in: [trainAt(now.age)] })`
+  and read the field at `(params.toTrain * vec4f(p, 1.0)).xyz`; `Space.matrix([trainAt(now.age)])`
+  turns the way out back into the world, and the same a step later, at `now.age + 1 / now.fps`,
+  gives how fast the surface moves there.
 - Read past its `end`, a run holds its last step: time the shot by it, `Film.until(rain.end)`,
   rather than writing its length twice.
 - The GPU keeps each run once a process, whichever view reads it, and keeps its state every so
@@ -725,7 +736,8 @@ Up to eight state fields of 1 to 4 floats, three attributes, and 10,000 steps a 
 mistake in the options or the parameters dies in the timeline, saying what to write. In
 `corte frame` a run is listed under `computes` with its `simulation`: its rate, its last step, the
 step read and the bytes of its state. Run `corte frame examples/features/Rain.ts --at 4s --output
-rain.png` in the repository for rain that bounces off an umbrella crossing a street at night.
+rain.png` in the repository for rain that bounces off an umbrella crossing a street at night,
+and `examples/features/Train.ts` for rain that runs off a passing train.
 
 ### Sharing models and pictures
 

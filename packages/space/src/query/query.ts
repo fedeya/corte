@@ -9,14 +9,15 @@ import * as Predicate from "effect/Predicate"
 import * as Result from "effect/Result"
 import * as Schema from "effect/Schema"
 import * as View from "effect/ui/View"
+import { type Grid, grid } from "../data.ts"
 import * as M from "../engine/math.ts"
 import type { Entry, Use } from "../vocabulary.ts"
 import * as Copies from "./copies.ts"
 import * as Geometry from "./geometry.ts"
-import { UnhittablePartError } from "./errors.ts"
+import { DistanceFieldError, UnhittablePartError } from "./errors.ts"
 import { type Copy, copiesOf, namesAt } from "./parts.ts"
 
-export { UnhittablePartError }
+export { DistanceFieldError, UnhittablePartError }
 
 const Vector = Camera.fields.position
 
@@ -442,6 +443,189 @@ export const nearest: {
     return Option.some(describe(copy, meeting, (face, at) => V.dot(face, V.subtract(point, at)) >= 0))
   },
 )
+
+// The way a copy's triangle faces in the world, flat: its front is the side its points turn
+// counterclockwise on.
+const faceOf = (copy: Copy, t: number): Vec3 => {
+  const { mesh } = copy.index
+  const corner = (k: number): Vec3 => {
+    const i = (mesh.triangles[t * 3 + k] ?? 0) * 3
+    return [mesh.positions[i] ?? 0, mesh.positions[i + 1] ?? 0, mesh.positions[i + 2] ?? 0]
+  }
+  const a = corner(0)
+  return unit(
+    V.cross(M.direction(copy.matrix, V.subtract(corner(1), a)), M.direction(copy.matrix, V.subtract(corner(2), a))),
+  )
+}
+
+/** How far a point is from a surface, below 0 on its back, and the way out of it there. */
+interface Signed {
+  readonly distance: number
+  readonly way: Vec3
+}
+
+// A point measured to one copy's surface.
+const signedTo = (copy: Copy, meeting: Geometry.Meeting, point: Vec3): Signed => {
+  const at = M.point(copy.matrix, meeting.point)
+  const face = faceOf(copy, meeting.triangle)
+  const off = V.subtract(point, at)
+  const front = V.dot(face, off) >= 0
+  const length = Math.hypot(off[0], off[1], off[2])
+  // Away from the surface outside, toward it inside: either way, the way out.
+  const way = length > 1e-9 ? scale(off, (front ? 1 : -1) / length) : face
+  return { distance: front ? meeting.distance : -meeting.distance, way }
+}
+
+// The signed distance to the parts taken whole, as the nearest of their own: outside, to the
+// nearest surface; inside one or more, the deepest. Only copies whose box holds the point can hold
+// it, so only they are measured past the nearest surface.
+const signedAt = (held: Held, point: Vec3): Signed | undefined => {
+  let best: { copy: Copy; meeting: Geometry.Meeting } | undefined
+  Copies.nearPoint(held.tree, point, Infinity, (which, limit) => {
+    const copy = held.list[which]
+    if (copy === undefined) return limit
+    const meeting = Geometry.nearest(copy.index, copy.matrix, copy.inverse, copy.even, point, limit)
+    if (meeting === undefined) return limit
+    best = { copy, meeting }
+    return meeting.distance
+  })
+  if (best === undefined) return undefined
+  const nearestCopy = best.copy
+  let found = signedTo(nearestCopy, best.meeting, point)
+  Copies.nearPoint(held.tree, point, Number.MIN_VALUE, (which, limit) => {
+    const copy = held.list[which]
+    if (copy === undefined || copy === nearestCopy) return limit
+    const meeting = Geometry.nearest(copy.index, copy.matrix, copy.inverse, copy.even, point, Infinity)
+    if (meeting === undefined) return limit
+    const own = signedTo(copy, meeting, point)
+    if (own.distance < found.distance) found = own
+    return limit
+  })
+  return found
+}
+
+/**
+ * How finely `Space.distanceField` measures: `cell`, the side of a cell, in the units the parts
+ * are given in, and `margin`, how far past the parts the grid reaches on every side: three cells
+ * by default, and one at least, so a read past the grid is outside the parts.
+ *
+ * @category models
+ */
+export interface DistanceFieldOptions {
+  readonly cell: number
+  readonly margin?: number | undefined
+}
+
+// The most cells a grid of distances holds: 16 bytes each, 128 MiB in all, what a GPU binds.
+const mostCells = 2 ** 23
+
+const measure = (hittable: Hittable, options: DistanceFieldOptions): Result.Result<Grid<3, 4>, DistanceFieldError> => {
+  const { cell } = options
+  const margin = options.margin ?? 3 * cell
+  const refused = (issue: string) => Result.fail(new DistanceFieldError({ issue }))
+  if (!(Number.isFinite(cell) && cell > 0)) {
+    return refused(`cell is ${cell}: give the side of a cell, a finite length above 0`)
+  }
+  if (!(Number.isFinite(margin) && margin >= cell)) {
+    return refused(`margin is ${margin}: give at least one cell, ${cell}, so a read past the grid is outside the parts`)
+  }
+  if (!isHittable(hittable) || hittable.tree.count === 0) {
+    return refused("the parts hold no triangles to measure from")
+  }
+  const { tree } = hittable
+  // The parts' box grown by the margin, in whole cells, centered on the parts.
+  const span = (axis: 0 | 1 | 2) => {
+    const from = tree.low[axis] ?? 0
+    const to = tree.high[axis] ?? 0
+    // A box a whole number of cells long, give or take rounding, takes that number.
+    const cells = Math.max(1, Math.ceil((to - from + 2 * margin) / cell - 1e-6))
+    const low = (from + to) / 2 - (cells * cell) / 2
+    return { cells, low, high: low + cells * cell }
+  }
+  const [sx, sy, sz] = [span(0), span(1), span(2)]
+  const cells = [sx.cells, sy.cells, sz.cells] as const
+  const low: Vec3 = [sx.low, sy.low, sz.low]
+  const high: Vec3 = [sx.high, sy.high, sz.high]
+  const count = sx.cells * sy.cells * sz.cells
+  if (count > mostCells) {
+    return refused(
+      `a cell of ${cell} makes ${cells.join(" × ")} cells over the parts, more than ${mostCells}: give a larger cell`,
+    )
+  }
+  const values = new Float32Array(count * 4)
+  let k = 0
+  for (let z = 0; z < sz.cells; z++) {
+    for (let y = 0; y < sy.cells; y++) {
+      for (let x = 0; x < sx.cells; x++) {
+        const point: Vec3 = [sx.low + (x + 0.5) * cell, sy.low + (y + 0.5) * cell, sz.low + (z + 0.5) * cell]
+        const found = signedAt(hittable, point)
+        if (found !== undefined) values.set([...found.way, found.distance], k)
+        k += 4
+      }
+    }
+  }
+  return Result.succeed(grid(values, { cells, low, high, size: 4 }))
+}
+
+/**
+ * A signed distance field of the parts: how far each point round them is from their surface, and
+ * which way is out, as a grid a GPU program reads. Each cell holds the way out (x, y, z, one long)
+ * and the distance to the nearest surface (w), below 0 inside. `${field.sample}(p)` reads it
+ * anywhere, blended between cells, and a simulation or compute pushes what's inside back out along
+ * it. Give it to a `Space.input.grid` of 3 dimensions and size 4, with the default `"clamp"` edge:
+ * past the grid, a read holds its edge, outside the parts.
+ *
+ * The grid covers the parts' box and `margin` more on every side, in cubes `cell` on a side, in
+ * the coordinates the parts were given in. Measure a part that moves standing still, and read the
+ * field where it is at each step: `(params.toPart * vec4f(p, 1.0)).xyz` with `toPart` the
+ * `Space.matrix([], { in: [placement] })` of that step, turning the way out back with the part's
+ * own `Space.matrix([placement])`. Inside is behind a surface, the side its triangles turn
+ * clockwise on, as `Space.nearest`'s `front` says, so a closed part has an inside and a plane its
+ * underside. Parts that overlap join as distance fields join solids, each point measured to the
+ * part it's deepest in: inside where any is, and outside to the nearest surface, so the surface a
+ * drop meets is the whole's; deep inside two at once, the distance falls short of the whole's. What
+ * is thinner than a cell may not show: give a cell smaller than the thinnest part a drop should
+ * meet.
+ *
+ * Fails with `DistanceFieldError` for a cell or a margin below one cell, more than 2²³ cells, or
+ * parts with no triangles.
+ *
+ * ```ts
+ * import { Space } from "corte-video"
+ * import { Result, Schema } from "effect"
+ *
+ * const crate = Space.tags.box.geometry({ width: 2, height: 1, depth: 1 }).position([0, 0.5, 0])
+ * export const field = Space.hittable(crate).pipe(Result.flatMap(Space.distanceField({ cell: 0.1 })))
+ *
+ * const crateField = Space.input.grid("crate", { dimensions: 3, size: 4 })
+ * // Drops that fall on the crate stay on its surface and slide off it.
+ * export const Drops = Space.simulation("Drops", {
+ *   params: Schema.Struct({ seed: Schema.Finite }),
+ *   state: { position: { size: 3, bounds: { low: [-2, 0, -1.2], high: [2, 4, 1.2] } }, velocity: { size: 3 } },
+ *   init: Space.wgsl`
+ *     let s = u32(params.seed);
+ *     output.position = vec3f(random(input.index, s) * 4.0 - 2.0, 4.0, random(input.index, s + 1u) * 2.4 - 1.2);
+ *     output.velocity = vec3f(0.0);`,
+ *   update: Space.wgsl`
+ *     var v = state.velocity + vec3f(0.0, -9.8, 0.0) * input.seconds;
+ *     var p = state.position + v * input.seconds;
+ *     let out = ${crateField.sample}(p);
+ *     if (out.w < 0.0) {
+ *       let n = normalize(out.xyz);
+ *       p -= n * out.w;
+ *       v -= n * min(dot(v, n), 0.0);
+ *     }
+ *     output.position = p;
+ *     output.velocity = v;`,
+ * })
+ * ```
+ *
+ * @category constructors
+ */
+export const distanceField: {
+  (options: DistanceFieldOptions): (hittable: Hittable) => Result.Result<Grid<3, 4>, DistanceFieldError>
+  (hittable: Hittable, options: DistanceFieldOptions): Result.Result<Grid<3, 4>, DistanceFieldError>
+} = Function.dual(2, measure)
 
 /**
  * The ray from a camera through a point of the box the world is drawn in, as `Space.project`
