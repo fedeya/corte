@@ -8,13 +8,20 @@ export const cross = (a: Vec, b: Vec): Vec => [
 ]
 export const dot = (a: Vec, b: Vec) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2]
 
+/** Where the turn of a unit quaternion `[x, y, z, w]` carries +x, +y and +z. */
+export const basisOf = ([x, y, z, w]: readonly [number, number, number, number]): Basis => [
+  [1 - 2 * (y * y + z * z), 2 * (x * y + w * z), 2 * (x * z - w * y)],
+  [2 * (x * y - w * z), 1 - 2 * (x * x + z * z), 2 * (y * z + w * x)],
+  [2 * (x * z + w * y), 2 * (y * z - w * x), 1 - 2 * (x * x + y * y)],
+]
+
 export const unit = (a: Vec): Vec => {
   const length = Math.hypot(a[0], a[1], a[2])
   return length === 0 ? [0, 0, 0] : [a[0] / length, a[1] / length, a[2] / length]
 }
 
-// Turns read back: the degrees Space's placements turn by, Rz · Ry · Rx, from where a turn carries
-// the three axes. Space reads a swing back with it, and Physics a body's turn.
+// Turns read back: the degrees a Space `rotation` turns by, from where a turn carries the three
+// axes. Space places things with them, and Rigging places the links it solves.
 
 /** A turn as where it carries +x, +y and +z: its matrix's columns, each one long, square to each other. */
 export type Basis = readonly [Vec, Vec, Vec]
@@ -44,9 +51,45 @@ export const turnsOf = ([x, y, z]: Basis): Vec => {
   return [a + 0, b + 0, c + 0]
 }
 
-/** Where the turn of a unit quaternion `[x, y, z, w]` carries +x, +y and +z. */
-export const basisOf = ([x, y, z, w]: readonly [number, number, number, number]): Basis => [
-  [1 - 2 * (y * y + z * z), 2 * (x * y + w * z), 2 * (x * z - w * y)],
-  [2 * (x * y - w * z), 1 - 2 * (x * x + z * z), 2 * (y * z + w * x)],
-  [2 * (x * z + w * y), 2 * (y * z - w * x), 1 - 2 * (x * x + y * y)],
-]
+/**
+ * The least turn that carries `from`, one of the axes, onto the direction `to`, one long: round
+ * the line square to both. Opposite them, it's half a turn round `pivot`, another axis.
+ */
+export const swing = (from: Vec, to: Vec, pivot: Vec): Basis => {
+  const normal = cross(from, to)
+  const sine = Math.hypot(normal[0], normal[1], normal[2])
+  const cosine = dot(from, to)
+  const [axis, s, c]: readonly [Vec, number, number] =
+    sine > 1e-12 ? [unit(normal), sine, cosine] : cosine > 0 ? [from, 0, 1] : [pivot, 0, -1]
+  // Rodrigues: v cos + (axis × v) sin + axis (axis · v)(1 − cos).
+  const turn = (v: Vec): Vec => {
+    const [side, along] = [cross(axis, v), dot(axis, v) * (1 - c)]
+    return [
+      v[0] * c + side[0] * s + axis[0] * along,
+      v[1] * c + side[1] * s + axis[1] * along,
+      v[2] * c + side[2] * s + axis[2] * along,
+    ]
+  }
+  return [turn([1, 0, 0]), turn([0, 1, 0]), turn([0, 0, 1])]
+}
+
+/**
+ * The turn that faces +z along `forward` with +y as near `up` as it goes. Where `up` lies along
+ * `forward` it can't say which way the top goes, so it turns the least it can from facing +z:
+ * facing up, its top goes to -z, as a thing on its back; facing down, to +z, as a thing on its
+ * face. No `forward` at all leaves it unturned.
+ */
+export const facing = (forward: Vec, up: Vec): Basis => {
+  const z = unit(forward)
+  if (z[0] === 0 && z[1] === 0 && z[2] === 0) {
+    return [
+      [1, 0, 0],
+      [0, 1, 0],
+      [0, 0, 1],
+    ]
+  }
+  const left = cross(unit(up), z)
+  if (Math.hypot(left[0], left[1], left[2]) < 1e-12) return swing([0, 0, 1], z, [0, 1, 0])
+  const x = unit(left)
+  return [x, cross(z, x), z]
+}

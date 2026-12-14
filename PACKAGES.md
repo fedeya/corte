@@ -182,10 +182,6 @@ import each symbol from the package that implements it.
   [Grid](packages/shapes/src/grid.ts) and [Solids](packages/shapes/src/solids.ts) keep
   vertex limits and subdivision defaults together. Shapes knows nothing about the
   scene, the renderer or the component tree.
-- **Motion** owns the camera plan, its moves, their order and their timing curves.
-  The [camera element](packages/core/src/effect-ui/elements.ts) asks for a framing
-  at the current time. [Layout](packages/core/src/layout/framing.ts) resolves
-  the targets and applies the transform once, including to attached drawings.
 - **Physics** owns Rapier, in the build that gives the same numbers on every machine, and what it
   [simulates](packages/physics/src/physics.ts): bodies, their shapes, contacts and when a pile
   settles. Space owns [the rigid body tree](packages/space/src/rigid.ts), infers collision shapes
@@ -193,6 +189,10 @@ import each symbol from the package that implements it.
   reads this contract without making Space depend on Rapier. It steps through Core's [fixed-rate simulation](packages/core/src/time/simulation.ts),
   which keeps every step for a frame to read, and reads turns back with Runtime's vector math as
   Space places them. Its engine is a service a Layer builds before film time starts.
+- **Motion** owns the camera plan, its moves, their order and their timing curves.
+  The [camera element](packages/core/src/effect-ui/elements.ts) asks for a framing
+  at the current time. [Layout](packages/core/src/layout/framing.ts) resolves
+  the targets and applies the transform once, including to attached drawings.
 - **Rigging** owns OpenBone, the solver and [binding a drawing to a
   skeleton](packages/rigging/src/internal/rig-2d-path.ts). The binding uses
   `Path.cubicContours` to turn a drawing into editable cubic curves, including the

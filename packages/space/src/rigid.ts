@@ -142,9 +142,12 @@ const infer = (name: string, node: Node, parent: M.Affine, moving: boolean, part
     case "box":
     case "sphere":
     case "cylinder":
+      // A wall changes the collision surface. Use the same solid as the renderer.
+      if ("wall" in shape) break
       parts.push(fitted(shape, matrix))
       return
     case "plane":
+      if ("wall" in shape) break
       if (moving) return fail(name, "A moving plane has no thickness. Give it a box collider with depth")
       break
     case "extrude":

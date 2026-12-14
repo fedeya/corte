@@ -69,12 +69,12 @@ const upstreamOf = (folder: string) => {
       return ["core", "shapes"]
     case "kit":
       return ["core", "assets", ...disciplines]
+    case "physics":
+      return ["core", "runtime", "space"]
     case "space":
       return ["assets", "core", "geometry", "runtime"]
     case "rigging":
       return ["core", "geometry"]
-    case "physics":
-      return ["core", "runtime", "space"]
     default:
       return ["core"]
   }
