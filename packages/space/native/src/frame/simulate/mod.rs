@@ -13,8 +13,8 @@
 //! last. To read step n it starts from the nearest state at or before n, steps forward and copies
 //! the state at the moment into the exposure's columns, all under the run's lock and in
 //! submissions of its own, before the exposure's own work: later steps move only the run's
-//! buffers. Saved states across the process share one budget. Each stage leases the runs it
-//! reads; a run no stage leases is freed.
+//! buffers. Saved states across the process share one budget. Each prepared source leases its
+//! runs across stage rotations. A run is freed when its last source lets go.
 
 pub(crate) mod source;
 
@@ -578,7 +578,7 @@ fn cache() -> Result<std::sync::MutexGuard<'static, HashMap<String, Slot>>> {
     CACHE.get_or_init(Mutex::default).lock().map_err(|_| failure("the simulations are unusable after a panic"))
 }
 
-/// Gives up `lease`'s hold on every run, freeing the runs no other stage holds.
+/// Gives up `lease`'s hold on every run, freeing the runs no other source holds.
 pub(crate) fn release(lease: u64) {
     if let Ok(mut runs) = cache() {
         runs.retain(|_, slot| {
@@ -608,7 +608,7 @@ pub(crate) fn record(stage: &crate::store::Stage, gpu: &Gpu, calls: &[Simulation
                     runs.entry(key).or_insert(Slot { leases: HashSet::new(), entry: Arc::new(Mutex::new(made)) })
                 }
             };
-            slot.leases.insert(stage.lease);
+            slot.leases.insert(stage.lease.0);
             Arc::clone(&slot.entry)
         };
         let mut entry = entry.lock().map_err(|_| failure("a simulation is unusable after a panic"))?;

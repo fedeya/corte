@@ -1846,8 +1846,6 @@ export const stage = Effect.fnUntraced(function* (
   return {
     shapes,
     sync,
-    /** Lets go of the simulations this stage's frames read. */
-    release: staging.releaseSimulations ?? Effect.void,
     upload: Effect.fnUntraced(function* (key: string, mesh: Mesh, shape: Shape) {
       shapes.set(key, yield* uploadMesh(key, mesh, shape))
     }),

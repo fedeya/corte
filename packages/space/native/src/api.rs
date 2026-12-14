@@ -9,7 +9,7 @@ use napi_derive::napi;
 
 use crate::frame::Exposure;
 use crate::layout::{INSTANCE_FLOATS, Instance};
-use crate::store::{Stage, Surface};
+use crate::store::{Lease, Stage, Surface};
 use crate::world::World;
 use crate::{failure, gpu, text};
 
@@ -114,6 +114,26 @@ impl PlacementTree {
     }
 }
 
+/// One prepared source's hold on simulation states. This never owns a renderer.
+#[napi]
+pub struct SimulationLease {
+    inner: Arc<Lease>,
+}
+
+#[napi]
+impl SimulationLease {
+    #[napi(constructor)]
+    pub fn new() -> Self {
+        Self { inner: Arc::new(Lease::new()) }
+    }
+
+    /// Release promptly at scope close, even if a frame still holds a stage.
+    #[napi]
+    pub fn release(&self) {
+        crate::frame::simulate::release(self.inner.0);
+    }
+}
+
 /// The meshes and textures one source of 3D draws with, on the process's GPU.
 #[napi]
 pub struct Renderer {
@@ -123,22 +143,15 @@ pub struct Renderer {
 #[napi]
 impl Renderer {
     #[napi(constructor)]
-    pub fn new() -> Result<Self> {
+    pub fn new(lease: &SimulationLease) -> Result<Self> {
         gpu()?;
-        Ok(Self { stage: Arc::new(Stage::new()) })
+        Ok(Self { stage: Arc::new(Stage::new(Arc::clone(&lease.inner))) })
     }
 
     /// The GPU it draws on, and through what.
     #[napi]
     pub fn adapter(&self) -> Result<String> {
         Ok(gpu()?.adapter.clone())
-    }
-
-    /// Lets go of the simulations this stage read: a run no other stage reads is freed, its saved
-    /// states with it. A later frame of the stage steps what it reads again.
-    #[napi]
-    pub fn release_simulations(&self) {
-        crate::frame::simulate::release(self.stage.lease);
     }
 
     /// Compile one film-defined material on this stage, shared by its frames and instances.

@@ -400,10 +400,6 @@ export const source = <
       for (const [key, sky] of Object.entries(skies)) allRound[key] = yield* readSky(key, sky)
       const faces = yield* Faces
       const gpu = yield* current
-      // Every stage this source opens leases the simulations its frames read, until preparation
-      // ends: a run no other source reads is then freed, its saved states with it.
-      const opened = new Set<Effect.Success<ReturnType<typeof Gpu.stage>>>()
-      yield* Effect.addFinalizer(() => Effect.forEach(opened, (stage) => stage.release, { discard: true }))
       const open = Gpu.stage(
         gpu,
         name,
@@ -417,7 +413,7 @@ export const source = <
         programs,
         shaders,
         clouds,
-      ).pipe(Effect.tap((stage) => Effect.sync(() => opened.add(stage))))
+      )
       // A film registers its resources as the view builds. Inspection needs the
       // loaded meshes, but only a draw needs a device. Fixed sources stage
       // their declared resources during preparation as before.

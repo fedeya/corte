@@ -33,7 +33,7 @@ const Bounce = Space.simulation("Bounce", {
     output.position = clamp(output.position, vec3f(-2.5, 0.0, -1.0), vec3f(2.5, 4.5, 1.0));`,
 })
 
-const film = (shutter: boolean, rate = 96) =>
+const film = (shutter: boolean, rate = 96, rotate = false) =>
   Film.make({
     video: { width: size, height: size, fps },
     defaultFont: Inter,
@@ -45,10 +45,18 @@ const film = (shutter: boolean, rate = 96) =>
           reads: { time: Video.Time },
           view: (h) => {
             const { position } = Space.sample(balls, h.reads.time)
+            const firstBatch = h.reads.time.age === 1
             return h.world
               .camera(camera)
               .environment({ background: "black" })
-              .children(h.points.geometry({ positions: position, diameter: 0.5 }).material({ unlit: true }))
+              .children(
+                h.points.geometry({ positions: position, diameter: 0.5 }).material({ unlit: true }),
+                // Leave 256 distinct shapes behind on the next draw, forcing a new stage.
+                rotate &&
+                  Array.from({ length: firstBatch ? 256 : 1 }, (_, i) =>
+                    h.box.geometry({ width: i + (firstBatch ? 1 : 257) }).position([500, 0, 0]),
+                  ),
+              )
           },
         })
         const Shot = Video.view({
@@ -119,6 +127,29 @@ it.effect("dies at the timeline with what to change in a run's options", () =>
     )
     expect(Exit.isFailure(rate) && Cause.pretty(rate.cause)).toContain("rate of whole steps a second")
   }),
+)
+
+it.effect.skipIf(!spaceReady)("shares simulation state across geometry rotations and frees it with the source", () =>
+  Effect.gen(function* () {
+    const before = yield* counters
+    yield* Effect.scoped(
+      Effect.gen(function* () {
+        const prepared = yield* Film.prepare(film(false, 96, true))
+        const { look } = yield* skiaOver(prepared.assets)
+        const draw = (index: number) => prepared.sceneAt(Film.FrameIndex.make(index)).pipe(Effect.flatMap(look))
+        const initial = yield* draw(24)
+        const warm = yield* counters
+        yield* draw(48)
+        const advanced = yield* counters
+        expect(advanced.simulationSteps - warm.simulationSteps).toBe(96)
+        expect(advanced.simulationBytes).toBeGreaterThan(before.simulationBytes)
+        const again = yield* draw(24)
+        expect(again.pixels).toEqual(initial.pixels)
+        expect((yield* counters).simulationSteps).toBe(advanced.simulationSteps)
+      }),
+    )
+    expect((yield* counters).simulationBytes).toBe(before.simulationBytes)
+  }).pipe(Effect.provide(services)),
 )
 
 it.effect.skipIf(!spaceReady)(

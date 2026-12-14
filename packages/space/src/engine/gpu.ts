@@ -4,6 +4,7 @@ import * as Option from "effect/Option"
 import * as Path from "effect/Path"
 import * as Predicate from "effect/Predicate"
 import * as Schema from "effect/Schema"
+import * as Scope from "effect/Scope"
 import * as Semaphore from "effect/Semaphore"
 import type { Canvas } from "@corte/core/Pixels"
 import {
@@ -94,11 +95,6 @@ export interface Stage {
     frames: ReadonlyArray<WorldFrame>,
     textures: ReadonlyArray<FrameTexture>,
   ) => Effect.Effect<void, GpuError>
-  /**
-   * Lets go of the simulations its frames read: the process frees a run no other stage reads, its
-   * saved states with it.
-   */
-  readonly releaseSimulations?: Effect.Effect<void>
 }
 
 // A native capability of the actual stage and its prepared drawer. Custom implementations of
@@ -153,7 +149,12 @@ const opened = Native.open.pipe(
 
 const NativeFunction = Schema.declare(Predicate.isFunction)
 const decodeSpace = Schema.decodeUnknownEffect(
-  Schema.Struct({ Renderer: NativeFunction, PlacementTree: NativeFunction, textMesh: NativeFunction }),
+  Schema.Struct({
+    SimulationLease: NativeFunction,
+    Renderer: NativeFunction,
+    PlacementTree: NativeFunction,
+    textMesh: NativeFunction,
+  }),
 )
 const decodeStage = Schema.decodeUnknownEffect(
   Schema.Struct({
@@ -162,9 +163,9 @@ const decodeStage = Schema.decodeUnknownEffect(
     addTexture: NativeFunction,
     addPanorama: NativeFunction,
     render: NativeFunction,
-    releaseSimulations: Schema.optional(NativeFunction),
   }),
 )
+const decodeLease = Schema.decodeUnknownEffect(Schema.Struct({ release: NativeFunction }))
 const decodeTree = Schema.decodeUnknownEffect(Schema.Struct({ place: NativeFunction }))
 const decodeRows = Schema.decodeUnknownSync(Schema.instanceOf(Float32Array))
 const decodeIndex = Schema.decodeUnknownEffect(Schema.Int)
@@ -217,19 +218,21 @@ const renderer = Effect.fnUntraced(function* (addon: Effect.Effect<unknown, GpuE
       Effect.flatMap((exports) =>
         decodeSpace(exports).pipe(
           Effect.flatMap((binding) =>
-            Effect.all([decodeStage(binding.Renderer.prototype), decodeTree(binding.PlacementTree.prototype)]).pipe(
-              Effect.map(([methods, tree]) => ({ ...binding, methods, tree })),
-            ),
+            Effect.all([
+              decodeStage(binding.Renderer.prototype),
+              decodeTree(binding.PlacementTree.prototype),
+              decodeLease(binding.SimulationLease.prototype),
+            ]).pipe(Effect.map(([methods, tree, lease]) => ({ ...binding, methods, tree, lease }))),
           ),
           Effect.mapError((cause) => fail(new GpuOutdatedError({ feature: "space", cause }))),
         ),
       ),
     ),
   )
-  const stage = Effect.gen(function* () {
+  const stage = Effect.fnUntraced(function* (lease: unknown) {
     const { Renderer, methods, PlacementTree, tree } = yield* space
     const made = yield* Effect.try({
-      try: (): unknown => Reflect.construct(Renderer, []),
+      try: (): unknown => Reflect.construct(Renderer, [lease]),
       catch: callFailed("start", false),
     })
     const args = (
@@ -271,19 +274,14 @@ const renderer = Effect.fnUntraced(function* (addon: Effect.Effect<unknown, GpuE
           ]),
         ),
     }
-    const release = methods.releaseSimulations
-    const releasing: Stage =
-      release === undefined
-        ? staged
-        : { ...staged, releaseSimulations: Effect.sync(() => void Reflect.apply(release, made, [])) }
-    nativeStages.set(releasing, {
+    nativeStages.set(staged, {
       renderer: made,
       retain: (nodes, rows) => {
         const kept: unknown = Reflect.construct(PlacementTree, [nodes])
         return (changes) => decodeRows(Reflect.apply(tree.place, kept, [rows, changes]))
       },
     })
-    return releasing
+    return staged
   })
 
   const solidText = (
@@ -299,7 +297,25 @@ const renderer = Effect.fnUntraced(function* (addon: Effect.Effect<unknown, GpuE
       ),
     )
 
-  return Gpu.of({ stage, solidText })
+  // One lease per prepared source. Only the first draw opens the addon, and
+  // rotating a stage keeps simulation state without retaining its meshes.
+  return Effect.fnUntraced(function* () {
+    const scope = yield* Effect.scope
+    const lease = yield* Effect.cached(
+      Effect.acquireRelease(
+        Effect.gen(function* () {
+          const { SimulationLease, lease } = yield* space
+          const owner = yield* Effect.try({
+            try: (): unknown => Reflect.construct(SimulationLease, []),
+            catch: callFailed("start", false),
+          })
+          return { owner, release: lease.release }
+        }),
+        ({ owner, release }) => Effect.sync(() => void Reflect.apply(release, owner, [])),
+      ).pipe(Scope.provide(scope)),
+    )
+    return Gpu.of({ stage: Effect.flatMap(lease, ({ owner }) => stage(owner)), solidText })
+  })
 })
 
 // Share the decoded addon and its draw permits. Each source still gets its own stage.
@@ -314,7 +330,7 @@ const device = Effect.runSync(
 
 export const current = Effect.flatMap(
   Effect.serviceOption(Gpu),
-  Option.match({ onNone: () => device, onSome: Effect.succeed }),
+  Option.match({ onNone: () => Effect.flatMap(device, (forSource) => forSource()), onSome: Effect.succeed }),
 )
 
-export const probe = Effect.flatMap(current, (gpu) => gpu.stage)
+export const probe = Effect.scoped(Effect.flatMap(current, (gpu) => gpu.stage))
