@@ -17,10 +17,10 @@ it.effect("keeps comparison excerpts and downloads in step with the films", () =
     for (const engine of Competitor.literals) {
       const page = comparison(engine)
       expect(SiteRoute.parse(page.path)).toMatchObject({ value: { _tag: "Compare", params: { engine } } })
-      for (const asset of [page.ringside.movie, page.ringside.poster, page.ringside.source, page.ringside.captions]) {
+      for (const asset of [page.film.movie, page.film.poster, page.film.source, page.film.captions]) {
         expect(files).toContain(path.basename(asset))
       }
-      const captions = yield* source(path.basename(page.ringside.captions))
+      const captions = yield* source(path.basename(page.film.captions))
       expect(captions).toMatch(/^WEBVTT/)
       expect(captions).toContain(page.name)
       expect(captions).toContain("corte")

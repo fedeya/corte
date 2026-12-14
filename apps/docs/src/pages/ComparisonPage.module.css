@@ -92,7 +92,7 @@
   border-radius: 10px;
   box-shadow: 0 0 0 1px var(--rule);
 }
-.bill video {
+.premiere video {
   border-radius: 14px;
   box-shadow:
     0 0 0 1px var(--muted),
@@ -116,10 +116,10 @@
 .page figcaption a:first-of-type {
   margin-left: auto;
 }
-.bill figcaption {
+.premiere figcaption {
   margin-top: 21px;
 }
-.bill strong {
+.premiere strong {
   font:
     400 21px "Limelight",
     serif;
@@ -154,20 +154,20 @@
 .page section {
   margin-top: 64px;
 }
-.round {
+.chapter {
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 16px;
   margin-bottom: 24px;
 }
-.round .kicker {
+.chapter .kicker {
   margin-bottom: 8px;
 }
-.round .kicker::after {
+.chapter .kicker::after {
   content: " ✦";
 }
-.round img {
+.chapter img {
   width: clamp(80px, 11vw, 132px);
   height: clamp(76px, 9vw, 110px);
   object-fit: contain;
@@ -355,7 +355,7 @@
   .page h3 {
     font-size: 20px;
   }
-  .round {
+  .chapter {
     margin-bottom: 18px;
   }
 }
@@ -372,14 +372,14 @@
   .hero {
     margin-bottom: 24px;
   }
-  .bill video {
+  .premiere video {
     aspect-ratio: 1.83;
     object-fit: cover;
   }
-  .bill video:fullscreen {
+  .premiere video:fullscreen {
     object-fit: contain;
   }
-  .bill figcaption span {
+  .premiere figcaption span {
     order: 1;
     width: 100%;
   }

@@ -38,40 +38,40 @@ const Demo = <M>(h: Html.H<M>, demo: Comparison["demos"][number]) =>
     ),
   )
 
-const Fight = <M>(h: Html.H<M>, { ringside, corteVersion }: Comparison) =>
-  h.figure.class(styles.bill).children(
+const ShortFilm = <M>(h: Html.H<M>, { film, corteVersion, name }: Comparison) =>
+  h.figure.class(styles.premiere).children(
     h.video
       .attrs({
-        src: ringside.movie,
-        poster: ringside.poster,
-        width: "1440",
-        height: "560",
+        src: film.movie,
+        poster: film.poster,
+        width: "1600",
+        height: "680",
         controls: "",
         loop: "",
         muted: "",
         playsinline: "",
         preload: "none",
-        "aria-label": ringside.description,
+        "aria-label": film.description,
       })
       .prop("muted", true)
       .onMount(Play())
-      .children(h.track.attrs({ kind: "captions", src: ringside.captions, srclang: "en", label: "English" })),
+      .children(h.track.attrs({ kind: "captions", src: film.captions, srclang: "en", label: "English" })),
     h.figcaption.children(
-      h.strong.children("Ringside"),
-      h.span.children(`Made with corte ${corteVersion}`),
-      h.a.attrs({ href: ringside.movie, download: "Ringside.mp4" }).children("MP4"),
+      h.strong.children("Perihelion"),
+      h.span.children(`3D, voice and score in corte ${corteVersion}`),
+      h.a.attrs({ href: film.movie, download: `Perihelion-${name}.mp4` }).children("MP4"),
       h.a
-        .attrs({ href: ringside.captions, download: "Ringside.vtt", "aria-label": "Download English captions" })
+        .attrs({ href: film.captions, download: `Perihelion-${name}.vtt`, "aria-label": "Download English captions" })
         .children("CC"),
-      h.a.attrs({ href: ringside.source, download: "Ringside.ts" }).children("Ringside.ts"),
+      h.a.attrs({ href: film.source, download: "Perihelion.ts" }).children("Perihelion.ts"),
     ),
   )
 
-const Round = <M>(h: Html.H<M>, number: string, title: string, pose: Cameo["pose"]) =>
+const Chapter = <M>(h: Html.H<M>, number: string, title: string, pose: Cameo["pose"]) =>
   h.header
-    .class(styles.round)
+    .class(styles.chapter)
     .children(
-      h.div.children(h.p.class(styles.kicker).children(`Round ${number}`), h.h2.children(title)),
+      h.div.children(h.p.class(styles.kicker).children(`Chapter ${number}`), h.h2.children(title)),
       h.img.attrs({ src: `/features/cast/${pose}.png`, alt: "", loading: "lazy", decoding: "async" }),
     )
 
@@ -111,7 +111,7 @@ export const comparisonPage = (engine: Competitor) => {
             h.h1.children("corte ", h.span.children("vs"), " ", name),
             h.p.class(styles.summary).children(...page.choices.map((choice) => h.span.children(choice))),
           ),
-        Fight(h, page),
+        ShortFilm(h, page),
         h.nav
           .class(styles.index)
           .attr("aria-label", "On this page")
@@ -123,7 +123,7 @@ export const comparisonPage = (engine: Competitor) => {
         h.section
           .attr("id", "comparison")
           .children(
-            Round(h, "01", "Which engine fits?", "clac-looks"),
+            Chapter(h, "01", "Which engine fits?", "clac-looks"),
             h.p.children(page.decision),
             h.table
               .attr("aria-label", "Film production workflows")
@@ -165,7 +165,7 @@ export const comparisonPage = (engine: Competitor) => {
         h.section
           .attr("id", "eclipse")
           .children(
-            Round(h, "02", "One shot, two renders", "clac-photos"),
+            Chapter(h, "02", "One shot, two renders", "clac-photos"),
             h.div.class(styles.pair).children(...page.demos.map((demo) => Demo(h, demo))),
             h.details
               .attr("id", "reproduce")
@@ -198,7 +198,7 @@ export const comparisonPage = (engine: Competitor) => {
         h.section
           .attr("id", "sound")
           .children(
-            Round(h, "03", cut.title, "clac-hears"),
+            Chapter(h, "03", cut.title, "clac-hears"),
             h.div
               .class(styles.pair)
               .children(

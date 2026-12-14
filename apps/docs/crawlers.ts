@@ -389,7 +389,7 @@ const comparisonAsMarkdown = (page: Comparison, absolute: (path: string) => stri
     "",
     fenced("sh", cut.commands),
     "",
-    `[Ringside, narrated comparison made with corte ${page.corteVersion}](${absolute(page.ringside.movie)}) · [English captions](${absolute(page.ringside.captions)}) · [Ringside.ts](${absolute(page.ringside.source)})`,
+    `[Perihelion, a 22-second orbital race rendered in corte ${page.corteVersion}](${absolute(page.film.movie)}) · [English captions](${absolute(page.film.captions)}) · [Perihelion.ts](${absolute(page.film.source)})`,
     "",
     "## Reproduce the eclipse",
     "",
