@@ -213,7 +213,209 @@ export const Shot = Video.view({ name: "Shot", view: h => h.space(Street(h, {}))
 
 The letters use the same `Assets.font` or `GoogleFonts` face as a 2D label. They are centered horizontally, with the baseline at y = 0 and one world unit per em. The default depth is 0.2. Use `spacing` to add space between letters in ems. An empty or blank string draws nothing.
 
-Use `h.box`, `h.plane`, `h.sphere` and `h.cylinder` as they are or set their dimensions with `.geometry(...)`. Give `h.lathe`, `h.extrude`, `h.tube` and `h.sweep` their profile, shape or points in `.geometry(...)`. Each call replaces the geometry settings. Moving or repainting a shape reuses the same mesh. Run `corte frame Film.ts --at 0 --json` to read each shape's path, kind and copy count, the words and font of solid text, and each drawing a surface is painted with: its size and the things it shows on. These describe the tree before camera clipping.
+Use `h.box`, `h.plane`, `h.sphere` and `h.cylinder` as they are or set their dimensions with `.geometry(...)`. Give `h.lathe`, `h.extrude`, `h.tube`, `h.sweep` and `h.loft` their profile, shape, points or sections in `.geometry(...)`. Each call replaces the geometry settings. Moving or repainting a shape reuses the same mesh. Run `corte frame Film.ts --at 0 --json` to read each shape's path, kind and copy count, the words and font of solid text, and each drawing a surface is painted with: its size and the things it shows on. These describe the tree before camera clipping.
+
+### Points, sprites and trails
+
+A sprite keeps facing the camera, including in a reflection or a second camera's pass.
+Use a rectangle for a label or an image and a circle for a point. For thousands of points
+with no node each, use a [point cloud](#point-clouds-from-arrays). Both default to one world
+unit. Moving a sprite away from a perspective camera makes it smaller. Group rotation moves
+the centers. Use `.roll(15)` to turn the picture counterclockwise by 15 degrees. Each enclosing
+instance adds its own `spriteRoll` in degrees.
+
+```ts
+import { Space } from "corte-video"
+
+const h = Space.tags
+export const stars = h.instances
+  .placements([
+    { position: [-1, 0, 0], tint: "orange" },
+    { position: [1, 1, -2], scale: 2 },
+  ])
+  .children(h.sprite.geometry({ shape: "circle", diameter: 0.1 }).material({ unlit: true }))
+
+export const streak = h.sprite.geometry({ width: 1, height: 0.1 }).roll(15)
+```
+
+A ribbon connects two or more local positions in order. Supply a route directly, or sample
+an object's flight to make a trail. Build the path from film time so a seek or a shutter
+sample produces the same trail as playing from the beginning.
+
+```ts
+import { Animation, Space, Video } from "corte-video"
+import { Predicate } from "effect"
+
+const h = Space.tags
+export const trail = (now: Video.Now, flight: (seconds: number) => Space.Vec3) => {
+  const points = Animation.emit(now, { during: {}, perSecond: 60, lifetime: "0.6 seconds" })
+    .filter(({ born }) => born.age < now.age)
+    .map(({ born, life }) => ({
+      position: flight(born.age),
+      opacity: 1 - Animation.progress(life),
+    }))
+  const position = flight(now.age)
+  points.push({ position, opacity: 1 })
+  return h.group(
+    Predicate.isTupleOfAtLeast(points, 2) &&
+      h.ribbon.geometry({ width: 0.07, points }).material({ color: "orange" }),
+    h.sprite.geometry({ shape: "circle", diameter: 0.12 }).position(position),
+  )
+}
+```
+
+Each point can override the full `width` in local units (zero makes a tip), multiply the
+material by a `tint` and set `opacity`. These values interpolate along the strip. Texture U runs
+across the width and V follows distance along the local path from 0 to 1. Vertex attributes
+use two vertices per point, first U = 0, then U = 1. Paths with the same point count reuse
+the same mesh.
+
+Sprites and ribbons respect depth and receive light. They do not cast shadows. Transparent
+ribbons sort as whole objects. Split crossing paths into separate ribbons if the order matters.
+In `corte frame --json`, look under `shapes` for the sprite shape, ribbon point count and
+number of copies before clipping.
+
+### Particles from a moving source
+
+`Animation.emit` gives each birth an id and two clocks. `Space.particles` samples the
+launch at `born` and advances it by `life.age` seconds. A wheel can turn after throwing
+water without dragging the drops along. Keep the batch in a stationary group and supply
+the wheel's position and rotation at birth.
+
+```ts
+import { Animation, Space, Video } from "corte-video"
+
+const h = Space.tags
+const spray = Space.particles({
+  seed: 7,
+  from: [0, 0.05, 0],
+  placement: ({ born }) => ({ position: [born.age * 2, 0, 0] }),
+  velocity: [0, 3, -2],
+  spread: 30,
+  acceleration: [0.4, -9.81, 0],
+  collision: { point: [0, 0, 0], normal: [0, 1, 0], response: "kill" },
+})
+
+export const water = (now: Video.Now, beads: boolean) => {
+  const drops = spray(Animation.emit(now, {
+    during: {}, perSecond: 1200, lifetime: "1 second",
+  }))
+  if (beads) {
+    return h.instances.placements(drops.map(({ position }) => ({ position })))
+      .children(h.sphere.scale(0.02))
+  }
+  return h.instances.placements(drops.map(Space.streak("8 millis")))
+    .children(h.sprite.geometry({ shape: "circle", diameter: 0.02 }))
+}
+```
+
+The source can also be a box with full dimensions, as in `from: { box: [8, 0, 4] }` for
+rain across a rectangle, or a mesh surface. A surface uses the area of each triangle
+in the supplied mesh. To launch along its local face normals, use the sampled normal.
+
+```ts
+import { Space } from "corte-video"
+
+export const sparks = Space.particles({
+  seed: 12,
+  from: { surface: Space.sphere() },
+  velocity: ({ normal }) => normal ?? [0, 1, 0],
+  spread: 12,
+  acceleration: [0, -2, 0],
+  collision: {
+    point: [0, -1, 0], normal: [0, 1, 0], response: "bounce", restitution: 0.6,
+  },
+})
+```
+
+Velocity uses local units per second. The launch transform also turns and scales velocity.
+Add any speed inherited from the source explicitly. The cone angle runs from the velocity
+axis to the edge, in degrees. Acceleration is constant in the batch's axes. The plane's
+normal points into the allowed half-space. At contact, `"kill"` removes the drop, `"stop"`
+holds it at the hit and `"bounce"` returns the specified fraction of its normal speed.
+Tangential motion continues through a bounce. Sampling a later time skips earlier impacts.
+
+`Space.streak` projects instantaneous travel for each camera and reflection. It adds that
+length to the sprite's width, centered on the current position. Use shutter samples for
+curved paths or camera motion. Under `shapes` in `corte frame --json`, `travel` reports the
+count and range of added widths in scene units before clipping, per view. The main view
+has no `pass` name. A sprite inherits the nearest supplied `spriteTravel` in nested
+batches. Set it to `[0, 0, 0]` to clear it.
+
+### Point clouds from arrays
+
+`h.points` draws many points as one thing, from arrays, the way a Drei `<Points positions
+colors sizes>` does. Each point is a disc facing every camera, or a square with
+`shape: "square"`. The GPU reads the arrays as one buffer and expands each point itself, so a
+point costs 32 bytes and no node, placement or JavaScript object of its own.
+
+```ts
+import { Animation, Space } from "corte-video"
+
+const h = Space.tags
+const count = 50_000
+const positions = new Float32Array(count * 3)
+const colors = new Float32Array(count * 3)
+for (let i = 0; i < count; i++) {
+  const r = 3 * Math.sqrt(Animation.random(1, i, 0))
+  const a = 2 * Math.PI * Animation.random(1, i, 1)
+  positions.set([Math.cos(a) * r, 0.2 * (Animation.random(1, i, 2) - 0.5), Math.sin(a) * r], i * 3)
+  colors.set([1, 0.6 + 0.4 * (r / 3), 0.3], i * 3)
+}
+
+export const dust = h.points
+  .geometry({ positions, colors, diameter: 0.02 })
+  .rotation([10, 0, 0])
+  .material({ unlit: true })
+```
+
+- `positions` holds x, y and z for each point, in the cloud's local units.
+- `diameter` is every point's width in local units, 1 by default, as a sprite's is. Give
+  `diameters` instead, one a point, for points of their own sizes. A perspective camera shows a
+  far point smaller, and the cloud's `scale` scales the points with their spacing. There is no
+  size in pixels: a point keeps its size in the world at any resolution.
+- `colors` holds red, green and blue for each point, in linear light, as a mesh's vertex
+  colors do: they multiply the material's `color`. Without them every point is white. Above 1,
+  a color glows past white under `bloom`.
+- `opacities` holds one opacity a point, from 0 to 1.
+- `.material(...)` takes what a sprite's does: `unlit`, `color`, `opacity`, `emission`, a
+  `texture` painted on each point's card, or a shader with instance attributes. As a sprite,
+  a point is lit as a card facing the camera; give it `unlit: true` for flat colors.
+
+A cloud holds what its arrays hold when `.geometry` is called. Change the points with new
+arrays, or by writing into the same ones before the call: either way the frame shows what they
+held, and the GPU receives only the 4 KiB pages of the buffer that changed. A cloud made once,
+in a constant, is read once.
+
+A cloud is a thing: place it, turn it, put it in a group or repeat it with `h.instances`, and
+each copy draws all its points with the copy's tint and opacity. Points respect depth and the
+camera's own facing in every pass. Discs and squares are solid; points that fade with
+`opacities` or `opacity` blend, and the whole cloud sorts as one object, not point by point.
+Points don't cast shadows. A cloud holds up to 4,194,304 points, and an empty one draws nothing.
+
+The same `Space.particles` samples can be a cloud and streaked sprites at once:
+
+```ts
+import { Animation, Space, Video } from "corte-video"
+
+const h = Space.tags
+const spray = Space.particles({ seed: 3, from: [0, 0, 0], velocity: [0, 2, 0], spread: 40 })
+
+export const both = (now: Video.Now) => {
+  const drops = spray(Animation.emit(now, { during: {}, perSecond: 400, lifetime: "1 second" }))
+  return h.group(
+    h.points.geometry({ positions: new Float32Array(drops.flatMap((drop) => drop.position)), diameter: 0.03 }),
+    h.instances
+      .placements(drops.map(Space.streak("20 millis")))
+      .children(h.sprite.geometry({ shape: "circle", diameter: 0.03 })),
+  )
+}
+```
+
+In `corte frame --json`, a cloud is under `shapes` with its `count`, its narrowest and widest
+`diameter`, whether it is `colored` and `faded`, the `low` and `high` corners of its points'
+box, and the `bytes` of its buffer. A positions array of the wrong length, a color below 0 or an opacity above 1 fails
+the frame with `h.points:` and what to give, naming the view.
 
 ### Sharing models and pictures
 
@@ -296,6 +498,7 @@ export const Still = Video.view({
 | `Space.extrude({ shape, depth })` | A flat polygon of `[x, y]` points made solid: arrows, logos |
 | `Space.tube({ points, radius, segments, up, closed, caps, repeat })` | A circle swept through 3D `points`, smooth, its `radius` one for all or a function of how far along it is, 0 to 1, so it tapers: cables, rope, rails, a horn. `closed` makes a loop; otherwise its ends are capped unless `caps` is false |
 | `Space.sweep({ points, shape, scale, up, closed, caps, repeat })` | Any `[x, y]` polygon swept along `points` as a tube sweeps a circle, sharp where it turns more than 30° and smooth elsewhere: rails with an I-section, beams, mouldings |
+| `Space.loft({ sections, closed, caps, repeat })` | Loops of 3D points joined section to section, each its own size and outline: a car's body, a forearm into a palm, a bottle from a square base to a round neck |
 | `Space.combine(parts)` | Several meshes merged into one, so a crowd of a thousand characters is a thousand things, not a thousand times their parts |
 | `Assets.model(path, { size })` | An OBJ, glTF or GLB file (see below) |
 
@@ -333,6 +536,47 @@ It's carried from point to point by parallel transport, the least turn that keep
 
 `Space.sweep` carries any polygon the same way. A corner of the polygon that turns more than 30° stays sharp, as `Space.extrude`'s do, and gentler ones shade smooth, so a square makes a beam and a 16-sided polygon a round rod; repeat a point to make any corner sharp.
 
+### A surface through changing sections
+
+A sweep carries one shape. When the outline itself changes along the way, as a car's body does from its tail to its nose, give `Space.loft` the sections: each a loop of 3D points, wherever and however tilted it sits, from one end to the other. Point i of each section joins point i of the next, so every section has the same number of points in the same order round, starting at the same place; from one section to the next the surface runs straight, so give more sections where the silhouette curves.
+
+```ts
+import { Space } from "corte-video"
+
+// A bottle: square at its base, rounding into a round neck. Each section repeats the points at
+// the square's corners, so the base keeps sharp edges; on the round neck the repeats don't show.
+const round = 48 // a multiple of 8, so a point lands on each corner
+const section = (height: number, width: number, squareness: number) =>
+  Array.from({ length: round }, (_, i) => {
+    const angle = (i / round) * Math.PI * 2
+    const [x, z] = [Math.cos(angle), Math.sin(angle)]
+    const reach = width * (1 + (1 / Math.max(Math.abs(x), Math.abs(z)) - 1) * squareness)
+    return [x * reach, height, z * reach] as const
+  }).flatMap((point, i) => (i % (round / 4) === round / 8 ? [point, point] : [point]))
+
+export const bottle = Space.loft({
+  sections: [section(0, 0.4, 1), section(0.9, 0.4, 1), section(1.15, 0.33, 0.5), section(1.35, 0.16, 0), section(1.7, 0.13, 0)],
+})
+
+// A ring whose section swells three times round: `closed` joins the last section to the first.
+export const wreath = Space.loft({
+  closed: true,
+  sections: Array.from({ length: 60 }, (_, i) => {
+    const turn = (i / 60) * Math.PI * 2
+    const thickness = 0.15 + 0.06 * Math.cos(turn * 3)
+    return Array.from({ length: 16 }, (_, j) => {
+      const around = (j / 16) * Math.PI * 2
+      const out = 1 + thickness * Math.cos(around)
+      return [out * Math.cos(turn), thickness * Math.sin(around), out * Math.sin(turn)] as const
+    })
+  }),
+})
+```
+
+A revision changes the sections, and the mesh follows: widen one section and only its ring moves. The surface faces out whichever way the sections run round, as long as all run the same way. Repeat a point in every section for an edge through it that stays sharp, or a whole section for an edge all round. Unlike a sweep, a loft keeps no corner sharp by itself, so an animated outline doesn't grow and lose edges as it turns. The first or the last section may close to a point; each other end is capped flat, unless `caps` is false. A texture runs round each section once from its first point, by length, and along the surface by how far the sections are apart, or `repeat: [round, along]` times. To change the sections every frame, as a palm does while the wrist moves, describe them in the tree with `h.loft.geometry({ sections })`.
+
+Sections with different numbers of points, a section that runs round the other way, or one between the ends that comes to a point fail with what to change, `Space.loft` when it's called and `h.loft` before the frame is drawn.
+
 ### The world
 
 Choose a camera with `h.world.camera(camera)`, set the light and atmosphere with `.environment({ light, sky, fog })` and put the parts and lamps in `.children(...parts)`. One camera sees the whole world. To shoot a set from two angles, draw the same set component under two cameras.
@@ -343,11 +587,11 @@ Choose a camera with `h.world.camera(camera)`, set the light and atmosphere with
 | `light` | The sun: its `direction`, `color`, `ambient` share, the `sky` and `ground` colors that tint ambient light, and `shadow` |
 | `sky` | What's all round, by its `kind`: `"gradient"`, drawn, or `"panorama"`, a picture of a place (see A sky from a panorama). It lights the world from everywhere, shows in reflections, and is drawn behind everything unless `shown: false` |
 | `background` | The color behind everything where no sky is drawn; clear without it |
-| `fog` | Things fade into a `color` between `near` and `far`, optionally lying low with a `height` |
-| `occlusion` | Darker corners and creases, within a `radius` |
+| `fog` | Things fade into a `color` between `near` and `far`, optionally lying low with a `height`. With a `scatter`, the lamps' and the sun's light shows in it (see Light in the fog) |
+| `occlusion` | Less light from all round in corners, creases and under things, within a `radius`; the sun, lamps and glows are untouched |
 | `bloom` | What's brighter than a `threshold` glows |
 | `outline` | Lines where things end and surfaces turn, for a drawn look |
-| `rays` | Sunbeams through the gaps between things |
+| `rays` | Streaks of sunlight from where the sun shows in the picture, in clear air too; for light seen in the fog, give the fog a `scatter` |
 | `tone` | A curve light goes through on its way to the picture, `"agx"` or `"neutral"`; none by default (see Light and color) |
 | `exposure` | How much brighter the light is before the curve, in stops: 1 doubles it |
 | `antialias` | Smooth edges, on by default; `false` for hard, stepped ones |
@@ -616,9 +860,88 @@ export const rod = (a: Space.Vec3, b: Space.Vec3) =>
 
 `Space.placement` places things as the renderer does, `target` included, so `Space.placement([group, thing])([0, 0, 1])` is where a thing's front ends up in the world.
 
+### Attaching parts and running them to a stop
+
+A drawer sits on its rails, a lid on its hinge, a barrel in its lens. Say where the two parts meet with one point of each: the parent's point is the part's `position`, in the parent's coordinates, and the part's own point is its `anchor`, in its own coordinates, as an anchor point is in After Effects. The anchor lands on the position, and the part's `rotation` and `scale` turn and size it round that point. No origin has to be worked out by hand: move the slot, deepen the part or shrink it, and it stays attached.
+
+Two joints move it from there, each with a stop at either end:
+
+- A `slide` runs it along a straight line: `axis` is a direction in the parent's axes, the ones its `position` is in, `travel` is how far it has run in the parent's units, and `min` and `max` are its stops.
+- A `hinge` turns it round a line through its anchor: `axis` is a direction in the parent's axes, `angle` is in degrees, counterclockwise seen from the axis's positive end as a `rotation` turns, and `min` and `max` are its stops. The part's own `rotation` turns it first, as it sits on the hinge.
+
+A travel or an angle past a stop rests on that stop, exactly, so a part can be driven past its end and hold there. Both belong to the parent: they turn, move and stretch with it. A part can slide and hinge at once, as a sheet nods forward while it comes out of a slot. Nothing carries from one frame to the next, so a frame drawn alone or after a seek backward places the part the same way.
+
+```ts
+import { Space } from "corte-video"
+
+// A printer's slot and its rear, in its own units. A smaller printer sits with its rear in the
+// slot, runs out until 40% of it is still inside, and nods its front down as it comes.
+const slot: Space.Vec3 = [0, 0.1, 0.6]
+const rear: Space.Vec3 = [0, 0, -0.6]
+export const fed = (run: number): Space.Placement => ({
+  position: slot,
+  anchor: rear,
+  scale: 0.62,
+  slide: { axis: [0, 0, 1], travel: -0.75 + 0.45 * run, min: -0.75, max: -0.3 },
+  hinge: { axis: [1, 0, 0], angle: 16 * run, min: 0, max: 16 },
+})
+
+const printer = (inside?: Space.Content) =>
+  Space.tags.group(Space.tags.box.geometry({ width: 1.6, height: 0.7, depth: 1.2 }), inside)
+
+// A printer feeding a printer feeding a printer: each joint sits on the part before it.
+export const jam = (run: number) =>
+  printer(Space.tags.group.placement(fed(run)).children(printer(Space.tags.group.placement(fed(run)).children(printer()))))
+
+// A lid hinged on its back edge, opening up to 110 degrees.
+export const box = (open: number) =>
+  Space.tags.group(
+    Space.tags.box.geometry({ width: 1, height: 0.5, depth: 1 }),
+    Space.tags.box
+      .geometry({ width: 1, height: 0.05, depth: 1 })
+      .position([0, 0.25, -0.5])
+      .anchor([0, -0.025, -0.5])
+      .hinge({ axis: [-1, 0, 0], angle: open, min: 0, max: 110 }),
+  )
+```
+
+On a builder, `.anchor(point)`, `.slide({ axis, travel, min, max })` and `.hinge({ axis, angle, min, max })` set the same fields, `undefined` takes one away, and `.placement(value)` takes a whole `Space.Placement` with them. Rows of `h.instances` take them too, so each drawer of a cabinet can run its own way. `Space.Slide` and `Space.Hinge` are their types, for a helper's return.
+
+Use the same placements to draw a part and to find where it is. `Space.placement` follows anchors and joints as the renderer does, so a camera can aim at the front of the last printer, or a label can follow it, from the values that drew it:
+
+```ts
+import { Space } from "corte-video"
+
+const fed = (travel: number): Space.Placement => ({
+  position: [0, 0.1, 0.6],
+  anchor: [0, 0, -0.6],
+  scale: 0.62,
+  slide: { axis: [0, 0, 1], travel, min: -0.75, max: -0.3 },
+})
+
+export const camera = (travel: number): Space.Camera => {
+  const chain = [{ rotation: [0, 20, 0] } satisfies Space.Placement, fed(travel), fed(travel)]
+  return {
+    position: [2, 1.6, 3],
+    target: Space.placement(chain)([0, 0, 0.6]),
+    projection: { kind: "perspective", fov: 40 },
+  }
+}
+```
+
+A node of a model takes an `anchor`, a `slide` and a `hinge` among its node edits, in the file's units and its parent node's axes, so the barrels of an imported lens run out of each other with `.nodes({ Barrel: { slide: { axis: [0, 0, 1], travel, min: 0, max: 0.4 } } })`. Share them in a `Space.Pose`, and `Space.nodePlacement(model, "Barrel", pose)` follows them as the drawing does. With an `anchor` on a node, give its `position` too: the anchor goes where the position says.
+
+`corte frame` lists each part placed by an anchor or a joint under `anchors`: where its anchor lands in the world, its origin when it has none, how far its slide ran and its hinge turned, what was asked when a stop held it short, and which stop it rests on. An axis with no length, or stops out of order, fails at the element that has them with what to write instead. A sprite faces the camera and rolls round its middle, so it takes neither an `anchor` nor a `hinge`, though it can slide.
+
+| Field | Says |
+|---|---|
+| `anchor` | A point of the part's own, in its mesh's or its group's coordinates, that `position` puts in the parent and that `rotation`, `scale` and a `hinge` turn and size it round. Its origin when left out |
+| `slide` | `{ axis, travel, min, max }`: a run from `position` along a direction of the parent's, in its units, held between the stops |
+| `hinge` | `{ axis, angle, min, max }`: a turn in degrees round a line of the parent's through the anchor, held between the stops |
+
 ### Materials
 
-Without a `material`, a thing is matte, like clay, unless it's a model whose file says what it's made of (see [Models from files](#models-from-files)). Given `roughness` or `metalness`, or glass's `opacity`, it reflects the sky and the lights; a `coat` reflects them over whatever is under it, matte included:
+Without a `material`, a thing is matte, like clay, unless it's a model whose file says what it's made of (see [Models from files](#models-from-files)). Given `roughness`, `metalness`, `ior` or transmission, it reflects the sky and the lights; a `coat` reflects them over whatever is under it, matte included:
 
 ```ts
 import { Space } from "corte-video"
@@ -626,7 +949,7 @@ import { Space } from "corte-video"
 export const samples = Space.tags.group(
   Space.tags.sphere.position([-3, 1, 0]).material({ color: "#E6E9EE", roughness: 0.15, metalness: 1 }),
   Space.tags.box.position([-1, 0.5, 0]).material({ color: "#E8574A", roughness: 0.45 }),
-  Space.tags.sphere.position([1, 1, 0]).material({ color: "#BFE6FF", roughness: 0.05, opacity: 0.2 }),
+  Space.tags.sphere.position([1, 1, 0]).material({ color: "#BFE6FF", roughness: 0.05, transmission: 1, thickness: 0.4 }),
   Space.tags.box.position([3, 0.5, 0]).material({ color: "#4AF2FF", emission: 4 }),
   Space.tags.sphere.position([5, 1, 0]).material({ toon: 3 }),
   Space.tags.sphere.position([7, 1, 0]).material({ color: "#B0102A", roughness: 0.5, metalness: 0.8, coat: {} }),
@@ -639,13 +962,36 @@ export const samples = Space.tags.group(
 | `roughness` | From 0, a mirror, to 1, chalk. 0.5 by default once it shines |
 | `metalness` | From 0 to 1. Metal reflects in its own color |
 | `emission` | Glows in its own color, or in the one a model's part glows in. Above 1 it blooms, with `bloom` on |
-| `opacity` | Below 1 it's glass |
+| `opacity` | Coverage, 0 to 1. Fades the whole surface including reflections. Defaults to 1 |
+| `transmission` | How much of the nonmetallic base lets light through, 0 to 1. Defaults to 0 |
+| `ior` | Index of refraction, at least 1. Affects dielectric reflections even on opaque surfaces. Defaults to 1.5 |
+| `thickness` | Distance traveled along the bent ray in local mesh units. Defaults to 0 for a thin sheet |
 | `matte` | Matte as clay whatever else says it shines, under whatever coat it has: takes a model's part back to it |
 | `coat` | A clear coat on top, as lacquer or varnish: a sharp glint and the sky reflected over whatever is under it, more at a glancing angle. `roughness` is the coat's own, 0.03 by default; `strength`, from 0 to 1, how much coat, 1 by default |
 | `toon` | Light in this many hard bands |
 | `unlit` | Shows its color and texture exactly, ignoring every light: a screen, a sign, a sprite |
 | `doubleSided` | Both sides of its triangles drawn: a leaf or a flag seen from behind. `false` only the side they face. By default as its mesh says: planes, open sweeps and OBJ files both, a glTF model's parts as their materials say, other meshes one |
 | `normalScale` | How much the thing's normal map tilts its light (see Normal maps): 1 by default, 0 flat, 2 twice as deep, below 0 ridges turned into grooves |
+
+#### Glass, refraction and fading
+
+To migrate a pane previously drawn with `opacity: 0.2`, start with `transmission: 0.8` and leave opacity at one. The new material keeps its reflections while transmitting light. Fade it with `opacity` when it leaves the shot.
+
+```ts
+import { Space } from "corte-video"
+
+export const lens = (fade: number, frost: number) => Space.tags.sphere
+  .material({ color: "#E1F9FF", transmission: 1, ior: 1.5, thickness: 0.4 })
+  .material({ opacity: fade, roughness: frost })
+```
+
+The base color tints the transmitted light. Use white for colorless glass. A thin pane can reflect and blur. Give it thickness to displace the image based on its shaded normal and index. At index 1 the ray continues straight. The distance follows mesh placement, including unequal scales, and `Space.combine` carries a part's own thickness along with its geometry. Setting thickness on the resulting mesh uses its new local units. The renderer uses the supplied path length for one bend. It does not trace an exit surface or cast caustics.
+
+Each camera samples its own image in screen space, including the sky and earlier transparent surfaces drawn back to front. To bend a title or footage, put it on an unlit plane inside that world. A video layer underneath `h.space` is outside the camera image. Samples outside the frame or on a nearer solid fall back to the undisplaced pixel. Intersecting transparent meshes share the usual limits of sorting by surface center. Each transmitting surface needs a snapshot. It leaves solid depth, normals and masks untouched and casts a shadow only with `.shadow(true)`.
+
+Matte and unlit surfaces disable transmission. A fully metallic surface reflects instead. A shader's composite edits the surface light before the view through it is added. Use `corte frame --json` to check `optics` on the first shutter sample. It lists the inherited values before instance fades. Effective transmission accounts for uniform metalness and reports `"per pixel"` when a metalness map or shader can vary it.
+
+For imported glTF materials, corte reads uniform transmission, IOR and thickness factors. Texture-driven transmission or thickness and volume attenuation are unsupported. Set an explicit material value to override a model. To restore it on a revised visor, use `.materials({ Visor: { transmission: undefined } })`. Zero turns transmission off.
 
 ### Programmable materials
 
@@ -674,10 +1020,11 @@ export const Glow = Space.view({
 Give each program a distinct name. A number becomes an `f32`, a fixed tuple of two to four numbers becomes a vector and an opaque CSS color becomes linear `vec3f`. Pass time explicitly so a backward seek gives the same result. Use `.materials({ Glass: { shader: null } })` to clear a whole-model shader on one surface.
 
 - **Vertex** runs after morphs, deformation fields and joints, before placement. Edit `vertex.position`, `vertex.normal` and `vertex.tangent` in local space. Update the directions when bending a surface. You can change `vertex.uv` and the RGB of `vertex.tint`. Tint comes from the instance, including its opacity in alpha. Set opacity on the material or placement so the renderer can sort transparent geometry. Supply `maxDisplacement` as an upper bound on travel in local units for camera depth and shadow fitting. Give the mesh enough vertices to describe the bend.
-- **Cutout** runs in the camera and every shadow map. Put `discard` here. Both fragment blocks read `input.localPosition` after displacement, `input.worldPosition`, `input.worldNormal`, `input.uv` and `input.tint`.
+- **Cutout** runs in the camera and every shadow map. Put `discard` here. All fragment blocks read `input.localPosition` after displacement, `input.worldPosition`, `input.worldNormal`, `input.uv` and `input.tint`.
 - **Surface** also reads `input.viewDirection`, a unit vector toward the camera in world space. Change linear RGB `surface.color` and `surface.emission`, the world-space `surface.normal` after normal mapping, or `surface.metalness` and `surface.roughness`. The usual lighting, fog and post effects follow. An unlit material keeps its color and emission.
+- **Composite** runs after lighting, before fog. Use `composite: { alpha: "preserve", wgsl: "pixel *= vec3f(1.0, 0.8, 0.6);" }` to edit linear RGB while keeping material coverage, depth and casting. With `alpha: "blend"`, `pixel` starts as straight linear RGBA with alpha 1. Set its alpha to control coverage. The renderer multiplies by texture coverage and material and instance opacity, then blends back to front. Blended shaders leave solid depth, normals and masks untouched. They cast only with `.shadow(true)`, using the mesh and its cutout.
 
-A named input takes an `Assets.image`, pixels or a drawing sized with `Video.texture`, just like a material map. Use `"color"` to sample linear light and `"data"` for raw channel values. A program can use up to six inputs on the standard GPU layout. Each `sample_NAME(uv)` returns a `vec4f`. Surface and cutout blocks use the same mip filtering as material maps. Vertex blocks read level zero because vertices have no screen-space derivatives. Reuse the same drawing on several surfaces. Each distinct combination of role and sampling gets its own input.
+A named input takes an `Assets.image`, pixels or a drawing sized with `Video.texture`, just like a material map. Use `"color"` to sample linear light and `"data"` for raw channel values. A surface program can use up to six inputs. Glass binds three camera textures and skips the ambient occlusion map, leaving four to six inputs depending on the GPU. Each `sample_NAME(uv)` returns a `vec4f`. Fragment blocks use the same mip filtering as material maps. Vertex blocks read level zero because vertices have no screen-space derivatives. Reuse the same drawing on several surfaces. Each distinct combination of role and sampling gets its own input.
 
 ```ts
 import { Assets, Space } from "corte-video"
@@ -696,30 +1043,154 @@ export const mask = Space.tags.box.material(Wipe.with({ progress: 0.4 }, {
 }))
 ```
 
+#### Attributes that vary across vertices and copies
+
+A field of grass can share a mesh and a material. Give each blade a phase and each vertex a flexibility. The two top corners can bend while the bottom corners stay planted.
+
+```ts
+import { Space } from "corte-video"
+import { Schema } from "effect"
+
+const Wind = Space.shader("Wind", {
+  params: Schema.Struct({ time: Schema.Finite }),
+  attributes: {
+    phase: { step: "instance", size: 1 },
+    flex: { step: "vertex", size: 1 },
+  },
+  vertex: {
+    maxDisplacement: (_, { flex }) => flex.reduce((peak, n) => Math.max(peak, Math.abs(n)), 0),
+    wgsl: "vertex.position.x += attributes.flex * sin(params.time + attributes.phase);",
+  },
+})
+
+const blades = [{ x: -1, phase: 0 }, { x: 0, phase: 1 }, { x: 1, phase: 2 }]
+const h = Space.tags
+export const meadow = (time: number) => h.instances
+  .placements(blades.map(({ x }): Space.Instance => ({ position: [x, 0, 0] })))
+  .children(h.plane.material(Wind.with({ time }, {
+    phase: blades.map(({ phase }) => phase),
+    flex: new Float32Array([0.3, 0.3, 0, 0]),
+  })))
+```
+
+Pass the same ordered collection to both projections when you sort or filter the blades. An instance attribute has one row per placement in the nearest batch, including invisible rows and rows for other variants. A nested batch starts its own numbering. Outside a batch use one row. Each camera and shadow map keeps the original row through sorting.
+
+A vertex attribute has one row per vertex in the original mesh's `positions`, even when painting only a named material. The GPU interpolates these rows across triangles. Instance values stay constant. Read both as `attributes.NAME` in vertex, cutout, surface and composite blocks.
+
+Declare up to four attributes. Size 1 gives an `f32`, sizes 2–4 give `vec2f`, `vec3f` or `vec4f`. Supply packed numbers in row order as a flat array or `Float32Array`, alongside any textures in the second argument of `.with`. Give each binding its own name. Keep the first argument `{}` for an empty parameter schema. Each call captures a complete sample, so you can reuse the input array. The displacement bound receives the same values rounded to GPU precision. The renderer compares each column with its previous contents and uploads only changed pages when it can reuse the buffer.
+
+Check `shaders[].attributes` in `corte frame --json` for each name, step, size, row count, byte length and first row. Byte length describes the bound values. Actual transfers depend on the buffers available for that frame.
+
 Run `corte frame examples/features/Shaders.ts --at 8s --output wind.png --json` in the repository. Its `shaders` section gives the applied programs, their parameter values, displacement bounds and input keys at the first shutter sample. The example also shows a camera-dependent hologram and a dissolving sculpture.
 
-### A reflective material
+### Shadows over a photo or video
 
-Apply `Material.reflector()` from Kit to a flat plane. The camera follows its position, rotation, groups and instance placements at every shutter sample.
+Put the world over the footage and leave its background clear. Place a receiver where the photographed floor or wall would be. Turn on shadows for the sun, a point light or a spotlight. Only the shadow and the subject cover the footage, even as the camera or light moves.
 
 ```ts
 import { Space } from "corte-video"
 import { Material } from "corte-video/kit"
 
+const h = Space.tags
+const floor = h.plane
+  .geometry({ width: 12, height: 12 })
+  .rotation([-90, 0, 0])
+  .material(Material.shadowCatcher({ opacity: 0.7, color: "#18132a" }))
+
+export const stage = h.world
+  .camera({ position: [2, 3, 5], projection: { kind: "perspective", fov: 40 } })
+  .environment({ light: { direction: [-1, 2, 1], shadow: { softness: 0.03 } } })
+  .children(floor, h.box.position([0, 0.5, 0]).material({ color: "orange" }))
+```
+
+The default shadow is black. An opaque CSS `color` tints it and `opacity` scales it from 0 to 1 (default 1). The recipe replaces the shader and enables lighting. Without a shadow the receiver is transparent.
+
+To make a custom finish, read `input.shadow` in a composite block. It measures the share of diffuse light blocked at the surface using linear Rec. 709 luminance before material color. Sky, ambient and other lights fill in the shadow. Zero means no light blocked, including on unlit surfaces and in complete darkness. One means all of it was blocked. For example, tint the shadows of a solid object with `{ alpha: "preserve", wgsl: "pixel = mix(pixel, vec3f(0.1, 0.04, 0.2), input.shadow);" }`.
+
+### Local reflections
+
+A shiny surface reflects the sky by default. Set `.reflections("surroundings")` on a mesh or group to reflect nearby objects, even those behind the camera. A car's paint then shows the tunnel lights going by and the car overtaking it. Move a light, recolor it or remove it and its reflection follows.
+
+```ts
+import { Space } from "corte-video"
+
+export const Studio = Space.view({
+  name: "Studio",
+  view: (h) =>
+    h.world
+      .camera({ position: [0, 1.4, 4.5], target: [0, 0.5, 0], projection: { kind: "perspective", fov: 32 } })
+      .children(
+        h.cylinder.scale([2.4, 0.1, 2.4]).material({ color: "#1E2024", roughness: 0.6 }),
+        h.sphere
+          .position([0, 0.55, 0])
+          .material({ color: "#E4E8EC", metalness: 1, roughness: 0.04 })
+          .reflections("surroundings"),
+        // The softbox behind the camera appears in the ball.
+        h.box.position([1.5, 1.5, 7]).target([0, 0.5, 0]).scale([2, 2.5, 0.05]).material({ unlit: true, emission: 3 }),
+      ),
+})
+```
+
+The capture leaves out the object itself. Put a car's body, wheels and glass in `h.group.reflections("surroundings").children(body, wheels, glass)` to share a single capture. Keep the road outside so it shows in the paint. At each shutter sample, Space captures the world from the center of the group's bounds, then corrects for the distance to nearby objects. The base and clear coat blur the reflection according to their own roughness. Open areas show the sky or panorama.
+
+A named surface takes precedence over its mesh, which takes precedence over its group. For example, set `"sky"` on a badge inside a reflective group to keep the sky in the badge. Copies placed by `h.instances` see one another. Reflections have one bounce. A local capture sees the base of a flat mirror. Other shiny objects in captures and camera passes reflect the sky.
+
+Each local capture draws six views. A group whose visible surfaces all override its lighting needs no capture of its own. Each view sorts transparent surfaces by their centers. When panes overlap, the combined color uses the nearest visible surface for parallax. At 1080p, a cube with 512 pixels per side uses about 34 MB and took 4 to 5 ms per frame on an M5 Max. A world supports up to 21 simultaneous captures. `corte frame` reports the groups and how many objects each leaves out.
+
+### Light from what's round a thing
+
+A matte surface gets its light from all round from the sky by default. Set `.ambient("surroundings")` on a mesh or group to light it with what's round it as well: a lit red panel beside a white housing tints the face toward it red, as a bounce card does on a set. The panel needn't be in the picture. The tint fades as the panel moves away or turns, and goes when something opaque stands between them or the panel's lamp goes out. What glows lights what's round it too, so a screen's blue falls on the face in front of it.
+
+```ts
+import { Space } from "corte-video"
+
+export const Corner = Space.view({
+  name: "Corner",
+  view: (h) =>
+    h.world
+      .camera({ position: [1.2, 1.5, 3.5], target: [0.5, 0, 0], projection: { kind: "perspective", fov: 40 } })
+      .environment({ light: { direction: [0, 1, 0], color: "#000000", ambient: 0.15 } })
+      .children(
+        h.group.ambient("surroundings").children(h.box.material({ color: "#E0E0E0" })),
+        // The spot lights only the panel; the housing's face toward it shows its red.
+        h.box.position([1.4, -0.3, 0]).rotation([0, 0, 45]).scale([1.2, 0.02, 1.2]).material({ color: "#D02010" }),
+        h.spotLight
+          .position([1.4, 3.2, 0])
+          .target({ world: [1.4, -0.3, 0] })
+          .style({ color: "#FFFFFF", intensity: 3, range: 8, angle: 24, shadow: true }),
+      ),
+})
+```
+
+It replaces light as well as adding it. What's round the housing hides the sky behind it, so the face toward the panel loses as much of the sky's light as the panel covers, and a thing in a dark room gets darker. Ambient occlusion and this hide the same sky once, not twice. The sun and the lamps reach the housing as before.
+
+It sees the world as `"surroundings"` reflections do, and shares that view when a group sets both: from the middle of the group's bounds at each shutter sample, leaving out its own things. A group's own things don't light each other, so keep the panel out of the housing's group, or give each part that should take another's color its own `.ambient("surroundings")`. Inside such a group, a part or a named surface can say `"sky"`. Copies placed by `h.instances` light one another. There's one bounce: in a mirror, and in what a group sees, things are lit by the sky alone.
+
+Each such group draws six small views a frame, 128 pixels a side when nothing reflects its surroundings, and shares the 21 views a world supports with the reflections. On an M5 Max at 1080p it added about 1.5 ms to a frame of the corner above, and up to 5 ms with the housing filling the frame. `corte frame` lists each group and how many things it leaves out. `benchmarks/space-bounce.ts` measures the corner against a reference that integrates the panel's light.
+
+### Flat mirrors
+
+Use `.reflections("mirror")` for a sharp mirror at full strength. Like `"sky"` and `"surroundings"`, this setting can go on a single object, a group or a set of instances. The camera follows each flat surface at every shutter sample.
+
+```ts
+import { Space } from "corte-video"
+
 export const floor = Space.tags.plane
   .geometry({ width: 20, height: 20 })
   .rotation([-90, 0, 0])
   .material({ color: "#192D41" })
-  .material(Material.reflector({ strength: 0.8, roughness: 0.2, blur: 12 }))
+  .reflections({ kind: "mirror", strength: 0.8, roughness: 0.2, blur: 12 })
 ```
 
-With no arguments the mirror is sharp and full strength. Lower `strength` toward zero to see more of the base material. At zero the pass disappears. Raise `roughness` from zero to one to soften distant reflections more than contact points. Add `blur` for a uniform radius in raster pixels, zero by default. Only rough reflections request depth. The shader keeps the existing base color and texture where the reflection is transparent. It replaces any earlier surface shader.
+Lower `strength` toward zero to reveal the base material, including its inherited lighting. At zero the mirror pass disappears. A mirror works over matte and unlit materials too. Where the reflection is transparent, the base stays visible. Raise `roughness` from zero to one to soften distant reflections more than contact points. Add `blur` for a uniform radius in raster pixels, zero by default. Only rough reflections request depth.
 
-Use `exclude: [display]` with a layer from `Space.layer("Display")` to hide a monitor from the mirror. Reflections have one bounce. Surface mirrors omit all other surface mirrors. Coplanar copies with the same exclusions share a view. Each distinct plane needs another full-size view. For an offset, bent or imported surface, specify the reflection plane yourself in a camera pass.
+For a flat mesh with named surfaces, `h.mesh(sign).materials({ Glass: { reflections: "mirror" } })` leaves the frame alone. Use `exclude: [display]` with a layer from `Space.layer("Display")` to hide a monitor from the mirror. Surface mirrors omit one another. Coplanar copies with the same exclusions share a view. Each distinct plane needs another full-size view. `corte frame` reports the receivers, their settings and the views they request.
+
+Automatic mirrors need an undeformed plane in local XY. For an offset, bent or imported surface, specify the reflection plane yourself in a camera pass. To customize the shader on a mirror, read a pass with `mirror: "surface"` in that shader.
 
 ### Camera passes
 
-A monitor, a mirror and a depth-aware overlay can all use another view of the same world. `Space.pass` describes that view. Bind its outputs to a shader's `surface` block. The GPU draws each requested view once per shutter sample, sharing the main view's posed meshes, lights and shadow maps. Removing the last binding removes the pass.
+A monitor, a mirror and a depth-aware overlay can all use another view of the same world. `Space.pass` describes that view. Bind its outputs to a shader's `surface` or `composite` block. The GPU draws each requested view once per shutter sample, sharing the main view's posed meshes, lights and shadow maps. Removing the last binding removes the pass.
 
 ```ts
 import { Space } from "corte-video"
@@ -760,6 +1231,53 @@ Create a selection with `const product = Space.layer("Product")` and assign it w
 
 Run `corte frame examples/features/Passes.ts --at 2s --output glass.png --json`. The radio's reflection uses color and depth from a single mirrored camera. The `passes` array shows the planned order, camera directions, outputs, readers and exclusions for the first shutter sample.
 
+### Effects on the main camera
+
+Use `Space.post` to edit the whole view while its depth, normals and layer masks are still available. Here the first effect darkens distant objects. The second warms just the box, using the color left by the first.
+
+```ts
+import { Space } from "corte-video"
+import { Schema } from "effect"
+
+const h = Space.tags
+const hero = Space.layer("Hero")
+const Fade = Space.post("Fade", {
+  params: Schema.Struct({ start: Schema.Finite }),
+  wgsl: `let z = depthAt(input.screenUV);
+    if (z.hit) {
+      let fade = smoothstep(params.start, params.start + 3.0, z.distance);
+      pixel = vec4f(pixel.rgb * (1.0 - 0.7 * fade), pixel.a);
+    }`,
+})
+const Warm = Space.post("Warm", {
+  params: Schema.Struct({}),
+  inputs: { subject: "mask" },
+  wgsl: `let amount = sample_subject(input.screenUV);
+    pixel = vec4f(pixel.rgb * mix(vec3f(1), vec3f(1.4, 1, 0.7), amount), pixel.a);`,
+})
+export const shot = h.world
+  .camera({ position: [0, 0, 5], projection: { kind: "perspective", fov: 40 } })
+  .post(Fade.with({ start: 4 }), Warm.with({}, { subject: hero }))
+  .children(h.box.material({ layer: hero }), h.sphere.position([1.5, 0, -2]))
+```
+
+Each `.post(...effects)` appends in order. Arrays work too, and `false`, `null` and `undefined` skip an effect. The chain runs once per main camera shutter sample, after fog, outlines and translucent surfaces and before light rays, focus, bloom and tone mapping. Pass time in `params` to animate it.
+
+Edit `pixel`, a straight linear RGBA value that can carry highlights above one. Use `input.screenUV` from the top left and `input.screenSize` in pixels. All camera reads clamp at the edges.
+
+| Read | Result |
+| --- | --- |
+| `colorAt(uv)` | Previous color, filtered linearly in premultiplied form and returned as straight RGBA |
+| `depthAt(uv)` | Check `.hit` before using `.distance` along the camera's forward axis in world units. An orthographic camera can see solids at zero or negative distances |
+| `normalAt(uv)` | View-space XYZ, zero on a miss |
+| `sample_subject(uv)` | With the `"mask"` binding above, one where the box is visible and zero elsewhere |
+
+Depth, normals and masks use the nearest pixel and describe the original closest solid. Transparent surfaces contribute to color. Moving color in an earlier effect leaves those geometry reads in place.
+
+You can also bind pictures and `Space.pass` outputs as in a material shader. Only a named pass asks for another view. A mirror needs an explicit plane because a screen effect has no surface. For both `Space.shader` and `Space.post`, declare the input names and roles together, inline or with `as const`, so TypeScript can check every binding. Give each program a distinct name. Use `Space.Environment` for reusable lighting presets and attach effects with `.post`.
+
+Look under `shaders` in `corte frame --json` for `post[0]`, `post[1]` and their parameters and inputs.
+
 ### Lamps and the sky
 
 ```ts
@@ -772,13 +1290,86 @@ export const dusk = Space.tags.world.camera({ position: [0, 1, 6], projection: {
   rays: { strength: 0.5 },
 }).children(
   Space.tags.box,
-  Space.tags.pointLight.position([2.6, 0.8, 1.2]).style({ color: "#FF4FA8", intensity: 2.5, range: 4 }),
+  Space.tags.pointLight.position([2.6, 0.8, 1.2]).style({ color: "#FF4FA8", intensity: 2.5, range: 4, shadow: true }),
   Space.tags.spotLight.position([-3, 4, 2]).target({ world: [-1.6, 0, 0] })
     .style({ color: "#9FE8FF", intensity: 3, range: 9, angle: 35, shadow: true }),
 )
 ```
 
 The sun sits in the sky where the `light` comes from.
+
+A point light shines in every direction. Give it `shadow: true` to let a wall block the bulb on one side and a table block it below. A point light draws the casters six times, a spot once. Both default to shadows off. To reuse a lamp, set its color and range once, then call `lamp.style({ shadow: true })`. The original lamp keeps its settings. Use `shadow: false` to switch shadows off again. Check `lights` in `corte frame --json` for world positions and which lights cast shadows.
+
+### Shadow controls
+
+The sun, point lights and spots accept the same `Space.Shadow`. Start with `true` and give a light a preset when you need a particular edge or resolution.
+
+```ts
+import { Space } from "corte-video"
+
+const h = Space.tags
+const edge: Space.Shadow = {
+  resolution: 1024,
+  softness: 0.12,
+  intensity: 0.8,
+  bias: -0.00001,
+  normalBias: 0.01,
+}
+
+export const studio = h.group(
+  h.pointLight.position([0, 3, 1]).style({ color: "#FFF1DE", range: 8, shadow: edge }),
+  h.box.position([0, 1, 0]).shadow({ cast: true, receive: false }),
+  h.plane.rotation([-90, 0, 0]).shadow({ cast: false, receive: true }),
+)
+```
+
+- `resolution` is the number of texels per side of each view, an integer from 1 to 4096. A point defaults to 682 per face, a spot to 2048. The sun uses twice the longer side of the picture, between 1024 and 4096. Doubling the resolution quadruples the texels.
+- `shadow.softness` is a filter radius in world units. Use 0 for a sharp edge. The sun defaults to 0.05 on surfaces. Point lights and spots use a small automatic filter. A spot's outer `softness` still controls the fade across the cone.
+- `shadow.intensity` removes a share of the direct light blocked by the caster, in the air and on surfaces. It defaults to 1. At 0 the light skips its shadow maps entirely. The lamp's own `intensity` controls brightness.
+- Leave the offsets automatic unless you see speckles or a gap at a contact. `bias` adds to the normalized comparison depth, between −1 and 1, default 0. A small negative adjustment can reduce speckles. `normalBias` replaces the automatic distance by which the receiver moves along its normal for the lookup, in world units. It applies only to surfaces.
+- Each new `.style({ shadow: … })` replaces the light's whole shadow preset. On a mesh, repeated `.shadow({ cast, receive })` calls update just the fields you give. A boolean edits casting alone. Lit solids receive by default. Blended composites and transmissive surfaces default to casting off, other surfaces cast at opacity 0.5 or greater. Ambient occlusion is independent.
+
+At the first shutter sample, `corte frame --json` reports the light settings in `lights` and explicit mesh choices in `shadowSurfaces`. An `auto` value depends on the picture or the receiver. A cast value of `material` follows each surface's material and opacity.
+
+### Light in the fog
+
+A lighthouse's beam in fog has a body: the light is seen in the air it crosses, not only where it lands. Give the fog a `scatter` and every lamp and the sun light the fog they cross as they light things. Headlights in rain, a projector's cone over a cinema, a torch in a cave and sunbeams between trees are all this: a lamp and the fog, with nothing drawn for the beam. The lamp can be out of the frame.
+
+```ts
+import { Space, Video } from "corte-video"
+
+export const Crossing = Space.view({
+  name: "Crossing",
+  reads: { time: Video.Time },
+  view: (h) =>
+    h.world
+      .camera({ position: [h.reads.time.age * 2 - 3, 1.6, 9], target: [0, 1.3, 0], projection: { kind: "perspective", fov: 45 } })
+      .environment({
+        light: false,
+        background: "#070A11",
+        fog: { color: "#070A11", near: 1, far: 38, height: { base: 1.5, falloff: 0.35 }, scatter: { forward: 0.35 } },
+      })
+      .children(
+        h.plane.geometry({ width: 80, height: 80 }).rotation([-90, 0, 0]).material({ color: "#3B3F45" }),
+        // A barrier the beam crosses: the air behind it, from the lamp, stays dark.
+        h.box.position([-4, 1.1, -0.6]).scale([0.2, 2.2, 2.4]).material({ color: "#C8CCD2" }),
+        h.spotLight.position([-14, 1.2, 1]).target({ world: [10, 1.4, -3] })
+          .style({ color: "#FFE9C2", intensity: 7, range: 45, angle: 20, softness: 0.5, shadow: true }),
+      ),
+})
+```
+
+The fog is as thick as it fades things: none before `near`, whole by `far`, thinner above its `height`'s base, so the air nearer the camera than `near` shows no light: keep `near` short of the beams. Its `color` is the light it has from all round, and a lamp adds to it where it reaches.
+
+| Field | Says |
+|---|---|
+| `scatter.strength` | How bright the light shows: 1 by default, as bright as a white wall the light falls on square where the fog is whole. A narrow beam holds little fog, so raise it, or the lamp's `intensity` |
+| `scatter.forward` | How much more light goes on ahead than aside, from 0 to 0.9: 0.2 by default. Higher, lamps facing the camera flare and beams seen across dim |
+| a lamp's or the light's `scatter` | Its share, 1 by default. 0 keeps a fill light, or the sun whose haze the fog's color already is, out of the air |
+
+What casts shadows from a light shadows the fog behind it: give a point light or spot `shadow: true`, and the sun a `shadow`. Lights imported from glTF still shine through objects. What stands between the camera and the beam hides the part behind it, and a clear thing veils it. Each frame is worked out from that frame alone, so a seek, a frame drawn alone and a frame drawn in sequence are the same.
+
+`corte frame` lists the lights the fog shows under `fog`, with each one's share and whether it's shadowed in the fog, and says which light the fog through things. A frame takes about a millisecond more at 1080p with two shadowed spots in the fog, and nothing without a `scatter`.
 
 ### A sky from a panorama
 
@@ -1000,9 +1591,9 @@ export const Spin = Video.view({
 
 Omit `size` to keep the file's coordinates. A positive, finite `size` scales the longest side to that many world units, centers the model on the y axis and rests it on the ground at y = 0.
 
-A glTF model is drawn as its materials say, each part of it apart: its own picture, how metal and how rough it is, its glow, its clear coat, how its picture's alpha shows, which sides of it are drawn, or unlit. A car's tires show their own picture and its body its own. Where its file keeps metal and roughness in a texture, they're read from it pixel by pixel, so rust on a bumper stays rough and the chrome around it shines; its lights glow in their own colors, as its emissive texture paints them, as bright as its `emissive_strength` says; a coat in a texture covers only where it says; and its normal maps lay its seams, rivets and vents on its parts, as deep as the file's `scale` says, while a thing's `normalMap` lays its own instead. A blended part is glass, as clear as its base color's alpha, and a cutout part has holes where its alpha is below its cutoff. A part is drawn on one side unless its material says both, as glTF has it, so a model whose faces point the wrong way shows holes it didn't in a viewer that ignores the rule: a thing's `material: { doubleSided: true }` draws every part of it on both sides, and `materials` just the parts of one name.
+A glTF model is drawn as its materials say, each part of it apart: its own picture, how metal and how rough it is, its glow, its clear coat, how its picture's alpha shows, which sides of it are drawn, or unlit. A car's tires show their own picture and its body its own. Where its file keeps metal and roughness in a texture, they're read from it pixel by pixel, so rust on a bumper stays rough and the chrome around it shines; its lights glow in their own colors, as its emissive texture paints them, as bright as its `emissive_strength` says; a coat in a texture covers only where it says; and its normal maps lay its seams, rivets and vents on its parts, as deep as the file's `scale` says, while a thing's `normalMap` lays its own instead. On a blended part, the base color's alpha sets coverage. A cutout part has holes where its alpha is below its cutoff. Its vertices' alpha, the fourth number of the file's `COLOR_0`, multiplies both, so a blended column of smoke fades up by its vertices and a leaf cut by them has its outline; `Space.read` keeps them in its mesh's `alphas`. A part cut out everywhere draws nothing and keeps its name. A glass part transmits light according to its transmission factor. A part is drawn on one side unless its material says both, as glTF has it, so a model whose faces point the wrong way shows holes it didn't in a viewer that ignores the rule: a thing's `material: { doubleSided: true }` draws every part of it on both sides, and `materials` just the parts of one name.
 
-A thing's own `material` goes over the model's, field by field, so `{ metalness: 1 }` makes all of it metal and keeps each part's roughness, and `{ matte: true }` takes a part back to matte clay. Its `materials` go over the parts of one name, as the file names its materials; a name the model doesn't have fails with an `InvalidPartError` that lists the names it has, and `Space.read` lists them before anything is drawn, in its mesh's `surfaces`:
+A thing's own `material` goes over the model's, field by field, so `{ metalness: 1 }` makes all of it metal and keeps each part's roughness, its roughness map included, and `{ matte: true }` takes a part back to matte clay. Its `materials` go over the parts of one name, as the file names its materials; a name the model doesn't have fails with an `InvalidPartError` that lists the names it has, and `Space.read` lists them before anything is drawn, in its mesh's `surfaces`:
 
 ```ts
 import { Assets, Space } from "corte-video"

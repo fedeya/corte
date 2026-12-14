@@ -67,11 +67,17 @@ export const frame = Command.make(
         (animations ?? []).map(({ at, ...clip }) => ({ node: `${node}.${at}`, ...clip })),
       )
       const passes = layout.flatMap(({ node, passes }) => (passes ?? []).map((pass) => ({ node, ...pass })))
+      const optics = layout.flatMap(({ node, optics }) =>
+        (optics ?? []).map(({ at, ...material }) => ({ node: node + "." + at, ...material })),
+      )
       const shaders = layout.flatMap(({ node, shaders }) =>
         (shaders ?? []).map(({ at, ...call }) => ({ node: node + "." + at, ...call })),
       )
       const morphs = layout.flatMap(({ node, morphs }) =>
         (morphs ?? []).map(({ at, ...part }) => ({ node: `${node}.${at}`, ...part })),
+      )
+      const anchors = layout.flatMap(({ node, anchors }) =>
+        (anchors ?? []).map(({ at, ...part }) => ({ node: `${node}.${at}`, ...part })),
       )
       const importedCameras = layout.flatMap(({ node, importedCamera }) =>
         importedCamera ? [{ node, ...importedCamera }] : [],
@@ -79,7 +85,73 @@ export const frame = Command.make(
       const importedLights = layout.flatMap(({ node, importedLights }) =>
         (importedLights ?? []).map(({ at, ...lamp }) => ({ node: `${node}.${at}`, ...lamp })),
       )
+      const lights = layout.flatMap(({ node, lights }) => (lights ?? []).map((lamp) => ({ node, ...lamp })))
+      const shadowSurfaces = layout.flatMap(({ node, shadowSurfaces }) =>
+        (shadowSurfaces ?? []).map(({ at, ...surface }) => ({ node: node + "." + at, ...surface })),
+      )
+      // The groups that say what they reflect: their surroundings, each copy from the middle of
+      // its own things, which it leaves out; or the sky, inside one that reflects them.
+      const reflections = layout.flatMap(({ node, reflections }) =>
+        (reflections ?? []).map(({ at, ...group }) => ({ node: `${node}.${at}`, ...group })),
+      )
+      // Where the light from all round comes from: what's round a group, seen as its reflections
+      // see it; or the sky alone, inside one lit by what's round it.
+      const ambient = layout.flatMap(({ node, ambient }) =>
+        (ambient ?? []).map(({ at, ...group }) => ({ node: `${node}.${at}`, ...group })),
+      )
+      // Each light the fog shows, and whether what's in its way shadows the fog.
+      const scattering = layout.flatMap(({ node, scattering }) =>
+        scattering === undefined ? [] : [{ node, ...scattering }],
+      )
+      const fog = layout.flatMap(({ node, scattering }) =>
+        scattering === undefined
+          ? []
+          : [
+              `${node} · fog scatters ${scattering.strength} · forward ${scattering.forward}`,
+              ...scattering.lights.map(({ kind, position, scatter, shadowed, shadow }) =>
+                [
+                  node,
+                  kind,
+                  ...(position === undefined ? [] : [`[${position.join(", ")}]`]),
+                  `scatter ${scatter}`,
+                  scatter === 0
+                    ? "kept out of the fog"
+                    : shadow?.intensity === 0
+                      ? "shadow intensity is zero"
+                      : shadowed
+                        ? "shadowed in the fog"
+                        : kind === "spot" || kind === "point"
+                          ? "lights the fog through things: give it shadow: true to have them block it"
+                          : kind === "sun"
+                            ? "lights the fog through things: give the light a shadow to have them block it"
+                            : "imported lights shine through objects in the fog",
+                ].join(" · "),
+              ),
+            ],
+      )
       const studio = [
+        ...shadowSurfaces.map(({ node, cast, receive }) => `${node} · cast ${cast} · receive ${receive}`),
+        ...layout.flatMap(({ node, lights, scattering }) =>
+          scattering
+            ? []
+            : (lights ?? [])
+                .filter(({ kind }) => kind !== "imported")
+                .map(({ kind, position, shadowed, shadow }) =>
+                  [
+                    node,
+                    kind,
+                    ...(position ? [`[${position.join(", ")}]`] : []),
+                    shadowed ? "shadows on" : "shadows off",
+                    ...(shadow
+                      ? [
+                          `resolution ${shadow.resolution}`,
+                          `softness ${shadow.softness}`,
+                          `intensity ${shadow.intensity}`,
+                        ]
+                      : []),
+                  ].join(" · "),
+                ),
+        ),
         ...importedCameras.map(
           ({ node, name, position, projection }) =>
             `${node} · camera ${name} · ${projection.kind} · [${position.join(", ")}]`,
@@ -125,6 +197,25 @@ export const frame = Command.make(
           `${matchedTracks} matching ${matchedTracks === 1 ? "track" : "tracks"}`,
         ].join(" · "),
       )
+      // How far a joint went, what was asked when a stop held it short, and the stop it rests on.
+      const went = (
+        verb: string,
+        unit: string,
+        joint: { readonly asked?: number; readonly stop?: "min" | "max" },
+        value: number,
+      ) => [
+        `${verb} ${+value.toFixed(4)}${unit}${joint.asked === undefined ? "" : ` of ${+joint.asked.toFixed(4)}${unit} asked`}`,
+        ...(joint.stop === undefined ? [] : [`on its ${joint.stop} stop`]),
+      ]
+      const anchorLines = anchors.map(({ node, copies, anchor, slide, hinge }) =>
+        [
+          node,
+          `anchor at [${anchor.map((v) => +v.toFixed(4)).join(", ")}]`,
+          ...(slide === undefined ? [] : went("slid", "", slide, slide.travel)),
+          ...(hinge === undefined ? [] : went("turned", "°", hinge, hinge.angle)),
+          ...(copies === 1 ? [] : [`${copies} copies`]),
+        ].join(" · "),
+      )
       const morphLines = morphs.map(({ node, name, visible, copies, targets }) =>
         [
           node,
@@ -149,9 +240,16 @@ export const frame = Command.make(
           ...(animations.length === 0 ? {} : { animations }),
           ...(importedCameras.length ? { importedCameras } : {}),
           ...(importedLights.length ? { importedLights } : {}),
+          ...(lights.length ? { lights } : {}),
+          ...(shadowSurfaces.length ? { shadowSurfaces } : {}),
+          ...(scattering.length ? { fog: scattering } : {}),
+          ...(reflections.length ? { reflections } : {}),
+          ...(ambient.length ? { ambient } : {}),
+          ...(optics.length ? { optics } : {}),
           ...(shaders.length ? { shaders } : {}),
           ...(passes.length ? { passes } : {}),
           ...(morphs.length === 0 ? {} : { morphs }),
+          ...(anchors.length === 0 ? {} : { anchors }),
           ...(focused === undefined || cropRound === undefined ? {} : { focus: focusFacts(cropRound, focused) }),
           ...(took === undefined
             ? {}
@@ -174,12 +272,25 @@ export const frame = Command.make(
               " · ",
             ),
           ),
-          ...shapes.map(({ node, kind, text, font, copies }) =>
+          ...shapes.map((item) =>
             [
-              node,
-              kind,
-              ...(text === undefined ? [] : [JSON.stringify(text), font]),
-              ...(copies === 1 ? [] : [`${copies} copies`]),
+              item.node,
+              item.kind,
+              ...(item.kind === "ribbon" ? [`${item.points} points`] : []),
+              ...(item.kind === "points"
+                ? [
+                    item.shape,
+                    `${item.count} points`,
+                    `${item.diameter[0] === item.diameter[1] ? +item.diameter[0].toFixed(4) : item.diameter.map((v) => +v.toFixed(4)).join(" to ")} wide`,
+                    ...(item.colored ? ["colored"] : []),
+                    ...(item.faded ? ["faded"] : []),
+                    `${(item.bytes / 1024).toFixed(1)} KiB`,
+                    `box [${item.low.map((v) => +v.toFixed(3)).join(", ")}] to [${item.high.map((v) => +v.toFixed(3)).join(", ")}]`,
+                  ]
+                : []),
+              ...(item.kind === "sprite" ? [item.shape] : []),
+              ...(item.kind === "text" ? [JSON.stringify(item.text), item.font] : []),
+              ...(item.copies === 1 ? [] : [`${item.copies} copies`]),
             ].join(" · "),
           ),
           ...drawings.map(({ node, name, width, height, as, sampling, on }) =>
@@ -192,7 +303,28 @@ export const frame = Command.make(
           ),
           ...clipLines,
           ...morphLines,
+          ...anchorLines,
           ...studio,
+          ...fog,
+          ...reflections.map((entry) => {
+            const { node, reflects, copies, things } = entry
+            return [
+              entry.reflects === "mirror"
+                ? `${node} · mirror · strength ${entry.strength} · roughness ${entry.roughness} · blur ${entry.blur}px${entry.excluded.length ? " · excludes " + entry.excluded.join(", ") : ""}`
+                : reflects === "sky"
+                  ? `${node} · reflects the sky`
+                  : `${node} · reflects its surroundings, seen from the middle of its ${things} ${things === 1 ? "thing" : "things"}, which it leaves out`,
+              ...(copies === 1 ? [] : [`${copies} copies, each from where it is`]),
+            ].join(" · ")
+          }),
+          ...ambient.map(({ node, from, copies, things }) =>
+            [
+              from === "sky"
+                ? `${node} · lit from all round by the sky alone`
+                : `${node} · lit from all round by its surroundings, seen from the middle of its ${things} ${things === 1 ? "thing" : "things"}, which it leaves out`,
+              ...(copies === 1 ? [] : [`${copies} copies, each from where it is`]),
+            ].join(" · "),
+          ),
           ...(crop === undefined || cropRound === undefined
             ? []
             : [
@@ -235,19 +367,54 @@ export const frame = Command.make(
             passes: passes.map(({ node, name, outputs, mirrored }) =>
               [node, name, mirrored ? "mirror" : "camera", outputs.join(", ")].join(" · "),
             ),
-            shaders: shaders.map(({ node, name, surface, params, inputs }) =>
+            optics: optics.map(
+              ({
+                node,
+                surface,
+                opacity,
+                transmission,
+                effectiveTransmission,
+                ior,
+                thickness,
+                roughness,
+                metalness,
+                unlit,
+                matte,
+              }) =>
+                [
+                  node,
+                  surface,
+                  "opacity " + opacity,
+                  "transmission " + transmission,
+                  "effective " + effectiveTransmission,
+                  "ior " + ior,
+                  "thickness " + thickness,
+                  "roughness " + roughness,
+                  "metalness " + metalness,
+                  unlit && "unlit",
+                  matte && "matte",
+                ]
+                  .filter(Boolean)
+                  .join(" · "),
+            ),
+            shaders: shaders.map(({ node, name, surface, params, inputs, attributes }) =>
               [
                 node,
                 surface,
                 name,
                 JSON.stringify(params),
+                ...(attributes ?? []).map(
+                  (a) => a.name + " " + a.step + " " + a.count + "×" + a.size + " (" + a.bytes + " B)",
+                ),
                 ...Object.entries(inputs).map(([key, value]) => key + "=" + value),
               ]
                 .filter(Boolean)
                 .join(" · "),
             ),
             morphs: morphLines,
+            anchors: anchorLines,
             studio,
+            fog,
             ...(took === undefined ? {} : { measure: took }),
           }
           return card

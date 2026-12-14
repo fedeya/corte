@@ -15,12 +15,13 @@ use crate::api::FrameTexture;
 use crate::gpu::{Gpu, Layouts, MSAA, gpu};
 use crate::layout::{INSTANCE_FLOATS, Instance};
 use crate::store::{Holds, Material, Stage, material, upload_texture_into};
-use crate::targets::{Size, Targets};
+use crate::targets::{LayerSize, Size, Targets};
 use crate::world::World;
 use crate::failure;
 
 mod bloom;
 mod camera;
+mod capture;
 mod clear;
 mod composite;
 mod focus;
@@ -33,6 +34,7 @@ mod pick;
 mod post;
 mod rays;
 mod resolve;
+mod scatter;
 mod scene;
 pub(crate) mod program;
 mod shadow;
@@ -50,20 +52,21 @@ pub struct PreparedFrame {
     pub(crate) world: String,
     pub(crate) instances: Vec<Instance>,
     pub(crate) palette: Vec<f32>,
+    pub(crate) attributes: Vec<std::sync::Arc<[f32]>>,
 }
 
 /// Validates and copies world frames for off-thread rendering in `Stage::render_cpu` / `render_metal`.
-pub fn prepare_frames(frames: Vec<(String, &[f32], &[f32])>) -> Result<Vec<PreparedFrame>> {
+pub fn prepare_frames(frames: Vec<(String, &[f32], &[f32], Vec<&[f32]>)>) -> Result<Vec<PreparedFrame>> {
     if frames.is_empty() {
         return Err(failure("every world needs its instances and its palette"));
     }
     frames
         .into_iter()
-        .map(|(world, rows, palette)| {
+        .map(|(world, rows, palette, attributes)| {
             let instances = bytemuck::try_cast_slice::<f32, Instance>(rows)
                 .map(<[Instance]>::to_vec)
                 .map_err(|_| failure(format!("instances come {INSTANCE_FLOATS} floats a thing; a world has {}", rows.len())))?;
-            Ok(PreparedFrame { world, instances, palette: palette.to_vec() })
+            Ok(PreparedFrame { world, instances, palette: palette.to_vec(), attributes: attributes.into_iter().map(std::sync::Arc::from).collect() })
         })
         .collect()
 }
@@ -76,7 +79,7 @@ pub(crate) fn parse_exposures(frames: &[PreparedFrame]) -> Result<Vec<Exposure>>
         .iter()
         .map(|frame| {
             let world = serde_json::from_str::<World>(&frame.world).map_err(|error| failure(format!("A world the renderer can't read: {error}")))?;
-            Ok(Exposure { world, instances: frame.instances.clone(), palette: frame.palette.clone() })
+            Ok(Exposure { world, instances: frame.instances.clone(), palette: frame.palette.clone(), attributes: frame.attributes.clone() })
         })
         .collect()
 }
@@ -104,6 +107,7 @@ pub(crate) struct Exposure {
     pub(crate) world: World,
     pub(crate) instances: Vec<Instance>,
     pub(crate) palette: Vec<f32>,
+    pub(crate) attributes: Vec<std::sync::Arc<[f32]>>,
 }
 
 pub(crate) fn pass<'a>(encoder: &'a mut wgpu::CommandEncoder, label: &str, target: &'a wgpu::TextureView, load: wgpu::LoadOp<wgpu::Color>) -> wgpu::RenderPass<'a> {
@@ -137,6 +141,7 @@ const CLEARED: wgpu::LoadOp<wgpu::Color> = wgpu::LoadOp::Clear(wgpu::Color::TRAN
 pub(crate) struct Passes {
     pub(crate) mipmap: mipmap::Mipmap,
     cameras: camera::Outputs,
+    captures: capture::Captured,
     shadow: shadow::Shadow,
     solid: solid::Solid,
     pick: pick::Pick,
@@ -145,6 +150,7 @@ pub(crate) struct Passes {
     outline: outline::Outline,
     clear: clear::Clear,
     rays: rays::Rays,
+    scatter: scatter::Scatter,
     focus: focus::Focus,
     bloom: bloom::Bloom,
     resolve: resolve::Resolve,
@@ -158,14 +164,16 @@ impl Passes {
         Passes {
             mipmap: mipmap::Mipmap::new(device),
             cameras: camera::Outputs::new(&kit),
+            captures: capture::Captured::new(&kit, &things),
             shadow: shadow::Shadow::new(device, layouts),
             solid: solid::Solid::new(&things),
             pick: pick::Pick::new(&kit),
-            occlusion: occlusion::Occlusion::new(&kit),
+            occlusion: occlusion::Occlusion::new(&kit, &things),
             composite: composite::Composite::new(&kit),
             outline: outline::Outline::new(&kit),
             clear: clear::Clear::new(&things),
             rays: rays::Rays::new(&kit),
+            scatter: scatter::Scatter::new(&kit),
             focus: focus::Focus::new(&kit),
             bloom: bloom::Bloom::new(&kit),
             resolve: resolve::Resolve::new(&kit),
@@ -176,24 +184,28 @@ impl Passes {
 
 /// A pass of an exposure. What an exposure draws is a list of these, which `run` plays in order.
 enum Step<'a> {
-    /// Shadow maps, from the sun and from each spot that casts shadows: depth only.
+    /// Shadow maps, from the sun and from each lamp that casts shadows: depth only.
     Shadows,
+    /// How much of the light from all round reaches each pixel, for the solid things to be lit with.
+    Occlusion,
     /// The solid things, lit, into samples: color, normal and depth.
     Solid,
     /// With several samples a pixel, a normal and a depth a pixel for the passes that read them.
     Pick { depth: bool },
-    /// Ambient occlusion, then smoothed.
-    Occlusion,
-    /// The solid things with occlusion and fog, and the sky where nothing covers, into the first
-    /// image, a pixel at a time.
+    /// The solid things with fog, and the sky where nothing covers, into the first image, a pixel
+    /// at a time.
     Composite,
     /// The composite, outlined, sample by sample into these, for clear things to veil sample by sample.
     CompositeSamples(&'a wgpu::TextureView),
+    /// The light the fog scatters, added to the image, or to each sample of these.
+    Scatter(Option<&'a wgpu::TextureView>),
     /// Outlines, where depths or normals part.
     Outline,
     /// The clear things, back to front, over the image: sample by sample into these and averaged
     /// into it, or straight onto it.
-    Clear(Option<&'a wgpu::TextureView>),
+    Clear { samples: Option<&'a wgpu::TextureView>, transmission: bool },
+    /// One authored effect on the main camera's assembled image.
+    Film(&'a wgpu::RenderPipeline, &'a wgpu::BindGroup, program::Reads),
     /// Rays from the sun.
     Rays,
     /// Depth of field.
@@ -212,9 +224,10 @@ fn plan<'a>(mut passes: Vec<Step<'a>>, samples: u32, outline: bool, exposures: u
         let mut before = None;
         for (at, pass) in passes.iter().enumerate().rev() {
             match pass {
-                Step::Occlusion | Step::Outline | Step::Focus => depth = true,
+                Step::Clear { transmission: true, .. } | Step::Outline | Step::Focus | Step::Scatter(_) => depth = true,
                 Step::CompositeSamples(_) if outline => depth = true,
-                Step::Rays => {},
+                Step::Rays | Step::Film(_, _, program::Reads::Normal) => {},
+                Step::Film(_, _, program::Reads::Depth) => depth = true,
                 _ => continue,
             }
             before = Some(at);
@@ -232,7 +245,7 @@ fn plan<'a>(mut passes: Vec<Step<'a>>, samples: u32, outline: bool, exposures: u
 
 /// What an exposure of `scene` draws into `targets`, in order: the first exposure of the frame's
 /// when `first`.
-fn steps<'a>(scene: &Scene, targets: &'a Targets, first: bool, exposures: u32) -> Vec<Step<'a>> {
+fn steps<'a>(scene: &'a Scene, targets: &'a Targets, first: bool, exposures: u32) -> Vec<Step<'a>> {
     let world = scene.world;
     let clears = !scene.clears.batches.is_empty();
     // With several samples a pixel and clear things to draw over them, each sample is composited
@@ -244,21 +257,34 @@ fn steps<'a>(scene: &Scene, targets: &'a Targets, first: bool, exposures: u32) -
     if world.shadow.is_some() || world.lights.iter().any(|lamp| lamp.shadow.is_some()) {
         steps.push(Step::Shadows);
     }
-    steps.push(Step::Solid);
     if world.occlusion.is_some() {
         steps.push(Step::Occlusion);
     }
+    steps.push(Step::Solid);
     match clear_samples {
-        Some(samples) => steps.push(Step::CompositeSamples(samples)),
+        Some(samples) => {
+            steps.push(Step::CompositeSamples(samples));
+            if world.scatters() {
+                steps.push(Step::Scatter(Some(samples)));
+            }
+        }
         None => {
             steps.push(Step::Composite);
+            if world.scatters() {
+                steps.push(Step::Scatter(None));
+            }
             if world.outline.is_some() {
                 steps.push(Step::Outline);
             }
         }
     }
     if clears {
-        steps.push(Step::Clear(clear_samples));
+        steps.push(Step::Clear { samples: clear_samples, transmission: scene.clears.batches.iter().any(|batch| batch.transmits) });
+    }
+    for call in scene.calls {
+        if let program::Pipeline::Post(pipeline, reads) = &call.program.pipeline {
+            steps.push(Step::Film(pipeline, &call.bindings, *reads));
+        }
     }
     if world.rays.is_some() {
         steps.push(Step::Rays);
@@ -284,11 +310,13 @@ fn run(scene: &Scene, view: &View, targets: &Targets, encoder: &mut wgpu::Comman
             Step::Shadows => passes.shadow.run(scene, encoder, targets)?,
             Step::Solid => passes.solid.run(scene, view, targets, encoder, many)?,
             Step::Pick { depth } => passes.pick.run(&post, encoder, depth),
-            Step::Occlusion => passes.occlusion.run(&post, encoder),
+            Step::Occlusion => passes.occlusion.run(scene, view, targets, encoder)?,
             Step::Composite => passes.composite.run(&post, encoder, many),
             Step::CompositeSamples(samples) => passes.composite.run_samples(&post, encoder, samples),
+            Step::Scatter(samples) => passes.scatter.run(scene, &post, encoder, samples, current)?,
             Step::Outline => passes.outline.run(&post, encoder, &mut current),
-            Step::Clear(samples) => passes.clear.run(scene, view, targets, encoder, many, samples, current)?,
+            Step::Clear { samples, .. } => passes.clear.run(scene, view, targets, encoder, many, samples, current)?,
+            Step::Film(pipeline, inputs, _) => post.film(encoder, &mut current, pipeline, inputs),
             Step::Rays => passes.rays.run(&post, encoder, &mut current),
             Step::Focus => passes.focus.run(&post, encoder, &mut current),
             Step::Bloom => passes.bloom.run(&post, encoder, current),
@@ -343,15 +371,36 @@ impl Stage {
     ) -> Result<A> {
         let gpu = gpu()?;
         let device = &gpu.device;
+        let limit = device.limits().max_texture_dimension_2d;
+        if width.max(height) > limit.min(8192) {
+            return Err(failure(format!("{width}×{height} is wider than the GPU draws")));
+        }
         // Smooth edges, from `MSAA` samples a pixel, or hard ones.
         let samples = if exposures.first().is_some_and(|exposure| exposure.world.antialias) { MSAA } else { 1 };
         let shadow = exposures.iter().filter_map(|exposure| exposure.world.shadow.as_ref().map(|shadow| shadow.size)).max().unwrap_or(1);
-        let spots = exposures
-            .iter()
-            .map(|exposure| exposure.world.lights.iter().filter(|lamp| lamp.shadow.is_some()).count() as u32)
-            .max()
-            .unwrap_or(0);
-        let mut size = Size { width, height, samples, shadow, spots, views: 0, depths: 0 };
+        // Share the allocation across samples. Each view keeps its requested viewport.
+        let lamp_size = exposures.iter().flat_map(|e| &e.world.lights)
+            .filter_map(|lamp| lamp.shadow.as_ref().map(|s| s.preferred_side())).max().unwrap_or(1);
+        if shadow.max(lamp_size) > limit || lamp_size == 0 || shadow == 0 {
+            return Err(failure(format!("Shadow resolution must fit the GPU's {limit} texel limit")));
+        }
+        let lamp_maps = exposures.iter().map(|exposure| {
+            exposure.world.lights.iter().filter_map(|lamp| lamp.shadow.as_ref()).map(|s| s.layers(lamp_size)).sum::<u32>()
+        }).max().unwrap_or(0);
+        if lamp_maps > device.limits().max_texture_array_layers {
+            return Err(failure(format!("Too many shadow maps for this GPU ({lamp_maps}). Turn off shadow on some lamps")));
+        }
+        let occlusion = exposures.iter().any(|exposure| exposure.world.occlusion.is_some()).then(|| LayerSize::new(width, height, limit));
+        let scatter = exposures.iter().any(|exposure| exposure.world.scatters());
+        let captures = exposures.iter().map(|exposure| exposure.world.captures.len()).max().unwrap_or(0);
+        if captures > capture::MOST {
+            return Err(failure(format!(
+                "{captures} groups reflect their surroundings or are lit by them at one moment, and a world draws what at most {} of them see: reflect the sky in the others and turn their bounce off, or put things that reflect or are lit together in one group",
+                capture::MOST
+            )));
+        }
+        let capture_size = if captures == 0 { 0 } else { exposures.iter().map(|exposure| exposure.world.capture_size).max().unwrap_or(0).clamp(1, 1024).next_power_of_two() };
+        let mut size = Size { width, height, samples, shadow, lamp_maps, lamp_size, views: 0, depths: 0, occlusion, scatter, captures: captures as u32, capture_size };
         for exposure in exposures {
             let (mut views, mut depths) = (0, 0);
             for output in exposure.world.passes.iter().flat_map(|pass| &pass.outputs) {
@@ -359,9 +408,6 @@ impl Stage {
             }
             size.views = size.views.max(views);
             size.depths = size.depths.max(depths);
-        }
-        if width > 8192 || height > 8192 {
-            return Err(failure(format!("{width}×{height} is wider than the GPU draws")));
         }
         let mut targets = gpu.targets.take(device, size)?;
         let drawn = self.draw(gpu, &mut targets, exposures, frame_textures, output);
@@ -428,20 +474,27 @@ impl Stage {
             None => None,
         };
         let sky = picture.map_or(&gpu.no_sky, |(_, staged)| &staged.resources);
+        targets.attributes.update(gpu, &exposure.attributes)?;
         let outputs = gpu.passes.cameras.bind(world, targets)?;
-        let calls = self.bind_shaders(gpu, world, &materials, frame_materials, &outputs)?;
-        let scene = Scene::new(gpu, exposure, &meshes, &materials, frame_materials, sky, &calls);
-        let frame = uniform::frame(world, picture, targets.size.width, targets.size.height, exposures);
+        let calls = self.bind_shaders(gpu, world, &materials, frame_materials, &outputs, &targets.attributes)?;
+        let scene = Scene::new(gpu, exposure, &meshes, &materials, frame_materials, sky, &calls, targets)?;
+        let mut frame = uniform::frame(world, picture, targets.size.width, targets.size.height, exposures);
+        frame.capture_base = scene::capture_base(exposure) as f32;
         let view = scene.view(&frame, targets);
         let mut encoder = gpu.device.create_command_encoder(&wgpu::CommandEncoderDescriptor { label: Some("world") });
         let mut main = steps(&scene, targets, first, exposures);
-        if !world.passes.is_empty() {
+        // Other cameras, then what the groups that reflect what's round them see, then the main
+        // view, which reads both: each lit by shadows cast once.
+        if !world.passes.is_empty() || !world.captures.is_empty() {
             if matches!(main.first(), Some(Step::Shadows)) {
                 gpu.passes.shadow.run(&scene, &mut encoder, targets)?;
                 main.remove(0);
             }
             for camera in &world.passes {
-                gpu.passes.cameras.draw(&scene, targets, &mut encoder, camera, &exposure.instances, &frame, &outputs)?;
+                gpu.passes.cameras.draw(&scene, targets, &mut encoder, camera, &frame, &outputs)?;
+            }
+            if !world.captures.is_empty() {
+                gpu.passes.captures.draw(&scene, targets, &mut encoder, &frame)?;
             }
         }
         let direct = run(&scene, &view, targets, &mut encoder, &main)?;
@@ -477,9 +530,20 @@ mod tests {
         assert!(matches!(rays.as_slice(), [Solid, Composite, Pick { depth: false }, Rays]));
         let focus = plan(vec![Solid, Composite, Rays, Focus], 4, false, 1, true);
         assert!(matches!(focus.as_slice(), [Solid, Composite, Pick { depth: true }, Rays, Focus]));
-        let outlines = plan(vec![Solid, Occlusion, Composite, Outline], 4, true, 1, true);
-        assert!(matches!(outlines.as_slice(), [Solid, Pick { depth: true }, Occlusion, Composite, Outline]));
+        let outlines = plan(vec![Occlusion, Solid, Composite, Outline], 4, true, 1, true);
+        assert!(matches!(outlines.as_slice(), [Occlusion, Solid, Composite, Pick { depth: true }, Outline]));
+        // Occlusion reads layers of its own, drawn before the solid things are lit.
+        let lit = plan(vec![Occlusion, Solid, Composite], 4, false, 1, true);
+        assert!(matches!(lit.as_slice(), [Occlusion, Solid, Composite]));
         let single = plan(vec![Solid, Composite, Outline], 1, true, 1, true);
         assert!(matches!(single.as_slice(), [Solid, Composite, Outline]));
+    }
+
+    #[test]
+    fn the_fog_marches_to_the_nearest_surface_of_each_pixel() {
+        let scatter = plan(vec![Solid, Composite, Scatter(None), Rays], 4, false, 1, true);
+        assert!(matches!(scatter.as_slice(), [Solid, Composite, Pick { depth: true }, Scatter(None), Rays]));
+        let single = plan(vec![Solid, Composite, Scatter(None)], 1, false, 1, true);
+        assert!(matches!(single.as_slice(), [Solid, Composite, Scatter(None)]));
     }
 }

@@ -55,9 +55,12 @@ struct Frame {
   shadow_radius: f32,
   shadow_size: f32,
   shadow_depth: f32,
-  // How many lights, and how many of them cast shadows.
   lights: f32,
-  shadowed_spots: f32,
+  shadow_intensity: f32,
+  shadow_bias: f32,
+  shadow_normal_bias: f32,
+  // Pixels past the picture on each axis of the widened frame.
+  @align(16) occlusion_margin: vec2<f32>,
   // Occlusion: radius, strength, 1 when on.
   @align(16) occlusion_radius: f32,
   occlusion_strength: f32,
@@ -97,6 +100,16 @@ struct Frame {
   picture_x: vec3<f32>,
   picture_y: vec3<f32>,
   picture_z: vec3<f32>,
+  // Light the fog scatters: how bright, 0 none; how much more ahead than aside; and the sun's share.
+  @align(16) scatter: f32,
+  scatter_forward: f32,
+  sun_scatter: f32,
+  // What the groups that reflect what's round them see: 1 where this view's things show it; the
+  // palette's row their matrices start at; and the first and last captures whose things this view
+  // leaves out, a capture's own and the ones inside it, or -1 and -2.
+  @align(16) capture_read: f32,
+  capture_base: f32,
+  capture_hidden: vec2<f32>,
 }
 
 @group(0) @binding(0) var<uniform> frame: Frame;

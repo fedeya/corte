@@ -4,7 +4,7 @@ use super::post::{Kit, Post};
 use super::{CLEARED, Scene, Step, run};
 use crate::failure;
 use crate::gpu::COLOR;
-use crate::layout::{FrameUniform, Instance};
+use crate::layout::FrameUniform;
 
 use crate::targets::Targets;
 use crate::world::{CameraPass, World};
@@ -21,7 +21,7 @@ pub(super) struct Outputs {
     depth: wgpu::RenderPipeline,
     normal: wgpu::RenderPipeline,
     mask: wgpu::RenderPipeline,
-    linear: wgpu::Sampler,
+    pub(super) linear: wgpu::Sampler,
     nearest: wgpu::Sampler,
 }
 
@@ -59,14 +59,12 @@ impl Outputs {
             .collect()
     }
 
-    #[allow(clippy::too_many_arguments)]
     pub(super) fn draw(
         &self,
         scene: &Scene,
         targets: &Targets,
         encoder: &mut wgpu::CommandEncoder,
         camera: &CameraPass,
-        instances: &[Instance],
         base: &FrameUniform,
         outputs: &[Image],
     ) -> Result<()> {
@@ -80,25 +78,30 @@ impl Outputs {
             projection: camera.projection,
             clip: camera.clip,
             outline_width: 0.0,
+            // One bounce: what another camera sees reflects the sky, not what the groups see.
+            capture_read: 0.0,
             ..*base
         };
-        let view = scene.camera(&frame, targets, camera, instances)?;
+        let view = scene.camera(&frame, targets, camera);
         let wants = |channel| camera.outputs.iter().any(|out| out.channel == channel);
         let color = wants("color");
+        let batches = &view.clears.as_ref().unwrap_or(&scene.clears).batches;
+        let transmission = color && batches.iter().any(|b| b.transmits && view.sees(b));
         let ambient = color && scene.world.occlusion.is_some();
-        let mut steps = vec![Step::Solid];
-        if targets.size.samples > 1 && (ambient || wants("depth") || wants("normal") || wants("mask")) {
-            steps.push(Step::Pick { depth: ambient || wants("depth") });
-        }
-        if ambient {
-            steps.push(Step::Occlusion);
+        let scatters = color && scene.world.scatters();
+        let mut steps = if ambient { vec![Step::Occlusion, Step::Solid] } else { vec![Step::Solid] };
+        if targets.size.samples > 1 && (transmission || scatters || wants("depth") || wants("normal") || wants("mask")) {
+            steps.push(Step::Pick { depth: transmission || scatters || wants("depth") });
         }
         if color {
-            let clear = !scene.clears.batches.is_empty();
+            let clear = batches.iter().any(|b| view.sees(b));
             let samples = targets.clear.as_ref().filter(|_| clear);
             steps.push(samples.map_or(Step::Composite, Step::CompositeSamples));
+            if scatters {
+                steps.push(Step::Scatter(samples));
+            }
             if clear {
-                steps.push(Step::Clear(samples));
+                steps.push(Step::Clear { samples, transmission });
             }
         }
         run(scene, &view, targets, encoder, &steps)?;

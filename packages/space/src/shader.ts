@@ -1,8 +1,9 @@
 import * as Result from "effect/Result"
+import * as Struct from "effect/Struct"
 import * as Schema from "effect/Schema"
 import type * as Types from "effect/Types"
 import type { Uniform } from "@corte/core/Pixels"
-import { type Definition, components, parseOpaque } from "@corte/core/internal/space-engine"
+import { Attribute, type Definition, components, parseOpaque } from "@corte/core/internal/space-engine"
 import type { Paint } from "./vocabulary.ts"
 import * as Pass from "./pass.ts"
 
@@ -12,33 +13,64 @@ type Params = Schema.Codec<Readonly<Record<string, Uniform>>, Schema.JsonObject>
   readonly fields: Schema.Struct.Fields & Readonly<Record<symbol, never>>
 }
 type Roles = Definition["roles"]
-type Inputs<I extends Roles> = { readonly [K in keyof I]: I[K] extends Pass.Role ? Pass.Output<I[K]> : SurfaceMap }
-type Vertex<P> = { readonly wgsl: string; readonly maxDisplacement: (params: P) => number }
-type Stages<P> = { readonly vertex?: Vertex<P>; readonly surface?: string; readonly cutout?: string } & (
-  | { readonly vertex: Vertex<P> }
-  | { readonly surface: string }
-  | { readonly cutout: string }
-)
+type Inputs<I extends Roles> = {
+  readonly [K in keyof I]: I[K] extends Pass.Role ? Pass.Output<I[K]> : I[K] extends "mask" ? Pass.Layer : SurfaceMap
+}
+// A GPU program has a fixed layout. An open record or union cannot say which
+// keys must be supplied on every call, or what a given key samples.
+type Fixed<I> = string extends keyof I
+  ? never
+  : true extends Types.IsUnion<I>
+    ? never
+    : { readonly [K in keyof I]-?: K extends string ? (true extends Types.IsUnion<I[K]> ? never : I[K]) : never }
+type Empty = Record<never, never>
+type Given<K extends string, A> = keyof A extends never ? Empty : { readonly [P in K]: A }
+type Attributes = Readonly<Record<string, typeof Attribute.Type>>
+type Columns<A> = { readonly [K in keyof A]: Float32Array | ReadonlyArray<number> }
+type Sample<A> = { readonly [K in keyof A]: ReadonlyArray<number> }
+type Layout<A extends Attributes> = Fixed<A> & {
+  readonly [K in keyof A]: true extends Types.IsUnion<A[K]["step"]> | Types.IsUnion<A[K]["size"]> ? never : A[K]
+}
+type Options<S extends Params, I extends Roles> = {
+  readonly params: S & { readonly Type: { readonly [K in keyof S["fields"]]-?: Uniform } }
+  readonly inputs?: I & Fixed<I>
+}
+type Target = "material" | "post"
+type Vertex<P, A> = { readonly wgsl: string; readonly maxDisplacement: (params: P, attributes: Sample<A>) => number }
+type Composite = NonNullable<Definition["composite"]>
+type CameraStage = { readonly surface: string } | { readonly composite: Composite }
+type Stages<P, A> = {
+  readonly vertex?: Vertex<P, A>
+  readonly cutout?: string
+  readonly surface?: string
+  readonly composite?: Composite
+} & (CameraStage | { readonly vertex: Vertex<P, A> } | { readonly cutout: string })
 
-export class Call<B extends Readonly<Record<string, unknown>>> {
+export class Call<B extends Readonly<Record<string, unknown>>, T extends Target = "material"> {
   // Spreading the call discards its identity and bypasses .with's binding checks.
   declare private readonly brand: B
+  readonly target: T
   readonly program: Definition
   readonly bindings: B | undefined
   readonly params: Readonly<Record<string, Uniform>>
+  readonly attributes: Readonly<Record<string, ReadonlyArray<number>>>
   readonly maxDisplacement: number
   readonly issue: string | undefined
 
   constructor(
+    target: T,
     program: Definition,
     bindings: B | undefined,
     params: Readonly<Record<string, Uniform>>,
+    attributes: Readonly<Record<string, ReadonlyArray<number>>>,
     maxDisplacement: number,
     issue: string | undefined,
   ) {
+    this.target = target
     this.program = program
     this.bindings = bindings
     this.params = params
+    this.attributes = attributes
     this.maxDisplacement = maxDisplacement
     this.issue = issue
   }
@@ -52,16 +84,33 @@ export const isCall = Schema.is(Schema.instanceOf(Call))
  * Numbers, tuples of two to four numbers and opaque CSS colors become WGSL floats, vectors
  * and linear RGB. Texture roles are "color" for linearized pictures and "data" for raw channels.
  *
+ * Declare up to four `attributes` with `step` ("instance" or "vertex") and `size` (1–4 floats).
+ * Supply packed numeric arrays or Float32Arrays alongside textures in the second argument
+ * to `.with`. Each call snapshots its values. Read `attributes.NAME` in any stage or in
+ * `maxDisplacement(params, attributes)`. Vertex rows follow the original mesh positions and
+ * interpolate across the triangle. Instance rows follow the nearest placements, including
+ * invisible copies and other variants. Outside a batch, give a single row.
+ *
  * In `vertex.wgsl`, edit `vertex.position`, `normal` and `tangent` in local space after skinning.
- * Supply a conservative `maxDisplacement(params)` in local units for fitting depth and shadows.
+ * Supply a conservative `maxDisplacement` in local units for fitting depth and shadows.
  * Both color and shadow passes run this block and `cutout`, which can discard fragments.
  * The `surface` block edits linear `surface.color`, `emission`, world-space `normal`, `roughness`
- * and `metalness` before lighting. Both fragment blocks read `input.uv`, `tint`, `localPosition`,
- * `worldPosition` and `worldNormal`. Only surface reads `input.viewDirection` toward the camera,
+ * and `metalness` before lighting. All fragment blocks read `input.uv`, `tint`, `localPosition`,
+ * `worldPosition` and `worldNormal`. Both `surface` and `composite` read `input.viewDirection` toward the camera,
  * `input.screenUV` (top left is zero), `input.screenSize` (raster width and height
  * in pixels as a `vec2f`) and `input.depth` (forward distance).
- * Use `passColor`, `passDepth`, `passNormal` and `passMask` for surface-only
- * inputs supplied by `Space.pass`.
+ * These two blocks can sample `Space.pass` color, depth, normal and mask inputs.
+ *
+ * In `composite: { alpha, wgsl }`, edit `pixel` after lighting and before fog.
+ * With `alpha: "preserve"` it is linear RGB (`vec3f`). Depth and casting stay as
+ * the material specifies. With `alpha: "blend"` it is straight linear RGBA
+ * (`vec4f`), starting at alpha 1. Mesh coverage and material and instance
+ * opacity multiply the alpha you write. Blended surfaces are sorted back to
+ * front, write no solid depth and only cast shadows with `.shadow(true)`.
+ * Only `composite` reads `input.shadow`, the fraction of diffuse illumination
+ * blocked by shadows from the sun, spots and point lights, from 0 to 1. It compares linear Rec. 709
+ * luminance before material color, including ambient, sky and other lamps
+ * as fill. Unlit surfaces and points with no incident light read zero.
  *
  * ```ts
  * import { Space } from "corte-video"
@@ -75,34 +124,101 @@ export const isCall = Schema.is(Schema.instanceOf(Call))
  * ```
  * @category constructors
  */
-export const shader = <S extends Params, const I extends Roles = Record<never, never>>(
+export const shader = <
+  S extends Params,
+  const I extends Readonly<Record<string, Exclude<Roles[string], "mask">>> = Empty,
+  const A extends Attributes = Empty,
+>(
   name: string,
-  options: {
-    readonly params: S & { readonly Type: { readonly [K in keyof S["fields"]]-?: Uniform } }
-    readonly inputs?: I
-  } & Stages<S["Type"]> &
-    (Extract<I[keyof I], Pass.Role> extends never ? unknown : { readonly surface: string }),
+  options: Options<S, I> &
+    Stages<S["Type"], NoInfer<A>> & {
+      readonly attributes?: A & Layout<A> & Readonly<Record<Extract<keyof I, keyof A>, never>>
+    } & NoInfer<Given<"inputs", I> & Given<"attributes", A>> &
+    (Extract<I[keyof I], Pass.Role> extends never ? unknown : CameraStage),
+) => make<S, I, "material", A>(name, options, "material", options)
+
+/**
+ * A full-screen effect for `world.post(...effects)`. Effects run in order on the main camera
+ * at each shutter sample, after outlines and transparent surfaces and before rays, focus, bloom and tone mapping.
+ * Edit `pixel`, the previous image's straight linear RGBA (`vec4f`). Read `input.screenUV`
+ * from the top left and `input.screenSize` in pixels. Supply time explicitly in `params`.
+ *
+ * `colorAt(uv)` filters the previous image linearly. `depthAt(uv)` gives `.hit` and `.distance` along
+ * the camera's forward axis in world units. `normalAt(uv)` gives view-space XYZ, zero on a miss.
+ * Bind a `"mask"` input to a `Space.layer` for an f32 selection. Geometry reads use the nearest
+ * pixel. Camera reads clamp at the edge. Depth, normals and masks always describe the nearest solid geometry.
+ * Named `"color"` and `"data"` inputs take the same pictures as `Space.shader`. Read named
+ * inputs with `sample_NAME(uv)`. Camera pass inputs work as in `Space.shader`, except a mirror
+ * needs an explicit plane. Use a distinct name for each program. A mask reads the main camera.
+ * Programs declare the uniform layout once. As for materials, `.with` binds one sample's
+ * values and pictures separately so a drawing retains its own view requirements.
+ *
+ * ```ts
+ * import { Space } from "corte-video"
+ * import { Schema } from "effect"
+ *
+ * const hero = Space.layer("Bottle")
+ * const Isolate = Space.post("Isolate", {
+ *   params: Schema.Struct({ gain: Schema.Finite }),
+ *   inputs: { subject: "mask" },
+ *   wgsl: "pixel = vec4f(pixel.rgb * mix(params.gain, 1.0, sample_subject(input.screenUV)), pixel.a);"
+ * })
+ * export const shot = Space.tags.world
+ *   .camera({ position: [0, 0, 5], projection: { kind: "perspective", fov: 40 } })
+ *   .post(Isolate.with({ gain: 0.2 }, { subject: hero }))
+ *   .children(Space.tags.box.material({ layer: hero }))
+ * ```
+ * @category constructors
+ */
+export const post = <S extends Params, const I extends Roles = Record<never, never>>(
+  name: string,
+  options: Options<S, I> & NoInfer<Given<"inputs", I>> & { readonly wgsl: string; readonly attributes?: never },
+) => make<S, I, "post">(name, options, "post", { post: options.wgsl })
+
+const isAttribute = Schema.is(Attribute)
+const packed = Schema.is(Schema.Union([Schema.instanceOf(Float32Array), Schema.Array(Schema.Finite)]))
+const complete = <A extends Attributes>(
+  layout: ReadonlyArray<{ readonly name: string }>,
+  data: Readonly<Record<string, ReadonlyArray<number>>>,
+): data is Sample<A> => layout.every(({ name }) => Object.hasOwn(data, name))
+
+const make = <S extends Params, I extends Roles, T extends Target, A extends Attributes = Empty>(
+  name: string,
+  options: Options<S, I> & { readonly attributes?: A },
+  target: T,
+  stages: Partial<Stages<S["Type"], A>> & { readonly post?: string },
 ) => {
   const roles = options.inputs ?? {}
-  const inputs = Object.keys(roles)
+  const inputs = options.inputs ? Struct.keys(options.inputs) : []
   const params = Object.entries(options.params.fields).map(([key, field]): readonly [string, number] => [
     key,
     components(field.ast) ?? 0,
   ])
+  const attributes = Object.entries(options.attributes ?? {}).map(([name, spec]) => ({ ...spec, name }))
   const program: Definition = {
     name,
     params,
     roles,
     inputs,
-    ...(options.vertex === undefined ? {} : { vertex: options.vertex.wgsl }),
-    ...(options.surface === undefined ? {} : { surface: options.surface }),
-    ...(options.cutout === undefined ? {} : { cutout: options.cutout }),
+    ...(attributes.length ? { attributes } : {}),
+    ...(stages.post === undefined ? {} : { post: stages.post }),
+    ...(stages.vertex === undefined ? {} : { vertex: stages.vertex.wgsl }),
+    ...(stages.surface === undefined ? {} : { surface: stages.surface }),
+    ...(stages.composite === undefined
+      ? {}
+      : { composite: { alpha: stages.composite.alpha, wgsl: stages.composite.wgsl } }),
+    ...(stages.cutout === undefined ? {} : { cutout: stages.cutout }),
   }
-  const invalidName = [...inputs, ...params.map(([key]) => key)].find((key) => !/^[A-Za-z][A-Za-z0-9_]*$/.test(key))
+  const invalidName = [...inputs, ...attributes.map(({ name }) => name), ...params.map(([key]) => key)].find(
+    (key) => !/^[A-Za-z][A-Za-z0-9_]*$/.test(key),
+  )
   const encode = Schema.encodeUnknownResult(options.params)
   const check = (
     values: Readonly<Record<string, Uniform>>,
-    bindings: Readonly<Record<string, SurfaceMap | Pass.Output>> | undefined,
+    bindings:
+      | Readonly<Record<string, SurfaceMap | Pass.Output | Pass.Layer | ReadonlyArray<number> | Float32Array>>
+      | undefined,
+    data: Record<string, ReadonlyArray<number>>,
   ) => {
     if (!name.trim()) return "Give the shader a name"
     const verified = encode(values)
@@ -119,11 +235,28 @@ export const shader = <S extends Params, const I extends Roles = Record<never, n
         return `Give "${key}" finite GPU values`
       }
     }
+    if (attributes.length > 4) return "Use up to four attributes per material shader"
+    for (const attribute of attributes) {
+      const key = attribute.name
+      if (!isAttribute(attribute)) return "Give " + key + " a vertex or instance step and size 1 to 4"
+      if (inputs.includes(key)) return "Give the attribute and texture distinct names: " + key
+      const column = bindings?.[key]
+      if (!packed(column)) return "Supply a packed numeric array for attribute " + key
+      if (column.length % attribute.size !== 0) {
+        return `Attribute ${key} needs ${attribute.size} floats per ${attribute.step}, got ${column.length} floats`
+      }
+      const values = Array.from(column, Math.fround)
+      if (!values.every(Number.isFinite)) return "Give attribute " + key + " finite GPU values"
+      data[key] = Object.freeze(values)
+    }
     for (const key of inputs) {
       if (!bindings || !Object.hasOwn(bindings, key) || bindings[key] === undefined) {
         return `Supply the texture "${key}"`
       }
       const binding = bindings[key]
+      if (Pass.isLayer(binding) !== (program.roles[key] === "mask")) {
+        return "Bind " + key + " to a Space.layer for a mask or a picture for a texture"
+      }
       if (Pass.isOutput(binding) ? binding.role !== program.roles[key] : program.roles[key]?.startsWith("pass")) {
         return "Give " + key + " a matching " + program.roles[key] + " input"
       }
@@ -132,18 +265,25 @@ export const shader = <S extends Params, const I extends Roles = Record<never, n
   }
   return {
     name,
-    with<const A extends S["~type.make.in"], const B extends Inputs<I>>(
-      values: A & Types.NoExcessProperties<S["~type.make.in"], A>,
-      ...textures: keyof I extends never ? [] : [inputs: B & Readonly<Record<Exclude<keyof B, keyof I>, never>>]
+    with<const P extends S["~type.make.in"], const B extends Inputs<I> & Columns<A>>(
+      values: P & Types.NoExcessProperties<S["~type.make.in"], P>,
+      ...bindings: keyof I | keyof A extends never
+        ? []
+        : [inputs: B & Readonly<Record<Exclude<keyof B, keyof I | keyof A>, never>>]
     ) {
       const params = options.params.make(values, { disableChecks: true })
-      const issue = check(params, textures[0])
-      const extent = issue === undefined ? (options.vertex?.maxDisplacement(params) ?? 0) : 0
+      const data: Record<string, ReadonlyArray<number>> = {}
+      const issue = check(params, bindings[0], data)
+      Object.freeze(data)
+      const extent =
+        issue === undefined && complete<A>(attributes, data) ? (stages.vertex?.maxDisplacement(params, data) ?? 0) : 0
       return {
-        shader: new Call<B>(
+        shader: new Call<NoInfer<Pick<B, keyof I & string>>, T>(
+          target,
           program,
-          issue === undefined ? textures[0] : undefined,
+          issue === undefined && bindings[0] ? Struct.pick(bindings[0], inputs) : undefined,
           params,
+          data,
           extent,
           issue ??
             (Number.isFinite(Math.fround(extent)) && extent >= 0

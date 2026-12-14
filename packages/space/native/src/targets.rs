@@ -5,7 +5,7 @@ use std::sync::{Condvar, Mutex, OnceLock};
 use napi::bindgen_prelude::Result;
 
 use crate::failure;
-use crate::gpu::{COLOR, DEPTH, DEPTH_VIEW, NORMAL, OUT, SINGLE, SPOT_SIZE};
+use crate::gpu::{COLOR, DEPTH, DEPTH_VIEW, LAYER_DEPTHS, NORMAL, OUT, SINGLE};
 
 /// Frames drawing on the GPU at once.
 const FRAMES_IN_FLIGHT: usize = 3;
@@ -55,10 +55,14 @@ impl Pool {
     }
 
     /// A failed draw gives back its reservation too, but drops its targets.
-    pub(crate) fn give(&self, targets: Targets, succeeded: bool) {
+    pub(crate) fn give(&self, mut targets: Targets, succeeded: bool) {
         if let Ok(mut state) = self.state.lock() {
             state.release(targets.size);
             if succeeded {
+                // Keep the total idle column cache bounded, even across many render sizes.
+                if targets.attributes.bytes() > TARGET_BYTES / MAX_CACHED_SETS as u64 {
+                    targets.attributes = Default::default();
+                }
                 state.free.push(targets);
                 if state.free.len() > MAX_CACHED_SETS {
                     state.free.remove(0);
@@ -93,9 +97,16 @@ pub(crate) struct Size {
     pub(crate) height: u32,
     pub(crate) samples: u32,
     pub(crate) shadow: u32,
-    pub(crate) spots: u32,
+    pub(crate) lamp_maps: u32,
+    pub(crate) lamp_size: u32,
     pub(crate) views: u32,
     pub(crate) depths: u32,
+    /// The padded layers, only when a world drawn on these targets needs occlusion.
+    pub(crate) occlusion: Option<LayerSize>,
+    pub(crate) scatter: bool,
+    /// How many groups reflect what's round them, and the texels on a side of each face they see.
+    pub(crate) captures: u32,
+    pub(crate) capture_size: u32,
 }
 
 impl Size {
@@ -106,13 +117,33 @@ impl Size {
         // MSAA color/normal/depth + resolved/post Rgba16Float targets + shadow maps.
         let main = pixels * (20 * samples + 48 + 8 * (u64::from(self.views) + u64::from(self.depths)));
         let sun = u64::from(self.shadow) * u64::from(self.shadow) * 4;
-        let spots = u64::from(self.spots) * u64::from(SPOT_SIZE) * u64::from(SPOT_SIZE) * 4;
-        main + sun + spots
+        let lamp_maps = if self.lamp_maps == 0 { 0 } else { u64::from(self.lamp_maps.max(2)) * u64::from(self.lamp_size).pow(2) * 4 };
+        let blocks = u64::from(self.width.div_ceil(2)) * u64::from(self.height.div_ceil(2));
+        let scattered = if self.scatter { blocks * 8 } else { 0 };
+        // Occlusion's normals, depths and depth buffer round the picture, and what it finds a quarter
+        // of the pixels at.
+        let layers = if let Some(layer) = self.occlusion {
+            u64::from(layer.width) * u64::from(layer.height) * 20 + blocks * 2
+        } else {
+            0
+        };
+        // Two cubes a capture, what it sees and how far, with their mipmaps; and the targets a face
+        // is drawn on, one sample a pixel.
+        let face = u64::from(self.capture_size) * u64::from(self.capture_size);
+        let captures = if self.captures == 0 { 0 } else { face * (u64::from(self.captures) * 12 * 8 * 4 / 3 + 68) };
+        main + sun + lamp_maps + layers + scattered + captures
+    }
+
+    /// The set a capture's faces are drawn on: square, one sample a pixel, its shadow maps the frame's.
+    fn capture(&self) -> Size {
+        let side = self.capture_size;
+        Size { width: side, height: side, samples: 1, shadow: 1, lamp_maps: 0, lamp_size: 1, views: 0, depths: 0, occlusion: None, scatter: self.scatter, captures: 0, capture_size: 0 }
     }
 }
 
 pub(crate) struct Targets {
     pub(crate) size: Size,
+    pub(crate) attributes: crate::attributes::Columns,
     /// What the solid things draw: their color, normals and depths, with `size.samples` samples a
     /// pixel, and the depth they're tested against.
     pub(crate) color: wgpu::TextureView,
@@ -125,7 +156,8 @@ pub(crate) struct Targets {
     pub(crate) depth_view: wgpu::TextureView,
     /// Where clear things are drawn over the image with several samples a pixel.
     pub(crate) clear: Option<wgpu::TextureView>,
-    pub(crate) occlusion_raw: wgpu::TextureView,
+    /// The light the fog scatters, a block of four pixels a texel, with the block's depth.
+    pub(crate) scattered: Option<wgpu::TextureView>,
     pub(crate) occlusion: wgpu::TextureView,
     /// Two images the passes after the composite take turns drawing from and into.
     pub(crate) images: [wgpu::TextureView; 2],
@@ -138,9 +170,112 @@ pub(crate) struct Targets {
     pub(crate) glow: [wgpu::TextureView; 2],
     pub(crate) picture: wgpu::TextureView,
     pub(crate) sun: wgpu::TextureView,
-    pub(crate) spots: wgpu::TextureView,
-    pub(crate) spot_layers: Vec<wgpu::TextureView>,
+    pub(crate) lamp_maps: wgpu::TextureView,
+    pub(crate) lamp_layers: Vec<wgpu::TextureView>,
     readback: OnceLock<Readback>,
+    /// What occlusion reads, when a world drawn on these targets has it.
+    pub(crate) layers: Option<Layers>,
+    /// What the groups that reflect what's round them see, when a world drawn on these has them.
+    pub(crate) captures: Option<Captures>,
+}
+
+/// What the groups that reflect what's round them see: two cubes a group in one array, what it
+/// sees, premultiplied, its alpha how much of the sky that hides, with a mipmap a roughness; and
+/// how far that is from the group's middle. The faces are drawn on targets of their own, square,
+/// which share the frame's shadow maps.
+pub(crate) struct Captures {
+    pub(crate) faces: Box<Targets>,
+    pub(crate) texture: wgpu::Texture,
+    /// Every cube, every level, as the things' shaders read them.
+    pub(crate) view: wgpu::TextureView,
+    pub(crate) levels: u32,
+}
+
+impl Captures {
+    fn new(device: &wgpu::Device, size: Size, sun: &wgpu::TextureView, lamp_maps: &wgpu::TextureView) -> Self {
+        let side = size.capture_size;
+        let levels = side.max(1).ilog2() + 1;
+        let texture = device.create_texture(&wgpu::TextureDescriptor {
+            label: Some("captures"),
+            size: wgpu::Extent3d { width: side, height: side, depth_or_array_layers: 12 * size.captures },
+            mip_level_count: levels,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format: COLOR,
+            usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::TEXTURE_BINDING,
+            view_formats: &[],
+        });
+        let view = texture.create_view(&wgpu::TextureViewDescriptor { dimension: Some(wgpu::TextureViewDimension::CubeArray), ..Default::default() });
+        let mut faces = Targets::new(device, size.capture());
+        // A face is lit by the frame's shadows, cast once for every view.
+        faces.sun = sun.clone();
+        faces.lamp_maps = lamp_maps.clone();
+        Captures { faces: Box::new(faces), texture, view, levels }
+    }
+
+    /// One face of a capture's cube, at one level: `cube` 0 what it sees, 1 how far.
+    pub(crate) fn face(&self, capture: u32, cube: u32, face: u32, level: u32) -> wgpu::TextureView {
+        self.texture.create_view(&wgpu::TextureViewDescriptor {
+            dimension: Some(wgpu::TextureViewDimension::D2),
+            base_array_layer: 12 * capture + 6 * cube + face,
+            array_layer_count: Some(1),
+            base_mip_level: level,
+            mip_level_count: Some(1),
+            ..Default::default()
+        })
+    }
+
+    /// Every face of every cube, at one level, as layers the gather reads texel by texel.
+    pub(crate) fn layers(&self, level: u32) -> wgpu::TextureView {
+        self.texture.create_view(&wgpu::TextureViewDescriptor {
+            dimension: Some(wgpu::TextureViewDimension::D2Array),
+            base_mip_level: level,
+            mip_level_count: Some(1),
+            ..Default::default()
+        })
+    }
+
+    /// What a capture sees, at one level, as a cube.
+    pub(crate) fn level(&self, capture: u32, level: u32) -> wgpu::TextureView {
+        self.texture.create_view(&wgpu::TextureViewDescriptor {
+            dimension: Some(wgpu::TextureViewDimension::Cube),
+            base_array_layer: 12 * capture,
+            array_layer_count: Some(6),
+            base_mip_level: level,
+            mip_level_count: Some(1),
+            ..Default::default()
+        })
+    }
+}
+
+/// What occlusion reads, one sample a pixel, over the picture and `margin` pixels round it: the
+/// nearest surfaces' normals; their depths, and the depths where the things they belong to end,
+/// together (`LAYER_DEPTHS`), so a ray reads both at once; and the depth they're tested against.
+/// Then how open the picture is, found a pixel in each two by two, before it's smoothed to every
+/// pixel.
+pub(crate) struct Layers {
+    pub(crate) margin: [u32; 2],
+    pub(crate) normal: wgpu::TextureView,
+    pub(crate) depths: wgpu::TextureView,
+    pub(crate) depth: wgpu::TextureView,
+    pub(crate) raw: wgpu::TextureView,
+}
+
+#[derive(PartialEq, Clone, Copy)]
+pub(crate) struct LayerSize {
+    width: u32,
+    height: u32,
+    margin: [u32; 2],
+}
+
+impl LayerSize {
+    /// Look a tenth of the longer side past each edge. Keep the picture at full resolution
+    /// and trim only the margin on an axis that would exceed the GPU's texture limit.
+    pub(crate) fn new(width: u32, height: u32, limit: u32) -> Self {
+        let requested = width.max(height).div_ceil(10);
+        let margin = [width, height].map(|side| requested.min(limit.saturating_sub(side) / 2));
+        Self { width: width + 2 * margin[0], height: height + 2 * margin[1], margin }
+    }
 }
 
 pub(crate) struct Readback {
@@ -148,6 +283,35 @@ pub(crate) struct Readback {
     pub(crate) view: wgpu::TextureView,
     pub(crate) buffer: wgpu::Buffer,
     pub(crate) row: u32,
+}
+
+impl Layers {
+    fn new(device: &wgpu::Device, size: Size, layer: LayerSize) -> Self {
+        let LayerSize { width, height, margin } = layer;
+        let sized = |label: &str, (width, height): (u32, u32), format: wgpu::TextureFormat, usage: wgpu::TextureUsages| {
+            device
+                .create_texture(&wgpu::TextureDescriptor {
+                    label: Some(label),
+                    size: wgpu::Extent3d { width, height, depth_or_array_layers: 1 },
+                    mip_level_count: 1,
+                    sample_count: 1,
+                    dimension: wgpu::TextureDimension::D2,
+                    format,
+                    usage,
+                    view_formats: &[],
+                })
+                .create_view(&Default::default())
+        };
+        let texture = |label: &str, format, usage| sized(label, (width, height), format, usage);
+        let drawn = wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::TEXTURE_BINDING;
+        Layers {
+            margin,
+            normal: texture("occlusion normals", NORMAL, drawn),
+            depths: texture("occlusion depths", LAYER_DEPTHS, drawn),
+            depth: texture("occlusion depth", DEPTH, wgpu::TextureUsages::RENDER_ATTACHMENT),
+            raw: sized("occlusion raw", (size.width.div_ceil(2), size.height.div_ceil(2)), SINGLE, drawn),
+        }
+    }
 }
 
 impl Targets {
@@ -206,12 +370,12 @@ impl Targets {
         let (tiles_w, tiles_h) = (w.div_ceil(16), h.div_ceil(16));
         let (glow_w, glow_h) = (w.div_ceil(4), h.div_ceil(4));
         // An array texture of one layer is read as a plain one: always keep two.
-        let spot_count = size.spots.max(2);
-        let spot_size = if size.spots == 0 { 1 } else { SPOT_SIZE };
-        let spots = target("spots", spot_size, spot_size, spot_count, DEPTH, drawn);
-        let spot_layers = (0..spot_count)
+        let lamp_count = size.lamp_maps.max(2);
+        let lamp_size = size.lamp_size;
+        let lamp_maps = target("lamp_maps", lamp_size, lamp_size, lamp_count, DEPTH, drawn);
+        let lamp_layers = (0..lamp_count)
             .map(|layer| {
-                spots.create_view(&wgpu::TextureViewDescriptor {
+                lamp_maps.create_view(&wgpu::TextureViewDescriptor {
                     dimension: Some(wgpu::TextureViewDimension::D2),
                     base_array_layer: layer,
                     array_layer_count: Some(1),
@@ -220,6 +384,7 @@ impl Targets {
             })
             .collect();
         let many = size.samples > 1;
+        let image = drawn | wgpu::TextureUsages::COPY_SRC | wgpu::TextureUsages::COPY_DST;
         let drawn_normal = view(sampled("normal samples", NORMAL, drawn));
         let drawn_depth = view(sampled("depth samples", DEPTH_VIEW, drawn));
         let (normal, depth_view) = if many {
@@ -227,8 +392,12 @@ impl Targets {
         } else {
             (drawn_normal.clone(), drawn_depth.clone())
         };
+        let sun = view(target("sun", size.shadow, size.shadow, 1, DEPTH, drawn));
+        let lamp_maps = lamp_maps.create_view(&wgpu::TextureViewDescriptor { dimension: Some(wgpu::TextureViewDimension::D2Array), ..Default::default() });
         Self {
             size,
+            captures: (size.captures > 0).then(|| Captures::new(device, size, &sun, &lamp_maps)),
+            attributes: Default::default(),
             color: view(sampled("color", COLOR, drawn)),
             drawn_normal,
             drawn_depth,
@@ -236,19 +405,20 @@ impl Targets {
             normal,
             depth_view,
             clear: many.then(|| view(sampled("clear samples", COLOR, wgpu::TextureUsages::RENDER_ATTACHMENT))),
-            occlusion_raw: view(target("occlusion raw", w, h, 1, SINGLE, drawn)),
+            scattered: size.scatter.then(|| view(target("scattered", w.div_ceil(2), h.div_ceil(2), 1, COLOR, drawn))),
             occlusion: view(target("occlusion", w, h, 1, SINGLE, drawn)),
             views: (0..size.views).map(|_| view(target("camera image", w, h, 1, COLOR, drawn))).collect(),
             depths: (0..size.depths).map(|_| view(target("camera depth", w, h, 1, wgpu::TextureFormat::Rg32Float, drawn))).collect(),
-            images: [view(target("image a", w, h, 1, COLOR, drawn)), view(target("image b", w, h, 1, COLOR, drawn))],
+            images: [view(target("image a", w, h, 1, COLOR, image)), view(target("image b", w, h, 1, COLOR, image))],
             tiles: view(target("tiles", tiles_w, tiles_h, 1, SINGLE, drawn)),
             reach: view(target("reach", tiles_w, tiles_h, 1, SINGLE, drawn)),
             glow: [view(target("glow a", glow_w, glow_h, 1, COLOR, drawn)), view(target("glow b", glow_w, glow_h, 1, COLOR, drawn))],
-            picture: view(target("picture", size.width, size.height, 1, COLOR, drawn)),
-            sun: view(target("sun", size.shadow, size.shadow, 1, DEPTH, drawn)),
-            spots: spots.create_view(&wgpu::TextureViewDescriptor { dimension: Some(wgpu::TextureViewDimension::D2Array), ..Default::default() }),
-            spot_layers,
+            picture: view(target("picture", size.width, size.height, 1, COLOR, image)),
+            sun,
+            lamp_maps,
+            lamp_layers,
             readback: OnceLock::new(),
+            layers: size.occlusion.map(|layer| Layers::new(device, size, layer)),
         }
     }
 }
@@ -258,7 +428,7 @@ mod tests {
     use super::*;
 
     fn size(width: u32, height: u32) -> Size {
-        Size { width, height, samples: 4, shadow: 1, spots: 0, views: 0, depths: 0 }
+        Size { width, height, samples: 4, shadow: 1, lamp_maps: 0, lamp_size: 1, views: 0, depths: 0, occlusion: None, scatter: false, captures: 0, capture_size: 0 }
     }
 
     #[test]
@@ -272,6 +442,56 @@ mod tests {
             state.release(frame);
             assert!(state.reserve(frame));
         }
+    }
+
+    #[test]
+    fn reserves_one_scattering_texel_per_block_only_when_the_fog_needs_it() {
+        let plain = size(1279, 719);
+        let fog = Size { scatter: true, ..plain };
+        assert!(plain != fog);
+        assert_eq!(fog.estimated_bytes() - plain.estimated_bytes(), 640 * 360 * 8);
+    }
+
+    #[test]
+    fn budgets_occlusion_layers_only_for_worlds_with_occlusion() {
+        let plain = size(1280, 720);
+        let occluded = Size { occlusion: Some(LayerSize::new(plain.width, plain.height, 8192)), ..plain };
+        assert_eq!(occluded.estimated_bytes() - plain.estimated_bytes(), 1536 * 976 * 20 + 640 * 360 * 2);
+        // A set made without them is never handed to a world that needs them.
+        assert!(plain != occluded);
+    }
+
+    #[test]
+    fn fits_occlusion_layers_to_each_texture_axis_without_cropping_the_picture() {
+        for (width, height, limit, padded, margin) in [
+            (7680, 4320, 8192, [8192, 5856], [256, 768]),
+            (4320, 7680, 8192, [5856, 8192], [768, 256]),
+            (8192, 8192, 8192, [8192, 8192], [0, 0]),
+            (8191, 4321, 8192, [8191, 5961], [0, 820]),
+            (7680, 4320, 16384, [9216, 5856], [768, 768]),
+        ] {
+            let layer = LayerSize::new(width, height, limit);
+            assert_eq!([layer.width, layer.height], padded);
+            assert_eq!(layer.margin, margin);
+            let plain = size(width, height);
+            let occluded = Size { occlusion: Some(layer), ..plain };
+            let raw = u64::from(width.div_ceil(2)) * u64::from(height.div_ceil(2)) * 2;
+            assert_eq!(occluded.estimated_bytes() - plain.estimated_bytes(), u64::from(padded[0]) * u64::from(padded[1]) * 20 + raw);
+        }
+    }
+
+    #[test]
+    fn budgets_the_captures_cubes_and_their_faces_only_for_worlds_with_them() {
+        let plain = size(1920, 1080);
+        let reflecting = Size { captures: 2, capture_size: 512, ..plain };
+        assert!(plain != reflecting);
+        // Two cubes a capture, six faces each, with a third more for their levels; and the face's targets.
+        let face = 512 * 512;
+        assert_eq!(reflecting.estimated_bytes() - plain.estimated_bytes(), face * (2 * 12 * 8 * 4 / 3 + 68));
+        // A face is drawn square, one sample a pixel, with nothing past its picture.
+        let drawn = reflecting.capture();
+        assert_eq!((drawn.width, drawn.height, drawn.samples, drawn.captures), (512, 512, 1, 0));
+        assert!(drawn.occlusion.is_none());
     }
 
     #[test]

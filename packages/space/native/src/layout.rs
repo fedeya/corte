@@ -56,10 +56,12 @@ laid_out! {
     /// A vertex, as TypeScript interleaves a mesh's and the vertex shader reads it (skin.wgsl's
     /// `Vertex`, at the locations `VERTEX_LOCATIONS` gives).
     pub(crate) struct Vertex {
-        position: Vec3,
+        /// Where it is, and in w its index in the mesh it was cut from, which tangent splits keep:
+        /// what a morph's, a field's or a cloud's rows are found by.
+        position: [f32; 4],
         normal: Vec3,
         uv: [f32; 2],
-        // RGB and the original vertex index, retained through tangent splits.
+        /// Its linear red, green and blue, and its alpha, which its surface's alpha reads.
         color: [f32; 4],
         /// The four joints that bend it, and how much each weighs.
         joints: [f32; 4],
@@ -92,6 +94,8 @@ laid_out! {
         normal_map: f32,
         /// One plus the index of the material program call in this exposure, or zero.
         shader: f32,
+        /// The exposure's column of points it draws, a run from `skin` on, or -1.
+        points: f32,
         /// The rows of the matrix that places it.
         model_x: [f32; 4],
         model_y: [f32; 4],
@@ -111,16 +115,18 @@ laid_out! {
         opacity: f32,
         roughness: f32,
         metalness: f32,
-        /// How much it glows, and its toon bands, 0 for smooth light.
+        /// How much it glows; and its toon bands, 0 for smooth light, under 16, plus 16 times one more
+        /// than the capture of the group it's part of, or 0, plus 512 when it reflects the sky all
+        /// the same (scene.wgsl's `capture_of` and `reflecting`).
         emission: f32,
         toon: f32,
         /// Where its skin's joints start in the palette, or -1 without a skin.
         skin: f32,
         /// How much its normal map tilts its normals: 0 without one.
         relief: f32,
-        /// 1 when it's shiny at all, and 1 when no light shades it.
-        shiny: f32,
-        /// Twice the selection layer plus the unlit bit.
+        /// Dielectric index, 0 for unspecified, -1 for matte, or -2 minus the glass palette index.
+        optics: f32,
+        /// Four times the selection layer plus the unlit and ignore-shadows bits.
         unlit: f32,
     }
 }
@@ -248,8 +254,11 @@ laid_out! {
         shadow_size: f32,
         shadow_depth: f32,
         lights: f32,
-        shadowed_spots: f32,
-        _counts: [f32; 2],
+        shadow_intensity: f32,
+        shadow_bias: f32,
+        shadow_normal_bias: f32,
+        occlusion_margin: [f32; 2],
+        _shadow: [f32; 2],
         occlusion_radius: f32,
         occlusion_strength: f32,
         occlusion_on: f32,
@@ -286,6 +295,13 @@ laid_out! {
         _picture_y: f32,
         picture_z: Vec3,
         _picture_z: f32,
+        scatter: f32,
+        scatter_forward: f32,
+        sun_scatter: f32,
+        _scatter: f32,
+        capture_read: f32,
+        capture_base: f32,
+        capture_hidden: [f32; 2],
     }
 }
 
@@ -320,6 +336,14 @@ laid_out! {
         layer: f32,
         directional: f32,
         photometric: f32,
+        scatter: f32,
+        first_view: f32,
+        shadow_size: f32,
+        shadow_columns: f32,
+        shadow_intensity: f32,
+        shadow_softness: f32,
+        shadow_bias: f32,
+        shadow_normal_bias: f32,
     }
 }
 

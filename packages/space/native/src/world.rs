@@ -29,6 +29,9 @@ pub(crate) struct World {
     pub(crate) shaders: Vec<ShaderCall>,
     #[serde(default)]
     pub(crate) passes: Vec<CameraPass>,
+    /// Centers of transparent rows in main view order, for sorting secondary views.
+    #[serde(default)]
+    pub(crate) clear_centers: Vec<[f64; 3]>,
     pub(crate) sky: Option<Sky>,
     pub(crate) picture: Option<PictureSky>,
     pub(crate) fog: Option<Fog>,
@@ -38,10 +41,23 @@ pub(crate) struct World {
     pub(crate) bloom: Option<Bloom>,
     pub(crate) outline: Option<Outline>,
     pub(crate) rays: Option<Rays>,
+    /// What the groups that reflect what's round them see, in the order their rows name them.
+    #[serde(default)]
+    pub(crate) captures: Vec<Capture>,
+    /// Texels on a side of each face of each capture: a power of two.
+    #[serde(default)]
+    pub(crate) capture_size: u32,
     /// The curve light goes through on its way to the picture: 0 none, 1 AgX, 2 Khronos PBR Neutral.
     pub(crate) tone: f32,
     /// Stops the light is brightened by before the curve: 1 doubles it.
     pub(crate) exposure: f32,
+}
+
+impl World {
+    /// Whether its fog scatters the light that crosses it.
+    pub(crate) fn scatters(&self) -> bool {
+        self.fog.as_ref().is_some_and(|fog| fog.scatter > 0.0)
+    }
 }
 
 #[derive(Deserialize)]
@@ -49,6 +65,8 @@ pub(crate) struct World {
 #[serde(deny_unknown_fields)]
 pub(crate) struct ShaderCall {
     pub(crate) program: u32,
+    #[serde(default)]
+    pub(crate) attributes: Vec<u32>,
     pub(crate) params: Vec<f32>,
     pub(crate) inputs: Vec<i32>,
     pub(crate) texture: i32,
@@ -63,6 +81,8 @@ pub(crate) struct Light {
     pub(crate) sun: Vec3,
     pub(crate) sky: Vec3,
     pub(crate) ground: Vec3,
+    /// How much of the sun's light a fog that scatters shows: 1 as much as the fog's own strength.
+    pub(crate) scatter: f32,
 }
 
 #[derive(Deserialize)]
@@ -75,6 +95,22 @@ pub(crate) struct Shadow {
     pub(crate) radius: f32,
     pub(crate) size: u32,
     pub(crate) depth: f32,
+    pub(crate) intensity: f32,
+    pub(crate) bias: f32,
+    pub(crate) normal_bias: f32,
+}
+
+#[derive(Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[serde(deny_unknown_fields)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct LampShadow {
+    pub(crate) views: Vec<Matrix>,
+    pub(crate) size: u32,
+    pub(crate) intensity: f32,
+    pub(crate) softness: Option<f32>,
+    pub(crate) bias: f32,
+    pub(crate) normal_bias: Option<f32>,
 }
 
 #[derive(Deserialize)]
@@ -91,7 +127,9 @@ pub(crate) struct Lamp {
     pub(crate) range: f32,
     pub(crate) cos_outer: f32,
     pub(crate) cos_inner: f32,
-    pub(crate) shadow: Option<Matrix>,
+    pub(crate) shadow: Option<LampShadow>,
+    /// How much of its light a fog that scatters shows: 1 as much as the fog's own strength.
+    pub(crate) scatter: f32,
 }
 
 #[derive(Deserialize)]
@@ -137,6 +175,11 @@ pub(crate) struct Fog {
     pub(crate) far: f32,
     pub(crate) base: f32,
     pub(crate) falloff: f32,
+    /// How bright the lamps' and the sun's light shows in it: 0 not at all, 1 as bright as a white
+    /// wall the light falls on square, where the fog is whole.
+    pub(crate) scatter: f32,
+    /// How much more it scatters ahead, along the light, than aside: Henyey and Greenstein's `g`.
+    pub(crate) forward: f32,
 }
 
 #[derive(Deserialize)]
@@ -187,6 +230,21 @@ pub(crate) struct Rays {
     pub(crate) visible: bool,
 }
 
+/// What a group that reflects what's round it, or is lit by it, sees: the world all round
+/// `center`, the middle of its things, but for the things of the captures `hides` runs from and
+/// to, its own and those of the groups inside it. `reflects` when its things reflect it, blurred
+/// level by level for rough ones; `bounce` when they're lit by it, gathered into patches.
+#[derive(Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[serde(deny_unknown_fields)]
+pub(crate) struct Capture {
+    pub(crate) near: f32,
+    pub(crate) center: Vec3,
+    pub(crate) hides: [u32; 2],
+    pub(crate) reflects: bool,
+    pub(crate) bounce: bool,
+}
+
 /// One more view of the same posed meshes. Outputs address frame-local GPU textures.
 #[derive(Deserialize)]
 #[cfg_attr(test, derive(ts_rs::TS))]
@@ -204,7 +262,6 @@ pub(crate) struct CameraPass {
     pub(crate) mirrored: bool,
     pub(crate) exclude: Vec<u32>,
     pub(crate) readers: Vec<u32>,
-    pub(crate) clear_order: Vec<u32>,
     pub(crate) outputs: Vec<PassOutput>,
 }
 

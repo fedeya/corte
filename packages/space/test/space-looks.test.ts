@@ -129,20 +129,20 @@ it.effect.skipIf(!spaceReady)("glows in its own color, lit or not, and blooms pa
   }).pipe(Effect.provide(services)),
 )
 
-it.effect.skipIf(!spaceReady)("lets what's behind glass show through, and a clear thing casts a light shadow", () =>
+it.effect.skipIf(!spaceReady)("lets the red cube show through a glass sphere", () =>
   Effect.gen(function* () {
-    const world = (opacity: number): Space.World => ({
+    const world = (transmission: number): Space.World => ({
       camera: front,
       light: { direction: [0, 0, 1], ambient: 1 },
       background: "#000000",
       things: [
         { mesh: "cube", position: [0, 0, -1], color: "#FF0000" },
-        { mesh: "ball", position: [0, 0, 1], color: "#FFFFFF", material: { opacity, roughness: 0.2 } },
+        { mesh: "ball", position: [0, 0, 1], color: "#FFFFFF", material: { transmission, roughness: 0.2 } },
       ],
     })
-    const [r = 0, g = 0] = (yield* drawn(world(0.3))).at(50, 50)
+    const [r = 0, g = 0] = (yield* drawn(world(0.8))).at(50, 50)
     expect(r).toBeGreaterThan(g + 80)
-    const [r2 = 0, g2 = 0] = (yield* drawn(world(1))).at(50, 50)
+    const [r2 = 0, g2 = 0] = (yield* drawn(world(0))).at(50, 50)
     expect(Math.abs(r2 - g2)).toBeLessThan(40)
   }).pipe(Effect.provide(services)),
 )

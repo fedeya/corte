@@ -25,6 +25,9 @@ type Value =
   | { readonly kind: "shader"; readonly value: Shader.Definition }
   | { readonly kind: "field"; readonly value: Definition }
 
+/** The most points one cloud holds: 32 bytes each, as many as the GPU's 128 MiB storage binding takes. */
+export const maxPoints = 4_194_304
+
 /** Whether a picture is an image file a film declared with `Assets.image`. */
 export const isImageFile = (value: Exclude<Value, { kind: "field" | "shader" }>["value"]): value is ImageFile =>
   ImageFileTypeId in value

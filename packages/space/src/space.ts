@@ -8,9 +8,29 @@ import { compile } from "./compiler/world.ts"
 import { WorldSamples } from "./drawings.ts"
 import * as Spatial from "./vocabulary.ts"
 
+export { particles, streak, Particle, type ParticleOptions } from "./particles.ts"
 export { combine, type Part, read } from "./meshes.ts"
 export { along, between, placement, project, type Span } from "./projection.ts"
-export { shader } from "./shader.ts"
+export { post, shader } from "./shader.ts"
+export {
+  Ambient,
+  type Environment,
+  Exposures,
+  Fog,
+  Group,
+  Hinge,
+  Instance,
+  Light,
+  type Placement,
+  PointLight,
+  Reflections,
+  Shadow,
+  Sky,
+  Slide,
+  SpotLight,
+  Thing,
+  World,
+} from "./world.ts"
 
 /**
  * Place points on a named model node in the fitted mesh, even when hidden. Pass
@@ -32,8 +52,8 @@ export const nodePlacement = Posing.nodePlacement
 export const nodeCamera = Objects.nodeCamera
 
 /**
- * A named view of this world at the current sample. Bind its outputs to surface
- * shaders. Readers of a view are omitted from it, as are layers in `exclude`.
+ * A named view of this world at the current sample. Bind its outputs to the
+ * `surface` or `composite` block. Readers of a view are omitted from it, as are layers in `exclude`.
  * By default it uses the world's camera. Supply a second camera, or reflect the
  * main camera across a plane in world space. A mirror keeps the camera's side
  * of the plane. A clip keeps the side its normal points toward.

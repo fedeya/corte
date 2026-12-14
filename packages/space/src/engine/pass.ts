@@ -2,15 +2,8 @@ import * as M from "./math.ts"
 import * as Groups from "./groups.ts"
 import * as V from "@corte/runtime/Vector"
 import * as Result from "effect/Result"
-import {
-  type Camera,
-  type Group,
-  type Mesh,
-  type Placement,
-  type Thing,
-  type Vec3,
-  InvalidPartError,
-} from "@corte/core/Space"
+import { type Camera, type Mesh, type Vec3, InvalidPartError } from "@corte/core/Space"
+import type { Group, Placement, Thing } from "../world.ts"
 
 export const roles = { color: "passColor", depth: "passDepth", normal: "passNormal", mask: "passMask" } as const
 
@@ -148,11 +141,13 @@ export class Graph {
     this.layers.set(name, id)
     return id
   }
-  bind(call: Call, shader: number, layer: string | undefined, at: string, surface?: Plane) {
+  bind(call: Call, shader: number, layer: string | undefined, at: string, target?: Plane | "post") {
     const slots = new Map<string, number>()
     if (!call.passes) return slots
+    const surface = target === "post" ? undefined : target
     const reader: Reader = { shader, layer, at, automatic: surface !== undefined, names: new Set() }
-    this.readers.push(reader)
+    // A main-camera effect consumes a pass, but never runs inside any pass.
+    if (target !== "post") this.readers.push(reader)
     for (const [key, output] of Object.entries(call.passes)) {
       const { channel } = output
       const pass = this.resolve(output.pass, surface)

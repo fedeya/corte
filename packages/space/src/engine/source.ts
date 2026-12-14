@@ -1,3 +1,5 @@
+import { mirrorProgram } from "./mirror.ts"
+import { shapeKey } from "./facing.ts"
 import * as Groups from "./groups.ts"
 import { toLinear } from "@corte/runtime/Color"
 import { laysBy } from "@corte/assets/internal/mesh-geometry"
@@ -36,16 +38,16 @@ import {
   TextureRangeError,
   TextureUnreadableError,
   Material,
-  World,
-  Exposures,
   type Mesh,
   type Shape,
   type Texture,
   type Panorama,
   type Surface,
 } from "@corte/core/Space"
+import { World, Exposures, type Shot } from "../world.ts"
 import * as Gpu from "./renderer.ts"
-import { type Capture, instances } from "./instances.ts"
+import * as Points from "./points.ts"
+import { instances } from "./instances.ts"
 import * as Pixels from "@corte/core/Pixels"
 import type { ImageFile as AssetImage, ModelFile } from "@corte/core/Assets"
 
@@ -65,7 +67,8 @@ const spaceError = (reason: SpaceError["reason"]) => new SpaceError({ reason })
 /** The pictures a surface holds, and what an error that one can't be read calls it. */
 const surfacePictures = [
   ["image", "texture"],
-  ["finish", "finish"],
+  ["roughnessMap", "roughness map"],
+  ["metalnessMap", "metalness map"],
   ["normalMap", "normal map"],
   ["glowMap", "glow map"],
   ["coatMap", "coat map"],
@@ -81,7 +84,15 @@ const surfacesIssue = (mesh: Mesh): string | undefined => {
   const runs = runsOf(mesh)
   if (Result.isFailure(runs)) return runs.failure
   for (const [index, surface] of (mesh.surfaces ?? []).entries()) {
-    const { material, baseColor, glow, alpha } = surface
+    const { material, baseColor, glow, alpha, thicknessTransform } = surface
+    if (
+      thicknessTransform !== undefined &&
+      (!Array.isArray(thicknessTransform) ||
+        thicknessTransform.length !== 12 ||
+        !thicknessTransform.every(Number.isFinite))
+    ) {
+      return `Surface ${index}'s thicknessTransform needs three rows of four finite numbers`
+    }
     if (material !== undefined) {
       const decoded = Schema.decodeResult(Material)(material)
       if (Result.isFailure(decoded)) return `Surface ${index}'s material is wrong: ${decoded.failure.message}`
@@ -135,28 +146,37 @@ const tangentsIssue = ({ tangents, positions, normals }: Mesh): string | undefin
   }
   return undefined
 }
-type Shot = World<string, string> | Exposures<string, string>
 
 // Visit templates once, regardless of how many placements draw them. The schema
 // normalizes key order and strips unrelated fields before a shape reaches here.
-const shapesIn = (shot: Shot) => {
+const resourcesIn = (shot: Shot) => {
   const shapes = new Map<string, Shape>()
-  const visit = (parts: World["things"]) => {
+  const mirrors = new Set<Definition>()
+  const visit = (parts: World["things"], inherited?: World["things"][number]["reflections"]) => {
     for (const part of parts) {
+      const reflection = part.reflections ?? inherited
       if ("mesh" in part) {
-        if (typeof part.mesh !== "string") shapes.set(JSON.stringify(part.mesh), part.mesh)
+        const mirror = mirrorProgram(reflection)
+        if (mirror) mirrors.add(mirror)
+        if (part.materials) {
+          for (const paint of Object.values(part.materials)) {
+            const selected = mirrorProgram(paint.reflections)
+            if (selected) mirrors.add(selected)
+          }
+        }
+        if (typeof part.mesh !== "string") shapes.set(shapeKey(part.mesh), part.mesh)
       } else if ("things" in part) {
-        if (Groups.visibleCopies(part) > 0) visit(part.things)
+        if (Groups.visibleCopies(part) > 0) visit(part.things, reflection)
       } else {
         const used = Groups.visibleVariants(part.placements)
-        for (const variant of part.variants) if (used.has(variant.name)) visit(variant.things)
+        for (const variant of part.variants) if (used.has(variant.name)) visit(variant.things, reflection)
       }
     }
   }
   if ("exposures" in shot) {
     for (const world of shot.exposures) visit(world.things)
   } else visit(shot.things)
-  return shapes
+  return { shapes, mirrors }
 }
 
 const toJson = Schema.decodeUnknownSync(Schema.Json)
@@ -239,7 +259,7 @@ export const source = <
   }: {
     readonly fields?: ReadonlyArray<Registered>
     readonly meshes: Readonly<Record<Names, Mesh | ModelFile>>
-    readonly build?: (shape: Exclude<Shape, { readonly kind: "text" }>) => Mesh
+    readonly build?: (shape: Exclude<Shape, { readonly kind: "text" | "points" }>) => Mesh
     /** Names of drawings supplied on every call. Omit for worlds whose inputs vary from frame to frame. */
     readonly inputs?: A
     readonly roles?: Readonly<Record<string, "texture" | "normalMap">>
@@ -258,9 +278,7 @@ export const source = <
      */
     readonly panoramas?: Readonly<Record<Panoramas, Panorama | Texture | ImageRef>>
   },
-): Pixels.Source<World<Names, Panoramas> | Exposures<Names, Panoramas>, InputKeys<A>> & {
-  readonly capture: Capture
-} => {
+): Pixels.Source<Shot<Names, Panoramas>, InputKeys<A>> & { readonly capture: Points.CaptureShot } => {
   const check = declared === undefined ? undefined : checkInputs(name, declared)
   // Encoded and decoded by shape, so a world that doesn't encode or decode is told what's wrong with
   // it as a world, not also that it lacks the exposures it never meant to have.
@@ -269,15 +287,21 @@ export const source = <
   const decodeExposures = Schema.decodeUnknownEffect(Exposures)
   const encodeWorld = Schema.encodeSync(World)
   const { capture, frames } = instances()
-  const decode = (
-    input: unknown,
-  ): Effect.Effect<World<string, string> | Exposures<string, string>, Schema.SchemaError> => {
+  // Like the placement cache, keep the buffers alive exactly while their shot
+  // is reachable. All shutter samples belong to the same shot.
+  const clouds = new WeakMap<object, Points.Buffers>()
+  const captureShot: Points.CaptureShot = (input, buffers) => {
+    const shot = "exposures" in input ? input : capture(input)
+    if (buffers.size > 0) clouds.set(shot, buffers)
+    return shot
+  }
+  const decode = (input: unknown): Effect.Effect<Shot, Schema.SchemaError> => {
     if (Predicate.hasProperty(input, "exposures")) return decodeExposures(input)
     const known = Predicate.isObject(input) ? frames.get(input) : undefined
     if (known !== undefined) return Effect.succeed(known.world)
     return decodeWorld(input)
   }
-  const picture = pixelsSource<World<Names, Panoramas> | Exposures<Names, Panoramas>, InputKeys<A>>(
+  const picture = pixelsSource<Shot<Names, Panoramas>, InputKeys<A>>(
     name,
     (value) => toJson("exposures" in value ? encodeExposures(value) : capture(encodeWorld(value))),
     Effect.gen(function* () {
@@ -361,8 +385,24 @@ export const source = <
       for (const [key, sky] of Object.entries(skies)) allRound[key] = yield* readSky(key, sky)
       const faces = yield* Faces
       const gpu = yield* current
-      const open = Gpu.stage(gpu, name, loaded, pictures, reliefs, held, allRound, frames, roles, programs, shaders)
-      let draw = yield* open
+      const open = Gpu.stage(
+        gpu,
+        name,
+        loaded,
+        pictures,
+        reliefs,
+        held,
+        allRound,
+        frames,
+        roles,
+        programs,
+        shaders,
+        clouds,
+      )
+      // A film registers its resources as the view builds. Inspection needs the
+      // loaded meshes, but only a draw needs a device. Fixed sources stage
+      // their declared resources during preparation as before.
+      let draw = build === undefined ? yield* open : undefined
       const lock = yield* Semaphore.make(1)
       let dirty = false
       let addsTextures = false
@@ -419,6 +459,7 @@ export const source = <
         receive.accept = (resource) => lock.withPermits(1)(accept(resource))
       }
       const construct = Effect.fnUntraced(function* (shape: Shape) {
+        if (shape.kind === "points") return Points.template()
         if (shape.kind === "text") {
           const face = faces.find((face) => face.name === shape.font)
           if (face === undefined) {
@@ -438,32 +479,41 @@ export const source = <
       // different shapes fills the cache. Frames already in flight retain
       // their own stage, including every sample of a shutter exposure.
       let bytes = 0
-      const templates = new WeakMap<object, ReturnType<typeof shapesIn>>()
+      const templates = new WeakMap<object, ReturnType<typeof resourcesIn>>()
       const ready = Effect.fnUntraced(function* (world: Shot, live: boolean) {
         const base = frames.get(world)?.base
-        let shapes = base === undefined ? undefined : templates.get(base)
-        if (shapes === undefined) {
-          shapes = shapesIn(world)
-          if (base !== undefined) templates.set(base, shapes)
+        let resources = base === undefined ? undefined : templates.get(base)
+        if (resources === undefined) {
+          resources = resourcesIn(world)
+          if (base !== undefined) templates.set(base, resources)
         }
-        if (!dirty && shapes.size === 0) {
+        if (draw && !dirty && resources.shapes.size === 0 && resources.mirrors.size === 0) {
           usesInputs ||= live
           return draw
         }
-        const required = shapes
+        const { shapes: required, mirrors } = resources
         return yield* lock.withPermits(1)(
           Effect.gen(function* () {
-            if (dirty && !(usesInputs && addsTextures)) {
-              yield* draw.sync()
+            for (const shader of mirrors) {
+              const before = shaders.get(shader.name)
+              if (before === shader) continue
+              if (before) {
+                return yield* issue("A custom shader uses the mirror program name " + shader.name + ". Rename it.")
+              }
+              shaders.set(shader.name, shader)
+              dirty = true
+            }
+            const previous = draw
+            if (previous && dirty && !(usesInputs && addsTextures)) {
+              yield* previous.sync()
               dirty = false
               addsTextures = false
             }
-            if (!dirty && Array.from(required.keys()).every((key) => draw.shapes.has(key))) {
+            if (previous && !dirty && Array.from(required.keys()).every((key) => previous.shapes.has(key))) {
               usesInputs ||= live
-              return draw
+              return previous
             }
-            const previous = draw
-            if (dirty || bytes >= 64 * 1024 * 1024 || draw.shapes.size >= 256) {
+            if (!draw || dirty || bytes >= 64 * 1024 * 1024 || draw.shapes.size >= 256) {
               draw = yield* open
               dirty = false
               addsTextures = false
@@ -473,8 +523,8 @@ export const source = <
             usesInputs ||= live
             for (const [key, shape] of required) {
               if (draw.shapes.has(key)) continue
-              const mesh = previous.shapes.get(key)?.mesh ?? (yield* construct(shape))
-              yield* draw.upload(key, mesh)
+              const mesh = previous?.shapes.get(key)?.mesh ?? (yield* construct(shape))
+              yield* draw.upload(key, mesh, shape)
               bytes += (mesh.positions.length / 3) * 24 * 4 + mesh.triangles.byteLength
             }
             return draw
@@ -483,6 +533,14 @@ export const source = <
       })
       const shot = (input: unknown) =>
         decode(input).pipe(
+          Effect.map((decoded) => {
+            // Decoding exposures and nested batches can produce a new object.
+            if (decoded !== input && Predicate.isObject(input)) {
+              const held = clouds.get(input)
+              if (held !== undefined) clouds.set(decoded, held)
+            }
+            return decoded
+          }),
           Effect.mapError(
             ({ message }) =>
               new Pixels.SourceError({ source: name, reason: new Pixels.InvalidParamsError({ issue: message }) }),
@@ -496,7 +554,7 @@ export const source = <
             ),
           ),
       }
-      if (draw.bind !== undefined) {
+      if (!draw || draw.bind !== undefined) {
         nativeSpaceBinders.set(drawer, (size, input, inputNames) =>
           (check === undefined ? shot(input) : Effect.andThen(check(inputNames), shot(input))).pipe(
             Effect.flatMap((world) =>
@@ -511,5 +569,5 @@ export const source = <
     }),
     check,
   )
-  return Object.assign(picture, { capture })
+  return Object.assign(picture, { capture: captureShot })
 }

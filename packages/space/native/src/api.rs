@@ -25,12 +25,13 @@ struct Frame {
     worlds: Vec<String>,
     instances: Vec<Vec<Instance>>,
     palettes: Vec<Vec<f32>>,
+    attributes: Vec<Vec<Arc<[f32]>>>,
     textures: Vec<FrameTexture>,
 }
 
 impl Frame {
     fn exposures(&mut self) -> Result<Vec<Exposure>> {
-        if self.worlds.is_empty() || self.worlds.len() != self.instances.len() || self.worlds.len() != self.palettes.len() {
+        if self.worlds.is_empty() || self.worlds.len() != self.instances.len() || self.worlds.len() != self.palettes.len() || self.worlds.len() != self.attributes.len() {
             return Err(failure("every world needs its instances and its palette"));
         }
         self
@@ -38,9 +39,10 @@ impl Frame {
             .iter()
             .zip(std::mem::take(&mut self.instances))
             .zip(std::mem::take(&mut self.palettes))
-            .map(|((json, instances), palette)| {
+            .zip(std::mem::take(&mut self.attributes))
+            .map(|(((json, instances), palette), attributes)| {
                 let world = serde_json::from_str::<World>(json).map_err(|error| failure(format!("A world the renderer can't read: {error}")))?;
-                Ok(Exposure { world, instances, palette })
+                Ok(Exposure { world, instances, palette, attributes })
             })
             .collect()
     }
@@ -85,7 +87,6 @@ pub struct MeshSurface {
     pub finish: i32,
     pub glow_map: i32,
     pub coat: i32,
-    pub coat_roughness: i32,
     pub glow: Option<Vec<f64>>,
     pub cutoff: f64,
     pub blend: bool,
@@ -139,8 +140,8 @@ impl Renderer {
         self.stage.add_shader(&json)
     }
 
-    /// A mesh: twenty-four floats a vertex (position, normal, texture coordinates, color, a pad,
-    /// four joints, four weights and a tangent) and three indices a triangle, and what its surface
+    /// A mesh: twenty-five floats a vertex (position and its index, normal, texture coordinates,
+    /// color and alpha, four joints, four weights and a tangent) and three indices a triangle, and what its surface
     /// holds of its own: textures added before it, its glow and where its alpha cuts it out. With
     /// `make_tangents`, its tangents are made as MikkTSpace makes them, as normal maps are baked
     /// against, whatever the vertices say. Its number is the order it was added in. Which of its
@@ -159,7 +160,6 @@ impl Renderer {
             finish: surface.finish,
             glow_map: surface.glow_map,
             coat: surface.coat,
-            coat_roughness: surface.coat_roughness,
             glow,
             cutoff: surface.cutoff as f32,
             blend: surface.blend,
@@ -194,11 +194,15 @@ impl Renderer {
         palettes: Vec<Float32Array>,
         textures: Vec<FrameTexture>,
         into: Uint8Array,
+        attributes: Option<Vec<Vec<Float32Array>>>,
     ) -> Result<AsyncTask<Render>> {
         if u64::from(width) * u64::from(height) != into.len() as u64 / 4 || into.len() % 4 != 0 {
             return Err(failure(format!("a {width}×{height} picture can't be drawn into {} bytes", into.len())));
         }
-        let frame = self.frame(width, height, worlds, instances, palettes, textures)?;
+        let mut frame = self.frame(width, height, worlds, instances, palettes, textures)?;
+        if let Some(columns) = attributes {
+            frame.attributes = columns.iter().map(|row| row.iter().map(|v| Arc::from(v.as_ref())).collect()).collect();
+        }
         Ok(AsyncTask::new(Render { frame, into }))
     }
 }
@@ -230,6 +234,7 @@ impl Renderer {
             stage: Arc::clone(&self.stage),
             width,
             height,
+            attributes: vec![Vec::new(); worlds.len()],
             worlds,
             instances,
             palettes: palettes.iter().map(|rows| rows.to_vec()).collect(),

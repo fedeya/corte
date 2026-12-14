@@ -4,22 +4,26 @@ use bytemuck::Zeroable;
 
 use crate::layout::{FrameUniform, LampUniform};
 use crate::store::StagedSky;
-use crate::world::{Matrix, PictureSky, World};
+use crate::world::{PictureSky, World};
 
 fn flag(on: bool) -> f32 {
     if on { 1.0 } else { 0.0 }
 }
 
-/// The lamps, each with the layer of the spot shadow maps it casts into, or -1.
-pub(super) fn lamps(world: &World) -> Vec<LampUniform> {
-    let mut spot_index = 0.0;
+/// The lamps, each with its shadow layer and first view, or -1.
+pub(super) fn lamps(world: &World, side: u32) -> Vec<LampUniform> {
+    let (mut layers, mut views) = (0, 0);
     world
         .lights
         .iter()
         .map(|lamp| {
-            let layer = if lamp.shadow.is_some() {
-                spot_index += 1.0;
-                spot_index - 1.0
+            let first_view = views as f32;
+            let shadow = lamp.shadow.as_ref();
+            let layer = if let Some(map) = shadow {
+                let start = layers;
+                views += map.views.len();
+                layers += map.layers(side);
+                start as f32
             } else {
                 -1.0
             };
@@ -34,14 +38,36 @@ pub(super) fn lamps(world: &World) -> Vec<LampUniform> {
                 layer,
                 directional: flag(lamp.directional),
                 photometric: flag(lamp.photometric),
+                scatter: lamp.scatter,
+                first_view,
+                shadow_size: shadow.map_or(0.0, |s| s.size as f32),
+                shadow_columns: shadow.map_or(1.0, |s| s.columns(side) as f32),
+                shadow_intensity: shadow.map_or(0.0, |s| s.intensity),
+                shadow_softness: shadow.and_then(|s| s.softness).unwrap_or(-1.0),
+                shadow_bias: shadow.map_or(0.0, |s| s.bias),
+                shadow_normal_bias: shadow.and_then(|s| s.normal_bias).unwrap_or(-1.0),
             }
         })
         .collect()
 }
 
-/// The matrices of the spots that cast shadows, in the order of their layers.
-pub(super) fn shadowed_spots(world: &World) -> Vec<&Matrix> {
-    world.lights.iter().filter_map(|lamp| lamp.shadow.as_ref()).collect()
+/// `frame` drawn `margin` pixels past the picture on each side: the same camera seeing farther
+/// round, its picture's pixels in the middle of the wider one, for occlusion to find what's just
+/// outside the picture.
+pub(super) fn widened(frame: &FrameUniform, margin: [u32; 2]) -> FrameUniform {
+    let [width, height] = frame.size;
+    let margin = margin.map(|pixels| pixels as f32);
+    let wide = [width + 2.0 * margin[0], height + 2.0 * margin[1]];
+    let (x, y) = (width / wide[0], height / wide[1]);
+    let mut view_proj = frame.view_proj;
+    for column in 0..4 {
+        view_proj[column * 4] *= x;
+        view_proj[column * 4 + 1] *= y;
+    }
+    let mut projection = frame.projection;
+    projection[0] *= x;
+    projection[1] *= y;
+    FrameUniform { view_proj, projection, size: wide, occlusion_margin: margin, ..*frame }
 }
 
 /// The frame's uniform for a world drawn `width` by `height`, one exposure of `exposures`, under
@@ -82,12 +108,16 @@ pub(super) fn frame(world: &World, picture: Option<(&PictureSky, &StagedSky)>, w
         ground: world.light.ground,
         sky_shown: flag(shown),
         lights: world.lights.len() as f32,
-        shadowed_spots: shadowed_spots(world).len() as f32,
+        shadow_intensity: shadow.map_or(0.0, |s| s.intensity),
+        shadow_bias: shadow.map_or(0.0, |s| s.bias),
+        shadow_normal_bias: shadow.map_or(0.0, |s| s.normal_bias),
         tone: world.tone,
         exposure: world.exposure,
         picture_x: [turn[0], turn[1], turn[2]],
         picture_y: [turn[3], turn[4], turn[5]],
         picture_z: [turn[6], turn[7], turn[8]],
+        capture_read: flag(!world.captures.is_empty()),
+        capture_hidden: [-1.0, -2.0],
         ..Zeroable::zeroed()
     };
     if let Some(shadow) = shadow {
@@ -101,6 +131,7 @@ pub(super) fn frame(world: &World, picture: Option<(&PictureSky, &StagedSky)>, w
     }
     if let Some(fog) = fog {
         (frame.fog, frame.fog_on, frame.fog_near, frame.fog_far, frame.fog_base, frame.fog_falloff) = (fog.color, 1.0, fog.near, fog.far, fog.base, fog.falloff);
+        (frame.scatter, frame.scatter_forward, frame.sun_scatter) = (fog.scatter, fog.forward, world.light.scatter);
     }
     if let Some(occlusion) = occlusion {
         (frame.occlusion_radius, frame.occlusion_strength, frame.occlusion_on) = (occlusion.radius, occlusion.strength, 1.0);
@@ -126,4 +157,23 @@ pub(super) fn frame(world: &World, picture: Option<(&PictureSky, &StagedSky)>, w
         frame.picture_last = (staged.reflected - 1) as f32;
     }
     frame
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn keeps_the_picture_aligned_when_only_one_axis_has_room_for_occlusion() {
+        let mut frame = FrameUniform::zeroed();
+        frame.size = [8192.0, 1536.0];
+        frame.projection = [1.0, 2.0, 1.0];
+        frame.view_proj[0] = 1.0;
+        frame.view_proj[5] = 2.0;
+        let wide = widened(&frame, [0, 768]);
+        assert_eq!(wide.size, [8192.0, 3072.0]);
+        assert_eq!(wide.occlusion_margin, [0.0, 768.0]);
+        assert_eq!(wide.projection, [1.0, 1.0, 1.0]);
+        assert_eq!([wide.view_proj[0], wide.view_proj[5]], [1.0, 1.0]);
+    }
 }

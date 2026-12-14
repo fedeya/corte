@@ -48,7 +48,6 @@ export interface MeshSurface {
   readonly finish: number
   readonly glowMap: number
   readonly coat: number
-  readonly coatRoughness: number
   readonly glow?: readonly [number, number, number] | undefined
   readonly cutoff: number
   readonly blend: boolean
@@ -259,7 +258,11 @@ const renderer = Effect.fnUntraced(function* (addon: Effect.Effect<unknown, GpuE
         call("addPanorama", decodeIndex, (): unknown => Reflect.apply(methods.addPanorama, made, [width, height, rgb])),
       render: (canvas: Canvas, frames: ReadonlyArray<WorldFrame>, textures: ReadonlyArray<FrameTexture>) =>
         drawn(permits, (): unknown =>
-          Reflect.apply(methods.render, made, [...args(canvas, frames, textures), canvas.rgba]),
+          Reflect.apply(methods.render, made, [
+            ...args(canvas, frames, textures),
+            canvas.rgba,
+            frames.map((frame) => frame.attributes ?? []),
+          ]),
         ),
     }
     nativeStages.set(staged, {

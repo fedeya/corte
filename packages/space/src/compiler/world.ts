@@ -5,7 +5,8 @@ import * as Option from "effect/Option"
 import * as Predicate from "effect/Predicate"
 import * as Schema from "effect/Schema"
 import type * as Renderer from "effect/ui/Renderer"
-import * as Space from "@corte/core/Space"
+import * as Space from "../world.ts"
+import { placed } from "@corte/core/internal/space-engine"
 import {
   type Drawing,
   type SceneTreeError,
@@ -21,19 +22,20 @@ import {
   decodeUnknownEffect,
   check,
 } from "@corte/core/internal/view"
-import type { Capture } from "../engine/instances.ts"
+import type { CaptureShot } from "../engine/points.ts"
+import { LAMP_BYTES } from "../internal/generated/space-native.ts"
 import { inspectWorld } from "../engine/inspect.ts"
 import { texturesTag } from "../drawings.ts"
 import { besideTag } from "../vocabulary.ts"
-import { meshWithMaterials } from "./materials.ts"
+import { captureShader, meshWithMaterials } from "./materials.ts"
 import { WorldResources } from "./resources.ts"
 
+// A group's or a batch's placement, what its shiny surfaces reflect, and where its matte ones'
+// light from all round comes from.
 const Placement = Schema.Struct({
-  position: Space.Instance.fields.position,
-  rotation: Space.Instance.fields.rotation,
-  scale: Space.Instance.fields.scale,
-  target: Space.Instance.fields.target,
-  up: Space.Instance.fields.up,
+  ...placed,
+  reflections: Schema.optionalKey(Space.Reflections),
+  ambient: Schema.optionalKey(Space.Ambient),
 })
 const Aim = Schema.Union([
   Schema.Struct({ local: Space.PointLight.fields.position, world: Schema.optionalKey(Schema.Never) }),
@@ -132,6 +134,9 @@ const spatialParts = Effect.fnUntraced(function* (
       case "space-text":
       case "space-mesh": {
         if (typeof props["deformationError"] === "string") return yield* treeError(props["deformationError"], here)
+        if (typeof props["pointsError"] === "string") {
+          return yield* treeError("h.points: " + props["pointsError"], ownerOf(node) ?? here)
+        }
         let geometry = props["mesh"]
         let text = ""
         for (const [child] of visible(node.children, here)) {
@@ -169,16 +174,18 @@ const spatialParts = Effect.fnUntraced(function* (
       }
       case "space-point":
       case "space-spot": {
+        if ("resolution" in props || "bias" in props || "normalBias" in props) {
+          return yield* treeError("Put shadow settings inside .style({ shadow: settings })", here)
+        }
         const lamp =
           node.tag === "space-point"
             ? yield* decodePoint({ ...props, kind: "point" }).pipe(Effect.mapError(invalid))
             : yield* decodeSpot({ ...props, kind: "spot" }).pipe(Effect.mapError(invalid))
         const aim = lamp.kind === "spot" ? yield* decodeAim(props["point"]).pipe(Effect.mapError(invalid)) : undefined
-        // The native lights storage binding takes 64 bytes per LampUniform.
         // Check the product before expanding even the first lamp of a nested batch.
         const count = placements.reduce((n, group) => n * Groups.visibleCopies(group), 1)
         if (count === 0) break
-        if (count + lights.length > (128 * 1024 * 1024) / 64) {
+        if (count + lights.length > (128 * 1024 * 1024) / LAMP_BYTES) {
           return yield* treeError("The lights exceed the GPU buffer. Reduce the number of lamp placements", here)
         }
         let coincident = false
@@ -234,9 +241,17 @@ const spatialWorld = Effect.fnUntraced(function* (root: VisibleNode, from: strin
   const things = yield* spatialParts(node.children, at, [], { lights, importedLights, refs })
   const camera = yield* refs.camera(node.props["camera"], at)
   const environment = fieldsOf(node.props["environment"])
+  const effects = node.props["post"]
+  const post = []
+  if (Array.isArray(effects)) {
+    for (const [i, effect] of effects.entries()) {
+      post.push(yield* captureShader(refs, effect, "post", at + ".post[" + i + "]"))
+    }
+  }
   const sky = "sky" in environment ? fieldsOf(environment.sky) : {}
   return {
     ...environment,
+    ...(post.length ? { post } : {}),
     ...("panorama" in sky ? { sky: { ...sky, panorama: yield* refs.ref(sky.panorama, "panorama", at) } } : {}),
     camera,
     ...(importedLights.length ? { importedLights } : {}),
@@ -264,14 +279,14 @@ const worldOf = Effect.fnUntraced(function* (node: VisibleNode, view: string, re
 })
 
 // One resource collection spans all samples of this world and no other world.
-export const compile = (capture: Capture) =>
+export const compile = (capture: CaptureShot) =>
   Effect.fnUntraced(function* (drawing: Drawing, node: VisibleNode, at: string, view: string) {
     const resources = new WorldResources(drawing)
     const shot = yield* worldOf(node, at, resources)
     const inputs: Array<unknown> = []
     yield* resources.appendTo(inputs, view)
     return {
-      params: "exposures" in shot ? shot : capture(shot),
+      params: capture(shot, resources.clouds),
       inspect: inspectWorld("exposures" in shot ? shot.exposures[0] : shot),
       inputs,
     }

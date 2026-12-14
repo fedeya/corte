@@ -16,6 +16,8 @@ interface World {
   lights: Array<Lamp>
   shaders: Array<ShaderCall>
   passes: Array<CameraPass>
+  /** Centers of transparent rows in main view order, for sorting secondary views. */
+  clearCenters: Array<[number, number, number]>
   sky: Sky | null
   picture: PictureSky | null
   fog: Fog | null
@@ -25,6 +27,10 @@ interface World {
   bloom: Bloom | null
   outline: Outline | null
   rays: Rays | null
+  /** What the groups that reflect what's round them see, in the order their rows name them. */
+  captures: Array<Capture>
+  /** Texels on a side of each face of each capture: a power of two. */
+  captureSize: number
   /** The curve light goes through on its way to the picture: 0 none, 1 AgX, 2 Khronos PBR Neutral. */
   tone: number
   /** Stops the light is brightened by before the curve: 1 doubles it. */
@@ -37,6 +43,8 @@ interface Light {
   sun: [number, number, number]
   sky: [number, number, number]
   ground: [number, number, number]
+  /** How much of the sun's light a fog that scatters shows: 1 as much as the fog's own strength. */
+  scatter: number
 }
 
 interface Shadow {
@@ -45,6 +53,18 @@ interface Shadow {
   radius: number
   size: number
   depth: number
+  intensity: number
+  bias: number
+  normalBias: number
+}
+
+interface LampShadow {
+  views: Array<Array<number>>
+  size: number
+  intensity: number
+  softness: number | null
+  bias: number
+  normalBias: number | null
 }
 
 interface Lamp {
@@ -57,11 +77,14 @@ interface Lamp {
   range: number
   cosOuter: number
   cosInner: number
-  shadow: Array<number> | null
+  shadow: LampShadow | null
+  /** How much of its light a fog that scatters shows: 1 as much as the fog's own strength. */
+  scatter: number
 }
 
 interface ShaderCall {
   program: number
+  attributes: Array<number>
   params: Array<number>
   inputs: Array<number>
   texture: number
@@ -80,7 +103,6 @@ interface CameraPass {
   mirrored: boolean
   exclude: Array<number>
   readers: Array<number>
-  clearOrder: Array<number>
   outputs: Array<PassOutput>
 }
 
@@ -123,6 +145,13 @@ interface Fog {
   far: number
   base: number
   falloff: number
+  /**
+   * How bright the lamps' and the sun's light shows in it: 0 not at all, 1 as bright as a white
+   * wall the light falls on square, where the fog is whole.
+   */
+  scatter: number
+  /** How much more it scatters ahead, along the light, than aside: Henyey and Greenstein's `g`. */
+  forward: number
 }
 
 interface Occlusion {
@@ -158,6 +187,14 @@ interface Rays {
   visible: boolean
 }
 
+interface Capture {
+  near: number
+  center: [number, number, number]
+  hides: [number, number]
+  reflects: boolean
+  bounce: boolean
+}
+
 /** Readonly all the way down, so readonly values fit. */
 type Frozen<T> = T extends object ? { readonly [K in keyof T]: Frozen<T[K]> } : T
 
@@ -166,25 +203,27 @@ export type WorldSettings = Frozen<World>
 
 /** Floats a vertex, and where each part of it starts. */
 export const Vertex = {
-  floats: 24,
+  floats: 25,
   position: 0,
-  normal: 3,
-  uv: 6,
-  color: 8,
-  joints: 12,
-  weights: 16,
-  tangent: 20,
+  normal: 4,
+  uv: 7,
+  color: 9,
+  joints: 13,
+  weights: 17,
+  tangent: 21,
 } as const
 
 /** What an instance's flags say. */
+export const LAMP_BYTES = 96 as const
+
 export const InstanceFlags = { castsShadow: 1, mirrored: 2, clear: 4, doubleSided: 8 } as const
 
 /** What a mesh's pictures scale, in an instance's `finish`. */
 export const Finish = { roughness: 1, metalness: 2, coat: 4, coatRoughness: 8 } as const
 
 /** Floats an instance. */
-export const INSTANCE_FLOATS = 41
-export const INSTANCE_HEADER = 5
+export const INSTANCE_FLOATS = 42
+export const INSTANCE_HEADER = 6
 
 /** A thing, as corte-space reads it: a row of floats. */
 export interface Instance {
@@ -198,6 +237,8 @@ export interface Instance {
   readonly normalMap: number
   /** One plus the index of the material program call in this exposure, or zero. */
   readonly shader: number
+  /** The exposure's column of points it draws, a run from `skin` on, or -1. */
+  readonly points: number
   /** The rows of the matrix that places it. */
   readonly modelX: readonly [number, number, number, number]
   readonly modelY: readonly [number, number, number, number]
@@ -219,16 +260,20 @@ export interface Instance {
   readonly opacity: number
   readonly roughness: number
   readonly metalness: number
-  /** How much it glows, and its toon bands, 0 for smooth light. */
+  /**
+   * How much it glows; and its toon bands, 0 for smooth light, under 16, plus 16 times one more
+   * than the capture of the group it's part of, or 0, plus 512 when it reflects the sky all
+   * the same (scene.wgsl's `capture_of` and `reflecting`).
+   */
   readonly emission: number
   readonly toon: number
   /** Where its skin's joints start in the palette, or -1 without a skin. */
   readonly skin: number
   /** How much its normal map tilts its normals: 0 without one. */
   readonly relief: number
-  /** 1 when it's shiny at all, and 1 when no light shades it. */
-  readonly shiny: number
-  /** Twice the selection layer plus the unlit bit. */
+  /** Dielectric index, 0 for unspecified, -1 for matte, or -2 minus the glass palette index. */
+  readonly optics: number
+  /** Four times the selection layer plus the unlit and ignore-shadows bits. */
   readonly unlit: number
 }
 
@@ -240,23 +285,24 @@ export const writeInstance = (rows: Float32Array, index: number, instance: Insta
   rows[at + 2] = instance.flags
   rows[at + 3] = instance.normalMap
   rows[at + 4] = instance.shader
-  rows.set(instance.modelX, at + 5)
-  rows.set(instance.modelY, at + 9)
-  rows.set(instance.modelZ, at + 13)
-  rows.set(instance.normalX, at + 17)
-  rows[at + 20] = instance.coat
-  rows.set(instance.normalY, at + 21)
-  rows[at + 24] = instance.coatRoughness
-  rows.set(instance.normalZ, at + 25)
-  rows[at + 28] = instance.finish
-  rows.set(instance.color, at + 29)
-  rows[at + 32] = instance.opacity
-  rows[at + 33] = instance.roughness
-  rows[at + 34] = instance.metalness
-  rows[at + 35] = instance.emission
-  rows[at + 36] = instance.toon
-  rows[at + 37] = instance.skin
-  rows[at + 38] = instance.relief
-  rows[at + 39] = instance.shiny
-  rows[at + 40] = instance.unlit
+  rows[at + 5] = instance.points
+  rows.set(instance.modelX, at + 6)
+  rows.set(instance.modelY, at + 10)
+  rows.set(instance.modelZ, at + 14)
+  rows.set(instance.normalX, at + 18)
+  rows[at + 21] = instance.coat
+  rows.set(instance.normalY, at + 22)
+  rows[at + 25] = instance.coatRoughness
+  rows.set(instance.normalZ, at + 26)
+  rows[at + 29] = instance.finish
+  rows.set(instance.color, at + 30)
+  rows[at + 33] = instance.opacity
+  rows[at + 34] = instance.roughness
+  rows[at + 35] = instance.metalness
+  rows[at + 36] = instance.emission
+  rows[at + 37] = instance.toon
+  rows[at + 38] = instance.skin
+  rows[at + 39] = instance.relief
+  rows[at + 40] = instance.optics
+  rows[at + 41] = instance.unlit
 }

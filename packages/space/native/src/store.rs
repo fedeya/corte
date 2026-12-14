@@ -9,7 +9,7 @@ use wgpu::util::DeviceExt;
 use bytemuck::Zeroable;
 
 use crate::frame::mipmap::Mipmap;
-use crate::gpu::{Gpu, SURFACE_PICTURES, SURFACE_UNIFORM};
+use crate::gpu::{Gpu, SURFACE_PICTURES, SURFACE_POINTS, SURFACE_UNIFORM};
 use crate::layout::{SurfaceUniform, VERTEX_FLOATS};
 use crate::{failure, gpu, sky, tangents};
 
@@ -173,7 +173,6 @@ pub(crate) struct Surface {
     pub(crate) glow_map: i32,
     /// How much clear coat it has (red), and the coat's roughness (green).
     pub(crate) coat: i32,
-    pub(crate) coat_roughness: i32,
     /// The color it glows in, linear, or none to glow in its own.
     pub(crate) glow: Option<[f32; 3]>,
     /// The alpha below which its picture cuts it out; 0 reads no alpha.
@@ -189,6 +188,24 @@ pub(crate) struct Mesh {
     pub(crate) count: u32,
     /// Its surface's pictures and what it says of its glow and its alpha, as the scene binds them.
     pub(crate) surface: wgpu::BindGroup,
+}
+
+/// The surface a cloud's cards are drawn with: no pictures of their own, and `points`, the
+/// exposure's column of its points, to move them to.
+pub(crate) fn cloud_group(gpu: &Gpu, points: wgpu::BindingResource<'_>) -> wgpu::BindGroup {
+    let white = || wgpu::BindingResource::TextureView(&gpu.white_view);
+    gpu.device.create_bind_group(&wgpu::BindGroupDescriptor {
+        label: Some("cloud"),
+        layout: &gpu.layouts.surface,
+        entries: &[
+            wgpu::BindGroupEntry { binding: SURFACE_PICTURES[0], resource: white() },
+            wgpu::BindGroupEntry { binding: 1, resource: wgpu::BindingResource::Sampler(&gpu.smooth_sampler) },
+            wgpu::BindGroupEntry { binding: SURFACE_PICTURES[1], resource: white() },
+            wgpu::BindGroupEntry { binding: SURFACE_PICTURES[2], resource: white() },
+            wgpu::BindGroupEntry { binding: SURFACE_UNIFORM, resource: gpu.cloud_surface.as_entire_binding() },
+            wgpu::BindGroupEntry { binding: SURFACE_POINTS, resource: points },
+        ],
+    })
 }
 
 /// The meshes, textures and skies one source draws with, each numbered by the order it was added in.
@@ -218,7 +235,7 @@ impl Stage {
     /// says of its glow and its alpha.
     fn surface_group(&self, gpu: &Gpu, surface: &Surface) -> Result<wgpu::BindGroup> {
         let views = self.materials.read().map_err(|_| failure("the textures are unusable after a panic"))?;
-        let pictures = [("finish", surface.finish), ("glow map", surface.glow_map), ("coat", surface.coat), ("coat roughness", surface.coat_roughness)]
+        let pictures = [("finish", surface.finish), ("glow map", surface.glow_map), ("coat", surface.coat)]
             .map(|(what, index)| match index {
                 -1 => Ok(&gpu.white_view),
                 index => usize::try_from(index)
@@ -226,8 +243,8 @@ impl Stage {
                     .and_then(|index| views.get(index)).map(|texture| &texture.view)
                     .ok_or_else(|| failure(format!("no texture {index} to read a mesh's {what} from; there are {}", views.len()))),
             });
-        let [finish, glow_map, coat, coat_roughness] = pictures;
-        let (finish, glow_map, coat, coat_roughness) = (finish?, glow_map?, coat?, coat_roughness?);
+        let [finish, glow_map, coat] = pictures;
+        let (finish, glow_map, coat) = (finish?, glow_map?, coat?);
         let mut uniform = SurfaceUniform::zeroed();
         uniform.glow = surface.glow.unwrap_or([0.0; 3]);
         uniform.glows = if surface.glow.is_some() { 1.0 } else { 0.0 };
@@ -245,8 +262,8 @@ impl Stage {
                 wgpu::BindGroupEntry { binding: 1, resource: wgpu::BindingResource::Sampler(&gpu.smooth_sampler) },
                 picture(SURFACE_PICTURES[1], glow_map),
                 picture(SURFACE_PICTURES[2], coat),
-                picture(SURFACE_PICTURES[3], coat_roughness),
                 wgpu::BindGroupEntry { binding: SURFACE_UNIFORM, resource: said.as_entire_binding() },
+                wgpu::BindGroupEntry { binding: SURFACE_POINTS, resource: gpu.no_points.as_entire_binding() },
             ],
         }))
     }
@@ -255,7 +272,7 @@ impl Stage {
     pub(crate) fn add_mesh(&self, vertices: &[f32], indices: &[u32], surface: &Surface, make_tangents: bool) -> Result<u32> {
         let gpu = gpu()?;
         if vertices.len() % VERTEX_FLOATS != 0 || indices.len() % 3 != 0 {
-            return Err(failure("a mesh needs twenty-four floats a vertex and three indices a triangle"));
+            return Err(failure(format!("a mesh needs {VERTEX_FLOATS} floats a vertex and three indices a triangle")));
         }
         if let Some(corner) = indices.iter().find(|&&corner| corner as usize >= vertices.len() / VERTEX_FLOATS) {
             return Err(failure(format!("a triangle names vertex {corner}, and there are {}", vertices.len() / VERTEX_FLOATS)));

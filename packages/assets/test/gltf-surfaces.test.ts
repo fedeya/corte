@@ -5,6 +5,9 @@ import {
   KHRMaterialsClearcoat,
   KHRMaterialsEmissiveStrength,
   KHRMaterialsUnlit,
+  KHRMaterialsIOR,
+  KHRMaterialsVolume,
+  KHRMaterialsTransmission,
 } from "@gltf-transform/extensions"
 import { Effect } from "effect"
 import { Space } from "corte-video"
@@ -98,6 +101,8 @@ it.effect("reads each part's own picture, glow, coat pictures, alpha and sides f
       { triangles: 2, name: "Glass", alpha: "blend", material: { ...glTF, opacity: 0.25 } },
       { triangles: 2, name: "Grille", image: paint, alpha: { cutoff: 0.4 }, material: glTF },
       { triangles: 2, name: "Screen", alpha: "blend", material: { unlit: true, opacity: 0.5 } },
+      // Cut out everywhere, it draws nothing, and keeps its name for a thing's materials to name.
+      { triangles: 0, name: "Hidden", alpha: { cutoff: 1 }, material: glTF },
       // No material is glTF's default, opaque and drawn on one side.
       { triangles: 2, alpha: "opaque" },
     ])
@@ -139,7 +144,10 @@ it.effect("reads a model all cut out as one that draws nothing, and one with no 
       document.createMaterial("Hidden").setAlphaMode("MASK").setAlphaCutoff(0.6).setBaseColorFactor([1, 1, 1, 0.5]),
     ]
     const empty = yield* model(hidden)
-    expect([empty.positions.length, empty.triangles.length, empty.surfaces]).toEqual([0, 0, undefined])
+    expect([empty.positions.length, empty.triangles.length]).toEqual([0, 0])
+    expect(empty.surfaces).toEqual([
+      { triangles: 0, name: "Hidden", alpha: { cutoff: 1 }, material: { roughness: 1, metalness: 1 } },
+    ])
     const none = yield* Effect.flip(model(() => []))
     expect(none.message).toBe("The glTF has no triangles")
   }),
@@ -163,5 +171,69 @@ it.effect("turns a mirrored node's triangles back, so they face as its normals d
     const plain = (document: Document) => [document.createMaterial("Card")]
     expect(facing(yield* model(plain))).toEqual([true, true])
     expect(facing(yield* model(plain, { mirrored: true }))).toEqual([true, true])
+  }),
+)
+
+it.effect("keeps glTF dielectric optics distinct from alpha coverage", () =>
+  Effect.gen(function* () {
+    const mesh = yield* model((doc) => [
+      doc
+        .createMaterial("Visor")
+        .setMetallicFactor(0)
+        .setAlphaMode("BLEND")
+        .setBaseColorFactor([1, 1, 1, 0.4])
+        .setExtension("KHR_materials_ior", doc.createExtension(KHRMaterialsIOR).createIOR().setIOR(1.33))
+        .setExtension(
+          "KHR_materials_volume",
+          doc.createExtension(KHRMaterialsVolume).createVolume().setThicknessFactor(0.2),
+        )
+        .setExtension(
+          "KHR_materials_transmission",
+          doc.createExtension(KHRMaterialsTransmission).createTransmission().setTransmissionFactor(0.8),
+        ),
+    ])
+    expect(mesh.surfaces?.[0]?.material).toMatchObject({ opacity: 0.4, transmission: 0.8, ior: 1.33, thickness: 0.2 })
+  }),
+)
+
+it.effect("reads a glTF's vertex alpha, which its cutouts and blends read, only where it has one", () =>
+  Effect.gen(function* () {
+    const cards = (document: Document) => [
+      document.createMaterial("Leaf").setAlphaMode("MASK"),
+      document.createMaterial("Smoke").setAlphaMode("BLEND"),
+    ]
+    // The second card's vertices fade from whole at the bottom to clear at the top; the first's are
+    // whole, as a card with no vertex alpha is.
+    const faded = yield* model(cards, { faded: 1 })
+    expect(faded.alphas).toEqual(Float32Array.from([1, 1, 1, 1, 1, 1, 0, 0]))
+    expect(faded.colors).toEqual(new Float32Array(24).fill(1))
+    expect(Space.combine([{ mesh: faded }, { mesh: Space.box() }]).alphas).toEqual(
+      Float32Array.from({ length: 8 + 24 }, (_, at) => (at === 6 || at === 7 ? 0 : 1)),
+    )
+    // Colors whose alpha is whole everywhere, or that have none, hold no alpha.
+    expect((yield* model(cards, { painted: 1 })).alphas).toBeUndefined()
+    expect((yield* model(cards)).alphas).toBeUndefined()
+  }),
+)
+
+it.effect("reads a metallic-roughness texture as both a roughness map and a metalness map, one picture", () =>
+  Effect.gen(function* () {
+    const mesh = yield* model((document) => [
+      document
+        .createMaterial("Worn")
+        .setRoughnessFactor(0.5)
+        .setMetallicRoughnessTexture(document.createTexture().setImage(paint).setMimeType("image/png")),
+    ])
+    expect(mesh.surfaces).toEqual([
+      {
+        triangles: 2,
+        name: "Worn",
+        alpha: "opaque",
+        material: { roughness: 0.5, metalness: 1 },
+        roughnessMap: paint,
+        metalnessMap: paint,
+      },
+    ])
+    expect(mesh.surfaces?.[0]?.roughnessMap).toBe(mesh.surfaces?.[0]?.metalnessMap)
   }),
 )

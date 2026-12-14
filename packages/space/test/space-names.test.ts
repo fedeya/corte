@@ -1,6 +1,7 @@
 import { expectTypeOf, it } from "@effect/vitest"
 import { Assets, Space, Video, VideoUI } from "corte-video"
-import { Schema } from "effect"
+import { Effect, Schema } from "effect"
+import { owner, WorldBindings } from "../../core/src/effect-ui/world.ts"
 import { Component } from "effect/ui"
 
 const cow = Space.box()
@@ -194,6 +195,14 @@ it("tracks time requirements through slots", () => {
 })
 
 const blank = e.world.camera(camera).children()
+// The compiler and the pixel source must agree before Video can mount them.
+export const checkWorldBindings = () => {
+  const { source, root, compile } = blank[owner]
+  new WorldBindings(source, root, compile)
+  const wrong = () => Effect.succeed({ params: { things: [] }, inspect: () => ({}), inputs: [] })
+  // @ts-expect-error A world needs a camera, even if it contains no things.
+  new WorldBindings(source, root, wrong)
+}
 const full = e.world
   .camera(camera)
   .children(e.mesh(cow).material({ texture: sign }))

@@ -19,16 +19,24 @@ export const png = (left: Rgba, right: Rgba = left) => encode(strip(left, right)
 /**
  * A model of cards two units across, facing +z, painted by their texture coordinates: a primitive
  * a material `make` makes, and one with none for `null`, on a node mirrored across x when
- * `mirrored`. Read as Space reads a GLB.
+ * `mirrored`. The `painted` one's vertices are a quarter of white; the `faded` one's are white,
+ * whole along the bottom and clear along the top, as `COLOR_0`'s alpha says. Read as Space reads a
+ * GLB.
  */
 export const model = (
   make: (document: Document) => ReadonlyArray<Material | null>,
-  { mirrored = false, painted }: { readonly mirrored?: boolean; readonly painted?: number } = {},
+  {
+    mirrored = false,
+    painted,
+    faded,
+  }: { readonly mirrored?: boolean; readonly painted?: number; readonly faded?: number } = {},
 ) => {
   const document = new Document()
   const buffer = document.createBuffer()
-  const accessor = (type: "VEC2" | "VEC3" | "SCALAR", array: Float32Array<ArrayBuffer> | Uint16Array<ArrayBuffer>) =>
-    document.createAccessor().setType(type).setArray(array).setBuffer(buffer)
+  const accessor = (
+    type: "VEC2" | "VEC3" | "VEC4" | "SCALAR",
+    array: Float32Array<ArrayBuffer> | Uint16Array<ArrayBuffer>,
+  ) => document.createAccessor().setType(type).setArray(array).setBuffer(buffer)
   const position = accessor("VEC3", new Float32Array([-1, -1, 0, 1, -1, 0, 1, 1, 0, -1, 1, 0]))
   const coordinates = accessor("VEC2", new Float32Array([0, 1, 1, 1, 1, 0, 0, 0]))
   const indices = accessor("SCALAR", new Uint16Array([0, 1, 2, 0, 2, 3]))
@@ -41,6 +49,12 @@ export const model = (
       .setIndices(indices)
       .setMaterial(material)
     if (painted === index) primitive.setAttribute("COLOR_0", accessor("VEC3", new Float32Array(12).fill(0.25)))
+    if (faded === index) {
+      primitive.setAttribute(
+        "COLOR_0",
+        accessor("VEC4", new Float32Array([1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 0, 1, 1, 1, 0])),
+      )
+    }
     mesh.addPrimitive(primitive)
   }
   const node = document.createNode().setMesh(mesh)

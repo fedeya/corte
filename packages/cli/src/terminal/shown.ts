@@ -100,9 +100,14 @@ export const Frame = Schema.TaggedStruct("Frame", {
   warnings: Schema.Array(Schema.String),
   animations: Schema.Array(Schema.String),
   passes: Schema.Array(Schema.String),
+  optics: Schema.Array(Schema.String),
   shaders: Schema.Array(Schema.String),
   morphs: Schema.Array(Schema.String),
+  /** Parts placed by an anchor, a slide or a hinge: where each anchor lands, and how far each joint went. */
+  anchors: Schema.Array(Schema.String),
   studio: Schema.Array(Schema.String),
+  /** The lights the fog scatters, each with whether what's in its way shadows the fog. */
+  fog: Schema.Array(Schema.String),
   /** With `--measure`: what building and drawing it took, warm, and what drawing it was made of. */
   measure: Schema.optional(
     Schema.Struct({

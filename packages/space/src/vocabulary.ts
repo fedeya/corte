@@ -1,6 +1,7 @@
 import type * as Deform from "@corte/core/Deform"
 import { isFontFile, type FontFile, type ImageFile, type ModelFile } from "@corte/core/Assets"
 import type * as Space from "@corte/core/Space"
+import type * as Scene3D from "./world.ts"
 import type { DrawnInput, SizedTexture, Provided, ViewReads } from "@corte/core/Video"
 import {
   fieldsOf,
@@ -16,10 +17,11 @@ import {
   isSized,
   isContent,
 } from "@corte/core/internal/view"
-import { content, owner, type entryType, name, type WorldBindings } from "@corte/core/internal/world"
+import { content, owner, type entryType, name, type WorldBindings as Binding } from "@corte/core/internal/world"
 import type { AnimationInput, CheckedPose, NodeEdits, NodeInput, Play } from "./engine/pose.ts"
 import type { Sampling } from "@corte/core/internal/space-engine"
-import { Resource, picture, model, sky } from "./engine/resources.ts"
+import { Resource, picture, model, sky, PointCloud } from "./engine/resources.ts"
+import * as Clouds from "./engine/points.ts"
 import * as Result from "effect/Result"
 import * as Component from "effect/ui/Component"
 import * as View from "effect/ui/View"
@@ -35,13 +37,17 @@ type Empty = Record<never, never>
 // A picture a surface is painted with: pixels made in code, an image file, or a video drawing
 // at a size of its own, which needs `R` of the views above it.
 // How its texels scale is said where a material takes it, never on the pixels themselves.
+type WorldBindings = Binding<Scene3D.Shot>
+
 type Pixels = Space.Texture & { readonly source?: never; readonly sampling?: never }
 type Picture<R = unknown> = Pixels | ImageFile | SizedTexture<DrawnInput<never, R>>
 type Sampled<S> = { readonly source: S; readonly sampling: Sampling }
 type Map<R = unknown> = Picture<R> | Sampled<Picture<R>>
 // What a material takes, whatever its drawings read: a surface keeps what they need.
 // A picture given as `undefined` is left out, as a paint's keys are in a video view.
-type Painting<R = unknown> = Space.Material & {
+type Painting<R = unknown> = {
+  readonly [K in keyof Space.Material]?: Space.Material[K] | undefined
+} & {
   /** Group surfaces for pass exclusions and object masks. */
   readonly layer?: ReturnType<typeof Pass.layer>
   readonly shader?: Call<Readonly<Record<string, Map<R> | Pass.Output>>> | null
@@ -53,15 +59,19 @@ type Painting<R = unknown> = Space.Material & {
 // A key a material doesn't have is refused, as on a literal, without reading into the drawings
 // it holds: their builders are too deep to compare, and a check through them loses what was given.
 type Coat = NonNullable<Space.Material["coat"]>
-type Strict<P> = { readonly [K in Exclude<keyof P, keyof Painting>]: never } & (P extends { readonly coat: infer C }
+type NamedPainting = Painting & { readonly reflections?: Scene3D.Reflections; readonly ambient?: Scene3D.Ambient }
+type Strict<P, Shape = Painting> = { readonly [K in Exclude<keyof P, keyof Shape>]: never } & (P extends {
+  readonly coat: infer C
+}
   ? { readonly coat: { readonly [K in Exclude<keyof C, keyof Coat>]: never } }
   : unknown)
 /**
  * What a material takes, as a helper names it: its drawings read `R` of the views above them,
- * by default what every frame gives, the moment and the fonts.
+ * by default what every frame gives, the moment and the fonts. Pass `undefined` for a material
+ * field to remove its override and inherit the underlying surface value.
  */
 export type Paint<R = Provided> = Painting<R>
-type Environment = Space.Environment
+type Environment = Scene3D.Environment
 // Setters merge fields. Track the effective pictures after an edit and
 // distribute over alternative sets of named surfaces before reading them.
 // A key an edit may leave out, or gives as `undefined`, keeps what the surface had: both are possible.
@@ -125,7 +135,7 @@ type SlotsIn<C> = C extends Slot<infer N> ? N : C extends ReadonlyArray<infer I>
 type PaintedSlots<C> = SlotsIn<C> extends infer N ? (N extends string ? { readonly paints: N } : never) : never
 type Painted<M> = PaintedSlots<DrawingOf<M>>
 type Required<M> = Exclude<View.Requirements<DrawingOf<M>>, Component.Shared<"SizeProvider">>
-type ShaderMaps<C> = C extends Call<infer B> ? Values<B> : never
+type ShaderMaps<C> = C extends Call<infer B, infer _T> ? Values<B> : never
 type Maps<P> = P extends unknown
   ? P[Extract<keyof P, "texture" | "normalMap">] | ShaderMaps<P[Extract<keyof P, "shader">]>
   : never
@@ -189,17 +199,46 @@ type ViewClock<C, SR, X> =
 type Names<X> = X extends unknown ? keyof X : never
 interface Placement {
   key(key: string): this
+  /** Where it goes in its group: its origin, or its anchor when it has one. */
   position(value: Space.Vec3): this
+  /**
+   * A point of its own that `position` puts in its group and that its `rotation` and `scale` turn
+   * and size it round: the rear of a part held in a slot, the edge a lid hinges on. `undefined`
+   * takes it away, back to its origin.
+   */
+  anchor(point: Space.Vec3 | undefined): this
+  /**
+   * Run it from `position` along `axis`, a direction in its group's axes, by `travel`, held
+   * between the stops `min` and `max`, in its group's units. `undefined` takes the slide away.
+   */
+  slide(value: Scene3D.Slide | undefined): this
+  /**
+   * Turn it round `axis`, a line of its group's through its anchor, by `angle` degrees, held
+   * between the stops `min` and `max`. `undefined` takes the hinge away.
+   */
+  hinge(value: Scene3D.Hinge | undefined): this
   rotation(degrees: Space.Vec3): this
   scale(value: number | Space.Vec3): this
   target(world: Space.Vec3): this
   up(value: Space.Vec3): this
-  placement(value: Space.Placement): this
+  placement(value: Scene3D.Placement): this
 }
-interface Solid<Grid = never> extends Placement {
+interface Shadowed extends Placement {
+  /** A boolean edits casting. Object fields edit casting and receiving independently. */
+  shadow(value: Scene3D.Participation): this
+}
+interface Ambient {
+  /**
+   * Where its light from all round comes from: `"sky"`, as by default, or `"surroundings"`, what's
+   * round it too, so a lit red panel beside it tints the side toward it red. See `Space.Ambient`.
+   */
+  ambient(value: Scene3D.Ambient): this
+}
+interface Solid<Grid = never, Reflection = EnvironmentReflection> extends Shadowed, Ambient {
+  /** Choose sky or local reflections. Planes also accept a flat mirror. See `Space.Reflections`. */
+  reflections(value: Reflection): this
   /** Move this copy from its rest shape before its animation and placement. */
   deform(value: Deform.Call | Grid): this
-  shadow(casts: boolean): this
 }
 // A surface is a part once it has a shape: it uses the slots its pictures are, and needs what
 // its drawings read.
@@ -207,12 +246,64 @@ type Surfaced<A> = Entry<Uses<A>, "node", Reads<A>, HasClock<Timed<Reads<A>>>>
 type ShapeOf<K extends Space.Shape["kind"]> = Extract<Space.Shape, { readonly kind: K }>
 type Geometry<S> = S extends Space.Shape ? Omit<S, "kind"> & { readonly kind?: never } : never
 type Form = Exclude<Space.Shape["kind"], "text">
-type Figure<K extends Form, Ready extends boolean = false, A = Empty> = Solid<
-  K extends "plane" ? Deform.Grid : never
-> & {
+type EnvironmentReflection = Extract<Scene3D.Reflections, "sky" | "surroundings">
+type Finish<A, Bent extends boolean> = Bent extends true
+  ? EnvironmentReflection
+  : A extends { readonly shader: object }
+    ? EnvironmentReflection
+    : Scene3D.Reflections
+
+// A plane can have one surface program. Select the sky or surroundings to release
+// the mirror, or clear a material shader before adding one.
+interface Plane<A = Empty, Bent extends boolean = false, Mirror extends boolean = false>
+  extends Shadowed, Ambient, Surfaced<A> {
+  geometry(value: Geometry<ShapeOf<"plane">>): Plane<A, Bent, Mirror>
+  /** Use `"mirror"` for a sharp mirror or `{ kind: "mirror", strength: 0.6 }` to mix it over the base. */
+  reflections<const R extends Finish<A, Bent>>(value: R): Plane<A, Bent, R extends EnvironmentReflection ? false : true>
+  deform(value: Mirror extends true ? never : Deform.Call | Deform.Grid): Plane<A, true, Mirror>
+  material<const P extends Painting>(
+    value: P & Strict<P> & (Mirror extends true ? { readonly shader?: null } : unknown),
+  ): Plane<Apply<A, P>, Bent, Mirror>
+}
+type Figure<K extends Form, Ready extends boolean = false, A = Empty> = Solid & {
   geometry(value: Geometry<ShapeOf<K>>): Figure<K, true, A>
   material<const P extends Painting>(value: P & Strict<P>): Figure<K, Ready, Apply<A, P>>
 } & (Ready extends true ? Surfaced<A> : unknown)
+interface FacingPlacement {
+  key(key: string): this
+  position(value: Space.Vec3): this
+  /** Run it from `position` along a direction of its group, held between two stops, as a thing's `slide`. */
+  slide(value: Scene3D.Slide | undefined): this
+  scale(value: number | Space.Vec3): this
+  /** Turn counterclockwise in the image, in degrees. */
+  roll(degrees: number): this
+}
+type Facing<K extends "sprite" | "ribbon", Ready extends boolean, A = Empty> = (K extends "sprite"
+  ? FacingPlacement
+  : Placement) & {
+  geometry(value: Geometry<ShapeOf<K>>): Facing<K, true, A>
+  material<const P extends Painting>(value: P & Strict<P>): Facing<K, Ready, Apply<A, P>>
+} & (Ready extends true ? Surfaced<A> : unknown)
+/**
+ * Points not yet given: call `.geometry({ positions, diameter })` to place them, as many as
+ * `positions` holds three numbers for.
+ */
+interface PointsWithoutGeometry<A = Empty> extends Placement {
+  /**
+   * The points to draw from `Float32Array`s: `positions` three a point, in local units; `colors`
+   * three a point, red, green and blue in linear light, multiplying the material's color as a
+   * mesh's vertex colors do; `opacities` one a point, from 0 to 1. Each point is a disc facing the
+   * camera, or a square with `shape: "square"`, `diameter` wide in local units, 1 by default, or
+   * each its own width with `diameters`, one a point. The cloud holds what its arrays hold now:
+   * give it new arrays, or the same ones changed, to change it.
+   */
+  geometry(value: Clouds.PointsGeometry): Points<A>
+  material<const P extends Painting>(value: P & Strict<P>): PointsWithoutGeometry<Apply<A, P>>
+}
+interface Points<A> extends Placement, Surfaced<A> {
+  geometry(value: Clouds.PointsGeometry): Points<A>
+  material<const P extends Painting>(value: P & Strict<P>): Points<Apply<A, P>>
+}
 interface Lettering<A = Empty> extends Solid {
   /** Extrude the face in ems. Depth defaults to 0.2, spacing to zero. */
   geometry(value: Omit<ShapeOf<"text">, "kind" | "font" | "text"> & { readonly font: FontFile }): Words<A>
@@ -234,7 +325,7 @@ export interface CameraSelection {
   readonly [selection]: true
   readonly model: Readonly<Record<string, unknown>>
   readonly node: string
-  readonly parents: ReadonlyArray<Space.Placement>
+  readonly parents: ReadonlyArray<Scene3D.Placement>
 }
 type Lens = Space.Camera | CameraSelection
 
@@ -253,10 +344,10 @@ interface Model<M extends Space.Mesh | ModelFile, A = Empty, S = Empty>
   extends
     Animated,
     Entry<Uses<A> | Uses<Values<S>>, "node", Reads<A> | Reads<Values<S>>, HasClock<Timed<Reads<A> | Reads<Values<S>>>>>,
-    Solid<[M] extends [Space.Plane] ? Deform.Grid : never> {
+    Solid<[M] extends [Space.Plane] ? Deform.Grid : never, Scene3D.Reflections> {
   material<const P extends Painting>(value: P & Strict<P>): Model<M, Apply<A, P>, S>
-  materials<const P extends Readonly<Record<string, Painting>>>(
-    values: P & { readonly [K in keyof P]: Strict<P[K]> },
+  materials<const P extends Readonly<Record<string, NamedPainting>>>(
+    values: P & { readonly [K in keyof P]: Strict<P[K], NamedPainting> },
   ): Model<M, A, Surfaces<S, P>>
 }
 interface Studio<A = Empty, S = Empty>
@@ -265,16 +356,62 @@ interface Studio<A = Empty, S = Empty>
     Entry<Uses<A> | Uses<Values<S>>, "node", Reads<A> | Reads<Values<S>>, HasClock<Timed<Reads<A> | Reads<Values<S>>>>>,
     Solid {
   /** Look through this node. Supply enclosing groups outermost first if the scene is nested. */
-  camera(name: string, parents?: ReadonlyArray<Space.Placement>): CameraSelection
+  camera(name: string, parents?: ReadonlyArray<Scene3D.Placement>): CameraSelection
   /** All punctual lights, or just the named nodes. An empty list leaves the studio dark. */
   lights(names?: ReadonlyArray<string>): Lights
   material<const P extends Painting>(value: P & Strict<P>): Studio<Apply<A, P>, S>
-  materials<const P extends Readonly<Record<string, Painting>>>(
-    values: P & { readonly [K in keyof P]: Strict<P[K]> },
+  materials<const P extends Readonly<Record<string, NamedPainting>>>(
+    values: P & { readonly [K in keyof P]: Strict<P[K], NamedPainting> },
   ): Studio<A, Surfaces<S, P>>
 }
 interface Group<I extends Use = never, R = never, Clock extends boolean = never>
   extends Entry<I, "node", R, HasClock<Clock>>, Placement {
+  /**
+   * What its shiny surfaces reflect: `"surroundings"`, the world round it as it is at that moment,
+   * the things behind the camera too, or `"sky"`, as by default. It doesn't reflect its own things.
+   * Use `"mirror"` on flat surfaces for a reflected camera view. See `Space.Reflections`.
+   *
+   * ```ts
+   * import { Space } from "corte-video"
+   *
+   * // A chrome ball that shows the card going round it, wherever the card is.
+   * export const Ball = Space.view({
+   *   name: "Ball",
+   *   view: (h) =>
+   *     h.group
+   *       .reflections("surroundings")
+   *       .children(h.sphere.material({ color: "#D8DCE0", metalness: 1, roughness: 0.05 })),
+   * })
+   * ```
+   */
+  reflections(value: Scene3D.Reflections): this
+  /**
+   * Where the light from all round of its matte surfaces comes from: `"surroundings"`, what's round
+   * it, as well as the sky, or `"sky"`, as by default. A lit red card beside it tints the side
+   * toward the card red, whether the camera sees the card or not; what stands between them blocks
+   * it, and what's round it hides the sky behind it. It leaves out its own things, as its
+   * reflections do: keep the card out of the group. See `Space.Ambient`.
+   *
+   * ```ts
+   * import { Space } from "corte-video"
+   *
+   * // A white housing, and a red card a spot lights from above it: the housing's side toward the
+   * // card picks up its red, though the spot misses the housing.
+   * export const Housing = Space.view({
+   *   name: "Housing",
+   *   view: (h) =>
+   *     h.world.camera({ position: [1.2, 1.5, 3.5], target: [0.5, 0, 0], projection: { kind: "perspective", fov: 40 } }).children(
+   *       h.group.ambient("surroundings").children(h.box.material({ color: "#E0E0E0" })),
+   *       h.box.position([1.4, -0.3, 0]).rotation([0, 0, 45]).scale([1.2, 0.02, 1.2]).material({ color: "#D02010" }),
+   *       h.spotLight
+   *         .position([1.4, 3.2, 0])
+   *         .target({ world: [1.4, -0.3, 0] })
+   *         .style({ color: "#FFFFFF", intensity: 3, range: 8, angle: 24 }),
+   *     ),
+   * })
+   * ```
+   */
+  ambient(value: Scene3D.Ambient): this
   children<const C extends Children>(
     ...xs: C
   ): Group<I | UsesOf<C[number]>, R | Needs<C[number]>, Clock | ClockOf<C[number]>>
@@ -288,9 +425,21 @@ type Repeated<
   K extends string | undefined = undefined,
   Placed extends boolean = false,
 > = Placement & {
+  /**
+   * What the shiny surfaces of its copies reflect, as `h.group`'s does: with `"surroundings"`
+   * each copy reflects what's round it, the other copies included, not itself. See
+   * `Space.Reflections`.
+   */
+  reflections(value: Scene3D.Reflections): Repeated<I, R, Clock, K, Placed>
+  /**
+   * Where the light from all round of its copies' matte surfaces comes from, as `h.group`'s does:
+   * with `"surroundings"` each copy is lit by what's round it, the other copies included, not itself.
+   * See `Space.Ambient`.
+   */
+  ambient(value: Scene3D.Ambient): Repeated<I, R, Clock, K, Placed>
   /** Place one copy of the selected drawing per row, in order. */
-  placements<const A extends ReadonlyArray<Space.Instance<Exclude<K, undefined>>>>(
-    rows: Rows<Space.Instance<Exclude<K, undefined>>, A>,
+  placements<const A extends ReadonlyArray<Scene3D.Instance<Exclude<K, undefined>>>>(
+    rows: Rows<Scene3D.Instance<Exclude<K, undefined>>, A>,
   ): Repeated<I, R, Clock, K, true>
 } & Stage<
     K,
@@ -309,6 +458,11 @@ type Repeated<
     Entry<I, "node", R, HasClock<Clock>>
   >
 
+type PostEffect = { readonly shader: Call<Readonly<Record<string, Map | Pass.Layer | Pass.Output>>, "post"> }
+type OptionalPost = PostEffect | null | false | undefined
+type PostInput = OptionalPost | ReadonlyArray<OptionalPost>
+type PostMaps<C> = C extends ReadonlyArray<infer X> ? Maps<X> : Maps<C>
+
 interface World<I extends Use = never, R = never, Clock extends boolean = never> extends Entry<
   I,
   "world",
@@ -317,6 +471,14 @@ interface World<I extends Use = never, R = never, Clock extends boolean = never>
 > {
   camera(value: Lens): this
   environment(value: Environment): this
+  /** Append effects in order to the main camera. A false or absent effect is skipped. */
+  post<const C extends ReadonlyArray<PostInput>>(
+    ...effects: C
+  ): World<
+    I | Painted<PostMaps<C[number]>>,
+    R | Required<PostMaps<C[number]>>,
+    Clock | Timed<Required<PostMaps<C[number]>>>
+  >
   children<const C extends Children>(
     ...xs: C
   ): World<I | UsesOf<C[number]>, R | Needs<C[number]>, Clock | ClockOf<C[number]>>
@@ -324,11 +486,16 @@ interface World<I extends Use = never, R = never, Clock extends boolean = never>
 type Target =
   | { readonly local: Space.Vec3; readonly world?: never }
   | { readonly world: Space.Vec3; readonly local?: never }
-type Point = Omit<typeof Space.PointLight.Type, "kind" | "position">
-type Spot = Omit<typeof Space.SpotLight.Type, "kind" | "position" | "target">
+// A shadow preset containing intensity or softness could otherwise be passed
+// directly to style(), changing the bulb's brightness or the cone's falloff.
+type LampStyle = { readonly resolution?: never; readonly bias?: never; readonly normalBias?: never }
+type Point = LampStyle & Omit<Scene3D.PointLight, "kind" | "position">
+type Spot = LampStyle & Omit<Scene3D.SpotLight, "kind" | "position" | "target">
 // A light becomes a child when all its properties are set, in either order.
 type Light<F, Missing extends keyof F = keyof F> = { key(value: string): Light<F, Missing> } & {
-  readonly [K in keyof F]: (value: F[K]) => Light<F, Exclude<Missing, K>>
+  readonly [K in keyof F]: (
+    value: K extends "style" ? (K extends Missing ? F[K] : Partial<F[K]>) : F[K],
+  ) => Light<F, Exclude<Missing, K>>
 } & ([Missing] extends [never] ? Entry<never, "node"> : unknown)
 
 export interface Tags {
@@ -340,11 +507,25 @@ export interface Tags {
   readonly box: Figure<"box", true>
   readonly sphere: Figure<"sphere", true>
   readonly cylinder: Figure<"cylinder", true>
-  readonly plane: Figure<"plane", true>
+  readonly plane: Plane
+  /** A unit card facing each camera. Use shape "circle" and diameter for a round point.
+   * Each enclosing placement's spriteRoll adds to the card's own roll, in degrees. */
+  readonly sprite: Facing<"sprite", true>
+  /** A camera-facing strip through local positions. Each point can override the full width,
+   * tint the material and fade it. Supply the entire path at the current instant. */
+  readonly ribbon: Facing<"ribbon", false>
+  /**
+   * Many points in one thing, each a disc facing the camera, from arrays: drawn by the GPU from
+   * one buffer, without a node or a placement a point. Place, turn and scale the cloud as any
+   * thing; its points keep their size across a turn, as sprites do.
+   */
+  readonly points: PointsWithoutGeometry
   readonly extrude: Figure<"extrude">
   readonly lathe: Figure<"lathe">
   readonly tube: Figure<"tube">
   readonly sweep: Figure<"sweep">
+  /** A surface through changing cross sections, as `Space.loft` makes, from `.geometry({ sections })`. */
+  readonly loft: Figure<"loft">
   readonly text: Lettering
   readonly mesh: <M extends Space.Mesh | ModelFile>(value: M) => Model<M>
   /** A glTF scene. Draw its surfaces as a child, select a camera, or place its lights independently. */
@@ -457,6 +638,7 @@ class Drawings {
     this.all = all
   }
 }
+const isPostList = Schema.is(Schema.Array(Schema.instanceOf(Call)))
 const isDrawings = Schema.is(Schema.instanceOf(Drawings))
 const drawingsProp = "corte/drawings"
 const none: ReadonlyArray<Sized> = []
@@ -547,6 +729,7 @@ export const rooted = (
 }
 
 const fields = (previous: unknown, next: unknown) => ({ ...fieldsOf(previous), ...fieldsOf(next) })
+const decodePoints = Schema.decodeUnknownResult(Clouds.PointsGeometry)
 
 export const vocabulary = (binding: WorldBindings): Vocabulary => {
   const part = (item: Part) => item && unwrap(item)
@@ -592,12 +775,14 @@ export const vocabulary = (binding: WorldBindings): Vocabulary => {
     return isSized(source) ? new Drawing(source, sampling) : picture(source, role, sampling)
   }
   // Keep drawings mounted with their owning surface. Resolve only the final paint at capture.
-  const shaderPaint = (call: NonNullable<Painting["shader"]>) => {
+  const shaderPaint = (call: NonNullable<Painting["shader"]> | PostEffect["shader"]) => {
     const { program, bindings, params, maxDisplacement, issue } = call
     const maps =
       bindings &&
-      Record.map(bindings, (picture, key) => (Pass.isOutput(picture) ? picture : map(picture, mapRole(program, key))))
-    return new Call(program, maps, params, maxDisplacement, issue)
+      Record.map(bindings, (picture, key) =>
+        Pass.isOutput(picture) || Pass.isLayer(picture) ? picture : map(picture, mapRole(program, key)),
+      )
+    return new Call(call.target, program, maps, params, call.attributes, maxDisplacement, issue)
   }
   const paint = ({ texture, normalMap, shader, layer, ...value }: Painting) => ({
     ...(layer === undefined ? {} : { layer: layer.name }),
@@ -619,6 +804,21 @@ export const vocabulary = (binding: WorldBindings): Vocabulary => {
     position(value: Space.Vec3) {
       return this.prop("position", value)
     }
+    anchor(value: Space.Vec3 | undefined) {
+      return this.joint("anchor", value)
+    }
+    slide(value: Scene3D.Slide | undefined) {
+      return this.joint("slide", value)
+    }
+    hinge(value: Scene3D.Hinge | undefined) {
+      return this.joint("hinge", value)
+    }
+    // `undefined` takes a joint away, as `.animation(undefined)` takes a clip.
+    private joint(key: "anchor" | "slide" | "hinge", value: unknown) {
+      return value === undefined
+        ? View.withFields(this, { elementProps: Record.remove(this.elementProps, key) })
+        : this.prop(key, value)
+    }
     rotation(value: Space.Vec3) {
       return this.prop("rotation", value)
     }
@@ -631,15 +831,21 @@ export const vocabulary = (binding: WorldBindings): Vocabulary => {
     up(value: Space.Vec3) {
       return this.prop("up", value)
     }
-    placement(value: Space.Placement) {
+    placement(value: Scene3D.Placement) {
       let next = this
-      for (const key of ["position", "rotation", "scale", "target", "up"] as const) {
+      for (const key of ["position", "anchor", "slide", "hinge", "rotation", "scale", "target", "up"] as const) {
         if (value[key] !== undefined) next = next.prop(key, value[key])
       }
       return next
     }
   }
   class Surface extends Placed {
+    reflections(value: Scene3D.Reflections) {
+      return this.prop("reflections", value)
+    }
+    ambient(value: Scene3D.Ambient) {
+      return this.prop("ambient", value)
+    }
     deform(value: Deform.Call | Deform.Grid) {
       if (!(definition in value)) {
         return this.prop("field", undefined).prop("deformationError", undefined).prop("deformation", value)
@@ -654,8 +860,16 @@ export const vocabulary = (binding: WorldBindings): Vocabulary => {
     material(value: Painting) {
       return this.prop("material", fields(this.elementProps["material"], paint(value)))
     }
-    shadow(casts: boolean) {
-      return this.prop("shadow", casts)
+    shadow(value: Scene3D.Participation) {
+      const previous = this.elementProps["shadow"]
+      if (previous === undefined) return this.prop("shadow", value)
+      return this.prop(
+        "shadow",
+        fields(
+          typeof previous === "boolean" ? { cast: previous } : previous,
+          typeof value === "boolean" ? { cast: value } : value,
+        ),
+      )
     }
   }
   class Mesh extends Surface {
@@ -663,14 +877,14 @@ export const vocabulary = (binding: WorldBindings): Vocabulary => {
     children(value: Space.Mesh | ModelFile): Mesh {
       return this.prop("mesh", model(value))
     }
-    camera(node: string, parents: ReadonlyArray<Space.Placement> = []) {
+    camera(node: string, parents: ReadonlyArray<Scene3D.Placement> = []) {
       return { [selection]: true, model: this.elementProps, node, parents } satisfies CameraSelection
     }
     lights(names?: ReadonlyArray<string>) {
       const lamps = new Element<"node">("space-lights").prop("model", this.elementProps)
       return names === undefined ? lamps : lamps.prop("names", names)
     }
-    materials(values: Readonly<Record<string, Painting>>) {
+    materials(values: Readonly<Record<string, NamedPainting>>) {
       const previous = this.elementProps["materials"]
       const next = Record.map(values, paint)
       return this.prop("materials", Predicate.isObject(previous) ? Record.union(previous, next, fields) : next)
@@ -711,10 +925,33 @@ export const vocabulary = (binding: WorldBindings): Vocabulary => {
   }
   class Primitive extends Surface {
     declare readonly "~With"?: Primitive
+    roll(value: number) {
+      return this.prop("roll", value)
+    }
     geometry(value: Geometry<ShapeOf<Form>>) {
       const previous = this.elementProps["mesh"]
       const kind = Predicate.hasProperty(previous, "kind") ? previous.kind : undefined
       return this.prop("mesh", { ...value, kind })
+    }
+  }
+  class Points extends Surface {
+    declare readonly "~With"?: Points
+    geometry(value: Clouds.PointsGeometry) {
+      const decoded = decodePoints(value)
+      if (Result.isFailure(decoded)) {
+        return this.prop("mesh", { kind: "points" }).prop("pointsError", decoded.failure.message)
+      }
+      const { diameter, diameters, shape = "circle", ...arrays } = decoded.success
+      const made = Clouds.cloud(diameters === undefined ? arrays : { ...arrays, diameters })
+      if (Result.isFailure(made)) return this.prop("mesh", { kind: "points" }).prop("pointsError", made.failure)
+      const { buffer, ...seen } = made.success
+      return this.prop("pointsError", undefined).prop("mesh", {
+        kind: "points",
+        shape,
+        data: new PointCloud(buffer),
+        diameter: diameter ?? 1,
+        ...seen,
+      })
     }
   }
   class Text extends Surface {
@@ -742,12 +979,24 @@ export const vocabulary = (binding: WorldBindings): Vocabulary => {
   }
   class Cluster extends Placed {
     declare readonly "~With"?: Cluster
+    reflections(value: Scene3D.Reflections) {
+      return this.prop("reflections", value)
+    }
+    ambient(value: Scene3D.Ambient) {
+      return this.prop("ambient", value)
+    }
     children<const C extends Children>(...xs: C): this {
       return take(this, children(xs))
     }
   }
   class Instances extends Placed {
     declare readonly "~With"?: Instances
+    reflections(value: Scene3D.Reflections) {
+      return this.prop("reflections", value)
+    }
+    ambient(value: Scene3D.Ambient) {
+      return this.prop("ambient", value)
+    }
     override key(key: string) {
       return super.key(key).prop("batchKey", key)
     }
@@ -756,7 +1005,7 @@ export const vocabulary = (binding: WorldBindings): Vocabulary => {
     position(value: Space.Vec3) {
       return this.prop("position", value)
     }
-    style(value: Point) {
+    style(value: Partial<Point>) {
       return this.props(value)
     }
   }
@@ -767,13 +1016,25 @@ export const vocabulary = (binding: WorldBindings): Vocabulary => {
     target(value: Target) {
       return this.prop("point", value)
     }
-    style(value: Spot) {
+    style(value: Partial<Spot>) {
       return this.props(value)
     }
   }
   class WorldRoot extends Element<"world"> {
     camera(value: Lens) {
       return this.prop("camera", lens(value))
+    }
+    post(...effects: ReadonlyArray<PostInput>) {
+      const added = effects.flat().flatMap((effect) => (effect ? [shaderPaint(effect.shader)] : []))
+      if (added.length === 0) return this
+      const previous = this.elementProps["post"]
+      const kept = this.elementProps[drawingsProp]
+      const all = new Set(isDrawings(kept) ? kept.all : none)
+      for (const shader of added) {
+        for (const drawing of drawingsIn({ shader })) all.add(drawing.texture)
+      }
+      const world = this.prop("post", [...(isPostList(previous) ? previous : []), ...added])
+      return all.size ? world.prop(drawingsProp, new Drawings([...all])) : world
     }
     environment(value: Environment) {
       return this.prop(
@@ -795,13 +1056,17 @@ export const vocabulary = (binding: WorldBindings): Vocabulary => {
   const tags = {
     box: shape("box"),
     plane: shape("plane"),
+    sprite: shape("sprite"),
+    ribbon: shape("ribbon"),
     sphere: shape("sphere"),
     cylinder: shape("cylinder"),
     lathe: shape("lathe"),
     extrude: shape("extrude"),
     tube: shape("tube"),
     sweep: shape("sweep"),
+    loft: shape("loft"),
     text: new Text("space-text"),
+    points: new Points("space-mesh").prop("mesh", { kind: "points" }),
     group: View.shorthand(new Cluster("space-group")),
     instances: builder<Input, Instances>(
       new Instances("instances").forward(finish),

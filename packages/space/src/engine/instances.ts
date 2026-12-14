@@ -1,28 +1,40 @@
 import * as Predicate from "effect/Predicate"
-import type { Group, Placement, Thing, World } from "@corte/core/Space"
+import type { Group, Placement, Thing, World } from "../world.ts"
 
 // A repeated template can produce a different number of rows per copy. Keep
 // those worlds on the template renderer, including copies nested inside groups.
+// So are groups that reflect what's round them, or are lit by it: each draw finds where they see
+// it from.
 interface Branch extends Placement {
   readonly things: Parts
   readonly placements?: never
+  readonly reflections?: "sky"
+  readonly ambient?: "sky"
 }
 type Parts = ReadonlyArray<Thing | Branch>
 const single = (parts: ReadonlyArray<Thing | Group>): parts is Parts =>
-  parts.every((part) => "mesh" in part || ("things" in part && part.placements === undefined && single(part.things)))
+  parts.every(
+    (part) =>
+      (part.reflections === undefined || part.reflections === "sky") &&
+      part.ambient !== "surroundings" &&
+      ("mesh" in part
+        ? !part.materials ||
+          !Object.values(part.materials).some((paint) => paint.reflections !== undefined || paint.ambient !== undefined)
+        : "things" in part && part.placements === undefined && single(part.things)),
+  )
 
 interface Move {
   readonly index: number
   readonly placement: Placement
 }
-type Shot = World<string, string>
-export type Capture = (world: Shot) => Shot
+type Sample = World<string, string>
+export type Capture = (world: Sample) => Sample
 
 // Every frame carries complete JSON. Its changes refer to a single frozen tree,
 // so seeking and drawing multiple frames at once never depend on the last draw.
 export interface Instances {
   readonly base: Parts
-  readonly world: Shot
+  readonly world: Sample
   readonly moved: ReadonlyArray<Move>
 }
 
@@ -48,7 +60,8 @@ const same = (a: unknown, b: unknown): boolean => {
   return keys.length === Object.keys(a).length && keys.every((key) => Object.hasOwn(a, key) && same(a[key], b[key]))
 }
 
-const isTransform = (key: string) => key === "position" || key === "rotation" || key === "scale"
+const transforms = ["position", "anchor", "slide", "hinge", "rotation", "scale"] as const
+const isTransform = (key: string) => transforms.some((name) => name === key)
 
 const sameSurface = (before: Thing, next: Thing) => {
   const a: Readonly<Record<string, Thing[keyof Thing]>> = before
@@ -73,10 +86,7 @@ const reuse = (base: Parts, input: Parts) => {
       const next = current[i]
       if (before === undefined || next === undefined) return undefined
       // Number groups before their children, exactly as the native tree does.
-      const changed =
-        !same(before.position, next.position) ||
-        !same(before.rotation, next.rotation) ||
-        !same(before.scale, next.scale)
+      const changed = transforms.some((name) => !same(before[name], next[name]))
       const at = index++
       if ("mesh" in next) {
         if (!("mesh" in before) || !sameSurface(before, next)) return undefined

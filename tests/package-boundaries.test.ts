@@ -252,7 +252,25 @@ it.effect("composes disjoint contributions without hiding or replacing a member"
     // Resolve aliases all the way to the implementation. A forwarding export in
     // Space would otherwise satisfy the namespace identity checks above.
     const spatial = members("space/src/space.ts")
-    for (const key of ["combine", "read", "placement", "along", "between", "project", "nodePlacement", "nodeCamera"]) {
+    for (const key of [
+      "combine",
+      "read",
+      "placement",
+      "along",
+      "between",
+      "project",
+      "nodePlacement",
+      "nodeCamera",
+      "Light",
+      "PointLight",
+      "SpotLight",
+      "Sky",
+      "Instance",
+      "Thing",
+      "Group",
+      "World",
+      "Exposures",
+    ]) {
       const member = spatial.get(key)
       if (!member) throw new Error(`Missing Space.${key}`)
       const target = member.flags & ts.SymbolFlags.Alias ? checker.getAliasedSymbol(member) : member
@@ -305,6 +323,7 @@ it.effect("keeps spatial compilation, posing and rendering out of Video and Movi
     const spatial = yield* loaded(["corte-video/Space"])
     for (const entry of [
       "vocabulary",
+      "world",
       "compiler/world",
       "compiler/materials",
       "compiler/resources",

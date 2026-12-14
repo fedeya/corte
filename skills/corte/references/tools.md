@@ -21,7 +21,7 @@ with its source, author and license.
 ## Make it in corte first
 
 Shapes, type, gradients, masks, layers with dither and grain, pixel sources, SkSL shaders
-(`Pixels.source`), 3D meshes made in code (`Space.box`, `lathe`, `extrude`, `tube`, `sweep`,
+(`Pixels.source`), 3D meshes made in code (`Space.box`, `lathe`, `extrude`, `tube`, `sweep`, `loft`,
 `combine`), synthesized sound effects
 (`Foley.*`, `Sound.synth`), a synthesized score and local voices need no files and no licenses,
 and render the same everywhere. A picture made from shapes also animates: its parts move,

@@ -235,6 +235,28 @@ it.effect.skipIf(!spaceReady)(
           camera,
           things: [{ rotation: [angle, 17, 9], scale: [0, 0.4, 0.6], things: [{ ...box, rotation: [13, 17, -7] }] }],
         }) as const
+      // A part on a slide and a hinge in a stretched, turned group, anchored on its rear: only the travel changes.
+      const slid = (travel: number) =>
+        ({
+          camera,
+          things: [
+            {
+              rotation: [10, 20, 0],
+              scale: [1, 0.6, 1.4],
+              anchor: [0, -0.5, 0],
+              slide: { axis: [0, 1, 0], travel: travel / 2, min: 0, max: 0.2 },
+              things: [
+                {
+                  ...box,
+                  anchor: [0.5, 0, -0.5],
+                  rotation: [0, 0, 15],
+                  slide: { axis: [1, 0, 1], travel, min: -0.4, max: 0.3 },
+                  hinge: { axis: [0, 1, 1], angle: travel * 100, min: -30, max: 60 },
+                },
+              ],
+            },
+          ],
+        }) as const
       const worlds = [
         first,
         next,
@@ -276,6 +298,10 @@ it.effect.skipIf(!spaceReady)(
             },
           ],
         },
+        slid(0),
+        slid(0.2),
+        slid(0.9),
+        slid(-1),
       ] as const
       const params = worlds.map((world) => stage.with(world).params)
       for (const index of [...worlds.keys()].reverse().concat([1, 2, 13, 11, 12])) {

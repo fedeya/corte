@@ -19,6 +19,10 @@ const loop = { closed: Schema.Literal(true), caps: Schema.optionalKey(Schema.Nev
 const open = { closed: Schema.optionalKey(Schema.Literal(false)), caps: Schema.optionalKey(Schema.Boolean) }
 const tube = { ...pathFields, radius: Schema.optionalKey(NonNegative), segments: Schema.optionalKey(Segments) }
 const sweep = { ...pathFields, shape: Polygon, scale: Schema.optionalKey(NonNegative) }
+const loft = {
+  sections: Schema.Array(Schema.Array(Vector).check(Schema.isMinLength(3))).check(Schema.isMinLength(2)),
+  repeat: Schema.optionalKey(Pair),
+}
 const size = { width: Schema.optionalKey(Positive), height: Schema.optionalKey(Positive) }
 const round = { radius: Schema.optionalKey(Positive), segments: Schema.optionalKey(Segments) }
 
@@ -52,6 +56,8 @@ const Solid = Schema.Union([
   Schema.Struct({ kind: Schema.Literal("tube"), ...tube, ...open }),
   Schema.Struct({ kind: Schema.Literal("sweep"), ...sweep, ...loop }),
   Schema.Struct({ kind: Schema.Literal("sweep"), ...sweep, ...open }),
+  Schema.Struct({ kind: Schema.Literal("loft"), ...loft, ...loop }),
+  Schema.Struct({ kind: Schema.Literal("loft"), ...loft, ...open }),
   Schema.Struct({
     kind: Schema.Literal("text"),
     font: Schema.NonEmptyString,
@@ -76,6 +82,8 @@ const vertices = (shape: typeof Solid.Type) => {
       return ((shape.segments ?? subdivisions.round) + 1) * (shape.points.length + 2)
     case "sweep":
       return (2 * shape.shape.length + 1) * (shape.points.length + 2)
+    case "loft":
+      return ((shape.sections[0]?.length ?? 0) + 1) * (shape.sections.length + 1) + 2 * (shape.sections[0]?.length ?? 0)
     case "extrude":
       return 6 * shape.shape.length
     case "text":
@@ -83,7 +91,144 @@ const vertices = (shape: typeof Solid.Type) => {
   }
 }
 export const SolidShape = Solid.check(
-  Schema.makeFilter(
-    (shape) => vertices(shape) <= maxVertices || "Reduce the shape's subdivisions to fit 2,097,152 vertices",
-  ),
+  Schema.makeFilter((shape) => {
+    if (vertices(shape) > maxVertices) return "Reduce the shape's subdivisions to fit 2,097,152 vertices"
+    return shape.kind === "loft" ? (loftProblem(shape.sections, shape.closed === true) ?? true) : true
+  }),
 )
+
+type Point = readonly [number, number, number]
+
+/** Where `ring`'s points are on average. */
+export const centroid = (ring: ReadonlyArray<Point>): Point => {
+  // Average offsets to avoid accumulating a large translation once per point.
+  const [x, y, z] = ring[0] ?? [0, 0, 0]
+  const sum = ring.reduce<Point>(
+    (total, point) => [total[0] + (point[0] - x), total[1] + (point[1] - y), total[2] + (point[2] - z)],
+    [0, 0, 0],
+  )
+  return [x + sum[0] / ring.length, y + sum[1] / ring.length, z + sum[2] / ring.length]
+}
+
+/**
+ * Twice the area `ring` encloses, as a vector square to it (Newell's method): it points the way
+ * the ring runs counterclockwise round, and is 0 long for a ring that encloses nothing.
+ */
+export const enclosure = (ring: ReadonlyArray<Point>): Point => {
+  const middle = centroid(ring)
+  const area: [number, number, number] = [0, 0, 0]
+  ring.forEach((point, index) => {
+    const next = ring[(index + 1) % ring.length] ?? point
+    const [ax, ay, az] = [point[0] - middle[0], point[1] - middle[1], point[2] - middle[2]]
+    const [bx, by, bz] = [next[0] - middle[0], next[1] - middle[1], next[2] - middle[2]]
+    area[0] += ay * bz - az * by
+    area[1] += az * bx - ax * bz
+    area[2] += ax * by - ay * bx
+  })
+  return area
+}
+
+/** How far `ring`'s farthest point is from its middle. */
+const reach = (ring: ReadonlyArray<Point>) => {
+  const middle = centroid(ring)
+  let farthest = 0
+  for (const point of ring) {
+    farthest = Math.max(farthest, Math.hypot(point[0] - middle[0], point[1] - middle[1], point[2] - middle[2]))
+  }
+  return farthest
+}
+
+/** Use the loft's extent for both validation and tessellation, wherever the film puts it. */
+export const loftTolerance = (sections: ReadonlyArray<ReadonlyArray<Point>>) => {
+  const low: [number, number, number] = [Infinity, Infinity, Infinity]
+  const high: [number, number, number] = [-Infinity, -Infinity, -Infinity]
+  for (const ring of sections) {
+    for (const point of ring) {
+      for (const axis of [0, 1, 2] as const) {
+        low[axis] = Math.min(low[axis], point[axis])
+        high[axis] = Math.max(high[axis], point[axis])
+      }
+    }
+  }
+  return 1e-9 * Math.max(1, high[0] - low[0], high[1] - low[1], high[2] - low[2])
+}
+
+/**
+ * The sections a loft joins, less a last one that repeats the first in a closed loft: that one is
+ * where the loop comes round to anyway.
+ */
+export const loftSections = (
+  sections: ReadonlyArray<ReadonlyArray<Point>>,
+  closed: boolean,
+): ReadonlyArray<ReadonlyArray<Point>> => {
+  const [first, last] = [sections[0], sections.at(-1)]
+  const same =
+    closed &&
+    sections.length > 1 &&
+    first !== undefined &&
+    last !== undefined &&
+    first.length === last.length &&
+    first.every((point, index) => {
+      const other = last[index] ?? point
+      return Math.hypot(point[0] - other[0], point[1] - other[1], point[2] - other[2]) <= 1e-9
+    })
+  return same ? sections.slice(0, -1) : sections
+}
+
+/**
+ * What's wrong with a loft's sections, said as what to change, or nothing. Point i of each section
+ * joins point i of the next, so the sections must have as many points, run round the same way,
+ * and only an end of an open loft may close to a point.
+ */
+export const loftProblem = (sections: ReadonlyArray<ReadonlyArray<Point>>, closed: boolean): string | undefined => {
+  if (sections.length < 2) return `A loft joins sections: give it at least two, not ${sections.length}.`
+  for (const [index, section] of sections.entries()) {
+    if (section.length < 3) {
+      return `sections[${index}] has ${section.length} points: a section is a loop round the surface, at least three points.`
+    }
+    const bad = section.findIndex((point) => !point.every(Number.isFinite))
+    if (bad >= 0) {
+      return `sections[${index}][${bad}] is [${section[bad]?.join(", ")}]: every coordinate must be a finite number.`
+    }
+  }
+  const points = sections[0]?.length ?? 0
+  const other = sections.findIndex((section) => section.length !== points)
+  if (other >= 0) {
+    return `sections[${other}] has ${sections[other]?.length} points and sections[0] has ${points}. Point i of each section joins point i of the next, so give every section the same number of points, in the same order round: sample each outline at ${points} points.`
+  }
+  const joined = loftSections(sections, closed)
+  if (closed && joined.length < 3) {
+    return `A closed loft comes round from its last section to its first: give it at least three different sections, not ${joined.length}.`
+  }
+  const tiny = loftTolerance(joined)
+  if (joined.length === 2 && joined.every((section) => reach(section) <= tiny)) {
+    return "A loft with both ends reduced to points needs a section with some width between them."
+  }
+  const pointed = joined.findIndex(
+    (section, index) => reach(section) <= tiny && (closed || (index > 0 && index < joined.length - 1)),
+  )
+  if (pointed >= 0) {
+    return closed
+      ? `sections[${pointed}] comes to a point, which would pinch a closed loft shut. Give it some size.`
+      : `sections[${pointed}] comes to a point between the ends. Only the first or the last section may close to a point; give it some size, or end the loft there.`
+  }
+  // Consecutive sections that enclose something must face the same way round. One that faces
+  // away runs round the other way, or tilts more than a quarter turn, and the surface folds. A twist
+  // round the way on turns no section's plane, so it passes.
+  const areas = joined.map(enclosure)
+  const pairs = joined.flatMap((_, index) =>
+    index + 1 < joined.length ? [[index, index + 1] as const] : closed ? [[index, 0] as const] : [],
+  )
+  for (const [from, to] of pairs) {
+    const none: Point = [0, 0, 0]
+    const [a, b] = [areas[from] ?? none, areas[to] ?? none]
+    const [lengthA, lengthB] = [Math.hypot(...a), Math.hypot(...b)]
+    if (lengthA <= tiny * tiny || lengthB <= tiny * tiny) continue
+    // A right angle can round to a slightly negative cosine at the closing seam.
+    const dot = a[0] * b[0] + a[1] * b[1] + a[2] * b[2]
+    if (dot < -1e-12 * lengthA * lengthB) {
+      return `sections[${to}] faces away from sections[${from}]: its points run round the other way, or its plane tilts more than a quarter turn from it, and the surface would fold. List its points in the same direction round as the others, keeping the first, or add sections between to bend that far.`
+    }
+  }
+  return undefined
+}

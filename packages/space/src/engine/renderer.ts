@@ -1,9 +1,14 @@
+import { localLighting, reflectionSource } from "./mirror.ts"
 import * as M from "./math.ts"
-import { bindingOf, pieceOf, materialOver, runsOf } from "./surfaces.ts"
+import * as Shadows from "./shadows.ts"
+import { bindingOf, pieceOf, materialOver, runsOf, finishOf, packedGrid } from "./surfaces.ts"
+import * as Facing from "./facing.ts"
 import * as Groups from "./groups.ts"
 import * as V from "@corte/runtime/Vector"
 import * as Pass from "./pass.ts"
 import { type Definition, perspectiveNear, type Registered } from "@corte/core/internal/space-engine"
+import * as Clouds from "./points.ts"
+import { checkColumns, gatherColumns } from "./attributes.ts"
 import { mapRole } from "../shader.ts"
 import { drawnPixelated } from "./resources.ts"
 import { blend, type MorphGeometry as Morph } from "@corte/assets/internal/mesh-geometry"
@@ -16,21 +21,18 @@ import * as Result from "effect/Result"
 import * as Schema from "effect/Schema"
 import {
   type Camera,
-  type Exposures,
-  type Group,
   type Material,
   type Mesh,
   type Shape,
   type Panorama,
   type Texture,
-  type Thing,
-  type World,
   InvalidPartError,
   PartUnreadableError,
   GpuFailedError,
   InvalidSurfacesError,
   SpaceError,
 } from "@corte/core/Space"
+import type { Group, Reflections, Thing, World, Shot } from "../world.ts"
 import {
   Finish,
   INSTANCE_FLOATS,
@@ -76,7 +78,7 @@ export const textMesh = Effect.fnUntraced(function* (
  * A mesh as the GPU reads it: a vertex's floats interleaved, with its joints, weights and
  * tangents, zero where it has none.
  */
-const interleave = (mesh: Mesh, original: ReadonlyArray<number>): Float32Array => {
+const interleave = (mesh: Mesh, original: ReadonlyArray<number>, marker: number): Float32Array => {
   const count = mesh.positions.length / 3
   const out = new Float32Array(count * Vertex.floats)
   const skin = mesh.scene?.skin
@@ -87,13 +89,17 @@ const interleave = (mesh: Mesh, original: ReadonlyArray<number>): Float32Array =
       out[at + Vertex.normal + k] = mesh.normals[index * 3 + k] ?? 0
       out[at + Vertex.color + k] = mesh.colors?.[index * 3 + k] ?? 1
     }
-    out[at + Vertex.color + 3] = original[index] ?? index
+    // Its index in the mesh it was cut from, which tangent splits keep: what a morph's, a field's
+    // or a cloud's rows are found by.
+    out[at + Vertex.position + 3] = original[index] ?? index
+    out[at + Vertex.color + 3] = mesh.alphas?.[index] ?? 1
     out[at + Vertex.uv] = mesh.uvs?.[index * 2] ?? 0
     out[at + Vertex.uv + 1] = mesh.uvs?.[index * 2 + 1] ?? 0
     for (let k = 0; k < 4; k++) {
       out[at + Vertex.joints + k] = skin?.joints[index * 4 + k] ?? 0
       out[at + Vertex.weights + k] = skin?.weights[index * 4 + k] ?? 0
     }
+    if (marker) out[at + Vertex.joints + 3] = marker
     // A tangent goes as a direction of length 1, however long it was given: only its way counts.
     const t = (k: number) => mesh.tangents?.[index * 4 + k] ?? 0
     const length = Math.hypot(t(0), t(1), t(2)) || 1
@@ -138,6 +144,7 @@ const cornersOf = (part: Mesh, vertices?: ReadonlyArray<number>) => {
 }
 
 interface Geometry {
+  readonly gather?: ReturnType<typeof gatherColumns>
   readonly morph?: Morph
   readonly mesh: Mesh
   readonly rest: () => ReturnType<typeof restOf>
@@ -152,12 +159,14 @@ interface Geometry {
 interface Piece {
   readonly node?: number
   readonly local?: Geometry
+  readonly firstVertex: number
   readonly vertices: ReadonlyArray<number> | undefined
   readonly index: number
   readonly name?: string
   readonly material?: Material
   readonly baseColor: V.Vec
   readonly texture: number
+  readonly thicknessTransform?: M.Affine
   readonly pictured: number
   readonly normalMap: number
   readonly blend: boolean
@@ -177,17 +186,36 @@ interface Staged extends Geometry {
 interface Meshes {
   readonly get: (mesh: string | Shape) => Staged | undefined
   readonly keys: () => Iterable<string>
+  /** A point cloud's buffer, by the key its world names. */
+  readonly clouds?: Clouds.Buffers
 }
 
 type Calls = Array<WorldSettings["shaders"][number]>
 interface Frame {
   readonly graph: Pass.Graph
   readonly shaders: Calls
+  /** The frame's columns of floats: shader attributes, and the buffers of its point clouds. */
+  readonly attributes: Map<ReadonlyArray<number> | Float32Array, number>
   readonly palette: Array<number>
-  readonly place: (row: Instance, matrix: M.Affine, piece: Piece, casts: boolean, clear: boolean) => void
+  /**
+   * Draws a copy of a group that says what it reflects, placed by `matrix`: the rows it places
+   * meanwhile reflect that, unless a group inside it says otherwise.
+   */
+  readonly reflect?: (matrix: M.Affine, draw: () => void) => void
+  readonly place: (
+    row: Instance,
+    matrix: M.Affine,
+    piece: Piece,
+    casts: boolean,
+    clear: boolean,
+    surroundings: boolean,
+    bounce: boolean,
+    spriteDepth?: number,
+  ) => void
 }
 type Draw = (parent: M.Affine, paint: Groups.Modulation) => void
 interface Plan {
+  readonly readsParent: boolean
   readonly count: number
   readonly draw: Draw
 }
@@ -240,11 +268,21 @@ const bindShader = (
   frame: Frame,
   texture: number,
   here: string,
-  surface?: Pass.Plane,
+  target?: Pass.Plane | "post",
+  run?: {
+    readonly vertexCount: number
+    readonly instanceCount: number
+    readonly first: number
+    readonly gather: Geometry["gather"]
+    readonly finish: number
+  },
 ) => {
   const program = pictures.programs.get(call.name)
   const problem = (message: string) => invalid(here, "shader", call.name, call.name + ": " + message)
   if (!program) throw problem("No program is registered with this name")
+  if ((program.definition.post !== undefined) !== (target === "post")) {
+    throw problem("Apply post effects to the world and material shaders to surfaces")
+  }
   const params: Array<number> = []
   for (const [key, width] of program.definition.params) {
     const value = call.params[key]
@@ -255,20 +293,48 @@ const bindShader = (
     }
     params.push(vector[0] ?? 0, vector[1] ?? 0, vector[2] ?? 0, vector[3] ?? 0)
   }
-  const slots = frame.graph.bind(call, frame.shaders.length + 1, layer, here, surface)
-  const inputs = program.definition.inputs.map((key) => {
-    const slot = slots.get(key)
-    if (slot !== undefined) return slot
-    if (program.definition.roles[key]?.startsWith("pass")) throw problem("Missing camera pass for " + key)
-    const name = call.inputs[key]
-    if (!name) throw problem("Missing input " + key)
-    const role = mapRole(program.definition, key)
-    const index =
-      usedAs(pictures, name, role, here) ?? (role === "texture" ? pictures.textures : pictures.normalMaps).get(name)
-    if (index === undefined) throw problem("Unknown texture for " + key + ": " + name)
-    return index
-  })
-  return frame.shaders.push({ program: program.index, params, inputs, texture })
+  const slots = frame.graph.bind(call, frame.shaders.length + 1, layer, here, target)
+  const inputs = program.definition.inputs
+    .filter((key) => {
+      if (program.definition.roles[key] !== "mask") return true
+      const name = call.inputs[key]
+      if (!name) throw problem("Missing layer for " + key)
+      params.push(frame.graph.layer(name), 0, 0, 0)
+      return false
+    })
+    .map((key) => {
+      const slot = slots.get(key)
+      if (slot !== undefined) return slot
+      if (program.definition.roles[key]?.startsWith("pass")) throw problem("Missing camera pass for " + key)
+      const name = call.inputs[key]
+      if (!name) throw problem("Missing input " + key)
+      const role = mapRole(program.definition, key)
+      const index =
+        usedAs(pictures, name, role, here) ?? (role === "texture" ? pictures.textures : pictures.normalMaps).get(name)
+      if (index === undefined) throw problem("Unknown texture for " + key + ": " + name)
+      return index
+    })
+  const layout = program.definition.attributes ?? []
+  if (layout.length !== (call.attributes?.length ?? 0)) throw problem("The attribute layout changed")
+  const attributes: Array<number> = []
+  if (run && call.attributes?.length) {
+    checkColumns(call, here, run.instanceCount, run.vertexCount)
+    params.push(run.first, run.finish, 0, 0)
+    for (const [i, column] of call.attributes.entries()) {
+      const field = layout[i]
+      if (!field || field.name !== column.name || field.step !== column.step || field.size !== column.size) {
+        throw problem("Unexpected attribute " + column.name)
+      }
+      const values = column.step === "vertex" && run.gather ? run.gather(column) : column.values
+      let index = frame.attributes.get(values)
+      if (index === undefined) {
+        index = frame.attributes.size
+        frame.attributes.set(values, index)
+      }
+      attributes.push(index)
+    }
+  }
+  return frame.shaders.push({ program: program.index, params, inputs, texture, attributes })
 }
 
 const expanded = (piece: Piece, margin: number): Piece =>
@@ -298,12 +364,21 @@ const prepare = (
   frame: Frame,
   at: string,
   path: Pass.Path = Pass.root,
+  instanceCount = 1,
+  inherited?: Reflections,
+  local = false,
+  lit = false,
 ): Plan => {
   const { textures, normalMaps } = pictures
   const draws: Array<Draw> = []
+  let readsParent = false
   let count = 0
   for (const [place, thing] of things.entries()) {
     const here = `${at}[${place}]`
+    const lighting = localLighting(thing.reflections, local)
+    const bounce = localLighting(thing.ambient, lit)
+    // A group or a mesh that reflects what's round it, or is lit by it, sees it from its middle.
+    const sees = thing.reflections === "surroundings" || thing.ambient === "surroundings"
     if ("variants" in thing) {
       const templates = new Map<string, Plan>()
       const used = Groups.visibleVariants(thing.placements)
@@ -319,6 +394,10 @@ const prepare = (
               frame,
               `${here}.variants[${index}].things`,
               Pass.under(path, thing, variant.name),
+              thing.placements.length,
+              thing.reflections ?? inherited,
+              lighting,
+              bounce,
             ),
           )
         }
@@ -329,21 +408,52 @@ const prepare = (
         return result
       }
       let total = 0
-      for (const [name, copies] of used) total += selected(name).count * copies
+      for (const [name, copies] of used) {
+        const plan = selected(name)
+        total += plan.count * copies
+        if (!sees && plan.readsParent) readsParent = true
+      }
       if (total === 0) continue
       count += total
+      const { reflect } = frame
       draws.push((parent, paint) =>
-        Groups.visitGroup(thing, parent, paint, (matrix, tint, name) => selected(name).draw(matrix, tint)),
+        Groups.visitGroup(thing, parent, paint, (matrix, tint, name) =>
+          sees && selected(name).readsParent && reflect !== undefined
+            ? reflect(matrix, () => selected(name).draw(matrix, tint))
+            : selected(name).draw(matrix, tint),
+        ),
       )
       continue
     }
     if ("things" in thing) {
       const copies = Groups.visibleCopies(thing)
       if (copies === 0) continue
-      const nested = prepare(thing.things, meshes, pictures, frame, `${here}.things`, Pass.under(path, thing))
+      const nested = prepare(
+        thing.things,
+        meshes,
+        pictures,
+        frame,
+        `${here}.things`,
+        Pass.under(path, thing),
+        thing.placements?.length ?? instanceCount,
+        thing.reflections ?? inherited,
+        lighting,
+        bounce,
+      )
       if (nested.count === 0) continue
       count += nested.count * copies
-      draws.push((parent, paint) => Groups.visitGroup(thing, parent, paint, nested.draw))
+      if (!sees && nested.readsParent) readsParent = true
+      const { reflect } = frame
+      draws.push((parent, paint) =>
+        Groups.visitGroup(
+          thing,
+          parent,
+          paint,
+          sees && nested.readsParent && reflect !== undefined
+            ? (matrix, tint) => reflect(matrix, () => nested.draw(matrix, tint))
+            : nested.draw,
+        ),
+      )
       continue
     }
     const name = typeof thing.mesh === "string" ? thing.mesh : thing.mesh.kind
@@ -352,6 +462,32 @@ const prepare = (
       throw invalid(here, "mesh", name, `No mesh is named "${name}"; ${holding(meshes.keys(), "meshes")}`)
     }
     const { mesh } = staged
+    const shape = typeof thing.mesh === "string" ? undefined : thing.mesh
+    const sprite = shape?.kind === "sprite" ? shape : undefined
+    const ribbon = shape?.kind === "ribbon" ? Facing.ribbonSample(shape, frame.palette) : undefined
+    const points = shape?.kind === "points" ? shape : undefined
+    // An empty cloud draws nothing: a population can be empty for a while.
+    if (points?.count === 0) continue
+    const cloud = points && meshes.clouds?.get(points.data)
+    if (points && (cloud === undefined || cloud.data.length !== points.count * Clouds.pointFloats)) {
+      throw invalid(
+        here,
+        "mesh",
+        "points",
+        `The source holds no buffer of ${points.count} points named "${points.data}": draw clouds with h.points in a Space view`,
+      )
+    }
+    // The cloud's box, wide enough for its widest point facing any camera.
+    const reach = points ? (points.diameter * points.widest) / 2 : 0
+    const cloudCorners =
+      points &&
+      [0, 1, 2, 3, 4, 5, 6, 7].map((bits): V.Vec => [
+        bits & 1 ? points.high[0] + reach : points.low[0] - reach,
+        bits & 2 ? points.high[1] + reach : points.low[1] - reach,
+        bits & 4 ? points.high[2] + reach : points.low[2] - reach,
+      ])
+    const rowsPerCopy = points ? Math.ceil(points.count / Clouds.pointsPerRow) : 1
+    const facesCamera = !!sprite || !!ribbon || !!points
     const posed = thing.animation !== undefined || thing.nodes !== undefined ? pose(mesh, thing, here) : undefined
     if (posed !== undefined && Result.isFailure(posed)) throw posed.failure
     const transforms = posed?.success.nodes ?? staged.restPose
@@ -404,6 +540,7 @@ const prepare = (
     }
     // Each of its surfaces drawn as a thing of its own, where its own box is, the thing's material
     // over the surface's, and its material for the surface's name over both.
+    let capture = false
     const surfaces = staged.pieces.flatMap((original) => {
       const node = original.node === undefined ? undefined : transforms?.[original.node]
       if (node?.visible === false) return []
@@ -415,7 +552,7 @@ const prepare = (
       if (geometry !== undefined && last?.geometry !== geometry) last = warp(geometry, node)
       const { base, warped } = geometry === undefined || last === undefined ? (common ??= warp(staged)) : last
       const piece = warped === undefined ? original : { ...original, corners: cornersOf(warped, original.vertices) }
-      const { override, call, layer } = bindingOf(thing, piece.name)
+      const { override, call, layer } = bindingOf(thing, piece.name, inherited, here)
       const painted = override?.color ?? thing.color
       const color = painted === undefined ? piece.baseColor : M.linear(painted)
       const chosenTexture = override?.texture ?? thing.texture
@@ -468,25 +605,53 @@ const prepare = (
       }
       const outer = materialOver(override, thing.material)
       const material = materialOver(outer, piece.material)
-      const mode = 2 * frame.graph.layer(layer) + (material?.unlit === true ? 1 : 0)
-      const binding = call
-        ? Pass.forReader(call, thing, mesh, path, here, (surface) =>
-            bindShader(call, layer, pictures, frame, texture ?? piece.texture, here, surface),
-          )
-        : 0
-      const bounded = expanded(piece, call?.maxDisplacement ?? 0)
+      const source = material?.unlit ? "sky" : reflectionSource(thing.reflections, override?.reflections, lighting)
+      const surroundings = source !== "sky"
+      // Where its light from all round comes from, by the same rule: an unlit surface takes none.
+      const lights = material?.unlit ? "sky" : reflectionSource(thing.ambient, override?.ambient, bounce)
+      const around = lights !== "sky"
+      if (source === "mesh" || lights === "mesh") capture = true
+      if (source === "group" || lights === "group") readsParent = true
+      const mode =
+        4 * frame.graph.layer(layer) + (Shadows.receives(thing.shadow) ? 0 : 2) + (material?.unlit === true ? 1 : 0)
+      if (points && call?.attributes?.some((column) => column.step === "vertex")) {
+        throw invalid(
+          here,
+          "shader",
+          call.name,
+          `${call.name}: a point cloud has no vertices of its own to give vertex attributes to. Give each point its color, size or opacity in h.points.geometry, or use instance attributes`,
+        )
+      }
+      const corners = ribbon?.corners ?? cloudCorners
+      const bounded = expanded(corners ? { ...piece, corners } : piece, call?.maxDisplacement ?? 0)
+      // Blended shaders choose alpha per fragment. Keep them out of solid depth
+      // and the shadow maps unless the author explicitly enables casting.
+      const blends = call && pictures.programs.get(call.name)?.definition.composite?.alpha === "blend"
       const matte = material?.matte === true
-      // The surface's pictures are read for what the thing doesn't say itself, times the surface's
-      // own numbers, 1 unsaid; a matte thing reads no roughness or metalness.
-      const unsaid = (read: number, said: unknown) => (said === undefined ? read : 0)
+      const { shiny, roughness, metalness, transmission, ior, thickness, metallicMap, roughnessMap } = finishOf(
+        outer,
+        material,
+        { roughness: (piece.pictured & Finish.roughness) !== 0, metalness: (piece.pictured & Finish.metalness) !== 0 },
+        !!call,
+      )
       const reads =
         piece.pictured &
-        (matte ? Finish.coat | Finish.coatRoughness : ~0) &
-        (unsaid(Finish.roughness, outer?.roughness) |
-          unsaid(Finish.metalness, outer?.metalness) |
-          unsaid(Finish.coat, outer?.coat?.strength) |
-          unsaid(Finish.coatRoughness, outer?.coat?.roughness))
-      const finished = reads & (Finish.roughness | Finish.metalness)
+        ((roughnessMap ? Finish.roughness : 0) |
+          (metallicMap ? Finish.metalness : 0) |
+          (outer?.coat?.strength === undefined ? Finish.coat : 0) |
+          (outer?.coat?.roughness === undefined ? Finish.coatRoughness : 0))
+      const binding = call
+        ? Pass.forReader(call, thing, mesh, path, here, (surface) =>
+            bindShader(call, layer, pictures, frame, texture ?? piece.texture, here, surface, {
+              vertexCount: mesh.positions.length / 3,
+              instanceCount,
+              first: piece.firstVertex,
+              gather: geometry?.gather,
+              finish: reads,
+            }),
+          )
+        : 0
+      const baked = outer?.thickness === undefined ? piece.thicknessTransform : undefined
       // The thing's normal map over the surface's own, tilting its normals as much as its
       // material says: the surface's depth was its own map's, so the thing's map takes only what
       // the thing says. Nothing tilts an unlit thing, which no light shades. Past a thousand the
@@ -495,6 +660,9 @@ const prepare = (
       const relief = normalMap ?? piece.normalMap
       const depth = normalMap === undefined ? material?.normalScale : outer?.normalScale
       const tilt = relief < 0 || material?.unlit === true ? 0 : Math.max(-1000, Math.min(1000, depth ?? 1))
+      // Unskinned sprite rows address a vec4 in the palette, four per matrix.
+      // Allocate the next matrix only as needed. Other templates can interleave.
+      let travelSlot = 0
       return (placement: M.Affine, basis: ReturnType<typeof M.normalsOf>, paint: Groups.Modulation) => {
         const shader = typeof binding === "number" ? binding : binding()
         const matrix = transform === undefined ? placement : M.compose(placement, transform)
@@ -502,72 +670,146 @@ const prepare = (
         const m = (index: number) => matrix[index] ?? 0
         const n = (index: number) => normal[index] ?? 0
         const opacity = (material?.opacity ?? 1) * paint.opacity
-        const clear = opacity < 1 || piece.blend
-        const shiny =
-          !matte &&
-          (finished !== 0 ||
-            paint.opacity < 1 ||
-            (material !== undefined && (material.roughness !== undefined || material.metalness !== undefined || clear)))
-        const roughness = !shiny
-          ? 1
-          : reads & Finish.roughness
-            ? (material?.roughness ?? 1)
-            : (material?.roughness ?? 0.5)
-        const metalness = !shiny
-          ? 0
-          : reads & Finish.metalness
-            ? (material?.metalness ?? 1)
-            : (material?.metalness ?? 0)
-        const casts = thing.shadow ?? opacity >= 0.5
+        const clear =
+          opacity < 1 ||
+          piece.blend ||
+          !!blends ||
+          transmission > 0 ||
+          !!ribbon?.faded ||
+          !!points?.faded ||
+          (facesCamera && texture !== undefined)
+        // Positive values carry a dielectric index. A transmitting row points into the
+        // same per-sample palette as skinning and deformation, beyond the matte sentinel.
+        let optics = shiny ? ior : matte && shader !== 0 ? -1 : 0
+        if (transmission > 0 && (opacity > 0 || shader !== 0)) {
+          optics = -2 - frame.palette.length / 16
+          // The cofactor rows are |det| times the inverse transpose. Convert distances
+          // along the actual refracted direction, including unequal scales and shear.
+          const opticalPlacement = baked ? M.compose(matrix, baked) : matrix
+          const axes = baked ? M.normalsOf(opticalPlacement).normal : normal
+          const a = (i: number) => axes[i] ?? 0
+          const det = Math.abs(
+            (opticalPlacement[0] ?? 0) * a(0) + (opticalPlacement[1] ?? 0) * a(1) + (opticalPlacement[2] ?? 0) * a(2),
+          )
+          frame.palette.push(
+            a(0),
+            a(1),
+            a(2),
+            0,
+            a(3),
+            a(4),
+            a(5),
+            0,
+            a(6),
+            a(7),
+            a(8),
+            0,
+            transmission,
+            ior,
+            thickness * det,
+            0,
+          )
+        }
+        let sample = ribbon?.base ?? base
+        if (sprite && paint.travel) {
+          if (travelSlot % 4 === 0) {
+            travelSlot = frame.palette.length / 4
+            frame.palette.push(0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0)
+          }
+          sample = travelSlot++
+          frame.palette[sample * 4] = paint.travel[0]
+          frame.palette[sample * 4 + 1] = paint.travel[1]
+          frame.palette[sample * 4 + 2] = paint.travel[2]
+        }
+        const casts =
+          !facesCamera && (Shadows.casting(thing.shadow) ?? (!blends && transmission === 0 && opacity >= 0.5))
+        const row: Instance = {
+          mesh: piece.index,
+          points: -1,
+          shader,
+          texture: texture ?? piece.texture,
+          flags:
+            (casts ? InstanceFlags.castsShadow : 0) |
+            (mirrored && !ribbon && !points ? InstanceFlags.mirrored : 0) |
+            (clear ? InstanceFlags.clear : 0) |
+            // Both sides as its material says, or else as its mesh does.
+            ((material?.doubleSided ?? mesh.doubleSided === true) ? InstanceFlags.doubleSided : 0),
+          normalMap: tilt === 0 ? -1 : relief,
+          modelX: [m(0), m(1), m(2), m(3)],
+          modelY: [m(4), m(5), m(6), m(7)],
+          modelZ: [m(8), m(9), m(10), m(11)],
+          normalX: [n(0), n(1), n(2)],
+          coat: material?.coat === undefined ? 0 : (material.coat.strength ?? 1),
+          normalY: [n(3), n(4), n(5)],
+          coatRoughness: material?.coat?.roughness ?? 0.03,
+          normalZ: [n(6), n(7), n(8)],
+          // Program calls share the finish flags. Reuse that lane for the source row
+          // so shadow and camera sorting cannot detach a copy from its attributes.
+          finish: call?.attributes?.length ? paint.row : reads,
+          color: Groups.tinted(color, paint.tint),
+          opacity,
+          roughness,
+          metalness,
+          // A surface that glows in a color of its own glows in it at 1 unless something says.
+          emission: material?.emission ?? (piece.glows ? 1 : 0),
+          toon: material?.toon ?? 0,
+          skin: sample,
+          relief: tilt,
+          optics,
+          unlit: mode,
+        }
+        if (cloud !== undefined && points !== undefined) {
+          // Each row draws the next run of points, from the cloud's column of this frame. Its
+          // normal's first row carries the diameter: a card facing the camera needs no normal.
+          let column = frame.attributes.get(cloud.data)
+          if (column === undefined) {
+            column = frame.attributes.size
+            frame.attributes.set(cloud.data, column)
+          }
+          for (let first = 0; first < points.count; first += Clouds.pointsPerRow) {
+            frame.place(
+              { ...row, points: column, skin: first, normalX: [points.diameter, 0, 0] },
+              matrix,
+              bounded,
+              false,
+              clear,
+              surroundings,
+              around,
+            )
+          }
+          return
+        }
         frame.place(
-          {
-            mesh: piece.index,
-            shader,
-            texture: texture ?? piece.texture,
-            flags:
-              (casts ? InstanceFlags.castsShadow : 0) |
-              (mirrored ? InstanceFlags.mirrored : 0) |
-              (clear ? InstanceFlags.clear : 0) |
-              // Both sides as its material says, or else as its mesh does.
-              ((material?.doubleSided ?? mesh.doubleSided === true) ? InstanceFlags.doubleSided : 0),
-            normalMap: tilt === 0 ? -1 : relief,
-            modelX: [m(0), m(1), m(2), m(3)],
-            modelY: [m(4), m(5), m(6), m(7)],
-            modelZ: [m(8), m(9), m(10), m(11)],
-            normalX: [n(0), n(1), n(2)],
-            coat: material?.coat === undefined ? 0 : (material.coat.strength ?? 1),
-            normalY: [n(3), n(4), n(5)],
-            coatRoughness: material?.coat?.roughness ?? 0.03,
-            normalZ: [n(6), n(7), n(8)],
-            finish: reads,
-            color: Groups.tinted(color, paint.tint),
-            opacity,
-            roughness,
-            metalness,
-            // A surface that glows in a color of its own glows in it at 1 unless something says.
-            emission: material?.emission ?? (piece.glows ? 1 : 0),
-            toon: material?.toon ?? 0,
-            skin: base,
-            relief: tilt,
-            shiny: shiny ? 1 : matte && shader !== 0 ? -1 : 0,
-            unlit: mode,
-          },
+          row,
           matrix,
           bounded,
           casts,
           clear,
+          surroundings,
+          around,
+          sprite ? Math.abs(m(10)) * (call?.maxDisplacement ?? 0) : undefined,
         )
       }
     })
-    count += surfaces.length
+    count += surfaces.length * rowsPerCopy
     draws.push((parent, paint) => {
-      const matrix = M.placeIn(parent, thing)
+      const world = M.placeIn(parent, thing)
+      const matrix = sprite
+        ? Facing.spriteMatrix(sprite, world, paint.roll + ("roll" in thing ? (thing.roll ?? 0) : 0))
+        : world
       const basis = M.normalsOf(matrix)
-      for (const surface of surfaces) surface(matrix, basis, paint)
+      if (capture && frame.reflect && surfaces.length > 0) {
+        frame.reflect(matrix, () => {
+          for (const surface of surfaces) surface(matrix, basis, paint)
+        })
+      } else {
+        for (const surface of surfaces) surface(matrix, basis, paint)
+      }
     })
   }
   return {
     count,
+    readsParent,
     draw: (parent, paint) => {
       for (const draw of draws) draw(parent, paint)
     },
@@ -595,6 +837,31 @@ const basis = (forward: V.Vec) => {
   return { right, up: V.cross(right, forward) }
 }
 
+// +X, -X, +Y, -Y, +Z, -Z, in the order lamp_face selects in the shader.
+const pointFaces: ReadonlyArray<V.Vec> = [
+  [1, 0, 0],
+  [-1, 0, 0],
+  [0, 1, 0],
+  [0, -1, 0],
+  [0, 0, 1],
+  [0, 0, -1],
+]
+
+const lampView = (position: V.Vec, direction: V.Vec, scale: number, near: number, far: number) => {
+  const { right, up } = basis(direction)
+  return columns(
+    multiply(
+      [
+        [scale, 0, 0, 0],
+        [0, scale, 0, 0],
+        [0, 0, far / (far - near), (-far * near) / (far - near)],
+        [0, 0, 1, 0],
+      ],
+      looking(position, right, up, direction),
+    ),
+  )
+}
+
 // Space requests wgpu's default 256 MiB per vertex buffer. The native batches
 // omit the instance header, and split rows between opaque and clear buffers.
 const bufferRows = Math.floor(
@@ -607,6 +874,7 @@ const checkRows = (count: number, buffers: number) => {
 }
 
 interface Surfaces {
+  readonly layers: ReadonlyMap<string, number>
   readonly rows: Float32Array
   readonly place: (changes: Float64Array) => Float32Array
 }
@@ -622,6 +890,12 @@ const surfacesOf = (things: Instances["base"], meshes: Meshes, pictures: Picture
     for (const part of parts) {
       if (part.target !== undefined) return false
       if ("mesh" in part) {
+        if (
+          typeof part.mesh !== "string" &&
+          (part.mesh.kind === "sprite" || part.mesh.kind === "ribbon" || part.mesh.kind === "points")
+        ) {
+          return false
+        }
         const staged = meshes.get(part.mesh)
         if (part.material?.shader || Object.values(part.materials ?? {}).some((value) => value.shader)) return false
         if (part.deformation !== undefined || staged === undefined || staged.mesh.scene !== undefined) {
@@ -646,13 +920,14 @@ const surfacesOf = (things: Instances["base"], meshes: Meshes, pictures: Picture
     if (clear) translucent = true
     writeInstance(rows, written++, row)
   }
-  prepare(things, meshes, pictures, { palette: [], place, shaders: [], graph: new Pass.Graph() }, "things").draw(
+  const graph = new Pass.Graph()
+  prepare(things, meshes, pictures, { palette: [], place, shaders: [], graph, attributes: new Map() }, "things").draw(
     M.identity,
     Groups.unchanged,
   )
   if (translucent) return null
   checkRows(count, 1)
-  return { rows, place: retain(new Float64Array(nodes), rows) }
+  return { rows, layers: graph.layers, place: retain(new Float64Array(nodes), rows) }
 }
 
 // Preorder index and a 3 by 4 local matrix per change, as read in placement.rs.
@@ -721,14 +996,15 @@ const frameOf = (
   meshes: Meshes,
   pictures: Pictures,
   prefix: string,
-  reuse: (world: World<string, string>, used: Pictures) => Float32Array | undefined,
+  reuse: (world: World<string, string>, used: Pictures, graph: Pass.Graph) => Float32Array | undefined,
 ) => {
   const models = (key: string) => meshes.get(key)?.mesh
   const selected = cameraFor(world.camera, models, prefix)
   if (Result.isFailure(selected)) throw selected.failure
   const camera = selected.success
   const view = M.viewOf(camera, width / height)
-  const retained = view.perspective ? reuse(world, pictures) : undefined
+  const graph = new Pass.Graph()
+  const retained = view.perspective ? reuse(world, pictures, graph) : undefined
   const { eye, right, up, forward } = view
   const light = world.light || undefined
   // A panorama sky lights the world alone, unless the world has a light: then a sun too.
@@ -738,6 +1014,8 @@ const frameOf = (
   const toward = V.unit(light?.direction ?? [-1, 2, 1.5])
   const sky = light?.sky ?? "#FFFFFF"
   // The sun's shadow map covers what casts shadows, square, and as deep as everything is from the light.
+  const sunlight = Shadows.settings(light?.shadow, "sun")
+  const sunShadow = sunlight?.intensity === 0 ? undefined : sunlight
   let shadow: WorldSettings["shadow"] = null
   const across = V.unit(V.cross(Math.abs(toward[1]) < 0.99 ? [0, 1, 0] : [1, 0, 0], toward))
   const upward = V.cross(toward, across)
@@ -750,42 +1028,106 @@ const frameOf = (
     -Infinity,
   ]
   let [near, far] = [Infinity, -Infinity]
-  const graph = new Pass.Graph()
   const shaders: Calls = []
   const palette: Array<number> = []
   const transparent: Array<{ readonly index: number; readonly depth: number; readonly center: V.Vec }> = []
   let written = 0
+  const origin: ReadonlyArray<V.Vec> = [[0, 0, 0]]
   let casters = 0
   // Stream opaque surfaces into the native buffer. Only translucent rows need
   // sorting. Accumulate the camera and shadow bounds without retaining eight
   // transformed corners and a JS instance object for every copy.
-  const place: Frame["place"] = (row, matrix, piece, casts, clear) => {
+  // The groups that reflect what's round them, in the order they're drawn: each hides its own
+  // rows, and those of the groups inside it, from what it sees, from the middle of their box. A
+  // group that says it reflects the sky, inside one, is still part of it, hidden from what it sees.
+  const captures: Array<{
+    readonly origin: V.Vec
+    last: number
+    reflects: boolean
+    bounce: boolean
+    readonly low: [number, number, number]
+    readonly high: [number, number, number]
+  }> = []
+  const reflecting: Array<number> = []
+  const reflect: Frame["reflect"] = (matrix, draw) => {
+    const index = captures.length
+    const capture = {
+      origin: M.point(matrix, [0, 0, 0]),
+      last: index,
+      reflects: false,
+      bounce: false,
+      low: [Infinity, Infinity, Infinity] as [number, number, number],
+      high: [-Infinity, -Infinity, -Infinity] as [number, number, number],
+    }
+    captures.push(capture)
+    reflecting.push(index)
+    draw()
+    reflecting.pop()
+    capture.last = captures.length - 1
+    const outer = captures[reflecting.at(-1) ?? -1]
+    if (outer !== undefined) {
+      for (const axis of [0, 1, 2] as const) {
+        outer.low[axis] = Math.min(outer.low[axis], capture.low[axis])
+        outer.high[axis] = Math.max(outer.high[axis], capture.high[axis])
+      }
+    }
+  }
+  const place: Frame["place"] = (placed, matrix, piece, casts, clear, surroundings, bounce, spriteDepth) => {
+    let row = placed
+    const within = reflecting.at(-1)
+    const capture = captures[within ?? -1]
+    if (within !== undefined && capture !== undefined) {
+      // Its toon bands, under 16; 16 times one more than the group it's part of, which leaves
+      // it out of what it sees; 512 when it reflects the sky all the same; and 1024 when it's lit
+      // by what the group sees, as scene.wgsl reads them.
+      const sky = surroundings ? 0 : 512
+      row = { ...placed, toon: placed.toon + 16 * (within + 1) + sky + (bounce ? 1024 : 0) }
+      capture.reflects ||= surroundings
+      capture.bounce ||= bounce
+      for (const local of piece.corners) {
+        const corner = M.point(matrix, local)
+        for (const axis of [0, 1, 2] as const) {
+          capture.low[axis] = Math.min(capture.low[axis], corner[axis])
+          capture.high[axis] = Math.max(capture.high[axis], corner[axis])
+        }
+      }
+    }
     if (casts) casters++
     let cx = 0,
       cy = 0,
       cz = 0
-    if (!view.perspective || fit.length > 0 || light?.shadow !== undefined || clear) {
-      for (const local of piece.corners) {
+    if (!view.perspective || fit.length > 0 || sunShadow !== undefined || clear) {
+      // A sprite lies in each view's own image plane. Only local Z displacement
+      // can change its depth. Its unrotated corners would clip a narrow sprite
+      // seen from the side and overestimate the depth of a wide one.
+      const corners = spriteDepth === undefined ? piece.corners : origin
+      const radius = spriteDepth ?? 0
+      for (const local of corners) {
         const corner = M.point(matrix, local)
         if (clear) {
-          cx += corner[0] / 8
-          cy += corner[1] / 8
-          cz += corner[2] / 8
+          cx += corner[0] / corners.length
+          cy += corner[1] / corners.length
+          cz += corner[2] / corners.length
         }
         if (!view.perspective) {
           const z = V.dot(V.subtract(corner, eye), forward)
-          near = Math.min(near, z)
-          far = Math.max(far, z)
+          near = Math.min(near, z - radius)
+          far = Math.max(far, z + radius)
         }
         for (const pass of fit) {
           const distance = V.dot(V.subtract(corner, pass.view.eye), pass.view.forward)
-          pass.near = Math.min(pass.near, distance)
-          pass.far = Math.max(pass.far, distance)
+          pass.near = Math.min(pass.near, distance - radius)
+          pass.far = Math.max(pass.far, distance + radius)
         }
-        if (light?.shadow === undefined) continue
+        if (sunShadow === undefined) continue
         const d = -V.dot(corner, toward)
-        nearest = Math.min(nearest, d)
-        farthest = Math.max(farthest, d)
+        // The light can see the whole card edge-on. Bound all camera orientations.
+        const reach =
+          spriteDepth === undefined
+            ? 0
+            : Math.hypot(...V.subtract(M.point(matrix, piece.corners[0] ?? [0, 0, 0]), corner))
+        nearest = Math.min(nearest, d - reach)
+        farthest = Math.max(farthest, d + reach)
         if (!casts) continue
         const [u, v] = [V.dot(corner, across), V.dot(corner, upward)]
         left = Math.min(left, u)
@@ -800,10 +1142,12 @@ const frameOf = (
       transparent.push({ index, center: [cx, cy, cz], depth: V.dot(V.subtract([cx, cy, cz], eye), forward) })
     } else writeInstance(rows, written++, row)
   }
-  const plan =
-    retained === undefined
-      ? prepare(world.things, meshes, pictures, { palette, place, shaders, graph }, `${prefix}things`)
-      : undefined
+  const attributes: Frame["attributes"] = new Map()
+  const frame = { palette, place, shaders, graph, attributes, reflect }
+  const plan = retained === undefined ? prepare(world.things, meshes, pictures, frame, `${prefix}things`) : undefined
+  world.post?.forEach((call, index) => {
+    bindShader(call, undefined, pictures, frame, -1, `${prefix}post[${index}]`, "post")
+  })
   const ordered = graph.order()
   if (Result.isFailure(ordered)) throw ordered.failure
   const cameras = ordered.success.map((node) => {
@@ -833,13 +1177,13 @@ const frameOf = (
     written += transparent.length
   }
 
-  if (light?.shadow !== undefined) {
-    const softness = light.shadow.softness ?? 0.05
+  if (sunShadow !== undefined) {
+    const softness = sunShadow.softness ?? 0.05
     if (Number.isFinite(left)) {
       const extent = Math.max(rightmost - left, top - bottom, 1e-6)
       const full = extent + 2 * (extent * 0.02 + softness)
       const [cu, cv] = [(left + rightmost) / 2, (bottom + top) / 2]
-      const size = Math.min(4096, Math.max(1024, 2 * Math.max(width, height)))
+      const size = sunShadow.resolution ?? Math.min(4096, Math.max(1024, 2 * Math.max(width, height)))
       const texel = full / size
       const margin = 0.01 * (farthest - nearest) + 1e-3
       const depth = farthest - nearest + 2 * margin
@@ -852,18 +1196,34 @@ const frameOf = (
           [0, 0, 0, 1],
         ]),
         texel,
-        radius: Math.max(1, softness / texel),
+        intensity: sunShadow.intensity,
+        bias: sunShadow.bias,
+        normalBias: sunShadow.normalBias ?? texel * 1.5,
+        radius: softness / texel,
         size,
         depth,
       }
     }
   }
-  // Lamps: a spot's shadow map looks from it along its cone, a square as wide as the cone.
+  // Each shadowed lamp supplies one or six views. The renderer packs them at the requested resolution.
   const lights = (world.lights ?? []).map((lamp): WorldSettings["lights"][number] => {
+    const options = Shadows.settings(lamp.shadow, lamp.kind)
+    const map =
+      options && options.intensity > 0
+        ? {
+            size: options.resolution ?? 2048,
+            intensity: options.intensity,
+            bias: options.bias,
+            normalBias: options.normalBias ?? null,
+            softness: options.softness ?? null,
+          }
+        : undefined
     const [red, green, blue] = M.linear(lamp.color)
     const intensity = lamp.intensity ?? 1
     const color: V.Vec = [red * intensity, green * intensity, blue * intensity]
     if (lamp.kind === "point") {
+      // Scale down with small lamps, but keep nearby casters even at long ranges.
+      const near = Math.min(0.05, lamp.range / 4096)
       return {
         spot: false,
         directional: false,
@@ -874,29 +1234,17 @@ const frameOf = (
         range: lamp.range,
         cosOuter: -1,
         cosInner: -1,
-        shadow: null,
+        // Leave a border around each 90° face for the shadow filter at the seams.
+        shadow: map
+          ? { ...map, views: pointFaces.map((face) => lampView(lamp.position, face, 0.99, near, lamp.range)) }
+          : null,
+        scatter: lamp.scatter ?? 1,
       }
     }
     const direction = V.unit(V.subtract(lamp.target ?? [0, 0, 0], lamp.position))
     const half = (lamp.angle * Math.PI) / 360
     const softness = lamp.softness ?? 0.2
-    let matrix: ReadonlyArray<number> | null = null
-    if (lamp.shadow === true) {
-      const { right: r, up: u } = basis(direction)
-      const scale = 1 / Math.tan(Math.min(half * 1.05, Math.PI / 2 - 0.01))
-      const [n, f] = [0.05, lamp.range]
-      matrix = columns(
-        multiply(
-          [
-            [scale, 0, 0, 0],
-            [0, scale, 0, 0],
-            [0, 0, f / (f - n), (-f * n) / (f - n)],
-            [0, 0, 1, 0],
-          ],
-          looking(lamp.position, r, u, direction),
-        ),
-      )
-    }
+    const scale = 1 / Math.tan(Math.min(half * 1.05, Math.PI / 2 - 0.01))
     return {
       spot: true,
       directional: false,
@@ -907,7 +1255,10 @@ const frameOf = (
       range: lamp.range,
       cosOuter: Math.cos(half),
       cosInner: Math.cos(half * (1 - softness)),
-      shadow: matrix,
+      shadow: map
+        ? { ...map, views: [lampView(lamp.position, direction, scale, Math.min(0.05, lamp.range / 2), lamp.range)] }
+        : null,
+      scatter: lamp.scatter ?? 1,
     }
   })
   if (world.importedLights?.length) {
@@ -927,6 +1278,7 @@ const frameOf = (
         cosOuter: lamp.kind === "spot" ? Math.cos((lamp.outer * Math.PI) / 180) : -1,
         cosInner: lamp.kind === "spot" ? Math.cos((lamp.inner * Math.PI) / 180) : -1,
         shadow: null,
+        scatter: 1,
       })
     }
   }
@@ -978,15 +1330,13 @@ const frameOf = (
     shaders,
     antialias: world.antialias ?? true,
     ...mainLens,
+    // Secondary views share the same posed bounds, including deformation and per-surface offsets.
+    clearCenters:
+      (cameras.length > 0 || captures.length > 0) && transparent.length > 1
+        ? transparent.map(({ center }) => center)
+        : [],
     passes: cameras.map(({ node, camera, view, near, far }) => {
       const { pass, outputs } = node
-      const clearOrder = transparent
-        .map(({ center }, i) => ({
-          index: written - transparent.length + i,
-          depth: V.dot(V.subtract(center, view.eye), view.forward),
-        }))
-        .sort((a, b) => b.depth - a.depth)
-        .map((item) => item.index)
       return {
         ...lens(camera, view, width, height, near, far),
         name: pass.name,
@@ -995,7 +1345,6 @@ const frameOf = (
         exclude: pass.exclude.map((name) => graph.layer(name)),
         readers: graph.omitted(node),
         outputs: Array.from(outputs.values()),
-        clearOrder,
       }
     }),
     light: {
@@ -1005,6 +1354,7 @@ const frameOf = (
       sun: sunless ? [0, 0, 0] : M.linear(light?.color ?? "#FFFFFF"),
       sky: M.linear(sky),
       ground: M.linear(light?.ground ?? sky),
+      scatter: light?.scatter ?? 1,
     },
     shadow,
     lights,
@@ -1029,6 +1379,8 @@ const frameOf = (
             far: world.fog.far,
             base: world.fog.height?.base ?? 0,
             falloff: world.fog.height?.falloff ?? 0,
+            scatter: world.fog.scatter === undefined ? 0 : (world.fog.scatter.strength ?? 1),
+            forward: world.fog.scatter?.forward ?? 0.2,
           },
     occlusion:
       world.occlusion === undefined
@@ -1061,6 +1413,23 @@ const frameOf = (
             normal: world.outline.normal ?? 0.4,
           },
     rays,
+    captures: captures.map(({ origin, last, low, high, reflects, bounce }, index) => ({
+      center: low[0] <= high[0] ? [(low[0] + high[0]) / 2, (low[1] + high[1]) / 2, (low[2] + high[2]) / 2] : origin,
+      // Reversed depth has no finite far plane. Keep the near clip relative to the
+      // visible group so a miniature sees the same surroundings as a full-size model.
+      near:
+        low[0] <= high[0]
+          ? Math.max(1e-12, 1e-5 * Math.max(high[0] - low[0], high[1] - low[1], high[2] - low[2]))
+          : 1e-12,
+      hides: [index, last],
+      reflects,
+      bounce,
+    })),
+    // A face of each capture a square power of two: about half the picture's height on a side
+    // for sharp reflections; for light alone, as many texels as its patches read.
+    captureSize: captures.some(({ reflects }) => reflects)
+      ? 2 ** Math.min(9, Math.max(6, Math.round(Math.log2(height / 2))))
+      : 128,
     tone: world.tone === undefined ? 0 : world.tone === "agx" ? 1 : 2,
     exposure: world.exposure ?? 0,
   }
@@ -1068,6 +1437,13 @@ const frameOf = (
     json: JSON.stringify(settings),
     rows: retained ?? rows.subarray(0, written * INSTANCE_FLOATS),
     palette: Float32Array.from(palette),
+    ...(attributes.size
+      ? {
+          attributes: Array.from(attributes.keys(), (values) =>
+            Clouds.isFloats(values) ? values : Float32Array.from(values),
+          ),
+        }
+      : {}),
   }
 }
 
@@ -1075,6 +1451,38 @@ const frameOf = (
 export interface StoredTexture {
   readonly texture: Texture
   readonly pixelated: boolean
+}
+
+// Pack two independently sized maps once at staging.
+// At a different resolution sample texel centers with the same linear repeat as the GPU.
+const coatTexture = (strength: Texture, roughness: Texture): Texture => {
+  const { width, height } = packedGrid(strength, roughness)
+  const rgba = new Uint8Array(width * height * 4)
+  const write = (map: Texture, channel: number) => {
+    if (map.width === width && map.height === height) {
+      for (let i = channel; i < rgba.length; i += 4) rgba[i] = map.rgba[i] ?? 0
+      return
+    }
+    const read = (x: number, y: number) =>
+      map.rgba[4 * (((y + map.height) % map.height) * map.width + ((x + map.width) % map.width)) + channel] ?? 0
+    for (let y = 0; y < height; y++) {
+      const v = ((y + 0.5) * map.height) / height - 0.5
+      const top = Math.floor(v)
+      const dy = v - top
+      for (let x = 0; x < width; x++) {
+        const u = ((x + 0.5) * map.width) / width - 0.5
+        const left = Math.floor(u)
+        const dx = u - left
+        const a = read(left, top) * (1 - dx) + read(left + 1, top) * dx
+        const b = read(left, top + 1) * (1 - dx) + read(left + 1, top + 1) * dx
+        rgba[4 * (y * width + x) + channel] = Math.round(a * (1 - dy) + b * dy)
+      }
+    }
+  }
+  write(strength, 0)
+  write(roughness, 1)
+  for (let i = 3; i < rgba.length; i += 4) rgba[i] = 255
+  return { width, height, rgba }
 }
 
 /**
@@ -1095,6 +1503,7 @@ export const stage = Effect.fnUntraced(function* (
   roles: Readonly<Record<string, "texture" | "normalMap">> = {},
   fields: ReadonlyArray<Registered> = [],
   shaders: ReadonlyMap<string, Definition> = new Map(),
+  clouds?: WeakMap<object, Clouds.Buffers>,
 ) {
   const failed = failedSource(source)
   const staging = yield* gpu.stage.pipe(Effect.mapError(failed))
@@ -1112,6 +1521,22 @@ export const stage = Effect.fnUntraced(function* (
   const pictures = new Map<string, number>()
   const reliefs = new Map<string, number>()
   const allRound = new Map<string, number>()
+  // The coat's strength and roughness occupy separate channels of one GPU texture. Keep
+  // the original when the material supplies either map alone or shares an image for both.
+  const coats = new Map<Uint8Array, Map<Uint8Array, number>>()
+  const uploadCoat = Effect.fnUntraced(function* (strength: Uint8Array | undefined, roughness: Uint8Array | undefined) {
+    if (strength === undefined || roughness === undefined || strength === roughness) {
+      return yield* upload(strength ?? roughness, "data")
+    }
+    const known = coats.get(strength)?.get(roughness)
+    if (known !== undefined) return known
+    const red = held.get(strength)
+    const green = held.get(roughness)
+    if (red === undefined || green === undefined) return -1
+    const index = yield* add(coatTexture(red, green), false)
+    coats.set(strength, (coats.get(strength) ?? new Map<Uint8Array, number>()).set(roughness, index))
+    return index
+  })
   // Each picture a surface holds once, however many surfaces read it, as colors or as numbers.
   const uploaded = { color: new Map<Uint8Array, number>(), data: new Map<Uint8Array, number>() }
   const upload = Effect.fnUntraced(function* (bytes: Uint8Array | undefined, holds: "color" | "data") {
@@ -1121,7 +1546,43 @@ export const stage = Effect.fnUntraced(function* (
     uploaded[holds].set(bytes, index)
     return index
   })
-  const uploadMesh = Effect.fnUntraced(function* (name: string, mesh: Mesh) {
+  // A surface's roughness and metalness maps, read from one picture, its green and its blue: the
+  // picture they share, as a glTF material's metallic-roughness texture is, or the one it has, or,
+  // when they're two, one made of the roughness map's green and the metalness map's blue.
+  const paired = new Map<Uint8Array, Map<Uint8Array, number>>()
+  const uploadFinish = Effect.fnUntraced(function* (
+    roughness: Uint8Array | undefined,
+    metalness: Uint8Array | undefined,
+  ) {
+    if (roughness === undefined || metalness === undefined || roughness === metalness) {
+      return yield* upload(roughness ?? metalness, "data")
+    }
+    const [green, blue] = [held.get(roughness), held.get(metalness)]
+    if (green === undefined || blue === undefined) return -1
+    const known = paired.get(roughness)?.get(metalness)
+    if (known !== undefined) return known
+    const { width, height } = packedGrid(green, blue)
+    // The channel of a picture at this one's pixel, the nearest of its own.
+    const read = (picture: Texture, x: number, y: number, channel: number) => {
+      const column = Math.min(picture.width - 1, Math.floor(((x + 0.5) * picture.width) / width))
+      const row = Math.min(picture.height - 1, Math.floor(((y + 0.5) * picture.height) / height))
+      return picture.rgba[(row * picture.width + column) * 4 + channel] ?? 0
+    }
+    const rgba = new Uint8Array(width * height * 4)
+    for (let y = 0; y < height; y++) {
+      for (let x = 0; x < width; x++) {
+        const at = (y * width + x) * 4
+        rgba[at + 1] = read(green, x, y, 1)
+        rgba[at + 2] = read(blue, x, y, 2)
+        rgba[at + 3] = 255
+      }
+    }
+    const index = yield* add({ width, height, rgba }, false)
+    paired.set(roughness, (paired.get(roughness) ?? new Map<Uint8Array, number>()).set(metalness, index))
+    return index
+  })
+  const uploadMesh = Effect.fnUntraced(function* (name: string, mesh: Mesh, shape?: Shape) {
+    const marker = Facing.marker(shape)
     const runs = runsOf(mesh)
     if (Result.isFailure(runs)) {
       const cause = new SpaceError({ reason: new InvalidSurfacesError({ issue: runs.failure }) })
@@ -1130,7 +1591,9 @@ export const stage = Effect.fnUntraced(function* (
     // A skinned surface can be bent anywhere its skeleton reaches: it keeps the whole mesh's box.
     const whole = cornersOf(mesh)
     const pieces: Array<Piece> = []
-    const names = new Set<string>()
+    // Every surface's name, a surface of no triangles included: a glTF part its cutout hides
+    // everywhere is still there for `materials` to name.
+    const names = new Set(mesh.surfaces?.flatMap(({ name }) => (name === undefined ? [] : [name])))
     const shared = new Map<Mesh, { readonly index: number; readonly surface: Parameters<typeof staging.addMesh>[2] }>()
     let rest: ReturnType<typeof restOf> | undefined
     const modelRest = () => (rest ??= restOf(mesh))
@@ -1148,8 +1611,13 @@ export const stage = Effect.fnUntraced(function* (
         // A field on an unchanged part must not sample the whole character
         // again, including the unmorphed vertices of a neighbouring part.
         if (!morph) {
-          const part = pieceOf(mesh, { from, to })
-          return { mesh: part, rest: () => (localRest ??= restOf(part, scene.fit, modelRest().bounds)) }
+          const rows: Array<number> = []
+          const part = pieceOf(mesh, { from, to }, rows)
+          return {
+            mesh: part,
+            gather: gatherColumns(rows),
+            rest: () => (localRest ??= restOf(part, scene.fit, modelRest().bounds)),
+          }
         }
         const { geometry, firstVertex } = morph
         const start = firstVertex * 4
@@ -1185,11 +1653,13 @@ export const stage = Effect.fnUntraced(function* (
           : pieceOf(local, { from: run.from - part.from, to: run.to - part.from }, original)
       // The source refused a picture with no texture coordinates to be laid by.
       const texture = yield* upload(run.image, "color")
-      const finish = yield* upload(run.finish, "data")
+      const finish = yield* uploadFinish(run.roughnessMap, run.metalnessMap)
       const normalMap = yield* upload(run.normalMap, "data")
       const glowMap = yield* upload(run.glowMap, "color")
-      const coat = yield* upload(run.coatMap, "data")
-      const coatRoughness = yield* upload(run.coatRoughnessMap, "data")
+      const packedCoat = yield* uploadCoat(run.coatMap, run.coatRoughnessMap)
+      // Keep the channels independent when only one map is present or a film overrides one.
+      const coat = run.coatMap === undefined ? -1 : packedCoat
+      const coatRoughness = run.coatRoughnessMap === undefined ? -1 : packedCoat
       // Tangents are made for every mesh with texture coordinates and none of its own: any frame's
       // own texture input can become a thing's normal map, so which meshes will need them isn't known here.
       const makeTangents = piece.uvs !== undefined && piece.tangents === undefined
@@ -1201,10 +1671,9 @@ export const stage = Effect.fnUntraced(function* (
       const surface = {
         finish,
         glowMap,
-        coat,
-        coatRoughness,
+        coat: packedCoat,
         cutoff: alpha === "opaque" ? 0 : alpha === "blend" ? 0.5 : alpha.cutoff,
-        blend: alpha === "blend",
+        blend: marker !== 0 || alpha === "blend",
         glow,
       }
       const prior = shared.get(piece)
@@ -1212,16 +1681,23 @@ export const stage = Effect.fnUntraced(function* (
         prior !== undefined && Equal.equals(prior.surface, surface)
           ? prior.index
           : yield* staging
-              .addMesh(interleave(piece, original), piece.triangles, surface, makeTangents)
+              .addMesh(interleave(piece, original, marker), piece.triangles, surface, makeTangents)
               .pipe(Effect.mapError(failed))
       if (piece === local) shared.set(piece, { index, surface })
       const corners = local !== undefined || mesh.scene?.skin === undefined ? cornersOf(piece) : whole
-      if (run.name !== undefined) names.add(run.name)
       const pictured =
-        (finish >= 0 ? Finish.roughness | Finish.metalness : 0) |
+        (finish >= 0 && run.roughnessMap !== undefined ? Finish.roughness : 0) |
+        (finish >= 0 && run.metalnessMap !== undefined ? Finish.metalness : 0) |
         (coat >= 0 ? Finish.coat : 0) |
         (coatRoughness >= 0 ? Finish.coatRoughness : 0)
+      // Rigid glTF occurrences share local positions. The first corner survives
+      // winding reversal and tells us where this occurrence starts in the flat mesh.
+      const firstVertex =
+        !local || !part || geometry?.gather
+          ? 0
+          : (part.morph?.firstVertex ?? (mesh.triangles[part.from * 3] ?? 0) - (local.triangles[0] ?? 0))
       const entry: Piece = {
+        firstVertex,
         ...(part === undefined ? {} : { node: part.node }),
         ...(geometry === undefined ? {} : { local: geometry }),
         vertices:
@@ -1232,6 +1708,7 @@ export const stage = Effect.fnUntraced(function* (
         corners,
         texture,
         pictured,
+        ...(run.thicknessTransform === undefined ? {} : { thicknessTransform: run.thicknessTransform }),
         normalMap,
         blend: alpha === "blend",
         glows: glow !== undefined,
@@ -1274,15 +1751,28 @@ export const stage = Effect.fnUntraced(function* (
   yield* sync()
   const shapes = new Map<string, Staged>()
   const staged: Meshes = {
-    get: (value) => (typeof value === "string" ? namedMeshes.get(value) : shapes.get(JSON.stringify(value))),
+    get: (value) => (typeof value === "string" ? namedMeshes.get(value) : shapes.get(Facing.shapeKey(value))),
     keys: () => namedMeshes.keys(),
   }
   const nativeStage = nativeStages.get(staging)
   const surfaces = new WeakMap<Instances["base"], Surfaces | null>()
-  const retained = (world: World<string, string>, used: Pictures) => {
+  const retained = (world: World<string, string>, used: Pictures, graph: Pass.Graph) => {
     // Orthographic depth and sun shadows depend on the transformed bounds. Frame textures
     // have their own numbering and usage checks, and must be resolved on each draw.
-    if (nativeStage === undefined || (world.light && world.light.shadow !== undefined) || used.inputs.size !== 0) {
+    if (nativeStage === undefined || (world.light && world.light.shadow) || used.inputs.size !== 0) {
+      return undefined
+    }
+    // A post effect can introduce an orthographic camera even on a perspective shot.
+    // Imported cameras also need their projection resolved before we can skip the bounds.
+    if (
+      world.post?.some(
+        (call) =>
+          call.passes &&
+          Object.values(call.passes).some(
+            ({ pass: { camera } }) => camera !== undefined && camera.projection?.kind !== "perspective",
+          ),
+      )
+    ) {
       return undefined
     }
     const frame = instances.get(world)
@@ -1293,9 +1783,10 @@ export const stage = Effect.fnUntraced(function* (
       surfaces.set(frame.base, held)
     }
     if (held === null) return undefined
+    // Reuse the exact layer indices written into the retained instance rows.
+    if (world.post?.length) for (const [name, id] of held.layers) graph.layers.set(name, id)
     return frame.moved.length === 0 ? held.rows : held.place(placements(frame))
   }
-  type Shot = World<string, string> | Exposures<string, string>
   const prepareFrame = Effect.fnUntraced(function* (
     canvas: Pick<Pixels.Canvas, "width" | "height">,
     shot: Shot,
@@ -1324,8 +1815,10 @@ export const stage = Effect.fnUntraced(function* (
       inputs: drawn,
       uses: new Map(Object.entries(roles)),
     }
+    const buffers = clouds?.get(shot)
+    const meshesForShot = buffers === undefined ? staged : { ...staged, clouds: buffers }
     const draw = (world: World<string, string>, prefix: string) =>
-      frameOf(world, canvas.width, canvas.height, staged, used, prefix, retained)
+      frameOf(world, canvas.width, canvas.height, meshesForShot, used, prefix, retained)
     const frames = yield* Effect.try({
       try: () =>
         "exposures" in shot
@@ -1349,8 +1842,8 @@ export const stage = Effect.fnUntraced(function* (
   return {
     shapes,
     sync,
-    upload: Effect.fnUntraced(function* (key: string, mesh: Mesh) {
-      shapes.set(key, yield* uploadMesh(key, mesh))
+    upload: Effect.fnUntraced(function* (key: string, mesh: Mesh, shape: Shape) {
+      shapes.set(key, yield* uploadMesh(key, mesh, shape))
     }),
     fill: (canvas: Pixels.Canvas, shot: Shot, inputs: Pixels.Inputs) => {
       const entries = [...inputs.entries()]

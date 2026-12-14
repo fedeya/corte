@@ -32,14 +32,23 @@ export const frame = <M>(h: Tui.H<M>, facts: Frame, width: number, rows: number)
     ...facts.passes.flatMap((line) =>
       Tui.wrapped(h, width, [Tui.dim(h, "pass    ")], 8, line, (row) => Tui.value(h, row)),
     ),
+    ...facts.optics.flatMap((line) =>
+      Tui.wrapped(h, width, [Tui.dim(h, "optics  ")], 8, line, (row) => Tui.value(h, row)),
+    ),
     ...facts.shaders.flatMap((line) =>
       Tui.wrapped(h, width, [Tui.dim(h, "shader  ")], 8, line, (row) => Tui.value(h, row)),
     ),
     ...facts.morphs.flatMap((line) =>
       Tui.wrapped(h, width, [Tui.dim(h, "morphs  ")], 8, line, (row) => Tui.value(h, row)),
     ),
+    ...facts.anchors.flatMap((line) =>
+      Tui.wrapped(h, width, [Tui.dim(h, "anchor   ")], 8, line, (row) => Tui.value(h, row)),
+    ),
     ...facts.studio.flatMap((line) =>
       Tui.wrapped(h, width, [Tui.dim(h, "studio  ")], 8, line, (row) => Tui.value(h, row)),
+    ),
+    ...facts.fog.flatMap((line) =>
+      Tui.wrapped(h, width, [Tui.dim(h, "fog     ")], 8, line, (row) => Tui.value(h, row)),
     ),
     ...measured(h, facts.measure, width),
     ...losses(h, facts.warnings, width),

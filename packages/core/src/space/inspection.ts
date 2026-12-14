@@ -1,5 +1,6 @@
 import type * as Scene from "../scene.ts"
 import type * as Space from "../space.ts"
+import type { BoundShader } from "./shader.ts"
 import type { Models } from "./resources.ts"
 
 export interface SampledClip {
@@ -25,13 +26,38 @@ export interface Count {
   readonly copies: number
   readonly variants?: ReadonlyArray<{ readonly name: string; readonly copies: number }>
 }
-export interface ShapeSummary {
-  readonly at: string
-  readonly copies: number
-  readonly kind: Space.Shape["kind"]
-  readonly text?: string
-  readonly font?: string
-}
+export type ShapeSummary = { readonly at: string; readonly copies: number } & (
+  | { readonly kind: "ribbon"; readonly points: number }
+  | {
+      readonly kind: "points"
+      readonly shape: "circle" | "square"
+      /** Points in one copy of the cloud. */
+      readonly count: number
+      /** Its narrowest and widest point, in the cloud's own units, before its placement's scale. */
+      readonly diameter: readonly [number, number]
+      /** Whether its points have colors of their own, and whether any fades below whole. */
+      readonly colored: boolean
+      readonly faded: boolean
+      /** The box of its points' centers in the cloud's own units, before size and placement. */
+      readonly low: Space.Vec3
+      readonly high: Space.Vec3
+      /** Bytes of its buffer a frame binds: 32 a point, sent to the GPU only where they changed. */
+      readonly bytes: number
+    }
+  | {
+      readonly kind: "sprite"
+      readonly shape: "circle" | "rectangle"
+      /** Added sprite width in scene units at center depth, before clipping. Omitted pass means the main view. */
+      readonly travel?: ReadonlyArray<{
+        readonly pass?: string
+        readonly count: number
+        readonly min: number
+        readonly max: number
+      }>
+    }
+  | { readonly kind: "text"; readonly text: string; readonly font: string }
+  | { readonly kind: Exclude<Space.Shape["kind"], "ribbon" | "sprite" | "text" | "points"> }
+)
 
 /**
  * A drawing a world's surfaces are painted with: its input's name, its size, what it paints,
@@ -62,11 +88,32 @@ export interface PassSummary {
   readonly eye: Space.Vec3
   readonly forward: Space.Vec3
 }
-export type ShaderSummary = NonNullable<NonNullable<Space.Thing["material"]>["shader"]> & {
+export type ShaderSummary = Omit<typeof BoundShader.Type, "attributes"> & {
+  readonly attributes?: ReadonlyArray<{
+    readonly name: string
+    readonly step: "vertex" | "instance"
+    readonly size: number
+    readonly count: number
+    readonly bytes: number
+    readonly first: ReadonlyArray<number>
+  }>
   readonly layer?: string
   readonly at: string
   readonly copies: number
   readonly surface?: string
+}
+/**
+ * A part placed by an `anchor`, a `slide` or a `hinge`: a thing, a group, a row of a batch, or a
+ * node of a model, `at.nodes.Barrel`. Where its anchor lands in the world in its first copy, its
+ * origin when it has none, how far its slide ran and its hinge turned: `asked` when a stop held it
+ * short, and the stop it rests on.
+ */
+export interface AnchorSummary {
+  readonly at: string
+  readonly copies: number
+  readonly anchor: Space.Vec3
+  readonly slide?: { readonly travel: number; readonly asked?: number; readonly stop?: "min" | "max" }
+  readonly hinge?: { readonly angle: number; readonly asked?: number; readonly stop?: "min" | "max" }
 }
 export interface MorphSummary {
   readonly at: string
@@ -82,22 +129,96 @@ export interface SpatialContents {
   /** Procedural shapes and solid text in the first spatial sample, before clipping. */
   readonly shapes?: ReadonlyArray<ShapeSummary>
   /**
-   * The drawings a world's surfaces are painted with in the first spatial sample, each with the
+   * The drawings used by surfaces and camera effects in the first spatial sample, each with the
    * things it shows on. What each draws follows as `r.3:0.1`, the first texture's second node.
    */
   readonly drawings?: ReadonlyArray<DrawingSummary>
   /** Clips in the first shutter sample, with their sampled times, requested weights and matching track counts. */
   readonly animations?: ReadonlyArray<AnimationSummary>
+  /** Parts placed by an anchor, a slide or a hinge in the first shutter sample, and where each anchor lands. */
+  readonly anchors?: ReadonlyArray<AnchorSummary>
   /** Imported nodes and their effective morph weights in the first shutter sample of a prepared film. */
   readonly morphs?: ReadonlyArray<MorphSummary>
-  /** Effective GPU material calls at the first shutter sample, with texture keys and parameter values. */
+  /** Optical settings before per-copy fades and texture coverage, in visible material runs. */
+  readonly optics?: ReadonlyArray<{
+    readonly at: string
+    readonly surface?: string
+    readonly copies: number
+    readonly opacity: number
+    readonly transmission: number
+    readonly effectiveTransmission: number | "per pixel"
+    readonly ior: number
+    readonly thickness: number
+    readonly roughness: number
+    readonly metalness: number
+    readonly matte: boolean
+    readonly unlit: boolean
+  }>
+  /** Effective GPU material and ordered post calls at the first shutter sample, with texture keys and parameter values. */
   readonly shaders?: ReadonlyArray<ShaderSummary>
   /** Camera passes in dependency order for the first sample, with the outputs their readers request. */
   readonly passes?: ReadonlyArray<PassSummary>
+  /**
+   * Local lighting choices and effective flat mirror receivers at the first shutter sample.
+   * A group capture omits its own things. A mirror reports the visible copies of its surface.
+   */
+  readonly reflections?: ReadonlyArray<
+    { readonly at: string; readonly copies: number; readonly things: number } & (
+      | { readonly reflects: "sky" | "surroundings" }
+      | {
+          readonly reflects: "mirror"
+          readonly strength: number
+          readonly roughness: number
+          readonly blur: number
+          readonly excluded: ReadonlyArray<string>
+        }
+    )
+  >
+  /**
+   * Where the light from all round comes from, for the groups, things and named surfaces that say
+   * it at the first shutter sample: what's round them, seen from the middle of their things, which
+   * they leave out, or the sky alone inside one that's lit by what's round it.
+   */
+  readonly ambient?: ReadonlyArray<{
+    readonly at: string
+    readonly from: "sky" | "surroundings"
+    readonly copies: number
+    readonly things: number
+  }>
   /** Active imported lens in world coordinates at the first shutter sample. */
   readonly importedCamera?: Space.Camera & { readonly name: string }
   /** Imported lamps in world coordinates, after node visibility and instance modulation. */
   readonly importedLights?: ReadonlyArray<Lamp>
+  /** Explicit mesh choices at the first shutter sample. Material means each run follows its finish and opacity. */
+  readonly shadowSurfaces?: ReadonlyArray<{
+    readonly at: string
+    readonly cast: boolean | "material"
+    readonly receive: boolean
+  }>
+  /** Lights in world order and whether objects can block them, even in clear air. */
+  readonly lights?: ReadonlyArray<{
+    readonly kind: "sun" | "point" | "spot" | "imported"
+    readonly position?: Space.Vec3
+    readonly scatter: number
+    readonly shadowed: boolean
+    readonly shadow?: {
+      readonly resolution: number | "auto"
+      readonly softness: number | "auto"
+      readonly intensity: number
+      readonly bias: number
+      readonly normalBias: number | "auto"
+    }
+  }>
+  /**
+   * When the fog scatters light, how much and how far ahead, and each light it shows: the sun,
+   * the lamps and imported lamps in world order, with its share and whether what's in its way
+   * shadows the fog. A lamp without a shadow lights the fog through things.
+   */
+  readonly scattering?: {
+    readonly strength: number
+    readonly forward: number
+    readonly lights: NonNullable<SpatialContents["lights"]>
+  }
   /** Invalid clip, node, camera, light or morph references when inspecting a prepared film. */
   readonly poseIssues?: ReadonlyArray<Space.InvalidPartError>
 }

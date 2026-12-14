@@ -1,8 +1,27 @@
 import * as Result from "effect/Result"
-import type { Material, Mesh, Surface, Thing } from "@corte/core/Space"
+import type { Material, Mesh, Surface } from "@corte/core/Space"
+import type { Thing, Reflections } from "../world.ts"
+import { mirrorCall } from "./mirror.ts"
 
 // A mesh's surfaces, each a run of its triangles made of a material of its own: what a thing's or
 // a part's material goes over, and how the GPU draws each run as a mesh of its own.
+
+interface Grid {
+  readonly width: number
+  readonly height: number
+}
+
+// Keep the finer grid on each axis when possible. With opposing aspect ratios
+// the full grid can be quadratic in the input size. Bound its area by the two
+// original maps together, reducing the resolution of both axes proportionally.
+export const packedGrid = (a: Grid, b: Grid) => {
+  const width = Math.max(a.width, b.width)
+  const height = Math.max(a.height, b.height)
+  const budget = a.width * a.height + b.width * b.height
+  if (width * height <= budget) return { width, height }
+  const ratio = Math.sqrt(budget / (width * height))
+  return { width: Math.max(1, Math.floor(width * ratio)), height: Math.max(1, Math.floor(height * ratio)) }
+}
 
 /** What a mesh's surfaces are mixed with: `outer` over `inner`, field by field, the coat's too. */
 export const materialOver = (outer: Material | undefined, inner: Material | undefined): Material | undefined => {
@@ -11,6 +30,44 @@ export const materialOver = (outer: Material | undefined, inner: Material | unde
   const coat =
     outer.coat === undefined || inner.coat === undefined ? (outer.coat ?? inner.coat) : { ...inner.coat, ...outer.coat }
   return { ...inner, ...outer, ...(coat === undefined ? {} : { coat }) }
+}
+
+/**
+ * Resolve imported finish factors and film overrides once for drawing and inspection: `mapped`
+ * says which of a surface's roughness and metalness maps it has.
+ * A uniform metal blocks transmission. A map or surface shader can change that per pixel.
+ */
+export const finishOf = (
+  outer: Material | undefined,
+  material: Material | undefined,
+  mapped: { readonly roughness: boolean; readonly metalness: boolean },
+  shader: boolean,
+) => {
+  const matte = material?.matte === true
+  const metallicMap = mapped.metalness && !matte && outer?.metalness === undefined
+  const roughnessMap = mapped.roughness && !matte && outer?.roughness === undefined
+  const variable = metallicMap || shader
+  const metalness = matte ? 0 : (material?.metalness ?? (metallicMap ? 1 : 0))
+  const transmission = matte || material?.unlit || (!variable && metalness === 1) ? 0 : (material?.transmission ?? 0)
+  const shiny =
+    !matte &&
+    (metallicMap ||
+      roughnessMap ||
+      transmission > 0 ||
+      material?.ior !== undefined ||
+      material?.roughness !== undefined ||
+      material?.metalness !== undefined)
+  return {
+    shiny,
+    metalness,
+    transmission,
+    variable,
+    metallicMap,
+    roughnessMap,
+    ior: material?.ior ?? 1.5,
+    thickness: material?.thickness ?? 0,
+    roughness: shiny ? (material?.roughness ?? (roughnessMap ? 1 : 0.5)) : 1,
+  }
 }
 
 /** A run of a mesh's triangles, from the `from`th to before the `to`th, and what it's made of. */
@@ -81,12 +138,15 @@ export const runsOf = (mesh: Mesh): Result.Result<ReadonlyArray<Run>, string> =>
 }
 
 /** A named surface can replace the thing's shader, clear it with null, or just change its layer. */
-export const bindingOf = (thing: Thing, name: string | undefined) => {
+export const bindingOf = (thing: Thing, name: string | undefined, inherited: Reflections | undefined, at: string) => {
   const named = thing.materials
   const override = name !== undefined && named && Object.hasOwn(named, name) ? named[name] : undefined
+  const reflection = override?.reflections ?? thing.reflections ?? inherited
+  const shader = override?.shader === undefined ? thing.material?.shader : override.shader
   return {
     override,
-    call: override?.shader === undefined ? thing.material?.shader : override.shader,
+    reflection,
+    call: mirrorCall(reflection, shader, at),
     layer: override?.layer ?? thing.material?.layer,
   }
 }
@@ -118,6 +178,7 @@ export const pieceOf = (mesh: Mesh, { from, to }: Run, used: Array<number> = [])
     normals: take(mesh.normals, 3),
     triangles,
     ...(mesh.colors === undefined ? {} : { colors: take(mesh.colors, 3) }),
+    ...(mesh.alphas === undefined ? {} : { alphas: take(mesh.alphas, 1) }),
     ...(mesh.uvs === undefined ? {} : { uvs: take(mesh.uvs, 2) }),
     ...(mesh.tangents === undefined ? {} : { tangents: take(mesh.tangents, 4) }),
     ...(mesh.scene?.skin === undefined

@@ -2,11 +2,11 @@ import { owner } from "../../core/src/effect-ui/world.ts"
 import { shutter } from "../../../tests/space-support.ts"
 import { source as spaceSource } from "../src/engine/source.ts"
 import * as Gpu from "../src/engine/gpu.ts"
-import { GpuError, GpuNotInstalledError, type WorldFrame } from "../../core/src/space/gpu.ts"
+import { GpuCallError, GpuError, GpuNotInstalledError, type WorldFrame } from "../../core/src/space/gpu.ts"
 import { expect, it } from "@effect/vitest"
 import { Effect } from "effect"
-import { Assets, type Pixels, Space, Video, VideoUI } from "corte-video"
-import { fonts, services } from "../../../tests/support.ts"
+import { Assets, Film, Movie, type Pixels, Space, Video, VideoUI } from "corte-video"
+import { Inter, fonts, services } from "../../../tests/support.ts"
 import { PrepareId, Using, UseId } from "../../core/src/pixels/sources.ts"
 
 // The GPU is a service: what Space uses of it, typed. These tests stand others in for
@@ -56,6 +56,38 @@ it.effect("fails a world with why, when the GPU it's given has nothing to draw o
   }).pipe(Effect.provideService(Gpu.Gpu, nowhere), Effect.provide(services)),
 )
 
+it.effect("inspects a film without a graphics device and reports its absence on the first draw", () =>
+  Effect.gen(function* () {
+    const h = Space.tags
+    const camera: Space.Camera = { position: [0, 0, 5], projection: { kind: "orthographic", height: 4 } }
+    const mesh = Space.plane()
+    const world = h.world.camera(camera).children(h.mesh(mesh).material({ ior: 1.3 }))
+    const Shot = Video.view({ name: "Headless", view: (v) => v.space(world) })
+    const film = yield* Film.prepare(
+      Film.make({
+        video: { width: 8, height: 8, fps: 24 },
+        defaultFont: Inter,
+        timeline: () => Film.shot(Shot, { length: "1 second" }),
+      }),
+    )
+    const { scene, layout } = yield* Movie.inspect(film, Film.FrameIndex.make(0))
+    expect(layout.flatMap((n) => n.optics ?? [])).toMatchObject([{ ior: 1.3 }])
+    const part = scene.root.children[0]
+    if (part?._tag !== "Pixels") return yield* Effect.die("Expected a world")
+    const drawer = film.assets.sources.get(part.source)
+    if (!drawer) return yield* Effect.die("Expected a prepared world")
+    const error = yield* Effect.flip(drawer.fill({ width: 8, height: 8, rgba: new Uint8Array(256) }, part.params))
+    expect(error.reason).toMatchObject({ _tag: "GpuFailedError", cause: failing })
+  }).pipe(Effect.provideService(Gpu.Gpu, nowhere), Effect.provide(services)),
+)
+
+it("keeps the original GPU message when a worker returns a plain defect", () => {
+  const cause = { message: "No graphics adapter" }
+  Object.setPrototypeOf(cause, null)
+  const error = new GpuCallError({ operation: "start", answered: false, cause })
+  expect(error.message).toContain("No graphics adapter")
+})
+
 it.effect("stages a world's meshes on the GPU it's given, and hands it each exposure of a frame", () =>
   Effect.gen(function* () {
     const { gpu, asked } = recording([10, 20, 30, 255])
@@ -74,6 +106,27 @@ it.effect("stages a world's meshes on the GPU it's given, and hands it each expo
     expect(asked.frames[0]?.length).toBe(3)
     expect(asked.frames[0]?.[0]?.rows.length).toBeGreaterThan(0)
     expect([...canvas.rgba.subarray(0, 4)]).toEqual([10, 20, 30, 255])
+  }).pipe(Effect.provide(services)),
+)
+
+it.effect("updates ribbon samples and sprite dimensions without uploading new meshes", () =>
+  Effect.gen(function* () {
+    const { gpu, asked } = recording([10, 20, 30, 255])
+    const camera: Space.Camera = { position: [0, 0, 5], projection: { kind: "orthographic", height: 4 } }
+    const source = Space.tags.world.camera(camera)[owner].source
+    const drawer = yield* source[PrepareId].pipe(Effect.provideService(Gpu.Gpu, gpu))
+    for (const x of [0, 1, 0]) {
+      const world: Space.World = {
+        camera,
+        things: [
+          { mesh: { kind: "ribbon", width: 0.1, points: [{ position: [x, 0, 0] }, { position: [x, 1, 0] }] } },
+          { mesh: { kind: "sprite", width: 1 + x } },
+        ],
+      }
+      yield* drawer.fill({ width: 4, height: 4, rgba: new Uint8Array(64) }, source.with(world).params)
+    }
+    expect(asked.meshes).toBe(2)
+    expect(asked.frames.map(([frame]) => frame?.palette[0])).toEqual([0, 1, 0])
   }).pipe(Effect.provide(services)),
 )
 

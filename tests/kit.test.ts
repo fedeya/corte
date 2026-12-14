@@ -9,7 +9,7 @@ import { services } from "./support.ts"
 it("exports the recipe catalogs from corte-video/kit", () => {
   expect(Foley.chime).toBeTypeOf("function")
   expect(Futz.radio).toBeTypeOf("function")
-  expect(Material.reflector).toBeTypeOf("function")
+  expect(Material.shadowCatcher).toBeTypeOf("function")
   expect(Look.grain).toBeTypeOf("function")
   expect(Typography.Rise).toBeTypeOf("function")
   expect(Typography.Rearrange).toBeTypeOf("function")
