@@ -51,6 +51,20 @@ export interface ComputeRun {
   }
   readonly outputs: { readonly [key: string]: 1 | 2 | 3 | 4 }
   readonly bounds: { readonly [key: string]: typeof Bounds.Type }
+  /** A simulation's state at a moment: what identifies its run, and where the moment falls among its steps. */
+  readonly simulation?: SimulationRead
+}
+/**
+ * Where a world reads a simulation: the held column of its parameters, a row of the program's
+ * values for each step, its steps a second and its last step, and the step at or before the
+ * moment with how far it is toward the next, from 0 up to 1.
+ */
+export interface SimulationRead {
+  readonly params: string
+  readonly rate: number
+  readonly steps: number
+  readonly step: number
+  readonly toward: number
 }
 /** One output of a compute run, as a world names it. */
 export interface ComputedColumn {
@@ -70,6 +84,15 @@ const Run: Schema.Codec<ComputeRun> = Schema.Struct({
   ),
   outputs: Schema.Record(Schema.String, Attribute.fields.size),
   bounds: Schema.Record(Schema.String, Bounds),
+  simulation: Schema.optionalKey(
+    Schema.Struct({
+      params: Schema.NonEmptyString,
+      rate: Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 10_000 })),
+      steps: Schema.Int.check(Schema.isGreaterThanOrEqualTo(1)),
+      step: Schema.Int.check(Schema.isGreaterThanOrEqualTo(0)),
+      toward: Schema.Finite.check(Schema.isBetween({ minimum: 0, maximum: 1 })),
+    }),
+  ),
 })
 export const ComputedColumn: Schema.Codec<ComputedColumn> = Schema.Struct({ run: Run, output: Schema.NonEmptyString })
 
@@ -106,6 +129,17 @@ export interface Definition {
   readonly compute?: {
     readonly wgsl: string
     readonly outputs: ReadonlyArray<{ readonly name: string; readonly size: 1 | 2 | 3 | 4 }>
+  }
+  /**
+   * A simulation: the state each element carries from one step to the next, the block that makes
+   * its first state, the block that makes each next one from the last, and the block that reads a
+   * moment between two steps (each field blended in a straight line without one).
+   */
+  readonly simulation?: {
+    readonly state: ReadonlyArray<{ readonly name: string; readonly size: 1 | 2 | 3 | 4 }>
+    readonly init: string
+    readonly update: string
+    readonly between?: string
   }
   // A film's own declarations, dependencies first, each once. Each one's uses and
   // the program's own map the names code calls to positions in the list.

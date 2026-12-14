@@ -420,7 +420,83 @@ Each render process runs the simulation when it prepares the timeline. Each reco
 a hundred bodies take about 3.2 MiB for poses. Reading a frame only needs the two neighboring
 steps. Run `bun benchmarks/physics.ts` in the repository to measure both costs on your machine.
 Nothing is kept between runs, so an edit to the world always simulates again. There are no
-joints, locked axes or 2D bodies yet.
+locked axes, motors, springs or 2D bodies yet.
+
+### Bodies held together
+
+Put `h.joint` in a body to hold it to another body, named in `to`, or to the world when `to` is
+left out. `anchor` is the point it's held at, a point of the body's own in the coordinates its
+meshes are in. `.hinge` lets the body turn round `axis` and `.slide` lets it run along it, `axis`
+also in the body's own axes. `.ball` lets it turn any way round the anchor, and `.weld` holds it
+as it's placed. Two bodies a joint holds don't collide with each other. A body can hold several
+joints, each with its own `name`.
+
+Place the bodies at rest, joined: the other body's side is where the anchor is then. A hinge's
+`angle` or a slide's `travel` opens the joint from there before the simulation starts, carrying
+the body and whatever hangs from it, and its stops, `min` and `max`, count from the rest too:
+degrees from -180 to 180 for a hinge, units for a slide. So a door placed closed and given
+`angle: -30` starts ajar, and its stops still say where it's closed and how far it opens.
+
+These joints are simulated: the bodies they hold swing, slide and stop as gravity, the bodies
+they hit and their stops move them. For a part whose turn or run the film says at each moment,
+a lid opened by a curve, use `.hinge` or `.slide` on a Space part instead.
+
+```ts
+import { Film, Physics, Sound, Space, Video } from "corte-video"
+import { Foley } from "corte-video/kit"
+import { Effect } from "effect"
+
+const h = Space.tags
+const scene = h.group(
+  h.rigidBody.type("fixed").name("post").position([0, 0.5, 0])
+    .children(h.box.geometry({ width: 0.2, height: 1.2, depth: 0.2 })),
+  // A plank placed level, hinged on its left end and let go 20° down, falls onto its stop at -60°.
+  h.rigidBody.name("plank").position([0.6, 1, 0]).children(
+    h.box.geometry({ width: 1.2, height: 0.05, depth: 0.3 }).material({ color: "#B8742F" }),
+    h.joint.hinge({ to: "post", anchor: [-0.6, 0, 0], axis: [0, 0, 1], angle: -20, min: -60, max: 0 }),
+  ),
+)
+
+export default Film.make({
+  video: { width: 1280, height: 720, fps: 30 },
+  timeline: () =>
+    Effect.gen(function* () {
+      const swing = yield* Physics.simulate({ scene, length: "3 seconds" })
+      const plank = yield* Physics.joint(swing, "plank", "hinge")
+      const Flap = Space.view({
+        name: "Flap",
+        reads: { time: Video.Time },
+        view: (h) => h.world
+          .camera({ position: [0.6, 0.6, 4], target: plank.at(h.reads.time).position, projection: { kind: "perspective", fov: 40 } })
+          .children(Physics.at(swing, h.reads.time)),
+      })
+      const Shot = Video.view({ name: "Shot", view: (h) => h.space(Flap(h, {})) })
+      yield* Film.shot(
+        Shot,
+        Effect.gen(function* () {
+          // It bangs when its stop holds it, as loud as it came in.
+          for (const stop of plank.stops) {
+            yield* Effect.forkScoped(
+              Effect.andThen(Film.until(stop.at), Sound.play(Foley.clack(), { gain: Math.min(1, stop.speed / 300) })),
+            )
+          }
+          yield* Film.until(swing.end)
+        }),
+      )
+    }),
+}).pipe(Film.provide(Physics.layer))
+```
+
+`Physics.joint` finds a joint by its name and its kind: its body's name unless `name` says
+otherwise, and `"hinge"`, `"slide"`, `"ball"` or `"weld"`. A name that isn't there, or a joint of
+another kind, fails with `UnknownJoint`, which lists the ones there are. `at` gives where it is at
+any moment: a hinge's `angle` and a slide's `travel` from the rest, the anchor's `position` in the
+world, and `gap`, how far apart its two sides are where it holds them, about 0 while it holds. A
+hinge's or a slide's `stops` lists each time it reached a stop, with the `end` it reached and how
+fast it came in, in degrees or units a second. For a world given as `bodies`, give `joints` by name,
+each with the `body` that holds it and the `to` it's held to, as contacts name them:
+`{ body: "chain", index: 2 }`. Joints can't yet break, drive themselves with a motor, or act as
+springs or ropes.
 
 ### Point clouds from arrays
 
@@ -562,6 +638,89 @@ million birds over a field of grass a computed wind bends. A computed attribute 
 its numbers, but `h.instances` still lays out each copy on the CPU, so tens of thousands of
 copies cost what they did: a cloud is the way to draw millions.
 
+### State that carries from one step to the next
+
+Rain that bounces, sparks that scatter, a flock that steers by its neighbours: where each of
+them is depends on where it was. `Space.simulation` declares the state each element carries and
+two WGSL blocks, one that makes the first state and one that makes the next from the last. Run it
+in the timeline, as `Animation.simulate` and `Physics.simulate` are run, and read it in a view with
+`Space.sample`: one `Space.Computed` for each field of the state at the view's moment.
+
+```ts
+import { Film, Space, Video } from "corte-video"
+import { Effect, Schema } from "effect"
+
+const Fall = Space.simulation("Fall", {
+  params: Schema.Struct({ seed: Schema.Finite }),
+  state: {
+    position: { size: 3, bounds: { low: [-4, 0, -4], high: [4, 6, 4] } },
+    velocity: { size: 3 },
+  },
+  init: `
+    let s = u32(params.seed);
+    output.position = vec3f(random(input.index, s) * 8.0 - 4.0, 2.0 + 4.0 * random(input.index, s + 1u), 0.0);`,
+  update: `
+    output.velocity = state.velocity - vec3f(0.0, 9.8, 0.0) * input.seconds;
+    output.position = state.position + output.velocity * input.seconds;
+    if (output.position.y < 0.0) {
+      output.position.y = -output.position.y;
+      output.velocity.y = -0.7 * output.velocity.y;
+    }
+    output.position = clamp(output.position, vec3f(-4.0, 0.0, -4.0), vec3f(4.0, 6.0, 4.0));`,
+})
+
+const Balls = (fall: Space.Simulation<{ position: 3; velocity: 3 }>) =>
+  Space.view({
+    name: "Balls",
+    reads: { time: Video.Time },
+    view: (h) =>
+      h.world
+        .camera({ position: [0, 3, 12], target: [0, 2, 0], projection: { kind: "perspective", fov: 40 } })
+        .children(h.points.geometry({ positions: Space.sample(fall, h.reads.time).position, diameter: 0.1 })),
+  })
+
+export default Film.make({
+  video: { width: 1280, height: 720, fps: 30 },
+  timeline: () =>
+    Effect.gen(function* () {
+      const fall = yield* Fall.simulate({ seed: 3 }, { count: 2_000, rate: 120, length: "8 seconds" })
+      const View = Balls(fall)
+      // The shot lasts as long as the simulation runs.
+      yield* Film.shot(Video.view({ name: "Shot", view: (h) => h.space(View(h, {})) }), Film.until(fall.end))
+    }),
+})
+```
+
+- `init` writes `output`, which starts at zero. `update` writes `output`, which starts at
+  `state`, the element's last state, and can read any element's last state with `stateAt(i)`.
+  Each element writes only its own next state from the last one, so nothing races whatever it
+  reads. Both read `input.index`, `input.count`, `input.step` (the step being written),
+  `input.time` (its seconds since the start), `input.seconds` (a step's length), `params` and
+  `attributes`, as a compute block does.
+- The state at step n is `update` applied n times to `init`, with nothing else entering. Frame
+  500 is the same drawn alone, after every frame before it, after a later one, in parallel, or
+  in a shutter's samples: the renderer steps forward from the nearest state it kept.
+- A moment between two steps blends each field in a straight line, as `Animation.sample` does.
+  Give a `between` block to keep a jump, such as a drop that started again at the top: it writes
+  `output` from `before`, `after` and `input.toward`.
+- `params` are values, or a function of each step's moment that gives them, sampled once a step
+  in the timeline as Physics' moving bodies are: the same function that draws an umbrella can
+  move the one the rain hits. Its `now.age` counts from the run's start and `now.fps` is the step
+  rate, so write what has to match the picture on `now.at` or on marks. Attributes are arrays an
+  element, given once.
+- Read past its `end`, a run holds its last step: time the shot by it, `Film.until(rain.end)`,
+  rather than writing its length twice.
+- The GPU keeps each run once a process, whichever view reads it, and keeps its state every so
+  many steps, up to 128 MiB a run and 1 GiB in all: a seek back steps from the nearest. A run is
+  freed when the film's preparation ends. A state field that isn't finite, or leaves its bounds,
+  fails the frame with the field and the step.
+
+Up to eight state fields of 1 to 4 floats, three attributes, and 10,000 steps a second. A
+mistake in the options or the parameters dies in the timeline, saying what to write. In
+`corte frame` a run is listed under `computes` with its `simulation`: its rate, its last step, the
+step read and the bytes of its state. Run `corte frame examples/features/Rain.ts --at 4s --output
+rain.png` in the repository for rain that bounces off an umbrella crossing a street at night.
+
 ### Sharing models and pictures
 
 Pass the model to `h.mesh`, and give a material its pictures directly. Use `Assets.model` for an OBJ, glTF or GLB model and `Assets.image` for an image file: the same value `h.image` draws flat. A film loads a resource on first use and shares it across components. Keep reusable meshes and pictures outside the view, and treat their buffers as immutable. To animate the geometry itself, use the shape builders in the tree.
@@ -641,14 +800,15 @@ export const Still = Video.view({
 | `Space.cylinder({ radius, height })` | A cylinder |
 | `Space.lathe({ profile })` | `[radius, height]` points turned around the y axis: chess pieces, vases |
 | `Space.extrude({ shape, depth })` | A flat polygon of `[x, y]` points made solid: arrows, logos |
-| `Space.tube({ points, radius, segments, up, closed, caps, repeat })` | A circle swept through 3D `points`, smooth, its `radius` one for all or a function of how far along it is, 0 to 1, so it tapers: cables, rope, rails, a horn. `closed` makes a loop; otherwise its ends are capped unless `caps` is false |
-| `Space.sweep({ points, shape, scale, up, closed, caps, repeat })` | Any `[x, y]` polygon swept along `points` as a tube sweeps a circle, sharp where it turns more than 30° and smooth elsewhere: rails with an I-section, beams, mouldings |
+| `Space.tube({ points, radius, segments, up, closed, caps, repeat })` | A circle swept through 3D `points`, straight from each to the next and shaded smooth, its `radius` one for all or a function of how far along it is, 0 to 1, so it tapers: cables, rope, rails, a horn. `closed` makes a loop; otherwise its ends are capped unless `caps` is false. With `curve` in place of `points`, `up` and `closed`, along a `Space.curve` (see Curves) |
+| `Space.sweep({ points, shape, scale, up, closed, caps, repeat })` | Any `[x, y]` polygon swept along `points` as a tube sweeps a circle, sharp where it turns more than 30° and smooth elsewhere: rails with an I-section, beams, mouldings. Or along a `curve` |
+| `Space.curve(points, { closed, up, level })` | Not a mesh: a smooth curve through 3D points, for a tube or a sweep to follow and for `Space.onCurve` to place things on by distance (see Curves) |
 | `Space.loft({ sections, closed, caps, repeat })` | Loops of 3D points joined section to section, each its own size and outline: a car's body, a forearm into a palm, a bottle from a square base to a round neck |
 | `Space.thicken(mesh, { thickness, side, names })` | An open surface given a wall, with a rim along its open edges, so it's a closed solid: a housing, a hull, a cup's body. Returns a `Result` |
 | `Space.combine(parts)` | Several meshes merged into one, so a crowd of a thousand characters is a thousand things, not a thousand times their parts |
 | `Assets.model(path, { size })` | An OBJ, glTF or GLB file (see below) |
 
-A tube is one mesh, however long, with no joints: a helix of track, a cable hung between two towers. It sits where its points are, and a smooth curve takes many of them: three points make an elbow.
+A tube is one mesh, however long, with no joints: a helix of track, a cable hung between two towers. It sits where its points are, straight from each to the next, so a smooth path through `points` takes many of them: three points make an elbow. For a smooth path through a few points, give it a `Space.curve` (see Curves).
 
 ```ts
 import { Space } from "corte-video"
@@ -681,6 +841,73 @@ export const horn = Space.tube({
 It's carried from point to point by parallel transport, the least turn that keeps it square to the path, so it doesn't twist or flip on a curve, and it keeps its width round a corner of up to 120°; sharper, it narrows, and turned straight back it folds. `up` is the way its top faces where it starts. `radius` is one number, or a function of how far along the tube a point is, 0 at the start to 1 at the end by length, so a taper stays put when the path gets more points. A texture wraps round it once, its middle along the top and its seam beneath, and runs its length once from the start, or `repeat: [round, along]` times: stripes on a scarf, ties under a rail.
 
 `Space.sweep` carries any polygon the same way. A corner of the polygon that turns more than 30° stays sharp, as `Space.extrude`'s do, and gentler ones shade smooth, so a square makes a beam and a 16-sided polygon a round rod; repeat a point to make any corner sharp.
+
+### Curves
+
+`Space.curve` is a smooth path through points, in the order given: a coaster's track, a cable, a camera's flight, a bee's path round a flower. It passes through every point and bends smoothly between them without overshooting where points bunch up, so a few points make a long smooth line. The same curve is what a tube or a sweep follows, and where `Space.onCurve` puts a thing, a group or a camera by how far along it is, so a cart rides exactly the rail it's drawn on.
+
+```ts
+import { Film, Space, Video } from "corte-video"
+import { Duration } from "effect"
+
+const track = Space.curve(
+  [
+    [-6, 1, 0],
+    [0, 1, -4],
+    [5, 4, -2],
+    [4, 1, 3],
+    [-2, 2, 4],
+  ],
+  { closed: true, level: true },
+)
+const length = Space.curveLength(track)
+const speed = 5 // units a second
+// A tie every half unit or so, as many as fit evenly round.
+const ties = Math.round(length / 0.5)
+
+const Ride = Space.view({
+  name: "Ride",
+  reads: { time: Video.Time },
+  view: (h) => {
+    const distance = speed * h.reads.time.age
+    const cart = Space.onCurve(track, { distance })
+    // A point in the cart's own axes, in the world: a seat above it. And one above the track four
+    // units on, to look at down the track.
+    const seat = Space.placement([cart])([0, 0.9, 0])
+    const ahead = Space.placement([Space.onCurve(track, { distance: distance + 4 })])([0, 0.6, 0])
+    return h.world
+      .camera({
+        position: seat,
+        target: ahead,
+        up: cart.up,
+        projection: { kind: "perspective", fov: 65 },
+      })
+      .children(
+        h.sweep.geometry({ curve: track, shape: [[-0.4, 0], [0.4, 0], [0.4, 0.06], [-0.4, 0.06]] }),
+        h.instances
+          .placements(Array.from({ length: ties }, (_, i) => Space.onCurve(track, { fraction: i / ties })))
+          .children(h.box.geometry({ width: 1, height: 0.05, depth: 0.12 })),
+        h.group.placement(cart).children(h.box.geometry({ width: 0.7, height: 0.4, depth: 1 }).position([0, 0.3, 0])),
+      )
+  },
+})
+
+// One lap, as long as the track makes it.
+export default Film.entry(
+  Film.make({
+    video: { width: 1280, height: 720, fps: 30 },
+    timeline: () =>
+      Film.shot(
+        Video.view({ name: "Lap", view: (h) => h.space(Ride(h, {})) }),
+        { length: Duration.seconds(length / speed) },
+      ),
+  }),
+)
+```
+
+`Space.onCurve(curve, { distance })` is a point `distance` along it, in the units of its points: equal steps of distance are equal steps on the curve however far apart its points are, so `speed * seconds` rides at a steady speed. `{ fraction }` is a share of its length instead, 0 at the start and 1 at the end, and keeps its share when a revision makes the curve longer. An open curve holds at its ends; a closed one goes round and round, as CSS's `offset-distance` does. The result is a placement: `position`, and a `rotation` that faces a thing's front, its +z, along the curve and its top, its +y, toward the curve's top, the same top a tube or a sweep along it has, and `up`, that top. Give it to `.placement(...)` or as a row of `h.instances`, in the group the curve's tube is in: it's in the coordinates of the curve's points. `Space.placement([cart])` turns points in its axes into the world's, for a camera that rides along; for a curve in a moved or turned group, put the group first and turn `up` as a normal is turned, with `Space.surfacePoint([group])`. `Space.curveLength` says how long the curve is, to time a lap or to space ties.
+
+A point given twice running is a sharp corner, as a sweep's shape's is; for straight pieces from point to point all along, give a tube `points` instead. A closed curve comes back round from its last point to its first, smooth there too. The top starts toward `up`, +y by default, and is carried along with the least twist, so through a loop or a corkscrew it never flips; over hills and bends that twist it banks. `level: true` keeps the top toward `up` instead, as near as the curve allows, as a road's or a rail's is, except where the curve runs along `up`, up the side of a loop, where it turns half round. Fewer than two different points, fewer than three for a closed curve, or a coordinate that isn't a number fails with what to change: `Space.curve` throws when it's called. For points read from a file, decode them with `Schema.decodeUnknownResult(Space.Curve)` to get the same message as a failure to handle; a decoded curve may be closed or not, so a tube along it takes no `caps`.
 
 ### A surface through changing sections
 
@@ -1051,6 +1278,33 @@ Use `Space.Instance<"oak" | "pine">` when building those rows separately. Each r
 A tint multiplies colors in linear light. Its alpha and `opacity` fade each surface and dim each lamp. Each lamp still illuminates the scene independently, so use an emissive material when only the spark itself needs to glow. The renderer batches compatible meshes and sorts translucent surfaces across the world.
 
 An empty list draws nothing. Nested placements multiply. With three trees of twelve leaves each, `corte frame` reports three trees and 36 leaves at the first shutter sample, before fading or clipping. In a Video view the same calls place drawings at pixel coordinates. Repeating `h.space(...)` there repeats the finished picture. Repeat the parts inside the world to give each copy its own depth, lighting and shadows.
+
+### Levels of detail
+
+A part that looks small needs fewer triangles than the same part filling the picture. `h.detail` holds its versions, finest first, each with how tall the picture can be where the part stands for a view to draw it: `pictureHeight`, in the part's own units. A tree 5 units tall fills a third of the picture while the picture is under 15 units tall there. The last level can go without `pictureHeight`, and is drawn however small the part looks; give it one, and a view where the picture is taller draws nothing.
+
+```ts
+import { Space } from "corte-video"
+
+const crown = Space.sphere({ segments: 96, rings: 48 })
+const rough = Space.sphere({ segments: 12, rings: 6 })
+
+export const Tree = Space.view({
+  name: "Tree",
+  view: h =>
+    h.detail.levels([
+      { pictureHeight: 15, children: [h.cylinder.scale([0.2, 2, 0.2]), h.mesh(crown).position([0, 2, 0]).scale(1.6)] },
+      { pictureHeight: 60, children: h.mesh(rough).position([0, 2, 0]).scale(1.6) },
+      { children: h.box.position([0, 2, 0]).scale(1.4) },
+    ]),
+})
+```
+
+The height is the one the part looks at, so the lens counts as much as the distance: a long lens shows a far tree big and draws its fine level, a dolly zoom keeps its level, and an orthographic camera's picture is its `height` wherever the camera stands. So does the part's size: a copy scaled up twice sees the picture half as tall in its units, as it looks twice as big, and the groups round it count too. At exactly a level's `pictureHeight`, the next level is drawn.
+
+Each view chooses one level of each copy for itself, at each shutter sample: the camera, and each `Space.pass` from its own camera or mirror, so a monitor showing the part small draws its coarse version while the camera draws the fine one. A switch during a shutter blends the two levels. Shadows are cast by the levels the camera chose. A light can't be inside a level, since every view sees the same light: place it beside `h.detail`.
+
+`corte frame` lists what each view drew of each part with levels: the level of each copy, how many drew none, and how tall the picture was where they stood. Every level is made ready, so a switch costs nothing, and a view draws only the triangles of the level it chose. The levels are versions you made: corte doesn't simplify a mesh for you. See `examples/features/Detail.ts`.
 
 ### Turning and aiming
 

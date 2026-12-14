@@ -1,7 +1,7 @@
 //! What a stage holds on the GPU: the meshes, textures and skies one source of 3D draws with,
 //! uploaded once and drawn every frame.
 
-use std::sync::RwLock;
+use std::sync::{Arc, RwLock};
 
 use napi::bindgen_prelude::Result;
 use wgpu::util::DeviceExt;
@@ -214,6 +214,23 @@ pub struct Stage {
     pub(crate) materials: RwLock<Vec<Material>>,
     pub(crate) programs: RwLock<Vec<std::sync::Arc<crate::frame::program::Program>>>,
     pub(crate) skies: RwLock<Vec<StagedSky>>,
+    /// All stages of one prepared source share its simulation lifetime, never its geometry.
+    pub(crate) lease: Arc<Lease>,
+}
+
+pub(crate) struct Lease(pub(crate) u64);
+
+impl Lease {
+    pub(crate) fn new() -> Self {
+        static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
+        Self(NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed))
+    }
+}
+
+impl Drop for Lease {
+    fn drop(&mut self) {
+        crate::frame::simulate::release(self.0);
+    }
 }
 
 /// A sky from a picture, on the GPU.
@@ -227,8 +244,8 @@ pub(crate) struct StagedSky {
 }
 
 impl Stage {
-    pub(crate) fn new() -> Self {
-        Self { programs: RwLock::default(), meshes: RwLock::new(Vec::new()), materials: RwLock::new(Vec::new()), skies: RwLock::new(Vec::new()) }
+    pub(crate) fn new(lease: Arc<Lease>) -> Self {
+        Self { programs: RwLock::default(), meshes: RwLock::new(Vec::new()), materials: RwLock::new(Vec::new()), skies: RwLock::new(Vec::new()), lease }
     }
 
     /// A mesh's surface as the scene binds it: its pictures, white where it has none, and what it
