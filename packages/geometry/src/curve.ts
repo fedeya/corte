@@ -15,7 +15,8 @@ interface Top {
  * flight, a bee's path round a flower. It passes through every point and bends smoothly between
  * them without overshooting where points bunch up (centripetal Catmull–Rom, as three.js draws
  * one by default), so a few points make a long smooth line. Give a point twice running for a
- * sharp corner there; for straight pieces all along, give a tube `points` instead. `closed` comes
+ * sharp corner there. Doubling straight back also makes a corner, facing the outgoing direction.
+ * For straight pieces all along, give a tube `points` instead. `closed` comes
  * back round from the last point to the first, smooth there too: a ring, a loop of track; a last
  * point that repeats the first is where it comes back to.
  *

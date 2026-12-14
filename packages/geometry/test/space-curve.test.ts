@@ -236,6 +236,25 @@ it("turns the top by at most the corner angle when cubic endpoints differ by rou
   expect(apart(before.up, after.up)).toBeLessThanOrEqual(apart(before.forward, after.forward) + 1e-9)
 })
 
+it("takes the outgoing direction at a reversal and keeps the sweep frame square", () => {
+  const a: Vec3 = [0, 0, 0]
+  const b: Vec3 = [1, 0, 0]
+  const back = Space.curve([a, b, a])
+  expect(apart(at(back, 0.999).forward, [1, 0, 0])).toBeLessThan(1e-12)
+  expect(apart(at(back, 1).forward, [-1, 0, 0])).toBeLessThan(1e-12)
+  const loop = Space.curve([a, b, [2, 1, 0], [3, 0, 0]], { closed: true })
+  expect(apart(at(loop, 0).forward, [1, 0, 0])).toBeLessThan(1e-12)
+  for (const curve of [back, loop]) {
+    const { tangents, ups } = ringsOf(curve)
+    tangents.forEach((tangent, i) => {
+      const up = ups[i] ?? [0, 0, 0]
+      expect(Math.hypot(...tangent)).toBeCloseTo(1, 12)
+      expect(Math.hypot(...up)).toBeCloseTo(1, 12)
+      expect(dot(up, tangent)).toBeCloseTo(0, 12)
+    })
+  }
+})
+
 it("turns sharp at a point given twice, and makes straight lines of points all given twice", () => {
   const corner = Space.curve([
     [0, 0, 0],

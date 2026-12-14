@@ -81,7 +81,7 @@ const swing = (vector: Point, from: Point, to: Point, fraction = 1): Point => {
 /** Where a curve's points are, the curve's own run of them less repeats, and where it has corners. */
 interface Run {
   readonly points: ReadonlyArray<Point>
-  /** A point given twice running: the curve turns sharp there. */
+  /** A repeated point or a reversal where the curve turns sharp. */
   readonly corners: ReadonlyArray<boolean>
 }
 
@@ -122,6 +122,15 @@ const runOf = (points: ReadonlyArray<Point>, closed: boolean): Run => {
     const repeated = corners.pop() ?? false
     corners[0] = (corners[0] ?? false) || repeated
   }
+  // At an exact reversal the two unit directions cancel in the centripetal tangent.
+  // Treat it like an explicit corner so both spans keep their own direction, even at the seam.
+  kept.forEach((point, index) => {
+    const before = kept[index - 1] ?? (closed ? kept.at(-1) : undefined)
+    const after = kept[index + 1] ?? (closed ? kept[0] : undefined)
+    if (before === undefined || after === undefined) return
+    const directions = plus(unit(minus(point, before)), unit(minus(after, point)))
+    if (size(directions) <= 1e-12) corners[index] = true
+  })
   return { points: kept, corners }
 }
 
