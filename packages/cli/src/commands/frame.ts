@@ -124,13 +124,13 @@ export const frame = Command.make(
       )
       // A rectangle light's size, the ways its face points and its height runs, and how bright it
       // lights where it's aimed.
-      const round = (v: ReadonlyArray<number>) => `[${v.map((x) => Math.round(x * 1000) / 1000).join(", ")}]`
+      const direction = (v: ReadonlyArray<number>) => `[${v.map(round).join(", ")}]`
       const panel = (lamp: NonNullable<(typeof layout)[number]["lights"]>[number]) =>
         lamp.kind === "rectArea"
           ? [
               `${lamp.width} × ${lamp.height}`,
-              `facing ${round(lamp.facing)}`,
-              `up ${round(lamp.up)}`,
+              `facing ${direction(lamp.facing)}`,
+              `up ${direction(lamp.up)}`,
               `${lamp.color} · intensity ${lamp.intensity}`,
             ]
           : []
