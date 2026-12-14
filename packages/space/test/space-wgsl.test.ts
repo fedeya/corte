@@ -73,6 +73,8 @@ it("refuses what a program cannot link, saying what to change", () => {
   )
   // A comment or a body never counts as a declaration.
   expect(issue({ two: Space.wgsl("// fn one()\nfn two() -> f32 { let three = 3.0; return three; }") })).toBeUndefined()
+  const nested = Space.wgsl("// /* ignore\n/* outer /* inner */ fn fake() {} // */ fn real() -> f32 { return 0.5; }")
+  expect(issue({ real: nested })).toBeUndefined()
 })
 
 const look = Effect.fnUntraced(function* (world: Space.Picture) {

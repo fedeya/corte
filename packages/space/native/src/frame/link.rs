@@ -31,7 +31,7 @@ pub(super) fn linked(index: usize, declaration: &Declaration) -> String {
 
 struct Token {
     range: Range<usize>,
-    // A member after a dot, a struct field or an attribute's name or argument
+    // A member after a dot, a struct field or an attribute's name or symbolic argument
     // keeps its spelling. Everything else refers to a module-scope name or
     // shadows it, and is renamed with it.
     renamed: bool,
@@ -100,15 +100,13 @@ fn identifiers(code: &str) -> Vec<Token> {
             }
             let field = fields == Some(depth) && bytes.get(next) == Some(&b':');
             let renamed = before != b'.' && before != b'@' && attribute.is_none() && !field;
-            if before == b'@' {
+            // Arguments like @size(N) are expressions and can refer to shared
+            // constants. Only symbolic arguments live outside the program's scope.
+            if before == b'@' && matches!(&code[start..i], "builtin" | "interpolate" | "diagnostic") {
                 attribute = Some(parens);
             }
             tokens.push(Token { range: start..i, renamed });
             before = b'a';
-            // An attribute without arguments ends with its name.
-            if attribute == Some(parens) && bytes.get(next) != Some(&b'(') {
-                attribute = None;
-            }
             continue;
         }
         match c {
@@ -254,6 +252,22 @@ fn x_noise(p: vec2f) -> x_Field { // noise in a comment
 @must_use fn other(@builtin(position) x_position: vec4f) {}"
         );
         assert_eq!(renamed.lines().count(), code.lines().count());
+    }
+
+    #[test]
+    fn links_attribute_expressions_but_leaves_symbolic_arguments_intact() {
+        let declarations = [
+            declaration("SIZE", "const SIZE = 16;", &[]),
+            declaration("Cell", "struct Cell { @align(SIZE) @size(2 * SIZE) value: f32 }", &[("SIZE", 0)]),
+        ];
+        let program = [("Cell".to_owned(), 1)].into();
+        assert_eq!(reached(&declarations, &program, &["var cell: Cell;"]), [0, 1]);
+        assert_eq!(
+            linked_source(&declarations, 1),
+            "struct film_own_1_Cell { @align(film_own_0_SIZE) @size(2 * film_own_0_SIZE) value: f32 }"
+        );
+        let scope = [("flat", "other".to_owned())].into();
+        assert_eq!(rename("@interpolate /* mode */ (flat) @location(flat)", &scope), "@interpolate /* mode */ (flat) @location(other)");
     }
 
     #[test]

@@ -121,9 +121,34 @@ const readings = new Set(["colorAt", "depthAt", "normalAt"])
 const kinds = new Set(["fn", "struct", "const", "alias"])
 const refused = new Set(["var", "override", "enable", "requires", "diagnostic", "const_assert"])
 
+// A line comment can contain /* and a nested block comment can contain //.
+// Scan both together so neither can hide the end of the other.
+const withoutComments = (source: string) => {
+  const parts: Array<string> = []
+  let start = 0
+  let depth = 0
+  for (let i = 0; i < source.length; i++) {
+    if (source.startsWith("/*", i)) {
+      if (depth === 0) parts.push(source.slice(start, i))
+      depth++
+      i++
+    } else if (depth > 0 && source.startsWith("*/", i)) {
+      depth--
+      i++
+      start = i + 1
+    } else if (depth === 0 && source.startsWith("//", i)) {
+      parts.push(source.slice(start, i))
+      while (i < source.length && source[i] !== "\n" && source[i] !== "\r") i++
+      start = i
+    }
+  }
+  if (depth === 0) parts.push(source.slice(start))
+  return parts.join(" ")
+}
+
 // The words at module scope, outside comments, brackets and bodies.
 const topLevel = (source: string) => {
-  const code = source.replaceAll(/\/\*[\s\S]*?\*\/|\/\/[^\n]*/g, " ")
+  const code = withoutComments(source)
   const words: Array<string> = []
   let depth = 0
   for (const [token] of code.matchAll(/[A-Za-z_][A-Za-z0-9_]*|@\s*[A-Za-z_][A-Za-z0-9_]*|[{}()[\]]/g)) {
