@@ -89,9 +89,11 @@ export const boundsIssue = (output: string, size: number, bounds: Bounds, declar
  * Computed columns stay on the GPU. The renderer waits for the GPU to return validation
  * counts each frame. Attributes can be arrays or another run's outputs with the same count.
  * Space uploads array values when they change. Declare `bounds` for an output that
- * places things, such as a cloud's positions: Space culls, sorts and fits shadows by them. The
+ * places or sizes things, a cloud's positions or diameters, or copies' places and scales: Space
+ * culls, sorts and fits shadows by them, and refuses such an output without them. The
  * GPU counts every element whose output isn't finite or falls outside its bounds, and the frame
- * fails, saying which output and how many.
+ * fails, saying which output and how many. `corte frame --json` lists each run under `computes`,
+ * a run before the runs that read it, with its count, values, columns and outputs.
  *
  * ```ts
  * import { Space } from "corte-video"

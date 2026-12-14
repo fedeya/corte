@@ -296,7 +296,8 @@ export class WrongFrameCountError extends Schema.TaggedError<WrongFrameCountErro
 }
 
 /**
- * The movie couldn't be written: its format, its size, or FFmpeg. `reason` says which.
+ * The movie couldn't be written: its format, its size, or FFmpeg. `reason` says which. When FFmpeg
+ * is missing or fails to run, `corte doctor` says how to get it.
  *
  * @category errors
  */

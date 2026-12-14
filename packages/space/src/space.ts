@@ -76,7 +76,35 @@ export const nodeCamera = Objects.nodeCamera
  * `color` is straight linear RGBA before lens effects and tone mapping.
  * `depth` (red, world units along the view axis) and `normal` (view-space XYZ)
  * describe the nearest solid surface with alpha 0 on a miss. `mask(layer)` is
- * one where that layer is the nearest solid, zero elsewhere.
+ * one where that layer is the nearest solid, zero elsewhere: mark the surfaces it selects with
+ * `.material({ layer })`, `layer` a `Space.layer`.
+ *
+ * A shader reads an output through an input of the matching role: `"passColor"`, `"passDepth"`,
+ * `"passNormal"` or `"passMask"`, declared in `inputs` and bound in `.with`'s second argument, then
+ * `sample_NAME(uv)` in its `surface` or `composite` block. Sample a mirror where the reader is on
+ * screen, `input.screenUV`, and offset it in raster pixels with `input.screenSize`; show another
+ * camera's picture across a screen by its own texture coordinates, `input.uv`. `corte frame --json`
+ * lists the views a frame draws under `passes`, in the order they're drawn, with their readers,
+ * what each reads and what each leaves out.
+ *
+ * ```ts
+ * import { Space } from "corte-video"
+ * import { Schema } from "effect"
+ *
+ * // A monitor showing what a second camera, off to the side, sees.
+ * const side = Space.pass("Side", {
+ *   camera: { position: [5, 1, 0], target: [0, 0, 0], projection: { kind: "perspective", fov: 40 } },
+ * })
+ * const Feed = Space.shader("Feed", {
+ *   params: Schema.Struct({}),
+ *   inputs: { feed: "passColor" },
+ *   surface: "surface.emission = sample_feed(input.uv).rgb;",
+ * })
+ * export const monitor = Space.tags.plane
+ *   .geometry({ width: 1.6, height: 0.9 })
+ *   .material({ color: "#000000" })
+ *   .material(Feed.with({}, { feed: side.color }))
+ * ```
  *
  * @category constructors
  */

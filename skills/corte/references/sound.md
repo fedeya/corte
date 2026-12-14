@@ -1,7 +1,7 @@
 # Sound
 
 Delivery specs, voice casting, foley/sync mechanics, mixing, and audio-reactive views in corte.
-API details live in `references/corte-api.md`; stock libraries and licenses in `references/tools.md`.
+The API is in `corte docs` (`corte docs Sound`, `corte docs Mix`, `corte docs Speech`); stock libraries and licenses in `references/tools.md`.
 
 ## Delivery & perceptual specs
 

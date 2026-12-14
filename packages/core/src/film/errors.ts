@@ -389,6 +389,15 @@ const LayoutReason = Schema.Union([
  * Why a film can't be laid out, or one of its nests: `nest` is then the nest's name, as `Film.nest`
  * was given it, and the moments `reason` holds are the nest's own, from its zero, not the film's.
  *
+ * It's found before any frame is drawn, and its `reason` is an error of its own that names the
+ * shot: a stretch with nothing on screen (`NoPictureError`), two shots at once
+ * (`ShotsOverlapError`), a shot of no time (`EmptyShotError`), a program that runs past its shot's
+ * `length` (`ShotOverrunError`), transitions that take more of a shot than it lasts
+ * (`TransitionTooLongError`), a timeline that waits on the world outside or forever
+ * (`WaitsOutsideError`, `WaitsForeverError`), a value the film can't keep that the timeline didn't
+ * catch (`Film.InvalidValueError`), and the others `reason` lists. Every command that takes the
+ * film fails with it, its message saying what to change.
+ *
  * @category errors
  */
 export class LayoutError extends Schema.TaggedError<LayoutError>("corte/Film/LayoutError")("LayoutError", {

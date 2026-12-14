@@ -59,8 +59,14 @@ const turn = (a: Vec3, b: Vec3, t: number): Vec3 => {
  * @category models
  */
 export interface Hold {
+  /**
+   * The surface, as `Space.surfacePoint` gives it in the chain's coordinates, or a function of how
+   * far it has given, from 0 to 1, for one that goes down under the tip: a key's top.
+   */
   readonly on: SurfacePoint | ((pressure: number) => SurfacePoint)
+  /** When the tip is on it and it starts to give: a mark, such as a note's start, or a span into the stretch. */
   readonly down: Video.Edge
+  /** When it starts back, a mark or a span into the stretch; without one, the hold lasts. */
   readonly up?: Video.Edge
 }
 
@@ -74,9 +80,13 @@ export interface Hold {
  * @category models
  */
 export interface TouchOptions {
+  /** The view's moment, `h.reads.time`. */
   readonly time: Video.Now
+  /** The surfaces the tip holds to, in the order it makes them, at least one. */
   readonly holds: readonly [Hold, ...ReadonlyArray<Hold>]
+  /** How far the tip's point stays off a surface it rests on: a fingertip pad's radius, a sole's thickness. */
   readonly clearance: number
+  /** How much higher it waits before its first hold and after its last, and rises between two. */
   readonly hover: number
   /** How long the tip takes to come down onto a surface, ending at its `down`. Defaults to `"0.08 seconds"`. */
   readonly approach?: Moment.PictureSpan
@@ -98,8 +108,11 @@ export interface TouchOptions {
  * @category models
  */
 export interface Touch {
+  /** The contact to give `Kinematics.reach3D` as its `target`. */
   readonly target: Kinematics.Contact & { readonly clearance: number }
+  /** How far each hold's surface has given, from 0 to 1, in the order of the holds. */
   readonly pressures: ReadonlyArray<number>
+  /** Whether the tip rests on a surface. */
   readonly touching: boolean
 }
 

@@ -32,8 +32,11 @@ import type * as Scene from "./scene.ts"
  * @category sources
  */
 export interface Canvas {
+  /** How many pixels across. */
   readonly width: number
+  /** How many pixels down. */
   readonly height: number
+  /** Four bytes a pixel, red, green, blue and alpha, not premultiplied, row by row from the top left. */
   readonly rgba: Uint8Array
 }
 
@@ -364,10 +367,34 @@ export function source<
 >(
   name: string,
   options: {
+    /**
+     * The Schema its params decode with: `Source.with(params)` takes them, and the frame decodes
+     * them when it draws. Pass time, the frame or a seed as params: a draw reads nothing else.
+     */
     readonly params: S
+    /**
+     * A SkSL shader instead of `draw`: `half4 main(float2 p)` from the top left of its raster
+     * pixels, returning premultiplied RGBA. Each param is a uniform of its name (numbers `float`,
+     * tuples `float2` to `float4`, opaque colors `float3`); `uniform float2 canvasSize;` is its
+     * size; each input a `uniform shader` read with `picture.eval(p)` in its own pixels, its size
+     * `pictureSize`. An invalid program fails with the compiler's report.
+     */
     readonly sksl?: never
+    /**
+     * Data loaded once first, `Pixels.load(schema, effect)`, for a source that reads a file or a
+     * film's service: the timeline yields `Source.prepare` and `draw` gets the data last.
+     */
     readonly load?: never
+    /**
+     * Fills `canvas.rgba` from `(canvas, params, inputs, data)`, a pure function: it may run on
+     * `corte render`'s threads, so it reads no clock, no `Math.random()` and nothing the module
+     * changes.
+     */
     readonly draw: Draw<S["Type"], undefined, Sources.InputKeys<A>>
+    /**
+     * The names of the drawings it reads, `["picture"]`: `h.pixels.source(call, { picture })` gives
+     * each, drawn at the source's box and resolution, or at its own size with `Video.texture`.
+     */
     readonly inputs?: A
   },
 ): Source<S["~type.make.in"], Sources.InputKeys<A>>
@@ -594,7 +621,13 @@ export type FilterDraw<P, D = undefined> = (canvas: Placed, params: P, layer: Ca
 const lengthOf = (reach: number): number => (Number.isNaN(reach) ? 0 : Math.max(0, reach))
 
 type FilterParams<S extends Schema.Codec<unknown, unknown>> = {
+  /** The Schema its params decode with: `Filter.with(params)` takes them, and the frame decodes them when it draws. */
   readonly params: S
+  /**
+   * How far around a pixel it reads, in the layer's units, for these params: the layer is drawn
+   * that much past what the frame shows, so the edge isn't read as empty. Reaches of a layer's
+   * filters add up.
+   */
   readonly reach?: ((params: S["Type"]) => number) | undefined
 }
 
@@ -685,9 +718,21 @@ type SkslParams = Schema.Codec<Readonly<Record<string, Uniform>>, Schema.JsonObj
 export function filter<S extends SkslParams & { readonly fields: { layer?: never; layerSize?: never } }>(
   name: string,
   options: FilterParams<S> & {
+    /**
+     * A SkSL shader: `uniform shader layer;` is the image so far, `uniform float2 layerSize;` its
+     * size in the layer's units, and each param a uniform of its name; `half4 main(float2 p)` gets
+     * the layer's local coordinates and returns premultiplied RGBA from `layer.eval(...)`.
+     */
     readonly sksl: string
+    /** Data loaded once first, for a filter drawn by `draw`: `Pixels.load(schema, effect)`. */
     readonly load?: never
+    /**
+     * Draws in JavaScript instead of `sksl`: `(canvas, params, layer, data)`, a pure function.
+     * Measure from `canvas.box`, in units of `canvas.scale`, so what it draws stays on the layer as
+     * it moves.
+     */
     readonly draw?: never
+    /** A filter takes no inputs: its input is the layer. */
     readonly inputs?: never
   },
 ): Filter<S["~type.make.in"]>

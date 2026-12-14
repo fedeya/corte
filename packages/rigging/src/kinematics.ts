@@ -20,10 +20,15 @@ const BendAngle = Schema.Finite.check(Schema.isBetween({ minimum: 0, maximum: 18
  * @category models
  */
 export const ReachOptions = Schema.Struct({
+  /** Where the first link starts, as a shoulder or a hip: a point in the drawing, +y down. */
   root: Point,
+  /** The two links' lengths, root first, in the drawing's pixels: they never stretch. */
   lengths: Schema.Tuple([Length, Length]),
+  /** Where the tip should go, in the same drawing space as `root`. */
   target: Point,
+  /** Which side of the line from the root to the target the joint goes, looking along it. */
   bend: Schema.Literals(["left", "right"]),
+  /** How far the joint bends, `min` and `max` in degrees, 0 straight and 180 folded back. */
   jointAngle: Schema.optionalKey(
     Schema.Struct({ min: BendAngle, max: BendAngle }).check(
       Schema.makeFilter(({ min, max }) => min <= max || "jointAngle.min must be at most jointAngle.max"),
@@ -47,10 +52,18 @@ export type ReachOptions = typeof ReachOptions.Type
  * @category models
  */
 export interface Pose {
+  /** Where the two links meet: an elbow, a knee. */
   readonly joint: Point
+  /** Where the tip is: a hand, a foot. Place what it holds here. */
   readonly end: Point
+  /**
+   * Each link's heading, clockwise from +x in degrees, root first: turn a drawing of a link round
+   * its start by it.
+   */
   readonly rotations: readonly [first: number, second: number]
+  /** Whether the tip is on the target. */
   readonly reached: boolean
+  /** How far the tip is from the target, 0 when it's on it. */
   readonly miss: number
 }
 
@@ -238,15 +251,20 @@ export type Joint = typeof Joint.Type
  * @category models
  */
 export const Reach3DOptions = Schema.Struct({
+  /** Where the first link starts: a knuckle, a hip, a gripper's wrist. */
   root: Vec3,
+  /** The links' lengths from the root to the tip, one for each link. They never stretch. */
   lengths: Schema.NonEmptyArray(Length),
+  /** The joints between the links, root to tip, one fewer than the links: how far each bends and its share. */
   joints: Schema.optionalKey(Schema.Array(Joint)),
+  /** The way the joints point, a direction: a knee bends forward, a knuckle up and back. */
   bend: Vec3.check(
     Schema.makeFilter(
       (v) =>
         lengthOf(v) > 0 || "`bend` has no length: give the way the joints point, as [0, 1, 0] for joints that point up",
     ),
   ),
+  /** Where the tip goes: a point, or a contact on a surface, which it holds its clearance off. */
   target: Schema.Union([Vec3, Contact]),
 }).check(
   Schema.makeFilter(
@@ -271,7 +289,9 @@ export type Lengths = readonly [number, ...ReadonlyArray<number>]
  * @category models
  */
 export type Reach3DOptions<L extends Lengths = Lengths> = Omit<typeof Reach3DOptions.Type, "lengths" | "joints"> & {
+  /** The links' lengths from the root to the tip, one for each link. They never stretch. */
   readonly lengths: L
+  /** The joints between the links, root to tip, one fewer than the links: how far each bends and its share. */
   readonly joints?: Between<L, Joint>
 }
 
@@ -334,11 +354,17 @@ export interface ContactMiss {
  * @category models
  */
 export interface Pose3D<L extends Lengths = Lengths> {
+  /** The root, each joint and the tip, in order: a tube's points, or where to put a sphere on each joint. */
   readonly points: readonly [root: Vec3, ...Each<L, Vec3>]
+  /** Each link as a placement, root to tip, for the parts drawn on it. */
   readonly links: Each<L, Link3D>
+  /** How each joint is bent, and the stop it rests on, if any. */
   readonly joints: Between<L, Bent>
+  /** Whether the tip is on the target. */
   readonly reached: boolean
+  /** How far the tip is from the target: a key out of reach shows up here, since no link stretches. */
   readonly miss: number
+  /** With a contact for a target: how far the tip is off the surface, `gap`, and along it, `slip`. */
   readonly contact?: ContactMiss
 }
 

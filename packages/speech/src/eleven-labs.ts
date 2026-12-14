@@ -22,7 +22,8 @@ const sampleRate = 24_000
 
 /**
  * ElevenLabs' speech models when this was written; a newer one goes by its name too. v3 and v4 act
- * the most, and read audio tags such as `[whispers]` in the text; `eleven_multilingual_v2`, its
+ * the most, and read audio tags such as `[whispers]` in the text, which a line's `caption` then
+ * gives without them, `Villain.say("[whispers] Run.", { caption: "Run." })`; `eleven_multilingual_v2`, its
  * default, is the steadiest for long narration; the flash models are faster and cheaper.
  *
  * @category models

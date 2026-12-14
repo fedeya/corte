@@ -218,6 +218,7 @@ type ViewClock<C, SR, X> =
   | (X extends unknown ? ClockOf<X[keyof X]> | Timed<View.Requirements<X[keyof X]>> : never)
 type Names<X> = X extends unknown ? keyof X : never
 interface Placement {
+  /** Tells it apart from its siblings, as an Effect UI key does, so a part that comes and goes keeps its identity. */
   key(key: string): this
   /** Where it goes in its group: its origin, or its anchor when it has one. */
   position(value: Space.Vec3): this
@@ -237,14 +238,43 @@ interface Placement {
    * between the stops `min` and `max`. `undefined` takes the hinge away.
    */
   hinge(value: Scene3D.Hinge | undefined): this
+  /**
+   * Turns it in degrees, first round x, then y, then z, each round its group's axes, counterclockwise
+   * seen from the axis's positive end. It's sized by `scale` first, then turned, then moved to
+   * `position`. +y is up and a mesh's front is its +z, so `[0, 90, 0]` turns a thing that faced a
+   * camera on +z to face +x. To face a point, give it a `target` instead of working out degrees;
+   * with one, `rotation` turns it in its own axes before it faces there. See `Space.Thing`.
+   */
   rotation(degrees: Space.Vec3): this
+  /** Sizes it: one factor for every axis, or one each, `[x, y, z]`, before it's turned and moved. */
   scale(value: number | Space.Vec3): this
+  /**
+   * A point of the world, not of its group, that its front, its +z, faces wherever its group carries
+   * it, its top toward `up`: a head following a fly, an arrow at its mark. Animate where it looks by
+   * moving the point. `rotation` turns it in its own axes first, so `[90, 0, 0]` makes its +y the
+   * side that faces.
+   */
   target(world: Space.Vec3): this
+  /**
+   * With a `target`, which way its top, its +y, leans, as a direction of the world: +y by default.
+   * Turn it to roll the thing round the way it faces, as a car banks into a turn, or give it a
+   * surface's normal to stand the thing on it: `.position(hit.point).target(ahead).up(hit.normal)`.
+   */
   up(value: Space.Vec3): this
+  /**
+   * Its whole placement at once, as `Space.Placement` holds it: `position`, `anchor`, `slide`,
+   * `hinge`, `rotation`, `scale`, `target` and `up`. Use it for a placement worked out elsewhere,
+   * such as a ride along a curve: `.placement(Space.onCurve(curve, { distance }))`.
+   */
   placement(value: Scene3D.Placement): this
 }
 interface Shadowed extends Placement {
-  /** A boolean edits casting. Object fields edit casting and receiving independently. */
+  /**
+   * Whether it casts and receives shadows: a boolean says casting alone, `{ cast, receive }` each
+   * on its own, as a shadow catcher's `{ cast: false, receive: true }`. It receives by default and
+   * casts where it's solid enough: glass and blended surfaces don't. The lights that cast them say
+   * so in their own `shadow`. `corte frame --json` lists these choices under `shadowSurfaces`.
+   */
   shadow(value: Scene3D.Participation): this
 }
 interface Ambient {
@@ -297,8 +327,21 @@ type Figure<
   Mirror extends boolean = false,
 > = Shadowed &
   Ambient & {
+    /**
+     * Its size and shape, in its own units, as the `Space` function of its name makes the mesh:
+     * a box's `width`, `height`, `depth` and corner `radius`, a sphere's `radius`, a lathe's
+     * `profile`, a tube's `points` or `curve` and `radius`, a loft's `sections`. Without it, a
+     * box, a sphere, a cylinder and a plane take their defaults, one unit across; a lathe, an
+     * extrude, a tube, a sweep and a loft need it. `corte frame --json` lists each in `shapes`.
+     */
     geometry(value: Geometry<ShapeOf<K>>): Figure<K, true, A, W, S, Bend, Mirror>
-    /** Give the surface a back and a rim at each open edge. Clear the wall and its paints with undefined. */
+    /**
+     * Gives the surface a back and a rim at each open edge, so a sheet, an open lathe or a loft with
+     * `caps: false` becomes a solid a boolean can take: `{ thickness, side, names }`, `thickness`
+     * square to the surface in its local units. Name the back or the rim to paint it with
+     * `.materials`: `.wall({ thickness: 0.02, names: { rim: "Lip" } }).materials({ Lip: { color: "red" } })`.
+     * `undefined` clears the wall and its paints. `corte frame --json` shows it in `shapes[].wall`.
+     */
     wall<const Next extends Space.Wall | undefined>(
       value: Mirror extends true ? never : Bend extends "grid" ? never : Next & CheckedWall<Next, S>,
     ): Figure<K, Ready, A, Next, Next extends undefined ? Empty : S, Bend, Mirror>
@@ -310,9 +353,23 @@ type Figure<
     >(
       value: R,
     ): Figure<K, Ready, A, W, S, Bend, R extends EnvironmentReflection ? false : true>
+    /**
+     * Moves its points from their rest shape before it's placed: a `Deform` field called with its
+     * params, `.deform(Bend.with({ amount }))`, or, on a flat plane without a wall, a `Deform.Grid`
+     * of destinations for its cells. A mirror can't bend.
+     */
     deform<const D extends Deform.Call | (Sheet<K, W> extends true ? Deform.Grid : never)>(
       value: Mirror extends true ? never : D,
     ): Figure<K, Ready, A, W, S, D extends Deform.Grid ? "grid" : "field", Mirror>
+    /**
+     * What it's made of and how it's painted: `color`, a `texture` and a `normalMap`, the fields of
+     * `Space.Material` (`roughness`, `metalness`, `coat`, `transmission`, `emission`, `unlit`, …),
+     * a `layer` for passes and masks, or a `shader` made with `Space.shader`. Later calls add to
+     * earlier ones, field by field; a field given `undefined` takes the edit back. A picture is an
+     * `Assets.image`, pixels made in code, or a `Video.texture` drawn every frame; give it as
+     * `{ source, sampling: "pixelated" }` to keep its texels square. See `Space.Material` for what
+     * each field does and recipes for chrome, glass, car paint and the rest.
+     */
     material<const P extends Painting>(
       value: P & Strict<P> & (Mirror extends true ? { readonly shader?: null } : unknown),
     ): Figure<K, Ready, Apply<A, P>, W, S, Bend, Mirror>
@@ -322,10 +379,13 @@ type Figure<
     ): Figure<K, Ready, A, W, Surfaces<S, P>, Bend, Mirror>
   } & (Ready extends true ? Surfaced<A | Values<S>> & (Sheet<K, W> extends true ? unknown : SolidOperand) : unknown)
 interface FacingPlacement {
+  /** Tells it apart from its siblings, as an Effect UI key does, so a part that comes and goes keeps its identity. */
   key(key: string): this
+  /** Where its middle goes in its group. */
   position(value: Space.Vec3): this
   /** Run it from `position` along a direction of its group, held between two stops, as a thing's `slide`. */
   slide(value: Scene3D.Slide | undefined): this
+  /** Sizes the card: one factor, or one each for its width and height and a third that does nothing on a flat card. */
   scale(value: number | Space.Vec3): this
   /** Turn counterclockwise in the image, in degrees. */
   roll(degrees: number): this
@@ -333,7 +393,18 @@ interface FacingPlacement {
 type Facing<K extends "sprite" | "ribbon", Ready extends boolean, A = Empty> = (K extends "sprite"
   ? FacingPlacement
   : Placement) & {
+  /**
+   * A sprite's size: `width` and `height`, 1 each by default, or `shape: "circle"` and a
+   * `diameter`, a round point. A ribbon's path: `points`, in order, each a local `position` and
+   * optionally its own full `width`, a `tint` and an `opacity`, and a `width` for the points that
+   * don't say theirs. Give a ribbon the whole path at each moment: build a trail from film time with
+   * `Animation.emit`. `corte frame --json` lists each in `shapes`, a ribbon with its point count.
+   */
   geometry(value: Geometry<ShapeOf<K>>): Facing<K, true, A>
+  /**
+   * What it's made of and how it's painted, as a shape's `material`: `color`, a `texture`, the
+   * fields of `Space.Material`. A card facing the camera is usually `unlit`, a picture as it is.
+   */
   material<const P extends Painting>(value: P & Strict<P>): Facing<K, Ready, Apply<A, P>>
 } & (Ready extends true ? Surfaced<A> : unknown)
 /**
@@ -354,25 +425,41 @@ interface PointsWithoutGeometry<A = Empty> extends Placement {
    * built a point at a time in JavaScript. Computed `positions` and `diameters` need bounds.
    */
   geometry(value: Clouds.PointsGeometry): Points<A>
+  /**
+   * What its points are made of, as a shape's `material`: a `color` their own `colors` multiply,
+   * `unlit` for points shown as they are, `opacity`, the fields of `Space.Material`.
+   * `corte frame --json` lists each cloud in `shapes`: its `count`, `diameter`, whether it's
+   * `colored` and `faded`, its box `low` to `high`, and the `bytes` it binds.
+   */
   material<const P extends Painting>(value: P & Strict<P>): PointsWithoutGeometry<Apply<A, P>>
 }
 interface Points<A> extends Placement, Surfaced<A> {
+  /** New points for the cloud, as `h.points.geometry` takes them: what the arrays hold now. */
   geometry(value: Clouds.PointsGeometry): Points<A>
+  /** What its points are made of, as `h.points.material` says. */
   material<const P extends Painting>(value: P & Strict<P>): Points<Apply<A, P>>
 }
 interface Lettering<A = Empty> extends Solid {
   /** Extrude the face in ems. Depth defaults to 0.2, spacing to zero. */
   geometry(value: Omit<ShapeOf<"text">, "kind" | "font" | "text"> & { readonly font: FontFile }): Words<A>
+  /** What its letters are made of, as a shape's `material` says: `color`, the fields of `Space.Material`. */
   material<const P extends Painting>(value: P & Strict<P>): Lettering<Apply<A, P>>
 }
 interface Words<A> extends Solid {
+  /**
+   * The text it sets in its font, as one line, one em a unit: centered on its origin along x, its
+   * baseline at y 0 and its depth centered on z. A character the font has no glyph for fails the frame.
+   */
   children(text: string): Letters<A>
+  /** What its letters are made of, as a shape's `material` says. */
   material<const P extends Painting>(value: P & Strict<P>): Words<Apply<A, P>>
 }
 interface Letters<A> extends Solid, Surfaced<A> {
+  /** What its letters are made of, as a shape's `material` says. */
   material<const P extends Painting>(value: P & Strict<P>): Letters<Apply<A, P>>
 }
 interface Lights extends Entry<never, "node"> {
+  /** Tells it apart from its siblings, as an Effect UI key does. */
   key(value: string): this
 }
 // A camera selection is a prop, never a spatial child or a live model in the captured world.
@@ -389,11 +476,28 @@ export const lens = (value: Lens) =>
   selection in value ? { model: value.model, node: value.node, placements: [...value.parents, value.model] } : value
 
 interface Animated {
-  /** Sample one clip or a weighted mix in seconds. Replace the selection or pass undefined to clear it. */
+  /**
+   * Plays its file's clips: one, `{ clip: "Open", time }`, sampled at `time` seconds and looping
+   * unless `loop: false` holds its ends, or a mix, `[{ clip: "Walk", time, weight: 1 - run }, {
+   * clip: "Run", time, weight: run }]`, each `weight` from 0 to 1, 1 by default. Each call replaces
+   * the clips before it; `undefined` clears them. A misspelled clip fails with the names there
+   * are; `Space.read` lists a mesh's `scene.clips`. `corte frame --json` lists what played under
+   * `animations`: each clip's sampled time, its weight and how many tracks matched. See `Space.Pose`.
+   */
   animation<const A extends Play | undefined>(value: AnimationInput<A>): this
-  /** Layer animation on a subtree or override transforms, visibility and morph weights. Merge by node, field and target. Pass undefined to release one. */
+  /**
+   * Edits its nodes by name, after its clips: `position`, `anchor`, `slide`, `hinge`, `rotation`
+   * and `scale` as a thing takes them, `visible: false` to hide a node and what hangs from it,
+   * `morphs: { Smile: 0.8 }` for shape keys, and `animation` to play a clip on that subtree alone,
+   * a wave on an arm. Edits merge by node, field and morph; a field given `undefined` gives it
+   * back to the clip. `Space.read` lists a mesh's `scene.nodes`; `corte frame` lists effective
+   * morph weights under `morphs` and where anchored nodes landed under `anchors`. See `Space.Pose`.
+   */
   nodes<const E extends NodeEdits>(value: NodeInput<E>): this
-  /** Apply the supplied animation and node edits as a single reusable value. */
+  /**
+   * Its clips and node edits as one value, a `Space.Pose`: share it with
+   * `Space.nodePlacement(mesh, "Lid", pose)` to find a point on a moving part.
+   */
   pose<const P extends Space.Pose>(value: CheckedPose<P>): this
 }
 interface Model<M extends Space.Mesh | ModelFile, A = Empty, S = Empty>
@@ -403,7 +507,24 @@ interface Model<M extends Space.Mesh | ModelFile, A = Empty, S = Empty>
     Solid<[M] extends [Space.Plane] ? Deform.Grid : never, Scene3D.Reflections> {
   /** A mesh in hand is a solid a boolean can take; a model file is read first, with `Space.read`. */
   readonly [solidOperand]: [M] extends [Space.Mesh] ? true : false
+  /**
+   * What the whole model is made of, over what each of its surfaces says, field by field:
+   * `{ metalness: 1 }` makes it all metal and keeps each part's roughness. A `color` replaces every
+   * surface's base color and keeps its texture and vertex colors, which multiply it; `undefined`
+   * takes an edit back. A glTF model is drawn as its own materials say without one: its pictures,
+   * metal, roughness, glow, coat, anisotropy, iridescence, sheen, transmission, dispersion, alpha
+   * and sides. What it can't draw, `corte frame` lists under `unread`. A model whose faces point
+   * the wrong way and show holes takes `doubleSided: true`. See `Space.Material`.
+   */
   material<const P extends Painting>(value: P & Strict<P>): Model<M, Apply<A, P>, S>
+  /**
+   * What the surfaces of each name are made of, over `material`: `{ Tires: { matte: true, coat:
+   * { strength: 0 } } }` makes a car's tires rubber under a lacquered body, and `{ Display: {
+   * color: "white", texture: screen, unlit: true } }` lights a monitor's screen. A name's `color`
+   * wins over the model's. Each also takes `reflections` and `ambient`. A name the mesh's surfaces
+   * don't have fails with an `InvalidPartError` that lists the names there are; `Space.read` lists
+   * them in its mesh's `surfaces`.
+   */
   materials<const P extends Readonly<Record<string, NamedPainting>>>(
     values: P & { readonly [K in keyof P]: Strict<P[K], NamedPainting> },
   ): Model<M, A, Surfaces<S, P>>
@@ -417,7 +538,9 @@ interface Studio<A = Empty, S = Empty>
   camera(name: string, parents?: ReadonlyArray<Scene3D.Placement>): CameraSelection
   /** All punctual lights, or just the named nodes. An empty list leaves the studio dark. */
   lights(names?: ReadonlyArray<string>): Lights
+  /** What the whole scene's surfaces are made of, over what they say, as `h.mesh`'s `material`. */
   material<const P extends Painting>(value: P & Strict<P>): Studio<Apply<A, P>, S>
+  /** What the scene's surfaces of each name are made of, as `h.mesh`'s `materials`. */
   materials<const P extends Readonly<Record<string, NamedPainting>>>(
     values: P & { readonly [K in keyof P]: Strict<P[K], NamedPainting> },
   ): Studio<A, Surfaces<S, P>>
@@ -470,6 +593,10 @@ interface Group<I extends Use = never, R = never, Clock extends boolean = never>
    * ```
    */
   ambient(value: Scene3D.Ambient): this
+  /**
+   * The parts it places, each relative to it: things, groups, lights, copies, other views' parts.
+   * `null`, `false` and `undefined` draw nothing, so `cond && part` leaves a part out.
+   */
   children<const C extends Children>(
     ...xs: C
   ): Group<I | UsesOf<C[number]>, R | Needs<C[number]>, Clock | ClockOf<C[number]>>
@@ -541,7 +668,11 @@ type Repeated<
    * See `Space.Ambient`.
    */
   ambient(value: Scene3D.Ambient): Repeated<I, R, Clock, K, Placed>
-  /** Place one copy of the selected drawing per row, in order. */
+  /**
+   * One copy of its children for each row, in order: each a `Space.Instance`, its placement in the
+   * batch's group, a `tint` that multiplies its colors in linear light and an `opacity` that fades
+   * its surfaces and dims its lamps. With `.variants`, each row's `variant` names the version it shows.
+   */
   placements<const A extends ReadonlyArray<Scene3D.Instance<Exclude<K, undefined>>>>(
     rows: Rows<Scene3D.Instance<Exclude<K, undefined>>, A>,
   ): Repeated<I, R, Clock, K, true>
@@ -599,6 +730,7 @@ type Repeated<
     K,
     Placed,
     {
+      /** What each copy is: these parts, placed again at every row or column of `placements`. */
       children<const C extends readonly [Input, ...Array<Input>]>(
         ...children: C
       ): Repeated<I | UsesOf<C[number]>, R | Needs<C[number]>, Clock | ClockOf<C[number]>, never, Placed>
@@ -653,7 +785,16 @@ interface World<I extends Use = never, R = never, Clock extends boolean = never>
   R,
   HasClock<Clock>
 > {
+  /** The camera it's seen through, as `h.world.camera` takes it; a later call replaces it. */
   camera(value: Lens): this
+  /**
+   * How it's lit and finished, as `Space.Environment` holds it: `light`, the sun and the light from
+   * all round (`false` for none), `sky`, a gradient or a panorama, `fog`, `background`, `bloom`,
+   * `outline`, `rays`, `occlusion`, `tone` (`"agx"` or `"neutral"`) with `exposure` in stops, and
+   * `antialias`. Color is linear light, as in Blender: half the light shows as `#BCBCBC`, so the
+   * default `ambient` of 0.07 and bloom's `threshold` are small numbers, and light past white clips
+   * unless a `tone` rolls it off. Later calls change only what they say.
+   */
   environment(value: Environment): this
   /** Append effects in order to the main camera. A false or absent effect is skipped. */
   post<const C extends ReadonlyArray<PostInput>>(
@@ -663,6 +804,7 @@ interface World<I extends Use = never, R = never, Clock extends boolean = never>
     R | Required<PostMaps<C[number]>>,
     Clock | Timed<Required<PostMaps<C[number]>>>
   >
+  /** Its parts: things, groups, lights and other views' parts, placed in the world's coordinates. */
   children<const C extends Children>(
     ...xs: C
   ): World<I | UsesOf<C[number]>, R | Needs<C[number]>, Clock | ClockOf<C[number]>>
@@ -677,9 +819,62 @@ type Point = LampStyle & Omit<Scene3D.PointLight, "kind" | "position">
 type Spot = LampStyle & Omit<Scene3D.SpotLight, "kind" | "position" | "target">
 // A rectangle light casts no shadow, so it takes none.
 type Rect = LampStyle & { readonly shadow?: never } & Omit<Scene3D.RectAreaLight, "kind" | "position" | "target" | "up">
+// What each lamp takes, each documented for `corte docs Space.H.spotLight`.
+interface Bulb {
+  /**
+   * Where it is, in its group's coordinates: it moves, turns and is copied with its group, as a
+   * part is, a copy's `tint` multiplying its color and its `opacity` its intensity.
+   */
+  readonly position: Space.Vec3
+}
+interface Aimed {
+  /**
+   * What it points at: `{ local: point }`, a point in its group's coordinates that moves with the
+   * group, as its position does, or `{ world: point }`, a point of the world that stays put
+   * wherever the group carries the lamp. A lamp aimed at its own position fails the frame.
+   */
+  readonly target: Target
+}
+interface PointFields extends Bulb {
+  /**
+   * Its `color`, how far it reaches, `range`, fading to nothing there, and how bright it is,
+   * `intensity`, 1 by default, as bright as its color. `shadow: true`, or a `Space.Shadow` such as
+   * `{ resolution: 1024, softness: 0.08 }`, makes things cast shadows from it, every way; `scatter`
+   * is its share of the light a scattering fog shows. Later calls change only what they say. See
+   * `Space.PointLight`.
+   */
+  readonly style: Point
+}
+interface SpotFields extends Bulb, Aimed {
+  /**
+   * Its `color`, `range` and `intensity`, as a point light's, the cone's width, `angle` degrees
+   * across, and `softness`, the share of the cone its edge fades over, 0.2 by default. `shadow`
+   * makes things in the cone cast shadows, on what's behind them and in a scattering fog; `scatter`
+   * is its share of the fog's light. Later calls change only what they say. See `Space.SpotLight`.
+   */
+  readonly style: Spot
+}
+interface RectFields extends Bulb, Aimed {
+  /**
+   * Its size, `width` by `height`, its `color`, and `intensity`, how bright it lights where it's
+   * aimed: 1 by default, a white card there as bright as its color, so its size says how soft its
+   * light is, not how bright. It casts no shadow and isn't drawn. Later calls change only what they
+   * say. See `Space.RectAreaLight`.
+   */
+  readonly style: Rect
+}
+interface RectTurn {
+  /**
+   * Turns it round its aim: its height runs as near to this direction, in its group's axes, as it
+   * can, `[0, 1, 0]` by default. Aimed straight along it, as a top light aimed down is, give it
+   * another to choose which way the rectangle lies.
+   */
+  readonly up: Space.Vec3
+}
 // A light becomes a child when all its properties are set, in either order; `Optional` ones it
 // takes whenever.
 type Light<F, Missing extends keyof F = keyof F, Optional = Record<never, never>> = {
+  /** Tells it apart from its siblings, as an Effect UI key does. */
   key(value: string): Light<F, Missing, Optional>
 } & {
   readonly [K in keyof F]: (
@@ -692,37 +887,78 @@ type Light<F, Missing extends keyof F = keyof F, Optional = Record<never, never>
 // A position or rotation still allows a fixed or dynamic body. A fixed body
 // cannot take a velocity, and a kinematic one needs a clock-driven placement.
 type BodyBuilder<K extends Rigid.Kind | "initial" | "placed" = "initial", Ready extends boolean = true> = {
+  /** Tells it apart from its siblings, as an Effect UI key does. */
   key(value: string): BodyBuilder<K, Ready>
+  /**
+   * The name the simulation knows it by: `Physics.follow(fall, "ball")` reads its pose,
+   * `fall.contacts` name it in `between`, and a joint's `to` holds another body to it.
+   */
   name(value: string): BodyBuilder<K, Ready>
+  /** How much it grips what it slides on: 0 for ice, about 1 for rubber, 0.5 by default. Where two meet, theirs are averaged. */
   friction(value: number): BodyBuilder<K, Ready>
+  /** The share of its speed it keeps off a hit, from 0, by default, to 1. Where two meet, theirs are averaged. */
   bounce(value: number): BodyBuilder<K, Ready>
+  /**
+   * The shape it collides as, instead of its meshes': a `box`, a `sphere`, a `cylinder` or a
+   * convex `hull` of a mesh, each placed with its own `position` and `rotation`, or a list of them.
+   * A fixed or kinematic body can also collide as a `surface`, a mesh as it is, a terrain's.
+   */
   collider(value: Rigid.Colliders<K extends "fixed" | "kinematic" ? Rigid.Shape : Rigid.Solid>): BodyBuilder<K, Ready>
 } & (K extends "initial"
   ? {
+      /**
+       * What moves it: `"dynamic"`, by default, falls and is pushed; `"fixed"` never moves, a floor or
+       * a wall; `"kinematic"` goes where the film says, however hard it's hit: give it `.placement`.
+       */
       type(kind: "fixed"): BodyBuilder<"fixed">
       type(kind: "dynamic"): BodyBuilder<"dynamic">
       type(kind: "kinematic"): BodyBuilder<"kinematic", false>
     }
   : K extends "placed"
-    ? { type(kind: "fixed"): BodyBuilder<"fixed">; type(kind: "dynamic"): BodyBuilder<"dynamic"> }
+    ? {
+        /** What moves it: `"dynamic"`, by default, or `"fixed"`. A placed body can't be kinematic. */
+        type(kind: "fixed"): BodyBuilder<"fixed">
+        type(kind: "dynamic"): BodyBuilder<"dynamic">
+      }
     : unknown) &
   (K extends "kinematic"
-    ? { placement(value: NonNullable<Rigid.Options["placement"]>): BodyBuilder<K> }
+    ? {
+        /**
+         * Where a kinematic body is at each step, from the simulation's moment as a view reads its
+         * own, `now.age` and `now.at`: `(now) => ({ position, rotation })`.
+         */
+        placement(value: NonNullable<Rigid.Options["placement"]>): BodyBuilder<K>
+      }
     : {
+        /** Where it starts in the world. */
         position(value: Space.Vec3): BodyBuilder<K extends "initial" ? "placed" : K>
+        /** How it starts turned, in degrees round x, then y, then z. */
         rotation(value: Space.Vec3): BodyBuilder<K extends "initial" ? "placed" : K>
       }) &
   (K extends "dynamic" | "initial" | "placed"
     ? {
+        /** How fast it starts moving, in units a second along x, y and z. */
         velocity(value: Space.Vec3): BodyBuilder<"dynamic">
+        /** How fast it starts turning, in degrees a second round x, y and z. */
         spin(value: Space.Vec3): BodyBuilder<"dynamic">
+        /** Its weight for its size, 1 by default: a body twice as dense pushes twice as hard. */
         density(value: number): BodyBuilder<"dynamic">
+        /** How much it slows on its own, as air and a rough floor would: 0 by default; at 1 a body keeps about a third of its speed after a second. */
         drag(value: number): BodyBuilder<"dynamic">
+        /**
+         * Changes to its motion later on: each `{ at, velocity, spin }`, `at` a mark of the film or a
+         * span into the simulation, `velocity` added in units a second and `spin` in degrees a
+         * second, whatever it weighs. See `Physics.Push`.
+         */
         pushes(value: ReadonlyArray<Rigid.Push>): BodyBuilder<"dynamic">
       }
     : unknown) &
   (Ready extends true
     ? {
+        /**
+         * Its parts, drawn and colliding as one: shapes and meshes, each a collider unless `.collider`
+         * says the body's shape, and the `h.joint`s that hold it to other bodies.
+         */
         children<const C extends BodyChildren>(
           ...xs: C
         ): Entry<UsesOf<C[number]>, "node", Needs<C[number]>, HasClock<ClockOf<C[number]>>>
@@ -767,10 +1003,24 @@ export interface Tags {
    * `Physics.joint` reads it back by `name`, its body's name when left out.
    */
   readonly joint: JointTags
+  /**
+   * Parts placed together: moved, turned and sized as one, each placed relative to it, as an arm
+   * swings from its shoulder: `h.group.position(p).rotation(r).children(...parts)`, or
+   * `h.group(...parts)`. It takes a `.target` to face, `.reflections` and `.ambient` for what its
+   * shiny and matte surfaces see round them, and `.anchor`, `.slide` and `.hinge` as a thing does.
+   * See `Space.Group`.
+   */
   readonly group: Omit<Group, never> & {
     <const C extends Children>(...xs: C): Group<UsesOf<C[number]>, Needs<C[number]>, ClockOf<C[number]>>
   }
-  /** Repeat the same parts at every placement, with a single evaluation per sample. */
+  /**
+   * The same parts placed many times, built once a sample: `.placements(rows).children(...parts)`,
+   * each row a `Space.Instance` with its `position`, `rotation`, `scale`, `target`, `up`, `tint`
+   * and `opacity`; `.variants({ a, b })` picks a version per row by its `variant`. For tens of
+   * thousands that move every frame, give `.placements` columns of `Float32Array`s or `Space.compute`
+   * outputs instead of rows, and the GPU places them. Lamps among the parts follow each copy.
+   * `corte frame --json` counts the copies under `spatialBatches`.
+   */
   readonly instances: Repeated
   /**
    * One part in versions of less and less detail, each drawn by the views where it looks smaller
@@ -781,9 +1031,24 @@ export interface Tags {
    * copies whose places a run writes on the GPU, which levels they may draw within its bounds.
    */
   readonly detail: Detail
+  /**
+   * A box, 1 unit each way by default: `.geometry({ width, height, depth })` along x, y and z, and
+   * `radius` to round its edges in `segments` steps. Each face shows a whole texture. See `Space.box`.
+   */
   readonly box: Figure<"box", true>
+  /** A sphere of `radius`, 0.5 by default, in `segments` round and `rings` from pole to pole. See `Space.sphere`. */
   readonly sphere: Figure<"sphere", true>
+  /**
+   * A cylinder up y, of `radius` 0.5 and `height` 1 by default, with sharp rims. As a rod from one
+   * point to another: `.placement(Space.between(a, b, width))`. See `Space.cylinder`.
+   */
   readonly cylinder: Figure<"cylinder", true>
+  /**
+   * A flat rectangle facing +z, 1 by 1 by default, drawn on both sides: a card, a poster, a screen,
+   * a floor laid down with `.rotation([-90, 0, 0])`. `repeat` tiles its texture; `resolution` gives
+   * it cells to bend with `.deform`. Only a plane can be a mirror, `.reflections({ kind: "mirror" })`,
+   * and only without a wall. See `Space.plane`.
+   */
   readonly plane: Figure<"plane", true>
   /** A unit card facing each camera. Use shape "circle" and diameter for a round point.
    * Each enclosing placement's spriteRoll adds to the card's own roll, in degrees. */
@@ -797,9 +1062,28 @@ export interface Tags {
    * thing; its points keep their size across a turn, as sprites do.
    */
   readonly points: PointsWithoutGeometry
+  /**
+   * A flat shape made solid: `.geometry({ shape, depth })`, a polygon of `[x, y]` points pushed
+   * `depth`, 0.2 by default, along z and centered there. An arrow, a logo, a slab. See `Space.extrude`.
+   */
   readonly extrude: Figure<"extrude">
+  /**
+   * A solid turned round y: `.geometry({ profile })`, its outline as `[radius, height]` points
+   * from bottom to top. Start and end at radius 0 to close it; repeat a point for a sharp edge.
+   * A vase, a chess piece, a bottle. See `Space.lathe`.
+   */
   readonly lathe: Figure<"lathe">
+  /**
+   * A tube along a path: `.geometry({ curve, radius })` along a `Space.curve`, or `{ points, radius }`
+   * through points, `radius` 0.1 by default. A cable, a rail, a ring with `closed`. Ride the same
+   * curve with `.placement(Space.onCurve(curve, { distance }))`. See `Space.tube`.
+   */
   readonly tube: Figure<"tube">
+  /**
+   * A polygon swept along a path, as a tube sweeps a circle: `.geometry({ curve, shape })` or
+   * `{ points, shape }`, `shape` in `[x, y]` across the path, x to its right and y up. A rail's
+   * I-section, a moulding, a road. See `Space.sweep`.
+   */
   readonly sweep: Figure<"sweep">
   /** A surface through changing cross sections, as `Space.loft` makes, from `.geometry({ sections })`. */
   readonly loft: Figure<"loft">
@@ -819,12 +1103,103 @@ export interface Tags {
    * a box, to show its section. See `Space.intersect`.
    */
   readonly intersect: BooleanTag
+  /**
+   * Solid letters in a font: `.geometry({ font, depth })` with an `Assets.font` or a `GoogleFonts`
+   * face, the same value a label takes, `depth` in ems, 0.2 by default, and `spacing` between
+   * letters, then `.children("text")`. One em is one unit. `corte frame --json` lists it in
+   * `shapes` with its text and font.
+   *
+   * ```ts
+   * import { GoogleFonts, Space } from "corte-video"
+   *
+   * const Bold = GoogleFonts.Inter({ weight: 800 })
+   * export const Title = Space.view({
+   *   name: "Title",
+   *   view: (h) => h.text.geometry({ font: Bold, depth: 0.3 }).material({ color: "#E8B84A", metalness: 1, roughness: 0.3 }).children("GOLD"),
+   * })
+   * ```
+   */
   readonly text: Lettering
+  /**
+   * A mesh: an OBJ, glTF or GLB file from `Assets.model`, or one made in code (`Space.box`,
+   * `Space.combine`, …). A glTF is drawn as its materials say; `.material` and `.materials` go over
+   * them, `.animation` plays its clips, `.nodes` edits its parts by name and `.pose` does both from
+   * one value. A mesh in hand is a solid a boolean takes.
+   *
+   * ```ts
+   * import { Assets, Space } from "corte-video"
+   *
+   * const car = Assets.model(new URL("./car.glb", import.meta.url), { size: 4 })
+   * export const Car = Space.view({
+   *   name: "Car",
+   *   view: (h) =>
+   *     h.mesh(car)
+   *       .material({ coat: {} })
+   *       .materials({ Tires: { matte: true, coat: { strength: 0 } } })
+   *       .animation({ clip: "Open", time: 1.2, loop: false }),
+   * })
+   * ```
+   */
   readonly mesh: <M extends Space.Mesh | ModelFile>(value: M) => Model<M>
-  /** A glTF scene. Draw its surfaces as a child, select a camera, or place its lights independently. */
+  /**
+   * A glTF scene as a studio: its surfaces, as `h.mesh` draws them, its cameras and its lights. Look
+   * through one of its cameras with `h.world.camera(studio.camera("Main"))` and light the world
+   * with `studio.lights()`, or some by name; imported lights replace the default sun and ambient
+   * light. Leave the studio itself out of the children to use only its camera and lights.
+   * `corte frame --json` reports the camera as `importedCamera` and the lamps as `importedLights`.
+   *
+   * ```ts
+   * import { Assets, Space, Video } from "corte-video"
+   *
+   * const file = Assets.model(new URL("./studio.glb", import.meta.url))
+   * export const Studio = Space.view({
+   *   name: "Studio",
+   *   reads: { time: Video.Time },
+   *   view: (h) => {
+   *     const studio = h.scene(file).animation({ clip: "Intro", time: h.reads.time.age })
+   *     return h.world.camera(studio.camera("Main")).children(studio, studio.lights())
+   *   },
+   * })
+   * ```
+   */
   readonly scene: (value: Space.Mesh | ModelFile) => Studio
-  readonly pointLight: Light<{ position: Space.Vec3; style: Point }>
-  readonly spotLight: Light<{ position: Space.Vec3; target: Target; style: Spot }>
+  /**
+   * A lamp that shines every way from a point, as a bulb does, to `range`: give it `.position` and
+   * `.style({ color, range })`, in either order, and it's a light. It isn't drawn: put a small
+   * `unlit` sphere there to see the bulb. Lamps go in any group and are placed and copied with
+   * it. `corte frame --json` lists every light under `lights`, with its shadow.
+   *
+   * ```ts
+   * import { Space } from "corte-video"
+   *
+   * export const Bulb = Space.view({
+   *   name: "Bulb",
+   *   view: (h) => h.pointLight.position([0, 2, 0]).style({ color: "#FFD9A0", range: 6, intensity: 2, shadow: true }),
+   * })
+   * ```
+   */
+  readonly pointLight: Light<PointFields>
+  /**
+   * A lamp that shines from a point toward its target in a cone, as a stage light does: give it
+   * `.position`, `.target({ local })` or `.target({ world })` and `.style({ color, range, angle })`,
+   * in any order, and it's a light. It isn't drawn. For a beam in the air, give the world's fog a
+   * `scatter` instead of drawing a cone (see `Space.Fog`), and the spot `shadow: true` so what's in
+   * its way shadows the air behind it.
+   *
+   * ```ts
+   * import { Space } from "corte-video"
+   *
+   * export const Stage = Space.view({
+   *   name: "Stage",
+   *   view: (h) =>
+   *     h.spotLight
+   *       .position([0, 4, 2])
+   *       .target({ world: [0, 0, 0] })
+   *       .style({ color: "#FFFFFF", range: 10, angle: 30, softness: 0.4, shadow: true }),
+   * })
+   * ```
+   */
+  readonly spotLight: Light<SpotFields>
   /**
    * A lit rectangle, as a softbox or a panel: its middle at `position`, its face toward `target`,
    * its size and how bright it lights where it's aimed in `style` (see `Space.RectAreaLight`).
@@ -845,12 +1220,36 @@ export interface Tags {
    * })
    * ```
    */
-  readonly rectAreaLight: Light<
-    { position: Space.Vec3; target: Target; style: Rect },
-    "position" | "target" | "style",
-    { up: Space.Vec3 }
-  >
-  readonly world: { camera(value: Lens): World }
+  readonly rectAreaLight: Light<RectFields, "position" | "target" | "style", RectTurn>
+  /**
+   * A 3D world seen through a camera, what `h.space` draws in a video view: start it with
+   * `.camera(...)`, light and finish it with `.environment(...)`, and give it its parts with
+   * `.children(...)`. A view that returns parts without a world is a part for another view's world.
+   *
+   * ```ts
+   * import { Space } from "corte-video"
+   *
+   * export const Still = Space.view({
+   *   name: "Still",
+   *   view: (h) =>
+   *     h.world
+   *       .camera({ position: [0, 1.5, 5], target: [0, 0.5, 0], projection: { kind: "perspective", fov: 35 } })
+   *       .environment({ sky: { kind: "gradient" }, tone: "agx", exposure: 1 })
+   *       .children(
+   *         h.sphere.position([0, 0.5, 0]).material({ color: "#D8DCE0", metalness: 1, roughness: 0.15 }),
+   *         h.plane.rotation([-90, 0, 0]).scale(10).material({ color: "#808080" }),
+   *       ),
+   * })
+   * ```
+   */
+  readonly world: {
+    /**
+     * The camera it's seen through: a `Space.Camera`, its `position`, `target`, `up`, `projection`
+     * (`{ kind: "perspective", fov }` in degrees, or `{ kind: "orthographic", height }`) and
+     * `focus` for depth of field, or a camera a glTF scene holds, `studio.camera("Main")`.
+     */
+    camera(value: Lens): World
+  }
 }
 
 interface Elements extends View.Elements {

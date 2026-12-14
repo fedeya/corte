@@ -341,6 +341,10 @@ const link = (uses: Uses | undefined): Linked | { readonly issue: string } => {
  * luminance before material color, including ambient, sky and other lamps
  * as fill. Unlit surfaces and points with no incident light read zero.
  *
+ * `corte frame --json` lists the shaders a frame draws with under `shaders`: each surface's
+ * program, the values and pictures it was given, and its `attributes` with their first row or the
+ * compute output they read.
+ *
  * ```ts
  * import { Space } from "corte-video"
  * import { Schema } from "effect"
@@ -382,6 +386,8 @@ export const shader = <
  * List the `Space.wgsl` declarations the effect calls in `uses`, by the name it calls them.
  * Programs declare the uniform layout once. As for materials, `.with` binds one sample's
  * values and pictures separately so a drawing retains its own view requirements.
+ * `corte frame --json` lists the effects with the surfaces' shaders under `shaders`, in the order
+ * they run, at `post[0]`, `post[1]` and so on.
  *
  * ```ts
  * import { Space } from "corte-video"

@@ -84,6 +84,7 @@ type Settable<T> = { readonly [K in keyof T]: Record<never, never> extends Pick<
  * `GoogleFonts` and loaded when used. The frame keeps its name, `family`.
  */
 type WithFont<S> = Omit<S, "family"> & {
+  /** Not set in a view: give `font`, a face, and the frame keeps its name here. */
   readonly family?: never
   /**
    * The face to set the text in: `.style({ font: Bold })`. Text without one is set in its label's,
@@ -122,6 +123,7 @@ type Styled<B, R> = [R] extends [never] ? B : View.WithRequirements<B, R>
 interface PatternStart<Msg> {
   /** The repeating drawing's own frame, in pixels. */
   geometry(size: Scene.Viewport): PatternReady<Msg>
+  /** How the repetition is turned (`transform`) and spaced (`repeat`, the tile's size by default). */
   style(options: TileOptions): PatternStart<Msg>
 }
 interface PatternReady<Msg> extends PatternStart<Msg> {
@@ -242,13 +244,41 @@ const bound = <B extends View.ElementBuilder<unknown, unknown, any, any>>(
  */
 type GeometryInput = Settable<Omit<typeof Scene.Geometry.Encoded, "at" | "align">> &
   (
-    | { readonly at?: (typeof Scene.Geometry.Encoded)["at"]; readonly align?: undefined }
-    | { readonly align?: typeof Scene.Align.Encoded | undefined; readonly at?: undefined }
+    | {
+        /**
+         * Pins it at a point of its group's inside, `{ x, y }` in pixels or `"%"`, or at a
+         * `Video.ref` point, by its `anchor`, its top left by default. Pinned, it's out of its
+         * group's flow: in a row, a column or a grid, a plain point has no say
+         * (`layout_ignored`), and a reference places it after layout, taking no room. Keep it for
+         * what moves on a path of its own or follows a point; a frame laid out by pixels breaks at
+         * another aspect.
+         */
+        readonly at?: (typeof Scene.Geometry.Encoded)["at"]
+        /**
+         * Where its group places it, `"center"` or `{ x: "start", y: "end" }`, over the group's own
+         * `align`: `h.label.geometry({ align: "center" })` centers a title in the frame. A node is
+         * pinned `at` a point or aligned, not both.
+         */
+        readonly align?: undefined
+      }
+    | {
+        /**
+         * Where its group places it, `"center"` or `{ x: "start", y: "end" }`, over the group's own
+         * `align`: `h.label.geometry({ align: "center" })` centers a title in the frame.
+         */
+        readonly align?: typeof Scene.Align.Encoded | undefined
+        readonly at?: undefined
+      }
   ) &
   (
     | { readonly grow?: undefined; readonly span?: undefined }
     | { readonly at?: typeof Scene.Position.Encoded | undefined }
-  ) & { readonly x?: AtCorner; readonly y?: AtCorner }
+  ) & {
+    /** Not a field of geometry: a corner goes in `at`, `.geometry({ at: { x, y }, width, height })`. */
+    readonly x?: AtCorner
+    /** Not a field of geometry: a corner goes in `at`, `.geometry({ at: { x, y }, width, height })`. */
+    readonly y?: AtCorner
+  }
 
 // What the type checker prints for a box given as `{ x, y }`: the message is the type.
 type AtCorner = "a node's corner goes in at: .geometry({ at: { x, y }, width, height })"
@@ -278,15 +308,29 @@ type Needs<
   Missing extends keyof B,
   Joint extends Joints<B> = Record<never, never>,
   Closed extends keyof B = never,
-> = { key(key: string): Needs<B, Missing, Joint, Closed> } & (B extends { style(style: infer Style): unknown }
-  ? { style(style: Style): Needs<B, Missing, Joint, Closed> }
+> = {
+  /** Keeps its node when its siblings move, unique among them; `corte inspect` names the node by it. */
+  key(key: string): Needs<B, Missing, Joint, Closed>
+} & (B extends { style(style: infer Style): unknown }
+  ? {
+      /** How it's drawn, and how it fades, moves, turns and clips. Later calls add to earlier ones. */
+      style(style: Style): Needs<B, Missing, Joint, Closed>
+    }
   : unknown) &
   ("geometry" extends Missing
     ? unknown
     : B extends { geometry(geometry: infer Geometry): unknown }
-      ? { geometry(geometry: Geometry): Needs<B, Missing, Joint, Closed> }
+      ? {
+          /** Where it goes in its group, and how big it is. */
+          geometry(geometry: Geometry): Needs<B, Missing, Joint, Closed>
+        }
       : unknown) &
-  (B extends { id(id: string): unknown } ? { id(id: string): Needs<B, Missing, Joint, Closed> } : unknown) & {
+  (B extends { id(id: string): unknown }
+    ? {
+        /** Names its box for `Video.ref`, typically with an `h.id` from the view that places it. */
+        id(id: string): Needs<B, Missing, Joint, Closed>
+      }
+    : unknown) & {
     readonly [K in Missing]: (...args: Arguments<B[K]>) => Given<B, Exclude<Missing, K>, Joint, Closed>
   } & {
     readonly [M in keyof Joint as Joint[M] extends Missing ? M : never]: M extends keyof B
@@ -438,7 +482,10 @@ function laidOut(builder: View.ElementBuilder<unknown, unknown>, direction: keyo
 }
 
 type GroupStyle = EffectsInput &
-  Input<typeof Scene.ShapeStyle> & { readonly radius?: typeof Scene.Radius.Encoded | undefined }
+  Input<typeof Scene.ShapeStyle> & {
+    /** Rounds its box's corners, in pixels, or `{ x, y }` for elliptical ones; a `clip: "box"` follows them. */
+    readonly radius?: typeof Scene.Radius.Encoded | undefined
+  }
 
 /**
  * Nodes drawn together, placed as its layout says: over each other, the default, in a row, in a
@@ -570,6 +617,12 @@ export type FilterInput = Pixel.FilterCall | false | null | undefined
  * them, such as a `Look`, run in order: `filters: [Look.chalk(), Look.sepia()]`.
  */
 type LayerStyle = Omit<Input<typeof Scene.Layer>, "filters" | "composite"> & {
+  /**
+   * What happens to its pixels once drawn, in order, each on what the one before drew:
+   * `Filters.Grain.with({ amount: 0.08 })` and corte's other `Filters`, a `Pixels.filter` of the
+   * film's own, `Own.with(params)`, or a `Look`, which is a list of them, `Look.chalk()`. A filter
+   * only some frames have goes in place: `worn && Filters.Holes.with({ … })`.
+   */
   readonly filters?: ReadonlyArray<FilterInput | ReadonlyArray<FilterInput>> | undefined
 }
 
@@ -615,7 +668,10 @@ type LaidLabelStyle = Omit<ShapeStyleInput, "fillOpacity">
 class Rect<Msg, R = never> extends Leaf<
   Msg,
   R,
-  ShapeStyleInput & { readonly radius?: typeof Scene.Radius.Encoded | undefined }
+  ShapeStyleInput & {
+    /** Rounds its corners, in pixels, or `{ x, y }` for elliptical ones. */
+    readonly radius?: typeof Scene.Radius.Encoded | undefined
+  }
 > {
   declare readonly "~Tag"?: "rect"
   declare readonly "~With"?: Rect<Msg, R | this["~Add"]>
@@ -763,7 +819,13 @@ class PathStart<Msg> extends View.ElementBuilder<Msg> {
 }
 
 interface PathChoices<Msg, R = never> {
+  /** Keeps its node when its siblings move, unique among them; `corte inspect` names the node by it. */
   key(key: string): PathChoices<Msg, R>
+  /**
+   * How it's painted: `fill`, `stroke` (`{ paint, width }`, a width that changes along it, a
+   * `range` to draw it on), `fillRule`, and how it fades, moves and turns. Later calls add to
+   * earlier ones.
+   */
   style<R2 = never>(style: Painted<PathStyle, Msg, R2>): PathChoices<Msg, R | R2>
   /**
    * Draws a measured path, filled region, or SVG path data, laid out in a box. Strings are checked
@@ -787,6 +849,7 @@ type Words<Msg> = string | View.Text | View.Outlet | View.Child<Msg, unknown>
 class TextParent<Msg, R, C> extends View.ElementBuilder<Msg, R> {
   declare readonly "~With"?: TextParent<Msg, R | this["~Add"], C>
 
+  /** Its text: strings, and `h.span`s for stretches in a style of their own, in reading order. */
   children<This, const Inputs extends ReadonlyArray<InputList<C>>>(
     this: This,
     ...inputs: Inputs
@@ -818,7 +881,15 @@ class Label<Msg, R = never> extends TextParent<Msg, R, Words<Msg> | Child<Msg, u
    * Where it goes in its group, and how big it is: it wraps at its width, or its room's. With a
    * `path`, it runs along that curve, in its own box, and doesn't wrap.
    */
-  geometry(geometry: GeometryInput & { readonly path?: typeof Scene.TextCurve.Encoded | undefined }): this {
+  geometry(
+    geometry: GeometryInput & {
+      /**
+       * A curve to run along, `{ d, offset }`: SVG path data in its own box, and how far along it,
+       * 0 to 1, its `textAlign` point sits. Along a curve it doesn't wrap.
+       */
+      readonly path?: typeof Scene.TextCurve.Encoded | undefined
+    },
+  ): this {
     return place(this, geometry)
   }
 
@@ -1102,16 +1173,24 @@ type InputsOf<K extends string, X> = X & { [N in InputKeys<X>]?: N extends K ? u
 
 // Keep source generic. Needs maps single-argument setters and would erase the input names.
 interface PixelsStart<Msg> extends Pick<PixelsBuilder<Msg>, "source"> {
+  /** Keeps its node when its siblings move; two of one source with the same inputs in a view need one each. */
   key(key: string): this
+  /** Names its box for `Video.ref`. */
   id(id: string): this
+  /** Where its box goes and how big it is: without a size, it fills its group. */
   geometry(geometry: GeometryInput): this
+  /** How finely it draws (`resolution`, 0.5 for half the pixels), how its pixels scale (`sampling`), and how they fade and move. */
   style(style: EffectsInput & Input<typeof Scene.PixelsStyle>): this
 }
 
 interface BatchStyle {
+  /** Keeps its node, and the batch of copies, when its siblings move. */
   key(key: string): this
+  /** Names its box for `Video.ref`. */
   id(id: string): this
+  /** Where the copies' box goes and how big it is: without a size, it fills its group. */
   geometry(geometry: GeometryInput): this
+  /** How the copies fade, move and turn as one. */
   style(style: EffectsInput & Input<typeof Scene.InstancesStyle>): this
 }
 type Batch<Msg, R = never, K extends string | undefined = undefined, Placed extends boolean = false> = BatchStyle & {
@@ -1123,6 +1202,7 @@ type Batch<Msg, R = never, K extends string | undefined = undefined, Placed exte
     K,
     Placed,
     {
+      /** The drawing each copy is: one drawing, or several, drawn together at every placement. */
       children<const C extends readonly [DrawnInput<Msg, unknown>, ...Array<DrawnInput<Msg, unknown>>]>(
         ...children: C
       ): Batch<Msg, R | View.Requirements<C[number]>, never, Placed>
@@ -1286,19 +1366,161 @@ export const isContent = (input: unknown): input is NonText<unknown, unknown> =>
 interface Tags<Msg> {
   /** A clipped viewport. Frame one target, or move between targets with a plan and the current clock. */
   readonly camera: Needs<CameraBuilder<Msg>, "frame">
+  /**
+   * Drawings together: over each other by default, the first at the back, or laid out with
+   * `.row(...)`, `.column(...)` or `.grid({ columns })`. Its style paints its box behind them
+   * (`fill`, `stroke`, `radius`), and moves, fades and clips them all as one.
+   *
+   * Called with children, `h.group(a, b)`, it's `h.group.children(a, b)`. Without a size it's as big
+   * as what it holds, so an empty group is 0 × 0, and its `fill` paints the box it has: give it a
+   * size, or put an `h.rect` in it, for a background. One layout per group: nest groups to combine
+   * them. A shot's root group has the picture's size.
+   *
+   * ```ts
+   * import { Video } from "corte-video"
+   *
+   * // A card: a column of two labels, 48 pixels in from its rounded box.
+   * export const Card = Video.view({
+   *   name: "Card",
+   *   view: (h) =>
+   *     h.group
+   *       .geometry({ align: "center", width: 720 })
+   *       .column({ padding: 48, gap: 16 })
+   *       .style({ fill: "#1D1A2E", radius: 24 })
+   *       .children(
+   *         h.label.style({ fontSize: 64, fill: "#FFFAED" }).children("Brief"),
+   *         h.label.style({ fontSize: 32, fill: "#BDB6D9" }).children("Three shots, one voice."),
+   *       ),
+   * })
+   * ```
+   */
   readonly group: View.Shorthand<Group<Msg>>
+  /**
+   * A group drawn to pixels of its own first, then through its `filters` in order, then into the
+   * frame: `.style({ resolution, sampling: "pixelated", antialias, filters })`.
+   *
+   * Filters are `Filters.Grain.with(...)` and corte's others, a `Pixels.filter` of the film's own,
+   * `Own.with(params)`, or a `Look` that chains several, `filters: Look.chalk()`. For pixel art,
+   * draw the whole picture, background included, into a layer at the art's resolution with
+   * `antialias: false` and `sampling: "pixelated"`, and keep sharp titles outside it.
+   *
+   * ```ts
+   * import { Filters, Video } from "corte-video"
+   *
+   * // A sunset in three colors, each square four frame pixels wide.
+   * const palette = ["#0E0E10", "#872434", "#FFDB94"]
+   * export const Sunset = Video.view({
+   *   name: "Sunset",
+   *   view: (h) =>
+   *     h.layer
+   *       .geometry({ width: "fill", height: "fill" })
+   *       .style({
+   *         fill: "#872434",
+   *         resolution: 1 / 4,
+   *         antialias: false,
+   *         sampling: "pixelated",
+   *         filters: [Filters.Dither.with({ palette, pattern: "none" })],
+   *       })
+   *       .children(h.ellipse.geometry({ width: 180, height: 180 }).style({ fill: "#FFDB94" })),
+   * })
+   * ```
+   */
   readonly layer: View.Shorthand<Layer<Msg>>
+  /**
+   * Inside a group, shows the group's other children only where the mask's own children draw,
+   * through their alpha: `h.group(picture, h.mask(h.path.source(region)))`. An empty region in it
+   * hides the picture; a mask with no children at all still shows it.
+   */
   readonly mask: View.Shorthand<Mask<Msg>>
+  /**
+   * A rectangle, sized by `.geometry({ width, height })`, painted by `.style({ fill, stroke, radius })`.
+   * Without a width or a height it fills its group that way, so `h.rect.style({ fill })` is a
+   * background for a group that has a size. Without a `fill` it's clear inside; with only a
+   * `stroke`, an outline.
+   */
   readonly rect: Rect<Msg>
+  /** An ellipse filling its box, a circle in a square one; sized and painted as `h.rect` is. */
   readonly ellipse: Ellipse<Msg>
+  /**
+   * A vector path, started one of two ways. `.source(path)` draws SVG path data, a measured
+   * `Path.Path` or a filled `Path.Region` in a box of its own, from (0, 0) to its far edges, placed
+   * by its geometry as any drawing. `.moveTo(point)` or `.commands(list)` draws in the parent
+   * group's coordinates after layout, taking no room in it, and its points may be `Video.ref`
+   * points, so a line joins two drawings and follows them: `h.path.moveTo(a.point({ x: "end" })).lineTo(b.point({ x: "start" }))`.
+   * `.append(steps.map(Path.lineTo))` adds generated steps. `corte inspect --json` gives where it
+   * landed, in `path.d` and `path.transform`.
+   */
   readonly path: PathChoices<Msg>
+  /**
+   * Text, in lines: `h.label.children("Hello ", h.span.style({ fill: "gold" }).children("world"))`.
+   * Text goes nowhere else. Without a style it's 16 pixels and black, as in CSS, so give it a
+   * `fontSize` and a `fill`.
+   *
+   * It wraps at its width or its room's (`textAlign`, `lineHeight`, `\n`); `minFontSize` shrinks it
+   * to fit and `maxLines` cuts with "…", which `corte check` reports. Pinned `at` a point it sits there
+   * by its top left; `anchor: { y: "baseline" }` puts its baseline on the point. Along a curve:
+   * `.geometry({ path: { d, offset } })`. Drawn from a `Text.layout`: `.layout(laid)`.
+   */
   readonly label: Label<Msg>
+  /**
+   * A stretch inside a label in a style of its own: a color, a face, a size, a badge
+   * (`box: { fill, padding, radius }`), or a motion of its own. It moves from where the label's
+   * layout put it, so kerning and line breaks stay; one that wraps moves as one box.
+   *
+   * For kinetic type, split the text into spans by letter with `Intl.Segmenter` (never
+   * `[...text]`, which splits accents and emoji), by word with `{ granularity: "word" }`, or, in a
+   * font with ligatures, by `Text.layout`'s clusters, and give each its own `translate`,
+   * `transform`, `blur` and `opacity`. `.id("word")` names its box for `Video.ref`.
+   */
   readonly span: Span<Msg>
+  /**
+   * A picture from an `Assets.image`: `h.image.source(Logo)`, loaded on first use, fitted into its
+   * box by `.style({ fit, sampling })`. Without a size it's its natural size, scaled down into its
+   * room. An SVG file is an image too, drawn as vectors.
+   */
   readonly image: Needs<Image<Msg>, "source">
-  readonly video: Needs<VideoClip<Msg>, "source" | "time", { readonly clip: "source" | "time" }>
+  /**
+   * A frame of a video, silent. `h.video.clip(clip, h.reads.time)` draws a clip `Footage.play`
+   * placed, in step with its sound; `h.video.source(Demo).time(seconds)` draws an `Assets.video` at
+   * a time the view works out itself. It needs both, or a clip.
+   */
+  readonly video: Needs<
+    VideoClip<Msg>,
+    "source" | "time",
+    {
+      /**
+       * A clip `Footage.play` placed, on the frame `h.reads.time` is at: its video and its time,
+       * from the one mapping its sound follows, so the view does no trim or speed math. Before
+       * its start, its first frame; past its end, its last, held.
+       */
+      readonly clip: "source" | "time"
+    }
+  >
+  /**
+   * One drawing repeated at many places, drawn once for all of them: `.placements(rows)` gives a
+   * `Scene.Placement` a copy, `.children(drawing)` what each copy is. With
+   * `.variants({ a, b })` instead, each row picks one by `variant: "a"`. Size each drawing by its
+   * content, its geometry or `Video.sized`.
+   */
   readonly instances: Batch<Msg>
+  /**
+   * What a `Pixels.source` draws, by code or by a shader: `h.pixels.source(Source.with(params))`,
+   * with a drawing for each input it names as a second argument, `{ picture: scene }`. Without a
+   * size its box fills its group. `.style({ resolution: 0.5 })` draws it at half the pixels,
+   * cheaper while you iterate.
+   */
   readonly pixels: PixelsStart<Msg>
+  /**
+   * A 3D world, drawn in the frame: `h.space(World(h, {}))` with a `Space.view` that draws
+   * `h.world`. Placed and sized as any drawing; without a size it fills its group.
+   * `.shutter({ samples, open })` gives it motion blur.
+   */
   readonly space: SpaceTag<Msg>
+  /**
+   * A repeating drawing to paint a fill or a stroke with:
+   * `fill: h.pattern.geometry({ width: 24, height: 24 }).children(dot)`. `.geometry` is its tile;
+   * `.style({ transform, repeat })` turns and spaces the repetition.
+   */
   readonly pattern: PatternStart<Msg>
 }
 

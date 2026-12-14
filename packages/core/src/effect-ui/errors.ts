@@ -103,6 +103,12 @@ export class InvalidSharedValueError extends Schema.TaggedError<InvalidSharedVal
  * drew something the scene has no element for, or was given a value its key doesn't take. `reason`
  * says which.
  *
+ * Its reason names the view. A view that threw is a `ComponentFailedError`; one that drew a `NaN`,
+ * often from dividing by a length that can be 0, an `InvalidTreeError`; two files under one name
+ * an `Assets.UndeclaredAssetError`, naming both; a file that fails to open on the first frame that
+ * draws it, an `Assets.AssetError`; and a pixel source or 3D world that fails, a
+ * `Pixels.SourceError`.
+ *
  * @category errors
  */
 export class SceneTreeError extends Schema.TaggedError<SceneTreeError>("corte/VideoUI/SceneTreeError")(

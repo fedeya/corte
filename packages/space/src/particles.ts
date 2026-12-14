@@ -45,12 +45,33 @@ export type Particle = typeof Particle.Type
  * @category models
  */
 export interface ParticleOptions {
+  /** The seed every birth's random choices are keyed by: the same seed makes the same spray. */
   readonly seed: number
+  /**
+   * Where particles start: a local point, a `{ box }` centered on the origin, its full width,
+   * height and depth, or a `{ surface }`, a mesh whose triangles they start on, weighted by area.
+   */
   readonly from: Source
+  /**
+   * Where the emitter is at each birth, as a placement: a nozzle on a moving arm,
+   * `({ born }) => poseAt(born.age)`. It moves and turns the launch once, at birth; a moving
+   * emitter doesn't add its own speed.
+   */
   readonly placement?: (birth: Birth) => Emitter
+  /**
+   * How fast and which way they leave, in units a second: a vector, or a function of the birth and
+   * where it starts, with the surface's normal there for a `{ surface }`.
+   */
   readonly velocity: Vec3 | ((birth: Birth & Start) => Vec3)
+  /** How far a launch strays from `velocity`'s direction: a cone's half-angle in degrees, 0 to 180. */
   readonly spread?: number
+  /** What pulls on them, in units a second squared in the group's axes: `[0, -9.81, 0]` for gravity. */
   readonly acceleration?: Vec3
+  /**
+   * A plane they meet, `{ point, normal }` in the group's axes, and what they do there:
+   * `response: "kill"` removes one, `"stop"` holds it still, and `"bounce"` sends it back off the
+   * plane keeping `restitution`, from 0 to 1, of its speed across it.
+   */
   readonly collision?: Contact
 }
 
@@ -238,6 +259,17 @@ type Streak = { readonly position: Vec3; readonly spriteTravel: Vec3 }
  * Stretch is centered and linear. Use shutter samples for curved motion,
  * contacts during the exposure or a moving camera.
  * Use the same particles with ordinary position rows to draw meshes instead.
+ * `corte frame --json` gives the width each view adds to the sprites under `shapes[].travel`.
+ *
+ * ```ts
+ * import { Space } from "corte-video"
+ *
+ * // A spark moving fast to the right, drawn as a streak of 8 milliseconds' travel.
+ * const spark = Space.streak({ position: [0, 1, 0], velocity: [6, 0, 0] }, "8 millis")
+ * export const drawn = Space.tags.instances
+ *   .placements([spark])
+ *   .children(Space.tags.sprite.geometry({ shape: "circle", diameter: 0.02 }))
+ * ```
  *
  * @category motion
  */

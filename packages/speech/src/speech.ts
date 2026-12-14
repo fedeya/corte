@@ -103,6 +103,16 @@ export const transcriber: Layer.Layer<Transcriber, never, FileSystem.FileSystem 
  * another engine is a `Speech.Voice.Implementation` of your own, given to `toLayer` as it is.
  * Supertonic's license asks you to say the voice is machine-generated.
  *
+ * | Model | Speaks | Voices |
+ * |---|---|---|
+ * | `supertonic-3` | 31 languages, `language: "es"`, `"fr"`, `"ja"`, … | `F1`–`F5`, `M1`–`M5` |
+ * | `kokoro` | English, American (`af_*`, `am_*`) and British (`bf_*`, `bm_*`) | `af_heart`, `am_michael`, `bm_george`, … |
+ * | `kitten-nano` | English, the lightest | `Bella`, `Luna`, `Rosie`, `Kiki`, `Jasper`, `Bruno`, `Hugo`, `Leo` |
+ * | `chatterbox` | 19 languages; acts `intensity`; keeps its own pace, no `speed`; the largest | `default`, or a WAV's file URL to copy, of a voice you may use |
+ *
+ * Install one with `corte install speech kokoro`, and its packages with
+ * `bun add onnxruntime-node phonemizer`.
+ *
  * ```ts
  * import { Speech } from "corte-video"
  *

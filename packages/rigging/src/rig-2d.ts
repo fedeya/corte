@@ -39,9 +39,18 @@ const decodeDefinition = Schema.decodeUnknownResult(
  * @category models
  */
 export type Definition<JointName extends string, ChainName extends string, PathName extends string> = {
+  /**
+   * The joints by name: each its absolute `rest` point in the drawing, +y down, and, but for the
+   * root, its `parent`'s name.
+   */
   readonly joints: Readonly<
     Record<JointName, Omit<typeof Joint.Type, "parent"> & { readonly parent?: NoInfer<JointName> }>
   >
+  /**
+   * The limbs that reach for targets, by name: each names three consecutive joints, `joints`, the
+   * side its middle joint bends to, `bend` (`"left"` or `"right"`), and optionally how far it may
+   * bend, `jointAngle`, as `Kinematics.reach` takes them.
+   */
   readonly chains?: Readonly<
     Record<
       ChainName,
@@ -50,6 +59,10 @@ export type Definition<JointName extends string, ChainName extends string, PathN
       }
     >
   >
+  /**
+   * The artwork that bends with a chain, by name: SVG path data, `d`, in the drawing's space, the
+   * `chain` it follows, and `blendWidth`, how many pixels round the middle joint it bends over.
+   */
   readonly paths?: Readonly<Record<PathName, Omit<typeof Art.Type, "chain"> & { readonly chain: NoInfer<ChainName> }>>
 } & ([ChainName] extends [never] ? unknown : { readonly chains: Readonly<Record<ChainName, typeof Chain.Type>> }) &
   ([PathName] extends [never] ? unknown : { readonly paths: Readonly<Record<PathName, typeof Art.Type>> })
@@ -71,8 +84,11 @@ const decodeFrame = Schema.decodeUnknownResult(Frame)
  * @category models
  */
 export interface Frame<JointName extends string, ChainName extends string> {
+  /** Where the root goes in the drawing, `{ at }`: its rest point when left out. */
   readonly root?: NonNullable<typeof Frame.Type.root>
+  /** Turns by joint, clockwise in degrees from rest, added to what the joint inherits. */
   readonly rotations?: Readonly<Partial<Record<JointName, number>>>
+  /** Points in the drawing that chains reach for, by chain: a hand to a cup, a foot to a step. */
   readonly targets?: [ChainName] extends [never] ? never : Readonly<Partial<Record<ChainName, Point>>>
 }
 
@@ -85,8 +101,11 @@ export interface Frame<JointName extends string, ChainName extends string> {
  * @category models
  */
 export interface Pose<JointName extends string, ChainName extends string, PathName extends string> {
+  /** Each joint's point, `at`, and its turn from rest, `rotation`: place a glove at the wrist's. */
   readonly joints: Readonly<Record<JointName, { readonly at: Point; readonly rotation: number }>>
+  /** Each path posed, as SVG path data for `h.path.source`. */
   readonly paths: Readonly<Record<PathName, string>>
+  /** For each chain given a target, whether its tip got there. */
   readonly reached: Readonly<Partial<Record<ChainName, boolean>>>
 }
 

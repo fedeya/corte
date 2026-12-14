@@ -5,6 +5,7 @@ import { Console, Effect, FileSystem, Path, Predicate, Result, Schema } from "ef
 import { format } from "oxfmt"
 import ts from "typescript"
 import { type Entry, Group, type Module, ReferenceJson } from "../apps/docs/src/reference.ts"
+import * as Docs from "../packages/cli/src/docs.ts"
 
 // Reads corte with the TypeScript compiler and writes the docs site's API reference: every module
 // `corte` exports, with the summary its barrel comment gives, and every export of each, with its
@@ -55,6 +56,9 @@ const program = Effect.gen(function* () {
   const path = yield* Path.Path
   const root = path.resolve(import.meta.dirname, "..")
   const kitEntry = path.join(root, "packages/corte/src/kit.ts")
+  const { version } = yield* Schema.decodeEffect(Schema.fromJsonString(Schema.Struct({ version: Schema.String })))(
+    yield* fs.readFileString(path.join(root, "packages/corte/package.json")),
+  )
   const entryPoints = [path.join(root, "packages/corte/src/index.ts"), kitEntry]
 
   const config = ts.getParsedCommandLineOfConfigFile(
@@ -306,6 +310,231 @@ const program = Effect.gen(function* () {
     return printer.printNode(ts.EmitHint.Unspecified, named, declaration.getSourceFile()).replace(/;$/, "")
   }
 
+  // What goes inside an export, for `corte docs`: the fields of a Schema or an options object, the
+  // tags on `h`, the methods on what a tag makes, each with its own TSDoc. Only what corte declares
+  // is listed, not what Effect UI or TypeScript's own types add. Each kind of inside is written
+  // once, by key, and shared by every member that holds one.
+  const packagesFolder = path.join(root, "packages") + path.sep
+  const inCorte = (symbol: ts.Symbol) =>
+    (symbol.declarations ?? []).some((node) => {
+      const file = node.getSourceFile().fileName
+      return file.startsWith(packagesFolder) && !file.includes(`${path.sep}node_modules${path.sep}`)
+    })
+  const hidden = (name: string) => name.startsWith("~") || name.startsWith("__@") || name === "pipe"
+  const isNever = (property: ts.Symbol) =>
+    (checker.getNonNullableType(checker.getTypeOfSymbol(property)).flags & ts.TypeFlags.Never) !== 0
+  /**
+   * The members corte declares on these types, by name: of a union's arms or an overload's
+   * parameters, each once, as the arm that takes it says, never as one that rules it out (`never`).
+   */
+  const propertiesOf = (types: ReadonlyArray<ts.Type>): ReadonlyArray<ts.Symbol> => {
+    const all = types.flatMap((type) =>
+      type.isUnion()
+        ? type.types.flatMap((part) => checker.getPropertiesOfType(part))
+        : checker.getPropertiesOfType(type),
+    )
+    const byName = new Map<string, ts.Symbol>()
+    for (const property of all) {
+      if (!inCorte(property) || hidden(property.name)) continue
+      const known = byName.get(property.name)
+      if (known === undefined || (isNever(known) && !isNever(property))) byName.set(property.name, property)
+    }
+    return [...byName.values()]
+  }
+  const elementOf = (type: ts.Type) => {
+    const value = checker.getNonNullableType(type)
+    if (isReference(value) && (checker.isArrayType(value) || checker.isTupleType(value))) {
+      const [element] = checker.getTypeArguments(value)
+      return element === undefined ? value : checker.getNonNullableType(element)
+    }
+    return value
+  }
+  /** What goes inside a value: the members of some types, or a call's parameters, each listed. */
+  type Subject =
+    | { readonly _tag: "Types"; readonly types: ReadonlyArray<ts.Type> }
+    | { readonly _tag: "Call"; readonly call: ts.Signature }
+  const ofTypes = (...types: ReadonlyArray<ts.Type>): Subject => ({ _tag: "Types", types })
+  /**
+   * What goes inside a value of this type: its own members, or else what a call of it is given. A
+   * method of a builder that makes something new, `h.mesh(model)`, has what it makes inside; one
+   * that gives the builder back, `.style(…)`, what it's given. A call of one parameter has that
+   * parameter's members inside, merged across its overloads; a call of several lists them, each
+   * with its own, so a name doesn't change with how many of them have fields.
+   */
+  const subjectOf = (type: ts.Type, owner?: ts.Type): Subject | undefined => {
+    const value = elementOf(type)
+    if (propertiesOf([value]).length > 0) return ofTypes(value)
+    const calls = value.getCallSignatures()
+    if (owner !== undefined) {
+      const builder = new Set(propertiesOf([owner]).map((property) => property.name))
+      for (const call of calls) {
+        const made = call.getReturnType()
+        const names = propertiesOf([made]).map((property) => property.name)
+        const chained = names.length > 0 && names.every((name) => builder.has(name))
+        if (names.length > 0 && !chained && !/\bThis\b/.test(checker.typeToString(made))) return ofTypes(made)
+      }
+    }
+    const widest = calls.reduce<ts.Signature | undefined>(
+      (most, call) => (most === undefined || call.getParameters().length > most.getParameters().length ? call : most),
+      undefined,
+    )
+    if (widest === undefined) return undefined
+    const given = (call: ts.Signature) =>
+      call.getParameters().map((parameter) => elementOf(checker.getTypeOfSymbol(parameter)))
+    if (widest.getParameters().length > 1) {
+      return given(widest).some((parameter) => propertiesOf([parameter]).length > 0)
+        ? { _tag: "Call", call: widest }
+        : undefined
+    }
+    const single = calls.flatMap(given)
+    return propertiesOf(single).length > 0 ? ofTypes(...single) : undefined
+  }
+  // A type's identity, to write each inside once.
+  const typeIds = new Map<ts.Type, number>()
+  const identity = (types: ReadonlyArray<ts.Type>) =>
+    types
+      .map((type) => {
+        const known = typeIds.get(type)
+        if (known !== undefined) return known
+        typeIds.set(type, typeIds.size)
+        return typeIds.size - 1
+      })
+      .join("+")
+  const insides = new Map<string, string>()
+  const types: Record<string, ReadonlyArray<Docs.Member>> = {}
+  // Where each member of an inside is declared, for the check that the vocabulary is documented.
+  const declaredAt = new Map<string, ReadonlyArray<{ readonly name: string; readonly at: Location }>>()
+  const undocumented = new Set<string>()
+  const checkedMembers = new Set<string>()
+  // Types as the reference writes them: the ones corte exports by their public names, `Moment.Span`.
+  const written = (type: ts.Type, at: ts.Node) => show(type, at, 1)
+  const memberSignature = (property: ts.Symbol, type: ts.Type, owner: ReadonlyArray<ts.Type>, at: ts.Node) => {
+    const value = checker.getNonNullableType(type)
+    // A builder's method gives back the builder: its return says nothing a reader needs.
+    const builders = owner.map((each) => checker.typeToString(each, at, flags).replace(/<[\s\S]*$/, ""))
+    const calls = value.getCallSignatures()
+    if (calls.length > 0 && propertiesOf([value]).length === 0) {
+      return calls
+        .map((call) => {
+          const parameters = call.getParameters().map((parameter) => {
+            const declaration = parameter.valueDeclaration
+            const optional =
+              declaration !== undefined && ts.isParameter(declaration) && declaration.questionToken !== undefined
+            const rest = declaration !== undefined && ts.isParameter(declaration) && declaration.dotDotDotToken
+            return `${rest ? "..." : ""}${parameter.name}${optional ? "?" : ""}: ${written(checker.getTypeOfSymbol(parameter), at)}`
+          })
+          const made = call.getReturnType()
+          const returned = written(made, at)
+          const chained =
+            builders.some((builder) => checker.typeToString(made, at, flags).startsWith(builder)) ||
+            /\bThis\b/.test(checker.typeToString(made, at, flags))
+          return `${property.name}(${parameters.join(", ")})${chained ? "" : `: ${returned}`}`
+        })
+        .join("\n")
+    }
+    const optional = property.flags & ts.SymbolFlags.Optional ? "?" : ""
+    return `${property.name}${optional}: ${written(value, at)}`
+  }
+  // Insides that aren't a type of their own: a call's parameters, an export's namespace beside its value.
+  let synthetic = 0
+  const listed = (members: ReadonlyArray<Docs.Member>) => {
+    const key = `s${synthetic++}`
+    types[key] = members
+    return key
+  }
+  const parametersOf = (call: ts.Signature, owner: string, at: ts.Node, depth: number) =>
+    listed(
+      call.getParameters().map((parameter) => {
+        const type = checker.getTypeOfSymbol(parameter)
+        const text = ts.displayPartsToString(parameter.getDocumentationComment(checker)).trim()
+        const element = elementOf(type)
+        const inside =
+          propertiesOf([element]).length > 0
+            ? insideOf(ofTypes(element), `${owner}.${parameter.name}`, at, depth + 1)
+            : undefined
+        return {
+          name: parameter.name,
+          signature: `${parameter.name}: ${written(type, at)}`,
+          doc: text,
+          ...(inside === undefined ? {} : { inside }),
+        }
+      }),
+    )
+  const insideOf = (subject: Subject | undefined, owner: string, at: ts.Node, depth: number): string | undefined => {
+    if (subject === undefined || depth > 6) return undefined
+    if (subject._tag === "Call") return parametersOf(subject.call, owner, at, depth)
+    const id = identity(subject.types)
+    const known = insides.get(id)
+    if (known !== undefined) return known
+    const properties = propertiesOf(subject.types)
+    if (properties.length === 0) return undefined
+    const key = `${insides.size}`
+    insides.set(id, key)
+    types[key] = []
+    declaredAt.set(
+      key,
+      properties.map((property) => ({
+        name: property.name,
+        at: locate(property.valueDeclaration ?? property.declarations?.[0] ?? at),
+      })),
+    )
+    types[key] = properties.map((property) => {
+      const declaration = property.valueDeclaration ?? property.declarations?.[0] ?? at
+      const name = `${owner}.${property.name}`
+      const text = ts.displayPartsToString(property.getDocumentationComment(checker)).trim()
+      const where = locate(declaration)
+      const place = `${where.file}:${where.line}`
+      if (text === "") undocumented.add(place)
+      // A member's examples are checked once, however many insides it's reached from.
+      else if (!checkedMembers.has(place)) {
+        checkedMembers.add(place)
+        document(text, declaration, name)
+      }
+      const propertyType = checker.getTypeOfSymbol(property)
+      const own = subject.types.length === 1 ? subject.types[0] : undefined
+      const inside = insideOf(subjectOf(propertyType, own), name, declaration, depth + 1)
+      return {
+        name: property.name,
+        signature: memberSignature(property, propertyType, subject.types, declaration),
+        doc: text,
+        ...(inside === undefined ? {} : { inside }),
+      }
+    })
+    return key
+  }
+  /** What goes inside an export: a Schema's values, a type's members, or what a function is given. */
+  const insideOfExport = (
+    owner: string,
+    target: ts.Symbol,
+    declaration: ts.Declaration | undefined,
+  ): string | undefined => {
+    if (declaration === undefined || ts.isClassDeclaration(declaration)) return undefined
+    if (
+      target.flags & (ts.SymbolFlags.TypeAlias | ts.SymbolFlags.Interface) &&
+      !(target.flags & ts.SymbolFlags.Value)
+    ) {
+      return insideOf(subjectOf(checker.getDeclaredTypeOfSymbol(target)), owner, declaration, 0)
+    }
+    const type = checker.getTypeOfSymbolAtLocation(target, declaration)
+    const value = insideOf(subjectOf(valuesOf(type) ?? type), owner, declaration, 0)
+    // A value with a namespace of its own, `Speech.Voice` and `Speech.Voice.SayOptions`: both inside.
+    const namespace = target.flags & ts.SymbolFlags.Namespace ? checker.getExportsOfModule(target) : []
+    if (namespace.length === 0) return value
+    const members = namespace.map((member) => {
+      const aliased = member.flags & ts.SymbolFlags.Alias ? checker.getAliasedSymbol(member) : member
+      const memberDeclaration = aliased.declarations?.[0]
+      const inside = insideOfExport(`${owner}.${member.name}`, aliased, memberDeclaration)
+      return {
+        name: member.name,
+        signature: kindAndSignature(member.name, aliased, memberDeclaration).signature,
+        doc: ts.displayPartsToString(aliased.getDocumentationComment(checker)).trim(),
+        ...(inside === undefined ? {} : { inside }),
+      }
+    })
+    return listed([...(value === undefined ? [] : (types[value] ?? [])), ...members])
+  }
+  const cliEntries = new Map<string, { readonly doc: string; readonly inside: string | undefined }>()
+
   const describe = (module: string, symbol: ts.Symbol): Described => {
     describing = module
     const target = symbol.flags & ts.SymbolFlags.Alias ? checker.getAliasedSymbol(symbol) : symbol
@@ -324,6 +553,7 @@ const program = Effect.gen(function* () {
           .map((tag) => ts.displayPartsToString(tag.text).trim()),
       ),
     ]
+    cliEntries.set(owner, { doc: text, inside: insideOfExport(owner, target, declaration) })
     if (commented !== undefined) {
       if (text === "") report(locate(commented), `${owner} has no TSDoc: say what it is and what it's for`)
       if (categories.length === 0) report(locate(commented), `${owner} has no @category`)
@@ -366,6 +596,7 @@ const program = Effect.gen(function* () {
       if (target.flags & ts.SymbolFlags.Variable) name(valuesOf(checker.getTypeOfSymbol(target)))
     }
   }
+  const summaries = new Map<string, string>()
   const modules: Array<Module> = namespaces.flatMap(({ symbol, kit }) => {
     const name = symbol.getName()
     const declaration = symbol.declarations?.[0]
@@ -382,6 +613,7 @@ const program = Effect.gen(function* () {
       .filter((tag) => tag.tagName.text === "category")
       .map((tag) => ts.getTextOfJSDocComment(tag.comment)?.trim())
       .find(Schema.is(Group))
+    summaries.set(name, summary)
     if (summary === "") report(locate(barrel), `${name} has no summary: a TSDoc comment on its export`)
     if (group === undefined) report(locate(barrel), `${name} needs a @category of ${Group.literals.join(" or ")}`)
 
@@ -420,10 +652,13 @@ const program = Effect.gen(function* () {
   modules.sort((a, b) => a.name.localeCompare(b.name))
 
   // The guides' code blocks are examples too: each is whole, imports included, and compiles as one.
+  // What the guides and the skills write, for the check that every API name in them is one `corte docs` finds.
+  const writings: Array<{ readonly file: string; readonly text: string }> = []
   const guides = path.join(root, "apps/docs/src/content")
   for (const name of (yield* fs.readDirectory(guides)).filter((name) => name.endsWith(".md")).sort()) {
     const file = path.join("apps/docs/src/content", name)
     const text = yield* fs.readFileString(path.join(root, file))
+    writings.push({ file, text })
     for (const match of text.matchAll(exampleBlock)) {
       const line = text.slice(0, match.index).split("\n").length
       examples.push({ code: match[1] ?? "", at: { file, line }, owner: `guide ${name}` })
@@ -438,6 +673,7 @@ const program = Effect.gen(function* () {
     .sort()) {
     const file = path.join("skills", name)
     const text = yield* fs.readFileString(path.join(root, file))
+    writings.push({ file, text })
     for (const match of text.matchAll(indentedBlock)) {
       const indent = match[1] ?? ""
       const line = text.slice(0, match.index).split("\n").length
@@ -548,6 +784,84 @@ const program = Effect.gen(function* () {
   const output = path.join(root, "apps/docs/src/generated/api.json")
   yield* fs.makeDirectory(path.dirname(output), { recursive: true })
   yield* fs.writeFileString(output, `${yield* Schema.encodeEffect(ReferenceJson)(tidied)}\n`)
+  // The same reference for `corte docs`, with each TSDoc as the Markdown it's written in and what
+  // goes inside each export. The package ships it beside the CLI.
+  const docs: Docs.Reference = {
+    corte: version,
+    modules: tidied.map((module) => ({
+      name: module.name,
+      group: module.group,
+      summary: summaries.get(module.name) ?? "",
+      categories: module.categories.map((category) => ({
+        name: category.name,
+        entries: category.entries.map((entry) => {
+          const cli = cliEntries.get(`${module.name}.${entry.name}`)
+          return {
+            name: entry.name,
+            kind: entry.kind,
+            signature: entry.signature,
+            doc: cli?.doc ?? "",
+            ...(cli?.inside === undefined ? {} : { inside: cli.inside }),
+          }
+        }),
+      })),
+    })),
+    types,
+  }
+  // Every film writes with the views' vocabulary, a module's `H`, `h` in `Video.view` and
+  // `Space.view`: each of its tags, and each method on what a tag makes, says what it does, so
+  // `corte docs Video.H.rect` answers what a film can write.
+  const vocabularyProblems = new Map<string, string>()
+  const vocabularies = modules.flatMap((module) =>
+    module.categories.some((category) => category.entries.some((entry) => entry.name === "H")) ? [module.name] : [],
+  )
+  for (const module of vocabularies) {
+    const tags = cliEntries.get(`${module}.H`)?.inside
+    if (tags === undefined) {
+      report({ file: "scripts/api.ts", line: 1 }, `${module}.H has nothing inside: the vocabulary isn't found`)
+      continue
+    }
+    const members = (key: string | undefined) =>
+      key === undefined
+        ? []
+        : (types[key] ?? []).map((member, index) => ({ member, at: declaredAt.get(key)?.[index]?.at }))
+    for (const { member: tag, at } of members(tags)) {
+      const owner = `${module}.H.${tag.name}`
+      if (tag.doc === "" && at !== undefined) {
+        vocabularyProblems.set(`${at.file}:${at.line}`, `${owner} has no TSDoc: say what it draws and how it's used`)
+      }
+      for (const { member: method, at: methodAt } of members(tag.inside)) {
+        if (method.doc !== "" || methodAt === undefined) continue
+        const place = `${methodAt.file}:${methodAt.line}`
+        if (!vocabularyProblems.has(place)) {
+          vocabularyProblems.set(place, `${owner}.${method.name} has no TSDoc: say what it sets and what it takes`)
+        }
+      }
+    }
+  }
+  for (const [place, message] of vocabularyProblems) problems.push(`${place}  ${message}`)
+
+  // Every name of corte's API a skill or a guide writes in backticks, `Space.Material` or
+  // `Video.H.label`, is one `corte docs` finds: a page that names what's gone, or never was, teaches it.
+  const moduleNames = new Set(docs.modules.map((module) => module.name))
+  for (const { file, text } of writings) {
+    for (const match of text.matchAll(/`(?:(?:bunx )?corte docs )?([A-Z][A-Za-z0-9]*(?:\.[A-Za-z_$][\w$]*)*)`/g)) {
+      const name = match[1] ?? ""
+      // A file, `Film.ts`, isn't a name.
+      if (!moduleNames.has(name.split(".")[0] ?? "") || /\.(ts|tsx|md|json|sh|png|mp4|wav)$/.test(name)) continue
+      const found = Docs.find(docs, name)
+      if (Result.isSuccess(found)) continue
+      const line = text.slice(0, match.index).split("\n").length
+      problems.push(`${file}:${line}  names ${name}, which corte docs doesn't find: ${found.failure.message}`)
+    }
+  }
+
+  const docsOutput = path.join(root, "packages/cli/generated", Docs.fileName)
+  yield* fs.makeDirectory(path.dirname(docsOutput), { recursive: true })
+  yield* fs.writeFileString(docsOutput, `${yield* Schema.encodeEffect(Docs.ReferenceJson)(docs)}\n`)
+  yield* Console.log(
+    `corte docs: ${Object.keys(types).length} kinds of inside, ${undocumented.size} members without TSDoc`,
+  )
   const count = modules.reduce(
     (total, module) => total + module.categories.reduce((sum, category) => sum + category.entries.length, 0),
     0,

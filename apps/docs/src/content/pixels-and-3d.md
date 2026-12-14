@@ -1188,7 +1188,7 @@ export const Flag = Video.view({
 ```
 
 For a flat sign, pin its four corners with `Deform.perspective`. A single projection keeps straight
-lines straight through the entire design, including the diagonal. Use `Deform.Perspective.make`
+lines straight through the entire design, including the diagonal. Use `make` on `Deform.Perspective`
 for known fixed corners. For animated input, handle `InvalidDeformation` when the corners cross,
 collapse or form a concave shape. The example draws the failure message so a bad frame is visible.
 

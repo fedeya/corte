@@ -136,6 +136,10 @@ const span = (count: number, of: "beat" | "bar") =>
  * How long `count` beats last at the tempo now. A count that isn't a number from 0 up fails with
  * `Film.InvalidValueError`.
  *
+ * A length, not the grid: `Effect.sleep(yield* Tempo.beats(8))` waits eight beats at the tempo
+ * when it's asked, so a loop that sleeps a beat at a time drifts off the grid once the tempo
+ * changes. To play on every beat, follow `Tempo.lines("beat")`; to wait for one, `Tempo.next`.
+ *
  * @category lengths
  */
 export const beats = (count: number): Effect.Effect<Duration.Duration, InvalidValueError, Tempo | Timeline> =>

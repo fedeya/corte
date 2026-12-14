@@ -187,6 +187,7 @@ export const TransformParts = Schema.Struct({
   skewX: Schema.optional(Skew),
   /** Slants what's level: positive angles push what is further right down. */
   skewY: Schema.optional(Skew),
+  /** Turns it, in degrees, clockwise, about `origin`. */
   rotation: Schema.optional(Schema.Finite),
   /** The point of its box it turns and scales about: its middle by default, as CSS's `transform-origin`. */
   origin: Schema.optional(Origin),
@@ -300,6 +301,11 @@ export type Paint = typeof Paint.Type
  * @category geometry
  */
 export const StrokeGeometry = Schema.Struct({
+  /**
+   * How wide, in pixels: a number, or a track of `[fraction of the length, width]` points for a
+   * pen whose pressure changes along it, `[[0, 0], [0.4, 28], [1, 2]]`, each point with an easing
+   * if it likes.
+   */
   width: Schema.Union([
     Length,
     Animation.Track.check(
@@ -309,8 +315,14 @@ export const StrokeGeometry = Schema.Struct({
       ),
     ),
   ]),
+  /**
+   * The part of it drawn, as fractions of its length: `{ from: 0, to: progress }` draws it on
+   * without measuring it, keeping its width profile, paint and dashes where they are.
+   */
   range: Schema.optional(Schema.Struct({ from: Unit, to: Unit })),
+  /** How its open ends look: `butt`, the default, `round` or `square`. */
   cap: Schema.optional(Schema.Literals(["butt", "round", "square"])),
+  /** How its corners look: `miter`, the default, `round` or `bevel`. */
   join: Schema.optional(Schema.Literals(["miter", "round", "bevel"])),
   /** How far a miter join can extend, as a multiple of the stroke width. Defaults to 4. */
   miterLimit: Schema.optional(
@@ -342,8 +354,14 @@ export type StrokeGeometry = typeof StrokeGeometry.Type
  */
 export const Stroke = Schema.Struct({
   ...StrokeGeometry.fields,
+  /** What it's painted with: a CSS color, a `Scene.Paint` gradient, or an `h.pattern`. */
   paint: Paint,
+  /**
+   * Where the paint's coordinates run: `"box"`, the default, as the fill's; `"stroke"`, x along the
+   * whole path and y across its width, for a gradient that runs along the line.
+   */
   paintSpace: Schema.optional(Schema.Literals(["box", "stroke"])),
+  /** Fades the stroke alone, times its paint's own alpha. */
   opacity: Schema.optional(Unit),
 })
 export type Stroke = typeof Stroke.Type
@@ -422,11 +440,22 @@ export const Geometry = Schema.Struct({
   align: Schema.optional(Align),
   /** Which point of it sits at `at`, or at its `align` point when it's pinned there. */
   anchor: Schema.optional(Anchor),
+  /**
+   * How wide: pixels, a share of its group's inside (`"50%"`), or `"fill"`, all its group gives
+   * it. Without one, a label or a group is as wide as what it holds, unless its group gives it a
+   * width, and a shape fills its group. `corte check` reports `layout_missing_size` with the
+   * `axis` when a painted box has nothing to size it.
+   */
   width: Schema.optional(Extent),
+  /** How tall, as `width` is wide. */
   height: Schema.optional(Extent),
+  /** The least it may be across, in pixels, whatever its width says. */
   minWidth: Schema.optional(Length),
+  /** The least it may be down, in pixels. */
   minHeight: Schema.optional(Length),
+  /** The most it may be across, in pixels: a label wraps at it. */
   maxWidth: Schema.optional(Length),
+  /** The most it may be down, in pixels. */
   maxHeight: Schema.optional(Length),
   /** Its share of what a row or a column leaves along it: 2 takes twice what 1 does, 0 nothing. */
   grow: Schema.optional(Length),
@@ -516,11 +545,18 @@ const Justify = Schema.Literals(["start", "center", "end", "between", "around", 
  */
 export const Row = Schema.Struct({
   direction: Schema.Literal("row"),
+  /** Space between its children, and with `wrap` between its lines, `{ x, y }`, in pixels. */
   gap: Schema.optional(Gap),
-  /** Where it places its children across; where the row itself goes is its geometry's `align`. */
+  /**
+   * Where it places its children across; where the row itself goes is its geometry's `align`.
+   * `"baseline"` lines up their first lines of text.
+   */
   align: Schema.optional(Schema.Literals(["start", "center", "end", "baseline"])),
+  /** How it spreads its children along: `start`, `center`, `end`, `between`, `around` or `evenly`. */
   justify: Schema.optional(Justify),
+  /** Space inside its box, around its children, in pixels. */
   padding: Schema.optional(Padding),
+  /** Start a new line with a child that doesn't fit, rather than squeezing it. */
   wrap: Schema.optional(Schema.Boolean),
 })
 export type Row = typeof Row.Type
@@ -532,10 +568,13 @@ export type Row = typeof Row.Type
  */
 export const Column = Schema.Struct({
   direction: Schema.Literal("column"),
+  /** Space between its children, in pixels. */
   gap: Schema.optional(Gap),
   /** Where it places its children across; where the column itself goes is its geometry's `align`. */
   align: Schema.optional(Point),
+  /** How it spreads its children down: `start`, `center`, `end`, `between`, `around` or `evenly`. */
   justify: Schema.optional(Justify),
+  /** Space inside its box, around its children, in pixels. */
   padding: Schema.optional(Padding),
 })
 export type Column = typeof Column.Type
@@ -552,7 +591,9 @@ export const Overlap = Schema.Struct({
   direction: Schema.Literal("overlap"),
   /** Where it places its children; where the group itself goes is its geometry's `align`. */
   align: Schema.optional(Align),
+  /** Space inside its box, around its children, in pixels: a caption held 64 pixels off the edge. */
   padding: Schema.optional(Padding),
+  /** `"expand"` gives each child without an `align` of its own the whole inside: how a parent makes a component fill. */
   fit: Schema.optional(Schema.Literal("expand")),
 })
 export type Overlap = typeof Overlap.Type
@@ -580,10 +621,13 @@ export type Columns = typeof Columns.Type
  */
 export const Grid = Schema.Struct({
   direction: Schema.Literal("grid"),
+  /** How many columns: a count, `{ min: 560 }` for as many as fit that wide, or each one's width. */
   columns: Columns,
+  /** Space between cells, `{ x, y }`, in pixels. */
   gap: Schema.optional(Gap),
   /** Where it places each child in its cell; where the grid itself goes is its geometry's `align`. */
   align: Schema.optional(Align),
+  /** Space inside its box, around its cells, in pixels. */
   padding: Schema.optional(Padding),
 })
 export type Grid = typeof Grid.Type
@@ -704,13 +748,26 @@ export type BlendMode = typeof BlendMode.Type
 export const Effects = Schema.Struct({
   /** Fades the node as a whole, as one layer. */
   opacity: Schema.optional(Unit),
+  /**
+   * Moves it `{ x, y }` pixels from where layout put it, children and all, without moving its
+   * siblings: how a card in a grid slides in.
+   */
   translate: Schema.optional(Translation),
+  /**
+   * Scales, slants and turns it after its `translate`: `{ scale, scaleX, scaleY, skewX, skewY,
+   * rotation, origin }`, in degrees, clockwise, about its middle by default; or `{ matrix }`. Its
+   * siblings stay where they are.
+   */
   transform: Schema.optional(Transform),
+  /** What of it is drawn: `"box"`, its own box with its radius, a rectangle in it, or `{ d }`, a path. */
   clip: Schema.optional(Clip),
   /** Gaussian blur over the whole node, in pixels. */
   blur: Schema.optional(Length),
+  /** A drop shadow of everything it draws: `{ x, y, blur, color, opacity }`. */
   shadow: Schema.optional(Shadow),
+  /** How it mixes with what's under it, as CSS's `mix-blend-mode`: `"multiply"`, `"screen"`, … */
   blend: Schema.optional(BlendMode),
+  /** Every color it draws, adjusted as CSS filters do: `{ saturate, brightness, contrast, hueRotate }`. */
   color: Schema.optional(ColorAdjust),
   /** Drawn over its siblings with a lower one, and in the view's order among equals. */
   zIndex: Schema.optional(Schema.Finite),
@@ -726,7 +783,12 @@ export type Effects = typeof Effects.Type
  * @category style
  */
 export const ShapeStyle = Schema.Struct({
-  /** Omit to leave the interior unpainted. */
+  /**
+   * What the inside is painted with: a CSS color, alpha included (`#RRGGBBAA`,
+   * `rgb(0 0 0 / 50%)`, `oklch(70% 0.15 200 / 50%)`, `transparent`), a `Scene.Paint` gradient
+   * (`Scene.Paint.Linear({ from, to, stops })`, `Radial`, `Conic`), or an `h.pattern`. Omit to
+   * leave the inside unpainted.
+   */
   fill: Schema.optional(Paint),
   /** Fades the fill without fading the stroke. Defaults to 1. */
   fillOpacity: Schema.optional(Unit),
@@ -784,7 +846,9 @@ export type TextBox = typeof TextBox.Type
  * @category style
  */
 export const GlyphStyle = Schema.Struct({
+  /** Its size, in pixels: 16 by default, as in CSS, which is small in a frame. */
   fontSize: Length.pipe(Schema.withDecodingDefaultType(Effect.succeed(16))),
+  /** What its glyphs are painted with, as a shape's fill: black by default, as in CSS. */
   fill: Paint.pipe(Schema.withDecodingDefaultType(Effect.succeed<Paint>("#000000"))),
   /** A font key declared in the film assets. Text without one uses the default font. */
   family: Schema.optional(Schema.NonEmptyString),
@@ -858,7 +922,9 @@ export type TextCurve = typeof TextCurve.Type
  * @category style
  */
 export const RunStyle = Schema.Struct({
+  /** Its own paint, over its label's. */
   fill: Schema.optional(Paint),
+  /** A font key declared in the film assets: a view gives `font`, a face, instead. */
   family: Schema.optional(Schema.NonEmptyString),
   /** Fades the stretch as one layer. */
   opacity: Schema.optional(Unit),
@@ -935,7 +1001,12 @@ export type Sampling = typeof Sampling.Type
  *
  * @category style
  */
-export const PictureStyle = Schema.Struct({ fit: Schema.optional(Fit), sampling: Schema.optional(Sampling) })
+export const PictureStyle = Schema.Struct({
+  /** How it fills its box: `contain`, the default, whole and centered; `cover`, cropped; or `fill`, stretched. */
+  fit: Schema.optional(Fit),
+  /** How its pixels scale: `smooth`, the default, or `pixelated`, hard squares, for pixel art. */
+  sampling: Schema.optional(Sampling),
+})
 export type PictureStyle = typeof PictureStyle.Type
 
 /**
@@ -959,6 +1030,7 @@ export type PixelsSource = typeof PixelsSource.Type
 export const PixelsStyle = Schema.Struct({
   /** How finely it's drawn, as a share of the frame's pixels: 1, the default, is as sharp as the frame. */
   resolution: Schema.optional(Unit),
+  /** How its pixels scale to its box: `smooth`, the default, or `pixelated`. */
   sampling: Schema.optional(Sampling),
 })
 export type PixelsStyle = typeof PixelsStyle.Type
@@ -1015,6 +1087,7 @@ export const Layer = Schema.Struct({
    * draw independently. Opacity, filters and image sampling still apply.
    */
   antialias: Schema.optional(Schema.Boolean),
+  /** How its pixels are scaled back up to the frame: `smooth`, the default, or `pixelated`, hard squares. */
   sampling: Schema.optional(Sampling),
   /** What happens to the layer's pixels once they're drawn, in order. */
   filters: Schema.optional(Schema.Array(Filter)),

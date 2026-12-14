@@ -41,6 +41,9 @@ const scatter = {
  * A point defaults to 682 texels per face, a spot to 2048 and the sun adapts
  * to the picture. The sun softens edges by 0.05 world units on surfaces.
  * Lamps filter across a few texels unless you set a world-space radius.
+ * Leave `bias` and `normalBias` to work themselves out unless a surface shows stripes or
+ * shadows float off what casts them. `corte frame --json` lists each light under `lights`
+ * with whether it's shadowed and its settings, and each thing's own choice under `shadowSurfaces`.
  *
  * @category worlds
  */
@@ -821,7 +824,8 @@ const LampNodes = Schema.Struct({
  *
  * Each lamp's and the sun's `scatter` scales its share, 1 by default: 0 keeps a fill light out of
  * the air. The world's `rays` are another thing: streaks from the sun where it shows in the
- * picture, through clear air, drawn over it.
+ * picture, through clear air, drawn over it. `corte frame --json` lists the fog's `strength` and
+ * `forward` and each light it shows under `scattering`, and says which light it through things.
  *
  * ```ts
  * import { Space, Video } from "corte-video"

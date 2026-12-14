@@ -28,6 +28,7 @@ import { rhythm } from "./commands/rhythm.ts"
 import { preview } from "./commands/preview.ts"
 import { install } from "./commands/install.ts"
 import { newProject } from "./commands/new.ts"
+import { docs } from "./commands/docs.ts"
 // The version npm has corte at, which Changesets writes into its manifest.
 import corte from "../../corte/package.json" with { type: "json" }
 
@@ -39,6 +40,7 @@ const cli = Command.make("corte").pipe(
     { group: "Check it", commands: [check, snapshot] },
     { group: "Deliver it", commands: [render, captions, preview] },
     { group: "Set up", commands: [newProject, generate, install, doctor] },
+    { group: "Read the API", commands: [docs] },
   ]),
   Command.withGlobalFlags([Json, RasterDevice]),
   Command.run({ version: corte.version }),
