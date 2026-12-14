@@ -86,17 +86,4 @@ export class Computed<N extends Size = Size> {
 
 export const isComputed = Schema.is(Schema.instanceOf(Computed))
 
-// A film hands the same array frame after frame. Keep the latest copy of each and hand it out
-// again while it holds the same numbers, so the world names one buffer and hashes it once.
-const copies = new WeakMap<object, Float32Array>()
-export const snapshot = (values: Float32Array | ReadonlyArray<number>): Float32Array => {
-  const known = copies.get(values)
-  if (known !== undefined && known.length === values.length) {
-    let same = true
-    for (let i = 0; i < known.length && same; i++) same = Object.is(known[i], Math.fround(values[i] ?? Number.NaN))
-    if (same) return known
-  }
-  const copy = Float32Array.from(values)
-  copies.set(values, copy)
-  return copy
-}
+export { snapshot } from "@corte/core/internal/shader"

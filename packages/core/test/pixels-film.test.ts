@@ -124,7 +124,7 @@ it.effect("reports a name collision in the film that uses both definitions", () 
 
 it.effect("keeps the typed compilation error on the first frame that uses a shader", () =>
   Effect.gen(function* () {
-    const Broken = Pixels.source("Broken", { params: Schema.Struct({}), sksl: "invalid program" })
+    const Broken = Pixels.source("Broken", { params: Schema.Struct({}), sksl: Pixels.sksl`invalid program` })
     const Card = Video.view({ name: "Card", view: (h) => h.pixels.source(Broken.with({})) })
     const { sceneAt } = yield* Film.prepare(
       Film.make({
@@ -143,7 +143,7 @@ it.effect("keeps the typed compilation error on the first frame that uses a shad
 
 it.effect("does not compile a filter removed by the next style", () =>
   Effect.gen(function* () {
-    const Broken = Pixels.filter("Broken", { params: Schema.Struct({}), sksl: "invalid program" })
+    const Broken = Pixels.filter("Broken", { params: Schema.Struct({}), sksl: Pixels.sksl`invalid program` })
     const Card = Video.view({
       name: "Card",
       view: (h) =>

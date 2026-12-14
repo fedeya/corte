@@ -13,7 +13,7 @@ use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
-use napi::bindgen_prelude::{Buffer, Error, Object, Result, Uint8Array};
+use napi::bindgen_prelude::{Buffer, Error, Float32Array, Object, Result, Uint8Array};
 use napi::{Env, JsDeferred, Task};
 use napi_derive::napi;
 use video_skia::{Assets, Readback, scene};
@@ -128,6 +128,7 @@ enum Source {
     Scene {
         json: String,
         pixels: Vec<Pixels>,
+        fields: Vec<Float32Array>,
         spaces: Vec<PreparedSpace>,
         keep: bool,
     },
@@ -144,7 +145,7 @@ struct Job {
 /// What JavaScript lent a frame, held only to be let go of on its own thread.
 #[allow(dead_code)]
 enum Lent {
-    Layers(Vec<Pixels>),
+    Layers(Vec<Pixels>, Vec<Float32Array>),
     Frame(Uint8Array),
 }
 
@@ -596,11 +597,11 @@ fn record(shared: &Shared, job: Job) -> (std::result::Result<(Vec<u8>, Recorded)
             };
             (made, Some(Lent::Frame(rgba)))
         }
-        Source::Scene { json, pixels, spaces, keep } => {
+        Source::Scene { json, pixels, fields, spaces, keep } => {
             let root: scene::Node = match serde_json::from_str(&json) {
                 Ok(root) => root,
                 Err(error) => {
-                    return (Err(format!("frame {frame} can't be read: {error}")), Some(Lent::Layers(pixels)));
+                    return (Err(format!("frame {frame} can't be read: {error}")), Some(Lent::Layers(pixels, fields)));
                 }
             };
             drop(json);
@@ -615,6 +616,7 @@ fn record(shared: &Shared, job: Job) -> (std::result::Result<(Vec<u8>, Recorded)
                 size: shared.size,
                 on_gpu: shared.on_gpu,
                 pixels,
+                fields,
                 spaces,
                 output: match planar {
                     Some(color) => Output::Pixels(Readback::Yuv420(super::background_color(color))),
@@ -623,7 +625,7 @@ fn record(shared: &Shared, job: Job) -> (std::result::Result<(Vec<u8>, Recorded)
                 buffer: Shared::take(if planar.is_some() || (!shared.yuv && !keep) { &shared.fed } else { &shared.drawn }),
             };
             let drawn = render.compute();
-            let lent = Lent::Layers(std::mem::take(&mut render.pixels));
+            let lent = Lent::Layers(std::mem::take(&mut render.pixels), std::mem::take(&mut render.fields));
             drop(render);
             let made = drawn
                 .and_then(|drawn| {
@@ -839,10 +841,11 @@ impl Recording {
         stages: Option<Vec<&corte_space::Renderer>>,
         spaces: Option<Vec<SpaceDraw>>,
         keep: bool,
+        fields: Vec<Float32Array>,
     ) -> Result<()> {
         let assets = renderer.assets()?;
         let spaces = prepared_spaces(stages, spaces)?;
-        self.hand(frame, assets, Source::Scene { json, pixels, spaces, keep })
+        self.hand(frame, assets, Source::Scene { json, pixels, fields, spaces, keep })
     }
 
     /// Hands over a frame it asked for, already drawn: straight RGBA.

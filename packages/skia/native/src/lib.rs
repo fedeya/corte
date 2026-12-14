@@ -208,6 +208,7 @@ pub struct Drawing<'a> {
     pub root: &'a scene::Node,
     pub assets: &'a Assets,
     pub layers: &'a HashMap<String, Picture>,
+    pub fields: &'a runtime_shader::Fields<'a>,
     /// Number of pixels in each intermediate bitmap allocated to composite a native layer.
     pub layer_pixels: &'a RefCell<Vec<f64>>,
     pub sksl_gpu_layers: &'a Cell<u32>,

@@ -130,6 +130,9 @@ export function intro(h: Video.H, t: number, post: boolean) {
 
 // The edit flies through two tilted player windows. Project each drawing
 // back onto its own moving card, settling into the next player's coordinates.
+const raceInput = Pixels.input.picture("race")
+const keysInput = Pixels.input.picture("keys")
+
 const Flip = Pixels.source("Handoff", {
   params: Schema.Struct({
     left: Schema.Finite,
@@ -143,11 +146,7 @@ const Flip = Pixels.source("Handoff", {
     tilt: Schema.Finite,
     base: Schema.Finite,
   }),
-  inputs: ["race", "keys"],
-  sksl: `
-    uniform float2 canvasSize,raceSize,keysSize;
-    uniform shader race,keys;
-    uniform float left,right,top,far,bottom,x,w,y,tilt,base;
+  sksl: Pixels.sksl`
     float edge(float2 uv,float2 wh,float r){
       float2 q=abs(uv-.5)*wh-wh*.5+r;
       return length(max(q,float2(0.)))+min(max(q.x,q.y),0.)-r;
@@ -158,13 +157,13 @@ const Flip = Pixels.source("Handoff", {
       float a=mix(top,far,u);
       float2 v=float2(u,(pt.y-a)/max(1.,bottom-a));
       float de=edge(v,float2(right-left,bottom-top),9.);
-      float3 c=mix(race.eval(v*raceSize).rgb,float3(.995),smoothstep(-.45,.45,de));
+      float3 c=mix(${raceInput.sample}(v).rgb,float3(.995),smoothstep(-.45,.45,de));
       float k=(pt.x-x+.026*(pt.y-y))/w;
       float b=y+tilt*k;
       float2 q=float2(k,(pt.y-b)/max(1.,base-b+3.*k));
       float dist=edge(q,float2(w,base-y),11.);
       c*=1.-.18*exp(-abs(dist)*.09);
-      return half4(mix(keys.eval(q*keysSize).rgb,c,smoothstep(-.45,.45,dist)),1.);
+      return half4(mix(${keysInput.sample}(q).rgb,c,smoothstep(-.45,.45,dist)),1.);
     }`,
 })
 
@@ -271,10 +270,13 @@ export function handoff(h: Video.H, t: number, post: boolean) {
   }
   return h.pixels
     .geometry(size)
-    .source(Flip.with(values), {
-      race: f < 826 ? race(h, t, "macro", post) : group().style({ fill: "white" }),
-      keys: keys(h, t, false),
-    })
+    .source(
+      Flip.with({
+        ...values,
+        race: f < 826 ? race(h, t, "macro", post) : group().style({ fill: "white" }),
+        keys: keys(h, t, false),
+      }),
+    )
 }
 
 export function piano(h: Video.H, t: number, post: boolean) {

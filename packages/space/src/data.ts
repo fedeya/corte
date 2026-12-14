@@ -1,75 +1,19 @@
+import * as Data from "@corte/core/internal/shader"
+import type { At, Axes } from "@corte/core/internal/shader"
+export type { At, Edge } from "@corte/core/internal/shader"
 import * as Schema from "effect/Schema"
 import type { Paint } from "./vocabulary.ts"
-import { type Computed, isComputed, type Size, snapshot } from "./computed.ts"
+import { type Computed, isComputed, type Size } from "./computed.ts"
 
 /** A picture a program reads: what a material's `texture` takes. */
 export type Picture = NonNullable<Paint<unknown>["texture"]>
 
-/**
- * How an input reads past its edges: `"clamp"` holds the edge cell, `"repeat"` starts again from
- * the other side, and `"zero"` reads zeros. A `Space.input` says it, as it reads.
- *
- * @category models
- */
-export type Edge = "clamp" | "repeat" | "zero"
+type Numbers = Float32Array | ReadonlyArray<number>
 
-/**
- * Where a grid's numbers sit: `"centers"`, each in the middle of its cell, as pixels of a picture,
- * or `"corners"`, on the points of a lattice from `low` to `high`, as a color table or heights
- * measured at points.
- *
- * @category models
- */
-export type At = "centers" | "corners"
-
-/** The axes of a grid of `D` dimensions: x, then y, then z. */
-type Axes<D extends 1 | 2 | 3> = D extends 1
-  ? readonly [number]
-  : D extends 2
-    ? readonly [number, number]
-    : readonly [number, number, number]
-
-/**
- * Numbers laid out in cells along one, two or three axes, over a box of the world: a field a
- * program reads at any point between its cells, or a cell at a time. Make one with `Space.grid` and
- * give it to a `Space.input.grid` of the same dimensions and size.
- *
- * @category models
- */
-export class Grid<D extends 1 | 2 | 3 = 1 | 2 | 3, N extends Size = Size> {
-  // A value made by Space.grid: a lookalike object skips its checks.
-  declare private readonly brand: readonly [D, N]
-  readonly dimensions: D
-  readonly size: N
-  readonly at: At
-  readonly values: Float32Array | Computed
-  readonly cells: ReadonlyArray<number>
-  readonly low: ReadonlyArray<number>
-  readonly high: ReadonlyArray<number>
-  readonly issue: string | undefined
-
-  constructor(
-    dimensions: D,
-    size: N,
-    at: At,
-    box: {
-      readonly values: Float32Array | Computed
-      readonly cells: ReadonlyArray<number>
-      readonly low: ReadonlyArray<number>
-      readonly high: ReadonlyArray<number>
-    },
-    issue: string | undefined,
-  ) {
-    this.dimensions = dimensions
-    this.size = size
-    this.at = at
-    this.values = box.values
-    this.cells = box.cells
-    this.low = box.low
-    this.high = box.high
-    this.issue = issue
-  }
-}
+/** A grid made by Space.grid, backed by numbers or a compute output. @category models */
+export type Grid<D extends 1 | 2 | 3 = 1 | 2 | 3, N extends Size = Size> = Data.Grid<D, N, Computed>
+/** A list made by Space.list, backed by numbers or a compute output. @category models */
+export type List<N extends Size = Size> = Data.List<N, Computed>
 
 /**
  * Grids of one dimensionality and size, each over a box of its own, which a program reads by
@@ -89,27 +33,6 @@ export class Grids<D extends 1 | 2 | 3 = 1 | 2 | 3, N extends Size = Size> {
   }
 }
 
-/**
- * Entries in order, `size` floats each: a path, a table of colors, the spheres of an obstacle. A
- * program reads an entry by its index. Make one with `Space.list`.
- *
- * @category models
- */
-export class List<N extends Size = Size> {
-  declare private readonly brand: N
-  readonly size: N
-  readonly count: number
-  readonly values: Float32Array | Computed
-  readonly issue: string | undefined
-
-  constructor(size: N, count: number, values: Float32Array | Computed, issue: string | undefined) {
-    this.size = size
-    this.count = count
-    this.values = values
-    this.issue = issue
-  }
-}
-
 /** A picture as the surface that reads it mounts it: a drawing, or a stored picture's resource. */
 export class Mounted {
   readonly picture: unknown
@@ -122,40 +45,9 @@ export class Mounted {
 }
 export const isMounted = Schema.is(Schema.instanceOf(Mounted))
 
-export const isGrid = Schema.is(Schema.instanceOf(Grid))
+export const isGrid = Schema.is(Schema.instanceOf(Data.Grid<1 | 2 | 3, Size, Computed>))
 export const isGrids = Schema.is(Schema.instanceOf(Grids))
-export const isList = Schema.is(Schema.instanceOf(List))
-
-const sizes: ReadonlyArray<number> = [1, 2, 3, 4]
-const packed = Schema.is(Schema.Union([Schema.instanceOf(Float32Array), Schema.Array(Schema.Finite)]))
-
-/** The numbers given, checked: a run's output of `size`, or `count` cells of `size` finite numbers. */
-const numbers = (
-  values: unknown,
-  size: number,
-  count: number,
-  what: string,
-): { readonly values: Float32Array | Computed } | { readonly issue: string } => {
-  if (isComputed(values)) {
-    if (values.issue !== undefined) return { issue: values.issue }
-    if (values.size !== size) {
-      return { issue: `${what} holds ${size} floats a cell, and ${values.label} gives ${values.size}` }
-    }
-    if (values.count !== count) {
-      return {
-        issue: `${what} has ${count} cells, and ${values.label} has ${values.count} elements: give both the same count`,
-      }
-    }
-    return { values }
-  }
-  if (!packed(values)) return { issue: `Give ${what} an array of numbers or a Space.compute output` }
-  if (values.length !== count * size) {
-    return { issue: `${what} holds ${values.length} numbers for ${count} cells of ${size}: give ${count * size}` }
-  }
-  const copy = snapshot(values)
-  const at = copy.findIndex((value) => !Number.isFinite(value))
-  return at >= 0 ? { issue: `${what}[${at}] is ${values[at]}: give finite GPU numbers` } : { values: copy }
-}
+export const isList = Schema.is(Schema.instanceOf(Data.List<Size, Computed>))
 
 /**
  * A grid of numbers over a box of the world, for a program to read by position.
@@ -179,15 +71,19 @@ const numbers = (
  *
  * @category constructors
  */
-export function grid<const C extends readonly [number] | readonly [number, number] | readonly [number, number, number]>(
-  values: Float32Array | ReadonlyArray<number> | Computed<1>,
+export function grid<
+  const C extends readonly [number] | readonly [number, number] | readonly [number, number, number],
+  V extends Numbers | Computed<1>,
+>(
+  values: V,
   options: { readonly cells: C; readonly low: Axes<C["length"]>; readonly high: Axes<C["length"]>; readonly at?: At },
-): Grid<C["length"], 1>
+): Data.Grid<C["length"], 1, Extract<V, Computed>>
 export function grid<
   const C extends readonly [number] | readonly [number, number] | readonly [number, number, number],
   N extends Size,
+  V extends Numbers | Computed<N>,
 >(
-  values: Float32Array | ReadonlyArray<number> | Computed<N>,
+  values: V,
   options: {
     readonly cells: C
     readonly low: Axes<C["length"]>
@@ -195,7 +91,7 @@ export function grid<
     readonly size: N
     readonly at?: At
   },
-): Grid<C["length"], N>
+): Data.Grid<C["length"], N, Extract<V, Computed>>
 export function grid(
   values: Float32Array | ReadonlyArray<number> | Computed,
   options: {
@@ -206,39 +102,7 @@ export function grid(
     readonly at?: At
   },
 ): Grid {
-  const at = options.at ?? "centers"
-  const { cells, low, high } = options
-  const size = options.size ?? 1
-  const count = cells.reduce((all, n) => all * n, 1)
-  const shape = !["centers", "corners"].includes(at)
-    ? `Space.grid: at is "${at}": give "centers" or "corners"`
-    : cells.length < 1 || cells.length > 3
-      ? `Space.grid: give cells one to three counts, one an axis, not ${cells.length}`
-      : !cells.every((n) => Number.isInteger(n) && n >= 1)
-        ? `Space.grid: cells are [${cells.join(", ")}]: give each axis a whole number of cells, 1 or more`
-        : at === "corners" && cells.some((n) => n < 2)
-          ? `Space.grid: cells are [${cells.join(", ")}]: numbers on corners need two or more on each axis, one at low and one at high`
-          : !sizes.includes(size)
-            ? `Space.grid: size is ${size}: give each cell 1 to 4 floats`
-            : low.length !== cells.length || high.length !== cells.length
-              ? `Space.grid: give low and high ${cells.length} numbers each, one an axis, as cells has`
-              : low.some(
-                    (a, i) =>
-                      !Number.isFinite(Math.fround(a)) ||
-                      !Number.isFinite(Math.fround(high[i] ?? Number.NaN)) ||
-                      !(a < (high[i] ?? Number.NaN)),
-                  )
-                ? `Space.grid: the box goes from [${low.join(", ")}] to [${high.join(", ")}]: give finite corners, low below high on each axis`
-                : undefined
-  const given = shape === undefined ? numbers(values, size, count, "the grid") : { issue: shape }
-  const dimensions = cells.length === 1 ? 1 : cells.length === 2 ? 2 : 3
-  const box = {
-    values: "values" in given ? given.values : new Float32Array(0),
-    cells,
-    low: Array.from(low, Math.fround),
-    high: Array.from(high, Math.fround),
-  }
-  return new Grid(dimensions, size, at, box, "issue" in given ? given.issue : undefined)
+  return Data.makeGrid("Space", isComputed, values, options)
 }
 
 /**
@@ -283,31 +147,19 @@ export const grids = <const D extends 1 | 2 | 3, N extends Size>(all: ReadonlyAr
  *
  * @category constructors
  */
-export function list(
-  values: Float32Array | ReadonlyArray<number> | Computed<1>,
+export function list<V extends Numbers | Computed<1>>(
+  values: V,
   options?: { readonly size?: 1 },
-): List<1>
-export function list<N extends Size>(
-  values: Float32Array | ReadonlyArray<number> | Computed<N>,
+): Data.List<1, Extract<V, Computed>>
+export function list<N extends Size, V extends Numbers | Computed<N>>(
+  values: V,
   options: { readonly size: N },
-): List<N>
+): Data.List<N, Extract<V, Computed>>
 export function list(
   values: Float32Array | ReadonlyArray<number> | Computed,
   options?: { readonly size?: Size },
 ): List {
-  const size = options?.size ?? 1
-  const count = isComputed(values) ? values.count : packed(values) ? Math.floor(values.length / size) : 0
-  const given = !sizes.includes(size)
-    ? { issue: `Space.list: size is ${size}: give each entry 1 to 4 floats` }
-    : packed(values) && values.length % size !== 0
-      ? { issue: `Space.list holds ${values.length} numbers: give ${size} an entry` }
-      : numbers(values, size, count, "the list")
-  return new List(
-    size,
-    count,
-    "values" in given ? given.values : new Float32Array(0),
-    "issue" in given ? given.issue : undefined,
-  )
+  return Data.makeList("Space", isComputed, values, options)
 }
 
 /** Whether a value's numbers are a run's output, which only a frame computes. */

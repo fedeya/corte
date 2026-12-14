@@ -258,6 +258,14 @@ export const groupLayout = ({
                 },
               }),
           ...(mask === undefined ? {} : { mask }),
+          ...(node.inputs === undefined
+            ? {}
+            : {
+                inputs: node.inputs.map((input, index) => ({
+                  ...layTexture(layInside, input, index, width, height, here),
+                  pass: input.pass,
+                })),
+              }),
           ...(node.layer === undefined ? {} : { layer: node.layer, size: { width, height } }),
           ...(fill === undefined && stroke === undefined
             ? {}
@@ -284,3 +292,25 @@ export const groupLayout = ({
 }
 
 export type Groups = ReturnType<typeof groupLayout>
+
+export const layTexture = (
+  layInside: Groups["layInside"],
+  input: Scene.PixelsInput,
+  index: number,
+  width: number,
+  height: number,
+  where: Where,
+): Drawn.PixelsInput => ({
+  name: input.name,
+  ...(input.width === "fill" ? { width, height, followsSource: true } : { width: input.width, height: input.height }),
+  // A texture is its contents' frame: what it holds is laid out there as a frame's root is,
+  // and painted in the order of their `zIndex`.
+  ...layInside(
+    input.children,
+    input.width === "fill" ? width : input.width,
+    input.height === "fill" ? height : input.height,
+    { at: `${where.at} › texture[${index}] "${input.name}"`, node: `${where.node}:${index}` },
+    ".",
+    { direction: "overlap", fit: "expand" },
+  ),
+})

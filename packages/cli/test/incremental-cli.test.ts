@@ -229,6 +229,48 @@ describe("corte render --incremental", () => {
   )
 
   it.live(
+    "records changing list and grid buffers and reuses the resulting video across processes",
+    () =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem
+        yield* fs.makeDirectory(`${root}/out`, { recursive: true })
+        const folder = yield* fs.makeTempDirectoryScoped({ directory: `${root}/out` })
+        const render = (output: string) =>
+          corte(folder, `${folder}/cache`, ["render", "Film.ts", "--output", output, "--incremental"])
+        yield* fs.writeFileString(
+          `${folder}/Film.ts`,
+          [
+            'import { Film, Pixels, Video } from "corte-video"',
+            'const color = Pixels.input.list("color", { size: 3, max: 1 })',
+            'const gain = Pixels.input.grid("gain", { dimensions: 1 })',
+            'const Solid = Pixels.source("Solid", { sksl: Pixels.sksl`half4 main(float2 p) { return half4(${color.load}(0), 1.); }` })',
+            'const Darken = Pixels.filter("Darken", { sksl: Pixels.sksl`half4 main(float2 p) { return layer.eval(p)*half4(1., ${gain.load}(0), 1., 1.); }` })',
+            'const Card = Video.view({ name: "Card", reads: { time: Video.Time }, view: h => {',
+            "  const first = Video.frame(h.reads.time) < 5",
+            "  const levels = Pixels.grid([first ? 0 : 1], { cells: [1], low: [0], high: [1] })",
+            "  const rgb = Pixels.list(first ? [1, 1, 0] : [0, 1, 1], { size: 3 })",
+            "  return h.layer.style({ filters: [Darken.with({ gain: levels })] })",
+            "    .children(h.pixels.source(Solid.with({ color: rgb })))",
+            "} })",
+            "export default Film.entry(Film.make({ video: { width: 160, height: 90, fps: 10 },",
+            '  timeline: () => Film.shot(Card, { length: "1 second" }) }))',
+          ].join("\n"),
+        )
+        const first = yield* render("first.mp4")
+        expect(first.code, JSON.stringify(first.answer)).toBe(0)
+        const [r, g] = yield* colorAt(`${folder}/first.mp4`, 0)
+        const [red, green, blue] = yield* colorAt(`${folder}/first.mp4`, 9)
+        expect(r).toBeGreaterThan(240)
+        expect(g).toBeLessThan(12)
+        expect(red).toBeLessThan(12)
+        expect(green).toBeGreaterThan(240)
+        expect(blue).toBeGreaterThan(240)
+        expect((yield* render("same.mp4")).answer).toMatchObject({ incremental: { segments: { framesReused: 10 } } })
+      }).pipe(Effect.scoped, Effect.provide(services)),
+    120_000,
+  )
+
+  it.live(
     "reuses a recorded shader source until its program changes",
     () =>
       Effect.gen(function* () {
@@ -245,7 +287,7 @@ describe("corte render --incremental", () => {
         import { Film, Pixels, Video } from "corte-video"
         const Wash = Pixels.source("Wash", {
           params: Schema.Struct({}),
-          sksl: "half4 main(float2 p) { return half4(${color}, 1); }"
+          sksl: Pixels.sksl\`half4 main(float2 p) { return half4(${color}, 1); }\`
         })
         const Card = Video.view({ name: "Card", view: h => h.pixels.source(Wash.with({})) })
         export default Film.entry(Film.make({
@@ -284,7 +326,7 @@ describe("corte render --incremental", () => {
         const Tint = Pixels.filter("Tint", {
           params: Schema.Struct({ ink: Scene.Color, gain: Schema.Tuple([Schema.Finite, Schema.Finite]) }),
           reach: () => ${reach},
-          sksl: "uniform shader layer; uniform float3 ink; uniform float2 gain; half4 main(float2 p) { half a = layer.eval(p).a; return half4(half3(ink.${channels} * gain.x + gain.y) * a, a); }"
+          sksl: Pixels.sksl\`half4 main(float2 p) { half a = layer.eval(p).a; return half4(half3(ink.${channels} * gain.x + gain.y) * a, a); }\`
         })
         const Card = Video.view({
           name: "Card",

@@ -1,3 +1,4 @@
+import { cooked, linkedName, linkBlocks } from "@corte/core/internal/shader"
 import * as Schema from "effect/Schema"
 import type { CameraRole, Definition, InputShape } from "@corte/core/internal/space-engine"
 import type { Size } from "./computed.ts"
@@ -328,8 +329,6 @@ export class Declaration<R = never> implements Piece<R> {
 export const isCode = Schema.is(Schema.instanceOf(Code))
 export const isDeclaration = Schema.is(Schema.instanceOf(Declaration))
 const isRead = Schema.is(Schema.instanceOf(Read))
-const isHoles = (hole: Hole): hole is ReadonlyArray<HolePiece> => Array.isArray(hole)
-
 /**
  * WGSL a program runs, as a tagged template: a block's statements, or a fragment of them. It
  * interpolates an input's reads (`${field.sample}(p)`), shared declarations (`${bounce}(p, v)`),
@@ -364,9 +363,6 @@ type Holes<V> = {
     ? "give a number as a parameter, read as params.NAME: interpolated, it would change the code"
     : V[K]
 }
-
-// A template's text, as written: an escape WGSL doesn't have stays as it is.
-const cooked = (strings: TemplateStringsArray) => strings.map((text, i) => text ?? strings.raw[i] ?? "")
 
 /**
  * A WGSL `fn`, `struct`, `const` or `alias` programs share, as a tagged template, interpolating
@@ -466,9 +462,6 @@ const declared = (source: string): { readonly name: string } | { readonly issue:
 
 // ---- Linking: a program's blocks, as the renderer reads them
 
-/** A declaration's name in the module, as the renderer links it. */
-const linkedName = (index: number, name: string) => `film_own_${index}_${name}`
-
 const roles: Readonly<Record<Channel, CameraRole>> = {
   color: "passColor",
   depth: "passDepth",
@@ -525,98 +518,36 @@ const identifier = /^[A-Za-z][A-Za-z0-9_]*$/
  * with every hole written out, the declarations they reach in dependency order, and the inputs.
  */
 export const link = (program: string, blocks: Readonly<Record<string, Code<unknown> | undefined>>): Linked => {
-  const order: Array<{ readonly declaration: Declaration<unknown>; wgsl: string; uses: Record<string, number> }> = []
-  const index = new Map<Declaration<unknown>, number>()
-  const inputs = new Map<string, AnyInput>()
-  let issue: string | undefined
-  const fail = (message: string) => {
-    issue ??= `${program}: ${message}`
-    return ""
-  }
-  const holeText = (
-    hole: Hole,
-    next: string,
-    uses: Record<string, number>,
-    visiting: Set<Declaration<unknown>>,
-  ): string => {
-    if (hole === false || hole === null || hole === undefined) return ""
-    if (typeof hole === "string") return hole
-    if (isHoles(hole)) return hole.map((item) => holeText(item, "", uses, visiting)).join("\n")
-    if (isRead(hole)) {
-      const { input } = hole
+  const {
+    order,
+    inputs: reads,
+    written,
+    issue,
+  } = linkBlocks(program, blocks, {
+    module: "Space",
+    tag: "wgsl",
+    isCode,
+    isDeclaration,
+    isRead,
+    describe,
+    write: ({ input, fn }: Read<unknown>, fail) => {
       if (!identifier.test(input.name)) {
         return fail(`give the input ${JSON.stringify(input.name)} a WGSL identifier starting with a letter`)
       }
       if (["count", "rate", "length"].includes(input.name)) {
         return fail(`"${input.name}" is a run's own option: give the input another name`)
       }
-      const known = inputs.get(input.name)
-      if (known === undefined) inputs.set(input.name, input)
-      else if (known !== input) {
-        return fail(
-          `two inputs are named ${input.name}: ${describe(known)} and ${describe(input)}. Give each its own name, or interpolate the same Space.input`,
-        )
-      }
-      return `${hole.fn}_${input.name}`
-    }
-    if (isDeclaration(hole)) {
-      if (hole.issue !== undefined) return fail(hole.issue)
-      return linkedName(declare(hole, visiting), hole.name)
-    }
-    if (isCode(hole)) {
-      if (/^\s*\(/.test(next)) return fail("a block isn't a function: declare what you call with Space.declare")
-      return text(hole, uses, visiting)
-    }
-    return fail("interpolate an input's read, Space.wgsl code, a Space.declare declaration or WGSL text")
-  }
-  const text = (code: Code<unknown>, uses: Record<string, number>, visiting: Set<Declaration<unknown>>) => {
-    let out = code.strings[0] ?? ""
-    code.holes.forEach((hole, i) => {
-      const after = code.strings[i + 1] ?? ""
-      out += holeText(hole, after, uses, visiting) + after
-    })
-    return out
-  }
-  // A declaration once, after the ones it reaches, by identity.
-  const declare = (declaration: Declaration<unknown>, visiting: Set<Declaration<unknown>>): number => {
-    const known = index.get(declaration)
-    if (known !== undefined) return known
-    if (visiting.has(declaration)) {
-      fail(`${declaration.name} reaches itself: WGSL functions can't recurse`)
-      return 0
-    }
-    const uses: Record<string, number> = {}
-    const wgsl = text(declaration.code, uses, new Set([...visiting, declaration]))
-    const at = order.length
-    index.set(declaration, at)
-    order.push({ declaration, wgsl, uses })
-    return at
-  }
-  const programUses: Record<string, number> = {}
-  const written: Record<string, string> = {}
-  for (const [stage, code] of Object.entries(blocks)) {
-    if (code === undefined) continue
-    if (isDeclaration(code)) {
-      fail(
-        `${stage} takes a block's statements, and ${code.name || "this"} is a declaration: call it from a Space.wgsl block`,
-      )
-      continue
-    }
-    if (!isCode(code)) {
-      fail(`write ${stage} with Space.wgsl\`...\`, so the inputs it reads are checked`)
-      continue
-    }
-    written[stage] = text(code, programUses, new Set())
-  }
+      return `${fn}_${input.name}`
+    },
+  })
   // What each declaration calls: every declaration listed by its linked name, which the renderer
   // keeps, and which declarations are reached it works out from the code.
   const all = Object.fromEntries(order.map(({ declaration }, i) => [linkedName(i, declaration.name), i]))
-  const declarations = order.map(({ declaration, wgsl }, i) => ({
+  const declarations = order.map(({ declaration, source: wgsl }, i) => ({
     name: declaration.name,
     wgsl,
     uses: Object.fromEntries(Object.entries(all).filter(([, j]) => j < i)),
   }))
-  const reads = [...inputs.values()]
   const shapes: Array<Definition["inputs"][number]> = []
   const camera: Array<readonly [string, CameraRole]> = []
   for (const read of reads) {

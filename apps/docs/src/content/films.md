@@ -269,20 +269,15 @@ Every built-in transition is built on `Transition.make`. For custom choreography
 import { Effect, Schema } from "effect"
 import { Easing, Film, Pixels, Transition, Video } from "corte-video"
 
+const from = Pixels.input.picture("outgoing")
+const to = Pixels.input.picture("incoming")
 const Burn = Pixels.source("Burn", {
   params: Schema.Struct({ progress: Schema.Finite }),
-  inputs: ["outgoing", "incoming"],
-  sksl: `
-  uniform shader outgoing;
-  uniform shader incoming;
-  uniform float2 outgoingSize;
-  uniform float2 incomingSize;
-  uniform float2 canvasSize;
-  uniform float progress;
+  sksl: Pixels.sksl`
   half4 main(float2 p) {
     float2 uv = p / canvasSize;
-    half4 a = outgoing.eval(uv * outgoingSize);
-    half4 b = incoming.eval(uv * incomingSize);
+    half4 a = ${from.sample}(uv);
+    half4 b = ${to.sample}(uv);
     half t = half(smoothstep(progress - 0.05, progress + 0.05, uv.x + sin(uv.y * 10.0) * 0.04));
     return mix(b, a, t);
   }`,
@@ -292,7 +287,7 @@ const PaperBurn = Transition.make("PaperBurn", {
   easing: Easing.easeInOut,
   view: (h, { outgoing, incoming, progress }) =>
     h.pixels
-      .source(Burn.with({ progress }), { outgoing, incoming })
+      .source(Burn.with({ progress, outgoing, incoming }))
       .geometry({ width: "fill", height: "fill" }),
 })
 

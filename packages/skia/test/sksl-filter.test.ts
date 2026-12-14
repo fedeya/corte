@@ -5,13 +5,12 @@ import { Filters, Assets, Pixels, Rasterizer, Scene, Skia, Space } from "corte-v
 import { spaceReady } from "../../../tests/space-support.ts"
 import { services } from "../../../tests/support.ts"
 
+const pictureInput = Pixels.input.picture("picture")
+
 const Ripple = Pixels.filter("Ripple", {
   params: Schema.Struct({ amount: Schema.Finite, phase: Schema.optionalKey(Schema.Finite) }),
   reach: ({ amount }) => Math.abs(amount),
-  sksl: `
-    uniform shader layer;
-    uniform float amount;
-    uniform float phase;
+  sksl: Pixels.sksl`
     half4 main(float2 p) {
       return layer.eval(p + float2(amount * cos(p.y / 1024.0 + phase), 0.0));
     }
@@ -20,8 +19,7 @@ const Ripple = Pixels.filter("Ripple", {
 
 const Half = Pixels.filter("Half", {
   params: Schema.Struct({}),
-  sksl: `
-    uniform shader layer;
+  sksl: Pixels.sksl`
     half4 main(float2 p) { return layer.eval(p) * 0.5; }
   `,
 })
@@ -81,7 +79,7 @@ it.effect("names a shader and its compiler diagnostic at asset preparation", () 
   Effect.gen(function* () {
     const Broken = Pixels.filter("BrokenRipple", {
       params: Schema.Struct({}),
-      sksl: "uniform shader layer;\nhalf4 main(float2 p) { return layer.eval(unknown); }",
+      sksl: Pixels.sksl`\nhalf4 main(float2 p) { return layer.eval(unknown); }`,
     })
     const problem = yield* Assets.load({ sources: [Broken] }, { width: size.width, fps: 30 }).pipe(Effect.flip)
     expect(problem.message).toContain("BrokenRipple")
@@ -93,9 +91,7 @@ it.effect("updates the shader's local layer size when the layer is laid out agai
   Effect.gen(function* () {
     const LeftHalf = Pixels.filter("LeftHalf", {
       params: Schema.Struct({}),
-      sksl: `
-        uniform shader layer;
-        uniform float2 layerSize;
+      sksl: Pixels.sksl`
         half4 main(float2 p) {
           return p.x < layerSize.x * 0.5 ? layer.eval(p) : half4(0.0);
         }
@@ -121,8 +117,7 @@ it.effect("updates the shader's local layer size when the layer is laid out agai
 const Room = spaceSource("Room", { meshes: { box: Space.box() } })
 const Copy = Pixels.source("Copy", {
   params: Schema.Struct({}),
-  inputs: ["picture"],
-  sksl: "uniform shader picture; half4 main(float2 p) { return picture.eval(p); }",
+  sksl: Pixels.sksl`half4 main(float2 p) { return ${pictureInput.sample}(p/canvasSize); }`,
 })
 const spaceFrame = Scene.Frame({
   ...size,
@@ -133,7 +128,7 @@ const spaceFrame = Scene.Frame({
         layer: { filters: [Ripple.with({ amount: 3 }), Half.with({})] },
         children: [
           Scene.Pixels({
-            ...Copy.with({}),
+            source: Copy.name,
             width: 76,
             height: 40,
             inputs: [

@@ -6,8 +6,8 @@ import { PrepareId } from "../src/pixels/sources.ts"
 
 // SkSL sources, with named uniforms and images bound by the renderer.
 
-const drawn = <P, K extends string>(
-  source: Pixels.Source<P, K>,
+const drawn = (
+  source: Pick<Pixels.Source<never>, typeof PrepareId>,
   params: unknown,
   inputs: Pixels.Inputs = new Map(),
   width = 4,
@@ -19,6 +19,9 @@ const drawn = <P, K extends string>(
     return (x: number, y: number) => [...canvas.rgba.subarray((y * width + x) * 4, (y * width + x) * 4 + 4)]
   })
 
+const pictureInput = Pixels.input.picture("picture")
+const invalidInput = Pixels.input.picture("bad name")
+
 /** Its params in its pixels: left, `a`, the tint's green and `b`; right, the vector. */
 const Layout = Pixels.source("Layout", {
   params: Schema.Struct({
@@ -27,12 +30,7 @@ const Layout = Pixels.source("Layout", {
     b: Schema.Finite,
     at: Schema.Tuple([Schema.Finite, Schema.Finite]),
   }),
-  sksl: `
-  uniform float a;
-  uniform float3 tint;
-  uniform float b;
-  uniform float2 at;
-  uniform float2 canvasSize;
+  sksl: Pixels.sksl`
   half4 main(float2 p) {
     if (p.x < canvasSize.x * 0.5) { return half4(a, tint.g, b, 1.0); }
     return half4(half2(at), 0.0, 1.0);
@@ -56,12 +54,7 @@ const Kinds = Pixels.source("Kinds", {
     on: Schema.Boolean,
     turn: Schema.Tuple([Schema.Tuple([Schema.Finite, Schema.Finite]), Schema.Tuple([Schema.Finite, Schema.Finite])]),
   }),
-  sksl: `
-  uniform int count;
-  uniform int big;
-  uniform int2 cell;
-  uniform int on;
-  uniform float2x2 turn;
+  sksl: Pixels.sksl`
   half4 main(float2 p) {
     bool agrees = count == -3 && big == 2000000001 && cell.y == 7 && on == 1 && turn[1][0] == 5.0 && turn[0][1] == 2.0;
     return agrees ? half4(1.0, 0.0, 0.0, 1.0) : half4(0.0, 0.0, 0.0, 1.0);
@@ -81,25 +74,16 @@ it.effect("binds whole numbers, booleans and matrices to int and float matrix un
   }).pipe(Effect.provide(services)),
 )
 
-it.effect("keeps the sizes corte supplies float2, whole as they look", () =>
+it.effect("supplies float2 canvas dimensions and generates the int uniform for a whole number", () =>
   Effect.gen(function* () {
     const Sized = Pixels.source("Sized", {
-      params: Schema.Struct({}),
-      sksl: "uniform int2 canvasSize; half4 main(float2 p) { return half4(half(canvasSize.x)); }",
-    })
-    const error = yield* Effect.flip(Sized[PrepareId])
-    expect(error.message).toContain("`canvasSize` must be declared as `uniform float2 canvasSize;`")
-  }).pipe(Effect.provide(services)),
-)
-
-it.effect("asks for the uniform type a param needs", () =>
-  Effect.gen(function* () {
-    const Wrong = Pixels.source("Wrong", {
       params: Schema.Struct({ count: Schema.Int }),
-      sksl: "uniform float count; half4 main(float2 p) { return half4(count); }",
+      sksl: Pixels.sksl`half4 main(float2 p) {
+        return half4(canvasSize / 4., count == 3 ? 1. : 0., 1.);
+      }`,
     })
-    const error = yield* Effect.flip(Wrong[PrepareId])
-    expect(error.message).toContain('declare `uniform int count;` for the param "count"')
+    const at = yield* drawn(Sized, { count: 3 })
+    expect(at(0, 0)).toEqual([255, 128, 255, 255])
   }).pipe(Effect.provide(services)),
 )
 
@@ -115,10 +99,7 @@ const Defaults = Pixels.source("Defaults", {
     gain: Schema.Finite.pipe(Schema.withConstructorDefault(Effect.succeed(0.5))),
     lift: Schema.optionalKey(Schema.Literals([0, 1])),
   }),
-  sksl: `
-    uniform float gain;
-    uniform float lift;
-    uniform float2 canvasSize;
+  sksl: Pixels.sksl`
     half4 main(float2 p) { return half4(gain, lift, p.x / canvasSize.x, 1.0); }
   `,
 })
@@ -144,14 +125,10 @@ it.effect(
 /** Its input, upside down and in negative. */
 const Flip = Pixels.source("Flip", {
   params: Schema.Struct({}),
-  inputs: ["picture"],
-  sksl: `
-  uniform shader picture;
-  uniform float2 pictureSize;
-  uniform float2 canvasSize;
+  sksl: Pixels.sksl`
   half4 main(float2 p) {
     float2 uv = p / canvasSize;
-    half4 seen = picture.eval(float2(uv.x, 1.0 - uv.y) * pictureSize);
+    half4 seen = ${pictureInput.sample}(float2(uv.x, 1.0 - uv.y));
     return half4(seen.a - seen.rgb, seen.a);
   }`,
 })
@@ -169,7 +146,7 @@ it.effect("reads a frame's input by name, drawn from the scene under it", () =>
             {
               _tag: "Pixels",
               at: { x: 0, y: 0 },
-              ...Flip.with({}),
+              source: Flip.name,
               width: 40,
               height: 40,
               inputs: [
@@ -198,7 +175,7 @@ it.effect("fails with the line that doesn't compile, a missing input, or params 
   Effect.gen(function* () {
     const Typo = Pixels.source("Typo", {
       params: Schema.Struct({ t: Schema.Finite }),
-      sksl: "uniform float t;\nhalf4 main(float2 p) {\n  return half4(wav, 0.0, 0.0, 1.0);\n}",
+      sksl: Pixels.sksl`\nhalf4 main(float2 p) {\n  return half4(wav, 0.0, 0.0, 1.0);\n}`,
     })
     const typo = yield* Effect.flip(Typo[PrepareId])
     expect(typo).toMatchObject({
@@ -218,20 +195,19 @@ it.effect("fails with the line that doesn't compile, a missing input, or params 
     // @ts-expect-error SkSL's matrices are square.
     const Skew = Pixels.source("Skew", {
       params: Schema.Struct({ skew: Schema.Tuple([column, column]) }),
-      sksl: "half4 main(float2 p) { return half4(1.0); }",
+      sksl: Pixels.sksl`half4 main(float2 p) { return half4(1.0); }`,
     })
     const skew = yield* Effect.flip(Skew[PrepareId])
     expect(skew.reason).toMatchObject({ _tag: "UnsupportedParamError", param: "skew" })
 
     const Clash = Pixels.source("Clash", {
       params: Schema.Struct({}),
-      inputs: ["canvasSize"],
-      sksl: "uniform shader canvasSize; half4 main(float2 p) { return canvasSize.eval(p); }",
+      sksl: Pixels.sksl`half4 main(float2 p) { return ${invalidInput.sample}(p/canvasSize); }`,
     })
-    expect((yield* Effect.flip(Clash[PrepareId])).message).toContain('"canvasSize" conflicts with a size uniform')
+    expect((yield* Effect.flip(Clash[PrepareId])).message).toContain("a name starting with a letter")
     const Spaced = Pixels.source("Spaced", {
       params: Schema.Struct({ "big glow": Schema.Finite }),
-      sksl: "half4 main(float2 p) { return half4(1.0); }",
+      sksl: Pixels.sksl`half4 main(float2 p) { return half4(1.0); }`,
     })
     expect((yield* Effect.flip(Spaced[PrepareId])).message).toContain("Expected a SkSL identifier")
   }).pipe(Effect.provide(services)),

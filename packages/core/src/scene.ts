@@ -1258,6 +1258,10 @@ interface NodeOf extends Geometry, Effects {
   readonly id?: string | undefined
 }
 
+type FilterInput<Child, T = PixelsInput<Child>> = T extends unknown
+  ? { readonly [K in keyof T | "pass"]: K extends keyof T ? T[K] : number }
+  : never
+
 interface GroupOf<Child> extends NodeOf, ShapeStyle {
   readonly framing?: Framing | undefined
   readonly nestedPicture?: typeof NestedPicture.Type | undefined
@@ -1268,6 +1272,8 @@ interface GroupOf<Child> extends NodeOf, ShapeStyle {
   readonly radius?: Radius | undefined
   readonly mask?: ReadonlyArray<Child> | undefined
   readonly layer?: Layer | undefined
+  /** Each filter drawing belongs to the zero-based pass in the layer chain. */
+  readonly inputs?: ReadonlyArray<FilterInput<Child>> | undefined
   readonly children: ReadonlyArray<Child>
 }
 
@@ -1424,6 +1430,17 @@ const Texture = Schema.Struct({
   children: Schema.Array(Child),
 })
 
+const FillingTexture = Schema.Struct({
+  name: Schema.NonEmptyString,
+  width: Schema.Literal("fill"),
+  height: Schema.Literal("fill"),
+  children: Schema.Array(Child),
+})
+const FilterTexture = Schema.Union([
+  Schema.Struct({ ...Texture.fields, pass: Schema.Natural }),
+  Schema.Struct({ ...FillingTexture.fields, pass: Schema.Natural }),
+])
+
 const InstancesSchema = Schema.TaggedStruct("Instances", {
   ...NodeFields,
   ...InstancesStyle.fields,
@@ -1448,19 +1465,7 @@ const PixelsSchema = Schema.TaggedStruct("Pixels", {
   ...NodeFields,
   ...PixelsSource.fields,
   ...PixelsStyle.fields,
-  inputs: Schema.optional(
-    Schema.Array(
-      Schema.Union([
-        Texture,
-        Schema.Struct({
-          name: Schema.NonEmptyString,
-          width: Schema.Literal("fill"),
-          height: Schema.Literal("fill"),
-          children: Schema.Array(Child),
-        }),
-      ]),
-    ),
-  ),
+  inputs: Schema.optional(Schema.Array(Schema.Union([Texture, FillingTexture]))),
 }).check(placedOnce)
 
 export const Pixels: typeof PixelsSchema & ((fields: Omit<Pixels, "_tag">) => Pixels) = callable(
@@ -1485,8 +1490,22 @@ const GroupSchema = Schema.TaggedStruct("Group", {
   mask: Schema.optional(Schema.Array(Child)),
   /** Draws the children to pixels of their own first: at a lower resolution, pixelated, … */
   layer: Schema.optional(Layer),
+  inputs: Schema.optional(Schema.Array(FilterTexture)),
   children: Schema.Array(Child),
-}).check(placedOnce)
+}).check(
+  placedOnce,
+  Schema.makeFilter(({ inputs, layer }) => {
+    if (!inputs?.length) return true
+    const seen = new Set<string>()
+    for (const { name, pass } of inputs) {
+      if (!layer?.filters?.[pass]) return `Input "${name}" needs a filter at pass ${pass}`
+      const key = `${pass}/${name}`
+      if (seen.has(key)) return `Filter ${pass} has two inputs named "${name}"`
+      seen.add(key)
+    }
+    return true
+  }),
+)
 
 export const Group: typeof GroupSchema & ((fields: Omit<Group, "_tag">) => Group) = callable(
   GroupSchema,

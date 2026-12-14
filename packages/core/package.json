@@ -35,6 +35,7 @@
     "./internal/tiles": "./src/scene/tiles.ts",
     "./internal/drawn": "./src/layout/drawn.ts",
     "./internal/encoding": "./src/render/encoding/encode.ts",
+    "./internal/shader": "./src/pixels/shared.ts",
     "./internal/gpu": "./src/space/gpu.ts",
     "./internal/grid": "./src/time/beats.ts",
     "./internal/text-lines": "./src/layout/text-lines.ts",

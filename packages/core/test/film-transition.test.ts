@@ -289,16 +289,12 @@ describe("Transition.make", () => {
   it.effect("runs a SkSL shader transition sampling both outgoing and incoming pictures", () =>
     Effect.gen(function* () {
       // 4x4 Bayer dither-threshold shader dissolve: every pixel comes wholly from outgoing or incoming.
+      const outgoingInput = Pixels.input.picture("outgoing")
+      const incomingInput = Pixels.input.picture("incoming")
+
       const BayerDissolve = Pixels.source("BayerDissolve", {
         params: Schema.Struct({ progress: Schema.Finite }),
-        inputs: ["outgoing", "incoming"],
-        sksl: `
-          uniform shader outgoing;
-          uniform shader incoming;
-          uniform float2 canvasSize;
-          uniform float2 outgoingSize;
-          uniform float2 incomingSize;
-          uniform float progress;
+        sksl: Pixels.sksl`
 
           float bayer4(float2 p) {
             int x = int(mod(floor(p.x), 4.0));
@@ -312,7 +308,7 @@ describe("Transition.make", () => {
           }
           half4 main(float2 p) {
             float2 uv = p / canvasSize;
-            return bayer4(p) < progress ? incoming.eval(uv * incomingSize) : outgoing.eval(uv * outgoingSize);
+            return bayer4(p) < progress ? ${incomingInput.sample}(uv) : ${outgoingInput.sample}(uv);
           }
         `,
       })
@@ -320,7 +316,7 @@ describe("Transition.make", () => {
       const ShaderDissolve = Transition.make("ShaderDissolve", {
         view: (h, { outgoing, incoming, progress }) =>
           h.pixels
-            .source(BayerDissolve.with({ progress }), { outgoing, incoming })
+            .source(BayerDissolve.with({ progress, outgoing, incoming }))
             .geometry({ width: "fill", height: "fill" }),
       })
 

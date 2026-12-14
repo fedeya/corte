@@ -21,6 +21,17 @@ const substituteTiles = <N extends Scene.Node>(
   return DrawnBy.carry(decoded, Tiles.replace(decoded, content))
 }
 
+const substituteInput = (raw: unknown, placed: PlacedSlots, slots: Readonly<Record<string, Scene.Group>>) => {
+  const originals: ReadonlyArray<unknown> =
+    Predicate.hasProperty(raw, "inputs") && Array.isArray(raw.inputs) ? raw.inputs : []
+  return <I extends DrawnBy.DrawingInput>(input: I, index: number): I => {
+    const original = originals[index]
+    if (!Predicate.hasProperty(original, "children") || !Array.isArray(original.children)) return input
+    const children: ReadonlyArray<unknown> = original.children
+    return { ...input, children: input.children.map((child, j) => substituteNode(children[j], child, placed, slots)) }
+  }
+}
+
 export const substituteGroup = (
   raw: unknown,
   decoded: Scene.Group,
@@ -33,6 +44,7 @@ export const substituteGroup = (
     if (replacement !== undefined) return DrawnBy.carry(decoded, replacement)
   }
   const rawChildren = Predicate.hasProperty(raw, "children") && Array.isArray(raw.children) ? raw.children : undefined
+  const inputs = decoded.inputs?.map(substituteInput(raw, placed, slots))
   const rawMask = Predicate.hasProperty(raw, "mask") && Array.isArray(raw.mask) ? raw.mask : undefined
   const children =
     rawChildren === undefined
@@ -45,6 +57,7 @@ export const substituteGroup = (
   return DrawnBy.carry(decoded, {
     ...substituteTiles(raw, decoded, placed, slots),
     children,
+    ...(inputs === undefined ? {} : { inputs }),
     ...(mask === undefined ? {} : { mask }),
   })
 }
@@ -56,26 +69,8 @@ const substituteNode = (
   slots: Readonly<Record<string, Scene.Group>>,
 ): Scene.Node => {
   if (decoded._tag === "Group") return substituteGroup(raw, decoded, placed, slots)
-  if (
-    (decoded._tag === "Pixels" || decoded._tag === "Instances") &&
-    decoded.inputs !== undefined &&
-    Predicate.hasProperty(raw, "inputs") &&
-    Array.isArray(raw.inputs)
-  ) {
-    const rawInputs: ReadonlyArray<unknown> = raw.inputs
-    const replace = (input: DrawnBy.DrawingInput, index: number) => {
-      const rawInput = rawInputs[index]
-      const rawChildren =
-        Predicate.hasProperty(rawInput, "children") && Array.isArray(rawInput.children) ? rawInput.children : undefined
-      if (rawChildren === undefined) return input
-      return {
-        ...input,
-        children: input.children.map((child, childIndex) =>
-          substituteNode(rawChildren[childIndex], child, placed, slots),
-        ),
-      }
-    }
-    return DrawnBy.withInputs(decoded, decoded.inputs.map(replace))
+  if ((decoded._tag === "Pixels" || decoded._tag === "Instances") && decoded.inputs !== undefined) {
+    return DrawnBy.withInputs(decoded, decoded.inputs.map(substituteInput(raw, placed, slots)))
   }
   return substituteTiles(raw, decoded, placed, slots)
 }

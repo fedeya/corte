@@ -131,14 +131,28 @@ export const drawNests =
       Effect.map(
         Effect.all({
           style: painted(given, around, boxes),
+          inputs:
+            given.inputs === undefined
+              ? Effect.undefined
+              : Effect.forEach(given.inputs, (input) =>
+                  Effect.map(
+                    Effect.forEach(input.children, (child) => node(child, around, boxes)),
+                    (children) => ({ ...input, children }),
+                  ),
+                ),
           children: Effect.forEach(given.children, (child) => node(child, around, boxes)),
           mask:
             given.mask === undefined
               ? Effect.undefined
               : Effect.forEach(given.mask, (child) => node(child, around, boxes)),
         }),
-        ({ children, mask, style }) =>
-          DrawnBy.carry(given, { ...style, children, ...(mask === undefined ? {} : { mask }) }),
+        ({ children, mask, style, inputs }) =>
+          DrawnBy.carry(given, {
+            ...style,
+            children,
+            ...(inputs === undefined ? {} : { inputs }),
+            ...(mask === undefined ? {} : { mask }),
+          }),
       )
     return Effect.map(group(picture.root, ancestors, boxesOf(picture)), (root) => {
       const drawn = Scene.Frame({ width: picture.width, height: picture.height, root })

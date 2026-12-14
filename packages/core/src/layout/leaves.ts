@@ -5,7 +5,7 @@ import * as Drawn from "./drawn.ts"
 import * as Geometry from "./geometry.ts"
 import { withEffects, radiusOf, type Paints } from "./paint.ts"
 import { bound, naturally, type BoxNode, type Room, type Sized, type Sizing } from "./sizing.ts"
-import type { Groups } from "./groups.ts"
+import { layTexture, type Groups } from "./groups.ts"
 import type { Diagnostics, Where } from "./diagnostics.ts"
 
 /** The natural sizes of the pictures a frame draws, by asset: images, videos and nests. */
@@ -114,22 +114,7 @@ export const leafLayout = ({
         }
       }
       case "Pixels": {
-        const inputs = node.inputs?.map((input, index) => ({
-          name: input.name,
-          ...(input.width === "fill"
-            ? { width, height, followsSource: true }
-            : { width: input.width, height: input.height }),
-          // A texture is its contents' frame: what it holds is laid out there as a frame's root is,
-          // and painted in the order of their `zIndex`.
-          ...layInside(
-            input.children,
-            input.width === "fill" ? width : input.width,
-            input.height === "fill" ? height : input.height,
-            { at: `${where.at} › texture[${index}] "${input.name}"`, node: `${where.node}:${index}` },
-            ".",
-            { direction: "overlap", fit: "expand" },
-          ),
-        }))
+        const inputs = node.inputs?.map((input, index) => layTexture(layInside, input, index, width, height, where))
         return {
           _tag: "Pixels",
           source: node.source,

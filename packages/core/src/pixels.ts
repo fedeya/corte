@@ -1,3 +1,22 @@
+import * as Program from "./pixels/program.ts"
+import { assemble, bindData, encodeData } from "./pixels/bindings.ts"
+import type { Texture } from "./effect-ui/elements.ts"
+export {
+  sksl,
+  input,
+  declare,
+  grid,
+  list,
+  type PictureInput,
+  type ListInput,
+  type GridInput,
+  type Edge,
+  type At,
+  type Code,
+  type Declaration,
+  type List,
+  type Grid,
+} from "./pixels/program.ts"
 import * as Effect from "effect/Effect"
 import type * as FileSystem from "effect/FileSystem"
 import type * as Path from "effect/Path"
@@ -44,10 +63,10 @@ const sourceError =
   (reason: SourceError["reason"]): SourceError =>
     new SourceError({ source, reason })
 
-const shaderFailed = (name: string) => (cause: unknown) =>
+const shaderFailed = (name: string, report: (message: string) => string) => (cause: unknown) =>
   sourceError(name)(
     Schema.is(Sksl.CompileError)(cause)
-      ? new ShaderCompileError({ shader: name, report: cause.report, cause: cause.cause })
+      ? new ShaderCompileError({ shader: name, report: report(cause.report), cause: cause.cause })
       : new DrawFailedError({ cause }),
   )
 
@@ -121,6 +140,7 @@ export interface FilterDrawer {
     params: unknown,
     layer: Canvas,
     placement: Placement,
+    inputs?: Inputs,
   ) => Effect.Effect<void, SourceError>
   readonly reach: (params: unknown) => Effect.Effect<number, SourceError>
 }
@@ -131,7 +151,9 @@ export interface FilterDrawer {
  *
  * @category sources
  */
-export interface SourceCall<in out K extends string = string> extends Scene.PixelsSource {
+export interface SourceCall<in out K extends string = string, X extends object = Record<string, never>>
+  extends Scene.PixelsSource {
+  readonly [Sources.Pictures]?: X
   readonly [Sources.Owner]: Sources.Definition<Drawer>
   readonly [Sources.InputNames]?: (key: K) => K
 }
@@ -145,6 +167,20 @@ export interface Source<P, K extends string = string> extends Sources.Definition
   readonly with: (params: P) => SourceCall<K>
 }
 
+/** A SkSL source. Its call binds the parameters and every input read by its code. @category sources */
+export interface ShaderSource<P, R> extends Sources.Definition<Drawer> {
+  readonly with: <const V extends Program.Values<P, R, Texture<unknown, unknown>>>(
+    ...args: Program.Args<Program.Values<P, R, Texture<unknown, unknown>>, V>
+  ) => SourceCall<never, Program.Pictures<R, V>>
+}
+
+/** A SkSL filter. Its call binds the parameters and every input read by its code. @category filters */
+export interface ShaderFilter<P, R> extends Sources.FilterDefinition {
+  readonly with: <const V extends Program.Values<P, R, Texture<unknown, unknown>>>(
+    ...args: Program.Args<Program.Values<P, R, Texture<unknown, unknown>>, V>
+  ) => FilterCall<Program.Pictures<R, V>>
+}
+
 export { FilterTypeId } from "./pixels/sources.ts"
 
 /**
@@ -152,8 +188,9 @@ export { FilterTypeId } from "./pixels/sources.ts"
  *
  * @category filters
  */
-export interface FilterCall extends Scene.Filter {
-  readonly [Sources.Owner]: Filter<never>
+export interface FilterCall<X extends object = Record<string, never>> extends Scene.Filter {
+  readonly [Sources.Pictures]?: X
+  readonly [Sources.Owner]: Sources.FilterDefinition
 }
 
 /**
@@ -376,30 +413,25 @@ export function source<
  * applied to the contents of a layer, use `Pixels.filter`.
  *
  * Define `half4 main(float2 p)`, where `p` runs from the top left across the source's raster
- * pixels. Declare `uniform float2 canvasSize;` if you need the source's raster size. Each named
- * input is a `uniform shader` sampled with `input.eval(p)` in that input's pixels, clamped at
- * its edges. Declare a `uniform float2` with the input name followed by `Size` to read its size.
+ * pixels. Corte provides `canvasSize` and each parameter as uniforms. Make drawings with
+ * `Pixels.input.picture`, sample them at normalized coordinates and supply them in `.with`.
  * The shader returns premultiplied RGBA.
  *
- * Each param field is a uniform of the same name. Numbers use `float`, vectors use `float2`,
- * `float3` or `float4`, and opaque CSS colors use `float3` of RGB from 0 to 1. Optional fields default
- * to zero. The first use of an invalid program fails with the compiler's report.
+ * Each param field is a uniform of the same name. Numbers use `float`, whole numbers and booleans
+ * use `int`, and opaque CSS colors use `float3` of RGB from 0 to 1. Tuples give vectors such as
+ * `float2` and `int3`. Square matrices use `float2x2`, `float3x3` or `float4x4`, one column per tuple.
+ * Optional fields default to zero. The first use of an invalid program fails with the compiler's report.
  *
  * ```ts
  * import { Pixels, Scene, Video } from "corte-video"
  * import { Schema } from "effect"
  *
+ * const picture = Pixels.input.picture("picture")
  * const Tint = Pixels.source("Tint", {
  *   params: Schema.Struct({ tint: Scene.Color, amount: Schema.Finite }),
- *   inputs: ["picture"],
- *   sksl: `
- *     uniform shader picture;
- *     uniform float2 pictureSize;
- *     uniform float2 canvasSize;
- *     uniform float3 tint;
- *     uniform float amount;
+ *   sksl: Pixels.sksl`
  *     half4 main(float2 p) {
- *       half4 seen = picture.eval(p * pictureSize / canvasSize);
+ *       half4 seen = ${picture.sample}(p / canvasSize);
  *       return half4(seen.rgb * half3(mix(float3(1), tint, amount)), seen.a);
  *     }
  *   `,
@@ -409,30 +441,30 @@ export function source<
  *   name: "Tinted",
  *   view: (h) =>
  *     h.pixels
- *       .source(Tint.with({ tint: "#FF00AA", amount: 0.5 }), {
+ *       .source(Tint.with({ tint: "#FF00AA", amount: 0.5,
  *         picture: h.rect.geometry({ width: "fill", height: "fill" }).style({ fill: "#F0E7D5" }),
- *       })
+ *       }))
  *       .geometry({ width: "fill", height: "fill" }),
  * })
  * ```
  *
  * @category sources
  */
-export function source<S extends SkslParams, const A extends ReadonlyArray<string> = readonly []>(
+export function source<R, S extends SkslParams = typeof emptyParams>(
   name: string,
-  options: ShaderOptions<S> & { readonly inputs?: A },
-): Source<S["~type.make.in"], Sources.InputKeys<A>>
+  options: ShaderOptions<S, R, "canvasSize">,
+): ShaderSource<S["~type.make.in"], R>
 // The platform and the Scope are what `Source` always has, so the signature above leaves them out
 // of `R`; here `R` keeps them, which TypeScript can't take out of a type parameter itself.
 export function source<S extends Schema.Codec<unknown, Sources.Param>, D, E, R, const A extends ReadonlyArray<string>>(
   name: string,
-  options: { readonly params: S; readonly inputs?: A } & (
-    | { readonly sksl: string; readonly params: SkslParams; readonly inputs?: ReadonlyArray<string> }
-    | { readonly draw: Draw<S["Type"], undefined, Sources.InputKeys<A>> }
-    | { readonly load: Load<D, E, R>; readonly draw: Draw<S["Type"], D, Sources.InputKeys<A>> }
+  options: { readonly params?: S; readonly inputs?: A } & (
+    | { readonly sksl: Program.Code<unknown>; readonly params?: SkslParams; readonly inputs?: never }
+    | { readonly params: S; readonly draw: Draw<S["Type"], undefined, Sources.InputKeys<A>> }
+    | { readonly params: S; readonly load: Load<D, E, R>; readonly draw: Draw<S["Type"], D, Sources.InputKeys<A>> }
   ),
 ): Sources.Definition<Drawer> | Loading<Sources.Definition<Drawer>, E, R> {
-  if ("sksl" in options) return shadedSource(name, options)
+  if ("sksl" in options) return shadedSource(name, options.params ?? emptyParams, options.sksl)
   const { params } = options
   const encode = Schema.encodeSync(params)
   const decode = Schema.decodeUnknownEffect(params)
@@ -598,6 +630,23 @@ type FilterParams<S extends Schema.Codec<unknown, unknown>> = {
   readonly reach?: ((params: S["Type"]) => number) | undefined
 }
 
+const filterReach = <S extends Schema.Codec<unknown, unknown>>(
+  name: string,
+  params: S,
+  reach: FilterParams<S>["reach"],
+): FilterDrawer["reach"] => {
+  if (reach === undefined) return () => Effect.succeed(0)
+  const decode = Schema.decodeUnknownEffect(params)
+  const failed = sourceError(name)
+  return (input) =>
+    decode(input).pipe(
+      Effect.mapError(({ message }) => failed(new InvalidParamsError({ issue: message }))),
+      Effect.flatMap((value) =>
+        Effect.try({ try: () => lengthOf(reach(value)), catch: (cause) => failed(new DrawFailedError({ cause })) }),
+      ),
+    )
+}
+
 type SkslParams = Schema.Codec<Readonly<Record<string, SkslUniform>>, Schema.JsonObject> & {
   readonly fields: Schema.Struct.Fields & Readonly<Record<symbol, never>>
 }
@@ -613,11 +662,12 @@ type SkslParams = Schema.Codec<Readonly<Record<string, SkslUniform>>, Schema.Jso
  * `reach`: the layer is drawn that much past what the frame shows, so what it reads at the frame's
  * edge is the layer and not the edge. The reaches of a layer's filters add up.
  *
- * An `sksl` filter declares `uniform shader layer;` for the previous filter's image, or the
- * layer itself if this is the first. Numbers, colors and vectors bind as they do in a SkSL source.
+ * A `Pixels.sksl` filter reads `layer` for the previous filter’s image, or the
+ * layer itself if this is the first. Parameters bind as they do in a SkSL source.
  * An omitted optional field is zero. The shader's `half4 main(float2 p)`
- * receives the layer's local coordinates, in the same units as `reach`. Declare
- * `uniform float2 layerSize;` to read the layer's layout width and height in those units.
+ * receives the layer's local coordinates, in the same units as `reach`. Read
+ * `layerSize` for the layer's layout width and height in those units. Additional drawings,
+ * lists and grids are bound through `.with`, just as on a source.
  * Sample with `layer.eval(p)` and return premultiplied RGBA. Time can be passed as any other param.
  * Corte supplies `layer` and `layerSize`, so those names are reserved. A compiler error fails the first frame
  * that uses the filter, with its name and the compiler's report.
@@ -629,10 +679,7 @@ type SkslParams = Schema.Codec<Readonly<Record<string, SkslUniform>>, Schema.Jso
  * const Ripple = Pixels.filter("Ripple", {
  *   params: Schema.Struct({ amount: Schema.Finite, phase: Schema.Finite }),
  *   reach: ({ amount }) => Math.abs(amount),
- *   sksl: `
- *     uniform shader layer;
- *     uniform float amount;
- *     uniform float phase;
+ *   sksl: Pixels.sksl`
  *     half4 main(float2 p) {
  *       return layer.eval(p + float2(amount * sin(p.y / 16.0 + phase), 0.0));
  *     }
@@ -682,15 +729,10 @@ type SkslParams = Schema.Codec<Readonly<Record<string, SkslUniform>>, Schema.Jso
  *
  * @category filters
  */
-export function filter<S extends SkslParams & { readonly fields: { layer?: never; layerSize?: never } }>(
+export function filter<R, S extends SkslParams = typeof emptyParams>(
   name: string,
-  options: FilterParams<S> & {
-    readonly sksl: string
-    readonly load?: never
-    readonly draw?: never
-    readonly inputs?: never
-  },
-): Filter<S["~type.make.in"]>
+  options: ShaderOptions<S, R, "layer" | "layerSize"> & Pick<FilterParams<S>, "reach">,
+): ShaderFilter<S["~type.make.in"], R>
 /**
  * A filter that loads data first, once a preparation, with `load`, described by the Schema `data`,
  * and draws with it. In the timeline, get the filter with `const tint = yield* Tint.prepare`.
@@ -717,13 +759,14 @@ export function filter<S extends Schema.Codec<unknown, Sources.Param>>(
 // As `source`'s: `R` keeps the platform and the Scope here.
 export function filter<S extends Schema.Codec<unknown, Sources.Param>, D, E, R>(
   name: string,
-  options: FilterParams<S> &
+  options: Pick<FilterParams<S>, "reach"> &
     (
-      | { readonly sksl: string; readonly params: SkslParams }
-      | { readonly draw: FilterDraw<S["Type"]> }
-      | { readonly load: Load<D, E, R>; readonly draw: FilterDraw<S["Type"], D> }
+      | { readonly sksl: Program.Code<unknown>; readonly params?: SkslParams }
+      | { readonly params: S; readonly draw: FilterDraw<S["Type"]> }
+      | { readonly params: S; readonly load: Load<D, E, R>; readonly draw: FilterDraw<S["Type"], D> }
     ),
-): Filter<S["~type.make.in"]> | Loading<Filter<S["~type.make.in"]>, E, R> {
+): Sources.FilterDefinition | Loading<Filter<S["~type.make.in"]>, E, R> {
+  if ("sksl" in options) return shadedFilter(name, options.params ?? emptyParams, options.sksl, options.reach)
   const params: S = options.params
   const decode = Schema.decodeUnknownEffect(params)
   const failed = sourceError(name)
@@ -743,20 +786,7 @@ export function filter<S extends Schema.Codec<unknown, Sources.Param>, D, E, R>(
           catch: (cause) => failed(new DrawFailedError({ cause })),
         })
       })
-  const reach: FilterParams<S>["reach"] = options.reach
-  const reachOf: FilterDrawer["reach"] =
-    reach === undefined
-      ? () => Effect.succeed(0)
-      : (input) =>
-          decoded(input).pipe(
-            Effect.flatMap((value) =>
-              Effect.try({
-                try: () => lengthOf(reach(value)),
-                catch: (cause) => failed(new DrawFailedError({ cause })),
-              }),
-            ),
-          )
-  const drawFailed = (cause: unknown) => failed(new DrawFailedError({ cause }))
+  const reachOf = filterReach(name, params, options.reach)
   const ready = (prepare: Filter<never>[typeof Sources.PrepareId]) => Sources.filter(name, params, prepare)
   if ("load" in options) {
     const loaded = loading(name, options.load, filling(options.draw))
@@ -771,33 +801,12 @@ export function filter<S extends Schema.Codec<unknown, Sources.Param>, D, E, R>(
       prepare: Sources.once(Effect.map(open, (drawer) => ready(Effect.succeed(drawer)))),
     }
   }
-  if ("draw" in options) {
-    const { prepare, bind } = loadingNothing(filling(options.draw)(undefined))
-    const form = SourceThreads.drawnByFunction(name, { kind: "filter", loads: false, bind })
-    return ready(
-      Effect.map(prepare, ({ bound }) =>
-        SourceThreads.movableDrawer<FilterDrawer>({ fill: bound, reach: reachOf }, undefined, form),
-      ),
-    )
-  }
-  const shaded = options
+  const { prepare, bind } = loadingNothing(filling(options.draw)(undefined))
+  const form = SourceThreads.drawnByFunction(name, { kind: "filter", loads: false, bind })
   return ready(
-    Effect.gen(function* () {
-      const source = shaded.sksl
-      const { widths, bind } = yield* uniformsOf(name, shaded.params, source, [])
-      const apply = yield* Sksl.compileFilter(source, widths).pipe(Effect.mapError(shaderFailed(name)))
-      const compiled: FilterDrawer = {
-        reach: reachOf,
-        fill: (canvas, input, layer, placement) =>
-          bind(input).pipe(
-            Effect.flatMap((filter) => apply(layer, placement, filter).pipe(Effect.mapError(drawFailed))),
-            Effect.tap((pixels) => Effect.sync(() => canvas.rgba.set(pixels))),
-            Effect.asVoid,
-          ),
-      }
-      Sksl.preparedFilters.set(compiled, bind)
-      return compiled
-    }),
+    Effect.map(prepare, ({ bound }) =>
+      SourceThreads.movableDrawer<FilterDrawer>({ fill: bound, reach: reachOf }, undefined, form),
+    ),
   )
 }
 
@@ -854,22 +863,24 @@ const Name = Schema.String.check(
 const decodeNames = Schema.decodeUnknownEffect(Schema.Array(Name))
 
 // SkSL sources and filters use the same schema, uniform types, color conversion and defaults.
-const uniformsOf = Effect.fnUntraced(function* (
-  name: string,
-  params: SkslParams,
-  sksl: string,
-  inputs: ReadonlyArray<string>,
-) {
+const uniformsOf = Effect.fnUntraced(function* (name: string, params: SkslParams, linked: Program.Linked) {
   const failed = sourceError(name)
   const decode = Schema.decodeUnknownEffect(params)
   yield* decodeNames(Object.keys(params.fields)).pipe(
     Effect.mapError(({ message }) => failed(new InvalidShaderNameError({ of: "param", issue: message }))),
   )
-  yield* decodeNames(inputs).pipe(
-    Effect.mapError(({ message }) => failed(new InvalidShaderNameError({ of: "input", issue: message }))),
-  )
-  if (new Set(inputs).size !== inputs.length) {
-    return yield* failed(new InvalidShaderNameError({ of: "input", issue: "List each input name once" }))
+  const issue = programError(name, linked)
+  if (issue !== undefined) return yield* issue
+  const reserved = linked.filter ? ["layer", "layerSize"] : ["canvasSize"]
+  for (const key of Object.keys(params.fields)) {
+    if (reserved.includes(key) || key.startsWith("corte_") || linked.inputs.some((i) => i.name === key)) {
+      return yield* failed(
+        new InvalidShaderNameError({
+          of: "param",
+          issue: `"${key}" is supplied by corte or names an input. Give the parameter its own name`,
+        }),
+      )
+    }
   }
   const shapes: Array<readonly [string, ParamShape, string]> = []
   for (const [key, field] of Object.entries(params.fields)) {
@@ -878,6 +889,10 @@ const uniformsOf = Effect.fnUntraced(function* (
     if (shape === undefined || type === undefined) return yield* failed(new UnsupportedParamError({ param: key }))
     shapes.push([key, shape, type])
   }
+  const compiled = assemble(
+    linked,
+    shapes.map(([key, , type]) => [key, type]),
+  )
   const bind = Effect.fnUntraced(function* (input: unknown) {
     const values = yield* decode(input).pipe(
       Effect.mapError(({ message }) => failed(new InvalidParamsError({ issue: message }))),
@@ -903,15 +918,23 @@ const uniformsOf = Effect.fnUntraced(function* (
     const uniforms = yield* Sksl.values(Object.fromEntries(floats)).pipe(
       Effect.mapError(({ message }) => failed(new InvalidParamsError({ issue: message }))),
     )
-    return { name, source: sksl, uniforms }
+    const data = yield* bindData(name, linked, input)
+    return {
+      name,
+      source: compiled.source,
+      uniforms: { ...uniforms, ...data.uniforms },
+      images: data.images,
+      edges: linked.edges,
+    }
   })
-  return { widths: Object.fromEntries(shapes.map(([key, , type]) => [key, type])), bind }
+  return { ...compiled, bind }
 })
 
-type ShaderOptions<S extends SkslParams> = {
-  readonly params: S
-  readonly inputs?: ReadonlyArray<string>
-  readonly sksl: string
+const emptyParams = Schema.Struct({})
+type ShaderOptions<S extends SkslParams, R, B extends string> = {
+  readonly params?: S & { readonly fields: { readonly [K in B | Program.ReadInputs<NoInfer<R>>["name"]]?: never } }
+  readonly inputs?: never
+  readonly sksl: Program.Code<R>
   readonly draw?: never
   readonly load?: never
 }
@@ -925,33 +948,114 @@ function checkedImages(check: Sources.CheckInputs | undefined, images: Inputs): 
   return check === undefined ? Effect.succeed(images) : Effect.as(check([...images.keys()]), images)
 }
 
-const shadedSource = <S extends SkslParams>(name: string, options: ShaderOptions<S>): Source<S["~type.make.in"]> => {
-  const { params, inputs = [], sksl } = options
-  const check = Sources.checkInputs(name, inputs)
+// Public overloads check each name and shape. Only the picture fields are
+// drawings. Carry them by value up to the builder and encode the rest as data.
+const programError = (name: string, linked: Program.Linked) =>
+  linked.issue === undefined
+    ? undefined
+    : sourceError(name)(new ShaderCompileError({ shader: name, report: linked.issue, cause: linked.issue }))
+
+const argumentsOf = (params: SkslParams, linked: Program.Linked) => {
   const encode = Schema.encodeSync(params)
+  const names = linked.pictures.map((i) => i.name)
+  return {
+    names,
+    call: (
+      value: Readonly<
+        Record<string, Uniform | Texture<unknown, unknown> | Program.Grid | Program.List | undefined>
+      > = {},
+    ) => {
+      const fields = Object.entries(value).filter(([key]) => Object.hasOwn(params.fields, key))
+      const encoded = encode(params.make(Object.fromEntries(fields), unchecked), unchecked)
+      const data = encodeData(linked, value)
+      return {
+        params: Object.fromEntries([...Object.entries(encoded), ...Object.entries(data)]),
+        [Sources.Pictures]: Object.fromEntries(
+          names.filter((key) => Object.hasOwn(value, key)).map((key) => [key, value[key]]),
+        ),
+      }
+    },
+  }
+}
+
+const shadedSource = (name: string, params: SkslParams, code: Program.Code<unknown>): Sources.Definition<Drawer> => {
+  const linked = Program.link(name, code, false)
+  const { names, call } = argumentsOf(params, linked)
+  const check = Sources.checkInputs(name, names)
+  const prepare = Effect.gen(function* () {
+    const { source, uniformTypes, children, report, bind: program } = yield* uniformsOf(name, params, linked)
+    const draw = yield* Sksl.compileSource(source, uniformTypes, children).pipe(
+      Effect.mapError(shaderFailed(name, report)),
+    )
+    const bind = Effect.fnUntraced(function* (input: unknown, names: ReadonlyArray<string>) {
+      yield* check(names)
+      return yield* program(input)
+    })
+    const drawer: Drawer = {
+      fill: (canvas, input, images = new Map()) =>
+        Effect.gen(function* () {
+          const program = yield* bind(input, [...images.keys()])
+          const rgba = yield* draw(canvas, program, images).pipe(
+            Effect.mapError((cause) =>
+              cause._tag === "SourceError" ? cause : sourceError(name)(new DrawFailedError({ cause })),
+            ),
+          )
+          canvas.rgba.set(rgba)
+        }),
+    }
+    Sksl.preparedSources.set(drawer, bind)
+    return drawer
+  })
+  const definition = {
+    name,
+    [Sources.PrepareId]: prepare,
+    [Sources.CheckInputs]: check,
+    [Sources.ProgramError]: programError(name, linked),
+    with: (value: Parameters<typeof call>[0]) => ({ source: name, ...call(value), [Sources.Owner]: definition }),
+  }
+  return definition
+}
+
+const shadedFilter = <S extends SkslParams>(
+  name: string,
+  params: S,
+  code: Program.Code<unknown>,
+  reach?: (p: S["Type"]) => number,
+): Sources.FilterDefinition => {
+  const linked = Program.link(name, code, true)
+  const { names, call } = argumentsOf(params, linked)
+  const check = Sources.checkInputs(name, names)
   const failed = sourceError(name)
   const drawFailed = (cause: unknown) => failed(new DrawFailedError({ cause }))
-  return Sources.picture(
+  const prepare = Effect.gen(function* () {
+    const { source, uniformTypes, children, report, bind } = yield* uniformsOf(name, params, linked)
+    const apply = yield* Sksl.compileFilter(source, uniformTypes, children).pipe(
+      Effect.mapError(shaderFailed(name, report)),
+    )
+    const drawer: FilterDrawer = {
+      reach: filterReach(name, params, reach),
+      fill: (canvas, input, layer, placement, images = new Map()) =>
+        Effect.gen(function* () {
+          yield* check([...images.keys()])
+          const program = yield* bind(input)
+          const rgba = yield* apply(layer, placement, program, images).pipe(
+            Effect.mapError((cause) => (cause._tag === "SourceError" ? cause : drawFailed(cause))),
+          )
+          canvas.rgba.set(rgba)
+        }),
+    }
+    Sksl.preparedFilters.set(drawer, (value, names) =>
+      names === undefined ? bind(value) : Effect.andThen(check(names), bind(value)),
+    )
+    return drawer
+  })
+  const definition = {
     name,
-    (value) => Sources.toJson(encode(params.make(value, unchecked), unchecked)),
-    Effect.gen(function* () {
-      const { widths, bind: program } = yield* uniformsOf(name, params, sksl, inputs)
-      const draw = yield* Sksl.compileSource(sksl, widths, inputs).pipe(Effect.mapError(shaderFailed(name)))
-      const bind = Effect.fnUntraced(function* (input: unknown, names: ReadonlyArray<string>) {
-        yield* check(names)
-        return yield* program(input)
-      })
-      const drawer: Drawer = {
-        fill: (canvas, input, images = new Map()) =>
-          Effect.gen(function* () {
-            const program = yield* bind(input, [...images.keys()])
-            const rgba = yield* draw(canvas, program, images).pipe(Effect.mapError(drawFailed))
-            canvas.rgba.set(rgba)
-          }),
-      }
-      Sksl.preparedSources.set(drawer, bind)
-      return drawer
-    }),
-    check,
-  )
+    [Sources.FilterTypeId]: Sources.FilterTypeId,
+    [Sources.PrepareId]: prepare,
+    [Sources.CheckInputs]: check,
+    [Sources.ProgramError]: programError(name, linked),
+    with: (value: Parameters<typeof call>[0]) => ({ filter: name, ...call(value), [Sources.Owner]: definition }),
+  } as const
+  return definition
 }

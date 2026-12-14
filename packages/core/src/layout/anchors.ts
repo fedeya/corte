@@ -138,7 +138,7 @@ export const resolve = (
         register(outer, span.id, spanEntry)
       }
     }
-    if (node._tag === "Pixels" || node._tag === "Instances") {
+    if (node._tag === "Group" || node._tag === "Pixels" || node._tag === "Instances") {
       for (const input of node.inputs ?? []) {
         const texture = { ids: new Map<string, Array<Entry>>() }
         for (const child of input.children) index(child, undefined, texture)
@@ -414,6 +414,9 @@ export const resolve = (
         ? {}
         : { translate: { x: (node.translate?.x ?? 0) + shift.x, y: (node.translate?.y ?? 0) + shift.y } }),
       children: node.children.map(rewrite),
+      ...(node.inputs === undefined
+        ? {}
+        : { inputs: node.inputs.map((input) => ({ ...input, children: input.children.map(rewrite) })) }),
       ...(node.mask === undefined ? {} : { mask: node.mask.map(rewrite) }),
     })
     keepSource(node, group, box === undefined ? undefined : { ...box, x: box.x + shift.x, y: box.y + shift.y })

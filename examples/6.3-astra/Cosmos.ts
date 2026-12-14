@@ -30,13 +30,18 @@ const starMath = `
     return fade*(dust*icy*(2.32*exp(-dist*39.)+.42*exp(-dist*10.))+fog*float3(.54,.76,1.)*exp(-dist*23.));
   }`
 
+const fieldInput = Pixels.input.picture("field")
+const starsInput = Pixels.input.picture("stars")
+const moonInput = Pixels.input.picture("moon")
+const earthInput = Pixels.input.picture("earth")
+const citiesInput = Pixels.input.picture("cities")
+const cloudsInput = Pixels.input.picture("clouds")
+const horizonInput = Pixels.input.picture("horizon")
+const handInput = Pixels.input.picture("hand")
+
 const Opening = Pixels.source("Ignition", {
   params: Schema.Struct({ frame: Schema.Finite }),
-  inputs: ["field"],
-  sksl: `
-    uniform float frame;
-    uniform float2 canvasSize,fieldSize;
-    uniform shader field;
+  sksl: Pixels.sksl`
     ${starMath}
     half4 main(float2 xy){
       float2 uv=xy/canvasSize;
@@ -44,7 +49,7 @@ const Opening = Pixels.source("Ignition", {
       float2 v=q*float2(1.778,1.);
       float t=frame;
       float2 a=q/(1.+.22*(1.-smoothstep(30.,54.,t))+.00035*abs(t-76.))+.5;
-      float3 c=float3(.011,.016,.027)+field.eval((a*.75+float2(.017,.25))*fieldSize).rgb*float3(.84,.76,.68);
+      float3 c=float3(.011,.016,.027)+${fieldInput.sample}(a*.75+float2(.017,.25)).rgb*float3(.84,.76,.68);
       c+=.38*sparks(v*31.,t)+.23*sparks(v*86.,t);
       float2 d=v-float2(.023,0.);
       float ph=clamp((t-93.)/43.,0.,1.);
@@ -83,11 +88,7 @@ const Lens = Pixels.source("Orbit", {
     ey: Schema.Finite,
     er: Schema.Finite,
   }),
-  inputs: ["stars", "moon", "earth", "cities", "clouds", "horizon", "hand"],
-  sksl: `
-  uniform shader stars,moon,earth,cities,clouds,horizon,hand;
-  uniform float2 canvasSize,starsSize,moonSize,earthSize,citiesSize,cloudsSize,horizonSize,handSize;
-  uniform float frame,mx,my,mr,ex,ey,er;
+  sksl: Pixels.sksl`
   ${starMath}
   float noiseCloud(float2 d,float time){
     float2 q=d*7.+float2(time*.012,0.);
@@ -102,7 +103,7 @@ const Lens = Pixels.source("Orbit", {
     float2 pt=(uv+(uv-.5)*.089*smoothstep(.72,.971,ellipse))*float2(480.,270.);
     float2 a=(uv-.5)/1.12+.5;
     a.x+=.034*sin((t-3840.)*.015);
-    float3 c=stars.eval((a*.72+float2(.26,.135))*starsSize).rgb*float3(1.35,1.11,1.08)+float3(.053,.054,.075);
+    float3 c=${starsInput.sample}(a*.72+float2(.26,.135)).rgb*float3(1.35,1.11,1.08)+float3(.053,.054,.075);
     float2 v=(pt-float2(240.,135.))/270.;
     c+=.46*sparks(v*112.+float2(.003*t,0.),t)*float3(.84,.82,1.);
     c+=.62*sparks(v*42.+float2(.006*t,0.),t)*float3(.89,.85,1.);
@@ -116,7 +117,7 @@ const Lens = Pixels.source("Orbit", {
     float2 m=origin/mr;
     float3 mn=normalize(float3(m,sqrt(max(.0001,1.-dot(m,m)))));
     float2 muv=float2(.5+atan(mn.x,mn.z)*.22+.001*(t-3900.),.5+asin(mn.y)*.31);
-    float3 stone=moon.eval(fract(muv)*moonSize).rgb;
+    float3 stone=${moonInput.sample}(fract(muv)).rgb;
     float sunlightMoon=smoothstep(-.19,.59,dot(mn,normalize(float3(.68,-.66,-.86))));
     float3 lunar=float3(.036,.054,.091)+stone*(.154+2.06*sunlightMoon)*float3(1.,.967,.90);
     lunar+=float3(.19,.15,.15)*exp(-abs(length(m)-.99)*45.)*sunlightMoon;
@@ -127,21 +128,21 @@ const Lens = Pixels.source("Orbit", {
     float height=mix(139.,73.,smoothstep(4160.,4290.,t));
     float scale=mix(.68,1.,smoothstep(4134.,4279.,t));
     float2 h=(pt-float2(242.,height))/scale+float2(242.,77.);
-    float3 sky=horizon.eval(h/float2(480.,270.)*horizonSize).rgb;
+    float3 sky=${horizonInput.sample}(h/float2(480.,270.)).rgb;
     c=mix(c,sky,appear);
     float2 d=(pt-float2(ex,ey))/er;
     float radius=length(d);
     float3 n=normalize(float3(d.x,-d.y,sqrt(max(.0001,1.-dot(d,d)))));
     float3 sphere=float3(n.x,.946*n.y+.324*n.z,.946*n.z-.324*n.y);
     float2 globe=fract(float2(.675+.15915*atan(sphere.x,sphere.z)+.00049*(t-4100.),.441-.31831*asin(clamp(sphere.y,-1.,1.))));
-    float3 atlas=earth.eval(globe*earthSize).rgb;
-    float city=cities.eval(globe*citiesSize).r;
-    float cloud=clouds.eval(globe*cloudsSize).r;
+    float3 atlas=${earthInput.sample}(globe).rgb;
+    float city=${citiesInput.sample}(globe).r;
+    float cloud=${cloudsInput.sample}(globe).r;
     float3 blue=float3(.044,.054,.089)+atlas*float3(.053,.077,.097)+.051*cloud;
     float haze=0.;
     for(int j=0;j<6;j++){
       float theta=float(j)*1.0472;
-      haze+=cities.eval(globe*citiesSize+float2(cos(theta),sin(theta))*3.).r/6.;
+      haze+=${citiesInput.sample}(globe+float2(cos(theta),sin(theta))*3./float2(${citiesInput.cells}())).r/6.;
     }
     blue+=float3(1.,.606,.309)*(pow(max(0.,city-.068),1.66)*2.38+haze*haze*.94);
     float limb=abs(radius-1.);
@@ -157,7 +158,7 @@ const Lens = Pixels.source("Orbit", {
     float2 fl=pt-float2(242.,135.);
     float lum=1.8*exp(-length(fl)*.061)+.39*exp(-length(fl)*.017)+.33*exp(-abs(fl.y)*.23-abs(fl.x)*.009);
     c+=flash*lum*float3(1.38,.73,.36)+flash*float3(.57,.19,.08)*exp(-length(fl)*.011);
-    half4 glove=hand.eval(uv*handSize);
+    half4 glove=${handInput.sample}(uv);
     float grain=hash(floor(xy)+floor(t*.5));
     c=c*(1.-glove.a)+glove.rgb*(.79+.29*grain);
     float rings=exp(-abs(ellipse-.991)*135.)+.48*exp(-abs(ellipse-1.045)*109.)+.12*exp(-abs(ellipse-.924)*59.);
@@ -194,9 +195,7 @@ const Lens = Pixels.source("Orbit", {
 
 const Galaxy = Pixels.source("Galaxy", {
   params: Schema.Struct({ frame: Schema.Finite }),
-  sksl: `
-  uniform float2 canvasSize;
-  uniform float frame;
+  sksl: Pixels.sksl`
   ${starMath}
   half4 main(float2 xy){
     float2 uv=xy/canvasSize;
@@ -243,7 +242,7 @@ export function cosmos(h: Video.H, t: number, end?: { readonly post: boolean }) 
     return group()
       .style({ fill: "#010510" })
       .children(
-        h.pixels.geometry(size).source(Opening.with({ frame: f }), { field: photo(art.sky) }),
+        h.pixels.geometry(size).source(Opening.with({ frame: f, field: photo(art.sky) })),
         group()
           .style({
             opacity: smoothStep(f, 26, 30) * (1 - smoothStep(f, 254, 261)),
@@ -409,15 +408,24 @@ export function cosmos(h: Video.H, t: number, end?: { readonly post: boolean }) 
       f < 4270
         ? h.pixels
             .geometry(size)
-            .source(Lens.with({ frame: f, mx, my, mr, ex, ey, er }), {
-              stars: photo(art.sky),
-              hand,
-              horizon: cluster,
-              moon: map(art.moon),
-              earth: map(art.globe),
-              cities: map(art.lights),
-              clouds: map(art.clouds),
-            })
+            .source(
+              Lens.with({
+                frame: f,
+                mx,
+                my,
+                mr,
+                ex,
+                ey,
+                er,
+                stars: photo(art.sky),
+                hand,
+                horizon: cluster,
+                moon: map(art.moon),
+                earth: map(art.globe),
+                cities: map(art.lights),
+                clouds: map(art.clouds),
+              }),
+            )
         : group()
             .style({ opacity: 1 - smoothStep(f, 4409, 4426) })
             .children(cluster),

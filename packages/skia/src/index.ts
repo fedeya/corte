@@ -241,13 +241,15 @@ type RasterLayer = {
   readonly rows: number
   readonly root: Command
   readonly samples?: ReadonlyArray<Command>
-  readonly filters: Layers.NativeLayer["filters"]
+  readonly filters:
+    | Extract<Layers.NativeLayer["filters"], { kind: "BuiltIn" }>
+    | { kind: "SkSL"; passes: ReadonlyArray<Pick<Shader, "shader" | "inputs">> }
   readonly placement: Pixels.Placement
 }
 type Shader = Pick<Layers.NativeShader, "columns" | "rows"> & {
   readonly _tag: "Shader"
   readonly image: Image
-  readonly shader: Layers.NativeShader["program"]
+  readonly shader: Layers.NativeProgram
   readonly inputs: Readonly<Record<string, { readonly width: number; readonly height: number; readonly root: Command }>>
 }
 type SpaceCommand = Pick<Layers.NativeSpace, "columns" | "rows"> & {
@@ -465,7 +467,14 @@ const prepare = (binding: Binding, assets: Assets.Loaded, onGpu: boolean) =>
         const tiles = new Map<string, string>()
         const stages: Array<unknown> = []
         const stageIndex = new Map<unknown, number>()
+        const fields = new Layers.ShaderFields()
         const spaces: Array<{ readonly stage: number; readonly frames: Layers.NativeSpace["frames"] }> = []
+        const pictures = (values: Layers.NativeShader["inputs"]): Effect.Effect<Shader["inputs"], DrawError> =>
+          Effect.forEach(values, ({ name, scene, layers }) =>
+            command(scene.root, "r", layers).pipe(
+              Effect.map((root) => [name, { width: scene.width, height: scene.height, root }] as const),
+            ),
+          ).pipe(Effect.map((entries) => Object.fromEntries(entries)))
         const command = (node: Drawn.Node, path: string, layers: Layers.Layers): Effect.Effect<Command, DrawError> => {
           if (node.opacity === 0) return Effect.succeed(empty)
           for (const tile of Tiles.of(node)) {
@@ -535,18 +544,13 @@ const prepare = (binding: Binding, assets: Assets.Loaded, onGpu: boolean) =>
                 }
                 if ("program" in native) {
                   return Effect.gen(function* () {
-                    const inputs = yield* Effect.forEach(native.inputs, ({ name, scene, layers }) =>
-                      command(scene.root, "r", layers).pipe(
-                        Effect.map((root) => [name, { width: scene.width, height: scene.height, root }] as const),
-                      ),
-                    )
                     return {
                       _tag: "Shader",
                       image,
                       columns: native.columns,
                       rows: native.rows,
-                      shader: native.program,
-                      inputs: Object.fromEntries(inputs),
+                      shader: yield* fields.register(native.program),
+                      inputs: yield* pictures(native.inputs),
                     } satisfies Shader
                   })
                 }
@@ -592,7 +596,15 @@ const prepare = (binding: Binding, assets: Assets.Loaded, onGpu: boolean) =>
                           columns: native.frame.width,
                           rows: native.frame.height,
                           placement: native.placement,
-                          filters: native.filters,
+                          filters:
+                            native.filters.kind === "BuiltIn"
+                              ? native.filters
+                              : {
+                                  kind: "SkSL",
+                                  passes: yield* Effect.forEach(native.filters.passes, ({ shader, inputs }) =>
+                                    Effect.all({ shader: fields.register(shader), inputs: pictures(inputs) }),
+                                  ),
+                                },
                           root:
                             native.samples === undefined
                               ? yield* command(native.frame.root, "r", native.layers)
@@ -605,7 +617,7 @@ const prepare = (binding: Binding, assets: Assets.Loaded, onGpu: boolean) =>
                                 ),
                               }),
                         }
-                  return { ...node, mask, order: undefined, backdrop: undefined, children: [child] }
+                  return { ...node, inputs: undefined, mask, order: undefined, backdrop: undefined, children: [child] }
                 }
                 const children = yield* Effect.forEach(node.children, (n, i) =>
                   command(n, node.same ? path : `${path}.${i}`, layers),
@@ -654,7 +666,7 @@ const prepare = (binding: Binding, assets: Assets.Loaded, onGpu: boolean) =>
           if (visibleLayers.has(bitmap.href)) pixels.push(bitmap)
         }
         pixels.push(...rawFrames.values())
-        return { root, pixels, stages, spaces }
+        return { root, pixels, stages, spaces, buffers: fields.buffers }
       })
     const drawWith = (
       scene: Drawn.Frame,
@@ -665,7 +677,7 @@ const prepare = (binding: Binding, assets: Assets.Loaded, onGpu: boolean) =>
       background?: number,
     ) =>
       Effect.gen(function* () {
-        const { root, pixels, stages, spaces } = yield* described(scene, layers, registered, nativeDraws)
+        const { root, pixels, stages, spaces, buffers } = yield* described(scene, layers, registered, nativeDraws)
         return yield* Effect.tryPromise({
           try: (): Promise<typeof Rendered.Type> =>
             Promise.resolve(
@@ -678,6 +690,7 @@ const prepare = (binding: Binding, assets: Assets.Loaded, onGpu: boolean) =>
                 background,
                 stages,
                 spaces,
+                buffers,
               ]),
             ),
           catch: failed("draw"),
@@ -807,7 +820,7 @@ const prepare = (binding: Binding, assets: Assets.Loaded, onGpu: boolean) =>
               Effect.flatMap(({ scene, layers, registered, nativeDraws }) =>
                 described(scene, layers, registered, nativeDraws),
               ),
-              Effect.flatMap(({ root, pixels, stages, spaces }) =>
+              Effect.flatMap(({ root, pixels, stages, spaces, buffers }) =>
                 Effect.try({
                   try: () => {
                     Reflect.apply(recorder.draw, recording, [
@@ -818,6 +831,7 @@ const prepare = (binding: Binding, assets: Assets.Loaded, onGpu: boolean) =>
                       stages,
                       spaces,
                       source.keep === true,
+                      buffers,
                     ])
                   },
                   catch: failed("draw"),

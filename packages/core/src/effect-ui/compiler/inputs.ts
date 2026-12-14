@@ -17,13 +17,14 @@ export interface Drawing {
 export const resolveBindings = Effect.fnUntraced(function* (bindings: unknown, view: string) {
   if (Sources.isBindings(bindings)) {
     const use = yield* Sources.Using
-    if (use !== undefined) {
-      for (const made of bindings.values) {
-        if (made === undefined) {
-          return yield* treeError("Give the view a source or filter called with .with(params)", view)
-        }
-        yield* use(made).pipe(Effect.mapError((reason) => new SceneTreeError({ reason })))
+    for (const made of bindings.values) {
+      if (made === undefined) {
+        return yield* treeError("Give the view a source or filter called with .with(params)", view)
       }
+      if (Sources.ProgramError in made && made[Sources.ProgramError] !== undefined) {
+        return yield* new SceneTreeError({ reason: made[Sources.ProgramError] })
+      }
+      if (use !== undefined) yield* use(made).pipe(Effect.mapError((reason) => new SceneTreeError({ reason })))
     }
   }
 })
