@@ -7,8 +7,9 @@ import { pitch } from "./Fingering.ts"
 // Two contacts held on moving parts. On the left, two of Astra's fingertips play hinged keys on a
 // keyboard that tilts and drifts under them: the wrist leads to the next notes while both are
 // still down, and they let go at different times. On the right, a foot steps from the floor onto
-// a platform that slides and tilts, and stays planted on it. The keys, the platform, the fingers
-// and the leg are each placed once: the contacts come from the same placements that draw them.
+// a platform that slides and tilts, and stays planted on it. Each finger is solved in the hand's
+// coordinates and drawn inside the hand, the leg in the stage's, and every contact comes from the
+// placements that draw the key or the platform.
 
 const g = Space.tags
 const skin = { color: "#bc8668", roughness: 0.62 }
@@ -44,160 +45,152 @@ const key = (setup: Setup, note: number, pressure: number): Space.Placement => (
 // Where a fingertip plays a key, in the key's own coordinates: on its top, a way in from its front.
 const playing: Space.SurfacePoint = { point: [0, 0, depth - 0.62], normal: [0, 1, 0] }
 
-interface Hit {
+interface Note {
   readonly note: number
   readonly down: number
   readonly up: number
 }
-interface Finger {
-  readonly knuckle: Space.Vec3
-  readonly links: Kinematics.Reach3DOptions["links"]
-  readonly pad: number
-  readonly hits: readonly [Hit, Hit]
-}
 // The index and middle fingers, as on Astra's hands: knuckles on the palm's front edge, three
 // links each, the last joint bending about two thirds as far as the middle one.
-const fingers: readonly [Finger, Finger] = [
+const fingers = [
   {
     knuckle: [-0.1, -0.02, -0.5],
-    links: [
-      { length: 0.25 },
-      { length: 0.16, jointAngle: { min: 0, max: 105 } },
-      { length: 0.12, jointAngle: { min: -8, max: 85 }, share: 0.67 },
-    ],
-    pad: 0.077,
-    hits: [
+    lengths: [0.25, 0.16, 0.12],
+    notes: [
       { note: 0, down: 0.55, up: 2.05 },
       { note: 2, down: 3.15, up: 3.95 },
     ],
   },
   {
     knuckle: [0.1, -0.01, -0.53],
-    links: [
-      { length: 0.26 },
-      { length: 0.17, jointAngle: { min: 0, max: 105 } },
-      { length: 0.12, jointAngle: { min: -8, max: 85 }, share: 0.67 },
-    ],
-    pad: 0.077,
-    hits: [
+    lengths: [0.26, 0.17, 0.12],
+    notes: [
       { note: 2, down: 0.85, up: 1.7 },
       { note: 4, down: 3.35, up: 4.1 },
     ],
   },
-]
+] as const satisfies ReadonlyArray<{
+  readonly knuckle: Space.Vec3
+  readonly lengths: readonly [number, number, number]
+  readonly notes: readonly [Note, Note]
+}>
+const joints = [
+  { min: 0, max: 105 },
+  { min: -8, max: 85, share: 0.67 },
+] as const
+const pad = 0.077
 
 // The wrist leads: it starts toward the next notes while both fingertips are still down.
 const palm = (setup: Setup, time: Video.Now): Space.Placement => {
-  const lead = Animation.progress(time, { start: at(1.3), end: at(3) }, { easing: Easing.easeInOut })
-  const x = 0.22 + lead * setup.lead * pitch
+  const lead = Animation.progress(time, { start: at(1.4), end: at(3.1) }, { easing: Easing.easeInOut })
   return {
-    position: [x, 0.47 + 0.03 * Math.sin(time.age * 2.3), 1.08 - 0.05 * lead],
+    position: [0.22 + lead * setup.lead * pitch, 0.47 + 0.03 * Math.sin(time.age * 2.3), 1.08 - 0.05 * lead],
     rotation: [-12, 4 - 6 * lead, -3 + 5 * lead],
   }
 }
 
-/** One finger's press and the chain that holds its tip there, at this frame. */
-const play = (setup: Setup, time: Video.Now, finger: Finger, hand: Space.Placement) => {
-  const board = keyboard(time.age)
-  const presses = finger.hits.map((hit) => Gesture.press({ time, down: at(hit.down), up: at(hit.up), hover: 0.09 }))
-  const [first] = finger.hits
-  // Between its two notes, lifted, the finger travels from one key to the next.
-  const travel = Gesture.step({ time, lift: at(first.up + 0.12), plant: at(first.up + 0.7), height: 0.03 })
-  const tops = finger.hits.map((hit, index) =>
-    Space.surfacePoint([board, key(setup, hit.note, presses[index]?.pressure ?? 0)])(playing),
-  )
-  const [from, to] = [tops[0] ?? playing, tops[1] ?? playing]
-  const mix = (a: Space.Vec3, b: Space.Vec3): Space.Vec3 => [
-    a[0] + (b[0] - a[0]) * travel.travel,
-    a[1] + (b[1] - a[1]) * travel.travel,
-    a[2] + (b[2] - a[2]) * travel.travel,
-  ]
-  const lifted = Math.min(...presses.map((press) => press.clearance))
-  // The knuckles point up and back from the palm.
-  const root = Space.placement([hand])(finger.knuckle)
-  const back = Space.surfacePoint([hand])({ point: finger.knuckle, normal: [0, 1, 0.45] }).normal
-  const pose = Kinematics.reach3D({
-    root,
-    links: finger.links,
-    bend: back,
-    target: { point: mix(from.point, to.point), normal: mix(from.normal, to.normal), clearance: finger.pad + lifted + travel.clearance },
-  })
-  return { pose, presses, touching: presses.some((press) => press.touching) }
-}
-
 /** Everything the keyboard panel draws and reports at this frame. */
 export const piano = (time: Video.Now, setup: Setup = asBuilt) => {
+  const board = keyboard(time.age)
   const hand = palm(setup, time)
-  const played = fingers.map((finger) => play(setup, time, finger, hand))
+  // A key's top as the key gives, in the hand's coordinates, where the fingers are solved.
+  const top = (note: number) => (pressure: number) =>
+    Space.surfacePoint([board, key(setup, note, pressure)], { in: [hand] })(playing)
+  const played = fingers.map((finger) => {
+    const tip = Gesture.touch({
+      time,
+      clearance: pad,
+      hover: 0.09,
+      holds: [
+        { on: top(finger.notes[0].note), down: at(finger.notes[0].down), up: at(finger.notes[0].up) },
+        { on: top(finger.notes[1].note), down: at(finger.notes[1].down), up: at(finger.notes[1].up) },
+      ],
+    })
+    // The knuckles point up and back from the palm.
+    const pose = Kinematics.reach3D({
+      root: finger.knuckle,
+      lengths: finger.lengths,
+      joints,
+      bend: [0, 1, 0.45],
+      target: tip.target,
+    })
+    return { pose, tip, touching: tip.touching }
+  })
   const pressure = new Map<number, number>()
   fingers.forEach((finger, index) =>
-    finger.hits.forEach((hit, which) => {
-      const p = played[index]?.presses[which]?.pressure ?? 0
-      pressure.set(hit.note, Math.max(pressure.get(hit.note) ?? 0, p))
-    }),
+    finger.notes.forEach(({ note }, which) =>
+      pressure.set(note, Math.max(pressure.get(note) ?? 0, played[index]?.tip.pressures[which] ?? 0)),
+    ),
   )
-  return { board: keyboard(time.age), hand, played, pressure }
+  return { board, hand, played, pressure }
 }
 
 const Piano = (time: Video.Now, setup: Setup) => {
   const { board, hand, played, pressure } = piano(time, setup)
   const keys = Array.from({ length: 11 }, (_, index) => {
     const note = index - 3
-    return g.group
-      .placement(key(setup, note, pressure.get(note) ?? 0))
-      .children(
-        g.box
-          .geometry({ width: 0.205, height: keyHeight, depth, radius: 0.012, segments: 3 })
-          .position([0, -keyHeight / 2, depth / 2])
-          .material(white),
-      )
+    return g.group.placement(key(setup, note, pressure.get(note) ?? 0)).children(
+      g.box
+        .geometry({ width: 0.205, height: keyHeight, depth, radius: 0.012, segments: 3 })
+        .position([0, -keyHeight / 2, depth / 2])
+        .material(white),
+    )
   })
-  const fingertips = played.map(({ pose }, index) =>
+  // Each finger is drawn inside the hand, as it was solved: a tube through its joints, a ball on
+  // each, and a nail on the last link, on the side its joints point to.
+  const digits = played.map(({ pose }) =>
     g.group(
-      g.tube.geometry({ points: pose.points, radius: fingers[index]?.pad ?? 0.07, segments: 18 }).material(skin),
+      g.tube.geometry({ points: pose.points, radius: pad, segments: 18 }).material(skin),
       ...pose.points.map((point, joint) =>
         g.sphere
           .geometry({ segments: 20 })
-          .scale(2 * (fingers[index]?.pad ?? 0.07) * (joint === 0 ? 1.18 : 1.02))
+          .scale(2 * pad * (joint === 0 ? 1.18 : 1.02))
           .position(point)
           .material(skin),
       ),
-      // The nail rides the last link, on the side its joints point to.
       ...pose.links.slice(-1).map((link) =>
-        g.group
-          .placement(link)
-          .children(
-            g.sphere
-              .geometry({ segments: 16 })
-              .scale([0.1, 0.08, 0.03])
-              .position([0, link.length * 0.7, 0.062])
-              .material({ color: "#e7c0a8", roughness: 0.3 }),
-          ),
+        g.group.placement(link).children(
+          g.sphere
+            .geometry({ segments: 16 })
+            .scale([0.1, 0.08, 0.03])
+            .position([0, link.length * 0.7, 0.062])
+            .material({ color: "#e7c0a8", roughness: 0.3 }),
+        ),
       ),
     ),
   )
   return g.world
-    .camera({ position: [3.3, 1.9, 1.9], target: [0.45, 0.2, 0.3], projection: { kind: "perspective", fov: 32 } })
+    .camera({ position: [2.5, 1.35, 1.6], target: [0.5, 0.22, 0.3], projection: { kind: "perspective", fov: 30 } })
     .environment({
       background: "#15181f",
       light: { direction: [-0.3, 1, 0.5], ambient: 0.2, shadow: { softness: 0.03 } },
       exposure: -0.4,
     })
     .children(
-      g.group.placement(board).children(
-        g.box
-          .geometry({ width: 2.9, height: 0.4, depth: 2.2, radius: 0.05 })
-          .position([0.22, -0.26, 0.05])
-          .material({ color: "#11131c", roughness: 0.4 }),
-        ...keys,
-      ),
+      g.group
+        .placement(board)
+        .children(
+          g.box
+            .geometry({ width: 2.9, height: 0.4, depth: 2.2, radius: 0.05 })
+            .position([0.22, -0.26, 0.05])
+            .material({ color: "#11131c", roughness: 0.4 }),
+          ...keys,
+        ),
       g.group.placement(hand).children(
         g.sphere.geometry({ segments: 32 }).scale([0.62, 0.2, 0.66]).position([0, 0, -0.22]).material(skin),
         g.tube
-          .geometry({ points: [[0, 0, 0.05], [0, 0.04, 0.6], [0, 0.1, 1.2]], radius: 0.19, segments: 24 })
+          .geometry({
+            points: [
+              [0, 0, 0.05],
+              [0, 0.04, 0.6],
+              [0, 0.1, 1.2],
+            ],
+            radius: 0.19,
+            segments: 24,
+          })
           .material({ color: "#202431", roughness: 0.86 }),
+        ...digits,
       ),
-      ...fingertips,
     )
 }
 
@@ -209,39 +202,40 @@ const platform = (age: number): Space.Placement => ({
   hinge: { axis: [0, 0, 1], angle: 9 * Math.sin(age * 1.9), min: -8, max: 8 },
 })
 const sole = 0.06
-const thigh = 0.62
-const shin = 0.6
 
-/** The step and the leg that holds the foot on the platform, at this frame. */
+/** The step and the leg that holds the foot there, in the stage's coordinates, at this frame. */
 export const stepping = (time: Video.Now) => {
-  const step = Gesture.step({ time, lift: at(0.9), plant: at(1.6), height: 0.35 })
   const deck = platform(time.age)
-  const floor = Space.surfacePoint([stage])({ point: [-0.5, 0, 0.12], normal: [0, 1, 0] })
-  const top = Space.surfacePoint([stage, deck])({ point: [-0.05, 0.08, 0.12], normal: [0, 1, 0] })
-  const mix = (a: Space.Vec3, b: Space.Vec3): Space.Vec3 => [
-    a[0] + (b[0] - a[0]) * step.travel,
-    a[1] + (b[1] - a[1]) * step.travel,
-    a[2] + (b[2] - a[2]) * step.travel,
-  ]
+  const foot = Gesture.touch({
+    time,
+    clearance: sole,
+    hover: 0.35,
+    approach: "0.25 seconds",
+    lift: "0.25 seconds",
+    holds: [
+      { on: { point: [-0.5, 0, 0.12], normal: [0, 1, 0] }, down: at(0), up: at(0.9) },
+      { on: Space.surfacePoint([deck])({ point: [-0.05, 0.08, 0.12], normal: [0, 1, 0] }), down: at(1.6) },
+    ],
+  })
   // The hip sways as the body shifts its weight over the foot.
-  const hip: Space.Vec3 = Space.placement([stage])([
-    -0.4 + 0.42 * step.travel + 0.06 * Math.sin(time.age * 1.4 - 1),
-    1.12 + 0.18 * step.travel + 0.04 * Math.sin(time.age * 2.1),
+  const over = Animation.progress(time, { start: at(0.9), end: at(1.6) }, { easing: Easing.easeInOut })
+  const hip: Space.Vec3 = [
+    -0.4 + 0.42 * over + 0.06 * Math.sin(time.age * 1.4 - 1),
+    1.12 + 0.18 * over + 0.04 * Math.sin(time.age * 2.1),
     0.1,
-  ])
-  const front = Space.surfacePoint([stage])({ point: [0, 0, 0], normal: [0, 0, 1] }).normal
-  const target = { point: mix(floor.point, top.point), normal: mix(floor.normal, top.normal), clearance: sole + step.clearance }
+  ]
   const leg = Kinematics.reach3D({
     root: hip,
-    links: [{ length: thigh }, { length: shin, jointAngle: { min: 0, max: 150 } }],
-    bend: front,
-    target,
+    lengths: [0.62, 0.6],
+    joints: [{ min: 0, max: 150 }],
+    bend: [0, 0, 1],
+    target: foot.target,
   })
-  return { step, deck, leg, target, front }
+  return { deck, foot, leg }
 }
 
 const Step = (time: Video.Now) => {
-  const { deck, leg, target, front } = stepping(time)
+  const { deck, foot, leg } = stepping(time)
   const ankle = leg.points.at(-1) ?? leg.points[0]
   return g.world
     .camera({ position: [2.6, 1.7, 3.4], target: [0.1, 0.55, 0], projection: { kind: "perspective", fov: 38 } })
@@ -256,30 +250,35 @@ const Step = (time: Video.Now) => {
         g.group
           .placement(deck)
           .children(
-            g.box.geometry({ width: 1, height: 0.16, depth: 0.9, radius: 0.02 }).material({ color: "#7d8fa6", metalness: 0.2 }),
+            g.box
+              .geometry({ width: 1, height: 0.16, depth: 0.9, radius: 0.02 })
+              .material({ color: "#7d8fa6", metalness: 0.2 }),
+          ),
+        g.sphere
+          .geometry({ segments: 24 })
+          .scale([0.5, 0.3, 0.34])
+          .position(leg.points[0])
+          .material({ color: "#202431", roughness: 0.86 }),
+        g.tube.geometry({ points: leg.points, radius: 0.07, segments: 18 }).material(skin),
+        ...leg.points.map((point) => g.sphere.geometry({ segments: 20 }).scale(0.16).position(point).material(skin)),
+        // The foot lies flat on what it stands on: its sole stood along the surface's normal.
+        g.group
+          .position(ankle)
+          .rotation(Space.along(foot.target.normal))
+          .children(
+            g.box
+              .geometry({ width: 0.14, height: 2 * sole, depth: 0.32, radius: 0.03 })
+              .position([0, 0, 0.08])
+              .material({ color: "#202431", roughness: 0.8 }),
           ),
       ),
-      g.sphere
-        .geometry({ segments: 24 })
-        .scale([0.5, 0.3, 0.34])
-        .position(leg.points[0])
-        .material({ color: "#202431", roughness: 0.86 }),
-      g.tube.geometry({ points: leg.points, radius: 0.07, segments: 18 }).material(skin),
-      ...leg.points.map((point) => g.sphere.geometry({ segments: 20 }).scale(0.16).position(point).material(skin)),
-      // The foot lies flat on what it stands on, toward the stage's front.
-      g.box
-        .geometry({ width: 0.14, height: 2 * sole, depth: 0.32, radius: 0.03 })
-        .position([ankle[0] + front[0] * 0.08, ankle[1], ankle[2] + front[2] * 0.08])
-        .target([ankle[0] + front[0] * 2, ankle[1] + front[1] * 2, ankle[2] + front[2] * 2])
-        .up(target.normal)
-        .material({ color: "#202431", roughness: 0.8 }),
     )
 }
 
 // What each contact misses by, in thousandths of the world's unit, as the panels print it.
 const thousandths = (value: number) => (Math.round(value * 100_000) / 100 + 0).toFixed(2)
-const reading = (name: string, on: boolean, pose: Kinematics.Pose3D) =>
-  `${name}  ${on ? "on" : "off"}  gap ${thousandths(pose.contact?.gap ?? 0)}  slip ${thousandths(pose.contact?.slip ?? 0)}  ${pose.reached ? "held" : `missed by ${thousandths(pose.miss)}`}`
+const reading = (name: string, on: boolean, pose: Kinematics.Pose3D & { readonly contact: Kinematics.ContactMiss }) =>
+  `${name}  ${on ? "on" : "off"}  gap ${thousandths(pose.contact.gap)}  slip ${thousandths(pose.contact.slip)}  ${pose.reached ? "held" : `missed by ${thousandths(pose.miss)}`}`
 
 const Panel = (h: Video.H, title: string, lines: ReadonlyArray<string>, world: Space.Picture) =>
   h.group
@@ -297,7 +296,7 @@ export const ContactStudy = Video.view({
   view: (h) => {
     const time = h.reads.time
     const { played } = piano(time, asBuilt)
-    const { leg, step } = stepping(time)
+    const { foot, leg } = stepping(time)
     return h.group
       .row({ gap: 24, padding: 32 })
       .style({ fill: "#0f1116" })
@@ -309,7 +308,7 @@ export const ContactStudy = Video.view({
           played.map(({ pose, touching }, index) => reading(index === 0 ? "index" : "middle", touching, pose)),
           Piano(time, asBuilt),
         ),
-        Panel(h, "A foot on a platform that slides and tilts", [reading("foot", step.planted, leg)], Step(time)),
+        Panel(h, "A foot on a platform that slides and tilts", [reading("foot", foot.touching, leg)], Step(time)),
       )
   },
 })

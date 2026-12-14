@@ -12,14 +12,14 @@ const unit = (a: Vec3): Vec3 => {
 
 const finger = {
   root: [0, 0.45, 0.85],
-  links: [
-    { length: 0.25 },
-    { length: 0.16, jointAngle: { min: 0, max: 105 } },
-    { length: 0.12, jointAngle: { min: -8, max: 85 }, share: 0.67 },
+  lengths: [0.25, 0.16, 0.12],
+  joints: [
+    { min: 0, max: 105 },
+    { min: -8, max: 85, share: 0.67 },
   ],
   bend: [0, 1, 0.4],
   target: [0, 0.1, 0.5],
-} satisfies Kinematics.Reach3DOptions
+} as const satisfies Kinematics.Reach3DOptions
 
 const lengthsOf = (pose: Kinematics.Pose3D) =>
   pose.points.slice(1).map((point, index) => length(sub(point, pose.points[index] ?? point)))
@@ -42,11 +42,16 @@ describe("chains in 3D", () => {
       const pose = Kinematics.reach3D({ ...finger, target })
       expect(pose.reached).toBe(true)
       expect(pose.miss).toBeLessThan(1e-9)
-      lengthsOf(pose).forEach((link, index) => expect(link).toBeCloseTo(finger.links[index]?.length ?? 0, 12))
+      lengthsOf(pose).forEach((link, index) => expect(link).toBeCloseTo(finger.lengths[index] ?? 0, 12))
       // The middle joints stand out of the line from the root to the tip, on the bend's side of it.
       const chord = unit(sub(target, finger.root))
-      const side = sub(finger.bend, [chord[0] * dot(finger.bend, chord), chord[1] * dot(finger.bend, chord), chord[2] * dot(finger.bend, chord)])
-      for (const joint of pose.points.slice(1, -1)) expect(dot(sub(joint, finger.root), side)).toBeGreaterThanOrEqual(-1e-12)
+      const side = sub(finger.bend, [
+        chord[0] * dot(finger.bend, chord),
+        chord[1] * dot(finger.bend, chord),
+        chord[2] * dot(finger.bend, chord),
+      ])
+      for (const joint of pose.points.slice(1, -1))
+        expect(dot(sub(joint, finger.root), side)).toBeGreaterThanOrEqual(-1e-12)
       // The last joint takes two thirds of the middle one's bend while neither is held by a stop.
       const [middle, last] = pose.joints
       if (middle?.stop === undefined && last?.stop === undefined) {
@@ -73,18 +78,16 @@ describe("chains in 3D", () => {
     })
     // The first link's +z leans toward bend.
     const first = pose.links[0]
-    if (first !== undefined) expect(dot(sub(Space.placement([first])([0, 0, 1]), first.position), finger.bend)).toBeGreaterThan(0)
+    if (first !== undefined)
+      expect(dot(sub(Space.placement([first])([0, 0, 1]), first.position), finger.bend)).toBeGreaterThan(0)
   })
 
   it("reports a target out of reach with how far it misses, without stretching a link", () => {
     const far = Kinematics.reach3D({ ...finger, target: [0, 0.45, -1] })
     expect(far.reached).toBe(false)
     expect(far.miss).toBeCloseTo(1.85 - 0.53, 12)
-    expect(far.joints).toEqual([
-      { angle: 0, stop: "min" },
-      { angle: 0 },
-    ])
-    lengthsOf(far).forEach((link, index) => expect(link).toBeCloseTo(finger.links[index]?.length ?? 0, 12))
+    expect(far.joints).toEqual([{ angle: 0, stop: "min" }, { angle: 0 }])
+    lengthsOf(far).forEach((link, index) => expect(link).toBeCloseTo(finger.lengths[index] ?? 0, 12))
 
     const near = Kinematics.reach3D({ ...finger, target: [0, 0.44, 0.84] })
     expect(near.reached).toBe(false)
@@ -122,7 +125,9 @@ describe("chains in 3D", () => {
       const target: Vec3 = [0.2 * Math.sin(t * 7), 0.1 + 0.15 * Math.cos(t * 5), 0.5 + 0.1 * Math.sin(t * 3)]
       const pose = Kinematics.reach3D({ ...finger, target })
       if (previous !== undefined) {
-        const step = Math.max(...pose.points.map((point, index) => length(sub(point, previous?.points[index] ?? point))))
+        const step = Math.max(
+          ...pose.points.map((point, index) => length(sub(point, previous?.points[index] ?? point))),
+        )
         expect(step).toBeLessThan(0.02)
       }
       previous = pose
@@ -136,41 +141,51 @@ describe("chains in 3D", () => {
       [-0.2, 0.15, 0.6],
     ]
     const inOrder = targets.map((target) => Kinematics.reach3D({ ...finger, target }))
-    const reversed = [...targets].reverse().map((target) => Kinematics.reach3D({ ...finger, target })).reverse()
+    const reversed = [...targets]
+      .reverse()
+      .map((target) => Kinematics.reach3D({ ...finger, target }))
+      .reverse()
     expect(reversed).toEqual(inOrder)
   })
 
   it("bends square to a bend that lies along the reach, and folds a chain whose target is its root", () => {
     const along = Kinematics.reach3D({ ...finger, bend: [0, -1, -1], target: [0, 0.2, 0.6] })
     expect(along.reached).toBe(true)
-    const folded = Kinematics.reach3D({
-      root: [0, 0, 0],
-      links: [{ length: 1 }, { length: 1 }],
-      bend: [0, 1, 0],
-      target: [0, 0, 0],
-    })
+    const folded = Kinematics.reach3D({ root: [0, 0, 0], lengths: [1, 1], bend: [0, 1, 0], target: [0, 0, 0] })
     expect(folded.reached).toBe(true)
-    expect(folded.points[1][1]).toBeCloseTo(1, 12)
+    expect(folded.points[1]?.[1]).toBeCloseTo(1, 12)
     expect(folded.miss).toBeLessThan(1e-12)
   })
 
   it("refuses what it can't solve, saying what to write", () => {
     expect(() => Kinematics.reach3D({ ...finger, bend: [0, 0, 0] })).toThrow(
-      "`bend` has no length: give a direction, as [0, 1, 0] for joints that point up",
+      "`bend` has no length: give the way the joints point, as [0, 1, 0] for joints that point up",
     )
-    expect(() =>
-      Kinematics.reach3D({ ...finger, links: [{ length: 1 }, { length: 1, jointAngle: { min: 90, max: 10 } }] }),
-    ).toThrow("jointAngle.min (90) is above jointAngle.max (10): give the least bend first")
-    expect(() =>
-      Kinematics.reach3D({ ...finger, target: { point: [0, 0, 0], normal: [0, 0, 0] } }),
-    ).toThrow("A contact's normal has no length")
-    expect(() => Kinematics.reach3D({ ...finger, links: [{ length: 0 }] })).toThrow("Kinematics.reach3D:")
-    expect(() =>
-      Kinematics.reach3D({
-        ...finger,
-        // @ts-expect-error The first link starts at the root: it has no joint before it to limit.
-        links: [{ length: 1, jointAngle: { min: 0, max: 90 } }, { length: 1 }],
-      }),
-    ).toThrow("Kinematics.reach3D:")
+    expect(() => Kinematics.reach3D({ ...finger, lengths: [1, 1], joints: [{ min: 90, max: 10 }] })).toThrow(
+      "A joint's min (90) is above its max (10): give the least bend first",
+    )
+    expect(() => Kinematics.reach3D({ ...finger, target: { point: [0, 0, 0], normal: [0, 0, 0] } })).toThrow(
+      "A contact's normal has no length",
+    )
+    expect(() => Kinematics.reach3D({ ...finger, lengths: [0], joints: [] })).toThrow("Kinematics.reach3D:")
+    // Two links meet at one joint: the types say so where the lengths are written out, and so does
+    // the check when they come from data.
+    // @ts-expect-error Source has 2 element(s) but target allows only 1.
+    expect(() => Kinematics.reach3D({ ...finger, lengths: [1, 1], joints: [{}, {}] })).toThrow(
+      "2 links meet at 1 joints, but 2 are given: give one for each place two links meet, root to tip",
+    )
+    const lengths: Array<number> = [1, 1]
+    expect(() => Kinematics.reach3D({ ...finger, lengths, joints: [{}, {}] })).toThrow("2 links meet at 1 joints")
+  })
+
+  it("always reports a contact's gap and slip when the target is one", () => {
+    const touched = Kinematics.reach3D({ ...finger, target: { point: [0, 0.1, 0.5], normal: [0, 1, 0] } })
+    const gap: number = touched.contact.gap
+    expect(gap).toBeCloseTo(0, 9)
+    const pointed = Kinematics.reach3D(finger)
+    // @ts-expect-error A point for a target has no surface to report against.
+    const unreported = () => pointed.contact.gap
+    expect(unreported).toBeTypeOf("function")
+    expect(pointed.contact).toBeUndefined()
   })
 })

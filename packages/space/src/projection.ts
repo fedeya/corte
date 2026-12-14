@@ -1,8 +1,28 @@
-import type { Camera, Vec3 } from "@corte/core/Space"
+import type { Camera, SurfacePoint, Vec3 } from "@corte/core/Space"
 import type { Placement } from "./world.ts"
 import { perspectiveNear } from "@corte/core/internal/space-engine"
 import * as V from "@corte/runtime/Vector"
 import * as M from "./engine/math.ts"
+
+/**
+ * Where a part's coordinates go: into the world, or with `in`, into the coordinates of another
+ * part. Both chains go from the outermost group in to the part, as the world nests them, and
+ * `in` names the one whose coordinates come out: the hand a finger is drawn in, the arm a gripper
+ * hangs from.
+ *
+ * @category models
+ */
+export interface Within {
+  readonly in?: ReadonlyArray<Placement>
+}
+
+// The matrix from a part's coordinates to the world's, or to another part's.
+const chain = (placements: ReadonlyArray<Placement>, options: Within | undefined): M.Affine => {
+  const matrix = placements.reduce<M.Affine>((outer, inner) => M.placeIn(outer, inner), M.identity)
+  if (options?.in === undefined) return matrix
+  const into = options.in.reduce<M.Affine>((outer, inner) => M.placeIn(outer, inner), M.identity)
+  return M.compose(M.inverse(into), matrix)
+}
 
 /**
  * Where a thing's own points land in the world, placed as the source places it: by the thing,
@@ -10,6 +30,9 @@ import * as M from "./engine/math.ts"
  * world nests them. For one copy of a repeated group, include the chosen row after its
  * group, as in `Space.placement([deck, row, lens])`. Points of a mesh in, points of the
  * world out, to project or to measure: lines drawn over a model's edges, a label on its nose.
+ * With `in`, the points come out in another part's coordinates instead, for something drawn inside
+ * that part: where a cup in the world is in the hand that will hold it. A part flattened to no size
+ * has no inside, and points in it aren't numbers.
  *
  * ```ts
  * import { Space } from "corte-video"
@@ -21,34 +44,28 @@ import * as M from "./engine/math.ts"
  * // Where the cow's nose, a point of its mesh, lands in a 1920 by 1080 picture: to put a label on it.
  * const toWorld = Space.placement([herd, cow])
  * const nose = Space.project(camera, { x: 0, y: 0, width: 1920, height: 1080 }, toWorld([0, 1.1, -0.8]))
+ *
+ * // And where it is for a fly drawn inside the herd's group.
+ * export const forFly = Space.placement([herd, cow], { in: [herd] })([0, 1.1, -0.8])
  * ```
  *
  * @category projection
  */
-export const placement = (placements: ReadonlyArray<Placement>): ((point: Vec3) => Vec3) => {
-  const matrix = placements.reduce<M.Affine>((outer, inner) => M.placeIn(outer, inner), M.identity)
+export const placement = (placements: ReadonlyArray<Placement>, options?: Within): ((point: Vec3) => Vec3) => {
+  const matrix = chain(placements, options)
   return (point) => M.point(matrix, point)
 }
 
 /**
- * A point on a surface and the way the surface faces there, its normal: one long, pointing out
- * of the side the point is seen from. `Space.surfacePoint` places one as the renderer places the part.
- *
- * @category models
- */
-export interface SurfacePoint {
-  readonly point: Vec3
-  readonly normal: Vec3
-}
-
-/**
- * Where a point of a part's surface lands in the world, and which way the surface faces there,
- * placed as the source draws the part: by the part, then by each group round it, anchors, slides,
- * hinges and `target` included. `placements` go from the outermost group in to the part, as in
- * `Space.placement`. Give the point and its normal in the part's own coordinates, the normal as a
- * direction of any length; the world's normal comes back one long, turned as the renderer turns
- * the part's normals, so it stays square to a surface its groups squash or stretch, and keeps to
- * the side it was on when one mirrors it. A normal of no length comes back with no length.
+ * Where a point of a part's surface lands, and which way the surface faces there, placed as the
+ * source draws the part: by the part, then by each group round it, anchors, slides, hinges and
+ * `target` included. `placements` go from the outermost group in to the part, as in
+ * `Space.placement`, and so does `in`, for the coordinates of another part to give them in: the
+ * hand a fingertip on the surface is drawn in. The world's otherwise. Give the point and its normal
+ * in the part's own coordinates, the normal as a direction of any length; it comes back one long,
+ * turned as the renderer turns the part's normals, so it stays square to a surface its groups
+ * squash or stretch, and keeps to the side it was on when one mirrors it. A normal of no length
+ * comes back with no length.
  *
  * It is what something resting on a moving part holds to: a fingertip on a key that is going
  * down, a foot on a platform that tilts, a label that stands off a panel. Hand it to
@@ -58,29 +75,30 @@ export interface SurfacePoint {
  * import { Space } from "corte-video"
  *
  * // A key hinged at its back edge on a keyboard that is itself turned and raised. Its top, near
- * // its front, as the renderer draws it, pressed 3 degrees.
+ * // its front, as the renderer draws it, pressed 3 degrees: in the world, and in a hand's coordinates.
  * const keyboard: Space.Placement = { position: [0, 0.8, 0], rotation: [0, 25, 0] }
  * const key = (angle: number): Space.Placement => ({
  *   position: [0.22, 0.1, -0.7],
- *   anchor: [0, 0, -0.7],
- *   hinge: { axis: [-1, 0, 0], angle, min: 0, max: 4 },
+ *   hinge: { axis: [1, 0, 0], angle, min: 0, max: 4 },
  * })
- * export const top = Space.surfacePoint([keyboard, key(3)])({ point: [0, 0.05, 0.6], normal: [0, 1, 0] })
+ * const hand: Space.Placement = { position: [0.3, 1.4, 0.4], rotation: [-12, 25, 0] }
+ * const top: Space.SurfacePoint = { point: [0, 0, 1], normal: [0, 1, 0] }
+ * export const inWorld = Space.surfacePoint([keyboard, key(3)])(top)
+ * export const inHand = Space.surfacePoint([keyboard, key(3)], { in: [hand] })(top)
  * ```
  *
  * @category projection
  */
-export const surfacePoint = (placements: ReadonlyArray<Placement>): ((at: SurfacePoint) => SurfacePoint) => {
-  const matrix = placements.reduce<M.Affine>((outer, inner) => M.placeIn(outer, inner), M.identity)
+export const surfacePoint = (
+  placements: ReadonlyArray<Placement>,
+  options?: Within,
+): ((at: SurfacePoint) => SurfacePoint) => {
+  const matrix = chain(placements, options)
   const turn = M.normalsOf(matrix).normal
   const k = (index: number) => turn[index] ?? 0
   return ({ point, normal: [x, y, z] }) => ({
     point: M.point(matrix, point),
-    normal: V.unit([
-      k(0) * x + k(1) * y + k(2) * z,
-      k(3) * x + k(4) * y + k(5) * z,
-      k(6) * x + k(7) * y + k(8) * z,
-    ]),
+    normal: V.unit([k(0) * x + k(1) * y + k(2) * z, k(3) * x + k(4) * y + k(5) * z, k(6) * x + k(7) * y + k(8) * z]),
   })
 }
 

@@ -49,9 +49,9 @@ it("holds each fingertip on its key while the key goes down and the wrist leads,
         expect(pose.contact?.slip ?? 1).toBeLessThan(1e-9)
         expect(pose.joints.every((joint) => joint.stop === undefined)).toBe(true)
       })
-      const { leg, step: walk } = sample.foot
+      const { leg, foot } = sample.foot
       expect(leg.reached, `foot at ${age}s`).toBe(true)
-      if (walk.planted) {
+      if (foot.touching) {
         expect(Math.abs(leg.contact?.gap ?? 1)).toBeLessThan(1e-9)
         expect(leg.contact?.slip ?? 1).toBeLessThan(1e-9)
       }
@@ -97,20 +97,21 @@ it("says by how much a revision puts a key out of a finger's reach, along the ke
 })
 
 it("keeps a held fingertip on the key's own point, measured apart from the solver, and off the keys beside it", () => {
-  // The index plays the key at note 0 from 0.55 s to 2.05 s; the wrist starts leading at 1.3 s.
-  for (const age of [0.6, 1, 1.3, 1.6, 1.9, 2.05]) {
-    const time = now(age)
-    const { board, played } = piano(time)
+  // The index plays the key at note 0 from 0.55 s to 2.05 s; the wrist starts leading at 1.4 s.
+  for (const age of [0.6, 1, 1.4, 1.6, 1.9, 2.05]) {
+    const { board, hand, played } = piano(now(age))
     const index = played[0]
     if (index === undefined) throw new Error("two fingers play")
-    const pressure = index.presses[0]?.pressure ?? 0
+    const pressure = index.tip.pressures[0] ?? 0
     const key: Space.Placement = {
       position: [0, asBuilt.top, asBuilt.pivot],
       hinge: { axis: [1, 0, 0], angle: 3.65 * pressure, min: 0, max: 3.65 },
     }
+    // The finger is solved in the hand: placed by the hand, its tip is the key's point, raised by
+    // the pad, placed by the keyboard and the key.
     const place = Space.placement([board, key])
-    const local: Vec3 = [0, 0.077, 1.574 - 0.62]
-    const tip = index.pose.points.at(-1) ?? local
+    const local: Space.Vec3 = [0, 0.077, 1.574 - 0.62]
+    const tip = Space.placement([hand])(index.pose.points.at(-1) ?? local)
     expect(length(sub(tip, place(local)))).toBeLessThan(1e-9)
     const across = sub(place([1, 0.077, local[2]]), place(local))
     expect(Math.abs(dot(sub(tip, place(local)), across)) + 0.077).toBeLessThan(pitch / 2)

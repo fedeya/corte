@@ -2,6 +2,7 @@ import * as Cause from "effect/Cause"
 import * as Result from "effect/Result"
 import * as Schema from "effect/Schema"
 import * as V from "@corte/runtime/Vector"
+import { SurfacePoint } from "@corte/core/Space"
 
 const Point = Schema.Struct({ x: Schema.Finite, y: Schema.Finite })
 type Point = typeof Point.Type
@@ -39,7 +40,8 @@ export type ReachOptions = typeof ReachOptions.Type
 /**
  * A two-link pose, in the input points' space. `rotations` gives the absolute clockwise heading of
  * each link from +x, in degrees, in root-to-tip order. Place artwork at the start of each link, with
- * its pivot there. `reached` reports contact with the requested target.
+ * its pivot there. `reached` reports contact with the requested target, and `miss` how far `end`
+ * is from it, `0` when reached.
  *
  * @category models
  */
@@ -48,6 +50,7 @@ export interface Pose {
   readonly end: Point
   readonly rotations: readonly [first: number, second: number]
   readonly reached: boolean
+  readonly miss: number
 }
 
 const decode = Schema.decodeUnknownResult(ReachOptions)
@@ -147,6 +150,7 @@ export const reach = (options: ReachOptions): Pose => {
       degrees(remaining * forwardX + across * forwardY, remaining * forwardY - across * forwardX),
     ],
     reached,
+    miss: reached ? 0 : Math.hypot(end.x - target.x, end.y - target.y),
   }
 }
 
@@ -155,66 +159,77 @@ export const reach = (options: ReachOptions): Pose => {
 // solver finds the least curl that puts the tip at the target's distance, then turns the chain
 // round its root to face it.
 
-const Vec3 = Schema.Tuple([Schema.Finite, Schema.Finite, Schema.Finite])
+const Vec3 = SurfacePoint.fields.point
 type Vec3 = typeof Vec3.Type
-const direction = (what: string, example: string) =>
-  Vec3.check(Schema.makeFilter((v) => Math.hypot(...v) > 0 || `${what} has no length: give a direction, as ${example}`))
+const lengthOf = (v: Vec3) => Math.hypot(v[0], v[1], v[2])
 const Turn = Schema.Finite.check(Schema.isBetween({ minimum: -180, maximum: 180 }))
 
 /**
- * A point a chain's tip holds to on a surface, from `Space.surfacePoint`: the `point` on the
- * surface, the `normal` the surface faces there, and the tip's `clearance`, how far it stays off
- * the surface along the normal. A fingertip's pad of radius 0.08 rests on a key with a clearance
- * of 0.08; a larger clearance hovers, a negative one presses in. Leave it out for 0. The normal's
- * length doesn't count, only its direction.
+ * A point on a surface a chain's tip holds to: a `Space.SurfacePoint`, its `point` and the
+ * `normal` the surface faces there, with the tip's `clearance`, how far the tip stays off the
+ * surface along the normal. A fingertip with a pad 0.08 across rests on a key with a clearance of
+ * 0.08; a larger clearance hovers over it, a negative one presses into it. Leave it out for 0.
+ * Give all three in the coordinates the chain is solved in: `Space.surfacePoint` with `in` gives
+ * the surface of a moving part in those of the part the chain hangs from.
  *
  * @category models
  */
-export const Contact = Schema.Struct({
-  point: Vec3,
-  normal: direction("A contact's normal", "[0, 1, 0] for a surface that faces up"),
-  clearance: Schema.optionalKey(Schema.Finite),
-})
+export const Contact = Schema.Struct({ ...SurfacePoint.fields, clearance: Schema.optionalKey(Schema.Finite) }).check(
+  Schema.makeFilter(
+    ({ normal }) =>
+      lengthOf(normal) > 0 ||
+      "A contact's normal has no length: give the way the surface faces, as [0, 1, 0] for one that faces up",
+  ),
+)
 
 /**
- * A point a chain's tip holds to on a surface, as {@link Contact} validates it.
+ * A point on a surface a chain's tip holds to, as {@link Contact} validates it.
  *
  * @category models
  */
 export type Contact = typeof Contact.Type
 
-const JointAngle = Schema.Struct({ min: Turn, max: Turn }).check(
+/**
+ * A joint between two links: how far it can bend, `min` and `max` in degrees from `-180` to `180`,
+ * `0` straight and positive toward the way the chain bends, and its `share` of the chain's bend.
+ * The limits default to the whole range. A negative angle bends it the other way, as a finger's
+ * last joint gives a little. The share, `1` by default, is against the other joints' shares: a
+ * finger's last joint bends about two thirds as far as the one before it, a share of `0.67`. A joint
+ * with no share stays at the bend nearest straight its limits allow.
+ *
+ * @category models
+ */
+export const Joint = Schema.Struct({
+  min: Schema.optionalKey(Turn),
+  max: Schema.optionalKey(Turn),
+  share: Schema.optionalKey(Schema.Finite.check(Schema.isGreaterThanOrEqualTo(0))),
+}).check(
   Schema.makeFilter(
-    ({ min, max }) =>
+    ({ min = -180, max = 180 }) =>
       min <= max ||
-      `jointAngle.min (${min}) is above jointAngle.max (${max}): give the least bend first, as { min: 0, max: 100 }`,
+      `A joint's min (${min}) is above its max (${max}): give the least bend first, as { min: 0, max: 100 }`,
   ),
 )
-const Link = Schema.Struct({
-  length: Length,
-  jointAngle: Schema.optionalKey(JointAngle),
-  share: Schema.optionalKey(Schema.Finite.check(Schema.isGreaterThanOrEqualTo(0))),
-})
-const FirstLink = Schema.Struct({
-  length: Length,
-  jointAngle: Schema.optionalKey(Schema.Never),
-  share: Schema.optionalKey(Schema.Never),
-})
+
+/**
+ * A joint between two links, as {@link Joint} validates it.
+ *
+ * @category models
+ */
+export type Joint = typeof Joint.Type
 
 /**
  * Inputs to {@link reach3D}, also a schema for decoding a chain and its target from data. All
- * points and directions share one space, the world's or a group's, and the pose comes back in it.
+ * points and directions share one space, the coordinates of the part the chain hangs from, a
+ * hand's for a finger, or the world's, and the pose comes back in it, so a chain solved in a hand's
+ * coordinates is drawn inside the hand's group.
  *
  * - `root` is where the first link starts: a knuckle, a hip, a gripper's wrist.
- * - `links` go from the root to the tip, each with its `length`. Every link after the first meets
- *   the one before it at a joint: its `jointAngle` limits how far that joint bends, in degrees, `0`
- *   straight and `180` folded back, `-180` to `180` with the limits left out; a negative angle bends
- *   it the other way, as a finger's last joint gives a little. Its `share` is how much of the
- *   chain's bend it takes, against the other joints' shares, `1` each by default: a finger's last
- *   joint bends about two thirds as far as the middle one, a share of `0.67`. A joint with no share
- *   stays at the bend nearest straight its limits allow.
- * - `bend` is the way the joints point, a direction: a knee bends forward, a knuckle up. Only the
- *   part of it across the line from the root to the target counts.
+ * - `lengths` go from the root to the tip, one for each link.
+ * - `joints` are the joints between the links, one fewer than the links, root to tip, each a
+ *   {@link Joint}. Leave them out for joints that bend all the way and share the bend equally.
+ * - `bend` is the way the joints point, a direction: a knee bends forward, a knuckle up and back.
+ *   Only the part of it across the line from the root to the target counts.
  * - `target` is a point, or a {@link Contact} on a surface, which puts the tip its `clearance` off
  *   the surface along its normal and reports how far the tip is from that, along the surface and
  *   off it.
@@ -223,24 +238,49 @@ const FirstLink = Schema.Struct({
  */
 export const Reach3DOptions = Schema.Struct({
   root: Vec3,
-  links: Schema.TupleWithRest(Schema.Tuple([FirstLink]), [Link]),
-  bend: direction("`bend`", "[0, 1, 0] for joints that point up"),
+  lengths: Schema.NonEmptyArray(Length),
+  joints: Schema.optionalKey(Schema.Array(Joint)),
+  bend: Vec3.check(
+    Schema.makeFilter(
+      (v) =>
+        lengthOf(v) > 0 || "`bend` has no length: give the way the joints point, as [0, 1, 0] for joints that point up",
+    ),
+  ),
   target: Schema.Union([Vec3, Contact]),
-})
+}).check(
+  Schema.makeFilter(
+    ({ lengths, joints }) =>
+      joints === undefined ||
+      joints.length === lengths.length - 1 ||
+      `${lengths.length} links meet at ${lengths.length - 1} joints, but ${joints.length} are given: give one for each place two links meet, root to tip`,
+  ),
+)
 
 /**
- * The chain and target that {@link Reach3DOptions} validates for {@link reach3D}.
+ * The chain and target that {@link Reach3DOptions} validates for {@link reach3D}, with as many
+ * `joints` as the links leave room for when `lengths` is written out.
  *
  * @category models
  */
-export type Reach3DOptions = typeof Reach3DOptions.Type
+export type Reach3DOptions<Lengths extends ReadonlyArray<number> = ReadonlyArray<number>> = Omit<
+  typeof Reach3DOptions.Type,
+  "lengths" | "joints"
+> & { readonly lengths: Lengths; readonly joints?: JointsBetween<Lengths> }
+
+/** One joint for each place two links meet: one fewer than the lengths, when they're written out. */
+type JointsBetween<Lengths extends ReadonlyArray<number>> = Lengths extends readonly [
+  number,
+  ...infer Rest extends ReadonlyArray<number>,
+]
+  ? { readonly [K in keyof Rest]: Joint }
+  : ReadonlyArray<Joint>
 
 /**
- * Where a link lies, as a placement for the parts drawn on it: `position` at its start, its own
- * +y along the link to its end, `length` away, and its +z the way its joints point, the side a
- * nail or a kneecap is on. `rotation` turns it as a `Space.Placement`'s does, so
- * `h.group.placement(link)` carries the parts drawn on a link in its own axes, from the space the
- * chain was solved in.
+ * Where a link lies, as a placement for the parts drawn on it, in the coordinates the chain was
+ * solved in: `position` at its start, its own +y along the link to its end, `length` away, and its
+ * +z the way its joint points, the side a nail or a kneecap is on. `rotation` turns it as a
+ * `Space.Placement`'s does, so `h.group.placement(link)` inside the group the chain was solved in
+ * carries the parts drawn on a link in the link's own axes.
  *
  * @category models
  */
@@ -252,13 +292,24 @@ export interface Link3D {
 
 /**
  * How a joint between two links is bent: its `angle` in degrees, `0` straight, and the stop it
- * rests on, `"min"` or `"max"`, when its `jointAngle` holds it there.
+ * rests on, `"min"` or `"max"`, when its limits hold it there.
  *
  * @category models
  */
-export interface Joint3D {
+export interface Bent {
   readonly angle: number
   readonly stop?: "min" | "max"
+}
+
+/**
+ * How far a tip is from its contact: `gap` along the surface's normal, more than its clearance
+ * where positive and less, into the surface, where negative, and `slip` across the surface.
+ *
+ * @category models
+ */
+export interface ContactMiss {
+  readonly gap: number
+  readonly slip: number
 }
 
 /**
@@ -271,25 +322,23 @@ export interface Joint3D {
  * - `reached` says the tip is on the target. When it isn't, the chain is the pose of its links
  *   nearest the target, straight toward a target too far or curled as tight as its limits let it
  *   toward one too near, and `miss` is how far the tip is from the target. No link stretches.
- * - `contact`, with a contact for a target, splits that distance: `gap` is how far the tip is off
- *   its target along the surface's normal, more than its clearance where positive and less, into
- *   the surface, where negative; `slip` is how far it is from it across the surface.
+ * - `contact`, with a contact for a target, splits that distance into a gap and a slip.
  *
  * @category models
  */
 export interface Pose3D {
   readonly points: readonly [Vec3, ...Array<Vec3>]
   readonly links: ReadonlyArray<Link3D>
-  readonly joints: ReadonlyArray<Joint3D>
+  readonly joints: ReadonlyArray<Bent>
   readonly reached: boolean
   readonly miss: number
-  readonly contact?: { readonly gap: number; readonly slip: number }
+  readonly contact?: ContactMiss
 }
 
 const decode3D = Schema.decodeUnknownResult(Reach3DOptions)
 const add = (a: Vec3, b: Vec3, scale = 1): Vec3 => [a[0] + b[0] * scale, a[1] + b[1] * scale, a[2] + b[2] * scale]
 const scaled = (a: Vec3, scale: number): Vec3 => [a[0] * scale, a[1] * scale, a[2] * scale]
-// A direction square to `axis`, one long, from whichever world axis lies least along it.
+// A direction square to `axis`, one long, from whichever axis lies least along it.
 const across = (axis: Vec3): Vec3 => {
   const [x, y, z] = [Math.abs(axis[0]), Math.abs(axis[1]), Math.abs(axis[2])]
   const pick: Vec3 = x <= y && x <= z ? [1, 0, 0] : y <= z ? [0, 1, 0] : [0, 0, 1]
@@ -302,56 +351,62 @@ const across = (axis: Vec3): Vec3 => {
  * plane through the root, the target and `bend`, and the chain curls the least that puts the tip at
  * the target's distance: a target that comes nearer curls it further, one that moves round the
  * root turns it there. The same arguments give the same pose whether a frame is drawn on its own,
- * out of order or in between two others. A `bend` along the line from the root to the target says
- * no plane, and the chain bends square to it, toward a world axis.
- * Throws `IllegalArgumentError` for invalid input or a pose outside finite coordinates.
+ * out of order or in between two others. Near full stretch a little more reach straightens the
+ * joints a lot, as any chain does, so leave a chain some bend where it holds a contact. A `bend`
+ * along the line from the root to the target says no plane, and the chain bends square to it,
+ * toward an axis.
+ *
+ * With a contact for a target, `contact` is always there. Throws `IllegalArgumentError` for
+ * invalid input, saying what to write, or a pose outside finite coordinates.
  *
  * ```ts
  * import { Kinematics, Space } from "corte-video"
  *
- * // A fingertip with a pad 0.08 across holding to the top of a key: its knuckle, three
- * // links, joints that point up and a last joint that bends two thirds as far as the middle one.
- * const top = Space.surfacePoint([{ position: [0, 0.1, 0], rotation: [3, 0, 0] }])({
- *   point: [0, 0.05, 0.4],
- *   normal: [0, 1, 0],
- * })
+ * // A fingertip with a pad 0.08 across holding to the top of a key on a tilted keyboard. The
+ * // finger is solved in the hand's coordinates, to draw it inside the hand's group.
+ * const keyboard: Space.Placement = { rotation: [6, 0, 0] }
+ * const key: Space.Placement = { position: [0, 0.1, -0.7], hinge: { axis: [1, 0, 0], angle: 2, min: 0, max: 4 } }
+ * const hand: Space.Placement = { position: [0, 0.55, 1.05], rotation: [-12, 0, 0] }
+ * const top = Space.surfacePoint([keyboard, key], { in: [hand] })({ point: [0, 0, 0.95], normal: [0, 1, 0] })
+ *
  * export const finger = Kinematics.reach3D({
- *   root: [0, 0.45, 0.85],
- *   links: [{ length: 0.24 }, { length: 0.15, jointAngle: { min: 0, max: 105 } }, {
- *     length: 0.11,
- *     jointAngle: { min: -10, max: 80 },
- *     share: 0.67,
- *   }],
- *   bend: [0, 1, 0.4],
+ *   root: [0, 0, -0.5],
+ *   lengths: [0.25, 0.16, 0.12],
+ *   joints: [{ min: 0, max: 105 }, { min: -8, max: 85, share: 0.67 }],
+ *   bend: [0, 1, 0.45],
  *   target: { ...top, clearance: 0.04 },
  * })
- * // finger.points, for a tube; finger.contact.gap and finger.contact.slip, to check it holds.
+ * export const held = finger.reached && Math.abs(finger.contact.gap) < 1e-6 && finger.contact.slip < 1e-6
  * ```
  *
  * @category solvers
  */
-export const reach3D = (options: Reach3DOptions): Pose3D => {
+export function reach3D<const Lengths extends ReadonlyArray<number>>(
+  options: Reach3DOptions<Lengths> & { readonly target: Contact },
+): Pose3D & { readonly contact: ContactMiss }
+export function reach3D<const Lengths extends ReadonlyArray<number>>(options: Reach3DOptions<Lengths>): Pose3D
+export function reach3D(options: Reach3DOptions): Pose3D {
   const decoded = decode3D(options)
   if (Result.isFailure(decoded)) {
     throw new Cause.IllegalArgumentError(`Kinematics.reach3D: ${decoded.failure.message}`)
   }
-  const { root, links, bend, target } = decoded.success
+  const { root, lengths, joints: limits = [], bend, target } = decoded.success
   const normal = "point" in target ? V.unit(target.normal) : undefined
   const goal = "point" in target ? add(target.point, V.unit(target.normal), target.clearance ?? 0) : target
   const toward = V.subtract(goal, root)
-  const distance = Math.hypot(...toward)
+  const distance = lengthOf(toward)
   if (!Number.isFinite(distance)) {
-    throw new Cause.IllegalArgumentError(
-      "Kinematics.reach3D: root and target are too far apart for finite coordinates",
-    )
+    throw new Cause.IllegalArgumentError("Kinematics.reach3D: root and target are too far apart for finite coordinates")
   }
 
   // Each joint's bend as the chain curls by `s`: its share of it, held between its limits.
-  const joints = links.slice(1).map((link) => ({
-    share: link.share ?? 1,
-    min: link.jointAngle?.min ?? -180,
-    max: link.jointAngle?.max ?? 180,
-  }))
+  const joints = lengths
+    .slice(1)
+    .map((_, index) => ({
+      share: limits[index]?.share ?? 1,
+      min: limits[index]?.min ?? -180,
+      max: limits[index]?.max ?? 180,
+    }))
   const bends = (s: number) => joints.map(({ share, min, max }) => Math.min(max, Math.max(min, share * s)))
   // The chain laid in its plane from the origin along +x, each joint turning it clockwise, so
   // the joints stand out on the +y side of the line from its root to its tip.
@@ -359,10 +414,10 @@ export const reach3D = (options: Reach3DOptions): Pose3D => {
     const points: Array<readonly [number, number]> = [[0, 0]]
     const headings: Array<number> = []
     let [x, y, heading] = [0, 0, 0]
-    links.forEach((link, index) => {
+    lengths.forEach((length, index) => {
       if (index > 0) heading -= ((angles[index - 1] ?? 0) * Math.PI) / 180
-      x += link.length * Math.cos(heading)
-      y += link.length * Math.sin(heading)
+      x += length * Math.cos(heading)
+      y += length * Math.sin(heading)
       points.push([x, y])
       headings.push(heading)
     })
@@ -375,7 +430,7 @@ export const reach3D = (options: Reach3DOptions): Pose3D => {
   const lowest = Math.min(0, ...curling.map(({ min, share }) => min / share))
   const highest = Math.max(0, ...curling.map(({ max, share }) => max / share))
   const start = Math.min(highest, Math.max(lowest, 0))
-  const total = links.reduce((sum, link) => sum + link.length, 0)
+  const total = lengths.reduce((sum, length) => sum + length, 0)
   const samples = 128
   // Look for the target's distance curling toward `bend` first, then the other way, and keep the
   // least curl that reaches it; with none, the curl whose tip comes nearest.
@@ -388,7 +443,7 @@ export const reach3D = (options: Reach3DOptions): Pose3D => {
       if (rb === 0) return b
       if (Math.sign(ra) !== Math.sign(rb)) {
         let [lo, hi, rlo] = [a, b, ra]
-        for (let i = 0; i < 200 && lo !== hi; i++) {
+        for (let i = 0; i < 200; i++) {
           const mid = (lo + hi) / 2
           if (mid === lo || mid === hi) break
           const rm = reachAt(mid) - distance
@@ -404,12 +459,9 @@ export const reach3D = (options: Reach3DOptions): Pose3D => {
   }
   const nearest = () => {
     let [best, error] = [start, Math.abs(reachAt(start) - distance)]
-    for (const [from, to] of [
-      [start, highest],
-      [start, lowest],
-    ] as const) {
+    for (const to of [highest, lowest]) {
       for (let step = 1; step <= samples; step++) {
-        const s = from + ((to - from) * step) / samples
+        const s = start + ((to - start) * step) / samples
         const e = Math.abs(reachAt(s) - distance)
         if (e < error) [best, error] = [s, e]
       }
@@ -423,7 +475,7 @@ export const reach3D = (options: Reach3DOptions): Pose3D => {
   // The plane: `forward` from the root to the target, `side` the part of `bend` across it.
   const forward = distance > 0 ? V.unit(toward) : across(V.unit(bend))
   const leaning = add(bend, forward, -V.dot(bend, forward))
-  const side = Math.hypot(...leaning) > 1e-9 * Math.hypot(...bend) ? V.unit(leaning) : across(forward)
+  const side = lengthOf(leaning) > 1e-9 * lengthOf(bend) ? V.unit(leaning) : across(forward)
   // Turn the laid chain round its root so its tip lies along `forward` and its joints toward `side`:
   // the laid +x goes to `along` and +y to `up`.
   const [tx, ty] = flat.points.at(-1) ?? [0, 0]
@@ -434,26 +486,26 @@ export const reach3D = (options: Reach3DOptions): Pose3D => {
   if (!points.every((point) => point.every(Number.isFinite))) {
     throw new Cause.IllegalArgumentError("Kinematics.reach3D: the pose lies outside finite coordinates")
   }
-  const placed = links.map((link, index): Link3D => {
+  const links = lengths.map((length, index): Link3D => {
     const heading = flat.headings[index] ?? 0
     const [c, s] = [Math.cos(heading), Math.sin(heading)]
     const y = V.unit(add(scaled(along, c), up, s))
     const z = V.unit(add(scaled(up, c), along, -s))
-    return { position: points[index] ?? root, rotation: V.turnsOf([V.cross(y, z), y, z]), length: link.length }
+    return { position: points[index] ?? root, rotation: V.turnsOf([V.cross(y, z), y, z]), length }
   })
   const off = V.subtract(points.at(-1) ?? root, goal)
   const gap = normal === undefined ? 0 : V.dot(off, normal)
   return {
     points: [root, ...points.slice(1)],
-    links: placed,
-    joints: angles.map((angle, index): Joint3D => {
-      const limits = joints[index]
-      if (limits !== undefined && angle === limits.max) return { angle, stop: "max" }
-      if (limits !== undefined && angle === limits.min) return { angle, stop: "min" }
+    links,
+    joints: angles.map((angle, index): Bent => {
+      const limit = joints[index]
+      if (limit !== undefined && angle === limit.max) return { angle, stop: "max" }
+      if (limit !== undefined && angle === limit.min) return { angle, stop: "min" }
       return { angle }
     }),
     reached: Math.abs(flat.reach - distance) <= 1e-9 * Math.max(total, distance),
-    miss: Math.hypot(...off),
-    ...(normal !== undefined && { contact: { gap, slip: Math.hypot(...add(off, normal, -gap)) } }),
+    miss: lengthOf(off),
+    ...(normal !== undefined && { contact: { gap, slip: lengthOf(add(off, normal, -gap)) } }),
   }
 }

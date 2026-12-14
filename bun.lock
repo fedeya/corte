@@ -202,6 +202,7 @@
       "dependencies": {
         "@corte/core": "workspace:*",
         "@corte/geometry": "workspace:*",
+        "@corte/rigging": "workspace:*",
         "@corte/space": "workspace:*",
         "effect": "4.2.0",
       },
@@ -242,6 +243,7 @@
       "name": "@corte/rigging",
       "version": "0.0.0",
       "dependencies": {
+        "@corte/core": "workspace:*",
         "@corte/geometry": "workspace:*",
         "@corte/runtime": "workspace:*",
         "@openbone/core": "0.4.20",

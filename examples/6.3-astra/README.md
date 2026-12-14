@@ -63,6 +63,18 @@ The coupe's panels and the palm are lofts: [`Space.loft`](../../apps/docs/src/co
 bun run corte render examples/6.3-astra/Loft.ts --output out/Loft.mp4
 ```
 
+## Holding a fingertip on a key
+
+In the piano shots, [`Fingering`](Fingering.ts) works out each key's tilted plane and offsets the fingertip by hand. [`Contact.ts`](Contact.ts) does it with what corte gives: [`Space.surfacePoint`](../../apps/docs/src/content/pixels-and-3d.md#holding-a-tip-on-a-moving-part) takes the key's top from the placements that draw the key, `Gesture.touch` lands the fingertip, holds it while the key goes down and comes back, then lifts it to the next note, and `Kinematics.reach3D` bends the finger to keep it there, in the hand's coordinates. The keyboard tilts and drifts, the wrist leads to the next notes while both fingertips are still down, and they let go at different times. Beside it, a foot steps onto a platform that slides and tilts. The gap and slip of each contact, in thousandths, are printed under the picture.
+
+![Two fingertips held on pressed keys of a tilted keyboard, and a leg stepping onto a sliding platform](docs/contact.jpg)
+
+```sh
+bun run corte render examples/6.3-astra/Contact.ts --output out/Contact.mp4
+```
+
+Try a revision: move the keys' hinge with `pivot` in `asBuilt`, from `-0.73` to `-0.9`. The index can no longer reach its key, and its line reads `missed by` with how far, instead of stretching.
+
 ## What the camera adds
 
 Look at the **reflection of the front wheel**. On the left it reads like a mirror. On the right the reflection breaks up, but the tire keeps its outline.

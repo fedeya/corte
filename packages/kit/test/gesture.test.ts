@@ -1,67 +1,118 @@
 import { describe, expect, it } from "@effect/vitest"
 import { Duration } from "effect"
-import { Moment, Video } from "corte-video"
+import { Moment, type Space, Video } from "corte-video"
 import { Gesture } from "corte-video/kit"
 
-const at = (age: number, fps = 60) => Video.makeNow({ age, length: "4 seconds", fps })
+const at = (age: number, fps = 60) => Video.makeNow({ age, length: "6 seconds", fps })
 const s = Duration.seconds
-// A key pressed at 1 second and let go at 2, with the cue sheet's lengths at 60 frames a second.
+// A key whose top drops 0.1 as it gives, and another one 1 to its right that doesn't move.
+const key = (pressure: number): Space.SurfacePoint => ({ point: [0, -0.1 * pressure, 0], normal: [0, 1, 0] })
+const next: Space.SurfacePoint = { point: [1, 0, 0], normal: [0, 1, 0] }
+// Pressed at 1 second and let go at 2, then the next one from 3 to 4, with the cue sheet's
+// lengths at 60 frames a second.
 const sheet = {
-  down: s(1),
-  up: s(2),
+  clearance: 0.08,
   hover: 0.1,
   approach: "5 frames",
   travel: "2 frames",
   return: "4 frames",
   lift: "6 frames",
+  holds: [
+    { on: key, down: s(1), up: s(2) },
+    { on: next, down: s(3), up: s(4) },
+  ],
 } as const
-const press = (age: number, fps = 60) => Gesture.press({ time: at(age, fps), ...sheet })
+const touch = (age: number, fps = 60) => Gesture.touch({ time: at(age, fps), ...sheet })
+const height = (age: number) => touch(age).target.clearance - sheet.clearance
 
-describe("a press", () => {
+describe("a touch", () => {
   it("lands before the key gives, stays on it while it comes back, and lifts after", () => {
-    expect(press(0.5)).toEqual({ clearance: 0.1, pressure: 0, touching: false })
-    expect(press(1 - 5 / 60 + 1e-9).clearance).toBeCloseTo(0.1, 6)
-    // On the key as it starts down, the key all the way down two frames later.
-    expect(press(1)).toEqual({ clearance: 0, pressure: 0, touching: true })
-    expect(press(1 + 2 / 60).pressure).toBe(1)
-    expect(press(1.5)).toEqual({ clearance: 0, pressure: 1, touching: true })
+    expect(touch(0.5)).toEqual({
+      target: { point: [0, 0, 0], normal: [0, 1, 0], clearance: 0.18 },
+      pressures: [0, 0],
+      touching: false,
+    })
+    // On the key as it starts down, and the key all the way down two frames later, the tip with it.
+    expect(touch(1)).toEqual({
+      target: { point: [0, 0, 0], normal: [0, 1, 0], clearance: 0.08 },
+      pressures: [0, 0],
+      touching: true,
+    })
+    expect(touch(1 + 2 / 60).pressures).toEqual([1, 0])
+    expect(touch(1.5).target).toEqual({ point: [0, -0.1, 0], normal: [0, 1, 0], clearance: 0.08 })
     // The key is back four frames after it's let go, with the tip still on it: contact isn't pressure.
-    expect(press(2 + 4 / 60)).toEqual({ clearance: 0, pressure: 0, touching: true })
-    expect(press(2 + 7 / 60)).toMatchObject({ pressure: 0, touching: false })
-    expect(press(2 + 7 / 60).clearance).toBeGreaterThan(0)
-    expect(press(2 + 10 / 60)).toEqual({ clearance: 0.1, pressure: 0, touching: false })
+    expect(touch(2 + 4 / 60)).toMatchObject({ pressures: [0, 0], touching: true })
+    expect(height(2 + 4 / 60)).toBe(0)
+    expect(touch(2 + 5 / 60).touching).toBe(false)
+    expect(height(2 + 5 / 60)).toBeGreaterThan(0)
   })
 
-  it("moves smoothly and gives the same press for a frame drawn alone, out of order or in between", () => {
-    const ages = Array.from({ length: 300 }, (_, index) => 0.8 + index / 200)
-    const inOrder = ages.map((age) => press(age))
-    const shuffled = [...ages.keys()].sort((a, b) => Math.sin(a * 12.9898) - Math.sin(b * 12.9898))
-    for (const index of shuffled) expect(press(ages[index] ?? 0)).toEqual(inOrder[index])
-    for (let index = 1; index < inOrder.length; index++) {
-      expect(Math.abs((inOrder[index]?.clearance ?? 0) - (inOrder[index - 1]?.clearance ?? 0))).toBeLessThan(0.02)
-      expect(Math.abs((inOrder[index]?.pressure ?? 0) - (inOrder[index - 1]?.pressure ?? 0))).toBeLessThan(0.4)
+  it("rises, crosses to the next surface at the top, and comes down on it in time", () => {
+    // Up for six frames, across, and down for five frames before 3 seconds: no slide while low.
+    for (const age of [2.08, 2.1, 2.16]) expect(touch(age).target.point[0]).toBe(0)
+    expect(height(2 + 10 / 60)).toBeCloseTo(0.1, 12)
+    // Halfway across halfway between the top of the rise and the start of the descent.
+    const middle = (2 + 4 / 60 + 6 / 60 + 3 - 5 / 60) / 2
+    expect(touch(middle).target.point[0]).toBeCloseTo(0.5, 9)
+    expect(height(middle)).toBeCloseTo(0.1, 12)
+    for (const age of [3 - 5 / 60, 2.95, 2.99]) expect(touch(age).target.point[0]).toBe(1)
+    expect(touch(3)).toMatchObject({ target: { point: [1, 0, 0], clearance: 0.08 }, touching: true })
+    expect(touch(4.5).target).toEqual({ point: [1, 0, 0], normal: [0, 1, 0], clearance: 0.18 })
+  })
+
+  it("crosses as it rises when two holds come too close for a rise and a descent", () => {
+    const quick = (age: number) =>
+      Gesture.touch({
+        ...sheet,
+        time: at(age),
+        holds: [
+          { on: key, down: s(1), up: s(2) },
+          { on: next, down: s(2 + 4 / 60 + 0.1), up: s(3) },
+        ],
+      }).target
+    let previous = quick(2 + 4 / 60)
+    expect(previous.point[0]).toBe(0)
+    for (let step = 1; step <= 6; step++) {
+      const now = quick(2 + 4 / 60 + step / 60)
+      expect(now.point[0]).toBeGreaterThanOrEqual(previous.point[0])
+      previous = now
     }
-    // Between two frames at 24 a second, a press is between what the frames show.
-    const [before, between, after] = [press(1 - 2 / 60, 24), press(1 - 1.5 / 60, 24), press(1 - 1 / 60, 24)]
-    expect(between.clearance).toBeLessThanOrEqual(before.clearance)
-    expect(between.clearance).toBeGreaterThanOrEqual(after.clearance)
+    expect(previous).toEqual({ point: [1, 0, 0], normal: [0, 1, 0], clearance: 0.08 })
   })
 
-  it("takes the film's marks and lengths in seconds or frames", () => {
+  it("moves smoothly and gives the same touch for a frame drawn alone, out of order or in between", () => {
+    const ages = Array.from({ length: 900 }, (_, index) => 0.5 + index / 200)
+    const inOrder = ages.map((age) => touch(age))
+    const shuffled = [...ages.keys()].sort((a, b) => Math.sin(a * 12.9898) - Math.sin(b * 12.9898))
+    for (const index of shuffled) expect(touch(ages[index] ?? 0)).toEqual(inOrder[index])
+    for (let index = 1; index < inOrder.length; index++) {
+      const [a, b] = [inOrder[index - 1], inOrder[index]]
+      if (a === undefined || b === undefined) continue
+      expect(Math.abs(b.target.clearance - a.target.clearance)).toBeLessThan(0.02)
+      expect(Math.abs(b.target.point[0] - a.target.point[0])).toBeLessThan(0.02)
+    }
+    // Between two frames at 24 a second, a touch is between what the frames show.
+    const [before, between, after] = [touch(1 - 2 / 60, 24), touch(1 - 1.5 / 60, 24), touch(1 - 1 / 60, 24)]
+    expect(between.target.clearance).toBeLessThanOrEqual(before.target.clearance)
+    expect(between.target.clearance).toBeGreaterThanOrEqual(after.target.clearance)
+  })
+
+  it("takes the film's marks, holds that last, and refuses holds out of order", () => {
     const down = Moment.makeUnsafe("1 second")
     const up = Moment.makeUnsafe("2 seconds")
-    expect(Gesture.press({ time: at(1.5), down, up, hover: 0.1 })).toEqual(press(1.5))
-    const sudden = Gesture.press({ time: at(1), down, up, hover: 0.1, approach: "0 seconds", travel: "0 seconds" })
-    expect(sudden).toEqual({ clearance: 0, pressure: 1, touching: true })
-  })
-})
-
-describe("a step", () => {
-  it("leaves one foothold, arcs over and plants on the next", () => {
-    const step = (age: number) => Gesture.step({ time: at(age), lift: s(1), plant: s(2), height: 0.3 })
-    expect(step(0.5)).toEqual({ travel: 0, clearance: 0, planted: true })
-    expect(step(1.5)).toEqual({ travel: 0.5, clearance: 0.3, planted: false })
-    expect(step(1.25).travel).toBeLessThan(0.25)
-    expect(step(2.5)).toEqual({ travel: 1, clearance: 0, planted: true })
+    expect(Gesture.touch({ ...sheet, time: at(1.5), holds: [{ on: key, down, up }, sheet.holds[1]] })).toEqual(
+      touch(1.5),
+    )
+    const planted = Gesture.touch({ ...sheet, time: at(50), holds: [{ on: next, down: s(1) }] })
+    expect(planted).toMatchObject({ target: { clearance: 0.08 }, pressures: [1], touching: true })
+    expect(() =>
+      Gesture.touch({ ...sheet, time: at(1), holds: [sheet.holds[0], { on: next, down: s(1.5), up: s(3) }] }),
+    ).toThrow("Gesture.touch: hold 2 goes down 0.500 seconds before hold 1 comes up: a tip holds one surface at a time")
+    expect(() => Gesture.touch({ ...sheet, time: at(1), holds: [{ on: next, down: s(1) }, sheet.holds[1]] })).toThrow(
+      "hold 1 has no up, so it lasts and hold 2 can't follow it: give it an up",
+    )
+    expect(() => Gesture.touch({ ...sheet, time: at(1), holds: [{ on: next, down: s(2), up: s(1) }] })).toThrow(
+      "Gesture.touch: hold 1 comes up 1.000 seconds before it goes down: give its down first",
+    )
   })
 })

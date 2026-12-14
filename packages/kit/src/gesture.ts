@@ -1,9 +1,12 @@
+import * as Cause from "effect/Cause"
 import * as Easing from "@corte/core/Easing"
 import type * as Moment from "@corte/core/Moment"
+import type { SurfacePoint, Vec3 } from "@corte/core/Space"
 import * as Video from "@corte/core/Video"
+import type * as Kinematics from "@corte/rigging/Kinematics"
 
-// Each gesture reads the view's clock against the film's marks and says, for this frame, how far
-// a tip stands off what it touches and how hard it pushes. Nothing carries between frames.
+// A gesture reads the view's clock against the film's marks and says, for this frame, where a tip
+// holds and how hard it pushes. Nothing carries between frames.
 
 // A length of the film in seconds at this clock, counted as a window counts it: "2 frames" is two
 // of this clock's frames.
@@ -16,160 +19,188 @@ const since = (time: Video.Now, edge: Video.Edge) => Video.window({ start: edge 
 // How far through a stretch `length` seconds long that began `age` seconds ago, eased in and out.
 const through = (age: number, length: number) =>
   length > 0 ? Easing.evaluate(Easing.easeInOut, Math.min(1, Math.max(0, age / length))) : age < 0 ? 0 : 1
+const mix = (a: Vec3, b: Vec3, share: number): Vec3 => [
+  a[0] + (b[0] - a[0]) * share,
+  a[1] + (b[1] - a[1]) * share,
+  a[2] + (b[2] - a[2]) * share,
+]
 
 /**
- * When a press lands, gives, comes back and lifts. `down` is when the surface starts to give, the
- * attack of a note; `up` is when it starts back, its release. Lengths are spans of the film in
- * words, such as `"0.1 seconds"` or `"2 frames"`. `hover` is how far off the surface the tip waits
- * before it lands and after it lifts, in the units of the world it touches.
+ * One surface a tip holds to, and when. `on` is the surface, as `Space.surfacePoint` gives it in the
+ * coordinates the chain is solved in, or, for a surface that gives under the tip, a function of how
+ * far it has given, from `0` to `1`: a key's top as the key goes down. `down` is when the tip is on
+ * it and it starts to give, a note's attack or a foot's plant; `up` is when it starts back, a
+ * release or a foot's lift, and a hold without one lasts. Each is a moment of the film or a span
+ * from the stretch's start.
  *
  * @category models
  */
-export interface PressOptions {
-  readonly time: Video.Now
+export interface Hold {
+  readonly on: SurfacePoint | ((pressure: number) => SurfacePoint)
   readonly down: Video.Edge
-  readonly up: Video.Edge
+  readonly up?: Video.Edge
+}
+
+/**
+ * A tip's holds, in the order it makes them, one after another. `clearance` is how far the tip's
+ * point stays off a surface it rests on, a fingertip pad's radius or a sole's thickness; `hover` is
+ * how much higher it waits before its first hold and after its last, and how high it rises between
+ * two. Both are in the units of the coordinates the surfaces are in. Lengths are spans of the film
+ * in words, such as `"0.1 seconds"` or `"2 frames"`.
+ *
+ * @category models
+ */
+export interface TouchOptions {
+  readonly time: Video.Now
+  readonly holds: readonly [Hold, ...ReadonlyArray<Hold>]
+  readonly clearance: number
   readonly hover: number
-  /** How long the tip takes to land, ending at `down`. Defaults to `"0.1 seconds"`. */
+  /** How long the tip takes to come down onto a surface, ending at its `down`. Defaults to `"0.08 seconds"`. */
   readonly approach?: Moment.PictureSpan
-  /** How long the surface takes to give all the way from `down`. Defaults to `"0.03 seconds"`. */
+  /** How long a surface takes to give all the way from `down`. Defaults to `"0.03 seconds"`. */
   readonly travel?: Moment.PictureSpan
-  /** How long it takes to come back from `up`, with the tip still on it. Defaults to `"0.06 seconds"`. */
+  /** How long a surface takes to come back from `up`, with the tip still on it. Defaults to `"0.07 seconds"`. */
   readonly return?: Moment.PictureSpan
-  /** How long the tip takes to lift off once the surface is back. Defaults to `"0.1 seconds"`. */
+  /** How long the tip takes to rise once the surface is back. Defaults to `"0.1 seconds"`. */
   readonly lift?: Moment.PictureSpan
 }
 
 /**
- * A press at this frame. `clearance` is how far off the surface the tip stands beyond resting on
- * it, from `hover` down to `0`: add it to the tip's own clearance, a pad's radius, for a contact.
- * `pressure` is how far the surface has given, from `0` to `1`: turn a key or close a jaw by it.
- * `touching` is whether the tip is on the surface, from when it lands until it starts to lift,
- * including while the surface comes back up under it.
+ * Where a tip is at this frame. `target` is the contact for `Kinematics.reach3D`: the surface the
+ * tip is on or over, with its clearance plus however high it has risen. `pressures` say how far
+ * each hold's surface has given, from `0` to `1`, in the order of the holds: turn a key or close a
+ * jaw by its own. `touching` is whether the tip rests on a surface, from when it lands until it
+ * starts to rise, while the surface comes back up under it too.
  *
  * @category models
  */
-export interface Press {
-  readonly clearance: number
-  readonly pressure: number
+export interface Touch {
+  readonly target: Kinematics.Contact & { readonly clearance: number }
+  readonly pressures: ReadonlyArray<number>
   readonly touching: boolean
 }
 
 /**
- * A press, as a fingertip plays a key or a jaw closes on a part: it lands on the surface, the
- * surface gives under it, comes back with it still there, and then it lifts. Contact and pressure
- * are apart, so the tip stays on a key until the key is back. Each part eases in and out, and the
- * same frame gives the same press whether drawn alone, out of order or between two frames.
+ * A tip's touches through a performance: a fingertip playing one key and then the next, a foot
+ * stepping from the floor onto a platform, a jaw closing on a part and letting it go. Before each
+ * hold the tip comes down onto its surface, which gives under it from `down` and comes back from
+ * `up` with the tip still on it; only then does the tip rise. Between two holds it rises to
+ * `hover`, crosses to the next surface over the top and comes down on it in time for its `down`,
+ * with no slide while it touches; when two holds are closer than a rise and a descent, it rises
+ * less and crosses as it goes. Contact and pressure are apart, so a key that is back still has the
+ * fingertip on it. Every part eases in and out, and the same frame gives the same touch whether
+ * drawn alone, out of order or between two others.
  *
- * Copy it to change its shape: a press that skids, one that lands hard, a grasp that squeezes.
+ * Copy it to change its shape: a press that skids, a step that drags its toe, a grip that squeezes.
+ * Throws `IllegalArgumentError` when a hold starts before the one before it is let go.
  *
  * ```ts
  * import { Kinematics, Space, type Moment, type Video } from "corte-video"
  * import { Gesture } from "corte-video/kit"
  *
- * // A key hinged at its back that a fingertip presses from `attack` to `release`.
- * export const playing = (time: Video.Now, attack: Moment.Moment, release: Moment.Moment) => {
- *   const press = Gesture.press({ time, down: attack, up: release, hover: 0.12 })
- *   const key: Space.Placement = {
- *     position: [0, 0.1, -0.7],
- *     anchor: [0, 0, -0.7],
- *     hinge: { axis: [-1, 0, 0], angle: 4 * press.pressure, min: 0, max: 4 },
- *   }
- *   const top = Space.surfacePoint([key])({ point: [0, 0.05, 0.55], normal: [0, 1, 0] })
- *   return Kinematics.reach3D({
- *     root: [0, 0.42, 0.95],
- *     links: [{ length: 0.24 }, { length: 0.15, jointAngle: { min: 0, max: 105 } }, { length: 0.11 }],
- *     bend: [0, 1, 0.3],
- *     target: { ...top, clearance: 0.04 + press.clearance },
+ * // A fingertip plays one key and then the one beside it, on a keyboard under a hand.
+ * const pitch = 0.22
+ * const hand: Space.Placement = { position: [0.2, 0.55, 1.05], rotation: [-12, 0, 0] }
+ * const key = (note: number, pressure: number): Space.Placement => ({
+ *   position: [note * pitch, 0.1, -0.7],
+ *   hinge: { axis: [1, 0, 0], angle: 3.6 * pressure, min: 0, max: 3.6 },
+ * })
+ * const top = (note: number) => (pressure: number) =>
+ *   Space.surfacePoint([key(note, pressure)], { in: [hand] })({ point: [0, 0, 0.95], normal: [0, 1, 0] })
+ *
+ * export const index = (time: Video.Now, notes: ReadonlyArray<Moment.Range>) => {
+ *   const tip = Gesture.touch({
+ *     time,
+ *     clearance: 0.077,
+ *     hover: 0.09,
+ *     holds: [
+ *       { on: top(0), down: notes[0]?.start ?? "0.5 seconds", up: notes[0]?.end ?? "1 second" },
+ *       { on: top(1), down: notes[1]?.start ?? "1.5 seconds", up: notes[1]?.end ?? "2 seconds" },
+ *     ],
  *   })
+ *   const finger = Kinematics.reach3D({
+ *     root: [0, 0, -0.5],
+ *     lengths: [0.25, 0.16, 0.12],
+ *     joints: [{ min: 0, max: 105 }, { min: -8, max: 85, share: 0.67 }],
+ *     bend: [0, 1, 0.45],
+ *     target: tip.target,
+ *   })
+ *   return { finger, keys: tip.pressures.map((pressure, note) => key(note, pressure)) }
  * }
  * ```
  *
  * @category gestures
  */
-export const press = (options: PressOptions): Press => {
-  const { time, hover } = options
-  const approach = seconds(time, options.approach ?? "0.1 seconds")
+export const touch = (options: TouchOptions): Touch => {
+  const { time, holds, clearance, hover } = options
+  const approach = seconds(time, options.approach ?? "0.08 seconds")
   const travel = seconds(time, options.travel ?? "0.03 seconds")
-  const back = seconds(time, options.return ?? "0.06 seconds")
+  const back = seconds(time, options.return ?? "0.07 seconds")
   const lift = seconds(time, options.lift ?? "0.1 seconds")
-  const down = since(time, options.down)
-  const up = since(time, options.up)
-  const landed = through(down + approach, approach)
-  const lifted = through(up - back, lift)
-  return {
-    clearance: hover * (1 - landed * (1 - lifted)),
-    pressure: through(down, travel) * (1 - through(up, back)),
-    touching: down >= 0 && up - back <= 0,
+  // Seconds since each hold's down and up.
+  const marks = holds.map((hold) => ({
+    down: since(time, hold.down),
+    up: hold.up === undefined ? -Infinity : since(time, hold.up),
+  }))
+  marks.forEach(({ down, up }, index) => {
+    if (down < up) {
+      // Seconds since its up are more than since its down: it comes up first.
+      throw new Cause.IllegalArgumentError(
+        `Gesture.touch: hold ${index + 1} comes up ${(up - down).toFixed(3)} seconds before it goes down: give its down first`,
+      )
+    }
+    const next = marks[index + 1]
+    if (next !== undefined && up === -Infinity) {
+      throw new Cause.IllegalArgumentError(
+        `Gesture.touch: hold ${index + 1} has no up, so it lasts and hold ${index + 2} can't follow it: give it an up`,
+      )
+    }
+    if (next !== undefined && next.down > up) {
+      throw new Cause.IllegalArgumentError(
+        `Gesture.touch: hold ${index + 2} goes down ${(next.down - up).toFixed(3)} seconds before hold ${index + 1} comes up: a tip holds one surface at a time, so give them in order`,
+      )
+    }
+  })
+  const pressures = marks.map(({ down, up }) => through(down, travel) * (1 - through(up, back)))
+  const surface = ({ on }: Hold, index: number) => (typeof on === "function" ? on(pressures[index] ?? 0) : on)
+  const head = surface(holds[0], 0)
+  const surfaces = holds.map(surface)
+  const target = (from: number, to: number, across: number, risen: number): Touch["target"] => {
+    const a = surfaces[from] ?? head
+    const b = surfaces[to] ?? a
+    const normal = mix(a.normal, b.normal, across)
+    return {
+      point: mix(a.point, b.point, across),
+      normal: Math.hypot(...normal) > 0 ? normal : a.normal,
+      clearance: clearance + hover * risen,
+    }
   }
-}
-
-/**
- * When a step leaves one foothold and plants on the next. `lift` is when the foot leaves, `plant`
- * when it lands, each a moment of the film or a span from the stretch's start. `height` is how
- * high the foot rises off the surfaces at the middle of the step, in the units of the world.
- *
- * @category models
- */
-export interface StepOptions {
-  readonly time: Video.Now
-  readonly lift: Video.Edge
-  readonly plant: Video.Edge
-  readonly height: number
-}
-
-/**
- * A step at this frame. `travel` is how far the foot has gone from the foothold it left to the one
- * it plants on, from `0` to `1`, eased in and out: mix the two footholds by it. `clearance` is how
- * far above them it is, `0` on either and `height` midway. `planted` is whether it stands on one.
- *
- * @category models
- */
-export interface Step {
-  readonly travel: number
-  readonly clearance: number
-  readonly planted: boolean
-}
-
-/**
- * A step from one foothold to the next: the foot lifts, arcs over and plants, and stays planted on
- * whatever it stands on while that moves. Mix the two footholds by `travel` and hand the result to
- * `Kinematics.reach3D` with `clearance` added to the sole's, and the foot follows a platform that
- * slides or tilts under it before and after.
- *
- * ```ts
- * import { Kinematics, Space, type Moment, type Video } from "corte-video"
- * import { Gesture } from "corte-video/kit"
- *
- * // A foot steps from the floor onto a platform that slides past.
- * export const leg = (time: Video.Now, lift: Moment.Moment, plant: Moment.Moment, run: number) => {
- *   const step = Gesture.step({ time, lift, plant, height: 0.3 })
- *   const floor = Space.surfacePoint([])({ point: [0, 0, 0.2], normal: [0, 1, 0] })
- *   const platform = Space.surfacePoint([{ position: [run, 0.4, 0.6] }])({ point: [0, 0.1, 0], normal: [0, 1, 0] })
- *   const mix = (a: number, b: number) => a + (b - a) * step.travel
- *   return Kinematics.reach3D({
- *     root: [0, 1.2, 0.3],
- *     links: [{ length: 0.6 }, { length: 0.6, jointAngle: { min: 0, max: 150 } }],
- *     bend: [0, 0, 1],
- *     target: {
- *       point: [mix(floor.point[0], platform.point[0]), mix(floor.point[1], platform.point[1]), mix(floor.point[2], platform.point[2])],
- *       normal: [0, 1, 0],
- *       clearance: 0.05 + step.clearance,
- *     },
- *   })
- * }
- * ```
- *
- * @category gestures
- */
-export const step = (options: StepOptions): Step => {
-  const { time, height } = options
-  const left = since(time, options.lift)
-  const length = left - since(time, options.plant)
-  const linear = length > 0 ? Math.min(1, Math.max(0, left / length)) : left < 0 ? 0 : 1
-  return {
-    travel: through(left, length),
-    clearance: height * 4 * linear * (1 - linear),
-    planted: linear === 0 || linear === 1,
+  const touching = marks.some(({ down, up }) => down >= 0 && up - back <= 0)
+  const first = marks[0]
+  // Before the first hold: over it, coming down onto it.
+  if (first === undefined || first.down < 0) {
+    const landed = through((first?.down ?? 0) + approach, approach)
+    return { target: target(0, 0, 0, 1 - landed), pressures, touching }
   }
+  const last = marks.length - 1
+  for (let index = 0; index < last; index++) {
+    const leaving = (marks[index]?.up ?? 0) - back
+    const arriving = -(marks[index + 1]?.down ?? 0)
+    if (leaving < 0 || arriving < 0) continue
+    // Between two holds: up, across at the top, and down, all within the time between them.
+    const between = leaving + arriving
+    const fit = Math.min(1, between / (lift + approach))
+    const [rise, fall] = [lift * fit, approach * fit]
+    const level = between - rise - fall
+    const risen = through(leaving, rise) * (1 - through(leaving - rise - level, fall))
+    const across = level > 0 ? through(leaving - rise, level) : through(leaving, between)
+    return { target: target(index, index + 1, across, risen), pressures, touching }
+  }
+  // On a hold, or rising from the last one.
+  let at = 0
+  marks.forEach(({ down }, index) => {
+    if (down >= 0) at = index
+  })
+  const risen = at === last ? through((marks[last]?.up ?? 0) - back, lift) : 0
+  return { target: target(at, at, 0, risen), pressures, touching }
 }

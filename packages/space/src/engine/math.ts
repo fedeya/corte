@@ -259,6 +259,57 @@ export const point = (matrix: Affine, [x, y, z]: Vec): Vec => {
   ]
 }
 
+/**
+ * The placement that undoes `matrix`: a point of the world back into the coordinates `matrix`
+ * places from. One that flattens a part to no size has no inverse, and gives numbers that aren't.
+ */
+export const inverse = (matrix: Affine): Affine => {
+  const m = (index: number) => matrix[index] ?? 0
+  const [a, b, c, tx, d, e, f, ty, g, h, i, tz] = [
+    m(0),
+    m(1),
+    m(2),
+    m(3),
+    m(4),
+    m(5),
+    m(6),
+    m(7),
+    m(8),
+    m(9),
+    m(10),
+    m(11),
+  ]
+  const determinant = a * (e * i - f * h) - b * (d * i - f * g) + c * (d * h - e * g)
+  const k = 1 / determinant
+  // The adjugate over the determinant, row by row.
+  const r = [
+    (e * i - f * h) * k,
+    (c * h - b * i) * k,
+    (b * f - c * e) * k,
+    (f * g - d * i) * k,
+    (a * i - c * g) * k,
+    (c * d - a * f) * k,
+    (d * h - e * g) * k,
+    (b * g - a * h) * k,
+    (a * e - b * d) * k,
+  ]
+  const q = (index: number) => r[index] ?? 0
+  return [
+    q(0),
+    q(1),
+    q(2),
+    -(q(0) * tx + q(1) * ty + q(2) * tz),
+    q(3),
+    q(4),
+    q(5),
+    -(q(3) * tx + q(4) * ty + q(5) * tz),
+    q(6),
+    q(7),
+    q(8),
+    -(q(6) * tx + q(7) * ty + q(8) * tz),
+  ]
+}
+
 /** `a` after `b`: a point placed by `b`, then by `a`. */
 export const compose = (a: Affine, b: Affine): Affine => {
   const out: Array<number> = []

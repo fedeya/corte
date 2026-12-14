@@ -12,7 +12,7 @@ chooses how the worker reacts. Those decisions belong in different places.
 | [Audio](packages/audio) | Synthesis, sample processing, loudness, spectra and onset detection | Runtime, Effect and fft.js |
 | Core | What a shot means, what the renderer can draw or play, and how to prepare and sample it | Runtime, Shapes, Audio, Assets contracts, mesh geometry and lazy loaders, engine code, platform and format adapters |
 | [Space](packages/space) | 3D components, world schemas, compilation, mesh composition, projection, posing, inspection and GPU rendering | Core view and shared 3D contracts, Geometry mesh builders, Assets, Runtime and Effect UI |
-| A discipline | A reusable technique, such as solving a chain of joints for a target | Public Core modules and explicit, acyclic dependencies on other disciplines. Geometry also uses Shapes. Speech also uses Runtime. |
+| A discipline | A reusable technique, such as solving a chain of joints for a target | Public Core modules and explicit, acyclic dependencies on other disciplines. Geometry also uses Shapes. Speech and Rigging also use Runtime. |
 | [Kit](packages/kit) | An editable creative choice, such as a particular walk, radio sound or title reveal | Public Core and discipline modules |
 | The film | The performance, content and timing of this shot | Any public module |
 | Analysis, Director, Studio and [CLI](packages/cli) | Inspecting the result, choosing a direction, editing and running commands | The film and engine. The engine runs without them. |
@@ -28,7 +28,7 @@ Use several when a change needs both a new capability and a use of it.
 
 The links point to the implementation today. The last column says where to put new work.
 Some modules contain both a contract and uses of it. Recipe catalogs share one entry point,
-`import { Foley, Futz, Look, Material, Typography } from "corte-video/kit"`.
+`import { Foley, Futz, Gesture, Look, Material, Typography } from "corte-video/kit"`.
 
 | Area | Modules | Boundary |
 | --- | --- | --- |
@@ -37,14 +37,14 @@ Some modules contain both a contract and uses of it. Recipe catalogs share one e
 | Drawing | [Scene](packages/core/src/scene.ts), [Space](packages/geometry/src/space.ts), [Space](packages/space/src/space.ts), [Deform](packages/core/src/deform.ts) | Core describes scenes and deformation fields. Space poses and renders 3D worlds. Geometry computes shapes and fields. Materials builds reusable finishes. |
 | Motion | [Animation](packages/core/src/animation.ts), [Easing](packages/core/src/easing.ts), [Camera](packages/motion/src/camera.ts) | Core samples tracks, curves, seeded variation and lifetimes. Motion owns trajectories and framing. Particles owns emitter shapes and forces. Physics owns simulations. |
 | Geometry | [Path](packages/geometry/src/path.ts), [Points](packages/geometry/src/points.ts) | Core draws paths, finds their bounds and works with native regions. Geometry owns length, sampling, edits and point distribution. |
-| Rigging | [Kinematics](packages/rigging/src/kinematics.ts), [Rig2D](packages/rigging/src/rig-2d.ts) | Rigging owns joint constraints, pose evaluation and skinning a drawing. Kit can use them for a gesture. |
+| Rigging | [Kinematics](packages/rigging/src/kinematics.ts), [Rig2D](packages/rigging/src/rig-2d.ts) | Rigging owns joint constraints, pose evaluation, holding a chain on a contact and skinning a drawing. Space says where a part's surface is. Kit times a press or a step. |
 | Effects | [Pixels](packages/core/src/pixels.ts), [Filters](packages/core/src/filters.ts), [Transition](packages/effects/src/transition.ts) | Core runs shaders, decodes layer filters and schedules shot overlaps. Effects implements the filters and transitions. Kit combines them into a look. |
 | Typography | [Text](packages/core/src/text.ts), [Captions](packages/core/src/captions.ts) | Core shapes and lays out text and times cues. Typography moves the resulting clusters, words or lines. Kit chooses a title treatment. |
 | Audio | [Sound](packages/core/src/sound.ts), [Mix](packages/core/src/mix.ts) | Core schedules, routes and mixes samples. Audio synthesizes, filters and measures samples. Kit chooses a particular sound or chain. |
 | Speech | [Speech](packages/speech/src/speech.ts), [ElevenLabs](packages/speech/src/eleven-labs.ts) | Core places lines and consumes takes. Speech owns model preparation, transcription and provider adapters. |
 | Media | [Assets](packages/core/src/assets/assets.ts), [Footage](packages/core/src/footage.ts), [GoogleFonts](packages/assets/src/google-fonts.ts) | Core binds resources and samples clips. Assets owns format and provider integrations. Vision derives data such as masks or tracks from media. |
 | Rendering | [Movie](packages/core/src/render/movie.ts), [Rasterizer](packages/core/src/render/rasterizer.ts), [Skia](packages/skia/src/index.ts) | Core exports a film and defines the rasterizer contract. Skia implements it. Rendering never starts the CLI. |
-| Kit | [Foley](packages/kit/src/foley.ts), [Futz](packages/kit/src/futz.ts), [Look](packages/kit/src/look.ts), [Material](packages/kit/src/material.ts), [Typography](packages/kit/src/typography.ts) | A film can write each recipe with the same public modules. |
+| Kit | [Foley](packages/kit/src/foley.ts), [Futz](packages/kit/src/futz.ts), [Gesture](packages/kit/src/gesture.ts), [Look](packages/kit/src/look.ts), [Material](packages/kit/src/material.ts), [Typography](packages/kit/src/typography.ts) | A film can write each recipe with the same public modules. |
 
 ## Inside Core
 
@@ -186,8 +186,11 @@ import each symbol from the package that implements it.
   The [camera element](packages/core/src/effect-ui/elements.ts) asks for a framing
   at the current time. [Layout](packages/core/src/layout/framing.ts) resolves
   the targets and applies the transform once, including to attached drawings.
-- **Rigging** owns OpenBone, the solver and [binding a drawing to a
-  skeleton](packages/rigging/src/internal/rig-2d-path.ts). The binding uses
+- **Rigging** owns OpenBone, the solvers and [binding a drawing to a
+  skeleton](packages/rigging/src/internal/rig-2d-path.ts). A chain in 3D reaches a point or a
+  contact that `Space.surfacePoint` places with the renderer's transforms, and comes back as
+  placements turned by the [Runtime's turns](packages/runtime/src/vector.ts), the ones Space
+  draws with, so a part on a link lands where the solver put it. The binding uses
   `Path.cubicContours` to turn a drawing into editable cubic curves, including the
   closing edges that bend with the joints. A drawing can have zero length. Measuring
   it as a `Path.Path` requires positive length.

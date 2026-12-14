@@ -480,7 +480,7 @@ export const PlantedFoot = Video.view({
 })
 ```
 
-Here `pose.end` places the ankle and the shoe stays level. If you draw the links as separate pieces, aim the unrotated art along +x, give each piece a pivot at the start of its link, and apply its entry in `pose.rotations` in the shared parent space. If a target falls short of or beyond the allowed range, the pose stops at the nearest limit and `pose.reached` is `false`. When the target and root coincide the solver uses +x to choose a reproducible pose. See both the planted foot and a hand pressing a key in the [Reach example](https://github.com/fedeya/corte/blob/main/examples/features/Reach.ts).
+Here `pose.end` places the ankle and the shoe stays level. If you draw the links as separate pieces, aim the unrotated art along +x, give each piece a pivot at the start of its link, and apply its entry in `pose.rotations` in the shared parent space. If a target falls short of or beyond the allowed range, the pose stops at the nearest limit, `pose.reached` is `false` and `pose.miss` says how far `pose.end` is from the target. When the target and root coincide the solver uses +x to choose a reproducible pose. See both the planted foot and a hand pressing a key in the [Reach example](https://github.com/fedeya/corte/blob/main/examples/features/Reach.ts). In 3D, `Kinematics.reach3D` poses any number of links and holds the tip on a point of a moving part: see [Holding a tip on a moving part](/docs/pixels-and-3d#holding-a-tip-on-a-moving-part).
 
 ## Reusable 2D rigs
 
