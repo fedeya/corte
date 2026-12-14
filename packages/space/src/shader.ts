@@ -34,7 +34,7 @@ type Layout<A extends Attributes> = Fixed<A> & {
 type Options<S extends Params, I extends Roles> = {
   readonly params: S & { readonly Type: { readonly [K in keyof S["fields"]]-?: Uniform } }
   readonly inputs?: I & Fixed<I>
-  readonly uses?: ReadonlyArray<Wgsl>
+  readonly uses?: Uses
 }
 type Target = "material" | "post"
 type Vertex<P, A> = { readonly wgsl: string; readonly maxDisplacement: (params: P, attributes: Sample<A>) => number }
@@ -78,27 +78,42 @@ export class Call<B extends Readonly<Record<string, unknown>>, T extends Target 
 }
 export const isCall = Schema.is(Schema.instanceOf(Call))
 
+const WgslTypeId: unique symbol = Symbol.for("corte/Space/Wgsl")
+
 /**
- * One WGSL declaration a program can call: a `fn`, `struct`, `const` or `alias`, made with
- * `Space.wgsl`. Its `name` is the one the source declares.
+ * One WGSL declaration programs can share: a `fn`, `struct`, `const` or `alias`, made with
+ * `Space.wgsl`. `name` is the one its source declares.
  *
  * @category models
  */
-export class Wgsl {
-  declare private readonly brand: "Wgsl"
+export interface Wgsl {
+  readonly [WgslTypeId]: typeof WgslTypeId
+  readonly name: string
+}
+
+/**
+ * What a program or a declaration calls, by the name its code calls it. With a shorthand
+ * property the name is the variable's: `uses: { noise }`.
+ *
+ * @category models
+ */
+export type Uses = Readonly<Record<string, Wgsl>>
+
+class Declaration implements Wgsl {
+  readonly [WgslTypeId]: typeof WgslTypeId = WgslTypeId
   readonly name: string
   readonly wgsl: string
-  readonly uses: ReadonlyArray<Wgsl>
+  readonly uses: Uses
   readonly issue: string | undefined
 
-  constructor(name: string, wgsl: string, uses: ReadonlyArray<Wgsl>, issue: string | undefined) {
+  constructor(name: string, wgsl: string, uses: Uses, issue: string | undefined) {
     this.name = name
     this.wgsl = wgsl
     this.uses = uses
     this.issue = issue
   }
 }
-const isWgsl = Schema.is(Schema.instanceOf(Wgsl))
+const isDeclaration = Schema.is(Schema.instanceOf(Declaration))
 
 // Blocks run inside functions whose own variables and helpers carry these names.
 const blockNames = new Set(["input", "original", "params", "attributes", "vertex", "surface", "pixel"])
@@ -139,29 +154,39 @@ const declared = (source: string): { readonly name: string } | { readonly issue:
       issue:
         names.length === 0
           ? `${which} declares nothing. Start it with one fn, struct, const or alias`
-          : `${which} declares ${names.join(", ")}. Give each its own Space.wgsl and list the ones it calls in uses`,
+          : `${which} declares ${names.join(", ")}. Give each its own Space.wgsl and list what it calls in uses`,
     }
   }
-  if (blockNames.has(name)) return { issue: `${which}: ${name} is a variable of every block. Give it another name` }
-  if (readings.has(name) || name.startsWith("sample_")) {
-    return { issue: `${which}: corte gives blocks ${name}. Give it another name` }
-  }
-  if (/^film/i.test(name)) return { issue: `${which}: names starting with film are corte's. Rename ${name}` }
   return { name }
 }
 
+// A name code calls a declaration by, checked where it is listed.
+const key = (name: string, where: string) =>
+  !/^[A-Za-z_][A-Za-z0-9_]*$/.test(name) || name.startsWith("__")
+    ? `${where}: give ${JSON.stringify(name)} a WGSL identifier`
+    : blockNames.has(name)
+      ? `${where}: ${name} is a variable of every block. Call the declaration by another name`
+      : readings.has(name) || name.startsWith("sample_")
+        ? `${where}: corte gives blocks ${name}. Call the declaration by another name`
+        : /^film/i.test(name)
+          ? `${where}: names starting with film are corte's. Call the declaration by another name than ${name}`
+          : undefined
+
 /**
  * A WGSL function, struct, constant or alias that `Space.shader` and `Space.post` programs
- * share. List it in a program's `uses`, and list in its own `uses` the declarations it refers to.
- * A program receives each declaration once, however many paths lead to it, and each module
- * a program compiles to receives only the declarations its blocks reach, so an unused one adds
- * no work. A function reads only its arguments: pass it `params`, `input` and positions.
- * It takes the limits of the blocks that call it, so one that samples a camera input or uses
- * `discard` works where the calling block may.
+ * share. A program lists it in `uses` under the name its blocks call it by, and a declaration
+ * lists the declarations it calls in its own `uses` the same way. Code sees only what it lists.
  *
- * Its names don't meet corte's own: every name a film declares is renamed in the film's code
- * alone. Two different declarations with one name in a program are an error. Compile errors
- * name the declaration and its line.
+ * Each declaration gets a name of its own in the compiled program, so two with one name, or a
+ * name corte uses, never collide, and the name it is called by can differ from the one its
+ * source declares: `uses: { grain: hash }`. A program receives each declaration once, however
+ * many paths lead to it, and each compiled stage only the declarations its blocks reach, so an
+ * unused one adds no work.
+ *
+ * A function reads only its arguments: pass it `params`, `input` and positions. It takes the
+ * limits of the block that calls it: `discard` belongs in a cutout, derivatives such as `dpdx`
+ * in fragment blocks, and a camera input where the block may sample one. Compile errors name
+ * the declaration and its line.
  *
  * ```ts
  * import { Space } from "corte-video"
@@ -173,56 +198,78 @@ const declared = (source: string): { readonly name: string } | { readonly issue:
  * }`)
  * const cells = Space.wgsl(`fn cells(p: vec3f, seed: u32) -> f32 {
  *   return hash(vec3i(floor(p)), seed);
- * }`, { uses: [hash] })
+ * }`, { uses: { hash } })
  *
  * const Speckle = Space.shader("Speckle", {
  *   params: Schema.Struct({ seed: Schema.Int }),
- *   uses: [cells],
+ *   uses: { cells },
  *   surface: "surface.roughness = mix(0.2, 0.9, cells(input.worldPosition * 8.0, u32(params.seed)));",
  * })
  * export const ball = Space.tags.sphere.material(Speckle.with({ seed: 3 }))
  * ```
  * @category constructors
  */
-export const wgsl = (source: string, options: { readonly uses?: ReadonlyArray<Wgsl> } = {}): Wgsl => {
-  const uses = options.uses ?? []
+export const wgsl = (source: string, options: { readonly uses?: Uses } = {}): Wgsl => {
+  const uses = options.uses ?? {}
   const found = declared(source)
-  const wrong = uses.findIndex((value) => !isWgsl(value))
-  const issue = wrong >= 0 ? `uses[${wrong}] isn't a Space.wgsl value` : "issue" in found ? found.issue : undefined
-  return new Wgsl("name" in found ? found.name : "", source, uses, issue)
+  const name = "name" in found ? found.name : ""
+  const issue =
+    "issue" in found
+      ? found.issue
+      : Object.entries(uses).reduce<string | undefined>(
+          (problem, [called, value]) =>
+            problem ??
+            (isDeclaration(value)
+              ? called === name
+                ? `${name} calls ${called} in uses, the name it declares. Call it by another name`
+                : key(called, `${name}'s uses`)
+              : `${name}'s uses.${called} isn't a Space.wgsl value`),
+          undefined,
+        )
+  return new Declaration(name, source, uses, issue)
 }
 
-// Dependencies first, each declaration once. A declaration with the same name
-// and source reached by two paths, or from two copies of a module, is one.
-const link = (
-  uses: ReadonlyArray<Wgsl> | undefined,
-):
-  | { readonly declarations: ReadonlyArray<{ readonly name: string; readonly wgsl: string }> }
-  | { readonly issue: string } => {
-  const order: Array<Wgsl> = []
-  const byName = new Map<string, Wgsl>()
-  const visit = (value: unknown, at: string): string | undefined => {
-    if (!isWgsl(value)) return `${at} isn't a Space.wgsl value`
+type Linked = {
+  readonly declarations: ReadonlyArray<{
+    readonly name: string
+    readonly wgsl: string
+    readonly uses: Readonly<Record<string, number>>
+  }>
+  readonly uses: Readonly<Record<string, number>>
+}
+
+// Dependencies first, each declaration once, by identity: two declarations with
+// one name are two declarations.
+const link = (uses: Uses | undefined): Linked | { readonly issue: string } => {
+  const order: Array<Declaration> = []
+  const index = new Map<Declaration, number>()
+  const visit = (value: unknown, where: string): string | undefined => {
+    if (!isDeclaration(value)) return `${where} isn't a Space.wgsl value`
+    if (index.has(value)) return undefined
     if (value.issue !== undefined) return value.issue
-    const known = byName.get(value.name)
-    if (known !== undefined) {
-      return known === value || known.wgsl === value.wgsl
-        ? undefined
-        : `Two declarations are named ${value.name}. Give one of them another name`
-    }
-    byName.set(value.name, value)
-    for (const [i, dependency] of value.uses.entries()) {
-      const problem = visit(dependency, `${value.name}'s uses[${i}]`)
+    for (const [called, dependency] of Object.entries(value.uses)) {
+      const problem = visit(dependency, `${value.name}'s uses.${called}`)
       if (problem !== undefined) return problem
     }
+    index.set(value, order.length)
     order.push(value)
     return undefined
   }
-  for (const [i, value] of (uses ?? []).entries()) {
-    const problem = visit(value, `uses[${i}]`)
+  const positions = (record: Uses) =>
+    Object.fromEntries(
+      Object.entries(record).flatMap(([called, value]) => {
+        const at = isDeclaration(value) ? index.get(value) : undefined
+        return at === undefined ? [] : [[called, at] as const]
+      }),
+    )
+  for (const [called, value] of Object.entries(uses ?? {})) {
+    const problem = key(called, "uses") ?? visit(value, `uses.${called}`)
     if (problem !== undefined) return { issue: problem }
   }
-  return { declarations: order.map(({ name, wgsl }) => ({ name, wgsl })) }
+  return {
+    declarations: order.map(({ name, wgsl, uses }) => ({ name, wgsl, uses: positions(uses) })),
+    uses: positions(uses ?? {}),
+  }
 }
 
 // The schema fixes the GPU layout once. Each .with supplies just one sample's values.
@@ -248,6 +295,7 @@ const link = (
  * `input.screenUV` (top left is zero), `input.screenSize` (raster width and height
  * in pixels as a `vec2f`) and `input.depth` (forward distance).
  * These two blocks can sample `Space.pass` color, depth, normal and mask inputs.
+ * List the `Space.wgsl` declarations the blocks call in `uses`, by the name they call them.
  *
  * In `composite: { alpha, wgsl }`, edit `pixel` after lighting and before fog.
  * With `alpha: "preserve"` it is linear RGB (`vec3f`). Depth and casting stay as
@@ -298,6 +346,7 @@ export const shader = <
  * Named `"color"` and `"data"` inputs take the same pictures as `Space.shader`. Read named
  * inputs with `sample_NAME(uv)`. Camera pass inputs work as in `Space.shader`, except a mirror
  * needs an explicit plane. Use a distinct name for each program. A mask reads the main camera.
+ * List the `Space.wgsl` declarations the effect calls in `uses`, by the name it calls them.
  * Programs declare the uniform layout once. As for materials, `.with` binds one sample's
  * values and pictures separately so a drawing retains its own view requirements.
  *
@@ -357,7 +406,9 @@ const make = <S extends Params, I extends Roles, T extends Target, A extends Att
       ? {}
       : { composite: { alpha: stages.composite.alpha, wgsl: stages.composite.wgsl } }),
     ...(stages.cutout === undefined ? {} : { cutout: stages.cutout }),
-    ...("declarations" in linked && linked.declarations.length ? { declarations: linked.declarations } : {}),
+    ...("declarations" in linked && linked.declarations.length
+      ? { declarations: linked.declarations, uses: linked.uses }
+      : {}),
   }
   const invalidName = [...inputs, ...attributes.map(({ name }) => name), ...params.map(([key]) => key)].find(
     (key) => !/^[A-Za-z][A-Za-z0-9_]*$/.test(key),

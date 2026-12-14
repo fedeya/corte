@@ -1085,7 +1085,7 @@ Run `corte frame examples/features/Shaders.ts --at 8s --output wind.png --json` 
 
 #### Functions shared between programs
 
-Write a function once with `Space.wgsl` and list it in the `uses` of each program that calls it. A material and a camera effect can then share one seeded field, each at its own scale and coordinates. A declaration that calls another lists it in its own `uses`.
+Write a function once with `Space.wgsl` and list it in the `uses` of each program that calls it, under the name its code calls. A material and a camera effect can then share one seeded field, each at its own scale and coordinates. A declaration that calls another lists it in its own `uses` the same way.
 
 ```ts
 import { Space } from "corte-video"
@@ -1103,11 +1103,11 @@ const noise = Space.wgsl(`fn noise(p: vec3f, seed: u32) -> f32 {
   let c = mix(hash(i + vec3i(0, 0, 1), seed), hash(i + vec3i(1, 0, 1), seed), s.x);
   let d = mix(hash(i + vec3i(0, 1, 1), seed), hash(i + vec3i(1, 1, 1), seed), s.x);
   return mix(mix(a, b, s.y), mix(c, d, s.y), s.z);
-}`, { uses: [hash] })
+}`, { uses: { hash } })
 
 const Patchy = Space.shader("Patchy", {
   params: Schema.Struct({ seed: Schema.Int }),
-  uses: [noise],
+  uses: { noise },
   surface: `
     let wide = noise(input.worldPosition * 0.9, u32(params.seed));
     let fine = noise(vec3f(input.uv * 36.0, 0.5), u32(params.seed) + 1u);
@@ -1115,7 +1115,7 @@ const Patchy = Space.shader("Patchy", {
 })
 const Heat = Space.post("Heat", {
   params: Schema.Struct({ seed: Schema.Int, time: Schema.Finite }),
-  uses: [noise],
+  uses: { noise },
   wgsl: `
     let n = noise(vec3f(input.screenUV * vec2f(7.0, 19.0), params.time), u32(params.seed));
     pixel = colorAt(input.screenUV + vec2f(n - 0.5, 0.0) * 0.007);`,
@@ -1128,9 +1128,11 @@ export const shot = (time: number) => h.world
   .children(h.box.geometry({ width: 6, height: 0.1, depth: 4 }).material({ metalness: 1 }).material(Patchy.with({ seed: 7 })))
 ```
 
-Each `Space.wgsl` holds one `fn`, `struct`, `const` or `alias`, and takes its name from the source. A function reads only its arguments, so pass it `params`, `input` and positions. It can call `colorAt` or a `sample_NAME` input of the program that calls it, and it takes that block's limits: a function with `discard` belongs in a cutout, one that samples a camera pass runs where the calling block may, and `dpdx` or `fwidth` works only in fragment blocks.
+Each `Space.wgsl` holds one `fn`, `struct`, `const` or `alias`. Code sees only what it lists: a block that calls `hash` without `hash` in the program's `uses` doesn't compile, even when `noise` uses it. The key is the name the code calls, so `uses: { grain: hash }` calls `hash` as `grain`. Each declaration gets a name of its own in the compiled program, so two declarations with one name, or a name corte uses inside, never collide.
 
-A program receives each declaration once, however many `uses` lead to it, and each compiled stage only what its blocks call, so an unused declaration adds nothing. Names the film declares never meet corte's own. Two different declarations with one name are an error that names them, and a compile error names the declaration and its line.
+A function reads only its arguments, so pass it `params`, `input` and positions. It can call `colorAt` or a `sample_NAME` input of the program that calls it, and it takes that block's limits: a function with `discard` belongs in a cutout, one that samples a camera pass runs where the calling block may, and `dpdx` or `fwidth` works only in fragment blocks.
+
+A program receives each declaration once, however many `uses` lead to it, and each compiled stage only what its blocks call, so an unused declaration adds nothing. A compile error names the declaration and its line. `shaders[].declarations` in `corte frame --json` lists what each program links, dependencies first.
 
 Procedural detail isn't filtered. Fade a fine scale where one pixel spans more than a cell, using `dpdx` and `dpdy` of its coordinates, or it swims as the camera moves. [`examples/features/Fields.ts`](https://github.com/fedeya/corte/blob/main/examples/features/Fields.ts) does this. Integer arithmetic, as in `hash` above, gives the same values on every GPU. SkSL has no unsigned integers or bit operators, so a `Pixels.source` needs a float hash of its own. Don't expect it to match WGSL pixel for pixel: the same float hash agreed within one 8-bit step between SkSL on the GPU and WGSL, but Skia on the CPU differed in 0.03% of pixels.
 

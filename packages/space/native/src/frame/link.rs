@@ -1,13 +1,14 @@
 //! Links a film's own WGSL declarations into a program's module.
 //!
-//! A film declares functions, structs, constants and aliases once and lists them
-//! in `uses`. Each module receives only the declarations its blocks reach, so an
-//! unused one costs nothing, and a shadow pass never sees a declaration that
-//! reads a camera. The renderer's own module-scope names would otherwise share
-//! a namespace with the film's: every name the film declares is renamed in the
-//! film's code alone, never in corte's.
+//! A film declares functions, structs, constants and aliases once. A program,
+//! and each declaration, names what it calls in `uses`, a record from the name
+//! its code calls to a declaration. Each declaration gets a name of its own in
+//! the module, so names never meet the renderer's or another declaration's, and
+//! code sees only what it lists. Each module receives only the declarations its
+//! blocks reach, so an unused one costs nothing, and a shadow pass never sees a
+//! declaration that reads a camera.
 use serde::Deserialize;
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::ops::Range;
 
 /// Corte's own templates never declare a name with this prefix.
@@ -15,8 +16,17 @@ pub(super) const PREFIX: &str = "film_own_";
 
 #[derive(Deserialize, Clone)]
 pub(super) struct Declaration {
+    /// The name the source declares.
     pub(super) name: String,
     pub(super) wgsl: String,
+    /// What its code calls, by the name it calls it, to earlier declarations.
+    #[serde(default)]
+    pub(super) uses: BTreeMap<String, usize>,
+}
+
+/// A declaration's name in the module.
+pub(super) fn linked(index: usize, declaration: &Declaration) -> String {
+    format!("{PREFIX}{index}_{}", declaration.name)
 }
 
 struct Token {
@@ -136,25 +146,26 @@ fn is_struct_header(code: &str, tokens: &[Token]) -> bool {
     &code[keyword.range.clone()] == "struct"
 }
 
-/// The film's names a piece of code refers to.
-fn references<'a>(code: &str, names: &HashSet<&'a str>) -> HashSet<&'a str> {
+/// The names in scope a piece of code refers to.
+fn references<'a, V>(code: &str, scope: &'a BTreeMap<String, V>) -> Vec<&'a V> {
     identifiers(code)
         .into_iter()
         .filter(|token| token.renamed)
-        .filter_map(|token| names.get(&code[token.range]).copied())
+        .filter_map(|token| scope.get(&code[token.range]))
         .collect()
 }
 
-/// The code with each of the film's names given its linked spelling.
-pub(super) fn rename(code: &str, names: &HashSet<&str>) -> String {
+/// The code with each name in scope given its linked spelling.
+pub(super) fn rename(code: &str, scope: &HashMap<&str, String>) -> String {
     let mut out = String::with_capacity(code.len());
     let mut last = 0;
     for token in identifiers(code) {
-        let word = &code[token.range.clone()];
-        if token.renamed && names.contains(word) {
+        if !token.renamed {
+            continue;
+        }
+        if let Some(name) = scope.get(&code[token.range.clone()]) {
             out.push_str(&code[last..token.range.start]);
-            out.push_str(PREFIX);
-            out.push_str(word);
+            out.push_str(name);
             last = token.range.end;
         }
     }
@@ -162,89 +173,121 @@ pub(super) fn rename(code: &str, names: &HashSet<&str>) -> String {
     out
 }
 
-/// The declarations, in the order given, that these blocks reach directly or
-/// through one another.
-pub(super) fn reached<'a>(declarations: &'a [Declaration], blocks: &[&str]) -> Vec<&'a Declaration> {
-    if declarations.is_empty() {
-        return Vec::new();
-    }
-    let names: HashSet<&str> = declarations.iter().map(|d| d.name.as_str()).collect();
-    let by_name: HashMap<&str, &Declaration> = declarations.iter().map(|d| (d.name.as_str(), d)).collect();
-    let mut seen: HashSet<&str> = HashSet::new();
-    let mut queue: Vec<&str> = blocks.iter().flat_map(|code| references(code, &names)).collect();
-    while let Some(name) = queue.pop() {
-        if seen.insert(name) {
-            let declaration = by_name[name];
-            queue.extend(references(&declaration.wgsl, &names).into_iter().filter(|n| *n != name));
+/// What blocks see: each name the program uses, linked.
+pub(super) fn program_scope<'a>(declarations: &[Declaration], uses: &'a BTreeMap<String, usize>) -> HashMap<&'a str, String> {
+    uses.iter().map(|(key, &i)| (key.as_str(), linked(i, &declarations[i]))).collect()
+}
+
+/// A declaration's code, with its own name and what it uses linked.
+pub(super) fn linked_source(declarations: &[Declaration], index: usize) -> String {
+    let declaration = &declarations[index];
+    let mut scope: HashMap<&str, String> = declaration.uses.iter().map(|(key, &i)| (key.as_str(), linked(i, &declarations[i]))).collect();
+    scope.insert(declaration.name.as_str(), linked(index, declaration));
+    rename(&declaration.wgsl, &scope)
+}
+
+/// The declarations, by index in dependency order, that these blocks reach
+/// directly or through one another.
+pub(super) fn reached(declarations: &[Declaration], uses: &BTreeMap<String, usize>, blocks: &[&str]) -> Vec<usize> {
+    let mut seen = HashSet::new();
+    let mut queue: Vec<usize> = blocks.iter().flat_map(|code| references(code, uses)).copied().collect();
+    while let Some(i) = queue.pop() {
+        if seen.insert(i) {
+            queue.extend(references(&declarations[i].wgsl, &declarations[i].uses).into_iter().copied());
         }
     }
-    declarations.iter().filter(|d| seen.contains(d.name.as_str())).collect()
+    let mut order: Vec<usize> = seen.into_iter().collect();
+    order.sort_unstable();
+    order
 }
 
 /// A compiler message in the film's own names.
 pub(super) fn unrenamed(reason: &str) -> String {
-    reason.replace(PREFIX, "")
+    let mut out = String::with_capacity(reason.len());
+    let mut rest = reason;
+    while let Some(at) = rest.find(PREFIX) {
+        out.push_str(&rest[..at]);
+        let after = &rest[at + PREFIX.len()..];
+        let digits = after.bytes().take_while(u8::is_ascii_digit).count();
+        rest = if digits > 0 && after.as_bytes().get(digits) == Some(&b'_') { &after[digits + 1..] } else { after };
+    }
+    out.push_str(rest);
+    out
 }
 
-/// Why these declarations can't be linked, if they can't.
-pub(super) fn check(declarations: &[Declaration]) -> Option<String> {
-    let mut names = HashSet::new();
-    for declaration in declarations {
-        if !names.insert(declaration.name.as_str()) {
-            return Some(format!("Two declarations are named {}. Rename one of them", declaration.name));
+/// Why these declarations can't be linked, if they can't. A declaration uses
+/// only those before it, so the order given is an order to declare them in.
+pub(super) fn check(declarations: &[Declaration], uses: &BTreeMap<String, usize>) -> Option<String> {
+    for (i, declaration) in declarations.iter().enumerate() {
+        if declaration.uses.values().any(|&j| j >= i) {
+            return Some(format!("{} uses a declaration listed after it", declaration.name));
         }
     }
-    None
+    uses.values().any(|&i| i >= declarations.len()).then(|| "uses names a missing declaration".to_owned())
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
 
-    fn declaration(name: &str, wgsl: &str) -> Declaration {
-        Declaration { name: name.into(), wgsl: wgsl.into() }
+    fn declaration(name: &str, wgsl: &str, uses: &[(&str, usize)]) -> Declaration {
+        Declaration { name: name.into(), wgsl: wgsl.into(), uses: uses.iter().map(|(k, i)| ((*k).to_owned(), *i)).collect() }
     }
 
     #[test]
     fn renames_references_but_not_members_fields_or_attributes() {
-        let names: HashSet<&str> = ["noise", "color", "Field", "position"].into_iter().collect();
+        let scope: HashMap<&str, String> = ["noise", "color", "Field", "position"].into_iter().map(|n| (n, format!("x_{n}"))).collect();
         let code = "struct Field { color: f32, noise: f32 }
 fn noise(p: vec2f) -> Field { // noise in a comment
   let color = surface.color * noise(p).noise; /* color */
   return Field(color, 1e-3);
 }
 @must_use fn other(@builtin(position) position: vec4f) {}";
-        let renamed = rename(code, &names);
+        let renamed = rename(code, &scope);
         assert_eq!(
             renamed,
-            "struct film_own_Field { color: f32, noise: f32 }
-fn film_own_noise(p: vec2f) -> film_own_Field { // noise in a comment
-  let film_own_color = surface.color * film_own_noise(p).noise; /* color */
-  return film_own_Field(film_own_color, 1e-3);
+            "struct x_Field { color: f32, noise: f32 }
+fn x_noise(p: vec2f) -> x_Field { // noise in a comment
+  let x_color = surface.color * x_noise(p).noise; /* color */
+  return x_Field(x_color, 1e-3);
 }
-@must_use fn other(@builtin(position) film_own_position: vec4f) {}"
+@must_use fn other(@builtin(position) x_position: vec4f) {}"
         );
         assert_eq!(renamed.lines().count(), code.lines().count());
     }
 
     #[test]
-    fn links_only_what_the_blocks_reach() {
+    fn code_sees_only_what_it_lists() {
         let declarations = [
-            declaration("hash", "fn hash(p: vec2u) -> f32 { return f32(p.x ^ p.y); }"),
-            declaration("noise", "fn noise(p: vec2f) -> f32 { return hash(vec2u(p)); }"),
-            declaration("unused", "fn unused() -> f32 { return noise(vec2f(0.0)); }"),
+            declaration("hash", "fn hash(p: vec2u) -> f32 { return f32(p.x ^ p.y); }", &[]),
+            declaration("noise", "fn noise(p: vec2f) -> f32 { return hash(vec2u(p)); }", &[("hash", 0)]),
+            declaration("unused", "fn unused() -> f32 { return noise(vec2f(0.0)); }", &[("noise", 1)]),
         ];
-        let names = |blocks: &[&str]| reached(&declarations, blocks).iter().map(|d| d.name.clone()).collect::<Vec<_>>();
-        assert_eq!(names(&["surface.roughness = noise(input.uv);"]), ["hash", "noise"]);
-        assert_eq!(names(&["surface.roughness = 0.5; // noise(input.uv)"]), Vec::<String>::new());
-        // A local that shadows a declaration is renamed with it, so linking it is harmless.
-        assert_eq!(names(&["let noise = 1.0;", "x.hash = 2.0;"]), ["hash", "noise"]);
-        assert_eq!(names(&["x.hash = 2.0;"]), Vec::<String>::new());
+        let program: BTreeMap<String, usize> = [("noise".to_owned(), 1), ("grain".to_owned(), 0)].into();
+        let reach = |blocks: &[&str]| reached(&declarations, &program, blocks);
+        assert_eq!(reach(&["surface.roughness = noise(input.uv);"]), [0, 1]);
+        assert_eq!(reach(&["surface.roughness = 0.5; // noise(input.uv)"]), Vec::<usize>::new());
+        // The program lists hash as grain. Calling hash by its own name reaches nothing.
+        assert_eq!(reach(&["x.noise = hash(vec2u(1u));"]), Vec::<usize>::new());
+        assert_eq!(reach(&["let n = grain(vec2u(1u));"]), [0]);
+        assert_eq!(linked_source(&declarations, 1), "fn film_own_1_noise(p: vec2f) -> f32 { return film_own_0_hash(vec2u(p)); }");
+        let scope = program_scope(&declarations, &program);
+        assert_eq!(rename("grain(p) + noise(q)", &scope), "film_own_0_hash(p) + film_own_1_noise(q)");
     }
 
     #[test]
-    fn reports_two_declarations_with_one_name() {
-        let twice = [declaration("hash", "fn hash() {}"), declaration("hash", "fn hash() -> f32 { return 1.0; }")];
-        assert!(check(&twice).unwrap().contains("Two declarations are named hash"));
+    fn two_declarations_with_one_name_stay_apart() {
+        let declarations = [
+            declaration("hash", "fn hash() -> f32 { return 0.25; }", &[]),
+            declaration("hash", "fn hash() -> f32 { return 0.75; }", &[]),
+        ];
+        assert_eq!(linked_source(&declarations, 1), "fn film_own_1_hash() -> f32 { return 0.75; }");
+        assert_eq!(unrenamed("`film_own_1_hash` and film_own_12_noise"), "`hash` and noise");
+    }
+
+    #[test]
+    fn refuses_a_use_of_what_comes_later() {
+        let declarations = [declaration("a", "fn a() {}", &[("b", 1)]), declaration("b", "fn b() {}", &[])];
+        assert!(check(&declarations, &BTreeMap::new()).unwrap().contains("a uses a declaration listed after it"));
     }
 }

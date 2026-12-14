@@ -27,6 +27,8 @@ struct Definition {
     post: Option<String>,
     #[serde(default)]
     declarations: Vec<link::Declaration>,
+    #[serde(default)]
+    uses: std::collections::BTreeMap<String, usize>,
 }
 
 #[derive(Deserialize)]
@@ -130,6 +132,25 @@ fn discard(module: &naga::Module, block: &naga::Block) -> Option<naga::Span> {
     })
 }
 
+// A film's code is pasted into corte's module, beside functions of corte's own.
+// It may call its own declarations and the readings blocks are given, never
+// one of corte's by accident: the renderer has a `noise` of its own.
+fn foreign_call(module: &naga::Module, block: &naga::Block) -> Option<(String, naga::Span)> {
+    use naga::Statement;
+    block.span_iter().find_map(|(statement, span)| match statement {
+        Statement::Call { function, .. } => {
+            let name = module.functions[*function].name.as_deref().unwrap_or_default();
+            let given = name.starts_with(link::PREFIX) || name.starts_with("sample_") || matches!(name, "colorAt" | "depthAt" | "normalAt");
+            (!given).then(|| (name.to_owned(), *span))
+        }
+        Statement::Block(nested) => foreign_call(module, nested),
+        Statement::If { accept, reject, .. } => foreign_call(module, accept).or_else(|| foreign_call(module, reject)),
+        Statement::Switch { cases, .. } => cases.iter().find_map(|case| foreign_call(module, &case.body)),
+        Statement::Loop { body, continuing, .. } => foreign_call(module, body).or_else(|| foreign_call(module, continuing)),
+        _ => None,
+    })
+}
+
 pub(super) struct Sources {
     shared: String,
     vertex: Option<String>,
@@ -223,13 +244,13 @@ fn filmAttributes(vertex: Vertex, instance: Instance) -> FilmAttributes {{
         let cutout = self.cutout.as_ref().filter(|_| !vertex_sampling);
         let surface = self.surface.as_ref().filter(|_| !vertex_sampling && !shadow_pass);
         let composite = self.composite.as_ref().filter(|_| !vertex_sampling && !shadow_pass);
-        if let Some(problem) = link::check(&self.declarations) {
+        if let Some(problem) = link::check(&self.declarations, &self.uses) {
             return Err(failure(format!("{}: {problem}", self.name)));
         }
         let blocks: Vec<&str> = [vertex, cutout, surface, composite.map(|c| &c.wgsl), self.post.as_ref()].into_iter().flatten().map(String::as_str).collect();
-        let declarations = link::reached(&self.declarations, &blocks);
-        let names: std::collections::HashSet<&str> = declarations.iter().map(|d| d.name.as_str()).collect();
-        let own = |code: &str| if names.is_empty() { code.to_owned() } else { link::rename(code, &names) };
+        let declarations = link::reached(&self.declarations, &self.uses, &blocks);
+        let scope = link::program_scope(&self.declarations, &self.uses);
+        let own = |code: &str| if declarations.is_empty() { code.to_owned() } else { link::rename(code, &scope) };
         let mut source = if self.post.is_some() {
             concat!(include_str!("post/post.wgsl"), "\n", include_str!("post/film.wgsl")).to_string()
         } else if shadow_pass { shadow::source() } else { scene::scene_source() };
@@ -304,11 +325,12 @@ fn sample_{key}(uv: vec2f) -> vec4f {{ return {sample}; }}",
         // Store original offsets separately. Compiler messages should name the author's lines.
         // Each entry spans from its first line to its last, the closing lines of a block included.
         let mut lines: Vec<(&str, usize, usize, usize)> = Vec::new();
-        for declaration in &declarations {
+        for &i in &declarations {
+            let declaration = &self.declarations[i];
             let first = source.lines().count() + 1;
             let n = declaration.wgsl.lines().count().max(1);
             lines.push((&declaration.name, first, n, first + n - 1));
-            writeln!(source, "{}", own(&declaration.wgsl)).unwrap();
+            writeln!(source, "{}", link::linked_source(&self.declarations, i)).unwrap();
         }
         let mut block = |name, header: &str, code: &str, tail: &str| {
             if self.attributes.is_empty() {
@@ -384,6 +406,12 @@ fn filmComposite(input: FilmCompositeInput, original: {ty}, params: FilmParams) 
         };
         let module = naga::front::wgsl::parse_str(&source).map_err(|e| diagnostic(e.location(&source), e.emit_to_string(&source)))?;
         for (_, function) in module.functions.iter() {
+            let authored = matches!(function.name.as_deref(), Some("filmSurface" | "filmVertex" | "filmComposite" | "filmCutout" | "filmPost"))
+                || function.name.as_deref().is_some_and(|name| name.starts_with(link::PREFIX));
+            if authored && let Some((callee, span)) = foreign_call(&module, &function.body) {
+                let reason = format!("{callee} isn't in uses. List the Space.wgsl declaration it calls");
+                return Err(diagnostic(Some(span.location(&source)), reason));
+            }
             if matches!(function.name.as_deref(), Some("filmSurface" | "filmVertex" | "filmComposite"))
                 && let Some(span) = discard(&module, &function.body)
             {
@@ -561,6 +589,7 @@ mod tests {
             composite: Some(Composite { alpha: Alpha::Blend, wgsl: "pixel.a = input.shadow;".into() }),
             surface: Some("// discard is OK in a comment\nsurface.color = params.ink;".into()),
             declarations: vec![],
+            uses: Default::default(),
         }
     }
 
@@ -641,37 +670,42 @@ mod tests {
     }
 
     fn noise() -> Vec<link::Declaration> {
-        let declare = |name: &str, wgsl: &str| link::Declaration { name: name.into(), wgsl: wgsl.into() };
+        let declare = |name: &str, wgsl: &str| link::Declaration { name: name.into(), wgsl: wgsl.into(), uses: Default::default() };
         vec![
             declare("hash", "fn hash(cell: vec3i, seed: u32) -> f32 {\n  var h = bitcast<vec3u>(cell) * vec3u(1597334673u, 3812015801u, 2798796415u);\n  let n = (h.x ^ h.y ^ h.z ^ seed) * 747796405u;\n  return f32(n >> 8u) / 16777216.0;\n}"),
             // The renderer has a function of its own named noise.
-            declare("noise", "fn noise(p: vec3f, seed: u32) -> f32 {\n  let c = vec3i(floor(p));\n  return hash(c, seed);\n}"),
+            link::Declaration { uses: [("hash".to_owned(), 0)].into(), ..declare("noise", "fn noise(p: vec3f, seed: u32) -> f32 {\n  let c = vec3i(floor(p));\n  return hash(c, seed);\n}") },
         ]
+    }
+
+    fn linked(def: &mut Definition) {
+        def.declarations = noise();
+        def.uses = [("noise".to_owned(), 1)].into();
     }
 
     #[test]
     fn links_the_films_functions_beside_the_renderers_own_names() {
         let mut def = shader();
-        def.declarations = noise();
+        linked(&mut def);
         def.surface = Some("surface.roughness = noise(input.worldPosition * 4.0, 7u) + 0.5 * noise(vec3f(input.uv * 40.0, 0.0), 8u);".into());
         let sources = def.sources(false).unwrap();
-        assert!(sources.shared.contains("fn film_own_noise(p: vec3f, seed: u32)"));
-        assert!(sources.shared.contains("return film_own_hash(c, seed);"));
+        assert!(sources.shared.contains("fn film_own_1_noise(p: vec3f, seed: u32)"));
+        assert!(sources.shared.contains("return film_own_0_hash(c, seed);"));
         // The shadow pass draws no finish, so it links neither function.
         let shadow = def.sources(true).unwrap();
         assert!(!shadow.shared.contains("film_own_"));
         def.post = Some("pixel.r = noise(vec3f(input.screenUV * 9.0, 0.0), 3u);".into());
         (def.surface, def.vertex, def.cutout, def.composite) = (None, None, None, None);
-        assert!(def.compile_source(false, false).unwrap().0.contains("fn film_own_hash("));
+        assert!(def.compile_source(false, false).unwrap().0.contains("fn film_own_0_hash("));
     }
 
     #[test]
     fn an_unused_function_leaves_the_program_unchanged() {
         let plain = shader();
-        let mut linked = shader();
-        linked.declarations = noise();
+        let mut def = shader();
+        linked(&mut def);
         for shadow in [false, true] {
-            let (a, b) = (plain.sources(shadow).unwrap(), linked.sources(shadow).unwrap());
+            let (a, b) = (plain.sources(shadow).unwrap(), def.sources(shadow).unwrap());
             assert_eq!(a.shared, b.shared);
             assert_eq!(a.vertex, b.vertex);
         }
@@ -680,7 +714,7 @@ mod tests {
     #[test]
     fn locates_mistakes_in_the_films_functions() {
         let mut def = shader();
-        def.declarations = noise();
+        linked(&mut def);
         def.declarations[0].wgsl = def.declarations[0].wgsl.replace("seed) * 747796405u", "params.seed) * 747796405u");
         def.surface = Some("surface.roughness = noise(input.worldPosition, 1u);".into());
         let error = def.sources(false).err().unwrap();
@@ -690,8 +724,9 @@ mod tests {
 
     #[test]
     fn a_function_inherits_the_limits_of_the_block_that_calls_it() {
-        let declare = |wgsl: &str| vec![link::Declaration { name: "edge".into(), wgsl: wgsl.into() }];
+        let declare = |wgsl: &str| vec![link::Declaration { name: "edge".into(), wgsl: wgsl.into(), uses: Default::default() }];
         let mut def = shader();
+        def.uses = [("edge".to_owned(), 0)].into();
         def.declarations = declare("fn edge(p: vec2f) {\n  if (p.x > 0.5) { discard; }\n}");
         def.surface = Some("edge(input.uv);".into());
         let error = def.sources(false).err().unwrap();
@@ -711,6 +746,22 @@ mod tests {
         def.cutout = Some("if (edge(input.uv) > 0.5) { discard; }".into());
         let error = def.sources(true).err().unwrap();
         assert!(error.reason.contains("Flag edge line 2"), "{}", error.reason);
+    }
+
+    #[test]
+    fn calls_none_of_the_renderers_own_functions() {
+        let mut def = shader();
+        // common.wgsl has a noise of its own, with a signature a film could match.
+        def.surface = Some("// first\nsurface.roughness = noise(input.uv);".into());
+        let error = def.sources(false).err().unwrap();
+        assert!(error.reason.contains("Flag surface line 2: noise isn't in uses"), "{}", error.reason);
+        linked(&mut def);
+        def.surface = Some("surface.roughness = noise(input.worldPosition, 1u);".into());
+        def.sources(false).unwrap();
+        // hash lists nothing, so the noise it calls is corte's.
+        def.declarations[0].wgsl = def.declarations[0].wgsl.replace("/ 16777216.0;", "/ 16777216.0 + noise(vec2f(0.0));");
+        let error = def.sources(false).err().unwrap();
+        assert!(error.reason.contains("Flag hash line 4: noise isn't in uses"), "{}", error.reason);
     }
 
     #[test]

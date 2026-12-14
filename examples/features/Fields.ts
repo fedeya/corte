@@ -21,14 +21,14 @@ const noise = Space.wgsl(
   let x11 = mix(hash(i + vec3i(0, 1, 1), seed), hash(i + vec3i(1, 1, 1), seed), s.x);
   return mix(mix(x00, x10, s.y), mix(x01, x11, s.y), s.z);
 }`,
-  { uses: [hash] },
+  { uses: { hash } },
 )
 const seed = 7
 
 // Wide patches follow the plate in world space. Fine grain follows its UVs.
 const Steel = Space.shader("Steel", {
   params: Schema.Struct({ seed: Schema.Int, patches: Schema.Finite, grain: Schema.Finite }),
-  uses: [noise],
+  uses: { noise },
   surface: `
     let s = u32(params.seed);
     let wide = noise(input.worldPosition * params.patches, s);
@@ -45,7 +45,7 @@ const Steel = Space.shader("Steel", {
 // Distant surfaces shimmer most.
 const Heat = Space.post("Heat", {
   params: Schema.Struct({ seed: Schema.Int, time: Schema.Finite, amount: Schema.Finite }),
-  uses: [noise],
+  uses: { noise },
   wgsl: `
     let uv = input.screenUV;
     let s = u32(params.seed);
