@@ -62,6 +62,7 @@ export const finishOf = (
   const variable = metallicMap || shader
   const metalness = matte ? 0 : (material?.metalness ?? (metallicMap ? 1 : 0))
   const transmission = matte || material?.unlit || (!variable && metalness === 1) ? 0 : (material?.transmission ?? 0)
+  // The base finish. A film can add shine where its mapped thickness and strength are positive.
   const shiny =
     !matte &&
     (metallicMap ||
@@ -70,8 +71,7 @@ export const finishOf = (
       material?.ior !== undefined ||
       material?.roughness !== undefined ||
       material?.metalness !== undefined ||
-      strengthOf(material?.anisotropy) > 0 ||
-      strengthOf(material?.iridescence) > 0)
+      strengthOf(material?.anisotropy) > 0)
   return {
     shiny,
     metalness,

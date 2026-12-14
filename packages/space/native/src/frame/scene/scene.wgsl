@@ -660,6 +660,11 @@ fn illuminate(in: Lit, front: bool, open: f32) -> Shaded {
     paintable = (says & OPTICS_MATTE) == 0u;
     if ((says & OPTICS_LAYERS) != 0u) {
       layers = layers_at(u32(optics[1].w + 0.5), in.uv);
+      // A film on an otherwise diffuse base adds the default shiny finish only where present.
+      if (!shiny && layers.iridescence > 0.0) {
+        shiny = true;
+        roughness = 0.5;
+      }
       // As much as its volume map lets through here, and as thick.
       transmission *= layers.transmission;
       optics[3].z *= layers.thickness;

@@ -79,7 +79,6 @@ export const resolve = (material: Material | undefined, own: Own, reads: number)
   const unlit = material?.unlit === true
   const matte = material?.matte === true
   const anisotropy = unlit || matte ? 0 : strengthOf(material?.anisotropy)
-  const iridescence = unlit || matte ? 0 : strengthOf(material?.iridescence)
   const sheen = unlit ? 0 : strengthOf(material?.sheen)
   const said = material?.iridescence?.thickness
   const thickness: readonly [number, number] =
@@ -88,6 +87,8 @@ export const resolve = (material: Material | undefined, own: Own, reads: number)
       : (reads & LayerMaps.iridescenceThickness) !== 0
         ? (own.iridescenceThickness ?? filmRange)
         : [filmThickness, filmThickness]
+  const iridescence =
+    unlit || matte || (thickness[0] === 0 && thickness[1] === 0) ? 0 : strengthOf(material?.iridescence)
   const color = material?.sheen?.color === undefined ? (own.sheenColor ?? [1, 1, 1]) : M.linear(material.sheen.color)
   return {
     anisotropy: { strength: anisotropy, rotation: material?.anisotropy?.rotation ?? 0 },

@@ -55,6 +55,10 @@ fn layers_at(row: u32, uv: vec2f) -> Layers {
       layers.thickest = mix(layers.thinnest, layers.thickest, film.y);
     }
   }
+  // A zero sample can still select a nonzero minimum. Test the resolved thickness.
+  if (layers.thickest <= 0.0) {
+    layers.iridescence = 0.0;
+  }
   if ((layers.maps & (LAYER_SHEEN_COLOR | LAYER_SHEEN_ROUGHNESS)) != 0u) {
     let fibres = textureSample(layer_maps, surface_sampler, uv, 2);
     // Packed in linear light before resizing, generating mipmaps or sampling.

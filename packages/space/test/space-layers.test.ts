@@ -20,7 +20,15 @@ const checkered = {
   ...ball,
   surfaces: [{ triangles: whole, sheenColorMap: png([0, 0, 0, 255], [255, 255, 255, 255]) }],
 }
+const filmMap = (minimum: number): Space.Mesh => ({
+  ...ball,
+  surfaces: [
+    { triangles: whole, iridescenceThickness: [minimum, 400], iridescenceThicknessMap: png([255, 0, 255, 255]) },
+  ],
+})
 const meshes = {
+  noFilm: filmMap(0),
+  thinFilm: filmMap(240),
   weak,
   combined,
   nested: Space.combine([{ mesh: combined, material: { anisotropy: { rotation: 0 } } }]),
@@ -161,6 +169,24 @@ const colorful = (picture: { readonly at: (x: number, y: number) => ReadonlyArra
   }
   return most
 }
+
+it.effect.skipIf(!spaceReady)("removes the film at zero thickness, including a zero from a map", () =>
+  Effect.gen(function* () {
+    const render = (mesh: string, material: Space.Material) =>
+      drawn({ ...sky({}), things: [{ mesh, color: "#606060", material }] })
+    for (const base of [{}, { roughness: 0.25 }, { metalness: 1 }, { sheen: { strength: 0.4 } }]) {
+      const bare = yield* render("ball", base)
+      const zero = yield* render("ball", { ...base, iridescence: { thickness: 0 } })
+      const mapped = yield* render("noFilm", { ...base, iridescence: {} })
+      expect(zero.rgba).toEqual(bare.rgba)
+      expect(mapped.rgba).toEqual(bare.rgba)
+    }
+    // A zero texel chooses the range's minimum, which can still be a real film.
+    const thin = yield* render("thinFilm", { iridescence: {} })
+    expect(thin.rgba).toEqual((yield* render("ball", { iridescence: { thickness: 240 } })).rgba)
+    expect(colorful(thin)).toBeGreaterThan(10)
+  }).pipe(Effect.provide(services)),
+)
 
 it.effect.skipIf(!spaceReady)("colors a reflection by a thin film's thickness and the angle it's seen at", () =>
   Effect.gen(function* () {
@@ -329,6 +355,7 @@ it.effect("inspects each surface's layers as they resolve, and dispersion only w
     const { uvs: _, tangents: __, ...bare } = Space.box()
     const film = yield* prepare(
       h.world.camera(front).children(
+        h.sphere.material({ iridescence: { thickness: 0 } }),
         h.sphere.material({ metalness: 1, anisotropy: { strength: 0.5, rotation: 30 } }),
         h.mesh(bare).material({ metalness: 1, anisotropy: {} }),
         h.box.material({ iridescence: { ior: 1.4 }, sheen: { color: "#FF0000", strength: 0.5 } }),
