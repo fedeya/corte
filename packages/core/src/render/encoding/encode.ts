@@ -7,6 +7,7 @@ import * as Option from "effect/Option"
 import * as Path from "effect/Path"
 import * as Predicate from "effect/Predicate"
 import * as Schema from "effect/Schema"
+import * as SchemaTransformation from "effect/SchemaTransformation"
 import * as Stream from "effect/Stream"
 import type * as Tracer from "effect/Tracer"
 import { type Canvas, type DrawError, type Part, PartError, type Thumbnail } from "../rasterizer.ts"
@@ -41,6 +42,118 @@ export type Format = typeof Format.Type
 export const H264Encoder = Schema.Literals(["libx264", "h264_nvenc", "h264_videotoolbox"])
 export type H264Encoder = typeof H264Encoder.Type
 
+/**
+ * Constant Rate Factor for MP4 (`0–51`, default `18`) or WebM (`0–63`, default `28`).
+ * Lower keeps more detail at a larger file size; higher trades detail for a smaller file.
+ *
+ * @category rendering
+ */
+export const Crf = Schema.Int.check(
+  Schema.isBetween(
+    { minimum: 0, maximum: 63 },
+    { message: "crf must be an integer from 0 to 51 for MP4 (default 18) or 0 to 63 for WebM (default 28)" },
+  ),
+)
+export type Crf = typeof Crf.Type
+
+const bitratePattern = /^\s*(\d+(?:\.\d+)?)\s*(k|kbps|m|mbps)\s*$/i
+const bitrateBounds = { minimum: 100_000, maximum: 500_000_000 } as const
+
+/**
+ * A bitrate string with an explicit unit, such as `"12M"`, `"12 Mbps"`, `"8000k"`, or `"8000 kbps"`.
+ * Bare numbers are refused so kilobits and megabits cannot be confused.
+ *
+ * @category rendering
+ */
+export type Bitrate =
+  | `${number}k`
+  | `${number}kbps`
+  | `${number} kbps`
+  | `${number}M`
+  | `${number}Mbps`
+  | `${number} Mbps`
+
+/**
+ * Video encoder, quality, and bitrate cap options for MP4 and WebM output.
+ * `h264_videotoolbox` uses bitrate control rather than `crf`.
+ *
+ * @category rendering
+ */
+export type EncodingOptions =
+  | {
+      /** H.264 encoder for MP4 output (`libx264` by default). Leave it out for other formats. */
+      readonly encoder?: "libx264" | "h264_nvenc" | undefined
+      /**
+       * Constant Rate Factor for MP4 (`0–51`, default `18`) or WebM (`0–63`, default `28`).
+       * Lower keeps more detail at a larger file size.
+       */
+      readonly crf?: number | undefined
+      /**
+       * Video bitrate cap with its unit (`"12M"`, `"12 Mbps"`, `"8000k"`, `"8000 kbps"`), for MP4
+       * or WebM. Enforced per encoded piece on the video stream with a 2-second VBV buffer.
+       */
+      readonly maxBitrate?: Bitrate | undefined
+    }
+  | {
+      /** macOS VideoToolbox H.264 hardware encoder (MP4 only; uses bitrate control, not `crf`). */
+      readonly encoder: "h264_videotoolbox"
+      readonly crf?: never
+      /**
+       * Video bitrate cap with its unit (`"12M"`, `"12 Mbps"`, `"8000k"`, `"8000 kbps"`).
+       * Lowers VideoToolbox's target bitrate when below its default and caps VBV.
+       */
+      readonly maxBitrate?: Bitrate | undefined
+    }
+
+/** Parses a bitrate string into whole bits per second, or `undefined` when invalid or out of range (100k–500M). */
+export const bitrateBps = (value: string): number | undefined => {
+  const match = bitratePattern.exec(value)
+  if (match === null) return undefined
+  const amount = Number(match[1])
+  if (!Number.isFinite(amount)) return undefined
+  const unit = (match[2] ?? "").toLowerCase()
+  const bps = Math.round(amount * (unit.startsWith("m") ? 1_000_000 : 1000))
+  return bps >= bitrateBounds.minimum && bps <= bitrateBounds.maximum ? bps : undefined
+}
+
+const canonicalBitrate = (value: string): Bitrate => {
+  const match = bitratePattern.exec(value)
+  const amount = Number(match?.[1] ?? 0)
+  const unit = (match?.[2] ?? "k").toLowerCase()
+  return unit.startsWith("m") ? `${amount}M` : `${amount}k`
+}
+
+const BitrateLiteral = Schema.Union([
+  Schema.TemplateLiteral([Schema.Finite, "k"]),
+  Schema.TemplateLiteral([Schema.Finite, "kbps"]),
+  Schema.TemplateLiteral([Schema.Finite, " kbps"]),
+  Schema.TemplateLiteral([Schema.Finite, "M"]),
+  Schema.TemplateLiteral([Schema.Finite, "Mbps"]),
+  Schema.TemplateLiteral([Schema.Finite, " Mbps"]),
+])
+
+/**
+ * Schema for a video bitrate cap with its unit: `"12M"`, `"12 Mbps"`, `"8000k"`, or `"8000 kbps"`
+ * (from `100k` to `500M`).
+ *
+ * @category rendering
+ */
+export const Bitrate: Schema.Codec<Bitrate, string> = Schema.String.check(
+  Schema.makeFilter(
+    (value) =>
+      bitrateBps(value) !== undefined ||
+      `A bitrate cap needs a unit from 100k to 500M, such as "12M", "8000k", or "12 Mbps"; got ${JSON.stringify(value)}`,
+  ),
+).pipe(
+  Schema.decodeTo(
+    BitrateLiteral,
+    SchemaTransformation.transform({
+      decode: (value: string): Bitrate => canonicalBitrate(value),
+      encode: (value: Bitrate): string => value,
+    }),
+  ),
+)
+
 // Why FFmpeg didn't write the movie.
 
 /**
@@ -66,6 +179,52 @@ export class EncoderRequiresMp4Error extends Schema.TaggedError<EncoderRequiresM
 )("EncoderRequiresMp4Error", { output: Schema.String, encoder: H264Encoder }) {
   override get message(): string {
     return `The H.264 encoder ${this.encoder} requires .mp4 output: change ${this.output} to .mp4 or omit the encoder choice`
+  }
+}
+
+/**
+ * A quality or bitrate option is not supported by the chosen output format or encoder.
+ *
+ * @category errors
+ */
+export class UnsupportedEncodingOptionError extends Schema.TaggedError<UnsupportedEncodingOptionError>(
+  "corte/Movie/UnsupportedEncodingOptionError",
+)("UnsupportedEncodingOptionError", {
+  output: Schema.String,
+  option: Schema.Literals(["crf", "maxBitrate"]),
+  format: Schema.Literals(["mp4", "mov", "webm", "gif", "wav"]),
+  encoder: Schema.optionalKey(H264Encoder),
+}) {
+  override get message(): string {
+    const flag = this.option === "crf" ? "crf" : "maxBitrate"
+    if (this.format === "wav") {
+      return `${this.output} is audio only and does not support ${flag}: render a .mp4 or .webm movie, or omit ${flag}`
+    }
+    if (this.encoder === "h264_videotoolbox" && this.option === "crf") {
+      return "The h264_videotoolbox encoder does not support crf: use maxBitrate, switch to libx264, or omit crf"
+    }
+    return `${this.output} (${this.format.toUpperCase()}) does not support ${flag}: use .mp4 or .webm, or omit ${flag}`
+  }
+}
+
+/**
+ * The requested CRF is outside the valid integer range for the chosen output format.
+ *
+ * @category errors
+ */
+export class CrfOutOfRangeError extends Schema.TaggedError<CrfOutOfRangeError>("corte/Movie/CrfOutOfRangeError")(
+  "CrfOutOfRangeError",
+  {
+    output: Schema.String,
+    format: Schema.Literals(["mp4", "webm"]),
+    crf: Schema.Finite,
+    minimum: Schema.Int,
+    maximum: Schema.Int,
+  },
+) {
+  override get message(): string {
+    const fallback = this.format === "mp4" ? 18 : 28
+    return `${this.format.toUpperCase()} crf must be an integer from ${this.minimum} to ${this.maximum}; got ${this.crf} (lower keeps more detail, default ${fallback})`
   }
 }
 
@@ -142,6 +301,8 @@ export class EncoderError extends Schema.TaggedError<EncoderError>("corte/Movie/
   reason: Schema.Union([
     UnsupportedFormatError,
     EncoderRequiresMp4Error,
+    UnsupportedEncodingOptionError,
+    CrfOutOfRangeError,
     OddDimensionsError,
     FfmpegUnavailableError,
     FfmpegFailedError,
@@ -159,14 +320,47 @@ export class EncoderError extends Schema.TaggedError<EncoderError>("corte/Movie/
 export const encoderError = (reason: EncoderError["reason"]) => new EncoderError({ reason })
 
 const decodeH264Encoder = Schema.decodeUnknownEffect(H264Encoder)
-export const decodeOutput = Effect.fnUntraced(function* (output: string, requested: H264Encoder | undefined) {
+const decodeFinite = Schema.decodeUnknownEffect(Schema.Finite)
+const decodeBitrate = Schema.decodeUnknownEffect(Bitrate)
+
+export const defaultCrf = (format: Format): number | undefined =>
+  format === "mp4" ? 18 : format === "webm" ? 28 : undefined
+
+export const decodeOutput = Effect.fnUntraced(function* (
+  output: string,
+  requested?: {
+    readonly encoder?: H264Encoder | undefined
+    readonly crf?: number | undefined
+    readonly maxBitrate?: Bitrate | undefined
+  },
+) {
   const format = formatOf(output)
   if (format === undefined) return yield* encoderError(new UnsupportedFormatError({ output }))
-  const encoder = requested === undefined ? undefined : yield* decodeH264Encoder(requested)
+  const encoder = requested?.encoder === undefined ? undefined : yield* decodeH264Encoder(requested.encoder)
   if (encoder !== undefined && format !== "mp4") {
     return yield* encoderError(new EncoderRequiresMp4Error({ output, encoder }))
   }
-  return { format, encoder }
+  const requestedCrf = requested?.crf === undefined ? undefined : yield* decodeFinite(requested.crf)
+  const maxBitrate = requested?.maxBitrate === undefined ? undefined : yield* decodeBitrate(requested.maxBitrate)
+  const maxBitrateBps = maxBitrate === undefined ? undefined : bitrateBps(maxBitrate)
+  let crf: number | undefined
+  if (requestedCrf !== undefined) {
+    if (format !== "mp4" && format !== "webm") {
+      return yield* encoderError(new UnsupportedEncodingOptionError({ output, option: "crf", format }))
+    }
+    if (format === "mp4" && encoder === "h264_videotoolbox") {
+      return yield* encoderError(new UnsupportedEncodingOptionError({ output, option: "crf", format, encoder }))
+    }
+    const maximum = format === "mp4" ? 51 : 63
+    if (!Number.isInteger(requestedCrf) || requestedCrf < 0 || requestedCrf > maximum) {
+      return yield* encoderError(new CrfOutOfRangeError({ output, format, crf: requestedCrf, minimum: 0, maximum }))
+    }
+    crf = requestedCrf
+  }
+  if (maxBitrate !== undefined && format !== "mp4" && format !== "webm") {
+    return yield* encoderError(new UnsupportedEncodingOptionError({ output, option: "maxBitrate", format }))
+  }
+  return { format, encoder, crf, maxBitrate, maxBitrateBps }
 })
 
 /** What FFmpeg's `-benchmark` says it took, read from the end of its log. */
@@ -196,7 +390,9 @@ const x264 = { preset: "veryfast", crf: "18" } as const
 // will join later can use the native writer, never a command supplied by a film.
 const videoPiece = Symbol.for("corte/encoding/H264Piece")
 type VideoCommand = Part["command"] & {
-  readonly [videoPiece]: typeof x264 & {
+  readonly [videoPiece]: {
+    readonly preset: string
+    readonly crf: string
     readonly file: string
     readonly threads: number
     readonly num: number
@@ -208,23 +404,41 @@ const isVideoCommand = (command: Part["command"]): command is VideoCommand => Pr
 
 export const videoOf = ({ command }: Part) => (isVideoCommand(command) ? command[videoPiece] : undefined)
 
-const mp4EncoderArgs = (encoder: H264Encoder, pixelsPerSecond: number): ReadonlyArray<string> => {
+const vbvArgs = (maxBitrateBps: number | undefined): ReadonlyArray<string> =>
+  maxBitrateBps === undefined ? [] : ["-maxrate", String(maxBitrateBps), "-bufsize", String(maxBitrateBps * 2)]
+
+const mp4EncoderArgs = (
+  encoder: H264Encoder,
+  pixelsPerSecond: number,
+  crf: number | undefined,
+  maxBitrateBps: number | undefined,
+): ReadonlyArray<string> => {
   switch (encoder) {
     case "libx264":
-      return ["-c:v", "libx264", "-preset", x264.preset, "-crf", x264.crf]
+      return ["-c:v", "libx264", "-preset", x264.preset, "-crf", String(crf ?? 18), ...vbvArgs(maxBitrateBps)]
     case "h264_nvenc":
-      return ["-c:v", "h264_nvenc", "-preset", "p5", "-rc", "vbr", "-cq", "18", "-b:v", "0", "-bf", "0"]
-    case "h264_videotoolbox":
-      // VideoToolbox's constant-quality mode needs an ARM64 FFmpeg. Use the same bitrate policy
-      // on both Mac architectures, scaled to the amount of video being encoded.
       return [
         "-c:v",
-        "h264_videotoolbox",
+        "h264_nvenc",
+        "-preset",
+        "p5",
+        "-rc",
+        "vbr",
+        "-cq",
+        String(crf ?? 18),
         "-b:v",
-        String(Math.max(100_000, Math.round(pixelsPerSecond * 0.15))),
+        "0",
+        ...vbvArgs(maxBitrateBps),
         "-bf",
         "0",
       ]
+    case "h264_videotoolbox": {
+      // VideoToolbox's constant-quality mode needs an ARM64 FFmpeg. Use the same bitrate policy
+      // on both Mac architectures, scaled to the amount of video being encoded.
+      const autoBitrate = Math.max(100_000, Math.round(pixelsPerSecond * 0.15))
+      const targetBitrate = maxBitrateBps === undefined ? autoBitrate : Math.min(autoBitrate, maxBitrateBps)
+      return ["-c:v", "h264_videotoolbox", "-b:v", String(targetBitrate), ...vbvArgs(maxBitrateBps), "-bf", "0"]
+    }
   }
 }
 
@@ -233,12 +447,14 @@ const videoArgs = (
   encoder: H264Encoder,
   pixelsPerSecond: number,
   whole: boolean,
+  crf: number | undefined,
+  maxBitrateBps: number | undefined,
 ): ReadonlyArray<string> => {
   switch (format) {
     case "mp4":
       return [
         ...markedBt709,
-        ...mp4EncoderArgs(encoder, pixelsPerSecond),
+        ...mp4EncoderArgs(encoder, pixelsPerSecond, crf, maxBitrateBps),
         "-pix_fmt",
         "yuv420p",
         // A piece is read once, to be joined: only the movie itself starts with its index.
@@ -268,9 +484,11 @@ const videoArgs = (
         "-pix_fmt",
         "yuva420p",
         "-crf",
-        "28",
+        String(crf ?? 28),
+        // VP9 constrained quality requires -b:v <cap> alongside -maxrate/-bufsize; -b:v 0 is unconstrained CQ.
         "-b:v",
-        "0",
+        maxBitrateBps === undefined ? "0" : String(maxBitrateBps),
+        ...vbvArgs(maxBitrateBps),
         "-row-mt",
         "1",
         "-deadline",
@@ -307,6 +525,8 @@ export interface Piece {
 export interface RecordOptions {
   readonly format: Format
   readonly encoder: H264Encoder
+  readonly crf?: number | undefined
+  readonly maxBitrate?: Bitrate | undefined
   readonly pieces: readonly [Piece, ...ReadonlyArray<Piece>]
   /** Frames in the works at once, being drawn or encoded. */
   readonly concurrency: number
@@ -357,6 +577,8 @@ export const commandOf = ({
   frames,
   format,
   encoder,
+  crf,
+  maxBitrate,
   threads,
   file,
   sound,
@@ -367,12 +589,15 @@ export const commandOf = ({
   readonly frames: number
   readonly format: Format
   readonly encoder: H264Encoder
+  readonly crf?: number | undefined
+  readonly maxBitrate?: Bitrate | undefined
   readonly threads: number
   readonly file: string
   readonly sound: string | undefined
   readonly title: string | undefined
   readonly whole: boolean
 }): readonly [string, ...Array<string>] => {
+  const maxBitrateBps = maxBitrate === undefined ? undefined : bitrateBps(maxBitrate)
   // GIFs have no sound; the others take the soundtrack in their own codec, as long as the picture.
   const samples = Rate.firstSample(frames, sampleRate, fps)
   const audio =
@@ -425,13 +650,29 @@ export const commandOf = ({
     ...(title === undefined ? [] : ["-metadata", `title=${title}`]),
     "-threads",
     String(threads),
-    ...videoArgs(format, encoder, width * height * fps, whole),
+    ...videoArgs(format, encoder, width * height * fps, whole, crf, maxBitrateBps),
     file,
   ]
-  if (whole || sound !== undefined || title !== undefined || format !== "mp4" || encoder !== "libx264") return command
+  if (
+    whole ||
+    sound !== undefined ||
+    title !== undefined ||
+    format !== "mp4" ||
+    encoder !== "libx264" ||
+    maxBitrateBps !== undefined
+  ) {
+    return command
+  }
   const rate = Rate.ratioOf(fps)
   return Object.assign(command, {
-    [videoPiece]: { ...x264, file, threads, num: Number(rate.frames), den: Number(rate.per) },
+    [videoPiece]: {
+      preset: x264.preset,
+      crf: String(crf ?? 18),
+      file,
+      threads,
+      num: Number(rate.frames),
+      den: Number(rate.per),
+    },
   })
 }
 
@@ -455,7 +696,7 @@ export const record = <E>(
   Stream.unwrap(
     Effect.gen(function* () {
       const path = yield* Path.Path
-      const { format, encoder, pieces, whole } = options
+      const { format, encoder, crf, maxBitrate, pieces, whole } = options
       const { width, height, fps } = prepared.video
       const { encoding, threads } = shares(options)
       yield* Effect.annotateCurrentSpan({
@@ -471,6 +712,8 @@ export const record = <E>(
           frames: piece.durationInFrames,
           format,
           encoder,
+          crf,
+          maxBitrate,
           threads,
           file: path.resolve(piece.file),
           sound: undefined,
