@@ -1,6 +1,6 @@
 import { source as spaceSource } from "../src/engine/source.ts"
 import { expect, it } from "@effect/vitest"
-import { Effect, Schema } from "effect"
+import { Effect } from "effect"
 import { Film, Movie, Space, Video } from "corte-video"
 import { Inter, services, skiaOver } from "../../../tests/support.ts"
 import { shutter, spaceReady } from "../../../tests/space-support.ts"
@@ -265,15 +265,14 @@ it.effect.skipIf(!spaceReady)("reflects from where each copy is, the other copie
   }).pipe(Effect.provide(services)),
 )
 
+const seenInput = Space.input.pass("seen", "color")
 it.effect.skipIf(!spaceReady)("takes h.group.reflections in a view, a planar mirror beside it", () =>
   Effect.gen(function* () {
     // A floor that mirrors the ball as the wet road does: its own view, read by its shader. The
     // ball shows the card behind the camera and the floor, which shows the ball as the sky lights it.
     const mirror = Space.pass("Floor", { mirror: "surface" })
     const shine = Space.shader("Shine", {
-      params: Schema.Struct({}),
-      inputs: { seen: "passColor" },
-      surface: "surface.color=mix(surface.color, sample_seen(input.screenUV).rgb, 0.6);",
+      surface: Space.wgsl`surface.color=mix(surface.color, ${seenInput.sample}(input.screenUV).rgb, 0.6);`,
     })
     const Studio = Space.view({
       name: "Studio",
@@ -295,7 +294,7 @@ it.effect.skipIf(!spaceReady)("takes h.group.reflections in a view, a planar mir
               .rotation([-90, 0, 0])
               .scale(6)
               .material({ color: "#303030", unlit: true })
-              .material(shine.with({}, { seen: mirror.color })),
+              .material(shine.with({ seen: mirror.color })),
           ),
     })
     const Shot = Video.view({ name: "Shot", view: (h) => h.space(Studio(h, {})) })

@@ -365,15 +365,12 @@ it.effect.skipIf(!spaceReady)("keeps the sun out of the fog below thin panels an
   }).pipe(Effect.provide(services)),
 )
 
+const feedInput = Space.input.pass("feed", "color")
 it.effect.skipIf(!spaceReady)("keeps the air behind a mirror out of its reflection", () =>
   Effect.gen(function* () {
     const floor = { rotation: [-90, 0, 0] } satisfies Space.Placement
     const reflected = Space.pass("Floor", { mirror: { placements: [floor] } })
-    const copy = Space.shader("Copy", {
-      params: Schema.Struct({}),
-      inputs: { feed: "passColor" },
-      surface: "surface.color=sample_feed(input.screenUV).rgb;",
-    })
+    const copy = Space.shader("Copy", { surface: Space.wgsl`surface.color=${feedInput.sample}(input.screenUV).rgb;` })
     // A beam wholly under the floor, which the floor hides from the camera and the mirror can't see:
     // the same frame whether the fog shows it or not.
     const frame = (lit: boolean) => {
@@ -392,7 +389,7 @@ it.effect.skipIf(!spaceReady)("keeps the air behind a mirror out of its reflecti
                 .geometry({ width: 30, height: 30 })
                 .placement(floor)
                 .material({ unlit: true })
-                .material(copy.with({}, { feed: reflected.color })),
+                .material(copy.with({ feed: reflected.color })),
               h.spotLight
                 .position([-12, -2, 3])
                 .target({ world: [12, -2, 3] })

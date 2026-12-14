@@ -18,6 +18,9 @@ use super::super::program::WORKGROUP;
 pub(crate) const FIRST_ATTRIBUTE: u32 = 3;
 /// At most this many state fields: the read's checks and its bounds hold a slot for each.
 pub(crate) const FIELDS: usize = 8;
+/// Where the checks keep the first step that read past the end: of the state, at this slot, and
+/// of each input, at the slots after it. Each starts at `u32::MAX`.
+pub(crate) const MISSES: usize = 2 * FIELDS;
 
 /// What a film declared of a simulation, as the source is made from it.
 pub(crate) struct Shape<'a> {
@@ -28,6 +31,9 @@ pub(crate) struct Shape<'a> {
     pub(crate) init: &'a str,
     pub(crate) update: &'a str,
     pub(crate) between: Option<&'a str>,
+    pub(crate) inputs: &'a [super::super::data::Input],
+    pub(crate) declarations: &'a [super::super::link::Declaration],
+    pub(crate) uses: &'a std::collections::BTreeMap<String, usize>,
 }
 
 fn ty(name: &str, size: usize) -> Result<&'static str> {
@@ -51,7 +57,15 @@ pub(crate) fn stride(state: &[(String, usize)]) -> usize {
 
 /// The module, checked by naga: a mistake in a block names the block and its line.
 pub(crate) fn source(shape: &Shape<'_>) -> Result<String> {
-    let Shape { name, params, attributes, state, init, update, between } = shape;
+    let Shape { name, params, attributes, state, init, update, between, inputs, declarations, uses } = shape;
+    use super::super::{data, link};
+    if let Some(problem) = link::check(declarations, uses) {
+        return Err(failure(format!("{name}: {problem}")));
+    }
+    let blocks: Vec<&str> = [Some(*init), Some(*update), *between].into_iter().flatten().collect();
+    let reached = link::reached(declarations, uses, &blocks);
+    let scope = link::program_scope(declarations, uses);
+    let own = |code: &str| if reached.is_empty() { code.to_owned() } else { link::rename(code, &scope) };
     let stride = stride(state);
     let mut source = String::from(
         "struct FilmHeader {
@@ -99,6 +113,12 @@ pub(crate) fn source(shape: &Shape<'_>) -> Result<String> {
         writeln!(load, "  p.{key} = filmTable[row + {i}u].{swizzle};").unwrap();
     }
     write!(source, "}}\n{load}  return p;\n}}\n").unwrap();
+    // The step an entry point runs, which a read past an end records.
+    source.push_str("var<private> filmStepNow: u32;\n");
+    // What it reads by position follows the table, read once for the whole run.
+    let base = format!("filmHeader.rows * {}u", params.len().max(1));
+    let miss = |k: usize| format!("atomicMin(&filmStatus[{}u], filmStepNow);", MISSES + 1 + k);
+    source.push_str(&data::source(inputs, &data::Reach { values: "filmTable", base: &base, pictures: &[], level: true, miss: Some(&miss) }));
 
     source.push_str("struct FilmStep { index: u32, count: u32, step: u32, time: f32, seconds: f32, toward: f32 }\nstruct FilmAttributes {\n");
     if attributes.is_empty() {
@@ -134,15 +154,28 @@ pub(crate) fn source(shape: &Shape<'_>) -> Result<String> {
         write!(source, "fn filmLoad{which}(index: u32) -> FilmState {{\n  var s: FilmState;\n  let at = index * {stride}u;\n{load}  return s;\n}}\n").unwrap();
     }
     write!(source, "fn filmStore(index: u32, s: FilmState) {{\n  let at = index * {stride}u;\n{store}}}\n").unwrap();
-    source.push_str("// Another element's last state; an index past the last element reads the last.\nfn stateAt(index: u32) -> FilmState { return filmLoadA(min(index, filmHeader.count - 1u)); }\n");
+    writeln!(
+        source,
+        "// Another element's last state. An index past the last fails the frame, at the step it was read.
+fn stateAt(index: u32) -> FilmState {{
+  if (index >= filmHeader.count) {{ atomicMin(&filmStatus[{MISSES}u], filmStepNow); }}
+  return filmLoadA(min(index, filmHeader.count - 1u));
+}}"
+    )
+    .unwrap();
     source.push_str(include_str!("../compute/random.wgsl"));
+    let mut spans: Vec<(String, usize, usize)> = Vec::new();
+    for &i in &reached {
+        spans.push((declarations[i].name.clone(), source.lines().count() + 1, declarations[i].wgsl.lines().count().max(1)));
+        writeln!(source, "{}", link::linked_source(declarations, i)).unwrap();
+    }
 
     // The film's blocks, each the body of a function: where each starts, to name a mistake's line.
     let mut blocks = Vec::new();
     let mut block = |source: &mut String, label: &'static str, head: &str, start: &str, code: &str| {
         writeln!(source, "{head} {{\n  {start}").unwrap();
         blocks.push((label, source.lines().count() + 1, code.lines().count().max(1)));
-        writeln!(source, "{code}\n  return output;\n}}").unwrap();
+        writeln!(source, "{}\n  return output;\n}}", own(code)).unwrap();
     };
     block(&mut source, "init", "fn filmInitBlock(input: FilmStep, params: FilmParams, attributes: FilmAttributes) -> FilmState", "var output: FilmState;", init);
     block(&mut source, "update", "fn filmUpdateBlock(input: FilmStep, params: FilmParams, attributes: FilmAttributes, state: FilmState) -> FilmState", "var output = state;", update);
@@ -178,6 +211,7 @@ fn filmInput(index: u32, step: u32, toward: f32) -> FilmStep {{
 fn filmInit(@builtin(global_invocation_id) id: vec3u) {{
   let index = filmElement(id);
   if (index >= filmHeader.count) {{ return; }}
+  filmStepNow = 0u;
   filmStore(index, filmInitBlock(filmInput(index, 0u, 0.0), filmParamsAt(0u), filmAttributesAt(index)));
 }}
 @compute @workgroup_size({WORKGROUP})
@@ -185,6 +219,7 @@ fn filmUpdate(@builtin(global_invocation_id) id: vec3u) {{
   let index = filmElement(id);
   if (index >= filmHeader.count) {{ return; }}
   let step = filmHeader.base + filmTick.x;
+  filmStepNow = step;
   filmStore(index, filmUpdateBlock(filmInput(index, step, 0.0), filmParamsAt(step), filmAttributesAt(index), filmLoadA(index)));
 }}
 @compute @workgroup_size({WORKGROUP})
@@ -192,6 +227,7 @@ fn filmRead(@builtin(global_invocation_id) id: vec3u) {{
   let index = filmElement(id);
   if (index >= filmHeader.count) {{ return; }}
   let step = filmHeader.base;
+  filmStepNow = step;
   var output = filmLoadA(index);
   if (filmHeader.toward > 0.0) {{
     output = filmBetweenBlock(filmInput(index, step, filmHeader.toward), filmParamsAt(step), filmAttributesAt(index), output, filmLoadB(index));
@@ -207,8 +243,10 @@ fn filmRead(@builtin(global_invocation_id) id: vec3u) {{
         let location = blocks
             .iter()
             .find(|(_, first, lines)| (*first..*first + *lines).contains(&line))
-            .map_or_else(|| "bindings".to_owned(), |(label, first, _)| format!("{label} line {}", line + 1 - first));
-        failure(format!("{name} {location}: {reason}"))
+            .map(|(label, first, _)| format!("{label} line {}", line + 1 - first))
+            .or_else(|| spans.iter().find(|(_, at, n)| (*at..at + n).contains(&line)).map(|(label, at, _)| format!("{label} line {}", line + 1 - at)))
+            .unwrap_or_else(|| "bindings".to_owned());
+        failure(format!("{name} {location}: {}", link::unrenamed(&reason)))
     };
     let module = naga::front::wgsl::parse_str(&source).map_err(|e| diagnostic(e.location(&source), e.emit_to_string(&source)))?;
     naga::valid::Validator::new(naga::valid::ValidationFlags::all(), naga::valid::Capabilities::default())
@@ -227,7 +265,7 @@ mod tests {
 
     fn made(update: &str, between: Option<&str>) -> Result<String> {
         let (params, state, update, between) = rain(update, between);
-        source(&Shape { name: "Rain", params: &params, attributes: &[("home".into(), 2)], state: &state, init: "output.position = vec3f(attributes.home, 1.0);", update, between })
+        source(&Shape { name: "Rain", params: &params, attributes: &[("home".into(), 2)], state: &state, init: "output.position = vec3f(attributes.home, 1.0);", update, between, inputs: &[], declarations: &[], uses: &Default::default() })
     }
 
     #[test]

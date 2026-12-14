@@ -14,19 +14,20 @@ const prepare = (world: Space.Picture) => {
   return Film.prepare(Film.make({ video, defaultFont: Inter, timeline: () => Film.shot(Shot, { length: "1 second" }) }))
 }
 
+const subjectInput = Space.input.layer("subject")
+const labelInput = Space.input.picture("label", { read: "color" })
 const reveal = Space.post("Reveal", {
   params: Schema.Struct({ distance: Schema.Finite }),
-  inputs: { subject: "mask", label: "color" },
-  wgsl: `let uv = input.screenUV;
+  wgsl: Space.wgsl`let uv = input.screenUV;
     let z = depthAt(uv);
-    let label = sample_label(uv);
+    let label = ${labelInput.sample}(uv);
     if (!z.hit || z.distance > params.distance) {
       pixel = label;
     } else {
-      pixel = vec4f(sample_subject(uv), abs(normalAt(uv).z), 0, 1);
+      pixel = vec4f(${subjectInput.sample}(uv), abs(normalAt(uv).z), 0, 1);
     }`,
 })
-const swap = Space.post("Swap", { params, wgsl: "pixel = colorAt(input.screenUV).bgra;" })
+const swap = Space.post("Swap", { params, wgsl: Space.wgsl`pixel = colorAt(input.screenUV).bgra;` })
 
 it.effect.skipIf(!spaceReady)(
   "occludes a drawing, chains main-camera effects and reproduces a frame after seeking",
@@ -42,13 +43,14 @@ it.effect.skipIf(!spaceReady)(
               .camera(camera)
               .environment({ antialias })
               .post(
-                reveal.with(
-                  { distance: 6 },
-                  { subject: product, label: Video.texture({ width: 8, height: 8 }, s.slots.title) },
-                ),
+                reveal.with({
+                  distance: 6,
+                  subject: product,
+                  label: Video.texture({ width: 8, height: 8 }, s.slots.title),
+                }),
               )
               .children(s.plane.position([s.reads.time.age * 2, 0, 0]).material({ layer: product }))
-              .post([false, swap.with({})], undefined),
+              .post([false, swap.with()], undefined),
         })
         const Shot = Video.view({
           name: "Shot",
@@ -66,7 +68,8 @@ it.effect.skipIf(!spaceReady)(
               name: "Reveal",
               at: "post[0]",
               params: { distance: 6 },
-              inputs: { subject: "Product", label: "drawing/0" },
+              camera: { subject: "Product" },
+              data: { label: { kind: "picture", picture: "drawing/0" } },
             },
             { name: "Swap", at: "post[1]" },
           ])
@@ -86,7 +89,7 @@ it.effect.skipIf(!spaceReady)("picks the nearer surface's normal and depth toget
   Effect.gen(function* () {
     const surface = Space.post("Surface", {
       params,
-      wgsl: `let z = depthAt(input.screenUV);
+      wgsl: Space.wgsl`let z = depthAt(input.screenUV);
         let tilted = abs(normalAt(input.screenUV).y) > 0.5;
         pixel = vec4f(select(0.0, 1.0, tilted), select(0.0, 1.0, z.hit && z.distance < 4.5), 0, 1);`,
     })
@@ -100,7 +103,7 @@ it.effect.skipIf(!spaceReady)("picks the nearer surface's normal and depth toget
           h.plane.geometry({ width: 3, height: 2 }),
           h.plane.geometry({ width: 1, height: 1 }).rotation([45, 0, 0]).position([halfPixel, 0, 1]),
         )
-        .post(surface.with({})),
+        .post(surface.with()),
     )
     const { look } = yield* skiaOver(film.assets)
     const shot = yield* look(yield* film.sceneAt(Film.FrameIndex.make(0)))
@@ -115,14 +118,14 @@ it.effect.skipIf(!spaceReady)("distinguishes zero depth from empty space and run
   Effect.gen(function* () {
     const hit = Space.post("Zero", {
       params,
-      wgsl: `let z = depthAt(input.screenUV);
+      wgsl: Space.wgsl`let z = depthAt(input.screenUV);
       pixel = vec4f(select(0.0, 1.0, z.hit), select(0.0, 1.0, z.distance == 0.0), 0, 1);`,
     })
     for (const present of [true, false]) {
       const film = yield* prepare(
         h.world
           .camera(camera)
-          .post(hit.with({}))
+          .post(hit.with())
           .children(present && h.plane.position([0, 0, 5])),
       )
       const { look } = yield* skiaOver(film.assets)
@@ -133,26 +136,29 @@ it.effect.skipIf(!spaceReady)("distinguishes zero depth from empty space and run
   }).pipe(Effect.provide(services)),
 )
 
+const heroInput = Space.input.layer("hero")
+const zInput = Space.input.pass("z", "depth")
+const sideInput = Space.input.pass("side", "color")
+const otherInput = Space.input.pass("other", "color")
 it.effect.skipIf(!spaceReady)("samples two independent cameras without making them readers of one another", () =>
   Effect.gen(function* () {
     const side = Space.pass("Side", { camera: { ...camera, position: [0, 0, 70_000] } })
     const other = Space.pass("Other", { exclude: [product] })
     const relay = Space.post("Relay", {
       params,
-      inputs: { hero: "mask", z: "passDepth", side: "passColor", other: "passColor" },
-      wgsl: `let uv = input.screenUV;
-        pixel = vec4f(sample_hero(uv) * sample_side(uv).r, sample_z(uv).a, sample_other(uv).b, 1);`,
+      wgsl: Space.wgsl`let uv = input.screenUV;
+        pixel = vec4f(${heroInput.sample}(uv) * ${sideInput.sample}(uv).r, ${zInput.sample}(uv).a, ${otherInput.sample}(uv).b, 1);`,
     })
     const film = yield* prepare(
       h.world
         .camera({ ...camera, projection: { kind: "perspective", fov: 40 } })
         .environment({ background: "blue" })
         .children(h.box.material({ layer: product, color: "red", unlit: true }))
-        .post(relay.with({}, { hero: product, z: side.depth, side: side.color, other: other.color })),
+        .post(relay.with({ hero: product, z: side.depth, side: side.color, other: other.color })),
     )
     const { layout, scene } = yield* Movie.inspect(film, Film.FrameIndex.make(0))
     expect(layout.flatMap((n) => n.passes ?? [])).toMatchObject([
-      { name: "Side", outputs: ["depth", "color"], readers: ["post[0]"] },
+      { name: "Side", outputs: ["color", "depth"], readers: ["post[0]"] },
       { name: "Other", outputs: ["color"], readers: ["post[0]"] },
     ])
     const frame = yield* (yield* skiaOver(film.assets)).look(scene)
@@ -163,10 +169,14 @@ it.effect.skipIf(!spaceReady)("samples two independent cameras without making th
 
 it.effect.skipIf(!spaceReady)("reports a post error at the author's line", () =>
   Effect.gen(function* () {
-    const bad = Space.post("Broken", { params, wgsl: "let uv = input.screenUV;\npixel = missing(uv);" })
+    const bad = Space.post("Broken", {
+      params,
+      wgsl: Space.wgsl`let uv = input.screenUV;
+pixel = missing(uv);`,
+    })
     const error = yield* Effect.flip(
       Effect.gen(function* () {
-        const film = yield* prepare(h.world.camera(camera).post(bad.with({})).children(h.box))
+        const film = yield* prepare(h.world.camera(camera).post(bad.with()).children(h.box))
         yield* (yield* skiaOver(film.assets)).look(yield* film.sceneAt(Film.FrameIndex.make(0)))
       }),
     )
@@ -174,28 +184,25 @@ it.effect.skipIf(!spaceReady)("reports a post error at the author's line", () =>
   }).pipe(Effect.provide(services)),
 )
 
+const pictureInput = Space.input.pass("picture", "color")
 it.effect("a surface mirror needs an explicit plane on a post effect", () =>
   Effect.gen(function* () {
     const mirror = Space.pass("Mirror", { mirror: "surface" })
-    const stamp = Space.post("Stamp", {
-      params,
-      inputs: { picture: "passColor" },
-      wgsl: "pixel = sample_picture(input.screenUV);",
-    })
+    const stamp = Space.post("Stamp", { params, wgsl: Space.wgsl`pixel = ${pictureInput.sample}(input.screenUV);` })
     const Shot = Video.view({
       name: "Mirror",
-      view: (v) => v.space(h.world.camera(camera).post(stamp.with({}, { picture: mirror.color }))),
+      view: (v) => v.space(h.world.camera(camera).post(stamp.with({ picture: mirror.color }))),
     })
     expect((yield* Effect.flip(VideoUI.prerender(Shot, {}, video))).message).toContain("explicit plane")
   }).pipe(Effect.provide(services)),
 )
 
+const foregroundInput = Space.input.layer("foreground")
 it.effect.skipIf(!spaceReady)("keeps layer numbers when a perspective shot reuses its instance rows", () =>
   Effect.gen(function* () {
     const solo = Space.post("Solo", {
       params,
-      inputs: { foreground: "mask" },
-      wgsl: "pixel = vec4f(sample_foreground(input.screenUV),pixel.a,0,1);",
+      wgsl: Space.wgsl`pixel = vec4f(${foregroundInput.sample}(input.screenUV),pixel.a,0,1);`,
     })
     const film = yield* prepare(
       h.world
@@ -204,7 +211,7 @@ it.effect.skipIf(!spaceReady)("keeps layer numbers when a perspective shot reuse
           h.plane.position([-1, 0, 0]).material({ layer: Space.layer("First") }),
           h.box.material({ layer: product }),
         )
-        .post(solo.with({}, { foreground: product })),
+        .post(solo.with({ foreground: product })),
     )
     const { look } = yield* skiaOver(film.assets)
     for (const index of [0, 2, 1]) {
@@ -216,29 +223,31 @@ it.effect.skipIf(!spaceReady)("keeps layer numbers when a perspective shot reuse
   }).pipe(Effect.provide(services)),
 )
 
-export const checkPostBindings = (
-  disjoint: { a: "mask" } | { b: "data" },
-  role: "color" | "mask",
-  inputs: Record<string, "color">,
-) => {
+const logoInput = Space.input.picture("logo", { read: "color" })
+export const checkPostBindings = (name: string) => {
   const hero = product
-  // @ts-expect-error A widened declaration drops required texture keys.
-  Space.shader("Wide", { params, inputs, surface: "" }).with({}, {})
-  // @ts-expect-error A union of binding records cannot fix the GPU layout.
-  Space.post("Loose", { params, inputs: disjoint, wgsl: "" }).with({})
-  // @ts-expect-error One input has one role.
-  Space.post("Role", { params, inputs: { a: role }, wgsl: "" })
+  const unnamed = Space.input.picture(name, { read: "color" })
+  // @ts-expect-error A name the types can't see can't be checked.
+  Space.post("Wide", { wgsl: Space.wgsl`pixel = ${unnamed.sample}(input.screenUV);` }).with({})
+  const heroColor = Space.input.pass("hero", "color")
+  const Role = Space.post("Role", {
+    wgsl: Space.wgsl`pixel = ${heroColor.sample}(input.screenUV) * ${heroInput.sample}(input.screenUV);`,
+  })
+  // @ts-expect-error One name is one input: a layer and a pass color can't share it.
+  Role.with({ hero })
   const world = Space.tags.world.camera(camera)
-  const mixed = Space.post("Mixed", { params, inputs: { hero: "mask", logo: "color" }, wgsl: "" })
+  const mixed = Space.post("Mixed", {
+    wgsl: Space.wgsl`pixel = ${logoInput.sample}(input.screenUV) * ${heroInput.sample}(input.screenUV);`,
+  })
   const texture = { width: 1, height: 1, rgba: new Uint8Array([0, 0, 0, 255]) }
-  world.post(mixed.with({}, { hero, logo: texture }))
-  // @ts-expect-error A texture cannot supply a mask.
-  mixed.with({}, { hero: texture, logo: texture })
+  world.post(mixed.with({ hero, logo: texture }))
+  // @ts-expect-error A picture cannot supply a mask.
+  mixed.with({ hero: texture, logo: texture })
   const env = { antialias: true, post: [] }
   // @ts-expect-error A decoded shader cannot enter the film as an environment.
   world.environment(env)
   // @ts-expect-error A surface shader cannot run on the whole image.
-  world.post(Space.shader("Flat", { params, surface: "" }).with({}))
+  world.post(Space.shader("Flat", { params, surface: Space.wgsl`` }).with())
   // @ts-expect-error A post effect cannot be used as a material.
-  Space.tags.plane.material(mixed.with({}, { hero, logo: texture }))
+  Space.tags.plane.material(mixed.with({ hero, logo: texture }))
 }

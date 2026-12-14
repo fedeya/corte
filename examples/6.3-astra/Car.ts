@@ -84,7 +84,7 @@ const spokes = Space.combine(
 // one exposure. Integrate their coverage rather than flashing five hard edges.
 const spin = Space.shader("WheelExposure", {
   params: Schema.Struct({ phase: Schema.Finite, side: Schema.Finite }),
-  surface: `
+  surface: Space.wgsl`
     let p=vec2f(input.localPosition.x,-input.localPosition.z);
     let a=atan2(p.y,p.x);
     let r=max(.04,length(p));
@@ -122,7 +122,7 @@ const stripe = [-1, 1].map((side) =>
 )
 const lacquer = Space.shader("Clearcoat", {
   params: Schema.Struct({ clock: Schema.Finite, night: Schema.Finite }),
-  surface: `
+  surface: Space.wgsl`
     let r=reflect(-input.viewDirection,surface.normal);
     let u=r.x*0.67+r.y*0.81;
     let sweep=0.5+0.5*cos(4.3*r.z+params.clock*6.0+input.localPosition.z*1.4);

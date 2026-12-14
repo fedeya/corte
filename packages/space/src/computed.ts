@@ -1,6 +1,7 @@
 import * as Schema from "effect/Schema"
 import type { Uniform } from "@corte/core/Pixels"
 import type { Definition } from "@corte/core/internal/space-engine"
+import type { Grid, Grids, List } from "./data.ts"
 
 /** Floats an element of a column takes: a number, or a vector of two to four. */
 export type Size = 1 | 2 | 3 | 4
@@ -22,6 +23,8 @@ export interface Run {
   readonly count: number
   readonly attributes: Readonly<Record<string, Float32Array | Computed>>
   readonly bounds: Readonly<Record<string, Bounds>>
+  /** What it reads by position, by name. */
+  readonly data: Readonly<Record<string, Grid | Grids | List>>
   readonly issue: string | undefined
   /** For a simulation's state, where it was read: `params` are then the first step's. */
   readonly simulation?: Stepped

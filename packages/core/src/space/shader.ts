@@ -11,7 +11,29 @@ const Value = Schema.Union([
   Schema.Tuple([Schema.Finite, Schema.Finite, Schema.Finite]),
   Schema.Tuple([Schema.Finite, Schema.Finite, Schema.Finite, Schema.Finite]),
 ])
-const Role = Schema.Literals(["color", "data", "passColor", "passDepth", "passNormal", "passMask", "mask"])
+const Role = Schema.Literals(["passColor", "passDepth", "passNormal", "passMask", "mask"])
+/** What a program reads of a camera: a pass's color, depth, normals or mask, or a layer's mask. */
+export type CameraRole = typeof Role.Type
+/**
+ * The shape of an input a program reads by position: a grid of 1 to 3 dimensions, read between
+ * cells at a point of its box or a cell at a time, or a list, read an entry at a time. Each cell
+ * or entry holds `size` floats.
+ */
+export type InputShape =
+  | {
+      readonly kind: "grid"
+      readonly dimensions: 1 | 2 | 3
+      readonly size: 1 | 2 | 3 | 4
+      readonly edge: "clamp" | "repeat" | "zero"
+    }
+  | {
+      readonly kind: "grids"
+      readonly dimensions: 1 | 2 | 3
+      readonly size: 1 | 2 | 3 | 4
+      readonly edge: "clamp" | "repeat" | "zero"
+    }
+  | { readonly kind: "list"; readonly size: 1 | 2 | 3 | 4 }
+  | { readonly kind: "picture"; readonly read: "color" | "data"; readonly edge: "clamp" | "repeat" | "zero" }
 const PassPlane = Schema.Struct({
   point: Vector,
   normal: Vector.check(Schema.makeFilter((n) => Math.hypot(...n) > 0 || "Give the plane a nonzero normal")),
@@ -36,6 +58,7 @@ const GpuFinite = Schema.Finite.check(
   Schema.makeFilter((n) => Number.isFinite(Math.fround(n)) || "Expected a finite GPU value"),
 )
 const Bounds = Schema.Struct({ low: Schema.Array(GpuFinite), high: Schema.Array(GpuFinite) })
+const Edge = Schema.Literals(["clamp", "repeat", "zero"])
 
 /**
  * A run of a compute program, as a world names it: by value, so two runs of the same program with
@@ -51,6 +74,8 @@ export interface ComputeRun {
   }
   readonly outputs: { readonly [key: string]: 1 | 2 | 3 | 4 }
   readonly bounds: { readonly [key: string]: typeof Bounds.Type }
+  /** What it reads by position, by name. */
+  readonly data: { readonly [key: string]: DataBinding }
   /** A simulation's state at a moment: what identifies its run, and where the moment falls among its steps. */
   readonly simulation?: SimulationRead
 }
@@ -84,6 +109,10 @@ const Run: Schema.Codec<ComputeRun> = Schema.Struct({
   ),
   outputs: Schema.Record(Schema.String, Attribute.fields.size),
   bounds: Schema.Record(Schema.String, Bounds),
+  data: Schema.Record(
+    Schema.String,
+    Schema.suspend((): Schema.Codec<DataBinding> => DataBinding),
+  ),
   simulation: Schema.optionalKey(
     Schema.Struct({
       params: Schema.NonEmptyString,
@@ -96,6 +125,61 @@ const Run: Schema.Codec<ComputeRun> = Schema.Struct({
 })
 export const ComputedColumn: Schema.Codec<ComputedColumn> = Schema.Struct({ run: Run, output: Schema.NonEmptyString })
 
+/**
+ * What a call gives an input it reads by position, as a world names it: a grid's numbers, a
+ * picture over a 2D grid's picture space, or a list's entries. Numbers are an array the shot
+ * holds, by its key, or a run's output.
+ */
+/**
+ * A grid of numbers, as a world names it: its cells, its box, whether its numbers sit at the cells'
+ * centers or on the lattice's corners, how it reads past its edges and its numbers.
+ */
+export interface GridBinding {
+  readonly kind: "grid"
+  readonly cells: ReadonlyArray<number>
+  readonly low: ReadonlyArray<number>
+  readonly high: ReadonlyArray<number>
+  readonly at: "centers" | "corners"
+  readonly edge: "clamp" | "repeat" | "zero"
+  readonly values: string | ComputedColumn
+}
+export type DataBinding =
+  | GridBinding
+  | { readonly kind: "grids"; readonly grids: ReadonlyArray<GridBinding> }
+  | {
+      readonly kind: "picture"
+      readonly picture: string
+      readonly read: "color" | "data"
+      readonly edge: "clamp" | "repeat" | "zero"
+    }
+  | { readonly kind: "list"; readonly count: number; readonly values: string | ComputedColumn }
+const Cells = Schema.Array(Schema.Int.check(Schema.isGreaterThanOrEqualTo(1)))
+const Numbers = Schema.Union([Schema.NonEmptyString, ComputedColumn])
+const GridBinding: Schema.Codec<GridBinding> = Schema.Struct({
+  kind: Schema.Literal("grid"),
+  cells: Cells,
+  low: Schema.Array(GpuFinite),
+  high: Schema.Array(GpuFinite),
+  at: Schema.Literals(["centers", "corners"]),
+  edge: Edge,
+  values: Numbers,
+})
+export const DataBinding: Schema.Codec<DataBinding> = Schema.Union([
+  GridBinding,
+  Schema.Struct({ kind: Schema.Literal("grids"), grids: Schema.Array(GridBinding) }),
+  Schema.Struct({
+    kind: Schema.Literal("picture"),
+    picture: Schema.NonEmptyString,
+    read: Schema.Literals(["color", "data"]),
+    edge: Edge,
+  }),
+  Schema.Struct({
+    kind: Schema.Literal("list"),
+    count: Schema.Int.check(Schema.isGreaterThanOrEqualTo(0)),
+    values: Numbers,
+  }),
+])
+
 const Column = Schema.Union([
   Schema.Struct({ ...Attribute.fields, name: Schema.NonEmptyString, values: Schema.Array(GpuFinite) }),
   Schema.Struct({ ...Attribute.fields, name: Schema.NonEmptyString, computed: ComputedColumn }),
@@ -104,21 +188,23 @@ export const BoundShader = Schema.Struct({
   name: Schema.NonEmptyString,
   params: Schema.Record(Schema.String, Value),
   attributes: Schema.optionalKey(Schema.Array(Column)),
-  inputs: Schema.Record(Schema.String, Schema.NonEmptyString),
+  // What it reads of a camera: a layer's name for a mask, a pass's output for the rest.
+  camera: Schema.Record(Schema.String, Schema.NonEmptyString),
   roles: Schema.Record(Schema.String, Role),
+  data: Schema.optionalKey(Schema.Record(Schema.String, DataBinding)),
   maxDisplacement: Schema.Finite.check(Schema.isGreaterThanOrEqualTo(0)),
   passes: Schema.optionalKey(Schema.Record(Schema.String, Output)),
   // The names of the film's own declarations the program links, dependencies first.
   declarations: Schema.optionalKey(Schema.Array(Schema.NonEmptyString)),
 })
 
-type Roles = Readonly<Record<string, typeof Role.Type>>
-
 export interface Definition {
   readonly name: string
-  readonly roles: Roles
   readonly params: ReadonlyArray<readonly [string, number]>
-  readonly inputs: ReadonlyArray<string>
+  /** What it reads by position, in order. */
+  readonly inputs: ReadonlyArray<InputShape & { readonly name: string }>
+  /** What it reads of a camera, by name and role, in order. */
+  readonly camera: ReadonlyArray<readonly [string, CameraRole]>
   readonly attributes?: ReadonlyArray<typeof Attribute.Type & { readonly name: string }>
   readonly post?: string
   readonly vertex?: string

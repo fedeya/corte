@@ -3,7 +3,7 @@ import { Effect, Schema } from "effect"
 
 const Hologram = Space.shader("Hologram", {
   params: Schema.Struct({ time: Schema.Finite, ink: Schema.String }),
-  surface: `
+  surface: Space.wgsl`
     let grazing = pow(1.0 - abs(dot(surface.normal, input.viewDirection)), 2.1);
     let phase = input.worldPosition.y * 132.0 - params.time * 6.0;
     let line = smoothstep(0.12, 0.92, cos(phase));
@@ -18,7 +18,7 @@ const Wind = Space.shader("Wind", {
   params: Schema.Struct({ time: Schema.Finite, amplitude: Schema.Finite }),
   vertex: {
     maxDisplacement: ({ amplitude }) => 0.28 + 1.5 * Math.abs(amplitude),
-    wgsl: `
+    wgsl: Space.wgsl`
       let u = vertex.uv.x;
       let p = vertex.position;
       let a = params.amplitude;
@@ -32,7 +32,7 @@ const Wind = Space.shader("Wind", {
       let dy = a*u*(0.74*cos(w)+0.38*cos(v));
       vertex.normal = normalize(vec3f(-dx,-dy,1.0));`,
   },
-  surface: `
+  surface: Space.wgsl`
     let uv = input.uv;
     let p = (uv-vec2f(0.5))*vec2f(1.56,1.0);
     let d = length(p);
@@ -45,17 +45,15 @@ const Wind = Space.shader("Wind", {
     surface.color = mix(vec3f(0.89,0.035,0.009),vec3f(1.0,0.805,0.48),pattern);
     surface.emission += surface.color * 0.095;`,
 })
-const edge = `
+const edge = Space.wgsl`
   let p = input.localPosition;
   let field = p.x + 0.38*p.y + 0.19*sin(6.0*p.y+4.0*p.z)*sin(5.0*p.x-2.0*p.z)
     + 0.12*sin(13.0*p.y+17.0*p.z)*cos(9.0*p.x) + 0.06*sin(34.0*p.z+21.0*p.x)*cos(29.0*p.y);
   let d = field - params.threshold;`
 const Dissolve = Space.shader("Dissolve", {
   params: Schema.Struct({ threshold: Schema.Finite }),
-  cutout: edge + "if(d < 0.0) { discard; }",
-  surface:
-    edge +
-    `
+  cutout: Space.wgsl`${edge} if (d < 0.0) { discard; }`,
+  surface: Space.wgsl`${edge}
     let fire = exp(-24.0*abs(d));
     surface.emission += vec3f(7.1,0.85,0.035)*fire + vec3f(3.0,3.2,1.3)*fire*fire;
     surface.color *= 1.0-0.85*exp(-8.0*abs(d));`,

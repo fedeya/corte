@@ -24,7 +24,7 @@ const bolt = (x: number, y: number, z: number, r = 0.042) =>
 const shaft = (a: Space.Vec3, b: Space.Vec3, r: number) => g.tube.geometry({ points: [a, b], radius: r, segments: 28 })
 const stripes = Space.shader("TurnedSteel", {
   params: Schema.Struct({ pads: Schema.Finite }),
-  surface: `
+  surface: Space.wgsl`
     let n=reflect(-input.viewDirection,surface.normal);
     let p=input.localPosition;
     let brushed=fract(sin(dot(floor(vec2f(p.y*560.,p.x*29.)),vec2f(19.15,41.7)))*4171.1);
@@ -35,8 +35,7 @@ const stripes = Space.shader("TurnedSteel", {
     surface.emission+=vec3f(.49,.52,.54)*band+vec3f(.33,.011,.004)*contact;`,
 })
 const benchTop = Space.shader("MachinedAluminium", {
-  params: Schema.Struct({}),
-  surface: `
+  surface: Space.wgsl`
     let p=input.localPosition.xz;
     let r=fract(p*2.+.5)-.5;
     let spot=length(r);
@@ -47,8 +46,7 @@ const benchTop = Space.shader("MachinedAluminium", {
     surface.roughness=.38+.14*stain+.1*scratch;`,
 })
 const garden = Space.shader("Courtyard", {
-  params: Schema.Struct({}),
-  surface: `
+  surface: Space.wgsl`
     let p=input.uv;
     var c=vec3f(.86,.93,1.02);
     for (var j=0; j<4; j++){
@@ -63,8 +61,7 @@ const garden = Space.shader("Courtyard", {
     surface.emission+=c*.11;`,
 })
 const checkers = Space.shader("Tiles", {
-  params: Schema.Struct({}),
-  surface: `
+  surface: Space.wgsl`
     let cell=floor(input.uv*68.);
     let value=0.032+0.009*((cell.x+cell.y)%2.);
     surface.color=vec3f(value,value*.99,value*.94);`,
@@ -155,8 +152,7 @@ const weight = (pads: number) =>
   )
 
 const filament = Space.shader("Filament", {
-  params: Schema.Struct({}),
-  surface: `let layer=cos(input.localPosition.y*837.);
+  surface: Space.wgsl`let layer=cos(input.localPosition.y*837.);
     surface.color*=.79+.13*layer;
     surface.roughness=.67-.08*layer;`,
 })
@@ -165,7 +161,7 @@ const filament = Space.shader("Filament", {
 function printedJaw() {
   const shell = { color: "#383d44", roughness: 0.66 }
   const wall = (x: number, z: number, w: number, d: number, angle = 0) =>
-    box(x, 0.106, z, w, 0.212, d, 0.006).rotation([0, angle, 0]).material(tpu).material(filament.with({}))
+    box(x, 0.106, z, w, 0.212, d, 0.006).rotation([0, angle, 0]).material(tpu).material(filament.with())
   return g.group(
     ...[-1, 1].map((k) =>
       g.lathe
@@ -257,7 +253,7 @@ function room(y: number) {
     elbow: Space.Vec3 = [3.12, 3.48 + y * 0.47, -0.25],
     wrist: Space.Vec3 = [0, 3.05 + y, 0]
   return g.group(
-    box(0, -0.18, 0, 18, 0.35, 8, 0.079).material(steel).material(benchTop.with({})),
+    box(0, -0.18, 0, 18, 0.35, 8, 0.079).material(steel).material(benchTop.with()),
     box(0, 3, -4, 21, 8, 0.12).material({ color: "#898b87" }),
     box(0, 0.41, -3.1, 16, 0.12, 1.62).material(graphite),
     box(-1, 1.022, -3.37, 14, 0.307, 0.11).material(porcelain),
@@ -278,7 +274,7 @@ function room(y: number) {
         disc(k * 1.62, 0.072, 1.61, 0.322, 0.028).material(steel),
       ),
     ),
-    box(-3, 3.56, -3.82, 8.5, 4.25, 0.12).material({ unlit: true }).material(garden.with({})),
+    box(-3, 3.56, -3.82, 8.5, 4.25, 0.12).material({ unlit: true }).material(garden.with()),
     ...many(5, (i) => box(-7.14 + i * 2.08, 3.56, -3.68, 0.13, 4.38, 0.24).material(steel)),
     box(-3, 1.42, -3.65, 8.6, 0.16, 0.52).material(steel),
     box(-3, 3.86, -3.65, 8.6, 0.095, 0.24).material(steel),
@@ -544,7 +540,7 @@ export function bench(h: Video.H, t: number, post: boolean, w = 1280, d = 720) {
                 .geometry({ width: 48, height: 48 })
                 .rotation([-90, 0, 0])
                 .position([0, -0.11, 0])
-                .material(checkers.with({})),
+                .material(checkers.with()),
             ]
           : [
               system,
@@ -561,7 +557,7 @@ export function bench(h: Video.H, t: number, post: boolean, w = 1280, d = 720) {
               ),
               ...(real
                 ? [room(y)]
-                : [g.plane.geometry({ width: 48, height: 48 }).rotation([-90, 0, 0]).material(checkers.with({}))]),
+                : [g.plane.geometry({ width: 48, height: 48 }).rotation([-90, 0, 0]).material(checkers.with())]),
             ]),
       g.pointLight.position([-2.1, 3.8, -1.48]).style({ color: "#e3efff", intensity: 12, range: 8 }),
       g.pointLight

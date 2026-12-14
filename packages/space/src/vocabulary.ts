@@ -31,10 +31,11 @@ import * as View from "effect/ui/View"
 import * as Record from "effect/Record"
 import * as Predicate from "effect/Predicate"
 import * as Schema from "effect/Schema"
-import * as Pass from "./pass.ts"
+import type * as Pass from "./pass.ts"
 import { hold } from "./drawings.ts"
 
-import { Call, isCall, mapRole } from "./shader.ts"
+import { Call, isCall, isPicture, mapRole } from "./shader.ts"
+import { isMounted, Mounted } from "./data.ts"
 
 type Empty = Record<never, never>
 // A picture a surface is painted with: pixels made in code, an image file, or a video drawing
@@ -57,7 +58,7 @@ type Painting<R = unknown> = {
 } & {
   /** Group surfaces for pass exclusions and object masks. */
   readonly layer?: ReturnType<typeof Pass.layer>
-  readonly shader?: Call<Readonly<Record<string, Map<R> | Pass.Output>>> | null
+  readonly shader?: Call<Readonly<Record<string, unknown>>> | null
   /** Replaces the base color, keeping vertex colors and texture. Pass `undefined` to clear this edit. */
   readonly color?: string | undefined
   readonly texture?: Map<R> | undefined
@@ -154,7 +155,9 @@ type SlotsIn<C> = C extends Slot<infer N> ? N : C extends ReadonlyArray<infer I>
 type PaintedSlots<C> = SlotsIn<C> extends infer N ? (N extends string ? { readonly paints: N } : never) : never
 type Painted<M> = PaintedSlots<DrawingOf<M>>
 type Required<M> = Exclude<View.Requirements<DrawingOf<M>>, Component.Shared<"SizeProvider">>
-type ShaderMaps<C> = C extends Call<infer B, infer _T> ? Values<B> : never
+// The pictures a shader's values hold, which its drawings' requirements come from.
+type ShaderMaps<C> = C extends Call<infer B, infer _T> ? DrawnIn<Values<B>> : never
+type DrawnIn<V> = V extends SizedTexture<infer _C> | Sampled<infer _S> ? V : never
 type Maps<P> = P extends unknown
   ? P[Extract<keyof P, "texture" | "normalMap">] | ShaderMaps<P[Extract<keyof P, "shader">]>
   : never
@@ -642,7 +645,7 @@ type Detail<
   levels<const L extends Levels>(levels: L): Detail<UsesOf<Shown<L>>, Needs<Shown<L>>, ClockOf<Shown<L>>, true>
 } & (Ready extends true ? Entry<I, "node", R, HasClock<Clock>> : unknown)
 
-type PostEffect = { readonly shader: Call<Readonly<Record<string, Map | Pass.Layer | Pass.Output>>, "post"> }
+type PostEffect = { readonly shader: Call<Readonly<Record<string, unknown>>, "post"> }
 type OptionalPost = PostEffect | null | false | undefined
 type PostInput = OptionalPost | ReadonlyArray<OptionalPost>
 type PostMaps<C> = C extends ReadonlyArray<infer X> ? Maps<X> : Maps<C>
@@ -943,7 +946,7 @@ const drawingsIn = (material: unknown) => {
   }
   if (Predicate.hasProperty(material, "shader") && isCall(material.shader)) {
     for (const binding of Object.values(material.shader.bindings ?? {})) {
-      if (isDrawing(binding)) found.push(binding)
+      if (isMounted(binding) && isDrawing(binding.picture)) found.push(binding.picture)
     }
   }
   return found
@@ -1120,11 +1123,16 @@ export const vocabulary = (binding: WorldBindings): Vocabulary => {
   // Keep drawings mounted with their owning surface. Resolve only the final paint at capture.
   const shaderPaint = (call: NonNullable<Painting["shader"]> | PostEffect["shader"]) => {
     const { program, bindings, params, maxDisplacement, issue } = call
+    // A picture input's picture is mounted with the surface, as a texture is.
+    const reads = new Map(
+      program.inputs.flatMap((input) => (input.kind === "picture" ? [[input.name, input.read] as const] : [])),
+    )
     const maps =
       bindings &&
-      Record.map(bindings, (picture, key) =>
-        Pass.isOutput(picture) || Pass.isLayer(picture) ? picture : map(picture, mapRole(program, key)),
-      )
+      Record.map(bindings, (value, key) => {
+        const read = reads.get(key)
+        return read !== undefined && isPicture(value) ? new Mounted(map(value, mapRole(read)), read) : value
+      })
     return new Call(call.target, program, maps, params, call.attributes, maxDisplacement, issue)
   }
   const paint = ({ texture, normalMap, shader, layer, ...value }: Painting) => ({

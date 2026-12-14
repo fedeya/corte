@@ -19,11 +19,11 @@ const camera: Space.Camera = {
 const Bounce = Space.simulation("Bounce", {
   params: Schema.Struct({ seed: Schema.Finite, gravity: Schema.Finite }),
   state: { position: { size: 3, bounds: { low: [-2.5, 0, -1], high: [2.5, 4.5, 1] } }, velocity: { size: 3 } },
-  init: `
+  init: Space.wgsl`
     let s = u32(params.seed);
     output.position = vec3f(f32(input.index) / f32(input.count) * 4.0 - 2.0, 1.0 + 3.0 * random(input.index, s), 0.0);
     output.velocity = vec3f(0.0, 0.0, 0.0);`,
-  update: `
+  update: Space.wgsl`
     output.velocity = state.velocity + vec3f(0.0, -params.gravity, 0.0) * input.seconds;
     output.position = state.position + output.velocity * input.seconds;
     if (output.position.y < 0.0) {
@@ -39,7 +39,7 @@ const film = (shutter: boolean, rate = 96, rotate = false) =>
     defaultFont: Inter,
     timeline: () =>
       Effect.gen(function* () {
-        const balls = yield* Bounce.simulate({ seed: 7, gravity: 9.8 }, { count: 12, rate, length: "25 seconds" })
+        const balls = yield* Bounce.simulate({ seed: 7, gravity: 9.8, count: 12, rate, length: "25 seconds" })
         const Balls = Space.view({
           name: "Balls",
           reads: { time: Video.Time },
@@ -118,13 +118,9 @@ it.effect("inspects where a simulation is read, its steps and the bytes of its s
 
 it.effect("dies at the timeline with what to change in a run's options", () =>
   Effect.gen(function* () {
-    const ran = yield* Effect.exit(
-      Bounce.simulate({ seed: 1, gravity: 9.8 }, { count: -1, rate: 30, length: "1 second" }),
-    )
+    const ran = yield* Effect.exit(Bounce.simulate({ seed: 1, gravity: 9.8, count: -1, rate: 30, length: "1 second" }))
     expect(Exit.isFailure(ran) && Cause.pretty(ran.cause)).toContain("Bounce.simulate: count is -1")
-    const rate = yield* Effect.exit(
-      Bounce.simulate({ seed: 1, gravity: 9.8 }, { count: 1, rate: 0.5, length: "1 second" }),
-    )
+    const rate = yield* Effect.exit(Bounce.simulate({ seed: 1, gravity: 9.8, count: 1, rate: 0.5, length: "1 second" }))
     expect(Exit.isFailure(rate) && Cause.pretty(rate.cause)).toContain("rate of whole steps a second")
   }),
 )
@@ -199,8 +195,8 @@ it.effect.skipIf(!spaceReady)("draws a shutter's samples between steps the same 
 const Carry = Space.simulation("Carry", {
   params: Schema.Struct({ speed: Schema.Finite }),
   state: { position: { size: 3, bounds: { low: [-3, -1, -1], high: [3, 1, 1] } } },
-  init: "output.position = vec3f(-2.0, 0.0, 0.0);",
-  update: "output.position = state.position + vec3f(params.speed * input.seconds, 0.0, 0.0);",
+  init: Space.wgsl`output.position = vec3f(-2.0, 0.0, 0.0);`,
+  update: Space.wgsl`output.position = state.position + vec3f(params.speed * input.seconds, 0.0, 0.0);`,
 })
 
 it.effect.skipIf(!spaceReady)("shares steps across lengths without sharing the end or interpolating at it", () =>
@@ -208,9 +204,9 @@ it.effect.skipIf(!spaceReady)("shares steps across lengths without sharing the e
     const Hold = Space.simulation("Hold", {
       params: Schema.Struct({ speed: Schema.Finite }),
       state: { position: { size: 3, bounds: { low: [-2, -1, -1], high: [2, 1, 1] } } },
-      init: "output.position = vec3f(-1.0, 0.0, 0.0);",
-      update: "output.position = state.position + vec3f(params.speed * input.seconds, 0.0, 0.0);",
-      between: "output = before;",
+      init: Space.wgsl`output.position = vec3f(-1.0, 0.0, 0.0);`,
+      update: Space.wgsl`output.position = state.position + vec3f(params.speed * input.seconds, 0.0, 0.0);`,
+      between: Space.wgsl`output = before;`,
     })
     const prepared = yield* Film.prepare(
       Film.make({
@@ -218,8 +214,8 @@ it.effect.skipIf(!spaceReady)("shares steps across lengths without sharing the e
         defaultFont: Inter,
         timeline: () =>
           Effect.gen(function* () {
-            const short = yield* Hold.simulate({ speed: 1 }, { count: 1, rate: 2, length: "1 second" })
-            const long = yield* Hold.simulate({ speed: 1 }, { count: 1, rate: 2, length: "2 seconds" })
+            const short = yield* Hold.simulate({ speed: 1, count: 1, rate: 2, length: "1 second" })
+            const long = yield* Hold.simulate({ speed: 1, count: 1, rate: 2, length: "2 seconds" })
             const Dot = Space.view({
               name: "Dot",
               reads: { time: Video.Time },
@@ -264,7 +260,8 @@ it.effect.skipIf(!spaceReady)("follows parameters that change at each step and b
         timeline: () =>
           Effect.gen(function* () {
             // Still for a second, then one unit a second: at 3 seconds it's 2 units on, at x = 0.
-            const carry = yield* Carry.simulate((now) => ({ speed: now.age < 1 ? 0 : 1 }), {
+            const carry = yield* Carry.simulate({
+              speed: (now) => (now.age < 1 ? 0 : 1),
               count: 1,
               rate: 10,
               length: "4 seconds",
@@ -313,11 +310,10 @@ it.effect.skipIf(!spaceReady)("follows parameters that change at each step and b
 it.effect.skipIf(!spaceReady)("fails a frame whose state blows up, naming the field and the step", () =>
   Effect.gen(function* () {
     const Blow = Space.simulation("Blow", {
-      params: Schema.Struct({}),
       state: { position: { size: 3, bounds: { low: [-1, -1, -1], high: [1, 1, 1] } }, speed: { size: 1 } },
-      init: "output.speed = 1.0;",
+      init: Space.wgsl`output.speed = 1.0;`,
       // Past step 5 the speed grows a hundred billion times a step, which no float holds for long.
-      update: "output.speed = select(state.speed, state.speed * 1e11, input.step > 5u);",
+      update: Space.wgsl`output.speed = select(state.speed, state.speed * 1e11, input.step > 5u);`,
     })
     const prepared = yield* Film.prepare(
       Film.make({
@@ -325,7 +321,7 @@ it.effect.skipIf(!spaceReady)("fails a frame whose state blows up, naming the fi
         defaultFont: Inter,
         timeline: () =>
           Effect.gen(function* () {
-            const blow = yield* Blow.simulate({}, { count: 3, rate: 24, length: "1 second" })
+            const blow = yield* Blow.simulate({ count: 3, rate: 24, length: "1 second" })
             const View = Space.view({
               name: "Blowing",
               reads: { time: Video.Time },

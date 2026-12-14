@@ -1,10 +1,9 @@
 // A portable radio on smoked glass. The dial and its reflection share one clock.
 import { Assets, Film, Sound, Space, Video } from "corte-video"
-import { Effect, Schema } from "effect"
+import { Effect } from "effect"
 
 const Grille = Space.shader("Grille", {
-  params: Schema.Struct({}),
-  surface: `
+  surface: Space.wgsl`
   let cell = input.localPosition.xz * 18.0;
   let grid = vec2f(cell.x + 0.5*(floor(cell.y) % 2.0),cell.y);
   let q = fract(grid)-0.5;
@@ -36,7 +35,7 @@ const Stage = Space.view({
         dial(-0.65, 1.1, 0.555, 0.84, 0.048).material({ color: "#9D2410" }),
         dial(-0.65, 1.1, 0.583, 0.815, 0.06).material(rubber),
         dial(-0.65, 1.1, 0.619, 0.751, 0.018).material({ color: "#46494D", metalness: 0.55, roughness: 0.27 }),
-        dial(-0.65, 1.1, 0.635, 0.735, 0.032).material(Grille.with({})),
+        dial(-0.65, 1.1, 0.635, 0.735, 0.032).material(Grille.with()),
         box([1.12, 0.355, 0.085], [0.875, 1.61, 0.569], 0.041).material(rubber),
         ...Array.from({ length: 25 }, (_, i) =>
           box([0.009, i % 4 === 0 ? 0.15 : 0.07, 0.008], [0.411 + i * 0.0387, 1.64, 0.616], 0).material({

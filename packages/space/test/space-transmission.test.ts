@@ -54,21 +54,18 @@ it.effect.skipIf(!spaceReady)("bends a camera image by IOR and scaled local dist
   }).pipe(Effect.provide(services)),
 )
 
+const imageInput = Space.input.pass("image", "color")
 it.effect.skipIf(!spaceReady)("samples earlier glass, excludes foreground solids and supports secondary cameras", () =>
   Effect.gen(function* () {
     const other = Space.pass("Other", { camera })
-    const see = Space.post("See", {
-      params: Schema.Struct({}),
-      inputs: { image: "passColor" },
-      wgsl: "pixel = sample_image(input.screenUV);",
-    })
+    const see = Space.post("See", { wgsl: Space.wgsl`pixel = ${imageInput.sample}(input.screenUV);` })
     const foreground = h.plane
       .geometry({ width: 0.22, height: 2 })
       .position([-0.14, 0, 1])
       .material({ color: "lime", unlit: true })
     for (const antialias of [true, false]) {
       const shot = world.environment({ antialias })
-      const plain = yield* render(shot.children(left, right, pane).post(see.with({}, { image: other.color })))
+      const plain = yield* render(shot.children(left, right, pane).post(see.with({ image: other.color })))
       expect(plain.at(52, 48)[2]).toBeGreaterThan(220)
       const blocked = yield* render(shot.children(left, right, pane, foreground))
       expect(blocked.at(52, 48)[1]).toBe(0)

@@ -5,12 +5,12 @@ export const road = Space.layer("Pavement")
 
 // The road is the only surface that can ripple. Reject displaced samples
 // landing on a tire or a barrier, even when they share the same screen row.
+const asphaltInput = Space.input.layer("asphalt")
 export const wetRoad = Space.post("WetRoad", {
   params: Schema.Struct({ frame: Schema.Finite, tunnel: Schema.Finite }),
-  inputs: { asphalt: "mask" },
-  wgsl: `
+  wgsl: Space.wgsl`
     let uv=input.screenUV;
-    if(sample_asphalt(uv)>.5){
+    if(${asphaltInput.sample}(uv)>.5){
       let z=depthAt(uv);
       if(z.hit){
         let p=uv*vec2f(44.,162.)-vec2f(.15,1.69)*params.frame;
@@ -28,7 +28,7 @@ export const wetRoad = Space.post("WetRoad", {
         var w=1.;
         for(var i=-2;i<=2;i++){
           let q=uv+offset+ray*f32(i);
-          let keep=sample_asphalt(q);
+          let keep=${asphaltInput.sample}(q);
           c+=colorAt(q).rgb*keep;
           w+=keep;
         }
@@ -42,7 +42,7 @@ export const wetRoad = Space.post("WetRoad", {
 // The camera still holds linear highlights here, before bloom and tone mapping.
 export const wetLens = Space.post("WetLens", {
   params: Schema.Struct({ strength: Schema.Finite }),
-  wgsl: `
+  wgsl: Space.wgsl`
     let uv=input.screenUV;
     var spread=vec3f(0.);
     for(var i=1;i<=7;i++){
@@ -61,7 +61,7 @@ export const wetLens = Space.post("WetLens", {
 // Soften distant contrast while keeping the gripper in focus.
 export const workshopCamera = Space.post("WorkshopCamera", {
   params: Schema.Struct({ distance: Schema.Finite, day: Schema.Finite }),
-  wgsl: `
+  wgsl: Space.wgsl`
     let uv=input.screenUV;
     let z=depthAt(uv);
     let n=normalAt(uv);
@@ -80,8 +80,7 @@ export const workshopCamera = Space.post("WorkshopCamera", {
 
 // Add a fine weave and cool rim light to the rendered glove.
 export const suitFabric = Space.post("SuitFabric", {
-  params: Schema.Struct({}),
-  wgsl: `
+  wgsl: Space.wgsl`
     let uv=input.screenUV;
     let n=normalAt(uv);
     let facing=clamp(n.z,0.,1.);

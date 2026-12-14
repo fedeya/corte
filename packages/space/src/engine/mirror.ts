@@ -10,8 +10,13 @@ const program = (name: string, edit: string, depth = false): Definition => ({
     ["roughness", 1],
     ["blur", 1],
   ],
-  roles: depth ? { room: "passColor", z: "passDepth" } : { room: "passColor" },
-  inputs: depth ? ["room", "z"] : ["room"],
+  inputs: [],
+  camera: depth
+    ? [
+        ["room", "passColor"],
+        ["z", "passDepth"],
+      ]
+    : [["room", "passColor"]],
   // A capture sees the base of a mirror. Its six faces cannot reuse the main
   // camera's reflected image. Only cube faces have a nonnegative hidden range.
   composite: {
@@ -108,10 +113,10 @@ export const mirrorCall = (value: Reflections | undefined, custom: Call | null |
   const room = { pass, channel: "color" as const }
   const shader: Call = {
     name: definition.name,
-    roles: definition.roles,
+    roles: Object.fromEntries(definition.camera),
     params: { strength, roughness, blur },
     maxDisplacement: 0,
-    inputs:
+    camera:
       definition === rough ? { room: "corte/Mirror.color", z: "corte/Mirror.depth" } : { room: "corte/Mirror.color" },
     passes: definition === rough ? { room, z: { pass, channel: "depth" } } : { room },
   }

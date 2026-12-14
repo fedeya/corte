@@ -1,6 +1,6 @@
 // Two point clouds and three trails. Each frame samples the orbits independently.
 import { Animation, Film, Sound, Space, Video } from "corte-video"
-import { Effect, Predicate, Schema } from "effect"
+import { Effect, Predicate } from "effect"
 
 const { sin, cos, PI } = Math
 const h = Space.tags
@@ -45,8 +45,7 @@ const ring = cloud(3600, (i) => {
   }
 })
 const clouds = Space.shader("Clouds", {
-  params: Schema.Struct({}),
-  surface: `
+  surface: Space.wgsl`
     let p = input.localPosition;
     var band = p.y + 0.1*sin(2.0*p.x + p.z);
     for (var i = 0; i < 6; i++) {
@@ -64,7 +63,7 @@ const clouds = Space.shader("Clouds", {
 const planet = h.sphere
   .geometry({ radius: 1.35, segments: 144, rings: 88 })
   .material({ roughness: 0.93 })
-  .material(clouds.with({}))
+  .material(clouds.with())
 
 const orbit = (t: number, i: number): Space.Vec3 => {
   const a = t * (1.46 + 0.23 * i) + i * 2.3
@@ -73,10 +72,9 @@ const orbit = (t: number, i: number): Space.Vec3 => {
   return [cos(a) * r, sin(a) * r * sin(tilt), sin(a) * r * cos(tilt)]
 }
 const halo = Space.shader("Halo", {
-  params: Schema.Struct({}),
   composite: {
     alpha: "blend",
-    wgsl: `
+    wgsl: Space.wgsl`
       let r = length(input.uv - 0.5);
       pixel.a = (1.0 - smoothstep(0.3,0.5,r)) * exp(-12.0*r);`,
   },
@@ -98,7 +96,7 @@ const comet = (now: Video.Now, i: number, color: string) => {
   points.push({ position, width: 0.045, opacity: 1, tint: "white" })
   return h.group(
     Predicate.isTupleOfAtLeast(points, 2) && h.ribbon.geometry({ width: 0.045, points }).material({ emission: 3 }),
-    h.sprite.position(position).scale(1.25).material({ color, emission: 3 }).material(halo.with({})),
+    h.sprite.position(position).scale(1.25).material({ color, emission: 3 }).material(halo.with()),
     point.position(position).scale(0.089).material({ color, emission: 5 }),
     h.pointLight.position(position).style({ color, range: 1.85, intensity: 2.1 }),
   )

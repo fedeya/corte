@@ -13,7 +13,7 @@ import { palmSections } from "./Hands.ts"
 const g = Space.tags
 const Checker = Space.shader("Checker", {
   params: Schema.Struct({ round: Schema.Finite, along: Schema.Finite }),
-  surface: `
+  surface: Space.wgsl`
     let cell = floor(input.uv.x * params.round) + floor(input.uv.y * params.along);
     let odd = step(0.5, fract(cell * 0.5));
     surface.color = mix(vec3f(0.92, 0.9, 0.84), vec3f(0.08, 0.1, 0.14), odd);`,

@@ -119,8 +119,21 @@ interface ShaderCall {
   program: number
   attributes: Array<number>
   params: Array<number>
+  /** The pictures it samples: its camera reads that aren't masks, then the pictures its grids hold. */
   inputs: Array<number>
   texture: number
+  /** What it reads by position, in its program's order. */
+  data: Array<DataCall>
+}
+
+interface DataCall {
+  column: number
+  cells: [number, number, number]
+  low: [number, number, number]
+  high: [number, number, number]
+  edge: number
+  /** For grids read by index, each grid, as a grid's call; for anything else, none. */
+  parts: Array<DataCall>
 }
 
 interface ComputeCall {
@@ -130,6 +143,10 @@ interface ComputeCall {
   attributes: Array<number>
   outputs: Array<number>
   bounds: Array<Array<number>>
+  /** What it reads by position, in its program's order. */
+  data: Array<DataCall>
+  /** The pictures its grids hold, in order. */
+  pictures: Array<number>
 }
 
 interface SimulationCall {
@@ -144,6 +161,8 @@ interface SimulationCall {
   attributes: Array<number>
   outputs: Array<number>
   bounds: Array<Array<number>>
+  /** What it reads by position, in its program's order: columns read once, with its attributes. */
+  data: Array<DataCall>
 }
 
 interface PointPack {

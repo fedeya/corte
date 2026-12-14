@@ -13,9 +13,13 @@ export {
 export {
   Attribute,
   BoundShader,
+  type CameraRole,
   ComputedColumn,
   type ComputeRun,
+  DataBinding,
+  type GridBinding,
   type Definition,
+  type InputShape,
   type SimulationRead,
 } from "./shader.ts"
 export { position as stepAt } from "../time/simulation.ts"

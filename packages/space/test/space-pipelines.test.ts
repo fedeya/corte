@@ -48,7 +48,7 @@ it.effect.skipIf(!spaceReady)("makes a film shader's pipelines as frames first d
     yield* draw(world.children(h.box))
     const Tint = Space.shader("Tint", {
       params: Schema.Struct({ amount: Schema.Finite }),
-      surface: "surface.color = surface.color * params.amount;",
+      surface: Space.wgsl`surface.color = surface.color * params.amount;`,
     })
     const tinted = world.children(h.box.material(Tint.with({ amount: 0.5 })))
     // One for the solid, one-sided, antialiased way it's drawn, and none of the others.
