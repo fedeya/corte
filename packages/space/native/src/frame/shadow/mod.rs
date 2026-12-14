@@ -95,6 +95,7 @@ impl Shadow {
     /// joints of their skins.
     fn cast(&self, scene: &Scene, encoder: &mut wgpu::CommandEncoder, views: &[Matrix], target: &wgpu::TextureView, side: u32, columns: u32) -> Result<()> {
         let gpu = scene.gpu;
+        let timed = crate::frame::timing::slot();
         let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
             label: Some("shadow"),
             color_attachments: &[],
@@ -103,7 +104,7 @@ impl Shadow {
                 depth_ops: Some(wgpu::Operations { load: wgpu::LoadOp::Clear(1.0), store: wgpu::StoreOp::Store }),
                 stencil_ops: None,
             }),
-            timestamp_writes: None,
+            timestamp_writes: timed.as_ref().map(crate::frame::timing::Slot::render),
             occlusion_query_set: None,
             multiview_mask: None,
         });

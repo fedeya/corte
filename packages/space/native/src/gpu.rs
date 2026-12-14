@@ -264,7 +264,8 @@ impl Gpu {
         let (device, queue) = adapter
             .request_device(&wgpu::DeviceDescriptor {
                 label: Some("corte space"),
-                required_features: wgpu::Features::empty(),
+                // When it can: a measure reads how long each step of a frame takes on it.
+                required_features: adapter.features() & wgpu::Features::TIMESTAMP_QUERY,
                 required_limits: wgpu::Limits { max_texture_dimension_2d: 8192,
                     // Keep room for the same six film inputs on glass where the device supports it.
                     max_sampled_textures_per_shader_stage: adapter.limits().max_sampled_textures_per_shader_stage.min(18),

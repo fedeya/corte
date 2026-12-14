@@ -345,3 +345,99 @@ export const current = Effect.flatMap(
 )
 
 export const probe = Effect.scoped(Effect.flatMap(current, (gpu) => gpu.stage))
+
+/**
+ * The steps of drawing a world on the GPU, as a measure names them: the world's settings that
+ * draw (`shadows`, `occlusion`, `focus`, `bloom`, `outline`, `rays`, `post`, `passes`,
+ * `reflections`, `computes`, `simulations`, `fog scatter`, `antialias`, `shutter`), what it draws
+ * (`solid things`, `clear things`), and the renderer's own work (`textures`, the frame's pictures
+ * made ready; `composite`, fog and sky over the solid things; `output`, the picture read back).
+ *
+ * @category models
+ */
+export const GpuStepName = Schema.Literals([
+  "textures",
+  "simulations",
+  "computes",
+  "shadows",
+  "passes",
+  "reflections",
+  "occlusion",
+  "solid things",
+  "antialias",
+  "composite",
+  "fog scatter",
+  "outline",
+  "clear things",
+  "post",
+  "rays",
+  "focus",
+  "bloom",
+  "shutter",
+  "output",
+])
+/** @category models */
+export type GpuStepName = typeof GpuStepName.Type
+
+/**
+ * A step of drawing a world on the GPU: what it draws, the milliseconds its passes took there in
+ * all, and in how many of the world's samples it ran.
+ *
+ * @category models
+ */
+export const GpuStep = Schema.Struct({ step: GpuStepName, ms: Schema.Finite, samples: Schema.Int })
+/** @category models */
+export type GpuStep = typeof GpuStep.Type
+
+/**
+ * A world drawn while timed: its shutter's samples, 1 without one, and its steps in the order each
+ * first ran.
+ *
+ * @category models
+ */
+export const GpuWorld = Schema.Struct({ samples: Schema.Int, steps: Schema.Array(GpuStep) })
+/** @category models */
+export type GpuWorld = typeof GpuWorld.Type
+
+/**
+ * The worlds drawn on the GPU while timed, in the order they were drawn, and how many more a GPU
+ * drew that writes no times at the ends of its passes, which can't be timed.
+ *
+ * @category models
+ */
+export const GpuTimes = Schema.Struct({ worlds: Schema.Array(GpuWorld), untimed: Schema.Int })
+/** @category models */
+export type GpuTimes = typeof GpuTimes.Type
+
+const isMeasure = (value: unknown): value is (on: boolean) => unknown => Predicate.isFunction(value)
+const isMeasured = (value: unknown): value is () => unknown => Predicate.isFunction(value)
+const decodeTiming = Schema.decodeUnknownEffect(
+  Schema.Struct({ spaceMeasure: Schema.declare(isMeasure), spaceMeasured: Schema.declare(isMeasured) }),
+)
+const decodeTimes = Schema.decodeUnknownEffect(GpuTimes)
+const noTimes: GpuTimes = { worlds: [], untimed: 0 }
+
+/**
+ * Runs `effect` with the 3D it draws timed on the GPU, and gives those times with what it gave, as
+ * `Effect.timed` gives its duration. Each world drawn is timed apart, its steps with its samples.
+ * Meant for an effect run alone, as a measure of one frame is: what other frames draw meanwhile in
+ * the process is timed with it. Where the renderer isn't installed there are no worlds.
+ *
+ * @category measuring
+ */
+export const timed = <A, E, R>(
+  effect: Effect.Effect<A, E, R>,
+): Effect.Effect<readonly [times: GpuTimes, result: A], E, R | Path.Path> =>
+  Effect.gen(function* () {
+    const native = yield* opened.pipe(Effect.flatMap(decodeTiming), Effect.option)
+    if (Option.isNone(native)) return [noTimes, yield* effect] as const
+    const { spaceMeasure, spaceMeasured } = native.value
+    // Read each time it runs: what was timed until then, which the renderer then forgets.
+    const times = Effect.suspend(() => decodeTimes(spaceMeasured())).pipe(Effect.orElseSucceed(() => noTimes))
+    return yield* Effect.acquireUseRelease(
+      Effect.sync(() => void spaceMeasure(true)).pipe(Effect.andThen(times)),
+      // The times once the effect has drawn.
+      () => Effect.zipWith(effect, times, (result, taken) => [taken, result] as const),
+      () => Effect.sync(() => void spaceMeasure(false)),
+    )
+  })

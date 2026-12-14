@@ -66,7 +66,13 @@ describe("what a render's measures show", () => {
       alone: {
         frame: 61,
         shot: "Heavy",
-        took: { sceneMs: 1, rasterMs: 590, parts: [{ kind: "source", name: "Rain", ms: 560 }], runs: 3 },
+        took: {
+          sceneMs: 1,
+          rasterMs: 590,
+          parts: [{ kind: "source", name: "Rain", ms: 560 }],
+          gpu: { worlds: [], untimed: 0 },
+          runs: 3,
+        },
       },
     })
     const found = Findings.findings(facts)
@@ -98,7 +104,11 @@ describe("what a render's measures show", () => {
   it("measures the frame again for the same film, its input and nest, each word quoted", () => {
     const facts = factsOf(oneThread, {
       frame: ["corte", "frame", "films/My Film.ts", "--input", "props.json", "--nest", "replay"],
-      alone: { frame: 61, shot: "Heavy", took: { sceneMs: 1, rasterMs: 590, parts: [], runs: 3 } },
+      alone: {
+        frame: 61,
+        shot: "Heavy",
+        took: { sceneMs: 1, rasterMs: 590, parts: [], gpu: { worlds: [], untimed: 0 }, runs: 3 },
+      },
     })
     const slow = Findings.findings(facts).find((each) => each.code === "slow_frame")
     expect(slow?.next).toBe(

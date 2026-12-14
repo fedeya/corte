@@ -6,6 +6,7 @@ import type * as Film from "@corte/core/Film"
 import * as Measure from "@corte/runtime/Measure"
 import * as SourceThreads from "@corte/core/internal/source-threads"
 import * as Rasterizer from "@corte/core/Rasterizer"
+import * as SpaceGpu from "@corte/space/internal/gpu"
 
 /**
  * Where frames are drawn, with the device's tag reported as the CLI's `kind`.
@@ -32,12 +33,61 @@ export const onDevice = (device: Rasterizer.DeviceInfo) =>
 /** Where frames were drawn, as a line of a command's report. */
 export const drawnOnLine = (device: Rasterizer.DeviceInfo) => `Drawn ${onDevice(device)}`
 
-/** What a frame took alone, warm: building it, drawing it, and the parts of drawing it. */
+/**
+ * What a frame took alone, warm: building it, drawing it, the parts of drawing it, and each world
+ * of its 3D on the GPU.
+ */
 export interface Alone {
   readonly sceneMs: number
   readonly rasterMs: number
   readonly parts: ReadonlyArray<Part>
+  readonly gpu: SpaceGpu.GpuTimes
   readonly runs: number
+}
+
+/**
+ * The worlds of a frame's 3D on the GPU as a command tells them: each step that took 0.1 ms or
+ * more, rounded, the longest first; nothing when no world was drawn.
+ */
+export const gpuFacts = (times: SpaceGpu.GpuTimes): SpaceGpu.GpuTimes | undefined =>
+  times.worlds.length === 0 && times.untimed === 0
+    ? undefined
+    : {
+        worlds: times.worlds.map(({ samples, steps }) => ({
+          samples,
+          steps: steps
+            .flatMap((step) => (step.ms < 0.1 ? [] : [{ ...step, ms: Number(step.ms.toFixed(1)) }]))
+            .sort((a, b) => b.ms - a.ms),
+        })),
+        untimed: times.untimed,
+      }
+
+/** A step in words: `focus 21.3ms (3.6ms a sample)`, or `output 0.4ms` for one it ran once. */
+const stepLine = (step: SpaceGpu.GpuStep) =>
+  `${step.step} ${step.ms.toFixed(1)}ms${step.samples > 1 ? ` (${(step.ms / step.samples).toFixed(1)}ms a sample)` : ""}`
+
+/**
+ * A frame's 3D on the GPU in words, a line a world, its longest `most` steps: `Its 3D on the GPU,
+ * 6 samples: focus 21.3ms (3.6ms a sample) · …`; and a line for worlds a GPU couldn't time.
+ */
+export const gpuLines = (times: SpaceGpu.GpuTimes, most = Infinity) => {
+  const facts = gpuFacts(times)
+  if (facts === undefined) return []
+  const several = facts.worlds.length > 1
+  return [
+    ...facts.worlds.map(({ samples, steps }, index) => {
+      const which = [
+        ...(several ? [`world ${index + 1} of ${facts.worlds.length}`] : []),
+        ...(samples > 1 ? [`${samples} samples`] : []),
+      ]
+      return `Its 3D on the GPU${which.length === 0 ? "" : `, ${which.join(", ")}`}: ${steps.slice(0, most).map(stepLine).join(" · ")}`
+    }),
+    ...(facts.untimed === 0
+      ? []
+      : [
+          `Its 3D on the GPU: ${facts.untimed === 1 ? "a world" : `${facts.untimed} worlds`} not timed, this GPU writes no times at the ends of its passes`,
+        ]),
+  ]
 }
 
 // How many times a frame is drawn again to measure it; the middle run is the one told.
@@ -57,12 +107,15 @@ export const frameAlone = Effect.fnUntraced(function* <E>(
   const measured = yield* make
   const once = Effect.gen(function* () {
     const [sceneTime, built] = yield* Effect.timed(prepared.sceneAt(frame))
-    const [rasterTime] = yield* Effect.timed(
-      canvas
-        .rgba(built, { background: "#000000" })
-        .pipe(Effect.catchTag("TextWithoutFontError", (error) => Effect.fail(error.inFrame(frame)))),
+    // Alone, what the GPU drew meanwhile is this frame's 3D.
+    const [gpu, [rasterTime]] = yield* SpaceGpu.timed(
+      Effect.timed(
+        canvas
+          .rgba(built, { background: "#000000" })
+          .pipe(Effect.catchTag("TextWithoutFontError", (error) => Effect.fail(error.inFrame(frame)))),
+      ),
     )
-    return { sceneMs: Duration.toMillis(sceneTime), rasterMs: Duration.toMillis(rasterTime) }
+    return { sceneMs: Duration.toMillis(sceneTime), rasterMs: Duration.toMillis(rasterTime), gpu }
   }).pipe(
     Effect.withSpan(Measure.frame, { attributes: { frame } }),
     Effect.withTracer(measured.tracer),
@@ -72,7 +125,12 @@ export const frameAlone = Effect.fnUntraced(function* <E>(
   )
   const all = yield* Effect.forEach(Array.from({ length: runs }), () => once)
   const sorted = [...all].sort((a, b) => a.sceneMs + a.rasterMs - (b.sceneMs + b.rasterMs))
-  const middle = sorted[Math.floor(sorted.length / 2)] ?? { sceneMs: 0, rasterMs: 0, parts: [] }
+  const middle = sorted[Math.floor(sorted.length / 2)] ?? {
+    sceneMs: 0,
+    rasterMs: 0,
+    parts: [],
+    gpu: { worlds: [], untimed: 0 },
+  }
   const alone: Alone = { ...middle, runs }
   return alone
 })

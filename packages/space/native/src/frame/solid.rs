@@ -25,6 +25,7 @@ impl Solid {
                 ops: wgpu::Operations { load: wgpu::LoadOp::Clear(color), store: wgpu::StoreOp::Store },
             })
         };
+        let timed = crate::frame::timing::slot();
         let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
             label: Some("solid"),
             // Empty rays have no surface in front of any pane. A zero distance is a valid
@@ -39,7 +40,7 @@ impl Solid {
                 depth_ops: Some(wgpu::Operations { load: wgpu::LoadOp::Clear(0.0), store: wgpu::StoreOp::Store }),
                 stencil_ops: None,
             }),
-            timestamp_writes: None,
+            timestamp_writes: timed.as_ref().map(crate::frame::timing::Slot::render),
             occlusion_query_set: None,
             multiview_mask: None,
         });

@@ -47,11 +47,12 @@ impl Occlusion {
         };
         let mirrored = |batch: &super::scene::Batch| batch.mirrored != wide.mirrored;
         {
+            let timed = crate::frame::timing::slot();
             let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
                 label: Some("occlusion front"),
                 color_attachments: &[attachment(&layers.normal, CLEARED), attachment(&layers.depths, empty)],
                 depth_stencil_attachment: depth(),
-                timestamp_writes: None,
+                timestamp_writes: timed.as_ref().map(crate::frame::timing::Slot::render),
                 occlusion_query_set: None,
                 multiview_mask: None,
             });
@@ -63,11 +64,12 @@ impl Occlusion {
         }
         {
             // A thing drawn on both sides has no inside to end: what's behind it is taken as solid.
+            let timed = crate::frame::timing::slot();
             let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
                 label: Some("occlusion back"),
                 color_attachments: &[attachment(&layers.depths, wgpu::LoadOp::Load)],
                 depth_stencil_attachment: depth(),
-                timestamp_writes: None,
+                timestamp_writes: timed.as_ref().map(crate::frame::timing::Slot::render),
                 occlusion_query_set: None,
                 multiview_mask: None,
             });

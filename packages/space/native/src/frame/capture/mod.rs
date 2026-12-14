@@ -252,6 +252,7 @@ impl Captured {
     // Keep the solid depth and normal intact until
     // all glass has sampled it, then depth-test the same rows into the same targets.
     fn nearest_pane(&self, scene: &Scene, view: &View, faces: &Targets, encoder: &mut wgpu::CommandEncoder) -> Result<()> {
+        let timed = crate::frame::timing::slot();
         let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
             label: Some("capture clear depth"),
             color_attachments: &[&faces.depth_view, &faces.normal].map(|view| Some(wgpu::RenderPassColorAttachment {
@@ -265,7 +266,7 @@ impl Captured {
                 depth_ops: Some(wgpu::Operations { load: wgpu::LoadOp::Load, store: wgpu::StoreOp::Store }),
                 stencil_ops: None,
             }),
-            timestamp_writes: None,
+            timestamp_writes: timed.as_ref().map(crate::frame::timing::Slot::render),
             occlusion_query_set: None,
             multiview_mask: None,
         });
@@ -301,7 +302,8 @@ impl Captured {
                 wgpu::BindGroupEntry { binding: 3, resource: scene.palette.as_entire_binding() },
             ],
         });
-        let mut pass = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor { label: Some("capture gather"), timestamp_writes: None });
+        let timed = crate::frame::timing::slot();
+        let mut pass = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor { label: Some("capture gather"), timestamp_writes: timed.as_ref().map(crate::frame::timing::Slot::compute) });
         pass.set_pipeline(&self.gather);
         pass.set_bind_group(0, &group, &[]);
         pass.dispatch_workgroups(1, 1, 6);

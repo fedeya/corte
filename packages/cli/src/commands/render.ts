@@ -277,6 +277,7 @@ const aloneJson = (alone: Findings.Facts["alone"]) =>
           sceneMs: rounded(alone.took.sceneMs, 1),
           rasterMs: rounded(alone.took.rasterMs, 1),
           parts: measurable(alone.took.parts).map((part) => partJson(part, "ms")),
+          ...(CliMeasure.gpuFacts(alone.took.gpu) === undefined ? {} : { gpu: CliMeasure.gpuFacts(alone.took.gpu) }),
           runs: alone.took.runs,
         },
       }

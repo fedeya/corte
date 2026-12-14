@@ -46,6 +46,7 @@ pub(crate) mod simulate;
 mod shadow;
 mod solid;
 mod straight;
+pub(crate) mod timing;
 mod uniform;
 
 use post::Post;
@@ -139,6 +140,7 @@ pub(crate) fn pass<'a>(encoder: &'a mut wgpu::CommandEncoder, label: &str, targe
 }
 
 fn pass_into<'a, const N: usize>(encoder: &'a mut wgpu::CommandEncoder, label: &str, targets: [&'a wgpu::TextureView; N], load: wgpu::LoadOp<wgpu::Color>) -> wgpu::RenderPass<'a> {
+    let timed = timing::slot();
     encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
         label: Some(label),
         color_attachments: &targets.map(|view| Some(wgpu::RenderPassColorAttachment {
@@ -148,7 +150,7 @@ fn pass_into<'a, const N: usize>(encoder: &'a mut wgpu::CommandEncoder, label: &
             ops: wgpu::Operations { load, store: wgpu::StoreOp::Store },
         })),
         depth_stencil_attachment: None,
-        timestamp_writes: None,
+        timestamp_writes: timed.as_ref().map(timing::Slot::render),
         occlusion_query_set: None,
         multiview_mask: None,
     })
@@ -243,7 +245,30 @@ enum Step<'a> {
     /// Glow around what's brightest.
     Bloom,
     /// The image added to the picture: the first exposure clears it.
-    Resolve { first: bool },
+    /// The image added to the picture, as one of a shutter's samples when `shutter`.
+    Resolve { first: bool, shutter: bool },
+}
+
+impl Step<'_> {
+    /// What a measure calls it: the world's setting it draws, or what it draws.
+    fn name(&self) -> &'static str {
+        match self {
+            Step::Shadows => "shadows",
+            Step::Occlusion => "occlusion",
+            Step::Solid => "solid things",
+            Step::Pick { .. } => "antialias",
+            Step::Resolve { shutter: true, .. } => "shutter",
+            Step::Resolve { shutter: false, .. } => "bloom",
+            Step::Composite | Step::CompositeSamples(_) => "composite",
+            Step::Scatter(_) => "fog scatter",
+            Step::Outline => "outline",
+            Step::Clear { .. } => "clear things",
+            Step::Film(..) => "post",
+            Step::Rays => "rays",
+            Step::Focus => "focus",
+            Step::Bloom => "bloom",
+        }
+    }
 }
 
 /// Work backwards from the consumers. The composite reads the original samples, even
@@ -268,7 +293,7 @@ fn plan<'a>(mut passes: Vec<Step<'a>>, samples: u32, outline: bool, exposures: u
     }
     // A single exposure already has the output's dimensions, format and weight.
     if exposures > 1 || passes.iter().any(|pass| matches!(pass, Step::Bloom)) {
-        passes.push(Step::Resolve { first });
+        passes.push(Step::Resolve { first, shutter: exposures > 1 });
     }
     passes
 }
@@ -336,6 +361,7 @@ fn run(scene: &Scene, view: &View, targets: &Targets, encoder: &mut wgpu::Comman
     // From the composite on, each pass draws the image from one target into the other.
     let mut current = 0;
     for step in steps {
+        timing::within(step.name());
         match *step {
             Step::Shadows => passes.shadow.run(scene, encoder, targets)?,
             Step::Solid => passes.solid.run(scene, view, targets, encoder, many)?,
@@ -350,7 +376,7 @@ fn run(scene: &Scene, view: &View, targets: &Targets, encoder: &mut wgpu::Comman
             Step::Rays => passes.rays.run(&post, encoder, &mut current),
             Step::Focus => passes.focus.run(&post, encoder, &mut current),
             Step::Bloom => passes.bloom.run(&post, encoder, current),
-            Step::Resolve { first } => {
+            Step::Resolve { first, .. } => {
                 passes.resolve.run(&post, encoder, current, first);
                 return Ok(None);
             }
@@ -455,6 +481,8 @@ impl Stage {
     ) -> Result<A> {
         let device = &gpu.device;
         let scope = device.push_error_scope(wgpu::ErrorFilter::Validation);
+        timing::begin(gpu);
+        timing::step("textures", 0);
         // Textures of this frame, such as screens showing scenes: prepared in one GPU batch.
         let frame_materials: Vec<Material> = if frame_textures.is_empty() {
             Vec::new()
@@ -488,11 +516,13 @@ impl Stage {
         for (index, exposure) in exposures.iter().enumerate() {
             self.expose(gpu, targets, exposure, &frame_materials, index as u32, exposures.len() as u32, &mut checks)?;
         }
+        timing::within("output");
         let drawn = output(gpu, targets, scope)?;
         // What the computes counted, read back only when the frame ran any.
         if !checks.is_empty() {
             checks.read(gpu)?;
         }
+        timing::finish(gpu, exposures.len() as u32)?;
         Ok(drawn)
     }
 
@@ -534,7 +564,9 @@ impl Stage {
         let view = scene.view(&frame, targets);
         let mut encoder = gpu.device.create_command_encoder(&wgpu::CommandEncoderDescriptor { label: Some("world") });
         // A simulation steps and copies its state in submissions of its own, before this one.
+        timing::step("simulations", index);
         simulate::record(self, gpu, &world.simulations, &exposure.attributes, &targets.attributes, checks)?;
+        timing::within("computes");
         compute::record(self, gpu, world, &exposure.instances, &materials, frame_materials, &targets.attributes, scene.copy_draws(), &mut encoder, checks)?;
         // What the shaders read by position, copied from the columns once the computes wrote them.
         for call in &calls {
@@ -545,13 +577,16 @@ impl Stage {
         // view, which reads both: each lit by shadows cast once.
         if !world.passes.is_empty() || !world.captures.is_empty() {
             if matches!(main.first(), Some(Step::Shadows)) {
+                timing::within("shadows");
                 gpu.passes.shadow.run(&scene, &mut encoder, targets)?;
                 main.remove(0);
             }
+            timing::within("passes");
             for camera in &world.passes {
                 gpu.passes.cameras.draw(&scene, targets, &mut encoder, camera, &frame, &outputs)?;
             }
             if !world.captures.is_empty() {
+                timing::within("reflections");
                 gpu.passes.captures.draw(&scene, targets, &mut encoder, &frame)?;
             }
         }
@@ -604,10 +639,10 @@ mod tests {
         assert!(matches!(single.as_slice(), [Solid, Composite]));
         for first in [true, false] {
             let multiple = plan(vec![Solid, Composite], 4, false, 2, first);
-            assert!(matches!(multiple.as_slice(), [Solid, Composite, Resolve { first: clear }] if *clear == first));
+            assert!(matches!(multiple.as_slice(), [Solid, Composite, Resolve { first: clear, .. }] if *clear == first));
         }
         let glow = plan(vec![Solid, Composite, Bloom], 4, false, 1, true);
-        assert!(matches!(glow.as_slice(), [Solid, Composite, Bloom, Resolve { first: true }]));
+        assert!(matches!(glow.as_slice(), [Solid, Composite, Bloom, Resolve { first: true, .. }]));
     }
 
     #[test]

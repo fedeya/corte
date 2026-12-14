@@ -1,3 +1,4 @@
+import * as CliMeasure from "../../measure.ts"
 import * as Screen from "../screen.ts"
 import * as Tui from "../tui.ts"
 import { framed, header, wrote } from "./parts.ts"
@@ -67,6 +68,7 @@ const measured = <M>(h: Tui.H<M>, measure: Frame["measure"], width: number) => {
   const parts = measure.parts
     .filter((part) => part.ms >= 0.1)
     .map((part) => `${part.kind}${part.name === undefined ? "" : ` ${part.name}`} ${Screen.perFrame(part.ms, 1)}`)
+  const gpu = measure.gpu === undefined ? [] : CliMeasure.gpuLines(measure.gpu)
   return [
     Tui.blank(h),
     Tui.line(h).children(
@@ -83,6 +85,11 @@ const measured = <M>(h: Tui.H<M>, measure: Frame["measure"], width: number) => {
     ...(parts.length === 0
       ? []
       : Tui.wrapped(h, width, [Tui.dim(h, "parts   ")], 8, parts.join(" · "), (row) => Tui.value(h, row))),
+    ...gpu.flatMap((line) =>
+      Tui.wrapped(h, width, [Tui.dim(h, "gpu     ")], 8, line.replace("Its 3D on the GPU", "3D"), (row) =>
+        Tui.value(h, row),
+      ),
+    ),
   ]
 }
 

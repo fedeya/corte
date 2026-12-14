@@ -1,6 +1,7 @@
 import * as Schema from "effect/Schema"
 import * as Scene from "@corte/core/Scene"
 import * as Measure from "../measure.ts"
+import * as SpaceGpu from "@corte/space/internal/gpu"
 import * as Moving from "../reading/motion.ts"
 
 // What a command shows, as data: the card it leaves and what the footer shows while it works.
@@ -118,6 +119,8 @@ export const Frame = Schema.TaggedStruct("Frame", {
       sceneMs: Schema.Finite,
       rasterMs: Schema.Finite,
       parts: Schema.Array(Measure.Part),
+      /** The steps of drawing its 3D on the GPU: each one's milliseconds there, and its samples. */
+      gpu: Schema.optional(SpaceGpu.GpuTimes),
       runs: Schema.Int,
     }),
   ),
