@@ -147,7 +147,8 @@ type Reads<P> = Required<Maps<P>>
 type Timed<R> = [R] extends [never] ? never : Component.Shared<"TimeProvider"> extends R ? true : never
 type Paints<U> = U extends { readonly paints: infer N extends string } ? N : never
 type Places<U> = U extends { readonly places: infer N extends string } ? N : never
-type Kind = "node" | "world"
+// A joint is a part of the body that holds it, and of nothing else: only h.rigidBody takes one.
+type Kind = "node" | "world" | "joint"
 // Effect UI's Child carries Msg and R, but loses the vocabulary and root kind. Keep these
 // until the parent unwraps the child. In particular a world isn't a drawing in a 2D group.
 export class Entry<U extends Use, K extends Kind, R = never, Clock extends boolean = false> {
@@ -160,7 +161,7 @@ export class Entry<U extends Use, K extends Kind, R = never, Clock extends boole
   }
 }
 type Part = Entry<Use, "node", unknown, boolean> | null | false | undefined
-type Root = Entry<Use, Kind, unknown, boolean>
+type Root = Entry<Use, "node" | "world", unknown, boolean>
 type Input = Part | ReadonlyArray<Part>
 type Children = ReadonlyArray<Input>
 type UsesOf<X> =
@@ -570,17 +571,41 @@ type BodyBuilder<K extends Rigid.Kind | "initial" | "placed" = "initial", Ready 
     : unknown) &
   (Ready extends true
     ? {
-        children<const C extends Children>(
+        children<const C extends BodyChildren>(
           ...xs: C
         ): Entry<UsesOf<C[number]>, "node", Needs<C[number]>, HasClock<ClockOf<C[number]>>>
       }
     : unknown)
+/** A joint a body holds: a part only `h.rigidBody` takes. */
+export type Joint = Entry<never, "joint">
+interface JointTags {
+  /** Turns round `axis`, between the stops `min` and `max` in degrees from where it starts, if given. */
+  hinge(value: Rigid.JointOptions<"hinge">): Joint
+  /** Runs along `axis`, between the stops `min` and `max` in units from where it starts, if given. */
+  slider(value: Rigid.JointOptions<"slider">): Joint
+  /** Turns any way round its anchor, and stays on it. */
+  ball(value?: Rigid.JointOptions<"ball">): Joint
+  /** Holds it to the other as it started, as if the two were one. */
+  weld(value?: Rigid.JointOptions<"weld">): Joint
+}
+type BodyChildren = ReadonlyArray<Input | Joint | ReadonlyArray<Part | Joint>>
 
 export interface Tags {
   /** One moving assembly. Give the tree to Physics.simulate({ scene, length }) and draw
    * Physics.at(recording, time). Each mesh contributes a collider unless .collider sets one
    * for the whole body. Defaults to dynamic. Set .type("fixed") for the floor. */
   readonly rigidBody: BodyBuilder
+  /**
+   * What holds the h.rigidBody it's put in to another body, `to` by name, or to the world where it
+   * starts when `to` is left out, at `anchor`, a point of the body's own in the coordinates its
+   * meshes are in (its origin when left out). `.hinge` lets it turn round `axis` and `.slider` run
+   * along it, `axis` in the body's own axes; `.ball` lets it turn any way round the anchor, and
+   * `.weld` holds it as it started. The other body's side is where the anchor is when the two
+   * start, and the two don't collide. Physics.simulate moves it: for a turn or a run the film
+   * says, use a part's `.hinge` or `.slide` instead. `Physics.joint` reads it back by `name`, its
+   * body's name when left out.
+   */
+  readonly joint: JointTags
   readonly group: Omit<Group, never> & {
     <const C extends Children>(...xs: C): Group<UsesOf<C[number]>, Needs<C[number]>, ClockOf<C[number]>>
   }
@@ -814,8 +839,8 @@ const fields = (previous: unknown, next: unknown) => ({ ...fieldsOf(previous), .
 const decodePoints = Schema.decodeUnknownResult(Clouds.PointsInput)
 
 export const vocabulary = (binding: WorldBindings): Vocabulary => {
-  const part = (item: Part) => item && unwrap(item)
-  const input = (x: Input) => (!x || content in x ? part(x) : x.map(part))
+  const part = (item: Part | Joint) => item && item[content]
+  const input = (x: BodyChildren[number]) => (!x || content in x ? part(x) : x.map(part))
   // A group keeps what the parts it takes are painted with, for the root to hold.
   const keep = <B extends View.ElementBuilder<never, unknown>>(
     parent: B,
@@ -1139,8 +1164,22 @@ export const vocabulary = (binding: WorldBindings): Vocabulary => {
     pushes(pushes: ReadonlyArray<Rigid.Push>) {
       return this.setting({ pushes })
     }
-    children<const C extends Children>(...xs: C): this {
-      return take(this, children(xs))
+    children<const C extends BodyChildren>(...xs: C): this {
+      return take(this, xs.map(input))
+    }
+  }
+  class JointElement extends Element<"joint"> {
+    hinge(value: Rigid.JointOptions<"hinge">) {
+      return this.prop("joint", new Rigid.Linked({ ...value, kind: "hinge" }))
+    }
+    slider(value: Rigid.JointOptions<"slider">) {
+      return this.prop("joint", new Rigid.Linked({ ...value, kind: "slider" }))
+    }
+    ball(value: Rigid.JointOptions<"ball"> = {}) {
+      return this.prop("joint", new Rigid.Linked({ ...value, kind: "ball" }))
+    }
+    weld(value: Rigid.JointOptions<"weld"> = {}) {
+      return this.prop("joint", new Rigid.Linked({ ...value, kind: "weld" }))
     }
   }
   class Cluster extends Placed {
@@ -1234,6 +1273,7 @@ export const vocabulary = (binding: WorldBindings): Vocabulary => {
     text: new Text("space-text"),
     points: new Points("space-mesh").prop("mesh", { kind: "points" }),
     rigidBody: new RigidElement("space-rigid-body"),
+    joint: new JointElement("space-joint"),
     group: View.shorthand(new Cluster("space-group")),
     instances: builder<Input, Instances>(
       new Instances("instances").forward(finish),

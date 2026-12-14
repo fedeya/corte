@@ -134,14 +134,44 @@ export type Body = Dynamic | Fixed | Kinematic
 export type Bodies = { readonly [name: string]: Body | ReadonlyArray<Body> }
 
 /**
- * What `Physics.simulate` steps: `bodies` by name, for `length` from where it starts, `rate` steps a
- * second (120 by default) and `gravity` in units a second squared (`[0, -9.81, 0]` by default, a
- * unit being a meter). Nothing in it is random: scatter starting places with `Animation.random`.
+ * What a joint lets the body that holds it do, and how far: a `"hinge"` turns it round `axis`, a
+ * `"slider"` runs it along `axis`, `axis` in the body's own axes, a `"ball"` lets it turn any way
+ * round the anchor, and a `"weld"` holds it as it started. A hinge or a slider may have two stops,
+ * `min` and `max`: degrees from where it started for a hinge, from -180 to 180, and units along
+ * `axis` for a slider. It starts at 0, so 0 is between them. Without stops it turns or runs freely.
+ *
+ * @category joints
+ */
+export type Hold = Rigid.Hold
+
+/**
+ * A joint of a world of `bodies`: it holds `body` to `to`, or to the world where it starts when
+ * `to` is left out, at `anchor`, a point of the body's own (its origin when left out), and lets it
+ * move as its `kind` says. The other body's side is where the anchor is when the two start, so
+ * they start joined, and the simulation keeps them so: the two don't collide with each other.
+ *
+ * @category joints
+ */
+export type Joint<B extends Bodies> = Rigid.Joint<Part<B>> & { readonly body: Part<B> }
+
+/**
+ * The joints of a world by name.
+ *
+ * @category joints
+ */
+export type Joints<B extends Bodies> = { readonly [name: string]: Joint<B> }
+
+/**
+ * What `Physics.simulate` steps: `bodies` by name and the `joints` between them, for `length` from
+ * where it starts, `rate` steps a second (120 by default) and `gravity` in units a second squared
+ * (`[0, -9.81, 0]` by default, a unit being a meter). Nothing in it is random: scatter starting
+ * places with `Animation.random`.
  *
  * @category models
  */
 export interface World<B extends Bodies> {
   readonly bodies: B
+  readonly joints?: Joints<B>
   readonly scene?: never
   readonly length: Moment.Span
   readonly rate?: number
@@ -195,19 +225,35 @@ export interface Contact<B extends Bodies> {
 }
 
 /**
+ * A hinge or a slider reaching one of its stops: `at` the moment of the film, the `joint` by name,
+ * the `end` it reached, `"min"` or `"max"`, and the `speed` it came in at, in degrees a second for
+ * a hinge and units a second for a slider: a lid that slams open, a drawer that hits its end.
+ * One that rests on a stop reaches it once, until it leaves it again.
+ *
+ * @category joints
+ */
+export interface Stop {
+  readonly at: Moment.Moment
+  readonly joint: string
+  readonly end: "min" | "max"
+  readonly speed: number
+}
+
+/**
  * A world, simulated: every body's pose at every step, read with `Physics.at`. It starts at `start`,
  * the moment of the film the timeline ran it at, and ends at `end`. `contacts` lists where bodies
- * started to touch, in order, and `settled` the moment every body that falls came to rest for good,
- * if it did before the end.
+ * started to touch, in order, `stops` where a joint reached one of its stops, and `settled` the
+ * moment every body that falls came to rest for good, if it did before the end.
  *
  * @category models
  */
 export interface Simulation<B extends Bodies> {
-  readonly [saved]: { readonly steps: Animation.Simulation; readonly slots: ReadonlyArray<Slot> }
+  readonly [saved]: Kept
   readonly start: Moment.Moment
   readonly end: Moment.Moment
   readonly bodies: B
   readonly contacts: ReadonlyArray<Contact<B>>
+  readonly stops: ReadonlyArray<Stop>
   readonly settled: Option.Option<Moment.Moment>
 }
 
@@ -216,6 +262,26 @@ interface Slot {
   readonly name: string
   readonly first: number
   readonly count: number | undefined
+}
+// What Physics.joint reads: the joint's two frames, each in its body's own coordinates (the world's
+// for `undefined`), and how many simulation units one of its own is.
+interface Frame {
+  readonly anchor: Vec3
+  readonly turn: Quaternion
+}
+interface Hinged {
+  readonly name: string
+  readonly kind: Hold["kind"]
+  readonly holder: number
+  readonly to: number | undefined
+  readonly own: Frame
+  readonly other: Frame
+  readonly scale: number
+}
+interface Kept {
+  readonly steps: Animation.Simulation
+  readonly slots: ReadonlyArray<Slot>
+  readonly joints: ReadonlyArray<Hinged>
 }
 const saved = Symbol("corte/Physics/recording")
 const sampleScene = Symbol("corte/Physics/scene")
@@ -275,6 +341,22 @@ export class UnstableError extends Schema.TaggedError<UnstableError>("corte/Phys
   }
 }
 
+/**
+ * A joint that can't hold what it was given: a body it names that the world doesn't have, a body
+ * joined to itself, an axis with no length, or stops out of order, past a half turn, or that leave
+ * out where it starts.
+ *
+ * @category errors
+ */
+export class JointError extends Schema.TaggedError<JointError>("corte/Physics/JointError")("JointError", {
+  joint: Schema.String,
+  reason: Schema.String,
+}) {
+  override get message(): string {
+    return `Physics.simulate couldn't make the joint ${this.joint}: ${this.reason}`
+  }
+}
+
 const mistake = (message: string): never => {
   throw new Cause.IllegalArgumentError(`Physics.simulate: ${message}`)
 }
@@ -322,6 +404,55 @@ const quaternionOf = (rotation: Vec3 | undefined) => {
     y: cx * sy * cz + sx * cy * sz,
     z: cx * cy * sz - sx * sy * cz,
     w: cx * cy * cz + sx * sy * sz,
+  }
+}
+
+// Turns as unit quaternions, for the frames joints are held in.
+interface Quaternion {
+  readonly x: number
+  readonly y: number
+  readonly z: number
+  readonly w: number
+}
+const still: Quaternion = { x: 0, y: 0, z: 0, w: 1 }
+const times = (a: Quaternion, b: Quaternion): Quaternion => ({
+  x: a.w * b.x + a.x * b.w + a.y * b.z - a.z * b.y,
+  y: a.w * b.y - a.x * b.z + a.y * b.w + a.z * b.x,
+  z: a.w * b.z + a.x * b.y - a.y * b.x + a.z * b.w,
+  w: a.w * b.w - a.x * b.x - a.y * b.y - a.z * b.z,
+})
+const undo = ({ x, y, z, w }: Quaternion): Quaternion => ({ x: -x, y: -y, z: -z, w })
+const rotate = (q: Quaternion, [x, y, z]: Vec3): Vec3 => {
+  const turned = times(times(q, { x, y, z, w: 0 }), undo(q))
+  return [turned.x, turned.y, turned.z]
+}
+// The least turn that carries +x onto `axis`, one long: a joint's line is its frame's x.
+const alongX = ([x, y, z]: Vec3): Quaternion => {
+  if (x < -1 + 1e-12) return { x: 0, y: 1, z: 0, w: 0 }
+  const size = Math.hypot(1 + x, -z, y)
+  return { x: 0, y: -z / size, z: y / size, w: (1 + x) / size }
+}
+// Where a frame of a body's own is in the world, from the body's place and turn.
+const placedFrame = (position: Vec3, turn: Quaternion, frame: Frame) => {
+  const [x, y, z] = rotate(turn, frame.anchor)
+  return { at: [position[0] + x, position[1] + y, position[2] + z] as Vec3, turn: times(turn, frame.turn) }
+}
+// How far a joint's own frame has moved from its other one, which it started on: the turn round its
+// line, in radians from -π to π, the run along it, and how far the anchors are apart where the
+// joint doesn't let them part.
+const measure = (
+  kind: Hold["kind"],
+  other: { readonly at: Vec3; readonly turn: Quaternion },
+  own: { readonly at: Vec3; readonly turn: Quaternion },
+) => {
+  const back = undo(other.turn)
+  const relative = times(back, own.turn)
+  const side = relative.w < 0 ? -1 : 1
+  const [dx, dy, dz] = rotate(back, subtract(own.at, other.at))
+  return {
+    angle: 2 * Math.atan2(side * relative.x, side * relative.w),
+    travel: dx,
+    gap: kind === "slider" ? Math.hypot(dy, dz) : Math.hypot(dx, dy, dz),
   }
 }
 
@@ -465,13 +596,104 @@ const settledOf = <B extends Bodies>(
     : Option.some(still / rate)
 }
 
-const run = <B extends Bodies>(R: Rapier, world: World<B>): Effect.Effect<Simulation<B>, ShapeError | UnstableError> =>
+const xyz = ([x, y, z]: Vec3) => ({ x, y, z })
+
+// A joint checked and found in the world: its bodies by their place in it, its anchor and line in
+// the holder's own coordinates, and its stops in radians or units.
+interface Link {
+  readonly name: string
+  readonly kind: Hold["kind"]
+  readonly holder: number
+  readonly to: number | undefined
+  readonly anchor: Vec3
+  readonly axis: Vec3 | undefined
+  readonly stops: { readonly min: number; readonly max: number } | undefined
+}
+const kinds: ReadonlyArray<string> = ["hinge", "slider", "ball", "weld"]
+
+const linksOf = <B extends Bodies>(joints: Joints<B>, entries: ReadonlyArray<Entry<B>>) =>
+  Effect.gen(function* () {
+    const places = new Map(entries.map(({ part }, index) => [named(part), index]))
+    const links: Array<Link> = []
+    for (const [name, joint] of Object.entries(joints)) {
+      const refuse = (reason: string) => Effect.fail(new JointError({ joint: name, reason }))
+      const find = (part: Part<B>) => places.get(named(part))
+      const available = () => [...places.keys()].join(", ")
+      if (!kinds.includes(joint.kind)) {
+        return yield* refuse(`its kind is "${joint.kind}": give "hinge", "slider", "ball" or "weld"`)
+      }
+      const holder = find(joint.body)
+      if (holder === undefined) {
+        return yield* refuse(`the world has no body ${named(joint.body)} to hold it: choose ${available()}`)
+      }
+      const to = joint.to === undefined ? undefined : find(joint.to)
+      if (joint.to !== undefined && to === undefined) {
+        return yield* refuse(
+          `it holds ${named(joint.body)} to ${named(joint.to)}, which the world doesn't have: choose ${available()}, or leave \`to\` out to hold it to the world`,
+        )
+      }
+      if (to === holder) {
+        return yield* refuse(
+          `it holds ${named(joint.body)} to itself: give \`to\` another body, or leave it out to hold it to the world`,
+        )
+      }
+      const anchor = joint.anchor ?? [0, 0, 0]
+      if (anchor.length !== 3 || !anchor.every(Number.isFinite)) {
+        return yield* refuse(`give its anchor three finite numbers, a point of ${named(joint.body)}'s own`)
+      }
+      let axis: Vec3 | undefined
+      let stops: Link["stops"]
+      if (joint.kind === "hinge" || joint.kind === "slider") {
+        const moves = joint.kind === "hinge" ? "turns round" : "runs along"
+        const size = joint.axis.length === 3 && joint.axis.every(Number.isFinite) ? Math.hypot(...joint.axis) : 0
+        if (!(size > 0)) {
+          return yield* refuse(
+            `its axis has no length: give the direction it ${moves}, in ${named(joint.body)}'s own axes, as [0, 0, 1]`,
+          )
+        }
+        axis = [joint.axis[0] / size, joint.axis[1] / size, joint.axis[2] / size]
+        if (joint.min !== undefined || joint.max !== undefined) {
+          const { min, max } = joint
+          const unit = joint.kind === "hinge" ? "degrees" : "units"
+          if (!(Number.isFinite(min) && Number.isFinite(max))) {
+            return yield* refuse(
+              `give both its stops, min and max, as finite ${unit}, or neither to let it move freely`,
+            )
+          }
+          if (min > max) {
+            return yield* refuse(`its min (${min}) is above its max (${max}): give the stops in order, the least first`)
+          }
+          if (joint.kind === "hinge" && (min < -180 || max > 180)) {
+            return yield* refuse(
+              `its stops [${min}, ${max}] go past a half turn: a hinge turns from -180 to 180 degrees from where it starts`,
+            )
+          }
+          if (min > 0 || max < 0) {
+            return yield* refuse(
+              `it starts at 0, outside its stops [${min}, ${max}]: put 0 between them, and place the body where the joint should start`,
+            )
+          }
+          stops = joint.kind === "hinge" ? { min: min * radians, max: max * radians } : { min, max }
+        }
+      }
+      links.push({ name, kind: joint.kind, holder, to, anchor, axis, stops })
+    }
+    return links
+  })
+
+const run = <B extends Bodies>(
+  R: Rapier,
+  world: World<B>,
+): Effect.Effect<Simulation<B>, ShapeError | UnstableError | JointError> =>
   Effect.gen(function* () {
     const rate = world.rate ?? 120
     const length = Span.read(world.length, "Physics.simulate length") / Moment.flicksPerSecond
     const gravity = finite(world.gravity, "gravity") ?? [0, -9.81, 0]
     const { entries, slots } = layoutOf(world.bodies)
     if (entries.length === 0) mistake("give the world at least one body")
+    const links = yield* linksOf(world.joints ?? {}, entries)
+    const joints: Array<Hinged> = []
+    const stops: Array<{ readonly at: number; readonly joint: string; readonly end: "min" | "max"; speed: number }> = []
     const contacts: Array<{ readonly at: number; readonly between: readonly [Part<B>, Part<B>]; speed: number }> = []
     let began = Moment.zero
     // The simulation's own clock, as a view's: seconds since it began, at its rate of steps.
@@ -550,6 +772,63 @@ const run = <B extends Bodies>(R: Rapier, world: World<B>): Effect.Effect<Simula
               return { part, name, rigid, body, pushes, motion, readVelocity }
             }),
           )
+          // The world a joint without `to` is held to: a body that never moves, with nothing to hit.
+          const ground = links.some((link) => link.to === undefined)
+            ? space.createRigidBody(R.RigidBodyDesc.fixed())
+            : undefined
+          const frames = links.map((link) => {
+            const holder = placed[link.holder]?.rigid
+            const other = link.to === undefined ? ground : placed[link.to]?.rigid
+            if (holder === undefined || other === undefined) return mistake(`join ${link.name}'s bodies`)
+            const turn = holder.rotation()
+            const own: Frame = { anchor: link.anchor, turn: link.axis === undefined ? still : alongX(link.axis) }
+            const held = placedFrame(vector(holder.translation()), turn, own)
+            const otherTurn = undo(other.rotation())
+            const anchor = rotate(otherTurn, subtract(held.at, vector(other.translation())))
+            const frame: Frame = { anchor, turn: times(otherTurn, held.turn) }
+            const data =
+              link.kind === "hinge"
+                ? R.JointData.revolute(xyz(frame.anchor), xyz(own.anchor), { x: 1, y: 0, z: 0 })
+                : link.kind === "slider"
+                  ? R.JointData.prismatic(xyz(frame.anchor), xyz(own.anchor), { x: 1, y: 0, z: 0 })
+                  : link.kind === "ball"
+                    ? R.JointData.spherical(xyz(frame.anchor), xyz(own.anchor))
+                    : R.JointData.fixed(xyz(frame.anchor), frame.turn, xyz(own.anchor), own.turn)
+            // Rapier's first body is the one held to, so a positive angle or travel is the holder's.
+            const made = space.createImpulseJoint(data, other, holder, true)
+            made.setLocalFrame1(xyz(frame.anchor), frame.turn)
+            made.setLocalFrame2(xyz(own.anchor), own.turn)
+            made.setContactsEnabled(false)
+            if (link.stops !== undefined && Schema.is(Schema.instanceOf(R.UnitImpulseJoint))(made)) {
+              made.setLimits(link.stops.min, link.stops.max)
+            }
+            joints.push({
+              name: link.name,
+              kind: link.kind,
+              holder: link.holder,
+              to: link.to,
+              own,
+              other: frame,
+              scale: 1,
+            })
+            return { link, holder, other, own, frame }
+          })
+          // A stop is reached when the joint comes within `near` of it, and left once it's twice as
+          // far, so a joint that rests on its stop reaches it once.
+          const watched = frames.flatMap(({ link, holder, other, own, frame }) => {
+            const stops = link.stops
+            if (stops === undefined || stops.max === stops.min) return []
+            const near = Math.min((stops.max - stops.min) / 4, link.kind === "hinge" ? 0.5 * radians : 0.002)
+            const reading = () => {
+              const held = placedFrame(vector(holder.translation()), holder.rotation(), own)
+              const base = placedFrame(vector(other.translation()), other.rotation(), frame)
+              const { angle, travel } = measure(link.kind, base, held)
+              return link.kind === "hinge" ? angle : travel
+            }
+            const resting = (value: number, reach: number) =>
+              value <= stops.min + reach ? "min" : value >= stops.max - reach ? "max" : undefined
+            return [{ name: link.name, stops, near, reading, resting, last: 0, speed: 0, at: resting(0, near) }]
+          })
           const driven = placed.filter(({ body }) => body.kind === "kinematic")
           // Steps taken so far: the time is counted in steps, so it never drifts from `step / rate`.
           let taken = 0
@@ -639,6 +918,18 @@ const run = <B extends Bodies>(R: Rapier, world: World<B>): Effect.Effect<Simula
             for (const item of driven) item.readVelocity()
             startedHere.clear()
             events.drainCollisionEvents(touched(next))
+            for (const joint of watched) {
+              const value = joint.reading()
+              const speed = Math.abs(value - joint.last) * rate
+              const reached = joint.resting(value, joint.near)
+              if (reached !== undefined && reached !== joint.at) {
+                stops.push({ at: next, joint: joint.name, end: reached, speed: Math.max(speed, joint.speed) })
+              }
+              // Near a stop it was on, it is still on it; coming in, it reaches it only at `near`.
+              joint.at = reached ?? (joint.resting(value, 2 * joint.near) === joint.at ? joint.at : undefined)
+              joint.last = value
+              joint.speed = speed
+            }
             taken++
           }
           return { write, advance }
@@ -654,8 +945,14 @@ const run = <B extends Bodies>(R: Rapier, world: World<B>): Effect.Effect<Simula
       start: simulation.start,
       end: simulation.end,
       bodies: world.bodies,
-      [saved]: { steps: simulation, slots },
+      [saved]: { steps: simulation, slots, joints },
       contacts: contacts.map(({ at, between, speed }) => ({ at: after(simulation.start, at), between, speed })),
+      stops: stops.map(({ at, joint, end, speed }) => ({
+        at: after(simulation.start, at),
+        joint,
+        end,
+        speed: speed / (joints.find((each) => each.name === joint)?.kind === "hinge" ? radians : 1),
+      })),
       settled: Option.map(settledOf(simulation.records, simulation.steps, rate, entries), (seconds) =>
         after(simulation.start, seconds),
       ),
@@ -736,13 +1033,17 @@ const sceneBodies = (assemblies: ReadonlyMap<string, Rigid.Assembly>) =>
  */
 export function simulate<R, C extends boolean>(
   world: Scene<R, C>,
-): Effect.Effect<SceneSimulation<R, C>, ShapeError | UnstableError, Physics>
+): Effect.Effect<SceneSimulation<R, C>, ShapeError | UnstableError | JointError, Physics>
 export function simulate<const B extends Bodies>(
   world: World<B>,
-): Effect.Effect<Simulation<B>, ShapeError | UnstableError, Physics>
+): Effect.Effect<Simulation<B>, ShapeError | UnstableError | JointError, Physics>
 export function simulate(
   world: World<Bodies> | Scene<unknown, boolean>,
-): Effect.Effect<Simulation<Bodies> | SceneSimulation<unknown, boolean>, ShapeError | UnstableError, Physics> {
+): Effect.Effect<
+  Simulation<Bodies> | SceneSimulation<unknown, boolean>,
+  ShapeError | UnstableError | JointError,
+  Physics
+> {
   return Effect.gen(function* () {
     const physics = yield* Physics
     if (world.scene === undefined) return yield* physics.simulate(world)
@@ -752,16 +1053,31 @@ export function simulate(
       catch: (error) =>
         Schema.is(Rigid.Invalid)(error)
           ? new ShapeError({ body: error.body, reason: error.reason })
-          : new ShapeError({ body: "scene", reason: String(error) }),
+          : Schema.is(Rigid.Unjoined)(error)
+            ? new JointError({ joint: error.joint, reason: error.reason })
+            : new ShapeError({ body: "scene", reason: String(error) }),
     })
     const bodies = yield* sceneBodies(tree.assemblies)
-    const recording = yield* physics.simulate({ ...clock, bodies })
+    const joints: Record<string, Joint<NamedBodies>> = {}
+    for (const { name, body, joint } of tree.joints.values()) {
+      const { to, ...held } = joint
+      joints[name] = { ...held, body: { body }, ...(to === undefined ? {} : { to: { body: to } }) }
+    }
+    const recording = yield* physics.simulate({ ...clock, bodies, joints })
+    // A joint reads back in the units of the group its body is in, as its stops were given.
+    const scaleOf = (name: string) => tree.joints.get(name)?.scale ?? 1
+    const kept = recording[saved]
     return {
       start: recording.start,
       end: recording.end,
       settled: recording.settled,
       contacts: recording.contacts,
-      [saved]: recording[saved],
+      stops: recording.stops.map((stop) =>
+        kept.joints.find((joint) => joint.name === stop.joint)?.kind === "slider"
+          ? { ...stop, speed: stop.speed / scaleOf(stop.joint) }
+          : stop,
+      ),
+      [saved]: { ...kept, joints: kept.joints.map((joint) => ({ ...joint, scale: scaleOf(joint.name) })) },
       [sampleScene]: tree.draw,
     } satisfies SceneSimulation<unknown, boolean>
   })
@@ -778,7 +1094,7 @@ export class Physics extends Context.Service<
   {
     readonly simulate: <const B extends Bodies>(
       world: World<B>,
-    ) => Effect.Effect<Simulation<B>, ShapeError | UnstableError>
+    ) => Effect.Effect<Simulation<B>, ShapeError | UnstableError | JointError>
   }
 >()("corte/Physics/Physics") {}
 
@@ -866,4 +1182,76 @@ export const follow = (
   return slot === undefined
     ? Effect.fail(new UnknownBody({ body: name, available: slots.map((s) => s.name) }))
     : Effect.succeed((time: Video.Now) => poseAt(Animation.sample(steps, time), slot.first))
+}
+
+/**
+ * Where a joint is at a moment: `position`, its anchor on the body that holds it, in the world, as
+ * `Physics.follow` gives a body's; how far a `"hinge"` has turned round its axis from where it
+ * started, `angle` in degrees, and how far a `"slider"` has run along its axis, `travel`, positive
+ * the way the axis points, in the units of the group its body is in. `gap` is how far apart the
+ * joint's two sides are where it holds them together, in those units: about 0 while it holds, and
+ * more when something pulls it harder than it can hold in a step.
+ *
+ * @category joints
+ */
+export type JointState =
+  | { readonly kind: "hinge"; readonly position: Vec3; readonly angle: number; readonly gap: number }
+  | { readonly kind: "slider"; readonly position: Vec3; readonly travel: number; readonly gap: number }
+  | { readonly kind: "ball"; readonly position: Vec3; readonly gap: number }
+  | { readonly kind: "weld"; readonly position: Vec3; readonly gap: number }
+
+/** A joint a simulation was asked to read is missing. @category errors */
+export class UnknownJoint extends Schema.TaggedError<UnknownJoint>("corte/Physics/UnknownJoint")("UnknownJoint", {
+  joint: Schema.String,
+  available: Schema.Array(Schema.String),
+}) {
+  override get message(): string {
+    return this.available.length === 0
+      ? `Physics.joint: no joint named "${this.joint}": the simulation has no joints. Put h.joint in an h.rigidBody`
+      : `Physics.joint: no joint named "${this.joint}". Choose ${this.available.join(", ")}`
+  }
+}
+
+const poseOf = (values: Float32Array, index: number | undefined) => {
+  if (index === undefined) return { position: [0, 0, 0] as Vec3, turn: still }
+  const o = index * 7
+  const [x = 0, y = 0, z = 0, qx = 0, qy = 0, qz = 0, qw = 1] = values.subarray(o, o + 7)
+  const size = Math.hypot(qx, qy, qz, qw) || 1
+  return { position: [x, y, z] as Vec3, turn: { x: qx / size, y: qy / size, z: qz / size, w: qw / size } }
+}
+
+const stateAt = (joint: Hinged, values: Float32Array): JointState => {
+  const own = poseOf(values, joint.holder)
+  const other = poseOf(values, joint.to)
+  const held = placedFrame(own.position, own.turn, joint.own)
+  const { angle, travel, gap } = measure(joint.kind, placedFrame(other.position, other.turn, joint.other), held)
+  const [position, apart] = [held.at, gap / joint.scale]
+  switch (joint.kind) {
+    case "hinge":
+      return { kind: "hinge", position, angle: angle / radians + 0, gap: apart }
+    case "slider":
+      return { kind: "slider", position, travel: travel / joint.scale, gap: apart }
+    case "ball":
+    case "weld":
+      return { kind: joint.kind, position, gap: apart }
+  }
+}
+
+/**
+ * Find a joint once in the timeline, by its name: the key it has in `joints`, or in a scene, the
+ * `name` given to `h.joint`, and otherwise its body's name. Use the returned function at any moment
+ * to read where the joint is then: to check a mechanism moves as it should, or to time a cut or a
+ * sound to a lid that has opened halfway. Fails with `UnknownJoint`, which lists the names there are.
+ *
+ * @category joints
+ */
+export const joint = <B extends Bodies>(
+  simulation: Simulation<B> | SceneSimulation<unknown>,
+  name: string,
+): Effect.Effect<(now: Video.Now) => JointState, UnknownJoint> => {
+  const { steps, joints } = simulation[saved]
+  const found = joints.find((each) => each.name === name)
+  return found === undefined
+    ? Effect.fail(new UnknownJoint({ joint: name, available: joints.map((each) => each.name) }))
+    : Effect.succeed((now: Video.Now) => stateAt(found, Animation.sample(steps, now)))
 }
