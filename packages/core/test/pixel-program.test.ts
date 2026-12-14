@@ -72,8 +72,9 @@ const map = Pixels.input.grid("map", { dimensions: 2, size: 2, edge: "repeat" })
 const noise = Pixels.input.picture("noise")
 const sample = Pixels.declare`float shade(float2 uv) { return ${noise.sample}(uv).r; }`
 const Tint = Pixels.filter("Tint", {
+  params: Schema.Struct({ cell: Schema.Tuple([Schema.Int, Schema.Int]) }),
   sksl: Pixels.sksl`half4 main(float2 p) {
-    float2 v=${map.load}(int2(2,1));
+    float2 v=${map.load}(cell);
     return layer.eval(p)*half4(${sample}(p/layerSize), ${curve.sample}(0.25), v.x+v.y, 1.);
   }`,
 })
@@ -98,7 +99,7 @@ const Paint = Video.view({
       .style({
         fill: "white",
         filters: [
-          Tint.with({ curve: line, map: field, noise: mask }),
+          Tint.with({ cell: [2, 1], curve: line, map: field, noise: mask }),
           h.props.mixed && Filters.Grain.with({ amount: 0 }),
         ],
       })
@@ -181,14 +182,14 @@ it.effect("an input created in a view has a module scope diagnostic", () =>
 
 it("only accepts the inputs the template reaches and forwards picture requirements", () => {
   const verify = (image: Video.Content<never, "Custom">) => {
-    const call = Tint.with({ curve: line, map: field, noise: Video.texture(screen, image) })
+    const call = Tint.with({ cell: [2, 1], curve: line, map: field, noise: Video.texture(screen, image) })
     const styled = Video.tags.layer.style({ filters: [false, [call]] }).children(Video.tags.rect)
     expectTypeOf<View.Requirements<typeof styled>>().toEqualTypeOf<"Custom">()
     const copy = Pixels.source("Copy", { sksl: Pixels.sksl`half4 main(float2 p){return ${noise.sample}(p);}` })
     const node = Video.tags.pixels.source(copy.with({ noise: image }))
     expectTypeOf<View.Requirements<typeof node>>().toEqualTypeOf<"Custom">()
     Lens.with({ beads: Space.list([1, 2, 3, 4], { size: 4 }) })
-    Tint.with({ curve: Space.grid([0], { cells: [1], low: [0], high: [1] }), map: field, noise: image })
+    Tint.with({ cell: [2, 1], curve: Space.grid([0], { cells: [1], low: [0], high: [1] }), map: field, noise: image })
     const extra = { beads: pack(1), bead: pack(1) }
     // @ts-expect-error unknown inputs are refused even through a variable
     Lens.with(extra)
@@ -197,7 +198,7 @@ it("only accepts the inputs the template reaches and forwards picture requiremen
     // @ts-expect-error four floats per bead
     Lens.with({ beads: Pixels.list([0]) })
     // @ts-expect-error the second field has two dimensions
-    Tint.with({ curve: line, map: line, noise: image })
+    Tint.with({ cell: [2, 1], curve: line, map: line, noise: image })
     // @ts-expect-error the picture belongs in .with
     Video.tags.pixels.source(copy.with({ noise: image }), { noise: image })
     // @ts-expect-error a number belongs in params

@@ -1147,7 +1147,7 @@ pub fn apply_layer_filters(
 
 #[napi]
 pub fn check_sksl(env: Env, source: String, params: Unknown, inputs: Vec<String>) -> Result<()> {
-    let params: BTreeMap<String, usize> = env.from_js_value(params)?;
+    let params: BTreeMap<String, String> = env.from_js_value(params)?;
     runtime_shader::check(&source, &params, &inputs).map_err(failure)
 }
 

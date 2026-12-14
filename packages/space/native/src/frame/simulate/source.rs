@@ -25,7 +25,7 @@ pub(crate) const MISSES: usize = 2 * FIELDS;
 /// What a film declared of a simulation, as the source is made from it.
 pub(crate) struct Shape<'a> {
     pub(crate) name: &'a str,
-    pub(crate) params: &'a [(String, usize)],
+    pub(crate) params: &'a [(String, String)],
     pub(crate) attributes: &'a [(String, usize)],
     pub(crate) state: &'a [(String, usize)],
     pub(crate) init: &'a str,
@@ -102,21 +102,18 @@ pub(crate) fn source(shape: &Shape<'_>) -> Result<String> {
     .unwrap();
 
     // Parameters: a row of vec4s for each step, the last row held past the table's end.
-    source.push_str("struct FilmParams {\n");
-    let mut load = format!("fn filmParamsAt(step: u32) -> FilmParams {{\n  let row = min(step, filmHeader.rows - 1u) * {}u;\n  var p: FilmParams;\n", params.len().max(1));
-    if params.is_empty() {
-        source.push_str("  unused: f32,\n");
-    }
-    for (i, (key, size)) in params.iter().enumerate() {
-        let swizzle = ["x", "xy", "xyz", "xyzw"].get(size.wrapping_sub(1)).ok_or_else(|| failure(format!("{name}: invalid width for {key}")))?;
-        writeln!(source, "  {key}: {},", ty(key, *size)?).unwrap();
-        writeln!(load, "  p.{key} = filmTable[row + {i}u].{swizzle};").unwrap();
-    }
-    write!(source, "}}\n{load}  return p;\n}}\n").unwrap();
+    let block = crate::frame::params::block(params, |k| format!("filmTable[row + {k}u]")).map_err(|problem| failure(format!("{name}: {problem}")))?;
+    let row = block.slots.max(1);
+    write!(
+        source,
+        "struct FilmParams {{\n{}}}\nfn filmParamsAt(step: u32) -> FilmParams {{\n  let row = min(step, filmHeader.rows - 1u) * {row}u;\n  var p: FilmParams;\n{}  return p;\n}}\n",
+        block.fields, block.load
+    )
+    .unwrap();
     // The step an entry point runs, which a read past an end records.
     source.push_str("var<private> filmStepNow: u32;\n");
     // What it reads by position follows the table, read once for the whole run.
-    let base = format!("filmHeader.rows * {}u", params.len().max(1));
+    let base = format!("filmHeader.rows * {row}u");
     let miss = |k: usize| format!("atomicMin(&filmStatus[{}u], filmStepNow);", MISSES + 1 + k);
     source.push_str(&data::source(inputs, &data::Reach { values: "filmTable", base: &base, pictures: &[], level: true, miss: Some(&miss) }));
 
@@ -259,8 +256,8 @@ fn filmRead(@builtin(global_invocation_id) id: vec3u) {{
 mod tests {
     use super::*;
 
-    fn rain<'a>(update: &'a str, between: Option<&'a str>) -> (Vec<(String, usize)>, Vec<(String, usize)>, &'a str, Option<&'a str>) {
-        (vec![("seed".into(), 1), ("wind".into(), 3)], vec![("position".into(), 3), ("speed".into(), 1)], update, between)
+    fn rain<'a>(update: &'a str, between: Option<&'a str>) -> (Vec<(String, String)>, Vec<(String, usize)>, &'a str, Option<&'a str>) {
+        (vec![("seed".into(), "f32".into()), ("wind".into(), "vec3f".into())], vec![("position".into(), 3), ("speed".into(), 1)], update, between)
     }
 
     fn made(update: &str, between: Option<&str>) -> Result<String> {

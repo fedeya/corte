@@ -2,6 +2,7 @@ import type { Camera, SurfacePoint, Vec3 } from "@corte/core/Space"
 import type { Placement } from "./world.ts"
 import { perspectiveNear } from "@corte/core/internal/space-engine"
 import * as V from "@corte/runtime/Vector"
+import * as Schema from "effect/Schema"
 import * as M from "./engine/math.ts"
 
 /**
@@ -57,6 +58,66 @@ export const placement = (
 ): ((point: Vec3) => Vec3) => {
   const matrix = chain(placements, options)
   return (point) => M.point(matrix, point)
+}
+
+const Column = Schema.Tuple([Schema.Finite, Schema.Finite, Schema.Finite, Schema.Finite])
+
+/**
+ * A 4 by 4 matrix, four columns of four numbers, as WGSL's `mat4x4f` and SkSL's `float4x4` read it:
+ * declare a GPU program's parameter with it, and `Space.matrix` makes one from where a part is.
+ *
+ * @category models
+ */
+export const Matrix = Schema.Tuple([Column, Column, Column, Column])
+
+/**
+ * A 4 by 4 matrix, as {@link Matrix} decodes it: four columns of four numbers.
+ *
+ * @category models
+ */
+export type Matrix = typeof Matrix.Type
+
+/**
+ * The matrix that does to a point what `Space.placement` does, for a GPU program to read as a
+ * parameter: `(params.place * vec4f(p, 1.0)).xyz` takes a part's point into the world, or with
+ * `in` into another part's coordinates. Given only `in`, it takes the world's points into that
+ * part's own, the inverse of the part's placement: what a program asks of a part measured
+ * standing still, such as a grid of how far its surface is, where the part is at this step. Two of these
+ * a step apart give how fast a point of the part moves, for what meets it to carry along.
+ *
+ * ```ts
+ * import { Space, Video } from "corte-video"
+ * import { Schema } from "effect"
+ *
+ * // A drop is pushed out of a wall that turns as the film goes, read in the wall's own coordinates.
+ * const wallAt = (now: Video.Now): Space.Placement => ({ rotation: [0, 30 * now.age, 0] })
+ * export const Drops = Space.simulation("Drops", {
+ *   params: Schema.Struct({ toWall: Space.Matrix }),
+ *   state: { position: { size: 3 } },
+ *   init: Space.wgsl`output.position = vec3f(f32(input.index) * 0.01, 2.0, 0.0);`,
+ *   update: Space.wgsl`
+ *     let local = (params.toWall * vec4f(state.position, 1.0)).xyz;
+ *     output.position = state.position + vec3f(0.0, -input.seconds, 0.0) + select(vec3f(0.0), vec3f(0.0, 0.0, 0.01), abs(local.z) < 0.05);`,
+ * })
+ * export const run = Drops.simulate({
+ *   toWall: (now) => Space.matrix([], { in: [wallAt(now)] }),
+ *   count: 100,
+ *   rate: 60,
+ *   length: "4 seconds",
+ * })
+ * ```
+ *
+ * @category projection
+ */
+export const matrix = (placements: ReadonlyArray<Placement>, options?: PlacementOptions): Matrix => {
+  const m = chain(placements, options)
+  const at = (index: number) => m[index] ?? 0
+  return [
+    [at(0), at(4), at(8), 0],
+    [at(1), at(5), at(9), 0],
+    [at(2), at(6), at(10), 0],
+    [at(3), at(7), at(11), 1],
+  ]
 }
 
 /**

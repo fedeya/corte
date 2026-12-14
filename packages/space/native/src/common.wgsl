@@ -63,6 +63,9 @@ struct Frame {
   shadow_normal_bias: f32,
   // Pixels past the picture on each axis of the widened frame.
   @align(16) occlusion_margin: vec2<f32>,
+  // Which of the frame's exposures this is, from 0. The exposures are averaged, so the post passes
+  // that gather share their rays and taps out between them: see `exposure_share`.
+  shutter_sample: f32,
   // Occlusion: radius, strength, 1 when on.
   @align(16) occlusion_radius: f32,
   occlusion_strength: f32,
@@ -115,6 +118,20 @@ struct Frame {
 }
 
 @group(0) @binding(0) var<uniform> frame: Frame;
+
+// How many of `count` rays or taps this exposure gathers, at least `least`, and how many all the
+// frame's exposures gather together: the k-th is the one at `k * exposures + shutter_sample` of
+// those, so the exposures, averaged, gather each once.
+fn exposure_share(count: i32, least: i32) -> vec2<i32> {
+  let exposures = max(i32(round(1.0 / frame.weight)), 1);
+  let own = max((count + exposures - 1) / exposures, min(least, count));
+  return vec2<i32>(own, own * exposures);
+}
+
+// The index among all the exposures' rays or taps of this exposure's `k`-th.
+fn exposure_index(k: i32) -> i32 {
+  return k * max(i32(round(1.0 / frame.weight)), 1) + i32(frame.shutter_sample);
+}
 
 fn noise(pixel: vec2<f32>) -> f32 {
   return fract(52.9829189 * fract(dot(pixel, vec2<f32>(0.06711056, 0.00583715))));

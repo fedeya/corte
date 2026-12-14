@@ -38,7 +38,7 @@ import {
 } from "./shader.ts"
 import { type Grid, type Grids, isComputedIn, isGrid, isGrids, isList, type List } from "./data.ts"
 import { type Code, link } from "./wgsl.ts"
-import { uniforms } from "./engine/computes.ts"
+import { slotsOfType, uniforms } from "./engine/computes.ts"
 
 // A simulation steps a state on the GPU at a fixed rate from the moment the timeline runs it. Its
 // state at step n follows from its program, its parameters, its count and its attributes alone, so
@@ -379,7 +379,12 @@ export const simulation = <
           }
           data[input.name] = value
         }
-        const width = Math.max(params.length, 1) * 4
+        // A row of the table: a vec4 a parameter's column, one at least.
+        const width =
+          Math.max(
+            params.reduce((all, [, type]) => all + slotsOfType(type), 0),
+            1,
+          ) * 4
         // Each parameter's value at a step: its own, or what its function of the moment gives.
         const following = params.some(([key]) => typeof given[key] === "function")
         const at = (start: Moment.Moment, step: number): GivenValues => {

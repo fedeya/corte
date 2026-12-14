@@ -173,7 +173,7 @@ export const Melting = Video.view({
 })
 ```
 
-- Corte declares one uniform per parameter. A number is a `float`, a tuple uses `float2` to `float4`, and a color uses `float3` for RGB.
+- Corte declares one uniform per parameter. Use `Schema.Finite` for a `float` and `Schema.Int` or `Schema.Boolean` for an `int` (1 for true, 0 for false). A color uses `float3` for RGB. A tuple gives a vector such as `float2` or `int3`. A square tuple of tuples gives a `float2x2`, `float3x3` or `float4x4` matrix, one column per inner tuple.
 - `${picture.sample}(uv)` reads a drawing from 0 to 1 on each axis. `${picture.cells}()` returns its pixel dimensions and `${picture.load}(int2(x, y))` reads one pixel by index. Pass `Video.texture(size, drawing)` for an independent size.
 
 A shader that fails to compile reports its name and line when the film first uses it. Skia draws shaders on GPU or CPU, according to the rasterizer selected for the film. A 3D source opens its device on first use.
@@ -1781,7 +1781,7 @@ export const Glow = Space.view({
 })
 ```
 
-Give each program a distinct name. A number becomes an `f32`, a fixed tuple of two to four numbers becomes a vector and an opaque CSS color becomes linear `vec3f`. Pass time explicitly so a backward seek gives the same result. Use `.materials({ Glass: { shader: null } })` to clear a whole-model shader on one surface.
+Give each program a distinct name. A parameter is read in the WGSL type its schema says: a number becomes an `f32`, a whole one (`Schema.Int`) an `i32` and one checked by `Schema.isUint32()` a `u32` (a minimum alone only checks values: `Schema.Natural` stays an `i32`), a boolean a `bool`, an opaque CSS color a linear `vec3f`, a fixed tuple of two to four of those a vector (`vec2i`, `vec4<bool>`), and two to four tuples of two to four numbers a matrix, one tuple a column, as WGSL and SkSL read it: a matrix printed in rows is written turned. `Space.Matrix` declares a `mat4x4f`, and `Space.matrix(placements)` makes one that does what `Space.placement` does: `(params.place * vec4f(p, 1.0)).xyz`. With only `in`, `Space.matrix([], { in: [placement] })`, it takes the world's points into a part's own coordinates, to read something measured on the part where the part is now. Whole numbers arrive to the last of their 32 bits. Pass time explicitly so a backward seek gives the same result. Use `.materials({ Glass: { shader: null } })` to clear a whole-model shader on one surface.
 
 - **Vertex** runs after morphs, deformation fields and joints, before placement. Edit `vertex.position`, `vertex.normal` and `vertex.tangent` in local space. Update the directions when bending a surface. You can change `vertex.uv` and the RGB of `vertex.tint`. Tint comes from the instance, including its opacity in alpha. Set opacity on the material or placement so the renderer can sort transparent geometry. Supply `maxDisplacement` as an upper bound on travel in local units for camera depth and shadow fitting. Give the mesh enough vertices to describe the bend.
 - **Cutout** runs in the camera and every shadow map. Put `discard` here. All fragment blocks read `input.localPosition` after displacement, `input.worldPosition`, `input.worldNormal`, `input.uv` and `input.tint`.

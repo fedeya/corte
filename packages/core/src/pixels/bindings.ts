@@ -11,8 +11,8 @@ const suffix = (n: number) => (n === 4 ? "" : "." + "rgba".slice(0, n))
 const image = (key: string) => `corte_image_${key}`
 const dimensions = (key: string) => `corte_dimensions_${key}`
 
-// Widths and child names come from the same declarations the compiler sees.
-export const assemble = (linked: Linked, params: ReadonlyArray<readonly [string, number]>) => {
+// Uniform types and child names come from the same declarations the compiler sees.
+export const assemble = (linked: Linked, params: ReadonlyArray<readonly [string, string]>) => {
   const uniforms = new Map(params)
   const children: Array<string> = []
   const lines: Array<string> = []
@@ -22,8 +22,8 @@ export const assemble = (linked: Linked, params: ReadonlyArray<readonly [string,
   }
   if (linked.filter) {
     child("layer")
-    uniforms.set("layerSize", 2)
-  } else uniforms.set("canvasSize", 2)
+    uniforms.set("layerSize", "float2")
+  } else uniforms.set("canvasSize", "float2")
   const functions: Array<string> = []
   for (const input of linked.inputs) {
     const key = input.name
@@ -35,7 +35,7 @@ export const assemble = (linked: Linked, params: ReadonlyArray<readonly [string,
     const count = `corte_count_${key}`
     if (input.kind === "list") {
       const n = `corte_length_${key}`
-      uniforms.set(n, 1)
+      uniforms.set(n, "float")
       const type = width("float", input.size)
       functions.push(`int ${count}() { return int(${n}); }
 ${type} ${read}(int i) {
@@ -47,7 +47,7 @@ ${type} ${read}(int i) {
     const d = input.kind === "picture" ? 2 : input.dimensions
     const int = width("int", d)
     const float = width("float", d)
-    uniforms.set(cells, d)
+    uniforms.set(cells, float)
     functions.push(`${int} corte_cells_${key}() { return ${int}(${cells}); }`)
     const coords = (p: string) => (d === 1 ? `float2(${p},0.5)` : p)
     if (input.kind === "picture") {
@@ -58,9 +58,9 @@ half4 ${sample}(float2 uv) { return ${shader}.eval(uv*${cells}); }`)
       const low = `corte_low_${key}`
       const high = `corte_high_${key}`
       const corner = `corte_corner_${key}`
-      uniforms.set(low, d)
-      uniforms.set(high, d)
-      uniforms.set(corner, 1)
+      uniforms.set(low, float)
+      uniforms.set(high, float)
+      uniforms.set(corner, "float")
       const evalAt = (p: string) => `float4(${shader}.eval(${coords(p)}))${suffix(input.size)}`
       functions.push(`${type} ${read}(${int} i) { return ${evalAt(`${float}(i)+0.5`)}; }
 ${type} ${sample}(${float} p) {
@@ -69,7 +69,7 @@ ${type} ${sample}(${float} p) {
 }`)
     }
   }
-  for (const [key, n] of uniforms) lines.push(`uniform ${width("float", n)} ${key};`)
+  for (const [key, type] of uniforms) lines.push(`uniform ${type} ${key};`)
   const pieces = [
     { key: "generated bindings", source: [...lines, ...functions].join("\n") },
     ...linked.definitions,
@@ -88,7 +88,7 @@ ${type} ${sample}(${float} p) {
         return match
       })
       .replaceAll(/corte_(?:sample|load|count|cells|image)_([A-Za-z]\w*)/g, "$1")
-  return { source, report, widths: Object.fromEntries(uniforms), children }
+  return { source, report, uniformTypes: Object.fromEntries(uniforms), children }
 }
 
 // A scene and its cache key carry only the content address. The live entry

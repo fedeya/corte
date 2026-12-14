@@ -62,8 +62,9 @@ export const preparedSources = new WeakMap<
   (params: unknown, inputs: ReadonlyArray<string>) => Effect.Effect<Program, Pixels.SourceError>
 >()
 
-type Sizes = Readonly<Record<string, number>>
-type Check = (source: string, params: Sizes, inputs: ReadonlyArray<string>) => void
+// Each param's name and the SkSL type its uniform is declared as.
+type UniformTypes = Readonly<Record<string, string>>
+type Check = (source: string, params: UniformTypes, inputs: ReadonlyArray<string>) => void
 type Apply = (
   input: Uint8Array,
   width: number,
@@ -110,7 +111,7 @@ export class CompileError extends Schema.TaggedError<CompileError>()("SkslCompil
   }
 }
 
-const checked = Effect.fnUntraced(function* (source: string, params: Sizes, inputs: ReadonlyArray<string>) {
+const checked = Effect.fnUntraced(function* (source: string, params: UniformTypes, inputs: ReadonlyArray<string>) {
   const native = yield* binding
   yield* Effect.try({
     try: () => native.checkSksl(source, params, inputs),
@@ -121,7 +122,7 @@ const checked = Effect.fnUntraced(function* (source: string, params: Sizes, inpu
 
 export const compileFilter = Effect.fnUntraced(function* (
   source: string,
-  params: Sizes,
+  params: UniformTypes,
   children: ReadonlyArray<string>,
 ) {
   const { applySkslFilter } = yield* checked(source, params, children)
@@ -152,7 +153,7 @@ export const compileFilter = Effect.fnUntraced(function* (
 
 export const compileSource = Effect.fnUntraced(function* (
   source: string,
-  params: Sizes,
+  params: UniformTypes,
   inputs: ReadonlyArray<string>,
 ) {
   const { drawSkslSource } = yield* checked(source, params, inputs)

@@ -34,6 +34,7 @@ pub(crate) mod metal;
 pub(crate) mod mipmap;
 mod occlusion;
 mod outline;
+pub(crate) mod params;
 mod pick;
 mod post;
 mod rays;
@@ -485,7 +486,7 @@ impl Stage {
         };
         let mut checks = compute::Checks::default();
         for (index, exposure) in exposures.iter().enumerate() {
-            self.expose(gpu, targets, exposure, &frame_materials, index == 0, exposures.len() as u32, &mut checks)?;
+            self.expose(gpu, targets, exposure, &frame_materials, index as u32, exposures.len() as u32, &mut checks)?;
         }
         let drawn = output(gpu, targets, scope)?;
         // What the computes counted, read back only when the frame ran any.
@@ -495,9 +496,11 @@ impl Stage {
         Ok(drawn)
     }
 
-    /// Draws one world into the picture, added to it with the weight of one exposure of `exposures`.
+    /// Draws one world into the picture, the exposure at `index` of `exposures`, added to it with
+    /// the weight of one.
     #[allow(clippy::too_many_arguments)]
-    fn expose(&self, gpu: &'static Gpu, targets: &mut Targets, exposure: &Exposure, frame_materials: &[Material], first: bool, exposures: u32, checks: &mut compute::Checks) -> Result<()> {
+    fn expose(&self, gpu: &'static Gpu, targets: &mut Targets, exposure: &Exposure, frame_materials: &[Material], index: u32, exposures: u32, checks: &mut compute::Checks) -> Result<()> {
+        let first = index == 0;
         let world = &exposure.world;
         let meshes = self.meshes.read().map_err(|_| failure("the meshes are unusable after a panic"))?;
         let materials = self.materials.read().map_err(|_| failure("the textures are unusable after a panic"))?;
@@ -527,6 +530,7 @@ impl Stage {
         let scene = Scene::new(gpu, exposure, &meshes, &materials, frame_materials, sky, &calls, targets)?;
         let mut frame = uniform::frame(world, picture, targets.size.width, targets.size.height, exposures);
         frame.capture_base = scene::capture_base(exposure) as f32;
+        frame.shutter_sample = index as f32;
         let view = scene.view(&frame, targets);
         let mut encoder = gpu.device.create_command_encoder(&wgpu::CommandEncoderDescriptor { label: Some("world") });
         // A simulation steps and copies its state in submissions of its own, before this one.

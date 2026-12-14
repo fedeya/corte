@@ -45,6 +45,48 @@ it.effect("binds numeric, color and vector uniforms by name", () =>
   }).pipe(Effect.provide(services)),
 )
 
+/** Whole numbers, booleans and a matrix: red where each arrives as declared, black otherwise. */
+const Kinds = Pixels.source("Kinds", {
+  params: Schema.Struct({
+    count: Schema.Int,
+    big: Schema.Int.check(Schema.isUint32()),
+    cell: Schema.Tuple([Schema.Int, Schema.Int]),
+    on: Schema.Boolean,
+    turn: Schema.Tuple([Schema.Tuple([Schema.Finite, Schema.Finite]), Schema.Tuple([Schema.Finite, Schema.Finite])]),
+  }),
+  sksl: Pixels.sksl`
+  half4 main(float2 p) {
+    bool agrees = count == -3 && big == 2000000001 && cell.y == 7 && on == 1 && turn[1][0] == 5.0 && turn[0][1] == 2.0;
+    return agrees ? half4(1.0, 0.0, 0.0, 1.0) : half4(0.0, 0.0, 0.0, 1.0);
+  }`,
+})
+
+it.effect("binds whole numbers, booleans and matrices to int and float matrix uniforms", () =>
+  Effect.gen(function* () {
+    const turn = [
+      [1, 2],
+      [5, 1],
+    ] as const
+    const right = yield* drawn(Kinds, { count: -3, big: 2_000_000_001, cell: [0, 7], on: true, turn })
+    expect(right(0, 0)).toEqual([255, 0, 0, 255])
+    const off = yield* drawn(Kinds, { count: -3, big: 2_000_000_001, cell: [0, 7], on: false, turn })
+    expect(off(0, 0)).toEqual([0, 0, 0, 255])
+  }).pipe(Effect.provide(services)),
+)
+
+it.effect("supplies float2 canvas dimensions and generates the int uniform for a whole number", () =>
+  Effect.gen(function* () {
+    const Sized = Pixels.source("Sized", {
+      params: Schema.Struct({ count: Schema.Int }),
+      sksl: Pixels.sksl`half4 main(float2 p) {
+        return half4(canvasSize / 4., count == 3 ? 1. : 0., 1.);
+      }`,
+    })
+    const at = yield* drawn(Sized, { count: 3 })
+    expect(at(0, 0)).toEqual([255, 128, 255, 255])
+  }).pipe(Effect.provide(services)),
+)
+
 it.effect("reports alpha in an RGB uniform instead of dropping it", () =>
   Effect.gen(function* () {
     const error = yield* Effect.flip(drawn(Layout, { a: 0, tint: "#FFFFFF80", b: 0, at: [0, 0] }))
@@ -148,13 +190,15 @@ it.effect("fails with the line that doesn't compile, a missing input, or params 
     expect(lonely.reason).toMatchObject({ _tag: "MissingInputError", input: "picture" })
     expect(lonely.message).toBe('The source "Flip": It reads an input named "picture", and the frame gives it none')
 
-    // @ts-expect-error A boolean is not a shader uniform.
-    const Flag = Pixels.source("Flag", {
-      params: Schema.Struct({ on: Schema.Boolean }),
+    // SkSL's matrix uniforms are square: two columns of three numbers have no type there.
+    const column = Schema.Tuple([Schema.Finite, Schema.Finite, Schema.Finite])
+    // @ts-expect-error SkSL's matrices are square.
+    const Skew = Pixels.source("Skew", {
+      params: Schema.Struct({ skew: Schema.Tuple([column, column]) }),
       sksl: Pixels.sksl`half4 main(float2 p) { return half4(1.0); }`,
     })
-    const flag = yield* Effect.flip(Flag[PrepareId])
-    expect(flag.reason).toMatchObject({ _tag: "UnsupportedParamError", param: "on" })
+    const skew = yield* Effect.flip(Skew[PrepareId])
+    expect(skew.reason).toMatchObject({ _tag: "UnsupportedParamError", param: "skew" })
 
     const Clash = Pixels.source("Clash", {
       params: Schema.Struct({}),
