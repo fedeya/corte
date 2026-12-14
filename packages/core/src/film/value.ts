@@ -16,6 +16,7 @@ import type * as Captions from "../captions.ts"
 import type * as Cut from "../cut.ts"
 import type { FramedLayout } from "./cut.ts"
 import * as Internal from "./definition.ts"
+import * as Replay from "../speech/replay.ts"
 import { FrameRate } from "../time/rate.ts"
 import type * as Assets from "../assets/assets.ts"
 import * as Scene from "../scene.ts"
@@ -267,6 +268,7 @@ export const provide: {
     provideLayer(
       self,
       Context.isContext(source) ? Layer.succeedContext(source) : isLayers(source) ? Layer.mergeAll(...source) : source,
+      !Context.isContext(source) && (isLayers(source) ? source.every(Replay.isCast) : Replay.isCast(source)),
     ),
 )
 
@@ -279,6 +281,7 @@ const isLayers = (
 const provideLayer = <Props, E, R, HasDefaults extends boolean, ROut, E2, RIn>(
   self: Film<Props, E, R, HasDefaults>,
   layer: Layer.Layer<ROut, E2, RIn>,
+  castOnly: boolean,
 ): Film<Props, E | E2, RIn | Exclude<R, ROut>, HasDefaults> =>
   new Internal.FilmImpl<Props, E | E2, RIn | Exclude<R, ROut>, HasDefaults>({
     video: self[Internal.FormatId],
@@ -288,7 +291,7 @@ const provideLayer = <Props, E, R, HasDefaults extends boolean, ROut, E2, RIn>(
     prepare: (props, format) =>
       Layer.build(layer).pipe(
         Effect.flatMap((context) => self[Internal.PrepareId](props, format).pipe(Effect.provide(context))),
-        Effect.map((prepared) => ({ ...prepared, [Internal.BoundId]: true })),
+        Effect.map((prepared) => (castOnly ? prepared : { ...prepared, [Internal.BoundId]: true })),
       ),
   })
 
