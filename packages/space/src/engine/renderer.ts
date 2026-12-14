@@ -11,6 +11,7 @@ import { type Definition, perspectiveNear, type Registered } from "@corte/core/i
 import * as Clouds from "./points.ts"
 import { checkColumns, gatherColumns } from "./attributes.ts"
 import * as Computes from "./computes.ts"
+import * as Copies from "./copies.ts"
 import { mapRole } from "../shader.ts"
 import { drawnPixelated } from "./resources.ts"
 import { blend, type MorphGeometry as Morph } from "@corte/assets/internal/mesh-geometry"
@@ -354,6 +355,51 @@ const holding = (names: Iterable<string>, kind: string) => {
   return all.length === 0 ? `the source has no ${kind}` : `there are ${all.join(", ")}`
 }
 
+// Copies placed on the GPU from columns, at most as many rows as a storage buffer binds: 128 MiB.
+const maxCopyRows = Math.floor((128 * 1024 * 1024) / (Computes.copyRowFloats * Float32Array.BYTES_PER_ELEMENT))
+
+const targetIssue = (path: string) =>
+  `${path}.target needs each copy's world position to aim at a world point. Place the outer copies with rows, or set target on the batch to turn it as a whole`
+
+/**
+ * What in a batch's things needs each copy's place on the CPU, which copies placed on the GPU
+ * don't have, as what to change: a part facing the camera, copies placed on the GPU within copies,
+ * levels of detail, a world target, or a group or a thing that reflects, or is lit by, what's round it.
+ */
+const needsPlaces = (things: ReadonlyArray<Thing | Group>, at: string): string | undefined => {
+  for (const [index, thing] of things.entries()) {
+    const here = `${at}[${index}]`
+    if (thing.target !== undefined) return targetIssue(here)
+    if (thing.reflections === "surroundings" || thing.ambient === "surroundings") {
+      return `${here} sees what's round each copy, from where the copy is: give it reflections and ambient of "sky", or place the copies with rows`
+    }
+    if ("mesh" in thing) {
+      const kind = typeof thing.mesh === "string" ? undefined : thing.mesh.kind
+      if (kind === "sprite" || kind === "ribbon" || kind === "points") {
+        return `${here} is h.${kind === "points" ? "points" : kind}, which faces the camera from where each copy is: copy a solid part, or place the copies with rows`
+      }
+      continue
+    }
+    if ("levels" in thing) {
+      return `${here} is h.detail, whose views each choose a level by where the part is, and the GPU alone knows where each copy is: put the copies inside h.detail's levels, or place them with rows`
+    }
+    if (thing.copies !== undefined) {
+      return `${here} places copies on the GPU within copies placed on the GPU: give the inner copies rows, or make one batch of every copy`
+    }
+    const aimed = thing.placements?.findIndex((row) => row.target !== undefined && Groups.coverage(row) > 0)
+    if (aimed !== undefined && aimed >= 0) return targetIssue(`${here}.placements[${aimed}]`)
+    const inner = "things" in thing ? needsPlaces(thing.things, `${here}.things`) : undefined
+    if (inner !== undefined) return inner
+    if ("variants" in thing) {
+      for (const [i, variant] of thing.variants.entries()) {
+        const found = needsPlaces(variant.things, `${here}.variants[${i}].things`)
+        if (found !== undefined) return found
+      }
+    }
+  }
+  return undefined
+}
+
 // Resolve names, pose each skeleton and prepare materials once per template per
 // sample. Copy order is significant for equal-depth transparent surfaces.
 const prepare = (
@@ -422,6 +468,111 @@ const prepare = (
             : selected(name).draw(matrix, tint),
         ),
       )
+      continue
+    }
+    if ("things" in thing && thing.copies !== undefined) {
+      const { copies } = thing
+      if (copies.count === 0) continue
+      const label = `h.instances at ${here}`
+      const refuse = (issue: string) => invalid(here, "placements", "h.instances", `${label}: ${issue}`)
+      const issue = sees
+        ? `it sees what's round each copy, from where the copy is: give it reflections and ambient of "sky", or place the copies with rows`
+        : needsPlaces(thing.things, `${here}.things`)
+      if (issue !== undefined) throw refuse(issue)
+      // The copies' place is the GPU's: a part that needs it here, as a mirror on its surface, can't have it.
+      const nowhere: Pass.Path = () => {
+        throw refuse(
+          "a mirror on a copy's surface needs to know where each copy is, and the GPU places them: give the mirror a plane of its own in Space.pass, or place the copies with rows",
+        )
+      }
+      // The batch being drawn: its copies' index in the frame, its matrix, and the rows written so far.
+      let current:
+        | { readonly index: number; readonly outer: M.Affine; readonly mirrored: boolean; rows: number }
+        | undefined
+      const template: Frame = {
+        ...frame,
+        reflect: () => {
+          throw refuse(
+            'a part in it reflects what\'s round each copy, from where the copy is: give it reflections of "sky", or place the copies with rows',
+          )
+        },
+        place: (row, inner, piece, casts, clear, surroundings, around) => {
+          if (current === undefined) throw refuse("a row was placed outside its copies")
+          if (clear) {
+            throw refuse(
+              "a surface in it is clear (an opacity below 1, a blending shader, glass or a picture's alpha), and copies placed on the GPU can't be sorted back to front: make it opaque, or place the copies with rows",
+            )
+          }
+          // Every copy's part, wherever its column puts it, within one box round them all.
+          const from: [number, number, number] = [Infinity, Infinity, Infinity]
+          const to: [number, number, number] = [-Infinity, -Infinity, -Infinity]
+          for (const local of piece.corners) {
+            const corner = M.point(inner, local)
+            for (const axis of [0, 1, 2] as const) {
+              from[axis] = Math.min(from[axis], corner[axis])
+              to[axis] = Math.max(to[axis], corner[axis])
+            }
+          }
+          const { low, high } = Copies.spread(copies, from, to)
+          const corners = [0, 1, 2, 3, 4, 5, 6, 7].map((bits): V.Vec => [
+            bits & 1 ? high[0] : low[0],
+            bits & 2 ? high[1] : low[1],
+            bits & 4 ? high[2] : low[2],
+          ])
+          const mirrored = ((row.flags & InstanceFlags.mirrored) !== 0) !== current.mirrored
+          current.rows++
+          frame.place(
+            {
+              ...row,
+              copies: current.index,
+              flags: (row.flags & ~InstanceFlags.mirrored) | (mirrored ? InstanceFlags.mirrored : 0),
+            },
+            current.outer,
+            { ...piece, corners },
+            casts,
+            false,
+            surroundings,
+            around,
+          )
+        },
+      }
+      const nested = prepare(
+        thing.things,
+        meshes,
+        pictures,
+        template,
+        `${here}.things`,
+        nowhere,
+        copies.count,
+        thing.reflections ?? inherited,
+        lighting,
+        bounce,
+      )
+      if (nested.count === 0) continue
+      // A buffer the GPU writes rows into binds at most 128 MiB: more copies go in runs of as many as fit.
+      const perRun = Math.floor(maxCopyRows / nested.count)
+      if (perRun === 0) {
+        throw refuse(
+          `a copy of it has ${nested.count} surfaces, and the GPU places at most ${maxCopyRows} rows at once: copy fewer surfaces`,
+        )
+      }
+      count += nested.count * Math.ceil(copies.count / perRun)
+      if (nested.readsParent) readsParent = true
+      const sources = { programs: pictures.programs, buffers: frame.buffers, problem: refuse }
+      draws.push((parent, paint) => {
+        const outer = M.placeIn(parent, thing)
+        const mirrored = M.normalsOf(outer).mirrored
+        for (let first = 0; first < copies.count; first += perRun) {
+          const batch = { index: frame.copies.length, outer, mirrored, rows: 0 }
+          current = batch
+          // A copy's shader reads its own row of instance attributes: the GPU writes it where this says.
+          nested.draw(M.identity, { ...paint, row: -1 })
+          current = undefined
+          if (batch.rows === 0) return
+          const run = { first, count: Math.min(perRun, copies.count - first) }
+          Computes.placedCopies(frame, label, copies, run, batch.rows, outer, sources)
+        }
+      })
       continue
     }
     if ("levels" in thing) {
@@ -786,6 +937,7 @@ const prepare = (
           mesh: piece.index,
           views: 0,
           points: -1,
+          copies: -1,
           shader,
           texture: texture ?? piece.texture,
           flags:
@@ -1413,6 +1565,7 @@ const frameOf = (
     computes: frame.computes,
     simulations: frame.simulations,
     packs: frame.packs,
+    copies: frame.copies,
     antialias: world.antialias ?? true,
     ...mainLens,
     // Secondary views share the same posed bounds, including deformation and per-surface offsets.

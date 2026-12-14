@@ -72,7 +72,8 @@ impl Columns {
             } else {
                 let buffer = gpu.device.create_buffer(&wgpu::BufferDescriptor {
                     label: Some(if gpu_floats.is_some() { "computed column" } else { "film attribute" }),
-                    usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST,
+                    // Copies placed on the GPU are drawn straight from the rows they're written to.
+                    usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST,
                     size,
                     mapped_at_creation: false,
                 });
@@ -98,6 +99,11 @@ impl Columns {
             offset: 0,
             size: wgpu::BufferSize::new(column.floats * 4),
         }))
+    }
+
+    /// The buffer of a column, shared.
+    pub(crate) fn buffer(&self, index: u32) -> Result<wgpu::Buffer> {
+        self.0.get(index as usize).map(|column| column.buffer.clone()).ok_or_else(|| failure(format!("missing shader attribute buffer {index}")))
     }
 
     /// Floats the column holds this exposure.
