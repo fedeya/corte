@@ -204,3 +204,101 @@ it.live(
     }).pipe(Effect.scoped, Effect.provide(drawing)),
   30_000,
 )
+
+it.live(
+  "builds voices and speaks only in the owner while workers draw the same timed edit and mix",
+  () =>
+    Effect.gen(function* () {
+      const { fs, entry, output, source, directory } = yield* file
+      const cast =
+        source +
+        `
+        import { Cut, Mix, Speech } from "corte-video"
+        import { Option } from "effect"
+        class Guide extends Speech.Voice()("render/Guide") {}
+        class Pilot extends Speech.Voice()("render/Pilot") {}
+        const owner = () => {
+          if (process.pid !== ${process.pid}) throw new Error("a worker called a voice provider")
+        }
+        const voice = Effect.sync(() => {
+          owner()
+          return {
+            language: "en",
+            speak: (lines) => Effect.sync(() => {
+              owner()
+              const samples = new Float32Array(8000)
+              for(let i=2000;i<4000;i++) samples[i]=0.3*Math.sin(i/3)
+              return lines.map(() => Speech.wav({sampleRate:8000,channels:[samples]}))
+            })
+          }
+        })
+        const Meter = Video.view({
+          name: "Meter",
+          props: Schema.Struct({ heard: Mix.Listening }),
+          reads: { time: Video.Time, cut: Cut.Cut },
+          view: h => {
+            const db = Option.getOrThrow(Cut.level(h.reads.cut, h.props.heard, h.reads.time.at))
+            return h.group.style({ fill: db > -45 ? "#00FF00" : "#FF0000" })
+          }
+        })
+        const guided = Film.make({video:${JSON.stringify(video)}, timeline:()=>Effect.gen(function*(){
+          yield* Film.shot(Meter,Effect.gen(function*(){
+            yield* Guide.say("hello")
+            yield* Pilot.say("world")
+            return {heard: yield* Mix.listen("master")}
+          }))
+        })})
+        export default guided.pipe(Film.provide([Guide.toLayer(voice),Pilot.toLayer(voice)]), Film.entry)
+      `
+      yield* fs.writeFileString(entry, cast)
+      const prepared = yield* Movie.open(entry)
+      expect(prepared.layout.takes.size).toBe(2)
+      expect(prepared.video.durationInFrames).toBe(21)
+      const serial = output + ".serial.mp4"
+      const colors = (events: ReadonlyArray<Movie.Progress>) =>
+        events
+          .flatMap((event) => (event._tag === "Drawn" ? [[event.index, event.color] as const] : []))
+          .sort(([a], [b]) => a - b)
+      const reference = yield* Movie.streamRender(prepared, { output: serial, concurrency: 1 }).pipe(Stream.runCollect)
+      const run = yield* Movie.streamRender(prepared, { output, processes: 2, concurrency: 1 }).pipe(Stream.runCollect)
+      expect(run.at(-1)).toMatchObject({ sceneProcesses: 2 })
+      expect(colors(run)).toEqual(colors(reference))
+      expect(new Set(colors(run).map(([, color]) => color)).size).toBe(2)
+      const frames = run.filter((event) => event._tag === "Drawn")
+      expect(frames.every((frame) => frame.worker !== undefined)).toBe(true)
+      expect(new Set(frames.map((frame) => frame.lane))).toEqual(new Set([0, 1]))
+      const spawner = yield* ChildProcessSpawner.ChildProcessSpawner
+      const hash = (path: string) =>
+        spawner.string(ChildProcess.make("ffmpeg", ["-v", "error", "-i", path, "-map", "0:a:0", "-f", "hash", "-"]))
+      expect(yield* hash(output)).toEqual(yield* hash(serial))
+      expect((yield* fs.readDirectory(directory)).some((name) => name.startsWith(".video-"))).toBe(false)
+      yield* fs.writeFileString(entry, cast.replace('Guide.say("hello")', 'Guide.say("different")'))
+      const changed = yield* Effect.flip(Movie.render(prepared, { output, processes: 2 }))
+      expect(changed).toMatchObject({ _tag: "RenderError", reason: { _tag: "WorkerFailed" } })
+    }).pipe(Effect.scoped, Effect.provide(drawing)),
+  60_000,
+)
+
+it.live(
+  "keeps other services local when provided alongside a voice",
+  () =>
+    Effect.gen(function* () {
+      const { fs, entry, output, source } = yield* file
+      yield* fs.writeFileString(
+        entry,
+        source +
+          `
+        import { Speech } from "corte-video"
+        import { Layer } from "effect"
+        class Narrator extends Speech.Voice()("render/Narrator") {}
+        const voice = Narrator.toLayer({ speak: () => Effect.succeed([]) })
+        export default film.pipe(Film.provide([voice, Layer.empty]), Film.provide(voice), Film.entry)
+      `,
+      )
+      const prepared = yield* Movie.open(entry, { input })
+      yield* fs.remove(entry)
+      const result = yield* Movie.render(prepared, { output, processes: 2 })
+      expect(result).toMatchObject({ processes: 2, sceneProcesses: 1 })
+    }).pipe(Effect.scoped, Effect.provide(drawing)),
+  30_000,
+)

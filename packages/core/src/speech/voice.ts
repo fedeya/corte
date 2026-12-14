@@ -1,7 +1,8 @@
 import * as Context from "effect/Context"
 import * as Duration from "effect/Duration"
 import * as Effect from "effect/Effect"
-import * as Layer from "effect/Layer"
+import type * as Layer from "effect/Layer"
+import * as Replay from "./replay.ts"
 import type * as Scope from "effect/Scope"
 import { start as startPlayback } from "../audio/playback.ts"
 import {
@@ -384,8 +385,7 @@ export const Voice =
       build:
         | Voice.Implementation<Voice.Acting, unknown>
         | Effect.Effect<Voice.Implementation<Voice.Acting, unknown>, E, R>,
-    ): Layer.Layer<Self, E, Exclude<R, Scope.Scope>> =>
-      Effect.isEffect(build) ? Layer.effect(Base, build) : Layer.succeed(Base, build)
+    ): Layer.Layer<Self, E, Exclude<R, Scope.Scope>> => Replay.cast(Base, build)
     const voice = Object.assign(Base, {
       [StripTypeId]: "voice" as const,
       speaker: options.speaker,

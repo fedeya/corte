@@ -1,8 +1,10 @@
+import * as Context from "effect/Context"
+import * as Schema from "effect/Schema"
 import type * as Moment from "../moment.ts"
 import * as Soundtrack from "./soundtrack.ts"
 import { type Played, soundtrack } from "./placements.ts"
 import { framesBefore } from "../time/frames.ts"
-import { type HeardById, hear } from "./listening.ts"
+import { HeardById, hear } from "./listening.ts"
 import type { Timing } from "../film/timing.ts"
 
 // What a cut listens to, analysed: the clips the mix plays, the ones each listening hears summed as
@@ -14,6 +16,24 @@ export type { Played } from "./placements.ts"
 // What each timing heard, at the frame rate it was heard at: preparing a film hears it, and
 // `Movie.listen` reads the same, so it's analysed once.
 const analysed = new WeakMap<Timing, Played & { readonly fps: Moment.FrameRate; readonly heard: HeardById }>()
+
+// The owning process has already analysed every listening in Cut.fromLayout.
+// Share those readings with the corresponding cuts in the worker's preparation.
+export const Readings = Schema.Struct({
+  root: HeardById,
+  nests: Schema.Array(Schema.Tuple([Schema.String, HeardById])),
+})
+export const Shared = Context.Reference<typeof Readings.Type | undefined>("corte/Audio/SharedReadings", {
+  defaultValue: () => undefined,
+})
+
+export const restore = (played: Played, fps: Moment.FrameRate, readings: typeof Readings.Type) => {
+  analysed.set(played.timing, { ...played, fps, heard: readings.root })
+  for (const [name, heard] of readings.nests) {
+    const timing = played.nests.get(name)?.timing
+    if (timing !== undefined) analysed.set(timing, { ...played, timing, fps, heard })
+  }
+}
 
 /** What a cut keeps of each thing it listens to, by its listening's id, at `fps` frames a second. */
 export const heardOf = (played: Played, fps: Moment.FrameRate): HeardById => {
