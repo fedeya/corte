@@ -22,17 +22,14 @@ export type Signal = ReadonlyArray<Span & { readonly origins: ReadonlyArray<Orig
 export const placed = (playback: Playback, start: number, end: number): Signal =>
   end > start ? [{ start, end, origins: [{ playback }] }] : []
 
-export const nested = (playback: Playback, signal: Signal, sample: (at: number) => number): Signal => {
+export const nested = (playback: Playback, signal: Signal, map: (span: Span) => ReadonlyArray<Span>): Signal => {
   const paths = new Map<ReadonlyArray<Origin>, ReadonlyArray<Origin>>()
   return signal.flatMap((part) => {
-    const start = sample(part.start)
-    const end = sample(part.end)
-    if (end <= start) return []
-    const known = paths.get(part.origins)
-    if (known !== undefined) return [{ start, end, origins: known }]
-    const origins = part.origins.map((inner) => ({ playback, inner }))
+    const spans = map(part)
+    if (spans.length === 0) return []
+    const origins = paths.get(part.origins) ?? part.origins.map((inner) => ({ playback, inner }))
     paths.set(part.origins, origins)
-    return [{ start, end, origins }]
+    return spans.map((span) => ({ ...span, origins }))
   })
 }
 

@@ -29,6 +29,11 @@ const bessel = (x: number): number => {
 }
 const besselBeta = bessel(beta)
 
+// Shared by the weight table and the interval mapping below. The SIMD padding
+// at either end of a row is outside the window and contributes nothing.
+const distance = (fraction: number, taps: number, tap: number) => fraction + taps / 2 - 1 - tap
+const inWindow = (t: number, half: number) => Math.abs(t / half) < 1
+
 /**
  * The weights of one phase: for an instant `fraction` of the way past an input sample, the weight of
  * each of the `taps` samples from `taps / 2 - 1` before it, summing to one so a constant stays one.
@@ -36,9 +41,9 @@ const besselBeta = bessel(beta)
 const row = (fraction: number, taps: number, cutoff: number): Float64Array => {
   const half = crossings / cutoff
   const weights = Float64Array.from({ length: taps }, (_, tap) => {
-    const t = fraction + taps / 2 - 1 - tap
+    const t = distance(fraction, taps, tap)
+    if (!inWindow(t, half)) return 0
     const u = t / half
-    if (u <= -1 || u >= 1) return 0
     const x = cutoff * t
     const sinc = x === 0 ? 1 : Math.sin(Math.PI * x) / (Math.PI * x)
     return (cutoff * sinc * bessel(beta * Math.sqrt(1 - u * u))) / besselBeta
@@ -117,11 +122,66 @@ export const resample = (channels: Channels, from: number, to: number): Channels
 /** The taps a side an output sample weighs, at most: what a part of the output reads past its ends. */
 export const reachOf = (from: number, to: number): number => designOf(from, to).taps / 2
 
+interface Interval {
+  readonly start: number
+  readonly end: number
+}
+
+/**
+ * Outputs that read any sample of a half-open input interval. Only the fringes
+ * need inspection. At equal rates there is no interpolation, and when sampling
+ * up, exact phase zero copies just one sample even inside a neighbouring window.
+ */
+export const resampledSpans = (
+  from: number,
+  to: number,
+  length: number,
+  { start, end }: Interval,
+): ReadonlyArray<Interval> => {
+  if (end <= start) return []
+  if (from === to) return [{ start, end }]
+  const { taps, cutoff, phases, step } = designOf(from, to)
+  const size = Math.round((length * to) / from)
+  if (start === 0 && end === length) return size > 0 ? [{ start: 0, end: size }] : []
+  const counted = tabulated(phases, taps)
+  // Test the closest input tap against the same open Kaiser window as row().
+  // With interpolated weights either adjacent row can reach it.
+  const reads = (index: number, nearest: number) => {
+    const phase = (index * step) % phases
+    const instant = index * (from / to)
+    const base = counted ? (index * step - phase) / phases : Math.floor(instant)
+    if (counted && cutoff === 1 && phase === 0) return base === nearest
+    const tap = nearest - base + taps / 2 - 1
+    if (tap < 0 || tap >= taps) return false
+    const fraction = counted ? phase / phases : instant - base
+    const inside = (part: number) => inWindow(distance(part, taps, tap), crossings / cutoff)
+    if (phases <= finePhases) return inside(fraction)
+    const position = fraction * finePhases
+    return inside(Math.floor(position) / finePhases) || inside(Math.ceil(position) / finePhases)
+  }
+  const spans: Array<Interval> = []
+  let first = Math.max(0, Math.ceil(((start - taps / 2) * to) / from))
+  const last = Math.min(size, Math.ceil(((end - 1 + taps / 2) * to) / from))
+  const fringe = (low: number, high: number, nearest: number) => {
+    for (let i = low; i < high; i++) {
+      if (reads(i, nearest)) continue
+      if (first < i) spans.push({ start: first, end: i })
+      first = i + 1
+    }
+  }
+  fringe(first, Math.min(last, Math.ceil((start * to) / from)), start)
+  fringe(Math.max(first, Math.floor(((end - 1) * to) / from) + 1), last, end - 1)
+  if (first < last) spans.push({ start: first, end: last })
+  return spans
+}
+
+const tabulated = (phases: number, taps: number) => phases <= finePhases || phases * taps <= mostWeights
+
 /** Whether `resamplePart` makes part of a ratio's output: one of whole rates, counted exactly. */
 export const resamplesInParts = (from: number, to: number): boolean => {
   if (from === to) return true
   const { taps, phases } = designOf(from, to)
-  return phases <= finePhases || phases * taps <= mostWeights
+  return tabulated(phases, taps)
 }
 
 /**

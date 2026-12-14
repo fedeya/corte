@@ -7,7 +7,7 @@ import * as Moment from "../moment.ts"
 import * as Rate from "../time/rate.ts"
 import type { Convolve } from "@corte/audio/Reverb"
 import type { Channels } from "@corte/audio/Filters"
-import { reachOf, resamplePart, resamplesInParts } from "@corte/runtime/Resample"
+import { reachOf, resamplePart, resampledSpans, resamplesInParts } from "@corte/runtime/Resample"
 import type { Bus, Clip, Curve, Mixing, Strip, Strips } from "./soundtrack.ts"
 import * as Origins from "./origins.ts"
 import * as Soundtrack from "./soundtrack.ts"
@@ -437,10 +437,15 @@ const soundtrackAt = (
     return pass
   }
   const samplesAt = (frame: number) => Rate.firstSample(frame, mixRate, fps)
-  // A clip's buffer starts at its frame. Map the samples read, excluding any
-  // alignment silence, through the same rounding as the mix resampler.
-  const outputAt = (reading: Reading, offset: number) =>
-    samplesAt(reading.startFrame) + Math.round((offset * mixRate) / reading.rate)
+  // Alignment silence carries no input, but interpolation can reach across it.
+  // Keep the resampler's output inside this clip before placing it in film time.
+  const outputOf = (reading: Reading, start: number, end: number) => {
+    const at = samplesAt(reading.startFrame)
+    return resampledSpans(reading.rate, mixRate, reading.length, { start, end }).map((span) => ({
+      start: at + span.start,
+      end: at + span.end,
+    }))
+  }
   const strips = stripsOf(timing)
   const buses = busesFor(timing)
   const planned: Array<Planned> = []
@@ -462,7 +467,9 @@ const soundtrackAt = (
       ...mixOf(placed),
       ...buses(placed),
       source,
-      signal: Origins.placed(source, outputAt(reading, reading.lead), outputAt(reading, reading.length)),
+      signal: outputOf(reading, reading.lead, reading.length).flatMap(({ start, end }) =>
+        Origins.placed(source, start, end),
+      ),
     }
     planned.push({ reading, clip })
   }
@@ -527,7 +534,7 @@ const soundtrackAt = (
       const signal = Origins.nested(
         source,
         pieces.flatMap((piece) => piece.signal ?? []),
-        (age) => outputAt(reading, reading.offsetOf(age)),
+        ({ start, end }) => outputOf(reading, reading.offsetOf(start), reading.offsetOf(end)),
       )
       return [
         [
