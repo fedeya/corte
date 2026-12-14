@@ -137,11 +137,11 @@ export default Film.entry(
 )
 ```
 
-Use `Vignette.with(params)` alongside `Filters.Grain.with(params)`. It draws where a source draws, on threads when it's slow, with the same rules for `draw` and `load`: its `draw` is given the layer after its params, and what it loaded last. A filter that reads pixels around the one it writes, such as a blur or a smear, says how far with `reach: (params) => units`: the layer is then drawn that much past what the frame shows, so what it reads at the frame's edge is the layer. The reaches of a layer's filters add up.
+Look up the JavaScript callback with `corte docs Pixels.filter.options.draw`. Use `Vignette.with(params)` alongside `Filters.Grain.with(params)`. It draws where a source draws, on threads when it's slow, with the same rules for `draw` and `load`: its `draw` is given the layer after its params, and what it loaded last. A filter that reads pixels around the one it writes, such as a blur or a smear, says how far with `reach: (params) => units`: the layer is then drawn that much past what the frame shows, so what it reads at the frame's edge is the layer. The reaches of a layer's filters add up.
 
 ## Shaders
 
-Write a `Pixels.sksl` template in `Pixels.source` or `Pixels.filter`. Both define `half4 main(float2 p)` and return premultiplied RGBA. A source measures `p` in raster pixels from the top left of `canvasSize`. A filter measures it in the layer’s local units, the same units as `layerSize` and `reach`. Read the preceding pass with `layer.eval(p)`.
+Write a `Pixels.sksl` template in `Pixels.source` or `Pixels.filter`. Both define `half4 main(float2 p)` and return premultiplied RGBA. A source measures `p` in raster pixels from the top left of `canvasSize`. A filter measures it in the layer’s local units, the same units as `layerSize` and `reach`. Read the preceding pass with `layer.eval(p)`. Look up the shader option with `corte docs Pixels.source.options.sksl`.
 
 Make an input once beside the program. Interpolate its reads in the template and give `.with` one object containing the parameters and all drawings and data the program reads. Each drawing fills the source's box. A view inside reads that box through `Video.Size`. Changing `resolution` changes how many pixels the shader samples while keeping text and layout in place. If the same view draws a source more than once with the same input names, give each instance a distinct key with `h.pixels.key("left").source(...)`. The key stays with that instance when the drawings move. This shader melts a title.
 

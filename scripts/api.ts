@@ -388,7 +388,7 @@ const program = Effect.gen(function* () {
   /** What goes inside a value: the members of some types, or a call's parameters, each listed. */
   type Subject =
     | { readonly _tag: "Types"; readonly types: ReadonlyArray<ts.Type> }
-    | { readonly _tag: "Call"; readonly call: ts.Signature }
+    | { readonly _tag: "Call"; readonly calls: ReadonlyArray<ts.Signature> }
   const ofTypes = (...types: ReadonlyArray<ts.Type>): Subject => ({ _tag: "Types", types })
   /**
    * What goes inside a value of this type: its own members, or else what a call of it is given. A
@@ -410,20 +410,10 @@ const program = Effect.gen(function* () {
         if (names.length > 0 && !chained && !/\bThis\b/.test(checker.typeToString(made))) return ofTypes(made)
       }
     }
-    const widest = calls.reduce<ts.Signature | undefined>(
-      (most, call) => (most === undefined || call.getParameters().length > most.getParameters().length ? call : most),
-      undefined,
-    )
-    if (widest === undefined) return undefined
-    const given = (call: ts.Signature) =>
-      call.getParameters().map((parameter) => elementOf(checker.getTypeOfSymbol(parameter)))
-    if (widest.getParameters().length > 1) {
-      return given(widest).some((parameter) => propertiesOf([parameter]).length > 0)
-        ? { _tag: "Call", call: widest }
-        : undefined
-    }
-    const single = calls.flatMap(given)
-    return propertiesOf(single).length > 0 ? ofTypes(...single) : undefined
+    const parameters = calls.flatMap((call) => call.getParameters())
+    const given = parameters.map((parameter) => elementOf(checker.getTypeOfSymbol(parameter)))
+    if (propertiesOf(given).length === 0) return undefined
+    return calls.some((call) => call.getParameters().length > 1) ? { _tag: "Call", calls } : ofTypes(...given)
   }
   // A type's identity, to write each inside once.
   const typeIds = new Map<ts.Type, number>()
@@ -486,27 +476,32 @@ const program = Effect.gen(function* () {
     types[key] = members
     return key
   }
-  const parametersOf = (call: ts.Signature, owner: string, at: ts.Node, depth: number) =>
-    listed(
-      call.getParameters().map((parameter) => {
-        const type = checker.getTypeOfSymbol(parameter)
-        const text = ts.displayPartsToString(parameter.getDocumentationComment(checker)).trim()
-        const element = elementOf(type)
-        const inside =
-          propertiesOf([element]).length > 0
-            ? insideOf(ofTypes(element), `${owner}.${parameter.name}`, at, depth + 1)
-            : undefined
+  // Follow each named parameter across every overload. A JavaScript source's options
+  // include draw, a shader's include sksl, and a lookup of options must reach both.
+  const parametersOf = (calls: ReadonlyArray<ts.Signature>, owner: string, at: ts.Node, depth: number) => {
+    const parameters = calls.flatMap((call) => call.getParameters())
+    const names = new Set(parameters.map((parameter) => parameter.name))
+    return listed(
+      [...names].map((name) => {
+        const variants = parameters.filter((parameter) => parameter.name === name)
+        const types = variants.map((parameter) => checker.getTypeOfSymbol(parameter))
+        const signatures = new Set(types.map((type) => written(type, at)))
+        const docs = variants.map((parameter) =>
+          ts.displayPartsToString(parameter.getDocumentationComment(checker)).trim(),
+        )
+        const inside = insideOf(ofTypes(...types.map(elementOf)), `${owner}.${name}`, at, depth + 1)
         return {
-          name: parameter.name,
-          signature: `${parameter.name}: ${written(type, at)}`,
-          doc: text,
+          name,
+          signature: [...signatures].map((signature) => `${name}: ${signature}`).join("\n"),
+          doc: [...new Set(docs.filter((doc) => doc !== ""))].join("\n\n"),
           ...(inside === undefined ? {} : { inside }),
         }
       }),
     )
+  }
   const insideOf = (subject: Subject | undefined, owner: string, at: ts.Node, depth: number): string | undefined => {
     if (subject === undefined || depth > 6) return undefined
-    if (subject._tag === "Call") return parametersOf(subject.call, owner, at, depth)
+    if (subject._tag === "Call") return parametersOf(subject.calls, owner, at, depth)
     const id = identity(subject.types)
     const known = insides.get(id)
     if (known !== undefined) return known
