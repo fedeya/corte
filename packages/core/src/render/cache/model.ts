@@ -5,7 +5,7 @@ import type { Loaded } from "../../assets/assets.ts"
 import type { Rasterizer } from "../rasterizer.ts"
 
 /** Bumped when an entry, or what a key is made of, changes: older entries are then never read. */
-export const format = 5
+export const format = 6
 
 /** Bumped when a segment entry, or what its key is made of, changes. */
 export const segmentFormat = 2
@@ -29,7 +29,7 @@ export const Stats = Schema.Struct({
   changed: Schema.Int,
   /** Of the misses, those whose entry was there and couldn't be read or read wrong: dropped, and drawn again. */
   rejected: Schema.Int,
-  /** Frames drawn and not kept: a filter or source needs the rendered input to verify it. */
+  /** Frames drawn and not kept: a dependency cannot be verified before drawing. */
   unkept: Schema.Int,
   /** Frames written to the cache, and those that couldn't be. */
   stored: Schema.Int,

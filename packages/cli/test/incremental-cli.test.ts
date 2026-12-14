@@ -2,6 +2,7 @@ import { fileURLToPath } from "node:url"
 import { describe, expect, it } from "@effect/vitest"
 import { Effect, FileSystem, Schema, Stream } from "effect"
 import { ChildProcess, ChildProcessSpawner } from "effect/process"
+import { spaceReady } from "../../../tests/space-support.ts"
 import { services } from "../../../tests/support.ts"
 
 // `corte render --incremental` in segments: a second render joins what the first kept, and a revision
@@ -173,6 +174,56 @@ describe("corte render --incremental", () => {
         expect(yield* render("both", ["--incremental", "--processes", "2", "--concurrency", "2", ...level])).toEqual(
           expected,
         )
+      }).pipe(Effect.scoped, Effect.provide(services)),
+    120_000,
+  )
+
+  it.live.skipIf(!spaceReady)(
+    "reuses a 3D screen and redraws just the frames whose drawing changed",
+    () =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem
+        yield* fs.makeDirectory(`${root}/out`, { recursive: true })
+        const folder = yield* fs.makeTempDirectoryScoped({ directory: `${root}/out` })
+        const render = (output: string) =>
+          corte(folder, `${folder}/cache`, [
+            "render",
+            "Film.ts",
+            "--output",
+            output,
+            "--incremental",
+            "--processes",
+            "1",
+          ])
+        const revise = (color: string) =>
+          fs.writeFileString(
+            `${folder}/Film.ts`,
+            `
+        import { Film, Space, Video } from "corte-video"
+        const screen = Space.tags
+        const Card = Video.view({ name: "Card", reads: { time: Video.Time }, view: h => {
+          const texture = Video.texture({ width: 32, height: 32 },
+            h.rect.geometry({ width: 32, height: 32 }).style({ fill: Video.frame(h.reads.time) === 0 ? "${color}" : "#00ff00" }))
+          return h.space(screen.world.camera({ position: [0, 0, 2], projection: { kind: "perspective", fov: 35 } })
+            .children(screen.plane.material({ texture, unlit: true })))
+        } })
+        export default Film.entry(Film.make({
+          video: { width: 160, height: 90, fps: 10 },
+          timeline: () => Film.shot(Card, { length: "1 second" })
+        }))
+      `,
+          )
+        yield* revise("#ff0000")
+        const first = yield* render("red.mp4")
+        expect(first.code, JSON.stringify(first.answer)).toBe(0)
+        expect((yield* colorAt(`${folder}/red.mp4`, 0))[0]).toBeGreaterThan(240)
+        expect((yield* render("same.mp4")).answer).toMatchObject({ incremental: { segments: { framesReused: 10 } } })
+        yield* revise("#0000ff")
+        expect((yield* render("blue.mp4")).answer).toMatchObject({
+          incremental: { hits: 9, misses: 1, segments: { reused: 0 } },
+        })
+        expect((yield* colorAt(`${folder}/blue.mp4`, 0))[2]).toBeGreaterThan(240)
+        expect((yield* colorAt(`${folder}/blue.mp4`, 1))[1]).toBeGreaterThan(240)
       }).pipe(Effect.scoped, Effect.provide(services)),
     120_000,
   )

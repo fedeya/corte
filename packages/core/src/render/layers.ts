@@ -473,10 +473,9 @@ const resolveWith = <A, E>(scene: Drawn.Frame, fonts: Metrics.Fonts, resolver: R
           const shader = resolver.nativeShader
           const program = shader === undefined ? undefined : yield* shader.bind(node)
           const trace = yield* Trace.current
-          // A native 3D stage holds opaque resources. When recording dependencies,
-          // a self-contained stage can be verified from its RGBA output.
-          const space =
-            program === undefined && (trace === undefined || inputs.length > 0) ? resolver.nativeSpace : undefined
+          // Space keys its own resources. Resolve its drawings normally so their
+          // video, pixel source and filter dependencies still reach the trace.
+          const space = program === undefined ? resolver.nativeSpace : undefined
           const spaceBinding =
             space === undefined ? undefined : yield* space.bind(node, { width: plan.columns, height: plan.rows })
           let href: string
@@ -491,7 +490,6 @@ const resolveWith = <A, E>(scene: Drawn.Frame, fonts: Metrics.Fonts, resolver: R
             }
             href = shader.register({ ...plan, program, inputs: drawnInputs })
           } else if (space !== undefined && spaceBinding !== undefined) {
-            trace?.unverifiable()
             const drawnInputs = yield* Effect.forEach(inputs, ({ within, scene }, index) =>
               resolve(scene).pipe(
                 Effect.map((layers) => ({
@@ -714,7 +712,7 @@ export const resolveLayers = <E>({
             register: nativeSpace,
             bind: (node: Drawn.Pixels, size: Pick<Pixels.Canvas, "width" | "height">) => {
               const drawer = sources.get(node.source)
-              const bind = drawer === undefined ? undefined : nativeSpaceBinders.get(drawer)
+              const bind = drawer === undefined ? undefined : nativeSpaceBinders.get(drawer)?.bind
               return bind === undefined
                 ? Effect.undefined
                 : bind(
