@@ -21,6 +21,11 @@ interface World {
    * what they wrote.
    */
   computes: Array<ComputeCall>
+  /**
+   * Simulations read at the exposure's moment, before its computes: each writes the columns of
+   * its state that the computes, clouds and shaders read.
+   */
+  simulations: Array<SimulationCall>
   /** Clouds whose points are packed on the GPU from columns, after the computes. */
   packs: Array<PointPack>
   passes: Array<CameraPass>
@@ -102,6 +107,20 @@ interface ComputeCall {
   program: number
   params: Array<number>
   count: number
+  attributes: Array<number>
+  outputs: Array<number>
+  bounds: Array<Array<number>>
+}
+
+interface SimulationCall {
+  key: string
+  program: number
+  count: number
+  rate: number
+  steps: number
+  step: number
+  toward: number
+  params: number
   attributes: Array<number>
   outputs: Array<number>
   bounds: Array<Array<number>>

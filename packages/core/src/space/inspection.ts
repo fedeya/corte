@@ -81,6 +81,17 @@ export interface ComputeSummary {
     readonly bytes: number
     readonly bounds?: { readonly low: ReadonlyArray<number>; readonly high: ReadonlyArray<number> }
   }>
+  /**
+   * For a simulation's state: its steps a second, its last step, the step read and how far toward
+   * the next, and the bytes of one state on the GPU (`params` are then its first step's).
+   */
+  readonly simulation?: {
+    readonly rate: number
+    readonly steps: number
+    readonly step: number
+    readonly toward: number
+    readonly stateBytes: number
+  }
 }
 
 /**

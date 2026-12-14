@@ -214,8 +214,10 @@ import each symbol from the package that implements it.
   [Video](packages/core/src/effect-ui/world.ts) pairs them by parameter type and forwards
   the resulting data unchanged.
   [Materials](packages/space/src/compiler/materials.ts) resolves surface overrides,
-  [shaders](packages/space/src/shader.ts), [compute runs](packages/space/src/compute.ts)
-  (planned into each frame by [computes](packages/space/src/engine/computes.ts)) and
+  [shaders](packages/space/src/shader.ts), [compute runs](packages/space/src/compute.ts),
+  [simulations](packages/space/src/simulation.ts)
+  (planned into each frame by [computes](packages/space/src/engine/computes.ts), and stepped
+  once a process by the [renderer's simulations](packages/space/native/src/frame/simulate/mod.rs)) and
   [camera passes](packages/space/src/pass.ts),
   and [Resources](packages/space/src/compiler/resources.ts) shares files and drawings
   across samples. Space assigns [stable resource keys](packages/space/src/engine/resources.ts)
