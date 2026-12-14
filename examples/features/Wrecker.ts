@@ -5,8 +5,10 @@ import { Effect, Option } from "effect"
 // A wrecking ball on a chain, let go from high on the left. The chain's links are held to each
 // other by hinges and the ball hangs from the last one on a ball joint. At the bottom of its swing
 // it smashes a gate open; the gate turns on its hinge until its stop slams it, and the ball runs on
-// into the crates stacked behind. Every joint is said where it is on its own body, and the film
-// reads back when the gate hit its stop and when things met, to sound them there.
+// into the crates stacked behind. The chain is placed hanging straight down, at rest, and the
+// beam's hinge opens it `swing` degrees, carrying every link and the ball along. Every joint is
+// said where it is on its own body, and the film reads back when the gate hit its stop and when
+// things met, to sound them there.
 
 const h = Space.tags
 const steel = { color: "#2B2E35", roughness: 0.35, metalness: 0.9 } as const
@@ -18,21 +20,23 @@ const links = 7
 const link = 0.45
 const swing = 70
 const radius = 0.4
-const down = (along: number) => {
-  const turn = (swing * Math.PI) / 180
-  return [pivot[0] - along * Math.sin(turn), pivot[1] - along * Math.cos(turn), 0] as const
-}
+const below = (along: number) => [pivot[0], pivot[1] - along, 0] as const
 
 const chain = Array.from({ length: links }, (_, i) =>
   h.rigidBody
     .name(`link-${i}`)
-    .position(down((i + 0.5) * link))
-    .rotation([0, 0, -swing])
+    .position(below((i + 0.5) * link))
     .density(2)
     .children(
       h.cylinder.geometry({ radius: 0.06, height: link * 0.96 }).material(steel),
-      // Each link turns on a pin through its top end: the first on the beam, the rest on the one above.
-      h.joint.hinge({ to: i === 0 ? "beam" : `link-${i - 1}`, anchor: [0, link / 2, 0], axis: [0, 0, 1] }),
+      // Each link turns on a pin through its top end: the first on the beam, opened out to the
+      // left where the swing starts, and the rest on the one above.
+      h.joint.hinge({
+        to: i === 0 ? "beam" : `link-${i - 1}`,
+        anchor: [0, link / 2, 0],
+        axis: [0, 0, 1],
+        angle: i === 0 ? -swing : 0,
+      }),
     ),
 )
 
@@ -66,12 +70,11 @@ const scene = h.group(
   chain,
   h.rigidBody
     .name("ball")
-    .position(down(links * link + radius))
-    .rotation([0, 0, -swing])
+    .position(below(links * link + radius))
     .density(12)
     .children(
       h.sphere.geometry({ radius }).material(steel),
-      // Its anchor is its own top, turned up the chain as the links are, where the last link ends.
+      // Its anchor is its own top, where the last link ends.
       h.joint.ball({ to: `link-${links - 1}`, anchor: [0, radius, 0] }),
     ),
   gate,
@@ -151,7 +154,8 @@ export default Film.make({
               ),
             )
           }
-          for (const stop of run.stops.filter((each) => each.joint === "gate" && each.speed > 30)) {
+          const gate = yield* Physics.joint(run, "gate", "hinge")
+          for (const stop of gate.stops.filter((each) => each.speed > 30)) {
             yield* Effect.forkScoped(
               Effect.andThen(
                 Film.until(stop.at),

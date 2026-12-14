@@ -177,8 +177,8 @@ const infer = (name: string, node: Node, parent: M.Affine, moving: boolean, part
 
 /**
  * A joint a body holds, in the simulation's units: its anchor in the body's own axes, scaled as its
- * colliders are, and a slider's stops scaled with it. `scale` is how many simulation units one of
- * the body's group's is, to read a slider's travel back in the units it was given in.
+ * colliders are, and a slide's stops and travel scaled with it. `scale` is how many simulation units one of
+ * the body's group's is, to read a slide's travel back in the units it was given in.
  */
 export interface Held {
   readonly name: string
@@ -189,9 +189,11 @@ export interface Held {
 const scaled = (joint: Rigid.Joint, scale: number): Rigid.Joint => {
   const anchor = joint.anchor && ([joint.anchor[0] * scale, joint.anchor[1] * scale, joint.anchor[2] * scale] as const)
   const placed = anchor === undefined ? joint : { ...joint, anchor }
-  return placed.kind === "slider" && placed.min !== undefined
-    ? { ...placed, min: placed.min * scale, max: placed.max * scale }
-    : placed
+  if (placed.kind !== "slide") return placed
+  const travel = placed.travel === undefined ? {} : { travel: placed.travel * scale }
+  return placed.min === undefined
+    ? { ...placed, ...travel }
+    : { ...placed, ...travel, min: placed.min * scale, max: placed.max * scale }
 }
 
 export interface Assembly {
@@ -227,7 +229,7 @@ export const compile = <R, C extends boolean>(scene: Content<R, C>) => {
     for (const child of node.children) {
       if (child._tag !== "Element" || !isJoint(child)) continue
       const linked = child.props["joint"]
-      if (!Rigid.isLinked(linked)) return unjoined(name, "Make each joint with h.joint.hinge, .slider, .ball or .weld")
+      if (!Rigid.isLinked(linked)) return unjoined(name, "Make each joint with h.joint.hinge, .slide, .ball or .weld")
       const { name: given, ...joint } = linked.joint
       const called = given ?? name
       if (!called.trim() || joints.has(called)) {

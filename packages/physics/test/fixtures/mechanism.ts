@@ -2,7 +2,7 @@ import { Effect } from "effect"
 import { type Moment, Physics, Space, Video } from "corte-video"
 
 // A crank, a rod and a piston: the crank turns as the film says, the rod is held to the crank's pin
-// by one hinge and to the piston by another, and the piston runs on a slider in the frame, between
+// by one hinge and to the piston by another, and the piston runs on a slide in the frame, between
 // two stops. Every number is worked out from `radius` and `length`, so a revision changes those two.
 const h = Space.tags
 
@@ -42,7 +42,7 @@ export const mechanism = ({ radius, length, speed, back = 2 * radius, on = 0.01 
       .position([radius + length, 0, 0])
       .children(
         h.box.geometry({ width: 0.3, height: 0.3, depth: 0.3 }),
-        h.joint.slider({ to: "frame", axis: [1, 0, 0], min: -back, max: on }),
+        h.joint.slide({ to: "frame", axis: [1, 0, 0], min: -back, max: on }),
       ),
   )
 
@@ -64,10 +64,12 @@ const at = (frame: number) => Video.makeNow({ age: frame / 30, fps: 30, length: 
 export const readings = (made: Physics.SceneSimulation, frames: ReadonlyArray<number>) =>
   Effect.gen(function* () {
     const bodies = yield* Effect.forEach(["crank", "rod", "piston"], (name) => Physics.follow(made, name))
-    const joints = yield* Effect.forEach(["pin", "wrist", "piston"], (name) => Physics.joint(made, name))
+    const hinges = yield* Effect.forEach(["pin", "wrist"], (name) => Physics.joint(made, name, "hinge"))
+    const slide = yield* Physics.joint(made, "piston", "slide")
     return frames.map((frame) => [
       frame,
       bodies.map((body) => body(at(frame))),
-      joints.map((joint) => joint(at(frame))),
+      hinges.map((hinge) => hinge.at(at(frame))),
+      slide.at(at(frame)),
     ])
   })

@@ -67,24 +67,21 @@ layer(Layer.mergeAll(Physics.layer, services, Digest.layerWebCrypto))("Joints", 
       for (const each of [sizes, { radius: 0.3, length: 2.2, speed: 120 }, { radius: 0.8, length: 1.2, speed: 60 }]) {
         const made = yield* run(each)
         const piston = yield* Physics.follow(made, "piston")
-        const slide = yield* Physics.joint(made, "piston")
-        const pin = yield* Physics.joint(made, "pin")
+        const slide = yield* Physics.joint(made, "piston", "slide")
+        const pin = yield* Physics.joint(made, "pin", "hinge")
         for (const age of [0, 0.4, 1, 1.7, 2.5, 3.3, 4]) {
           const label = `${each.radius}/${each.length} at ${age} s`
           expect(piston(now(age)).position[0], label).toBeCloseTo(pistonAt(each, each.speed * age), 3)
           expect(piston(now(age)).position[1], label).toBeCloseTo(0, 4)
-          const state = slide(now(age))
-          expect(state.kind).toBe("slider")
-          if (state.kind === "slider") {
-            expect(state.travel, label).toBeCloseTo(pistonAt(each, each.speed * age) - each.radius - each.length, 3)
-          }
+          const state = slide.at(now(age))
+          expect(state.travel, label).toBeCloseTo(pistonAt(each, each.speed * age) - each.radius - each.length, 3)
           // Every joint holds: its two sides stay within a few hundred-thousandths of each other.
           expect(state.gap, label).toBeLessThan(1e-4)
-          expect(pin(now(age)).gap, label).toBeLessThan(1e-3)
+          expect(pin.at(now(age)).gap, label).toBeLessThan(1e-3)
           // The pin is on the crank's end, where the rod's anchor is, in front of it.
           const turn = (each.speed * age * Math.PI) / 180
           expectNear(
-            pin(now(age)).position,
+            pin.at(now(age)).position,
             [each.radius * Math.cos(turn), each.radius * Math.sin(turn), 0.2],
             3,
             label,
@@ -93,7 +90,7 @@ layer(Layer.mergeAll(Physics.layer, services, Digest.layerWebCrypto))("Joints", 
         // The joined parts never touch each other, and the piston reached the back stop once a turn,
         // as the crank comes round to it: within the stop's reach a little before the dead center.
         expect(made.contacts).toEqual([])
-        const back = made.stops.filter((stop) => stop.joint === "piston" && stop.end === "min")
+        const back = slide.stops.filter((stop) => stop.end === "min")
         const turn = 360 / each.speed
         const centers = Array.from({ length: Math.floor(4 / turn + 0.5) }, (_, i) => turn / 2 + i * turn)
         expect(back).toHaveLength(centers.length)
@@ -108,12 +105,11 @@ layer(Layer.mergeAll(Physics.layer, services, Digest.layerWebCrypto))("Joints", 
   it.effect("reads the hinge angle round the axis it was given, wrapped to a half turn either way", () =>
     Effect.gen(function* () {
       const made = yield* run(sizes)
-      const pin = yield* Physics.joint(made, "pin")
+      const pin = yield* Physics.joint(made, "pin", "hinge")
       const crank = yield* Physics.follow(made, "crank")
       const rod = yield* Physics.follow(made, "rod")
       for (const age of [0.3, 1.1, 2.6, 3.9]) {
-        const state = pin(now(age))
-        if (state.kind !== "hinge") return expect.fail("pin is a hinge")
+        const state = pin.at(now(age))
         // The rod's turn less the crank's, round z, is the angle at the pin.
         const relative = rod(now(age)).rotation[2] - crank(now(age)).rotation[2]
         const wrapped = 180 - ((((180 - relative) % 360) + 360) % 360)
@@ -133,23 +129,26 @@ layer(Layer.mergeAll(Physics.layer, services, Digest.layerWebCrypto))("Joints", 
         length: "4 seconds",
         gravity: [0, 0, 0],
       })
-      const at = yield* Effect.forEach([plain, moved], (made) => Physics.joint(made, "piston"))
-      const pins = yield* Effect.forEach([plain, moved], (made) => Physics.joint(made, "pin"))
+      const slides = yield* Effect.forEach([plain, moved], (made) => Physics.joint(made, "piston", "slide"))
+      const pins = yield* Effect.forEach([plain, moved], (made) => Physics.joint(made, "pin", "hinge"))
       const pistons = yield* Effect.forEach([plain, moved], (made) => Physics.follow(made, "piston"))
       for (const age of [0.5, 1.5, 3]) {
-        const [a, b] = at.map((read) => read(now(age)))
-        if (a?.kind !== "slider" || b?.kind !== "slider") return expect.fail("the piston slides")
-        expect(b.travel).toBeCloseTo(a.travel, 3)
-        const [p, q] = pins.map((read) => read(now(age)))
-        if (p?.kind !== "hinge" || q?.kind !== "hinge") return expect.fail("the pin is a hinge")
-        expect(q.angle).toBeCloseTo(p.angle, 1)
+        const [a, b] = slides.map((read) => read.at(now(age)).travel)
+        expect(b).toBeCloseTo(a ?? Number.NaN, 3)
+        const [p, q] = pins.map((read) => read.at(now(age)).angle)
+        expect(q).toBeCloseTo(p ?? Number.NaN, 1)
         // The piston is where the group puts the plain one's place.
         const [local, world] = pistons.map((read) => read(now(age)).position)
         expectNear(world ?? [0, 0, 0], placeIn(group, local ?? [0, 0, 0]), 2)
       }
-      expect(moved.stops.map((stop) => [stop.joint, stop.end])).toEqual(
-        plain.stops.map((stop) => [stop.joint, stop.end]),
-      )
+      const [before, after] = slides.map((read) => read.stops.map((stop) => [seconds(stop.at), stop.end, stop.speed]))
+      expect(after).toHaveLength(before?.length ?? -1)
+      for (const [i, [time, end, speed]] of (before ?? []).entries()) {
+        expect(after?.[i]?.[1]).toBe(end)
+        expect(Number(after?.[i]?.[0])).toBeCloseTo(Number(time), 1)
+        // In the group's units, the piston comes in at the same speed.
+        expect(Number(after?.[i]?.[2])).toBeCloseTo(Number(speed), 1)
+      }
     }),
   )
 
@@ -157,24 +156,118 @@ layer(Layer.mergeAll(Physics.layer, services, Digest.layerWebCrypto))("Joints", 
     Effect.gen(function* () {
       for (const min of [-60, -30, -90]) {
         const made = yield* Physics.simulate({ scene: flap({ min, max: 0 }), length: "3 seconds" })
-        const plank = yield* Physics.joint(made, "plank")
-        const end = plank(now(3, "3 seconds"))
-        if (end.kind !== "hinge") return expect.fail("the plank is hinged")
+        const plank = yield* Physics.joint(made, "plank", "hinge")
+        const end = plank.at(now(3, "3 seconds"))
         expect(end.angle, `min ${min}`).toBeCloseTo(min, 1)
         expect(end.gap).toBeLessThan(1e-4)
         // It started on its max stop and reached the min one, coming in fast.
-        const [stop, ...rest] = made.stops
-        expect(stop).toMatchObject({ joint: "plank", end: "min" })
+        const [stop, ...rest] = plank.stops
+        expect(stop).toMatchObject({ end: "min" })
         expect(stop?.speed).toBeGreaterThan(100)
         expect(rest.every((later) => later.end === "min")).toBe(true)
         // The plank overlaps the post it's hinged to, and they never touch.
         expect(made.contacts).toEqual([])
         // The angle just before the stop moment is still above it.
-        const reached = plank(
+        const reached = plank.at(
           Video.makeNow({ age: seconds(stop?.at ?? Moment.zero) - 0.05, fps: 30, length: "3 seconds" }),
         )
-        if (reached.kind === "hinge") expect(reached.angle).toBeGreaterThan(min)
+        expect(reached.angle).toBeGreaterThan(min)
       }
+    }),
+  )
+
+  it.effect("opens a joint from where its body is placed at rest, and counts its stops from there", () =>
+    Effect.gen(function* () {
+      // The same plank placed level, then opened 30° down by its hinge, with stops from level.
+      const ajar = h.group(
+        h.rigidBody
+          .type("fixed")
+          .name("post")
+          .position([0, 0.5, 0])
+          .children(h.box.geometry({ width: 0.2, height: 1.2, depth: 0.2 })),
+        h.rigidBody
+          .name("plank")
+          .position([0.6, 1, 0])
+          .children(
+            h.box.geometry({ width: 1.2, height: 0.05, depth: 0.3 }),
+            h.joint.hinge({ to: "post", anchor: [-0.6, 0, 0], axis: [0, 0, 1], angle: -30, min: -60, max: 0 }),
+          ),
+        // A tag welded to the plank's end goes with it, and a drawer pulled out 0.3 on its rail.
+        h.rigidBody
+          .name("tag")
+          .position([1.25, 1, 0])
+          .children(h.box.geometry({ width: 0.1, height: 0.1, depth: 0.1 }), h.joint.weld({ to: "plank" })),
+        h.rigidBody
+          .type("fixed")
+          .name("rail")
+          .position([3, 0.5, 0])
+          .children(h.box.geometry({ width: 1, height: 0.1, depth: 0.4 })),
+        h.rigidBody
+          .name("drawer")
+          .position([3, 0.65, 0])
+          .children(
+            h.box.geometry({ width: 0.5, height: 0.2, depth: 0.4 }),
+            h.joint.slide({ to: "rail", axis: [1, 0, 0], travel: 0.3, min: 0, max: 0.4 }),
+          ),
+      )
+      const made = yield* Physics.simulate({ scene: ajar, length: "2 seconds" })
+      const plank = yield* Physics.joint(made, "plank", "hinge")
+      const drawer = yield* Physics.joint(made, "drawer", "slide")
+      const [plankAt, tagAt, drawerAt] = yield* Effect.forEach(["plank", "tag", "drawer"], (name) =>
+        Physics.follow(made, name),
+      )
+      const start = now(0, "2 seconds")
+      expect(plank.at(start).angle).toBeCloseTo(-30, 3)
+      expectNear(
+        plankAt?.(start).position ?? [0, 0, 0],
+        [0.6 * Math.cos(-Math.PI / 6), 1 + 0.6 * Math.sin(-Math.PI / 6), 0],
+        4,
+      )
+      expect(plankAt?.(start).rotation[2]).toBeCloseTo(-30, 3)
+      // What's welded to it was carried along, so the weld holds from the start.
+      expectNear(
+        tagAt?.(start).position ?? [0, 0, 0],
+        [1.25 * Math.cos(-Math.PI / 6), 1 + 1.25 * Math.sin(-Math.PI / 6), 0],
+        4,
+      )
+      expect((yield* Physics.joint(made, "tag", "weld")).at(start).gap).toBeLessThan(1e-6)
+      expect(drawer.at(start).travel).toBeCloseTo(0.3, 4)
+      expect(drawerAt?.(start).position[0]).toBeCloseTo(3.3, 4)
+      // It falls the rest of the way onto its stop, -60 from level.
+      expect(plank.at(now(2, "2 seconds")).angle).toBeCloseTo(-60, 1)
+      expect(plank.stops.map((stop) => stop.end)).toEqual(["min"])
+
+      // A start can't move what the film places, nor pull a loop of joints apart.
+      const stuck = yield* Effect.flip(
+        Physics.simulate({
+          length: "1 second",
+          scene: h.group(
+            h.rigidBody.type("fixed").name("wall").children(h.box),
+            h.rigidBody
+              .type("fixed")
+              .name("bracket")
+              .position([2, 0, 0])
+              .children(h.box, h.joint.hinge({ to: "wall", axis: [0, 0, 1], angle: 20 })),
+          ),
+        }),
+      )
+      expect(stuck).toMatchObject({ _tag: "JointError", joint: "bracket" })
+      expect(stuck.message).toContain("would move bracket, which doesn't fall but is placed")
+      const loop = yield* Effect.flip(
+        Physics.simulate({
+          length: "1 second",
+          bodies: {
+            a: { kind: "dynamic", shape: { kind: "box" } },
+            b: { kind: "dynamic", shape: { kind: "box" }, position: [1, 0, 0] },
+          },
+          joints: {
+            open: { kind: "hinge", body: { body: "b" }, to: { body: "a" }, axis: [0, 0, 1], angle: 10 },
+            back: { kind: "ball", body: { body: "b" }, to: { body: "a" } },
+          },
+        }),
+      )
+      expect(loop).toMatchObject({ _tag: "JointError", joint: "open" })
+      expect(loop.message).toContain("loop of joints")
     }),
   )
 
@@ -188,11 +281,10 @@ layer(Layer.mergeAll(Physics.layer, services, Digest.layerWebCrypto))("Joints", 
       const made = yield* Physics.simulate({ scene: flap({ min: -90, max: 0 }, block), length: "2 seconds" })
       expect(made.contacts.map(({ between: [a, b] }) => [a.body, b.body])).toContainEqual(["plank", "block"])
       expect(made.contacts.some(({ between }) => between.every((part) => part.body !== "block"))).toBe(false)
-      const plank = yield* Physics.joint(made, "plank")
-      const rest = plank(now(2, "2 seconds"))
+      const plank = yield* Physics.joint(made, "plank", "hinge")
       // It came to rest on the block, short of its stop.
-      if (rest.kind === "hinge") expect(rest.angle).toBeGreaterThan(-80)
-      expect(made.stops.filter((stop) => stop.end === "min")).toEqual([])
+      expect(plank.at(now(2, "2 seconds")).angle).toBeGreaterThan(-80)
+      expect(plank.stops.filter((stop) => stop.end === "min")).toEqual([])
     }),
   )
 
@@ -241,22 +333,22 @@ layer(Layer.mergeAll(Physics.layer, services, Digest.layerWebCrypto))("Joints", 
       for (const [i, time] of crossings.slice(1).entries()) {
         expect(time - (crossings[i] ?? 0)).toBeCloseTo(period, 1)
       }
-      const string = yield* Physics.joint(made, "string")
+      const string = yield* Physics.joint(made, "string", "ball")
       for (const age of [0, 1.3, 4.8]) {
         expect(Math.hypot(at(age)[0], at(age)[1] - 2)).toBeCloseTo(swing, 3)
         // Held to the world where it started: its anchor stays on the pivot.
-        expectNear(string(now(age, "6 seconds")).position, [0, 2, 0], 3)
+        expectNear(string.at(now(age, "6 seconds")).position, [0, 2, 0], 3)
       }
       // The load turns and falls with the cart as one, and the nailed sign doesn't fall.
       const [cart, load, sign] = yield* Effect.forEach(["cart", "load", "sign"], (name) => Physics.follow(made, name))
-      const weld = yield* Physics.joint(made, "load")
-      const nail = yield* Physics.joint(made, "nail")
+      const weld = yield* Physics.joint(made, "load", "weld")
+      const nail = yield* Physics.joint(made, "nail", "weld")
       for (const age of [1, 3, 6]) {
         const t = now(age, "6 seconds")
-        expect(weld(t).gap).toBeLessThan(1e-3)
+        expect(weld.at(t).gap).toBeLessThan(1e-3)
         expect(load?.(t).rotation[2] ?? 0).toBeCloseTo((cart?.(t).rotation[2] ?? 0) + 20, 0)
         expect(sign?.(t).position[1]).toBeCloseTo(1, 2)
-        expect(nail(t).gap).toBeLessThan(1e-3)
+        expect(nail.at(t).gap).toBeLessThan(1e-3)
       }
       expect((cart?.(now(6, "6 seconds")).position[1] ?? 0) < 0).toBe(true)
     }),
@@ -290,8 +382,8 @@ layer(Layer.mergeAll(Physics.layer, services, Digest.layerWebCrypto))("Joints", 
       // Hanging from its top, the chain's end is below the pin, about its length down.
       expect(end.chain[0]?.position[1]).toBeLessThan(3)
       expect(end.chain[3]?.position[1]).toBeLessThan(1.5)
-      const top = yield* Physics.joint(made, "top")
-      expect(top(now(2, "2 seconds")).gap).toBeLessThan(1e-3)
+      const top = yield* Physics.joint(made, "top", "ball")
+      expect(top.at(now(2, "2 seconds")).gap).toBeLessThan(1e-3)
       expect(made.contacts).toEqual([])
       expect(Option.isNone(made.settled)).toBe(true)
     }),
@@ -324,7 +416,7 @@ layer(Layer.mergeAll(Physics.layer, services, Digest.layerWebCrypto))("Joints", 
       expect(new Set(parallel.map((read) => JSON.stringify(read)))).toEqual(new Set([alone]))
 
       // And in a process of its own.
-      const here = yield* hash(JSON.stringify([inOrder, sequence.stops]))
+      const here = yield* hash(JSON.stringify([inOrder, (yield* Physics.joint(sequence, "piston", "slide")).stops]))
       const spawner = yield* ChildProcessSpawner.ChildProcessSpawner
       const there = yield* spawner.string(
         ChildProcess.make("bun", [new URL("./fixtures/mechanism-records.ts", import.meta.url).pathname]),
@@ -347,14 +439,14 @@ layer(Layer.mergeAll(Physics.layer, services, Digest.layerWebCrypto))("Joints", 
         ],
         [h.group(post, plank.children(plain, h.joint.ball({ to: "plank" }))), "plank", "to itself"],
         [
-          h.group(post, plank.children(plain, h.joint.slider({ to: "post", axis: [0, 0, 0] }))),
+          h.group(post, plank.children(plain, h.joint.slide({ to: "post", axis: [0, 0, 0] }))),
           "plank",
           "axis has no length",
         ],
         [
           h.group(post, plank.children(plain, h.joint.hinge({ to: "post", axis: [0, 0, 1], min: 10, max: 90 }))),
           "plank",
-          "outside its stops [10, 90]",
+          "outside its stops [10, 90]: give an angle between them",
         ],
         [
           h.group(post, plank.children(plain, h.joint.hinge({ to: "post", axis: [0, 0, 1], min: -200, max: 0 }))),
@@ -362,7 +454,7 @@ layer(Layer.mergeAll(Physics.layer, services, Digest.layerWebCrypto))("Joints", 
           "past a half turn",
         ],
         [
-          h.group(post, plank.children(plain, h.joint.slider({ to: "post", axis: [1, 0, 0], min: 1, max: -1 }))),
+          h.group(post, plank.children(plain, h.joint.slide({ to: "post", axis: [1, 0, 0], min: 1, max: -1 }))),
           "plank",
           "above its max",
         ],
@@ -380,9 +472,12 @@ layer(Layer.mergeAll(Physics.layer, services, Digest.layerWebCrypto))("Joints", 
         expect(error.message, reason).toContain(reason)
       }
       const made = yield* Physics.simulate({ scene: flap({ min: -60, max: 0 }), length: "1 second" })
-      const missing = yield* Effect.flip(Physics.joint(made, "plnak"))
+      const missing = yield* Effect.flip(Physics.joint(made, "plnak", "hinge"))
       expect(missing).toMatchObject({ _tag: "UnknownJoint", available: ["plank"] })
       expect(missing.message).toContain("Choose plank")
+      const other = yield* Effect.flip(Physics.joint(made, "plank", "slide"))
+      expect(other).toMatchObject({ _tag: "UnknownJoint", found: "hinge", available: [] })
+      expect(other.message).toContain(`"plank" is a hinge, not a slide`)
     }),
   )
 })
@@ -393,7 +488,7 @@ test("types a joint by its kind and keeps it inside the body that holds it", () 
   // @ts-expect-error a ball turns any way, with no axis
   h.joint.ball({ to: "post", axis: [0, 0, 1] })
   // @ts-expect-error stops come in pairs
-  h.joint.slider({ axis: [1, 0, 0], min: 0 })
+  h.joint.slide({ axis: [1, 0, 0], min: 0 })
   // @ts-expect-error a group doesn't hold joints: a body does
   h.group(h.joint.weld())
   // @ts-expect-error h.joint isn't a joint until it says which
@@ -417,11 +512,16 @@ test("types a joint by its kind and keeps it inside the body that holds it", () 
   expect(
     Effect.gen(function* () {
       const made = yield* Physics.simulate(world)
-      const hold = yield* Physics.joint(made, "hold")
-      const state = hold(now(0))
-      // @ts-expect-error every joint has a gap, and only a hinge an angle
-      expect(state.angle).toBeUndefined()
-      return state.kind === "hinge" ? state.angle : state.gap
+      const hold = yield* Physics.joint(made, "hold", "hinge")
+      const angle: number = hold.at(now(0)).angle
+      // @ts-expect-error a hinge turns, it doesn't run
+      expect(hold.at(now(0)).travel).toBeUndefined()
+      const ball = yield* Physics.joint(made, "hold", "ball")
+      // @ts-expect-error a ball has no stops
+      expect(ball.stops).toBeUndefined()
+      // @ts-expect-error a joint is a hinge, a slide, a ball or a weld
+      yield* Physics.joint(made, "hold", "slider")
+      return [angle, hold.stops.length, ball.at(now(0)).gap]
     }),
   ).toBeDefined()
 })

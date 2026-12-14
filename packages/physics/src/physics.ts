@@ -133,33 +133,22 @@ export type Body = Dynamic | Fixed | Kinematic
  */
 export type Bodies = { readonly [name: string]: Body | ReadonlyArray<Body> }
 
-/**
- * What a joint lets the body that holds it do, and how far: a `"hinge"` turns it round `axis`, a
- * `"slider"` runs it along `axis`, `axis` in the body's own axes, a `"ball"` lets it turn any way
- * round the anchor, and a `"weld"` holds it as it started. A hinge or a slider may have two stops,
- * `min` and `max`: degrees from where it started for a hinge, from -180 to 180, and units along
- * `axis` for a slider. It starts at 0, so 0 is between them. Without stops it turns or runs freely.
- *
- * @category joints
- */
-export type Hold = Rigid.Hold
+type Kind = Rigid.Hold["kind"]
 
 /**
- * A joint of a world of `bodies`: it holds `body` to `to`, or to the world where it starts when
- * `to` is left out, at `anchor`, a point of the body's own (its origin when left out), and lets it
- * move as its `kind` says. The other body's side is where the anchor is when the two start, so
- * they start joined, and the simulation keeps them so: the two don't collide with each other.
+ * A joint of a world of `bodies`: it holds `body` to `to`, or to the world when `to` is left out,
+ * at `anchor`, a point of the body's own (its origin when left out), and lets it move as its
+ * `kind` says. A `"hinge"` turns it round `axis` and a `"slide"` runs it along `axis`, `axis` in
+ * the body's own axes; a `"ball"` lets it turn any way round the anchor, and a `"weld"` holds it
+ * as it's placed. Place the bodies at rest, joined: the other body's side is where the anchor is
+ * then. A hinge starts `angle` degrees from there and a slide `travel` units along it (0 when left
+ * out), and either may have two stops, `min` and `max`, counted from the rest too: from -180 to
+ * 180 degrees for a hinge. The start is between them. Without stops it turns or runs freely. The
+ * two bodies a joint holds don't collide with each other.
  *
  * @category joints
  */
 export type Joint<B extends Bodies> = Rigid.Joint<Part<B>> & { readonly body: Part<B> }
-
-/**
- * The joints of a world by name.
- *
- * @category joints
- */
-export type Joints<B extends Bodies> = { readonly [name: string]: Joint<B> }
 
 /**
  * What `Physics.simulate` steps: `bodies` by name and the `joints` between them, for `length` from
@@ -171,7 +160,7 @@ export type Joints<B extends Bodies> = { readonly [name: string]: Joint<B> }
  */
 export interface World<B extends Bodies> {
   readonly bodies: B
-  readonly joints?: Joints<B>
+  readonly joints?: { readonly [name: string]: Joint<B> }
   readonly scene?: never
   readonly length: Moment.Span
   readonly rate?: number
@@ -225,16 +214,15 @@ export interface Contact<B extends Bodies> {
 }
 
 /**
- * A hinge or a slider reaching one of its stops: `at` the moment of the film, the `joint` by name,
- * the `end` it reached, `"min"` or `"max"`, and the `speed` it came in at, in degrees a second for
- * a hinge and units a second for a slider: a lid that slams open, a drawer that hits its end.
- * One that rests on a stop reaches it once, until it leaves it again.
+ * A hinge or a slide reaching one of its stops: `at` the moment of the film, the `end` it reached,
+ * `"min"` or `"max"`, and the `speed` it came in at, in degrees a second for a hinge and units a
+ * second for a slide: a lid that slams open, a drawer that hits its end. One that rests on a stop
+ * reaches it once, until it leaves it again.
  *
  * @category joints
  */
 export interface Stop {
   readonly at: Moment.Moment
-  readonly joint: string
   readonly end: "min" | "max"
   readonly speed: number
 }
@@ -242,8 +230,8 @@ export interface Stop {
 /**
  * A world, simulated: every body's pose at every step, read with `Physics.at`. It starts at `start`,
  * the moment of the film the timeline ran it at, and ends at `end`. `contacts` lists where bodies
- * started to touch, in order, `stops` where a joint reached one of its stops, and `settled` the
- * moment every body that falls came to rest for good, if it did before the end.
+ * started to touch, in order, and `settled` the moment every body that falls came to rest for good,
+ * if it did before the end. `Physics.joint` reads a joint and when it reached its stops.
  *
  * @category models
  */
@@ -253,7 +241,6 @@ export interface Simulation<B extends Bodies> {
   readonly end: Moment.Moment
   readonly bodies: B
   readonly contacts: ReadonlyArray<Contact<B>>
-  readonly stops: ReadonlyArray<Stop>
   readonly settled: Option.Option<Moment.Moment>
 }
 
@@ -271,12 +258,13 @@ interface Frame {
 }
 interface Hinged {
   readonly name: string
-  readonly kind: Hold["kind"]
+  readonly kind: Kind
   readonly holder: number
   readonly to: number | undefined
   readonly own: Frame
   readonly other: Frame
   readonly scale: number
+  readonly stops: ReadonlyArray<Stop>
 }
 interface Kept {
   readonly steps: Animation.Simulation
@@ -293,9 +281,13 @@ type NamedBodies = Readonly<Record<string, Body>>
  *
  * @category models
  */
-export interface Scene<R = never, C extends boolean = boolean> extends Omit<World<Bodies>, "bodies" | "scene"> {
+export interface Scene<R = never, C extends boolean = boolean> extends Omit<
+  World<Bodies>,
+  "bodies" | "joints" | "scene"
+> {
   readonly scene: Content<R, C>
   readonly bodies?: never
+  readonly joints?: never
 }
 
 /**
@@ -441,7 +433,7 @@ const placedFrame = (position: Vec3, turn: Quaternion, frame: Frame) => {
 // line, in radians from -π to π, the run along it, and how far the anchors are apart where the
 // joint doesn't let them part.
 const measure = (
-  kind: Hold["kind"],
+  kind: Kind,
   other: { readonly at: Vec3; readonly turn: Quaternion },
   own: { readonly at: Vec3; readonly turn: Quaternion },
 ) => {
@@ -452,7 +444,7 @@ const measure = (
   return {
     angle: 2 * Math.atan2(side * relative.x, side * relative.w),
     travel: dx,
-    gap: kind === "slider" ? Math.hypot(dy, dz) : Math.hypot(dx, dy, dz),
+    gap: kind === "slide" ? Math.hypot(dy, dz) : Math.hypot(dx, dy, dz),
   }
 }
 
@@ -599,17 +591,49 @@ const settledOf = <B extends Bodies>(
 const xyz = ([x, y, z]: Vec3) => ({ x, y, z })
 
 // A joint checked and found in the world: its bodies by their place in it, its anchor and line in
-// the holder's own coordinates, and its stops in radians or units.
+// the holder's own coordinates, its stops and start in radians or units, and the bodies its start
+// carries along with the holder.
 interface Link {
   readonly name: string
-  readonly kind: Hold["kind"]
+  readonly kind: Kind
   readonly holder: number
   readonly to: number | undefined
   readonly anchor: Vec3
   readonly axis: Vec3 | undefined
   readonly stops: { readonly min: number; readonly max: number } | undefined
+  readonly start: number
+  readonly carried: ReadonlyArray<number>
 }
-const kinds: ReadonlyArray<string> = ["hinge", "slider", "ball", "weld"]
+const kinds: ReadonlyArray<string> = ["hinge", "slide", "ball", "weld"]
+
+// The bodies a joint's start moves: the holder and every body joined to it some other way, which
+// must all be free to move, and must not lead back to what the joint holds it to.
+const carriedBy = (
+  index: number,
+  links: ReadonlyArray<{ readonly holder: number; readonly to: number | undefined }>,
+  movable: (body: number) => boolean,
+) => {
+  const own = links[index]
+  if (own === undefined) return { carried: [] }
+  const seen = new Set([own.holder])
+  const queue = [own.holder]
+  for (let body = queue.shift(); body !== undefined; body = queue.shift()) {
+    if (!movable(body)) return { blocked: body }
+    for (const [other, link] of links.entries()) {
+      if (other === index || (link.holder !== body && link.to !== body)) continue
+      // Held to the world, or back to what this joint holds it to: moving it would pull a joint apart.
+      const next = link.holder === body ? link.to : link.holder
+      if (next === undefined || next === own.to) return { loop: true }
+      if (!seen.has(next)) {
+        seen.add(next)
+        queue.push(next)
+      }
+    }
+  }
+  return { carried: [...seen].sort((a, b) => a - b) }
+}
+
+type Joints<B extends Bodies> = NonNullable<World<B>["joints"]>
 
 const linksOf = <B extends Bodies>(joints: Joints<B>, entries: ReadonlyArray<Entry<B>>) =>
   Effect.gen(function* () {
@@ -620,7 +644,7 @@ const linksOf = <B extends Bodies>(joints: Joints<B>, entries: ReadonlyArray<Ent
       const find = (part: Part<B>) => places.get(named(part))
       const available = () => [...places.keys()].join(", ")
       if (!kinds.includes(joint.kind)) {
-        return yield* refuse(`its kind is "${joint.kind}": give "hinge", "slider", "ball" or "weld"`)
+        return yield* refuse(`its kind is "${joint.kind}": give "hinge", "slide", "ball" or "weld"`)
       }
       const holder = find(joint.body)
       if (holder === undefined) {
@@ -643,7 +667,14 @@ const linksOf = <B extends Bodies>(joints: Joints<B>, entries: ReadonlyArray<Ent
       }
       let axis: Vec3 | undefined
       let stops: Link["stops"]
-      if (joint.kind === "hinge" || joint.kind === "slider") {
+      let start = 0
+      if (joint.kind === "hinge" || joint.kind === "slide") {
+        const given = joint.kind === "hinge" ? joint.angle : joint.travel
+        const word = joint.kind === "hinge" ? "angle" : "travel"
+        if (given !== undefined && !Number.isFinite(given)) {
+          return yield* refuse(`give its ${word} a finite number, not ${given}`)
+        }
+        start = given ?? 0
         const moves = joint.kind === "hinge" ? "turns round" : "runs along"
         const size = joint.axis.length === 3 && joint.axis.every(Number.isFinite) ? Math.hypot(...joint.axis) : 0
         if (!(size > 0)) {
@@ -665,20 +696,47 @@ const linksOf = <B extends Bodies>(joints: Joints<B>, entries: ReadonlyArray<Ent
           }
           if (joint.kind === "hinge" && (min < -180 || max > 180)) {
             return yield* refuse(
-              `its stops [${min}, ${max}] go past a half turn: a hinge turns from -180 to 180 degrees from where it starts`,
+              `its stops [${min}, ${max}] go past a half turn: a hinge turns from -180 to 180 degrees from where the body is placed`,
             )
           }
-          if (min > 0 || max < 0) {
+          if (start < min || start > max) {
             return yield* refuse(
-              `it starts at 0, outside its stops [${min}, ${max}]: put 0 between them, and place the body where the joint should start`,
+              `it starts at ${word} ${start}, outside its stops [${min}, ${max}]: give ${word === "angle" ? "an angle" : "a travel"} between them, counted from where the body is placed`,
             )
           }
           stops = joint.kind === "hinge" ? { min: min * radians, max: max * radians } : { min, max }
+        } else if (joint.kind === "hinge" && (start < -180 || start > 180)) {
+          return yield* refuse(`its angle ${start} goes past a half turn: give one from -180 to 180 degrees`)
         }
+        if (joint.kind === "hinge") start *= radians
       }
-      links.push({ name, kind: joint.kind, holder, to, anchor, axis, stops })
+      links.push({ name, kind: joint.kind, holder, to, anchor, axis, stops, start, carried: [] })
     }
-    return links
+    // A start opens the joint by moving the holder and what hangs from it, never what the film places.
+    const opened: Array<Link> = []
+    for (const [index, link] of links.entries()) {
+      if (link.start === 0) {
+        opened.push(link)
+        continue
+      }
+      const found = carriedBy(index, links, (body) => entries[body]?.body.kind === "dynamic")
+      const word = link.kind === "hinge" ? "angle" : "travel"
+      if ("loop" in found) {
+        return yield* new JointError({
+          joint: link.name,
+          reason: `its ${word} would pull apart a loop of joints back to what it's held to: place the bodies where they start, and give no ${word}`,
+        })
+      }
+      if ("blocked" in found) {
+        const body = named(entries[found.blocked]?.part ?? { body: "?" })
+        return yield* new JointError({
+          joint: link.name,
+          reason: `its ${word} would move ${body}, which doesn't fall but is placed: place the bodies where they start, and give no ${word}`,
+        })
+      }
+      opened.push({ ...link, carried: found.carried })
+    }
+    return opened
   })
 
 const run = <B extends Bodies>(
@@ -789,7 +847,7 @@ const run = <B extends Bodies>(
             const data =
               link.kind === "hinge"
                 ? R.JointData.revolute(xyz(frame.anchor), xyz(own.anchor), { x: 1, y: 0, z: 0 })
-                : link.kind === "slider"
+                : link.kind === "slide"
                   ? R.JointData.prismatic(xyz(frame.anchor), xyz(own.anchor), { x: 1, y: 0, z: 0 })
                   : link.kind === "ball"
                     ? R.JointData.spherical(xyz(frame.anchor), xyz(own.anchor))
@@ -810,9 +868,35 @@ const run = <B extends Bodies>(
               own,
               other: frame,
               scale: 1,
+              stops: [],
             })
             return { link, holder, other, own, frame }
           })
+          // Open each joint by its start, from the rest its frames were taken at: turn the holder and
+          // what hangs from it round the joint's line, or run them along it.
+          for (const { link, holder, own } of frames) {
+            if (link.start === 0) continue
+            const held = placedFrame(vector(holder.translation()), holder.rotation(), own)
+            const line = rotate(held.turn, [1, 0, 0])
+            const [sine, cosine] = [Math.sin(link.start / 2), Math.cos(link.start / 2)]
+            const turn: Quaternion =
+              link.kind === "hinge" ? { x: line[0] * sine, y: line[1] * sine, z: line[2] * sine, w: cosine } : still
+            const along = link.kind === "slide" ? link.start : 0
+            for (const body of link.carried) {
+              const rigid = placed[body]?.rigid
+              if (rigid === undefined) continue
+              const [x, y, z] = rotate(turn, subtract(vector(rigid.translation()), held.at))
+              rigid.setTranslation(
+                {
+                  x: held.at[0] + x + line[0] * along,
+                  y: held.at[1] + y + line[1] * along,
+                  z: held.at[2] + z + line[2] * along,
+                },
+                true,
+              )
+              rigid.setRotation(times(turn, rigid.rotation()), true)
+            }
+          }
           // A stop is reached when the joint comes within `near` of it, and left once it's twice as
           // far, so a joint that rests on its stop reaches it once.
           const watched = frames.flatMap(({ link, holder, other, own, frame }) => {
@@ -827,7 +911,8 @@ const run = <B extends Bodies>(
             }
             const resting = (value: number, reach: number) =>
               value <= stops.min + reach ? "min" : value >= stops.max - reach ? "max" : undefined
-            return [{ name: link.name, stops, near, reading, resting, last: 0, speed: 0, at: resting(0, near) }]
+            const start = link.start
+            return [{ name: link.name, stops, near, reading, resting, last: start, speed: 0, at: resting(start, near) }]
           })
           const driven = placed.filter(({ body }) => body.kind === "kinematic")
           // Steps taken so far: the time is counted in steps, so it never drifts from `step / rate`.
@@ -945,14 +1030,19 @@ const run = <B extends Bodies>(
       start: simulation.start,
       end: simulation.end,
       bodies: world.bodies,
-      [saved]: { steps: simulation, slots, joints },
+      [saved]: {
+        steps: simulation,
+        slots,
+        joints: joints.map((joint) => ({
+          ...joint,
+          stops: stops.flatMap(({ joint: name, at, end, speed }) =>
+            name === joint.name
+              ? [{ at: after(simulation.start, at), end, speed: joint.kind === "hinge" ? speed / radians : speed }]
+              : [],
+          ),
+        })),
+      },
       contacts: contacts.map(({ at, between, speed }) => ({ at: after(simulation.start, at), between, speed })),
-      stops: stops.map(({ at, joint, end, speed }) => ({
-        at: after(simulation.start, at),
-        joint,
-        end,
-        speed: speed / (joints.find((each) => each.name === joint)?.kind === "hinge" ? radians : 1),
-      })),
       settled: Option.map(settledOf(simulation.records, simulation.steps, rate, entries), (seconds) =>
         after(simulation.start, seconds),
       ),
@@ -1065,19 +1155,21 @@ export function simulate(
     }
     const recording = yield* physics.simulate({ ...clock, bodies, joints })
     // A joint reads back in the units of the group its body is in, as its stops were given.
-    const scaleOf = (name: string) => tree.joints.get(name)?.scale ?? 1
     const kept = recording[saved]
     return {
       start: recording.start,
       end: recording.end,
       settled: recording.settled,
       contacts: recording.contacts,
-      stops: recording.stops.map((stop) =>
-        kept.joints.find((joint) => joint.name === stop.joint)?.kind === "slider"
-          ? { ...stop, speed: stop.speed / scaleOf(stop.joint) }
-          : stop,
-      ),
-      [saved]: { ...kept, joints: kept.joints.map((joint) => ({ ...joint, scale: scaleOf(joint.name) })) },
+      [saved]: {
+        ...kept,
+        joints: kept.joints.map((joint) => {
+          const scale = tree.joints.get(joint.name)?.scale ?? 1
+          const stops =
+            joint.kind === "slide" ? joint.stops.map((stop) => ({ ...stop, speed: stop.speed / scale })) : joint.stops
+          return { ...joint, scale, stops }
+        }),
+      },
       [sampleScene]: tree.draw,
     } satisfies SceneSimulation<unknown, boolean>
   })
@@ -1186,29 +1278,45 @@ export const follow = (
 
 /**
  * Where a joint is at a moment: `position`, its anchor on the body that holds it, in the world, as
- * `Physics.follow` gives a body's; how far a `"hinge"` has turned round its axis from where it
- * started, `angle` in degrees, and how far a `"slider"` has run along its axis, `travel`, positive
- * the way the axis points, in the units of the group its body is in. `gap` is how far apart the
- * joint's two sides are where it holds them together, in those units: about 0 while it holds, and
- * more when something pulls it harder than it can hold in a step.
+ * `Physics.follow` gives a body's; how far a hinge has turned round its axis from where its body
+ * was placed, `angle` in degrees, and how far a slide has run along its axis, `travel`, positive the
+ * way the axis points, in the units of the group its body is in. `gap` is how far apart the joint's
+ * two sides are where it holds them together, in those units: about 0 while it holds, and more
+ * when something pulls it harder than it can hold in a step.
  *
  * @category joints
  */
-export type JointState =
-  | { readonly kind: "hinge"; readonly position: Vec3; readonly angle: number; readonly gap: number }
-  | { readonly kind: "slider"; readonly position: Vec3; readonly travel: number; readonly gap: number }
-  | { readonly kind: "ball"; readonly position: Vec3; readonly gap: number }
-  | { readonly kind: "weld"; readonly position: Vec3; readonly gap: number }
+export type JointState<K extends Kind = Kind> = {
+  readonly hinge: { readonly position: Vec3; readonly angle: number; readonly gap: number }
+  readonly slide: { readonly position: Vec3; readonly travel: number; readonly gap: number }
+  readonly ball: { readonly position: Vec3; readonly gap: number }
+  readonly weld: { readonly position: Vec3; readonly gap: number }
+}[K]
 
-/** A joint a simulation was asked to read is missing. @category errors */
+/**
+ * A joint of a simulation, found by `Physics.joint`: `at` reads where it is at any moment, and a
+ * hinge's or a slide's `stops` lists each time it reached one of its stops, in order.
+ *
+ * @category joints
+ */
+export type JointTrack<K extends Kind = Kind> = { readonly at: (now: Video.Now) => JointState<K> } & (K extends
+  | "hinge"
+  | "slide"
+  ? { readonly stops: ReadonlyArray<Stop> }
+  : unknown)
+
+/** A joint a simulation was asked to read is missing, or is of another kind. @category errors */
 export class UnknownJoint extends Schema.TaggedError<UnknownJoint>("corte/Physics/UnknownJoint")("UnknownJoint", {
   joint: Schema.String,
+  kind: Schema.String,
+  found: Schema.optionalKey(Schema.String),
   available: Schema.Array(Schema.String),
 }) {
   override get message(): string {
-    return this.available.length === 0
-      ? `Physics.joint: no joint named "${this.joint}": the simulation has no joints. Put h.joint in an h.rigidBody`
-      : `Physics.joint: no joint named "${this.joint}". Choose ${this.available.join(", ")}`
+    const others = this.available.length === 0 ? `It has no ${this.kind}` : `Choose ${this.available.join(", ")}`
+    return this.found === undefined
+      ? `Physics.joint: no ${this.kind} named "${this.joint}". ${others}`
+      : `Physics.joint: "${this.joint}" is a ${this.found}, not a ${this.kind}. Read it as a ${this.found}, or ${others.toLowerCase()}`
   }
 }
 
@@ -1220,38 +1328,65 @@ const poseOf = (values: Float32Array, index: number | undefined) => {
   return { position: [x, y, z] as Vec3, turn: { x: qx / size, y: qy / size, z: qz / size, w: qw / size } }
 }
 
-const stateAt = (joint: Hinged, values: Float32Array): JointState => {
+const stateAt = (joint: Hinged, values: Float32Array) => {
   const own = poseOf(values, joint.holder)
   const other = poseOf(values, joint.to)
   const held = placedFrame(own.position, own.turn, joint.own)
   const { angle, travel, gap } = measure(joint.kind, placedFrame(other.position, other.turn, joint.other), held)
-  const [position, apart] = [held.at, gap / joint.scale]
-  switch (joint.kind) {
-    case "hinge":
-      return { kind: "hinge", position, angle: angle / radians + 0, gap: apart }
-    case "slider":
-      return { kind: "slider", position, travel: travel / joint.scale, gap: apart }
-    case "ball":
-    case "weld":
-      return { kind: joint.kind, position, gap: apart }
-  }
+  return { position: held.at, angle: angle / radians + 0, travel: travel / joint.scale, gap: gap / joint.scale }
 }
 
 /**
- * Find a joint once in the timeline, by its name: the key it has in `joints`, or in a scene, the
- * `name` given to `h.joint`, and otherwise its body's name. Use the returned function at any moment
- * to read where the joint is then: to check a mechanism moves as it should, or to time a cut or a
- * sound to a lid that has opened halfway. Fails with `UnknownJoint`, which lists the names there are.
+ * Find a joint once in the timeline, by its name and its kind: its key in `joints`, or in a scene,
+ * the `name` given to `h.joint`, its body's name when left out. `at` reads where it is at any
+ * moment, to check a mechanism moves as it should or to time a cut to a lid that's open halfway,
+ * and `stops` says when a hinge or a slide reached a stop, to sound a slam there. Fails with
+ * `UnknownJoint`, which lists the joints of that kind there are.
+ *
+ * ```ts
+ * import { Effect } from "effect"
+ * import { Film, Physics, Sound } from "corte-video"
+ * import { Foley } from "corte-video/kit"
+ *
+ * export const slams = (run: Physics.SceneSimulation) =>
+ *   Effect.gen(function* () {
+ *     const gate = yield* Physics.joint(run, "gate", "hinge")
+ *     for (const stop of gate.stops) {
+ *       yield* Effect.forkScoped(
+ *         Effect.andThen(Film.until(stop.at), Sound.play(Foley.clack(), { gain: Math.min(1, stop.speed / 300) })),
+ *       )
+ *     }
+ *     return gate.at
+ *   })
+ * ```
  *
  * @category joints
  */
-export const joint = <B extends Bodies>(
+export function joint<B extends Bodies, const K extends Kind>(
   simulation: Simulation<B> | SceneSimulation<unknown>,
   name: string,
-): Effect.Effect<(now: Video.Now) => JointState, UnknownJoint> => {
+  kind: K,
+): Effect.Effect<JointTrack<K>, UnknownJoint>
+export function joint(
+  simulation: Simulation<Bodies> | SceneSimulation<unknown>,
+  name: string,
+  kind: Kind,
+): Effect.Effect<{ readonly at: (now: Video.Now) => JointState; readonly stops?: ReadonlyArray<Stop> }, UnknownJoint> {
   const { steps, joints } = simulation[saved]
   const found = joints.find((each) => each.name === name)
-  return found === undefined
-    ? Effect.fail(new UnknownJoint({ joint: name, available: joints.map((each) => each.name) }))
-    : Effect.succeed((now: Video.Now) => stateAt(found, Animation.sample(steps, now)))
+  if (found?.kind !== kind) {
+    const available = joints.filter((each) => each.kind === kind).map((each) => each.name)
+    return Effect.fail(
+      new UnknownJoint({ joint: name, kind, available, ...(found === undefined ? {} : { found: found.kind }) }),
+    )
+  }
+  const at = (now: Video.Now): JointState => {
+    const { position, angle, travel, gap } = stateAt(found, Animation.sample(steps, now))
+    return kind === "hinge"
+      ? { position, angle, gap }
+      : kind === "slide"
+        ? { position, travel, gap }
+        : { position, gap }
+  }
+  return Effect.succeed(kind === "hinge" || kind === "slide" ? { at, stops: found.stops } : { at })
 }

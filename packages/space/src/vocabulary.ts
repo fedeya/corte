@@ -578,11 +578,19 @@ type BodyBuilder<K extends Rigid.Kind | "initial" | "placed" = "initial", Ready 
     : unknown)
 /** A joint a body holds: a part only `h.rigidBody` takes. */
 export type Joint = Entry<never, "joint">
+// Each kind takes its own options in one object, as a collider does, so a pair of stops is given
+// together or not at all, and a kind that doesn't turn or run along an axis takes none.
 interface JointTags {
-  /** Turns round `axis`, between the stops `min` and `max` in degrees from where it starts, if given. */
+  /**
+   * Turns round `axis`, `angle` degrees from where the body is placed (0 when left out), held
+   * between the stops `min` and `max`, counted from there too, when they're given.
+   */
   hinge(value: Rigid.JointOptions<"hinge">): Joint
-  /** Runs along `axis`, between the stops `min` and `max` in units from where it starts, if given. */
-  slider(value: Rigid.JointOptions<"slider">): Joint
+  /**
+   * Runs along `axis`, `travel` units from where the body is placed (0 when left out), held
+   * between the stops `min` and `max`, counted from there too, when they're given.
+   */
+  slide(value: Rigid.JointOptions<"slide">): Joint
   /** Turns any way round its anchor, and stays on it. */
   ball(value?: Rigid.JointOptions<"ball">): Joint
   /** Holds it to the other as it started, as if the two were one. */
@@ -598,12 +606,13 @@ export interface Tags {
   /**
    * What holds the h.rigidBody it's put in to another body, `to` by name, or to the world where it
    * starts when `to` is left out, at `anchor`, a point of the body's own in the coordinates its
-   * meshes are in (its origin when left out). `.hinge` lets it turn round `axis` and `.slider` run
+   * meshes are in (its origin when left out). `.hinge` lets it turn round `axis` and `.slide` run
    * along it, `axis` in the body's own axes; `.ball` lets it turn any way round the anchor, and
-   * `.weld` holds it as it started. The other body's side is where the anchor is when the two
-   * start, and the two don't collide. Physics.simulate moves it: for a turn or a run the film
-   * says, use a part's `.hinge` or `.slide` instead. `Physics.joint` reads it back by `name`, its
-   * body's name when left out.
+   * `.weld` holds it as it's placed. Place the bodies at rest, joined: the other body's side is
+   * where the anchor is then, a hinge's `angle` or a slide's `travel` opens it from there, and
+   * its stops count from there too. The two bodies don't collide. Physics.simulate moves them: for
+   * a turn or a run the film says at each moment, use a part's `.hinge` or `.slide` instead.
+   * `Physics.joint` reads it back by `name`, its body's name when left out.
    */
   readonly joint: JointTags
   readonly group: Omit<Group, never> & {
@@ -1172,8 +1181,8 @@ export const vocabulary = (binding: WorldBindings): Vocabulary => {
     hinge(value: Rigid.JointOptions<"hinge">) {
       return this.prop("joint", new Rigid.Linked({ ...value, kind: "hinge" }))
     }
-    slider(value: Rigid.JointOptions<"slider">) {
-      return this.prop("joint", new Rigid.Linked({ ...value, kind: "slider" }))
+    slide(value: Rigid.JointOptions<"slide">) {
+      return this.prop("joint", new Rigid.Linked({ ...value, kind: "slide" }))
     }
     ball(value: Rigid.JointOptions<"ball"> = {}) {
       return this.prop("joint", new Rigid.Linked({ ...value, kind: "ball" }))

@@ -12,7 +12,8 @@ const main = Effect.gen(function* () {
     made,
     Array.from({ length: 121 }, (_, frame) => frame),
   )
-  const text = new TextEncoder().encode(JSON.stringify([read, made.stops]))
+  const { stops } = yield* Physics.joint(made, "piston", "slide")
+  const text = new TextEncoder().encode(JSON.stringify([read, stops]))
   yield* Console.log(yield* Digest.Digest.use((digest) => digest.digestHex(Digest.sha256, text)))
 })
 
