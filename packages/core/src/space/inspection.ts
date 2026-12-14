@@ -74,6 +74,18 @@ export type ShapeSummary = { readonly wall?: Space.Wall; readonly at: string; re
       }>
     }
   | { readonly kind: "text"; readonly text: string; readonly font: string }
+  | {
+      /** A mesh `h.union`, `h.subtract` or `h.intersect` made: the faces one of its operands brought. */
+      readonly kind: "piece"
+      readonly operation: "union" | "subtract" | "intersect"
+      /** Its operand, counted from 0 among the boolean's leaves, as `of` counts them. */
+      readonly operand: number
+      readonly of: number
+      /** How the film wrote the operand: `h.box`, `h.loft with a wall`, `h.mesh`. */
+      readonly label: string
+      /** Its faces in the result: 0 when the operand changed nothing, as a cutter that misses. */
+      readonly triangles: number
+    }
   | { readonly kind: Exclude<Space.Shape["kind"], "ribbon" | "sprite" | "text" | "points"> }
 )
 

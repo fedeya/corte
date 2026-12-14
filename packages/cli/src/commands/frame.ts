@@ -351,6 +351,13 @@ export const frame = Command.make(
                 : []),
               ...(item.kind === "sprite" ? [item.shape] : []),
               ...(item.kind === "text" ? [JSON.stringify(item.text), item.font] : []),
+              ...(item.kind === "piece"
+                ? [
+                    `h.${item.operation} operand ${item.operand + 1} of ${item.of}`,
+                    item.label,
+                    item.triangles === 0 ? "no faces in the result" : `${item.triangles} triangles`,
+                  ]
+                : []),
               ...(item.copies === 1 ? [] : [`${item.copies} copies`]),
             ].join(" · "),
           ),

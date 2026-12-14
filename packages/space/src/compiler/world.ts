@@ -1,5 +1,6 @@
 import * as M from "../engine/math.ts"
 import * as Groups from "../engine/groups.ts"
+import * as Arr from "effect/Array"
 import * as Effect from "effect/Effect"
 import * as Option from "effect/Option"
 import * as Predicate from "effect/Predicate"
@@ -26,8 +27,9 @@ import type { CaptureShot } from "../engine/points.ts"
 import { LAMP_BYTES } from "../internal/generated/space-native.ts"
 import { inspectWorld } from "../engine/inspect.ts"
 import { texturesTag } from "../drawings.ts"
-import { besideTag, levelTag } from "../vocabulary.ts"
+import { besideTag, levelTag, solidTag } from "../vocabulary.ts"
 import * as Detail from "../engine/detail.ts"
+import { solidPart } from "./solids.ts"
 import { captureCopies, captureShader, meshWithMaterials } from "./materials.ts"
 import * as Copies from "../engine/copies.ts"
 import * as Result from "effect/Result"
@@ -126,6 +128,7 @@ const spatialParts = Effect.fnUntraced(function* (
     if (
       node.tag !== "space-group" &&
       node.tag !== "instances" &&
+      node.tag !== solidTag &&
       node.tag !== "space-detail" &&
       !surface &&
       node.children.length > 0
@@ -183,6 +186,9 @@ const spatialParts = Effect.fnUntraced(function* (
         }
         break
       }
+      case solidTag:
+        things.push(yield* solidPart(node, here, refs))
+        break
       case "space-detail": {
         if (placements.some((group) => group.copies !== undefined)) {
           return yield* treeError(copiedDetail, ownerOf(node) ?? here)
@@ -341,12 +347,19 @@ const spatialWorld = Effect.fnUntraced(function* (root: VisibleNode, from: strin
 const worldOf = Effect.fnUntraced(function* (node: VisibleNode, view: string, refs: WorldResources) {
   const invalid = (e: Schema.SchemaError) => treeError(e.message, drawnIn(node, view))
   if (node._tag === "Element" && node.tag === "space-samples") {
-    const exposures = []
+    const exposures: Array<Effect.Success<ReturnType<typeof spatialWorld>>> = []
     for (const [world, at] of visible(node.children, view)) {
       refs.beginSample()
       exposures.push(yield* spatialWorld(world, at, refs))
     }
-    return yield* decodeExposures({ exposures }).pipe(Effect.mapError(invalid))
+    // Keep each decoded occurrence with its inspection data, just as for a single sample below.
+    const settings = yield* decodeExposures({ exposures }).pipe(Effect.mapError(invalid))
+    return {
+      exposures: Arr.map(settings.exposures, (world, i) => ({
+        ...world,
+        things: exposures[i]?.things ?? world.things,
+      })),
+    }
   }
   // spatialParts already decoded every mesh and group placement at its
   // component, where errors can name the author. World checks the camera,
@@ -365,7 +378,7 @@ export const compile = (capture: CaptureShot) =>
     yield* resources.appendTo(inputs, view)
     return {
       params: capture(shot, resources.clouds),
-      inspect: inspectWorld("exposures" in shot ? shot.exposures[0] : shot),
+      inspect: inspectWorld("exposures" in shot ? shot.exposures[0] : shot, resources.pieces),
       inputs,
     }
   })

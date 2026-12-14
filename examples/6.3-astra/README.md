@@ -55,9 +55,9 @@ yield* shot("Overtake", 667, 736, (h, t) => race(h, t, "chase", post))
 
 ## Giving a surface a wall
 
-A housing modeled as its outside skin is an open surface. [`.wall(...)`](../../apps/docs/src/content/pixels-and-3d.md#a-wall-for-a-surface) gives it a wall inside that skin, as thick as asked, measured square to the surface, with a lip along the open edge, so the result is one closed solid. [`Shell.ts`](Shell.ts) shows the housing as modeled, revised broader with a wall twice as thick, cut through its middle, and a turned cup with a glazed outside and a raw inside named for their own materials, all under a low sun that rakes across them. The cross section uses `Space.thicken` with the same geometry and wall to get the triangles for the cut.
+A housing modeled as its outside skin is an open surface. [`.wall(...)`](../../apps/docs/src/content/pixels-and-3d.md#a-wall-for-a-surface) gives it a wall inside that skin, as thick as asked, measured square to the surface, with a lip along the open edge, so the result is one closed solid. [Booleans](../../apps/docs/src/content/pixels-and-3d.md#cutting-joining-and-intersecting-solids) do the rest in the tree: `h.intersect` trims boxes to the skin for ribs, `h.union` joins them to the wall, and `h.subtract` cuts a slot through the front, its faces painted as the cutter is. [`Shell.ts`](Shell.ts) shows the housing as modeled, revised broader with a wall twice as thick and a wider slot, the revised one cut through its middle by `h.intersect` with a red box, and a turned cup with a glazed outside and a raw inside named for their own materials, all under a low sun that rakes across them.
 
-![The housing as modeled and revised, its section with the wall in red, and a cup glazed outside and raw inside](docs/shell.jpg)
+![The housing as modeled and revised with its slot, its section with the wall and ribs in red, and a cup glazed outside and raw inside](docs/shell.jpg)
 
 ```sh
 bun run corte render examples/6.3-astra/Shell.ts --output out/Shell.mp4

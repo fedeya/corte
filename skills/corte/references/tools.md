@@ -22,7 +22,7 @@ with its source, author and license.
 
 Shapes, type, gradients, masks, layers with dither and grain, pixel sources, SkSL shaders
 (`Pixels.source`), 3D meshes made in code (`Space.box`, `lathe`, `extrude`, `tube`, `sweep`, `loft`,
-`thicken`, `combine`), synthesized sound effects
+`thicken`, `combine`, `union`, `subtract`, `intersect`), synthesized sound effects
 (`Foley.*`, `Sound.synth`), a synthesized score and local voices need no files and no licenses,
 and render the same everywhere. A picture made from shapes also animates: its parts move,
 draw on and recolor. Reach for files when the film needs something corte can't draw well: a
