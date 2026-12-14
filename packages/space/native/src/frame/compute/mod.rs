@@ -345,13 +345,13 @@ pub(crate) fn record(stage: &Stage, gpu: &Gpu, world: &World, instances: &[Insta
         let (views, details) = match &batch.levels {
             Some(levels) => {
                 let views = levels.views.len() / 12;
-                let details = levels.details.len() / 24;
-                if views == 0 || levels.views.len() % 12 != 0 || levels.details.len() % 24 != 0 || levels.conditions.len() != batch.rows as usize * 8 {
+                let details = levels.details.len() / 16;
+                if views == 0 || levels.views.len() % 12 != 0 || levels.details.len() % 16 != 0 || levels.rows.len() != batch.rows as usize * 4 || levels.entries.len() % 4 != 0 {
                     return Err(failure(format!("{label}: its levels of detail disagree with its {} rows", batch.rows)));
                 }
-                rows.extend_from_slice(&levels.views);
-                rows.extend_from_slice(&levels.details);
-                rows.extend_from_slice(&levels.conditions);
+                for part in [&levels.views, &levels.details, &levels.rows, &levels.entries] {
+                    rows.extend_from_slice(part);
+                }
                 (views as u32, details as u32)
             }
             None => (0, 0),

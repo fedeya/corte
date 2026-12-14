@@ -181,30 +181,49 @@ export interface AnchorSummary {
   readonly slide?: { readonly travel: number; readonly asked?: number; readonly stop?: "min" | "max" }
   readonly hinge?: { readonly angle: number; readonly asked?: number; readonly stop?: "min" | "max" }
 }
+interface DetailCommon {
+  readonly at: string
+  readonly copies: number
+  readonly levels: ReadonlyArray<{ readonly pictureHeight?: number }>
+}
+
 /**
  * A part with levels of detail, `h.detail`, and what each view drew of it: the camera, and each
  * pass by its name. `levels` holds each level's `pictureHeight`, finest first. Of each view, how
  * many copies drew each level, how many drew none, and the least and the most its picture was
  * tall where they stood, in their own units, as the choice measured it.
+ *
+ * `"counted"` counts copy by copy, for copies placed by rows or from arrays the film holds.
+ * `"within bounds"` is for copies the GPU places from a `Space.compute` run or a simulation, which
+ * no inspection reads: each copy chooses there, and each view says which levels the copies may
+ * draw and how tall its picture may be where they stand, within the bounds the run declares.
  */
-export interface DetailSummary {
-  readonly at: string
-  readonly copies: number
-  readonly levels: ReadonlyArray<{ readonly pictureHeight?: number }>
-  /**
-   * Among copies placed on the GPU from columns, each copy chooses its level there, for each view,
-   * by where the GPU places it: inspection knows no copy's place, so `views` is empty.
-   */
-  readonly chosenOnGpu?: true
-  readonly views: ReadonlyArray<{
-    /** The pass that chose, by name; none for the camera. */
-    readonly pass?: string
-    readonly drawn: ReadonlyArray<number>
-    readonly none: number
-    /** Left out when no copy has a picture of finite height: one flattened to no size. */
-    readonly pictureHeight?: { readonly least: number; readonly most: number }
-  }>
-}
+export type DetailSummary =
+  | (DetailCommon & {
+      readonly chosen: "counted"
+      readonly views: ReadonlyArray<{
+        /** The pass that chose, by name; none for the camera. */
+        readonly pass?: string
+        readonly drawn: ReadonlyArray<number>
+        readonly none: number
+        /** Left out when no copy has a picture of finite height: one flattened to no size. */
+        readonly pictureHeight?: { readonly least: number; readonly most: number }
+      }>
+    })
+  | (DetailCommon & {
+      readonly chosen: "within bounds"
+      readonly views: ReadonlyArray<{
+        /** The pass that chose, by name; none for the camera. */
+        readonly pass?: string
+        /** The levels a copy within the bounds may draw, finest first. */
+        readonly possible: ReadonlyArray<number>
+        /** Whether a copy within the bounds may draw none, past the last level's height. */
+        readonly none: boolean
+        /** `most` is left out when a copy's scale may come near 0, which makes its picture as tall as can be. */
+        readonly pictureHeight?: { readonly least: number; readonly most?: number }
+      }>
+    })
+
 export interface MorphSummary {
   readonly at: string
   readonly copies: number

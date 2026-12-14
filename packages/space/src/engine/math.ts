@@ -68,7 +68,7 @@ interface Hinge {
   readonly max: number
 }
 
-interface Placed {
+export interface Placed {
   readonly position?: Vec
   readonly anchor?: Vec
   readonly slide?: Slide

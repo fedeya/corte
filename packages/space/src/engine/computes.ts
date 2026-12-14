@@ -268,25 +268,28 @@ export interface CopyLevels {
   readonly conditions: ReadonlyArray<ReadonlyArray<readonly [detail: number, level: number]>>
 }
 
-/** Levels a copy's h.detail can have, and how many h.detail deep a copy's row can be, on the GPU. */
-export const copyLevelsMost = 8
-export const copyDepthMost = 4
-
-const levelsOf = ({ views, details, conditions }: CopyLevels) => ({
-  views: views.flatMap((view) => [...view.eye, view.perspective ? 1 : 0, ...view.forward, view.scale, ...view.up, 0]),
-  details: details.flatMap(({ matrix, heights }) => [
-    ...matrix,
-    ...Array.from({ length: copyLevelsMost }, (_, index) => heights[index] ?? -1),
-    heights.length,
-    0,
-    0,
-    0,
-  ]),
-  conditions: conditions.flatMap((held) => [
-    ...Array.from({ length: copyDepthMost }, (_, index) => held[index]?.[0] ?? -1),
-    ...Array.from({ length: copyDepthMost }, (_, index) => held[index]?.[1] ?? -1),
-  ]),
-})
+// Laid out as copies.wgsl's `choice` reads them, a vec4 a slot: each view, each detail, each row,
+// then the entries the details and rows point at.
+const levelsOf = ({ views, details, conditions }: CopyLevels) => {
+  const entries: Array<number> = []
+  const enter = (values: ReadonlyArray<readonly [number, number?]>) => {
+    const first = entries.length / 4
+    for (const [x, y = 0] of values) entries.push(x, y, 0, 0)
+    return first
+  }
+  return {
+    views: views.flatMap((view) => [...view.eye, view.perspective ? 1 : 0, ...view.forward, view.scale, ...view.up, 0]),
+    details: details.flatMap(({ matrix, heights }) => [
+      ...matrix,
+      heights.length,
+      enter(heights.map((height) => [height])),
+      0,
+      0,
+    ]),
+    rows: conditions.flatMap((held) => [held.length, enter(held), 0, 0]),
+    entries,
+  }
+}
 
 export const placedCopies = (
   frame: Work,

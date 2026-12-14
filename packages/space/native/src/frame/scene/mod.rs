@@ -467,7 +467,7 @@ impl<'a> Scene<'a> {
                     let row = *slot;
                     let first = row * batch.count;
                     *slot += 1;
-                    let chosen = batch.levels.as_ref().and_then(|levels| (levels.conditions.get(row as usize * 8).is_some_and(|held| *held >= 0.0)).then_some((row, batch.rows)));
+                    let chosen = batch.levels.as_ref().and_then(|levels| (levels.rows.get(row as usize * 4).is_some_and(|held| *held > 0.0)).then_some((row, batch.rows)));
                     Some(Copied { copies: index, first, count: batch.count, chosen })
                 }
                 Err(_) => None,

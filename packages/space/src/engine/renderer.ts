@@ -523,16 +523,6 @@ const prepare = (
         },
         copyLevels: (matrix, levels, draw) => {
           if (current === undefined) throw refuse("a level of detail was drawn outside its copies")
-          if (levels.length > Computes.copyLevelsMost) {
-            throw refuse(
-              `an h.detail in it has ${levels.length} levels, and copies placed on the GPU choose among at most ${Computes.copyLevelsMost}: give it fewer`,
-            )
-          }
-          if (current.held.length >= Computes.copyDepthMost) {
-            throw refuse(
-              `it holds h.detail ${current.held.length + 1} deep, and copies placed on the GPU choose levels at most ${Computes.copyDepthMost} deep: nest fewer`,
-            )
-          }
           const detail = current.details.length
           // The last level, drawn at any size, as tall a picture as a float holds: JSON has no Infinity.
           current.details.push({ matrix, heights: levels.map((level) => level.pictureHeight ?? 3.4e38) })

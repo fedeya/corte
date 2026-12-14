@@ -564,7 +564,17 @@ const untinted = grid.map(({ position, rotation, scale }) => ({ position, rotati
 it.effect.skipIf(!spaceReady)("chooses each copy's level on the GPU as rows choose it on the CPU", () =>
   Effect.gen(function* () {
     const { position, rotation, scale } = columns
-    for (const inner of [leveled, () => h.group.position([0, 0.1, 0]).children(leveled())]) {
+    // Ten levels, each a box a shade bluer, nested in a group, and levels inside a level: as many
+    // as a film writes, as rows take them.
+    const shade = (i: number) =>
+      h.box.position([0, 0.5, 0]).material({ color: `#0000${(0x60 + i * 0x10).toString(16)}`, unlit: true })
+    const shades = () =>
+      h.detail.levels([
+        ...Array.from({ length: 9 }, (_, i) => ({ pictureHeight: 10 + i * 2, children: shade(i) })),
+        { children: shade(9) },
+      ])
+    const nested = () => h.detail.levels([{ pictureHeight: 30, children: leveled() }, { children: shades() }])
+    for (const inner of [leveled, () => h.group.position([0, 0.1, 0]).children(leveled()), nested]) {
       const byRows = yield* draw(() => world.children(ground, h.instances.placements(untinted).children(inner())))
       const byColumns = yield* draw(() =>
         world.children(ground, h.instances.placements({ position, rotation, scale }).children(inner())),
@@ -586,14 +596,79 @@ it.effect.skipIf(!spaceReady)("chooses each copy's level on the GPU as rows choo
   }).pipe(Effect.provide(services)),
 )
 
-it.effect("tells that copies from columns choose their levels on the GPU, which inspection can't count", () =>
+it.effect("counts each copy's level from the arrays the film holds, as rows count", () =>
   Effect.gen(function* () {
-    const { position } = columns
-    const film = yield* prepare(() => world.children(h.instances.placements({ position }).children(leveled())))
+    const { position, rotation, scale } = columns
+    const inspect = (copies: ReturnType<typeof h.instances.placements>) =>
+      Effect.gen(function* () {
+        const film = yield* prepare(() => world.children(copies.children(leveled())))
+        const { layout } = yield* Movie.inspect(film, Film.FrameIndex.make(0))
+        return layout.flatMap((node) => node.details ?? [])
+      })
+    const byRows = yield* inspect(h.instances.placements(untinted))
+    const byColumns = yield* inspect(h.instances.placements({ position, rotation, scale }))
+    const [detail] = byColumns
+    const [row] = byRows
+    if (detail?.chosen !== "counted" || row?.chosen !== "counted") {
+      return yield* Effect.die("Expected copies counted one by one")
+    }
+    // The same levels, and the same heights but for the columns' single precision.
+    expect(detail.views.map(({ drawn, none }) => ({ drawn, none }))).toEqual(
+      row.views.map(({ drawn, none }) => ({ drawn, none })),
+    )
+    expect(detail.views[0]?.pictureHeight?.least).toBeCloseTo(row.views[0]?.pictureHeight?.least ?? 0, 5)
+    // Near copies chose the tree, far ones the box.
+    expect(detail.views[0]?.drawn.every((count) => count > 0)).toBe(true)
+  }).pipe(Effect.provide(services)),
+)
+
+it.effect("tells which levels copies the GPU places may draw, within the bounds their run declares", () =>
+  Effect.gen(function* () {
+    const film = yield* prepare(() => {
+      const grove = Grove.with({ time: 0 }, { count: 12 })
+      return world.children(h.instances.placements({ position: grove.position }).children(leveled()))
+    })
     const { layout } = yield* Movie.inspect(film, Film.FrameIndex.make(0))
-    expect(layout.flatMap((node) => node.details ?? [])).toEqual([
-      { at: "things[0].things[0]", copies: 12, levels: [{ pictureHeight: 18 }, {}], chosenOnGpu: true, views: [] },
+    const [detail] = layout.flatMap((node) => node.details ?? [])
+    if (detail?.chosen !== "within bounds") return yield* Effect.die("Expected levels chosen within bounds")
+    expect(detail.copies).toBe(12)
+    // Unscaled copies in the grid's box: at each corner the picture is 2 · depth · tan 20° tall, the
+    // depth along the camera's line from its eye to the origin; all under 18, so the tree alone.
+    const eye = [3, 4, 6] as const
+    const length = Math.hypot(...eye)
+    const depth = (x: number, z: number) => -((x - eye[0]) * eye[0] - eye[1] * eye[1] + (z - eye[2]) * eye[2]) / length
+    const tall = [-1.5, 1.5].flatMap((x) => [-1, 1].map((z) => 2 * depth(x, z) * Math.tan((20 * Math.PI) / 180)))
+    expect(detail.views).toEqual([
+      {
+        possible: [0],
+        none: false,
+        pictureHeight: { least: expect.closeTo(Math.min(...tall), 6), most: expect.closeTo(Math.max(...tall), 6) },
+      },
     ])
+    // Bounds round the camera's eye: a copy may stand right by it, its picture as short as can be.
+    const around = yield* prepare(() => {
+      const grove = Grove.with({ time: 0 }, { count: 12 })
+      return world.children(
+        h.group.position([3, 4, 6]).children(h.instances.placements({ position: grove.position }).children(leveled())),
+      )
+    })
+    const [near] = (yield* Movie.inspect(around, Film.FrameIndex.make(0))).layout.flatMap((node) => node.details ?? [])
+    if (near?.chosen !== "within bounds") return yield* Effect.die("Expected levels chosen within bounds")
+    expect(near.views[0]?.pictureHeight?.least).toBe(0)
+    expect(near.views[0]?.possible[0]).toBe(0)
+    // Scaled by the run, a copy may shrink to nothing: every level from the nearest on may draw.
+    const scaled = yield* prepare(() => {
+      const grove = Grove.with({ time: 0 }, { count: 12 })
+      return world.children(
+        h.instances.placements({ position: grove.position, scale: grove.scale }).children(leveled()),
+      )
+    })
+    const [shrinking] = (yield* Movie.inspect(scaled, Film.FrameIndex.make(0))).layout.flatMap(
+      (node) => node.details ?? [],
+    )
+    if (shrinking?.chosen !== "within bounds") return yield* Effect.die("Expected levels chosen within bounds")
+    expect(shrinking.views[0]?.possible).toEqual([0, 1])
+    expect(shrinking.views[0]?.pictureHeight?.most).toBeUndefined()
   }).pipe(Effect.provide(services)),
 )
 

@@ -337,6 +337,7 @@ it.effect.skipIf(!spaceReady)(
             at: "things[0]",
             copies: 1,
             levels: [{ pictureHeight: 10 }, { pictureHeight: 32 }, {}],
+            chosen: "counted",
             views: [
               { drawn: [1, 0, 0], none: 0, pictureHeight: { least: expect.closeTo(8, 9), most: expect.closeTo(8, 9) } },
               { pass: "Wide", drawn: [0, 0, 1], none: 0, pictureHeight: { least: 40, most: 40 } },
@@ -414,9 +415,10 @@ it.effect("inspects a turned source through its own rounded raster aspect", () =
       }),
     )
     const { layout } = yield* Movie.inspect(film, Film.FrameIndex.make(0))
-    const details = layout.flatMap((n) => n.details ?? [])
-    expect(details[0]?.views[0]?.drawn).toEqual([1, 0])
-    expect(details[0]?.views[0]?.pictureHeight?.least).toBeCloseTo((10 * 2 * 28) / 50, 9)
+    const detail = layout.flatMap((n) => n.details ?? [])[0]
+    if (detail?.chosen !== "counted") return yield* Effect.die("Expected copies counted one by one")
+    expect(detail.views[0]?.drawn).toEqual([1, 0])
+    expect(detail.views[0]?.pictureHeight?.least).toBeCloseTo((10 * 2 * 28) / 50, 9)
   }).pipe(Effect.provide(services)),
 )
 
@@ -447,6 +449,7 @@ it.effect("measures a mirror's view from the camera reflected in it", () =>
         at: "things[0]",
         copies: 1,
         levels: [{ pictureHeight: 10 }, { pictureHeight: 30 }],
+        chosen: "counted",
         views: [
           { drawn: [1, 0], none: 0, pictureHeight: { least: expect.closeTo(5, 9), most: expect.closeTo(5, 9) } },
           {

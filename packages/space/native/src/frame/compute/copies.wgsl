@@ -26,14 +26,19 @@ struct Copies { count: u32, stride: u32, rows: u32, present: u32, first: u32, vi
 // it (counted here), its first index, base vertex and first copy.
 @group(0) @binding(8) var<storage, read_write> draws: array<atomic<u32>>;
 
-// What chooses the levels, after the template rows: the views that choose, three vec4 a view: its
-// eye and 1 in perspective or 0, its forward and its scale (engine/math.ts's `View`), its up. Then
-// each detail, six vec4: its matrix in a copy, three rows; its levels' picture heights, eight,
-// the largest float for the last level when it goes without; and how many levels it has. Then each template
-// row's conditions, two vec4: the details whose levels hold it, outermost first, -1 past the
-// last, and the level of each.
+// What chooses the levels, after the template rows, a vec4 a slot: the views that choose, three
+// slots a view: its eye and 1 in perspective or 0, its forward and its scale (engine/math.ts's
+// `View`), its up. Then each detail, four: its matrix in a copy, three rows, then how many levels it
+// has and the entry of its first level's picture height (the largest float for a last level that
+// goes without). Then each template row, one: how many details hold it and the entry of the first,
+// outermost first. Then the entries those point at, one a slot: a picture height in x, or a
+// detail and the level of it that holds the row in x and y.
 fn choice(at: u32) -> vec4f {
   return templates[copies.rows * ROW + at];
+}
+
+fn entry(at: u32) -> vec4f {
+  return choice(copies.views * 3u + copies.details * 4u + copies.rows + at);
 }
 
 const ROTATIONS: u32 = 1u;
@@ -52,7 +57,7 @@ fn finite(v: vec4f) -> bool {
 // matrix): how tall the view's picture is at the detail's origin, in its own units, against its
 // levels' heights; -1 for none, past the last level's height, as detail.ts's `levelAt`.
 fn level_of(d: u32, v: u32, placed: array<vec4f, 3>) -> i32 {
-  let at = copies.views * 3u + d * 6u;
+  let at = copies.views * 3u + d * 4u;
   var w: array<vec4f, 3>;
   for (var r = 0u; r < 3u; r++) {
     let p = placed[r];
@@ -78,10 +83,9 @@ fn level_of(d: u32, v: u32, placed: array<vec4f, 3>) -> i32 {
   ) / determinant;
   let height = tall * length(inverse_up);
   if (height != height) { return -1; }
-  let levels = u32(choice(at + 5u).x);
-  var heights = array<vec4f, 2>(choice(at + 3u), choice(at + 4u));
-  for (var l = 0u; l < levels; l++) {
-    if (height < heights[l / 4u][l % 4u]) { return i32(l); }
+  let levels = choice(at + 3u);
+  for (var l = 0u; l < u32(levels.x); l++) {
+    if (height < entry(u32(levels.y) + l).x) { return i32(l); }
   }
   return -1;
 }
@@ -89,19 +93,17 @@ fn level_of(d: u32, v: u32, placed: array<vec4f, 3>) -> i32 {
 // Whether view `v` draws template row `t` of a copy placed by `placed`: whether each detail
 // holding it chose the level it's in.
 fn drawn(t: u32, v: u32, placed: array<vec4f, 3>) -> bool {
-  let at = copies.views * 3u + copies.details * 6u + t * 2u;
-  let held = choice(at);
-  let levels = choice(at + 1u);
-  for (var k = 0u; k < 4u; k++) {
-    if (held[k] < 0.0) { break; }
-    if (level_of(u32(held[k]), v, placed) != i32(levels[k])) { return false; }
+  let held = choice(copies.views * 3u + copies.details * 4u + t);
+  for (var k = 0u; k < u32(held.x); k++) {
+    let condition = entry(u32(held.y) + k);
+    if (level_of(u32(condition.x), v, placed) != i32(condition.y)) { return false; }
   }
   return true;
 }
 
 // Whether template row `t` is inside levels of detail.
 fn chosen(t: u32) -> bool {
-  return copies.views > 0u && choice(copies.views * 3u + copies.details * 6u + t * 2u).x >= 0.0;
+  return copies.views > 0u && choice(copies.views * 3u + copies.details * 4u + t).x > 0.0;
 }
 
 @compute @workgroup_size(64)

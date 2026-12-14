@@ -14,7 +14,7 @@ import * as Computes from "./computes.ts"
 import * as Schema from "effect/Schema"
 import * as Result from "effect/Result"
 import * as Space from "@corte/core/Space"
-import type { Group, RectAreaLight, Thing, World } from "../world.ts"
+import type { Copies, Group, RectAreaLight, Thing, World } from "../world.ts"
 import * as Area from "./area.ts"
 import {
   type AnimationSummary,
@@ -256,8 +256,60 @@ const projected = (view: M.View, position: Space.Vec3, travel: Space.Vec3) => {
   return length > 1e-6 ? length : 0
 }
 
+/**
+ * How the parts among copies placed on the GPU from columns are measured: along `path`, through
+ * each copy when the film holds the columns' arrays (`exact`), or through the corners of the
+ * copies' bounds otherwise, where `scaled` says a copy's scale may come near 0.
+ */
+interface Counting {
+  readonly path: Pass.Path
+  readonly exact: boolean
+  readonly scaled: boolean
+}
+
+/** Copies placed from columns, as rows: each copy's own when the film holds every column's array, or the corners of their bounds. */
+const copyRows = (copies: Copies, buffers: Clouds.Buffers | undefined) => {
+  const held = (column: Copies["positions"] | undefined) =>
+    column === undefined ? undefined : typeof column === "string" ? buffers?.get(column)?.data : null
+  const [positions, rotations, scales] = [held(copies.positions), held(copies.rotations), held(copies.scales)]
+  const triple = (values: ArrayLike<number>, i: number): V.Vec => [
+    values[i * 3] ?? 0,
+    values[i * 3 + 1] ?? 0,
+    values[i * 3 + 2] ?? 0,
+  ]
+  if (positions && rotations !== null && scales !== null) {
+    return {
+      exact: true,
+      scaled: false,
+      rows: Array.from({ length: copies.count }, (_, i) => ({
+        position: triple(positions, i),
+        ...(rotations === undefined ? {} : { rotation: triple(rotations, i) }),
+        ...(scales === undefined ? {} : { scale: copies.scaleSize === 1 ? (scales[i] ?? 1) : triple(scales, i) }),
+      })),
+    }
+  }
+  const { low, high, scale } = copies
+  return {
+    exact: false,
+    scaled: copies.scales !== undefined,
+    rows: [0, 1, 2, 3, 4, 5, 6, 7].map((bits) => ({
+      position: [bits & 1 ? high[0] : low[0], bits & 2 ? high[1] : low[1], bits & 4 ? high[2] : low[2]] as V.Vec,
+      scale,
+    })),
+  }
+}
+
+/** Each copy of `group`, placed by its row, under `parent`. */
+const throughCopies =
+  (parent: Pass.Path, group: Group, rows: ReadonlyArray<M.Placed>): Pass.Path =>
+  (visit, view) =>
+    parent((matrix, paint) => {
+      const base = M.placeIn(matrix, group)
+      for (const row of rows) visit(M.placeIn(base, row), paint)
+    }, view)
+
 export const inspectWorld =
-  (world: World<string, string>, pieces: WeakMap<Thing, Piece>): InspectWorld =>
+  (world: World<string, string>, pieces: WeakMap<Thing, Piece>, buffers?: Clouds.Buffers): InspectWorld =>
   (inputs, models, shape) => {
     // The picture's width over its height, square when the layout can't say.
     const aspect = shape !== undefined && Number.isFinite(shape) && shape > 0 ? shape : 1
@@ -340,8 +392,8 @@ export const inspectWorld =
       inherited?: Group["reflections"],
       local = false,
       around = false,
-      // Among copies placed on the GPU from columns, where no copy has a place here.
-      onGpu = false,
+      // Among copies placed on the GPU from columns, how their parts with levels are measured.
+      counting?: Counting,
     ): ReflectionUse => {
       let held = 0
       let readsParent = false
@@ -584,7 +636,12 @@ export const inspectWorld =
             mode ?? inherited,
             lighting,
             lit,
-            onGpu || placed !== undefined,
+            placed !== undefined
+              ? (() => {
+                  const { rows, exact, scaled } = copyRows(placed, buffers)
+                  return { path: throughCopies(placements, thing, rows), exact, scaled }
+                })()
+              : counting && { ...counting, path: Pass.under(counting.path, thing, variant, level) },
           )
           held += nested.held * active
           // The nearest group that sees what's round it serves its things' reflections and light
@@ -605,7 +662,14 @@ export const inspectWorld =
         if ("levels" in thing) {
           // Each level as what a view may draw; which each view drew is counted once the passes are known.
           thing.levels.forEach((level, i) => template(level.things, `${at}.levels[${i}]`, copies, 1, undefined, i))
-          details.push({ at, copies, levels: thing.levels, path: Pass.under(placements, thing), onGpu })
+          details.push({
+            at,
+            copies,
+            levels: thing.levels,
+            path: Pass.under(counting?.path ?? placements, thing),
+            exact: counting?.exact ?? true,
+            scaled: counting?.scaled ?? false,
+          })
         } else if ("things" in thing) {
           if (placed !== undefined) {
             const from = (column: string | Parameters<typeof Computes.labelOf>[0]) => {
@@ -644,7 +708,8 @@ export const inspectWorld =
       readonly copies: number
       readonly levels: ReadonlyArray<Detail.Level>
       readonly path: Pass.Path
-      readonly onGpu: boolean
+      readonly exact: boolean
+      readonly scaled: boolean
     }> = []
     try {
       visit(world.things, "things", 1, 1, Pass.root)
@@ -693,46 +758,63 @@ export const inspectWorld =
     // What each view drew of each part with levels, chosen as the renderer chooses.
     const chosen: Array<DetailSummary> = []
     try {
-      for (const { at, copies, levels, path, onGpu } of details) {
+      for (const { at, copies, levels, path, exact, scaled } of details) {
         const summary = {
           at,
           copies,
           levels: levels.map(({ pictureHeight }) => (pictureHeight === undefined ? {} : { pictureHeight })),
         }
-        if (onGpu) {
-          chosen.push({ ...summary, chosenOnGpu: true, views: [] })
+        // How tall each view's picture is where each copy, or each corner of their bounds, stands.
+        const measured = views.map(({ pass, view }) => {
+          const heights: Array<number> = []
+          // Which side of the camera each corner of the bounds stands: depth is even along the
+          // bounds, so where the corners lie both sides, some copy may stand at the camera itself.
+          const sides = new Set<number>()
+          path((matrix) => {
+            heights.push(Detail.pictureHeight(matrix, view))
+            sides.add(Math.sign(V.dot(V.subtract(M.point(matrix, [0, 0, 0]), view.eye), view.forward)))
+          }, view)
+          const finite = heights.filter(Number.isFinite)
+          const straddles = !exact && view.perspective && sides.has(1) && sides.has(-1)
+          return { pass, heights, least: straddles ? 0 : Math.min(...finite), most: Math.max(...finite) }
+        })
+        const named = (pass: string | undefined) => (pass === undefined ? {} : { pass })
+        if (exact) {
+          chosen.push({
+            ...summary,
+            chosen: "counted",
+            views: measured.map(({ pass, heights, least, most }) => {
+              const drawn = levels.map(() => 0)
+              let none = 0
+              for (const height of heights) {
+                const level = Detail.levelAt(levels, height)
+                if (level < 0) none++
+                else drawn[level] = (drawn[level] ?? 0) + 1
+              }
+              return { ...named(pass), drawn, none, ...(least <= most ? { pictureHeight: { least, most } } : {}) }
+            }),
+          })
           continue
         }
-        const seen = views.map(({ pass }) => ({
-          pass,
-          drawn: levels.map(() => 0),
-          none: 0,
-          least: Infinity,
-          most: -Infinity,
-        }))
-        views.forEach(({ view }, index) => {
-          const each = seen[index]
-          if (each === undefined) return
-          path((matrix) => {
-            const height = Detail.pictureHeight(matrix, view)
-            const level = Detail.levelAt(levels, height)
-            if (level < 0) each.none++
-            else each.drawn[level] = (each.drawn[level] ?? 0) + 1
-            if (!Number.isFinite(height)) return
-            each.least = Math.min(each.least, height)
-            each.most = Math.max(each.most, height)
-          }, view)
-        })
+        // Within the bounds: every level whose heights meet the range, up to as tall as can be
+        // when a copy's scale may come near 0.
         chosen.push({
-          at,
-          copies,
-          levels: levels.map(({ pictureHeight }) => (pictureHeight === undefined ? {} : { pictureHeight })),
-          views: seen.map(({ pass, drawn, none, least, most }) => ({
-            ...(pass === undefined ? {} : { pass }),
-            drawn,
-            none,
-            ...(least <= most ? { pictureHeight: { least, most } } : {}),
-          })),
+          ...summary,
+          chosen: "within bounds",
+          views: measured.map(({ pass, least, most }) => {
+            const top = scaled ? Infinity : most
+            const first = Detail.levelAt(levels, least)
+            const last = Detail.levelAt(levels, top)
+            const reaches = (level: number) => (level < 0 ? levels.length : level)
+            const possible =
+              first < 0 ? [] : Array.from({ length: reaches(last) - first + (last < 0 ? 0 : 1) }, (_, i) => first + i)
+            return {
+              ...named(pass),
+              possible,
+              none: last < 0,
+              ...(least <= most ? { pictureHeight: scaled ? { least } : { least, most } } : {}),
+            }
+          }),
         })
       }
     } catch (error) {

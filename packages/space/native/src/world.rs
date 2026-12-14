@@ -179,15 +179,17 @@ pub(crate) struct CopyPack {
 
 /// Levels of detail among copies placed on the GPU: each copy chooses, for each view, the level of
 /// each h.detail in it, and a template row inside levels is written into that view's run of it,
-/// `into` holding `views` runs of every row. Laid out as copies.wgsl's `choosing` reads them:
-/// `views`, three vec4 a view, then `details`, six vec4 each, then `conditions`, two vec4 a row.
+/// `into` holding `views` runs of every row. Laid out as copies.wgsl's `choice` reads them, a vec4
+/// a slot: `views`, three slots a view; `details`, four each; `rows`, one a template row; then the
+/// `entries` those point at, one a slot.
 #[derive(Deserialize)]
 #[cfg_attr(test, derive(ts_rs::TS))]
 #[serde(deny_unknown_fields)]
 pub(crate) struct CopyLevels {
     pub(crate) views: Vec<f32>,
     pub(crate) details: Vec<f32>,
-    pub(crate) conditions: Vec<f32>,
+    pub(crate) rows: Vec<f32>,
+    pub(crate) entries: Vec<f32>,
 }
 
 impl CopyPack {

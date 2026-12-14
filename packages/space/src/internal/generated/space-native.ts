@@ -177,7 +177,8 @@ interface CopyPack {
 interface CopyLevels {
   views: Array<number>
   details: Array<number>
-  conditions: Array<number>
+  rows: Array<number>
+  entries: Array<number>
 }
 
 interface CameraPass {

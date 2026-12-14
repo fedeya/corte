@@ -777,7 +777,8 @@ export interface Tags {
    * than the one before: give them with `.levels([{ pictureHeight, children }, …])`, finest first.
    * Each view, the camera and each `Space.pass`, chooses one level of each copy at each shutter
    * sample, by how tall its picture is where the part stands, in the part's own units, copies placed
-   * on the GPU from columns included. `corte frame` lists what each chose of copies placed by rows.
+   * on the GPU from columns included. `corte frame` lists what each chose, copy by copy, or, for
+   * copies whose places a run writes on the GPU, which levels they may draw within its bounds.
    */
   readonly detail: Detail
   readonly box: Figure<"box", true>

@@ -1338,8 +1338,8 @@ export const reeds = (time: number) => {
   copy's surface; lamps; and `.variants`.
 - An `h.detail` among the copies chooses its level on the GPU, for each copy and each view, by
   the same rule as copies by rows: near trees of a forest draw their fine version, far ones
-  their coarse one, and each view draws only the triangles of the levels it chose. `corte frame`
-  says the copies chose on the GPU, without counting them.
+  their coarse one, and each view draws only the triangles of the levels it chose, however many
+  levels and however deep they nest.
 - A copy with a negative scale or tint fails the frame, saying how many. To mirror copies,
   mirror the template or the batch.
 
@@ -1374,7 +1374,7 @@ The height is the one the part looks at, so the lens counts as much as the dista
 
 Each view chooses one level of each copy for itself, at each shutter sample: the camera, and each `Space.pass` from its own camera or mirror, so a monitor showing the part small draws its coarse version while the camera draws the fine one. A switch during a shutter blends the two levels. Shadows are cast by the levels the camera chose. A light can't be inside a level, since every view sees the same light: place it beside `h.detail`.
 
-`corte frame` lists what each view drew of each part with levels: the level of each copy, how many drew none, and how tall the picture was where they stood. Copies placed on the GPU from columns choose there, so `corte frame` says so instead of counting them. Every level is made ready, so a switch costs nothing, and a view draws only the triangles of the level it chose. The levels are versions you made: corte doesn't simplify a mesh for you. See `examples/features/Detail.ts`.
+`corte frame` lists what each view drew of each part with levels: the level of each copy, how many drew none, and how tall the picture was where they stood. Copies placed from arrays the film holds are counted the same way, copy by copy (`chosen: "counted"`). Copies whose places a `Space.compute` run or a simulation writes exist only on the GPU, so for them each view lists the levels a copy may draw and how tall its picture may be within the bounds the run declares (`chosen: "within bounds"`); a scale from the run leaves the picture's height without a top, since a copy may shrink to nothing. Every level is made ready, so a switch costs nothing, and a view draws only the triangles of the level it chose. The levels are versions you made: corte doesn't simplify a mesh for you. See `examples/features/Detail.ts`.
 
 ### Turning and aiming
 

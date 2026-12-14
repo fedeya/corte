@@ -3,6 +3,8 @@
 // over it. Where each stands, how it's turned, how big it grows and how the wind bends it are
 // worked out on the GPU at each frame from its index, the time and a seed, and the GPU places the
 // copies from them: no frame builds a row for a blade in JavaScript, and nothing is read back.
+// Each flower and each tree also chooses on the GPU how much of itself to draw: the ones near the
+// camera in full, the far ones as a few triangles that look the same from there.
 import { Film, Space, Video } from "corte-video"
 import { Schema } from "effect"
 
@@ -82,6 +84,12 @@ const Glade = Space.view({
     const grass = Meadow.with({ time, width, lean: 28, seed: 3 }, { count: 200_000 })
     const { tint: color, ...flowers } = Meadow.with({ time, width, lean: 22, seed: 9 }, { count: 30_000 })
     const trees = Wood.with({ time, width, lean: 4, seed: 17 }, { count: 1500 })
+    const head = (ball: typeof h.sphere) =>
+      ball
+        .position([0, 0.62, 0])
+        .scale(0.045)
+        .material({ color: "#FFFFFF", roughness: 0.5 })
+        .material(Petals.with({}, { color }))
     // A slow walk along the meadow, looking toward the wood.
     const walk = time * 0.9 - 4
     return h.world
@@ -110,23 +118,45 @@ const Glade = Space.view({
               .position([0, 0.22, 0])
               .material({ color: "#6B8A2E", roughness: 0.7, doubleSided: true }),
           ),
-        h.instances
-          .placements(flowers)
-          .children(
-            h.cylinder.position([0, 0.3, 0]).scale([0.012, 0.6, 0.012]).material({ color: "#4F6B22" }),
-            h.sphere
-              .position([0, 0.62, 0])
-              .scale(0.045)
-              .material({ color: "#FFFFFF", roughness: 0.5 })
-              .material(Petals.with({}, { color })),
-          ),
-        h.instances
-          .placements(trees)
-          .children(
-            h.cylinder.position([0, 1.2, 0]).scale([0.22, 2.4, 0.22]).material({ color: "#4A3524", roughness: 0.9 }),
-            h.sphere.position([0, 3.1, 0]).scale([1.6, 2.2, 1.6]).material({ color: "#3E5C22", roughness: 0.8 }),
-            h.sphere.position([0.4, 3.9, 0.2]).scale([1.0, 1.3, 1.0]).material({ color: "#4D6E28", roughness: 0.8 }),
-          ),
+        h.instances.placements(flowers).children(
+          // Near, a stem and a round head; far, where a head is a few pixels, a head of a few faces.
+          h.detail.levels([
+            {
+              pictureHeight: 8,
+              children: h.group.children(
+                h.cylinder.position([0, 0.3, 0]).scale([0.012, 0.6, 0.012]).material({ color: "#4F6B22" }),
+                head(h.sphere),
+              ),
+            },
+            { children: head(h.sphere.geometry({ segments: 6, rings: 4 })) },
+          ]),
+        ),
+        h.instances.placements(trees).children(
+          // A trunk and two crowns near; one rough crown where a tree is a dab of green.
+          h.detail.levels([
+            {
+              pictureHeight: 20,
+              children: h.group.children(
+                h.cylinder
+                  .position([0, 1.2, 0])
+                  .scale([0.22, 2.4, 0.22])
+                  .material({ color: "#4A3524", roughness: 0.9 }),
+                h.sphere.position([0, 3.1, 0]).scale([1.6, 2.2, 1.6]).material({ color: "#3E5C22", roughness: 0.8 }),
+                h.sphere
+                  .position([0.4, 3.9, 0.2])
+                  .scale([1.0, 1.3, 1.0])
+                  .material({ color: "#4D6E28", roughness: 0.8 }),
+              ),
+            },
+            {
+              children: h.sphere
+                .geometry({ segments: 8, rings: 5 })
+                .position([0, 3.1, 0])
+                .scale([1.6, 2.6, 1.6])
+                .material({ color: "#3E5C22", roughness: 0.8 }),
+            },
+          ]),
+        ),
       )
   },
 })
