@@ -26,6 +26,18 @@ const touch = (age: number, fps = 60) => Gesture.touch({ time: at(age, fps), ...
 const height = (age: number) => touch(age).target.clearance - sheet.clearance
 
 describe("a touch", () => {
+  it("releases a short tap from the depth reached when the finger lets go", () => {
+    const pressure = (age: number) =>
+      Gesture.touch({ time: at(age), clearance: 0.08, hover: 0.1, holds: [{ on: key, down: s(1), up: s(1.01) }] })
+        .pressures[0] ?? 0
+    const peak = pressure(1.01)
+    expect(peak).toBeGreaterThan(0)
+    expect(peak).toBeLessThan(1)
+    expect(pressure(1.02)).toBeLessThan(peak)
+    expect(pressure(1.045)).toBeCloseTo(peak / 2, 10)
+    expect(pressure(1.08)).toBeCloseTo(0, 10)
+  })
+
   it("lands before the key gives, stays on it while it comes back, and lifts after", () => {
     expect(touch(0.5)).toEqual({
       target: { point: [0, 0, 0], normal: [0, 1, 0], clearance: 0.18 },

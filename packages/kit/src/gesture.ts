@@ -195,7 +195,11 @@ export const touch = (options: TouchOptions): Touch => {
   const timed = marks.map(({ down, up }, index) => {
     const next = marks[index + 1]
     const release = next === undefined ? back : Math.min(back, (up - next.down) / 2)
-    return { down, leaving: up - release, pressure: through(down, travel) * (1 - through(up, release)) }
+    return {
+      down,
+      leaving: up - release,
+      pressure: through(down - Math.max(0, up), travel) * (1 - through(up, release)),
+    }
   })
   const pressures = timed.map(({ pressure }) => pressure)
   const surface = ({ on }: Hold, index: number) => (typeof on === "function" ? on(pressures[index] ?? 0) : on)
