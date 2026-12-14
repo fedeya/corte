@@ -179,6 +179,20 @@ const resourcesIn = (shot: Shot) => {
   return { shapes, mirrors }
 }
 
+// A stage must hold a whole frame, including every shutter sample. Only the
+// shapes left over from other frames can be reclaimed by opening a new one.
+const needsRotation = (staged: ReadonlyMap<string, { readonly mesh: Mesh }>, required: ReadonlyMap<string, Shape>) => {
+  let count = 0
+  let bytes = 0
+  for (const [key, { mesh }] of staged) {
+    if (required.has(key)) continue
+    count++
+    bytes += (mesh.positions.length / 3) * 24 * 4 + mesh.triangles.byteLength
+    if (count >= 256 || bytes >= 64 * 1024 * 1024) return true
+  }
+  return false
+}
+
 const toJson = Schema.decodeUnknownSync(Schema.Json)
 
 /** The codecs whose pictures hold light brighter than white, as it was: a panorama's, not a texture's. */
@@ -478,7 +492,6 @@ export const source = <
       // A stage owns immutable GPU buffers. Rotate it when a succession of
       // different shapes fills the cache. Frames already in flight retain
       // their own stage, including every sample of a shutter exposure.
-      let bytes = 0
       const templates = new WeakMap<object, ReturnType<typeof resourcesIn>>()
       const ready = Effect.fnUntraced(function* (world: Shot, live: boolean) {
         const base = frames.get(world)?.base
@@ -513,19 +526,17 @@ export const source = <
               usesInputs ||= live
               return previous
             }
-            if (!draw || dirty || bytes >= 64 * 1024 * 1024 || draw.shapes.size >= 256) {
+            if (!draw || dirty || needsRotation(draw.shapes, required)) {
               draw = yield* open
               dirty = false
               addsTextures = false
               usesInputs = false
-              bytes = 0
             }
             usesInputs ||= live
             for (const [key, shape] of required) {
               if (draw.shapes.has(key)) continue
               const mesh = previous?.shapes.get(key)?.mesh ?? (yield* construct(shape))
               yield* draw.upload(key, mesh, shape)
-              bytes += (mesh.positions.length / 3) * 24 * 4 + mesh.triangles.byteLength
             }
             return draw
           }),

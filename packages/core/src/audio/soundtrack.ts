@@ -1,3 +1,5 @@
+import * as Origins from "./origins.ts"
+import type { Path, Playback, Signal, Span } from "./origins.ts"
 import * as PlaybackId from "../film/playback-id.ts"
 import { add, type AddSamples, sampleRate } from "@corte/audio/Signal"
 import * as Duration from "effect/Duration"
@@ -103,15 +105,14 @@ export interface Clip {
   readonly group?: Bus | undefined
   /** Shared by all pieces and stems of the same placement in the cut. */
   readonly source?: Playback | undefined
+  /** The source intervals in film samples, before this clip's own filters. */
+  readonly signal?: Signal | undefined
   readonly separate?: Separate<Channels> | undefined
 }
 
-type Path = PlaybackId.Path<typeof PlaybackId.Line.Type | typeof PlaybackId.Sound.Type>
 type Pair<T> = { readonly own: T; readonly rest: T }
 type Shared = { readonly stage: string }
 export type Separate<T> = (path: Path, span: Span) => Pair<T> | Shared
-
-type Playback = PlaybackId.Id & { readonly name: string; readonly startFrame: number }
 
 /** Part of a film: `video.durationInFrames` of its `totalFrames`, from `startFrame`. */
 export interface Window {
@@ -193,6 +194,7 @@ const wetOf = (
   channels: Channels,
   insert: Insert,
   at: number,
+  signal: Signal,
   convolve?: Convolve,
   detect?: Detector,
 ): Wet | undefined => {
@@ -209,42 +211,64 @@ const wetOf = (
   if (only !== undefined) {
     return detect === undefined
       ? undefined
-      : { insert, at: first, channels: [], gain: detect(only, first, last - first) }
+      : { insert, at: first, channels: [], signal: [], gain: detect(only, first, last - first) }
   }
   const taken = channels.map((samples) => {
     const part = new Float32Array(last - first)
     for (let index = first; index < last; index++) part[index - first] = (samples[index - at] ?? 0) * share(index)
     return part
   })
-  return {
-    insert,
-    at: first,
-    channels: insert.filters.reduce<Channels>((sound, filter) => {
+  const output = insert.filters.reduce<SignalBlock>(
+    (sound, filter) => {
       if (filter._tag !== "Sidechain") return through(sound, filter, first, insert.start, convolve)
       if (detect === undefined) return sound
-      const gain = detect(filter, first, longest(sound))
-      return sound.map((channel) => channel.map((sample, i) => sample * (gain[i] ?? 1)))
-    }, taken),
-  }
+      // The detector controls gain. Its audio never enters the return.
+      const gain = detect(filter, first, longest(sound.channels))
+      return {
+        signal: sound.signal,
+        channels: sound.channels.map((channel) => channel.map((sample, i) => sample * (gain[i] ?? 1))),
+      }
+    },
+    { channels: taken, signal: Origins.between(signal, from, to) },
+  )
+  return { insert, at: first, ...output }
 }
 
 // The same fader for the whole bus and for a contribution to it.
 const busFader = (channels: Channels, { gain, pan }: Strip, at: number) =>
   pannedAt(gain === undefined ? channels : turned(channels, gain, at), pan, at)
 
-// A clip, its first sample sample `at` of the film, through its own way into the mix: its filters,
-// its gain and its pan.
+const fadeBusEdge = (channels: Channels, from: number, declick: ((sample: number) => number) | undefined): Channels =>
+  declick === undefined
+    ? channels
+    : channels.map((channel) => {
+        const out = channel.slice()
+        for (let i = 0; i < out.length; i++) out[i] = (out[i] ?? 0) * declick(from + i)
+        return out
+      })
+
+// Channels can include leading silence or space reserved for an effect.
+// Track the intervals occupied by the inputs independently of that storage.
+interface SignalBlock {
+  readonly channels: Channels
+  readonly signal: Signal
+}
+
+// A clip through its own filters, gain and pan.
 const stage = (
-  channels: Channels,
+  input: SignalBlock,
   { origin, filters, gain, pan }: Pick<Clip, "origin" | "filters" | "gain" | "pan">,
   at: number,
   convolve?: Convolve,
-): Channels => {
+): SignalBlock => {
   const from = origin ?? at / sampleRate
-  const filtered = filters.reduce((sound, filter) => through(sound, filter, at, from, convolve), channels)
+  const { channels: filtered, signal } = filters.reduce(
+    (sound, filter) => through(sound, filter, at, from, convolve),
+    input,
+  )
   const louder =
     typeof gain === "number" ? (gain === 1 ? filtered : turned(filtered, () => gain, at)) : turned(filtered, gain, at)
-  return pannedAt(louder, pan, at)
+  return { channels: pannedAt(louder, pan, at), signal }
 }
 
 // The ceiling the mix is held under, -1.5 dB, with room left for an encoder; its look-ahead and
@@ -261,67 +285,111 @@ const knobAt = (level: Resolved, knob: Knob, at: number, origin: number): Param 
 
 // A clip through one of its filters, at the mix's rate, its first sample sample `at` of the film and
 // its knobs' points counted from `origin`, a second of the film.
-const through = (channels: Channels, filter: Filter, at: number, origin: number, convolve?: Convolve): Channels => {
+const through = (
+  { channels, signal }: SignalBlock,
+  filter: Filter,
+  at: number,
+  origin: number,
+  convolve?: Convolve,
+): SignalBlock => {
+  // The entire input determines the return, even for a selection that hears
+  // only part of it. Record its support where the filter actually runs.
+  const origins = [...Origins.inputs(signal)]
+  const spans = joined(signal)
+  const output = (samples: Channels, intervals: ReadonlyArray<Span>): SignalBlock => ({
+    channels: samples,
+    signal: origins.length === 0 ? [] : intervals.map((span) => ({ ...span, origins })),
+  })
+  const same = (samples: Channels) => output(samples, spans)
+  const ringing = (samples: Channels) => {
+    const tail = longest(samples) - longest(channels)
+    return output(samples, joined(spans.map((span) => ({ start: span.start, end: span.end + tail }))))
+  }
+  // Recursive filters can retain state across gaps. The stretcher also reads ahead.
+  const held = (samples: Channels, start = spans[0]?.start ?? at) =>
+    output(samples, [{ start, end: at + longest(samples) }])
+
   const knob = (level: Resolved, which: Knob) => knobAt(level, which, at, origin)
   return Filter.match(filter, {
-    Highpass: ({ frequency }) => highpass(channels, sampleRate, knob(frequency, knobs.Highpass.frequency)),
-    Lowpass: ({ frequency }) => lowpass(channels, sampleRate, knob(frequency, knobs.Lowpass.frequency)),
+    Highpass: ({ frequency }) => held(highpass(channels, sampleRate, knob(frequency, knobs.Highpass.frequency))),
+    Lowpass: ({ frequency }) => held(lowpass(channels, sampleRate, knob(frequency, knobs.Lowpass.frequency))),
     Eq: ({ frequency, gain, width: octaves }) =>
-      equalizer(channels, sampleRate, {
-        frequency: knob(frequency, knobs.Eq.frequency),
-        gain: knob(gain, knobs.Eq.gain),
-        octaves: knob(octaves, knobs.Eq.width),
-      }),
+      held(
+        equalizer(channels, sampleRate, {
+          frequency: knob(frequency, knobs.Eq.frequency),
+          gain: knob(gain, knobs.Eq.gain),
+          octaves: knob(octaves, knobs.Eq.width),
+        }),
+      ),
     LowShelf: ({ frequency, gain }) =>
-      shelf(channels, sampleRate, {
-        frequency: knob(frequency, knobs.LowShelf.frequency),
-        gain: knob(gain, knobs.LowShelf.gain),
-        high: false,
-      }),
+      held(
+        shelf(channels, sampleRate, {
+          frequency: knob(frequency, knobs.LowShelf.frequency),
+          gain: knob(gain, knobs.LowShelf.gain),
+          high: false,
+        }),
+      ),
     HighShelf: ({ frequency, gain }) =>
-      shelf(channels, sampleRate, {
-        frequency: knob(frequency, knobs.HighShelf.frequency),
-        gain: knob(gain, knobs.HighShelf.gain),
-        high: true,
-      }),
+      held(
+        shelf(channels, sampleRate, {
+          frequency: knob(frequency, knobs.HighShelf.frequency),
+          gain: knob(gain, knobs.HighShelf.gain),
+          high: true,
+        }),
+      ),
     Crush: ({ bits, sampleRate: rate }) =>
-      Inserts.crush(channels, knob(bits, knobs.Crush.bits), knob(rate, knobs.Crush.sampleRate)),
-    Compress: ({ amount }) => Inserts.compress(channels, knob(amount, knobs.Compress.amount)),
-    // A gate opens and closes on the clip's own level, not after any gain.
+      held(Inserts.crush(channels, knob(bits, knobs.Crush.bits), knob(rate, knobs.Crush.sampleRate))),
+    Compress: ({ amount }) => same(Inserts.compress(channels, knob(amount, knobs.Compress.amount))),
     Gate: ({ threshold, release }) =>
-      gate(channels, sampleRate, {
-        threshold: knob(threshold, knobs.Gate.threshold),
-        release: Duration.toSeconds(release),
-      }),
-    Limit: ({ ceiling }) => Inserts.limit(channels, knob(ceiling, knobs.Limit.ceiling)),
-    Loudness: ({ lufs }) => loudness(channels, lufs),
+      same(
+        gate(channels, sampleRate, {
+          threshold: knob(threshold, knobs.Gate.threshold),
+          release: Duration.toSeconds(release),
+        }),
+      ),
+    Limit: ({ ceiling }) => same(Inserts.limit(channels, knob(ceiling, knobs.Limit.ceiling))),
+    Loudness: ({ lufs }) => same(loudness(channels, lufs)),
     Chorus: ({ depth, frequency, wet }) =>
-      chorus(channels, sampleRate, {
-        depth: knob(depth, knobs.Chorus.depth),
-        frequency: knob(frequency, knobs.Chorus.frequency),
-        wet: knob(wet, knobs.Chorus.wet),
-      }),
+      ringing(
+        chorus(channels, sampleRate, {
+          depth: knob(depth, knobs.Chorus.depth),
+          frequency: knob(frequency, knobs.Chorus.frequency),
+          wet: knob(wet, knobs.Chorus.wet),
+        }),
+      ),
     Phaser: ({ depth, frequency }) =>
-      phaser(channels, sampleRate, {
-        depth: knob(depth, knobs.Phaser.depth),
-        frequency: knob(frequency, knobs.Phaser.frequency),
-      }),
-    Width: ({ amount }) => width(channels, knob(amount, knobs.Width.amount)),
+      held(
+        phaser(channels, sampleRate, {
+          depth: knob(depth, knobs.Phaser.depth),
+          frequency: knob(frequency, knobs.Phaser.frequency),
+        }),
+      ),
+    Width: ({ amount }) => same(width(channels, knob(amount, knobs.Width.amount))),
     Reverb: ({ tail, wet }) =>
-      Inserts.reverb(channels, Duration.toSeconds(tail), knob(wet, knobs.Reverb.wet), convolve),
-    Pitch: ({ semitones }) => pitch(channels, knob(semitones, knobs.Pitch.semitones), sampleRate),
+      ringing(Inserts.reverb(channels, Duration.toSeconds(tail), knob(wet, knobs.Reverb.wet), convolve)),
+    Pitch: ({ semitones }) => held(pitch(channels, knob(semitones, knobs.Pitch.semitones), sampleRate), at),
     Tremolo: ({ frequency, depth }) =>
-      tremolo(channels, sampleRate, {
-        frequency: knob(frequency, knobs.Tremolo.frequency),
-        depth: knob(depth, knobs.Tremolo.depth),
-      }),
-    Drive: ({ amount }) => Inserts.drive(channels, knob(amount, knobs.Drive.amount)),
-    Echo: ({ delay, decay, spread }) =>
-      Inserts.echo(channels, {
-        delay: Duration.toSeconds(delay),
-        decay: knob(decay, knobs.Echo.decay),
-        spread: knob(spread, knobs.Echo.spread),
-      }),
+      same(
+        tremolo(channels, sampleRate, {
+          frequency: knob(frequency, knobs.Tremolo.frequency),
+          depth: knob(depth, knobs.Tremolo.depth),
+        }),
+      ),
+    Drive: ({ amount }) => same(Inserts.drive(channels, knob(amount, knobs.Drive.amount))),
+    Echo: ({ delay, decay, spread }) => {
+      const offsets = Inserts.echoOffsets(Duration.toSeconds(delay))
+      const copies = offsets.flatMap((offset) =>
+        spans.map((span) => ({ start: span.start + offset, end: span.end + offset })),
+      )
+      return output(
+        Inserts.echo(channels, {
+          delay: Duration.toSeconds(delay),
+          decay: knob(decay, knobs.Echo.decay),
+          spread: knob(spread, knobs.Echo.spread),
+        }),
+        joined(copies),
+      )
+    },
   })
 }
 
@@ -384,7 +452,7 @@ export interface Mixing {
 type Contributor = Playback | { readonly _tag: "Bus" | "Insert"; readonly name: string }
 
 /** A clip or a bus from sample `at` of the film, turned by `gain` as it's summed. */
-interface Placed {
+interface Placed extends SignalBlock {
   readonly separate?: Separate<Channels> | undefined
   readonly source:
     | Contributor
@@ -393,9 +461,9 @@ interface Placed {
         readonly inputs: ReadonlyArray<Placed>
         readonly bus: Bus
         readonly wets: ReadonlyArray<Wet>
+        readonly declick?: ((sample: number) => number) | undefined
       }
   readonly at: number
-  readonly channels: Channels
   readonly gain: number
 }
 
@@ -417,12 +485,18 @@ const onBus = (sounds: ReadonlyArray<Going>, bus: Bus, convolve?: Convolve, dete
   const at = own ? Math.min(first, 0) : first
   const end = sounds.reduce((last, sound) => Math.max(last, sound.at + longest(sound.channels)), at)
   const sum = summedOn(sounds, at, end - at)
-  let filtered = (bus.strip.filters ?? []).reduce((sound, filter) => through(sound, filter, at, 0, convolve), sum)
+  const initial = (bus.strip.filters ?? []).reduce<SignalBlock>(
+    (sound, filter) => through(sound, filter, at, 0, convolve),
+    { channels: sum, signal: sounds.flatMap((sound) => sound.signal) },
+  )
+  let filtered = initial.channels
+  const signal = [...initial.signal]
   const wets: Array<Wet> = []
   for (const insert of bus.strip.inserts) {
-    const wet = wetOf(filtered, insert, at, convolve, detect)
+    const wet = wetOf(filtered, insert, at, signal, convolve, detect)
     if (wet === undefined) continue
     wets.push(wet)
+    for (const interval of wet.signal) signal.push(interval)
     // The bus owns its sum. Only a tail past the end needs a longer buffer.
     const endOfWet = wet.at - at + longest(wet.channels)
     if (wet.gain === undefined && endOfWet > longest(filtered)) {
@@ -435,29 +509,33 @@ const onBus = (sounds: ReadonlyArray<Going>, bus: Bus, convolve?: Convolve, dete
     insertInto(filtered, at, longest(filtered), wet)
   }
   const channels = busFader(filtered, bus.strip, at)
-  const single = sounds.length === 1 ? sounds[0]?.source : undefined
-  // Keep membership even when a filter makes individual attribution impossible.
-  const source: Placed["source"] =
-    single !== undefined && single._tag !== "Sum" ? single : { _tag: "Sum", inputs: sounds, bus, wets }
   const stop = bus.stop
   const cutAt = stop === undefined ? undefined : Math.max(0, stop - at)
-  const declick =
+  const edge =
     cutAt !== undefined && cutAt > 0 && cutAt < longest(channels)
       ? cutEdgeGain(sampleRate, cutAt, false, true)
       : undefined
+  const declick = edge === undefined ? undefined : (sample: number) => edge(sample - at)
+  const single = sounds.length === 1 ? sounds[0]?.source : undefined
+  // Keep membership even when a filter makes individual attribution impossible.
+  const source: Placed["source"] =
+    single !== undefined && single._tag !== "Sum"
+      ? single
+      : { _tag: "Sum", inputs: sounds, bus, wets, ...(declick === undefined ? {} : { declick }) }
   return {
     source,
     at,
+    signal: stop === undefined ? signal : Origins.between(signal, at, stop),
     channels:
       cutAt === undefined
         ? channels
-        : declick === undefined
+        : edge === undefined
           ? channels.map((channel) => channel.subarray(0, cutAt))
           : channels.map((channel) => {
               const sliced = channel.slice(0, Math.min(cutAt, channel.length))
               const rampStart = Math.max(0, cutAt - Math.round(cutEdgeSeconds * sampleRate))
               for (let i = rampStart; i < sliced.length; i++) {
-                sliced[i] = (sliced[i] ?? 0) * declick(i)
+                sliced[i] = (sliced[i] ?? 0) * edge(i)
               }
               return sliced
             }),
@@ -569,11 +647,10 @@ const sharedOut = (
 }
 
 /** What an insert on a role or the master gives back: its filters' sound from sample `at` of the film. */
-interface Wet {
+interface Wet extends SignalBlock {
   readonly gain?: Float32Array
   readonly insert: Insert
   readonly at: number
-  readonly channels: Channels
 }
 
 const insertInto = (sum: Channels, start: number, count: number, wet: Wet) => {
@@ -621,23 +698,31 @@ const throughStrip = (
  */
 const wetsOf = (
   strip: Strip | undefined,
+  inputs: ReadonlyArray<{ readonly signal: Signal }>,
   summed: (start: number, count: number) => Channels,
   convolve?: Convolve,
   detect?: Detector,
 ): ReadonlyArray<Wet> => {
+  if (!strip?.inserts.length) return []
+  const signal = inputs.flatMap((input) => input.signal)
   const wets: Array<Wet> = []
-  for (const insert of strip?.inserts ?? []) {
+  for (const insert of strip.inserts) {
     const { from, to } = windowOf(insert)
     if (to <= from) continue
     const only = gainOnly(insert)
     if (only !== undefined) {
-      if (detect !== undefined) wets.push({ insert, at: from, gain: detect(only, from, to - from), channels: [] })
+      if (detect !== undefined) {
+        wets.push({ insert, at: from, gain: detect(only, from, to - from), channels: [], signal: [] })
+      }
       continue
     }
     const sum = summed(from, to - from)
     throughStrip(sum, from, to - from, { inserts: [] }, wets)
-    const wet = wetOf(sum, insert, from, convolve, detect)
-    if (wet !== undefined) wets.push({ ...wet, channels: stereo(wet.channels) })
+    const wet = wetOf(sum, insert, from, signal, convolve, detect)
+    if (wet !== undefined) {
+      wets.push({ ...wet, channels: stereo(wet.channels) })
+      for (const interval of wet.signal) signal.push(interval)
+    }
   }
   return wets
 }
@@ -666,21 +751,30 @@ const stagedClips = (clips: ReadonlyArray<Clip>, samplesAt: (frame: number) => n
     if (clip.source?._tag === "Nest" && clip.filters.length > 0) continue
     const at = samplesAt(clip.startFrame)
     const steady = typeof clip.gain === "number" ? clip.gain : 1
-    const render = (channels: Channels) => {
+    const source = clip.source ?? { ...PlaybackId.Sound.make({ index }), name: clip.name, startFrame: clip.startFrame }
+    const render = (channels: Channels, input?: Signal) => {
       const atRate = clip.sampleRate === sampleRate ? channels : resample(channels, clip.sampleRate, sampleRate)
-      return stage(sourceOf(atRate), { ...clip, gain: steady === 1 ? clip.gain : 1 }, at, convolve)
+      const signal = input ?? Origins.placed(source, at, at + longest(atRate))
+      return stage(
+        { channels: sourceOf(atRate), signal },
+        { ...clip, gain: steady === 1 ? clip.gain : 1 },
+        at,
+        convolve,
+      )
     }
     const separate = clip.separate
     sounds.push({
-      source: clip.source ?? { ...PlaybackId.Sound.make({ index }), name: clip.name, startFrame: clip.startFrame },
+      source,
       at,
-      channels: render(clip.channels),
+      ...render(clip.channels, clip.signal),
       separate:
         separate === undefined
           ? undefined
           : (path, span) => {
               const pair = separate(path, span)
-              return "stage" in pair ? pair : { own: render(pair.own), rest: render(pair.rest) }
+              return "stage" in pair
+                ? pair
+                : { own: render(pair.own, []).channels, rest: render(pair.rest, []).channels }
             },
       gain: steady,
       role: clip.role,
@@ -721,17 +815,28 @@ const filteredTogether = (
   })
   const sum = summedTogether(parts)
   const origin = first.clip.origin ?? at / sampleRate
-  const wet = stereo(first.clip.filters.reduce((sound, filter) => through(sound, filter, at, origin, convolve), sum))
+  const processed = first.clip.filters.reduce<SignalBlock>(
+    (sound, filter) => through(sound, filter, at, origin, convolve),
+    {
+      channels: sum,
+      signal: placed.flatMap(
+        (part) => part.clip.signal ?? Origins.placed(source, part.at, part.at + longest(part.channels)),
+      ),
+    },
+  )
+  const wet = stereo(processed.channels)
   return sharedOut(parts, sum, wet, 0, () => 1).flatMap((channels, index) => {
     const clip = placed[index]?.clip
     if (clip === undefined) return []
     const steady = typeof clip.gain === "number" ? clip.gain : 1
-    const own = stage(channels, { filters: [], gain: steady === 1 ? clip.gain : 1, pan: clip.pan }, at)
+    const own = stage(
+      { channels, signal: processed.signal },
+      { filters: [], gain: steady === 1 ? clip.gain : 1, pan: clip.pan },
+      at,
+    )
     const separate =
       clips.length === 1 && clip.separate === undefined ? undefined : () => ({ stage: `nest ${source.name}` })
-    return [
-      { source, at, channels: own, gain: steady, separate, role: clip.role, voice: clip.voice, group: clip.group },
-    ]
+    return [{ source, at, ...own, gain: steady, separate, role: clip.role, voice: clip.voice, group: clip.group }]
   })
 }
 
@@ -783,7 +888,7 @@ const detectors = (staged: () => ReadonlyArray<Going>, strips: Strips, convolve?
     const inputs = staged().filter(feeds(key))
     const placed = throughBuses(inputs, convolve, undefined, voice)
     const sum = (at: number, count: number) => summedOn(placed, at, count)
-    const wets = wetsOf(strip, sum, convolve)
+    const wets = wetsOf(strip, placed, sum, convolve)
     const read = (at: number, count: number) => {
       const channels = sum(at, count)
       throughStrip(channels, at, count, strip, wets)
@@ -855,7 +960,7 @@ export const summed = (options: {
   const { byRole, detect } = prepareMix(options.clips, samplesAt, strips, undefined, options.keys)
   for (const [role, placed] of byRole) {
     if (placed.length === 0) continue
-    const wets = wetsOf(strips[role], (start, count) => summedOn(placed, start, count), undefined, detect)
+    const wets = wetsOf(strips[role], placed, (start, count) => summedOn(placed, start, count), undefined, detect)
     for (let start = 0; start < totalSamples; start += block) {
       const count = Math.min(block, totalSamples - start)
       const part = summedOn(placed, start, count)
@@ -867,10 +972,7 @@ export const summed = (options: {
 }
 
 /** Samples of the mix from `start` to `end`, counted from the start of what's mixed. */
-export interface Span {
-  readonly start: number
-  readonly end: number
-}
+export type { Span } from "./origins.ts"
 
 /** Spans in order, those that overlap or touch joined into one, none empty. */
 export const joined = (spans: Iterable<Span>): ReadonlyArray<Span> => {
@@ -1103,6 +1205,7 @@ const dependencies = (
 
 /** Part of a stem: its samples from sample `at` of the nest's mix. */
 export interface Piece {
+  readonly signal?: Signal | undefined
   readonly at: number
   readonly channels: Channels
 }
@@ -1143,6 +1246,7 @@ export const stems = (options: {
     const { needed } = throughInserts(beforeMaster, strip?.inserts ?? [], false)
     const wets = wetsOf(
       strip === undefined ? undefined : { ...strip, inserts: needed },
+      placed,
       (start, count) => summedOn(placed, start, count),
       options.convolve,
       detect,
@@ -1156,19 +1260,35 @@ export const stems = (options: {
     byRole.push([role, pieces])
   }
   const masterWets: Array<Wet> = []
+  const signal = [...layers.values()].flatMap(({ placed, wets }) =>
+    [...placed, ...wets].flatMap((input) => input.signal),
+  )
   for (const insert of master.needed) {
-    const wet = sharedThrough(byRole, beforeMaster, insert, detect, options.convolve)
-    if (wet !== undefined) masterWets.push(wet)
+    const wet = sharedThrough(byRole, beforeMaster, insert, signal, detect, options.convolve)
+    if (wet !== undefined) {
+      masterWets.push(wet)
+      for (const interval of wet.signal) signal.push(interval)
+    }
   }
   return byRole.map(([role, pieces]) => {
     for (const { at, channels } of pieces) throughStrip(channels, at, longest(channels), strips.master, [])
-    const stem = cut(pieces, heard)
     const layer = layers.get(role)
+    const inputs = layer === undefined ? [] : [...layer.placed, ...layer.wets].flatMap((part) => part.signal)
+    const origins = Origins.inputs(inputs)
+    // Master returns are distributed across the stems that fed them.
+    const returns = masterWets.filter(
+      (wet) => wet.gain || wet.signal.some((part) => part.origins.some((origin) => origins.has(origin))),
+    )
+    const output = [...inputs, ...returns.flatMap((wet) => wet.signal)]
+    const stem = cut(pieces, heard).map((piece) => ({
+      ...piece,
+      signal: Origins.between(output, piece.at, piece.at + longest(piece.channels)),
+    }))
     // Only listen keeps the route back through a nest. Most stems are already one playback.
     if (
       options.traces &&
       layer &&
-      ((byRole.length > 1 && masterWets.some((wet) => !wet.gain)) ||
+      ((byRole.length > 1 && returns.some((wet) => !wet.gain)) ||
         layer.placed.length > 1 ||
         layer.placed[0]?.source._tag === "Sum" ||
         layer.placed[0]?.separate)
@@ -1180,18 +1300,16 @@ export const stems = (options: {
           const count = end - start
           const split = splitLayer(layer, path, start, count, role)
           if ("stage" in split) return split
-          // A nested master shares its processed sum back across roles by loudness.
-          if (byRole.length > 1 && masterWets.some((wet) => hits(wet, start, count))) return { stage: "nest master" }
-          const returns = splitReturns(masterWets, [split.own], [split.rest], start, count, "nest master")
-          if ("stage" in returns) return returns
+          const masterSplit = splitReturns(returns, path, start, count, "nest master")
+          if ("stage" in masterSplit) return masterSplit
           const render = (side: Layer, wets: ReadonlyArray<Wet>) => {
             const channels = summedOn(side.placed, start, count)
             throughStrip(channels, start, count, strips[role], side.wets)
             throughStrip(channels, start, count, strips.master, wets)
             return { at: start, channels }
           }
-          own.push(render(split.own, returns.own))
-          rest.push(render(split.rest, returns.rest))
+          own.push(render(split.own, masterSplit.own))
+          rest.push(render(split.rest, masterSplit.rest))
         }
         return { own, rest }
       })
@@ -1207,6 +1325,7 @@ const sharedThrough = (
   byRole: ReadonlyArray<readonly [Role, ReadonlyArray<Piece>]>,
   spans: ReadonlyArray<Span>,
   insert: Insert,
+  signal: Signal,
   detect: Detector,
   convolve?: Convolve,
 ) => {
@@ -1219,7 +1338,7 @@ const sharedThrough = (
     return (piece?.channels ?? []).map((samples) => samples.subarray(from - span.start))
   })
   const sum = summedTogether(parts)
-  const wet = wetOf(sum, insert, from, convolve, detect)
+  const wet = wetOf(sum, insert, from, signal, convolve, detect)
   if (wet === undefined) return
   if (wet.gain !== undefined) {
     for (const part of parts) insertInto(part, from, longest(part), wet)
@@ -1308,6 +1427,29 @@ const masterBlock = (
 // signal once, including tails and the effect of any later inserts.
 const dry = (wets: ReadonlyArray<Wet>) => wets.map((wet) => ({ ...wet, channels: [] }))
 
+// At the limiter's taps, add each return to its playback's signed contribution.
+// Keep the strip's crossfades and gain envelopes in order on every pass.
+const returnsAt = (
+  wets: ReadonlyArray<Wet>,
+  start: number,
+  count: number,
+  shared: Contributor,
+  each: (source: Contributor, returns: ReadonlyArray<Wet>) => void,
+) => {
+  const sources = new Map<Wet, Contributor>()
+  for (const wet of wets) {
+    if (wet.signal.some((part) => part.start < start + count && part.end > start)) {
+      sources.set(wet, Origins.sole(wet.signal) ?? shared)
+    }
+  }
+  for (const source of new Set(sources.values())) {
+    each(
+      source,
+      wets.map((wet) => (sources.get(wet) === source ? wet : { ...wet, channels: [] })),
+    )
+  }
+}
+
 const contributions = (
   placed: ReadonlyArray<Placed>,
   start: number,
@@ -1323,83 +1465,69 @@ const contributions = (
       each(source, part)
       continue
     }
-    const { bus, inputs, wets } = source
+    const { bus, inputs, wets, declick } = source
     if (bus.strip.filters?.length) {
-      each({ _tag: "Bus", name: bus.name }, part)
+      each(Origins.sole(part.signal) ?? { _tag: "Bus", name: bus.name }, part)
       continue
     }
     const direct = dry(wets)
     const send = (target: Contributor, sum: Channels, inserts: ReadonlyArray<Wet>) => {
       for (const wet of inserts) insertInto(sum, from, to - from, wet)
-      each(target, { source: target, channels: busFader(sum, bus.strip, from), at: from, gain: 1 })
+      each(target, {
+        source: target,
+        signal: part.signal,
+        channels: fadeBusEdge(busFader(sum, bus.strip, from), from, declick),
+        at: from,
+        gain: 1,
+      })
     }
     contributions(inputs, from, to - from, (target, input) => {
       send(target, summedOn([input], from, to - from), direct)
     })
-    if (wets.length > 0) send({ _tag: "Bus", name: bus.name }, stereoBlock(to - from), wets)
+    returnsAt(wets, from, to - from, { _tag: "Bus", name: bus.name }, (target, returns) =>
+      send(target, stereoBlock(to - from), returns),
+    )
   }
 }
 
-// Partition the actual inputs to a strip. Keep the other inputs together, even those
-// cancelling one another. Subtracting from the rounded mix loses very quiet backgrounds.
-const includesPlayback = ({ source }: Placed, id: PlaybackId.Id): boolean =>
-  source._tag === "Sum"
-    ? source.inputs.some((part) => includesPlayback(part, id))
-    : "index" in source && source._tag === id._tag && source.index === id.index
-
-const hits = (wet: Wet, start: number, count: number) =>
-  wet.channels.length > 0 && wet.at < start + count && wet.at + longest(wet.channels) > start
-
-// A gain envelope acts on both sides. An audio return belongs to the side that fed
-// the insert, including earlier returns. Only a return fed by both is inseparable.
+// Partition returns using the dependencies recorded when the effect ran, before
+// any selection or separation of its PCM. Muting a return keeps its dry crossfade.
 const splitReturns = (
   wets: ReadonlyArray<Wet>,
-  own: ReadonlyArray<Layer>,
-  rest: ReadonlyArray<Layer>,
+  path: Path,
   start: number,
   count: number,
   name: string,
 ): Pair<ReadonlyArray<Wet>> | Shared => {
-  if (wets.length === 0) return { own: wets, rest: wets }
-  const left: Array<Wet> = []
-  const right: Array<Wet> = []
+  const own: Array<Wet> = []
+  const rest: Array<Wet> = []
   for (const wet of wets) {
-    if (wet.gain !== undefined) {
-      left.push(wet)
-      right.push(wet)
-      continue
+    const side = Origins.side(wet.signal, path)
+    if (side === "shared" && wet.signal.some((part) => part.start < start + count && part.end > start)) {
+      return { stage: name }
     }
-    const { from, to } = windowOf(wet.insert)
-    const input = (layers: ReadonlyArray<Layer>, earlier: ReadonlyArray<Wet>) =>
-      earlier.some((other) => hits(other, from, to - from)) ||
-      layers.some(
-        (layer) =>
-          layer.placed.some(({ at, channels }) => at < to && at + longest(channels) > from) ||
-          layer.wets.some((other) => hits(other, from, to - from)),
-      )
-    const takesOwn = input(own, left)
-    const takesRest = input(rest, right)
-    if (takesOwn && takesRest && hits(wet, start, count)) return { stage: name }
-    // Keep a shared return on both sides outside this window. A later insert can still take it in.
     const muted = { ...wet, channels: [] }
-    left.push(takesOwn ? wet : muted)
-    right.push(takesRest ? wet : muted)
+    own.push(side === "own" ? wet : muted)
+    rest.push(side === "rest" ? wet : muted)
   }
-  return { own: left, rest: right }
+  return { own, rest }
 }
 
 const splitLayer = (layer: Layer, path: Path, start: number, count: number, name: string): Pair<Layer> | Shared => {
   const own: Array<Placed> = []
   const rest: Array<Placed> = []
-  const id = path.through[0] ?? path
+  // Reuse a whole signal whenever possible. Only a sum with inputs on
+  // both sides needs its samples separated for the requested window.
   for (const part of layer.placed) {
-    if (!includesPlayback(part, id)) {
-      rest.push(part)
+    const side = Origins.side(part.signal, path)
+    if (side !== "shared") {
+      if (side === "own") own.push(part)
+      else rest.push(part)
       continue
     }
     const { source, separate } = part
     if (source._tag === "Sum") {
-      const { inputs, bus, wets } = source
+      const { inputs, bus, wets, declick } = source
       if (bus.strip.filters?.length) return { stage: bus.name }
       const from = Math.max(start, part.at)
       const to = Math.min(start + count, part.at + longest(part.channels))
@@ -1409,7 +1537,7 @@ const splitLayer = (layer: Layer, path: Path, start: number, count: number, name
       const send = (side: Layer) => {
         const sum = summedOn(side.placed, from, to - from)
         for (const wet of side.wets) insertInto(sum, from, to - from, wet)
-        return { ...part, channels: busFader(sum, bus.strip, from), at: from }
+        return { ...part, channels: fadeBusEdge(busFader(sum, bus.strip, from), from, declick), at: from }
       }
       own.push(send(split.own))
       rest.push(send(split.rest))
@@ -1419,17 +1547,11 @@ const splitLayer = (layer: Layer, path: Path, start: number, count: number, name
       own.push({ ...part, channels: pair.own })
       rest.push({ ...part, channels: pair.rest })
     } else {
-      own.push(part)
+      // Cached stems without a route back into the mix cannot be separated.
+      return { stage: source.name }
     }
   }
-  const returns = splitReturns(
-    layer.wets,
-    [{ placed: own, wets: [] }],
-    [{ placed: rest, wets: [] }],
-    start,
-    count,
-    name,
-  )
+  const returns = splitReturns(layer.wets, path, start, count, name)
   if ("stage" in returns) return returns
   return { own: { placed: own, wets: returns.own }, rest: { placed: rest, wets: returns.rest } }
 }
@@ -1457,7 +1579,7 @@ const balanceOf = (
   const own = new Map([[role, split.own]])
   const rest = new Map(layers).set(role, split.rest)
   const alone = [...rest.values()].every(({ placed }) => placed.length === 0)
-  const returns = splitReturns(masterWets, [split.own], [...rest.values()], start, count, "master")
+  const returns = splitReturns(masterWets, path, start, count, "master")
   if ("stage" in returns) return { _tag: "Shared", ...returns }
   const mix = mixer(block, strips)
   const windows = (inputs: Layers, wets: ReadonlyArray<Wet>) => {
@@ -1527,11 +1649,13 @@ const triggerOf = (
     contributions(placed, start, count, (source, part) => {
       record(source, new Map([[role, { placed: [part], wets: direct }]]), master)
     })
-    if (wets.length > 0) {
-      record({ _tag: "Insert", name: `${role} insert` }, new Map([[role, { placed: [], wets }]]), master)
-    }
+    returnsAt(wets, start, count, { _tag: "Insert", name: `${role} insert` }, (source, returns) =>
+      record(source, new Map([[role, { placed: [], wets: returns }]]), master),
+    )
   }
-  if (masterWets.length > 0) record({ _tag: "Insert", name: "master insert" }, new Map(), masterWets)
+  returnsAt(masterWets, start, count, { _tag: "Insert", name: "master insert" }, (source, returns) =>
+    record(source, new Map(), returns),
+  )
   let strongest: { source: Contributor; level: number } | undefined
   for (const [source, level] of levels) {
     if (level > (strongest?.level ?? 0)) strongest = { source, level }
@@ -1578,7 +1702,7 @@ const run = (
     const wets =
       placed.length === 0
         ? []
-        : wetsOf(strips[role], (start, count) => summedOn(placed, start, count), convolve, detect)
+        : wetsOf(strips[role], placed, (start, count) => summedOn(placed, start, count), convolve, detect)
     layers.set(role, { placed, wets })
   }
   const master = strips.master
@@ -1639,6 +1763,7 @@ const run = (
   }
   const masterWets = wetsOf(
     master,
+    [...layers.values()].flatMap(({ placed, wets }) => [...placed, ...wets]),
     (start, count) => {
       const kept = windows.find(({ from, channels }) => from === start && longest(channels) === count)
       return kept === undefined

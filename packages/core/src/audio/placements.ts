@@ -7,8 +7,9 @@ import * as Moment from "../moment.ts"
 import * as Rate from "../time/rate.ts"
 import type { Convolve } from "@corte/audio/Reverb"
 import type { Channels } from "@corte/audio/Filters"
-import { reachOf, resamplePart, resamplesInParts } from "@corte/runtime/Resample"
+import { reachOf, resamplePart, resampledSpans, resamplesInParts } from "@corte/runtime/Resample"
 import type { Bus, Clip, Curve, Mixing, Strip, Strips } from "./soundtrack.ts"
+import * as Origins from "./origins.ts"
 import * as Soundtrack from "./soundtrack.ts"
 import type * as Sound from "../sound.ts"
 import { changesTo, curveOf, rampOf, scalesOf } from "./changes.ts"
@@ -451,6 +452,15 @@ const soundtrackAt = (
     return pass
   }
   const samplesAt = (frame: number) => Rate.firstSample(frame, mixRate, fps)
+  // Alignment silence carries no input, but interpolation can reach across it.
+  // Keep the resampler's output inside this clip before placing it in film time.
+  const outputOf = (reading: Reading, start: number, end: number) => {
+    const at = samplesAt(reading.startFrame)
+    return resampledSpans(reading.rate, mixRate, reading.length, { start, end }).map((span) => ({
+      start: at + span.start,
+      end: at + span.end,
+    }))
+  }
   const strips = stripsOf(timing)
   const buses = busesFor(timing)
   const planned: Array<Planned> = []
@@ -465,12 +475,16 @@ const soundtrackAt = (
     if (reading === undefined) continue
     if ("sound" in placed) traces?.readings.set(placed, reading)
     const name = "sound" in placed ? placed.sound : placed.voice
+    const source = { ...playback, name, startFrame: reading.startFrame }
     const clip: Planned["clip"] = {
       name,
       role,
       ...mixOf(placed),
       ...buses(placed),
-      source: { ...playback, name, startFrame: reading.startFrame },
+      source,
+      signal: outputOf(reading, reading.lead, reading.length).flatMap(({ start, end }) =>
+        Origins.placed(source, start, end),
+      ),
     }
     planned.push({ reading, clip })
   }
@@ -532,9 +546,18 @@ const soundtrackAt = (
       // Each stem as a recording of the nest, out as its role.
       const reading = readingOf(asSound(role), stem(pieces), timing.end, fps)
       if (reading === undefined) return []
+      const signal = Origins.nested(
+        source,
+        pieces.flatMap((piece) => piece.signal ?? []),
+        ({ start, end }) => outputOf(reading, reading.offsetOf(start), reading.offsetOf(end)),
+      )
       return [
         [
-          { reading, separate: traces?.stems.get(pieces), clip: { name, role, ...mixOf(asSound(role)), source } },
+          {
+            reading,
+            separate: traces?.stems.get(pieces),
+            clip: { name, role, ...mixOf(asSound(role)), source, signal },
+          },
           planned.length + at,
         ],
       ]
@@ -651,7 +674,8 @@ const partsOf = (
         out.set(samples, lead)
         return out
       })
-      return [{ ...clip, channels: led, sampleRate: mixRate, startFrame }]
+      const signal = clip.signal && Origins.between(clip.signal, first, at + output.end)
+      return [{ ...clip, channels: led, sampleRate: mixRate, startFrame, signal }]
     }),
   )
 }
@@ -751,7 +775,7 @@ const readingOf = (
   { rate: own, length, pieces }: Source,
   filmEnd: Moment.Moment,
   fps: Moment.FrameRate,
-): Reading | undefined => {
+): (Reading & { readonly offsetOf: (age: number) => number }) | undefined => {
   if (length === 0) return undefined
   // Played faster or slower, its samples go by as many times faster: they're written at that rate,
   // which the mix resamples, so its pitch follows, as a tape's does. A WAV's rate is a whole number
@@ -817,7 +841,19 @@ const readingOf = (
     const [start, end] = heard(from, to)
     return end <= start ? undefined : { start: ageOf(start), end: ageOf(end - 1) + 1 }
   }
-  return { rate, startFrame, lead, first, last, length: lead + last - first, fill, ages }
+  // Only nests need the inverse. Their source advances monotonically, including
+  // at a fractional speed where adjacent samples can repeat or skip an age.
+  const offsetOf = (age: number) => {
+    let low = first
+    let high = last
+    while (low < high) {
+      const middle = Math.floor((low + high) / 2)
+      if (ageOf(middle) < age) low = middle + 1
+      else high = middle
+    }
+    return lead + low - first
+  }
+  return { rate, startFrame, lead, first, last, length: lead + last - first, fill, ages, offsetOf }
 }
 
 /** Which of `pieces`, in order, holds sample `at`: the last before it when none does, the first when none is. */
