@@ -255,15 +255,12 @@ const planLayer = (
   }
 }
 
-// A source never draws more pixels a side than this, however big its box is shown.
-const largestCanvas = 4096
-
 /**
  * How many pixels a source draws its box with: as many as the frame shows the box with in its
  * most stretched direction, or a `resolution` share of them. Nothing for a box out of the frame.
  */
 const planPixels = ({ node, toFrame, viewport }: Extract<Placement, { readonly kind: "pixels" }>) => {
-  const { x, y, width: across, height: down, resolution = 1 } = node
+  const { x, y, width: across, height: down } = node
   const { a, b, c, d, e, f } = toFrame
   const corners = [
     [x, y],
@@ -276,10 +273,7 @@ const planPixels = ({ node, toFrame, viewport }: Extract<Placement, { readonly k
     corners.every(([cx]) => cx > viewport.right) ||
     corners.every(([, cy]) => cy < viewport.top) ||
     corners.every(([, cy]) => cy > viewport.bottom)
-  const share = Math.min(resolution, Geometry.stretchOf(toFrame))
-  if (outside || across === 0 || down === 0 || !(share > 0)) return undefined
-  const size = (length: number) => Math.min(largestCanvas, Math.max(1, Math.ceil(length * share - tolerance)))
-  return { columns: size(across), rows: size(down) }
+  return outside ? undefined : Geometry.pixelSize(node, toFrame)
 }
 
 type LayerPlacement = Extract<Placement, { readonly kind: "layer" }>

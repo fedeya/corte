@@ -148,6 +148,11 @@ interface CameraPass {
   projection: [number, number, number]
   clip: [number, number, number, number]
   mirrored: boolean
+  /**
+   * Its bit in an instance's `views`: the rows of a level of detail it didn't choose carry
+   * others, and it leaves them out.
+   */
+  views: number
   exclude: Array<number>
   readers: Array<number>
   outputs: Array<PassOutput>
@@ -269,8 +274,8 @@ export const InstanceFlags = { castsShadow: 1, mirrored: 2, clear: 4, doubleSide
 export const Finish = { roughness: 1, metalness: 2, coat: 4, coatRoughness: 8 } as const
 
 /** Floats an instance. */
-export const INSTANCE_FLOATS = 42
-export const INSTANCE_HEADER = 6
+export const INSTANCE_FLOATS = 43
+export const INSTANCE_HEADER = 7
 
 /** A thing, as corte-space reads it: a row of floats. */
 export interface Instance {
@@ -286,6 +291,11 @@ export interface Instance {
   readonly shader: number
   /** The exposure's column of points it draws, a run from `skin` on, or -1. */
   readonly points: number
+  /**
+   * Which views draw it, a bit each: 1 the camera, then each pass's `views`. 0 for all of
+   * them. A level of detail is drawn only by the views that chose it.
+   */
+  readonly views: number
   /** The rows of the matrix that places it. */
   readonly modelX: readonly [number, number, number, number]
   readonly modelY: readonly [number, number, number, number]
@@ -333,23 +343,24 @@ export const writeInstance = (rows: Float32Array, index: number, instance: Insta
   rows[at + 3] = instance.normalMap
   rows[at + 4] = instance.shader
   rows[at + 5] = instance.points
-  rows.set(instance.modelX, at + 6)
-  rows.set(instance.modelY, at + 10)
-  rows.set(instance.modelZ, at + 14)
-  rows.set(instance.normalX, at + 18)
-  rows[at + 21] = instance.coat
-  rows.set(instance.normalY, at + 22)
-  rows[at + 25] = instance.coatRoughness
-  rows.set(instance.normalZ, at + 26)
-  rows[at + 29] = instance.finish
-  rows.set(instance.color, at + 30)
-  rows[at + 33] = instance.opacity
-  rows[at + 34] = instance.roughness
-  rows[at + 35] = instance.metalness
-  rows[at + 36] = instance.emission
-  rows[at + 37] = instance.toon
-  rows[at + 38] = instance.skin
-  rows[at + 39] = instance.relief
-  rows[at + 40] = instance.optics
-  rows[at + 41] = instance.unlit
+  rows[at + 6] = instance.views
+  rows.set(instance.modelX, at + 7)
+  rows.set(instance.modelY, at + 11)
+  rows.set(instance.modelZ, at + 15)
+  rows.set(instance.normalX, at + 19)
+  rows[at + 22] = instance.coat
+  rows.set(instance.normalY, at + 23)
+  rows[at + 26] = instance.coatRoughness
+  rows.set(instance.normalZ, at + 27)
+  rows[at + 30] = instance.finish
+  rows.set(instance.color, at + 31)
+  rows[at + 34] = instance.opacity
+  rows[at + 35] = instance.roughness
+  rows[at + 36] = instance.metalness
+  rows[at + 37] = instance.emission
+  rows[at + 38] = instance.toon
+  rows[at + 39] = instance.skin
+  rows[at + 40] = instance.relief
+  rows[at + 41] = instance.optics
+  rows[at + 42] = instance.unlit
 }

@@ -24,6 +24,7 @@ export {
   Group,
   Hinge,
   Instance,
+  DetailLevel,
   Light,
   type Placement,
   PointLight,

@@ -497,6 +497,36 @@ type Repeated<
     Entry<I, "node", R, HasClock<Clock>>
   >
 
+// A level of detail: what a view draws while its picture is shorter than `pictureHeight` where
+// the part is, or at any size for the last.
+type Bounded = { readonly pictureHeight: number; readonly children: Input }
+type Open = { readonly pictureHeight?: undefined; readonly children: Input }
+type Levels = readonly [...ReadonlyArray<Bounded>, Bounded | Open]
+type Shown<L extends Levels> = L[number]["children"]
+// Like a batch, the part becomes a spatial part once its levels are given.
+type Detail<
+  I extends Use = never,
+  R = never,
+  Clock extends boolean = never,
+  Ready extends boolean = false,
+> = Placement & {
+  /** What the shiny surfaces of its levels reflect, as `h.group`'s does. See `Space.Reflections`. */
+  reflections(value: Scene3D.Reflections): Detail<I, R, Clock, Ready>
+  /** Where the light from all round of its levels' matte surfaces comes from, as `h.group`'s does. See `Space.Ambient`. */
+  ambient(value: Scene3D.Ambient): Detail<I, R, Clock, Ready>
+  /**
+   * Its versions, finest first: `children` is what a view draws while its picture, where the part
+   * stands, is less than `pictureHeight` of the part's units tall, and at least as tall as the
+   * level before allows. That height takes in the lens, an orthographic camera's `height` and the
+   * part's own size, so a level holds wherever the part looks as big. The last level may go
+   * without `pictureHeight`, and is drawn however small the part looks; with one, a view whose
+   * picture is taller draws nothing. Each view chooses one level of each copy for itself: the
+   * camera, and each `Space.pass` from its own camera or mirror. Shadows are cast by what the
+   * camera draws. Levels given again replace the ones before.
+   */
+  levels<const L extends Levels>(levels: L): Detail<UsesOf<Shown<L>>, Needs<Shown<L>>, ClockOf<Shown<L>>, true>
+} & (Ready extends true ? Entry<I, "node", R, HasClock<Clock>> : unknown)
+
 type PostEffect = { readonly shader: Call<Readonly<Record<string, Map | Pass.Layer | Pass.Output>>, "post"> }
 type OptionalPost = PostEffect | null | false | undefined
 type PostInput = OptionalPost | ReadonlyArray<OptionalPost>
@@ -620,6 +650,14 @@ export interface Tags {
   }
   /** Repeat the same parts at every placement, with a single evaluation per sample. */
   readonly instances: Repeated
+  /**
+   * One part in versions of less and less detail, each drawn by the views where it looks smaller
+   * than the one before: give them with `.levels([{ pictureHeight, children }, …])`, finest first.
+   * Each view, the camera and each `Space.pass`, chooses one level of each copy at each shutter
+   * sample, by how tall its picture is where the part stands, in the part's own units. `corte
+   * frame` lists what each chose.
+   */
+  readonly detail: Detail
   readonly box: Figure<"box", true>
   readonly sphere: Figure<"sphere", true>
   readonly cylinder: Figure<"cylinder", true>
@@ -758,6 +796,9 @@ const isPostList = Schema.is(Schema.Array(Schema.instanceOf(Call)))
 const isDrawings = Schema.is(Schema.instanceOf(Drawings))
 const drawingsProp = "corte/drawings"
 const none: ReadonlyArray<Sized> = []
+
+/** A level of `h.detail`: what it shows, and how tall a view's picture is at most when it draws it. */
+export const levelTag = "space-level"
 
 /** The element that holds a root with its drawings beside it. It isn't a part: what it holds is. */
 export const besideTag = "space-beside"
@@ -1215,6 +1256,23 @@ export const vocabulary = (binding: WorldBindings): Vocabulary => {
       return super.key(key).prop("batchKey", key)
     }
   }
+  class Detail extends Placed {
+    declare readonly "~With"?: Detail
+    reflections(value: Scene3D.Reflections) {
+      return this.prop("reflections", value)
+    }
+    ambient(value: Scene3D.Ambient) {
+      return this.prop("ambient", value)
+    }
+    levels(levels: ReadonlyArray<{ readonly pictureHeight?: number | undefined; readonly children: Input }>) {
+      const each = levels.map(({ pictureHeight, children: shown }, index) => {
+        const level = new Element<"node">(levelTag).key(String(index))
+        return take(pictureHeight === undefined ? level : level.prop("pictureHeight", pictureHeight), [input(shown)])
+      })
+      // Levels given again replace the ones before, and what those were painted with.
+      return take(View.withFields(this, { elementProps: Record.remove(this.elementProps, drawingsProp) }), each)
+    }
+  }
   class PointLight extends Element<"node"> {
     position(value: Space.Vec3) {
       return this.prop("position", value)
@@ -1291,6 +1349,7 @@ export const vocabulary = (binding: WorldBindings): Vocabulary => {
       // A variant is built once, here, so the batch keeps what it's painted with for the root.
       (parent, variants) => keep(parent, View.children(variants)),
     ),
+    detail: new Detail("space-detail"),
     mesh: View.shorthand(mesh),
     scene: View.shorthand(mesh),
     pointLight: new PointLight("space-point"),

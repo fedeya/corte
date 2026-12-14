@@ -67,6 +67,14 @@ export const stretchOf = ({ a, b, c, d }: Affine) => {
   return Math.sqrt((sum + Math.sqrt(Math.max(0, sum * sum - 4 * determinant * determinant))) / 2)
 }
 
+/** The local raster before the source is turned, stretched or clipped in the frame. */
+export const pixelSize = ({ width, height, resolution = 1 }: Drawn.Pixels, toFrame: Affine) => {
+  const share = Math.min(resolution, stretchOf(toFrame))
+  if (width === 0 || height === 0 || !(share > 0)) return undefined
+  const size = (length: number) => Math.min(4096, Math.max(1, Math.ceil(length * share - 1e-6)))
+  return { columns: size(width), rows: size(height) }
+}
+
 export const isIdentity = ({ a, b, c, d, e, f }: Affine) =>
   a === 1 && b === 0 && c === 0 && d === 1 && e === 0 && f === 0
 

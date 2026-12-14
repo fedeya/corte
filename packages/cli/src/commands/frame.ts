@@ -80,6 +80,9 @@ export const frame = Command.make(
       const anchors = layout.flatMap(({ node, anchors }) =>
         (anchors ?? []).map(({ at, ...part }) => ({ node: `${node}.${at}`, ...part })),
       )
+      const details = layout.flatMap(({ node, details }) =>
+        (details ?? []).map(({ at, ...part }) => ({ node: `${node}.${at}`, ...part })),
+      )
       const importedCameras = layout.flatMap(({ node, importedCamera }) =>
         importedCamera ? [{ node, ...importedCamera }] : [],
       )
@@ -217,6 +220,30 @@ export const frame = Command.make(
           ...(copies === 1 ? [] : [`${copies} copies`]),
         ].join(" · "),
       )
+      // What each view drew of a part with levels: the level of each copy, and how tall its picture
+      // was where they stood, in their own units.
+      const tall = ({ least, most }: { readonly least: number; readonly most: number }) =>
+        least === most
+          ? `picture ${+least.toFixed(3)} tall`
+          : `picture ${+least.toFixed(3)} to ${+most.toFixed(3)} tall`
+      const detailLines = details.flatMap(({ node, copies, levels, views }) =>
+        views.map(({ pass, drawn, none, pictureHeight }) =>
+          [
+            node,
+            pass === undefined ? "camera" : `pass ${pass}`,
+            ...drawn.flatMap((count, level) => {
+              const limit = levels[level]?.pictureHeight
+              return count === 0
+                ? []
+                : [
+                    `level ${level}${copies === 1 ? "" : ` ×${count}`} (${limit === undefined ? "any height" : `under ${limit}`})`,
+                  ]
+            }),
+            ...(none === 0 ? [] : [`none${copies === 1 ? "" : ` ×${none}`}`]),
+            ...(pictureHeight === undefined ? [] : [tall(pictureHeight)]),
+          ].join(" · "),
+        ),
+      )
       const morphLines = morphs.map(({ node, name, visible, copies, targets }) =>
         [
           node,
@@ -252,6 +279,7 @@ export const frame = Command.make(
           ...(passes.length ? { passes } : {}),
           ...(morphs.length === 0 ? {} : { morphs }),
           ...(anchors.length === 0 ? {} : { anchors }),
+          ...(details.length === 0 ? {} : { details }),
           ...(focused === undefined || cropRound === undefined ? {} : { focus: focusFacts(cropRound, focused) }),
           ...(took === undefined
             ? {}
@@ -459,6 +487,7 @@ export const frame = Command.make(
             ),
             morphs: morphLines,
             anchors: anchorLines,
+            details: detailLines,
             studio,
             fog,
             ...(took === undefined ? {} : { measure: took }),
