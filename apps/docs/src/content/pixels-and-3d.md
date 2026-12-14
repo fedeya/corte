@@ -401,10 +401,11 @@ the convex `hull` of a mesh. Ground that doesn't move can be a mesh's own triang
 A list under one name, as `tower` is, reads back as a list of poses. `friction`, `bounce`,
 `density` and `drag` say how it moves and meets; `velocity`, `spin` and `pushes` set it going.
 
-What the simulation found can time the rest of the film, as moments of it. `contacts` lists every
-time two bodies started to touch, in order, with how fast they met: play a knock at each hit hard
-enough to hear. `settled` is when every body that falls came to rest, if it did before `end`, for a
-shot that ends a moment after the pile stops:
+`contacts` lists the moments when two bodies start touching, in order. Each hit's `speed` measures
+how fast they met along the contact normal, including rotation. A swinging door can land a hard
+hit even when its hinge stays still. Use that speed to pick which impacts to play and how loud
+to make them. If all the dynamic bodies come to rest before `end`, `settled` gives you the moment
+to time the end of the shot.
 
 ```ts
 import { Effect, Option } from "effect"
@@ -422,11 +423,12 @@ export const knocks = <B extends Physics.Bodies>(fall: Physics.Simulation<B>) =>
   })
 ```
 
-Simulating takes about 30 ms for ten bodies over ten seconds at 120 steps a second, 110 ms for a
-hundred and 1.1 s for five hundred, on an Apple laptop, each time the timeline runs, in every process that renders
-part of it. A hundred bodies keep 3.2 MB of records, and reading a moment of them takes about
-35 µs. Nothing is kept between runs, so an edit to the world always simulates again. There are no
-joints, no locked axes and no 2D bodies yet.
+Each render process runs the simulation when it prepares the timeline. Each recorded pose takes
+28 bytes per body per step, including the initial pose. At 120 steps a second, ten seconds of
+a hundred bodies take about 3.2 MiB for poses. Reading a frame only needs the two neighboring
+steps. Run `bun benchmarks/physics.ts` in the repository to measure both costs on your machine.
+Nothing is kept between runs, so an edit to the world always simulates again. There are no
+joints, locked axes or 2D bodies yet.
 
 ### Point clouds from arrays
 

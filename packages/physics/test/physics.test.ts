@@ -52,6 +52,20 @@ layer(Layer.mergeAll(Physics.layer, services, Digest.layerWebCrypto))("Physics",
     }),
   )
 
+  it.effect("keeps every body name and empty list at its recorded position in the world", () =>
+    Effect.gen(function* () {
+      const box = { kind: "fixed", shape: { kind: "box" }, position: [2, 0, 0] } as const
+      const bodies = { empty: [], ["__proto__"]: box, boxes: [box], last: [] }
+      const made = yield* Physics.simulate({ length: "1 second", bodies })
+      const poses = Physics.at(made, now(1))
+      expect(poses.empty).toEqual([])
+      expect(poses.last).toEqual([])
+      expect(Object.keys(poses)).toEqual(Object.keys(bodies))
+      expect(poses["__proto__"].position).toEqual([2, 0, 0])
+      expect(poses.boxes[0]).toEqual(poses["__proto__"])
+    }),
+  )
+
   it.effect("drops a tower that falls, rests and is read between steps", () =>
     Effect.gen(function* () {
       const made = yield* Physics.simulate(world)
@@ -98,6 +112,26 @@ layer(Layer.mergeAll(Physics.layer, services, Digest.layerWebCrypto))("Physics",
       expect(ball[1]?.speed).toBeGreaterThan(3)
       const first = made.contacts[0]
       expect(first?.between[0].body).toBe("floor")
+    }),
+  )
+
+  it.effect("measures a spinning arm at the impact point even when its center stays still", () =>
+    Effect.gen(function* () {
+      for (const kind of ["dynamic", "kinematic"] as const) {
+        const shape = { kind: "box", width: 4, height: 0.1, depth: 0.2 } as const
+        const arm: Physics.Body =
+          kind === "dynamic"
+            ? { kind, shape, spin: [0, 0, 90] }
+            : { kind, shape, placement: (time) => ({ rotation: [0, 0, 90 * time.age] }) }
+        const made = yield* Physics.simulate({
+          length: "1 second",
+          gravity: [0, 0, 0],
+          bodies: { arm, ball: { kind: "dynamic", shape: { kind: "sphere", radius: 0.15 }, position: [1, 1, 0] } },
+        })
+        // Speed along the normal is angular speed times the distance along the arm to the ball.
+        const expected = (Math.PI / 2) * Math.sqrt(2 - 0.2 ** 2)
+        expect(made.contacts[0]?.speed, kind).toBeCloseTo(expected, 1)
+      }
     }),
   )
 

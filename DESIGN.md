@@ -136,12 +136,12 @@ what lets corte draw several pieces at once ([#429]), keep the frames a revision
   voice's take is kept. Whatever is random has a seed.
 - A recording is data like any other. `Replay` draws a log of the messages a component received,
   and a frame of it is the Model after its messages and nothing else.
-- A simulation is a recording too ([#592]). The timeline runs it, and it starts at the moment
-  of the film it runs at, as a sound does: its contacts and its rest are moments the rest of the film
-  can wait for. It steps at a fixed rate and keeps every step, and a frame reads the two steps either
-  side of its moment and nothing else (`Animation.simulate`, `Physics.simulate`). Its engine gives
-  the same numbers on every machine, so each process that renders part of the film steps it again to
-  the same records, and nothing is kept between runs for an edit to leave stale.
+- A simulation is a recording too ([#592]). It starts when the timeline runs it. A film can wait
+  for a collision or for the last body to come to rest. Each render process must be able to make
+  the same recording from the same inputs. `Physics.simulate` uses the deterministic build of Rapier.
+  Today `Animation.simulate` and `Physics.simulate` keep every fixed step in memory. A frame reads
+  just the steps on either side of its moment. Each preparation starts fresh, so an edit can't
+  reuse stale records.
 - **It costs** state: nothing carries from one frame to the next, so a simulation has to be
   prepared or replayed. And a faster path that can't promise the same pixels isn't taken: with
   `--incremental`, "every doubt draws again" ([#232]).

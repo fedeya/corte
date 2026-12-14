@@ -158,13 +158,19 @@ export interface World<B extends Bodies> {
  */
 export type Pose = Required<Pick<Placement, "position" | "rotation">>
 
+type PoseOf<T> = T extends ReadonlyArray<Body> ? ReadonlyArray<Pose> : Pose
+type Named<K extends string, T> =
+  T extends ReadonlyArray<Body>
+    ? { readonly body: K; readonly index: number }
+    : { readonly body: K; readonly index?: undefined }
+
 /**
  * Every body's pose at a moment, by name as the world gave them: a list where it gave a list.
  *
  * @category models
  */
 export type Poses<B extends Bodies> = {
-  readonly [K in keyof B]: B[K] extends ReadonlyArray<Body> ? ReadonlyArray<Pose> : Pose
+  readonly [K in keyof B]: PoseOf<B[K]>
 }
 
 /**
@@ -173,14 +179,13 @@ export type Poses<B extends Bodies> = {
  * @category models
  */
 export type Part<B extends Bodies> = {
-  readonly [K in keyof B & string]: B[K] extends ReadonlyArray<Body>
-    ? { readonly body: K; readonly index: number }
-    : { readonly body: K; readonly index?: undefined }
+  readonly [K in keyof B & string]: Named<K, B[K]>
 }[keyof B & string]
 
 /**
  * Two bodies starting to touch: `at` the moment of the film, the two `between` them, and the
- * `speed` they met at along the line between them, in units a second. Bodies at rest on each other
+ * `speed` at the fastest contact point along its normal, in units a second, including rotation.
+ * If the solver reports no point, the estimate uses relative linear velocity. Bodies at rest on each other
  * touch again and again at speeds near 0: keep the hits fast enough to hear.
  *
  * @category models
@@ -208,7 +213,12 @@ export interface Simulation<B extends Bodies> {
 }
 
 // What Physics.at reads of a simulation: its steps and where each body is in them.
-const recorded = new WeakMap<object, { readonly steps: Animation.Simulation; readonly parts: ReadonlyArray<Named> }>()
+interface Slot {
+  readonly name: string
+  readonly first: number
+  readonly count: number | undefined
+}
+const recorded = new WeakMap<object, { readonly steps: Animation.Simulation; readonly slots: ReadonlyArray<Slot> }>()
 
 /**
  * A shape Rapier can't make into a solid: a hull of fewer than four points that aren't flat, or a
@@ -247,7 +257,7 @@ const mistake = (message: string): never => {
 const after = (start: Moment.Moment, seconds: number) =>
   Moment.fromFlicksUnsafe(start.flicks + Math.round(seconds * Moment.flicksPerSecond))
 
-const named = (part: Named) => (part.index === undefined ? part.body : `${part.body}[${part.index}]`)
+const named = (part: Part<Bodies>) => (part.index === undefined ? part.body : `${part.body}[${part.index}]`)
 
 const finite = (v: Vec3 | undefined, what: string): Vec3 | undefined => {
   if (v === undefined) return undefined
@@ -347,21 +357,41 @@ const collider = (R: Rapier, shape: Solid | Surface, name: string) => {
 }
 
 type Entry<B extends Bodies = Bodies> = { readonly part: Part<B>; readonly body: Body }
-type Named = { readonly body: string; readonly index?: number | undefined }
 
 const isList = (value: Body | ReadonlyArray<Body>): value is ReadonlyArray<Body> => Array.isArray(value)
 
-// A body's name, and its place in the list when the name is a list: one of the parts `B` says.
-const partOf = <B extends Bodies>(body: keyof B & string, index?: number): Part<B> =>
-  // oxlint-disable-next-line typescript/no-unsafe-type-assertion
-  (index === undefined ? { body } : { body, index }) as Part<B>
+// Name every slot before flattening it. A single body occupies one record, a list zero or more.
+interface Layout<B extends Bodies> {
+  readonly entries: ReadonlyArray<Entry<B>>
+  readonly slots: ReadonlyArray<Slot>
+}
+function layoutOf<B extends Bodies>(bodies: B): Layout<B>
+function layoutOf(bodies: Bodies): Layout<Bodies> {
+  const entries: Array<Entry> = []
+  const slots = Object.entries(bodies).map(([name, value]) => {
+    const first = entries.length
+    if (!isList(value)) {
+      entries.push({ part: { body: name }, body: value })
+      return { name, first, count: undefined }
+    }
+    for (const [index, body] of value.entries()) entries.push({ part: { body: name, index }, body })
+    return { name, first, count: value.length }
+  })
+  return { entries, slots }
+}
 
-const entriesOf = <B extends Bodies>(bodies: B): ReadonlyArray<Entry<B>> =>
-  Object.entries(bodies).flatMap(([name, value]) =>
-    isList(value)
-      ? value.map((body, index) => ({ part: partOf<B>(name, index), body }))
-      : [{ part: partOf<B>(name), body: value }],
-  )
+// The velocity of a point on a rigid body is v + ω × (point − center of mass).
+interface Motion {
+  readonly linear: Rapier.Vector
+  readonly angular: Rapier.Vector
+  readonly center: Rapier.Vector
+}
+const vector = ({ x, y, z }: Rapier.Vector): Vec3 => [x, y, z]
+const velocityAt = (motion: Motion, point: Vec3): Vec3 => {
+  const { x, y, z } = motion.linear
+  const spin = cross(vector(motion.angular), subtract(point, vector(motion.center)))
+  return [x + spin[0], y + spin[1], z + spin[2]]
+}
 
 // A body counts as still under these: a hundredth of a unit a second, half a degree a second.
 const stillSpeed = 0.01
@@ -409,7 +439,7 @@ const run = <B extends Bodies>(R: Rapier, world: World<B>): Effect.Effect<Simula
     const rate = world.rate ?? 120
     const length = Span.read(world.length, "Physics.simulate length") / Moment.flicksPerSecond
     const gravity = finite(world.gravity, "gravity") ?? [0, -9.81, 0]
-    const entries = entriesOf(world.bodies)
+    const { entries, slots } = layoutOf(world.bodies)
     if (entries.length === 0) mistake("give the world at least one body")
     const contacts: Array<{
       readonly at: number
@@ -482,10 +512,15 @@ const run = <B extends Bodies>(R: Rapier, world: World<B>): Effect.Effect<Simula
                   spin: finite(push.spin, `${name}'s push spin`) ?? [0, 0, 0],
                 }
               })
-              return { index, part, name, rigid, attached, body, pushes }
+              const motion = { linear: rigid.linvel(), angular: rigid.angvel(), center: rigid.worldCom() }
+              const readVelocity = () => {
+                rigid.linvel(motion.linear)
+                rigid.angvel(motion.angular)
+              }
+              return { part, name, rigid, attached, body, pushes, motion, readVelocity }
             }),
           )
-          const before = new Float32Array(entries.length * 3)
+          const driven = placed.filter(({ body }) => body.kind === "kinematic")
           // Steps taken so far: the time is counted in steps, so it never drifts from `step / rate`.
           let taken = 0
           // The quaternion a body was last written with, to keep each the same side as the last.
@@ -521,20 +556,24 @@ const run = <B extends Bodies>(R: Rapier, world: World<B>): Effect.Effect<Simula
             if (!started || a === undefined || b === undefined) return
             const [one, other] = a < b ? [placed[a], placed[b]] : [placed[b], placed[a]]
             if (one === undefined || other === undefined) return
-            const axis = (k: number) => (before[one.index * 3 + k] ?? 0) - (before[other.index * 3 + k] ?? 0)
-            const relative: Vec3 = [axis(0), axis(1), axis(2)]
-            // How fast they closed along the line between them, or overall where Rapier has no line yet.
-            let speed = Math.hypot(...relative)
+            let fastest: number | undefined
             space.contactPair(one.attached, other.attached, (manifold) => {
-              const n = manifold.normal()
-              speed = Math.abs(relative[0] * n.x + relative[1] * n.y + relative[2] * n.z)
+              const normal = vector(manifold.normal())
+              for (let i = 0; i < manifold.numSolverContacts(); i++) {
+                const contact = manifold.solverContactPoint(i)
+                if (!contact) continue
+                const point = vector(contact)
+                const relative = subtract(velocityAt(one.motion, point), velocityAt(other.motion, point))
+                fastest = Math.max(fastest ?? 0, Math.abs(dot(relative, normal)))
+              }
             })
+            const speed = fastest ?? Math.hypot(...subtract(vector(one.motion.linear), vector(other.motion.linear)))
             contacts.push({ at: next, between: [one.part, other.part], speed })
           }
           const advance = (step: number) => {
             const from = taken / rate
             const next = (taken + 1) / rate
-            for (const { index, rigid, body, pushes, name } of placed) {
+            for (const { rigid, body, pushes, name, motion, readVelocity } of placed) {
               if (body.kind === "kinematic") {
                 const to = body.placement(nowAt(next))
                 const [x, y, z] = finite(to.position, `${name}'s position`) ?? [0, 0, 0]
@@ -542,11 +581,14 @@ const run = <B extends Bodies>(R: Rapier, world: World<B>): Effect.Effect<Simula
                 rigid.setNextKinematicRotation(quaternionOf(to.rotation))
               }
               for (const each of pushes) if (each.at >= from - 1e-9 && each.at < next - 1e-9) push(rigid, each)
-              const v = rigid.linvel()
-              before.set([v.x, v.y, v.z], index * 3)
+              // Keep the incoming motion before impulses from this step can change it.
+              if (body.kind !== "fixed") rigid.worldCom(motion.center)
+              if (body.kind === "dynamic") readVelocity()
             }
             space.timestep = step
             space.step(events)
+            // Rapier derives the prescribed velocity from this step's target during the step.
+            for (const item of driven) item.readVelocity()
             events.drainCollisionEvents(touched(next))
             taken++
           }
@@ -568,7 +610,7 @@ const run = <B extends Bodies>(R: Rapier, world: World<B>): Effect.Effect<Simula
         after(simulation.start, seconds),
       ),
     }
-    recorded.set(made, { steps: simulation, parts: entries.map(({ part }) => part) })
+    recorded.set(made, { steps: simulation, slots })
     return made
   })
 
@@ -679,26 +721,23 @@ export const layer: Layer.Layer<Physics> = Layer.effect(
  *
  * @category simulation
  */
-export const at = <B extends Bodies>(simulation: Simulation<B>, now: Video.Now): Poses<B> => {
+export function at<B extends Bodies>(simulation: Simulation<B>, now: Video.Now): Poses<B>
+export function at(simulation: Simulation<Bodies>, now: Video.Now): Poses<Bodies> {
   const kept = recorded.get(simulation)
   if (kept === undefined) {
     throw new Cause.IllegalArgumentError("Physics.at reads a simulation Physics.simulate made, not a copy of one")
   }
   const values = Animation.sample(kept.steps, now)
-  const poses: Record<string, Pose | Array<Pose>> = {}
-  for (const [index, part] of kept.parts.entries()) {
+  const pose = (index: number): Pose => {
     const o = index * 7
     const [x = 0, y = 0, z = 0, qx = 0, qy = 0, qz = 0, qw = 1] = values.subarray(o, o + 7)
     const size = Math.hypot(qx, qy, qz, qw) || 1
-    const pose: Pose = { position: [x, y, z], rotation: turnsOf(basisOf([qx / size, qy / size, qz / size, qw / size])) }
-    if (part.index === undefined) poses[part.body] = pose
-    else {
-      const list = poses[part.body]
-      if (Array.isArray(list)) list[part.index] = pose
-      else poses[part.body] = [pose]
-    }
+    return { position: [x, y, z], rotation: turnsOf(basisOf([qx / size, qy / size, qz / size, qw / size])) }
   }
-  // Built from the world's own names and lists, as `Poses<B>` says.
-  // oxlint-disable-next-line typescript/no-unsafe-type-assertion
-  return poses as Poses<B>
+  return Object.fromEntries(
+    kept.slots.map(
+      ({ name, first, count }) =>
+        [name, count === undefined ? pose(first) : Array.from({ length: count }, (_, i) => pose(first + i))] as const,
+    ),
+  )
 }
