@@ -25,6 +25,29 @@ const mix = (a: Vec3, b: Vec3, share: number): Vec3 => [
   a[2] + (b[2] - a[2]) * share,
 ]
 
+// Rotate the clearance direction on the unit sphere. Opposite normals have
+// no preferred arc, so choose a stable perpendicular instead of going through zero.
+const unit = ([x, y, z]: Vec3): Vec3 => {
+  const length = Math.hypot(x, y, z)
+  if (!(length > 0)) throw new Cause.IllegalArgumentError("Gesture.touch: give each surface a nonzero normal")
+  return [x / length, y / length, z / length]
+}
+const turn = (a: Vec3, b: Vec3, t: number): Vec3 => {
+  if (t === 0) return a
+  if (t === 1) return b
+  const [x, y, z] = unit(a)
+  const [u, v, w] = unit(b)
+  const dot = x * u + y * v + z * w
+  const tangent: Vec3 = [u - dot * x, v - dot * y, w - dot * z]
+  const sine = Math.hypot(...tangent)
+  if (sine < 1e-12 && dot > 0) return [x, y, z]
+  const [i, j, k] = unit(sine >= 1e-12 ? tangent : Math.abs(x) > Math.abs(z) ? [-y, x, 0] : [0, -z, y])
+  const angle = Math.atan2(sine, dot) * t
+  const c = Math.cos(angle)
+  const s = Math.sin(angle)
+  return [c * x + s * i, c * y + s * j, c * z + s * k]
+}
+
 /**
  * One surface a tip holds to, and when. `on` is the surface, as `Space.surfacePoint` gives it in the
  * coordinates the chain is solved in, or, for a surface that gives under the tip, a function of how
@@ -181,12 +204,8 @@ export const touch = (options: TouchOptions): Touch => {
   const target = (from: number, to: number, across: number, risen: number): Touch["target"] => {
     const a = surfaces[from] ?? head
     const b = surfaces[to] ?? a
-    const normal = mix(a.normal, b.normal, across)
-    return {
-      point: mix(a.point, b.point, across),
-      normal: Math.hypot(...normal) > 0 ? normal : a.normal,
-      clearance: clearance + hover * risen,
-    }
+    const normal = turn(a.normal, b.normal, across)
+    return { point: mix(a.point, b.point, across), normal, clearance: clearance + hover * risen }
   }
   const touching = timed.some(({ down, leaving }) => down >= 0 && leaving <= 0)
   const first = marks[0]

@@ -123,6 +123,30 @@ describe("a touch", () => {
     expect(between.target.clearance).toBeGreaterThanOrEqual(after.target.clearance)
   })
 
+  it("turns the clearance smoothly between opposite surfaces", () => {
+    const target = (age: number) =>
+      Gesture.touch({
+        time: at(age),
+        hover: 0.1,
+        clearance: 0.08,
+        holds: [
+          { on: key, down: s(1), up: s(2) },
+          { on: { ...next, normal: [0, -2, 0] }, down: s(3) },
+        ],
+      }).target
+    const offset = (age: number) => {
+      const { normal, clearance } = target(age)
+      return normal.map((n) => (n * clearance) / Math.hypot(...normal))
+    }
+    const center = offset(2.545)
+    expect(Math.hypot(...center)).toBeCloseTo(0.18, 10)
+    expect(center[1]).toBeCloseTo(0, 8)
+    for (const age of [2.54499, 2.54501]) {
+      const delta = offset(age).map((n, i) => n - (center[i] ?? 0))
+      expect(Math.hypot(...delta)).toBeLessThan(0.0001)
+    }
+  })
+
   it("takes the film's marks, holds that last, and refuses holds out of order", () => {
     const down = Moment.makeUnsafe("1 second")
     const up = Moment.makeUnsafe("2 seconds")
