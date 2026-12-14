@@ -1,6 +1,6 @@
 import { describe, expect, it } from "@effect/vitest"
 import { Effect, Result, Schema } from "effect"
-import { type Assets, Film, Space, Video, VideoUI } from "corte-video"
+import { type Assets, Film, Movie, Space, Video, VideoUI } from "corte-video"
 import { Inter, services, skiaOver } from "../../../tests/support.ts"
 import { spaceReady } from "../../../tests/space-support.ts"
 import * as Inspect from "../../core/src/layout/inspect.ts"
@@ -491,6 +491,79 @@ describe("solid booleans in a world", () => {
         // The cutter misses: it's listed, with no faces.
         ["h.box", false],
       ])
+    }).pipe(Effect.provide(services)),
+  )
+
+  it.effect("is chosen as a level of h.detail per copy, inside groups, and listed for each level", () =>
+    Effect.gen(function* () {
+      const size = 32
+      // A lens whose picture is as tall as it is far: the near copy sees 5 units, the far one 25.
+      const fov = (2 * Math.atan(0.5) * 180) / Math.PI
+      const cut = h.subtract(
+        h.box.material({ unlit: true, color: "#ff0000" }),
+        // A ball that dents the face toward the camera without going through.
+        h.sphere.position([0, 0, 0.6]).material({ unlit: true, color: "#00ff00" }),
+      )
+      const Hall = Space.view({
+        name: "Hall",
+        view: (g) =>
+          g.world
+            .camera({ position: [0, 0, 5], projection: { kind: "perspective", fov } })
+            .children(
+              g.group
+                .position([0, 0, 0])
+                .children(
+                  g.instances
+                    .placements([{ position: [0, 0, 0] }, { position: [0, 0, -20] }])
+                    .children(
+                      g.detail.levels([
+                        { pictureHeight: 10, children: g.group(cut) },
+                        { children: g.box.material({ unlit: true, color: "#0000ff" }) },
+                      ]),
+                    ),
+                ),
+            ),
+      })
+      const Shot = Video.view({ name: "Shot", view: (v) => v.space(Hall(v, {})) })
+      const film = yield* Film.prepare(
+        Film.make({
+          video: { width: size, height: size, fps: 24 },
+          defaultFont: Inter,
+          timeline: () => Film.shot(Shot, { length: "1 second" }),
+        }),
+      )
+      const { scene, layout } = yield* Movie.inspect(film, Film.FrameIndex.make(0))
+      const spatial = layout.find((n) => n.kind === "Pixels")
+      // The near copy draws the boolean, the far one the plain box.
+      expect(spatial?.details).toEqual([
+        {
+          at: "things[0].things[0].things[0]",
+          copies: 2,
+          levels: [{ pictureHeight: 10 }, {}],
+          views: [
+            { drawn: [1, 1], none: 0, pictureHeight: { least: expect.closeTo(5, 9), most: expect.closeTo(25, 9) } },
+          ],
+        },
+      ])
+      // Each operand's faces are listed once for the level that holds them, with the copies round it.
+      expect(
+        (spatial?.shapes ?? []).flatMap((shape) =>
+          shape.kind === "piece" ? [[shape.at, shape.copies, shape.label, shape.triangles > 0]] : [],
+        ),
+      ).toEqual([
+        ["things[0].things[0].things[0].levels[0].things[0].things[0].things[0]", 2, "h.box", true],
+        ["things[0].things[0].things[0].levels[0].things[0].things[0].things[1]", 2, "h.sphere", true],
+      ])
+      if (!spaceReady) return
+      const part = scene.root.children[0]
+      if (part?._tag !== "Pixels") return yield* Effect.die("Expected a world")
+      const drawer = film.assets.sources.get(part.source)
+      if (drawer === undefined) return yield* Effect.die("Expected a prepared world")
+      const rgba = new Uint8Array(size * size * 4)
+      yield* drawer.fill({ width: size, height: size, rgba }, part.params)
+      const center = 4 * ((size / 2) * size + size / 2)
+      // In the dent the ball made, the near copy shows the ball's faces, painted as the cutter says.
+      expect([...rgba.subarray(center, center + 3)]).toEqual([0, 255, 0])
     }).pipe(Effect.provide(services)),
   )
 
