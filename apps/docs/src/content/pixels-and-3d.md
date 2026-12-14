@@ -641,14 +641,15 @@ export const Still = Video.view({
 | `Space.cylinder({ radius, height })` | A cylinder |
 | `Space.lathe({ profile })` | `[radius, height]` points turned around the y axis: chess pieces, vases |
 | `Space.extrude({ shape, depth })` | A flat polygon of `[x, y]` points made solid: arrows, logos |
-| `Space.tube({ points, radius, segments, up, closed, caps, repeat })` | A circle swept through 3D `points`, smooth, its `radius` one for all or a function of how far along it is, 0 to 1, so it tapers: cables, rope, rails, a horn. `closed` makes a loop; otherwise its ends are capped unless `caps` is false |
-| `Space.sweep({ points, shape, scale, up, closed, caps, repeat })` | Any `[x, y]` polygon swept along `points` as a tube sweeps a circle, sharp where it turns more than 30° and smooth elsewhere: rails with an I-section, beams, mouldings |
+| `Space.tube({ points, radius, segments, up, closed, caps, repeat })` | A circle swept through 3D `points`, straight from each to the next and shaded smooth, its `radius` one for all or a function of how far along it is, 0 to 1, so it tapers: cables, rope, rails, a horn. `closed` makes a loop; otherwise its ends are capped unless `caps` is false. With `curve` in place of `points`, `up` and `closed`, along a `Space.curve` (see Curves) |
+| `Space.sweep({ points, shape, scale, up, closed, caps, repeat })` | Any `[x, y]` polygon swept along `points` as a tube sweeps a circle, sharp where it turns more than 30° and smooth elsewhere: rails with an I-section, beams, mouldings. Or along a `curve` |
+| `Space.curve(points, { closed, up, level })` | Not a mesh: a smooth curve through 3D points, for a tube or a sweep to follow and for `Space.onCurve` to place things on by distance (see Curves) |
 | `Space.loft({ sections, closed, caps, repeat })` | Loops of 3D points joined section to section, each its own size and outline: a car's body, a forearm into a palm, a bottle from a square base to a round neck |
 | `Space.thicken(mesh, { thickness, side, names })` | An open surface given a wall, with a rim along its open edges, so it's a closed solid: a housing, a hull, a cup's body. Returns a `Result` |
 | `Space.combine(parts)` | Several meshes merged into one, so a crowd of a thousand characters is a thousand things, not a thousand times their parts |
 | `Assets.model(path, { size })` | An OBJ, glTF or GLB file (see below) |
 
-A tube is one mesh, however long, with no joints: a helix of track, a cable hung between two towers. It sits where its points are, and a smooth curve takes many of them: three points make an elbow.
+A tube is one mesh, however long, with no joints: a helix of track, a cable hung between two towers. It sits where its points are, straight from each to the next, so a smooth path through `points` takes many of them: three points make an elbow. For a smooth path through a few points, give it a `Space.curve` (see Curves).
 
 ```ts
 import { Space } from "corte-video"
@@ -681,6 +682,73 @@ export const horn = Space.tube({
 It's carried from point to point by parallel transport, the least turn that keeps it square to the path, so it doesn't twist or flip on a curve, and it keeps its width round a corner of up to 120°; sharper, it narrows, and turned straight back it folds. `up` is the way its top faces where it starts. `radius` is one number, or a function of how far along the tube a point is, 0 at the start to 1 at the end by length, so a taper stays put when the path gets more points. A texture wraps round it once, its middle along the top and its seam beneath, and runs its length once from the start, or `repeat: [round, along]` times: stripes on a scarf, ties under a rail.
 
 `Space.sweep` carries any polygon the same way. A corner of the polygon that turns more than 30° stays sharp, as `Space.extrude`'s do, and gentler ones shade smooth, so a square makes a beam and a 16-sided polygon a round rod; repeat a point to make any corner sharp.
+
+### Curves
+
+`Space.curve` is a smooth path through points, in the order given: a coaster's track, a cable, a camera's flight, a bee's path round a flower. It passes through every point and bends smoothly between them without overshooting where points bunch up, so a few points make a long smooth line. The same curve is what a tube or a sweep follows, and where `Space.onCurve` puts a thing, a group or a camera by how far along it is, so a cart rides exactly the rail it's drawn on.
+
+```ts
+import { Film, Space, Video } from "corte-video"
+import { Duration } from "effect"
+
+const track = Space.curve(
+  [
+    [-6, 1, 0],
+    [0, 1, -4],
+    [5, 4, -2],
+    [4, 1, 3],
+    [-2, 2, 4],
+  ],
+  { closed: true, level: true },
+)
+const length = Space.curveLength(track)
+const speed = 5 // units a second
+// A tie every half unit or so, as many as fit evenly round.
+const ties = Math.round(length / 0.5)
+
+const Ride = Space.view({
+  name: "Ride",
+  reads: { time: Video.Time },
+  view: (h) => {
+    const distance = speed * h.reads.time.age
+    const cart = Space.onCurve(track, { distance })
+    // A point in the cart's own axes, in the world: a seat above it. And one above the track four
+    // units on, to look at down the track.
+    const seat = Space.placement([cart])([0, 0.9, 0])
+    const ahead = Space.placement([Space.onCurve(track, { distance: distance + 4 })])([0, 0.6, 0])
+    return h.world
+      .camera({
+        position: seat,
+        target: ahead,
+        up: cart.up,
+        projection: { kind: "perspective", fov: 65 },
+      })
+      .children(
+        h.sweep.geometry({ curve: track, shape: [[-0.4, 0], [0.4, 0], [0.4, 0.06], [-0.4, 0.06]] }),
+        h.instances
+          .placements(Array.from({ length: ties }, (_, i) => Space.onCurve(track, { fraction: i / ties })))
+          .children(h.box.geometry({ width: 1, height: 0.05, depth: 0.12 })),
+        h.group.placement(cart).children(h.box.geometry({ width: 0.7, height: 0.4, depth: 1 }).position([0, 0.3, 0])),
+      )
+  },
+})
+
+// One lap, as long as the track makes it.
+export default Film.entry(
+  Film.make({
+    video: { width: 1280, height: 720, fps: 30 },
+    timeline: () =>
+      Film.shot(
+        Video.view({ name: "Lap", view: (h) => h.space(Ride(h, {})) }),
+        { length: Duration.seconds(length / speed) },
+      ),
+  }),
+)
+```
+
+`Space.onCurve(curve, { distance })` is a point `distance` along it, in the units of its points: equal steps of distance are equal steps on the curve however far apart its points are, so `speed * seconds` rides at a steady speed. `{ fraction }` is a share of its length instead, 0 at the start and 1 at the end, and keeps its share when a revision makes the curve longer. An open curve holds at its ends; a closed one goes round and round, as CSS's `offset-distance` does. The result is a placement: `position`, and a `rotation` that faces a thing's front, its +z, along the curve and its top, its +y, toward the curve's top, the same top a tube or a sweep along it has, and `up`, that top. Give it to `.placement(...)` or as a row of `h.instances`, in the group the curve's tube is in: it's in the coordinates of the curve's points. `Space.placement([cart])` turns points in its axes into the world's, for a camera that rides along; for a curve in a moved or turned group, put the group first and turn `up` as a normal is turned, with `Space.surfacePoint([group])`. `Space.curveLength` says how long the curve is, to time a lap or to space ties.
+
+A point given twice running is a sharp corner, as a sweep's shape's is; for straight pieces from point to point all along, give a tube `points` instead. A closed curve comes back round from its last point to its first, smooth there too. The top starts toward `up`, +y by default, and is carried along with the least twist, so through a loop or a corkscrew it never flips; over hills and bends that twist it banks. `level: true` keeps the top toward `up` instead, as near as the curve allows, as a road's or a rail's is, except where the curve runs along `up`, up the side of a loop, where it turns half round. Fewer than two different points, fewer than three for a closed curve, or a coordinate that isn't a number fails with what to change: `Space.curve` throws when it's called. For points read from a file, decode them with `Schema.decodeUnknownResult(Space.Curve)` to get the same message as a failure to handle; a decoded curve may be closed or not, so a tube along it takes no `caps`.
 
 ### A surface through changing sections
 

@@ -46,6 +46,7 @@ const spaceImports = new Set([
   "@corte/assets/internal/meshes",
   "@corte/assets/internal/mesh-geometry",
   "@corte/geometry/internal/build",
+  "@corte/geometry/internal/curve",
   "@corte/core/internal/view",
   "@corte/core/internal/world",
   "@corte/core/internal/space-engine",
