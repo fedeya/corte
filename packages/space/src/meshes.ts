@@ -25,8 +25,11 @@ export interface Part {
   readonly color?: string
   /**
    * What it's made of, over what its mesh's surfaces are made of, field by field. A roughness, a
-   * metalness, or a coat's strength or roughness it says is that one all over, as a thing's is,
-   * which its surfaces' maps of it no longer scale; the maps of what it doesn't say still do.
+   * metalness, or a coat's, a film's or a sheen's number it says is that one all over, as a
+   * thing's is, which its surfaces' maps of it no longer scale; the maps of what it doesn't say
+   * still do. Setting `anisotropy.strength` keeps the directions from its map.
+   * A sheen's `color` replaces its surfaces' sheen colors and tints their
+   * sheen color maps, as its `color` tints their pictures.
    */
   readonly material?: Material & { readonly shader?: never }
   /**
@@ -85,12 +88,37 @@ export const combine = (parts: ReadonlyArray<Part>): Mesh => {
     const matrix = M.affine(part)
     const said = part.material
     for (const { material: inner, ...whole } of own) {
-      const { roughnessMap, metalnessMap, coatMap, coatRoughnessMap, thicknessTransform, ...surface } = whole
+      const {
+        roughnessMap,
+        metalnessMap,
+        coatMap,
+        coatRoughnessMap,
+        iridescenceMap,
+        iridescenceThicknessMap,
+        sheenColorMap,
+        sheenRoughnessMap,
+        transmissionMap,
+        thicknessMap,
+        thicknessTransform,
+        ...surface
+      } = whole
       const maps = {
+        // Only the blue channel is replaced. Keep this choice through further combinations.
+        ...(surface.anisotropyMap !== undefined && said?.anisotropy?.strength !== undefined
+          ? { anisotropyDirectionOnly: true }
+          : {}),
         ...(roughnessMap === undefined || said?.roughness !== undefined ? {} : { roughnessMap }),
         ...(metalnessMap === undefined || said?.metalness !== undefined ? {} : { metalnessMap }),
         ...(coatMap === undefined || said?.coat?.strength !== undefined ? {} : { coatMap }),
         ...(coatRoughnessMap === undefined || said?.coat?.roughness !== undefined ? {} : { coatRoughnessMap }),
+        ...(iridescenceMap === undefined || said?.iridescence?.strength !== undefined ? {} : { iridescenceMap }),
+        ...(iridescenceThicknessMap === undefined || said?.iridescence?.thickness !== undefined
+          ? {}
+          : { iridescenceThicknessMap }),
+        ...(sheenColorMap === undefined ? {} : { sheenColorMap }),
+        ...(sheenRoughnessMap === undefined || said?.sheen?.roughness !== undefined ? {} : { sheenRoughnessMap }),
+        ...(transmissionMap === undefined || said?.transmission !== undefined ? {} : { transmissionMap }),
+        ...(thicknessMap === undefined || said?.thickness !== undefined ? {} : { thicknessMap }),
       }
       const over = materialOver(said, inner)
       const material = over?.doubleSided !== undefined || sides === doubleSided ? over : { ...over, doubleSided: sides }

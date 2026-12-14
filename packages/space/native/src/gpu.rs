@@ -10,6 +10,7 @@ use wgpu::util::DeviceExt;
 
 use crate::failure;
 use crate::frame::Passes;
+use crate::layout::LAYER_MAPS;
 use crate::sky;
 use crate::store::{Holds, SkyResources, material, upload_texture};
 use crate::targets::Pool;
@@ -32,8 +33,9 @@ pub(crate) const CAPTURES_BINDING: u32 = 15;
 /// Samples a pixel where a world asks for smooth edges: each pixel is lit once, and its edges are
 /// covered by four samples, as wgpu draws on every GPU.
 pub(crate) const MSAA: u32 = 4;
-/// Where a mesh's surface group binds its pictures: its finish, its glow map, its coat in red and green;
-/// and where it binds what it says of its glow and its alpha.
+/// Where a mesh's surface group binds its pictures: its finish, its glow map, and its layer maps,
+/// one texture of `LAYER_MAPS` layers: its coat and thin film, its anisotropy, its sheen; and where
+/// it binds what it says of its glow and its alpha.
 pub(crate) const SURFACE_PICTURES: [u32; 3] = [0, 2, 3];
 pub(crate) const SURFACE_UNIFORM: u32 = 5;
 /// Where a surface group binds the points a cloud's cards are moved to, eight floats a point.
@@ -51,8 +53,8 @@ pub(crate) struct Layouts {
     pub(crate) cast: wgpu::BindGroupLayout,
     /// A texture and how it's sampled.
     pub(crate) material: wgpu::BindGroupLayout,
-    /// A mesh's own surface: its finish, how they're sampled, its glow map, its coat's two
-    /// pictures, and what it says of its glow and its alpha (`SURFACE_PICTURES`).
+    /// A mesh's own surface: its finish, how they're sampled, its glow map, its layer maps, and
+    /// what it says of its glow and its alpha (`SURFACE_PICTURES`).
     pub(crate) surface: wgpu::BindGroupLayout,
     /// A sky from a picture: its reflected levels, the picture, how they're sampled, and its light
     /// from everywhere as harmonics.
@@ -77,6 +79,8 @@ pub(crate) struct Gpu {
     pub(crate) white: crate::store::Material,
     /// A texel of white, as numbers: what a mesh's surface binds where it has no picture.
     pub(crate) white_view: wgpu::TextureView,
+    /// A texel of white in each layer: what a mesh's surface binds where it has no layer maps.
+    pub(crate) white_layers: wgpu::TextureView,
     /// What a mesh's surface binds for points when it draws none: one point of zeros.
     pub(crate) no_points: wgpu::Buffer,
     /// What a frame binds for its captures when it has none: one cube of nothing.
@@ -223,7 +227,7 @@ impl Layouts {
                     texture_entry(SURFACE_PICTURES[0], filtered, wgpu::TextureViewDimension::D2),
                     entry(1, fragment, wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering)),
                     texture_entry(SURFACE_PICTURES[1], filtered, wgpu::TextureViewDimension::D2),
-                    texture_entry(SURFACE_PICTURES[2], filtered, wgpu::TextureViewDimension::D2),
+                    texture_entry(SURFACE_PICTURES[2], filtered, wgpu::TextureViewDimension::D2Array),
                     uniform_entry(SURFACE_UNIFORM, fragment),
                     storage_entry(SURFACE_POINTS, wgpu::ShaderStages::VERTEX),
                 ],
@@ -293,6 +297,7 @@ impl Gpu {
             ..Default::default()
         });
         let white_view = upload_texture(&device, &queue, &passes.mipmap, 1, 1, &[255, 255, 255, 255], Holds::Data);
+        let white_layers = crate::store::upload_layers(&device, &queue, &passes.mipmap, 1, 1, LAYER_MAPS, &[255; 4 * LAYER_MAPS as usize]);
         let white = material(&device, &layouts.material, &white_view, &smooth_sampler);
         let no_points = device.create_buffer_init(&wgpu::util::BufferInitDescriptor { label: Some("no points"), contents: &[0; 32], usage: wgpu::BufferUsages::STORAGE });
         let mut card = crate::layout::SurfaceUniform::zeroed();
@@ -336,6 +341,7 @@ impl Gpu {
             shadow_sampler,
             white,
             white_view,
+            white_layers,
             no_points,
             no_captures,
             cloud_surface,

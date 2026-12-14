@@ -17,6 +17,10 @@ interface Material {
   readonly roughness?: number
   readonly metalness?: number
   readonly coat?: { readonly strength: number; readonly roughness?: number }
+  readonly anisotropy?: { readonly strength: number; readonly rotation: number }
+  readonly iridescence?: { readonly strength: number; readonly ior: number; readonly thickness?: number }
+  readonly sheen?: { readonly strength: number; readonly roughness?: number }
+  readonly dispersion?: number
   readonly emission?: number
   readonly opacity?: number
   readonly transmission?: number
@@ -34,6 +38,16 @@ export interface Surface {
   readonly glowMap?: Uint8Array
   readonly coatMap?: Uint8Array
   readonly coatRoughnessMap?: Uint8Array
+  readonly anisotropyMap?: Uint8Array
+  readonly iridescenceMap?: Uint8Array
+  readonly iridescenceThicknessMap?: Uint8Array
+  readonly iridescenceThickness?: readonly [number, number]
+  readonly sheenColor?: Vec3
+  readonly sheenColorMap?: Uint8Array
+  readonly sheenRoughnessMap?: Uint8Array
+  readonly transmissionMap?: Uint8Array
+  readonly thicknessMap?: Uint8Array
+  readonly unread?: ReadonlyArray<string>
   readonly alpha?: "opaque" | "blend" | { readonly cutoff: number }
   readonly roughnessMap?: Uint8Array
   readonly metalnessMap?: Uint8Array

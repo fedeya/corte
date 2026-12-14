@@ -148,15 +148,27 @@ it.effect("reads what a glTF's surfaces are made of: metal, roughness, clear coa
         metalnessMap: rust,
       },
       // A coat from a texture varies across a surface, which a material can't say: unsaid rather
-      // than guessed from the factor the texture scales.
-      { triangles: 2, alpha, material: { roughness: 0.7, metalness: 0 } },
+      // than guessed from the factor the texture scales, and said to be.
+      {
+        triangles: 2,
+        alpha,
+        material: { roughness: 0.7, metalness: 0 },
+        unread: ["Its clearcoat texture isn't drawn: its primitive has no texture coordinates to lay it by"],
+      },
     ])
     // One picture, however many surfaces use it.
     const twice = yield* glb(surfaced({ rustTwice: true }))
     expect(twice.surfaces?.[4]?.roughnessMap).toBe(twice.surfaces?.[3]?.roughnessMap)
     // A texture read by other texture coordinates can't be painted: matte, not a dull metal.
     const other = yield* glb(surfaced({ texCoord: 1 }))
-    expect(other.surfaces?.[4]).toEqual({ triangles: 2, name: "Rust", alpha })
+    expect(other.surfaces?.[4]).toEqual({
+      triangles: 2,
+      name: "Rust",
+      alpha,
+      unread: [
+        "Its metallic-roughness texture isn't drawn: it's laid by texture coordinates 1, and Space lays pictures by the first",
+      ],
+    })
     // Sized, a model keeps them.
     expect(fit(mesh, { size: 2 }).surfaces).toEqual(mesh.surfaces)
     // A red material with glTF's default finish: all metal, all rough.

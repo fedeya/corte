@@ -28,14 +28,27 @@ export const packedGrid = (a: Grid, b: Grid) => {
   return { width: Math.max(1, Math.floor(width * ratio)), height: Math.max(1, Math.floor(height * ratio)) }
 }
 
-/** What a mesh's surfaces are mixed with: `outer` over `inner`, field by field, the coat's too. */
+/**
+ * What a mesh's surfaces are mixed with: `outer` over `inner`, field by field, a coat's,
+ * anisotropy's, iridescence's and sheen's too.
+ */
 export const materialOver = (outer: Material | undefined, inner: Material | undefined): Material | undefined => {
   if (outer === undefined) return inner
   if (inner === undefined) return outer
-  const coat =
-    outer.coat === undefined || inner.coat === undefined ? (outer.coat ?? inner.coat) : { ...inner.coat, ...outer.coat }
-  return { ...inner, ...outer, ...(coat === undefined ? {} : { coat }) }
+  const { coat, anisotropy, iridescence, sheen } = outer
+  return {
+    ...inner,
+    ...outer,
+    ...(coat && inner.coat ? { coat: { ...inner.coat, ...coat } } : {}),
+    ...(anisotropy && inner.anisotropy ? { anisotropy: { ...inner.anisotropy, ...anisotropy } } : {}),
+    ...(iridescence && inner.iridescence ? { iridescence: { ...inner.iridescence, ...iridescence } } : {}),
+    ...(sheen && inner.sheen ? { sheen: { ...inner.sheen, ...sheen } } : {}),
+  }
 }
+
+/** How much of a layer a material has: its `strength`, 1 when it says none, 0 without the layer. */
+export const strengthOf = (layer: { readonly strength?: number } | undefined) =>
+  layer === undefined ? 0 : (layer.strength ?? 1)
 
 /**
  * Resolve imported finish factors and film overrides once for drawing and inspection: `mapped`
@@ -54,6 +67,7 @@ export const finishOf = (
   const variable = metallicMap || shader
   const metalness = matte ? 0 : (material?.metalness ?? (metallicMap ? 1 : 0))
   const transmission = matte || material?.unlit || (!variable && metalness === 1) ? 0 : (material?.transmission ?? 0)
+  // The base finish. A film can add shine where its mapped thickness and strength are positive.
   const shiny =
     !matte &&
     (metallicMap ||
@@ -61,7 +75,8 @@ export const finishOf = (
       transmission > 0 ||
       material?.ior !== undefined ||
       material?.roughness !== undefined ||
-      material?.metalness !== undefined)
+      material?.metalness !== undefined ||
+      strengthOf(material?.anisotropy) > 0)
   return {
     shiny,
     metalness,

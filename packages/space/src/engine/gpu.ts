@@ -38,7 +38,7 @@ export interface FrameTexture {
 /**
  * What a mesh's surface holds of its own, as the renderer reads it: the textures added before it
  * that it reads pixel by pixel, each -1 without one (its roughness in green and metalness in blue,
- * the colors it glows in, how much clear coat it has in red, and the coat's roughness in green);
+ * the colors it glows in), and its layer maps, from `addLayers`, or -1;
  * the color it glows in, linear, which its glow map scales, or none to glow in its own color; the
  * alpha below which its picture cuts it out, 0 to read no alpha; and whether that alpha is how much
  * light it lets through instead, which the cutoff only cuts its shadow by.
@@ -48,7 +48,7 @@ export interface FrameTexture {
 export interface MeshSurface {
   readonly finish: number
   readonly glowMap: number
-  readonly coat: number
+  readonly layers: number
   readonly glow?: readonly [number, number, number] | undefined
   readonly cutoff: number
   readonly blend: boolean
@@ -79,6 +79,14 @@ export interface Stage {
    * sampled, or, not `color`, numbers read as they are, as a finish's.
    */
   readonly addTexture: (texture: Canvas, pixelated: boolean, color: boolean) => Effect.Effect<number, GpuError>
+  /**
+   * A mesh's layer maps: `LayerMaps.layers` pictures of numbers `width` by `height`, one after
+   * another in `rgba`: its coat's strength and roughness and its thin film's strength and
+   * thickness; its anisotropy's direction and strength; its sheen's color, encoded as sRGB, and
+   * roughness. Numbered apart from textures, in the order added. A stage without it draws no
+   * surface's layer maps, and reads their numbers as the material says them all over.
+   */
+  readonly addLayers?: (maps: Canvas) => Effect.Effect<number, GpuError>
   /**
    * A panorama, `width` by `height` texels of linear light, three floats each, made ready to light
    * worlds with: its light from everywhere, and the picture as each roughness reflects it.
@@ -161,6 +169,7 @@ const decodeStage = Schema.decodeUnknownEffect(
     addShader: NativeFunction,
     addMesh: NativeFunction,
     addTexture: NativeFunction,
+    addLayers: NativeFunction,
     addPanorama: NativeFunction,
     render: NativeFunction,
   }),
@@ -263,6 +272,8 @@ const renderer = Effect.fnUntraced(function* (addon: Effect.Effect<unknown, GpuE
         call("addTexture", decodeIndex, (): unknown =>
           Reflect.apply(methods.addTexture, made, [width, height, rgba, pixelated, color]),
         ),
+      addLayers: ({ width, height, rgba }: Canvas) =>
+        call("addLayers", decodeIndex, (): unknown => Reflect.apply(methods.addLayers, made, [width, height, rgba])),
       addPanorama: (width: number, height: number, rgb: Float32Array) =>
         call("addPanorama", decodeIndex, (): unknown => Reflect.apply(methods.addPanorama, made, [width, height, rgb])),
       render: (canvas: Canvas, frames: ReadonlyArray<WorldFrame>, textures: ReadonlyArray<FrameTexture>) =>

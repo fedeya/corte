@@ -11,7 +11,7 @@ use super::program::{Bound, Sources};
 use super::{Exposure, storage, uniform};
 use crate::failure;
 use crate::gpu::{AMBIENT_BINDING, CAPTURES_BINDING, COLOR, DEPTH, DEPTH_VIEW, FRAME_SKY, Gpu, LAYER_DEPTHS, Layouts, MSAA, NORMAL, common, sky_lighting};
-use crate::layout::{CASTS_SHADOW, CLEAR, DOUBLE_SIDED, FrameUniform, LampUniform, INSTANCE_FLOATS, INSTANCE_HEADER, Instance, MIRRORED, VERTEX_FLOATS, instance_attributes, vertex_attributes, wgsl_constants};
+use crate::layout::{CASTS_SHADOW, CLEAR, DOUBLE_SIDED, TRANSMITS, FrameUniform, LampUniform, INSTANCE_FLOATS, INSTANCE_HEADER, Instance, MIRRORED, VERTEX_FLOATS, instance_attributes, vertex_attributes, wgsl_constants};
 use crate::store::{Material, Mesh, SkyResources};
 use crate::targets::Targets;
 use crate::world::World;
@@ -22,7 +22,16 @@ pub(super) const SKIN: &str = include_str!("skin.wgsl");
 
 /// The scene's shaders: the solid and the clear things'.
 pub(crate) fn scene_source() -> String {
-    format!("{}const PATCHES: u32 = {}u;\n{}\n{SKIN}\n{}", wgsl_constants(), super::capture::PATCHES, common(0, FRAME_SKY), concat!(include_str!("scene.wgsl"), "\n", include_str!("../scatter/light.wgsl"), "\n", include_str!("transmission.wgsl")))
+    format!("{}const PATCHES: u32 = {}u;\n{}\n{SKIN}\n{}", wgsl_constants(), super::capture::PATCHES, common(0, FRAME_SKY), concat!(
+            include_str!("scene.wgsl"), "\n",
+            include_str!("layers.wgsl"), "\n",
+            include_str!("anisotropy.wgsl"), "\n",
+            include_str!("iridescence.wgsl"), "\n",
+            include_str!("sheen.wgsl"), "\n",
+            include_str!("../scatter/light.wgsl"), "\n",
+            include_str!("transmission.wgsl"), "\n",
+            include_str!("dispersion.wgsl"),
+        ))
 }
 
 /// How a pipeline that draws things reads a vertex and an instance, from the attributes given.
@@ -222,7 +231,7 @@ fn batches(rows: Vec<(&Instance, Option<Copied>)>, ordered: bool) -> (Vec<Batch>
         data.extend_from_slice(&bytemuck::cast_slice::<Instance, f32>(std::slice::from_ref(*row))[INSTANCE_HEADER..]);
         // Each pane reads the accumulated image behind it. Even copies of one mesh
         // need separate draws so the next pane sees the preceding one.
-        let transmits = ordered && row.optics < -1.5;
+        let transmits = ordered && row.flags as u32 & TRANSMITS != 0;
         // A surface shader can raise roughness even on an otherwise polished pane.
         let may_blur = transmits && (row.roughness > 0.02 || shader != 0);
         match batches.last_mut() {

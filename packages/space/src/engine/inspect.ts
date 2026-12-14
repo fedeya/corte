@@ -2,6 +2,8 @@ import { build } from "@corte/geometry/internal/build"
 import { checkColumns, describeShader } from "./attributes.ts"
 import { drawnPixelated } from "./resources.ts"
 import { bindingOf, runsOf, materialOver, finishOf } from "./surfaces.ts"
+import * as Layers from "./layers.ts"
+import { LayerMaps } from "../internal/generated/space-native.ts"
 import { localLighting, mirrorSettings, reflectionSource } from "./mirror.ts"
 import * as M from "./math.ts"
 import * as Shadows from "./shadows.ts"
@@ -70,8 +72,38 @@ const firstOf = (path: Pass.Path): M.Affine | undefined => {
 }
 
 type Optics = NonNullable<ReturnType<InspectWorld>["optics"]>[number]
+type Layered = NonNullable<ReturnType<InspectWorld>["layers"]>[number]
+type Unread = NonNullable<ReturnType<InspectWorld>["unread"]>[number]
 const optical = (m: Space.Material | undefined) =>
-  m?.transmission !== undefined || m?.ior !== undefined || m?.thickness !== undefined || m?.opacity !== undefined
+  m?.transmission !== undefined ||
+  m?.ior !== undefined ||
+  m?.thickness !== undefined ||
+  m?.opacity !== undefined ||
+  m?.dispersion !== undefined
+const layering = (m: Space.Material | undefined) =>
+  m?.anisotropy !== undefined || m?.iridescence !== undefined || m?.sheen !== undefined
+const mapNames = [
+  [LayerMaps.anisotropy | LayerMaps.anisotropyStrength, "anisotropyMap"],
+  [LayerMaps.iridescence, "iridescenceMap"],
+  [LayerMaps.iridescenceThickness, "iridescenceThicknessMap"],
+  [LayerMaps.sheenColor, "sheenColorMap"],
+  [LayerMaps.sheenRoughness, "sheenRoughnessMap"],
+  [LayerMaps.transmission, "transmissionMap"],
+  [LayerMaps.thickness, "thicknessMap"],
+] as const
+/** A color of linear light as `#RRGGBB`. */
+const hex = (linear: Space.Vec3) =>
+  "#" +
+  linear
+    .map((channel) => {
+      const c = Math.min(1, Math.max(0, channel))
+      const encoded = c <= 0.0031308 ? c * 12.92 : 1.055 * c ** (1 / 2.4) - 0.055
+      return Math.round(encoded * 255)
+        .toString(16)
+        .padStart(2, "0")
+    })
+    .join("")
+    .toUpperCase()
 
 // Keep the same run and posed-owner boundaries as the renderer. A named
 // shader binds once, but different runs can inherit different materials.
@@ -82,6 +114,8 @@ const inspectSurfaces = (
   at: string,
   copies: number,
   optics: Array<Optics>,
+  layers: Array<Layered>,
+  unread: Array<Unread>,
   inherited?: Group["reflections"],
   lit = false,
 ) => {
@@ -100,8 +134,9 @@ const inspectSurfaces = (
     !mirrorSettings(thing.reflections ?? inherited) &&
     !thing.material?.shader &&
     !optical(thing.material) &&
-    !edits.some(optical) &&
-    !mesh?.surfaces?.some((run) => optical(run.material))
+    !layering(thing.material) &&
+    !edits.some((paint) => optical(paint) || layering(paint)) &&
+    !mesh?.surfaces?.some((run) => optical(run.material) || layering(run.material) || run.unread !== undefined)
   ) {
     return undefined
   }
@@ -116,6 +151,61 @@ const inspectSurfaces = (
     const outer = materialOver(override, thing.material)
     const m = materialOver(outer, run?.material)
     surfaces.set(key, surfaces.get(key) === true || !m?.unlit)
+    const which = run?.name === undefined ? {} : { surface: run.name }
+    if (run?.unread !== undefined && run.unread.length > 0) unread.push({ at, ...which, notes: run.unread })
+    const reads = Layers.readsOf(run === undefined ? 0 : Layers.mapsOf(run), outer)
+    const resolved = Layers.resolve(m, run ?? {}, reads)
+    const because: "unlit" | "matte" | undefined = m?.unlit === true ? "unlit" : m?.matte === true ? "matte" : undefined
+    const ignored =
+      because === undefined
+        ? []
+        : (["anisotropy", "iridescence", "sheen"] as const).flatMap((layer) =>
+            m?.[layer] === undefined || (layer === "sheen" && because === "matte") ? [] : [{ layer, because }],
+          )
+    if (Layers.layered(resolved) || ignored.length > 0) {
+      const { anisotropy, iridescence, sheen } = resolved
+      const maps = mapNames.flatMap(([bit, name]) => ((reads & bit) === 0 ? [] : [name]))
+      const [thinnest, thickest] = iridescence.thickness
+      const sheenStrength = m?.unlit === true ? 0 : (m?.sheen?.strength ?? 1)
+      layers.push({
+        at,
+        ...which,
+        copies,
+        ...(anisotropy.strength > 0
+          ? {
+              anisotropy: {
+                ...anisotropy,
+                along:
+                  mesh !== undefined && mesh.uvs === undefined
+                    ? "none"
+                    : (reads & LayerMaps.anisotropy) !== 0
+                      ? "map"
+                      : "tangent",
+              },
+            }
+          : {}),
+        ...(iridescence.strength > 0
+          ? {
+              iridescence: {
+                strength: iridescence.strength,
+                ior: iridescence.ior,
+                thickness: thinnest === thickest ? thickest : [thinnest, thickest],
+              },
+            }
+          : {}),
+        ...(sheen.color.some((channel) => channel > 0)
+          ? {
+              sheen: {
+                color: m?.sheen?.color ?? hex(run?.sheenColor ?? [1, 1, 1]),
+                strength: sheenStrength,
+                roughness: sheen.roughness,
+              },
+            }
+          : {}),
+        ...(maps.length === 0 ? {} : { maps }),
+        ...(ignored.length === 0 ? {} : { ignored }),
+      })
+    }
     if (!m || !optical(m)) continue
     const {
       transmission: amount,
@@ -136,9 +226,12 @@ const inspectSurfaces = (
       ...(run?.name === undefined ? {} : { surface: run.name }),
       opacity: m.opacity ?? 1,
       transmission: m.transmission ?? 0,
-      effectiveTransmission: variable && amount > 0 ? "per pixel" : amount * (1 - metalness),
+      effectiveTransmission:
+        (variable || (reads & LayerMaps.transmission) !== 0) && amount > 0 ? "per pixel" : amount * (1 - metalness),
       ior,
       thickness,
+      dispersion: resolved.dispersion,
+      effectiveDispersion: amount > 0 && thickness > 0 ? resolved.dispersion : 0,
       roughness,
       metalness,
       matte: m.matte ?? false,
@@ -198,6 +291,8 @@ export const inspectWorld =
     }
     const animations: Array<AnimationSummary> = []
     const optics: Array<Optics> = []
+    const layers: Array<Layered> = []
+    const unread: Array<Unread> = []
     const shadowSurfaces: Array<NonNullable<SpatialContents["shadowSurfaces"]>[number]> = []
     const shaders: Array<ShaderSummary> = []
     const graph = new Pass.Graph()
@@ -329,7 +424,7 @@ export const inspectWorld =
                 receive: Shadows.receives(thing.shadow),
               })
             }
-            const surfaces = inspectSurfaces(thing, mesh, nodes, at, visible, optics, inherited, lit)
+            const surfaces = inspectSurfaces(thing, mesh, nodes, at, visible, optics, layers, unread, inherited, lit)
             const empty = typeof shape !== "string" && shape.kind === "points" && shape.count === 0
             if (!empty && surfaces?.size !== 0) held++
             let captured = false
@@ -682,6 +777,8 @@ export const inspectWorld =
       ...(shapes.length === 0 ? {} : { shapes }),
       ...(animations.length === 0 ? {} : { animations }),
       ...(optics.length ? { optics } : {}),
+      ...(layers.length ? { layers } : {}),
+      ...(unread.length ? { unread } : {}),
       ...(shaders.length ? { shaders } : {}),
       ...(computed.list.length ? { computes: computed.list } : {}),
       ...(passes.length ? { passes } : {}),

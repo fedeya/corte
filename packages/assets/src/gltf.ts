@@ -16,9 +16,13 @@ import {
 } from "@gltf-transform/core"
 import {
   ALL_EXTENSIONS,
+  type Anisotropy,
   type Clearcoat,
+  type Dispersion,
   type EmissiveStrength,
   type IOR,
+  type Iridescence,
+  type Sheen,
   type Transmission,
   type Volume,
 } from "@gltf-transform/extensions"
@@ -503,10 +507,12 @@ const fromDocument = ({
         : skinOf(skinStarts.keys(), numbered, Float32Array.from(joints), Float32Array.from(weights))
     // A surface a primitive, as glTF draws them: each its own, and sorted by where it is when clear.
     // Surfaces that use one texture share its picture.
-    const surfaces = drawn.map(({ triangles: count, material, coordinates }): Surface => ({
-      triangles: count,
-      ...(material === null ? { alpha: "opaque" } : surfaceOf(material, coordinates)),
-    }))
+    // A part its cutout hides everywhere draws nothing, so nothing of it goes undrawn.
+    const surfaces = drawn.map(({ triangles: count, material, coordinates }): Surface => {
+      if (material === null) return { triangles: count, alpha: "opaque" }
+      const { unread, ...surface } = surfaceOf(material, coordinates)
+      return { triangles: count, ...surface, ...(count > 0 && unread !== undefined ? { unread } : {}) }
+    })
     // Each surface's material says whether it's drawn on both sides, as the file's does; one with
     // no material is drawn on one and opaque, as glTF's default material is.
     const model =
@@ -529,12 +535,53 @@ const fromDocument = ({
 const share = (value: number) => Math.min(1, Math.max(0, value))
 
 /**
- * The picture of a texture a material names, when it can be laid: by the first texture
- * coordinates, which a primitive with `coordinates` has. One by other coordinates, or with no
- * picture glTF Transform read, can't.
+ * Reads the pictures a material names, when they can be laid: by the first texture coordinates,
+ * which a primitive with `coordinates` has. One by other coordinates, on a primitive without
+ * them, or with no picture glTF Transform read, can't, and `unread` says so in a sentence, as it
+ * does of a picture `KHR_texture_transform` moves, which is laid as if unmoved.
  */
-const laid = (texture: Texture | null, info: TextureInfo | null, coordinates: boolean): Uint8Array | undefined =>
-  coordinates && texture !== null && (info?.getTexCoord() ?? 0) === 0 ? (texture.getImage() ?? undefined) : undefined
+const pictures = (coordinates: boolean, unread: Array<string>) => {
+  const laid = (texture: Texture | null, info: TextureInfo | null, what: string): Uint8Array | undefined => {
+    if (texture === null) return undefined
+    const set = info?.getTexCoord() ?? 0
+    if (!coordinates) {
+      unread.push(`Its ${what} isn't drawn: its primitive has no texture coordinates to lay it by`)
+      return undefined
+    }
+    if (set !== 0) {
+      unread.push(
+        `Its ${what} isn't drawn: it's laid by texture coordinates ${set}, and Space lays pictures by the first`,
+      )
+      return undefined
+    }
+    const image = texture.getImage()
+    if (image === null) {
+      unread.push(`Its ${what} isn't drawn: its picture wasn't read with the file`)
+      return undefined
+    }
+    if (info !== null && info.getExtension("KHR_texture_transform") !== null) {
+      unread.push(`Its ${what} is laid as if unmoved: Space doesn't apply KHR_texture_transform`)
+    }
+    return image
+  }
+  return laid
+}
+
+// The material extensions this reader draws, the parts of them it leaves out said apart.
+const readExtensions = new Set([
+  "KHR_materials_unlit",
+  "KHR_materials_emissive_strength",
+  "KHR_materials_clearcoat",
+  "KHR_materials_transmission",
+  "KHR_materials_volume",
+  "KHR_materials_ior",
+  "KHR_materials_anisotropy",
+  "KHR_materials_iridescence",
+  "KHR_materials_sheen",
+  "KHR_materials_dispersion",
+])
+
+const degrees = (radians: number) => (radians * 180) / Math.PI
 
 /**
  * What a glTF material makes a surface: its name, its pictures, and what it's made of, as Space's
@@ -547,14 +594,21 @@ const laid = (texture: Texture | null, info: TextureInfo | null, coordinates: bo
  * Its emissive factor is the surface's glow, at its `emissive_strength`, and its emissive texture
  * the glow map; one that can't be laid leaves it dark, rather than glowing all over. Its clear coat
  * is its coat, and the coat's textures its coat maps; a coat's texture that can't be laid leaves it
- * uncoated, and a coat roughness's leaves Space's default. Its normal map's `scale` is its
- * `normalScale`, and its `doubleSided` its own. Its alpha mode is its surface's `alpha`: a blended
- * material's base color alpha is its opacity, and a cutout's alpha cutoff is the surface's over its
- * base color's alpha, which Space's cutoff doesn't read.
+ * uncoated, and a coat roughness's leaves Space's default; its transmission's and thickness's
+ * textures are their maps, and one that can't be laid leaves its factor unread. Its anisotropy, iridescence and sheen
+ * are their namesakes, the anisotropy's rotation in degrees, and their textures their maps, by the
+ * same rules: a strength's or a color's texture that can't be laid leaves it without, a
+ * roughness's leaves Space's default, and a thickness's leaves the film its thickest, as glTF has
+ * it without one. Its dispersion is its own. Its normal map's `scale` is its `normalScale`, and its
+ * `doubleSided` its own. Its alpha mode is its surface's `alpha`: a blended material's base color
+ * alpha is its opacity, and a cutout's alpha cutoff is the surface's over its base color's alpha,
+ * which Space's cutoff doesn't read. What it says that Space doesn't draw, `unread` lists.
  */
 const surfaceOf = (material: GltfMaterial, coordinates: boolean): Omit<Surface, "triangles"> => {
+  const unread: Array<string> = []
+  const laid = pictures(coordinates, unread)
   const name = material.getName()
-  const image = laid(material.getBaseColorTexture(), material.getBaseColorTextureInfo(), coordinates)
+  const image = laid(material.getBaseColorTexture(), material.getBaseColorTextureInfo(), "base color texture")
   const [r, g, b] = material.getBaseColorFactor()
   const alpha = material.getAlpha()
   const mode = material.getAlphaMode()
@@ -570,36 +624,112 @@ const surfaceOf = (material: GltfMaterial, coordinates: boolean): Omit<Surface, 
   const opacity = mode === "BLEND" && alpha < 1 ? { opacity: share(alpha) } : {}
   const sided = material.getDoubleSided() ? { doubleSided: true } : {}
   if (material.getExtension("KHR_materials_unlit") !== null) {
-    return { ...shown, material: { unlit: true, ...opacity, ...sided } }
+    return { ...shown, material: { unlit: true, ...opacity, ...sided }, ...(unread.length ? { unread } : {}) }
   }
-  const finish = laid(material.getMetallicRoughnessTexture(), material.getMetallicRoughnessTextureInfo(), coordinates)
-  const normalMap = laid(material.getNormalTexture(), material.getNormalTextureInfo(), coordinates)
+  for (const extension of material.listExtensions()) {
+    if (!readExtensions.has(extension.extensionName)) {
+      unread.push(`Its material's ${extension.extensionName} isn't drawn`)
+    }
+  }
+  const finish = laid(
+    material.getMetallicRoughnessTexture(),
+    material.getMetallicRoughnessTextureInfo(),
+    "metallic-roughness texture",
+  )
+  const normalMap = laid(material.getNormalTexture(), material.getNormalTextureInfo(), "normal texture")
+  if (material.getOcclusionTexture() !== null) unread.push("Its occlusion texture isn't drawn")
   const scale = material.getNormalScale()
   const [red = 0, green = 0, blue = 0] = material.getEmissiveFactor()
-  const glowMap = laid(material.getEmissiveTexture(), material.getEmissiveTextureInfo(), coordinates)
+  const glowMap = laid(material.getEmissiveTexture(), material.getEmissiveTextureInfo(), "emissive texture")
   const glows = red + green + blue > 0 && (material.getEmissiveTexture() === null || glowMap !== undefined)
   const strength =
     material.getExtension<EmissiveStrength>("KHR_materials_emissive_strength")?.getEmissiveStrength() ?? 1
   const coat = material.getExtension<Clearcoat>("KHR_materials_clearcoat")
   const coatMap =
-    coat === null ? undefined : laid(coat.getClearcoatTexture(), coat.getClearcoatTextureInfo(), coordinates)
+    coat === null ? undefined : laid(coat.getClearcoatTexture(), coat.getClearcoatTextureInfo(), "clearcoat texture")
   const coatRoughnessMap =
     coat === null
       ? undefined
-      : laid(coat.getClearcoatRoughnessTexture(), coat.getClearcoatRoughnessTextureInfo(), coordinates)
+      : laid(
+          coat.getClearcoatRoughnessTexture(),
+          coat.getClearcoatRoughnessTextureInfo(),
+          "clearcoat roughness texture",
+        )
+  if (coat !== null && coat.getClearcoatNormalTexture() !== null) {
+    unread.push("Its clearcoat normal texture isn't drawn")
+  }
   const coated = coat !== null && (coat.getClearcoatTexture() === null || coatMap !== undefined)
   const coatStrength = coated ? share(coat.getClearcoatFactor()) : 0
   const transmission = material.getExtension<Transmission>("KHR_materials_transmission")
   const volume = material.getExtension<Volume>("KHR_materials_volume")
   const ior = material.getExtension<IOR>("KHR_materials_ior")?.getIOR()
-  // Read uniform optical properties only. A mapped factor is a multiplier,
-  // so applying it to the whole surface would turn opaque frames to glass.
+  // A mapped factor is a multiplier, so a map that can't be laid leaves its factor unread: all
+  // over, it would turn a window's opaque frame to glass.
+  const transmissionMap =
+    transmission === null
+      ? undefined
+      : laid(transmission.getTransmissionTexture(), transmission.getTransmissionTextureInfo(), "transmission texture")
+  const thicknessMap =
+    volume === null
+      ? undefined
+      : laid(volume.getThicknessTexture(), volume.getThicknessTextureInfo(), "thickness texture")
+  if (
+    volume !== null &&
+    (Number.isFinite(volume.getAttenuationDistance()) || volume.getAttenuationColor().some((c) => c !== 1))
+  ) {
+    unread.push("Its volume's attenuation isn't drawn")
+  }
+  const anisotropy = material.getExtension<Anisotropy>("KHR_materials_anisotropy")
+  const anisotropyMap =
+    anisotropy === null
+      ? undefined
+      : laid(anisotropy.getAnisotropyTexture(), anisotropy.getAnisotropyTextureInfo(), "anisotropy texture")
+  const anisotropyStrength =
+    anisotropy === null || (anisotropy.getAnisotropyTexture() !== null && anisotropyMap === undefined)
+      ? 0
+      : share(anisotropy.getAnisotropyStrength())
+  const film = material.getExtension<Iridescence>("KHR_materials_iridescence")
+  const iridescenceMap =
+    film === null
+      ? undefined
+      : laid(film.getIridescenceTexture(), film.getIridescenceTextureInfo(), "iridescence texture")
+  const iridescenceThicknessMap =
+    film === null
+      ? undefined
+      : laid(
+          film.getIridescenceThicknessTexture(),
+          film.getIridescenceThicknessTextureInfo(),
+          "iridescence thickness texture",
+        )
+  const iridescent =
+    film === null || (film.getIridescenceTexture() !== null && iridescenceMap === undefined)
+      ? 0
+      : share(film.getIridescenceFactor())
+  const thinnest = Math.max(0, film?.getIridescenceThicknessMinimum() ?? 100)
+  const thickest = Math.max(0, film?.getIridescenceThicknessMaximum() ?? 400)
+  const sheen = material.getExtension<Sheen>("KHR_materials_sheen")
+  const sheenColorMap =
+    sheen === null
+      ? undefined
+      : laid(sheen.getSheenColorTexture(), sheen.getSheenColorTextureInfo(), "sheen color texture")
+  const sheenRoughnessMap =
+    sheen === null
+      ? undefined
+      : laid(sheen.getSheenRoughnessTexture(), sheen.getSheenRoughnessTextureInfo(), "sheen roughness texture")
+  const [sheenRed = 0, sheenGreen = 0, sheenBlue = 0] = sheen?.getSheenColorFactor() ?? []
+  const sheened =
+    sheen !== null &&
+    sheenRed + sheenGreen + sheenBlue > 0 &&
+    (sheen.getSheenColorTexture() === null || sheenColorMap !== undefined)
+  const dispersion = material.getExtension<Dispersion>("KHR_materials_dispersion")?.getDispersion() ?? 0
   const made: NonNullable<Surface["material"]> = {
     ...(ior !== undefined && ior >= 1 ? { ior } : {}),
-    ...(transmission?.getTransmissionTexture() === null
+    ...(transmission !== null && (transmission.getTransmissionTexture() === null || transmissionMap !== undefined)
       ? { transmission: share(transmission.getTransmissionFactor()) }
       : {}),
-    ...(volume?.getThicknessTexture() === null ? { thickness: volume.getThicknessFactor() } : {}),
+    ...(volume !== null && (volume.getThicknessTexture() === null || thicknessMap !== undefined)
+      ? { thickness: Math.max(0, volume.getThicknessFactor()) }
+      : {}),
     ...(normalMap !== undefined && scale !== 1 ? { normalScale: scale } : {}),
     ...(material.getMetallicRoughnessTexture() === null || finish !== undefined
       ? { roughness: share(material.getRoughnessFactor()), metalness: share(material.getMetallicFactor()) }
@@ -614,6 +744,29 @@ const surfaceOf = (material: GltfMaterial, coordinates: boolean): Omit<Surface, 
           },
         }
       : {}),
+    ...(anisotropy !== null && anisotropyStrength > 0
+      ? { anisotropy: { strength: anisotropyStrength, rotation: degrees(anisotropy.getAnisotropyRotation()) } }
+      : {}),
+    ...(film !== null && iridescent > 0
+      ? {
+          iridescence: {
+            strength: iridescent,
+            ior: Math.max(1, film.getIridescenceIOR()),
+            ...(iridescenceThicknessMap === undefined ? { thickness: thickest } : {}),
+          },
+        }
+      : {}),
+    ...(sheen !== null && sheened
+      ? {
+          sheen: {
+            strength: 1,
+            ...(sheen.getSheenRoughnessTexture() === null || sheenRoughnessMap !== undefined
+              ? { roughness: share(sheen.getSheenRoughnessFactor()) }
+              : {}),
+          },
+        }
+      : {}),
+    ...(dispersion > 0 ? { dispersion } : {}),
     ...(glows && strength > 0 ? { emission: strength } : {}),
     ...opacity,
     ...sided,
@@ -627,6 +780,17 @@ const surfaceOf = (material: GltfMaterial, coordinates: boolean): Omit<Surface, 
     ...(made.emission === undefined || glowMap === undefined ? {} : { glowMap }),
     ...(made.coat === undefined || coatMap === undefined ? {} : { coatMap }),
     ...(made.coat?.roughness === undefined || coatRoughnessMap === undefined ? {} : { coatRoughnessMap }),
+    ...(made.anisotropy === undefined || anisotropyMap === undefined ? {} : { anisotropyMap }),
+    ...(made.iridescence === undefined || iridescenceMap === undefined ? {} : { iridescenceMap }),
+    ...(made.iridescence === undefined || iridescenceThicknessMap === undefined
+      ? {}
+      : { iridescenceThicknessMap, iridescenceThickness: [thinnest, thickest] as const }),
+    ...(made.sheen === undefined ? {} : { sheenColor: [sheenRed, sheenGreen, sheenBlue] as const }),
+    ...(made.sheen === undefined || sheenColorMap === undefined ? {} : { sheenColorMap }),
+    ...(made.sheen?.roughness === undefined || sheenRoughnessMap === undefined ? {} : { sheenRoughnessMap }),
+    ...(made.transmission === undefined || transmissionMap === undefined ? {} : { transmissionMap }),
+    ...(made.thickness === undefined || thicknessMap === undefined ? {} : { thicknessMap }),
+    ...(unread.length === 0 ? {} : { unread }),
   }
 }
 

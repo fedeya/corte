@@ -9,7 +9,7 @@ use std::path::Path;
 
 use ts_rs::{Config, TS};
 
-use crate::layout::{CASTS_SHADOW, CLEAR, DOUBLE_SIDED, FINISH_COAT, FINISH_COAT_ROUGHNESS, FINISH_METALNESS, FINISH_ROUGHNESS, Field, INSTANCE_FLOATS, INSTANCE_HEADER, Instance, MIRRORED, VERTEX_FLOATS, Vertex};
+use crate::layout::{CASTS_SHADOW, CLEAR, DOUBLE_SIDED, FINISH_COAT, FINISH_COAT_ROUGHNESS, FINISH_METALNESS, FINISH_ROUGHNESS, Field, INSTANCE_FLOATS, INSTANCE_HEADER, Instance, LAYER_ANISOTROPY, LAYER_ANISOTROPY_STRENGTH, LAYER_IRIDESCENCE, LAYER_IRIDESCENCE_THICKNESS, LAYER_MAPS, LAYER_SHEEN_COLOR, LAYER_SHEEN_ROUGHNESS, LAYER_THICKNESS, LAYER_TRANSMISSION, MIRRORED, OPTICS_LAYERS, OPTICS_MATTE, OPTICS_SHINY, TRANSMITS, VERTEX_FLOATS, Vertex};
 use crate::world::{CameraPass, Capture, PassOutput, Bloom, Focus, Fog, Lamp, LampShadow, Light, Occlusion, Outline, PictureSky, Rays, ShaderCall, ComputeCall, SimulationCall, PointPack, CopyPack, Shadow, Sky, World};
 
 const FILE: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../src/internal/generated/space-native.ts");
@@ -126,7 +126,21 @@ fn typescript() -> String {
 
     writeln!(out, "/** What an instance's flags say. */").unwrap();
     writeln!(out, "export const LAMP_BYTES = {} as const\n", std::mem::size_of::<crate::layout::LampUniform>()).unwrap();
-    writeln!(out, "export const InstanceFlags = {{ castsShadow: {CASTS_SHADOW}, mirrored: {MIRRORED}, clear: {CLEAR}, doubleSided: {DOUBLE_SIDED} }} as const\n").unwrap();
+    writeln!(out, "export const InstanceFlags = {{ castsShadow: {CASTS_SHADOW}, mirrored: {MIRRORED}, clear: {CLEAR}, doubleSided: {DOUBLE_SIDED}, transmits: {TRANSMITS} }} as const\n").unwrap();
+    writeln!(out, "/** What a thing's optics block says of it, in the w of its last row. */").unwrap();
+    writeln!(out, "export const Optics = {{ shiny: {OPTICS_SHINY}, matte: {OPTICS_MATTE}, layers: {OPTICS_LAYERS} }} as const\n").unwrap();
+    writeln!(out, "/** Which of its mesh's layer maps a thing reads, in its layers' flags; and how many layers the maps have. */").unwrap();
+    writeln!(out, "export const LayerMaps = {{").unwrap();
+    writeln!(out, "  anisotropy: {LAYER_ANISOTROPY},").unwrap();
+    writeln!(out, "  anisotropyStrength: {LAYER_ANISOTROPY_STRENGTH},").unwrap();
+    writeln!(out, "  iridescence: {LAYER_IRIDESCENCE},").unwrap();
+    writeln!(out, "  iridescenceThickness: {LAYER_IRIDESCENCE_THICKNESS},").unwrap();
+    writeln!(out, "  sheenColor: {LAYER_SHEEN_COLOR},").unwrap();
+    writeln!(out, "  sheenRoughness: {LAYER_SHEEN_ROUGHNESS},").unwrap();
+    writeln!(out, "  transmission: {LAYER_TRANSMISSION},").unwrap();
+    writeln!(out, "  thickness: {LAYER_THICKNESS},").unwrap();
+    writeln!(out, "  layers: {LAYER_MAPS},").unwrap();
+    writeln!(out, "}} as const\n").unwrap();
     writeln!(out, "/** What a mesh's pictures scale, in an instance's `finish`. */").unwrap();
     writeln!(out, "export const Finish = {{ roughness: {FINISH_ROUGHNESS}, metalness: {FINISH_METALNESS}, coat: {FINISH_COAT}, coatRoughness: {FINISH_COAT_ROUGHNESS} }} as const\n").unwrap();
     writeln!(out, "/** Floats an instance. */").unwrap();

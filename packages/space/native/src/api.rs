@@ -78,7 +78,7 @@ pub struct FrameTexture {
 
 /// What a mesh's surface holds of its own: the textures added before it that it reads pixel by
 /// pixel, each -1 without one (its roughness in green and metalness in blue, the colors it glows
-/// in, how much clear coat it has in red, and the coat's roughness in green); the color it glows
+/// in), and its layer maps, from `add_layers`, or -1; the color it glows
 /// in, linear, which its glow map scales, or none to glow in its own color; the alpha below which
 /// its picture cuts it out, 0 to read no alpha; and whether that alpha is how much light it lets
 /// through instead, which the cutoff only cuts its shadow by.
@@ -86,7 +86,7 @@ pub struct FrameTexture {
 pub struct MeshSurface {
     pub finish: i32,
     pub glow_map: i32,
-    pub coat: i32,
+    pub layers: i32,
     pub glow: Option<Vec<f64>>,
     pub cutoff: f64,
     pub blend: bool,
@@ -179,7 +179,7 @@ impl Renderer {
         let surface = Surface {
             finish: surface.finish,
             glow_map: surface.glow_map,
-            coat: surface.coat,
+            layers: surface.layers,
             glow,
             cutoff: surface.cutoff as f32,
             blend: surface.blend,
@@ -192,6 +192,16 @@ impl Renderer {
     #[napi]
     pub fn add_texture(&self, width: u32, height: u32, rgba: Uint8Array, pixelated: bool, color: bool) -> Result<u32> {
         self.stage.add_texture(width, height, &rgba, pixelated, color)
+    }
+
+    /// A mesh's layer maps: four pictures of numbers, `width` by `height`, of straight RGBA one
+    /// after another: its coat's strength (red) and roughness (green) and its thin film's strength
+    /// (blue) and thickness (alpha); its anisotropy's direction (red and green) and strength (blue);
+    /// its sheen's color, encoded as sRGB, and roughness (alpha); how much light it lets through
+    /// (red) and how thick it is (green). Numbered apart from textures.
+    #[napi]
+    pub fn add_layers(&self, width: u32, height: u32, rgba: Uint8Array) -> Result<u32> {
+        self.stage.add_layers(width, height, &rgba)
     }
 
     /// A sky from a picture: an equirectangular panorama, `width` by `height`, of linear light,

@@ -130,9 +130,25 @@ it.effect("leaves a glow or a coat out when its picture can't be laid, rather th
       const dark = document.createMaterial("Dark").setEmissiveTexture(picture)
       return [glowing, coated, dark]
     })
+    // What it leaves out, it says.
+    const laidBy = (what: string) => [
+      `Its ${what} isn't drawn: it's laid by texture coordinates 1, and Space lays pictures by the first`,
+    ]
     expect(mesh.surfaces).toEqual([
-      { triangles: 2, name: "Glowing", alpha: "opaque", material: { roughness: 1, metalness: 1 } },
-      { triangles: 2, name: "Coated", alpha: "opaque", material: { roughness: 1, metalness: 0 } },
+      {
+        triangles: 2,
+        name: "Glowing",
+        alpha: "opaque",
+        material: { roughness: 1, metalness: 1 },
+        unread: laidBy("emissive texture"),
+      },
+      {
+        triangles: 2,
+        name: "Coated",
+        alpha: "opaque",
+        material: { roughness: 1, metalness: 0 },
+        unread: laidBy("clearcoat texture"),
+      },
       { triangles: 2, name: "Dark", alpha: "opaque", material: { roughness: 1, metalness: 1 } },
     ])
   }),
