@@ -301,6 +301,9 @@ pub(crate) struct CameraPass {
     pub(crate) projection: Vec3,
     pub(crate) clip: [f32; 4],
     pub(crate) mirrored: bool,
+    /// Its bit in an instance's `views`: the rows of a level of detail it didn't choose carry
+    /// others, and it leaves them out.
+    pub(crate) views: u32,
     pub(crate) exclude: Vec<u32>,
     pub(crate) readers: Vec<u32>,
     pub(crate) outputs: Vec<PassOutput>,

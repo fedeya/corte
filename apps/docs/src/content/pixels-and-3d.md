@@ -997,6 +997,31 @@ A tint multiplies colors in linear light. Its alpha and `opacity` fade each surf
 
 An empty list draws nothing. Nested placements multiply. With three trees of twelve leaves each, `corte frame` reports three trees and 36 leaves at the first shutter sample, before fading or clipping. In a Video view the same calls place drawings at pixel coordinates. Repeating `h.space(...)` there repeats the finished picture. Repeat the parts inside the world to give each copy its own depth, lighting and shadows.
 
+### Levels of detail
+
+A part seen far away needs fewer triangles than the same part up close. `h.detail` holds its versions, nearest first, each with how near a view has to be to draw it: `within`, measured from the part's origin in its own units. The last level can go without `within`, and is drawn from there on; give it one, and a view farther away draws nothing.
+
+```ts
+import { Space } from "corte-video"
+
+const crown = Space.sphere({ segments: 96, rings: 48 })
+const rough = Space.sphere({ segments: 12, rings: 6 })
+
+export const Tree = Space.view({
+  name: "Tree",
+  view: h =>
+    h.detail.levels([
+      { within: 15, show: [h.cylinder.scale([0.2, 2, 0.2]), h.mesh(crown).position([0, 2, 0]).scale(1.6)] },
+      { within: 60, show: h.mesh(rough).position([0, 2, 0]).scale(1.6) },
+      { show: h.box.position([0, 2, 0]).scale(1.4) },
+    ]),
+})
+```
+
+Each view chooses one level of each copy for itself, at each shutter sample: the camera, and each `Space.pass` from its own camera or mirror, so a monitor showing the part from far away draws its coarse version while the camera draws the fine one. Shadows are cast by the levels the camera chose. A copy of `h.instances` and each group round the part count: a part placed farther away, or scaled down, switches sooner, and one scaled up twice switches at twice the distance, where it looks as big as its levels say. At exactly a level's `within`, the next level is drawn. A light can't be inside a level, since every view sees the same light: place it beside `h.detail`.
+
+`corte frame` lists what each view drew of each part with levels: the level of each copy, how many drew none, and how far the copies were. Every level is made ready, so a switch costs nothing, and a view draws only the triangles of the level it chose. The levels are versions you made: corte doesn't simplify a mesh for you. See `examples/features/Detail.ts`.
+
 ### Turning and aiming
 
 The world is right-handed, with +y up, and a mesh's front is its +z: a plane faces +z, text reads from +z, and glTF models face +z by their format's rule. A camera on +z looking at the origin sees an unturned thing face it, +x to the right of the picture.

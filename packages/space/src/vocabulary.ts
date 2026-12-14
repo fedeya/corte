@@ -496,6 +496,32 @@ type Repeated<
     Entry<I, "node", R, HasClock<Clock>>
   >
 
+// A level of detail: what a view draws nearer than `within`, or at any distance for the last.
+type Bounded = { readonly within: number; readonly show: Input }
+type Open = { readonly within?: undefined; readonly show: Input }
+type Levels = readonly [...ReadonlyArray<Bounded>, Bounded | Open]
+type Shown<L extends Levels> = L[number]["show"]
+// Like a batch, the part becomes a spatial part once its levels are given.
+type Detail<
+  I extends Use = never,
+  R = never,
+  Clock extends boolean = never,
+  Ready extends boolean = false,
+> = Placement & {
+  /** What the shiny surfaces of its levels reflect, as `h.group`'s does. See `Space.Reflections`. */
+  reflections(value: Scene3D.Reflections): Detail<I, R, Clock, Ready>
+  /** Where the light from all round of its levels' matte surfaces comes from, as `h.group`'s does. See `Space.Ambient`. */
+  ambient(value: Scene3D.Ambient): Detail<I, R, Clock, Ready>
+  /**
+   * Its versions, nearest first: `show` is what a view draws while it's nearer than `within` to
+   * the part's origin, in the part's own units, and at least as far as the level before reaches.
+   * The last level may go without `within`, and is drawn from there on; with one, a view farther
+   * away draws nothing. Each view chooses one level of each copy for itself: the camera, and each
+   * `Space.pass` from its own camera or mirror. Shadows are cast by what the camera draws.
+   */
+  levels<const L extends Levels>(levels: L): Detail<UsesOf<Shown<L>>, Needs<Shown<L>>, ClockOf<Shown<L>>, true>
+} & (Ready extends true ? Entry<I, "node", R, HasClock<Clock>> : unknown)
+
 type PostEffect = { readonly shader: Call<Readonly<Record<string, Map | Pass.Layer | Pass.Output>>, "post"> }
 type OptionalPost = PostEffect | null | false | undefined
 type PostInput = OptionalPost | ReadonlyArray<OptionalPost>
@@ -586,6 +612,13 @@ export interface Tags {
   }
   /** Repeat the same parts at every placement, with a single evaluation per sample. */
   readonly instances: Repeated
+  /**
+   * One part in versions of less and less detail, each drawn by the views farther away than the
+   * one before: give them with `.levels([{ within, show }, …])`, nearest first. Each view, the
+   * camera and each `Space.pass`, chooses one level of each copy at each shutter sample, by how
+   * far it is from the part's origin, in the part's own units. `corte frame` lists what each chose.
+   */
+  readonly detail: Detail
   readonly box: Figure<"box", true>
   readonly sphere: Figure<"sphere", true>
   readonly cylinder: Figure<"cylinder", true>
@@ -724,6 +757,9 @@ const isPostList = Schema.is(Schema.Array(Schema.instanceOf(Call)))
 const isDrawings = Schema.is(Schema.instanceOf(Drawings))
 const drawingsProp = "corte/drawings"
 const none: ReadonlyArray<Sized> = []
+
+/** A level of `h.detail`: what it shows, and how near a view is when it draws it. */
+export const levelTag = "space-level"
 
 /** The element that holds a root with its drawings beside it. It isn't a part: what it holds is. */
 export const besideTag = "space-beside"
@@ -1167,6 +1203,23 @@ export const vocabulary = (binding: WorldBindings): Vocabulary => {
       return super.key(key).prop("batchKey", key)
     }
   }
+  class Detail extends Placed {
+    declare readonly "~With"?: Detail
+    reflections(value: Scene3D.Reflections) {
+      return this.prop("reflections", value)
+    }
+    ambient(value: Scene3D.Ambient) {
+      return this.prop("ambient", value)
+    }
+    levels(levels: ReadonlyArray<{ readonly within?: number | undefined; readonly show: Input }>) {
+      const each = levels.map(({ within, show }, index) => {
+        const level = new Element<"node">(levelTag).key(String(index))
+        return take(within === undefined ? level : level.prop("within", within), [input(show)])
+      })
+      // Levels given again replace the ones before, and what those were painted with.
+      return take(View.withFields(this, { elementProps: Record.remove(this.elementProps, drawingsProp) }), each)
+    }
+  }
   class PointLight extends Element<"node"> {
     position(value: Space.Vec3) {
       return this.prop("position", value)
@@ -1242,6 +1295,7 @@ export const vocabulary = (binding: WorldBindings): Vocabulary => {
       // A variant is built once, here, so the batch keeps what it's painted with for the root.
       (parent, variants) => keep(parent, View.children(variants)),
     ),
+    detail: new Detail("space-detail"),
     mesh: View.shorthand(mesh),
     scene: View.shorthand(mesh),
     pointLight: new PointLight("space-point"),

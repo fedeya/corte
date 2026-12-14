@@ -4,6 +4,7 @@ import * as Shadows from "./shadows.ts"
 import { bindingOf, pieceOf, materialOver, runsOf, finishOf, packedGrid } from "./surfaces.ts"
 import * as Facing from "./facing.ts"
 import * as Groups from "./groups.ts"
+import * as Detail from "./detail.ts"
 import * as V from "@corte/runtime/Vector"
 import * as Pass from "./pass.ts"
 import { type Definition, perspectiveNear, type Registered } from "@corte/core/internal/space-engine"
@@ -199,6 +200,8 @@ interface Frame extends Computes.Work {
   readonly graph: Pass.Graph
   readonly shaders: Calls
   readonly palette: Array<number>
+  /** Which views draw what's placed now, for the parts with levels of detail. */
+  readonly detail: Detail.Choosing
   /**
    * Draws a copy of a group that says what it reflects, placed by `matrix`: the rows it places
    * meanwhile reflect that, unless a group inside it says otherwise.
@@ -419,6 +422,52 @@ const prepare = (
             : selected(name).draw(matrix, tint),
         ),
       )
+      continue
+    }
+    if ("levels" in thing) {
+      // Every level is made ready, since any view may choose any; each copy draws only the levels
+      // its views chose, each once, with the bits of the views that chose it.
+      const { detail, reflect } = frame
+      detail.used = true
+      detail.depth++
+      const plans = thing.levels.map((level, index) =>
+        prepare(
+          level.things,
+          meshes,
+          pictures,
+          frame,
+          `${here}.levels[${index}].things`,
+          Pass.under(path, thing),
+          instanceCount,
+          thing.reflections ?? inherited,
+          lighting,
+          bounce,
+        ),
+      )
+      detail.depth--
+      const total = plans.reduce((sum, plan) => sum + plan.count, 0)
+      if (total === 0) continue
+      count += total
+      const reads = plans.some((plan) => plan.readsParent)
+      if (!sees && reads) readsParent = true
+      const levels = thing.levels
+      draws.push((parent, paint) => {
+        const matrix = M.placeIn(parent, thing)
+        const outer = detail.mask
+        const chosen = Detail.masks(levels, matrix, detail.eyes, outer)
+        const every = 2 ** detail.eyes.length - 1
+        const drawn = () => {
+          for (const [index, plan] of plans.entries()) {
+            const views = chosen[index] ?? 0
+            if (views === 0) continue
+            detail.mask = views === every ? 0 : views
+            plan.draw(matrix, paint)
+          }
+          detail.mask = outer
+        }
+        if (sees && reads && reflect !== undefined) reflect(matrix, drawn)
+        else drawn()
+      })
       continue
     }
     if ("things" in thing) {
@@ -653,6 +702,14 @@ const prepare = (
             }),
           )
         : 0
+      if (typeof binding === "function" && frame.detail.depth > 0) {
+        throw invalid(
+          here,
+          "shader",
+          call?.name ?? name,
+          "A mirror that follows its surface in copies on different planes can't be inside h.detail, where each copy and view chooses its level: give Space.pass an explicit mirror plane, or keep the copies on one plane",
+        )
+      }
       const baked = outer?.thickness === undefined ? piece.thicknessTransform : undefined
       // The thing's normal map over the surface's own, tilting its normals as much as its
       // material says: the surface's depth was its own map's, so the thing's map takes only what
@@ -727,6 +784,7 @@ const prepare = (
           !facesCamera && (Shadows.casting(thing.shadow) ?? (!blends && transmission === 0 && opacity >= 0.5))
         const row: Instance = {
           mesh: piece.index,
+          views: 0,
           points: -1,
           shader,
           texture: texture ?? piece.texture,
@@ -930,7 +988,7 @@ const surfacesOf = (things: Instances["base"], meshes: Meshes, pictures: Picture
     things,
     meshes,
     pictures,
-    { ...Computes.work(), buffers: meshes.clouds, palette: [], place, shaders: [], graph },
+    { ...Computes.work(), buffers: meshes.clouds, palette: [], place, shaders: [], graph, detail: Detail.choosing() },
     "things",
   ).draw(M.identity, Groups.unchanged)
   if (translucent) return null
@@ -1080,8 +1138,15 @@ const frameOf = (
       }
     }
   }
-  const place: Frame["place"] = (placed, matrix, piece, casts, clear, surroundings, bounce, spriteDepth) => {
-    let row = placed
+  const detail = Detail.choosing()
+  const place: Frame["place"] = (placed, matrix, piece, shadowed, clear, surroundings, bounce, spriteDepth) => {
+    // Only the views that chose its level draw it, and only the camera's choice casts shadows.
+    const views = detail.mask
+    const casts = shadowed && (views === 0 || (views & 1) !== 0)
+    let row =
+      views === 0
+        ? placed
+        : { ...placed, views, flags: casts ? placed.flags : placed.flags & ~InstanceFlags.castsShadow }
     const within = reflecting.at(-1)
     const capture = captures[within ?? -1]
     if (within !== undefined && capture !== undefined) {
@@ -1089,7 +1154,7 @@ const frameOf = (
       // it out of what it sees; 512 when it reflects the sky all the same; and 1024 when it's lit
       // by what the group sees, as scene.wgsl reads them.
       const sky = surroundings ? 0 : 512
-      row = { ...placed, toon: placed.toon + 16 * (within + 1) + sky + (bounce ? 1024 : 0) }
+      row = { ...row, toon: placed.toon + 16 * (within + 1) + sky + (bounce ? 1024 : 0) }
       capture.reflects ||= surroundings
       capture.bounce ||= bounce
       for (const local of piece.corners) {
@@ -1150,7 +1215,7 @@ const frameOf = (
       transparent.push({ index, center: [cx, cy, cz], depth: V.dot(V.subtract([cx, cy, cz], eye), forward) })
     } else writeInstance(rows, written++, row)
   }
-  const frame: Frame = { ...Computes.work(), buffers: meshes.clouds, palette, place, shaders, graph, reflect }
+  const frame: Frame = { ...Computes.work(), buffers: meshes.clouds, palette, place, shaders, graph, reflect, detail }
   const plan = retained === undefined ? prepare(world.things, meshes, pictures, frame, `${prefix}things`) : undefined
   world.post?.forEach((call, index) => {
     bindShader(call, undefined, pictures, frame, -1, `${prefix}post[${index}]`, "post")
@@ -1167,6 +1232,16 @@ const frameOf = (
     return { node, camera: selected.success, view, near: Infinity, far: -Infinity }
   })
   const fit = cameras.filter((p) => !p.view.perspective)
+  // Each view chooses the levels of detail it draws from where it is: the camera, then each pass.
+  detail.eyes = [view.eye, ...cameras.map((pass) => pass.view.eye)]
+  if (detail.used && detail.eyes.length > Detail.views) {
+    throw invalid(
+      `${prefix}passes`,
+      "shader",
+      cameras[Detail.views - 1]?.node.pass.name ?? "",
+      `A world with h.detail chooses levels for the camera and at most ${Detail.views - 1} passes; this one has ${cameras.length}. Draw fewer passes, or keep the part with levels out of the world that needs them`,
+    )
+  }
   const count = plan?.count ?? 0
   checkRows(count, 2)
   const rows = retained ?? new Float32Array(count * INSTANCE_FLOATS)
@@ -1344,11 +1419,12 @@ const frameOf = (
       (cameras.length > 0 || captures.length > 0) && transparent.length > 1
         ? transparent.map(({ center }) => center)
         : [],
-    passes: cameras.map(({ node, camera, view, near, far }) => {
+    passes: cameras.map(({ node, camera, view, near, far }, index) => {
       const { pass, outputs } = node
       return {
         ...lens(camera, view, width, height, near, far),
         name: pass.name,
+        views: 2 ** (index + 1),
         mirrored: view.mirrored,
         clip: view.clip,
         exclude: pass.exclude.map((name) => graph.layer(name)),

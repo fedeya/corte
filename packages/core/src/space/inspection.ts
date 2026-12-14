@@ -145,6 +145,24 @@ export interface AnchorSummary {
   readonly slide?: { readonly travel: number; readonly asked?: number; readonly stop?: "min" | "max" }
   readonly hinge?: { readonly angle: number; readonly asked?: number; readonly stop?: "min" | "max" }
 }
+/**
+ * A part with levels of detail, `h.detail`, and what each view chose of it: the camera, `"camera"`,
+ * and each pass by name. `levels` holds each level's `within`, nearest first, `null` for a last one
+ * drawn at any distance. Of each view, how many copies drew each level, how many drew none, and
+ * how near and how far its copies were, in their own units, as the choice measured them.
+ */
+export interface DetailSummary {
+  readonly at: string
+  readonly copies: number
+  readonly levels: ReadonlyArray<number | null>
+  readonly views: ReadonlyArray<{
+    readonly view: string
+    readonly drawn: ReadonlyArray<number>
+    readonly none: number
+    readonly nearest: number
+    readonly farthest: number
+  }>
+}
 export interface MorphSummary {
   readonly at: string
   readonly copies: number
@@ -167,6 +185,8 @@ export interface SpatialContents {
   readonly animations?: ReadonlyArray<AnimationSummary>
   /** Parts placed by an anchor, a slide or a hinge in the first shutter sample, and where each anchor lands. */
   readonly anchors?: ReadonlyArray<AnchorSummary>
+  /** Parts with levels of detail in the first shutter sample, and the level each view drew of each copy. */
+  readonly details?: ReadonlyArray<DetailSummary>
   /** Imported nodes and their effective morph weights in the first shutter sample of a prepared film. */
   readonly morphs?: ReadonlyArray<MorphSummary>
   /** Optical settings before per-copy fades and texture coverage, in visible material runs. */
