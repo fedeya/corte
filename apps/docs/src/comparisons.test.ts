@@ -17,6 +17,9 @@ it.effect("keeps comparison excerpts and downloads in step with the films", () =
     for (const engine of Competitor.literals) {
       const page = comparison(engine)
       expect(SiteRoute.parse(page.path)).toMatchObject({ value: { _tag: "Compare", params: { engine } } })
+      for (const asset of [page.ringside.movie, page.ringside.poster, page.ringside.source, page.ringside.captions]) {
+        expect(files).toContain(path.basename(asset))
+      }
       for (const demo of page.demos) {
         expect(unindent(yield* source(path.basename(demo.source)))).toContain(demo.code)
         expect(files).toContain(`${demo.id}.mp4`)

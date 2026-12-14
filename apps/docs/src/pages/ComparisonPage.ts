@@ -2,10 +2,11 @@ import { Schema } from "effect"
 import { Html, HtmlHead } from "effect/ui/html"
 import { comparisonCard } from "../cards.ts"
 import { buildNote, comparison, type Comparison, cut, inspection, method, reviewed } from "../comparisons.ts"
+import type { Cameo } from "../features.ts"
 import { comparisonLinks } from "../pageTitles.ts"
 import { type Competitor, SiteRoute } from "../routes.ts"
 import * as Seo from "../seo.ts"
-import { guideHref, Inline } from "./featureParts.ts"
+import { GetStarted, Inline, Play } from "./featureParts.ts"
 import styles from "./ComparisonPage.module.css"
 
 const Video = <M>(h: Html.H<M>, id: string, label: string) =>
@@ -37,6 +38,40 @@ const Demo = <M>(h: Html.H<M>, demo: Comparison["demos"][number]) =>
     ),
   )
 
+const Fight = <M>(h: Html.H<M>, { ringside, corteVersion }: Comparison) =>
+  h.figure.class(styles.bill).children(
+    h.video
+      .attrs({
+        src: ringside.movie,
+        poster: ringside.poster,
+        width: "1440",
+        height: "560",
+        controls: "",
+        loop: "",
+        muted: "",
+        playsinline: "",
+        preload: "none",
+        "aria-label": ringside.description,
+      })
+      .prop("muted", true)
+      .onMount(Play())
+      .children(h.track.attrs({ kind: "captions", src: ringside.captions, srclang: "en", label: "English" })),
+    h.figcaption.children(
+      h.strong.children("Ringside"),
+      h.span.children(`Made with corte ${corteVersion}`),
+      h.a.attrs({ href: ringside.movie, download: "Ringside.mp4" }).children("MP4"),
+      h.a.attrs({ href: ringside.source, download: "Ringside.ts" }).children("Ringside.ts"),
+    ),
+  )
+
+const Round = <M>(h: Html.H<M>, number: string, title: string, pose: Cameo["pose"]) =>
+  h.header
+    .class(styles.round)
+    .children(
+      h.div.children(h.p.class(styles.kicker).children(`Round ${number}`), h.h2.children(title)),
+      h.img.attrs({ src: `/features/cast/${pose}.png`, alt: "", loading: "lazy", decoding: "async" }),
+    )
+
 const Headings = <M>(h: Html.H<M>, left: string, right: string) =>
   h.thead.children(h.tr.children(...["Task", left, right].map((name) => h.th.attr("scope", "col").children(name))))
 
@@ -63,53 +98,33 @@ export const comparisonPage = (engine: Competitor) => {
       Seo.comparison(page),
     ],
     view: (h) =>
-      h.article
-        .class(styles.page)
-        .children(
-          h.header
-            .class(styles.hero)
-            .children(
-              h.p
-                .class(styles.kicker)
-                .children("Engine comparison  /  ", h.time.attr("datetime", reviewed).children(reviewed)),
-              h.h1.children(title),
-              h.p.class(styles.summary).children(summary),
-            ),
-          h.div.class(styles.pair).children(...page.demos.map((demo) => Demo(h, demo))),
-          h.details
-            .attr("id", "reproduce")
-            .children(
-              h.summary.children("The same eclipse in both engines · Code and commands"),
-              h.p.children(method),
-              h.p.children(page.setup),
-              h.div
-                .class(styles.pair)
-                .children(
-                  ...page.demos.map((demo) =>
-                    h.div.children(
-                      h.h3.children(
-                        demo.name,
-                        " · ",
-                        h.a.attrs({ href: demo.source, download: demo.file }).children(demo.file),
-                      ),
-                      Code(h, demo.code),
-                      Code(h, demo.commands),
-                    ),
-                  ),
-                ),
-              h.h3.children(inspection.title),
-              h.p.children(inspection.text),
-              Code(h, inspection.command),
-              h.p.class(styles.kicker).children("Scene JSON · excerpt"),
-              Code(h, inspection.output),
-            ),
-          h.section
-            .attr("id", "comparison")
-            .children(
-              h.h2.children(`When to choose corte or ${name}`),
-              h.p.children(page.decision),
-              h.table.children(
-                h.caption.children("Film production workflows"),
+      h.article.class(styles.page).children(
+        h.header
+          .class(styles.hero)
+          .children(
+            h.p
+              .class(styles.kicker)
+              .children(h.span.children("Engine comparison"), h.time.attr("datetime", reviewed).children(reviewed)),
+            h.h1.children("corte ", h.span.children("vs"), " ", name),
+            h.p.class(styles.summary).children(...page.choices.map((choice) => h.span.children(choice))),
+          ),
+        Fight(h, page),
+        h.nav
+          .class(styles.index)
+          .attr("aria-label", "On this page")
+          .children(
+            h.a.attr("href", "#comparison").children("Workflows"),
+            h.a.attr("href", "#eclipse").children("Side by side"),
+            h.a.attr("href", "#sound").children("Sound & timing"),
+          ),
+        h.section
+          .attr("id", "comparison")
+          .children(
+            Round(h, "01", "Which engine fits?", "clac-looks"),
+            h.p.children(page.decision),
+            h.table
+              .attr("aria-label", "Film production workflows")
+              .children(
                 Headings(h, `corte ${page.corteVersion}`, `${name} ${page.version}`),
                 h.tbody.children(
                   ...page.rows.map((row) =>
@@ -133,50 +148,92 @@ export const comparisonPage = (engine: Competitor) => {
                   ),
                 ),
               ),
-              h.h3.children(page.question),
-              h.p.children(...Inline(h, page.answer), " ", h.a.attr("href", page.evidence).children(`${name} timing`)),
-            ),
-          h.section
-            .attr("id", "sound")
-            .children(
-              h.h2.children(cut.title),
-              h.div
-                .class(styles.pair)
-                .children(
-                  h.figure.children(
-                    Video(h, "cut", cut.text),
-                    h.figcaption.children(
-                      h.strong.children(`corte ${page.corteVersion}`),
-                      h.a.attrs({ href: "/compare/cut.mp4", download: "cut.mp4" }).children("MP4"),
-                      h.a.attrs({ href: "/compare/Cut.ts", download: "Cut.ts" }).children("Cut.ts"),
+            h.aside
+              .class(styles.answer)
+              .children(
+                h.h3.children(page.question),
+                h.p.children(
+                  ...Inline(h, page.answer),
+                  " ",
+                  h.a.attr("href", page.evidence).children(`${name} timing ↗`),
+                ),
+              ),
+          ),
+        h.section
+          .attr("id", "eclipse")
+          .children(
+            Round(h, "02", "One shot, two renders", "clac-photos"),
+            h.div.class(styles.pair).children(...page.demos.map((demo) => Demo(h, demo))),
+            h.details
+              .attr("id", "reproduce")
+              .children(
+                h.summary.children("Reproduce the eclipse and inspect frame 60"),
+                h.p.children(method),
+                h.p.children(page.setup),
+                h.div
+                  .class(styles.pair)
+                  .children(
+                    ...page.demos.map((demo) =>
+                      h.div.children(
+                        h.h3.children(
+                          demo.name,
+                          " · ",
+                          h.a.attrs({ href: demo.source, download: demo.file }).children(demo.file),
+                        ),
+                        Code(h, demo.code),
+                        Code(h, demo.commands),
+                      ),
                     ),
                   ),
-                  h.div.children(h.p.children(cut.text), Code(h, cut.code)),
-                ),
-              h.details.children(
-                h.summary.children("Check the timing and audio levels"),
-                h.p.children(cut.result),
-                h.p.children(
-                  h.a.attrs({ href: "/compare/timeline.json", rel: "external" }).children("Timeline JSON"),
-                  " · ",
-                  h.a.attrs({ href: "/compare/audio.json", rel: "external" }).children("Audio JSON"),
-                ),
-                Code(h, cut.commands),
+                h.h3.children(inspection.title),
+                h.p.children(inspection.text),
+                Code(h, inspection.command),
+                h.p.class(styles.kicker).children("Scene JSON · excerpt"),
+                Code(h, inspection.output),
               ),
+          ),
+        h.section
+          .attr("id", "sound")
+          .children(
+            Round(h, "03", cut.title, "clac-hears"),
+            h.div
+              .class(styles.pair)
+              .children(
+                h.figure.children(
+                  Video(h, "cut", cut.text),
+                  h.figcaption.children(
+                    h.strong.children(`corte ${page.corteVersion}`),
+                    h.a.attrs({ href: "/compare/cut.mp4", download: "cut.mp4" }).children("MP4"),
+                    h.a.attrs({ href: "/compare/Cut.ts", download: "Cut.ts" }).children("Cut.ts"),
+                  ),
+                ),
+                h.div.children(h.p.children(cut.text), Code(h, cut.code)),
+              ),
+            h.details.children(
+              h.summary.children("Check the timing and audio levels"),
+              h.p.children(cut.result),
+              h.p.children(
+                h.a.attrs({ href: "/compare/timeline.json", rel: "external" }).children("Timeline JSON"),
+                " · ",
+                h.a.attrs({ href: "/compare/audio.json", rel: "external" }).children("Audio JSON"),
+              ),
+              Code(h, cut.commands),
             ),
-          h.details
-            .attr("id", "sources")
-            .children(h.summary.children("Sources and versions"), h.p.children(buildNote), Links(h, page.sources)),
-          h.nav
-            .attr("aria-label", "Further reading")
-            .children(
-              Links(h, [
-                { label: "Get started with corte", href: guideHref("getting-started") },
-                { label: "Checks for agents", href: SiteRoute.print(SiteRoute.Agents()) },
-                ...comparisonLinks.filter((link) => link.href !== path),
-                { label: "Read as Markdown", href: markdown },
-              ]),
-            ),
-        ),
+          ),
+        h.details
+          .attr("id", "sources")
+          .children(h.summary.children("Sources and versions"), h.p.children(buildNote), Links(h, page.sources)),
+        h.nav
+          .class(styles.more)
+          .attr("aria-label", "Further reading")
+          .children(
+            GetStarted(h),
+            Links(h, [
+              { label: "Checks for agents", href: SiteRoute.print(SiteRoute.Agents()) },
+              ...comparisonLinks.filter((link) => link.href !== path),
+              { label: "Read as Markdown", href: markdown },
+            ]),
+          ),
+      ),
   })
 }

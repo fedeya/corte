@@ -17,8 +17,10 @@ const engines = {
     version: "4.0.549",
     date: "2026-12-07",
     tag: "https://github.com/remotion-dev/remotion/tree/v4.0.549",
-    summary:
-      "Choose corte for films an agent can score, render and inspect in TypeScript. Choose Remotion for interactive video in a React app.",
+    choices: [
+      "Choose corte when an agent needs to inspect both frames and audio.",
+      "Choose Remotion for interactive video in a React app.",
+    ],
     decision:
       "Use corte when a camera move, a caption and a sound need to follow the same cue. Use Remotion Player when customers need to edit a title and see the result live.",
     question: "Does a dissolve change the running time?",
@@ -40,8 +42,10 @@ const engines = {
     version: "0.10.42",
     date: "2026-12-13",
     tag: "https://github.com/heygen-com/hyperframes/tree/v0.10.42",
-    summary:
-      "Choose corte for narrated films with precise sound cues and native 3D. Choose HyperFrames to animate HTML and fine-tune the result in a visual editor.",
+    choices: [
+      "Choose corte for narrated films with precise sound cues and native 3D.",
+      "Choose HyperFrames to animate HTML and edit keyframes visually.",
+    ],
     decision:
       "Use corte to apply the same dialogue-driven mix across a series. Use HyperFrames Studio when an editor wants to adjust keyframes and volume curves by hand.",
     question: "What if a voice take gets longer?",
@@ -158,11 +162,19 @@ export const comparison = (engine: Competitor) => {
   const path = SiteRoute.print(SiteRoute.Compare({ params: { engine } }))
   return {
     ...other,
+    summary: other.choices.join(" "),
     name,
     title,
     reviewed,
     corteVersion,
     path,
+    ringside: {
+      movie: `/compare/ringside-${engine}.mp4`,
+      poster: `/compare/ringside-${engine}.jpg`,
+      source: "/compare/Ringside.ts",
+      captions: "/compare/ringside.vtt",
+      description: `Clac spars with a ${engine === "remotion" ? "blue play button" : "stack of green frames"}. They touch gloves at the bell.`,
+    },
     setup: setup + (engine === "hyperframes" ? " The HTML loads GSAP 3.13.0 from jsDelivr." : ""),
     rows: rows.map((row) => ({
       topic: row.topic,
