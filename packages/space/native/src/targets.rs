@@ -5,7 +5,7 @@ use std::sync::{Condvar, Mutex, OnceLock};
 use napi::bindgen_prelude::Result;
 
 use crate::failure;
-use crate::gpu::{COLOR, DEPTH, DEPTH_VIEW, LAYER_DEPTHS, NORMAL, OUT, SINGLE};
+use crate::gpu::{COLOR, DEPTH, DEPTH_VIEW, FOCUS_REACH, LAYER_DEPTHS, NORMAL, OUT, SINGLE};
 
 /// Frames drawing on the GPU at once.
 const FRAMES_IN_FLIGHT: usize = 3;
@@ -410,8 +410,8 @@ impl Targets {
             views: (0..size.views).map(|_| view(target("camera image", w, h, 1, COLOR, drawn))).collect(),
             depths: (0..size.depths).map(|_| view(target("camera depth", w, h, 1, wgpu::TextureFormat::Rg32Float, drawn))).collect(),
             images: [view(target("image a", w, h, 1, COLOR, image)), view(target("image b", w, h, 1, COLOR, image))],
-            tiles: view(target("tiles", tiles_w, tiles_h, 1, SINGLE, drawn)),
-            reach: view(target("reach", tiles_w, tiles_h, 1, SINGLE, drawn)),
+            tiles: view(target("tiles", tiles_w, tiles_h, 1, FOCUS_REACH, drawn)),
+            reach: view(target("reach", tiles_w, tiles_h, 1, FOCUS_REACH, drawn)),
             glow: [view(target("glow a", glow_w, glow_h, 1, COLOR, drawn)), view(target("glow b", glow_w, glow_h, 1, COLOR, drawn))],
             picture: view(target("picture", size.width, size.height, 1, COLOR, image)),
             sun,

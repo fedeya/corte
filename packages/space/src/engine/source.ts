@@ -288,6 +288,38 @@ const panoramaIssue = ({ width, height, rgb }: Panorama): string | undefined =>
         ? `A panorama ${width} by ${height} holds ${width * height * 3} floats, three a texel; this one holds ${rgb.length}`
         : undefined
 
+/** One source's checked shots and the resources kept for the lifetime of each shot. */
+export const snapshots = () => {
+  // Encoded and decoded by shape, so a world that doesn't encode or decode is told what's wrong with
+  // it as a world, not also that it lacks the exposures it never meant to have.
+  const encodeExposures = Schema.encodeSync(Exposures)
+  const decodeWorld = Schema.decodeUnknownEffect(World)
+  const decodeExposures = Schema.decodeUnknownEffect(Exposures)
+  const encodeWorld = Schema.encodeSync(World)
+  const { capture, frames } = instances()
+  // Like the placement cache, keep the buffers alive exactly while their shot
+  // is reachable. All shutter samples belong to the same shot.
+  const clouds = new WeakMap<object, Points.Buffers>()
+  // Validation belongs to the compiler (or the source encoder). Whether a world
+  // can also reuse a placement tree says nothing about whether it was checked.
+  // Only the exact snapshot from this source can skip decoding at draw time.
+  const checked = new WeakMap<object, Shot>()
+  const captureShot = (input: Shot, buffers?: Points.Buffers) => {
+    const shot = "exposures" in input ? input : capture(input)
+    checked.set(shot, shot)
+    if (buffers !== undefined && buffers.size > 0) clouds.set(shot, buffers)
+    return shot
+  }
+  const decode = (input: unknown): Effect.Effect<Shot, Schema.SchemaError> => {
+    const known = Predicate.isObject(input) ? checked.get(input) : undefined
+    if (known !== undefined) return Effect.succeed(known)
+    return Predicate.hasProperty(input, "exposures") ? decodeExposures(input) : decodeWorld(input)
+  }
+  const encode = (value: Shot) =>
+    toJson(captureShot("exposures" in value ? encodeExposures(value) : encodeWorld(value)))
+  return { captureShot, frames, clouds, decode, encode }
+}
+
 export const source = <
   const Names extends string,
   const Panoramas extends string = never,
@@ -327,36 +359,10 @@ export const source = <
   },
 ): Pixels.Source<Shot<Names, Panoramas>, InputKeys<A>> & { readonly capture: Points.CaptureShot } => {
   const check = declared === undefined ? undefined : checkInputs(name, declared)
-  // Encoded and decoded by shape, so a world that doesn't encode or decode is told what's wrong with
-  // it as a world, not also that it lacks the exposures it never meant to have.
-  const encodeExposures = Schema.encodeSync(Exposures)
-  const decodeWorld = Schema.decodeUnknownEffect(World)
-  const decodeExposures = Schema.decodeUnknownEffect(Exposures)
-  const encodeWorld = Schema.encodeSync(World)
-  const { capture, frames } = instances()
-  // Like the placement cache, keep the buffers alive exactly while their shot
-  // is reachable. All shutter samples belong to the same shot.
-  const clouds = new WeakMap<object, Points.Buffers>()
-  // The compiler decoded each sample's things where they were placed and checked what the samples
-  // share: the shutter it hands over is bound as it is, as a single world found in frames is.
-  const compiled = new WeakMap<object, Shot>()
-  const captureShot: Points.CaptureShot = (input, buffers) => {
-    const shot = "exposures" in input ? input : capture(input)
-    if ("exposures" in shot) compiled.set(shot, shot)
-    if (buffers.size > 0) clouds.set(shot, buffers)
-    return shot
-  }
-  const decode = (input: unknown): Effect.Effect<Shot, Schema.SchemaError> => {
-    const shutter = Predicate.isObject(input) ? compiled.get(input) : undefined
-    if (shutter !== undefined) return Effect.succeed(shutter)
-    if (Predicate.hasProperty(input, "exposures")) return decodeExposures(input)
-    const known = Predicate.isObject(input) ? frames.get(input) : undefined
-    if (known !== undefined) return Effect.succeed(known.world)
-    return decodeWorld(input)
-  }
+  const { captureShot, frames, clouds, decode, encode } = snapshots()
   const picture = pixelsSource<Shot<Names, Panoramas>, InputKeys<A>>(
     name,
-    (value) => toJson("exposures" in value ? encodeExposures(value) : capture(encodeWorld(value))),
+    encode,
     Effect.gen(function* () {
       const loaded: Record<string, Mesh> = {}
       const pictures: Record<string, Gpu.StoredTexture> = {}
@@ -583,14 +589,6 @@ export const source = <
       })
       const shot = (input: unknown) =>
         decode(input).pipe(
-          Effect.map((decoded) => {
-            // Decoding exposures and nested batches can produce a new object.
-            if (decoded !== input && Predicate.isObject(input)) {
-              const held = clouds.get(input)
-              if (held !== undefined) clouds.set(decoded, held)
-            }
-            return decoded
-          }),
           Effect.mapError(
             ({ message }) =>
               new Pixels.SourceError({ source: name, reason: new Pixels.InvalidParamsError({ issue: message }) }),

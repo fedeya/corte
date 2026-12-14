@@ -2,7 +2,7 @@
 
 use super::CLEARED;
 use super::post::{Kit, Post};
-use crate::gpu::{COLOR, SINGLE};
+use crate::gpu::{COLOR, FOCUS_REACH};
 
 pub(super) struct Focus {
     tiles: wgpu::RenderPipeline,
@@ -13,16 +13,16 @@ pub(super) struct Focus {
 impl Focus {
     pub(super) fn new(kit: &Kit) -> Self {
         Focus {
-            tiles: kit.pass("tiles", include_str!("tiles.wgsl"), "fs_tiles", 2, SINGLE),
-            dilate: kit.pass("dilate", include_str!("dilate.wgsl"), "fs_dilate", 1, SINGLE),
-            focus: kit.pass("focus", include_str!("focus.wgsl"), "fs_focus", 4, COLOR),
+            tiles: kit.pass("tiles", include_str!("tiles.wgsl"), "fs_tiles", 1, FOCUS_REACH),
+            dilate: kit.pass("dilate", include_str!("dilate.wgsl"), "fs_dilate", 1, FOCUS_REACH),
+            focus: kit.pass("focus", include_str!("focus.wgsl"), "fs_focus", 3, COLOR),
         }
     }
 
     pub(super) fn run(&self, post: &Post, encoder: &mut wgpu::CommandEncoder, current: &mut usize) {
         let targets = post.targets;
-        post.run(encoder, "tiles", &self.tiles, &targets.tiles, &[&targets.depth_view, &targets.normal], CLEARED);
+        post.run(encoder, "tiles", &self.tiles, &targets.tiles, &[&targets.depth_view], CLEARED);
         post.run(encoder, "dilate", &self.dilate, &targets.reach, &[&targets.tiles], CLEARED);
-        post.flip(encoder, "focus", &self.focus, current, &[&targets.depth_view, &targets.normal, &targets.reach]);
+        post.flip(encoder, "focus", &self.focus, current, &[&targets.depth_view, &targets.reach]);
     }
 }

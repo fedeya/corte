@@ -1,5 +1,5 @@
 import { instances } from "../src/engine/instances.ts"
-import { source as spaceSource } from "../src/engine/source.ts"
+import { snapshots, source as spaceSource } from "../src/engine/source.ts"
 import { expect, it } from "@effect/vitest"
 import { Effect, Schema } from "effect"
 import { Space, Video, VideoUI } from "corte-video"
@@ -17,6 +17,26 @@ const pair = Space.combine([
 const source = () => spaceSource("Stage", { meshes: { cube, pair, empty: Space.combine([]) } })
 const box = { mesh: "cube", color: "#D32080", position: [0, 0, 0] } as const
 const encode = Schema.encodeSync(Space.World)
+
+it.effect("keeps checked shots even when their parts cannot share a placement tree", () =>
+  Effect.gen(function* () {
+    const stage = snapshots()
+    const other = snapshots()
+    const world = { camera, things: [{ placements: [{ position: [1, 0, 0] }], things: [box] }] } as const
+    const shot = stage.captureShot(world, new Map())
+    expect(stage.frames.has(shot)).toBe(false)
+    expect(yield* stage.decode(shot)).toBe(shot)
+    const encoded = stage.encode(world)
+    expect(yield* stage.decode(encoded)).toBe(encoded)
+    const shutter = stage.captureShot({ exposures: [world, world] }, new Map())
+    expect(yield* stage.decode(shutter)).toBe(shutter)
+    // A different source or a restored scene must still pass the schema.
+    expect(yield* other.decode(shot)).not.toBe(shot)
+    const bad = { ...world, things: [{ placements: [{ position: [1, 0] }], things: [box] }] }
+    expect((yield* Effect.flip(stage.decode(bad))).message).toContain("position")
+    expect((yield* Effect.flip(stage.decode({ exposures: [world, bad] }))).message).toContain("position")
+  }),
+)
 
 it.effect("reuses the static mesh when a film draws a moving world with h.space", () =>
   Effect.gen(function* () {

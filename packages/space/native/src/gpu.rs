@@ -22,6 +22,8 @@ pub(crate) const DEPTH: wgpu::TextureFormat = wgpu::TextureFormat::Depth32Float;
 /// A depth and the depth behind it, as occlusion's layers hold them: the nearest surface's in red,
 /// where its thing ends in green.
 pub(crate) const LAYER_DEPTHS: wgpu::TextureFormat = wgpu::TextureFormat::Rg32Float;
+/// Widest blur in a tile and the part of it in front of the focal plane.
+pub(crate) const FOCUS_REACH: wgpu::TextureFormat = wgpu::TextureFormat::Rg16Float;
 pub(crate) const SINGLE: wgpu::TextureFormat = wgpu::TextureFormat::R16Float;
 pub(crate) const OUT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba8Unorm;
 /// Where the sky's lighting bindings start in the frame group.
