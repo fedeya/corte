@@ -31,13 +31,18 @@ pub(super) fn linked(index: usize, declaration: &Declaration) -> String {
 
 struct Token {
     range: Range<usize>,
-    // A member after a dot, a struct field or an attribute's name or symbolic argument
-    // keeps its spelling. Everything else refers to a module-scope name or
-    // shadows it, and is renamed with it.
+    // Only module names and references to them participate in linking.
+    // Members, symbolic attributes and local bindings keep their spelling.
     renamed: bool,
 }
 
-fn identifiers(code: &str) -> Vec<Token> {
+#[derive(Clone, Copy, PartialEq)]
+enum Source {
+    Block,
+    Declaration,
+}
+
+fn identifiers(code: &str, source: Source) -> Vec<Token> {
     let bytes = code.as_bytes();
     let mut tokens = Vec::new();
     let mut i = 0;
@@ -48,6 +53,16 @@ fn identifiers(code: &str) -> Vec<Token> {
     let mut fields: Option<usize> = None;
     let mut attribute: Option<usize> = None;
     let mut parens = 0usize;
+    // A scope saves the number of visible locals before its first declaration.
+    // A for initializer shares the scope of its condition, update and body.
+    let mut locals = Vec::new();
+    let mut scopes = Vec::new();
+    let mut loop_start = None;
+    let mut parameters = Vec::new();
+    let mut signature = false;
+    let mut binding = false;
+    let mut qualifier = false;
+    let mut pending = None;
     while i < bytes.len() {
         let c = bytes[i];
         if c == b'/' && bytes.get(i + 1) == Some(&b'/') {
@@ -94,7 +109,23 @@ fn identifiers(code: &str) -> Vec<Token> {
             while i < bytes.len() && (bytes[i].is_ascii_alphanumeric() || bytes[i] == b'_') {
                 i += 1;
             }
-            let renamed = before != b'.' && before != b'@' && attribute.is_none();
+            let word = &code[start..i];
+            let mut renamed = before != b'.' && before != b'@' && attribute.is_none() && !qualifier;
+            if renamed {
+                if binding {
+                    // The initializer can still use the outer binding.
+                    pending = Some(word);
+                    binding = false;
+                    renamed = false;
+                } else {
+                    match word {
+                        "fn" => signature = true,
+                        "for" => loop_start = Some(locals.len()),
+                        "let" | "var" | "const" if depth > 0 || source == Source::Block => binding = true,
+                        _ => renamed = !locals.contains(&word),
+                    }
+                }
+            }
             // Arguments like @size(N) are expressions and can refer to shared
             // constants. Only symbolic arguments live outside the program's scope.
             if before == b'@' && matches!(&code[start..i], "builtin" | "interpolate" | "diagnostic") {
@@ -107,18 +138,34 @@ fn identifiers(code: &str) -> Vec<Token> {
         match c {
             // The colon follows the field name, even with intervening comments.
             // Mark the preceding token here, after the scanner has skipped them.
-            b':' if fields == Some(depth) => {
+            b':' if fields == Some(depth) || signature => {
                 if let Some(field) = tokens.last_mut() {
                     field.renamed = false;
+                    if signature {
+                        parameters.push(&code[field.range.clone()]);
+                    }
+                }
+            }
+            b'<' if binding => qualifier = true, // var<function> x
+            b'>' if qualifier => qualifier = false,
+            b';' => {
+                if let Some(name) = pending.take() {
+                    locals.push(name);
                 }
             }
             b'{' => {
+                scopes.push(loop_start.take().unwrap_or(locals.len()));
+                if signature {
+                    locals.append(&mut parameters);
+                    signature = false;
+                }
                 depth += 1;
                 if fields.is_none() && tokens.len() >= 2 && is_struct_header(code, &tokens) {
                     fields = Some(depth);
                 }
             }
             b'}' => {
+                locals.truncate(scopes.pop().unwrap_or(0));
                 if fields == Some(depth) {
                     fields = None;
                 }
@@ -147,8 +194,8 @@ fn is_struct_header(code: &str, tokens: &[Token]) -> bool {
 }
 
 /// The names in scope a piece of code refers to.
-fn references<'a, V>(code: &str, scope: &'a BTreeMap<String, V>) -> Vec<&'a V> {
-    identifiers(code)
+fn references<'a, V>(code: &str, source: Source, scope: &'a BTreeMap<String, V>) -> Vec<&'a V> {
+    identifiers(code, source)
         .into_iter()
         .filter(|token| token.renamed)
         .filter_map(|token| scope.get(&code[token.range]))
@@ -157,9 +204,13 @@ fn references<'a, V>(code: &str, scope: &'a BTreeMap<String, V>) -> Vec<&'a V> {
 
 /// The code with each name in scope given its linked spelling.
 pub(super) fn rename(code: &str, scope: &HashMap<&str, String>) -> String {
+    rename_in(code, Source::Block, scope)
+}
+
+fn rename_in(code: &str, source: Source, scope: &HashMap<&str, String>) -> String {
     let mut out = String::with_capacity(code.len());
     let mut last = 0;
-    for token in identifiers(code) {
+    for token in identifiers(code, source) {
         if !token.renamed {
             continue;
         }
@@ -183,17 +234,17 @@ pub(super) fn linked_source(declarations: &[Declaration], index: usize) -> Strin
     let declaration = &declarations[index];
     let mut scope: HashMap<&str, String> = declaration.uses.iter().map(|(key, &i)| (key.as_str(), linked(i, &declarations[i]))).collect();
     scope.insert(declaration.name.as_str(), linked(index, declaration));
-    rename(&declaration.wgsl, &scope)
+    rename_in(&declaration.wgsl, Source::Declaration, &scope)
 }
 
 /// The declarations, by index in dependency order, that these blocks reach
 /// directly or through one another.
 pub(super) fn reached(declarations: &[Declaration], uses: &BTreeMap<String, usize>, blocks: &[&str]) -> Vec<usize> {
     let mut seen = HashSet::new();
-    let mut queue: Vec<usize> = blocks.iter().flat_map(|code| references(code, uses)).copied().collect();
+    let mut queue: Vec<usize> = blocks.iter().flat_map(|code| references(code, Source::Block, uses)).copied().collect();
     while let Some(i) = queue.pop() {
         if seen.insert(i) {
-            queue.extend(references(&declarations[i].wgsl, &declarations[i].uses).into_iter().copied());
+            queue.extend(references(&declarations[i].wgsl, Source::Declaration, &declarations[i].uses).into_iter().copied());
         }
     }
     let mut order: Vec<usize> = seen.into_iter().collect();
@@ -248,10 +299,10 @@ fn noise(p: vec2f) -> Field { // noise in a comment
             renamed,
             "struct x_Field { color: f32, noise: f32 }
 fn x_noise(p: vec2f) -> x_Field { // noise in a comment
-  let x_color = surface.color * x_noise(p).noise; /* color */
-  return x_Field(x_color, 1e-3);
+  let color = surface.color * x_noise(p).noise; /* color */
+  return x_Field(color, 1e-3);
 }
-@must_use fn other(@builtin(position) x_position: vec4f) {}"
+@must_use fn other(@builtin(position) position: vec4f) {}"
         );
         assert_eq!(renamed.lines().count(), code.lines().count());
     }
@@ -277,6 +328,37 @@ fn x_noise(p: vec2f) -> x_Field { // noise in a comment
         );
         let scope = [("flat", "other".to_owned())].into();
         assert_eq!(rename("@interpolate /* mode */ (flat) @location(flat)", &scope), "@interpolate /* mode */ (flat) @location(other)");
+    }
+
+    #[test]
+    fn excludes_local_bindings_only_while_they_are_in_scope() {
+        let declarations = [
+            declaration("size", "const size = 4u;", &[]),
+            declaration("read", "fn read(size: u32) -> u32 { return size; }", &[("size", 0)]),
+        ];
+        let program = [("size".to_owned(), 0), ("read".to_owned(), 1)].into();
+        let reach = |code| reached(&declarations, &program, &[code]);
+        let scope = program_scope(&declarations, &program);
+        assert_eq!(linked_source(&declarations, 0), "const film_own_0_size = 4u;");
+        assert_eq!(linked_source(&declarations, 1), "fn film_own_1_read(size: u32) -> u32 { return size; }");
+        assert_eq!(reach("let n = read(3u);"), [1]);
+        for code in [
+            "const size = 1u; let n = size;",
+            "var<function> size: u32; size = 1u;",
+            "for (var size = 0u; size < 2u; size++) { let n = size; }",
+            "{ let size = 0u; { let size = size + 1u; } let n = size; }",
+        ] {
+            assert!(reach(code).is_empty());
+            assert_eq!(rename(code, &scope), code);
+        }
+        for code in [
+            "let size = size + 1u;",
+            "{ let size = 1u; } let n = size;",
+            "for (var size = 0u; size < 2u; size++) {} let n = size;",
+        ] {
+            assert_eq!(reach(code), [0]);
+            assert_eq!(rename(code, &scope).matches("film_own_0_size").count(), 1);
+        }
     }
 
     #[test]

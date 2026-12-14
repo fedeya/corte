@@ -743,6 +743,10 @@ mod tests {
         def.surface = Some("surface.roughness = edge(input.screenUV);".into());
         def.sources(false).unwrap();
         def.sources(true).unwrap();
+        // A local edge in the cutout must not pull the camera helper into shadows.
+        def.cutout = Some("let edge = input.uv.x; if (edge > 0.5) { discard; }".into());
+        def.sources(false).unwrap();
+        assert!(!def.sources(true).unwrap().shared.contains("film_own_0_edge"));
         def.cutout = Some("if (edge(input.uv) > 0.5) { discard; }".into());
         let error = def.sources(true).err().unwrap();
         assert!(error.reason.contains("Flag edge line 2"), "{}", error.reason);
