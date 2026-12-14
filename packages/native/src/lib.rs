@@ -468,6 +468,7 @@ pub struct Render {
     size: Size,
     on_gpu: bool,
     pixels: Vec<Pixels>,
+    fields: Vec<Float32Array>,
     spaces: Vec<PreparedSpace>,
     output: Output,
     /// Where the frame's pixels are read into: one used before, or none, which makes one.
@@ -611,6 +612,7 @@ impl Task for Render {
             root: &self.root,
             assets: &self.assets,
             layers: &layers,
+            fields: &runtime_shader::Fields::new(self.fields.iter().map(AsRef::as_ref)),
             layer_pixels: &layer_pixels,
             sksl_gpu_layers: &sksl_gpu_layers,
             sksl_gpu_sources: &sksl_gpu_sources,
@@ -931,6 +933,7 @@ impl SkiaRasterizer {
         background: Option<u32>,
         stages: Option<Vec<&corte_space::Renderer>>,
         spaces: Option<Vec<SpaceDraw>>,
+        fields: Vec<Float32Array>,
     ) -> Result<AsyncTask<Render>> {
         let root = env.from_js_value(root)?;
         let spaces = prepared_spaces(stages, spaces)?;
@@ -940,6 +943,7 @@ impl SkiaRasterizer {
             size: (width, height),
             on_gpu: self.on_gpu,
             pixels,
+            fields,
             spaces,
             output: if png {
                 Output::Png
@@ -1142,14 +1146,9 @@ pub fn apply_layer_filters(
 }
 
 #[napi]
-pub fn check_sksl(
-    env: Env,
-    source: String,
-    params: Unknown,
-    inputs: Option<Vec<String>>,
-) -> Result<()> {
+pub fn check_sksl(env: Env, source: String, params: Unknown, inputs: Vec<String>) -> Result<()> {
     let params: BTreeMap<String, String> = env.from_js_value(params)?;
-    runtime_shader::check(&source, &params, inputs.as_deref()).map_err(failure)
+    runtime_shader::check(&source, &params, &inputs).map_err(failure)
 }
 
 pub struct SkslRgba {
@@ -1157,6 +1156,8 @@ pub struct SkslRgba {
     size: Size,
     grid: scene::LayerGrid,
     filter: runtime_shader::Program,
+    inputs: Vec<SkslInput>,
+    fields: Vec<Float32Array>,
 }
 
 impl Task for SkslRgba {
@@ -1164,7 +1165,26 @@ impl Task for SkslRgba {
     type JsValue = TrackedBuffer;
 
     fn compute(&mut self) -> Result<Self::Output> {
-        runtime_shader::rgba(&self.rgba, self.size, &self.grid, &self.filter).map_err(failure)
+        let images = self
+            .inputs
+            .iter()
+            .map(|input| {
+                Ok((
+                    input.name.clone(),
+                    runtime_shader::from_rgba(&input.rgba, (input.width, input.height))
+                        .map_err(failure)?,
+                ))
+            })
+            .collect::<Result<BTreeMap<_, _>>>()?;
+        runtime_shader::rgba(
+            &self.rgba,
+            self.size,
+            &self.grid,
+            &self.filter,
+            &images,
+            &runtime_shader::Fields::new(self.fields.iter().map(AsRef::as_ref)),
+        )
+        .map_err(failure)
     }
 
     fn resolve(&mut self, _env: Env, output: Self::Output) -> Result<Self::JsValue> {
@@ -1180,12 +1200,16 @@ pub fn apply_sksl_filter(
     height: i32,
     grid: Unknown,
     filter: Unknown,
+    inputs: Vec<SkslInput>,
+    fields: Vec<Float32Array>,
 ) -> Result<AsyncTask<SkslRgba>> {
     Ok(AsyncTask::new(SkslRgba {
         rgba,
         size: (width, height),
         grid: env.from_js_value(grid)?,
         filter: env.from_js_value(filter)?,
+        inputs,
+        fields,
     }))
 }
 
@@ -1201,6 +1225,7 @@ pub struct SkslSource {
     size: Size,
     shader: runtime_shader::Program,
     inputs: Vec<SkslInput>,
+    fields: Vec<Float32Array>,
 }
 
 impl Task for SkslSource {
@@ -1211,6 +1236,7 @@ impl Task for SkslSource {
         runtime_shader::source_rgba(
             self.size,
             &self.shader,
+            &runtime_shader::Fields::new(self.fields.iter().map(AsRef::as_ref)),
             self.inputs.iter().map(|input| {
                 (
                     input.name.clone(),
@@ -1234,10 +1260,12 @@ pub fn draw_sksl_source(
     height: i32,
     shader: Unknown,
     inputs: Vec<SkslInput>,
+    fields: Vec<Float32Array>,
 ) -> Result<AsyncTask<SkslSource>> {
     Ok(AsyncTask::new(SkslSource {
         size: (width, height),
         shader: env.from_js_value(shader)?,
         inputs,
+        fields,
     }))
 }

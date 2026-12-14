@@ -50,6 +50,7 @@ const spaceImports = new Set([
   "@corte/core/internal/view",
   "@corte/core/internal/world",
   "@corte/core/internal/space-engine",
+  "@corte/core/internal/shader",
   "@corte/core/internal/gpu",
 ])
 const disciplines = ["effects", "geometry", "motion", "physics", "rigging", "space", "speech"]

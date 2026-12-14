@@ -85,6 +85,9 @@ export const frame = Command.make(
       const unread = layout.flatMap(({ node, unread }) =>
         (unread ?? []).map(({ at, ...surface }) => ({ node: node + "." + at, ...surface })),
       )
+      const pixelPrograms = layout.flatMap(({ node, pixelPrograms }) =>
+        (pixelPrograms ?? []).map((program) => ({ node, ...program })),
+      )
       const shaders = layout.flatMap(({ node, shaders }) =>
         (shaders ?? []).map(({ at, ...call }) => ({ node: node + "." + at, ...call })),
       )
@@ -325,6 +328,7 @@ export const frame = Command.make(
           ...(optics.length ? { optics } : {}),
           ...(layers.length ? { layers } : {}),
           ...(unread.length ? { unread } : {}),
+          ...(pixelPrograms.length ? { pixelPrograms } : {}),
           ...(shaders.length ? { shaders } : {}),
           ...(computes.length ? { computes } : {}),
           ...(passes.length ? { passes } : {}),
@@ -556,37 +560,56 @@ export const frame = Command.make(
                 notes.map((note) => [node, surface, "not drawn: " + note].filter(Boolean).join(" · ")),
               ),
             ],
-            shaders: shaders.map(({ node, name, surface, params, camera, data, attributes }) =>
-              [
-                node,
-                surface,
-                name,
-                JSON.stringify(params),
-                ...(attributes ?? []).map(
-                  (a) =>
-                    a.name +
-                    " " +
-                    a.step +
-                    " " +
-                    a.count +
-                    "×" +
-                    a.size +
-                    (a.computed === undefined ? " (" + a.bytes + " B)" : " from " + a.computed),
-                ),
-                ...Object.entries(camera).map(([key, value]) => key + "=" + value),
-                ...Object.entries(data ?? {}).map(([key, given]) =>
-                  given.kind === "picture"
-                    ? `${key}=${given.picture} (${given.read})`
-                    : given.kind === "list"
-                      ? `${key}=list of ${given.count}`
-                      : given.kind === "grids"
-                        ? `${key}=${given.grids.length} grids`
-                        : `${key}=grid ${given.cells.join("×")} from [${given.low.join(", ")}] to [${given.high.join(", ")}]${given.at === "corners" ? " on corners" : ""}${given.edge === "clamp" ? "" : " " + given.edge}`,
-                ),
-              ]
-                .filter(Boolean)
-                .join(" · "),
-            ),
+            shaders: [
+              ...pixelPrograms.map(({ node, name, inputs }) =>
+                [
+                  node,
+                  "SkSL",
+                  name,
+                  ...Object.entries(inputs).map(
+                    ([key, v]) =>
+                      key +
+                      "=" +
+                      (v.kind === "picture"
+                        ? "picture"
+                        : v.kind === "grid"
+                          ? "grid " + v.cells.join("×")
+                          : `list of ${v.count} (max ${v.max})`),
+                  ),
+                ].join(" · "),
+              ),
+              ...shaders.map(({ node, name, surface, params, camera, data, attributes }) =>
+                [
+                  node,
+                  surface,
+                  name,
+                  JSON.stringify(params),
+                  ...(attributes ?? []).map(
+                    (a) =>
+                      a.name +
+                      " " +
+                      a.step +
+                      " " +
+                      a.count +
+                      "×" +
+                      a.size +
+                      (a.computed === undefined ? " (" + a.bytes + " B)" : " from " + a.computed),
+                  ),
+                  ...Object.entries(camera).map(([key, value]) => key + "=" + value),
+                  ...Object.entries(data ?? {}).map(([key, given]) =>
+                    given.kind === "picture"
+                      ? `${key}=${given.picture} (${given.read})`
+                      : given.kind === "list"
+                        ? `${key}=list of ${given.count}`
+                        : given.kind === "grids"
+                          ? `${key}=${given.grids.length} grids`
+                          : `${key}=grid ${given.cells.join("×")} from [${given.low.join(", ")}] to [${given.high.join(", ")}]${given.at === "corners" ? " on corners" : ""}${given.edge === "clamp" ? "" : " " + given.edge}`,
+                  ),
+                ]
+                  .filter(Boolean)
+                  .join(" · "),
+              ),
+            ],
             morphs: morphLines,
             anchors: anchorLines,
             details: detailLines,

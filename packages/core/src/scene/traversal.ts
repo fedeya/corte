@@ -21,6 +21,7 @@ export const walk = <Scope>(
   if (inside === undefined) return
   switch (node._tag) {
     case "Group":
+      for (const input of node.inputs ?? []) for (const child of input.children) walk(child, inside, visit, excluded)
       for (const child of node.mask ?? []) walk(child, inside, visit, excluded)
       for (const child of node.children) walk(child, inside, visit, excluded)
       return

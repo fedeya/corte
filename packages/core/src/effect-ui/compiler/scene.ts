@@ -125,11 +125,26 @@ const sceneNodeOf = Effect.fnUntraced(function* (
       const fields = fieldsOf(node.props["paint"])
       const layout = Predicate.hasProperty(fields, "layout") ? fields.layout : undefined
       const row = Predicate.hasProperty(layout, "direction") && layout.direction === "row"
+      const inputs: Array<unknown> = []
       const masks: Array<unknown> = []
       const children: Array<unknown> = []
       for (const [child, at, opening] of visible(node.children, view)) {
         if (child._tag === "Element" && child.tag === "mask") {
           for (const shape of yield* frame.children(child.children, drawnIn(child, at))) masks.push(shape)
+        } else if (node.tag === "layer" && child._tag === "Element" && child.tag === "filter-input") {
+          const [first] = visible(child.children, at)
+          const texture = first?.[0]
+          if (texture?._tag !== "Element" || texture.tag !== "texture") {
+            return yield* treeError("A filter needs a drawing")
+          }
+          const path = drawnIn(texture, first?.[1] ?? at)
+          const input = {
+            ...fieldsOf(texture.props["paint"]),
+            pass: child.props["pass"],
+            children: yield* frame.children(texture.children, path),
+          }
+          frame.drawers.set(input, { node: texture, path })
+          inputs.push(input)
         } else children.push(yield* sceneNode(frame, child, at, opening, row))
       }
       if (node.tag === "camera") {
@@ -150,6 +165,7 @@ const sceneNodeOf = Effect.fnUntraced(function* (
       return {
         ...(node.tag === "layer" ? layerFields(fields, node.props["composite"]) : fields),
         _tag: "Group",
+        ...(inputs.length ? { inputs } : {}),
         children,
         ...(masks.length > 0 ? { mask: masks } : {}),
       }

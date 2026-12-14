@@ -313,7 +313,9 @@ describe("Quick.decoder", () => {
     })
 
     it(`says what Schema says of scenes, ${mode}`, () => {
-      const inputs = inputsOf(Scene.Frame, 11, 600)
+      // A random layer input rarely names a real filter pass. Sample enough scenes
+      // to keep exercising at least a hundred successful decodes too.
+      const inputs = inputsOf(Scene.Frame, 11, 900)
       const { answered, passing, differing, left } = compared(Scene.Frame, options, inputs)
       expect(differing).toEqual([])
       expect(left).toEqual([])

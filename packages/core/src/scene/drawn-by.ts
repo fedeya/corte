@@ -74,7 +74,7 @@ export const remember = (
     if (Predicate.hasProperty(raw, "mask")) each(raw.mask, decoded.mask)
   }
   if (
-    (decoded._tag === "Pixels" || decoded._tag === "Instances") &&
+    (decoded._tag === "Group" || decoded._tag === "Pixels" || decoded._tag === "Instances") &&
     Predicate.hasProperty(raw, "inputs") &&
     Array.isArray(raw.inputs)
   ) {

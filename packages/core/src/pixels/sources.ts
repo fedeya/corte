@@ -24,9 +24,11 @@ export const LoadId = "~corte/Pixels/load" as const
 
 // A call carries its authoring value as far as the UI adapter. The Scene keeps only
 // the name and JSON. Values never get looked up by name across films.
-export type Ready = Definition<Pixels.Drawer> | Pixels.Filter<never>
+export type Ready = Definition<Pixels.Drawer> | FilterDefinition
+export const ProgramError = Symbol.for("corte/Pixels/programError")
 export const CheckInputs = Symbol.for("corte/Pixels/checkInputs")
 export declare const InputNames: unique symbol
+export const Pictures = Symbol.for("corte/Pixels/pictures")
 export const Owner = Symbol.for("corte/Pixels/owner")
 
 // The files, sources and filters a film resolves where a view or timeline uses them.
@@ -89,6 +91,7 @@ export const checkInputs = (name: string, inputs: ReadonlyArray<string>): CheckI
 }
 
 export interface Definition<D, E = never, R = never> {
+  readonly [ProgramError]?: SourceError | undefined
   readonly [CheckInputs]?: CheckInputs | undefined
   readonly name: string
   readonly [PrepareId]: Effect.Effect<D, SourceError | E, Pixels.Platform | Scope.Scope | R>

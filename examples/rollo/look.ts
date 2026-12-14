@@ -89,13 +89,7 @@ export const Print = Pixels.filter("rollo/Print", {
     radius: Unit.pipe(Schema.withConstructorDefault(Effect.succeed(46))),
   }),
   reach: ({ boil, weave }) => Math.abs(boil) + Math.abs(weave) + 5,
-  sksl: `
-uniform shader layer;
-uniform float2 layerSize;
-uniform float frame;
-uniform float boil;
-uniform float weave;
-uniform float radius;
+  sksl: Pixels.sksl`
 
 float hash(float2 p) {
   return fract(sin(dot(p, float2(127.1, 311.7))) * 43758.5453);

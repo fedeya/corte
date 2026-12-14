@@ -1,3 +1,4 @@
+import { Drawing } from "../pixels/program.ts"
 import type * as Cause from "effect/Cause"
 import * as Effect from "effect/Effect"
 import * as Predicate from "effect/Predicate"
@@ -98,6 +99,7 @@ const render = Effect.fnUntraced(function* <Name extends string, Props, Model, M
       const trouble: Trouble = { failed: [], issued: [], changed: [], models: new Map(), instances: new Map() }
       const result = yield* Renderer.prerender(root, Effect.succeed({ rooms, props }), options).pipe(
         Effect.provideService(MessageLog.MessageLog, watch(trouble)),
+        Effect.provideService(Drawing, true),
       )
       const [failed] = trouble.failed
       if (failed !== undefined) {
@@ -416,6 +418,7 @@ const mountTree = Effect.fnUntraced(function* <Name extends string, Props, Model
   const root = yield* Renderer.mount(wrapped, Effect.succeed({ rooms, props }), host.container, { head: false }).pipe(
     Effect.provide(Renderer.layer(host.host)),
     Effect.provideService(MessageLog.MessageLog, watch(trouble)),
+    Effect.provideService(Drawing, true),
   )
   host.trackOwners(root)
   const self = Effect.sync(() => {

@@ -18,8 +18,7 @@ const Loaded = Pixels.source("Loaded", {
 })
 const Shaded = Pixels.source("Shaded", {
   params: Schema.Struct({ shade: Schema.Finite }),
-  sksl: `
-  uniform float shade;
+  sksl: Pixels.sksl`
   half4 main(float2 p) { return half4(half(shade), 0, 0, 1); }
   `,
 })

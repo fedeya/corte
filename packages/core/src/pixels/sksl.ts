@@ -4,16 +4,58 @@ import * as Schema from "effect/Schema"
 import type * as Pixels from "../pixels.ts"
 import * as Native from "@corte/runtime/Native"
 
+import { InvalidParamsError, SourceError } from "./errors.ts"
+import { floats, type Image } from "./bindings.ts"
+import type { Edge } from "./data.ts"
 export interface Program {
+  readonly edges: Readonly<Record<string, Edge>>
+  readonly images: Readonly<Record<string, Image>>
   readonly name: string
   readonly source: string
   readonly uniforms: Readonly<Record<string, ReadonlyArray<number>>>
 }
 
+type Field = Pick<Image, "width" | "height" | "size"> & { readonly buffer: number }
+export type NativeProgram = Omit<Program, "images"> & { readonly images: Readonly<Record<string, Field>> }
+
+// The same table serves an individual RGBA draw or every source and filter of
+// an entire recorded frame. Indices live only until that draw finishes.
+export class Fields {
+  readonly buffers: Array<Float32Array> = []
+  private readonly indices = new Map<Float32Array, number>()
+
+  register(program: Program): Effect.Effect<NativeProgram, SourceError> {
+    const images: Record<string, Field> = {}
+    for (const [key, image] of Object.entries(program.images)) {
+      const values = image[floats]
+      if (values === undefined) {
+        const name = key.slice("corte_image_".length)
+        return Effect.fail(
+          new SourceError({
+            source: program.name,
+            reason: new InvalidParamsError({
+              issue: `Missing the float buffer for "${name}". Supply the data with .with()`,
+            }),
+          }),
+        )
+      }
+      let buffer = this.indices.get(values)
+      if (buffer === undefined) {
+        buffer = this.buffers.length
+        this.indices.set(values, buffer)
+        this.buffers.push(values)
+      }
+      const { width, height, size } = image
+      images[key] = { width, height, size, buffer }
+    }
+    return Effect.succeed({ ...program, images })
+  }
+}
+
 // The compositor binds these directly. Drawers still support rasterizers that work with RGBA.
 export const preparedFilters = new WeakMap<
   Pixels.FilterDrawer,
-  (params: unknown) => Effect.Effect<Program, Pixels.SourceError>
+  (params: unknown, names?: ReadonlyArray<string>) => Effect.Effect<Program, Pixels.SourceError>
 >()
 export const preparedSources = new WeakMap<
   Pixels.Drawer,
@@ -21,20 +63,23 @@ export const preparedSources = new WeakMap<
 >()
 
 // Each param's name and the SkSL type its uniform is declared as.
-type Sizes = Readonly<Record<string, string>>
-type Check = (source: string, params: Sizes, inputs?: ReadonlyArray<string>) => void
+type UniformTypes = Readonly<Record<string, string>>
+type Check = (source: string, params: UniformTypes, inputs: ReadonlyArray<string>) => void
 type Apply = (
   input: Uint8Array,
   width: number,
   height: number,
   placement: Pixels.Placement,
-  filter: Program,
+  filter: NativeProgram,
+  inputs: ReadonlyArray<Pixels.Canvas & { readonly name: string }>,
+  buffers: ReadonlyArray<Float32Array>,
 ) => Promise<Uint8Array>
 type Draw = (
   width: number,
   height: number,
-  shader: Program,
+  shader: NativeProgram,
   inputs: ReadonlyArray<Pixels.Canvas & { readonly name: string }>,
+  buffers: ReadonlyArray<Float32Array>,
 ) => Promise<Uint8Array>
 
 const decode = Schema.decodeUnknownEffect(
@@ -66,7 +111,7 @@ export class CompileError extends Schema.TaggedError<CompileError>()("SkslCompil
   }
 }
 
-const checked = Effect.fnUntraced(function* (source: string, params: Sizes, inputs?: ReadonlyArray<string>) {
+const checked = Effect.fnUntraced(function* (source: string, params: UniformTypes, inputs: ReadonlyArray<string>) {
   const native = yield* binding
   yield* Effect.try({
     try: () => native.checkSksl(source, params, inputs),
@@ -75,11 +120,31 @@ const checked = Effect.fnUntraced(function* (source: string, params: Sizes, inpu
   return native
 })
 
-export const compileFilter = Effect.fnUntraced(function* (source: string, params: Sizes) {
-  const { applySkslFilter } = yield* checked(source, params)
-  return Effect.fnUntraced(function* (input: Pixels.Canvas, placement: Pixels.Placement, filter: Program) {
+export const compileFilter = Effect.fnUntraced(function* (
+  source: string,
+  params: UniformTypes,
+  children: ReadonlyArray<string>,
+) {
+  const { applySkslFilter } = yield* checked(source, params, children)
+  return Effect.fnUntraced(function* (
+    input: Pixels.Canvas,
+    placement: Pixels.Placement,
+    filter: Program,
+    inputs: Pixels.Inputs,
+  ) {
+    const fields = new Fields()
+    const bound = yield* fields.register(filter)
     const result = yield* Effect.tryPromise({
-      try: () => applySkslFilter(input.rgba, input.width, input.height, placement, filter),
+      try: () =>
+        applySkslFilter(
+          input.rgba,
+          input.width,
+          input.height,
+          placement,
+          bound,
+          [...inputs].map(([name, image]) => ({ ...image, name })),
+          fields.buffers,
+        ),
       catch: (cause) => new SkslCallError({ cause }),
     })
     return yield* bytes(result)
@@ -88,7 +153,7 @@ export const compileFilter = Effect.fnUntraced(function* (source: string, params
 
 export const compileSource = Effect.fnUntraced(function* (
   source: string,
-  params: Sizes,
+  params: UniformTypes,
   inputs: ReadonlyArray<string>,
 ) {
   const { drawSkslSource } = yield* checked(source, params, inputs)
@@ -97,13 +162,16 @@ export const compileSource = Effect.fnUntraced(function* (
     shader: Program,
     images: Pixels.Inputs,
   ) {
+    const fields = new Fields()
+    const bound = yield* fields.register(shader)
     const result = yield* Effect.tryPromise({
       try: () =>
         drawSkslSource(
           size.width,
           size.height,
-          shader,
+          bound,
           [...images].map(([name, image]) => ({ ...image, name })),
+          fields.buffers,
         ),
       catch: (cause) => new SkslCallError({ cause }),
     })

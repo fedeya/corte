@@ -223,6 +223,7 @@ export interface Group {
   readonly color?: Scene.ColorAdjust | undefined
   readonly mask?: ReadonlyArray<Node> | undefined
   readonly layer?: Scene.Layer | undefined
+  readonly inputs?: ReadonlyArray<PixelsInput & { readonly pass: number }> | undefined
   /** A layer's laid size, its box from its origin, which its filters are measured on. */
   readonly size?: { readonly width: number; readonly height: number } | undefined
   /** Its box, painted behind its children, at its own path. */

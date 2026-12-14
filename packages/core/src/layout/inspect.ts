@@ -1,3 +1,4 @@
+import { describe as describeShader } from "../pixels/bindings.ts"
 import type { Models } from "../space/resources.ts"
 import * as Sheet from "./sheet.ts"
 // Scene inspection: where each laid-out node lands in frame pixels, what text fits or lacks
@@ -30,6 +31,8 @@ const missingGlyphs = (missing: string) => [
  * @category inspection
  */
 export type InspectedNode = SpatialContents & {
+  /** SkSL reads by program and input name, in pass order. */
+  readonly pixelPrograms?: ReturnType<typeof describeShader>
   /**
    * Where it is in the frame's tree, as errors name it: `r.0.2` is the third child of the root's
    * first, `r.0~1` the second node of its mask, and `r.3:0.1` the second thing the first texture
@@ -326,9 +329,16 @@ export const nodes = (
             }
           })()
     const add = (entry: InspectedNode) => {
+      const programs =
+        node._tag === "Pixels"
+          ? describeShader(node.source, node.params)
+          : node._tag === "Group"
+            ? node.layer?.filters?.flatMap(({ filter, params }) => describeShader(filter, params))
+            : undefined
       const viewed = views.length === 0 ? entry : { ...entry, views, ...(painted === undefined ? {} : { painted }) }
       const at = {
         ...viewed,
+        ...(programs?.length ? { pixelPrograms: programs } : {}),
         ...(source !== undefined && "fill" in source && source.fill !== undefined ? { fill: source.fill } : {}),
         ...(source !== undefined && "stroke" in source && source.stroke !== undefined ? { stroke: source.stroke } : {}),
         ...(place === undefined ? {} : { place }),
@@ -336,6 +346,17 @@ export const nodes = (
         ...(geometry === undefined ? {} : { geometry }),
       }
       found.push(texture === undefined ? at : { ...at, texture })
+      // A texture draws what it holds to pixels of its own, cut at its edges; what the clips around
+      // the node hide whole shows none of them.
+      if ((node._tag === "Group" || node._tag === "Pixels" || node._tag === "Instances") && box !== undefined) {
+        node.inputs?.forEach(({ name, width, height, children }, input) => {
+          // As the frame's own, its boxes aren't cut at its edges, so what runs past them shows.
+          const into = { node: path, name, width, height }
+          children.forEach((child, index) =>
+            visit(child, `${Geometry.inputPath(path, input)}.${index}`, Geometry.identity, undefined, into, []),
+          )
+        })
+      }
     }
     if (box !== undefined) {
       for (const { name, width, height, children } of Tiles.of(node)) {
@@ -420,17 +441,6 @@ export const nodes = (
             }
           : {}),
       })
-      // A texture draws what it holds to pixels of its own, cut at its edges; what the clips around
-      // the node hide whole shows none of them.
-      if ((node._tag === "Pixels" || node._tag === "Instances") && box !== undefined) {
-        node.inputs?.forEach(({ name, width, height, children }, input) => {
-          // As the frame's own, its boxes aren't cut at its edges, so what runs past them shows.
-          const into = { node: path, name, width, height }
-          children.forEach((child, index) =>
-            visit(child, `${Geometry.inputPath(path, input)}.${index}`, Geometry.identity, undefined, into, []),
-          )
-        })
-      }
       return
     }
     const inside = Geometry.compose(outside, Geometry.affineOf(node))

@@ -265,17 +265,19 @@ it.effect("prepares moving artwork once and writes SVG only for an explicit vect
   }).pipe(Effect.provide(services)),
 )
 
+const photoInput = Pixels.input.picture("photo")
+const depthInput = Pixels.input.picture("depth")
+
 it.effect("checks the declared inputs and keeps the pixels builder after source", () =>
   withH((h) => {
     const matte = Pixels.source("Matte", {
       params: Schema.Struct({}),
-      inputs: ["photo", "depth"],
-      sksl: "uniform shader photo; uniform shader depth; half4 main(float2 p) {return photo.eval(p) * depth.eval(p).a;}",
+      sksl: Pixels.sksl`half4 main(float2 p) {return ${photoInput.sample}(p/canvasSize) * ${depthInput.sample}(p/canvasSize).a;}`,
     })
-    const call = matte.with({})
     const photo = h.rect
     const depth = Video.texture({ width: 10, height: 10 }, [h.rect, h.ellipse])
-    const shot = h.pixels.geometry(box).key("stable").source(call, { photo, depth }).style({ resolution: 0.5 })
+    const call = matte.with({ photo, depth })
+    const shot = h.pixels.geometry(box).key("stable").source(call).style({ resolution: 0.5 })
     expectTypeOf(shot).toExtend<Video.Content>()
     const dynamic = Pixels.source("Dynamic", { params: Schema.Struct({}), draw: () => {} })
     interface Panels {
@@ -289,15 +291,15 @@ it.effect("checks the declared inputs and keeps the pixels builder after source"
         | { photo: typeof photo; depth: typeof depth; extra: typeof photo },
     ) => {
       // @ts-expect-error both inputs required
-      h.pixels.source(call)
+      matte.with({})
       // @ts-expect-error depth required
-      h.pixels.source(call, { photo })
+      matte.with({ photo })
       // @ts-expect-error a spare name in either branch is an error
-      h.pixels.source(call, input)
+      matte.with(input)
       // @ts-expect-error text must be in a label
-      h.pixels.source(call, { photo: "hello", depth })
+      matte.with({ photo: "hello", depth })
       // @ts-expect-error pass the view itself
-      h.pixels.source(call, { photo: { children: photo }, depth })
+      matte.with({ photo: { children: photo }, depth })
       expectTypeOf(shot).not.toHaveProperty("source")
       expectTypeOf(shot).not.toHaveProperty("children")
       // @ts-expect-error a fixed list cannot be widened to an unchecked dynamic call
