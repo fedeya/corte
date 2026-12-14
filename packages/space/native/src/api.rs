@@ -263,3 +263,26 @@ pub fn text_mesh(font: Uint8Array, text: String, depth: f64, tolerance: f64, spa
         triangles: built.triangles.into(),
     })
 }
+
+/// What this process's Space frames have asked of the GPU so far, for benchmarks: bytes handed to
+/// it (columns that changed, instance rows, palettes), draw calls, compute dispatches, and the
+/// bytes of columns the last exposure held on its target.
+#[napi(object)]
+pub struct SpaceCounters {
+    pub uploaded_bytes: f64,
+    pub draws: f64,
+    pub dispatches: f64,
+    pub column_bytes: f64,
+}
+
+#[napi]
+pub fn space_counters() -> SpaceCounters {
+    use std::sync::atomic::Ordering::Relaxed;
+    let counters = &crate::frame::COUNTERS;
+    SpaceCounters {
+        uploaded_bytes: counters.uploaded.load(Relaxed) as f64,
+        draws: counters.draws.load(Relaxed) as f64,
+        dispatches: counters.dispatches.load(Relaxed) as f64,
+        column_bytes: counters.columns.load(Relaxed) as f64,
+    }
+}

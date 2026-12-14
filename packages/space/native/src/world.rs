@@ -27,6 +27,14 @@ pub(crate) struct World {
     pub(crate) lights: Vec<Lamp>,
     #[serde(default)]
     pub(crate) shaders: Vec<ShaderCall>,
+    /// Programs run on the GPU before anything is drawn, in order: each writes columns that later
+    /// calls, clouds and shaders read. Every view, shadow and reflection of the exposure reads
+    /// what they wrote.
+    #[serde(default)]
+    pub(crate) computes: Vec<ComputeCall>,
+    /// Clouds whose points are packed on the GPU from columns, after the computes.
+    #[serde(default)]
+    pub(crate) packs: Vec<PointPack>,
     #[serde(default)]
     pub(crate) passes: Vec<CameraPass>,
     /// Centers of transparent rows in main view order, for sorting secondary views.
@@ -70,6 +78,39 @@ pub(crate) struct ShaderCall {
     pub(crate) params: Vec<f32>,
     pub(crate) inputs: Vec<i32>,
     pub(crate) texture: i32,
+}
+
+/// A run of a compute program over `count` elements. `params` holds a vec4 a parameter, as a
+/// shader's do. `attributes` and `outputs` name the exposure's columns it reads and writes, in the
+/// program's order. `bounds` holds, for each output, nothing, or its lowest then highest value,
+/// one a component: an element outside them fails the frame.
+#[derive(Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[serde(deny_unknown_fields)]
+pub(crate) struct ComputeCall {
+    pub(crate) program: u32,
+    pub(crate) params: Vec<f32>,
+    pub(crate) count: u32,
+    pub(crate) attributes: Vec<u32>,
+    pub(crate) outputs: Vec<u32>,
+    pub(crate) bounds: Vec<Vec<f32>>,
+}
+
+/// A cloud's points packed as the cards read them, eight floats a point, into the column `into`:
+/// positions from a column, and colors, diameters and opacities from columns or, at -1, white,
+/// 1 and 1.
+#[derive(Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[serde(deny_unknown_fields)]
+pub(crate) struct PointPack {
+    /// Where the cloud is in the world, for what a failed check says.
+    pub(crate) label: String,
+    pub(crate) count: u32,
+    pub(crate) positions: u32,
+    pub(crate) colors: i32,
+    pub(crate) diameters: i32,
+    pub(crate) opacities: i32,
+    pub(crate) into: u32,
 }
 
 #[derive(Deserialize)]

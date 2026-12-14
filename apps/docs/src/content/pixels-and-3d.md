@@ -417,6 +417,70 @@ In `corte frame --json`, a cloud is under `shapes` with its `count`, its narrowe
 box, and the `bytes` of its buffer. A positions array of the wrong length, a color below 0 or an opacity above 1 fails
 the frame with `h.points:` and what to give, naming the view.
 
+### Numbers worked out on the GPU
+
+A cloud of a million birds that changes every frame costs a film a million positions a frame in
+JavaScript, and the renderer uploads all of them. `Space.compute` moves that work to the GPU: a
+program that runs once for each of `count` elements at each shutter sample, before anything is
+drawn, and writes columns of numbers that clouds and shaders read where they are. Nothing is read
+back, and nothing a point is built in JavaScript. It plays the part of Three.js's storage buffers
+written by a compute node, or a Houdini point wrangle, in a film's own types.
+
+```ts
+import { Space } from "corte-video"
+import { Schema } from "effect"
+
+const Swirl = Space.compute("Swirl", {
+  params: Schema.Struct({ time: Schema.Finite, seed: Schema.Finite }),
+  outputs: {
+    position: { size: 3, bounds: { low: [-3, -0.2, -3], high: [3, 0.2, 3] } },
+    color: { size: 3 },
+  },
+  wgsl: `
+    let seed = u32(params.seed);
+    let r = 3.0 * sqrt(random(input.index, seed));
+    let a = random(input.index, seed + 1u) * 6.2831853 + params.time / (0.4 + r);
+    output.position = vec3f(cos(a) * r, 0.4 * random(input.index, seed + 2u) - 0.2, sin(a) * r);
+    output.color = vec3f(1.0, 0.6 + 0.4 * r / 3.0, 0.3);`,
+})
+
+const h = Space.tags
+export const galaxy = (time: number) => {
+  const swirl = Swirl.with({ time, seed: 5 }, { count: 1_000_000 })
+  return h.points.geometry({ positions: swirl.position, colors: swirl.color, diameter: 0.01 })
+}
+```
+
+- The block reads `input.index`, from 0, and `input.count`, the program's `params` and its
+  `attributes`, and writes each declared `output.NAME`, which starts at zero. Sizes 1 to 4 give
+  `f32`, `vec2f`, `vec3f` or `vec4f`. `random(index, seed)` gives a number from 0 up to 1 for two
+  `u32`s, the same on every run.
+- Nothing carries from one sample to the next. Give the time and a seed as parameters: the same
+  values make the same elements on any frame, alone or in any order, and every camera, shadow and
+  reflection of a sample reads what its runs wrote.
+- `.with(params, { count, ...attributes })` returns one `Space.Computed` per output, typed by its
+  size. Give it to `h.points.geometry` as `positions`, `colors`, `diameters` or `opacities`,
+  beside arrays if you like, to a `Space.shader` attribute, or to another program's attribute.
+  The same program with the same values, count and attributes runs once a sample, however many
+  things read it.
+- An attribute takes an array, which the GPU receives once and then only where its numbers
+  change, or another run's output with the same count.
+- Declare `bounds` for an output that places or sizes things: Space culls, sorts and fits
+  shadows by them, so a cloud's computed `positions` and `diameters` need them. Give the corners
+  as numbers, or as a function of the parameters. A shader whose vertex block reads a computed
+  attribute sees its two corners in `maxDisplacement`.
+- The GPU counts every element whose output isn't a finite number or falls outside its bounds,
+  and every point whose color, diameter or opacity is out of range. The frame then fails with the
+  program, the output and how many elements, and a mistake in the block names its line.
+
+Up to four attributes and four outputs, six together, and up to 4,194,304 elements a run. In
+`corte frame` each run is listed once with its count, what it reads and the bytes and bounds of
+what it writes, and a cloud says which of its columns are packed on the GPU and from where. Run
+`corte frame examples/features/Compute.ts --at 3s --output flock.png` in the repository for a
+million birds over a field of grass a computed wind bends. A computed attribute spares the film
+its numbers, but `h.instances` still lays out each copy on the CPU, so tens of thousands of
+copies cost what they did: a cloud is the way to draw millions.
+
 ### Sharing models and pictures
 
 Pass the model to `h.mesh`, and give a material its pictures directly. Use `Assets.model` for an OBJ, glTF or GLB model and `Assets.image` for an image file: the same value `h.image` draws flat. A film loads a resource on first use and shares it across components. Keep reusable meshes and pictures outside the view, and treat their buffers as immutable. To animate the geometry itself, use the shape builders in the tree.

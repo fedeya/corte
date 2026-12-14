@@ -2,6 +2,7 @@ import * as Schema from "effect/Schema"
 import { Vector } from "@corte/shapes/Solids"
 import { Camera, CameraNode } from "./camera.ts"
 import * as Css from "../scene/color.ts"
+import { maxPoints } from "./resources.ts"
 
 const Value = Schema.Union([
   Schema.Finite,
@@ -31,13 +32,51 @@ export const Attribute = Schema.Struct({
   step: Schema.Literals(["instance", "vertex"]),
   size: Schema.Literals([1, 2, 3, 4]),
 })
-const Column = Schema.Struct({
-  ...Attribute.fields,
+const GpuFinite = Schema.Finite.check(
+  Schema.makeFilter((n) => Number.isFinite(Math.fround(n)) || "Expected a finite GPU value"),
+)
+const Bounds = Schema.Struct({ low: Schema.Array(GpuFinite), high: Schema.Array(GpuFinite) })
+
+/**
+ * A run of a compute program, as a world names it: by value, so two runs of the same program with
+ * the same values, count and inputs are one run. Its attributes are the keys of buffers the shot
+ * holds or other runs' outputs, and its bounds what each bounded output promises.
+ */
+export interface ComputeRun {
+  readonly name: string
+  readonly params: { readonly [key: string]: typeof Value.Type }
+  readonly count: number
+  readonly attributes: {
+    readonly [key: string]: { readonly size: 1 | 2 | 3 | 4; readonly column: string | ComputedColumn }
+  }
+  readonly outputs: { readonly [key: string]: 1 | 2 | 3 | 4 }
+  readonly bounds: { readonly [key: string]: typeof Bounds.Type }
+}
+/** One output of a compute run, as a world names it. */
+export interface ComputedColumn {
+  readonly run: ComputeRun
+  readonly output: string
+}
+const Run: Schema.Codec<ComputeRun> = Schema.Struct({
   name: Schema.NonEmptyString,
-  values: Schema.Array(
-    Schema.Finite.check(Schema.makeFilter((n) => Number.isFinite(Math.fround(n)) || "Expected a finite GPU value")),
+  params: Schema.Record(Schema.String, Value),
+  count: Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: maxPoints })),
+  attributes: Schema.Record(
+    Schema.String,
+    Schema.Struct({
+      size: Attribute.fields.size,
+      column: Schema.Union([Schema.NonEmptyString, Schema.suspend((): Schema.Codec<ComputedColumn> => ComputedColumn)]),
+    }),
   ),
+  outputs: Schema.Record(Schema.String, Attribute.fields.size),
+  bounds: Schema.Record(Schema.String, Bounds),
 })
+export const ComputedColumn: Schema.Codec<ComputedColumn> = Schema.Struct({ run: Run, output: Schema.NonEmptyString })
+
+const Column = Schema.Union([
+  Schema.Struct({ ...Attribute.fields, name: Schema.NonEmptyString, values: Schema.Array(GpuFinite) }),
+  Schema.Struct({ ...Attribute.fields, name: Schema.NonEmptyString, computed: ComputedColumn }),
+])
 export const BoundShader = Schema.Struct({
   name: Schema.NonEmptyString,
   params: Schema.Record(Schema.String, Value),
@@ -61,4 +100,9 @@ export interface Definition {
   readonly surface?: string
   readonly composite?: { readonly alpha: "preserve" | "blend"; readonly wgsl: string }
   readonly cutout?: string
+  /** A compute program: its block, and the outputs it writes, an element at a time. */
+  readonly compute?: {
+    readonly wgsl: string
+    readonly outputs: ReadonlyArray<{ readonly name: string; readonly size: 1 | 2 | 3 | 4 }>
+  }
 }

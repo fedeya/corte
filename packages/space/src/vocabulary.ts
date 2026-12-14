@@ -20,7 +20,8 @@ import {
 import { content, owner, type entryType, name, type WorldBindings as Binding } from "@corte/core/internal/world"
 import type { AnimationInput, CheckedPose, NodeEdits, NodeInput, Play } from "./engine/pose.ts"
 import type { Sampling } from "@corte/core/internal/space-engine"
-import { Resource, picture, model, sky, PointCloud } from "./engine/resources.ts"
+import { Resource, picture, model, sky, PointCloud, PackedCloud } from "./engine/resources.ts"
+import { isComputed } from "./computed.ts"
 import * as Clouds from "./engine/points.ts"
 import * as Result from "effect/Result"
 import * as Component from "effect/ui/Component"
@@ -296,6 +297,10 @@ interface PointsWithoutGeometry<A = Empty> extends Placement {
    * camera, or a square with `shape: "square"`, `diameter` wide in local units, 1 by default, or
    * each its own width with `diameters`, one a point. The cloud holds what its arrays hold now:
    * give it new arrays, or the same ones changed, to change it.
+   *
+   * Any of the arrays can instead be an output of a `Space.compute` run of the same size: the GPU
+   * writes it at each shutter sample and packs the points from it, with nothing read back or
+   * built a point at a time in JavaScript. Computed `positions` and `diameters` need bounds.
    */
   geometry(value: Clouds.PointsGeometry): Points<A>
   material<const P extends Painting>(value: P & Strict<P>): PointsWithoutGeometry<Apply<A, P>>
@@ -729,7 +734,7 @@ export const rooted = (
 }
 
 const fields = (previous: unknown, next: unknown) => ({ ...fieldsOf(previous), ...fieldsOf(next) })
-const decodePoints = Schema.decodeUnknownResult(Clouds.PointsGeometry)
+const decodePoints = Schema.decodeUnknownResult(Clouds.PointsInput)
 
 export const vocabulary = (binding: WorldBindings): Vocabulary => {
   const part = (item: Part) => item && unwrap(item)
@@ -941,8 +946,31 @@ export const vocabulary = (binding: WorldBindings): Vocabulary => {
       if (Result.isFailure(decoded)) {
         return this.prop("mesh", { kind: "points" }).prop("pointsError", decoded.failure.message)
       }
-      const { diameter, diameters, shape = "circle", ...arrays } = decoded.success
-      const made = Clouds.cloud(diameters === undefined ? arrays : { ...arrays, diameters })
+      const { diameter, diameters, shape = "circle", positions, colors, opacities } = decoded.success
+      const computed = [positions, colors, diameters, opacities].some(isComputed)
+      if (computed) {
+        const made = Clouds.packed({
+          positions,
+          ...(colors === undefined ? {} : { colors }),
+          ...(diameters === undefined ? {} : { diameters }),
+          ...(opacities === undefined ? {} : { opacities }),
+        })
+        if (Result.isFailure(made)) return this.prop("mesh", { kind: "points" }).prop("pointsError", made.failure)
+        const { columns, ...seen } = made.success
+        return this.prop("pointsError", undefined).prop("mesh", {
+          kind: "points",
+          shape,
+          data: new PackedCloud(columns),
+          diameter: diameter ?? 1,
+          ...seen,
+        })
+      }
+      const made = Clouds.cloud({
+        positions: isComputed(positions) ? new Float32Array() : positions,
+        ...(colors === undefined || isComputed(colors) ? {} : { colors }),
+        ...(opacities === undefined || isComputed(opacities) ? {} : { opacities }),
+        ...(diameters === undefined || isComputed(diameters) ? {} : { diameters }),
+      })
       if (Result.isFailure(made)) return this.prop("mesh", { kind: "points" }).prop("pointsError", made.failure)
       const { buffer, ...seen } = made.success
       return this.prop("pointsError", undefined).prop("mesh", {

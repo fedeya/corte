@@ -43,6 +43,11 @@ export type ShapeSummary = { readonly at: string; readonly copies: number } & (
       readonly high: Space.Vec3
       /** Bytes of its buffer a frame binds: 32 a point, sent to the GPU only where they changed. */
       readonly bytes: number
+      /**
+       * Where each of its columns comes from when the GPU packs its points: `Swirl.position` for
+       * a compute run's output, `array` for numbers the film gave. Absent for a cloud of arrays.
+       */
+      readonly packed?: { readonly [Lane in "positions" | "colors" | "diameters" | "opacities"]?: string }
     }
   | {
       readonly kind: "sprite"
@@ -58,6 +63,25 @@ export type ShapeSummary = { readonly at: string; readonly copies: number } & (
   | { readonly kind: "text"; readonly text: string; readonly font: string }
   | { readonly kind: Exclude<Space.Shape["kind"], "ribbon" | "sprite" | "text" | "points"> }
 )
+
+/**
+ * A compute run a world's clouds and shaders read in its first shutter sample: its program, how
+ * many elements, the values it was given, the columns it reads (`array` with the bytes it
+ * uploads when they change, or another run's output) and the outputs it writes on the GPU, each
+ * with its size, its bytes and the bounds it promises.
+ */
+export interface ComputeSummary {
+  readonly program: string
+  readonly count: number
+  readonly params: (typeof BoundShader.Type)["params"]
+  readonly attributes: ReadonlyArray<{ readonly name: string; readonly from: string; readonly bytes: number }>
+  readonly outputs: ReadonlyArray<{
+    readonly name: string
+    readonly size: number
+    readonly bytes: number
+    readonly bounds?: { readonly low: ReadonlyArray<number>; readonly high: ReadonlyArray<number> }
+  }>
+}
 
 /**
  * A drawing a world's surfaces are painted with: its input's name, its size, what it paints,
@@ -89,14 +113,20 @@ export interface PassSummary {
   readonly forward: Space.Vec3
 }
 export type ShaderSummary = Omit<typeof BoundShader.Type, "attributes"> & {
-  readonly attributes?: ReadonlyArray<{
-    readonly name: string
-    readonly step: "vertex" | "instance"
-    readonly size: number
-    readonly count: number
-    readonly bytes: number
-    readonly first: ReadonlyArray<number>
-  }>
+  readonly attributes?: ReadonlyArray<
+    {
+      readonly name: string
+      readonly step: "vertex" | "instance"
+      readonly size: number
+      readonly count: number
+      /** Bytes the frame uploads for it: 0 for an output computed on the GPU. */
+      readonly bytes: number
+    } & (
+      | { readonly first: ReadonlyArray<number>; readonly computed?: never }
+      /** The compute output it reads, as `Swirl.position`. */
+      | { readonly computed: string; readonly first?: never }
+    )
+  >
   readonly layer?: string
   readonly at: string
   readonly copies: number
@@ -156,6 +186,8 @@ export interface SpatialContents {
   }>
   /** Effective GPU material and ordered post calls at the first shutter sample, with texture keys and parameter values. */
   readonly shaders?: ReadonlyArray<ShaderSummary>
+  /** Compute runs at the first shutter sample, each once, a run before the runs that read it. */
+  readonly computes?: ReadonlyArray<ComputeSummary>
   /** Camera passes in dependency order for the first sample, with the outputs their readers request. */
   readonly passes?: ReadonlyArray<PassSummary>
   /**

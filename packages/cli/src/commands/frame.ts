@@ -73,6 +73,7 @@ export const frame = Command.make(
       const shaders = layout.flatMap(({ node, shaders }) =>
         (shaders ?? []).map(({ at, ...call }) => ({ node: node + "." + at, ...call })),
       )
+      const computes = layout.flatMap(({ node, computes }) => (computes ?? []).map((run) => ({ node, ...run })))
       const morphs = layout.flatMap(({ node, morphs }) =>
         (morphs ?? []).map(({ at, ...part }) => ({ node: `${node}.${at}`, ...part })),
       )
@@ -247,6 +248,7 @@ export const frame = Command.make(
           ...(ambient.length ? { ambient } : {}),
           ...(optics.length ? { optics } : {}),
           ...(shaders.length ? { shaders } : {}),
+          ...(computes.length ? { computes } : {}),
           ...(passes.length ? { passes } : {}),
           ...(morphs.length === 0 ? {} : { morphs }),
           ...(anchors.length === 0 ? {} : { anchors }),
@@ -286,6 +288,14 @@ export const frame = Command.make(
                     ...(item.faded ? ["faded"] : []),
                     `${(item.bytes / 1024).toFixed(1)} KiB`,
                     `box [${item.low.map((v) => +v.toFixed(3)).join(", ")}] to [${item.high.map((v) => +v.toFixed(3)).join(", ")}]`,
+                    ...(item.packed === undefined
+                      ? []
+                      : [
+                          "packed on the GPU from " +
+                            Object.entries(item.packed)
+                              .map(([lane, from]) => `${lane} ${from}`)
+                              .join(", "),
+                        ]),
                   ]
                 : []),
               ...(item.kind === "sprite" ? [item.shape] : []),
@@ -299,6 +309,24 @@ export const frame = Command.make(
               `${width}×${height}`,
               ...(sampling === "pixelated" ? [sampling] : []),
               `${as === "normalMap" ? "relief" : as === "data" ? "data" : "color"} of ${on.join(", ")}`,
+            ].join(" · "),
+          ),
+          ...computes.map(({ node, program, count, attributes, outputs }) =>
+            [
+              `${node} · computes ${program} over ${count} elements`,
+              ...attributes.map(({ name, from, bytes }) =>
+                from === "array"
+                  ? `reads ${name} (${(bytes / 1024).toFixed(1)} KiB array)`
+                  : `reads ${name} from ${from}`,
+              ),
+              ...outputs.map(
+                ({ name, size, bytes, bounds }) =>
+                  `writes ${name} ${count}×${size} (${(bytes / 1024).toFixed(1)} KiB on the GPU${
+                    bounds === undefined
+                      ? ""
+                      : `, within [${bounds.low.map((v) => +v.toFixed(4)).join(", ")}] to [${bounds.high.map((v) => +v.toFixed(4)).join(", ")}]`
+                  })`,
+              ),
             ].join(" · "),
           ),
           ...clipLines,
@@ -404,7 +432,15 @@ export const frame = Command.make(
                 name,
                 JSON.stringify(params),
                 ...(attributes ?? []).map(
-                  (a) => a.name + " " + a.step + " " + a.count + "×" + a.size + " (" + a.bytes + " B)",
+                  (a) =>
+                    a.name +
+                    " " +
+                    a.step +
+                    " " +
+                    a.count +
+                    "×" +
+                    a.size +
+                    (a.computed === undefined ? " (" + a.bytes + " B)" : " from " + a.computed),
                 ),
                 ...Object.entries(inputs).map(([key, value]) => key + "=" + value),
               ]

@@ -6,10 +6,11 @@ import type { Uniform } from "@corte/core/Pixels"
 import { Attribute, type Definition, components, parseOpaque } from "@corte/core/internal/space-engine"
 import type { Paint } from "./vocabulary.ts"
 import * as Pass from "./pass.ts"
+import { type Computed, isComputed, type Size } from "./computed.ts"
 
 type SurfaceMap = NonNullable<Paint<unknown>["texture"]>
 
-type Params = Schema.Codec<Readonly<Record<string, Uniform>>, Schema.JsonObject> & {
+export type Params = Schema.Codec<Readonly<Record<string, Uniform>>, Schema.JsonObject> & {
   readonly fields: Schema.Struct.Fields & Readonly<Record<symbol, never>>
 }
 type Roles = Definition["roles"]
@@ -18,15 +19,20 @@ type Inputs<I extends Roles> = {
 }
 // A GPU program has a fixed layout. An open record or union cannot say which
 // keys must be supplied on every call, or what a given key samples.
-type Fixed<I> = string extends keyof I
+export type Fixed<I> = string extends keyof I
   ? never
   : true extends Types.IsUnion<I>
     ? never
     : { readonly [K in keyof I]-?: K extends string ? (true extends Types.IsUnion<I[K]> ? never : I[K]) : never }
-type Empty = Record<never, never>
+export type Empty = Record<never, never>
 type Given<K extends string, A> = keyof A extends never ? Empty : { readonly [P in K]: A }
 type Attributes = Readonly<Record<string, typeof Attribute.Type>>
-type Columns<A> = { readonly [K in keyof A]: Float32Array | ReadonlyArray<number> }
+type Columns<A> = {
+  readonly [K in keyof A]:
+    | Float32Array
+    | ReadonlyArray<number>
+    | Computed<A[K] extends { readonly size: infer N extends Size } ? N : Size>
+}
 type Sample<A> = { readonly [K in keyof A]: ReadonlyArray<number> }
 type Layout<A extends Attributes> = Fixed<A> & {
   readonly [K in keyof A]: true extends Types.IsUnion<A[K]["step"]> | Types.IsUnion<A[K]["size"]> ? never : A[K]
@@ -53,7 +59,7 @@ export class Call<B extends Readonly<Record<string, unknown>>, T extends Target 
   readonly program: Definition
   readonly bindings: B | undefined
   readonly params: Readonly<Record<string, Uniform>>
-  readonly attributes: Readonly<Record<string, ReadonlyArray<number>>>
+  readonly attributes: Readonly<Record<string, ReadonlyArray<number> | Computed>>
   readonly maxDisplacement: number
   readonly issue: string | undefined
 
@@ -62,7 +68,7 @@ export class Call<B extends Readonly<Record<string, unknown>>, T extends Target 
     program: Definition,
     bindings: B | undefined,
     params: Readonly<Record<string, Uniform>>,
-    attributes: Readonly<Record<string, ReadonlyArray<number>>>,
+    attributes: Readonly<Record<string, ReadonlyArray<number> | Computed>>,
     maxDisplacement: number,
     issue: string | undefined,
   ) {
@@ -176,6 +182,28 @@ export const post = <S extends Params, const I extends Roles = Record<never, nev
 ) => make<S, I, "post">(name, options, "post", { post: options.wgsl })
 
 const isAttribute = Schema.is(Attribute)
+
+/** What is wrong with a program's parameter values, if anything: the schema's verdict, then GPU widths. */
+export const paramsIssue = (
+  params: ReadonlyArray<readonly [string, number]>,
+  values: Readonly<Record<string, Uniform>>,
+  encode: (input: unknown) => Result.Result<unknown, Schema.SchemaError>,
+) => {
+  const verified = encode(values)
+  if (Result.isFailure(verified)) return verified.failure.message
+  for (const [key, width] of params) {
+    const value = values[key]
+    if (!width || value === undefined) {
+      return `Give "${key}" a number, an opaque color or a fixed tuple of two to four numbers`
+    }
+    if (typeof value === "string") {
+      if (!parseOpaque(value)) return `Give "${key}" an opaque CSS color`
+    } else if (!(typeof value === "number" ? [value] : value).every((n) => Number.isFinite(Math.fround(n)))) {
+      return `Give "${key}" finite GPU values`
+    }
+  }
+  return undefined
+}
 const packed = Schema.is(Schema.Union([Schema.instanceOf(Float32Array), Schema.Array(Schema.Finite)]))
 const complete = <A extends Attributes>(
   layout: ReadonlyArray<{ readonly name: string }>,
@@ -216,32 +244,31 @@ const make = <S extends Params, I extends Roles, T extends Target, A extends Att
   const check = (
     values: Readonly<Record<string, Uniform>>,
     bindings:
-      | Readonly<Record<string, SurfaceMap | Pass.Output | Pass.Layer | ReadonlyArray<number> | Float32Array>>
+      | Readonly<
+          Record<string, SurfaceMap | Pass.Output | Pass.Layer | ReadonlyArray<number> | Float32Array | Computed>
+        >
       | undefined,
-    data: Record<string, ReadonlyArray<number>>,
+    data: Record<string, ReadonlyArray<number> | Computed>,
   ) => {
     if (!name.trim()) return "Give the shader a name"
-    const verified = encode(values)
-    if (Result.isFailure(verified)) return verified.failure.message
     if (invalidName !== undefined) return `Give "${invalidName}" a WGSL identifier starting with a letter`
-    for (const [key, width] of params) {
-      const value = values[key]
-      if (!width || value === undefined) {
-        return `Give "${key}" a number, an opaque color or a fixed tuple of two to four numbers`
-      }
-      if (typeof value === "string") {
-        if (!parseOpaque(value)) return `Give "${key}" an opaque CSS color`
-      } else if (!(typeof value === "number" ? [value] : value).every((n) => Number.isFinite(Math.fround(n)))) {
-        return `Give "${key}" finite GPU values`
-      }
-    }
+    const wrong = paramsIssue(params, values, encode)
+    if (wrong !== undefined) return wrong
     if (attributes.length > 4) return "Use up to four attributes per material shader"
     for (const attribute of attributes) {
       const key = attribute.name
       if (!isAttribute(attribute)) return "Give " + key + " a vertex or instance step and size 1 to 4"
       if (inputs.includes(key)) return "Give the attribute and texture distinct names: " + key
       const column = bindings?.[key]
-      if (!packed(column)) return "Supply a packed numeric array for attribute " + key
+      if (isComputed(column)) {
+        if (column.size !== attribute.size) {
+          return `Attribute ${key} takes ${attribute.size} floats per ${attribute.step}, and ${column.label} gives ${column.size}`
+        }
+        if (column.issue !== undefined) return column.issue
+        data[key] = column
+        continue
+      }
+      if (!packed(column)) return "Supply a packed numeric array or a Space.compute output for attribute " + key
       if (column.length % attribute.size !== 0) {
         return `Attribute ${key} needs ${attribute.size} floats per ${attribute.step}, got ${column.length} floats`
       }
@@ -272,11 +299,28 @@ const make = <S extends Params, I extends Roles, T extends Target, A extends Att
         : [inputs: B & Readonly<Record<Exclude<keyof B, keyof I | keyof A>, never>>]
     ) {
       const params = options.params.make(values, { disableChecks: true })
-      const data: Record<string, ReadonlyArray<number>> = {}
-      const issue = check(params, bindings[0], data)
+      const data: Record<string, ReadonlyArray<number> | Computed> = {}
+      const checked = check(params, bindings[0], data)
       Object.freeze(data)
+      // A computed attribute's numbers are on the GPU: maxDisplacement reads its two corners.
+      const corners: Record<string, ReadonlyArray<number>> = {}
+      const unbounded = Object.entries(data).find(([key, column]) => {
+        if (!isComputed(column)) {
+          corners[key] = column
+          return false
+        }
+        if (column.bounds !== undefined) corners[key] = [...column.bounds.low, ...column.bounds.high]
+        return column.bounds === undefined
+      })
+      const issue =
+        checked ??
+        (stages.vertex !== undefined && unbounded !== undefined
+          ? `${isComputed(unbounded[1]) ? unbounded[1].label : unbounded[0]} moves vertices from the GPU: declare bounds for it in its Space.compute outputs, so maxDisplacement can read them`
+          : undefined)
       const extent =
-        issue === undefined && complete<A>(attributes, data) ? (stages.vertex?.maxDisplacement(params, data) ?? 0) : 0
+        issue === undefined && complete<A>(attributes, corners)
+          ? (stages.vertex?.maxDisplacement(params, corners) ?? 0)
+          : 0
       return {
         shader: new Call<NoInfer<Pick<B, keyof I & string>>, T>(
           target,

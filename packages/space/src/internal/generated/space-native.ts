@@ -15,6 +15,14 @@ interface World {
   shadow: Shadow | null
   lights: Array<Lamp>
   shaders: Array<ShaderCall>
+  /**
+   * Programs run on the GPU before anything is drawn, in order: each writes columns that later
+   * calls, clouds and shaders read. Every view, shadow and reflection of the exposure reads
+   * what they wrote.
+   */
+  computes: Array<ComputeCall>
+  /** Clouds whose points are packed on the GPU from columns, after the computes. */
+  packs: Array<PointPack>
   passes: Array<CameraPass>
   /** Centers of transparent rows in main view order, for sorting secondary views. */
   clearCenters: Array<[number, number, number]>
@@ -88,6 +96,26 @@ interface ShaderCall {
   params: Array<number>
   inputs: Array<number>
   texture: number
+}
+
+interface ComputeCall {
+  program: number
+  params: Array<number>
+  count: number
+  attributes: Array<number>
+  outputs: Array<number>
+  bounds: Array<Array<number>>
+}
+
+interface PointPack {
+  /** Where the cloud is in the world, for what a failed check says. */
+  label: string
+  count: number
+  positions: number
+  colors: number
+  diameters: number
+  opacities: number
+  into: number
 }
 
 interface CameraPass {
