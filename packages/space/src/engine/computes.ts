@@ -6,6 +6,8 @@ import type {
   Definition,
   GridBinding,
 } from "@corte/core/internal/space-engine"
+import { floatsOf, halves, isWhole, numbersOf, shapeOfWgsl, slotsOf } from "@corte/core/internal/space-engine"
+import type { Uniform } from "@corte/core/Pixels"
 import type { Shape } from "@corte/core/Space"
 import { INSTANCE_FLOATS, INSTANCE_HEADER, type WorldSettings } from "../internal/generated/space-native.ts"
 import type { Copies } from "../world.ts"
@@ -66,21 +68,37 @@ export const columnFor = (frame: Pick<Work, "attributes">, key: Key) => {
   return index
 }
 
-/** A program's parameter values as the GPU reads them, a vec4 each: colors in linear light. */
+/** The vec4s a parameter of a WGSL type takes: one a column, two for whole numbers. */
+export const slotsOfType = (type: string): number => {
+  const shape = shapeOfWgsl(type)
+  return shape === undefined ? 1 : slotsOf(shape)
+}
+
+/**
+ * A program's parameter values as the GPU reads them, a vec4 a column: a scalar or a vector one,
+ * a matrix one a column, whole numbers two; colors in linear light, booleans 1 or 0.
+ */
 export const uniforms = (
   params: Definition["params"],
-  values: Readonly<Record<string, string | number | ReadonlyArray<number>>>,
+  values: Readonly<Record<string, Uniform>>,
   problem: (message: string) => Error,
 ) => {
   const out: Array<number> = []
-  for (const [key, width] of params) {
+  for (const [key, type] of params) {
+    const shape = shapeOfWgsl(type)
+    if (shape === undefined) throw problem(`The parameter ${key} has no GPU type: ${type}`)
     const value = values[key]
     if (value === undefined) throw problem("Missing parameter " + key)
-    const vector = typeof value === "string" ? M.linear(value) : typeof value === "number" ? [value] : value
-    if (vector.length !== width || vector.some((x) => !Number.isFinite(Math.fround(x)))) {
-      throw problem("Invalid value for " + key)
+    const numbers = typeof value === "string" ? M.linear(value) : numbersOf(shape, value)
+    if (typeof numbers === "string" || numbers.length !== floatsOf(shape)) {
+      throw problem(`Invalid value for ${key}${typeof numbers === "string" ? `: ${numbers}` : ""}`)
     }
-    out.push(vector[0] ?? 0, vector[1] ?? 0, vector[2] ?? 0, vector[3] ?? 0)
+    // Whole numbers go in two vec4s, their low halves then their high halves; the rest a vec4 a column.
+    const laid = isWhole(shape) ? halves(numbers) : numbers
+    const rows = shape.rows
+    for (let column = 0; column < slotsOf(shape); column++) {
+      out.push(...[0, 1, 2, 3].map((row) => (row < rows ? (laid[column * rows + row] ?? 0) : 0)))
+    }
   }
   return out
 }

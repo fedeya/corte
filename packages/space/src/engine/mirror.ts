@@ -6,9 +6,9 @@ import type { Call } from "./pass.ts"
 const program = (name: string, edit: string, depth = false): Definition => ({
   name,
   params: [
-    ["strength", 1],
-    ["roughness", 1],
-    ["blur", 1],
+    ["strength", "f32"],
+    ["roughness", "f32"],
+    ["blur", "f32"],
   ],
   inputs: [],
   camera: depth

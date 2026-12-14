@@ -34,6 +34,7 @@ pub(crate) mod metal;
 pub(crate) mod mipmap;
 mod occlusion;
 mod outline;
+pub(crate) mod params;
 mod pick;
 mod post;
 mod rays;

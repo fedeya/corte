@@ -2,7 +2,15 @@ import * as Result from "effect/Result"
 import * as Schema from "effect/Schema"
 import type * as Types from "effect/Types"
 import type { Uniform } from "@corte/core/Pixels"
-import { Attribute, type Definition, components, parseOpaque } from "@corte/core/internal/space-engine"
+import {
+  Attribute,
+  type Definition,
+  numbersOf,
+  parseOpaque,
+  shapeOf,
+  shapeOfWgsl,
+  wgslType,
+} from "@corte/core/internal/space-engine"
 import * as Pass from "./pass.ts"
 import type { roles } from "./engine/pass.ts"
 import { type Computed, isComputed, type Size } from "./computed.ts"
@@ -194,8 +202,11 @@ export const isPicture = (value: Binding): value is Picture =>
 /**
  * A reusable GPU finish. Pass `.with(values)` to `.material` or `.materials`: its parameters,
  * attributes and inputs, by name, in one object, or nothing when it takes none. Time is an
- * ordinary parameter, sampled by the view. Numbers, tuples of two to four numbers and opaque CSS
- * colors become WGSL floats, vectors and linear RGB; read them as `params.NAME`.
+ * ordinary parameter, sampled by the view. Read each as `params.NAME`, in the WGSL type its schema
+ * says: a number is an `f32`, a whole one (`Schema.Int`) an `i32` and one checked by
+ * `Schema.isUint32()` a `u32`, every bit of it; a boolean a `bool`, an opaque CSS color a linear
+ * `vec3f`, a tuple of two to four of those a vector (`vec3f`, `vec2i`, `vec4<bool>`), and two to
+ * four tuples of two to four numbers a matrix, a tuple a column (`Space.Matrix` is a `mat4x4f`).
  *
  * Write each block with `Space.wgsl`. What a block interpolates is what the shader reads: a grid,
  * a list or a picture from a `Space.input`, a camera from `Space.input.pass`, and shared
@@ -334,24 +345,26 @@ export const post = <S extends Params = NoParams, R = never>(
 
 const isAttribute = Schema.is(Attribute)
 
-/** What is wrong with a program's parameter values, if anything: the schema's verdict, then GPU widths. */
+/** What is wrong with a program's parameter values, if anything: the schema's verdict, then the GPU's. */
 export const paramsIssue = (
-  params: ReadonlyArray<readonly [string, number]>,
+  params: ReadonlyArray<readonly [string, string]>,
   values: Readonly<Record<string, Uniform>>,
   encode: (input: unknown) => Result.Result<unknown, Schema.SchemaError>,
 ) => {
   const verified = encode(values)
   if (Result.isFailure(verified)) return verified.failure.message
-  for (const [key, width] of params) {
+  for (const [key, type] of params) {
+    const shape = shapeOfWgsl(type)
     const value = values[key]
-    if (!width || value === undefined) {
-      return `Give "${key}" a number, an opaque color or a fixed tuple of two to four numbers`
+    if (shape === undefined || value === undefined) {
+      return `Give "${key}" a number, a whole number, a boolean, an opaque color, a tuple of two to four of one of those, or a matrix: two to four columns of two to four numbers`
     }
     if (typeof value === "string") {
       if (!parseOpaque(value)) return `Give "${key}" an opaque CSS color`
-    } else if (!(typeof value === "number" ? [value] : value).every((n) => Number.isFinite(Math.fround(n)))) {
-      return `Give "${key}" finite GPU values`
+      continue
     }
+    const numbers = numbersOf(shape, value)
+    if (typeof numbers === "string") return `"${key}": ${numbers}`
   }
   return undefined
 }
@@ -364,9 +377,12 @@ const complete = (
 /** Grids, lists and pictures a program reads at most: each takes a header of the call's values. */
 export const maxInputs = 8
 
-/** The parameters a schema declares, a vec4 each, by name and width. */
-export const paramsOf = (params: Params): ReadonlyArray<readonly [string, number]> =>
-  Object.entries(params.fields).map(([key, field]): readonly [string, number] => [key, components(field.ast) ?? 0])
+/** The parameters a schema declares, by name and the WGSL type each is read as, empty for none. */
+export const paramsOf = (params: Params): ReadonlyArray<readonly [string, string]> =>
+  Object.entries(params.fields).map(([key, field]): readonly [string, string] => {
+    const shape = shapeOf(field.ast)
+    return [key, shape === undefined ? "" : wgslType(shape)]
+  })
 
 /**
  * What's wrong with the value given an input, if anything. `numbers` says the program reads only

@@ -123,7 +123,7 @@ pub(crate) fn compile(gpu: &Gpu, shape: &Shape<'_>) -> Result<Arc<Pipelines>> {
         state: shape.state.to_vec(),
         attributes: shape.attributes.iter().map(|(_, size)| *size).collect(),
         inputs: shape.inputs.to_vec(),
-        params: shape.params.len().max(1),
+        params: crate::frame::params::slots(shape.params).max(1),
         stride: source::stride(shape.state),
         identity: source.clone(),
     });
