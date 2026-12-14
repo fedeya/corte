@@ -227,6 +227,15 @@ it("keeps a level curve's top toward up, as near as the curve allows", () => {
   expect(apart(at(climb, 2).up, [-1, 0, 0])).toBeLessThan(1e-9)
 })
 
+it("turns the top by at most the corner angle when cubic endpoints differ by roundoff", () => {
+  const point: Vec3 = [0.1, 0.2, 0.3]
+  const curve = Space.curve([[0, 0, 0], point, point, [0.1, 1, 1]])
+  const distance = Math.hypot(...point)
+  const before = at(curve, distance - 1e-6)
+  const after = at(curve, distance + 1e-6)
+  expect(apart(before.up, after.up)).toBeLessThanOrEqual(apart(before.forward, after.forward) + 1e-9)
+})
+
 it("turns sharp at a point given twice, and makes straight lines of points all given twice", () => {
   const corner = Space.curve([
     [0, 0, 0],

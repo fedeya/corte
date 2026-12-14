@@ -335,11 +335,13 @@ const measureNew = (curve: Curve): Measured => {
     const up = ups[index - 1] ?? [0, 1, 0]
     if (before === undefined || here === undefined) break
     const square = minus(toward, times(here.tangent, dot(toward, here.tangent)))
+    // A corner has two stations at one distance. Evaluating adjacent cubics can leave
+    // a tiny spurious chord whose direction would flip the transported frame.
     const step = minus(here.point, before.point)
     ups.push(
       level && size(square) > 1e-6
         ? unit(square)
-        : dot(step, step) > 0
+        : here.distance > before.distance && dot(step, step) > 0
           ? carry(up, step, before.tangent, here.tangent)
           : unit(swing(up, before.tangent, here.tangent)),
     )
