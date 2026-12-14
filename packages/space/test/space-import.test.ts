@@ -253,7 +253,13 @@ it.effect("combines meshes keeping what each one's surfaces are made of, each pa
       { triangles: 2, alpha, material: { metalness: 1 } },
       // The part's metalness is all over: its map goes, and its roughness map stays.
       { triangles: 2, name: "Rust", alpha, material: { roughness: 0.5, metalness: 1 }, roughnessMap: rust },
-      { triangles: 2, alpha, material: { roughness: 0.7, metalness: 1 } },
+      // A coat picture with nothing to lay it by is left out, and said to be.
+      {
+        triangles: 2,
+        alpha,
+        material: { roughness: 0.7, metalness: 1 },
+        unread: ["Its clearcoat texture isn't drawn: its primitive has no texture coordinates to lay it by"],
+      },
       { triangles: 12, material: { emission: 2 } },
     ])
     // A part's coat goes over a surface's field by field, as the rest of a material does.

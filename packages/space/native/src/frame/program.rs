@@ -129,7 +129,7 @@ const VERTEX: &str = "let changed = filmVertex(FilmVertex(p.xyz, n, t, out.uv, i
 const CUTOUT: &str = "filmCutout(FilmPoint(in.local_position, in.world, normalize(in.normal), in.uv, in.tint), filmParams()/*@fragment-attributes*/);";
 const SURFACE: &str = "let painted = filmSurface(FilmInput(in.local_position, in.world, normalize(in.normal), in.uv, in.tint, toward_eye, in.clip.xy / frame.size, frame.size, in.depth),
     FilmSurface(albedo, glow, normal, roughness, metalness), filmParams()/*@fragment-attributes*/);
-  shiny = shiny || (in.extra.z >= 0.0 && (painted.metalness != metalness || painted.roughness != roughness));
+  shiny = shiny || (paintable && (painted.metalness != metalness || painted.roughness != roughness));
   albedo = painted.color;
   glow = painted.emission;
   normal = normalize(painted.normal);

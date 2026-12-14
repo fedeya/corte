@@ -31,6 +31,9 @@ const measure = Flag.Boolean("measure").pipe(
 
 // What a crop was made of: the views round which, or the region asked for, and where it landed,
 // as a region `--region` takes again.
+// A material's number as `corte frame` prints it: no more than three places.
+const round = (value: number) => Number(value.toFixed(3))
+
 const focusFacts = (asked: Focus.Focus, { crop, scale }: { readonly crop: Region.Region; readonly scale: number }) => ({
   ...(asked._tag === "Views" ? { views: asked.names } : {}),
   crop,
@@ -69,6 +72,12 @@ export const frame = Command.make(
       const passes = layout.flatMap(({ node, passes }) => (passes ?? []).map((pass) => ({ node, ...pass })))
       const optics = layout.flatMap(({ node, optics }) =>
         (optics ?? []).map(({ at, ...material }) => ({ node: node + "." + at, ...material })),
+      )
+      const layers = layout.flatMap(({ node, layers }) =>
+        (layers ?? []).map(({ at, ...material }) => ({ node: node + "." + at, ...material })),
+      )
+      const unread = layout.flatMap(({ node, unread }) =>
+        (unread ?? []).map(({ at, ...surface }) => ({ node: node + "." + at, ...surface })),
       )
       const shaders = layout.flatMap(({ node, shaders }) =>
         (shaders ?? []).map(({ at, ...call }) => ({ node: node + "." + at, ...call })),
@@ -247,6 +256,8 @@ export const frame = Command.make(
           ...(reflections.length ? { reflections } : {}),
           ...(ambient.length ? { ambient } : {}),
           ...(optics.length ? { optics } : {}),
+          ...(layers.length ? { layers } : {}),
+          ...(unread.length ? { unread } : {}),
           ...(shaders.length ? { shaders } : {}),
           ...(computes.length ? { computes } : {}),
           ...(passes.length ? { passes } : {}),
@@ -410,6 +421,8 @@ export const frame = Command.make(
                 effectiveTransmission,
                 ior,
                 thickness,
+                dispersion,
+                effectiveDispersion,
                 roughness,
                 metalness,
                 unlit,
@@ -423,6 +436,7 @@ export const frame = Command.make(
                   "effective " + effectiveTransmission,
                   "ior " + ior,
                   "thickness " + thickness,
+                  dispersion > 0 && "dispersion " + dispersion + " (effective " + effectiveDispersion + ")",
                   "roughness " + roughness,
                   "metalness " + metalness,
                   unlit && "unlit",
@@ -431,6 +445,27 @@ export const frame = Command.make(
                   .filter(Boolean)
                   .join(" · "),
             ),
+            layers: [
+              ...layers.map(({ node, surface, anisotropy, iridescence, sheen, maps, ignored }) =>
+                [
+                  node,
+                  surface,
+                  anisotropy &&
+                    `anisotropy ${round(anisotropy.strength)} at ${round(anisotropy.rotation)}° along the ${anisotropy.along === "none" ? "mesh's missing tangents: round" : anisotropy.along}`,
+                  iridescence &&
+                    `iridescence ${round(iridescence.strength)} · film ior ${round(iridescence.ior)} · ${typeof iridescence.thickness === "number" ? round(iridescence.thickness) : iridescence.thickness.map(round).join("–")} nm`,
+                  sheen &&
+                    `sheen ${sheen.color} at ${round(sheen.strength)} · sheen roughness ${round(sheen.roughness)}`,
+                  maps && "maps: " + maps.join(", "),
+                  ignored && ignored.map(({ layer, because }) => `${layer} not drawn: ${because}`).join(" · "),
+                ]
+                  .filter(Boolean)
+                  .join(" · "),
+              ),
+              ...unread.flatMap(({ node, surface, notes }) =>
+                notes.map((note) => [node, surface, "not drawn: " + note].filter(Boolean).join(" · ")),
+              ),
+            ],
             shaders: shaders.map(({ node, name, surface, params, inputs, attributes }) =>
               [
                 node,

@@ -86,6 +86,7 @@ const framedAsJpeg: Cards.Frame = {
   fog: ["r · spot · [-14, 1.2, 1] · scatter 1 · shadowed in the fog"],
   passes: ["r · Floor · mirror · color, depth"],
   optics: ["r.0 · transmission 1 · ior 1.5"],
+  layers: ["r.0 · sheen #FFFFFF at 1 · sheen roughness 0.5"],
   shaders: ["r.things[0] · Rim · gain 1"],
   morphs: ["r.things[0] · Face · Smile 0.75 · Blink 0"],
   anchors: ["r.things[1] · anchor at [0, 0.4, 0.9] · slid 0.9 of 1.2 asked · on its max stop"],

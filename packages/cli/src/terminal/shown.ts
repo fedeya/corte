@@ -101,6 +101,8 @@ export const Frame = Schema.TaggedStruct("Frame", {
   animations: Schema.Array(Schema.String),
   passes: Schema.Array(Schema.String),
   optics: Schema.Array(Schema.String),
+  /** Layered materials, each surface's anisotropy, thin film and sheen, and what its file said that isn't drawn. */
+  layers: Schema.Array(Schema.String),
   shaders: Schema.Array(Schema.String),
   morphs: Schema.Array(Schema.String),
   /** Parts placed by an anchor, a slide or a hinge: where each anchor lands, and how far each joint went. */

@@ -1,4 +1,4 @@
-import { Color } from "./scene/color.ts"
+import { Color, Opaque } from "./scene/color.ts"
 import * as Grid from "@corte/shapes/Grid"
 import { Wall as WallSchema, PlaneShape, SolidShape, NonNegative, Positive, Vector } from "@corte/shapes/Solids"
 import * as Schema from "effect/Schema"
@@ -127,6 +127,71 @@ export interface Surface {
    * say a coat's `roughness` sets it all over, and the picture's goes unread.
    */
   readonly coatRoughnessMap?: Uint8Array
+  /**
+   * The way its anisotropy stretches pixel by pixel, as a glTF material's `anisotropyTexture`
+   * holds it: red and green a direction along the surface, from -1 at 0 to 1 at 255, red along
+   * its tangent and green along its bitangent, as a normal map's are, turned further by its
+   * material's `anisotropy.rotation`; blue how far, times its `anisotropy.strength`. A lid spun on
+   * a lathe has its grooves round it. A thing whose `material` or `materials` say an anisotropy's
+   * `strength` sets it all over, and the picture's blue goes unread; a `rotation` they say turns
+   * the picture's directions, which stay read.
+   */
+  readonly anisotropyMap?: Uint8Array
+  /**
+   * How much of it has a thin film pixel by pixel, as a glTF material's `iridescenceTexture`
+   * holds it: its red, times its material's `iridescence.strength`. A thing whose `material` or
+   * `materials` say a `strength` sets it all over, and the picture's goes unread.
+   */
+  readonly iridescenceMap?: Uint8Array
+  /**
+   * How thick its film is pixel by pixel, as a glTF material's `iridescenceThicknessTexture` holds
+   * it: its green, from `iridescenceThickness`'s first number at 0 to its second at 255. A thing
+   * whose `material` or `materials` say a `thickness` sets it all over, and the picture's goes
+   * unread.
+   */
+  readonly iridescenceThicknessMap?: Uint8Array
+  /**
+   * The film's thinnest and thickest, in nanometres, that its `iridescenceThicknessMap` spans, as a
+   * glTF material's `iridescenceThicknessMinimum` and `Maximum` say: 100 and 400 without it.
+   */
+  readonly iridescenceThickness?: readonly [number, number]
+  /**
+   * Its sheen's red, green and blue, in linear light, as a glTF material's `sheenColorFactor`
+   * says: white by default. A sheen's `color` a thing's `material` or `materials` say replaces it,
+   * and tints `sheenColorMap`, as a thing's `color` replaces `baseColor` and tints its picture.
+   */
+  readonly sheenColor?: Vec3
+  /**
+   * Its sheen's colors pixel by pixel, encoded as sRGB as a glTF material's `sheenColorTexture`
+   * holds them, times `sheenColor`, or times the sheen's `color` a thing's material says.
+   */
+  readonly sheenColorMap?: Uint8Array
+  /**
+   * Its sheen's roughness pixel by pixel, as a glTF material's `sheenRoughnessTexture` holds it:
+   * its alpha, times its material's `sheen.roughness`. A thing whose `material` or `materials` say
+   * a sheen's `roughness` sets it all over, and the picture's goes unread.
+   */
+  readonly sheenRoughnessMap?: Uint8Array
+  /**
+   * How much light it lets through pixel by pixel, as a glTF material's `transmissionTexture`
+   * holds it: its red, times its material's `transmission`. A window's panes in one picture with
+   * its frame, which lets none through. A thing whose `material` or `materials` say a
+   * `transmission` sets it all over, and the picture's goes unread.
+   */
+  readonly transmissionMap?: Uint8Array
+  /**
+   * How thick it is pixel by pixel, as a glTF material's volume `thicknessTexture` holds it: its
+   * green, times its material's `thickness`, so the view through it bends more where it's
+   * thicker. A thing whose `material` or `materials` say a `thickness` sets it all over, and the
+   * picture's goes unread.
+   */
+  readonly thicknessMap?: Uint8Array
+  /**
+   * What its file said about it that Space doesn't draw, each in a sentence: a picture laid by
+   * texture coordinates other than the first, a picture moved by `KHR_texture_transform`, a glTF
+   * material extension Space doesn't read. `corte frame` lists them under the thing that shows it.
+   */
+  readonly unread?: ReadonlyArray<string>
   /**
    * What its picture's alpha does, times its mesh's `alphas`, as a glTF material's `alphaMode`
    * says, a thing's own `texture` included. `{ cutoff }`, from 0 to 1, cuts it out where its alpha is below it, as `"MASK"` and
@@ -400,9 +465,9 @@ export { Pose } from "./space/pose.ts"
 
 /**
  * What a thing is made of. Without one, it's matte, as chalk or clay, unless its mesh's surfaces
- * say otherwise, as a glTF model's do. Given `roughness`, `metalness`, `ior` or transmission,
- * it shines, and reflects the sky around it, sharp when smooth and soft when rough; without them
- * it stays matte under its glow, toon bands or coat.
+ * say otherwise, as a glTF model's do. Given `roughness`, `metalness`, `ior`, transmission,
+ * anisotropy or iridescence, it shines, and reflects the sky around it, sharp when smooth and soft
+ * when rough; without them it stays matte under its glow, toon bands, sheen or coat.
  *
  * @category worlds
  */
@@ -423,6 +488,87 @@ export const Material = Schema.Struct({
    */
   coat: Schema.optionalKey(
     Schema.Struct({ roughness: Schema.optionalKey(Share), strength: Schema.optionalKey(Share) }),
+  ),
+  /**
+   * Highlights and reflections drawn out in one direction across the surface, as on brushed
+   * steel, a spun pot lid or a vinyl record: the fine grooves run across them. They stretch along
+   * the surface's tangent, the way its texture's `u` grows, turned `rotation` degrees
+   * counterclockwise seen from the front. On Space's shapes `u` runs round the axis of a sphere, a
+   * cylinder and a lathe, their flat caps included, across a plane along x, and on each
+   * face of a box from left to right seen from outside: on a flat cylinder, `rotation: 0` draws the
+   * highlights round its middle, as a watch's sunburst dial, and `rotation: 90` out from it, as a
+   * record's rings or a spun lid do. A model's or a combined mesh's `u` goes as its texture
+   * coordinates do, and its surface can say the direction pixel by pixel, as glTF's
+   * `anisotropyTexture` does. `strength`, from 0 to 1, is how far they
+   * stretch, 1 by default, and 0 as if there were none; the surface's `roughness` is how blurred
+   * they are across the stretch. It shines, as `roughness` makes it, unless it's `matte` or
+   * `unlit`. A mesh with no texture coordinates has no tangent to stretch along: `corte frame`
+   * says so, and its highlights stay round.
+   *
+   * ```ts
+   * import { Space } from "corte-video"
+   *
+   * // Brushed steel round a can: the grooves run round it, so the highlights run up and down.
+   * export const can = Space.tags.cylinder.material({
+   *   color: "#C8CCD0", metalness: 1, roughness: 0.3, anisotropy: { strength: 0.8, rotation: 90 },
+   * })
+   * ```
+   */
+  anisotropy: Schema.optionalKey(
+    Schema.Struct({ strength: Schema.optionalKey(Share), rotation: Schema.optionalKey(Schema.Finite) }),
+  ),
+  /**
+   * A film thinner than light's waves over it, as soap on a bubble, oil on water, or the oxide on
+   * heated titanium: its reflections change color with the angle they're seen at, as the light
+   * bouncing off its two sides adds up or cancels by color. `thickness` is the film's, in
+   * nanometres, 400 by default as in glTF: round 200 to 600 shows bright bands of color, thicker
+   * paler ones, and 0 none. `ior` is the film's index of refraction, 1.3 by default as soap's;
+   * the further it is from the surface's own, the stronger the colors. `strength`, from 0 to 1,
+   * is how much of the surface has the film, 1 by default and 0 as if there were none. It colors
+   * the light the surface reflects, so it shines, as `roughness` makes it, unless it's `matte` or
+   * `unlit`, and under a clear coat it lies on the surface, not on the coat. A mesh's surface can
+   * say its strength and thickness pixel by pixel, as glTF's iridescence textures do.
+   *
+   * ```ts
+   * import { Space } from "corte-video"
+   *
+   * export const bubble = Space.tags.sphere.material({
+   *   color: "#FFFFFF", transmission: 1, roughness: 0, iridescence: { thickness: 380, ior: 1.33 },
+   * })
+   * ```
+   */
+  iridescence: Schema.optionalKey(
+    Schema.Struct({
+      strength: Schema.optionalKey(Share),
+      ior: Schema.optionalKey(Schema.Finite.check(Schema.isGreaterThanOrEqualTo(1))),
+      thickness: Schema.optionalKey(NonNegative),
+    }),
+  ),
+  /**
+   * A soft glow at the edges, as the fibres of velvet, felt, a peach's fuzz or dust catch light
+   * that comes from behind or skims past: brightest where the surface turns away from the eye.
+   * `color` is the sheen's, white by default, and `strength`, from 0 to 1, how much of it there
+   * is, 1 by default and 0 as if there were none. `roughness`, from 0 to 1, is how far round the
+   * edge it spreads, 0.5 by default as in Blender: lower is a thin rim, as satin; higher spreads
+   * it over the surface, as velvet. It lies over the surface and under a clear coat, and dims
+   * what's under it as much as it reflects. It shows on a `matte` surface too, as on cloth, but
+   * not on an `unlit` one. A mesh's surface can say its color and roughness pixel by pixel, as
+   * glTF's sheen textures do.
+   *
+   * ```ts
+   * import { Space } from "corte-video"
+   *
+   * export const cushion = Space.tags.box.material({
+   *   color: "#5A1030", matte: true, sheen: { color: "#FFB0C8", roughness: 0.4 },
+   * })
+   * ```
+   */
+  sheen: Schema.optionalKey(
+    Schema.Struct({
+      color: Schema.optionalKey(Opaque),
+      strength: Schema.optionalKey(Share),
+      roughness: Schema.optionalKey(Share),
+    }),
   ),
   /**
    * How much it glows, lit or not: 0 by default, and 1 where its mesh's surface glows in a color
@@ -457,12 +603,22 @@ export const Material = Schema.Struct({
    */
   thickness: Schema.optionalKey(NonNegative),
   /**
+   * How much the light it lets through splits into colors, as a prism, cut glass or a diamond
+   * splits it: as glTF and three.js say it, 20 over the material's Abbe number, so crown glass is
+   * 0.33, water and diamond 0.36, polycarbonate 0.63, and 0 none, by default. Above 1 it splits
+   * more than any common material does. Red bends least and blue most, each by its own index of
+   * refraction round `ior`, so the colors part where the view through it bends: only through a
+   * surface with `transmission` and a `thickness`, which `corte frame` reports as its effective
+   * dispersion.
+   */
+  dispersion: Schema.optionalKey(NonNegative),
+  /**
    * Matte, as chalk or clay, whatever else says it shines: no glints and no reflections, its
-   * roughness, metalness and their maps unread. It's how a thing without a material is drawn, and
-   * what takes a glTF model's part back to it: `materials: { Tires: { matte: true } }`. Its glow,
-   * toon bands and coat stay, a coat a thing's `material` gives all of it included: take it off
-   * with `coat: { strength: 0 }`. `false` takes back a `matte: true` under it, as `materials`
-   * over a thing's `material`.
+   * roughness, metalness, anisotropy, iridescence and their maps unread. It's how a thing without
+   * a material is drawn, and what takes a glTF model's part back to it:
+   * `materials: { Tires: { matte: true } }`. Its glow, toon bands, sheen and coat stay, a coat a
+   * thing's `material` gives all of it included: take it off with `coat: { strength: 0 }`.
+   * `false` takes back a `matte: true` under it, as `materials` over a thing's `material`.
    */
   matte: Schema.optionalKey(Schema.Boolean),
   /** Toon shading: light in this many bands instead of smoothly, and hard highlights. */

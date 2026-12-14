@@ -124,7 +124,8 @@ laid_out! {
         skin: f32,
         /// How much its normal map tilts its normals: 0 without one.
         relief: f32,
-        /// Dielectric index, 0 for unspecified, -1 for matte, or -2 minus the glass palette index.
+        /// Dielectric index, 0 for unspecified, -1 for matte, or -2 minus the palette row of its
+        /// optics block, which engine/layers.ts writes: what it lets through, and its layers.
         optics: f32,
         /// Four times the selection layer plus the unlit and ignore-shadows bits.
         unlit: f32,
@@ -155,6 +156,9 @@ pub(crate) const MIRRORED: u32 = 2;
 pub(crate) const CLEAR: u32 = 4;
 /// Drawn on both sides of its triangles, as its material says: none of them culled.
 pub(crate) const DOUBLE_SIDED: u32 = 8;
+/// Lets light through, which a clear thing reads from what's drawn behind it, each copy in a draw
+/// of its own so the next sees it: its optics block says how much.
+pub(crate) const TRANSMITS: u32 = 16;
 
 // What a mesh's pictures scale, in an instance's `finish`: its finish's green the roughness and
 // blue the metalness, its coat's red how much coat, and its coat roughness's green the coat's.
@@ -163,9 +167,49 @@ pub(crate) const FINISH_METALNESS: u32 = 2;
 pub(crate) const FINISH_COAT: u32 = 4;
 pub(crate) const FINISH_COAT_ROUGHNESS: u32 = 8;
 
+// What a thing's optics block says of it, in the w of its last row (engine/layers.ts writes it, scene.wgsl's `illuminate` reads it):
+// whether it shines, whether it's matte, which no film shader makes shine, and whether a row of its
+// layers follows the block (layers.wgsl).
+pub(crate) const OPTICS_SHINY: u32 = 1;
+pub(crate) const OPTICS_MATTE: u32 = 2;
+pub(crate) const OPTICS_LAYERS: u32 = 4;
+
+// Which of its mesh's layer maps a thing reads, in its layers' flags (layers.wgsl's `Layers`): the
+// anisotropy map's red and green its direction and blue its strength, the coat map's blue how much
+// film it has and alpha how thick, the sheen map's colors and alpha its roughness, and the volume
+// map's red how much it lets through and green how thick it is.
+pub(crate) const LAYER_ANISOTROPY: u32 = 1;
+pub(crate) const LAYER_ANISOTROPY_STRENGTH: u32 = 2;
+pub(crate) const LAYER_IRIDESCENCE: u32 = 4;
+pub(crate) const LAYER_IRIDESCENCE_THICKNESS: u32 = 8;
+pub(crate) const LAYER_SHEEN_COLOR: u32 = 16;
+pub(crate) const LAYER_SHEEN_ROUGHNESS: u32 = 32;
+pub(crate) const LAYER_TRANSMISSION: u32 = 64;
+pub(crate) const LAYER_THICKNESS: u32 = 128;
+
+/// The layers of a mesh's layer maps, in order: its coat and film, its anisotropy, its sheen, its
+/// volume.
+pub(crate) const LAYER_MAPS: u32 = 4;
+
 /// The constants the scene's shaders share with this side, as WGSL declares them.
 pub(crate) fn wgsl_constants() -> String {
-    [("FINISH_ROUGHNESS", FINISH_ROUGHNESS), ("FINISH_METALNESS", FINISH_METALNESS), ("FINISH_COAT", FINISH_COAT), ("FINISH_COAT_ROUGHNESS", FINISH_COAT_ROUGHNESS)]
+    [
+        ("FINISH_ROUGHNESS", FINISH_ROUGHNESS),
+        ("FINISH_METALNESS", FINISH_METALNESS),
+        ("FINISH_COAT", FINISH_COAT),
+        ("FINISH_COAT_ROUGHNESS", FINISH_COAT_ROUGHNESS),
+        ("OPTICS_SHINY", OPTICS_SHINY),
+        ("OPTICS_MATTE", OPTICS_MATTE),
+        ("OPTICS_LAYERS", OPTICS_LAYERS),
+        ("LAYER_ANISOTROPY", LAYER_ANISOTROPY),
+        ("LAYER_ANISOTROPY_STRENGTH", LAYER_ANISOTROPY_STRENGTH),
+        ("LAYER_IRIDESCENCE", LAYER_IRIDESCENCE),
+        ("LAYER_IRIDESCENCE_THICKNESS", LAYER_IRIDESCENCE_THICKNESS),
+        ("LAYER_SHEEN_COLOR", LAYER_SHEEN_COLOR),
+        ("LAYER_SHEEN_ROUGHNESS", LAYER_SHEEN_ROUGHNESS),
+        ("LAYER_TRANSMISSION", LAYER_TRANSMISSION),
+        ("LAYER_THICKNESS", LAYER_THICKNESS),
+    ]
         .iter()
         .map(|(name, value)| format!("const {name}: u32 = {value}u;\n"))
         .collect()

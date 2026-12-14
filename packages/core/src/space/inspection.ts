@@ -179,10 +179,59 @@ export interface SpatialContents {
     readonly effectiveTransmission: number | "per pixel"
     readonly ior: number
     readonly thickness: number
+    /** 20 over its Abbe number, as its material says it. */
+    readonly dispersion: number
+    /** What splits the view through it: none without transmission and a thickness to bend through. */
+    readonly effectiveDispersion: number
     readonly roughness: number
     readonly metalness: number
     readonly matte: boolean
     readonly unlit: boolean
+  }>
+  /**
+   * Layered materials in visible material runs at the first shutter sample, as each surface
+   * resolves them under its thing's material: how far its highlights stretch and which way they're
+   * laid (`"tangent"`, `"map"`, or `"none"` where its mesh has no texture coordinates and they stay
+   * round), its thin film, its sheen, which of its surface's maps it reads, by their names on
+   * `Space.Surface`, and the layers it says that aren't drawn, and why.
+   */
+  readonly layers?: ReadonlyArray<{
+    readonly at: string
+    readonly surface?: string
+    readonly copies: number
+    readonly anisotropy?: {
+      readonly strength: number
+      readonly rotation: number
+      readonly along: "tangent" | "map" | "none"
+    }
+    readonly iridescence?: {
+      readonly strength: number
+      readonly ior: number
+      /** In nanometres: the film's, or the thinnest and thickest its thickness map spans. */
+      readonly thickness: number | readonly [number, number]
+    }
+    /** Its color as `#RRGGBB`, the surface's own where the material says none. */
+    readonly sheen?: { readonly color: string; readonly strength: number; readonly roughness: number }
+    readonly maps?: ReadonlyArray<
+      | "anisotropyMap"
+      | "iridescenceMap"
+      | "iridescenceThicknessMap"
+      | "sheenColorMap"
+      | "sheenRoughnessMap"
+      | "transmissionMap"
+      | "thicknessMap"
+    >
+    /** Layers its material says that aren't drawn: a matte surface has no glints, an unlit one no light. */
+    readonly ignored?: ReadonlyArray<{
+      readonly layer: "anisotropy" | "iridescence" | "sheen"
+      readonly because: "matte" | "unlit"
+    }>
+  }>
+  /** What the files of visible surfaces said that Space doesn't draw, by surface (`Space.Surface.unread`). */
+  readonly unread?: ReadonlyArray<{
+    readonly at: string
+    readonly surface?: string
+    readonly notes: ReadonlyArray<string>
   }>
   /** Effective GPU material and ordered post calls at the first shutter sample, with texture keys and parameter values. */
   readonly shaders?: ReadonlyArray<ShaderSummary>

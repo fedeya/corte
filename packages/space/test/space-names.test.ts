@@ -263,6 +263,16 @@ export const checkDrawings = (h: Video.H, flag: boolean) => {
   e.box.material({ color: "red", rougness: 0.4 })
   // @ts-expect-error A coat's keys are exact.
   e.box.material({ coat: { roughness: 0.1, strenght: 1 } })
+  // @ts-expect-error An anisotropy's keys are exact.
+  e.box.material({ anisotropy: { strength: 1, angle: 90 } })
+  // @ts-expect-error A film's keys are exact.
+  e.box.material({ iridescence: { thickness: 400, thinnest: 100 } })
+  // @ts-expect-error A sheen's keys are exact.
+  e.box.material({ sheen: { colour: "white" } })
+  // @ts-expect-error So are a named surface's layers.
+  e.mesh(cow).materials({ Display: { sheen: { tint: "white" } } })
+  // A layer's numbers are its own, and a color a sheen says is a CSS color.
+  e.box.material({ anisotropy: { rotation: 90 }, iridescence: { ior: 1.33 }, sheen: { color: "rebeccapurple" } })
   // @ts-expect-error Surface material keys are exact.
   e.mesh(cow).materials({ Display: { color: "red", texure: sign } })
   // A material kept in a variable, and one a helper takes, keep what they hold.

@@ -244,7 +244,23 @@ export const Vertex = {
 /** What an instance's flags say. */
 export const LAMP_BYTES = 96 as const
 
-export const InstanceFlags = { castsShadow: 1, mirrored: 2, clear: 4, doubleSided: 8 } as const
+export const InstanceFlags = { castsShadow: 1, mirrored: 2, clear: 4, doubleSided: 8, transmits: 16 } as const
+
+/** What a thing's optics block says of it, in the w of its last row. */
+export const Optics = { shiny: 1, matte: 2, layers: 4 } as const
+
+/** Which of its mesh's layer maps a thing reads, in its layers' flags; and how many layers the maps have. */
+export const LayerMaps = {
+  anisotropy: 1,
+  anisotropyStrength: 2,
+  iridescence: 4,
+  iridescenceThickness: 8,
+  sheenColor: 16,
+  sheenRoughness: 32,
+  transmission: 64,
+  thickness: 128,
+  layers: 4,
+} as const
 
 /** What a mesh's pictures scale, in an instance's `finish`. */
 export const Finish = { roughness: 1, metalness: 2, coat: 4, coatRoughness: 8 } as const
@@ -299,7 +315,10 @@ export interface Instance {
   readonly skin: number
   /** How much its normal map tilts its normals: 0 without one. */
   readonly relief: number
-  /** Dielectric index, 0 for unspecified, -1 for matte, or -2 minus the glass palette index. */
+  /**
+   * Dielectric index, 0 for unspecified, -1 for matte, or -2 minus the palette row of its
+   * optics block, which engine/layers.ts writes: what it lets through, and its layers.
+   */
   readonly optics: number
   /** Four times the selection layer plus the unlit and ignore-shadows bits. */
   readonly unlit: number

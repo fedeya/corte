@@ -74,6 +74,13 @@ const surfacePictures = [
   ["glowMap", "glow map"],
   ["coatMap", "coat map"],
   ["coatRoughnessMap", "coat roughness map"],
+  ["anisotropyMap", "anisotropy map"],
+  ["iridescenceMap", "iridescence map"],
+  ["iridescenceThicknessMap", "iridescence thickness map"],
+  ["sheenColorMap", "sheen color map"],
+  ["sheenRoughnessMap", "sheen roughness map"],
+  ["transmissionMap", "transmission map"],
+  ["thicknessMap", "thickness map"],
 ] as const satisfies ReadonlyArray<readonly [keyof Surface, string]>
 
 /**
@@ -85,7 +92,10 @@ const surfacesIssue = (mesh: Mesh): string | undefined => {
   const runs = runsOf(mesh)
   if (Result.isFailure(runs)) return runs.failure
   for (const [index, surface] of (mesh.surfaces ?? []).entries()) {
-    const { material, baseColor, glow, alpha, thicknessTransform } = surface
+    const { material, baseColor, glow, alpha, thicknessTransform, sheenColor, iridescenceThickness, unread } = surface
+    if (unread !== undefined && (!Array.isArray(unread) || !unread.every((note) => typeof note === "string"))) {
+      return `Surface ${index}'s unread needs a list of sentences, each a string`
+    }
     if (
       thicknessTransform !== undefined &&
       (!Array.isArray(thicknessTransform) ||
@@ -105,6 +115,22 @@ const surfacesIssue = (mesh: Mesh): string | undefined => {
         !baseColor.every((v) => Number.isFinite(v) && v >= 0 && v <= 1))
     ) {
       return `Surface ${index}'s base color needs three numbers of linear light from 0 to 1`
+    }
+    if (
+      sheenColor !== undefined &&
+      (!Array.isArray(sheenColor) ||
+        sheenColor.length !== 3 ||
+        !sheenColor.every((v) => Number.isFinite(v) && v >= 0 && v <= 1))
+    ) {
+      return `Surface ${index}'s sheen color needs three numbers of linear light from 0 to 1`
+    }
+    if (
+      iridescenceThickness !== undefined &&
+      (!Array.isArray(iridescenceThickness) ||
+        iridescenceThickness.length !== 2 ||
+        !iridescenceThickness.every((v) => Number.isFinite(v) && v >= 0))
+    ) {
+      return `Surface ${index}'s iridescence thickness needs its thinnest and thickest, two numbers of nanometres, 0 or more`
     }
     if (glow !== undefined && (glow.length !== 3 || !glow.every((value) => Number.isFinite(value) && value >= 0))) {
       return `Surface ${index} glows in [${glow.join(", ")}]: it needs three numbers of linear light, 0 or more`

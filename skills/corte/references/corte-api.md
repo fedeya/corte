@@ -753,7 +753,15 @@ export const Swirl = Video.view({
 - Materials: chrome `{ roughness: 0.15, metalness: 1 }`, glass `{ roughness: 0.05, transmission: 1, ior: 1.5, thickness: 0.4 }`,
   car paint `{ roughness: 0.5, metalness: 0.8, coat: {} }`, neon `{ emission: 4 }` with `bloom`,
   cel shading `{ toon: 3 }` with `outline`, clay `{ matte: true }` whatever else says it shines,
-  under whatever coat it has.
+  under whatever coat it has. Brushed steel `{ metalness: 1, roughness: 0.3, anisotropy: { strength: 0.8 } }`
+  stretches highlights along the texture's u (`rotation: 90` across it: a spun lid, a can's side);
+  soap or oil `{ iridescence: { thickness: 380, ior: 1.33 } }` (nanometres; strongest on a dark base
+  or metal); velvet `{ matte: true, sheen: { color: "#FFB0C8", roughness: 0.6 } }` glows at the
+  edges; a prism `{ transmission: 1, thickness: 0.5, ior: 1.6, dispersion: 0.6 }` splits colors
+  (20/Abbe: crown glass 0.33; needs transmission and thickness). Each layer is an object like
+  `coat`: present means on, `strength: 0` off. `corte frame --json` lists `layers` per surface
+  (and `along: "none"` when a mesh has no uvs to stretch along) and `effectiveDispersion` in `optics`.
+  See `examples/features/Materials.ts`.
 - `opacity` fades the entire material. `transmission` lets light through the nonmetallic base. Use `thickness` in local mesh units to bend the background, zero for thin glass, and raise `roughness` for frost. Put a drawing or footage on an unlit plane behind it inside the world. Refraction can only sample that camera's earlier draws. Inspect `optics` in `corte frame --json` for inherited settings. Set a material field to `undefined` to remove an edit.
 - For a glTF studio, use `const studio = h.scene(file).animation({ clip: "Intro", time })` and `h.world.camera(studio.camera("Main")).children(studio, studio.lights())`. Select by node name. Omit the scene child when only using its camera and lights. `studio.lights(["Key"])` selects a subset and `studio.lights([])` turns them all off. Imported lights replace the default sun and ambient light. Use `Space.nodeCamera(mesh, "Main", pose, placements)` with `Space.project` for labels. Read `importedCameras` and `importedLights` in `corte frame --json`.
 - Use `h.mesh(model).animation({ clip: "Open", time: seconds, loop: false }).nodes({ Keyboard: { visible: false } })` for glTF. Either method works alone. Clips loop by default. Each animation replaces the previous one. Node edits merge by name and field and override local channels after animation. Use `visible: false` to hide a subtree. Clear a node edit with `.nodes({ Head: { rotation: undefined } })` to let the clip drive it again. Inspect `mesh.scene?.nodes` and `mesh.scene?.clips` on a mesh from `Space.read`. Share a `Space.Pose` between `h.mesh(mesh).pose(pose)` and `Space.nodePlacement(mesh, "Lid", pose)` for a point on the moving part, then apply the enclosing placements.
@@ -765,7 +773,9 @@ export const Swirl = Video.view({
   that edit. Texture and vertex colors still multiply the chosen color. Use `tint` on a placement
   to multiply the colors of a copy.
 - A glTF model is drawn as its materials say, part by part: its pictures, metal, roughness, glow,
-  coat, alpha and sides. A thing's `.materials({ Tires: { matte: true, coat: { strength: 0 } } })`
+  coat, anisotropy, iridescence, sheen, transmission, dispersion, alpha and sides. What it can't
+  draw (a texture on a second uv set, a texture transform, occlusion, `KHR_materials_specular`)
+  `corte frame` lists under `unread`, and `Space.read` keeps in each surface's `unread`. A thing's `.materials({ Tires: { matte: true, coat: { strength: 0 } } })`
   restyles the parts of one name, here rubber tires under a lacquered body's
   `.material({ coat: {} })`; `Space.read(file)` lists the names in its mesh's `surfaces`, and a
   misspelled one fails with `InvalidPartError`, naming the ones there are. A model with holes
