@@ -1,7 +1,8 @@
 import { describe, expect, it } from "@effect/vitest"
 import { Effect } from "effect"
 import { Film, Movie, Space, Video } from "corte-video"
-import { Inter, services } from "../../../tests/support.ts"
+import { Inter, services, skiaOver } from "../../../tests/support.ts"
+import { spaceReady } from "../../../tests/space-support.ts"
 
 // A shutter's samples are worlds like any other: each thing in them is decoded once, where it's
 // placed, and the samples together are checked only for what they must share. Decoding the
@@ -61,6 +62,61 @@ describe("a shutter's worlds", () => {
       const shutter = yield* inspect(4)
       // Four samples, four worlds' work: about four times one, and not the twenty-five times it
       // was when the samples' things were decoded again together.
+      expect(shutter).toBeLessThan(8 * single)
+    }).pipe(Effect.provide(services)),
+  )
+})
+
+// The source that draws the shutter is handed the samples the compiler decoded, as a single world
+// is: decoding them again, every thing of every sample, cost more than drawing them.
+
+const crowd = (samples: number | undefined) =>
+  Effect.gen(function* () {
+    const World = Space.view({
+      name: "Crowd",
+      reads: { time: Video.Time },
+      view: (g) =>
+        g.world.camera({ position: [0, 0, 30], projection: { kind: "perspective", fov: 40 } }).children(
+          g.group.rotation([0, 0, g.reads.time.age * 30]).children(
+            Array.from({ length: 400 }, (_, i) =>
+              g.box
+                .geometry({ width: 0.3, height: 0.3, depth: 0.3 })
+                .position([(i % 20) - 10, Math.floor(i / 20) - 10, 0])
+                .material({ color: "#C9CACB", roughness: 0.3 }),
+            ),
+          ),
+        ),
+    })
+    const Shot = Video.view({
+      name: "Shot",
+      view: (v) =>
+        samples === undefined ? v.space(World(v, {})) : v.space(World(v, {})).shutter({ samples, open: 1 }),
+    })
+    const film = yield* Film.prepare(
+      Film.make({
+        video: { width: 32, height: 32, fps: 24 },
+        defaultFont: Inter,
+        timeline: () => Film.shot(Shot, { length: "1 second" }),
+      }),
+    )
+    const { canvas } = yield* skiaOver(film.assets)
+    const scene = yield* film.sceneAt(Film.FrameIndex.make(12))
+    // Warm, then the best of five: what drawing one frame's description costs.
+    yield* canvas.rgba(scene)
+    let best = Infinity
+    for (let run = 0; run < 5; run++) {
+      const start = performance.now()
+      yield* canvas.rgba(scene)
+      best = Math.min(best, performance.now() - start)
+    }
+    return best
+  }).pipe(Effect.scoped)
+
+describe("a shutter's drawing", () => {
+  it.effect.skipIf(!spaceReady)("binds the samples the compiler decoded, without decoding them again", () =>
+    Effect.gen(function* () {
+      const single = yield* crowd(undefined)
+      const shutter = yield* crowd(4)
       expect(shutter).toBeLessThan(8 * single)
     }).pipe(Effect.provide(services)),
   )

@@ -503,7 +503,19 @@ export interface Rings {
  * last, or gone a sixty-fourth of its length, and one at each corner, across it as a miter is.
  */
 export const ringsOf = (curve: Curve): Rings => {
-  const { closed, length, stations, seam } = measure(curve)
+  // Kept with the curve's measurements, so a decoded copy finds them too: the bound on a solid's
+  // vertices counts them each time a scene is decoded.
+  const measured = measure(curve)
+  const kept = ringsMeasured.get(measured)
+  if (kept !== undefined) return kept
+  const rings = ringsFrom(measured)
+  ringsMeasured.set(measured, rings)
+  return rings
+}
+
+const ringsMeasured = new WeakMap<Measured, Rings>()
+
+const ringsFrom = ({ closed, length, stations, seam }: Measured): Rings => {
   const points: Array<Point> = []
   const tangents: Array<Point> = []
   const ups: Array<Point> = []
