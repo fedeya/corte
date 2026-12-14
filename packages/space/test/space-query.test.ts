@@ -391,6 +391,13 @@ describe("Space.hittable", () => {
     expect(Option.isSome(Space.hit(byColumns, { origin: [3, 0, 0], direction: [0, 0, -1] }))).toBe(true)
   })
 
+  it("sends a solid made in the tree to the timeline's Space.subtract, whose mesh it can query", () => {
+    const h = Space.tags
+    const refused = Space.hittable(h.group.key("block").children(h.subtract(h.box, h.sphere)))
+    expect(Result.isFailure(refused)).toBe(true)
+    if (Result.isFailure(refused)) expect(refused.failure.issue).toContain("Space.subtract")
+  })
+
   it("refuses what it can't follow, saying where and what to do", () => {
     const refused = Space.hittable(Space.tags.group.key("deck").children(Space.tags.sprite.key("glint")))
     expect(Result.isFailure(refused)).toBe(true)
