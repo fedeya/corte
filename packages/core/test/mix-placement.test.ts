@@ -578,8 +578,10 @@ describe("a nest's clip in the mix", () => {
         }),
         { from: "0.75 seconds" },
       )
-      // Halfway through its fade, 30 dB down, and silent past it.
-      expect(at(0.0)[0]).toBeCloseTo(middle * 10 ** (-30 / 20), 4)
+      // Halfway through its fade, 30 dB down (just past the 4 ms cut-in ramp at 0.005 s,
+      // which is 0.755 s into the nest -> 51% through the 0.5 s -60 dB fade), and silent past it.
+      expect(at(0.0)[0]).toBe(0)
+      expect(at(0.005)[0]).toBeCloseTo(middle * 10 ** ((-60 * (0.255 / 0.5)) / 20), 4)
       expect(at(0.3)[0]).toBe(0)
     }),
   )

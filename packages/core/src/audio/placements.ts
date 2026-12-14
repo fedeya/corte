@@ -14,7 +14,16 @@ import type * as Sound from "../sound.ts"
 import { changesTo, curveOf, rampOf, scalesOf } from "./changes.ts"
 import { FrameIndex } from "../time/frame-index.ts"
 import { framesBefore } from "../time/frames.ts"
-import { fadeAt, gainRange, isSilent, panRange, type Resolved, type ResolvedFade, valueAt } from "./level.ts"
+import {
+  cutEdgeGain,
+  fadeAt,
+  gainRange,
+  isSilent,
+  panRange,
+  type Resolved,
+  type ResolvedFade,
+  valueAt,
+} from "./level.ts"
 import * as Nests from "../film/nest-placements.ts"
 import {
   type Change,
@@ -180,6 +189,12 @@ const placementFades = (placed: Placed | Spoken, filmEnd: Moment.Moment) => {
     seconds(Moment.min(edge ?? filmEnd, filmEnd)),
   )
 }
+
+/** Whether an authored fade out already reaches silence at the placement's heard end. */
+const hasFadeOutAtEnd = (placed: Placed | Spoken) =>
+  placed.fadeOut !== undefined &&
+  (placed.groupStop === undefined ||
+    (placed.groupStop.fadesBy !== undefined && !Moment.isGreaterThan(placed.groupStop.fadesBy, sourceEnd(placed))))
 
 /** A level's value at a second of the film. */
 const at = (level: number | Curve, second: number) => (typeof level === "number" ? level : level(second))
@@ -754,6 +769,12 @@ const readingOf = (
   const first = Math.max(0, Math.ceil(placed.start.flicks / perSample))
   const last = Math.min(Moment.toSample(filmEnd, rate), Math.ceil((out * Moment.flicksPerSecond) / perSample))
   if (last <= first) return undefined
+  const nextAge = Math.round(((last * perSample - placed.start.flicks) / Moment.flicksPerSecond) * speed + into)
+  const cutIn =
+    Moment.isLessThan(placed.start, Moment.zero) ||
+    (Duration.isGreaterThan(placed.from, Duration.zero) && placed.fadeIn === undefined)
+  const cutOut = !hasFadeOutAtEnd(placed) && (placed.loop || nextAge < length)
+  const declick = cutEdgeGain(rate, last - first, cutIn, cutOut)
   // The clip starts on the frame that sample falls in, and waits the rest in silence.
   const { startFrame, lead } = startOf(first, rate, fps)
   const ageOf = (index: number) => {
@@ -783,7 +804,8 @@ const readingOf = (
         channels = piece?.channels ?? []
         until = offset + (channels[0]?.length ?? 0)
       }
-      const gain = edges === undefined ? 1 : edges((index * perSample) / Moment.flicksPerSecond)
+      const fade = edges === undefined ? 1 : edges((index * perSample) / Moment.flicksPerSecond)
+      const gain = declick === undefined ? fade : fade * declick(index - first)
       for (let channel = 0; channel < count; channel++) {
         const target = out[channel]
         if (target !== undefined) target[shift + index] = (channels[channel]?.[at - offset] ?? 0) * gain
@@ -1028,8 +1050,11 @@ const lineReading = (
   if (take === undefined) return undefined
   const heard = heardOf(line, take, filmEnd, fps, true)
   if (heard === undefined) return undefined
-  const { rate, perSample, first, last, lead, sampleAt, startFrame } = heard
+  const { rate, perSample, first, last, lead, available, sampleAt, startFrame } = heard
   const edges = placementFades(line, filmEnd)
+  const cutIn = Moment.isLessThan(line.start, Moment.zero)
+  const cutOut = !hasFadeOutAtEnd(line) && last - first < available
+  const declick = cutEdgeGain(rate, last - first, cutIn, cutOut)
   const channels = take.channels
   const span = (from: number, to: number) =>
     [Math.max(first, first - lead + from), Math.min(last, first - lead + to)] as const
@@ -1040,7 +1065,8 @@ const lineReading = (
       // A take of several channels is heard as one, the mean of them.
       let sum = 0
       for (const channel of channels) sum += channel[sampleAt(index)] ?? 0
-      const edge = edges === undefined ? 1 : edges((index * perSample) / Moment.flicksPerSecond)
+      const fade = edges === undefined ? 1 : edges((index * perSample) / Moment.flicksPerSecond)
+      const edge = declick === undefined ? fade : fade * declick(index - first)
       samples[lead + index - first - from] = (sum / channels.length) * edge
     }
     return [samples]

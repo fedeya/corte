@@ -24,7 +24,7 @@ import { panned, panSample } from "@corte/audio/Pan"
 import { pitch } from "@corte/audio/Pitch"
 import { resample } from "@corte/runtime/Resample"
 import { type Convolve, tailSamples } from "@corte/audio/Reverb"
-import { type Resolved, valueAt } from "./level.ts"
+import { cutEdgeGain, cutEdgeSeconds, type Resolved, valueAt } from "./level.ts"
 import { type Knob, keptRange, knobs, sidechainKnobs } from "./mix-filter.ts"
 import * as Rate from "../time/rate.ts"
 import { Filter, type Listened, type Role, type Sidechain, targetKey } from "../film/timing.ts"
@@ -440,10 +440,27 @@ const onBus = (sounds: ReadonlyArray<Going>, bus: Bus, convolve?: Convolve, dete
   const source: Placed["source"] =
     single !== undefined && single._tag !== "Sum" ? single : { _tag: "Sum", inputs: sounds, bus, wets }
   const stop = bus.stop
+  const cutAt = stop === undefined ? undefined : Math.max(0, stop - at)
+  const declick =
+    cutAt !== undefined && cutAt > 0 && cutAt < longest(channels)
+      ? cutEdgeGain(sampleRate, cutAt, false, true)
+      : undefined
   return {
     source,
     at,
-    channels: stop === undefined ? channels : channels.map((channel) => channel.subarray(0, Math.max(0, stop - at))),
+    channels:
+      cutAt === undefined
+        ? channels
+        : declick === undefined
+          ? channels.map((channel) => channel.subarray(0, cutAt))
+          : channels.map((channel) => {
+              const sliced = channel.slice(0, Math.min(cutAt, channel.length))
+              const rampStart = Math.max(0, cutAt - Math.round(cutEdgeSeconds * sampleRate))
+              for (let i = rampStart; i < sliced.length; i++) {
+                sliced[i] = (sliced[i] ?? 0) * declick(i)
+              }
+              return sliced
+            }),
     gain: 1,
   }
 }
