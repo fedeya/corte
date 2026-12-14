@@ -10,11 +10,13 @@ import * as Spatial from "./vocabulary.ts"
 
 export { particles, streak, Particle, type ParticleOptions } from "./particles.ts"
 export { combine, type Part, read } from "./meshes.ts"
+export { intersect, SolidError, subtract, union } from "./solids.ts"
 export { along, between, placement, project, type Span, surfacePoint, type PlacementOptions } from "./projection.ts"
 export { onCurve, type OnCurve } from "./curve.ts"
 export { post, shader, wgsl, type Uses, type Wgsl } from "./shader.ts"
 export { compute } from "./compute.ts"
 export type { Computed } from "./computed.ts"
+export type { InstanceColumns } from "./engine/copies.ts"
 export { sample, simulation, type Simulation } from "./simulation.ts"
 export {
   Ambient,

@@ -634,9 +634,9 @@ Up to four attributes and four outputs, six together, and up to 4,194,304 elemen
 `corte frame` each run is listed once with its count, what it reads and the bytes and bounds of
 what it writes, and a cloud says which of its columns are packed on the GPU and from where. Run
 `corte frame examples/features/Compute.ts --at 3s --output flock.png` in the repository for a
-million birds over a field of grass a computed wind bends. A computed attribute spares the film
-its numbers, but `h.instances` still lays out each copy on the CPU, so tens of thousands of
-copies cost what they did: a cloud is the way to draw millions.
+million birds over a field of grass a computed wind bends. To place copies of a mesh from a run,
+give its outputs to `h.instances.placements` as columns: see
+[Copies placed on the GPU](#copies-placed-on-the-gpu).
 
 ### State that carries from one step to the next
 
@@ -983,6 +983,61 @@ Name the inside with `names.back` and each open edge with the shared `names.rim`
 
 For a mesh you already have, or to work with the resulting triangles, use `Space.thicken(mesh, wall)`. It returns a `Result`. A `ThickenError` gives the reason, location when known, and what to change. For example, when the surface curves too tightly, `fits` gives the maximum thickness there. Use `Effect.fromResult` to carry the error in an Effect. Models animated by a skeleton, morph targets or clips need a static mesh first.
 
+### Cutting, joining and intersecting solids
+
+`h.subtract(base, ...cutters)` takes the cutters out of the first solid, `h.union(...parts)` joins them into one, and `h.intersect(...parts)` keeps what they all fill. Each takes solids written as any part is, placed in its own coordinates: shapes, walled surfaces, `h.mesh` with a mesh value, and other booleans. The result is placed, painted and lit as a thing is.
+
+```ts
+import { Space } from "corte-video"
+
+const g = Space.tags
+const section = (y: number, scale: number) =>
+  Array.from({ length: 48 }, (_, i) => {
+    const angle = (i / 48) * Math.PI * 2
+    const [x, z] = [Math.cos(angle), Math.sin(angle)]
+    const reach = scale / (Math.abs(x) ** 3 + Math.abs(z) ** 3) ** (1 / 3)
+    return [x * reach * 0.6, y, z * reach * 0.36] as const
+  })
+const sections = [section(0, 1), section(0.12, 1), section(0.3, 0.9), section(0.4, 0.6), section(0.42, 0)]
+
+// A housing with ribs inside, trimmed to its skin, and a slot through its front wall. The slot's
+// faces are the cutter's, so its paint shows inside the cut.
+export const housing = (thickness: number, slot: number) =>
+  g
+    .subtract(
+      g.union(
+        g.loft.geometry({ sections, caps: false }).wall({ thickness, names: { rim: "Lip" } }),
+        g.intersect(
+          [-0.3, 0.3].map((x) => g.box.geometry({ width: 0.012, height: 0.5, depth: 1 }).position([x, 0.27, 0])),
+          g.loft.geometry({ sections, caps: true }),
+        ),
+      ),
+      g.box.geometry({ width: slot, height: 0.03, depth: 0.3 }).position([0, 0.2, 0.3]).material({ color: "#e8603c" }),
+    )
+    .material({ color: "#d9d3c7", roughness: 0.42 })
+    .materials({ Lip: { color: "#e8603c" } })
+```
+
+Every face of the result comes from one operand and keeps its texture coordinates, colors and normals, interpolated where a cut crosses it. An operand's `material` paints the faces it brings, over the boolean's own: a cutter painted red shows red inside the hole, and a box intersected with a model paints its section. The boolean's `materials` reach the names its operands have, such as a wall's rim. A list, such as `ribs.map(rib)`, is one operand, the union of what it holds, so `h.intersect(ribs.map(rib), skin)` trims every rib to the skin and a list never shifts which operand is the base.
+
+Give a material shader on an operand one row per original vertex for each `step: "vertex"` attribute, including for a named surface. Space interpolates the values where the cut crosses a triangle. Attributes with `step: "instance"` still follow the copies. Changing the values alone reuses the cut.
+
+Each operand must be a closed solid. The types take shapes, planes with a wall, `h.mesh` with a mesh value and other booleans, and refuse lights, groups, text, camera-facing parts and model files. A surface with no thickness, such as a loft with `caps: false`, fails with the operand, where it's open and what to add. Faces of two operands in one plane, operands that only touch, and thin pieces are settled the same way every time. An operand can't deform or animate its nodes, since the boolean is made once from its triangles. Read a model file with `Space.read` and give its mesh to `h.mesh`.
+
+The same operands make the same solid in every frame, in any order and on any thread. A boolean is made when a frame first draws it, in milliseconds for a few thousand triangles, and kept for frames that draw it again. Animate a dimension and each frame makes its own. `corte frame` lists the pieces each world draws: the operation, which operand brought each piece and how many triangles it has, or that it brings no faces, as a cutter that misses the base.
+
+To work with the triangles, use `Space.union(parts)`, `Space.subtract(base, cutters)` or `Space.intersect(parts)` with the parts `Space.combine` takes. They return an `Effect`, not a `Result` as `Space.thicken` does, because the WebAssembly they run on loads the first time one is made. It fails with a `SolidError`: its `reason`, the `part` to blame, counted from 0 with the base first, `at` where, and what to change. Unlike `Space.combine`, which keeps every face of every part, the result is one solid with no face inside another. A part's `name` names the faces it brings, so a cut's faces can be painted by name.
+
+```ts
+import { Effect } from "effect"
+import { Space } from "corte-video"
+
+// A block with a bore, and the bore's faces named to paint apart.
+export const block = Space.subtract({ mesh: Space.box({ width: 1, height: 1, depth: 1 }) }, [
+  { mesh: Space.cylinder({ radius: 0.25, height: 2 }), name: "Bore" },
+]).pipe(Effect.map((mesh) => Space.tags.mesh(mesh).materials({ Bore: { color: "#e8603c" } })))
+```
+
 ### The world
 
 Choose a camera with `h.world.camera(camera)`, set the light and atmosphere with `.environment({ light, sky, fog })` and put the parts and lamps in `.children(...parts)`. One camera sees the whole world. To shoot a set from two angles, draw the same set component under two cameras.
@@ -1223,6 +1278,74 @@ Use `Space.Instance<"oak" | "pine">` when building those rows separately. Each r
 A tint multiplies colors in linear light. Its alpha and `opacity` fade each surface and dim each lamp. Each lamp still illuminates the scene independently, so use an emissive material when only the spark itself needs to glow. The renderer batches compatible meshes and sorts translucent surfaces across the world.
 
 An empty list draws nothing. Nested placements multiply. With three trees of twelve leaves each, `corte frame` reports three trees and 36 leaves at the first shutter sample, before fading or clipping. In a Video view the same calls place drawings at pixel coordinates. Repeating `h.space(...)` there repeats the finished picture. Repeat the parts inside the world to give each copy its own depth, lighting and shadows.
+
+### Copies placed on the GPU
+
+For tens of thousands of copies that move every frame, a meadow in the wind or a crowd, give
+`h.instances.placements` columns instead of rows: `position`, and optionally `rotation`,
+`scale` and `tint`, named as a row's fields are, one element a copy. Each is a `Float32Array` or
+an output of a `Space.compute` run, and a run whose outputs are named so can be given whole. The
+GPU places the copies from them at each shutter sample. No frame builds a row a copy in
+JavaScript, and nothing is read back. How many copies there are follows from the columns.
+
+```ts
+import { Space } from "corte-video"
+import { Schema } from "effect"
+
+// Reeds on a grid, each turned its own way and leaning as a gust runs across them.
+const Gust = Space.compute("Gust", {
+  params: Schema.Struct({ time: Schema.Finite }),
+  outputs: {
+    position: { size: 3, bounds: { low: [-10, 0, -10], high: [10, 0, 10] } },
+    rotation: { size: 3 },
+    scale: { size: 1, bounds: { low: [0.7], high: [1.3] } },
+  },
+  wgsl: `
+    let x = f32(input.index % 200u) / 10.0 - 10.0;
+    let z = f32(input.index / 200u) / 10.0 - 10.0;
+    output.position = vec3f(x, 0.0, z);
+    output.rotation = vec3f(0.0, random(input.index, 1u) * 360.0, 15.0 * sin(x * 0.4 - params.time * 2.0));
+    output.scale = 0.7 + 0.6 * random(input.index, 2u);`,
+})
+
+const h = Space.tags
+export const reeds = (time: number) => {
+  const gust = Gust.with({ time }, { count: 40_000 })
+  return h.instances
+    .placements(gust)
+    .children(h.box.position([0, 0.5, 0]).scale([0.02, 1, 0.02]).material({ color: "#7A8F3A" }))
+}
+```
+
+- `position` is in the batch's axes, `rotation` in degrees, turned as a row's is, and `scale`
+  one number a copy, or three, 0 or more. `tint` multiplies the copy's colors in linear light,
+  three numbers a copy. Columns can mix arrays and runs; they must have the same count. A key
+  that isn't one of these, as a run's other output, doesn't compile: pick the columns out, as
+  `{ position: gust.position }`.
+- The children are one template, drawn once a sample. Each copy is lit, casts and receives
+  shadows and is depth tested as a copy placed by a row is. A `Space.shader` instance attribute
+  reads the copy's own row, so a run's other outputs can bend or color each copy.
+- Space bounds what it can't see: a computed `position` and `scale` need `bounds`, and the
+  copies' box is their positions' box widened by the template, turned any way when the copies
+  turn. Shadows and the camera's depth range are fitted to it.
+- The batch moves, turns and nests as a group. Inside rows of an outer batch, each outer copy
+  places its own set; columns can't sit inside other columns.
+- A `target` on the batch turns it as a whole. To aim a child, group or nested row at a world
+  point from each copy's position, give the outer batch rows.
+- What needs each copy's place on the CPU takes rows instead, and Space refuses it with columns,
+  saying what to change: clear surfaces, which are sorted back to front copy by copy; sprites,
+  ribbons and points; a part that reflects or is lit by what's round each copy; a mirror on a
+  copy's surface; lamps; `.variants`; and `h.detail`, whose views choose a level by where the
+  part is. Put the columns inside the levels instead: each view then draws every copy of the
+  level it chose for the batch.
+- A copy with a negative scale or tint fails the frame, saying how many. To mirror copies,
+  mirror the template or the batch.
+
+Up to 4,194,304 copies a batch. The GPU writes a row a surface a copy, 144 bytes, so a million
+copies of a tree of three surfaces hold about 430 MB on the GPU. In `corte frame` the batch lists its copies, says they're placed on the GPU
+and where each column comes from, and the runs are listed under `computes`. Run
+`corte frame examples/features/Grove.ts --at 3s --output grove.png` in the repository for a
+meadow of 200,000 blades, 30,000 flowers and 1,500 trees bending in an evening wind.
 
 ### Levels of detail
 

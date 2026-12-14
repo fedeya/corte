@@ -31,7 +31,8 @@ export const finish = <B extends View.ElementBuilder<never, never>>(node: B) => 
 }
 
 interface Methods<B, Child> {
-  placements(rows: ReadonlyArray<unknown>): B & Methods<B, Child>
+  // Rows, one a copy; or what a vocabulary takes instead, as Space's columns.
+  placements(rows: unknown): B & Methods<B, Child>
   children(...children: ReadonlyArray<Child>): B & Methods<B, Child>
   variants(templates: Readonly<Record<string, Child>>): B & Methods<B, Child>
 }

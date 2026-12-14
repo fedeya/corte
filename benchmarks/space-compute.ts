@@ -7,18 +7,22 @@ import * as Native from "../packages/runtime/src/native.ts"
 
 // Times a population that changes every frame drawn the way a film draws it today, numbers made
 // in JavaScript a frame at a time, against the same population worked out on the GPU by
-// Space.compute: a swirling cloud of points, and a field of boxes each lifted by a wave. Each
+// Space.compute: a swirling cloud of points, and a field of boxes each lifted by a wave. The boxes
+// go four ways: a row a copy (arrays), a row a copy lifted by a computed shader attribute
+// (compute), columns of positions made in JavaScript a frame at a time (columns), and columns a
+// run computes, which the GPU places the copies from (placed). Each
 // frame's pixels are hashed: a shuffled frame has to match the same frame drawn in order. The
 // renderer's counters say what each frame handed the GPU, how many draw calls and compute
 // dispatches it made, and how many bytes of columns it held.
 //
 //   bun benchmarks/space-compute.ts                    # every size, every way
-//   bun benchmarks/space-compute.ts 100000 cloud       # one size, one scene, both ways
+//   bun benchmarks/space-compute.ts 100000 cloud       # one size, one scene, every way
+//   bun benchmarks/space-compute.ts 1000000 boxes placed   # one size, one scene, one way
 
 const video = { width: 1280, height: 720, fps: 30 }
 const frames = 24
 type Scene = "cloud" | "boxes"
-type Way = "arrays" | "compute"
+type Way = "arrays" | "compute" | "columns" | "placed"
 
 // A swirl where inner points turn faster than outer ones: no single turn of the whole cloud.
 const Swirl = Space.compute("Swirl", {
@@ -42,6 +46,16 @@ const Wave = Space.compute("Wave", {
     let x = f32(input.index % side) / params.side;
     let z = f32(input.index / side) / params.side;
     output.lift = vec3f(0.0, 0.5 * sin(6.2831853 * (x + z) * 2.0 - params.time * 3.0), 0.0);`,
+})
+// The same boxes, each placed where the wave lifts it.
+const Field = Space.compute("Field", {
+  params: Schema.Struct({ time: Schema.Finite, side: Schema.Finite }),
+  outputs: { position: { size: 3, bounds: { low: [-3, -0.5, -3], high: [3, 0.5, 3] } } },
+  wgsl: `
+    let side = u32(params.side);
+    let x = f32(input.index % side) / params.side;
+    let z = f32(input.index / side) / params.side;
+    output.position = vec3f(x * 6.0 - 3.0, 0.5 * sin(6.2831853 * (x + z) * 2.0 - params.time * 3.0), z * 6.0 - 3.0);`,
 })
 const Lift = Space.shader("Lift", {
   params: Schema.Struct({}),
@@ -88,6 +102,19 @@ const film = (scene: Scene, way: Way, count: number) => {
         return world.children(h.points.geometry({ positions, colors, diameter: 0.02 }).material({ unlit: true }))
       }
       const box = h.box.scale(0.02).material({ color: "#8fd3ff", unlit: true })
+      if (way === "placed") {
+        return world.children(h.instances.placements(Field.with({ time: age, side }, { count })).children(box))
+      }
+      if (way === "columns") {
+        const positions = new Float32Array(count * 3)
+        for (let i = 0; i < count; i++) {
+          const [u, v] = [(i % side) / side, Math.floor(i / side) / side]
+          positions[i * 3] = u * 6 - 3
+          positions[i * 3 + 1] = 0.5 * Math.sin(2 * Math.PI * (u + v) * 2 - age * 3)
+          positions[i * 3 + 2] = v * 6 - 3
+        }
+        return world.children(h.instances.placements({ position: positions }).children(box))
+      }
       if (way === "compute") {
         const { lift } = Wave.with({ time: age, side }, { count })
         return world.children(h.instances.placements(grid).children(box.material(Lift.with({}, { lift }))))
@@ -174,7 +201,7 @@ const run = Effect.fnUntraced(function* (scene: Scene, way: Way, count: number) 
   }
 })
 
-const [only, onlyScene] = process.argv.slice(2)
+const [only, onlyScene, onlyWay] = process.argv.slice(2)
 const plan: ReadonlyArray<readonly [Scene, number]> =
   only === undefined
     ? [
@@ -190,7 +217,9 @@ const plan: ReadonlyArray<readonly [Scene, number]> =
 
 const program = Effect.gen(function* () {
   for (const [scene, count] of plan) {
-    for (const way of ["arrays", "compute"] as const) {
+    const ways: ReadonlyArray<Way> =
+      scene === "cloud" ? ["arrays", "compute"] : ["arrays", "compute", "columns", "placed"]
+    for (const way of ways.filter((way) => onlyWay === undefined || way === onlyWay)) {
       console.log(JSON.stringify(yield* Effect.scoped(run(scene, way, count))))
     }
   }

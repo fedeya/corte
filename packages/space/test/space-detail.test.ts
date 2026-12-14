@@ -2,7 +2,7 @@ import * as Detail from "../src/engine/detail.ts"
 import * as M from "../src/engine/math.ts"
 import { source as spaceSource } from "../src/engine/source.ts"
 import * as Gpu from "../src/engine/gpu.ts"
-import { INSTANCE_FLOATS, InstanceFlags } from "../src/internal/generated/space-native.ts"
+import { INSTANCE_FLOATS, InstanceFlags, InstanceOffsets } from "../src/internal/generated/space-native.ts"
 import { expect, it } from "@effect/vitest"
 import { Effect, Result, Schema } from "effect"
 import { Film, Movie, Space, Video, VideoUI } from "corte-video"
@@ -147,11 +147,11 @@ const counting = Effect.gen(function* () {
     let shown = 0
     let casting = 0
     for (let at = 0; at < rows.length; at += INSTANCE_FLOATS) {
-      const views = rows[at + 6] ?? 0
+      const views = rows[at + InstanceOffsets.views] ?? 0
       if (views !== 0 && (views & bit) === 0) continue
       shown++
-      count += sizes[rows[at] ?? -1] ?? 0
-      if (((rows[at + 2] ?? 0) & InstanceFlags.castsShadow) !== 0) casting++
+      count += sizes[rows[at + InstanceOffsets.mesh] ?? -1] ?? 0
+      if (((rows[at + InstanceOffsets.flags] ?? 0) & InstanceFlags.castsShadow) !== 0) casting++
     }
     return { triangles: count, rows: shown, casting }
   }

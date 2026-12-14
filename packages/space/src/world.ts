@@ -7,6 +7,8 @@ import { Camera, Material, type Panorama, Pose, Shape, type Wall, type Texture, 
 import {
   BoundShader,
   CameraNode,
+  ComputedColumn,
+  maxPoints,
   checkVariants,
   Color as Tint,
   Opaque as Color,
@@ -472,6 +474,30 @@ export const Instance = Schema.Struct({
  */
 export type Instance<K extends string = never> = Row<Omit<typeof Instance.Type, "variant">, K>
 
+const CopyColumn = Schema.Union([Schema.NonEmptyString, ComputedColumn])
+
+/**
+ * Copies of a batch placed on the GPU from columns, as `h.instances.placements` takes them in
+ * `Space.InstanceColumns`: each column a captured array's key or a compute run's output. What a
+ * frame needs without reading the copies is carried beside them: how many, the box of their
+ * positions, their largest scale on each axis, and whether they turn.
+ *
+ * @category worlds
+ */
+export const Copies = Schema.Struct({
+  count: Schema.Int.check(Schema.isBetween({ minimum: 0, maximum: maxPoints })),
+  positions: CopyColumn,
+  rotations: Schema.optionalKey(CopyColumn),
+  scales: Schema.optionalKey(CopyColumn),
+  scaleSize: Schema.Literals([1, 3]),
+  tints: Schema.optionalKey(CopyColumn),
+  low: Vector,
+  high: Vector,
+  scale: Vector,
+  turned: Schema.Boolean,
+})
+export type Copies = typeof Copies.Type
+
 /**
  * Things placed together: moved, turned and sized as one, each inside it placed relative to it.
  * A character whose arms swing from its shoulders is a group of a body and two arms, each arm a
@@ -483,14 +509,24 @@ export type Instance<K extends string = never> = Row<Omit<typeof Instance.Type, 
 export type Group<Names extends string = string> = Placement &
   Reflecting &
   (
-    | { readonly things: ReadonlyArray<Thing<Names> | Group<Names>>; readonly placements?: ReadonlyArray<Instance> }
-    | { readonly levels: ReadonlyArray<DetailLevel<Names>> }
+    | {
+        readonly things: ReadonlyArray<Thing<Names> | Group<Names>>
+        readonly placements?: ReadonlyArray<Instance>
+        readonly copies?: never
+      }
+    | {
+        readonly things: ReadonlyArray<Thing<Names> | Group<Names>>
+        readonly copies: Copies
+        readonly placements?: never
+      }
+    | { readonly levels: ReadonlyArray<DetailLevel<Names>>; readonly copies?: never }
     | {
         readonly variants: ReadonlyArray<{
           readonly name: string
           readonly things: ReadonlyArray<Thing<Names> | Group<Names>>
         }>
         readonly placements: ReadonlyArray<Instance<string>>
+        readonly copies?: never
       }
   )
 
@@ -525,12 +561,27 @@ const single = Schema.Struct({ ...Instance.fields, variant: Schema.optionalKey(S
 const selected = Schema.Struct({ ...Instance.fields, variant: Schema.NonEmptyString })
 const reflecting = { reflections: Schema.optionalKey(Reflections), ambient: Schema.optionalKey(Ambient) }
 export const Group: Schema.Codec<Group> = Schema.Union([
-  Schema.Struct({ ...placed, ...reflecting, things: parts, placements: Schema.optionalKey(Schema.Array(single)) }),
+  // Before rows, which would otherwise take copies as a group with excess fields.
+  Schema.Struct({
+    ...placed,
+    ...reflecting,
+    things: parts,
+    copies: Copies,
+    placements: Schema.optionalKey(Schema.Never),
+  }),
+  Schema.Struct({
+    ...placed,
+    ...reflecting,
+    things: parts,
+    placements: Schema.optionalKey(Schema.Array(single)),
+    copies: Schema.optionalKey(Schema.Never),
+  }),
   Schema.Struct({
     ...placed,
     ...reflecting,
     variants: Schema.Array(Schema.Struct({ name: Schema.NonEmptyString, things: parts })),
     placements: Schema.Array(selected),
+    copies: Schema.optionalKey(Schema.Never),
   }).check(
     Schema.makeFilter(({ placements, variants }) =>
       checkVariants(
@@ -539,9 +590,12 @@ export const Group: Schema.Codec<Group> = Schema.Union([
       ),
     ),
   ),
-  Schema.Struct({ ...placed, ...reflecting, levels: Schema.Array(DetailLevel) }).check(
-    Schema.makeFilter(({ levels }) => Detail.issue(levels) ?? true),
-  ),
+  Schema.Struct({
+    ...placed,
+    ...reflecting,
+    levels: Schema.Array(DetailLevel),
+    copies: Schema.optionalKey(Schema.Never),
+  }).check(Schema.makeFilter(({ levels }) => Detail.issue(levels) ?? true)),
 ])
 
 /**

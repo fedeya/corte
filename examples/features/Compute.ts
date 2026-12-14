@@ -33,19 +33,23 @@ const Flock = Space.compute("Flock", {
     output.color = vec3f(0.004 + 0.03 * reach * thickness);`,
 })
 
-// The grass: each blade's foot is fixed, and the wind is a gust that rolls across the field.
+// The grass: each blade's foot is fixed, and the wind is a gust that rolls across the field. The
+// blades are columns, a blade an element, which the GPU places the copies from.
 const side = 160
 const home = new Float32Array(side * side * 2)
-const blades = Array.from({ length: side * side }, (_, i): Space.Instance => {
+const blades = {
+  position: new Float32Array(side * side * 3),
+  rotation: new Float32Array(side * side * 3),
+  scale: new Float32Array(side * side),
+}
+for (let i = 0; i < side * side; i++) {
   const x = ((i % side) + Animation.random(31, i, 0)) / side
   const z = (Math.floor(i / side) + Animation.random(31, i, 1)) / side
   home.set([x * 16 - 8, z * 16 - 8], i * 2)
-  return {
-    position: [x * 16 - 8, 0.2, z * 16 - 8],
-    rotation: [0, Animation.random(31, i, 2) * 180, 0],
-    scale: 0.7 + 0.6 * Animation.random(31, i, 3),
-  }
-})
+  blades.position.set([x * 16 - 8, 0.2, z * 16 - 8], i * 3)
+  blades.rotation.set([0, Animation.random(31, i, 2) * 180, 0], i * 3)
+  blades.scale[i] = 0.7 + 0.6 * Animation.random(31, i, 3)
+}
 const Wind = Space.compute("Wind", {
   params: Schema.Struct({ time: Schema.Finite }),
   attributes: { home: { size: 2 } },

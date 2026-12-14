@@ -1,6 +1,7 @@
 import * as M from "../engine/math.ts"
 import * as V from "@corte/runtime/Vector"
 import * as Groups from "../engine/groups.ts"
+import * as Arr from "effect/Array"
 import * as Effect from "effect/Effect"
 import * as Option from "effect/Option"
 import * as Predicate from "effect/Predicate"
@@ -27,9 +28,12 @@ import type { CaptureShot } from "../engine/points.ts"
 import { LAMP_BYTES } from "../internal/generated/space-native.ts"
 import { inspectWorld } from "../engine/inspect.ts"
 import { texturesTag } from "../drawings.ts"
-import { besideTag, isLightTag, levelTag } from "../vocabulary.ts"
+import { besideTag, isLightTag, levelTag, solidTag } from "../vocabulary.ts"
 import * as Detail from "../engine/detail.ts"
-import { captureShader, meshWithMaterials } from "./materials.ts"
+import { solidPart } from "./solids.ts"
+import { captureCopies, captureShader, meshWithMaterials } from "./materials.ts"
+import * as Copies from "../engine/copies.ts"
+import * as Result from "effect/Result"
 import { WorldResources } from "./resources.ts"
 
 // A group's or a batch's placement, what its shiny surfaces reflect, and where its matte ones'
@@ -74,6 +78,15 @@ const decodeExposures = Schema.decodeUnknownEffect(Space.Exposures)
 // a lamp: geometry stays as one subtree with its copies all the way to the GPU adapter.
 type SpatialGroup = Omit<Space.Group, "things">
 
+// Space places each lamp where it is before the GPU draws, and the GPU alone knows where copies
+// placed from columns are.
+const copiedLamp =
+  "A lamp among copies placed on the GPU from columns can't be placed once a copy: Space places each lamp before the GPU places the copies. Give the lamps a batch of their own with rows"
+// Each view chooses a level of h.detail by where the part stands, and only the GPU knows where
+// each copy placed from columns stands.
+const copiedDetail =
+  "h.detail among copies placed on the GPU from columns: each view chooses a level by where the part stands, and only the GPU knows where each copy is. Put h.instances inside h.detail's levels, or place the copies with rows"
+
 // Each shutter sample has its own lights, even when it shares textures with other samples.
 interface WorldState {
   readonly refs: WorldResources
@@ -115,11 +128,15 @@ const spatialParts = Effect.fnUntraced(function* (
         here,
       )
     }
-    if (state.level === true && isLightTag(node.tag)) return yield* treeError(inLevel, here)
+    if (isLightTag(node.tag)) {
+      if (state.level === true) return yield* treeError(inLevel, here)
+      if (placements.some((group) => group.copies !== undefined)) return yield* treeError(copiedLamp, here)
+    }
     const surface = node.tag === "space-text" || node.tag === "space-mesh"
     if (
       node.tag !== "space-group" &&
       node.tag !== "instances" &&
+      node.tag !== solidTag &&
       node.tag !== "space-detail" &&
       !surface &&
       node.children.length > 0
@@ -132,6 +149,22 @@ const spatialParts = Effect.fnUntraced(function* (
       case "space-group": {
         const placement = yield* decodePlacement(props).pipe(Effect.mapError(invalid))
         const templates = node.tag === "instances" ? yield* templatesOf(node, here) : undefined
+        if (node.tag === "instances" && Copies.isColumns(props["placements"])) {
+          if (templates !== undefined) {
+            return yield* treeError(
+              "h.instances: copies given as columns copy its .children, every copy the same: give .variants rows that select each copy's variant, or make a batch of columns for each variant",
+              ownerOf(node) ?? here,
+            )
+          }
+          const checked = Copies.check(props["placements"])
+          if (Result.isFailure(checked)) {
+            return yield* treeError("h.instances: " + checked.failure, ownerOf(node) ?? here)
+          }
+          const group = { ...placement, copies: yield* captureCopies(state.refs, checked.success, here) }
+          const nested = yield* spatialParts(node.children, here, [...placements, group], state)
+          things.push({ ...group, things: nested })
+          break
+        }
         if (templates !== undefined) {
           const rows = yield* decodeNamed(props["placements"]).pipe(Effect.mapError(invalid))
           const valid = check(
@@ -161,7 +194,13 @@ const spatialParts = Effect.fnUntraced(function* (
         }
         break
       }
+      case solidTag:
+        things.push(yield* solidPart(node, here, refs))
+        break
       case "space-detail": {
+        if (placements.some((group) => group.copies !== undefined)) {
+          return yield* treeError(copiedDetail, ownerOf(node) ?? here)
+        }
         const placement = yield* decodePlacement(props).pipe(Effect.mapError(invalid))
         const levels: Array<Space.DetailLevel> = []
         for (const [level, at] of visible(node.children, here)) {
@@ -372,12 +411,19 @@ const spatialWorld = Effect.fnUntraced(function* (root: VisibleNode, from: strin
 const worldOf = Effect.fnUntraced(function* (node: VisibleNode, view: string, refs: WorldResources) {
   const invalid = (e: Schema.SchemaError) => treeError(e.message, drawnIn(node, view))
   if (node._tag === "Element" && node.tag === "space-samples") {
-    const exposures = []
+    const exposures: Array<Effect.Success<ReturnType<typeof spatialWorld>>> = []
     for (const [world, at] of visible(node.children, view)) {
       refs.beginSample()
       exposures.push(yield* spatialWorld(world, at, refs))
     }
-    return yield* decodeExposures({ exposures }).pipe(Effect.mapError(invalid))
+    // Keep each decoded occurrence with its inspection data, just as for a single sample below.
+    const settings = yield* decodeExposures({ exposures }).pipe(Effect.mapError(invalid))
+    return {
+      exposures: Arr.map(settings.exposures, (world, i) => ({
+        ...world,
+        things: exposures[i]?.things ?? world.things,
+      })),
+    }
   }
   // spatialParts already decoded every mesh and group placement at its
   // component, where errors can name the author. World checks the camera,
@@ -396,7 +442,7 @@ export const compile = (capture: CaptureShot) =>
     yield* resources.appendTo(inputs, view)
     return {
       params: capture(shot, resources.clouds),
-      inspect: inspectWorld("exposures" in shot ? shot.exposures[0] : shot),
+      inspect: inspectWorld("exposures" in shot ? shot.exposures[0] : shot, resources.pieces),
       inputs,
     }
   })

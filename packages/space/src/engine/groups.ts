@@ -1,7 +1,7 @@
 import * as M from "./math.ts"
 import { fromLinear } from "@corte/runtime/Color"
 import type { Vec } from "@corte/runtime/Vector"
-import type { Instance, Placement } from "../world.ts"
+import type { Copies, Instance, Placement } from "../world.ts"
 
 /** A copy's color multiplier in linear light and its share of the surface or lamp. */
 export interface Modulation {
@@ -20,10 +20,13 @@ export const tinted = (color: Vec, tint: Vec): Vec => [color[0] * tint[0], color
 export const coverage = (copy: typeof Instance.Type) =>
   (copy.opacity ?? 1) * (copy.tint?.length === 9 ? Number.parseInt(copy.tint.slice(7), 16) / 255 : 1)
 
-type GroupPlacement = Placement & { readonly placements?: ReadonlyArray<typeof Instance.Type> }
+type GroupPlacement = Placement & {
+  readonly placements?: ReadonlyArray<typeof Instance.Type> | undefined
+  readonly copies?: Copies | undefined
+}
 
 export const visibleCopies = (group: GroupPlacement) =>
-  group.placements?.reduce((total, row) => total + (coverage(row) > 0 ? 1 : 0), 0) ?? 1
+  group.copies?.count ?? group.placements?.reduce((total, row) => total + (coverage(row) > 0 ? 1 : 0), 0) ?? 1
 
 /** Multiplicity of each template that needs preparing, before drawing any of its copies. */
 export const visibleVariants = (rows: ReadonlyArray<Instance<string>>) => {
@@ -67,6 +70,8 @@ export const visitGroup = (
   visit: (matrix: M.Affine, paint: Modulation, variant?: string) => void,
 ) => {
   const base = M.placeIn(parent, group)
+  // Only the GPU knows where copies placed from columns are: whoever visits them handles them first.
+  if (group.copies !== undefined) throw new RangeError("Copies placed on the GPU have no placements to visit")
   if (group.placements === undefined) return visit(base, paint)
   let row = 0
   for (const copy of group.placements) {
