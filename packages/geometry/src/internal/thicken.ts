@@ -206,7 +206,7 @@ const containedWall = (solid: Int32Array, count: number, at: (id: number) => Vec
  * first cell both reach. `corners` holds three point indices a triangle, `at` three coordinates a
  * point.
  */
-const firstCrossing = (corners: Int32Array, at: Float64Array): readonly [number, number] | undefined => {
+const firstCrossing = (corners: Int32Array, at: Float32Array): readonly [number, number] | undefined => {
   const count = corners.length / 3
   if (count === 0) return undefined
   const boxes = new Float64Array(count * 6)
@@ -224,8 +224,10 @@ const firstCrossing = (corners: Int32Array, at: Float64Array): readonly [number,
     )
   }
   const step = extent > 0 ? extent / count : 1
+  // Grid indices are local to the mesh. A large translation along a flat
+  // axis can otherwise overflow the integer cell index or even make x++ stall.
   const cell = (triangle: number, axis: number, high: 0 | 3) =>
-    Math.floor((boxes[triangle * 6 + high + axis] ?? 0) / step)
+    Math.floor(((boxes[triangle * 6 + high + axis] ?? 0) - (boxes[axis] ?? 0)) / step)
   const overlap = (one: number, other: number) => {
     for (let axis = 0; axis < 3; axis++) {
       if ((boxes[one * 6 + axis] ?? 0) > (boxes[other * 6 + 3 + axis] ?? 0)) return false
@@ -381,7 +383,11 @@ const firstCrossing = (corners: Int32Array, at: Float64Array): readonly [number,
     first[triangle * 3] = x0
     first[triangle * 3 + 1] = y0
     first[triangle * 3 + 2] = z0
-    if ((x1 - x0 + 1) * (y1 - y0 + 1) * (z1 - z0 + 1) > 1000) {
+    if (
+      Math.max(x1, y1, z1) > 2 ** 31 - 1 ||
+      Math.min(x0, y0, z0) < -(2 ** 31) ||
+      (x1 - x0 + 1) * (y1 - y0 + 1) * (z1 - z0 + 1) > 1000
+    ) {
       large.push(triangle)
       continue
     }
@@ -721,11 +727,59 @@ export const thicken = (mesh: Mesh, options: Options): { readonly mesh: Mesh } |
     }
   }
 
+  // Quantize each welded point once. The face, back, rim and intersection
+  // checks all use exactly the coordinates that will reach the renderer.
+  const solidPoints = new Float32Array(pointCount * 6)
+  for (let id = 0; id < pointCount; id++) {
+    const [point, offset] = [pointAt(id), offsetAt(id)]
+    for (let axis = 0; axis < 3; axis++) {
+      solidPoints[id * 3 + axis] = (point[axis] ?? 0) + (offset[axis] ?? 0) * front
+      solidPoints[(pointCount + id) * 3 + axis] = (point[axis] ?? 0) + (offset[axis] ?? 0) * back
+    }
+  }
+  const solidAt = (id: number): Vec3 => [
+    solidPoints[id * 3] ?? 0,
+    solidPoints[id * 3 + 1] ?? 0,
+    solidPoints[id * 3 + 2] ?? 0,
+  ]
+  const precision = (id: number) => ({
+    problem: {
+      reason: "thickness" as const,
+      at: pointAt(id),
+      message: `a wall of thickness ${amount(thickness)} near ${write(pointAt(id))} cannot be stored as a solid in Float32 positions. Build the mesh closer to the origin and place it afterward, or change its thickness.`,
+    },
+  })
+  for (const triangle of kept) {
+    const facing = facings.get(triangle) ?? [0, 0, 0]
+    const ids = [welded(triangle, 0), welded(triangle, 1), welded(triangle, 2)] as const
+    for (const id of ids) {
+      const separation = dot(subtract(solidAt(id), solidAt(id + pointCount)), facing)
+      if (!Number.isFinite(separation) || separation <= 0) return precision(id)
+    }
+    // Rounding can also flatten or flip a triangle without merging the
+    // two skins. Both skins must retain the original winding before reversal.
+    for (const base of [0, pointCount]) {
+      const a = solidAt(base + ids[0])
+      const b = solidAt(base + ids[1])
+      const c = solidAt(base + ids[2])
+      if (dot(cross(subtract(b, a), subtract(c, a)), facing) <= 0) return precision(ids[0])
+    }
+  }
+  for (const { from, to } of open) {
+    const a = solidAt(from)
+    const b = solidAt(to)
+    const c = solidAt(to + pointCount)
+    const d = solidAt(from + pointCount)
+    if (size(cross(subtract(b, a), subtract(c, a))) === 0 || size(cross(subtract(c, a), subtract(d, a))) === 0) {
+      return precision(from)
+    }
+  }
+
   // The mesh: the surface as it was, then its copy behind, then the rim.
   const hasColors = mesh.colors !== undefined
   const hasAlphas = mesh.alphas !== undefined
   const hasTangents = mesh.tangents !== undefined
-  const positions: Array<number> = []
+  const positions = new Float32Array((2 * vertexCount + 4 * open.length) * 3)
   const normals: Array<number> = []
   const uvs: Array<number> = []
   const colors: Array<number> = []
@@ -737,13 +791,12 @@ export const thicken = (mesh: Mesh, options: Options): { readonly mesh: Mesh } |
   const copy = (
     vertex: number,
     point: number,
-    at: Vec3,
     normal: Vec3,
     uv: readonly [number, number],
     tangent?: readonly [number, number, number, number],
   ) => {
-    solidOf.push(point)
-    positions.push(at[0], at[1], at[2])
+    const index = solidOf.push(point) - 1
+    positions.set(solidAt(point), index * 3)
     normals.push(normal[0], normal[1], normal[2])
     uvs.push(uv[0], uv[1])
     if (hasColors) {
@@ -755,7 +808,7 @@ export const thicken = (mesh: Mesh, options: Options): { readonly mesh: Mesh } |
     }
     if (hasAlphas) alphas.push(mesh.alphas?.[vertex] ?? 1)
     if (hasTangents) tangents.push(...(tangent ?? [1, 0, 0, 1]))
-    return positions.length / 3 - 1
+    return index
   }
   const normalOf = (vertex: number): Vec3 => [
     mesh.normals[vertex * 3] ?? 0,
@@ -768,22 +821,12 @@ export const thicken = (mesh: Mesh, options: Options): { readonly mesh: Mesh } |
     return [t(0), t(1), t(2), flip ? -t(3) : t(3)] as const
   }
   for (let vertex = 0; vertex < vertexCount; vertex++) {
-    const offset = offsets[ids[vertex] ?? 0] ?? [0, 0, 0]
-    copy(
-      vertex,
-      ids[vertex] ?? 0,
-      plus(pointAt(ids[vertex] ?? 0), times(offset, front)),
-      normalOf(vertex),
-      uvOf(vertex),
-      hasTangents ? tangentOf(vertex, false) : undefined,
-    )
+    copy(vertex, ids[vertex] ?? 0, normalOf(vertex), uvOf(vertex), hasTangents ? tangentOf(vertex, false) : undefined)
   }
   for (let vertex = 0; vertex < vertexCount; vertex++) {
-    const offset = offsets[ids[vertex] ?? 0] ?? [0, 0, 0]
     copy(
       vertex,
       pointCount + (ids[vertex] ?? 0),
-      plus(pointAt(ids[vertex] ?? 0), times(offset, back)),
       times(normalOf(vertex), -1),
       uvOf(vertex),
       hasTangents ? tangentOf(vertex, true) : undefined,
@@ -841,8 +884,8 @@ export const thicken = (mesh: Mesh, options: Options): { readonly mesh: Mesh } |
         const handed = dot(cross(normal, direction), across) >= 0 ? 1 : -1
         const tangent = [direction[0], direction[1], direction[2], handed] as const
         return [
-          copy(vertex, id, plus(pointAt(id), times(offset, front)), normal, [u, 0], tangent),
-          copy(vertex, pointCount + id, plus(pointAt(id), times(offset, back)), normal, [u, 1], tangent),
+          copy(vertex, id, normal, [u, 0], tangent),
+          copy(vertex, pointCount + id, normal, [u, 1], tangent),
         ] as const
       })
       const [[a = 0, d = 0] = [], [b = 0, c = 0] = []] = made
@@ -856,19 +899,6 @@ export const thicken = (mesh: Mesh, options: Options): { readonly mesh: Mesh } |
 
   // Nothing the wall made may pass through anything else it made: two parts of the surface closer
   // than the wall is thick meet inside it.
-  const solidPoints = new Float64Array(pointCount * 6)
-  for (let id = 0; id < pointCount; id++) {
-    const [point, offset] = [pointAt(id), offsetAt(id)]
-    for (let axis = 0; axis < 3; axis++) {
-      solidPoints[id * 3 + axis] = (point[axis] ?? 0) + (offset[axis] ?? 0) * front
-      solidPoints[(pointCount + id) * 3 + axis] = (point[axis] ?? 0) + (offset[axis] ?? 0) * back
-    }
-  }
-  const solidAt = (id: number): Vec3 => [
-    solidPoints[id * 3] ?? 0,
-    solidPoints[id * 3 + 1] ?? 0,
-    solidPoints[id * 3 + 2] ?? 0,
-  ]
   // The output and the intersection test use the same triangle order, with
   // either the full vertex indices or their welded point indices.
   const indexCount = byRun.reduce((sum, run) => sum + run.front.length + run.back.length + run.rim.length, 0)
@@ -881,7 +911,7 @@ export const thicken = (mesh: Mesh, options: Options): { readonly mesh: Mesh } |
       for (const vertex of run[kind]) solid[cursor++] = solidOf[vertex] ?? 0
     }
   }
-  const surfacePoints = new Float64Array(pointCount * 3)
+  const surfacePoints = new Float32Array(pointCount * 3)
   points.forEach((at, id) => surfacePoints.set(at, id * 3))
   const surfaceTriangles = new Int32Array(kept.length * 3)
   kept.forEach((triangle, at) => {
@@ -955,7 +985,7 @@ export const thicken = (mesh: Mesh, options: Options): { readonly mesh: Mesh } |
 
   return {
     mesh: {
-      positions: Float32Array.from(positions),
+      positions,
       normals: Float32Array.from(normals),
       uvs: Float32Array.from(uvs),
       ...(hasColors ? { colors: Float32Array.from(colors) } : {}),

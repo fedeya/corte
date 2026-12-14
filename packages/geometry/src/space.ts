@@ -1030,15 +1030,19 @@ export interface Wall {
 }
 
 /**
- * A surface can't take the wall asked of it. `reason` says why: `"curve"`, the surface curves
- * tighter than the wall is thick on its side, and `"opening"`, an open edge runs round tighter than
- * that, each with `fits`, the thickest wall that fits there; `"gap"`, two parts of the surface are
- * closer together than the wall is thick; `"crossing"`, the surface passes through itself;
- * `"fold"`, it folds back on itself; `"edge"`, an edge joins more than two triangles; `"facing"`,
- * two triangles across an edge face opposite ways; `"moves"`, a model moves by its skeleton, morph
- * targets or clips; `"mesh"`, its triangles or surfaces don't fit its vertices; `"thickness"`, the
- * thickness isn't a positive number. `at` is where, in the mesh's coordinates, and `message` says
- * what to change.
+ * A surface can't take the wall asked of it. `at` gives the location in the mesh's coordinates,
+ * `message` says what to change and `reason` identifies the problem.
+ *
+ * - `"curve"` or `"opening"` means the surface or its open edge curves too tightly for the wall.
+ *   In both cases `fits` gives the greatest thickness that fits there.
+ * - `"gap"` means parts of the wall overlap. The original surface may also cross itself
+ *   (`"crossing"`) or fold back on itself (`"fold"`).
+ * - `"edge"` means more than two triangles share an edge or parts meet only at a point.
+ *   With `"facing"`, two triangles across an edge face opposite ways.
+ * - `"moves"` means the model moves through a skeleton, morph targets or animation clips.
+ * - `"mesh"` means the triangles or surfaces don't fit the mesh's vertices.
+ * - `"thickness"` means the thickness must be positive and finite, and the wall must remain
+ *   solid when its positions are stored in Float32.
  *
  * @category errors
  */

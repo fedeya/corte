@@ -389,6 +389,27 @@ describe("Space.thicken", () => {
     }
   })
 
+  it("checks the wall at the precision of the returned positions", () => {
+    const z = 1_000_000
+    const triangle = {
+      positions: Float32Array.of(0, 0, z, 1, 0, z, 0, 1, z),
+      normals: Float32Array.of(0, 0, 1, 0, 0, 1, 0, 0, 1),
+      triangles: Uint32Array.of(0, 1, 2),
+    }
+    for (const side of ["back", "front", "center"] as const) {
+      const error = refused(Space.thicken(triangle, { thickness: 0.01, side }), "thickness", "Float32")
+      expect(error.at?.[2]).toBe(z)
+      const wall = thickened(triangle, { thickness: 0.125, side })
+      const { low, high } = bounds(wall)
+      expect((high[2] ?? 0) - (low[2] ?? 0)).toBe(0.125)
+      expect(closed(wall)).toBe(true)
+    }
+    // Each corner moves, but rounding 0.49 up to 0.5 collapses the entire inner shell.
+    const box = Space.combine([{ mesh: Space.box(), position: [z, z, z] }])
+    refused(Space.thicken(box, { thickness: 0.49 }), "thickness", "Float32")
+    refused(Space.thicken(triangle, { thickness: 1e40 }), "thickness", "Float32")
+  })
+
   it("carries texture coordinates, colors, alphas and tangents to every part of the wall", () => {
     // A plane, as a plain mesh to paint.
     const sheet = Space.combine([{ mesh: Space.plane({ width: 1, height: 1 }) }])
