@@ -74,7 +74,7 @@ export const snapshot = (values: Float32Array | ReadonlyArray<number>): Float32A
   const known = copies.get(values)
   if (known !== undefined && known.length === values.length) {
     let same = true
-    for (let i = 0; i < known.length && same; i++) same = known[i] === Math.fround(values[i] ?? Number.NaN)
+    for (let i = 0; i < known.length && same; i++) same = Object.is(known[i], Math.fround(values[i] ?? Number.NaN))
     if (same) return known
   }
   const copy = Float32Array.from(values)

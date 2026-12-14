@@ -79,6 +79,29 @@ it.effect("inspects each run once, with what it reads, writes and promises", () 
   }).pipe(Effect.provide(services)),
 )
 
+it.effect.skipIf(!spaceReady)("keeps the sign of zero when an input buffer changes in place", () =>
+  Effect.gen(function* () {
+    const Signed = Space.compute("Signed", {
+      params: Schema.Struct({}),
+      attributes: { sample: { size: 1 } },
+      outputs: { position: { size: 3, bounds: { low: [-1, 0, 0], high: [1, 0, 0] } } },
+      wgsl: `let negative = bitcast<u32>(attributes.sample) == 0x80000000u;
+        output.position = vec3f(select(1.0, -1.0, negative), 0.0, 0.0);`,
+    })
+    const sample = new Float32Array(1)
+    const film = yield* prepare((age) => {
+      sample[0] = age === 0 ? -0 : 0
+      const { position } = Signed.with({}, { sample })
+      return world.children(h.points.geometry({ positions: position, diameter: 0.6 }).material({ unlit: true }))
+    })
+    const { look } = yield* skiaOver(film.assets)
+    for (const index of [0, 12, 0]) {
+      const frame = yield* look(yield* film.sceneAt(Film.FrameIndex.make(index)))
+      expect(frame.at(index === 0 ? 24 : 72, 48)).toEqual([255, 255, 255])
+    }
+  }).pipe(Effect.provide(services)),
+)
+
 const changingCount = (age: number) => {
   const pair = Pair.with({ spread: 1 }, { count: age === 0.5 ? 0 : 2 })
   return world.children(
