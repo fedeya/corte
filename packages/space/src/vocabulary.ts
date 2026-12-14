@@ -115,6 +115,14 @@ type Surfaces<A, B> = B extends unknown
   : never
 type Values<M> = M extends unknown ? M[keyof M] : never
 declare const slot: unique symbol
+declare const solidOperand: unique symbol
+/**
+ * What a boolean takes: a solid, written as a shape, a walled surface, a mesh in hand or another
+ * boolean. A light, a group, text, a camera-facing card, a model file or an unwalled sheet isn't one.
+ */
+interface SolidOperand {
+  readonly [solidOperand]: true
+}
 /**
  * What a view does with one of its own slots: place it among its parts, or paint a surface with
  * the drawing it holds. The view's caller is checked by it.
@@ -304,7 +312,7 @@ type Figure<
     materials<const P extends Readonly<Record<string, WallPaint>>>(
       values: P & { readonly [N in keyof P]: N extends WallNames<W> ? Strict<P[N], WallPaint> : never },
     ): Figure<K, Ready, A, W, Surfaces<S, P>, Bend, Mirror>
-  } & (Ready extends true ? Surfaced<A | Values<S>> : unknown)
+  } & (Ready extends true ? Surfaced<A | Values<S>> & (Sheet<K, W> extends true ? unknown : SolidOperand) : unknown)
 interface FacingPlacement {
   key(key: string): this
   position(value: Space.Vec3): this
@@ -385,6 +393,8 @@ interface Model<M extends Space.Mesh | ModelFile, A = Empty, S = Empty>
     Animated,
     Entry<Uses<A> | Uses<Values<S>>, "node", Reads<A> | Reads<Values<S>>, HasClock<Timed<Reads<A> | Reads<Values<S>>>>>,
     Solid<[M] extends [Space.Plane] ? Deform.Grid : never, Scene3D.Reflections> {
+  /** A mesh in hand is a solid a boolean can take; a model file is read first, with `Space.read`. */
+  readonly [solidOperand]: [M] extends [Space.Mesh] ? true : false
   material<const P extends Painting>(value: P & Strict<P>): Model<M, Apply<A, P>, S>
   materials<const P extends Readonly<Record<string, NamedPainting>>>(
     values: P & { readonly [K in keyof P]: Strict<P[K], NamedPainting> },
@@ -456,6 +466,52 @@ interface Group<I extends Use = never, R = never, Clock extends boolean = never>
     ...xs: C
   ): Group<I | UsesOf<C[number]>, R | Needs<C[number]>, Clock | ClockOf<C[number]>>
 }
+type Operand = Entry<Use, "node", unknown, boolean> & SolidOperand
+// The first operand is the base a subtraction cuts, so it's always there; a list is one operand, the
+// union of what it holds, and a later operand may be a hole that leaves nothing out.
+type Operands = readonly [
+  Operand | ReadonlyArray<Operand>,
+  ...Array<Operand | ReadonlyArray<Operand> | null | false | undefined>,
+]
+// A boolean's own paint reaches the faces of every operand, under what each says for itself.
+type PaintUses<A, S> = Uses<A> | Uses<Values<S>>
+type PaintReads<A, S> = Reads<A> | Reads<Values<S>>
+/**
+ * A boolean before its operands: placed, painted and lit as a thing is, and given the solids it's
+ * made of with `.children(...)`, or by calling it with them.
+ */
+interface SolidOperation<A = Empty, S = Empty> extends Shadowed, Ambient {
+  /** What its shiny faces reflect: the sky or what's round it. Its own pieces aren't in it. */
+  reflections(value: EnvironmentReflection): this
+  /** Paints every face, under what an operand's own `material` says for the faces it brings. */
+  material<const P extends Painting>(value: P & Strict<P>): SolidOperation<Apply<A, P>, S>
+  /** Paints the faces of a name any of its operands has: a wall's rim, a mesh's named surface. */
+  materials<const P extends Readonly<Record<string, WallPaint>>>(
+    values: P & { readonly [K in keyof P]: Strict<P[K], WallPaint> },
+  ): SolidOperation<A, Surfaces<S, P>>
+  /** The solids it's made of, in order: shapes, meshes and other booleans. */
+  children<const C extends Operands>(...xs: C): SolidPart<UsesOf<C[number]>, Needs<C[number]>, ClockOf<C[number]>, A, S>
+}
+/** A boolean with its operands, a part of the world. */
+interface SolidPart<I extends Use = never, R = never, Clock extends boolean = never, A = Empty, S = Empty>
+  extends
+    Entry<I | PaintUses<A, S>, "node", R | PaintReads<A, S>, HasClock<Clock | Timed<PaintReads<A, S>>>>,
+    Shadowed,
+    Ambient,
+    SolidOperand {
+  /** What its shiny faces reflect: the sky or what's round it. Its own pieces aren't in it. */
+  reflections(value: EnvironmentReflection): this
+  /** Paints every face, under what an operand's own `material` says for the faces it brings. */
+  material<const P extends Painting>(value: P & Strict<P>): SolidPart<I, R, Clock, Apply<A, P>, S>
+  /** Paints the faces of a name any of its operands has: a wall's rim, a mesh's named surface. */
+  materials<const P extends Readonly<Record<string, WallPaint>>>(
+    values: P & { readonly [K in keyof P]: Strict<P[K], WallPaint> },
+  ): SolidPart<I, R, Clock, A, Surfaces<S, P>>
+}
+type BooleanTag = Omit<SolidOperation, never> & {
+  <const C extends Operands>(...xs: C): SolidPart<UsesOf<C[number]>, Needs<C[number]>, ClockOf<C[number]>>
+}
+
 // Copies share the children's clock and requirements. Like a light, the batch
 // becomes a spatial part only once its required field has been supplied.
 type Repeated<
@@ -729,6 +785,22 @@ export interface Tags {
   readonly sweep: Figure<"sweep">
   /** A surface through changing cross sections, as `Space.loft` makes, from `.geometry({ sections })`. */
   readonly loft: Figure<"loft">
+  /**
+   * One solid that all its operands fill: a handle welded to a mug, a boss on a housing. Its
+   * operands are solids, shapes, meshes or other booleans, placed in its coordinates. See
+   * `Space.union`.
+   */
+  readonly union: BooleanTag
+  /**
+   * Its first operand with the others cut out of it: a slot in a housing, a bore through a block.
+   * Each cutter paints the faces of the cut it makes. See `Space.subtract`.
+   */
+  readonly subtract: BooleanTag
+  /**
+   * The solid all its operands fill at once: a lens from two balls, a model's half on one side of
+   * a box, to show its section. See `Space.intersect`.
+   */
+  readonly intersect: BooleanTag
   readonly text: Lettering
   readonly mesh: <M extends Space.Mesh | ModelFile>(value: M) => Model<M>
   /** A glTF scene. Draw its surfaces as a child, select a camera, or place its lights independently. */
@@ -846,6 +918,8 @@ const isDrawings = Schema.is(Schema.instanceOf(Drawings))
 const drawingsProp = "corte/drawings"
 const none: ReadonlyArray<Sized> = []
 
+/** The element of a boolean: its operation, its paint and placement, and its operands as children. */
+export const solidTag = "space-solid"
 /** A level of `h.detail`: what it shows, and how tall a view's picture is at most when it draws it. */
 export const levelTag = "space-level"
 
@@ -873,9 +947,11 @@ const drawingsOf = (node: View.Node<unknown, unknown>): ReadonlyArray<Sized> => 
   }
   if (node._tag !== "Element") return none
   const kept = node.props[drawingsProp]
-  if (isDrawings(kept)) return kept.all
-  if (node.tag !== "space-mesh" && node.tag !== "space-text") return none
-  let out: Array<Sized> | undefined
+  // A boolean keeps its operands' drawings and is painted with its own.
+  const solid = node.tag === solidTag
+  if (isDrawings(kept) && !solid) return kept.all
+  if (node.tag !== "space-mesh" && node.tag !== "space-text" && !solid) return none
+  let out: Array<Sized> | undefined = solid && isDrawings(kept) ? [...kept.all] : undefined
   const read = (material: unknown) => {
     for (const { texture } of drawingsIn(material)) {
       if (out?.includes(texture) !== true) (out ??= []).push(texture)
@@ -1085,6 +1161,7 @@ export const vocabulary = (binding: WorldBindings): Vocabulary => {
   }
   class Mesh extends Surface {
     declare readonly "~With"?: Mesh
+    declare readonly [solidOperand]: never
     children(value: Space.Mesh | ModelFile): Mesh {
       return this.prop("mesh", model(value))
     }
@@ -1131,6 +1208,7 @@ export const vocabulary = (binding: WorldBindings): Vocabulary => {
   }
   class Primitive extends Surface {
     declare readonly "~With"?: Primitive
+    declare readonly [solidOperand]: never
     roll(value: number) {
       return this.prop("roll", value)
     }
@@ -1293,6 +1371,16 @@ export const vocabulary = (binding: WorldBindings): Vocabulary => {
       return take(this, children(xs))
     }
   }
+  // A list among a boolean's operands is one operand: the union of what it holds.
+  const isList = (x: Input): x is ReadonlyArray<Part> => Array.isArray(x)
+  const operand = (x: Input) => (isList(x) ? new Combined(solidTag).prop("operation", "union").children(...x) : x)
+  class Combined extends Surface {
+    declare readonly "~With"?: Combined
+    declare readonly [solidOperand]: never
+    children(...xs: Children): this {
+      return take(this, children(xs.map(operand)))
+    }
+  }
   class Instances extends Placed {
     declare readonly "~With"?: Instances
     reflections(value: Scene3D.Reflections) {
@@ -1398,6 +1486,9 @@ export const vocabulary = (binding: WorldBindings): Vocabulary => {
       // A variant is built once, here, so the batch keeps what it's painted with for the root.
       (parent, variants) => keep(parent, View.children(variants)),
     ),
+    union: View.shorthand(new Combined(solidTag).prop("operation", "union")),
+    subtract: View.shorthand(new Combined(solidTag).prop("operation", "subtract")),
+    intersect: View.shorthand(new Combined(solidTag).prop("operation", "intersect")),
     detail: new Detail("space-detail"),
     mesh: View.shorthand(mesh),
     scene: View.shorthand(mesh),

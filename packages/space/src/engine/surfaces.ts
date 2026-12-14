@@ -1,10 +1,15 @@
 import * as Result from "effect/Result"
 import type { Material, Mesh, Surface } from "@corte/core/Space"
 import type { Thing, Reflections } from "../world.ts"
+import * as M from "./math.ts"
 import { mirrorCall } from "./mirror.ts"
 
 // A mesh's surfaces, each a run of its triangles made of a material of its own: what a thing's or
 // a part's material goes over, and how the GPU draws each run as a mesh of its own.
+
+/** Keep optical distance in the original surface's units when baking a placement into its mesh. */
+export const bakedThickness = (matrix: M.Affine, material: Material | undefined, prior: M.Affine | undefined) =>
+  (material?.thickness ?? 0) > 0 ? { thicknessTransform: prior ? M.compose(matrix, prior) : matrix } : {}
 
 interface Grid {
   readonly width: number
