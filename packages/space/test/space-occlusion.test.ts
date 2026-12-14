@@ -159,3 +159,32 @@ it.effect.skipIf(!spaceReady)("draws a frame alone as it draws it after other fr
     expect(Buffer.from(again).equals(Buffer.from(alone))).toBe(true)
   }).pipe(Effect.provide(services)),
 )
+
+it.effect.skipIf(!spaceReady)("keeps the last occlusion sample at the corner of an odd-sized picture", () =>
+  Effect.gen(function* () {
+    // Each pixel spans 0.1 units. Only the bottom right pixel sees the patch.
+    // Two walls just outside the picture hide light from it. All the other
+    // samples in its filter are empty, so losing that last sample leaves it fully lit.
+    const side = 65
+    const patch = box([3.2, -3.2, -0.05], [0.1, 0.1, 0.1], "#FFFFFF")
+    const walls = [box([3.5, -3.2, 0.5], [0.5, 2, 1], "#FFFFFF"), box([3.2, -3.5, 0.5], [2, 0.5, 1], "#FFFFFF")]
+    const drawer = yield* World[PrepareId]
+    const corner = (things: ReadonlyArray<Space.Thing>) =>
+      Effect.gen(function* () {
+        const rgba = new Uint8Array(side * side * 4)
+        yield* drawer.fill(
+          { width: side, height: side, rgba },
+          {
+            camera: { position: [0, 0, 5], target: [0, 0, 0], projection: { kind: "orthographic", height: 6.5 } },
+            light: { direction: [0, 0, 1], ambient: 1 },
+            occlusion: { radius: 1, strength: 1 },
+            things,
+          },
+        )
+        return rgba.at(-4) ?? 0
+      })
+    const plain = yield* corner([patch])
+    const shaded = yield* corner([patch, ...walls])
+    expect(shaded).toBeLessThan(plain - 10)
+  }).pipe(Effect.provide(services)),
+)
