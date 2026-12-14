@@ -102,7 +102,7 @@ const Grove = Space.compute("Grove", {
     scale: { size: 1, bounds: { low: [0.25], high: [0.35] } },
     tint: { size: 3 },
   },
-  wgsl: `
+  wgsl: Space.wgsl`
     let i = f32(input.index);
     output.position = vec3f(f32(input.index % 4u) - 1.5, 0.0, f32(input.index / 4u) - 1.0);
     output.rotation = vec3f(i * 7.0, i * 31.0 + params.time * 90.0, i * 5.0);
@@ -114,7 +114,7 @@ it.effect.skipIf(!spaceReady)("places computed copies as the same copies from ar
   Effect.gen(function* () {
     const fromArrays = yield* draw(() => world.children(ground, h.instances.placements(columns).children(...tree)))
     const fromRun = yield* draw(() => {
-      const grove = Grove.with({ time: 0 }, { count: 12 })
+      const grove = Grove.with({ time: 0, count: 12 })
       return world.children(ground, h.instances.placements(grove).children(...tree))
     })
     const { largest } = compare(fromRun.pixels, fromArrays.pixels)
@@ -125,7 +125,7 @@ it.effect.skipIf(!spaceReady)("places computed copies as the same copies from ar
 it.effect.skipIf(!spaceReady)("draws moving computed copies the same in sequence, out of order and again", () =>
   Effect.gen(function* () {
     const film = yield* prepare((age) => {
-      const grove = Grove.with({ time: age }, { count: 12 })
+      const grove = Grove.with({ time: age, count: 12 })
       return world.children(
         ground,
         h.instances.placements({ position: grove.position, rotation: grove.rotation }).children(...tree),
@@ -178,9 +178,8 @@ it.effect.skipIf(!spaceReady)("places copies within each copy of an outer batch,
 it.effect.skipIf(!spaceReady)("gives each copy's shader its own row of instance attributes", () =>
   Effect.gen(function* () {
     const Glow = Space.shader("CopyGlow", {
-      params: Schema.Struct({}),
       attributes: { glow: { step: "instance", size: 3 } },
-      surface: "surface.emission = attributes.glow;",
+      surface: Space.wgsl`surface.emission = attributes.glow;`,
     })
     const glow = new Float32Array([1, 0, 0, 0, 1, 0, 0, 0, 1])
     const flat = h.world
@@ -190,7 +189,7 @@ it.effect.skipIf(!spaceReady)("gives each copy's shader its own row of instance 
       flat.children(
         h.instances
           .placements({ position: new Float32Array([-1.5, 0, 0, 0, 0, 0, 1.5, 0, 0]) })
-          .children(h.box.scale(0.8).material({ color: "black", unlit: true }).material(Glow.with({}, { glow }))),
+          .children(h.box.scale(0.8).material({ color: "black", unlit: true }).material(Glow.with({ glow }))),
       ),
     )
     // 24 pixels a unit: the copies' middles at 28, 64 and 100 across.
@@ -215,9 +214,8 @@ it.effect.skipIf(!spaceReady)("places more copies than one buffer of rows holds,
     glow.set([0, 1, 0], 0)
     glow.set([1, 0, 0], (count - 1) * 3)
     const Glow = Space.shader("ManyGlow", {
-      params: Schema.Struct({}),
       attributes: { glow: { step: "instance", size: 3 } },
-      surface: "surface.emission = attributes.glow;",
+      surface: Space.wgsl`surface.emission = attributes.glow;`,
     })
     const flat = h.world
       .camera({ position: [0, 0, 5], projection: { kind: "orthographic", height: 4 } })
@@ -226,7 +224,7 @@ it.effect.skipIf(!spaceReady)("places more copies than one buffer of rows holds,
       flat.children(
         h.instances
           .placements({ position: positions, scale: scales })
-          .children(h.box.scale(0.8).material({ color: "black", unlit: true }).material(Glow.with({}, { glow }))),
+          .children(h.box.scale(0.8).material({ color: "black", unlit: true }).material(Glow.with({ glow }))),
       ),
     )
     expect(image.at(28, 48)).toEqual([0, 255, 0])
@@ -238,7 +236,7 @@ it.effect.skipIf(!spaceReady)("places more copies than one buffer of rows holds,
 it.effect.skipIf(!spaceReady)("draws nothing for no copies, between frames that have some", () =>
   Effect.gen(function* () {
     const film = yield* prepare((age) => {
-      const grove = Grove.with({ time: 0 }, { count: age === 0.5 ? 0 : 12 })
+      const grove = Grove.with({ time: 0, count: age === 0.5 ? 0 : 12 })
       return world.children(h.instances.placements({ position: grove.position }).children(...tree))
     })
     const { look } = yield* skiaOver(film.assets)
@@ -253,7 +251,7 @@ it.effect.skipIf(!spaceReady)("draws nothing for no copies, between frames that 
 it.effect("inspects copies placed from columns: how many, and where each column comes from", () =>
   Effect.gen(function* () {
     const film = yield* prepare((age) => {
-      const grove = Grove.with({ time: age }, { count: 12 })
+      const grove = Grove.with({ time: age, count: 12 })
       return world.children(
         h.instances
           .placements({ position: grove.position, rotation: grove.rotation, tint: columns.tint })
@@ -283,23 +281,20 @@ it.effect("inspects copies placed from columns: how many, and where each column 
 it.effect("refuses copies from columns that don't fit, naming the view and what to change", () =>
   Effect.gen(function* () {
     const Loose = Space.compute("LooseCopies", {
-      params: Schema.Struct({}),
       outputs: { position: { size: 3 }, scale: { size: 1 } },
-      wgsl: "output.position = vec3f(0.0); output.scale = 1.0;",
+      wgsl: Space.wgsl`output.position = vec3f(0.0); output.scale = 1.0;`,
     })
-    const grove = Grove.with({ time: 0 }, { count: 12 })
+    const grove = Grove.with({ time: 0, count: 12 })
     const box = h.box.material({ color: "white" })
     const wrong: ReadonlyArray<readonly [() => Space.Picture, string]> = [
       [
-        () => world.children(h.instances.placements({ position: Loose.with({}, { count: 2 }).position }).children(box)),
+        () => world.children(h.instances.placements({ position: Loose.with({ count: 2 }).position }).children(box)),
         "LooseCopies.position places the copies on the GPU: declare outputs.position.bounds",
       ],
       [
         () =>
           world.children(
-            h.instances
-              .placements({ position: grove.position, scale: Loose.with({}, { count: 12 }).scale })
-              .children(box),
+            h.instances.placements({ position: grove.position, scale: Loose.with({ count: 12 }).scale }).children(box),
           ),
         "LooseCopies.scale sizes the copies on the GPU: declare outputs.scale.bounds",
       ],
@@ -368,7 +363,7 @@ it.effect.skipIf(!spaceReady)("allows a target on the batch but refuses targets 
 
 it.effect.skipIf(!spaceReady)("refuses what needs each copy's place on the CPU, saying what to change", () =>
   Effect.gen(function* () {
-    const grove = () => Grove.with({ time: 0 }, { count: 12 }).position
+    const grove = () => Grove.with({ time: 0, count: 12 }).position
     const wrong: ReadonlyArray<readonly [() => Space.Picture, string]> = [
       [
         () =>
@@ -412,18 +407,17 @@ it.effect.skipIf(!spaceReady)("refuses what needs each copy's place on the CPU, 
 it.effect.skipIf(!spaceReady)("fails a frame whose computed copies have a negative scale, saying how many", () =>
   Effect.gen(function* () {
     const Flip = Space.compute("Flip", {
-      params: Schema.Struct({}),
       outputs: {
         position: { size: 3, bounds: { low: [-2, 0, 0], high: [2, 0, 0] } },
         scale: { size: 3, bounds: { low: [-1, -1, -1], high: [1, 1, 1] } },
       },
-      wgsl: `
+      wgsl: Space.wgsl`
         output.position = vec3f(f32(input.index) - 1.0, 0.0, 0.0);
         output.scale = vec3f(select(1.0, -1.0, input.index == 0u), 1.0, 1.0);`,
     })
     const failure = yield* Effect.flip(
       draw(() => {
-        const flip = Flip.with({}, { count: 3 })
+        const flip = Flip.with({ count: 3 })
         return world.children(h.instances.placements({ position: flip.position, scale: flip.scale }).children(h.box))
       }),
     )
@@ -432,7 +426,7 @@ it.effect.skipIf(!spaceReady)("fails a frame whose computed copies have a negati
 )
 
 it("refuses at the type level columns of the wrong size, and columns for named variants", () => {
-  const grove = Grove.with({ time: 0 }, { count: 12 })
+  const grove = Grove.with({ time: 0, count: 12 })
   const box = h.box
   // @ts-expect-error a position takes three numbers a copy, and a scale gives one
   h.instances.placements({ position: grove.scale }).children(box)
@@ -445,12 +439,11 @@ it("refuses at the type level columns of the wrong size, and columns for named v
   // @ts-expect-error a key that isn't a column of a copy, as a misspelled one, is refused
   h.instances.placements({ position: grove.position, rotaton: grove.rotation }).children(box)
   const Bend = Space.compute("BendCopies", {
-    params: Schema.Struct({}),
     outputs: { position: { size: 3, bounds: { low: [0, 0, 0], high: [0, 0, 0] } }, bend: { size: 1 } },
-    wgsl: "output.position = vec3f(0.0); output.bend = 0.0;",
+    wgsl: Space.wgsl`output.position = vec3f(0.0); output.bend = 0.0;`,
   })
   // @ts-expect-error a run with an output that isn't a column of a copy can't be given whole
-  h.instances.placements(Bend.with({}, { count: 2 })).children(box)
+  h.instances.placements(Bend.with({ count: 2 })).children(box)
   // A run whose outputs are named as a row's fields is given whole.
   h.instances.placements(grove).children(box)
   // A scale is one number a copy, or three.
@@ -461,19 +454,18 @@ it("refuses at the type level columns of the wrong size, and columns for named v
 
 // The same grid as a simulation's state, tipping over a quarter turn a second from where it starts.
 const Turning = Space.simulation("TurningCopies", {
-  params: Schema.Struct({}),
   state: { position: { size: 3, bounds: { low: [-1.5, 0, -1], high: [1.5, 0, 1] } }, rotation: { size: 3 } },
-  init: `
+  init: Space.wgsl`
     output.position = vec3f(f32(input.index % 4u) - 1.5, 0.0, f32(input.index / 4u) - 1.0);
     output.rotation = vec3f(0.0, 0.0, 0.0);`,
-  update: `output.rotation = state.rotation + vec3f(0.0, 0.0, 90.0 * input.seconds);`,
+  update: Space.wgsl`output.rotation = state.rotation + vec3f(0.0, 0.0, 90.0 * input.seconds);`,
 })
 const turning = Film.make({
   video: { width: 128, height: 96, fps: 24 },
   defaultFont: Inter,
   timeline: () =>
     Effect.gen(function* () {
-      const run = yield* Turning.simulate({}, { count: 12, rate: 48, length: "1 second" })
+      const run = yield* Turning.simulate({ count: 12, rate: 48, length: "1 second" })
       const Copies = Space.view({
         name: "Copies",
         reads: { time: Video.Time },
@@ -525,17 +517,16 @@ it.effect.skipIf(!spaceReady)("places copies from a simulation's state as the GP
 it.effect("names a simulation's state when a field that places copies has no bounds", () =>
   Effect.gen(function* () {
     const Loose = Space.simulation("LooseState", {
-      params: Schema.Struct({}),
       state: { position: { size: 3 } },
-      init: "output.position = vec3f(0.0);",
-      update: "output.position = state.position;",
+      init: Space.wgsl`output.position = vec3f(0.0);`,
+      update: Space.wgsl`output.position = state.position;`,
     })
     const film = Film.make({
       video: { width: 16, height: 16, fps: 24 },
       defaultFont: Inter,
       timeline: () =>
         Effect.gen(function* () {
-          const run = yield* Loose.simulate({}, { count: 2, rate: 24, length: "1 second" })
+          const run = yield* Loose.simulate({ count: 2, rate: 24, length: "1 second" })
           const Copies = Space.view({
             name: "Loose",
             reads: { time: Video.Time },
@@ -625,7 +616,7 @@ it.effect("counts each copy's level from the arrays the film holds, as rows coun
 it.effect("tells which levels copies the GPU places may draw, within the bounds their run declares", () =>
   Effect.gen(function* () {
     const film = yield* prepare(() => {
-      const grove = Grove.with({ time: 0 }, { count: 12 })
+      const grove = Grove.with({ time: 0, count: 12 })
       return world.children(h.instances.placements({ position: grove.position }).children(leveled()))
     })
     const { layout } = yield* Movie.inspect(film, Film.FrameIndex.make(0))
@@ -647,7 +638,7 @@ it.effect("tells which levels copies the GPU places may draw, within the bounds 
     ])
     // Bounds round the camera's eye: a copy may stand right by it, its picture as short as can be.
     const around = yield* prepare(() => {
-      const grove = Grove.with({ time: 0 }, { count: 12 })
+      const grove = Grove.with({ time: 0, count: 12 })
       return world.children(
         h.group.position([3, 4, 6]).children(h.instances.placements({ position: grove.position }).children(leveled())),
       )
@@ -658,7 +649,7 @@ it.effect("tells which levels copies the GPU places may draw, within the bounds 
     expect(near.views[0]?.possible[0]).toBe(0)
     // Scaled by the run, a copy may shrink to nothing: every level from the nearest on may draw.
     const scaled = yield* prepare(() => {
-      const grove = Grove.with({ time: 0 }, { count: 12 })
+      const grove = Grove.with({ time: 0, count: 12 })
       return world.children(
         h.instances.placements({ position: grove.position, scale: grove.scale }).children(leveled()),
       )
@@ -672,13 +663,10 @@ it.effect("tells which levels copies the GPU places may draw, within the bounds 
   }).pipe(Effect.provide(services)),
 )
 
+const feedInput = Space.input.pass("feed", "color")
 it.effect.skipIf(!spaceReady)("lets a pass choose each copy's level from its own camera, as rows do", () =>
   Effect.gen(function* () {
-    const show = Space.shader("Show", {
-      params: Schema.Struct({}),
-      inputs: { feed: "passColor" },
-      surface: "surface.color=sample_feed(input.screenUV).rgb;",
-    })
+    const show = Space.shader("Show", { surface: Space.wgsl`surface.color=${feedInput.sample}(input.screenUV).rgb;` })
     const fine = h.sphere.scale(0.8).material({ color: "#FF0000", unlit: true })
     const coarse = h.box.scale(0.8).material({ color: "#0000FF", unlit: true })
     const spots = [-1.2, 0, 1.2]
@@ -708,7 +696,7 @@ it.effect.skipIf(!spaceReady)("lets a pass choose each copy's level from its own
                 // In front of the middle copy: it shows the pass's picture where the copy is.
                 .position([0, 0, 2])
                 .material({ unlit: true })
-                .material(show.with({}, { feed: wide.color })),
+                .material(show.with({ feed: wide.color })),
             )
         },
       })

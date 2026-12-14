@@ -17,12 +17,14 @@ fn fs_focus(@builtin(position) position: vec4<f32>) -> @location(0) vec4<f32> {
   let covered = textureLoad(normal_map, pixel, 0).w > 0.5;
   let z = select(1e30, textureLoad(depth_map, pixel, 0).r, covered);
   let own = disc(z, covered);
-  let count = select(64, select(32, 16, radius < 3.0), radius < 10.0);
+  // The taps this exposure gathers of a spiral the shutter's exposures gather together.
+  let taps = exposure_share(select(64, select(32, 16, radius < 3.0), radius < 10.0), 8);
   let angle = noise(position.xy) * 6.2831853;
   var sum = own_color;
   var weight = 1.0;
-  for (var index = 0; index < count; index++) {
-    let k = sqrt((f32(index) + 0.5) / f32(count));
+  for (var tap = 0; tap < taps.x; tap++) {
+    let index = exposure_index(tap);
+    let k = sqrt((f32(index) + 0.5) / f32(taps.y));
     let around = f32(index) * 2.39996 + angle;
     let offset = vec2<f32>(cos(around), sin(around)) * k * radius;
     let at = clamp(pixel + vec2<i32>(round(offset)), vec2<i32>(0), vec2<i32>(frame.size) - vec2<i32>(1));

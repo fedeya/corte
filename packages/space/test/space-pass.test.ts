@@ -1,20 +1,17 @@
 import { expect, it } from "@effect/vitest"
-import { Effect, Schema } from "effect"
+import { Effect } from "effect"
 import { Film, Movie, Space, Video } from "corte-video"
 import { Inter, services, skiaOver } from "../../../tests/support.ts"
 import { spaceReady } from "../../../tests/space-support.ts"
 
 const camera: Space.Camera = { position: [0, 0, 5], projection: { kind: "orthographic", height: 4 } }
 const product = Space.layer("Product")
-const copy = Space.shader("Copy", {
-  params: Schema.Struct({}),
-  inputs: { feed: "passColor" },
-  surface: "surface.color=sample_feed(input.screenUV).rgb;",
-})
+const feedInput = Space.input.pass("feed", "color")
+const copy = Space.shader("Copy", { surface: Space.wgsl`surface.color=${feedInput.sample}(input.screenUV).rgb;` })
 const panel = Space.tags.plane.geometry({ width: 4, height: 4 }).material({ unlit: true })
 export const checkBindings = () => {
   const pass = Space.pass("Monitor")
-  const paint = copy.with({}, { feed: pass.color })
+  const paint = copy.with({ feed: pass.color })
   panel.material({ ...paint, layer: product })
   // @ts-expect-error A custom shader and a mirror would both own the surface program.
   panel.material(paint).reflections("mirror")
@@ -36,15 +33,17 @@ const prepare = (world: Space.Picture) => {
     }),
   )
 }
+const cInput = Space.input.pass("c", "color")
+const zInput = Space.input.pass("z", "depth")
+const nInput = Space.input.pass("n", "normal")
+const idInput = Space.input.pass("id", "mask")
 it.effect.skipIf(!spaceReady)("shares a single view for straight color, axial depth, normal and a visible layer", () =>
   Effect.gen(function* () {
     const shot = Space.pass("Shot")
     const read = Space.shader("Read", {
-      params: Schema.Struct({}),
-      inputs: { c: "passColor", z: "passDepth", n: "passNormal", id: "passMask" },
-      surface: `let uv = input.screenUV;
- let depth = sample_z(uv);
- surface.color=vec3f(sample_c(uv).r * sample_id(uv).r, select(0.0,1.0,abs(depth.r-5.0)<0.01), abs(sample_n(uv).z));`,
+      surface: Space.wgsl`let uv = input.screenUV;
+ let depth = ${zInput.sample}(uv);
+ surface.color=vec3f(${cInput.sample}(uv).r * ${idInput.sample}(uv).r, select(0.0,1.0,abs(depth.r-5.0)<0.01), abs(${nInput.sample}(uv).z));`,
     })
     for (const antialias of [false, true]) {
       const world = Space.tags.world
@@ -54,7 +53,7 @@ it.effect.skipIf(!spaceReady)("shares a single view for straight color, axial de
           Space.tags.plane.material({ layer: product, unlit: true, color: "red" }),
           panel
             .position([0, 0, 1])
-            .material(read.with({}, { c: shot.color, z: shot.depth, n: shot.normal, id: shot.mask(product) })),
+            .material(read.with({ c: shot.color, z: shot.depth, n: shot.normal, id: shot.mask(product) })),
         )
       const film = yield* prepare(world)
       const { scene, layout } = yield* Movie.inspect(film, Film.FrameIndex.make(0))
@@ -62,7 +61,7 @@ it.effect.skipIf(!spaceReady)("shares a single view for straight color, axial de
       expect(frame.at(48, 48)).toEqual([255, 255, 255])
       expect(frame.at(12, 48)).toEqual([0, 0, 0])
       expect(layout.flatMap((n) => n.passes ?? [])).toMatchObject([
-        { name: "Shot", outputs: ["color", "depth", "normal", "mask(Product)"], readers: ["things[1]"] },
+        { name: "Shot", outputs: ["depth", "color", "mask(Product)", "normal"], readers: ["things[1]"] },
       ])
     }
   }).pipe(Effect.provide(services)),
@@ -87,7 +86,7 @@ it.effect.skipIf(!spaceReady)("reflects a moving product and clips geometry on t
             .geometry({ width: 10, height: 10 })
             .placement(floor)
             .material({ unlit: true })
-            .material(copy.with({}, { feed: reflected.color })),
+            .material(copy.with({ feed: reflected.color })),
         )
       },
     })
@@ -126,9 +125,7 @@ it.effect.skipIf(!spaceReady)("follows a tilted mirror through animated parent t
             .material({ color: "red", unlit: true }),
           h
             .group(
-              h
-                .group(panel.rotation([-45, 0, 0]).material(copy.with({}, { feed: mirror.color })))
-                .rotation([-45, 0, 0]),
+              h.group(panel.rotation([-45, 0, 0]).material(copy.with({ feed: mirror.color }))).rotation([-45, 0, 0]),
             )
             .scale([-2, 2, 2])
             .position([0, height, 0]),
@@ -168,7 +165,7 @@ it.effect.skipIf(!spaceReady)("shares one view per plane across nested, interlea
     const tile = panel
       .geometry({ width: 1, height: 6 })
       .rotation([-90, 0, 0])
-      .material(copy.with({}, { feed: mirror.color }))
+      .material(copy.with({ feed: mirror.color }))
     const film = yield* prepare(
       Space.tags.world.camera({ ...camera, position: [0, 4, 4] }).children(
         Space.tags.instances.placements([{ position: [0, 0.1, 0] }]).children(
@@ -203,7 +200,7 @@ it.effect.skipIf(!spaceReady)("keeps tiles coplanar under an arbitrary common ro
     const mirror = Space.pass("Tiles", { mirror: "surface" })
     const tiles = Space.tags.instances
       .placements([{ position: [0, 0, 0] }, { position: [3, 1, 0] }, { position: [-2, 5, 0] }])
-      .children(panel.material(copy.with({}, { feed: mirror.color })))
+      .children(panel.material(copy.with({ feed: mirror.color })))
     const film = yield* prepare(
       Space.tags.world.camera(camera).children(Space.tags.group(tiles).rotation([31, 20, 14])),
     )
@@ -216,7 +213,7 @@ it.effect.skipIf(!spaceReady)("reports a surface mirror on a nonplanar reader in
   Effect.gen(function* () {
     const mirror = Space.pass("Round", { mirror: "surface" })
     const film = yield* prepare(
-      Space.tags.world.camera(camera).children(Space.tags.sphere.material(copy.with({}, { feed: mirror.color }))),
+      Space.tags.world.camera(camera).children(Space.tags.sphere.material(copy.with({ feed: mirror.color }))),
     )
     const { scene, layout } = yield* Movie.inspect(film, Film.FrameIndex.make(0))
     expect(layout.flatMap((n) => n.poseIssues ?? [])[0]?.message).toContain("h.plane")
@@ -230,8 +227,8 @@ const screens = (a: ReturnType<typeof Space.pass>, b: ReturnType<typeof Space.pa
     panel
       .position([0, 0, 2])
       .material({ layer: product })
-      .material(copy.with({}, { feed: a.color })),
-    panel.position([0, 0, 1]).material(copy.with({}, { feed: b.color })),
+      .material(copy.with({ feed: a.color })),
+    panel.position([0, 0, 1]).material(copy.with({ feed: b.color })),
     panel.material({ color: "lime" }),
   )
 it.effect.skipIf(!spaceReady)("orders a chain of monitors and excludes a layer to break feedback", () =>
@@ -247,8 +244,8 @@ it.effect.skipIf(!spaceReady)("orders a chain of monitors and excludes a layer t
 )
 it.effect.skipIf(!spaceReady)("plans only visible readers through nested batches and tinted variants", () =>
   Effect.gen(function* () {
-    const front = panel.position([0, 0, 2]).material(copy.with({}, { feed: Space.pass("Front").color }))
-    const rear = panel.position([0, 0, 1]).material(copy.with({}, { feed: Space.pass("Rear").color }))
+    const front = panel.position([0, 0, 2]).material(copy.with({ feed: Space.pass("Front").color }))
+    const rear = panel.position([0, 0, 1]).material(copy.with({ feed: Space.pass("Rear").color }))
     const film = yield* prepare(
       Space.tags.world
         .camera(camera)
@@ -306,8 +303,8 @@ it.effect.skipIf(!spaceReady)("filters posed parts before selecting inherited an
       .mesh(mesh)
       .position([0, 0, 1])
       .material({ unlit: true })
-      .material(copy.with({}, { feed: Space.pass("Rear").color }))
-    const display = base.materials({ Screen: copy.with({}, { feed: Space.pass("Front").color }) })
+      .material(copy.with({ feed: Space.pass("Rear").color }))
+    const display = base.materials({ Screen: copy.with({ feed: Space.pass("Front").color }) })
     for (const [model, expected] of [
       [display.nodes({ Stand: { visible: false } }), ["Rear"]],
       [display.nodes({ Case: { visible: false } }), ["Front"]],
@@ -343,7 +340,7 @@ it.effect.skipIf(!spaceReady)("uses an independent camera, clips behind it and d
       camera: { ...camera, position: [5, 0, 0] },
       clip: { point: [0, 0, 0], normal: [-1, 0, 0] },
     })
-    const monitor = panel.position([0, 0, 2]).material(copy.with({}, { feed: feed.color }))
+    const monitor = panel.position([0, 0, 2]).material(copy.with({ feed: feed.color }))
     for (const enabled of [false, true]) {
       const film = yield* prepare(
         Space.tags.world
@@ -362,18 +359,17 @@ it.effect.skipIf(!spaceReady)("uses an independent camera, clips behind it and d
   }).pipe(Effect.provide(services)),
 )
 
+const visibleInput = Space.input.pass("visible", "mask")
 export const checkCameraInputs = (h: Space.H, mesh: Space.Mesh) => {
   const side = Space.pass("Side", { camera: h.scene(mesh).camera("Lens") })
   const shade = Space.shader("Overlay", {
-    params: Schema.Struct({}),
-    inputs: { z: "passDepth", visible: "passMask" },
-    surface: "surface.color=sample_visible(input.screenUV).rgb;",
+    surface: Space.wgsl`surface.color = ${visibleInput.sample}(input.screenUV).rgb * ${zInput.sample}(input.screenUV).a;`,
   })
-  shade.with({}, { z: side.depth, visible: side.mask(product) })
+  shade.with({ z: side.depth, visible: side.mask(product) })
   // @ts-expect-error A layer mask cannot supply distances.
-  shade.with({}, { z: side.mask(product), visible: side.depth })
+  shade.with({ z: side.mask(product), visible: side.depth })
   // @ts-expect-error A pass color needs a pass binding.
-  copy.with({}, { feed: Video.texture({ width: 8, height: 8 }, Video.tags.rect) })
+  copy.with({ feed: Video.texture({ width: 8, height: 8 }, Video.tags.rect) })
   // @ts-expect-error A mirror reflects the main camera.
   Space.pass("Mixed", { camera, mirror: { placements: [] } })
   const ambiguous = { point: camera.position, normal: camera.position, placements: [] }
@@ -383,29 +379,28 @@ export const checkCameraInputs = (h: Space.H, mesh: Space.Mesh) => {
   Space.pass("MixedClip", { clip: ambiguous })
   const { pass, channel, layer } = side.depth
   // @ts-expect-error Relabeling depth as color does not produce a color output.
-  copy.with({}, { feed: { pass, channel, layer, role: side.color.role } })
+  copy.with({ feed: { pass, channel, layer, role: side.color.role } })
   // @ts-expect-error An arbitrary string is not a layer.
   side.mask("Product")
   // @ts-expect-error A post-lighting block declares whether it changes coverage.
-  Space.shader("Ink", { params: Schema.Struct({}), composite: { wgsl: "pixel *= 0.5;" } })
+  Space.shader("Ink", { composite: { wgsl: Space.wgsl`pixel *= 0.5;` } })
   // @ts-expect-error A cutout alone cannot read a camera pass.
-  Space.shader("Shadow", { params: Schema.Struct({}), inputs: { z: "passDepth" }, cutout: "discard;" })
+  Space.shader("Shadow", { cutout: Space.wgsl`if (${zInput.sample}(input.screenUV).a > 1.0) { discard; }` })
 }
 
+const distanceInput = Space.input.pass("distance", "depth")
 it.effect.skipIf(!spaceReady)("keeps full depth precision and identifies pixels without a solid hit", () =>
   Effect.gen(function* () {
     const shot = Space.pass("Distant", { camera: { ...camera, position: [0, 0, 70_000] } })
     const depth = Space.shader("Range", {
-      params: Schema.Struct({}),
-      inputs: { distance: "passDepth" },
-      surface: `
-  let d = sample_distance(input.screenUV);
+      surface: Space.wgsl`
+  let d = ${distanceInput.sample}(input.screenUV);
   surface.color = vec3f(select(0.0,1.0,d.r == 70000.0),d.a,1.0-d.a);`,
     })
     const film = yield* prepare(
       Space.tags.world
         .camera(camera)
-        .children(Space.tags.plane, panel.position([0, 0, 1]).material(depth.with({}, { distance: shot.depth }))),
+        .children(Space.tags.plane, panel.position([0, 0, 1]).material(depth.with({ distance: shot.depth }))),
     )
     const { look } = yield* skiaOver(film.assets)
     const frame = yield* look(yield* film.sceneAt(Film.FrameIndex.make(0)))
@@ -426,7 +421,7 @@ it.effect.skipIf(!spaceReady)("re-sorts transparent geometry for the second came
         .children(
           glass(1, "red"),
           glass(-1, "blue"),
-          panel.position([0, 0, 2]).material(copy.with({}, { feed: reverse.color })),
+          panel.position([0, 0, 2]).material(copy.with({ feed: reverse.color })),
         ),
     )
     const frame = yield* (yield* skiaOver(film.assets)).look(yield* film.sceneAt(Film.FrameIndex.make(0)))
@@ -436,35 +431,36 @@ it.effect.skipIf(!spaceReady)("re-sorts transparent geometry for the second came
   }).pipe(Effect.provide(services)),
 )
 
+const rgbInput = Space.input.pass("rgb", "color")
 it.effect.skipIf(!spaceReady)(
   "keeps depth and masks for color edits and omits blended coverage in a second camera",
   () =>
     Effect.gen(function* () {
       const shot = Space.pass("Product")
       const monitor = Space.shader("Monitor", {
-        params: Schema.Struct({}),
-        inputs: { z: "passDepth", id: "passMask", rgb: "passColor" },
         composite: {
           alpha: "preserve",
-          wgsl: `let uv = input.screenUV;
-          pixel = vec3f(sample_z(uv).a, sample_id(uv).r, sample_rgb(uv).b);`,
+          wgsl: Space.wgsl`let uv = input.screenUV;
+          pixel = vec3f(${zInput.sample}(uv).a, ${idInput.sample}(uv).r, ${rgbInput.sample}(uv).b);`,
         },
       })
       for (const antialias of [true, false]) {
         for (const alpha of ["preserve", "blend"] as const) {
           const blue = Space.shader("Blue", {
-            params: Schema.Struct({}),
-            composite: { alpha, wgsl: alpha === "blend" ? "pixel = vec4f(0,0,1,1);" : "pixel = vec3f(0,0,1);" },
+            composite: {
+              alpha,
+              wgsl: alpha === "blend" ? Space.wgsl`pixel = vec4f(0,0,1,1);` : Space.wgsl`pixel = vec3f(0,0,1);`,
+            },
           })
           const film = yield* prepare(
             Space.tags.world
               .camera(camera)
               .environment({ antialias })
               .children(
-                panel.material({ layer: product }).material(blue.with({})),
+                panel.material({ layer: product }).material(blue.with()),
                 panel
                   .position([0, 0, 1])
-                  .material(monitor.with({}, { z: shot.depth, id: shot.mask(product), rgb: shot.color })),
+                  .material(monitor.with({ z: shot.depth, id: shot.mask(product), rgb: shot.color })),
               ),
           )
           const { scene } = yield* Movie.inspect(film, Film.FrameIndex.make(0))
@@ -477,13 +473,10 @@ it.effect.skipIf(!spaceReady)(
 
 it.effect.skipIf(!spaceReady)("edits the full reflection on glass while preserving the view through it", () =>
   Effect.gen(function* () {
-    const render = (transmission: number, wgsl?: string, opacity = 1) =>
+    const render = (transmission: number, wgsl?: Space.Code<never>, opacity = 1) =>
       Effect.gen(function* () {
         const glass = Space.tags.plane.material({ color: "white", transmission, roughness: 0, opacity, coat: {} })
-        const edit =
-          wgsl === undefined
-            ? undefined
-            : Space.shader("Glass", { params: Schema.Struct({}), composite: { alpha: "preserve", wgsl } })
+        const edit = wgsl === undefined ? undefined : Space.shader("Glass", { composite: { alpha: "preserve", wgsl } })
         const film = yield* prepare(
           Space.tags.world
             .camera(camera)
@@ -506,16 +499,16 @@ it.effect.skipIf(!spaceReady)("edits the full reflection on glass while preservi
       expect(through).toBeGreaterThan(0)
       expect(through).toBeLessThan(255)
       expect(reflection).toBeGreaterThan(0)
-      expect(yield* render(strength, "pixel *= 1.0;")).toEqual(original)
-      expect(yield* render(strength, "pixel = vec3f(0.0);")).toEqual([through, 0, 0])
-      expect(yield* render(strength, "pixel = pixel.rbg;")).toEqual([through, reflection, 0])
+      expect(yield* render(strength, Space.wgsl`pixel *= 1.0;`)).toEqual(original)
+      expect(yield* render(strength, Space.wgsl`pixel = vec3f(0.0);`)).toEqual([through, 0, 0])
+      expect(yield* render(strength, Space.wgsl`pixel = pixel.rbg;`)).toEqual([through, reflection, 0])
     }
   }).pipe(Effect.provide(services)),
 )
 
 it.effect.skipIf(!spaceReady)("reports inherited mirrors that would replace a custom surface shader", () =>
   Effect.gen(function* () {
-    const screen = panel.material(copy.with({}, { feed: Space.pass("Monitor").color }))
+    const screen = panel.material(copy.with({ feed: Space.pass("Monitor").color }))
     const film = yield* prepare(
       Space.tags.world.camera(camera).children(Space.tags.group.reflections("mirror").children(screen)),
     )

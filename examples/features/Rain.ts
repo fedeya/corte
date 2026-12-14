@@ -34,13 +34,13 @@ const Rain = Space.simulation("Rain", {
     // How many times a drop has started again at the top.
     restarts: { size: 1 },
   },
-  init: `
+  init: Space.wgsl`
     let s = u32(params.seed);
     let street = vec3f(${f(street.x)}, ${f(street.top)}, ${f(street.z)});
     let at = vec3f(random(input.index, s), random(input.index, s + 1u), random(input.index, s + 2u));
     output.position = vec3f((at.x * 2.0 - 1.0) * street.x, at.y * street.y, (at.z * 2.0 - 1.0) * street.z);
     output.velocity = vec3f(0.0, -6.0 - 2.0 * random(input.index, s + 3u), 0.0);`,
-  update: `
+  update: Space.wgsl`
     let street = vec3f(${f(street.x)}, ${f(street.top)}, ${f(street.z)});
     var v = state.velocity + vec3f(params.wind, -9.8, 0.0) * input.seconds;
     var p = state.position + v * input.seconds;
@@ -64,7 +64,7 @@ const Rain = Space.simulation("Rain", {
     output.position = clamp(p, vec3f(-street.x, 0.0, -street.z), street);
     output.velocity = v;`,
   // A drop that started again at the top is drawn where it is, not on a line from where it splashed.
-  between: `
+  between: Space.wgsl`
     let restarted = after.restarts != before.restarts;
     output.position = select(mix(before.position, after.position, input.toward), after.position, restarted);
     output.velocity = after.velocity;
@@ -81,7 +81,7 @@ const Glint = Space.compute("Glint", {
   }),
   attributes: { position: { size: 3 } },
   outputs: { color: { size: 3, bounds: { low: [0, 0, 0], high: [4, 4, 4] } } },
-  wgsl: `
+  wgsl: Space.wgsl`
     let away = attributes.position - params.lamp;
     let inside = smoothstep(0.93, 0.97, dot(normalize(away), normalize(params.aim)));
     let near = 1.0 / (1.0 + 0.12 * dot(away, away));
@@ -101,7 +101,7 @@ const Street = (rain: Space.Simulation<{ position: 3; velocity: 3; restarts: 1 }
         lamp.target[1] - lamp.position[1],
         lamp.target[2] - lamp.position[2],
       ] as const
-      const { color } = Glint.with({ lamp: lamp.position, aim }, { position: drops.position })
+      const { color } = Glint.with({ lamp: lamp.position, aim, position: drops.position })
       const [ux, uy, uz] = umbrellaAt(now)
       const drift = -1.5 + 3 * Animation.progress(now, {}, { easing: Easing.easeInOut })
       return h.world
@@ -146,7 +146,10 @@ export default Film.entry(
     video: { width: 1280, height: 720, fps: 30 },
     timeline: () =>
       Effect.gen(function* () {
-        const rain = yield* Rain.simulate((now) => ({ seed: 11, wind: 0.4, umbrella: umbrellaAt(now) }), {
+        const rain = yield* Rain.simulate({
+          seed: 11,
+          wind: 0.4,
+          umbrella: umbrellaAt,
           count: 80_000,
           rate: 120,
           length: "7 seconds",

@@ -1,5 +1,5 @@
 //! One set of pipelines per film program. Only parameter values and pictures vary per draw.
-use super::{link, scene, shadow, storage};
+use super::{data, link, scene, shadow};
 use crate::{
     failure,
     gpu::{Gpu, entry, gpu, storage_entry},
@@ -15,11 +15,16 @@ use wgpu::naga;
 #[derive(Deserialize)]
 struct Definition {
     name: String,
-    params: Vec<(String, usize)>,
-    inputs: Vec<String>,
+    /// Each parameter's name and the WGSL type it's read as.
+    params: Vec<(String, String)>,
+    /// What it reads by position, in order.
+    #[serde(default)]
+    inputs: Vec<data::Input>,
+    /// What it reads of a camera, by name and role, in order: a mask's value, or a pass's picture.
+    #[serde(default)]
+    camera: Vec<(String, String)>,
     #[serde(default)]
     attributes: Vec<Attribute>,
-    roles: std::collections::HashMap<String, String>,
     vertex: Option<String>,
     cutout: Option<String>,
     surface: Option<String>,
@@ -73,6 +78,9 @@ enum Step {
 
 // Bindings 0..14 hold the albedo, parameters and up to six sampled pictures.
 const FIRST_COLUMN: u32 = 15;
+/// Where a material's or an effect's fragments count their reads past a list's end: past every
+/// picture an effect can sample.
+const STATUS: u32 = 40;
 
 /// Elements a workgroup of a compute program runs.
 pub(super) const WORKGROUP: u32 = 64;
@@ -120,7 +128,10 @@ pub(crate) struct Program {
     pub(super) layout: wgpu::BindGroupLayout,
     pub(super) name: String,
     floats: usize,
-    pictures: usize,
+    /// The pictures its camera reads sample, which every call gives.
+    camera: usize,
+    /// What it reads by position: the 2D grids of four floats bind a picture each, after the camera's.
+    pub(super) data: Vec<data::Input>,
     pub(super) attributes: usize,
     /// The floats an element of each attribute and of each output takes, for a compute program.
     pub(super) sizes: Vec<usize>,
@@ -130,6 +141,33 @@ pub(crate) struct Program {
 pub(super) struct Bound {
     pub(super) program: Arc<Program>,
     pub(super) bindings: wgpu::BindGroup,
+    /// Its values, and the numbers of its inputs copied into them from the exposure's columns:
+    /// from a column, to where they start, in bytes, how many bytes.
+    values: wgpu::Buffer,
+    copies: Vec<(wgpu::Buffer, u64, u64)>,
+    /// What its fragments counted of reads past each list's end, with the names of its inputs.
+    pub(super) status: Option<(wgpu::Buffer, Vec<Option<String>>)>,
+}
+
+impl Bound {
+    /// Copies its inputs' numbers into its values, after the computes that write them.
+    pub(super) fn fill(&self, encoder: &mut wgpu::CommandEncoder) {
+        for (column, at, bytes) in &self.copies {
+            encoder.copy_buffer_to_buffer(column, 0, &self.values, *at, *bytes);
+        }
+    }
+}
+
+/// A call's values with its inputs packed after them: a buffer the call's numbers are copied into.
+pub(super) fn values(gpu: &Gpu, label: &str, own: &[f32], packed: &data::Packed, columns: &crate::attributes::Columns) -> Result<(wgpu::Buffer, Vec<(wgpu::Buffer, u64, u64)>)> {
+    use wgpu::util::DeviceExt;
+    let mut contents: Vec<f32> = Vec::with_capacity(packed.floats as usize);
+    contents.extend_from_slice(own);
+    contents.extend_from_slice(&packed.headers);
+    contents.resize((packed.floats as usize).max(4), 0.0);
+    let buffer = gpu.device.create_buffer_init(&wgpu::util::BufferInitDescriptor { label: Some(label), contents: bytemuck::cast_slice(&contents), usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST });
+    let copies = packed.copies.iter().map(|&(column, at, floats)| Ok((columns.buffer(column)?, at * 4, floats * 4))).collect::<Result<_>>()?;
+    Ok((buffer, copies))
 }
 
 const VERTEX: &str = "let changed = filmVertex(FilmVertex(p.xyz, n, t, out.uv, instance.tint), filmParams()/*@vertex-attributes*/);
@@ -175,7 +213,7 @@ fn foreign_call(module: &naga::Module, block: &naga::Block) -> Option<(String, n
     block.span_iter().find_map(|(statement, span)| match statement {
         Statement::Call { function, .. } => {
             let name = module.functions[*function].name.as_deref().unwrap_or_default();
-            let given = name.starts_with(link::PREFIX) || name.starts_with("sample_") || matches!(name, "colorAt" | "depthAt" | "normalAt");
+            let given = name.starts_with(link::PREFIX) || data::PREFIXES.iter().any(|prefix| name.starts_with(prefix)) || matches!(name, "colorAt" | "depthAt" | "normalAt");
             (!given).then(|| (name.to_owned(), *span))
         }
         Statement::Block(nested) => foreign_call(module, nested),
@@ -214,7 +252,7 @@ impl Definition {
         if self.attributes.len() > 4 || self.post.is_some() {
             return Err(failure("Declare up to four attributes on a material shader"));
         }
-        let offset = self.params.len();
+        let offset = super::params::slots(&self.params);
         let mut declarations = String::new();
         let mut fields = String::new();
         let mut members = String::new();
@@ -268,7 +306,14 @@ fn filmAttributes(vertex: Vertex, instance: Instance) -> FilmAttributes {{
             1 => Ok("f32"), 2 => Ok("vec2f"), 3 => Ok("vec3f"), 4 => Ok("vec4f"),
             _ => Err(failure(format!("{}: invalid width for {name}", self.name))),
         };
-        let header = self.params.len();
+        let params = super::params::block(&self.params, |k| format!("filmValues[{k}]")).map_err(|problem| failure(format!("{}: {problem}", self.name)))?;
+        let header = params.slots;
+        if let Some(problem) = link::check(&self.declarations, &self.uses) {
+            return Err(failure(format!("{}: {problem}", self.name)));
+        }
+        let declarations = link::reached(&self.declarations, &self.uses, &[stage.wgsl.as_str()]);
+        let scope = link::program_scope(&self.declarations, &self.uses);
+        let own = |code: &str| if declarations.is_empty() { code.to_owned() } else { link::rename(code, &scope) };
         let mut source = String::from("@group(0) @binding(0) var<storage, read> filmValues: array<vec4f>;\n");
         for i in 0..self.attributes.len() {
             writeln!(source, "@group(0) @binding({}) var<storage, read> filmIn{i}: array<f32>;", 1 + i).unwrap();
@@ -276,17 +321,19 @@ fn filmAttributes(vertex: Vertex, instance: Instance) -> FilmAttributes {{
         for j in 0..stage.outputs.len() {
             writeln!(source, "@group(0) @binding({}) var<storage, read_write> filmOut{j}: array<f32>;", 1 + self.attributes.len() + j).unwrap();
         }
-        writeln!(source, "@group(0) @binding({}) var<storage, read_write> filmStatus: array<atomic<u32>>;", 1 + self.attributes.len() + stage.outputs.len()).unwrap();
-        source.push_str("struct FilmParams {\n");
-        let mut init = String::from("fn filmParams() -> FilmParams {\n  var p: FilmParams;\n");
-        if self.params.is_empty() {
-            source.push_str("  unused: f32,\n");
-        }
-        for (i, (key, size)) in self.params.iter().enumerate() {
-            let swizzle = ["x", "xy", "xyz", "xyzw"].get(size.wrapping_sub(1)).ok_or_else(|| failure(format!("{}: invalid width for {key}", self.name)))?;
-            writeln!(source, "  {key}: {},", ty(*size, key)?).unwrap();
-            writeln!(init, "  p.{key} = filmValues[{i}].{swizzle};").unwrap();
-        }
+        let status = 1 + self.attributes.len() + stage.outputs.len();
+        writeln!(source, "@group(0) @binding({status}) var<storage, read_write> filmStatus: array<atomic<u32>>;").unwrap();
+        // Each picture a grid reads, a texture and its sampler after the counts.
+        let pictures: Vec<(String, String)> = self.inputs.iter().filter(|input| input.pictured()).enumerate().map(|(i, _)| {
+            writeln!(source, "@group(0) @binding({}) var filmMap{i}: texture_2d<f32>;\n@group(0) @binding({}) var filmSampler{i}: sampler;", status + 1 + 2 * i, status + 2 + 2 * i).unwrap();
+            (format!("filmMap{i}"), format!("filmSampler{i}"))
+        }).collect();
+        let base = format!("{}u", header + 1 + 2 * stage.outputs.len());
+        // A read past a list's end counts after the outputs' two counts each.
+        let miss = |k: usize| format!("atomicAdd(&filmStatus[{}u], 1u);", 2 * stage.outputs.len() + k);
+        source.push_str(&data::source(&self.inputs, &data::Reach { values: "filmValues", base: &base, pictures: &pictures, level: true, miss: Some(&miss) }));
+        write!(source, "struct FilmParams {{\n{}", params.fields).unwrap();
+        let init = format!("fn filmParams() -> FilmParams {{\n  var p: FilmParams;\n{}", params.load);
         write!(source, "}}\n{init}  return p;\n}}\nstruct FilmElement {{ index: u32, count: u32 }}\nstruct FilmAttributes {{\n").unwrap();
         if self.attributes.is_empty() {
             source.push_str("  unused: f32,\n");
@@ -312,8 +359,14 @@ fn filmAttributes(vertex: Vertex, instance: Instance) -> FilmAttributes {{
         }
         source.push_str("}\n");
         source.push_str(include_str!("compute/random.wgsl"));
+        let mut spans: Vec<(String, usize, usize)> = Vec::new();
+        for &i in &declarations {
+            let declaration = &self.declarations[i];
+            spans.push((declaration.name.clone(), source.lines().count() + 1, declaration.wgsl.lines().count().max(1)));
+            writeln!(source, "{}", link::linked_source(&self.declarations, i)).unwrap();
+        }
         let first = source.lines().count() + 3;
-        write!(source, "fn filmCompute(input: FilmElement, params: FilmParams, attributes: FilmAttributes) -> FilmOutputs {{\n  var output: FilmOutputs;\n{}\n  return output;\n}}\n", stage.wgsl).unwrap();
+        write!(source, "fn filmCompute(input: FilmElement, params: FilmParams, attributes: FilmAttributes) -> FilmOutputs {{\n  var output: FilmOutputs;\n{}\n  return output;\n}}\n", own(&stage.wgsl)).unwrap();
         write!(source, "fn filmNotFinite(value: f32) -> bool {{ return (bitcast<u32>(value) & 0x7f800000u) == 0x7f800000u; }}
 @compute @workgroup_size({WORKGROUP})
 fn filmMain(@builtin(global_invocation_id) id: vec3u) {{
@@ -328,8 +381,12 @@ fn filmMain(@builtin(global_invocation_id) id: vec3u) {{
         let lines = stage.wgsl.lines().count();
         let diagnostic = |at: Option<naga::SourceLocation>, reason: String| {
             let line = at.map_or(0, |l| l.line_number as usize);
-            let location = if (first..first + lines.max(1)).contains(&line) { format!("compute line {}", line + 1 - first) } else { "bindings".to_owned() };
-            failure(format!("{} {location}: {reason}", self.name))
+            let location = if (first..first + lines.max(1)).contains(&line) {
+                format!("compute line {}", line + 1 - first)
+            } else {
+                spans.iter().find(|(_, at, n)| (*at..at + n).contains(&line)).map_or_else(|| "bindings".to_owned(), |(name, at, _)| format!("{name} line {}", line + 1 - at))
+            };
+            failure(format!("{} {location}: {}", self.name, link::unrenamed(&reason)))
         };
         let module = naga::front::wgsl::parse_str(&source).map_err(|e| diagnostic(e.location(&source), e.emit_to_string(&source)))?;
         naga::valid::Validator::new(naga::valid::ValidationFlags::all(), naga::valid::Capabilities::default())
@@ -338,10 +395,22 @@ fn filmMain(@builtin(global_invocation_id) id: vec3u) {{
         Ok(source)
     }
 
+    /// Whether a vertex block needs a module of its own: its blocks sample pictures, a grid's, which
+    /// a vertex reads at its finest level, or a camera's, which no vertex reads, or read lists,
+    /// whose reads past the end only fragments count.
+    fn samples(&self) -> bool {
+        self.inputs.iter().any(data::Input::pictured) || self.camera.iter().any(|(_, role)| role != "mask") || self.lists()
+    }
+
+    /// Whether it reads lists or grids by index, which count reads past their ends.
+    fn lists(&self) -> bool {
+        self.inputs.iter().any(data::Input::counted)
+    }
+
     fn sources(&self, shadow_pass: bool) -> Result<Sources> {
         // A vertex has no screen-space derivatives. Only split the module when
         // sample_NAME needs different implementations in the two stages.
-        let vertices = self.vertex.is_some() && !self.inputs.is_empty();
+        let vertices = self.vertex.is_some() && self.samples();
         let fragments = self.cutout.is_some() || (!shadow_pass && (self.surface.is_some() || self.composite.is_some()));
         if vertices && fragments {
             Ok(Sources { vertex: Some(self.source(shadow_pass, true)?), shared: self.source(shadow_pass, false)? })
@@ -355,7 +424,7 @@ fn filmMain(@builtin(global_invocation_id) id: vec3u) {{
     }
 
     fn compile_source(&self, shadow_pass: bool, vertex_sampling: bool) -> Result<(String, Reads)> {
-        let vertex = self.vertex.as_ref().filter(|_| vertex_sampling || self.inputs.is_empty());
+        let vertex = self.vertex.as_ref().filter(|_| vertex_sampling || !self.samples());
         let cutout = self.cutout.as_ref().filter(|_| !vertex_sampling);
         let surface = self.surface.as_ref().filter(|_| !vertex_sampling && !shadow_pass);
         let composite = self.composite.as_ref().filter(|_| !vertex_sampling && !shadow_pass);
@@ -387,27 +456,12 @@ fn filmMain(@builtin(global_invocation_id) id: vec3u) {{
             };
             source = source.replace("// @film-composite", &format!("{COMPOSITE}\n  {apply}"));
         }
-        source.push_str("\n@group(1) @binding(2) var<storage, read> filmValues: array<vec4f>;\nstruct FilmParams {\n");
-        let mut init = String::from("fn filmParams() -> FilmParams {\n  var p: FilmParams;\n");
-        if self.params.is_empty() {
-            source.push_str("  unused: f32,\n");
-        }
-        for (i, (key, size)) in self.params.iter().enumerate() {
-            let (ty, swizzle) = match size {
-                1 => ("f32", "x"),
-                2 => ("vec2f", "xy"),
-                3 => ("vec3f", "xyz"),
-                4 => ("vec4f", "xyzw"),
-                _ => return Err(failure(format!("{}: invalid width for {key}", self.name))),
-            };
-            writeln!(source, "  {key}: {ty},").unwrap();
-            writeln!(init, "  p.{key} = filmValues[{i}].{swizzle};").unwrap();
-        }
-        write!(source, "}}\n{init}  return p;\n}}\n").unwrap();
+        let params = super::params::block(&self.params, |k| format!("filmValues[{k}]")).map_err(|problem| failure(format!("{}: {problem}", self.name)))?;
+        write!(source, "\n@group(1) @binding(2) var<storage, read> filmValues: array<vec4f>;\nstruct FilmParams {{\n{}}}\nfn filmParams() -> FilmParams {{\n  var p: FilmParams;\n{}  return p;\n}}\n", params.fields, params.load).unwrap();
         let mut texture = 0;
-        let mut mask = self.params.len();
-        for key in &self.inputs {
-            if self.roles.get(key).is_some_and(|r| r == "mask") {
+        let mut mask = params.slots;
+        for (key, role) in &self.camera {
+            if role == "mask" {
                 writeln!(source, "fn sample_{key}(uv: vec2f) -> f32 {{ return filmMask(uv, filmValues[{mask}].x); }}").unwrap();
                 mask += 1;
                 continue;
@@ -415,14 +469,12 @@ fn filmMain(@builtin(global_invocation_id) id: vec3u) {{
             let i = texture;
             texture += 1;
             // The shadow pass must be independent of every view that uses its shadows.
-            if (shadow_pass || vertex_sampling) && self.roles.get(key).is_some_and(|role| role.starts_with("pass")) {
+            if shadow_pass || vertex_sampling {
                 continue;
             }
-            let sample = if self.roles.get(key).is_some_and(|role| role == "passDepth") {
+            let sample = if role == "passDepth" {
                 // Preserve the full f32 camera distance. The second channel records coverage.
                 format!("vec4f(textureSampleLevel(filmMap{i}, filmSampler{i}, uv, 0.0).rg, 0.0, 0.0).xzwy")
-            } else if vertex_sampling {
-                format!("textureSampleLevel(filmMap{i}, filmSampler{i}, uv, 0.0)")
             } else {
                 format!("textureSample(filmMap{i}, filmSampler{i}, uv)")
             };
@@ -436,6 +488,19 @@ fn sample_{key}(uv: vec2f) -> vec4f {{ return {sample}; }}",
             )
             .unwrap();
         }
+        let pictures: Vec<(String, String)> = self.inputs.iter().filter(|input| input.pictured()).enumerate().map(|(j, _)| {
+            let i = texture + j;
+            writeln!(source, "@group(1) @binding({}) var filmMap{i}: texture_2d<f32>;\n@group(1) @binding({}) var filmSampler{i}: sampler;", 3 + i * 2, 4 + i * 2).unwrap();
+            (format!("filmMap{i}"), format!("filmSampler{i}"))
+        }).collect();
+        let base = format!("{}u", mask + usize::from(!self.attributes.is_empty()));
+        // Fragments count a read past a list's end; a vertex, which can't write, reads zeros.
+        let counts = self.lists() && !vertex_sampling;
+        if counts {
+            writeln!(source, "@group(1) @binding({STATUS}) var<storage, read_write> filmStatus: array<atomic<u32>>;").unwrap();
+        }
+        let miss = |k: usize| format!("atomicAdd(&filmStatus[{k}u], 1u);");
+        source.push_str(&data::source(&self.inputs, &data::Reach { values: "filmValues", base: &base, pictures: &pictures, level: vertex_sampling, miss: counts.then_some(&miss as &dyn Fn(usize) -> String) }));
         self.columns(&mut source, shadow_pass)?;
         // Store original offsets separately. Compiler messages should name the author's lines.
         // Each entry spans from its first line to its last, the closing lines of a block included.
@@ -580,9 +645,14 @@ impl Stage {
             return self.hold(program);
         }
         // The main image, normals, and depth use three slots.
-        let maps: Vec<_> = def.inputs.iter().map(|key| def.roles.get(key).map(String::as_str)).filter(|role| *role != Some("mask")).collect();
+        if let Some(problem) = data::issue(&def.inputs) {
+            return Err(failure(format!("{}: {problem}", def.name)));
+        }
+        // A camera read's role, or none for a grid's picture, a texture slot each.
+        let camera: Vec<&str> = def.camera.iter().map(|(_, role)| role.as_str()).filter(|role| *role != "mask").collect();
+        let maps: Vec<Option<&str>> = camera.iter().map(|role| Some(*role)).chain(def.inputs.iter().filter(|input| input.pictured()).map(|_| None)).collect();
         let pictures = maps.len();
-        let masks = def.inputs.len() - pictures;
+        let masks = def.camera.len() - camera.len();
         let available = if def.post.is_some() {
             device.limits().max_sampled_textures_per_shader_stage.saturating_sub(3).min(13) as usize
         } else {
@@ -602,6 +672,9 @@ impl Stage {
         };
         let both = wgpu::ShaderStages::VERTEX_FRAGMENT;
         let mut entries = vec![storage_entry(2, both)];
+        if def.lists() {
+            entries.push(entry(STATUS, wgpu::ShaderStages::FRAGMENT, wgpu::BindingType::Buffer { ty: wgpu::BufferBindingType::Storage { read_only: false }, has_dynamic_offset: false, min_binding_size: None }));
+        }
         for i in 0..def.attributes.len() {
             entries.push(storage_entry(FIRST_COLUMN + i as u32, wgpu::ShaderStages::VERTEX));
         }
@@ -651,7 +724,7 @@ impl Stage {
             }
             ShaderSources::Post(source, reads) => Pipeline::Post(super::post::Kit::new(device, &gpu.layouts).film(&def.name, &source, &layout), reads),
         };
-        let program = Program { pipeline, layout, name: def.name.clone(), floats: (def.params.len() + masks + usize::from(!def.attributes.is_empty())) * 4, pictures, attributes: def.attributes.len(), sizes: Vec::new(), outputs: Vec::new() };
+        let program = Program { pipeline, layout, name: def.name.clone(), floats: (super::params::slots(&def.params) + masks + usize::from(!def.attributes.is_empty())) * 4, camera: camera.len(), data: def.inputs.clone(), attributes: def.attributes.len(), sizes: Vec::new(), outputs: Vec::new() };
         if let Some(error) = pollster::block_on(scope.pop()) {
             return Err(failure(format!("{}: {error}", def.name)));
         }
@@ -678,8 +751,11 @@ impl Stage {
     fn add_compute(&self, gpu: &Gpu, def: Definition) -> Result<u32> {
         let device = &gpu.device;
         let stage = def.compute.as_ref().ok_or_else(|| failure("not a compute program"))?;
-        if def.vertex.is_some() || def.surface.is_some() || def.composite.is_some() || def.cutout.is_some() || def.post.is_some() || !def.inputs.is_empty() {
-            return Err(failure(format!("{}: a compute program has one block and no textures", def.name)));
+        if def.vertex.is_some() || def.surface.is_some() || def.composite.is_some() || def.cutout.is_some() || def.post.is_some() || !def.camera.is_empty() {
+            return Err(failure(format!("{}: a compute program has one block and runs before any camera draws", def.name)));
+        }
+        if let Some(problem) = data::issue(&def.inputs) {
+            return Err(failure(format!("{}: {problem}", def.name)));
         }
         let buffers = 2 + def.attributes.len() + stage.outputs.len();
         let most = device.limits().max_storage_buffers_per_shader_stage as usize;
@@ -688,7 +764,12 @@ impl Stage {
         }
         let source = def.compute_source()?;
         let writes = |binding: usize, read_only: bool| entry(binding as u32, wgpu::ShaderStages::COMPUTE, wgpu::BindingType::Buffer { ty: wgpu::BufferBindingType::Storage { read_only }, has_dynamic_offset: false, min_binding_size: None });
-        let entries: Vec<_> = (0..buffers).map(|binding| writes(binding, binding <= def.attributes.len())).collect();
+        let mut entries: Vec<_> = (0..buffers).map(|binding| writes(binding, binding <= def.attributes.len())).collect();
+        for i in 0..def.inputs.iter().filter(|input| input.pictured()).count() {
+            let at = (buffers + 2 * i) as u32;
+            entries.push(entry(at, wgpu::ShaderStages::COMPUTE, wgpu::BindingType::Texture { sample_type: wgpu::TextureSampleType::Float { filterable: true }, view_dimension: wgpu::TextureViewDimension::D2, multisampled: false }));
+            entries.push(entry(at + 1, wgpu::ShaderStages::COMPUTE, wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering)));
+        }
         let scope = device.push_error_scope(wgpu::ErrorFilter::Validation);
         let layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor { label: Some(&def.name), entries: &entries });
         let module = device.create_shader_module(wgpu::ShaderModuleDescriptor { label: Some(&def.name), source: wgpu::ShaderSource::Wgsl(source.into()) });
@@ -708,8 +789,9 @@ impl Stage {
             pipeline: Pipeline::Compute(pipeline),
             layout,
             name: def.name.clone(),
-            floats: def.params.len() * 4,
-            pictures: 0,
+            floats: super::params::slots(&def.params) * 4,
+            camera: 0,
+            data: def.inputs.clone(),
             attributes: def.attributes.len(),
             sizes: def.attributes.iter().map(|attribute| attribute.size).collect(),
             outputs: stage.outputs.iter().map(|output| (output.name.clone(), output.size)).collect(),
@@ -719,8 +801,14 @@ impl Stage {
     /// A simulation: its pipelines, made once a process for its source, whichever stage adds it.
     fn add_simulation(&self, gpu: &Gpu, def: Definition) -> Result<u32> {
         let stage = def.simulation.as_ref().ok_or_else(|| failure("not a simulation"))?;
-        if def.vertex.is_some() || def.surface.is_some() || def.composite.is_some() || def.cutout.is_some() || def.post.is_some() || def.compute.is_some() || !def.inputs.is_empty() {
-            return Err(failure(format!("{}: a simulation has its blocks and no textures", def.name)));
+        if def.vertex.is_some() || def.surface.is_some() || def.composite.is_some() || def.cutout.is_some() || def.post.is_some() || def.compute.is_some() || !def.camera.is_empty() {
+            return Err(failure(format!("{}: a simulation has its blocks and runs before any camera draws", def.name)));
+        }
+        if let Some(problem) = data::issue(&def.inputs) {
+            return Err(failure(format!("{}: {problem}", def.name)));
+        }
+        if def.inputs.iter().any(data::Input::pictured) {
+            return Err(failure(format!("{}: a simulation reads numbers, not pictures", def.name)));
         }
         let attributes: Vec<(String, usize)> = def.attributes.iter().map(|a| (a.name.clone(), a.size)).collect();
         let state: Vec<(String, usize)> = stage.state.iter().map(|o| (o.name.clone(), o.size)).collect();
@@ -732,14 +820,18 @@ impl Stage {
             init: &stage.init,
             update: &stage.update,
             between: stage.between.as_deref(),
+            inputs: &def.inputs,
+            declarations: &def.declarations,
+            uses: &def.uses,
         })?;
         let layout = gpu.device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor { label: Some(&def.name), entries: &[] });
         self.keep(Program {
             pipeline: Pipeline::Simulation(pipelines),
             layout,
             name: def.name.clone(),
-            floats: def.params.len() * 4,
-            pictures: 0,
+            floats: super::params::slots(&def.params) * 4,
+            camera: 0,
+            data: def.inputs.clone(),
             attributes: def.attributes.len(),
             sizes: Vec::new(),
             outputs: Vec::new(),
@@ -784,36 +876,55 @@ impl Stage {
                 if matches!(program.pipeline, Pipeline::Compute(_) | Pipeline::Simulation(_)) {
                     return Err(failure(format!("{} is a compute program: run it in the world's computes", program.name)));
                 }
-                if call.params.len() != program.floats || call.inputs.len() != program.pictures || call.attributes.len() != program.attributes {
-                    return Err(failure("shader arguments disagree with its declaration"));
+                let pictured = program.data.iter().filter(|input| input.pictured()).count();
+                if call.params.len() != program.floats || call.inputs.len() != program.camera + pictured || call.attributes.len() != program.attributes {
+                    return Err(failure(format!("{}: the call's values disagree with its program", program.name)));
                 }
-                let values = storage(&gpu.device, "shader values", bytemuck::cast_slice(&call.params), 16);
+                let packed = data::pack(&program.name, &program.data, &call.data, call.params.len() as u64, pictured, |column| columns.floats(column))?;
+                let (values, copies) = values(gpu, "shader values", &call.params, &packed, columns)?;
                 let mut entries = vec![wgpu::BindGroupEntry { binding: 2, resource: values.as_entire_binding() }];
                 for (i, &index) in call.attributes.iter().enumerate() {
                     entries.push(wgpu::BindGroupEntry { binding: FIRST_COLUMN + i as u32, resource: columns.get(index)? });
                 }
-                for (i, index) in std::iter::once(i64::from(call.texture)).chain(call.inputs.iter().copied().map(i64::from)).enumerate() {
+                // The main picture, then the camera's, then a picture for each 2D grid of four
+                // floats: the call's next, or white where numbers fill it.
+                let (camera, pictures) = call.inputs.split_at(program.camera);
+                let mut pictures = pictures.iter().copied();
+                let grids: Vec<Option<i32>> = program.data.iter().filter(|input| input.pictured()).map(|_| pictures.next()).collect();
+                let slots = std::iter::once(Some(call.texture)).chain(camera.iter().copied().map(Some)).chain(grids);
+                for (i, index) in slots.enumerate() {
                     if i == 0 && matches!(program.pipeline, Pipeline::Post(..)) {
                         entries.push(wgpu::BindGroupEntry { binding: 1, resource: wgpu::BindingResource::Sampler(&gpu.passes.cameras.linear) });
                         continue;
                     }
-                    let (view, sampler) = if i > 0 && index < 0 {
-                        let output = outputs.get((-index - 1) as usize).ok_or_else(|| failure("missing camera pass output"))?;
-                        (output.view, output.sampler)
-                    } else {
-                        let picture = match usize::try_from(index) {
-                            Err(_) => &gpu.white,
-                            Ok(j) if j < materials.len() => &materials[j],
-                            Ok(j) => frame.get(j - materials.len()).ok_or_else(|| failure(format!("no shader texture {j}")))?,
-                        };
-                        (&picture.view, &picture.sampler)
+                    let (view, sampler) = match index {
+                        Some(index) if i > 0 && i <= program.camera && index < 0 => {
+                            let output = outputs.get((-index - 1) as usize).ok_or_else(|| failure("missing camera pass output"))?;
+                            (output.view, output.sampler)
+                        }
+                        _ => {
+                            let picture = match index.map(usize::try_from) {
+                                None | Some(Err(_)) => &gpu.white,
+                                Some(Ok(j)) if j < materials.len() => &materials[j],
+                                Some(Ok(j)) => frame.get(j - materials.len()).ok_or_else(|| failure(format!("no shader texture {j}")))?,
+                            };
+                            (&picture.view, &picture.sampler)
+                        }
                     };
                     let binding = if i == 0 { 0 } else { i as u32 * 2 + 1 };
                     entries.push(wgpu::BindGroupEntry { binding, resource: wgpu::BindingResource::TextureView(view) });
                     entries.push(wgpu::BindGroupEntry { binding: binding + 1, resource: wgpu::BindingResource::Sampler(sampler) });
                 }
+                let lists: Vec<Option<String>> = program.data.iter().map(|input| input.counted().then(|| input.name().to_owned())).collect();
+                let status = lists.iter().any(Option::is_some).then(|| {
+                    use wgpu::util::DeviceExt;
+                    gpu.device.create_buffer_init(&wgpu::util::BufferInitDescriptor { label: Some("shader check"), contents: &vec![0u8; lists.len().max(4) * 4], usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_SRC })
+                });
+                if let Some(buffer) = &status {
+                    entries.push(wgpu::BindGroupEntry { binding: STATUS, resource: buffer.as_entire_binding() });
+                }
                 let bindings = gpu.device.create_bind_group(&wgpu::BindGroupDescriptor { label: Some("film material"), layout: &program.layout, entries: &entries });
-                Ok(Bound { program: Arc::clone(program), bindings })
+                Ok(Bound { program: Arc::clone(program), bindings, values, copies, status: status.map(|buffer| (buffer, lists)) })
             })
             .collect()
     }
@@ -828,9 +939,9 @@ mod tests {
             name: "Flag".into(),
             attributes: vec![],
             post: None,
-            params: vec![("wind".into(), 2), ("ink".into(), 3)],
-            inputs: vec!["mask".into()],
-            roles: Default::default(),
+            params: vec![("wind".into(), "vec2f".into()), ("ink".into(), "vec3f".into())],
+            inputs: vec![data::Input::Picture { name: "mask".into(), read: "color".into(), edge: "clamp".into() }],
+            camera: vec![],
             vertex: Some("vertex.position.x += params.wind.x * sample_mask(vertex.uv).x;".into()),
             cutout: Some("if (sample_mask(input.uv).x < 0.5) { discard; }".into()),
             composite: Some(Composite { alpha: Alpha::Blend, wgsl: "pixel.a = input.shadow;".into() }),
@@ -845,10 +956,10 @@ mod tests {
     fn swirl(wgsl: &str) -> Definition {
         Definition {
             name: "Swirl".into(),
-            params: vec![("time".into(), 1), ("seed".into(), 1)],
+            params: vec![("time".into(), "f32".into()), ("seed".into(), "f32".into())],
             inputs: vec![],
+            camera: vec![],
             attributes: vec![Attribute { name: "home".into(), step: Step::Instance, size: 3 }],
-            roles: Default::default(),
             vertex: None,
             cutout: None,
             surface: None,
@@ -908,7 +1019,8 @@ mod tests {
             def.vertex = None;
             def.cutout = None;
             def.composite = None;
-            def.roles.insert("mask".into(), "mask".into());
+            def.inputs.clear();
+            def.camera = vec![("mask".into(), "mask".into())];
             def.post = Some(code.into());
             assert_eq!(def.compile_source(false, false).unwrap().1, expected);
         }
@@ -932,9 +1044,10 @@ mod tests {
     #[test]
     fn only_surface_and_composite_blocks_can_read_a_camera() {
         let mut def = shader();
-        def.roles.insert("mask".into(), "passMask".into());
+        def.inputs.clear();
+        def.camera = vec![("mask".into(), "passMask".into())];
         let vertex = def.sources(false).err().unwrap();
-        assert!(vertex.reason.contains("Flag vertex line 1"));
+        assert!(vertex.reason.contains("Flag vertex line 1"), "{}", vertex.reason);
         def.vertex = None;
         let cutout = def.sources(true).err().unwrap();
         assert!(cutout.reason.contains("Flag cutout line 1"));
@@ -1022,7 +1135,8 @@ mod tests {
         def.sources(false).unwrap();
         def.sources(true).unwrap();
         // A camera input exists only in the camera's module. Shadows still link.
-        def.roles.insert("mask".into(), "passMask".into());
+        def.inputs.clear();
+        def.camera = vec![("mask".into(), "passMask".into())];
         def.vertex = None;
         def.cutout = None;
         def.declarations = declare("fn edge(uv: vec2f) -> f32 {\n  return sample_mask(uv).r;\n}");

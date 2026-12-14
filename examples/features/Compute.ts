@@ -16,7 +16,7 @@ const Flock = Space.compute("Flock", {
     position: { size: 3, bounds: { low: [-9, 1.5, -9], high: [9, 8.5, 9] } },
     color: { size: 3, bounds: { low: [0, 0, 0], high: [0.05, 0.05, 0.05] } },
   },
-  wgsl: `
+  wgsl: Space.wgsl`
     let seed = u32(params.seed);
     let u = random(input.index, seed);
     let spin = random(input.index, seed + 1u) * 6.2831853;
@@ -54,18 +54,17 @@ const Wind = Space.compute("Wind", {
   params: Schema.Struct({ time: Schema.Finite }),
   attributes: { home: { size: 2 } },
   outputs: { bend: { size: 2, bounds: { low: [-0.2, -0.2], high: [0.2, 0.2] } } },
-  wgsl: `
+  wgsl: Space.wgsl`
     let gust = sin(attributes.home.x * 0.6 - params.time * 2.2) * 0.5 + 0.5;
     let flutter = sin(attributes.home.y * 3.0 + params.time * 7.0) * 0.25;
     output.bend = vec2f(0.17 * gust + 0.03 * flutter, 0.04 * flutter);`,
 })
 // A blade bends more the higher up it goes: its tip moves by `bend`, its foot stays put.
 const Sway = Space.shader("Sway", {
-  params: Schema.Struct({}),
   attributes: { bend: { step: "instance", size: 2 } },
   vertex: {
     maxDisplacement: () => 0.2,
-    wgsl: `
+    wgsl: Space.wgsl`
       let up = clamp(vertex.position.y / 0.4 + 0.5, 0.0, 1.0);
       vertex.position.x += attributes.bend.x * up * up;
       vertex.position.z += attributes.bend.y * up * up;`,
@@ -77,8 +76,8 @@ const Field = Space.view({
   reads: { time: Video.Time },
   view: (h) => {
     const t = h.reads.time.age
-    const flock = Flock.with({ time: t, seed: 11 }, { count: 1_000_000 })
-    const { bend } = Wind.with({ time: t }, { home })
+    const flock = Flock.with({ time: t, seed: 11, count: 1_000_000 })
+    const { bend } = Wind.with({ time: t, home })
     const orbit = 0.08 * t - 0.4
     return h.world
       .camera({
@@ -103,7 +102,7 @@ const Field = Space.view({
             h.plane
               .geometry({ width: 0.035, height: 0.4 })
               .material({ color: "#5E7A2C", roughness: 0.7, doubleSided: true })
-              .material(Sway.with({}, { bend })),
+              .material(Sway.with({ bend })),
           ),
         h.points
           .geometry({ positions: flock.position, colors: flock.color, diameter: 0.014 })

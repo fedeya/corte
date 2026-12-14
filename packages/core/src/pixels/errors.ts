@@ -75,7 +75,8 @@ export class InvalidShaderNameError extends Schema.TaggedError<InvalidShaderName
 }
 
 /**
- * A shader's param isn't a number, a color, or a vector of two to four numbers.
+ * A shader's param has no SkSL uniform type: it isn't a number, a boolean, a color, a vector of two
+ * to four numbers or booleans, or a square matrix.
  *
  * @category errors
  */
@@ -83,7 +84,7 @@ export class UnsupportedParamError extends Schema.TaggedError<UnsupportedParamEr
   "corte/Pixels/UnsupportedParamError",
 )("UnsupportedParamError", { param: Schema.String }) {
   override get message(): string {
-    return `Its param "${this.param}" isn't a number, a color, or a vector of two to four numbers`
+    return `Its param "${this.param}" isn't a number, a boolean, a color, a vector of two to four numbers or booleans, or a square matrix of two to four columns`
   }
 }
 

@@ -3,7 +3,7 @@ import type * as FileSystem from "effect/FileSystem"
 import type * as Path from "effect/Path"
 import * as Predicate from "effect/Predicate"
 import * as Schema from "effect/Schema"
-import { components } from "./pixels/uniforms.ts"
+import { halves, numbersOf, type ParamShape, shapeOf } from "./pixels/uniforms.ts"
 import type * as Scope from "effect/Scope"
 import type * as ChildProcessSpawner from "effect/process/ChildProcessSpawner"
 import * as Css from "./scene/color.ts"
@@ -631,7 +631,7 @@ type FilterParams<S extends Schema.Codec<unknown, unknown>> = {
   readonly reach?: ((params: S["Type"]) => number) | undefined
 }
 
-type SkslParams = Schema.Codec<Readonly<Record<string, Uniform>>, Schema.JsonObject> & {
+type SkslParams = Schema.Codec<Readonly<Record<string, SkslUniform>>, Schema.JsonObject> & {
   readonly fields: Schema.Struct.Fields & Readonly<Record<symbol, never>>
 }
 
@@ -854,23 +854,51 @@ export function filter<S extends Schema.Codec<unknown, Sources.Param>, D, E, R>(
 export const isFilter = (u: unknown): u is Sources.FilterDefinition<unknown, unknown> =>
   Predicate.hasProperty(u, Sources.FilterTypeId)
 
-/** The values a shader's params hold: a number, a color or a vector of two to four numbers.
+type Vector<T> = readonly [T, T] | readonly [T, T, T] | readonly [T, T, T, T]
+// Two to four columns of one length.
+type Columns<V> = readonly [V, V] | readonly [V, V, V] | readonly [V, V, V, V]
+type Matrix =
+  | Columns<readonly [number, number]>
+  | Columns<readonly [number, number, number]>
+  | Columns<readonly [number, number, number, number]>
+// SkSL's matrices are square.
+type SquareMatrix =
+  | readonly [readonly [number, number], readonly [number, number]]
+  | readonly [readonly [number, number, number], readonly [number, number, number], readonly [number, number, number]]
+  | readonly [
+      readonly [number, number, number, number],
+      readonly [number, number, number, number],
+      readonly [number, number, number, number],
+      readonly [number, number, number, number],
+    ]
+
+/**
+ * The values a shader's params hold: a number, whole or not, a boolean, a color, a vector of two
+ * to four numbers or booleans, or a matrix, two to four columns of one length, two to four numbers
+ * each. A matrix is written a column at a time, as WGSL and SkSL read it: a matrix laid out in rows
+ * on paper is written turned.
  *
  * @category sources
  */
-export type Uniform =
-  | number
-  | string
-  | readonly [number, number]
-  | readonly [number, number, number]
-  | readonly [number, number, number, number]
+export type Uniform = number | boolean | string | Vector<number> | Vector<boolean> | Matrix
+
+/** The values an SkSL shader's params hold: a `Uniform`, its matrices square. */
+type SkslUniform = number | boolean | string | Vector<number> | Vector<boolean> | SquareMatrix
+
+// The SkSL type a param of this shape is declared as: SkSL has no booleans or unsigned numbers
+// among uniforms, so both are `int`s, and only square matrices.
+const skslType = ({ scalar, columns, rows }: ParamShape): string | undefined => {
+  if (columns > 1) return scalar === "f32" && columns === rows ? `float${columns}x${rows}` : undefined
+  const base = scalar === "f32" ? "float" : "int"
+  return rows === 1 ? base : `${base}${rows}`
+}
 
 const Name = Schema.String.check(
   Schema.makeFilter((name: string) => /^[A-Za-z_][A-Za-z0-9_]*$/.test(name) || "Expected a SkSL identifier"),
 )
 const decodeNames = Schema.decodeUnknownEffect(Schema.Array(Name))
 
-// SkSL sources and filters use the same schema, float widths, color conversion and defaults.
+// SkSL sources and filters use the same schema, uniform types, color conversion and defaults.
 const uniformsOf = Effect.fnUntraced(function* (
   name: string,
   params: SkslParams,
@@ -888,18 +916,19 @@ const uniformsOf = Effect.fnUntraced(function* (
   if (new Set(inputs).size !== inputs.length) {
     return yield* failed(new InvalidShaderNameError({ of: "input", issue: "List each input name once" }))
   }
-  const sizes: Array<readonly [string, number]> = []
+  const shapes: Array<readonly [string, ParamShape, string]> = []
   for (const [key, field] of Object.entries(params.fields)) {
-    const count = components(field.ast)
-    if (count === undefined) return yield* failed(new UnsupportedParamError({ param: key }))
-    sizes.push([key, count])
+    const shape = shapeOf(field.ast)
+    const type = shape === undefined ? undefined : skslType(shape)
+    if (shape === undefined || type === undefined) return yield* failed(new UnsupportedParamError({ param: key }))
+    shapes.push([key, shape, type])
   }
   const bind = Effect.fnUntraced(function* (input: unknown) {
     const values = yield* decode(input).pipe(
       Effect.mapError(({ message }) => failed(new InvalidParamsError({ issue: message }))),
     )
     const floats: Array<readonly [string, ReadonlyArray<number>]> = []
-    for (const [key, length] of sizes) {
+    for (const [key, shape] of shapes) {
       const value = values[key]
       if (typeof value === "string") {
         const color = Css.parseOpaque(value)
@@ -907,19 +936,21 @@ const uniformsOf = Effect.fnUntraced(function* (
           return yield* failed(new InvalidParamsError({ issue: `"${key}" must be an opaque CSS color` }))
         }
         floats.push([key, Css.channels(color)])
-      } else {
-        floats.push([
-          key,
-          value === undefined ? Array.from({ length }, () => 0) : typeof value === "number" ? [value] : value,
-        ])
+        continue
       }
+      const numbers =
+        value === undefined ? Array.from({ length: shape.columns * shape.rows }, () => 0) : numbersOf(shape, value)
+      if (typeof numbers === "string") return yield* failed(new InvalidParamsError({ issue: `"${key}": ${numbers}` }))
+      // What an int uniform holds, whole numbers and booleans, goes in two halves, which Skia puts
+      // back together.
+      floats.push([key, shape.scalar === "f32" ? numbers : halves(numbers)])
     }
     const uniforms = yield* Sksl.values(Object.fromEntries(floats)).pipe(
       Effect.mapError(({ message }) => failed(new InvalidParamsError({ issue: message }))),
     )
     return { name, source: sksl, uniforms }
   })
-  return { widths: Object.fromEntries(sizes), bind }
+  return { widths: Object.fromEntries(shapes.map(([key, , type]) => [key, type])), bind }
 })
 
 type ShaderOptions<S extends SkslParams> = {

@@ -190,6 +190,31 @@ it.effect.skipIf(!spaceReady)("keeps what's in focus sharp and blurs what isn't"
   }).pipe(Effect.provide(services)),
 )
 
+it.effect.skipIf(!spaceReady)("shares a frame's focus and occlusion out between its shutter's samples", () =>
+  Effect.gen(function* () {
+    // Each sample gathers its share of the blur's taps and the occlusion's rays, the shares
+    // together all of them: a shutter over a still world draws what one exposure of it does.
+    const world: Space.World = {
+      camera: {
+        position: [3, 2.5, 3],
+        target: [0, 0.5, 0],
+        projection: { kind: "perspective", fov: 40 },
+        focus: { distance: 2, blur: 0.04 },
+      },
+      light: { direction: [0.3, 1, 0.2], ambient: 1 },
+      occlusion: { radius: 0.5 },
+      things: [floor, { mesh: "cube", position: [0, 0.5, 0], color: "#FFFFFF" }],
+    }
+    const one = yield* drawn(world)
+    const six = yield* drawn(shutter({ samples: 6 }, () => world))
+    let apart = 0
+    for (let index = 0; index < one.canvas.rgba.length; index++) {
+      apart += Math.abs((one.canvas.rgba[index] ?? 0) - (six.canvas.rgba[index] ?? 0))
+    }
+    expect(apart / one.canvas.rgba.length).toBeLessThan(1.5)
+  }).pipe(Effect.provide(services)),
+)
+
 it.effect.skipIf(!spaceReady)(
   "tells a world that doesn't decode what's wrong with it as a world, not that it lacks exposures",
   () =>

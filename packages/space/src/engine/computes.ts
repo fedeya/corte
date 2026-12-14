@@ -1,4 +1,13 @@
-import type { ComputedColumn, ComputeRun, ComputeSummary, Definition } from "@corte/core/internal/space-engine"
+import type {
+  ComputedColumn,
+  ComputeRun,
+  ComputeSummary,
+  DataBinding,
+  Definition,
+  GridBinding,
+} from "@corte/core/internal/space-engine"
+import { floatsOf, halves, isWhole, numbersOf, shapeOfWgsl, slotsOf } from "@corte/core/internal/space-engine"
+import type { Uniform } from "@corte/core/Pixels"
 import type { Shape } from "@corte/core/Space"
 import { INSTANCE_FLOATS, INSTANCE_HEADER, type WorldSettings } from "../internal/generated/space-native.ts"
 import type { Copies } from "../world.ts"
@@ -59,21 +68,37 @@ export const columnFor = (frame: Pick<Work, "attributes">, key: Key) => {
   return index
 }
 
-/** A program's parameter values as the GPU reads them, a vec4 each: colors in linear light. */
+/** The vec4s a parameter of a WGSL type takes: one a column, two for whole numbers. */
+export const slotsOfType = (type: string): number => {
+  const shape = shapeOfWgsl(type)
+  return shape === undefined ? 1 : slotsOf(shape)
+}
+
+/**
+ * A program's parameter values as the GPU reads them, a vec4 a column: a scalar or a vector one,
+ * a matrix one a column, whole numbers two; colors in linear light, booleans 1 or 0.
+ */
 export const uniforms = (
   params: Definition["params"],
-  values: Readonly<Record<string, string | number | ReadonlyArray<number>>>,
+  values: Readonly<Record<string, Uniform>>,
   problem: (message: string) => Error,
 ) => {
   const out: Array<number> = []
-  for (const [key, width] of params) {
+  for (const [key, type] of params) {
+    const shape = shapeOfWgsl(type)
+    if (shape === undefined) throw problem(`The parameter ${key} has no GPU type: ${type}`)
     const value = values[key]
     if (value === undefined) throw problem("Missing parameter " + key)
-    const vector = typeof value === "string" ? M.linear(value) : typeof value === "number" ? [value] : value
-    if (vector.length !== width || vector.some((x) => !Number.isFinite(Math.fround(x)))) {
-      throw problem("Invalid value for " + key)
+    const numbers = typeof value === "string" ? M.linear(value) : numbersOf(shape, value)
+    if (typeof numbers === "string" || numbers.length !== floatsOf(shape)) {
+      throw problem(`Invalid value for ${key}${typeof numbers === "string" ? `: ${numbers}` : ""}`)
     }
-    out.push(vector[0] ?? 0, vector[1] ?? 0, vector[2] ?? 0, vector[3] ?? 0)
+    // Whole numbers go in two vec4s, their low halves then their high halves; the rest a vec4 a column.
+    const laid = isWhole(shape) ? halves(numbers) : numbers
+    const rows = shape.rows
+    for (let column = 0; column < slotsOf(shape); column++) {
+      out.push(...[0, 1, 2, 3].map((row) => (row < rows ? (laid[column * rows + row] ?? 0) : 0)))
+    }
   }
   return out
 }
@@ -91,6 +116,81 @@ export const heldColumn = (frame: Work, key: string, floats: number, { buffers, 
     throw problem(`The source holds no array of ${floats} numbers named "${key}": give arrays in a Space view`)
   }
   return columnFor(frame, held.data)
+}
+
+const edges = { clamp: 0, repeat: 1, zero: 2 } as const
+type DataCall = WorldSettings["computes"][number]["data"][number]
+
+/**
+ * What a call gives the inputs its program reads by position, as the GPU reads them: a column of
+ * numbers each, or, for a 2D grid of four floats, a picture, which `picture` numbers among the
+ * frame's and which only a material or an effect can read.
+ */
+export const dataCalls = (
+  frame: Work,
+  inputs: Definition["inputs"],
+  data: Readonly<Record<string, DataBinding>>,
+  sources: Sources,
+  picture?: (name: string, read: "color" | "data") => number,
+) => {
+  const pictures: Array<number> = []
+  const ones: readonly [number, number, number] = [1, 1, 1]
+  const zeros: readonly [number, number, number] = [0, 0, 0]
+  const placeholder = { cells: ones, low: zeros, high: ones, parts: [] }
+  const numbers = (values: string | ComputedColumn, floats: number) =>
+    floats === 0
+      ? columnFor(frame, none)
+      : typeof values === "string"
+        ? heldColumn(frame, values, floats, sources)
+        : computedColumn(frame, values, sources)
+  const axis = (values: ReadonlyArray<number>, rest: number, i: number) => values[i] ?? rest
+  const trio = (f: (i: number) => number): [number, number, number] => [f(0), f(1), f(2)]
+  // The renderer reads each number at its cell's middle: numbers on a lattice's corners sit at the
+  // middles of cells half a cell wider on each side.
+  const half = (given: GridBinding, i: number) =>
+    given.at === "corners" && i < given.cells.length
+      ? (axis(given.high, 1, i) - axis(given.low, 0, i)) / (2 * (axis(given.cells, 1, i) - 1))
+      : 0
+  const grid = (given: GridBinding, size: number): DataCall => ({
+    ...placeholder,
+    column: numbers(given.values, given.cells.reduce((all, n) => all * n, 1) * size),
+    cells: [axis(given.cells, 1, 0), axis(given.cells, 1, 1), axis(given.cells, 1, 2)],
+    low: trio((i) => axis(given.low, 0, i) - half(given, i)),
+    high: trio((i) => axis(given.high, 1, i) + half(given, i)),
+    edge: edges[given.edge],
+  })
+  const calls = inputs.map((input): DataCall => {
+    const given = data[input.name]
+    if (given === undefined) throw sources.problem(`give inputs.${input.name}`)
+    if (input.kind === "picture") {
+      if (given.kind !== "picture") throw sources.problem(`${input.name} reads a picture`)
+      if (picture === undefined) {
+        throw sources.problem(`${input.name} holds a picture, which only a material or an effect reads`)
+      }
+      pictures.push(picture(given.picture, given.read))
+      return { ...placeholder, column: -1, edge: edges[given.edge] }
+    }
+    if (input.kind === "list" && given.kind === "list") {
+      return {
+        ...placeholder,
+        column: numbers(given.values, given.count * input.size),
+        cells: [given.count, 1, 1],
+        edge: 0,
+      }
+    }
+    if (input.kind === "grid" && given.kind === "grid") return grid(given, input.size)
+    if (input.kind === "grids" && given.kind === "grids") {
+      return {
+        ...placeholder,
+        column: -1,
+        cells: [given.grids.length, 1, 1],
+        edge: 0,
+        parts: given.grids.map((one) => grid(one, input.size)),
+      }
+    }
+    throw sources.problem(`${input.name} reads a ${input.kind}, and is given a ${given.kind}`)
+  })
+  return { calls, pictures }
 }
 
 /** The columns a run writes, running it once in the frame, after the runs it reads. */
@@ -130,6 +230,7 @@ const runOf = (frame: Work, run: ComputeRun, sources: Sources): ReadonlyMap<stri
     if (box.low.length !== size || box.high.length !== size) throw fail(`bounds of ${name} need ${size} numbers each`)
     return [...box.low, ...box.high]
   })
+  const data = dataCalls(frame, program.definition.inputs, run.data, { ...sources, problem: fail })
   frame.computes.push({
     program: program.index,
     params: uniforms(program.definition.params, run.params, fail),
@@ -137,6 +238,8 @@ const runOf = (frame: Work, run: ComputeRun, sources: Sources): ReadonlyMap<stri
     attributes,
     outputs,
     bounds,
+    data: data.calls,
+    pictures: data.pictures,
   })
   frame.runs.set(key, written)
   return written
@@ -177,9 +280,16 @@ const simulationColumn = (frame: Work, column: ComputedColumn, sources: Sources)
       if (typeof given !== "string") throw fail("Missing attribute " + name)
       return heldColumn(frame, given, run.count * width, sources)
     })
+    const data = dataCalls(frame, program.definition.inputs, run.data, { ...sources, problem: fail })
     index = frame.simulations.length
     frame.simulations.push({
-      key: JSON.stringify({ count: run.count, rate: read.rate, params: read.params, attributes: run.attributes }),
+      key: JSON.stringify({
+        count: run.count,
+        rate: read.rate,
+        params: read.params,
+        attributes: run.attributes,
+        data: run.data,
+      }),
       program: program.index,
       count: run.count,
       rate: read.rate,
@@ -197,6 +307,7 @@ const simulationColumn = (frame: Work, column: ComputedColumn, sources: Sources)
         }
         return [...box.low, ...box.high]
       }),
+      data: data.calls,
     })
     frame.runs.set(key, new Map([["call", index]]))
   }

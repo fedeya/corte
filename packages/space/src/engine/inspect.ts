@@ -337,9 +337,10 @@ export const inspectWorld =
         if (name !== undefined) show(name, role, at)
       }
       if (shader) {
-        for (const [key, name] of Object.entries(shader.inputs)) {
-          if (shader.roles[key] === "mask" || shader.passes?.[key]) continue
-          show(name, shader.roles[key] === "data" ? "data" : "texture", at + ".shader." + key)
+        for (const [key, given] of Object.entries(shader.data ?? {})) {
+          if (given.kind === "picture") {
+            show(given.picture, given.read === "data" ? "data" : "texture", at + ".shader." + key)
+          }
         }
       }
     }

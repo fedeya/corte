@@ -70,10 +70,13 @@ fn fs_occlusion(@builtin(position) position: vec4<f32>) -> @location(0) vec4<f32
   let thin = 2.0 * radius / f32(STEPS);
   let start = point + normal * slack;
   var open = 0.0;
-  for (var ray = 0; ray < DIRECTIONS; ray++) {
+  // The rays this exposure casts of those the shutter's exposures cast together.
+  let rays = exposure_share(DIRECTIONS, 4);
+  for (var own = 0; own < rays.x; own++) {
+    let ray = exposure_index(own);
     // A point of a disc, as many in each ring as its area holds, lifted onto the half ball: the
     // rays are as dense as the light they'd bring, the most straight out of the surface.
-    let k = (f32(ray) + 0.5) / f32(DIRECTIONS);
+    let k = (f32(ray) + 0.5) / f32(rays.y);
     let turn = f32(ray) * 2.39996323 + seed * 6.2831853;
     let outward = sqrt(k);
     let direction = along * (outward * cos(turn)) + across * (outward * sin(turn)) + normal * sqrt(1.0 - k);
@@ -99,5 +102,5 @@ fn fs_occlusion(@builtin(position) position: vec4<f32>) -> @location(0) vec4<f32
     }
     open += select(1.0, 0.0, blocked);
   }
-  return vec4<f32>(open / f32(DIRECTIONS));
+  return vec4<f32>(open / f32(rays.x));
 }

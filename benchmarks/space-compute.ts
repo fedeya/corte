@@ -28,7 +28,7 @@ type Way = "arrays" | "compute" | "columns" | "placed"
 const Swirl = Space.compute("Swirl", {
   params: Schema.Struct({ time: Schema.Finite, seed: Schema.Finite }),
   outputs: { position: { size: 3, bounds: { low: [-3, -0.15, -3], high: [3, 0.15, 3] } }, color: { size: 3 } },
-  wgsl: `
+  wgsl: Space.wgsl`
     let seed = u32(params.seed);
     let r = sqrt(random(input.index, seed)) * 3.0;
     let arm = f32(input.index % 3u) * 2.0943951;
@@ -41,7 +41,7 @@ const Swirl = Space.compute("Swirl", {
 const Wave = Space.compute("Wave", {
   params: Schema.Struct({ time: Schema.Finite, side: Schema.Finite }),
   outputs: { lift: { size: 3, bounds: { low: [0, -0.5, 0], high: [0, 0.5, 0] } } },
-  wgsl: `
+  wgsl: Space.wgsl`
     let side = u32(params.side);
     let x = f32(input.index % side) / params.side;
     let z = f32(input.index / side) / params.side;
@@ -51,16 +51,15 @@ const Wave = Space.compute("Wave", {
 const Field = Space.compute("Field", {
   params: Schema.Struct({ time: Schema.Finite, side: Schema.Finite }),
   outputs: { position: { size: 3, bounds: { low: [-3, -0.5, -3], high: [3, 0.5, 3] } } },
-  wgsl: `
+  wgsl: Space.wgsl`
     let side = u32(params.side);
     let x = f32(input.index % side) / params.side;
     let z = f32(input.index / side) / params.side;
     output.position = vec3f(x * 6.0 - 3.0, 0.5 * sin(6.2831853 * (x + z) * 2.0 - params.time * 3.0), z * 6.0 - 3.0);`,
 })
 const Lift = Space.shader("Lift", {
-  params: Schema.Struct({}),
   attributes: { lift: { step: "instance", size: 3 } },
-  vertex: { maxDisplacement: () => 0.5 / 0.02, wgsl: "vertex.position += attributes.lift / 0.02;" },
+  vertex: { maxDisplacement: () => 0.5 / 0.02, wgsl: Space.wgsl`vertex.position += attributes.lift / 0.02;` },
 })
 
 const swirl = (count: number, time: number) => {
@@ -98,12 +97,12 @@ const film = (scene: Scene, way: Way, count: number) => {
         .environment({ background: "#05060A" })
       if (scene === "cloud") {
         const { position: positions, color: colors } =
-          way === "compute" ? Swirl.with({ time: age, seed: 5 }, { count }) : swirl(count, age)
+          way === "compute" ? Swirl.with({ time: age, seed: 5, count }) : swirl(count, age)
         return world.children(h.points.geometry({ positions, colors, diameter: 0.02 }).material({ unlit: true }))
       }
       const box = h.box.scale(0.02).material({ color: "#8fd3ff", unlit: true })
       if (way === "placed") {
-        return world.children(h.instances.placements(Field.with({ time: age, side }, { count })).children(box))
+        return world.children(h.instances.placements(Field.with({ time: age, side, count })).children(box))
       }
       if (way === "columns") {
         const positions = new Float32Array(count * 3)
@@ -116,8 +115,8 @@ const film = (scene: Scene, way: Way, count: number) => {
         return world.children(h.instances.placements({ position: positions }).children(box))
       }
       if (way === "compute") {
-        const { lift } = Wave.with({ time: age, side }, { count })
-        return world.children(h.instances.placements(grid).children(box.material(Lift.with({}, { lift }))))
+        const { lift } = Wave.with({ time: age, side, count })
+        return world.children(h.instances.placements(grid).children(box.material(Lift.with({ lift }))))
       }
       const placed = grid.map(({ position: [x, , z] = [0, 0, 0] }, i): Space.Instance => {
         const [u, v] = [(i % side) / side, Math.floor(i / side) / side]

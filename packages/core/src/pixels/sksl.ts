@@ -20,7 +20,8 @@ export const preparedSources = new WeakMap<
   (params: unknown, inputs: ReadonlyArray<string>) => Effect.Effect<Program, Pixels.SourceError>
 >()
 
-type Sizes = Readonly<Record<string, number>>
+// Each param's name and the SkSL type its uniform is declared as.
+type Sizes = Readonly<Record<string, string>>
 type Check = (source: string, params: Sizes, inputs?: ReadonlyArray<string>) => void
 type Apply = (
   input: Uint8Array,

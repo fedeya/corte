@@ -183,14 +183,11 @@ it.effect.skipIf(!spaceReady)(
     }).pipe(Effect.provide(services)),
 )
 
+const feedInput = Space.input.pass("feed", "color")
 it.effect.skipIf(!spaceReady)("keeps an animated glTF camera used only by a shader pass", () =>
   Effect.gen(function* () {
     const mesh = yield* gltf(json)
-    const screen = Space.shader("Monitor", {
-      params: Schema.Struct({}),
-      inputs: { feed: "passColor" },
-      surface: "surface.color = sample_feed(input.uv).rgb;",
-    })
+    const screen = Space.shader("Monitor", { surface: Space.wgsl`surface.color = ${feedInput.sample}(input.uv).rgb;` })
     const Stage = Space.view({
       name: "Security",
       reads: { time: Video.Time },
@@ -202,7 +199,7 @@ it.effect.skipIf(!spaceReady)("keeps an animated glTF camera used only by a shad
         const feed = Space.pass("Hall", { camera })
         return h.world
           .camera({ position: [0, 0, 5], projection: { kind: "orthographic", height: 4 } })
-          .children(h.plane.material(screen.with({}, { feed: feed.color })), h.box.position([3, 0, 0]))
+          .children(h.plane.material(screen.with({ feed: feed.color })), h.box.position([3, 0, 0]))
       },
     })
     const View = Video.view({ name: "Monitor", view: (h) => h.space(Stage(h, {})) })

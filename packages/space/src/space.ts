@@ -11,11 +11,40 @@ import * as Spatial from "./vocabulary.ts"
 export { particles, streak, Particle, type ParticleOptions } from "./particles.ts"
 export { combine, type Part, read } from "./meshes.ts"
 export { intersect, SolidError, subtract, union } from "./solids.ts"
-export { along, between, placement, project, type Span, surfacePoint, type PlacementOptions } from "./projection.ts"
+export {
+  along,
+  between,
+  matrix,
+  Matrix,
+  placement,
+  project,
+  type Span,
+  surfacePoint,
+  type PlacementOptions,
+} from "./projection.ts"
 export { hit, Hit, hits, hittable, type Hittable, nearest, ray, Ray, UnhittablePartError } from "./query/query.ts"
 export { onCurve, type OnCurve } from "./curve.ts"
-export { post, shader, wgsl, type Uses, type Wgsl } from "./shader.ts"
+export { post, shader, type Program } from "./shader.ts"
+export {
+  type CameraRead,
+  type Code,
+  type CountedRead,
+  declare,
+  type Declaration,
+  type GridInput,
+  type GridsInput,
+  input,
+  type LayerInput,
+  type ListInput,
+  type MainRead,
+  type PassInput,
+  type Piece,
+  type PictureInput,
+  type Read,
+  wgsl,
+} from "./wgsl.ts"
 export { compute } from "./compute.ts"
+export { grid, grids, list, type At, type Edge, type Grid, type Grids, type List } from "./data.ts"
 export type { Computed } from "./computed.ts"
 export type { InstanceColumns } from "./engine/copies.ts"
 export { sample, simulation, type Simulation } from "./simulation.ts"
@@ -79,31 +108,28 @@ export const nodeCamera = Objects.nodeCamera
  * one where that layer is the nearest solid, zero elsewhere: mark the surfaces it selects with
  * `.material({ layer })`, `layer` a `Space.layer`.
  *
- * A shader reads an output through an input of the matching role: `"passColor"`, `"passDepth"`,
- * `"passNormal"` or `"passMask"`, declared in `inputs` and bound in `.with`'s second argument, then
- * `sample_NAME(uv)` in its `surface` or `composite` block. Sample a mirror where the reader is on
- * screen, `input.screenUV`, and offset it in raster pixels with `input.screenSize`; show another
- * camera's picture across a screen by its own texture coordinates, `input.uv`. `corte frame --json`
+ * Declare a matching `Space.input.pass` and interpolate its sampler in a `Space.wgsl` block.
+ * Bind the output by name with `.with`. For a mirror sample at `input.screenUV` and use
+ * `input.screenSize` for offsets in raster pixels. For a monitor, map the other camera's
+ * picture to the screen's texture coordinates, `input.uv`. `corte frame --json`
  * lists the views a frame draws under `passes`, in the order they're drawn, with their readers,
  * what each reads and what each leaves out.
  *
  * ```ts
  * import { Space } from "corte-video"
- * import { Schema } from "effect"
  *
  * // A monitor showing what a second camera, off to the side, sees.
  * const side = Space.pass("Side", {
  *   camera: { position: [5, 1, 0], target: [0, 0, 0], projection: { kind: "perspective", fov: 40 } },
  * })
+ * const feed = Space.input.pass("feed", "color")
  * const Feed = Space.shader("Feed", {
- *   params: Schema.Struct({}),
- *   inputs: { feed: "passColor" },
- *   surface: "surface.emission = sample_feed(input.uv).rgb;",
+ *   surface: Space.wgsl`surface.emission = ${feed.sample}(input.uv).rgb;`,
  * })
  * export const monitor = Space.tags.plane
  *   .geometry({ width: 1.6, height: 0.9 })
  *   .material({ color: "#000000" })
- *   .material(Feed.with({}, { feed: side.color }))
+ *   .material(Feed.with({ feed: side.color }))
  * ```
  *
  * @category constructors

@@ -26,6 +26,7 @@ mod capture;
 mod clear;
 mod composite;
 pub(crate) mod compute;
+pub(crate) mod data;
 mod focus;
 mod link;
 #[cfg(target_os = "macos")]
@@ -33,6 +34,7 @@ pub(crate) mod metal;
 pub(crate) mod mipmap;
 mod occlusion;
 mod outline;
+pub(crate) mod params;
 mod pick;
 mod post;
 mod rays;
@@ -484,7 +486,7 @@ impl Stage {
         };
         let mut checks = compute::Checks::default();
         for (index, exposure) in exposures.iter().enumerate() {
-            self.expose(gpu, targets, exposure, &frame_materials, index == 0, exposures.len() as u32, &mut checks)?;
+            self.expose(gpu, targets, exposure, &frame_materials, index as u32, exposures.len() as u32, &mut checks)?;
         }
         let drawn = output(gpu, targets, scope)?;
         // What the computes counted, read back only when the frame ran any.
@@ -494,9 +496,11 @@ impl Stage {
         Ok(drawn)
     }
 
-    /// Draws one world into the picture, added to it with the weight of one exposure of `exposures`.
+    /// Draws one world into the picture, the exposure at `index` of `exposures`, added to it with
+    /// the weight of one.
     #[allow(clippy::too_many_arguments)]
-    fn expose(&self, gpu: &'static Gpu, targets: &mut Targets, exposure: &Exposure, frame_materials: &[Material], first: bool, exposures: u32, checks: &mut compute::Checks) -> Result<()> {
+    fn expose(&self, gpu: &'static Gpu, targets: &mut Targets, exposure: &Exposure, frame_materials: &[Material], index: u32, exposures: u32, checks: &mut compute::Checks) -> Result<()> {
+        let first = index == 0;
         let world = &exposure.world;
         let meshes = self.meshes.read().map_err(|_| failure("the meshes are unusable after a panic"))?;
         let materials = self.materials.read().map_err(|_| failure("the textures are unusable after a panic"))?;
@@ -518,14 +522,24 @@ impl Stage {
         COUNTERS.columns.store(targets.attributes.bytes(), std::sync::atomic::Ordering::Relaxed);
         let outputs = gpu.passes.cameras.bind(world, targets)?;
         let calls = self.bind_shaders(gpu, world, &materials, frame_materials, &outputs, &targets.attributes)?;
+        for call in &calls {
+            if let Some((buffer, lists)) = &call.status {
+                checks.lists(buffer.clone(), call.program.name.clone(), lists.clone());
+            }
+        }
         let scene = Scene::new(gpu, exposure, &meshes, &materials, frame_materials, sky, &calls, targets)?;
         let mut frame = uniform::frame(world, picture, targets.size.width, targets.size.height, exposures);
         frame.capture_base = scene::capture_base(exposure) as f32;
+        frame.shutter_sample = index as f32;
         let view = scene.view(&frame, targets);
         let mut encoder = gpu.device.create_command_encoder(&wgpu::CommandEncoderDescriptor { label: Some("world") });
         // A simulation steps and copies its state in submissions of its own, before this one.
         simulate::record(self, gpu, &world.simulations, &exposure.attributes, &targets.attributes, checks)?;
-        compute::record(self, gpu, world, &exposure.instances, &targets.attributes, scene.copy_draws(), &mut encoder, checks)?;
+        compute::record(self, gpu, world, &exposure.instances, &materials, frame_materials, &targets.attributes, scene.copy_draws(), &mut encoder, checks)?;
+        // What the shaders read by position, copied from the columns once the computes wrote them.
+        for call in &calls {
+            call.fill(&mut encoder);
+        }
         let mut main = steps(&scene, targets, first, exposures);
         // Other cameras, then what the groups that reflect what's round them see, then the main
         // view, which reads both: each lit by shadows cast once.

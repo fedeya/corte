@@ -72,8 +72,9 @@ impl Columns {
             } else {
                 let buffer = gpu.device.create_buffer(&wgpu::BufferDescriptor {
                     label: Some(if gpu_floats.is_some() { "computed column" } else { "film attribute" }),
-                    // Copies placed on the GPU are drawn straight from the rows they're written to.
-                    usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST,
+                    // Copies placed on the GPU are drawn straight from the rows they're written to, and
+            // a program's grids and lists are copied out of columns into its values.
+                    usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::COPY_SRC,
                     size,
                     mapped_at_creation: false,
                 });

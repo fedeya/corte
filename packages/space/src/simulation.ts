@@ -1,16 +1,44 @@
 import * as Cause from "effect/Cause"
+import * as Duration from "effect/Duration"
 import * as Effect from "effect/Effect"
+import * as Option from "effect/Option"
 import * as Schema from "effect/Schema"
-import type * as Types from "effect/Types"
 import * as Animation from "@corte/core/Animation"
 import * as Moment from "@corte/core/Moment"
 import type { Uniform } from "@corte/core/Pixels"
 import * as Video from "@corte/core/Video"
-import { components, type Definition, maxPoints, stepAt } from "@corte/core/internal/space-engine"
+import { type Definition, maxPoints, stepAt } from "@corte/core/internal/space-engine"
 import { type Bounds, Computed, type Run, type Size, snapshot } from "./computed.ts"
-import { type Box, boundsIssue, identifier, type Known, type Layout, packed, type Sizes } from "./compute.ts"
-import { type Empty, type Fixed, type Params, paramsIssue } from "./shader.ts"
-import { uniforms } from "./engine/computes.ts"
+import {
+  type BeforeCameras,
+  type Box,
+  boundsIssue,
+  countOf,
+  identifier,
+  type Known,
+  type Layout,
+  packed,
+  type Sizes,
+} from "./compute.ts"
+import {
+  type Empty,
+  type Exact,
+  extraIssue,
+  type Fixed,
+  inputIssue,
+  noParams,
+  type NoParams,
+  type Params,
+  paramsIssue,
+  paramsOf,
+  type ValuesWith,
+  type GivenValue,
+  type GivenValues,
+  type WithRun,
+} from "./shader.ts"
+import { type Grid, type Grids, isComputedIn, isGrid, isGrids, isList, type List } from "./data.ts"
+import { type Code, link } from "./wgsl.ts"
+import { slotsOfType, uniforms } from "./engine/computes.ts"
 
 // A simulation steps a state on the GPU at a fixed rate from the moment the timeline runs it. Its
 // state at step n follows from its program, its parameters, its count and its attributes alone, so
@@ -20,18 +48,19 @@ import { uniforms } from "./engine/computes.ts"
 type Declared<Z extends Sizes> = {
   readonly [K in keyof Z]: { readonly size: Z[K]; readonly bounds?: Box<Z[K]> }
 }
-// A run's count follows from its attributes when it has any: give it only to say so twice.
-type Elements<A extends Layout> = keyof A extends never
+/** Each attribute's column, which a run holds for its whole length. */
+type Held<A extends Layout> = { readonly [K in keyof A]: Float32Array | ReadonlyArray<number> }
+/** Each parameter: a value, or a function of the moment of each step that gives it. */
+type Following<P> = { readonly [K in keyof P]: P[K] | ((now: Video.Now) => P[K]) }
+/** A run's options. Its count follows from its attributes when it has any. */
+type RunOptions<A extends Layout> = (keyof A extends never
   ? { readonly count: number }
-  : { readonly count?: number } & { readonly [K in keyof A]: Float32Array | ReadonlyArray<number> }
-type Options<A extends Layout> = Elements<A> & {
+  : { readonly count?: number }) & {
   /** Steps a second, a whole number from 1 to 10,000: a multiple of the frame rate puts a step on every frame. */
   readonly rate: number
   /** How long it runs from its start. Read past it, it holds its last step. */
   readonly length: Moment.Span
 }
-/** What a run was given, by name. */
-type Given = Readonly<Record<string, number | Moment.Span | Float32Array | ReadonlyArray<number> | undefined>>
 /** Each field of a simulation's state at a moment, as columns on the GPU. */
 type State<Z extends Sizes> = { readonly [K in keyof Z]: Computed<Z[K]> }
 
@@ -46,6 +75,7 @@ interface Made {
   readonly count: number
   readonly attributes: Readonly<Record<string, Float32Array>>
   readonly bounds: Readonly<Record<string, Bounds>>
+  readonly data: Readonly<Record<string, Grid | Grids | List>>
 }
 
 // The value `.simulate` makes. Films see it as the `Simulation` interface: only `.simulate` makes one.
@@ -106,7 +136,8 @@ const mistake = (name: string, message: string): never => {
  *
  * - `init` writes `output`, which starts at zero, for each element: state 0.
  * - `update` writes `output`, which starts at `state`, the element's last state: the next step.
- *   `stateAt(i)` reads another element's last state (an index past the last reads the last).
+ *   `stateAt(i)` reads another element's last state. An index past the last fails the frames
+ *   from the step that read it, naming the step.
  *   Each element writes only its own state and reads only the last one, so whatever it reads,
  *   no two elements race.
  * - `between`, optional, writes `output` for a moment between two steps from `before`, `after`
@@ -119,12 +150,21 @@ const mistake = (name: string, message: string): never => {
  * `params` at that step and its element's `attributes`. `random(index, seed)` gives a number
  * from 0 up to 1 for two `u32`s.
  *
- * Up to eight state fields of 1 to 4 floats, and three attributes. Run it in the timeline with `.simulate(params, { count, rate, length, ...attributes })`: it starts
- * at the moment the timeline runs it, as `Animation.simulate` and `Physics.simulate` do. `params`
- * are values, or a function of the moment of each step that gives them, sampled once a step, as
- * Physics' moving bodies are: an umbrella the rain parts around, a wind that rises with the music.
- * `now.age` counts from the run's start and `now.fps` is the step rate: write what has to match
- * the picture on `now.at`, or on marks, so a run that starts before its shot still agrees with it.
+ * Write each block with `Space.wgsl`. A block reads whole grids and lists of numbers by
+ * interpolating a `Space.input`'s reads, as `Space.shader`'s do: an obstacle's distance field
+ * (`${obstacle.sample}(p)`), a path (`${path.load}(i)`), a table of colors. Shared code comes in
+ * through `Space.declare`. A read past a list's end fails the frames from the step that read it.
+ * A simulation runs before any camera draws, so it reads no pictures or camera passes.
+ *
+ * Up to eight state fields of 1 to 4 floats, and three attributes. Run it in the timeline with
+ * `.simulate(values)`: `values` holds its parameters, attributes and inputs by name, and the run's
+ * `count` (which its attributes give when it has any), `rate` and `length`, in one object. The run
+ * reads its inputs for its whole length. It starts at the moment the
+ * timeline runs it, as `Animation.simulate` and `Physics.simulate` do. A parameter may be a
+ * function of the moment of each step that gives it, sampled once a step, as Physics' moving
+ * bodies are: an umbrella the rain parts around, a wind that rises with the music. `now.age`
+ * counts from the run's start and `now.fps` is the step rate: write what has to match the
+ * picture on `now.at`, or on marks, so a run that starts before its shot still agrees with it.
  * Read it with `Space.sample` in any Space view. A mistake in the options or the parameters dies
  * in the timeline with what to write; a state that blows up fails the frame that reads it,
  * naming the field and the step.
@@ -140,11 +180,11 @@ const mistake = (name: string, message: string): never => {
  *     position: { size: 3, bounds: { low: [-6, 0, -6], high: [6, 8, 6] } },
  *     velocity: { size: 3 },
  *   },
- *   init: `
+ *   init: Space.wgsl`
  *     let s = u32(params.seed);
  *     output.position = vec3f(random(input.index, s) * 12.0 - 6.0, random(input.index, s + 1u) * 8.0, random(input.index, s + 2u) * 12.0 - 6.0);
  *     output.velocity = vec3f(0.0, -4.0, 0.0);`,
- *   update: `
+ *   update: Space.wgsl`
  *     output.velocity = state.velocity + vec3f(params.wind, -9.8, 0.0) * input.seconds;
  *     output.position = state.position + output.velocity * input.seconds;
  *     if (output.position.y < 0.0) {
@@ -153,7 +193,7 @@ const mistake = (name: string, message: string): never => {
  *     }
  *     output.position = clamp(output.position, vec3f(-6.0, 0.0, -6.0), vec3f(6.0, 8.0, 6.0));`,
  *   // A drop that started again is drawn where it is, not on a line from the ground to the sky.
- *   between: `
+ *   between: Space.wgsl`
  *     let respawned = after.position.y > before.position.y;
  *     output.position = select(mix(before.position, after.position, input.toward), after.position, respawned);
  *     output.velocity = after.velocity;`,
@@ -175,7 +215,7 @@ const mistake = (name: string, message: string): never => {
  *   video: { width: 1280, height: 720, fps: 30 },
  *   timeline: () =>
  *     Effect.gen(function* () {
- *       const rain = yield* Rain.simulate({ seed: 4, wind: 0.6 }, { count: 50_000, rate: 120, length: "6 seconds" })
+ *       const rain = yield* Rain.simulate({ seed: 4, wind: 0.6, count: 50_000, rate: 120, length: "6 seconds" })
  *       const View = Storm(rain)
  *       const Shot = Video.view({ name: "Shot", view: (h) => h.space(View(h, {})) })
  *       // The shot lasts as long as the rain does: lengthen the rain and the shot follows.
@@ -186,21 +226,26 @@ const mistake = (name: string, message: string): never => {
  *
  * @category constructors
  */
-export const simulation = <S extends Params, const Z extends Sizes, const A extends Layout = Empty>(
+export const simulation = <
+  S extends Params = NoParams,
+  const Z extends Sizes = Sizes,
+  const A extends Layout = Empty,
+  IR = never,
+  UR = never,
+  BR = never,
+>(
   name: string,
   options: {
-    readonly params: S & { readonly Type: { readonly [K in keyof S["fields"]]-?: Uniform } }
+    readonly params?: S & { readonly Type: { readonly [K in keyof S["fields"]]-?: Uniform } }
     readonly attributes?: A & Fixed<A> & { readonly count?: never }
     readonly state: Declared<Z> & Known<Z>
-    readonly init: string
-    readonly update: string
-    readonly between?: string
+    readonly init: Code<IR> & BeforeCameras<IR>
+    readonly update: Code<UR> & BeforeCameras<UR>
+    readonly between?: Code<BR> & BeforeCameras<BR>
   },
 ) => {
-  const params = Object.entries(options.params.fields).map(([key, field]): readonly [string, number] => [
-    key,
-    components(field.ast) ?? 0,
-  ])
+  const schema = options.params ?? noParams
+  const params = paramsOf(schema)
   const attributes = Object.entries(options.attributes ?? {}).map(([key, { size }]) => ({
     name: key,
     step: "instance" as const,
@@ -208,38 +253,50 @@ export const simulation = <S extends Params, const Z extends Sizes, const A exte
   }))
   const declared: Readonly<Record<string, { readonly size: Size; readonly bounds?: Bounds }>> = options.state
   const state = Object.entries(declared).map(([key, { size }]) => ({ name: key, size }))
+  const linked = link(name, { init: options.init, update: options.update, between: options.between })
+  const between = linked.blocks["between"]
   const program: Definition = {
     name,
     params,
-    roles: {},
-    inputs: [],
+    ...linked.program,
     ...(attributes.length ? { attributes } : {}),
     simulation: {
       state,
-      init: options.init,
-      update: options.update,
-      ...(options.between === undefined ? {} : { between: options.between }),
+      init: linked.blocks["init"] ?? "",
+      update: linked.blocks["update"] ?? "",
+      ...(between === undefined ? {} : { between }),
     },
   }
-  const encode = Schema.encodeUnknownResult(options.params)
+  const encode = Schema.encodeUnknownResult(schema)
   const invalid = [
     ...params.map(([key]) => key),
     ...attributes.map(({ name: key }) => key),
     ...state.map((s) => s.name),
   ].find((key) => !identifier.test(key))
+  const named = [
+    ...params.map(([key]) => key),
+    ...attributes.map(({ name: key }) => key),
+    ...linked.inputs.map(({ name: key }) => key),
+  ]
+  const known = [...named, "count", "rate", "length"]
+  const twice = named.find((key, i) => named.indexOf(key) !== i)
   const shape = !name.trim()
     ? "give the simulation a name"
-    : invalid !== undefined
-      ? `give "${invalid}" a WGSL identifier starting with a letter`
-      : state.length === 0 || state.length > 8
-        ? "declare one to eight state fields, each with its size"
-        : attributes.length > 3
-          ? "use up to three attributes: compute what else an element needs in init"
-          : [...attributes, ...state].some(({ size }) => ![1, 2, 3, 4].includes(size))
-            ? "give each attribute and state field a size from 1 to 4"
-            : attributes.some(({ name: key }) => ["count", "rate", "length"].includes(key))
-              ? `"count", "rate" and "length" are a run's own options: give the attribute another name`
-              : undefined
+    : linked.issue !== undefined
+      ? linked.issue
+      : twice !== undefined
+        ? `${twice} names two things: give each parameter, attribute and input its own name`
+        : invalid !== undefined
+          ? `give "${invalid}" a WGSL identifier starting with a letter`
+          : state.length === 0 || state.length > 8
+            ? "declare one to eight state fields, each with its size"
+            : attributes.length > 3
+              ? "use up to three attributes: compute what else an element needs in init"
+              : [...attributes, ...state].some(({ size }) => ![1, 2, 3, 4].includes(size))
+                ? "give each attribute and state field a size from 1 to 4"
+                : named.some((key) => ["count", "rate", "length"].includes(key))
+                  ? `"count", "rate" and "length" are a run's own options: give the parameter, attribute or input another name`
+                  : undefined
   const bounds: Record<string, Bounds> = {}
   for (const [key, { size, bounds: box }] of Object.entries(declared)) {
     if (box === undefined || shape !== undefined) continue
@@ -252,8 +309,8 @@ export const simulation = <S extends Params, const Z extends Sizes, const A exte
     .map(([key, { size, bounds: box }]) => (box === undefined ? undefined : boundsIssue(key, size, box, "state")))
     .find((wrong) => wrong !== undefined)
   // A row of the table: a vec4 a parameter, colors in linear light, as the GPU reads them.
-  const row = (values: S["~type.make.in"]): ReadonlyArray<number> => {
-    const made = options.params.make(values, { disableChecks: true })
+  const row = (values: GivenValues): ReadonlyArray<number> => {
+    const made = schema.make(values, { disableChecks: true })
     const wrong = paramsIssue(params, made, encode)
     if (wrong !== undefined) return mistake(name, wrong)
     return uniforms(params, made, (message) => new Cause.IllegalArgumentError(`${name}.simulate: ${message}`))
@@ -262,26 +319,35 @@ export const simulation = <S extends Params, const Z extends Sizes, const A exte
     name,
     /**
      * Runs the simulation from the moment the timeline runs it, for `length`, `rate` steps a
-     * second, over `count` elements or the elements its attributes hold. `params` are values, or
-     * a function of each step's moment (`now.age` seconds since the start, `now.at` the moment of
-     * the film) that gives them. Read it with `Space.sample`.
+     * second, over `count` elements or the elements its attributes hold. `values` holds its
+     * parameters, attributes and inputs by name. A parameter may be a function of each step's
+     * moment (`now.age` seconds since the start, `now.at` the moment of the film) that gives it.
+     * Read the run with `Space.sample`.
      */
-    simulate<const V extends S["~type.make.in"] | ((now: Video.Now) => S["~type.make.in"]), const B extends Options<A>>(
-      values: V &
-        (V extends (now: Video.Now) => infer R
-          ? (now: Video.Now) => Types.NoExcessProperties<S["~type.make.in"], R>
-          : Types.NoExcessProperties<S["~type.make.in"], V>),
-      run: B & Readonly<Record<Exclude<keyof B, keyof A | "count" | "rate" | "length">, never>>,
+    simulate<const V extends WithRun<ValuesWith<Following<S["~type.make.in"]>, IR | UR | BR, Held<A>>, RunOptions<A>>>(
+      values: V & Exact<WithRun<ValuesWith<Following<S["~type.make.in"]>, IR | UR | BR, Held<A>>, RunOptions<A>>, V>,
     ): Effect.Effect<Simulation<Z>> {
       return Effect.suspend(() => {
         if (shape !== undefined) return mistake(name, shape)
         if (boundsWrong !== undefined) return mistake(name, boundsWrong)
-        const given: Given = run
-        const count = countOf(attributes, given)
+        const given: Readonly<Record<string, GivenValue | Moving | Duration.Duration>> = values
+        const extra = extraIssue(name, given, known)
+        if (extra !== undefined) return mistake(name, extra)
+        const givenCount = given["count"]
+        const rate = given["rate"]
+        const length = lengthOf(given["length"])
+        if (typeof rate !== "number") {
+          return mistake(name, "give rate, the steps a second, a whole number from 1 to 10,000")
+        }
+        if (Option.isNone(length)) {
+          return mistake(name, 'give length, how long it runs, in words such as "6 seconds" or as a Duration')
+        }
+        const counted = typeof givenCount === "number" ? givenCount : undefined
+        const count = counted ?? countOf(attributes, given)
         if (!Number.isInteger(count) || count < 0 || count > maxPoints) {
           return mistake(
             name,
-            given["count"] === undefined && attributes.length > 0
+            counted === undefined && attributes.length > 0
               ? `attributes.${attributes[0]?.name} doesn't say how many elements there are: give it ${attributes[0]?.size} numbers an element, or give count`
               : `count is ${count}: give a whole number of elements from 0 to ${maxPoints}`,
           )
@@ -298,20 +364,46 @@ export const simulation = <S extends Params, const Z extends Sizes, const A exte
           if (at >= 0) return mistake(name, `${key}[${at}] is ${column[at]}: give finite GPU numbers`)
           held[key] = copy
         }
-        const width = Math.max(params.length, 1) * 4
-        const length = run.length
-        type In = S["~type.make.in"]
-        const chosen: In | ((now: Video.Now) => In) = values
-        const isFollowed = (given: In | ((now: Video.Now) => In)): given is (now: Video.Now) => In =>
-          typeof given === "function"
-        const follows = isFollowed(chosen) ? chosen : undefined
-        const constant = isFollowed(chosen) ? undefined : chosen
-        const fixed = constant === undefined ? undefined : row(constant)
-        const at = (start: Moment.Moment, step: number): In =>
-          constant ?? follows?.(nowAt({ start, rate: run.rate }, length, step)) ?? {}
+        const data: Record<string, Grid | Grids | List> = {}
+        for (const input of linked.inputs) {
+          const value = given[input.name]
+          const wrong = inputIssue(input, value, true)
+          if (wrong !== undefined) return mistake(name, wrong)
+          if (!isGrid(value) && !isGrids(value) && !isList(value)) continue
+          // A run keeps what it reads from its start: the numbers are the run's own, not a frame's.
+          if (isComputedIn(value)) {
+            return mistake(
+              name,
+              `${input.name} is a Space.compute output, which a frame computes: give a simulation numbers it holds`,
+            )
+          }
+          data[input.name] = value
+        }
+        // A row of the table: a vec4 a parameter's column, one at least.
+        const width =
+          Math.max(
+            params.reduce((all, [, type]) => all + slotsOfType(type), 0),
+            1,
+          ) * 4
+        // Each parameter's value at a step: its own, or what its function of the moment gives.
+        const following = params.some(([key]) => typeof given[key] === "function")
+        const at = (start: Moment.Moment, step: number): GivenValues => {
+          const now = following ? nowAt({ start, rate }, length.value, step) : undefined
+          return Object.fromEntries(
+            params.flatMap(([key]) => {
+              const value = given[key]
+              // A length is a run's, never a parameter's.
+              if (!(key in given) || Duration.isDuration(value)) return []
+              // Without a moment, no parameter follows one.
+              if (isMoment(value)) return now === undefined ? [] : [[key, value(now)]]
+              return [[key, value]]
+            }),
+          )
+        }
+        const fixed = following ? undefined : row(at(Moment.zero, 0))
         return Animation.simulate({
-          rate: run.rate,
-          length,
+          rate,
+          length: length.value,
           values: width,
           start: (began) =>
             Effect.sync(() => {
@@ -330,8 +422,8 @@ export const simulation = <S extends Params, const Z extends Sizes, const A exte
           Effect.map((timing) => {
             // Parameters that don't change are one row, which every step reads.
             const table = fixed === undefined ? timing.records : timing.records.slice(0, width)
-            const paramsAt = (step: number) => options.params.make(at(timing.start, step), { disableChecks: true })
-            return new Recording<Z>({ program, paramsAt, table, count, attributes: held, bounds }, timing)
+            const paramsAt = (step: number) => schema.make(at(timing.start, step), { disableChecks: true })
+            return new Recording<Z>({ program, paramsAt, table, count, attributes: held, bounds, data }, timing)
           }),
           // A parameter that isn't finite died with what to write before a step could take it.
           Effect.orDie,
@@ -348,13 +440,15 @@ const nowAt = (timing: Pick<Animation.Simulation, "start" | "rate">, length: Mom
   return Video.makeNow({ age, fps: timing.rate, length, at: moment })
 }
 
-const countOf = (attributes: ReadonlyArray<{ readonly name: string; readonly size: number }>, given: Given) => {
-  if (typeof given["count"] === "number") return given["count"]
-  const [first] = attributes
-  if (first === undefined) return Number.NaN
-  const column = given[first.name]
-  return packed(column) ? column.length / first.size : Number.NaN
-}
+const fromWords = Schema.decodeUnknownOption(Schema.DurationFromString)
+/** A run's length as given: a `Duration`, or words such as `"6 seconds"`. */
+const lengthOf = (value: GivenValue | Moving | Duration.Duration): Option.Option<Duration.Duration> =>
+  Duration.isDuration(value) ? Option.some(value) : fromWords(value)
+
+/** A parameter's value as a function of each step's moment. */
+type Moving = (now: Video.Now) => Uniform
+/** Whether a parameter's value is a function of the moment. */
+const isMoment = (value: GivenValue | Moving | Duration.Duration): value is Moving => typeof value === "function"
 
 /**
  * A simulation's state at the view's moment: one `Space.Computed` for each field, to give a point
@@ -378,6 +472,7 @@ export const sample = <Z extends Sizes>(simulation: Simulation<Z>, now: Video.No
     count: made.count,
     attributes: made.attributes,
     bounds: made.bounds,
+    data: made.data,
     issue: undefined,
     simulation: { table: made.table, rate: simulation.rate, steps: simulation.steps, step, toward },
   }

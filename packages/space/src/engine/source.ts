@@ -337,12 +337,18 @@ export const source = <
   // Like the placement cache, keep the buffers alive exactly while their shot
   // is reachable. All shutter samples belong to the same shot.
   const clouds = new WeakMap<object, Points.Buffers>()
+  // The compiler decoded each sample's things where they were placed and checked what the samples
+  // share: the shutter it hands over is bound as it is, as a single world found in frames is.
+  const compiled = new WeakMap<object, Shot>()
   const captureShot: Points.CaptureShot = (input, buffers) => {
     const shot = "exposures" in input ? input : capture(input)
+    if ("exposures" in shot) compiled.set(shot, shot)
     if (buffers.size > 0) clouds.set(shot, buffers)
     return shot
   }
   const decode = (input: unknown): Effect.Effect<Shot, Schema.SchemaError> => {
+    const shutter = Predicate.isObject(input) ? compiled.get(input) : undefined
+    if (shutter !== undefined) return Effect.succeed(shutter)
     if (Predicate.hasProperty(input, "exposures")) return decodeExposures(input)
     const known = Predicate.isObject(input) ? frames.get(input) : undefined
     if (known !== undefined) return Effect.succeed(known.world)
