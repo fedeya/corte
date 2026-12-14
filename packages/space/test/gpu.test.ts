@@ -157,6 +157,30 @@ it.effect("shares geometry across simultaneous draws, shutter samples and seeks,
   }).pipe(Effect.provide(services)),
 )
 
+it.effect("keeps the shapes used across a large frame when a single box changes", () =>
+  Effect.gen(function* () {
+    const { gpu, asked } = recording([10, 20, 30, 255])
+    const canvas = { width: 3, height: 2, rgba: new Uint8Array(24) }
+    const camera: Space.Camera = { position: [0, 0, 6], projection: { kind: "perspective", fov: 40 } }
+    const source = Space.tags.world.camera(camera)[owner].source
+    const drawer = yield* source[PrepareId].pipe(Effect.provideService(Gpu.Gpu, gpu))
+    const boxes = (start: number, count: number): Space.World => ({
+      camera,
+      things: Array.from({ length: count }, (_, i) => ({ mesh: { kind: "box", width: start + i } })),
+    })
+    const first = boxes(1, 128)
+    const render = (start: number) => drawer.fill(canvas, source.with({ exposures: [first, boxes(start, 129)] }).params)
+    yield* render(129)
+    yield* render(130)
+    expect(asked.stages).toBe(1)
+    expect(asked.meshes).toBe(258)
+    // The next shot leaves all those shapes behind, so the stage can be reclaimed.
+    yield* drawer.fill(canvas, source.with(boxes(300, 1)).params)
+    expect(asked.stages).toBe(2)
+    expect(asked.meshes).toBe(259)
+  }).pipe(Effect.provide(services)),
+)
+
 it.effect("shares equivalent model and picture values only within one prepared film", () =>
   Effect.gen(function* () {
     const { gpu, asked } = recording([255, 255, 255, 255])
