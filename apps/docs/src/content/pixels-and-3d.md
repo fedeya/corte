@@ -420,7 +420,83 @@ Each render process runs the simulation when it prepares the timeline. Each reco
 a hundred bodies take about 3.2 MiB for poses. Reading a frame only needs the two neighboring
 steps. Run `bun benchmarks/physics.ts` in the repository to measure both costs on your machine.
 Nothing is kept between runs, so an edit to the world always simulates again. There are no
-joints, locked axes or 2D bodies yet.
+locked axes, motors, springs or 2D bodies yet.
+
+### Bodies held together
+
+Put `h.joint` in a body to hold it to another body, named in `to`, or to the world when `to` is
+left out. `anchor` is the point it's held at, a point of the body's own in the coordinates its
+meshes are in. `.hinge` lets the body turn round `axis` and `.slide` lets it run along it, `axis`
+also in the body's own axes. `.ball` lets it turn any way round the anchor, and `.weld` holds it
+as it's placed. Two bodies a joint holds don't collide with each other. A body can hold several
+joints, each with its own `name`.
+
+Place the bodies at rest, joined: the other body's side is where the anchor is then. A hinge's
+`angle` or a slide's `travel` opens the joint from there before the simulation starts, carrying
+the body and whatever hangs from it, and its stops, `min` and `max`, count from the rest too:
+degrees from -180 to 180 for a hinge, units for a slide. So a door placed closed and given
+`angle: -30` starts ajar, and its stops still say where it's closed and how far it opens.
+
+These joints are simulated: the bodies they hold swing, slide and stop as gravity, the bodies
+they hit and their stops move them. For a part whose turn or run the film says at each moment,
+a lid opened by a curve, use `.hinge` or `.slide` on a Space part instead.
+
+```ts
+import { Film, Physics, Sound, Space, Video } from "corte-video"
+import { Foley } from "corte-video/kit"
+import { Effect } from "effect"
+
+const h = Space.tags
+const scene = h.group(
+  h.rigidBody.type("fixed").name("post").position([0, 0.5, 0])
+    .children(h.box.geometry({ width: 0.2, height: 1.2, depth: 0.2 })),
+  // A plank placed level, hinged on its left end and let go 20° down, falls onto its stop at -60°.
+  h.rigidBody.name("plank").position([0.6, 1, 0]).children(
+    h.box.geometry({ width: 1.2, height: 0.05, depth: 0.3 }).material({ color: "#B8742F" }),
+    h.joint.hinge({ to: "post", anchor: [-0.6, 0, 0], axis: [0, 0, 1], angle: -20, min: -60, max: 0 }),
+  ),
+)
+
+export default Film.make({
+  video: { width: 1280, height: 720, fps: 30 },
+  timeline: () =>
+    Effect.gen(function* () {
+      const swing = yield* Physics.simulate({ scene, length: "3 seconds" })
+      const plank = yield* Physics.joint(swing, "plank", "hinge")
+      const Flap = Space.view({
+        name: "Flap",
+        reads: { time: Video.Time },
+        view: (h) => h.world
+          .camera({ position: [0.6, 0.6, 4], target: plank.at(h.reads.time).position, projection: { kind: "perspective", fov: 40 } })
+          .children(Physics.at(swing, h.reads.time)),
+      })
+      const Shot = Video.view({ name: "Shot", view: (h) => h.space(Flap(h, {})) })
+      yield* Film.shot(
+        Shot,
+        Effect.gen(function* () {
+          // It bangs when its stop holds it, as loud as it came in.
+          for (const stop of plank.stops) {
+            yield* Effect.forkScoped(
+              Effect.andThen(Film.until(stop.at), Sound.play(Foley.clack(), { gain: Math.min(1, stop.speed / 300) })),
+            )
+          }
+          yield* Film.until(swing.end)
+        }),
+      )
+    }),
+}).pipe(Film.provide(Physics.layer))
+```
+
+`Physics.joint` finds a joint by its name and its kind: its body's name unless `name` says
+otherwise, and `"hinge"`, `"slide"`, `"ball"` or `"weld"`. A name that isn't there, or a joint of
+another kind, fails with `UnknownJoint`, which lists the ones there are. `at` gives where it is at
+any moment: a hinge's `angle` and a slide's `travel` from the rest, the anchor's `position` in the
+world, and `gap`, how far apart its two sides are where it holds them, about 0 while it holds. A
+hinge's or a slide's `stops` lists each time it reached a stop, with the `end` it reached and how
+fast it came in, in degrees or units a second. For a world given as `bodies`, give `joints` by name,
+each with the `body` that holds it and the `to` it's held to, as contacts name them:
+`{ body: "chain", index: 2 }`. Joints can't yet break, drive themselves with a motor, or act as
+springs or ropes.
 
 ### Point clouds from arrays
 

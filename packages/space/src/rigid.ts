@@ -13,7 +13,7 @@ import { Resource } from "./engine/resources.ts"
 import * as Rigid from "./rigid-model.ts"
 import type { Content } from "./space.ts"
 
-export type { Solid, Colliders, Shape, Start, Push } from "./rigid-model.ts"
+export type { Solid, Colliders, Shape, Start, Push, Joint, Hold, Stops } from "./rigid-model.ts"
 type Node = View.Node<unknown, unknown>
 type Poses = Readonly<Record<string, Rigid.Start>>
 const placement = Schema.decodeUnknownSync(Schema.Struct(placed))
@@ -22,8 +22,19 @@ const geometry = Schema.decodeUnknownSync(Shape)
 const origin: Vec3 = [0, 0, 0]
 
 export class Invalid extends Schema.TaggedError<Invalid>()("Invalid", { body: Schema.String, reason: Schema.String }) {}
+export class Unjoined extends Schema.TaggedError<Unjoined>()("Unjoined", {
+  joint: Schema.String,
+  reason: Schema.String,
+}) {}
 const fail = (body: string, reason: string): never => {
   throw new Invalid({ body, reason })
+}
+const unjoined = (joint: string, reason: string): never => {
+  throw new Unjoined({ joint, reason })
+}
+const jointName = (node: Node) => {
+  const linked = node._tag === "Element" ? node.props["joint"] : undefined
+  return (Rigid.isLinked(linked) ? linked.joint.name : undefined) ?? "h.joint"
 }
 
 const axes = (m: M.Affine): V.Basis => [
@@ -97,9 +108,13 @@ const fitted = (shape: Rigid.Shape, matrix: M.Affine): Part => {
 const containsBody = (node: Node): boolean =>
   node._tag === "Element" && (node.tag === "space-rigid-body" || node.children.some(containsBody))
 
+const isJoint = (node: Node) => node._tag === "Element" && node.tag === "space-joint"
+const loose = "Put h.joint directly in the h.rigidBody it holds, not in a group or another part"
+
 const infer = (name: string, node: Node, parent: M.Affine, moving: boolean, parts: Array<Part>) => {
   if (node._tag !== "Element") return fail(name, "A mounted view needs an explicit .collider(...) on h.rigidBody")
   if (node.tag === "space-point" || node.tag === "space-spot") return
+  if (node.tag === "space-joint") return unjoined(jointName(node), loose)
   if (node.tag === "space-rigid-body") {
     return fail(name, "A rigid body cannot contain another body. Put them side by side in h.group")
   }
@@ -160,14 +175,37 @@ const infer = (name: string, node: Node, parent: M.Affine, moving: boolean, part
   parts.push({ kind: moving ? "hull" : "surface", mesh: transformed(build(shape), matrix) })
 }
 
+/**
+ * A joint a body holds, in the simulation's units: its anchor in the body's own axes, scaled as its
+ * colliders are, and a slide's stops and travel scaled with it. `scale` is how many simulation units one of
+ * the body's group's is, to read a slide's travel back in the units it was given in.
+ */
+export interface Held {
+  readonly name: string
+  readonly body: string
+  readonly joint: Rigid.Joint
+  readonly scale: number
+}
+const scaled = (joint: Rigid.Joint, scale: number): Rigid.Joint => {
+  const anchor = joint.anchor && ([joint.anchor[0] * scale, joint.anchor[1] * scale, joint.anchor[2] * scale] as const)
+  const placed = anchor === undefined ? joint : { ...joint, anchor }
+  if (placed.kind !== "slide") return placed
+  const travel = placed.travel === undefined ? {} : { travel: placed.travel * scale }
+  return placed.min === undefined
+    ? { ...placed, ...travel }
+    : { ...placed, ...travel, min: placed.min * scale, max: placed.max * scale }
+}
+
 export interface Assembly {
   readonly options: Rigid.Options
   readonly parts: ReadonlyArray<Part>
 }
 export const compile = <R, C extends boolean>(scene: Content<R, C>) => {
   const assemblies = new Map<string, Assembly>()
+  const joints = new Map<string, Held>()
   const visit = (node: Node, parent: M.Affine): ((poses: Poses) => Node) => {
     if (node._tag !== "Element") return () => node
+    if (node.tag === "space-joint") return unjoined(jointName(node), loose)
     if (node.tag === "space-group") {
       const matrix = M.placeIn(parent, placement(node.props))
       const children = node.children.map((child) => visit(child, matrix))
@@ -187,15 +225,30 @@ export const compile = <R, C extends boolean>(scene: Content<R, C>) => {
     const parentScale = M.affine({ scale: frame.scale })
     const parts: Array<Part> = []
     const { collider, placement: driver, ...settings } = options
+    const drawn = node.children.filter((child) => !isJoint(child))
+    for (const child of node.children) {
+      if (child._tag !== "Element" || !isJoint(child)) continue
+      const linked = child.props["joint"]
+      if (!Rigid.isLinked(linked)) return unjoined(name, "Make each joint with h.joint.hinge, .slide, .ball or .weld")
+      const { name: given, ...joint } = linked.joint
+      const called = given ?? name
+      if (!called.trim() || joints.has(called)) {
+        return unjoined(
+          called,
+          `Two joints are called "${called}". A joint is called by its body's name: give each joint of a body that holds several, or that shares a name with another joint, a unique name, as h.joint.hinge({ name, ... })`,
+        )
+      }
+      joints.set(called, { name: called, body: name, joint: scaled(joint, frame.scale), scale: frame.scale })
+    }
     if (collider !== undefined) {
-      if (node.children.some(containsBody)) {
+      if (drawn.some(containsBody)) {
         return fail(name, "A rigid body cannot contain another body. Put them side by side in h.group")
       }
       for (const part of "kind" in collider ? [collider] : collider) {
         parts.push(fitted(part, M.placeIn(parentScale, part)))
       }
     } else {
-      for (const child of node.children) infer(name, child, parentScale, options.kind !== "fixed", parts)
+      for (const child of drawn) infer(name, child, parentScale, options.kind !== "fixed", parts)
     }
     if (!parts.length) return fail(name, "Give h.rigidBody a mesh child or an explicit .collider(...)")
     const placedOptions =
@@ -205,7 +258,7 @@ export const compile = <R, C extends boolean>(scene: Content<R, C>) => {
     assemblies.set(name, { options: placedOptions, parts })
     return (poses) => {
       const actual = poses[name] ?? fail(name, "The recording has no pose for this body")
-      return { ...node, tag: "space-group", props: { ...props, ...frame.local(actual) } }
+      return { ...node, tag: "space-group", props: { ...props, ...frame.local(actual) }, children: drawn }
     }
   }
   const root = View.toNode(scene[content])
@@ -215,6 +268,7 @@ export const compile = <R, C extends boolean>(scene: Content<R, C>) => {
   }
   return {
     assemblies,
+    joints,
     draw: (poses: Poses) => {
       const node = draw(poses)
       if (node._tag !== "Element") return fail("scene", "Give Physics.simulate an h.group or an h.rigidBody")
