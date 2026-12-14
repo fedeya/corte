@@ -1148,12 +1148,12 @@ export function simulate(
             : new ShapeError({ body: "scene", reason: String(error) }),
     })
     const bodies = yield* sceneBodies(tree.assemblies)
-    const joints: Record<string, Joint<NamedBodies>> = {}
+    const joints = new Map<string, Joint<NamedBodies>>()
     for (const { name, body, joint } of tree.joints.values()) {
       const { to, ...held } = joint
-      joints[name] = { ...held, body: { body }, ...(to === undefined ? {} : { to: { body: to } }) }
+      joints.set(name, { ...held, body: { body }, ...(to === undefined ? {} : { to: { body: to } }) })
     }
-    const recording = yield* physics.simulate({ ...clock, bodies, joints })
+    const recording = yield* physics.simulate({ ...clock, bodies, joints: Object.fromEntries(joints) })
     // A joint reads back in the units of the group its body is in, as its stops were given.
     const kept = recording[saved]
     return {

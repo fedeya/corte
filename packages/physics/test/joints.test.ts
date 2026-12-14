@@ -288,6 +288,23 @@ layer(Layer.mergeAll(Physics.layer, services, Digest.layerWebCrypto))("Joints", 
     }),
   )
 
+  it.effect("keeps a weld named __proto__ explicitly or after its body", () =>
+    Effect.gen(function* () {
+      for (const name of ["sign", "__proto__"]) {
+        const weld = name === "sign" ? h.joint.weld({ name: "__proto__" }) : h.joint.weld({})
+        const made = yield* Physics.simulate({
+          length: "1 second",
+          scene: h.rigidBody.name(name).position([0, 1, 0]).children(h.box, weld),
+        })
+        const joint = yield* Physics.joint(made, "__proto__", "weld")
+        const sign = yield* Physics.follow(made, name)
+        const end = now(1, "1 second")
+        expect(joint.at(end).gap).toBeLessThan(1e-3)
+        expect(sign(end).position[1]).toBeCloseTo(1, 3)
+      }
+    }),
+  )
+
   it.effect("swings a ball joint pendulum with the period its length gives, and welds hold", () =>
     Effect.gen(function* () {
       // A bob a unit below the pivot at (0, 2, 0), let go 5° out: its anchor is the pivot, said from the bob.
