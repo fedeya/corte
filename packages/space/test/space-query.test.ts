@@ -137,7 +137,7 @@ const bruteNearest = (triangles: ReadonlyArray<Placed>, p: Vec3) => {
   return best
 }
 
-const surfacesOf = (parts: Parameters<typeof Space.surfaces>[0]) => Result.getOrThrow(Space.surfaces(parts))
+const surfacesOf = (parts: Parameters<typeof Space.hittable>[0]) => Result.getOrThrow(Space.hittable(parts))
 
 describe("Space.hit", () => {
   const terrain = hills(24)
@@ -179,7 +179,7 @@ describe("Space.hit", () => {
       const got = Option.getOrThrow(found)
       expect(got.distance).toBeCloseTo(expected.distance, 5)
       expect(length(sub(got.point, add(origin, direction, expected.distance)))).toBeLessThan(1e-5)
-      expect(got.copies).toEqual([expected.copy])
+      expect(got.rows).toEqual([expected.copy])
       expect(got.keys).toEqual(["field", "hills"])
       // Its face normal stands square to the placed triangle.
       const tri = triangles.find((t) => t.copy === expected.copy && t.triangle === got.triangle)
@@ -241,7 +241,7 @@ describe("Space.nearest", () => {
   })
 })
 
-describe("Space.surfaces", () => {
+describe("Space.hittable", () => {
   it("meets shapes as they're built, named surfaces, hidden copies left out", () => {
     const parts = Space.tags.group.children(
       Space.tags.box.key("crate").position([0, 0.5, 0]),
@@ -257,7 +257,7 @@ describe("Space.surfaces", () => {
     expect(Option.isNone(down(3))).toBe(true)
     const ball = Option.getOrThrow(down(6))
     expect(ball.keys).toEqual(["ball"])
-    expect(ball.copies).toEqual([1])
+    expect(ball.rows).toEqual([1])
     expect(ball.point[1]).toBeCloseTo(1, 2)
   })
 
@@ -275,7 +275,7 @@ describe("Space.surfaces", () => {
   })
 
   it("refuses what it can't follow, saying where and what to do", () => {
-    const refused = Space.surfaces(Space.tags.group.key("deck").children(Space.tags.sprite.key("glint")))
+    const refused = Space.hittable(Space.tags.group.key("deck").children(Space.tags.sprite.key("glint")))
     expect(Result.isFailure(refused)).toBe(true)
     if (Result.isFailure(refused)) {
       expect(refused.failure._tag).toBe("UnhittablePartError")
@@ -285,7 +285,7 @@ describe("Space.surfaces", () => {
   })
 })
 
-describe("Space.surfaces of a model", () => {
+describe("Space.hittable of a model", () => {
   it.effect("follows its posed nodes, names the node met, and leaves out a node posed invisible", () =>
     Effect.gen(function* () {
       const model = yield* imported(hinged().document)

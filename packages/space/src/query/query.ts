@@ -1,4 +1,4 @@
-import type { Camera, SurfacePoint, Vec3 } from "@corte/core/Space"
+import { Camera, SurfacePoint, type Vec3 } from "@corte/core/Space"
 import { perspectiveNear } from "@corte/core/internal/space-engine"
 import { content } from "@corte/core/internal/world"
 import * as V from "@corte/runtime/Vector"
@@ -7,6 +7,7 @@ import * as Option from "effect/Option"
 import { type Pipeable, pipeArguments } from "effect/Pipeable"
 import * as Predicate from "effect/Predicate"
 import * as Result from "effect/Result"
+import * as Schema from "effect/Schema"
 import * as View from "effect/ui/View"
 import * as M from "../engine/math.ts"
 import type { Entry, Use } from "../vocabulary.ts"
@@ -16,71 +17,88 @@ import { type Copy, copiesOf, namesAt, UnhittablePartError } from "./parts.ts"
 
 export { UnhittablePartError }
 
+const Vector = Camera.fields.position
+
 /**
- * A half line through the world: from `origin`, toward `direction`, a direction of any length.
- * Only what lies between `near` and `far` along it is met, both distances in the world's units
- * from `origin`: 0 and no end by default. A `near` below 0 reaches behind the origin too.
+ * A half line: from `origin`, toward `direction`, a direction of any length, in the coordinates the
+ * parts it's asked of are given in. Only what lies between `near` and `far` along it is met, both
+ * distances in those units from `origin`: 0 and no end by default. A `near` below 0 reaches behind
+ * the origin too. `Space.ray` makes the one a camera sees along.
  *
- * @category queries
+ * @category models
  */
-export interface Ray {
-  readonly origin: Vec3
-  readonly direction: Vec3
-  readonly near?: number
-  readonly far?: number
-}
+export const Ray = Schema.Struct({
+  origin: Vector,
+  direction: Vector,
+  near: Schema.optionalKey(Schema.Number),
+  far: Schema.optionalKey(Schema.Number),
+})
+
+/**
+ * A ray, as {@link Ray} decodes it.
+ *
+ * @category models
+ */
+export type Ray = typeof Ray.Type
 
 /**
  * Where a ray met a surface, or the point of a surface nearest a point.
  *
- * `point` and `normal` are in the world. `normal` is the way the surface faces there as the
- * renderer lights it, from its mesh's normals, one long; `faceNormal` the way its triangle faces,
- * flat. `front` says whether the ray came at the triangle's front, the side its points turn
- * counterclockwise on, or for the nearest point whether the point is on that side. Both sides of
- * every triangle are met.
+ * `point`, `normal` and `distance` are in the coordinates the parts were given in: the world's when
+ * they're the world, or parts the world holds as they are, and otherwise those of the group they're
+ * drawn in. `normal` is the way the surface faces there as the renderer lights it, from its mesh's
+ * normals, one long; `faceNormal` the way its triangle faces, flat. `front` says whether the ray
+ * came at the triangle's front, the side its points turn counterclockwise on, or for the nearest
+ * point whether the point is on that side. Both sides of every triangle are met. `distance` is
+ * along the ray from its origin, or to the point.
  *
- * `local` is the same point and normal in the coordinates of the part it's on, the thing as it's
- * drawn: hand it to `Space.surfacePoint` with the part's placements to follow that point of the part
- * as it moves. `distance` is along the ray from its origin, or to the point.
+ * `local` is the same point and normal in the coordinates of the part it's on, as it's drawn: hand
+ * it to `Space.surfacePoint` with the part's placements to follow that point of the part as it
+ * moves.
  *
  * Which part: `keys` are the keys of the elements round it and its own, outermost first, the
- * unkeyed left out; `copies` the row of each `h.instances` round it, outermost first; `surface` the
+ * unkeyed left out; `rows` the row of each `h.instances` round it, outermost first; `surface` the
  * name of its mesh's surface there and `node` the model node it's in, when they have one;
  * `triangle` its triangle among the mesh's, as `Space.read` or the shape gives them; `uv` its
  * texture coordinates there, when the mesh has some.
  *
- * @category queries
+ * @category models
  */
-export interface Hit {
-  readonly distance: number
-  readonly point: Vec3
-  readonly normal: Vec3
-  readonly faceNormal: Vec3
-  readonly front: boolean
-  readonly local: SurfacePoint
-  readonly keys: ReadonlyArray<string>
-  readonly copies: ReadonlyArray<number>
-  readonly surface?: string
-  readonly node?: string
-  readonly triangle: number
-  readonly uv?: readonly [number, number]
-}
-
-const TypeId = "~corte/Space/Surfaces"
+export const Hit = Schema.Struct({
+  distance: Schema.Number,
+  point: Vector,
+  normal: Vector,
+  faceNormal: Vector,
+  front: Schema.Boolean,
+  local: SurfacePoint,
+  keys: Schema.Array(Schema.String),
+  rows: Schema.Array(Schema.Int),
+  surface: Schema.optionalKey(Schema.String),
+  node: Schema.optionalKey(Schema.String),
+  triangle: Schema.Int,
+  uv: Schema.optionalKey(Schema.Tuple([Schema.Number, Schema.Number])),
+})
 
 /**
- * The surfaces of some spatial parts, placed as the renderer draws them at one moment, ready for
- * rays and nearest points. Make them with `Space.surfaces`.
+ * A hit, as {@link Hit} decodes it.
  *
- * @category queries
+ * @category models
  */
-export interface Surfaces extends Pipeable {
+export type Hit = typeof Hit.Type
+
+const TypeId = "~corte/Space/Hittable"
+
+/**
+ * Spatial parts placed as the renderer draws them at one moment, their triangles indexed, ready
+ * for rays and nearest points. Make them with `Space.hittable`.
+ *
+ * @category models
+ */
+export interface Hittable extends Pipeable {
   readonly [TypeId]: typeof TypeId
-  /** How many mesh copies they hold. */
-  readonly copies: number
 }
 
-class Held implements Surfaces {
+class Held implements Hittable {
   readonly [TypeId] = TypeId
   readonly list: ReadonlyArray<Copy>
   readonly tree: Copies.Tree
@@ -106,27 +124,29 @@ class Held implements Surfaces {
     })
     this.tree = Copies.build(boxes)
   }
-  get copies() {
-    return this.list.length
+  toJSON() {
+    return { _id: "Hittable", copies: this.list.length }
+  }
+  toString() {
+    return `Hittable(${this.list.length} copies)`
   }
   pipe() {
     return pipeArguments(this, arguments)
   }
 }
 
-const isSurfaces = (value: unknown): value is Held => Predicate.hasProperty(value, TypeId)
-
-type Part = Entry<Use, "node" | "world", unknown, boolean>
+const isHittable = (value: unknown): value is Held => Predicate.hasProperty(value, TypeId)
 
 /**
- * The surfaces of spatial parts, the parts a view draws, placed as the renderer places them: their
- * groups, batches, anchors, slides, hinges and targets, a model's posed nodes and a mesh's
- * deformation included. The parts are where the world would put them as its own: give the
- * outermost group they're drawn in, or the whole world.
+ * Spatial parts, the parts a view draws, ready for rays and nearest points, placed as the renderer
+ * places them: their groups, batches, anchors, slides, hinges and targets, a model's posed nodes
+ * and a mesh's deformation included. The parts are where the world would put them as its own, so
+ * what's met is in the world's coordinates when they're the world, or parts it holds as they are;
+ * give the outermost group they're drawn in, or the whole world.
  *
- * A mesh's triangles are indexed once while the mesh lives, and a shape's while it keeps its
- * numbers, so surfaces made every frame only place what's indexed. A deformed mesh is indexed
- * again each time it's given.
+ * A mesh's triangles are indexed once while the mesh lives, a shape's while it keeps its numbers,
+ * and a mesh bent by a field while it keeps the field's numbers, so parts made hittable every frame
+ * only place what's indexed.
  *
  * Copies a batch hides, with no opacity, and model nodes posed invisible aren't met; lights aren't
  * either. Holes a picture's clear parts cut aren't seen: a ray meets the triangle.
@@ -134,7 +154,8 @@ type Part = Entry<Use, "node" | "world", unknown, boolean>
  * Fails with `UnhittablePartError` for what's drawn where a query can't follow: a model file not
  * read yet, a skinned model or a posed one with morph targets, a deformed model, a shader that
  * moves vertices or cuts holes, sprites, ribbons, points, solid text, a rigid body before its
- * simulation, and a `Space.view` call.
+ * simulation, and a `Space.view` call. A view has no error channel: unwrap it with
+ * `Result.getOrThrow`, as `Space.nodePlacement`'s, or with `Effect.fromResult` in a timeline.
  *
  * ```ts
  * import { Space } from "corte-video"
@@ -146,16 +167,18 @@ type Part = Entry<Use, "node" | "world", unknown, boolean>
  *   )
  *
  * // Where a ball dropped at x = 1, z = -2 lands on the deck tilted 10 degrees.
- * export const landing = Space.surfaces(ground(10)).pipe(
+ * export const landing = Space.hittable(ground(10)).pipe(
  *   Result.map(Space.hit({ origin: [1, 10, -2], direction: [0, -1, 0] })),
  *   Result.map(Option.map((hit) => hit.point)),
  * )
  * ```
  *
- * @category queries
+ * @category constructors
  */
-export const surfaces = (parts: Part | ReadonlyArray<Part>): Result.Result<Surfaces, UnhittablePartError> => {
-  const list = Array.isArray(parts) ? parts : [parts as Part]
+export const hittable = (
+  parts: Entry<Use, "node" | "world", unknown, boolean> | ReadonlyArray<Entry<Use, "node" | "world", unknown, boolean>>,
+): Result.Result<Hittable, UnhittablePartError> => {
+  const list = "length" in parts ? parts : [parts]
   return Result.map(
     copiesOf(list.map((part) => View.toNode(part[content]))),
     (copies) => new Held(copies.filter((copy) => copy.inverse.every(Number.isFinite))),
@@ -220,7 +243,7 @@ const describe = (copy: Copy, meeting: Geometry.Meeting, side: (face: Vec3, poin
     front: side(faceNormal, point),
     local: { point: M.point(copy.own, p), normal: turn(copy.ownTurn, smooth) },
     keys: copy.keys,
-    copies: copy.rows,
+    rows: copy.rows,
     ...names,
     triangle,
     ...(uvs === undefined || uvs.length === 0 ? {} : { uv: [blend(uvs, 2, 0), blend(uvs, 2, 1)] as const }),
@@ -330,35 +353,35 @@ const all = (surfaces: Held, ray: Ray): ReadonlyArray<Hit> => {
  * import { Option, Result } from "effect"
  *
  * const shelf = Space.tags.box.key("shelf").position([0, 1, 0]).geometry({ width: 2, height: 0.1, depth: 1 })
- * export const top = Result.map(Space.surfaces(shelf), (surfaces) =>
- *   Space.hit(surfaces, { origin: [0, 5, 0], direction: [0, -1, 0] }).pipe(Option.map((hit) => hit.point)),
+ * export const top = Result.map(Space.hittable(shelf), (parts) =>
+ *   Space.hit(parts, { origin: [0, 5, 0], direction: [0, -1, 0] }).pipe(Option.map((hit) => hit.point)),
  * )
  * ```
  *
- * @category queries
+ * @category projection
  */
 export const hit: {
-  (ray: Ray): (surfaces: Surfaces) => Option.Option<Hit>
-  (surfaces: Surfaces, ray: Ray): Option.Option<Hit>
-} = Function.dual(2, (surfaces: Surfaces, ray: Ray): Option.Option<Hit> =>
-  isSurfaces(surfaces) ? first(surfaces, ray) : Option.none(),
+  (ray: Ray): (hittable: Hittable) => Option.Option<Hit>
+  (hittable: Hittable, ray: Ray): Option.Option<Hit>
+} = Function.dual(2, (hittable: Hittable, ray: Ray): Option.Option<Hit> =>
+  isHittable(hittable) ? first(hittable, ray) : Option.none(),
 )
 
 /**
  * Every surface a ray meets between its `near` and `far`, nearest first: each wall it passes
  * through, both sides of each. At one distance, they come in the order the parts were given.
  *
- * @category queries
+ * @category projection
  */
 export const hits: {
-  (ray: Ray): (surfaces: Surfaces) => ReadonlyArray<Hit>
-  (surfaces: Surfaces, ray: Ray): ReadonlyArray<Hit>
-} = Function.dual(2, (surfaces: Surfaces, ray: Ray): ReadonlyArray<Hit> =>
-  isSurfaces(surfaces) ? all(surfaces, ray) : [],
+  (ray: Ray): (hittable: Hittable) => ReadonlyArray<Hit>
+  (hittable: Hittable, ray: Ray): ReadonlyArray<Hit>
+} = Function.dual(2, (hittable: Hittable, ray: Ray): ReadonlyArray<Hit> =>
+  isHittable(hittable) ? all(hittable, ray) : [],
 )
 
 /**
- * The point of the surfaces nearest a point of the world, measured in the world, so a part its
+ * The point of the parts nearest a point, measured in the coordinates they were given in, so a part its
  * groups squash is measured as it's drawn: nothing when they hold no triangles, or none comes
  * nearer than `within`. Its `distance` is to the point, and `front` says whether the point is on
  * the front of the triangle it's nearest.
@@ -369,25 +392,25 @@ export const hits: {
  *
  * const post = Space.tags.cylinder.geometry({ radius: 0.2, height: 3 })
  * // How far a fly at [1, 1, 0] is from the post, and which way to push it out.
- * export const gap = Result.map(Space.surfaces(post), Space.nearest([1, 1, 0])).pipe(
+ * export const gap = Result.map(Space.hittable(post), Space.nearest([1, 1, 0])).pipe(
  *   Result.map(Option.map((hit) => ({ distance: hit.distance, away: hit.normal }))),
  * )
  * ```
  *
- * @category queries
+ * @category projection
  */
 export const nearest: {
-  (point: Vec3, options?: { readonly within?: number }): (surfaces: Surfaces) => Option.Option<Hit>
-  (surfaces: Surfaces, point: Vec3, options?: { readonly within?: number }): Option.Option<Hit>
+  (point: Vec3, options?: { readonly within?: number }): (hittable: Hittable) => Option.Option<Hit>
+  (hittable: Hittable, point: Vec3, options?: { readonly within?: number }): Option.Option<Hit>
 } = Function.dual(
-  (args) => isSurfaces(args[0]),
-  (surfaces: Surfaces, point: Vec3, options?: { readonly within?: number }): Option.Option<Hit> => {
-    if (!isSurfaces(surfaces) || !point.every(Number.isFinite)) return Option.none()
+  (args) => isHittable(args[0]),
+  (hittable: Hittable, point: Vec3, options?: { readonly within?: number }): Option.Option<Hit> => {
+    if (!isHittable(hittable) || !point.every(Number.isFinite)) return Option.none()
     const within = options?.within ?? Infinity
     if (!(within > 0)) return Option.none()
     let best: { copy: Copy; meeting: Geometry.Meeting } | undefined
-    Copies.nearPoint(surfaces.tree, point, within, (which, limit) => {
-      const copy = surfaces.list[which]
+    Copies.nearPoint(hittable.tree, point, within, (which, limit) => {
+      const copy = hittable.list[which]
       if (copy === undefined) return limit
       const meeting = Geometry.nearest(copy.index, copy.matrix, copy.inverse, copy.even, point, limit)
       if (meeting === undefined) return limit
@@ -415,7 +438,7 @@ export const nearest: {
  * export const middle = Space.ray(camera, { x: 0, y: 0, width: 1920, height: 1080 }, { x: 960, y: 540 })
  * ```
  *
- * @category queries
+ * @category projection
  */
 export const ray = (
   camera: Camera,

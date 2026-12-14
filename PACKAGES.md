@@ -221,6 +221,8 @@ import each symbol from the package that implements it.
   [projection](packages/space/src/projection.ts) use the same [transforms](packages/space/src/engine/math.ts)
   as rendering. Combining a mesh and staging it for the GPU both follow its
   [surface runs](packages/space/src/engine/surfaces.ts).
+  [Surface queries](packages/space/src/query/query.ts) read the same parts a view draws, place them
+  by those transforms, poses and deformations, and index each mesh's triangles with three-mesh-bvh.
   The [renderer](packages/space/src/engine/renderer.ts) and
   [inspection](packages/space/src/engine/inspect.ts) share [model poses](packages/space/src/engine/pose.ts),
   [animation sampling](packages/space/src/engine/animation.ts), camera passes and

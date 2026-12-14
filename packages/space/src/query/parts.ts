@@ -288,38 +288,67 @@ const meshPart = (node: Element, here: string, named: ReadonlyArray<string>): Pl
     const index = key === undefined ? indexOf(mesh) : indexOfShape(key, () => mesh)
     return (out, parent, rows) => out.push(copy(index, M.placeIn(parent, placement), M.identity, named, rows, 0, mesh))
   }
-  // Deformed as the renderer deforms it: by the same field or grid, from the same rest.
+  // Deformed as the renderer deforms it: by the same field or grid, from the same rest. The same
+  // mesh bent by the same field with the same numbers is the same surface, indexed once.
   const field = node.props["field"]
-  const fields: Array<Registered> =
-    isResource(field) && field.data.kind === "field"
-      ? [{ name: field.data.value.name, [definition]: field.data.value }]
-      : []
-  const palette: Array<number> = []
-  const moved = deform(mesh, restOf(mesh), fields, deformation as never, palette, -1, (issue) => refuse(here, issue))
-  const normals = new Float32Array(mesh.normals.length)
-  for (let vertex = 0; vertex < normals.length / 3; vertex++) {
-    // The frame each point is carried by turns its normal by its cofactors.
-    const f = (k: number) => palette[vertex * 16 + k] ?? 0
-    const x: Vec3 = [f(0), f(1), f(2)]
-    const y: Vec3 = [f(4), f(5), f(6)]
-    const z: Vec3 = [f(8), f(9), f(10)]
-    const n = (k: number) => mesh.normals[vertex * 3 + k] ?? 0
-    const yz = cross(y, z)
-    const zx = cross(z, x)
-    const xy = cross(x, y)
-    for (let axis = 0; axis < 3; axis++) {
-      normals[vertex * 3 + axis] = n(0) * (yz[axis] ?? 0) + n(1) * (zx[axis] ?? 0) + n(2) * (xy[axis] ?? 0)
+  const owner = isResource(field) && field.data.kind === "field" ? field.data.value : undefined
+  const fields: Array<Registered> = owner === undefined ? [] : [{ name: owner.name, [definition]: owner }]
+  const bent = deformed(mesh, owner, JSON.stringify(deformation), () => {
+    const palette: Array<number> = []
+    const moved = deform(mesh, restOf(mesh), fields, deformation as never, palette, -1, (issue) => refuse(here, issue))
+    const normals = new Float32Array(mesh.normals.length)
+    for (let vertex = 0; vertex < normals.length / 3; vertex++) {
+      // The frame each point is carried by turns its normal by its cofactors.
+      const f = (k: number) => palette[vertex * 16 + k] ?? 0
+      const x: Vec3 = [f(0), f(1), f(2)]
+      const y: Vec3 = [f(4), f(5), f(6)]
+      const z: Vec3 = [f(8), f(9), f(10)]
+      const n = (k: number) => mesh.normals[vertex * 3 + k] ?? 0
+      const yz = cross(y, z)
+      const zx = cross(z, x)
+      const xy = cross(x, y)
+      for (let axis = 0; axis < 3; axis++) {
+        normals[vertex * 3 + axis] = n(0) * (yz[axis] ?? 0) + n(1) * (zx[axis] ?? 0) + n(2) * (xy[axis] ?? 0)
+      }
     }
-  }
-  const shaped: Geometry = {
-    positions: moved.positions,
-    normals,
-    triangles: mesh.triangles,
-    ...(mesh.uvs ? { uvs: mesh.uvs } : {}),
-  }
-  const index = indexOnce(shaped)
+    const shaped: Geometry = {
+      positions: moved.positions,
+      normals,
+      triangles: mesh.triangles,
+      ...(mesh.uvs ? { uvs: mesh.uvs } : {}),
+    }
+    return { index: indexOnce(shaped), normals }
+  })
+  const { index, normals } = bent
   return (out, parent, rows) =>
     out.push(copy(index, M.placeIn(parent, placement), M.identity, named, rows, 0, mesh, normals))
+}
+
+// The bendings of each mesh kept: by the field's definition and its encoded numbers, a few at a
+// time, as a shutter's samples or a frame's several questions ask for the same ones.
+interface Bent {
+  readonly owner: unknown
+  readonly index: Index
+  readonly normals: Float32Array
+}
+const bendings = new WeakMap<Mesh, Map<string, Bent>>()
+const bendingsKept = 8
+const deformed = (mesh: Mesh, owner: unknown, key: string, make: () => Omit<Bent, "owner">): Bent => {
+  let kept = bendings.get(mesh)
+  if (kept === undefined) {
+    kept = new Map()
+    bendings.set(mesh, kept)
+  }
+  const known = kept.get(key)
+  if (known !== undefined && known.owner === owner) return known
+  const made = { owner, ...make() }
+  kept.delete(key)
+  kept.set(key, made)
+  if (kept.size > bendingsKept) {
+    const oldest = kept.keys().next()
+    if (oldest.done !== true) kept.delete(oldest.value)
+  }
+  return made
 }
 
 /** Every copy of every mesh in `roots`, placed in the world, as the renderer would draw them. */

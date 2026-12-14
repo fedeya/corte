@@ -1206,6 +1206,44 @@ What to read back, each frame:
 
 A frame depends only on its time, so a frame drawn alone, out of order or between two others holds its tips the same way. Near full stretch a little more reach straightens the joints a lot, as in any chain; leave a chain some bend where it holds a contact. The [contact study](https://github.com/fedeya/corte/blob/main/examples/6.3-astra/Contact.ts) plays two of Astra's fingertips on keys of a keyboard that tilts while the wrist leads, and steps a foot onto a platform that slides and tilts, with the gap and slip of each printed under the picture.
 
+### Resting on a surface and asking what's there
+
+A thing that rides a moving surface, a boat on a swell or a ball on a tilting tray, asks the surface where it is instead of working out its height by hand. `Space.hittable(parts)` takes the parts a view draws, the same values, and places their triangles as the renderer does: groups, batches, anchors, slides, hinges, targets, a model's posed nodes and a mesh's deformation. `Space.hit(parts, ray)` gives the first surface a ray meets, `Space.hits` every one, nearest first, and `Space.nearest(parts, point)` the nearest point of the surfaces. Each answer is a `Space.Hit`: where, how far, the normal as the renderer lights it and the triangle's own, which side was met, and which part, by its keys, its batch rows, its surface's name and its model node. `Space.ray(camera, box, point)` is the ray a camera sees along through a point of the picture, the other way from `Space.project`.
+
+```ts
+import { Deform, Space, Video } from "corte-video"
+import { Option, Result, Schema } from "effect"
+
+const Swell = Deform.field("Swell", {
+  params: Schema.Struct({ seconds: Schema.Finite }),
+  map: ([x, y, z], { seconds }) => [x, y, z + 0.3 * Math.sin(x + 1.5 * seconds)],
+})
+const resolution = Deform.Resolution.make({ columns: 80, rows: 80 })
+const camera: Space.Camera = { position: [0, 4, 9], projection: { kind: "perspective", fov: 42 } }
+
+export const Sea = Space.view({
+  name: "Sea",
+  reads: { time: Video.Time },
+  view: (h) => {
+    const seconds = h.reads.time.age
+    const water = h.group.rotation([0, 9 * seconds, 0]).children(
+      h.plane.geometry({ width: 20, height: 20, resolution }).rotation([-90, 0, 0]).deform(Swell.with({ seconds })),
+    )
+    // The water as it's drawn this frame, and the line straight down from above the buoy.
+    const sea = Result.getOrThrow(Space.hittable(water))
+    const below = Option.getOrThrow(Space.hit(sea, { origin: [1, 10, 2], direction: [0, -1, 0] }))
+    return h.world.camera(camera).children(
+      water,
+      h.cylinder.position(below.point).rotation(Space.along(below.normal)).scale([0.2, 0.8, 0.2]),
+    )
+  },
+})
+```
+
+Give the parts as the world holds them: what's met is in the coordinates the parts were given in, the world's when they're the world or parts it holds as they are. A thing drawn inside a group is asked with that group round it, as `Space.placement` takes the chain round a part. `hit.local` is the same point in the coordinates of the part it's on, for `Space.surfacePoint` to follow that point as the part moves. Both sides of every triangle are met, and `front` says which. A copy a batch hides with no opacity and a model node posed invisible aren't met.
+
+A mesh's triangles are indexed once while the mesh lives, a shape's while it keeps its numbers, and a bent mesh's while the field keeps its numbers, so asking every frame costs only placing them: a few microseconds a ray. A mesh bent anew is indexed anew, about 25 ms for 16,000 triangles. Only what the CPU can place is met: `Space.hittable` fails with `UnhittablePartError`, saying where and what to do, for a model file not read yet (read it with `Space.read`), a skinned model or a posed one with morph targets, a deformed model, a shader that moves vertices or cuts holes, sprites, ribbons, points, solid text, a rigid body before its simulation (ask `Physics.at`'s parts) and a `Space.view` call (write its parts in a function the view and the query both call). Holes a picture's clear parts cut aren't seen: a ray meets the triangle.
+
 ### Materials
 
 Without a `material`, a thing is matte, like clay, unless it's a model whose file says what it's made of (see [Models from files](#models-from-files)). Given `roughness`, `metalness`, `ior` or transmission, it reflects the sky and the lights; a `coat` reflects them over whatever is under it, matte included:

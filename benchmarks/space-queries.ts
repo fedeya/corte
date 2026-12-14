@@ -42,7 +42,7 @@ const hills = (n: number): Space.Mesh => {
   }
   return { positions, normals, triangles }
 }
-const surfaces = (parts: Parameters<typeof Space.surfaces>[0]) => Result.getOrThrow(Space.surfaces(parts))
+const surfaces = (parts: Parameters<typeof Space.hittable>[0]) => Result.getOrThrow(Space.hittable(parts))
 // Once to warm the engine up, then measured.
 const run = (shown: boolean) => {
   const report: Array<Record<string, string | number>> = []
