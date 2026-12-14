@@ -1,0 +1,102 @@
+{
+  "ok": true,
+  "video": { "width": 1600, "height": 680, "fps": 30, "durationInFrames": 130 },
+  "shots": [
+    {
+      "key": "Approach",
+      "view": "Approach",
+      "startFrame": 0,
+      "endFrame": 40,
+      "durationInFrames": 40,
+      "startSeconds": 0,
+      "endSeconds": 1.333333
+    },
+    {
+      "key": "Tunnel",
+      "view": "Tunnel",
+      "startFrame": 40,
+      "endFrame": 130,
+      "durationInFrames": 90,
+      "startSeconds": 1.333333,
+      "endSeconds": 4.333333,
+      "length": { "holds": "exactly", "seconds": 3 }
+    }
+  ],
+  "overlays": [],
+  "nests": [],
+  "sounds": [
+    {
+      "role": "music",
+      "source": "Escape velocity",
+      "startFrame": 0,
+      "endFrame": 130,
+      "startSeconds": 0,
+      "endSeconds": 4.333333
+    },
+    {
+      "role": "ambience",
+      "source": "Twin turbine",
+      "startFrame": 13,
+      "endFrame": 73,
+      "startSeconds": 0.433333,
+      "endSeconds": 2.433333
+    },
+    {
+      "role": "dialogue",
+      "source": "Perihelion/Pilot",
+      "caption": "Clear to launch.",
+      "startFrame": 0,
+      "endFrame": 40,
+      "startSeconds": 0,
+      "endSeconds": 1.313917
+    }
+  ],
+  "dialogueGaps": [],
+  "strips": [{ "kind": "voice", "name": "Perihelion/Pilot", "gain": 1, "pan": 0, "filters": [] }],
+  "changes": [
+    {
+      "target": "ambience",
+      "change": "Insert",
+      "startFrame": 0,
+      "endFrame": 130,
+      "startSeconds": 0,
+      "endSeconds": 4.333333,
+      "does": "insert compress from dialogue",
+      "filters": ["sidechain"],
+      "sidechains": [
+        {
+          "index": 0,
+          "source": "dialogue",
+          "threshold": -30,
+          "ratio": 4,
+          "knee": 9,
+          "attackSeconds": 0.008,
+          "releaseSeconds": 0.24
+        }
+      ]
+    },
+    {
+      "target": "music",
+      "change": "Insert",
+      "startFrame": 0,
+      "endFrame": 130,
+      "startSeconds": 0,
+      "endSeconds": 4.333333,
+      "does": "insert compress from dialogue",
+      "filters": ["sidechain"],
+      "sidechains": [
+        {
+          "index": 0,
+          "source": "dialogue",
+          "threshold": -30,
+          "ratio": 4,
+          "knee": 9,
+          "attackSeconds": 0.008,
+          "releaseSeconds": 0.24
+        }
+      ]
+    }
+  ],
+  "groupStops": [],
+  "warnings": []
+}

@@ -10,11 +10,15 @@ const cutting = {
   take: Schema.optional(Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 4 }))),
 }
 
+export const Competitor = Schema.Literals(["remotion", "hyperframes"])
+export type Competitor = typeof Competitor.Type
+
 export const SiteRoute = Route.union({
   Home: Route.make("/", { search: cutting }),
   Features: Route.make("/features"),
   // What an agent gets from corte: a page under the Features page.
   Agents: Route.make("/features/agents"),
+  Compare: Route.make("/compare/:engine", { params: { engine: Competitor } }),
   Guide: Route.make("/docs/:slug", { params: { slug: Schema.String }, search: cutting }),
   Reference: Route.make("/api/:module", { params: { module: Schema.String }, search: cutting }),
   // Under the page: the terminal Clac's door on the home's stage leads to (secreto/Under.ts).

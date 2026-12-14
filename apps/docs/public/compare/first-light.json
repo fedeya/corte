@@ -1,0 +1,782 @@
+{
+  "revision": "837c8208937e55c3638eacd8c351f1fb7be6f09a",
+  "scope": "Excerpts from corte CLI JSON. One empty video cache, night first, then dawn. Identity refers to each original MP4 before web compression. Reuse counts are specific to this edit.",
+  "sourceSha256": "ef8fbc7781d8dce647ed789ff94c43c8deb3cf819efb4da2c468cb0c7017fccc",
+  "frame": {
+    "frame": 512,
+    "views": [{ "view": "Orbit", "node": "r.0", "box": { "left": 0, "top": 0, "right": 1920, "bottom": 816 } }],
+    "computes": [
+      {
+        "node": "r.0",
+        "program": "Stardust",
+        "count": 96000,
+        "params": { "time": 1.3333333333333333, "open": 1, "beat": 0.472366552741015, "ignition": 0 },
+        "attributes": [],
+        "outputs": [
+          {
+            "name": "position",
+            "size": 3,
+            "bytes": 1152000,
+            "bounds": { "low": [-180, -180, -70], "high": [180, 180, 217] }
+          },
+          { "name": "color", "size": 3, "bytes": 1152000 },
+          { "name": "diameter", "size": 1, "bytes": 384000, "bounds": { "low": [0], "high": [0.25] } }
+        ]
+      }
+    ],
+    "warnings": []
+  },
+  "night": {
+    "input": { "cut": "night" },
+    "check": { "ok": true, "frames": 1440, "undeclared": [], "broken": [], "picture": [], "footage": [] },
+    "timeline": {
+      "video": { "width": 1920, "height": 816, "fps": 24, "durationInFrames": 1440 },
+      "shots": [
+        {
+          "key": "Idea",
+          "view": "Idea",
+          "startFrame": 0,
+          "endFrame": 120,
+          "durationInFrames": 120,
+          "startSeconds": 0,
+          "endSeconds": 5
+        },
+        {
+          "key": "Build",
+          "view": "Build",
+          "startFrame": 120,
+          "endFrame": 270,
+          "durationInFrames": 150,
+          "startSeconds": 5,
+          "endSeconds": 11.25
+        },
+        {
+          "key": "Dive",
+          "view": "Dive",
+          "startFrame": 270,
+          "endFrame": 360,
+          "durationInFrames": 90,
+          "startSeconds": 11.25,
+          "endSeconds": 15
+        },
+        {
+          "key": "Mist",
+          "view": "Mist",
+          "startFrame": 360,
+          "endFrame": 480,
+          "durationInFrames": 120,
+          "startSeconds": 15,
+          "endSeconds": 20
+        },
+        {
+          "key": "Orbit",
+          "view": "Orbit",
+          "startFrame": 480,
+          "endFrame": 600,
+          "durationInFrames": 120,
+          "startSeconds": 20,
+          "endSeconds": 25
+        },
+        {
+          "key": "Skyline",
+          "view": "Skyline",
+          "startFrame": 600,
+          "endFrame": 720,
+          "durationInFrames": 120,
+          "startSeconds": 25,
+          "endSeconds": 30
+        },
+        {
+          "key": "Pulse",
+          "view": "Pulse",
+          "startFrame": 720,
+          "endFrame": 780,
+          "durationInFrames": 60,
+          "startSeconds": 30,
+          "endSeconds": 32.5
+        },
+        {
+          "key": "Pass",
+          "view": "Pass",
+          "startFrame": 780,
+          "endFrame": 840,
+          "durationInFrames": 60,
+          "startSeconds": 32.5,
+          "endSeconds": 35
+        },
+        {
+          "key": "Note",
+          "view": "Note",
+          "startFrame": 840,
+          "endFrame": 960,
+          "durationInFrames": 120,
+          "startSeconds": 35,
+          "endSeconds": 40
+        },
+        {
+          "key": "Roof",
+          "view": "Roof",
+          "startFrame": 960,
+          "endFrame": 1080,
+          "durationInFrames": 120,
+          "startSeconds": 40,
+          "endSeconds": 45
+        },
+        {
+          "key": "Rail",
+          "view": "Rail",
+          "startFrame": 1080,
+          "endFrame": 1200,
+          "durationInFrames": 120,
+          "startSeconds": 45,
+          "endSeconds": 50
+        },
+        {
+          "key": "Horizon",
+          "view": "Horizon",
+          "startFrame": 1200,
+          "endFrame": 1344,
+          "durationInFrames": 144,
+          "startSeconds": 50,
+          "endSeconds": 56
+        },
+        {
+          "key": "Signature",
+          "view": "Signature",
+          "startFrame": 1344,
+          "endFrame": 1440,
+          "durationInFrames": 96,
+          "startSeconds": 56,
+          "endSeconds": 60,
+          "length": { "holds": "exactly", "seconds": 4 }
+        }
+      ],
+      "sounds": [
+        {
+          "role": "music",
+          "source": "Nightfall",
+          "startFrame": 0,
+          "endFrame": 840,
+          "startSeconds": 0,
+          "endSeconds": 35
+        },
+        {
+          "role": "ambience",
+          "source": "Incoming tide",
+          "startFrame": 120,
+          "endFrame": 240,
+          "startSeconds": 5,
+          "endSeconds": 10
+        },
+        {
+          "role": "ambience",
+          "source": "Incoming tide",
+          "startFrame": 360,
+          "endFrame": 480,
+          "startSeconds": 15,
+          "endSeconds": 20
+        },
+        {
+          "role": "ambience",
+          "source": "Magnetic rail",
+          "startFrame": 780,
+          "endFrame": 852,
+          "startSeconds": 32.5,
+          "endSeconds": 35.5
+        },
+        {
+          "role": "ambience",
+          "source": "Relay",
+          "startFrame": 870,
+          "endFrame": 876,
+          "startSeconds": 36.25,
+          "endSeconds": 36.48
+        },
+        {
+          "role": "ambience",
+          "source": "Relay",
+          "startFrame": 885,
+          "endFrame": 891,
+          "startSeconds": 36.875,
+          "endSeconds": 37.105
+        },
+        {
+          "role": "ambience",
+          "source": "Relay",
+          "startFrame": 900,
+          "endFrame": 906,
+          "startSeconds": 37.5,
+          "endSeconds": 37.73
+        },
+        {
+          "role": "music",
+          "source": "Departure",
+          "startFrame": 960,
+          "endFrame": 1200,
+          "startSeconds": 40,
+          "endSeconds": 50
+        },
+        {
+          "role": "ambience",
+          "source": "Magnetic rail",
+          "startFrame": 1080,
+          "endFrame": 1152,
+          "startSeconds": 45,
+          "endSeconds": 48
+        },
+        {
+          "role": "music",
+          "source": "Daybreak",
+          "startFrame": 1200,
+          "endFrame": 1344,
+          "startSeconds": 50,
+          "endSeconds": 56
+        },
+        {
+          "role": "ambience",
+          "source": "Incoming tide",
+          "startFrame": 1200,
+          "endFrame": 1320,
+          "startSeconds": 50,
+          "endSeconds": 55
+        },
+        {
+          "role": "music",
+          "source": "First light",
+          "startFrame": 1344,
+          "endFrame": 1440,
+          "startSeconds": 56,
+          "endSeconds": 60
+        },
+        {
+          "role": "dialogue",
+          "source": "FirstLight/Voice",
+          "caption": "Every great film starts with an idea.",
+          "startFrame": 15,
+          "endFrame": 80,
+          "startSeconds": 0.625,
+          "endSeconds": 3.33
+        },
+        {
+          "role": "dialogue",
+          "source": "FirstLight/Voice",
+          "caption": "Give it a world.",
+          "startFrame": 135,
+          "endFrame": 168,
+          "startSeconds": 5.625,
+          "endSeconds": 6.965583
+        },
+        {
+          "role": "dialogue",
+          "source": "FirstLight/Voice",
+          "caption": "Give it atmosphere.",
+          "startFrame": 375,
+          "endFrame": 415,
+          "startSeconds": 15.625,
+          "endSeconds": 17.277708
+        },
+        {
+          "role": "dialogue",
+          "source": "FirstLight/Voice",
+          "caption": "Make it feel alive.",
+          "startFrame": 615,
+          "endFrame": 655,
+          "startSeconds": 25.625,
+          "endSeconds": 27.269667
+        },
+        {
+          "role": "dialogue",
+          "source": "FirstLight/Voice",
+          "caption": "Now, imagine it differently.",
+          "startFrame": 840,
+          "endFrame": 894,
+          "startSeconds": 35,
+          "endSeconds": 37.240792
+        },
+        {
+          "role": "dialogue",
+          "source": "FirstLight/Voice",
+          "caption": "Above the rooftops, the last train home.",
+          "startFrame": 975,
+          "endFrame": 1044,
+          "startSeconds": 40.625,
+          "endSeconds": 43.493667
+        },
+        {
+          "role": "dialogue",
+          "source": "FirstLight/Voice",
+          "caption": "Not just frames. A film.",
+          "startFrame": 1212,
+          "endFrame": 1265,
+          "startSeconds": 50.5,
+          "endSeconds": 52.697083
+        }
+      ]
+    },
+    "render": {
+      "bytes": 98740308,
+      "bitrateKbps": 13165,
+      "videoBitrateKbps": 12975,
+      "audio": {
+        "loudness": -14.024560230759237,
+        "truePeak": -1.5297008930766776,
+        "attenuationDb": 0,
+        "target": { "loudness": -14 }
+      },
+      "incremental": {
+        "frames": 1440,
+        "hits": 80,
+        "misses": 1360,
+        "rasterizationsAvoided": 80,
+        "segments": {
+          "count": 24,
+          "reused": 0,
+          "framesReused": 0,
+          "encoded": 24,
+          "changed": 0,
+          "rejected": 0,
+          "stored": 24,
+          "unkept": 0
+        }
+      }
+    },
+    "rhythm": {
+      "identity": { "status": "matched" },
+      "shots": { "count": 13, "average": 4.62, "median": 5, "variation": 0.24, "shortest": 2.5, "longest": 6.25 },
+      "cuts": [120, 270, 360, 480, 600, 720, 780, 840, 960, 1080, 1200, 1344],
+      "flags": [
+        {
+          "code": "soft_cut",
+          "frame": 120,
+          "message": "SOFT CUT into Build at 5.00s: the frames either side differ by 3.2%, as two framings of one set do. Look at them if it should hit harder"
+        },
+        { "code": "static", "frame": 905, "message": "STATIC 2.1s with no visible change, 37.71s\u201339.79s" },
+        { "code": "drop", "frame": 907, "message": "DROP the loudness falls 15 LU at 37.79s" },
+        { "code": "silence", "frame": 910, "message": "SILENCE 2.1s at 37.92s" },
+        {
+          "code": "soft_cut",
+          "frame": 1344,
+          "message": "SOFT CUT into Signature at 56.00s: the frames either side differ by 2.9%, as two framings of one set do. Look at them if it should hit harder"
+        },
+        { "code": "black", "frame": 1344, "message": "BLACK 0.38s at 56.00s" },
+        { "code": "static", "frame": 1358, "message": "STATIC 3.4s with no visible change, 56.58s\u201360.00s" },
+        { "code": "silence", "frame": 1414, "message": "SILENCE 1.1s at 58.92s" },
+        { "code": "drop", "frame": 1426, "message": "DROP the loudness falls 12 LU at 59.42s" }
+      ]
+    }
+  },
+  "dawn": {
+    "input": {},
+    "check": { "ok": true, "frames": 1440, "undeclared": [], "broken": [], "picture": [], "footage": [] },
+    "timeline": {
+      "video": { "width": 1920, "height": 816, "fps": 24, "durationInFrames": 1440 },
+      "shots": [
+        {
+          "key": "Idea",
+          "view": "Idea",
+          "startFrame": 0,
+          "endFrame": 120,
+          "durationInFrames": 120,
+          "startSeconds": 0,
+          "endSeconds": 5
+        },
+        {
+          "key": "Build",
+          "view": "Build",
+          "startFrame": 120,
+          "endFrame": 270,
+          "durationInFrames": 150,
+          "startSeconds": 5,
+          "endSeconds": 11.25
+        },
+        {
+          "key": "Dive",
+          "view": "Dive",
+          "startFrame": 270,
+          "endFrame": 360,
+          "durationInFrames": 90,
+          "startSeconds": 11.25,
+          "endSeconds": 15
+        },
+        {
+          "key": "Mist",
+          "view": "Mist",
+          "startFrame": 360,
+          "endFrame": 480,
+          "durationInFrames": 120,
+          "startSeconds": 15,
+          "endSeconds": 20
+        },
+        {
+          "key": "Orbit",
+          "view": "Orbit",
+          "startFrame": 480,
+          "endFrame": 600,
+          "durationInFrames": 120,
+          "startSeconds": 20,
+          "endSeconds": 25
+        },
+        {
+          "key": "Skyline",
+          "view": "Skyline",
+          "startFrame": 600,
+          "endFrame": 720,
+          "durationInFrames": 120,
+          "startSeconds": 25,
+          "endSeconds": 30
+        },
+        {
+          "key": "Pulse",
+          "view": "Pulse",
+          "startFrame": 720,
+          "endFrame": 780,
+          "durationInFrames": 60,
+          "startSeconds": 30,
+          "endSeconds": 32.5
+        },
+        {
+          "key": "Pass",
+          "view": "Pass",
+          "startFrame": 780,
+          "endFrame": 840,
+          "durationInFrames": 60,
+          "startSeconds": 32.5,
+          "endSeconds": 35
+        },
+        {
+          "key": "Note",
+          "view": "Note",
+          "startFrame": 840,
+          "endFrame": 960,
+          "durationInFrames": 120,
+          "startSeconds": 35,
+          "endSeconds": 40
+        },
+        {
+          "key": "Rail",
+          "view": "Rail",
+          "startFrame": 960,
+          "endFrame": 1032,
+          "durationInFrames": 72,
+          "startSeconds": 40,
+          "endSeconds": 43
+        },
+        {
+          "key": "Roof",
+          "view": "Roof",
+          "startFrame": 1032,
+          "endFrame": 1104,
+          "durationInFrames": 72,
+          "startSeconds": 43,
+          "endSeconds": 46
+        },
+        {
+          "key": "Rise",
+          "view": "Rise",
+          "startFrame": 1104,
+          "endFrame": 1200,
+          "durationInFrames": 96,
+          "startSeconds": 46,
+          "endSeconds": 50
+        },
+        {
+          "key": "Horizon",
+          "view": "Horizon",
+          "startFrame": 1200,
+          "endFrame": 1344,
+          "durationInFrames": 144,
+          "startSeconds": 50,
+          "endSeconds": 56
+        },
+        {
+          "key": "Signature",
+          "view": "Signature",
+          "startFrame": 1344,
+          "endFrame": 1440,
+          "durationInFrames": 96,
+          "startSeconds": 56,
+          "endSeconds": 60,
+          "length": { "holds": "exactly", "seconds": 4 }
+        }
+      ],
+      "sounds": [
+        {
+          "role": "music",
+          "source": "Nightfall",
+          "startFrame": 0,
+          "endFrame": 840,
+          "startSeconds": 0,
+          "endSeconds": 35
+        },
+        {
+          "role": "ambience",
+          "source": "Incoming tide",
+          "startFrame": 120,
+          "endFrame": 240,
+          "startSeconds": 5,
+          "endSeconds": 10
+        },
+        {
+          "role": "ambience",
+          "source": "Incoming tide",
+          "startFrame": 360,
+          "endFrame": 480,
+          "startSeconds": 15,
+          "endSeconds": 20
+        },
+        {
+          "role": "ambience",
+          "source": "Magnetic rail",
+          "startFrame": 780,
+          "endFrame": 852,
+          "startSeconds": 32.5,
+          "endSeconds": 35.5
+        },
+        {
+          "role": "ambience",
+          "source": "Relay",
+          "startFrame": 870,
+          "endFrame": 876,
+          "startSeconds": 36.25,
+          "endSeconds": 36.48
+        },
+        {
+          "role": "ambience",
+          "source": "Relay",
+          "startFrame": 885,
+          "endFrame": 891,
+          "startSeconds": 36.875,
+          "endSeconds": 37.105
+        },
+        {
+          "role": "ambience",
+          "source": "Relay",
+          "startFrame": 900,
+          "endFrame": 906,
+          "startSeconds": 37.5,
+          "endSeconds": 37.73
+        },
+        {
+          "role": "music",
+          "source": "Departure",
+          "startFrame": 960,
+          "endFrame": 1200,
+          "startSeconds": 40,
+          "endSeconds": 50
+        },
+        {
+          "role": "ambience",
+          "source": "Magnetic rail",
+          "startFrame": 960,
+          "endFrame": 1032,
+          "startSeconds": 40,
+          "endSeconds": 43
+        },
+        {
+          "role": "music",
+          "source": "Daybreak",
+          "startFrame": 1200,
+          "endFrame": 1344,
+          "startSeconds": 50,
+          "endSeconds": 56
+        },
+        {
+          "role": "ambience",
+          "source": "Incoming tide",
+          "startFrame": 1200,
+          "endFrame": 1320,
+          "startSeconds": 50,
+          "endSeconds": 55
+        },
+        {
+          "role": "music",
+          "source": "First light",
+          "startFrame": 1344,
+          "endFrame": 1440,
+          "startSeconds": 56,
+          "endSeconds": 60
+        },
+        {
+          "role": "dialogue",
+          "source": "FirstLight/Voice",
+          "caption": "Every great film starts with an idea.",
+          "startFrame": 15,
+          "endFrame": 80,
+          "startSeconds": 0.625,
+          "endSeconds": 3.33
+        },
+        {
+          "role": "dialogue",
+          "source": "FirstLight/Voice",
+          "caption": "Give it a world.",
+          "startFrame": 135,
+          "endFrame": 168,
+          "startSeconds": 5.625,
+          "endSeconds": 6.965583
+        },
+        {
+          "role": "dialogue",
+          "source": "FirstLight/Voice",
+          "caption": "Give it atmosphere.",
+          "startFrame": 375,
+          "endFrame": 415,
+          "startSeconds": 15.625,
+          "endSeconds": 17.277708
+        },
+        {
+          "role": "dialogue",
+          "source": "FirstLight/Voice",
+          "caption": "Make it feel alive.",
+          "startFrame": 615,
+          "endFrame": 655,
+          "startSeconds": 25.625,
+          "endSeconds": 27.269667
+        },
+        {
+          "role": "dialogue",
+          "source": "FirstLight/Voice",
+          "caption": "Now, imagine it differently.",
+          "startFrame": 840,
+          "endFrame": 894,
+          "startSeconds": 35,
+          "endSeconds": 37.240792
+        },
+        {
+          "role": "dialogue",
+          "source": "FirstLight/Voice",
+          "caption": "The first train brings the morning.",
+          "startFrame": 972,
+          "endFrame": 1034,
+          "startSeconds": 40.5,
+          "endSeconds": 43.06375
+        },
+        {
+          "role": "dialogue",
+          "source": "FirstLight/Voice",
+          "caption": "Not just frames. A film.",
+          "startFrame": 1212,
+          "endFrame": 1265,
+          "startSeconds": 50.5,
+          "endSeconds": 52.697083
+        }
+      ]
+    },
+    "render": {
+      "bytes": 100127394,
+      "bitrateKbps": 13350,
+      "videoBitrateKbps": 13161,
+      "audio": {
+        "loudness": -14.019660262053675,
+        "truePeak": -1.524741705293882,
+        "attenuationDb": 0,
+        "target": { "loudness": -14 }
+      },
+      "incremental": {
+        "frames": 1440,
+        "hits": 0,
+        "misses": 360,
+        "rasterizationsAvoided": 1080,
+        "segments": {
+          "count": 27,
+          "reused": 18,
+          "framesReused": 1080,
+          "encoded": 9,
+          "changed": 0,
+          "rejected": 0,
+          "stored": 9,
+          "unkept": 0
+        }
+      }
+    },
+    "rhythm": {
+      "identity": { "status": "matched" },
+      "shots": { "count": 14, "average": 4.29, "median": 4.5, "variation": 0.28, "shortest": 2.5, "longest": 6.25 },
+      "cuts": [120, 270, 360, 480, 600, 720, 780, 840, 960, 1032, 1104, 1200, 1344],
+      "flags": [
+        {
+          "code": "soft_cut",
+          "frame": 120,
+          "message": "SOFT CUT into Build at 5.00s: the frames either side differ by 3.2%, as two framings of one set do. Look at them if it should hit harder"
+        },
+        { "code": "static", "frame": 905, "message": "STATIC 2.1s with no visible change, 37.71s\u201339.79s" },
+        { "code": "drop", "frame": 907, "message": "DROP the loudness falls 15 LU at 37.79s" },
+        { "code": "silence", "frame": 910, "message": "SILENCE 2.1s at 37.92s" },
+        {
+          "code": "soft_cut",
+          "frame": 1344,
+          "message": "SOFT CUT into Signature at 56.00s: the frames either side differ by 2.9%, as two framings of one set do. Look at them if it should hit harder"
+        },
+        { "code": "black", "frame": 1344, "message": "BLACK 0.38s at 56.00s" },
+        { "code": "static", "frame": 1358, "message": "STATIC 3.4s with no visible change, 56.58s\u201360.00s" },
+        { "code": "silence", "frame": 1414, "message": "SILENCE 1.1s at 58.92s" },
+        { "code": "drop", "frame": 1426, "message": "DROP the loudness falls 12 LU at 59.42s" }
+      ]
+    }
+  },
+  "listen": {
+    "fps": 24,
+    "frames": 1440,
+    "loudness": -14.019660262053675,
+    "truePeak": -1.524741705293882,
+    "phrases": [
+      {
+        "startFrame": 0,
+        "endFrame": 75,
+        "seconds": 0,
+        "timecode": "00:00:00:00",
+        "text": "Every great film starts with an idea."
+      },
+      { "startFrame": 87, "endFrame": 238, "seconds": 3.65, "timecode": "00:00:03:15", "text": "Give it a world." },
+      {
+        "startFrame": 358,
+        "endFrame": 890,
+        "seconds": 14.95,
+        "timecode": "00:00:14:22",
+        "text": "Give it atmosphere. Make it feel alive. Now imagine it differently."
+      },
+      {
+        "startFrame": 960,
+        "endFrame": 1377,
+        "seconds": 40,
+        "timecode": "00:00:40:00",
+        "text": "The first train brings the morning. Not just frames, a film."
+      }
+    ]
+  },
+  "rebuild": {
+    "sourceSha256": "ebae248d1dcc7f11760960df91353f87d0fa90c9822fb1dc2db3fa8ab67b7544",
+    "scope": "Separate run on an earlier draft of First Light (before the boulevard and open captions). The package build overlapped the first render. The renderer hashes workspace package files, including build output.",
+    "night": {
+      "frames": 1440,
+      "hits": 80,
+      "misses": 1360,
+      "rasterizationsAvoided": 80,
+      "segments": {
+        "count": 31,
+        "reused": 0,
+        "framesReused": 0,
+        "encoded": 31,
+        "changed": 0,
+        "rejected": 0,
+        "stored": 31,
+        "unkept": 0
+      }
+    },
+    "dawn": {
+      "frames": 1440,
+      "hits": 80,
+      "misses": 1360,
+      "rasterizationsAvoided": 80,
+      "segments": {
+        "count": 28,
+        "reused": 0,
+        "framesReused": 0,
+        "encoded": 28,
+        "changed": 0,
+        "rejected": 0,
+        "stored": 28,
+        "unkept": 0
+      }
+    }
+  }
+}

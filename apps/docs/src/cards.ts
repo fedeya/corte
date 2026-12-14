@@ -4,6 +4,8 @@
 /** The home's card. */
 export const homeCard = "/og/home.jpg"
 
+export const comparisonCard = (engine: string) => `/og/compare/${engine}.jpg`
+
 /** The Features page's card. */
 export const featuresCard = "/og/features.jpg"
 

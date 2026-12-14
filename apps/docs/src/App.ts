@@ -7,10 +7,10 @@ import { AtomRegistry } from "effect/reactivity"
 import { findGuide, guides as guideIndex } from "./guides.ts"
 import { modules } from "./modules.ts"
 import { Home } from "./pages/Home.ts"
-import { agentsPage, featuresPage, guidePages, referencePages } from "./pages/lazy.ts"
+import { agentsPage, comparisonPages, featuresPage, guidePages, referencePages } from "./pages/lazy.ts"
 import docs from "./pages/docs.module.css"
 import { Lost } from "./pages/Lost.ts"
-import { agentsTitle, featuresTitle, referenceTitle } from "./pageTitles.ts"
+import { agentsTitle, comparisonLinks, comparisonTitle, featuresTitle, referenceTitle } from "./pageTitles.ts"
 import { SiteRoute } from "./routes.ts"
 import { CutStage, cutOf, opensAt, routeOf } from "./secreto/cut/door.ts"
 import { ClacLogo, ClacSeal } from "./secreto/marks.ts"
@@ -60,10 +60,7 @@ const footerColumns: ReadonlyArray<{
 }> = [
   {
     title: "Features",
-    links: [
-      { label: "Features", href: features },
-      { label: "For agents", href: agents },
-    ],
+    links: [{ label: "Features", href: features }, { label: "For agents", href: agents }, ...comparisonLinks],
   },
   {
     title: "Guides",
@@ -179,6 +176,7 @@ export const AppNoDeps = Html.component({
       Home: () => [],
       Features: () => [Router.page(featuresPage)],
       Agents: () => [Router.page(agentsPage)],
+      Compare: ({ params }) => [Router.page(comparisonPages[params.engine])],
       Guide: ({ params }) => {
         const page = guidePages.get(params.slug)
         return page === undefined ? [] : [Router.page(page)]
@@ -202,6 +200,7 @@ export const AppNoDeps = Html.component({
       Home: () => "TypeScript video library for coding agents",
       Features: () => featuresTitle,
       Agents: () => agentsTitle,
+      Compare: ({ params }) => comparisonTitle(params.engine),
       Guide: ({ params }) => findGuide(params.slug)?.title,
       Reference: ({ params }) => {
         const module = modules.find(({ slug }) => slug === params.module)
@@ -236,7 +235,11 @@ export const AppNoDeps = Html.component({
       [active ? styles.active : "", cut.has(href) ? secreto.cut : ""].filter((name) => name !== "").join(" ")
     /** The site's sections, in the top bar and in the phone's menu. */
     const pages = [
-      { label: "Features", href: features, active: section === "Features" || section === "Agents" },
+      {
+        label: "Features",
+        href: features,
+        active: section === "Features" || section === "Agents" || section === "Compare",
+      },
       { label: "Docs", href: guides, active: section === "Guide" },
       { label: "API", href: api, active: section === "Reference" },
     ]
@@ -338,6 +341,8 @@ export const AppNoDeps = Html.component({
           Home: () => Home(h, { key: "home" }),
           Features: () => featuresPage(h, { key: features, fallback: () => Loading(h) }),
           Agents: () => agentsPage(h, { key: agents, fallback: () => Loading(h) }),
+          Compare: (route) =>
+            comparisonPages[route.params.engine](h, { key: SiteRoute.printPath(route), fallback: () => Loading(h) }),
           Guide: (route) => {
             const page = guidePages.get(route.params.slug)
             return page === undefined

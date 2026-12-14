@@ -1,0 +1,18 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <title>Launch</title>
+    <style>body {margin:0} video {position:absolute;inset:0}</style>
+  </head>
+  <body>
+    <!-- The call ends at 2.536125 s. Switch cameras at frame 77 and start the turbine 900 ms earlier. -->
+    <div id="launch" data-no-timeline data-composition-id="launch" data-start="0" data-duration="5.566667" data-width="1000" data-height="426">
+      <video id="approach" class="clip" data-start="0" data-duration="2.566667" data-track-index="0" src="Approach.mp4" muted playsinline></video>
+      <video id="tunnel" class="clip" data-start="2.566667" data-duration="3" data-track-index="0" src="Tunnel.mp4" muted playsinline></video>
+      <audio id="radio" data-start="0" data-duration="2.536125" data-track-index="1" src="radio.wav"></audio>
+      <audio id="engine" data-start="1.666667" data-duration="2" data-track-index="2" data-volume="0.35" src="engine.wav"></audio>
+      <audio id="score" data-start="0" data-duration="5.566667" data-track-index="3" data-volume="0.34" src="music.wav"
+        data-automation='{"version":1,"lanes":[{"target":"volume","points":[{"t":0,"v":0.353},{"t":2.566667,"v":0.353},{"t":2.833333,"v":1}]}]}'></audio>
+    </div>
+  </body>
+</html>

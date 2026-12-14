@@ -1,4 +1,5 @@
 import { HtmlHead } from "effect/ui/html"
+import type { Comparison } from "./comparisons.ts"
 import { homeCard } from "./cards.ts"
 import { referenceTitle } from "./pageTitles.ts"
 import { SiteRoute } from "./routes.ts"
@@ -115,6 +116,38 @@ export const article = (page: { readonly title: string; readonly description: st
           { name: page.title, path: page.path },
         ]),
       ],
+    },
+    { key: "page" },
+  )
+
+/** Both subjects and the dated source list belong to the comparison itself. */
+export const comparison = (page: Comparison) =>
+  HtmlHead.jsonLd(
+    {
+      "@context": "https://schema.org",
+      "@type": "TechArticle",
+      headline: page.title,
+      description: page.summary,
+      url: absolute(page.path),
+      dateModified: page.reviewed,
+      video: {
+        "@type": "VideoObject",
+        name: page.firstLight.title,
+        description: page.firstLight.description,
+        contentUrl: absolute(page.firstLight.movie),
+        thumbnailUrl: absolute(page.firstLight.poster),
+        duration: "PT1M",
+        inLanguage: "en",
+        uploadDate: page.reviewed,
+      },
+      inLanguage: "en",
+      isPartOf: { "@id": absolute("/#website") },
+      about: [
+        { "@id": absolute("/#corte"), version: page.corteVersion },
+        { "@type": "SoftwareApplication", name: page.name, softwareVersion: page.version, url: page.tag },
+      ],
+      citation: page.sources.map(({ href }) => href),
+      author,
     },
     { key: "page" },
   )

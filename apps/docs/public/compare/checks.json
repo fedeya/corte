@@ -1,0 +1,189 @@
+{
+  "snapshot": {
+    "longerLine": {
+      "ok": false,
+      "code": "snapshot_mismatch",
+      "counts": { "unchanged": 3, "changed": 1, "missing": 0, "incomparable": 0 },
+      "samples": [
+        {
+          "shot": "Approach",
+          "shotFrame": 15,
+          "approvedFrame": 15,
+          "filmFrame": 15,
+          "status": "changed",
+          "difference": {
+            "pixels": 0.957253,
+            "mean": 43.036,
+            "max": 255,
+            "box": { "left": 0, "top": 0, "right": 1600, "bottom": 680 }
+          }
+        },
+        {
+          "shot": "Tunnel",
+          "shotFrame": 0,
+          "approvedFrame": 40,
+          "filmFrame": 77,
+          "status": "unchanged",
+          "difference": { "pixels": 0, "mean": 0, "max": 0 }
+        },
+        {
+          "shot": "Tunnel",
+          "shotFrame": 45,
+          "approvedFrame": 85,
+          "filmFrame": 122,
+          "status": "unchanged",
+          "difference": { "pixels": 0, "mean": 0, "max": 0 }
+        },
+        {
+          "shot": "Tunnel",
+          "shotFrame": 89,
+          "approvedFrame": 129,
+          "filmFrame": 166,
+          "status": "unchanged",
+          "difference": { "pixels": 0, "mean": 0, "max": 0 }
+        }
+      ]
+    },
+    "tunnelOffset": {
+      "ok": false,
+      "code": "snapshot_mismatch",
+      "counts": { "unchanged": 1, "changed": 3, "missing": 0, "incomparable": 0 },
+      "samples": [
+        {
+          "shot": "Approach",
+          "shotFrame": 15,
+          "approvedFrame": 15,
+          "filmFrame": 15,
+          "status": "unchanged",
+          "difference": { "pixels": 0, "mean": 0, "max": 0 }
+        },
+        {
+          "shot": "Tunnel",
+          "shotFrame": 0,
+          "approvedFrame": 40,
+          "filmFrame": 40,
+          "status": "changed",
+          "difference": {
+            "pixels": 0.713277,
+            "mean": 19.763,
+            "max": 253,
+            "box": { "left": 0, "top": 0, "right": 1600, "bottom": 680 }
+          }
+        },
+        {
+          "shot": "Tunnel",
+          "shotFrame": 45,
+          "approvedFrame": 85,
+          "filmFrame": 85,
+          "status": "changed",
+          "difference": {
+            "pixels": 0.876587,
+            "mean": 37.187,
+            "max": 255,
+            "box": { "left": 0, "top": 0, "right": 1600, "bottom": 680 }
+          }
+        },
+        {
+          "shot": "Tunnel",
+          "shotFrame": 89,
+          "approvedFrame": 129,
+          "filmFrame": 129,
+          "status": "changed",
+          "difference": {
+            "pixels": 0.999994,
+            "mean": 35.842,
+            "max": 254,
+            "box": { "left": 0, "top": 0, "right": 1600, "bottom": 680 }
+          }
+        }
+      ]
+    },
+    "restored": {
+      "ok": true,
+      "counts": { "unchanged": 4, "changed": 0, "missing": 0, "incomparable": 0 },
+      "samples": [
+        {
+          "shot": "Approach",
+          "shotFrame": 15,
+          "approvedFrame": 15,
+          "filmFrame": 15,
+          "status": "unchanged",
+          "difference": { "pixels": 0, "mean": 0, "max": 0 }
+        },
+        {
+          "shot": "Tunnel",
+          "shotFrame": 0,
+          "approvedFrame": 40,
+          "filmFrame": 40,
+          "status": "unchanged",
+          "difference": { "pixels": 0, "mean": 0, "max": 0 }
+        },
+        {
+          "shot": "Tunnel",
+          "shotFrame": 45,
+          "approvedFrame": 85,
+          "filmFrame": 85,
+          "status": "unchanged",
+          "difference": { "pixels": 0, "mean": 0, "max": 0 }
+        },
+        {
+          "shot": "Tunnel",
+          "shotFrame": 89,
+          "approvedFrame": 129,
+          "filmFrame": 129,
+          "status": "unchanged",
+          "difference": { "pixels": 0, "mean": 0, "max": 0 }
+        }
+      ]
+    },
+    "differentInput": {
+      "ok": false,
+      "code": "snapshot_mismatch",
+      "counts": { "unchanged": 0, "changed": 0, "missing": 0, "incomparable": 3 },
+      "samples": [
+        {
+          "shot": "Tunnel",
+          "shotFrame": 0,
+          "approvedFrame": 40,
+          "status": "incomparable",
+          "differs": ["input: the film's --input isn't the one it was approved with"]
+        },
+        {
+          "shot": "Tunnel",
+          "shotFrame": 45,
+          "approvedFrame": 85,
+          "status": "incomparable",
+          "differs": ["input: the film's --input isn't the one it was approved with"]
+        },
+        {
+          "shot": "Tunnel",
+          "shotFrame": 89,
+          "approvedFrame": 129,
+          "status": "incomparable",
+          "differs": ["input: the film's --input isn't the one it was approved with"]
+        }
+      ]
+    }
+  },
+  "rhythm": {
+    "matchingRender": {
+      "ok": true,
+      "identity": { "status": "matched" },
+      "frames": 167,
+      "fps": 30,
+      "shots": { "count": 2, "average": 2.78, "median": 2.78, "variation": 0.08, "shortest": 2.57, "longest": 3 },
+      "cuts": [77],
+      "cutsOnOnsets": {
+        "count": 1,
+        "on": 1,
+        "onByChance": 0.25748502994011974,
+        "within1": 1,
+        "within1ByChance": 0.7065868263473054,
+        "medianOffset": 0,
+        "offsets": [0]
+      },
+      "flags": []
+    },
+    "sameDurationDifferentMix": { "ok": false, "code": "render_mismatch_error" }
+  }
+}

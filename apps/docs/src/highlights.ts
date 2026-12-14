@@ -35,8 +35,10 @@ export const languageOf = (language: string) => {
     case "shell":
     case "shellscript":
       return "sh"
+    case "wgsl":
+    case "html":
     case "json":
-      return "json"
+      return language
     default:
       return "text"
   }
