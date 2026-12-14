@@ -1,4 +1,5 @@
 import { packageName } from "@corte/core/internal/package-name"
+import * as Native from "@corte/runtime/Native"
 import * as Console from "effect/Console"
 import * as Effect from "effect/Effect"
 import * as FileSystem from "effect/FileSystem"
@@ -16,6 +17,7 @@ const Manifest = Schema.fromJsonString(
   Schema.Struct({
     name: Schema.Literal(packageName),
     version: Schema.String,
+    optionalDependencies: Schema.Record(Schema.String, Schema.String),
     peerDependencies: Schema.Struct({
       effect: Schema.String,
       "@effect/platform-bun": Schema.String,
@@ -90,18 +92,41 @@ export const newProject = Command.make(
       const bun = (args: ReadonlyArray<string>, cwd: string) =>
         spawner.exitCode(ChildProcess.make(process.execPath, args, { cwd, stdin: "ignore", stderr: "inherit" }))
 
-      // A checkout needs a tarball so the build resolves its peers in the new project.
-      const archive = `${packageName}-${manifest.version}.tgz`
-      const staging = packageFromCheckout ? yield* fs.makeTempDirectoryScoped() : undefined
-      if (staging !== undefined) {
-        const code = yield* bun(["pm", "pack", "--destination", staging], distribution)
-        if (code !== 0) {
+      // Pack both halves of a checkout. An optional dependency can be silently skipped
+      // or resolve to an older binary on npm with the very same version.
+      const packCheckout = Effect.gen(function* () {
+        const host = yield* Native.nativePlatform
+        const name = Native.nativePackageName(host)
+        const directory = path.join(packageRoot, Native.nativeDirectory(host))
+        if (manifest.optionalDependencies[name] !== manifest.version) {
           return yield* new ProjectInstallFailed({
-            message: `Could not pack the local corte build: bun pm pack exited with code ${code}`,
-            next: `cd -- ${quoted(distribution)} && bun pm pack --dry-run`,
+            message: `The local corte build has no matching renderer for ${host}`,
+            next: "Rebuild with bun run build on a supported platform",
           })
         }
-      }
+        if (!(yield* fs.exists(path.join(directory, Native.nativeFilename)))) {
+          return yield* new ProjectInstallFailed({
+            message: `Build the local renderer for ${host} before creating a project from a checkout`,
+            next: "bun run build:native",
+          })
+        }
+        const staging = yield* fs.makeTempDirectoryScoped()
+        const pack = Effect.fnUntraced(function* (pkg: string, cwd: string) {
+          const archive = `${pkg}-${manifest.version}.tgz`
+          const code = yield* bun(["pm", "pack", "--filename", path.join(staging, archive)], cwd)
+          if (code !== 0) {
+            return yield* new ProjectInstallFailed({
+              message: `Could not pack ${pkg}: bun pm pack exited with code ${code}`,
+              next: `cd -- ${quoted(cwd)} && bun pm pack --dry-run`,
+            })
+          }
+          return archive
+        })
+        const library = yield* pack(packageName, distribution)
+        const renderer = yield* pack(name, directory)
+        return { staging, library, renderer, native: { [name]: `file:./${renderer}` } }
+      })
+      const local = packageFromCheckout ? yield* packCheckout : undefined
 
       // A non-recursive mkdir claims the destination without following symlinks or reusing a directory.
       yield* fs
@@ -114,7 +139,11 @@ export const newProject = Command.make(
           ),
         )
 
-      if (staging !== undefined) yield* fs.copyFile(path.join(staging, archive), path.join(output, archive))
+      if (local !== undefined) {
+        for (const file of [local.library, local.renderer]) {
+          yield* fs.copyFile(path.join(local.staging, file), path.join(output, file))
+        }
+      }
 
       const film = template === "film"
       const { effect, "@effect/platform-bun": platform, ...optional } = manifest.peerDependencies
@@ -128,11 +157,15 @@ export const newProject = Command.make(
           ...(film ? { animatic: "./animatic.sh" } : {}),
         },
         dependencies: {
-          [packageName]: staging === undefined ? manifest.version : `file:./${archive}`,
+          [packageName]: local === undefined ? manifest.version : `file:./${local.library}`,
+          // Require the archive even when Bun skips optional dependencies.
+          ...local?.native,
           effect,
           "@effect/platform-bun": platform,
           ...(film ? Object.fromEntries(narratorPackages.map((name) => [name, optional[name]])) : {}),
         },
+        // Resolve corte's transitive dependency to the same build, even if npm has that version.
+        ...(local === undefined ? {} : { overrides: local.native }),
         devDependencies: { typescript: "^5.9.3", "@types/node": "^26.6.11" },
       }
       const entry = path.join(output, "Film.ts")

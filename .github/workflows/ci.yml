@@ -150,6 +150,31 @@ jobs:
         with:
           name: native-linux
           path: packages/natives/native-linux-x64-gnu
+      # Run the same command as Release in this disposable checkout. A new private
+      # workspace can break versioning even when every package builds on its own.
+      - name: Rehearse versioning
+        run: |
+          bun run version
+          bun scripts/natives.ts sync --check
       - run: bun run build
       - run: bun run pack:check
+      - name: Install and render outside the workspace
+        env:
+          CORTE_CACHE: ${{ runner.temp }}/corte-cache
+        run: |
+          if ! ffmpeg -version >/dev/null 2>&1; then
+            sudo apt-get update
+            sudo apt-get install -y --no-install-recommends ffmpeg
+          fi
+          mkdir -p "$CORTE_CACHE/fonts/google/Inter"
+          cp examples/6.3-astra/assets/400.ttf "$CORTE_CACHE/fonts/google/Inter/"
+          bun run corte new "$RUNNER_TEMP/film"
+          cmp packages/natives/native-linux-x64-gnu/corte_native.node "$RUNNER_TEMP/film/node_modules/corte-native-linux-x64-gnu/corte_native.node"
+          cp tests/fixtures/Room.ts "$RUNNER_TEMP/film/"
+          cd "$RUNNER_TEMP/film"
+          bun run check
+          bun run corte docs Film.make
+          bun run corte frame Room.ts --at 0 --output room.png
+          bun run render
+          test -s film.mp4
       - run: bun run docs:build

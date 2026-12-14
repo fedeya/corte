@@ -1,6 +1,6 @@
 // The packages npm has of corte: what the build, the publish and the release workflow agree on.
 
-import { nativeFilename, nativePackageName } from "../packages/runtime/src/native.ts"
+import { nativeDirectory, nativeFilename, nativePackageName } from "../packages/runtime/src/native.ts"
 
 /** corte itself, published from dist/, where `bun run build` writes the manifest npm sees. */
 export const corte = "packages/corte"
@@ -144,12 +144,9 @@ export const platforms: ReadonlyArray<Platform> = [
   },
 ]
 
-/** Where that package lives in the repo. */
-export const nativeDirectory = (platform: Platform) => `packages/natives/native-${platform.key}`
-
 /** Every native package, platform by platform. */
 export const natives = platforms.map((platform) => ({
   platform,
   name: nativePackageName(platform.key),
-  directory: nativeDirectory(platform),
+  directory: nativeDirectory(platform.key),
 }))
