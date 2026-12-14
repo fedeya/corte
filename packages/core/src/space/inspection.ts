@@ -70,6 +70,7 @@ export type ShapeSummary = { readonly wall?: Space.Wall; readonly at: string; re
       readonly of: number
       /** How the film wrote the operand: `h.box`, `h.loft with a wall`, `h.mesh`. */
       readonly label: string
+      /** Its faces in the result: 0 when the operand changed nothing, as a cutter that misses. */
       readonly triangles: number
     }
   | { readonly kind: Exclude<Space.Shape["kind"], "ribbon" | "sprite" | "text" | "points"> }

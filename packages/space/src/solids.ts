@@ -6,8 +6,9 @@ import { evaluate, kernel, type Operation, type Problem, type Tree } from "./int
 import { combine, type Part } from "./meshes.ts"
 
 /**
- * A solid boolean can't be made. `part` is the operand to blame, counted from 0 in the order the
- * operands were given, and `at` a point of it in the result's coordinates, when there is one.
+ * A solid boolean can't be made. `part` is the part to blame, counted from 0 in the order the parts
+ * were given, so for `Space.subtract` 0 is the base and 1 its first cutter, and `at` a point of it in
+ * the result's coordinates, when there is one.
  * `message` says what to change.
  *
  * - `"open"`: the operand has an open edge, as a surface with no wall does. Give it
@@ -49,35 +50,34 @@ export const solidError = (found: Problem, what: (part: number) => string) =>
 export const solidPieces = (tree: Tree, leaves: ReadonlyArray<Mesh>): Effect.Effect<ReadonlyArray<Mesh>, Problem> =>
   Effect.flatMap(kernel, (top) => Effect.fromResult(evaluate(top, tree, leaves)))
 
-const solid = (operation: Operation, parts: ReadonlyArray<Part>): Effect.Effect<Mesh, SolidError> =>
-  Effect.gen(function* () {
-    const leaves: Array<Mesh> = []
-    for (const [index, part] of parts.entries()) {
-      const moving = movesIssue(part.mesh)
-      if (moving !== undefined) {
-        return yield* new SolidError({
-          reason: "moves",
-          part: index,
-          message: `Space.${operation}: part ${index}: ${moving}`,
-        })
-      }
-      // Placed, colored and named as Space.combine places them, so a part's surfaces come along.
-      const placed = Result.try(() => combine([part]))
-      if (Result.isFailure(placed)) {
-        return yield* new SolidError({
-          reason: "mesh",
-          part: index,
-          message: `Space.${operation}: ${String(placed.failure)}`,
-        })
-      }
-      leaves.push(placed.success)
+const solid = Effect.fnUntraced(function* (operation: Operation, parts: ReadonlyArray<Part>) {
+  const leaves: Array<Mesh> = []
+  for (const [index, part] of parts.entries()) {
+    const moving = movesIssue(part.mesh)
+    if (moving !== undefined) {
+      return yield* new SolidError({
+        reason: "moves",
+        part: index,
+        message: `Space.${operation}: part ${index}: ${moving}`,
+      })
     }
-    const tree: Tree = { operation, operands: leaves.map((_, index) => index) }
-    const made = yield* solidPieces(tree, leaves).pipe(
-      Effect.mapError((found) => solidError(found, (index) => `Space.${operation}: part ${index}`)),
-    )
-    return combine(made.map((mesh) => ({ mesh })))
-  })
+    // Placed, colored and named as Space.combine places them, so a part's surfaces come along.
+    const placed = Result.try(() => combine([part]))
+    if (Result.isFailure(placed)) {
+      return yield* new SolidError({
+        reason: "mesh",
+        part: index,
+        message: `Space.${operation}: ${String(placed.failure)}`,
+      })
+    }
+    leaves.push(placed.success)
+  }
+  const tree: Tree = { operation, operands: leaves.map((_, index) => index) }
+  const made = yield* solidPieces(tree, leaves).pipe(
+    Effect.mapError((found) => solidError(found, (index) => `Space.${operation}: part ${index}`)),
+  )
+  return combine(made.map((mesh) => ({ mesh })))
+})
 
 /**
  * The solid all the parts fill: a handle welded to a mug, a boss on a housing, a lettered plate.
@@ -90,7 +90,10 @@ const solid = (operation: Operation, parts: ReadonlyArray<Part>): Effect.Effect<
  * Every part must be a closed solid, as a box, a sphere, a lathe that closes on its axis or a
  * surface with a wall are: an open one fails with a `SolidError` saying where it's open. Faces of two
  * parts that lie in one plane, and parts that only touch, are settled the same way every time.
- * The WebAssembly that runs it loads the first time a boolean is made, in a few milliseconds.
+ * It returns an `Effect`, where `Space.thicken` returns a `Result`, because the WebAssembly that
+ * runs it loads the first time a boolean is made, in a few milliseconds. Unlike `Space.combine`,
+ * which keeps every face of every part, overlaps included, the result is one solid with no face
+ * inside another.
  *
  * ```ts
  * import { Effect } from "effect"
@@ -105,7 +108,11 @@ const solid = (operation: Operation, parts: ReadonlyArray<Part>): Effect.Effect<
  *
  * @category meshes
  */
-export const union = (parts: readonly [Part, ...Array<Part>]): Effect.Effect<Mesh, SolidError> => solid("union", parts)
+export const union: (parts: readonly [Part, ...Array<Part>]) => Effect.Effect<Mesh, SolidError> = Effect.fn(
+  "Space.union",
+)(function* (parts) {
+  return yield* solid("union", parts)
+})
 
 /**
  * The `base` with every one of the `cutters` taken out of it: a slot in a housing, a bore through
@@ -129,8 +136,11 @@ export const union = (parts: readonly [Part, ...Array<Part>]): Effect.Effect<Mes
  *
  * @category meshes
  */
-export const subtract = (base: Part, cutters: ReadonlyArray<Part>): Effect.Effect<Mesh, SolidError> =>
-  solid("subtract", [base, ...cutters])
+export const subtract: (base: Part, cutters: ReadonlyArray<Part>) => Effect.Effect<Mesh, SolidError> = Effect.fn(
+  "Space.subtract",
+)(function* (base, cutters) {
+  return yield* solid("subtract", [base, ...cutters])
+})
 
 /**
  * The solid every one of the parts fills at once: a lens from two spheres, a rounded block from a
@@ -154,5 +164,8 @@ export const subtract = (base: Part, cutters: ReadonlyArray<Part>): Effect.Effec
  *
  * @category meshes
  */
-export const intersect = (parts: readonly [Part, ...Array<Part>]): Effect.Effect<Mesh, SolidError> =>
-  solid("intersect", parts)
+export const intersect: (parts: readonly [Part, ...Array<Part>]) => Effect.Effect<Mesh, SolidError> = Effect.fn(
+  "Space.intersect",
+)(function* (parts) {
+  return yield* solid("intersect", parts)
+})

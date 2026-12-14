@@ -321,7 +321,8 @@ export const solidPart = Effect.fnUntraced(function* (node: ElementNode, at: str
   const things: Array<Space.Thing> = []
   for (const [index, piece] of pieces.entries()) {
     const leaf = leaves[index]
-    if (leaf === undefined || piece.triangles.length === 0) continue
+    // A piece of no triangles draws nothing and is still listed, so a cutter that misses shows.
+    if (leaf === undefined) continue
     // A name the boolean paints reaches the pieces that have it; an operand's own names are its own.
     const names = namesOf(piece)
     const { materials, ...paint } = leaf.paint

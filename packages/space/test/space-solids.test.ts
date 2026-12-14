@@ -1,6 +1,6 @@
 import { describe, expect, it } from "@effect/vitest"
 import { Effect, Result, Schema } from "effect"
-import { Film, Space, Video, VideoUI } from "corte-video"
+import { type Assets, Film, Space, Video, VideoUI } from "corte-video"
 import { Inter, services, skiaOver } from "../../../tests/support.ts"
 import { spaceReady } from "../../../tests/space-support.ts"
 import * as Inspect from "../../core/src/layout/inspect.ts"
@@ -70,7 +70,7 @@ const dot = (a: Vec3, b: Vec3) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2]
 /** Every vertex normal is a unit vector on the side its triangles face. */
 const facingOut = (mesh: Space.Mesh) => {
   for (let t = 0; t < mesh.triangles.length; t += 3) {
-    const [a, b, c] = [0, 1, 2].map((k) => mesh.triangles[t + k] ?? 0) as [number, number, number]
+    const [a, b, c] = [mesh.triangles[t] ?? 0, mesh.triangles[t + 1] ?? 0, mesh.triangles[t + 2] ?? 0]
     const face = cross(minus(point(mesh, b), point(mesh, a)), minus(point(mesh, c), point(mesh, a)))
     if (Math.hypot(...face) < 1e-12) continue
     for (const vertex of [a, b, c]) {
@@ -379,6 +379,30 @@ describe("solid booleans in a world", () => {
     }).pipe(Effect.provide(services)),
   )
 
+  it.effect("takes a list as one operand, and lists an operand that brings no faces", () =>
+    Effect.gen(function* () {
+      const bar = (x: number) => h.box.geometry({ width: 0.1, height: 2, depth: 0.1 }).position([x, 0, 0])
+      const part = h.subtract(
+        // Two bars, each trimmed to the ball: a list is their union, not a third operand.
+        h.intersect([bar(-0.2), bar(0.2)], h.sphere.geometry({ radius: 0.5 })),
+        // A cutter far from both.
+        h.box.position([5, 0, 0]),
+      )
+      const Study = Video.view({ name: "Study", view: (v) => v.space(h.world.camera(camera).children(part)) })
+      const { scene } = yield* VideoUI.prerender(Study, {}, viewport)
+      const entry = Inspect.layout(scene, Metrics.empty(), new Map()).find((n) => n.kind === "Pixels")
+      const pieces = (entry?.shapes ?? []).flatMap((shape) => (shape.kind === "piece" ? [shape] : []))
+      expect(pieces.map(({ label, triangles }) => [label, triangles > 0])).toEqual([
+        ["h.intersect › h.union › h.box", true],
+        ["h.intersect › h.union › h.box", true],
+        // The ball rounds the bars' ends.
+        ["h.intersect › h.sphere", true],
+        // The cutter misses: it's listed, with no faces.
+        ["h.box", false],
+      ])
+    }).pipe(Effect.provide(services)),
+  )
+
   it.effect("names the operand that can't be a solid, where the film wrote it", () =>
     Effect.gen(function* () {
       const failing = (name: string, part: Space.Content) =>
@@ -391,15 +415,11 @@ describe("solid booleans in a world", () => {
         )
       const open = yield* failing("Open", h.subtract(h.box, h.loft.geometry({ sections, caps: false })))
       expect(open.message).toMatch(/h\.subtract: operand 2 of 2, h\.loft: it is open along an edge.*\.wall/)
-      const nested = yield* failing("Nested", h.union(h.box, h.intersect(h.sphere, h.plane)))
-      expect(nested.message).toMatch(/operand 3 of 3, h\.intersect › h\.plane: it is open/)
-      const lamp = yield* failing(
-        "Lamp",
-        h.union(h.box, h.pointLight.position([0, 1, 0]).style({ color: "#ffffff", range: 2 })),
+      const nested = yield* failing(
+        "Nested",
+        h.union(h.box, h.intersect(h.sphere, h.loft.geometry({ sections, caps: false }))),
       )
-      expect(lamp.message).toMatch(/h\.union takes solids/)
-      const card = yield* failing("Card", h.union(h.box, h.sprite.geometry({ width: 1 })))
-      expect(card.message).toMatch(/cards that face the camera/)
+      expect(nested.message).toMatch(/operand 3 of 3, h\.intersect › h\.loft: it is open/)
       const aimed = yield* failing("Aimed", h.subtract(h.box, h.box.target([0, 0, 1])))
       expect(aimed.message).toMatch(/Give it a rotation, not a target/)
       const misnamed = yield* failing("Misnamed", housing(0.018, 0.24).materials({ Rim: { color: "#ff0000" } }))
@@ -409,6 +429,20 @@ describe("solid booleans in a world", () => {
 
   it.effect.skipIf(!spaceReady)("draws a moving slot like the mesh Space.subtract makes, in any order", () =>
     Effect.gen(function* () {
+      const drawn = [12, 0, 18]
+      const widthAt = (age: number) => 0.2 + age * 0.2
+      // The meshes the frames drawn show, made beforehand as a film reading triangles would.
+      const meshes = new Map<number, Space.Mesh>()
+      for (const index of drawn) {
+        const made = yield* Space.subtract({ mesh: shell(0.6, 0.03), color: "#ff0000" }, [
+          {
+            mesh: Space.box({ width: widthAt(index / 24), height: 0.04, depth: 0.3 }),
+            position: [0, 0.2, 0.3],
+            color: "#00ff00",
+          },
+        ])
+        meshes.set(index, made)
+      }
       const sample = (tree: boolean) =>
         Film.prepare(
           Film.make({
@@ -420,22 +454,11 @@ describe("solid booleans in a world", () => {
                   name: "Study",
                   reads: { time: Video.Time },
                   view: (v) => {
-                    const slot = 0.2 + v.reads.time.age * 0.2
+                    const slot = widthAt(v.reads.time.age)
+                    const mesh = meshes.get(Math.round(v.reads.time.age * 24))
                     const part = tree
                       ? housing(0.03, slot).material({ color: "#ff0000", unlit: true })
-                      : h
-                          .mesh(
-                            Effect.runSync(
-                              Space.subtract({ mesh: shell(0.6, 0.03), color: "#ff0000" }, [
-                                {
-                                  mesh: Space.box({ width: slot, height: 0.04, depth: 0.3 }),
-                                  position: [0, 0.2, 0.3],
-                                  color: "#00ff00",
-                                },
-                              ]),
-                            ),
-                          )
-                          .material({ unlit: true })
+                      : mesh && h.mesh(mesh).material({ unlit: true })
                     return v.space(h.world.camera(camera).children(part))
                   },
                 }),
@@ -448,7 +471,7 @@ describe("solid booleans in a world", () => {
       const { look } = yield* skiaOver(tree.assets)
       const { look: compare } = yield* skiaOver(reference.assets)
       const frames = []
-      for (const index of [12, 0, 18, 12]) {
+      for (const index of [...drawn, 12]) {
         const at = Film.FrameIndex.make(index)
         const { pixels } = yield* look(yield* tree.sceneAt(at))
         const expected = yield* compare(yield* reference.sceneAt(at))
@@ -463,21 +486,37 @@ describe("solid booleans in a world", () => {
   )
 })
 
-function contracts(slot: Space.Content) {
+function contracts(model: Assets.ModelFile, show: boolean) {
+  const solid = h.box.geometry({ width: 1 })
   // @ts-expect-error a boolean needs operands
   h.group(h.subtract())
   // @ts-expect-error a boolean without operands isn't a part yet
   h.group(h.union.material({ color: "red" }))
-  h.group(h.union(slot).material({ color: "red" }).position([0, 1, 0]))
+  h.group(h.union(solid).material({ color: "red" }).position([0, 1, 0]))
+  // A list is one operand, the union of what it holds; a cutter may be a hole.
+  h.intersect([solid, solid], solid)
+  h.subtract(solid, show && solid, [solid])
+  // @ts-expect-error the base is never a hole, so a condition can't shift a cutter into its place
+  h.subtract(show && solid, solid)
+  // @ts-expect-error a light isn't a solid
+  h.union(solid, h.pointLight.position([0, 1, 0]).style({ color: "#ffffff", range: 2 }))
+  // @ts-expect-error nor a group
+  h.union(solid, h.group(solid))
+  // @ts-expect-error nor a card facing the camera
+  h.union(solid, h.sprite.geometry({ width: 1 }))
+  // @ts-expect-error nor a sheet with no wall
+  h.union(solid, h.plane)
+  h.union(solid, h.plane.wall({ thickness: 0.1 }), h.mesh(Space.box()))
+  // @ts-expect-error a model file is read first, with Space.read
+  h.union(solid, h.mesh(model))
   // @ts-expect-error a solid isn't a flat mirror
-  h.subtract(slot).reflections("mirror")
+  h.subtract(solid).reflections("mirror")
   // @ts-expect-error nor are its named faces
-  h.subtract(slot).materials({ Lip: { reflections: "mirror" } })
+  h.subtract(solid).materials({ Lip: { reflections: "mirror" } })
   // @ts-expect-error a material key it doesn't have
-  h.intersect(slot).material({ colour: "red" })
+  h.intersect(solid).material({ colour: "red" })
   // @ts-expect-error its operands are made into it once: it doesn't deform
-  h.subtract(slot).deform
-  // A list of operands is one operand each.
-  h.union([slot, slot], slot)
+  const deforms: keyof ReturnType<typeof h.subtract> = "deform"
+  void deforms
 }
 void contracts

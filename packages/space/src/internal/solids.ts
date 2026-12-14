@@ -6,6 +6,7 @@ import type { Mesh, Surface, Vec3 } from "@corte/core/Space"
 import type * as Manifold from "manifold-3d"
 import * as Effect from "effect/Effect"
 import * as Result from "effect/Result"
+import * as Schema from "effect/Schema"
 
 /** How operands meet: all of them, the first without the rest, or what they share. */
 export type Operation = "union" | "subtract" | "intersect"
@@ -44,6 +45,15 @@ export const remember = (mesh: string, piece: Piece) => {
 }
 export const pieceOf = (mesh: string): Piece | undefined => named.get(mesh)
 
+/** Manifold's WebAssembly didn't load: a broken install, never a film's mistake. */
+class KernelUnavailable extends Schema.TaggedError<KernelUnavailable>()("KernelUnavailable", {
+  cause: Schema.Defect(),
+}) {
+  override get message() {
+    return "corte could not load Manifold's WebAssembly, which solid booleans run on"
+  }
+}
+
 // The WebAssembly loads the first time a boolean runs, once a process, as the native addon does.
 const load = Effect.tryPromise({
   try: async () => {
@@ -52,7 +62,7 @@ const load = Effect.tryPromise({
     kernel.setup()
     return kernel
   },
-  catch: (cause) => new Error("corte could not load Manifold's WebAssembly, which solid booleans run on", { cause }),
+  catch: (cause) => new KernelUnavailable({ cause }),
 })
 
 /** Manifold, loaded once and shared. A failure to load it is a broken install, not a film's mistake. */
@@ -69,8 +79,9 @@ const arraysIssue = (mesh: Mesh): string | undefined => {
   if (normals.length !== positions.length) return `it has ${normals.length / 3} normals for ${vertices} vertices`
   if (triangles.length % 3 !== 0) return `its triangles are ${triangles.length} indices, not three a triangle`
   if (uvs !== undefined && uvs.length !== vertices * 2) return `its uvs don't give two numbers to each vertex`
-  if (colors !== undefined && colors.length !== vertices * 3)
+  if (colors !== undefined && colors.length !== vertices * 3) {
     return `its colors don't give three numbers to each vertex`
+  }
   if (alphas !== undefined && alphas.length !== vertices) return `its alphas don't give one number to each vertex`
   for (const [index, value] of positions.entries()) {
     if (!Number.isFinite(value)) return `vertex ${Math.floor(index / 3)} is at ${value}, not a finite point`
@@ -88,7 +99,8 @@ const pointOf = (mesh: Mesh, vertex: number): Vec3 => [
   mesh.positions[vertex * 3 + 1] ?? 0,
   mesh.positions[vertex * 3 + 2] ?? 0,
 ]
-const round = (point: Vec3): Vec3 => [point[0], point[1], point[2]].map((v) => Number(v.toPrecision(6))) as never
+const short = (value: number) => Number(value.toPrecision(6))
+const round = (point: Vec3): Vec3 => [short(point[0]), short(point[1]), short(point[2])]
 
 /**
  * Where a mesh Manifold refused isn't a closed surface, as Manifold sees one: corners within a
@@ -183,10 +195,12 @@ export const evaluate = (
 ): Result.Result<ReadonlyArray<Mesh>, Problem> => {
   const colored = leaves.some((mesh) => mesh.colors !== undefined)
   const faded = leaves.some((mesh) => mesh.alphas !== undefined)
-  // Position, normal, texture coordinates, then colors and alpha when any leaf has them.
+  // Position, normal, texture coordinates, then colors and alpha when any leaf has them, and last
+  // the surface a vertex is on, the same all over a surface, so a triangle of the result says it.
   const colorAt = 8
   const alphaAt = colored ? 11 : 8
-  const numProp = alphaAt + (faded ? 1 : 0)
+  const surfaceAt = alphaAt + (faded ? 1 : 0)
+  const numProp = surfaceAt + 1
   const owned: Array<Manifold.Manifold> = []
   try {
     const first = top.Manifold.reserveIDs(Math.max(leaves.length, 1))
@@ -194,28 +208,42 @@ export const evaluate = (
     for (const [leaf, mesh] of leaves.entries()) {
       const wrong = arraysIssue(mesh)
       if (wrong !== undefined) return Result.fail({ reason: "mesh", leaf, message: wrong })
-      const vertices = mesh.positions.length / 3
-      const properties = new Float32Array(vertices * numProp)
-      for (let vertex = 0; vertex < vertices; vertex++) {
-        const at = vertex * numProp
-        for (let k = 0; k < 3; k++) {
-          properties[at + k] = mesh.positions[vertex * 3 + k] ?? 0
-          properties[at + 3 + k] = mesh.normals[vertex * 3 + k] ?? 0
-          if (colored) properties[at + colorAt + k] = mesh.colors?.[vertex * 3 + k] ?? 1
+      // A corner two surfaces share is a corner of each, so each keeps its surface; Manifold welds
+      // them again where it reads the solid.
+      const ends: Array<number> = []
+      let total = 0
+      for (const { triangles } of mesh.surfaces ?? []) ends.push((total += triangles))
+      const corners = mesh.triangles.length
+      const properties = new Float32Array(corners * numProp)
+      const triVerts = new Uint32Array(corners)
+      const copies = new Map<number, number>()
+      let surface = 0
+      for (let corner = 0; corner < corners; corner++) {
+        const triangle = Math.floor(corner / 3)
+        while (surface < ends.length && triangle >= (ends[surface] ?? 0)) surface++
+        const vertex = mesh.triangles[corner] ?? 0
+        const key = vertex * (ends.length + 1) + surface
+        let index = copies.get(key)
+        if (index === undefined) {
+          copies.set(key, (index = copies.size))
+          const at = index * numProp
+          for (let k = 0; k < 3; k++) {
+            properties[at + k] = mesh.positions[vertex * 3 + k] ?? 0
+            properties[at + 3 + k] = mesh.normals[vertex * 3 + k] ?? 0
+            if (colored) properties[at + colorAt + k] = mesh.colors?.[vertex * 3 + k] ?? 1
+          }
+          properties[at + 6] = mesh.uvs?.[vertex * 2] ?? 0
+          properties[at + 7] = mesh.uvs?.[vertex * 2 + 1] ?? 0
+          if (faded) properties[at + alphaAt] = mesh.alphas?.[vertex] ?? 1
+          properties[at + surfaceAt] = surface
         }
-        properties[at + 6] = mesh.uvs?.[vertex * 2] ?? 0
-        properties[at + 7] = mesh.uvs?.[vertex * 2 + 1] ?? 0
-        if (faded) properties[at + alphaAt] = mesh.alphas?.[vertex] ?? 1
+        triVerts[corner] = index
       }
-      const count = mesh.triangles.length / 3
       const input = new top.Mesh({
         numProp,
-        vertProperties: properties,
-        triVerts: Uint32Array.from(mesh.triangles),
-        // Each triangle keeps its own index, so its surface is found in the result, and no two of its
-        // triangles are taken for one face and merged.
-        faceID: Uint32Array.from({ length: count }, (_, index) => index),
-        runIndex: Uint32Array.of(0, mesh.triangles.length),
+        vertProperties: properties.subarray(0, copies.size * numProp),
+        triVerts,
+        runIndex: Uint32Array.of(0, corners),
         runOriginalID: Uint32Array.of(first + leaf),
         // Its normals are normals: turned with it, and flipped where a subtraction turns it inside out.
         runFlags: Uint8Array.of(2),
@@ -245,7 +273,7 @@ export const evaluate = (
     const result = run(tree)
     const status = result.status()
     if (status !== "NoError") return Result.fail(problem(status))
-    return Result.succeed(pieces(result.getMesh(), leaves, first, { numProp, colorAt, alphaAt }))
+    return Result.succeed(pieces(result.getMesh(), leaves, first, { numProp, colorAt, alphaAt, surfaceAt }))
   } catch (error) {
     if (isManifoldError(error)) return Result.fail(problem(error.code))
     throw error
@@ -258,9 +286,9 @@ const pieces = (
   out: Manifold.Mesh,
   leaves: ReadonlyArray<Mesh>,
   first: number,
-  layout: { readonly numProp: number; readonly colorAt: number; readonly alphaAt: number },
+  layout: { readonly numProp: number; readonly colorAt: number; readonly alphaAt: number; readonly surfaceAt: number },
 ): ReadonlyArray<Mesh> => {
-  const { numProp, colorAt, alphaAt } = layout
+  const { numProp, colorAt, alphaAt, surfaceAt } = layout
   const runs = leaves.map((): Array<number> => [])
   for (let run = 0; run < out.runOriginalID.length; run++) {
     const leaf = (out.runOriginalID[run] ?? 0) - first
@@ -272,14 +300,8 @@ const pieces = (
   return leaves.map((leaf, index) => {
     // The leaf's surfaces in order, and the triangles past the last of them in one of nothing.
     const listed = leaf.surfaces ?? []
-    const ends: Array<number> = []
-    let total = 0
-    for (const { triangles } of listed) ends.push((total += triangles))
-    const surfaceOf = (triangle: number) => {
-      const source = out.faceID[triangle] ?? 0
-      const found = ends.findIndex((end) => source < end)
-      return found < 0 ? listed.length : found
-    }
+    const surfaceOf = (triangle: number) =>
+      Math.round(out.vertProperties[(out.triVerts[triangle * 3] ?? 0) * numProp + surfaceAt] ?? listed.length)
     const triangles = (runs[index] ?? [])
       .map((triangle) => ({ triangle, surface: surfaceOf(triangle) }))
       .sort((a, b) => a.surface - b.surface || a.triangle - b.triangle)

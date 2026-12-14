@@ -51,7 +51,7 @@ const housing = ({ width, thickness, slot, ribs }: Revision) => {
   // a thicker wall keeps them touching it, and joined to the wall.
   const rib = (across: number) =>
     g.box.geometry({ width: 0.012, height: 0.5, depth: 1 }).position([across * width, 0.27, 0])
-  const trimmed = g.intersect(g.union(ribs.map(rib)), g.loft.geometry({ sections, caps: true }))
+  const trimmed = g.intersect(ribs.map(rib), g.loft.geometry({ sections, caps: true }))
   // The slot goes through the front wall only: a cutter that starts inside the housing.
   const cutter = g.box
     .geometry({ width: slot.width, height: slot.height, depth: 0.3 })

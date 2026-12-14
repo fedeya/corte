@@ -310,7 +310,7 @@ export const frame = Command.make(
                 ? [
                     `h.${item.operation} operand ${item.operand + 1} of ${item.of}`,
                     item.label,
-                    `${item.triangles} triangles`,
+                    item.triangles === 0 ? "no faces in the result" : `${item.triangles} triangles`,
                   ]
                 : []),
               ...(item.copies === 1 ? [] : [`${item.copies} copies`]),

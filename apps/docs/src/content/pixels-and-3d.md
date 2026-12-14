@@ -781,7 +781,7 @@ export const housing = (thickness: number, slot: number) =>
       g.union(
         g.loft.geometry({ sections, caps: false }).wall({ thickness, names: { rim: "Lip" } }),
         g.intersect(
-          g.union([-0.3, 0.3].map((x) => g.box.geometry({ width: 0.012, height: 0.5, depth: 1 }).position([x, 0.27, 0]))),
+          [-0.3, 0.3].map((x) => g.box.geometry({ width: 0.012, height: 0.5, depth: 1 }).position([x, 0.27, 0])),
           g.loft.geometry({ sections, caps: true }),
         ),
       ),
@@ -791,13 +791,13 @@ export const housing = (thickness: number, slot: number) =>
     .materials({ Lip: { color: "#e8603c" } })
 ```
 
-Every face of the result comes from one operand and keeps its texture coordinates, colors and normals, interpolated where a cut crosses it. An operand's `material` paints the faces it brings, over the boolean's own: a cutter painted red shows red inside the hole, and a box intersected with a model paints its section. The boolean's `materials` reach the names its operands have, such as a wall's rim. A list of operands, such as `ribs.map(rib)`, counts as one each.
+Every face of the result comes from one operand and keeps its texture coordinates, colors and normals, interpolated where a cut crosses it. An operand's `material` paints the faces it brings, over the boolean's own: a cutter painted red shows red inside the hole, and a box intersected with a model paints its section. The boolean's `materials` reach the names its operands have, such as a wall's rim. A list, such as `ribs.map(rib)`, is one operand, the union of what it holds, so `h.intersect(ribs.map(rib), skin)` trims every rib to the skin and a list never shifts which operand is the base.
 
-Each operand must be a closed solid. A surface with no thickness, such as a loft with `caps: false` or a plane, fails with the operand, where it's open and what to add. Faces of two operands in one plane, operands that only touch, and thin pieces are settled the same way every time. An operand can't deform or animate its nodes, since the boolean is made once from its triangles; read a model file with `Space.read` and give its mesh to `h.mesh`. Text and camera-facing parts can't be operands.
+Each operand must be a closed solid. The types take shapes, planes with a wall, `h.mesh` with a mesh value and other booleans, and refuse lights, groups, text, camera-facing parts and model files. A surface with no thickness, such as a loft with `caps: false`, fails with the operand, where it's open and what to add. Faces of two operands in one plane, operands that only touch, and thin pieces are settled the same way every time. An operand can't deform or animate its nodes, since the boolean is made once from its triangles. Read a model file with `Space.read` and give its mesh to `h.mesh`.
 
-The same operands make the same solid in every frame, in any order and on any thread. A boolean is made when a frame first draws it, in milliseconds for a few thousand triangles, and kept for frames that draw it again. Animate a dimension and each frame makes its own. `corte frame` lists the pieces each world draws: the operation, which operand brought each piece and how many triangles it has.
+The same operands make the same solid in every frame, in any order and on any thread. A boolean is made when a frame first draws it, in milliseconds for a few thousand triangles, and kept for frames that draw it again. Animate a dimension and each frame makes its own. `corte frame` lists the pieces each world draws: the operation, which operand brought each piece and how many triangles it has, or that it brings no faces, as a cutter that misses the base.
 
-To work with the triangles, use `Space.union(parts)`, `Space.subtract(base, cutters)` or `Space.intersect(parts)` with the parts `Space.combine` takes. They return an `Effect` that fails with a `SolidError`: its `reason`, the `part` to blame, `at` where, and what to change. A part's `name` names the faces it brings, so a cut's faces can be painted by name.
+To work with the triangles, use `Space.union(parts)`, `Space.subtract(base, cutters)` or `Space.intersect(parts)` with the parts `Space.combine` takes. They return an `Effect`, not a `Result` as `Space.thicken` does, because the WebAssembly they run on loads the first time one is made. It fails with a `SolidError`: its `reason`, the `part` to blame, counted from 0 with the base first, `at` where, and what to change. Unlike `Space.combine`, which keeps every face of every part, the result is one solid with no face inside another. A part's `name` names the faces it brings, so a cut's faces can be painted by name.
 
 ```ts
 import { Effect } from "effect"
