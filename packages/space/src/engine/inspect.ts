@@ -8,6 +8,7 @@ import * as Shadows from "./shadows.ts"
 import * as V from "@corte/runtime/Vector"
 import * as Groups from "./groups.ts"
 import * as Clouds from "./points.ts"
+import * as Computes from "./computes.ts"
 import * as Schema from "effect/Schema"
 import * as Result from "effect/Result"
 import * as Space from "@corte/core/Space"
@@ -164,6 +165,10 @@ export const inspectWorld =
     const reflections: Array<NonNullable<SpatialContents["reflections"]>[number]> = []
     const ambient: Array<NonNullable<SpatialContents["ambient"]>[number]> = []
     const shapes: Array<ShapeSummary> = []
+    const computed = Computes.summaries()
+    const readsComputed = (call: Pass.Call) => {
+      for (const column of call.attributes ?? []) if ("computed" in column) computed.add(column.computed)
+    }
     const shown = new Map<string, { readonly as: DrawingSummary["as"]; readonly on: Array<string> }>()
     const show = (name: string, role: DrawingSummary["as"], at: string) => {
       const known = shown.get(name)
@@ -345,6 +350,7 @@ export const inspectWorld =
                   }
                 }
                 checkColumns(call, at, instanceCount, vertices)
+                readsComputed(call)
                 shaders.push({
                   ...describeShader(call),
                   at,
@@ -380,6 +386,17 @@ export const inspectWorld =
                   low: shape.low,
                   high: shape.high,
                   bytes: shape.count * Clouds.pointFloats * Float32Array.BYTES_PER_ELEMENT,
+                  ...(typeof shape.data === "string"
+                    ? {}
+                    : {
+                        packed: Object.fromEntries(
+                          Object.entries(shape.data).map(([lane, column]) => {
+                            if (typeof column === "string") return [lane, "array"]
+                            computed.add(column)
+                            return [lane, Computes.labelOf(column)]
+                          }),
+                        ),
+                      }),
                 })
                 break
               case "sprite": {
@@ -474,6 +491,7 @@ export const inspectWorld =
       world.post?.forEach((call, i) => {
         const at = "post[" + i + "]"
         shaders.push({ ...describeShader(call), at, copies: 1 })
+        readsComputed(call)
         paints({}, at, call)
         graph.bind(call, shaders.length, undefined, at, "post")
       })
@@ -566,6 +584,7 @@ export const inspectWorld =
       ...(animations.length === 0 ? {} : { animations }),
       ...(optics.length ? { optics } : {}),
       ...(shaders.length ? { shaders } : {}),
+      ...(computed.list.length ? { computes: computed.list } : {}),
       ...(passes.length ? { passes } : {}),
       ...(reflections.length ? { reflections } : {}),
       ...(ambient.length ? { ambient } : {}),

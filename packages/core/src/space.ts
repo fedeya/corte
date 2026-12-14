@@ -7,6 +7,7 @@ import type { Clip, Skin } from "@corte/assets/internal/meshes"
 import { Camera } from "./space/camera.ts"
 import { Share } from "./space/pose.ts"
 import { maxPoints } from "./space/resources.ts"
+import { ComputedColumn } from "./space/shader.ts"
 
 // 3D as a source of pixels: meshes made in TypeScript, a world of them described per frame as
 // data, drawn on the GPU by a renderer corte ships for each platform, light, shadows and all.
@@ -327,12 +328,20 @@ const RibbonShape = Schema.Struct({
   width: Positive,
 })
 
-// A cloud names its captured buffer by key. What a frame needs without reading the buffer is
-// carried beside it: how many points, their box, the range of their own diameters, which the
-// cloud's `diameter` multiplies, and whether they have colors and fade.
+// A cloud names its captured buffer by key, or the columns the GPU packs its points from: a
+// captured buffer's key or a compute run's output each. What a frame needs without reading the
+// points is carried beside it: how many points, their box, the range of their own diameters,
+// which the cloud's `diameter` multiplies, and whether they have colors and fade.
+const PointColumn = Schema.Union([Schema.NonEmptyString, ComputedColumn])
+const PointColumns = Schema.Struct({
+  positions: PointColumn,
+  colors: Schema.optionalKey(PointColumn),
+  diameters: Schema.optionalKey(PointColumn),
+  opacities: Schema.optionalKey(PointColumn),
+})
 const PointsShape = Schema.Struct({
   kind: Schema.Literal("points"),
-  data: Schema.NonEmptyString,
+  data: Schema.Union([Schema.NonEmptyString, PointColumns]),
   count: Schema.Int.check(Schema.isBetween({ minimum: 0, maximum: maxPoints })),
   low: Vector,
   high: Vector,

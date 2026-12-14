@@ -9,6 +9,7 @@ import * as Pass from "./pass.ts"
 import { type Definition, perspectiveNear, type Registered } from "@corte/core/internal/space-engine"
 import * as Clouds from "./points.ts"
 import { checkColumns, gatherColumns } from "./attributes.ts"
+import * as Computes from "./computes.ts"
 import { mapRole } from "../shader.ts"
 import { drawnPixelated } from "./resources.ts"
 import { blend, type MorphGeometry as Morph } from "@corte/assets/internal/mesh-geometry"
@@ -191,11 +192,12 @@ interface Meshes {
 }
 
 type Calls = Array<WorldSettings["shaders"][number]>
-interface Frame {
+/** A frame being laid out, with its columns of floats (shader attributes, clouds' buffers) and the runs that write some. */
+interface Frame extends Computes.Work {
+  /** The arrays the shot holds: clouds' buffers and the arrays its runs and packed clouds read. */
+  readonly buffers: Clouds.Buffers | undefined
   readonly graph: Pass.Graph
   readonly shaders: Calls
-  /** The frame's columns of floats: shader attributes, and the buffers of its point clouds. */
-  readonly attributes: Map<ReadonlyArray<number> | Float32Array, number>
   readonly palette: Array<number>
   /**
    * Draws a copy of a group that says what it reflects, placed by `matrix`: the rows it places
@@ -283,16 +285,11 @@ const bindShader = (
   if ((program.definition.post !== undefined) !== (target === "post")) {
     throw problem("Apply post effects to the world and material shaders to surfaces")
   }
-  const params: Array<number> = []
-  for (const [key, width] of program.definition.params) {
-    const value = call.params[key]
-    if (value === undefined) throw problem("Missing parameter " + key)
-    const vector = typeof value === "string" ? M.linear(value) : typeof value === "number" ? [value] : value
-    if (vector.length !== width || vector.some((x) => !Number.isFinite(Math.fround(x)))) {
-      throw problem("Invalid value for " + key)
-    }
-    params.push(vector[0] ?? 0, vector[1] ?? 0, vector[2] ?? 0, vector[3] ?? 0)
+  if (program.definition.compute !== undefined) {
+    throw problem("A compute program draws nothing: give its outputs to a cloud or a shader")
   }
+  const params = Computes.uniforms(program.definition.params, call.params, problem)
+  const sources = { programs: pictures.programs, buffers: frame.buffers, problem }
   const slots = frame.graph.bind(call, frame.shaders.length + 1, layer, here, target)
   const inputs = program.definition.inputs
     .filter((key) => {
@@ -325,13 +322,12 @@ const bindShader = (
       if (!field || field.name !== column.name || field.step !== column.step || field.size !== column.size) {
         throw problem("Unexpected attribute " + column.name)
       }
-      const values = column.step === "vertex" && run.gather ? run.gather(column) : column.values
-      let index = frame.attributes.get(values)
-      if (index === undefined) {
-        index = frame.attributes.size
-        frame.attributes.set(values, index)
+      if ("computed" in column) {
+        attributes.push(Computes.computedColumn(frame, column.computed, sources))
+        continue
       }
-      attributes.push(index)
+      const values = column.step === "vertex" && run.gather ? run.gather(column) : column.values
+      attributes.push(Computes.columnFor(frame, values))
     }
   }
   return frame.shaders.push({ program: program.index, params, inputs, texture, attributes })
@@ -468,13 +464,19 @@ const prepare = (
     const points = shape?.kind === "points" ? shape : undefined
     // An empty cloud draws nothing: a population can be empty for a while.
     if (points?.count === 0) continue
-    const cloud = points && meshes.clouds?.get(points.data)
-    if (points && (cloud === undefined || cloud.data.length !== points.count * Clouds.pointFloats)) {
+    // A cloud's points: a buffer the shot holds, or columns the GPU packs them from.
+    const packed = points !== undefined && typeof points.data !== "string" ? points.data : undefined
+    const stored = points !== undefined && typeof points.data === "string" ? meshes.clouds?.get(points.data) : undefined
+    if (
+      points &&
+      packed === undefined &&
+      (stored === undefined || stored.data.length !== points.count * Clouds.pointFloats)
+    ) {
       throw invalid(
         here,
         "mesh",
         "points",
-        `The source holds no buffer of ${points.count} points named "${points.data}": draw clouds with h.points in a Space view`,
+        `The source holds no buffer of ${points.count} points named "${String(points.data)}": draw clouds with h.points in a Space view`,
       )
     }
     // The cloud's box, wide enough for its widest point facing any camera.
@@ -758,14 +760,17 @@ const prepare = (
           optics,
           unlit: mode,
         }
-        if (cloud !== undefined && points !== undefined) {
+        if (points !== undefined && (stored !== undefined || packed !== undefined)) {
           // Each row draws the next run of points, from the cloud's column of this frame. Its
           // normal's first row carries the diameter: a card facing the camera needs no normal.
-          let column = frame.attributes.get(cloud.data)
-          if (column === undefined) {
-            column = frame.attributes.size
-            frame.attributes.set(cloud.data, column)
-          }
+          const column =
+            packed === undefined
+              ? Computes.columnFor(frame, stored?.data ?? [])
+              : Computes.packedColumn(frame, `h.points at ${here}`, points.count, packed, {
+                  programs: pictures.programs,
+                  buffers: frame.buffers,
+                  problem: (message) => invalid(here, "mesh", "points", message),
+                })
           for (let first = 0; first < points.count; first += Clouds.pointsPerRow) {
             frame.place(
               { ...row, points: column, skin: first, normalX: [points.diameter, 0, 0] },
@@ -921,10 +926,13 @@ const surfacesOf = (things: Instances["base"], meshes: Meshes, pictures: Picture
     writeInstance(rows, written++, row)
   }
   const graph = new Pass.Graph()
-  prepare(things, meshes, pictures, { palette: [], place, shaders: [], graph, attributes: new Map() }, "things").draw(
-    M.identity,
-    Groups.unchanged,
-  )
+  prepare(
+    things,
+    meshes,
+    pictures,
+    { ...Computes.work(), buffers: meshes.clouds, palette: [], place, shaders: [], graph },
+    "things",
+  ).draw(M.identity, Groups.unchanged)
   if (translucent) return null
   checkRows(count, 1)
   return { rows, layers: graph.layers, place: retain(new Float64Array(nodes), rows) }
@@ -1142,8 +1150,7 @@ const frameOf = (
       transparent.push({ index, center: [cx, cy, cz], depth: V.dot(V.subtract([cx, cy, cz], eye), forward) })
     } else writeInstance(rows, written++, row)
   }
-  const attributes: Frame["attributes"] = new Map()
-  const frame = { palette, place, shaders, graph, attributes, reflect }
+  const frame: Frame = { ...Computes.work(), buffers: meshes.clouds, palette, place, shaders, graph, reflect }
   const plan = retained === undefined ? prepare(world.things, meshes, pictures, frame, `${prefix}things`) : undefined
   world.post?.forEach((call, index) => {
     bindShader(call, undefined, pictures, frame, -1, `${prefix}post[${index}]`, "post")
@@ -1328,6 +1335,8 @@ const frameOf = (
   }
   const settings: WorldSettings = {
     shaders,
+    computes: frame.computes,
+    packs: frame.packs,
     antialias: world.antialias ?? true,
     ...mainLens,
     // Secondary views share the same posed bounds, including deformation and per-surface offsets.
@@ -1437,13 +1446,7 @@ const frameOf = (
     json: JSON.stringify(settings),
     rows: retained ?? rows.subarray(0, written * INSTANCE_FLOATS),
     palette: Float32Array.from(palette),
-    ...(attributes.size
-      ? {
-          attributes: Array.from(attributes.keys(), (values) =>
-            Clouds.isFloats(values) ? values : Float32Array.from(values),
-          ),
-        }
-      : {}),
+    ...(frame.attributes.size ? { attributes: Computes.columnsOf(frame) } : {}),
   }
 }
 

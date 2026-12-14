@@ -6,7 +6,10 @@ use napi::bindgen_prelude::Result;
 use std::sync::Arc;
 
 struct Column {
+    /// What was uploaded into it, empty when the GPU writes it.
     values: Arc<[f32]>,
+    /// Floats it holds this exposure.
+    floats: u64,
     buffer: wgpu::Buffer,
 }
 
@@ -31,33 +34,53 @@ fn changes(old: &[u8], new: &[u8], mut write: impl FnMut(usize, &[u8])) {
     }
 }
 
+/// What the exposure's columns hold: bytes uploaded from TypeScript, or room the GPU writes.
+pub(crate) struct Uploads {
+    /// Bytes written to the GPU by this update.
+    pub(crate) bytes: u64,
+}
+
 impl Columns {
     pub(crate) fn bytes(&self) -> u64 {
         self.0.iter().map(|c| c.buffer.size() + c.values.len() as u64 * 4).sum()
     }
 
-    pub(crate) fn update(&mut self, gpu: &Gpu, data: &[Arc<[f32]>]) -> Result<()> {
+    /// Makes the exposure's columns ready: `data` is uploaded where it changed, and each column
+    /// `written` names, by its index and its floats, gets room for the GPU to write, uploading
+    /// nothing. Its column in `data` is empty.
+    pub(crate) fn update(&mut self, gpu: &Gpu, data: &[Arc<[f32]>], written: &[(usize, u64)]) -> Result<Uploads> {
         self.0.truncate(data.len());
+        let limit = u64::from(gpu.device.limits().max_storage_buffer_binding_size);
+        let mut uploaded = 0;
         for (i, values) in data.iter().enumerate() {
+            let gpu_floats = written.iter().find(|(index, _)| *index == i).map(|(_, floats)| *floats);
             let bytes: &[u8] = bytemuck::cast_slice(values);
-            let size = bytes.len() as u64;
-            if size == 0 || size > u64::from(gpu.device.limits().max_storage_buffer_binding_size) {
+            let floats = gpu_floats.unwrap_or(values.len() as u64);
+            let size = floats * 4;
+            if size == 0 || size > limit || (gpu_floats.is_some() && !values.is_empty()) {
                 return Err(failure(format!("invalid shader attribute buffer {i} ({size} bytes)")));
             }
             if let Some(column) = self.0.get_mut(i).filter(|c| c.buffer.size() >= size) {
-                changes(bytemuck::cast_slice(&column.values), bytes, |offset, changed| {
-                    gpu.queue.write_buffer(&column.buffer, offset as u64, changed);
-                });
+                if gpu_floats.is_none() {
+                    changes(bytemuck::cast_slice(&column.values), bytes, |offset, changed| {
+                        uploaded += changed.len() as u64;
+                        gpu.queue.write_buffer(&column.buffer, offset as u64, changed);
+                    });
+                }
                 column.values = values.clone();
+                column.floats = floats;
             } else {
                 let buffer = gpu.device.create_buffer(&wgpu::BufferDescriptor {
-                    label: Some("film attribute"),
+                    label: Some(if gpu_floats.is_some() { "computed column" } else { "film attribute" }),
                     usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST,
                     size,
                     mapped_at_creation: false,
                 });
-                gpu.queue.write_buffer(&buffer, 0, bytes);
-                let column = Column { buffer, values: values.clone() };
+                if gpu_floats.is_none() {
+                    uploaded += size;
+                    gpu.queue.write_buffer(&buffer, 0, bytes);
+                }
+                let column = Column { buffer, floats, values: values.clone() };
                 if i == self.0.len() {
                     self.0.push(column);
                 } else {
@@ -65,7 +88,7 @@ impl Columns {
                 }
             }
         }
-        Ok(())
+        Ok(Uploads { bytes: uploaded })
     }
 
     pub(crate) fn get(&self, index: u32) -> Result<wgpu::BindingResource<'_>> {
@@ -73,8 +96,13 @@ impl Columns {
         Ok(wgpu::BindingResource::Buffer(wgpu::BufferBinding {
             buffer: &column.buffer,
             offset: 0,
-            size: wgpu::BufferSize::new(column.values.len() as u64 * 4),
+            size: wgpu::BufferSize::new(column.floats * 4),
         }))
+    }
+
+    /// Floats the column holds this exposure.
+    pub(crate) fn floats(&self, index: u32) -> Result<u64> {
+        self.0.get(index as usize).map(|column| column.floats).ok_or_else(|| failure(format!("missing shader attribute buffer {index}")))
     }
 }
 

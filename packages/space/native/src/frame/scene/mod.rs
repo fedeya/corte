@@ -472,6 +472,7 @@ impl<'a> Scene<'a> {
             let surface = match call.map(|c| &c.program.pipeline) {
                 Some(super::program::Pipeline::Surface(surface)) => Some(surface.as_ref()),
                 Some(super::program::Pipeline::Post(..)) => return Err(failure("A post effect belongs on the world")),
+                Some(super::program::Pipeline::Compute(_)) => return Err(failure("A compute program draws nothing: give its outputs to a cloud or a shader")),
                 None => None,
             };
             if batch.transmits && surface.is_some_and(|s| s.transmission.is_none()) {
@@ -493,6 +494,7 @@ impl<'a> Scene<'a> {
             pass.set_vertex_buffer(0, mesh.vertices.slice(..));
             pass.set_index_buffer(mesh.indices.slice(..), wgpu::IndexFormat::Uint32);
             pass.draw_indexed(0..mesh.count, 0, batch.first..batch.first + batch.count);
+            super::COUNTERS.draws.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         }
         Ok(())
     }

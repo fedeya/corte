@@ -1,9 +1,10 @@
 import * as Effect from "effect/Effect"
 import * as Predicate from "effect/Predicate"
 import type * as Renderer from "effect/ui/Renderer"
-import { isResource, type Resource } from "@corte/core/internal/space-engine"
+import { type ComputeRun, isResource, type Resource } from "@corte/core/internal/space-engine"
 import type { PointBuffer } from "../engine/points.ts"
-import { drawingName } from "../engine/resources.ts"
+import { column, drawingName } from "../engine/resources.ts"
+import type { Run } from "../computed.ts"
 import { sameProgram } from "../shader.ts"
 import {
   Bindings,
@@ -81,6 +82,8 @@ interface SurfaceDrawing {
 // with the node that supplied it so a bad input can name its author after decoding.
 export class WorldResources {
   readonly clouds = new Map<string, PointBuffer>()
+  /** Each compute run as the world names it, once however many columns read it. */
+  readonly runs = new WeakMap<Run, ComputeRun>()
   private readonly resources = new Map<string, Resource>()
   private readonly drawn: Array<SurfaceDrawing> = []
   private readonly held = new Map<unknown, readonly [ElementNode, string]>()
@@ -116,6 +119,13 @@ export class WorldResources {
     }
     this.resources.set(key, value)
     return Effect.succeed(value.name)
+  }
+
+  /** An array a cloud or a run reads, held by the shot under its content's key. */
+  column(data: Float32Array) {
+    const { name, buffer } = column(data)
+    this.clouds.set(name, buffer)
+    return name
   }
 
   // Cameras and lamps may be the only uses of an animated model in the world.
