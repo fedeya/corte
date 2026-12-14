@@ -7,7 +7,8 @@ const revision = "0e06d11860de456a3ea3f838bb4d9524fe1f2c52"
 const repo = "https://github.com/fedeya/corte"
 const guide = (slug: string) => `${repo}/blob/${revision}/apps/docs/src/content/${slug}.md`
 export const corteVersion = "0.2.0"
-export const buildNote = "corte 0.2.0 is a preview built from source. The examples use the pinned revision below."
+export const buildNote =
+  "corte 0.2.0 is a preview built from source. These examples use the linked revision. The published npm release at review time was 0.1.2."
 const remotion = "https://www.remotion.dev/docs"
 const hyperframes = "https://github.com/heygen-com/hyperframes/blob/v0.10.42"
 const cli = `${hyperframes}/docs/packages/cli.mdx`
@@ -15,14 +16,12 @@ const cli = `${hyperframes}/docs/packages/cli.mdx`
 const snippet = (language: "ts" | "tsx" | "html" | "wgsl" | "json" | "sh", code: string) => ({ language, code })
 export type Example = ReturnType<typeof snippet>
 
-const chooseCorte = "you want camera cuts, captions and sound to follow changes in narration."
-
 const engines = {
   remotion: {
     version: "4.0.549",
     date: "2026-12-07",
     tag: "https://github.com/remotion-dev/remotion/tree/v4.0.549",
-    choice: "your customers need to edit and preview videos in a React app.",
+    choice: "your product needs editable React templates, a live player or distributed rendering on AWS Lambda.",
     source: "/compare/Launch.tsx.txt",
     file: "Launch.tsx",
     timing: "The recording lasts 2.536125 seconds. At 30 fps, the sound starts 27 frames before the cut.",
@@ -59,7 +58,7 @@ bunx remotion render Launch.tsx Launch launch.mp4`,
     version: "0.10.42",
     date: "2026-12-13",
     tag: "https://github.com/heygen-com/hyperframes/tree/v0.10.42",
-    choice: "you want to animate HTML and fine-tune the timing in a visual editor.",
+    choice: "you want to animate HTML and let editors refine clips and keyframes on a visual timeline.",
     source: "/compare/launch.html.txt",
     file: "index.html",
     timing: "The two start times are in seconds. The engine starts at 1.67 s and the tunnel appears at 2.57 s.",
@@ -87,6 +86,8 @@ unzip launch-media.zip
 bunx hyperframes render . --fps 30 -o launch.mp4`,
     ),
     links: [
+      { label: "Three.js depth textures", href: "https://threejs.org/docs/pages/DepthTexture.html" },
+      { label: "HyperFrames 3D example", href: `${hyperframes}/docs/guides/path-tracing.mdx` },
       { label: "HyperFrames skills and rendering", href: `${hyperframes}/README.md` },
       { label: "Volume automation", href: `${hyperframes}/docs/reference/audio-effects.mdx` },
       { label: "Studio audio effects", href: `${hyperframes}/docs/studio/audio-effects.mdx` },
@@ -95,82 +96,190 @@ bunx hyperframes render . --fps 30 -o launch.mp4`,
   },
 }
 
-// Only task-specific recommendations get arrows. Authoring and rendering are choices of stack.
+const license = `${repo}/blob/${revision}/LICENSE`
+const remotionLicense = "https://github.com/remotion-dev/remotion/blob/v4.0.549/LICENSE.md"
+const hyperframesLicense = `${hyperframes}/LICENSE`
+const soundGuide = guide("audio-and-captions")
+const renderGuide = guide("rendering")
+const skill = `${repo}/blob/${revision}/skills/corte/SKILL.md`
+const director = `${repo}/blob/${revision}/skills/corte-director/SKILL.md`
+
+// Arrows are recommendations for a task. The links describe how each tool does the work.
 const rows = [
   {
-    topic: "What you write",
+    topic: "Authoring",
     fit: "either",
-    corte: "Shots, dialogue and sound cues in TypeScript.",
-    source: "films",
+    corte: "TypeScript, Effect timelines and native 2D views in Effect UI.",
+    source: guide("getting-started"),
     remotion: ["React components driven by the frame number.", `${remotion}/the-fundamentals`],
-    hyperframes: ["An HTML page with timed clips, CSS and JavaScript.", `${hyperframes}/README.md`],
+    hyperframes: ["HTML, CSS and JavaScript on a seekable timeline.", `${hyperframes}/README.md`],
   },
   {
-    topic: "3D scenes",
-    fit: "either",
-    corte: "Built-in cameras, lights and shaders with access to depth and surface normals.",
-    source: "pixels-and-3d",
-    remotion: ["ThreeCanvas syncs a React Three Fiber scene to the video.", `${remotion}/three-canvas`],
-    hyperframes: ["Connect a Three.js scene to the HTML timeline.", `${hyperframes}/README.md`],
-  },
-  {
-    topic: "Changing a voiceover",
+    topic: "Directing 3D shots",
     fit: "corte",
-    corte: "Wait for a line to end. Later shots and sounds move with it.",
-    source: "films",
-    remotion: ["Calculate sequence start frames from the new audio duration.", `${remotion}/calculate-metadata`],
-    hyperframes: ["Move clips in Studio or generate new start times.", cli],
+    corte: "Built-in cameras and lights. Custom shaders can read depth and surface normals.",
+    source: guide("pixels-and-3d"),
+    remotion: ["Add React Three Fiber through ThreeCanvas and drive it by frame.", `${remotion}/three-canvas`],
+    hyperframes: [
+      "Build the scene in Three.js and sync it to the HTML timeline.",
+      `${hyperframes}/docs/concepts/frame-adapters.mdx`,
+    ],
   },
   {
-    topic: "Music under speech",
-    fit: { remotion: "corte", hyperframes: "either" },
-    corte: "Dialogue can lower the music automatically.",
-    source: "audio-and-captions",
-    remotion: ["Set the volume per frame with a function.", `${remotion}/audio/volume`],
+    topic: "Timing a cut",
+    fit: "corte",
+    corte: "Schedule shots with typed moments, beats or the end of a spoken line.",
+    source: guide("films"),
+    remotion: ["Calculate start frames from the audio duration and frame rate.", `${remotion}/calculate-metadata`],
+    hyperframes: ["Move clips in Studio or generate start times in seconds.", cli],
+  },
+  {
+    topic: "Original sound design",
+    fit: "corte",
+    corte: "Synthesize a score or Foley effects in code. Sync a sound’s peak to a cut.",
+    source: soundGuide,
+    remotion: ["Use @remotion/sfx clips or generate and import your own audio.", `${remotion}/sfx`],
     hyperframes: [
-      "Use voiceover carving or draw a volume curve in Studio.",
+      "Choose library effects or supply custom audio clips. Place them on the timeline.",
+      `${hyperframes}/docs/prompting/media-and-audio.mdx`,
+    ],
+  },
+  {
+    topic: "Local narration",
+    fit: { remotion: "corte", hyperframes: "either" },
+    corte: "Run Kokoro, Kitten, Supertonic or Chatterbox locally after installing the model.",
+    source: soundGuide,
+    remotion: ["Generate speech with a TTS tool and play the result with Audio.", `${remotion}/media/audio`],
+    hyperframes: ["Generate speech locally with Kokoro through the CLI.", cli],
+  },
+  {
+    topic: "Mixing dialogue",
+    fit: "either",
+    corte: "Route by role and bus, add filters and duck music under speech.",
+    source: soundGuide,
+    remotion: ["Set a volume curve per component with a frame function.", `${remotion}/audio/volume`],
+    hyperframes: [
+      "Automate levels, group tracks and carve out space for speech in Studio.",
       `${hyperframes}/docs/studio/audio-effects.mdx`,
     ],
   },
   {
-    topic: "Captioning existing footage",
+    topic: "Captioning footage",
     fit: "other",
-    corte: "Supply timed text for recordings. Scripted lines get captions automatically.",
-    source: "audio-and-captions",
+    corte: "Scripted lines get captions. Recordings need timed text.",
+    source: soundGuide,
     remotion: ["Transcribe locally or import SRT or VTT subtitles.", `${remotion}/captions`],
     hyperframes: ["Transcribe with word timings and export SRT or VTT.", cli],
   },
   {
-    topic: "Agent checks",
+    topic: "Agent workflows",
     fit: "either",
-    corte: "Read camera settings, shot times and audio levels as JSON.",
-    source: "rendering",
-    remotion: ["Render stills and compare selected frames with the brief.", `${remotion}/agents/skills`],
-    hyperframes: ["Check layout, clip timing and loudness from the CLI.", cli],
+    corte: "A filmmaking skill and an experimental director skill for planning and review.",
+    source: director,
+    remotion: ["Skills for agents working with React video components.", `${remotion}/agents/skills`],
+    hyperframes: ["Skills for creation, editing, asset sourcing and review.", `${hyperframes}/README.md`],
+  },
+  {
+    topic: "Checking a film",
+    fit: "either",
+    corte: "Read the scene tree, mix levels, shot lengths and cut-to-beat timing as JSON.",
+    source: renderGuide,
+    remotion: ["Render selected frames as stills for an agent or a test to review.", `${remotion}/cli/still`],
+    hyperframes: ["Audit layout, movement and contrast. Inspect audio and capture snapshots.", cli],
+  },
+  {
+    topic: "Catching regressions",
+    fit: "either",
+    corte: "Compare approved frames by shot. Check a local export against its render record.",
+    source: renderGuide,
+    remotion: ["Render reference frames and compare them in your test suite.", `${remotion}/renderer/render-frames`],
+    hyperframes: ["Compare renders for visual changes, missed cuts and audio offsets with diff.", cli],
+  },
+  {
+    topic: "Rendering",
+    fit: "either",
+    corte: "Native Skia, wgpu for 3D and FFmpeg. No Chromium required.",
+    source: renderGuide,
+    remotion: ["Render in Chrome locally or distribute work with Remotion Lambda.", `${remotion}/lambda`],
+    hyperframes: [
+      "Capture in Chrome and encode with FFmpeg locally or in the cloud.",
+      `${hyperframes}/docs/guides/rendering.mdx`,
+    ],
+  },
+  {
+    topic: "Revising a render",
+    fit: "corte",
+    corte: "Incremental rendering can reuse unchanged encoded segments across edits.",
+    source: renderGuide,
+    remotion: ["Select a frame range to render just the part you changed.", `${remotion}/options/frames`],
+    hyperframes: ["Resume an interrupted render from checkpoints with the same project and settings.", cli],
   },
   {
     topic: { remotion: "In-app editing", hyperframes: "Visual editing" },
     fit: "other",
     corte: {
-      remotion: "The preview runs locally. Build your own in-app controls.",
+      remotion: "Preview locally. Build your own in-app controls.",
       hyperframes: "Edit shot timing in TypeScript. Save to preview.",
     },
-    source: "rendering",
-    remotion: ["Embed Player to preview changes as customers type.", `${remotion}/player`],
+    source: renderGuide,
+    remotion: ["Use Studio to edit and embed Player for live previews in React.", `${remotion}/player`],
     hyperframes: ["Drag clips and adjust keyframes in Studio.", `${hyperframes}/docs/studio/audio-effects.mdx`],
   },
   {
-    topic: "Rendering",
-    fit: "either",
-    corte: "Native Skia and FFmpeg. Reuse unchanged segments on the next render.",
-    source: "rendering",
-    remotion: ["Render in Chrome locally or distribute frames across AWS Lambda.", `${remotion}/lambda`],
-    hyperframes: [
-      "Capture the page in Chrome and encode with FFmpeg locally or in the cloud.",
-      `${hyperframes}/docs/guides/rendering.mdx`,
+    topic: "Commercial licensing",
+    fit: { remotion: "corte", hyperframes: "either" },
+    corte: "MIT. The engine has no headcount threshold or per-render fee.",
+    source: license,
+    remotion: [
+      "Free for eligible users. For-profit companies with more than three employees need a Company License for commercial use.",
+      remotionLicense,
     ],
+    hyperframes: ["Apache 2.0 for the framework. Hosted services have separate terms.", hyperframesLicense],
   },
 ] as const
+
+const chooseCorte = "your AI agent needs to direct a film, create its soundtrack and verify edits in one native engine."
+const questions = (engine: Competitor) => [
+  engine === "remotion"
+    ? {
+        question: "Is corte an open-source alternative to Remotion?",
+        answer:
+          "Yes. The MIT-licensed engine renders TypeScript films natively. React components need rewriting. Keep Remotion if your product relies on Remotion Player or Lambda.",
+        href: license,
+      }
+    : {
+        question: "Is corte better than HyperFrames for cinematic video?",
+        answer:
+          "Choose corte for a production built around 3D cameras, custom shaders and a synthesized soundtrack. Choose HyperFrames for HTML layouts and visual editing. Both can animate 3D. We did not rank image quality.",
+        href: guide("pixels-and-3d"),
+      },
+  {
+    question: "Can an AI coding agent create a complete video with corte?",
+    answer:
+      "Yes. Perihelion draws the ships and planet, scores the race and voices the pilot in one TypeScript file. It uses two fonts and a local Kokoro model. The agent can check individual frames, sound and pacing.",
+    href: skill,
+  },
+  {
+    question: "Can corte render video without a browser?",
+    answer:
+      "Yes. Skia draws 2D frames, wgpu renders 3D scenes and FFmpeg encodes the movie. The optional browser preview is separate from export. 3D requires a compatible graphics device.",
+    href: renderGuide,
+  },
+  {
+    question: "Can corte generate music, sound effects and narration?",
+    answer:
+      "Yes. Sound.synth generates audio samples, Foley provides editable effects and Tempo schedules beats and bars. Speech models run locally after installation. Model and font licenses are separate from the engine’s MIT license.",
+    href: soundGuide,
+  },
+  {
+    question: "Which engine fits an AI video generation platform?",
+    answer:
+      engine === "remotion"
+        ? "Use corte for a service that generates films and checks the scene, mix and render automatically. Use Remotion when customers edit React templates in a live player or you want its Lambda deployment tools."
+        : "Use corte to generate and verify original scenes and sound on your own workers. Use HyperFrames if agents adapt existing web designs and editors need a visual timeline to finish the work.",
+    href: engine === "remotion" ? `${remotion}/player` : `${hyperframes}/README.md`,
+  },
+]
 
 const checkout = `git clone https://github.com/fedeya/corte.git
 cd corte
@@ -224,6 +333,14 @@ export const takes = [
   { id: "long", label: "Revised", line: "Gate is open. You are clear to launch.", cut: 77, engine: 50 },
 ] as const
 
+export const turbine = {
+  title: "Hear the turbine on its own",
+  clip: "/compare/engine.wav",
+  description:
+    "The same file draws both ships, synthesizes a 120 BPM score and generates this pitch drop as the turbine passes the camera.",
+  sync: snippet("ts", 'yield* Sound.play(launch, { sync: "closest", gain: 0.35 })'),
+}
+
 export const race = {
   title: "How corte built the flyby",
   intro: "Switch views of frame 313 to see what the lights and shaders add. Select Sound to hear the flyby.",
@@ -250,8 +367,49 @@ bun run corte listen long.mp4 --json`,
   inspect:
     "At frame 313 of the full race, the camera has a 46° field of view. In the revised edit the engine starts at frame 50. Add 27 frames to reach the cut at 77. The exported mix measured −14.1 LUFS integrated and −1.6 dBTP true peak.",
   reuse:
-    "In our second incremental render, corte reused two encoded segments covering all 90 tunnel frames. It mixed the audio again. Cache contents affect reuse.",
+    "In one incremental render, corte reused all 90 encoded tunnel frames and remixed the audio. A warm cache can reuse more.",
+  checksTitle: "What the agent caught in corte",
+  checks: [
+    {
+      title: "Longer dialogue",
+      result: "The cockpit frame changed. All three tunnel samples matched after the shot moved 37 frames later.",
+    },
+    {
+      title: "A 100 ms animation shift",
+      result:
+        "Advancing the tunnel animation changed all three tunnel samples. The cockpit sample stayed identical. Restoring the source passed all four checks.",
+    },
+    {
+      title: "A stale MP4",
+      result:
+        "Changing only the mix kept the duration at 167 frames. The rhythm check rejected the old MP4 with render_mismatch_error.",
+    },
+  ],
+  limits:
+    "The snapshot tests edit the source with the same input. Different inputs are incomparable. Render identity needs the local record. Copies can be unverified. These checks cover sampled frames and recorded inputs, not every external asset.",
+  checkCommands: snippet(
+    "sh",
+    `# In the corte checkout, after rendering long.mp4
+# Check the real export, then request a different mix of equal duration.
+bun run corte rhythm Perihelion.ts long.mp4 --input '{"take":"long"}' --json
+bun run corte rhythm Perihelion.ts long.mp4 --input '{"take":"long","duck":false}' --json
+# The second command should fail with render_mismatch_error.
+
+dir=$(mktemp -d ./race-checks.XXXXXX)
+film="$dir/Trial.ts"
+cp Perihelion.ts "$film"
+take='{"take":"short"}'
+bun run corte snapshot save "$film" --input "$take" --frames 15,40,85,129 --json
+# Each edit below should fail the check on a different shot.
+sed 's/short: "Clear to launch."/short: "Gate is open. You are clear to launch."/' Perihelion.ts > "$film"
+bun run corte snapshot check "$film" --input "$take" --json
+sed 's/scene(view, 9.5 + view.reads.time.age/scene(view, 9.6 + view.reads.time.age/' Perihelion.ts > "$film"
+bun run corte snapshot check "$film" --input "$take" --json
+cp Perihelion.ts "$film"
+bun run corte snapshot check "$film" --input "$take" --json`,
+  ),
   proof: [
+    { label: "Snapshot and render checks", href: "/compare/checks.json" },
     { label: "Frame 313 camera", href: "/compare/camera.json" },
     { label: "Original timeline", href: "/compare/short.json" },
     { label: "Revised timeline", href: "/compare/long.json" },
@@ -265,6 +423,9 @@ bun run corte listen long.mp4 --json`,
     `${checkout}
 # Save Perihelion.ts here. The local voice requires Kokoro.
 bun run corte install speech kokoro
+for engine in remotion hyperframes; do
+  bun run corte render Perihelion.ts --input "{\\"opponent\\":\\"$engine\\"}" --loudness -14 --output "race-$engine.mp4"
+done
 bun run corte frame Perihelion.ts --input '{"pass":"depth"}' --at 313 --output depth.jpg
 bun run corte inspect Perihelion.ts --at 313 --json
 bun run corte render Perihelion.ts --range 285:375 --output fly.mp4
@@ -279,10 +440,12 @@ bun run corte listen long.mp4 --json`,
 
 export const comparisonSnippets = [
   ...layers.map((layer) => layer.example),
+  turbine.sync,
   race.cue,
   race.duck,
   race.verify,
   race.commands,
+  race.checkCommands,
   ...Object.values(engines).flatMap((engine) => [engine.timingExample, engine.mix, engine.inspect, engine.commands]),
 ]
 
@@ -294,6 +457,7 @@ export const comparison = (engine: Competitor) => {
   return {
     ...other,
     chooseCorte,
+    questions: questions(engine),
     summary: `Choose corte if ${chooseCorte} Choose ${name} if ${other.choice}`,
     name,
     title,
@@ -311,18 +475,24 @@ export const comparison = (engine: Competitor) => {
           : "Two spacecraft race through orbit. Compare scene and audio inspection in corte with visual keyframe editing in HyperFrames Studio.",
     },
     movie: `/compare/${engine}.mp4`,
-    experiment: `We rebuilt the revised edit in ${name} with the same two clips and three audio tracks. Both cut at frame 77.`,
+    experiment: `We used ${name} to assemble two clips and three audio tracks created in corte. Both edits cut at frame 77.`,
     rows: rows.map((row) => ({
       topic: typeof row.topic === "string" ? row.topic : row.topic[engine],
       fit: typeof row.fit === "string" ? row.fit : row.fit[engine],
       corte: typeof row.corte === "string" ? row.corte : row.corte[engine],
-      source: guide(row.source),
+      source: row.source,
       other: row[engine][0],
       evidence: row[engine][1],
     })),
     sources: [
       { label: `corte ${corteVersion} · ${revision.slice(0, 8)}`, href: `${repo}/tree/${revision}` },
       { label: `${name} ${other.version} · ${other.date}`, href: other.tag },
+      { label: "corte license", href: license },
+      { label: `${name} license`, href: engine === "remotion" ? remotionLicense : hyperframesLicense },
+      { label: "Published package", href: "https://registry.npmjs.org/corte-video/0.1.2" },
+      { label: "Agent skill", href: skill },
+      { label: "Director skill", href: director },
+      { label: "3D renderer", href: `${repo}/blob/${revision}/packages/space/native/Cargo.toml` },
       ...other.links,
     ],
   }

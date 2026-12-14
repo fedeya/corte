@@ -5,7 +5,17 @@ import tokens from "virtual:corte-docs/comparisons"
 import { Code as HighlightedCode } from "../code.ts"
 import { Highlights } from "../highlights.ts"
 import { comparisonCard } from "../cards.ts"
-import { buildNote, comparison, type Comparison, type Example, layers, race, reviewed, takes } from "../comparisons.ts"
+import {
+  buildNote,
+  comparison,
+  type Comparison,
+  type Example,
+  layers,
+  race,
+  reviewed,
+  takes,
+  turbine,
+} from "../comparisons.ts"
 import type { Cameo } from "../features.ts"
 import { comparisonLinks } from "../pageTitles.ts"
 import { type Competitor, SiteRoute } from "../routes.ts"
@@ -128,7 +138,7 @@ const Edit = <M>(h: Html.H<M>, page: Comparison) =>
     h.div
       .class(styles.pair)
       .children(
-        h.div.children(h.h3.children("corte"), h.p.children(race.timing), Code(h, race.cue)),
+        h.div.children(h.h3.children("corte"), h.p.children(race.timing), Code(h, race.cue), Code(h, turbine.sync)),
         h.div.children(h.h3.children(page.name), h.p.children(page.timing), Code(h, page.timingExample)),
       ),
     h.details.attr("id", "sound").children(
@@ -150,13 +160,33 @@ const Edit = <M>(h: Html.H<M>, page: Comparison) =>
           h.div.children(h.h3.children(page.name), h.p.children(page.audio), Code(h, page.mix)),
         ),
     ),
+    h.aside
+      .class(styles.findings)
+      .children(
+        h.h3.attr("id", "checks").children(race.checksTitle),
+        h.dl
+          .class(styles.results)
+          .children(
+            ...race.checks.flatMap((check) => [h.dt.children(check.title), h.dd.children(check.result)]),
+            h.dt.children("Incremental render"),
+            h.dd.children(race.reuse),
+          ),
+        h.a.attr("href", "/compare/checks.json").children("Snapshot and render checks ↗"),
+        h.a.attr("href", "/compare/revision.json").children("Frame reuse report ↗"),
+      ),
+    h.details
+      .attr("id", "regression")
+      .children(
+        h.summary.children("Reproduce the checks and see their limits"),
+        h.p.children(race.limits),
+        Code(h, race.checkCommands),
+      ),
     h.details
       .attr("id", "inspect")
       .children(
         h.summary.children("Check the camera, timing and audio with an agent"),
         h.p.children(race.inspect),
         Code(h, race.verify),
-        h.p.children(race.reuse),
         Links(h, race.proof),
         h.p.children(page.review),
         Code(h, page.inspect),
@@ -309,6 +339,12 @@ export const comparisonPage = (engine: Competitor) => {
               h.div.class(styles.summary).children(Choice(h, "corte", page.chooseCorte), Choice(h, name, page.choice)),
             ),
           ShortFilm(h, page),
+          h.figure
+            .class(styles.turbine)
+            .children(
+              h.figcaption.children(h.strong.children(turbine.title), h.span.children(turbine.description)),
+              h.audio.attrs({ src: turbine.clip, controls: "", preload: "metadata", "aria-label": turbine.title }),
+            ),
           h.nav
             .class(styles.index)
             .attr("aria-label", "On this page")
@@ -316,11 +352,12 @@ export const comparisonPage = (engine: Competitor) => {
               h.a.attr("href", "#comparison").children("Comparison"),
               h.a.attr("href", "#edit").children("Same edit in code"),
               h.a.attr("href", "#tunnel").children("3D breakdown"),
+              h.a.attr("href", "#questions").children("FAQ"),
             ),
           h.section
             .attr("id", "comparison")
             .children(
-              Chapter(h, "01", "At a glance", "clac-looks"),
+              Chapter(h, "01", "How they compare", "clac-looks"),
               h.div
                 .class(styles.legend)
                 .children(
@@ -348,6 +385,18 @@ export const comparisonPage = (engine: Competitor) => {
             ),
           Edit(h, page),
           Breakdown(h),
+          h.section
+            .attr("id", "questions")
+            .class(styles.questions)
+            .children(
+              h.h2.children("Choosing an engine"),
+              ...page.questions.map((item) =>
+                h.details.children(
+                  h.summary.children(item.question),
+                  h.p.children(item.answer, " ", h.a.attr("href", item.href).children("Source ↗")),
+                ),
+              ),
+            ),
           h.details
             .attr("id", "sources")
             .children(h.summary.children("Sources and versions"), h.p.children(buildNote), Links(h, page.sources)),

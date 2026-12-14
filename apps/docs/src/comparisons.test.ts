@@ -1,7 +1,7 @@
 import { BunServices } from "@effect/platform-bun"
 import { expect, it } from "@effect/vitest"
 import { Effect, FileSystem, Path, Schema } from "effect"
-import { comparison, layers, race, takes } from "./comparisons.ts"
+import { comparison, layers, race, takes, turbine } from "./comparisons.ts"
 import { Competitor, SiteRoute } from "./routes.ts"
 
 const unindent = (code: string) => code.replaceAll(/^ +/gm, "")
@@ -14,6 +14,27 @@ const Timeline = Schema.fromJsonString(
   }),
 )
 
+const Snapshot = Schema.Struct({
+  counts: Schema.Struct({ unchanged: Schema.Int, changed: Schema.Int, incomparable: Schema.Int }),
+})
+const Checks = Schema.fromJsonString(
+  Schema.Struct({
+    snapshot: Schema.Struct({
+      longerLine: Snapshot,
+      tunnelOffset: Snapshot,
+      restored: Snapshot,
+      differentInput: Snapshot,
+    }),
+    rhythm: Schema.Struct({
+      matchingRender: Schema.Struct({
+        identity: Schema.Struct({ status: Schema.String }),
+        cuts: Schema.Array(Schema.Int),
+      }),
+      sameDurationDifferentMix: Schema.Struct({ code: Schema.String }),
+    }),
+  }),
+)
+
 it.effect("keeps the race examples, cut points and inspection evidence in step", () =>
   Effect.gen(function* () {
     const fs = yield* FileSystem.FileSystem
@@ -22,6 +43,9 @@ it.effect("keeps the race examples, cut points and inspection evidence in step",
     const files = yield* fs.readDirectory(directory)
     const source = (file: string) => fs.readFileString(path.join(directory, path.basename(file)))
     const film = unindent(yield* source("Perihelion.ts"))
+    expect(files).toContain(path.basename(turbine.clip))
+    expect(film).toContain(turbine.sync.code)
+    expect(film).toContain('Sound.synth("Twin turbine"')
     for (const layer of layers) {
       expect(files).toContain(`${layer.id}.${layer.id === "fly" ? "mp4" : "jpg"}`)
       expect(film).toContain(layer.example.code)
@@ -29,6 +53,13 @@ it.effect("keeps the race examples, cut points and inspection evidence in step",
     for (const { href } of race.proof) expect(files).toContain(path.basename(href))
     for (const asset of ["launch-media.zip", "flat.m4a", "ducked.m4a"]) expect(files).toContain(asset)
     for (const { code } of [race.cue, race.duck]) expect(film).toContain(code)
+    const { snapshot, rhythm } = yield* Schema.decodeEffect(Checks)(yield* source("checks.json"))
+    expect(snapshot.longerLine.counts).toMatchObject({ changed: 1, unchanged: 3 })
+    expect(snapshot.tunnelOffset.counts).toMatchObject({ changed: 3, unchanged: 1 })
+    expect(snapshot.restored.counts.unchanged).toBe(4)
+    expect(snapshot.differentInput.counts.incomparable).toBe(3)
+    expect(rhythm.matchingRender).toMatchObject({ identity: { status: "matched" }, cuts: [takes[1].cut] })
+    expect(rhythm.sameDurationDifferentMix.code).toBe("render_mismatch_error")
     for (const take of takes) {
       const timeline = yield* Schema.decodeEffect(Timeline)(yield* source(`${take.id}.json`))
       expect(timeline.shots).toContainEqual({ key: "Tunnel", startFrame: take.cut, durationInFrames: 90 })
@@ -49,6 +80,7 @@ it.effect("keeps the race examples, cut points and inspection evidence in step",
       expect(captions).toContain(page.name)
       expect(captions).toContain("corte")
       const example = unindent(yield* source(page.source))
+      expect(example).toContain(path.basename(turbine.clip))
       for (const excerpt of [...page.timingExample.code.split("\n"), page.mix.code]) expect(example).toContain(excerpt)
       expect(page.commands.code).toContain(`@${page.version}`)
     }
