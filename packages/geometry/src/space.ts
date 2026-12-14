@@ -304,7 +304,9 @@ export const sphere = ({
     segments,
     profile: Array.from({ length: rings + 1 }, (_, ring) => {
       const angle = (ring / rings) * Math.PI
-      return [radius * Math.sin(angle), -radius * Math.cos(angle)] as const
+      // Both poles on the axis exactly: sin(π) isn't 0 in floating point, and the top would
+      // keep a pinhole a ray straight down it slips through.
+      return [ring === rings ? 0 : radius * Math.sin(angle), -radius * Math.cos(angle)] as const
     }),
   })
 
