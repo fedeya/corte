@@ -682,7 +682,7 @@ fn illuminate(in: Lit, front: bool, open: f32) -> Shaded {
   let dielectric = ratio * ratio;
   let f0 = mix(vec3f(dielectric), albedo, metalness);
   // What its layers do with light here; nothing at all without them.
-  let response = respond(layers, in, normal, toward_eye, dielectric, albedo, metalness);
+  let response = respond(layers, in, normal, front, toward_eye, dielectric, albedo, metalness);
   // A film has its own reflecting interfaces even when the base matches air.
   shiny = (shiny && (ior > 1.0 || metalness > 0.0)) || response.iridescence > 0.0;
   var film_share = 0.0;

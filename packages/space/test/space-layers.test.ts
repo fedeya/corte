@@ -26,6 +26,7 @@ const filmMap = (minimum: number): Space.Mesh => ({
     { triangles: whole, iridescenceThickness: [minimum, 400], iridescenceThicknessMap: png([255, 0, 255, 255]) },
   ],
 })
+const sheetMesh = Space.plane({ width: 3, height: 3 })
 const meshes = {
   noFilm: filmMap(0),
   thinFilm: filmMap(240),
@@ -40,7 +41,11 @@ const meshes = {
   drawnUp: { ...ball, surfaces: [{ triangles: whole, anisotropyMap: png([128, 255, 255, 255]) }] },
   // Its sheen's colors pixel by pixel, red on the left of its picture and blue on the right.
   halves: { ...ball, surfaces: [{ triangles: whole, sheenColorMap: png([255, 0, 0, 255], [0, 0, 255, 255]) }] },
-  pane: Space.plane({ width: 3, height: 3 }),
+  pane: sheetMesh,
+  diagonal: {
+    ...Space.combine([{ mesh: sheetMesh }]),
+    surfaces: [{ triangles: 2, anisotropyMap: png([255, 255, 255, 255]) }],
+  },
   // A window in one picture: the left half of its picture lets light through, the right is frame.
   window: {
     ...Space.combine([{ mesh: Space.plane({ width: 3, height: 3 }) }]),
@@ -133,6 +138,42 @@ it.effect.skipIf(!spaceReady)("stretches a highlight along the tangent, turned b
     }
     expect(most).toBeLessThanOrEqual(12)
     expect(total / said.rgba.length).toBeLessThan(0.5)
+  }).pipe(Effect.provide(services)),
+)
+
+it.effect.skipIf(!spaceReady)("keeps diagonal anisotropy aligned with the texture on both faces", () =>
+  Effect.gen(function* () {
+    // Move the camera and lamp together behind the sheet. The same point on it now
+    // lies at the opposite horizontal pixel, with the same light on its grooves.
+    const render = (mesh: string, side: number, scaleX: number) =>
+      drawn({
+        ...lamped({}),
+        camera: { ...front, position: [0, 0, side * 5] as const },
+        lights: [{ kind: "point", position: [0, 0, side * 2], color: "#FFFFFF", intensity: 0.25, range: 50 }],
+        things: [
+          {
+            mesh,
+            scale: [scaleX, 1, 1],
+            color: "#D0D0D0",
+            material: {
+              metalness: 1,
+              roughness: 0.3,
+              anisotropy: { strength: 0.9, rotation: mesh === "pane" ? 45 : 0 },
+            },
+          },
+        ],
+      })
+    for (const mesh of ["pane", "diagonal"]) {
+      for (const scaleX of [1, -1]) {
+        const face = yield* render(mesh, 1, scaleX)
+        const back = yield* render(mesh, -1, scaleX)
+        const along = brightness(face, 68, 68)
+        const across = brightness(face, 27, 68)
+        expect(Math.abs(along - across)).toBeGreaterThan(100)
+        expect(Math.abs(brightness(back, 27, 68) - along)).toBeLessThanOrEqual(3)
+        expect(Math.abs(brightness(back, 68, 68) - across)).toBeLessThanOrEqual(3)
+      }
+    }
   }).pipe(Effect.provide(services)),
 )
 

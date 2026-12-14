@@ -111,7 +111,7 @@ struct Response {
 // fragment's tangent, its film's Fresnel term over a base that reflects `dielectric` head on, or
 // its `albedo` as far as it's metal, as the glTF extension mixes them, and its sheen's share. A
 // tangent the mesh doesn't have, as without texture coordinates, leaves its highlights round.
-fn respond(layers: Layers, in: Lit, normal: vec3f, v: vec3f, dielectric: f32, albedo: vec3f, metalness: f32) -> Response {
+fn respond(layers: Layers, in: Lit, normal: vec3f, front: bool, v: vec3f, dielectric: f32, albedo: vec3f, metalness: f32) -> Response {
   let uv = in.uv;
   var r: Response;
   r.on = layers.on;
@@ -122,7 +122,10 @@ fn respond(layers: Layers, in: Lit, normal: vec3f, v: vec3f, dielectric: f32, al
   let flat_along = in.tangent.xyz - normal * dot(normal, in.tangent.xyz);
   if (layers.anisotropy > 0.0 && dot(flat_along, flat_along) > 1e-12) {
     let tangent = normalize(flat_along);
-    let bitangent = cross(normal, tangent) * select(1.0, -1.0, in.tangent.w < 0.0);
+    // The lighting normal turns toward the eye on the back. Build the texture's v
+    // direction with the front normal so both faces share the same u and v axes.
+    let outward = select(-normal, normal, front);
+    let bitangent = cross(outward, tangent) * select(1.0, -1.0, in.tangent.w < 0.0);
     var direction = vec2f(1.0, 0.0);
     var strength = layers.anisotropy;
     if ((layers.maps & (LAYER_ANISOTROPY | LAYER_ANISOTROPY_STRENGTH)) != 0u) {
