@@ -181,12 +181,12 @@ describe("Space.hit", () => {
       expect(length(sub(got.point, add(origin, direction, expected.distance)))).toBeLessThan(1e-5)
       expect(got.rows).toEqual([expected.copy])
       expect(got.keys).toEqual(["field", "hills"])
-      // Its face normal stands square to the placed triangle.
+      // The winding of the placed triangle fixes both the normal and its sign.
       const tri = triangles.find((t) => t.copy === expected.copy && t.triangle === got.triangle)
       expect(tri).toBeDefined()
       if (tri !== undefined) {
-        expect(dot(got.faceNormal, sub(tri.b, tri.a))).toBeCloseTo(0, 6)
-        expect(dot(got.faceNormal, sub(tri.c, tri.a))).toBeCloseTo(0, 6)
+        const face = unit(cross(sub(tri.b, tri.a), sub(tri.c, tri.a)))
+        expect(length(sub(got.faceNormal, face))).toBeLessThan(1e-6)
       }
       expect(got.front).toBe(dot(got.faceNormal, direction) < 0)
       // Its part's own point, placed again, is the point in the world.
@@ -196,6 +196,21 @@ describe("Space.hit", () => {
       expect(length(sub(back.normal, got.normal))).toBeLessThan(1e-6)
     }
     expect(met).toBeGreaterThan(300)
+  })
+
+  it("reverses only the geometric normal when mirroring a plane, from either side", () => {
+    const plane = surfacesOf(Space.tags.plane.scale([-1, 1, 1]))
+    for (const z of [1, -1]) {
+      const ray: Space.Ray = { origin: [0.2, 0, z], direction: [0, 0, -z] }
+      const first = Option.getOrThrow(Space.hit(plane, ray))
+      expect(Space.hits(plane, ray)).toEqual([first])
+      for (const hit of [first, Option.getOrThrow(Space.nearest(plane, ray.origin))]) {
+        expect(hit.faceNormal[2]).toBe(-1)
+        expect(hit.front).toBe(z < 0)
+        expect(hit.normal[2]).toBe(1)
+        expect(hit.local.normal[2]).toBe(1)
+      }
+    }
   })
 
   it("includes a first hit exactly at far, including a zero-width interval", () => {

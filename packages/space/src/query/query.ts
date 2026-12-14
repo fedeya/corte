@@ -235,7 +235,9 @@ const describe = (copy: Copy, meeting: Geometry.Meeting, side: (face: Vec3, poin
   const interpolated = unit([blend(normals, 3, 0), blend(normals, 3, 1), blend(normals, 3, 2)])
   const smooth = interpolated[0] === 0 && interpolated[1] === 0 && interpolated[2] === 0 ? face : interpolated
   const point = M.point(copy.matrix, p)
-  const faceNormal = turn(copy.turn, face)
+  // Winding follows the placed edges, even under a mirror. Only shading normals
+  // use the renderer's sign correction in copy.turn.
+  const faceNormal = unit(V.cross(M.direction(copy.matrix, v0), M.direction(copy.matrix, v1)))
   const triangle = copy.offset + t
   const names = namesAt(copy.whole)(triangle)
   const uvs = mesh.uvs
