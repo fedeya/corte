@@ -25,9 +25,9 @@ impl Composite {
         let many_layout = kit.layout(&[true, true, true]);
         let samples_layout = kit.layout(&[true, true, true, false, false]);
         Composite {
-            one: kit.pipeline("composite", &one, "fs_composite", &kit.layouts.post[3], COLOR, None, 1, true),
-            many: kit.pipeline("composite", &many, "fs_composite", &many_layout, COLOR, None, 1, true),
-            samples: kit.pipeline("composite samples", &samples, "fs_composite_sample", &samples_layout, COLOR, None, MSAA, true),
+            one: kit.pipeline("composite", &one, "fs_composite", &kit.layouts.post[3], [COLOR], None, 1, true),
+            many: kit.pipeline("composite", &many, "fs_composite", &many_layout, [COLOR], None, 1, true),
+            samples: kit.pipeline("composite samples", &samples, "fs_composite_sample", &samples_layout, [COLOR], None, MSAA, true),
             many_layout,
             samples_layout,
         }
@@ -38,13 +38,13 @@ impl Composite {
         let targets = post.targets;
         let (pipeline, layout) = if many == 1 { (&self.many, &self.many_layout) } else { (&self.one, &post.gpu.layouts.post[3]) };
         let textures = [&targets.color, &targets.drawn_depth, &targets.drawn_normal];
-        post.run_in(encoder, "composite", pipeline, layout, &targets.images[0], &textures, CLEARED, true);
+        post.run_in(encoder, "composite", pipeline, layout, [&targets.images[0]], &textures, CLEARED, true);
     }
 
     /// Each sample apart, outlined, into `samples`, for clear things to be drawn over sample by sample.
     pub(super) fn run_samples(&self, post: &Post, encoder: &mut wgpu::CommandEncoder, samples: &wgpu::TextureView) {
         let targets = post.targets;
         let textures = [&targets.color, &targets.drawn_depth, &targets.drawn_normal, &targets.depth_view, &targets.normal];
-        post.run_in(encoder, "composite samples", &self.samples, &self.samples_layout, samples, &textures, CLEARED, true);
+        post.run_in(encoder, "composite samples", &self.samples, &self.samples_layout, [samples], &textures, CLEARED, true);
     }
 }

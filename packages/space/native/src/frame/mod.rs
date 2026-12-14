@@ -112,14 +112,18 @@ pub(crate) struct Exposure {
 }
 
 pub(crate) fn pass<'a>(encoder: &'a mut wgpu::CommandEncoder, label: &str, target: &'a wgpu::TextureView, load: wgpu::LoadOp<wgpu::Color>) -> wgpu::RenderPass<'a> {
+    pass_into(encoder, label, [target], load)
+}
+
+fn pass_into<'a, const N: usize>(encoder: &'a mut wgpu::CommandEncoder, label: &str, targets: [&'a wgpu::TextureView; N], load: wgpu::LoadOp<wgpu::Color>) -> wgpu::RenderPass<'a> {
     encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
         label: Some(label),
-        color_attachments: &[Some(wgpu::RenderPassColorAttachment {
-            view: target,
+        color_attachments: &targets.map(|view| Some(wgpu::RenderPassColorAttachment {
+            view,
             depth_slice: None,
             resolve_target: None,
             ops: wgpu::Operations { load, store: wgpu::StoreOp::Store },
-        })],
+        })),
         depth_stencil_attachment: None,
         timestamp_writes: None,
         occlusion_query_set: None,
