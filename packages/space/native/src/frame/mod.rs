@@ -57,6 +57,8 @@ pub(crate) struct Counters {
     pub(crate) draws: std::sync::atomic::AtomicU64,
     pub(crate) dispatches: std::sync::atomic::AtomicU64,
     pub(crate) columns: std::sync::atomic::AtomicU64,
+    /// Pipelines made to draw things, each the first time a frame drew that way.
+    pub(crate) pipelines: std::sync::atomic::AtomicU64,
 }
 
 pub(crate) static COUNTERS: Counters = Counters {
@@ -64,6 +66,7 @@ pub(crate) static COUNTERS: Counters = Counters {
     draws: std::sync::atomic::AtomicU64::new(0),
     dispatches: std::sync::atomic::AtomicU64::new(0),
     columns: std::sync::atomic::AtomicU64::new(0),
+    pipelines: std::sync::atomic::AtomicU64::new(0),
 };
 
 /// One exposure's raw inputs validated on the JS thread and parsed into `Exposure` off-thread.

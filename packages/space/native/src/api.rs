@@ -296,8 +296,8 @@ pub fn text_mesh(font: Uint8Array, text: String, depth: f64, tolerance: f64, spa
 
 /// What this process's Space frames have asked of the GPU so far, for benchmarks: bytes handed to
 /// it (columns that changed, instance rows, palettes), draw calls, compute dispatches, the
-/// bytes of columns the last exposure held on its target, the steps simulations ran and the
-/// bytes simulations hold now, saved states included.
+/// bytes of columns the last exposure held on its target, the steps simulations ran, the
+/// bytes simulations hold now, saved states included, and the pipelines made to draw things.
 #[napi(object)]
 pub struct SpaceCounters {
     pub uploaded_bytes: f64,
@@ -306,6 +306,7 @@ pub struct SpaceCounters {
     pub column_bytes: f64,
     pub simulation_steps: f64,
     pub simulation_bytes: f64,
+    pub pipelines: f64,
 }
 
 #[napi]
@@ -319,5 +320,6 @@ pub fn space_counters() -> SpaceCounters {
         column_bytes: counters.columns.load(Relaxed) as f64,
         simulation_steps: crate::frame::simulate::STEPS.load(Relaxed) as f64,
         simulation_bytes: crate::frame::simulate::RESIDENT.load(Relaxed) as f64,
+        pipelines: counters.pipelines.load(Relaxed) as f64,
     }
 }

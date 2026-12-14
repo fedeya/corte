@@ -41,7 +41,7 @@ impl Clear {
                     pass.set_bind_group(0, &view.group, &[]);
                     scene.draw_batches(&mut pass, instances, &batches[first..first+1], Some(view), |batch, shader| {
                         let pipelines = shader.map_or(&self.fog, |s| &s.pane);
-                        &pipelines[usize::from(batch.double_sided)][usize::from(batch.mirrored != view.mirrored)]
+                        pipelines.get(batch.double_sided, batch.mirrored != view.mirrored)
                     })?;
                 }
                 encoder.copy_texture_to_texture(image.texture().as_image_copy(), behind.texture().as_image_copy(), image.texture().size());
@@ -68,7 +68,7 @@ impl Clear {
                 pass.set_bind_group(0, &*group, &[]);
                 scene.draw_batches(&mut pass, instances, &batches[first..first+1], Some(view), |batch, shader| {
                     let pipelines = shader.and_then(|s| s.transmission.as_ref()).unwrap_or(&self.transmission);
-                    &pipelines[many][usize::from(batch.double_sided)][usize::from(batch.mirrored != view.mirrored)]
+                    pipelines.get(many, batch.double_sided, batch.mirrored != view.mirrored)
                 })?;
                 first += 1;
             }
@@ -76,7 +76,7 @@ impl Clear {
                 pass.set_bind_group(0, &view.group, &[]);
                 scene.draw_batches(&mut pass, instances, &batches[first..end], Some(view), |batch, shader| {
                     let pipelines = shader.map_or(&self.pipelines, |s| &s.clear);
-                    &pipelines[many][usize::from(batch.double_sided)][usize::from(batch.mirrored != view.mirrored)]
+                    pipelines.get(many, batch.double_sided, batch.mirrored != view.mirrored)
                 })?;
             }
             first = end;

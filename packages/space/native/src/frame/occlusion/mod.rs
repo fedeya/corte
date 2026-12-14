@@ -45,7 +45,7 @@ impl Occlusion {
                 stencil_ops: None,
             })
         };
-        let mirrored = |batch: &super::scene::Batch| usize::from(batch.mirrored != wide.mirrored);
+        let mirrored = |batch: &super::scene::Batch| batch.mirrored != wide.mirrored;
         {
             let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
                 label: Some("occlusion front"),
@@ -58,7 +58,7 @@ impl Occlusion {
             pass.set_bind_group(0, &wide.group, &[]);
             scene.draw(&mut pass, &scene.solids, Some(&wide), |batch, shader| {
                 let layers = shader.map_or(&self.layers, |s| &s.layers);
-                &layers.front[usize::from(batch.double_sided)][mirrored(batch)]
+                layers.front(batch.double_sided, mirrored(batch))
             })?;
         }
         {
@@ -75,7 +75,7 @@ impl Occlusion {
             let one_sided = scene.solids.batches.iter().filter(|batch| !batch.double_sided);
             scene.draw_batches(&mut pass, &scene.solids, one_sided, Some(&wide), |batch, shader| {
                 let layers = shader.map_or(&self.layers, |s| &s.layers);
-                &layers.back[mirrored(batch)]
+                layers.back(mirrored(batch))
             })?;
         }
         let post = Post { gpu, targets, frame: &wide.frame, sky: &scene.sky.group };

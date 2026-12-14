@@ -560,6 +560,11 @@ enum ShaderSources {
     Post(String, Reads),
 }
 
+/// The surface and post programs sources have added, by the definition they were made from, while a
+/// source still holds them. A film prepared again, or drawn by another thread, gets the program and
+/// the pipelines its frames already made, rather than compiling the same shaders again.
+static MADE: std::sync::LazyLock<std::sync::Mutex<std::collections::HashMap<String, std::sync::Weak<Program>>>> = std::sync::LazyLock::new(Default::default);
+
 impl Stage {
     pub(crate) fn add_shader(&self, json: &str) -> Result<u32> {
         let def: Definition = serde_json::from_str(json).map_err(failure)?;
@@ -570,6 +575,9 @@ impl Stage {
         }
         if def.simulation.is_some() {
             return self.add_simulation(gpu, def);
+        }
+        if let Some(program) = MADE.lock().ok().and_then(|made| made.get(json)?.upgrade()) {
+            return self.hold(program);
         }
         // The main image, normals, and depth use three slots.
         let maps: Vec<_> = def.inputs.iter().map(|key| def.roles.get(key).map(String::as_str)).filter(|role| *role != Some("mask")).collect();
@@ -626,8 +634,13 @@ impl Stage {
         let pipeline = match sources {
             ShaderSources::Surface(color, depth) => {
                 let things = scene::Things::with_source(device, &gpu.layouts, color, &layout);
+                // Frames make each pipeline the first time they draw with it. The one that draws
+                // a solid, one-sided thing antialiased, the way most are drawn, is made now, inside
+                // the error scope, so a film's mistake is told here, naming its shader.
+                let solid = things.lit(scene::Mode::Solid);
+                solid.get(1, false, false);
                 Pipeline::Surface(Box::new(Surface {
-                    solid: things.lit(scene::Mode::Solid),
+                    solid,
                     layers: things.layers(),
                     clear: things.lit(scene::Mode::Blend),
                     pane: things.pane(scene::Mode::Pane),
@@ -642,13 +655,22 @@ impl Stage {
         if let Some(error) = pollster::block_on(scope.pop()) {
             return Err(failure(format!("{}: {error}", def.name)));
         }
-        self.keep(program)
+        let program = Arc::new(program);
+        if let Ok(mut made) = MADE.lock() {
+            made.retain(|_, program| program.strong_count() > 0);
+            made.insert(json.to_owned(), Arc::downgrade(&program));
+        }
+        self.hold(program)
     }
 
     fn keep(&self, program: Program) -> Result<u32> {
+        self.hold(Arc::new(program))
+    }
+
+    fn hold(&self, program: Arc<Program>) -> Result<u32> {
         let mut programs = self.programs.write().map_err(|_| failure("shader store unavailable"))?;
         let index = programs.len() as u32;
-        programs.push(Arc::new(program));
+        programs.push(program);
         Ok(index)
     }
 
