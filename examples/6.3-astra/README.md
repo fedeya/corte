@@ -53,6 +53,16 @@ yield* shot("Overtake", 667, 736, (h, t) => race(h, t, "chase", post))
 | 2094–3795 | A photo editor, app gallery and player that reveals the edit inside itself. | [Apps](Apps.ts) · [Interface](Interface.ts) |
 | 3796–4577 | A glove, the Moon, night lights and sunrise through a visor. | [Hands](Hands.ts) · [Cosmos](Cosmos.ts) |
 
+## Giving a surface a wall
+
+A housing modeled as its outside skin is an open surface. [`.wall(...)`](../../apps/docs/src/content/pixels-and-3d.md#a-wall-for-a-surface) gives it a wall inside that skin, as thick as asked, measured square to the surface, with a lip along the open edge, so the result is one closed solid. [`Shell.ts`](Shell.ts) shows the housing as modeled, revised broader with a wall twice as thick, cut through its middle, and a turned cup with a glazed outside and a raw inside named for their own materials, all under a low sun that rakes across them. The cross section uses `Space.thicken` with the same geometry and wall to get the triangles for the cut.
+
+![The housing as modeled and revised, its section with the wall in red, and a cup glazed outside and raw inside](docs/shell.jpg)
+
+```sh
+bun run corte render examples/6.3-astra/Shell.ts --output out/Shell.mp4
+```
+
 ## Revising a surface
 
 The coupe's panels and the palm are lofts: [`Space.loft`](../../apps/docs/src/content/pixels-and-3d.md#a-surface-through-changing-sections) joins their cross sections, so a revision changes a section and the mesh follows. [`Loft.ts`](Loft.ts) widens the front fender by one argument of [`pontoon`](Car.ts), rolls the wrist with one of [`palmSections`](Hands.ts), and lofts a bottle from a square base to a round neck, under a checker and a lamp that circles them.
@@ -61,16 +71,6 @@ The coupe's panels and the palm are lofts: [`Space.loft`](../../apps/docs/src/co
 
 ```sh
 bun run corte render examples/6.3-astra/Loft.ts --output out/Loft.mp4
-```
-
-## Giving a surface a wall
-
-A housing modeled as its outside skin is an open surface. [`Space.thicken`](../../apps/docs/src/content/pixels-and-3d.md#a-wall-for-a-surface) gives it a wall inside that skin, as thick as asked, measured square to the surface, with a lip along the open edge, so the result is one closed solid. [`Shell.ts`](Shell.ts) shows the housing as modeled, revised broader with a wall twice as thick, cut through its middle, and a turned cup with a glazed outside and a raw inside named for their own materials, all under a low sun that rakes across them.
-
-![The housing as modeled and revised, its section with the wall in red, and a cup glazed outside and raw inside](docs/shell.jpg)
-
-```sh
-bun run corte render examples/6.3-astra/Shell.ts --output out/Shell.mp4
 ```
 
 ## What the camera adds

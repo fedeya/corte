@@ -3,7 +3,7 @@ import { Film, Space, Video } from "corte-video"
 import { regular } from "./art.ts"
 
 // A wall for a modeled surface. A housing is lofted as its outside skin, open at its base, and
-// `Space.thicken` gives it a wall inside that skin with a rim along the open edge. The study shows
+// .wall gives it a wall inside that skin with a rim along the open edge. The study shows
 // it as modeled, revised (broader, with a wall twice as thick), cut through its middle, and a
 // second piece, a turned cup with a glazed outside and a raw inside, all under a low sun that
 // rakes across them so any crack, step or uneven wall would show.
@@ -22,7 +22,7 @@ const skin = (width: number) => {
       return [x * reach * width, y, z * reach * 0.36] as const
     })
   const rings = 16
-  return Space.loft({
+  return {
     sections: [
       ring(0, 1),
       ...Array.from({ length: rings + 1 }, (_, k) => {
@@ -31,12 +31,16 @@ const skin = (width: number) => {
       }),
     ],
     caps: false,
-  })
+  } as const
 }
 
-// Made once, as the film loads: a wall that can't be made stops it there, saying why.
-const asModeled = Result.getOrThrow(Space.thicken(skin(0.6), { thickness: 0.018, names: { rim: "Lip" } }))
-const revised = Result.getOrThrow(Space.thicken(skin(0.75), { thickness: 0.036, names: { rim: "Lip" } }))
+const housing = (width: number, thickness: number) => {
+  const geometry = skin(width)
+  const wall = { thickness, names: { rim: "Lip" } } as const
+  return { geometry, wall, part: g.loft.geometry(geometry).wall(wall) }
+}
+const original = housing(0.6, 0.018)
+const revised = housing(0.75, 0.036)
 
 /**
  * The half of a solid in front of the plane z = 0, and the section the plane cuts, as a flat
@@ -72,25 +76,23 @@ const cut = (solid: Space.Mesh) => {
   const half: Space.Mesh = { ...plain, triangles: Uint32Array.from(kept) }
   return { half, section: Space.extrude({ shape: outline, depth: 0.0004 }) }
 }
-const { half, section } = cut(asModeled)
+// The cut needs the actual triangles, so build the same wall as a mesh.
+const { half, section } = cut(Result.getOrThrow(Space.thicken(Space.loft(original.geometry), original.wall)))
 
 /** A turned cup, open at its rim: a glazed outside and a raw inside, the rim bare. */
-const cup = Result.getOrThrow(
-  Space.thicken(
-    Space.lathe({
-      profile: [
-        [0, 0],
-        [0.15, 0],
-        [0.18, 0.025],
-        [0.205, 0.14],
-        [0.225, 0.3],
-        [0.24, 0.4],
-      ],
-      segments: 64,
-    }),
-    { thickness: 0.016, names: { back: "Inside", rim: "Lip" } },
-  ),
-)
+const cup = g.lathe
+  .geometry({
+    profile: [
+      [0, 0],
+      [0.15, 0],
+      [0.18, 0.025],
+      [0.205, 0.14],
+      [0.225, 0.3],
+      [0.24, 0.4],
+    ],
+    segments: 64,
+  })
+  .wall({ thickness: 0.016, names: { back: "Inside", rim: "Lip" } })
 
 const plastic = { color: "#d9d3c7", roughness: 0.42 }
 const lip = { color: "#e8603c", roughness: 0.5 }
@@ -137,8 +139,12 @@ const Study = Video.view({
       .style({ fill: "#14171d" })
       .geometry({ width: "fill", height: "fill" })
       .children(
-        stage(h, "As modeled: wall 0.018", below, [g.mesh(asModeled).material(plastic).materials({ Lip: lip })]),
-        stage(h, "Revised: broader, wall 0.036", below, [g.mesh(revised).material(plastic).materials({ Lip: lip })]),
+        stage(h, `As modeled: wall ${original.wall.thickness}`, below, [
+          original.part.material(plastic).materials({ Lip: lip }),
+        ]),
+        stage(h, `Revised: broader, wall ${revised.wall.thickness}`, below, [
+          revised.part.material(plastic).materials({ Lip: lip }),
+        ]),
         // Facing the cut.
         stage(h, "Section through its middle", { position: [0.6 * Math.cos(turn), 0.3, -2], height: 1.6 }, [
           g.mesh(half).material(plastic),
@@ -149,8 +155,7 @@ const Study = Video.view({
           "A cup: glazed out, raw in",
           { position: [2 * Math.cos(turn), 1.1, 2 * Math.sin(turn)], height: 0.75 },
           [
-            g
-              .mesh(cup)
+            cup
               .material({ color: "#2f5d8a", roughness: 0.15 })
               .materials({ Inside: { color: "#c9b79c", roughness: 0.85 }, Lip: { color: "#c9b79c", roughness: 0.85 } }),
           ],

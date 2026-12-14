@@ -26,7 +26,7 @@ export interface Count {
   readonly copies: number
   readonly variants?: ReadonlyArray<{ readonly name: string; readonly copies: number }>
 }
-export type ShapeSummary = { readonly at: string; readonly copies: number } & (
+export type ShapeSummary = { readonly wall?: Space.Wall; readonly at: string; readonly copies: number } & (
   | { readonly kind: "ribbon"; readonly points: number }
   | {
       readonly kind: "points"

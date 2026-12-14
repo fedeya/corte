@@ -580,10 +580,9 @@ Sections with different numbers of points, a section that runs round the other w
 
 ### A wall for a surface
 
-A loft, a lathe or a model's skin is a surface with no thickness: seen edge on or cut through, it's a line, and from inside it shows its back. `Space.thicken` gives it a wall: the surface stays its face, a copy behind it faces the other way, and a rim joins the two along every open edge, so the result is one closed solid. The wall is `thickness` thick, in the mesh's own units, measured square to the surface, on a curve and on either side of a crease alike.
+Give a loft, a lathe or another procedural shape a `.wall(...)` to make it solid. A second surface faces the other way and a rim joins the two along each open edge. Measure `thickness` perpendicular to the surface in local units, before scaling the part.
 
 ```ts
-import { Result } from "effect"
 import { Space } from "corte-video"
 
 // A housing modeled as its outside skin: rounded-rectangle sections, open at the base, doming to a
@@ -595,19 +594,22 @@ const section = (y: number, scale: number) =>
     const reach = scale / (Math.abs(x) ** 3 + Math.abs(z) ** 3) ** (1 / 3)
     return [x * reach * 0.6, y, z * reach * 0.36] as const
   })
-const skin = Space.loft({
-  sections: [section(0, 1), section(0.12, 1), section(0.3, 0.9), section(0.4, 0.6), section(0.42, 0)],
-  caps: false,
-})
-
-export const housing = Result.getOrThrow(Space.thicken(skin, { thickness: 0.02, names: { rim: "Lip" } }))
+const sections = [section(0, 1), section(0.12, 1), section(0.3, 0.9), section(0.4, 0.6), section(0.42, 0)]
+export const housing = (thickness: number) =>
+  Space.tags.loft
+    .geometry({ sections, caps: false })
+    .wall({ thickness, names: { rim: "Lip" } })
+    .material({ color: "#d9d3c7" })
+    .materials({ Lip: { color: "#e8603c" } })
 ```
 
-`side` says where the wall goes, seen from the way the surface faces (Space's meshes face out): `"back"`, behind it, by default, so a housing keeps its outside size; `"front"`, so the surface is its inside, as a cup modeled as its inside would want; `"center"`, half each way. A revision changes the skin or the thickness and the wall follows. A closed surface, a ball, comes out hollow, with no rim.
+The default `side: "back"` keeps the outside dimensions. Use `"front"` to keep the inside dimensions of a cup or `"center"` for half the wall on each side. A closed shape becomes hollow and has no rim. Use `caps: false` to leave the ends of a loft open. A section reduced to a single point still closes that end.
 
-Each triangle keeps what its surface was made of, its texture coordinates, colors and alphas. The back shows the face's texture coordinates; the rim's run along each open edge by length and across it from the face to the back. Name the back or the rim in `names` to make them of something else with a thing's `materials`: `h.mesh(housing).material(plastic).materials({ Lip: { color: "#e8603c" } })`.
+Pass the thickness at the current instant to animate it. Replacing the geometry keeps the wall. Calling `.wall(undefined)` removes the wall and its named paints. Check `shapes[].wall` in `corte frame --json` for the thickness, side and surface names. A plane with a wall is a solid, so it cannot be a flat mirror or a deformation grid.
 
-`Space.thicken` returns a `Result`, as `Path.offset` does: a view can call it as it draws, an Effect carries its failure with `Effect.fromResult`, and `Result.getOrThrow` stops a film that makes its meshes as it loads. A `ThickenError` says why, by `reason`, where, by `at`, and what to change: a wall thicker than the surface curves tightly on its side, with `fits`, how thick a wall fits there; an opening too small for the wall, where a surface was meant to close to a point; two parts of the surface closer together than the wall is thick; a surface that passes through itself; an edge shared by more than two triangles or two triangles that face opposite ways across one; a model that moves by its skeleton, morph targets or clips. To change the wall every frame, call `Space.thicken` in the view and draw the mesh with `h.mesh`.
+Name the inside with `names.back` and each open edge with the shared `names.rim` to paint them independently of the face. The back keeps the face's texture coordinates. The rim's coordinates run along each edge by length and across the thickness.
+
+For a mesh you already have, or to work with the resulting triangles, use `Space.thicken(mesh, wall)`. It returns a `Result`. A `ThickenError` gives the reason, location when known, and what to change. For example, when the surface curves too tightly, `fits` gives the maximum thickness there. Use `Effect.fromResult` to carry the error in an Effect. Models animated by a skeleton, morph targets or clips need a static mesh first.
 
 ### The world
 

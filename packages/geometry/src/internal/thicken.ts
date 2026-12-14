@@ -1,12 +1,9 @@
-import type { Mesh, Surface, Vec3 } from "@corte/core/Space"
+import type { Mesh, Surface, Vec3, Wall } from "@corte/core/Space"
 
 // A surface given a wall: its own triangles as the face it was, a copy pushed back through the
 // thickness facing the other way, and a rim joining the two along every open edge. The wall is
 // measured square to the surface, at a crease as on a flat, and nothing it makes crosses itself:
 // where the thickness asked for can't be made, the reason comes back instead of a mesh.
-
-/** Which side of the surface the wall goes, seen from the way the surface faces. */
-export type Side = "back" | "front" | "center"
 
 /** Why a surface can't take the wall asked of it. */
 export type Reason =
@@ -27,12 +24,6 @@ export interface Problem {
   readonly message: string
   readonly at?: Vec3
   readonly fits?: number
-}
-
-export interface Options {
-  readonly thickness: number
-  readonly side?: Side
-  readonly names?: { readonly back?: string; readonly rim?: string }
 }
 
 type Mutable = [number, number, number]
@@ -434,7 +425,7 @@ const firstCrossing = (corners: Int32Array, at: Float32Array): readonly [number,
  * The surface `mesh` given a wall `thickness` thick, or what keeps it from having one, said as
  * what to change.
  */
-export const thicken = (mesh: Mesh, options: Options): { readonly mesh: Mesh } | { readonly problem: Problem } => {
+export const thicken = (mesh: Mesh, options: Wall): { readonly mesh: Mesh } | { readonly problem: Problem } => {
   const { thickness } = options
   const side = options.side ?? "back"
   if (!Number.isFinite(thickness) || thickness <= 0) {

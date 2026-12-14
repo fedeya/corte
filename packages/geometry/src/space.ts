@@ -1,4 +1,4 @@
-import type { Mesh, Vec3 } from "@corte/core/Space"
+import type { Mesh, Vec3, Wall } from "@corte/core/Space"
 import { Plane, Resolution } from "@corte/shapes/Grid"
 import { centroid, enclosure, loftProblem, loftSections, loftTolerance, subdivisions } from "@corte/shapes/Solids"
 import earcut from "earcut"
@@ -1009,24 +1009,6 @@ export const loft = ({
   }
   // An open end shows the inside, so both sides of its walls are drawn.
   return { ...mesh.build(), ...(!closed && !capped ? { doubleSided: true } : {}) }
-}
-
-/**
- * The wall `Space.thicken` gives a surface: how thick it is, which side of the surface it goes,
- * and names for its back and its rim.
- *
- * @category models
- */
-export interface Wall {
-  /** How thick the wall is, square to the surface, in the mesh's own units. */
-  readonly thickness: number
-  /**
-   * Where the wall goes from the surface, seen from the way the surface faces: `"back"`, behind it,
-   * by default; `"front"`, in front of it; `"center"`, half each way.
-   */
-  readonly side?: "back" | "front" | "center"
-  /** Names for the back and the rim, for a thing's `materials` to make them of something else. */
-  readonly names?: { readonly back?: string; readonly rim?: string }
 }
 
 /**
