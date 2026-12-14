@@ -153,6 +153,30 @@ layer(Layer.mergeAll(Physics.layer, services, Digest.layerWebCrypto))("Physics",
     }),
   )
 
+  it.effect("counts push frames on the simulation clock regardless of the drawing rate", () =>
+    Effect.gen(function* () {
+      const made = yield* Physics.simulate({
+        length: "1 second",
+        rate: 10,
+        gravity: [0, 0, 0],
+        bodies: {
+          ball: {
+            kind: "dynamic",
+            shape: { kind: "sphere", radius: 0.2 },
+            pushes: [
+              { at: "1 frame", velocity: [0, 4, 0] },
+              { at: "3 frames", velocity: [0, -4, 0] },
+            ],
+          },
+        },
+      })
+      const height = (frame: number) => Physics.at(made, now(frame, 30)).ball.position[1]
+      expect(height(3)).toBeCloseTo(0, 5)
+      expect(height(6)).toBeCloseTo(0.4, 5)
+      expect(height(12)).toBeCloseTo(0.8, 5)
+    }),
+  )
+
   it.effect("follows a body the film moves and pushes bodies when it says", () =>
     Effect.gen(function* () {
       const made = yield* Physics.simulate({

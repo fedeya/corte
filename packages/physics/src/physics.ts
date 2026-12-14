@@ -13,7 +13,7 @@ import * as Layer from "effect/Layer"
 import * as Option from "effect/Option"
 import * as Schema from "effect/Schema"
 
-// Rigid bodies stepped by Rapier, in its build that gives the same numbers on every machine, and
+// Rigid bodies stepped by the deterministic build of Rapier and
 // kept as Animation.simulate keeps any simulation: a record of every body's place and turn at every
 // step. A frame reads the two steps either side of its moment, so it depends only on the world it
 // was given and the moment, never on the frame drawn before it.
@@ -67,8 +67,8 @@ export type Start = Pick<Placement, "position" | "rotation">
 
 /**
  * A change to a body's motion `at` a moment of the film, such as a mark the timeline returned, or a
- * span of time into the simulation: `velocity` adds units a second, and `spin` degrees a second
- * round x, y and z, whatever the body weighs.
+ * span of time into the simulation. A frame here is one simulation step at the world's `rate`.
+ * `velocity` adds units a second, and `spin` degrees a second round x, y and z, whatever the body weighs.
  *
  * @category bodies
  */
@@ -256,6 +256,12 @@ const mistake = (message: string): never => {
 
 const after = (start: Moment.Moment, seconds: number) =>
   Moment.fromFlicksUnsafe(start.flicks + Math.round(seconds * Moment.flicksPerSecond))
+
+const pushTime = (at: Video.Edge, start: Moment.Moment, rate: number, name: string) => {
+  if (Moment.isMoment(at)) return (at.flicks - start.flicks) / Moment.flicksPerSecond
+  const frames = Span.frames(at)
+  return frames === undefined ? Span.read(at, `${name}'s push`) / Moment.flicksPerSecond : frames / rate
+}
 
 const named = (part: Part<Bodies>) => (part.index === undefined ? part.body : `${part.body}[${part.index}]`)
 
@@ -500,9 +506,7 @@ const run = <B extends Bodies>(R: Rapier, world: World<B>): Effect.Effect<Simula
               const attached = space.createCollider(shape, rigid)
               owners.set(attached.handle, index)
               const pushes = (body.kind === "dynamic" ? (body.pushes ?? []) : []).map((push) => {
-                const at = Moment.isMoment(push.at)
-                  ? Moment.toSeconds(push.at) - Moment.toSeconds(began)
-                  : Span.read(push.at, `${name}'s push`) / Moment.flicksPerSecond
+                const at = pushTime(push.at, began, rate, name)
                 if (!(at >= 0 && at < length)) {
                   mistake(`push ${name} during the simulation, from 0 to ${length} seconds, not at ${at}`)
                 }
@@ -621,7 +625,7 @@ const run = <B extends Bodies>(R: Rapier, world: World<B>): Effect.Effect<Simula
  * the bodies where they are by then, and its contacts and `settled` are moments the timeline can wait
  * for with `Film.until`. Hand what it made to the views that draw the bodies: a frame reads the
  * steps either side of its moment and nothing else, so frame 500 is the same drawn alone, after
- * frame 900, in order or on another thread. The same world gives the same numbers on every machine.
+ * frame 900, in order or on another thread. Each process uses Rapier's deterministic build.
  * It steps again each time the timeline runs, so nothing an edit changed is ever kept.
  *
  * Fails with `ShapeError` for a shape that can't be made, and `UnstableError` for a body whose
