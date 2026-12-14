@@ -99,6 +99,9 @@ laid_out! {
         /// The exposure's copies placed on the GPU it's drawn once for each of (`World::copies`),
         /// or -1. Its matrix then places it within a copy, and the pack writes a row a copy.
         copies: f32,
+        /// Which views draw it, a bit each: 1 the camera, then each pass's `views`. 0 for all of
+        /// them. A level of detail is drawn only by the views that chose it.
+        views: f32,
         /// The rows of the matrix that places it.
         model_x: [f32; 4],
         model_y: [f32; 4],

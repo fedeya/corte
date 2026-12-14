@@ -10,7 +10,15 @@ export {
   isPlane,
   maxPoints,
 } from "./resources.ts"
-export { Attribute, BoundShader, ComputedColumn, type ComputeRun, type Definition } from "./shader.ts"
+export {
+  Attribute,
+  BoundShader,
+  ComputedColumn,
+  type ComputeRun,
+  type Definition,
+  type SimulationRead,
+} from "./shader.ts"
+export { position as stepAt } from "../time/simulation.ts"
 export { Hinge, placed, Share, Slide } from "./pose.ts"
 export { CameraNode, perspectiveNear } from "./camera.ts"
 export { components } from "../pixels/uniforms.ts"

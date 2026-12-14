@@ -26,7 +26,8 @@ import type { CaptureShot } from "../engine/points.ts"
 import { LAMP_BYTES } from "../internal/generated/space-native.ts"
 import { inspectWorld } from "../engine/inspect.ts"
 import { texturesTag } from "../drawings.ts"
-import { besideTag } from "../vocabulary.ts"
+import { besideTag, levelTag } from "../vocabulary.ts"
+import * as Detail from "../engine/detail.ts"
 import { captureCopies, captureShader, meshWithMaterials } from "./materials.ts"
 import * as Copies from "../engine/copies.ts"
 import * as Result from "effect/Result"
@@ -55,6 +56,10 @@ const decodeNamed = decodeUnknownEffect(
   { onExcessProperty: "error" },
 )
 
+const decodeHeight = decodeUnknownEffect(Schema.UndefinedOr(Space.DetailLevel.fields.pictureHeight))
+// A light lights what every view sees the same way, so it can't be one view's choice.
+const inLevel =
+  "A light lights every view alike, and each view chooses its own level of h.detail: place the light outside h.detail, beside it in a group"
 const meshOf = decoder(Space.Thing)
 const decodeMesh = Schema.decodeUnknownEffect(Space.Thing)
 const decodePoint = Schema.decodeUnknownEffect(Space.PointLight)
@@ -71,12 +76,18 @@ type SpatialGroup = Omit<Space.Group, "things">
 // placed from columns are.
 const copiedLamp =
   "A lamp among copies placed on the GPU from columns can't be placed once a copy: Space places each lamp before the GPU places the copies. Give the lamps a batch of their own with rows"
+// Each view chooses a level of h.detail by where the part stands, and only the GPU knows where
+// each copy placed from columns stands.
+const copiedDetail =
+  "h.detail among copies placed on the GPU from columns: each view chooses a level by where the part stands, and only the GPU knows where each copy is. Put h.instances inside h.detail's levels, or place the copies with rows"
 
 // Each shutter sample has its own lights, even when it shares textures with other samples.
 interface WorldState {
   readonly refs: WorldResources
   readonly lights: Array<Light>
   readonly importedLights: Array<unknown>
+  /** Inside a level of detail, which each view chooses for itself: no light can be. */
+  readonly level?: boolean
 }
 
 const spatialParts = Effect.fnUntraced(function* (
@@ -99,6 +110,12 @@ const spatialParts = Effect.fnUntraced(function* (
       continue
     }
     const invalid = (e: Schema.SchemaError) => treeError(`${node.tag}: ${e.message}`, ownerOf(node) ?? here)
+    if (node.tag === "space-joint") {
+      return yield* treeError(
+        "Put h.joint inside the h.rigidBody it holds, and the bodies in Physics.simulate({ scene, length }); then draw Physics.at(simulation, time)",
+        here,
+      )
+    }
     if (node.tag === "space-rigid-body") {
       return yield* treeError(
         "Prepare h.rigidBody with Physics.simulate({ scene, length }) in the timeline, then draw Physics.at(simulation, time)",
@@ -106,7 +123,13 @@ const spatialParts = Effect.fnUntraced(function* (
       )
     }
     const surface = node.tag === "space-text" || node.tag === "space-mesh"
-    if (node.tag !== "space-group" && node.tag !== "instances" && !surface && node.children.length > 0) {
+    if (
+      node.tag !== "space-group" &&
+      node.tag !== "instances" &&
+      node.tag !== "space-detail" &&
+      !surface &&
+      node.children.length > 0
+    ) {
       return yield* treeError("Only a Space group or instances element can have parts", here)
     }
     const props = node.props
@@ -160,6 +183,28 @@ const spatialParts = Effect.fnUntraced(function* (
         }
         break
       }
+      case "space-detail": {
+        if (placements.some((group) => group.copies !== undefined)) {
+          return yield* treeError(copiedDetail, ownerOf(node) ?? here)
+        }
+        const placement = yield* decodePlacement(props).pipe(Effect.mapError(invalid))
+        const levels: Array<Space.DetailLevel> = []
+        for (const [level, at] of visible(node.children, here)) {
+          if (level._tag !== "Element" || level.tag !== levelTag) {
+            return yield* treeError("Give h.detail its versions with .levels([{ pictureHeight, children }, …])", here)
+          }
+          const pictureHeight = yield* decodeHeight(level.props["pictureHeight"]).pipe(Effect.mapError(invalid))
+          const nested = yield* spatialParts(level.children, drawnIn(level, at), [...placements, placement], {
+            ...state,
+            level: true,
+          })
+          levels.push(pictureHeight === undefined ? { things: nested } : { pictureHeight, things: nested })
+        }
+        const wrong = Detail.issue(levels)
+        if (wrong !== undefined) return yield* treeError(`h.detail: ${wrong}`, ownerOf(node) ?? here)
+        things.push({ ...placement, levels })
+        break
+      }
       case "space-text":
       case "space-mesh": {
         if (typeof props["deformationError"] === "string") return yield* treeError(props["deformationError"], here)
@@ -194,6 +239,7 @@ const spatialParts = Effect.fnUntraced(function* (
       }
       case "space-lights": {
         if (placements.some((group) => group.copies !== undefined)) return yield* treeError(copiedLamp, here)
+        if (state.level === true) return yield* treeError(inLevel, here)
         const model = Predicate.isObject(props["model"]) ? props["model"] : {}
         importedLights.push({
           ...(yield* refs.selectedModel(model, here)),
@@ -204,6 +250,7 @@ const spatialParts = Effect.fnUntraced(function* (
       }
       case "space-point":
       case "space-spot": {
+        if (state.level === true) return yield* treeError(inLevel, here)
         if ("resolution" in props || "bias" in props || "normalBias" in props) {
           return yield* treeError("Put shadow settings inside .style({ shadow: settings })", here)
         }

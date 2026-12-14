@@ -180,6 +180,8 @@ pub(super) struct Batch {
     points: i32,
     shader: usize,
     layer: u32,
+    /// The views that draw it, as its rows' `views` say: 0 for all.
+    views: u32,
     texture: i32,
     normal_map: i32,
     pub(super) mirrored: bool,
@@ -206,7 +208,7 @@ fn batches(rows: Vec<(&Instance, Option<Copied>)>, ordered: bool) -> (Vec<Batch>
     let (copied, mut rows): (Vec<_>, Vec<_>) = rows.into_iter().partition(|(_, copied)| copied.is_some());
     let mut rows: Vec<&Instance> = rows.drain(..).map(|(row, _)| row).collect();
     if !ordered {
-        let key = |row: &Instance| (row.shader, row.mesh, row.points, row.texture, row.normal_map, row.unlit as u32 / 4, row.flags as u32 & (MIRRORED | DOUBLE_SIDED));
+        let key = |row: &Instance| (row.shader, row.mesh, row.points, row.texture, row.normal_map, row.unlit as u32 / 4, row.views as u32, row.flags as u32 & (MIRRORED | DOUBLE_SIDED));
         rows.sort_by(|a, b| key(a).partial_cmp(&key(b)).unwrap_or(std::cmp::Ordering::Equal));
     }
     let mut batches: Vec<Batch> = Vec::new();
@@ -214,6 +216,7 @@ fn batches(rows: Vec<(&Instance, Option<Copied>)>, ordered: bool) -> (Vec<Batch>
     for (index, row) in rows.iter().enumerate() {
         let shader = row.shader as usize;
         let layer = row.unlit as u32 / 4;
+        let views = row.views as u32;
         let (mesh, points, texture, normal_map) = (row.mesh as usize, row.points as i32, row.texture as i32, row.normal_map as i32);
         let (mirrored, double_sided) = (row.flags as u32 & MIRRORED != 0, row.flags as u32 & DOUBLE_SIDED != 0);
         data.extend_from_slice(&bytemuck::cast_slice::<Instance, f32>(std::slice::from_ref(*row))[INSTANCE_HEADER..]);
@@ -223,8 +226,8 @@ fn batches(rows: Vec<(&Instance, Option<Copied>)>, ordered: bool) -> (Vec<Batch>
         // A surface shader can raise roughness even on an otherwise polished pane.
         let may_blur = transmits && (row.roughness > 0.02 || shader != 0);
         match batches.last_mut() {
-            Some(last) if !transmits && !last.transmits && last.layer == layer && last.shader == shader && last.mesh == mesh && last.points == points && last.texture == texture && last.normal_map == normal_map && last.mirrored == mirrored && last.double_sided == double_sided => last.count += 1,
-            _ => batches.push(Batch { mesh, points, shader, layer, transmits, may_blur, texture, normal_map, mirrored, double_sided, copies: None, first: index as u32, count: 1 }),
+            Some(last) if !transmits && !last.transmits && last.layer == layer && last.views == views && last.shader == shader && last.mesh == mesh && last.points == points && last.texture == texture && last.normal_map == normal_map && last.mirrored == mirrored && last.double_sided == double_sided => last.count += 1,
+            _ => batches.push(Batch { mesh, points, shader, layer, views, transmits, may_blur, texture, normal_map, mirrored, double_sided, copies: None, first: index as u32, count: 1 }),
         }
     }
     for (row, copied) in copied {
@@ -234,6 +237,7 @@ fn batches(rows: Vec<(&Instance, Option<Copied>)>, ordered: bool) -> (Vec<Batch>
             points: row.points as i32,
             shader: row.shader as usize,
             layer: row.unlit as u32 / 4,
+            views: row.views as u32,
             transmits: false,
             may_blur: false,
             texture: row.texture as i32,
@@ -297,8 +301,8 @@ pub(super) struct Instances {
 
 impl Instances {
     /// The things whose flags `keep`, sorted into batches, or kept in order when `ordered`.
-    fn new(gpu: &Gpu, instances: &[Instance], copied: &[Option<Copied>], keep: impl Fn(u32) -> bool, ordered: bool) -> Self {
-        let rows = instances.iter().zip(copied).filter(|(row, _)| keep(row.flags as u32)).map(|(row, copied)| (row, *copied)).collect();
+    fn new(gpu: &Gpu, instances: &[Instance], copied: &[Option<Copied>], keep: impl Fn(&Instance) -> bool, ordered: bool) -> Self {
+        let rows = instances.iter().zip(copied).filter(|(row, _)| keep(row)).map(|(row, copied)| (row, *copied)).collect();
         Self::from_rows(gpu, rows, ordered)
     }
 
@@ -351,13 +355,19 @@ pub(super) struct View {
     pub(super) clears: Option<Instances>,
     excluded: Vec<u32>,
     readers: Vec<u32>,
+    /// Its bit in a row's `views`: the camera's, 1, unless it's a pass's.
+    bit: u32,
 }
 
 impl View {
     pub(super) fn sees(&self, batch: &Batch) -> bool {
-        !self.excluded.contains(&batch.layer) && !self.readers.contains(&(batch.shader as u32))
+        (batch.views == 0 || batch.views & self.bit != 0) && !self.excluded.contains(&batch.layer) && !self.readers.contains(&(batch.shader as u32))
     }
 }
+
+/// The camera's bit in a row's `views`. What casts shadows is what it chose: a row only another
+/// view draws comes without `CASTS_SHADOW`.
+const CAMERA: u32 = 1;
 
 impl<'a> Scene<'a> {
     pub(super) fn new(gpu: &'static Gpu, exposure: &'a Exposure, meshes: &'a [Mesh], materials: &'a [Material], frame_materials: &'a [Material], sky: &'a SkyResources, calls: &'a [Bound], targets: &Targets) -> Result<Self> {
@@ -412,9 +422,9 @@ impl<'a> Scene<'a> {
             patches: patch_rows(exposure),
             lights: storage(device, "lights", bytemuck::cast_slice(&uniform::lamps(world, targets.size.lamp_size)), std::mem::size_of::<LampUniform>()),
             lamp_matrices: storage(device, "lamp matrices", bytemuck::cast_slice(&lamp_matrices), 64),
-            casters: Instances::new(gpu, instances, &copied, |flags| flags & CASTS_SHADOW != 0, false),
-            solids: Instances::new(gpu, instances, &copied, |flags| flags & CLEAR == 0, false),
-            clears: Instances::new(gpu, instances, &copied, |flags| flags & CLEAR != 0, true),
+            casters: Instances::new(gpu, instances, &copied, |row| row.flags as u32 & CASTS_SHADOW != 0, false),
+            solids: Instances::new(gpu, instances, &copied, |row| row.flags as u32 & CLEAR == 0, false),
+            clears: Instances::new(gpu, instances, &copied, |row| row.flags as u32 & CLEAR != 0, true),
             clear_rows,
         })
     }
@@ -424,7 +434,7 @@ impl<'a> Scene<'a> {
         let gpu = self.gpu;
         let frame = gpu.device.create_buffer_init(&wgpu::util::BufferInitDescriptor { label: Some("frame"), contents: bytemuck::bytes_of(uniform), usage: wgpu::BufferUsages::UNIFORM });
         let group = self.frame_group(&frame, shadows, None);
-        View { uniform: *uniform, frame, group, mirrored: false, clears: None, excluded: Vec::new(), readers: Vec::new() }
+        View { uniform: *uniform, frame, group, mirrored: false, clears: None, excluded: Vec::new(), readers: Vec::new(), bit: CAMERA }
     }
 
     /// The world seen from a face of a capture's cube, as `frame` says, lit by the shadow maps cast
@@ -441,6 +451,7 @@ impl<'a> Scene<'a> {
         wide.mirrored = view.mirrored;
         wide.excluded.clone_from(&view.excluded);
         wide.readers.clone_from(&view.readers);
+        wide.bit = view.bit;
         wide
     }
 
@@ -493,6 +504,7 @@ impl<'a> Scene<'a> {
         view.mirrored = camera.mirrored;
         view.excluded.clone_from(&camera.exclude);
         view.readers.clone_from(&camera.readers);
+        view.bit = camera.views;
         view.clears = self.ordered_clears(frame.forward);
         view
     }
@@ -533,7 +545,7 @@ impl<'a> Scene<'a> {
             let surface = match call.map(|c| &c.program.pipeline) {
                 Some(super::program::Pipeline::Surface(surface)) => Some(surface.as_ref()),
                 Some(super::program::Pipeline::Post(..)) => return Err(failure("A post effect belongs on the world")),
-                Some(super::program::Pipeline::Compute(_)) => return Err(failure("A compute program draws nothing: give its outputs to a cloud or a shader")),
+                Some(super::program::Pipeline::Compute(_) | super::program::Pipeline::Simulation(_)) => return Err(failure("A compute program draws nothing: give its outputs to a cloud or a shader")),
                 None => None,
             };
             if batch.transmits && surface.is_some_and(|s| s.transmission.is_none()) {

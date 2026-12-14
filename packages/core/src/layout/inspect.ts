@@ -392,13 +392,20 @@ export const nodes = (
     }
     const kind = source === undefined || source._tag === "Text" || source._tag === "TextPath" ? node._tag : source._tag
     if (node._tag !== "Group") {
+      const raster = node._tag === "Pixels" ? Geometry.pixelSize(node, outside) : undefined
       add({
         node: path,
         kind,
         ...(node._tag === "Instances"
           ? { copies: node.placements.length, ...Copies.byVariant(Copies.counts(node.placements)) }
           : {}),
-        ...(source?._tag === "Pixels" ? DrawnBy.worlds.get(source)?.(source.inputs, models) : {}),
+        ...(source?._tag === "Pixels"
+          ? DrawnBy.worlds.get(source)?.(
+              source.inputs,
+              models,
+              raster === undefined ? undefined : raster.columns / raster.rows,
+            )
+          : {}),
         box,
         ...(node._tag === "Path" && source?._tag === "LinkedPath" ? { path: { d: node.d, transform: outside } } : {}),
         ...(node._tag === "Image" || node._tag === "Video"

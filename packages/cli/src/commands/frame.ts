@@ -86,6 +86,9 @@ export const frame = Command.make(
       const anchors = layout.flatMap(({ node, anchors }) =>
         (anchors ?? []).map(({ at, ...part }) => ({ node: `${node}.${at}`, ...part })),
       )
+      const details = layout.flatMap(({ node, details }) =>
+        (details ?? []).map(({ at, ...part }) => ({ node: `${node}.${at}`, ...part })),
+      )
       const importedCameras = layout.flatMap(({ node, importedCamera }) =>
         importedCamera ? [{ node, ...importedCamera }] : [],
       )
@@ -223,6 +226,30 @@ export const frame = Command.make(
           ...(copies === 1 ? [] : [`${copies} copies`]),
         ].join(" · "),
       )
+      // What each view drew of a part with levels: the level of each copy, and how tall its picture
+      // was where they stood, in their own units.
+      const tall = ({ least, most }: { readonly least: number; readonly most: number }) =>
+        least === most
+          ? `picture ${+least.toFixed(3)} tall`
+          : `picture ${+least.toFixed(3)} to ${+most.toFixed(3)} tall`
+      const detailLines = details.flatMap(({ node, copies, levels, views }) =>
+        views.map(({ pass, drawn, none, pictureHeight }) =>
+          [
+            node,
+            pass === undefined ? "camera" : `pass ${pass}`,
+            ...drawn.flatMap((count, level) => {
+              const limit = levels[level]?.pictureHeight
+              return count === 0
+                ? []
+                : [
+                    `level ${level}${copies === 1 ? "" : ` ×${count}`} (${limit === undefined ? "any height" : `under ${limit}`})`,
+                  ]
+            }),
+            ...(none === 0 ? [] : [`none${copies === 1 ? "" : ` ×${none}`}`]),
+            ...(pictureHeight === undefined ? [] : [tall(pictureHeight)]),
+          ].join(" · "),
+        ),
+      )
       const morphLines = morphs.map(({ node, name, visible, copies, targets }) =>
         [
           node,
@@ -258,6 +285,7 @@ export const frame = Command.make(
           ...(passes.length ? { passes } : {}),
           ...(morphs.length === 0 ? {} : { morphs }),
           ...(anchors.length === 0 ? {} : { anchors }),
+          ...(details.length === 0 ? {} : { details }),
           ...(focused === undefined || cropRound === undefined ? {} : { focus: focusFacts(cropRound, focused) }),
           ...(took === undefined
             ? {}
@@ -334,9 +362,13 @@ export const frame = Command.make(
               `${as === "normalMap" ? "relief" : as === "data" ? "data" : "color"} of ${on.join(", ")}`,
             ].join(" · "),
           ),
-          ...computes.map(({ node, program, count, attributes, outputs }) =>
+          ...computes.map(({ node, program, count, attributes, outputs, simulation }) =>
             [
-              `${node} · computes ${program} over ${count} elements`,
+              simulation === undefined
+                ? `${node} · computes ${program} over ${count} elements`
+                : `${node} · steps ${program} over ${count} elements, ${simulation.rate} a second · reads step ${simulation.step} of ${simulation.steps} (${+(simulation.step / simulation.rate).toFixed(3)} s in)${
+                    simulation.toward > 0 ? `, ${+simulation.toward.toFixed(3)} toward the next` : ""
+                  }${simulation.step >= simulation.steps ? ", past its end: it holds its last step" : ""} · state ${(simulation.stateBytes / 1024).toFixed(1)} KiB a step`,
               ...attributes.map(({ name, from, bytes }) =>
                 from === "array"
                   ? `reads ${name} (${(bytes / 1024).toFixed(1)} KiB array)`
@@ -344,7 +376,7 @@ export const frame = Command.make(
               ),
               ...outputs.map(
                 ({ name, size, bytes, bounds }) =>
-                  `writes ${name} ${count}×${size} (${(bytes / 1024).toFixed(1)} KiB on the GPU${
+                  `${simulation === undefined ? "writes" : "holds"} ${name} ${count}×${size} (${(bytes / 1024).toFixed(1)} KiB on the GPU${
                     bounds === undefined
                       ? ""
                       : `, within [${bounds.low.map((v) => +v.toFixed(4)).join(", ")}] to [${bounds.high.map((v) => +v.toFixed(4)).join(", ")}]`
@@ -472,6 +504,7 @@ export const frame = Command.make(
             ),
             morphs: morphLines,
             anchors: anchorLines,
+            details: detailLines,
             studio,
             fog,
             ...(took === undefined ? {} : { measure: took }),

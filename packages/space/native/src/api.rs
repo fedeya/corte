@@ -9,7 +9,7 @@ use napi_derive::napi;
 
 use crate::frame::Exposure;
 use crate::layout::{INSTANCE_FLOATS, Instance};
-use crate::store::{Stage, Surface};
+use crate::store::{Lease, Stage, Surface};
 use crate::world::World;
 use crate::{failure, gpu, text};
 
@@ -114,6 +114,26 @@ impl PlacementTree {
     }
 }
 
+/// One prepared source's hold on simulation states. This never owns a renderer.
+#[napi]
+pub struct SimulationLease {
+    inner: Arc<Lease>,
+}
+
+#[napi]
+impl SimulationLease {
+    #[napi(constructor)]
+    pub fn new() -> Self {
+        Self { inner: Arc::new(Lease::new()) }
+    }
+
+    /// Release promptly at scope close, even if a frame still holds a stage.
+    #[napi]
+    pub fn release(&self) {
+        crate::frame::simulate::release(self.inner.0);
+    }
+}
+
 /// The meshes and textures one source of 3D draws with, on the process's GPU.
 #[napi]
 pub struct Renderer {
@@ -123,9 +143,9 @@ pub struct Renderer {
 #[napi]
 impl Renderer {
     #[napi(constructor)]
-    pub fn new() -> Result<Self> {
+    pub fn new(lease: &SimulationLease) -> Result<Self> {
         gpu()?;
-        Ok(Self { stage: Arc::new(Stage::new()) })
+        Ok(Self { stage: Arc::new(Stage::new(Arc::clone(&lease.inner))) })
     }
 
     /// The GPU it draws on, and through what.
@@ -265,14 +285,17 @@ pub fn text_mesh(font: Uint8Array, text: String, depth: f64, tolerance: f64, spa
 }
 
 /// What this process's Space frames have asked of the GPU so far, for benchmarks: bytes handed to
-/// it (columns that changed, instance rows, palettes), draw calls, compute dispatches, and the
-/// bytes of columns the last exposure held on its target.
+/// it (columns that changed, instance rows, palettes), draw calls, compute dispatches, the
+/// bytes of columns the last exposure held on its target, the steps simulations ran and the
+/// bytes simulations hold now, saved states included.
 #[napi(object)]
 pub struct SpaceCounters {
     pub uploaded_bytes: f64,
     pub draws: f64,
     pub dispatches: f64,
     pub column_bytes: f64,
+    pub simulation_steps: f64,
+    pub simulation_bytes: f64,
 }
 
 #[napi]
@@ -284,5 +307,7 @@ pub fn space_counters() -> SpaceCounters {
         draws: counters.draws.load(Relaxed) as f64,
         dispatches: counters.dispatches.load(Relaxed) as f64,
         column_bytes: counters.columns.load(Relaxed) as f64,
+        simulation_steps: crate::frame::simulate::STEPS.load(Relaxed) as f64,
+        simulation_bytes: crate::frame::simulate::RESIDENT.load(Relaxed) as f64,
     }
 }

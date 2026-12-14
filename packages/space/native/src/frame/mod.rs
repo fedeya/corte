@@ -39,6 +39,7 @@ mod resolve;
 mod scatter;
 mod scene;
 pub(crate) mod program;
+pub(crate) mod simulate;
 mod shadow;
 mod solid;
 mod straight;
@@ -518,6 +519,8 @@ impl Stage {
         frame.capture_base = scene::capture_base(exposure) as f32;
         let view = scene.view(&frame, targets);
         let mut encoder = gpu.device.create_command_encoder(&wgpu::CommandEncoderDescriptor { label: Some("world") });
+        // A simulation steps and copies its state in submissions of its own, before this one.
+        simulate::record(self, gpu, &world.simulations, &exposure.attributes, &targets.attributes, checks)?;
         compute::record(self, gpu, world, &exposure.instances, &targets.attributes, &mut encoder, checks)?;
         let mut main = steps(&scene, targets, first, exposures);
         // Other cameras, then what the groups that reflect what's round them see, then the main
@@ -560,6 +563,14 @@ impl Stage {
         }
         for batch in &world.copies {
             written.push((batch.into as usize, u64::from(batch.count) * u64::from(batch.rows) * compute::COPY_ROW_FLOATS as u64));
+        }
+        for call in &world.simulations {
+            let program = self.simulation_program(call.program)?;
+            for (column, (_, size)) in call.outputs.iter().zip(&program.state) {
+                if let Ok(column) = usize::try_from(*column) {
+                    written.push((column, u64::from(call.count) * *size as u64));
+                }
+            }
         }
         Ok(written)
     }

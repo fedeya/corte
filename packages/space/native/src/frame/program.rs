@@ -28,6 +28,8 @@ struct Definition {
     #[serde(default)]
     compute: Option<ComputeStage>,
     #[serde(default)]
+    simulation: Option<SimulationStage>,
+    #[serde(default)]
     declarations: Vec<link::Declaration>,
     #[serde(default)]
     uses: std::collections::BTreeMap<String, usize>,
@@ -38,6 +40,15 @@ struct Definition {
 struct ComputeStage {
     wgsl: String,
     outputs: Vec<Output>,
+}
+
+/// A simulation: the fields of each element's state, and its blocks.
+#[derive(Deserialize)]
+struct SimulationStage {
+    state: Vec<Output>,
+    init: String,
+    update: String,
+    between: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -101,6 +112,7 @@ pub(super) enum Pipeline {
     Surface(Box<Surface>),
     Post(wgpu::RenderPipeline, Reads),
     Compute(wgpu::ComputePipeline),
+    Simulation(Arc<super::simulate::Pipelines>),
 }
 
 pub(crate) struct Program {
@@ -556,6 +568,9 @@ impl Stage {
         if def.compute.is_some() {
             return self.add_compute(gpu, def);
         }
+        if def.simulation.is_some() {
+            return self.add_simulation(gpu, def);
+        }
         // The main image, normals, and depth use three slots.
         let maps: Vec<_> = def.inputs.iter().map(|key| def.roles.get(key).map(String::as_str)).filter(|role| *role != Some("mask")).collect();
         let pictures = maps.len();
@@ -679,6 +694,46 @@ impl Stage {
         })
     }
 
+    /// A simulation: its pipelines, made once a process for its source, whichever stage adds it.
+    fn add_simulation(&self, gpu: &Gpu, def: Definition) -> Result<u32> {
+        let stage = def.simulation.as_ref().ok_or_else(|| failure("not a simulation"))?;
+        if def.vertex.is_some() || def.surface.is_some() || def.composite.is_some() || def.cutout.is_some() || def.post.is_some() || def.compute.is_some() || !def.inputs.is_empty() {
+            return Err(failure(format!("{}: a simulation has its blocks and no textures", def.name)));
+        }
+        let attributes: Vec<(String, usize)> = def.attributes.iter().map(|a| (a.name.clone(), a.size)).collect();
+        let state: Vec<(String, usize)> = stage.state.iter().map(|o| (o.name.clone(), o.size)).collect();
+        let pipelines = super::simulate::compile(gpu, &super::simulate::source::Shape {
+            name: &def.name,
+            params: &def.params,
+            attributes: &attributes,
+            state: &state,
+            init: &stage.init,
+            update: &stage.update,
+            between: stage.between.as_deref(),
+        })?;
+        let layout = gpu.device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor { label: Some(&def.name), entries: &[] });
+        self.keep(Program {
+            pipeline: Pipeline::Simulation(pipelines),
+            layout,
+            name: def.name.clone(),
+            floats: def.params.len() * 4,
+            pictures: 0,
+            attributes: def.attributes.len(),
+            sizes: Vec::new(),
+            outputs: Vec::new(),
+        })
+    }
+
+    /// The pipelines a simulation call runs.
+    pub(super) fn simulation_program(&self, index: u32) -> Result<Arc<super::simulate::Pipelines>> {
+        let programs = self.programs.read().map_err(|_| failure("shader store unavailable"))?;
+        let program = programs.get(index as usize).ok_or_else(|| failure(format!("no simulation {index}")))?;
+        match &program.pipeline {
+            Pipeline::Simulation(pipelines) => Ok(Arc::clone(pipelines)),
+            _ => Err(failure(format!("{} is not a simulation", program.name))),
+        }
+    }
+
     /// The program a compute call runs.
     pub(super) fn compute_program(&self, index: u32) -> Result<Arc<Program>> {
         let programs = self.programs.read().map_err(|_| failure("shader store unavailable"))?;
@@ -704,7 +759,7 @@ impl Stage {
             .iter()
             .map(|call| {
                 let program = programs.get(call.program as usize).ok_or_else(|| failure(format!("no shader {}", call.program)))?;
-                if matches!(program.pipeline, Pipeline::Compute(_)) {
+                if matches!(program.pipeline, Pipeline::Compute(_) | Pipeline::Simulation(_)) {
                     return Err(failure(format!("{} is a compute program: run it in the world's computes", program.name)));
                 }
                 if call.params.len() != program.floats || call.inputs.len() != program.pictures || call.attributes.len() != program.attributes {
@@ -759,6 +814,7 @@ mod tests {
             composite: Some(Composite { alpha: Alpha::Blend, wgsl: "pixel.a = input.shadow;".into() }),
             surface: Some("// discard is OK in a comment\nsurface.color = params.ink;".into()),
             compute: None,
+            simulation: None,
             declarations: vec![],
             uses: Default::default(),
         }
@@ -777,6 +833,7 @@ mod tests {
             composite: None,
             post: None,
             compute: Some(ComputeStage { wgsl: wgsl.into(), outputs: vec![Output { name: "position".into(), size: 3 }, Output { name: "fade".into(), size: 1 }] }),
+            simulation: None,
             declarations: vec![],
             uses: Default::default(),
         }

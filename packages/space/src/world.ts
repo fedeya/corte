@@ -1,4 +1,5 @@
 import { Layer } from "./pass.ts"
+import * as Detail from "./engine/detail.ts"
 import * as Schema from "effect/Schema"
 import type * as Assets from "@corte/core/Assets"
 import * as Deform from "@corte/core/Deform"
@@ -518,6 +519,7 @@ export type Group<Names extends string = string> = Placement &
         readonly copies: Copies
         readonly placements?: never
       }
+    | { readonly levels: ReadonlyArray<DetailLevel<Names>>; readonly copies?: never }
     | {
         readonly variants: ReadonlyArray<{
           readonly name: string
@@ -528,6 +530,22 @@ export type Group<Names extends string = string> = Placement &
       }
   )
 
+/**
+ * One version of a part with levels of detail, in a group's `levels`, finest first. Each view
+ * draws the first level whose `pictureHeight` is taller than its picture where the group stands:
+ * how much of the group's world the picture takes in, top to bottom, at its origin, in the group's
+ * own units. So the lens counts, an orthographic camera's `height` too, and the group's size: a
+ * level is drawn while the part looks at least as big as it says. At exactly `pictureHeight`, the
+ * next level is drawn. Each `pictureHeight` is greater than the one before. The last level may go
+ * without one, and is then drawn however small the part looks; with one, a view where the picture
+ * is taller draws none. See `h.detail`.
+ *
+ * @category worlds
+ */
+export interface DetailLevel<Names extends string = string> {
+  readonly pictureHeight?: number
+  readonly things: ReadonlyArray<Thing<Names> | Group<Names>>
+}
 /** What a group's shiny surfaces reflect, and where its matte ones' light from all round comes from. */
 interface Reflecting {
   /** What the surfaces inside reflect by default. See `Space.Reflections`. */
@@ -537,6 +555,8 @@ interface Reflecting {
 }
 
 const parts = Schema.Array(Schema.Union([Thing, Schema.suspend((): Schema.Codec<Group> => Group)]))
+/** One version of a part in a group's `levels`. See `Space.DetailLevel`. @category worlds */
+export const DetailLevel = Schema.Struct({ pictureHeight: Schema.optionalKey(Positive), things: parts })
 const single = Schema.Struct({ ...Instance.fields, variant: Schema.optionalKey(Schema.Never) })
 const selected = Schema.Struct({ ...Instance.fields, variant: Schema.NonEmptyString })
 const reflecting = { reflections: Schema.optionalKey(Reflections), ambient: Schema.optionalKey(Ambient) }
@@ -570,6 +590,12 @@ export const Group: Schema.Codec<Group> = Schema.Union([
       ),
     ),
   ),
+  Schema.Struct({
+    ...placed,
+    ...reflecting,
+    levels: Schema.Array(DetailLevel),
+    copies: Schema.optionalKey(Schema.Never),
+  }).check(Schema.makeFilter(({ levels }) => Detail.issue(levels) ?? true)),
 ])
 
 /**

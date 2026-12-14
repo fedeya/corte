@@ -3,25 +3,32 @@ import { maxPoints } from "@corte/core/internal/space-engine"
 import * as Predicate from "effect/Predicate"
 import * as Result from "effect/Result"
 import * as Schema from "effect/Schema"
-import { Computed, isComputed, type Size, snapshot } from "../computed.ts"
+import { Computed, isComputed, RunOf, type Size, snapshot } from "../computed.ts"
 
 // Copies of `h.instances` given as columns, a copy an element, rather than a row a copy: arrays
-// the film holds, or outputs of `Space.compute` runs. The GPU places each copy from them at each
+// the film holds, outputs of `Space.compute` runs, or a simulation's state read with `Space.sample`. The GPU places each copy from them at each
 // shutter sample, so a frame neither builds a row a copy in JavaScript nor reads anything back.
 
 type Sized<N extends Size> = Float32Array | Computed<N>
+
+/** Where a computed column's bounds are declared: a compute's outputs, or a simulation's state. */
+const declared = (column: Computed) =>
+  column[RunOf].simulation === undefined
+    ? `outputs.${column.output}.bounds in its Space.compute,`
+    : `state.${column.output}.bounds in its Space.simulation,`
 
 /**
  * Where each copy of `h.instances` goes, given as columns, one element a copy, in the order of
  * the copies, named as a `Space.Instance` row's fields are: `position`, three numbers a copy, in
  * the batch's axes; `rotation`, three a copy, in degrees, turned as a row's `rotation` is;
  * `scale`, one a copy, or three, one an axis, 0 or more; and `tint`, three a copy, red, green and
- * blue in linear light, multiplying its colors. Each is a `Float32Array` or an output of a
- * `Space.compute` run of that size: then the GPU writes it and places the copies from it at each
- * shutter sample, with nothing built a copy at a time in JavaScript or read back. A run whose
- * outputs are named so can be given whole. How many copies there are follows from the columns,
- * which must agree. A computed `position` or `scale` needs bounds in its `Space.compute`, which
- * Space culls and fits shadows by.
+ * blue in linear light, multiplying its colors. Each is a `Float32Array`, an output of a
+ * `Space.compute` run or a field of a simulation's state read with `Space.sample`, of that size:
+ * then the GPU writes it and places the copies from it at each shutter sample, with nothing built
+ * a copy at a time in JavaScript or read back. A run whose outputs are named so can be given
+ * whole. How many copies there are follows from the columns, which must agree. A computed
+ * `position` or `scale` needs bounds in its `Space.compute` or `Space.simulation`, which Space
+ * culls and fits shadows by.
  *
  * @category worlds
  */
@@ -168,7 +175,7 @@ export const check = (input: unknown): Result.Result<Checked, string> => {
   if (isComputed(positions)) {
     if (positions.bounds === undefined) {
       return Result.fail(
-        `${positions.label} places the copies on the GPU: declare outputs.${positions.output}.bounds in its Space.compute, so Space can cull the copies and fit their shadows`,
+        `${positions.label} places the copies on the GPU: declare ${declared(positions)} so Space can cull the copies and fit their shadows`,
       )
     }
     low = [positions.bounds.low[0] ?? 0, positions.bounds.low[1] ?? 0, positions.bounds.low[2] ?? 0]
@@ -188,7 +195,7 @@ export const check = (input: unknown): Result.Result<Checked, string> => {
   if (scales !== undefined && isComputed(scales)) {
     if (scales.bounds === undefined) {
       return Result.fail(
-        `${scales.label} sizes the copies on the GPU: declare outputs.${scales.output}.bounds in its Space.compute, so Space knows how far a copy reaches`,
+        `${scales.label} sizes the copies on the GPU: declare ${declared(scales)} so Space knows how far a copy reaches`,
       )
     }
     const { high: top } = scales.bounds

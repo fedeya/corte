@@ -3,6 +3,8 @@ import { Effect, Schema } from "effect"
 import { Film, Movie, Space, Video } from "corte-video"
 import { Inter, services, skiaOver } from "../../../tests/support.ts"
 import { spaceReady } from "../../../tests/space-support.ts"
+import { source as spaceSource } from "../src/engine/source.ts"
+import { PrepareId } from "../../core/src/pixels/sources.ts"
 
 // Copies of h.instances placed from columns, on the GPU, against the same copies placed by rows.
 
@@ -458,3 +460,176 @@ it("refuses at the type level columns of the wrong size, and columns for named v
   h.instances.placements({ position: grove.position, scale: grove.position }).children(box)
   expect(grove.position.size).toBe(3)
 })
+
+// The same grid as a simulation's state, tipping over a quarter turn a second from where it starts.
+const Turning = Space.simulation("TurningCopies", {
+  params: Schema.Struct({}),
+  state: { position: { size: 3, bounds: { low: [-1.5, 0, -1], high: [1.5, 0, 1] } }, rotation: { size: 3 } },
+  init: `
+    output.position = vec3f(f32(input.index % 4u) - 1.5, 0.0, f32(input.index / 4u) - 1.0);
+    output.rotation = vec3f(0.0, 0.0, 0.0);`,
+  update: `output.rotation = state.rotation + vec3f(0.0, 0.0, 90.0 * input.seconds);`,
+})
+const turning = Film.make({
+  video: { width: 128, height: 96, fps: 24 },
+  defaultFont: Inter,
+  timeline: () =>
+    Effect.gen(function* () {
+      const run = yield* Turning.simulate({}, { count: 12, rate: 48, length: "1 second" })
+      const Copies = Space.view({
+        name: "Copies",
+        reads: { time: Video.Time },
+        view: (v) => {
+          const state = Space.sample(run, v.reads.time)
+          return world.children(
+            ground,
+            h.instances.placements({ position: state.position, rotation: state.rotation }).children(...tree),
+          )
+        },
+      })
+      yield* Film.shot(Video.view({ name: "Shot", view: (v) => v.space(Copies(v, {})) }), { length: "1 second" })
+    }),
+})
+
+it.effect.skipIf(!spaceReady)("places copies from a simulation's state as the GPU steps it, with no row a copy", () =>
+  Effect.gen(function* () {
+    const film = yield* Film.prepare(turning)
+    const { look } = yield* skiaOver(film.assets)
+    const at = (i: number) => film.sceneAt(Film.FrameIndex.make(i)).pipe(Effect.flatMap(look))
+    // At its start the state is where init put it: the same copies as the grid's arrays.
+    const fromArrays = yield* draw(() =>
+      world.children(ground, h.instances.placements({ position: columns.position }).children(...tree)),
+    )
+    const first = yield* at(0)
+    expect(compare(first.pixels, fromArrays.pixels).largest).toBeLessThanOrEqual(1)
+    // The copies turn as the steps go, and a frame is the same drawn after others or again.
+    const later = yield* at(12)
+    expect(later.pixels).not.toEqual(first.pixels)
+    expect((yield* at(0)).pixels).toEqual(first.pixels)
+    expect((yield* at(12)).pixels).toEqual(later.pixels)
+    // The world holds the copies' columns, not a row a copy: two template parts and the ground.
+    const { layout } = yield* Movie.inspect(film, Film.FrameIndex.make(12))
+    expect(layout.flatMap((item) => item.spatialBatches ?? [])).toEqual([
+      {
+        at: "things[1]",
+        copies: 12,
+        placed: {
+          position: "TurningCopies.position",
+          rotation: "TurningCopies.rotation",
+          low: [-1.5, 0, -1],
+          high: [1.5, 0, 1],
+        },
+      },
+    ])
+  }).pipe(Effect.provide(services)),
+)
+
+it.effect("names a simulation's state when a field that places copies has no bounds", () =>
+  Effect.gen(function* () {
+    const Loose = Space.simulation("LooseState", {
+      params: Schema.Struct({}),
+      state: { position: { size: 3 } },
+      init: "output.position = vec3f(0.0);",
+      update: "output.position = state.position;",
+    })
+    const film = Film.make({
+      video: { width: 16, height: 16, fps: 24 },
+      defaultFont: Inter,
+      timeline: () =>
+        Effect.gen(function* () {
+          const run = yield* Loose.simulate({}, { count: 2, rate: 24, length: "1 second" })
+          const Copies = Space.view({
+            name: "Loose",
+            reads: { time: Video.Time },
+            view: (v) =>
+              world.children(
+                h.instances.placements({ position: Space.sample(run, v.reads.time).position }).children(h.box),
+              ),
+          })
+          yield* Film.shot(Video.view({ name: "Shot", view: (v) => v.space(Copies(v, {})) }), { length: "1 second" })
+        }),
+    })
+    const prepared = yield* Film.prepare(film)
+    const failure = yield* Effect.flip(prepared.sceneAt(Film.FrameIndex.make(0)))
+    expect(failure.message).toContain("declare state.position.bounds in its Space.simulation")
+  }).pipe(Effect.provide(services)),
+)
+
+it.effect("refuses h.detail among copies placed from columns before anything is drawn", () =>
+  Effect.gen(function* () {
+    const grove = () => Grove.with({ time: 0 }, { count: 12 }).position
+    const levels = () => h.detail.levels([{ pictureHeight: 4, children: h.sphere }, { children: h.box }])
+    for (const scene of [
+      () => world.children(h.instances.placements({ position: grove() }).children(levels())),
+      () => world.children(h.instances.placements({ position: grove() }).children(h.group.children(levels()))),
+    ]) {
+      const film = yield* prepare(scene)
+      const failure = yield* Effect.flip(film.sceneAt(Film.FrameIndex.make(0)))
+      expect(failure.message).toContain("h.detail among copies placed on the GPU from columns")
+    }
+  }).pipe(Effect.provide(services)),
+)
+
+it.effect.skipIf(!spaceReady)("refuses a world whose copies placed from columns hold levels of detail", () =>
+  Effect.gen(function* () {
+    const drawer = yield* spaceSource("Copied levels", { meshes: { box: Space.box() } })[PrepareId]
+    const failure = yield* Effect.flip(
+      drawer.fill(
+        { width: 8, height: 8, rgba: new Uint8Array(8 * 8 * 4) },
+        {
+          camera,
+          things: [
+            {
+              copies: {
+                count: 1,
+                positions: "unread",
+                scaleSize: 1,
+                low: [0, 0, 0],
+                high: [0, 0, 0],
+                scale: [1, 1, 1],
+                turned: false,
+              },
+              things: [{ levels: [{ things: [{ mesh: "box" }] }] }],
+            },
+          ],
+        },
+      ),
+    )
+    expect(String(failure.message) + JSON.stringify(failure)).toContain("is h.detail")
+  }).pipe(Effect.provide(services)),
+)
+
+it.effect.skipIf(!spaceReady)("draws copies from columns inside a level only in the views that chose it", () =>
+  Effect.gen(function* () {
+    const flat = (color: string) => h.box.scale(0.6).material({ color, unlit: true })
+    const scene = (height: number) => () =>
+      h.world
+        .camera({ position: [0, 0, 10], target: [0, 0, 0], projection: { kind: "orthographic", height } })
+        .environment({ background: "black" })
+        .children(
+          h.detail.levels([
+            {
+              pictureHeight: 8,
+              children: h.instances.placements({ position: columns.position }).children(flat("red")),
+            },
+            { children: h.instances.placements({ position: columns.position }).children(flat("blue")) },
+          ]),
+        )
+    const near = yield* draw(scene(4))
+    const far = yield* draw(scene(16))
+    // Each view draws every copy of the level it chose, and none of the other's.
+    const colors = (pixels: Uint8Array) => {
+      let reds = 0
+      let blues = 0
+      for (let i = 0; i < pixels.length; i += 4) {
+        if ((pixels[i] ?? 0) > 200 && (pixels[i + 2] ?? 0) < 50) reds++
+        if ((pixels[i + 2] ?? 0) > 200 && (pixels[i] ?? 0) < 50) blues++
+      }
+      return { reds, blues }
+    }
+    expect(colors(near.pixels).blues).toBe(0)
+    expect(colors(near.pixels).reds).toBeGreaterThan(0)
+    expect(colors(far.pixels).reds).toBe(0)
+    expect(colors(far.pixels).blues).toBeGreaterThan(0)
+  }).pipe(Effect.provide(services)),
+)

@@ -18,6 +18,9 @@ export interface Written {
 const room = (floats: number): Written => ({ _tag: "Written", floats })
 const isWritten = (key: Key): key is Written => "_tag" in key
 
+/** A simulation read in a frame, whose columns are named as the frame reads its fields. */
+type SimulationCall = Omit<WorldSettings["simulations"][number], "outputs"> & { readonly outputs: Array<number> }
+
 /** A column's key in a frame: numbers it uploads, or room the GPU writes. */
 export type Key = ReadonlyArray<number> | Float32Array | Written
 
@@ -28,11 +31,20 @@ export interface Work {
   readonly packs: Array<WorldSettings["packs"][number]>
   /** Copies of things placed on the GPU from columns, after the computes. */
   readonly copies: Array<WorldSettings["copies"][number]>
+  /** The simulations read, each run once a moment, with the columns of their state the frame reads. */
+  readonly simulations: Array<SimulationCall>
   /** Each run's output columns, by the run's value. */
   readonly runs: Map<string, ReadonlyMap<string, number>>
 }
 
-export const work = (): Work => ({ attributes: new Map(), computes: [], packs: [], copies: [], runs: new Map() })
+export const work = (): Work => ({
+  attributes: new Map(),
+  computes: [],
+  packs: [],
+  copies: [],
+  simulations: [],
+  runs: new Map(),
+})
 
 /** A run of no elements writes nothing; whatever reads it reads one zero, and draws nothing. */
 const none = Float32Array.of(0)
@@ -130,8 +142,76 @@ const runOf = (frame: Work, run: ComputeRun, sources: Sources): ReadonlyMap<stri
   return written
 }
 
+/** The array a held column names, whatever its length. */
+const heldTable = (frame: Work, key: string, { buffers, problem }: Sources) => {
+  const held = buffers?.get(key)
+  if (held === undefined || held.data.length === 0) {
+    throw problem(`The source holds no array named "${key}": give arrays in a Space view`)
+  }
+  return columnFor(frame, held.data)
+}
+
+/**
+ * The column a field of a simulation's state is read into at the run's moment, once a frame for
+ * the same run and moment. A field no one reads gets no column. The run's key names it by
+ * everything but the moment and its length, so every moment of it shares what the GPU kept.
+ */
+const simulationColumn = (frame: Work, column: ComputedColumn, sources: Sources) => {
+  const { run } = column
+  const read = run.simulation
+  const program = sources.programs.get(run.name)
+  const stage = program?.definition.simulation
+  if (read === undefined || program === undefined || stage === undefined) {
+    throw sources.problem(`No simulation is registered as ${run.name}: make it with Space.simulation`)
+  }
+  const fail = (message: string) => sources.problem(run.name + ": " + message)
+  const field = stage.state.findIndex(({ name }) => name === column.output)
+  const size = stage.state[field]?.size
+  if (size === undefined) throw fail(`no state field named ${column.output}`)
+  if (run.count === 0) return columnFor(frame, none)
+  const key = JSON.stringify(run)
+  let index = frame.runs.get(key)?.get("call")
+  if (index === undefined) {
+    const attributes = (program.definition.attributes ?? []).map(({ name, size: width }) => {
+      const given = run.attributes[name]?.column
+      if (typeof given !== "string") throw fail("Missing attribute " + name)
+      return heldColumn(frame, given, run.count * width, sources)
+    })
+    index = frame.simulations.length
+    frame.simulations.push({
+      key: JSON.stringify({ count: run.count, rate: read.rate, params: read.params, attributes: run.attributes }),
+      program: program.index,
+      count: run.count,
+      rate: read.rate,
+      steps: read.steps,
+      step: read.step,
+      toward: read.toward,
+      params: heldTable(frame, read.params, sources),
+      attributes,
+      outputs: stage.state.map(() => -1),
+      bounds: stage.state.map(({ name, size: width }) => {
+        const box = run.bounds[name]
+        if (box === undefined) return []
+        if (box.low.length !== width || box.high.length !== width) {
+          throw fail(`bounds of ${name} need ${width} numbers each`)
+        }
+        return [...box.low, ...box.high]
+      }),
+    })
+    frame.runs.set(key, new Map([["call", index]]))
+  }
+  const call = frame.simulations[index]
+  if (call === undefined) throw fail("lost its call")
+  const known = call.outputs[field] ?? -1
+  if (known >= 0) return known
+  const into = columnFor(frame, room(run.count * size))
+  call.outputs[field] = into
+  return into
+}
+
 /** The column one output of a run writes in the frame. */
-export const computedColumn = (frame: Work, column: ComputedColumn, sources: Sources) => {
+export const computedColumn = (frame: Work, column: ComputedColumn, sources: Sources): number => {
+  if (column.run.simulation !== undefined) return simulationColumn(frame, column, sources)
   const index = runOf(frame, column.run, sources).get(column.output)
   if (index === undefined) throw sources.problem(`${column.run.name} has no output named ${column.output}`)
   return index
@@ -232,10 +312,22 @@ export const summaries = () => {
     seen.add(key)
     for (const { column } of Object.values(run.attributes)) if (typeof column !== "string") visit(column.run)
     const bytes = (size: number) => run.count * size * Float32Array.BYTES_PER_ELEMENT
+    const stepped = run.simulation
     list.push({
       program: run.name,
       count: run.count,
       params: run.params,
+      ...(stepped === undefined
+        ? {}
+        : {
+            simulation: {
+              rate: stepped.rate,
+              steps: stepped.steps,
+              step: stepped.step,
+              toward: stepped.toward,
+              stateBytes: run.count * Object.values(run.outputs).reduce<number>((sum, size) => sum + size, 0) * 4,
+            },
+          }),
       attributes: Object.entries(run.attributes).map(([name, { size, column }]) =>
         typeof column === "string"
           ? { name, from: "array", bytes: bytes(size) }

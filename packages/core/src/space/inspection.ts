@@ -94,6 +94,17 @@ export interface ComputeSummary {
     readonly bytes: number
     readonly bounds?: { readonly low: ReadonlyArray<number>; readonly high: ReadonlyArray<number> }
   }>
+  /**
+   * For a simulation's state: its steps a second, its last step, the step read and how far toward
+   * the next, and the bytes of one state on the GPU (`params` are then its first step's).
+   */
+  readonly simulation?: {
+    readonly rate: number
+    readonly steps: number
+    readonly step: number
+    readonly toward: number
+    readonly stateBytes: number
+  }
 }
 
 /**
@@ -158,6 +169,25 @@ export interface AnchorSummary {
   readonly slide?: { readonly travel: number; readonly asked?: number; readonly stop?: "min" | "max" }
   readonly hinge?: { readonly angle: number; readonly asked?: number; readonly stop?: "min" | "max" }
 }
+/**
+ * A part with levels of detail, `h.detail`, and what each view drew of it: the camera, and each
+ * pass by its name. `levels` holds each level's `pictureHeight`, finest first. Of each view, how
+ * many copies drew each level, how many drew none, and the least and the most its picture was
+ * tall where they stood, in their own units, as the choice measured it.
+ */
+export interface DetailSummary {
+  readonly at: string
+  readonly copies: number
+  readonly levels: ReadonlyArray<{ readonly pictureHeight?: number }>
+  readonly views: ReadonlyArray<{
+    /** The pass that chose, by name; none for the camera. */
+    readonly pass?: string
+    readonly drawn: ReadonlyArray<number>
+    readonly none: number
+    /** Left out when no copy has a picture of finite height: one flattened to no size. */
+    readonly pictureHeight?: { readonly least: number; readonly most: number }
+  }>
+}
 export interface MorphSummary {
   readonly at: string
   readonly copies: number
@@ -180,6 +210,8 @@ export interface SpatialContents {
   readonly animations?: ReadonlyArray<AnimationSummary>
   /** Parts placed by an anchor, a slide or a hinge in the first shutter sample, and where each anchor lands. */
   readonly anchors?: ReadonlyArray<AnchorSummary>
+  /** Parts with levels of detail in the first shutter sample, and the level each view drew of each copy. */
+  readonly details?: ReadonlyArray<DetailSummary>
   /** Imported nodes and their effective morph weights in the first shutter sample of a prepared film. */
   readonly morphs?: ReadonlyArray<MorphSummary>
   /** Optical settings before per-copy fades and texture coverage, in visible material runs. */
@@ -270,4 +302,9 @@ export interface SpatialContents {
 
 // The prepared film supplies its models at inspection time. The drawings are
 // the decoded inputs of this particular pixels node, including after nesting.
-export type InspectWorld = (inputs: Scene.Pixels["inputs"], models: Models | undefined) => SpatialContents
+// `aspect` is the width over the height of the picture the world is drawn at, when known.
+export type InspectWorld = (
+  inputs: Scene.Pixels["inputs"],
+  models: Models | undefined,
+  aspect?: number,
+) => SpatialContents

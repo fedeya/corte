@@ -96,13 +96,27 @@ const captureRun = (refs: WorldResources, run: Run, here: string): Effect.Effect
         column: isComputed(column) ? yield* captureComputed(refs, column, here) : refs.column(column),
       }
     }
+    const stepped = run.simulation
     const captured: ComputeRun = {
       name: run.program.name,
       params: run.params,
       count: run.count,
       attributes,
-      outputs: Object.fromEntries((run.program.compute?.outputs ?? []).map(({ name: key, size }) => [key, size])),
+      outputs: Object.fromEntries(
+        (run.program.compute?.outputs ?? run.program.simulation?.state ?? []).map(({ name: key, size }) => [key, size]),
+      ),
       bounds: run.bounds,
+      ...(stepped === undefined
+        ? {}
+        : {
+            simulation: {
+              params: refs.column(stepped.table),
+              rate: stepped.rate,
+              steps: stepped.steps,
+              step: stepped.step,
+              toward: stepped.toward,
+            },
+          }),
     }
     refs.runs.set(run, captured)
     return captured
