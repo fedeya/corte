@@ -10,6 +10,7 @@ import {
   comparison,
   type Comparison,
   type Example,
+  firstLight,
   layers,
   race,
   reviewed,
@@ -20,7 +21,7 @@ import type { Cameo } from "../features.ts"
 import { comparisonLinks } from "../pageTitles.ts"
 import { type Competitor, SiteRoute } from "../routes.ts"
 import * as Seo from "../seo.ts"
-import { GetStarted, Play } from "./featureParts.ts"
+import { GetStarted } from "./featureParts.ts"
 import styles from "./ComparisonPage.module.css"
 
 // Native players work independently without JS. When mounted, keep the examples
@@ -64,9 +65,24 @@ const Clip = <M>(h: Html.H<M>, src: string, poster: string, label: string, capti
     .children(captions && h.track.attrs({ kind: "captions", src: captions, srclang: "en", label: "English" }))
 
 // Native radios keep the camera fixed while the reader switches passes, even before hydration.
-const Breakdown = <M>(h: Html.H<M>) =>
+const Breakdown = <M>(h: Html.H<M>, { film, name }: Comparison) =>
   h.section.attr("id", "tunnel").children(
-    Chapter(h, "03", race.title, "clac-photos"),
+    Chapter(h, "04", race.title, "clac-photos"),
+    h.p.children(
+      "Download Perihelion, the 22-second technical example. ",
+      h.a.attrs({ href: film.movie, download: `Perihelion-${name}.mp4` }).children("MP4"),
+      " · ",
+      h.a.attrs({ href: film.captions, download: "" }).children("English captions"),
+      " · ",
+      h.a.attrs({ href: film.source, download: "Perihelion.ts" }).children("Perihelion.ts"),
+    ),
+    h.figure
+      .class(styles.turbine)
+      .children(
+        h.figcaption.children(h.strong.children(turbine.title), h.span.children(turbine.description)),
+        h.audio.attrs({ src: turbine.clip, controls: "", preload: "metadata", "aria-label": turbine.title }),
+      ),
+
     h.fieldset.class(styles.passes).children(
       h.legend.children(race.intro),
       ...layers.flatMap((layer) => {
@@ -129,7 +145,7 @@ const Take = <M>(h: Html.H<M>, take: (typeof takes)[number]) => {
 
 const Edit = <M>(h: Html.H<M>, page: Comparison) =>
   h.section.attr("id", "edit").children(
-    Chapter(h, "02", race.edit, "clac-hears"),
+    Chapter(h, "03", race.edit, "clac-hears"),
     h.p.children(race.change),
     h.div.class(styles.pair).children(...takes.map((take) => Take(h, take))),
     h.p
@@ -230,34 +246,98 @@ const Edit = <M>(h: Html.H<M>, page: Comparison) =>
       ),
   )
 
-const ShortFilm = <M>(h: Html.H<M>, { film, corteVersion, name }: Comparison) =>
-  h.figure.class(styles.premiere).children(
-    h.video
-      .attrs({
-        src: film.movie,
-        poster: film.poster,
-        width: "1600",
-        height: "680",
-        controls: "",
-        loop: "",
-        muted: "",
-        playsinline: "",
-        preload: "none",
-        "aria-label": film.description,
-      })
-      .prop("muted", true)
-      .onMount(Play())
-      .children(h.track.attrs({ kind: "captions", src: film.captions, srclang: "en", label: "English" })),
+const ShortFilm = <M>(h: Html.H<M>) =>
+  h.figure
+    .attr("id", "film")
+    .class(styles.premiere)
+    .children(
+      h.video
+        .attrs({
+          src: firstLight.movie,
+          poster: firstLight.poster,
+          width: "1920",
+          height: "816",
+          controls: "",
+          playsinline: "",
+          preload: "none",
+          "aria-label": firstLight.description,
+        })
+        .children(
+          h.track.attrs({
+            kind: "captions",
+            src: firstLight.soundCues,
+            srclang: "en",
+            label: "Music and sound effects",
+          }),
+        ),
+      h.figcaption.children(
+        h.strong.children(firstLight.title),
+        h.span.children("60s · English subtitles · Sound on"),
+        h.a.attrs({ href: firstLight.movie, download: "FirstLight.mp4" }).children("MP4"),
+        h.a
+          .attrs({ href: firstLight.captions, download: "FirstLight.vtt", "aria-label": "Download English captions" })
+          .children("CC"),
+        h.a.attrs({ href: firstLight.source, download: "FirstLight.ts" }).children("FirstLight.ts"),
+      ),
+    )
+
+const Revision = <M>(h: Html.H<M>, edit: (typeof firstLight.edits)[number]) => {
+  const base = `/compare/first-light-${edit.id}`
+  return h.figure.class(styles.revision).children(
+    Clip(h, `${base}.mp4`, `${base}.jpg`, `${edit.label} of First Light, 00:40 to 00:50. ${edit.line}`),
     h.figcaption.children(
-      h.strong.children("Perihelion"),
-      h.span.children(`22 seconds · 3D, voice and score in corte ${corteVersion}`),
-      h.a.attrs({ href: film.movie, download: `Perihelion-${name}.mp4` }).children("MP4"),
+      h.strong.children(edit.label),
+      h.span.children(`${edit.tempo} BPM`),
+      h.a.attrs({ href: `${base}.mp4`, download: "", "aria-label": `Download ${edit.label}` }).children("MP4"),
       h.a
-        .attrs({ href: film.captions, download: `Perihelion-${name}.vtt`, "aria-label": "Download English captions" })
+        .attrs({ href: `${base}.vtt`, download: "", "aria-label": `Download captions for ${edit.label}` })
         .children("CC"),
-      h.a.attrs({ href: film.source, download: "Perihelion.ts" }).children("Perihelion.ts"),
+      h.div.class(styles.sequence).children(
+        ...edit.shots.map((shot) =>
+          h.span
+            .attr("data-shot", shot.name)
+            .style({ width: `${shot.seconds * 10}%` })
+            .children(`${shot.name} · ${shot.seconds}s`),
+        ),
+      ),
+      h.q.children(edit.line),
     ),
   )
+}
+
+const Production = <M>(h: Html.H<M>) =>
+  h.section
+    .attr("id", "making-of")
+    .children(
+      Chapter(h, "01", "How we made First Light", "clac-photos"),
+      h.p.children(firstLight.production),
+      h.p.children(firstLight.revision),
+      h.div.class(styles.pair).children(...firstLight.edits.map((edit) => Revision(h, edit))),
+      h.aside
+        .class(styles.evidence)
+        .children(
+          h.p.children(firstLight.verification),
+          h.a.attrs({ href: firstLight.report, rel: "external" }).children("Render report · JSON ↗"),
+        ),
+      h.details
+        .attr("id", "production")
+        .children(
+          h.summary.children("Explore the code and verify the render"),
+          h.p.children(firstLight.instructions),
+          Code(h, firstLight.script),
+          h.p.children(firstLight.scene, " ", h.a.attr("href", firstLight.poster).children("View frame 512 ↗")),
+          h.p.children(firstLight.sound),
+          h.p.children(
+            "Both original renders matched their source. Run the identity check locally before compressing the film for the web. Keep the build fixed between renders because corte hashes its own files.",
+          ),
+          h.p.children(
+            buildNote,
+            " ",
+            h.a.attrs({ href: firstLight.source, download: "FirstLight.ts" }).children("Download FirstLight.ts"),
+          ),
+          Code(h, firstLight.commands),
+        ),
+    )
 
 const Chapter = <M>(h: Html.H<M>, number: string, title: string, pose: Cameo["pose"]) =>
   h.header
@@ -338,26 +418,21 @@ export const comparisonPage = (engine: Competitor) => {
               h.h1.children(h.b.children("corte"), " ", h.span.children("vs"), " ", h.b.children(name)),
               h.div.class(styles.summary).children(Choice(h, "corte", page.chooseCorte), Choice(h, name, page.choice)),
             ),
-          ShortFilm(h, page),
-          h.figure
-            .class(styles.turbine)
-            .children(
-              h.figcaption.children(h.strong.children(turbine.title), h.span.children(turbine.description)),
-              h.audio.attrs({ src: turbine.clip, controls: "", preload: "metadata", "aria-label": turbine.title }),
-            ),
+          ShortFilm(h),
           h.nav
             .class(styles.index)
             .attr("aria-label", "On this page")
             .children(
-              h.a.attr("href", "#comparison").children("Comparison"),
-              h.a.attr("href", "#edit").children("Same edit in code"),
+              h.a.attr("href", "#making-of").children("How it was made"),
+              h.a.attr("href", "#comparison").children("Compare engines"),
+              h.a.attr("href", "#edit").children("Voiceover test"),
               h.a.attr("href", "#tunnel").children("3D breakdown"),
-              h.a.attr("href", "#questions").children("FAQ"),
             ),
+          Production(h),
           h.section
             .attr("id", "comparison")
             .children(
-              Chapter(h, "01", "How they compare", "clac-looks"),
+              Chapter(h, "02", "How the engines compare", "clac-looks"),
               h.div
                 .class(styles.legend)
                 .children(
@@ -384,7 +459,7 @@ export const comparisonPage = (engine: Competitor) => {
                 ),
             ),
           Edit(h, page),
-          Breakdown(h),
+          Breakdown(h, page),
           h.section
             .attr("id", "questions")
             .class(styles.questions)

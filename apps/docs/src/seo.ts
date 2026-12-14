@@ -130,6 +130,16 @@ export const comparison = (page: Comparison) =>
       description: page.summary,
       url: absolute(page.path),
       dateModified: page.reviewed,
+      video: {
+        "@type": "VideoObject",
+        name: page.firstLight.title,
+        description: page.firstLight.description,
+        contentUrl: absolute(page.firstLight.movie),
+        thumbnailUrl: absolute(page.firstLight.poster),
+        duration: "PT1M",
+        inLanguage: "en",
+        uploadDate: page.reviewed,
+      },
       inLanguage: "en",
       isPartOf: { "@id": absolute("/#website") },
       about: [

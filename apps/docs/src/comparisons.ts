@@ -3,12 +3,13 @@ import { type Competitor, SiteRoute } from "./routes.ts"
 
 // A dated comparison. Keep the evidence pinned even when the live guides move on.
 export const reviewed = "2026-12-13"
-const revision = "0e06d11860de456a3ea3f838bb4d9524fe1f2c52"
+const revision = "837c8208937e55c3638eacd8c351f1fb7be6f09a"
+const raceRevision = "0e06d11860de456a3ea3f838bb4d9524fe1f2c52"
 const repo = "https://github.com/fedeya/corte"
 const guide = (slug: string) => `${repo}/blob/${revision}/apps/docs/src/content/${slug}.md`
 export const corteVersion = "0.2.0"
 export const buildNote =
-  "corte 0.2.0 is a preview built from source. These examples use the linked revision. The published npm release at review time was 0.1.2."
+  "corte 0.2.0 is a preview built from source. Each film links to its exact build. The published npm release at review time was 0.1.2."
 const remotion = "https://www.remotion.dev/docs"
 const hyperframes = "https://github.com/heygen-com/hyperframes/blob/v0.10.42"
 const cli = `${hyperframes}/docs/packages/cli.mdx`
@@ -117,7 +118,7 @@ const rows = [
   {
     topic: "Directing 3D shots",
     fit: "corte",
-    corte: "Built-in cameras and lights. Custom shaders can read depth and surface normals.",
+    corte: "Built-in cameras, volumetric fog and GPU particles. Shaders can read depth and surface normals.",
     source: guide("pixels-and-3d"),
     remotion: ["Add React Three Fiber through ThreeCanvas and drive it by frame.", `${remotion}/three-canvas`],
     hyperframes: [
@@ -256,7 +257,7 @@ const questions = (engine: Competitor) => [
   {
     question: "Can an AI coding agent create a complete video with corte?",
     answer:
-      "Yes. Perihelion draws the ships and planet, scores the race and voices the pilot in one TypeScript file. It uses two fonts and a local Kokoro model. The agent can check individual frames, sound and pacing.",
+      "Yes. In First Light, one TypeScript file generates a 3D city, directs 14 shots, synthesizes the score and uses Kokoro for narration. An agent can check the scene, audio levels and cut timing with the CLI.",
     href: skill,
   },
   {
@@ -281,11 +282,85 @@ const questions = (engine: Competitor) => [
   },
 ]
 
-const checkout = `git clone https://github.com/fedeya/corte.git
+const checkout = (commit: string) => `git clone https://github.com/fedeya/corte.git
 cd corte
-git checkout ${revision}
+git checkout ${commit}
 bun install --frozen-lockfile
 bun run build:native`
+
+export const firstLight = {
+  title: "First Light",
+  movie: "/compare/first-light.mp4",
+  poster: "/compare/first-light.jpg",
+  source: "/compare/FirstLight.ts",
+  captions: "/compare/first-light.vtt",
+  soundCues: "/compare/first-light-sounds.vtt",
+  report: "/compare/first-light.json",
+  description:
+    "A point of light becomes a city. A director’s note changes a midnight train ride into the first departure at sunrise.",
+  production:
+    "One TypeScript file builds the city, moves the camera and scores 14 shots. The same beat drives the percussion and the lights along the boulevard. Kokoro voices the script locally.",
+  revision:
+    "At 00:35 the director asks for sunrise, the train first and a faster pace. Play 00:40–00:50 from each render. We wrote both edits in code.",
+  edits: [
+    {
+      id: "night" as const,
+      label: "First cut",
+      tempo: 96,
+      line: "Above the rooftops, the last train home.",
+      shots: [
+        { name: "Roof", seconds: 5 },
+        { name: "Rail", seconds: 5 },
+      ],
+    },
+    {
+      id: "dawn" as const,
+      label: "Director’s cut",
+      tempo: 120,
+      line: "The first train brings the morning.",
+      shots: [
+        { name: "Rail", seconds: 3 },
+        { name: "Roof", seconds: 3 },
+        { name: "Rise", seconds: 4 },
+      ],
+    },
+  ],
+  scene:
+    "At frame 512, corte reports 96,000 particles from a GPU program called Stardust. The frame report records the inputs, particle count and output buffers.",
+  sound:
+    "A synthesized rail pass follows the train into its new slot. When the narrator speaks, the mix lowers the score and effects. The final master measured −14.0 LUFS and −1.5 dBTP.",
+  verification:
+    "With the same build, corte reused 1,080 of 1,440 encoded frames and remixed the audio. In an earlier draft, a package rebuild during rendering left zero reusable segments.",
+  script: snippet(
+    "ts",
+    `const night = Effect.gen(function* () {
+  yield* take("Roof", 8, 0, slow, "Above the rooftops, the last train home.")
+  yield* take("Rail", 8)
+})
+const dawn = Effect.gen(function* () {
+  yield* take("Rail", 6, 1, fast, "The first train brings the morning.")
+  yield* take("Roof", 6, 1, fast)
+  yield* take("Rise", 8, 1, fast)
+})`,
+  ),
+  instructions:
+    "Each take names a camera path and sets its length in beats. Then come light (0 for night, 1 for dawn), seconds per beat and an optional line. Six beats at 120 BPM give the train three seconds.",
+  commands: snippet(
+    "sh",
+    `${checkout(revision)}
+bun run build
+# Save FirstLight.ts here. Use a new cache for the two renders.
+export CORTE_CACHE="$PWD/.first-light"
+bun run corte install speech kokoro
+bun run corte check FirstLight.ts --json
+bun run corte frame FirstLight.ts --at 512 --output orbit.jpg --json
+bun run corte render FirstLight.ts --input '{"cut":"night"}' --incremental --concurrency 6 --crf 18 --max-bitrate 12M --loudness -14 --output night.mp4 --json
+bun run corte rhythm FirstLight.ts night.mp4 --input '{"cut":"night"}' --json
+bun run corte render FirstLight.ts --incremental --concurrency 6 --crf 18 --max-bitrate 12M --loudness -14 --output dawn.mp4 --json
+bun run corte rhythm FirstLight.ts dawn.mp4 --json
+bun run corte listen dawn.mp4 --json`,
+  ),
+}
 
 export const layers = [
   {
@@ -342,11 +417,11 @@ export const turbine = {
 }
 
 export const race = {
-  title: "How corte built the flyby",
+  title: "Inside the orbital race",
   intro: "Switch views of frame 313 to see what the lights and shaders add. Select Sound to hear the flyby.",
   edit: "What if the voiceover changes?",
   change:
-    "Both clips are from corte. A longer line moves the camera cut and engine sound 37 frames later. The stills show frame 50.",
+    "For this experiment we used Perihelion, a separate 3D race rendered in corte. A longer line moves the camera cut and engine sound 37 frames later. The stills show frame 50.",
   cue: snippet(
     "ts",
     `const call = yield* Pilot.say(calls[take])
@@ -420,7 +495,7 @@ bun run corte snapshot check "$film" --input "$take" --json`,
   delivery: "The web copies use H.264. We raised the browser renders by 7.4 dB for playback.",
   commands: snippet(
     "sh",
-    `${checkout}
+    `${checkout(raceRevision)}
 # Save Perihelion.ts here. The local voice requires Kokoro.
 bun run corte install speech kokoro
 for engine in remotion hyperframes; do
@@ -439,6 +514,8 @@ bun run corte listen long.mp4 --json`,
 }
 
 export const comparisonSnippets = [
+  firstLight.script,
+  firstLight.commands,
   ...layers.map((layer) => layer.example),
   turbine.sync,
   race.cue,
@@ -456,6 +533,7 @@ export const comparison = (engine: Competitor) => {
   const path = SiteRoute.print(SiteRoute.Compare({ params: { engine } }))
   return {
     ...other,
+    firstLight,
     chooseCorte,
     questions: questions(engine),
     summary: `Choose corte if ${chooseCorte} Choose ${name} if ${other.choice}`,
@@ -469,10 +547,6 @@ export const comparison = (engine: Competitor) => {
       poster: `/compare/perihelion-${engine}.jpg`,
       source: "/compare/Perihelion.ts",
       captions: `/compare/perihelion-${engine}.vtt`,
-      description:
-        engine === "remotion"
-          ? "Two spacecraft race through orbit. Compare scene and audio inspection in corte with live React previews in Remotion Player."
-          : "Two spacecraft race through orbit. Compare scene and audio inspection in corte with visual keyframe editing in HyperFrames Studio.",
     },
     movie: `/compare/${engine}.mp4`,
     experiment: `We used ${name} to assemble two clips and three audio tracks created in corte. Both edits cut at frame 77.`,
@@ -486,6 +560,7 @@ export const comparison = (engine: Competitor) => {
     })),
     sources: [
       { label: `corte ${corteVersion} · ${revision.slice(0, 8)}`, href: `${repo}/tree/${revision}` },
+      { label: `Perihelion · ${raceRevision.slice(0, 8)}`, href: `${repo}/tree/${raceRevision}` },
       { label: `${name} ${other.version} · ${other.date}`, href: other.tag },
       { label: "corte license", href: license },
       { label: `${name} license`, href: engine === "remotion" ? remotionLicense : hyperframesLicense },

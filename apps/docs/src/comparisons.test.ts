@@ -1,7 +1,8 @@
 import { BunServices } from "@effect/platform-bun"
 import { expect, it } from "@effect/vitest"
 import { Effect, FileSystem, Path, Schema } from "effect"
-import { comparison, layers, race, takes, turbine } from "./comparisons.ts"
+import * as Digest from "effect/crypto/Digest"
+import { comparison, firstLight, layers, race, takes, turbine } from "./comparisons.ts"
 import { Competitor, SiteRoute } from "./routes.ts"
 
 const unindent = (code: string) => code.replaceAll(/^ +/gm, "")
@@ -83,6 +84,84 @@ it.effect("keeps the race examples, cut points and inspection evidence in step",
       expect(example).toContain(path.basename(turbine.clip))
       for (const excerpt of [...page.timingExample.code.split("\n"), page.mix.code]) expect(example).toContain(excerpt)
       expect(page.commands.code).toContain(`@${page.version}`)
+    }
+  }).pipe(Effect.provide(BunServices.layer)),
+)
+
+const RenderedCut = Schema.Struct({
+  timeline: Schema.Struct({
+    shots: Schema.Array(Schema.Struct({ key: Schema.String, startFrame: Schema.Int, durationInFrames: Schema.Int })),
+    sounds: Schema.Array(Schema.Struct({ caption: Schema.optional(Schema.String) })),
+  }),
+  rhythm: Schema.Struct({ identity: Schema.Struct({ status: Schema.String }) }),
+  render: Schema.Struct({
+    incremental: Schema.Struct({
+      frames: Schema.Int,
+      segments: Schema.Struct({ framesReused: Schema.Int, reused: Schema.Int }),
+    }),
+  }),
+})
+const ProductionReport = Schema.fromJsonString(
+  Schema.Struct({
+    sourceSha256: Schema.String,
+    frame: Schema.Struct({ computes: Schema.Array(Schema.Struct({ program: Schema.String, count: Schema.Int })) }),
+    night: RenderedCut,
+    dawn: RenderedCut,
+    rebuild: Schema.Struct({ dawn: Schema.Struct({ segments: Schema.Struct({ framesReused: Schema.Int }) }) }),
+  }),
+)
+
+it.effect("matches the First Light edit diagrams, narration and reuse figures to the two renders", () =>
+  Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem
+    const path = yield* Path.Path
+    const directory = yield* path.fromFileUrl(new URL("../public/compare/", import.meta.url))
+    const files = yield* fs.readDirectory(directory)
+    const source = (file: string) => fs.readFileString(path.join(directory, path.basename(file)))
+    for (const asset of [
+      firstLight.movie,
+      firstLight.poster,
+      firstLight.source,
+      firstLight.captions,
+      firstLight.soundCues,
+      firstLight.report,
+    ]) {
+      expect(files).toContain(path.basename(asset))
+    }
+    const film = yield* source(firstLight.source)
+    expect(unindent(film)).toContain(unindent(firstLight.script.code))
+    const captions = yield* source(firstLight.captions)
+    expect(captions).not.toMatch(/Remotion|HyperFrames/)
+    const soundCues = yield* source(firstLight.soundCues)
+    expect(soundCues).toContain("A train rushes past")
+    expect(film).toContain("view: Subtitle")
+    expect(film).toContain("GoogleFonts.Limelight()")
+    const report = yield* Schema.decodeEffect(ProductionReport)(yield* source(firstLight.report))
+    const hash = yield* Digest.Digest.use((digest) =>
+      digest.digestHex(Digest.sha256, new TextEncoder().encode(film)),
+    ).pipe(Effect.provide(Digest.layerWebCrypto))
+    expect(hash).toBe(report.sourceSha256)
+    for (const { caption } of report.dawn.timeline.sounds) {
+      if (!caption) continue
+      expect(captions).toContain(caption)
+      expect(soundCues).not.toContain(caption)
+    }
+    expect(report.frame.computes).toContainEqual({ program: "Stardust", count: 96_000 })
+    expect(report.night.render.incremental.segments.framesReused).toBe(0)
+    expect(report.dawn.render.incremental).toMatchObject({ frames: 1440, segments: { framesReused: 1080 } })
+    expect(report.dawn.render.incremental.segments.reused).toBeGreaterThan(0)
+    expect(report.rebuild.dawn.segments.framesReused).toBe(0)
+    for (const edit of firstLight.edits) {
+      const take = report[edit.id]
+      expect(take.rhythm.identity.status).toBe("matched")
+      expect(take.timeline.sounds.some((sound) => sound.caption === edit.line)).toBe(true)
+      expect(
+        take.timeline.shots
+          .filter((shot) => shot.startFrame >= 40 * 24 && shot.startFrame < 50 * 24)
+          .map((shot) => ({ name: shot.key, seconds: shot.durationInFrames / 24 })),
+      ).toEqual(edit.shots)
+      for (const ext of ["jpg", "mp4", "vtt"]) expect(files).toContain(`first-light-${edit.id}.${ext}`)
+      expect(yield* source(`first-light-${edit.id}.vtt`)).toContain(edit.line)
     }
   }).pipe(Effect.provide(BunServices.layer)),
 )

@@ -525,13 +525,6 @@
   .hero {
     margin-bottom: 24px;
   }
-  .premiere video {
-    aspect-ratio: 1.83;
-    object-fit: cover;
-  }
-  .premiere video:fullscreen {
-    object-fit: contain;
-  }
   .premiere figcaption span {
     order: 1;
     width: 100%;
@@ -747,4 +740,53 @@
   .index a:nth-child(n + 3) {
     border-top: 1px solid var(--rule);
   }
+}
+
+.revision figcaption {
+  gap: 10px;
+}
+.sequence {
+  display: flex;
+  width: 100%;
+  gap: 3px;
+}
+.page .sequence span {
+  padding: 8px 0;
+  text-align: center;
+  color: var(--fg);
+  border-top: 3px solid var(--cue);
+  background: color-mix(in srgb, var(--cue) 10%, transparent);
+  font-size: clamp(11px, 1.25vw, 14px);
+}
+.sequence [data-shot="Rail"] {
+  --cue: var(--corte);
+}
+.sequence [data-shot="Roof"] {
+  --cue: var(--rival);
+}
+.sequence [data-shot="Rise"] {
+  --cue: var(--cost);
+}
+.revision q {
+  font:
+    italic 19px/1.5 Georgia,
+    serif;
+}
+.evidence {
+  display: flex;
+  gap: 12px 30px;
+  align-items: center;
+  flex-wrap: wrap;
+  margin-top: 28px;
+  padding: 18px 22px;
+  background: color-mix(in srgb, var(--corte) 6%, transparent);
+  border-left: 3px solid var(--corte);
+}
+.page section .evidence p {
+  flex: 1 1 48ch;
+  margin-bottom: 0;
+  color: var(--fg);
+}
+.evidence a {
+  font: 500 14px/1.5 var(--mono);
 }
