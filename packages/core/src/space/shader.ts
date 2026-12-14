@@ -60,7 +60,7 @@ export interface ComputedColumn {
 const Run: Schema.Codec<ComputeRun> = Schema.Struct({
   name: Schema.NonEmptyString,
   params: Schema.Record(Schema.String, Value),
-  count: Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: maxPoints })),
+  count: Schema.Int.check(Schema.isBetween({ minimum: 0, maximum: maxPoints })),
   attributes: Schema.Record(
     Schema.String,
     Schema.Struct({

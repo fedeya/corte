@@ -419,12 +419,11 @@ the frame with `h.points:` and what to give, naming the view.
 
 ### Numbers worked out on the GPU
 
-A cloud of a million birds that changes every frame costs a film a million positions a frame in
-JavaScript, and the renderer uploads all of them. `Space.compute` moves that work to the GPU: a
-program that runs once for each of `count` elements at each shutter sample, before anything is
-drawn, and writes columns of numbers that clouds and shaders read where they are. Nothing is read
-back, and nothing a point is built in JavaScript. It plays the part of Three.js's storage buffers
-written by a compute node, or a Houdini point wrangle, in a film's own types.
+To move a million birds every frame, give the GPU a rule for each bird. `Space.compute` runs
+that rule once per element at each shutter sample, before drawing. Point clouds and shaders
+consume the resulting columns directly on the GPU. JavaScript can supply just the time and a
+seed. The renderer waits for the GPU to return validation counts each frame. The size of that
+readback depends on the number of outputs and clouds, even when a cloud grows to a million points.
 
 ```ts
 import { Space } from "corte-video"

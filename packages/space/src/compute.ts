@@ -83,8 +83,9 @@ const boundsIssue = (output: string, size: number, bounds: Bounds) => {
  * `.with(params, { count, ...attributes })` returns one `Space.Computed` per output. Give them
  * to `h.points.geometry`, to a `Space.shader` instance attribute, or to another program's
  * attributes. With attributes, `count` follows from them and can be left out.
- * Nothing is read back. Attributes take arrays, which are uploaded only when their numbers
- * change, or another run's outputs with the same count. Declare `bounds` for an output that
+ * Computed columns stay on the GPU. The renderer waits for the GPU to return validation
+ * counts each frame. Attributes can be arrays or another run's outputs with the same count.
+ * Space uploads array values when they change. Declare `bounds` for an output that
  * places things, such as a cloud's positions: Space culls, sorts and fits shadows by them. The
  * GPU counts every element whose output isn't finite or falls outside its bounds, and the frame
  * fails, saying which output and how many.

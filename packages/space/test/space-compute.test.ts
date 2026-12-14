@@ -79,6 +79,36 @@ it.effect("inspects each run once, with what it reads, writes and promises", () 
   }).pipe(Effect.provide(services)),
 )
 
+const changingCount = (age: number) => {
+  const pair = Pair.with({ spread: 1 }, { count: age === 0.5 ? 0 : 2 })
+  return world.children(
+    h.points.geometry({ positions: pair.position, colors: pair.color, diameter: 0.6 }).material({ unlit: true }),
+  )
+}
+
+it.effect("inspects a computed cloud when its population drops to zero", () =>
+  Effect.gen(function* () {
+    const film = yield* prepare(changingCount)
+    const { layout } = yield* Movie.inspect(film, Film.FrameIndex.make(12))
+    expect(layout.flatMap((item) => item.shapes ?? [])).toMatchObject([{ kind: "points", count: 0 }])
+  }).pipe(Effect.provide(services)),
+)
+
+it.effect.skipIf(!spaceReady)("draws an empty computed cloud between two populated frames", () =>
+  Effect.gen(function* () {
+    const film = yield* prepare(changingCount)
+    const { look } = yield* skiaOver(film.assets)
+    const draw = (frame: number) => film.sceneAt(Film.FrameIndex.make(frame)).pipe(Effect.flatMap(look))
+    const before = yield* draw(0)
+    expect(before.at(24, 48)).toEqual([255, 0, 0])
+    const empty = yield* draw(12)
+    expect(empty.at(24, 48)).toEqual([0, 0, 0])
+    expect(empty.at(72, 48)).toEqual([0, 0, 0])
+    const after = yield* draw(18)
+    expect(after.pixels).toEqual(before.pixels)
+  }).pipe(Effect.provide(services)),
+)
+
 it.effect.skipIf(!spaceReady)("draws a computed cloud as the same cloud from arrays", () =>
   Effect.gen(function* () {
     const arrays = h.points
