@@ -1,5 +1,5 @@
 import { describe, expect, it } from "@effect/vitest"
-import { Effect, Schema } from "effect"
+import { Effect } from "effect"
 import { Film, Movie, Space, Video } from "corte-video"
 import { Inter, services } from "../../../tests/support.ts"
 
@@ -11,12 +11,6 @@ import { Inter, services } from "../../../tests/support.ts"
 const helix = Space.curve(
   Array.from({ length: 240 }, (_, i): Space.Vec3 => [Math.cos(i / 4), i / 240, Math.sin(i / 4)]),
 )
-
-// A finish of its own, as the tube in a film would have.
-const Counted = Space.shader("Counted", {
-  params: Schema.Struct({ k: Schema.Finite.check(Schema.makeFilter(() => true)) }),
-  surface: "surface.color = surface.color;",
-})
 
 /** One frame's description, warmed, at its best of five runs, in milliseconds. */
 const inspect = (samples: number | undefined) =>
@@ -30,7 +24,11 @@ const inspect = (samples: number | undefined) =>
           .children(
             g.group
               .rotation([0, g.reads.time.age * 30, 0])
-              .children(g.tube.geometry({ curve: helix, radius: 0.02 }).material(Counted.with({ k: 1 }))),
+              .children(
+                g.tube
+                  .geometry({ curve: helix, radius: 0.02 })
+                  .material({ color: "#C9CACB", metalness: 1, roughness: 0.3 }),
+              ),
           ),
     })
     const Shot = Video.view({
