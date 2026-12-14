@@ -17,7 +17,7 @@ pub(super) struct Resolve {
 
 impl Resolve {
     pub(super) fn new(kit: &Kit) -> Self {
-        Resolve { pipeline: kit.pipeline("resolve", include_str!("resolve.wgsl"), "fs_resolve", &kit.layouts.post[2], COLOR, Some(ADD), 1, false) }
+        Resolve { pipeline: kit.pipeline("resolve", include_str!("resolve.wgsl"), "fs_resolve", &kit.layouts.post[2], [COLOR], Some(ADD), 1, false) }
     }
 
     pub(super) fn run(&self, post: &Post, encoder: &mut wgpu::CommandEncoder, current: usize, first: bool) {
