@@ -1,3 +1,4 @@
+import * as Rigid from "./rigid-model.ts"
 import type * as Deform from "@corte/core/Deform"
 import { isFontFile, type FontFile, type ImageFile, type ModelFile } from "@corte/core/Assets"
 import type * as Space from "@corte/core/Space"
@@ -503,7 +504,51 @@ type Light<F, Missing extends keyof F = keyof F> = { key(value: string): Light<F
   ) => Light<F, Exclude<Missing, K>>
 } & ([Missing] extends [never] ? Entry<never, "node"> : unknown)
 
+// A position or rotation still allows a fixed or dynamic body. A fixed body
+// cannot take a velocity, and a kinematic one needs a clock-driven placement.
+type BodyBuilder<K extends Rigid.Kind | "initial" | "placed" = "initial", Ready extends boolean = true> = {
+  key(value: string): BodyBuilder<K, Ready>
+  name(value: string): BodyBuilder<K, Ready>
+  friction(value: number): BodyBuilder<K, Ready>
+  bounce(value: number): BodyBuilder<K, Ready>
+  collider(value: Rigid.Colliders<K extends "fixed" | "kinematic" ? Rigid.Shape : Rigid.Solid>): BodyBuilder<K, Ready>
+} & (K extends "initial"
+  ? {
+      type(kind: "fixed"): BodyBuilder<"fixed">
+      type(kind: "dynamic"): BodyBuilder<"dynamic">
+      type(kind: "kinematic"): BodyBuilder<"kinematic", false>
+    }
+  : K extends "placed"
+    ? { type(kind: "fixed"): BodyBuilder<"fixed">; type(kind: "dynamic"): BodyBuilder<"dynamic"> }
+    : unknown) &
+  (K extends "kinematic"
+    ? { placement(value: NonNullable<Rigid.Options["placement"]>): BodyBuilder<K> }
+    : {
+        position(value: Space.Vec3): BodyBuilder<K extends "initial" ? "placed" : K>
+        rotation(value: Space.Vec3): BodyBuilder<K extends "initial" ? "placed" : K>
+      }) &
+  (K extends "dynamic" | "initial" | "placed"
+    ? {
+        velocity(value: Space.Vec3): BodyBuilder<"dynamic">
+        spin(value: Space.Vec3): BodyBuilder<"dynamic">
+        density(value: number): BodyBuilder<"dynamic">
+        drag(value: number): BodyBuilder<"dynamic">
+        pushes(value: ReadonlyArray<Rigid.Push>): BodyBuilder<"dynamic">
+      }
+    : unknown) &
+  (Ready extends true
+    ? {
+        children<const C extends Children>(
+          ...xs: C
+        ): Entry<UsesOf<C[number]>, "node", Needs<C[number]>, HasClock<ClockOf<C[number]>>>
+      }
+    : unknown)
+
 export interface Tags {
+  /** One moving assembly. Give the tree to Physics.simulate({ scene, length }) and draw
+   * Physics.at(recording, time). Each mesh contributes a collider unless .collider sets one
+   * for the whole body. Defaults to dynamic. Set .type("fixed") for the floor. */
+  readonly rigidBody: BodyBuilder
   readonly group: Omit<Group, never> & {
     <const C extends Children>(...xs: C): Group<UsesOf<C[number]>, Needs<C[number]>, ClockOf<C[number]>>
   }
@@ -1005,6 +1050,55 @@ export const vocabulary = (binding: WorldBindings): Vocabulary => {
       return View.withContent(this, [text])
     }
   }
+  class RigidElement extends Element<"node"> {
+    declare readonly "~With"?: RigidElement
+    private setting(change: Rigid.Options) {
+      const previous = this.elementProps["body"]
+      return this.prop("body", new Rigid.Body({ ...(Rigid.isBody(previous) ? previous.options : {}), ...change }))
+    }
+    name(name: string) {
+      return this.setting({ name })
+    }
+    type(kind: Rigid.Kind) {
+      return this.setting({ kind })
+    }
+    collider(collider: Rigid.Colliders<Rigid.Shape>) {
+      return this.setting({ collider })
+    }
+    position(position: Space.Vec3) {
+      return this.setting({ position })
+    }
+    rotation(rotation: Space.Vec3) {
+      return this.setting({ rotation })
+    }
+    placement(placement: NonNullable<Rigid.Options["placement"]>) {
+      return this.setting({ placement })
+    }
+    friction(friction: number) {
+      return this.setting({ friction })
+    }
+    bounce(bounce: number) {
+      return this.setting({ bounce })
+    }
+    density(density: number) {
+      return this.setting({ density })
+    }
+    drag(drag: number) {
+      return this.setting({ drag })
+    }
+    velocity(velocity: Space.Vec3) {
+      return this.setting({ velocity })
+    }
+    spin(spin: Space.Vec3) {
+      return this.setting({ spin })
+    }
+    pushes(pushes: ReadonlyArray<Rigid.Push>) {
+      return this.setting({ pushes })
+    }
+    children<const C extends Children>(...xs: C): this {
+      return take(this, children(xs))
+    }
+  }
   class Cluster extends Placed {
     declare readonly "~With"?: Cluster
     reflections(value: Scene3D.Reflections) {
@@ -1095,6 +1189,7 @@ export const vocabulary = (binding: WorldBindings): Vocabulary => {
     loft: shape("loft"),
     text: new Text("space-text"),
     points: new Points("space-mesh").prop("mesh", { kind: "points" }),
+    rigidBody: new RigidElement("space-rigid-body"),
     group: View.shorthand(new Cluster("space-group")),
     instances: builder<Input, Instances>(
       new Instances("instances").forward(finish),

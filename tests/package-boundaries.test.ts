@@ -17,6 +17,7 @@ import * as Pixels from "corte-video/Pixels"
 import * as Rasterizer from "corte-video/Rasterizer"
 import * as VectorPath from "corte-video/Path"
 import * as Kinematics from "corte-video/Kinematics"
+import * as Physics from "corte-video/Physics"
 import * as Points from "corte-video/Points"
 import * as Rig2D from "corte-video/Rig2D"
 import * as Transition from "corte-video/Transition"
@@ -50,7 +51,7 @@ const spaceImports = new Set([
   "@corte/core/internal/space-engine",
   "@corte/core/internal/gpu",
 ])
-const disciplines = ["effects", "geometry", "motion", "rigging", "space", "speech"]
+const disciplines = ["effects", "geometry", "motion", "physics", "rigging", "space", "speech"]
 const libraries = ["assets", "core", ...disciplines, "kit"]
 const upstreamOf = (folder: string) => {
   switch (folder) {
@@ -68,6 +69,8 @@ const upstreamOf = (folder: string) => {
       return ["core", "shapes"]
     case "kit":
       return ["core", "assets", ...disciplines]
+    case "physics":
+      return ["core", "runtime", "space"]
     case "space":
       return ["assets", "core", "geometry", "runtime"]
     case "rigging":
@@ -109,6 +112,7 @@ it("shares implementations between direct imports and the published namespaces",
     expect(Filters[name]).toBe(Corte.Filters[name])
   }
   expect(Kinematics.reach).toBe(Corte.Kinematics.reach)
+  expect(Physics.simulate).toBe(Corte.Physics.simulate)
   expect(Points.scatter).toBe(Corte.Points.scatter)
   expect(Rig2D.pose).toBe(Corte.Rig2D.pose)
   expect(Transition.isTransition(Corte.Transition.iris("1 second"))).toBe(true)
@@ -132,12 +136,17 @@ it.effect("keeps Runtime and Shapes independent and checks each package’s allo
         if (dependency === "fft.js") expect(folder).toBe("audio")
         if (dependency === "earcut") expect(folder).toBe("geometry")
         if (dependency.startsWith("@openbone/")) expect(folder).toBe("rigging")
+        if (dependency.startsWith("@dimforge/")) expect(folder).toBe("physics")
         if (!dependency.startsWith("@corte/")) continue
         const name = dependency.slice("@corte/".length)
         expect(upstream, folder).toContain(name)
         expect(owner.dependencies[dependency]).toBe("workspace:*")
         const provider = yield* manifest(name)
         for (const key of Object.keys(provider.exports)) {
+          if (folder === "physics" && name === "space" && key === "./internal/rigid") {
+            allowed.add(dependency + key.slice(1))
+            continue
+          }
           if (folder === "space" && key.startsWith("./internal/")) {
             const module = dependency + key.slice(1)
             if (spaceImports.has(module)) allowed.add(module)
@@ -187,6 +196,8 @@ it.effect("keeps Runtime and Shapes independent and checks each package’s allo
             if (folder === "geometry" && Object.hasOwn(owner.dependencies, fileName)) continue
           } else if (fileName.startsWith("@openbone/")) {
             if (folder === "rigging" && Object.hasOwn(owner.dependencies, fileName)) continue
+          } else if (fileName.startsWith("@dimforge/")) {
+            if (folder === "physics" && Object.hasOwn(owner.dependencies, fileName)) continue
           } else if (fileName !== published.name && !fileName.startsWith(published.name + "/")) {
             continue
           }

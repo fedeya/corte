@@ -311,3 +311,88 @@ export const sparks = (now: Video.Now) =>
 Pass these to `h.instances.placements(sparks(now)).children(dot)`. For a burst use `{ at: "1 second", count: 500, lifetime: "1 second" }`. Use `.style({ blendCopies: "plus" })` to add their light together before compositing the batch.
 
 A seek visits only births within the longest possible lifetime, up to a million candidates. A variable lifetime supplies that bound as `{ max, duration }`. Motion is a pure calculation at the frame being drawn. There is no simulation to replay or state shared between frames. The cost of preparing and drawing the placements still grows with their count. Use `corte frame --json` to see the count and bounds of each batch and the count for each selected variant.
+
+## State that carries from step to step
+
+What has to remember how it got where it is, a rope, a flock, a chain of springs, can't be worked
+out from the time alone. `Animation.simulate` steps such a state at a fixed rate, in the timeline,
+from the moment of the film it runs at, and keeps the numbers each step writes. Any view reads them
+at its moment with `Animation.sample`: the two steps either side, in a straight line between them. Frame 500 then reads
+the same drawn alone, after frame 900, in order or on another thread, and a moment between frames,
+under a shutter or in slow motion, reads between steps.
+
+```ts
+import { Animation, Film, Video } from "corte-video"
+import { Effect } from "effect"
+
+// Ten beads on a string, pinned at the left and dropped from straight out.
+const beads = 10
+const rope = Animation.simulate({
+  rate: 240,
+  length: "5 seconds",
+  values: beads * 2,
+  start: () => Effect.sync(() => {
+    const now = Float64Array.from({ length: beads * 2 }, (_, i) => (i % 2 === 0 ? (i / 2) * 40 : 0))
+    const before = Float64Array.from(now)
+    return {
+      write: (into) => into.set(now),
+      advance: (seconds) => {
+        // Verlet: each bead keeps its speed and falls; then each link is pulled back to 40 apart.
+        for (let i = 2; i < now.length; i += 2) {
+          const [x, y] = [now[i] ?? 0, now[i + 1] ?? 0]
+          now[i] = 2 * x - (before[i] ?? 0)
+          now[i + 1] = 2 * y - (before[i + 1] ?? 0) + 900 * seconds * seconds
+          before[i] = x
+          before[i + 1] = y
+        }
+        for (let pass = 0; pass < 20; pass++) {
+          for (let i = 2; i < now.length; i += 2) {
+            const dx = (now[i] ?? 0) - (now[i - 2] ?? 0)
+            const dy = (now[i + 1] ?? 0) - (now[i - 1] ?? 0)
+            const pull = (Math.hypot(dx, dy) - 40) / Math.hypot(dx, dy) / (i === 2 ? 1 : 2)
+            now[i] = (now[i] ?? 0) - dx * pull
+            now[i + 1] = (now[i + 1] ?? 0) - dy * pull
+            if (i > 2) {
+              now[i - 2] = (now[i - 2] ?? 0) + dx * pull
+              now[i - 1] = (now[i - 1] ?? 0) + dy * pull
+            }
+          }
+        }
+      },
+    }
+  }),
+})
+
+const Rope = (swing: Animation.Simulation) =>
+  Video.view({
+    name: "Rope",
+    reads: { time: Video.Time },
+    view: (h) => {
+      const at = Animation.sample(swing, h.reads.time)
+      return h.group.style({ fill: "#F4EFE6" }).children(
+        ...Array.from({ length: beads }, (_, i) =>
+          h.ellipse
+            .geometry({ at: { x: 600 + (at[i * 2] ?? 0), y: 200 + (at[i * 2 + 1] ?? 0) }, width: 16, height: 16 })
+            .style({ fill: "#202020" }),
+        ),
+      )
+    },
+  })
+
+export default Film.make({
+  video: { width: 1280, height: 720, fps: 30 },
+  timeline: () =>
+    Effect.gen(function* () {
+      const swing = yield* rope
+      yield* Film.shot(Rope(swing), { length: "5 seconds" })
+    }),
+})
+```
+
+The stepper's state is its own: start it fresh in `start`, which is given the moment the
+simulation starts at, never share it with another simulation, and take anything random from
+`Animation.random(seed, ...)`. Write numbers that read right on a straight line between steps: an
+angle that keeps turning past 360 rather than one that wraps round. A step that writes a number that isn't
+finite fails the simulation with `Animation.SimulationError`, naming the step. Records cost
+`values` 32-bit numbers a step: a minute at 240 steps a second of 20 values is 1.1 MB. Bodies that
+fall and collide are already simulated by [`Physics`](pixels-and-3d#bodies-that-fall-hit-and-stack).

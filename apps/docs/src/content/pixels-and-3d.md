@@ -342,6 +342,86 @@ count and range of added widths in scene units before clipping, per view. The ma
 has no `pass` name. A sprite inherits the nearest supplied `spriteTravel` in nested
 batches. Set it to `[0, 0, 0]` to clear it.
 
+### Bodies that fall, hit and stack
+
+Wrap the parts that move together in `h.rigidBody`. Space uses their geometry for collisions.
+Run `Physics.simulate` in the timeline at the moment the action starts. [Rapier](https://rapier.rs)
+steps at a fixed rate and records the motion. Any camera can draw the same action with
+`Physics.at`, even if the shot starts halfway through the fall. Give a body a name to follow it
+in world coordinates with `Physics.follow`.
+
+```ts
+import { Film, Physics, Space, Video } from "corte-video"
+import { Effect } from "effect"
+
+const h = Space.tags
+const scene = h.group.children(
+  h.rigidBody.type("fixed").name("floor").position([0, -0.1, 0])
+    .children(h.box.geometry({ width: 40, height: 0.2, depth: 40 })),
+  h.rigidBody.name("ball").position([-2, 3, 0]).velocity([2, 0, 0]).bounce(0.7)
+    .children(h.sphere.geometry({ radius: 0.4 }).material({ color: "#C08040" })),
+)
+
+export default Film.make({
+  video: { width: 1280, height: 720, fps: 30 },
+  timeline: () =>
+    Effect.gen(function* () {
+      const fall = yield* Physics.simulate({ scene, length: "6 seconds" })
+      const ball = yield* Physics.follow(fall, "ball")
+      const Wreck = Space.view({
+        name: "Wreck",
+        reads: { time: Video.Time },
+        view: (h) => h.world
+          .camera({ position: [2, 2, 7], target: ball(h.reads.time).position, projection: { kind: "perspective", fov: 40 } })
+          .children(Physics.at(fall, h.reads.time)),
+      })
+      const Shot = Video.view({ name: "Shot", view: (h) => h.space(Wreck(h, {})) })
+      yield* Film.shot(Shot, { length: "6 seconds" })
+    }),
+}).pipe(Film.provide(Physics.layer))
+```
+
+Bodies are dynamic by default. Use `.type("fixed")` for floors and walls. For a paddle or a hand
+that pushes other bodies, use `.type("kinematic").placement(now => ({ position: ... }))`.
+Set friction and bounce on the body. Dynamic bodies also accept density, drag, velocity, spin and pushes.
+
+A body with several meshes has several collision shapes that move as one. Boxes, spheres and
+cylinders use their dimensions. Other meshes use their convex hull, or their triangles for a
+fixed body. To give a detailed model a simpler shape, use `.collider({ kind: "sphere", radius: 1 })`
+or pass an array of shapes with local positions and rotations. Use an explicit collider for a
+child view whose geometry is only available when drawing. Put uneven scales inside the body.
+For a simulation without drawings, pass `bodies` in place of `scene` and read named poses with
+`Physics.at` for use with `.placement`.
+
+`contacts` lists the moments when two bodies start touching, in order. Each hit's `speed` measures
+how fast they met along the contact normal, including rotation. A swinging door can land a hard
+hit even when its hinge stays still. Use that speed to pick which impacts to play and how loud
+to make them. If all the dynamic bodies come to rest before `end`, `settled` gives you the moment
+to time the end of the shot.
+
+```ts
+import { Effect, Option } from "effect"
+import { Film, Moment, Physics, Sound } from "corte-video"
+import { Foley } from "corte-video/kit"
+
+export const knocks = <B extends Physics.Bodies>(fall: Physics.Simulation<B>) =>
+  Effect.gen(function* () {
+    for (const hit of fall.contacts.filter((contact) => contact.speed > 1.5)) {
+      yield* Effect.forkScoped(
+        Effect.andThen(Film.until(hit.at), Sound.play(Foley.clack(), { gain: Math.min(1, hit.speed / 6) })),
+      )
+    }
+    yield* Film.until(Moment.add(Option.getOrElse(fall.settled, () => fall.end), "1 second"))
+  })
+```
+
+Each render process runs the simulation when it prepares the timeline. Each recorded pose takes
+28 bytes per body per step, including the initial pose. At 120 steps a second, ten seconds of
+a hundred bodies take about 3.2 MiB for poses. Reading a frame only needs the two neighboring
+steps. Run `bun benchmarks/physics.ts` in the repository to measure both costs on your machine.
+Nothing is kept between runs, so an edit to the world always simulates again. There are no
+joints, locked axes or 2D bodies yet.
+
 ### Point clouds from arrays
 
 `h.points` draws many points as one thing, from arrays, the way a Drei `<Points positions

@@ -53,6 +53,7 @@
     "./Moment": "./src/Moment.ts",
     "./Movie": "./src/Movie.ts",
     "./Path": "./src/Path.ts",
+    "./Physics": "./src/Physics.ts",
     "./Deform": "./src/Deform.ts",
     "./Pixels": "./src/Pixels.ts",
     "./Points": "./src/Points.ts",
@@ -74,6 +75,7 @@
     "build": "tsdown && bun ../../scripts/manifest.ts"
   },
   "dependencies": {
+    "@dimforge/rapier3d-deterministic-compat": "0.21.0",
     "@effect/ui-opentui": "4.2.0",
     "@gltf-transform/core": "4.5.1",
     "@gltf-transform/extensions": "4.5.1",
@@ -103,6 +105,7 @@
     "@corte/geometry": "workspace:*",
     "@corte/kit": "workspace:*",
     "@corte/motion": "workspace:*",
+    "@corte/physics": "workspace:*",
     "@corte/rigging": "workspace:*",
     "@corte/runtime": "workspace:*",
     "@corte/skia": "workspace:*",
