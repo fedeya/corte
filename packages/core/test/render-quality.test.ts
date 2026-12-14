@@ -79,6 +79,12 @@ describe("render quality and bitrate (#349)", () => {
         reason: { _tag: "CrfOutOfRangeError", format: "webm", crf: -1, minimum: 0, maximum: 63 },
       })
 
+      const losslessCapped = yield* Effect.flip(Encoding.decodeOutput("out.mp4", { crf: 0, maxBitrate: "12M" }))
+      expect(losslessCapped).toMatchObject({
+        _tag: "EncoderError",
+        reason: { _tag: "UnsupportedEncodingOptionError", option: "maxBitrate", format: "mp4", encoder: "libx264" },
+      })
+
       const webmHighCrf = yield* Encoding.decodeOutput("out.webm", { crf: 60, maxBitrate: "4M" })
       expect(webmHighCrf).toMatchObject({ format: "webm", crf: 60, maxBitrate: "4M", maxBitrateBps: 4_000_000 })
 

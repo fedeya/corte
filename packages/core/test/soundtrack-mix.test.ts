@@ -282,3 +282,59 @@ describe("mix", () => {
     expect(part[0]).toEqual(whole[0]?.slice(samplesAt(20), samplesAt(20) + samplesAt(40)))
   })
 })
+
+it("credits a return and its dry signal to the same playback at every stage", () => {
+  const filters: Clip["filters"] = [{ _tag: "Width", amount: 0.5 }]
+  // Halfway into the crossfade, neither half of the hit reaches the ceiling alone.
+  const strip = { inserts: [{ filters, start: 0.035, end: 0.1 }] }
+  for (const stage of ["group", "effects", "master"]) {
+    const group = stage === "group" ? { name: "group Foley", strip } : undefined
+    const clips = [
+      { ...hit("kick", 1.2, 1), group },
+      { ...hit("later", 0.1, 6), group },
+    ]
+    const mixed = mixApart({ clips, video, strips: stage === "group" ? {} : { [stage]: strip } })
+    expect(mixed.trigger).toMatchObject({ _tag: "Sound", name: "kick", index: 0 })
+    expect(mixed.trigger?.level).toBeCloseTo(20 * Math.log10(1.2), 5)
+  }
+})
+
+it("distinguishes an echo feeding a later effect from the gap before its first repeat", () => {
+  const echo: Clip["filters"] = [{ _tag: "Echo", delay: Duration.millis(200), decay: 0.5, spread: 0 }]
+  const width: Clip["filters"] = [{ _tag: "Width", amount: 0.5 }]
+  const probe = (frame: number) => {
+    const start = frame / video.fps
+    const clips = [clip({ channels: [tone(0.04, 0.1)] }), clip({ channels: [tone(0.04, 0.2)], startFrame: frame })]
+    const mixed = mixApart({
+      video: { ...video, durationInFrames: 10 },
+      clips,
+      strips: {
+        effects: { inserts: [{ start: 0, end: 0.04, filters: echo }] },
+        master: { inserts: [{ start, end: start + 0.04, filters: width }] },
+      },
+    })
+    return mixed.balance(
+      { _tag: "Sound", index: 1, through: [] },
+      "effects",
+      start * sampleRate,
+      (start + 0.04) * sampleRate,
+    )
+  }
+  expect(probe(2)).toMatchObject({ _tag: "Measured", margin: Infinity })
+  expect(probe(5)).toEqual({ _tag: "Shared", stage: "master" })
+})
+
+it("keeps both inputs when their samples cancel before a second insert", () => {
+  const filters: Clip["filters"] = [{ _tag: "Width", amount: 0.5 }]
+  const both = { start: 0, end: 0.2, filters }
+  const mixed = mixApart({
+    video: { ...video, durationInFrames: 5 },
+    clips: [0.1, -0.1].map((level) => clip({ channels: [tone(0.2, level)] })),
+    strips: { effects: { inserts: [both] }, master: { inserts: [both] } },
+  })
+  expect(mixed.audio.every((channel) => channel.every((value) => value === 0))).toBe(true)
+  expect(mixed.balance({ _tag: "Sound", index: 0, through: [] }, "effects", 0, 9600)).toEqual({
+    _tag: "Shared",
+    stage: "effects",
+  })
+})

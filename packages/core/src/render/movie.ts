@@ -515,8 +515,9 @@ export type RenderOptions = Selection &
     readonly incremental?: boolean | undefined
     /** Split the selection across this many processes (1–64). Each has its own encoder.
      * With Movie.open and Skia each can also build scenes in a separate runtime.
-     * A film prepared in memory or bound to services by Film.provide keeps its functions
-     * here. A GIF always uses one process. */
+     * Workers share recorded takes when Film.provide receives only direct Voice.toLayer casts.
+     * Other services and films prepared in memory keep scene functions in the owner.
+     * A GIF always uses one process. */
     readonly processes?: number | undefined
     readonly output: string
     readonly title?: string | undefined

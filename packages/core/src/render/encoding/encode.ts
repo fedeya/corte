@@ -203,6 +203,9 @@ export class UnsupportedEncodingOptionError extends Schema.TaggedError<Unsupport
     if (this.encoder === "h264_videotoolbox" && this.option === "crf") {
       return "The h264_videotoolbox encoder does not support crf: use maxBitrate, switch to libx264, or omit crf"
     }
+    if (this.format === "mp4" && this.option === "maxBitrate") {
+      return `${this.output} cannot combine lossless crf 0 with maxBitrate under libx264: raise crf above 0 or omit maxBitrate`
+    }
     return `${this.output} (${this.format.toUpperCase()}) does not support ${flag}: use .mp4 or .webm, or omit ${flag}`
   }
 }
@@ -359,6 +362,11 @@ export const decodeOutput = Effect.fnUntraced(function* (
   }
   if (maxBitrate !== undefined && format !== "mp4" && format !== "webm") {
     return yield* encoderError(new UnsupportedEncodingOptionError({ output, option: "maxBitrate", format }))
+  }
+  if (format === "mp4" && (encoder === undefined || encoder === "libx264") && crf === 0 && maxBitrate !== undefined) {
+    return yield* encoderError(
+      new UnsupportedEncodingOptionError({ output, option: "maxBitrate", format, encoder: "libx264" }),
+    )
   }
   return { format, encoder, crf, maxBitrate, maxBitrateBps }
 })

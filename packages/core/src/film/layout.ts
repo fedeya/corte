@@ -26,6 +26,7 @@ import {
 } from "./timeline.ts"
 import { type Layout, InvalidValueError } from "./timing.ts"
 import * as Wav from "@corte/runtime/Wav"
+import * as Replay from "../speech/replay.ts"
 import * as Moment from "../moment.ts"
 import * as Scene from "../scene.ts"
 import { Tempo } from "../tempo.ts"
@@ -103,7 +104,8 @@ export const run = Effect.fnUntraced(function* <E, R, Failure = never>(
   read?: (provisional: boolean) => Effect.Effect<boolean, Failure>,
 ) {
   const context = yield* Effect.context<Exclude<Exclude<R, Scope.Scope>, Timeline>>()
-  const takes = new Map<string, Take>()
+  const session = yield* Replay.Session
+  const takes = new Map<string, Take>(session?._tag === "Replay" ? session.takes : undefined)
   for (let round = 1; ;) {
     const recorder = makeRecorder(yield* Scope.make(), takes, fps)
     const outcome = runCut(timeline, context, recorder)
