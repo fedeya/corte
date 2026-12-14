@@ -1,7 +1,7 @@
 import { source as spaceSource } from "../../space/src/engine/source.ts"
 import { expect, it } from "@effect/vitest"
-import { Effect, FileSystem, Layer, Tracer } from "effect"
-import { Filters, Assets, Rasterizer, Scene, Skia, Space } from "corte-video"
+import { Effect, FileSystem, Layer, Schema, Tracer } from "effect"
+import { Deform, Filters, Assets, Rasterizer, Scene, Skia, Space } from "corte-video"
 import * as Reuse from "../../core/src/render/reuse.ts"
 import { services } from "../../../tests/support.ts"
 import { spaceReady } from "../../../tests/space-support.ts"
@@ -357,7 +357,7 @@ it.effect.skipIf(process.platform !== "darwin" || !spaceReady)(
       expect(blB).toBeGreaterThan(blR + 40)
       expect(blB).toBeGreaterThan(blG)
 
-      // Through Reuse frame cache, Space with inputs still stays GPU-resident and marks frame unkept.
+      // A cache miss keeps both drawings on the GPU. A hit skips the entire draw.
       const fs = yield* FileSystem.FileSystem
       const cacheDir = yield* fs.makeTempDirectoryScoped()
       const cache = yield* Reuse.make("metal-test", { directory: cacheDir })
@@ -369,7 +369,21 @@ it.effect.skipIf(process.platform !== "darwin" || !spaceReady)(
       expect(cachedDraw?.attributes.get("corte.space.gpu")).toBe(1)
       expect(cachedDraw?.attributes.get("corte.space.inputs.gpu")).toBe(2)
       expect(cachedDraw?.attributes.get("corte.space.inputs.cpu")).toBe(0)
-      expect(yield* cache.stats).toMatchObject({ misses: 1, unkept: 1, stored: 0 })
+      expect(yield* cache.stats).toMatchObject({ misses: 1, unkept: 0, stored: 1 })
+      spans.length = 0
+      expect(maxDelta(yield* cached.rgba(planeScene).pipe(Effect.withTracer(tracer)), actual)).toBe(0)
+      expect(spans.some((span) => span.name === "Rasterizer.draw")).toBe(false)
+      expect(yield* cache.stats).toMatchObject({ hits: 1, misses: 1 })
+
+      // The same scene and resource name can refer to new geometry in a revision.
+      const changed = spaceSource("CubeStage", { meshes: { face: Space.box() } })
+      const revised = yield* Assets.load({ sources: [changed] }, { width: 128, fps: 30 })
+      const fresh = yield* rasterizer.prepare(revised)
+      const reused = yield* cache.through(rasterizer).prepare(revised)
+      const cube = yield* reused.rgba(planeScene)
+      expect(cube).not.toEqual(actual)
+      expect(cube).toEqual(yield* fresh.rgba(planeScene))
+      expect(yield* cache.stats).toMatchObject({ hits: 1, misses: 2 })
 
       // Software layer filter falls back cleanly to CPU Space + CPU inputs.
       const software = Scene.Frame({
@@ -388,4 +402,49 @@ it.effect.skipIf(process.platform !== "darwin" || !spaceReady)(
       expect(softwareDraw?.attributes.get("corte.space.inputs.gpu")).toBe(0)
       expect(softwareDraw?.attributes.get("corte.space.inputs.cpu")).toBe(2)
     }).pipe(Effect.scoped, Effect.provide(Skia.layerGpu.pipe(Layer.provideMerge(services)))),
+)
+
+it.effect.skipIf(!spaceReady)("keys stored textures by content and skips reuse for JavaScript deformation fields", () =>
+  Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem
+    const directory = yield* fs.makeTempDirectoryScoped()
+    const cache = yield* Reuse.make("space-test", { directory })
+    const rasterizer = yield* Rasterizer.Rasterizer
+    const shift = Deform.field("Shift", { params: Schema.Finite, map: ([x, y, z], by) => [x + by, y, z] })
+    const draw = Effect.fnUntraced(function* (red: number, unused: number, deform = false) {
+      const picture = (value: number) => ({ width: 1, height: 1, rgba: new Uint8Array([value, 0, 0, 255]) })
+      const board = spaceSource("Board", {
+        meshes: { panel: Space.plane() },
+        textures: { ink: picture(red), other: picture(unused) },
+        fields: [shift],
+      })
+      const loaded = yield* Assets.load({ sources: [board] }, { width: 64, fps: 30 })
+      const canvas = yield* cache.through(rasterizer).prepare(loaded)
+      const world = board.with({
+        camera: { position: [0, 0, 2], projection: { kind: "orthographic", height: 2 } },
+        things: [
+          {
+            mesh: "panel",
+            color: "#ffffff",
+            texture: "ink",
+            material: { unlit: true },
+            ...(deform ? { deformation: { name: "Shift", params: 0.1 } } : {}),
+          },
+        ],
+      })
+      return yield* canvas.rgba(
+        Scene.Frame({
+          width: 64,
+          height: 64,
+          root: Scene.Group({ children: [Scene.Pixels({ ...world, width: 64, height: 64 })] }),
+        }),
+      )
+    })
+    const red = yield* draw(255, 0)
+    expect(maxDelta(red, yield* draw(255, 127))).toBe(0)
+    expect(maxDelta(red, yield* draw(0, 127))).toBeGreaterThan(200)
+    yield* draw(255, 0, true)
+    yield* draw(255, 0, true)
+    expect(yield* cache.stats).toMatchObject({ hits: 1, misses: 4, stored: 2, unkept: 2 })
+  }).pipe(Effect.provide(Skia.layer.pipe(Layer.provideMerge(services)))),
 )
