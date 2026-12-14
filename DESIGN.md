@@ -139,9 +139,15 @@ what lets corte draw several pieces at once ([#429]), keep the frames a revision
 - A simulation is a recording too ([#592]). It starts when the timeline runs it. A film can wait
   for a collision or for the last body to come to rest. Each render process must be able to make
   the same recording from the same inputs. `Physics.simulate` uses the deterministic build of Rapier.
-  Today `Animation.simulate` and `Physics.simulate` keep every fixed step in memory. A frame reads
-  just the steps on either side of its moment. Each preparation starts fresh, so an edit can't
-  reuse stale records.
+  `Animation.simulate` and `Physics.simulate` keep every fixed step in memory. A frame reads just
+  the steps on either side of its moment. Each preparation starts fresh, so an edit can't reuse
+  stale records.
+- A simulation on the GPU (`Space.simulation`, [#498]) keeps states instead of every step: the
+  renderer steps a frame's moment from the nearest state it kept, bit for bit the state it would
+  have reached from the start. It keeps each run once a process, named by its program and
+  everything it was given, so no edit can meet a stale state, and frees it when the film's
+  preparation ends. Its saved states fit a budget, and a seek back costs at most the steps
+  between two of them.
 - **It costs** state: nothing carries from one frame to the next, so a simulation has to be
   prepared or replayed. And a faster path that can't promise the same pixels isn't taken: with
   `--incremental`, "every doubt draws again" ([#232]).
@@ -235,9 +241,10 @@ Don't design as if these were settled. Each is its own decision, with its own AP
 - **What a film can assert about itself.** Checks a film declares (this shot starts on the
   downbeat, this title stays inside the frame) are proposed, not designed: what they compare, how
   much of the film they sample, and what they say when they can't tell ([#47], [#436]).
-- **Simulations longer than memory.** A simulation keeps every step (principle 6). Whether a long
-  or crowded one keeps snapshots instead and steps again from the nearest, and whether one is cached
-  on disk between preparations, is open ([#387]).
+- **Simulations longer than memory.** A simulation on the CPU keeps every step (principle 6); one
+  on the GPU keeps saved states and steps again from the nearest ([#498]). Whether the CPU ones do
+  the same, and whether a run's states are cached on disk between preparations or handed from the
+  parent to each render process, is open ([#387]).
 
 ## Changing this page
 
@@ -291,4 +298,5 @@ asking what result would make corte choose the other way.
 [#437]: https://github.com/fedeya/corte/issues/437
 [#438]: https://github.com/fedeya/corte/issues/438
 [#439]: https://github.com/fedeya/corte/issues/439
+[#498]: https://github.com/fedeya/corte/issues/498
 [#592]: https://github.com/fedeya/corte/pull/592

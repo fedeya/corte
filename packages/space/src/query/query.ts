@@ -158,7 +158,8 @@ const isHittable = (value: Hittable): value is Held => "tree" in value
  * Fails with `UnhittablePartError` for what's drawn where a query can't follow: a model file not
  * read yet, a skinned model or a posed one with morph targets, a deformed model, a shader that
  * moves vertices or cuts holes, sprites, ribbons, points, solid text, a rigid body before its
- * simulation, and a `Space.view` call. A view has no error channel: unwrap it with
+ * simulation, solid operations in the tree, copies placed on the GPU from columns, and a
+ * `Space.view` call. `h.detail` is hit at its finest level, the part the coarser levels stand in for. A view has no error channel: unwrap it with
  * `Result.getOrThrow`, as `Space.nodePlacement`'s, or with `Effect.fromResult` in a timeline.
  *
  * ```ts

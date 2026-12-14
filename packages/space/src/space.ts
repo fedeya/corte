@@ -12,9 +12,11 @@ export { particles, streak, Particle, type ParticleOptions } from "./particles.t
 export { combine, type Part, read } from "./meshes.ts"
 export { along, between, placement, project, type Span, surfacePoint, type PlacementOptions } from "./projection.ts"
 export { hit, Hit, hits, hittable, type Hittable, nearest, ray, Ray, UnhittablePartError } from "./query/query.ts"
+export { onCurve, type OnCurve } from "./curve.ts"
 export { post, shader, wgsl, type Uses, type Wgsl } from "./shader.ts"
 export { compute } from "./compute.ts"
 export type { Computed } from "./computed.ts"
+export { sample, simulation, type Simulation } from "./simulation.ts"
 export {
   Ambient,
   type Environment,
@@ -23,6 +25,7 @@ export {
   Group,
   Hinge,
   Instance,
+  DetailLevel,
   Light,
   type Placement,
   PointLight,

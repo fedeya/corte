@@ -19,7 +19,7 @@ import * as M from "../engine/math.ts"
 import { localPlacement, pose } from "../engine/pose.ts"
 import { runsOf } from "../engine/surfaces.ts"
 import { isCall } from "../shader.ts"
-import { besideTag } from "../vocabulary.ts"
+import { besideTag, levelTag } from "../vocabulary.ts"
 import { Instance } from "../world.ts"
 import { UnhittablePartError } from "./errors.ts"
 import { evenScale, type Geometry, type Index, indexOf, indexOnce } from "./geometry.ts"
@@ -214,6 +214,7 @@ const compile = (node: Node, at: string, keys: ReadonlyArray<string>): Place => 
     case texturesTag:
     case "space-point":
     case "space-spot":
+    case "space-rect-area":
     case "space-lights":
       return nothing
     case besideTag:
@@ -224,6 +225,22 @@ const compile = (node: Node, at: string, keys: ReadonlyArray<string>): Place => 
       const inner = children()
       return (out, parent, rows) => inner(out, M.placeIn(parent, placement), rows)
     }
+    case "space-detail": {
+      // The finest level is the part; the coarser ones stand in for it where a view's picture is
+      // too small to tell them apart. A ray isn't a view, so it hits the part itself.
+      const placement = placementOf(node, here)
+      const finest = node.children.find(
+        (level): level is Element => level._tag === "Element" && level.tag === levelTag,
+      )
+      if (finest === undefined) return refuse(here, "Give h.detail its versions with .levels([{ pictureHeight, children }, …])")
+      const inner = children(finest.children, `${here}.children[${node.children.indexOf(finest)}]`)
+      return (out, parent, rows) => inner(out, M.placeIn(parent, placement), rows)
+    }
+    case "space-solid":
+      return refuse(
+        here,
+        "A solid operation builds its triangles during preparation. Use Space.union, Space.subtract or Space.intersect in the timeline and query h.mesh with the resulting mesh",
+      )
     case "space-rigid-body":
       return refuse(
         here,
@@ -233,7 +250,14 @@ const compile = (node: Node, at: string, keys: ReadonlyArray<string>): Place => 
       return refuse(here, "Solid text is shaped by the renderer. Leave it out of the parts you query")
     case "instances": {
       const placement = placementOf(node, here)
-      const decoded = decodeRows(node.props["placements"] ?? [])
+      const placements = node.props["placements"] ?? []
+      if (!Array.isArray(placements)) {
+        return refuse(
+          here,
+          "The GPU places these copies from columns. Give h.instances placement rows to query each copy",
+        )
+      }
+      const decoded = decodeRows(placements)
       if (Result.isFailure(decoded)) return refuse(here, decoded.failure.message)
       const rowsOf = decoded.success
       // Each template is read once, and placed at every row that shows it.

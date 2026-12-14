@@ -353,6 +353,20 @@ describe("Space.hittable", () => {
     expect(lifted[1]).toBeCloseTo(1, 6)
   })
 
+  it("hits the finest level of h.detail, which is the part each coarser level stands in for", () => {
+    const h = Space.tags
+    const hittable = Result.getOrThrow(
+      Space.hittable(
+        h.detail
+          .position([0, 0, -5])
+          .levels([{ pictureHeight: 4, children: h.sphere.key("fine") }, { children: h.box.key("coarse").geometry({ width: 4, height: 4, depth: 4 }) }]),
+      ),
+    )
+    const hit = Option.getOrThrow(Space.hit(hittable, { origin: [0, 0, 0], direction: [0, 0, -1] }))
+    expect(hit.keys).toEqual(["fine"])
+    expect(hit.distance).toBeCloseTo(4.5, 2)
+  })
+
   it("refuses what it can't follow, saying where and what to do", () => {
     const refused = Space.hittable(Space.tags.group.key("deck").children(Space.tags.sprite.key("glint")))
     expect(Result.isFailure(refused)).toBe(true)

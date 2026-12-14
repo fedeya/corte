@@ -1,11 +1,23 @@
 import type { Mesh, Vec3, Wall } from "@corte/core/Space"
 import { Plane, Resolution } from "@corte/shapes/Grid"
 import { centroid, enclosure, loftProblem, loftSections, loftTolerance, subdivisions } from "@corte/shapes/Solids"
+import {
+  carry,
+  type ClosedCurve,
+  type Curve,
+  type OpenCurve,
+  type Rings,
+  ringsOf,
+  turn,
+  twist,
+} from "@corte/shapes/Spline"
 import earcut from "earcut"
 import * as Cause from "effect/Cause"
 import * as Result from "effect/Result"
 import * as Schema from "effect/Schema"
 import { thicken as thickenMesh } from "./internal/thicken.ts"
+
+export { curve, curveLength } from "./curve.ts"
 
 const plus = (a: Vec3, b: Vec3): Vec3 => [a[0] + b[0], a[1] + b[1], a[2] + b[2]]
 const subtract = (a: Vec3, b: Vec3): Vec3 => [a[0] - b[0], a[1] - b[1], a[2] - b[2]]
@@ -409,9 +421,46 @@ export type Ends =
   | { readonly closed: true; readonly caps?: never }
   | { readonly closed?: false; readonly caps?: boolean }
 
-/** `vector`, square to the unit `axis`, turned `angle` radians round it. */
-const turn = (vector: Vec3, axis: Vec3, angle: number): Vec3 =>
-  plus(times(vector, Math.cos(angle)), times(cross(axis, vector), Math.sin(angle)))
+/**
+ * Where a swept mesh goes: through `points`, straight from one to the next, its ends as `Ends`
+ * say and its top toward `up` at the start; or along a `curve`, which says all three: a closed
+ * curve comes round, and an open one is capped unless `caps` is false. A curve that may be either,
+ * as one decoded from data is, takes no `caps`.
+ */
+type Route =
+  | ({ readonly points: ReadonlyArray<Vec3>; readonly up?: Vec3; readonly curve?: never } & Ends)
+  | {
+      readonly curve: ClosedCurve
+      readonly caps?: never
+      readonly points?: never
+      readonly up?: never
+      readonly closed?: never
+    }
+  | {
+      readonly curve: OpenCurve
+      readonly caps?: boolean
+      readonly points?: never
+      readonly up?: never
+      readonly closed?: never
+    }
+  | {
+      readonly curve: Curve
+      readonly caps?: never
+      readonly points?: never
+      readonly up?: never
+      readonly closed?: never
+    }
+
+/** What `sweepAlong` follows: points to carry a frame through, or a curve's rings, framed already. */
+type Followed =
+  | { readonly points: ReadonlyArray<Vec3>; readonly up: Vec3 | undefined; readonly ends: Ends }
+  | { readonly rings: Rings; readonly caps: boolean }
+
+const followed = (route: Route): Followed => {
+  if (route.curve !== undefined) return { rings: ringsOf(route.curve), caps: route.caps ?? true }
+  const { points, up, curve: _, ...ends } = route
+  return { points, up, ends }
+}
 
 /** A width along a path: one for all of it, or one for each fraction of its length, 0 to 1. */
 const widthsOf =
@@ -456,10 +505,6 @@ const squareTo = (direction: Vec3): Vec3 => {
   })
   return normalize(square)
 }
-
-/** `vector` reflected in the plane square to `across`. */
-const reflect = (vector: Vec3, across: Vec3) =>
-  subtract(vector, times(across, (2 * dot(across, vector)) / dot(across, across)))
 
 /**
  * Rings of as many points each joined into a surface, point i of each ring to point i of the
@@ -575,38 +620,75 @@ const cap = (
   for (const [a, b, c] of pieces) mesh.triangle(vertices[a] ?? 0, vertices[b] ?? 0, vertices[c] ?? 0, outward)
 }
 
+/** The tops of a frame carried through `path`'s points, undone round a loop so its ends meet. */
+const carriedUps = (
+  path: ReadonlyArray<Vec3>,
+  tangentAt: (index: number) => Vec3,
+  up: Vec3 | undefined,
+  closed: boolean,
+  along: ReadonlyArray<number>,
+  total: number,
+): ReadonlyArray<Vec3> => {
+  const count = path.length
+  const spans = closed ? count : count - 1
+  const pointAt = (index: number): Vec3 => path[index % count] ?? still
+  const start = tangentAt(0)
+  const hints: ReadonlyArray<Vec3> = [...(up === undefined ? [] : [normalize(up)]), [0, 1, 0], ahead]
+  const square = hints
+    .map((hint) => subtract(hint, times(start, dot(hint, start))))
+    .find((hint) => Math.hypot(...hint) > 1e-6)
+  const carried: Array<Vec3> = [normalize(square ?? [0, 1, 0])]
+  for (let index = 0; index < spans; index++) {
+    const step = subtract(pointAt(index + 1), pointAt(index))
+    carried.push(carry(carried[index] ?? start, step, tangentAt(index), tangentAt(index + 1)))
+  }
+  // Round a loop the frame comes back turned by however much the path twists; that turn is undone
+  // a little at a time along the way, so the ends meet.
+  const [home = start, back = home] = [carried[0], carried[count]]
+  const turned = closed ? twist(home, back, start) : 0
+  return carried.map((up, index) => turn(up, tangentAt(index), (-turned * (along[index] ?? 0)) / total))
+}
+
 /**
- * `profile` swept along `points`, sized by `widths`. The profile runs clockwise seen with the path
- * coming toward you, x to its right and y up: the way a texture's u runs round it seen from
- * outside, so the texture shows the right way round, with v along the path from its start.
+ * `profile` swept along `points` or a curve's rings, sized by `widths`. The profile runs clockwise
+ * seen with the path coming toward you, x to its right and y up: the way a texture's u runs round
+ * it seen from outside, so the texture shows the right way round, with v along the path from its
+ * start.
  */
 const sweepAlong = (
   profile: ReadonlyArray<readonly [number, number]>,
   options: {
-    readonly points: ReadonlyArray<Vec3>
+    readonly route: Followed
     readonly widths: (along: number) => number
-    readonly up: Vec3 | undefined
     readonly repeat: readonly [number, number]
-    readonly ends: Ends
   },
 ): Mesh => {
   const mesh = builder()
-  const loop = options.ends.closed === true
-  // The path, less any point that repeats the one before; a loop's last point needn't repeat its
-  // first.
+  const route = options.route
+  const rings = "rings" in route ? route.rings : undefined
   const path: Array<Vec3> = []
-  const apart = (a: Vec3, b: Vec3) => Math.hypot(...subtract(a, b)) > 1e-9
-  for (const point of options.points) {
-    const previous = path.at(-1)
-    if (previous === undefined || apart(point, previous)) path.push(point)
+  let [closed, capped] = [false, true]
+  if ("rings" in route) {
+    path.push(...route.rings.points)
+    closed = route.rings.closed
+    capped = !closed && route.caps
+  } else {
+    const loop = route.ends.closed === true
+    // The path, less any point that repeats the one before; a loop's last point needn't repeat
+    // its first.
+    const apart = (a: Vec3, b: Vec3) => Math.hypot(...subtract(a, b)) > 1e-9
+    for (const point of route.points) {
+      const previous = path.at(-1)
+      if (previous === undefined || apart(point, previous)) path.push(point)
+    }
+    const [first, last] = [path[0], path.at(-1)]
+    if (loop && path.length > 1 && first !== undefined && last !== undefined && !apart(first, last)) {
+      path.pop()
+    }
+    // A loop of two points has no way round: it's a straight piece, capped.
+    closed = loop && path.length > 2
+    capped = loop ? !closed : (route.ends.caps ?? true)
   }
-  const [first, last] = [path[0], path.at(-1)]
-  if (loop && path.length > 1 && first !== undefined && last !== undefined && !apart(first, last)) {
-    path.pop()
-  }
-  // A loop of two points has no way round: it's a straight piece, capped.
-  const closed = loop && path.length > 2
-  const capped = loop ? !closed : (options.ends.caps ?? true)
   const count = path.length
   const sides = profile.length
   if (count < 2 || sides < 3) return mesh.build()
@@ -617,11 +699,12 @@ const sweepAlong = (
   const directions = Array.from({ length: spans }, (_, index) =>
     normalize(subtract(pointAt(index + 1), pointAt(index))),
   )
-  const along = [0]
-  for (let index = 0; index < spans; index++) {
+  // Along a curve, by the curve's own length.
+  const along = rings === undefined ? [0] : [...rings.along]
+  for (let index = 0; rings === undefined && index < spans; index++) {
     along.push((along[index] ?? 0) + Math.hypot(...subtract(pointAt(index + 1), pointAt(index))))
   }
-  const total = along[spans] ?? 1
+  const total = rings?.length ?? along[spans] ?? 1
   // Each point's width, from how far along the path it is.
   const widthAt = (index: number) => Math.max(0, options.widths((along[index % count] ?? 0) / total))
   const widths = path.map((_, index) => widthAt(index))
@@ -637,32 +720,18 @@ const sweepAlong = (
     const into = before ?? after ?? ahead
     const out = after ?? into
     const sum = plus(into, out)
-    const tangent = Math.hypot(...sum) > 1e-6 ? normalize(sum) : squareTo(into)
+    const given = rings?.tangents[index]
+    const tangent = given ?? (Math.hypot(...sum) > 1e-6 ? normalize(sum) : squareTo(into))
     return { tangent, bend: normalize(subtract(out, into)), stretch: 1 / Math.max(0.5, dot(tangent, out)) }
   })
   const tangentAt = (index: number): Vec3 => joints[index % count]?.tangent ?? ahead
 
   // The frame's top at the start: `up`, or +y, or +z where the path starts along it, made square
   // to the path; then carried point to point by two reflections (Wang, Jüttler, Zheng and Liu's
-  // rotation-minimizing frames), which turn it no more than the path turns.
+  // rotation-minimizing frames), which turn it no more than the path turns. A curve's rings come
+  // with their tops, carried the same way along the curve itself.
   const start = tangentAt(0)
-  const hints: ReadonlyArray<Vec3> = [...(options.up === undefined ? [] : [normalize(options.up)]), [0, 1, 0], ahead]
-  const square = hints
-    .map((hint) => subtract(hint, times(start, dot(hint, start))))
-    .find((hint) => Math.hypot(...hint) > 1e-6)
-  const carried: Array<Vec3> = [normalize(square ?? [0, 1, 0])]
-  for (let index = 0; index < spans; index++) {
-    const [up = start, tangent, next] = [carried[index], tangentAt(index), tangentAt(index + 1)]
-    const step = subtract(pointAt(index + 1), pointAt(index))
-    const rest = subtract(next, reflect(tangent, step))
-    const moved = dot(rest, rest) > 1e-12 ? reflect(reflect(up, step), rest) : reflect(up, step)
-    carried.push(normalize(subtract(moved, times(next, dot(moved, next)))))
-  }
-  // Round a loop the frame comes back turned by however much the path twists; that turn is undone
-  // a little at a time along the way, so the ends meet.
-  const [home = start, back = home] = [carried[0], carried[count]]
-  const twist = closed ? Math.atan2(dot(cross(home, back), start), dot(home, back)) : 0
-  const ups = carried.map((up, index) => turn(up, tangentAt(index), (-twist * (along[index] ?? 0)) / total))
+  const ups = rings?.ups ?? carriedUps(path, tangentAt, "points" in route ? route.up : undefined, closed, along, total)
 
   // Each ring's frame: its top, its right, square to the top and the way on, and its joint.
   const frameAt = (ring: number) => {
@@ -781,30 +850,25 @@ const clockwise = (shape: ReadonlyArray<readonly [number, number]>) => {
  * @category meshes
  */
 export const tube = ({
-  points,
   radius = 0.1,
   segments = subdivisions.round,
-  up,
   repeat = [1, 1],
-  ...ends
+  ...route
 }: {
-  readonly points: ReadonlyArray<Vec3>
   /** One radius for all of it, or one for how far along it is, 0 to 1 by length: 0.1 by default. */
   readonly radius?: number | ((along: number) => number)
   /** How many steps round: 32 by default. */
   readonly segments?: number
-  /** Where its top faces where it starts: +y, or +z where it starts upright. */
-  readonly up?: Vec3
   /** How many times its texture shows round it and along it. */
   readonly repeat?: readonly [number, number]
-} & Ends): Mesh => {
+} & Route): Mesh => {
   const sides = Math.max(3, Math.round(segments))
   // Clockwise from the bottom, so the texture's middle runs along the top.
   const circle = Array.from({ length: sides }, (_, side) => {
     const angle = -Math.PI / 2 - (side / sides) * Math.PI * 2
     return [Math.cos(angle), Math.sin(angle)] as const
   })
-  return sweepAlong(circle, { points, widths: widthsOf(radius), up, repeat, ends })
+  return sweepAlong(circle, { route: followed(route), widths: widthsOf(radius), repeat })
 }
 
 /**
@@ -829,22 +893,17 @@ export const tube = ({
  * @category meshes
  */
 export const sweep = ({
-  points,
   shape,
   scale = 1,
-  up,
   repeat = [1, 1],
-  ...ends
+  ...route
 }: {
-  readonly points: ReadonlyArray<Vec3>
   readonly shape: ReadonlyArray<readonly [number, number]>
   /** One scale for all of it, or one for how far along it is, 0 to 1 by length: 1 by default. */
   readonly scale?: number | ((along: number) => number)
-  /** Where the shape's +y faces where it starts: +y, or +z where it starts upright. */
-  readonly up?: Vec3
   /** How many times its texture shows round it and along it. */
   readonly repeat?: readonly [number, number]
-} & Ends): Mesh => sweepAlong(creased(clockwise(shape)), { points, widths: widthsOf(scale), up, repeat, ends })
+} & Route): Mesh => sweepAlong(creased(clockwise(shape)), { route: followed(route), widths: widthsOf(scale), repeat })
 
 /**
  * A surface through changing cross sections: `sections` are loops of 3D points, from one end to the

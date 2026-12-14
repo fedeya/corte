@@ -20,6 +20,7 @@ import {
   type InspectWorld,
   type Lamp,
   type MorphSummary,
+  type DetailSummary,
   type PassSummary,
   type AnchorSummary,
   type ShaderSummary,
@@ -31,6 +32,7 @@ import {
 import { cameraFor, lampsFor } from "./scene-objects.ts"
 import { localPlacement, pose, type Posed } from "./pose.ts"
 import * as Pass from "./pass.ts"
+import * as Detail from "./detail.ts"
 
 const isInvalidPart = Schema.is(Space.InvalidPartError)
 
@@ -160,7 +162,9 @@ const projected = (view: M.View, position: Space.Vec3, travel: Space.Vec3) => {
 
 export const inspectWorld =
   (world: World<string, string>): InspectWorld =>
-  (inputs, models) => {
+  (inputs, models, shape) => {
+    // The picture's width over its height, square when the layout can't say.
+    const aspect = shape !== undefined && Number.isFinite(shape) && shape > 0 ? shape : 1
     const batches: Array<Count & { at: string }> = []
     const reflections: Array<NonNullable<SpatialContents["reflections"]>[number]> = []
     const ambient: Array<NonNullable<SpatialContents["ambient"]>[number]> = []
@@ -218,7 +222,7 @@ export const inspectWorld =
       omitted?: ReadonlySet<number>
     }> = []
     const main = world.camera.mesh === undefined ? world.camera : importedCamera
-    if (main) views.push({ view: M.viewOf(main, 1), excluded: [] })
+    if (main) views.push({ view: M.viewOf(main, aspect), excluded: [] })
     const measure: Array<() => void> = []
     // What a group's things read of the view of the nearest group round them that sees what's
     // round it: its reflections, and its light from all round.
@@ -249,12 +253,15 @@ export const inspectWorld =
         const lit = localLighting(thing.ambient, around)
         const lighting = localLighting(mode, local)
         const edits = "mesh" in thing ? Object.entries(thing.nodes ?? {}).filter(([, edit]) => isAnchored(edit)) : []
-        const rows = "mesh" in thing ? [] : (thing.placements ?? []).flatMap((row, i) => (isAnchored(row) ? [i] : []))
+        const rows =
+          "mesh" in thing || "levels" in thing
+            ? []
+            : (thing.placements ?? []).flatMap((row, i) => (isAnchored(row) ? [i] : []))
         const first = isAnchored(thing) || edits.length > 0 || rows.length > 0 ? firstOf(placements) : undefined
         const world = first && M.placeIn(first, thing)
         if (world && isAnchored(thing)) anchors.push(anchorOf(at, parent, thing, world))
         for (const i of rows) {
-          const row = "mesh" in thing ? undefined : thing.placements?.[i]
+          const row = "mesh" in thing || "levels" in thing ? undefined : thing.placements?.[i]
           if (world && row) anchors.push(anchorOf(`${at}.placements[${i}]`, parent, row, M.placeIn(world, row)))
         }
         if ("mesh" in thing) {
@@ -445,10 +452,18 @@ export const inspectWorld =
         }
         const sees = mode === "surroundings" || thing.ambient === "surroundings"
         // Batch totals describe the authored repetitions. Only visible copies bind shaders.
-        const hasTravel = moving || !!thing.placements?.some((row) => row.spriteTravel !== undefined)
-        const copies = parent * (thing.placements?.length ?? 1)
+        const copied = "levels" in thing ? undefined : thing.placements
+        const hasTravel = moving || !!copied?.some((row) => row.spriteTravel !== undefined)
+        const copies = parent * (copied?.length ?? 1)
         // Each active variant may hold a different number of visible objects.
-        const template = (children: World["things"], path: string, total: number, active: number, variant?: string) => {
+        const template = (
+          children: World["things"],
+          path: string,
+          total: number,
+          active: number,
+          variant?: string,
+          level?: number,
+        ) => {
           const before = reflections.length
           const beforeAmbient = ambient.length
           const nested = visit(
@@ -456,8 +471,8 @@ export const inspectWorld =
             path + ".things",
             total,
             visible * active,
-            Pass.under(placements, thing, variant),
-            thing.placements?.length ?? instanceCount,
+            Pass.under(placements, thing, variant, level),
+            copied?.length ?? instanceCount,
             hasTravel,
             mode ?? inherited,
             lighting,
@@ -479,7 +494,11 @@ export const inspectWorld =
             ambient.splice(beforeAmbient, 0, { at: path, from, copies: visible * active, things: nested.held })
           }
         }
-        if ("things" in thing) {
+        if ("levels" in thing) {
+          // Each level as what a view may draw; which each view drew is counted once the passes are known.
+          thing.levels.forEach((level, i) => template(level.things, `${at}.levels[${i}]`, copies, 1, undefined, i))
+          details.push({ at, copies, levels: thing.levels, path: Pass.under(placements, thing) })
+        } else if ("things" in thing) {
           if (thing.placements !== undefined) batches.push({ at, copies })
           template(thing.things, at, copies, Groups.visibleCopies(thing))
         } else {
@@ -494,6 +513,12 @@ export const inspectWorld =
       return { held, readsParent, litByParent }
     }
     const passes: Array<PassSummary> = []
+    const details: Array<{
+      readonly at: string
+      readonly copies: number
+      readonly levels: ReadonlyArray<Detail.Level>
+      readonly path: Pass.Path
+    }> = []
     try {
       visit(world.things, "things", 1, 1, Pass.root)
       world.post?.forEach((call, i) => {
@@ -518,7 +543,7 @@ export const inspectWorld =
               poseIssues.push(camera.failure)
               continue
             }
-            const view = Pass.viewpoint(pass, camera.success, 1)
+            const view = Pass.viewpoint(pass, camera.success, aspect)
             views.push({ view, pass: pass.name, excluded: pass.exclude, omitted: new Set(graph.omitted(node)) })
             const { mirrored, eye, forward } = view
             passes.push({
@@ -534,6 +559,46 @@ export const inspectWorld =
         }
       }
       for (const run of measure) run()
+    } catch (error) {
+      if (!isInvalidPart(error)) throw error
+      poseIssues.push(error)
+    }
+    // What each view drew of each part with levels, chosen as the renderer chooses.
+    const chosen: Array<DetailSummary> = []
+    try {
+      for (const { at, copies, levels, path } of details) {
+        const seen = views.map(({ pass }) => ({
+          pass,
+          drawn: levels.map(() => 0),
+          none: 0,
+          least: Infinity,
+          most: -Infinity,
+        }))
+        views.forEach(({ view }, index) => {
+          const each = seen[index]
+          if (each === undefined) return
+          path((matrix) => {
+            const height = Detail.pictureHeight(matrix, view)
+            const level = Detail.levelAt(levels, height)
+            if (level < 0) each.none++
+            else each.drawn[level] = (each.drawn[level] ?? 0) + 1
+            if (!Number.isFinite(height)) return
+            each.least = Math.min(each.least, height)
+            each.most = Math.max(each.most, height)
+          }, view)
+        })
+        chosen.push({
+          at,
+          copies,
+          levels: levels.map(({ pictureHeight }) => (pictureHeight === undefined ? {} : { pictureHeight })),
+          views: seen.map(({ pass, drawn, none, least, most }) => ({
+            ...(pass === undefined ? {} : { pass }),
+            drawn,
+            none,
+            ...(least <= most ? { pictureHeight: { least, most } } : {}),
+          })),
+        })
+      }
     } catch (error) {
       if (!isInvalidPart(error)) throw error
       poseIssues.push(error)
@@ -596,6 +661,7 @@ export const inspectWorld =
       ...(passes.length ? { passes } : {}),
       ...(reflections.length ? { reflections } : {}),
       ...(ambient.length ? { ambient } : {}),
+      ...(chosen.length === 0 ? {} : { details: chosen }),
       ...(morphs.length === 0 ? {} : { morphs }),
       ...(anchors.length === 0 ? {} : { anchors }),
       ...(importedCamera === undefined ? {} : { importedCamera }),
