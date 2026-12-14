@@ -999,7 +999,7 @@ An empty list draws nothing. Nested placements multiply. With three trees of twe
 
 ### Levels of detail
 
-A part seen far away needs fewer triangles than the same part up close. `h.detail` holds its versions, nearest first, each with how near a view has to be to draw it: `within`, measured from the part's origin in its own units. The last level can go without `within`, and is drawn from there on; give it one, and a view farther away draws nothing.
+A part that looks small needs fewer triangles than the same part filling the picture. `h.detail` holds its versions, finest first, each with how tall the picture can be where the part stands for a view to draw it: `pictureHeight`, in the part's own units. A tree 5 units tall fills a third of the picture while the picture is under 15 units tall there. The last level can go without `pictureHeight`, and is drawn however small the part looks; give it one, and a view where the picture is taller draws nothing.
 
 ```ts
 import { Space } from "corte-video"
@@ -1011,16 +1011,18 @@ export const Tree = Space.view({
   name: "Tree",
   view: h =>
     h.detail.levels([
-      { within: 15, show: [h.cylinder.scale([0.2, 2, 0.2]), h.mesh(crown).position([0, 2, 0]).scale(1.6)] },
-      { within: 60, show: h.mesh(rough).position([0, 2, 0]).scale(1.6) },
-      { show: h.box.position([0, 2, 0]).scale(1.4) },
+      { pictureHeight: 15, children: [h.cylinder.scale([0.2, 2, 0.2]), h.mesh(crown).position([0, 2, 0]).scale(1.6)] },
+      { pictureHeight: 60, children: h.mesh(rough).position([0, 2, 0]).scale(1.6) },
+      { children: h.box.position([0, 2, 0]).scale(1.4) },
     ]),
 })
 ```
 
-Each view chooses one level of each copy for itself, at each shutter sample: the camera, and each `Space.pass` from its own camera or mirror, so a monitor showing the part from far away draws its coarse version while the camera draws the fine one. Shadows are cast by the levels the camera chose. A copy of `h.instances` and each group round the part count: a part placed farther away, or scaled down, switches sooner, and one scaled up twice switches at twice the distance, where it looks as big as its levels say. At exactly a level's `within`, the next level is drawn. A light can't be inside a level, since every view sees the same light: place it beside `h.detail`.
+The height is the one the part looks at, so the lens counts as much as the distance: a long lens shows a far tree big and draws its fine level, a dolly zoom keeps its level, and an orthographic camera's picture is its `height` wherever the camera stands. So does the part's size: a copy scaled up twice sees the picture half as tall in its units, as it looks twice as big, and the groups round it count too. At exactly a level's `pictureHeight`, the next level is drawn.
 
-`corte frame` lists what each view drew of each part with levels: the level of each copy, how many drew none, and how far the copies were. Every level is made ready, so a switch costs nothing, and a view draws only the triangles of the level it chose. The levels are versions you made: corte doesn't simplify a mesh for you. See `examples/features/Detail.ts`.
+Each view chooses one level of each copy for itself, at each shutter sample: the camera, and each `Space.pass` from its own camera or mirror, so a monitor showing the part small draws its coarse version while the camera draws the fine one. A switch during a shutter blends the two levels. Shadows are cast by the levels the camera chose. A light can't be inside a level, since every view sees the same light: place it beside `h.detail`.
+
+`corte frame` lists what each view drew of each part with levels: the level of each copy, how many drew none, and how tall the picture was where they stood. Every level is made ready, so a switch costs nothing, and a view draws only the triangles of the level it chose. The levels are versions you made: corte doesn't simplify a mesh for you. See `examples/features/Detail.ts`.
 
 ### Turning and aiming
 

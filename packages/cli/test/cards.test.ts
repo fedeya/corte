@@ -89,7 +89,7 @@ const framedAsJpeg: Cards.Frame = {
   shaders: ["r.things[0] · Rim · gain 1"],
   morphs: ["r.things[0] · Face · Smile 0.75 · Blink 0"],
   anchors: ["r.things[1] · anchor at [0, 0.4, 0.9] · slid 0.9 of 1.2 asked · on its max stop"],
-  details: ["r.things[2] · camera · level 1 (within 40) · at 23.5"],
+  details: ["r.things[2] · camera · level 1 (under 40) · picture 23.5 tall"],
   file: "Film.ts",
   picture: { png, width: 64, height: 36 },
   frame: 48,
@@ -473,7 +473,7 @@ describe("a command's card", () => {
       expect(text).toMatch(
         /anchor +r\.things\[1\] · anchor at \[0, 0\.4, 0\.9\] · slid 0\.9 of 1\.2 asked · on its max stop/,
       )
-      expect(text).toMatch(/detail +r\.things\[2\] · camera · level 1 \(within 40\) · at 23\.5/)
+      expect(text).toMatch(/detail +r\.things\[2\] · camera · level 1 \(under 40\) · picture 23\.5 tall/)
       expect(text).toMatch(/took +scene 0\.6ms · raster 685ms · warm, the middle of 3/)
       expect(text).toMatch(/parts +source Fractal 626ms · raster 52ms/)
     }),

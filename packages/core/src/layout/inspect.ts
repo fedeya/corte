@@ -398,7 +398,13 @@ export const nodes = (
         ...(node._tag === "Instances"
           ? { copies: node.placements.length, ...Copies.byVariant(Copies.counts(node.placements)) }
           : {}),
-        ...(source?._tag === "Pixels" ? DrawnBy.worlds.get(source)?.(source.inputs, models) : {}),
+        ...(source?._tag === "Pixels"
+          ? DrawnBy.worlds.get(source)?.(
+              source.inputs,
+              models,
+              box === undefined ? undefined : (box.right - box.left) / (box.bottom - box.top),
+            )
+          : {}),
         box,
         ...(node._tag === "Path" && source?._tag === "LinkedPath" ? { path: { d: node.d, transform: outside } } : {}),
         ...(node._tag === "Image" || node._tag === "Video"

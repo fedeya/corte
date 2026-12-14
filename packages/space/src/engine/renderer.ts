@@ -454,8 +454,8 @@ const prepare = (
       draws.push((parent, paint) => {
         const matrix = M.placeIn(parent, thing)
         const outer = detail.mask
-        const chosen = Detail.masks(levels, matrix, detail.eyes, outer)
-        const every = 2 ** detail.eyes.length - 1
+        const chosen = Detail.masks(levels, matrix, detail.seen, outer)
+        const every = 2 ** detail.seen.length - 1
         const drawn = () => {
           for (const [index, plan] of plans.entries()) {
             const views = chosen[index] ?? 0
@@ -1232,9 +1232,9 @@ const frameOf = (
     return { node, camera: selected.success, view, near: Infinity, far: -Infinity }
   })
   const fit = cameras.filter((p) => !p.view.perspective)
-  // Each view chooses the levels of detail it draws from where it is: the camera, then each pass.
-  detail.eyes = [view.eye, ...cameras.map((pass) => pass.view.eye)]
-  if (detail.used && detail.eyes.length > Detail.views) {
+  // Each view chooses the levels of detail it draws by what it sees: the camera, then each pass.
+  detail.seen = [view, ...cameras.map((pass) => pass.view)]
+  if (detail.used && detail.seen.length > Detail.views) {
     throw invalid(
       `${prefix}passes`,
       "shader",

@@ -146,21 +146,22 @@ export interface AnchorSummary {
   readonly hinge?: { readonly angle: number; readonly asked?: number; readonly stop?: "min" | "max" }
 }
 /**
- * A part with levels of detail, `h.detail`, and what each view chose of it: the camera, `"camera"`,
- * and each pass by name. `levels` holds each level's `within`, nearest first, `null` for a last one
- * drawn at any distance. Of each view, how many copies drew each level, how many drew none, and
- * how near and how far its copies were, in their own units, as the choice measured them.
+ * A part with levels of detail, `h.detail`, and what each view drew of it: the camera, and each
+ * pass by its name. `levels` holds each level's `pictureHeight`, finest first. Of each view, how
+ * many copies drew each level, how many drew none, and the least and the most its picture was
+ * tall where they stood, in their own units, as the choice measured it.
  */
 export interface DetailSummary {
   readonly at: string
   readonly copies: number
-  readonly levels: ReadonlyArray<number | null>
+  readonly levels: ReadonlyArray<{ readonly pictureHeight?: number }>
   readonly views: ReadonlyArray<{
-    readonly view: string
+    /** The pass that chose, by name; none for the camera. */
+    readonly pass?: string
     readonly drawn: ReadonlyArray<number>
     readonly none: number
-    readonly nearest: number
-    readonly farthest: number
+    /** Left out when no copy has a picture of finite height: one flattened to no size. */
+    readonly pictureHeight?: { readonly least: number; readonly most: number }
   }>
 }
 export interface MorphSummary {
@@ -277,4 +278,9 @@ export interface SpatialContents {
 
 // The prepared film supplies its models at inspection time. The drawings are
 // the decoded inputs of this particular pixels node, including after nesting.
-export type InspectWorld = (inputs: Scene.Pixels["inputs"], models: Models | undefined) => SpatialContents
+// `aspect` is the width over the height of the picture the world is drawn at, when known.
+export type InspectWorld = (
+  inputs: Scene.Pixels["inputs"],
+  models: Models | undefined,
+  aspect?: number,
+) => SpatialContents

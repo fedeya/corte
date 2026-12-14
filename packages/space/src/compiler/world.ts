@@ -54,7 +54,7 @@ const decodeNamed = decodeUnknownEffect(
   { onExcessProperty: "error" },
 )
 
-const decodeWithin = decodeUnknownEffect(Schema.UndefinedOr(Space.Level.fields.within))
+const decodeHeight = decodeUnknownEffect(Schema.UndefinedOr(Space.DetailLevel.fields.pictureHeight))
 // A light lights what every view sees the same way, so it can't be one view's choice.
 const inLevel =
   "A light lights every view alike, and each view chooses its own level of h.detail: place the light outside h.detail, beside it in a group"
@@ -152,17 +152,17 @@ const spatialParts = Effect.fnUntraced(function* (
       }
       case "space-detail": {
         const placement = yield* decodePlacement(props).pipe(Effect.mapError(invalid))
-        const levels: Array<Space.Level> = []
+        const levels: Array<Space.DetailLevel> = []
         for (const [level, at] of visible(node.children, here)) {
           if (level._tag !== "Element" || level.tag !== levelTag) {
-            return yield* treeError("Give h.detail its versions with .levels([{ within, show }, …])", here)
+            return yield* treeError("Give h.detail its versions with .levels([{ pictureHeight, children }, …])", here)
           }
-          const within = yield* decodeWithin(level.props["within"]).pipe(Effect.mapError(invalid))
+          const pictureHeight = yield* decodeHeight(level.props["pictureHeight"]).pipe(Effect.mapError(invalid))
           const nested = yield* spatialParts(level.children, drawnIn(level, at), [...placements, placement], {
             ...state,
             level: true,
           })
-          levels.push(within === undefined ? { things: nested } : { within, things: nested })
+          levels.push(pictureHeight === undefined ? { things: nested } : { pictureHeight, things: nested })
         }
         const wrong = Detail.issue(levels)
         if (wrong !== undefined) return yield* treeError(`h.detail: ${wrong}`, ownerOf(node) ?? here)

@@ -9,8 +9,8 @@ import { INSTANCE_FLOATS } from "../packages/space/src/internal/generated/space-
 // Levels of detail on a forest of 1600 trees, each crown a sphere of 16384 triangles up close.
 // For a camera flying in and back out it prints, a frame each, the triangles the GPU drew with
 // levels and with the finest version everywhere, and how long the frame took at 1080p, warm.
-// Then it draws the frames with levels alone, in order, in reverse and shuffled, the camera
-// exactly on a threshold included, and checks every order gives the same pixels.
+// Then it draws the frames with levels alone, in order, in reverse and shuffled, pictures exactly
+// as tall as a threshold included, and checks every order gives the same pixels.
 //
 //   bun benchmarks/space-detail.ts
 
@@ -32,8 +32,8 @@ const trunk: Space.Thing<Name> = { mesh: "trunk", position: [0, 1, 0], scale: [0
 const tree = (levels: boolean): Space.Group<Name> => ({
   levels: levels
     ? [
-        { within: 20, things: [trunk, crown("fine")] },
-        { within: 70, things: [trunk, crown("middle")] },
+        { pictureHeight: 20, things: [trunk, crown("fine")] },
+        { pictureHeight: 70, things: [trunk, crown("middle")] },
         { things: [crown("far")] },
       ]
     : [{ things: [trunk, crown("fine")] }],
@@ -41,10 +41,19 @@ const tree = (levels: boolean): Space.Group<Name> => ({
 const rows = Array.from({ length: 1600 }, (_, i): Space.Instance => ({
   position: [(i % 40) * 9 - 175, 0, -Math.floor(i / 40) * 9],
 }))
-// The camera at distance `z` in front of the forest's first row, at a tree's height: 20 and 70 are
-// the thresholds of the tree in the middle of that row.
-const world = (z: number, levels: boolean): Space.World<Name> => ({
-  camera: { position: [5, 2.6, z], target: [5, 2.6, z - 1], projection: { kind: "perspective", fov: 50 } },
+// The camera `z` in front of the forest's first row, at a tree's height, through a lens whose
+// picture is about as tall as it is far. A shot's `height` instead looks over the forest through
+// an orthographic camera whose picture is exactly that tall: 20 and 70 are the trees' thresholds.
+type Shot = { readonly z: number } | { readonly height: number }
+const world = (shot: Shot, levels: boolean): Space.World<Name> => ({
+  camera:
+    "z" in shot
+      ? {
+          position: [5, 2.6, shot.z],
+          target: [5, 2.6, shot.z - 1],
+          projection: { kind: "perspective", fov: (2 * Math.atan(0.5) * 180) / Math.PI },
+        }
+      : { position: [5, 60, 40], target: [5, 0, -150], projection: { kind: "orthographic", height: shot.height } },
   light: { direction: [-0.6, 0.5, 0.4], shadow: true },
   things: [
     { mesh: "ground", rotation: [-90, 0, 0], color: "#6E6A4A" },
@@ -82,6 +91,7 @@ const counting = Effect.gen(function* () {
 })
 
 const [width, height] = [1920, 1080]
+const picture = () => ({ width, height, rgba: new Uint8Array(width * height * 4) })
 const flight = [-60, -20, 0, 20, 30, 70, 120, 200, 120, 70, 30, 20, 0, -20, -60].map((z) => z + 0)
 
 await Effect.runPromise(
@@ -92,7 +102,7 @@ await Effect.runPromise(
       const fineOnly = yield* source("Fine", { meshes })[PrepareId]
       const draw = (drawer: typeof withLevels, shot: Space.World<Name>) =>
         Effect.gen(function* () {
-          const canvas = { width, height, rgba: new Uint8Array(width * height * 4) }
+          const canvas = picture()
           yield* drawer.fill(canvas, shot)
           return canvas.rgba
         })
@@ -111,8 +121,8 @@ await Effect.runPromise(
       console.log("camera z  levels: triangles      ms   finest: triangles      ms")
       let sum = { levels: 0, fine: 0, levelsMs: 0, fineMs: 0 }
       for (const z of flight) {
-        const a = yield* timed(withLevels, world(z, true))
-        const b = yield* timed(fineOnly, world(z, false))
+        const a = yield* timed(withLevels, world({ z }, true))
+        const b = yield* timed(fineOnly, world({ z }, false))
         sum = {
           levels: sum.levels + a.triangles,
           fine: sum.fine + b.triangles,
@@ -127,26 +137,29 @@ await Effect.runPromise(
         `whole flight: ${(sum.levels / sum.fine).toFixed(3)} of the triangles, ${(sum.levelsMs / sum.fineMs).toFixed(3)} of the time`,
       )
 
-      // The middle tree of the front row is at z = 0: these put the camera exactly on its thresholds.
-      const exact = [19.999999, 20, 20.000001, 69.999999, 70, 70.000001, ...flight]
-      const alone = new Map<number, Uint8Array>()
-      for (const z of exact) {
-        const fresh = yield* source(`Alone ${z}`, { meshes })[PrepareId]
-        alone.set(z, yield* draw(fresh, world(z, true)))
+      // Pictures exactly as tall as the thresholds, and just either side, then the flight.
+      const exact: ReadonlyArray<Shot> = [
+        ...[19.999999, 20, 20.000001, 69.999999, 70, 70.000001].map((height) => ({ height })),
+        ...flight.map((z) => ({ z })),
+      ]
+      const alone = new Map<Shot, Uint8Array>()
+      for (const [index, shot] of exact.entries()) {
+        const fresh = yield* source(`Alone ${index}`, { meshes })[PrepareId]
+        alone.set(shot, yield* draw(fresh, world(shot, true)))
       }
       const orders = {
         "in order": exact,
-        reversed: exact.toReversed(),
+        reversed: [...exact].reverse(),
         shuffled: exact
-          .map((z, i) => ({ z, key: (i * 7919) % 31 }))
-          .toSorted((a, b) => a.key - b.key)
-          .map(({ z }) => z),
+          .map((shot, i) => ({ shot, key: (i * 7919) % 31 }))
+          .sort((a, b) => a.key - b.key)
+          .map(({ shot }) => shot),
       }
       for (const [name, order] of Object.entries(orders)) {
         let same = 0
-        for (const z of order) {
-          const rgba = yield* draw(withLevels, world(z, true))
-          const expected = alone.get(z)
+        for (const shot of order) {
+          const rgba = yield* draw(withLevels, world(shot, true))
+          const expected = alone.get(shot)
           if (expected !== undefined && rgba.every((value, i) => value === expected[i])) same++
         }
         console.log(`${name}: ${same} of ${order.length} frames the same pixels as drawn alone`)

@@ -2,9 +2,10 @@ import { Animation, Easing, Film, Space, Video } from "corte-video"
 import { Effect } from "effect"
 
 // An avenue of trees at dusk and a balloon drifting over it. The camera flies down the avenue to
-// the balloon and back out: each tree and the balloon swap to a finer version as the camera comes
-// near and a coarser one as it leaves, every copy on its own. Nothing in the film measures how far
-// the camera is: each part says, next to each version, how near a view must be to draw it.
+// the balloon and back out: each tree and the balloon swap to a finer version as they grow in the
+// picture and a coarser one as they shrink, every copy on its own. Nothing in the film measures how
+// big anything looks: each part says, next to each version, how tall the picture can be where the
+// part stands, in the part's own units, for a view to draw it.
 const models = {
   ground: Space.plane({ width: 400, height: 400 }),
   trunk: Space.cylinder({ segments: 32 }),
@@ -19,38 +20,40 @@ const models = {
 const leaf = "#3F6B3A"
 const bark = "#5A4030"
 
-// A tree in three versions: whole up close, its crown coarser past 14 of its units, and past 60 a
-// crown alone, which a far view can't tell from the trunk under it.
+// A tree in three versions, about 5 of its units tall: whole while the picture where it stands is
+// under 14 units tall, so it fills more than a third of it; its crown coarser up to 56; and a crown
+// alone past that, too small to tell from the trunk under it.
 const Tree = Space.view({
   name: "Tree",
   view: (h) =>
     h.detail.levels([
       {
-        within: 14,
-        show: [
+        pictureHeight: 14,
+        children: [
           h.mesh(models.trunk).position([0, 1, 0]).scale([0.25, 2, 0.25]).material({ color: bark }),
           h.mesh(models.crown).position([0, 2.8, 0]).scale([1.8, 2.2, 1.8]).material({ color: leaf, roughness: 0.8 }),
         ],
       },
       {
-        within: 60,
-        show: [
+        pictureHeight: 56,
+        children: [
           h.mesh(models.roughTrunk).position([0, 1, 0]).scale([0.25, 2, 0.25]).material({ color: bark }),
           h.mesh(models.crownMiddle).position([0, 2.8, 0]).scale([1.8, 2.2, 1.8]).material({ color: leaf }),
         ],
       },
-      { show: h.mesh(models.crownFar).position([0, 2.6, 0]).scale([1.8, 2.6, 1.8]).material({ color: leaf }) },
+      { children: h.mesh(models.crownFar).position([0, 2.6, 0]).scale([1.8, 2.6, 1.8]).material({ color: leaf }) },
     ]),
 })
 
-// The balloon: fine near, coarse far, and nothing past 160, where it's a speck.
+// The balloon, about 7 of its units tall: fine while it fills more than a third of the picture,
+// coarse down to a twentieth, and nothing past that, where it's a speck.
 const Balloon = Space.view({
   name: "Balloon",
   view: (h) =>
     h.detail.levels([
       {
-        within: 25,
-        show: [
+        pictureHeight: 21,
+        children: [
           h
             .mesh(models.envelope)
             .position([0, 2.4, 0])
@@ -60,8 +63,8 @@ const Balloon = Space.view({
         ],
       },
       {
-        within: 160,
-        show: h.mesh(models.envelopeFar).position([0, 2.4, 0]).scale([3, 3.6, 3]).material({ color: "#E0533A" }),
+        pictureHeight: 140,
+        children: h.mesh(models.envelopeFar).position([0, 2.4, 0]).scale([3, 3.6, 3]).material({ color: "#E0533A" }),
       },
     ]),
 })

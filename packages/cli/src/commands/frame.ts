@@ -220,23 +220,27 @@ export const frame = Command.make(
           ...(copies === 1 ? [] : [`${copies} copies`]),
         ].join(" · "),
       )
-      // What each view drew of a part with levels: the level of each copy, and how far they were.
-      const reach = (nearest: number, farthest: number) =>
-        nearest === farthest ? `at ${+nearest.toFixed(3)}` : `at ${+nearest.toFixed(3)} to ${+farthest.toFixed(3)}`
+      // What each view drew of a part with levels: the level of each copy, and how tall its picture
+      // was where they stood, in their own units.
+      const tall = ({ least, most }: { readonly least: number; readonly most: number }) =>
+        least === most
+          ? `picture ${+least.toFixed(3)} tall`
+          : `picture ${+least.toFixed(3)} to ${+most.toFixed(3)} tall`
       const detailLines = details.flatMap(({ node, copies, levels, views }) =>
-        views.map(({ view, drawn, none, nearest, farthest }) =>
+        views.map(({ pass, drawn, none, pictureHeight }) =>
           [
             node,
-            view,
-            ...drawn.flatMap((count, level) =>
-              count === 0
+            pass === undefined ? "camera" : `pass ${pass}`,
+            ...drawn.flatMap((count, level) => {
+              const limit = levels[level]?.pictureHeight
+              return count === 0
                 ? []
                 : [
-                    `level ${level}${copies === 1 ? "" : ` ×${count}`} (${levels[level] === null ? "beyond" : `within ${levels[level]}`})`,
-                  ],
-            ),
+                    `level ${level}${copies === 1 ? "" : ` ×${count}`} (${limit === undefined ? "any height" : `under ${limit}`})`,
+                  ]
+            }),
             ...(none === 0 ? [] : [`none${copies === 1 ? "" : ` ×${none}`}`]),
-            ...(Number.isFinite(nearest) ? [reach(nearest, farthest)] : []),
+            ...(pictureHeight === undefined ? [] : [tall(pictureHeight)]),
           ].join(" · "),
         ),
       )

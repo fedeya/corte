@@ -496,11 +496,12 @@ type Repeated<
     Entry<I, "node", R, HasClock<Clock>>
   >
 
-// A level of detail: what a view draws nearer than `within`, or at any distance for the last.
-type Bounded = { readonly within: number; readonly show: Input }
-type Open = { readonly within?: undefined; readonly show: Input }
+// A level of detail: what a view draws while its picture is shorter than `pictureHeight` where
+// the part is, or at any size for the last.
+type Bounded = { readonly pictureHeight: number; readonly children: Input }
+type Open = { readonly pictureHeight?: undefined; readonly children: Input }
 type Levels = readonly [...ReadonlyArray<Bounded>, Bounded | Open]
-type Shown<L extends Levels> = L[number]["show"]
+type Shown<L extends Levels> = L[number]["children"]
 // Like a batch, the part becomes a spatial part once its levels are given.
 type Detail<
   I extends Use = never,
@@ -513,11 +514,14 @@ type Detail<
   /** Where the light from all round of its levels' matte surfaces comes from, as `h.group`'s does. See `Space.Ambient`. */
   ambient(value: Scene3D.Ambient): Detail<I, R, Clock, Ready>
   /**
-   * Its versions, nearest first: `show` is what a view draws while it's nearer than `within` to
-   * the part's origin, in the part's own units, and at least as far as the level before reaches.
-   * The last level may go without `within`, and is drawn from there on; with one, a view farther
-   * away draws nothing. Each view chooses one level of each copy for itself: the camera, and each
-   * `Space.pass` from its own camera or mirror. Shadows are cast by what the camera draws.
+   * Its versions, finest first: `children` is what a view draws while its picture, where the part
+   * stands, is less than `pictureHeight` of the part's units tall, and at least as tall as the
+   * level before allows. That height takes in the lens, an orthographic camera's `height` and the
+   * part's own size, so a level holds wherever the part looks as big. The last level may go
+   * without `pictureHeight`, and is drawn however small the part looks; with one, a view whose
+   * picture is taller draws nothing. Each view chooses one level of each copy for itself: the
+   * camera, and each `Space.pass` from its own camera or mirror. Shadows are cast by what the
+   * camera draws. Levels given again replace the ones before.
    */
   levels<const L extends Levels>(levels: L): Detail<UsesOf<Shown<L>>, Needs<Shown<L>>, ClockOf<Shown<L>>, true>
 } & (Ready extends true ? Entry<I, "node", R, HasClock<Clock>> : unknown)
@@ -613,10 +617,11 @@ export interface Tags {
   /** Repeat the same parts at every placement, with a single evaluation per sample. */
   readonly instances: Repeated
   /**
-   * One part in versions of less and less detail, each drawn by the views farther away than the
-   * one before: give them with `.levels([{ within, show }, …])`, nearest first. Each view, the
-   * camera and each `Space.pass`, chooses one level of each copy at each shutter sample, by how
-   * far it is from the part's origin, in the part's own units. `corte frame` lists what each chose.
+   * One part in versions of less and less detail, each drawn by the views where it looks smaller
+   * than the one before: give them with `.levels([{ pictureHeight, children }, …])`, finest first.
+   * Each view, the camera and each `Space.pass`, chooses one level of each copy at each shutter
+   * sample, by how tall its picture is where the part stands, in the part's own units. `corte
+   * frame` lists what each chose.
    */
   readonly detail: Detail
   readonly box: Figure<"box", true>
@@ -758,7 +763,7 @@ const isDrawings = Schema.is(Schema.instanceOf(Drawings))
 const drawingsProp = "corte/drawings"
 const none: ReadonlyArray<Sized> = []
 
-/** A level of `h.detail`: what it shows, and how near a view is when it draws it. */
+/** A level of `h.detail`: what it shows, and how tall a view's picture is at most when it draws it. */
 export const levelTag = "space-level"
 
 /** The element that holds a root with its drawings beside it. It isn't a part: what it holds is. */
@@ -1211,10 +1216,10 @@ export const vocabulary = (binding: WorldBindings): Vocabulary => {
     ambient(value: Scene3D.Ambient) {
       return this.prop("ambient", value)
     }
-    levels(levels: ReadonlyArray<{ readonly within?: number | undefined; readonly show: Input }>) {
-      const each = levels.map(({ within, show }, index) => {
+    levels(levels: ReadonlyArray<{ readonly pictureHeight?: number | undefined; readonly children: Input }>) {
+      const each = levels.map(({ pictureHeight, children: shown }, index) => {
         const level = new Element<"node">(levelTag).key(String(index))
-        return take(within === undefined ? level : level.prop("within", within), [input(show)])
+        return take(pictureHeight === undefined ? level : level.prop("pictureHeight", pictureHeight), [input(shown)])
       })
       // Levels given again replace the ones before, and what those were painted with.
       return take(View.withFields(this, { elementProps: Record.remove(this.elementProps, drawingsProp) }), each)

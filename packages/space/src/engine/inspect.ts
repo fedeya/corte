@@ -162,7 +162,9 @@ const projected = (view: M.View, position: Space.Vec3, travel: Space.Vec3) => {
 
 export const inspectWorld =
   (world: World<string, string>): InspectWorld =>
-  (inputs, models) => {
+  (inputs, models, shape) => {
+    // The picture's width over its height, square when the layout can't say.
+    const aspect = shape !== undefined && Number.isFinite(shape) && shape > 0 ? shape : 1
     const batches: Array<Count & { at: string }> = []
     const reflections: Array<NonNullable<SpatialContents["reflections"]>[number]> = []
     const ambient: Array<NonNullable<SpatialContents["ambient"]>[number]> = []
@@ -220,7 +222,7 @@ export const inspectWorld =
       omitted?: ReadonlySet<number>
     }> = []
     const main = world.camera.mesh === undefined ? world.camera : importedCamera
-    if (main) views.push({ view: M.viewOf(main, 1), excluded: [] })
+    if (main) views.push({ view: M.viewOf(main, aspect), excluded: [] })
     const measure: Array<() => void> = []
     // What a group's things read of the view of the nearest group round them that sees what's
     // round it: its reflections, and its light from all round.
@@ -534,7 +536,7 @@ export const inspectWorld =
               poseIssues.push(camera.failure)
               continue
             }
-            const view = Pass.viewpoint(pass, camera.success, 1)
+            const view = Pass.viewpoint(pass, camera.success, aspect)
             views.push({ view, pass: pass.name, excluded: pass.exclude, omitted: new Set(graph.omitted(node)) })
             const { mirrored, eye, forward } = view
             passes.push({
@@ -559,25 +561,36 @@ export const inspectWorld =
     try {
       for (const { at, copies, levels, path } of details) {
         const seen = views.map(({ pass }) => ({
-          view: pass ?? "camera",
+          pass,
           drawn: levels.map(() => 0),
           none: 0,
-          nearest: Infinity,
-          farthest: -Infinity,
+          least: Infinity,
+          most: -Infinity,
         }))
         path((matrix) => {
           views.forEach(({ view }, index) => {
             const each = seen[index]
             if (each === undefined) return
-            const far = Detail.distance(matrix, view.eye)
-            const level = Detail.levelAt(levels, far)
+            const height = Detail.pictureHeight(matrix, view)
+            const level = Detail.levelAt(levels, height)
             if (level < 0) each.none++
             else each.drawn[level] = (each.drawn[level] ?? 0) + 1
-            each.nearest = Math.min(each.nearest, far)
-            each.farthest = Math.max(each.farthest, far)
+            if (!Number.isFinite(height)) return
+            each.least = Math.min(each.least, height)
+            each.most = Math.max(each.most, height)
           })
         })
-        chosen.push({ at, copies, levels: levels.map(({ within }) => within ?? null), views: seen })
+        chosen.push({
+          at,
+          copies,
+          levels: levels.map(({ pictureHeight }) => (pictureHeight === undefined ? {} : { pictureHeight })),
+          views: seen.map(({ pass, drawn, none, least, most }) => ({
+            ...(pass === undefined ? {} : { pass }),
+            drawn,
+            none,
+            ...(least <= most ? { pictureHeight: { least, most } } : {}),
+          })),
+        })
       }
     } catch (error) {
       if (!isInvalidPart(error)) throw error
