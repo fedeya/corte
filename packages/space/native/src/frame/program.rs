@@ -15,7 +15,8 @@ use wgpu::naga;
 #[derive(Deserialize)]
 struct Definition {
     name: String,
-    params: Vec<(String, usize)>,
+    /// Each parameter's name and the WGSL type it's read as.
+    params: Vec<(String, String)>,
     /// What it reads by position, in order.
     #[serde(default)]
     inputs: Vec<data::Input>,
@@ -251,7 +252,7 @@ impl Definition {
         if self.attributes.len() > 4 || self.post.is_some() {
             return Err(failure("Declare up to four attributes on a material shader"));
         }
-        let offset = self.params.len();
+        let offset = super::params::slots(&self.params);
         let mut declarations = String::new();
         let mut fields = String::new();
         let mut members = String::new();
@@ -305,7 +306,8 @@ fn filmAttributes(vertex: Vertex, instance: Instance) -> FilmAttributes {{
             1 => Ok("f32"), 2 => Ok("vec2f"), 3 => Ok("vec3f"), 4 => Ok("vec4f"),
             _ => Err(failure(format!("{}: invalid width for {name}", self.name))),
         };
-        let header = self.params.len();
+        let params = super::params::block(&self.params, |k| format!("filmValues[{k}]")).map_err(|problem| failure(format!("{}: {problem}", self.name)))?;
+        let header = params.slots;
         if let Some(problem) = link::check(&self.declarations, &self.uses) {
             return Err(failure(format!("{}: {problem}", self.name)));
         }
@@ -330,16 +332,8 @@ fn filmAttributes(vertex: Vertex, instance: Instance) -> FilmAttributes {{
         // A read past a list's end counts after the outputs' two counts each.
         let miss = |k: usize| format!("atomicAdd(&filmStatus[{}u], 1u);", 2 * stage.outputs.len() + k);
         source.push_str(&data::source(&self.inputs, &data::Reach { values: "filmValues", base: &base, pictures: &pictures, level: true, miss: Some(&miss) }));
-        source.push_str("struct FilmParams {\n");
-        let mut init = String::from("fn filmParams() -> FilmParams {\n  var p: FilmParams;\n");
-        if self.params.is_empty() {
-            source.push_str("  unused: f32,\n");
-        }
-        for (i, (key, size)) in self.params.iter().enumerate() {
-            let swizzle = ["x", "xy", "xyz", "xyzw"].get(size.wrapping_sub(1)).ok_or_else(|| failure(format!("{}: invalid width for {key}", self.name)))?;
-            writeln!(source, "  {key}: {},", ty(*size, key)?).unwrap();
-            writeln!(init, "  p.{key} = filmValues[{i}].{swizzle};").unwrap();
-        }
+        write!(source, "struct FilmParams {{\n{}", params.fields).unwrap();
+        let init = format!("fn filmParams() -> FilmParams {{\n  var p: FilmParams;\n{}", params.load);
         write!(source, "}}\n{init}  return p;\n}}\nstruct FilmElement {{ index: u32, count: u32 }}\nstruct FilmAttributes {{\n").unwrap();
         if self.attributes.is_empty() {
             source.push_str("  unused: f32,\n");
@@ -462,25 +456,10 @@ fn filmMain(@builtin(global_invocation_id) id: vec3u) {{
             };
             source = source.replace("// @film-composite", &format!("{COMPOSITE}\n  {apply}"));
         }
-        source.push_str("\n@group(1) @binding(2) var<storage, read> filmValues: array<vec4f>;\nstruct FilmParams {\n");
-        let mut init = String::from("fn filmParams() -> FilmParams {\n  var p: FilmParams;\n");
-        if self.params.is_empty() {
-            source.push_str("  unused: f32,\n");
-        }
-        for (i, (key, size)) in self.params.iter().enumerate() {
-            let (ty, swizzle) = match size {
-                1 => ("f32", "x"),
-                2 => ("vec2f", "xy"),
-                3 => ("vec3f", "xyz"),
-                4 => ("vec4f", "xyzw"),
-                _ => return Err(failure(format!("{}: invalid width for {key}", self.name))),
-            };
-            writeln!(source, "  {key}: {ty},").unwrap();
-            writeln!(init, "  p.{key} = filmValues[{i}].{swizzle};").unwrap();
-        }
-        write!(source, "}}\n{init}  return p;\n}}\n").unwrap();
+        let params = super::params::block(&self.params, |k| format!("filmValues[{k}]")).map_err(|problem| failure(format!("{}: {problem}", self.name)))?;
+        write!(source, "\n@group(1) @binding(2) var<storage, read> filmValues: array<vec4f>;\nstruct FilmParams {{\n{}}}\nfn filmParams() -> FilmParams {{\n  var p: FilmParams;\n{}  return p;\n}}\n", params.fields, params.load).unwrap();
         let mut texture = 0;
-        let mut mask = self.params.len();
+        let mut mask = params.slots;
         for (key, role) in &self.camera {
             if role == "mask" {
                 writeln!(source, "fn sample_{key}(uv: vec2f) -> f32 {{ return filmMask(uv, filmValues[{mask}].x); }}").unwrap();
@@ -745,7 +724,7 @@ impl Stage {
             }
             ShaderSources::Post(source, reads) => Pipeline::Post(super::post::Kit::new(device, &gpu.layouts).film(&def.name, &source, &layout), reads),
         };
-        let program = Program { pipeline, layout, name: def.name.clone(), floats: (def.params.len() + masks + usize::from(!def.attributes.is_empty())) * 4, camera: camera.len(), data: def.inputs.clone(), attributes: def.attributes.len(), sizes: Vec::new(), outputs: Vec::new() };
+        let program = Program { pipeline, layout, name: def.name.clone(), floats: (super::params::slots(&def.params) + masks + usize::from(!def.attributes.is_empty())) * 4, camera: camera.len(), data: def.inputs.clone(), attributes: def.attributes.len(), sizes: Vec::new(), outputs: Vec::new() };
         if let Some(error) = pollster::block_on(scope.pop()) {
             return Err(failure(format!("{}: {error}", def.name)));
         }
@@ -810,7 +789,7 @@ impl Stage {
             pipeline: Pipeline::Compute(pipeline),
             layout,
             name: def.name.clone(),
-            floats: def.params.len() * 4,
+            floats: super::params::slots(&def.params) * 4,
             camera: 0,
             data: def.inputs.clone(),
             attributes: def.attributes.len(),
@@ -850,7 +829,7 @@ impl Stage {
             pipeline: Pipeline::Simulation(pipelines),
             layout,
             name: def.name.clone(),
-            floats: def.params.len() * 4,
+            floats: super::params::slots(&def.params) * 4,
             camera: 0,
             data: def.inputs.clone(),
             attributes: def.attributes.len(),
@@ -960,7 +939,7 @@ mod tests {
             name: "Flag".into(),
             attributes: vec![],
             post: None,
-            params: vec![("wind".into(), 2), ("ink".into(), 3)],
+            params: vec![("wind".into(), "vec2f".into()), ("ink".into(), "vec3f".into())],
             inputs: vec![data::Input::Picture { name: "mask".into(), read: "color".into(), edge: "clamp".into() }],
             camera: vec![],
             vertex: Some("vertex.position.x += params.wind.x * sample_mask(vertex.uv).x;".into()),
@@ -977,7 +956,7 @@ mod tests {
     fn swirl(wgsl: &str) -> Definition {
         Definition {
             name: "Swirl".into(),
-            params: vec![("time".into(), 1), ("seed".into(), 1)],
+            params: vec![("time".into(), "f32".into()), ("seed".into(), "f32".into())],
             inputs: vec![],
             camera: vec![],
             attributes: vec![Attribute { name: "home".into(), step: Step::Instance, size: 3 }],

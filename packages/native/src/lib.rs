@@ -1148,7 +1148,7 @@ pub fn check_sksl(
     params: Unknown,
     inputs: Option<Vec<String>>,
 ) -> Result<()> {
-    let params: BTreeMap<String, usize> = env.from_js_value(params)?;
+    let params: BTreeMap<String, String> = env.from_js_value(params)?;
     runtime_shader::check(&source, &params, inputs.as_deref()).map_err(failure)
 }
 

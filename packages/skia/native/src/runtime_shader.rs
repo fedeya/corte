@@ -47,22 +47,38 @@ fn cached_program(
     Ok(effect)
 }
 
-fn floats(value: &sk::runtime_effect::Uniform) -> usize {
+/// A uniform as a param binds it: its SkSL type, how many numbers it takes, and whether they're
+/// whole. Arrays aren't params.
+fn kind(value: &sk::runtime_effect::Uniform) -> Option<(&'static str, usize, bool)> {
     if value.is_array() {
-        return 0;
+        return None;
     }
-    match value.ty() {
-        uniform::Type::Float => 1,
-        uniform::Type::Float2 => 2,
-        uniform::Type::Float3 => 3,
-        uniform::Type::Float4 => 4,
-        _ => 0,
-    }
+    Some(match value.ty() {
+        uniform::Type::Float => ("float", 1, false),
+        uniform::Type::Float2 => ("float2", 2, false),
+        uniform::Type::Float3 => ("float3", 3, false),
+        uniform::Type::Float4 => ("float4", 4, false),
+        uniform::Type::Float2x2 => ("float2x2", 4, false),
+        uniform::Type::Float3x3 => ("float3x3", 9, false),
+        uniform::Type::Float4x4 => ("float4x4", 16, false),
+        uniform::Type::Int => ("int", 1, true),
+        uniform::Type::Int2 => ("int2", 2, true),
+        uniform::Type::Int3 => ("int3", 3, true),
+        uniform::Type::Int4 => ("int4", 4, true),
+    })
+}
+
+fn floats(value: &sk::runtime_effect::Uniform) -> usize {
+    kind(value).map_or(0, |(_, count, _)| count)
+}
+
+fn whole(value: &sk::runtime_effect::Uniform) -> bool {
+    kind(value).is_some_and(|(_, _, whole)| whole)
 }
 
 pub fn check(
     source: &str,
-    params: &BTreeMap<String, usize>,
+    params: &BTreeMap<String, String>,
     inputs: Option<&[String]>,
 ) -> Result<()> {
     let effect = program(source)?;
@@ -95,18 +111,16 @@ pub fn check(
             child.name()
         );
     }
-    for (name, count) in params {
+    for (name, ty) in params {
         ensure!(
             !names.contains(name) && !sizes.contains(name),
             "`{name}` is supplied by corte; remove it from the shader's params"
         );
-        let ty = ["float", "float2", "float3", "float4"]
-            .get(count.wrapping_sub(1))
-            .context("a shader param needs one to four components")?;
         ensure!(
             effect
                 .find_uniform(name)
-                .is_some_and(|value| floats(value) == *count),
+                .and_then(kind)
+                .is_some_and(|(declared, _, _)| declared == ty),
             "declare `uniform {ty} {name};` for the param \"{name}\""
         );
     }
@@ -148,12 +162,19 @@ fn uniform_values<'a>(
         .map(|value| value.as_slice())
         .or_else(|| shader.uniforms.get(name).map(Vec::as_slice))
         .with_context(|| format!("the uniform \"{name}\" has no value"))?;
+    // Whole numbers arrive in two halves each: the low 16 bits of every one, then the high.
+    let expected = floats(uniform) * if whole(uniform) && dimension.is_none() { 2 } else { 1 };
     ensure!(
-        values.len() == floats(uniform) && values.iter().all(|value| value.is_finite()),
-        "the uniform \"{name}\" needs {} finite floats",
-        floats(uniform)
+        values.len() == expected && values.iter().all(|value| value.is_finite()),
+        "the uniform \"{name}\" needs {expected} finite floats"
     );
     Ok(values)
+}
+
+/// Whole numbers put back together from their two halves, as the 32 bits an `int` holds.
+fn ints(values: &[f32]) -> Vec<i32> {
+    let (low, high) = values.split_at(values.len() / 2);
+    low.iter().zip(high).map(|(low, high)| (*low as u32 | ((*high as u32) << 16)) as i32).collect()
 }
 
 fn paint(
@@ -167,9 +188,14 @@ fn paint(
         let dimension = size(uniform.name());
         let values = uniform_values(shader, uniform, dimension.as_ref())?;
         let offset = uniform.offset();
-        for (i, value) in values.iter().enumerate() {
+        let words: Vec<[u8; 4]> = if whole(uniform) && dimension.is_none() {
+            ints(values).iter().map(|value| value.to_ne_bytes()).collect()
+        } else {
+            values.iter().map(|value| value.to_ne_bytes()).collect()
+        };
+        for (i, word) in words.iter().enumerate() {
             let at = offset + i * size_of::<f32>();
-            bytes[at..at + size_of::<f32>()].copy_from_slice(&value.to_ne_bytes());
+            bytes[at..at + size_of::<f32>()].copy_from_slice(word);
         }
     }
     let children = effect
@@ -231,9 +257,12 @@ pub fn apply(
                 let name = uniform.name();
                 let values =
                     uniform_values(filter, uniform, (name == LAYER_SIZE).then_some(&layer_size))?;
-                builder
-                    .set_uniform_float(name, values)
-                    .context("could not bind the filter uniform")?;
+                if whole(uniform) && name != LAYER_SIZE {
+                    builder.set_uniform_int(name, &ints(values))
+                } else {
+                    builder.set_uniform_float(name, values)
+                }
+                .context("could not bind the filter uniform")?;
             }
             let pass = sk::image_filters::runtime_shader_with_options(
                 &builder, radius, "layer", input, false,

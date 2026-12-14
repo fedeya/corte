@@ -4,12 +4,22 @@ import { Camera, CameraNode } from "./camera.ts"
 import * as Css from "../scene/color.ts"
 import { maxPoints } from "./resources.ts"
 
+// Two to four of one schema, as a vector's numbers or a matrix's columns.
+const vectors = <S extends Schema.Top>(of: S) => [
+  Schema.Tuple([of, of]),
+  Schema.Tuple([of, of, of]),
+  Schema.Tuple([of, of, of, of]),
+]
 const Value = Schema.Union([
   Schema.Finite,
+  Schema.Boolean,
   Css.Opaque,
-  Schema.Tuple([Schema.Finite, Schema.Finite]),
-  Schema.Tuple([Schema.Finite, Schema.Finite, Schema.Finite]),
-  Schema.Tuple([Schema.Finite, Schema.Finite, Schema.Finite, Schema.Finite]),
+  ...vectors(Schema.Finite),
+  ...vectors(Schema.Boolean),
+  // A matrix: two to four columns of one length.
+  ...vectors(Schema.Tuple([Schema.Finite, Schema.Finite])),
+  ...vectors(Schema.Tuple([Schema.Finite, Schema.Finite, Schema.Finite])),
+  ...vectors(Schema.Tuple([Schema.Finite, Schema.Finite, Schema.Finite, Schema.Finite])),
 ])
 const Role = Schema.Literals(["passColor", "passDepth", "passNormal", "passMask", "mask"])
 /** What a program reads of a camera: a pass's color, depth, normals or mask, or a layer's mask. */
@@ -200,7 +210,8 @@ export const BoundShader = Schema.Struct({
 
 export interface Definition {
   readonly name: string
-  readonly params: ReadonlyArray<readonly [string, number]>
+  /** Each parameter's name and the WGSL type it's read as. */
+  readonly params: ReadonlyArray<readonly [string, string]>
   /** What it reads by position, in order. */
   readonly inputs: ReadonlyArray<InputShape & { readonly name: string }>
   /** What it reads of a camera, by name and role, in order. */
