@@ -53,10 +53,10 @@ const bounds = (mesh: Space.Mesh) => {
 const key = (at: Vec3) => at.map((value) => Math.round(value * 1e5)).join()
 
 /** Closed: welded by position, every edge is two triangles', one each way. */
-const closed = (mesh: Space.Mesh) => {
+const closed = (mesh: Space.Mesh, identify = key) => {
   const edges = new Map<string, number>()
   for (const triangle of triangles(mesh)) {
-    const keys = corners(mesh, triangle).map(key)
+    const keys = corners(mesh, triangle).map(identify)
     keys.forEach((from, corner) => {
       const to = keys[(corner + 1) % 3] ?? ""
       if (from === to) return
@@ -244,7 +244,7 @@ describe("Space.thicken", () => {
     expect(wall.doubleSided).toBeUndefined()
     // The face is the surface as it was; the wall goes behind it.
     for (let index = 0; index < vertices(skin); index++) {
-      expect(point(wall, index)).toEqual(point(skin, index))
+      expect(length(minus(point(wall, index), point(skin, index)))).toBeLessThan(1e-6)
       expect(normal(wall, index)).toEqual(normal(skin, index))
     }
     expect(bounds(wall)).toEqual(bounds(skin))
@@ -471,6 +471,27 @@ describe("Space.thicken", () => {
     )
     const closed = Space.loft({ sections: [ring(0, 1), ring(0.5, 0.7), ring(0.6, 0)], caps: false })
     expect(Result.isSuccess(Space.thicken(closed, { thickness: 0.03 }))).toBe(true)
+  })
+
+  it("closes welded seams exactly while keeping separate vertices for the UVs", () => {
+    const sheet = Space.plane({ width: 1, height: 1 })
+    const panels = Space.combine([{ mesh: sheet }, { mesh: sheet, position: [1.000001, 0, 0] }])
+    const wall = thickened(panels, { thickness: 0.02 })
+    expect(closed(wall, (point) => point.join())).toBe(true)
+  })
+
+  it("rejects nested walls that overlap without intersecting triangles", () => {
+    const cube = (width: number) => Space.box({ width, height: width, depth: width })
+    for (const sizes of [
+      [2, 1.8],
+      [1.8, 2],
+    ]) {
+      const nested = Space.combine(sizes.map((width) => ({ mesh: cube(width) })))
+      for (const side of ["back", "front", "center"] as const) {
+        refused(Space.thicken(nested, { thickness: 0.2, side }), "gap")
+        expect(Result.isSuccess(Space.thicken(nested, { thickness: 0.05, side }))).toBe(true)
+      }
+    }
   })
 
   it("refuses a wall that runs into another part of the surface", () => {

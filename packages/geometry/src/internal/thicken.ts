@@ -128,6 +128,78 @@ const firstRoot = (a: number, b: number, c: number, direction: number) => {
   }, Infinity)
 }
 
+// Two closed walls can overlap even when none of their boundary triangles cross.
+// Group triangles by the original connected surface, so its face and back count
+// together. With crossings ruled out, each connected boundary is wholly inside
+// or wholly outside another wall. Sample one point on each side of each part.
+const containedWall = (solid: Int32Array, count: number, at: (id: number) => Vec3) => {
+  const parent = Int32Array.from({ length: count }, (_, index) => index)
+  const root = (id: number) => {
+    let p = id % count
+    while (parent[p] !== p) {
+      const next = parent[p] ?? p
+      parent[p] = parent[next] ?? next
+      p = next
+    }
+    return p
+  }
+  for (let i = 0; i < solid.length; i += 3) {
+    const a = root(solid[i] ?? 0)
+    parent[root(solid[i + 1] ?? 0)] = a
+    parent[root(solid[i + 2] ?? 0)] = a
+  }
+  const roots = new Set<number>()
+  for (let i = 0; i < solid.length; i += 3) roots.add(root(solid[i] ?? 0))
+  if (roots.size < 2) return undefined
+
+  // Skip whole components whose bounds exclude the sample. This keeps a
+  // collection of separate parts from testing every point against every face.
+  const bounds = () => ({
+    low: [Infinity, Infinity, Infinity],
+    high: [-Infinity, -Infinity, -Infinity],
+    triangles: Array<number>(),
+  })
+  const walls = new Map<number, ReturnType<typeof bounds>>()
+  for (let i = 0; i < solid.length; i += 3) {
+    const part = root(solid[i] ?? 0)
+    const wall = walls.get(part) ?? bounds()
+    wall.triangles.push(i)
+    for (let corner = 0; corner < 3; corner++) {
+      at(solid[i + corner] ?? 0).forEach((value, axis) => {
+        wall.low[axis] = Math.min(wall.low[axis] ?? Infinity, value)
+        wall.high[axis] = Math.max(wall.high[axis] ?? -Infinity, value)
+      })
+    }
+    walls.set(part, wall)
+  }
+
+  // Sum signed solid angles. On the hollow side of a shell its two skins
+  // cancel. In the material itself the magnitude is one full sphere (4π).
+  for (const part of roots) {
+    for (const sample of [part, part + count]) {
+      const point = at(sample)
+      for (const [other, wall] of walls) {
+        if (
+          other === part ||
+          point.some((v, axis) => v < (wall.low[axis] ?? Infinity) || v > (wall.high[axis] ?? -Infinity))
+        ) {
+          continue
+        }
+        let angle = 0
+        for (const i of wall.triangles) {
+          const a = subtract(at(solid[i] ?? 0), point)
+          const b = subtract(at(solid[i + 1] ?? 0), point)
+          const c = subtract(at(solid[i + 2] ?? 0), point)
+          const [x, y, z] = [size(a), size(b), size(c)]
+          angle += 2 * Math.atan2(dot(a, cross(b, c)), x * y * z + dot(a, b) * z + dot(b, c) * x + dot(c, a) * y)
+        }
+        if (Math.abs(angle) > 2 * Math.PI) return point
+      }
+    }
+  }
+  return undefined
+}
+
 /**
  * The first pair of triangles, among those that share no point, that pass through each other,
  * found cell by cell on a grid about the size of a triangle: each pair is tested once, in the
@@ -654,11 +726,6 @@ export const thicken = (mesh: Mesh, options: Options): { readonly mesh: Mesh } |
     if (hasTangents) tangents.push(...(tangent ?? [1, 0, 0, 1]))
     return positions.length / 3 - 1
   }
-  const original = (vertex: number): Vec3 => [
-    mesh.positions[vertex * 3] ?? 0,
-    mesh.positions[vertex * 3 + 1] ?? 0,
-    mesh.positions[vertex * 3 + 2] ?? 0,
-  ]
   const normalOf = (vertex: number): Vec3 => [
     mesh.normals[vertex * 3] ?? 0,
     mesh.normals[vertex * 3 + 1] ?? 0,
@@ -674,7 +741,7 @@ export const thicken = (mesh: Mesh, options: Options): { readonly mesh: Mesh } |
     copy(
       vertex,
       ids[vertex] ?? 0,
-      plus(original(vertex), times(offset, front)),
+      plus(pointAt(ids[vertex] ?? 0), times(offset, front)),
       normalOf(vertex),
       uvOf(vertex),
       hasTangents ? tangentOf(vertex, false) : undefined,
@@ -685,7 +752,7 @@ export const thicken = (mesh: Mesh, options: Options): { readonly mesh: Mesh } |
     copy(
       vertex,
       pointCount + (ids[vertex] ?? 0),
-      plus(original(vertex), times(offset, back)),
+      plus(pointAt(ids[vertex] ?? 0), times(offset, back)),
       times(normalOf(vertex), -1),
       uvOf(vertex),
       hasTangents ? tangentOf(vertex, true) : undefined,
@@ -804,13 +871,14 @@ export const thicken = (mesh: Mesh, options: Options): { readonly mesh: Mesh } |
     }
   }
   const met = span > 0 ? firstCrossing(solid, solidPoints) : undefined
-  if (met !== undefined) {
-    const [one, other] = met
-    const middle = (triangle: number) => {
-      const [a = 0, b = 0, c = 0] = [solid[triangle * 3], solid[triangle * 3 + 1], solid[triangle * 3 + 2]]
-      return times(plus(plus(solidAt(a), solidAt(b)), solidAt(c)), 1 / 3)
-    }
-    const where = times(plus(middle(one), middle(other)), 0.5)
+  const middle = (triangle: number) => {
+    const [a = 0, b = 0, c = 0] = [solid[triangle * 3], solid[triangle * 3 + 1], solid[triangle * 3 + 2]]
+    return times(plus(plus(solidAt(a), solidAt(b)), solidAt(c)), 1 / 3)
+  }
+  const overlapAt =
+    met === undefined ? containedWall(solid, pointCount, solidAt) : times(plus(middle(met[0]), middle(met[1])), 0.5)
+  if (overlapAt !== undefined) {
+    const where = overlapAt
     return {
       problem: {
         reason: "gap",
