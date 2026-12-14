@@ -19,6 +19,7 @@ use crate::targets::{LayerSize, Size, Targets};
 use crate::world::World;
 use crate::failure;
 
+pub(crate) mod area;
 mod bloom;
 mod camera;
 mod capture;

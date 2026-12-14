@@ -10,7 +10,7 @@ use std::path::Path;
 use ts_rs::{Config, TS};
 
 use crate::layout::{CASTS_SHADOW, CLEAR, DOUBLE_SIDED, FINISH_COAT, FINISH_COAT_ROUGHNESS, FINISH_METALNESS, FINISH_ROUGHNESS, Field, INSTANCE_FLOATS, INSTANCE_HEADER, Instance, MIRRORED, VERTEX_FLOATS, Vertex};
-use crate::world::{CameraPass, Capture, PassOutput, Bloom, Focus, Fog, Lamp, LampShadow, Light, Occlusion, Outline, PictureSky, Rays, ShaderCall, ComputeCall, PointPack, Shadow, Sky, World};
+use crate::world::{AreaLamp, CameraPass, Capture, PassOutput, Bloom, Focus, Fog, Lamp, LampShadow, Light, Occlusion, Outline, PictureSky, Rays, ShaderCall, ComputeCall, PointPack, Shadow, Sky, World};
 
 const FILE: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../src/internal/generated/space-native.ts");
 
@@ -95,6 +95,7 @@ fn typescript() -> String {
         Shadow::decl(&cfg),
         LampShadow::decl(&cfg),
         Lamp::decl(&cfg),
+        AreaLamp::decl(&cfg),
         ShaderCall::decl(&cfg),
         ComputeCall::decl(&cfg),
         PointPack::decl(&cfg),

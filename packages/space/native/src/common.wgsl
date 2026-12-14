@@ -40,6 +40,8 @@ struct Frame {
   horizon: vec3<f32>,
   sun_glow: f32,
   below: vec3<f32>,
+  // How many rectangle lights area_lights holds.
+  area_lights: f32,
   // What's painted where nothing covers and no sky is drawn, and 1 when something is.
   background: vec3<f32>,
   background_on: f32,

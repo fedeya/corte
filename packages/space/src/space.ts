@@ -25,6 +25,7 @@ export {
   Light,
   type Placement,
   PointLight,
+  RectAreaLight,
   Reflections,
   Shadow,
   Sky,

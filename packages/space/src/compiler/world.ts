@@ -1,4 +1,5 @@
 import * as M from "../engine/math.ts"
+import * as V from "@corte/runtime/Vector"
 import * as Groups from "../engine/groups.ts"
 import * as Effect from "effect/Effect"
 import * as Option from "effect/Option"
@@ -58,6 +59,9 @@ const decodeMesh = Schema.decodeUnknownEffect(Space.Thing)
 const decodePoint = Schema.decodeUnknownEffect(Space.PointLight)
 const decodeSpot = Schema.decodeUnknownEffect(Space.SpotLight)
 const decodeAim = Schema.decodeUnknownEffect(Aim)
+// Its own fields, checked whole once it's placed: before, its target is still an `Aim`.
+const decodeRect = Schema.decodeUnknownEffect(Schema.Struct(Space.RectAreaLight.fields))
+const decodeUp = Schema.decodeUnknownEffect(Schema.UndefinedOr(Space.PointLight.fields.position))
 const decodeWorld = Schema.decodeUnknownEffect(Space.World)
 const decodeExposures = Schema.decodeUnknownEffect(Space.Exposures)
 
@@ -213,6 +217,64 @@ const spatialParts = Effect.fnUntraced(function* (
         })
         if (coincident) {
           return yield* treeError("Aim the spot light at a point other than its position", here)
+        }
+        break
+      }
+      case "space-rect-area": {
+        if (["shadow", "resolution", "bias", "normalBias"].some((key) => key in props)) {
+          return yield* treeError(
+            "h.rectAreaLight casts no shadow: nothing blocks its light. For a shadow, light the scene with a spot or point light with shadow too",
+            here,
+          )
+        }
+        const lamp = yield* decodeRect({ ...props, kind: "rectArea" }).pipe(Effect.mapError(invalid))
+        const aim = yield* decodeAim(props["point"]).pipe(Effect.mapError(invalid))
+        const given = yield* decodeUp(props["up"]).pipe(Effect.mapError(invalid))
+        const count = placements.reduce((n, group) => n * Groups.visibleCopies(group), 1)
+        if (count === 0) break
+        if (count + lights.length > (128 * 1024 * 1024) / LAMP_BYTES) {
+          return yield* treeError("The lights exceed the GPU buffer. Reduce the number of lamp placements", here)
+        }
+        let coincident = false
+        Groups.eachLamp(placements, (matrix, paint) => {
+          const position = M.point(matrix, lamp.position)
+          const target = aim.world ?? M.point(matrix, aim.local)
+          if (position.every((x, i) => x === target[i])) {
+            coincident = true
+            return
+          }
+          // `up` is a direction in its group, as its position is a point there; its sides take the
+          // group's size along them, and it stays a rectangle.
+          const up = V.unit(M.direction(matrix, given ?? [0, 1, 0]))
+          // A group sized the same every way sizes it by that much; one stretched sizes each side
+          // by how much the group stretches along it.
+          const [sx, sy, sz] = M.axisScales(matrix).map(Math.abs)
+          const even =
+            sx !== undefined &&
+            sy !== undefined &&
+            sz !== undefined &&
+            Math.abs(sx - sy) <= 1e-12 * sx &&
+            Math.abs(sx - sz) <= 1e-12 * sx
+          const [right, top] = M.facing(V.subtract(target, position), up)
+          const undo = M.inverse(matrix)
+          const along = (side: V.Vec) => (even ? (sx ?? 1) : 1 / Math.hypot(...M.direction(undo, side)))
+          const width = lamp.width * along(right)
+          const height = lamp.height * along(top)
+          // A group flattened to nothing has no panel left to shine.
+          if (!(width > 0 && height > 0 && Number.isFinite(width) && Number.isFinite(height))) return
+          lights.push({
+            ...lamp,
+            position,
+            target,
+            up,
+            width,
+            height,
+            color: Groups.lampColor(lamp.color, paint.tint),
+            ...(paint.opacity === 1 ? {} : { intensity: (lamp.intensity ?? 1) * paint.opacity }),
+          })
+        })
+        if (coincident) {
+          return yield* treeError("Aim the rectangle light at a point other than its middle", here)
         }
         break
       }

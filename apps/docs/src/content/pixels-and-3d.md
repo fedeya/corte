@@ -1620,6 +1620,54 @@ The sun sits in the sky where the `light` comes from.
 
 A point light shines in every direction. Give it `shadow: true` to let a wall block the bulb on one side and a table block it below. A point light draws the casters six times, a spot once. Both default to shadows off. To reuse a lamp, set its color and range once, then call `lamp.style({ shadow: true })`. The original lamp keeps its settings. Use `shadow: false` to switch shadows off again. Check `lights` in `corte frame --json` for world positions and which lights cast shadows.
 
+### Rectangle lights
+
+A softbox, an LED panel, a window: light from a lit rectangle, as big as it is. `h.rectAreaLight` is one, its middle at `position`, its face toward `target`, `width` by `height` in world units. Its `intensity` says how bright it lights where it's aimed, so the size says how soft that light is: a big or near panel wraps a soft, wide gradient round a thing, a small or far one a harder, narrower one that falls off by the square of the distance, and a shiny thing shows it as a highlight its shape and size, crisp on a smooth surface and spread on a rough one.
+
+```ts
+import { Animation, Space, Video } from "corte-video"
+
+export const Bottle = Space.view({
+  name: "Bottle",
+  reads: { time: Video.Time },
+  view: (h) =>
+    h.world
+      .camera({ position: [0, 1.2, 4.5], target: [0, 0.8, 0], projection: { kind: "perspective", fov: 32 } })
+      .environment({ light: { direction: [0, 1, 0], color: "#000000", ambient: 0.02 }, tone: "neutral" })
+      .children(
+        h.cylinder.position([0, 0.8, 0]).scale([0.8, 1.6, 0.8]).material({ color: "#121316", roughness: 0.2 }),
+        // The key slides from left to right: its highlight travels across the bottle.
+        h.rectAreaLight
+          .position([-2 + 4 * Animation.progress(h.reads.time, {}), 1.7, 2.2])
+          .target({ world: [0, 0.9, 0] })
+          .style({ width: 2, height: 1.4, color: "#FFF3E6" }),
+        // A strip behind, standing up: a line down the bottle's edge.
+        h.rectAreaLight
+          .position([1.5, 1.4, -1.4])
+          .target({ world: [0, 0.9, 0] })
+          .style({ width: 0.18, height: 2, color: "#E6EEFF" }),
+      ),
+})
+```
+
+| Field | Says |
+|---|---|
+| `width`, `height` | Its size in world units: `height` runs as near to `up` as it can, `width` across it. Bigger is softer, not brighter where it's aimed |
+| `intensity` | How bright it lights where it's aimed, 1 by default: a white matte card at its `target`, facing it, looks as bright as its `color`, whatever its size and distance. What's nearer it than its target is brighter, what's farther darker |
+| `.target(...)` | What its face points at: `{ local }`, a point of its group, or `{ world }` |
+| `.up(direction)` | Turns it round its aim, a direction in its group as its position is: `[0, 1, 0]` by default. A strip over a table running across it takes `.up([1, 0, 0])`. Aimed straight along `up`, as a top light aimed down is, its height runs along z, so give a top light an `up` |
+| `scatter` | Its share of a fog that scatters, 1 by default, as a lamp's |
+
+It shines from its front only, and is brightest straight ahead. In a group it's placed, turned and sized with the group: a group twice as big makes it twice as wide and tall, and a group stretched one way stretches its sides, though it stays a rectangle.
+
+What it doesn't do, so a film doesn't wait for it:
+
+- **It casts no shadow.** Nothing in its way blocks it, and it has no `shadow` to set: a film that gives it one is told so. For a shadow on the floor, add a spot or a point light with `shadow: true` where the panel is, at a share of the light, or `occlusion` for the dark where things meet.
+- **It isn't drawn.** The camera doesn't see the panel, only what it lights and its highlight in shiny things. To show it in the picture, put a plane there, `unlit`, in its color. A group that reflects its `surroundings` then shows that plane as well as the panel's own highlight, twice as bright where they meet: keep the plane out of what such a group sees, or leave it out.
+- **It shows in a fog that scatters** in front of its face, as if all its light came from its middle, and unshadowed there too.
+
+Each pixel's light is worked out exactly over the rectangle: matte light by Lambert's formula, glossy light through linearly transformed cosines (Heitz, Dupuy, Hill and Neubelt, 2016), fitted to Space's own GGX. Against a sum over the panel's face, point by point, a matte or a glossy surface seen square on shows within one level of 255 everywhere, and at 30° too; seen at 60°, a glossy highlight is within 10 levels, 4 on average, its edges least exact. `corte frame` lists each rectangle light with its size, the ways its face points and its height runs, its color and intensity, and that it casts no shadow. A 1080p frame takes a few tenths of a millisecond more for each panel, and nothing without one.
+
 ### Shadow controls
 
 The sun, point lights and spots accept the same `Space.Shadow`. Start with `true` and give a light a preset when you need a particular edge or resolution.
@@ -1653,7 +1701,7 @@ At the first shutter sample, `corte frame --json` reports the light settings in 
 
 ### Light in the fog
 
-A lighthouse's beam in fog has a body: the light is seen in the air it crosses, not only where it lands. Give the fog a `scatter` and every lamp and the sun light the fog they cross as they light things. Headlights in rain, a projector's cone over a cinema, a torch in a cave and sunbeams between trees are all this: a lamp and the fog, with nothing drawn for the beam. The lamp can be out of the frame.
+A lighthouse's beam in fog has a body: the light is seen in the air it crosses, not only where it lands. Give the fog a `scatter` and every lamp, every rectangle light and the sun light the fog they cross as they light things. Headlights in rain, a projector's cone over a cinema, a torch in a cave and sunbeams between trees are all this: a lamp and the fog, with nothing drawn for the beam. The lamp can be out of the frame.
 
 ```ts
 import { Space, Video } from "corte-video"
@@ -1687,7 +1735,7 @@ The fog is as thick as it fades things: none before `near`, whole by `far`, thin
 | `scatter.forward` | How much more light goes on ahead than aside, from 0 to 0.9: 0.2 by default. Higher, lamps facing the camera flare and beams seen across dim |
 | a lamp's or the light's `scatter` | Its share, 1 by default. 0 keeps a fill light, or the sun whose haze the fog's color already is, out of the air |
 
-What casts shadows from a light shadows the fog behind it: give a point light or spot `shadow: true`, and the sun a `shadow`. Lights imported from glTF still shine through objects. What stands between the camera and the beam hides the part behind it, and a clear thing veils it. Each frame is worked out from that frame alone, so a seek, a frame drawn alone and a frame drawn in sequence are the same.
+What casts shadows from a light shadows the fog behind it: give a point light or spot `shadow: true`, and the sun a `shadow`. Lights imported from glTF and rectangle lights still shine through objects. What stands between the camera and the beam hides the part behind it, and a clear thing veils it. Each frame is worked out from that frame alone, so a seek, a frame drawn alone and a frame drawn in sequence are the same.
 
 `corte frame` lists the lights the fog shows under `fog`, with each one's share and whether it's shadowed in the fog, and says which light the fog through things. A frame takes about a millisecond more at 1080p with two shadowed spots in the fog, and nothing without a `scatter`.
 

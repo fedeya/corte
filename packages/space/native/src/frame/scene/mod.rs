@@ -22,7 +22,7 @@ pub(super) const SKIN: &str = include_str!("skin.wgsl");
 
 /// The scene's shaders: the solid and the clear things'.
 pub(crate) fn scene_source() -> String {
-    format!("{}const PATCHES: u32 = {}u;\n{}\n{SKIN}\n{}", wgsl_constants(), super::capture::PATCHES, common(0, FRAME_SKY), concat!(include_str!("scene.wgsl"), "\n", include_str!("../scatter/light.wgsl"), "\n", include_str!("transmission.wgsl")))
+    format!("{}const PATCHES: u32 = {}u;\n{}\n{SKIN}\n{}\n{}", wgsl_constants(), super::capture::PATCHES, common(0, FRAME_SKY), concat!(include_str!("scene.wgsl"), "\n", include_str!("../scatter/light.wgsl"), "\n", include_str!("transmission.wgsl")), super::area::SOURCE)
 }
 
 /// How a pipeline that draws things reads a vertex and an instance, from the attributes given.
@@ -299,6 +299,7 @@ pub(super) struct Scene<'a> {
     /// The palette's row where each capture's patches start, for those that light their things.
     pub(super) patches: Vec<Option<usize>>,
     lights: wgpu::Buffer,
+    area_lights: wgpu::Buffer,
     lamp_matrices: wgpu::Buffer,
     /// What casts shadows, what's solid, and what's clear, back to front.
     pub(super) casters: Instances,
@@ -358,6 +359,7 @@ impl<'a> Scene<'a> {
             palette: storage(device, "palette", bytemuck::cast_slice(&captured_palette(exposure)), 64),
             patches: patch_rows(exposure),
             lights: storage(device, "lights", bytemuck::cast_slice(&uniform::lamps(world, targets.size.lamp_size)), std::mem::size_of::<LampUniform>()),
+            area_lights: storage(device, "area lights", bytemuck::cast_slice(&super::area::lights(world)), std::mem::size_of::<crate::layout::AreaUniform>()),
             lamp_matrices: storage(device, "lamp matrices", bytemuck::cast_slice(&lamp_matrices), 64),
             casters: Instances::new(gpu, instances, |flags| flags & CASTS_SHADOW != 0, false),
             solids: Instances::new(gpu, instances, |flags| flags & CLEAR == 0, false),
@@ -401,6 +403,8 @@ impl<'a> Scene<'a> {
             wgpu::BindGroupEntry { binding: 4, resource: wgpu::BindingResource::TextureView(&shadows.lamp_maps) },
             wgpu::BindGroupEntry { binding: 5, resource: self.lamp_matrices.as_entire_binding() },
             wgpu::BindGroupEntry { binding: 6, resource: self.palette.as_entire_binding() },
+            wgpu::BindGroupEntry { binding: super::area::LIGHTS_BINDING, resource: self.area_lights.as_entire_binding() },
+            wgpu::BindGroupEntry { binding: super::area::TABLE_BINDING, resource: gpu.area_table.as_entire_binding() },
         ];
         entries.extend(sky_lighting(self.sky.bindings(FRAME_SKY, &gpu.sky_sampler)));
         let captures = shadows.captures.as_ref().map_or(&gpu.no_captures, |captures| &captures.view);
