@@ -29,7 +29,7 @@ export interface Copy {
   readonly index: Index
   /** From the indexed geometry's coordinates into the world's, and back. */
   readonly matrix: M.Affine
-  readonly inverse: M.Affine
+  readonly inverse: M.Affine | undefined
   /** How much `matrix` scales, when it scales every direction alike. */
   readonly even: number | undefined
   /** How `matrix` turns normals. */
@@ -145,7 +145,8 @@ const meshOf = (element: Element, at: string) => {
 // What a part adds where it's placed: read once, however many copies of it a batch places.
 type Place = (out: Array<Copy>, parent: M.Affine, rows: ReadonlyArray<number>) => void
 
-const copy = (
+const addCopy = (
+  out: Array<Copy>,
   index: Index,
   matrix: M.Affine,
   own: M.Affine,
@@ -154,20 +155,37 @@ const copy = (
   offset: number,
   whole: Mesh,
   normals?: Float32Array,
-): Copy => ({
-  index,
-  matrix,
-  inverse: M.inverse(matrix),
-  even: evenScale(matrix),
-  turn: M.normalsOf(matrix).normal,
-  own,
-  ownTurn: own === M.identity ? identityTurn : M.normalsOf(own).normal,
-  normals,
-  keys,
-  rows,
-  offset,
-  whole,
-})
+): void => {
+  const turn = M.normalsOf(matrix).normal
+  const inverse = M.inverse(matrix)
+  let forward = 0
+  let back = 0
+  for (let i = 0; i < 12; i++) {
+    if (i % 4 === 3) continue
+    forward = Math.max(forward, Math.abs(matrix[i] ?? 0))
+    back = Math.max(back, Math.abs(inverse[i] ?? 0))
+  }
+  // A line or point has no surface. Its cofactors vanish even when rounding a
+  // rotated group leaves a tiny nonzero determinant. Ignore translation here.
+  if (turn.every((value) => Math.abs(value) <= 8 * Number.EPSILON * forward * forward)) return
+  // A flattened group can still have faces. Test those in world coordinates
+  // when the inverse is absent or its condition number leaves no useful digits.
+  const invertible = inverse.every(Number.isFinite) && forward * back * Number.EPSILON < 0.1
+  out.push({
+    index,
+    matrix,
+    inverse: invertible ? inverse : undefined,
+    even: evenScale(matrix),
+    turn,
+    own,
+    ownTurn: own === M.identity ? identityTurn : M.normalsOf(own).normal,
+    normals,
+    keys,
+    rows,
+    offset,
+    whole,
+  })
+}
 const identityTurn = M.normalsOf(M.identity).normal
 const nothing: Place = () => {}
 
@@ -290,13 +308,13 @@ const meshPart = (node: Element, here: string, named: ReadonlyArray<string>): Pl
     return (out, parent, rows) => {
       const matrix = M.placeIn(parent, placement)
       for (const { index, own, from } of pieces) {
-        out.push(copy(index, M.compose(matrix, own), own, named, rows, from, mesh))
+        addCopy(out, index, M.compose(matrix, own), own, named, rows, from, mesh)
       }
     }
   }
   if (deformation === undefined) {
     const index = indexOf(mesh)
-    return (out, parent, rows) => out.push(copy(index, M.placeIn(parent, placement), M.identity, named, rows, 0, mesh))
+    return (out, parent, rows) => addCopy(out, index, M.placeIn(parent, placement), M.identity, named, rows, 0, mesh)
   }
   // Deformed as the renderer deforms it: by the same field or grid, from the same rest. The same
   // mesh bent by the same field with the same numbers is the same surface, indexed once.
@@ -334,7 +352,7 @@ const meshPart = (node: Element, here: string, named: ReadonlyArray<string>): Pl
   })
   const { index, normals } = bent
   return (out, parent, rows) =>
-    out.push(copy(index, M.placeIn(parent, placement), M.identity, named, rows, 0, mesh, normals))
+    addCopy(out, index, M.placeIn(parent, placement), M.identity, named, rows, 0, mesh, normals)
 }
 
 // The bendings of each mesh kept: by the field's definition and its encoded numbers, a few at a

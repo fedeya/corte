@@ -198,6 +198,70 @@ describe("Space.hit", () => {
     expect(met).toBeGreaterThan(300)
   })
 
+  it("includes a first hit exactly at far, including a zero-width interval", () => {
+    const parts = surfacesOf([Space.tags.plane.key("first"), Space.tags.plane.key("second")])
+    const ray: Space.Ray = { origin: [0.2, 0, 1], direction: [0, 0, -2], far: 1 }
+    for (const near of [0, 1, -1]) {
+      const query = { ...ray, near }
+      const first = Option.getOrThrow(Space.hit(parts, query))
+      expect(first).toEqual(Space.hits(parts, query)[0])
+      expect(first.distance).toBe(1)
+      expect(first.keys).toEqual(["first"])
+    }
+    expect(Option.isNone(Space.hit(parts, { ...ray, far: 0.99 }))).toBe(true)
+  })
+
+  it("keeps a flattened plane's world and local points, normals, UVs and copy identity", () => {
+    const h = Space.tags
+    const ray: Space.Ray = { origin: [2.25, 0.25, 2], direction: [0, 0, -1], far: 2 }
+    const plane = (depth: number) =>
+      surfacesOf(h.instances.placements([{ position: [2, 0, 0], scale: [2, 1, depth] }]).children(h.plane.key("sheet")))
+    const flat = plane(0)
+    const reference = plane(1)
+    const expected = Space.hits(reference, ray)
+    expect(expected).toHaveLength(1)
+    expect(Space.hits(flat, ray)).toEqual(expected)
+    expect(Option.getOrThrow(Space.hit(flat, ray))).toEqual(expected[0])
+    expect(Space.nearest(flat, ray.origin)).toEqual(Space.nearest(reference, ray.origin))
+    expect(Option.isNone(Space.nearest(flat, ray.origin, { within: 2 }))).toBe(true)
+    expect(Space.hits(flat, { ...ray, near: 2.1, far: 3 })).toEqual([])
+  })
+
+  it("finds the original height on a flattened terrain across the mesh index", () => {
+    const terrain = Space.tags.mesh(hills(12))
+    const flat = surfacesOf(terrain.scale([1, 0, 1]))
+    const ray: Space.Ray = { origin: [0.375, 3, -0.625], direction: [0, -1, 0] }
+    const original = Option.getOrThrow(Space.hit(surfacesOf(terrain), ray))
+    const hit = Option.getOrThrow(Space.hit(flat, ray))
+    const nearest = Option.getOrThrow(Space.nearest(flat, ray.origin))
+    for (const found of [hit, nearest]) {
+      expect(found.triangle).toBe(original.triangle)
+      expect(length(sub(found.local.point, original.point))).toBeLessThan(1e-6)
+      expect(found.distance).toBeCloseTo(3, 8)
+    }
+  })
+
+  it("keeps the two faces of a flattened box distinct and skips triangles collapsed to a line", () => {
+    const h = Space.tags
+    const flat = surfacesOf(h.box.scale([1, 1, 0]))
+    const ray: Space.Ray = { origin: [0.2, 0, 2], direction: [0, 0, -1] }
+    const hits = Space.hits(flat, ray)
+    expect(hits).toHaveLength(2)
+    expect(hits.map((hit) => hit.local.point[2]).sort((a, b) => a - b)).toEqual([-0.5, 0.5])
+    expect(hits.filter((hit) => hit.front)).toHaveLength(1)
+    expect(Option.getOrThrow(Space.hit(flat, ray))).toEqual(hits[0])
+    const edge = Option.getOrThrow(Space.nearest(flat, [2, 0, 0]))
+    expect(Math.abs(edge.local.point[2])).toBe(0.5)
+    const line = surfacesOf(
+      h.group
+        .rotation([31, 15, 22])
+        .scale([1, 0, 0])
+        .children(h.box.rotation([11, 33, 44])),
+    )
+    expect(Space.hits(line, ray)).toEqual([])
+    expect(Option.isNone(Space.nearest(line, ray.origin))).toBe(true)
+  })
+
   it("keeps to near and far, reaches behind the origin, and gives every hit nearest first", () => {
     const origin: Vec3 = [0.3, 8, 0.1]
     const down: Vec3 = [0.02, -1, 0.01]

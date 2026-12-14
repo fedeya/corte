@@ -23,7 +23,7 @@ const Vector = Camera.fields.position
 /**
  * A half line: from `origin`, toward `direction`, a direction of any length, in the coordinates the
  * parts it's asked of are given in. Only what lies between `near` and `far` along it is met, both
- * distances in those units from `origin`: 0 and no end by default. A `near` below 0 reaches behind
+ * distances inclusive, in those units from `origin`: 0 and no end by default. A `near` below 0 reaches behind
  * the origin too. `Space.ray` makes the one a camera sees along.
  *
  * @category models
@@ -152,7 +152,8 @@ const isHittable = (value: Hittable): value is Held => "tree" in value
  * only place what's indexed.
  *
  * Copies a batch hides, with no opacity, and model nodes posed invisible aren't met; lights aren't
- * either. Holes a picture's clear parts cut aren't seen: a ray meets the triangle.
+ * either. Flattening a part along one axis keeps the triangles that still have area. Holes a
+ * picture's clear parts cut aren't seen: a ray meets the triangle.
  *
  * Fails with `UnhittablePartError` for what's drawn where a query can't follow: a model file not
  * read yet, a skinned model or a posed one with morph targets, a deformed model, a shader that
@@ -184,7 +185,7 @@ export const hittable = (
   const list = "length" in parts ? parts : [parts]
   return Result.map(
     copiesOf(list.map((part) => View.toNode(Predicate.hasProperty(part, content) ? part[content] : part))),
-    (copies) => new Held(copies.filter((copy) => copy.inverse.every(Number.isFinite))),
+    (copies) => new Held(copies),
   )
 }
 
@@ -308,8 +309,18 @@ const first = (surfaces: Held, ray: Ray): Option.Option<Hit> => {
   Copies.alongRay(surfaces.tree, cast.origin, cast.direction, cast.far, (which, limit) => {
     const copy = surfaces.list[which]
     if (copy === undefined) return limit
-    const [meeting] = Geometry.cast(copy.index, copy.inverse, cast.origin, cast.direction, cast.near, limit, false)
-    if (meeting === undefined || !(meeting.distance < limit)) return limit
+    const [meeting] = Geometry.cast(
+      copy.index,
+      copy.matrix,
+      copy.inverse,
+      cast.origin,
+      cast.direction,
+      cast.near,
+      limit,
+      false,
+    )
+    if (meeting === undefined || meeting.distance > limit) return limit
+    if (best !== undefined && meeting.distance === limit) return limit
     best = { copy, meeting }
     return meeting.distance
   })
@@ -329,6 +340,7 @@ const all = (surfaces: Held, ray: Ray): ReadonlyArray<Hit> => {
     if (copy === undefined) return limit
     for (const meeting of Geometry.cast(
       copy.index,
+      copy.matrix,
       copy.inverse,
       cast.origin,
       cast.direction,
