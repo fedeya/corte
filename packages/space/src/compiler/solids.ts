@@ -25,7 +25,8 @@ import * as M from "../engine/math.ts"
 import { bakedThickness } from "../engine/surfaces.ts"
 import { model } from "../engine/resources.ts"
 import { texturesTag } from "../drawings.ts"
-import { kernel, evaluate, type Operation, type Problem, type Tree } from "../internal/solids.ts"
+import { isCall } from "../shader.ts"
+import { kernel, evaluate, type Cut, type Operation, type Problem, type Tree } from "../internal/solids.ts"
 import { movesIssue } from "../solids.ts"
 import { besideTag, solidTag } from "../vocabulary.ts"
 import * as Space from "../world.ts"
@@ -116,13 +117,21 @@ const place = (mesh: Mesh, matrix: M.Affine): Mesh => {
   return { ...kept, positions, normals, triangles, ...(placed === undefined ? {} : { surfaces: placed }) }
 }
 
+const usesVertices = (paint: unknown) =>
+  Predicate.hasProperty(paint, "shader") &&
+  isCall(paint.shader) &&
+  paint.shader.program.attributes?.some((field) => field.step === "vertex") === true
+
 // The last booleans made, by their operands, so a frame drawn again, or another frame of a still
 // part, reuses what was made. A boolean's pieces are a function of its operands alone.
-const made = new Map<string, Result.Result<ReadonlyArray<Mesh>, Problem>>()
+const made = new Map<string, Result.Result<ReadonlyArray<Cut>, Problem>>()
 const remembered = 64
 const piecesOf = (tree: Tree, leaves: ReadonlyArray<Leaf>) =>
   Effect.gen(function* () {
-    const key = JSON.stringify([tree, leaves.map(({ source, matrix }) => [source, matrix])])
+    const trace = leaves.map(
+      ({ paint }) => usesVertices(paint.material) || Object.values(paint.materials ?? {}).some(usesVertices),
+    )
+    const key = JSON.stringify([tree, leaves.map(({ source, matrix }) => [source, matrix]), trace])
     const known = made.get(key)
     if (known !== undefined) {
       made.delete(key)
@@ -134,6 +143,7 @@ const piecesOf = (tree: Tree, leaves: ReadonlyArray<Leaf>) =>
       top,
       tree,
       leaves.map(({ mesh, matrix }) => place(mesh, matrix)),
+      trace,
     )
     made.set(key, result)
     for (const old of made.keys()) {
@@ -327,7 +337,7 @@ export const solidPart = Effect.fnUntraced(function* (node: ElementNode, at: str
   const unknown = unnamed(props, leaves)
   if (unknown !== undefined) return yield* treeError(`${name}: ${unknown}`, at)
   const things: Array<Space.Thing> = []
-  for (const [index, piece] of pieces.entries()) {
+  for (const [index, { mesh: piece, vertices }] of pieces.entries()) {
     const leaf = leaves[index]
     // A piece of no triangles draws nothing and is still listed, so a cutter that misses shows.
     if (leaf === undefined) continue
@@ -340,6 +350,7 @@ export const solidPart = Effect.fnUntraced(function* (node: ElementNode, at: str
       { ...paint, ...(reaching === undefined || Record.isEmptyRecord(reaching) ? {} : { materials: reaching }) },
       model(piece),
       leaf.at,
+      vertices,
     )
     const thing = yield* decodeThing(value).pipe(
       Effect.mapError((error) => treeError(`${name}: ${error.message}`, leaf.at)),

@@ -48,7 +48,9 @@ export const solidError = (found: Problem, what: (part: number) => string) =>
 
 /** Each leaf's part of a boolean, from leaves already placed in the result's coordinates. */
 export const solidPieces = (tree: Tree, leaves: ReadonlyArray<Mesh>): Effect.Effect<ReadonlyArray<Mesh>, Problem> =>
-  Effect.flatMap(kernel, (top) => Effect.fromResult(evaluate(top, tree, leaves)))
+  Effect.flatMap(kernel, (top) =>
+    Effect.fromResult(Result.map(evaluate(top, tree, leaves), (cuts) => cuts.map(({ mesh }) => mesh))),
+  )
 
 const solid = Effect.fnUntraced(function* (operation: Operation, parts: ReadonlyArray<Part>) {
   const leaves: Array<Mesh> = []

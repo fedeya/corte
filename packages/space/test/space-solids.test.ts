@@ -513,9 +513,99 @@ describe("solid booleans in a world", () => {
       expect(nested.message).toMatch(/operand 3 of 3, h\.intersect › h\.loft: it is open/)
       const aimed = yield* failing("Aimed", h.subtract(h.box, h.box.target([0, 0, 1])))
       expect(aimed.message).toMatch(/Give it a rotation, not a target/)
+      const dye = Space.shader("Dye", {
+        params: Schema.Struct({}),
+        attributes: { red: { step: "vertex", size: 1 } },
+        surface: "surface.color.r = attributes.red;",
+      })
+      const short = yield* failing("Short", h.subtract(h.box.material(dye.with({}, { red: [1] })), h.box))
+      expect(short.message).toContain("Dye: attribute red needs 24 vertex rows on the original operand")
       const misnamed = yield* failing("Misnamed", housing(0.018, 0.24).materials({ Rim: { color: "#ff0000" } }))
       expect(misnamed.message).toMatch(/no operand has a surface named "Rim". Its surfaces are "Lip"/)
     }).pipe(Effect.provide(services)),
+  )
+
+  it.effect("remaps a mirrored operand even when the vertex count stays the same", () =>
+    Effect.gen(function* () {
+      const shader = Space.shader("OriginalPoint", {
+        params: Schema.Struct({}),
+        attributes: { point: { step: "vertex", size: 3 } },
+        surface: "surface.color = attributes.point + vec3f(0.5);",
+      })
+      const box = Space.box()
+      const scale: Vec3 = [-2, 1, 1]
+      const part = h
+        .mesh(box)
+        .scale(scale)
+        .material(shader.with({}, { point: box.positions }))
+      const { scene } = yield* captureSolids(h.union(part))
+      const screen = scene.root.children[0]
+      if (screen?._tag !== "Pixels") return yield* Effect.die("Expected a world")
+      const result = yield* Space.union([{ mesh: box, scale }])
+      const expected = Array.from(result.positions, (x, i) => (i % 3 === 0 ? x / -2 : x))
+      expect(expected).toHaveLength(box.positions.length)
+      expect(expected).not.toEqual(Array.from(box.positions))
+      expect(screen.params).toMatchObject({
+        things: [{ things: [{ material: { shader: { attributes: [{ name: "point", values: expected }] } } }] }],
+      })
+    }).pipe(Effect.provide(services)),
+  )
+
+  it.effect.skipIf(!spaceReady)(
+    "interpolates a cut's vertex attributes and keeps instance rows and later samples",
+    () =>
+      Effect.gen(function* () {
+        const gradient = Space.shader("CutGradient", {
+          params: Schema.Struct({}),
+          attributes: { coord: { step: "vertex", size: 2 }, blue: { step: "instance", size: 1 } },
+          surface: "surface.color = vec3f(attributes.coord, attributes.blue);",
+        })
+        const box = Space.box()
+        const named = { ...box, surfaces: [{ name: "Panel", triangles: box.triangles.length / 3 }] }
+        const film = yield* Film.prepare(
+          Film.make({
+            video: { ...viewport, fps: 24 },
+            defaultFont: Inter,
+            timeline: () =>
+              Film.shot(
+                Video.view({
+                  name: "Cut gradient",
+                  reads: { time: Video.Time },
+                  view: (v) => {
+                    const age = v.reads.time.age
+                    const coord = Array.from(box.positions).flatMap((x, i) => (i % 3 === 0 ? [x + 0.5, age] : []))
+                    const paint = gradient.with({}, { coord, blue: [0, 1] })
+                    // Keep the left half of the box. Its new edge is halfway between red 0 and 1.
+                    const left = h
+                      .subtract(h.mesh(named).materials({ Panel: paint }), h.box.position([0.5, 0, 0]).scale([1, 2, 2]))
+                      .material({ unlit: true })
+                    return v.space(
+                      h.world
+                        .camera({ position: [0, 0, 4], projection: { kind: "orthographic", height: 2 } })
+                        .children(
+                          h.instances
+                            .placements([{ position: [-0.25, 0, 0] }, { position: [0.75, 0, 0] }])
+                            .children(left),
+                        ),
+                    )
+                  },
+                }),
+                { length: "1 second" },
+              ),
+          }),
+        )
+        const { look } = yield* skiaOver(film.assets)
+        const draw = (index: number) => film.sceneAt(Film.FrameIndex.make(index)).pipe(Effect.flatMap(look))
+        const half = yield* draw(12)
+        expect(half.at(16, 64)[0]).toBeLessThan(30)
+        expect(half.at(47, 64)[0]).toBeGreaterThanOrEqual(185)
+        expect(half.at(47, 64)[0]).toBeLessThanOrEqual(187)
+        expect(half.at(47, 64)[1]).toBe(188)
+        expect(half.at(47, 64)[2]).toBe(0)
+        expect(half.at(111, 64)[2]).toBe(255)
+        expect((yield* draw(0)).at(47, 64)[1]).toBe(0)
+        expect((yield* draw(12)).pixels).toEqual(half.pixels)
+      }).pipe(Effect.provide(services)),
   )
 
   it.effect.skipIf(!spaceReady)("draws a moving slot like the mesh Space.subtract makes, in any order", () =>

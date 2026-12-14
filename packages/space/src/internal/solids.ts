@@ -3,6 +3,7 @@
 // triangles on every machine, a closed result for closed operands, and settles faces that lie in
 // one plane the same way every time.
 import type { Mesh, Surface, Vec3 } from "@corte/core/Space"
+import * as V from "@corte/runtime/Vector"
 import type * as Manifold from "manifold-3d"
 import * as Effect from "effect/Effect"
 import * as Result from "effect/Result"
@@ -166,6 +167,48 @@ const problem = (code: Manifold.ErrorStatus): Omit<Problem, "leaf"> =>
     ? { reason: "size", message: "the result has more triangles than Manifold can index" }
     : { reason: "mesh", message: `Manifold refused it: ${code}` }
 
+// Each output vertex on a shaded operand samples three input rows. Cache these weights
+// with the geometry so changing a shader's values never requires another boolean.
+export interface VertexMap {
+  readonly count: number
+  readonly rows: Uint32Array
+  readonly weights: Float64Array
+}
+
+export interface Cut {
+  readonly mesh: Mesh
+  readonly vertices?: VertexMap
+}
+
+const sampleAt = (map: VertexMap, index: number, mesh: Mesh, face: number, point: Vec3) => {
+  const a = mesh.triangles[face * 3] ?? 0
+  const b = mesh.triangles[face * 3 + 1] ?? 0
+  const c = mesh.triangles[face * 3 + 2] ?? 0
+  const origin = pointOf(mesh, a)
+  const ab = V.subtract(pointOf(mesh, b), origin)
+  const ac = V.subtract(pointOf(mesh, c), origin)
+  const ap = V.subtract(point, origin)
+  const n = V.cross(ab, ac)
+  const area = V.dot(n, n)
+  // Signed areas on the source triangle also work when a subtraction reverses its winding.
+  const v = V.dot(V.cross(ap, ac), n) / area
+  const w = V.dot(V.cross(ab, ap), n) / area
+  map.rows.set([a, b, c], index * 3)
+  map.weights.set([1 - v - w, v, w], index * 3)
+}
+
+export const interpolate = (map: VertexMap, values: ReadonlyArray<number>, size: number) => {
+  const result = new Array<number>((map.rows.length / 3) * size)
+  for (let i = 0; i < map.rows.length; i += 3) {
+    for (let k = 0; k < size; k++) {
+      let value = 0
+      for (let j = i; j < i + 3; j++) value += (map.weights[j] ?? 0) * (values[(map.rows[j] ?? 0) * size + k] ?? 0)
+      result[(i / 3) * size + k] = Math.fround(value)
+    }
+  }
+  return result
+}
+
 /**
  * Each leaf's part of the boolean, in leaf order: the triangles of the result that came from its
  * surface, with its own vertex attributes interpolated along the cuts, its normals turned where a
@@ -179,7 +222,8 @@ export const evaluate = (
   top: Manifold.ManifoldToplevel,
   tree: Tree,
   leaves: ReadonlyArray<Mesh>,
-): Result.Result<ReadonlyArray<Mesh>, Problem> => {
+  trace: ReadonlyArray<boolean> = [],
+): Result.Result<ReadonlyArray<Cut>, Problem> => {
   const colored = leaves.some((mesh) => mesh.colors !== undefined)
   const faded = leaves.some((mesh) => mesh.alphas !== undefined)
   // Position, normal, texture coordinates, then colors and alpha when any leaf has them, and last
@@ -230,6 +274,9 @@ export const evaluate = (
         numProp,
         vertProperties: properties.subarray(0, copies.size * numProp),
         triVerts,
+        // Preserve triangle boundaries even on a flat face. Neighboring triangles can
+        // carry different gradients in a film's vertex attributes.
+        ...(trace[leaf] ? { faceID: Uint32Array.from({ length: corners / 3 }, (_, i) => i) } : {}),
         runIndex: Uint32Array.of(0, corners),
         runOriginalID: Uint32Array.of(first + leaf),
         // Its normals are normals: turned with it, and flipped where a subtraction turns it inside out.
@@ -260,7 +307,9 @@ export const evaluate = (
     const result = run(tree)
     const status = result.status()
     if (status !== "NoError") return Result.fail(problem(status))
-    return Result.succeed(pieces(result.getMesh(), leaves, first, { numProp, colorAt, alphaAt, surfaceAt }))
+    // Sample before rounding new intersections to the renderer's Float32 positions.
+    const output = trace.some(Boolean) ? result.getMesh64() : result.getMesh()
+    return Result.succeed(pieces(output, leaves, first, { numProp, colorAt, alphaAt, surfaceAt }, trace))
   } catch (error) {
     if (isManifoldError(error)) return Result.fail(problem(error.code))
     throw error
@@ -270,11 +319,12 @@ export const evaluate = (
 }
 
 const pieces = (
-  out: Manifold.Mesh,
+  out: Manifold.Mesh | Manifold.Mesh64,
   leaves: ReadonlyArray<Mesh>,
   first: number,
   layout: { readonly numProp: number; readonly colorAt: number; readonly alphaAt: number; readonly surfaceAt: number },
-): ReadonlyArray<Mesh> => {
+  trace: ReadonlyArray<boolean>,
+): ReadonlyArray<Cut> => {
   const { numProp, colorAt, alphaAt, surfaceAt } = layout
   const runs = leaves.map((): Array<number> => [])
   for (let run = 0; run < out.runOriginalID.length; run++) {
@@ -295,16 +345,27 @@ const pieces = (
     const counts = new Array<number>(listed.length + 1).fill(0)
     for (const { surface } of triangles) counts[surface] = (counts[surface] ?? 0) + 1
     const remap = new Map<number, number>()
+    const faces: Array<number> = []
     const corners: Array<number> = []
     for (const { triangle } of triangles) {
       for (let k = 0; k < 3; k++) {
         const vertex = out.triVerts[triangle * 3 + k] ?? 0
         let mapped = remap.get(vertex)
-        if (mapped === undefined) remap.set(vertex, (mapped = remap.size))
+        if (mapped === undefined) {
+          remap.set(vertex, (mapped = remap.size))
+          if (trace[index]) faces.push(out.faceID[triangle] ?? 0)
+        }
         corners.push(mapped)
       }
     }
     const vertices = remap.size
+    const source = trace[index]
+      ? {
+          count: leaf.positions.length / 3,
+          rows: new Uint32Array(vertices * 3),
+          weights: new Float64Array(vertices * 3),
+        }
+      : undefined
     const positions = new Float32Array(vertices * 3)
     const normals = new Float32Array(vertices * 3)
     const uvs = leaf.uvs === undefined ? undefined : new Float32Array(vertices * 2)
@@ -312,6 +373,13 @@ const pieces = (
     const alphas = leaf.alphas === undefined ? undefined : new Float32Array(vertices)
     for (const [vertex, mapped] of remap) {
       const at = vertex * numProp
+      if (source) {
+        sampleAt(source, mapped, leaf, faces[mapped] ?? 0, [
+          out.vertProperties[at] ?? 0,
+          out.vertProperties[at + 1] ?? 0,
+          out.vertProperties[at + 2] ?? 0,
+        ])
+      }
       for (let k = 0; k < 3; k++) {
         positions[mapped * 3 + k] = out.vertProperties[at + k] ?? 0
         normals[mapped * 3 + k] = out.vertProperties[at + 3 + k] ?? 0
@@ -327,7 +395,7 @@ const pieces = (
       listed.length === 0 ? undefined : listed.map((surface, k) => ({ ...surface, triangles: counts[k] ?? 0 }))
     const rest = counts[listed.length] ?? 0
     if (surfaces !== undefined && rest > 0) surfaces.push({ triangles: rest })
-    return {
+    const mesh = {
       positions,
       normals,
       triangles: Uint32Array.from(corners),
@@ -337,5 +405,6 @@ const pieces = (
       ...(leaf.doubleSided === undefined ? {} : { doubleSided: leaf.doubleSided }),
       ...(surfaces === undefined ? {} : { surfaces }),
     }
+    return source ? { mesh, vertices: source } : { mesh }
   })
 }

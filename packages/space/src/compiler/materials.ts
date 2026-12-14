@@ -8,10 +8,11 @@ import { PackedCloud, PointCloud, Resource } from "../engine/resources.ts"
 import { type Computed, isComputed, type Run, RunOf } from "../computed.ts"
 import type { ComputedColumn, ComputeRun } from "@corte/core/internal/space-engine"
 import { treeError, type ElementNode, fieldsOf, type SceneTreeError } from "@corte/core/internal/view"
+import { interpolate, type VertexMap } from "../internal/solids.ts"
 import { isCall, mapRole } from "../shader.ts"
 import type { WorldResources } from "./resources.ts"
 
-const painted = Effect.fnUntraced(function* (refs: WorldResources, value: unknown, here: string) {
+const painted = Effect.fnUntraced(function* (refs: WorldResources, value: unknown, here: string, vertices?: VertexMap) {
   const paint = Record.filter(fieldsOf(value), Predicate.isNotUndefined)
   if (!("texture" in paint || "normalMap" in paint || "shader" in paint)) return paint
   const material = {
@@ -20,7 +21,7 @@ const painted = Effect.fnUntraced(function* (refs: WorldResources, value: unknow
     ...("normalMap" in paint ? { normalMap: yield* refs.mapName(paint.normalMap, "normalMap", here) } : {}),
   }
   if (!("shader" in paint) || paint.shader === null) return material
-  return { ...material, shader: yield* captureShader(refs, paint.shader, "material", here) }
+  return { ...material, shader: yield* captureShader(refs, paint.shader, "material", here, vertices) }
 })
 
 export const captureShader = Effect.fnUntraced(function* (
@@ -28,6 +29,7 @@ export const captureShader = Effect.fnUntraced(function* (
   call: unknown,
   target: "material" | "post",
   here: string,
+  vertices?: VertexMap,
 ) {
   if (!isCall(call) || call.target !== target) {
     return yield* treeError("Apply a " + target + " shader with its .with(params) method.", here)
@@ -63,6 +65,15 @@ export const captureShader = Effect.fnUntraced(function* (
       ? {
           attributes: yield* Effect.forEach(program.attributes, (field): Effect.Effect<object, SceneTreeError> => {
             const column = call.attributes[field.name]
+            if (vertices && field.step === "vertex" && column !== undefined && !isComputed(column)) {
+              if (column.length !== vertices.count * field.size) {
+                return treeError(
+                  `${program.name}: attribute ${field.name} needs ${vertices.count} vertex rows on the original operand, got ${column.length / field.size}`,
+                  here,
+                )
+              }
+              return Effect.succeed({ ...field, values: interpolate(vertices, column, field.size) })
+            }
             return isComputed(column)
               ? Effect.map(captureComputed(refs, column, here), (computed) => ({ ...field, computed }))
               : Effect.succeed({ ...field, values: column })
@@ -146,14 +157,15 @@ export const meshWithMaterials = Effect.fnUntraced(function* (
   props: ElementNode["props"],
   geometry: unknown,
   here: string,
+  vertices?: VertexMap,
 ) {
-  const paint = yield* painted(refs, props["material"], here)
+  const paint = yield* painted(refs, props["material"], here, vertices)
   if (props["field"] !== undefined) yield* refs.ref(props["field"], "field", here)
   const values = props["materials"]
   const named: Array<readonly [string, object]> = []
   if (Predicate.isObject(values)) {
     for (const [key, v] of Object.entries(values)) {
-      named.push([key, yield* painted(refs, v, here)])
+      named.push([key, yield* painted(refs, v, here, vertices)])
     }
   }
   return {
