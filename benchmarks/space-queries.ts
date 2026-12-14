@@ -16,7 +16,7 @@ const time = <A>(f: () => A): readonly [A, number] => {
 }
 const median = (runs: ReadonlyArray<number>) => [...runs].sort((a, b) => a - b)[Math.floor(runs.length / 2)] ?? 0
 const random = (seed: number) => () => {
-  seed = (seed * 1664525 + 1013904223) >>> 0
+  seed = (seed * 1_664_525 + 1_013_904_223) >>> 0
   return seed / 2 ** 32
 }
 
@@ -61,7 +61,7 @@ const run = (shown: boolean) => {
       direction: [next() - 0.5, -1, next() - 0.5] as const,
     }))
     const [, cast] = time(() => rays.forEach((ray) => Space.hit(held, ray)))
-    const points = rays.map((ray) => ray.origin.map((v, i) => (i === 1 ? v / 4 : v)) as unknown as Space.Vec3)
+    const points = rays.map(({ origin: [x, y, z] }): Space.Vec3 => [x, y / 4, z])
     const [, near] = time(() => points.forEach((point) => Space.nearest(held, point)))
     report.push({
       triangles: (n * n * 2).toLocaleString("en"),
@@ -78,7 +78,7 @@ const run = (shown: boolean) => {
 
   // A batch of many copies: placing them, then rays through them.
   const batch: Array<Record<string, string | number>> = []
-  for (const copies of [1_000, 10_000]) {
+  for (const copies of [1000, 10_000]) {
     const side = Math.ceil(Math.sqrt(copies))
     const rows = Array.from({ length: copies }, (_, i) => ({
       position: [(i % side) * 1.5, 0, Math.floor(i / side) * 1.5] as const,
@@ -139,7 +139,7 @@ const answers = () => {
   const held = surfaces(Space.tags.group.rotation([10, 20, 0]).children(Space.tags.mesh(hills(120))))
   const next = random(9)
   return JSON.stringify(
-    Array.from({ length: 2_000 }, () =>
+    Array.from({ length: 2000 }, () =>
       Option.map(Space.hit(held, { origin: [next() * 20 - 10, 8, next() * 20 - 10], direction: [0, -1, 0] }), (hit) => [
         hit.distance,
         hit.triangle,
@@ -149,4 +149,6 @@ const answers = () => {
   )
 }
 const digest = (text: string) => createHash("sha256").update(text).digest("hex").slice(0, 16)
-console.log("Same answers twice:", digest(answers()) === digest(answers()), digest(answers()))
+const once = digest(answers())
+const twice = digest(answers())
+console.log("Same answers twice:", once === twice, once)

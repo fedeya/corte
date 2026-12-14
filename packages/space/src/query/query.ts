@@ -4,7 +4,7 @@ import { content } from "@corte/core/internal/world"
 import * as V from "@corte/runtime/Vector"
 import * as Function from "effect/Function"
 import * as Option from "effect/Option"
-import { type Pipeable, pipeArguments } from "effect/Pipeable"
+import * as Pipeable from "effect/Pipeable"
 import * as Predicate from "effect/Predicate"
 import * as Result from "effect/Result"
 import * as Schema from "effect/Schema"
@@ -13,7 +13,8 @@ import * as M from "../engine/math.ts"
 import type { Entry, Use } from "../vocabulary.ts"
 import * as Copies from "./copies.ts"
 import * as Geometry from "./geometry.ts"
-import { type Copy, copiesOf, namesAt, UnhittablePartError } from "./parts.ts"
+import { UnhittablePartError } from "./errors.ts"
+import { type Copy, copiesOf, namesAt } from "./parts.ts"
 
 export { UnhittablePartError }
 
@@ -30,7 +31,10 @@ const Vector = Camera.fields.position
 export const Ray = Schema.Struct({
   origin: Vector,
   direction: Vector,
+  // A ray reaches as far behind its origin and ahead of it as it likes: no end is Infinity.
+  // @effect-diagnostics-next-line schemaNumber:off
   near: Schema.optionalKey(Schema.Number),
+  // @effect-diagnostics-next-line schemaNumber:off
   far: Schema.optionalKey(Schema.Number),
 })
 
@@ -65,7 +69,7 @@ export type Ray = typeof Ray.Type
  * @category models
  */
 export const Hit = Schema.Struct({
-  distance: Schema.Number,
+  distance: Schema.Finite,
   point: Vector,
   normal: Vector,
   faceNormal: Vector,
@@ -76,7 +80,7 @@ export const Hit = Schema.Struct({
   surface: Schema.optionalKey(Schema.String),
   node: Schema.optionalKey(Schema.String),
   triangle: Schema.Int,
-  uv: Schema.optionalKey(Schema.Tuple([Schema.Number, Schema.Number])),
+  uv: Schema.optionalKey(Schema.Tuple([Schema.Finite, Schema.Finite])),
 })
 
 /**
@@ -94,15 +98,16 @@ const TypeId = "~corte/Space/Hittable"
  *
  * @category models
  */
-export interface Hittable extends Pipeable {
+export interface Hittable extends Pipeable.Pipeable {
   readonly [TypeId]: typeof TypeId
 }
 
-class Held implements Hittable {
+class Held extends Pipeable.Class implements Hittable {
   readonly [TypeId] = TypeId
   readonly list: ReadonlyArray<Copy>
   readonly tree: Copies.Tree
   constructor(list: ReadonlyArray<Copy>) {
+    super()
     this.list = list
     const boxes = new Float64Array(list.length * 6)
     list.forEach((copy, i) => {
@@ -127,15 +132,13 @@ class Held implements Hittable {
   toJSON() {
     return { _id: "Hittable", copies: this.list.length }
   }
-  toString() {
+  override toString() {
     return `Hittable(${this.list.length} copies)`
-  }
-  pipe() {
-    return pipeArguments(this, arguments)
   }
 }
 
-const isHittable = (value: unknown): value is Held => Predicate.hasProperty(value, TypeId)
+// Every hittable is made by `Space.hittable`, as a `Held`.
+const isHittable = (value: Hittable): value is Held => "tree" in value
 
 /**
  * Spatial parts, the parts a view draws, ready for rays and nearest points, placed as the renderer
@@ -180,7 +183,7 @@ export const hittable = (
 ): Result.Result<Hittable, UnhittablePartError> => {
   const list = "length" in parts ? parts : [parts]
   return Result.map(
-    copiesOf(list.map((part) => View.toNode(part[content]))),
+    copiesOf(list.map((part) => View.toNode(Predicate.hasProperty(part, content) ? part[content] : part))),
     (copies) => new Held(copies.filter((copy) => copy.inverse.every(Number.isFinite))),
   )
 }
@@ -262,6 +265,8 @@ interface Cast {
 // A ray made ready: one long, and started where its `near` is when that's behind its origin, at
 // most as far back as the surfaces reach.
 const ready = (surfaces: Held, ray: Ray): Cast | undefined => {
+  // What the types refuse, a ray without its points, meets nothing here either.
+  if (!Array.isArray(ray.origin) || !Array.isArray(ray.direction)) return undefined
   const direction = unit(ray.direction)
   if (!ray.origin.every(Number.isFinite) || (direction[0] === 0 && direction[1] === 0 && direction[2] === 0)) {
     return undefined
@@ -403,7 +408,7 @@ export const nearest: {
   (point: Vec3, options?: { readonly within?: number }): (hittable: Hittable) => Option.Option<Hit>
   (hittable: Hittable, point: Vec3, options?: { readonly within?: number }): Option.Option<Hit>
 } = Function.dual(
-  (args) => isHittable(args[0]),
+  (args) => Predicate.hasProperty(args[0], TypeId),
   (hittable: Hittable, point: Vec3, options?: { readonly within?: number }): Option.Option<Hit> => {
     if (!isHittable(hittable) || !point.every(Number.isFinite)) return Option.none()
     const within = options?.within ?? Infinity

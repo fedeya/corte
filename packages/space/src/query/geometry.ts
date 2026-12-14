@@ -38,34 +38,14 @@ const make = (mesh: Geometry): Index => {
   return { mesh, bvh, low, high }
 }
 
-// A mesh is a value: the same object holds the same triangles, so it's indexed once. A shape
-// built anew each frame from the same numbers is the same shape, and is known by them.
+// A mesh is a value: the same object holds the same triangles, so it's indexed once.
 const byMesh = new WeakMap<Geometry, Index>()
-const byShape = new Map<string, Index>()
-const shapesKept = 256
 
 export const indexOf = (mesh: Geometry): Index => {
   let index = byMesh.get(mesh)
   if (index === undefined) {
     index = make(mesh)
     byMesh.set(mesh, index)
-  }
-  return index
-}
-
-export const indexOfShape = (key: string, build: () => Mesh): Index => {
-  const known = byShape.get(key)
-  if (known !== undefined) {
-    // The most recently used last, so the one used longest ago goes first.
-    byShape.delete(key)
-    byShape.set(key, known)
-    return known
-  }
-  const index = make(build())
-  byShape.set(key, index)
-  if (byShape.size > shapesKept) {
-    const oldest = byShape.keys().next()
-    if (oldest.done !== true) byShape.delete(oldest.value)
   }
   return index
 }
@@ -137,10 +117,12 @@ export const evenScale = (m: M.Affine): number | undefined => {
     const b = columns[j] ?? [0, 0, 0]
     return a[0] * b[0] + a[1] * b[1] + a[2] * b[2]
   }
-  if (!(square > 0) || Math.abs((y ?? 0) - square) > tolerance || Math.abs((z ?? 0) - square) > tolerance)
+  if (!(square > 0) || Math.abs((y ?? 0) - square) > tolerance || Math.abs((z ?? 0) - square) > tolerance) {
     return undefined
-  if (Math.abs(dot(0, 1)) > tolerance || Math.abs(dot(1, 2)) > tolerance || Math.abs(dot(0, 2)) > tolerance)
+  }
+  if (Math.abs(dot(0, 1)) > tolerance || Math.abs(dot(1, 2)) > tolerance || Math.abs(dot(0, 2)) > tolerance) {
     return undefined
+  }
   return Math.sqrt(square)
 }
 
@@ -163,9 +145,13 @@ export const nearest = (
     const [lx, ly, lz] = M.point(inverse, at)
     local.set(lx, ly, lz)
     const found = index.bvh.closestPointToPoint(local, nearestLocal, 0, within / even)
-    if (found === null) return undefined
+    if (found === null) {
+      return undefined
+    }
     const distance = found.distance * even
-    if (!(distance < within)) return undefined
+    if (!(distance < within)) {
+      return undefined
+    }
     return { triangle: found.faceIndex ?? 0, point: [found.point.x, found.point.y, found.point.z], distance }
   }
   const e = (i: number) => matrix[i] ?? 0

@@ -1,5 +1,5 @@
-import { describe, expect, it } from "@effect/vitest"
-import { Deform, Space } from "corte-video"
+import { describe, expect, expectTypeOf, it } from "@effect/vitest"
+import { Deform, Space, Video } from "corte-video"
 import { Effect, Option, Result, Schema } from "effect"
 import { hinged, imported } from "../../../tests/fixtures/gltf.ts"
 import { services } from "../../../tests/support.ts"
@@ -24,7 +24,7 @@ const unit = (a: Vec3): Vec3 => {
 
 // A seeded random, so every run asks the same questions.
 const random = (seed: number) => () => {
-  seed = (seed * 1664525 + 1013904223) >>> 0
+  seed = (seed * 1_664_525 + 1_013_904_223) >>> 0
   return seed / 2 ** 32
 }
 
@@ -382,4 +382,39 @@ describe("Space.hit against the render", () => {
         }
       }).pipe(Effect.provide(services)),
   )
+})
+
+describe("Space queries' types", () => {
+  it("take what a view draws, answer in options, and refuse what isn't a part", () => {
+    const made = Space.hittable(Space.tags.box)
+    expectTypeOf(made).toEqualTypeOf<Result.Result<Space.Hittable, Space.UnhittablePartError>>()
+    const parts = Result.getOrThrow(made)
+    const ray: Space.Ray = { origin: [0, 5, 0], direction: [0, -1, 0] }
+    expectTypeOf(Space.hit(parts, ray)).toEqualTypeOf<Option.Option<Space.Hit>>()
+    expectTypeOf(parts.pipe(Space.hits(ray))).toEqualTypeOf<ReadonlyArray<Space.Hit>>()
+    expectTypeOf(Space.nearest([0, 0, 0], { within: 2 })(parts)).toEqualTypeOf<Option.Option<Space.Hit>>()
+    // A world, parts painted with a drawing, and a list of parts are all parts.
+    Space.hittable(Space.tags.world.camera({ position: [0, 0, 5], projection: { kind: "perspective", fov: 40 } }))
+    Space.hittable([
+      Space.tags.box,
+      Space.tags.plane.material({ texture: Video.texture({ width: 64, height: 64 }, Video.tags.label.children("ON")) }),
+    ])
+    // @ts-expect-error A 2D drawing isn't a spatial part.
+    Space.hittable(Video.tags.rect)
+    // @ts-expect-error The parts are made hittable first: unwrap the Result.
+    Space.hit(made, ray)
+    // @ts-expect-error A ray goes from an origin.
+    Space.hit(parts, { direction: [0, -1, 0] })
+  })
+
+  it("decodes a hit and a ray as the Schemas say", () => {
+    const parts = surfacesOf(Space.tags.box.key("crate"))
+    const met = Option.getOrThrow(Space.hit(parts, { origin: [0.1, 5, 0.2], direction: [0, -1, 0] }))
+    expect(Schema.decodeSync(Space.Hit)(met)).toEqual(met)
+    expect(Schema.decodeSync(Space.Ray)({ origin: [0, 0, 0], direction: [0, 0, -1], near: -Infinity })).toEqual({
+      origin: [0, 0, 0],
+      direction: [0, 0, -1],
+      near: -Infinity,
+    })
+  })
 })

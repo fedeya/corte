@@ -2,13 +2,15 @@
 // as it places it. The tree is read as the world's compiler reads it, by the same placement rule,
 // shapes built by the same builder, poses and deformations solved by the same functions, so a
 // query never keeps a second description of the scene.
-import { type Mesh, Shape, type Vec3 } from "@corte/core/Space"
+import type { ModelFile } from "@corte/core/Assets"
+import * as Deform from "@corte/core/Deform"
+import { type Mesh, Pose, Shape, type Vec3 } from "@corte/core/Space"
 import { definition, isResource, placed, type Registered } from "@corte/core/internal/space-engine"
 import { build } from "@corte/geometry/internal/build"
 import * as Predicate from "effect/Predicate"
 import * as Result from "effect/Result"
 import * as Schema from "effect/Schema"
-import * as View from "effect/ui/View"
+import type * as View from "effect/ui/View"
 import { texturesTag } from "../drawings.ts"
 import { deform, restOf } from "../engine/deform.ts"
 import { shapeKey } from "../engine/facing.ts"
@@ -19,22 +21,8 @@ import { runsOf } from "../engine/surfaces.ts"
 import { isCall } from "../shader.ts"
 import { besideTag } from "../vocabulary.ts"
 import { Instance } from "../world.ts"
-import { evenScale, type Geometry, type Index, indexOf, indexOfShape, indexOnce } from "./geometry.ts"
-
-/**
- * A part a ray can't be tested against as it's drawn, and why. `at` says where in the parts it
- * is, by each element's place and key, as `parts[0].children[2] "lid"`.
- *
- * @category errors
- */
-export class UnhittablePartError extends Schema.TaggedError<UnhittablePartError>("corte/Space/UnhittablePartError")(
-  "UnhittablePartError",
-  { at: Schema.String, issue: Schema.String },
-) {
-  override get message(): string {
-    return `${this.at}: ${this.issue}`
-  }
-}
+import { UnhittablePartError } from "./errors.ts"
+import { evenScale, type Geometry, type Index, indexOf, indexOnce } from "./geometry.ts"
 
 /** One placed copy of a mesh, or of a part of a model, as the renderer draws it. */
 export interface Copy {
@@ -64,18 +52,16 @@ type Element = View.Element<unknown, unknown>
 const decodePlacement = Schema.decodeUnknownResult(Schema.Struct(placed))
 const decodeRows = Schema.decodeUnknownResult(Schema.Array(Instance))
 const decodeShape = Schema.decodeUnknownResult(Shape)
+const decodePose = Schema.decodeUnknownResult(Pose)
+// What `.deform` keeps: a grid, or a field's name and its encoded numbers, as the world decodes it.
+const decodeBending = Schema.decodeUnknownResult(
+  Schema.Union([Schema.toType(Deform.Grid), Schema.Struct({ name: Schema.NonEmptyString, params: Schema.Json })]),
+)
 
-class Refused {
-  readonly at: string
-  readonly issue: string
-  constructor(at: string, issue: string) {
-    this.at = at
-    this.issue = issue
-  }
-}
 const refuse = (at: string, issue: string): never => {
-  throw new Refused(at, issue)
+  throw new UnhittablePartError({ at, issue })
 }
+const isRefusal = Schema.is(UnhittablePartError)
 
 const describe = (at: string, node: Node) =>
   node._tag === "Element" && node.elementKey !== undefined ? `${at} "${node.elementKey}"` : at
@@ -98,17 +84,40 @@ const placementOf = (element: Element, at: string) => {
   return Result.isFailure(decoded) ? refuse(at, decoded.failure.message) : decoded.success
 }
 
-const meshOf = (element: Element, at: string): { readonly geometry: Mesh; readonly key?: string } => {
+const isMesh = (value: Mesh | ModelFile): value is Mesh => "positions" in value
+
+// A shape built anew each frame from the same numbers is the same shape: it's built, and its
+// triangles indexed, once while it's among the shapes used last.
+const shapes = new Map<string, Mesh>()
+const shapesKept = 256
+const shapeMesh = (key: string, make: () => Mesh): Mesh => {
+  const known = shapes.get(key)
+  if (known !== undefined) {
+    // The most recently used last, so the one used longest ago goes first.
+    shapes.delete(key)
+    shapes.set(key, known)
+    return known
+  }
+  const made = make()
+  shapes.set(key, made)
+  if (shapes.size > shapesKept) {
+    const oldest = shapes.keys().next()
+    if (oldest.done !== true) shapes.delete(oldest.value)
+  }
+  return made
+}
+
+const meshOf = (element: Element, at: string) => {
   const source = element.props["mesh"]
   if (isResource(source)) {
-    const value = source.data.value
-    if (source.data.kind !== "mesh" || !Predicate.hasProperty(value, "positions")) {
+    const { data } = source
+    if (data.kind !== "mesh" || !isMesh(data.value)) {
       return refuse(
         at,
         "Its model is a file the renderer reads. Read it once with Space.read, in a layer or the timeline, and draw that mesh, so the query has its triangles",
       )
     }
-    return { geometry: value as Mesh }
+    return { geometry: data.value }
   }
   const decoded = decodeShape(source)
   if (Result.isFailure(decoded)) return refuse(at, decoded.failure.message)
@@ -128,8 +137,7 @@ const meshOf = (element: Element, at: string): { readonly geometry: Mesh; readon
     case "text":
       return refuse(at, "Solid text is shaped by the renderer. Leave it out of the parts you query")
     default: {
-      const key = shapeKey(shape)
-      return { geometry: indexOfShape(key, () => build(shape)).mesh as Mesh, key }
+      return { geometry: shapeMesh(shapeKey(shape), () => build(shape)) }
     }
   }
 }
@@ -170,6 +178,9 @@ const each =
   }
 
 const compile = (node: Node, at: string, keys: ReadonlyArray<string>): Place => {
+  if (!Predicate.hasProperty(node, "_tag")) {
+    return refuse(at, "It isn't a spatial part: give the parts Space.tags or a Space.view's h builds")
+  }
   if (node._tag === "Text") return nothing
   if (node._tag !== "Element") {
     return refuse(
@@ -244,7 +255,7 @@ const meshPart = (node: Element, here: string, named: ReadonlyArray<string>): Pl
     if (issue !== undefined) return refuse(here, issue)
   }
   const placement = placementOf(node, here)
-  const { geometry: mesh, key } = meshOf(node, here)
+  const { geometry: mesh } = meshOf(node, here)
   const deformation = node.props["deformation"]
   const posed = node.props["animation"] !== undefined || node.props["nodes"] !== undefined
   const scene = mesh.scene
@@ -264,14 +275,12 @@ const meshPart = (node: Element, here: string, named: ReadonlyArray<string>): Pl
     if (scene.parts.some((part) => part.morph !== undefined)) {
       return refuse(here, "A posed model with morph targets is blended on the GPU, where a query can't follow it")
     }
-    const solved = pose(
-      mesh,
-      {
-        ...(node.props["animation"] === undefined ? {} : { animation: node.props["animation"] as never }),
-        ...(node.props["nodes"] === undefined ? {} : { nodes: node.props["nodes"] as never }),
-      },
-      here,
-    )
+    const controls = decodePose({
+      ...(node.props["animation"] === undefined ? {} : { animation: node.props["animation"] }),
+      ...(node.props["nodes"] === undefined ? {} : { nodes: node.props["nodes"] }),
+    })
+    if (Result.isFailure(controls)) return refuse(here, controls.failure.message)
+    const solved = pose(mesh, controls.success, here)
     if (Result.isFailure(solved)) return refuse(here, solved.failure.issue)
     const pieces = scene.parts.flatMap((part) => {
       const transform = solved.success.nodes[part.node]
@@ -280,22 +289,26 @@ const meshPart = (node: Element, here: string, named: ReadonlyArray<string>): Pl
     })
     return (out, parent, rows) => {
       const matrix = M.placeIn(parent, placement)
-      for (const { index, own, from } of pieces)
+      for (const { index, own, from } of pieces) {
         out.push(copy(index, M.compose(matrix, own), own, named, rows, from, mesh))
+      }
     }
   }
   if (deformation === undefined) {
-    const index = key === undefined ? indexOf(mesh) : indexOfShape(key, () => mesh)
+    const index = indexOf(mesh)
     return (out, parent, rows) => out.push(copy(index, M.placeIn(parent, placement), M.identity, named, rows, 0, mesh))
   }
   // Deformed as the renderer deforms it: by the same field or grid, from the same rest. The same
   // mesh bent by the same field with the same numbers is the same surface, indexed once.
+  const decodedBending = decodeBending(deformation)
+  if (Result.isFailure(decodedBending)) return refuse(here, decodedBending.failure.message)
+  const bending = decodedBending.success
   const field = node.props["field"]
   const owner = isResource(field) && field.data.kind === "field" ? field.data.value : undefined
   const fields: Array<Registered> = owner === undefined ? [] : [{ name: owner.name, [definition]: owner }]
   const bent = deformed(mesh, owner, JSON.stringify(deformation), () => {
     const palette: Array<number> = []
-    const moved = deform(mesh, restOf(mesh), fields, deformation as never, palette, -1, (issue) => refuse(here, issue))
+    const moved = deform(mesh, restOf(mesh), fields, bending, palette, -1, (issue) => refuse(here, issue))
     const normals = new Float32Array(mesh.normals.length)
     for (let vertex = 0; vertex < normals.length / 3; vertex++) {
       // The frame each point is carried by turns its normal by its cofactors.
@@ -358,7 +371,7 @@ export const copiesOf = (roots: ReadonlyArray<Node>): Result.Result<ReadonlyArra
     roots.forEach((root, i) => compile(root, `parts[${i}]`, [])(out, M.identity, []))
     return Result.succeed(out)
   } catch (error) {
-    if (error instanceof Refused) return Result.fail(new UnhittablePartError({ at: error.at, issue: error.issue }))
+    if (isRefusal(error)) return Result.fail(error)
     throw error
   }
 }
