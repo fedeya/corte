@@ -61,4 +61,6 @@ export interface Definition {
   readonly surface?: string
   readonly composite?: { readonly alpha: "preserve" | "blend"; readonly wgsl: string }
   readonly cutout?: string
+  // A film's own declarations, dependencies first, each once.
+  readonly declarations?: ReadonlyArray<{ readonly name: string; readonly wgsl: string }>
 }

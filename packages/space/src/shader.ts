@@ -34,6 +34,7 @@ type Layout<A extends Attributes> = Fixed<A> & {
 type Options<S extends Params, I extends Roles> = {
   readonly params: S & { readonly Type: { readonly [K in keyof S["fields"]]-?: Uniform } }
   readonly inputs?: I & Fixed<I>
+  readonly uses?: ReadonlyArray<Wgsl>
 }
 type Target = "material" | "post"
 type Vertex<P, A> = { readonly wgsl: string; readonly maxDisplacement: (params: P, attributes: Sample<A>) => number }
@@ -76,6 +77,153 @@ export class Call<B extends Readonly<Record<string, unknown>>, T extends Target 
   }
 }
 export const isCall = Schema.is(Schema.instanceOf(Call))
+
+/**
+ * One WGSL declaration a program can call: a `fn`, `struct`, `const` or `alias`, made with
+ * `Space.wgsl`. Its `name` is the one the source declares.
+ *
+ * @category models
+ */
+export class Wgsl {
+  declare private readonly brand: "Wgsl"
+  readonly name: string
+  readonly wgsl: string
+  readonly uses: ReadonlyArray<Wgsl>
+  readonly issue: string | undefined
+
+  constructor(name: string, wgsl: string, uses: ReadonlyArray<Wgsl>, issue: string | undefined) {
+    this.name = name
+    this.wgsl = wgsl
+    this.uses = uses
+    this.issue = issue
+  }
+}
+const isWgsl = Schema.is(Schema.instanceOf(Wgsl))
+
+// Blocks run inside functions whose own variables and helpers carry these names.
+const blockNames = new Set(["input", "original", "params", "attributes", "vertex", "surface", "pixel"])
+const readings = new Set(["colorAt", "depthAt", "normalAt"])
+const kinds = new Set(["fn", "struct", "const", "alias"])
+const refused = new Set(["var", "override", "enable", "requires", "diagnostic", "const_assert"])
+
+// The words at module scope, outside comments, brackets and bodies.
+const topLevel = (source: string) => {
+  const code = source.replaceAll(/\/\*[\s\S]*?\*\/|\/\/[^\n]*/g, " ")
+  const words: Array<string> = []
+  let depth = 0
+  for (const [token] of code.matchAll(/[A-Za-z_][A-Za-z0-9_]*|@\s*[A-Za-z_][A-Za-z0-9_]*|[{}()[\]]/g)) {
+    if (token === "{" || token === "(" || token === "[") depth++
+    else if (token === "}" || token === ")" || token === "]") depth = Math.max(0, depth - 1)
+    else if (depth === 0 && !token.startsWith("@")) words.push(token)
+  }
+  return words
+}
+
+const declared = (source: string): { readonly name: string } | { readonly issue: string } => {
+  const words = topLevel(source)
+  const start = source.trim().split("\n")[0]?.slice(0, 40) ?? ""
+  const which = `Space.wgsl("${start}${start.length < source.trim().length ? "…" : ""}")`
+  const other = words.find((word) => refused.has(word))
+  if (other !== undefined) {
+    return {
+      issue: `${which} declares a ${other}. Declare a fn, struct, const or alias, and pass values through params and pictures through inputs`,
+    }
+  }
+  const names = words.flatMap((word, i) => {
+    const next = words[i + 1]
+    return kinds.has(word) && next !== undefined ? [next] : []
+  })
+  const [name] = names
+  if (name === undefined || names.length > 1) {
+    return {
+      issue:
+        names.length === 0
+          ? `${which} declares nothing. Start it with one fn, struct, const or alias`
+          : `${which} declares ${names.join(", ")}. Give each its own Space.wgsl and list the ones it calls in uses`,
+    }
+  }
+  if (blockNames.has(name)) return { issue: `${which}: ${name} is a variable of every block. Give it another name` }
+  if (readings.has(name) || name.startsWith("sample_")) {
+    return { issue: `${which}: corte gives blocks ${name}. Give it another name` }
+  }
+  if (/^film/i.test(name)) return { issue: `${which}: names starting with film are corte's. Rename ${name}` }
+  return { name }
+}
+
+/**
+ * A WGSL function, struct, constant or alias that `Space.shader` and `Space.post` programs
+ * share. List it in a program's `uses`, and list in its own `uses` the declarations it refers to.
+ * A program receives each declaration once, however many paths lead to it, and each module
+ * a program compiles to receives only the declarations its blocks reach, so an unused one adds
+ * no work. A function reads only its arguments: pass it `params`, `input` and positions.
+ * It takes the limits of the blocks that call it, so one that samples a camera input or uses
+ * `discard` works where the calling block may.
+ *
+ * Its names don't meet corte's own: every name a film declares is renamed in the film's code
+ * alone. Two different declarations with one name in a program are an error. Compile errors
+ * name the declaration and its line.
+ *
+ * ```ts
+ * import { Space } from "corte-video"
+ * import { Schema } from "effect"
+ *
+ * const hash = Space.wgsl(`fn hash(cell: vec3i, seed: u32) -> f32 {
+ *   let h = (bitcast<vec3u>(cell) * vec3u(1597334673u, 3812015801u, 2798796415u));
+ *   return f32(((h.x ^ h.y ^ h.z ^ seed) * 747796405u) >> 8u) / 16777216.0;
+ * }`)
+ * const cells = Space.wgsl(`fn cells(p: vec3f, seed: u32) -> f32 {
+ *   return hash(vec3i(floor(p)), seed);
+ * }`, { uses: [hash] })
+ *
+ * const Speckle = Space.shader("Speckle", {
+ *   params: Schema.Struct({ seed: Schema.Int }),
+ *   uses: [cells],
+ *   surface: "surface.roughness = mix(0.2, 0.9, cells(input.worldPosition * 8.0, u32(params.seed)));",
+ * })
+ * export const ball = Space.tags.sphere.material(Speckle.with({ seed: 3 }))
+ * ```
+ * @category constructors
+ */
+export const wgsl = (source: string, options: { readonly uses?: ReadonlyArray<Wgsl> } = {}): Wgsl => {
+  const uses = options.uses ?? []
+  const found = declared(source)
+  const wrong = uses.findIndex((value) => !isWgsl(value))
+  const issue = wrong >= 0 ? `uses[${wrong}] isn't a Space.wgsl value` : "issue" in found ? found.issue : undefined
+  return new Wgsl("name" in found ? found.name : "", source, uses, issue)
+}
+
+// Dependencies first, each declaration once. A declaration with the same name
+// and source reached by two paths, or from two copies of a module, is one.
+const link = (
+  uses: ReadonlyArray<Wgsl> | undefined,
+):
+  | { readonly declarations: ReadonlyArray<{ readonly name: string; readonly wgsl: string }> }
+  | { readonly issue: string } => {
+  const order: Array<Wgsl> = []
+  const byName = new Map<string, Wgsl>()
+  const visit = (value: unknown, at: string): string | undefined => {
+    if (!isWgsl(value)) return `${at} isn't a Space.wgsl value`
+    if (value.issue !== undefined) return value.issue
+    const known = byName.get(value.name)
+    if (known !== undefined) {
+      return known === value || known.wgsl === value.wgsl
+        ? undefined
+        : `Two declarations are named ${value.name}. Give one of them another name`
+    }
+    byName.set(value.name, value)
+    for (const [i, dependency] of value.uses.entries()) {
+      const problem = visit(dependency, `${value.name}'s uses[${i}]`)
+      if (problem !== undefined) return problem
+    }
+    order.push(value)
+    return undefined
+  }
+  for (const [i, value] of (uses ?? []).entries()) {
+    const problem = visit(value, `uses[${i}]`)
+    if (problem !== undefined) return { issue: problem }
+  }
+  return { declarations: order.map(({ name, wgsl }) => ({ name, wgsl })) }
+}
 
 // The schema fixes the GPU layout once. Each .with supplies just one sample's values.
 /**
@@ -195,6 +343,7 @@ const make = <S extends Params, I extends Roles, T extends Target, A extends Att
     components(field.ast) ?? 0,
   ])
   const attributes = Object.entries(options.attributes ?? {}).map(([name, spec]) => ({ ...spec, name }))
+  const linked = link(options.uses)
   const program: Definition = {
     name,
     params,
@@ -208,6 +357,7 @@ const make = <S extends Params, I extends Roles, T extends Target, A extends Att
       ? {}
       : { composite: { alpha: stages.composite.alpha, wgsl: stages.composite.wgsl } }),
     ...(stages.cutout === undefined ? {} : { cutout: stages.cutout }),
+    ...("declarations" in linked && linked.declarations.length ? { declarations: linked.declarations } : {}),
   }
   const invalidName = [...inputs, ...attributes.map(({ name }) => name), ...params.map(([key]) => key)].find(
     (key) => !/^[A-Za-z][A-Za-z0-9_]*$/.test(key),
@@ -221,6 +371,7 @@ const make = <S extends Params, I extends Roles, T extends Target, A extends Att
     data: Record<string, ReadonlyArray<number>>,
   ) => {
     if (!name.trim()) return "Give the shader a name"
+    if ("issue" in linked) return linked.issue
     const verified = encode(values)
     if (Result.isFailure(verified)) return verified.failure.message
     if (invalidName !== undefined) return `Give "${invalidName}" a WGSL identifier starting with a letter`

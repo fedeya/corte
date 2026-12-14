@@ -1,5 +1,5 @@
 //! One set of pipelines per film program. Only parameter values and pictures vary per draw.
-use super::{scene, shadow, storage};
+use super::{link, scene, shadow, storage};
 use crate::{
     failure,
     gpu::{Gpu, entry, gpu, storage_entry},
@@ -25,6 +25,8 @@ struct Definition {
     surface: Option<String>,
     composite: Option<Composite>,
     post: Option<String>,
+    #[serde(default)]
+    declarations: Vec<link::Declaration>,
 }
 
 #[derive(Deserialize)]
@@ -113,15 +115,17 @@ const COMPOSITE: &str = "let toward_eye = select(-frame.forward, normalize(frame
   let sample = FilmCompositeInput(in.local_position, in.world, normalize(in.normal), in.uv, in.tint, toward_eye, in.clip.xy / frame.size, frame.size, in.depth, shaded.shadow);";
 
 // A surface-only discard leaves an invisible caster behind. Inspect the parsed
-// statements so comments and local names never trigger the diagnostic.
-fn discard(block: &naga::Block) -> Option<naga::Span> {
+// statements so comments and local names never trigger the diagnostic. Follow
+// calls into the film's own functions, which WGSL forbids from recursing.
+fn discard(module: &naga::Module, block: &naga::Block) -> Option<naga::Span> {
     use naga::Statement;
     block.span_iter().find_map(|(statement, span)| match statement {
         Statement::Kill => Some(*span),
-        Statement::Block(nested) => discard(nested),
-        Statement::If { accept, reject, .. } => discard(accept).or_else(|| discard(reject)),
-        Statement::Switch { cases, .. } => cases.iter().find_map(|case| discard(&case.body)),
-        Statement::Loop { body, continuing, .. } => discard(body).or_else(|| discard(continuing)),
+        Statement::Block(nested) => discard(module, nested),
+        Statement::If { accept, reject, .. } => discard(module, accept).or_else(|| discard(module, reject)),
+        Statement::Switch { cases, .. } => cases.iter().find_map(|case| discard(module, &case.body)),
+        Statement::Loop { body, continuing, .. } => discard(module, body).or_else(|| discard(module, continuing)),
+        Statement::Call { function, .. } => discard(module, &module.functions[*function].body),
         _ => None,
     })
 }
@@ -219,6 +223,13 @@ fn filmAttributes(vertex: Vertex, instance: Instance) -> FilmAttributes {{
         let cutout = self.cutout.as_ref().filter(|_| !vertex_sampling);
         let surface = self.surface.as_ref().filter(|_| !vertex_sampling && !shadow_pass);
         let composite = self.composite.as_ref().filter(|_| !vertex_sampling && !shadow_pass);
+        if let Some(problem) = link::check(&self.declarations) {
+            return Err(failure(format!("{}: {problem}", self.name)));
+        }
+        let blocks: Vec<&str> = [vertex, cutout, surface, composite.map(|c| &c.wgsl), self.post.as_ref()].into_iter().flatten().map(String::as_str).collect();
+        let declarations = link::reached(&self.declarations, &blocks);
+        let names: std::collections::HashSet<&str> = declarations.iter().map(|d| d.name.as_str()).collect();
+        let own = |code: &str| if names.is_empty() { code.to_owned() } else { link::rename(code, &names) };
         let mut source = if self.post.is_some() {
             concat!(include_str!("post/post.wgsl"), "\n", include_str!("post/film.wgsl")).to_string()
         } else if shadow_pass { shadow::source() } else { scene::scene_source() };
@@ -291,15 +302,24 @@ fn sample_{key}(uv: vec2f) -> vec4f {{ return {sample}; }}",
         }
         self.columns(&mut source, shadow_pass)?;
         // Store original offsets separately. Compiler messages should name the author's lines.
-        let mut lines = Vec::new();
+        // Each entry spans from its first line to its last, the closing lines of a block included.
+        let mut lines: Vec<(&str, usize, usize, usize)> = Vec::new();
+        for declaration in &declarations {
+            let first = source.lines().count() + 1;
+            let n = declaration.wgsl.lines().count().max(1);
+            lines.push((&declaration.name, first, n, first + n - 1));
+            writeln!(source, "{}", own(&declaration.wgsl)).unwrap();
+        }
         let mut block = |name, header: &str, code: &str, tail: &str| {
             if self.attributes.is_empty() {
                 writeln!(source, "{header}").unwrap();
             } else {
                 writeln!(source, "{}", header.replace("params: FilmParams)", "params: FilmParams, attributes: FilmAttributes)")).unwrap();
             }
-            lines.push((name, source.lines().count() + 1, code.lines().count()));
-            writeln!(source, "{code}\n{tail}\n}}").unwrap();
+            let first = source.lines().count() + 1;
+            let n = code.lines().count();
+            lines.push((name, first, n, first + n + 1));
+            writeln!(source, "{}\n{tail}\n}}", own(code)).unwrap();
         };
         if let Some(code) = vertex {
             block(
@@ -358,14 +378,14 @@ fn filmComposite(input: FilmCompositeInput, original: {ty}, params: FilmParams) 
             let line = at.map_or(0, |l| l.line_number as usize);
             let location = lines
                 .iter()
-                .find(|(_, first, n)| (*first..=*first + *n + 1).contains(&line))
-                .map_or_else(|| "bindings".to_owned(), |(stage, first, n)| format!("{stage} line {}", (line + 1 - first).min(*n).max(1)));
-            failure(format!("{} {location}: {reason}", self.name))
+                .find(|(_, first, _, last)| (*first..=*last).contains(&line))
+                .map_or_else(|| "bindings".to_owned(), |(stage, first, n, _)| format!("{stage} line {}", (line + 1 - first).min(*n).max(1)));
+            failure(format!("{} {location}: {}", self.name, link::unrenamed(&reason)))
         };
         let module = naga::front::wgsl::parse_str(&source).map_err(|e| diagnostic(e.location(&source), e.emit_to_string(&source)))?;
         for (_, function) in module.functions.iter() {
             if matches!(function.name.as_deref(), Some("filmSurface" | "filmVertex" | "filmComposite"))
-                && let Some(span) = discard(&function.body)
+                && let Some(span) = discard(&module, &function.body)
             {
                 return Err(diagnostic(Some(span.location(&source)), "Move discard to cutout so the shadow has the same holes".into()));
             }
@@ -540,6 +560,7 @@ mod tests {
             cutout: Some("if (sample_mask(input.uv).x < 0.5) { discard; }".into()),
             composite: Some(Composite { alpha: Alpha::Blend, wgsl: "pixel.a = input.shadow;".into() }),
             surface: Some("// discard is OK in a comment\nsurface.color = params.ink;".into()),
+            declarations: vec![],
         }
     }
 
@@ -617,6 +638,79 @@ mod tests {
             let error = def.sources(false).err().unwrap();
             assert!(error.reason.contains("Flag composite line 1"), "{}", error.reason);
         }
+    }
+
+    fn noise() -> Vec<link::Declaration> {
+        let declare = |name: &str, wgsl: &str| link::Declaration { name: name.into(), wgsl: wgsl.into() };
+        vec![
+            declare("hash", "fn hash(cell: vec3i, seed: u32) -> f32 {\n  var h = bitcast<vec3u>(cell) * vec3u(1597334673u, 3812015801u, 2798796415u);\n  let n = (h.x ^ h.y ^ h.z ^ seed) * 747796405u;\n  return f32(n >> 8u) / 16777216.0;\n}"),
+            // The renderer has a function of its own named noise.
+            declare("noise", "fn noise(p: vec3f, seed: u32) -> f32 {\n  let c = vec3i(floor(p));\n  return hash(c, seed);\n}"),
+        ]
+    }
+
+    #[test]
+    fn links_the_films_functions_beside_the_renderers_own_names() {
+        let mut def = shader();
+        def.declarations = noise();
+        def.surface = Some("surface.roughness = noise(input.worldPosition * 4.0, 7u) + 0.5 * noise(vec3f(input.uv * 40.0, 0.0), 8u);".into());
+        let sources = def.sources(false).unwrap();
+        assert!(sources.shared.contains("fn film_own_noise(p: vec3f, seed: u32)"));
+        assert!(sources.shared.contains("return film_own_hash(c, seed);"));
+        // The shadow pass draws no finish, so it links neither function.
+        let shadow = def.sources(true).unwrap();
+        assert!(!shadow.shared.contains("film_own_"));
+        def.post = Some("pixel.r = noise(vec3f(input.screenUV * 9.0, 0.0), 3u);".into());
+        (def.surface, def.vertex, def.cutout, def.composite) = (None, None, None, None);
+        assert!(def.compile_source(false, false).unwrap().0.contains("fn film_own_hash("));
+    }
+
+    #[test]
+    fn an_unused_function_leaves_the_program_unchanged() {
+        let plain = shader();
+        let mut linked = shader();
+        linked.declarations = noise();
+        for shadow in [false, true] {
+            let (a, b) = (plain.sources(shadow).unwrap(), linked.sources(shadow).unwrap());
+            assert_eq!(a.shared, b.shared);
+            assert_eq!(a.vertex, b.vertex);
+        }
+    }
+
+    #[test]
+    fn locates_mistakes_in_the_films_functions() {
+        let mut def = shader();
+        def.declarations = noise();
+        def.declarations[0].wgsl = def.declarations[0].wgsl.replace("seed) * 747796405u", "params.seed) * 747796405u");
+        def.surface = Some("surface.roughness = noise(input.worldPosition, 1u);".into());
+        let error = def.sources(false).err().unwrap();
+        assert!(error.reason.contains("Flag hash line 3"), "{}", error.reason);
+        assert!(!error.reason.contains(link::PREFIX), "{}", error.reason);
+    }
+
+    #[test]
+    fn a_function_inherits_the_limits_of_the_block_that_calls_it() {
+        let declare = |wgsl: &str| vec![link::Declaration { name: "edge".into(), wgsl: wgsl.into() }];
+        let mut def = shader();
+        def.declarations = declare("fn edge(p: vec2f) {\n  if (p.x > 0.5) { discard; }\n}");
+        def.surface = Some("edge(input.uv);".into());
+        let error = def.sources(false).err().unwrap();
+        assert!(error.reason.contains("Move discard to cutout"), "{}", error.reason);
+        def.surface = None;
+        def.cutout = Some("edge(input.uv);".into());
+        def.sources(false).unwrap();
+        def.sources(true).unwrap();
+        // A camera input exists only in the camera's module. Shadows still link.
+        def.roles.insert("mask".into(), "passMask".into());
+        def.vertex = None;
+        def.cutout = None;
+        def.declarations = declare("fn edge(uv: vec2f) -> f32 {\n  return sample_mask(uv).r;\n}");
+        def.surface = Some("surface.roughness = edge(input.screenUV);".into());
+        def.sources(false).unwrap();
+        def.sources(true).unwrap();
+        def.cutout = Some("if (edge(input.uv) > 0.5) { discard; }".into());
+        let error = def.sources(true).err().unwrap();
+        assert!(error.reason.contains("Flag edge line 2"), "{}", error.reason);
     }
 
     #[test]
