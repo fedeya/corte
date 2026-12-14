@@ -542,18 +542,27 @@ class Layer<Msg, R = never, D extends LayoutMode = undefined> extends Group<Msg,
    * smoothing of 2D shapes and text inside the layer. Nested layers and 3D worlds each have their
    * own `antialias` setting.
    */
-  override style<This, R2 = never>(this: This, style: Painted<GroupStyle & LayerStyle, Msg, R2>): Styled<This, R2>
-  override style(style: Painted<GroupStyle & LayerStyle, Msg, unknown>): unknown {
+  override style<This, R2 = never>(
+    this: This,
+    style: Painted<GroupStyle & LayerStyle<Msg, R2>, Msg, R2>,
+  ): Styled<This, R2>
+  override style(style: Painted<GroupStyle & LayerStyle<Msg, unknown>, Msg, unknown>): unknown {
     const { filters } = style
     if (filters === undefined) {
       const styled = merge(this, style)
-      return "filters" in style ? styled.prop("corte/bindings", undefined) : styled
+      return "filters" in style ? styled.prop("corte/bindings", undefined).prop("corte/pictures", undefined) : styled
     }
     const calls = filters.flat().filter((value) => value !== false && value !== null && value !== undefined)
-    return merge(this, { ...style, filters: calls.map(({ filter, params }) => ({ filter, params })) }).prop(
+    const styled = merge(this, { ...style, filters: calls.map(({ filter, params }) => ({ filter, params })) }).prop(
       "corte/bindings",
       new Sources.Bindings(calls.map((call) => call[Sources.Owner])),
     )
+    const pictures = calls.flatMap((call, pass) =>
+      Object.entries(call[Sources.Pictures] ?? {}).map(([name, drawing]) => ({ name, pass, drawing })),
+    )
+    const next = styled.prop("corte/pictures", pictures.length === 0 ? undefined : new FilterPictures(pictures))
+    if (pictures.length === 0 || this.elementProps["corte/filterInputs"]) return next
+    return next.prop("corte/filterInputs", true).forward(attachPictures)
   }
 }
 
@@ -563,14 +572,18 @@ class Layer<Msg, R = never, D extends LayoutMode = undefined> extends Group<Msg,
  *
  * @category views
  */
-export type FilterInput = Pixel.FilterCall | false | null | undefined
+export type FilterInput<Msg = never, R = never> =
+  | Pixel.FilterCall<Readonly<Record<string, Texture<Msg, R | Component.Shared<"SizeProvider">>>>>
+  | false
+  | null
+  | undefined
 
 /**
  * How a layer's pixels are drawn, as its style takes it. Its `filters` are filters or lists of
  * them, such as a `Look`, run in order: `filters: [Look.chalk(), Look.sepia()]`.
  */
-type LayerStyle = Omit<Input<typeof Scene.Layer>, "filters" | "composite"> & {
-  readonly filters?: ReadonlyArray<FilterInput | ReadonlyArray<FilterInput>> | undefined
+type LayerStyle<Msg, R> = Omit<Input<typeof Scene.Layer>, "filters" | "composite"> & {
+  readonly filters?: ReadonlyArray<FilterInput<Msg, R> | ReadonlyArray<FilterInput<Msg, R>>> | undefined
 }
 
 /** Shows its group's other children only where its own children draw, through their alpha. */
@@ -1184,17 +1197,24 @@ class PixelsBuilder<Msg> extends Pixels<Msg> {
    * Draws the source with a drawing for each named input. Give repeated instances
    * of a source with the same inputs in one view distinct keys with `.key(...)`.
    */
-  source<K extends string, const X extends { readonly [N in keyof X]: Texture<Msg, unknown> } = Record<never, never>>(
-    call: Pixel.SourceCall<K>,
+  source<
+    K extends string,
+    Y extends Readonly<Record<string, Texture<Msg, unknown>>>,
+    const X extends { readonly [N in keyof X]: Texture<Msg, unknown> } = Record<never, never>,
+  >(
+    call: Pixel.SourceCall<K, Y>,
     ...args: [K] extends [never]
       ? []
       : string extends K
         ? [inputs?: InputsOf<NoInfer<K>, X>]
         : [inputs: InputsOf<NoInfer<K>, X> & Record<NoInfer<K>, unknown>]
-  ): Pixels<Msg, TextureRequirements<X>>
-  source<K extends string>(call: Pixel.SourceCall<K>, inputs: Readonly<Record<string, Texture<Msg, unknown>>> = {}) {
+  ): Pixels<Msg, TextureRequirements<X> | TextureRequirements<Y>>
+  source<K extends string>(
+    call: Pixel.SourceCall<K, Readonly<Record<string, Texture<Msg, unknown>>>>,
+    inputs: Readonly<Record<string, Texture<Msg, unknown>>> = {},
+  ) {
     const node = merge(this, call).prop("corte/bindings", new Sources.Bindings([call[Sources.Owner]]))
-    return withInputs(node, call.source, inputs)
+    return withInputs(node, call.source, call[Sources.Pictures] ?? inputs)
   }
 }
 
@@ -1240,6 +1260,35 @@ class SpaceBuilder<Msg> extends SpacePicture<Msg> {
       return View.withContent(finished, [root])
     })
   }
+}
+
+class FilterPictures {
+  readonly values: ReadonlyArray<{
+    readonly name: string
+    readonly pass: number
+    readonly drawing: Texture<unknown, unknown>
+  }>
+  constructor(values: FilterPictures["values"]) {
+    this.values = values
+  }
+}
+
+const isFilterPictures = Schema.is(Schema.instanceOf(FilterPictures))
+
+// Resolve the last style and key only, just as for pattern paint.
+const attachPictures = <M, R>(node: View.ElementBuilder<M, R>) => {
+  const pictures = node.elementProps["corte/pictures"]
+  if (!isFilterPictures(pictures)) return node
+  const paint = node.elementProps["paint"]
+  const owner = Predicate.hasProperty(paint, "key") ? paint.key : node.elementKey
+  return View.withContent(
+    node,
+    pictures.values.map(({ name, pass, drawing }) =>
+      View.withContent(new InputNode("filter-input").prop("pass", pass), [
+        inputNode(name, drawing, JSON.stringify(["filter", owner, pass, name])),
+      ]),
+    ),
+  )
 }
 
 const withInputs = <Msg, B extends View.ElementBuilder<Msg, unknown>>(

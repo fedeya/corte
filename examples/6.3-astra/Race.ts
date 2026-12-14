@@ -321,13 +321,11 @@ export function drive(h: Video.H, f: number, view: View, post: boolean) {
   return h.space(world).geometry(mirror ? { width: 379, height: 118 } : size)
 }
 
+const setInput = Pixels.input.picture("set")
+
 const Wet = Pixels.source("Puddles", {
   params: Schema.Struct({ frame: Schema.Finite }),
-  inputs: ["set"],
-  sksl: `
-    uniform float2 canvasSize,setSize;
-    uniform float frame;
-    uniform shader set;
+  sksl: Pixels.sksl`
     float hash(float2 q){float3 p=fract(q.xyx*float3(.1213,.1377,.1173));p+=dot(p,p.yzx+17.42);return fract((p.x+p.y)*p.z);}
     float noise(float2 v){float2 i=floor(v),q=fract(v);q=q*q*(3.-2.*q);
       return mix(mix(hash(i),hash(i+float2(1,0)),q.x),mix(hash(i+float2(0,1)),hash(i+1.),q.x),q.y);}
@@ -335,7 +333,7 @@ const Wet = Pixels.source("Puddles", {
       float2 uv=xy/canvasSize;
       float2 pt=uv*float2(480,270);
       float side=smoothstep(124.,196.,abs(pt.x-240.));
-      half3 c=set.eval(uv*setSize).rgb;
+      half3 c=${setInput.sample}(uv).rgb;
       c*=1.-.13*side*noise(pt*.026+frame*.015);
       float sparkle=hash(xy+floor(frame));
       float inCar=step(585.,frame)*(1.-step(667.,frame));
@@ -351,7 +349,7 @@ const Wet = Pixels.source("Puddles", {
           wet*=1.-.92*(1.-smoothstep(1.,17.,abs(angle-sweep)))*(1.-smoothstep(130.,144.,length(d)));
         }
         float2 smear=float2(.0019,.0078);
-        float3 halo=set.eval((uv+smear)*setSize).rgb+set.eval((uv-smear)*setSize).rgb;
+        float3 halo=${setInput.sample}(uv+smear).rgb+${setInput.sample}(uv-smear).rgb;
         c=c*float3(.85,.78,.72)+.095*halo;
         c+=float3(.124,.062,.038)*exp(-abs(uv.y-.6)*11.);
       }
@@ -581,17 +579,20 @@ export function race(h: Video.H, t: number, mode: "pitch" | "chase" | "cockpit" 
   return group()
     .style({ clip: "box", fill: "#101724" })
     .children(
-      h.pixels.geometry(size).source(Wet.with({ frame: f }), {
-        set:
-          f > 504 && f < 527
-            ? group().children(
-                drive(h, f, "bridge", post),
-                group()
-                  .style({ opacity: smoothStep(f, 504, 527) })
-                  .children(drive(h, f, "tunnel", post)),
-              )
-            : drive(h, f, "main", post),
-      }),
+      h.pixels.geometry(size).source(
+        Wet.with({
+          frame: f,
+          set:
+            f > 504 && f < 527
+              ? group().children(
+                  drive(h, f, "bridge", post),
+                  group()
+                    .style({ opacity: smoothStep(f, 504, 527) })
+                    .children(drive(h, f, "tunnel", post)),
+                )
+              : drive(h, f, "main", post),
+        }),
+      ),
       mode === "cockpit" && instruments(h, f, post),
       lights > 0 &&
         group()

@@ -880,7 +880,7 @@ pub enum LayerFilters {
         passes: Vec<corte_effects::LayerFilter>,
     },
     SkSL {
-        passes: Vec<runtime_shader::Program>,
+        passes: Vec<ShaderPass>,
     },
 }
 
@@ -918,6 +918,12 @@ fn atlas_layout(inputs: &[ShaderInput]) -> Result<(Vec<(i32, i32)>, Vec<(usize, 
         pages[page].1 = y + row;
     }
     Ok((pages, sprites))
+}
+
+#[derive(Deserialize)]
+pub struct ShaderPass {
+    shader: runtime_shader::Program,
+    inputs: BTreeMap<String, ShaderInput>,
 }
 
 #[derive(Deserialize)]
@@ -1137,6 +1143,25 @@ fn average_pictures(
     Ok((surface, info, bytes))
 }
 
+fn draw_inputs(
+    inputs: &BTreeMap<String, ShaderInput>,
+    frame: &Drawing,
+    gpu_canvas: Option<&Canvas>,
+    gpu_context: Option<&GpuContext>,
+    retained: &RefCell<Vec<Box<dyn Any>>>,
+) -> Result<BTreeMap<String, sk::Image>> {
+    let mut drawn = BTreeMap::new();
+    for (name, input) in inputs {
+        let mut surface = runtime_shader::surface(gpu_canvas, (input.width, input.height))?;
+        surface.canvas().clear(Color::TRANSPARENT);
+        input
+            .root
+            .draw(surface.canvas(), frame, gpu_canvas, gpu_context, retained)?;
+        drawn.insert(name.clone(), surface.image_snapshot());
+    }
+    Ok(drawn)
+}
+
 #[allow(clippy::too_many_arguments)]
 fn draw_layer(
     canvas: &Canvas,
@@ -1180,7 +1205,12 @@ fn draw_layer(
                 }
                 _ => None,
             };
-            runtime_shader::apply(surface.canvas(), size, grid, passes, |target| {
+            let images = passes
+                .iter()
+                .map(|pass| draw_inputs(&pass.inputs, frame, gpu_canvas, gpu_context, retained))
+                .collect::<Result<Vec<_>>>()?;
+            let bound = passes.iter().map(|pass| &pass.shader).zip(&images);
+            runtime_shader::apply(surface.canvas(), size, grid, bound, |target| {
                 if let Some(bitmap) = &averaged {
                     target.draw_image(bitmap, (0, 0), None);
                     Ok(())
@@ -1635,16 +1665,7 @@ impl Node {
                 shader,
                 inputs,
             } => {
-                let mut drawn = BTreeMap::new();
-                for (name, input) in inputs {
-                    let mut surface =
-                        runtime_shader::surface(gpu_canvas, (input.width, input.height))?;
-                    surface.canvas().clear(Color::TRANSPARENT);
-                    input
-                        .root
-                        .draw(surface.canvas(), frame, gpu_canvas, gpu_context, retained)?;
-                    drawn.insert(name.clone(), surface.image_snapshot());
-                }
+                let drawn = draw_inputs(inputs, frame, gpu_canvas, gpu_context, retained)?;
                 let size = (*columns, *rows);
                 let mut surface = runtime_shader::surface(gpu_canvas, size)?;
                 runtime_shader::draw_source(surface.canvas(), size, shader, &drawn)?;

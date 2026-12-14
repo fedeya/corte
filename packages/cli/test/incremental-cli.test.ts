@@ -245,7 +245,7 @@ describe("corte render --incremental", () => {
         import { Film, Pixels, Video } from "corte-video"
         const Wash = Pixels.source("Wash", {
           params: Schema.Struct({}),
-          sksl: "half4 main(float2 p) { return half4(${color}, 1); }"
+          sksl: Pixels.sksl\`half4 main(float2 p) { return half4(${color}, 1); }\`
         })
         const Card = Video.view({ name: "Card", view: h => h.pixels.source(Wash.with({})) })
         export default Film.entry(Film.make({
@@ -284,7 +284,7 @@ describe("corte render --incremental", () => {
         const Tint = Pixels.filter("Tint", {
           params: Schema.Struct({ ink: Scene.Color, gain: Schema.Tuple([Schema.Finite, Schema.Finite]) }),
           reach: () => ${reach},
-          sksl: "uniform shader layer; uniform float3 ink; uniform float2 gain; half4 main(float2 p) { half a = layer.eval(p).a; return half4(half3(ink.${channels} * gain.x + gain.y) * a, a); }"
+          sksl: Pixels.sksl\`half4 main(float2 p) { half a = layer.eval(p).a; return half4(half3(ink.${channels} * gain.x + gain.y) * a, a); }\`
         })
         const Card = Video.view({
           name: "Card",

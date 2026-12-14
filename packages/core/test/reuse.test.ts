@@ -139,7 +139,7 @@ it.live("keeps a shader native and checks its program before reusing frames and 
     const prepare = Effect.fnUntraced(function* (channel: "red" | "blue") {
       const source = Pixels.source("Wash", {
         params: Schema.Struct({ amount: Schema.Finite }),
-        sksl: `uniform float amount; half4 main(float2 p) { return half4(${channel === "red" ? "amount,0,0" : "0,0,amount"},1); }`,
+        sksl: Pixels.sksl`half4 main(float2 p) { return half4(${channel === "red" ? "amount,0,0" : "0,0,amount"},1); }`,
       })
       const loaded = yield* Assets.load({ sources: [source] }, { fps: 30, width: size.width })
       const drawer = loaded.sources.get("Wash")
@@ -176,14 +176,15 @@ it.live("checks a shader's input video as well as the program that samples it", 
   Effect.gen(function* () {
     const directory = yield* temporary
     const skia = yield* Effect.service(Rasterizer).pipe(Effect.provide(Skia.layer))
+    const pictureInput = Pixels.input.picture("picture")
+
     const mirror = Pixels.source("Mirror", {
       params: Schema.Struct({}),
-      inputs: ["picture"],
-      sksl: "uniform shader picture; half4 main(float2 p) { return picture.eval(p); }",
+      sksl: Pixels.sksl`half4 main(float2 p) { return ${pictureInput.sample}(p/canvasSize); }`,
     })
     const clip = Scene.Video({ asset: Scene.AssetId.make("clip"), time: 0.5, ...size })
     const frame = frameOf(
-      Scene.Pixels({ ...mirror.with({}), ...size, inputs: [{ name: "picture", ...size, children: [clip] }] }),
+      Scene.Pixels({ source: mirror.name, ...size, inputs: [{ name: "picture", ...size, children: [clip] }] }),
     )
     const draw = Effect.fnUntraced(function* (shown: number) {
       const loaded = yield* Assets.load({ sources: [mirror] }, { fps: 30, width: size.width })

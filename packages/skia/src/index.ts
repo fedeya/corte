@@ -241,7 +241,9 @@ type RasterLayer = {
   readonly rows: number
   readonly root: Command
   readonly samples?: ReadonlyArray<Command>
-  readonly filters: Layers.NativeLayer["filters"]
+  readonly filters:
+    | Extract<Layers.NativeLayer["filters"], { kind: "BuiltIn" }>
+    | { kind: "SkSL"; passes: ReadonlyArray<Pick<Shader, "shader" | "inputs">> }
   readonly placement: Pixels.Placement
 }
 type Shader = Pick<Layers.NativeShader, "columns" | "rows"> & {
@@ -466,6 +468,12 @@ const prepare = (binding: Binding, assets: Assets.Loaded, onGpu: boolean) =>
         const stages: Array<unknown> = []
         const stageIndex = new Map<unknown, number>()
         const spaces: Array<{ readonly stage: number; readonly frames: Layers.NativeSpace["frames"] }> = []
+        const pictures = (values: Layers.NativeShader["inputs"]): Effect.Effect<Shader["inputs"], DrawError> =>
+          Effect.forEach(values, ({ name, scene, layers }) =>
+            command(scene.root, "r", layers).pipe(
+              Effect.map((root) => [name, { width: scene.width, height: scene.height, root }] as const),
+            ),
+          ).pipe(Effect.map((entries) => Object.fromEntries(entries)))
         const command = (node: Drawn.Node, path: string, layers: Layers.Layers): Effect.Effect<Command, DrawError> => {
           if (node.opacity === 0) return Effect.succeed(empty)
           for (const tile of Tiles.of(node)) {
@@ -535,18 +543,13 @@ const prepare = (binding: Binding, assets: Assets.Loaded, onGpu: boolean) =>
                 }
                 if ("program" in native) {
                   return Effect.gen(function* () {
-                    const inputs = yield* Effect.forEach(native.inputs, ({ name, scene, layers }) =>
-                      command(scene.root, "r", layers).pipe(
-                        Effect.map((root) => [name, { width: scene.width, height: scene.height, root }] as const),
-                      ),
-                    )
                     return {
                       _tag: "Shader",
                       image,
                       columns: native.columns,
                       rows: native.rows,
                       shader: native.program,
-                      inputs: Object.fromEntries(inputs),
+                      inputs: yield* pictures(native.inputs),
                     } satisfies Shader
                   })
                 }
@@ -592,7 +595,15 @@ const prepare = (binding: Binding, assets: Assets.Loaded, onGpu: boolean) =>
                           columns: native.frame.width,
                           rows: native.frame.height,
                           placement: native.placement,
-                          filters: native.filters,
+                          filters:
+                            native.filters.kind === "BuiltIn"
+                              ? native.filters
+                              : {
+                                  kind: "SkSL",
+                                  passes: yield* Effect.forEach(native.filters.passes, ({ shader, inputs }) =>
+                                    pictures(inputs).pipe(Effect.map((inputs) => ({ shader, inputs }))),
+                                  ),
+                                },
                           root:
                             native.samples === undefined
                               ? yield* command(native.frame.root, "r", native.layers)
@@ -605,7 +616,7 @@ const prepare = (binding: Binding, assets: Assets.Loaded, onGpu: boolean) =>
                                 ),
                               }),
                         }
-                  return { ...node, mask, order: undefined, backdrop: undefined, children: [child] }
+                  return { ...node, inputs: undefined, mask, order: undefined, backdrop: undefined, children: [child] }
                 }
                 const children = yield* Effect.forEach(node.children, (n, i) =>
                   command(n, node.same ? path : `${path}.${i}`, layers),

@@ -35,25 +35,11 @@ export const TripParams = Schema.Struct({
 /** A trip as a view writes it, for `Viaje.with`: anything but `t` may be left out. */
 export type Trip = Schema.Struct.MakeIn<typeof TripParams.fields>
 
+const pictureInput = Pixels.input.picture("picture")
+
 export const Viaje = Pixels.source("Viaje", {
   params: TripParams,
-  inputs: ["picture"],
-  sksl: `
-uniform shader picture;
-uniform float2 pictureSize;
-uniform float2 canvasSize;
-uniform float t;
-uniform float kaleido;
-uniform float spin;
-uniform float swirl;
-uniform float warp;
-uniform float waves;
-uniform float zoom;
-uniform float split;
-uniform float acid;
-uniform float bands;
-uniform float hue;
-uniform float invert;
+  sksl: Pixels.sksl`
 
 const float tau = 6.283185307179586;
 
@@ -69,7 +55,7 @@ float2 mirror(float2 p, float2 size) {
 }
 
 float3 texel(float2 p) {
-  return float3(picture.eval(mirror(p - 0.5, pictureSize - 1.0) + 0.5).rgb);
+  return float3(${pictureInput.sample}((mirror(p - 0.5, float2(${pictureInput.cells}()) - 1.0) + 0.5)/float2(${pictureInput.cells}())).rgb);
 }
 
 half4 main(float2 xy) {
@@ -89,10 +75,10 @@ half4 main(float2 xy) {
   if (warp != 0.0) {
     p += warp * float2(sin(p.y * waves * tau + t * 2.1), sin(p.x * waves * tau * 1.3 + t * 1.7));
   }
-  float2 at = (p * canvasSize.y + canvasSize * 0.5) * pictureSize.y / canvasSize.y;
+  float2 at = (p * canvasSize.y + canvasSize * 0.5) * float2(${pictureInput.cells}()).y / canvasSize.y;
   float3 color = texel(at);
   if (split != 0.0) {
-    float2 off = p / (length(p) + 1e-6) * split * pictureSize.y;
+    float2 off = p / (length(p) + 1e-6) * split * float2(${pictureInput.cells}()).y;
     color = float3(texel(at + off).r, color.g, texel(at - off).b);
   }
   if (acid > 0.0) {

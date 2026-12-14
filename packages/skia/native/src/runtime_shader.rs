@@ -17,6 +17,64 @@ pub struct Program {
     pub name: String,
     pub source: String,
     pub uniforms: BTreeMap<String, Vec<f32>>,
+    images: BTreeMap<String, Field>,
+    edges: BTreeMap<String, Edge>,
+}
+
+#[derive(serde::Deserialize)]
+#[serde(rename_all = "lowercase")]
+enum Edge {
+    Clamp,
+    Repeat,
+    Zero,
+}
+
+#[derive(serde::Deserialize)]
+struct Field {
+    width: i32,
+    height: i32,
+    size: usize,
+    values: Vec<f32>,
+}
+
+impl Field {
+    fn shader(&self, mode: TileMode) -> Result<sk::Shader> {
+        ensure!(
+            (1..=8192).contains(&self.width)
+                && (1..=8192).contains(&self.height)
+                && (1..=4).contains(&self.size),
+            "invalid data dimensions"
+        );
+        let cells = self.width as usize * self.height as usize;
+        ensure!(
+            self.values.len() == cells * self.size && self.values.iter().all(|x| x.is_finite()),
+            "expected {} finite floats",
+            cells * self.size
+        );
+        let info = sk::ImageInfo::new(
+            (self.width, self.height),
+            sk::ColorType::RGBAF32,
+            sk::AlphaType::Unpremul,
+            None,
+        );
+        let mut bytes = Vec::with_capacity(info.compute_min_byte_size());
+        for entry in self.values.chunks_exact(self.size) {
+            for value in entry {
+                bytes.extend_from_slice(&value.to_ne_bytes());
+            }
+            bytes.resize(bytes.len() + (4 - self.size) * 4, 0);
+        }
+        let image =
+            sk::images::raster_from_data(&info, sk::Data::new_copy(&bytes), info.min_row_bytes())
+                .context("could not make a float image")?;
+        image
+            .to_raw_shader(
+                (mode, mode),
+                sk::SamplingOptions::from(sk::FilterMode::Linear),
+                None,
+            )
+            .context("could not read the float image")
+    }
 }
 
 // A runtime effect stays on the thread that compiled it.
@@ -60,78 +118,72 @@ fn floats(value: &sk::runtime_effect::Uniform) -> usize {
     }
 }
 
-pub fn check(
-    source: &str,
-    params: &BTreeMap<String, usize>,
-    inputs: Option<&[String]>,
-) -> Result<()> {
+pub fn check(source: &str, params: &BTreeMap<String, usize>, names: &[String]) -> Result<()> {
     let effect = program(source)?;
-    let layer = [String::from("layer")];
-    let names = inputs.unwrap_or(&layer);
-    let mut sizes = Vec::new();
-    if inputs.is_some() {
-        sizes.push(CANVAS_SIZE.to_owned());
-        sizes.extend(names.iter().map(|name| format!("{name}Size")));
-    } else {
-        sizes.push(LAYER_SIZE.to_owned());
-    }
     for name in names {
         ensure!(
             effect
                 .children()
                 .iter()
                 .any(|child| child.name() == name && child.ty() == ChildType::Shader),
-            "declare `uniform shader {name};` for the input \"{name}\""
-        );
-        ensure!(
-            !sizes.contains(name),
-            "the input \"{name}\" conflicts with a size uniform"
+            "missing shader input {name}"
         );
     }
     for child in effect.children() {
         ensure!(
             names.iter().any(|name| name == child.name()),
-            "add the input \"{}\" to the shader's inputs",
+            "use Pixels.input.picture for the shader input {}",
             child.name()
         );
     }
     for (name, count) in params {
         ensure!(
-            !names.contains(name) && !sizes.contains(name),
-            "`{name}` is supplied by corte; remove it from the shader's params"
-        );
-        let ty = ["float", "float2", "float3", "float4"]
-            .get(count.wrapping_sub(1))
-            .context("a shader param needs one to four components")?;
-        ensure!(
             effect
                 .find_uniform(name)
-                .is_some_and(|value| floats(value) == *count),
-            "declare `uniform {ty} {name};` for the param \"{name}\""
+                .is_some_and(|u| floats(u) == *count),
+            "expected {count} floats for {name}"
         );
     }
     for uniform in effect.uniforms() {
         ensure!(
-            sizes.iter().any(|name| name == uniform.name()) || params.contains_key(uniform.name()),
-            "add the uniform \"{}\" to the filter's params",
+            params.contains_key(uniform.name()),
+            "add {} to params and remove its uniform declaration",
             uniform.name()
         );
-        if sizes.iter().any(|name| name == uniform.name()) {
-            ensure!(
-                floats(uniform) == 2,
-                "`{}` must be declared as `uniform float2 {};`",
-                uniform.name(),
-                uniform.name()
-            );
-        }
     }
     Ok(())
 }
 
-fn image_shader(input: &Image) -> Result<sk::Shader> {
-    input
+fn picture_size(name: &str, pictures: &BTreeMap<String, Image>) -> Option<[f32; 2]> {
+    let image = pictures.get(name.strip_prefix("corte_dimensions_")?)?;
+    Some([image.width() as f32, image.height() as f32])
+}
+
+fn child_shader(
+    program: &Program,
+    name: &str,
+    pictures: &BTreeMap<String, Image>,
+) -> Result<sk::Shader> {
+    let key = name
+        .strip_prefix("corte_image_")
+        .context("unknown SkSL child")?;
+    let mode = match program
+        .edges
+        .get(key)
+        .with_context(|| format!("missing edge for {key}"))?
+    {
+        Edge::Clamp => TileMode::Clamp,
+        Edge::Repeat => TileMode::Repeat,
+        Edge::Zero => TileMode::Decal,
+    };
+    if let Some(data) = program.images.get(name) {
+        return data.shader(mode).with_context(|| format!("reading {key}"));
+    }
+    pictures
+        .get(key)
+        .with_context(|| format!("the input {key} has no image"))?
         .to_shader(
-            (TileMode::Clamp, TileMode::Clamp),
+            (mode, mode),
             sk::SamplingOptions::from(sk::FilterMode::Linear),
             None,
         )
@@ -196,11 +248,11 @@ pub fn surface(gpu_canvas: Option<&Canvas>, size: (i32, i32)) -> Result<sk::Surf
     surface.context("could not allocate a surface for the shader")
 }
 
-pub fn apply(
+pub fn apply<'a>(
     target: &Canvas,
     size: (i32, i32),
     grid: &LayerGrid,
-    filters: &[Program],
+    filters: impl IntoIterator<Item = (&'a Program, &'a BTreeMap<String, Image>)>,
     contents: impl FnOnce(&Canvas) -> Result<()>,
 ) -> Result<()> {
     let placement = grid.placement(0, 0);
@@ -223,17 +275,34 @@ pub fn apply(
     let mut input = sk::image_filters::crop(bounds, TileMode::Decal, None)
         .context("could not crop the layer to the grid")?;
     let layer_size = grid.local_size().into();
-    for filter in filters {
+    for (filter, pictures) in filters {
         let next = || -> Result<sk::ImageFilter> {
             let effect = program(&filter.source)?;
             let mut builder = RuntimeShaderBuilder::new(effect.clone());
             for uniform in effect.uniforms() {
                 let name = uniform.name();
-                let values =
-                    uniform_values(filter, uniform, (name == LAYER_SIZE).then_some(&layer_size))?;
+                let size = picture_size(name, pictures);
+                let values = uniform_values(
+                    filter,
+                    uniform,
+                    (name == LAYER_SIZE)
+                        .then_some(&layer_size)
+                        .or(size.as_ref()),
+                )?;
                 builder
                     .set_uniform_float(name, values)
                     .context("could not bind the filter uniform")?;
+            }
+            for child in effect.children() {
+                let name = child.name();
+                if name != "layer" {
+                    builder
+                        .set_child(
+                            name,
+                            ChildPtr::Shader(child_shader(filter, name, pictures)?),
+                        )
+                        .context("could not bind a filter input")?;
+                }
             }
             let pass = sk::image_filters::runtime_shader_with_options(
                 &builder, radius, "layer", input, false,
@@ -261,7 +330,13 @@ pub fn apply(
     result
 }
 
-pub fn rgba(input: &[u8], size: (i32, i32), grid: &LayerGrid, filter: &Program) -> Result<Vec<u8>> {
+pub fn rgba(
+    input: &[u8],
+    size: (i32, i32),
+    grid: &LayerGrid,
+    filter: &Program,
+    pictures: &BTreeMap<String, Image>,
+) -> Result<Vec<u8>> {
     let image = from_rgba(input, size)?;
     let mut output =
         sk::surfaces::raster_n32_premul(size).context("could not allocate the RGBA layer")?;
@@ -269,7 +344,7 @@ pub fn rgba(input: &[u8], size: (i32, i32), grid: &LayerGrid, filter: &Program) 
         output.canvas(),
         size,
         grid,
-        std::slice::from_ref(filter),
+        [(filter, pictures)],
         |target| {
             target.draw_image(&image, (0, 0), None);
             Ok(())
@@ -310,15 +385,9 @@ pub fn draw_source(
             if name == CANVAS_SIZE {
                 return Some([size.0 as f32, size.1 as f32]);
             }
-            let image = inputs.get(name.strip_suffix("Size")?)?;
-            Some([image.width() as f32, image.height() as f32])
+            picture_size(name, inputs)
         },
-        |name| {
-            let image = inputs
-                .get(name)
-                .with_context(|| format!("the input \"{name}\" has no image"))?;
-            image_shader(image)
-        },
+        |name| child_shader(shader, name, inputs),
     )
     .with_context(|| format!("the SkSL source \"{}\"", shader.name))?;
     target.draw_paint(&paint);

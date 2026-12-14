@@ -317,7 +317,10 @@ export interface NativeLayer {
   readonly placement: Pixels.Placement
   readonly filters:
     | { readonly kind: "BuiltIn"; readonly passes: ReadonlyArray<Filters.NativeFilter> }
-    | { readonly kind: "SkSL"; readonly passes: ReadonlyArray<Sksl.Program> }
+    | {
+        readonly kind: "SkSL"
+        readonly passes: ReadonlyArray<{ readonly shader: Sksl.Program; readonly inputs: NativeShader["inputs"] }>
+      }
 }
 
 /** An SkSL source whose input scenes a rasterizer can draw on its own backend. */
@@ -373,12 +376,14 @@ interface Resolver<A, E> {
     plan: NonNullable<ReturnType<typeof planLayer>>,
     layers: Layers,
     kind: NativeLayer["filters"]["kind"],
+    inputs: ReadonlyArray<NativeShader["inputs"][number] & { readonly pass: number }>,
     samples?: NativeLayer["samples"],
   ) => Effect.Effect<string, E>
   readonly layer: (
     placement: LayerPlacement,
     plan: NonNullable<ReturnType<typeof planLayer>>,
     drawn: A,
+    inputs: ReadonlyArray<{ readonly input: Drawn.PixelsInput & { readonly pass: number }; readonly drawn: A }>,
   ) => Effect.Effect<string, E>
   readonly pixels: (
     placement: PixelsPlacement,
@@ -399,6 +404,42 @@ const resolveWith = <A, E>(scene: Drawn.Frame, fonts: Metrics.Fonts, resolver: R
           Effect.flatMap((layers) => resolver.frame(inner, layers)),
           Effect.mapError(rebased(within)),
         )
+      const pictures = <I extends Drawn.PixelsInput>(
+        placement: { readonly path: string },
+        given: ReadonlyArray<I>,
+        plan?: { readonly columns: number; readonly rows: number },
+      ) => {
+        const inputs = given.map((input, index) => {
+          // Only the raster changes. Text, alignment and Video.Size stay in the layout box.
+          const width = input.followsSource && plan ? plan.columns : input.width
+          const height = input.followsSource && plan ? plan.rows : input.height
+          return {
+            input: { ...input, width, height },
+            within: inputWithin(placement, index),
+            scene: Drawn.Frame({
+              width,
+              height,
+              root: Drawn.Group({
+                // Source inputs start their own raster, including on the native worker.
+                antialias: true,
+                ...(input.followsSource
+                  ? { transform: { scaleX: width / input.width, scaleY: height / input.height } }
+                  : {}),
+                children: input.children,
+                ...(input.order === undefined ? {} : { order: input.order }),
+              }),
+            }),
+          }
+        })
+        const resolveInputs = () =>
+          Effect.forEach(inputs, ({ input, within, scene }) =>
+            resolve(scene).pipe(
+              Effect.map((layers) => ({ ...input, scene, layers })),
+              Effect.mapError(rebased(within)),
+            ),
+          )
+        return { inputs, resolveInputs }
+      }
       const drawn = new Map<string, Resolved>()
       for (const placement of placements) {
         if (placement.kind === "pattern") {
@@ -420,35 +461,7 @@ const resolveWith = <A, E>(scene: Drawn.Frame, fonts: Metrics.Fonts, resolver: R
         if (placement.kind !== "layer") {
           const plan = placement.kind === "pixels" ? planPixels(placement) : undefined
           if (placement.kind === "pixels" && plan === undefined) continue
-          const inputs = (placement.node.inputs ?? []).map((input, index) => {
-            // Only the raster changes. Text, alignment and Video.Size stay in the layout box.
-            const width = input.followsSource && plan ? plan.columns : input.width
-            const height = input.followsSource && plan ? plan.rows : input.height
-            return {
-              input: { ...input, width, height },
-              within: inputWithin(placement, index),
-              scene: Drawn.Frame({
-                width,
-                height,
-                root: Drawn.Group({
-                  // Source inputs start their own raster, including on the native worker.
-                  antialias: true,
-                  ...(input.followsSource
-                    ? { transform: { scaleX: width / input.width, scaleY: height / input.height } }
-                    : {}),
-                  children: input.children,
-                  ...(input.order === undefined ? {} : { order: input.order }),
-                }),
-              }),
-            }
-          })
-          const resolveInputs = () =>
-            Effect.forEach(inputs, ({ input, within, scene }) =>
-              resolve(scene).pipe(
-                Effect.map((layers) => ({ name: input.name, scene, layers })),
-                Effect.mapError(rebased(within)),
-              ),
-            )
+          const { inputs, resolveInputs } = pictures(placement, placement.node.inputs ?? [], plan)
           if (placement.kind === "textures") {
             const textures = yield* resolveInputs()
             if (resolver.checkTextures) {
@@ -524,8 +537,13 @@ const resolveWith = <A, E>(scene: Drawn.Frame, fonts: Metrics.Fonts, resolver: R
           continue
         }
         const exposures = placement.layer.composite === "average" && plan.frame.root.children.length > 1
+        const { inputs, resolveInputs } = pictures(placement, placement.node.inputs ?? [], {
+          columns: Math.max(1, Math.ceil(plan.placement.box.width)),
+          rows: Math.max(1, Math.ceil(plan.placement.box.height)),
+        })
         const native = resolver.nativeFilters?.(placement)
         if (resolver.nativeLayer !== undefined && native !== undefined) {
+          const images = yield* resolveInputs()
           if (exposures) {
             const samples = yield* Effect.forEach(plan.frame.root.children, (child, index) => {
               const sampleFrame: Drawn.Frame = {
@@ -539,7 +557,7 @@ const resolveWith = <A, E>(scene: Drawn.Frame, fonts: Metrics.Fonts, resolver: R
               )
             })
             drawn.set(placement.path, {
-              href: yield* resolver.nativeLayer(placement, plan, noLayers, native, samples),
+              href: yield* resolver.nativeLayer(placement, plan, noLayers, native, images, samples),
               ...plan.place,
               sampling: placement.layer.sampling ?? "smooth",
             })
@@ -547,7 +565,7 @@ const resolveWith = <A, E>(scene: Drawn.Frame, fonts: Metrics.Fonts, resolver: R
           }
           const innerLayers = yield* resolve(plan.frame).pipe(Effect.mapError(rebased(layerWithin(placement))))
           drawn.set(placement.path, {
-            href: yield* resolver.nativeLayer(placement, plan, innerLayers, native),
+            href: yield* resolver.nativeLayer(placement, plan, innerLayers, native, images),
             ...plan.place,
             sampling: placement.layer.sampling ?? "smooth",
           })
@@ -566,7 +584,14 @@ const resolveWith = <A, E>(scene: Drawn.Frame, fonts: Metrics.Fonts, resolver: R
             )
           : inPlace(plan.frame, layerWithin(placement))
         drawn.set(placement.path, {
-          href: yield* resolver.layer(placement, plan, pixels),
+          href: yield* resolver.layer(
+            placement,
+            plan,
+            pixels,
+            yield* Effect.forEach(inputs, ({ input, scene, within }) =>
+              inPlace(scene, within).pipe(Effect.map((drawn) => ({ input, drawn }))),
+            ),
+          ),
           ...plan.place,
           sampling: placement.layer.sampling ?? "smooth",
         })
@@ -733,7 +758,7 @@ export const resolveLayers = <E>({
             }
             return undefined
           },
-          nativeLayer: Effect.fnUntraced(function* (placement, plan, innerLayers, kind, samples) {
+          nativeLayer: Effect.fnUntraced(function* (placement, plan, innerLayers, kind, images, samples) {
             const { layer, path } = placement
             const chain = layer.filters ?? []
             const decoded: NativeLayer["filters"] =
@@ -746,16 +771,22 @@ export const resolveLayers = <E>({
                   }
                 : {
                     kind,
-                    passes: yield* Effect.forEach(
-                      chain,
-                      ({ filter, params }): Effect.Effect<Sksl.Program, MissingAsset | Pixels.SourceError> => {
-                        const drawer = filters.get(filter)
-                        const bind = drawer === undefined ? undefined : Sksl.preparedFilters.get(drawer)
-                        return bind === undefined
-                          ? Effect.fail(new MissingAsset({ kind: "filter", key: filter }))
-                          : bind(given(params)).pipe(Effect.mapError(onLayer(path)))
-                      },
-                    ),
+                    passes: yield* Effect.forEach(chain, ({ filter, params }, pass) => {
+                      const drawer = filters.get(filter)
+                      const bind = drawer === undefined ? undefined : Sksl.preparedFilters.get(drawer)
+                      const inputs = images.filter((i) => i.pass === pass)
+                      return bind === undefined
+                        ? Effect.fail<MissingAsset | Pixels.SourceError>(
+                            new MissingAsset({ kind: "filter", key: filter }),
+                          )
+                        : bind(
+                            given(params),
+                            inputs.map((i) => i.name),
+                          ).pipe(
+                            Effect.mapError(onLayer(path)),
+                            Effect.map((shader) => ({ shader, inputs })),
+                          )
+                    }),
                   }
             return yield* nativeLayer({
               frame: plan.frame,
@@ -768,7 +799,7 @@ export const resolveLayers = <E>({
             }).pipe(Effect.mapError(rebased(layerWithin(placement))))
           }),
         }),
-    layer: Effect.fnUntraced(function* ({ layer, path }, plan, pixels) {
+    layer: Effect.fnUntraced(function* ({ layer, path }, plan, pixels, images) {
       const { width, height } = plan.frame
       if (pixels.length !== width * height * 4) {
         return yield* Effect.die(
@@ -778,7 +809,7 @@ export const resolveLayers = <E>({
       // Each filter draws anew what the one before drew, on the same grid. Point filters built into
       // corte never read neighbors from `layer`, so they write straight into `drawn` without a copy.
       let drawn = { width: plan.columns, height: plan.rows, rgba: pixels }
-      for (const { filter, params } of layer.filters ?? []) {
+      for (const [pass, { filter, params }] of (layer.filters ?? []).entries()) {
         const native = Filters.byName.get(filter)
         const drawer = filters.get(filter) ?? native?.drawer
         if (drawer === undefined) return yield* new MissingAsset({ kind: "filter", key: filter })
@@ -786,7 +817,17 @@ export const resolveLayers = <E>({
           ? drawn
           : { width: drawn.width, height: drawn.height, rgba: new Uint8Array(drawn.rgba.length) }
         yield* drawer
-          .fill(canvas, given(params), drawn, plan.placement)
+          .fill(
+            canvas,
+            given(params),
+            drawn,
+            plan.placement,
+            new Map(
+              images
+                .filter((i) => i.input.pass === pass)
+                .map(({ input, drawn }) => [input.name, { width: input.width, height: input.height, rgba: drawn }]),
+            ),
+          )
           .pipe(
             Effect.mapError(onLayer(path)),
             Effect.withSpan(Measure.drawing.filters, { attributes: { [Measure.name]: filter } }),
@@ -817,7 +858,11 @@ const hasText = (node: Drawn.Node): boolean => {
     case "TextPath":
       return node.fontSize > 0
     case "Group":
-      return node.children.some(hasText) || (node.mask?.some(hasText) ?? false)
+      return (
+        node.inputs?.some((i) => i.children.some(hasText)) ||
+        node.children.some(hasText) ||
+        (node.mask?.some(hasText) ?? false)
+      )
     case "Instances":
     case "Pixels":
       return node.inputs?.some((input) => input.children.some(hasText)) ?? false

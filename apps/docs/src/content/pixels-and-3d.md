@@ -141,28 +141,22 @@ Use `Vignette.with(params)` alongside `Filters.Grain.with(params)`. It draws whe
 
 ## Shaders
 
-Give `Pixels.source` or `Pixels.filter` an `sksl` program in place of `draw` to use Skia’s shader language. Both bind the same numbers, colors and vectors. Your code defines `half4 main(float2 p)` with coordinates in raster pixels from the top left and returns premultiplied RGBA. To apply SkSL to an existing layer and its children, add a `Pixels.filter` to that layer.
+Write a `Pixels.sksl` template in `Pixels.source` or `Pixels.filter`. Both define `half4 main(float2 p)` and return premultiplied RGBA. A source measures `p` in raster pixels from the top left of `canvasSize`. A filter measures it in the layer’s local units, the same units as `layerSize` and `reach`. Read the preceding pass with `layer.eval(p)`.
 
-A shader can sample other drawings. Declare their names in `inputs` and pass the drawings by name to `h.pixels.source`. Each drawing fills the source's box. A view inside reads that box through `Video.Size`. Changing `resolution` changes how many pixels the shader samples while keeping text and layout in place. If the same view draws a source more than once with the same input names, give each instance a distinct key with `h.pixels.key("left").source(...)`. The key stays with that instance when the drawings move. This shader melts a title.
+Make an input once beside the program. Interpolate its reads in the template and give `.with` one object containing the parameters and all drawings and data the program reads. Each drawing fills the source's box. A view inside reads that box through `Video.Size`. Changing `resolution` changes how many pixels the shader samples while keeping text and layout in place. If the same view draws a source more than once with the same input names, give each instance a distinct key with `h.pixels.key("left").source(...)`. The key stays with that instance when the drawings move. This shader melts a title.
 
 ```ts
 import { Schema } from "effect"
 import { Pixels, Scene, Video } from "corte-video"
 
+const picture = Pixels.input.picture("picture")
 export const Melt = Pixels.source("Melt", {
   params: Schema.Struct({ t: Schema.Finite, drip: Schema.Finite, tint: Scene.Color }),
-  inputs: ["picture"],
-  sksl: `
-  uniform shader picture;
-  uniform float2 pictureSize;
-  uniform float2 canvasSize;
-  uniform float t;
-  uniform float drip;
-  uniform float3 tint;
+  sksl: Pixels.sksl`
   half4 main(float2 p) {
     float2 uv = p / canvasSize;
     float fall = drip * (0.5 + 0.5 * sin(uv.x * 40.0 + t)) * uv.y;
-    half4 seen = picture.eval(float2(uv.x, uv.y - fall) * pictureSize);
+    half4 seen = ${picture.sample}(float2(uv.x, uv.y - fall));
     return half4(seen.rgb * half3(tint), seen.a);
   }`,
 })
@@ -172,19 +166,58 @@ export const Melting = Video.view({
   reads: { time: Video.Time },
   view: (h) =>
     h.pixels
-      .source(Melt.with({ t: h.reads.time.age, drip: 0.2, tint: "#FFD0F0" }), {
+      .source(Melt.with({ t: h.reads.time.age, drip: 0.2, tint: "#FFD0F0",
         picture: h.label.geometry({ align: "center" }).style({ fontSize: 200, fill: "#FFFFFF" }).children("MELT"),
-      })
+      }))
       .geometry({ width: "fill", height: "fill" }),
 })
 ```
 
-- Declare one uniform per param. A number is a `float`, a tuple uses `float2` to `float4`, and a color uses `float3` for RGB.
-- Each named input is a `uniform shader`. Sample it in its own pixel coordinates with `picture.eval(p)`. `pictureSize` and `canvasSize` give the input and output dimensions in pixels.
+- Corte declares one uniform per parameter. A number is a `float`, a tuple uses `float2` to `float4`, and a color uses `float3` for RGB.
+- `${picture.sample}(uv)` reads a drawing from 0 to 1 on each axis. `${picture.cells}()` returns its pixel dimensions and `${picture.load}(int2(x, y))` reads one pixel by index. Pass `Video.texture(size, drawing)` for an independent size.
 
 A shader that fails to compile reports its name and line when the film first uses it. Skia draws shaders on GPU or CPU, according to the rasterizer selected for the film. A 3D source opens its device on first use.
 
-When porting a WGSL source, `p / canvasSize` gives the old normalized UV. Multiply that UV by an input's size before calling its `eval` to keep the whole input fitted when either size changes. SkSL inputs return premultiplied colors and sample linearly with clamped edges. Multiply any newly generated RGB by its alpha before returning it. Skia runtime effects use the GLSL ES 2.0 profile, which requires statically bounded loops.
+### Shared functions, lists and grids
+
+A `Pixels.declare` template defines one function. Each shader gets one copy of every function it calls, even through other functions. Here the filter needs a drawing and a list because `glow` reads both. Adding another point changes the list alone.
+
+```ts
+import { Pixels, Video } from "corte-video"
+
+const mask = Pixels.input.picture("mask")
+const points = Pixels.input.list("points", { size: 2, max: 16 })
+const glow = Pixels.declare`float glow(float2 uv) {
+  float light = 0.0;
+  for (int i = 0; i < ${points.max}; ++i) {
+    if (i < ${points.count}()) {
+      light += exp(-40.0 * distance(uv, ${points.load}(i)));
+    }
+  }
+  return light * ${mask.sample}(uv).a;
+}`
+const Shine = Pixels.filter("Shine", {
+  sksl: Pixels.sksl`half4 main(float2 p) {
+    half4 c = layer.eval(p);
+    return half4(mix(c.rgb, half3(c.a), half(min(1.0, ${glow}(p / layerSize)))), c.a);
+  }`,
+})
+
+export const Light = Video.view({
+  name: "Light",
+  view: (h) => h.layer.style({
+    fill: "#183355",
+    filters: [Shine.with({
+      mask: h.ellipse.style({ fill: "white" }),
+      points: Pixels.list([0.3, 0.5, 0.7, 0.5], { size: 2 }),
+    })],
+  }),
+})
+```
+
+SkSL loops need a constant bound. `${points.max}` supplies it. The count can change each frame, down to zero. Out-of-range loads return zero. More entries than `max` fail the frame with both lengths. `corte frame --json` shows the count in `pixelPrograms`.
+
+For a curve, make `Pixels.input.grid("curve", { dimensions: 1 })` and give it `Pixels.grid([0, 0.7, 1], { cells: [3], low: [0], high: [1], at: "corners" })`. A 2D field uses two axes, x fastest. `sample` blends across the box and `load` reads one cell. Values sit at cell centers by default. Use `edge: "repeat"` or `"zero"` on a picture or grid input to change the default clamp. Lists and grids hold one to four floats per entry and up to 8192 entries per axis. Skia samples raw float32 images without color conversion. Sampling can have half precision on the GPU.
 
 ## 3D
 

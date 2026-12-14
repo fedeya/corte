@@ -657,31 +657,26 @@ export const demo = Effect.gen(function* () {
   use `Filters.Grain.with({ amount: 0.08 })` the same way. Both sources and filters accept
   `sksl` instead of `draw`, with numbers, colors and vectors as uniforms. For JavaScript filters,
   measure from `canvas.box` in `canvas.scale` units so the effect stays on the layer as it moves.
-- **A shader over any scene: `Pixels.source`**, SkSL in Skia. Its `inputs` name the drawings passed to `h.pixels.source`, so it can bend whatever a shot draws (the trip in
+- **A shader over any scene: `Pixels.source`**, SkSL in Skia. Its template reads drawings supplied to `.with`, so it can bend whatever a shot draws (the trip in
   `examples/turbina`):
 
 ```ts
 import { Pixels, Video } from "corte-video"
 import { Effect, Schema } from "effect"
 
+const picture = Pixels.input.picture("picture")
 const Bend = Pixels.source("Bend", {
   // One uniform per param: numbers are float, tuples float2 to float4, colors float3.
   params: Schema.Struct({
     t: Schema.Finite,
     swirl: Schema.Finite.pipe(Schema.withConstructorDefault(Effect.succeed(1))), // may be left out
   }),
-  inputs: ["picture"],
-  sksl: `
-  uniform shader picture;
-  uniform float2 canvasSize;
-  uniform float2 pictureSize;
-  uniform float t;
-  uniform float swirl;
+  sksl: Pixels.sksl`
   half4 main(float2 xy) {
     float2 p = (xy - canvasSize * 0.5) / canvasSize.y;
     float turn = swirl * length(p) + t;
     float2 q = float2(p.x * cos(turn) - p.y * sin(turn), p.x * sin(turn) + p.y * cos(turn));
-    return picture.eval((q * canvasSize.y / canvasSize + 0.5) * pictureSize);
+    return ${picture.sample}(q * canvasSize.y / canvasSize + 0.5);
   }`,
 })
 
@@ -691,17 +686,20 @@ export const Swirl = Video.view({
   reads: { time: Video.Time },
   view: (h) =>
     h.pixels
-      .source(Bend.with({ t: h.reads.time.age, swirl: 1.5 }), {
+      .source(Bend.with({ t: h.reads.time.age, swirl: 1.5,
         picture: h.label.geometry({ align: "center" }).style({ fontSize: 240, fill: "#FFFAED" }).children("SWIRL"),
-      })
+      }))
       .geometry({ width: "fill", height: "fill" }),
 })
 ```
 
-  `main(float2 p)` receives raster pixels from the top left and returns premultiplied RGBA.
-  Declare uniforms for params and `canvasSize` for the output size. Sample each input in its
-  own pixels with `picture.eval(p)`. A drawing follows the source box and resolution.
-  Declare fixed input names with `inputs: ["picture"]` on JavaScript or SkSL sources.
+  Return premultiplied RGBA. Corte declares the uniforms. A source reads raster pixels and `canvasSize`.
+  A filter reads `layer.eval(p)` in local units and `layerSize`. Both can sample drawings at normalized UVs.
+  Define inputs outside the view. Share a function with `Pixels.declare` and interpolate it at the call.
+  For lists use `Pixels.input.list("points", { size: 2, max: 32 })` and `Pixels.list(values, { size: 2 })`.
+  Loop to `${points.max}`, checking `i < ${points.count}()` before `${points.load}(i)`.
+  `Pixels.input.grid` reads 1D and 2D `Pixels.grid` values by `sample` or `load`. Inspect `pixelPrograms` in `corte frame --json`.
+  Only JavaScript sources declare names with `inputs: ["picture"]` and take drawings separately.
   Use distinct `.key(...)` values for repeated instances of a source with the same input names.
   For an independent size, pass `{ screen: Video.texture({ width: 640, height: 360 }, scene) }`. A compile error names the line in `sksl`.
 - **`Material.shadowCatcher({ opacity: 0.6 })`** from `corte-video/kit` shows shadows over footage. Leave the world background clear, enable `light.shadow: {}` or `shadow: true` on a point light or spot and apply the material to the floor or wall. Optional `color` is opaque CSS, black by default. Custom shaders read `input.shadow` after lighting in ``composite: { alpha: "blend", wgsl: Space.wgsl`pixel = vec4f(0, 0, 0, input.shadow);` }``. Use `alpha: "preserve"` to edit RGB alone and keep depth and casting.

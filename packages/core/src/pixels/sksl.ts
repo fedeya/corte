@@ -4,7 +4,11 @@ import * as Schema from "effect/Schema"
 import type * as Pixels from "../pixels.ts"
 import * as Native from "@corte/runtime/Native"
 
+import type { Image } from "./bindings.ts"
+import type { Edge } from "./data.ts"
 export interface Program {
+  readonly edges: Readonly<Record<string, Edge>>
+  readonly images: Readonly<Record<string, Image>>
   readonly name: string
   readonly source: string
   readonly uniforms: Readonly<Record<string, ReadonlyArray<number>>>
@@ -13,7 +17,7 @@ export interface Program {
 // The compositor binds these directly. Drawers still support rasterizers that work with RGBA.
 export const preparedFilters = new WeakMap<
   Pixels.FilterDrawer,
-  (params: unknown) => Effect.Effect<Program, Pixels.SourceError>
+  (params: unknown, names?: ReadonlyArray<string>) => Effect.Effect<Program, Pixels.SourceError>
 >()
 export const preparedSources = new WeakMap<
   Pixels.Drawer,
@@ -21,13 +25,14 @@ export const preparedSources = new WeakMap<
 >()
 
 type Sizes = Readonly<Record<string, number>>
-type Check = (source: string, params: Sizes, inputs?: ReadonlyArray<string>) => void
+type Check = (source: string, params: Sizes, inputs: ReadonlyArray<string>) => void
 type Apply = (
   input: Uint8Array,
   width: number,
   height: number,
   placement: Pixels.Placement,
   filter: Program,
+  inputs: ReadonlyArray<Pixels.Canvas & { readonly name: string }>,
 ) => Promise<Uint8Array>
 type Draw = (
   width: number,
@@ -65,7 +70,7 @@ export class CompileError extends Schema.TaggedError<CompileError>()("SkslCompil
   }
 }
 
-const checked = Effect.fnUntraced(function* (source: string, params: Sizes, inputs?: ReadonlyArray<string>) {
+const checked = Effect.fnUntraced(function* (source: string, params: Sizes, inputs: ReadonlyArray<string>) {
   const native = yield* binding
   yield* Effect.try({
     try: () => native.checkSksl(source, params, inputs),
@@ -74,11 +79,28 @@ const checked = Effect.fnUntraced(function* (source: string, params: Sizes, inpu
   return native
 })
 
-export const compileFilter = Effect.fnUntraced(function* (source: string, params: Sizes) {
-  const { applySkslFilter } = yield* checked(source, params)
-  return Effect.fnUntraced(function* (input: Pixels.Canvas, placement: Pixels.Placement, filter: Program) {
+export const compileFilter = Effect.fnUntraced(function* (
+  source: string,
+  params: Sizes,
+  children: ReadonlyArray<string>,
+) {
+  const { applySkslFilter } = yield* checked(source, params, children)
+  return Effect.fnUntraced(function* (
+    input: Pixels.Canvas,
+    placement: Pixels.Placement,
+    filter: Program,
+    inputs: Pixels.Inputs,
+  ) {
     const result = yield* Effect.tryPromise({
-      try: () => applySkslFilter(input.rgba, input.width, input.height, placement, filter),
+      try: () =>
+        applySkslFilter(
+          input.rgba,
+          input.width,
+          input.height,
+          placement,
+          filter,
+          [...inputs].map(([name, image]) => ({ ...image, name })),
+        ),
       catch: (cause) => new SkslCallError({ cause }),
     })
     return yield* bytes(result)

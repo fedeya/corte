@@ -109,7 +109,10 @@ export const PampaView = <R, Clock extends boolean>(
 
 /** `content` seen through the trip: drawn first to a texture, then bent by `Viaje`. */
 export const TripView = (h: Video.H, params: Trip, content: ReadonlyArray<Video.Content>, resolution = 1) =>
-  h.pixels.source(Viaje.with(params), { picture: content }).geometry(full).style({ resolution })
+  h.pixels
+    .source(Viaje.with({ ...params, picture: content }))
+    .geometry(full)
+    .style({ resolution })
 
 /** A soft dark edge round the frame. */
 export const Vignette = (h: Video.H, strength = 0.45) =>

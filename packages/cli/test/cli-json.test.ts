@@ -890,6 +890,36 @@ describe.concurrent("the CLI answers in JSON", { timeout: 60_000 }, () => {
     60_000,
   )
 
+  it.effect("reports a SkSL list's actual length and limit without its floats", () =>
+    Effect.gen(function* () {
+      const root = fileURLToPath(new URL("../../..", import.meta.url))
+      const fs = yield* FileSystem.FileSystem
+      yield* fs.makeDirectory(`${root}/out`, { recursive: true })
+      const folder = yield* fs.makeTempDirectoryScoped({ directory: `${root}/out` })
+      yield* fs.writeFileString(
+        `${folder}/Film.ts`,
+        [
+          'import { Effect } from "effect"',
+          'import { Film, Pixels, Video } from "corte-video"',
+          'const beads = Pixels.input.list("beads", { max: 12 })',
+          'const Lens = Pixels.source("Lens", {',
+          "  sksl: Pixels.sksl`half4 main(float2 p) { return half4(${beads.load}(8)); }`,",
+          "})",
+          'const Drop = Video.view({ name: "Drop", view: h => h.pixels.geometry({ width: 20, height: 20 })',
+          "  .source(Lens.with({ beads: Pixels.list(Array(9).fill(1)) })) })",
+          "export default Film.entry(Film.make({ video: { width: 20, height: 20, fps: 10 },",
+          '  timeline: () => Film.shot(Drop, Effect.void, { length: "1 second" }) }))',
+        ].join("\n"),
+      )
+      const frame = yield* corte(folder, ["frame", "Film.ts", "--at", "0", "--output", "drop.png", "--json"])
+      expect(frame.answer).toMatchObject({
+        ok: true,
+        pixelPrograms: [{ name: "Lens", inputs: { beads: { kind: "list", size: 1, count: 9, max: 12 } } }],
+      })
+      expect(frame.answer).not.toHaveProperty("pixelPrograms.0.inputs.beads.values")
+    }).pipe(Effect.scoped, Effect.provide(services)),
+  )
+
   it.effect(
     "frame and strip write the format the output's name asks for, and say what a JPEG couldn't keep",
     () =>
