@@ -35,7 +35,7 @@ Some modules contain both a contract and uses of it. Recipe catalogs share one e
 | Composition | [Film](packages/core/src/film.ts), [Cut](packages/core/src/cut.ts), [Moment](packages/core/src/moment.ts), [Tempo](packages/core/src/tempo.ts) | Core owns occurrences, exact film time, beats and sampling. Music owns scoring, instruments and beat detection. |
 | Views | [Video](packages/core/src/effect-ui/vocabulary.ts), [VideoUI](packages/core/src/effect-ui/video-ui.ts), [Replay](packages/core/src/effect-ui/replay.ts) | Core builds and captures views and replays messages. Studio records edits. |
 | Drawing | [Scene](packages/core/src/scene.ts), [Space](packages/geometry/src/space.ts), [Space](packages/space/src/space.ts), [Deform](packages/core/src/deform.ts) | Core describes scenes and deformation fields. Space poses and renders 3D worlds. Geometry computes shapes and fields. Materials builds reusable finishes. |
-| Motion | [Animation](packages/core/src/animation.ts), [Easing](packages/core/src/easing.ts), [Camera](packages/motion/src/camera.ts) | Core samples tracks, curves, seeded variation and lifetimes. Motion owns trajectories and framing. Particles owns emitter shapes and forces. Physics owns simulations. |
+| Motion | [Animation](packages/core/src/animation.ts), [Easing](packages/core/src/easing.ts), [Camera](packages/motion/src/camera.ts), [Physics](packages/physics/src/physics.ts) | Core samples tracks, curves, seeded variation and lifetimes, and steps and samples any simulation at a fixed rate. Motion owns trajectories and framing. Particles owns emitter shapes and forces. Physics owns the solver and what it simulates: bodies, shapes, contacts. |
 | Geometry | [Path](packages/geometry/src/path.ts), [Points](packages/geometry/src/points.ts) | Core draws paths, finds their bounds and works with native regions. Geometry owns length, sampling, edits and point distribution. |
 | Rigging | [Kinematics](packages/rigging/src/kinematics.ts), [Rig2D](packages/rigging/src/rig-2d.ts) | Rigging owns joint constraints, pose evaluation and skinning a drawing. Kit can use them for a gesture. |
 | Effects | [Pixels](packages/core/src/pixels.ts), [Filters](packages/core/src/filters.ts), [Transition](packages/effects/src/transition.ts) | Core runs shaders, decodes layer filters and schedules shot overlaps. Effects implements the filters and transitions. Kit combines them into a look. |
@@ -186,6 +186,11 @@ import each symbol from the package that implements it.
   The [camera element](packages/core/src/effect-ui/elements.ts) asks for a framing
   at the current time. [Layout](packages/core/src/layout/framing.ts) resolves
   the targets and applies the transform once, including to attached drawings.
+- **Physics** owns Rapier, in the build that gives the same numbers on every machine, and what it
+  [simulates](packages/physics/src/physics.ts): bodies, their shapes, contacts and when a pile
+  settles. It steps through Core's [fixed-rate simulation](packages/core/src/time/simulation.ts),
+  which keeps every step for a frame to read, and reads turns back with Runtime's vector math as
+  Space places them. Its engine is a service a Layer builds before film time starts.
 - **Rigging** owns OpenBone, the solver and [binding a drawing to a
   skeleton](packages/rigging/src/internal/rig-2d-path.ts). The binding uses
   `Path.cubicContours` to turn a drawing into editable cubic curves, including the
@@ -278,7 +283,10 @@ import each symbol from the package that implements it.
 - Prepare model outputs, media and simulations before drawing. For stateful motion, key
   prepared data by inputs, seed and timing. A revision invalidates affected data. A frame
   reads that data or replays from a known state so a seek never depends on the last frame drawn.
+  `Animation.simulate` and `Physics.simulate` step again each time the timeline runs and keep
+  every step, so nothing is cached between runs for an edit to leave stale.
 - Check the [rig](examples/features/Rig2D.ts), [particles](examples/features/Particles.ts),
+  [toppled crates](examples/features/Topple.ts),
   [headlights in fog](examples/features/Headlights.ts),
   [3D board with a filtered layer and projected text](examples/features/Board.ts) and
   [station jingle](examples/kit/Station.ts). Draw a later frame, the first, then the

@@ -1,4 +1,4 @@
-import { type Vec, cross, dot, subtract, unit } from "@corte/runtime/Vector"
+import { type Basis, type Vec, cross, dot, subtract, unit } from "@corte/runtime/Vector"
 import { toLinear } from "@corte/runtime/Color"
 import type { Camera } from "@corte/core/Space"
 import { channels } from "@corte/core/internal/space-engine"
@@ -181,35 +181,9 @@ export const affine = (placed: Placed): Affine => {
   ]
 }
 
-// Turns read back: the degrees `affine` turns by, from where a turn carries the three axes.
-
-/** A turn as where it carries +x, +y and +z: its matrix's columns, each one long, square to each other. */
-export type Basis = readonly [Vec, Vec, Vec]
-
-/** An angle in (-180, 180]. */
-const wrap = (degrees: number) => 180 - ((((180 - degrees) % 360) + 360) % 360)
-
-/**
- * The degrees round x, then y, then z whose turn Rz · Ry · Rx carries the axes as `basis` says.
- * The turn round z is read first, then y, then x from what z and y leave, so each angle agrees
- * with the others even where y is a quarter turn and x and z turn round the same line. Of the two
- * triples every turn has, it gives the one with the least turning: [0, 180, 0] rather than
- * [180, 0, 180], as a person would write it.
- */
-export const turnsOf = ([x, y, z]: Basis): Vec => {
-  const across = Math.hypot(x[0], x[1])
-  const aroundZ = across < 1e-12 ? 0 : Math.atan2(x[1], x[0])
-  const aroundY = Math.atan2(-x[2], across)
-  const [cosine, sine] = [Math.cos(aroundZ), Math.sin(aroundZ)]
-  const aroundX = Math.atan2(sine * z[0] - cosine * z[1], cosine * y[1] - sine * y[0])
-  const toDegrees = 180 / Math.PI
-  const near: Vec = [aroundX * toDegrees, aroundY * toDegrees, aroundZ * toDegrees]
-  const far: Vec = [wrap(near[0] + 180), wrap(180 - near[1]), wrap(near[2] + 180)]
-  const turning = (turns: Vec) => Math.abs(turns[0]) + Math.abs(turns[1]) + Math.abs(turns[2])
-  const [a, b, c] = turning(far) < turning(near) ? far : near
-  // `+ 0` makes -0 a plain 0.
-  return [a + 0, b + 0, c + 0]
-}
+// Turns read back: the degrees `affine` turns by, from where a turn carries the three axes. Physics
+// reads a body's turn back with the same rule, so it lives with the vectors.
+export { type Basis, turnsOf } from "@corte/runtime/Vector"
 
 /**
  * The least turn that carries `from`, one of the axes, onto the direction `to`, one long: round

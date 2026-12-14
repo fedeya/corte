@@ -342,6 +342,92 @@ count and range of added widths in scene units before clipping, per view. The ma
 has no `pass` name. A sprite inherits the nearest supplied `spriteTravel` in nested
 batches. Set it to `[0, 0, 0]` to clear it.
 
+### Bodies that fall, hit and stack
+
+`Physics.simulate` drops, knocks over and stacks solid bodies: crates, balls, a tower. It runs in
+the timeline and starts at the moment of the film it runs at, as a sound played there does. It
+steps at a fixed rate and keeps where every body is at every step. Any view reads the poses at its
+moment with `Physics.at` and hands each to `.placement`, so a frame depends on the world and the
+time alone, and a shot that cuts in later sees the bodies where they are by then. The engine is [Rapier](https://rapier.rs), in the build
+that gives the same numbers on every machine: give it to the film with `Film.provide(Physics.layer)`.
+
+```ts
+import { Film, Physics, Space, Video } from "corte-video"
+import { Effect } from "effect"
+
+const crate = { width: 0.5, height: 0.5, depth: 0.5 }
+
+const bodies = {
+  floor: { kind: "fixed", shape: { kind: "box", width: 40, height: 0.2, depth: 40 }, position: [0, -0.1, 0] },
+  tower: Array.from({ length: 6 }, (_, i): Physics.Dynamic => ({
+    kind: "dynamic",
+    shape: { kind: "box", ...crate },
+    position: [0, 0.25 + i * 0.5, 0],
+  })),
+  ball: { kind: "dynamic", shape: { kind: "sphere", radius: 0.4 }, position: [-5, 0.4, 0], velocity: [8, 0, 0], density: 20 },
+} satisfies Physics.Bodies
+
+const Wreck = (fall: Physics.Simulation<typeof bodies>) =>
+  Space.view({
+    name: "Wreck",
+    reads: { time: Video.Time },
+    view: (h) => {
+      const poses = Physics.at(fall, h.reads.time)
+      return h.world.camera({ position: [2, 2, 7], target: [0, 1, 0], projection: { kind: "perspective", fov: 40 } }).children(
+        h.box.geometry({ width: 40, height: 0.2, depth: 40 }).placement(poses.floor),
+        ...poses.tower.map((pose) => h.box.geometry(crate).placement(pose).material({ color: "#C08040" })),
+        h.sphere.geometry({ radius: 0.4 }).placement(poses.ball).material({ color: "#202020" }),
+      )
+    },
+  })
+
+export default Film.make({
+  video: { width: 1280, height: 720, fps: 30 },
+  timeline: () =>
+    Effect.gen(function* () {
+      const fall = yield* Physics.simulate({ length: "6 seconds", bodies })
+      const Shot = Video.view({ name: "Shot", view: (h) => h.space(Wreck(fall)(h, {})) })
+      yield* Film.shot(Shot, { length: "6 seconds" })
+    }),
+}).pipe(Film.provide(Physics.layer))
+```
+
+A body is `"dynamic"`, pulled by gravity and pushed by the others; `"fixed"`, a floor or a wall;
+or `"kinematic"`, moved by the film with a `placement` of the simulation's moment, read as a view
+reads its own (`Animation.progress(now, { start: hit, length: "0.3 seconds" })`), as a paddle or a
+hand is, and pushing what it meets. Its shape is a `box`, `sphere` or `cylinder` sized as `Space.box`,
+`Space.sphere` and `Space.cylinder` size theirs, so the same numbers draw it and collide it, or
+the convex `hull` of a mesh. Ground that doesn't move can be a mesh's own triangles, a `surface`.
+A list under one name, as `tower` is, reads back as a list of poses. `friction`, `bounce`,
+`density` and `drag` say how it moves and meets; `velocity`, `spin` and `pushes` set it going.
+
+What the simulation found can time the rest of the film, as moments of it. `contacts` lists every
+time two bodies started to touch, in order, with how fast they met: play a knock at each hit hard
+enough to hear. `settled` is when every body that falls came to rest, if it did before `end`, for a
+shot that ends a moment after the pile stops:
+
+```ts
+import { Effect, Option } from "effect"
+import { Film, Moment, Physics, Sound } from "corte-video"
+import { Foley } from "corte-video/kit"
+
+export const knocks = <B extends Physics.Bodies>(fall: Physics.Simulation<B>) =>
+  Effect.gen(function* () {
+    for (const hit of fall.contacts.filter((contact) => contact.speed > 1.5)) {
+      yield* Effect.forkScoped(
+        Effect.andThen(Film.until(hit.at), Sound.play(Foley.clack(), { gain: Math.min(1, hit.speed / 6) })),
+      )
+    }
+    yield* Film.until(Moment.add(Option.getOrElse(fall.settled, () => fall.end), "1 second"))
+  })
+```
+
+Simulating takes about 30 ms for ten bodies over ten seconds at 120 steps a second, 110 ms for a
+hundred and 1.1 s for five hundred, on an Apple laptop, each time the timeline runs, in every process that renders
+part of it. A hundred bodies keep 3.2 MB of records, and reading a moment of them takes about
+35 µs. Nothing is kept between runs, so an edit to the world always simulates again. There are no
+joints, no locked axes and no 2D bodies yet.
+
 ### Point clouds from arrays
 
 `h.points` draws many points as one thing, from arrays, the way a Drei `<Points positions

@@ -23,6 +23,7 @@
     "@corte/geometry",
     "@corte/kit",
     "@corte/motion",
+    "@corte/physics",
     "@corte/rigging",
     "@corte/space",
     "@corte/cli",
