@@ -662,7 +662,6 @@ fn illuminate(in: Lit, front: bool, open: f32) -> Shaded {
       layers = layers_at(u32(optics[1].w + 0.5), in.uv);
       // A film on an otherwise diffuse base adds the default shiny finish only where present.
       if (!shiny && layers.iridescence > 0.0) {
-        shiny = true;
         roughness = 0.5;
       }
       // As much as its volume map lets through here, and as thick.
@@ -671,7 +670,6 @@ fn illuminate(in: Lit, front: bool, open: f32) -> Shaded {
     }
   }
   // @film-surface
-  shiny = shiny && (ior > 1.0 || metalness > 0.0);
   if ((u32(in.extra.w) & 1u) != 0u) {
     // As it is, whatever the light, and glowing on top if it glows.
     var flat: Shaded;
@@ -685,10 +683,14 @@ fn illuminate(in: Lit, front: bool, open: f32) -> Shaded {
   let f0 = mix(vec3f(dielectric), albedo, metalness);
   // What its layers do with light here; nothing at all without them.
   let response = respond(layers, in, normal, toward_eye, dielectric, albedo, metalness);
+  // A film has its own reflecting interfaces even when the base matches air.
+  shiny = (shiny && (ior > 1.0 || metalness > 0.0)) || response.iridescence > 0.0;
+  var film_share = 0.0;
   if (response.iridescence > 0.0) {
-    // The film reflects that much more, which what's under it no longer sends.
+    // Both diffuse and transmitted light use one share for all three channels.
     let film = response.environment_film;
-    diffuse *= 1.0 - response.iridescence * max(film.r, max(film.g, film.b));
+    film_share = min(1.0, max(film.r, max(film.g, film.b)));
+    diffuse *= 1.0 - response.iridescence * film_share;
   }
   let glancing_eye = glancing(dot(normal, toward_eye)) * select(metalness, 1.0, ior > 1.0);
   // A clear coat on top, as lacquer: a layer of its own, as shiny as its roughness whatever is
@@ -815,7 +817,9 @@ fn illuminate(in: Lit, front: bool, open: f32) -> Shaded {
     reflected += coat_around * coat_fresnel * mix(1.0, 0.5, coat_roughness);
   }
   if (transmission > 0.0) {
-    let fresnel = dielectric + (max(1.0 - roughness, dielectric) - dielectric) * glancing_eye;
+    let base = dielectric + (max(1.0 - roughness, dielectric) - dielectric) * glancing_eye;
+    // Leave coverage for the reflection even when the view behind the film is clear.
+    let fresnel = mix(base, film_share, response.iridescence);
     out.through = transmission * (1.0 - metalness) * (1.0 - fresnel) * under;
     out.tint = albedo;
     // Snell's law. A mesh-local ray of given length travels farther under

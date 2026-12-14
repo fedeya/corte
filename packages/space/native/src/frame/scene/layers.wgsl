@@ -142,7 +142,7 @@ fn respond(layers: Layers, in: Lit, normal: vec3f, v: vec3f, dielectric: f32, al
     r.anisotropy = clamp(strength, 0.0, 1.0);
   }
   let nv = dot(normal, v);
-  if (layers.iridescence > 0.0) {
+  if (layers.iridescence > 0.0 && (layers.film_ior > 1.0 || dielectric > 0.0 || metalness > 0.0)) {
     r.iridescence = clamp(layers.iridescence, 0.0, 1.0);
     r.film = Film(layers.film_ior, layers.thickest, dielectric, albedo, metalness);
     r.environment_film = film_reflection(r.film, nv);
@@ -175,7 +175,9 @@ fn layered_specular(r: Response, n: vec3f, v: vec3f, l: vec3f, roughness: f32, f
   }
   let fresnel = f0 + (vec3f(1.0) - f0) * glancing(lobe.y);
   if (r.iridescence > 0.0 && lobe.x > 0.0) {
-    return lobe.x * mix(fresnel, film_reflection(r.film, lobe.y), r.iridescence);
+    // A bare base matched to air has no glancing reflection to mix with a partial film.
+    let base = select(vec3f(0.0), fresnel, r.film.dielectric > 0.0 || r.film.metalness > 0.0);
+    return lobe.x * mix(base, film_reflection(r.film, lobe.y), r.iridescence);
   }
   return lobe.x * fresnel;
 }

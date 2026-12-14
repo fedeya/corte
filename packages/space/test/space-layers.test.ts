@@ -216,6 +216,38 @@ const linear = (channel: number) => {
   return c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4
 }
 
+it.effect.skipIf(!spaceReady)("reflects the film on an index-one base even over a transparent background", () =>
+  Effect.gen(function* () {
+    const film = { ior: 1.33, thickness: 380 }
+    const pane = (material: Space.Material) => ({
+      mesh: "pane",
+      color: "#000000",
+      material: { ior: 1, roughness: 0.5, ...material },
+    })
+    // A black base matched to air has neither diffuse light nor its own reflection.
+    for (const lighting of [sky({}), lamped({})]) {
+      const bare = yield* drawn({ ...lighting, things: [pane({})] })
+      const coated = yield* drawn({ ...lighting, things: [pane({ iridescence: film })] })
+      expect(colorful(bare)).toBe(0)
+      expect(colorful(coated)).toBeGreaterThan(20)
+    }
+    // With nothing behind the film its reflection must survive compositing over black.
+    const clear = (ior: number, strength: number) =>
+      drawn({
+        ...sky({}),
+        sky: { kind: "gradient", zenith: "white", horizon: "white", ground: "white", shown: false },
+        things: [pane({ transmission: 1, iridescence: { ...film, ior, strength } })],
+      })
+    const alpha = (picture: { readonly rgba: Uint8Array }) => picture.rgba[(48 * size + 48) * 4 + 3]!
+    const full = yield* clear(film.ior, 1)
+    expect(alpha(full)).toBeGreaterThan(5)
+    expect(colorful(full)).toBeGreaterThan(20)
+    expect(Math.abs(alpha(yield* clear(film.ior, 0.5)) - alpha(full) / 2)).toBeLessThanOrEqual(1)
+    expect(alpha(yield* clear(film.ior, 0))).toBe(0)
+    expect(alpha(yield* clear(1, 1))).toBe(0)
+  }).pipe(Effect.provide(services)),
+)
+
 it.effect.skipIf(!spaceReady)("colors direct reflections at the angle halfway between the light and the eye", () =>
   Effect.gen(function* () {
     // On black there is only the reflection. Its intensity depends on the lobe, its hue on the film.
