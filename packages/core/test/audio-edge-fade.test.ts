@@ -4,7 +4,7 @@ import { Film, Footage, Mix, Sound, Speech, Video } from "corte-video"
 import { highpass } from "@corte/audio/Filters"
 import { sampleRate } from "@corte/audio/Signal"
 import { soundtrack } from "../src/audio/placements.ts"
-import { mix } from "../src/audio/soundtrack.ts"
+import { mix, mixApart } from "../src/audio/soundtrack.ts"
 import { services } from "../../../tests/support.ts"
 import { stereoPcm16 } from "../../../tests/fixtures/wav.ts"
 
@@ -250,6 +250,56 @@ describe("cut-edge micro-fade (#147)", () => {
       const t = 0.002
       const expectedGain = 10 ** ((-60 + 60 * (t / 0.05)) / 20)
       expect(explicit[Math.round(t * sampleRate)]).toBeCloseTo(0.2 * Math.SQRT1_2 * expectedGain, 5)
+    }),
+  )
+
+  it.effect("preserves the stopped bus edge fade in balance attribution during the final 4 ms", () =>
+    Effect.gen(function* () {
+      const a = Sound.fromSamples("a", { sampleRate, channels: [new Float32Array(sampleRate).fill(0.2)] })
+      const b = Sound.fromSamples("b", { sampleRate, channels: [new Float32Array(sampleRate).fill(0.1)] })
+      const stopAt = 0.2
+      const group = Mix.group("beds", { role: "music" })
+      const prepared = yield* Film.prepare(
+        Film.make({
+          video,
+          timeline: () =>
+            Film.shot(
+              Black,
+              Effect.gen(function* () {
+                // Sound `a` feeds a short reverb insert whose tail extends past the group stop,
+                // while `b` starts after the insert closes so `splitLayer` separates them cleanly.
+                yield* Sound.play(a, { through: group, fadeOut: "0.02 seconds" })
+                yield* Effect.scoped(
+                  Effect.gen(function* () {
+                    yield* Mix.insertScoped(group, Mix.reverb({ tail: "0.3 seconds", wet: 0.3 }))
+                    yield* Effect.sleep("0.05 seconds")
+                  }),
+                )
+                yield* Effect.sleep("0.05 seconds")
+                yield* Sound.play(b, { through: group, fadeOut: "0.02 seconds" })
+                yield* Effect.sleep(`${stopAt - 0.1} seconds`)
+                yield* Mix.stop(group)
+                yield* Effect.sleep("0.2 seconds")
+              }),
+            ),
+        }),
+        undefined,
+      ).pipe(Effect.provide(services))
+      const mixed = mixApart({ ...soundtrack(prepared.layout, prepared.video.fps), video: prepared.video })
+      const stopSample = Math.round(stopAt * sampleRate)
+      // Compare a 1 ms window well before the stop against the final 1 ms inside the 4 ms bus edge fade.
+      const steady = mixed.balance?.(
+        { _tag: "Sound", index: 1, through: [] },
+        "music",
+        stopSample - 1000,
+        stopSample - 952,
+      )
+      const tail = mixed.balance?.({ _tag: "Sound", index: 1, through: [] }, "music", stopSample - 48, stopSample)
+      expect(steady?._tag).toBe("Measured")
+      expect(tail?._tag).toBe("Measured")
+      if (steady?._tag === "Measured" && tail?._tag === "Measured") {
+        expect(tail.level).toBeLessThan(steady.level - 15)
+      }
     }),
   )
 })
