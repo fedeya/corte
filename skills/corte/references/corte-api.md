@@ -793,6 +793,17 @@ export const Swirl = Video.view({
   misspelled one fails with `InvalidPartError`, naming the ones there are. A model with holes
   where its faces point the wrong way can take `.material({ doubleSided: true })`, or
   `.materials({ Leaves: { doubleSided: true } })` just for the leaves.
+- **Resting on a surface, picking what the camera sees:** don't compute a wave's or a terrain's
+  height by hand. `Space.hittable(parts)` takes the parts the view draws, as values, placed as the
+  renderer places them (deformations and posed rigid nodes included); `Space.hit(parts, { origin,
+  direction })` is the first surface met, `Space.hits` all of them, `Space.nearest(parts, point)`
+  the nearest point. A `Space.Hit` has `point`, `normal` (as lit), `faceNormal`, `distance`,
+  `front`, `local` (for `Space.surfacePoint`), and `keys`, `rows`, `surface`, `node`, `triangle`,
+  `uv` to tell which part. `Space.ray(camera, box, { x, y })` is the camera's ray through a pixel.
+  Pass the world, or parts it holds as they are: hits are in the coordinates the parts are given in.
+  Stand a thing on a hit with `.position(hit.point).target(ahead.point).up(hit.normal)`.
+  Unwrap `Space.hittable` with `Result.getOrThrow` in a view; it fails with
+  `UnhittablePartError` for skinned models, unread model files, sprites, points, text, vertex shaders.
 - Use `.shutter({ samples: 8, open: 0.5 })` on `h.space(...)` to sample views reading `Video.Time` before tone mapping. `Space.project(camera, box, point)` pins a sharp 2D label to a 3D
   point. A world with `antialias: false` in a pixelated, dithered `h.layer` is a 1-bit world.
 
