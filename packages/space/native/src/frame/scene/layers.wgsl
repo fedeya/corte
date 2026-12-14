@@ -68,15 +68,36 @@ fn layers_at(row: u32, uv: vec2f) -> Layers {
   return layers;
 }
 
-// What a layered surface does with light at a fragment, worked out once for all its lights.
+// A film and the surface underneath it. Only the incident angle varies between lights.
+struct Film {
+  ior: f32,
+  thickness: f32,
+  dielectric: f32,
+  albedo: vec3f,
+  metalness: f32,
+}
+
+fn film_reflection(film: Film, cosine: f32) -> vec3f {
+  if (film.metalness >= 1.0) {
+    return iridescent_fresnel(film.ior, film.albedo, film.thickness, cosine);
+  }
+  let base = iridescent_fresnel(film.ior, vec3f(film.dielectric), film.thickness, cosine);
+  if (film.metalness <= 0.0) {
+    return base;
+  }
+  return mix(base, iridescent_fresnel(film.ior, film.albedo, film.thickness, cosine), film.metalness);
+}
+
+// What a layered surface does with light at a fragment, shared by all its lights.
 struct Response {
   on: bool,
   // The way its highlights stretch, along the surface, and across them, and how far.
   along: vec3f,
   across: vec3f,
   anisotropy: f32,
-  // What its thin film reflects in place of the surface's own Fresnel term, and how much film.
-  film: vec3f,
+  // The film's response to the environment uses the surface normal. Direct lights use their halfway vector.
+  film: Film,
+  environment_film: vec3f,
   iridescence: f32,
   // Its sheen's color and roughness, how much of the light from all round it reflects to the eye,
   // and how much of what's under it shows through.
@@ -123,10 +144,8 @@ fn respond(layers: Layers, in: Lit, normal: vec3f, v: vec3f, dielectric: f32, al
   let nv = dot(normal, v);
   if (layers.iridescence > 0.0) {
     r.iridescence = clamp(layers.iridescence, 0.0, 1.0);
-    r.film = iridescent_fresnel(layers.film_ior, vec3f(dielectric), layers.thickest, nv);
-    if (metalness > 0.0) {
-      r.film = mix(r.film, iridescent_fresnel(layers.film_ior, albedo, layers.thickest, nv), metalness);
-    }
+    r.film = Film(layers.film_ior, layers.thickest, dielectric, albedo, metalness);
+    r.environment_film = film_reflection(r.film, nv);
   }
   if (any(layers.sheen > vec3f(0.0))) {
     r.sheen = layers.sheen;
@@ -155,5 +174,8 @@ fn layered_specular(r: Response, n: vec3f, v: vec3f, l: vec3f, roughness: f32, f
     lobe = vec2f(specular(n, v, l, roughness, vec3f(1.0)).r, dot(normalize(halfway), v));
   }
   let fresnel = f0 + (vec3f(1.0) - f0) * glancing(lobe.y);
-  return lobe.x * mix(fresnel, r.film, r.iridescence);
+  if (r.iridescence > 0.0 && lobe.x > 0.0) {
+    return lobe.x * mix(fresnel, film_reflection(r.film, lobe.y), r.iridescence);
+  }
+  return lobe.x * fresnel;
 }

@@ -211,6 +211,44 @@ it.effect.skipIf(!spaceReady)("colors a reflection by a thin film's thickness an
   }).pipe(Effect.provide(services)),
 )
 
+const linear = (channel: number) => {
+  const c = channel / 255
+  return c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4
+}
+
+it.effect.skipIf(!spaceReady)("colors direct reflections at the angle halfway between the light and the eye", () =>
+  Effect.gen(function* () {
+    // On black there is only the reflection. Its intensity depends on the lobe, its hue on the film.
+    const pane = { mesh: "pane", color: "#000000", material: { roughness: 0.65, iridescence: { thickness: 560 } } }
+    const hue = (picture: { readonly at: (x: number, y: number) => ReadonlyArray<number> }) => {
+      const light = picture.at(48, 48).map(linear)
+      const sum = light.reduce((total, channel) => total + channel, 0)
+      return light.map((channel) => channel / sum)
+    }
+    // A light 60 degrees from the eye gives the same film color as the sky seen at 30 degrees.
+    const reference = hue(yield* drawn({ ...sky({}), things: [{ ...pane, rotation: [0, 30, 0] }] }))
+    const sun = hue(
+      yield* drawn({
+        camera: front,
+        sky: dark,
+        light: { direction: [Math.sqrt(3), 0, 1], ambient: 0 },
+        exposure: 3,
+        things: [pane],
+      }),
+    )
+    const lamp = hue(
+      yield* drawn({
+        ...lamped({}),
+        lights: [{ kind: "point", position: [Math.sqrt(3) * 5, 0, 5], color: "#FFFFFF", intensity: 10, range: 100 }],
+        things: [{ ...pane, material: { ...pane.material, anisotropy: { strength: 0.4 } } }],
+      }),
+    )
+    for (const actual of [sun, lamp]) {
+      for (const [index, channel] of actual.entries()) expect(Math.abs(channel - reference[index]!)).toBeLessThan(0.035)
+    }
+  }).pipe(Effect.provide(services)),
+)
+
 /** A dark ball lit from behind and to its side, as fabric's fuzz catches a rim light. */
 const rim = (material: Space.Material, mesh = "ball"): Space.World => ({
   camera: front,
@@ -300,6 +338,24 @@ it.effect.skipIf(!spaceReady)("splits the view through clear glass into colors b
     expect(fringe(clear)).toBeLessThanOrEqual(3)
     const prism = yield* drawn(behind({ dispersion: 2 }))
     expect(fringe(prism)).toBeGreaterThan(80)
+    // At either edge only one of the outer rays sees the opaque stripe. That ray alone
+    // must cover the pixel even when the green ray sees the transparent background.
+    const split = behind({ dispersion: 12 })
+    const opaque = yield* drawn(split)
+    const transparent = yield* drawn({ ...split, sky: { ...dark, shown: false } })
+    // Compositing the straight RGBA over black must recover the opaque render,
+    // including the partially covered pixels at both ends of the stripe.
+    for (const channel of [0, 2]) {
+      let fringePixels = 0
+      for (let x = 0; x < size; x++) {
+        const rgb = opaque.at(x, 48)
+        if (rgb[channel]! > 150 && rgb[1]! < 5) fringePixels++
+        const alpha = transparent.rgba[(48 * size + x) * 4 + 3]! / 255
+        const overBlack = linear(transparent.at(x, 48)[channel]!) * alpha
+        expect(Math.abs(overBlack - linear(rgb[channel]!))).toBeLessThan(0.012)
+      }
+      expect(fringePixels).toBeGreaterThan(0)
+    }
     // Without a thickness to bend through, nothing parts.
     const sheet = yield* drawn(behind({ dispersion: 2, thickness: 0 }))
     expect(fringe(sheet)).toBeLessThanOrEqual(3)

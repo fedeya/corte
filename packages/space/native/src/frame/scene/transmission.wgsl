@@ -91,8 +91,10 @@ fn fs_transmission(in: Lit, @builtin(front_facing) front: bool) -> @location(0) 
   var back = transmitted(in, shaded, shaded.ray, behind_pane, foreground);
   if (shaded.dispersed) {
     // Each color seen where its own ray lands, as through a prism.
-    back.r = transmitted(in, shaded, shaded.ray_red, behind_pane, foreground).r;
-    back.b = transmitted(in, shaded, shaded.ray_blue, behind_pane, foreground).b;
+    let red = transmitted(in, shaded, shaded.ray_red, behind_pane, foreground);
+    let blue = transmitted(in, shaded, shaded.ray_blue, behind_pane, foreground);
+    // One alpha must cover all three premultiplied channels, even at a clear edge.
+    back = vec4f(red.r, back.g, blue.b, max(red.a, max(back.a, blue.a)));
   }
   // The background has already travelled through the fog. Only the light
   // contributed here needs the fog from this surface to the camera.

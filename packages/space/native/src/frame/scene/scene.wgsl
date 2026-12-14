@@ -687,7 +687,8 @@ fn illuminate(in: Lit, front: bool, open: f32) -> Shaded {
   let response = respond(layers, in, normal, toward_eye, dielectric, albedo, metalness);
   if (response.iridescence > 0.0) {
     // The film reflects that much more, which what's under it no longer sends.
-    diffuse *= 1.0 - response.iridescence * max(response.film.r, max(response.film.g, response.film.b));
+    let film = response.environment_film;
+    diffuse *= 1.0 - response.iridescence * max(film.r, max(film.g, film.b));
   }
   let glancing_eye = glancing(dot(normal, toward_eye)) * select(metalness, 1.0, ior > 1.0);
   // A clear coat on top, as lacquer: a layer of its own, as shiny as its roughness whatever is
@@ -799,7 +800,7 @@ fn illuminate(in: Lit, front: bool, open: f32) -> Shaded {
     let around = reflected_around(capture, in.world, reflection, normal, roughness) * reflection_open(open, dot(normal, toward_eye), roughness);
     var fresnel = f0 + (max(vec3<f32>(1.0 - roughness), f0) - f0) * glancing_eye;
     if (response.iridescence > 0.0) {
-      fresnel = mix(fresnel, response.film, response.iridescence);
+      fresnel = mix(fresnel, response.environment_film, response.iridescence);
     }
     reflected = around * fresnel * mix(1.0, 0.5, roughness) * under;
   }
