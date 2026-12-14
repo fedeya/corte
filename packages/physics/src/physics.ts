@@ -2,7 +2,8 @@ import * as Animation from "@corte/core/Animation"
 import * as Moment from "@corte/core/Moment"
 import type { Mesh, Vec3 } from "@corte/core/Space"
 import * as Video from "@corte/core/Video"
-import type { Placement } from "@corte/space/Space"
+import * as Rigid from "@corte/space/internal/rigid"
+import type { Content, Placement } from "@corte/space/Space"
 import * as Span from "@corte/runtime/Span"
 import { basisOf, cross, dot, subtract, turnsOf } from "@corte/runtime/Vector"
 import type Rapier from "@dimforge/rapier3d-deterministic-compat"
@@ -28,11 +29,7 @@ type Rapier = typeof Rapier
  *
  * @category shapes
  */
-export type Solid =
-  | { readonly kind: "box"; readonly width?: number; readonly height?: number; readonly depth?: number }
-  | { readonly kind: "sphere"; readonly radius?: number }
-  | { readonly kind: "cylinder"; readonly radius?: number; readonly height?: number }
-  | { readonly kind: "hull"; readonly mesh: Mesh }
+export type Solid = Rigid.Solid
 
 /**
  * A mesh's own triangles, hollow, for what doesn't move on its own: ground with hills in it, a bowl,
@@ -90,7 +87,7 @@ export interface Push {
  */
 export interface Dynamic extends Start, Finish {
   readonly kind: "dynamic"
-  readonly shape: Solid
+  readonly shape: Rigid.Colliders<Solid>
   readonly velocity?: Vec3
   readonly spin?: Vec3
   readonly density?: number
@@ -105,7 +102,7 @@ export interface Dynamic extends Start, Finish {
  */
 export interface Fixed extends Start, Finish {
   readonly kind: "fixed"
-  readonly shape: Solid | Surface
+  readonly shape: Rigid.Colliders<Solid | Surface>
 }
 
 /**
@@ -118,7 +115,7 @@ export interface Fixed extends Start, Finish {
  */
 export interface Kinematic extends Finish {
   readonly kind: "kinematic"
-  readonly shape: Solid | Surface
+  readonly shape: Rigid.Colliders<Solid | Surface>
   readonly placement: (now: Video.Now) => Start
 }
 
@@ -145,6 +142,7 @@ export type Bodies = { readonly [name: string]: Body | ReadonlyArray<Body> }
  */
 export interface World<B extends Bodies> {
   readonly bodies: B
+  readonly scene?: never
   readonly length: Moment.Span
   readonly rate?: number
   readonly gravity?: Vec3
@@ -205,6 +203,7 @@ export interface Contact<B extends Bodies> {
  * @category models
  */
 export interface Simulation<B extends Bodies> {
+  readonly [saved]: { readonly steps: Animation.Simulation; readonly slots: ReadonlyArray<Slot> }
   readonly start: Moment.Moment
   readonly end: Moment.Moment
   readonly bodies: B
@@ -218,7 +217,33 @@ interface Slot {
   readonly first: number
   readonly count: number | undefined
 }
-const recorded = new WeakMap<object, { readonly steps: Animation.Simulation; readonly slots: ReadonlyArray<Slot> }>()
+const saved = Symbol("corte/Physics/recording")
+const sampleScene = Symbol("corte/Physics/scene")
+type NamedBodies = Readonly<Record<string, Body>>
+
+/**
+ * A tree of Space parts with `h.rigidBody` elements, and its simulation clock. Use either
+ * `scene` or the data-only `bodies`. A scene keeps its visual requirements through playback.
+ *
+ * @category models
+ */
+export interface Scene<R = never, C extends boolean = boolean> extends Omit<World<Bodies>, "bodies" | "scene"> {
+  readonly scene: Content<R, C>
+  readonly bodies?: never
+}
+
+/**
+ * A recorded scene. `Physics.at(scene, time)` draws it. The same contacts and rest time
+ * drive the timeline, and `Physics.follow` reads one body's motion in world coordinates.
+ *
+ * @category models
+ */
+export interface SceneSimulation<R = never, C extends boolean = boolean> extends Omit<
+  Simulation<NamedBodies>,
+  "bodies"
+> {
+  readonly [sampleScene]: (poses: Poses<NamedBodies>) => Content<R, C>
+}
 
 /**
  * A shape Rapier can't make into a solid: a hull of fewer than four points that aren't flat, or a
@@ -447,11 +472,7 @@ const run = <B extends Bodies>(R: Rapier, world: World<B>): Effect.Effect<Simula
     const gravity = finite(world.gravity, "gravity") ?? [0, -9.81, 0]
     const { entries, slots } = layoutOf(world.bodies)
     if (entries.length === 0) mistake("give the world at least one body")
-    const contacts: Array<{
-      readonly at: number
-      readonly between: readonly [Part<B>, Part<B>]
-      readonly speed: number
-    }> = []
+    const contacts: Array<{ readonly at: number; readonly between: readonly [Part<B>, Part<B>]; speed: number }> = []
     let began = Moment.zero
     // The simulation's own clock, as a view's: seconds since it began, at its rate of steps.
     const nowAt = (seconds: number) =>
@@ -497,14 +518,19 @@ const run = <B extends Bodies>(R: Rapier, world: World<B>): Effect.Effect<Simula
                   .setAngularDamping(drag)
               }
               const rigid = space.createRigidBody(made)
-              const shape = yield* collider(R, body.shape, name)
-              shape
-                .setFriction(share(body.friction, 0.5, `${name}'s friction`))
-                .setRestitution(share(body.bounce, 0, `${name}'s bounce`, 1))
-                .setActiveEvents(R.ActiveEvents.COLLISION_EVENTS)
-              if (body.kind === "dynamic") shape.setDensity(positive(body.density, 1, `${name}'s density`))
-              const attached = space.createCollider(shape, rigid)
-              owners.set(attached.handle, index)
+              const shapes = "kind" in body.shape ? [body.shape] : body.shape
+              for (const partShape of shapes) {
+                const shape = yield* collider(R, partShape, name)
+                const [x, y, z] = finite(partShape.position, `${name}'s collider position`) ?? [0, 0, 0]
+                shape
+                  .setTranslation(x, y, z)
+                  .setRotation(quaternionOf(partShape.rotation))
+                  .setFriction(share(body.friction, 0.5, `${name}'s friction`))
+                  .setRestitution(share(body.bounce, 0, `${name}'s bounce`, 1))
+                  .setActiveEvents(R.ActiveEvents.COLLISION_EVENTS)
+                if (body.kind === "dynamic") shape.setDensity(positive(body.density, 1, `${name}'s density`))
+                owners.set(space.createCollider(shape, rigid).handle, index)
+              }
               const pushes = (body.kind === "dynamic" ? (body.pushes ?? []) : []).map((push) => {
                 const at = pushTime(push.at, began, rate, name)
                 if (!(at >= 0 && at < length)) {
@@ -521,7 +547,7 @@ const run = <B extends Bodies>(R: Rapier, world: World<B>): Effect.Effect<Simula
                 rigid.linvel(motion.linear)
                 rigid.angvel(motion.angular)
               }
-              return { part, name, rigid, attached, body, pushes, motion, readVelocity }
+              return { part, name, rigid, body, pushes, motion, readVelocity }
             }),
           )
           const driven = placed.filter(({ body }) => body.kind === "kinematic")
@@ -554,14 +580,27 @@ const run = <B extends Bodies>(R: Rapier, world: World<B>): Effect.Effect<Simula
               true,
             )
           }
+          // Contacts belong to bodies, even when several of their colliders meet at once.
+          const touching = new Map<string, number>()
+          const startedHere = new Map<string, number>()
           const touched = (next: number) => (first: number, second: number, started: boolean) => {
             const a = owners.get(first)
             const b = owners.get(second)
-            if (!started || a === undefined || b === undefined) return
+            if (a === undefined || b === undefined || a === b) return
+            const key = Math.min(a, b) + "/" + Math.max(a, b)
+            const active = touching.get(key) ?? 0
+            if (!started) {
+              if (active > 1) touching.set(key, active - 1)
+              else touching.delete(key)
+              return
+            }
+            touching.set(key, active + 1)
+            const previous = startedHere.get(key)
+            if (active && previous === undefined) return
             const [one, other] = a < b ? [placed[a], placed[b]] : [placed[b], placed[a]]
             if (one === undefined || other === undefined) return
             let fastest: number | undefined
-            space.contactPair(one.attached, other.attached, (manifold) => {
+            space.contactPair(space.getCollider(first), space.getCollider(second), (manifold) => {
               const normal = vector(manifold.normal())
               for (let i = 0; i < manifold.numSolverContacts(); i++) {
                 const contact = manifold.solverContactPoint(i)
@@ -572,7 +611,12 @@ const run = <B extends Bodies>(R: Rapier, world: World<B>): Effect.Effect<Simula
               }
             })
             const speed = fastest ?? Math.hypot(...subtract(vector(one.motion.linear), vector(other.motion.linear)))
-            contacts.push({ at: next, between: [one.part, other.part], speed })
+            const existing = previous === undefined ? undefined : contacts[previous]
+            if (existing !== undefined) existing.speed = Math.max(existing.speed, speed)
+            else {
+              startedHere.set(key, contacts.length)
+              contacts.push({ at: next, between: [one.part, other.part], speed })
+            }
           }
           const advance = (step: number) => {
             const from = taken / rate
@@ -593,6 +637,7 @@ const run = <B extends Bodies>(R: Rapier, world: World<B>): Effect.Effect<Simula
             space.step(events)
             // Rapier derives the prescribed velocity from this step's target during the step.
             for (const item of driven) item.readVelocity()
+            startedHere.clear()
             events.drainCollisionEvents(touched(next))
             taken++
           }
@@ -609,13 +654,38 @@ const run = <B extends Bodies>(R: Rapier, world: World<B>): Effect.Effect<Simula
       start: simulation.start,
       end: simulation.end,
       bodies: world.bodies,
+      [saved]: { steps: simulation, slots },
       contacts: contacts.map(({ at, between, speed }) => ({ at: after(simulation.start, at), between, speed })),
       settled: Option.map(settledOf(simulation.records, simulation.steps, rate, entries), (seconds) =>
         after(simulation.start, seconds),
       ),
     }
-    recorded.set(made, { steps: simulation, slots })
     return made
+  })
+
+const sceneBodies = (assemblies: ReadonlyMap<string, Rigid.Assembly>) =>
+  Effect.gen(function* () {
+    const bodies = new Map<string, Body>()
+    for (const [name, { options, parts }] of assemblies) {
+      const [first, ...rest] = parts
+      if (!first) return yield* new ShapeError({ body: name, reason: "give the body at least one collider" })
+      const { kind, placement, ...settings } = options
+      if (kind === "kinematic") {
+        if (!placement) {
+          return yield* new ShapeError({ body: name, reason: "set .placement(time => ...) for a kinematic body" })
+        }
+        bodies.set(name, { ...settings, kind, placement, shape: [first, ...rest] })
+      } else if (kind === "fixed") bodies.set(name, { ...settings, kind, shape: [first, ...rest] })
+      else {
+        const solids = parts.filter((part): part is Solid & Start => part.kind !== "surface")
+        const [head, ...tail] = solids
+        if (!head || solids.length !== parts.length) {
+          return yield* new ShapeError({ body: name, reason: "use solid colliders for a dynamic body" })
+        }
+        bodies.set(name, { ...settings, kind: "dynamic", shape: [head, ...tail] })
+      }
+    }
+    return Object.fromEntries(bodies)
   })
 
 /**
@@ -635,54 +705,67 @@ const run = <B extends Bodies>(R: Rapier, world: World<B>): Effect.Effect<Simula
  * import { Film, Physics, Space, Video } from "corte-video"
  * import { Effect } from "effect"
  *
- * const crate = { width: 0.6, height: 0.6, depth: 0.6 }
- *
- * const fall = Physics.simulate({
- *   length: "4 seconds",
- *   bodies: {
- *     floor: { kind: "fixed", shape: { kind: "box", width: 8, height: 0.2, depth: 8 }, position: [0, -0.1, 0] },
- *     crates: Array.from({ length: 6 }, (_, i) => ({
- *       kind: "dynamic" as const,
- *       shape: { kind: "box" as const, ...crate },
- *       position: [0.1 * (i % 2), 0.4 + i * 0.7, 0] as const,
- *       rotation: [0, i * 17, 8] as const,
- *     })),
- *   },
- * })
+ * const h = Space.tags
+ * const scene = h.group.children(
+ *   h.rigidBody.type("fixed").name("floor").position([0, -0.1, 0])
+ *     .children(h.box.geometry({ width: 40, height: 0.2, depth: 40 })),
+ *   h.rigidBody.name("ball").position([-2, 3, 0]).velocity([2, 0, 0]).bounce(0.7)
+ *     .children(h.sphere.geometry({ radius: 0.4 }).material({ color: "#C08040" })),
+ * )
  *
  * export default Film.make({
  *   video: { width: 1280, height: 720, fps: 30 },
  *   timeline: () =>
  *     Effect.gen(function* () {
- *       const pile = yield* fall
- *       const Pile = Space.view({
- *         name: "Pile",
+ *       const fall = yield* Physics.simulate({ scene, length: "6 seconds" })
+ *       const ball = yield* Physics.follow(fall, "ball")
+ *       const Wreck = Space.view({
+ *         name: "Wreck",
  *         reads: { time: Video.Time },
- *         view: (h) => {
- *           const poses = Physics.at(pile, h.reads.time)
- *           return h.world
- *             .camera({ position: [3, 2.5, 5], target: [0, 1, 0], projection: { kind: "perspective", fov: 40 } })
- *             .children(
- *               h.box.geometry({ width: 8, height: 0.2, depth: 8 }).placement(poses.floor),
- *               ...poses.crates.map((pose) => h.box.geometry(crate).placement(pose).material({ color: "#C08040" })),
- *             )
- *         },
+ *         view: (h) => h.world
+ *           .camera({ position: [2, 2, 7], target: ball(h.reads.time).position, projection: { kind: "perspective", fov: 40 } })
+ *           .children(Physics.at(fall, h.reads.time)),
  *       })
- *       const Shot = Video.view({ name: "Shot", view: (h) => h.space(Pile(h, {})) })
- *       yield* Film.shot(Shot, { length: "4 seconds" })
+ *       const Shot = Video.view({ name: "Shot", view: (h) => h.space(Wreck(h, {})) })
+ *       yield* Film.shot(Shot, { length: "6 seconds" })
  *     }),
  * }).pipe(Film.provide(Physics.layer))
  * ```
  *
  * @category simulation
  */
-export const simulate = <const B extends Bodies>(
+export function simulate<R, C extends boolean>(
+  world: Scene<R, C>,
+): Effect.Effect<SceneSimulation<R, C>, ShapeError | UnstableError, Physics>
+export function simulate<const B extends Bodies>(
   world: World<B>,
-): Effect.Effect<Simulation<B>, ShapeError | UnstableError, Physics> =>
-  Effect.gen(function* () {
+): Effect.Effect<Simulation<B>, ShapeError | UnstableError, Physics>
+export function simulate(
+  world: World<Bodies> | Scene<unknown, boolean>,
+): Effect.Effect<Simulation<Bodies> | SceneSimulation<unknown, boolean>, ShapeError | UnstableError, Physics> {
+  return Effect.gen(function* () {
     const physics = yield* Physics
-    return yield* physics.simulate(world)
+    if (world.scene === undefined) return yield* physics.simulate(world)
+    const { scene, ...clock } = world
+    const tree = yield* Effect.try({
+      try: () => Rigid.compile(scene),
+      catch: (error) =>
+        Schema.is(Rigid.Invalid)(error)
+          ? new ShapeError({ body: error.body, reason: error.reason })
+          : new ShapeError({ body: "scene", reason: String(error) }),
+    })
+    const bodies = yield* sceneBodies(tree.assemblies)
+    const recording = yield* physics.simulate({ ...clock, bodies })
+    return {
+      start: recording.start,
+      end: recording.end,
+      settled: recording.settled,
+      contacts: recording.contacts,
+      [saved]: recording[saved],
+      [sampleScene]: tree.draw,
+    } satisfies SceneSimulation<unknown, boolean>
   })
+}
 
 /**
  * What simulates a world: `Physics.layer` gives Rapier's. Its WebAssembly loads when the film is
@@ -718,30 +801,69 @@ export const layer: Layer.Layer<Physics> = Layer.effect(
 )
 
 /**
- * Every body's pose at the view's moment, by name as the world gave them, for `.placement`: between
+ * Read a recorded scene at the view's moment for `.children(...)`. A simulation made with
+ * `bodies` instead returns poses by name for `.placement(...)`. Between
  * two steps, its position moves in a straight line and its turn takes the shorter way, so a moment
  * between frames, under a shutter or in slow motion, reads between steps too. Before the start
  * every body is where it started, and past the length where it ended.
  *
  * @category simulation
  */
+export function at<R, C extends boolean>(simulation: SceneSimulation<R, C>, now: Video.Now): Content<R, C>
 export function at<B extends Bodies>(simulation: Simulation<B>, now: Video.Now): Poses<B>
-export function at(simulation: Simulation<Bodies>, now: Video.Now): Poses<Bodies> {
-  const kept = recorded.get(simulation)
-  if (kept === undefined) {
-    throw new Cause.IllegalArgumentError("Physics.at reads a simulation Physics.simulate made, not a copy of one")
-  }
+export function at(
+  simulation: Simulation<Bodies> | SceneSimulation<unknown, boolean>,
+  now: Video.Now,
+): Poses<Bodies> | Content<unknown, boolean> {
+  const kept = simulation[saved]
   const values = Animation.sample(kept.steps, now)
-  const pose = (index: number): Pose => {
-    const o = index * 7
-    const [x = 0, y = 0, z = 0, qx = 0, qy = 0, qz = 0, qw = 1] = values.subarray(o, o + 7)
-    const size = Math.hypot(qx, qy, qz, qw) || 1
-    return { position: [x, y, z], rotation: turnsOf(basisOf([qx / size, qy / size, qz / size, qw / size])) }
+  if (sampleScene in simulation) {
+    return simulation[sampleScene](
+      Object.fromEntries(kept.slots.map(({ name, first }) => [name, poseAt(values, first)])),
+    )
   }
   return Object.fromEntries(
     kept.slots.map(
       ({ name, first, count }) =>
-        [name, count === undefined ? pose(first) : Array.from({ length: count }, (_, i) => pose(first + i))] as const,
+        [
+          name,
+          count === undefined
+            ? poseAt(values, first)
+            : Array.from({ length: count }, (_, i) => poseAt(values, first + i)),
+        ] as const,
     ),
   )
+}
+
+const poseAt = (values: Float32Array, index: number): Pose => {
+  const o = index * 7
+  const [x = 0, y = 0, z = 0, qx = 0, qy = 0, qz = 0, qw = 1] = values.subarray(o, o + 7)
+  const size = Math.hypot(qx, qy, qz, qw) || 1
+  return { position: [x, y, z], rotation: turnsOf(basisOf([qx / size, qy / size, qz / size, qw / size])) }
+}
+
+/** A body a camera or another part was meant to follow is missing. @category errors */
+export class UnknownBody extends Schema.TaggedError<UnknownBody>("corte/Physics/UnknownBody")("UnknownBody", {
+  body: Schema.String,
+  available: Schema.Array(Schema.String),
+}) {
+  override get message(): string {
+    return `Physics.follow: no body named "${this.body}". Give h.rigidBody a .name(...) or choose ${this.available.join(", ")}`
+  }
+}
+
+/**
+ * Find a body's world-space track once in the timeline. Use the returned function at any moment
+ * for a camera target or another part. Names come from `.name(...)`, then a key, then body-N.
+ * @category simulation
+ */
+export const follow = (
+  simulation: SceneSimulation<unknown>,
+  name: string,
+): Effect.Effect<(time: Video.Now) => Pose, UnknownBody> => {
+  const { steps, slots } = simulation[saved]
+  const slot = slots.find((s) => s.name === name)
+  return slot === undefined
+    ? Effect.fail(new UnknownBody({ body: name, available: slots.map((s) => s.name) }))
+    : Effect.succeed((time: Video.Now) => poseAt(Animation.sample(steps, time), slot.first))
 }

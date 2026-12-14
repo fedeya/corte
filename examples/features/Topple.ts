@@ -7,58 +7,57 @@ import { Effect, Option } from "effect"
 // says where things start and how they move at first, and reads back where they are. Each hard hit
 // sounds where it lands, and the shot ends a second after the last crate stops.
 
-const crate = { width: 0.5, height: 0.5, depth: 0.5 }
-const ball = { radius: 0.45 }
-const floor = { width: 80, height: 0.4, depth: 80 }
+const h = Space.tags
+const wood = ["#C9853F", "#B8742F", "#D69A55", "#A9682A"] as const
+const crate = (id: number) =>
+  h.box
+    .geometry({ width: 0.5, height: 0.5, depth: 0.5, radius: 0.03, segments: 2 })
+    .material({ color: wood[id % wood.length] ?? wood[0], roughness: 0.75 })
+const box = h.rigidBody.friction(0.7)
+const radius = 0.45
 
-// Four, three, two and one crates high, each row on the gaps of the one under it, turned a little.
-const pyramid = [4, 3, 2, 1].flatMap((count, row) =>
-  Array.from({ length: count }, (_, i): Physics.Dynamic => ({
-    kind: "dynamic",
-    shape: { kind: "box", ...crate },
-    position: [(i - (count - 1) / 2) * 0.52, 0.25 + row * 0.5, 0],
-    rotation: [0, 6 * (Animation.random(7, row, i) - 0.5), 0],
-    friction: 0.7,
-  })),
+const scene = h.group.children(
+  h.rigidBody
+    .type("fixed")
+    .name("floor")
+    .position([0, -0.2, 0])
+    .friction(0.8)
+    .children(h.box.geometry({ width: 80, height: 0.4, depth: 80 }).material({ color: "#3A3D44", roughness: 0.9 })),
+  // Four, three, two and one crates, each row on the gaps of the one under it.
+  [4, 3, 2, 1]
+    .flatMap((count, row) =>
+      Array.from({ length: count }, (_, i) =>
+        box
+          .name(`row-${row}-${i}`)
+          .position([(i - (count - 1) / 2) * 0.52, 0.25 + row * 0.5, 0])
+          .rotation([0, 6 * (Animation.random(7, row, i) - 0.5), 0]),
+      ),
+    )
+    .map((body, i) => body.children(crate(i))),
+  // Three more hit the wreck a second later.
+  Array.from({ length: 3 }, (_, i) =>
+    box
+      .name(`rain-${i}`)
+      .position([-0.4 + 0.45 * i, 15 + 2.5 * i, 0.3 * (i - 1)])
+      .rotation([20 * i, 35 * i, 10])
+      .spin([40, 90 * (i - 1), 0])
+      .children(crate(i + 2)),
+  ),
+  h.rigidBody
+    .name("ball")
+    .position([-6, radius, 0.2])
+    .velocity([10, 0, 0])
+    .density(30)
+    .drag(0.7)
+    .children(h.sphere.geometry({ radius }).material({ color: "#1C1D22", roughness: 0.25, metalness: 0.9 })),
 )
 
-const bodies = {
-  floor: { kind: "fixed", shape: { kind: "box", ...floor }, position: [0, -0.2, 0], friction: 0.8 },
-  pyramid,
-  // Three crates high above, so they land on the wreck about a second after the ball hits it.
-  rain: Array.from({ length: 3 }, (_, i): Physics.Dynamic => ({
-    kind: "dynamic",
-    shape: { kind: "box", ...crate },
-    position: [-0.4 + 0.45 * i, 15 + 2.5 * i, 0.3 * (i - 1)],
-    rotation: [20 * i, 35 * i, 10],
-    spin: [40, 90 * (i - 1), 0],
-    friction: 0.7,
-  })),
-  ball: {
-    kind: "dynamic",
-    shape: { kind: "sphere", ...ball },
-    position: [-6, ball.radius, 0.2],
-    velocity: [10, 0, 0],
-    density: 30,
-    // It rolls on through the wreck and slows to a stop on the floor.
-    drag: 0.7,
-  },
-} satisfies Physics.Bodies
-
-const wood = ["#C9853F", "#B8742F", "#D69A55", "#A9682A"] as const
-
-const Pile = (fall: Physics.Simulation<typeof bodies>) =>
+const Pile = (fall: Physics.SceneSimulation) =>
   Space.view({
     name: "Pile",
     reads: { time: Video.Time },
     view: (h) => {
       const now = h.reads.time
-      const poses = Physics.at(fall, now)
-      const box = (pose: Physics.Pose, id: number) =>
-        h.box
-          .geometry({ ...crate, radius: 0.03, segments: 2 })
-          .placement(pose)
-          .material({ color: wood[id % wood.length] ?? wood[0], roughness: 0.75 })
       // The camera drifts round to the side the ball comes from as the crates settle.
       const turn = 0.35 * Animation.progress(now, {}, { easing: Easing.easeInOut })
       const orbit = 5.6
@@ -76,10 +75,7 @@ const Pile = (fall: Physics.Simulation<typeof bodies>) =>
           tone: "agx",
         })
         .children(
-          h.box.geometry(floor).placement(poses.floor).material({ color: "#3A3D44", roughness: 0.9 }),
-          ...poses.pyramid.map((pose, i) => box(pose, i)),
-          ...poses.rain.map((pose, i) => box(pose, i + 2)),
-          h.sphere.geometry(ball).placement(poses.ball).material({ color: "#1C1D22", roughness: 0.25, metalness: 0.9 }),
+          Physics.at(fall, now),
           h.spotLight
             .position([2.5, 6, 3.5])
             .target({ world: [0, 0.5, 0] })
@@ -92,7 +88,7 @@ export default Film.make({
   video: { width: 1280, height: 720, fps: 30 },
   timeline: () =>
     Effect.gen(function* () {
-      const fall = yield* Physics.simulate({ length: "10 seconds", bodies })
+      const fall = yield* Physics.simulate({ length: "10 seconds", scene })
       const Shot = Video.view({ name: "Shot", view: (h) => h.space(Pile(fall)(h, {})) })
       yield* Film.shot(
         Shot,

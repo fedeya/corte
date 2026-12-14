@@ -344,62 +344,54 @@ batches. Set it to `[0, 0, 0]` to clear it.
 
 ### Bodies that fall, hit and stack
 
-`Physics.simulate` drops, knocks over and stacks solid bodies: crates, balls, a tower. It runs in
-the timeline and starts at the moment of the film it runs at, as a sound played there does. It
-steps at a fixed rate and keeps where every body is at every step. Any view reads the poses at its
-moment with `Physics.at` and hands each to `.placement`, so a frame depends on the world and the
-time alone, and a shot that cuts in later sees the bodies where they are by then. The engine is [Rapier](https://rapier.rs), in the build
-that gives the same numbers on every machine: give it to the film with `Film.provide(Physics.layer)`.
+Wrap the parts that move together in `h.rigidBody`. Space uses their geometry for collisions.
+Run `Physics.simulate` in the timeline at the moment the action starts. [Rapier](https://rapier.rs)
+steps at a fixed rate and records the motion. Any camera can draw the same action with
+`Physics.at`, even if the shot starts halfway through the fall. Give a body a name to follow it
+in world coordinates with `Physics.follow`.
 
 ```ts
 import { Film, Physics, Space, Video } from "corte-video"
 import { Effect } from "effect"
 
-const crate = { width: 0.5, height: 0.5, depth: 0.5 }
-
-const bodies = {
-  floor: { kind: "fixed", shape: { kind: "box", width: 40, height: 0.2, depth: 40 }, position: [0, -0.1, 0] },
-  tower: Array.from({ length: 6 }, (_, i): Physics.Dynamic => ({
-    kind: "dynamic",
-    shape: { kind: "box", ...crate },
-    position: [0, 0.25 + i * 0.5, 0],
-  })),
-  ball: { kind: "dynamic", shape: { kind: "sphere", radius: 0.4 }, position: [-5, 0.4, 0], velocity: [8, 0, 0], density: 20 },
-} satisfies Physics.Bodies
-
-const Wreck = (fall: Physics.Simulation<typeof bodies>) =>
-  Space.view({
-    name: "Wreck",
-    reads: { time: Video.Time },
-    view: (h) => {
-      const poses = Physics.at(fall, h.reads.time)
-      return h.world.camera({ position: [2, 2, 7], target: [0, 1, 0], projection: { kind: "perspective", fov: 40 } }).children(
-        h.box.geometry({ width: 40, height: 0.2, depth: 40 }).placement(poses.floor),
-        ...poses.tower.map((pose) => h.box.geometry(crate).placement(pose).material({ color: "#C08040" })),
-        h.sphere.geometry({ radius: 0.4 }).placement(poses.ball).material({ color: "#202020" }),
-      )
-    },
-  })
+const h = Space.tags
+const scene = h.group.children(
+  h.rigidBody.type("fixed").name("floor").position([0, -0.1, 0])
+    .children(h.box.geometry({ width: 40, height: 0.2, depth: 40 })),
+  h.rigidBody.name("ball").position([-2, 3, 0]).velocity([2, 0, 0]).bounce(0.7)
+    .children(h.sphere.geometry({ radius: 0.4 }).material({ color: "#C08040" })),
+)
 
 export default Film.make({
   video: { width: 1280, height: 720, fps: 30 },
   timeline: () =>
     Effect.gen(function* () {
-      const fall = yield* Physics.simulate({ length: "6 seconds", bodies })
-      const Shot = Video.view({ name: "Shot", view: (h) => h.space(Wreck(fall)(h, {})) })
+      const fall = yield* Physics.simulate({ scene, length: "6 seconds" })
+      const ball = yield* Physics.follow(fall, "ball")
+      const Wreck = Space.view({
+        name: "Wreck",
+        reads: { time: Video.Time },
+        view: (h) => h.world
+          .camera({ position: [2, 2, 7], target: ball(h.reads.time).position, projection: { kind: "perspective", fov: 40 } })
+          .children(Physics.at(fall, h.reads.time)),
+      })
+      const Shot = Video.view({ name: "Shot", view: (h) => h.space(Wreck(h, {})) })
       yield* Film.shot(Shot, { length: "6 seconds" })
     }),
 }).pipe(Film.provide(Physics.layer))
 ```
 
-A body is `"dynamic"`, pulled by gravity and pushed by the others; `"fixed"`, a floor or a wall;
-or `"kinematic"`, moved by the film with a `placement` of the simulation's moment, read as a view
-reads its own (`Animation.progress(now, { start: hit, length: "0.3 seconds" })`), as a paddle or a
-hand is, and pushing what it meets. Its shape is a `box`, `sphere` or `cylinder` sized as `Space.box`,
-`Space.sphere` and `Space.cylinder` size theirs, so the same numbers draw it and collide it, or
-the convex `hull` of a mesh. Ground that doesn't move can be a mesh's own triangles, a `surface`.
-A list under one name, as `tower` is, reads back as a list of poses. `friction`, `bounce`,
-`density` and `drag` say how it moves and meets; `velocity`, `spin` and `pushes` set it going.
+Bodies are dynamic by default. Use `.type("fixed")` for floors and walls. For a paddle or a hand
+that pushes other bodies, use `.type("kinematic").placement(now => ({ position: ... }))`.
+Set friction and bounce on the body. Dynamic bodies also accept density, drag, velocity, spin and pushes.
+
+A body with several meshes has several collision shapes that move as one. Boxes, spheres and
+cylinders use their dimensions. Other meshes use their convex hull, or their triangles for a
+fixed body. To give a detailed model a simpler shape, use `.collider({ kind: "sphere", radius: 1 })`
+or pass an array of shapes with local positions and rotations. Use an explicit collider for a
+child view whose geometry is only available when drawing. Put uneven scales inside the body.
+For a simulation without drawings, pass `bodies` in place of `scene` and read named poses with
+`Physics.at` for use with `.placement`.
 
 `contacts` lists the moments when two bodies start touching, in order. Each hit's `speed` measures
 how fast they met along the contact normal, including rotation. A swinging door can land a hard

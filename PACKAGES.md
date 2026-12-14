@@ -188,7 +188,9 @@ import each symbol from the package that implements it.
   the targets and applies the transform once, including to attached drawings.
 - **Physics** owns Rapier, in the build that gives the same numbers on every machine, and what it
   [simulates](packages/physics/src/physics.ts): bodies, their shapes, contacts and when a pile
-  settles. It steps through Core's [fixed-rate simulation](packages/core/src/time/simulation.ts),
+  settles. Space owns [the rigid body tree](packages/space/src/rigid.ts), infers collision shapes
+  from its children and puts the recorded poses back in each parent's coordinates. Physics
+  reads this contract without making Space depend on Rapier. It steps through Core's [fixed-rate simulation](packages/core/src/time/simulation.ts),
   which keeps every step for a frame to read, and reads turns back with Runtime's vector math as
   Space places them. Its engine is a service a Layer builds before film time starts.
 - **Rigging** owns OpenBone, the solver and [binding a drawing to a

@@ -143,6 +143,10 @@ it.effect("keeps Runtime and Shapes independent and checks each package’s allo
         expect(owner.dependencies[dependency]).toBe("workspace:*")
         const provider = yield* manifest(name)
         for (const key of Object.keys(provider.exports)) {
+          if (folder === "physics" && name === "space" && key === "./internal/rigid") {
+            allowed.add(dependency + key.slice(1))
+            continue
+          }
           if (folder === "space" && key.startsWith("./internal/")) {
             const module = dependency + key.slice(1)
             if (spaceImports.has(module)) allowed.add(module)
