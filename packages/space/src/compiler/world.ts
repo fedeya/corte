@@ -409,8 +409,12 @@ const worldOf = Effect.fnUntraced(function* (node: VisibleNode, view: string, re
       refs.beginSample()
       exposures.push(yield* spatialWorld(world, at, refs))
     }
-    // Keep each decoded occurrence with its inspection data, just as for a single sample below.
-    const settings = yield* decodeExposures({ exposures }).pipe(Effect.mapError(invalid))
+    // As for a single sample below, spatialParts already decoded every thing where it was placed:
+    // the samples are checked together without them, for what they must share, and each keeps
+    // its decoded things with their inspection data.
+    const settings = yield* decodeExposures({ exposures: exposures.map((world) => ({ ...world, things: [] })) }).pipe(
+      Effect.mapError(invalid),
+    )
     return {
       exposures: Arr.map(settings.exposures, (world, i) => ({
         ...world,
