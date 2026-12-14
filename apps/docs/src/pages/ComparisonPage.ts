@@ -1,8 +1,11 @@
 import { Effect, Schema, Stream } from "effect"
 import { Mount } from "effect/ui"
 import { Html, HtmlHead } from "effect/ui/html"
+import tokens from "virtual:corte-docs/comparisons"
+import { Code as HighlightedCode } from "../code.ts"
+import { Highlights } from "../highlights.ts"
 import { comparisonCard } from "../cards.ts"
-import { buildNote, comparison, type Comparison, layers, race, reviewed, takes } from "../comparisons.ts"
+import { buildNote, comparison, type Comparison, type Example, layers, race, reviewed, takes } from "../comparisons.ts"
 import type { Cameo } from "../features.ts"
 import { comparisonLinks } from "../pageTitles.ts"
 import { type Competitor, SiteRoute } from "../routes.ts"
@@ -33,7 +36,8 @@ const Playback = Mount.makeStream("ComparisonPlayback", {}, (article: HTMLElemen
   ),
 )
 
-const Code = <M>(h: Html.H<M>, value: string) => h.pre.children(h.code.children(value))
+const highlights = Schema.decodeUnknownSync(Highlights)(tokens)
+const Code = <M>(h: Html.H<M>, { language, code }: Example) => HighlightedCode(h, highlights, code, language)
 
 const Clip = <M>(h: Html.H<M>, src: string, poster: string, label: string, captions?: string) =>
   h.video
@@ -76,7 +80,7 @@ const Breakdown = <M>(h: Html.H<M>) =>
                   .attrs({ href: layer.id === "fly" ? "/compare/fly.mp4" : image, download: "" })
                   .children(layer.id === "fly" ? "MP4" : "JPG"),
               ),
-              Code(h, layer.code),
+              Code(h, layer.example),
             ),
         ]
       }),
@@ -117,7 +121,7 @@ const Edit = <M>(h: Html.H<M>, page: Comparison) =>
       .class(styles.pair)
       .children(
         h.div.children(h.h3.children("corte"), h.p.children(race.timing), Code(h, race.cue)),
-        h.div.children(h.h3.children(page.name), h.p.children(page.timing), Code(h, page.code)),
+        h.div.children(h.h3.children(page.name), h.p.children(page.timing), Code(h, page.timingExample)),
       ),
     h.details.attr("id", "sound").children(
       h.summary.children("Hear the mix with and without ducking"),
@@ -141,7 +145,7 @@ const Edit = <M>(h: Html.H<M>, page: Comparison) =>
     h.details
       .attr("id", "inspect")
       .children(
-        h.summary.children("Verify the cut, mix and 90 reused frames"),
+        h.summary.children("Verify the camera, cut, mix and 90 reused frames"),
         h.p.children(race.inspect),
         Code(h, race.verify),
         h.p.children(race.reuse),
@@ -225,6 +229,46 @@ const Chapter = <M>(h: Html.H<M>, number: string, title: string, pose: Cameo["po
       h.img.attrs({ src: `/features/cast/${pose}.png`, alt: "", loading: "lazy", decoding: "async" }),
     )
 
+const ratings = {
+  up: { symbol: "↑", label: "Better fit" },
+  down: { symbol: "↓", label: "Trade-off" },
+  both: { symbol: "=", label: "Both fit" },
+}
+
+const Signal = <M>(h: Html.H<M>, rating: keyof typeof ratings) =>
+  h.span
+    .class(styles.signal)
+    .attr("data-rating", rating)
+    .attrs({ role: "img", "aria-label": ratings[rating].label })
+    .children(ratings[rating].symbol)
+
+const Choice = <M>(h: Html.H<M>, name: string, advantage: string, tradeoff: string) =>
+  h.div.children(
+    h.strong.children(name),
+    h.span.children(Signal(h, "up"), advantage),
+    h.span.children(Signal(h, "down"), tradeoff),
+  )
+
+const Assessment = <M>(h: Html.H<M>, row: Comparison["rows"][number], side: "corte" | "other", name: string) => {
+  const rating = row.fit === "both" ? "both" : row.fit === side ? "up" : "down"
+  const report = side === "corte" ? row.report : undefined
+  return h.td
+    .attr("data-rating", rating)
+    .children(
+      Signal(h, rating),
+      h.span.children(
+        row[side],
+        " ",
+        h.a
+          .attrs({
+            href: report ?? (side === "corte" ? row.source : row.evidence),
+            "aria-label": `${name} ${report ? "JSON report" : "documentation"} for ${row.topic}`,
+          })
+          .children(report ? "JSON" : "Docs"),
+      ),
+    )
+}
+
 const Headings = <M>(h: Html.H<M>, left: string, right: string) =>
   h.thead.children(h.tr.children(...["Task", left, right].map((name) => h.th.attr("scope", "col").children(name))))
 
@@ -253,6 +297,7 @@ export const comparisonPage = (engine: Competitor) => {
     view: (h) =>
       h.article
         .class(styles.page)
+        .attr("data-engine", engine)
         .onMount(Playback())
         .children(
           h.header
@@ -261,8 +306,18 @@ export const comparisonPage = (engine: Competitor) => {
               h.p
                 .class(styles.kicker)
                 .children(h.span.children("Engine comparison"), h.time.attr("datetime", reviewed).children(reviewed)),
-              h.h1.children("corte ", h.span.children("vs"), " ", name),
-              h.p.class(styles.summary).children(...page.choices.map((choice) => h.span.children(choice))),
+              h.h1.children(h.b.children("corte"), " ", h.span.children("vs"), " ", h.b.children(name)),
+              h.div
+                .class(styles.summary)
+                .children(
+                  Choice(
+                    h,
+                    "corte",
+                    "Sync cuts to dialogue",
+                    engine === "remotion" ? "No built-in React player" : "Edit keyframes in code",
+                  ),
+                  Choice(h, name, page.advantage, page.tradeoff),
+                ),
             ),
           ShortFilm(h, page),
           h.nav
@@ -275,46 +330,45 @@ export const comparisonPage = (engine: Competitor) => {
             ),
           Breakdown(h),
           Edit(h, page),
-          h.section.attr("id", "comparison").children(
-            Chapter(h, "03", "Which engine fits?", "clac-looks"),
-
-            h.table
-              .attr("aria-label", "Film production workflows")
-              .children(
-                Headings(h, `corte ${page.corteVersion}`, `${name} ${page.version}`),
-                h.tbody.children(
-                  ...page.rows.map((row) =>
-                    h.tr.children(
-                      h.th.attr("scope", "row").children(row.topic),
-                      h.td.children(
-                        row.corte,
-                        " ",
-                        h.a
-                          .attrs({ href: row.source, "aria-label": `corte documentation for ${row.topic}` })
-                          .children("↗"),
-                      ),
-                      h.td.children(
-                        row.other,
-                        " ",
-                        h.a
-                          .attrs({ href: row.evidence, "aria-label": `${name} documentation for ${row.topic}` })
-                          .children("↗"),
+          h.section
+            .attr("id", "comparison")
+            .children(
+              Chapter(h, "03", "Which engine fits?", "clac-looks"),
+              h.div
+                .class(styles.legend)
+                .children(
+                  ...(["up", "down", "both"] as const).map((rating) =>
+                    h.span.children(
+                      Signal(h, rating),
+                      h.span.attr("aria-hidden", "true").children(ratings[rating].label),
+                    ),
+                  ),
+                ),
+              h.table
+                .attr("aria-label", "Film production workflows")
+                .children(
+                  Headings(h, `corte ${page.corteVersion}`, `${name} ${page.version}`),
+                  h.tbody.children(
+                    ...page.rows.map((row) =>
+                      h.tr.children(
+                        h.th.attr("scope", "row").children(row.topic),
+                        Assessment(h, row, "corte", "corte"),
+                        Assessment(h, row, "other", name),
                       ),
                     ),
                   ),
                 ),
-              ),
-            h.aside
-              .class(styles.answer)
-              .children(
-                h.h3.children(page.question),
-                h.p.children(
-                  ...Inline(h, page.answer),
-                  " ",
-                  h.a.attr("href", page.evidence).children(`${name} timing ↗`),
+              h.aside
+                .class(styles.answer)
+                .children(
+                  h.h3.children(page.question),
+                  h.p.children(
+                    ...Inline(h, page.answer),
+                    " ",
+                    h.a.attr("href", page.evidence).children(`${name} timing ↗`),
+                  ),
                 ),
-              ),
-          ),
+            ),
           h.details
             .attr("id", "sources")
             .children(h.summary.children("Sources and versions"), h.p.children(buildNote), Links(h, page.sources)),

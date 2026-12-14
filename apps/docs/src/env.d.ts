@@ -20,6 +20,11 @@ declare module "virtual:corte-docs/features" {
   export default features
 }
 
+declare module "virtual:corte-docs/comparisons" {
+  const highlights: unknown
+  export default highlights
+}
+
 declare module "virtual:corte-docs/snippets" {
   const highlights: unknown
   export default highlights

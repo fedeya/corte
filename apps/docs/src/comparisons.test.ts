@@ -24,11 +24,11 @@ it.effect("keeps the race examples, cut points and inspection evidence in step",
     const film = unindent(yield* source("Perihelion.ts"))
     for (const layer of layers) {
       expect(files).toContain(`${layer.id}.${layer.id === "fly" ? "mp4" : "jpg"}`)
-      expect(film).toContain(layer.code)
+      expect(film).toContain(layer.example.code)
     }
     for (const { href } of race.proof) expect(files).toContain(path.basename(href))
     for (const asset of ["launch-media.zip", "flat.m4a", "ducked.m4a"]) expect(files).toContain(asset)
-    for (const code of [race.cue, race.duck]) expect(film).toContain(code)
+    for (const { code } of [race.cue, race.duck]) expect(film).toContain(code)
     for (const take of takes) {
       const timeline = yield* Schema.decodeEffect(Timeline)(yield* source(`${take.id}.json`))
       expect(timeline.shots).toContainEqual({ key: "Tunnel", startFrame: take.cut, durationInFrames: 90 })
@@ -49,8 +49,8 @@ it.effect("keeps the race examples, cut points and inspection evidence in step",
       expect(captions).toContain(page.name)
       expect(captions).toContain("corte")
       const example = unindent(yield* source(page.source))
-      for (const excerpt of [...page.code.split("\n"), page.mix]) expect(example).toContain(excerpt)
-      expect(page.commands).toContain(`@${page.version}`)
+      for (const excerpt of [...page.timingExample.code.split("\n"), page.mix.code]) expect(example).toContain(excerpt)
+      expect(page.commands.code).toContain(`@${page.version}`)
     }
   }).pipe(Effect.provide(BunServices.layer)),
 )

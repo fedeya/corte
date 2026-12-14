@@ -12,16 +12,17 @@ const remotion = "https://www.remotion.dev/docs"
 const hyperframes = "https://github.com/heygen-com/hyperframes/blob/v0.10.42"
 const cli = `${hyperframes}/docs/packages/cli.mdx`
 
+const snippet = (language: "ts" | "tsx" | "html" | "wgsl" | "json" | "sh", code: string) => ({ language, code })
+export type Example = ReturnType<typeof snippet>
+
 const engines = {
   remotion: {
     version: "4.0.549",
     date: "2026-12-07",
     tag: "https://github.com/remotion-dev/remotion/tree/v4.0.549",
-    choices: [
-      "Choose corte when an agent needs to inspect both frames and audio.",
-      "Choose Remotion for interactive video in a React app.",
-    ],
-    decision:
+    advantage: "Live previews in a React app",
+    tradeoff: "Derive cuts from audio length",
+    summary:
       "Use corte when a camera move, a caption and a sound need to follow the same cue. Use Remotion Player when customers need to edit a title and see the result live.",
     question: "Does a dissolve change the running time?",
     answer:
@@ -31,16 +32,26 @@ const engines = {
     file: "Launch.tsx",
     timing:
       "Remotion uses the recorded duration to place two React sequences. Derive the cut from metadata to automate a batch.",
-    code: "const cut = Math.floor(2.536125 * fps) + 1\nconst engineStart = cut - 27",
+    timingExample: snippet("tsx", "const cut = Math.floor(2.536125 * fps) + 1\nconst engineStart = cut - 27"),
     audio:
       "This Remotion edit raises the music over eight frames. Use a volume function for direct control of the curve.",
-    mix: 'interpolate(frame, [cut, cut + 8], [0.12, 0.34], { extrapolateLeft: "clamp", extrapolateRight: "clamp" })',
-    review: "In Remotion, render the cut as a still and use the same frame number in a React test.",
-    inspect: "bunx remotion still Launch.tsx Launch cut.png --frame=77",
-    commands: `bun init -y
+    mix: snippet(
+      "tsx",
+      'interpolate(frame, [cut, cut + 8], [0.12, 0.34], { extrapolateLeft: "clamp", extrapolateRight: "clamp" })',
+    ),
+    review:
+      "Render frame 77 as a still. On the downloadable Remotion edit, FFmpeg measured −14.7 LUFS integrated and −1.6 dBTP true peak.",
+    inspect: snippet(
+      "sh",
+      "bunx remotion still Launch.tsx Launch cut.png --frame=77\nffmpeg -hide_banner -i remotion.mp4 -vn -af ebur128=peak=true -f null -",
+    ),
+    commands: snippet(
+      "sh",
+      `bun init -y
 bun add remotion@4.0.549 @remotion/cli@4.0.549 react@19.3.1 react-dom@19.3.1
 unzip launch-media.zip -d public
 bunx remotion render Launch.tsx Launch launch.mp4`,
+    ),
     links: [
       { label: "Sequences", href: `${remotion}/sequence` },
       { label: "Dynamic duration", href: `${remotion}/calculate-metadata` },
@@ -54,11 +65,9 @@ bunx remotion render Launch.tsx Launch launch.mp4`,
     version: "0.10.42",
     date: "2026-12-13",
     tag: "https://github.com/heygen-com/hyperframes/tree/v0.10.42",
-    choices: [
-      "Choose corte for narrated films with precise sound cues and native 3D.",
-      "Choose HyperFrames to animate HTML and edit keyframes visually.",
-    ],
-    decision:
+    advantage: "Visual keyframes for HTML",
+    tradeoff: "Retime clips after voice edits",
+    summary:
       "Use corte to apply the same dialogue-driven mix across a series. Use HyperFrames Studio when an editor wants to adjust keyframes and volume curves by hand.",
     question: "What if a voice take gets longer?",
     answer:
@@ -67,16 +76,29 @@ bunx remotion render Launch.tsx Launch launch.mp4`,
     source: "/compare/launch.html.txt",
     file: "index.html",
     timing: "HyperFrames stores the two start times in HTML. Studio lets an editor move the clips visually.",
-    code: 'id="tunnel" class="clip" data-start="2.566667"\nid="engine" data-start="1.666667"',
+    timingExample: snippet(
+      "html",
+      '<video id="tunnel" class="clip" data-start="2.566667" data-duration="3" data-track-index="0" src="Tunnel.mp4" muted playsinline></video>\n<audio id="engine" data-start="1.666667" data-duration="2" data-track-index="2" data-volume="0.35" src="engine.wav"></audio>',
+    ),
     audio:
       "This HyperFrames edit uses volume keyframes. Studio also offers voiceover carving and a visual curve editor.",
-    mix: '{"target":"volume","points":[{"t":0,"v":0.353},{"t":2.566667,"v":0.353},{"t":2.833333,"v":1}]}',
-    review: "In HyperFrames, inspect track times as JSON or preview an edit with a dry run.",
-    inspect: "bunx hyperframes timeline --json\nbunx hyperframes timeline move '#engine' +0.1 --plan",
-    commands: `bun init -y
+    mix: snippet(
+      "json",
+      '{"target":"volume","points":[{"t":0,"v":0.353},{"t":2.566667,"v":0.353},{"t":2.833333,"v":1}]}',
+    ),
+    review:
+      "Preview a clip move before applying it. On the downloadable HyperFrames edit, hyperframes audio measured −14.7 LUFS integrated and −1.6 dBTP true peak.",
+    inspect: snippet(
+      "sh",
+      "bunx hyperframes timeline --json\nbunx hyperframes timeline move '#engine' +0.1 --plan\nbunx hyperframes audio hyperframes.mp4 --json",
+    ),
+    commands: snippet(
+      "sh",
+      `bun init -y
 bun add hyperframes@0.10.42
 unzip launch-media.zip
 bunx hyperframes render . --fps 30 -o launch.mp4`,
+    ),
     links: [
       { label: "HyperFrames skills and rendering", href: `${hyperframes}/README.md` },
       { label: "Volume automation", href: `${hyperframes}/docs/reference/audio-effects.mdx` },
@@ -86,61 +108,86 @@ bunx hyperframes render . --fps 30 -o launch.mp4`,
   },
 }
 
+// Each verdict applies to the task in the first column, not to the engine overall.
 const rows = [
   {
-    topic: "Timing",
-    corte: "A TypeScript timeline shares cues across shots, voices and music.",
-    source: "films",
-    remotion: ["React components read a local frame number inside each Sequence.", `${remotion}/sequence`],
+    topic: "Build the 3D flyby",
+    fit: "both",
+    corte: "Light the ships in Space. A shader reads depth and normals to trace their edges.",
+    source: "pixels-and-3d",
+    remotion: ["Animate the camera in ThreeCanvas from the current video frame.", `${remotion}/three-canvas`],
+    hyperframes: ["Drive a Three.js scene from the HTML timeline with a frame adapter.", `${hyperframes}/README.md`],
+  },
+  {
+    topic: "Check the camera angle",
+    report: "/compare/camera.json",
+    fit: "corte",
+    corte: "An agent can read the field of view from the scene JSON. Frame 313 uses 46°.",
+    source: "rendering",
+    remotion: ["Test the camera props you pass to ThreeCanvas at that frame.", `${remotion}/three-canvas`],
     hyperframes: [
-      "HTML tracks set clip timing and GSAP controls the motion.",
-      `${hyperframes}/docs/guides/gsap-animation.mdx`,
+      "Expose the camera settings from your Three.js scene for the agent.",
+      "https://threejs.org/docs/pages/PerspectiveCamera.html",
     ],
   },
   {
-    topic: "3D",
-    corte: "Compose cameras, lights and volumetric fog in typed 3D views.",
-    source: "pixels-and-3d",
-    remotion: ["Reuse Three.js scenes and materials with React Three Fiber.", `${remotion}/three`],
-    hyperframes: ["Combine Three.js with SVG, CSS and Lottie on one page.", `${hyperframes}/README.md`],
+    topic: "Extend the pilot’s line",
+    report: "/compare/long.json",
+    fit: "corte",
+    corte: "The cut and turbine move together, here by 37 frames.",
+    source: "films",
+    remotion: ["Compute both start frames from the new recording’s duration.", `${remotion}/calculate-metadata`],
+    hyperframes: ["Move both clips or generate new start times.", cli],
   },
   {
-    topic: "Mixing",
-    corte: "Trigger compression on the music bus directly from dialogue.",
+    topic: "Keep the pilot audible",
+    fit: { remotion: "corte", hyperframes: "both" },
+    corte: "Dialogue ducking lowers the score and engines during speech.",
     source: "audio-and-captions",
-    remotion: ["Animate clip volume with a function of the current frame.", `${remotion}/audio/volume`],
+    remotion: ["Time each dip with a volume function.", `${remotion}/audio/volume`],
     hyperframes: [
-      "Automate track effects or carve space for speech in music.",
+      "Use voiceover carving or draw a volume curve in Studio.",
       `${hyperframes}/docs/studio/audio-effects.mdx`,
     ],
   },
   {
-    topic: "Captions",
-    corte: "Generate speech locally and use each line’s timing for subtitles.",
+    topic: "Caption a recording",
+    fit: "other",
+    corte: "Scripts get automatic captions. Recordings need timed text.",
     source: "audio-and-captions",
-    remotion: ["Import or transcribe captions and style them in React.", `${remotion}/captions`],
-    hyperframes: ["Transcribe footage to word timestamps and export SRT or VTT.", cli],
+    remotion: ["Transcribe locally or import SRT or VTT.", `${remotion}/captions`],
+    hyperframes: ["Transcribe to word timestamps and export SRT or VTT.", cli],
   },
   {
-    topic: "Agent review",
-    corte: "Read scene geometry, motion paths and mix levels as JSON.",
+    topic: "Check the final mix",
+    fit: { remotion: "corte", hyperframes: "both" },
+    corte: "Read loudness and true peak from the MP4 with corte listen.",
     source: "rendering",
-    remotion: ["Use agent skills to render stills or review frames in Studio.", `${remotion}/agents/skills`],
-    hyperframes: ["Check layout, motion and contrast in Chrome and compare snapshots.", cli],
+    remotion: [
+      "Run a separate meter on the export. We used FFmpeg’s ebur128.",
+      "https://ffmpeg.org/ffmpeg-filters.html#ebur128-1",
+    ],
+    hyperframes: ["Read both measurements and clipping counts with hyperframes audio.", cli],
   },
   {
-    topic: "Rendering",
-    corte: "Bun runs the film, Skia draws frames and FFmpeg encodes without Chrome.",
+    topic: "Render the revised cut",
+    report: "/compare/revision.json",
+    fit: "both",
+    corte: "The native renderer reused 90 encoded frames and remixed the audio.",
     source: "rendering",
-    remotion: ["Render locally in Chrome, in the browser or on AWS Lambda.", `${remotion}/options/browser-executable`],
-    hyperframes: ["Headless Chrome captures the page and FFmpeg encodes the video.", `${hyperframes}/README.md`],
+    remotion: [
+      "We sequenced the two clips in React and rendered with Chrome. Lambda is also available.",
+      `${remotion}/lambda`,
+    ],
+    hyperframes: ["We retimed two HTML clips. Chrome captured the frames for FFmpeg.", `${hyperframes}/README.md`],
   },
   {
-    topic: "Revisions",
-    corte: "Check one shot and reuse unchanged frames and encoded segments.",
+    topic: "Preview edits live",
+    fit: "other",
+    corte: "Save TypeScript changes to refresh the preview.",
     source: "rendering",
-    remotion: ["Preview changes in Player or render a frame range.", `${remotion}/cli/render`],
-    hyperframes: ["Edit clips visually and render just the affected seconds.", cli],
+    remotion: ["Let a viewer change the pilot’s name in a React app with Player.", `${remotion}/player`],
+    hyperframes: ["Drag the cut and adjust keyframes in Studio.", `${hyperframes}/docs/studio/audio-effects.mdx`],
   },
 ] as const
 
@@ -155,37 +202,40 @@ export const layers = [
     id: "geometry",
     label: "Geometry",
     text: "A clay view strips away the paint. Look for the fins against the rings.",
-    code: "let lambert=max(0.,dot(normal,normalize(vec3f(-.55,.72,.52))));",
+    example: snippet("wgsl", "let lambert=max(0.,dot(normal,normalize(vec3f(-.55,.72,.52))));"),
   },
   {
     id: "lighting",
     label: "Lighting",
     text: "The painted hull reflects two point lights. The engine cores are bright, but the glow is still off.",
-    code: 'g.pointLight.position([1.5, 2.8, 1.2]).style({ color: "#b6ddff", intensity: 6, range: 10 })',
+    example: snippet(
+      "ts",
+      'g.pointLight.position([1.5, 2.8, 1.2]).style({ color: "#b6ddff", intensity: 6, range: 10 })',
+    ),
   },
   {
     id: "depth",
     label: "Depth",
     text: "Orange marks the ships nearest the camera. Blue rings recede down the tunnel.",
-    code: "let near=1.-smoothstep(3.,38.,z.distance);",
+    example: snippet("wgsl", "let near=1.-smoothstep(3.,38.,z.distance);"),
   },
   {
     id: "normals",
     label: "Normals",
     text: "Color encodes which way each surface faces. A sharp color change reveals an edge.",
-    code: "let normal=normalAt(uv);",
+    example: snippet("wgsl", "let normal=normalAt(uv);"),
   },
   {
     id: "final",
     label: "Final",
     text: "Bloom spreads the engine light. A lens shader adds horizontal streaks and darkens the corners.",
-    code: 'bloom: { strength: pass === "final" ? 0.21 : 0, threshold: 1, radius: 19 }',
+    example: snippet("ts", 'bloom: { strength: pass === "final" ? 0.21 : 0, threshold: 1, radius: 19 }'),
   },
   {
     id: "fly",
     label: "Sound",
     text: "Play the flyby. The turbine pitch drops as each ship passes the camera over a 120 BPM score.",
-    code: "yield* Sound.play(pass, { offset: `${hit - 0.86} seconds`, gain: 0.35 })",
+    example: snippet("ts", "yield* Sound.play(pass, { offset: `${hit - 0.86} seconds`, gain: 0.35 })"),
   },
 ] as const
 export const takes = [
@@ -199,19 +249,27 @@ export const race = {
   edit: "Change the pilot’s line",
   change:
     "Both posters show frame 50. The longer call keeps the camera on the cockpit and moves the cut and turbine 37 frames later. Only the script changed.",
-  cue: 'yield* Sound.play(launch, { sync: "closest", gain: 0.35 })\nyield* Film.shot(Tunnel, { length: "3 seconds" })',
+  cue: snippet(
+    "ts",
+    'yield* Sound.play(launch, { sync: "closest", gain: 0.35 })\nyield* Film.shot(Tunnel, { length: "3 seconds" })',
+  ),
   timing:
     "corte waits for the voice, then cuts on the next frame. The turbine starts 900 ms earlier so its closest pass lands on the cut.",
   audio:
     "Both mixes use the same recording and input levels. Listen for the music and engine to drop under the pilot’s voice.",
-  duck: 'Futz.underDialogue({ threshold: -30, ratio: 4, release: "240 millis" })',
-  verify: `bun run corte timeline Perihelion.ts --input '{"take":"long"}' --json
+  duck: snippet("ts", 'Futz.underDialogue({ threshold: -30, ratio: 4, release: "240 millis" })'),
+  verify: snippet(
+    "sh",
+    `bun run corte inspect Perihelion.ts --at 313 --json
+bun run corte timeline Perihelion.ts --input '{"take":"long"}' --json
 bun run corte listen long.mp4 --json`,
+  ),
   inspect:
-    "In the revised timeline the engine starts at frame 50. Add 27 frames to reach the cut at 77. The exported mix measured −14.1 LUFS integrated and −1.6 dBTP true peak.",
+    "At frame 313 of the full race, the camera has a 46° field of view. In the revised edit the engine starts at frame 50. Add 27 frames to reach the cut at 77. The exported mix measured −14.1 LUFS integrated and −1.6 dBTP true peak.",
   reuse:
     "In our second incremental render, corte reused two encoded segments covering all 90 tunnel frames. It mixed the audio again. Cache contents affect reuse.",
   proof: [
+    { label: "Frame 313 camera", href: "/compare/camera.json" },
     { label: "Original timeline", href: "/compare/short.json" },
     { label: "Revised timeline", href: "/compare/long.json" },
     { label: "Render report excerpt", href: "/compare/revision.json" },
@@ -219,7 +277,9 @@ bun run corte listen long.mp4 --json`,
   method:
     "corte rendered both camera angles. Remotion and HyperFrames each assembled the revised edit from those two clips and three audio tracks. All three cut at frame 77 at 30 fps. We did not benchmark speed, quality or cost.",
   delivery: "The web copies use H.264. We raised the two browser renders by 7.4 dB for playback.",
-  commands: `${checkout}
+  commands: snippet(
+    "sh",
+    `${checkout}
 # Save Perihelion.ts here. The local voice requires Kokoro.
 bun run corte install speech kokoro
 bun run corte frame Perihelion.ts --input '{"pass":"depth"}' --at 313 --output depth.jpg
@@ -231,7 +291,17 @@ for take in short long; do
   bun run corte render Perihelion.ts --input "$input" --incremental --loudness -14 --output "$take.mp4" --json
 done
 bun run corte listen long.mp4 --json`,
+  ),
 }
+
+export const comparisonSnippets = [
+  ...layers.map((layer) => layer.example),
+  race.cue,
+  race.duck,
+  race.verify,
+  race.commands,
+  ...Object.values(engines).flatMap((engine) => [engine.timingExample, engine.mix, engine.inspect, engine.commands]),
+]
 
 export const comparison = (engine: Competitor) => {
   const other = engines[engine]
@@ -240,7 +310,6 @@ export const comparison = (engine: Competitor) => {
   const path = SiteRoute.print(SiteRoute.Compare({ params: { engine } }))
   return {
     ...other,
-    summary: other.choices.join(" "),
     name,
     title,
     reviewed,
@@ -259,8 +328,10 @@ export const comparison = (engine: Competitor) => {
     movie: `/compare/${engine}.mp4`,
     rows: rows.map((row) => ({
       topic: row.topic,
+      fit: typeof row.fit === "string" ? row.fit : row.fit[engine],
       corte: row.corte,
       source: guide(row.source),
+      report: "report" in row ? row.report : undefined,
       other: row[engine][0],
       evidence: row[engine][1],
     })),

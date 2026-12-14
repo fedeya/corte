@@ -1,1 +1,102 @@
-{"ok":true,"video":{"width":1600,"height":680,"fps":30,"durationInFrames":167},"shots":[{"key":"Approach","view":"Approach","startFrame":0,"endFrame":77,"durationInFrames":77,"startSeconds":0,"endSeconds":2.566667},{"key":"Tunnel","view":"Tunnel","startFrame":77,"endFrame":167,"durationInFrames":90,"startSeconds":2.566667,"endSeconds":5.566667,"length":{"holds":"exactly","seconds":3}}],"overlays":[],"nests":[],"sounds":[{"role":"music","source":"Escape velocity","startFrame":0,"endFrame":167,"startSeconds":0,"endSeconds":5.566667},{"role":"ambience","source":"Twin turbine","startFrame":50,"endFrame":110,"startSeconds":1.666667,"endSeconds":3.666667},{"role":"dialogue","source":"Perihelion/Pilot","caption":"Gate is open. You are clear to launch.","startFrame":0,"endFrame":77,"startSeconds":0,"endSeconds":2.536125}],"dialogueGaps":[],"strips":[{"kind":"voice","name":"Perihelion/Pilot","gain":1,"pan":0,"filters":[]}],"changes":[{"target":"ambience","change":"Insert","startFrame":0,"endFrame":167,"startSeconds":0,"endSeconds":5.566667,"does":"insert compress from dialogue","filters":["sidechain"],"sidechains":[{"index":0,"source":"dialogue","threshold":-30,"ratio":4,"knee":9,"attackSeconds":0.008,"releaseSeconds":0.24}]},{"target":"music","change":"Insert","startFrame":0,"endFrame":167,"startSeconds":0,"endSeconds":5.566667,"does":"insert compress from dialogue","filters":["sidechain"],"sidechains":[{"index":0,"source":"dialogue","threshold":-30,"ratio":4,"knee":9,"attackSeconds":0.008,"releaseSeconds":0.24}]}],"groupStops":[],"warnings":[]}
+{
+  "ok": true,
+  "video": { "width": 1600, "height": 680, "fps": 30, "durationInFrames": 167 },
+  "shots": [
+    {
+      "key": "Approach",
+      "view": "Approach",
+      "startFrame": 0,
+      "endFrame": 77,
+      "durationInFrames": 77,
+      "startSeconds": 0,
+      "endSeconds": 2.566667
+    },
+    {
+      "key": "Tunnel",
+      "view": "Tunnel",
+      "startFrame": 77,
+      "endFrame": 167,
+      "durationInFrames": 90,
+      "startSeconds": 2.566667,
+      "endSeconds": 5.566667,
+      "length": { "holds": "exactly", "seconds": 3 }
+    }
+  ],
+  "overlays": [],
+  "nests": [],
+  "sounds": [
+    {
+      "role": "music",
+      "source": "Escape velocity",
+      "startFrame": 0,
+      "endFrame": 167,
+      "startSeconds": 0,
+      "endSeconds": 5.566667
+    },
+    {
+      "role": "ambience",
+      "source": "Twin turbine",
+      "startFrame": 50,
+      "endFrame": 110,
+      "startSeconds": 1.666667,
+      "endSeconds": 3.666667
+    },
+    {
+      "role": "dialogue",
+      "source": "Perihelion/Pilot",
+      "caption": "Gate is open. You are clear to launch.",
+      "startFrame": 0,
+      "endFrame": 77,
+      "startSeconds": 0,
+      "endSeconds": 2.536125
+    }
+  ],
+  "dialogueGaps": [],
+  "strips": [{ "kind": "voice", "name": "Perihelion/Pilot", "gain": 1, "pan": 0, "filters": [] }],
+  "changes": [
+    {
+      "target": "ambience",
+      "change": "Insert",
+      "startFrame": 0,
+      "endFrame": 167,
+      "startSeconds": 0,
+      "endSeconds": 5.566667,
+      "does": "insert compress from dialogue",
+      "filters": ["sidechain"],
+      "sidechains": [
+        {
+          "index": 0,
+          "source": "dialogue",
+          "threshold": -30,
+          "ratio": 4,
+          "knee": 9,
+          "attackSeconds": 0.008,
+          "releaseSeconds": 0.24
+        }
+      ]
+    },
+    {
+      "target": "music",
+      "change": "Insert",
+      "startFrame": 0,
+      "endFrame": 167,
+      "startSeconds": 0,
+      "endSeconds": 5.566667,
+      "does": "insert compress from dialogue",
+      "filters": ["sidechain"],
+      "sidechains": [
+        {
+          "index": 0,
+          "source": "dialogue",
+          "threshold": -30,
+          "ratio": 4,
+          "knee": 9,
+          "attackSeconds": 0.008,
+          "releaseSeconds": 0.24
+        }
+      ]
+    }
+  ],
+  "groupStops": [],
+  "warnings": []
+}

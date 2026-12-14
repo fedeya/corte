@@ -3,9 +3,7 @@
     "loudness": -14.058168231477067,
     "truePeak": -1.5561743622379733,
     "attenuationDb": 0,
-    "target": {
-      "loudness": -14
-    }
+    "target": { "loudness": -14 }
   },
   "incremental": {
     "frames": 167,

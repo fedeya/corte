@@ -3,6 +3,8 @@ import { Array, Data, Effect, FileSystem, Layer, Option, Order, Path, Predicate,
 import { Markdown, MarkdownParser } from "effect/ui/html"
 import { createHighlighterCoreSync } from "shiki/core"
 import { createJavaScriptRegexEngine } from "shiki/engine/javascript"
+import html from "shiki/langs/html.mjs"
+import wgsl from "shiki/langs/wgsl.mjs"
 import json from "shiki/langs/json.mjs"
 import shellscript from "shiki/langs/shellscript.mjs"
 import typescript from "shiki/langs/typescript.mjs"
@@ -14,6 +16,7 @@ import { hero, install, tabs } from "./src/features.ts"
 import { GuideFrontmatter, GuideIslands } from "./src/markdown.ts"
 import { familiesOf } from "./src/font-families.ts"
 import { type FontCatalog, importsOf, Module, ReferenceJson } from "./src/reference.ts"
+import { comparisonSnippets } from "./src/comparisons.ts"
 import { snippets } from "./src/snippets.ts"
 
 // The guides and the API reference as modules the pages load one at a time, each with its code
@@ -25,6 +28,7 @@ import { snippets } from "./src/snippets.ts"
 // - `virtual:corte-docs/reference`: each module's slug, name, group and count, and a loader per slug;
 // - `virtual:corte-docs/reference/<slug>`: a module, as `scripts/api.ts` wrote it, and its tokens;
 //   GoogleFonts' families as a table (`FontCatalog`), not as an entry each;
+// - `virtual:corte-docs/comparisons`: code from the race and both editing examples;
 // - `virtual:corte-docs/snippets`: the tokens of `src/snippets.ts`;
 // - `virtual:corte-docs/features`: the code the Features page shows (`src/features.ts`) and the For
 //   agents page (`src/agents.ts`): of the film the Features page opens on and of each tab's, by its
@@ -143,6 +147,7 @@ const corteTheme = {
     },
     {
       scope: [
+        "entity.name.tag",
         "entity.name.type",
         "support.type",
         "entity.name.class",
@@ -153,7 +158,12 @@ const corteTheme = {
       settings: { foreground: palette.sky },
     },
     {
-      scope: ["meta.object-literal.key", "variable.other.property", "support.variable.property"],
+      scope: [
+        "entity.other.attribute-name",
+        "meta.object-literal.key",
+        "variable.other.property",
+        "support.variable.property",
+      ],
       settings: { foreground: palette.paper },
     },
     { scope: ["variable.parameter"], settings: { foreground: palette.text, fontStyle: "italic" } },
@@ -166,11 +176,11 @@ const corteTheme = {
 
 const highlighter = createHighlighterCoreSync({
   themes: [corteTheme],
-  langs: [typescript, shellscript, json],
+  langs: [typescript, shellscript, json, html, wgsl],
   engine: createJavaScriptRegexEngine(),
 })
 
-const grammars = { ts: "typescript", sh: "shellscript", json: "json" } as const
+const grammars = { ts: "typescript", sh: "shellscript", json: "json", html: "html", wgsl: "wgsl" } as const
 
 const kindIndex = new Map<TokenKind, number>(tokenKinds.map((kind, index) => [kind, index]))
 
@@ -289,6 +299,7 @@ export const content = (options: Options): Plugin => {
     const content = path.resolve(root, options.content)
     const reference = path.resolve(root, options.reference)
     const name = id.slice(prefix.length)
+    if (name === "comparisons") return exportDefault(yield* highlight(comparisonSnippets))
     if (name === "snippets") return exportDefault(yield* highlight(snippets))
     if (name === "features") {
       const fs = yield* FileSystem.FileSystem

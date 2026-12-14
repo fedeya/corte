@@ -8,7 +8,16 @@ import { type Beat, films as agentFilms, loop, page as agentsPage, sections } fr
 import { departments, page as featuresPage, tabs } from "./src/features.ts"
 import { GuideFrontmatter, GuideIslands } from "./src/markdown.ts"
 import { Group, importsOf, inlineMarkdown, ReferenceJson } from "./src/reference.ts"
-import { buildNote, comparison, type Comparison, layers, race, reviewed, takes } from "./src/comparisons.ts"
+import {
+  buildNote,
+  comparison,
+  type Comparison,
+  type Example,
+  layers,
+  race,
+  reviewed,
+  takes,
+} from "./src/comparisons.ts"
 import { Competitor, SiteRoute } from "./src/routes.ts"
 
 // The files a crawler or an agent asks a site for, written once its pages are prerendered:
@@ -353,6 +362,8 @@ const callouts = (markdown: string) =>
     ].join("\n"),
   )
 
+const exampleBlock = ({ language, code }: Example) => fenced(language, code)
+
 const comparisonAsMarkdown = (page: Comparison, absolute: (path: string) => string) =>
   [
     `# ${page.title}`,
@@ -361,14 +372,13 @@ const comparisonAsMarkdown = (page: Comparison, absolute: (path: string) => stri
     "",
     `Reviewed by the corte project on ${reviewed}. [Comparison](${absolute(page.path)})`,
     "",
-    page.decision,
-    "",
     buildNote,
     "",
-    `| Task | corte ${page.corteVersion} | ${page.name} ${page.version} |`,
-    "| --- | --- | --- |",
+    `| Task | Better fit | corte ${page.corteVersion} | ${page.name} ${page.version} |`,
+    "| --- | --- | --- | --- |",
     ...page.rows.map(
-      (row) => `| ${row.topic} | ${row.corte} [Guide](${row.source}) | ${row.other} [Docs](${row.evidence}) |`,
+      (row) =>
+        `| ${row.topic} | ${row.fit === "both" ? "Both" : row.fit === "corte" ? "corte" : page.name} | ${row.corte} [Guide](${row.source}) | ${row.other} [Docs](${row.evidence}) |`,
     ),
     "",
     `## ${page.question}`,
@@ -388,7 +398,7 @@ const comparisonAsMarkdown = (page: Comparison, absolute: (path: string) => stri
       "",
       layer.text,
       "",
-      fenced(["geometry", "depth", "normals"].includes(layer.id) ? "wgsl" : "ts", layer.code),
+      exampleBlock(layer.example),
       "",
     ]),
     `## ${race.edit}`,
@@ -402,11 +412,11 @@ const comparisonAsMarkdown = (page: Comparison, absolute: (path: string) => stri
     "",
     race.timing,
     "",
-    fenced("ts", race.cue),
+    exampleBlock(race.cue),
     "",
     page.timing,
     "",
-    fenced(page.file === "index.html" ? "html" : "tsx", page.code),
+    exampleBlock(page.timingExample),
     "",
     "## Hear the mix with and without ducking",
     "",
@@ -414,17 +424,17 @@ const comparisonAsMarkdown = (page: Comparison, absolute: (path: string) => stri
     "",
     `[Fixed levels](${absolute("/compare/flat.m4a")}) · [Dialogue lowers the mix](${absolute("/compare/ducked.m4a")})`,
     "",
-    fenced("ts", race.duck),
+    exampleBlock(race.duck),
     "",
     page.audio,
     "",
-    fenced(page.file === "index.html" ? "json" : "tsx", page.mix),
+    exampleBlock(page.mix),
     "",
     "## What can an agent verify?",
     "",
     race.inspect,
     "",
-    fenced("sh", race.verify),
+    exampleBlock(race.verify),
     "",
     race.reuse,
     "",
@@ -432,7 +442,7 @@ const comparisonAsMarkdown = (page: Comparison, absolute: (path: string) => stri
     "",
     page.review,
     "",
-    fenced("sh", page.inspect),
+    exampleBlock(page.inspect),
     "",
     "## Reproduce the edit",
     "",
@@ -440,11 +450,11 @@ const comparisonAsMarkdown = (page: Comparison, absolute: (path: string) => stri
     "",
     race.delivery,
     "",
-    fenced("sh", race.commands),
+    exampleBlock(race.commands),
     "",
     `[Revised ${page.name} edit](${absolute(page.movie)}) · [${page.file}](${absolute(page.source)}) · [Shared footage and stems](${absolute("/compare/launch-media.zip")})`,
     "",
-    fenced("sh", page.commands),
+    exampleBlock(page.commands),
     "",
     "## Sources",
     "",
