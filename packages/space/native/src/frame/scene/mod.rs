@@ -472,7 +472,7 @@ impl<'a> Scene<'a> {
             let surface = match call.map(|c| &c.program.pipeline) {
                 Some(super::program::Pipeline::Surface(surface)) => Some(surface.as_ref()),
                 Some(super::program::Pipeline::Post(..)) => return Err(failure("A post effect belongs on the world")),
-                Some(super::program::Pipeline::Compute(_)) => return Err(failure("A compute program draws nothing: give its outputs to a cloud or a shader")),
+                Some(super::program::Pipeline::Compute(_) | super::program::Pipeline::Simulation(_)) => return Err(failure("A compute program draws nothing: give its outputs to a cloud or a shader")),
                 None => None,
             };
             if batch.transmits && surface.is_some_and(|s| s.transmission.is_none()) {

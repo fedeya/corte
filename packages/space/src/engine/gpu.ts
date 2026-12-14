@@ -94,6 +94,11 @@ export interface Stage {
     frames: ReadonlyArray<WorldFrame>,
     textures: ReadonlyArray<FrameTexture>,
   ) => Effect.Effect<void, GpuError>
+  /**
+   * Lets go of the simulations its frames read: the process frees a run no other stage reads, its
+   * saved states with it.
+   */
+  readonly releaseSimulations?: Effect.Effect<void>
 }
 
 // A native capability of the actual stage and its prepared drawer. Custom implementations of
@@ -157,6 +162,7 @@ const decodeStage = Schema.decodeUnknownEffect(
     addTexture: NativeFunction,
     addPanorama: NativeFunction,
     render: NativeFunction,
+    releaseSimulations: Schema.optional(NativeFunction),
   }),
 )
 const decodeTree = Schema.decodeUnknownEffect(Schema.Struct({ place: NativeFunction }))
@@ -265,14 +271,19 @@ const renderer = Effect.fnUntraced(function* (addon: Effect.Effect<unknown, GpuE
           ]),
         ),
     }
-    nativeStages.set(staged, {
+    const release = methods.releaseSimulations
+    const releasing: Stage =
+      release === undefined
+        ? staged
+        : { ...staged, releaseSimulations: Effect.sync(() => void Reflect.apply(release, made, [])) }
+    nativeStages.set(releasing, {
       renderer: made,
       retain: (nodes, rows) => {
         const kept: unknown = Reflect.construct(PlacementTree, [nodes])
         return (changes) => decodeRows(Reflect.apply(tree.place, kept, [rows, changes]))
       },
     })
-    return staged
+    return releasing
   })
 
   const solidText = (

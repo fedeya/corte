@@ -562,6 +562,89 @@ million birds over a field of grass a computed wind bends. A computed attribute 
 its numbers, but `h.instances` still lays out each copy on the CPU, so tens of thousands of
 copies cost what they did: a cloud is the way to draw millions.
 
+### State that carries from one step to the next
+
+Rain that bounces, sparks that scatter, a flock that steers by its neighbours: where each of
+them is depends on where it was. `Space.simulation` declares the state each element carries and
+two WGSL blocks, one that makes the first state and one that makes the next from the last. Run it
+in the timeline, as `Animation.simulate` and `Physics.simulate` are run, and read it in a view with
+`Space.sample`: one `Space.Computed` for each field of the state at the view's moment.
+
+```ts
+import { Film, Space, Video } from "corte-video"
+import { Effect, Schema } from "effect"
+
+const Fall = Space.simulation("Fall", {
+  params: Schema.Struct({ seed: Schema.Finite }),
+  state: {
+    position: { size: 3, bounds: { low: [-4, 0, -4], high: [4, 6, 4] } },
+    velocity: { size: 3 },
+  },
+  init: `
+    let s = u32(params.seed);
+    output.position = vec3f(random(input.index, s) * 8.0 - 4.0, 2.0 + 4.0 * random(input.index, s + 1u), 0.0);`,
+  update: `
+    output.velocity = state.velocity - vec3f(0.0, 9.8, 0.0) * input.seconds;
+    output.position = state.position + output.velocity * input.seconds;
+    if (output.position.y < 0.0) {
+      output.position.y = -output.position.y;
+      output.velocity.y = -0.7 * output.velocity.y;
+    }
+    output.position = clamp(output.position, vec3f(-4.0, 0.0, -4.0), vec3f(4.0, 6.0, 4.0));`,
+})
+
+const Balls = (fall: Space.Simulation<{ position: 3; velocity: 3 }>) =>
+  Space.view({
+    name: "Balls",
+    reads: { time: Video.Time },
+    view: (h) =>
+      h.world
+        .camera({ position: [0, 3, 12], target: [0, 2, 0], projection: { kind: "perspective", fov: 40 } })
+        .children(h.points.geometry({ positions: Space.sample(fall, h.reads.time).position, diameter: 0.1 })),
+  })
+
+export default Film.make({
+  video: { width: 1280, height: 720, fps: 30 },
+  timeline: () =>
+    Effect.gen(function* () {
+      const fall = yield* Fall.simulate({ seed: 3 }, { count: 2_000, rate: 120, length: "8 seconds" })
+      const View = Balls(fall)
+      // The shot lasts as long as the simulation runs.
+      yield* Film.shot(Video.view({ name: "Shot", view: (h) => h.space(View(h, {})) }), Film.until(fall.end))
+    }),
+})
+```
+
+- `init` writes `output`, which starts at zero. `update` writes `output`, which starts at
+  `state`, the element's last state, and can read any element's last state with `stateAt(i)`.
+  Each element writes only its own next state from the last one, so nothing races whatever it
+  reads. Both read `input.index`, `input.count`, `input.step` (the step being written),
+  `input.time` (its seconds since the start), `input.seconds` (a step's length), `params` and
+  `attributes`, as a compute block does.
+- The state at step n is `update` applied n times to `init`, with nothing else entering. Frame
+  500 is the same drawn alone, after every frame before it, after a later one, in parallel, or
+  in a shutter's samples: the renderer steps forward from the nearest state it kept.
+- A moment between two steps blends each field in a straight line, as `Animation.sample` does.
+  Give a `between` block to keep a jump, such as a drop that started again at the top: it writes
+  `output` from `before`, `after` and `input.toward`.
+- `params` are values, or a function of each step's moment that gives them, sampled once a step
+  in the timeline as Physics' moving bodies are: the same function that draws an umbrella can
+  move the one the rain hits. Its `now.age` counts from the run's start and `now.fps` is the step
+  rate, so write what has to match the picture on `now.at` or on marks. Attributes are arrays an
+  element, given once.
+- Read past its `end`, a run holds its last step: time the shot by it, `Film.until(rain.end)`,
+  rather than writing its length twice.
+- The GPU keeps each run once a process, whichever view reads it, and keeps its state every so
+  many steps, up to 128 MiB a run and 1 GiB in all: a seek back steps from the nearest. A run is
+  freed when the film's preparation ends. A state field that isn't finite, or leaves its bounds,
+  fails the frame with the field and the step.
+
+Up to eight state fields of 1 to 4 floats, three attributes, and 10,000 steps a second. A
+mistake in the options or the parameters dies in the timeline, saying what to write. In
+`corte frame` a run is listed under `computes` with its `simulation`: its rate, its last step, the
+step read and the bytes of its state. Run `corte frame examples/features/Rain.ts --at 4s --output
+rain.png` in the repository for rain that bounces off an umbrella crossing a street at night.
+
 ### Sharing models and pictures
 
 Pass the model to `h.mesh`, and give a material its pictures directly. Use `Assets.model` for an OBJ, glTF or GLB model and `Assets.image` for an image file: the same value `h.image` draws flat. A film loads a resource on first use and shares it across components. Keep reusable meshes and pictures outside the view, and treat their buffers as immutable. To animate the geometry itself, use the shape builders in the tree.

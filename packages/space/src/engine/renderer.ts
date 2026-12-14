@@ -285,7 +285,7 @@ const bindShader = (
   if ((program.definition.post !== undefined) !== (target === "post")) {
     throw problem("Apply post effects to the world and material shaders to surfaces")
   }
-  if (program.definition.compute !== undefined) {
+  if (program.definition.compute !== undefined || program.definition.simulation !== undefined) {
     throw problem("A compute program draws nothing: give its outputs to a cloud or a shader")
   }
   const params = Computes.uniforms(program.definition.params, call.params, problem)
@@ -1336,6 +1336,7 @@ const frameOf = (
   const settings: WorldSettings = {
     shaders,
     computes: frame.computes,
+    simulations: frame.simulations,
     packs: frame.packs,
     antialias: world.antialias ?? true,
     ...mainLens,
@@ -1845,6 +1846,8 @@ export const stage = Effect.fnUntraced(function* (
   return {
     shapes,
     sync,
+    /** Lets go of the simulations this stage's frames read. */
+    release: staging.releaseSimulations ?? Effect.void,
     upload: Effect.fnUntraced(function* (key: string, mesh: Mesh, shape: Shape) {
       shapes.set(key, yield* uploadMesh(key, mesh, shape))
     }),

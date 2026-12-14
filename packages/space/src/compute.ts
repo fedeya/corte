@@ -5,23 +5,26 @@ import { components, type Definition, maxPoints } from "@corte/core/internal/spa
 import { type Bounds, Computed, isComputed, type Run, type Size, snapshot } from "./computed.ts"
 import { type Empty, type Fixed, type Params, paramsIssue } from "./shader.ts"
 
-type Tuple<N extends Size> = N extends 1
+/** `N` numbers, one a component. */
+export type Tuple<N extends Size> = N extends 1
   ? readonly [number]
   : N extends 2
     ? readonly [number, number]
     : N extends 3
       ? readonly [number, number, number]
       : readonly [number, number, number, number]
-type Layout = Readonly<Record<string, { readonly size: Size }>>
-// Each output's size, inferred from what it declares: a mapped type over the sizes themselves.
-type Sizes = Readonly<Record<string, Size>>
-type Box<N extends Size> = { readonly low: Tuple<N>; readonly high: Tuple<N> }
+/** Per-element attributes a program declares, each with its size. */
+export type Layout = Readonly<Record<string, { readonly size: Size }>>
+/** Each output's size, inferred from what it declares: a mapped type over the sizes themselves. */
+export type Sizes = Readonly<Record<string, Size>>
+/** The lowest and highest value of each component an output of `N` floats can take. */
+export type Box<N extends Size> = { readonly low: Tuple<N>; readonly high: Tuple<N> }
 type Declared<P, Z extends Sizes> = {
   // A function of no parameters isn't typed by its context, so its corners are checked when it's called.
   readonly [K in keyof Z]: { readonly size: Z[K]; readonly bounds?: Box<Z[K]> | ((params: P) => Bounds) }
 }
-// An open record can't say which outputs a run writes.
-type Known<Z> = string extends keyof Z ? never : unknown
+/** An open record can't say which outputs a run writes. */
+export type Known<Z> = string extends keyof Z ? never : unknown
 // A run's count follows from its attributes when it has any: give it only to say so twice.
 type Inputs<A extends Layout> = keyof A extends never
   ? { readonly count: number }
@@ -32,7 +35,7 @@ type Inputs<A extends Layout> = keyof A extends never
 type Given = Readonly<Record<string, number | Float32Array | ReadonlyArray<number> | Computed | undefined>>
 type Written<Z extends Sizes> = { readonly [K in keyof Z]: Computed<Z[K]> }
 
-const identifier = /^[A-Za-z][A-Za-z0-9_]*$/
+export const identifier = /^[A-Za-z][A-Za-z0-9_]*$/
 
 /** Whether `value` holds a column of the declared size for every output declared, and nothing else. */
 const writes = <P, Z extends Sizes>(
@@ -43,7 +46,7 @@ const writes = <P, Z extends Sizes>(
   const keys = Object.keys(specs)
   return keys.length === Object.keys(value).length && keys.every((key) => value[key]?.size === specs[key]?.size)
 }
-const packed = Schema.is(Schema.Union([Schema.instanceOf(Float32Array), Schema.Array(Schema.Finite)]))
+export const packed = Schema.is(Schema.Union([Schema.instanceOf(Float32Array), Schema.Array(Schema.Finite)]))
 
 /** The count a run is given, or the one its first attribute holds. */
 const countOf = (
@@ -58,15 +61,15 @@ const countOf = (
   return packed(given) ? given.length / first.size : Number.NaN
 }
 
-const boundsIssue = (output: string, size: number, bounds: Bounds) => {
+export const boundsIssue = (output: string, size: number, bounds: Bounds, declared = "outputs") => {
   const { low, high } = bounds
   if (low.length !== size || high.length !== size) {
-    return `outputs.${output}.bounds gives low and high ${size} numbers each, one a component`
+    return `${declared}.${output}.bounds gives low and high ${size} numbers each, one a component`
   }
   for (let k = 0; k < size; k++) {
     const [a = Number.NaN, b = Number.NaN] = [low[k], high[k]]
     if (!Number.isFinite(Math.fround(a)) || !Number.isFinite(Math.fround(b)) || a > b) {
-      return `outputs.${output}.bounds: component ${k} goes from ${a} to ${b}; give finite numbers, low no higher than high`
+      return `${declared}.${output}.bounds: component ${k} goes from ${a} to ${b}; give finite numbers, low no higher than high`
     }
   }
   return undefined

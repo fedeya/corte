@@ -23,16 +23,32 @@ export interface Run {
   readonly attributes: Readonly<Record<string, Float32Array | Computed>>
   readonly bounds: Readonly<Record<string, Bounds>>
   readonly issue: string | undefined
+  /** For a simulation's state, where it was read: `params` are then the first step's. */
+  readonly simulation?: Stepped
+}
+
+/**
+ * Where a simulation's state was read: its parameters, a row of vec4s a step as the GPU reads them
+ * (one row where they don't change), its steps a second and its last step, and the step at or
+ * before the moment with how far toward the next.
+ */
+export interface Stepped {
+  readonly table: Float32Array
+  readonly rate: number
+  readonly steps: number
+  readonly step: number
+  readonly toward: number
 }
 
 /** Where a computed column keeps the run that writes it: Space's own, not a film's. */
 export const RunOf = Symbol.for("corte/Space/Computed/run")
 
 /**
- * One output of a `Space.compute` run: `count` elements of `size` floats each, written on the GPU
- * at each shutter sample and never read back. Give it where a column of numbers goes: to a point
- * cloud's `positions`, `colors`, `diameters` or `opacities`, to a `Space.shader` attribute, or to
- * another compute program's attribute. `bounds` holds what its program declared it stays within.
+ * One output of a `Space.compute` run, or one field of a simulation's state at a moment
+ * (`Space.sample`): `count` elements of `size` floats each, written on the GPU at each shutter
+ * sample and never read back. Give it where a column of numbers goes: to a point cloud's
+ * `positions`, `colors`, `diameters` or `opacities`, to a `Space.shader` attribute, or to a compute
+ * program's attribute. `bounds` holds what its program declared it stays within.
  *
  * @category models
  */

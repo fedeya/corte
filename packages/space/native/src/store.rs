@@ -214,7 +214,17 @@ pub struct Stage {
     pub(crate) materials: RwLock<Vec<Material>>,
     pub(crate) programs: RwLock<Vec<std::sync::Arc<crate::frame::program::Program>>>,
     pub(crate) skies: RwLock<Vec<StagedSky>>,
+    /// What names the simulations it reads, held while it lives or until it releases them.
+    pub(crate) lease: u64,
 }
+
+impl Drop for Stage {
+    fn drop(&mut self) {
+        crate::frame::simulate::release(self.lease);
+    }
+}
+
+static LEASES: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
 
 /// A sky from a picture, on the GPU.
 pub(crate) struct StagedSky {
@@ -228,7 +238,7 @@ pub(crate) struct StagedSky {
 
 impl Stage {
     pub(crate) fn new() -> Self {
-        Self { programs: RwLock::default(), meshes: RwLock::new(Vec::new()), materials: RwLock::new(Vec::new()), skies: RwLock::new(Vec::new()) }
+        Self { programs: RwLock::default(), meshes: RwLock::new(Vec::new()), materials: RwLock::new(Vec::new()), skies: RwLock::new(Vec::new()), lease: LEASES.fetch_add(1, std::sync::atomic::Ordering::Relaxed) }
     }
 
     /// A mesh's surface as the scene binds it: its pictures, white where it has none, and what it
