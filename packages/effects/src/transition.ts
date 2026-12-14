@@ -40,6 +40,7 @@ export const fade = Transition.make("fade", {
   view: (h, { outgoing, incoming, progress }) =>
     h.group
       .geometry({ width: "fill", height: "fill" })
+      .allowTextOverlap(true)
       .children(outgoing, h.group.style({ opacity: Math.min(1, Math.max(0, progress)) }).children(incoming)),
 })
 
@@ -66,6 +67,7 @@ export const wipe = Transition.make("wipe", {
             : { x: 0, y: height * (1 - t), width, height: height * t }
     return h.group
       .geometry({ width: "fill", height: "fill" })
+      .allowTextOverlap(true)
       .children(outgoing, h.group.style({ clip }).children(incoming))
   },
 })
@@ -150,6 +152,7 @@ export const iris = Transition.make("iris", {
       `a ${radius} ${radius} 0 1 0 ${-2 * radius} 0 Z`
     return h.group
       .geometry({ width: "fill", height: "fill" })
+      .allowTextOverlap(true)
       .children(outgoing, h.group.style({ clip: { d } }).children(incoming))
   },
 })
@@ -179,6 +182,7 @@ export const slice = Transition.make("slice", {
           .children(h.group.style({ clip: { d } }).children(outgoing))
       return h.group
         .geometry({ width: "fill", height: "fill" })
+        .allowTextOverlap(true)
         .children(
           incoming,
           half(`M ${left} ${bottom} L ${right} ${top} L ${left} ${top} Z`, 1),
@@ -205,7 +209,10 @@ export const slice = Transition.make("slice", {
         .style({ translate: { x: nx * away * sign, y: ny * away * sign } })
         .children(h.group.style({ clip: { d } }).children(outgoing))
     }
-    return h.group.geometry({ width: "fill", height: "fill" }).children(incoming, half(1), half(-1))
+    return h.group
+      .geometry({ width: "fill", height: "fill" })
+      .allowTextOverlap(true)
+      .children(incoming, half(1), half(-1))
   },
 })
 
@@ -222,6 +229,7 @@ export const zoom = Transition.make("zoom", {
     const scale = Math.max(0.01, start + (1 - start) * progress)
     return h.group
       .geometry({ width: "fill", height: "fill" })
+      .allowTextOverlap(true)
       .children(
         outgoing,
         h.group

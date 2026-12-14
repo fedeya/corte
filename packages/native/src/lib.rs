@@ -703,6 +703,30 @@ impl SkiaText {
         Ok(Self { assets })
     }
 
+    /// Bounds of shared ink within the candidate rectangle in frame pixels.
+    #[napi(catch_unwind)]
+    pub fn ink_overlap(
+        &self,
+        first: serde_json::Value,
+        second: serde_json::Value,
+        bounds: Vec<i32>,
+    ) -> Result<Option<TextBounds>> {
+        let read = |value| serde_json::from_value(value).map_err(|e| failure(e.into()));
+        let rect = bounds
+            .try_into()
+            .map_err(|_| Error::from_reason("expected four edges"))?;
+        let shared = self
+            .assets
+            .ink_overlap(&read(first)?, &read(second)?, rect)
+            .map_err(failure)?;
+        Ok(shared.map(|[left, top, right, bottom]| TextBounds {
+            left: left.into(),
+            top: top.into(),
+            right: right.into(),
+            bottom: bottom.into(),
+        }))
+    }
+
     /// Text laid out as a paragraph, as it's drawn: its lines, broken no wider than `width`, and
     /// each run's piece of each line, in bytes of the laid text. With `inspect`, each cluster and
     /// where each line puts ink; with `origins`, where each line starts on its baseline, each

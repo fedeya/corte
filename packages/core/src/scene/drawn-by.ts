@@ -19,7 +19,11 @@ export interface Instance {
   readonly range?: string
 }
 
-const started = new WeakMap<object, ReadonlyArray<Instance>>()
+// A built CLI inspecting a film imported from a checkout reads the same nodes
+// through a second copy of this module. Share only their weakly held provenance.
+const starts = Symbol.for("corte/Scene/viewStarts")
+const shared: typeof globalThis & { [starts]?: WeakMap<object, ReadonlyArray<Instance>> } = globalThis
+const started = (shared[starts] ??= new WeakMap<object, ReadonlyArray<Instance>>())
 // Only h.space knows its pixels hold a world. Inspection reads the first sample
 // on demand, without guessing from the parameters of a user-defined pixel source.
 export const worlds = new WeakMap<object, InspectWorld>()

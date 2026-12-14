@@ -1022,6 +1022,33 @@ describe.concurrent("the CLI answers in JSON", { timeout: 60_000 }, () => {
   )
 
   it.effect(
+    "check names both labels and the exact frames of an overlap without failing the film",
+    () =>
+      Effect.gen(function* () {
+        const root = fileURLToPath(new URL("../../..", import.meta.url))
+        const checked = yield* corte(root, ["check", "packages/cli/test/fixtures/text-overlap.ts", "--json"])
+        expect(checked.code).toBe(0)
+        expect(checked.answer).toMatchObject({
+          ok: true,
+          picture: [
+            {
+              code: "text_overlap",
+              severity: "warning",
+              firstFrame: 4,
+              lastFrame: 7,
+              frames: 4,
+              node: "r.0",
+              text: "corte",
+              view: "Title",
+              other: { node: "r.1", text: "video", view: "Title" },
+            },
+          ],
+        })
+      }).pipe(Effect.scoped, Effect.provide(services)),
+    60_000,
+  )
+
+  it.effect(
     "inspect and check agree on the missing dimension of a painted box",
     () =>
       Effect.gen(function* () {

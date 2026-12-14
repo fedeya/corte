@@ -450,6 +450,14 @@ export class Group<Msg, R = never, D extends LayoutMode = undefined> extends Hol
   declare readonly "~Tag"?: "group" | "layer"
   declare readonly "~With"?: Group<Msg, R | this["~Add"], D>
 
+  /**
+   * Allow text in different children of this group to overlap, as in a title crossfade.
+   * `corte check` still checks each child internally and against text outside this group.
+   */
+  allowTextOverlap(allowed: boolean): this {
+    return merge(this, { allowTextOverlap: allowed })
+  }
+
   /** Warp the group's box, including its background and children. The layout stays at rest.
    * Fields sample the centered unit square, y up. A drawing ignores depth. */
   deform(sheet: Deform.Grid | Deform.Perspective): this

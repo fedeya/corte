@@ -19,6 +19,7 @@ import * as PlaybackId from "../film/playback-id.ts"
 import * as Clips from "../film/footage-clip.ts"
 import type * as Scene from "../scene.ts"
 import * as Shots from "../film/shots.ts"
+import { overlaps } from "./text-overlap.ts"
 import * as Layers from "./layers.ts"
 import * as Layout from "../layout/layout.ts"
 import * as Inspect from "../layout/inspect.ts"
@@ -69,7 +70,15 @@ type PictureError =
         | { readonly code: "text_overflow"; readonly text: string }
       ))
 
+interface CheckedLabel {
+  readonly node: string
+  readonly text: string
+  /** Nearest enclosing view, when the label came from a view. */
+  readonly view?: string
+}
+
 type PictureWarning = Placement & { readonly severity: "warning" } & (
+    | (CheckedLabel & { readonly code: "text_overlap"; readonly other: CheckedLabel })
     | {
         readonly code: "layout_missing_size"
         readonly axis: Extract<Movie.LayoutFinding, { kind: "missingSize" }>["axis"]
@@ -148,6 +157,11 @@ type FootageFinding = ClipWarning & ClipTime
  * - `text_off_frame`, `text_off_safe_area` and `text_off_texture` compare still
  *   lettering to the edges in `within`. A moving entrance is ignored. A span can
  *   inspect one adjacent frame on either side within its shot to detect motion.
+ * - `text_overlap` names two labels whose isolated glyph masks share pixels, even in motion.
+ *   On the first checked frame of each continuous overlap, `node`, `text`, `view` (when
+ *   available) and `other` identify the pair and `box` bounds the shared pixels. Later
+ *   changes of text within that interval keep its first values. Allow intentional overlaps
+ *   with `h.group.allowTextOverlap(true).children(outgoing, incoming)`.
  * - `text_missing_glyphs` and `svg_font_missing` list missing characters or fonts.
  * - `footage_unseen` means a clip with sound scheduled has no picture reference. `footage_silent`
  *   means its picture keeps moving after the sound stops.
@@ -844,7 +858,7 @@ const declare = {
 } as const
 
 /**
- * Check each frame without drawing pixels, as `corte check` does. Frames that
+ * Check each frame as `corte check` does. Test possible text overlaps with isolated glyph masks. Frames that
  * fail to build are collected in `errors` so other frames can still be checked.
  * An invalid shot, span or safe area fails the Effect. The optional progress
  * callback passes its errors and service requirements through to the caller.
@@ -897,6 +911,7 @@ export const check = Effect.fn("Movie.check")(function* <E, E2 = never, R = neve
     }
   }
   const picture = new Map<string, Mutable<Finding>>()
+  const pairs = new Map<string, Mutable<Finding>>()
   const { width, height } = prepared.video
   const whole: Box = { left: 0, top: 0, right: width, bottom: height }
   const area =
@@ -934,13 +949,20 @@ export const check = Effect.fn("Movie.check")(function* <E, E2 = never, R = neve
     }
     const layout = Layout.lay(built.value, assets.fonts, sizes)
     const positions: Positions = { at: new Map(), saying: new Map() }
-    const laid = Inspect.nodes(layout, assets.fonts, undefined, (path, position) => {
-      positions.at.set(path, position)
-      const saying = positions.saying.get(position.text)
-      if (saying === undefined) positions.saying.set(position.text, [position])
-      else saying.push(position)
-    })
-    return { scene: built.value, layout, laid, positions }
+    const labels: Array<Inspect.Label> = []
+    const laid = Inspect.nodes(
+      layout,
+      assets.fonts,
+      undefined,
+      (path, position) => {
+        positions.at.set(path, position)
+        const saying = positions.saying.get(position.text)
+        if (saying === undefined) positions.saying.set(position.text, [position])
+        else saying.push(position)
+      },
+      (label) => labels.push(label),
+    )
+    return { scene: built.value, layout, laid, positions, labels }
   })
   const checked = options.onProgress
   let previous =
@@ -1003,6 +1025,34 @@ export const check = Effect.fn("Movie.check")(function* <E, E2 = never, R = neve
       assets.fonts.unavailable,
       svgOf,
     )
+    // Unlike an edge crossing, a collision can last just one frame of an entrance.
+    // Keep a separate interval for each pair so a second entrance has its own frame to inspect.
+    const contacts = yield* overlaps(built.labels, layout, assets, whole).pipe(
+      Effect.catch((error) => {
+        const message = `Could not check overlapping lettering: ${Inspectable.toStringUnknown(error.cause)}`
+        recordFailure(index, message, Cause.die(error.cause))
+        return Effect.succeed([])
+      }),
+    )
+    for (const contact of contacts) {
+      const { node, other, texture } = contact
+      const key = JSON.stringify([shot, texture?.node, texture?.name, node, other.node, contact.view, other.view])
+      const active = pairs.get(key)
+      if (active !== undefined && active.lastFrame === frame - 1) {
+        active.lastFrame = index
+        active.frames++
+      } else {
+        const span = {
+          ...contact,
+          ...(shot === undefined ? {} : { shot }),
+          firstFrame: index,
+          lastFrame: index,
+          frames: 1,
+        }
+        pairs.set(key, span)
+        picture.set(`text_overlap|${key}|${frame}`, span)
+      }
+    }
     const hidden: ReadonlyArray<Found> =
       unreached === undefined
         ? []

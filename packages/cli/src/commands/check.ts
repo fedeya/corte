@@ -126,7 +126,7 @@ export const check = Command.make(
   ),
 ).pipe(
   Command.withDescription(
-    "Build and lay out every frame, or one --shot or --range, as a render does without drawing it, and name the fonts, images, videos and sources a frame draws that the film doesn't declare, the frames that fail, layouts that contradict themselves, text that doesn't fit its box, what a group places past its box, text maxLines cut, text cut by the frame's edge, its texture's or, with --safe-area, the safe area's, characters a font lacks, and footage heard but never drawn or drawn on after its sound was stopped",
+    "Build and lay out every frame, or one --shot or --range, as a render does, test possible overlaps between labels with glyph masks, and name the fonts, images, videos and sources a frame draws that the film doesn't declare, the frames that fail, layouts that contradict themselves, text that doesn't fit its box, what a group places past its box, text maxLines cut, text cut by the frame's edge, its texture's or, with --safe-area, the safe area's, characters a font lacks, and footage heard but never drawn or drawn on after its sound was stopped",
   ),
   Command.withExamples([
     { command: "corte check Film.ts", description: "Every frame of the film" },

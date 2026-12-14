@@ -1259,6 +1259,7 @@ interface NodeOf extends Geometry, Effects {
 }
 
 interface GroupOf<Child> extends NodeOf, ShapeStyle {
+  readonly allowTextOverlap?: boolean | undefined
   readonly framing?: Framing | undefined
   readonly nestedPicture?: typeof NestedPicture.Type | undefined
   readonly deformation?: Deform.Grid | Deform.Perspective | undefined
@@ -1469,6 +1470,8 @@ export const Pixels: typeof PixelsSchema & ((fields: Omit<Pixels, "_tag">) => Pi
 )
 
 const GroupSchema = Schema.TaggedStruct("Group", {
+  /** Allow lettering in different children of this group to overlap during Movie.check. */
+  allowTextOverlap: Schema.optional(Schema.Boolean),
   /** Maps this group's content to its size. Its parent clips the viewport. */
   framing: Schema.optional(Framing),
   /** A nest replacing a video keeps the video's source-pixel coordinate space. */

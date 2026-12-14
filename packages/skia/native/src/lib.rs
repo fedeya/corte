@@ -3,6 +3,7 @@
 mod filter;
 mod gpu;
 mod lettering;
+mod overlap;
 pub mod paragraph;
 mod render;
 pub mod runtime_shader;

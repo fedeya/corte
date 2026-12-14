@@ -406,6 +406,10 @@ places it. Nothing is measured in the view.
   word and the drawing follows it.
 - `translate` and `transform` move a child from its place without moving the others: animate a
   card in a grid with them. `at` inside a row, column or grid has no say (`layout_ignored`).
+- `text_overlap` means two labels share ink, even during a moving entrance. Inspect `firstFrame`
+  and the texts in `text` and `other.text`. For a deliberate crossfade use
+  `h.group.allowTextOverlap(true).children(outgoing, incoming)`. Checks inside each child and
+  against other labels remain active. Spans of one label aren't compared to each other.
 - In a test, `const report = yield* Movie.check(prepared)` runs `corte check` on every frame.
   Assert `report.errors` is empty and review `report.warnings`. For one shot, pass
   `{ shot: "Intro", safeArea: 0.05 }`. Use an error's `firstFrame` to inspect it.
@@ -969,7 +973,7 @@ Run it as `bunx corte <command>` in a project (`bun run corte <command>` in the 
 | `corte frame Film.ts --at 1.6s --output out/f.png` | One frame to look at; `--focus Hand` crops round a view, `--region 560x420+0+340` a region (width x height + x + y), `--measure` times it |
 | `corte strip Film.ts --frames 0,12,1.5s --output out/s.png` | A contact sheet: the fastest review of motion; given `out/film.mp4`, or any video, its frames labeled with their timecodes; `--focus` and `--region` crop each frame as `corte frame`'s do |
 | `corte timeline Film.ts` | Every shot, sound and line where it lands, and warnings. With `--json`, the last frame of a shot is `endFrame - 1` |
-| `corte check Film.ts` | Every frame built, not drawn: undeclared assets, text that doesn't fit, off the frame or the safe area, footage not shown |
+| `corte check Film.ts` | Checks each frame for undeclared assets, overlapping or cut text, safe-area violations and unseen footage |
 | `corte inspect Film.ts --at 120 --json` | One frame's scene: each node's box and text |
 | `corte motion Film.ts --view Ball` | How a view moves: its path, speed, entrances, exits, jumps |
 | `corte snapshot save \| check \| forget Film.ts` | Approve frames, then check which changed |
