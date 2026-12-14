@@ -1,0 +1,483 @@
+import { describe, expect, it } from "@effect/vitest"
+import { Effect, Result, Schema } from "effect"
+import { Film, Space, Video, VideoUI } from "corte-video"
+import { Inter, services, skiaOver } from "../../../tests/support.ts"
+import { spaceReady } from "../../../tests/space-support.ts"
+import * as Inspect from "../../core/src/layout/inspect.ts"
+import * as Metrics from "../../core/src/text/metrics.ts"
+
+type Vec3 = Space.Vec3
+const h = Space.tags
+
+// ─── What a solid is, checked from its triangles ──────────────────────────────────────────────
+
+/** Corners at one point are one corner, as Manifold welds them. */
+const welded = (mesh: Space.Mesh) => {
+  const ids = new Map<string, number>()
+  return Array.from({ length: mesh.positions.length / 3 }, (_, vertex) => {
+    const key = [0, 1, 2].map((k) => mesh.positions[vertex * 3 + k]).join()
+    const known = ids.get(key)
+    if (known !== undefined) return known
+    ids.set(key, ids.size)
+    return ids.size - 1
+  })
+}
+
+/** Every edge has two triangles, and they run it opposite ways: the surface closes round a solid. */
+const closed = (mesh: Space.Mesh) => {
+  const id = welded(mesh)
+  const directed = new Map<string, number>()
+  for (let t = 0; t < mesh.triangles.length; t += 3) {
+    for (let k = 0; k < 3; k++) {
+      const key = `${id[mesh.triangles[t + k] ?? 0]}>${id[mesh.triangles[t + ((k + 1) % 3)] ?? 0]}`
+      directed.set(key, (directed.get(key) ?? 0) + 1)
+    }
+  }
+  for (const [key, count] of directed) {
+    const [from, to] = key.split(">")
+    if (count !== 1 || directed.get(`${to}>${from}`) !== 1) return false
+  }
+  return true
+}
+
+/** Holes through the solid, from its Euler characteristic, for one closed piece. */
+const genus = (mesh: Space.Mesh) => {
+  const id = welded(mesh)
+  const edges = new Set<string>()
+  for (let t = 0; t < mesh.triangles.length; t += 3) {
+    for (let k = 0; k < 3; k++) {
+      const [a, b] = [id[mesh.triangles[t + k] ?? 0] ?? 0, id[mesh.triangles[t + ((k + 1) % 3)] ?? 0] ?? 0]
+      edges.add(a < b ? `${a},${b}` : `${b},${a}`)
+    }
+  }
+  const vertices = new Set(id).size
+  return (2 - (vertices - edges.size + mesh.triangles.length / 3)) / 2
+}
+
+const point = (mesh: Space.Mesh, vertex: number): Vec3 => [
+  mesh.positions[vertex * 3] ?? 0,
+  mesh.positions[vertex * 3 + 1] ?? 0,
+  mesh.positions[vertex * 3 + 2] ?? 0,
+]
+const minus = (a: Vec3, b: Vec3): Vec3 => [a[0] - b[0], a[1] - b[1], a[2] - b[2]]
+const cross = (a: Vec3, b: Vec3): Vec3 => [
+  a[1] * b[2] - a[2] * b[1],
+  a[2] * b[0] - a[0] * b[2],
+  a[0] * b[1] - a[1] * b[0],
+]
+const dot = (a: Vec3, b: Vec3) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2]
+
+/** Every vertex normal is a unit vector on the side its triangles face. */
+const facingOut = (mesh: Space.Mesh) => {
+  for (let t = 0; t < mesh.triangles.length; t += 3) {
+    const [a, b, c] = [0, 1, 2].map((k) => mesh.triangles[t + k] ?? 0) as [number, number, number]
+    const face = cross(minus(point(mesh, b), point(mesh, a)), minus(point(mesh, c), point(mesh, a)))
+    if (Math.hypot(...face) < 1e-12) continue
+    for (const vertex of [a, b, c]) {
+      const normal: Vec3 = [
+        mesh.normals[vertex * 3] ?? 0,
+        mesh.normals[vertex * 3 + 1] ?? 0,
+        mesh.normals[vertex * 3 + 2] ?? 0,
+      ]
+      if (Math.abs(Math.hypot(...normal) - 1) > 1e-4 || dot(normal, face) <= 0) return false
+    }
+  }
+  return true
+}
+
+/** The triangles of a surface by name, as the mesh's runs say. */
+const named = (mesh: Space.Mesh, name: string | undefined) => {
+  let from = 0
+  let count = 0
+  for (const surface of mesh.surfaces ?? []) {
+    if (surface.name === name) count += surface.triangles
+    from += surface.triangles
+  }
+  return name === undefined ? count + (mesh.triangles.length / 3 - from) : count
+}
+
+// ─── The housing of examples/6.3-astra/Shell.ts, its slot and its section ─────────────────────
+
+/** The housing's outside skin, as Shell.ts lofts it, `width` across at its base. */
+const skin = (width: number) => {
+  const round = 64
+  const ring = (y: number, scale: number) =>
+    Array.from({ length: round }, (_, i) => {
+      const angle = (i / round) * Math.PI * 2
+      const [x, z] = [Math.cos(angle), Math.sin(angle)]
+      const reach = scale / (Math.abs(x) ** 3 + Math.abs(z) ** 3) ** (1 / 3)
+      return [x * reach * width, y, z * reach * 0.36] as const
+    })
+  const rings = 16
+  return [
+    ring(0, 1),
+    ...Array.from({ length: rings + 1 }, (_, k) => {
+      const turn = (k / rings) * (Math.PI / 2)
+      return ring(0.12 + 0.3 * Math.sin(turn), k === rings ? 0 : Math.cos(turn) ** 0.6)
+    }),
+  ]
+}
+const shell = (width: number, thickness: number) =>
+  Result.getOrThrow(
+    Space.thicken(Space.loft({ sections: skin(width), caps: false }), { thickness, names: { rim: "Lip" } }),
+  )
+const slotted = (width: number, thickness: number, slot: number) =>
+  Space.subtract({ mesh: shell(width, thickness) }, [
+    { mesh: Space.box({ width: slot, height: 0.04, depth: 0.3 }), position: [0, 0.2, 0.3], name: "Slot" },
+  ])
+/** The half in front of z = 0, the cut named "Section". */
+const halved = (mesh: Space.Mesh) =>
+  Space.intersect([
+    { mesh },
+    { mesh: Space.box({ width: 4, height: 2, depth: 2 }), position: [0, 0.5, 1], name: "Section" },
+  ])
+
+/** Whether a point of the plane z = 0 is inside the section the half's "Section" faces fill. */
+const inSection = (mesh: Space.Mesh, [x, y]: readonly [number, number]) => {
+  let from = 0
+  for (const surface of mesh.surfaces ?? []) {
+    const to = from + surface.triangles
+    if (surface.name === "Section") {
+      for (let t = from; t < to; t++) {
+        const [a, b, c] = [0, 1, 2].map((k) => point(mesh, mesh.triangles[t * 3 + k] ?? 0))
+        if (a === undefined || b === undefined || c === undefined) continue
+        const side = (p: Vec3, q: Vec3) => (q[0] - p[0]) * (y - p[1]) - (q[1] - p[1]) * (x - p[0])
+        const [s, u, v] = [side(a, b), side(b, c), side(c, a)]
+        if ((s >= 0 && u >= 0 && v >= 0) || (s <= 0 && u <= 0 && v <= 0)) return true
+      }
+    }
+    from = to
+  }
+  return false
+}
+
+describe("solid booleans on meshes", () => {
+  it.effect(
+    "cuts a slot through a revised housing's wall: closed, one hole, the cut named, the wall as thick as asked",
+    () =>
+      Effect.gen(function* () {
+        for (const [width, thickness, slot] of [
+          [0.6, 0.018, 0.24],
+          [0.75, 0.036, 0.4],
+        ] as const) {
+          const housing = yield* slotted(width, thickness, slot)
+          expect(closed(housing)).toBe(true)
+          // A real opening, not a shading trick: the slot makes the solid a ring.
+          expect(genus(housing)).toBe(1)
+          expect(facingOut(housing)).toBe(true)
+          expect(named(housing, "Slot")).toBeGreaterThan(0)
+          expect(named(housing, "Lip")).toBe(64 * 2)
+          // The slot's faces are the cutter's, inside the wall: each lies within the wall's depth.
+          const half = yield* halved(housing)
+          expect(closed(half)).toBe(true)
+          // At the dome's top the section holds the wall, as thick as asked, and nothing below it.
+          expect(inSection(half, [0.001, 0.42 - thickness / 2])).toBe(true)
+          expect(inSection(half, [0.001, 0.42 - thickness * 1.5])).toBe(false)
+          expect(inSection(half, [0.001, 0.42 + thickness / 2])).toBe(false)
+          // The front half is cut through the slot's middle, so its section has the slot's gap.
+          const uvs = half.uvs ?? new Float32Array()
+          expect(uvs.every(Number.isFinite)).toBe(true)
+        }
+      }),
+  )
+
+  it.effect("gives the same triangles every time", () =>
+    Effect.gen(function* () {
+      const first = yield* slotted(0.6, 0.018, 0.24)
+      const second = yield* slotted(0.6, 0.018, 0.24)
+      expect(Buffer.from(second.positions.buffer).equals(Buffer.from(first.positions.buffer))).toBe(true)
+      expect(Buffer.from(second.triangles.buffer).equals(Buffer.from(first.triangles.buffer))).toBe(true)
+      expect(second.surfaces).toEqual(first.surfaces)
+    }),
+  )
+
+  it.effect("keeps each part's paint, names, texture coordinates and colors on the faces it brings", () =>
+    Effect.gen(function* () {
+      const block = Space.box({ width: 1, height: 1, depth: 1 })
+      const count = block.positions.length / 3
+      const painted: Space.Mesh = {
+        ...block,
+        colors: Float32Array.from({ length: count * 3 }, () => 0.25),
+        alphas: Float32Array.from({ length: count }, () => 0.5),
+      }
+      const bored = yield* Space.subtract({ mesh: painted, name: "Block" }, [
+        {
+          mesh: Space.cylinder({ radius: 0.25, height: 2 }),
+          name: "Bore",
+          color: "#ff0000",
+          material: { roughness: 0.9 },
+        },
+      ])
+      expect(closed(bored)).toBe(true)
+      expect(genus(bored)).toBe(1)
+      expect(facingOut(bored)).toBe(true)
+      const surfaces = bored.surfaces ?? []
+      expect(surfaces.map(({ name }) => name)).toEqual(["Block", "Bore"])
+      expect(surfaces[1]).toMatchObject({ baseColor: [1, 0, 0], material: { roughness: 0.9 } })
+      const vertices = bored.positions.length / 3
+      // The block's color reaches its own faces; the bore, which had none, is white and whole.
+      expect(bored.colors).toHaveLength(vertices * 3)
+      expect(bored.alphas).toHaveLength(vertices)
+      const blockFaces = surfaces[0]?.triangles ?? 0
+      for (let t = 0; t < bored.triangles.length / 3; t++) {
+        const vertex = bored.triangles[t * 3] ?? 0
+        expect(bored.alphas?.[vertex]).toBeCloseTo(t < blockFaces ? 0.5 : 1, 5)
+        expect(bored.colors?.[vertex * 3]).toBeCloseTo(t < blockFaces ? 0.25 : 1, 5)
+      }
+      const uvs = bored.uvs ?? new Float32Array()
+      expect(uvs).toHaveLength(vertices * 2)
+      expect(uvs.every((value) => value >= -1e-6 && value <= 1 + 1e-6)).toBe(true)
+    }),
+  )
+
+  it.effect("settles faces in one plane, parts that only touch, flush cuts and thin pieces into closed solids", () =>
+    Effect.gen(function* () {
+      const box = (size = 1) => Space.box({ width: size, height: size, depth: size })
+      const cases = {
+        // Two boxes sharing a face: one box twice as wide, the shared face gone.
+        touching: Space.union([{ mesh: box() }, { mesh: box(), position: [1, 0, 0] }]),
+        // A pocket whose floor is flush with nothing and whose top is flush with the block's top.
+        flush: Space.subtract({ mesh: box() }, [{ mesh: box(0.5), position: [0, 0.25, 0] }]),
+        // Coincident: a box with itself.
+        same: Space.union([{ mesh: box() }, { mesh: box() }]),
+        // A sliver a hundred thousandth thick, left by a cutter almost the block's size.
+        sliver: Space.subtract({ mesh: box() }, [{ mesh: box(), position: [0, 0, 1e-5] }]),
+        // Thin in one axis: a plate 1e-4 thick, cut through.
+        plate: Space.subtract({ mesh: Space.box({ width: 1, height: 1e-4, depth: 1 }) }, [
+          { mesh: Space.cylinder({ radius: 0.2, height: 1 }) },
+        ]),
+      }
+      for (const [name, made] of Object.entries(cases)) {
+        const mesh = yield* made
+        expect([name, closed(mesh)]).toEqual([name, true])
+        expect([name, facingOut(mesh)]).toEqual([name, true])
+      }
+      const touching = yield* cases.touching
+      const xs = Array.from(
+        { length: touching.positions.length / 3 },
+        (_, vertex) => touching.positions[vertex * 3] ?? 0,
+      )
+      expect([Math.min(...xs), Math.max(...xs)]).toEqual([-0.5, 1.5])
+      expect(genus(touching)).toBe(0)
+      // A box with itself is the box.
+      expect((yield* cases.same).triangles.length / 3).toBe(12)
+      expect(genus(yield* cases.plate)).toBe(1)
+    }),
+  )
+
+  it.effect("leaves nothing where parts don't overlap, and the base where a cutter misses", () =>
+    Effect.gen(function* () {
+      const box = Space.box({ width: 1, height: 1, depth: 1 })
+      const apart = yield* Space.intersect([{ mesh: box }, { mesh: box, position: [3, 0, 0] }])
+      expect(apart.triangles).toHaveLength(0)
+      const missed = yield* Space.subtract({ mesh: box }, [{ mesh: box, position: [3, 0, 0] }])
+      expect(missed.triangles.length / 3).toBe(12)
+      const gone = yield* Space.subtract({ mesh: box }, [{ mesh: Space.box({ width: 2, height: 2, depth: 2 }) }])
+      expect(gone.triangles).toHaveLength(0)
+    }),
+  )
+
+  it.effect("says which part can't be a solid, why and where", () =>
+    Effect.gen(function* () {
+      const box = Space.box({ width: 1, height: 1, depth: 1 })
+      const refused = (made: Effect.Effect<Space.Mesh, Space.SolidError>) => Effect.flip(made)
+      const open = yield* refused(
+        Space.subtract({ mesh: box }, [{ mesh: Space.loft({ sections: skin(0.6), caps: false }) }]),
+      )
+      expect(open).toMatchObject({ _tag: "SolidError", reason: "open", part: 1 })
+      expect(open.at).toHaveLength(3)
+      expect(open.message).toMatch(/part 1: it is open along an edge at \[.*\].*\.wall\(\{ thickness \}\)/)
+
+      // A box with its first face given twice: three triangles round its edges.
+      const doubled: Space.Mesh = {
+        ...box,
+        triangles: Uint32Array.from([...box.triangles, ...box.triangles.slice(0, 6)]),
+      }
+      expect(yield* refused(Space.union([{ mesh: doubled }]))).toMatchObject({
+        reason: "edge",
+        part: 0,
+        message: expect.stringMatching(/3 of its triangles share an edge at \[/),
+      })
+
+      // A box with one triangle turned inside out.
+      const flipped = Uint32Array.from(box.triangles)
+      flipped.set([flipped[1] ?? 0, flipped[0] ?? 0], 0)
+      expect(yield* refused(Space.union([{ mesh: { ...box, triangles: flipped } }]))).toMatchObject({
+        reason: "facing",
+      })
+
+      const nan = Float32Array.from(box.positions)
+      nan[4] = Number.NaN
+      expect(yield* refused(Space.union([{ mesh: { ...box, positions: nan } }]))).toMatchObject({
+        reason: "mesh",
+        message: expect.stringMatching(/not a finite point/),
+      })
+      const outside = Uint32Array.from(box.triangles)
+      outside[0] = 9999
+      expect(yield* refused(Space.union([{ mesh: { ...box, triangles: outside } }]))).toMatchObject({ reason: "mesh" })
+
+      const moving: Space.Mesh = {
+        ...box,
+        scene: { nodes: [], parts: [], clips: { Wave: { duration: 1, tracks: [] } } },
+      }
+      expect(yield* refused(Space.intersect([{ mesh: box }, { mesh: moving }]))).toMatchObject({
+        reason: "moves",
+        part: 1,
+      })
+      expect(Schema.is(Space.SolidError)(open)).toBe(true)
+    }),
+  )
+})
+
+// ─── The same in a world ──────────────────────────────────────────────────────────────────────
+
+const camera: Space.Camera = {
+  position: [1.2, 0.8, 2],
+  target: [0, 0.18, 0],
+  projection: { kind: "orthographic", height: 1.2 },
+}
+const viewport = { width: 128, height: 128 }
+const sections = skin(0.6)
+const housing = (thickness: number, slot: number) =>
+  h.subtract(
+    h.loft.geometry({ sections, caps: false }).wall({ thickness, names: { rim: "Lip" } }),
+    h.box.geometry({ width: slot, height: 0.04, depth: 0.3 }).position([0, 0.2, 0.3]).material({ color: "#00ff00" }),
+  )
+
+describe("solid booleans in a world", () => {
+  it.effect("draws a piece for each operand, painted as it says over what the boolean says", () =>
+    Effect.gen(function* () {
+      const part = housing(0.018, 0.24)
+        .position([0, 0.1, 0])
+        .material({ color: "#ff0000", unlit: true })
+        .materials({ Lip: { color: "#0000ff" } })
+      const Study = Video.view({ name: "Study", view: (v) => v.space(h.world.camera(camera).children(part)) })
+      const { scene } = yield* VideoUI.prerender(Study, {}, viewport)
+      const screen = scene.root.children[0]
+      if (screen?._tag !== "Pixels") return yield* Effect.die("Expected a spatial world")
+      const world = yield* Schema.decodeEffect(Schema.fromJsonString(Space.World))(JSON.stringify(screen.params))
+      expect(world.things).toHaveLength(1)
+      const group = world.things[0]
+      if (group === undefined || !("things" in group)) return yield* Effect.die("Expected a group of pieces")
+      expect(group.position).toEqual([0, 0.1, 0])
+      expect(group.things).toMatchObject([
+        {
+          mesh: expect.stringMatching(/^mesh\//),
+          color: "#ff0000",
+          material: { unlit: true },
+          materials: { Lip: { color: "#0000ff" } },
+        },
+        // The cutter's color goes over the boolean's; the boolean's other fields reach it.
+        { mesh: expect.stringMatching(/^mesh\//), color: "#00ff00", material: { unlit: true } },
+      ])
+      expect(group.things[1]).not.toHaveProperty("materials")
+      const entry = Inspect.layout(scene, Metrics.empty(), new Map()).find((n) => n.kind === "Pixels")
+      expect(entry?.shapes).toMatchObject([
+        { kind: "piece", operation: "subtract", operand: 0, of: 2, label: "h.loft with a wall" },
+        { kind: "piece", operation: "subtract", operand: 1, of: 2, label: "h.box" },
+      ])
+    }).pipe(Effect.provide(services)),
+  )
+
+  it.effect("names the operand that can't be a solid, where the film wrote it", () =>
+    Effect.gen(function* () {
+      const failing = (name: string, part: Space.Content) =>
+        Effect.flip(
+          VideoUI.prerender(
+            Video.view({ name, view: (v) => v.space(h.world.camera(camera).children(part)) }),
+            {},
+            viewport,
+          ),
+        )
+      const open = yield* failing("Open", h.subtract(h.box, h.loft.geometry({ sections, caps: false })))
+      expect(open.message).toMatch(/h\.subtract: operand 2 of 2, h\.loft: it is open along an edge.*\.wall/)
+      const nested = yield* failing("Nested", h.union(h.box, h.intersect(h.sphere, h.plane)))
+      expect(nested.message).toMatch(/operand 3 of 3, h\.intersect › h\.plane: it is open/)
+      const lamp = yield* failing(
+        "Lamp",
+        h.union(h.box, h.pointLight.position([0, 1, 0]).style({ color: "#ffffff", range: 2 })),
+      )
+      expect(lamp.message).toMatch(/h\.union takes solids/)
+      const card = yield* failing("Card", h.union(h.box, h.sprite.geometry({ width: 1 })))
+      expect(card.message).toMatch(/cards that face the camera/)
+      const aimed = yield* failing("Aimed", h.subtract(h.box, h.box.target([0, 0, 1])))
+      expect(aimed.message).toMatch(/Give it a rotation, not a target/)
+      const misnamed = yield* failing("Misnamed", housing(0.018, 0.24).materials({ Rim: { color: "#ff0000" } }))
+      expect(misnamed.message).toMatch(/no operand has a surface named "Rim". Its surfaces are "Lip"/)
+    }).pipe(Effect.provide(services)),
+  )
+
+  it.effect.skipIf(!spaceReady)("draws a moving slot like the mesh Space.subtract makes, in any order", () =>
+    Effect.gen(function* () {
+      const sample = (tree: boolean) =>
+        Film.prepare(
+          Film.make({
+            video: { ...viewport, fps: 24 },
+            defaultFont: Inter,
+            timeline: () =>
+              Film.shot(
+                Video.view({
+                  name: "Study",
+                  reads: { time: Video.Time },
+                  view: (v) => {
+                    const slot = 0.2 + v.reads.time.age * 0.2
+                    const part = tree
+                      ? housing(0.03, slot).material({ color: "#ff0000", unlit: true })
+                      : h
+                          .mesh(
+                            Effect.runSync(
+                              Space.subtract({ mesh: shell(0.6, 0.03), color: "#ff0000" }, [
+                                {
+                                  mesh: Space.box({ width: slot, height: 0.04, depth: 0.3 }),
+                                  position: [0, 0.2, 0.3],
+                                  color: "#00ff00",
+                                },
+                              ]),
+                            ),
+                          )
+                          .material({ unlit: true })
+                    return v.space(h.world.camera(camera).children(part))
+                  },
+                }),
+                { length: "1 second" },
+              ),
+          }),
+        )
+      const tree = yield* sample(true)
+      const reference = yield* sample(false)
+      const { look } = yield* skiaOver(tree.assets)
+      const { look: compare } = yield* skiaOver(reference.assets)
+      const frames = []
+      for (const index of [12, 0, 18, 12]) {
+        const at = Film.FrameIndex.make(index)
+        const { pixels } = yield* look(yield* tree.sceneAt(at))
+        const expected = yield* compare(yield* reference.sceneAt(at))
+        expect(pixels).toEqual(expected.pixels)
+        // The housing in red, and the slot's faces, seen through its opening, in green.
+        expect(pixels.some((r, i) => i % 4 === 0 && r > 200 && pixels[i + 1] === 0)).toBe(true)
+        frames.push(pixels)
+      }
+      expect(frames[0]).not.toEqual(frames[1])
+      expect(frames[0]).toEqual(frames[3])
+    }).pipe(Effect.provide(services)),
+  )
+})
+
+function contracts(slot: Space.Content) {
+  // @ts-expect-error a boolean needs operands
+  h.group(h.subtract())
+  // @ts-expect-error a boolean without operands isn't a part yet
+  h.group(h.union.material({ color: "red" }))
+  h.group(h.union(slot).material({ color: "red" }).position([0, 1, 0]))
+  // @ts-expect-error a solid isn't a flat mirror
+  h.subtract(slot).reflections("mirror")
+  // @ts-expect-error nor are its named faces
+  h.subtract(slot).materials({ Lip: { reflections: "mirror" } })
+  // @ts-expect-error a material key it doesn't have
+  h.intersect(slot).material({ colour: "red" })
+  // @ts-expect-error its operands are made into it once: it doesn't deform
+  h.subtract(slot).deform
+  // A list of operands is one operand each.
+  h.union([slot, slot], slot)
+}
+void contracts

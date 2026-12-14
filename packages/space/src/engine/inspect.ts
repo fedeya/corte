@@ -31,6 +31,7 @@ import {
 import { cameraFor, lampsFor } from "./scene-objects.ts"
 import { localPlacement, pose, type Posed } from "./pose.ts"
 import * as Pass from "./pass.ts"
+import { pieceOf } from "../internal/solids.ts"
 
 const isInvalidPart = Schema.is(Space.InvalidPartError)
 
@@ -281,6 +282,8 @@ export const inspectWorld =
               throw new Space.InvalidPartError({ at, field: "mesh", named: shape.kind, issue: String(error) })
             }
           }
+          const piece = typeof shape === "string" && parent > 0 ? pieceOf(shape) : undefined
+          if (piece !== undefined) shapes.push({ at, copies: parent, kind: "piece", ...piece })
           let nodes: ReadonlyArray<Posed> | undefined
           if (mesh && (thing.nodes || thing.animation || mesh.scene?.nodes.some((n) => n.morphs))) {
             const posed = pose(mesh, thing, at)

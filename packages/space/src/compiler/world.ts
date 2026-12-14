@@ -26,7 +26,8 @@ import type { CaptureShot } from "../engine/points.ts"
 import { LAMP_BYTES } from "../internal/generated/space-native.ts"
 import { inspectWorld } from "../engine/inspect.ts"
 import { texturesTag } from "../drawings.ts"
-import { besideTag } from "../vocabulary.ts"
+import { besideTag, solidTag } from "../vocabulary.ts"
+import { solidPart } from "./solids.ts"
 import { captureShader, meshWithMaterials } from "./materials.ts"
 import { WorldResources } from "./resources.ts"
 
@@ -99,7 +100,13 @@ const spatialParts = Effect.fnUntraced(function* (
       )
     }
     const surface = node.tag === "space-text" || node.tag === "space-mesh"
-    if (node.tag !== "space-group" && node.tag !== "instances" && !surface && node.children.length > 0) {
+    if (
+      node.tag !== "space-group" &&
+      node.tag !== "instances" &&
+      node.tag !== solidTag &&
+      !surface &&
+      node.children.length > 0
+    ) {
       return yield* treeError("Only a Space group or instances element can have parts", here)
     }
     const props = node.props
@@ -137,6 +144,9 @@ const spatialParts = Effect.fnUntraced(function* (
         }
         break
       }
+      case solidTag:
+        things.push(yield* solidPart(node, here, refs))
+        break
       case "space-text":
       case "space-mesh": {
         if (typeof props["deformationError"] === "string") return yield* treeError(props["deformationError"], here)

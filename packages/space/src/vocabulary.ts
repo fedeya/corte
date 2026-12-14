@@ -454,6 +454,45 @@ interface Group<I extends Use = never, R = never, Clock extends boolean = never>
     ...xs: C
   ): Group<I | UsesOf<C[number]>, R | Needs<C[number]>, Clock | ClockOf<C[number]>>
 }
+type Operands = readonly [Input, ...Array<Input>]
+// A boolean's own paint reaches the faces of every operand, under what each says for itself.
+type PaintUses<A, S> = Uses<A> | Uses<Values<S>>
+type PaintReads<A, S> = Reads<A> | Reads<Values<S>>
+/**
+ * A boolean before its operands: placed, painted and lit as a thing is, and given the solids it's
+ * made of with `.children(...)`, or by calling it with them.
+ */
+interface SolidOperation<A = Empty, S = Empty> extends Shadowed, Ambient {
+  /** What its shiny faces reflect: the sky or what's round it. Its own pieces aren't in it. */
+  reflections(value: EnvironmentReflection): this
+  /** Paints every face, under what an operand's own `material` says for the faces it brings. */
+  material<const P extends Painting>(value: P & Strict<P>): SolidOperation<Apply<A, P>, S>
+  /** Paints the faces of a name any of its operands has: a wall's rim, a mesh's named surface. */
+  materials<const P extends Readonly<Record<string, WallPaint>>>(
+    values: P & { readonly [K in keyof P]: Strict<P[K], WallPaint> },
+  ): SolidOperation<A, Surfaces<S, P>>
+  /** The solids it's made of, in order: shapes, meshes and other booleans. */
+  children<const C extends Operands>(...xs: C): SolidPart<UsesOf<C[number]>, Needs<C[number]>, ClockOf<C[number]>, A, S>
+}
+/** A boolean with its operands, a part of the world. */
+interface SolidPart<I extends Use = never, R = never, Clock extends boolean = never, A = Empty, S = Empty>
+  extends
+    Entry<I | PaintUses<A, S>, "node", R | PaintReads<A, S>, HasClock<Clock | Timed<PaintReads<A, S>>>>,
+    Shadowed,
+    Ambient {
+  /** What its shiny faces reflect: the sky or what's round it. Its own pieces aren't in it. */
+  reflections(value: EnvironmentReflection): this
+  /** Paints every face, under what an operand's own `material` says for the faces it brings. */
+  material<const P extends Painting>(value: P & Strict<P>): SolidPart<I, R, Clock, Apply<A, P>, S>
+  /** Paints the faces of a name any of its operands has: a wall's rim, a mesh's named surface. */
+  materials<const P extends Readonly<Record<string, WallPaint>>>(
+    values: P & { readonly [K in keyof P]: Strict<P[K], WallPaint> },
+  ): SolidPart<I, R, Clock, A, Surfaces<S, P>>
+}
+type BooleanTag = Omit<SolidOperation, never> & {
+  <const C extends Operands>(...xs: C): SolidPart<UsesOf<C[number]>, Needs<C[number]>, ClockOf<C[number]>>
+}
+
 // Copies share the children's clock and requirements. Like a light, the batch
 // becomes a spatial part only once its required field has been supplied.
 type Repeated<
@@ -608,6 +647,22 @@ export interface Tags {
   readonly sweep: Figure<"sweep">
   /** A surface through changing cross sections, as `Space.loft` makes, from `.geometry({ sections })`. */
   readonly loft: Figure<"loft">
+  /**
+   * One solid that all its operands fill: a handle welded to a mug, a boss on a housing. Its
+   * operands are solids, shapes, meshes or other booleans, placed in its coordinates. See
+   * `Space.union`.
+   */
+  readonly union: BooleanTag
+  /**
+   * Its first operand with the others cut out of it: a slot in a housing, a bore through a block.
+   * Each cutter paints the faces of the cut it makes. See `Space.subtract`.
+   */
+  readonly subtract: BooleanTag
+  /**
+   * The solid all its operands fill at once: a lens from two balls, a model's half on one side of
+   * a box, to show its section. See `Space.intersect`.
+   */
+  readonly intersect: BooleanTag
   readonly text: Lettering
   readonly mesh: <M extends Space.Mesh | ModelFile>(value: M) => Model<M>
   /** A glTF scene. Draw its surfaces as a child, select a camera, or place its lights independently. */
@@ -725,6 +780,8 @@ const isDrawings = Schema.is(Schema.instanceOf(Drawings))
 const drawingsProp = "corte/drawings"
 const none: ReadonlyArray<Sized> = []
 
+/** The element of a boolean: its operation, its paint and placement, and its operands as children. */
+export const solidTag = "space-solid"
 /** The element that holds a root with its drawings beside it. It isn't a part: what it holds is. */
 export const besideTag = "space-beside"
 // What a slot was given, as nodes: a part, a list of them, or a video drawing, which paints nothing here.
@@ -749,9 +806,11 @@ const drawingsOf = (node: View.Node<unknown, unknown>): ReadonlyArray<Sized> => 
   }
   if (node._tag !== "Element") return none
   const kept = node.props[drawingsProp]
-  if (isDrawings(kept)) return kept.all
-  if (node.tag !== "space-mesh" && node.tag !== "space-text") return none
-  let out: Array<Sized> | undefined
+  // A boolean keeps its operands' drawings and is painted with its own.
+  const solid = node.tag === solidTag
+  if (isDrawings(kept) && !solid) return kept.all
+  if (node.tag !== "space-mesh" && node.tag !== "space-text" && !solid) return none
+  let out: Array<Sized> | undefined = solid && isDrawings(kept) ? [...kept.all] : undefined
   const read = (material: unknown) => {
     for (const { texture } of drawingsIn(material)) {
       if (out?.includes(texture) !== true) (out ??= []).push(texture)
@@ -1155,6 +1214,12 @@ export const vocabulary = (binding: WorldBindings): Vocabulary => {
       return take(this, children(xs))
     }
   }
+  class Combined extends Surface {
+    declare readonly "~With"?: Combined
+    children<const C extends Children>(...xs: C): this {
+      return take(this, children(xs))
+    }
+  }
   class Instances extends Placed {
     declare readonly "~With"?: Instances
     reflections(value: Scene3D.Reflections) {
@@ -1242,6 +1307,9 @@ export const vocabulary = (binding: WorldBindings): Vocabulary => {
       // A variant is built once, here, so the batch keeps what it's painted with for the root.
       (parent, variants) => keep(parent, View.children(variants)),
     ),
+    union: View.shorthand(new Combined(solidTag).prop("operation", "union")),
+    subtract: View.shorthand(new Combined(solidTag).prop("operation", "subtract")),
+    intersect: View.shorthand(new Combined(solidTag).prop("operation", "intersect")),
     mesh: View.shorthand(mesh),
     scene: View.shorthand(mesh),
     pointLight: new PointLight("space-point"),
