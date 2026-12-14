@@ -38,6 +38,9 @@ it.effect("reads a glTF material's normal map, its scale, and the tangents its m
       name: "Hull",
       alpha: "opaque",
       material: { roughness: 0.6, metalness: 0 },
+      unread: [
+        "Its normal texture isn't drawn: it's laid by texture coordinates 1, and Space lays pictures by the first",
+      ],
     })
     const unlit = yield* glb(relieved({ unlit: true }))
     expect(unlit.surfaces?.[0]).toEqual({ triangles: 2, name: "Hull", alpha: "opaque", material: { unlit: true } })

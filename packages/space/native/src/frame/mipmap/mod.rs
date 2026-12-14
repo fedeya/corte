@@ -154,6 +154,19 @@ impl Mipmap {
         levels: u32,
         holds: Holds,
     ) {
+        self.generate_layer(device, encoder, texture, levels, holds, 0);
+    }
+
+    /// Generates mip levels `1..levels` of one layer of `texture`, as `generate` does a picture's.
+    pub(crate) fn generate_layer(
+        &self,
+        device: &wgpu::Device,
+        encoder: &mut wgpu::CommandEncoder,
+        texture: &wgpu::Texture,
+        levels: u32,
+        holds: Holds,
+        layer: u32,
+    ) {
         let pipeline = if holds == Holds::Color {
             &self.downsample_color
         } else {
@@ -161,13 +174,19 @@ impl Mipmap {
         };
         for mip in 1..levels {
             let previous = texture.create_view(&wgpu::TextureViewDescriptor {
+                dimension: Some(wgpu::TextureViewDimension::D2),
                 base_mip_level: mip - 1,
                 mip_level_count: Some(1),
+                base_array_layer: layer,
+                array_layer_count: Some(1),
                 ..Default::default()
             });
             let next = texture.create_view(&wgpu::TextureViewDescriptor {
+                dimension: Some(wgpu::TextureViewDimension::D2),
                 base_mip_level: mip,
                 mip_level_count: Some(1),
+                base_array_layer: layer,
+                array_layer_count: Some(1),
                 ..Default::default()
             });
             let group = device.create_bind_group(&wgpu::BindGroupDescriptor {

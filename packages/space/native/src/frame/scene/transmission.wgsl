@@ -43,8 +43,8 @@ fn behind_at(pixel: vec2f, z: f32, fallback: vec4f, foreground: vec3f) -> vec4f 
   return mix(top, bottom, f.y);
 }
 
-fn transmitted(in: Lit, shaded: Shaded, original: vec4f, foreground: vec3f) -> vec4f {
-  let clip = frame.view_proj * vec4f(in.world + shaded.ray, 1.0);
+fn transmitted(in: Lit, shaded: Shaded, ray: vec3f, original: vec4f, foreground: vec3f) -> vec4f {
+  let clip = frame.view_proj * vec4f(in.world + ray, 1.0);
   if (clip.w <= 0.0) { return original; }
   let pixel = (clip.xy / clip.w * vec2f(0.5, -0.5) + 0.5) * frame.size;
   let radius = shaded.blur * frame.size.y * 0.06 - 0.5;
@@ -87,7 +87,15 @@ fn fs_transmission(in: Lit, @builtin(front_facing) front: bool) -> @location(0) 
   if (layer.a <= 0.0) { discard; }
   let original = textureLoad(behind, vec2i(in.clip.xy), 0);
   let foreground = scatter_to(in.clip.xy, in.depth);
-  let back = transmitted(in, shaded, beyond_pane(original, foreground), foreground);
+  let behind_pane = beyond_pane(original, foreground);
+  var back = transmitted(in, shaded, shaded.ray, behind_pane, foreground);
+  if (shaded.dispersed) {
+    // Each color seen where its own ray lands, as through a prism.
+    let red = transmitted(in, shaded, shaded.ray_red, behind_pane, foreground);
+    let blue = transmitted(in, shaded, shaded.ray_blue, behind_pane, foreground);
+    // One alpha must cover all three premultiplied channels, even at a clear edge.
+    back = vec4f(red.r, back.g, blue.b, max(red.a, max(back.a, blue.a)));
+  }
   // The background has already travelled through the fog. Only the light
   // contributed here needs the fog from this surface to the camera.
   let amount = mist(in.depth, in.world.y);

@@ -32,7 +32,9 @@ Two limits shape every file you bring in:
 
 - **3D** from glTF or GLB brings geometry, vertex colors, UVs, skins and animations, and each
   primitive as a surface of its own with its material: its base color and texture, its metallic
-  and roughness factors and texture, its normal map, a clear coat, or unlit. Textures are PNG,
+  and roughness factors and texture, its normal map, a clear coat, anisotropy, iridescence, sheen,
+  transmission, thickness and dispersion with their textures, or unlit; what it doesn't draw,
+  `corte frame` lists under `unread`. Textures are PNG,
   JPEG or WebP, in the file or beside it. Draco and meshopt compression come through. Use
   `.nodes({ Face: { morphs: { Smile: 0.8 } } })` to override a glTF shape key during playback.
   Convert KTX2 textures before importing.

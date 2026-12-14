@@ -48,8 +48,12 @@ type Sampled<S> = { readonly source: S; readonly sampling: Sampling }
 type Map<R = unknown> = Picture<R> | Sampled<Picture<R>>
 // What a material takes, whatever its drawings read: a surface keeps what they need.
 // A picture given as `undefined` is left out, as a paint's keys are in a video view.
+// A layer's fields given as `undefined` take back what an earlier setter said, as a material's do.
+type Loose<T> = T extends object ? { readonly [F in keyof T]?: T[F] | undefined } : T
 type Painting<R = unknown> = {
-  readonly [K in keyof Space.Material]?: Space.Material[K] | undefined
+  readonly [K in keyof Space.Material]?:
+    | (K extends Layer ? Loose<NonNullable<Space.Material[K]>> : Space.Material[K])
+    | undefined
 } & {
   /** Group surfaces for pass exclusions and object masks. */
   readonly layer?: ReturnType<typeof Pass.layer>
@@ -61,13 +65,17 @@ type Painting<R = unknown> = {
 }
 // A key a material doesn't have is refused, as on a literal, without reading into the drawings
 // it holds: their builders are too deep to compare, and a check through them loses what was given.
-type Coat = NonNullable<Space.Material["coat"]>
+// So is one its layers don't have: a coat's, an anisotropy's, a film's or a sheen's.
+type Layer = "coat" | "anisotropy" | "iridescence" | "sheen"
 type NamedPainting = Painting & { readonly reflections?: Scene3D.Reflections; readonly ambient?: Scene3D.Ambient }
-type Strict<P, Shape = Painting> = { readonly [K in Exclude<keyof P, keyof Shape>]: never } & (P extends {
-  readonly coat: infer C
+type StrictLayers<P> = {
+  readonly [L in Extract<keyof P, Layer>]?: P[L] extends infer C
+    ? C extends object
+      ? { readonly [K in Exclude<keyof C, keyof NonNullable<Space.Material[L]>>]: never }
+      : unknown
+    : never
 }
-  ? { readonly coat: { readonly [K in Exclude<keyof C, keyof Coat>]: never } }
-  : unknown)
+type Strict<P, Shape = Painting> = { readonly [K in Exclude<keyof P, keyof Shape>]: never } & StrictLayers<P>
 /**
  * What a material takes, as a helper names it: its drawings read `R` of the views above them,
  * by default what every frame gives, the moment and the fonts. Pass `undefined` for a material
@@ -1047,6 +1055,20 @@ export const rooted = (
 }
 
 const fields = (previous: unknown, next: unknown) => ({ ...fieldsOf(previous), ...fieldsOf(next) })
+const layerKeys = ["coat", "anisotropy", "iridescence", "sheen"] as const
+// A material's setters merge its layers field by field too, as a thing's material goes over a
+// model's: a field given as `undefined` takes back what came before, and the layer as `undefined`
+// takes the whole layer back.
+const painted = (previous: unknown, next: unknown) => {
+  const merged: Record<string, unknown> = fields(previous, next)
+  for (const key of layerKeys) {
+    const layer = Predicate.hasProperty(next, key) ? next[key] : undefined
+    if (layer === undefined) continue
+    const before = Predicate.hasProperty(previous, key) ? previous[key] : undefined
+    merged[key] = Record.filter(fields(before, layer), Predicate.isNotUndefined)
+  }
+  return merged
+}
 const decodePoints = Schema.decodeUnknownResult(Clouds.PointsInput)
 
 export const vocabulary = (binding: WorldBindings): Vocabulary => {
@@ -1176,12 +1198,17 @@ export const vocabulary = (binding: WorldBindings): Vocabulary => {
         .prop("deformation", { name: owner.name, params: encoded.success })
     }
     material(value: Painting) {
-      return this.prop("material", fields(this.elementProps["material"], paint(value)))
+      return this.prop("material", painted(this.elementProps["material"], paint(value)))
     }
     materials(values: Readonly<Record<string, NamedPainting>>) {
       const previous = this.elementProps["materials"]
       const next = Record.map(values, paint)
-      return this.prop("materials", Predicate.isObject(previous) ? Record.union(previous, next, fields) : next)
+      return this.prop(
+        "materials",
+        Record.map(Predicate.isObject(previous) ? Record.union(previous, next, painted) : next, (paint) =>
+          painted(undefined, paint),
+        ),
+      )
     }
     shadow(value: Scene3D.Participation) {
       const previous = this.elementProps["shadow"]

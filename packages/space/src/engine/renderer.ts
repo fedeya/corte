@@ -1,7 +1,8 @@
 import { localLighting, reflectionSource } from "./mirror.ts"
 import * as M from "./math.ts"
 import * as Shadows from "./shadows.ts"
-import { bindingOf, pieceOf, materialOver, runsOf, finishOf, packedGrid } from "./surfaces.ts"
+import { bindingOf, pieceOf, materialOver, runsOf, finishOf, packedGrid, type Run } from "./surfaces.ts"
+import * as Layers from "./layers.ts"
 import * as Facing from "./facing.ts"
 import * as Groups from "./groups.ts"
 import * as Area from "./area.ts"
@@ -20,6 +21,7 @@ import { writeMorph } from "./morph.ts"
 import { deform, restOf } from "./deform.ts"
 import * as Effect from "effect/Effect"
 import * as Equal from "effect/Equal"
+import * as Record from "effect/Record"
 import * as Pixels from "@corte/core/Pixels"
 import * as Result from "effect/Result"
 import * as Schema from "effect/Schema"
@@ -172,6 +174,9 @@ interface Piece {
   readonly texture: number
   readonly thicknessTransform?: M.Affine
   readonly pictured: number
+  /** Which of its layer maps it has (`LayerMaps`), and what its own colors and ranges say. */
+  readonly layerMaps: number
+  readonly own: Layers.Own
   readonly normalMap: number
   readonly blend: boolean
   readonly glows: boolean
@@ -868,6 +873,13 @@ const prepare = (
       // the thing says. Nothing tilts an unlit thing, which no light shades. Past a thousand the
       // normals lie flat along the surface already: the depth stops there, where the GPU's numbers
       // still hold it.
+      // What its material says over its base, in palette rows every copy of it this frame shares.
+      const layerReads = Layers.readsOf(piece.layerMaps, outer)
+      const resolved = Layers.resolve(material, piece.own, layerReads)
+      // A thing that lets light through reads its volume maps from that row too.
+      const hasLayers = Layers.layered(resolved) || (transmission > 0 && (layerReads & Layers.volume) !== 0)
+      let layerRow = -1
+      let sharedOptics = -1
       const relief = normalMap ?? piece.normalMap
       const depth = normalMap === undefined ? material?.normalScale : outer?.normalScale
       const tilt = relief < 0 || material?.unlit === true ? 0 : Math.max(-1000, Math.min(1000, depth ?? 1))
@@ -889,10 +901,15 @@ const prepare = (
           !!ribbon?.faded ||
           !!points?.faded ||
           (facesCamera && texture !== undefined)
-        // Positive values carry a dielectric index. A transmitting row points into the
+        // Positive values carry a dielectric index. A transmitting or layered row points into the
         // same per-sample palette as skinning and deformation, beyond the matte sentinel.
         let optics = shiny ? ior : matte && shader !== 0 ? -1 : 0
-        if (transmission > 0 && (opacity > 0 || shader !== 0)) {
+        const transmits = transmission > 0 && (opacity > 0 || shader !== 0)
+        if (hasLayers && layerRow < 0) {
+          layerRow = frame.palette.length / 16
+          frame.palette.push(...Layers.layerRows(resolved, layerReads))
+        }
+        if (transmits) {
           optics = -2 - frame.palette.length / 16
           // The cofactor rows are |det| times the inverse transpose. Convert distances
           // along the actual refracted direction, including unequal scales and shear.
@@ -903,23 +920,35 @@ const prepare = (
             (opticalPlacement[0] ?? 0) * a(0) + (opticalPlacement[1] ?? 0) * a(1) + (opticalPlacement[2] ?? 0) * a(2),
           )
           frame.palette.push(
-            a(0),
-            a(1),
-            a(2),
-            0,
-            a(3),
-            a(4),
-            a(5),
-            0,
-            a(6),
-            a(7),
-            a(8),
-            0,
-            transmission,
-            ior,
-            thickness * det,
-            0,
+            ...Layers.opticsBlock({
+              axes,
+              dispersion: resolved.dispersion,
+              layers: layerRow,
+              transmission,
+              ior,
+              thickness: thickness * det,
+              shiny,
+              matte,
+            }),
           )
+        } else if (hasLayers) {
+          // Nothing passes through it, so every copy reads one block.
+          if (sharedOptics < 0) {
+            sharedOptics = frame.palette.length / 16
+            frame.palette.push(
+              ...Layers.opticsBlock({
+                axes: undefined,
+                dispersion: 0,
+                layers: layerRow,
+                transmission: 0,
+                ior,
+                thickness: 0,
+                shiny,
+                matte: matte && shader !== 0,
+              }),
+            )
+          }
+          optics = -2 - sharedOptics
         }
         let sample = ribbon?.base ?? base
         if (sprite && paint.travel) {
@@ -945,6 +974,7 @@ const prepare = (
             (casts ? InstanceFlags.castsShadow : 0) |
             (mirrored && !ribbon && !points ? InstanceFlags.mirrored : 0) |
             (clear ? InstanceFlags.clear : 0) |
+            (transmits ? InstanceFlags.transmits : 0) |
             // Both sides as its material says, or else as its mesh does.
             ((material?.doubleSided ?? mesh.doubleSided === true) ? InstanceFlags.doubleSided : 0),
           normalMap: tilt === 0 ? -1 : relief,
@@ -1133,7 +1163,8 @@ const surfacesOf = (things: Instances["base"], meshes: Meshes, pictures: Picture
   let written = 0
   let translucent = false
   const place: Frame["place"] = (row, _matrix, _piece, _casts, clear) => {
-    if (clear) translucent = true
+    // A row that reads the palette reads this frame's, which retained rows don't have.
+    if (clear || row.optics < -1.5) translucent = true
     writeInstance(rows, written++, row)
   }
   const graph = new Pass.Graph()
@@ -1708,38 +1739,6 @@ export interface StoredTexture {
   readonly pixelated: boolean
 }
 
-// Pack two independently sized maps once at staging.
-// At a different resolution sample texel centers with the same linear repeat as the GPU.
-const coatTexture = (strength: Texture, roughness: Texture): Texture => {
-  const { width, height } = packedGrid(strength, roughness)
-  const rgba = new Uint8Array(width * height * 4)
-  const write = (map: Texture, channel: number) => {
-    if (map.width === width && map.height === height) {
-      for (let i = channel; i < rgba.length; i += 4) rgba[i] = map.rgba[i] ?? 0
-      return
-    }
-    const read = (x: number, y: number) =>
-      map.rgba[4 * (((y + map.height) % map.height) * map.width + ((x + map.width) % map.width)) + channel] ?? 0
-    for (let y = 0; y < height; y++) {
-      const v = ((y + 0.5) * map.height) / height - 0.5
-      const top = Math.floor(v)
-      const dy = v - top
-      for (let x = 0; x < width; x++) {
-        const u = ((x + 0.5) * map.width) / width - 0.5
-        const left = Math.floor(u)
-        const dx = u - left
-        const a = read(left, top) * (1 - dx) + read(left + 1, top) * dx
-        const b = read(left, top + 1) * (1 - dx) + read(left + 1, top + 1) * dx
-        rgba[4 * (y * width + x) + channel] = Math.round(a * (1 - dy) + b * dy)
-      }
-    }
-  }
-  write(strength, 0)
-  write(roughness, 1)
-  for (let i = 3; i < rgba.length; i += 4) rgba[i] = 255
-  return { width, height, rgba }
-}
-
 /**
  * Gets a source's meshes and textures onto the GPU, and returns how it draws a world, or the
  * average of its exposures, into a canvas, with the frame's own textures, its inputs, by name.
@@ -1776,20 +1775,38 @@ export const stage = Effect.fnUntraced(function* (
   const pictures = new Map<string, number>()
   const reliefs = new Map<string, number>()
   const allRound = new Map<string, number>()
-  // The coat's strength and roughness occupy separate channels of one GPU texture. Keep
-  // the original when the material supplies either map alone or shares an image for both.
-  const coats = new Map<Uint8Array, Map<Uint8Array, number>>()
-  const uploadCoat = Effect.fnUntraced(function* (strength: Uint8Array | undefined, roughness: Uint8Array | undefined) {
-    if (strength === undefined || roughness === undefined || strength === roughness) {
-      return yield* upload(strength ?? roughness, "data")
+  // A surface's coat, film, anisotropy and sheen maps, each channel from its own picture, in the
+  // layers of one GPU texture: once for every surface that reads the same pictures.
+  const layered = new Map<string, number>()
+  const pictureIds = new Map<Uint8Array, number>()
+  const uploadLayers = Effect.fnUntraced(function* (run: Run) {
+    const sources = {
+      coat: run.coatMap,
+      coatRoughness: run.coatRoughnessMap,
+      iridescence: run.iridescenceMap,
+      iridescenceThickness: run.iridescenceThicknessMap,
+      anisotropy: run.anisotropyMap,
+      sheenColor: run.sheenColorMap,
+      sheenRoughness: run.sheenRoughnessMap,
+      transmission: run.transmissionMap,
+      thickness: run.thicknessMap,
     }
-    const known = coats.get(strength)?.get(roughness)
+    const named = Object.values(sources)
+    if (named.every((bytes) => bytes === undefined) || staging.addLayers === undefined) return -1
+    const key = named
+      .map((bytes) => {
+        if (bytes === undefined) return "-"
+        const id = pictureIds.get(bytes) ?? pictureIds.size
+        pictureIds.set(bytes, id)
+        return id
+      })
+      .join(",")
+    const known = layered.get(key)
     if (known !== undefined) return known
-    const red = held.get(strength)
-    const green = held.get(roughness)
-    if (red === undefined || green === undefined) return -1
-    const index = yield* add(coatTexture(red, green), false)
-    coats.set(strength, (coats.get(strength) ?? new Map<Uint8Array, number>()).set(roughness, index))
+    const maps = Layers.layerMaps(Record.map(sources, (bytes) => (bytes === undefined ? undefined : held.get(bytes))))
+    if (maps === undefined) return -1
+    const index = yield* staging.addLayers(maps).pipe(Effect.mapError(failed))
+    layered.set(key, index)
     return index
   })
   // Each picture a surface holds once, however many surfaces read it, as colors or as numbers.
@@ -1911,10 +1928,10 @@ export const stage = Effect.fnUntraced(function* (
       const finish = yield* uploadFinish(run.roughnessMap, run.metalnessMap)
       const normalMap = yield* upload(run.normalMap, "data")
       const glowMap = yield* upload(run.glowMap, "color")
-      const packedCoat = yield* uploadCoat(run.coatMap, run.coatRoughnessMap)
+      const layers = yield* uploadLayers(run)
       // Keep the channels independent when only one map is present or a film overrides one.
-      const coat = run.coatMap === undefined ? -1 : packedCoat
-      const coatRoughness = run.coatRoughnessMap === undefined ? -1 : packedCoat
+      const coat = run.coatMap === undefined ? -1 : layers
+      const coatRoughness = run.coatRoughnessMap === undefined ? -1 : layers
       // Tangents are made for every mesh with texture coordinates and none of its own: any frame's
       // own texture input can become a thing's normal map, so which meshes will need them isn't known here.
       const makeTangents = piece.uvs !== undefined && piece.tangents === undefined
@@ -1926,7 +1943,7 @@ export const stage = Effect.fnUntraced(function* (
       const surface = {
         finish,
         glowMap,
-        coat: packedCoat,
+        layers,
         cutoff: alpha === "opaque" ? 0 : alpha === "blend" ? 0.5 : alpha.cutoff,
         blend: marker !== 0 || alpha === "blend",
         glow,
@@ -1963,6 +1980,8 @@ export const stage = Effect.fnUntraced(function* (
         corners,
         texture,
         pictured,
+        layerMaps: layers < 0 ? 0 : Layers.mapsOf(run),
+        own: run,
         ...(run.thicknessTransform === undefined ? {} : { thicknessTransform: run.thicknessTransform }),
         normalMap,
         blend: alpha === "blend",

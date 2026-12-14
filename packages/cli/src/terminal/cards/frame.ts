@@ -35,6 +35,9 @@ export const frame = <M>(h: Tui.H<M>, facts: Frame, width: number, rows: number)
     ...facts.optics.flatMap((line) =>
       Tui.wrapped(h, width, [Tui.dim(h, "optics  ")], 8, line, (row) => Tui.value(h, row)),
     ),
+    ...facts.layers.flatMap((line) =>
+      Tui.wrapped(h, width, [Tui.dim(h, "layers  ")], 8, line, (row) => Tui.value(h, row)),
+    ),
     ...facts.shaders.flatMap((line) =>
       Tui.wrapped(h, width, [Tui.dim(h, "shader  ")], 8, line, (row) => Tui.value(h, row)),
     ),

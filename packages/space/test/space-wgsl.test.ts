@@ -161,6 +161,9 @@ it.effect.skipIf(!spaceReady)(
       expect((yield* look(stripes(0.08))).pixels).toEqual(moved.pixels)
       expect(moved.shaders).toMatchObject([{ name: "Shimmer", declarations: ["hash", "noise"] }])
     }).pipe(Effect.provide(services)),
+  // Seven programs, each compiled cold with the scene's lighting: about three seconds apiece on
+  // an M-series GPU, more while other suites draw.
+  90_000,
 )
 
 it.effect.skipIf(!spaceReady)("code sees only what it lists, and errors name the declaration and its line", () =>

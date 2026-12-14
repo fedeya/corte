@@ -70,12 +70,11 @@ fn lamp_light(lamp: Light, point: vec3<f32>) -> vec4<f32> {
 
 @group(1) @binding(0) var albedo_map: texture_2d<f32>;
 @group(1) @binding(1) var albedo_sampler: sampler;
-// The mesh's surface, pixel by pixel: its finish, the colors it glows in, and its coat's two
-// pictures, white where it has none. What it says of its glow and its alpha is in skin.wgsl.
+// The mesh's surface, pixel by pixel: its finish and the colors it glows in, white where it has
+// none, and its layer maps, in layers.wgsl. What it says of its glow and its alpha is in skin.wgsl.
 @group(2) @binding(0) var finish_map: texture_2d<f32>;
 @group(2) @binding(1) var surface_sampler: sampler;
 @group(2) @binding(2) var glow_map: texture_2d<f32>;
-@group(2) @binding(3) var coat_map: texture_2d<f32>;
 // A cloud's points, two vec4 a point: its position and diameter, then its linear color and
 // opacity. A mesh that draws no points binds one of zeros.
 @group(2) @binding(6) var<storage, read> cloud_points: array<vec4f>;
@@ -441,6 +440,10 @@ struct Shaded {
   ray: vec3f,
   blur: f32,
   normal: vec3<f32>,
+  // Where it splits the view through it into colors: the ways red and blue bend, `ray` green's.
+  dispersed: bool,
+  ray_red: vec3f,
+  ray_blue: vec3f,
 }
 
 // The normal a normal map gives a point: its red tilts the surface's normal along the tangent,
@@ -616,7 +619,7 @@ fn illuminate(in: Lit, front: bool, open: f32) -> Shaded {
   // The surface's pictures, each read where its flag says, white where it has none.
   let finish = textureSample(finish_map, surface_sampler, in.uv);
   let glowing = textureSample(glow_map, surface_sampler, in.uv).rgb;
-  let coat_read = textureSample(coat_map, surface_sampler, in.uv).rg;
+  let coat_read = textureSample(layer_maps, surface_sampler, in.uv, 0).rg;
   var surface = normalize(in.normal);
   // The normal map tilts the normal it was made against, the front's; a face seen from behind,
   // drawn on both sides, is lit by its other side, tilted alike.
@@ -643,13 +646,30 @@ fn illuminate(in: Lit, front: bool, open: f32) -> Shaded {
   var ior = select(1.5, in.extra.z, in.extra.z > 0.5);
   var transmission = 0.0;
   var optics: mat4x4f;
+  // Whether a film's shader that changes its roughness or metalness makes it shine: not if matte.
+  var paintable = in.extra.z >= 0.0;
+  var layers: Layers;
   if (glass) {
-    optics = palette[u32(-in.extra.z - 2.0)];
+    // Its optics block: what it lets through, whether it shines, and whether its layers follow.
+    let row = u32(-in.extra.z - 2.0);
+    optics = palette[row];
     transmission = optics[3].x;
     ior = optics[3].y;
+    let says = u32(optics[3].w + 0.5);
+    shiny = (says & OPTICS_SHINY) != 0u;
+    paintable = (says & OPTICS_MATTE) == 0u;
+    if ((says & OPTICS_LAYERS) != 0u) {
+      layers = layers_at(u32(optics[1].w + 0.5), in.uv);
+      // A film on an otherwise diffuse base adds the default shiny finish only where present.
+      if (!shiny && layers.iridescence > 0.0) {
+        roughness = 0.5;
+      }
+      // As much as its volume map lets through here, and as thick.
+      transmission *= layers.transmission;
+      optics[3].z *= layers.thickness;
+    }
   }
   // @film-surface
-  shiny = shiny && (ior > 1.0 || metalness > 0.0);
   if ((u32(in.extra.w) & 1u) != 0u) {
     // As it is, whatever the light, and glowing on top if it glows.
     var flat: Shaded;
@@ -657,10 +677,21 @@ fn illuminate(in: Lit, front: bool, open: f32) -> Shaded {
     flat.color = albedo + glow;
     return flat;
   }
-  let diffuse = albedo * (1.0 - metalness) * (1.0 - transmission);
+  var diffuse = albedo * (1.0 - metalness) * (1.0 - transmission);
   let ratio = (ior - 1.0) / (ior + 1.0);
   let dielectric = ratio * ratio;
   let f0 = mix(vec3f(dielectric), albedo, metalness);
+  // What its layers do with light here; nothing at all without them.
+  let response = respond(layers, in, normal, front, toward_eye, dielectric, albedo, metalness);
+  // A film has its own reflecting interfaces even when the base matches air.
+  shiny = (shiny && (ior > 1.0 || metalness > 0.0)) || response.iridescence > 0.0;
+  var film_share = 0.0;
+  if (response.iridescence > 0.0) {
+    // Both diffuse and transmitted light use one share for all three channels.
+    let film = response.environment_film;
+    film_share = min(1.0, max(film.r, max(film.g, film.b)));
+    diffuse *= 1.0 - response.iridescence * film_share;
+  }
   let glancing_eye = glancing(dot(normal, toward_eye)) * select(metalness, 1.0, ior > 1.0);
   // A clear coat on top, as lacquer: a layer of its own, as shiny as its roughness whatever is
   // under it, which reflects more at a glancing angle and lets through what it doesn't reflect.
@@ -671,7 +702,9 @@ fn illuminate(in: Lit, front: bool, open: f32) -> Shaded {
   let coat_roughness = clamp(in.coat.y * select(1.0, coat_read.g, (reads & FINISH_COAT_ROUGHNESS) != 0u), 0.02, 1.0);
   let coat_glancing = glancing(dot(surface, toward_eye));
   let coat_fresnel = coat * (0.04 + 0.96 * coat_glancing);
-  let under = 1.0 - coat_fresnel;
+  let under_coat = 1.0 - coat_fresnel;
+  // The base reflects and transmits through the same sheen and clear coat.
+  let under_layers = response.sheen_under * under_coat;
   let ambient = frame.ambient;
   let lambert = dot(normal, frame.toward);
   let surface_lambert = dot(surface, frame.toward);
@@ -698,6 +731,9 @@ fn illuminate(in: Lit, front: bool, open: f32) -> Shaded {
   let sun_glinting = frame.sun * (1.0 - ambient) * 3.14159265;
   if (shiny) {
     var sun_glint = specular(normal, toward_eye, frame.toward, roughness, f0) * sunshine;
+    if (response.on) {
+      sun_glint = layered_specular(response, normal, toward_eye, frame.toward, roughness, f0) * sunshine;
+    }
     if (bands >= 1.0) {
       sun_glint = vec3<f32>(step(0.5, max(sun_glint.r, max(sun_glint.g, sun_glint.b))));
     }
@@ -709,6 +745,12 @@ fn illuminate(in: Lit, front: bool, open: f32) -> Shaded {
       sun_coat = step(0.5, sun_coat);
     }
     coat_glint += sun_coat * coat * sun_glinting;
+  }
+  // The sheen's light, sent by fibres whatever the surface under them does, as the base's is.
+  var sheen_light = vec3f(0.0);
+  let sheening = any(response.sheen > vec3f(0.0));
+  if (sheening) {
+    sheen_light += response.sheen * sheen_lobe(normal, toward_eye, frame.toward, response.sheen_roughness) * sunshine * sun_glinting;
   }
   for (var index = 0u; index < u32(frame.lights); index++) {
     let lamp = lights[index];
@@ -729,7 +771,14 @@ fn illuminate(in: Lit, front: bool, open: f32) -> Shaded {
     light += lamp.color * banded(facing * strength, bands);
     let lit = facing * strength * lamp.color * 3.14159265;
     if (shiny) {
-      glint += specular(normal, toward_eye, l, roughness, f0) * lit;
+      if (response.on) {
+        glint += layered_specular(response, normal, toward_eye, l, roughness, f0) * lit;
+      } else {
+        glint += specular(normal, toward_eye, l, roughness, f0) * lit;
+      }
+    }
+    if (sheening) {
+      sheen_light += response.sheen * sheen_lobe(normal, toward_eye, l, response.sheen_roughness) * lit;
     }
     if (coated) {
       let coat_lit = coat_facing * strength * lamp.color * 3.14159265;
@@ -752,20 +801,29 @@ fn illuminate(in: Lit, front: bool, open: f32) -> Shaded {
   var reflected = vec3f(0.0);
   // What's around, reflected: sharp off something smooth, the sky's average off something rough;
   // off the coat as smooth as the coat is, and off what's under it through the rest.
-  let reflection = reflect(-toward_eye, normal);
+  var reflection = reflect(-toward_eye, normal);
   if (shiny) {
+    if (response.anisotropy > 0.0) {
+      // Drawn out the way its highlights stretch.
+      reflection = reflect(-toward_eye, anisotropic_normal(normal, toward_eye, response.across, roughness, response.anisotropy));
+    }
     let around = reflected_around(capture, in.world, reflection, normal, roughness) * reflection_open(open, dot(normal, toward_eye), roughness);
-    let fresnel = f0 + (max(vec3<f32>(1.0 - roughness), f0) - f0) * glancing_eye;
-    reflected = around * fresnel * mix(1.0, 0.5, roughness) * under;
+    var fresnel = f0 + (max(vec3<f32>(1.0 - roughness), f0) - f0) * glancing_eye;
+    if (response.iridescence > 0.0) {
+      fresnel = mix(fresnel, response.environment_film, response.iridescence);
+    }
+    reflected = around * fresnel * mix(1.0, 0.5, roughness) * under_layers;
   }
   if (coated) {
     let coat_reflection = reflect(-toward_eye, surface);
     let coat_around = reflected_around(capture, in.world, coat_reflection, surface, coat_roughness) * reflection_open(open, dot(surface, toward_eye), coat_roughness);
     reflected += coat_around * coat_fresnel * mix(1.0, 0.5, coat_roughness);
   }
-  if (glass) {
-    let fresnel = dielectric + (max(1.0 - roughness, dielectric) - dielectric) * glancing_eye;
-    out.through = transmission * (1.0 - metalness) * (1.0 - fresnel) * under;
+  if (transmission > 0.0) {
+    let base = dielectric + (max(1.0 - roughness, dielectric) - dielectric) * glancing_eye;
+    // Leave coverage for the reflection even when the view behind the film is clear.
+    let fresnel = mix(base, film_share, response.iridescence);
+    out.through = transmission * (1.0 - metalness) * (1.0 - fresnel) * under_layers;
     out.tint = albedo;
     // Snell's law. A mesh-local ray of given length travels farther under
     // scale. Project its endpoint through this camera, including ortho views.
@@ -773,9 +831,20 @@ fn illuminate(in: Lit, front: bool, open: f32) -> Shaded {
     let local = mat3x3f(optics[0].xyz, optics[1].xyz, optics[2].xyz) * ray;
     out.ray = ray * (optics[3].z / max(length(local), 1e-20));
     out.blur = max(roughness * roughness - 0.0004, 0.0) * clamp(2.0 * (ior - 1.0), 0.0, 1.0);
+    let spread = dispersion_spread(ior, optics[0].w);
+    if (spread > 0.0 && optics[3].z > 0.0) {
+      out.dispersed = true;
+      out.ray_red = refracted(toward_eye, normal, max(ior - spread, 1.0), optics);
+      out.ray_blue = refracted(toward_eye, normal, ior + spread, optics);
+    }
   }
-  // Its own glow is under the coat too, as glTF's clearcoat dims emission.
-  out.color = (diffuse * light + glint + glow) * under + coat_glint + reflected;
+  // The clear coat covers the sheen and the surface's own glow as well.
+  let base_light = diffuse * light + glint;
+  out.color = (base_light + glow) * under_coat + coat_glint + reflected;
+  if (sheening) {
+    let fibres = sheen_light + response.sheen * response.sheen_albedo * fill;
+    out.color = base_light * under_layers + (fibres + glow) * under_coat + coat_glint + reflected;
+  }
   return out;
 }
 

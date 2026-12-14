@@ -10,7 +10,7 @@ use bytemuck::Zeroable;
 
 use crate::frame::mipmap::Mipmap;
 use crate::gpu::{Gpu, SURFACE_PICTURES, SURFACE_POINTS, SURFACE_UNIFORM};
-use crate::layout::{SurfaceUniform, VERTEX_FLOATS};
+use crate::layout::{LAYER_MAPS, SurfaceUniform, VERTEX_FLOATS};
 use crate::{failure, gpu, sky, tangents};
 
 /// What a texture holds: colors, encoded as sRGB and decoded when sampled, or numbers, as a
@@ -58,6 +58,38 @@ pub(crate) fn upload_texture_into(
         mipmap.generate(device, encoder, &texture, levels, holds);
     }
     (texture.create_view(&Default::default()), generated)
+}
+
+/// Pictures of numbers of one size as the layers of one texture, `rgba` the layers one after
+/// another, each with its mipmaps, as a mesh's layer maps are: one binding however many it reads.
+pub(crate) fn upload_layers(device: &wgpu::Device, queue: &wgpu::Queue, mipmap: &Mipmap, width: u32, height: u32, layers: u32, rgba: &[u8]) -> wgpu::TextureView {
+    let levels = 32 - width.max(height).leading_zeros();
+    let texture = device.create_texture(&wgpu::TextureDescriptor {
+        label: Some("layer maps"),
+        size: wgpu::Extent3d { width, height, depth_or_array_layers: layers },
+        mip_level_count: levels,
+        sample_count: 1,
+        dimension: wgpu::TextureDimension::D2,
+        format: wgpu::TextureFormat::Rgba8Unorm,
+        usage: wgpu::TextureUsages::TEXTURE_BINDING
+            | wgpu::TextureUsages::COPY_DST
+            | if levels > 1 { wgpu::TextureUsages::RENDER_ATTACHMENT } else { wgpu::TextureUsages::empty() },
+        view_formats: &[],
+    });
+    queue.write_texture(
+        wgpu::TexelCopyTextureInfo { texture: &texture, mip_level: 0, origin: wgpu::Origin3d::ZERO, aspect: wgpu::TextureAspect::All },
+        rgba,
+        wgpu::TexelCopyBufferLayout { offset: 0, bytes_per_row: Some(4 * width), rows_per_image: Some(height) },
+        wgpu::Extent3d { width, height, depth_or_array_layers: layers },
+    );
+    if levels > 1 {
+        let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor { label: Some("layer mipmaps") });
+        for layer in 0..layers {
+            mipmap.generate_layer(device, &mut encoder, &texture, levels, Holds::Data, layer);
+        }
+        queue.submit([encoder.finish()]);
+    }
+    texture.create_view(&wgpu::TextureViewDescriptor { dimension: Some(wgpu::TextureViewDimension::D2Array), ..Default::default() })
 }
 
 /// A texture with its mipmaps, each level the GPU box-filtered half of the one before: colors
@@ -171,8 +203,10 @@ pub(crate) struct Surface {
     pub(crate) finish: i32,
     /// The colors it glows in, times `glow`.
     pub(crate) glow_map: i32,
-    /// How much clear coat it has (red), and the coat's roughness (green).
-    pub(crate) coat: i32,
+    /// Its layer maps, from `Stage::add_layers`: how much clear coat it has (red), the coat's
+    /// roughness (green), how much thin film (blue) and how thick (alpha); its anisotropy; its
+    /// sheen; its volume.
+    pub(crate) layers: i32,
     /// The color it glows in, linear, or none to glow in its own.
     pub(crate) glow: Option<[f32; 3]>,
     /// The alpha below which its picture cuts it out; 0 reads no alpha.
@@ -201,7 +235,7 @@ pub(crate) fn cloud_group(gpu: &Gpu, points: wgpu::BindingResource<'_>) -> wgpu:
             wgpu::BindGroupEntry { binding: SURFACE_PICTURES[0], resource: white() },
             wgpu::BindGroupEntry { binding: 1, resource: wgpu::BindingResource::Sampler(&gpu.smooth_sampler) },
             wgpu::BindGroupEntry { binding: SURFACE_PICTURES[1], resource: white() },
-            wgpu::BindGroupEntry { binding: SURFACE_PICTURES[2], resource: white() },
+            wgpu::BindGroupEntry { binding: SURFACE_PICTURES[2], resource: wgpu::BindingResource::TextureView(&gpu.white_layers) },
             wgpu::BindGroupEntry { binding: SURFACE_UNIFORM, resource: gpu.cloud_surface.as_entire_binding() },
             wgpu::BindGroupEntry { binding: SURFACE_POINTS, resource: points },
         ],
@@ -212,6 +246,8 @@ pub(crate) fn cloud_group(gpu: &Gpu, points: wgpu::BindingResource<'_>) -> wgpu:
 pub struct Stage {
     pub(crate) meshes: RwLock<Vec<Mesh>>,
     pub(crate) materials: RwLock<Vec<Material>>,
+    /// Meshes' layer maps, numbered apart from textures, in the order added.
+    pub(crate) layers: RwLock<Vec<wgpu::TextureView>>,
     pub(crate) programs: RwLock<Vec<std::sync::Arc<crate::frame::program::Program>>>,
     pub(crate) skies: RwLock<Vec<StagedSky>>,
     /// All stages of one prepared source share its simulation lifetime, never its geometry.
@@ -245,14 +281,14 @@ pub(crate) struct StagedSky {
 
 impl Stage {
     pub(crate) fn new(lease: Arc<Lease>) -> Self {
-        Self { programs: RwLock::default(), meshes: RwLock::new(Vec::new()), materials: RwLock::new(Vec::new()), skies: RwLock::new(Vec::new()), lease }
+        Self { programs: RwLock::default(), meshes: RwLock::new(Vec::new()), materials: RwLock::new(Vec::new()), layers: RwLock::default(), skies: RwLock::new(Vec::new()), lease }
     }
 
     /// A mesh's surface as the scene binds it: its pictures, white where it has none, and what it
     /// says of its glow and its alpha.
     fn surface_group(&self, gpu: &Gpu, surface: &Surface) -> Result<wgpu::BindGroup> {
         let views = self.materials.read().map_err(|_| failure("the textures are unusable after a panic"))?;
-        let pictures = [("finish", surface.finish), ("glow map", surface.glow_map), ("coat", surface.coat)]
+        let pictures = [("finish", surface.finish), ("glow map", surface.glow_map)]
             .map(|(what, index)| match index {
                 -1 => Ok(&gpu.white_view),
                 index => usize::try_from(index)
@@ -260,8 +296,16 @@ impl Stage {
                     .and_then(|index| views.get(index)).map(|texture| &texture.view)
                     .ok_or_else(|| failure(format!("no texture {index} to read a mesh's {what} from; there are {}", views.len()))),
             });
-        let [finish, glow_map, coat] = pictures;
-        let (finish, glow_map, coat) = (finish?, glow_map?, coat?);
+        let [finish, glow_map] = pictures;
+        let (finish, glow_map) = (finish?, glow_map?);
+        let layered = self.layers.read().map_err(|_| failure("the layer maps are unusable after a panic"))?;
+        let layers = match surface.layers {
+            -1 => &gpu.white_layers,
+            index => usize::try_from(index)
+                .ok()
+                .and_then(|index| layered.get(index))
+                .ok_or_else(|| failure(format!("no layer maps {index} to read a mesh's coat, film, anisotropy and sheen from; there are {}", layered.len())))?,
+        };
         let mut uniform = SurfaceUniform::zeroed();
         uniform.glow = surface.glow.unwrap_or([0.0; 3]);
         uniform.glows = if surface.glow.is_some() { 1.0 } else { 0.0 };
@@ -278,7 +322,7 @@ impl Stage {
                 picture(SURFACE_PICTURES[0], finish),
                 wgpu::BindGroupEntry { binding: 1, resource: wgpu::BindingResource::Sampler(&gpu.smooth_sampler) },
                 picture(SURFACE_PICTURES[1], glow_map),
-                picture(SURFACE_PICTURES[2], coat),
+                picture(SURFACE_PICTURES[2], layers),
                 wgpu::BindGroupEntry { binding: SURFACE_UNIFORM, resource: said.as_entire_binding() },
                 wgpu::BindGroupEntry { binding: SURFACE_POINTS, resource: gpu.no_points.as_entire_binding() },
             ],
@@ -324,6 +368,20 @@ impl Stage {
         let mut materials = self.materials.write().map_err(|_| failure("the textures are unusable after a panic"))?;
         materials.push(group);
         Ok(materials.len() as u32 - 1)
+    }
+
+    /// A mesh's layer maps, `LAYER_MAPS` pictures of numbers one after another in `rgba`, as
+    /// `api::Renderer::add_layers` takes them. Numbered apart from textures, in the order added.
+    pub(crate) fn add_layers(&self, width: u32, height: u32, rgba: &[u8]) -> Result<u32> {
+        let gpu = gpu()?;
+        let bytes = (width * height * 4 * LAYER_MAPS) as usize;
+        if width == 0 || height == 0 || rgba.len() != bytes {
+            return Err(failure(format!("{LAYER_MAPS} layer maps of {width}×{height} need {bytes} bytes; they have {}", rgba.len())));
+        }
+        let view = upload_layers(&gpu.device, &gpu.queue, &gpu.passes.mipmap, width, height, LAYER_MAPS, rgba);
+        let mut layers = self.layers.write().map_err(|_| failure("the layer maps are unusable after a panic"))?;
+        layers.push(view);
+        Ok(layers.len() as u32 - 1)
     }
 
     /// A sky from a picture, as `api::Renderer::add_panorama` takes it.
