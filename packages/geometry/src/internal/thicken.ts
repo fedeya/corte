@@ -529,6 +529,42 @@ export const thicken = (mesh: Mesh, options: Options): { readonly mesh: Mesh } |
     }
   }
 
+  // Walk around each welded point, starting at its outgoing boundary edge
+  // when there is one. A single fan reaches every incident corner before
+  // hitting the other boundary or returning to its start. Edge counts alone
+  // cannot detect two sheets (or two closed shells) touching at one point.
+  const open: Array<{ readonly from: number; readonly to: number; readonly corner: number }> = []
+  const incident = new Uint32Array(pointCount)
+  const startAt = new Int32Array(pointCount).fill(-1)
+  for (const [directed, corner] of runsOf) {
+    const [from, to] = [Math.floor(directed / pointCount), directed % pointCount]
+    incident[from] = (incident[from] ?? 0) + 1
+    if (!runsOf.has(key(to, from))) {
+      open.push({ from, to, corner })
+      startAt[from] = corner
+    } else if (startAt[from] === -1) startAt[from] = corner
+  }
+  for (const [id, start] of startAt.entries()) {
+    if (start < 0) continue
+    let corner: number | undefined = start
+    let seen = 0
+    do {
+      seen++
+      const previous = welded(Math.floor(corner / 3), (corner + 2) % 3)
+      corner = runsOf.get(key(id, previous))
+    } while (corner !== undefined && corner !== start)
+    if (seen !== incident[id]) {
+      const at = pointAt(id)
+      return {
+        problem: {
+          reason: "edge",
+          at,
+          message: `parts of the surface meet only at a point near ${write(at)}. Join them along an edge or separate them before giving them a wall.`,
+        },
+      }
+    }
+  }
+
   // Each triangle's facing, and round each point the planes of its triangles, each weighted by the
   // angle it makes there, so neither depends on how the surface is cut into triangles: the normal
   // equations of the point one from every plane round it.
@@ -597,11 +633,6 @@ export const thicken = (mesh: Mesh, options: Options): { readonly mesh: Mesh } |
   }
 
   // Open edges, joined into loops in the order they run: the rim goes round each.
-  const open: Array<{ readonly from: number; readonly to: number; readonly corner: number }> = []
-  for (const [directed, corner] of runsOf) {
-    const [from, to] = [Math.floor(directed / pointCount), directed % pointCount]
-    if (!runsOf.has(key(to, from))) open.push({ from, to, corner })
-  }
   open.sort((one, other) => one.corner - other.corner)
   const leaving = new Map<number, Array<number>>()
   open.forEach(({ from }, edge) => {
@@ -838,13 +869,18 @@ export const thicken = (mesh: Mesh, options: Options): { readonly mesh: Mesh } |
     solidPoints[id * 3 + 1] ?? 0,
     solidPoints[id * 3 + 2] ?? 0,
   ]
-  const solidTriangles: Array<number> = []
+  // The output and the intersection test use the same triangle order, with
+  // either the full vertex indices or their welded point indices.
+  const indexCount = byRun.reduce((sum, run) => sum + run.front.length + run.back.length + run.rim.length, 0)
+  const triangles = new Uint32Array(indexCount)
+  const solid = new Int32Array(indexCount)
+  let cursor = 0
   for (const run of byRun) {
     for (const kind of ["front", "back", "rim"] as const) {
-      for (const vertex of run[kind]) solidTriangles.push(solidOf[vertex] ?? 0)
+      triangles.set(run[kind], cursor)
+      for (const vertex of run[kind]) solid[cursor++] = solidOf[vertex] ?? 0
     }
   }
-  const solid = Int32Array.from(solidTriangles)
   const surfacePoints = new Float64Array(pointCount * 3)
   points.forEach((at, id) => surfacePoints.set(at, id * 3))
   const surfaceTriangles = new Int32Array(kept.length * 3)
@@ -892,7 +928,6 @@ export const thicken = (mesh: Mesh, options: Options): { readonly mesh: Mesh } |
   // of the one before it in the same surface follows on in the same run.
   const names = options.names ?? {}
   const surfaces: Array<Surface> = []
-  const triangles: Array<number> = []
   runs.forEach((surface, run) => {
     const { front: f = [], back: b = [], rim: r = [] } = byRun[run] ?? {}
     let named: string | undefined | null = null
@@ -903,7 +938,6 @@ export const thicken = (mesh: Mesh, options: Options): { readonly mesh: Mesh } |
       [r, names.rim],
     ] as const) {
       if (list.length === 0) continue
-      triangles.push(...list)
       const last = surfaces.at(-1)
       if (last !== undefined && any && named === name) {
         surfaces[surfaces.length - 1] = { ...last, triangles: last.triangles + list.length / 3 }
@@ -927,7 +961,7 @@ export const thicken = (mesh: Mesh, options: Options): { readonly mesh: Mesh } |
       ...(hasColors ? { colors: Float32Array.from(colors) } : {}),
       ...(hasAlphas ? { alphas: Float32Array.from(alphas) } : {}),
       ...(hasTangents ? { tangents: Float32Array.from(tangents) } : {}),
-      triangles: Uint32Array.from(triangles),
+      triangles,
       ...(surfaces.length > 0 ? { surfaces } : {}),
     },
   }

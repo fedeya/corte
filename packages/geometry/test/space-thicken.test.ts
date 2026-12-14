@@ -519,6 +519,35 @@ describe("Space.thicken", () => {
     refused(Space.thicken(crossed, { thickness: 0.01 }), "crossing", "passes through itself")
   })
 
+  it("rejects separate fans welded at a single point, including closed shells", () => {
+    for (const [mesh, z] of [
+      [Space.plane({ width: 1, height: 1 }), 0],
+      [Space.box(), 1],
+    ] as const) {
+      const touching = Space.combine([{ mesh }, { mesh, position: [1, 1, z] }])
+      refused(Space.thicken(touching, { thickness: 0.01 }), "edge", "only at a point")
+    }
+  })
+
+  it("copies a detailed surface run without using one argument per triangle index", () => {
+    const n = 400
+    const stride = n + 1
+    const positions = new Float32Array(stride * stride * 3)
+    const normals = new Float32Array(positions.length)
+    const triangles = new Uint32Array(n * n * 6)
+    for (let y = 0; y <= n; y++) {
+      for (let x = 0; x <= n; x++) {
+        const i = y * stride + x
+        positions[i * 3] = x
+        positions[i * 3 + 1] = y
+        normals[i * 3 + 2] = 1
+        if (x < n && y < n) triangles.set([i, i + 1, i + stride, i + stride, i + 1, i + stride + 1], (y * n + x) * 6)
+      }
+    }
+    const wall = thickened({ positions, normals, triangles }, { thickness: 0.25 })
+    expect(wall.triangles.length).toBe(triangles.length * 2 + 4 * n * 6)
+  })
+
   it("refuses an edge of three triangles, and triangles that face opposite ways", () => {
     const positions = Float32Array.from([0, 0, 0, 1, 0, 0, 0, 1, 0, 0, -1, 0, 0, 0, 1])
     const normals = new Float32Array(15)
