@@ -15,6 +15,9 @@ import * as Measure from "../measure.ts"
 import * as Process from "./process.ts"
 import * as Range from "./range.ts"
 import * as Source from "../source.ts"
+import * as Replay from "../../speech/replay.ts"
+import * as Heard from "../../audio/heard.ts"
+import * as Audio from "./audio.ts"
 import * as Pool from "../../pixels/workers/pool.ts"
 
 // A private executable. Its only input is a validated render job, never CLI flags.
@@ -23,11 +26,18 @@ export const run = (
 ) => {
   const main = Effect.gen(function* () {
     const fs = yield* FileSystem.FileSystem
-    const { source, range, gpu, device, fingerprint } = yield* Schema.decodeEffect(Process.Job)(
+    const { source, range, gpu, device, fingerprint, takes, readings } = yield* Schema.decodeEffect(Process.Job)(
       yield* fs.readFileString(process.argv[2] ?? ""),
     )
     const draw = Effect.gen(function* () {
-      const prepared = yield* Source.prepare(source)
+      const prepared = yield* Source.prepare(source).pipe(
+        Effect.provideService(Heard.Shared, readings ? yield* Audio.readings(range.directory) : undefined),
+        Effect.provideService(Replay.Session, {
+          _tag: "Replay",
+          roles: new Map(source.roles?.map((role) => [role.key, role])),
+          takes: yield* Audio.read(range.directory, takes),
+        }),
+      )
       if ((yield* Source.fingerprint(prepared)) !== fingerprint) {
         return yield* new Process.RenderError({
           reason: {

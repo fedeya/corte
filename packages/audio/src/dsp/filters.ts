@@ -260,6 +260,12 @@ export const drive = (channels: Channels, { gain, makeup }: { readonly gain: Par
   return channels.map((samples) => samples.map((sample, index) => Math.tanh(sample * gainAt(index)) * makeupAt(index)))
 }
 
+/** The original and each delayed copy, in samples from the input's start. */
+export const echoOffsets = (delay: number, sampleRate: number, repeats: number) => {
+  const step = Math.round(delay * sampleRate)
+  return Array.from({ length: repeats + 1 }, (_, copy) => copy * step)
+}
+
 /**
  * A multi-tap echo: the sound at `level`, with `repeats` copies after it, `delay` seconds apart, each
  * `decay` times the one before. With `spread`, the copies go left and right in turn, the first to
@@ -283,13 +289,13 @@ export const echo = (
     readonly spread?: Param | undefined
   },
 ): Channels => {
-  const step = Math.round(delay * sampleRate)
+  const offsets = echoOffsets(delay, sampleRate, repeats)
+  const tail = offsets.at(-1) ?? 0
   if (typeof decay === "number" && spread === 0) {
     return channels.map((samples) => {
-      const out = new Float32Array(samples.length + step * repeats)
+      const out = new Float32Array(samples.length + tail)
       let gain = level
-      for (let copy = 0; copy <= repeats; copy++) {
-        const offset = copy * step
+      for (const offset of offsets) {
         for (let index = 0; index < samples.length; index++) {
           out[offset + index] = (out[offset + index] ?? 0) + (samples[index] ?? 0) * gain
         }
@@ -304,14 +310,13 @@ export const echo = (
   const spreading = spread !== 0
   const mono = right === undefined
   const source = Math.max(left.length, right?.length ?? 0)
-  const length = source + step * repeats
+  const length = source + tail
   const out = Array.from({ length: spreading ? 2 : channels.length }, () => new Float32Array(length))
   const toLeft = out[0] ?? new Float32Array(0)
   const toRight = out[1] ?? toLeft
   // A copy at a time, each sample of it where it's heard: its loudness and its side as they are
   // there, worked out once for the copy when they don't move.
-  for (let copy = 0; copy <= repeats; copy++) {
-    const offset = copy * step
+  for (const [copy, offset] of offsets.entries()) {
     const loudness = (at: number) => level * decayAt(at) ** copy
     const steadyLoudness = typeof decay === "number" ? loudness(0) : undefined
     const side = copy === 0 ? 0 : copy % 2 === 1 ? -1 : 1

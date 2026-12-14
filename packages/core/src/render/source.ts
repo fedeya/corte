@@ -10,6 +10,7 @@ import { Timing } from "../film/timing.ts"
 import * as Internal from "../film/definition.ts"
 import * as Film from "../film/value.ts"
 import * as Shots from "../film/shots.ts"
+import * as Replay from "../speech/replay.ts"
 import * as SourceThreads from "../pixels/threads.ts"
 
 /** A film module couldn't be loaded or didn't export a film entry.
@@ -29,6 +30,7 @@ export const Source = Schema.Struct({
   file: Schema.String,
   input: Schema.optionalKey(Schema.Json),
   nest: Schema.optionalKey(Schema.String),
+  roles: Schema.optionalKey(Schema.Array(Replay.Role)),
 })
 export type Source = typeof Source.Type
 
@@ -98,11 +100,18 @@ const mark = <E>(prepared: Film.Prepared<E>, source: Source) => {
 const read = Effect.fnUntraced(function* (source: Source) {
   const film = yield* load(source.file)
   const props = yield* Film.decodeInput(film, source.input)
-  return yield* Film.prepare(film, props)
+  const session = yield* Replay.Session
+  if (session?._tag === "Replay") return { prepared: yield* Film.prepare(film, props), source }
+  const roles = new Map<string, typeof Replay.Role.Type>()
+  const prepared = yield* Film.prepare(film, props).pipe(
+    Effect.provideService(Replay.Session, { _tag: "Capture", roles }),
+  )
+  return { prepared, source: roles.size === 0 ? source : { ...source, roles: [...roles.values()] } }
 })
 
 export const prepare = Effect.fnUntraced(function* (source: Source) {
-  const prepared = mark(yield* read(source), source)
+  const opened = yield* read(source)
+  const prepared = mark(opened.prepared, opened.source)
   return source.nest === undefined ? prepared : yield* Shots.findNest(prepared, source.nest)
 })
 
@@ -157,7 +166,7 @@ export const open = Effect.fnUntraced(function* (file: string, options: { readon
       Schema.is(OpenError)(cause) || Schema.isSchemaError(cause) ? cause : new EntryError({ file: source.file, cause }),
     ),
   )
-  return mark(checked(opened, source.file), source)
+  return mark(checked(opened.prepared, source.file), opened.source)
 })
 
 // Supplied by renderers that can draw in a fresh process.
