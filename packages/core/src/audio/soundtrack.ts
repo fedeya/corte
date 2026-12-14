@@ -26,7 +26,7 @@ import { panned, panSample } from "@corte/audio/Pan"
 import { pitch } from "@corte/audio/Pitch"
 import { resample } from "@corte/runtime/Resample"
 import { type Convolve, tailSamples } from "@corte/audio/Reverb"
-import { type Resolved, valueAt } from "./level.ts"
+import { cutEdgeGain, cutEdgeSeconds, type Resolved, valueAt } from "./level.ts"
 import { type Knob, keptRange, knobs, sidechainKnobs } from "./mix-filter.ts"
 import * as Rate from "../time/rate.ts"
 import { Filter, type Listened, type Role, type Sidechain, targetKey } from "../film/timing.ts"
@@ -237,6 +237,15 @@ const wetOf = (
 // The same fader for the whole bus and for a contribution to it.
 const busFader = (channels: Channels, { gain, pan }: Strip, at: number) =>
   pannedAt(gain === undefined ? channels : turned(channels, gain, at), pan, at)
+
+const fadeBusEdge = (channels: Channels, from: number, declick: ((sample: number) => number) | undefined): Channels =>
+  declick === undefined
+    ? channels
+    : channels.map((channel) => {
+        const out = channel.slice()
+        for (let i = 0; i < out.length; i++) out[i] = (out[i] ?? 0) * declick(from + i)
+        return out
+      })
 
 // Channels can include leading silence or space reserved for an effect.
 // Track the intervals occupied by the inputs independently of that storage.
@@ -452,6 +461,7 @@ interface Placed extends SignalBlock {
         readonly inputs: ReadonlyArray<Placed>
         readonly bus: Bus
         readonly wets: ReadonlyArray<Wet>
+        readonly declick?: ((sample: number) => number) | undefined
       }
   readonly at: number
   readonly gain: number
@@ -499,16 +509,36 @@ const onBus = (sounds: ReadonlyArray<Going>, bus: Bus, convolve?: Convolve, dete
     insertInto(filtered, at, longest(filtered), wet)
   }
   const channels = busFader(filtered, bus.strip, at)
+  const stop = bus.stop
+  const cutAt = stop === undefined ? undefined : Math.max(0, stop - at)
+  const edge =
+    cutAt !== undefined && cutAt > 0 && cutAt < longest(channels)
+      ? cutEdgeGain(sampleRate, cutAt, false, true)
+      : undefined
+  const declick = edge === undefined ? undefined : (sample: number) => edge(sample - at)
   const single = sounds.length === 1 ? sounds[0]?.source : undefined
   // Keep membership even when a filter makes individual attribution impossible.
   const source: Placed["source"] =
-    single !== undefined && single._tag !== "Sum" ? single : { _tag: "Sum", inputs: sounds, bus, wets }
-  const stop = bus.stop
+    single !== undefined && single._tag !== "Sum"
+      ? single
+      : { _tag: "Sum", inputs: sounds, bus, wets, ...(declick === undefined ? {} : { declick }) }
   return {
     source,
     at,
     signal: stop === undefined ? signal : Origins.between(signal, at, stop),
-    channels: stop === undefined ? channels : channels.map((channel) => channel.subarray(0, Math.max(0, stop - at))),
+    channels:
+      cutAt === undefined
+        ? channels
+        : edge === undefined
+          ? channels.map((channel) => channel.subarray(0, cutAt))
+          : channels.map((channel) => {
+              const sliced = channel.slice(0, Math.min(cutAt, channel.length))
+              const rampStart = Math.max(0, cutAt - Math.round(cutEdgeSeconds * sampleRate))
+              for (let i = rampStart; i < sliced.length; i++) {
+                sliced[i] = (sliced[i] ?? 0) * edge(i)
+              }
+              return sliced
+            }),
     gain: 1,
   }
 }
@@ -1435,7 +1465,7 @@ const contributions = (
       each(source, part)
       continue
     }
-    const { bus, inputs, wets } = source
+    const { bus, inputs, wets, declick } = source
     if (bus.strip.filters?.length) {
       each(Origins.sole(part.signal) ?? { _tag: "Bus", name: bus.name }, part)
       continue
@@ -1443,7 +1473,13 @@ const contributions = (
     const direct = dry(wets)
     const send = (target: Contributor, sum: Channels, inserts: ReadonlyArray<Wet>) => {
       for (const wet of inserts) insertInto(sum, from, to - from, wet)
-      each(target, { source: target, signal: part.signal, channels: busFader(sum, bus.strip, from), at: from, gain: 1 })
+      each(target, {
+        source: target,
+        signal: part.signal,
+        channels: fadeBusEdge(busFader(sum, bus.strip, from), from, declick),
+        at: from,
+        gain: 1,
+      })
     }
     contributions(inputs, from, to - from, (target, input) => {
       send(target, summedOn([input], from, to - from), direct)
@@ -1491,7 +1527,7 @@ const splitLayer = (layer: Layer, path: Path, start: number, count: number, name
     }
     const { source, separate } = part
     if (source._tag === "Sum") {
-      const { inputs, bus, wets } = source
+      const { inputs, bus, wets, declick } = source
       if (bus.strip.filters?.length) return { stage: bus.name }
       const from = Math.max(start, part.at)
       const to = Math.min(start + count, part.at + longest(part.channels))
@@ -1501,7 +1537,7 @@ const splitLayer = (layer: Layer, path: Path, start: number, count: number, name
       const send = (side: Layer) => {
         const sum = summedOn(side.placed, from, to - from)
         for (const wet of side.wets) insertInto(sum, from, to - from, wet)
-        return { ...part, channels: busFader(sum, bus.strip, from), at: from }
+        return { ...part, channels: fadeBusEdge(busFader(sum, bus.strip, from), from, declick), at: from }
       }
       own.push(send(split.own))
       rest.push(send(split.rest))

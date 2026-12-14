@@ -69,7 +69,7 @@ export const make = Effect.fnUntraced(function* (drawnOn: string, options: Optio
 
   const storage = yield* Storage.make(options, workers)
   const { inBackground } = storage
-  const { keys, segmentKey, hash } = yield* Keys.make(drawnOn)
+  const { keys, identify, segmentKey, hash } = yield* Keys.make(drawnOn)
   const { observing, same } = yield* dependencies(hash, workers)
   const stats = yield* Ref.make(empty)
   // Frames being drawn now, by key: a frame like one in flight waits for it rather than drawing too.
@@ -79,15 +79,16 @@ export const make = Effect.fnUntraced(function* (drawnOn: string, options: Optio
   /** The pixels of a frame like this one being drawn now, once it is, or this frame's turn to draw it. */
   const claim = (
     key: string,
+    share = true,
   ): Effect.Effect<
     { readonly _tag: "Shared"; readonly rgba: Uint8Array } | { readonly _tag: "Mine"; readonly flight: Flight },
     DrawError
   > =>
     Effect.suspend(() => {
-      const pending = inFlight.get(key)
+      const pending = share ? inFlight.get(key) : undefined
       if (pending === undefined) {
         const flight: Flight = Deferred.makeUnsafe()
-        inFlight.set(key, flight)
+        if (share) inFlight.set(key, flight)
         return Effect.succeed({ _tag: "Mine", flight } as const)
       }
       return Effect.flatMap(
@@ -153,7 +154,7 @@ export const make = Effect.fnUntraced(function* (drawnOn: string, options: Optio
         Effect.gen(function* () {
           const canvas = yield* rasterizer.prepare(assets)
           if (!Trace.reports(rasterizer) && !Trace.reports(canvas)) return canvas
-          const keyOf = yield* keys(assets)
+          const keyOf = yield* identify(assets)
           const serve = Effect.fnUntraced(function* <A>(
             scene: Scene.Frame,
             background: string | undefined,
@@ -161,17 +162,19 @@ export const make = Effect.fnUntraced(function* (drawnOn: string, options: Optio
             draw: (pending: Pending) => Effect.Effect<A, DrawError>,
           ) {
             const started = yield* Clock.currentTimeMillis
-            const key = yield* keyOf(scene, background)
+            const { key, verifiable } = yield* keyOf(scene, background)
             const keyed = yield* Clock.currentTimeMillis
             yield* count((s) => ({ ...s, keyMs: s.keyMs + (keyed - started) }))
-            const claimed = yield* claim(key)
+            // A JavaScript deformation can change without changing the scene.
+            // Even a concurrent draw with this key cannot stand in for it.
+            const claimed = yield* claim(key, verifiable)
             if (claimed._tag === "Shared") {
               yield* count((s) => ({ ...s, hits: s.hits + 1 }))
               return yield* reuse(claimed.rgba)
             }
             const { flight } = claimed
             return yield* Effect.gen(function* () {
-              const found = yield* lookUp(key, scene, assets)
+              const found = verifiable ? yield* lookUp(key, scene, assets) : Option.none()
               const readMs = yield* since(keyed)
               yield* count((s) => ({ ...s, readMs: s.readMs + readMs }))
               if (Option.isSome(found)) {
@@ -181,7 +184,7 @@ export const make = Effect.fnUntraced(function* (drawnOn: string, options: Optio
                 land(key, flight)
                 return yield* reuse(found.value.rgba)
               }
-              const recording: Recording = { calls: [], unverifiable: false }
+              const recording: Recording = { calls: [], unverifiable: !verifiable }
               const result = yield* draw({ key, scene, flight, recording }).pipe(observing(recording))
               yield* count((s) => ({ ...s, misses: s.misses + 1 }))
               return result

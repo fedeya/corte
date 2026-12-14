@@ -1,3 +1,4 @@
+import { fingerprint } from "./resources.ts"
 import { mirrorProgram } from "./mirror.ts"
 import { shapeKey } from "./facing.ts"
 import * as Groups from "./groups.ts"
@@ -569,15 +570,51 @@ export const source = <
           ),
       }
       if (!draw || draw.bind !== undefined) {
-        nativeSpaceBinders.set(drawer, (size, input, inputNames) =>
-          (check === undefined ? shot(input) : Effect.andThen(check(inputNames), shot(input))).pipe(
-            Effect.flatMap((world) =>
-              ready(world, inputNames.length > 0).pipe(
-                Effect.flatMap((stage) => stage.bind?.(size, world, inputNames) ?? Effect.undefined),
+        // A shot names its resources, including in nested passes and shutter samples.
+        // Look up only names in this shot. The stage grows as other frames are
+        // prepared, and its upload order and numeric handles can vary between runs.
+        const key = (input: Schema.Json) => {
+          const names = new Set<string>()
+          const visit = (value: Schema.Json): void => {
+            if (typeof value === "string") names.add(value)
+            else if (value !== null && typeof value === "object") {
+              for (const child of Object.values(value)) visit(child)
+            }
+          }
+          visit(input)
+          // A deformation field can close over arbitrary JavaScript state.
+          if (programs.some((field) => names.has(field.name))) return undefined
+          const parts: Array<readonly [string, string, string, boolean?]> = []
+          for (const name of names) {
+            const mesh = Object.hasOwn(loaded, name) ? loaded[name] : undefined
+            if (mesh) parts.push(["mesh", name, fingerprint(mesh)])
+            const sky = Object.hasOwn(allRound, name) ? allRound[name] : undefined
+            if (sky) parts.push(["panorama", name, fingerprint(sky)])
+            const texture = Object.hasOwn(pictures, name) ? pictures[name] : undefined
+            if (texture) parts.push(["texture", name, fingerprint(texture.texture), texture.pixelated])
+            const normal = Object.hasOwn(reliefs, name) ? reliefs[name] : undefined
+            if (normal) parts.push(["normalMap", name, fingerprint(normal.texture), normal.pixelated])
+            const shader = shaders.get(name)
+            if (shader) parts.push(["shader", name, fingerprint(shader)])
+            const face = faces.find((face) => face.name === name)
+            if (face) parts.push(["font", name, fingerprint(face.bytes)])
+          }
+          if (Predicate.isObject(input)) {
+            for (const [name, buffer] of clouds.get(input) ?? []) parts.push(["column", name, fingerprint(buffer)])
+          }
+          return JSON.stringify([roles, parts])
+        }
+        nativeSpaceBinders.set(drawer, {
+          key,
+          bind: (size, input, inputNames) =>
+            (check === undefined ? shot(input) : Effect.andThen(check(inputNames), shot(input))).pipe(
+              Effect.flatMap((world) =>
+                ready(world, inputNames.length > 0).pipe(
+                  Effect.flatMap((stage) => stage.bind?.(size, world, inputNames) ?? Effect.undefined),
+                ),
               ),
             ),
-          ),
-        )
+        })
       }
       return drawer
     }),

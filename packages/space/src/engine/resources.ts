@@ -11,7 +11,9 @@ const isUrl = Schema.is(Schema.URL)
 // Cache the fingerprint of immutable buffers by identity. Equal values rebuilt in
 // different frames also get the same key, independently of capture or seek order.
 const fingerprints = new WeakMap<object, string>()
-const fingerprint = (value: Exclude<BoundResource["data"], { kind: "field" | "shader" }>["value"] | PointBuffer) => {
+export const fingerprint = (
+  value: Exclude<BoundResource["data"], { kind: "field" }>["value"] | PointBuffer | Uint8Array,
+) => {
   const known = fingerprints.get(value)
   if (known !== undefined) return known
   const hash = createHash("sha256")
