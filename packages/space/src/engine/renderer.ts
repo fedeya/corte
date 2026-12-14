@@ -355,14 +355,18 @@ const holding = (names: Iterable<string>, kind: string) => {
 // Copies placed on the GPU from columns, at most as many rows as a storage buffer binds: 128 MiB.
 const maxCopyRows = Math.floor((128 * 1024 * 1024) / (Computes.copyRowFloats * Float32Array.BYTES_PER_ELEMENT))
 
+const targetIssue = (path: string) =>
+  `${path}.target needs each copy's world position to aim at a world point. Place the outer copies with rows, or set target on the batch to turn it as a whole`
+
 /**
  * What in a batch's things needs each copy's place on the CPU, which copies placed on the GPU
  * don't have, as what to change: a part facing the camera, copies placed on the GPU within copies,
- * and a group or a thing that reflects, or is lit by, what's round it.
+ * a world target, or a group or a thing that reflects, or is lit by, what's round it.
  */
 const needsPlaces = (things: ReadonlyArray<Thing | Group>, at: string): string | undefined => {
   for (const [index, thing] of things.entries()) {
     const here = `${at}[${index}]`
+    if (thing.target !== undefined) return targetIssue(here)
     if (thing.reflections === "surroundings" || thing.ambient === "surroundings") {
       return `${here} sees what's round each copy, from where the copy is: give it reflections and ambient of "sky", or place the copies with rows`
     }
@@ -376,6 +380,8 @@ const needsPlaces = (things: ReadonlyArray<Thing | Group>, at: string): string |
     if (thing.copies !== undefined) {
       return `${here} places copies on the GPU within copies placed on the GPU: give the inner copies rows, or make one batch of every copy`
     }
+    const aimed = thing.placements?.findIndex((row) => row.target !== undefined && Groups.coverage(row) > 0)
+    if (aimed !== undefined && aimed >= 0) return targetIssue(`${here}.placements[${aimed}]`)
     const inner = "things" in thing ? needsPlaces(thing.things, `${here}.things`) : undefined
     if (inner !== undefined) return inner
     if ("variants" in thing) {

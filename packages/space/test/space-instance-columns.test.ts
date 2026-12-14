@@ -334,6 +334,38 @@ it.effect("refuses copies from columns that don't fit, naming the view and what 
   }).pipe(Effect.provide(services)),
 )
 
+it.effect.skipIf(!spaceReady)("allows a target on the batch but refuses targets that depend on each GPU copy", () =>
+  Effect.gen(function* () {
+    const target: Space.Vec3 = [10, 0, 0]
+    const batch = h.instances.placements({ position: columns.position })
+    const box = h.box.scale([0.1, 0.1, 0.5]).material({ color: "white" })
+    const byColumns = yield* draw(() => world.children(batch.target(target).children(box)))
+    const byRows = yield* draw(() =>
+      world.children(
+        h.instances
+          .target(target)
+          .placements(grid.map(({ position }) => ({ position })))
+          .children(box),
+      ),
+    )
+    expect(compare(byColumns.pixels, byRows.pixels).largest).toBeLessThanOrEqual(2)
+
+    const cases = [
+      [box.target(target), ".things[0].target"],
+      [h.group.target(target).children(box), ".things[0].target"],
+      [h.instances.placements([{}, { target }]).children(box), ".placements[1].target"],
+      [
+        h.instances.variants({ one: box.target(target) }).placements([{ variant: "one" }]),
+        ".variants[0].things[0].target",
+      ],
+    ] as const
+    for (const [child, path] of cases) {
+      const failure = yield* Effect.flip(draw(() => world.children(batch.children(child))))
+      expect(String(failure.message) + JSON.stringify(failure)).toContain(path + " needs each copy's world position")
+    }
+  }).pipe(Effect.provide(services)),
+)
+
 it.effect.skipIf(!spaceReady)("refuses what needs each copy's place on the CPU, saying what to change", () =>
   Effect.gen(function* () {
     const grove = () => Grove.with({ time: 0 }, { count: 12 }).position

@@ -1048,6 +1048,8 @@ export const reeds = (time: number) => {
   turn. Shadows and the camera's depth range are fitted to it.
 - The batch moves, turns and nests as a group. Inside rows of an outer batch, each outer copy
   places its own set; columns can't sit inside other columns.
+- A `target` on the batch turns it as a whole. To aim a child, group or nested row at a world
+  point from each copy's position, give the outer batch rows.
 - What needs each copy's place on the CPU takes rows instead, and Space refuses it with columns,
   saying what to change: clear surfaces, which are sorted back to front copy by copy; sprites,
   ribbons and points; a part that reflects or is lit by what's round each copy; a mirror on a
