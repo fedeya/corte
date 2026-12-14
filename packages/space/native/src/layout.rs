@@ -96,6 +96,9 @@ laid_out! {
         shader: f32,
         /// The exposure's column of points it draws, a run from `skin` on, or -1.
         points: f32,
+        /// The exposure's copies placed on the GPU it's drawn once for each of (`World::copies`),
+        /// or -1. Its matrix then places it within a copy, and the pack writes a row a copy.
+        copies: f32,
         /// Which views draw it, a bit each: 1 the camera, then each pass's `views`. 0 for all of
         /// them. A level of detail is drawn only by the views that chose it.
         views: f32,

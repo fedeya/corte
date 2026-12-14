@@ -57,7 +57,13 @@ export const frame = Command.make(
       const views = Focus.placed(instances)
       const batches = layout.flatMap(({ node, copies, box, variants, spatialBatches }) =>
         copies === undefined
-          ? (spatialBatches ?? []).map(({ at, copies, variants }) => ({ node: `${node}.${at}`, copies, box, variants }))
+          ? (spatialBatches ?? []).map(({ at, copies, variants, placed }) => ({
+              node: `${node}.${at}`,
+              copies,
+              box,
+              variants,
+              ...(placed === undefined ? {} : { placed }),
+            }))
           : [{ node, copies, box, variants }],
       )
       const shapes = layout.flatMap(({ node, shapes }) =>
@@ -308,10 +314,21 @@ export const frame = Command.make(
         },
         [
           `${output} · ${Position.describe(index, fps)} · ${width}×${height}`,
-          ...batches.map(({ node, copies, variants }) =>
-            [`${node} · ${copies} copies`, ...(variants ?? []).map(({ name, copies }) => `${name} × ${copies}`)].join(
-              " · ",
-            ),
+          ...batches.map((batch) =>
+            [
+              `${batch.node} · ${batch.copies} copies`,
+              ...(batch.variants ?? []).map(({ name, copies }) => `${name} × ${copies}`),
+              // Copies placed on the GPU: where each column comes from.
+              ...("placed" in batch && batch.placed !== undefined
+                ? [
+                    "placed on the GPU",
+                    ...(["position", "rotation", "scale", "tint"] as const).flatMap((lane) => {
+                      const from = batch.placed?.[lane]
+                      return from === undefined ? [] : [`${lane} ${from}`]
+                    }),
+                  ]
+                : []),
+            ].join(" · "),
           ),
           ...shapes.map((item) =>
             [

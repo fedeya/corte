@@ -28,7 +28,9 @@ import { inspectWorld } from "../engine/inspect.ts"
 import { texturesTag } from "../drawings.ts"
 import { besideTag, levelTag } from "../vocabulary.ts"
 import * as Detail from "../engine/detail.ts"
-import { captureShader, meshWithMaterials } from "./materials.ts"
+import { captureCopies, captureShader, meshWithMaterials } from "./materials.ts"
+import * as Copies from "../engine/copies.ts"
+import * as Result from "effect/Result"
 import { WorldResources } from "./resources.ts"
 
 // A group's or a batch's placement, what its shiny surfaces reflect, and where its matte ones'
@@ -69,6 +71,15 @@ const decodeExposures = Schema.decodeUnknownEffect(Space.Exposures)
 // The world carries its lamps in world coordinates. Only walk a placement path for
 // a lamp: geometry stays as one subtree with its copies all the way to the GPU adapter.
 type SpatialGroup = Omit<Space.Group, "things">
+
+// Space places each lamp where it is before the GPU draws, and the GPU alone knows where copies
+// placed from columns are.
+const copiedLamp =
+  "A lamp among copies placed on the GPU from columns can't be placed once a copy: Space places each lamp before the GPU places the copies. Give the lamps a batch of their own with rows"
+// Each view chooses a level of h.detail by where the part stands, and only the GPU knows where
+// each copy placed from columns stands.
+const copiedDetail =
+  "h.detail among copies placed on the GPU from columns: each view chooses a level by where the part stands, and only the GPU knows where each copy is. Put h.instances inside h.detail's levels, or place the copies with rows"
 
 // Each shutter sample has its own lights, even when it shares textures with other samples.
 interface WorldState {
@@ -127,6 +138,22 @@ const spatialParts = Effect.fnUntraced(function* (
       case "space-group": {
         const placement = yield* decodePlacement(props).pipe(Effect.mapError(invalid))
         const templates = node.tag === "instances" ? yield* templatesOf(node, here) : undefined
+        if (node.tag === "instances" && Copies.isColumns(props["placements"])) {
+          if (templates !== undefined) {
+            return yield* treeError(
+              "h.instances: copies given as columns copy its .children, every copy the same: give .variants rows that select each copy's variant, or make a batch of columns for each variant",
+              ownerOf(node) ?? here,
+            )
+          }
+          const checked = Copies.check(props["placements"])
+          if (Result.isFailure(checked)) {
+            return yield* treeError("h.instances: " + checked.failure, ownerOf(node) ?? here)
+          }
+          const group = { ...placement, copies: yield* captureCopies(state.refs, checked.success, here) }
+          const nested = yield* spatialParts(node.children, here, [...placements, group], state)
+          things.push({ ...group, things: nested })
+          break
+        }
         if (templates !== undefined) {
           const rows = yield* decodeNamed(props["placements"]).pipe(Effect.mapError(invalid))
           const valid = check(
@@ -157,6 +184,9 @@ const spatialParts = Effect.fnUntraced(function* (
         break
       }
       case "space-detail": {
+        if (placements.some((group) => group.copies !== undefined)) {
+          return yield* treeError(copiedDetail, ownerOf(node) ?? here)
+        }
         const placement = yield* decodePlacement(props).pipe(Effect.mapError(invalid))
         const levels: Array<Space.DetailLevel> = []
         for (const [level, at] of visible(node.children, here)) {
@@ -208,6 +238,7 @@ const spatialParts = Effect.fnUntraced(function* (
         break
       }
       case "space-lights": {
+        if (placements.some((group) => group.copies !== undefined)) return yield* treeError(copiedLamp, here)
         if (state.level === true) return yield* treeError(inLevel, here)
         const model = Predicate.isObject(props["model"]) ? props["model"] : {}
         importedLights.push({
@@ -228,6 +259,7 @@ const spatialParts = Effect.fnUntraced(function* (
             ? yield* decodePoint({ ...props, kind: "point" }).pipe(Effect.mapError(invalid))
             : yield* decodeSpot({ ...props, kind: "spot" }).pipe(Effect.mapError(invalid))
         const aim = lamp.kind === "spot" ? yield* decodeAim(props["point"]).pipe(Effect.mapError(invalid)) : undefined
+        if (placements.some((group) => group.copies !== undefined)) return yield* treeError(copiedLamp, here)
         // Check the product before expanding even the first lamp of a nested batch.
         const count = placements.reduce((n, group) => n * Groups.visibleCopies(group), 1)
         if (count === 0) break

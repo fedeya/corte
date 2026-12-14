@@ -634,9 +634,9 @@ Up to four attributes and four outputs, six together, and up to 4,194,304 elemen
 `corte frame` each run is listed once with its count, what it reads and the bytes and bounds of
 what it writes, and a cloud says which of its columns are packed on the GPU and from where. Run
 `corte frame examples/features/Compute.ts --at 3s --output flock.png` in the repository for a
-million birds over a field of grass a computed wind bends. A computed attribute spares the film
-its numbers, but `h.instances` still lays out each copy on the CPU, so tens of thousands of
-copies cost what they did: a cloud is the way to draw millions.
+million birds over a field of grass a computed wind bends. To place copies of a mesh from a run,
+give its outputs to `h.instances.placements` as columns: see
+[Copies placed on the GPU](#copies-placed-on-the-gpu).
 
 ### State that carries from one step to the next
 
@@ -1223,6 +1223,74 @@ Use `Space.Instance<"oak" | "pine">` when building those rows separately. Each r
 A tint multiplies colors in linear light. Its alpha and `opacity` fade each surface and dim each lamp. Each lamp still illuminates the scene independently, so use an emissive material when only the spark itself needs to glow. The renderer batches compatible meshes and sorts translucent surfaces across the world.
 
 An empty list draws nothing. Nested placements multiply. With three trees of twelve leaves each, `corte frame` reports three trees and 36 leaves at the first shutter sample, before fading or clipping. In a Video view the same calls place drawings at pixel coordinates. Repeating `h.space(...)` there repeats the finished picture. Repeat the parts inside the world to give each copy its own depth, lighting and shadows.
+
+### Copies placed on the GPU
+
+For tens of thousands of copies that move every frame, a meadow in the wind or a crowd, give
+`h.instances.placements` columns instead of rows: `position`, and optionally `rotation`,
+`scale` and `tint`, named as a row's fields are, one element a copy. Each is a `Float32Array` or
+an output of a `Space.compute` run, and a run whose outputs are named so can be given whole. The
+GPU places the copies from them at each shutter sample. No frame builds a row a copy in
+JavaScript, and nothing is read back. How many copies there are follows from the columns.
+
+```ts
+import { Space } from "corte-video"
+import { Schema } from "effect"
+
+// Reeds on a grid, each turned its own way and leaning as a gust runs across them.
+const Gust = Space.compute("Gust", {
+  params: Schema.Struct({ time: Schema.Finite }),
+  outputs: {
+    position: { size: 3, bounds: { low: [-10, 0, -10], high: [10, 0, 10] } },
+    rotation: { size: 3 },
+    scale: { size: 1, bounds: { low: [0.7], high: [1.3] } },
+  },
+  wgsl: `
+    let x = f32(input.index % 200u) / 10.0 - 10.0;
+    let z = f32(input.index / 200u) / 10.0 - 10.0;
+    output.position = vec3f(x, 0.0, z);
+    output.rotation = vec3f(0.0, random(input.index, 1u) * 360.0, 15.0 * sin(x * 0.4 - params.time * 2.0));
+    output.scale = 0.7 + 0.6 * random(input.index, 2u);`,
+})
+
+const h = Space.tags
+export const reeds = (time: number) => {
+  const gust = Gust.with({ time }, { count: 40_000 })
+  return h.instances
+    .placements(gust)
+    .children(h.box.position([0, 0.5, 0]).scale([0.02, 1, 0.02]).material({ color: "#7A8F3A" }))
+}
+```
+
+- `position` is in the batch's axes, `rotation` in degrees, turned as a row's is, and `scale`
+  one number a copy, or three, 0 or more. `tint` multiplies the copy's colors in linear light,
+  three numbers a copy. Columns can mix arrays and runs; they must have the same count. A key
+  that isn't one of these, as a run's other output, doesn't compile: pick the columns out, as
+  `{ position: gust.position }`.
+- The children are one template, drawn once a sample. Each copy is lit, casts and receives
+  shadows and is depth tested as a copy placed by a row is. A `Space.shader` instance attribute
+  reads the copy's own row, so a run's other outputs can bend or color each copy.
+- Space bounds what it can't see: a computed `position` and `scale` need `bounds`, and the
+  copies' box is their positions' box widened by the template, turned any way when the copies
+  turn. Shadows and the camera's depth range are fitted to it.
+- The batch moves, turns and nests as a group. Inside rows of an outer batch, each outer copy
+  places its own set; columns can't sit inside other columns.
+- A `target` on the batch turns it as a whole. To aim a child, group or nested row at a world
+  point from each copy's position, give the outer batch rows.
+- What needs each copy's place on the CPU takes rows instead, and Space refuses it with columns,
+  saying what to change: clear surfaces, which are sorted back to front copy by copy; sprites,
+  ribbons and points; a part that reflects or is lit by what's round each copy; a mirror on a
+  copy's surface; lamps; `.variants`; and `h.detail`, whose views choose a level by where the
+  part is. Put the columns inside the levels instead: each view then draws every copy of the
+  level it chose for the batch.
+- A copy with a negative scale or tint fails the frame, saying how many. To mirror copies,
+  mirror the template or the batch.
+
+Up to 4,194,304 copies a batch. The GPU writes a row a surface a copy, 144 bytes, so a million
+copies of a tree of three surfaces hold about 430 MB on the GPU. In `corte frame` the batch lists its copies, says they're placed on the GPU
+and where each column comes from, and the runs are listed under `computes`. Run
+`corte frame examples/features/Grove.ts --at 3s --output grove.png` in the repository for a
+meadow of 200,000 blades, 30,000 flowers and 1,500 trees bending in an evening wind.
 
 ### Levels of detail
 

@@ -23,6 +23,7 @@ import type { AnimationInput, CheckedPose, NodeEdits, NodeInput, Play } from "./
 import type { Sampling } from "@corte/core/internal/space-engine"
 import { Resource, picture, model, sky, PointCloud, PackedCloud } from "./engine/resources.ts"
 import { isComputed } from "./computed.ts"
+import type { InstanceColumns } from "./engine/copies.ts"
 import * as Clouds from "./engine/points.ts"
 import * as Result from "effect/Result"
 import * as Component from "effect/ui/Component"
@@ -487,6 +488,54 @@ type Repeated<
   /** Place one copy of the selected drawing per row, in order. */
   placements<const A extends ReadonlyArray<Scene3D.Instance<Exclude<K, undefined>>>>(
     rows: Rows<Scene3D.Instance<Exclude<K, undefined>>, A>,
+  ): Repeated<I, R, Clock, K, true>
+  /**
+   * Place a copy of the children for each element of the columns, in order: `position`, and
+   * optionally `rotation`, `scale` and `tint`, as a row names them (see `Space.InstanceColumns`),
+   * each a `Float32Array` or an output of a `Space.compute` run, or a run with outputs so named. The GPU places the copies from them at
+   * each shutter sample, with no row a copy built in JavaScript and nothing read back: a forest, a
+   * field of grass or a crowd that moves every frame. Every copy is the same children, so a batch
+   * of `.variants` takes rows. The copies can't be sorted or face the camera one by one: their
+   * surfaces must be opaque, not sprites, ribbons or points, nor reflect or be lit by what's round
+   * each copy, and lamps among them need rows.
+   *
+   * ```ts
+   * import { Schema } from "effect"
+   * import { Space, Video } from "corte-video"
+   *
+   * // A field of reeds, each leaning in a gust that runs across it.
+   * const Gust = Space.compute("Gust", {
+   *   params: Schema.Struct({ time: Schema.Finite }),
+   *   outputs: {
+   *     position: { size: 3, bounds: { low: [-10, 0, -10], high: [10, 0, 10] } },
+   *     rotation: { size: 3 },
+   *   },
+   *   wgsl: `
+   *     let x = f32(input.index % 100u) / 5.0 - 10.0;
+   *     let z = f32(input.index / 100u) / 5.0 - 10.0;
+   *     output.position = vec3f(x, 0.0, z);
+   *     output.rotation = vec3f(0.0, random(input.index, 1u) * 360.0, 12.0 * sin(x * 0.5 - params.time * 2.0));`,
+   * })
+   * export const Reeds = Space.view({
+   *   name: "Reeds",
+   *   reads: { time: Video.Time },
+   *   view: (h) => {
+   *     const gust = Gust.with({ time: h.reads.time.age }, { count: 10_000 })
+   *     return h.instances
+   *       .placements(gust)
+   *       .children(h.box.position([0, 0.5, 0]).scale([0.03, 1, 0.03]).material({ color: "#7A8F3A" }))
+   *   },
+   * })
+   * ```
+   */
+  placements<const C extends InstanceColumns>(
+    columns: [Exclude<K, undefined>] extends [never]
+      ? C & {
+          readonly [
+            X in Exclude<keyof C, keyof InstanceColumns>
+          ]: "not a column of a copy: give position, rotation, scale or tint"
+        }
+      : "every copy placed from columns is the same children: a batch of .variants takes rows that select each copy's variant",
   ): Repeated<I, R, Clock, K, true>
 } & Stage<
     K,

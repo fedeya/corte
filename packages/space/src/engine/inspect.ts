@@ -547,9 +547,14 @@ export const inspectWorld =
         }
         const sees = mode === "surroundings" || thing.ambient === "surroundings"
         // Batch totals describe the authored repetitions. Only visible copies bind shaders.
+        const placed = "things" in thing ? thing.copies : undefined
         const copied = "levels" in thing ? undefined : thing.placements
         const hasTravel = moving || !!copied?.some((row) => row.spriteTravel !== undefined)
-        const copies = parent * (copied?.length ?? 1)
+        const authored = placed?.count ?? copied?.length
+        const copies = parent * (authored ?? 1)
+        // Copies placed on the GPU have no place here: what reads a copy's place reads none.
+        const under = (variant?: string, level?: number): Pass.Path =>
+          placed === undefined ? Pass.under(placements, thing, variant, level) : () => {}
         // Each active variant may hold a different number of visible objects.
         const template = (
           children: World["things"],
@@ -566,8 +571,8 @@ export const inspectWorld =
             path + ".things",
             total,
             visible * active,
-            Pass.under(placements, thing, variant, level),
-            copied?.length ?? instanceCount,
+            under(variant, level),
+            authored ?? instanceCount,
             hasTravel,
             mode ?? inherited,
             lighting,
@@ -594,7 +599,25 @@ export const inspectWorld =
           thing.levels.forEach((level, i) => template(level.things, `${at}.levels[${i}]`, copies, 1, undefined, i))
           details.push({ at, copies, levels: thing.levels, path: Pass.under(placements, thing) })
         } else if ("things" in thing) {
-          if (thing.placements !== undefined) batches.push({ at, copies })
+          if (placed !== undefined) {
+            const from = (column: string | Parameters<typeof Computes.labelOf>[0]) => {
+              if (typeof column === "string") return "array"
+              computed.add(column)
+              return Computes.labelOf(column)
+            }
+            batches.push({
+              at,
+              copies,
+              placed: {
+                position: from(placed.positions),
+                ...(placed.rotations === undefined ? {} : { rotation: from(placed.rotations) }),
+                ...(placed.scales === undefined ? {} : { scale: from(placed.scales) }),
+                ...(placed.tints === undefined ? {} : { tint: from(placed.tints) }),
+                low: placed.low,
+                high: placed.high,
+              },
+            })
+          } else if (thing.placements !== undefined) batches.push({ at, copies })
           template(thing.things, at, copies, Groups.visibleCopies(thing))
         } else {
           const counts = variantCounts(thing.placements, parent)

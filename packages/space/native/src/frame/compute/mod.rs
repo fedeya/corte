@@ -1,5 +1,5 @@
 //! What runs on the GPU before an exposure draws anything: its compute programs, in the order the
-//! world lists them, then the clouds packed from columns. Every view, shadow map and reflection of
+//! world lists them, then the clouds packed from columns and the copies placed from columns. Every view, shadow map and reflection of
 //! the exposure reads what they wrote, so each sees the same elements. Each run counts what its
 //! elements got wrong (a number that isn't finite, a value outside the bounds the program declared,
 //! a color below zero) into a little buffer of its own, which `Checks::read` reads back once the
@@ -10,6 +10,7 @@ use crate::{
     attributes::Columns,
     failure,
     gpu::{Gpu, entry},
+    layout::{INSTANCE_FLOATS, INSTANCE_HEADER, Instance},
     store::Stage,
     world::World,
 };
@@ -17,39 +18,61 @@ use napi::bindgen_prelude::Result;
 use std::sync::Arc;
 use wgpu::util::DeviceExt;
 
-/// The pipeline that packs a cloud's points from columns, made once a process.
-pub(crate) struct Pack {
+/// A pipeline that packs rows from columns, and how its columns bind.
+struct Packer {
     pipeline: wgpu::ComputePipeline,
     layout: wgpu::BindGroupLayout,
 }
 
-impl Pack {
-    pub(crate) fn new(device: &wgpu::Device) -> Self {
+impl Packer {
+    /// From `source`, reading a uniform, then `reads` columns, then writing a column and its checks.
+    fn new(device: &wgpu::Device, label: &str, source: &str, reads: u32) -> Self {
         let buffer = |binding: u32, ty: wgpu::BufferBindingType| entry(binding, wgpu::ShaderStages::COMPUTE, wgpu::BindingType::Buffer { ty, has_dynamic_offset: false, min_binding_size: None });
         let read = wgpu::BufferBindingType::Storage { read_only: true };
         let write = wgpu::BufferBindingType::Storage { read_only: false };
-        let layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
-            label: Some("pack points"),
-            entries: &[buffer(0, wgpu::BufferBindingType::Uniform), buffer(1, read), buffer(2, read), buffer(3, read), buffer(4, read), buffer(5, write), buffer(6, write)],
-        });
-        let module = device.create_shader_module(wgpu::ShaderModuleDescriptor { label: Some("pack points"), source: wgpu::ShaderSource::Wgsl(include_str!("pack.wgsl").into()) });
-        let pipeline_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor { label: Some("pack points"), bind_group_layouts: &[Some(&layout)], immediate_size: 0 });
+        let mut entries = vec![buffer(0, wgpu::BufferBindingType::Uniform)];
+        entries.extend((1..=reads).map(|binding| buffer(binding, read)));
+        entries.extend([buffer(reads + 1, write), buffer(reads + 2, write)]);
+        let layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor { label: Some(label), entries: &entries });
+        let module = device.create_shader_module(wgpu::ShaderModuleDescriptor { label: Some(label), source: wgpu::ShaderSource::Wgsl(source.into()) });
+        let pipeline_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor { label: Some(label), bind_group_layouts: &[Some(&layout)], immediate_size: 0 });
         let pipeline = device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
-            label: Some("pack points"),
+            label: Some(label),
             layout: Some(&pipeline_layout),
             module: &module,
             entry_point: Some("main"),
             compilation_options: Default::default(),
             cache: None,
         });
-        Pack { pipeline, layout }
+        Packer { pipeline, layout }
     }
+}
+
+/// The pipelines that pack a cloud's points and place copies from columns, made once a process.
+pub(crate) struct Pack {
+    points: Packer,
+    copies: Packer,
+}
+
+impl Pack {
+    pub(crate) fn new(device: &wgpu::Device) -> Self {
+        Pack { points: Packer::new(device, "pack points", include_str!("pack.wgsl"), 4), copies: Packer::new(device, "place copies", include_str!("copies.wgsl"), 5) }
+    }
+}
+
+/// Floats a copy's row takes on the GPU: an instance without its header.
+pub(crate) const COPY_ROW_FLOATS: usize = INSTANCE_FLOATS - INSTANCE_HEADER;
+
+/// The rows of the exposure's instances that are templates of the copies `pack`, in order.
+pub(crate) fn templates(instances: &[Instance], pack: usize) -> impl Iterator<Item = &Instance> {
+    instances.iter().filter(move |row| row.copies as i32 == pack as i32)
 }
 
 /// What a run counts, and how to say what its counts mean.
 enum Counted {
     Program { name: String, outputs: Vec<String>, count: u32 },
     Cloud { label: String, count: u32 },
+    Copies { label: String, count: u32 },
     Simulation { name: String, fields: Vec<String>, count: u32, step: u32, rate: u32 },
 }
 
@@ -143,6 +166,18 @@ impl Counted {
                     None
                 }
             }
+            Counted::Copies { label, count } => {
+                let [scales, tints, overflow] = [counts[0], counts[1], counts[2]];
+                if scales > 0 {
+                    Some(format!("{label}: {scales} of {count} copies have a scale below 0: a scale is 0 or more on every axis. To mirror the copies, mirror what they copy or the batch"))
+                } else if tints > 0 {
+                    Some(format!("{label}: {tints} of {count} copies have a tint below 0: a tint is linear light, 0 or more, where 1 keeps the color"))
+                } else if overflow > 0 {
+                    Some(format!("{label}: {overflow} of {count} copies are placed where their numbers overflow: keep positions and scales within reach of the camera"))
+                } else {
+                    None
+                }
+            }
         }
     }
 }
@@ -169,8 +204,8 @@ fn expect(columns: &Columns, index: u32, count: u32, size: usize, what: impl FnO
 }
 
 /// Records the exposure's computes and packs into `encoder`, before anything it draws.
-pub(crate) fn record(stage: &Stage, gpu: &Gpu, world: &World, columns: &Columns, encoder: &mut wgpu::CommandEncoder, checks: &mut Checks) -> Result<()> {
-    if world.computes.is_empty() && world.packs.is_empty() {
+pub(crate) fn record(stage: &Stage, gpu: &Gpu, world: &World, instances: &[Instance], columns: &Columns, encoder: &mut wgpu::CommandEncoder, checks: &mut Checks) -> Result<()> {
+    if world.computes.is_empty() && world.packs.is_empty() && world.copies.is_empty() {
         return Ok(());
     }
     let mut runs: Vec<(Arc<Program>, wgpu::BindGroup, (u32, u32))> = Vec::with_capacity(world.computes.len());
@@ -249,7 +284,7 @@ pub(crate) fn record(stage: &Stage, gpu: &Gpu, world: &World, columns: &Columns,
         let check = counter(gpu, 3);
         let bindings = gpu.device.create_bind_group(&wgpu::BindGroupDescriptor {
             label: Some("pack points"),
-            layout: &pack.layout,
+            layout: &pack.points.layout,
             entries: &[
                 wgpu::BindGroupEntry { binding: 0, resource: uniform.as_entire_binding() },
                 wgpu::BindGroupEntry { binding: 1, resource: columns.get(cloud.positions)? },
@@ -263,6 +298,68 @@ pub(crate) fn record(stage: &Stage, gpu: &Gpu, world: &World, columns: &Columns,
         checks.0.push(Check { buffer: check, counted: Counted::Cloud { label: cloud.label.clone(), count: cloud.count } });
         packs.push((bindings, (across, down)));
     }
+    let mut placed = Vec::with_capacity(world.copies.len());
+    for (index, batch) in world.copies.iter().enumerate() {
+        let label = &batch.label;
+        if batch.count == 0 {
+            return Err(failure(format!("{label}: copies placed on the GPU need at least one copy")));
+        }
+        let rows: Vec<f32> = templates(instances, index).flat_map(|row| bytemuck::cast_slice::<Instance, f32>(std::slice::from_ref(row))[INSTANCE_HEADER..].to_vec()).collect();
+        if rows.len() != batch.rows as usize * COPY_ROW_FLOATS || rows.is_empty() {
+            return Err(failure(format!("{label}: the copies name {} rows to place, and the exposure has {}", batch.rows, rows.len() / COPY_ROW_FLOATS)));
+        }
+        let (across, down, stride) = grid(gpu, batch.count);
+        // The columns hold every copy of the batch, and these are the ones from `first` on.
+        let holds = |column: u32, size: usize, what: &str| -> Result<()> {
+            let floats = columns.floats(column)?;
+            if floats < (u64::from(batch.first) + u64::from(batch.count)) * size as u64 || floats % size as u64 != 0 {
+                return Err(failure(format!("{label}: its {what} hold {floats} floats for copies {} to {}", batch.first, batch.first + batch.count)));
+            }
+            Ok(())
+        };
+        holds(batch.positions, 3, "positions")?;
+        expect(columns, batch.into, batch.count * batch.rows, COPY_ROW_FLOATS, || format!("{label}: its rows"))?;
+        let mut present = 0u32;
+        let mut optional = |index: i32, size: usize, bit: u32, what: &str| -> Result<wgpu::BindingResource<'_>> {
+            match u32::try_from(index) {
+                Ok(column) => {
+                    holds(column, size, what)?;
+                    present |= bit;
+                    columns.get(column)
+                }
+                Err(_) => Ok(gpu.no_points.as_entire_binding()),
+            }
+        };
+        let rotations = optional(batch.rotations, 3, 1, "rotations")?;
+        let scales = match batch.scale_size {
+            1 => optional(batch.scales, 1, 2, "scales")?,
+            3 => optional(batch.scales, 3, 2 | 4, "scales")?,
+            size => return Err(failure(format!("{label}: a scale takes 1 or 3 numbers a copy, not {size}"))),
+        };
+        let tints = optional(batch.tints, 3, 8, "tints")?;
+        let mut uniform: Vec<u32> = vec![batch.count, stride, batch.rows, present, batch.first, 0, 0, 0];
+        uniform.extend(batch.outer.iter().map(|value| value.to_bits()));
+        let uniform = gpu.device.create_buffer_init(&wgpu::util::BufferInitDescriptor { label: Some("place copies"), contents: bytemuck::cast_slice(&uniform), usage: wgpu::BufferUsages::UNIFORM });
+        let templates = gpu.device.create_buffer_init(&wgpu::util::BufferInitDescriptor { label: Some("copied rows"), contents: bytemuck::cast_slice(&rows), usage: wgpu::BufferUsages::STORAGE });
+        super::COUNTERS.uploaded.fetch_add(std::mem::size_of_val(rows.as_slice()) as u64, std::sync::atomic::Ordering::Relaxed);
+        let check = counter(gpu, 3);
+        let bindings = gpu.device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("place copies"),
+            layout: &pack.copies.layout,
+            entries: &[
+                wgpu::BindGroupEntry { binding: 0, resource: uniform.as_entire_binding() },
+                wgpu::BindGroupEntry { binding: 1, resource: templates.as_entire_binding() },
+                wgpu::BindGroupEntry { binding: 2, resource: columns.get(batch.positions)? },
+                wgpu::BindGroupEntry { binding: 3, resource: rotations },
+                wgpu::BindGroupEntry { binding: 4, resource: scales },
+                wgpu::BindGroupEntry { binding: 5, resource: tints },
+                wgpu::BindGroupEntry { binding: 6, resource: columns.get(batch.into)? },
+                wgpu::BindGroupEntry { binding: 7, resource: check.as_entire_binding() },
+            ],
+        });
+        checks.0.push(Check { buffer: check, counted: Counted::Copies { label: label.clone(), count: batch.count } });
+        placed.push((bindings, (across, down)));
+    }
     // One pass: wgpu orders the dispatches' writes before the reads of the next.
     let mut pass = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor { label: Some("computes"), timestamp_writes: None });
     for (program, bindings, (across, down)) in &runs {
@@ -272,11 +369,48 @@ pub(crate) fn record(stage: &Stage, gpu: &Gpu, world: &World, columns: &Columns,
             pass.dispatch_workgroups(*across, *down, 1);
         }
     }
-    super::COUNTERS.dispatches.fetch_add((runs.len() + packs.len()) as u64, std::sync::atomic::Ordering::Relaxed);
-    pass.set_pipeline(&pack.pipeline);
-    for (bindings, (across, down)) in &packs {
-        pass.set_bind_group(0, bindings, &[]);
-        pass.dispatch_workgroups(*across, *down, 1);
+    super::COUNTERS.dispatches.fetch_add((runs.len() + packs.len() + placed.len()) as u64, std::sync::atomic::Ordering::Relaxed);
+    for (packer, list) in [(&pack.points, &packs), (&pack.copies, &placed)] {
+        if list.is_empty() {
+            continue;
+        }
+        pass.set_pipeline(&packer.pipeline);
+        for (bindings, (across, down)) in list {
+            pass.set_bind_group(0, bindings, &[]);
+            pass.dispatch_workgroups(*across, *down, 1);
+        }
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::COPY_ROW_FLOATS;
+    use crate::layout::{INSTANCE_HEADER, Instance};
+    use wgpu::naga;
+
+    fn validate(source: &str) {
+        let module = naga::front::wgsl::parse_str(source).unwrap_or_else(|error| panic!("{}", error.emit_to_string(source)));
+        naga::valid::Validator::new(naga::valid::ValidationFlags::all(), naga::valid::Capabilities::default())
+            .validate(&module)
+            .unwrap_or_else(|error| panic!("{}", error.emit_to_string(source)));
+    }
+
+    #[test]
+    fn the_packs_are_valid_wgsl() {
+        validate(include_str!("pack.wgsl"));
+        validate(include_str!("copies.wgsl"));
+    }
+
+    #[test]
+    fn a_placed_copy_writes_a_row_as_the_instance_buffer_reads_one() {
+        // copies.wgsl writes nine vec4 a row, in the order of an instance after its header.
+        assert_eq!(COPY_ROW_FLOATS, 9 * 4);
+        let at = |name: &str| Instance::FIELDS.iter().find(|field| field.name == name).map(|field| field.offset / 4 - INSTANCE_HEADER);
+        for (vec4, field) in [(0, "model_x"), (1, "model_y"), (2, "model_z"), (3, "normal_x"), (4, "normal_y"), (5, "normal_z"), (6, "color"), (7, "roughness"), (8, "skin")] {
+            assert_eq!(at(field), Some(vec4 * 4), "{field}");
+        }
+        assert_eq!(at("finish"), Some(5 * 4 + 3));
+        assert_eq!(at("opacity"), Some(6 * 4 + 3));
+    }
 }

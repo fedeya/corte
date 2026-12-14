@@ -10,7 +10,7 @@ use std::path::Path;
 use ts_rs::{Config, TS};
 
 use crate::layout::{CASTS_SHADOW, CLEAR, DOUBLE_SIDED, FINISH_COAT, FINISH_COAT_ROUGHNESS, FINISH_METALNESS, FINISH_ROUGHNESS, Field, INSTANCE_FLOATS, INSTANCE_HEADER, Instance, LAYER_ANISOTROPY, LAYER_ANISOTROPY_STRENGTH, LAYER_IRIDESCENCE, LAYER_IRIDESCENCE_THICKNESS, LAYER_MAPS, LAYER_SHEEN_COLOR, LAYER_SHEEN_ROUGHNESS, LAYER_THICKNESS, LAYER_TRANSMISSION, MIRRORED, OPTICS_LAYERS, OPTICS_MATTE, OPTICS_SHINY, TRANSMITS, VERTEX_FLOATS, Vertex};
-use crate::world::{CameraPass, Capture, PassOutput, Bloom, Focus, Fog, Lamp, LampShadow, Light, Occlusion, Outline, PictureSky, Rays, ShaderCall, ComputeCall, SimulationCall, PointPack, Shadow, Sky, World};
+use crate::world::{CameraPass, Capture, PassOutput, Bloom, Focus, Fog, Lamp, LampShadow, Light, Occlusion, Outline, PictureSky, Rays, ShaderCall, ComputeCall, SimulationCall, PointPack, CopyPack, Shadow, Sky, World};
 
 const FILE: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../src/internal/generated/space-native.ts");
 
@@ -99,6 +99,7 @@ fn typescript() -> String {
         ComputeCall::decl(&cfg),
         SimulationCall::decl(&cfg),
         PointPack::decl(&cfg),
+        CopyPack::decl(&cfg),
         CameraPass::decl(&cfg),
         PassOutput::decl(&cfg),
         Sky::decl(&cfg),
@@ -144,6 +145,8 @@ fn typescript() -> String {
     writeln!(out, "export const Finish = {{ roughness: {FINISH_ROUGHNESS}, metalness: {FINISH_METALNESS}, coat: {FINISH_COAT}, coatRoughness: {FINISH_COAT_ROUGHNESS} }} as const\n").unwrap();
     writeln!(out, "/** Floats an instance. */").unwrap();
     writeln!(out, "export const INSTANCE_FLOATS = {INSTANCE_FLOATS}\nexport const INSTANCE_HEADER = {INSTANCE_HEADER}\n").unwrap();
+    writeln!(out, "/** Where each field of an instance starts in its row, in floats: what reads a row back reads by these. */").unwrap();
+    writeln!(out, "export const InstanceOffsets = {{\n{}}} as const\n", offsets(Instance::FIELDS)).unwrap();
 
     writeln!(out, "/** A thing, as corte-space reads it: a row of floats. */").unwrap();
     writeln!(out, "export interface Instance {{").unwrap();
