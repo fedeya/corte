@@ -10,7 +10,7 @@ import type { Cameo } from "../features.ts"
 import { comparisonLinks } from "../pageTitles.ts"
 import { type Competitor, SiteRoute } from "../routes.ts"
 import * as Seo from "../seo.ts"
-import { GetStarted, Inline, Play } from "./featureParts.ts"
+import { GetStarted, Play } from "./featureParts.ts"
 import styles from "./ComparisonPage.module.css"
 
 // Native players work independently without JS. When mounted, keep the examples
@@ -56,7 +56,7 @@ const Clip = <M>(h: Html.H<M>, src: string, poster: string, label: string, capti
 // Native radios keep the camera fixed while the reader switches passes, even before hydration.
 const Breakdown = <M>(h: Html.H<M>) =>
   h.section.attr("id", "tunnel").children(
-    Chapter(h, "01", race.title, "clac-photos"),
+    Chapter(h, "03", race.title, "clac-photos"),
     h.fieldset.class(styles.passes).children(
       h.legend.children(race.intro),
       ...layers.flatMap((layer) => {
@@ -105,7 +105,12 @@ const Take = <M>(h: Html.H<M>, take: (typeof takes)[number]) => {
     h.div
       .class(styles.track)
       .attr("aria-hidden", "true")
-      .children(h.span.style({ width: `${(take.cut / 167) * 100}%` }), h.span.style({ width: `${(90 / 167) * 100}%` })),
+      .children(
+        h.span
+          .style({ width: `${(take.cut / 167) * 100}%` })
+          .children(h.i.style({ left: `${(take.engine / take.cut) * 100}%` })),
+        h.span.style({ width: `${(90 / 167) * 100}%` }),
+      ),
     h.p
       .class(styles.cues)
       .children(h.span.children(`Engine · frame ${take.engine}`), h.strong.children(`Cut · frame ${take.cut}`)),
@@ -117,6 +122,9 @@ const Edit = <M>(h: Html.H<M>, page: Comparison) =>
     Chapter(h, "02", race.edit, "clac-hears"),
     h.p.children(race.change),
     h.div.class(styles.pair).children(...takes.map((take) => Take(h, take))),
+    h.p
+      .class(styles.experiment)
+      .children(page.experiment, " ", h.a.attr("href", page.movie).children(`Watch the ${page.name} edit ↗`)),
     h.div
       .class(styles.pair)
       .children(
@@ -124,7 +132,7 @@ const Edit = <M>(h: Html.H<M>, page: Comparison) =>
         h.div.children(h.h3.children(page.name), h.p.children(page.timing), Code(h, page.timingExample)),
       ),
     h.details.attr("id", "sound").children(
-      h.summary.children("Hear the mix with and without ducking"),
+      h.summary.children("Hear how the music changes under the voice"),
       h.p.children(race.audio),
       h.div.class(styles.pair).children(
         ...["flat", "ducked"].map((id) => {
@@ -145,7 +153,7 @@ const Edit = <M>(h: Html.H<M>, page: Comparison) =>
     h.details
       .attr("id", "inspect")
       .children(
-        h.summary.children("Verify the camera, cut, mix and 90 reused frames"),
+        h.summary.children("Check the camera, timing and audio with an agent"),
         h.p.children(race.inspect),
         Code(h, race.verify),
         h.p.children(race.reuse),
@@ -212,7 +220,7 @@ const ShortFilm = <M>(h: Html.H<M>, { film, corteVersion, name }: Comparison) =>
       .children(h.track.attrs({ kind: "captions", src: film.captions, srclang: "en", label: "English" })),
     h.figcaption.children(
       h.strong.children("Perihelion"),
-      h.span.children(`3D, voice and score in corte ${corteVersion}`),
+      h.span.children(`22 seconds · 3D, voice and score in corte ${corteVersion}`),
       h.a.attrs({ href: film.movie, download: `Perihelion-${name}.mp4` }).children("MP4"),
       h.a
         .attrs({ href: film.captions, download: `Perihelion-${name}.vtt`, "aria-label": "Download English captions" })
@@ -229,11 +237,7 @@ const Chapter = <M>(h: Html.H<M>, number: string, title: string, pose: Cameo["po
       h.img.attrs({ src: `/features/cast/${pose}.png`, alt: "", loading: "lazy", decoding: "async" }),
     )
 
-const ratings = {
-  up: { symbol: "↑", label: "Better fit" },
-  down: { symbol: "↓", label: "Trade-off" },
-  both: { symbol: "=", label: "Both fit" },
-}
+const ratings = { up: { symbol: "↑", label: "Better fit" }, down: { symbol: "↓", label: "Trade-off" } }
 
 const Signal = <M>(h: Html.H<M>, rating: keyof typeof ratings) =>
   h.span
@@ -242,35 +246,30 @@ const Signal = <M>(h: Html.H<M>, rating: keyof typeof ratings) =>
     .attrs({ role: "img", "aria-label": ratings[rating].label })
     .children(ratings[rating].symbol)
 
-const Choice = <M>(h: Html.H<M>, name: string, advantage: string, tradeoff: string) =>
-  h.div.children(
-    h.strong.children(name),
-    h.span.children(Signal(h, "up"), advantage),
-    h.span.children(Signal(h, "down"), tradeoff),
-  )
+const Choice = <M>(h: Html.H<M>, name: string, reason: string) =>
+  h.p.children(h.strong.children(`Choose ${name}`), " if ", reason)
 
 const Assessment = <M>(h: Html.H<M>, row: Comparison["rows"][number], side: "corte" | "other", name: string) => {
-  const rating = row.fit === "both" ? "both" : row.fit === side ? "up" : "down"
-  const report = side === "corte" ? row.report : undefined
+  const rating = row.fit === "either" ? undefined : row.fit === side ? "up" : "down"
   return h.td
-    .attr("data-rating", rating)
+    .attrs({ "data-rating": rating })
     .children(
-      Signal(h, rating),
+      rating && Signal(h, rating),
       h.span.children(
         row[side],
-        " ",
+        "\u00a0",
         h.a
           .attrs({
-            href: report ?? (side === "corte" ? row.source : row.evidence),
-            "aria-label": `${name} ${report ? "JSON report" : "documentation"} for ${row.topic}`,
+            href: side === "corte" ? row.source : row.evidence,
+            "aria-label": `${name} documentation for ${row.topic}`,
           })
-          .children(report ? "JSON" : "Docs"),
+          .children("↗"),
       ),
     )
 }
 
 const Headings = <M>(h: Html.H<M>, left: string, right: string) =>
-  h.thead.children(h.tr.children(...["Task", left, right].map((name) => h.th.attr("scope", "col").children(name))))
+  h.thead.children(h.tr.children(...["Workflow", left, right].map((name) => h.th.attr("scope", "col").children(name))))
 
 const Links = <M>(h: Html.H<M>, links: ReadonlyArray<{ readonly href: string; readonly label: string }>) =>
   h.ul
@@ -307,37 +306,25 @@ export const comparisonPage = (engine: Competitor) => {
                 .class(styles.kicker)
                 .children(h.span.children("Engine comparison"), h.time.attr("datetime", reviewed).children(reviewed)),
               h.h1.children(h.b.children("corte"), " ", h.span.children("vs"), " ", h.b.children(name)),
-              h.div
-                .class(styles.summary)
-                .children(
-                  Choice(
-                    h,
-                    "corte",
-                    "Sync cuts to dialogue",
-                    engine === "remotion" ? "No built-in React player" : "Edit keyframes in code",
-                  ),
-                  Choice(h, name, page.advantage, page.tradeoff),
-                ),
+              h.div.class(styles.summary).children(Choice(h, "corte", page.chooseCorte), Choice(h, name, page.choice)),
             ),
           ShortFilm(h, page),
           h.nav
             .class(styles.index)
             .attr("aria-label", "On this page")
             .children(
+              h.a.attr("href", "#comparison").children("Comparison"),
+              h.a.attr("href", "#edit").children("Same edit in code"),
               h.a.attr("href", "#tunnel").children("3D breakdown"),
-              h.a.attr("href", "#edit").children("Edit & sound"),
-              h.a.attr("href", "#comparison").children("Workflows"),
             ),
-          Breakdown(h),
-          Edit(h, page),
           h.section
             .attr("id", "comparison")
             .children(
-              Chapter(h, "03", "Which engine fits?", "clac-looks"),
+              Chapter(h, "01", "At a glance", "clac-looks"),
               h.div
                 .class(styles.legend)
                 .children(
-                  ...(["up", "down", "both"] as const).map((rating) =>
+                  ...(["up", "down"] as const).map((rating) =>
                     h.span.children(
                       Signal(h, rating),
                       h.span.attr("aria-hidden", "true").children(ratings[rating].label),
@@ -358,17 +345,9 @@ export const comparisonPage = (engine: Competitor) => {
                     ),
                   ),
                 ),
-              h.aside
-                .class(styles.answer)
-                .children(
-                  h.h3.children(page.question),
-                  h.p.children(
-                    ...Inline(h, page.answer),
-                    " ",
-                    h.a.attr("href", page.evidence).children(`${name} timing ↗`),
-                  ),
-                ),
             ),
+          Edit(h, page),
+          Breakdown(h),
           h.details
             .attr("id", "sources")
             .children(h.summary.children("Sources and versions"), h.p.children(buildNote), Links(h, page.sources)),
