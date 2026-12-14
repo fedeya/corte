@@ -731,6 +731,14 @@ export const Swirl = Video.view({
   up and a mesh's front is +z. Don't guess degrees to face something: give the thing a `target`,
   a world point, and its front faces it; animate a look by moving the target.
   `Space.between(a, b, 0.1)` on a cylinder is a rod from `a` to `b`.
+- **Along a curve:** don't sample a path by hand. `Space.curve(points, { closed, level })` is a
+  smooth path through a few points (a point given twice is a corner). Sweep it with
+  `h.tube.geometry({ curve, radius })` or `h.sweep.geometry({ curve, shape })`, and ride it with
+  `.placement(Space.onCurve(curve, { distance: speed * h.reads.time.age }))`: equal distances are
+  equal steps, its front faces along the curve and its top is the tube's. `{ fraction: 0.5 }` is
+  halfway, whatever the length; `Space.curveLength(curve)` times a lap or spaces ties. A camera
+  rides with `position: Space.placement([cart])([0, 1, 0])`, `up: cart.up` and a `target` on the
+  curve further on. `level: true` keeps a road's or a gentle track's top up; leave a loop unlevel.
 - **Attaching parts:** don't work out an origin from where two parts meet. Give the part its
   parent's point as `position` and its own point as `anchor`; it turns and scales round the
   anchor. `slide: { axis, travel, min, max }` runs it along the parent's axes and

@@ -9,7 +9,8 @@
     "./Curves": "./src/curves.ts",
     "./SvgPath": "./src/svg-path.ts",
     "./Grid": "./src/grid.ts",
-    "./Solids": "./src/solids.ts"
+    "./Solids": "./src/solids.ts",
+    "./Spline": "./src/spline.ts"
   },
   "dependencies": {
     "effect": "4.2.0",
