@@ -47,7 +47,7 @@ export const record = <E>(prepared: Film.Prepared<E>, range: Process.Range, whol
     Effect.gen(function* () {
       const path = yield* Path.Path
       const rasterizer = yield* Rasterizer
-      const { startFrame, durationInFrames: count, concurrency, format, encoder } = range
+      const { startFrame, durationInFrames: count, concurrency, format, encoder, crf, maxBitrate } = range
       const { width, height, fps } = prepared.video
       const cache =
         range.cache === undefined
@@ -77,6 +77,8 @@ export const record = <E>(prepared: Film.Prepared<E>, range: Process.Range, whol
           : whole !== undefined || encoder !== "libx264"
             ? [0]
             : piecesOf(count, starts, fps)
+      const effectiveCrf = crf !== undefined && crf !== Encoding.defaultCrf(format) ? crf : undefined
+      const maxBitrateBps = maxBitrate === undefined ? undefined : Encoding.bitrateBps(maxBitrate)
       const encoding =
         keys === undefined
           ? ""
@@ -87,6 +89,8 @@ export const record = <E>(prepared: Film.Prepared<E>, range: Process.Range, whol
               width,
               height,
               Rate.ratio(fps),
+              ...(effectiveCrf === undefined ? [] : ["crf", effectiveCrf]),
+              ...(maxBitrateBps === undefined ? [] : ["maxBitrate", maxBitrateBps]),
             ])
       const pieces = yield* Effect.forEach(
         cuts,
@@ -139,6 +143,8 @@ export const record = <E>(prepared: Film.Prepared<E>, range: Process.Range, whol
                 return Encoding.record(prepared, canvas, {
                   format,
                   encoder,
+                  crf,
+                  maxBitrate,
                   concurrency,
                   encoderCores: range.encoderCores,
                   pieces: [first, ...rest],

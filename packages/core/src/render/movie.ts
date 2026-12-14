@@ -22,14 +22,18 @@ import { heardOf } from "../audio/heard.ts"
 import type { Timing } from "../film/timing.ts"
 import * as Encoding from "./encoding/encode.ts"
 import {
+  Bitrate,
+  CrfOutOfRangeError,
   EncoderError,
   encoderError,
   EncoderRequiresMp4Error,
+  type EncodingOptions,
   decodeOutput,
   FfmpegFailedError,
   Format,
   H264Encoder,
   OddDimensionsError,
+  UnsupportedEncodingOptionError,
   UnsupportedFormatError,
   WrongFrameCountError,
   WrongFrameSizeError,
@@ -69,13 +73,17 @@ export { open, OpenError, EntryError } from "./source.ts"
 export { RenderError } from "./workers/process.ts"
 
 export {
+  Bitrate,
+  CrfOutOfRangeError,
   EncoderError,
   EncoderRequiresMp4Error,
+  type EncodingOptions,
   FfmpegFailedError,
   FfmpegUnavailableError,
   Format,
   H264Encoder,
   OddDimensionsError,
+  UnsupportedEncodingOptionError,
   UnsupportedFormatError,
   WrongFrameCountError,
   WrongFrameSizeError,
@@ -95,7 +103,7 @@ const describe = (cause: unknown) => (cause instanceof Error ? cause.message : S
  *
  * @category rendering
  */
-export interface WriteOptions<E> {
+export type WriteOptions<E> = {
   /**
    * Its size, frame rate and length: a prepared film's `video`, or one written as numbers,
    * `{ width: 1920, height: 1080, fps: 30000 / 1001, durationInFrames: 90 }`, decoded here.
@@ -110,9 +118,7 @@ export interface WriteOptions<E> {
    */
   readonly soundtrack?: string | undefined
   readonly title?: string | undefined
-  /** H.264 encoder for MP4 output (`libx264` by default). Leave it out for other formats. */
-  readonly encoder?: H264Encoder | undefined
-}
+} & EncodingOptions
 
 /**
  * Writes a movie from frames of pixels a program has, whatever drew them: frames no film's view
@@ -121,8 +127,8 @@ export interface WriteOptions<E> {
  * the program.
  *
  * Fails with the frame stream's own error when it stops early, with an `EncoderError` when FFmpeg
- * does or the frames aren't the movie's, and with a `SchemaError` for a `video` that doesn't
- * decode, such as `fps: 29.97`.
+ * does, the frames aren't the movie's, or `crf`/`maxBitrate` don't fit the format, and with a
+ * `SchemaError` for a `video` or `maxBitrate` that doesn't decode, such as `fps: 29.97`.
  *
  * @category rendering
  */
@@ -133,8 +139,15 @@ export const write = Effect.fn("Movie.write")(function* <E>({
   soundtrack: sound,
   title,
   encoder: requested,
+  crf: requestedCrf,
+  maxBitrate: requestedMaxBitrate,
 }: WriteOptions<E>) {
-  const { format, encoder = "libx264" } = yield* decodeOutput(output, requested)
+  const {
+    format,
+    encoder = "libx264",
+    crf,
+    maxBitrate,
+  } = yield* decodeOutput(output, { encoder: requested, crf: requestedCrf, maxBitrate: requestedMaxBitrate })
   const { width, height, fps, durationInFrames } = yield* decodeSpec(video)
   if ((format === "mp4" || format === "webm") && (width % 2 !== 0 || height % 2 !== 0)) {
     return yield* encoderError(new OddDimensionsError({ format, width, height }))
@@ -193,6 +206,8 @@ export const write = Effect.fn("Movie.write")(function* <E>({
         frames: durationInFrames,
         format,
         encoder,
+        crf,
+        maxBitrate,
         threads: yield* defaultConcurrency,
         file: temporary,
         sound: sound === undefined ? undefined : path.resolve(sound),
@@ -493,30 +508,29 @@ export const frames = <E>(
  *
  * @category rendering
  */
-export interface RenderOptions extends Selection, Delivery {
-  /** Reuse unchanged encoded stretches and drawn frames. Sound is always mixed afresh.
-   * The renderer supplies its device identity for the cache. */
-  readonly incremental?: boolean | undefined
-  /** Split the selection across this many processes (1–64). Each has its own encoder.
-   * With Movie.open and Skia each can also build scenes in a separate runtime.
-   * Workers share recorded takes when Film.provide receives only direct Voice.toLayer casts.
-   * Other services and films prepared in memory keep scene functions in the owner.
-   * A GIF always uses one process. */
-  readonly processes?: number | undefined
-  readonly output: string
-  readonly title?: string | undefined
-  /** `false` leaves the sound out, for parts whose soundtrack is laid under them when they're joined. */
-  readonly audio?: boolean | undefined
-  /** H.264 encoder for MP4 output (`libx264` by default). Leave it out for other formats. */
-  readonly encoder?: H264Encoder | undefined
-  /**
-   * Parallelism per process (1–64). By default the processes share up to 16 cores, with at least
-   * one slot each. Larger frames, incremental caching and low available memory reduce the default.
-   * This controls how many pieces run together. CPU count sets the encoder threads per piece.
-   * The chosen frame parallelism is reported in `Written.concurrency`.
-   */
-  readonly concurrency?: number | undefined
-}
+export type RenderOptions = Selection &
+  Delivery & {
+    /** Reuse unchanged encoded stretches and drawn frames. Sound is always mixed afresh.
+     * The renderer supplies its device identity for the cache. */
+    readonly incremental?: boolean | undefined
+    /** Split the selection across this many processes (1–64). Each has its own encoder.
+     * With Movie.open and Skia each can also build scenes in a separate runtime.
+     * Workers share recorded takes when Film.provide receives only direct Voice.toLayer casts.
+     * Other services and films prepared in memory keep scene functions in the owner.
+     * A GIF always uses one process. */
+    readonly processes?: number | undefined
+    readonly output: string
+    readonly title?: string | undefined
+    /** `false` leaves the sound out, for parts whose soundtrack is laid under them when they're joined. */
+    readonly audio?: boolean | undefined
+    /**
+     * Parallelism per process (1–64). By default the processes share up to 16 cores, with at least
+     * one slot each. Larger frames, incremental caching and low available memory reduce the default.
+     * This controls how many pieces run together. CPU count sets the encoder threads per piece.
+     * The chosen frame parallelism is reported in `Written.concurrency`.
+     */
+    readonly concurrency?: number | undefined
+  } & EncodingOptions
 
 const Thumbnail = Schema.Struct({ width: Schema.Int, height: Schema.Int, rgba: Schema.Uint8Array })
 
@@ -587,6 +601,10 @@ export const Progress = Schema.TaggedUnion({
     /** The cache's work and size after pruning, present for incremental renders. */
     incremental: Schema.optionalKey(Reuse.Incremental),
     output: Schema.String,
+    /** Size of the written file in bytes. */
+    bytes: Schema.optionalKey(Schema.Int),
+    /** Overall file bitrate in kilobits per second (video, audio, and container). */
+    bitrateKbps: Schema.optionalKey(Schema.Int),
     /** The frame parallelism budget per process, whether given or chosen automatically. */
     concurrency: Concurrency,
     wallMs: Schema.Finite,
