@@ -834,6 +834,10 @@ export const levelTag = "space-level"
 
 /** The element that holds a root with its drawings beside it. It isn't a part: what it holds is. */
 export const besideTag = "space-beside"
+
+/** Lights affect every camera and contribute no geometry of their own. */
+export const isLightTag = (tag: string) =>
+  tag === "space-point" || tag === "space-spot" || tag === "space-rect-area" || tag === "space-lights"
 // What a slot was given, as nodes: a part, a list of them, or a video drawing, which paints nothing here.
 const slotNodes = (value: unknown): ReadonlyArray<View.Node<unknown, unknown>> =>
   Array.isArray(value)

@@ -27,7 +27,7 @@ import type { CaptureShot } from "../engine/points.ts"
 import { LAMP_BYTES } from "../internal/generated/space-native.ts"
 import { inspectWorld } from "../engine/inspect.ts"
 import { texturesTag } from "../drawings.ts"
-import { besideTag, levelTag } from "../vocabulary.ts"
+import { besideTag, isLightTag, levelTag } from "../vocabulary.ts"
 import * as Detail from "../engine/detail.ts"
 import { captureShader, meshWithMaterials } from "./materials.ts"
 import { WorldResources } from "./resources.ts"
@@ -115,6 +115,7 @@ const spatialParts = Effect.fnUntraced(function* (
         here,
       )
     }
+    if (state.level === true && isLightTag(node.tag)) return yield* treeError(inLevel, here)
     const surface = node.tag === "space-text" || node.tag === "space-mesh"
     if (
       node.tag !== "space-group" &&
@@ -212,7 +213,6 @@ const spatialParts = Effect.fnUntraced(function* (
         break
       }
       case "space-lights": {
-        if (state.level === true) return yield* treeError(inLevel, here)
         const model = Predicate.isObject(props["model"]) ? props["model"] : {}
         importedLights.push({
           ...(yield* refs.selectedModel(model, here)),
@@ -223,7 +223,6 @@ const spatialParts = Effect.fnUntraced(function* (
       }
       case "space-point":
       case "space-spot": {
-        if (state.level === true) return yield* treeError(inLevel, here)
         if ("resolution" in props || "bias" in props || "normalBias" in props) {
           return yield* treeError("Put shadow settings inside .style({ shadow: settings })", here)
         }

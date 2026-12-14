@@ -489,25 +489,25 @@ it.effect("compiles h.detail's levels into the world, and refuses a light inside
     expect(world.things).toMatchObject([
       { position: [1, 0, 0], levels: [{ pictureHeight: 10, things: [{ color: "#FF0000" }] }, { things: [{}, {}] }] },
     ])
-    const Lit = Video.view({
-      name: "Lit",
-      view: (v) =>
-        v.space(
-          h.world
-            .camera(lens)
-            .children(
-              h.detail.levels([
-                {
-                  pictureHeight: 10,
-                  children: h.pointLight.position([0, 1, 0]).style({ color: "white", intensity: 1, range: 4 }),
-                },
-                { children: h.box },
-              ]),
-            ),
-        ),
-    })
-    const error = yield* Effect.flip(VideoUI.prerender(Lit, {}, viewport))
-    expect(error.message).toContain("place the light outside h.detail")
+    for (const lamp of [
+      h.pointLight.position([0, 1, 0]).style({ color: "white", intensity: 1, range: 4 }),
+      h.rectAreaLight
+        .position([0, 1, 0])
+        .target({ local: [0, 0, 0] })
+        .style({ color: "white", width: 1, height: 2 }),
+    ]) {
+      const Lit = Video.view({
+        name: "Lit",
+        view: (v) =>
+          v.space(
+            h.world
+              .camera(lens)
+              .children(h.detail.levels([{ pictureHeight: 10, children: lamp }, { children: h.box }])),
+          ),
+      })
+      const error = yield* Effect.flip(VideoUI.prerender(Lit, {}, viewport))
+      expect(error.message).toContain("place the light outside h.detail")
+    }
     const Backward = Video.view({
       name: "Backward",
       view: (v) =>
