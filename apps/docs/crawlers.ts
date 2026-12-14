@@ -8,7 +8,7 @@ import { type Beat, films as agentFilms, loop, page as agentsPage, sections } fr
 import { departments, page as featuresPage, tabs } from "./src/features.ts"
 import { GuideFrontmatter, GuideIslands } from "./src/markdown.ts"
 import { Group, importsOf, inlineMarkdown, ReferenceJson } from "./src/reference.ts"
-import { changes, comparison, type Comparison, cut, inspection, method, reviewed } from "./src/comparisons.ts"
+import { buildNote, comparison, type Comparison, cut, inspection, method, reviewed } from "./src/comparisons.ts"
 import { Competitor, SiteRoute } from "./src/routes.ts"
 
 // The files a crawler or an agent asks a site for, written once its pages are prerendered:
@@ -363,7 +363,9 @@ const comparisonAsMarkdown = (page: Comparison, absolute: (path: string) => stri
     "",
     page.decision,
     "",
-    `| Task | corte 0.1.2 | ${page.name} ${page.version} |`,
+    buildNote,
+    "",
+    `| Task | corte ${page.corteVersion} | ${page.name} ${page.version} |`,
     "| --- | --- | --- |",
     ...page.rows.map(
       (row) => `| ${row.topic} | ${row.corte} [Guide](${row.source}) | ${row.other} [Docs](${row.evidence}) |`,
@@ -375,15 +377,7 @@ const comparisonAsMarkdown = (page: Comparison, absolute: (path: string) => stri
     "",
     `[Timing](${page.evidence})`,
     "",
-    "## What’s in corte main?",
-    "",
-    page.recommendation,
-    "",
-    "| Task | corte 0.1.2 | main only · 0e06d118 |",
-    "| --- | --- | --- |",
-    ...changes.map((row) => `| ${row.topic} | ${row.release} | ${row.main} [Source](${row.href}) |`),
-    "",
-    `## ${cut.title} (corte main)`,
+    `## ${cut.title} (corte ${page.corteVersion})`,
     "",
     cut.text,
     "",
@@ -402,9 +396,9 @@ const comparisonAsMarkdown = (page: Comparison, absolute: (path: string) => stri
     page.setup,
     "",
     ...page.demos.flatMap((demo) => [
-      `### ${demo.name} ${demo.version} (${demo.date} UTC)`,
+      `### ${demo.name} ${demo.version}`,
       "",
-      `[MP4](${absolute(`/compare/${demo.id}.mp4`)}) · [${demo.file}](${absolute(`/compare/${demo.file}.txt`)})`,
+      `[MP4](${absolute(`/compare/${demo.id}.mp4`)}) · [${demo.file}](${absolute(demo.source)})`,
       "",
       fenced(demo.id === "hyperframes" ? "js" : "ts", demo.code),
       "",

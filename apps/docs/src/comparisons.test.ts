@@ -18,10 +18,10 @@ it.effect("keeps comparison excerpts and downloads in step with the films", () =
       const page = comparison(engine)
       expect(SiteRoute.parse(page.path)).toMatchObject({ value: { _tag: "Compare", params: { engine } } })
       for (const demo of page.demos) {
-        expect(unindent(yield* source(`${demo.file}.txt`))).toContain(demo.code)
+        expect(unindent(yield* source(path.basename(demo.source)))).toContain(demo.code)
         expect(files).toContain(`${demo.id}.mp4`)
         expect(files).toContain(`${demo.id}.jpg`)
-        expect(demo.commands).toContain(`@${demo.version}`)
+        expect(demo.commands).toContain(demo.id === "corte" ? "git checkout" : `@${demo.version}`)
       }
     }
   }).pipe(Effect.provide(BunServices.layer)),

@@ -1,18 +1,20 @@
-import { Composition, Film, Video } from "corte-video"
+import { Film, Video } from "corte-video"
 
 const Eclipse = Video.view({
   name: "Eclipse",
   reads: { time: Video.Time },
   view: (h) => {
-    const t = h.reads.time.frame / h.reads.time.fps
-    const x = 480 - 280 * Math.cos(Math.PI * t / 4)
+    const t = h.reads.time.age
+    const x = 480 - 280 * Math.cos((Math.PI * t) / 4)
     const disk = (cx: number, r: number, fill: string) =>
       h.ellipse.geometry({ at: { x: cx - r, y: 210 - r }, width: 2 * r, height: 2 * r }).style({ fill })
 
     return h.group(
       h.rect.geometry({ width: 960, height: 540 }).style({ fill: "#102637" }),
       ...Array.from({ length: 68 }, (_, i) =>
-        h.rect.geometry({ at: { x: (i * 571) % 960, y: (i * i * 83) % 378 }, width: 3, height: 3 }).style({ fill: "#fff4b8" }),
+        h.rect
+          .geometry({ at: { x: (i * 571) % 960, y: (i * i * 83) % 378 }, width: 3, height: 3 })
+          .style({ fill: "#fff4b8" }),
       ),
       disk(480, 162, "#d84a36"),
       disk(480, 150, "#ff973e"),
@@ -31,8 +33,8 @@ const Eclipse = Video.view({
   },
 })
 
-export default Composition.entry(
-  Film.composition({
+export default Film.entry(
+  Film.make({
     video: { width: 960, height: 540, fps: 30 },
     timeline: () => Film.shot(Eclipse, { length: "4 seconds" }),
   }),

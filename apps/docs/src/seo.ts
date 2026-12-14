@@ -133,7 +133,7 @@ export const comparison = (page: Comparison) =>
       inLanguage: "en",
       isPartOf: { "@id": absolute("/#website") },
       about: [
-        { "@id": absolute("/#corte") },
+        { "@id": absolute("/#corte"), version: page.corteVersion },
         { "@type": "SoftwareApplication", name: page.name, softwareVersion: page.version, url: page.tag },
       ],
       citation: page.sources.map(({ href }) => href),
