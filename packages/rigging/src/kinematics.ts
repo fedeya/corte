@@ -1,3 +1,4 @@
+import * as Arr from "effect/Array"
 import * as Cause from "effect/Cause"
 import * as Result from "effect/Result"
 import * as Schema from "effect/Schema"
@@ -257,29 +258,35 @@ export const Reach3DOptions = Schema.Struct({
 )
 
 /**
+ * The lengths of a chain's links, root to tip: at least one.
+ *
+ * @category models
+ */
+export type Lengths = readonly [number, ...ReadonlyArray<number>]
+
+/**
  * The chain and target that {@link Reach3DOptions} validates for {@link reach3D}, with as many
  * `joints` as the links leave room for when `lengths` is written out.
  *
  * @category models
  */
-export type Reach3DOptions<Lengths extends ReadonlyArray<number> = ReadonlyArray<number>> = Omit<
-  typeof Reach3DOptions.Type,
-  "lengths" | "joints"
-> & { readonly lengths: Lengths; readonly joints?: JointsBetween<Lengths> }
+export type Reach3DOptions<L extends Lengths = Lengths> = Omit<typeof Reach3DOptions.Type, "lengths" | "joints"> & {
+  readonly lengths: L
+  readonly joints?: Between<L, Joint>
+}
 
-/** One joint for each place two links meet: one fewer than the lengths, when they're written out. */
-type JointsBetween<Lengths extends ReadonlyArray<number>> = Lengths extends readonly [
-  number,
-  ...infer Rest extends ReadonlyArray<number>,
-]
-  ? { readonly [K in keyof Rest]: Joint }
-  : ReadonlyArray<Joint>
+/** One for each place two links meet: one fewer than the lengths, when they're written out. */
+type Between<L extends Lengths, A> = L extends readonly [number, ...infer Rest extends ReadonlyArray<number>]
+  ? { readonly [K in keyof Rest]: A }
+  : ReadonlyArray<A>
+/** One for each link, when the lengths are written out. */
+type Each<L extends Lengths, A> = { readonly [K in keyof L]: A }
 
 /**
  * Where a link lies, as a placement for the parts drawn on it, in the coordinates the chain was
  * solved in: `position` at its start, its own +y along the link to its end, `length` away, and its
  * +z the way its joint points, the side a nail or a kneecap is on. `rotation` turns it as a
- * `Space.Placement`'s does, so `h.group.placement(link)` inside the group the chain was solved in
+ * `Space.Placement`'s does, so a group's `.placement(link)` inside the group the chain was solved in
  * carries the parts drawn on a link in the link's own axes.
  *
  * @category models
@@ -326,10 +333,10 @@ export interface ContactMiss {
  *
  * @category models
  */
-export interface Pose3D {
-  readonly points: readonly [Vec3, ...Array<Vec3>]
-  readonly links: ReadonlyArray<Link3D>
-  readonly joints: ReadonlyArray<Bent>
+export interface Pose3D<L extends Lengths = Lengths> {
+  readonly points: readonly [root: Vec3, ...Each<L, Vec3>]
+  readonly links: Each<L, Link3D>
+  readonly joints: Between<L, Bent>
   readonly reached: boolean
   readonly miss: number
   readonly contact?: ContactMiss
@@ -381,10 +388,10 @@ const across = (axis: Vec3): Vec3 => {
  *
  * @category solvers
  */
-export function reach3D<const Lengths extends ReadonlyArray<number>>(
-  options: Reach3DOptions<Lengths> & { readonly target: Contact },
-): Pose3D & { readonly contact: ContactMiss }
-export function reach3D<const Lengths extends ReadonlyArray<number>>(options: Reach3DOptions<Lengths>): Pose3D
+export function reach3D<const L extends Lengths>(
+  options: Reach3DOptions<L> & { readonly target: Contact },
+): Pose3D<L> & { readonly contact: ContactMiss }
+export function reach3D<const L extends Lengths>(options: Reach3DOptions<L>): Pose3D<L>
 export function reach3D(options: Reach3DOptions): Pose3D {
   const decoded = decode3D(options)
   if (Result.isFailure(decoded)) {
@@ -486,7 +493,7 @@ export function reach3D(options: Reach3DOptions): Pose3D {
   if (!points.every((point) => point.every(Number.isFinite))) {
     throw new Cause.IllegalArgumentError("Kinematics.reach3D: the pose lies outside finite coordinates")
   }
-  const links = lengths.map((length, index): Link3D => {
+  const links = Arr.map(lengths, (length, index): Link3D => {
     const heading = flat.headings[index] ?? 0
     const [c, s] = [Math.cos(heading), Math.sin(heading)]
     const y = V.unit(add(scaled(along, c), up, s))
@@ -496,7 +503,7 @@ export function reach3D(options: Reach3DOptions): Pose3D {
   const off = V.subtract(points.at(-1) ?? root, goal)
   const gap = normal === undefined ? 0 : V.dot(off, normal)
   return {
-    points: [root, ...points.slice(1)],
+    points: [root, ...Arr.map(lengths, (_, index) => points[index + 1] ?? root)],
     links,
     joints: angles.map((angle, index): Bent => {
       const limit = joints[index]

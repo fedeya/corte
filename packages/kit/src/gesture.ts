@@ -60,7 +60,7 @@ export interface TouchOptions {
   /** How long a surface takes to give all the way from `down`. Defaults to `"0.03 seconds"`. */
   readonly travel?: Moment.PictureSpan
   /** How long a surface takes to come back from `up`, with the tip still on it. Defaults to `"0.07 seconds"`. */
-  readonly return?: Moment.PictureSpan
+  readonly release?: Moment.PictureSpan
   /** How long the tip takes to rise once the surface is back. Defaults to `"0.1 seconds"`. */
   readonly lift?: Moment.PictureSpan
 }
@@ -135,7 +135,7 @@ export const touch = (options: TouchOptions): Touch => {
   const { time, holds, clearance, hover } = options
   const approach = seconds(time, options.approach ?? "0.08 seconds")
   const travel = seconds(time, options.travel ?? "0.03 seconds")
-  const back = seconds(time, options.return ?? "0.07 seconds")
+  const back = seconds(time, options.release ?? "0.07 seconds")
   const lift = seconds(time, options.lift ?? "0.1 seconds")
   // Seconds since each hold's down and up.
   const marks = holds.map((hold) => ({

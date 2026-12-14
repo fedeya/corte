@@ -15,7 +15,7 @@ const sheet = {
   hover: 0.1,
   approach: "5 frames",
   travel: "2 frames",
-  return: "4 frames",
+  release: "4 frames",
   lift: "6 frames",
   holds: [
     { on: key, down: s(1), up: s(2) },

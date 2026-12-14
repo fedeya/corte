@@ -148,14 +148,12 @@ const Piano = (time: Video.Now, setup: Setup) => {
           .position(point)
           .material(skin),
       ),
-      ...pose.links.slice(-1).map((link) =>
-        g.group.placement(link).children(
-          g.sphere
-            .geometry({ segments: 16 })
-            .scale([0.1, 0.08, 0.03])
-            .position([0, link.length * 0.7, 0.062])
-            .material({ color: "#e7c0a8", roughness: 0.3 }),
-        ),
+      g.group.placement(pose.links[2]).children(
+        g.sphere
+          .geometry({ segments: 16 })
+          .scale([0.1, 0.08, 0.03])
+          .position([0, pose.links[2].length * 0.7, 0.062])
+          .material({ color: "#e7c0a8", roughness: 0.3 }),
       ),
     ),
   )

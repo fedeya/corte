@@ -12,12 +12,12 @@ import * as M from "./engine/math.ts"
  *
  * @category models
  */
-export interface Within {
+export interface PlacementOptions {
   readonly in?: ReadonlyArray<Placement>
 }
 
 // The matrix from a part's coordinates to the world's, or to another part's.
-const chain = (placements: ReadonlyArray<Placement>, options: Within | undefined): M.Affine => {
+const chain = (placements: ReadonlyArray<Placement>, options: PlacementOptions | undefined): M.Affine => {
   const matrix = placements.reduce<M.Affine>((outer, inner) => M.placeIn(outer, inner), M.identity)
   if (options?.in === undefined) return matrix
   const into = options.in.reduce<M.Affine>((outer, inner) => M.placeIn(outer, inner), M.identity)
@@ -51,7 +51,10 @@ const chain = (placements: ReadonlyArray<Placement>, options: Within | undefined
  *
  * @category projection
  */
-export const placement = (placements: ReadonlyArray<Placement>, options?: Within): ((point: Vec3) => Vec3) => {
+export const placement = (
+  placements: ReadonlyArray<Placement>,
+  options?: PlacementOptions,
+): ((point: Vec3) => Vec3) => {
   const matrix = chain(placements, options)
   return (point) => M.point(matrix, point)
 }
@@ -91,7 +94,7 @@ export const placement = (placements: ReadonlyArray<Placement>, options?: Within
  */
 export const surfacePoint = (
   placements: ReadonlyArray<Placement>,
-  options?: Within,
+  options?: PlacementOptions,
 ): ((at: SurfacePoint) => SurfacePoint) => {
   const matrix = chain(placements, options)
   const turn = M.normalsOf(matrix).normal

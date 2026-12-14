@@ -992,9 +992,10 @@ const Playing = Video.view({
         .environment({ light: { direction: [-0.3, 1, 0.5], ambient: 0.2 } })
         .children(
           g.group.placement(keyboard).children(
-            ...[0, 1].map((note) =>
+            // Each key turns by the pressure of the hold that plays it, in the order of the holds.
+            ...[0, 1].map((note, hold) =>
               g.group
-                .placement(key(note, tip.pressures[note] ?? 0))
+                .placement(key(note, tip.pressures[hold] ?? 0))
                 .children(g.box.geometry({ width: 0.2, height: 0.2, depth: 1.57 }).position([0, -0.1, 0.79])),
             ),
           ),

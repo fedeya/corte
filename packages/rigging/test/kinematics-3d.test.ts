@@ -50,8 +50,9 @@ describe("chains in 3D", () => {
         chord[1] * dot(finger.bend, chord),
         chord[2] * dot(finger.bend, chord),
       ])
-      for (const joint of pose.points.slice(1, -1))
+      for (const joint of pose.points.slice(1, -1)) {
         expect(dot(sub(joint, finger.root), side)).toBeGreaterThanOrEqual(-1e-12)
+      }
       // The last joint takes two thirds of the middle one's bend while neither is held by a stop.
       const [middle, last] = pose.joints
       if (middle?.stop === undefined && last?.stop === undefined) {
@@ -78,8 +79,9 @@ describe("chains in 3D", () => {
     })
     // The first link's +z leans toward bend.
     const first = pose.links[0]
-    if (first !== undefined)
+    if (first !== undefined) {
       expect(dot(sub(Space.placement([first])([0, 0, 1]), first.position), finger.bend)).toBeGreaterThan(0)
+    }
   })
 
   it("reports a target out of reach with how far it misses, without stretching a link", () => {
@@ -174,8 +176,16 @@ describe("chains in 3D", () => {
     expect(() => Kinematics.reach3D({ ...finger, lengths: [1, 1], joints: [{}, {}] })).toThrow(
       "2 links meet at 1 joints, but 2 are given: give one for each place two links meet, root to tip",
     )
-    const lengths: Array<number> = [1, 1]
+    const lengths: readonly [number, ...Array<number>] = [1, 1]
     expect(() => Kinematics.reach3D({ ...finger, lengths, joints: [{}, {}] })).toThrow("2 links meet at 1 joints")
+    // A chain has a link, and its links' parts come back one for each, by position.
+    // @ts-expect-error Source has 0 element(s) but target requires 1.
+    expect(() => Kinematics.reach3D({ ...finger, lengths: [], joints: [] })).toThrow("Kinematics.reach3D:")
+    const sized = Kinematics.reach3D(finger)
+    const nail: Kinematics.Link3D = sized.links[2]
+    const tip: Space.Vec3 = sized.points[3]
+    expect(nail.length).toBe(0.12)
+    expect(tip).toEqual(sized.points.at(-1))
   })
 
   it("always reports a contact's gap and slip when the target is one", () => {
