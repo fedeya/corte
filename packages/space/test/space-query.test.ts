@@ -359,12 +359,36 @@ describe("Space.hittable", () => {
       Space.hittable(
         h.detail
           .position([0, 0, -5])
-          .levels([{ pictureHeight: 4, children: h.sphere.key("fine") }, { children: h.box.key("coarse").geometry({ width: 4, height: 4, depth: 4 }) }]),
+          .levels([
+            { pictureHeight: 4, children: h.sphere.key("fine") },
+            { children: h.box.key("coarse").geometry({ width: 4, height: 4, depth: 4 }) },
+          ]),
       ),
     )
     const hit = Option.getOrThrow(Space.hit(hittable, { origin: [0, 0, 0], direction: [0, 0, -1] }))
     expect(hit.keys).toEqual(["fine"])
     expect(hit.distance).toBeCloseTo(4.5, 2)
+  })
+
+  it("meets copies given as columns where the same rows put them", () => {
+    const h = Space.tags
+    const position = new Float32Array([0, 0, -5, 3, 0, -5, -3, 1, -6])
+    const rotation = new Float32Array([0, 45, 0, 0, 0, 30, 10, 0, 0])
+    const scale = new Float32Array([1, 2, 0.5])
+    const rows = Array.from({ length: 3 }, (_, i) => ({
+      position: [position[i * 3]!, position[i * 3 + 1]!, position[i * 3 + 2]!] as const,
+      rotation: [rotation[i * 3]!, rotation[i * 3 + 1]!, rotation[i * 3 + 2]!] as const,
+      scale: scale[i]!,
+    }))
+    const byColumns = Result.getOrThrow(
+      Space.hittable(h.instances.placements({ position, rotation, scale }).children(h.box.key("crate"))),
+    )
+    const byRows = Result.getOrThrow(Space.hittable(h.instances.placements(rows).children(h.box.key("crate"))))
+    for (const x of [-3, -1, 0, 0.3, 3, 3.6]) {
+      const ray = { origin: [x, 0.2, 0] as const, direction: [0, 0, -1] as const }
+      expect(Space.hits(byColumns, ray)).toEqual(Space.hits(byRows, ray))
+    }
+    expect(Option.isSome(Space.hit(byColumns, { origin: [3, 0, 0], direction: [0, 0, -1] }))).toBe(true)
   })
 
   it("refuses what it can't follow, saying where and what to do", () => {

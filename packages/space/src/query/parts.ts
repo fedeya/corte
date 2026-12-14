@@ -14,10 +14,12 @@ import type * as View from "effect/ui/View"
 import { texturesTag } from "../drawings.ts"
 import { deform, restOf } from "../engine/deform.ts"
 import { shapeKey } from "../engine/facing.ts"
+import * as Copies from "../engine/copies.ts"
 import * as Groups from "../engine/groups.ts"
 import * as M from "../engine/math.ts"
 import { localPlacement, pose } from "../engine/pose.ts"
 import { runsOf } from "../engine/surfaces.ts"
+import { isComputed } from "../computed.ts"
 import { isCall } from "../shader.ts"
 import { besideTag, levelTag } from "../vocabulary.ts"
 import { Instance } from "../world.ts"
@@ -195,6 +197,32 @@ const each =
     for (const place of places) place(out, parent, rows)
   }
 
+// Copies given as columns, a row each, as a query reads them: the GPU places them for a picture,
+// and a query on the CPU meets each where its row puts it. Columns the GPU computes aren't here.
+const rowsOfColumns = (columns: unknown): Result.Result<unknown, string> => {
+  const checked = Copies.check(columns)
+  if (Result.isFailure(checked)) return checked
+  const { count, scaleSize } = checked.success
+  const { positions, rotations, scales } = checked.success.columns
+  if (isComputed(positions) || isComputed(rotations) || isComputed(scales)) {
+    return Result.fail(
+      "The GPU computes these copies' places, which a query on the CPU can't read: give h.instances its columns as Float32Arrays, or rows, to query each copy",
+    )
+  }
+  const triple = (column: Float32Array, i: number): Vec3 => [
+    column[i * 3] ?? 0,
+    column[i * 3 + 1] ?? 0,
+    column[i * 3 + 2] ?? 0,
+  ]
+  return Result.succeed(
+    Array.from({ length: count }, (_, i) => ({
+      position: triple(positions, i),
+      ...(rotations === undefined ? {} : { rotation: triple(rotations, i) }),
+      ...(scales === undefined ? {} : { scale: scaleSize === 1 ? (scales[i] ?? 1) : triple(scales, i) }),
+    })),
+  )
+}
+
 const compile = (node: Node, at: string, keys: ReadonlyArray<string>): Place => {
   if (!Predicate.hasProperty(node, "_tag")) {
     return refuse(at, "It isn't a spatial part: give the parts Space.tags or a Space.view's h builds")
@@ -229,10 +257,10 @@ const compile = (node: Node, at: string, keys: ReadonlyArray<string>): Place => 
       // The finest level is the part; the coarser ones stand in for it where a view's picture is
       // too small to tell them apart. A ray isn't a view, so it hits the part itself.
       const placement = placementOf(node, here)
-      const finest = node.children.find(
-        (level): level is Element => level._tag === "Element" && level.tag === levelTag,
-      )
-      if (finest === undefined) return refuse(here, "Give h.detail its versions with .levels([{ pictureHeight, children }, …])")
+      const finest = node.children.find((level): level is Element => level._tag === "Element" && level.tag === levelTag)
+      if (finest === undefined) {
+        return refuse(here, "Give h.detail its versions with .levels([{ pictureHeight, children }, …])")
+      }
       const inner = children(finest.children, `${here}.children[${node.children.indexOf(finest)}]`)
       return (out, parent, rows) => inner(out, M.placeIn(parent, placement), rows)
     }
@@ -250,14 +278,10 @@ const compile = (node: Node, at: string, keys: ReadonlyArray<string>): Place => 
       return refuse(here, "Solid text is shaped by the renderer. Leave it out of the parts you query")
     case "instances": {
       const placement = placementOf(node, here)
-      const placements = node.props["placements"] ?? []
-      if (!Array.isArray(placements)) {
-        return refuse(
-          here,
-          "The GPU places these copies from columns. Give h.instances placement rows to query each copy",
-        )
-      }
-      const decoded = decodeRows(placements)
+      const given = node.props["placements"] ?? []
+      const placements = Copies.isColumns(given) ? rowsOfColumns(given) : Result.succeed(given)
+      if (Result.isFailure(placements)) return refuse(here, placements.failure)
+      const decoded = decodeRows(placements.success)
       if (Result.isFailure(decoded)) return refuse(here, decoded.failure.message)
       const rowsOf = decoded.success
       // Each template is read once, and placed at every row that shows it.
