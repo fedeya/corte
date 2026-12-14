@@ -85,4 +85,7 @@ Never force motion or loudness spikes just to clear flags:
 - `slowestFrames`, `slowestFrameAlone`, and `findings` (`source_on_main_thread`, `one_thread`, `slow_frame`,
   `memory_grows`, `preparing`) with `next` commands.
 - Benchmark single-frame speedups directly:
-  `corte frame Film.ts --at <f> --output out/slow.png --measure --json`.
+  `corte frame Film.ts --at <f> --output out/slow.png --measure --json`. Its `measure.gpu.worlds` gives
+  each world of the frame's 3D with its shutter `samples` and the `ms` of each step on the GPU,
+  named for the setting that draws it (`focus`, `occlusion`, `shadows`, `antialias`, `shutter`…) or
+  what it draws (`solid things`, `clear things`): a costly step run in many samples is where to cut.

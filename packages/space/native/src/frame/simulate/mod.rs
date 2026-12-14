@@ -475,7 +475,8 @@ impl Entry {
                 Op::Save(from, into) => encoder.copy_buffer_to_buffer(&self.working[from], 0, &into, 0, self.bytes),
                 first @ (Op::Init(_) | Op::Step { .. }) => {
                     // Dispatches in one pass: wgpu orders each one's writes before the next one's reads.
-                    let mut pass = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor { label: Some("simulation steps"), timestamp_writes: None });
+                    let timed = crate::frame::timing::slot();
+                    let mut pass = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor { label: Some("simulation steps"), timestamp_writes: timed.as_ref().map(crate::frame::timing::Slot::compute) });
                     let mut next = Some(first);
                     while let Some(op) = next.take() {
                         match op {
@@ -546,7 +547,8 @@ impl Entry {
         let group = self.group(gpu, &header, &self.working[before], &self.working[after], &self.scratch, &status);
         let mut encoder = gpu.device.create_command_encoder(&wgpu::CommandEncoderDescriptor { label: Some("simulation read") });
         {
-            let mut pass = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor { label: Some("simulation read"), timestamp_writes: None });
+            let timed = crate::frame::timing::slot();
+            let mut pass = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor { label: Some("simulation read"), timestamp_writes: timed.as_ref().map(crate::frame::timing::Slot::compute) });
             pass.set_pipeline(&self.pipelines.read);
             pass.set_bind_group(0, &group, &[0]);
             pass.dispatch_workgroups(across, down, 1);

@@ -446,14 +446,16 @@ pub(crate) fn record(stage: &Stage, gpu: &Gpu, world: &World, instances: &[Insta
     // As few passes as can be: wgpu orders the dispatches' writes before the reads of the next,
     // and a run whose grids or lists come from columns starts a pass after copying them, so it
     // reads what the runs before it wrote.
-    let mut pass = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor { label: Some("computes"), timestamp_writes: None }).forget_lifetime();
+    let timed = crate::frame::timing::slot();
+    let mut pass = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor { label: Some("computes"), timestamp_writes: timed.as_ref().map(crate::frame::timing::Slot::compute) }).forget_lifetime();
     for (program, bindings, (across, down), (values, copies)) in &runs {
         if !copies.is_empty() {
             drop(pass);
             for (column, at, bytes) in copies {
                 encoder.copy_buffer_to_buffer(column, 0, values, *at, *bytes);
             }
-            pass = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor { label: Some("computes"), timestamp_writes: None }).forget_lifetime();
+            let timed = crate::frame::timing::slot();
+            pass = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor { label: Some("computes"), timestamp_writes: timed.as_ref().map(crate::frame::timing::Slot::compute) }).forget_lifetime();
         }
         if let super::program::Pipeline::Compute(pipeline) = &program.pipeline {
             pass.set_pipeline(pipeline);

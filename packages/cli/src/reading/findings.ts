@@ -1,4 +1,4 @@
-import type * as Measure from "../measure.ts"
+import * as Measure from "../measure.ts"
 import type { KeptHere } from "@corte/core/internal/source-pool"
 import { quoted } from "../terminal/report.ts"
 import * as Screen from "../terminal/screen.ts"
@@ -132,11 +132,13 @@ export const findings = (facts: Facts): ReadonlyArray<Finding> => {
       .slice(0, 3)
       .map((part) => `${named(part)} ${Screen.perFrame(part.ms, 1)}`)
       .join(", ")
+    const gpu = Measure.gpuLines(took.gpu, 3).join(". ")
     found.push({
       code: "slow_frame",
       message:
         `Frame ${frame}, the slowest of ${shot}, takes ${Screen.perFrame(took.sceneMs + took.rasterMs, 1)} alone: ` +
         `building ${Screen.perFrame(took.sceneMs, 1)}, drawing ${Screen.perFrame(took.rasterMs, 1)}${said === "" ? "" : ` (${said})`}. ` +
+        `${gpu === "" ? "" : `${gpu}. `}` +
         `Measure it again after a change`,
       next: [...facts.frame, "--at", String(frame), "--output", "frame.png", "--measure"].map(quoted).join(" "),
     })

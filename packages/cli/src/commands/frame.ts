@@ -24,7 +24,7 @@ import { meantAt, prepare, rasterizerFor } from "../film.ts"
 
 const measure = Flag.Boolean("measure").pipe(
   Flag.withDescription(
-    "Also build and draw the frame again, warm, three times, and say what the middle run took and what drawing it was made of: to compare a slow frame before and after a change",
+    "Also build and draw the frame again, warm, three times, and say what the middle run took, what drawing it was made of, and how long each step of each world of its 3D took on the GPU: to compare a slow frame before and after a change",
   ),
   Flag.withDefault(false),
 )
@@ -341,6 +341,7 @@ export const frame = Command.make(
                   parts: took.parts
                     .filter((part) => part.ms >= 0.1)
                     .map((part) => ({ ...part, ms: Number(part.ms.toFixed(1)) })),
+                  ...(CliMeasure.gpuFacts(took.gpu) === undefined ? {} : { gpu: CliMeasure.gpuFacts(took.gpu) }),
                   runs: took.runs,
                   drawnOn: CliMeasure.drawnOn(device),
                 },
@@ -479,6 +480,7 @@ export const frame = Command.make(
                         )
                         .join(" · ")})`
                 }`,
+                ...CliMeasure.gpuLines(took.gpu),
                 CliMeasure.drawnOnLine(device),
               ]),
           ...facts.warnings.map((warning) => `Warning: ${warning}`),

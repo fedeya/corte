@@ -323,3 +323,56 @@ pub fn space_counters() -> SpaceCounters {
         pipelines: counters.pipelines.load(Relaxed) as f64,
     }
 }
+
+/// Times each step of drawing 3D on the GPU, for the worlds drawn from now on, or stops. Only a
+/// GPU that writes times at the ends of passes is timed; the worlds others draw are counted.
+#[napi]
+pub fn space_measure(on: bool) {
+    crate::frame::timing::measure(on);
+}
+
+/// A step of drawing a world: what it draws, the milliseconds its passes took on the GPU in all,
+/// and in how many of the world's samples it ran.
+#[napi(object)]
+pub struct SpaceStepTime {
+    pub step: String,
+    pub ms: f64,
+    pub samples: u32,
+}
+
+/// A world drawn while timed: its shutter's samples, 1 without one, and its steps in the order
+/// each first ran.
+#[napi(object)]
+pub struct SpaceWorldTime {
+    pub samples: u32,
+    pub steps: Vec<SpaceStepTime>,
+}
+
+/// The worlds drawn while timed, in the order they were drawn, and how many more a GPU drew that
+/// writes no times at the ends of its passes.
+#[napi(object)]
+pub struct SpaceMeasured {
+    pub worlds: Vec<SpaceWorldTime>,
+    pub untimed: u32,
+}
+
+/// What the worlds drawn while timed since the last call took on the GPU; and forgets it.
+#[napi]
+pub fn space_measured() -> SpaceMeasured {
+    let measured = crate::frame::timing::take();
+    SpaceMeasured {
+        worlds: measured
+            .worlds
+            .into_iter()
+            .map(|world| SpaceWorldTime {
+                samples: world.exposures,
+                steps: world
+                    .steps
+                    .into_iter()
+                    .map(|step| SpaceStepTime { step: step.name.to_owned(), ms: step.nanoseconds / 1e6, samples: step.exposures })
+                    .collect(),
+            })
+            .collect(),
+        untimed: measured.untimed,
+    }
+}

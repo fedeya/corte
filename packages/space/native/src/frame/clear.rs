@@ -46,6 +46,7 @@ impl Clear {
                 }
                 encoder.copy_texture_to_texture(image.texture().as_image_copy(), behind.texture().as_image_copy(), image.texture().size());
             }
+            let timed = crate::frame::timing::slot();
             let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
                 label: Some("clear"),
                 color_attachments: &[Some(wgpu::RenderPassColorAttachment {
@@ -59,7 +60,7 @@ impl Clear {
                     depth_ops: Some(wgpu::Operations { load: wgpu::LoadOp::Load, store: wgpu::StoreOp::Store }),
                     stencil_ops: None,
                 }),
-                timestamp_writes: None,
+                timestamp_writes: timed.as_ref().map(crate::frame::timing::Slot::render),
                 occlusion_query_set: None,
                 multiview_mask: None,
             });
