@@ -35,6 +35,10 @@ pub(crate) struct World {
     /// Clouds whose points are packed on the GPU from columns, after the computes.
     #[serde(default)]
     pub(crate) packs: Vec<PointPack>,
+    /// Copies of things placed on the GPU from columns, after the computes: each instance row
+    /// that names one is drawn once a copy, from the rows the pack writes.
+    #[serde(default)]
+    pub(crate) copies: Vec<CopyPack>,
     #[serde(default)]
     pub(crate) passes: Vec<CameraPass>,
     /// Centers of transparent rows in main view order, for sorting secondary views.
@@ -110,6 +114,33 @@ pub(crate) struct PointPack {
     pub(crate) colors: i32,
     pub(crate) diameters: i32,
     pub(crate) opacities: i32,
+    pub(crate) into: u32,
+}
+
+/// `count` copies of the instance rows that name it, `rows` of them in the order the exposure lists
+/// them, placed on the GPU into the column `into`: a row a copy after another, each row's own
+/// copies together. They're the columns' elements from `first` on: a batch with more copies than
+/// one column of rows holds is placed in several. Copy `i` is moved by `positions`, turned by `rotations` (degrees, z then y
+/// then x, as a placement turns), sized by `scales` (one number a copy, or three when
+/// `scale_size` is 3) and tinted by `tints` (linear light), each a column or, at -1, none; then
+/// placed by `outer`, the rows of the matrix of the batch round them all. A row's `finish` below
+/// zero takes the copy's index, which its shader's instance attributes are read by.
+#[derive(Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[serde(deny_unknown_fields)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct CopyPack {
+    /// Where the batch is in the world, for what a failed check says.
+    pub(crate) label: String,
+    pub(crate) first: u32,
+    pub(crate) count: u32,
+    pub(crate) rows: u32,
+    pub(crate) outer: [f32; 12],
+    pub(crate) positions: u32,
+    pub(crate) rotations: i32,
+    pub(crate) scales: i32,
+    pub(crate) scale_size: u32,
+    pub(crate) tints: i32,
     pub(crate) into: u32,
 }
 

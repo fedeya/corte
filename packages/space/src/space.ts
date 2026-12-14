@@ -14,6 +14,7 @@ export { along, between, placement, project, type Span, surfacePoint, type Place
 export { post, shader, wgsl, type Uses, type Wgsl } from "./shader.ts"
 export { compute } from "./compute.ts"
 export type { Computed } from "./computed.ts"
+export type { InstanceColumns } from "./engine/copies.ts"
 export {
   Ambient,
   type Environment,

@@ -9,6 +9,8 @@ import { type Computed, isComputed, type Run, RunOf } from "../computed.ts"
 import type { ComputedColumn, ComputeRun } from "@corte/core/internal/space-engine"
 import { treeError, type ElementNode, fieldsOf, type SceneTreeError } from "@corte/core/internal/view"
 import { isCall, mapRole } from "../shader.ts"
+import type { Checked } from "../engine/copies.ts"
+import type { Copies } from "../world.ts"
 import type { WorldResources } from "./resources.ts"
 
 const painted = Effect.fnUntraced(function* (refs: WorldResources, value: unknown, here: string) {
@@ -107,6 +109,26 @@ const captureRun = (refs: WorldResources, run: Run, here: string): Effect.Effect
   })
 const captureComputed = (refs: WorldResources, column: Computed, here: string) =>
   Effect.map(captureRun(refs, column[RunOf], here), (run): ComputedColumn => ({ run, output: column.output }))
+
+/** Copies given as columns, as the world names them: each column a held array's key or a run's output. */
+export const captureCopies = Effect.fnUntraced(function* (refs: WorldResources, checked: Checked, here: string) {
+  const column = (value: Float32Array | Computed) =>
+    isComputed(value) ? captureComputed(refs, value, here) : Effect.succeed(refs.column(value))
+  const { positions, rotations, scales, tints } = checked.columns
+  const copies: Copies = {
+    count: checked.count,
+    positions: yield* column(positions),
+    ...(rotations === undefined ? {} : { rotations: yield* column(rotations) }),
+    ...(scales === undefined ? {} : { scales: yield* column(scales) }),
+    scaleSize: checked.scaleSize,
+    ...(tints === undefined ? {} : { tints: yield* column(tints) }),
+    low: checked.low,
+    high: checked.high,
+    scale: checked.scale,
+    turned: checked.turned,
+  }
+  return copies
+})
 
 // A cloud's buffer is a resource inside its shape. The world keeps its key.
 const isPointCloud = Schema.is(Schema.instanceOf(PointCloud))

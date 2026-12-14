@@ -25,6 +25,19 @@ export type Lamp = NonNullable<Space.ModelNode["light"]> & {
 export interface Count {
   readonly copies: number
   readonly variants?: ReadonlyArray<{ readonly name: string; readonly copies: number }>
+  /**
+   * Where each column comes from when the GPU places a batch's copies from columns: `Gust.position`
+   * for a compute run's output, `array` for numbers the film gave; and the box their positions
+   * stay within, in the batch's axes. Absent for copies placed by rows.
+   */
+  readonly placed?: {
+    readonly position: string
+    readonly rotation?: string
+    readonly scale?: string
+    readonly tint?: string
+    readonly low: Space.Vec3
+    readonly high: Space.Vec3
+  }
 }
 export type ShapeSummary = { readonly wall?: Space.Wall; readonly at: string; readonly copies: number } & (
   | { readonly kind: "ribbon"; readonly points: number }

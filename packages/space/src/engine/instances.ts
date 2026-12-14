@@ -2,12 +2,14 @@ import * as Predicate from "effect/Predicate"
 import type { Group, Placement, Thing, World } from "../world.ts"
 
 // A repeated template can produce a different number of rows per copy. Keep
-// those worlds on the template renderer, including copies nested inside groups.
+// those worlds on the template renderer, including copies nested inside groups, and copies
+// placed on the GPU, whose rows the GPU writes.
 // So are groups that reflect what's round them, or are lit by it: each draw finds where they see
 // it from.
 interface Branch extends Placement {
   readonly things: Parts
   readonly placements?: never
+  readonly copies?: never
   readonly reflections?: "sky"
   readonly ambient?: "sky"
 }
@@ -20,7 +22,7 @@ const single = (parts: ReadonlyArray<Thing | Group>): parts is Parts =>
       ("mesh" in part
         ? !part.materials ||
           !Object.values(part.materials).some((paint) => paint.reflections !== undefined || paint.ambient !== undefined)
-        : "things" in part && part.placements === undefined && single(part.things)),
+        : "things" in part && part.placements === undefined && part.copies === undefined && single(part.things)),
   )
 
 interface Move {

@@ -1,6 +1,7 @@
 import type { ComputedColumn, ComputeRun, ComputeSummary, Definition } from "@corte/core/internal/space-engine"
 import type { Shape } from "@corte/core/Space"
-import type { WorldSettings } from "../internal/generated/space-native.ts"
+import { INSTANCE_FLOATS, INSTANCE_HEADER, type WorldSettings } from "../internal/generated/space-native.ts"
+import type { Copies } from "../world.ts"
 import * as M from "./math.ts"
 import { type Buffers, isFloats } from "./points.ts"
 
@@ -25,11 +26,13 @@ export interface Work {
   readonly attributes: Map<Key, number>
   readonly computes: Array<WorldSettings["computes"][number]>
   readonly packs: Array<WorldSettings["packs"][number]>
+  /** Copies of things placed on the GPU from columns, after the computes. */
+  readonly copies: Array<WorldSettings["copies"][number]>
   /** Each run's output columns, by the run's value. */
   readonly runs: Map<string, ReadonlyMap<string, number>>
 }
 
-export const work = (): Work => ({ attributes: new Map(), computes: [], packs: [], runs: new Map() })
+export const work = (): Work => ({ attributes: new Map(), computes: [], packs: [], copies: [], runs: new Map() })
 
 /** A run of no elements writes nothing; whatever reads it reads one zero, and draws nothing. */
 const none = Float32Array.of(0)
@@ -164,6 +167,50 @@ export const packedColumn = (frame: Work, label: string, count: number, columns:
   frame.packs.push({ label, count, positions, colors, diameters, opacities, into })
   frame.runs.set(key, new Map([["points", into]]))
   return into
+}
+
+/** Floats a copy's row takes on the GPU: an instance without its header. */
+export const copyRowFloats = INSTANCE_FLOATS - INSTANCE_HEADER
+
+/**
+ * The copies from `run.first` on, `run.count` of them, placed on the GPU from columns, `rows`
+ * instance rows each, within the batch's matrix `outer`: the index of the frame's copies the rows
+ * name. The GPU writes their rows into a column of its own, `rows` times as many as copies.
+ */
+export const placedCopies = (
+  frame: Work,
+  label: string,
+  copies: Copies,
+  run: { readonly first: number; readonly count: number },
+  rows: number,
+  outer: ReadonlyArray<number>,
+  sources: Sources,
+) => {
+  const columnOf = (column: string | ComputedColumn, size: number) => {
+    if (typeof column === "string") return heldColumn(frame, column, copies.count * size, sources)
+    if (column.run.count !== copies.count) {
+      throw sources.problem(
+        `${label}: ${column.run.name}.${column.output} has ${column.run.count} elements for ${copies.count} copies`,
+      )
+    }
+    return computedColumn(frame, column, sources)
+  }
+  const optional = (column: string | ComputedColumn | undefined, size: number) =>
+    column === undefined ? -1 : columnOf(column, size)
+  frame.copies.push({
+    label,
+    first: run.first,
+    count: run.count,
+    rows,
+    outer: [...outer],
+    positions: columnOf(copies.positions, 3),
+    rotations: optional(copies.rotations, 3),
+    scales: optional(copies.scales, copies.scaleSize),
+    scaleSize: copies.scaleSize,
+    tints: optional(copies.tints, 3),
+    into: columnFor(frame, room(run.count * rows * copyRowFloats)),
+  })
+  return frame.copies.length - 1
 }
 
 /** The frame's columns as the renderer takes them: numbers to upload, or nothing for room the GPU writes. */

@@ -96,6 +96,9 @@ laid_out! {
         shader: f32,
         /// The exposure's column of points it draws, a run from `skin` on, or -1.
         points: f32,
+        /// The exposure's copies placed on the GPU it's drawn once for each of (`World::copies`),
+        /// or -1. Its matrix then places it within a copy, and the pack writes a row a copy.
+        copies: f32,
         /// The rows of the matrix that places it.
         model_x: [f32; 4],
         model_y: [f32; 4],
