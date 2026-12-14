@@ -220,7 +220,6 @@ pub(crate) struct Entry {
     count: u32,
     rate: u32,
     rows: u32,
-    last: u32,
     /// Bytes of one state.
     bytes: u64,
     table: wgpu::Buffer,
@@ -287,7 +286,6 @@ impl Entry {
             count: call.count,
             rate: call.rate,
             rows: (table.len() / row) as u32,
-            last: call.steps,
             bytes,
             table: gpu.device.create_buffer_init(&wgpu::util::BufferInitDescriptor { label: Some("simulation parameters"), contents: bytemuck::cast_slice(table), usage: wgpu::BufferUsages::STORAGE }),
             attributes,
@@ -317,7 +315,6 @@ impl Entry {
         words[..4].copy_from_slice(&[self.count, grid, self.rows, base]);
         words[4] = (self.rate as f32).to_bits();
         words[5] = toward.to_bits();
-        words[7] = self.last;
         let mut bounded = 0u32;
         for (j, ((_, size), box_)) in self.pipelines.state.iter().zip(bounds).enumerate() {
             if box_.is_empty() {
@@ -382,7 +379,7 @@ impl Entry {
 
     /// Steps the run until a working state holds step `n`, saving states on the way.
     fn reach(&mut self, gpu: &Gpu, n: u32) -> Result<()> {
-        let (mut at, from) = self.nearest(n);
+        let (at, from) = self.nearest(n);
         // A copy or `init` goes into the working state holding the earlier step, keeping the other.
         let spare = match self.held {
             [Some(a), Some(b)] => usize::from(a > b),
@@ -505,8 +502,9 @@ impl Entry {
 
     /// The state at the call's moment in each column it names, and a count of what's wrong with it.
     fn read(&mut self, gpu: &Gpu, call: &SimulationCall, columns: &Columns, checks: &mut super::compute::Checks) -> Result<()> {
-        let n = call.step.min(self.last);
-        let blend = call.toward > 0.0 && n < self.last;
+        // The cache shares a trajectory, but each caller supplies its own endpoint.
+        let n = call.step.min(call.steps);
+        let blend = call.toward > 0.0 && n < call.steps;
         if blend {
             // State n and the step after it, each in a working state: from n, one step, so that
             // nothing copied in on the way can take n's place.

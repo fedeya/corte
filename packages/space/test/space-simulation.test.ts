@@ -172,6 +172,58 @@ const Carry = Space.simulation("Carry", {
   update: "output.position = state.position + vec3f(params.speed * input.seconds, 0.0, 0.0);",
 })
 
+it.effect.skipIf(!spaceReady)("shares steps across lengths without sharing the end or interpolating at it", () =>
+  Effect.gen(function* () {
+    const Hold = Space.simulation("Hold", {
+      params: Schema.Struct({ speed: Schema.Finite }),
+      state: { position: { size: 3, bounds: { low: [-2, -1, -1], high: [2, 1, 1] } } },
+      init: "output.position = vec3f(-1.0, 0.0, 0.0);",
+      update: "output.position = state.position + vec3f(params.speed * input.seconds, 0.0, 0.0);",
+      between: "output = before;",
+    })
+    const prepared = yield* Film.prepare(
+      Film.make({
+        video: { width: size, height: size, fps },
+        defaultFont: Inter,
+        timeline: () =>
+          Effect.gen(function* () {
+            const short = yield* Hold.simulate({ speed: 1 }, { count: 1, rate: 2, length: "1 second" })
+            const long = yield* Hold.simulate({ speed: 1 }, { count: 1, rate: 2, length: "2 seconds" })
+            const Dot = Space.view({
+              name: "Dot",
+              reads: { time: Video.Time },
+              view: (h) => {
+                const now = h.reads.time
+                const run = now.age < 1.5 ? short : long
+                return h.world
+                  .camera({ position: [0, 0, 10], projection: { kind: "orthographic", height: 4 } })
+                  .environment({ background: "black" })
+                  .children(
+                    h.points
+                      .geometry({ positions: Space.sample(run, now).position, diameter: 0.5 })
+                      .material({ unlit: true }),
+                  )
+              },
+            })
+            yield* Film.shot(Video.view({ name: "Shot", view: (h) => h.space(Dot(h, {})) }), { length: "3 seconds" })
+          }),
+      }),
+    )
+    const { look } = yield* skiaOver(prepared.assets)
+    const center = (index: number) =>
+      prepared.sceneAt(Film.FrameIndex.make(index)).pipe(
+        Effect.flatMap(look),
+        Effect.map((frame) => {
+          const ink = frame.inkColumns()
+          return ((ink[0] ?? 0) + (ink.at(-1) ?? 0)) / 2
+        }),
+      )
+    // The short run warms the cache. A held step advances exactly at each endpoint.
+    const centers = yield* Effect.forEach([23, 24, 25, 36, 47, 48, 49, 24], center)
+    expect(centers.map(Math.round)).toEqual([24, 32, 32, 40, 40, 48, 48, 32])
+  }).pipe(Effect.scoped, Effect.provide(services)),
+)
+
 it.effect.skipIf(!spaceReady)("follows parameters that change at each step and blends between steps", () =>
   Effect.gen(function* () {
     const prepared = yield* Film.prepare(

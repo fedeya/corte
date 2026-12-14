@@ -207,7 +207,9 @@ const run = <E, R>(
  */
 export const position = (simulation: Pick<Simulation, "start" | "rate" | "steps">, now: Now) => {
   const along = Math.min(Math.max(since(now, simulation.start) * simulation.rate, 0), simulation.steps)
-  const step = Math.min(Math.floor(along), Math.max(simulation.steps - 1, 0))
+  // At the endpoint read the last state directly. A custom interpolator may hold
+  // the earlier state all the way up to the next step.
+  const step = Math.floor(along)
   return { step, toward: along - step }
 }
 

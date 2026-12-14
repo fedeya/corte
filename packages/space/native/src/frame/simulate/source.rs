@@ -62,7 +62,6 @@ pub(crate) fn source(shape: &Shape<'_>) -> Result<String> {
   rate: f32,
   toward: f32,
   bounded: u32,
-  last: u32,
   low: array<vec4f, 8>,
   high: array<vec4f, 8>,
 }
