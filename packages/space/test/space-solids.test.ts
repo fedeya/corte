@@ -344,7 +344,98 @@ const housing = (thickness: number, slot: number) =>
     h.box.geometry({ width: slot, height: 0.04, depth: 0.3 }).position([0, 0.2, 0.3]).material({ color: "#00ff00" }),
   )
 
+const captureSolids = (part: Space.Content, shutter = false) => {
+  const Moving = Space.view({
+    name: "Moving",
+    reads: { time: Video.Time },
+    view: (g) => g.world.camera(camera).children(g.group.rotation([0, g.reads.time.age, 0]).children(part)),
+  })
+  return VideoUI.prerender(
+    Video.view({
+      name: "Solids",
+      view: (v) =>
+        Video.at(v, { now: Video.makeNow({ age: 1, fps: 24, length: "2 seconds" }) }, () => {
+          return shutter
+            ? v.space(Moving(v, {})).shutter({ samples: 2, open: 1 })
+            : v.space(h.world.camera(camera).children(part))
+        }),
+    }),
+    {},
+    viewport,
+  )
+}
+
+const inspectPieces = ({ scene }: Effect.Success<ReturnType<typeof captureSolids>>) =>
+  Inspect.layout(scene, Metrics.empty(), new Map())
+    .flatMap((entry) => entry.shapes ?? [])
+    .filter((shape) => shape.kind === "piece")
+
 describe("solid booleans in a world", () => {
+  it.effect("keeps an empty list in its operand slot even as a subtraction base", () =>
+    Effect.gen(function* () {
+      const empty = [h.box].filter(() => false)
+      const pieces = inspectPieces(
+        yield* captureSolids(
+          h.group(
+            h.subtract(h.box, empty),
+            h.subtract(empty, h.box),
+            h.intersect(h.box, empty),
+            h.union(empty, h.box),
+            h.union(empty),
+          ),
+        ),
+      )
+      expect(pieces.map(({ operation, triangles }) => [operation, triangles])).toEqual([
+        ["subtract", 12],
+        ["subtract", 0],
+        ["intersect", 0],
+        ["union", 12],
+      ])
+    }).pipe(Effect.provide(services)),
+  )
+
+  it.effect("keeps each occurrence's origin across identical meshes, empty pieces and later worlds", () =>
+    Effect.gen(function* () {
+      for (const shutter of [false, true]) {
+        const first = yield* captureSolids(
+          h.group(h.union(h.box), h.subtract(h.box), h.intersect(h.box, h.sphere.position([5, 0, 0]))),
+          shutter,
+        )
+        yield* captureSolids(h.intersect(h.box))
+        expect(
+          inspectPieces(first).map(({ operation, label, operand, triangles }) => [
+            operation,
+            label,
+            operand,
+            triangles,
+          ]),
+        ).toEqual([
+          ["union", "h.box", 0, 12],
+          ["subtract", "h.box", 0, 12],
+          ["intersect", "h.box", 0, 0],
+          ["intersect", "h.sphere", 1, 0],
+        ])
+      }
+    }).pipe(Effect.provide(services)),
+  )
+
+  it.effect("bakes glass thickness into a boolean like combining the operand first", () =>
+    Effect.gen(function* () {
+      const glass = { transmission: 1, thickness: 0.25, ior: 1.5 }
+      const box = Space.box({ width: 1, height: 1, depth: 1 })
+      const pane = { ...box, surfaces: [{ triangles: box.triangles.length / 3, material: glass }] }
+      const scale: Vec3 = [1, 2, 3]
+      for (const mesh of [pane, Space.combine([{ mesh: pane, rotation: [0, 45, 0], scale: 2 }])]) {
+        const { scene } = yield* captureSolids(h.union(h.mesh(mesh).scale(scale)))
+        const expected = yield* captureSolids(h.union(h.mesh(Space.combine([{ mesh, scale }]))))
+        const actualScreen = scene.root.children[0]
+        const reference = expected.scene.root.children[0]
+        if (actualScreen?._tag !== "Pixels" || reference?._tag !== "Pixels") return yield* Effect.die("Expected worlds")
+        expect(actualScreen.params).toEqual(reference.params)
+      }
+    }).pipe(Effect.provide(services)),
+  )
+
   it.effect("draws a piece for each operand, painted as it says over what the boolean says", () =>
     Effect.gen(function* () {
       const part = housing(0.018, 0.24)

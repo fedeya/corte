@@ -8,7 +8,7 @@ import type * as FileSystem from "effect/FileSystem"
 import type * as Path from "effect/Path"
 import * as Result from "effect/Result"
 import * as M from "./engine/math.ts"
-import { materialOver, runsOf } from "./engine/surfaces.ts"
+import { bakedThickness, materialOver, runsOf } from "./engine/surfaces.ts"
 
 /**
  * A part of a combined mesh: a mesh placed, turned, sized and colored as a thing is.
@@ -97,7 +97,7 @@ export const combine = (parts: ReadonlyArray<Part>): Mesh => {
       const prior = part.material?.thickness === undefined ? thicknessTransform : undefined
       surfaces.push({
         ...surface,
-        ...((material?.thickness ?? 0) > 0 ? { thicknessTransform: prior ? M.compose(matrix, prior) : matrix } : {}),
+        ...bakedThickness(matrix, material, prior),
         ...maps,
         ...(baseColor === undefined ? {} : { baseColor }),
         ...(part.name === undefined ? {} : { name: part.name }),

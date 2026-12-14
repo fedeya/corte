@@ -4,6 +4,8 @@ import type * as Renderer from "effect/ui/Renderer"
 import { type ComputeRun, isResource, type Resource } from "@corte/core/internal/space-engine"
 import type { PointBuffer } from "../engine/points.ts"
 import { column, drawingName } from "../engine/resources.ts"
+import type { Piece } from "../internal/solids.ts"
+import type { Thing } from "../world.ts"
 import type { Run } from "../computed.ts"
 import { sameProgram } from "../shader.ts"
 import {
@@ -81,6 +83,8 @@ interface SurfaceDrawing {
 // One collection per h.space, shared across its shutter samples. Each drawing stays
 // with the node that supplied it so a bad input can name its author after decoding.
 export class WorldResources {
+  /** A boolean operand belongs to one occurrence, even when several share the same mesh. */
+  readonly pieces = new WeakMap<Thing, Piece>()
   readonly clouds = new Map<string, PointBuffer>()
   /** Each compute run as the world names it, once however many columns read it. */
   readonly runs = new WeakMap<Run, ComputeRun>()

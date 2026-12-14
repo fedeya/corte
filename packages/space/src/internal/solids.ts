@@ -32,19 +32,6 @@ export interface Piece {
   readonly label: string
   readonly triangles: number
 }
-// A piece goes into the world as a mesh by the name its contents give it. What inspects the world
-// reads that name back here: the boolean and operand it came from, for the pieces drawn lately.
-const named = new Map<string, Piece>()
-export const remember = (mesh: string, piece: Piece) => {
-  named.delete(mesh)
-  named.set(mesh, piece)
-  for (const old of named.keys()) {
-    if (named.size <= 4096) break
-    named.delete(old)
-  }
-}
-export const pieceOf = (mesh: string): Piece | undefined => named.get(mesh)
-
 /** Manifold's WebAssembly didn't load: a broken install, never a film's mistake. */
 class KernelUnavailable extends Schema.TaggedError<KernelUnavailable>()("KernelUnavailable", {
   cause: Schema.Defect(),

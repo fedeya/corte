@@ -31,7 +31,7 @@ import {
 import { cameraFor, lampsFor } from "./scene-objects.ts"
 import { localPlacement, pose, type Posed } from "./pose.ts"
 import * as Pass from "./pass.ts"
-import { pieceOf } from "../internal/solids.ts"
+import type { Piece } from "../internal/solids.ts"
 
 const isInvalidPart = Schema.is(Space.InvalidPartError)
 
@@ -160,7 +160,7 @@ const projected = (view: M.View, position: Space.Vec3, travel: Space.Vec3) => {
 }
 
 export const inspectWorld =
-  (world: World<string, string>): InspectWorld =>
+  (world: World<string, string>, pieces: WeakMap<Thing, Piece>): InspectWorld =>
   (inputs, models) => {
     const batches: Array<Count & { at: string }> = []
     const reflections: Array<NonNullable<SpatialContents["reflections"]>[number]> = []
@@ -282,7 +282,7 @@ export const inspectWorld =
               throw new Space.InvalidPartError({ at, field: "mesh", named: shape.kind, issue: String(error) })
             }
           }
-          const piece = typeof shape === "string" && parent > 0 ? pieceOf(shape) : undefined
+          const piece = typeof shape === "string" && parent > 0 ? pieces.get(thing) : undefined
           if (piece !== undefined) shapes.push({ at, copies: parent, kind: "piece", ...piece })
           let nodes: ReadonlyArray<Posed> | undefined
           if (mesh && (thing.nodes || thing.animation || mesh.scene?.nodes.some((n) => n.morphs))) {

@@ -22,9 +22,10 @@ import {
 import { build } from "@corte/geometry/internal/build"
 import * as V from "@corte/runtime/Vector"
 import * as M from "../engine/math.ts"
+import { bakedThickness } from "../engine/surfaces.ts"
 import { model } from "../engine/resources.ts"
 import { texturesTag } from "../drawings.ts"
-import { kernel, evaluate, type Operation, type Problem, remember, type Tree } from "../internal/solids.ts"
+import { kernel, evaluate, type Operation, type Problem, type Tree } from "../internal/solids.ts"
 import { movesIssue } from "../solids.ts"
 import { besideTag, solidTag } from "../vocabulary.ts"
 import * as Space from "../world.ts"
@@ -107,8 +108,12 @@ const place = (mesh: Mesh, matrix: M.Affine): Mesh => {
       triangles[index + 2] = second
     }
   }
-  const { tangents: _, scene: __, ...kept } = mesh
-  return { ...kept, positions, normals, triangles }
+  const { tangents: _, scene: __, surfaces, ...kept } = mesh
+  const placed = surfaces?.map(({ thicknessTransform, ...surface }) => ({
+    ...surface,
+    ...bakedThickness(matrix, surface.material, thicknessTransform),
+  }))
+  return { ...kept, positions, normals, triangles, ...(placed === undefined ? {} : { surfaces: placed }) }
 }
 
 // The last booleans made, by their operands, so a frame drawn again, or another frame of a still
@@ -206,7 +211,10 @@ const gather = Effect.fnUntraced(function* (
         inner,
         within,
       )
-      if (nested.length === 0) return yield* operandError(node, here, `h.${inner} needs at least one operand`)
+      // A list is a union, including the empty solid. Keep it in place even as a subtraction base.
+      if (nested.length === 0 && inner !== "union") {
+        return yield* operandError(node, here, `h.${inner} needs at least one operand`)
+      }
       const unknown = unnamed(node.props, leaves.slice(from))
       if (unknown !== undefined) return yield* operandError(node, here, `h.${inner}: ${unknown}`)
       operands.push({ operation: inner, operands: nested })
@@ -333,18 +341,17 @@ export const solidPart = Effect.fnUntraced(function* (node: ElementNode, at: str
       model(piece),
       leaf.at,
     )
-    if (typeof value.mesh === "string") {
-      remember(value.mesh, {
-        operation,
-        operand: index,
-        of: leaves.length,
-        label: leaf.label,
-        triangles: piece.triangles.length / 3,
-      })
-    }
-    things.push(
-      yield* decodeThing(value).pipe(Effect.mapError((error) => treeError(`${name}: ${error.message}`, leaf.at))),
+    const thing = yield* decodeThing(value).pipe(
+      Effect.mapError((error) => treeError(`${name}: ${error.message}`, leaf.at)),
     )
+    refs.pieces.set(thing, {
+      operation,
+      operand: index,
+      of: leaves.length,
+      label: leaf.label,
+      triangles: piece.triangles.length / 3,
+    })
+    things.push(thing)
   }
   const placement = yield* decodePlacement(node.props).pipe(
     Effect.mapError((error) => treeError(`${name}: ${error.message}`, at)),
