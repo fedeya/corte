@@ -74,7 +74,7 @@ const Field = Space.view({
   view: (h) => {
     const t = h.reads.time.age
     const flock = Flock.with({ time: t, seed: 11 }, { count: 1_000_000 })
-    const { bend } = Wind.with({ time: t }, { count: blades.length, home })
+    const { bend } = Wind.with({ time: t }, { home })
     const orbit = 0.08 * t - 0.4
     return h.world
       .camera({

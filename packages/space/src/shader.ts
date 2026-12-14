@@ -27,11 +27,12 @@ export type Fixed<I> = string extends keyof I
 export type Empty = Record<never, never>
 type Given<K extends string, A> = keyof A extends never ? Empty : { readonly [P in K]: A }
 type Attributes = Readonly<Record<string, typeof Attribute.Type>>
+// A compute run's elements are copies, never a mesh's vertices: only an instance attribute takes one.
 type Columns<A> = {
   readonly [K in keyof A]:
     | Float32Array
     | ReadonlyArray<number>
-    | Computed<A[K] extends { readonly size: infer N extends Size } ? N : Size>
+    | (A[K] extends { readonly step: "instance"; readonly size: infer N extends Size } ? Computed<N> : never)
 }
 type Sample<A> = { readonly [K in keyof A]: ReadonlyArray<number> }
 type Layout<A extends Attributes> = Fixed<A> & {
@@ -92,7 +93,8 @@ export const isCall = Schema.is(Schema.instanceOf(Call))
  *
  * Declare up to four `attributes` with `step` ("instance" or "vertex") and `size` (1–4 floats).
  * Supply packed numeric arrays or Float32Arrays alongside textures in the second argument
- * to `.with`. Each call snapshots its values. Read `attributes.NAME` in any stage or in
+ * to `.with`, or for an instance attribute the output of a `Space.compute` run of the same size,
+ * which stays on the GPU. Each call snapshots its values. Read `attributes.NAME` in any stage or in
  * `maxDisplacement(params, attributes)`. Vertex rows follow the original mesh positions and
  * interpolate across the triangle. Instance rows follow the nearest placements, including
  * invisible copies and other variants. Outside a batch, give a single row.
@@ -261,6 +263,9 @@ const make = <S extends Params, I extends Roles, T extends Target, A extends Att
       if (inputs.includes(key)) return "Give the attribute and texture distinct names: " + key
       const column = bindings?.[key]
       if (isComputed(column)) {
+        if (attribute.step === "vertex") {
+          return `Attribute ${key} is read a vertex at a time, and ${column.label} is computed a copy at a time: give it as an instance attribute, or move the vertices in the vertex block`
+        }
         if (column.size !== attribute.size) {
           return `Attribute ${key} takes ${attribute.size} floats per ${attribute.step}, and ${column.label} gives ${column.size}`
         }

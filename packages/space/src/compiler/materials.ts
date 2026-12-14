@@ -5,7 +5,7 @@ import * as Record from "effect/Record"
 import * as Pass from "../pass.ts"
 import { lens } from "../vocabulary.ts"
 import { PackedCloud, PointCloud, Resource } from "../engine/resources.ts"
-import { type Computed, isComputed, type Run } from "../computed.ts"
+import { type Computed, isComputed, type Run, RunOf } from "../computed.ts"
 import type { ComputedColumn, ComputeRun } from "@corte/core/internal/space-engine"
 import { treeError, type ElementNode, fieldsOf, type SceneTreeError } from "@corte/core/internal/view"
 import { isCall, mapRole } from "../shader.ts"
@@ -105,7 +105,7 @@ const captureRun = (refs: WorldResources, run: Run, here: string): Effect.Effect
     return captured
   })
 const captureComputed = (refs: WorldResources, column: Computed, here: string) =>
-  Effect.map(captureRun(refs, column.run, here), (run): ComputedColumn => ({ run, output: column.output }))
+  Effect.map(captureRun(refs, column[RunOf], here), (run): ComputedColumn => ({ run, output: column.output }))
 
 // A cloud's buffer is a resource inside its shape. The world keeps its key.
 const isPointCloud = Schema.is(Schema.instanceOf(PointCloud))

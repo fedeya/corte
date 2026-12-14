@@ -22,9 +22,14 @@ type Declared<P, Z extends Sizes> = {
 }
 // An open record can't say which outputs a run writes.
 type Known<Z> = string extends keyof Z ? never : unknown
-type Inputs<A extends Layout> = { readonly count: number } & {
-  readonly [K in keyof A]: Float32Array | ReadonlyArray<number> | Computed<A[K]["size"]>
-}
+// A run's count follows from its attributes when it has any: give it only to say so twice.
+type Inputs<A extends Layout> = keyof A extends never
+  ? { readonly count: number }
+  : { readonly count?: number } & {
+      readonly [K in keyof A]: Float32Array | ReadonlyArray<number> | Computed<A[K]["size"]>
+    }
+// What `.with` was given, read by name: the count and each attribute's column.
+type Given = Readonly<Record<string, number | Float32Array | ReadonlyArray<number> | Computed | undefined>>
 type Written<Z extends Sizes> = { readonly [K in keyof Z]: Computed<Z[K]> }
 
 const identifier = /^[A-Za-z][A-Za-z0-9_]*$/
@@ -39,6 +44,19 @@ const writes = <P, Z extends Sizes>(
   return keys.length === Object.keys(value).length && keys.every((key) => value[key]?.size === specs[key]?.size)
 }
 const packed = Schema.is(Schema.Union([Schema.instanceOf(Float32Array), Schema.Array(Schema.Finite)]))
+
+/** The count a run is given, or the one its first attribute holds. */
+const countOf = (
+  attributes: ReadonlyArray<{ readonly name: string; readonly size: number }>,
+  inputs: Given,
+): number => {
+  if (typeof inputs["count"] === "number") return inputs["count"]
+  const [first] = attributes
+  if (first === undefined) return Number.NaN
+  const given = inputs[first.name]
+  if (isComputed(given)) return given.count
+  return packed(given) ? given.length / first.size : Number.NaN
+}
 
 const boundsIssue = (output: string, size: number, bounds: Bounds) => {
   const { low, high } = bounds
@@ -60,10 +78,11 @@ const boundsIssue = (output: string, size: number, bounds: Bounds) => {
  * program's `params` and its own row of each attribute, and writes `output.NAME` for each
  * declared output, starting at zero. Nothing carries from one sample to the next: give time
  * and a seed as parameters, and the same values make the same elements on any frame, in any
- * order. `random(index, seed)` gives a number from 0 up to 1 for two `u32`s.
+ * order. `random(index, seed)` gives a number from 0 up to 1 for two `u32`s: give a whole seed.
  *
  * `.with(params, { count, ...attributes })` returns one `Space.Computed` per output. Give them
- * to `h.points.geometry`, to a `Space.shader` attribute, or to another program's attributes.
+ * to `h.points.geometry`, to a `Space.shader` instance attribute, or to another program's
+ * attributes. With attributes, `count` follows from them and can be left out.
  * Nothing is read back. Attributes take arrays, which are uploaded only when their numbers
  * change, or another run's outputs with the same count. Declare `bounds` for an output that
  * places things, such as a cloud's positions: Space culls, sorts and fits shadows by them. The
@@ -150,7 +169,8 @@ export const compute = <S extends Params, const Z extends Sizes, const A extends
       inputs: B & Readonly<Record<Exclude<keyof B, keyof A | "count">, never>>,
     ): Written<Z> {
       const made = options.params.make(values, { disableChecks: true })
-      const { count } = inputs
+      const bound: Given = inputs
+      const count = countOf(attributes, bound)
       const read: Record<string, Float32Array | Computed> = {}
       const bounds: Record<string, Bounds> = {}
       const check = () => {
@@ -158,10 +178,12 @@ export const compute = <S extends Params, const Z extends Sizes, const A extends
         const wrong = paramsIssue(params, made, encode)
         if (wrong !== undefined) return wrong
         if (!Number.isInteger(count) || count < 0 || count > maxPoints) {
-          return `count is ${count}: give a whole number of elements from 0 to ${maxPoints}`
+          return bound["count"] === undefined && attributes.length > 0
+            ? `attributes.${attributes[0]?.name} doesn't say how many elements there are: give it ${attributes[0]?.size} numbers an element, or give count`
+            : `count is ${count}: give a whole number of elements from 0 to ${maxPoints}`
         }
         for (const { name: key, size } of attributes) {
-          const given: unknown = inputs[key]
+          const given = bound[key]
           if (isComputed(given)) {
             if (given.issue !== undefined) return given.issue
             if (given.size !== size) {

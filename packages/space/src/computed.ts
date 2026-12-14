@@ -25,6 +25,9 @@ export interface Run {
   readonly issue: string | undefined
 }
 
+/** Where a computed column keeps the run that writes it: Space's own, not a film's. */
+export const RunOf = Symbol.for("corte/Space/Computed/run")
+
 /**
  * One output of a `Space.compute` run: `count` elements of `size` floats each, written on the GPU
  * at each shutter sample and never read back. Give it where a column of numbers goes: to a point
@@ -39,11 +42,11 @@ export class Computed<N extends Size = Size> {
   readonly size: N
   readonly count: number
   readonly output: string
-  readonly run: Run
+  readonly [RunOf]: Run
   readonly bounds: Bounds | undefined
 
   constructor(run: Run, output: string, size: N) {
-    this.run = run
+    this[RunOf] = run
     this.output = output
     this.size = size
     this.count = run.count
@@ -52,12 +55,13 @@ export class Computed<N extends Size = Size> {
 
   /** The program and output, as an error names them: `Swarm.position`. */
   get label() {
-    return this.run.program.name + "." + this.output
+    return this[RunOf].program.name + "." + this.output
   }
 
   /** What's wrong with the run that writes it, if anything. */
   get issue() {
-    return this.run.issue === undefined ? undefined : this.run.program.name + ": " + this.run.issue
+    const run = this[RunOf]
+    return run.issue === undefined ? undefined : run.program.name + ": " + run.issue
   }
 }
 

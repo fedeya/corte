@@ -152,7 +152,7 @@ it.effect.skipIf(!spaceReady)("moves instanced meshes by a computed attribute an
       },
     })
     const row = Row.with({}, { count: 3 })
-    const lifted = Lift.with({ height: 1 }, { count: 3, at: row.at })
+    const lifted = Lift.with({ height: 1 }, { at: row.at })
     const copies = h.instances
       .placements([{}, {}, {}])
       .children(h.box.material({ color: "white", unlit: true }).material(Offset.with({}, { offset: lifted.offset })))
@@ -185,7 +185,7 @@ it.effect.skipIf(!spaceReady)("reads arrays beside computed columns and uploads 
     const home = new Float32Array([-1, 0, 0, 1, 0, 0])
     const colors = new Float32Array([1, 0, 0, 0, 0, 1])
     const film = yield* prepare(() => {
-      const spread = Spread.with({ scale: 1 }, { count: 2, home })
+      const spread = Spread.with({ scale: 1 }, { home })
       return world.children(
         h.points.geometry({ positions: spread.position, colors, diameter: 0.6 }).material({ unlit: true }),
       )
@@ -297,7 +297,63 @@ it("refuses at the type level an output of the wrong size and an attribute named
   const short = { a: { size: 3, bounds: { low: [0], high: [1] } } } as const
   // @ts-expect-error count is how many elements a run has
   Space.compute("Bad", { params: Schema.Struct({}), attributes: reserved, outputs: { a: { size: 1 } }, wgsl: "" })
+  const Bend = Space.shader("Bend", {
+    params: Schema.Struct({}),
+    attributes: { bend: { step: "vertex", size: 3 } },
+    vertex: { maxDisplacement: () => 1, wgsl: "vertex.position += attributes.bend;" },
+  })
+  // @ts-expect-error a run computes copies, not a mesh's vertices
+  Bend.with({}, { bend: ring.position })
+  // @ts-expect-error a run without attributes says how many elements it has
+  Ring.with({ time: 0, seed: 1 }, {})
   // @ts-expect-error bounds give as many numbers as the output has components
   Space.compute("Short", { params: Schema.Struct({}), outputs: short, wgsl: "" })
   expect(ring.position.size).toBe(3)
 })
+
+it.effect.skipIf(!spaceReady)("gives a camera pass and a shadow map the columns the main view reads", () =>
+  Effect.gen(function* () {
+    // The same scene twice: a card slid by an instance attribute from an array, then from a run.
+    const Shift = Space.compute("Shift", {
+      params: Schema.Struct({ by: Schema.Finite }),
+      // Bounds as tight as the array's numbers, so both fit the sun's shadow map alike.
+      outputs: { shift: { size: 1, bounds: ({ by }) => ({ low: [by], high: [by] }) } },
+      wgsl: "output.shift = params.by;",
+    })
+    const Slide = Space.shader("Slide", {
+      params: Schema.Struct({}),
+      attributes: { shift: { step: "instance", size: 1 } },
+      vertex: {
+        maxDisplacement: (_, { shift }) => Math.max(...shift.map(Math.abs)),
+        wgsl: "vertex.position.x += attributes.shift;",
+      },
+    })
+    const side = Space.pass("Side", { camera: { ...camera, position: [5, 0, 1] } })
+    const Copy = Space.shader("CopySide", {
+      params: Schema.Struct({}),
+      inputs: { feed: "passColor" },
+      surface: "surface.emission = sample_feed(input.screenUV).rgb;",
+    })
+    const scene = (shift: Float32Array | Space.Computed<1>) =>
+      world.environment({ light: { direction: [0, 1, 1], ambient: 0.12, shadow: { softness: 0.01 } } }).children(
+        h.plane.geometry({ width: 4, height: 4 }).shadow(false),
+        h.plane.position([0, 0.5, 1.25]).material({ color: "red" }).material(Slide.with({}, { shift })),
+        h.plane
+          .geometry({ width: 1, height: 1 })
+          .position([-1.4, -1.4, 0.1])
+          .material({ unlit: true, color: "black" })
+          .material(Copy.with({}, { feed: side.color })),
+      )
+    const draw = (picture: Space.Picture, frame: number) =>
+      Effect.gen(function* () {
+        const film = yield* prepare(() => picture)
+        const { look } = yield* skiaOver(film.assets)
+        return yield* look(yield* film.sceneAt(Film.FrameIndex.make(frame)))
+      })
+    for (const by of [0, 0.75]) {
+      const fromArray = yield* draw(scene(new Float32Array([by])), 0)
+      const fromRun = yield* draw(scene(Shift.with({ by }, { count: 1 }).shift), 0)
+      expect(fromRun.pixels).toEqual(fromArray.pixels)
+    }
+  }).pipe(Effect.provide(services)),
+)

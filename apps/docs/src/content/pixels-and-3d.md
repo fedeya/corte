@@ -454,13 +454,15 @@ export const galaxy = (time: number) => {
 - The block reads `input.index`, from 0, and `input.count`, the program's `params` and its
   `attributes`, and writes each declared `output.NAME`, which starts at zero. Sizes 1 to 4 give
   `f32`, `vec2f`, `vec3f` or `vec4f`. `random(index, seed)` gives a number from 0 up to 1 for two
-  `u32`s, the same on every run.
+  `u32`s, the same on every run: give a whole seed.
 - Nothing carries from one sample to the next. Give the time and a seed as parameters: the same
   values make the same elements on any frame, alone or in any order, and every camera, shadow and
   reflection of a sample reads what its runs wrote.
 - `.with(params, { count, ...attributes })` returns one `Space.Computed` per output, typed by its
   size. Give it to `h.points.geometry` as `positions`, `colors`, `diameters` or `opacities`,
-  beside arrays if you like, to a `Space.shader` attribute, or to another program's attribute.
+  beside arrays if you like, to a `Space.shader` instance attribute (a run's elements are copies,
+  not a mesh's vertices), or to another program's attribute. A run with attributes takes its
+  count from them; give `count` only to a run without any.
   The same program with the same values, count and attributes runs once a sample, however many
   things read it.
 - An attribute takes an array, which the GPU receives once and then only where its numbers

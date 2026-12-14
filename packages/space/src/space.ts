@@ -13,7 +13,7 @@ export { combine, type Part, read } from "./meshes.ts"
 export { along, between, placement, project, type Span } from "./projection.ts"
 export { post, shader } from "./shader.ts"
 export { compute } from "./compute.ts"
-export { Computed } from "./computed.ts"
+export type { Computed } from "./computed.ts"
 export {
   Ambient,
   type Environment,

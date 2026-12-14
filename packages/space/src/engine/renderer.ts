@@ -323,11 +323,6 @@ const bindShader = (
         throw problem("Unexpected attribute " + column.name)
       }
       if ("computed" in column) {
-        if (column.step === "vertex" && run.gather) {
-          throw problem(
-            `${column.computed.run.name}.${column.computed.output} can't give vertex attributes to a skinned mesh that also morphs: its vertices are laid out again on the CPU. Give it as an array, or use instance attributes`,
-          )
-        }
         attributes.push(Computes.computedColumn(frame, column.computed, sources))
         continue
       }
@@ -771,7 +766,7 @@ const prepare = (
           const column =
             packed === undefined
               ? Computes.columnFor(frame, stored?.data ?? [])
-              : Computes.packedColumn(frame, here, points.count, packed, {
+              : Computes.packedColumn(frame, `h.points at ${here}`, points.count, packed, {
                   programs: pictures.programs,
                   buffers: frame.buffers,
                   problem: (message) => invalid(here, "mesh", "points", message),
