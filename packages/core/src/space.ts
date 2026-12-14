@@ -1,6 +1,6 @@
 import { Color } from "./scene/color.ts"
 import * as Grid from "@corte/shapes/Grid"
-import { PlaneShape, SolidShape, NonNegative, Positive, Vector } from "@corte/shapes/Solids"
+import { Wall as WallSchema, PlaneShape, SolidShape, NonNegative, Positive, Vector } from "@corte/shapes/Solids"
 import * as Schema from "effect/Schema"
 import type { PrimitiveGeometry, MorphGeometry } from "@corte/assets/internal/mesh-geometry"
 import type { Clip, Skin } from "@corte/assets/internal/meshes"
@@ -352,6 +352,17 @@ const PointsShape = Schema.Struct({
   colored: Schema.Boolean,
   faded: Schema.Boolean,
 })
+
+/**
+ * Give a surface a wall of positive `thickness`, measured perpendicular to it in local units.
+ * `side` places it behind the surface (the default), in front, or half on each side with
+ * `"center"`. Give the back or rim a name in `names` to paint it with `.materials(...)`.
+ * Used by procedural shapes and `Space.thicken`.
+ *
+ * @category models
+ */
+export const Wall = WallSchema
+export type Wall = typeof Wall.Type
 
 /**
  * The geometry a spatial element describes in a captured world. A text element names a

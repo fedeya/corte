@@ -273,7 +273,14 @@ export const inspectWorld =
             }
           }
           const shape = thing.mesh
-          const mesh = typeof shape === "string" && parent > 0 ? models?.(shape) : undefined
+          let mesh = typeof shape === "string" && parent > 0 ? models?.(shape) : undefined
+          if (typeof shape !== "string" && shape.kind !== "text" && "wall" in shape && parent > 0) {
+            try {
+              mesh = build(shape)
+            } catch (error) {
+              throw new Space.InvalidPartError({ at, field: "mesh", named: shape.kind, issue: String(error) })
+            }
+          }
           let nodes: ReadonlyArray<Posed> | undefined
           if (mesh && (thing.nodes || thing.animation || mesh.scene?.nodes.some((n) => n.morphs))) {
             const posed = pose(mesh, thing, at)
@@ -338,6 +345,7 @@ export const inspectWorld =
                 let vertices = mesh ? mesh.positions.length / 3 : undefined
                 // Text tessellation needs the loaded font and runs in the renderer.
                 if (
+                  !mesh &&
                   typeof shape !== "string" &&
                   shape.kind !== "text" &&
                   shape.kind !== "points" &&
@@ -369,7 +377,7 @@ export const inspectWorld =
             }
           }
           if (typeof shape !== "string" && parent > 0) {
-            const common = { at, copies: parent }
+            const common = { at, copies: parent, ...("wall" in shape ? { wall: shape.wall } : {}) }
             switch (shape.kind) {
               case "ribbon":
                 shapes.push({ ...common, kind: shape.kind, points: shape.points.length })

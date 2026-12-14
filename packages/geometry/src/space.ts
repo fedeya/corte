@@ -1,8 +1,11 @@
-import type { Mesh, Vec3 } from "@corte/core/Space"
+import type { Mesh, Vec3, Wall } from "@corte/core/Space"
 import { Plane, Resolution } from "@corte/shapes/Grid"
 import { centroid, enclosure, loftProblem, loftSections, loftTolerance, subdivisions } from "@corte/shapes/Solids"
 import earcut from "earcut"
 import * as Cause from "effect/Cause"
+import * as Result from "effect/Result"
+import * as Schema from "effect/Schema"
+import { thicken as thickenMesh } from "./internal/thicken.ts"
 
 const plus = (a: Vec3, b: Vec3): Vec3 => [a[0] + b[0], a[1] + b[1], a[2] + b[2]]
 const subtract = (a: Vec3, b: Vec3): Vec3 => [a[0] - b[0], a[1] - b[1], a[2] - b[2]]
@@ -1006,4 +1009,97 @@ export const loft = ({
   }
   // An open end shows the inside, so both sides of its walls are drawn.
   return { ...mesh.build(), ...(!closed && !capped ? { doubleSided: true } : {}) }
+}
+
+/**
+ * A surface can't take the wall asked of it. `at` gives the location in the mesh's coordinates,
+ * `message` says what to change and `reason` identifies the problem.
+ *
+ * - `"curve"` or `"opening"` means the surface or its open edge curves too tightly for the wall.
+ *   In both cases `fits` gives the greatest thickness that fits there.
+ * - `"gap"` means parts of the wall overlap. The original surface may also cross itself
+ *   (`"crossing"`) or fold back on itself (`"fold"`).
+ * - `"edge"` means more than two triangles share an edge or parts meet only at a point.
+ *   With `"facing"`, two triangles across an edge face opposite ways.
+ * - `"moves"` means the model moves through a skeleton, morph targets or animation clips.
+ * - `"mesh"` means the triangles or surfaces don't fit the mesh's vertices.
+ * - `"thickness"` means the thickness must be positive and finite, and the wall must remain
+ *   solid when its positions are stored in Float32.
+ *
+ * @category errors
+ */
+export class ThickenError extends Schema.TaggedError<ThickenError>()("ThickenError", {
+  reason: Schema.Literals([
+    "thickness",
+    "moves",
+    "mesh",
+    "edge",
+    "facing",
+    "fold",
+    "curve",
+    "opening",
+    "crossing",
+    "gap",
+  ]),
+  message: Schema.String,
+  at: Schema.optionalKey(Schema.Tuple([Schema.Finite, Schema.Finite, Schema.Finite])),
+  fits: Schema.optionalKey(Schema.Finite),
+}) {}
+
+/**
+ * A surface given a wall: a housing, a shell, a hull, a cup's body, a leaf, made as an open surface
+ * and made solid. Its own triangles stay its face, a copy behind them faces the other way, and a
+ * rim joins the two along every open edge, so the result is closed: what's cut through it or seen
+ * edge on shows its wall. `side` says where the wall goes from the surface: `"back"`, behind the
+ * way it faces, so a housing modeled as its outside keeps its outside dimensions; `"front"`, in
+ * front of it, so the surface is the wall's inside; or `"center"`, half each way. Every mesh Space
+ * makes faces out.
+ *
+ * The wall is `thickness` thick in the mesh's own units, so a thing's `scale` or a model's `size`
+ * scales it too. It's measured square to the surface: each point moves to where it's that far from
+ * the plane of every triangle round it, so on a flat or a smooth curve the wall is exactly that
+ * thick, and across a crease, as Blender's Solidify keeps it with even thickness, as thick on either
+ * side. Where more triangles meet at a point than one point can be that far from, as on a curve cut
+ * into coarse triangles, it comes as near as they let it, by least squares: within 1% on a housing
+ * of a dozen sections. Corners within a millionth of the mesh's size of each other are one point of
+ * the surface, so a texture's seam or a sharp edge's copies don't open a crack, and a triangle whose
+ * corners meet in fewer than three points, as a lathe's do at its axis, is left out.
+ *
+ * Each triangle keeps what its surface is made of, its texture coordinates, colors, alphas and
+ * tangents; the back takes the face's texture coordinates, and the rim's run along each open edge
+ * from 0 to 1 by length and across it from the face (0) to the back (1). Name the back or the rim
+ * in `names` to give them a material of their own through a thing's `materials`: a glazed outside
+ * and a raw inside, a painted body with bare metal at its cut edges. A closed surface, a ball,
+ * becomes a hollow one, with no rim. An imported model's nodes don't come along, and a model that
+ * moves is refused.
+ *
+ * It returns a `Result`, as `Path.offset` does, so a view can call it as it draws and an Effect can
+ * carry its `ThickenError` with `Effect.fromResult`. The error says why the wall can't be made,
+ * where, how thick a wall fits there when that's the trouble, and what to change.
+ *
+ * ```ts
+ * import { Result } from "effect"
+ * import { Space } from "corte-video"
+ *
+ * // A curved housing, open at the bottom and closing to a point at its top: an outside skin lofted
+ * // from its sections, given a wall 0.03 thick inside it, with a lip named for a material of its own.
+ * const section = (y: number, width: number) =>
+ *   Array.from({ length: 32 }, (_, i) => {
+ *     const angle = (i / 32) * Math.PI * 2
+ *     return [Math.cos(angle) * width, y, Math.sin(angle) * width * 0.6] as const
+ *   })
+ * const skin = Space.loft({
+ *   sections: [section(0, 1), section(0.3, 0.95), section(0.5, 0.7), section(0.6, 0)],
+ *   caps: false,
+ * })
+ * export const housing = Result.getOrThrow(Space.thicken(skin, { thickness: 0.03, names: { rim: "Lip" } }))
+ * ```
+ *
+ * @category meshes
+ */
+export const thicken = (mesh: Mesh, wall: Wall): Result.Result<Mesh, ThickenError> => {
+  const made = thickenMesh(mesh, wall)
+  return "problem" in made
+    ? Result.fail(new ThickenError({ ...made.problem, message: `Space.thicken: ${made.problem.message}` }))
+    : Result.succeed(made.mesh)
 }

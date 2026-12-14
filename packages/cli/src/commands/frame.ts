@@ -278,6 +278,12 @@ export const frame = Command.make(
             [
               item.node,
               item.kind,
+              ...(item.wall
+                ? [
+                    `wall ${item.wall.thickness} ${item.wall.side ?? "back"}`,
+                    ...Object.entries(item.wall.names ?? {}).map(([side, name]) => side + " " + name),
+                  ]
+                : []),
               ...(item.kind === "ribbon" ? [`${item.points} points`] : []),
               ...(item.kind === "points"
                 ? [

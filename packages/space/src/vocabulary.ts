@@ -246,7 +246,9 @@ interface Solid<Grid = never, Reflection = EnvironmentReflection> extends Shadow
 // its drawings read.
 type Surfaced<A> = Entry<Uses<A>, "node", Reads<A>, HasClock<Timed<Reads<A>>>>
 type ShapeOf<K extends Space.Shape["kind"]> = Extract<Space.Shape, { readonly kind: K }>
-type Geometry<S> = S extends Space.Shape ? Omit<S, "kind"> & { readonly kind?: never } : never
+type Geometry<S> = S extends Space.Shape
+  ? Omit<S, "kind" | "wall"> & { readonly kind?: never; readonly wall?: never }
+  : never
 type Form = Exclude<Space.Shape["kind"], "text">
 type EnvironmentReflection = Extract<Scene3D.Reflections, "sky" | "surroundings">
 type Finish<A, Bent extends boolean> = Bent extends true
@@ -255,22 +257,52 @@ type Finish<A, Bent extends boolean> = Bent extends true
     ? EnvironmentReflection
     : Scene3D.Reflections
 
-// A plane can have one surface program. Select the sky or surroundings to release
-// the mirror, or clear a material shader before adding one.
-interface Plane<A = Empty, Bent extends boolean = false, Mirror extends boolean = false>
-  extends Shadowed, Ambient, Surfaced<A> {
-  geometry(value: Geometry<ShapeOf<"plane">>): Plane<A, Bent, Mirror>
-  /** Use `"mirror"` for a sharp mirror or `{ kind: "mirror", strength: 0.6 }` to mix it over the base. */
-  reflections<const R extends Finish<A, Bent>>(value: R): Plane<A, Bent, R extends EnvironmentReflection ? false : true>
-  deform(value: Mirror extends true ? never : Deform.Call | Deform.Grid): Plane<A, true, Mirror>
-  material<const P extends Painting>(
-    value: P & Strict<P> & (Mirror extends true ? { readonly shader?: null } : unknown),
-  ): Plane<Apply<A, P>, Bent, Mirror>
-}
-type Figure<K extends Form, Ready extends boolean = false, A = Empty> = Solid & {
-  geometry(value: Geometry<ShapeOf<K>>): Figure<K, true, A>
-  material<const P extends Painting>(value: P & Strict<P>): Figure<K, Ready, Apply<A, P>>
-} & (Ready extends true ? Surfaced<A> : unknown)
+// Only an unbent sheet can be a mirror or take a deformation grid. Giving it
+// a wall makes a solid with a second face and a rim.
+type Sheet<K, W> = K extends "plane" ? ([W] extends [undefined] ? true : false) : false
+type WallNames<W> = W extends Space.Wall ? Extract<Values<NonNullable<W["names"]>>, string> : never
+type WallPaint = NamedPainting & { readonly reflections?: EnvironmentReflection }
+type CheckedWall<W, S> = W extends Space.Wall
+  ? Strict<W, Space.Wall> &
+      (W extends { readonly names: infer N }
+        ? { readonly names: Strict<N, NonNullable<Space.Wall["names"]>> }
+        : unknown) &
+      (Exclude<keyof S, WallNames<W>> extends never ? unknown : never)
+  : unknown
+type Figure<
+  K extends Form,
+  Ready extends boolean = false,
+  A = Empty,
+  W extends Space.Wall | undefined = undefined,
+  S = Empty,
+  Bend extends "flat" | "grid" | "field" = "flat",
+  Mirror extends boolean = false,
+> = Shadowed &
+  Ambient & {
+    geometry(value: Geometry<ShapeOf<K>>): Figure<K, true, A, W, S, Bend, Mirror>
+    /** Give the surface a back and a rim at each open edge. Clear the wall and its paints with undefined. */
+    wall<const Next extends Space.Wall | undefined>(
+      value: Mirror extends true ? never : Bend extends "grid" ? never : Next & CheckedWall<Next, S>,
+    ): Figure<K, Ready, A, Next, Next extends undefined ? Empty : S, Bend, Mirror>
+    /** Use a flat plane as a mirror, or choose sky or local reflections for a solid. */
+    reflections<
+      const R extends (Sheet<K, W> extends true
+        ? Finish<A, Bend extends "flat" ? false : true>
+        : EnvironmentReflection),
+    >(
+      value: R,
+    ): Figure<K, Ready, A, W, S, Bend, R extends EnvironmentReflection ? false : true>
+    deform<const D extends Deform.Call | (Sheet<K, W> extends true ? Deform.Grid : never)>(
+      value: Mirror extends true ? never : D,
+    ): Figure<K, Ready, A, W, S, D extends Deform.Grid ? "grid" : "field", Mirror>
+    material<const P extends Painting>(
+      value: P & Strict<P> & (Mirror extends true ? { readonly shader?: null } : unknown),
+    ): Figure<K, Ready, Apply<A, P>, W, S, Bend, Mirror>
+    /** Paint the back and rim by the names given in the wall. */
+    materials<const P extends Readonly<Record<string, WallPaint>>>(
+      values: P & { readonly [N in keyof P]: N extends WallNames<W> ? Strict<P[N], WallPaint> : never },
+    ): Figure<K, Ready, A, W, Surfaces<S, P>, Bend, Mirror>
+  } & (Ready extends true ? Surfaced<A | Values<S>> : unknown)
 interface FacingPlacement {
   key(key: string): this
   position(value: Space.Vec3): this
@@ -557,7 +589,7 @@ export interface Tags {
   readonly box: Figure<"box", true>
   readonly sphere: Figure<"sphere", true>
   readonly cylinder: Figure<"cylinder", true>
-  readonly plane: Plane
+  readonly plane: Figure<"plane", true>
   /** A unit card facing each camera. Use shape "circle" and diameter for a round point.
    * Each enclosing placement's spriteRoll adds to the card's own roll, in degrees. */
   readonly sprite: Facing<"sprite", true>
@@ -910,6 +942,11 @@ export const vocabulary = (binding: WorldBindings): Vocabulary => {
     material(value: Painting) {
       return this.prop("material", fields(this.elementProps["material"], paint(value)))
     }
+    materials(values: Readonly<Record<string, NamedPainting>>) {
+      const previous = this.elementProps["materials"]
+      const next = Record.map(values, paint)
+      return this.prop("materials", Predicate.isObject(previous) ? Record.union(previous, next, fields) : next)
+    }
     shadow(value: Scene3D.Participation) {
       const previous = this.elementProps["shadow"]
       if (previous === undefined) return this.prop("shadow", value)
@@ -933,11 +970,6 @@ export const vocabulary = (binding: WorldBindings): Vocabulary => {
     lights(names?: ReadonlyArray<string>) {
       const lamps = new Element<"node">("space-lights").prop("model", this.elementProps)
       return names === undefined ? lamps : lamps.prop("names", names)
-    }
-    materials(values: Readonly<Record<string, NamedPainting>>) {
-      const previous = this.elementProps["materials"]
-      const next = Record.map(values, paint)
-      return this.prop("materials", Predicate.isObject(previous) ? Record.union(previous, next, fields) : next)
     }
     animation(value: Play | undefined) {
       return value === undefined
@@ -978,10 +1010,22 @@ export const vocabulary = (binding: WorldBindings): Vocabulary => {
     roll(value: number) {
       return this.prop("roll", value)
     }
+    wall(value: Space.Wall | undefined) {
+      const mesh = this.elementProps["mesh"]
+      if (!Predicate.isObject(mesh)) return this
+      if (value !== undefined) return this.prop("mesh", { ...mesh, wall: value })
+      return View.withFields(this, {
+        elementProps: Record.remove(this.prop("mesh", Record.remove(mesh, "wall")).elementProps, "materials"),
+      })
+    }
     geometry(value: Geometry<ShapeOf<Form>>) {
       const previous = this.elementProps["mesh"]
       const kind = Predicate.hasProperty(previous, "kind") ? previous.kind : undefined
-      return this.prop("mesh", { ...value, kind })
+      return this.prop("mesh", {
+        ...value,
+        kind,
+        ...(Predicate.hasProperty(previous, "wall") ? { wall: previous.wall } : {}),
+      })
     }
   }
   class Points extends Surface {

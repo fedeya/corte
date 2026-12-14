@@ -644,6 +644,7 @@ export const Still = Video.view({
 | `Space.tube({ points, radius, segments, up, closed, caps, repeat })` | A circle swept through 3D `points`, smooth, its `radius` one for all or a function of how far along it is, 0 to 1, so it tapers: cables, rope, rails, a horn. `closed` makes a loop; otherwise its ends are capped unless `caps` is false |
 | `Space.sweep({ points, shape, scale, up, closed, caps, repeat })` | Any `[x, y]` polygon swept along `points` as a tube sweeps a circle, sharp where it turns more than 30° and smooth elsewhere: rails with an I-section, beams, mouldings |
 | `Space.loft({ sections, closed, caps, repeat })` | Loops of 3D points joined section to section, each its own size and outline: a car's body, a forearm into a palm, a bottle from a square base to a round neck |
+| `Space.thicken(mesh, { thickness, side, names })` | An open surface given a wall, with a rim along its open edges, so it's a closed solid: a housing, a hull, a cup's body. Returns a `Result` |
 | `Space.combine(parts)` | Several meshes merged into one, so a crowd of a thousand characters is a thousand things, not a thousand times their parts |
 | `Assets.model(path, { size })` | An OBJ, glTF or GLB file (see below) |
 
@@ -721,6 +722,39 @@ export const wreath = Space.loft({
 A revision changes the sections, and the mesh follows: widen one section and only its ring moves. The surface faces out whichever way the sections run round, as long as all run the same way. Repeat a point in every section for an edge through it that stays sharp, or a whole section for an edge all round. Unlike a sweep, a loft keeps no corner sharp by itself, so an animated outline doesn't grow and lose edges as it turns. The first or the last section may close to a point; each other end is capped flat, unless `caps` is false. A texture runs round each section once from its first point, by length, and along the surface by how far the sections are apart, or `repeat: [round, along]` times. To change the sections every frame, as a palm does while the wrist moves, describe them in the tree with `h.loft.geometry({ sections })`.
 
 Sections with different numbers of points, a section that runs round the other way, or one between the ends that comes to a point fail with what to change, `Space.loft` when it's called and `h.loft` before the frame is drawn.
+
+### A wall for a surface
+
+Give a loft, a lathe or another procedural shape a `.wall(...)` to make it solid. A second surface faces the other way and a rim joins the two along each open edge. Measure `thickness` perpendicular to the surface in local units, before scaling the part.
+
+```ts
+import { Space } from "corte-video"
+
+// A housing modeled as its outside skin: rounded-rectangle sections, open at the base, doming to a
+// point. The wall goes inside it, so the outside keeps the size it was modeled at.
+const section = (y: number, scale: number) =>
+  Array.from({ length: 48 }, (_, i) => {
+    const angle = (i / 48) * Math.PI * 2
+    const [x, z] = [Math.cos(angle), Math.sin(angle)]
+    const reach = scale / (Math.abs(x) ** 3 + Math.abs(z) ** 3) ** (1 / 3)
+    return [x * reach * 0.6, y, z * reach * 0.36] as const
+  })
+const sections = [section(0, 1), section(0.12, 1), section(0.3, 0.9), section(0.4, 0.6), section(0.42, 0)]
+export const housing = (thickness: number) =>
+  Space.tags.loft
+    .geometry({ sections, caps: false })
+    .wall({ thickness, names: { rim: "Lip" } })
+    .material({ color: "#d9d3c7" })
+    .materials({ Lip: { color: "#e8603c" } })
+```
+
+The default `side: "back"` keeps the outside dimensions. Use `"front"` to keep the inside dimensions of a cup or `"center"` for half the wall on each side. A closed shape becomes hollow and has no rim. Use `caps: false` to leave the ends of a loft open. A section reduced to a single point still closes that end.
+
+Pass the thickness at the current instant to animate it. Replacing the geometry keeps the wall. Calling `.wall(undefined)` removes the wall and its named paints. Check `shapes[].wall` in `corte frame --json` for the thickness, side and surface names. A plane with a wall is a solid, so it cannot be a flat mirror or a deformation grid.
+
+Name the inside with `names.back` and each open edge with the shared `names.rim` to paint them independently of the face. The back keeps the face's texture coordinates. The rim's coordinates run along each edge by length and across the thickness.
+
+For a mesh you already have, or to work with the resulting triangles, use `Space.thicken(mesh, wall)`. It returns a `Result`. A `ThickenError` gives the reason, location when known, and what to change. For example, when the surface curves too tightly, `fits` gives the maximum thickness there. Use `Effect.fromResult` to carry the error in an Effect. Models animated by a skeleton, morph targets or clips need a static mesh first.
 
 ### The world
 
