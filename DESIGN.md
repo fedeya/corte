@@ -136,7 +136,7 @@ what lets corte draw several pieces at once ([#429]), keep the frames a revision
   voice's take is kept. Whatever is random has a seed.
 - A recording is data like any other. `Replay` draws a log of the messages a component received,
   and a frame of it is the Model after its messages and nothing else.
-- A simulation is a recording too ([#PHYSICS]). The timeline runs it, and it starts at the moment
+- A simulation is a recording too ([#592]). The timeline runs it, and it starts at the moment
   of the film it runs at, as a sound does: its contacts and its rest are moments the rest of the film
   can wait for. It steps at a fixed rate and keeps every step, and a frame reads the two steps either
   side of its moment and nothing else (`Animation.simulate`, `Physics.simulate`). Its engine gives
@@ -291,3 +291,4 @@ asking what result would make corte choose the other way.
 [#437]: https://github.com/fedeya/corte/issues/437
 [#438]: https://github.com/fedeya/corte/issues/438
 [#439]: https://github.com/fedeya/corte/issues/439
+[#592]: https://github.com/fedeya/corte/pull/592
