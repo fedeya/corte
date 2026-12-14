@@ -849,7 +849,10 @@ type Words<Msg> = string | View.Text | View.Outlet | View.Child<Msg, unknown>
 class TextParent<Msg, R, C> extends View.ElementBuilder<Msg, R> {
   declare readonly "~With"?: TextParent<Msg, R | this["~Add"], C>
 
-  /** Its text: strings, and `h.span`s for stretches in a style of their own, in reading order. */
+  /**
+   * Its text, in reading order: in a label, strings and `h.span`s for stretches in a style of their
+   * own; in a span, strings only, since spans don't nest. Two styles side by side are sibling spans.
+   */
   children<This, const Inputs extends ReadonlyArray<InputList<C>>>(
     this: This,
     ...inputs: Inputs
