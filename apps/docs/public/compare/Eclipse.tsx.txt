@@ -1,0 +1,32 @@
+import React from "react"
+import { Composition, registerRoot, useCurrentFrame, useVideoConfig } from "remotion"
+
+const Eclipse = () => {
+  const t = useCurrentFrame() / useVideoConfig().fps
+  const x = 480 - 280 * Math.cos(Math.PI * t / 4)
+  return (
+    <svg width="960" height="540">
+      <rect width="960" height="540" fill="#102637" />
+      {Array.from({ length: 68 }, (_, i) => (
+        <rect key={i} x={(i * 571) % 960} y={(i * i * 83) % 378} width="3" height="3" fill="#fff4b8" />
+      ))}
+      <circle cx="480" cy="210" r="162" fill="#d84a36" />
+      <circle cx="480" cy="210" r="150" fill="#ff973e" />
+      <circle cx="480" cy="210" r="136" fill="#fff4b8" />
+      <circle cx={x} cy="210" r="130" fill="#071627" />
+      <rect y="384" width="960" height="156" fill="#071627" />
+      {Array.from({ length: 12 }, (_, i) => {
+        const y = 384 + i * i * 1.18
+        const width = 300 - i * 23
+        return (
+          <g key={i}>
+            <rect y={y} width="960" height={2 + i / 2} fill="#215266" />
+            <rect x={480 - width / 2} y={y} width={width} height={2 + i / 2} fill="#ff973e" />
+          </g>
+        )
+      })}
+    </svg>
+  )
+}
+
+registerRoot(() => <Composition id="Eclipse" component={Eclipse} width={960} height={540} fps={30} durationInFrames={120} />)

@@ -8,14 +8,15 @@ import { type Beat, films as agentFilms, loop, page as agentsPage, sections } fr
 import { departments, page as featuresPage, tabs } from "./src/features.ts"
 import { GuideFrontmatter, GuideIslands } from "./src/markdown.ts"
 import { Group, importsOf, inlineMarkdown, ReferenceJson } from "./src/reference.ts"
-import { SiteRoute } from "./src/routes.ts"
+import { changes, comparison, type Comparison, cut, inspection, method, reviewed } from "./src/comparisons.ts"
+import { Competitor, SiteRoute } from "./src/routes.ts"
 
 // The files a crawler or an agent asks a site for, written once its pages are prerendered:
 //
 // - `sitemap.xml`, every prerendered page by its canonical URL, read from the page itself, so it
 //   lists exactly what was built and nothing a page keeps out of search (`noindex`);
 // - `robots.txt`, which lets everything in and points at the sitemap;
-// - `llms.txt` (https://llmstxt.org), what corte is and where the Features and For agents pages,
+// - `llms.txt` (https://llmstxt.org), what corte is and where its feature pages, comparisons,
 //   each guide and each module are, for an agent; those pages and each guide as Markdown at its own
 //   path plus `.md`, and all of them in one `llms-full.txt`.
 //
@@ -102,6 +103,11 @@ const write = Effect.fnUntraced(function* (options: Options & { readonly root: s
     yield* fs.readFileString(path.resolve(options.root, options.reference)),
   )
 
+  const comparisons = Competitor.literals.map((engine) => {
+    const page = comparison(engine)
+    return { ...page, markdown: comparisonAsMarkdown(page, absolute) }
+  })
+
   const intro = [
     "# corte",
     "",
@@ -116,6 +122,10 @@ const write = Effect.fnUntraced(function* (options: Options & { readonly root: s
     "",
     `- [${features.title}](${featuresLink}): ${features.summary}`,
     `- [${agents.title}](${agentsLink}): ${agents.summary} Every check an agent can run, with real output.`,
+    "",
+    "## Comparisons",
+    "",
+    ...comparisons.map((page) => `- [${page.title}](${absolute(page.path)}.md): ${page.summary}`),
     "",
     "## Guides",
     "",
@@ -133,7 +143,7 @@ const write = Effect.fnUntraced(function* (options: Options & { readonly root: s
     ]),
     "## Optional",
     "",
-    `- [Every page in one file](${absolute("/llms-full.txt")}): the Features and For agents pages and the guides above, in order, as Markdown`,
+    `- [Every page in one file](${absolute("/llms-full.txt")}): the feature pages, comparisons and guides above, in order, as Markdown`,
     "",
   ]
   // By URL: a prefix sorts before what extends it, so the home comes first.
@@ -151,8 +161,16 @@ const write = Effect.fnUntraced(function* (options: Options & { readonly root: s
     { file: "llms.txt", text: llms.join("\n") },
     {
       file: "llms-full.txt",
-      text: [...intro, "", features.markdown, agents.markdown, ...guides.map((guide) => guide.markdown)].join("\n"),
+      text: [
+        ...intro,
+        "",
+        features.markdown,
+        agents.markdown,
+        ...comparisons.map((page) => page.markdown),
+        ...guides.map((guide) => guide.markdown),
+      ].join("\n"),
     },
+    ...comparisons.map((page) => ({ file: `${page.path.slice(1)}.md`, text: page.markdown })),
     { file: "features.md", text: features.markdown },
     { file: "features/agents.md", text: agents.markdown },
     ...guides.map((guide) => ({ file: `docs/${guide.slug}.md`, text: guide.markdown })),
@@ -334,3 +352,77 @@ const callouts = (markdown: string) =>
       ...inner.split("\n").map((line) => `> ${line}`.trimEnd()),
     ].join("\n"),
   )
+
+const comparisonAsMarkdown = (page: Comparison, absolute: (path: string) => string) =>
+  [
+    `# ${page.title}`,
+    "",
+    `> ${page.summary}`,
+    "",
+    `Reviewed by the corte project on ${reviewed}. [Comparison](${absolute(page.path)})`,
+    "",
+    page.decision,
+    "",
+    `| Task | corte 0.1.2 | ${page.name} ${page.version} |`,
+    "| --- | --- | --- |",
+    ...page.rows.map(
+      (row) => `| ${row.topic} | ${row.corte} [Guide](${row.source}) | ${row.other} [Docs](${row.evidence}) |`,
+    ),
+    "",
+    `## ${page.question}`,
+    "",
+    page.answer,
+    "",
+    `[Timing](${page.evidence})`,
+    "",
+    "## What’s in corte main?",
+    "",
+    page.recommendation,
+    "",
+    "| Task | corte 0.1.2 | main only · 0e06d118 |",
+    "| --- | --- | --- |",
+    ...changes.map((row) => `| ${row.topic} | ${row.release} | ${row.main} [Source](${row.href}) |`),
+    "",
+    `## ${cut.title} (corte main)`,
+    "",
+    cut.text,
+    "",
+    fenced("ts", cut.code),
+    "",
+    cut.result,
+    "",
+    `[MP4](${absolute("/compare/cut.mp4")}) · [Cut.ts](${absolute("/compare/Cut.ts")}) · [Timeline](${absolute("/compare/timeline.json")}) · [Audio](${absolute("/compare/audio.json")})`,
+    "",
+    fenced("sh", cut.commands),
+    "",
+    "## Reproduce the eclipse",
+    "",
+    method,
+    "",
+    page.setup,
+    "",
+    ...page.demos.flatMap((demo) => [
+      `### ${demo.name} ${demo.version} (${demo.date} UTC)`,
+      "",
+      `[MP4](${absolute(`/compare/${demo.id}.mp4`)}) · [${demo.file}](${absolute(`/compare/${demo.file}.txt`)})`,
+      "",
+      fenced(demo.id === "hyperframes" ? "js" : "ts", demo.code),
+      "",
+      fenced("sh", demo.commands),
+      "",
+    ]),
+    `## ${inspection.title}`,
+    "",
+    inspection.text,
+    "",
+    fenced("sh", inspection.command),
+    "",
+    "Scene JSON excerpt",
+    "",
+    fenced("json", inspection.output),
+    "",
+    "## Sources",
+    "",
+    ...page.sources.map(({ label, href }) => `- [${label}](${href})`),
+    "",
+  ].join("\n")

@@ -13,6 +13,7 @@
     "src/**/*.ts",
     "og/**/*.ts",
     "features/**/*.ts",
+    "public/compare/Cut.ts",
     "scripts/**/*.ts",
     "content.ts",
     "crawlers.ts",

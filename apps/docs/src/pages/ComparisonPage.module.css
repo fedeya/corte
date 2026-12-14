@@ -1,0 +1,219 @@
+.page {
+  width: min(1080px, var(--page));
+  margin: 0 auto;
+  padding: clamp(44px, 6vw, 80px) 0 96px;
+  overflow-wrap: anywhere;
+}
+.page :is(p, h1, h2, h3, figure, pre) {
+  margin: 0;
+}
+.hero {
+  text-align: center;
+  margin-bottom: 42px;
+}
+.kicker,
+.page figcaption,
+.page caption,
+.links {
+  font: 500 13px/1.6 var(--mono);
+}
+.page .kicker {
+  font-size: 12px;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+  margin-bottom: 16px;
+  color: var(--soft);
+}
+.page h1,
+.page h2 {
+  font:
+    400 clamp(32px, 7.2vw, 82px)/1.1 "Limelight",
+    serif;
+  text-wrap: balance;
+}
+.page .summary {
+  max-width: 750px;
+  margin: 24px auto;
+  color: var(--soft);
+  font-size: clamp(19px, 2vw, 23px);
+  line-height: 1.45;
+  text-wrap: pretty;
+}
+.links {
+  display: flex;
+  flex-wrap: wrap;
+  list-style: none;
+  padding: 0;
+  gap: 12px 24px;
+}
+.hero .links {
+  justify-content: center;
+}
+.page a {
+  text-decoration-color: var(--muted);
+}
+.page a:hover {
+  text-decoration-color: currentColor;
+}
+.pair {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 24px;
+}
+.page video {
+  display: block;
+  width: 100%;
+  height: auto;
+  border-radius: 10px;
+  background: #071627;
+}
+.page figcaption {
+  display: flex;
+  gap: 6px 14px;
+  flex-wrap: wrap;
+  align-items: baseline;
+  margin-top: 12px;
+}
+.page figcaption strong {
+  font: 650 19px var(--sans);
+}
+.page figcaption a:first-of-type {
+  margin-left: auto;
+}
+.page section {
+  margin-top: 56px;
+  border-top: 1px solid var(--rule);
+  padding-top: 44px;
+}
+.page h2 {
+  font-size: clamp(30px, 4vw, 46px);
+  margin-bottom: 24px;
+}
+.page h3 {
+  font-size: 23px;
+  line-height: 1.3;
+  margin: 32px 0 12px;
+}
+.page section p {
+  max-width: 76ch;
+  margin-bottom: 16px;
+  color: var(--soft);
+}
+.page table {
+  width: 100%;
+  border-collapse: collapse;
+  table-layout: fixed;
+  text-align: left;
+  font-size: 16px;
+  line-height: 1.5;
+}
+.page caption {
+  text-align: left;
+  padding: 14px 0;
+  color: var(--soft);
+}
+.page th,
+.page td {
+  vertical-align: top;
+  padding: 18px;
+  border-bottom: 1px solid var(--rule);
+}
+.page thead {
+  position: sticky;
+  top: 60px;
+  z-index: 1;
+  background: var(--fg);
+  color: var(--bg);
+}
+.page thead th:first-child {
+  width: 18%;
+}
+.page td {
+  color: var(--soft);
+}
+.page td code {
+  font-size: 0.88em;
+}
+.page td a {
+  white-space: nowrap;
+  font-size: 14px;
+  color: var(--fg);
+}
+.page pre {
+  background: var(--panel);
+  padding: 16px 18px;
+  font-size: 14px;
+  line-height: 1.7;
+  white-space: pre-wrap;
+  margin: 14px 0 18px;
+  border-left: 2px solid var(--muted);
+}
+.page summary {
+  cursor: pointer;
+  font-weight: 600;
+}
+.page section nav {
+  border-top: 1px solid var(--rule);
+  margin-top: 28px;
+  padding-top: 16px;
+}
+@media (max-width: 760px) {
+  .pair {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .page .hero h1 {
+    font-size: clamp(27px, 7.4vw, 52px);
+  }
+  .page th,
+  .page td {
+    padding: 12px 8px;
+  }
+  .page table {
+    font-size: 15px;
+  }
+  .page thead th:first-child {
+    width: 20%;
+  }
+  .page figcaption {
+    gap: 6px 10px;
+  }
+}
+@media (max-width: 600px) {
+  .page tr {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .page tbody th {
+    grid-column: 1 / -1;
+    background: var(--panel);
+  }
+  .page thead th:first-child {
+    position: absolute;
+    clip-path: inset(100%);
+  }
+  .page td a {
+    white-space: normal;
+  }
+  .page td + td {
+    border-left: 1px solid var(--rule);
+  }
+  .page thead {
+    display: block;
+  }
+  .page tbody {
+    display: block;
+  }
+  .page table {
+    display: block;
+  }
+  .page caption {
+    display: block;
+  }
+  .page h3 {
+    margin-top: 16px;
+  }
+  .page section {
+    margin-top: 36px;
+    padding-top: 32px;
+  }
+}

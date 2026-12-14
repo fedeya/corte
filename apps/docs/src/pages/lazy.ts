@@ -1,7 +1,7 @@
 import { Component } from "effect/ui"
 import { guides, loadGuide } from "../guides.ts"
 import { loadModule, modules } from "../modules.ts"
-import { SiteRoute } from "../routes.ts"
+import { type Competitor, SiteRoute } from "../routes.ts"
 
 // The Features and For agents pages, each guide's page and each module's in a chunk of its own, with
 // the page's code: a page loads what it shows and nothing of the rest. The prerendered page stays on the screen while its chunk
@@ -23,6 +23,11 @@ export const agentsPage = Component.lazy("AgentsPage", () =>
     page.agentsPage(data.default),
   ),
 )
+
+const comparison = (engine: Competitor) =>
+  Component.lazy("ComparisonPage", () => import("./ComparisonPage.ts").then((page) => page.comparisonPage(engine)))
+
+export const comparisonPages = { remotion: comparison("remotion"), hyperframes: comparison("hyperframes") }
 
 /** A guide's page, by its slug. */
 export const guidePages = new Map(
@@ -54,6 +59,7 @@ export const pageOf = (route: SiteRoute) =>
     Home: () => undefined,
     Features: () => featuresPage,
     Agents: () => agentsPage,
+    Compare: ({ params }) => comparisonPages[params.engine],
     Guide: ({ params }) => guidePages.get(params.slug),
     Reference: ({ params }) => referencePages.get(params.module),
     Under: () => undefined,

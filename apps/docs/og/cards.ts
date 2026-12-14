@@ -4,7 +4,9 @@ import { Console, Effect, FileSystem, Path, Schema } from "effect"
 import { readGuides } from "../crawlers.ts"
 import { run } from "../scripts/command.ts"
 import { page as agents } from "../src/agents.ts"
-import { agentsCard, featuresCard, guideCard, homeCard, moduleCard } from "../src/cards.ts"
+import { comparison } from "../src/comparisons.ts"
+import { Competitor } from "../src/routes.ts"
+import { agentsCard, comparisonCard, featuresCard, guideCard, homeCard, moduleCard } from "../src/cards.ts"
 import { page as features } from "../src/features.ts"
 import { plainText, ReferenceJson } from "../src/reference.ts"
 
@@ -52,6 +54,10 @@ const program = Effect.gen(function* () {
     },
     { path: featuresCard, props: { eyebrow: "FEATURES", title: features.headline, summary: brief(features.summary) } },
     { path: agentsCard, props: { eyebrow: "FOR AGENTS", title: agents.headline, summary: agents.card } },
+    ...Competitor.literals.map((engine) => {
+      const { title, summary } = comparison(engine)
+      return { path: comparisonCard(engine), props: { eyebrow: "ENGINE COMPARISON", title, summary: brief(summary) } }
+    }),
     ...guides.map((guide) => ({
       path: guideCard(guide.slug),
       props: { eyebrow: "GUIDE", title: guide.title, summary: brief(guide.summary) },
