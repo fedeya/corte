@@ -81,6 +81,17 @@ it.effect("binds whole numbers, booleans and matrices to int and float matrix un
   }).pipe(Effect.provide(services)),
 )
 
+it.effect("keeps the sizes corte supplies float2, whole as they look", () =>
+  Effect.gen(function* () {
+    const Sized = Pixels.source("Sized", {
+      params: Schema.Struct({}),
+      sksl: "uniform int2 canvasSize; half4 main(float2 p) { return half4(half(canvasSize.x)); }",
+    })
+    const error = yield* Effect.flip(Sized[PrepareId])
+    expect(error.message).toContain("`canvasSize` must be declared as `uniform float2 canvasSize;`")
+  }).pipe(Effect.provide(services)),
+)
+
 it.effect("asks for the uniform type a param needs", () =>
   Effect.gen(function* () {
     const Wrong = Pixels.source("Wrong", {

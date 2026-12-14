@@ -131,8 +131,9 @@ pub fn check(
             uniform.name()
         );
         if sizes.iter().any(|name| name == uniform.name()) {
+            // corte supplies sizes as floats: an `int2` would read their bits.
             ensure!(
-                floats(uniform) == 2,
+                kind(uniform).is_some_and(|(declared, _, _)| declared == "float2"),
                 "`{}` must be declared as `uniform float2 {};`",
                 uniform.name(),
                 uniform.name()
