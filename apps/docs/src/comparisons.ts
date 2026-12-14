@@ -27,11 +27,23 @@ const engines = {
     answer:
       "Two 60-frame shots with a 12-frame fade still take 120 frames in corte. Remotion’s `TransitionSeries.Transition` overlaps the sequences, so they occupy 108 frames. Its `Overlay` preserves timing for effects like flashes.",
     evidence: `${remotion}/transitions/transitionseries`,
-    file: "Eclipse.tsx",
-    code: "const t = useCurrentFrame() / useVideoConfig().fps\nconst x = 480 - 280 * Math.cos(Math.PI * t / 4)",
-    commands:
-      "bun init -y\nbun add remotion@4.0.549 @remotion/cli@4.0.549 react@19.3.1 react-dom@19.3.1\nbunx remotion render Eclipse.tsx Eclipse remotion.mp4\nbunx remotion still Eclipse.tsx Eclipse mid.png --frame=60",
+    source: "/compare/Launch.tsx.txt",
+    file: "Launch.tsx",
+    timing:
+      "Remotion uses the recorded duration to place two React sequences. Derive the cut from metadata to automate a batch.",
+    code: "const cut = Math.floor(2.536125 * fps) + 1\nconst engineStart = cut - 27",
+    audio:
+      "This Remotion edit raises the music over eight frames. Use a volume function for direct control of the curve.",
+    mix: 'interpolate(frame, [cut, cut + 8], [0.12, 0.34], { extrapolateLeft: "clamp", extrapolateRight: "clamp" })',
+    review: "In Remotion, render the cut as a still and use the same frame number in a React test.",
+    inspect: "bunx remotion still Launch.tsx Launch cut.png --frame=77",
+    commands: `bun init -y
+bun add remotion@4.0.549 @remotion/cli@4.0.549 react@19.3.1 react-dom@19.3.1
+unzip launch-media.zip -d public
+bunx remotion render Launch.tsx Launch launch.mp4`,
     links: [
+      { label: "Sequences", href: `${remotion}/sequence` },
+      { label: "Dynamic duration", href: `${remotion}/calculate-metadata` },
       { label: "Remotion Player", href: `${remotion}/player` },
       { label: "Remotion Lambda", href: `${remotion}/lambda` },
       { label: "Client-side rendering", href: `${remotion}/client-side-rendering` },
@@ -52,13 +64,22 @@ const engines = {
     answer:
       "In corte, a shot can wait for the new take to finish and move the next cut automatically. In HyperFrames, preview a clip move with `timeline move --plan` before applying it.",
     evidence: cli,
+    source: "/compare/launch.html.txt",
     file: "index.html",
-    code: 'const timeline = gsap.timeline({ paused: true })\ntimeline.to("#moon", { attr: { cx: 760 }, duration: 4, ease: "sine.inOut" }, 0)',
-    commands:
-      "bun init -y\nbun add hyperframes@0.10.42\nbunx hyperframes render . --fps 30 -o hyperframes.mp4\nbunx hyperframes snapshot . --at 2",
+    timing: "HyperFrames stores the two start times in HTML. Studio lets an editor move the clips visually.",
+    code: 'id="tunnel" class="clip" data-start="2.566667"\nid="engine" data-start="1.666667"',
+    audio:
+      "This HyperFrames edit uses volume keyframes. Studio also offers voiceover carving and a visual curve editor.",
+    mix: '{"target":"volume","points":[{"t":0,"v":0.353},{"t":2.566667,"v":0.353},{"t":2.833333,"v":1}]}',
+    review: "In HyperFrames, inspect track times as JSON or preview an edit with a dry run.",
+    inspect: "bunx hyperframes timeline --json\nbunx hyperframes timeline move '#engine' +0.1 --plan",
+    commands: `bun init -y
+bun add hyperframes@0.10.42
+unzip launch-media.zip
+bunx hyperframes render . --fps 30 -o launch.mp4`,
     links: [
       { label: "HyperFrames skills and rendering", href: `${hyperframes}/README.md` },
-      { label: "GSAP timing", href: `${hyperframes}/docs/guides/gsap-animation.mdx` },
+      { label: "Volume automation", href: `${hyperframes}/docs/reference/audio-effects.mdx` },
       { label: "Studio audio effects", href: `${hyperframes}/docs/studio/audio-effects.mdx` },
       { label: "CLI reference", href: cli },
     ],
@@ -129,30 +150,87 @@ git checkout ${revision}
 bun install --frozen-lockfile
 bun run build:native`
 
-export const cut = {
-  title: "Hit the cut at frame 60",
-  text: "A whoosh starts at 1.52 s, peaks as the sky changes color at 2 s and ends at 2.32 s. Move the cut and the sound follows.",
-  code: `yield* Film.shot(Dusk, { length: "2 seconds" })
-yield* Sound.play(sweep, { sync: "peak" })
-yield* Film.shot(Dawn, { length: "2 seconds", transition: Transition.fade("12 frames") })`,
-  result:
-    "The timeline reports a fade on frames 54–65 and a cut at frame 60. Both shots keep their two seconds. The render targeted −14 LUFS. The finished MP4 measured −15.1 LUFS integrated and −1.9 dBTP true peak, so the render report flagged the 1.1 LU shortfall.",
-  commands: `${checkout}
-# Save Cut.ts in the checkout root.
-bun run corte timeline Cut.ts --json
-bun run corte render Cut.ts --loudness -14 --output cut.mp4 --json
-bun run corte listen cut.mp4 --json`,
-}
+export const layers = [
+  {
+    id: "geometry",
+    label: "Geometry",
+    text: "A clay view strips away the paint. Look for the fins against the rings.",
+    code: "let lambert=max(0.,dot(normal,normalize(vec3f(-.55,.72,.52))));",
+  },
+  {
+    id: "lighting",
+    label: "Lighting",
+    text: "The painted hull reflects two point lights. The engine cores are bright, but the glow is still off.",
+    code: 'g.pointLight.position([1.5, 2.8, 1.2]).style({ color: "#b6ddff", intensity: 6, range: 10 })',
+  },
+  {
+    id: "depth",
+    label: "Depth",
+    text: "Orange marks the ships nearest the camera. Blue rings recede down the tunnel.",
+    code: "let near=1.-smoothstep(3.,38.,z.distance);",
+  },
+  {
+    id: "normals",
+    label: "Normals",
+    text: "Color encodes which way each surface faces. A sharp color change reveals an edge.",
+    code: "let normal=normalAt(uv);",
+  },
+  {
+    id: "final",
+    label: "Final",
+    text: "Bloom spreads the engine light. A lens shader adds horizontal streaks and darkens the corners.",
+    code: 'bloom: { strength: pass === "final" ? 0.21 : 0, threshold: 1, radius: 19 }',
+  },
+  {
+    id: "fly",
+    label: "Sound",
+    text: "Play the flyby. The turbine pitch drops as each ship passes the camera over a 120 BPM score.",
+    code: "yield* Sound.play(pass, { offset: `${hit - 0.86} seconds`, gain: 0.35 })",
+  },
+] as const
+export const takes = [
+  { id: "short", label: "Original", line: "Clear to launch.", cut: 40, engine: 13 },
+  { id: "long", label: "Revised", line: "Gate is open. You are clear to launch.", cut: 77, engine: 50 },
+] as const
 
-export const method =
-  "Both renders use the same shapes and easing. The moon centers on the sun at frame 60. Each silent MP4 runs for four seconds at 960 × 540 and 30 fps. Encoder defaults differ. We did not benchmark speed, quality or cost."
-const setup =
-  "We used macOS on Apple silicon, Bun 1.4.3, Node 22.23.3 and FFmpeg 9.0.2. Run each example in a separate directory. The corte build requires Rust. The browser renderer may download Chrome."
-export const inspection = {
-  title: "How can an agent verify the shot?",
-  text: "At frame 60, corte reports the moon’s bounding box at (350, 80). Add its radius of 130 px to get the sun’s center, (480, 210). An agent can check this before encoding.",
-  command: "bun run corte inspect Eclipse.ts --at 60 --json",
-  output: '{"_tag":"Ellipse","at":{"x":350,"y":80},"width":260,"height":260,"fill":"#071627"}',
+export const race = {
+  title: "Inside the tunnel",
+  intro: "Explore frame 313 of the blue ship’s run. Select Sound to play the three-second flyby.",
+  edit: "Change the pilot’s line",
+  change:
+    "Both posters show frame 50. The longer call keeps the camera on the cockpit and moves the cut and turbine 37 frames later. Only the script changed.",
+  cue: 'yield* Sound.play(launch, { sync: "closest", gain: 0.35 })\nyield* Film.shot(Tunnel, { length: "3 seconds" })',
+  timing:
+    "corte waits for the voice, then cuts on the next frame. The turbine starts 900 ms earlier so its closest pass lands on the cut.",
+  audio:
+    "Both mixes use the same recording and input levels. Listen for the music and engine to drop under the pilot’s voice.",
+  duck: 'Futz.underDialogue({ threshold: -30, ratio: 4, release: "240 millis" })',
+  verify: `bun run corte timeline Perihelion.ts --input '{"take":"long"}' --json
+bun run corte listen long.mp4 --json`,
+  inspect:
+    "In the revised timeline the engine starts at frame 50. Add 27 frames to reach the cut at 77. The exported mix measured −14.1 LUFS integrated and −1.6 dBTP true peak.",
+  reuse:
+    "In our second incremental render, corte reused two encoded segments covering all 90 tunnel frames. It mixed the audio again. Cache contents affect reuse.",
+  proof: [
+    { label: "Original timeline", href: "/compare/short.json" },
+    { label: "Revised timeline", href: "/compare/long.json" },
+    { label: "Render report excerpt", href: "/compare/revision.json" },
+  ],
+  method:
+    "corte rendered both camera angles. Remotion and HyperFrames each assembled the revised edit from those two clips and three audio tracks. All three cut at frame 77 at 30 fps. We did not benchmark speed, quality or cost.",
+  delivery: "The web copies use H.264. We raised the two browser renders by 7.4 dB for playback.",
+  commands: `${checkout}
+# Save Perihelion.ts here. The local voice requires Kokoro.
+bun run corte install speech kokoro
+bun run corte frame Perihelion.ts --input '{"pass":"depth"}' --at 313 --output depth.jpg
+bun run corte inspect Perihelion.ts --at 313 --json
+bun run corte render Perihelion.ts --range 285:375 --output fly.mp4
+for take in short long; do
+  input="{\\"take\\":\\"$take\\"}"
+  bun run corte timeline Perihelion.ts --input "$input" --json
+  bun run corte render Perihelion.ts --input "$input" --incremental --loudness -14 --output "$take.mp4" --json
+done
+bun run corte listen long.mp4 --json`,
 }
 
 export const comparison = (engine: Competitor) => {
@@ -178,7 +256,7 @@ export const comparison = (engine: Competitor) => {
           ? "Two spacecraft race through orbit. Compare scene and audio inspection in corte with live React previews in Remotion Player."
           : "Two spacecraft race through orbit. Compare scene and audio inspection in corte with visual keyframe editing in HyperFrames Studio.",
     },
-    setup: setup + (engine === "hyperframes" ? " The HTML loads GSAP 3.13.0 from jsDelivr." : ""),
+    movie: `/compare/${engine}.mp4`,
     rows: rows.map((row) => ({
       topic: row.topic,
       corte: row.corte,
@@ -186,21 +264,6 @@ export const comparison = (engine: Competitor) => {
       other: row[engine][0],
       evidence: row[engine][1],
     })),
-    demos: [
-      {
-        name: "corte",
-        version: corteVersion,
-        file: "Eclipse.ts",
-        source: "/compare/Eclipse.ts",
-        id: "corte",
-        code: "const t = h.reads.time.age\nconst x = 480 - 280 * Math.cos((Math.PI * t) / 4)",
-        commands: `${checkout}
-# Save Eclipse.ts in the checkout root.
-bun run corte check Eclipse.ts --json
-bun run corte render Eclipse.ts --output corte.mp4`,
-      },
-      { ...other, name, id: engine, source: `/compare/${other.file}.txt` },
-    ],
     sources: [
       { label: `corte ${corteVersion} · ${revision.slice(0, 8)}`, href: `${repo}/tree/${revision}` },
       { label: `${name} ${other.version} · ${other.date}`, href: other.tag },

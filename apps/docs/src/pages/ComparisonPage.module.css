@@ -414,3 +414,122 @@
     font-size: 13px;
   }
 }
+
+.passes {
+  display: grid;
+  grid-template-columns: repeat(6, minmax(0, 1fr));
+  gap: 18px 12px;
+  min-width: 0;
+  padding: 0;
+  border: 0;
+  margin: 0;
+}
+.passes legend {
+  padding: 0;
+  color: var(--soft);
+  margin-bottom: 20px;
+}
+.passes label {
+  cursor: pointer;
+  text-align: center;
+  position: relative;
+  color: var(--soft);
+  font: 500 13px var(--mono);
+}
+.passes input {
+  position: absolute;
+  clip-path: inset(50%);
+  width: 1px;
+  height: 1px;
+}
+.passes img {
+  width: 100%;
+  height: auto;
+  display: block;
+  border-radius: 10px;
+}
+.passes label img {
+  margin-bottom: 9px;
+  border-radius: 6px;
+  opacity: 0.76;
+}
+.passes label:hover img,
+.passes label:has(:checked) img {
+  opacity: 1;
+}
+.passes label:has(:checked) {
+  color: var(--fg);
+  font-weight: 700;
+}
+.passes label:has(:checked) img {
+  box-shadow:
+    0 0 0 2px var(--bg),
+    0 0 0 4px var(--fg);
+}
+.passes label:has(:focus-visible) {
+  outline: 2px dashed currentColor;
+  outline-offset: 5px;
+}
+.passes figure {
+  display: none;
+  grid-column: 1/-1;
+  grid-row: 2;
+  min-width: 0;
+}
+.passes label:has(:checked) + figure {
+  display: block;
+}
+.passes figure figcaption {
+  font: 17px/1.5 var(--sans);
+}
+.passes figure figcaption a {
+  font: 13px var(--mono);
+}
+.passes figure pre {
+  margin-bottom: 0;
+}
+.take q {
+  width: 100%;
+  font: 17px/1.45 var(--sans);
+}
+.track {
+  background: var(--panel);
+  display: flex;
+  margin: 14px 0 8px;
+  height: 12px;
+  border-radius: 3px;
+  overflow: hidden;
+}
+.track span:first-child {
+  background: #e67642;
+}
+.track span + span {
+  border-left: 3px solid var(--bg);
+  background: #438dae;
+}
+.cues {
+  display: flex;
+  justify-content: space-between;
+  font: 13px var(--mono);
+}
+.cues strong {
+  color: var(--fg);
+}
+.page audio {
+  width: 100%;
+}
+.page details .links {
+  margin: 16px 0;
+}
+@media (max-width: 600px) {
+  .passes {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    row-gap: 12px;
+  }
+  .passes label {
+    font-size: 12px;
+  }
+  .passes figure {
+    grid-row: 3;
+  }
+}

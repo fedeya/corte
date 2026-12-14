@@ -547,10 +547,33 @@ const fly = (t: number): Shot => {
     rivalBank: 17 - 53 * pull,
   }
 }
-const scene = (h: Video.H, t: number, frames: boolean) => {
+// Debug views of the same camera and geometry. The sky dome sits beyond the race gates.
+const Pass = Schema.Literals(["geometry", "lighting", "depth", "normals", "final"])
+const buffers = Space.post("RaceBuffers", {
+  params: Schema.Struct({ mode: Schema.Finite }),
+  wgsl: `
+    let uv=input.screenUV;
+    let z=depthAt(uv);
+    let normal=normalAt(uv);
+    var ink=vec3f(.004,.009,.023);
+    if(z.hit && z.distance < 150.){
+      let edge=length(normal-normalAt(uv+vec2f(.001,0.)))+length(normal-normalAt(uv+vec2f(0.,.002)));
+      let lambert=max(0.,dot(normal,normalize(vec3f(-.55,.72,.52))));
+      ink=vec3f(.58,.69,.83)*(.20+lambert)*(1.-.8*smoothstep(.15,.83,edge));
+      if(params.mode==1.){
+        let near=1.-smoothstep(3.,38.,z.distance);
+        ink=mix(vec3f(.012,.042,.24),vec3f(.013,.62,.95),smoothstep(.05,.7,near));
+        ink=mix(ink,vec3f(1.8,.62,.18),smoothstep(.75,1.,near));
+      }
+      if(params.mode==2.){ ink=normal*.5+.5; }
+    }
+    pixel=vec4f(ink,1.);
+  `,
+})
+const scene = (h: Video.H, t: number, frames: boolean, pass: typeof Pass.Type = "final") => {
   const { eye, aim, bank, roll, rival, rivalBank, gates, fov, scan } = fly(t)
   const burn = 5.4 + 0.36 * sin(54 * t) + 4 * ease(t, 17.5, 19)
-  const world = g.world
+  const setup = g.world
     .camera({
       position: eye,
       target: aim,
@@ -562,26 +585,31 @@ const scene = (h: Video.H, t: number, frames: boolean) => {
       light: { direction: [-0.51, 0.45, -0.7], ambient: 0.29, color: "#ffe5c4", shadow: { softness: 0.022 } },
       background: "#000004",
       occlusion: { strength: 1, radius: 0.27 },
-      bloom: { strength: 0.21, threshold: 1, radius: 19 },
+      bloom: { strength: pass === "final" ? 0.21 : 0, threshold: 1, radius: 19 },
       tone: "agx",
       exposure: -0.22,
     })
-    .post(optics.with({ scan: scan ?? -1 }))
-    .children(
-      g.sphere
-        .scale([760, 760, 760])
-        .shadow(false)
-        .material({ color: "#030307", doubleSided: true, unlit: true })
-        .material(atmosphere.with({ t, tilt: 0.24 })),
-      craft(t, false, burn).rotation([0, 0, roll]),
-      craft(t, true, burn * 1.3, frames)
-        .position(rival)
-        .rotation([0, 0, rivalBank]),
-      ...(gates === undefined ? [] : many(3, (i) => station(gates - 18 * i, t))),
-      speedLines(t),
-      g.pointLight.position([1.5, 2.8, 1.2]).style({ color: "#b6ddff", intensity: 6, range: 10 }),
-      g.pointLight.position([-2, 0.3, -2]).style({ color: "#ffba62", intensity: 4, range: 6 }),
-    )
+  const stage =
+    pass === "final"
+      ? setup.post(optics.with({ scan: scan ?? -1 }))
+      : pass === "lighting"
+        ? setup
+        : setup.post(buffers.with({ mode: pass === "depth" ? 1 : pass === "normals" ? 2 : 0 }))
+  const world = stage.children(
+    g.sphere
+      .scale([760, 760, 760])
+      .shadow(false)
+      .material({ color: "#030307", doubleSided: true, unlit: true })
+      .material(atmosphere.with({ t, tilt: 0.24 })),
+    craft(t, false, burn).rotation([0, 0, roll]),
+    craft(t, true, burn * 1.3, frames)
+      .position(rival)
+      .rotation([0, 0, rivalBank]),
+    ...(gates === undefined ? [] : many(3, (i) => station(gates - 18 * i, t))),
+    speedLines(t),
+    g.pointLight.position([1.5, 2.8, 1.2]).style({ color: "#b6ddff", intensity: 6, range: 10 }),
+    g.pointLight.position([-2, 0.3, -2]).style({ color: "#ffba62", intensity: 4, range: 6 }),
+  )
   return h.space(world).geometry(size)
 }
 // Flight computer type and the race numbers share one margin, clear of the pilots.
@@ -630,10 +658,13 @@ const copy = (t: number, frames: boolean) => {
 }
 const Dive = Video.view({
   name: "Perihelion",
-  props: Schema.Struct({ frames: Schema.Boolean }),
+  props: Schema.Struct({ frames: Schema.Boolean, pass: Pass }),
   reads: { time: Video.Time },
   view: (view) =>
-    h.group(scene(view, view.reads.time.age, view.props.frames), copy(view.reads.time.age, view.props.frames)),
+    h.group(
+      scene(view, view.reads.time.age, view.props.frames, view.props.pass),
+      copy(view.reads.time.age, view.props.frames),
+    ),
 })
 
 // 120 BPM. The kick bends down to the sub. A detuned pair hangs over each chord change.
@@ -660,18 +691,22 @@ const score = Sound.synth("Escape velocity", {
   },
 })
 // Integral of a Doppler pitch curve. Align the closest approach with the cut.
-const pass = Sound.synth("Twin turbine", {
-  length: "2 seconds",
-  role: "ambience",
-  render: (t, noise) => {
-    const d = t - 0.86
-    const r = Math.sqrt(d * d + 0.026)
-    const phase = tau * (89 * t - 40 * r)
-    const roar = sin(phase + 1.2 * sin(phase * 2.02)) + 0.64 * sin(0.5 * phase)
-    const whine = sin(6.003 * phase) + sin(6.12 * phase)
-    return (ease(t, 0, 0.28) * (1 - ease(t, 1.4, 2)) * (0.064 * roar + 0.014 * whine + 0.039 * noise())) / r
-  },
-})
+const turbine = (closest: number) =>
+  Sound.synth("Twin turbine", {
+    length: "2 seconds",
+    points: { closest: `${closest} millis` },
+    role: "ambience",
+    render: (t, noise) => {
+      const d = t - closest / 1000
+      const r = Math.sqrt(d * d + 0.026)
+      const phase = tau * (89 * t - 40 * r)
+      const roar = sin(phase + 1.2 * sin(phase * 2.02)) + 0.64 * sin(0.5 * phase)
+      const whine = sin(6.003 * phase) + sin(6.12 * phase)
+      return (ease(t, 0, 0.28) * (1 - ease(t, 1.4, 2)) * (0.064 * roar + 0.014 * whine + 0.039 * noise())) / r
+    },
+  })
+const pass = turbine(860)
+const launch = turbine(900)
 class Pilot extends Speech.Voice<Pilot>()("Perihelion/Pilot") {}
 const script = (frames: boolean) =>
   [
@@ -686,11 +721,64 @@ const script = (frames: boolean) =>
     [18.5, "This entire race? One TypeScript file."],
   ] as const
 
+// For the editing exercise, swap the radio call and let it set the cut.
+const Approach = Video.view({
+  name: "Approach",
+  reads: { time: Video.Time },
+  view: (view) =>
+    scene(view, 2.5 + (2.45 * view.reads.time.age) / (view.reads.time.age + view.reads.time.remaining), false),
+})
+const Tunnel = Video.view({
+  name: "Tunnel",
+  reads: { time: Video.Time },
+  view: (view) => scene(view, 9.5 + view.reads.time.age, false),
+})
+const fps = Moment.FrameRate.make(30)
+const Take = Schema.Literals(["short", "long"])
+const calls = { short: "Clear to launch.", long: "Gate is open. You are clear to launch." }
+const edit = (take: typeof Take.Type) =>
+  Effect.gen(function* () {
+    yield* Sound.play(score, { gain: 0.34 })
+    yield* Film.shot(
+      Approach,
+      Effect.gen(function* () {
+        const call = yield* Pilot.say(calls[take])
+        // Open on the first frame boundary after the call.
+        yield* Film.until(Moment.fromFrameUnsafe(Moment.toFrame(call.end, fps) + 1, fps))
+        return {}
+      }),
+    )
+    yield* Sound.play(launch, { sync: "closest", gain: 0.35 })
+    yield* Film.shot(Tunnel, { length: "3 seconds" })
+  })
 export default Film.make({
-  props: Schema.Struct({ opponent: Schema.optional(Schema.Literals(["remotion", "hyperframes"])) }),
-  video: { ...size, fps: 30 },
-  timeline: ({ opponent = "remotion" }) =>
-    Effect.gen(function* () {
+  props: Schema.Struct({
+    opponent: Schema.optional(Schema.Literals(["remotion", "hyperframes"])),
+    pass: Schema.optional(Pass),
+    take: Schema.optional(Take),
+    duck: Schema.optional(Schema.Boolean),
+    stem: Schema.optional(Schema.Literals(["music", "engine", "radio"])),
+  }),
+  video: { ...size, fps },
+  timeline: ({ opponent = "remotion", pass: layer = "final", take, duck = true, stem }) => {
+    // Export the isolated audio files for editors using the two silent shots.
+    if (stem !== undefined) {
+      return Film.shot(
+        Tunnel,
+        Effect.gen(function* () {
+          if (stem === "radio") {
+            yield* Pilot.say(calls[take ?? "long"])
+          } else {
+            yield* Sound.play(stem === "engine" ? launch : score)
+            yield* Effect.sleep(stem === "engine" ? "2 seconds" : "6 seconds")
+          }
+          return {}
+        }),
+      )
+    }
+    const lowerBed = Futz.underDialogue({ threshold: -30, ratio: 4, release: "240 millis" })
+    if (take !== undefined) return duck ? edit(take).pipe(lowerBed) : edit(take)
+    return Effect.gen(function* () {
       const frames = opponent === "hyperframes"
       yield* Sound.play(score, { gain: 0.29 })
       for (const hit of [1.79, 3.78, 9.55, 10.95, 15.88, 18.99]) {
@@ -709,8 +797,9 @@ export default Film.make({
             yield* Pilot.say(spoken, { caption, wait: false })
           }
           yield* Film.until(Moment.add(start, "22 seconds"))
-          return { frames }
+          return { frames, pass: layer }
         }),
       )
-    }).pipe(Futz.underDialogue({ threshold: -30, ratio: 4, release: "240 millis" })),
+    }).pipe(lowerBed)
+  },
 }).pipe(Film.provide(Pilot.toLayer(Speech.model("kokoro", { voice: "bm_george", speed: 1.07 }))), Film.entry)

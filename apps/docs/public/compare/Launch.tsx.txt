@@ -1,0 +1,29 @@
+import React from "react"
+import { Composition, Html5Audio, OffthreadVideo, Sequence, interpolate, registerRoot, staticFile } from "remotion"
+
+// First frame after the 2.536125 s call. The engine reaches the camera 900 ms into its recording.
+const fps = 30
+const cut = Math.floor(2.536125 * fps) + 1
+const engineStart = cut - 27
+const music = (frame: number) =>
+  interpolate(frame, [cut, cut + 8], [0.12, 0.34], { extrapolateLeft: "clamp", extrapolateRight: "clamp" })
+
+const Launch = () => (
+  <>
+    <Sequence durationInFrames={cut}>
+      <OffthreadVideo src={staticFile("Approach.mp4")} muted />
+    </Sequence>
+    <Sequence from={cut}>
+      <OffthreadVideo src={staticFile("Tunnel.mp4")} muted />
+    </Sequence>
+    <Html5Audio src={staticFile("radio.wav")} />
+    <Html5Audio src={staticFile("music.wav")} volume={music} />
+    <Sequence from={engineStart}>
+      <Html5Audio src={staticFile("engine.wav")} volume={0.35} />
+    </Sequence>
+  </>
+)
+
+registerRoot(() => (
+  <Composition id="Launch" component={Launch} width={1000} height={426} fps={fps} durationInFrames={cut + 90} />
+))

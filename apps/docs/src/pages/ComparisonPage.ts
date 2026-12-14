@@ -1,7 +1,8 @@
-import { Schema } from "effect"
+import { Effect, Schema, Stream } from "effect"
+import { Mount } from "effect/ui"
 import { Html, HtmlHead } from "effect/ui/html"
 import { comparisonCard } from "../cards.ts"
-import { buildNote, comparison, type Comparison, cut, inspection, method, reviewed } from "../comparisons.ts"
+import { buildNote, comparison, type Comparison, layers, race, reviewed, takes } from "../comparisons.ts"
 import type { Cameo } from "../features.ts"
 import { comparisonLinks } from "../pageTitles.ts"
 import { type Competitor, SiteRoute } from "../routes.ts"
@@ -9,33 +10,182 @@ import * as Seo from "../seo.ts"
 import { GetStarted, Inline, Play } from "./featureParts.ts"
 import styles from "./ComparisonPage.module.css"
 
-const Video = <M>(h: Html.H<M>, id: string, label: string) =>
+// Native players work independently without JS. When mounted, keep the examples
+// from talking over each other or playing inside a collapsed panel.
+const Playback = Mount.makeStream("ComparisonPlayback", {}, (article: HTMLElement) =>
+  Stream.callback<never>(() =>
+    Effect.gen(function* () {
+      const pauseOthers = (event: Event) => {
+        for (const player of article.querySelectorAll<HTMLMediaElement>("video, audio")) {
+          if (event.type === "play" && player !== event.target) player.pause()
+          if (event.type === "change" && player.closest("fieldset") && !player.getClientRects().length) player.pause()
+          if (event.type === "toggle" && player.closest("details:not([open])")) player.pause()
+        }
+      }
+      const events = ["play", "change", "toggle"]
+      for (const name of events) article.addEventListener(name, pauseOthers, true)
+      yield* Effect.addFinalizer(() =>
+        Effect.sync(() => {
+          for (const name of events) article.removeEventListener(name, pauseOthers, true)
+        }),
+      )
+    }),
+  ),
+)
+
+const Code = <M>(h: Html.H<M>, value: string) => h.pre.children(h.code.children(value))
+
+const Clip = <M>(h: Html.H<M>, src: string, poster: string, label: string, captions?: string) =>
   h.video
     .attrs({
-      src: `/compare/${id}.mp4`,
-      poster: `/compare/${id}.jpg`,
-      width: "960",
-      height: "540",
+      src,
+      poster,
+      width: captions ? "1000" : "1280",
+      height: captions ? "426" : "544",
       controls: "",
       playsinline: "",
       preload: "none",
       "aria-label": label,
     })
-    .children(
-      id === "cut" && h.track.attrs({ kind: "captions", src: "/compare/cut.vtt", srclang: "en", label: "English" }),
-    )
+    .children(captions && h.track.attrs({ kind: "captions", src: captions, srclang: "en", label: "English" }))
 
-const Code = <M>(h: Html.H<M>, value: string) => h.pre.children(h.code.children(value))
-
-const Demo = <M>(h: Html.H<M>, demo: Comparison["demos"][number]) =>
-  h.figure.children(
-    Video(h, demo.id, `Silent eclipse rendered with ${demo.name}. The moon crosses the sun from left to right.`),
-    h.figcaption.children(
-      h.strong.children(demo.name),
-      h.span.children(demo.version),
-      h.a.attrs({ href: `/compare/${demo.id}.mp4`, download: `${demo.id}.mp4` }).children("MP4"),
-      h.a.attrs({ href: demo.source, download: demo.file }).children(demo.file),
+// Native radios keep the camera fixed while the reader switches passes, even before hydration.
+const Breakdown = <M>(h: Html.H<M>) =>
+  h.section.attr("id", "tunnel").children(
+    Chapter(h, "01", race.title, "clac-photos"),
+    h.fieldset.class(styles.passes).children(
+      h.legend.children(race.intro),
+      ...layers.flatMap((layer) => {
+        const image = `/compare/${layer.id === "fly" ? "final" : layer.id}.jpg`
+        const radio = h.input.attrs({ type: "radio", name: "tunnel-pass", "aria-controls": `pass-${layer.id}` })
+        return [
+          h.label.children(
+            layer.id === "geometry" ? radio.attr("checked", "") : radio,
+            h.img.attrs({ src: image, alt: "", loading: "lazy", width: "160", height: "68" }),
+            h.span.children(layer.label, layer.id === "fly" && h.b.attr("aria-hidden", "true").children(" ▶")),
+          ),
+          h.figure
+            .attr("id", `pass-${layer.id}`)
+            .children(
+              layer.id === "fly"
+                ? Clip(h, "/compare/fly.mp4", image, layer.text)
+                : h.img.attrs({ src: image, alt: layer.text, width: "1600", height: "680", loading: "lazy" }),
+              h.figcaption.children(
+                h.span.children(layer.text),
+                h.a
+                  .attrs({ href: layer.id === "fly" ? "/compare/fly.mp4" : image, download: "" })
+                  .children(layer.id === "fly" ? "MP4" : "JPG"),
+              ),
+              Code(h, layer.code),
+            ),
+        ]
+      }),
     ),
+  )
+
+const Take = <M>(h: Html.H<M>, take: (typeof takes)[number]) => {
+  const url = `/compare/${take.id}`
+  return h.figure.class(styles.take).children(
+    Clip(
+      h,
+      `${url}.mp4`,
+      `${url}.jpg`,
+      `${take.label} radio call. The camera cuts to the tunnel at frame ${take.cut}.`,
+      `${url}.vtt`,
+    ),
+    h.figcaption.children(
+      h.strong.children(take.label),
+      h.a.attrs({ href: `${url}.json`, rel: "external" }).children("Timeline JSON"),
+      h.q.children(take.line),
+    ),
+    h.div
+      .class(styles.track)
+      .attr("aria-hidden", "true")
+      .children(h.span.style({ width: `${(take.cut / 167) * 100}%` }), h.span.style({ width: `${(90 / 167) * 100}%` })),
+    h.p
+      .class(styles.cues)
+      .children(h.span.children(`Engine · frame ${take.engine}`), h.strong.children(`Cut · frame ${take.cut}`)),
+  )
+}
+
+const Edit = <M>(h: Html.H<M>, page: Comparison) =>
+  h.section.attr("id", "edit").children(
+    Chapter(h, "02", race.edit, "clac-hears"),
+    h.p.children(race.change),
+    h.div.class(styles.pair).children(...takes.map((take) => Take(h, take))),
+    h.div
+      .class(styles.pair)
+      .children(
+        h.div.children(h.h3.children("corte"), h.p.children(race.timing), Code(h, race.cue)),
+        h.div.children(h.h3.children(page.name), h.p.children(page.timing), Code(h, page.code)),
+      ),
+    h.details.attr("id", "sound").children(
+      h.summary.children("Hear the mix with and without ducking"),
+      h.p.children(race.audio),
+      h.div.class(styles.pair).children(
+        ...["flat", "ducked"].map((id) => {
+          const label = id === "flat" ? "Fixed levels" : "Dialogue lowers the mix"
+          return h.figure.children(
+            h.audio.attrs({ src: `/compare/${id}.m4a`, controls: "", preload: "none", "aria-label": label }),
+            h.figcaption.children(h.strong.children(label)),
+          )
+        }),
+      ),
+      h.div
+        .class(styles.pair)
+        .children(
+          h.div.children(h.h3.children("corte"), Code(h, race.duck)),
+          h.div.children(h.h3.children(page.name), h.p.children(page.audio), Code(h, page.mix)),
+        ),
+    ),
+    h.details
+      .attr("id", "inspect")
+      .children(
+        h.summary.children("Verify the cut, mix and 90 reused frames"),
+        h.p.children(race.inspect),
+        Code(h, race.verify),
+        h.p.children(race.reuse),
+        Links(h, race.proof),
+        h.p.children(page.review),
+        Code(h, page.inspect),
+      ),
+    h.details
+      .attr("id", "reproduce")
+      .children(
+        h.summary.children(`Play the ${page.name} edit and reproduce both versions`),
+        h.p.children(race.method),
+        h.div
+          .class(styles.pair)
+          .children(
+            h.figure.children(
+              Clip(
+                h,
+                page.movie,
+                "/compare/long.jpg",
+                `Revised edit assembled in ${page.name} from corte footage.`,
+                "/compare/long.vtt",
+              ),
+              h.figcaption.children(
+                h.strong.children(page.name),
+                h.a.attrs({ href: page.movie, download: "" }).children("MP4"),
+                h.a.attrs({ href: page.source, download: page.file }).children(page.file),
+              ),
+            ),
+            h.div.children(
+              h.p.children(`In a separate folder, save ${page.file} and the media pack. ${race.delivery}`),
+              h.a
+                .attrs({ href: "/compare/launch-media.zip", download: "" })
+                .children("Download the two clips and three stems (ZIP)"),
+              Code(h, page.commands),
+            ),
+          ),
+        h.h3.children(
+          "corte · ",
+          h.a.attrs({ href: page.film.source, download: "Perihelion.ts" }).children("Perihelion.ts"),
+        ),
+        h.p.children(buildNote),
+        Code(h, race.commands),
+      ),
   )
 
 const ShortFilm = <M>(h: Html.H<M>, { film, corteVersion, name }: Comparison) =>
@@ -101,30 +251,33 @@ export const comparisonPage = (engine: Competitor) => {
       Seo.comparison(page),
     ],
     view: (h) =>
-      h.article.class(styles.page).children(
-        h.header
-          .class(styles.hero)
-          .children(
-            h.p
-              .class(styles.kicker)
-              .children(h.span.children("Engine comparison"), h.time.attr("datetime", reviewed).children(reviewed)),
-            h.h1.children("corte ", h.span.children("vs"), " ", name),
-            h.p.class(styles.summary).children(...page.choices.map((choice) => h.span.children(choice))),
-          ),
-        ShortFilm(h, page),
-        h.nav
-          .class(styles.index)
-          .attr("aria-label", "On this page")
-          .children(
-            h.a.attr("href", "#comparison").children("Workflows"),
-            h.a.attr("href", "#eclipse").children("Side by side"),
-            h.a.attr("href", "#sound").children("Sound & timing"),
-          ),
-        h.section
-          .attr("id", "comparison")
-          .children(
-            Chapter(h, "01", "Which engine fits?", "clac-looks"),
-            h.p.children(page.decision),
+      h.article
+        .class(styles.page)
+        .onMount(Playback())
+        .children(
+          h.header
+            .class(styles.hero)
+            .children(
+              h.p
+                .class(styles.kicker)
+                .children(h.span.children("Engine comparison"), h.time.attr("datetime", reviewed).children(reviewed)),
+              h.h1.children("corte ", h.span.children("vs"), " ", name),
+              h.p.class(styles.summary).children(...page.choices.map((choice) => h.span.children(choice))),
+            ),
+          ShortFilm(h, page),
+          h.nav
+            .class(styles.index)
+            .attr("aria-label", "On this page")
+            .children(
+              h.a.attr("href", "#tunnel").children("3D breakdown"),
+              h.a.attr("href", "#edit").children("Edit & sound"),
+              h.a.attr("href", "#comparison").children("Workflows"),
+            ),
+          Breakdown(h),
+          Edit(h, page),
+          h.section.attr("id", "comparison").children(
+            Chapter(h, "03", "Which engine fits?", "clac-looks"),
+
             h.table
               .attr("aria-label", "Film production workflows")
               .children(
@@ -162,81 +315,20 @@ export const comparisonPage = (engine: Competitor) => {
                 ),
               ),
           ),
-        h.section
-          .attr("id", "eclipse")
-          .children(
-            Chapter(h, "02", "One shot, two renders", "clac-photos"),
-            h.div.class(styles.pair).children(...page.demos.map((demo) => Demo(h, demo))),
-            h.details
-              .attr("id", "reproduce")
-              .children(
-                h.summary.children("Reproduce the eclipse and inspect frame 60"),
-                h.p.children(method),
-                h.p.children(page.setup),
-                h.div
-                  .class(styles.pair)
-                  .children(
-                    ...page.demos.map((demo) =>
-                      h.div.children(
-                        h.h3.children(
-                          demo.name,
-                          " · ",
-                          h.a.attrs({ href: demo.source, download: demo.file }).children(demo.file),
-                        ),
-                        Code(h, demo.code),
-                        Code(h, demo.commands),
-                      ),
-                    ),
-                  ),
-                h.h3.children(inspection.title),
-                h.p.children(inspection.text),
-                Code(h, inspection.command),
-                h.p.class(styles.kicker).children("Scene JSON · excerpt"),
-                Code(h, inspection.output),
-              ),
-          ),
-        h.section
-          .attr("id", "sound")
-          .children(
-            Chapter(h, "03", cut.title, "clac-hears"),
-            h.div
-              .class(styles.pair)
-              .children(
-                h.figure.children(
-                  Video(h, "cut", cut.text),
-                  h.figcaption.children(
-                    h.strong.children(`corte ${page.corteVersion}`),
-                    h.a.attrs({ href: "/compare/cut.mp4", download: "cut.mp4" }).children("MP4"),
-                    h.a.attrs({ href: "/compare/Cut.ts", download: "Cut.ts" }).children("Cut.ts"),
-                  ),
-                ),
-                h.div.children(h.p.children(cut.text), Code(h, cut.code)),
-              ),
-            h.details.children(
-              h.summary.children("Check the timing and audio levels"),
-              h.p.children(cut.result),
-              h.p.children(
-                h.a.attrs({ href: "/compare/timeline.json", rel: "external" }).children("Timeline JSON"),
-                " · ",
-                h.a.attrs({ href: "/compare/audio.json", rel: "external" }).children("Audio JSON"),
-              ),
-              Code(h, cut.commands),
+          h.details
+            .attr("id", "sources")
+            .children(h.summary.children("Sources and versions"), h.p.children(buildNote), Links(h, page.sources)),
+          h.nav
+            .class(styles.more)
+            .attr("aria-label", "Further reading")
+            .children(
+              GetStarted(h),
+              Links(h, [
+                { label: "Checks for agents", href: SiteRoute.print(SiteRoute.Agents()) },
+                ...comparisonLinks.filter((link) => link.href !== path),
+                { label: "Read as Markdown", href: markdown },
+              ]),
             ),
-          ),
-        h.details
-          .attr("id", "sources")
-          .children(h.summary.children("Sources and versions"), h.p.children(buildNote), Links(h, page.sources)),
-        h.nav
-          .class(styles.more)
-          .attr("aria-label", "Further reading")
-          .children(
-            GetStarted(h),
-            Links(h, [
-              { label: "Checks for agents", href: SiteRoute.print(SiteRoute.Agents()) },
-              ...comparisonLinks.filter((link) => link.href !== path),
-              { label: "Read as Markdown", href: markdown },
-            ]),
-          ),
-      ),
+        ),
   })
 }

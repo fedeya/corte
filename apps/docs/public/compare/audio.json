@@ -1,9 +1,0 @@
-{
-  "loudness": -15.130183680715822,
-  "truePeak": -1.921266747936753,
-  "attenuationDb": 0,
-  "target": {
-    "loudness": -14,
-    "warning": "The track is 1.1 LU below the target of -14 LUFS. Encoding and the loudness gate can change which passages count."
-  }
-}

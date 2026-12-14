@@ -1,0 +1,26 @@
+{
+  "audio": {
+    "loudness": -14.058168231477067,
+    "truePeak": -1.5561743622379733,
+    "attenuationDb": 0,
+    "target": {
+      "loudness": -14
+    }
+  },
+  "incremental": {
+    "frames": 167,
+    "hits": 1,
+    "misses": 76,
+    "rasterizationsAvoided": 91,
+    "segments": {
+      "count": 4,
+      "reused": 2,
+      "framesReused": 90,
+      "encoded": 2,
+      "changed": 0,
+      "rejected": 0,
+      "stored": 2,
+      "unkept": 0
+    }
+  }
+}
