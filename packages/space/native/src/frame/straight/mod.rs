@@ -81,6 +81,7 @@ impl Straight {
             },
             wgpu::Extent3d { width, height, depth_or_array_layers: 1 },
         );
+        let waiting = std::time::Instant::now();
         let submitted = submit(gpu, encoder, scope)?;
         let slice = readback.buffer.slice(..);
         let (sender, receiver) = std::sync::mpsc::channel();
@@ -90,6 +91,10 @@ impl Straight {
         // Waits for this frame only: others may be drawing behind it.
         gpu.device.poll(wgpu::PollType::Wait { submission_index: Some(submitted), timeout: None }).map_err(failure)?;
         receiver.recv().map_err(failure)?.map_err(failure)?;
+        super::timing::record(|work| {
+            work.readback_wait_ms += waiting.elapsed().as_secs_f64() * 1e3;
+            work.readback_bytes += u64::from(width) * u64::from(height) * 4;
+        });
         {
             let mapped = slice.get_mapped_range().map_err(failure)?;
             let row = (width * 4) as usize;

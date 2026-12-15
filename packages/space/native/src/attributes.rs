@@ -61,6 +61,7 @@ impl Columns {
                 return Err(failure(format!("invalid shader attribute buffer {i} ({size} bytes)")));
             }
             if let Some(column) = self.0.get_mut(i).filter(|c| c.buffer.size() >= size) {
+                crate::frame::timing::record(|work| work.column_hits += 1);
                 if gpu_floats.is_none() {
                     changes(bytemuck::cast_slice(&column.values), bytes, |offset, changed| {
                         uploaded += changed.len() as u64;
@@ -70,6 +71,7 @@ impl Columns {
                 column.values = values.clone();
                 column.floats = floats;
             } else {
+                crate::frame::timing::record(|work| work.column_misses += 1);
                 let buffer = gpu.device.create_buffer(&wgpu::BufferDescriptor {
                     label: Some(if gpu_floats.is_some() { "computed column" } else { "film attribute" }),
                     // Copies placed on the GPU are drawn straight from the rows they're written to, and

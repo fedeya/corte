@@ -19,6 +19,7 @@ const ADD: wgpu::BlendState = wgpu::BlendState {
 
 pub(super) struct Scatter {
     march: wgpu::RenderPipeline,
+    volume: wgpu::RenderPipeline,
     /// Added a pixel at a time, then to each sample of a pixel.
     add: [wgpu::RenderPipeline; 2],
 }
@@ -33,7 +34,7 @@ impl Scatter {
             bind_group_layouts: &[Some(&kit.layouts.transmission)],
             immediate_size: 0,
         });
-        let march = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+        let pipeline = |entry| device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
             label: Some("scatter"),
             layout: Some(&layout),
             vertex: wgpu::VertexState { module: &module, entry_point: Some("vs_full"), compilation_options: Default::default(), buffers: &[] },
@@ -42,7 +43,7 @@ impl Scatter {
             multisample: Default::default(),
             fragment: Some(wgpu::FragmentState {
                 module: &module,
-                entry_point: Some("fs_scatter"),
+                entry_point: Some(entry),
                 compilation_options: Default::default(),
                 targets: &[Some(wgpu::ColorTargetState { format: COLOR, blend: None, write_mask: wgpu::ColorWrites::ALL })],
             }),
@@ -52,9 +53,38 @@ impl Scatter {
         let add = include_str!("add.wgsl");
         let textures = &kit.layouts.post[3];
         Scatter {
-            march,
+            march: pipeline("fs_scatter"),
+            volume: pipeline("fs_volume"),
             add: [1, MSAA].map(|samples| kit.pipeline("scatter add", add, "fs_scatter_add", textures, [COLOR], Some(ADD), samples, false)),
         }
+    }
+
+    /// The foreground light up to each depth, shared by every transparent
+    /// fragment of this view. Rebuild it for each camera and shutter sample.
+    pub(super) fn volume<'a>(&self, scene: &Scene, view: &super::scene::View, targets: &'a crate::targets::Targets, encoder: &mut wgpu::CommandEncoder) -> &'a wgpu::TextureView {
+        let atlas = targets.volume.get_or_init(|| {
+            let size = targets.size;
+            scene.gpu.device.create_texture(&wgpu::TextureDescriptor {
+                label: Some("fog depths"),
+                size: wgpu::Extent3d { width: size.width.next_multiple_of(8), height: size.height.next_multiple_of(8), depth_or_array_layers: 1 },
+                mip_level_count: 1,
+                sample_count: 1,
+                dimension: wgpu::TextureDimension::D2,
+                format: COLOR,
+                usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::RENDER_ATTACHMENT,
+                view_formats: &[],
+            }).create_view(&Default::default())
+        });
+        let group = scene.frame_group(&view.frame, targets, Some((&targets.images[0], &targets.normal)), None);
+        super::timing::within("fog volume");
+        {
+            let mut pass = super::pass(encoder, "fog volume", atlas, CLEARED);
+            pass.set_pipeline(&self.volume);
+            pass.set_bind_group(0, &group, &[]);
+            pass.draw(0..3, 0..1);
+        }
+        super::timing::within("clear things");
+        atlas
     }
 
     /// Marches the fog of `scene` seen as `post.frame` says, and adds its light to `into`, or to the
@@ -63,7 +93,7 @@ impl Scatter {
         let targets = post.targets;
         let scattered = targets.scattered.as_ref().ok_or_else(|| failure("fog drawn on targets made without scattered light"))?;
         // Bound as the clear things' frame, the image it's added to after, not read.
-        let group = scene.frame_group(post.frame, targets, Some((&targets.images[1 - current], &targets.normal)));
+        let group = scene.frame_group(post.frame, targets, Some((&targets.images[1 - current], &targets.normal)), None);
         {
             let mut pass = super::pass(encoder, "scatter", scattered, CLEARED);
             pass.set_pipeline(&self.march);

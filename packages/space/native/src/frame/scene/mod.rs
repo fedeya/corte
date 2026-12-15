@@ -63,7 +63,7 @@ type Made = std::sync::OnceLock<wgpu::RenderPipeline>;
 pub(super) struct Lit {
     maker: Arc<Maker>,
     mode: Mode,
-    made: [[[Made; 2]; 2]; 2],
+    made: [[[[Made; 2]; 2]; 2]; 2],
 }
 
 impl Lit {
@@ -71,12 +71,16 @@ impl Lit {
     /// drawn this way yet.
     pub(super) fn get(&self, many: usize, double_sided: bool, mirrored: bool) -> &wgpu::RenderPipeline {
         let samples = if many == 0 { 1 } else { MSAA };
-        self.made[many][usize::from(double_sided)][usize::from(mirrored)].get_or_init(|| self.maker.pipeline(self.mode, !double_sided, winding(mirrored), samples))
+        let counted = matches!(self.mode, Mode::Blend | Mode::Transmission) && super::timing::counting();
+        let slot = &self.made[usize::from(counted)][many][usize::from(double_sided)][usize::from(mirrored)];
+        super::timing::record(|work| {
+            if slot.get().is_some() { work.pipeline_hits += 1; } else { work.pipeline_misses += 1; }
+        });
+        slot.get_or_init(|| self.maker.pipeline(self.mode, !double_sided, winding(mirrored), samples, counted))
     }
 }
 
-/// Pipelines that draw at one sample a pixel in `mode`, on both sides or one, by winding: fog up to
-/// a pane, the depth of clear things, and the faces turned away where one-sided things end.
+/// Pipelines that draw at one sample a pixel in `mode`, on both sides or one, by winding: the depth of clear things, and the faces turned away where one-sided things end.
 pub(super) struct Pane {
     maker: Arc<Maker>,
     mode: Mode,
@@ -85,7 +89,7 @@ pub(super) struct Pane {
 
 impl Pane {
     pub(super) fn get(&self, double_sided: bool, mirrored: bool) -> &wgpu::RenderPipeline {
-        self.made[usize::from(double_sided)][usize::from(mirrored)].get_or_init(|| self.maker.pipeline(self.mode, !double_sided, winding(mirrored), 1))
+        self.made[usize::from(double_sided)][usize::from(mirrored)].get_or_init(|| self.maker.pipeline(self.mode, !double_sided, winding(mirrored), 1, false))
     }
 }
 
@@ -116,7 +120,6 @@ pub(super) enum Mode {
     Solid,
     Blend,
     Transmission,
-    Pane,
     ClearDepth,
     Front,
     Back,
@@ -161,10 +164,10 @@ impl Things {
 }
 
 impl Maker {
-    fn pipeline(&self, mode: Mode, cull: bool, front_face: wgpu::FrontFace, samples: u32) -> wgpu::RenderPipeline {
+    fn pipeline(&self, mode: Mode, cull: bool, front_face: wgpu::FrontFace, samples: u32, counted: bool) -> wgpu::RenderPipeline {
         let layout = if mode == Mode::Transmission { &self.transmission } else { &self.frame };
         super::COUNTERS.pipelines.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-        let clear = matches!(mode, Mode::Blend | Mode::Transmission | Mode::Pane);
+        let clear = matches!(mode, Mode::Blend | Mode::Transmission);
         let premultiplied = wgpu::BlendState {
             color: wgpu::BlendComponent { src_factor: wgpu::BlendFactor::One, dst_factor: wgpu::BlendFactor::OneMinusSrcAlpha, operation: wgpu::BlendOperation::Add },
             alpha: wgpu::BlendComponent { src_factor: wgpu::BlendFactor::One, dst_factor: wgpu::BlendFactor::OneMinusSrcAlpha, operation: wgpu::BlendOperation::Add },
@@ -172,6 +175,10 @@ impl Maker {
         let solid_targets = [Some(COLOR.into()), Some(NORMAL.into()), Some(DEPTH_VIEW.into())];
         let clear_depth_targets = [Some(DEPTH_VIEW.into()), Some(NORMAL.into())];
         let clear_targets = [Some(wgpu::ColorTargetState { format: COLOR, blend: (mode == Mode::Blend).then_some(premultiplied), write_mask: wgpu::ColorWrites::ALL })];
+        let add = wgpu::BlendComponent { src_factor: wgpu::BlendFactor::One, dst_factor: wgpu::BlendFactor::One, operation: wgpu::BlendOperation::Add };
+        let counted_targets = [clear_targets[0].clone(), Some(wgpu::ColorTargetState {
+            format: crate::gpu::SINGLE, blend: Some(wgpu::BlendState { color: add, alpha: add }), write_mask: wgpu::ColorWrites::RED,
+        })];
         let layer = |write_mask| Some(wgpu::ColorTargetState { format: LAYER_DEPTHS, blend: None, write_mask });
         let front_targets = [Some(NORMAL.into()), layer(wgpu::ColorWrites::RED)];
         let back_targets = [layer(wgpu::ColorWrites::GREEN)];
@@ -184,7 +191,6 @@ impl Maker {
         self.device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
             label: Some(match mode {
                 Mode::Front | Mode::Back => "occlusion layer",
-                Mode::Pane => "pane fog",
                 _ if clear => "clear",
                 _ => "solid",
             }),
@@ -192,7 +198,7 @@ impl Maker {
             vertex: wgpu::VertexState { module: &self.vs, entry_point: Some("vs_scene"), compilation_options: Default::default(), buffers: &buffers(&vertex, &instance) },
             primitive: wgpu::PrimitiveState { topology: wgpu::PrimitiveTopology::TriangleList, front_face, cull_mode, ..Default::default() },
             // Depth reversed: near is 1, far 0, for precision all the way out.
-            depth_stencil: (mode != Mode::Pane).then_some(wgpu::DepthStencilState {
+            depth_stencil: Some(wgpu::DepthStencilState {
                 format: DEPTH,
                 depth_write_enabled: Some(!clear),
                 depth_compare: Some(wgpu::CompareFunction::Greater),
@@ -206,8 +212,9 @@ impl Maker {
                 entry_point: Some(match mode {
                     Mode::Front => "fs_front",
                     Mode::Back => "fs_back",
+                    Mode::Transmission if counted => "fs_count_transmission",
+                    Mode::Blend if counted => "fs_count_clear",
                     Mode::Transmission => "fs_transmission",
-                    Mode::Pane => "fs_pane_fog",
                     Mode::ClearDepth => "fs_clear_depth",
                     Mode::Blend => "fs_clear",
                     Mode::Solid if samples > 1 => "fs_scene_covered",
@@ -218,6 +225,7 @@ impl Maker {
                     Mode::ClearDepth => &clear_depth_targets,
                     Mode::Front => &front_targets,
                     Mode::Back => &back_targets,
+                    _ if counted => &counted_targets,
                     _ if clear => &clear_targets,
                     _ => &solid_targets,
                 },
@@ -243,7 +251,6 @@ pub(super) struct Batch {
     pub(super) mirrored: bool,
     pub(super) double_sided: bool,
     pub(super) transmits: bool,
-    pub(super) may_blur: bool,
     /// The copies placed on the GPU whose rows it draws, or none for the instance buffer's.
     copies: Option<usize>,
     /// For a template row inside levels of detail, which row of how many: each view draws the
@@ -283,11 +290,9 @@ fn batches(rows: Vec<(&Instance, Option<Copied>)>, ordered: bool) -> (Vec<Batch>
         // Each pane reads the accumulated image behind it. Even copies of one mesh
         // need separate draws so the next pane sees the preceding one.
         let transmits = ordered && row.flags as u32 & TRANSMITS != 0;
-        // A surface shader can raise roughness even on an otherwise polished pane.
-        let may_blur = transmits && (row.roughness > 0.02 || shader != 0);
         match batches.last_mut() {
             Some(last) if !transmits && !last.transmits && last.layer == layer && last.views == views && last.shader == shader && last.mesh == mesh && last.points == points && last.texture == texture && last.normal_map == normal_map && last.mirrored == mirrored && last.double_sided == double_sided => last.count += 1,
-            _ => batches.push(Batch { mesh, points, shader, layer, views, transmits, may_blur, texture, normal_map, mirrored, double_sided, copies: None, chosen: None, first: index as u32, count: 1 }),
+            _ => batches.push(Batch { mesh, points, shader, layer, views, transmits, texture, normal_map, mirrored, double_sided, copies: None, chosen: None, first: index as u32, count: 1 }),
         }
     }
     for (row, copied) in copied {
@@ -299,7 +304,6 @@ fn batches(rows: Vec<(&Instance, Option<Copied>)>, ordered: bool) -> (Vec<Batch>
             layer: row.unlit as u32 / 4,
             views: row.views as u32,
             transmits: false,
-            may_blur: false,
             texture: row.texture as i32,
             normal_map: row.normal_map as i32,
             mirrored: row.flags as u32 & MIRRORED != 0,
@@ -520,7 +524,7 @@ impl<'a> Scene<'a> {
     pub(super) fn view(&self, uniform: &FrameUniform, shadows: &Targets) -> View {
         let gpu = self.gpu;
         let frame = gpu.device.create_buffer_init(&wgpu::util::BufferInitDescriptor { label: Some("frame"), contents: bytemuck::bytes_of(uniform), usage: wgpu::BufferUsages::UNIFORM });
-        let group = self.frame_group(&frame, shadows, None);
+        let group = self.frame_group(&frame, shadows, None, None);
         View { uniform: *uniform, frame, group, mirrored: false, clears: None, excluded: Vec::new(), readers: Vec::new(), bit: CAMERA }
     }
 
@@ -542,7 +546,7 @@ impl<'a> Scene<'a> {
         wide
     }
 
-    pub(super) fn frame_group(&self, frame: &wgpu::Buffer, shadows: &Targets, behind: Option<(&wgpu::TextureView, &wgpu::TextureView)>) -> wgpu::BindGroup {
+    pub(super) fn frame_group(&self, frame: &wgpu::Buffer, shadows: &Targets, behind: Option<(&wgpu::TextureView, &wgpu::TextureView)>, volume: Option<&wgpu::TextureView>) -> wgpu::BindGroup {
         let gpu = self.gpu;
         let mut entries = vec![
             wgpu::BindGroupEntry { binding: 0, resource: frame.as_entire_binding() },
@@ -564,7 +568,7 @@ impl<'a> Scene<'a> {
             }
             &gpu.layouts.transmission
         } else {
-            entries.push(wgpu::BindGroupEntry { binding: AMBIENT_BINDING, resource: wgpu::BindingResource::TextureView(&shadows.occlusion) });
+            entries.push(wgpu::BindGroupEntry { binding: AMBIENT_BINDING, resource: wgpu::BindingResource::TextureView(volume.unwrap_or(&shadows.occlusion)) });
             &gpu.layouts.frame
         };
         gpu.device.create_bind_group(&wgpu::BindGroupDescriptor { label: Some("frame"), layout, entries: &entries })

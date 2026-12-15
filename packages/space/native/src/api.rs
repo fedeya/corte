@@ -327,8 +327,8 @@ pub fn space_counters() -> SpaceCounters {
 /// Times each step of drawing 3D on the GPU, for the worlds drawn from now on, or stops. Only a
 /// GPU that writes times at the ends of passes is timed; the worlds others draw are counted.
 #[napi]
-pub fn space_measure(on: bool) {
-    crate::frame::timing::measure(on);
+pub fn space_measure(on: bool, coverage: Option<bool>) {
+    crate::frame::timing::measure(on, coverage.unwrap_or(false));
 }
 
 /// A step of drawing a world: what it draws, the milliseconds its passes took on the GPU in all,
@@ -340,12 +340,31 @@ pub struct SpaceStepTime {
     pub samples: u32,
 }
 
+/// Resource activity during one measured world. Overdraw counts the first main view.
+#[napi(object)]
+pub struct SpaceWork {
+    pub uploaded_bytes: f64,
+    pub readback_bytes: f64,
+    pub readback_wait_ms: f64,
+    pub target_wait_ms: f64,
+    pub target_hits: u32,
+    pub target_misses: u32,
+    pub column_hits: u32,
+    pub column_misses: u32,
+    pub pipeline_hits: u32,
+    pub pipeline_misses: u32,
+    pub covered_pixels: u32,
+    pub transparent_layers: f64,
+    pub peak_layers: f64,
+}
+
 /// A world drawn while timed: its shutter's samples, 1 without one, and its steps in the order
 /// each first ran.
 #[napi(object)]
 pub struct SpaceWorldTime {
     pub samples: u32,
     pub steps: Vec<SpaceStepTime>,
+    pub work: SpaceWork,
 }
 
 /// The worlds drawn while timed, in the order they were drawn, and how many more a GPU drew that
@@ -366,6 +385,21 @@ pub fn space_measured() -> SpaceMeasured {
             .into_iter()
             .map(|world| SpaceWorldTime {
                 samples: world.exposures,
+                work: SpaceWork {
+                    uploaded_bytes: world.work.uploaded_bytes as f64,
+                    readback_bytes: world.work.readback_bytes as f64,
+                    readback_wait_ms: world.work.readback_wait_ms,
+                    target_wait_ms: world.work.target_wait_ms,
+                    target_hits: world.work.target_hits,
+                    target_misses: world.work.target_misses,
+                    column_hits: world.work.column_hits,
+                    column_misses: world.work.column_misses,
+                    pipeline_hits: world.work.pipeline_hits,
+                    pipeline_misses: world.work.pipeline_misses,
+                    covered_pixels: world.work.covered_pixels,
+                    transparent_layers: world.work.transparent_layers,
+                    peak_layers: world.work.peak_layers,
+                },
                 steps: world
                     .steps
                     .into_iter()

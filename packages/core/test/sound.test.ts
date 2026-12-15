@@ -1,5 +1,5 @@
 import { expect, it } from "@effect/vitest"
-import { Effect } from "effect"
+import { Effect, Schema } from "effect"
 import { defaultFont } from "../../../examples/hello-video/settings.ts"
 import { Film, Sound, Speech, Video } from "corte-video"
 import { Foley } from "corte-video/kit"
@@ -36,7 +36,7 @@ const peak = (wav: Uint8Array) => {
 const Black = Video.view({ name: "Black", view: (h) => h.group() })
 
 // The WAV of every clip a film plays, by the name of its sound, each sound played on the film's start.
-const mixOf = Effect.fnUntraced(function* (sounds: ReadonlyArray<Sound.Sound>) {
+const prepare = Effect.fnUntraced(function* (sounds: ReadonlyArray<Sound.Sound>) {
   const film = Film.make({
     video: { width: 16, height: 16, fps: 10 },
     defaultFont,
@@ -49,7 +49,11 @@ const mixOf = Effect.fnUntraced(function* (sounds: ReadonlyArray<Sound.Sound>) {
         }),
       ),
   })
-  const prepared = yield* Film.prepare(film, undefined)
+  return yield* Film.prepare(film, undefined)
+})
+
+const mixOf = Effect.fnUntraced(function* (sounds: ReadonlyArray<Sound.Sound>) {
+  const prepared = yield* prepare(sounds)
   return new Map(clipsOf(prepared).map((clip) => [clip.name, { bytes: clip.wav, role: clip.role }]))
 })
 
@@ -99,5 +103,56 @@ it.effect("keeps each sound's role in the mix: effects unless it says", () =>
     expect(mix.get("score")?.role).toBe("music")
     expect(mix.get("rain")?.role).toBe("ambience")
     expect(mix.get(Foley.impact().name)?.role).toBe("effects")
+  }).pipe(Effect.provide(services)),
+)
+
+it.effect("generates stereo once on demand, sharing it across placements and named arguments", () =>
+  Effect.gen(function* () {
+    let fills = 0
+    const note = Sound.make("duet", { args: { hz: Schema.Finite } }, ({ hz }) => ({
+      length: "1 second",
+      sampleRate: 24_000,
+      channels: 2,
+      points: { accent: "0.5 seconds" },
+      render: ([left, right], rate) => {
+        fills++
+        expect(left.length).toBe(rate)
+        left.fill(hz / 880)
+        right.fill(-hz / 880)
+      },
+    }))
+    const a = note({ hz: 440 })
+    expect(note({ hz: 440 })).toBe(a)
+    expect(a.points.has("accent")).toBe(true)
+    expect(fills).toBe(0)
+    const mix = yield* mixOf([a, a])
+    expect(fills).toBe(1)
+    expect(mix.has(a.name)).toBe(true)
+    if (a.source._tag !== "Samples") return yield* Effect.die("Expected stereo samples")
+    expect(a.source.channels.map((c) => c[0])).toEqual([0.5, -0.5])
+    expect(fills).toBe(1)
+  }).pipe(Effect.provide(services)),
+)
+
+it.effect("drawing a frame leaves a generated score untouched until its samples are needed", () =>
+  Effect.gen(function* () {
+    let fills = 0
+    const options = {
+      length: "1 second",
+      channels: 1,
+      render: ([mono]: readonly [Float32Array]) => {
+        fills++
+        mono.fill(0.25)
+        return undefined
+      },
+    } as const
+    const prepared = yield* prepare([Sound.generate("score", options)])
+    yield* prepared.sceneAt(Film.FrameIndex.make(0))
+    expect(fills).toBe(0)
+    expect(clipsOf(prepared)).toHaveLength(1)
+    expect(fills).toBe(1)
+    const error = yield* Effect.flip(prepare([Sound.generate("invalid", { ...options, sampleRate: 0 })]))
+    expect(error.message).toContain("sample rate")
+    expect(fills).toBe(1)
   }).pipe(Effect.provide(services)),
 )

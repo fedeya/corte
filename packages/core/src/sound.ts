@@ -37,8 +37,8 @@ export type Play = (age: number, noise: () => number) => number
 const TypeId = "~corte/Sound"
 
 /**
- * Where a sound's samples come from: its value at each age, made at 48 kHz, or samples in hand, a
- * channel each, at their own rate.
+ * Where a sound's samples come from: its value at each age, made at 48 kHz, or samples at
+ * their own rate. Reading `channels` on a generated sound fills them on first use.
  *
  * @category models
  */
@@ -85,6 +85,9 @@ type Points = Readonly<Record<string, Moment.Span>> & { readonly start?: never; 
 
 /** The points a sound made with `points` names. */
 type Named<P> = Extract<keyof P, string>
+
+// Every variant of a sound family must supply the cues its callers can use.
+type WithPoints<P> = [keyof P] extends [never] ? Record<never, never> : { readonly points: P }
 
 /**
  * What a synthesized sound is made of: its length, its role, the points it names, and its value at
@@ -144,7 +147,7 @@ const makeSound = <P extends string>(
  */
 export const synth = <const P extends Points = Record<never, never>>(
   name: string,
-  options: SynthOptions<P>,
+  options: SynthOptions<P> & WithPoints<P>,
 ): Sound<Named<P>> =>
   makeSound(name, Span.durationOf(options.length, "Sound.synth length"), options, {
     _tag: "Synth",
@@ -176,6 +179,7 @@ export const synth = <const P extends Points = Record<never, never>>(
  * })
  * ```
  *
+ * Return the options of `Sound.synth` or `Sound.generate` for each set of args.
  * Args the Schema rejects make a sound that fails the film when it's played, saying why.
  *
  * @category constructors
@@ -183,8 +187,18 @@ export const synth = <const P extends Points = Record<never, never>>(
 export const make = <const Fields extends Args, const P extends Points = Record<never, never>>(
   name: string,
   options: { readonly args: Fields },
-  sound: (args: Schema.Struct.Type<Fields>) => SynthOptions<P>,
+  sound: (
+    args: Schema.Struct.Type<Fields>,
+  ) => WithPoints<P> &
+    (
+      | (SynthOptions<P> & { readonly channels?: never; readonly sampleRate?: never })
+      | (GenerateOptions<P> & { readonly seed?: never })
+    ),
 ): ((args: Schema.Struct.Type<Fields>) => Sound<Named<P>>) => {
+  const create = (key: string, args: Schema.Struct.Type<Fields>) => {
+    const definition = sound(args)
+    return definition.channels === undefined ? synth<P>(key, definition) : generate<P>(key, definition)
+  }
   const encode = Schema.encodeResult(Schema.toCodecJson(Schema.Struct(options.args)))
   const made = MutableHashMap.empty<Schema.Struct.Type<Fields>, Sound<Named<P>>>()
   return (args) => {
@@ -192,7 +206,7 @@ export const make = <const Fields extends Args, const P extends Points = Record<
     if (Option.isSome(known)) return known.value
     const encoded = encode(args)
     const fresh = Result.isSuccess(encoded)
-      ? synth(`${name}${describe(encoded.success)}`, sound(args))
+      ? create(`${name}${describe(encoded.success)}`, args)
       : makeSound<Named<P>>(
           `${name} (args it can't take)`,
           Duration.zero,
@@ -218,6 +232,83 @@ const describe = (encoded: unknown): string => {
   if (typeof encoded !== "object" || encoded === null || Array.isArray(encoded)) return ` (${JSON.stringify(encoded)})`
   const fields = Object.entries(encoded).map(([key, value]) => `${key}: ${JSON.stringify(value)}`)
   return fields.length === 0 ? "" : ` (${fields.join(", ")})`
+}
+
+/** The timing and channel layout of a sound filled on first use.
+ * @category models
+ */
+export type GenerateOptions<P extends Points> = {
+  readonly length: Moment.Span
+  readonly sampleRate?: number | undefined
+  readonly role?: Role | undefined
+  readonly points?: P | undefined
+} & (
+  | { readonly channels: 1; readonly render: (channels: readonly [Float32Array], sampleRate: number) => undefined }
+  | {
+      readonly channels: 2
+      readonly render: (channels: readonly [left: Float32Array, right: Float32Array], sampleRate: number) => undefined
+    }
+)
+
+/**
+ * A mono or stereo sound (effects by default), for a score or an
+ * instrument that keeps state between samples. The timeline knows its length
+ * without playing it. The first mix, analysis or read of its samples runs
+ * `render` once per sound and keeps the result. A silent picture that reads
+ * the music still needs its samples.
+ *
+ * Fill the zeroed channels deterministically, from -1 to 1. Start any state
+ * inside the callback. Its return type is `undefined` to rule out asynchronous
+ * fills. The rate defaults to
+ * 48,000 samples per second. The length is rounded to the nearest sample.
+ *
+ * ```ts
+ * import { Sound } from "corte-video"
+ *
+ * export const bell = Sound.generate("bell", {
+ *   length: "2 seconds",
+ *   channels: 2,
+ *   render: ([left, right], rate) => {
+ *     for (let i = 0; i < left.length; i++) {
+ *       const t = i / rate
+ *       left[i] = Math.exp(-3 * t) * Math.sin(440 * Math.PI * t)
+ *       right[i] = Math.exp(-3 * t) * Math.sin(442 * Math.PI * t)
+ *     }
+ *   },
+ * })
+ * ```
+ *
+ * @category constructors
+ */
+export const generate = <const P extends Points = Record<never, never>>(
+  name: string,
+  options: GenerateOptions<P> & WithPoints<P>,
+): Sound<Named<P>> => {
+  const rate = options.sampleRate ?? mixRate
+  const requested = Span.durationOf(options.length, "Sound.generate length")
+  const count = Math.round(Duration.toSeconds(requested) * rate)
+  const valid = isRate(rate) && Number.isSafeInteger(count) && count > 0
+  const length = valid ? Duration.seconds(count / rate) : Duration.zero
+  const render = () => {
+    if (!valid) return [new Float32Array(0)] as const
+    const left = new Float32Array(count)
+    if (options.channels === 1) {
+      const mono = [left] as const
+      options.render(mono, rate)
+      return mono
+    }
+    const stereo = [left, new Float32Array(count)] as const
+    options.render(stereo, rate)
+    return stereo
+  }
+  let samples: Channels | undefined
+  return makeSound(name, length, options, {
+    _tag: "Samples",
+    sampleRate: rate,
+    get channels() {
+      return (samples ??= render())
+    },
+  })
 }
 
 /**
@@ -248,7 +339,7 @@ export const fromSamples = <const P extends Points = Record<never, never>>(
     readonly channels: Channels
     readonly role?: Role | undefined
     readonly points?: P | undefined
-  },
+  } & WithPoints<P>,
 ): Sound<Named<P>> => {
   const { sampleRate, channels } = options
   let samples = 0

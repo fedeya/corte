@@ -199,3 +199,21 @@ fn scatter_to(pixel: vec2f, depth: f32) -> vec3f {
   }
   return light * frame.scatter;
 }
+
+// The hardware filters in the image plane. Clamp within each slice to keep
+// the adjacent depth out of its edge texels, then interpolate between depths.
+fn volume_light(atlas: texture_2d<f32>, pixel: vec2f, depth: f32) -> vec3f {
+  let near = max(frame.fog_near, 0.0);
+  if (frame.scatter <= 0.0 || depth <= near || frame.fog_far <= near) {
+    return vec3f(0.0);
+  }
+  let z = 63.0 * sqrt(clamp((depth - near) / (frame.fog_far - near), 0.0, 1.0));
+  let lo = min(62u, u32(z));
+  let hi = lo + 1u;
+  let size = vec2f(textureDimensions(atlas)) / 8.0;
+  let p = clamp(pixel * size / frame.size, vec2f(0.5), size - 0.5) / size;
+  let a = (vec2f(f32(lo % 8u), f32(lo / 8u)) + p) / 8.0;
+  let b = (vec2f(f32(hi % 8u), f32(hi / 8u)) + p) / 8.0;
+  return mix(textureSampleLevel(atlas, sky_sampler, a, 0.0).rgb,
+             textureSampleLevel(atlas, sky_sampler, b, 0.0).rgb, z - f32(lo));
+}

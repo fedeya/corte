@@ -89,3 +89,13 @@ Never force motion or loudness spikes just to clear flags:
   each world of the frame's 3D with its shutter `samples` and the `ms` of each step on the GPU,
   named for the setting that draws it (`focus`, `occlusion`, `shadows`, `antialias`, `shutter`…) or
   what it draws (`solid things`, `clear things`): a costly step run in many samples is where to cut.
+  A world's `work` reports tracked uploads, picture readbacks and waits, cache hits and misses,
+  and transparent overdraw. Divide `transparentLayers` by `coveredPixels` when positive for the
+  mean on covered pixels. Check `peakLayers` for a small hot spot.
+- Compare `firstFrameMs` (includes preparation) with `sustainedFps` (subsequent completions).
+  To check a whole shot, `corte render Film.ts --range 120:150 --measure --json` redraws
+  the range after encoding and reports median and p95 GPU times by pass in `gpuShots`.
+- Use `corte benchmark Film.ts --range 120:150 --runs 3 --profile --json` for repeated timings
+  and a separate main-thread profile by file and function. Add `--against ../before/packages/cli/src/cli.ts
+  --baseline-film ../before/Film.ts` to alternate installations. Check `pictures.differentOffsets`
+  for differences in decoded frames, counted from zero within the selection.

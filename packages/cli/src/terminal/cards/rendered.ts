@@ -101,6 +101,7 @@ export const rendered = <M>(h: Tui.H<M>, facts: Rendered, width: number) => {
           Tui.value(h, Screen.mebibytes(facts.memory)),
           Tui.dim(h, facts.processes > 1 ? " peak, the processes' added" : " peak"),
         ),
+    ...(facts.performanceLines ?? []).flatMap((line) => Tui.wrapped(h, width, [], 0, line, (row) => Tui.value(h, row))),
     ...findingRows(h, facts, width),
   ]
 }

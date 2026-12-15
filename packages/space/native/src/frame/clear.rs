@@ -3,18 +3,17 @@
 
 use napi::bindgen_prelude::Result;
 
-use super::scene::{Lit, Mode, Pane, Scene, Things, View};
+use super::scene::{Lit, Mode, Scene, Things, View};
 use crate::targets::Targets;
 
 pub(super) struct Clear {
     pipelines: Lit,
     transmission: Lit,
-    fog: Pane,
 }
 
 impl Clear {
     pub(super) fn new(things: &Things) -> Self {
-        Clear { pipelines: things.lit(Mode::Blend), transmission: things.lit(Mode::Transmission), fog: things.pane(Mode::Pane) }
+        Clear { pipelines: things.lit(Mode::Blend), transmission: things.lit(Mode::Transmission) }
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -23,9 +22,12 @@ impl Clear {
         let behind = &targets.images[1 - current];
         let instances = view.clears.as_ref().unwrap_or(&scene.clears);
         let batches = &instances.batches;
-        // The half-resolution scatter pass has already added its light to the image.
-        // Reuse its storage for one pane at a time, without another texture or binding.
-        let fog = targets.scattered.as_ref().filter(|_| scene.world.scatters());
+        // Clear surfaces use no ambient occlusion. Share its texture slot with
+        // the volume, leaving the same number of material inputs on every GPU.
+        let fog = (scene.world.scatters() && batches.iter().any(|batch| view.sees(batch)))
+            .then(|| scene.gpu.passes.scatter.volume(scene, view, targets, encoder));
+        let clear = fog.map(|atlas| scene.frame_group(&view.frame, targets, None, Some(atlas)));
+        let mut coverage = super::timing::counting().then(|| super::coverage::Coverage::new(&scene.gpu.device, targets.size));
         let mut glass = None;
         let mut first = 0;
         // Stop before every pane. With MSAA the first pass also resolves the
@@ -36,25 +38,19 @@ impl Clear {
             }
             let pane = first < end && batches[first].transmits && view.sees(&batches[first]);
             if pane {
-                if let Some(cache) = fog.filter(|_| batches[first].may_blur) {
-                    let mut pass = super::pass(encoder, "pane fog", cache, super::CLEARED);
-                    pass.set_bind_group(0, &view.group, &[]);
-                    scene.draw_batches(&mut pass, instances, &batches[first..first+1], Some(view), |batch, shader| {
-                        let pipelines = shader.map_or(&self.fog, |s| &s.pane);
-                        pipelines.get(batch.double_sided, batch.mirrored != view.mirrored)
-                    })?;
-                }
                 encoder.copy_texture_to_texture(image.texture().as_image_copy(), behind.texture().as_image_copy(), image.texture().size());
             }
             let timed = crate::frame::timing::slot();
+            let color = wgpu::RenderPassColorAttachment {
+                view: samples.unwrap_or(image),
+                depth_slice: None,
+                resolve_target: samples.map(|_| image),
+                ops: wgpu::Operations { load: wgpu::LoadOp::Load, store: wgpu::StoreOp::Store },
+            };
+            let attachments = [Some(color), coverage.as_mut().map(super::coverage::Coverage::attachment)];
             let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
                 label: Some("clear"),
-                color_attachments: &[Some(wgpu::RenderPassColorAttachment {
-                    view: samples.unwrap_or(image),
-                    depth_slice: None,
-                    resolve_target: samples.map(|_| image),
-                    ops: wgpu::Operations { load: wgpu::LoadOp::Load, store: wgpu::StoreOp::Store },
-                })],
+                color_attachments: &attachments[..if attachments[1].is_some() { 2 } else { 1 }],
                 depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
                     view: &targets.depth,
                     depth_ops: Some(wgpu::Operations { load: wgpu::LoadOp::Load, store: wgpu::StoreOp::Store }),
@@ -65,7 +61,7 @@ impl Clear {
                 multiview_mask: None,
             });
             if pane {
-                let group = glass.get_or_insert_with(|| scene.frame_group(&view.frame, targets, Some((behind, fog.unwrap_or(&targets.normal)))));
+                let group = glass.get_or_insert_with(|| scene.frame_group(&view.frame, targets, Some((behind, fog.unwrap_or(&targets.normal))), None));
                 pass.set_bind_group(0, &*group, &[]);
                 scene.draw_batches(&mut pass, instances, &batches[first..first+1], Some(view), |batch, shader| {
                     let pipelines = shader.and_then(|s| s.transmission.as_ref()).unwrap_or(&self.transmission);
@@ -74,7 +70,7 @@ impl Clear {
                 first += 1;
             }
             if first < end {
-                pass.set_bind_group(0, &view.group, &[]);
+                pass.set_bind_group(0, clear.as_ref().unwrap_or(&view.group), &[]);
                 scene.draw_batches(&mut pass, instances, &batches[first..end], Some(view), |batch, shader| {
                     let pipelines = shader.map_or(&self.pipelines, |s| &s.clear);
                     pipelines.get(many, batch.double_sided, batch.mirrored != view.mirrored)
@@ -82,6 +78,7 @@ impl Clear {
             }
             first = end;
         }
+        if let Some(coverage) = coverage { coverage.copy(scene.gpu, encoder); }
         Ok(())
     }
 }

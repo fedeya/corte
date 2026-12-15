@@ -79,7 +79,7 @@ Frame, texture and safe-area warnings use the bounds of the letters, including t
 
 `render` chooses parallelism from the CPU count, available memory at the start of the render and frame size. Incremental renders allow extra space for the pixels being compressed for the cache. The estimate covers frame buffers. Assets, effects, encoders and the runtime also use memory, so the process can use more. Under `--json`, `concurrency` reports the frame parallelism budget per process. Use `--concurrency` (1–64) to override it. Changing the frame budget can change how many pieces are encoded at once. The CPU count determines the threads per piece.
 
-Each render says where its time went. At a terminal, its card has a row for each shot, with how fast its frames came, a bar of what one cost to build (magenta) and to rasterize (cyan) and how many cores it kept busy, then the slowest frames, the CPU and the memory. Under `--json`, `scenes` gives each shot's `frames`, `fps`, `sceneMsPerFrame` and `rasterMsPerFrame`, `coresBusy` and `rssMiB`, and `slowestFrames` the costliest frames, each with its `frame` and `scene`, for `corte frame --at` to look at. `cpuSeconds`, `coresBusy` of `cores` and `peakRssMiB` describe the whole render. `drawnOn` identifies the Skia device by `kind`, with `name`, `api` and a `software` flag for a GPU or `reason` and `detail` for the CPU.
+Each render says where its time went. At a terminal, its card has a row for each shot, with how fast its frames came, a bar of what one cost to build (magenta) and to rasterize (cyan) and how many cores it kept busy, then the slowest frames, the CPU and the memory. Under `--json`, `shots` gives each shot's `frames`, `fps`, `sceneMsPerFrame` and `rasterMsPerFrame`, `coresBusy` and `rssMiB`, and `slowestFrames` the costliest frames, each with its `frame` and `shot`, for `corte frame --at` to look at. `cpuSeconds`, `coresBusy` of `cores` and `peakRssMiB` describe the whole render. `drawnOn` identifies the Skia device by `kind`, with `name`, `api` and a `software` flag for a GPU or `reason` and `detail` for the CPU.
 
 ```json
 {
@@ -100,6 +100,34 @@ Each shot's `parts` say what drawing a frame was made of, in milliseconds a fram
 Each shot also says what its frames weigh in the written file, `bitrateKbps` and `bytes`, read back with ffprobe (not for a WebM, whose alpha ffprobe can't weigh): grain, noise and fast detail take many more bits than a still title, so when the file is too big, or a platform's bitrate cap would blur it, it names the shot to calm.
 
 Once the frames are drawn, the slowest shot's slowest frame is drawn again alone, warm, and `slowestFrameAlone` says what it takes without the wait of a render, with `gpu`, the steps of its 3D on the GPU. `findings` says what the measures show, each with a `code`, a `message` and the command to run `next`: a slow source a thread couldn't draw (`source_on_main_thread`, with its reason), a shot that waits on one thread (`one_thread`, with the command that renders it in processes), the slowest frame alone (`slow_frame`), memory that keeps growing (`memory_grows`) and a long prepare (`preparing`). `corte frame --at 2811 --measure` measures one frame the same way, to compare it before and after a change.
+
+When frames are drawn, `firstFrameMs` includes preparation and the wait for the first completed frame. With two or more completions at different times, `sustainedFps` counts the remaining frames per second until the last one. Reused frames are left out.
+
+To locate a slow 3D pass, start with a short range.
+
+```sh
+corte render Film.ts --range 120:150 --measure --json
+corte frame Film.ts --at 134 --measure --json
+```
+
+With `--measure`, the render redraws every selected frame alone after encoding. Allow time for this extra pass. It stays out of the reported render time. In `gpuShots`, each step has a median and a 95th percentile in milliseconds. The time for one frame adds that step across its worlds. An absent step counts as zero. Frames with missing GPU timestamps are counted in `untimedFrames` and left out of both statistics.
+
+For a single frame, inspect `measure.gpu.worlds[].work` on a device with timestamps.
+
+- `targetHits`, `columnHits` and `pipelineHits` count reuse of render targets, attribute buffers and surface pipelines. The corresponding `Misses` count new work.
+- `uploadedBytes` covers tracked frame data such as instances, attributes, palettes and texture uploads. `readbackBytes` counts picture bytes copied back to the CPU. A shared GPU picture can have zero readback. `readbackWaitMs` and `targetWaitMs` report time waiting for the picture and for a render target.
+- Divide `transparentLayers` by `coveredPixels` when positive for the mean number of transparent layers over the pixels they cover. `peakLayers` gives the worst pixel. A separate draw counts layers that pass the depth test in the main camera's first exposure, averaging multisample coverage. The half-precision counter can stop increasing at 2,048 layers.
+
+To compare versions, run the same selection in fresh processes.
+
+```sh
+corte benchmark Film.ts --range 120:150 --silent --runs 3 --profile --json
+corte benchmark Film.ts --range 120:150 --against ../before/packages/cli/src/cli.ts --baseline-film ../before/Film.ts --json
+```
+
+`benchmark` defaults to three runs and three frames in flight. It reports each run and the median and p95 for preparation, rendering including encoding, and the total. With `--against` it runs both CLI entry files with Bun, alternating which goes first each round. Give `--baseline-film` a copy beside the older dependencies so its imports resolve there. Otherwise both commands load the same film file and its imports.
+
+FFmpeg decodes each temporary MP4 and compares frame hashes against the first run. `pictures.differentOffsets` lists every position that differed in any run, starting at zero within the selection. This checks picture identity after encoding, including any variation between repeats. It does not compare audio. `--profile` runs the current version once more outside the timings. `cpu.files` and `cpu.functions` rank Bun's main-thread samples by self time, including startup and diagnostics. Native workers and FFmpeg are outside that profile.
 
 A frame's costs are how long each part took it, waiting included while other frames are in flight, so they add up to more than the render took; compare them with each other. A slow shot with about one core busy waits on one thread, such as a pixel source drawn in TypeScript, which `--processes` speeds up. With `--processes`, a shot's `fps` and `coresBusy` are one process's, and the totals are the processes' added up.
 

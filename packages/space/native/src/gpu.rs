@@ -183,10 +183,10 @@ fn frame_entries(transmission: bool) -> Vec<wgpu::BindGroupLayoutEntry> {
     let raw = wgpu::TextureSampleType::Float { filterable: false };
     if transmission {
         for binding in 11..=13 {
-            entries.push(texture_entry(binding, raw, wgpu::TextureViewDimension::D2));
+            entries.push(texture_entry(binding, if binding == 13 { wgpu::TextureSampleType::Float { filterable: true } } else { raw }, wgpu::TextureViewDimension::D2));
         }
     } else {
-        entries.push(texture_entry(AMBIENT_BINDING, raw, wgpu::TextureViewDimension::D2));
+        entries.push(texture_entry(AMBIENT_BINDING, wgpu::TextureSampleType::Float { filterable: true }, wgpu::TextureViewDimension::D2));
     }
     entries
 }

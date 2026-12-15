@@ -175,6 +175,7 @@ export const watch = <A, E, R>(plan: Plan, body: (monitor: Monitor) => Effect.Ef
   Effect.gen(function* () {
     const { mode } = yield* detect
     const startedAt = yield* Clock.currentTimeMillis
+    const startedNanos = yield* Clock.currentTimeNanos
     const startedCpu = yield* cpuTime
     const render: Screen.Render = {
       ...plan,
@@ -225,6 +226,9 @@ export const watch = <A, E, R>(plan: Plan, body: (monitor: Monitor) => Effect.Ef
         if (lane === undefined) return
         const color = frame.color ?? (frame.picture === undefined ? undefined : Screen.average(frame.picture))
         if (color !== undefined && frame.index >= 0 && frame.index < render.count) render.colors[frame.index] = color
+        const elapsed = Number((yield* Clock.currentTimeNanos) - startedNanos) / 1e6
+        render.firstDrawMs ??= elapsed
+        render.lastDrawMs = elapsed
         lane.done++
         lane.head = frame.index
         if (frame.picture !== undefined) lane.picture = frame.picture

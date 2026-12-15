@@ -9,6 +9,7 @@ import * as CliOutput from "effect/cli/CliOutput"
 import * as Command from "effect/cli/Command"
 import * as Speech from "@corte/speech/Speech"
 import { doctor } from "./commands/doctor.ts"
+import { benchmark } from "./commands/benchmark.ts"
 import { generate } from "./commands/generate.ts"
 import { formatter, presenter } from "./terminal/answer.ts"
 import { Json } from "./terminal/report.ts"
@@ -37,7 +38,7 @@ const cli = Command.make("corte").pipe(
   // Flat, so a command is one word to type; grouped by what it's for where --help lists them.
   Command.withSubcommands([
     { group: "Look at a film", commands: [frame, strip, inspect, motion, timeline, listen, rhythm, find] },
-    { group: "Check it", commands: [check, snapshot] },
+    { group: "Check it", commands: [check, snapshot, benchmark] },
     { group: "Deliver it", commands: [render, captions, preview] },
     { group: "Set up", commands: [newProject, generate, install, doctor] },
     { group: "Read the API", commands: [docs] },

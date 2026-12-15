@@ -24,6 +24,7 @@ import { again, answeringWith, flagValue, say } from "../terminal/report.ts"
 import type * as Shown from "../terminal/shown.ts"
 import * as Monitor from "../terminal/monitor.ts"
 import * as Contents from "../reading/contents.ts"
+import * as Performance from "../reading/performance.ts"
 import * as Bitrate from "../reading/bitrate.ts"
 import * as Findings from "../reading/findings.ts"
 import * as RenderRecord from "../reading/render-record.ts"
@@ -233,12 +234,17 @@ const tooLongToMeasure = 10_000
  * without the wait frames in flight put on each other. Nothing when it would take too long, or when
  * it fails: the render said what it could.
  */
-const aloneOf = <E>(prepared: Film.Prepared<E>, breakdown: Screen.Breakdown) =>
+const aloneOf = <E>(prepared: Film.Prepared<E>, breakdown: Screen.Breakdown, measure: boolean) =>
   Effect.gen(function* () {
     const chosen = Findings.frameToMeasure(breakdown)
     if (chosen === undefined || chosen.ms > tooLongToMeasure) return undefined
     const canvas = yield* (yield* Rasterizer.Rasterizer).prepare(prepared.assets)
-    const took = yield* CliMeasure.frameAlone(prepared, canvas, Film.FrameIndex.make(chosen.frame))
+    const took = yield* CliMeasure.frameAlone(
+      prepared,
+      canvas,
+      Film.FrameIndex.make(chosen.frame),
+      measure ? "frame" : "slowest",
+    )
     return { frame: chosen.frame, shot: chosen.shot.name, took }
   }).pipe(
     Effect.scoped,
@@ -442,6 +448,7 @@ const renderedOf = (
   render: Screen.Render,
   spent: Pick<Shown.Rendered, "spent" | "slowest" | "parts" | "prepareParts" | "findings">,
   facts: {
+    readonly performanceLines: ReadonlyArray<string>
     readonly written: Shown.Rendered["written"]
     readonly audio: Movie.Written["audio"]
     readonly milliseconds: number
@@ -464,6 +471,7 @@ const renderedOf = (
     colors: Array.from(render.colors),
     written: facts.written,
     audio: audioLines(facts.audio),
+    performanceLines: facts.performanceLines,
     milliseconds: facts.milliseconds,
     prepareMs: facts.prepareMs,
     sceneMs: facts.sceneMs,
@@ -479,6 +487,10 @@ export const render = Command.make(
   "render",
   {
     ...sourceArgs,
+    measure: Flag.Boolean("measure").pipe(
+      Flag.withDescription("Redraw every frame alone after encoding and report median and p95 GPU times per shot"),
+      Flag.withDefault(false),
+    ),
     shot: namedShot,
     range,
     output: moviePath,
@@ -494,6 +506,7 @@ export const render = Command.make(
   Effect.fn("CLI.render")(
     function* ({
       film,
+      measure,
       input,
       nest,
       output,
@@ -663,8 +676,15 @@ export const render = Command.make(
       const reusing = cache === undefined ? undefined : reusedOf(cache.stats, cache.kept, count, cache.segmented)
       const alone = yield* Monitor.spinning(
         "measuring the slowest frame alone",
-        aloneOf(prepared, breakdown).pipe(Effect.provide(rendering)),
+        aloneOf(prepared, breakdown, measure).pipe(Effect.provide(rendering)),
       )
+      const cadence = Performance.cadence(render, prepMs)
+      const gpuShots = measure
+        ? yield* Monitor.spinning(
+            "profiling GPU steps by shot",
+            Performance.perShot(prepared, render).pipe(Effect.provide(rendering)),
+          )
+        : undefined
       const found = Findings.findings({
         ...(yield* commandsOf(film, yield* coresHere)),
         processes: result.processes,
@@ -689,6 +709,17 @@ export const render = Command.make(
         weights !== undefined && count > 0 && fps > 0
           ? Math.round((weights.reduce((sum, weight) => sum + weight.bytes, 0) * 8 * fps) / count / 1000)
           : undefined
+      const performanceLines = [
+        ...(cadence === undefined
+          ? []
+          : [
+              `First frame ${cadence.firstFrameMs}ms${cadence.sustainedFps === undefined ? "" : ` · sustained ${cadence.sustainedFps} fps`}`,
+            ]),
+        ...(gpuShots ?? []).map(
+          (s) =>
+            `${s.shot} · ${s.frames} frames · GPU median/p95 ms · ${s.steps.map((t) => `${t.step} ${t.medianMs}/${t.p95Ms}`).join(" · ") || "no timed passes"}${s.untimedFrames ? ` · ${s.untimedFrames} untimed` : ""}`,
+        ),
+      ]
       yield* answer(
         {
           output,
@@ -712,6 +743,8 @@ export const render = Command.make(
           ...(reusing === undefined ? {} : { incremental: reusing.json }),
           ...spent.json,
           ...aloneJson(alone),
+          ...cadence,
+          ...(gpuShots === undefined ? {} : { gpuShots }),
         },
         [
           `Wrote ${output}${fileBytes === undefined ? "" : ` · ${Screen.bytes(fileBytes)}`}${fileBitrateKbps === undefined ? "" : ` · ${Screen.bitrate(fileBitrateKbps)}`} · ${seconds(prepMs + wallMs)} total`,
@@ -731,9 +764,11 @@ export const render = Command.make(
               ]),
           cpuLine(cpu, prepMs + wallMs),
           `Bun peak RSS: ${rss.toFixed(1)} MiB`,
+          ...performanceLines,
           ...spent.lines,
         ],
         renderedOf(render, spent.card, {
+          performanceLines,
           written: file,
           audio: result.audio,
           milliseconds: prepMs + wallMs,

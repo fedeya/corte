@@ -79,7 +79,29 @@ Every effect uses `Sound.make`. To change how it sounds, copy the [recipe](https
 
 - `Sound.synth(name, { length, render })` synthesizes a sound in TypeScript. `render(age, noise)` returns the sample at `age` seconds.
 - `Sound.make(name, { args }, (args) => options)` makes a family of sounds that differ by their args, like a tick at each pitch. The same args always give the same sound.
+- `Sound.generate(name, { length, channels, render })` fills one or two channels once, when the mix or a picture first reads the samples. A silent render can skip synthesis entirely. A `Sound.make` family can return these same options.
 - `Sound.fromSamples(name, { sampleRate, channels })` wraps samples you computed, mono or stereo.
+
+Put the work of making a score inside `render`. The arrays start at zero and have the requested length rounded to the nearest sample. The rate defaults to 48 kHz.
+
+```ts
+import { Sound } from "corte-video"
+
+export const score = Sound.generate("score", {
+  length: "5 seconds",
+  role: "music",
+  channels: 2,
+  render: ([left, right], rate) => {
+    for (let i = 0; i < left.length; i++) {
+      const t = i / rate
+      left[i] = 0.2 * Math.sin(2 * Math.PI * 220 * t) * Math.exp(-t)
+      right[i] = 0.2 * Math.sin(2 * Math.PI * 330 * t) * Math.exp(-t)
+    }
+  },
+})
+```
+
+For a sound defined one sample at a time, use `Sound.synth`.
 
 ```ts
 import { Schema } from "effect"

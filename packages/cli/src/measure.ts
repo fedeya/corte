@@ -53,7 +53,8 @@ export const gpuFacts = (times: SpaceGpu.GpuTimes): SpaceGpu.GpuTimes | undefine
   times.worlds.length === 0 && times.untimed === 0
     ? undefined
     : {
-        worlds: times.worlds.map(({ samples, steps }) => ({
+        worlds: times.worlds.map(({ samples, steps, work }) => ({
+          ...(work === undefined ? {} : { work }),
           samples,
           steps: steps
             .flatMap((step) => (step.ms < 0.1 ? [] : [{ ...step, ms: Number(step.ms.toFixed(1)) }]))
@@ -75,12 +76,23 @@ export const gpuLines = (times: SpaceGpu.GpuTimes, most = Infinity) => {
   if (facts === undefined) return []
   const several = facts.worlds.length > 1
   return [
-    ...facts.worlds.map(({ samples, steps }, index) => {
+    ...facts.worlds.flatMap(({ samples, steps, work }, index) => {
       const which = [
         ...(several ? [`world ${index + 1} of ${facts.worlds.length}`] : []),
         ...(samples > 1 ? [`${samples} samples`] : []),
       ]
-      return `Its 3D on the GPU${which.length === 0 ? "" : `, ${which.join(", ")}`}: ${steps.slice(0, most).map(stepLine).join(" · ")}`
+      const line = `Its 3D on the GPU${which.length === 0 ? "" : `, ${which.join(", ")}`}: ${steps.slice(0, most).map(stepLine).join(" · ")}`
+      if (!work) return [line]
+      return [
+        line,
+        ...(work.coveredPixels === 0
+          ? []
+          : [
+              `Transparent overdraw · ${work.coveredPixels} pixels · ${(work.transparentLayers / work.coveredPixels).toFixed(2)} layers per covered pixel · peak ${work.peakLayers}${work.peakLayers >= 2048 ? "+" : ""} (main camera, first exposure)`,
+            ]),
+        `GPU transfers · ${work.uploadedBytes} bytes of frame data up · ${work.readbackBytes} picture bytes down · ${work.readbackWaitMs.toFixed(2)}ms readback wait · ${work.targetWaitMs.toFixed(2)}ms target wait`,
+        `GPU cache hits/misses · targets ${work.targetHits}/${work.targetMisses} · columns ${work.columnHits}/${work.columnMisses} · surface pipelines ${work.pipelineHits}/${work.pipelineMisses}`,
+      ]
     }),
     ...(facts.untimed === 0
       ? []
@@ -91,7 +103,7 @@ export const gpuLines = (times: SpaceGpu.GpuTimes, most = Infinity) => {
 }
 
 // How many times a frame is drawn again to measure it; the middle run is the one told.
-const runs = 3
+const repeats = 3
 
 /**
  * What building and drawing a frame takes alone, with nothing else in flight, once it's warm: the
@@ -103,27 +115,31 @@ export const frameAlone = Effect.fnUntraced(function* <E>(
   prepared: Film.Prepared<E>,
   canvas: Rasterizer.Canvas,
   frame: Film.FrameIndex,
+  purpose: "frame" | "slowest" | "shot" = "frame",
 ) {
+  const runs = purpose === "shot" ? 1 : repeats
   const measured = yield* make
-  const once = Effect.gen(function* () {
-    const [sceneTime, built] = yield* Effect.timed(prepared.sceneAt(frame))
-    // Alone, what the GPU drew meanwhile is this frame's 3D.
-    const [gpu, [rasterTime]] = yield* SpaceGpu.timed(
-      Effect.timed(
-        canvas
-          .rgba(built, { background: "#000000" })
-          .pipe(Effect.catchTag("TextWithoutFontError", (error) => Effect.fail(error.inFrame(frame)))),
-      ),
+  const once = (coverage: boolean) =>
+    Effect.gen(function* () {
+      const [sceneTime, built] = yield* Effect.timed(prepared.sceneAt(frame))
+      // Alone, what the GPU drew meanwhile is this frame's 3D.
+      const [gpu, [rasterTime]] = yield* SpaceGpu.timed(
+        Effect.timed(
+          canvas
+            .rgba(built, { background: "#000000" })
+            .pipe(Effect.catchTag("TextWithoutFontError", (error) => Effect.fail(error.inFrame(frame)))),
+        ),
+        coverage,
+      )
+      return { sceneMs: Duration.toMillis(sceneTime), rasterMs: Duration.toMillis(rasterTime), gpu }
+    }).pipe(
+      Effect.withSpan(Measure.frame, { attributes: { frame } }),
+      Effect.withTracer(measured.tracer),
+      // Its sources' own work, drawn here: a render's threads would add their pixels' travel.
+      Effect.provideService(SourceThreads.Here, true),
+      Effect.map((took) => ({ ...took, parts: measured.take(frame) })),
     )
-    return { sceneMs: Duration.toMillis(sceneTime), rasterMs: Duration.toMillis(rasterTime), gpu }
-  }).pipe(
-    Effect.withSpan(Measure.frame, { attributes: { frame } }),
-    Effect.withTracer(measured.tracer),
-    // Its sources' own work, drawn here: a render's threads would add their pixels' travel.
-    Effect.provideService(SourceThreads.Here, true),
-    Effect.map((took) => ({ ...took, parts: measured.take(frame) })),
-  )
-  const all = yield* Effect.forEach(Array.from({ length: runs }), () => once)
+  const all = yield* Effect.forEach(Array.from({ length: runs }), () => once(false))
   const sorted = [...all].sort((a, b) => a.sceneMs + a.rasterMs - (b.sceneMs + b.rasterMs))
   const middle = sorted[Math.floor(sorted.length / 2)] ?? {
     sceneMs: 0,
@@ -132,5 +148,22 @@ export const frameAlone = Effect.fnUntraced(function* <E>(
     gpu: { worlds: [], untimed: 0 },
   }
   const alone: Alone = { ...middle, runs }
-  return alone
+  // Counting layers adds a colour attachment and a readback. Never include
+  // that pass in the ordinary timings or a shot's percentiles.
+  if (purpose === "shot") return alone
+  // Automatic diagnostics on an ordinary render keep just the pass times.
+  // Leave out the unmeasured coverage rather than reporting it as zero.
+  if (purpose === "slowest") {
+    const worlds = alone.gpu.worlds.map(({ samples, steps }) => ({ samples, steps }))
+    return { ...alone, gpu: { ...alone.gpu, worlds } }
+  }
+  if (!alone.gpu.worlds.some((w) => w.steps.some((step) => step.step === "clear things"))) return alone
+  const counted = yield* once(true)
+  const worlds = alone.gpu.worlds.map((world, index) => {
+    const work = counted.gpu.worlds[index]?.work
+    if (!work || !world.work) return world
+    const { coveredPixels, transparentLayers, peakLayers } = work
+    return { ...world, work: { ...world.work, coveredPixels, transparentLayers, peakLayers } }
+  })
+  return { ...alone, gpu: { ...alone.gpu, worlds } }
 })
