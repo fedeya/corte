@@ -22,6 +22,8 @@
 
 > **Public alpha.** Expect breaking API changes as the design takes shape. If you build with corte
 > now, pin an exact version and plan to update your films when you upgrade.
+>
+> Coming from 0.1.2? [Upgrading to 0.2](https://corte.film/docs/upgrading-to-0-2) lists what changed and what to write instead.
 
 A film is one TypeScript file. Check the picture with `corte strip` and the mix with `corte listen`.
 
@@ -118,12 +120,17 @@ published package, `packages/corte`. [`AGENTS.md`](AGENTS.md) has the convention
 
 ```sh
 bun install --frozen-lockfile
+bun run build:native  # renderer for this machine
 bun run check     # types and the API reference
 bun run test      # needs FFmpeg on PATH
 bun run docs      # the website
 ```
 
-For user-facing changes, add a changeset (`bunx changeset`).
+To try an unpublished build, run `bun run build` and then `bun run corte new ../my-film`
+from this checkout. The project keeps a snapshot of the library and this machine's renderer
+as two local archives. Keep both with the project when reinstalling on the same platform.
+
+For user-facing changes, add a changeset (`bunx changeset`). See [Releasing corte](.changeset/README.md).
 
 ## License
 

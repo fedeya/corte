@@ -68,6 +68,9 @@ export const nativePlatform: Effect.Effect<string> = Effect.sync(platformName)
 /** The npm package with the native addon for `platform`. */
 export const nativePackageName = (platform: string): string => `corte-native-${platform}`
 
+/** Where a checkout builds and packs the platform package. */
+export const nativeDirectory = (platform: string): string => `packages/natives/native-${platform}`
+
 /** The path of a native module for this machine, without opening it. */
 export const resolve = Effect.gen(function* () {
   const platform = platformName()

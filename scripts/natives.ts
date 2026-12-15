@@ -2,7 +2,7 @@ import { BunRuntime, BunServices } from "@effect/platform-bun"
 import { Console, Effect, Equal, FileSystem, Option, Path, Schema, Stdio } from "effect"
 import { ChildProcess, ChildProcessSpawner } from "effect/process"
 import * as Native from "../packages/runtime/src/native.ts"
-import { addon, corte, nativeDirectory, natives, type Platform, platforms, renderers } from "./packages.ts"
+import { addon, corte, natives, type Platform, platforms, renderers } from "./packages.ts"
 
 // corte's native addons, a package per platform, all from the table in packages.ts.
 //   bun scripts/natives.ts sync [--check]   writes each platform's package, and what lists them
@@ -222,7 +222,7 @@ const build = Effect.fn("Natives.build")(function* (platform: Platform) {
   yield* run("rustup", ["target", "add", platform.target], base)
   yield* run("cargo", ["build", "--release", "--locked", "-p", addon.crate, "--target", platform.target], base)
   const built = path.join(base, "target", platform.target, "release", libraryFile(platform))
-  const shipped = path.join(base, nativeDirectory(platform), addon.file)
+  const shipped = path.join(base, Native.nativeDirectory(platform.key), addon.file)
   yield* fs.copyFile(built, shipped)
   // A macOS library names itself by the path it was linked at; the package's file is its name now,
   // and the copy needs signing again.

@@ -6,6 +6,8 @@ order: 1
 
 > **Public alpha.** Expect breaking API changes as the design takes shape. If you build with corte
 > now, pin an exact version and plan to update your films when you upgrade.
+>
+> Coming from 0.1.2? [Upgrading to 0.2](/docs/upgrading-to-0-2) lists what changed and what to write instead.
 
 corte turns a TypeScript file into a video. You draw each frame with Effect UI views, and you edit the film as an Effect program: shots one after another, sounds and voices placed in time. Every frame is a pure function of its moment, so any frame can be rendered on its own, in any order. [Features](/features) shows everything it does.
 
@@ -124,3 +126,4 @@ Then ask your agent for a video, for example "use the corte skill to make a 30-s
 - [Animation](/docs/animation): windows, easing, interpolation, overshoot and randomness.
 - [Audio and captions](/docs/audio-and-captions): sounds, voices, mixing and subtitles.
 - [Rendering](/docs/rendering): the CLI, formats, Skia and rendering from your own program.
+- [Upgrading to 0.2](/docs/upgrading-to-0-2): what 0.2.0 adds, and how to move a 0.1.2 film to it.
