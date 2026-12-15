@@ -700,10 +700,18 @@ it.effect("names shared processing without assigning a group's level to each voi
         }),
       )
       const heard = yield* Movie.listen(yield* prepare(film, undefined))
-      expect(heard.lines.map(({ balance }) => balance)).toEqual(
-        Array(2).fill({ _tag: "Shared", stage: stage === "booth" ? "group booth" : stage }),
-      )
-      expect(heard.warnings.some(({ message }) => message.includes("recording"))).toBe(false)
+      const name = stage === "booth" ? "group booth" : stage
+      expect(heard.lines.map(({ balance }) => balance)).toEqual(Array(2).fill({ _tag: "Shared", stage: name }))
+      // Not measured apart, but never in silence: measured together with what shares the stage.
+      const apart = heard.warnings.map(({ message }) => message).filter((message) => message.includes("apart"))
+      expect(apart).toHaveLength(2)
+      for (const [index, sound] of ["A", "B"].entries()) {
+        expect(apart[index]).toMatch(
+          new RegExp(
+            `^The recording "${sound}" can't be measured apart from what plays with it through ${name}; with what shares it, it is [\\d.∞]+ dB above the rest of the mix$`,
+          ),
+        )
+      }
     }
   }).pipe(Effect.provide(services)),
 )
@@ -938,5 +946,92 @@ it.effect("counts a retimed nest's next input only as far back as its resampler 
       if (duration === "149 millis") expect(balance?._tag).toBe("Measured")
       else expect(balance).toEqual({ _tag: "Shared", stage: "dialogue" })
     }
+  }).pipe(Effect.provide(services)),
+)
+
+// A voice's own strip is part of its lines: each is measured through it as the mix heard it.
+class Plain extends Speech.Voice<Plain>()("listen/Plain") {}
+class Cleaned extends Speech.Voice<Cleaned>()("listen/Cleaned", { filters: [Mix.highpass(90)] }) {}
+class Broadcast extends Speech.Voice<Broadcast>()("listen/Broadcast", {
+  filters: [Mix.highpass(90), Mix.compress(0.4), Mix.limit(-10)],
+}) {}
+
+/** Two lines over a bed, the second while a compressor would still be coming back from the first. */
+const twoLines = <R>(say: (text: string) => Effect.Effect<unknown, Film.InvalidValueError, R>) =>
+  movie(
+    Effect.gen(function* () {
+      yield* Sound.play(Sound.fromSamples("bed", { sampleRate: 48_000, channels: [tone(1000, 0.1, 4)], role: "music" }))
+      yield* at(0.5)
+      yield* say("First.")
+      yield* at(1.55)
+      yield* say("Second.")
+    }),
+  )
+
+it.effect("measures each line through its voice's own filters, linear or not, after the line before it", () =>
+  Effect.gen(function* () {
+    const voiced = saying(tone(1000, 0.12, 1))
+    const films = [
+      twoLines((text) => Plain.say(text)).pipe(Film.provide(Plain.toLayer(voiced))),
+      twoLines((text) => Cleaned.say(text)).pipe(Film.provide(Cleaned.toLayer(voiced))),
+      twoLines((text) => Broadcast.say(text)).pipe(Film.provide(Broadcast.toLayer(voiced))),
+    ]
+    for (const film of films) {
+      const heard = yield* Movie.listen(yield* prepare(film, undefined))
+      expect(heard.lines).toHaveLength(2)
+      for (const line of heard.lines) {
+        // Alone on dialogue, a line is the dialogue stem: both measures agree.
+        const { margin } = measured(line.balance)
+        expect(margin).toBeCloseTo(line.dialogue.margin, 1)
+        const text = line._tag === "Line" ? line.text : ""
+        expect(
+          heard.warnings.some(({ message }) => message.includes(text) && message.includes("hard to make out")),
+        ).toBe(margin < clearMargin)
+      }
+    }
+  }).pipe(Effect.provide(services)),
+)
+
+it.effect("measures a nest of many sounds about as fast as the same sounds placed directly", () =>
+  Effect.gen(function* () {
+    const drop = (index: number) =>
+      Sound.fromSamples(`drop ${index}`, { role: "effects", sampleRate: 48_000, channels: [tone(2000, 0.05, 0.04)] })
+    const drops = Effect.gen(function* () {
+      for (let index = 0; index < 400; index++) {
+        yield* Effect.forkScoped(Effect.andThen(Effect.sleep(Duration.millis(index * 9)), Sound.play(drop(index))))
+      }
+      yield* Effect.sleep("4 seconds")
+    })
+    const direct = movie(drops)
+    const nested = Film.make({
+      video: format,
+      defaultFont,
+      timeline: () =>
+        Effect.gen(function* () {
+          const rain = yield* Film.nest("rain", Film.shot(Black, drops), { size: format })
+          yield* Film.shot(
+            Black,
+            Effect.gen(function* () {
+              yield* Footage.play(rain)
+              yield* Effect.sleep("4 seconds")
+            }),
+          )
+        }),
+    })
+    const timed = (film: typeof direct) =>
+      Effect.gen(function* () {
+        const prepared = yield* prepare(film, undefined)
+        const started = performance.now()
+        const heard = yield* Movie.listen(prepared)
+        return { heard, took: performance.now() - started }
+      })
+    const plain = yield* timed(direct)
+    const through = yield* timed(nested)
+    expect(through.heard.sounds).toHaveLength(400)
+    expect(through.heard.sounds.map(({ balance }) => balance._tag)).toEqual(
+      plain.heard.sounds.map(({ balance }) => balance._tag),
+    )
+    // Each sound in the nest is separated over its own span, not the whole nest's.
+    expect(through.took).toBeLessThan(Math.max(4 * plain.took, 2000))
   }).pipe(Effect.provide(services)),
 )

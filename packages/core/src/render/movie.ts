@@ -1004,13 +1004,21 @@ export const listen = Effect.fn("Movie.listen")(function* <E, E2 = never, R = ne
     // A master insert can silence both stems together. Check the actual output before measuring
     // their balance, even when a filter's history still carries energy from the previous line.
     const silent = !mix.some((channel) => channel.subarray(from, to).some((sample) => sample !== 0))
+    const measured = silent ? undefined : balance(line.playback, role, from, to)
     const report: Interval = {
       window: { start: momentAt(from), end: momentAt(to) },
       startFrame: start,
       endFrame: end,
-      balance: silent ? { _tag: "Silent" } : balance(line.playback, role, from, to),
+      balance:
+        measured === undefined
+          ? { _tag: "Silent" }
+          : measured._tag === "Shared"
+            ? { _tag: "Shared", stage: measured.stage }
+            : measured,
     }
-    return { from, to, report, silent, cut: line.cut || first < from || last > to }
+    // What shares a stage with it, measured with it, for the warning.
+    const together = measured?._tag === "Shared" ? measured.together : undefined
+    return { from, to, report, together, silent, cut: line.cut || first < from || last > to }
   }
   const sounds = recordings.flatMap((sound): ReadonlyArray<HeardSound> => {
     const { role, playback, name } = sound
@@ -1095,6 +1103,10 @@ export const listen = Effect.fn("Movie.listen")(function* <E, E2 = never, R = ne
     line._tag === "Line"
       ? `${line.speaker === undefined ? "" : `${line.speaker} `}("${line.text.split("\n")[0] ?? line.text}")`
       : `The recording "${line.name}"`
+  const above = (margin: number) =>
+    margin < 0
+      ? `${(-margin).toFixed(1)} dB below`
+      : `${margin < clearMargin ? "only " : ""}${Number.isFinite(margin) ? margin.toFixed(1) : "∞"} dB above`
   // A line already playing when what was listened to starts is warned about on its first frame.
   const onFrame = (line: Heard) => Film.FrameIndex.make(offset + Math.max(0, line.startFrame))
   for (const [index, line] of lines.entries()) {
@@ -1107,11 +1119,20 @@ export const listen = Effect.fn("Movie.listen")(function* <E, E2 = never, R = ne
     } else if (balance._tag === "BelowGate") {
       warnings.push({ frame: onFrame(line), message: `${who(line)} is too quiet in the mix to be heard: turn it up` })
     } else if (balance._tag === "Measured" && balance.margin < clearMargin) {
-      const position =
-        balance.margin < 0 ? `${(-balance.margin).toFixed(1)} dB below` : `only ${balance.margin.toFixed(1)} dB above`
       warnings.push({
         frame: onFrame(line),
-        message: `${who(line)} is ${position} the rest of the mix and may be hard to make out`,
+        message: `${who(line)} is ${above(balance.margin)} the rest of the mix and may be hard to make out`,
+      })
+    } else if (balance._tag === "Shared") {
+      // Never drop the check without saying so: measure it with what shares the stage instead.
+      const together = measured[index]?.together
+      const margin =
+        together === undefined
+          ? ""
+          : `; with what shares it, it is ${above(together.margin)} the rest of the mix${together.margin < clearMargin ? " and may be hard to make out" : ""}`
+      warnings.push({
+        frame: onFrame(line),
+        message: `${who(line)} can't be measured apart from what plays with it through ${balance.stage}${margin}`,
       })
     }
     if (

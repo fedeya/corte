@@ -107,8 +107,12 @@ export interface Clip {
   readonly source?: Playback | undefined
   /** The source intervals in film samples, before this clip's own filters. */
   readonly signal?: Signal | undefined
-  readonly separate?: Separate<Channels> | undefined
+  /** This clip apart: what of it `path` makes and the rest, over a span of the film at least. */
+  readonly separate?: Separate<Sampled> | undefined
 }
+
+/** Samples of a clip at their own rate, from the frame they start on, as a clip's are. */
+export type Sampled = Pick<Clip, "channels" | "sampleRate" | "startFrame">
 
 type Pair<T> = { readonly own: T; readonly rest: T }
 type Shared = { readonly stage: string }
@@ -453,7 +457,7 @@ type Contributor = Playback | { readonly _tag: "Bus" | "Insert"; readonly name: 
 
 /** A clip or a bus from sample `at` of the film, turned by `gain` as it's summed. */
 interface Placed extends SignalBlock {
-  readonly separate?: Separate<Channels> | undefined
+  readonly separate?: Separate<Pick<Piece, "at" | "channels">> | undefined
   readonly source:
     | Contributor
     | {
@@ -462,6 +466,8 @@ interface Placed extends SignalBlock {
         readonly bus: Bus
         readonly wets: ReadonlyArray<Wet>
         readonly declick?: ((sample: number) => number) | undefined
+        /** The strip's own filters, when it has any. */
+        readonly chain?: Chain | undefined
       }
   readonly at: number
   readonly gain: number
@@ -517,11 +523,18 @@ const onBus = (sounds: ReadonlyArray<Going>, bus: Bus, convolve?: Convolve, dete
       : undefined
   const declick = edge === undefined ? undefined : (sample: number) => edge(sample - at)
   const single = sounds.length === 1 ? sounds[0]?.source : undefined
-  // Keep membership even when a filter makes individual attribution impossible.
+  const chain = own ? chainOf(bus.strip.filters ?? [], sounds, at, end - at, convolve) : undefined
   const source: Placed["source"] =
     single !== undefined && single._tag !== "Sum"
       ? single
-      : { _tag: "Sum", inputs: sounds, bus, wets, ...(declick === undefined ? {} : { declick }) }
+      : {
+          _tag: "Sum",
+          inputs: sounds,
+          bus,
+          wets,
+          ...(declick === undefined ? {} : { declick }),
+          ...(chain === undefined ? {} : { chain }),
+        }
   return {
     source,
     at,
@@ -541,6 +554,151 @@ const onBus = (sounds: ReadonlyArray<Going>, bus: Bus, convolve?: Convolve, dete
             }),
     gain: 1,
   }
+}
+
+/**
+ * A strip's own filters, as the mix ran them over the strip's sum from sample `at` of the film, so
+ * one sound on the strip can be followed through them as it was heard among the others.
+ */
+interface Chain {
+  readonly filters: ReadonlyArray<Filter>
+  readonly at: number
+  /** The strip's sum before each filter and after the last, from `at`: made the first time it's asked for. */
+  readonly stages: () => ReadonlyArray<Channels>
+  /** `channels`, the first sample of which is sample `from` of the film, through filter `index` alone. */
+  readonly through: (channels: Channels, index: number, from: number) => Channels
+}
+
+const chainOf = (
+  filters: ReadonlyArray<Filter>,
+  sounds: ReadonlyArray<Placed>,
+  at: number,
+  count: number,
+  convolve?: Convolve,
+): Chain => {
+  const step = (channels: Channels, index: number, from: number) => {
+    const filter = filters[index]
+    return filter === undefined
+      ? channels
+      : stereo(through({ channels, signal: [] }, filter, from, 0, convolve).channels)
+  }
+  let stages: ReadonlyArray<Channels> | undefined
+  return {
+    filters,
+    at,
+    through: step,
+    stages: () => {
+      if (stages !== undefined) return stages
+      const made: Array<Channels> = [summedOn(sounds, at, count)]
+      for (let index = 0; index < filters.length; index++) made.push(step(made[index] ?? [], index, at))
+      stages = made
+      return made
+    },
+  }
+}
+
+// Filters that give a sum what they'd give each of its sounds alone, summed: a sound can be run
+// through them by itself. Dynamics, distortion and the pitch shifter hear everything in them at
+// once, so a sound is followed through those only while it's alone in them.
+const linear = (filter: Filter) => {
+  switch (filter._tag) {
+    case "Compress":
+    case "Gate":
+    case "Limit":
+    case "Loudness":
+    case "Crush":
+    case "Drive":
+    case "Pitch":
+      return false
+    default:
+      return true
+  }
+}
+
+// Filters whose sweep counts from the first sample they're given: a sound through them alone is
+// started where the strip starts, so it's swept where the mix swept it.
+const clocked = (filter: Filter) => filter._tag === "Tremolo" || filter._tag === "Phaser" || filter._tag === "Chorus"
+
+// What a nonlinear filter made of `channels` while they were all that went through it, from the
+// first sample they have: what it made of the whole there, so what it still held of earlier sounds,
+// a compressor's gain coming back up, is heard as the mix heard it. None when anything else went
+// through it with them.
+const aloneThrough = (channels: Channels, before: Channels, after: Channels, offset: number): Channels | undefined => {
+  const count = longest(channels)
+  let first = count
+  for (const samples of channels) {
+    const at = samples.findIndex((sample) => sample !== 0)
+    if (at !== -1) first = Math.min(first, at)
+  }
+  let whole = 0
+  let others = 0
+  for (const [channel, samples] of before.entries()) {
+    const own = channels[channel]
+    for (let index = first; index < count; index++) {
+      const sample = samples[offset + index] ?? 0
+      whole = Math.max(whole, Math.abs(sample))
+      others = Math.max(others, Math.abs(sample - (own?.[index] ?? 0)))
+    }
+  }
+  // Within rounding, -80 dB under the whole: nothing else was there.
+  if (others > whole * 1e-4) return undefined
+  return after.map((samples) => {
+    const out = new Float32Array(count)
+    out.set(samples.subarray(offset + first, offset + count), first)
+    return out
+  })
+}
+
+/**
+ * What `path` gives a strip with filters of its own, from `from` to `to`, and what the rest gives it,
+ * each through the strip's filters as the mix heard it: its inputs split from where `path` first
+ * enters, so the filters hear the sound's own history; a linear filter run on it alone, a nonlinear
+ * one followed while the sound was alone in it, and the rest what's left of the whole. Both sides
+ * start at `from`.
+ */
+const soloed = (
+  chain: Chain,
+  layer: Layer,
+  path: Path,
+  from: number,
+  to: number,
+  name: string,
+  combine: boolean,
+): Pair<{ readonly channels: Channels; readonly wets: ReadonlyArray<Wet> }> | Shared => {
+  const entering = layer.placed.reduce(
+    (first, input) => (Origins.side(input.signal, path) === "rest" ? first : Math.min(first, input.at)),
+    from,
+  )
+  const start = chain.filters.some(clocked) ? chain.at : Math.max(chain.at, entering)
+  const count = to - start
+  const split = splitLayer(layer, path, start, count, name, combine)
+  if ("stage" in split) return split
+  const stages = chain.stages()
+  const offset = start - chain.at
+  let own = summedOn(split.own.placed, start, count)
+  for (const [index, filter] of chain.filters.entries()) {
+    const before = stages[index] ?? []
+    const after = stages[index + 1] ?? []
+    if (linear(filter)) own = chain.through(own, index, start).map((samples) => samples.subarray(0, count))
+    else {
+      const alone = aloneThrough(own, before, after, offset)
+      if (alone === undefined) return { stage: name }
+      own = alone
+    }
+  }
+  const whole = stages[chain.filters.length] ?? []
+  const skip = from - start
+  const length = to - from
+  const ownPart = own.map((samples) => samples.slice(skip, skip + length))
+  const restPart = whole.map((samples, channel) => {
+    const out = new Float32Array(length)
+    const mine = ownPart[channel]
+    for (let index = 0; index < length; index++) {
+      out[index] = (samples[offset + skip + index] ?? 0) - (mine?.[index] ?? 0)
+    }
+    return out
+  })
+  return { own: { channels: ownPart, wets: split.own.wets }, rest: { channels: restPart, wets: split.rest.wets } }
 }
 
 // A stop separates two sums even when a new source starts on the very sample of the cut.
@@ -752,29 +910,32 @@ const stagedClips = (clips: ReadonlyArray<Clip>, samplesAt: (frame: number) => n
     const at = samplesAt(clip.startFrame)
     const steady = typeof clip.gain === "number" ? clip.gain : 1
     const source = clip.source ?? { ...PlaybackId.Sound.make({ index }), name: clip.name, startFrame: clip.startFrame }
-    const render = (channels: Channels, input?: Signal) => {
-      const atRate = clip.sampleRate === sampleRate ? channels : resample(channels, clip.sampleRate, sampleRate)
-      const signal = input ?? Origins.placed(source, at, at + longest(atRate))
+    const render = (channels: Channels, rate: number, from: number, input?: Signal) => {
+      const atRate = rate === sampleRate ? channels : resample(channels, rate, sampleRate)
+      const signal = input ?? Origins.placed(source, from, from + longest(atRate))
       return stage(
         { channels: sourceOf(atRate), signal },
         { ...clip, gain: steady === 1 ? clip.gain : 1 },
-        at,
+        from,
         convolve,
       )
+    }
+    // A part of the clip from the frame it starts on, through what the clip goes through.
+    const part = ({ channels, sampleRate: rate, startFrame }: Sampled) => {
+      const from = samplesAt(startFrame)
+      return { at: from, channels: render(channels, rate, from, []).channels }
     }
     const separate = clip.separate
     sounds.push({
       source,
       at,
-      ...render(clip.channels, clip.signal),
+      ...render(clip.channels, clip.sampleRate, at, clip.signal),
       separate:
         separate === undefined
           ? undefined
           : (path, span) => {
               const pair = separate(path, span)
-              return "stage" in pair
-                ? pair
-                : { own: render(pair.own, []).channels, rest: render(pair.rest, []).channels }
+              return "stage" in pair ? pair : { own: part(pair.own), rest: part(pair.rest) }
             },
       gain: steady,
       role: clip.role,
@@ -1498,22 +1659,32 @@ const splitReturns = (
   start: number,
   count: number,
   name: string,
+  combine = false,
 ): Pair<ReadonlyArray<Wet>> | Shared => {
   const own: Array<Wet> = []
   const rest: Array<Wet> = []
   for (const wet of wets) {
     const side = Origins.side(wet.signal, path)
-    if (side === "shared" && wet.signal.some((part) => part.start < start + count && part.end > start)) {
-      return { stage: name }
-    }
+    const shared = side === "shared" && wet.signal.some((part) => part.start < start + count && part.end > start)
+    if (shared && !combine) return { stage: name }
     const muted = { ...wet, channels: [] }
-    own.push(side === "own" ? wet : muted)
+    // Measured together, a shared return goes with this playback.
+    own.push(side === "own" || shared ? wet : muted)
     rest.push(side === "rest" ? wet : muted)
   }
   return { own, rest }
 }
 
-const splitLayer = (layer: Layer, path: Path, start: number, count: number, name: string): Pair<Layer> | Shared => {
+// With `combine`, a stage that can't be separated goes whole with this playback instead of stopping
+// the split: what shares it is measured together with it.
+const splitLayer = (
+  layer: Layer,
+  path: Path,
+  start: number,
+  count: number,
+  name: string,
+  combine = false,
+): Pair<Layer> | Shared => {
   const own: Array<Placed> = []
   const rest: Array<Placed> = []
   // Reuse a whole signal whenever possible. Only a sum with inputs on
@@ -1527,38 +1698,58 @@ const splitLayer = (layer: Layer, path: Path, start: number, count: number, name
     }
     const { source, separate } = part
     if (source._tag === "Sum") {
-      const { inputs, bus, wets, declick } = source
-      if (bus.strip.filters?.length) return { stage: bus.name }
+      const { inputs, bus, wets, declick, chain } = source
       const from = Math.max(start, part.at)
       const to = Math.min(start + count, part.at + longest(part.channels))
       if (to <= from) continue
-      const split = splitLayer({ placed: inputs, wets }, path, from, to - from, bus.name)
-      if ("stage" in split) return split
-      const send = (side: Layer) => {
-        const sum = summedOn(side.placed, from, to - from)
-        for (const wet of side.wets) insertInto(sum, from, to - from, wet)
+      const send = (sum: Channels, sent: ReadonlyArray<Wet>) => {
+        for (const wet of sent) insertInto(sum, from, to - from, wet)
         return { ...part, channels: fadeBusEdge(busFader(sum, bus.strip, from), from, declick), at: from }
       }
-      own.push(send(split.own))
-      rest.push(send(split.rest))
+      if (chain === undefined) {
+        const split = splitLayer({ placed: inputs, wets }, path, from, to - from, bus.name, combine)
+        if ("stage" in split) return split
+        own.push(send(summedOn(split.own.placed, from, to - from), split.own.wets))
+        rest.push(send(summedOn(split.rest.placed, from, to - from), split.rest.wets))
+        continue
+      }
+      const split = soloed(chain, { placed: inputs, wets }, path, from, to, bus.name, combine)
+      if ("stage" in split) {
+        if (!combine) return split
+        own.push(part)
+        continue
+      }
+      own.push(send(split.own.channels, split.own.wets))
+      rest.push(send(split.rest.channels, split.rest.wets))
     } else if (separate !== undefined) {
       const pair = separate({ ...path, through: path.through.slice(1) }, { start, end: start + count })
-      if ("stage" in pair) return pair
-      own.push({ ...part, channels: pair.own })
-      rest.push({ ...part, channels: pair.rest })
+      if ("stage" in pair) {
+        if (!combine) return pair
+        own.push(part)
+        continue
+      }
+      own.push({ ...part, ...pair.own })
+      rest.push({ ...part, ...pair.rest })
     } else {
       // Cached stems without a route back into the mix cannot be separated.
-      return { stage: source.name }
+      if (!combine) return { stage: source.name }
+      own.push(part)
     }
   }
-  const returns = splitReturns(layer.wets, path, start, count, name)
+  const returns = splitReturns(layer.wets, path, start, count, name, combine)
   if ("stage" in returns) return returns
   return { own: { placed: own, wets: returns.own }, rest: { placed: rest, wets: returns.rest } }
 }
 
+type Measured = { readonly _tag: "Measured"; readonly level: number; readonly rest: number; readonly margin: number }
+
+/**
+ * A playback against the rest of the mix. When it shares a stage that can't be separated with what
+ * plays with it, `together` measures it with everything that shares that stage.
+ */
 type Balance =
-  | { readonly _tag: "Measured"; readonly level: number; readonly rest: number; readonly margin: number }
-  | { readonly _tag: "Shared"; readonly stage: string }
+  | Measured
+  | { readonly _tag: "Shared"; readonly stage: string; readonly together?: Measured | undefined }
   | { readonly _tag: "BelowGate" }
 
 const balanceOf = (
@@ -1574,13 +1765,36 @@ const balanceOf = (
 ): Balance => {
   const layer = layers.get(role)
   if (layer === undefined) return { _tag: "BelowGate" }
-  const split = splitLayer(layer, path, start, count, role)
-  if ("stage" in split) return { _tag: "Shared", ...split }
+  const apart = measuredApart(path, role, start, count, layers, layer, strips, masterWets, delivery, gains, false)
+  if (!("stage" in apart)) return apart
+  const together = measuredApart(path, role, start, count, layers, layer, strips, masterWets, delivery, gains, true)
+  return {
+    _tag: "Shared",
+    stage: apart.stage,
+    ...("stage" in together || together._tag !== "Measured" ? {} : { together }),
+  }
+}
+
+const measuredApart = (
+  path: Path,
+  role: Role,
+  start: number,
+  count: number,
+  layers: Layers,
+  layer: Layer,
+  strips: Strips,
+  masterWets: ReadonlyArray<Wet>,
+  delivery: number,
+  gains: Float32Array,
+  combine: boolean,
+): Measured | { readonly _tag: "BelowGate" } | Shared => {
+  const split = splitLayer(layer, path, start, count, role, combine)
+  if ("stage" in split) return split
   const own = new Map([[role, split.own]])
   const rest = new Map(layers).set(role, split.rest)
   const alone = [...rest.values()].every(({ placed }) => placed.length === 0)
-  const returns = splitReturns(masterWets, path, start, count, "master")
-  if ("stage" in returns) return { _tag: "Shared", ...returns }
+  const returns = splitReturns(masterWets, path, start, count, "master", combine)
+  if ("stage" in returns) return returns
   const mix = mixer(block, strips)
   const windows = (inputs: Layers, wets: ReadonlyArray<Wet>) => {
     const meter = Meter.metering()
