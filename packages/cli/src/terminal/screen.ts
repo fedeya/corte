@@ -255,8 +255,8 @@ export interface Spent {
 
 /** Everything the monitor shows, as it stands. */
 export interface Render {
-  firstDrawMs?: number
-  lastDrawMs?: number
+  /** Newly drawn frames and their completion times since the render started, excluding cache hits. */
+  draws?: { readonly firstMs: number; lastMs: number; count: number }
   readonly file: string
   readonly shot: string | undefined
   readonly width: number

@@ -415,6 +415,8 @@ describe("corte render --incremental", () => {
         const made = segmentsOf(first.answer).incremental.segments.count
         expect(made).toBeGreaterThanOrEqual(2)
         expect(first.answer).toMatchObject({
+          firstFrameMs: expect.any(Number),
+          sustainedFps: expect.any(Number),
           incremental: { hits: 47, misses: 1 + 48, segments: { count: made, reused: 0, encoded: made, stored: made } },
         })
 
@@ -429,6 +431,8 @@ describe("corte render --incremental", () => {
           },
         })
         expect(second.answer).not.toHaveProperty("ffmpeg")
+        expect(second.answer).not.toHaveProperty("firstFrameMs")
+        expect(second.answer).not.toHaveProperty("sustainedFps")
         expect(yield* streamsOf(`${folder}/second.mp4`)).toEqual(yield* streamsOf(`${folder}/first.mp4`))
         // As long, picture and sound, as a render without --incremental.
         expect((yield* corte(folder, cache, ["render", "Film.ts", "--output", "plain.mp4"])).code).toBe(0)
@@ -442,7 +446,8 @@ describe("corte render --incremental", () => {
         expect(segments.reused).toBeGreaterThanOrEqual(1)
         expect(segments.encoded).toBeGreaterThanOrEqual(1)
         // Drawn: the card in its new colour, once.
-        expect(revised.answer).toMatchObject({ incremental: { hits: 47, misses: 1 } })
+        expect(revised.answer).toMatchObject({ firstFrameMs: expect.any(Number), incremental: { hits: 47, misses: 1 } })
+        expect(revised.answer).not.toHaveProperty("sustainedFps")
         const [red = 0, , blue = 0] = yield* colorAt(`${folder}/revised.mp4`, 10)
         expect(red).toBeGreaterThan(150)
         expect(blue).toBeLessThan(80)
