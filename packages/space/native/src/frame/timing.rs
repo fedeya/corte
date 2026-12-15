@@ -26,6 +26,7 @@ const MOST: u32 = wgpu::QUERY_SET_MAX_QUERIES / 2;
 
 /// Whether frames drawn now are timed.
 static MEASURING: AtomicBool = AtomicBool::new(false);
+static COVERAGE: AtomicBool = AtomicBool::new(false);
 
 /// What the worlds drawn since the last read took, each apart.
 static MEASURED: Mutex<Measured> = Mutex::new(Measured { worlds: Vec::new(), untimed: 0 });
@@ -49,6 +50,24 @@ pub(crate) struct Step {
 pub(crate) struct World {
     pub(crate) exposures: u32,
     pub(crate) steps: Vec<Step>,
+    pub(crate) work: Work,
+}
+
+#[derive(Clone, Debug, Default)]
+pub(crate) struct Work {
+    pub(crate) uploaded_bytes: u64,
+    pub(crate) readback_bytes: u64,
+    pub(crate) readback_wait_ms: f64,
+    pub(crate) target_wait_ms: f64,
+    pub(crate) target_hits: u32,
+    pub(crate) target_misses: u32,
+    pub(crate) column_hits: u32,
+    pub(crate) column_misses: u32,
+    pub(crate) pipeline_hits: u32,
+    pub(crate) pipeline_misses: u32,
+    pub(crate) covered_pixels: u32,
+    pub(crate) transparent_layers: f64,
+    pub(crate) peak_layers: f64,
 }
 
 /// The worlds drawn while timed, and how many of them a GPU drew that writes no times at the ends
@@ -60,6 +79,9 @@ pub(crate) struct Measured {
 }
 
 struct Timer {
+    work: Work,
+    coverage: Option<super::coverage::Read>,
+    main: bool,
     set: wgpu::QuerySet,
     /// The step the passes now made are part of.
     step: &'static str,
@@ -69,8 +91,37 @@ struct Timer {
     passes: Vec<(&'static str, u32)>,
 }
 
+pub(crate) fn record(f: impl FnOnce(&mut Work)) {
+    TIMER.with(|cell| {
+        if let Some(timer) = cell.borrow_mut().as_mut() {
+            f(&mut timer.work);
+        }
+    });
+}
+
+pub(super) fn main_view() {
+    TIMER.with(|cell| {
+        if let Some(timer) = cell.borrow_mut().as_mut() {
+            timer.main = timer.exposure == 0 && COVERAGE.load(Ordering::Relaxed);
+        }
+    });
+}
+
+pub(super) fn counting() -> bool {
+    TIMER.with(|cell| cell.borrow().as_ref().is_some_and(|t| t.main && t.exposure == 0))
+}
+
+pub(super) fn record_coverage(read: super::coverage::Read) {
+    TIMER.with(|cell| {
+        if let Some(timer) = cell.borrow_mut().as_mut() {
+            timer.coverage = Some(read);
+        }
+    });
+}
+
 /// Times the frames drawn from now on, or stops.
-pub(crate) fn measure(on: bool) {
+pub(crate) fn measure(on: bool, coverage: bool) {
+    COVERAGE.store(on && coverage, Ordering::Relaxed);
     MEASURING.store(on, Ordering::Relaxed);
 }
 
@@ -90,6 +141,9 @@ pub(super) fn begin(gpu: &Gpu) {
     }
     let timer = timed.then(|| Timer {
         set: gpu.device.create_query_set(&wgpu::QuerySetDescriptor { label: Some("timing"), ty: wgpu::QueryType::Timestamp, count: MOST * 2 }),
+        work: Work::default(),
+        coverage: None,
+        main: false,
         step: "textures",
         exposure: 0,
         passes: Vec::new(),
@@ -188,6 +242,10 @@ pub(super) fn finish(gpu: &Gpu, exposures: u32) -> Result<()> {
     for step in &mut steps {
         step.exposures = seen.get(step.name).map_or(0, |exposures| exposures.len() as u32);
     }
-    MEASURED.lock().map_err(|_| failure("the timings are unusable after a panic"))?.worlds.push(World { exposures, steps });
+    let mut work = timer.work;
+    if let Some(read) = timer.coverage {
+        read.collect(gpu, &mut work)?;
+    }
+    MEASURED.lock().map_err(|_| failure("the timings are unusable after a panic"))?.worlds.push(World { exposures, steps, work });
     Ok(())
 }

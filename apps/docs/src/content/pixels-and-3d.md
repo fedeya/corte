@@ -2261,7 +2261,7 @@ The fog is as thick as it fades things: none before `near`, whole by `far`, thin
 
 What casts shadows from a light shadows the fog behind it: give a point light or spot `shadow: true`, and the sun a `shadow`. Lights imported from glTF and rectangle lights still shine through objects. What stands between the camera and the beam hides the part behind it, and a clear thing veils it. Each frame is worked out from that frame alone, so a seek, a frame drawn alone and a frame drawn in sequence are the same.
 
-`corte frame` lists the lights the fog shows under `fog`, with each one's share and whether it's shadowed in the fog, and says which light the fog through things. A frame takes about a millisecond more at 1080p with two shadowed spots in the fog, and nothing without a `scatter`.
+`corte frame` lists the lights the fog shows under `fog`, with each one's share and whether it's shadowed in the fog, and says which light the fog through things. Transparent surfaces share a grid of scattered light at 64 depths, sampled about every eight pixels. A stack of panes can reuse the same lighting. Interpolation can soften narrow beams and shadow edges in the fog seen through them.
 
 ### A sky from a panorama
 

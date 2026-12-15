@@ -904,8 +904,7 @@ fn fs_scene_covered(in: Lit, @builtin(front_facing) front: bool) -> Samples {
   return out;
 }
 
-@fragment
-fn fs_clear(in: Lit, @builtin(front_facing) front: bool) -> @location(0) vec4f {
+fn clear_color(in: Lit, front: bool) -> vec4f {
   let alpha = clear_alpha_of(textureSample(albedo_map, albedo_sampler, in.uv) * in.coat.z);
   if (alpha <= 0.0) { discard; }
   // Occlusion is found among the solid things, behind what's clear: a clear thing gets all its light.
@@ -913,7 +912,7 @@ fn fs_clear(in: Lit, @builtin(front_facing) front: bool) -> @location(0) vec4f {
   let color = mix(layer.rgb, frame.fog, mist(in.depth, in.world.y));
   // The destination already includes all the scattered light. Replace the
   // covered share of its foreground light so only the air behind us fades.
-  let foreground = scatter_to(in.clip.xy, in.depth);
+  let foreground = volume_light(ambient_map, in.clip.xy, in.depth);
   return vec4f((color + foreground) * layer.a, layer.a);
 }
 
@@ -962,4 +961,19 @@ fn fs_back(in: Lit) -> @location(0) vec2<f32> {
   }
   cut(in);
   return vec2<f32>(0.0, in.depth);
+}
+
+struct Counted {
+  @location(0) color: vec4f,
+  @location(1) layers: f32,
+}
+
+@fragment
+fn fs_clear(in: Lit, @builtin(front_facing) front: bool) -> @location(0) vec4f {
+  return clear_color(in, front);
+}
+
+@fragment
+fn fs_count_clear(in: Lit, @builtin(front_facing) front: bool) -> Counted {
+  return Counted(clear_color(in, front), 1.0);
 }

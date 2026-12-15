@@ -1,3 +1,4 @@
+import { Duration } from "effect"
 import { Animation, Sound, Speech } from "corte-video"
 
 // Turbina's instruments, synthesized in TypeScript: wind and lapwings over the pampa, a cowbell, a
@@ -84,10 +85,14 @@ export class Bus {
   readonly length: number
   readonly left: Float32Array
   readonly right: Float32Array
-  constructor(length: number) {
+  constructor(
+    length: number,
+    left: Float32Array = new Float32Array(length),
+    right: Float32Array = new Float32Array(length),
+  ) {
     this.length = length
-    this.left = new Float32Array(length)
-    this.right = new Float32Array(length)
+    this.left = left
+    this.right = right
   }
   add(index: number, value: number, pan = 0) {
     if (index < 0 || index >= this.length) return
@@ -120,9 +125,15 @@ export const sampled = (
 ): Sound.Sound => {
   const known = made.get(name)
   if (known !== undefined) return known
-  const bus = new Bus(at(seconds))
-  fill(bus)
-  const sound = Sound.fromSamples(`turbina/${name}`, { sampleRate: rate, channels: [bus.left, bus.right], role })
+  const sound = Sound.generate(`turbina/${name}`, {
+    sampleRate: rate,
+    length: Duration.seconds(seconds),
+    channels: 2,
+    role,
+    render: ([left, right]) => {
+      fill(new Bus(left.length, left, right))
+    },
+  })
   made.set(name, sound)
   return sound
 }

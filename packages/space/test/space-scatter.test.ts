@@ -1,3 +1,4 @@
+import { timed } from "../src/engine/gpu.ts"
 import { source as spaceSource } from "../src/engine/source.ts"
 import { expect, it } from "@effect/vitest"
 import { Effect, Schema } from "effect"
@@ -421,3 +422,40 @@ it("refuses a scatter that isn't one, saying what it takes", () => {
   expect(String(decode(world))).toMatch(/between 0 and 0\.9[\s\S]*"fog"[\s\S]*"scatter"[\s\S]*"forward"/)
   expect(String(decode({ ...night(), lights: [lamp({ scatter: -1 })] }))).toMatch(/"lights"[\s\S]*"scatter"/)
 })
+
+it.effect.skipIf(!spaceReady)("counts surviving layers across panes without changing the picture", () =>
+  Effect.gen(function* () {
+    for (const antialias of [true, false]) {
+      const pane = (z: number, material: Space.Material): Space.Thing => ({
+        mesh: "floor",
+        position: [0, 0, z],
+        color: "white",
+        material,
+      })
+      const shot = night({
+        antialias,
+        camera: { position: [0, 0, 10], target: [0, 0, 0], projection: { kind: "orthographic", height: 4 } },
+        things: [
+          pane(-3, { unlit: true, opacity: 0.7 }),
+          pane(-2, { unlit: true }),
+          pane(0, { unlit: true, opacity: 0.25 }),
+          pane(1, { transmission: 1, roughness: 0.4, ior: 1.5, thickness: 0.2 }),
+          pane(2, { unlit: true, opacity: 0.5 }),
+        ],
+      })
+      const draw = drawn(shot, 65, 33)
+      const plain = yield* draw
+      const [times, measured] = yield* timed(draw, true)
+      expect(measured.canvas.rgba).toEqual(plain.canvas.rgba)
+      if (times.untimed) continue
+      const world = times.worlds[0]
+      expect(world?.steps.some((step) => step.step === "fog volume")).toBe(true)
+      expect(world?.work).toMatchObject({
+        coveredPixels: 65 * 33,
+        transparentLayers: 65 * 33 * 3,
+        peakLayers: 3,
+        readbackBytes: 65 * 33 * 4,
+      })
+    }
+  }).pipe(Effect.provide(services)),
+)

@@ -7,13 +7,23 @@ import { Biquad, Bus, crunch, cencerro, limit, noise, play, rate, sampled, tau, 
 
 const loudness = 0.6
 
-/** An effect made from its voice: `seconds` of it, at `gain`, from `pan`. */
-const effect = (name: string, seconds: number, make: () => Voice, gain: number, pan = 0) => {
-  const bus = new Bus(Math.round(seconds * rate))
-  play(bus, 0, seconds, make, gain, pan)
-  const mixed = (channel: Float32Array) => channel.map((sample) => limit(sample) * loudness)
-  return Sound.fromSamples(`turbina/${name}`, { sampleRate: rate, channels: [mixed(bus.left), mixed(bus.right)] })
+const mix = (bus: Bus) => {
+  for (const channel of [bus.left, bus.right]) {
+    for (let i = 0; i < bus.length; i++) channel[i] = limit(channel[i] ?? 0) * loudness
+  }
 }
+
+/** An effect made from its voice: `seconds` of it, at `gain`, from `pan`. */
+const effect = (name: string, seconds: number, make: () => Voice, gain: number, pan = 0) =>
+  sampled(
+    name,
+    seconds,
+    (bus) => {
+      play(bus, 0, seconds, make, gain, pan)
+      mix(bus)
+    },
+    "effects",
+  )
 
 /** The bell on Spot's neck, a cencerro: a dull iron clonk, on each step. */
 export const bell = effect("bell", 0.5, () => cencerro(0), 0.2, 0.1)
@@ -82,23 +92,24 @@ const humLength = 9
  * The missing texture's hum, and its glitches, from when the camera finds it: loud up close, quiet
  * from `wide`, louder from `pov`, and on until it's stopped. Its seconds are the cube's clock.
  */
-export const hum = (() => {
-  const bus = new Bus(Math.round(humLength * rate))
-  const n = noise(77)
-  const low = new Biquad("lowpass", 1400, 0.7)
-  let phase = 0
-  for (let index = 0; index < bus.length; index++) {
-    const age = index / rate
-    const glitch = glitching(age)
-    phase += (glitch ? 240 + 900 * Animation.random(90, glitchAt(age)) : 120) / rate
-    const tone = Math.sign(Math.sin(tau * phase)) * 0.4 + Math.sin(tau * phase * 0.5) * 0.5
-    const loud = age < wide ? 0.14 : age < pov ? 0.05 : 0.09
-    bus.add(index, low.run(tone + (glitch ? n() * 0.6 : 0)) * loud * (glitch ? 1.6 : 1), 0.15)
-  }
-  const mixed = (channel: Float32Array) => channel.map((sample) => limit(sample) * loudness)
-  return Sound.fromSamples("turbina/hum", {
-    sampleRate: rate,
-    channels: [mixed(bus.left), mixed(bus.right)],
-    points: { wide: `${wide} seconds`, pov: `${pov} seconds` },
-  })
-})()
+export const hum = Sound.generate("turbina/hum", {
+  sampleRate: rate,
+  length: `${humLength} seconds`,
+  points: { wide: `${wide} seconds`, pov: `${pov} seconds` },
+  channels: 2,
+  render: ([left, right]) => {
+    const bus = new Bus(left.length, left, right)
+    const n = noise(77)
+    const low = new Biquad("lowpass", 1400, 0.7)
+    let phase = 0
+    for (let index = 0; index < bus.length; index++) {
+      const age = index / rate
+      const glitch = glitching(age)
+      phase += (glitch ? 240 + 900 * Animation.random(90, glitchAt(age)) : 120) / rate
+      const tone = Math.sign(Math.sin(tau * phase)) * 0.4 + Math.sin(tau * phase * 0.5) * 0.5
+      const loud = age < wide ? 0.14 : age < pov ? 0.05 : 0.09
+      bus.add(index, low.run(tone + (glitch ? n() * 0.6 : 0)) * loud * (glitch ? 1.6 : 1), 0.15)
+    }
+    mix(bus)
+  },
+})

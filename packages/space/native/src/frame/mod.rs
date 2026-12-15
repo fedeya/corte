@@ -24,6 +24,7 @@ mod bloom;
 mod camera;
 mod capture;
 mod clear;
+mod coverage;
 mod composite;
 pub(crate) mod compute;
 pub(crate) mod data;
@@ -465,6 +466,7 @@ impl Stage {
             size.views = size.views.max(views);
             size.depths = size.depths.max(depths);
         }
+        timing::begin(gpu);
         let mut targets = gpu.targets.take(device, size)?;
         let drawn = self.draw(gpu, &mut targets, exposures, frame_textures, output);
         gpu.targets.give(targets, drawn.is_ok());
@@ -481,7 +483,6 @@ impl Stage {
     ) -> Result<A> {
         let device = &gpu.device;
         let scope = device.push_error_scope(wgpu::ErrorFilter::Validation);
-        timing::begin(gpu);
         timing::step("textures", 0);
         // Textures of this frame, such as screens showing scenes: prepared in one GPU batch.
         let frame_materials: Vec<Material> = if frame_textures.is_empty() {
@@ -493,6 +494,7 @@ impl Stage {
                 .iter()
                 .map(|texture| match texture {
                     NativeTexture::Cpu { width, height, rgba, pixelated, color } => {
+                        timing::record(|work| work.uploaded_bytes += rgba.len() as u64);
                         let holds = if *color { Holds::Color } else { Holds::Data };
                         let (view, generated) = upload_texture_into(device, &gpu.queue, &gpu.passes.mipmap, &mut encoder, *width, *height, rgba, holds);
                         needs_submit |= generated;
@@ -545,10 +547,9 @@ impl Stage {
         let sky = picture.map_or(&gpu.no_sky, |(_, staged)| &staged.resources);
         let written = self.written(world)?;
         let uploads = targets.attributes.update(gpu, &exposure.attributes, &written)?;
-        COUNTERS.uploaded.fetch_add(
-            uploads.bytes + (exposure.instances.len() * std::mem::size_of::<Instance>() + exposure.palette.len() * 4) as u64,
-            std::sync::atomic::Ordering::Relaxed,
-        );
+        let bytes = uploads.bytes + (exposure.instances.len() * std::mem::size_of::<Instance>() + exposure.palette.len() * 4) as u64;
+        timing::record(|work| work.uploaded_bytes += bytes);
+        COUNTERS.uploaded.fetch_add(bytes, std::sync::atomic::Ordering::Relaxed);
         COUNTERS.columns.store(targets.attributes.bytes(), std::sync::atomic::Ordering::Relaxed);
         let outputs = gpu.passes.cameras.bind(world, targets)?;
         let calls = self.bind_shaders(gpu, world, &materials, frame_materials, &outputs, &targets.attributes)?;
@@ -590,6 +591,7 @@ impl Stage {
                 gpu.passes.captures.draw(&scene, targets, &mut encoder, &frame)?;
             }
         }
+        timing::main_view();
         let direct = run(&scene, &view, targets, &mut encoder, &main)?;
         if let Some(image) = direct {
             // All three attachments are interchangeable. Hand the last writer's texture to

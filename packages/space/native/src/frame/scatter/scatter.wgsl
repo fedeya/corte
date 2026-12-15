@@ -33,3 +33,15 @@ fn fs_scatter(@builtin(position) position: vec4f) -> @location(0) vec4f {
   // so the depth filter can still distinguish surfaces in front of the fog.
   return vec4f(scatter_to(pixel, seen.z), seen.z / frame.fog_far);
 }
+
+// A quadratic distribution spends more slices close to the camera. Each
+// slice integrates the same clipped light and shadows as the background.
+@fragment
+fn fs_volume(@builtin(position) position: vec4f) -> @location(0) vec4f {
+  let size = ceil(frame.size / 8.0);
+  let tile = floor(position.xy / size);
+  let pixel = (position.xy - tile * size) * frame.size / size;
+  let t = (tile.x + 8.0 * tile.y) / 63.0;
+  let z = mix(max(frame.fog_near, 0.0), frame.fog_far, t * t);
+  return vec4f(scatter_to(pixel, z), 1.0);
+}

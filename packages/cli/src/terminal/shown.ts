@@ -304,6 +304,7 @@ export const Problem = Schema.TaggedStruct("Problem", {
 
 /** `corte render`: the film's barcode, what was written, and where the time went. */
 export const Rendered = Schema.TaggedStruct("Rendered", {
+  performanceLines: Schema.optionalKey(Schema.Array(Schema.String)),
   audio: Schema.optionalKey(Schema.Array(Schema.String)),
   count: Schema.Int,
   fps: Schema.Finite,

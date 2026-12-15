@@ -367,6 +367,7 @@ export const GpuStepName = Schema.Literals([
   "antialias",
   "composite",
   "fog scatter",
+  "fog volume",
   "outline",
   "clear things",
   "post",
@@ -395,7 +396,27 @@ export type GpuStep = typeof GpuStep.Type
  *
  * @category models
  */
-export const GpuWorld = Schema.Struct({ samples: Schema.Int, steps: Schema.Array(GpuStep) })
+export const GpuWorld = Schema.Struct({
+  samples: Schema.Int,
+  steps: Schema.Array(GpuStep),
+  work: Schema.optionalKey(
+    Schema.Struct({
+      uploadedBytes: Schema.Finite,
+      readbackBytes: Schema.Finite,
+      readbackWaitMs: Schema.Finite,
+      targetWaitMs: Schema.Finite,
+      targetHits: Schema.Finite,
+      targetMisses: Schema.Finite,
+      columnHits: Schema.Finite,
+      columnMisses: Schema.Finite,
+      pipelineHits: Schema.Finite,
+      pipelineMisses: Schema.Finite,
+      coveredPixels: Schema.Finite,
+      transparentLayers: Schema.Finite,
+      peakLayers: Schema.Finite,
+    }),
+  ),
+})
 /** @category models */
 export type GpuWorld = typeof GpuWorld.Type
 
@@ -409,7 +430,7 @@ export const GpuTimes = Schema.Struct({ worlds: Schema.Array(GpuWorld), untimed:
 /** @category models */
 export type GpuTimes = typeof GpuTimes.Type
 
-const isMeasure = (value: unknown): value is (on: boolean) => unknown => Predicate.isFunction(value)
+const isMeasure = (value: unknown): value is (on: boolean, coverage?: boolean) => unknown => Predicate.isFunction(value)
 const isMeasured = (value: unknown): value is () => unknown => Predicate.isFunction(value)
 const decodeTiming = Schema.decodeUnknownEffect(
   Schema.Struct({ spaceMeasure: Schema.declare(isMeasure), spaceMeasured: Schema.declare(isMeasured) }),
@@ -427,6 +448,7 @@ const noTimes: GpuTimes = { worlds: [], untimed: 0 }
  */
 export const timed = <A, E, R>(
   effect: Effect.Effect<A, E, R>,
+  coverage = false,
 ): Effect.Effect<readonly [times: GpuTimes, result: A], E, R | Path.Path> =>
   Effect.gen(function* () {
     const native = yield* opened.pipe(Effect.flatMap(decodeTiming), Effect.option)
@@ -435,7 +457,7 @@ export const timed = <A, E, R>(
     // Read each time it runs: what was timed until then, which the renderer then forgets.
     const times = Effect.suspend(() => decodeTimes(spaceMeasured())).pipe(Effect.orElseSucceed(() => noTimes))
     return yield* Effect.acquireUseRelease(
-      Effect.sync(() => void spaceMeasure(true)).pipe(Effect.andThen(times)),
+      Effect.sync(() => void spaceMeasure(true, coverage)).pipe(Effect.andThen(times)),
       // The times once the effect has drawn.
       () => Effect.zipWith(effect, times, (result, taken) => [taken, result] as const),
       () => Effect.sync(() => void spaceMeasure(false)),

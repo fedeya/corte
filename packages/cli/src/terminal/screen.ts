@@ -255,6 +255,8 @@ export interface Spent {
 
 /** Everything the monitor shows, as it stands. */
 export interface Render {
+  firstDrawMs?: number
+  lastDrawMs?: number
   readonly file: string
   readonly shot: string | undefined
   readonly width: number

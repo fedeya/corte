@@ -40,10 +40,13 @@ impl Pool {
     pub(crate) fn take(&self, device: &wgpu::Device, size: Size) -> Result<Targets> {
         let unusable = || failure("the GPU's targets are unusable after a panic");
         let mut state = self.state.lock().map_err(|_| unusable())?;
+        let waiting = std::time::Instant::now();
         while !state.reserve(size) {
             state = self.freed.wait(state).map_err(|_| unusable())?;
         }
+        crate::frame::timing::record(|work| work.target_wait_ms += waiting.elapsed().as_secs_f64() * 1e3);
         if let Some(index) = state.free.iter().position(|targets| targets.size == size) {
+            crate::frame::timing::record(|work| work.target_hits += 1);
             return Ok(state.free.remove(index));
         }
         let mut cached: u64 = state.free.iter().map(|t| t.size.estimated_bytes()).sum();
@@ -51,6 +54,7 @@ impl Pool {
             cached -= state.free.remove(0).size.estimated_bytes();
         }
         drop(state);
+        crate::frame::timing::record(|work| work.target_misses += 1);
         Ok(Targets::new(device, size))
     }
 
@@ -119,7 +123,7 @@ impl Size {
         let sun = u64::from(self.shadow) * u64::from(self.shadow) * 4;
         let lamp_maps = if self.lamp_maps == 0 { 0 } else { u64::from(self.lamp_maps.max(2)) * u64::from(self.lamp_size).pow(2) * 4 };
         let blocks = u64::from(self.width.div_ceil(2)) * u64::from(self.height.div_ceil(2));
-        let scattered = if self.scatter { blocks * 8 } else { 0 };
+        let scattered = if self.scatter { blocks * 8 + u64::from(self.width.next_multiple_of(8)) * u64::from(self.height.next_multiple_of(8)) * 8 } else { 0 };
         // Occlusion's normals, depths and depth buffer round the picture, and what it finds a quarter
         // of the pixels at.
         let layers = if let Some(layer) = self.occlusion {
@@ -158,6 +162,8 @@ pub(crate) struct Targets {
     pub(crate) clear: Option<wgpu::TextureView>,
     /// The light the fog scatters, a block of four pixels a texel, with the block's depth.
     pub(crate) scattered: Option<wgpu::TextureView>,
+    /// 64 depths, in eight rows of eight. Only allocated when drawing through fog.
+    pub(crate) volume: OnceLock<wgpu::TextureView>,
     pub(crate) occlusion: wgpu::TextureView,
     /// Two images the passes after the composite take turns drawing from and into.
     pub(crate) images: [wgpu::TextureView; 2],
@@ -405,6 +411,7 @@ impl Targets {
             normal,
             depth_view,
             clear: many.then(|| view(sampled("clear samples", COLOR, wgpu::TextureUsages::RENDER_ATTACHMENT))),
+            volume: OnceLock::new(),
             scattered: size.scatter.then(|| view(target("scattered", w.div_ceil(2), h.div_ceil(2), 1, COLOR, drawn))),
             occlusion: view(target("occlusion", w, h, 1, SINGLE, drawn)),
             views: (0..size.views).map(|_| view(target("camera image", w, h, 1, COLOR, drawn))).collect(),
@@ -445,11 +452,11 @@ mod tests {
     }
 
     #[test]
-    fn reserves_one_scattering_texel_per_block_only_when_the_fog_needs_it() {
+    fn reserves_scatter_blocks_and_padded_depth_slices_for_fog() {
         let plain = size(1279, 719);
         let fog = Size { scatter: true, ..plain };
         assert!(plain != fog);
-        assert_eq!(fog.estimated_bytes() - plain.estimated_bytes(), 640 * 360 * 8);
+        assert_eq!(fog.estimated_bytes() - plain.estimated_bytes(), (640 * 360 + 1280 * 720) * 8);
     }
 
     #[test]

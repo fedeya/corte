@@ -656,6 +656,37 @@ describe.concurrent("the CLI answers in JSON", { timeout: 60_000 }, () => {
   )
 
   it.effect(
+    "benchmarks two CLI renders and checks every decoded frame",
+    () =>
+      Effect.gen(function* () {
+        const root = fileURLToPath(new URL("../../..", import.meta.url))
+        const { answer, code } = yield* corte(root, [
+          "benchmark",
+          "packages/cli/test/fixtures/film.ts",
+          "--range",
+          "0:3",
+          "--runs",
+          "1",
+          "--silent",
+          "--against",
+          cli,
+          "--raster-device",
+          "cpu",
+          "--json",
+        ])
+        expect(code).toBe(0)
+        const run = { firstFrameMs: expect.any(Number), drawnOn: { kind: "cpu" } }
+        expect(answer).toMatchObject({
+          ok: true,
+          pictures: { frames: 3, differentOffsets: [] },
+          current: { runs: [run] },
+          baseline: { runs: [run] },
+        })
+      }).pipe(Effect.scoped, Effect.provide(services)),
+    120_000,
+  )
+
+  it.effect(
     "timeline: a film's shots and sounds to the frame and to the second, and where a transition blends",
     () =>
       Effect.gen(function* () {
