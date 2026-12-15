@@ -584,14 +584,20 @@ const soundtrackAt = (
         separate: (path, span) => {
           const [input] = inputOf(reading, span, samplesAt)
           const ages = input === undefined ? undefined : reading.ages(input.start, input.end)
-          if (ages === undefined) return { own: [], rest: clip.channels }
+          if (ages === undefined) return { own: { ...clip, channels: [] }, rest: clip }
           const split = separate(path, ages)
           if ("stage" in split) return split
-          const read = (pieces: ReadonlyArray<Soundtrack.Piece>) => {
-            const fill = (from: number, to: number) => reading.fill(from, to, pieces)
-            if (made === undefined || spans === undefined) return fill(0, reading.length)
-            const part = { ...item, reading: { ...reading, fill } }
-            return partsOf(part, spans, samplesAt, fps)?.[index]?.channels ?? []
+          const read = (pieces: ReadonlyArray<Soundtrack.Piece>): Soundtrack.Sampled => {
+            const part = {
+              ...item,
+              reading: { ...reading, fill: (from: number, to: number) => reading.fill(from, to, pieces) },
+            }
+            // Without filters of its own, a clip apart is needed only over the span measured: one
+            // made whole would read the whole nest again for each playback measured in it.
+            const only = item.clip.filters.length === 0 ? partsOf(part, [span], samplesAt, fps) : undefined
+            if (only !== undefined) return only[0] ?? { ...clip, channels: [] }
+            if (made === undefined || spans === undefined) return wholeOf(part)
+            return partsOf(part, spans, samplesAt, fps)?.[index] ?? { ...clip, channels: [] }
           }
           return { own: read(split.own), rest: read(split.rest) }
         },

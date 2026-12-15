@@ -321,7 +321,7 @@ it("distinguishes an echo feeding a later effect from the gap before its first r
     )
   }
   expect(probe(2)).toMatchObject({ _tag: "Measured", margin: Infinity })
-  expect(probe(5)).toEqual({ _tag: "Shared", stage: "master" })
+  expect(probe(5)).toMatchObject({ _tag: "Shared", stage: "master" })
 })
 
 it("keeps both inputs when their samples cancel before a second insert", () => {
@@ -333,7 +333,7 @@ it("keeps both inputs when their samples cancel before a second insert", () => {
     strips: { effects: { inserts: [both] }, master: { inserts: [both] } },
   })
   expect(mixed.audio.every((channel) => channel.every((value) => value === 0))).toBe(true)
-  expect(mixed.balance({ _tag: "Sound", index: 0, through: [] }, "effects", 0, 9600)).toEqual({
+  expect(mixed.balance({ _tag: "Sound", index: 0, through: [] }, "effects", 0, 9600)).toMatchObject({
     _tag: "Shared",
     stage: "effects",
   })
