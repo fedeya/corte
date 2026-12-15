@@ -52,10 +52,15 @@
     "packages/*/test/**/*.ts",
     "packages/*/scripts/**/*.ts",
     "examples/**/*.ts",
+    // These films use the workspace library like the other examples. The docs build
+    // renders its link cards with a separately installed release of corte.
+    "apps/docs/features/**/*.ts",
     "skills/**/*.ts",
     "tests/**/*.ts",
     "benchmarks/**/*.ts",
     "scripts/**/*.ts",
     "oxlint.config.ts"
-  ]
+  ],
+  // Each film here contains a deliberate error, checked by features/agents/agents.sh.
+  "exclude": ["apps/docs/features/agents/wrong"]
 }
