@@ -10,13 +10,19 @@ under `@corte/*` stay private.
 2. Merge that PR. Release drafts a GitHub release at the version commit. Review the notes
    and complete the first-time setup below for any new package names.
 3. Publishing the draft tags that commit and starts the npm publication. The workflow
-   checks the tag, builds the native packages and publishes them before `corte-video`.
-   A rerun skips versions already on npm.
+   checks the tag, builds the native packages and waits for npm to list all six versions
+   before submitting `corte-video`. Each batch allows 20 minutes of waiting for
+   [npm's scans](https://github.blog/changelog/2026-07-28-npm-publish-time-malware-scanning-and-dual-use-metadata/).
+   If a version is still unavailable, check its status before rerunning the workflow.
+   A rerun skips versions already listed on npm.
 
 ## First publication of a platform package
 
 [npm requires the package to exist](https://docs.npmjs.com/cli/v11/commands/npm-trust/)
-before accepting a trusted publisher. The six `corte-native-*` names in 0.2.0 are new.
+before accepting a trusted publisher. The six `corte-native-*` packages for 0.2.0
+are already registered at `0.2.0-rc.0`. Check `npm trust list <package>` before
+publishing the draft. Only follow the steps below for a new name.
+
 A maintainer with npm write access and two-factor authentication does this once, shortly
 before publishing the draft. Use npm 11.15 or later and log in with `npm login`.
 

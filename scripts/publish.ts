@@ -1,5 +1,5 @@
 import { BunRuntime, BunServices } from "@effect/platform-bun"
-import { Console, Effect, FileSystem, Path, Schema } from "effect"
+import { Console, Effect, FileSystem, Path, Schedule, Schema } from "effect"
 import { ChildProcess, ChildProcessSpawner } from "effect/process"
 import { addon, corte, natives } from "./packages.ts"
 
@@ -11,8 +11,6 @@ import { addon, corte, natives } from "./packages.ts"
 // publishing), and here with npm's login, asking for the second factor in the browser. Run again
 // after a failure, it skips what it published.
 //   bun scripts/publish.ts
-const order = [...natives.map(({ directory }) => directory), `${corte}/dist`]
-
 const Manifest = Schema.fromJsonString(Schema.Struct({ name: Schema.String, version: Schema.String }))
 
 class PublishError extends Schema.TaggedError<PublishError>()("PublishError", { message: Schema.String }) {}
@@ -28,27 +26,75 @@ const everyAddon = Effect.gen(function* () {
   }
 })
 
-const publish = Effect.fn("Publish.package")(function* (directory: string) {
+const read = Effect.fn("Publish.read")(function* (directory: string) {
   const fs = yield* FileSystem.FileSystem
   const path = yield* Path.Path
-  const spawner = yield* ChildProcessSpawner.ChildProcessSpawner
   const { name, version } = yield* Schema.decodeEffect(Manifest)(
     yield* fs.readFileString(path.join(directory, "package.json")),
   )
-  const listed = yield* spawner.exitCode(
-    ChildProcess.make("npm", ["view", `${name}@${version}`, "version"], { stdout: "ignore", stderr: "ignore" }),
-  )
-  if (listed === 0) return yield* Console.log(`${name}@${version} is already on npm`)
-  const status = yield* spawner.exitCode(
-    ChildProcess.make("npm", ["publish", "--access", "public"], { cwd: directory }),
-  )
-  if (status !== 0) return yield* new PublishError({ message: `npm publish failed for ${name}@${version}` })
-  yield* Console.log(`Published ${name}@${version}`)
+  return { directory, spec: `${name}@${version}` }
 })
+
+type Package = Effect.Success<ReturnType<typeof read>>
+
+// npm can accept a publish and spend several minutes scanning it before the version is available.
+// Submit the whole batch first so the scans overlap. Only the registry reads are retried.
+export const release = <E>(
+  platforms: ReadonlyArray<Package>,
+  library: Package,
+  npm: {
+    readonly listed: (spec: string) => Effect.Effect<boolean, E>
+    readonly publish: (directory: string) => Effect.Effect<boolean, E>
+  },
+) => {
+  const submit = Effect.fnUntraced(function* ({ directory, spec }: Package) {
+    if (yield* npm.listed(spec)) {
+      yield* Console.log(`${spec} is already on npm`)
+      return
+    }
+    if (!(yield* npm.publish(directory))) return yield* new PublishError({ message: `npm publish failed for ${spec}` })
+    yield* Console.log(`Waiting for npm to list ${spec}`)
+    return spec
+  })
+  const available = Effect.fnUntraced(
+    function* (spec: string | undefined) {
+      if (spec === undefined) return
+      if (!(yield* npm.listed(spec))) {
+        return yield* new PublishError({
+          message: `${spec} is still unavailable. Check its status on npm before rerunning the release.`,
+        })
+      }
+      yield* Console.log(`Published ${spec}`)
+    },
+    Effect.retry({ schedule: Schedule.spaced("30 seconds"), times: 40 }),
+  )
+  return Effect.gen(function* () {
+    const pending = yield* Effect.forEach(platforms, submit)
+    yield* Effect.forEach(pending, available, { concurrency: "unbounded", discard: true })
+    yield* available(yield* submit(library))
+  })
+}
 
 const program = Effect.gen(function* () {
   yield* everyAddon
-  yield* Effect.forEach(order, publish, { discard: true })
+  const spawner = yield* ChildProcessSpawner.ChildProcessSpawner
+  const platforms = yield* Effect.forEach(natives, ({ directory }) => read(directory))
+  const library = yield* read(`${corte}/dist`)
+  yield* release(platforms, library, {
+    listed: (spec) =>
+      spawner
+        .exitCode(
+          ChildProcess.make("npm", ["view", spec, "version", "--prefer-online"], {
+            stdout: "ignore",
+            stderr: "ignore",
+          }),
+        )
+        .pipe(Effect.map((status) => status === 0)),
+    publish: (cwd) =>
+      spawner
+        .exitCode(ChildProcess.make("npm", ["publish", "--access", "public"], { cwd }))
+        .pipe(Effect.map((status) => status === 0)),
+  })
 })
 
-BunRuntime.runMain(program.pipe(Effect.provide(BunServices.layer)))
+if (import.meta.main) BunRuntime.runMain(program.pipe(Effect.provide(BunServices.layer)))
