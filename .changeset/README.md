@@ -6,7 +6,8 @@ Changesets updates `corte-video` and every platform package together. Internal w
 under `@corte/*` stay private.
 
 1. Merge the changes for the release. Check the **Version packages** PR for the intended
-   version, changelog and matching native builds. Approve CI and Natives if GitHub requests it.
+   version and matching native builds. Edit the changelog as described below before merging.
+   Approve CI and Natives if GitHub requests it.
 2. Merge that PR. Release drafts a GitHub release at the version commit. Review the notes
    and complete the first-time setup below for any new package names.
 3. Publishing the draft tags that commit and starts the npm publication. The workflow
@@ -15,6 +16,22 @@ under `@corte/*` stay private.
    [npm's scans](https://github.blog/changelog/2026-07-28-npm-publish-time-malware-scanning-and-dual-use-metadata/).
    If a version is still unavailable, check its status before rerunning the workflow.
    A rerun skips versions already listed on npm.
+
+## Writing release notes
+
+Use [0.2.0](../packages/corte/CHANGELOG.md#020) as a model for a large release. Once the
+version PR includes the last change, edit the new section of `packages/corte/CHANGELOG.md`
+on that branch. Changesets regenerates it whenever `main` advances.
+
+- Open with one concrete example of what a film can do. Flag breaking changes and link
+  the migration guide near the top.
+- Group the highlights by what authors do. Show the old and new calls side by side
+  and include the commands to upgrade an existing project.
+- Link the comparison between tags for the full diff. Keep the detailed entries in
+  a separate file if they contain guidance the migration guide doesn't cover.
+
+Keep `## <version>` as the heading and use `###` for sections inside it. The release workflow
+copies that entry into the GitHub draft. Check the preview before publishing.
 
 ## First publication of a platform package
 
