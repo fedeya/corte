@@ -1,7 +1,0 @@
----
-"corte-video": patch
----
-
-Fold the `Composition` module into `Film`: a film is made, provided, prepared and read under one name, and `corte-video/Composition` no longer exists. `Film.composition` is `Film.make`. `Composition.entry`, `provide`, `prepare`, `decodeInput`, `isEntry`, `Prepared`, `PrepareError`, `FrameIndex`, `Format`, `Spec`, `ShotSpan`, `Warning`, `NoProps`, `Entry`, `Provided`, `Error`, `Services`, `Props`, `FrameError` and its reasons are the same under `Film`, and `Composition.isComposition` is `Film.isFilm`. The film's type is `Film.Film<Props, E, R>` (was `Composition.Composition<E, R, Props>`), in the order and with the defaults Effect's types have: `Film.Film` alone is a film without props that can't fail and needs nothing, `Film.Film<unknown, unknown, unknown>` is any film, and `Film.Entry<Props, E, R>` follows it. Error tags are `corte/Film/…`, and the type error of a film that still needs a service reads `"Provide these with Film.provide"`. The command's argument is `<film>`; its help, its messages and the guides say film where they said composition, a missing asset "is not declared in the film's assets", `--measure` names the part `film`, and the guide is at `/docs/films`.
-
-A nest that can't be laid out fails with `Film.LayoutError`, as a film does, with the nest's name in its new `nest` field: `Film.NestError` is gone, so `Effect.catchTag("LayoutError", …)` catches both.
