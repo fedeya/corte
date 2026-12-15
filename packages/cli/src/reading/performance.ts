@@ -15,14 +15,14 @@ export const distribution = (values: ReadonlyArray<number>) => {
   return { median, p95: at(0.95) }
 }
 
-export const cadence = (render: Pick<Screen.Render, "firstDrawMs" | "lastDrawMs" | "spent">, prepareMs: number) => {
-  const first = render.firstDrawMs
-  const last = render.lastDrawMs
-  if (first === undefined || last === undefined) return undefined
-  const drawn = render.spent.waitMs.reduce((n, wait) => n + Number(wait >= 0), 0)
+export const cadence = ({ draws }: Pick<Screen.Render, "draws">, prepareMs: number) => {
+  if (draws === undefined) return undefined
+  const { firstMs, lastMs, count } = draws
   return {
-    firstFrameMs: Math.round(prepareMs + first),
-    ...(last > first && drawn > 1 ? { sustainedFps: Number((((drawn - 1) * 1000) / (last - first)).toFixed(2)) } : {}),
+    firstFrameMs: Math.round(prepareMs + firstMs),
+    ...(lastMs > firstMs && count > 1
+      ? { sustainedFps: Number((((count - 1) * 1000) / (lastMs - firstMs)).toFixed(2)) }
+      : {}),
   }
 }
 

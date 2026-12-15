@@ -7,6 +7,7 @@ import * as Option from "effect/Option"
 import * as Schedule from "effect/Schedule"
 import * as Scope from "effect/Scope"
 import * as Stdio from "effect/Stdio"
+import type * as Movie from "@corte/core/Movie"
 import type * as Measure from "../measure.ts"
 import type * as Shown from "./shown.ts"
 import * as Screen from "./screen.ts"
@@ -104,10 +105,11 @@ export interface Plan {
 export interface Monitor {
   readonly mode: Mode
   readonly render: Screen.Render
-  /** A frame drawn: by which process, which among those drawn, and its picture or colour. */
+  /** A completed frame, including frames reused from the cache. */
   readonly drawn: (frame: {
     readonly lane: number
     readonly index: number
+    readonly origin: Extract<Movie.Progress, { _tag: "Drawn" }>["origin"]
     readonly picture?: Screen.Picture | undefined
     readonly color?: Screen.Rgb | undefined
     readonly sceneMs?: number | undefined
@@ -226,9 +228,12 @@ export const watch = <A, E, R>(plan: Plan, body: (monitor: Monitor) => Effect.Ef
         if (lane === undefined) return
         const color = frame.color ?? (frame.picture === undefined ? undefined : Screen.average(frame.picture))
         if (color !== undefined && frame.index >= 0 && frame.index < render.count) render.colors[frame.index] = color
-        const elapsed = Number((yield* Clock.currentTimeNanos) - startedNanos) / 1e6
-        render.firstDrawMs ??= elapsed
-        render.lastDrawMs = elapsed
+        if (frame.origin === "drawn") {
+          const elapsed = Number((yield* Clock.currentTimeNanos) - startedNanos) / 1e6
+          const draws = (render.draws ??= { firstMs: elapsed, lastMs: elapsed, count: 0 })
+          draws.lastMs = elapsed
+          draws.count++
+        }
         lane.done++
         lane.head = frame.index
         if (frame.picture !== undefined) lane.picture = frame.picture

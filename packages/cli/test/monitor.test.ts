@@ -3,6 +3,7 @@ import { OpenTuiTest } from "@effect/ui-opentui/testing"
 import { describe, expect, it } from "@effect/vitest"
 import { ConfigProvider, Console, Effect, Sink, Stdio, Stream } from "effect"
 import { TestClock } from "effect/testing"
+import { cadence } from "../src/reading/performance.ts"
 import * as Footer from "../src/terminal/footer.ts"
 import type * as Shown from "../src/terminal/shown.ts"
 import * as Monitor from "../src/terminal/monitor.ts"
@@ -191,7 +192,7 @@ const plan: Monitor.Plan = {
 const drawAll = (monitor: Monitor.Monitor) =>
   Stream.range(0, plan.count - 1).pipe(
     Stream.runForEach((index) =>
-      monitor.drawn({ lane: 0, index, picture: picture(480, 270), sceneMs: 1, rasterMs: 2 }),
+      monitor.drawn({ lane: 0, index, origin: "drawn", picture: picture(480, 270), sceneMs: 1, rasterMs: 2 }),
     ),
   )
 
@@ -327,6 +328,27 @@ describe("where a render's time went", () => {
     expect(slowest.map((frame) => frame.frame)).toEqual([3, 2])
   })
 
+  it.effect("counts all completions for progress and only fresh draws for startup and throughput", () =>
+    Effect.gen(function* () {
+      const {
+        result: { render },
+      } = yield* run(
+        Monitor.watch(plan, (monitor) =>
+          Effect.gen(function* () {
+            const origins = ["segment", "drawn", "frame", "drawn", "segment"] as const
+            for (const [index, origin] of origins.entries()) {
+              yield* TestClock.adjust("50 millis")
+              yield* monitor.drawn({ lane: 0, index, origin })
+            }
+          }),
+        ),
+        false,
+      )
+      expect(Screen.done(render)).toBe(5)
+      expect(cadence(render, 100)).toEqual({ firstFrameMs: 200, sustainedFps: 10 })
+    }),
+  )
+
   it.effect("counts a frame's wait from when frames begin, not what came before, such as mixing the sound", () =>
     Effect.gen(function* () {
       const {
@@ -338,7 +360,7 @@ describe("where a render's time went", () => {
             yield* TestClock.adjust("5 seconds")
             yield* monitor.begin
             yield* TestClock.adjust("20 millis")
-            yield* monitor.drawn({ lane: 0, index: 0, sceneMs: 2, rasterMs: 18 })
+            yield* monitor.drawn({ lane: 0, index: 0, origin: "drawn", sceneMs: 2, rasterMs: 18 })
           }),
         ),
         false,
@@ -358,6 +380,7 @@ describe("where a render's time went", () => {
             yield* monitor.drawn({
               lane: 0,
               index: 7,
+              origin: "drawn",
               sceneMs: 3,
               rasterMs: 400,
               waitMs: 1234,

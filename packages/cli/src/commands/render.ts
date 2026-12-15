@@ -623,6 +623,7 @@ export const render = Command.make(
                       .drawn({
                         lane: frame.lane,
                         index: frame.index,
+                        origin: frame.origin,
                         color: Number.parseInt(frame.color.slice(1), 16),
                         sceneMs: frame.sceneMs,
                         rasterMs: frame.rasterMs,

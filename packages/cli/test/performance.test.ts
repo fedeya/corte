@@ -1,7 +1,6 @@
 import { expect, it } from "@effect/vitest"
 import { hotSpots } from "../src/commands/benchmark.ts"
-import { cadence, distribution, stepsOf } from "../src/reading/performance.ts"
-import { unspent } from "../src/terminal/screen.ts"
+import { distribution, stepsOf } from "../src/reading/performance.ts"
 
 it("combines the same step across worlds before taking percentiles, keeping absent and untimed frames apart", () => {
   const world = (ms: number) => ({ samples: 1, steps: [{ step: "focus", ms, samples: 1 }] }) as const
@@ -12,13 +11,6 @@ it("combines the same step across worlds before taking percentiles, keeping abse
   ])
   expect(taken).toEqual({ untimedFrames: 1, steps: [{ step: "focus", medianMs: 5.5, p95Ms: 11 }] })
   expect(distribution(Array.from({ length: 20 }, (_, i) => i + 1))).toEqual({ median: 10.5, p95: 19 })
-})
-
-it("measures startup separately and leaves reused frames out of throughput", () => {
-  const spent = unspent(4)
-  expect(cadence({ spent }, 100)).toBeUndefined()
-  spent.waitMs.set([1, 2, -1, 3])
-  expect(cadence({ spent, firstDrawMs: 50, lastDrawMs: 150 }, 100)).toEqual({ firstFrameMs: 150, sustainedFps: 20 })
 })
 
 it("combines samples for a function reached from different CPU stacks", () => {
