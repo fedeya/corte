@@ -40,6 +40,8 @@ export interface Laid {
   /** Where layout put each node of the frame, in its group's coordinates. */
   readonly boxes: WeakMap<Scene.Node, Box>
   readonly measurements: WeakMap<Scene.Group, ReadonlyMap<string, Anchors.Measurement>>
+  /** The points each drawn occurrence of a `Video.measure` read. */
+  readonly points: WeakMap<Drawn.Node, ReadonlyMap<string, Anchors.Measurement>>
   /** The source and placed box of each occurrence in the drawn tree. */
   readonly sources: WeakMap<Drawn.Node, Drawn.Source>
 }
@@ -69,6 +71,7 @@ const layFrame = (frame: Scene.Frame, fonts: Metrics.Fonts, sizes: Sizes): Laid 
   const boxes = new WeakMap<Scene.Node, Box>()
   const sources = new WeakMap<Drawn.Node, Drawn.Source>()
   const roomMeasurements = new WeakMap<Scene.Group, ReadonlyMap<string, Anchors.Measurement>>()
+  const points = new WeakMap<Drawn.Node, ReadonlyMap<string, Anchors.Measurement>>()
   const anchors = new WeakMap<Drawn.Node, Anchors.Placement>()
   let hasReferences = false
   const size = sizing(reports)
@@ -102,6 +105,7 @@ const layFrame = (frame: Scene.Frame, fonts: Metrics.Fonts, sizes: Sizes): Laid 
       fail,
       paint.paintLinkedPath,
       roomMeasurements,
+      points,
       spansOf,
     )
   }
@@ -218,6 +222,7 @@ const layFrame = (frame: Scene.Frame, fonts: Metrics.Fonts, sizes: Sizes): Laid 
     findings,
     boxes,
     measurements: roomMeasurements,
+    points,
     sources,
   }
 }

@@ -355,7 +355,7 @@ export const nodes = (
                 Geometry.through({ left: 0, top: 0, right: width, bottom: height }, transform),
             }
           })()
-    const points = source?._tag === "Group" ? laid.measurements.get(source) : undefined
+    const points = laid.points.get(node)
     const add = (entry: InspectedNode) => {
       const programs =
         node._tag === "Pixels"

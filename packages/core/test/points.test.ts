@@ -168,8 +168,8 @@ it("keeps IDs private but measures through ancestors of an isolated group", () =
   const isolated = Scene.Group({
     anchorScope: "isolated",
     ...viewport,
-    measures: { moved, grip, below: down(grip) },
     children: [
+      Scene.Group({ ...viewport, measures: { moved, grip, below: down(grip) }, children: [] }),
       Scene.Rect({ id: "lever", width: 10, height: 10 }),
       Scene.Rect({ id: "badge", at: moved, width: 1, height: 1 }),
       Scene.LinkedPath({
@@ -402,4 +402,36 @@ it("moves in the drawing's axes as it turns, and in the picture's whatever it do
   expect(at("picture").y).toBeCloseTo(on.y)
   expect(at("both").x).toBeCloseTo(on.x + 4)
   expect(at("both").y).toBeCloseTo(on.y + 4)
+})
+
+it.effect("refuses a point of what the measure draws, whatever an earlier capture measured", () =>
+  Effect.gen(function* () {
+    const Loop = Video.view({
+      name: "Loop",
+      props: Schema.Struct({ own: Schema.Boolean }),
+      view: (h) =>
+        h.group(
+          Video.measure(h, { key: "hand", points: { p: h.props.own ? grip : position } }, (points) =>
+            h.rect.id("lever").geometry({ at: points.p, width: 4, height: 4 }),
+          ),
+        ),
+    })
+    const fresh = yield* Effect.flip(VideoUI.prerender(Loop, { own: true }, viewport))
+    const live = yield* VideoUI.mount(Loop, { own: false }, viewport)
+    yield* live.capture()
+    const after = yield* Effect.flip(live.capture({ props: { own: true } }))
+    for (const error of [fresh, after]) {
+      expect(error.reason._tag).toBe("FrameLayoutError")
+      expect(error.message).toContain("lever")
+    }
+    expect(after.reason).toMatchObject({ problem: "AnchorCycle" })
+  }).pipe(Effect.scoped, Effect.provide(services)),
+)
+
+it("reports each drawn occurrence of one measuring group", () => {
+  const reader = Scene.Group({ width: 20, height: 20, measures: { p: { x: 0, y: 0 } }, children: [] })
+  const at = (x: number) => Scene.Group({ width: 40, height: 40, translate: { x, y: 0 }, children: [reader] })
+  const scene = Scene.Frame({ ...viewport, root: Scene.Group({ children: [at(0), at(100)] }) })
+  const found = inspect(scene).flatMap((node) => (node.points?.p === undefined ? [] : [node.points.p.picture.x]))
+  expect(found).toEqual([0, 100])
 })

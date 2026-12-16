@@ -99,6 +99,7 @@ export const resolve = (
   fail: (where: Where, problem: Problem, detail: string) => void,
   paint: (path: Scene.LinkedPath, d: string) => Drawn.Node,
   measurements: WeakMap<Scene.Group, ReadonlyMap<string, Measurement>>,
+  occurrences: WeakMap<Drawn.Node, ReadonlyMap<string, Measurement>>,
   spansOf: (text: Drawn.Text) => ReadonlyArray<Span> = () => [],
 ): Drawn.Group => {
   const entries = new WeakMap<Drawn.Node, Entry>()
@@ -224,6 +225,10 @@ export const resolve = (
           : pad.top + coordinate(point.y, Math.max(0, height - pad.top - pad.bottom)),
     }
   }
+  const within = (entry: Entry, ancestor: Entry) => {
+    for (let at: Entry | undefined = entry; at !== undefined; at = at.parent) if (at === ancestor) return true
+    return false
+  }
   const destination = (
     entry: Entry,
     requested: AttachmentPoint,
@@ -255,6 +260,15 @@ export const resolve = (
         where,
         "DuplicateAnchor",
         `id ${JSON.stringify(anchor.id)} matches ${paths.join(", ")}: give each target a distinct id`,
+      )
+      return undefined
+    }
+    // A measure draws only once its points are known, so a point of what it draws would decide itself.
+    if (purpose === "room" && within(target, entry)) {
+      fail(
+        where,
+        "AnchorCycle",
+        `${JSON.stringify(anchor.id)} is drawn inside the Video.measure that reads it: draw it outside, beside the measure`,
       )
       return undefined
     }
@@ -466,6 +480,7 @@ export const resolve = (
     return undefined
   }
 
+  const found = new Map<Entry, ReadonlyMap<string, Measurement>>()
   // Read all points from the same solved graph. A room receives coordinates in its own box,
   // including its placement in a row or grid. Its contents have not necessarily been drawn yet.
   for (const entry of rooms) {
@@ -483,6 +498,7 @@ export const resolve = (
       if (frame !== undefined && frame !== collapsed) points.set(key, { local, picture: frame })
     }
     measurements.set(source, points)
+    found.set(entry, points)
   }
 
   const keepSource = (from: Drawn.Node, to: Drawn.Node, box?: Drawn.Box) => {
@@ -514,6 +530,8 @@ export const resolve = (
       ...(node.mask === undefined ? {} : { mask: node.mask.map(rewrite) }),
     })
     keepSource(node, group, box === undefined ? undefined : { ...box, x: box.x + shift.x, y: box.y + shift.y })
+    const points = entry === undefined ? undefined : found.get(entry)
+    if (points !== undefined) occurrences.set(group, points)
     return group
   }
   const rewrite = (node: Drawn.Node): Drawn.Node => {
