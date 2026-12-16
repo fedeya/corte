@@ -55,6 +55,7 @@ const assets = new Map<string, ReadonlyArray<string>>([
       // corte.film/docs shows the released version's guides from them.
       "./guides/getting-started.md",
       "./guides/3d/index.md",
+      "./google-fonts.jsonl",
       "./render-worker.js",
       "./source-worker.js",
       "./terminal-worker.js",

@@ -124,6 +124,8 @@ const program = Effect.gen(function* () {
   // The guides of this version, as the site shows them: corte.film/docs reads them from the release
   // npm has, so what's on main and not yet released stays out of them.
   yield* fs.copy(path.join(root, "apps/docs/src/content"), path.join(dist, "guides"), { overwrite: true })
+  // GoogleFonts' families with their designers and weights, for the site's table of this version's.
+  yield* fs.copyFile(path.join(root, "packages/assets/google-fonts.jsonl"), path.join(dist, "google-fonts.jsonl"))
   for (const file of Object.values(bin)) yield* fs.chmod(path.join(dist, file), 0o755)
   yield* Console.log(`Wrote dist/package.json for ${source.name}@${source.version}`)
 })
