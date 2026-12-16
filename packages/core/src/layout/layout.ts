@@ -188,7 +188,8 @@ const layFrame = (frame: Scene.Frame, fonts: Metrics.Fonts, sizes: Sizes): Laid 
             pin: pinOf(node, sized),
             framing,
             anchor: anchorPoint(node.anchor),
-            inherit: node.inherit,
+            // Without an `at` there's no point to take a turn from: layout says it's ignored.
+            inherit: node.at === undefined ? undefined : node.inherit,
           })
           if (resolves) hasReferences = true
         }

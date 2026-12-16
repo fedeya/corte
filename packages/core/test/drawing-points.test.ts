@@ -367,3 +367,75 @@ it("finds only the points an image declares, not an object's own names", () => {
   // @ts-expect-error an image claims the names it declares
   Assets.image<"crown">("Plain", "plain.png")
 })
+
+it("moves a hung drawing by its translate in its group's axes, whatever it inherits", () => {
+  const joint = inspect(
+    Scene.Group({
+      children: [
+        headImage({ at: { x: 200, y: 200 }, anchor: "center", transform: { rotation: 45, scale: 3 } }),
+        Scene.Rect({
+          at: head.point("crown"),
+          anchor: { x: "center", y: "end" },
+          inherit: { rotation: 1, scale: 1 },
+          translate: { x: 20, y: 0 },
+          width: 10,
+          height: 10,
+        }),
+      ],
+    }),
+  ).find((node) => node.joint)?.joint
+  // The crown, 25 above the middle scaled by 3 and turned an eighth, faces up and right: the
+  // rect's right turns to it, and it's half as big again, but its translate stays across.
+  const reach = 75 * Math.SQRT1_2
+  near(joint?.at, 200 + reach, 200 - reach)
+  near(joint?.anchor, 220 + reach, 200 - reach)
+  expect(joint?.rotation).toBeCloseTo(-45, 6)
+  expect(joint?.scale).toBeCloseTo(1.5, 6)
+})
+
+it("pins a deformed group by a point inside it as the deformation draws it", () => {
+  const stretch = Result.getOrThrow(
+    Deform.grid({ columns: 1, rows: 1 }, ({ u, v }) => ({ across: u, down: 2 * v, depth: 0 })),
+  )
+  const nodes = inspect(
+    Scene.Group({
+      children: [
+        Scene.Group({
+          at: { x: 200, y: 150 },
+          anchor: Video.ref("mark").point({ x: "center", y: "center" }),
+          width: 100,
+          height: 100,
+          deformation: stretch,
+          children: [Scene.Rect({ id: "mark", at: { x: 49, y: 24 }, width: 2, height: 2 })],
+        }),
+      ],
+    }),
+  )
+  const joint = nodes.find((node) => node.joint)?.joint
+  near(joint?.at, 200, 150)
+  expect(joint?.gap).toBeCloseTo(0, 6)
+})
+
+it("takes no turn from an aligned drawing's point when it has no at", () => {
+  const nodes = inspect(
+    Scene.Group({
+      width: 400,
+      height: 300,
+      children: [
+        Scene.Image({
+          id: "hat",
+          asset: Scene.AssetId.make("Hat"),
+          points: Hat.points,
+          align: "center",
+          anchor: hat.point("band"),
+          inherit: { rotation: 1 },
+          width: 100,
+          height: 50,
+        }),
+      ],
+    }),
+  )
+  expect(nodes.find((node) => node.joint)?.joint?.rotation).toBe(0)
+  const [topLeft, topRight] = corners(nodes, "hat")
+  expect(topRight.y - topLeft.y).toBeCloseTo(0, 6)
+})

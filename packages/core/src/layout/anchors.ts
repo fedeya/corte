@@ -548,21 +548,27 @@ export const resolve = (
     const name = nameOf(at)
     const node = entry.node
     const frame = frameAt(target, where, name)
-    // Its anchor in its own axes: the point of a drawing in it, or its box's.
-    const inside = own === undefined ? pin : pointAt(own.local, where, name)
-    const facing = own === undefined ? { angle: 0 } : frameAt(own.local, where, name)
+    // Its anchor in its own axes: the point of a drawing in it, as its own deformation draws it and
+    // facing the way it's drawn; or its box's.
+    const within = own === undefined ? pin : pointAt(own.local, where, name)
+    const toward = own === undefined ? { angle: 0 } : frameAt(own.local, where, name)
     // Layout wraps every drawing placed after it in a group of its own.
     if (
       frame === undefined ||
-      inside === undefined ||
-      inside === collapsed ||
-      facing === undefined ||
+      within === undefined ||
+      within === collapsed ||
+      toward === undefined ||
       node._tag !== "Group"
     ) {
       cannotMap(where, name)
       shifts.set(entry, undefined)
       return
     }
+    const sheet = own === undefined ? undefined : node.deformation
+    const bend = (at: Drawn.Point) => (sheet === undefined ? at : Sheet.follow(sheet, at))
+    const inside = bend(within)
+    const ahead = bend({ x: within.x + Math.cos(toward.angle) * 1e-3, y: within.y + Math.sin(toward.angle) * 1e-3 })
+    const facing = { angle: Math.atan2(ahead.y - inside.y, ahead.x - inside.x) }
     // It turns and scales about that point, unless its origin says another, and its translate
     // moves it on from where it's pinned: both stay its own, over the pin.
     const source = sources.get(node)?.node
@@ -598,9 +604,15 @@ export const resolve = (
       turned(rotation),
     ]
     const turn = scaled.reduce((outer, inner) => compose(outer, inner), identity)
+    // Its own translate moves it on from the point in the group's axes, outside what it inherits.
+    const nudge = { x: source?.translate?.x ?? 0, y: source?.translate?.y ?? 0 }
+    const unmoved = Drawn.Group({
+      ...pivoted,
+      translate: { x: (pivoted.translate?.x ?? 0) - nudge.x, y: (pivoted.translate?.y ?? 0) - nudge.y },
+    })
     const map = compose(
-      compose(moved(frame.point.x, frame.point.y), compose(turn, moved(-anchor.x, -anchor.y))),
-      affineOf(pivoted),
+      compose(moved(frame.point.x + nudge.x, frame.point.y + nudge.y), compose(turn, moved(-anchor.x, -anchor.y))),
+      affineOf(unmoved),
     )
     hung.set(
       node,
