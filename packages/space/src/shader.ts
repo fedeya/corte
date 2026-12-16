@@ -12,6 +12,7 @@ import {
   wgslType,
 } from "@corte/core/internal/space-engine"
 import * as Pass from "./pass.ts"
+import type { DistanceBinding } from "./distance-input.ts"
 import type { roles } from "./engine/pass.ts"
 import { type Computed, isComputed, type Size } from "./computed.ts"
 import {
@@ -30,6 +31,7 @@ import {
   type CameraRead,
   type Code,
   type CountedRead,
+  type DistanceInput,
   type GridInput,
   type GridsInput,
   type LayerInput,
@@ -74,25 +76,28 @@ type Sample<A> = { readonly [K in keyof A]: ReadonlyArray<number> }
 type Layout<A extends Attributes> = Fixed<A> & {
   readonly [K in keyof A]: true extends Types.IsUnion<A[K]["step"]> | Types.IsUnion<A[K]["size"]> ? never : A[K]
 }
+export type OutsideUpdate<R> = Refuse<R, DistanceInput<string>, "Space.input.distance requires a simulation update">
 type Target = "material" | "post"
 
 // ---- What a program's values are, from what its code reads
 
 /** The value an input takes. */
 export type ValueOf<I> =
-  I extends GridInput<string, infer D, infer N>
-    ? Grid<D, N>
-    : I extends GridsInput<string, infer D, infer N>
-      ? Grids<D, N>
-      : I extends ListInput<string, infer N>
-        ? List<N>
-        : I extends PictureInput<string>
-          ? Picture
-          : I extends PassInput<string, infer C>
-            ? Pass.Output<(typeof roles)[C]>
-            : I extends LayerInput<string>
-              ? Pass.Layer
-              : never
+  I extends DistanceInput<string>
+    ? DistanceBinding
+    : I extends GridInput<string, infer D, infer N>
+      ? Grid<D, N>
+      : I extends GridsInput<string, infer D, infer N>
+        ? Grids<D, N>
+        : I extends ListInput<string, infer N>
+          ? List<N>
+          : I extends PictureInput<string>
+            ? Picture
+            : I extends PassInput<string, infer C>
+              ? Pass.Output<(typeof roles)[C]>
+              : I extends LayerInput<string>
+                ? Pass.Layer
+                : never
 export type Inputs<R> = { readonly [I in Extract<R, AnyInput> as I["name"]]: ValueOf<I> }
 // A name the types can't see, a computed one, would let a value go missing unnoticed.
 type Unwritten<R> = R extends AnyInput ? (Empty extends Record<R["name"], 1> ? R["name"] : never) : never
@@ -186,7 +191,7 @@ export const isCall = Schema.is(Schema.instanceOf(Call))
 export type Binding = Grid | Grids | List | Pass.Output | Pass.Layer | Picture | Mounted
 
 /** What `.with` is given for a name: a parameter, an attribute's column or an input's value. */
-export type GivenValue = Uniform | Float32Array | Computed | Binding | undefined
+export type GivenValue = DistanceBinding | Uniform | Float32Array | Computed | Binding | undefined
 /** What `.with` is given, by name. */
 export type GivenValues = Readonly<Record<string, GivenValue>>
 
@@ -281,7 +286,8 @@ export const shader = <
       >
     readonly surface?: Code<SR>
     readonly composite?: { readonly alpha: "preserve" | "blend"; readonly wgsl: Code<KR> }
-  } & Refuse<VR | CR | SR | KR, MainRead, "a material can't read the main camera it's drawn in: read a Space.pass"> &
+  } & OutsideUpdate<VR | CR | SR | KR> &
+    Refuse<VR | CR | SR | KR, MainRead, "a material can't read the main camera it's drawn in: read a Space.pass"> &
     NoInfer<Given<"attributes", A>> &
     Staged,
 ): Program<"material", S["~type.make.in"], VR | CR | SR | KR, A> =>
@@ -336,7 +342,7 @@ export const post = <S extends Params = NoParams, R = never>(
   name: string,
   options: {
     readonly params?: S & { readonly Type: { readonly [K in keyof S["fields"]]-?: Uniform } }
-    readonly wgsl: Code<R>
+    readonly wgsl: Code<R> & OutsideUpdate<R>
     readonly attributes?: never
   },
 ): Program<"post", S["~type.make.in"], R, Empty> =>
@@ -398,6 +404,8 @@ export const inputIssue = (input: AnyInput, value: unknown, numbers: boolean): s
   const name = input.name
   if (value === undefined) return `Give ${name}: ${describe(input)}`
   switch (input.kind) {
+    case "distance":
+      return "Space.input.distance requires a simulation update"
     case "grid": {
       if (!isGrid(value)) return `Give ${name} a Space.grid of ${input.dimensions} dimensions`
       if (value.issue !== undefined) return `${name}: ${value.issue}`
@@ -438,6 +446,8 @@ export const inputIssue = (input: AnyInput, value: unknown, numbers: boolean): s
 
 const describe = (input: AnyInput) => {
   switch (input.kind) {
+    case "distance":
+      return "a distance field for a simulation update"
     case "grid":
       return `a Space.grid of ${input.dimensions} dimensions and ${input.size} floats a cell`
     case "grids":

@@ -1,6 +1,6 @@
 import type * as Scene from "../scene.ts"
 import type * as Space from "../space.ts"
-import type { BoundShader } from "./shader.ts"
+import type { BoundShader, SimulationRead } from "./shader.ts"
 import type { Models } from "./resources.ts"
 
 export interface SampledClip {
@@ -116,6 +116,8 @@ export interface ComputeSummary {
     readonly step: number
     readonly toward: number
     readonly stateBytes: number
+    /** Each signed grid in local coordinates and its three rows of four local-to-world numbers at this step. */
+    readonly distanceFields?: NonNullable<SimulationRead["distanceFields"]>
   }
 }
 

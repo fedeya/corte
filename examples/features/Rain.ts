@@ -1,5 +1,5 @@
 import { Animation, Easing, Film, Space, Video } from "corte-video"
-import { Effect, Schema } from "effect"
+import { Context, Effect, Layer, Schema } from "effect"
 
 // Rain on a street at night, stepped on the GPU: each drop falls faster and faster, glances off
 // an umbrella that crosses the street, and starts again at the top once it reaches the ground.
@@ -18,16 +18,16 @@ const umbrellaAt = (now: Video.Now): readonly [number, number, number] => [
 // The street the rain falls on: x from -7 to 7, z from -3 to 3, drops born up to 11 high. One
 // set of numbers for the bounds the renderer culls by and for the WGSL that keeps drops inside.
 const street = { x: 7, z: 3, top: 11 } as const
-// The canopy: half an ellipsoid, as wide as a sphere of 0.9 and squashed to 0.45 of its height.
-const canopy = { radius: 0.9, squash: 0.45 } as const
+// The same closed mesh supplies the picture and the distance samples.
+const canopy = Space.tags.sphere.geometry({ radius: 0.9 }).scale([1, 0.45, 1])
+class Canopy extends Context.Service<Canopy, Space.DistanceField>()("Rain/Canopy") {
+  static readonly layer = Layer.effect(Canopy, Space.distanceField(canopy, { cellSize: 0.03 }))
+}
+const umbrella = Space.input.distance("umbrella")
 const f = (value: number) => value.toFixed(3)
 
 const Rain = Space.simulation("Rain", {
-  params: Schema.Struct({
-    seed: Schema.Finite,
-    wind: Schema.Finite,
-    umbrella: Schema.Tuple([Schema.Finite, Schema.Finite, Schema.Finite]),
-  }),
+  params: Schema.Struct({ seed: Schema.Finite, wind: Schema.Finite }),
   state: {
     position: { size: 3, bounds: { low: [-street.x, 0, -street.z], high: [street.x, street.top, street.z] } },
     velocity: { size: 3 },
@@ -44,14 +44,16 @@ const Rain = Space.simulation("Rain", {
     let street = vec3f(${f(street.x)}, ${f(street.top)}, ${f(street.z)});
     var v = state.velocity + vec3f(params.wind, -9.8, 0.0) * input.seconds;
     var p = state.position + v * input.seconds;
-    // The canopy throws drops off its slope: inside the half ellipsoid, a drop is put back on its
-    // surface and loses the part of its speed that went into it, and half the rest.
-    let shape = vec3f(${f(canopy.radius)}, ${f(canopy.radius * canopy.squash)}, ${f(canopy.radius)});
-    let off = (p - params.umbrella) / shape;
-    if (length(off) < 1.0 && off.y > 0.0) {
-      let n = normalize(off / shape);
-      p = params.umbrella + normalize(off) * shape;
-      v = (v - 1.6 * dot(v, n) * n) * 0.5;
+    // Push the drop clear and bounce in the moving canopy's frame.
+    let hit = ${umbrella.sample}(p);
+    let radius = 0.009;
+    if (hit.valid && hit.distance < radius) {
+      p += (radius - hit.distance) * hit.normal;
+      let relative = v - hit.velocity;
+      let approach = dot(relative, hit.normal);
+      if (approach < 0.0) {
+        v = hit.velocity + 0.5 * (relative - 1.6 * approach * hit.normal);
+      }
     }
     // A drop that reaches the ground, or blows off the street, starts again above the picture, somewhere new.
     if (p.y < 0.0 || abs(p.x) > street.x) {
@@ -127,11 +129,7 @@ const Street = (rain: Space.Simulation<{ position: 3; velocity: 3; restarts: 1 }
             .position([...lamp.position])
             .target({ local: [...lamp.target] })
             .style({ color: "#FFD9A0", intensity: 9, range: 14, angle: 34, softness: 0.4, shadow: true }),
-          h.sphere
-            .geometry({ radius: canopy.radius })
-            .position([ux, uy, uz])
-            .scale([1, canopy.squash, 1])
-            .material({ color: "#C0303A", roughness: 0.5 }),
+          canopy.position([ux, uy, uz]).material({ color: "#C0303A", roughness: 0.5 }),
           h.box
             .position([ux, uy - 0.6, uz])
             .scale([0.03, 1.2, 0.03])
@@ -146,10 +144,11 @@ export default Film.entry(
     video: { width: 1280, height: 720, fps: 30 },
     timeline: () =>
       Effect.gen(function* () {
+        const field = yield* Canopy
         const rain = yield* Rain.simulate({
           seed: 11,
           wind: 0.4,
-          umbrella: umbrellaAt,
+          umbrella: { field, placement: (now) => ({ position: umbrellaAt(now) }) },
           count: 80_000,
           rate: 120,
           length: "7 seconds",
@@ -159,5 +158,5 @@ export default Film.entry(
         // The shot lasts as long as the rain runs.
         yield* Film.shot(Shot, Film.until(rain.end))
       }),
-  }),
+  }).pipe(Film.provide(Canopy.layer)),
 )
