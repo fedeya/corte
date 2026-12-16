@@ -329,7 +329,13 @@ export const Broadcast = Video.view({
               : [
                   h.group
                     .geometry({ align: { x: "start", y: "end" } })
-                    .children(Chip(h, `${last.kind} · ${clock(last.at)}`, "#B8C0CC")),
+                    .children(
+                      Chip(
+                        h,
+                        `${last.by === undefined ? "" : `${last.by} · `}${last.kind} · ${clock(last.at)}`,
+                        "#B8C0CC",
+                      ),
+                    ),
                 ]),
           ),
       )

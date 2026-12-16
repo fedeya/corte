@@ -10,11 +10,21 @@ export const Kind = Schema.Literals(["TestsStarted", "TestsPassed", "TestDeleted
 export type Kind = typeof Kind.Type
 
 /** One line of the event source: `{"type":"TestsPassed"}`, with `at`, in match seconds, in a fixture. */
-export const Line = Schema.Struct({ type: Kind, at: Schema.optionalKey(Schema.Finite) })
+export const Line = Schema.Struct({
+  type: Kind,
+  at: Schema.optionalKey(Schema.Finite),
+  /** Who sent it, for the ticker. */
+  by: Schema.optionalKey(Schema.String),
+})
 export type Line = typeof Line.Type
 
 /** An event as the match keeps it: when it was received, on the match clock, and its order of arrival. */
-export const Event = Schema.Struct({ kind: Kind, at: Schema.Finite, seq: Schema.Int })
+export const Event = Schema.Struct({
+  kind: Kind,
+  at: Schema.Finite,
+  seq: Schema.Int,
+  by: Schema.optionalKey(Schema.String),
+})
 export type Event = typeof Event.Type
 
 const Vec2 = Schema.Tuple([Schema.Finite, Schema.Finite])

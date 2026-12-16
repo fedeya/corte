@@ -25,6 +25,11 @@ bun examples/live/main.ts --fixture examples/live/fixture.jsonl --no-stdin --sec
 # The fixture sent on stdin in real time, as an agent's hook would, and 60 s measured after warmup
 bun examples/live/send.ts --loop | bun examples/live/main.ts --seconds 65 --warmup 5 --report out/live.json
 
+# As a web page: everyone with the printed link watches one match and presses its buttons.
+# Frames go out as MJPEG (960×540 at 20 fps is about 24 KB a frame). To share it beyond
+# this machine: tailscale funnel --bg --https=8443 http://127.0.0.1:8733
+bun examples/live/web.ts --scale 0.75
+
 # Stills of the fixture's key moments, without a window
 bun examples/live/stills.ts
 ```
