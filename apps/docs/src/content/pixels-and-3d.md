@@ -677,7 +677,7 @@ give its outputs to `h.instances.placements` as columns: see
 
 Rain that bounces, sparks that scatter, a flock that steers by its neighbours: where each of
 them is depends on where it was. `Space.simulation` declares the state each element carries and
-two WGSL blocks, one that makes the first state and one that makes the next from the last. Run it
+how to make the first state and the next one. Run it
 in the timeline, as `Animation.simulate` and `Physics.simulate` are run, and read it in a view with
 `Space.sample`: one `Space.Computed` for each field of the state at the view's moment.
 
@@ -695,8 +695,8 @@ const Fall = Space.simulation("Fall", {
     let s = u32(params.seed);
     output.position = vec3f(random(input.index, s) * 8.0 - 4.0, 2.0 + 4.0 * random(input.index, s + 1u), 0.0);`,
   update: Space.wgsl`
-    output.velocity = state.velocity - vec3f(0.0, 9.8, 0.0) * input.seconds;
-    output.position = state.position + output.velocity * input.seconds;
+    output.velocity = state.velocity - vec3f(0.0, 9.8, 0.0) * input.deltaTime;
+    output.position = state.position + output.velocity * input.deltaTime;
     if (output.position.y < 0.0) {
       output.position.y = -output.position.y;
       output.velocity.y = -0.7 * output.velocity.y;
@@ -731,7 +731,7 @@ export default Film.make({
   An index past the last element fails the frames from the step that read it, naming the step.
   Each element writes only its own next state from the last one, so nothing races whatever it
   reads. Both read `input.index`, `input.count`, `input.step` (the step being written),
-  `input.time` (its seconds since the start), `input.seconds` (a step's length), `params` and
+  `input.time` (its seconds since the start), `input.deltaTime` (seconds per step), `params` and
   `attributes`, as a compute block does.
 - A block reads whole grids and lists of numbers, such as an obstacle's distance field or a
   path, by interpolating a `Space.input`'s reads. Give each a `Space.grid` or a `Space.list` in
@@ -762,6 +762,75 @@ mistake in the options or the parameters dies in the timeline, saying what to wr
 step read and the bytes of its state. Run `corte frame examples/features/Rain.ts --at 4s --output
 rain.png` in the repository for rain that bounces off an umbrella crossing a street at night.
 
+### Several calculations in one step
+
+A bead in a cord needs to know where its neighbours ended up after each correction.
+Give `update` a function that connects `Space.compute` calls. Space calls it once when
+you define the simulation. The GPU runs the connected calculations for each physical
+step. Here each pass smooths a row of heights while keeping the ends fixed.
+
+```ts
+import { Space } from "corte-video"
+
+const row = Space.input.list("row")
+const Smooth = Space.compute("Smooth", {
+  attributes: { height: { size: 1 } },
+  outputs: { height: { size: 1 } },
+  wgsl: Space.wgsl`
+    let i = input.index;
+    output.height = attributes.height;
+    if (i > 0u && i + 1u < input.count) {
+      let average = 0.5 * (${row.load}(i - 1u) + ${row.load}(i + 1u));
+      output.height = mix(attributes.height, average, 0.4);
+    }`,
+})
+
+export const Ripple = Space.simulation("Ripple", {
+  state: { height: { size: 1 }, velocity: { size: 1 } },
+  init: Space.wgsl`output.height = random(input.index, 3u);`,
+  update: ({ state, deltaTime }) => {
+    let height = state.height
+    for (let i = 0; i < 4; i++) height = Smooth.with({ height, row: height }).height
+    return { height, velocity: Space.wgsl`(${height} - ${state.height}) / ${deltaTime}` }
+  },
+})
+```
+
+Each call finishes for every element before the next one reads it. Reusing a result
+shares its calculation. Calling the same program again makes a separate calculation.
+The four passes take one step on the clock. The original `state.height` stays available,
+and only the fields returned from `update` reach `between`, `Space.sample` and saved states.
+
+Return a column or a WGSL expression for each field. Here `height` is the corrected
+height and `state.height` is the old one. Their difference divided by the step
+duration gives the velocity. The GPU evaluates all expressions together when it writes
+the next state, so velocity needs no extra pass. You can also use expressions alone.
+
+Interpolate a column to read this element. Write a single expression without a trailing
+semicolon. The WGSL compiler checks it against the field's size. Nested WGSL fragments
+insert their text directly, so put parentheses around a sum before multiplying it.
+In WGSL, `step` and `count` are `u32`, while `time` and `deltaTime` are `f32`.
+At `rate: 120`, `deltaTime` stays at 1/120 of a second and `time` reaches one second
+at step 120, regardless of the video's frame rate.
+
+- Bind `state` and `attributes` columns as attributes for one row per element. A list
+  input accepts a whole column for indexed reads, even when the populations differ.
+  For example, a program reading that list can have `count: 256` and then supply
+  its output as a list to a program with the original population.
+- Bind `params`, `deltaTime` (seconds per step), `time` (elapsed seconds), `step` (step number)
+  and `count` as symbolic values. Do arithmetic in WGSL. For a call with a fixed count
+  and no other symbolic arguments, use `count: elements(256)` from the update's argument.
+  Return columns of the simulation's population. Use its `count` for a call without
+  attributes that produces such a column.
+- Give external inputs, including moving obstacles, to `.simulate`. TypeScript follows
+  inputs through calls and nested WGSL expressions. When a correction adds
+  an external input, initialize the loop variable with that first correction and
+  repeat from iteration one so its type includes the input.
+- In `corte frame --json`, `simulation.graph.calls` lists each program in order with
+  its count and dependencies as zero-based positions in the list. `temporaryBytes`
+  measures the working space shared by intermediate results. `stateBytes` measures
+  a saved step. See `examples/features/Cord.ts` for a moving cord.
+
 ### A moving obstacle from the parts you draw
 
 Bake a closed part once before the timeline starts. The solid kernel loads asynchronously,
@@ -779,8 +848,8 @@ const Drop = Space.simulation("Drop", {
   state: { position: { size: 3 }, velocity: { size: 3 } },
   init: Space.wgsl`output.position = vec3f(0.1, 0.5, 0.0);`,
   update: Space.wgsl`
-    output.velocity.y -= 9.8 * input.seconds;
-    output.position += output.velocity * input.seconds;
+    output.velocity.y -= 9.8 * input.deltaTime;
+    output.position += output.velocity * input.deltaTime;
     let hit = ${wall.sample}(output.position);
     if (hit.valid && hit.distance < 0.02) {
       output.position += (0.02 - hit.distance) * hit.normal;

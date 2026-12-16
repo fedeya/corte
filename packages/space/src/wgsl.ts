@@ -1,4 +1,5 @@
 import { cooked, linkedName, linkBlocks } from "@corte/core/internal/shader"
+import * as Arr from "effect/Array"
 import * as Schema from "effect/Schema"
 import type { CameraRole, Definition, InputShape } from "@corte/core/internal/space-engine"
 import type { Size } from "./computed.ts"
@@ -9,7 +10,12 @@ import type { Edge } from "./data.ts"
 // once, named; its reads interpolate as the functions corte gives the program for it. A shared
 // declaration interpolates as its name, and the program gets it once, under a name of its own.
 
-const NeedsId: unique symbol = Symbol.for("corte/Space/Needs")
+// A reference to the current row is meaningful only in a simulation's returned expressions.
+export interface StepRead {
+  readonly _tag: "StepRead"
+}
+
+export const NeedsId: unique symbol = Symbol.for("corte/Space/Needs")
 
 /**
  * What a piece of WGSL reads: the inputs it needs values for, and marks for reads that only some
@@ -386,15 +392,30 @@ export class Declaration<R = never> implements Piece<R> {
   }
 }
 
+// A template hole can also be a list of fragments. Preserve an unchanged block
+// so the linker can still share declarations that capture no local values.
+const many = (hole: Hole): hole is ReadonlyArray<HolePiece> => Arr.isArray(hole)
+export const mapHoles = (code: Code<unknown>, piece: (value: HolePiece) => HolePiece): Code<unknown> => {
+  const holes = code.holes.map((hole) => {
+    if (!many(hole)) return piece(hole)
+    const items = hole.map(piece)
+    return items.every((item, i) => item === hole[i]) ? hole : items
+  })
+  return holes.every((hole, i) => hole === code.holes[i]) ? code : new Code(code.strings, holes)
+}
+
 export const isCode = Schema.is(Schema.instanceOf(Code))
 export const isDeclaration = Schema.is(Schema.instanceOf(Declaration))
-const isRead = Schema.is(Schema.instanceOf(Read))
+export const isRead = Schema.is(Schema.instanceOf(Read))
 /**
  * WGSL a program runs, as a tagged template: a block's statements, or a fragment of them. It
  * interpolates an input's reads (`${field.sample}(p)`), shared declarations (`${bounce}(p, v)`),
  * other code, WGSL text as written, arrays of them, and `false`, `null` or `undefined`, which add
- * nothing. What it
- * interpolates, nested code and declarations included, is what the program needs: `.with` takes
+ * nothing. In an expression returned from a simulation update, interpolate a step column for
+ * its value at this element, or a step parameter or clock value. Pass such values to a shared
+ * function as arguments, since the declaration lives outside the step. Nested fragments insert
+ * their text verbatim. Parenthesize a sum or difference before multiplying or dividing it.
+ * What it interpolates, nested code and declarations included, is what the program needs: `.with` takes
  * a value for each input, by name.
  *
  * ```ts
@@ -446,7 +467,11 @@ type Holes<V> = {
  */
 export const declare = <const V extends ReadonlyArray<Hole | number>>(
   strings: TemplateStringsArray,
-  ...holes: Holes<V> & ReadonlyArray<Hole>
+  ...holes: Holes<V> &
+    ReadonlyArray<Hole> &
+    ([Extract<NeedsOf<V[number]>, StepRead>] extends [never]
+      ? unknown
+      : { readonly "pass step values as arguments to the declared function": true })
 ): Declaration<NeedsOf<V[number]>> => {
   const code = new Code<NeedsOf<V[number]>>(cooked(strings), holes)
   const found = declared(strings.join(" "))

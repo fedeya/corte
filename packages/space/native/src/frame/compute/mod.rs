@@ -82,7 +82,7 @@ enum Counted {
     /// What a material's or an effect's fragments read past its lists' ends.
     Lists { name: String, lists: Vec<Option<String>> },
     /// What a simulation's steps read past an end, up to the step read.
-    Steps { name: String, inputs: Vec<String>, step: u32, rate: u32 },
+    Steps { name: String, inputs: Vec<String>, issues: Vec<String>, step: u32, rate: u32 },
 }
 
 struct Check {
@@ -110,8 +110,8 @@ impl Checks {
     }
 
     /// The first step a simulation's steps read past an end at, which fails a read of that step or a later one.
-    pub(crate) fn simulation_steps(&mut self, buffer: wgpu::Buffer, name: String, inputs: Vec<String>, step: u32, rate: u32) {
-        self.0.push(Check { buffer, counted: Counted::Steps { name, inputs, step, rate } });
+    pub(crate) fn simulation_steps(&mut self, buffer: wgpu::Buffer, name: String, inputs: Vec<String>, issues: Vec<String>, step: u32, rate: u32) {
+        self.0.push(Check { buffer, counted: Counted::Steps { name, inputs, issues, step, rate } });
     }
 
     /// Reads every count back after the frame's work, and fails with the first that isn't zero.
@@ -163,7 +163,10 @@ impl Counted {
                 }
             }).or_else(|| missed(name, lists, &counts[2 * outputs.len()..])),
             Counted::Lists { name, lists } => missed(name, lists, counts),
-            Counted::Steps { name, inputs, step, rate } => past(name, inputs, &counts[2 * FIELDS..], *step, *rate),
+            Counted::Steps { name, inputs, issues, step, rate } => past(name, inputs, &counts[2 * FIELDS..], *step, *rate).or_else(|| {
+                issues.iter().zip(&counts[2 * FIELDS + 1 + inputs.len()..]).filter(|(_, first)| **first <= *step).min_by_key(|(_, first)| **first)
+                    .map(|(message, first)| format!("{name}: at step {first}, {message}"))
+            }),
             Counted::Simulation { name, fields, inputs, count, step, rate } => fields.iter().enumerate().find_map(|(j, field)| {
                 let (wrong, outside) = (counts[2 * j], counts[2 * j + 1]);
                 let seconds = f64::from(*step) / f64::from(*rate);
@@ -276,13 +279,8 @@ pub(crate) fn record(stage: &Stage, gpu: &Gpu, world: &World, instances: &[Insta
                 if bounds.len() != 2 * size {
                     return Err(failure(format!("{name}: bounds of {output} need {size} lowest and {size} highest values")));
                 }
-                // A value the GPU's own rounding puts a hair past its bound is inside: functions
-                // such as cos are only exact to a few units in the last place.
-                let slack = |x: f32| 1e-5 * x.abs().max(1.0);
-                for k in 0..*size {
-                    low[k] = bounds[k] - slack(bounds[k]);
-                    high[k] = bounds[size + k] + slack(bounds[size + k]);
-                }
+                low[..*size].copy_from_slice(&bounds[..*size]);
+                high[..*size].copy_from_slice(&bounds[*size..]);
                 bounded |= 1 << j;
             }
             limits.extend_from_slice(&low);

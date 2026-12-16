@@ -42,8 +42,8 @@ const Rain = Space.simulation("Rain", {
     output.velocity = vec3f(0.0, -6.0 - 2.0 * random(input.index, s + 3u), 0.0);`,
   update: Space.wgsl`
     let street = vec3f(${f(street.x)}, ${f(street.top)}, ${f(street.z)});
-    var v = state.velocity + vec3f(params.wind, -9.8, 0.0) * input.seconds;
-    var p = state.position + v * input.seconds;
+    var v = state.velocity + vec3f(params.wind, -9.8, 0.0) * input.deltaTime;
+    var p = state.position + v * input.deltaTime;
     // Push the drop clear and bounce in the moving canopy's frame.
     let hit = ${umbrella.sample}(p);
     let radius = 0.009;

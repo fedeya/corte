@@ -1,3 +1,5 @@
+import * as Step from "./step.ts"
+import * as StepGraph from "./step-graph.ts"
 import * as Cause from "effect/Cause"
 import * as Duration from "effect/Duration"
 import * as Effect from "effect/Effect"
@@ -136,21 +138,31 @@ const mistake = (name: string, message: string): never => {
  * A program the GPU runs to carry each of a population's elements from one step to the next:
  * rain that falls and respawns, sparks that bounce, a flock that steers by its neighbours, a rope
  * of beads. Declare its `state`, each field's size and, for one that places or sizes points, its
- * `bounds`; then two WGSL blocks:
+ * `bounds`. Give it an initial state and a rule for taking one step.
  *
  * - `init` writes `output`, which starts at zero, for each element: state 0.
- * - `update` writes `output`, which starts at `state`, the element's last state: the next step.
+ * - A WGSL `update` writes `output`, which starts at `state`, the element's last state: the next step.
  *   `stateAt(i)` reads another element's last state. An index past the last fails the frames
  *   from the step that read it, naming the step.
  *   Each element writes only its own state and reads only the last one, so whatever it reads,
  *   no two elements race.
+ * - A function as `update` builds a graph of `Space.compute` calls once. It receives
+ *   `state`, `attributes`, `params`, `count`, `deltaTime`, `time` and `step` as symbolic inputs
+ *   for `.with`. Each call reads complete columns from its dependencies. Use `elements(n)`
+ *   for a fixed intermediate population with no other symbolic input.
+ * - Return exactly the state fields. Each can be a matching column or a `Space.wgsl` expression.
+ *   Interpolate columns of the simulation's population to read the current element. All expressions
+ *   read the previous state and run together when writing the next state. `step` and `count` are
+ *   `u32`. Both `time` (elapsed seconds) and `deltaTime` (seconds per step, `1 / rate`) are `f32`.
+ *   The WGSL compiler checks the expression's result type.
+ *   Only the returned state survives a step.
  * - `between`, optional, writes `output` for a moment between two steps from `before`, `after`
  *   and `input.toward`, from 0 up to 1. Without it, each field is blended in a straight line, as
  *   `Animation.sample` does. Write one to keep a jump, such as a drop that respawns at the top:
  *   `output = select(after, before, ...)`. A moment on a step reads the step itself.
  *
  * Each block reads `input.index` (from 0), `input.count`, `input.step` (the step being written,
- * 0 in `init`), `input.time` (its seconds since the start), `input.seconds` (one step's length),
+ * 0 in `init`), `input.time` (its seconds since the start), `input.deltaTime` (seconds per step),
  * `params` at that step and its element's `attributes`. `random(index, seed)` gives a number
  * from 0 up to 1 for two `u32`s.
  *
@@ -189,8 +201,8 @@ const mistake = (name: string, message: string): never => {
  *     output.position = vec3f(random(input.index, s) * 12.0 - 6.0, random(input.index, s + 1u) * 8.0, random(input.index, s + 2u) * 12.0 - 6.0);
  *     output.velocity = vec3f(0.0, -4.0, 0.0);`,
  *   update: Space.wgsl`
- *     output.velocity = state.velocity + vec3f(params.wind, -9.8, 0.0) * input.seconds;
- *     output.position = state.position + output.velocity * input.seconds;
+ *     output.velocity = state.velocity + vec3f(params.wind, -9.8, 0.0) * input.deltaTime;
+ *     output.position = state.position + output.velocity * input.deltaTime;
  *     if (output.position.y < 0.0) {
  *       output.position = vec3f(state.position.x, 8.0, state.position.z);
  *       output.velocity = vec3f(0.0, -4.0, 0.0);
@@ -237,6 +249,7 @@ export const simulation = <
   IR = never,
   UR = never,
   BR = never,
+  const Next extends Step.Next<Z> = Step.Columns<Z, never>,
 >(
   name: string,
   options: {
@@ -244,7 +257,9 @@ export const simulation = <
     readonly attributes?: A & Fixed<A> & { readonly count?: never }
     readonly state: Declared<Z> & Known<Z>
     readonly init: Code<IR> & BeforeCameras<IR> & OutsideUpdate<IR>
-    readonly update: Code<UR> & BeforeCameras<UR>
+    readonly update:
+      | (Code<UR> & BeforeCameras<UR>)
+      | ((step: Step.Step<NoInfer<Z>, NoInfer<A>, S["Type"]>) => Next & Step.ExactKeys<Z, Next>)
     readonly between?: Code<BR> & BeforeCameras<BR> & OutsideUpdate<BR>
   },
 ) => {
@@ -257,9 +272,22 @@ export const simulation = <
   }))
   const declared: Readonly<Record<string, { readonly size: Size; readonly bounds?: Bounds }>> = options.state
   const state = Object.entries(declared).map(([key, { size }]) => ({ name: key, size }))
-  const linked = link(name, { init: options.init, update: options.update, between: options.between })
+  const composition =
+    typeof options.update === "function"
+      ? StepGraph.prepare(Step.build<Z, A, S["Type"]>(name, state, attributes, params, options.update))
+      : undefined
+  const linked = link(name, {
+    init: options.init,
+    update: typeof options.update === "function" ? undefined : options.update,
+    between: options.between,
+    ...composition?.blocks,
+  })
+  const graph = composition?.graph?.(linked.blocks)
   const between = linked.blocks["between"]
-  const extras = linked.inputs.flatMap((input) => (input.kind === "distance" ? distanceParams(input.name) : []))
+  const extras = [
+    ...linked.inputs.flatMap((input) => (input.kind === "distance" ? distanceParams(input.name) : [])),
+    ...(composition?.params ?? []),
+  ]
   const misplaced =
     extras.length &&
     link(name, { init: options.init, between: options.between }).inputs.some((input) => input.kind === "distance")
@@ -272,6 +300,7 @@ export const simulation = <
       state,
       init: linked.blocks["init"] ?? "",
       update: linked.blocks["update"] ?? "",
+      ...(graph && { graph }),
       ...(between === undefined ? {} : { between }),
     },
   }
@@ -319,13 +348,22 @@ export const simulation = <
     .map(([key, { size, bounds: box }]) => (box === undefined ? undefined : boundsIssue(key, size, box, "state")))
     .find((wrong) => wrong !== undefined)
   // A row of the table: a vec4 a parameter, colors in linear light, as the GPU reads them.
-  const row = (values: GivenValues, extra: Readonly<Record<string, Uniform>>): ReadonlyArray<number> => {
+  const row = (
+    values: GivenValues,
+    extra: Readonly<Record<string, Uniform>>,
+    step: number,
+    count: number,
+    rate: number,
+  ): ReadonlyArray<number> => {
     const made = schema.make(values, { disableChecks: true })
     const wrong = paramsIssue(params, made, encode)
     if (wrong !== undefined) return mistake(name, wrong)
+    // No update runs at step zero. A compute may require a strictly positive
+    // step or time. Leave its slots zeroed on the init row of a moving table.
+    const init = step === 0 && composition !== undefined
     return uniforms(
-      program.params,
-      { ...made, ...extra },
+      init ? program.params.slice(0, program.params.length - composition.params.length) : program.params,
+      { ...made, ...extra, ...(init ? {} : composition?.values(made, step, count, rate)) },
       (message) => new Cause.IllegalArgumentError(`${name}.simulate: ${message}`),
     )
   }
@@ -338,8 +376,17 @@ export const simulation = <
      * moment (`now.age` seconds since the start, `now.at` the moment of the film) that gives it.
      * Read the run with `Space.sample`.
      */
-    simulate<const V extends WithRun<ValuesWith<Following<S["~type.make.in"]>, IR | UR | BR, Held<A>>, RunOptions<A>>>(
-      values: V & Exact<WithRun<ValuesWith<Following<S["~type.make.in"]>, IR | UR | BR, Held<A>>, RunOptions<A>>, V>,
+    simulate<
+      const V extends WithRun<
+        ValuesWith<Following<S["~type.make.in"]>, IR | UR | BR | Step.Needs<Next>, Held<A>>,
+        RunOptions<A>
+      >,
+    >(
+      values: V &
+        Exact<
+          WithRun<ValuesWith<Following<S["~type.make.in"]>, IR | UR | BR | Step.Needs<Next>, Held<A>>, RunOptions<A>>,
+          V
+        >,
     ): Effect.Effect<Simulation<Z>> {
       return Effect.suspend(() => {
         if (shape !== undefined) return mistake(name, shape)
@@ -414,6 +461,7 @@ export const simulation = <
           ) * 4
         // Each parameter's value at a step: its own, or what its function of the moment gives.
         const following =
+          composition?.moving ||
           params.some(([key]) => typeof given[key] === "function") ||
           Array.from(distances.values()).some(({ placement }) => typeof placement === "function")
         const at = (start: Moment.Moment, step: number): GivenValues => {
@@ -438,7 +486,7 @@ export const simulation = <
               distanceValues(key, binding, now, (message) => mistake(name, message)),
             )
           }
-          return row(at(start, step), extra)
+          return row(at(start, step), extra, following ? step : 1, count, rate)
         }
         const fixed = following ? undefined : writeRow(Moment.zero, 0)
         return Animation.simulate({
@@ -504,6 +552,21 @@ const nowAt = (timing: Pick<Animation.Simulation, "start" | "rate">, length: Mom
   return Video.makeNow({ age, fps: timing.rate, length, at: moment })
 }
 
+const stepSummary = (program: Definition, count: number) => {
+  const graph = program.simulation?.graph
+  if (!graph) return {}
+  return {
+    graph: {
+      temporaryBytes: (graph.fixed + graph.stride * count) * Float32Array.BYTES_PER_ELEMENT,
+      calls: graph.passes.map((pass) => ({
+        program: pass.name,
+        count: pass.count ?? count,
+        dependencies: pass.dependencies,
+      })),
+    },
+  }
+}
+
 const fromWords = Schema.decodeUnknownOption(Schema.DurationFromString)
 /** A run's length as given: a `Duration`, or words such as `"6 seconds"`. */
 const lengthOf = (value: GivenValue | Moving | Duration.Duration): Option.Option<Duration.Duration> =>
@@ -540,6 +603,7 @@ export const sample = <Z extends Sizes>(simulation: Simulation<Z>, now: Video.No
     issue: undefined,
     simulation: {
       ...made.fieldsAt(step),
+      ...stepSummary(made.program, made.count),
       table: made.table,
       rate: simulation.rate,
       steps: simulation.steps,

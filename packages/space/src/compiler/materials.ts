@@ -141,6 +141,7 @@ const captureRun = (refs: WorldResources, run: Run, here: string): Effect.Effect
         : {
             simulation: {
               params: refs.column(stepped.table),
+              ...(stepped.graph && { graph: stepped.graph }),
               ...(stepped.distanceFields && { distanceFields: stepped.distanceFields }),
               rate: stepped.rate,
               steps: stepped.steps,

@@ -53,6 +53,8 @@ struct SimulationStage {
     state: Vec<Output>,
     init: String,
     update: String,
+    #[serde(default)]
+    graph: Option<super::simulate::source::Graph>,
     between: Option<String>,
 }
 
@@ -817,6 +819,7 @@ impl Stage {
             state: &state,
             init: &stage.init,
             update: &stage.update,
+            graph: stage.graph.as_ref(),
             between: stage.between.as_deref(),
             inputs: &def.inputs,
             declarations: &def.declarations,

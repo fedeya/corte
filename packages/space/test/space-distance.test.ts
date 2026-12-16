@@ -157,8 +157,9 @@ export const types = (field: Space.DistanceField) => {
   void Probe.simulate({ ...other, wall: { field: grid } })
   const read = Space.declare`fn hit(p: vec3f) -> f32 { return ${wall.sample}(p).distance; }`
   const code = Space.wgsl`let d = ${read}(vec3f(0.0));`
+  const measuring = Space.compute("Measure", { outputs: { d: { size: 1 } }, wgsl: code })
   // @ts-expect-error only a simulation update has a pose at the end of a step
-  Space.compute("Wrong", { outputs: { d: { size: 1 } }, wgsl: code })
+  measuring.with({ count: 1, wall: { field } })
   // @ts-expect-error init cannot sample a step of motion
   Space.simulation("Wrong", { state: { d: { size: 1 } }, init: code, update: Space.wgsl`` })
   // @ts-expect-error no distance input between steps

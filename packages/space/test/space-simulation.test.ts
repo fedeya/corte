@@ -24,8 +24,8 @@ const Bounce = Space.simulation("Bounce", {
     output.position = vec3f(f32(input.index) / f32(input.count) * 4.0 - 2.0, 1.0 + 3.0 * random(input.index, s), 0.0);
     output.velocity = vec3f(0.0, 0.0, 0.0);`,
   update: Space.wgsl`
-    output.velocity = state.velocity + vec3f(0.0, -params.gravity, 0.0) * input.seconds;
-    output.position = state.position + output.velocity * input.seconds;
+    output.velocity = state.velocity + vec3f(0.0, -params.gravity, 0.0) * input.deltaTime;
+    output.position = state.position + output.velocity * input.deltaTime;
     if (output.position.y < 0.0) {
       output.position.y = -output.position.y;
       output.velocity.y = -0.8 * output.velocity.y;
@@ -196,7 +196,7 @@ const Carry = Space.simulation("Carry", {
   params: Schema.Struct({ speed: Schema.Finite }),
   state: { position: { size: 3, bounds: { low: [-3, -1, -1], high: [3, 1, 1] } } },
   init: Space.wgsl`output.position = vec3f(-2.0, 0.0, 0.0);`,
-  update: Space.wgsl`output.position = state.position + vec3f(params.speed * input.seconds, 0.0, 0.0);`,
+  update: Space.wgsl`output.position = state.position + vec3f(params.speed * input.deltaTime, 0.0, 0.0);`,
 })
 
 it.effect.skipIf(!spaceReady)("shares steps across lengths without sharing the end or interpolating at it", () =>
@@ -205,7 +205,7 @@ it.effect.skipIf(!spaceReady)("shares steps across lengths without sharing the e
       params: Schema.Struct({ speed: Schema.Finite }),
       state: { position: { size: 3, bounds: { low: [-2, -1, -1], high: [2, 1, 1] } } },
       init: Space.wgsl`output.position = vec3f(-1.0, 0.0, 0.0);`,
-      update: Space.wgsl`output.position = state.position + vec3f(params.speed * input.seconds, 0.0, 0.0);`,
+      update: Space.wgsl`output.position = state.position + vec3f(params.speed * input.deltaTime, 0.0, 0.0);`,
       between: Space.wgsl`output = before;`,
     })
     const prepared = yield* Film.prepare(
