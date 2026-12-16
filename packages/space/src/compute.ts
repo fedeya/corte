@@ -220,7 +220,7 @@ export const compute = <
   /** Bind columns and values from a simulation step. Other inputs come from .simulate. */
   function withValues<const V extends StepArgs>(
     values: V & Step.HasStep<V> & Step.ExactKeys<StepArgs, V>,
-  ): Step.ResultColumns<Z, R, V>
+  ): Step.ResultColumns<Z, R, V, A>
   /** Run at the frame's moment with arrays, computed columns and concrete parameters. */
   function withValues<const V extends FrameArgs>(...values: Args<FrameArgs, V>): Written<Z>
   function withValues(bound: Step.Bindings = {}) {

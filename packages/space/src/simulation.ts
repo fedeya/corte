@@ -564,6 +564,7 @@ const stepSummary = (program: Definition, count: number) => {
         count: pass.count ?? count,
         dependencies: pass.dependencies,
         ...(pass.neighbors ? { neighbors: pass.neighbors } : {}),
+        ...(pass.transfer ? { transfer: pass.transfer } : {}),
       })),
     },
   }

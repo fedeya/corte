@@ -2,6 +2,7 @@ import * as Cause from "effect/Cause"
 import * as Schema from "effect/Schema"
 import type { Uniform } from "@corte/core/Pixels"
 import { type Definition, maxPoints } from "@corte/core/internal/space-engine"
+import type { TransferCall } from "./transfer.ts"
 import type { Layout, Sizes } from "./compute.ts"
 import type { Bounds, Size } from "./computed.ts"
 import { type BindInputs, type GivenValue, type Params, paramsIssue, paramsOf } from "./shader.ts"
@@ -17,6 +18,8 @@ import {
   type NeedsId,
   type NeedsOf,
   type StepRead,
+  type ParticleRead,
+  type CellRead,
   wgsl,
 } from "./wgsl.ts"
 
@@ -50,14 +53,17 @@ export class Count {
 }
 const isCount = Schema.is(Schema.instanceOf(Count))
 
-export class Column<N extends Size = Size, R = unknown> {
-  declare readonly [NeedsId]: (_: never) => StepRead | R
+export type Domain = string | undefined
+export class Column<N extends Size = Size, R = unknown, D extends Domain = Domain> {
+  declare readonly [NeedsId]: (_: never) => (D extends string ? CellRead : ParticleRead) | R
+  readonly grid: D
   readonly owner: symbol
   readonly from: Origin
   readonly key: string
   readonly size: N
   readonly count: Population
-  constructor(owner: symbol, from: Origin, key: string, size: N, count: Population) {
+  constructor(owner: symbol, from: Origin, key: string, size: N, count: Population, grid: D) {
+    this.grid = grid
     this.owner = owner
     this.from = from
     this.key = key
@@ -70,8 +76,10 @@ export const isColumn = Schema.is(Schema.instanceOf(Column))
 export const isParameter = Schema.is(Schema.instanceOf(Parameter))
 export const symbolic = (v: unknown) => isColumn(v) || isParameter(v) || isCount(v)
 
-export type Columns<Z extends Sizes, R = unknown> = { readonly [K in keyof Z]: Column<Z[K], R> }
-type Attributes<A extends Layout> = { readonly [K in keyof A]: Column<A[K]["size"], never> }
+export type Columns<Z extends Sizes, R = unknown, D extends Domain = undefined> = {
+  readonly [K in keyof Z]: Column<Z[K], R, D>
+}
+type Attributes<A extends Layout> = { readonly [K in keyof A]: Column<A[K]["size"], never, undefined> }
 export type Step<Z extends Sizes, A extends Layout, P> = {
   readonly elements: (count: number) => Count
   readonly state: Columns<Z, never>
@@ -79,27 +87,36 @@ export type Step<Z extends Sizes, A extends Layout, P> = {
   readonly params: { readonly [K in keyof P]: Parameter<P[K], "params"> }
 } & { readonly [K in Clock]: Parameter<number, K> }
 
-type Expression = Code<
-  StepRead | CountedRead | Exclude<AnyInput, { readonly kind: "picture" | "pass" | "layer" | "neighbors" }>
->
-export type Next<Z extends Sizes> = { readonly [K in keyof Z]: Column<Z[K]> | Expression }
+export type ExpressionReads =
+  | StepRead
+  | CountedRead
+  | Exclude<AnyInput, { readonly kind: "picture" | "pass" | "layer" | "neighbors" }>
+type Expression = Code<ExpressionReads | ParticleRead>
+export type Next<Z extends Sizes> = { readonly [K in keyof Z]: Column<Z[K], unknown, undefined> | Expression }
 export type Needs<V> = Extract<NeedsOf<V[keyof V]>, AnyInput>
 type StepCount = number | Count | Parameter<number, "count">
 type WithCount<A> = keyof A extends never ? { readonly count: StepCount } : { readonly count?: StepCount }
-type Searches<R> = { readonly [I in Extract<R, NeighborsInput<string>> as I["name"]]: Column<3> }
+type Searches<R> = { readonly [I in Extract<R, NeighborsInput<string>> as I["name"]]: Column<3, unknown, undefined> }
+type Rows<A extends Layout, D extends Domain> = { readonly [K in keyof A]: Column<A[K]["size"], unknown, D> }
+type RowBindings<A extends Layout, R> = keyof Searches<R> extends never
+  ? Rows<A, undefined> | Rows<A, string>
+  : Rows<A, undefined>
 export type Arguments<P, A extends Layout, R> = BindInputs<
   P,
   R,
   A,
-  Searches<R> & { readonly [K in keyof P]: P[K] | Parameter<P[K]> } & {
-    readonly [K in keyof A]: Column<A[K]["size"]>
-  } & { readonly [I in Extract<R, ListInput<string, Size>> as I["name"]]?: Column<I["size"]> } & WithCount<
-      A & Searches<R>
-    >
+  Searches<R> &
+    RowBindings<A, R> & { readonly [K in keyof P]: P[K] | Parameter<P[K]> } & {
+      readonly [I in Extract<R, ListInput<string, Size>> as I["name"]]?: Column<I["size"]>
+    } & WithCount<A & Searches<R>>
 >
-export type ResultColumns<Z extends Sizes, R, V> = Columns<
+type RowDomain<A, V> = [Extract<V[keyof V & keyof A], Column<Size, unknown, string>>] extends [never]
+  ? undefined
+  : string
+export type ResultColumns<Z extends Sizes, R, V, A> = Columns<
   Z,
-  Needs<V> | Exclude<Extract<R, AnyInput>, { readonly name: keyof V }>
+  Needs<V> | Exclude<Extract<R, AnyInput>, { readonly name: keyof V }>,
+  RowDomain<A, V>
 >
 // Check every branch of a conditional return. keyof V alone sees only their shared keys.
 export type ExactKeys<W, V> = {
@@ -122,7 +139,9 @@ export interface Program {
   readonly code: Code<unknown>
   readonly issue: string | undefined
 }
-export interface Call {
+export type Call = ComputeCall | TransferCall
+interface ComputeCall {
+  readonly kind: "compute"
   readonly program: Program
   readonly count: Population
   readonly reads: ReadonlyMap<string, Column>
@@ -158,10 +177,18 @@ export const invoke = (program: Program, given: Bindings) => {
       return fail(name, "columns and parameters must belong to the same simulation")
     }
   }
+  let domain: Column | undefined
   const positions = inputs.flatMap((input) => (input.kind === "neighbors" ? [{ name: input.name, size: 3 }] : []))
   for (const { name: key, size } of [...attributes, ...positions]) {
     const column = given[key]
     if (!isColumn(column) || column.size !== size) return fail(name, `give ${key} a step column of size ${size}`)
+    domain ??= column
+    if (domain.grid !== column.grid) {
+      return fail(
+        name,
+        `${key} belongs to a different grid. Use attributes from one grid or transfer them back to particles`,
+      )
+    }
     population ??= column.count
     if (column.count !== population) {
       return fail(name, `${key} has another count. Read a different population through Space.input.list`)
@@ -184,6 +211,7 @@ export const invoke = (program: Program, given: Bindings) => {
   if (population === undefined) return fail(name, "give count or an attribute")
   const moving = Object.values(given).some((v) => isParameter(v) && (v.kind === "step" || v.kind === "time"))
   const call: Call = {
+    kind: "compute",
     program,
     count: population,
     reads,
@@ -204,7 +232,10 @@ export const invoke = (program: Program, given: Bindings) => {
     },
   }
   return Object.fromEntries(
-    outputs.map(({ name: key, size }) => [key, new Column(owner, { kind: "call", call }, key, size, population)]),
+    outputs.map(({ name: key, size }) => [
+      key,
+      new Column(owner, { kind: "call", call }, key, size, population, domain?.grid),
+    ]),
   )
 }
 
@@ -217,7 +248,9 @@ export const build = <Z extends Sizes, A extends Layout, P>(
 ) => {
   const owner = Symbol(name)
   const columns = (fields: Fields, kind: "state" | "attributes") =>
-    Object.fromEntries(fields.map(({ name: key, size }) => [key, new Column(owner, { kind }, key, size, "state")]))
+    Object.fromEntries(
+      fields.map(({ name: key, size }) => [key, new Column(owner, { kind }, key, size, "state", undefined)]),
+    )
   const inputs = {
     elements: (count: number) => new Count(owner, count),
     state: columns(state, "state"),
@@ -258,6 +291,7 @@ export const build = <Z extends Sizes, A extends Layout, P>(
   // A column shared across fields or nested fragments is loaded once per element.
   const results = new Map<Column, string>()
   const row = (column: Column) => {
+    if (column.grid !== undefined) return fail(name, "transfer grid columns back to particles before returning state")
     if (column.count !== "state") {
       return fail(
         name,

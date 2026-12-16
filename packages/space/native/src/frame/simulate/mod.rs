@@ -327,7 +327,7 @@ impl Entry {
             held: [None, None],
             cur: 0,
             scratch: state_buffer(gpu, "simulation read", scratch),
-            steps: counts(gpu, "simulation steps", pipelines.inputs.len() + pipelines.checks.len()),
+            steps: counts(gpu, "simulation steps", pipelines.inputs.len() + 2 * pipelines.checks.len()),
             every,
             most: saved as usize,
             saved: BTreeMap::new(),
@@ -602,8 +602,9 @@ impl Entry {
         super::COUNTERS.dispatches.fetch_add(1, Relaxed);
         gpu.queue.submit([encoder.finish()]);
         let lists = self.pipelines.inputs.iter().map(|input| input.name().to_owned()).collect::<Vec<_>>();
-        checks.simulation(status, self.pipelines.name.clone(), self.pipelines.state.iter().map(|(name, _)| name.clone()).collect(), lists.clone(), self.count, n, self.rate);
-        checks.simulation_steps(self.steps.clone(), self.pipelines.name.clone(), lists, self.pipelines.checks.clone(), if blend { n + 1 } else { n }, self.rate);
+        // Report a bad step before any secondary errors in the sampled state.
+        checks.simulation_steps(self.steps.clone(), self.pipelines.name.clone(), lists.clone(), self.pipelines.checks.clone(), if blend { n + 1 } else { n }, self.rate);
+        checks.simulation(status, self.pipelines.name.clone(), self.pipelines.state.iter().map(|(name, _)| name.clone()).collect(), lists, self.count, n, self.rate);
         Ok(())
     }
 }

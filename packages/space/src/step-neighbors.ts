@@ -15,6 +15,7 @@ export const spatialReads = (calls: ReadonlyArray<Call>) => {
   const tables = new Map<Column, Map<number, SpatialIndex>>()
   const reads = calls.map((call, i) => {
     const result = new Map<string, SpatialIndex>()
+    if (call.kind !== "compute") return result
     for (const input of call.program.inputs) {
       if (input.kind !== "neighbors") continue
       const position = call.reads.get(input.name)
@@ -36,6 +37,14 @@ export const spatialReads = (calls: ReadonlyArray<Call>) => {
 // smaller index in the slot and carries the larger one to its successor.
 // Every link points strictly forward, even while other threads insert.
 // The subsequent dispatch therefore sees the same order on every run.
+export const insertRow = (links: string) => `  var row = index;
+  loop {
+    let old = atomicMin(&filmB[slot], row);
+    if (old == count) { break; }
+    slot = ${links} + min(old, row);
+    row = max(old, row);
+  }`
+
 export const spatialSource = (table: SpatialIndex, start: string, count: string, position: string) => {
   const p = `filmSpatial${table.pass}_`
   // A binary cell width keeps scaling exact. Leave room for f32 rounding
@@ -59,13 +68,7 @@ fn ${p}bucket(cell: vec3i) -> u32 {
 }
 fn filmCall${table.pass}(index: u32, count: u32) {
   var slot = ${p}bucket(${p}cell(${p}position(index)));
-  var row = index;
-  loop {
-    let old = atomicMin(&filmB[slot], row);
-    if (old == count) { break; }
-    slot = ${start} + count + min(old, row);
-    row = max(old, row);
-  }
+${insertRow(`${start} + count`)}
 }
 var<private> ${p}self: u32;
 struct ${p}Cursor {

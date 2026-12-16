@@ -1,7 +1,8 @@
 import { expect, it } from "@effect/vitest"
 import { Effect } from "effect"
-import { Film, Movie, Space, Video } from "corte-video"
-import { Inter, services, skiaOver } from "../../../tests/support.ts"
+import { Film, Movie, Space } from "corte-video"
+import { draw } from "./step-film.ts"
+import { services, skiaOver } from "../../../tests/support.ts"
 import { spaceReady } from "../../../tests/space-support.ts"
 
 // Keep the CPU reference independent of the spatial index. Integer coordinates
@@ -82,30 +83,6 @@ const film = (points: ReadonlyArray<readonly [number, number, number]>) =>
       length: "1 second",
     }),
   )
-
-const draw = (recording: Effect.Effect<Space.Simulation<{ position: 3 }>>) =>
-  Film.make({
-    video: { width: 32, height: 32, fps: 24 },
-    defaultFont: Inter,
-    timeline: () =>
-      Effect.gen(function* () {
-        const run = yield* recording
-        const Dots = Space.view({
-          name: "Dots",
-          reads: { time: Video.Time },
-          view: (h) =>
-            h.world
-              .camera({ position: [0, 0, 10], projection: { kind: "orthographic", height: 4 } })
-              .environment({ background: "black" })
-              .children(
-                h.points
-                  .geometry({ positions: Space.sample(run, h.reads.time).position, diameter: 0.5 })
-                  .material({ unlit: true }),
-              ),
-        })
-        yield* Film.shot(Video.view({ name: "Shot", view: (h) => h.space(Dots(h, {})) }), { length: "1 second" })
-      }),
-  })
 
 it.effect("indexes each version once and shows the positions and radius in inspection", () =>
   Effect.gen(function* () {

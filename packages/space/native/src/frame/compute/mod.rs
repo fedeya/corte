@@ -164,8 +164,15 @@ impl Counted {
             }).or_else(|| missed(name, lists, &counts[2 * outputs.len()..])),
             Counted::Lists { name, lists } => missed(name, lists, counts),
             Counted::Steps { name, inputs, issues, step, rate } => past(name, inputs, &counts[2 * FIELDS..], *step, *rate).or_else(|| {
-                issues.iter().zip(&counts[2 * FIELDS + 1 + inputs.len()..]).filter(|(_, first)| **first <= *step).min_by_key(|(_, first)| **first)
-                    .map(|(message, first)| format!("{name}: at step {first}, {message}"))
+                let (first_steps, first_rows) = counts[2 * FIELDS + 1 + inputs.len()..].split_at(issues.len());
+                issues.iter().zip(first_steps).zip(first_rows).filter(|((_, first), _)| **first <= *step).min_by_key(|((_, first), _)| **first)
+                    .map(|((message, first), row)| {
+                        if *row == u32::MAX {
+                            format!("{name}: at step {first}, {message}")
+                        } else {
+                            format!("{name}: at step {first}, particle {row}, {message}")
+                        }
+                    })
             }),
             Counted::Simulation { name, fields, inputs, count, step, rate } => fields.iter().enumerate().find_map(|(j, field)| {
                 let (wrong, outside) = (counts[2 * j], counts[2 * j + 1]);
