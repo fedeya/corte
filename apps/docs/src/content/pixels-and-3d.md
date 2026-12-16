@@ -1017,31 +1017,46 @@ triangles draw in every camera, reflection and shadow of that shutter sample.
 
 ```ts
 import { Space, Video } from "corte-video"
-import { Schema } from "effect"
-
-const Drops = Space.compute("Drops", {
-  params: Schema.Struct({ separation: Schema.Finite }),
-  outputs: { density: { size: 1 } },
-  wgsl: Space.wgsl`
-    let i = input.index;
-    let p = vec3f(f32(i % 65u), f32((i / 65u) % 33u), f32(i / 2145u)) / 16.0 - vec3f(2, 1, 1);
-    let offset = vec3f(params.separation, 0, 0);
-    output.density = exp(-3.0 * dot(p-offset, p-offset)) + exp(-3.0 * dot(p+offset, p+offset));`,
-})
 
 export const Pair = Space.view({
   name: "Pair",
   reads: { time: Video.Time },
   view: (h) => {
-    const { density } = Drops.with({ count: 65 * 33 * 33, separation: Math.cos(h.reads.time.age * 2) })
-    const field = Space.grid(density, {
-      cells: [65, 33, 33], low: [-2, -1, -1], high: [2, 1, 1], at: "corners",
-    })
+    const x = Math.cos(h.reads.time.age * 2)
+    const points = Space.list([-x, 0, 0, x, 0, 0], { size: 3 })
+    const field = Space.density(points, { radius: 0.75, cellSize: 0.04, particleVolume: 0.25 })
     const skin = Space.isosurface(field, { level: 0.5, inside: "above" })
     return h.mesh(skin).material({ color: "#8ED9E6", roughness: 0.18 })
   },
 })
 ```
+
+Each particle spreads its `particleVolume` in cubic world units over a sphere of
+influence of radius `radius`. Contributions add, so nearby particles can bridge the
+gap between them. The normalized Poly6 kernel gives a dimensionless field that can
+exceed 1. Doubling the radius at fixed volume divides the peak of an isolated drop
+by eight. Choose the visible boundary with `level`. To get a finer surface at the
+same scale, reduce `cellSize`. Halving it takes about eight times as many samples.
+
+The grid follows world multiples of `cellSize` and extends past the particles by
+their radius plus one sample. An empty list gives a two-by-two-by-two grid of zeros.
+For moving particles, give the position field `bounds` in the simulation's `state`
+or the compute program's `outputs`. This lets the renderer size the grid without
+reading positions back from the GPU.
+
+```ts
+import { Space, Video } from "corte-video"
+
+export const fluidField = (run: Space.Simulation<{ position: 3 }, "position">, now: Video.Now) => {
+  const points = Space.list(Space.sample(run, now).position, { size: 3 })
+  return Space.density(points, { radius: 0.05, cellSize: 0.01, particleVolume: 0.02 ** 3 })
+}
+```
+
+The result is a `Space.Grid<3, 1>`. A shader or another compute program can read the same
+field with `Space.input.grid`. In `corte frame --json`, `computes` shows the upstream run,
+the particle count, the density parameters and the output size. Keep position bounds tight. A field over
+4,194,304 samples fails inspection with the requested dimensions and byte count.
 
 For a signed distance field, `h.mesh(Space.isosurface(wall))` draws its zero level with
 negative distances inside. For any other scalar grid choose `level` and `inside` together.

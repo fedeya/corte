@@ -14,6 +14,8 @@ import { type Definition, type SimulationRead, maxPoints, stepAt } from "@corte/
 import { type Bounds, Computed, type Run, type Size, snapshot } from "./computed.ts"
 import {
   type BeforeCameras,
+  type BoundedKeys,
+  type Written,
   type Box,
   boundsIssue,
   countOf,
@@ -67,9 +69,6 @@ type RunOptions<A extends Layout> = (keyof A extends never
   /** How long it runs from its start. Read past it, it holds its last step. */
   readonly length: Moment.Span
 }
-/** Each field of a simulation's state at a moment, as columns on the GPU. */
-type State<Z extends Sizes> = { readonly [K in keyof Z]: Computed<Z[K]> }
-
 const RunOf = Symbol.for("corte/Space/Simulation/run")
 
 /** What a run is: its program, the table of its parameters, its count and its attributes. */
@@ -86,7 +85,8 @@ interface Made {
 }
 
 // The value `.simulate` makes. Films see it as the `Simulation` interface: only `.simulate` makes one.
-class Recording<Z extends Sizes> implements Simulation<Z> {
+class Recording<Z extends Sizes, B extends keyof Z> implements Simulation<Z, B> {
+  declare readonly "~bounded": Readonly<Record<B, true>>
   declare readonly "~state": Z
   readonly name: string
   readonly start: Moment.Moment
@@ -116,7 +116,9 @@ class Recording<Z extends Sizes> implements Simulation<Z> {
  *
  * @category models
  */
-export interface Simulation<Z extends Sizes = Sizes> {
+export interface Simulation<Z extends Sizes = Sizes, B extends keyof Z = never> {
+  /** State fields with declared bounds, available to Space.density. */
+  readonly "~bounded": Readonly<Record<B, true>>
   /** The fields of its state and their sizes, as its program declares them. */
   readonly "~state": Z
   readonly name: string
@@ -251,12 +253,13 @@ export const simulation = <
   UR = never,
   BR = never,
   const Next extends Step.Next<Z> = Step.Columns<Z, never>,
+  const D extends object = object,
 >(
   name: string,
   options: {
     readonly params?: S & { readonly Type: { readonly [K in keyof S["fields"]]-?: Uniform } }
     readonly attributes?: A & Fixed<A> & { readonly count?: never }
-    readonly state: Declared<Z> & Known<Z>
+    readonly state: Declared<Z> & Known<Z> & D
     readonly init: Code<IR> & BeforeCameras<IR> & OutsideUpdate<IR>
     readonly update:
       | (Code<UR> & BeforeCameras<UR> & OutsideCompute<UR>)
@@ -388,7 +391,7 @@ export const simulation = <
           WithRun<ValuesWith<Following<S["~type.make.in"]>, IR | UR | BR | Step.Needs<Next>, Held<A>>, RunOptions<A>>,
           V
         >,
-    ): Effect.Effect<Simulation<Z>> {
+    ): Effect.Effect<Simulation<Z, Extract<BoundedKeys<D>, keyof Z>>> {
       return Effect.suspend(() => {
         if (shape !== undefined) return mistake(name, shape)
         if (boundsWrong !== undefined) return mistake(name, boundsWrong)
@@ -533,7 +536,7 @@ export const simulation = <
                       return { ...info, pose: Array.from(table.subarray(start, start + 12)) }
                     }),
                   }
-            return new Recording<Z>(
+            return new Recording<Z, Extract<BoundedKeys<D>, keyof Z>>(
               { program, paramsAt, fieldsAt, table, count, attributes: held, bounds, data },
               timing,
             )
@@ -590,7 +593,10 @@ const isMoment = (value: GivenValue | Moving | Duration.Duration): value is Movi
  *
  * @category constructors
  */
-export const sample = <Z extends Sizes>(simulation: Simulation<Z>, now: Video.Now): State<Z> => {
+export const sample = <Z extends Sizes, B extends keyof Z>(
+  simulation: Simulation<Z, B>,
+  now: Video.Now,
+): Written<Z, B> => {
   if (!isRun(simulation)) {
     throw new Cause.IllegalArgumentError("Space.sample reads a simulation a program's .simulate ran in the timeline")
   }
@@ -616,12 +622,15 @@ export const sample = <Z extends Sizes>(simulation: Simulation<Z>, now: Video.No
   }
   const state: Record<string, Computed> = {}
   for (const { name, size } of made.program.simulation?.state ?? []) state[name] = new Computed(run, name, size)
-  if (!reads<Z>(made.program, state)) throw new TypeError(simulation.name + ": a field lost its size")
+  if (!reads<Z, B>(made.program, state)) throw new TypeError(simulation.name + ": a field lost its size")
   return Object.freeze(state)
 }
 
 /** Whether `state` holds a column for every field the program declares, and nothing else. */
-const reads = <Z extends Sizes>(program: Definition, state: Readonly<Record<string, Computed>>): state is State<Z> => {
+const reads = <Z extends Sizes, B extends keyof Z>(
+  program: Definition,
+  state: Readonly<Record<string, Computed>>,
+): state is Written<Z, B> => {
   const fields = program.simulation?.state ?? []
   return fields.length === Object.keys(state).length && fields.every(({ name, size }) => state[name]?.size === size)
 }
