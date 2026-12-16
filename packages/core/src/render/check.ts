@@ -547,7 +547,13 @@ const watchFootage = (prepared: Film.Prepared<unknown>, nest: string | undefined
   const { assets } = prepared
   const fps = prepared.video.fps
   const shotAt = shotsOf(prepared)
-  const decoded = new Map<string, number>([...assets.videos.values()].map(({ id, frames }) => [id, frames]))
+  // A Lottie has a frame for each of the film's in its length, its keyframes worked out on each.
+  const decoded = new Map<string, number>(
+    [...assets.videos.values()].map((video) => [
+      video.id,
+      video.kind === "raster" ? video.frames : Math.ceil(video.seconds * fps - 1e-6),
+    ]),
+  )
   const inputs = FilmSound.inputs(prepared.layout)
   const direct = new Map(
     inputs.flatMap((input) =>
@@ -567,13 +573,23 @@ const watchFootage = (prepared: Film.Prepared<unknown>, nest: string | undefined
         video: placed.sound,
         start: Moment.toSeconds(placed.start),
         end: Moment.toSeconds(placed.end),
-        placed: {
-          video: placed.sound,
-          start: placed.start,
-          end: Moment.add(placed.start, Duration.days(1)),
-          from: placed.from,
-          rate: placed.rate ?? 1,
-        },
+        placed:
+          placed.loop && placed.to !== undefined
+            ? {
+                video: placed.sound,
+                start: placed.start,
+                from: placed.from,
+                to: placed.to,
+                rate: placed.rate ?? 1,
+                loop: true,
+              }
+            : {
+                video: placed.sound,
+                start: placed.start,
+                end: Moment.add(placed.start, Duration.days(1)),
+                from: placed.from,
+                rate: placed.rate ?? 1,
+              },
         loudness: input === undefined ? undefined : FilmSound.gainThrough(input),
         on: [],
         drawn: 0,
@@ -934,7 +950,7 @@ export const check = Effect.fn("Movie.check")(function* <E, E2 = never, R = neve
     }
     const layout = Layout.lay(built.value, assets.fonts, sizes)
     const positions: Positions = { at: new Map(), saying: new Map() }
-    const laid = Inspect.nodes(layout, assets.fonts, undefined, (path, position) => {
+    const laid = Inspect.nodes(layout, assets.fonts, {}, (path, position) => {
       positions.at.set(path, position)
       const saying = positions.saying.get(position.text)
       if (saying === undefined) positions.saying.set(position.text, [position])

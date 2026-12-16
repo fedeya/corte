@@ -266,6 +266,12 @@ export const find = Command.make(
       if (decoded === undefined) {
         return yield* new FootageNotShownError({ footage: name, declared, startFrame, endFrame })
       }
+      if (decoded.kind === "vector") {
+        return yield* new Media.MediaError({
+          file: shownFile,
+          reason: `${name} is a Lottie, drawn as vectors: --footage looks in a recording's frames, so leave it out to look in the film's, or read its layers with corte frame`,
+        })
+      }
       const videoFile = decoded.from.startsWith("file:") ? yield* path.fromFileUrl(new URL(decoded.from)) : decoded.from
       const media = yield* Media.probe(videoFile)
       // Where each shows on the frame: in it, though the film draws it past its edges; a 3D

@@ -807,15 +807,19 @@ const readingOf = (
   const declick = cutEdgeGain(rate, last - first, cutIn, cutOut)
   // The clip starts on the frame that sample falls in, and waits the rest in silence.
   const { startFrame, lead } = startOf(first, rate, fps)
-  const ageOf = (index: number) => {
-    const age = Math.round(((index * perSample - placed.start.flicks) / Moment.flicksPerSecond) * speed + into)
-    return placed.loop ? ((age % length) + length) % length : age
-  }
+  // A loop goes back to where it started in its source at its out point, or round the whole of it.
+  // Its out point is the one asked for, a picture's, even past the end of its sound: what's missing
+  // is silence, so a video whose sound is shorter than its picture goes round with its picture.
+  const loopFrom = placed.to === undefined ? 0 : Math.round(into)
+  const loopTo = placed.to === undefined ? length : Math.round(Duration.toSeconds(placed.to) * own)
+  const span = Math.max(1, loopTo - loopFrom)
+  const wrap = (age: number) => (placed.loop ? loopFrom + ((((age - loopFrom) % span) + span) % span) : age)
+  const ageOf = (index: number) =>
+    wrap(Math.round(((index * perSample - placed.start.flicks) / Moment.flicksPerSecond) * speed + into))
   // The cut's samples a clip's from `from` to `to` are, those of them heard.
   const heard = (from: number, to: number) =>
     [Math.max(first, first - lead + from), Math.min(last, first - lead + to)] as const
   const count = pieces[0]?.channels.length ?? 0
-  const loop = placed.loop
   const fill = (from: number, to: number, source = pieces): Channels => {
     const out = Array.from({ length: count }, () => new Float32Array(Math.max(0, to - from)))
     const [start, end] = heard(from, to)
@@ -827,7 +831,7 @@ const readingOf = (
     let channels: Channels = []
     for (let index = start; index < end; index++) {
       const age = Math.round(((index * perSample - placed.start.flicks) / Moment.flicksPerSecond) * speed + into)
-      const at = loop ? ((age % length) + length) % length : age
+      const at = wrap(age)
       if (at < offset || at >= until) {
         const piece = source[pieceAt(source, at)]
         offset = piece?.at ?? 0

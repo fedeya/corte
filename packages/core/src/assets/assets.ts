@@ -4,7 +4,7 @@ import { ModelsId, Receiving, isResource, type Models, type Receiver } from "../
 import * as Context from "effect/Context"
 import * as Duration from "effect/Duration"
 import * as Effect from "effect/Effect"
-import type * as FileSystem from "effect/FileSystem"
+import * as FileSystem from "effect/FileSystem"
 import * as Layer from "effect/Layer"
 import type * as Path from "effect/Path"
 import type * as PlatformError from "effect/PlatformError"
@@ -25,6 +25,9 @@ import {
   SoundDecodeError,
   type SoundFile,
   SoundFileTypeId,
+  LottieFeature,
+  UnreadableLottieError,
+  UnsupportedLottieError,
   VideoDecodeError,
   VideoFile,
   VideoFileTypeId,
@@ -34,8 +37,15 @@ import {
 import * as Measure from "@corte/runtime/Measure"
 import * as Rate from "../time/rate.ts"
 import { Faces } from "./faces.ts"
-import { AssetId, AssetKind, AssetUnreadableError, matches } from "@corte/assets/internal/files"
-import { media, video as videoReader, provider, readFont, readImage as loadImage } from "@corte/assets/internal/loader"
+import { AssetId, AssetKind, AssetUnreadableError, location, matches } from "@corte/assets/internal/files"
+import {
+  lottie as lottieReader,
+  media,
+  video as videoReader,
+  provider,
+  readFont,
+  readImage as loadImage,
+} from "@corte/assets/internal/loader"
 import {
   CacheUnwritableError,
   Face,
@@ -47,6 +57,7 @@ import {
   sameOrigin,
 } from "@corte/assets/internal/fonts"
 import * as Files from "./files.ts"
+import { lottieSources } from "./lottie-sources.ts"
 import { UndeclaredAssetError } from "./files.ts"
 import {
   type Image,
@@ -57,6 +68,7 @@ import {
   isLight,
   NoFontsError,
   NotAnImageError,
+  Prepared,
   sameImageFonts,
   UnsupportedSvgError,
 } from "@corte/assets/internal/images"
@@ -77,6 +89,9 @@ export {
   type Samples,
   SoundDecodeError,
   type SoundFile,
+  LottieFeature,
+  UnreadableLottieError,
+  UnsupportedLottieError,
   VideoDecodeError,
   VideoFile,
   VideoInfo,
@@ -206,6 +221,8 @@ export class AssetError extends Schema.TaggedError<AssetError>("corte/Assets/Ass
     VideoUnreadableError,
     VideoDecodeError,
     NoFramesError,
+    UnreadableLottieError,
+    UnsupportedLottieError,
     NoSoundError,
     SoundDecodeError,
     NotAFrameRateError,
@@ -256,7 +273,7 @@ export interface Options<Sources extends Pixels.Any = never> {
   readonly fonts?: ReadonlyArray<FontFile> | undefined
   /** Image files a raw scene names, made with `Assets.image`. */
   readonly images?: ReadonlyArray<ImageFile> | undefined
-  /** Video files a raw scene names, made with `Assets.video`, decoded with FFmpeg. */
+  /** Video files a raw scene names, made with `Assets.video`: decoded with FFmpeg, or a Lottie read with velato. */
   readonly videos?: ReadonlyArray<VideoFile> | undefined
   /** Sound files a film's timeline plays, made with `Assets.sound`, decoded with FFmpeg. */
   readonly sounds?: ReadonlyArray<SoundFile> | undefined
@@ -288,11 +305,20 @@ export interface VideoFrame {
 }
 
 /**
+ * A declared video: frames of pixels FFmpeg decodes, `RasterVideo`, or a Lottie animation drawn as
+ * vectors, `VectorVideo`, as `kind` says.
+ *
+ * @category models
+ */
+export type DecodedVideo = RasterVideo | VectorVideo
+
+/**
  * A declared video decoded at the film's frame rate, with straight RGBA pixels for drawing.
  *
  * @category models
  */
-export interface DecodedVideo {
+export interface RasterVideo {
+  readonly kind: "raster"
   readonly id: AssetId
   /** The file it was read from, as declared: its path or URL. */
   readonly from: string
@@ -316,6 +342,33 @@ export interface DecodedVideo {
    * loaded the assets; do not mutate the returned `rgba` buffer.
    */
   readonly frameAt: (at: Moment.Span) => Effect.Effect<VideoFrame, AssetError>
+}
+
+/**
+ * A declared Lottie animation, read once with velato and drawn as vectors, sharp at any size, at any
+ * time: between two of its own frames, its keyframes are worked out for that moment.
+ *
+ * @category models
+ */
+export interface VectorVideo {
+  readonly kind: "vector"
+  readonly id: AssetId
+  /** The file it was read from, as declared: its path or URL. */
+  readonly from: string
+  /** Its composition's size. */
+  readonly width: number
+  readonly height: number
+  /** From its in point to its out point. */
+  readonly seconds: number
+  /** Its own frames a second, which its keyframes are placed on. */
+  readonly fps: number
+  /** A Lottie has no sound. */
+  readonly sound: undefined
+  /**
+   * The names of the layers it shows `seconds` into it, front first; a precomposition's are
+   * named after it, `Badge › Star`. Before 0, its first frame's; past its end, its last's.
+   */
+  readonly layersAt: (seconds: number) => ReadonlyArray<string>
 }
 
 /**
@@ -565,7 +618,31 @@ const loadAll = Effect.fn("Assets.load")(function* <R, E>(options: Options<Sourc
       return yield* fail(new AssetNameTakenError({ key: id, first: "video", second: "video" }))
     }
     if (images.has(id)) return yield* fail(new AssetNameTakenError({ key: id, first: "image", second: "video" }))
-    const file = yield* (yield* media).regularFile("video", handle).pipe(Effect.mapError(assetError))
+    const reading = yield* media
+    const file = yield* reading.regularFile("video", handle).pipe(Effect.mapError(assetError))
+    if (yield* reading.lottieAt(id, file).pipe(Effect.mapError(assetError))) {
+      const bytes = yield* (yield* FileSystem.FileSystem)
+        .readFile(file)
+        .pipe(
+          Effect.mapError((cause) =>
+            assetError(new AssetUnreadableError({ kind: "video", asset: id, path: file, cause })),
+          ),
+        )
+      const {
+        handle: prepared,
+        source,
+        ...lottie
+      } = yield* (yield* lottieReader)
+        .read(id, file, bytes)
+        .pipe(
+          Effect.mapError(assetError),
+          Effect.withSpan(Measure.preparing.video, { attributes: { [Measure.name]: id } }),
+        )
+      const vector: VectorVideo = { kind: "vector", id, ...location(handle.file), ...lottie, sound: undefined }
+      lottieSources.set(vector, source)
+      videos.set(id, Object.assign(vector, { [Prepared]: prepared }))
+      return
+    }
     const fps = Rate.snap(format.fps)
     if (fps === undefined) return yield* fail(new NotAFrameRateError({ fps: String(format.fps) }))
     const { frame, sound, ...info } = yield* (yield* videoReader)
@@ -575,6 +652,7 @@ const loadAll = Effect.fn("Assets.load")(function* <R, E>(options: Options<Sourc
         Effect.withSpan(Measure.preparing.video, { attributes: { [Measure.name]: id } }),
       )
     videos.set(id, {
+      kind: "raster",
       ...info,
       sound: sound?.pipe(Effect.mapError(assetError)),
       frameAt: (at) =>

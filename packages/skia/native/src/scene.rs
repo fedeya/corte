@@ -919,6 +919,8 @@ pub struct PlacedImage {
     sampling: Option<Sampling>,
     fit: Option<Fit>,
     opacity: Option<f32>,
+    /// Seconds into an animation, for a picture that moves.
+    time: Option<f64>,
 }
 #[derive(Deserialize)]
 pub struct LayerGrid {
@@ -1021,7 +1023,7 @@ impl LayerGrid {
 }
 
 impl PlacedImage {
-    fn draw(&self, canvas: &Canvas, picture: &Picture, antialias: bool) {
+    fn draw(&self, canvas: &Canvas, picture: &Picture, antialias: bool) -> Result<()> {
         match picture {
             Picture::Raster(image) => self.draw_image(canvas, &image.0, antialias),
             Picture::Vector(picture, size) => {
@@ -1032,7 +1034,19 @@ impl PlacedImage {
                     canvas.draw_picture(picture, None, None);
                 })
             }
+            Picture::Animation(animation) => {
+                let size = animation.size();
+                let mut drawn = Ok(());
+                self.draw_placed(canvas, antialias, size, |canvas, _| {
+                    if let Some(alpha) = self.opacity.filter(|a| *a < 1.) {
+                        canvas.save_layer_alpha_f(Rect::from_wh(size.0, size.1), alpha);
+                    }
+                    drawn = animation.draw(canvas, self.time.unwrap_or(0.));
+                });
+                return drawn;
+            }
         }
+        Ok(())
     }
 
     fn draw_image(&self, canvas: &Canvas, image: &sk::Image, antialias: bool) {
@@ -1935,7 +1949,7 @@ impl Node {
                     .get(href)
                     .or_else(|| frame.assets.images.get(href).map(AsRef::as_ref))
                     .with_context(|| format!("missing picture {href}"))?;
-                image.draw(canvas, picture, frame.antialias);
+                image.draw(canvas, picture, frame.antialias)?;
             }
             Self::Layer {
                 image,

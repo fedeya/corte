@@ -2,7 +2,7 @@ import * as Context from "effect/Context"
 import * as Duration from "effect/Duration"
 import * as Effect from "effect/Effect"
 import type * as Schema from "effect/Schema"
-import type { DecodedVideo, VideoFrame } from "../assets/assets.ts"
+import type { RasterVideo, VideoFrame } from "../assets/assets.ts"
 import type * as Pixels from "../pixels.ts"
 import type * as Sksl from "../pixels/sksl.ts"
 import type { Canvas, Rasterizer } from "./rasterizer.ts"
@@ -44,7 +44,7 @@ export const fill = Effect.fnUntraced(function* (
   yield* trace.source(name, params, canvas)
 })
 
-export const frameAt = Effect.fnUntraced(function* (asset: string, clip: DecodedVideo, time: number) {
+export const frameAt = Effect.fnUntraced(function* (asset: string, clip: RasterVideo, time: number) {
   const frame = yield* clip.frameAt(Duration.seconds(time))
   const trace = yield* current
   if (trace !== undefined) yield* trace.video(asset, time, frame)

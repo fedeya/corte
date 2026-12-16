@@ -346,6 +346,82 @@ describe("Footage", () => {
     }).pipe(Effect.scoped, Effect.provide(services)),
   )
 
+  it.live("goes round a part of a recording with Footage.loop, its sound with its picture, until its shot ends", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem
+      const directory = yield* fs.makeTempDirectoryScoped()
+      const { file } = yield* recording(directory, "round", { rate: "30" })
+      const Round = Assets.video("Round", file)
+      const prepared = yield* prepare(() =>
+        Film.shot(
+          Screen,
+          Effect.gen(function* () {
+            const clip = yield* Footage.loop(Round, { from: "0.5 seconds", to: "1.5 seconds" })
+            yield* Effect.sleep("3 seconds")
+            return { clip, title: "round" }
+          }),
+        ),
+      )
+      expect(
+        prepared.layout.timing.sounds.map(({ loop, end }) => [loop, end === undefined ? undefined : seconds(end)]),
+      ).toEqual([[true, 3]])
+      // The flash and the click at 1 s of the recording, half a second into each time round.
+      const { seen, heard } = yield* seenAndHeard(prepared, directory)
+      expect([seen, heard]).toEqual([
+        [15, 45, 75],
+        [15, 45, 75],
+      ])
+    }).pipe(Effect.scoped, Effect.provide(services)),
+  )
+
+  it.live("goes round with its picture when its sound is shorter than it", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem
+      const path = yield* Path.Path
+      const directory = yield* fs.makeTempDirectoryScoped()
+      // Two seconds of picture, a flash at 0.5 s, and one second of sound, a click with the flash.
+      const file = path.join(directory, "short.mp4")
+      yield* ffmpeg([
+        "-f",
+        "lavfi",
+        "-i",
+        String.raw`color=black:s=64x36:r=30:d=2,drawbox=x=0:y=0:w=64:h=36:color=white:t=fill:enable='between(t\,0.4999\,0.599)'`,
+        "-f",
+        "lavfi",
+        "-i",
+        "aevalsrc='0.8*sin(2*PI*1500*t)*between(t,0.5,0.51)':s=48000:c=stereo:d=1",
+        "-c:v",
+        "libx264",
+        "-preset",
+        "ultrafast",
+        "-pix_fmt",
+        "yuv420p",
+        "-c:a",
+        "aac",
+        "-b:a",
+        "192k",
+        file,
+      ])
+      const Short = Assets.video("Short", file)
+      const prepared = yield* prepare(() =>
+        Film.shot(
+          Screen,
+          Effect.gen(function* () {
+            const clip = yield* Footage.loop(Short)
+            yield* Effect.sleep("4 seconds")
+            return { clip, title: "short" }
+          }),
+        ),
+      )
+      // Each time round, two seconds: the click with the flash, never a second sooner.
+      const { seen, heard } = yield* seenAndHeard(prepared, directory)
+      expect([seen, heard]).toEqual([
+        [15, 75],
+        [15, 75],
+      ])
+    }).pipe(Effect.scoped, Effect.provide(services)),
+  )
+
   it.effect("a group stop wakes the clip and cuts the track while its picture keeps playing", () =>
     Effect.gen(function* () {
       const directory = yield* (yield* FileSystem.FileSystem).makeTempDirectoryScoped()

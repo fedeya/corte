@@ -246,6 +246,11 @@ export const Placed = Schema.Struct({
   ...Mixed,
   loop: Schema.Boolean,
   /**
+   * A loop's out point in the sound: past it, it goes back to `from`, as `Footage.loop` repeats a
+   * part of a video. A loop without one goes round the whole sound.
+   */
+  to: Schema.optionalKey(Schema.Duration),
+  /**
    * How many of its seconds it plays a film second, when it isn't 1: a clip of footage played
    * faster or slower, its pitch following, as a tape's does.
    */

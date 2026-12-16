@@ -147,3 +147,5 @@ export const readImage = Effect.fnUntraced(function* <E, R>(
 // A still image or a font needs neither the stream reader nor a video cursor.
 export const media = Effect.promise(() => import("./media.ts"))
 export const video = Effect.promise(() => import("./video.ts"))
+// A Lottie needs neither, and its reader brings the ZIP reader a dotLottie is opened with.
+export const lottie = Effect.promise(() => import("./lottie.ts"))

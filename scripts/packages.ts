@@ -71,6 +71,9 @@ export const renderers: ReadonlyArray<Renderer> = [
 - [iCurve](https://github.com/iShape-Rust/iCurve) for region operations: MIT.
 - [kurbo](https://github.com/linebender/kurbo) and [svgtypes](https://github.com/linebender/svgtypes)
   for Bézier curves and SVG path data: MIT or Apache-2.0.
+- [velato](https://github.com/linebender/velato), which reads Lottie animations, with
+  [peniko](https://github.com/linebender/peniko) and [color](https://github.com/linebender/color):
+  MIT or Apache-2.0.
 - [image](https://github.com/image-rs/image): MIT or Apache-2.0.`,
   },
   {

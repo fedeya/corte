@@ -94,7 +94,7 @@ const load = (file: string, spawner: ChildProcessSpawner.ChildProcessSpawner["Se
     Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
     Effect.map((loaded) => {
       const [clip] = [...loaded.videos.values()]
-      if (clip === undefined) throw new Error("the clip wasn't loaded")
+      if (clip?.kind !== "raster") throw new Error("the clip wasn't loaded as a video of pixels")
       return clip
     }),
   )

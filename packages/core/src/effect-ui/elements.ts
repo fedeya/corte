@@ -1100,7 +1100,10 @@ class VideoClip<Msg, R = never> extends View.ElementBuilder<Msg, R> {
     return bound(merge(this, { asset: file.name, playback: undefined }), file)
   }
 
-  /** Seconds into the video: `frame / fps` plays it from the start. Past its end, the last frame holds. */
+  /**
+   * Seconds into the video: `frame / fps` plays it from the start. Past its end, the last frame holds.
+   * A Lottie shows that very time, between two of its own frames as often as not.
+   */
   time(seconds: number): this {
     return merge(this, { time: seconds })
   }
@@ -1533,7 +1536,8 @@ interface Tags<Msg> {
   /**
    * A frame of a video, silent. `h.video.clip(clip, h.reads.time)` draws a clip `Footage.play`
    * placed, in step with its sound; `h.video.source(Demo).time(seconds)` draws an `Assets.video` at
-   * a time the view works out itself. It needs both, or a clip.
+   * a time the view works out itself. It needs both, or a clip. A Lottie is drawn as vectors, at
+   * that very time, so `sampling` doesn't apply.
    */
   readonly video: Needs<
     VideoClip<Msg>,

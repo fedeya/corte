@@ -14,6 +14,8 @@ serde = { version = "1", features = ["derive"] }
 svgtypes = "0.16"
 image = { version = "0.25", default-features = false, features = ["png", "jpeg", "webp", "gif"] }
 usvg = "=0.50.0"
+velato = { version = "0.13", default-features = false, features = ["lottie-shape-paths"] }
+peniko = "0.6"
 
 # The addon can draw on the CPU or with Skia's Ganesh on Metal (macOS) or Vulkan (Linux and
 # Windows). The features pick a set of Skia's prebuilt binaries that has SVG (skia-binaries

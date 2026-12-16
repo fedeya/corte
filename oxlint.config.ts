@@ -137,6 +137,7 @@ export default defineConfig({
       files: [
         "packages/space/src/engine/gpu.ts",
         "packages/assets/src/svg.ts",
+        "packages/assets/src/lottie.ts",
         "packages/core/src/render/encoding/yuv.ts",
         "packages/skia/src/index.ts",
       ],

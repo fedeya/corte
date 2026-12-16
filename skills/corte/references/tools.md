@@ -196,6 +196,12 @@ generator ignores the take.
   picture and sound together, is `Footage.play(Demo, { from, to, rate })` in the timeline, drawn
   by the shot's view with `h.video.clip(clip, h.reads.time)`: one mapping, so they stay in
   sync through every recut. `h.video.source(Demo).time(seconds)` draws a frame without its sound.
+  `Footage.loop(Demo, { from, to })` goes round that part until its shot ends, sound included.
+- **Lottie** (LottieFiles, After Effects through Bodymovin 5+): a `.json` or `.lottie` is a video
+  too, `Assets.video(name, file)`, drawn as vectors with the same `Footage.play` and `h.video`.
+  What corte doesn't draw yet (text layers, expressions, most effects) fails with
+  `UnsupportedLottieError`, naming each feature and layer; Bodymovin 4 files fail as unreadable.
+  `corte frame` lists the layers each Lottie shows.
 
 ## Sound effects and music
 

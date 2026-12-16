@@ -19,11 +19,12 @@ import * as Assets from "./assets/assets.ts"
 // picture from the same value, `h.video.clip`.
 
 /**
- * A clip of a video in the film, as `Footage.play` placed it: the video, by its name, where it
- * starts and is placed to end in the film, the video's time at its start, `from`, and how many of
- * the video's seconds it plays a film second, `rate`. A Schema, for the props of the view that draws
- * it with `h.video.clip(clip, h.reads.time)`; a shot returns what `play` returned, which is
- * one.
+ * A clip of a video in the film, as `Footage.play` placed it or `Footage.loop` started it: the
+ * video, by its name, where it starts in the film, the video's time at its start, `from`, and how
+ * many of the video's seconds it plays a film second, `rate`; and where it's placed to end, `end`,
+ * or, going round, where in the video it goes back to `from`, `to`. A Schema, for the props of the
+ * view that draws it with `h.video.clip(clip, h.reads.time)`; a shot returns what `play` or `loop`
+ * returned, which is one.
  *
  * @category models
  */
@@ -37,7 +38,7 @@ export type Clip = Clips.Clip
  *
  * @category models
  */
-export interface Playing extends Clip {
+export interface Playing extends Clips.Placed {
   /**
    * Stops its sound now, and `ended` with it. Stopped again, or once it's over, nothing changes;
    * stopped before it starts, it plays nothing. The picture is what the shot's view draws from the
@@ -218,6 +219,158 @@ export function play(
 ): Effect.Effect<Playing, InvalidValueError, Timeline.Timeline | Assets.Assets | Scope.Scope> {
   return isNest(source) ? playNest(source, options) : playVideo(source, options)
 }
+
+/**
+ * A clip of a video going round: where it started, as a `Clip` that has no end, and how to stop its
+ * sound before its shot ends. As `Sound.loop`'s, it goes on until the Scope it was started in closes.
+ *
+ * @category models
+ */
+export interface Looping extends Clips.Looped {
+  /** Stops its sound now; the picture is drawn from the clip, so end the shot there too. */
+  readonly stop: Effect.Effect<void, never, Timeline.Timeline>
+}
+
+/**
+ * Which part of a video goes round and how: from its time `from` to its time `to`, by default the
+ * whole of it, at `rate`, and its sound's place in the mix, as `Sound.loop`'s: `role` or `through`,
+ * `gain`, `pan`, `fadeIn`, `fadeOut`, which starts where it stops, and `filters`.
+ *
+ * @category models
+ */
+export type LoopOptions = {
+  /** Where each time round starts in the video, its beginning by default. */
+  readonly from?: Moment.Span
+  /** Where each time round ends in the video, by default its end. */
+  readonly to?: Moment.Span
+  /** Source seconds per film second, from 0.1 to 10, as `play`'s. */
+  readonly rate?: number | undefined
+} & Routing.PlacementOptions<"start"> &
+  Routing.Route
+
+/**
+ * Starts a clip of a video that goes round, from `from` to `to` and back, its picture and its sound
+ * together, and goes on at once: a spinner, an idle pose, a background plate. As `Sound.loop`, it
+ * plays until the Scope it was started in closes, so a shot that waits for a line loops its clip as
+ * long as the line lasts, however long a new take is. It returns a `Clip`, which the shot's view
+ * draws with `h.video.clip(clip, h.reads.time)`. To play a part once and then go round another, play
+ * the first with `play` and loop the second when it ends.
+ *
+ * ```ts
+ * import { Assets, Film, Footage, Video } from "corte-video"
+ * import { Effect, Schema } from "effect"
+ *
+ * const Mic = Assets.video("Mic", new URL("./mic.lottie", import.meta.url))
+ *
+ * const Listening = Video.view({
+ *   name: "Listening",
+ *   props: Schema.Struct({ clip: Footage.Clip }),
+ *   reads: { time: Video.Time },
+ *   view: (h) => h.video.clip(h.props.clip, h.reads.time).geometry({ align: "center", width: 240, height: 240 }),
+ * })
+ *
+ * export default Film.make({
+ *   video: { width: 1920, height: 1080, fps: 30 },
+ *   timeline: () =>
+ *     Effect.gen(function* () {
+ *       // Its intro, once.
+ *       yield* Film.shot(
+ *         Listening,
+ *         Effect.gen(function* () {
+ *           const clip = yield* Footage.play(Mic, { to: "0.8 seconds" })
+ *           yield* Film.until(clip.end)
+ *           return { clip }
+ *         }),
+ *       )
+ *       // Then its idle part, round and round for the rest of the shot.
+ *       yield* Film.shot(
+ *         Listening,
+ *         Effect.gen(function* () {
+ *           const clip = yield* Footage.loop(Mic, { from: "0.8 seconds", to: "2.4 seconds" })
+ *           yield* Effect.sleep("3 seconds")
+ *           return { clip }
+ *         }),
+ *         { key: "idle" },
+ *       )
+ *     }),
+ * }).pipe(Film.entry)
+ * ```
+ *
+ * A range or a rate a film can't keep fails it with `Film.InvalidValueError`, as `play`'s does.
+ *
+ * @category playing
+ */
+export const loop = <const O extends ExactOptions<LoopOptions, O>>(
+  video: Assets.VideoFile,
+  options?: O,
+): Effect.Effect<Looping, InvalidValueError, Timeline.Timeline | Assets.Assets | Scope.Scope> =>
+  loopVideo(video, options ?? {})
+
+const loopVideo = Effect.fnUntraced(function* (video: Assets.VideoFile, options: LoopOptions) {
+  const recorder = yield* Timeline.Timeline
+  const decoded = yield* declared(video)
+  const name = `"${video.name}"`
+  if ("length" in options) {
+    return yield* Timeline.refuse(
+      "footage",
+      `${name} loops with a length: a loop goes on until its shot ends; give its part with from and to`,
+    )
+  }
+  const range = yield* rangeOf("footage", name, decoded.seconds, options)
+  const { from, to, rate } = range
+  // Its points may name its start; it has no end until its Scope closes.
+  const placement = yield* Routing.placementOf(
+    `${name} loops its sound`,
+    name,
+    options,
+    new Map([["start", Duration.zero]]),
+  )
+  const route = yield* Routing.routeOf(`${name} loops its sound`, options, "effects")
+  const start = yield* Timeline.now
+  const record: Timeline.OpenSound | undefined =
+    decoded.sound === undefined
+      ? undefined
+      : {
+          sound: video.name,
+          ...route,
+          start,
+          end: undefined,
+          from: Duration.seconds(from),
+          to: Duration.seconds(to),
+          ...placement,
+          loop: true,
+          ...(rate === 1 ? {} : { rate }),
+          footage: true,
+        }
+  const playback = record === undefined ? undefined : PlaybackId.Sound.make({ index: recorder.sounds.length })
+  if (record !== undefined) {
+    Timeline.registerFootage(recorder, decoded)
+    recorder.sounds.push(record)
+    Playback.inGroup(recorder, record)
+  }
+  const stop = Effect.map(Timeline.now, (stopped) => {
+    if (record === undefined || record.end !== undefined) return
+    record.end = stopped
+    const rung = Playback.ringsTo(record, stopped, undefined)
+    if (rung !== undefined) record.ringsTo = rung
+  })
+  yield* Effect.addFinalizer(() => stop.pipe(Effect.provideService(Timeline.Timeline, recorder)))
+  const looping: Looping = {
+    ...(playback === undefined ? {} : { playback }),
+    video: video.name,
+    start,
+    from: Duration.seconds(from),
+    to: Duration.seconds(to),
+    rate,
+    loop: true,
+    stop,
+  }
+  Playback.registerListenable(
+    looping,
+    record === undefined ? { _tag: "Silent", recorder, name: video.name } : { _tag: "Sound", recorder, record },
+  )
+  return looping
+})
 
 const playNest = Effect.fnUntraced(function* (nest: Nest<unknown>, options: PlayOptions | NestPlayOptions) {
   const recorder = yield* Timeline.Timeline

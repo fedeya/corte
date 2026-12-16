@@ -170,6 +170,26 @@ export const samples = Effect.fn("Media.samples")(function* (
   return right === undefined ? ([first] as const) : ([first, right.subarray(0, length)] as const)
 })
 
+/**
+ * Whether a file's first bytes are a Lottie's: a JSON object, after any byte order mark and white
+ * space, or a ZIP archive, as a dotLottie is. FFmpeg reads neither as a video.
+ */
+export const isLottie = (head: Uint8Array): boolean => {
+  if (head[0] === 0x50 && head[1] === 0x4b && head[2] === 0x03 && head[3] === 0x04) return true
+  let at = head[0] === 0xef && head[1] === 0xbb && head[2] === 0xbf ? 3 : 0
+  while (at < head.length && (head[at] === 0x20 || head[at] === 0x09 || head[at] === 0x0a || head[at] === 0x0d)) at++
+  return head[at] === 0x7b
+}
+
+/** Whether the file at `path`, a video's, is a Lottie, by its first bytes. */
+export const lottieAt = Effect.fnUntraced(function* (asset: string, path: string) {
+  const fs = yield* FileSystem.FileSystem
+  const head = yield* Effect.scoped(Effect.flatMap(fs.open(path), (file) => file.readAlloc(64))).pipe(
+    Effect.mapError((cause) => new AssetUnreadableError({ kind: "video", asset, path, cause })),
+  )
+  return head._tag === "Some" && isLottie(head.value)
+})
+
 /** Resolve a media reference and reject directories before running either tool. */
 export const regularFile = Effect.fnUntraced(function* (
   kind: "sound" | "video",

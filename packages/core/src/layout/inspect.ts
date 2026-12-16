@@ -86,6 +86,8 @@ export type InspectedNode = SpatialContents & {
     readonly fit: Scene.Fit
     readonly transform: Geometry.Affine
     readonly time?: number
+    /** For a Lottie, the names of the layers it shows at that time, front first. */
+    readonly layers?: ReadonlyArray<string>
   }
   /**
    * The owning pixels node, input name and logical layout dimensions. Boxes inside a texture
@@ -216,10 +218,19 @@ const lettering = (
 export const nodes = (
   laid: Layout.Laid,
   fonts: Metrics.Fonts,
-  models?: Models,
+  reads: {
+    /** The models a 3D world opened, to say what it drew of them. */
+    readonly models?: Models | undefined
+    /** The layers a Lottie video shows at a time, or nothing for a video that isn't one. */
+    readonly lottieLayers?: ((asset: string, seconds: number) => ReadonlyArray<string> | undefined) | undefined
+  } = {},
   onLetters?: (path: string, letters: Lettering) => void,
 ): ReadonlyArray<InspectedNode> => {
   const found: Array<InspectedNode> = []
+  const layersOf = (asset: string, time: number) => {
+    const layers = reads.lottieLayers?.(asset, time)
+    return layers === undefined ? {} : { layers }
+  }
   const shows = new Map<string, Geometry.Bounds>()
   const holds = new Map<string, Geometry.Bounds>()
   // `seen`: where the groups above clip what they hold to, in the frame's pixels.
@@ -423,7 +434,7 @@ export const nodes = (
         ...(source?._tag === "Pixels"
           ? DrawnBy.worlds.get(source)?.(
               source.inputs,
-              models,
+              reads.models,
               raster === undefined ? undefined : raster.columns / raster.rows,
             )
           : {}),
@@ -437,6 +448,7 @@ export const nodes = (
                 fit: node.fit ?? "contain",
                 transform: outside,
                 ...(node._tag === "Video" ? { time: node.time } : {}),
+                ...(node._tag === "Video" ? layersOf(node.asset, node.time) : {}),
               },
             }
           : {}),

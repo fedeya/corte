@@ -21,6 +21,9 @@ The addon links code under these licenses, each available from its crate on crat
 - [iCurve](https://github.com/iShape-Rust/iCurve) for region operations: MIT.
 - [kurbo](https://github.com/linebender/kurbo) and [svgtypes](https://github.com/linebender/svgtypes)
   for Bézier curves and SVG path data: MIT or Apache-2.0.
+- [velato](https://github.com/linebender/velato), which reads Lottie animations, with
+  [peniko](https://github.com/linebender/peniko) and [color](https://github.com/linebender/color):
+  MIT or Apache-2.0.
 - [image](https://github.com/image-rs/image): MIT or Apache-2.0.
 - [wgpu](https://wgpu.rs) and [naga](https://github.com/gfx-rs/wgpu): MIT or Apache-2.0.
 - [ttf-parser](https://github.com/harfbuzz/ttf-parser) and [lyon](https://github.com/nical/lyon), for 3D text: MIT or Apache-2.0.

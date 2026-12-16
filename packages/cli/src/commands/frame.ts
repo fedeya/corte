@@ -76,6 +76,12 @@ export const frame = Command.make(
         (animations ?? []).map(({ at, ...clip }) => ({ node: `${node}.${at}`, ...clip })),
       )
       const passes = layout.flatMap(({ node, passes }) => (passes ?? []).map((pass) => ({ node, ...pass })))
+      // Each Lottie the frame shows, the time it's at and the layers it shows then, front first.
+      const lotties = layout.flatMap(({ node, asset, picture }) =>
+        asset === undefined || picture?.layers === undefined
+          ? []
+          : [{ node, asset, time: picture.time ?? 0, layers: picture.layers }],
+      )
       const optics = layout.flatMap(({ node, optics }) =>
         (optics ?? []).map(({ at, ...material }) => ({ node: node + "." + at, ...material })),
       )
@@ -317,6 +323,7 @@ export const frame = Command.make(
           ...(batches.length === 0 ? {} : { batches }),
           ...(shapes.length === 0 ? {} : { shapes }),
           ...(drawings.length === 0 ? {} : { drawings }),
+          ...(lotties.length === 0 ? {} : { lotties }),
           ...(animations.length === 0 ? {} : { animations }),
           ...(importedCameras.length ? { importedCameras } : {}),
           ...(importedLights.length ? { importedLights } : {}),
@@ -417,6 +424,13 @@ export const frame = Command.make(
                   ]
                 : []),
               ...(item.copies === 1 ? [] : [`${item.copies} copies`]),
+            ].join(" · "),
+          ),
+          ...lotties.map(({ node, asset, time, layers }) =>
+            [
+              node,
+              `Lottie ${asset} at ${Number(time.toPrecision(6))}s`,
+              layers.length === 0 ? "shows no layer" : `shows ${layers.join(", ")}`,
             ].join(" · "),
           ),
           ...drawings.map(({ node, name, width, height, as, sampling, on }) =>
