@@ -921,6 +921,11 @@ impl SkiaRasterizer {
     }
 
     #[napi]
+    pub fn add_animation(&self, href: String, lottie: &PreparedLottie) -> Result<()> {
+        self.set(href, Arc::clone(&lottie.picture))
+    }
+
+    #[napi]
     #[allow(clippy::too_many_arguments)]
     pub fn draw_scene(
         &self,
@@ -1094,6 +1099,79 @@ pub fn prepare_svg(
         has_drawn: prepared.has_drawn,
         image_error_kind,
         image_error_detail,
+    })
+}
+
+/// A Lottie animation read once with velato: its size, its frame rate and the frames it plays.
+#[napi]
+pub struct PreparedLottie {
+    picture: Arc<Picture>,
+    width: f64,
+    height: f64,
+    frame_rate: f64,
+    first_frame: f64,
+    end_frame: f64,
+}
+
+#[napi]
+impl PreparedLottie {
+    #[napi(getter)]
+    pub fn width(&self) -> f64 {
+        self.width
+    }
+
+    #[napi(getter)]
+    pub fn height(&self) -> f64 {
+        self.height
+    }
+
+    #[napi(getter)]
+    pub fn frame_rate(&self) -> f64 {
+        self.frame_rate
+    }
+
+    #[napi(getter)]
+    pub fn first_frame(&self) -> f64 {
+        self.first_frame
+    }
+
+    #[napi(getter)]
+    pub fn end_frame(&self) -> f64 {
+        self.end_frame
+    }
+
+    /// The names of the layers it shows `seconds` after its in point, front first.
+    #[napi]
+    pub fn layers_at(&self, seconds: f64) -> Result<Vec<String>> {
+        match self.picture.as_ref() {
+            Picture::Animation(animation) => animation.layers_at(seconds).map_err(failure),
+            _ => Err(Error::from_reason("not a Lottie animation")),
+        }
+    }
+}
+
+/// Reads a Lottie JSON with the pictures its image layers show, by their asset ids.
+#[napi]
+pub fn prepare_lottie(
+    json: Uint8Array,
+    image_ids: Vec<String>,
+    image_bytes: Vec<Uint8Array>,
+) -> Result<PreparedLottie> {
+    if image_ids.len() != image_bytes.len() {
+        return Err(Error::from_reason("each Lottie picture needs its id"));
+    }
+    let images = image_ids
+        .into_iter()
+        .zip(image_bytes.iter().map(|bytes| bytes.to_vec()))
+        .collect();
+    let prepared = video_skia::lottie::prepare(&json, images).map_err(failure)?;
+    Ok(PreparedLottie {
+        picture: Arc::new(Picture::Animation(prepared.animation)),
+        width: prepared.width,
+        height: prepared.height,
+        frame_rate: prepared.frame_rate,
+        first_frame: prepared.first_frame,
+        end_frame: prepared.end_frame,
     })
 }
 

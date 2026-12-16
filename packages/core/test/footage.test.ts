@@ -346,6 +346,34 @@ describe("Footage", () => {
     }).pipe(Effect.scoped, Effect.provide(services)),
   )
 
+  it.live("goes round a part of a recording with Footage.loop, its sound with its picture, until its shot ends", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem
+      const directory = yield* fs.makeTempDirectoryScoped()
+      const { file } = yield* recording(directory, "round", { rate: "30" })
+      const Round = Assets.video("Round", file)
+      const prepared = yield* prepare(() =>
+        Film.shot(
+          Screen,
+          Effect.gen(function* () {
+            const clip = yield* Footage.loop(Round, { from: "0.5 seconds", to: "1.5 seconds" })
+            yield* Effect.sleep("3 seconds")
+            return { clip, title: "round" }
+          }),
+        ),
+      )
+      expect(
+        prepared.layout.timing.sounds.map(({ loop, end }) => [loop, end === undefined ? undefined : seconds(end)]),
+      ).toEqual([[true, 3]])
+      // The flash and the click at 1 s of the recording, half a second into each time round.
+      const { seen, heard } = yield* seenAndHeard(prepared, directory)
+      expect([seen, heard]).toEqual([
+        [15, 45, 75],
+        [15, 45, 75],
+      ])
+    }).pipe(Effect.scoped, Effect.provide(services)),
+  )
+
   it.effect("a group stop wakes the clip and cuts the track while its picture keeps playing", () =>
     Effect.gen(function* () {
       const directory = yield* (yield* FileSystem.FileSystem).makeTempDirectoryScoped()

@@ -42,7 +42,8 @@ const counting = Effect.gen(function* () {
               )
               yield* Trace.fill(node.source, loaded.sources.get(node.source)!, canvas, node.params ?? {}, inputs)
             }
-            if (node._tag === "Video") yield* Trace.frameAt(node.asset, loaded.videos.get(node.asset)!, node.time)
+            const video = node._tag === "Video" ? loaded.videos.get(node.asset) : undefined
+            if (node._tag === "Video" && video?.kind === "raster") yield* Trace.frameAt(node.asset, video, node.time)
           }
           drawn.count++
           return new Uint8Array(frame.width * frame.height * 4).fill(drawn.count % 256)
@@ -61,6 +62,7 @@ const drawers = (shade: number, shown: number) => ({
     [
       Scene.AssetId.make("clip"),
       {
+        kind: "raster",
         id: Scene.AssetId.make("clip"),
         from: "clip.mp4",
         width: 8,

@@ -31,7 +31,10 @@ const pixelsOf = Effect.fnUntraced(function* (args: ReadonlyArray<string>, pixel
 const wholeFile = (file: string, index: number) =>
   pixelsOf(["-i", file, "-vf", String.raw`fps=${fps},select=eq(n\,${index})`, "-frames:v", "1"], "rgba")
 
-const clipOf = (loaded: Assets.Loaded, file: string) => [...loaded.videos.values()].find(({ from }) => from === file)
+const clipOf = (loaded: Assets.Loaded, file: string) =>
+  [...loaded.videos.values()].find(
+    (video): video is Assets.RasterVideo => video.kind === "raster" && video.from === file,
+  )
 
 const meanDifference = (a: Uint8Array, b: Uint8Array) => {
   let total = 0

@@ -3,6 +3,7 @@
 mod filter;
 mod gpu;
 mod lettering;
+pub mod lottie;
 pub mod paragraph;
 mod render;
 pub mod runtime_shader;
@@ -74,6 +75,8 @@ pub struct Assets {
 pub enum Picture {
     Raster(Shared),
     Vector(skia_safe::Picture, skia_safe::Size),
+    /// A Lottie animation, drawn at the time its node asks for.
+    Animation(lottie::Animation),
 }
 
 impl Picture {

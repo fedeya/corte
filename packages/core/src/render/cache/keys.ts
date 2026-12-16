@@ -8,6 +8,7 @@ import * as Traversal from "../../scene/traversal.ts"
 import * as Scene from "../../scene.ts"
 import * as Native from "@corte/runtime/Native"
 import type { Loaded } from "../../assets/assets.ts"
+import { lottieSources } from "../../assets/lottie-sources.ts"
 import { format, segmentFormat, type Reuse } from "./model.ts"
 
 interface Needs {
@@ -31,7 +32,11 @@ const needsOf = (frame: Scene.Frame, assets: Loaded): Needs => {
       if (stage !== undefined && key === undefined) found.verifiable = false
       found.space.push(key ?? null)
     }
-    if (node._tag === "Image") found.images.add(node.asset)
+    // A Lottie is drawn from its file at the node's time, which the frame's data holds: its
+    // file goes in the key, as an image's does.
+    if (node._tag === "Image" || (node._tag === "Video" && assets.videos.get(node.asset)?.kind === "vector")) {
+      found.images.add(node.asset)
+    }
     if (node._tag === "Text" || node._tag === "TextPath") {
       found.text = true
       Traversal.forEachFont(node, font)
@@ -148,6 +153,13 @@ export const make = Effect.fnUntraced(function* (drawnOn: string) {
           for (const id of needs.images) {
             if (digests.images.has(id)) continue
             const image = assets.images.get(Scene.AssetId.make(id))
+            const video = assets.videos.get(Scene.AssetId.make(id))
+            const source = video?.kind === "vector" ? lottieSources.get(video) : undefined
+            if (source !== undefined) {
+              const parts = [encoder.encode("application/lottie+json"), ...source]
+              digests.images.set(id, yield* hash(joined(parts)))
+              continue
+            }
             // A picture of light is read by a 3D sky from its file, not drawn from here.
             if (image === undefined || !("bytes" in image)) continue
             const parts = [encoder.encode(image.type), image.bytes]

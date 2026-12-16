@@ -42,7 +42,7 @@ it.effect("draws a video clip's frame at any time, holding its last one past the
     const file = yield* clip(directory)
     const { look, loaded } = yield* skia({ fonts: [Assets.font("Inter", inter)], videos: [Assets.video("clip", file)] })
     const shown = loaded.videos.get(Scene.AssetId.make("clip"))
-    expect(shown?.frames).toBe(60)
+    expect(shown?.kind === "raster" ? shown.frames : undefined).toBe(60)
     const at = (time: number) =>
       look(
         Scene.Frame({

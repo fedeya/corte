@@ -157,6 +157,10 @@ import each symbol from the package that implements it.
   caches frames and opens the soundtrack on first use. Core supplies the exact frame
   rate and turns a film time into a frame index. Space interprets the decoded pixels
   as a texture or panorama. The CLI reads stream metadata directly from Assets.
+  A video whose file is a Lottie JSON or a dotLottie archive goes to the
+  [Lottie reader](packages/assets/src/lottie.ts) instead. It opens the archive, checks the file for
+  what velato would leave out, and prepares it in the native addon, where Skia draws it at each
+  frame's time ([lottie.rs](packages/skia/native/src/lottie.rs)).
   The [mesh loader](packages/assets/src/mesh-files.ts) selects the [OBJ](packages/assets/src/obj.ts)
   or [glTF and GLB](packages/assets/src/gltf.ts) reader by extension. It resolves companion files and
   fits the result to the requested size. The glTF reader loads Draco and Meshopt only when declared.

@@ -115,7 +115,7 @@ export const make = Effect.fnUntraced(function* (hash: Hash, workers: number) {
         Effect.gen(function* () {
           if (call._tag === "DecodedVideo") {
             const video = assets.videos.get(Scene.AssetId.make(call.asset))
-            if (video === undefined) return false
+            if (video?.kind !== "raster") return false
             const p = yield* video.frameAt(Duration.seconds(call.time))
             return p.width === call.width && p.height === call.height && (yield* hash(p.rgba)) === call.digest
           }

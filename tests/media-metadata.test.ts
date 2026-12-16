@@ -72,7 +72,7 @@ it.effect(
         expect(info).toMatchObject({ ...shown, sound: true })
         expect(Duration.toSeconds(info.length)).toBe(media.seconds)
         const video = loaded.videos.get(Scene.AssetId.make("Test"))
-        if (video === undefined) return yield* Effect.die("The clip was not loaded")
+        if (video?.kind !== "raster") return yield* Effect.die("The clip was not loaded as a video of pixels")
         expect(yield* video.frameAt("0 seconds")).toMatchObject(shown)
       }
     }).pipe(Effect.scoped, Effect.provide(services)),

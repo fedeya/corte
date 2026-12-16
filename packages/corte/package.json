@@ -88,6 +88,7 @@
     "culori": "4.0.2",
     "draco3dgltf": "1.5.9",
     "earcut": "3.2.4",
+    "fflate": "0.8.4",
     "fft.js": "4.0.4",
     "gl-matrix": "3.4.4",
     "image-size": "2.3.0",

@@ -18,7 +18,7 @@ A frame is a tree of a few primitives. You build it with the elements on `h`, an
 | `h.path` | A path from SVG path data or drawing commands |
 | `h.label` | Text, with `h.span` for parts in their own style |
 | `h.image` | A PNG, JPEG, WebP, GIF or SVG |
-| `h.video` | A frame of a video file |
+| `h.video` | A frame of a video file or a Lottie animation |
 | `h.pixels` | Pixels drawn by code, a shader or a 3D world (see [Pixels and 3D](/docs/pixels-and-3d)) |
 
 Every node has a **geometry**, where it goes in its group and how big it is, and a **style**, how it looks. Give a path in its own box, an image, or a video its content with `.source(...)`. A rectangle or ellipse without an `aspect` fills the available space along each axis you leave unspecified. A group's `fill` paints the box its layout gives it. An empty group inside another group can have no area to paint. A helper can return a shape for its caller to place and style.
@@ -801,10 +801,41 @@ export const timeline = Effect.gen(function* () {
 
 - `from` and `to` trim the recording. `length` says how long it plays in the film, instead of `to`.
 - `rate` speeds it up or slows it down, from 0.1 to 10. The sound's pitch follows, as on tape; pass `gain: 0` to mute it.
+- `Footage.loop(Demo, { from, to, rate })` goes round instead: from `from` to `to` and back, its sound with it, until its shot ends. A shot that waits for a line loops it as long as the line lasts, however long a new take is. It returns a `Footage.Clip` without an end, drawn the same way. To play an intro once and then go round an idle part, `play` the first and `loop` the second when it ends.
 - `clip.at("15.2 seconds")` is the film moment where the recording's 15.2 s plays. `yield* Film.until(clip.at("15.2 seconds"))` times a callout to something that happens in the recording, and stays right if you change the trim.
 - `gain`, `role` and `filters` work as they do in `Sound.play`.
 - `clip.stop` cuts the sound; the picture is drawn from where the clip was placed, so end the shot there with `yield* clip.ended`.
 - `corte check` warns of a clip with sound scheduled that no frame references (`footage_unseen`), and of a picture that plays on after its sound was stopped (`footage_silent`). Each `Footage.play` has its own placement, even when two clips play the same frames together. This checks the scene and the sound schedule before master effects.
+
+### Lottie animations
+
+A Lottie animation is a video too, drawn as vectors: `Assets.video` takes a Lottie JSON file or a dotLottie archive (`.lottie`) as it takes an MP4, telling them apart by what's in the file. Place it with `Footage.play` and draw it with `h.video.clip`, or draw it at a time of the view's own with `h.video.source(Confetti).time(seconds)`. It's sharp at any size, `fit` places it in its box, and between two of the animation's own frames corte works out its keyframes for the film's frame, so a 30 fps Lottie moves smoothly in a 60 fps film. It has no sound.
+
+```ts
+import { Effect, Schema } from "effect"
+import { Assets, Film, Footage, Video } from "corte-video"
+
+const Spinner = Assets.video("Spinner", new URL("./spinner.lottie", import.meta.url))
+
+const Loading = Video.view({
+  name: "Loading",
+  props: Schema.Struct({ clip: Footage.Clip }),
+  reads: { time: Video.Time },
+  view: (h) => h.video.clip(h.props.clip, h.reads.time).geometry({ align: "center", width: 240, height: 240 }),
+})
+
+export const timeline = Film.shot(
+  Loading,
+  Effect.gen(function* () {
+    // Round and round for the three seconds of the shot, at one and a half times its speed.
+    const clip = yield* Footage.loop(Spinner, { rate: 1.5 })
+    yield* Effect.sleep("3 seconds")
+    return { clip }
+  }),
+)
+```
+
+`corte frame` names the layers each Lottie shows on that frame. [velato](https://github.com/linebender/velato) reads the file, so it should come from Bodymovin 5 or later, or from a LottieFiles export. Its image layers draw the pictures the file holds, and for a JSON the pictures beside it; one on the web is refused. What corte doesn't draw yet fails to load with `Assets.UnsupportedLottieError`, which lists each feature with the layers that use it: text layers, expressions, 3D layers, layer effects other than blur, drop shadow, fill and tint, luma mattes, and the rest of `Assets.LottieFeature`. A file velato can't read, a picture on the web, or a dotLottie archive with several animations fails with `Assets.UnreadableLottieError`, which says what to do: for an archive, export the one the film plays.
 
 ## The scene IR
 

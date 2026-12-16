@@ -64,6 +64,7 @@ const decodeGpu = Schema.decodeUnknownEffect(
 const decodeMethods = Schema.decodeUnknownEffect(
   Schema.Struct({
     addVector: NativeFunction,
+    addAnimation: NativeFunction,
     useFonts: NativeFunction,
     drawScene: NativeFunction,
     addImage: NativeFunction,
@@ -453,6 +454,20 @@ const prepare = (binding: Binding, assets: Assets.Loaded, onGpu: boolean) =>
       }
       registeredImages.add(id)
     })
+    const registerAnimation = Effect.fnUntraced(function* (id: string, video: Assets.VectorVideo) {
+      if (registeredImages.has(`lottie:${id}`)) return
+      if (!Predicate.hasProperty(video, Prepared) || video[Prepared] === undefined) {
+        return yield* failed("registerImage")(new Error(`Lottie "${id}" was not prepared by Assets.load`))
+      }
+      const prepared = video[Prepared]
+      yield* Effect.try({
+        try: () => {
+          Reflect.apply(methods.addAnimation, native, [`corte:lottie:${id}`, prepared])
+        },
+        catch: failed("registerImage"),
+      })
+      registeredImages.add(`lottie:${id}`)
+    })
     // A frame as the native side draws it: its commands, the pixels they show, and its 3D.
     const described = (
       scene: Drawn.Frame,
@@ -641,6 +656,12 @@ const prepare = (binding: Binding, assets: Assets.Loaded, onGpu: boolean) =>
                 } else {
                   const clip = assets.videos.get(node.asset)
                   if (clip === undefined) return yield* new MissingAsset({ kind: "video", key: node.asset })
+                  // A Lottie is read once and drawn at the node's time, as vectors.
+                  if (clip.kind === "vector") {
+                    href = `corte:lottie:${node.asset}`
+                    yield* registerAnimation(node.asset, clip)
+                    return { ...node, _tag: "Image" as const, href }
+                  }
                   const key = `${node.asset}@${node.time}`
                   const known = frames.get(key)
                   if (known !== undefined) href = known
