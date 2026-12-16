@@ -808,8 +808,10 @@ const readingOf = (
   // The clip starts on the frame that sample falls in, and waits the rest in silence.
   const { startFrame, lead } = startOf(first, rate, fps)
   // A loop goes back to where it started in its source at its out point, or round the whole of it.
+  // Its out point is the one asked for, a picture's, even past the end of its sound: what's missing
+  // is silence, so a video whose sound is shorter than its picture goes round with its picture.
   const loopFrom = placed.to === undefined ? 0 : Math.round(into)
-  const loopTo = placed.to === undefined ? length : Math.min(length, Math.round(Duration.toSeconds(placed.to) * own))
+  const loopTo = placed.to === undefined ? length : Math.round(Duration.toSeconds(placed.to) * own)
   const span = Math.max(1, loopTo - loopFrom)
   const wrap = (age: number) => (placed.loop ? loopFrom + ((((age - loopFrom) % span) + span) % span) : age)
   const ageOf = (index: number) =>
