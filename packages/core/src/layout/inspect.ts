@@ -215,6 +215,16 @@ const lettering = (
   return whole === undefined || shown === undefined ? undefined : { whole, shown }
 }
 
+/**
+ * What a walk of the laid-out frame tells besides its nodes: the lettering of each text, and the
+ * scene nodes each view instance starts, by its `instance`, which `corte motion` compares from one
+ * frame to the next to tell a drawing held from a new one.
+ */
+export interface Listeners {
+  readonly onLetters?: (path: string, letters: Lettering) => void
+  readonly onView?: (instance: string, node: Scene.Node) => void
+}
+
 export const nodes = (
   laid: Layout.Laid,
   fonts: Metrics.Fonts,
@@ -224,7 +234,7 @@ export const nodes = (
     /** The layers a Lottie video shows at a time, or nothing for a video that isn't one. */
     readonly lottieLayers?: ((asset: string, seconds: number) => ReadonlyArray<string> | undefined) | undefined
   } = {},
-  onLetters?: (path: string, letters: Lettering) => void,
+  { onLetters, onView }: Listeners = {},
 ): ReadonlyArray<InspectedNode> => {
   const found: Array<InspectedNode> = []
   const layersOf = (asset: string, time: number) => {
@@ -299,6 +309,7 @@ export const nodes = (
       name: view,
       instance: range === undefined ? path : `${parent} ${range}`,
     }))
+    if (onView !== undefined && source !== undefined) for (const { instance } of views) onView(instance, source)
     const paint = starts.length === 0 ? undefined : Geometry.paintedOf(node, fonts)
     // Cut and spread by each group around it in turn: a clip cuts before its group's shadow casts.
     const painted = paint === undefined ? undefined : spread(Geometry.through(paint, outside), filters)

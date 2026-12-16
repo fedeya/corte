@@ -950,12 +950,19 @@ export const check = Effect.fn("Movie.check")(function* <E, E2 = never, R = neve
     }
     const layout = Layout.lay(built.value, assets.fonts, sizes)
     const positions: Positions = { at: new Map(), saying: new Map() }
-    const laid = Inspect.nodes(layout, assets.fonts, {}, (path, position) => {
-      positions.at.set(path, position)
-      const saying = positions.saying.get(position.text)
-      if (saying === undefined) positions.saying.set(position.text, [position])
-      else saying.push(position)
-    })
+    const laid = Inspect.nodes(
+      layout,
+      assets.fonts,
+      {},
+      {
+        onLetters: (path, position) => {
+          positions.at.set(path, position)
+          const saying = positions.saying.get(position.text)
+          if (saying === undefined) positions.saying.set(position.text, [position])
+          else saying.push(position)
+        },
+      },
+    )
     return { scene: built.value, layout, laid, positions }
   })
   const checked = options.onProgress

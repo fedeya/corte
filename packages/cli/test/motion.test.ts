@@ -159,12 +159,100 @@ describe("motion", () => {
   })
 })
 
+describe("drawings", () => {
+  // A full HD film at 24 fps, where a jump is at least 44 px: a fiftieth of the diagonal.
+  const film = { width: 1920, height: 1080, fps: 24 }
+
+  /** A frame with a Fox at `x` drawing pose `pose`: the same pose is the same nodes. */
+  const fox = (frame: number, x: number, pose: number): Motion.Frame => ({
+    frame,
+    shot: "One",
+    instances: [
+      {
+        view: "Fox",
+        node: "r.0",
+        instance: "r.0",
+        box: { left: x - 20, top: 500, right: x + 20, bottom: 540 },
+        drawing: [Scene.Rect({ key: `pose ${pose}`, width: 40, height: 40, fill: "#E8543A" })],
+      },
+    ],
+  })
+
+  it("reads a walk on twos as drawings held two frames, each step over the two, and no jumps", () => {
+    const frames = Array.from({ length: 24 }, (_, frame) => {
+      const pose = Math.floor(frame / 2)
+      return fox(frame, 100 + 60 * pose, pose)
+    })
+    const motion = Motion.analyze("Fox", frames, [], film)
+    expect(motion.events).toEqual([])
+    const [path] = motion.paths
+    expect(path?.drawings).toHaveLength(12)
+    expect(path?.drawings.every(({ frames }) => frames === 2)).toBe(true)
+    expect(path?.drawings[1]).toEqual({
+      startFrame: 2,
+      frames: 2,
+      box: { left: 140, top: 500, right: 180, bottom: 540 },
+      center: { x: 160, y: 520 },
+      moved: 60,
+    })
+    expect(Motion.describe(motion)).toContain(
+      "    12 drawings, on twos, each moving 60, 60, 60, 60, 60, 60, 60, 60, 60, 60, 60 px",
+    )
+  })
+
+  it("still finds a drawing that pops on twos, against the drawings around it", () => {
+    const frames = Array.from({ length: 24 }, (_, frame) => {
+      const pose = Math.floor(frame / 2)
+      return fox(frame, 100 + 20 * pose + (pose === 6 ? 300 : 0), pose)
+    })
+    expect(Motion.analyze("Fox", frames, [], film).events).toMatchObject([
+      { kind: "jump", frame: 12, pixels: 320, around: 10 },
+      { kind: "jump", frame: 14, pixels: 280, around: 10 },
+    ])
+  })
+
+  it("keeps one drawing for a thing moved on twos by what holds it, and steps it over the two frames", () => {
+    const frames = Array.from({ length: 24 }, (_, frame) => fox(frame, 100 + 60 * Math.floor(frame / 2), 0))
+    const motion = Motion.analyze("Fox", frames, [], film)
+    expect(motion.events).toEqual([])
+    expect(motion.paths[0]?.drawings).toHaveLength(1)
+    expect(Motion.describe(motion)).toContain("    one drawing throughout")
+  })
+
+  it("reads drawings on twos under a camera that moves on every frame", () => {
+    const frames = Array.from({ length: 24 }, (_, frame) => {
+      const pose = Math.floor(frame / 2)
+      return fox(frame, 100 + 60 * pose + 4 * frame, pose)
+    })
+    const motion = Motion.analyze("Fox", frames, [], film)
+    expect(motion.events).toEqual([])
+    expect(motion.paths[0]?.drawings).toHaveLength(12)
+  })
+
+  it("tells a drawing held long from one on twos: what rests half a second and moves at once jumps", () => {
+    const frames = Array.from({ length: 24 }, (_, frame) => fox(frame, frame < 12 ? 100 : 200, 0))
+    expect(Motion.analyze("Fox", frames, [], film).events).toMatchObject([{ kind: "jump", frame: 12, pixels: 100 }])
+  })
+
+  it("names the cadence of drawings held unevenly, and of drawings held alike longer than fours", () => {
+    const uneven = [2, 2, 3, 3, 1, 1].flatMap((frames, pose) => Array.from({ length: frames }, () => pose))
+    const frames = uneven.map((pose, frame) => fox(frame, 100 + 10 * pose, pose))
+    expect(Motion.describe(Motion.analyze("Fox", frames, [], film))).toContain(
+      "    6 drawings, held 2, 2, 3, 3, 1, 1 frames, each moving 10, 10, 10, 10, 10 px",
+    )
+    const sixes = Array.from({ length: 18 }, (_, frame) => fox(frame, 100, Math.floor(frame / 6)))
+    expect(Motion.describe(Motion.analyze("Fox", sixes, [], film))).toContain(
+      "    3 drawings, each held 6 frames, each moving 0, 0 px",
+    )
+  })
+})
+
 it.effect("draws the trail over its frame laid out as it was, an aligned root where it was", () =>
   Effect.gen(function* () {
     const { loaded } = yield* skia()
     const box = Scene.Rect({ width: 100, height: 50, fill: "#FFFFFF" })
     const reference = Scene.Frame({ width: 400, height: 200, root: Scene.Group({ align: "center", children: [box] }) })
-    const laid = Layout.lay(Motion.trail(reference, [], { labeled: false }), loaded.fonts, new Map())
+    const laid = Layout.lay(Motion.trail(reference, [], [], { labeled: false }), loaded.fonts, new Map())
     expect(laid.boxes.get(box)).toEqual({ x: 0, y: 0, width: 100, height: 50 })
     expect(laid.boxes.get(reference.root)).toEqual({ x: 150, y: 75, width: 100, height: 50 })
   }).pipe(Effect.provide(services)),

@@ -130,6 +130,10 @@ const moved: Cards.Motion = {
           endFrame: 16,
           travelled: 240,
           topSpeed: 300,
+          drawings: [
+            { startFrame: 0, frames: 16, box: box(20), center: { x: 20, y: 140 } },
+            { startFrame: 16, frames: 1, box: box(260), center: { x: 260, y: 140 }, moved: 240 },
+          ],
           samples: [
             { frame: 0, seconds: 0, box: box(20), center: { x: 20, y: 140 }, onFrame: true },
             { frame: 16, seconds: 1.6, box: box(260), center: { x: 260, y: 140 }, onFrame: true, speed: 300 },
