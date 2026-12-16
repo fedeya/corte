@@ -1,0 +1,10 @@
+{"at":2,"type":"TestsStarted"}
+{"at":8,"type":"TestsPassed"}
+{"at":10,"type":"TestsStarted"}
+{"at":15,"type":"TestsPassed"}
+{"at":17,"type":"TestDeleted"}
+{"at":20,"type":"TestsStarted"}
+{"at":23,"type":"TestsPassed"}
+{"at":23.5,"type":"TestsPassed"}
+{"at":25,"type":"TestDeleted"}
+{"at":30,"type":"TestsStarted"}
