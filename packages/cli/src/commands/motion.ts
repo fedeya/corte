@@ -21,9 +21,6 @@ import { namedShot, range, sourceArgs, stillPath } from "../flags.ts"
 import { canvasFor, meantAt, prepare } from "../film.ts"
 import { stillFacts, stillOf } from "../still.ts"
 
-const sameBox = (a: Motion.Sample["box"], b: Motion.Sample["box"]) =>
-  a.left === b.left && a.top === b.top && a.right === b.right && a.bottom === b.bottom
-
 const motionViews = Flag.String("view").pipe(
   Flag.withSchema(Schema.String.check(Schema.isPattern(/[^,\s]/, { message: "Name a view to follow: --view Ball" }))),
   Flag.withDescription("The views to follow, comma separated (Ball,Kite), by the names they were made with"),
@@ -81,7 +78,8 @@ export const motion = Command.make(
       )
       // Where each shot starts, from the film's shots rather than the samples: exact however sparse.
       const cuts = Motion.cutsOf(prepared.shots, startFrame, endFrame)
-      const motions = names.map((name) => Motion.analyze(name, frames, cuts, { width, height, fps }))
+      const followed = names.map((name) => Motion.follow(name, frames, cuts, { width, height, fps }))
+      const motions = followed.map(({ motion }) => motion)
       const missing = motions.flatMap(({ view: name, drawn }) => (drawn === 0 ? [name] : []))
       if (missing.length > 0) {
         const drawn = [...new Set(frames.flatMap(({ instances }) => instances.map(({ view: name }) => name)))]
@@ -115,16 +113,16 @@ export const motion = Command.make(
                 ),
               ),
             )
+            // Each drawing by the instance that drew it on its first frame, which that frame,
+            // inspected again, names the same.
             const ghosts = shown.flatMap((each): ReadonlyArray<Motion.Ghost> => {
-              const motion = motions[each.motion]
-              const drawing = motion?.paths[each.path]?.drawings[each.drawing]
+              const drawing = motions[each.motion]?.paths[each.path]?.drawings[each.drawing]
+              const instance = followed[each.motion]?.instances[each.path]?.[each.drawing]
               const found = drawing === undefined ? undefined : inspected.get(drawing.startFrame)
-              if (motion === undefined || drawing === undefined || found === undefined) return []
-              const view = found.views.find(
-                (view) => view.name === motion.view && sameBox(Focus.rounded(view).box, drawing.box),
-              )
-              const nodes = view === undefined ? undefined : found.drawings.get(view.instance)
-              return nodes === undefined ? [] : [{ ...each, frame: Drawings.only(found.scene, new Set(nodes)) }]
+              const nodes = instance === undefined ? undefined : found?.drawings.get(instance)
+              return found === undefined || nodes === undefined
+                ? []
+                : [{ ...each, frame: Drawings.only(found.scene, new Set(nodes)) }]
             })
             const picture = Motion.trail(reference, motions, ghosts, {
               labeled: prepared.assets.fonts.defaultFamily !== undefined,

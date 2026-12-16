@@ -229,6 +229,29 @@ describe("drawings", () => {
     expect(motion.paths[0]?.drawings).toHaveLength(12)
   })
 
+  it("finds a drawing that pops on a frame it's held, under a camera moving on ones", () => {
+    // Drawings on twos; on frame 5, the second frame of a drawing, it's 300 px off, and back on 6.
+    const xs = [100, 100, 120, 120, 140, 440, 160, 160, 180, 180, 200, 200]
+    const frames = xs.map((x, frame) => fox(frame, x, Math.floor(frame / 2)))
+    expect(Motion.analyze("Fox", frames, [], film).events).toMatchObject([{ kind: "jump", frame: 5, pixels: 300 }])
+  })
+
+  it("tells each drawing by the instance that draws it, two drawn in one box apart", () => {
+    const frames = Array.from({ length: 4 }, (_, frame): Motion.Frame => {
+      const drawn = (instance: string, pose: number) => ({
+        view: "Fox",
+        node: instance,
+        instance,
+        box: { left: 80, top: 500, right: 120, bottom: 540 },
+        drawing: [Scene.Rect({ key: `pose ${pose}`, width: 40, height: 40 })],
+      })
+      return { frame, shot: "One", instances: [drawn("r.0", 0), drawn("r.1", Math.floor(frame / 2) + 1)] }
+    })
+    const { motion, instances } = Motion.follow("Fox", frames, [], film)
+    expect(motion.paths.map(({ drawings }) => drawings.length)).toEqual([1, 2])
+    expect(instances).toEqual([["r.0"], ["r.1", "r.1"]])
+  })
+
   it("tells a drawing held long from one on twos: what rests half a second and moves at once jumps", () => {
     const frames = Array.from({ length: 24 }, (_, frame) => fox(frame, frame < 12 ? 100 : 200, 0))
     expect(Motion.analyze("Fox", frames, [], film).events).toMatchObject([{ kind: "jump", frame: 12, pixels: 100 }])

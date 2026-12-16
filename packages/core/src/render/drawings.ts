@@ -65,29 +65,30 @@ export const same = (a: ReadonlyArray<Scene.Node>, b: ReadonlyArray<Scene.Node>)
     return other !== undefined && sameNode(node, other)
   })
 
-/** A node as `only` leaves it, and whether it shows anything. */
-interface Kept {
-  readonly node: Scene.Node
-  readonly shows: boolean
-}
-
 /**
  * `frame` with only what the nodes `shown` draw showing, each where the whole frame puts it: every
  * other node is still laid out, so nothing moves, but faded out, and a group holding some of them
- * draws them through its own effects without painting a fill or a stroke of its own.
+ * draws them through its own effects without painting a fill or a stroke of its own. The root is
+ * one of them like any group. A mask shows nothing of its own, so a group shaped by a mask that
+ * holds some of them is kept whole: what it reveals through the mask is what the mask draws.
  */
 export const only = (frame: Scene.Frame, shown: ReadonlySet<Scene.Node>): Scene.Frame => {
-  const visit = (node: Scene.Node): Kept => {
-    if (shown.has(node)) return { node, shows: true }
-    if (node._tag === "Group") {
-      const children = node.children.map(visit)
-      if (children.some(({ shows }) => shows)) {
-        const { fill: _fill, stroke: _stroke, ...unpainted } = node
-        return { node: Scene.Group({ ...unpainted, children: children.map(({ node }) => node) }), shows: true }
-      }
-    }
-    return { node: { ...node, opacity: 0 }, shows: false }
+  // Whether a node is one of them or holds one, asked once a node.
+  const known = new Map<Scene.Node, boolean>()
+  const holds = (node: Scene.Node): boolean => {
+    const asked = known.get(node)
+    if (asked !== undefined) return asked
+    const answer =
+      shown.has(node) || (node._tag === "Group" && (node.children.some(holds) || (node.mask ?? []).some(holds)))
+    known.set(node, answer)
+    return answer
   }
-  const { fill: _fill, stroke: _stroke, ...root } = frame.root
-  return { ...frame, root: Scene.Group({ ...root, children: frame.root.children.map((child) => visit(child).node) }) }
+  const group = (node: Scene.Group): Scene.Group => {
+    if (shown.has(node) || (node.mask ?? []).some(holds)) return node
+    const { fill: _fill, stroke: _stroke, ...unpainted } = node
+    return Scene.Group({ ...unpainted, children: node.children.map(visit) })
+  }
+  const visit = (node: Scene.Node): Scene.Node =>
+    !holds(node) ? { ...node, opacity: 0 } : node._tag === "Group" ? group(node) : node
+  return { ...frame, root: holds(frame.root) ? group(frame.root) : { ...frame.root, opacity: 0 } }
 }

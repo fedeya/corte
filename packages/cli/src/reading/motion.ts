@@ -183,18 +183,29 @@ const runs = (samples: ReadonlyArray<Sample>, repeats: (at: number) => boolean):
   return lengths
 }
 
+/** A step between two samples of a path, by their indices: from the first to the second. */
+type Step = readonly [from: number, to: number]
+
+/** A path's steps, between its drawings and within the holds of one. */
+interface Steps {
+  readonly between: ReadonlyArray<Step>
+  readonly within: ReadonlyArray<Step>
+}
+
 /**
- * The samples a path's steps are told between: each one, but those that repeat the one before,
- * the same drawing or the same place, in a hold no longer than `hold` frames. So on twos a step
- * goes from one drawing to the next, over the two frames it took, and a puppet moved on twos by
- * what holds it steps the same way; held longer, a thing is at rest, and its repeats are steps of
- * none.
+ * The steps a path's jumps are told between, two series of them. `between` goes from sample to
+ * sample but those that repeat the one before, the same drawing or the same place, in a hold no
+ * longer than `hold` frames: so on twos a step goes from one drawing to the next, over the two
+ * frames it took, and a puppet moved on twos by what holds it steps the same way; held longer, a
+ * thing is at rest, and its repeats are steps of none. `within` is the steps those holds of one
+ * drawing leave out, from frame to frame inside each: where what holds the drawing takes it, a
+ * camera moving on ones, so a drawing that pops on a frame it's held is still a jump.
  */
-const steppedOf = (
+const stepsOf = (
   samples: ReadonlyArray<Sample>,
   drawn: ReadonlyArray<ReadonlyArray<Scene.Node> | undefined>,
   hold: number,
-): ReadonlyArray<number> => {
+): Steps => {
   const sameDrawing = (at: number) => {
     const before = drawn[at - 1]
     const now = drawn[at]
@@ -207,29 +218,32 @@ const steppedOf = (
   }
   const drawings = runs(samples, sameDrawing)
   const stops = runs(samples, samePlace)
-  return samples.flatMap((_, at) =>
-    at > 0 && ((sameDrawing(at) && (drawings[at] ?? 0) <= hold) || (samePlace(at) && (stops[at] ?? 0) <= hold))
-      ? []
-      : [at],
-  )
+  const heldDrawing = (at: number) => at > 0 && sameDrawing(at) && (drawings[at] ?? 0) <= hold
+  const heldPlace = (at: number) => at > 0 && samePlace(at) && (stops[at] ?? 0) <= hold
+  const kept = samples.flatMap((_, at) => (heldDrawing(at) || heldPlace(at) ? [] : [at]))
+  return {
+    between: kept.slice(1).map((at, step): Step => [kept[step] ?? at, at]),
+    within: samples.flatMap((_, at): ReadonlyArray<Step> => (heldDrawing(at) ? [[at - 1, at]] : [])),
+  }
 }
 
 /**
  * The jumps along a path: one step, or two in a row, each of at least `floor` pixels and
  * `jumpRatio` times the longer of the steps either side of them, or of rest. Two in a row is a
  * thing that goes away for a frame and comes back, or pops in two frames; an ease grows its steps
- * a little at a time, and is neither. Steps go between the samples `stepped` keeps, a pixel count
- * a frame, so a step out of a drawing held two frames compares with one held one; steps with none
- * either side, a path of one step, are no jump: there's nothing to say so.
+ * a little at a time, and is neither. Each of `series` is told against the steps around it in
+ * that series, a pixel count a frame, so a step out of a drawing held two frames compares with one
+ * held one; steps with none either side, a path of one step, are no jump: there's nothing to say
+ * so.
  */
 const jumpsOf = (
   samples: ReadonlyArray<Sample>,
-  stepped: ReadonlyArray<number>,
+  series: ReadonlyArray<Step>,
   index: number,
   floor: number,
 ): ReadonlyArray<Event> => {
-  const steps = stepped.slice(1).flatMap((at, step) => {
-    const before = samples[stepped[step] ?? at]
+  const steps = series.flatMap(([from, at]) => {
+    const before = samples[from]
     const sample = samples[at]
     if (before === undefined || sample === undefined) return []
     const pixels = distance(before.center, sample.center)
@@ -278,16 +292,8 @@ const jumpsOf = (
  * A path's drawings: a new one wherever what it draws differs from the sample before, or isn't
  * known.
  */
-const drawingsOf = (
-  samples: ReadonlyArray<Sample>,
-  drawn: ReadonlyArray<ReadonlyArray<Scene.Node> | undefined>,
-): ReadonlyArray<Drawing> => {
-  const starts = samples.flatMap((_, at) => {
-    const before = drawn[at - 1]
-    const now = drawn[at]
-    return at > 0 && before !== undefined && now !== undefined && Drawings.same(before, now) ? [] : [at]
-  })
-  return starts.flatMap((at, index) => {
+const drawingsOf = (samples: ReadonlyArray<Sample>, starts: ReadonlyArray<number>): ReadonlyArray<Drawing> =>
+  starts.flatMap((at, index) => {
     const sample = samples[at]
     if (sample === undefined) return []
     const next = samples[starts[index + 1] ?? samples.length]
@@ -303,7 +309,13 @@ const drawingsOf = (
       },
     ]
   })
-}
+
+/** Where a path's drawings start, by sample: where what it draws differs from the sample before, or isn't known. */
+const startsOf = (drawn: ReadonlyArray<ReadonlyArray<Scene.Node> | undefined>): ReadonlyArray<number> =>
+  drawn.flatMap((now, at) => {
+    const before = drawn[at - 1]
+    return at > 0 && before !== undefined && now !== undefined && Drawings.same(before, now) ? [] : [at]
+  })
 
 /** A shot of the film: its key and its frames. */
 export interface Shot {
@@ -365,23 +377,44 @@ const align = (before: ReadonlyArray<Point>, now: ReadonlyArray<Point>): Readonl
 }
 
 /**
+ * How a view moved, and, for each of its paths, the instance each drawing is on the frame it
+ * starts: what draws it there, to draw it again.
+ */
+export interface Followed {
+  readonly motion: Motion
+  readonly instances: ReadonlyArray<ReadonlyArray<string>>
+}
+
+/** How a view moved over the frames sampled: `follow`'s motion. */
+export const analyze = (
+  view: string,
+  frames: ReadonlyArray<Frame>,
+  cuts: ReadonlyArray<Cut>,
+  video: { readonly width: number; readonly height: number; readonly fps: number },
+): Motion => follow(view, frames, cuts, video).motion
+
+/**
  * How a view moved over the frames sampled, in order: its paths, each an instance seen sample after
  * sample, and where it entered, exited and jumped. A cut ends every path. An instance is told
  * apart by where it sits in the frame's tree, which shifts when something is drawn or no longer
  * drawn before it: while the instances drawn are the same, each keeps its path; when they change,
  * they're paired with those before in the order the frame draws them, the nearest way.
  */
-export const analyze = (
+export const follow = (
   view: string,
   frames: ReadonlyArray<Frame>,
   cuts: ReadonlyArray<Cut>,
   { width, height, fps }: { readonly width: number; readonly height: number; readonly fps: number },
-): Motion => {
+): Followed => {
   const onFrame = (box: typeof Box.Type) => box.right > 0 && box.bottom > 0 && box.left < width && box.top < height
   // A jump is at least a fiftieth of the frame's diagonal: smaller is a nudge, whatever its path does.
   const floor = Math.max(2, Math.hypot(width, height) / 50)
-  const paths: Array<{ shot?: string; samples: Array<Sample>; content: Array<ReadonlyArray<Scene.Node> | undefined> }> =
-    []
+  const paths: Array<{
+    shot?: string
+    samples: Array<Sample>
+    content: Array<ReadonlyArray<Scene.Node> | undefined>
+    named: Array<string>
+  }> = []
   // The path each instance drawn in the sample before is on, in the order it was drawn.
   let open: ReadonlyArray<readonly [instance: string, path: number]> = []
   const events: Array<Event> = []
@@ -435,6 +468,7 @@ export const analyze = (
             ...(frame.shot === undefined ? {} : { shot: frame.shot }),
             samples: [sample],
             content: [drawing],
+            named: [instance],
           }) - 1
         next.push([instance, started])
         // What's there from the first sample, or from a cut, didn't enter: it was there.
@@ -444,6 +478,7 @@ export const analyze = (
       } else {
         path.samples.push(sample)
         path.content.push(drawing)
+        path.named.push(instance)
         next.push([instance, index])
         if (visible && before?.onFrame === false) {
           events.push({ kind: "enters", frame: frame.frame, path: index, from: "offFrame", ...gap })
@@ -463,20 +498,29 @@ export const analyze = (
       endFrame: samples.at(-1)?.frame ?? 0,
       travelled: tenth(steps.reduce((sum, step) => sum + step, 0)),
       topSpeed: Math.max(0, ...samples.map((sample) => sample.speed ?? 0)),
-      drawings: drawingsOf(samples, content),
+      drawings: drawingsOf(samples, startsOf(content)),
       samples,
     }
   })
   const hold = longestHold(fps)
-  const jumps = paths.flatMap(({ samples, content }, index) =>
-    jumpsOf(samples, steppedOf(samples, content, hold), index, floor),
-  )
+  const jumps = paths.flatMap(({ samples, content }, index) => {
+    const { between, within } = stepsOf(samples, content, hold)
+    const found = jumpsOf(samples, between, index, floor)
+    // A pop on a frame a drawing is held, unless the steps between drawings found it already.
+    const held = jumpsOf(samples, within, index, floor).filter(
+      (jump) => !found.some(({ frame }) => frame === jump.frame),
+    )
+    return [...found, ...held]
+  })
   return {
-    view,
-    drawn,
-    instances: most,
-    paths: finished,
-    events: [...events, ...jumps].sort((a, b) => a.frame - b.frame),
+    motion: {
+      view,
+      drawn,
+      instances: most,
+      paths: finished,
+      events: [...events, ...jumps].sort((a, b) => a.frame - b.frame),
+    },
+    instances: paths.map(({ content, named }) => startsOf(content).map((at) => named[at] ?? "")),
   }
 }
 
