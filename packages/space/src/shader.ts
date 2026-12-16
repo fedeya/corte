@@ -39,6 +39,8 @@ import {
   link,
   type ListInput,
   type MainRead,
+  type NeighborsInput,
+  type NeighborRead,
   type PassInput,
   type PictureInput,
 } from "./wgsl.ts"
@@ -77,8 +79,15 @@ type Sample<A> = { readonly [K in keyof A]: ReadonlyArray<number> }
 type Layout<A extends Attributes> = Fixed<A> & {
   readonly [K in keyof A]: true extends Types.IsUnion<A[K]["step"]> | Types.IsUnion<A[K]["size"]> ? never : A[K]
 }
-export type OutsideExpression<R> = Refuse<R, StepRead, "use step values in expressions returned from update">
+export type OutsideExpression<R> = Refuse<R, StepRead, "use step values in expressions returned from update"> &
+  Refuse<R, NeighborRead, "use neighbor fields inside their forEach loop">
+export type OutsideCompute<R> = Refuse<
+  R,
+  NeighborsInput<string>,
+  "use Space.input.neighbors in a compute inside a simulation update"
+>
 export type OutsideUpdate<R> = OutsideExpression<R> &
+  OutsideCompute<R> &
   Refuse<R, DistanceInput<string>, "Space.input.distance requires a simulation update">
 type Target = "material" | "post"
 
@@ -112,11 +121,12 @@ type Clashes<R, All = R> = R extends AnyInput ? Exclude<Extract<All, { readonly 
  */
 export type Values<P, R, A> = ValuesWith<P, R, Columns<A>>
 /** A program's values, with its attributes' columns `C` already typed. */
-export type ValuesWith<P, R, C> = [Unwritten<R>] extends [never]
+export type ValuesWith<P, R, C> = BindInputs<P, R, C, P & Inputs<R> & C>
+export type BindInputs<P, R, C, Valid> = [Unwritten<R>] extends [never]
   ? [Clashes<Extract<R, AnyInput>>] extends [never]
     ? (keyof P | keyof C) & keyof Inputs<R> extends never
       ? keyof P & keyof C extends never
-        ? P & Inputs<R> & C
+        ? Valid
         : { readonly "a parameter and an attribute share a name": keyof P & keyof C }
       : { readonly "a parameter or an attribute shares a name with an input": (keyof P | keyof C) & keyof Inputs<R> }
     : { readonly "two inputs share a name with different shapes": Clashes<Extract<R, AnyInput>> }
@@ -407,6 +417,8 @@ export const inputIssue = (input: AnyInput, value: unknown, numbers: boolean): s
   const name = input.name
   if (value === undefined) return `Give ${name}: ${describe(input)}`
   switch (input.kind) {
+    case "neighbors":
+      return "bind Space.input.neighbors to a position column in a step compute"
     case "distance":
       return "Space.input.distance requires a simulation update"
     case "grid": {
@@ -449,6 +461,8 @@ export const inputIssue = (input: AnyInput, value: unknown, numbers: boolean): s
 
 const describe = (input: AnyInput) => {
   switch (input.kind) {
+    case "neighbors":
+      return "a step column of 3D positions"
     case "distance":
       return "a distance field for a simulation update"
     case "grid":

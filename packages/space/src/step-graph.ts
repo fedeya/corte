@@ -1,5 +1,6 @@
 import type { Definition } from "@corte/core/internal/space-engine"
 import type { Uniform } from "@corte/core/Pixels"
+import { spatialReads, spatialSource, type SpatialIndex } from "./step-neighbors.ts"
 import { checkLimits } from "./engine/computes.ts"
 import { type Call, type Column, type Population, fail } from "./step.ts"
 import { type Code, Declaration, mapHoles, type HolePiece, isCode, isDeclaration, isRead, wgsl } from "./wgsl.ts"
@@ -14,7 +15,7 @@ type Slot = { readonly offset: number; readonly width: number; readonly until: n
 
 // Allocate contiguous floats per output. Fixed populations use absolute offsets,
 // the simulation population uses offsets in multiples of filmHeader.count.
-const allocate = ({ calls, results }: Plan) => {
+const allocate = ({ calls, results }: Plan, searches: ReadonlyArray<ReadonlyMap<string, SpatialIndex>>) => {
   const last = new Map<Call, Map<string, number>>()
   const use = (column: Column, index: number) => {
     if (column.from.kind !== "call") return
@@ -32,10 +33,7 @@ const allocate = ({ calls, results }: Plan) => {
     calls.forEach((call, i) => {
       if ((call.count === "state") !== dynamic) return
       live = live.filter((slot) => slot.until >= i)
-      const outputs = new Map<string, Slot>()
-      for (const { name, size } of call.program.outputs) {
-        const until = last.get(call)?.get(name)
-        if (until === undefined) continue
+      const reserve = (size: number, until: number) => {
         const width = size * (call.count === "state" ? 1 : call.count)
         let offset = 0
         for (const slot of live) {
@@ -46,7 +44,15 @@ const allocate = ({ calls, results }: Plan) => {
         live.push(slot)
         live.sort((a, b) => a.offset - b.offset)
         high = Math.max(high, offset + width)
-        outputs.set(name, slot)
+        return slot
+      }
+      for (const table of new Set(searches[i]?.values())) {
+        if (table.first === i) table.offset = reserve(2, table.until).offset
+      }
+      const outputs = new Map<string, Slot>()
+      for (const { name, size } of call.program.outputs) {
+        const until = last.get(call)?.get(name)
+        if (until !== undefined) outputs.set(name, reserve(size, until))
       }
       slots.set(call, outputs)
     })
@@ -70,12 +76,26 @@ const label = (i: number, key: string) => `filmArg${i}_${key}`
 const fields = (entries: ReadonlyArray<{ readonly name: string; readonly size: number }>) =>
   entries.map(({ name, size }) => `${name}: ${ty(size)},`).join(" ") || "unused: f32,"
 
-// Substitute only interpolated list reads, including those inside shared helpers.
+// Substitute interpolated list and neighborhood reads, including those inside shared helpers.
 // Leave unrelated declarations intact so the linker shares them across calls.
-const bindLists = (code: Code<unknown>, reads: ReadonlyMap<string, Column>, prefix: string) => {
+const bindReads = (
+  code: Code<unknown>,
+  reads: ReadonlyMap<string, Column>,
+  prefix: string,
+  searches: ReadonlyMap<string, SpatialIndex>,
+) => {
+  const cursors = new Map<HolePiece, string>()
   const bound = new Map<Declaration<unknown>, Declaration<unknown>>()
   const piece = (v: HolePiece): HolePiece => {
     if (isRead(v) && v.input.kind === "list" && reads.has(v.input.name)) return `${prefix}${v.fn}_${v.input.name}`
+    if (isRead(v) && v.input.kind === "neighbors") {
+      const table = searches.get(v.input.name)
+      if (!table) return fail(v.input.name, "bind the neighborhood to a position column")
+      if (v.fn !== "cursor") return `filmSpatial${table.pass}_${v.fn}`
+      const name = cursors.get(v) ?? `${prefix}cursor${cursors.size}`
+      cursors.set(v, name)
+      return name
+    }
     if (isCode(v)) return mapHoles(v, piece)
     if (!isDeclaration(v)) return v
     const known = bound.get(v)
@@ -90,7 +110,10 @@ const bindLists = (code: Code<unknown>, reads: ReadonlyMap<string, Column>, pref
 
 export const prepare = (plan: Plan) => {
   const { calls, results, update } = plan
-  const { fixed, stride, address } = allocate(plan)
+  const { reads, indexed } = spatialReads(calls)
+  const { fixed, stride, address } = allocate(plan, reads)
+  const load = (at: string) => (indexed ? `filmScratchLoad(${at})` : `filmB[${at}]`)
+  const store = (at: string, v: string) => (indexed ? `filmScratchStore(${at}, ${v});` : `filmB[${at}] = ${v};`)
   const checks: Array<string> = []
   const params: Array<readonly [string, string]> = []
   const blocks: Record<string, Code<unknown>> = {}
@@ -100,18 +123,50 @@ export const prepare = (plan: Plan) => {
     if (from.kind === "attributes") return `filmAttributesAt(${index}).${key}`
     const at = address(from.call, key, index, size)
     if (!at) return fail(key, "missing a temporary column")
-    return `${ty(size)}(${parts(size, (k) => `filmB[${at} + ${k}u]`).join(", ")})`
+    return `${ty(size)}(${parts(size, (k) => load(`${at} + ${k}u`)).join(", ")})`
   }
-  const sources = calls.map((call, i) => {
+  const sources: Array<{
+    prefix: string
+    name: string
+    count: Population
+    dependencies: ReadonlyArray<number>
+    body: (block: string) => string
+    neighbors?: Graph["passes"][number]["neighbors"]
+  }> = []
+  const passes = new Map<Call, number>()
+  const dependency = (call: Call) => passes.get(call) ?? fail(call.program.name, "missing a step dependency")
+  calls.forEach((call, i) => {
     const { program } = call
     const prefix = `filmNode${i}_`
-    const where = `${program.name} #${i + 1}`
+    const searches = reads[i] ?? new Map<string, SpatialIndex>()
+    for (const table of new Set(searches.values())) {
+      if (table.first !== i) continue
+      table.pass = sources.length + 1
+      const { position: column, offset } = table
+      const start = column.count === "state" ? `${fixed}u + ${offset}u * filmHeader.count` : `${offset}u`
+      const { clear, build } = spatialSource(table, start, countOf(column.count), read(column, "index"))
+      const dependencies = [table.pass - 1]
+      if (column.from.kind === "call") dependencies.push(dependency(column.from.call))
+      sources.push(
+        { name: "Clear cells", prefix, count: call.count, body: () => clear, dependencies: [] },
+        { name: "Index positions", prefix, count: call.count, body: () => build, dependencies },
+      )
+    }
+    const pass = sources.length
+    passes.set(call, pass)
+    const where = `${program.name} #${pass + 1}`
     const issue = (reason: string) => `filmStepIssue(${checks.push(`${where} ${reason}`) - 1}u);`
     const declarations: Array<string> = []
     const assignments: Array<string> = []
     const dependencies = new Set<number>()
     for (const [key, column] of call.reads) {
-      if (column.from.kind === "call") dependencies.add(calls.indexOf(column.from.call))
+      const table = searches.get(key)
+      if (table) {
+        dependencies.add(table.pass)
+        assignments.push(`filmSpatial${table.pass}_self = index;`)
+        continue
+      }
+      if (column.from.kind === "call") dependencies.add(dependency(column.from.call))
       if (program.attributes.some((a) => a.name === key)) {
         assignments.push(`a.${key} = ${read(column, "index")};`)
       } else {
@@ -123,7 +178,7 @@ fn ${prefix}load_${key}(index:u32) -> ${ty(column.size)} {
 }`)
       }
     }
-    blocks[prefix] = bindLists(program.code, call.reads, prefix)
+    blocks[prefix] = bindReads(program.code, call.reads, prefix, searches)
     for (const [key, type] of call.params) {
       params.push([label(i, key), type])
       assignments.push(`p.${key} = values.${label(i, key)};`)
@@ -144,7 +199,7 @@ fn ${prefix}load_${key}(index:u32) -> ${ty(column.size)} {
           `if (${size === 1 ? outside : `any(${outside})`}) { ${issue(`wrote ${key} outside its declared bounds`)} }`,
         )
       }
-      if (at) stores.push(...parts(size, (k) => `filmB[${at} + ${k}u] = ${v(k)};`))
+      if (at) stores.push(...parts(size, (k) => store(`${at} + ${k}u`, v(k))))
     }
     const body = (block: string) => `
 ${i === 0 ? "struct FilmElement { index: u32, count: u32 }" : ""}
@@ -157,7 +212,7 @@ fn ${prefix}compute(input: FilmElement, params: ${prefix}Params, attributes: ${p
 ${block}
   return output;
 }
-fn filmCall${i}(index:u32, count:u32) {
+fn filmCall${pass}(index:u32, count:u32) {
   let values = filmParamsAt(filmStepNow);
   var p: ${prefix}Params;
   var a: ${prefix}Attributes;
@@ -165,13 +220,29 @@ fn filmCall${i}(index:u32, count:u32) {
   let out = ${prefix}compute(FilmElement(index,count),p,a);
   ${stores.join("\n  ")}
 }`
-    return { prefix, body, dependencies: [...dependencies], name: program.name, count: call.count }
+    const neighbors = Array.from(searches, ([name, { position, radius, pass }]) => ({
+      name,
+      radius,
+      indexPass: pass,
+      column: position.key,
+      source: position.from.kind === "call" ? dependency(position.from.call) : position.from.kind,
+    }))
+    sources.push({
+      prefix,
+      body,
+      dependencies: [...dependencies],
+      name: program.name,
+      count: call.count,
+      ...(neighbors.length ? { neighbors } : {}),
+    })
   })
   const graph = (written: Readonly<Record<string, string>>): Graph => ({
     fixed,
     stride,
     checks,
-    passes: sources.map(({ prefix, name, count, dependencies, body }) => ({
+    ...(indexed ? { indexed } : {}),
+    passes: sources.map(({ prefix, name, count, dependencies, body, neighbors }) => ({
+      ...(neighbors ? { neighbors } : {}),
       name,
       dependencies,
       ...(count === "state" ? {} : { count }),

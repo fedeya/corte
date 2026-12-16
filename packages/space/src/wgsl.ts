@@ -15,6 +15,11 @@ export interface StepRead {
   readonly _tag: "StepRead"
 }
 
+// A neighbor's fields are local to the loop that supplies them.
+export interface NeighborRead {
+  readonly _tag: "NeighborRead"
+}
+
 export const NeedsId: unique symbol = Symbol.for("corte/Space/Needs")
 
 /**
@@ -60,9 +65,9 @@ export interface MainRead {
 export class Read<R> implements Piece<R> {
   declare readonly [NeedsId]: (_: never) => R
   readonly input: AnyInput
-  readonly fn: "sample" | "load" | "cells" | "count"
+  readonly fn: "sample" | "load" | "cells" | "count" | "first" | "next" | "cursor"
 
-  constructor(input: AnyInput, fn: "sample" | "load" | "cells" | "count") {
+  constructor(input: AnyInput, fn: Read<R>["fn"]) {
     this.input = input
     this.fn = fn
   }
@@ -268,8 +273,53 @@ export const distanceKeys = (name: string) => ({
   high: `filmDistanceHigh_${name}`,
 })
 
+/**
+ * Other rows within a radius of each position in a simulation step. Interpolate
+ * `forEach` in a compute block. Its callback builds WGSL once. The GPU visits
+ * each matching row once, including coincident positions and the radius itself,
+ * excluding the current row. The order is stable for the same positions.
+ *
+ * Inside the loop `index` is the neighbor's original u32 row, `offset` is its
+ * position minus the current position (vec3f), and `distanceSquared` is their
+ * squared distance (f32). Use `break` or `continue` in the loop body as in WGSL.
+ *
+ * @category models
+ */
+export class NeighborsInput<K extends string> {
+  readonly kind = "neighbors"
+  readonly name: K
+  readonly radius: number
+
+  constructor(name: K, radius: number) {
+    this.name = name
+    this.radius = radius
+  }
+
+  forEach<R>(
+    body: (neighbor: {
+      readonly index: Code<NeighborRead>
+      readonly offset: Code<NeighborRead>
+      readonly distanceSquared: Code<NeighborRead>
+    }) => Code<R>,
+  ): Code<Exclude<R, NeighborRead> | NeighborsInput<K>> {
+    const cursor = new Read<NeighborRead>(this, "cursor")
+    const first = new Read<NeighborsInput<K>>(this, "first")
+    const next = new Read<NeighborsInput<K>>(this, "next")
+    const statements = body({
+      index: wgsl`${cursor}.index`,
+      offset: wgsl`${cursor}.offset`,
+      distanceSquared: wgsl`${cursor}.distanceSquared`,
+    })
+    const loop = wgsl`for (var ${cursor} = ${first}(); ${cursor}.valid; ${cursor} = ${next}(${cursor})) {
+      ${statements}
+    }`
+    return new Code(loop.strings, loop.holes)
+  }
+}
+
 /** Any input. */
 export type AnyInput =
+  | NeighborsInput<string>
   | DistanceInput<string>
   | GridInput<string, 1 | 2 | 3, Size>
   | GridsInput<string, 1 | 2 | 3, Size>
@@ -324,9 +374,37 @@ function list(name: string, shape?: { readonly size?: Size }) {
  * export const feed = Space.input.pass("feed", "color")
  * ```
  *
+ * In a simulation update, bind a neighbors input to a column of 3D positions.
+ * Its count follows the column. The radius is a positive distance in the units
+ * of those positions. Bind the result of a prediction to query the new positions.
+ *
+ * ```ts
+ * import { Space } from "corte-video"
+ *
+ * const near = Space.input.neighbors("near", { radius: 0.02 })
+ * const Count = Space.compute("Count", {
+ *   outputs: { nearby: { size: 1 } },
+ *   wgsl: Space.wgsl`
+ *     var n = 0.0;
+ *     ${near.forEach(() => Space.wgsl`n += 1.0;`)}
+ *     output.nearby = n;`,
+ * })
+ * export const Crowd = Space.simulation("Crowd", {
+ *   state: { position: { size: 3 }, nearby: { size: 1 } },
+ *   init: Space.wgsl`output.position = vec3f(f32(input.index) * 0.015, 0.0, 0.0);`,
+ *   update: ({ state }) => ({
+ *     position: state.position,
+ *     nearby: Count.with({ near: state.position }).nearby,
+ *   }),
+ * })
+ * ```
+ *
  * @category constructors
  */
 export const input = {
+  /** Visit other rows within a radius of the current row in a step computation. */
+  neighbors: <const K extends string>(name: K, options: { readonly radius: number }): NeighborsInput<K> =>
+    new NeighborsInput(name, options.radius),
   /** A Space.distanceField and its optional rigid placement at each simulation step. */
   distance: <const K extends string>(name: K): DistanceInput<K> => new DistanceInput(name),
   grid,
@@ -469,9 +547,9 @@ export const declare = <const V extends ReadonlyArray<Hole | number>>(
   strings: TemplateStringsArray,
   ...holes: Holes<V> &
     ReadonlyArray<Hole> &
-    ([Extract<NeedsOf<V[number]>, StepRead>] extends [never]
+    ([Extract<NeedsOf<V[number]>, StepRead | NeighborRead>] extends [never]
       ? unknown
-      : { readonly "pass step values as arguments to the declared function": true })
+      : { readonly "pass step and neighbor values as arguments to the declared function": true })
 ): Declaration<NeedsOf<V[number]>> => {
   const code = new Code<NeedsOf<V[number]>>(cooked(strings), holes)
   const found = declared(strings.join(" "))
@@ -575,6 +653,8 @@ const shapeOf = (input: AnyInput): InputShape | undefined => {
 /** How an input reads as a sentence, for an error. */
 const describe = (input: AnyInput) => {
   switch (input.kind) {
+    case "neighbors":
+      return "a neighborhood of 3D positions"
     case "distance":
       return "a signed distance field"
     case "grid":
@@ -606,7 +686,11 @@ const identifier = /^[A-Za-z][A-Za-z0-9_]*$/
  * Links `blocks`, by the stage each runs in, naming `program` in what's wrong: each block's WGSL
  * with every hole written out, the declarations they reach in dependency order, and the inputs.
  */
-export const link = (program: string, blocks: Readonly<Record<string, Code<unknown> | undefined>>): Linked => {
+export const link = (
+  program: string,
+  blocks: Readonly<Record<string, Code<unknown> | undefined>>,
+  stepCompute = false,
+): Linked => {
   const {
     order,
     inputs: reads,
@@ -625,6 +709,15 @@ export const link = (program: string, blocks: Readonly<Record<string, Code<unkno
       }
       if (["count", "rate", "length"].includes(input.name)) {
         return fail(`"${input.name}" is a run's own option: give the input another name`)
+      }
+      if (input.kind === "neighbors") {
+        if (!stepCompute) return fail("use Space.input.neighbors in a Space.compute inside a simulation update")
+        const radius = Math.fround(input.radius)
+        const squared = Math.fround(radius * radius)
+        if (!Number.isFinite(squared) || squared < 2 ** -126) {
+          return fail(`give ${input.name} a positive radius whose square is a normal finite f32`)
+        }
+        if (!(radius > 0)) return fail(`give ${input.name} a positive radius`)
       }
       return `${fn}_${input.name}`
     },

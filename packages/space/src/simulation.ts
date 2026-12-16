@@ -32,6 +32,7 @@ import {
   noParams,
   type NoParams,
   type OutsideUpdate,
+  type OutsideCompute,
   type Params,
   paramsIssue,
   paramsOf,
@@ -258,7 +259,7 @@ export const simulation = <
     readonly state: Declared<Z> & Known<Z>
     readonly init: Code<IR> & BeforeCameras<IR> & OutsideUpdate<IR>
     readonly update:
-      | (Code<UR> & BeforeCameras<UR>)
+      | (Code<UR> & BeforeCameras<UR> & OutsideCompute<UR>)
       | ((step: Step.Step<NoInfer<Z>, NoInfer<A>, S["Type"]>) => Next & Step.ExactKeys<Z, Next>)
     readonly between?: Code<BR> & BeforeCameras<BR> & OutsideUpdate<BR>
   },
@@ -562,6 +563,7 @@ const stepSummary = (program: Definition, count: number) => {
         program: pass.name,
         count: pass.count ?? count,
         dependencies: pass.dependencies,
+        ...(pass.neighbors ? { neighbors: pass.neighbors } : {}),
       })),
     },
   }
