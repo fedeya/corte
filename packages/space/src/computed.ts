@@ -35,7 +35,7 @@ export interface Run {
  * (one row where they don't change), its steps a second and its last step, and the step at or
  * before the moment with how far toward the next.
  */
-export interface Stepped extends Pick<SimulationRead, "distanceFields"> {
+export interface Stepped extends Pick<SimulationRead, "distanceFields" | "graph"> {
   readonly table: Float32Array
   readonly rate: number
   readonly steps: number

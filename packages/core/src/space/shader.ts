@@ -89,6 +89,16 @@ export interface ComputeRun {
   /** A simulation's state at a moment: what identifies its run, and where the moment falls among its steps. */
   readonly simulation?: SimulationRead
 }
+const StepGraph = Schema.Struct({
+  temporaryBytes: Schema.Natural,
+  calls: Schema.Array(
+    Schema.Struct({
+      program: Schema.NonEmptyString,
+      count: Schema.Natural,
+      dependencies: Schema.Array(Schema.Natural),
+    }),
+  ),
+})
 const DistanceFields = Schema.Array(
   Schema.Struct({
     name: Schema.NonEmptyString,
@@ -107,6 +117,7 @@ const DistanceFields = Schema.Array(
  * moment with how far it is toward the next, from 0 up to 1.
  */
 export interface SimulationRead {
+  readonly graph?: typeof StepGraph.Type
   readonly params: string
   readonly distanceFields?: typeof DistanceFields.Type
   readonly rate: number
@@ -140,6 +151,7 @@ const Run: Schema.Codec<ComputeRun> = Schema.Struct({
     Schema.Struct({
       params: Schema.NonEmptyString,
       distanceFields: Schema.optionalKey(DistanceFields),
+      graph: Schema.optionalKey(StepGraph),
       rate: Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 10_000 })),
       steps: Schema.Int.check(Schema.isGreaterThanOrEqualTo(1)),
       step: Schema.Int.check(Schema.isGreaterThanOrEqualTo(0)),
@@ -250,6 +262,17 @@ export interface Definition {
     readonly state: ReadonlyArray<{ readonly name: string; readonly size: 1 | 2 | 3 | 4 }>
     readonly init: string
     readonly update: string
+    readonly graph?: {
+      readonly fixed: number
+      readonly stride: number
+      readonly checks: ReadonlyArray<string>
+      readonly passes: ReadonlyArray<{
+        readonly name: string
+        readonly wgsl: string
+        readonly count?: number
+        readonly dependencies: ReadonlyArray<number>
+      }>
+    }
     readonly between?: string
   }
   // A film's own declarations, dependencies first, each once. Each one's uses and

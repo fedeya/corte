@@ -473,6 +473,7 @@ export const summaries = () => {
               steps: stepped.steps,
               step: stepped.step,
               toward: stepped.toward,
+              ...(stepped.graph && { graph: stepped.graph }),
               ...(stepped.distanceFields && { distanceFields: stepped.distanceFields }),
               stateBytes: run.count * Object.values(run.outputs).reduce<number>((sum, size) => sum + size, 0) * 4,
             },

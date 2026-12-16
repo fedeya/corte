@@ -22,6 +22,23 @@ pub(crate) const FIELDS: usize = 8;
 /// of each input, at the slots after it. Each starts at `u32::MAX`.
 pub(crate) const MISSES: usize = 2 * FIELDS;
 
+/// A linked compute call writes slots of a shared working buffer. Fixed-size
+/// columns precede columns sized by the number of simulation elements.
+#[derive(serde::Deserialize)]
+pub(crate) struct Graph {
+    pub(crate) fixed: u32,
+    pub(crate) stride: u32,
+    pub(crate) passes: Vec<Pass>,
+    pub(crate) checks: Vec<String>,
+}
+
+#[derive(serde::Deserialize)]
+pub(crate) struct Pass {
+    pub(crate) name: String,
+    pub(crate) count: Option<u32>,
+    pub(crate) wgsl: String,
+}
+
 /// What a film declared of a simulation, as the source is made from it.
 pub(crate) struct Shape<'a> {
     pub(crate) name: &'a str,
@@ -29,6 +46,7 @@ pub(crate) struct Shape<'a> {
     pub(crate) attributes: &'a [(String, usize)],
     pub(crate) state: &'a [(String, usize)],
     pub(crate) init: &'a str,
+    pub(crate) graph: Option<&'a Graph>,
     pub(crate) update: &'a str,
     pub(crate) between: Option<&'a str>,
     pub(crate) inputs: &'a [super::super::data::Input],
@@ -57,12 +75,13 @@ pub(crate) fn stride(state: &[(String, usize)]) -> usize {
 
 /// The module, checked by naga: a mistake in a block names the block and its line.
 pub(crate) fn source(shape: &Shape<'_>) -> Result<String> {
-    let Shape { name, params, attributes, state, init, update, between, inputs, declarations, uses } = shape;
+    let Shape { name, params, attributes, state, init, update, graph, between, inputs, declarations, uses } = shape;
     use super::super::{data, link};
     if let Some(problem) = link::check(declarations, uses) {
         return Err(failure(format!("{name}: {problem}")));
     }
-    let blocks: Vec<&str> = [Some(*init), Some(*update), *between].into_iter().flatten().collect();
+    let passes = graph.map_or(&[][..], |g| &g.passes[..]);
+    let blocks: Vec<&str> = [Some(*init), Some(*update), *between].into_iter().flatten().chain(passes.iter().map(|pass| pass.wgsl.as_str())).collect();
     let reached = link::reached(declarations, uses, &blocks);
     let scope = link::program_scope(declarations, uses);
     let own = |code: &str| if reached.is_empty() { code.to_owned() } else { link::rename(code, &scope) };
@@ -88,10 +107,13 @@ pub(crate) fn source(shape: &Shape<'_>) -> Result<String> {
         writeln!(source, "@group(0) @binding({}) var<storage, read> filmIn{i}: array<f32>;", FIRST_ATTRIBUTE as usize + i).unwrap();
     }
     let after = FIRST_ATTRIBUTE as usize + attributes.len();
+    // A step borrows the readback scratch buffer at B. Only interpolation
+    // needs B for another state, and it runs after all the step dispatches.
+    let access = if graph.is_some() { "read_write" } else { "read" };
     writeln!(
         source,
         "@group(0) @binding({}) var<storage, read> filmA: array<f32>;
-@group(0) @binding({}) var<storage, read> filmB: array<f32>;
+@group(0) @binding({}) var<storage, {access}> filmB: array<f32>;
 @group(0) @binding({}) var<storage, read_write> filmOut: array<f32>;
 @group(0) @binding({}) var<storage, read_write> filmStatus: array<atomic<u32>>;",
         after,
@@ -167,6 +189,28 @@ fn stateAt(index: u32) -> FilmState {{
         writeln!(source, "{}", link::linked_source(declarations, i)).unwrap();
     }
 
+    if let Some(graph) = graph {
+        // Include the layout and diagnostics in the source cache key.
+        writeln!(source, "// graph {} {} {:?}", graph.fixed, graph.stride, graph.checks).unwrap();
+        writeln!(source, "fn filmStepIssue(i: u32) {{ atomicMin(&filmStatus[{}u + i], filmStepNow); }}", MISSES + 1 + inputs.len()).unwrap();
+        for (i, pass) in passes.iter().enumerate() {
+            let count = match pass.count {
+                Some(n) if (1..=4_194_304).contains(&n) => format!("{n}u"),
+                Some(_) => return Err(failure(format!("{name}: invalid population for {}", pass.name))),
+                None => "filmHeader.count".to_owned(),
+            };
+            let code = own(&pass.wgsl);
+            spans.push((format!("{} #{}", pass.name, i + 1), source.lines().count() + 1, code.lines().count()));
+            writeln!(source, "{code}
+@compute @workgroup_size({WORKGROUP})
+fn filmPass{i}(@builtin(global_invocation_id) id: vec3u, @builtin(num_workgroups) groups: vec3u) {{
+  let index = id.x + id.y * groups.x * {WORKGROUP}u;
+  if (index >= {count}) {{ return; }}
+  filmStepNow = filmHeader.base + filmTick.x;
+  filmCall{i}(index, {count});
+}}").unwrap();
+        }
+    }
     // The film's blocks, each the body of a function: where each starts, to name a mistake's line.
     let mut blocks = Vec::new();
     let mut block = |source: &mut String, label: &'static str, head: &str, start: &str, code: &str| {
@@ -262,7 +306,7 @@ mod tests {
 
     fn made(update: &str, between: Option<&str>) -> Result<String> {
         let (params, state, update, between) = rain(update, between);
-        source(&Shape { name: "Rain", params: &params, attributes: &[("home".into(), 2)], state: &state, init: "output.position = vec3f(attributes.home, 1.0);", update, between, inputs: &[], declarations: &[], uses: &Default::default() })
+        source(&Shape { name: "Rain", graph: None, params: &params, attributes: &[("home".into(), 2)], state: &state, init: "output.position = vec3f(attributes.home, 1.0);", update, between, inputs: &[], declarations: &[], uses: &Default::default() })
     }
 
     #[test]

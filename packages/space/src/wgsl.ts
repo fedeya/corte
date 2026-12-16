@@ -388,7 +388,7 @@ export class Declaration<R = never> implements Piece<R> {
 
 export const isCode = Schema.is(Schema.instanceOf(Code))
 export const isDeclaration = Schema.is(Schema.instanceOf(Declaration))
-const isRead = Schema.is(Schema.instanceOf(Read))
+export const isRead = Schema.is(Schema.instanceOf(Read))
 /**
  * WGSL a program runs, as a tagged template: a block's statements, or a fragment of them. It
  * interpolates an input's reads (`${field.sample}(p)`), shared declarations (`${bounce}(p, v)`),

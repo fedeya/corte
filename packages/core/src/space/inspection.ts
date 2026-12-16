@@ -116,6 +116,8 @@ export interface ComputeSummary {
     readonly step: number
     readonly toward: number
     readonly stateBytes: number
+    /** Calls in execution order, their zero-based dependencies and peak intermediate storage per step. */
+    readonly graph?: NonNullable<SimulationRead["graph"]>
     /** Each signed grid in local coordinates and its three rows of four local-to-world numbers at this step. */
     readonly distanceFields?: NonNullable<SimulationRead["distanceFields"]>
   }

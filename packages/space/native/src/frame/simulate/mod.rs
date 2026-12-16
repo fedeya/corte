@@ -54,6 +54,9 @@ pub(crate) struct Pipelines {
     layout: wgpu::BindGroupLayout,
     init: wgpu::ComputePipeline,
     update: wgpu::ComputePipeline,
+    passes: Vec<(wgpu::ComputePipeline, Option<u32>)>,
+    temporary: (u32, u32),
+    checks: Vec<String>,
     read: wgpu::ComputePipeline,
     pub(crate) state: Vec<(String, usize)>,
     pub(crate) attributes: Vec<usize>,
@@ -92,7 +95,7 @@ pub(crate) fn compile(gpu: &Gpu, shape: &Shape<'_>) -> Result<Arc<Pipelines>> {
     let mut entries = vec![buffer(0, wgpu::BufferBindingType::Uniform, false), buffer(1, wgpu::BufferBindingType::Uniform, true), buffer(2, read, false)];
     let after = FIRST_ATTRIBUTE + shape.attributes.len() as u32;
     for binding in FIRST_ATTRIBUTE..after + 2 {
-        entries.push(buffer(binding, read, false));
+        entries.push(buffer(binding, if binding == after + 1 && shape.graph.is_some() { write } else { read }, false));
     }
     entries.push(buffer(after + 2, write, false));
     entries.push(buffer(after + 3, write, false));
@@ -111,6 +114,7 @@ pub(crate) fn compile(gpu: &Gpu, shape: &Shape<'_>) -> Result<Arc<Pipelines>> {
         })
     };
     let (init, update, read) = (pipeline("filmInit"), pipeline("filmUpdate"), pipeline("filmRead"));
+    let passes = shape.graph.map(|graph| graph.passes.iter().enumerate().map(|(i, call)| (pipeline(&format!("filmPass{i}")), call.count)).collect()).unwrap_or_default();
     if let Some(error) = pollster::block_on(scope.pop()) {
         return Err(failure(format!("{}: {error}", shape.name)));
     }
@@ -119,6 +123,9 @@ pub(crate) fn compile(gpu: &Gpu, shape: &Shape<'_>) -> Result<Arc<Pipelines>> {
         layout,
         init,
         update,
+        passes,
+        temporary: shape.graph.map_or((0, 0), |g| (g.fixed, g.stride)),
+        checks: shape.graph.map(|g| g.checks.clone()).unwrap_or_default(),
         read,
         state: shape.state.to_vec(),
         attributes: shape.attributes.iter().map(|(_, size)| *size).collect(),
@@ -300,7 +307,14 @@ impl Entry {
         }
         let saved = (PER_RUN / bytes).min(SAVES) as u32;
         let every = if saved == 0 { u32::MAX } else { call.steps.div_ceil(saved).max(1) };
-        let resident = values.len() as u64 * 4 + attributes.iter().map(wgpu::Buffer::size).sum::<u64>() + 3 * bytes;
+        let (fixed, per_element) = pipelines.temporary;
+        let temporary = (u64::from(fixed) + u64::from(per_element) * u64::from(call.count)).saturating_mul(4);
+        if temporary > most {
+            return Err(failure(format!("{name}: intermediate columns need {temporary} bytes, this GPU holds {most}. Reduce count or keep fewer columns live together")));
+        }
+        let scratch = bytes.max(temporary);
+        let work = pipelines.passes.iter().map(|(_, count)| u64::from(count.unwrap_or(call.count))).sum::<u64>() + u64::from(call.count);
+        let resident = values.len() as u64 * 4 + attributes.iter().map(wgpu::Buffer::size).sum::<u64>() + 2 * bytes + scratch;
         RESIDENT.fetch_add(resident, Relaxed);
         Ok(Entry {
             count: call.count,
@@ -312,14 +326,14 @@ impl Entry {
             working: [state_buffer(gpu, "simulation state", bytes), state_buffer(gpu, "simulation state", bytes)],
             held: [None, None],
             cur: 0,
-            scratch: state_buffer(gpu, "simulation read", bytes),
-            steps: counts(gpu, "simulation steps", pipelines.inputs.len()),
+            scratch: state_buffer(gpu, "simulation read", scratch),
+            steps: counts(gpu, "simulation steps", pipelines.inputs.len() + pipelines.checks.len()),
             every,
             most: saved as usize,
             saved: BTreeMap::new(),
             recent: VecDeque::new(),
             recent_most: (RECENT / bytes).min(8) as usize,
-            chunk: (ELEMENT_STEPS / u64::from(call.count.max(1))).clamp(1, u64::from(TICKS)) as u32,
+            chunk: (ELEMENT_STEPS / work.max(1)).clamp(1, u64::from(TICKS)) as u32,
             reserved: 0,
             resident,
             pipelines,
@@ -464,7 +478,7 @@ impl Entry {
         let header = self.header(gpu, base, 0.0, &[])?;
         let [a, b] = &self.working;
         // From working state 0 into 1, and from 1 into 0; `init` writes either, reading nothing.
-        let groups = [self.group(gpu, &header, a, a, b, &self.steps), self.group(gpu, &header, b, b, a, &self.steps)];
+        let groups = [self.group(gpu, &header, a, &self.scratch, b, &self.steps), self.group(gpu, &header, b, &self.scratch, a, &self.steps)];
         let init = |into: usize| if into == 0 { &groups[1] } else { &groups[0] };
         let align = ticks(gpu).align;
         let mut encoder = gpu.device.create_command_encoder(&wgpu::CommandEncoderDescriptor { label: Some("simulation steps") });
@@ -485,8 +499,13 @@ impl Entry {
                                 pass.set_bind_group(0, init(into), &[0]);
                             }
                             Op::Step { from, tick } => {
-                                pass.set_pipeline(&self.pipelines.update);
                                 pass.set_bind_group(0, &groups[from], &[tick * align]);
+                                for (pipeline, count) in &self.pipelines.passes {
+                                    let (x, y, _) = grid(gpu, count.unwrap_or(self.count));
+                                    pass.set_pipeline(pipeline);
+                                    pass.dispatch_workgroups(x, y, 1);
+                                }
+                                pass.set_pipeline(&self.pipelines.update);
                             }
                             _ => unreachable!("only dispatches are recorded in a pass"),
                         }
@@ -540,11 +559,11 @@ impl Entry {
         } else {
             self.reach(gpu, n)?;
         }
-        let (after, before) = (self.cur, if blend { 1 - self.cur } else { self.cur });
+        let before = if blend { 1 - self.cur } else { self.cur };
         let (across, down, grid) = grid(gpu, self.count);
         let header = self.header(gpu, n, if blend { call.toward } else { 0.0 }, &call.bounds)?;
         let status = counts(gpu, "simulation check", self.pipelines.inputs.len());
-        let group = self.group(gpu, &header, &self.working[before], &self.working[after], &self.scratch, &status);
+        let group = self.group(gpu, &header, &self.working[before], &self.working[1 - before], &self.scratch, &status);
         let mut encoder = gpu.device.create_command_encoder(&wgpu::CommandEncoderDescriptor { label: Some("simulation read") });
         {
             let timed = crate::frame::timing::slot();
@@ -586,7 +605,7 @@ impl Entry {
         gpu.queue.submit([encoder.finish()]);
         let lists = self.pipelines.inputs.iter().map(|input| input.name().to_owned()).collect::<Vec<_>>();
         checks.simulation(status, self.pipelines.name.clone(), self.pipelines.state.iter().map(|(name, _)| name.clone()).collect(), lists.clone(), self.count, n, self.rate);
-        checks.simulation_steps(self.steps.clone(), self.pipelines.name.clone(), lists, n, self.rate);
+        checks.simulation_steps(self.steps.clone(), self.pipelines.name.clone(), lists, self.pipelines.checks.clone(), if blend { n + 1 } else { n }, self.rate);
         Ok(())
     }
 }

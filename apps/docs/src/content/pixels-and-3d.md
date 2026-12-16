@@ -677,7 +677,7 @@ give its outputs to `h.instances.placements` as columns: see
 
 Rain that bounces, sparks that scatter, a flock that steers by its neighbours: where each of
 them is depends on where it was. `Space.simulation` declares the state each element carries and
-two WGSL blocks, one that makes the first state and one that makes the next from the last. Run it
+how to make the first state and the next one. Run it
 in the timeline, as `Animation.simulate` and `Physics.simulate` are run, and read it in a view with
 `Space.sample`: one `Space.Computed` for each field of the state at the view's moment.
 
@@ -761,6 +761,63 @@ mistake in the options or the parameters dies in the timeline, saying what to wr
 `corte frame` a run is listed under `computes` with its `simulation`: its rate, its last step, the
 step read and the bytes of its state. Run `corte frame examples/features/Rain.ts --at 4s --output
 rain.png` in the repository for rain that bounces off an umbrella crossing a street at night.
+
+### Several calculations in one step
+
+A bead in a cord needs to know where its neighbours ended up after each correction.
+Give `update` a function that connects `Space.compute` calls. Space calls it once when
+you define the simulation. The GPU runs the connected calculations for each physical
+step. Here each pass smooths a row of heights while keeping the ends fixed.
+
+```ts
+import { Space } from "corte-video"
+
+const row = Space.input.list("row")
+const Smooth = Space.compute("Smooth", {
+  attributes: { height: { size: 1 } },
+  outputs: { height: { size: 1 } },
+  wgsl: Space.wgsl`
+    let i = input.index;
+    output.height = attributes.height;
+    if (i > 0u && i + 1u < input.count) {
+      let average = 0.5 * (${row.load}(i - 1u) + ${row.load}(i + 1u));
+      output.height = mix(attributes.height, average, 0.4);
+    }`,
+})
+
+export const Ripple = Space.simulation("Ripple", {
+  state: { height: { size: 1 }, previous: { size: 1 } },
+  init: Space.wgsl`output.height = random(input.index, 3u);`,
+  update: ({ state }) => {
+    let height = state.height
+    for (let i = 0; i < 4; i++) height = Smooth.with({ height, row: height }).height
+    return { height, previous: state.height }
+  },
+})
+```
+
+Each call finishes for every element before the next one reads it. Reusing a result
+shares its calculation. Calling the same program again makes a separate calculation.
+The four passes take one step on the clock. The original `state.height` stays available,
+and only the fields returned from `update` reach `between`, `Space.sample` and saved states.
+
+- Bind `state` and `attributes` columns as attributes for one row per element. A list
+  input accepts a whole column for indexed reads, even when the populations differ.
+  For example, a program reading that list can have `count: 256` and then supply
+  its output as a list to a program with the original population.
+- Bind `params`, `seconds` (step duration), `time` (elapsed seconds), `step` (step number)
+  and `count` as symbolic values. Do arithmetic in WGSL. For a call with a fixed count
+  and no other symbolic arguments, use `count: elements(256)` from the update's argument.
+  Return columns of the simulation's population. Use its `count` for a call without
+  attributes that produces such a column.
+- Give external inputs, including moving obstacles, to `.simulate`. TypeScript follows
+  the inputs of the calls that produce the returned columns. When a correction adds
+  an external input, initialize the loop variable with that first correction and
+  repeat from iteration one so its type includes the input.
+- In `corte frame --json`, `simulation.graph.calls` lists each program in order with
+  its count and dependencies as zero-based positions in the list. `temporaryBytes`
+  measures the working space shared by intermediate results. `stateBytes` measures
+  a saved step. See `examples/features/Cord.ts` for a moving cord.
 
 ### A moving obstacle from the parts you draw
 
