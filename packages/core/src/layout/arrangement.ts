@@ -1,5 +1,5 @@
 import type * as Scene from "../scene.ts"
-import { anchorRef } from "./alignment.ts"
+import { attached } from "./alignment.ts"
 import type { Diagnostics, MissingSize, Where } from "./diagnostics.ts"
 import type { GroupRoom } from "./group-room.ts"
 import type { MeasureChildren } from "./measurement.ts"
@@ -63,7 +63,7 @@ export const partition = (
   nodes.forEach((child, index) => {
     const where = childAt(child, index)
     // A group that only reads points, as `Video.measure` draws, sits over its group's inside too.
-    if (child._tag === "LinkedPath" || anchorRef(child.at) !== undefined || measuring(child)) {
+    if (child._tag === "LinkedPath" || attached(child) || measuring(child)) {
       attachments.push({ child, index, where })
     } else items.push({ child, index, where })
   })

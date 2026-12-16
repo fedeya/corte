@@ -3,10 +3,13 @@ import type * as Scene from "../scene.ts"
 import * as Drawn from "./drawn.ts"
 import { profile } from "../scene/stroke.ts"
 import { transformAffine, identity } from "./affine.ts"
-import { anchorRef, share } from "./alignment.ts"
+import { attached, pivotOf, share } from "./alignment.ts"
 import { resolve, type Sized } from "./sizing.ts"
 
 type Point = Scene.Point
+
+/** A laid box, and its baselines for an anchor on one. */
+type Box = Pick<Sized, "width" | "height" | "baseline" | "lastBaseline">
 
 /** Nodes laid out in a box of their own: each at its index, and the order they're painted in when it isn't theirs. */
 export interface Inside {
@@ -16,10 +19,15 @@ export interface Inside {
 
 const isPoint = (value: Scene.Origin | Scene.Coordinate): value is Point =>
   value === "start" || value === "center" || value === "end"
-const originOf = (origin: Scene.Origin | undefined, width: number, height: number): Drawn.Point => {
+const originOf = (
+  origin: Scene.Origin | undefined,
+  width: number,
+  height: number,
+  pivot?: Drawn.Point,
+): Drawn.Point => {
   const axis = (value: Point | Scene.Coordinate, size: number) =>
     isPoint(value) ? share(value) * size : resolve(value, size)
-  if (origin === undefined) return { x: width / 2, y: height / 2 }
+  if (origin === undefined) return pivot ?? { x: width / 2, y: height / 2 }
   if (isPoint(origin)) return { x: share(origin) * width, y: share(origin) * height }
   return { x: axis(origin.x, width), y: axis(origin.y, height) }
 }
@@ -45,14 +53,10 @@ const withoutOpacity = (node: Drawn.Node): Drawn.Node => {
  * The laid node with its effects: a group takes them itself; a leaf with a move, a turn, a clip
  * or a filter is wrapped in a group that's the same node, drawn at its path.
  */
-export const withEffects = (
-  node: Scene.Node,
-  size: { readonly width: number; readonly height: number },
-  leaf: Sized["emit"],
-) => {
+export const withEffects = (node: Scene.Node, size: Box, leaf: Sized["emit"]) => {
   const { translate, transform, clip, blur, shadow, blend, color } = node
   const wrapped =
-    (node._tag !== "LinkedPath" && anchorRef(node.at) !== undefined) ||
+    (node._tag !== "LinkedPath" && attached(node)) ||
     translate !== undefined ||
     transform !== undefined ||
     clip !== undefined ||
@@ -69,12 +73,8 @@ export const withEffects = (
 }
 
 /** What a node's style does to its laid box, at (`x`, `y`), as a group writes it. */
-export const effectsOf = (
-  node: Scene.Node,
-  { width, height }: { readonly width: number; readonly height: number },
-  x: number,
-  y: number,
-) => {
+export const effectsOf = (node: Scene.Node, size: Box, x: number, y: number) => {
+  const { width, height } = size
   const { opacity, translate, transform, clip, blur, shadow, blend, color } = node
   const radius = node._tag === "Group" || node._tag === "Rect" ? node.radius : undefined
   const cornered = radiusOf(radius, width, height)
@@ -85,7 +85,17 @@ export const effectsOf = (
       ? {}
       : "matrix" in transform
         ? { transform }
-        : { transform: { ...transform, origin: originOf(transform.origin, width, height) } }),
+        : {
+            transform: {
+              ...transform,
+              origin: originOf(
+                transform.origin,
+                width,
+                height,
+                node._tag === "LinkedPath" ? undefined : pivotOf(node, size),
+              ),
+            },
+          }),
     ...(clip === undefined
       ? {}
       : {

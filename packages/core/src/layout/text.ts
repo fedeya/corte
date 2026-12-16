@@ -162,19 +162,23 @@ export const textLayout = ({
       height: boxHeight,
       baseline: firstBaseline,
       lastBaseline,
-      emit: withEffects(node, { width, height: boxHeight }, (x, y, lineAlign) => {
-        const align = node.textAlign ?? (follows ? lineAlign : undefined) ?? "start"
-        // Its spans' gradients, as its own, are in its box.
-        const text = set(runs, scale, (fill, along) => paintIn(fill, x, y, width, boxHeight, along))
-        return {
-          ...text,
-          x: align === "start" ? x - bounds.left : x + share(align) * width,
-          y: y - top,
-          ...glyphsOf(node, x, y, width, boxHeight, align),
-          fontSize: node.fontSize * scale,
-          ...(node.letterSpacing === undefined ? {} : { letterSpacing: node.letterSpacing * scale }),
-        }
-      }),
+      emit: withEffects(
+        node,
+        { width, height: boxHeight, baseline: firstBaseline, lastBaseline },
+        (x, y, lineAlign) => {
+          const align = node.textAlign ?? (follows ? lineAlign : undefined) ?? "start"
+          // Its spans' gradients, as its own, are in its box.
+          const text = set(runs, scale, (fill, along) => paintIn(fill, x, y, width, boxHeight, along))
+          return {
+            ...text,
+            x: align === "start" ? x - bounds.left : x + share(align) * width,
+            y: y - top,
+            ...glyphsOf(node, x, y, width, boxHeight, align),
+            fontSize: node.fontSize * scale,
+            ...(node.letterSpacing === undefined ? {} : { letterSpacing: node.letterSpacing * scale }),
+          }
+        },
+      ),
     }
   }
 

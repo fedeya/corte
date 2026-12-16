@@ -1,6 +1,6 @@
 import { type Assets, GoogleFonts, Scene, Sound, Video } from "corte-video"
 import { Duration, Effect } from "effect"
-import { Key, type KeyName } from "./keys.ts"
+import { beret, crownedKey, Key, type KeyName } from "./keys.ts"
 import { color, drawingOf, type Format, per, Picture } from "./look.ts"
 
 // What every short of the reel shares: the stage, the timing on the band's beat, the intertitles,
@@ -96,26 +96,28 @@ export const Pose = (h: Video.H, name: KeyName, x: number, ground: number, tall:
     .children(Key(h, name, 0, 0, tall, flip))
 
 /**
- * Where the beret sits on each of Clac's drawings, once it has taken it: on top of the clap stick,
- * at a share of the drawing's height across from its middle and up from its feet, tilted with the
- * stick, and as wide as a share of the drawing's height.
+ * How wide the beret is on each of Clac's drawings that has a crown, in the drawing's own pixels: a
+ * close-up's is wider.
  */
-const crowns: Partial<Record<KeyName, readonly [x: number, y: number, tilt: number, size: number]>> = {
-  "clac-idle": [0.02, 0.985, 4, 0.25],
-  "clac-wave": [0.05, 0.88, -14, 0.22],
-  "clac-show": [-0.16, 0.885, -12, 0.22],
-  "clac-back": [0.03, 0.9, -12, 0.2],
-  "clac-sing": [-0.1, 0.85, -18, 0.23],
-  "clac-sign": [0.0, 0.935, 0, 0.19],
-  "clac-clap": [0.0, 0.96, 8, 0.34],
-  "clac-sweet2": [0.01, 0.975, 6, 0.36],
-  "clac-dark": [0.04, 0.955, 6, 0.34],
-  "clac-lunge": [0.03, 0.905, -2, 0.35],
-  "clac-scheme": [0.08, 0.952, -18, 0.26],
-  "clac-joy": [0.04, 0.86, -30, 0.22],
+const beretWidths: Partial<Record<KeyName, number>> = {
+  "clac-idle": 701,
+  "clac-wave": 653,
+  "clac-show": 646,
+  "clac-back": 609,
+  "clac-sing": 695,
+  "clac-sign": 569,
+  "clac-clap": 738,
+  "clac-sweet2": 908,
+  "clac-dark": 936,
+  "clac-lunge": 1075,
+  "clac-scheme": 779,
+  "clac-joy": 618,
 }
 
-/** A key drawing of Clac wearing the director's beret, `squash`ed from its feet. */
+/**
+ * A key drawing of Clac wearing the director's beret, `squash`ed from its feet. The beret sits on
+ * the drawing's crown by its band and turns and scales with the drawing.
+ */
 export const Crowned = (
   h: Video.H,
   name: KeyName,
@@ -125,13 +127,28 @@ export const Crowned = (
   squash = 1,
   flip = false,
 ) => {
-  const crown = crowns[name]
+  const pose = crownedKey(name)
+  const width = beretWidths[name]
+  const head = pose === undefined ? undefined : Video.ref(h.id("crowned", name), pose)
+  const hat = Video.ref(h.id("crowned-beret", name), beret)
   return h.group
     .geometry({ at: { x, y: ground } })
     .style({ transform: { origin: { x: 0, y: 0 }, scaleY: squash, scaleX: (2 - squash) * (flip ? -1 : 1) } })
     .children(
-      Key(h, name, 0, 0, tall),
-      ...(crown === undefined ? [] : [Beret(h, crown[0] * tall, -crown[1] * tall, crown[2], crown[3] * tall)]),
+      head === undefined ? Key(h, name, 0, 0, tall) : Key(h, name, 0, 0, tall).id(head.id),
+      ...(head === undefined || width === undefined
+        ? []
+        : [
+            h.image
+              .source(beret)
+              .id(hat.id)
+              .geometry({
+                at: head.point("crown"),
+                anchor: hat.point("band"),
+                inherit: { rotation: 1, scale: 1 },
+                width,
+              }),
+          ]),
     )
 }
 
