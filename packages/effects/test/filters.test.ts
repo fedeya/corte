@@ -344,8 +344,24 @@ it.effect("maps a layer's light along colors, mixed as a gradient mixes them, an
     const encoded = yield* ramp(Filters.GradientMap.with({ colors: ["#FF0000", "#0000FF"], interpolation: "srgb" }))
     for (let x = 0; x < 120; x += 7) expect(hexAt(encoded, x, 40).slice(3, 5)).toBe("00")
     close(hexAt(encoded, 60, 40), "#800080")
-    for (const x of [0, 30, 60, 90, 119]) {
-      close(hexAt(encoded, x, 40), Scene.colorInterpolator("srgb")("#FF0000", "#0000FF", light(x)))
+
+    // Every pixel, in every interpolation, takes the color its light falls on between the map's
+    // colors, the darkest included, where a mix like "srgb-linear" bends most.
+    const maps = [
+      ["#000000", "#FFFFFF"],
+      ["#FF0000", "#0000FF"],
+      ["#05030F", "#B7307A", "#FCE97A"],
+    ]
+    const along = (colors: ReadonlyArray<string>, interpolation: Scene.ColorInterpolation, share: number) => {
+      const steps = colors.length - 1
+      const step = Math.min(Math.floor(share * steps), steps - 1)
+      return Scene.colorInterpolator(interpolation)(colors[step]!, colors[step + 1]!, share * steps - step)
+    }
+    for (const interpolation of Scene.ColorInterpolation.literals) {
+      for (const colors of maps) {
+        const drawn = yield* ramp(Filters.GradientMap.with({ colors, interpolation }))
+        for (let x = 0; x < 120; x++) close(hexAt(drawn, x, 40), along(colors, interpolation, light(x)))
+      }
     }
 
     const banded = yield* ramp(Filters.Posterize.with({ levels: 3 }))

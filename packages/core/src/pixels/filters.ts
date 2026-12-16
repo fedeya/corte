@@ -113,16 +113,29 @@ export const HolesParams = Schema.Struct({
 
 const packHex = (color: string): number => Number.parseInt(color.slice(1), 16)
 
-// The filter steps straight between the colors it's handed, so a map's colors go to it mixed as
-// `Css.mix` mixes them, this many steps between two of the film's, which the filter keeps exactly.
-// So close together, a straight step between two of them strays by less than a level.
-const rampSteps = 64
-const ramp = (colors: ReadonlyArray<string>, interpolation: Css.Interpolation | undefined): ReadonlyArray<string> =>
-  colors.flatMap((from, index) => {
+// The filter steps straight between the colors it's handed, evenly spaced by light, so a map goes
+// to it as `Css.mix` mixes its colors, at this many even steps of light, the film's colors kept
+// exactly. A step is a thousandth of the way: even where a mix bends most, as `"srgb-linear"` does
+// near black, a straight step strays by less than a tenth of a level.
+const rampSteps = 1024
+// A film animates few maps, so the last few are kept rather than mixed again every frame.
+const ramps = new Map<string, ReadonlyArray<number>>()
+const keptRamps = 32
+const ramp = (colors: ReadonlyArray<string>, interpolation: Css.Interpolation | undefined): ReadonlyArray<number> => {
+  const key = `${interpolation ?? Css.defaultInterpolation} ${colors.join(" ")}`
+  const kept = ramps.get(key)
+  if (kept !== undefined) return kept
+  const each = Math.ceil(rampSteps / Math.max(1, colors.length - 1))
+  const made = colors.flatMap((from, index) => {
     const to = colors[index + 1]
-    if (to === undefined) return [from]
-    return Array.from({ length: rampSteps }, (_, step) => Css.mix(from, to, step / rampSteps, interpolation))
+    if (to === undefined) return [packHex(from)]
+    const mix = Css.between(from, to, interpolation)
+    return Array.from({ length: each }, (_, step) => packHex(mix(step / each)))
   })
+  if (ramps.size >= keptRamps) ramps.delete(ramps.keys().next().value ?? key)
+  ramps.set(key, made)
+  return made
+}
 
 const toNative = {
   Dither: ({ palette, pattern = "bayer4", bias = 0 }: typeof DitherParams.Type) => ({
@@ -135,7 +148,7 @@ const toNative = {
   Posterize: ({ levels }: typeof PosterizeParams.Type) => ({ kind: "Posterize" as const, levels }),
   GradientMap: ({ colors, interpolation }: typeof GradientMapParams.Type) => ({
     kind: "GradientMap" as const,
-    colors: ramp(colors, interpolation).map(packHex),
+    colors: ramp(colors, interpolation),
   }),
   Displace: ({ amount, size, detail = 2, seed = 0, offset }: typeof DisplaceParams.Type) => ({
     kind: "Displace" as const,

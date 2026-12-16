@@ -90,7 +90,15 @@ const made = (mode: (typeof ways)[Interpolation]["mode"], channels: Channels, al
  * share past 0 or 1, as an easing that overshoots gives, goes on past the end, and the result is
  * clamped into sRGB. This is the one rule for every mix corte makes between two colors.
  */
-export const mix = (from: string, to: string, share: number, interpolation: Interpolation = defaultInterpolation) => {
+export const mix = (from: string, to: string, share: number, interpolation: Interpolation = defaultInterpolation) =>
+  between(from, to, interpolation)(share)
+
+/** `mix` between two colors read once, for many shares of the way. */
+export const between = (
+  from: string,
+  to: string,
+  interpolation: Interpolation = defaultInterpolation,
+): ((share: number) => string) => {
   const way = ways[interpolation]
   const into = converter(way.mode)
   const read = (text: string): Channels | undefined => {
@@ -99,25 +107,32 @@ export const mix = (from: string, to: string, share: number, interpolation: Inte
   }
   const a = read(from)
   const b = read(to)
-  if (a === undefined || b === undefined) return from
+  if (a === undefined || b === undefined) return () => from
   const alphaA = a["alpha"] ?? 1
   const alphaB = b["alpha"] ?? 1
-  const alpha = alphaA + (alphaB - alphaA) * share
-  const channels = getMode(way.mode).channels.filter((channel) => channel !== "alpha")
-  const mixed = Object.fromEntries(
-    channels.map((channel) => {
+  // Each channel as where it starts and how far it goes: premultiplied, or a hue's turn.
+  const channels = getMode(way.mode)
+    .channels.filter((channel) => channel !== "alpha")
+    .map((channel) => {
       const [x = 0, y = 0] = [a[channel] ?? b[channel], b[channel] ?? a[channel]]
       if (channel === "h") {
         const start = ((x % 360) + 360) % 360
         const end = ((y % 360) + 360) % 360
-        return [channel, start + way.hue(end - start) * share]
+        return { channel, hue: true, start, run: way.hue(end - start) }
       }
-      const premultiplied = x * alphaA + (y * alphaB - x * alphaA) * share
-      return [channel, alpha === 0 ? 0 : premultiplied / alpha]
-    }),
-  )
-  const hex = formatHex8(clampRgb(made(way.mode, mixed, Math.min(1, Math.max(0, alpha))))).toUpperCase()
-  return hex.endsWith("FF") ? hex.slice(0, 7) : hex
+      return { channel, hue: false, start: x * alphaA, run: y * alphaB - x * alphaA }
+    })
+  return (share) => {
+    const alpha = alphaA + (alphaB - alphaA) * share
+    const mixed = Object.fromEntries(
+      channels.map(({ channel, hue, start, run }) => {
+        const value = start + run * share
+        return [channel, hue ? value : alpha === 0 ? 0 : value / alpha]
+      }),
+    )
+    const hex = formatHex8(clampRgb(made(way.mode, mixed, Math.min(1, Math.max(0, alpha))))).toUpperCase()
+    return hex.endsWith("FF") ? hex.slice(0, 7) : hex
+  }
 }
 
 // Palettes, 3D lighting and float3 uniforms carry RGB only.
