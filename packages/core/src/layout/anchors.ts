@@ -410,8 +410,13 @@ export const resolve = (
     }
     return map
   }
+  // While a frame is probed around a point, a probe that falls off a deformation says nothing.
+  let probing = false
+  const report: typeof fail = (...args) => {
+    if (!probing) fail(...args)
+  }
   const cannotMap = (where: Where, id: string) =>
-    fail(
+    report(
       where,
       "AnchorTransform",
       `the point on ${JSON.stringify(id)} can't be mapped into this group: check the scale and coordinates of both drawings`,
@@ -437,7 +442,7 @@ export const resolve = (
         if (sheet !== undefined) {
           const rest = Sheet.unwarp(sheet, point)
           if (rest === undefined) {
-            fail(
+            report(
               where,
               "AnchorTransform",
               "The point on " + id + " must fall on exactly one part of the deformed drawing",
@@ -515,11 +520,25 @@ export const resolve = (
       return point === collapsed ? undefined : point
     }
     const origin = at(0, 0)
-    const ahead = at(along.x, along.y)
-    const beside = at(-along.y, along.x)
-    if (origin === undefined || ahead === undefined || beside === undefined) return undefined
-    const u = { x: ahead.x - origin.x, y: ahead.y - origin.y }
-    const v = { x: beside.x - origin.x, y: beside.y - origin.y }
+    if (origin === undefined) return undefined
+    // A step each way along an axis, back where forward leaves a deformation's edge.
+    const toward = (x: number, y: number) => {
+      probing = true
+      try {
+        const ahead = at(x, y)
+        if (ahead !== undefined) return { x: ahead.x - origin.x, y: ahead.y - origin.y }
+        const behind = at(-x, -y)
+        return behind === undefined ? undefined : { x: origin.x - behind.x, y: origin.y - behind.y }
+      } finally {
+        probing = false
+      }
+    }
+    const u = toward(along.x, along.y)
+    const v = toward(-along.y, along.x)
+    if (u === undefined || v === undefined) {
+      cannotMap(where, id)
+      return undefined
+    }
     const cross = u.x * v.y - u.y * v.x
     return {
       point: origin,
@@ -547,11 +566,18 @@ export const resolve = (
     if (target === undefined || at === undefined) return
     const name = nameOf(at)
     const node = entry.node
-    const frame = frameAt(target, where, name)
+    // Only what it inherits asks which way the point faces and how big its pixels are.
+    const inherits = (inherit?.rotation ?? 0) !== 0 || (inherit?.scale ?? 0) !== 0
+    const pinned = inherits ? undefined : pointAt(target, where, name)
+    const frame = inherits
+      ? frameAt(target, where, name)
+      : pinned === undefined || pinned === collapsed
+        ? undefined
+        : { point: pinned, angle: 0, scale: 1, mirrored: false }
     // Its anchor in its own axes: the point of a drawing in it, as its own deformation draws it and
     // facing the way it's drawn; or its box's.
     const within = own === undefined ? pin : pointAt(own.local, where, name)
-    const toward = own === undefined ? { angle: 0 } : frameAt(own.local, where, name)
+    const toward = own === undefined || !inherits ? { angle: 0 } : frameAt(own.local, where, name)
     // Layout wraps every drawing placed after it in a group of its own.
     if (
       frame === undefined ||

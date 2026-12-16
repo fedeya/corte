@@ -50,9 +50,9 @@ export interface Laid {
   readonly sizes: Sizes
 }
 
-/** A node's own `align` point of its group's inside, as a point there. */
-const alignedAt = (align: Scene.Align | undefined): Scene.Position => {
-  const { x, y } = alignOf(align, undefined)
+/** A node's `align` point of its group's inside, over its group's own, as a point there. */
+const alignedAt = (own: Scene.Align | undefined, group: Scene.Align | undefined): Scene.Position => {
+  const { x, y } = alignOf(own, group)
   return { x: `${share(x) * 100}%`, y: `${share(y) * 100}%` }
 }
 
@@ -94,7 +94,9 @@ const layFrame = (frame: Scene.Frame, fonts: Metrics.Fonts, sizes: Sizes): Laid 
     if (!hasReferences) return inside
     return { ...inside, children: resolve(Drawn.Group(inside), tile).children }
   })
+  const alignments = new WeakMap<Scene.Node, Scene.Align>()
   const groups = groupLayout({
+    alignments,
     measurements: measurements(lay, reports.measure),
     diagnostics: reports,
     sizing: size,
@@ -173,7 +175,7 @@ const layFrame = (frame: Scene.Frame, fonts: Metrics.Fonts, sizes: Sizes): Laid 
       if (placing()) {
         boxes.set(node, box)
         // Placed after layout, it's pinned at its `at`, or at its own `align` point of its group's inside.
-        const at = placedAfter(node) ? (node.at ?? alignedAt(node.align)) : undefined
+        const at = placedAfter(node) ? (node.at ?? alignedAt(node.align, alignments.get(node))) : undefined
         const namedSpans = node._tag === "Text" && node.runs?.some((run) => run.id !== undefined) === true
         const framing = node._tag === "Group" ? node.framing : undefined
         const resolves =

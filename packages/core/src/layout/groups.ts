@@ -47,7 +47,10 @@ export const groupLayout = ({
   sizing: { own, aspectSized },
   paints: { paintIn, strokeIn },
   linkedPath,
+  alignments,
 }: {
+  /** The alignment each child placed after layout takes from its group, for when it has no `at`. */
+  readonly alignments: WeakMap<Scene.Node, Scene.Align>
   readonly measurements: Measurements
   readonly diagnostics: Pick<Diagnostics, "warn" | "fail" | "ignoreSpan" | "missingSize">
   readonly sizing: Pick<Sizing, "own" | "aspectSized">
@@ -175,6 +178,8 @@ export const groupLayout = ({
     }
     // References use the finished group's room, without contributing to its size.
     for (const { child, index, where } of attachments) {
+      // An overlap aligns what it holds to a point of its inside, as the drawing's own align would.
+      if (layout.direction === "overlap" && layout.align !== undefined) alignments.set(child, layout.align)
       let sized: Sized
       if (child._tag === "LinkedPath") {
         sized = { width: 0, height: 0, emit: () => linkedPath(child, where) }

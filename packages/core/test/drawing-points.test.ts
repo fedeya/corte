@@ -439,3 +439,54 @@ it("takes no turn from an aligned drawing's point when it has no at", () => {
   const [topLeft, topRight] = corners(nodes, "hat")
   expect(topRight.y - topLeft.y).toBeCloseTo(0, 6)
 })
+
+it("puts a drawing pinned by its own point, with no at, at its group's align point", () => {
+  const nodes = inspect(
+    Scene.Group({
+      width: 400,
+      height: 300,
+      layout: { direction: "overlap", align: "center" },
+      children: [
+        Scene.Image({
+          id: "hat",
+          asset: Scene.AssetId.make("Hat"),
+          points: Hat.points,
+          anchor: hat.point("band"),
+          width: 100,
+          height: 50,
+        }),
+      ],
+    }),
+  )
+  // Its band, the middle of its foot, sits at the group's middle.
+  near(corners(nodes, "hat")[3], 150, 150)
+})
+
+it("hangs a drawing on a point at a deformation's edge", () => {
+  const still = Result.getOrThrow(
+    Deform.grid({ columns: 1, rows: 1 }, ({ u, v }) => ({ across: u, down: v, depth: 0 })),
+  )
+  const result = laid(
+    Scene.Group({
+      children: [
+        Scene.Rect({ id: "edge", at: { x: 200, y: 50 }, width: 2, height: 2 }),
+        Scene.Group({
+          width: 202,
+          height: 100,
+          deformation: still,
+          children: [
+            Scene.Rect({
+              at: Video.ref("edge").point({ x: "end", y: "end" }),
+              anchor: "center",
+              inherit: { rotation: 1, scale: 1 },
+              width: 4,
+              height: 4,
+            }),
+          ],
+        }),
+      ],
+    }),
+  )
+  expect(result.errors).toEqual([])
+  near(Inspect.nodes(result, fonts).find((node) => node.joint)?.joint?.at, 202, 52)
+})
