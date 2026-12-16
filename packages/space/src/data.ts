@@ -12,8 +12,13 @@ type Numbers = Float32Array | ReadonlyArray<number>
 
 /** A grid made by Space.grid, backed by numbers or a compute output. @category models */
 export type Grid<D extends 1 | 2 | 3 = 1 | 2 | 3, N extends Size = Size> = Data.Grid<D, N, Computed>
-/** A list made by Space.list, backed by numbers or a compute output. @category models */
-export type List<N extends Size = Size> = Data.List<N, Computed>
+/**
+ * A list made by Space.list. With `Bounded` set to `true`, only numbers and
+ * computed columns with declared bounds can supply its entries.
+ *
+ * @category models
+ */
+export type List<N extends Size = Size, Bounded extends boolean = boolean> = Data.List<N, Computed<N, Bounded>>
 
 /**
  * Grids of one dimensionality and size, each over a box of its own, which a program reads by

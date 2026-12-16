@@ -110,6 +110,8 @@ export interface ComputeSummary {
   readonly program: string
   readonly count: number
   readonly params: (typeof BoundShader.Type)["params"]
+  /** Each input list's entry count and source, an array or a computed column. */
+  readonly lists?: ReadonlyArray<{ readonly name: string; readonly count: number; readonly from: string }>
   readonly attributes: ReadonlyArray<{ readonly name: string; readonly from: string; readonly bytes: number }>
   readonly outputs: ReadonlyArray<{
     readonly name: string

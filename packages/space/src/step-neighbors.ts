@@ -45,11 +45,13 @@ export const insertRow = (links: string) => `  var row = index;
     row = max(old, row);
   }`
 
+// A binary cell width keeps scaling exact. Leave room for f32 rounding at the cutoff.
+export const spatialWidth = (radius: number) => 2 ** (Math.floor(Math.log2(radius * (1 + 2 ** -20))) + 1)
+
 export const spatialSource = (table: SpatialIndex, start: string, count: string, position: string) => {
   const p = `filmSpatial${table.pass}_`
-  // A binary cell width keeps scaling exact. Leave room for f32 rounding
-  // at the inclusive cutoff. Saturation can add candidates, never drop them.
-  const width = 2 ** (Math.floor(Math.log2(table.radius * (1 + 2 ** -20))) + 1)
+  // Saturation can add candidates, never drop them.
+  const width = spatialWidth(table.radius)
   const limit = width * 2 ** 30
   const clear = `fn filmCall${table.pass - 1}(index: u32, count: u32) {
   let base = ${start};
