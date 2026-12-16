@@ -2,8 +2,8 @@ import * as Markdown from "effect/ui/html/Markdown"
 import { Schema } from "effect"
 import { packageName } from "@corte/core/internal/package-name"
 
-// The API reference `scripts/api.ts` reads from corte's TSDoc and the reference pages show: one
-// schema for the file it writes and the pages that decode it.
+// The API reference as the reference pages show it: each module of a version's `docs.json`
+// (reference-files.ts), its TSDoc parsed as Markdown.
 
 /** What an export is, by its declaration. */
 export const Kind = Schema.Literals(["function", "class", "interface", "type", "const", "namespace"])
@@ -36,11 +36,6 @@ export const Module = Schema.Struct({
   categories: Schema.Array(Category),
 })
 export type Module = typeof Module.Type
-
-export const Reference = Schema.Array(Module)
-
-/** The file `scripts/api.ts` writes. */
-export const ReferenceJson = Schema.fromJsonString(Reference)
 
 /** A row of the metadata generated alongside `corte-video/GoogleFonts`. */
 export const FontFamily = Schema.Struct({

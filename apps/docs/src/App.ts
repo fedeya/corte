@@ -5,13 +5,14 @@ import { Drawer, DrawerDismissReason } from "effect/ui/kit"
 import { Effect, Layer, Schema, Stream } from "effect"
 import { AtomRegistry } from "effect/reactivity"
 import { findGuide, topLevel } from "./guides.ts"
-import { modules } from "./modules.ts"
+import { modulesOf } from "./modules.ts"
 import { Home } from "./pages/Home.ts"
-import { agentsPage, featuresPage, guidePages, referencePages } from "./pages/lazy.ts"
+import { agentsPage, featuresPage, guidePage, type LazyPage, referencePage } from "./pages/lazy.ts"
 import docs from "./pages/docs.module.css"
 import { Lost } from "./pages/Lost.ts"
 import { agentsTitle, featuresTitle, referenceTitle } from "./pageTitles.ts"
 import { guideHref, SiteRoute } from "./routes.ts"
+import type { Version } from "./versions.ts"
 import { CutStage, cutOf, opensAt, routeOf } from "./secreto/cut/door.ts"
 import { ClacLogo, ClacSeal } from "./secreto/marks.ts"
 import { effects, KeepSecret, left, level, Secreto, SecretStore, uncut } from "./secreto/Secret.ts"
@@ -65,7 +66,10 @@ const footerColumns: ReadonlyArray<{
       { label: "For agents", href: agents },
     ],
   },
-  { title: "Guides", links: topLevel.map((guide) => ({ label: guide.title, href: guideHref(guide.slug) })) },
+  {
+    title: "Guides",
+    links: topLevel("released").map((guide) => ({ label: guide.title, href: guideHref(guide.slug) })),
+  },
   { title: "Reference", links: [{ label: "API reference", href: api }] },
   {
     title: "Project",
@@ -111,6 +115,18 @@ const Missing = <M>(h: Html.H<M>, title: string) =>
 
 /** Where a page is while its chunk loads, on a client navigation: a prerendered page stays as it is. */
 const Loading = <M>(h: Html.H<M>) => h.div.class(docs.docs).attr("aria-busy", "true").children()
+
+/** A page's chunk to load as the reader points at a link to it, when the build has the page. */
+const prefetched = (page: LazyPage | undefined) => (page === undefined ? [] : [Router.page(page)])
+
+/** A module's page title in `version`'s reference, when it has the module. */
+const moduleTitle = (version: Version, slug: string) => {
+  const module = modulesOf(version).find((entry) => entry.slug === slug)
+  return module === undefined ? undefined : referenceTitle(module.name)
+}
+
+/** A next page's title: marked, so a tab or a bookmark says which version it is. */
+const nextTitle = (title: string | undefined) => (title === undefined ? undefined : `${title} (next)`)
 
 export const AppNoDeps = Html.component({
   name: "App",
@@ -173,14 +189,10 @@ export const AppNoDeps = Html.component({
       Home: () => [],
       Features: () => [Router.page(featuresPage)],
       Agents: () => [Router.page(agentsPage)],
-      Guide: ({ params }) => {
-        const page = guidePages.get(params["*"])
-        return page === undefined ? [] : [Router.page(page)]
-      },
-      Reference: ({ params }) => {
-        const page = referencePages.get(params.module)
-        return page === undefined ? [] : [Router.page(page)]
-      },
+      Guide: ({ params }) => prefetched(guidePage("released", params["*"])),
+      Reference: ({ params }) => prefetched(referencePage("released", params.module)),
+      NextGuide: ({ params }) => prefetched(guidePage("next", params["*"])),
+      NextReference: ({ params }) => prefetched(referencePage("next", params.module)),
       Under: () => [],
       NotFound: () => [],
     }),
@@ -196,11 +208,10 @@ export const AppNoDeps = Html.component({
       Home: () => "TypeScript video library for coding agents",
       Features: () => featuresTitle,
       Agents: () => agentsTitle,
-      Guide: ({ params }) => findGuide(params["*"])?.title,
-      Reference: ({ params }) => {
-        const module = modules.find(({ slug }) => slug === params.module)
-        return module === undefined ? undefined : referenceTitle(module.name)
-      },
+      Guide: ({ params }) => findGuide("released", params["*"])?.title,
+      Reference: ({ params }) => moduleTitle("released", params.module),
+      NextGuide: ({ params }) => nextTitle(findGuide("next", params["*"])?.title),
+      NextReference: ({ params }) => nextTitle(moduleTitle("next", params.module)),
       Under: () => undefined,
       NotFound: () => undefined,
     })
@@ -208,8 +219,10 @@ export const AppNoDeps = Html.component({
       Head.title(`${title ?? "Page not found"} · ${Seo.siteName}`),
       HtmlHead.lang("en"),
       Seo.description(Seo.siteDescription),
-      // A page with the cut's door is the secret's, not one to index.
-      title === undefined || cutOf(route) !== null ? Seo.noindex : Seo.canonical(SiteRoute.print(route)),
+      // A page with the cut's door is the secret's, and a next page isn't released: neither is one to index.
+      title === undefined || cutOf(route) !== null || route._tag === "NextGuide" || route._tag === "NextReference"
+        ? Seo.noindex
+        : Seo.canonical(SiteRoute.print(route)),
       HtmlHead.meta({ property: "og:type", content: route._tag === "Home" ? "website" : "article" }),
       ...Seo.site,
       Seo.mirror,
@@ -219,15 +232,20 @@ export const AppNoDeps = Html.component({
     const section = route._tag
     const take = cutOf(route)
     const secret = h.reads.secreto
-    const cut = cutLinks(secret, { features, agents, api, guides: topLevel.map((guide) => guideHref(guide.slug)) })
+    const cut = cutLinks(secret, {
+      features,
+      agents,
+      api,
+      guides: topLevel("released").map((guide) => guideHref(guide.slug)),
+    })
     /** A link's class: whether it's the section's, and whether Clac cut it. */
     const linkClass = (href: string, active: boolean) =>
       [active ? styles.active : "", cut.has(href) ? secreto.cut : ""].filter((name) => name !== "").join(" ")
     /** The site's sections, in the top bar and in the phone's menu. */
     const pages = [
       { label: "Features", href: features, active: section === "Features" || section === "Agents" },
-      { label: "Docs", href: guides, active: section === "Guide" },
-      { label: "API", href: api, active: section === "Reference" },
+      { label: "Docs", href: guides, active: section === "Guide" || section === "NextGuide" },
+      { label: "API", href: api, active: section === "Reference" || section === "NextReference" },
     ]
     /** The links out of the site, drawn as icons in the top bar. */
     const elsewhere = [
@@ -236,6 +254,12 @@ export const AppNoDeps = Html.component({
     ] as const
     const fallen = footerColumns.flatMap((column) => column.links).filter((link) => cut.has(link.href))
     const site = h.div.class(styles.site).onMount(KeepSecret().pipe(Mount.map((never) => never)))
+
+    /** A guide's or a module's page, or what the build doesn't have. */
+    const shown = (page: LazyPage | undefined, route: SiteRoute, missing: string) =>
+      page === undefined
+        ? Missing(h, missing)
+        : page(h, { key: SiteRoute.printPath(route), fallback: () => Loading(h) })
 
     // Under the page there's no site: only the terminal.
     if (route._tag === "Under") return site.children(Under(h, { key: "under" }))
@@ -322,27 +346,21 @@ export const AppNoDeps = Html.component({
       h.p
         .class(styles.releaseNotice)
         .children(h.strong.children("Public alpha"), " Expect breaking API changes as the design takes shape."),
-      h.main.onMount(CutCopies({ on: effects(secret).tiny }).pipe(Mount.map((never) => never))).children(
-        SiteRoute.match(route, {
-          Home: () => Home(h, { key: "home" }),
-          Features: () => featuresPage(h, { key: features, fallback: () => Loading(h) }),
-          Agents: () => agentsPage(h, { key: agents, fallback: () => Loading(h) }),
-          Guide: (route) => {
-            const page = guidePages.get(route.params["*"])
-            return page === undefined
-              ? Missing(h, "No such guide")
-              : page(h, { key: SiteRoute.printPath(route), fallback: () => Loading(h) })
-          },
-          Reference: (route) => {
-            const page = referencePages.get(route.params.module)
-            return page === undefined
-              ? Missing(h, "No such module")
-              : page(h, { key: SiteRoute.printPath(route), fallback: () => Loading(h) })
-          },
-          Under: () => null,
-          NotFound: () => Lost(h, AppMessage.ClickedHome()),
-        }),
-      ),
+      h.main
+        .onMount(CutCopies({ on: effects(secret).tiny }).pipe(Mount.map((never) => never)))
+        .children(
+          SiteRoute.match(route, {
+            Home: () => Home(h, { key: "home" }),
+            Features: () => featuresPage(h, { key: features, fallback: () => Loading(h) }),
+            Agents: () => agentsPage(h, { key: agents, fallback: () => Loading(h) }),
+            Guide: (route) => shown(guidePage("released", route.params["*"]), route, "No such guide"),
+            Reference: (route) => shown(referencePage("released", route.params.module), route, "No such module"),
+            NextGuide: (route) => shown(guidePage("next", route.params["*"]), route, "No such guide"),
+            NextReference: (route) => shown(referencePage("next", route.params.module), route, "No such module"),
+            Under: () => null,
+            NotFound: () => Lost(h, AppMessage.ClickedHome()),
+          }),
+        ),
       h.footer.class(styles.footer).children(
         h.div
           .class(styles.footerBrand)

@@ -1,13 +1,16 @@
 import { BunFileSystem, BunPath } from "@effect/platform-bun"
-import { Array, Data, Effect, FileSystem, Layer, Order, Path, Schema } from "effect"
+import { Array, Data, Effect, FileSystem, Layer, Order, Path } from "effect"
 import { packageName } from "@corte/core/internal/package-name"
 import type { Plugin } from "vite"
 import { shownOf } from "./content.ts"
 import { type Beat, films as agentFilms, loop, page as agentsPage, sections } from "./src/agents.ts"
 import { departments, page as featuresPage, tabs } from "./src/features.ts"
 import { readGuideFiles } from "./src/guide-files.ts"
-import { Group, importsOf, inlineMarkdown, ReferenceJson } from "./src/reference.ts"
-import { guideHref, SiteRoute } from "./src/routes.ts"
+import { Group, importsOf, inlineMarkdown } from "./src/reference.ts"
+import { readReference } from "./src/reference-files.ts"
+import type { Source } from "./sources.ts"
+import type { Version } from "./src/versions.ts"
+import { guideHref, moduleHref, SiteRoute } from "./src/routes.ts"
 
 // The files a crawler or an agent asks a site for, written once its pages are prerendered:
 //
@@ -35,10 +38,8 @@ const missingCards = (cards: ReadonlyArray<string>) =>
 interface Options {
   /** Where the site is served, such as `https://corte.example`. */
   readonly origin: string
-  /** The guides' Markdown, from the project's root. */
-  readonly content: string
-  /** The API reference `scripts/api.ts` writes, from the project's root. */
-  readonly reference: string
+  /** Each version's guides and API reference (sources.ts): these files are the released version's. */
+  readonly sources: Record<Version, Source>
   /** The For agents page's films, from the project's root. */
   readonly features: string
 }
@@ -68,7 +69,7 @@ const write = Effect.fnUntraced(function* (options: Options & { readonly root: s
   const absolute = (pathname: string) => new URL(pathname, options.origin).href
   // A guide's Markdown is at its page's path plus `.md`.
   const guideMarkdown = (slug: string) => absolute(`${guideHref(slug)}.md`)
-  const modulePage = (module: string) => absolute(SiteRoute.print(SiteRoute.Reference({ params: { module } })))
+  const modulePage = (module: string) => absolute(moduleHref(module))
 
   const pages = yield* builtPages(outDir)
   const missing = yield* Effect.filter(Array.dedupe(pages.flatMap((page) => page.cards)), (card) =>
@@ -76,8 +77,17 @@ const write = Effect.fnUntraced(function* (options: Options & { readonly root: s
   )
   if (missing.length > 0) return yield* missingCards(missing)
 
-  const guides = yield* readGuides(path.resolve(options.root, options.content))
-  const features = { ...featuresPage, markdown: featuresAsMarkdown(guideMarkdown, modulePage) }
+  const guides = yield* readGuides(options.sources.released.guides)
+  const { modules } = yield* readReference(options.sources.released.reference)
+  // The Features page shows main's films: what isn't released yet is in the next docs.
+  const features = {
+    ...featuresPage,
+    markdown: featuresAsMarkdown(
+      (slug) => (guides.some((guide) => guide.slug === slug) ? guideMarkdown(slug) : absolute(guideHref(slug, "next"))),
+      (slug) =>
+        modules.some((module) => module.slug === slug) ? modulePage(slug) : absolute(moduleHref(slug, "next")),
+    ),
+  }
   const featuresLink = absolute(`${SiteRoute.print(SiteRoute.Features())}.md`)
   // The For agents page's films, as it shows them, by their path under features/.
   const featuresFolder = path.resolve(options.root, options.features)
@@ -90,9 +100,6 @@ const write = Effect.fnUntraced(function* (options: Options & { readonly root: s
   )
   const agents = { ...agentsPage, markdown: agentsAsMarkdown(films) }
   const agentsLink = absolute(`${SiteRoute.print(SiteRoute.Agents())}.md`)
-  const modules = yield* Schema.decodeEffect(ReferenceJson)(
-    yield* fs.readFileString(path.resolve(options.root, options.reference)),
-  )
 
   const intro = [
     "# corte",

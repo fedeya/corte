@@ -4,7 +4,7 @@ import * as MarkdownParser from "effect/ui/html/MarkdownParser"
 import { Console, Effect, FileSystem, Path, Predicate, Result, Schema } from "effect"
 import { format } from "oxfmt"
 import ts from "typescript"
-import { type Entry, Group, type Module, ReferenceJson } from "../apps/docs/src/reference.ts"
+import { type Entry, Group, type Module } from "../apps/docs/src/reference.ts"
 import * as Docs from "../packages/cli/src/docs.ts"
 
 // Reads corte with the TypeScript compiler and writes the docs site's API reference: every module
@@ -827,12 +827,10 @@ const program = Effect.gen(function* () {
     ),
   )
 
-  // Written even when incomplete, so the docs site still builds what there is.
-  const output = path.join(root, "apps/docs/src/generated/api.json")
-  yield* fs.makeDirectory(path.dirname(output), { recursive: true })
-  yield* fs.writeFileString(output, `${yield* Schema.encodeEffect(ReferenceJson)(tidied)}\n`)
-  // The same reference for `corte docs`, with each TSDoc as the Markdown it's written in and what
-  // goes inside each export. The package ships it beside the CLI.
+  // The reference `corte docs` and the docs site read, with each TSDoc as the Markdown it's written
+  // in and what goes inside each export. The package ships it beside the CLI, and the site shows the
+  // released version's from there and this checkout's at /next. Written even when incomplete, so the
+  // site still builds what there is.
   const docs: Docs.Reference = {
     corte: version,
     modules: tidied.map((module) => ({

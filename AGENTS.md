@@ -72,7 +72,9 @@ Effect names them where they fit (`constructors`, `models`, `errors`, …), and 
 summary on its `export * as` in `src/index.ts`, with `@category authoring`, `kit` or `rendering` for the
 sidebar. Comments are Markdown; each `ts` block in one is an example, type-checked as a module of
 its own that imports `corte-video`, so write it whole, imports included. The guides in
-`apps/docs/src/content` are checked the same way.
+`apps/docs/src/content` are checked the same way. The site shows them and the API reference at
+`/next/docs` and `/next/api`; `/docs` and `/api` show the released version's, from the `corte-video`
+package `apps/docs` pins as `corte-released`, which the release workflow moves after each release.
 
 Before designing or changing a public API, read [DESIGN.md](DESIGN.md): the decisions the API
 rests on, each with the case that made it and what it cost, and the ones that are still open.

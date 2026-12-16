@@ -16,6 +16,7 @@
     "content.ts",
     "crawlers.ts",
     "inline-styles.ts",
+    "sources.ts",
     "vite.config.ts"
   ]
 }

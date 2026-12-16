@@ -4,7 +4,9 @@ import { Effect, Schema } from "effect"
 import { Code } from "../code.ts"
 import type { Cameo, Picture, Terminal } from "../features.ts"
 import { Highlights } from "../highlights.ts"
-import { guideHref, SiteRoute } from "../routes.ts"
+import { findGuide } from "../guides.ts"
+import { modulesOf } from "../modules.ts"
+import { guideHref as versionedHref, moduleHref as versionedModuleHref } from "../routes.ts"
 import styles from "./FeaturesPage.module.css"
 
 // What the Features page and the pages under it (the For agents page) are made of, drawn in the
@@ -25,9 +27,15 @@ export const Play = Mount.make("FeaturesPlay", {}, (video: HTMLVideoElement) =>
   }).pipe(Effect.as(Component.noop)),
 )
 
-export { guideHref }
-export const moduleHref = (name: string) =>
-  SiteRoute.print(SiteRoute.Reference({ params: { module: name.toLowerCase() } }))
+/** A guide the Features page sends the reader to: in the released docs, or the next ones while it isn't released. */
+export const guideHref = (slug: string) =>
+  versionedHref(slug, findGuide("released", slug) !== undefined ? "released" : "next")
+
+/** A module the Features page names, by its name: in the released reference, or the next one while it isn't released. */
+export const moduleHref = (name: string) => {
+  const slug = name.toLowerCase()
+  return versionedModuleHref(slug, modulesOf("released").some((module) => module.slug === slug) ? "released" : "next")
+}
 
 /** Text whose spans in backticks are code. */
 export const Inline = <M>(h: Html.H<M>, text: string) =>

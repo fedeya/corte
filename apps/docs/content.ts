@@ -13,18 +13,24 @@ import { unmarked } from "./src/printout.ts"
 import { cards as featureCards, departments, hero, install, tabs } from "./src/features.ts"
 import { brokenLinks, GuideError, type GuideFile, readGuideFiles } from "./src/guide-files.ts"
 import { familiesOf } from "./src/font-families.ts"
-import { type FontCatalog, importsOf, Module, ReferenceJson } from "./src/reference.ts"
+import { type FontCatalog, importsOf, Module } from "./src/reference.ts"
+import { readReference } from "./src/reference-files.ts"
+import type { Source } from "./sources.ts"
+import { Version } from "./src/versions.ts"
 import { snippets } from "./src/snippets.ts"
 
 // The guides and the API reference as modules the pages load one at a time, each with its code
 // highlighted here, at build, so neither Shiki nor any page's data ships to a page that doesn't
 // show it:
 //
-// - `virtual:corte-docs/guides`: each guide's slug, title, summary and order, and a loader per slug;
-// - `virtual:corte-docs/guide/<slug>`: a guide's document and the tokens of its code;
-// - `virtual:corte-docs/reference`: each module's slug, name, group and count, and a loader per slug;
-// - `virtual:corte-docs/reference/<slug>`: a module, as `scripts/api.ts` wrote it, and its tokens;
-//   GoogleFonts' families as a table (`FontCatalog`), not as an entry each;
+// - `virtual:corte-docs/guides`: each version's label and its guides' slug, title, summary, kind
+//   and section, and a loader per `version/slug`;
+// - `virtual:corte-docs/guide/<version>/<slug>`: a guide's document, its headings and the tokens of
+//   its code;
+// - `virtual:corte-docs/reference`: each version's label and its modules' slug, name, group and
+//   count, and a loader per `version/slug`;
+// - `virtual:corte-docs/reference/<version>/<slug>`: a module, from its version's `docs.json`, and
+//   its tokens; GoogleFonts' families as a table (`FontCatalog`), not as an entry each;
 // - `virtual:corte-docs/snippets`: the tokens of `src/snippets.ts`;
 // - `virtual:corte-docs/features`: the code the Features page shows (`src/features.ts`) and the For
 //   agents page (`src/agents.ts`): of the film the Features page opens on and of each tab's, by its
@@ -38,12 +44,8 @@ export class HighlightError extends Data.TaggedError("HighlightError")<{
 }> {}
 
 interface Options {
-  /** The guides' Markdown, from the project's root. */
-  readonly content: string
-  /** The API reference `scripts/api.ts` writes, from the project's root. */
-  readonly reference: string
-  /** Structured family metadata written with the Google Fonts module. */
-  readonly fontFamilies: string
+  /** Each version's guides, API reference and GoogleFonts' families (sources.ts). */
+  readonly sources: Record<Version, Source>
   /** The Features and For agents pages' films, from the project's root: Hello.ts, `examples/` and `agents/`. */
   readonly features: string
 }
@@ -210,11 +212,6 @@ const highlight = (code: ReadonlyArray<{ readonly code: string; readonly languag
 
 const platform = Layer.mergeAll(BunFileSystem.layer, BunPath.layer)
 
-const readReference = Effect.fnUntraced(function* (file: string) {
-  const fs = yield* FileSystem.FileSystem
-  return yield* Schema.decodeEffect(ReferenceJson)(yield* fs.readFileString(file))
-})
-
 const encodeModule = Schema.encodeSync(Module)
 
 /** A module's source that exports `value` as its default. */
@@ -243,25 +240,37 @@ const catalogued = Effect.fnUntraced(function* (module: Module, file: string, wa
   return { module: { ...module, categories: module.categories.filter((entry) => entry !== category) }, catalog }
 })
 
-/** A module's source that exports `load`: a loader for each slug's module of `kind`. */
-const loaders = (kind: string, slugs: ReadonlyArray<string>) =>
-  `export const load = {\n${slugs
-    .map((slug) => `  ${JSON.stringify(slug)}: () => import(${JSON.stringify(`${prefix}${kind}/${slug}`)}),`)
+/** A module's source that exports `load`: a loader for each version's slug's module of `kind`, by `version/slug`. */
+const loaders = (kind: string, keys: ReadonlyArray<string>) =>
+  `export const load = {\n${keys
+    .map((key) => `  ${JSON.stringify(key)}: () => import(${JSON.stringify(`${prefix}${kind}/${key}`)}),`)
     .join("\n")}\n}\n`
+
+/** What a virtual module's name after `guide/` or `reference/` asks for: `next/3d/materials`. */
+const keyOf = (key: string) => {
+  const at = key.indexOf("/")
+  const version = key.slice(0, at)
+  return Schema.is(Version)(version) ? { version, slug: key.slice(at + 1) } : undefined
+}
 
 /**
  * Fails while a guide links to a guide, a heading or a module the site doesn't have, or the
  * Features page sends a reader to a guide there isn't.
  */
-const checkLinks = (guides: ReadonlyArray<GuideFile>, modules: ReadonlyArray<Module>) => {
-  const slugs = new Set(guides.map((guide) => guide.slug))
+const checkLinks = (
+  versions: ReadonlyArray<{ readonly guides: ReadonlyArray<GuideFile>; readonly modules: ReadonlyArray<Module> }>,
+) => {
+  // The Features page shows main's films: a guide may be released or only next.
+  const slugs = new Set(versions.flatMap(({ guides }) => guides.map((guide) => guide.slug)))
   const features = [...featureCards, ...tabs, ...departments].flatMap(({ guide }) =>
     slugs.has(guide) ? [] : [`src/features.ts: sends the reader to the guide ${guide}, which isn't in src/content`],
   )
   const broken = [
-    ...brokenLinks(
-      guides,
-      modules.map((module) => module.slug),
+    ...versions.flatMap(({ guides, modules }) =>
+      brokenLinks(
+        guides,
+        modules.map((module) => module.slug),
+      ),
     ),
     ...features,
   ]
@@ -278,9 +287,16 @@ export const content = (options: Options): Plugin => {
 
   const source = Effect.fnUntraced(function* (id: string, watch: (file: string) => void) {
     const path = yield* Path.Path
-    const content = path.resolve(root, options.content)
-    const reference = path.resolve(root, options.reference)
     const name = id.slice(prefix.length)
+    /** A version's guides and API reference, read and watched. */
+    const read = Effect.fnUntraced(function* (version: Version) {
+      const files = options.sources[version]
+      watch(files.reference)
+      const guides = yield* readGuideFiles(files.guides)
+      for (const guide of guides) watch(guide.file)
+      const reference = yield* readReference(files.reference)
+      return { version, label: version === "next" ? "next" : reference.version, guides, modules: reference.modules }
+    })
     if (name === "snippets") return exportDefault(yield* highlight(snippets))
     if (name === "features") {
       const fs = yield* FileSystem.FileSystem
@@ -319,47 +335,67 @@ export const content = (options: Options): Plugin => {
       ])
       return exportDefault({ sources: Object.fromEntries(sources), highlights })
     }
-    if (name === "guides" || name.startsWith("guide/")) {
-      const guides = yield* readGuideFiles(content)
-      for (const guide of guides) watch(guide.file)
-      if (name === "guides") {
-        watch(reference)
-        yield* checkLinks(guides, yield* readReference(reference))
-        const index = guides.map(({ slug, title, summary, kind, section }) => ({ slug, title, summary, kind, section }))
-        return (
-          exportConst("guides", index) +
-          loaders(
-            "guide",
-            index.map(({ slug }) => slug),
-          )
+    if (name === "guides") {
+      const versions = yield* Effect.forEach(Version.literals, read)
+      yield* checkLinks(versions)
+      const index = Object.fromEntries(
+        versions.map(({ version, label, guides }) => [
+          version,
+          {
+            label,
+            guides: guides.map(({ slug, title, summary, kind, section }) => ({ slug, title, summary, kind, section })),
+          },
+        ]),
+      )
+      return (
+        exportConst("versions", index) +
+        loaders(
+          "guide",
+          versions.flatMap(({ version, guides }) => guides.map(({ slug }) => `${version}/${slug}`)),
         )
-      }
-      const guide = guides.find(({ slug }) => slug === name.slice("guide/".length))
+      )
+    }
+    if (name.startsWith("guide/")) {
+      const key = keyOf(name.slice("guide/".length))
+      if (key === undefined) return undefined
+      const guide = (yield* readGuideFiles(options.sources[key.version].guides)).find(({ slug }) => slug === key.slug)
       if (guide === undefined) return undefined
+      watch(guide.file)
       const document = Markdown.encodeDocument(guide.document)
       return exportDefault({ document, headings: guide.headings, highlights: yield* highlight(codeBlocks(document)) })
     }
-    if (name === "reference" || name.startsWith("reference/")) {
-      watch(reference)
-      const modules = yield* readReference(reference)
-      if (name === "reference") {
-        const index = modules.map(({ slug, name, group, categories }) => ({
-          slug,
-          name,
-          group,
-          count: categories.reduce((sum, { entries }) => sum + entries.length, 0),
-        }))
-        return (
-          exportConst("modules", index) +
-          loaders(
-            "reference",
-            index.map(({ slug }) => slug),
-          )
+    if (name === "reference") {
+      const versions = yield* Effect.forEach(Version.literals, read)
+      const index = Object.fromEntries(
+        versions.map(({ version, label, modules }) => [
+          version,
+          {
+            label,
+            modules: modules.map(({ slug, name, group, categories }) => ({
+              slug,
+              name,
+              group,
+              count: categories.reduce((sum, { entries }) => sum + entries.length, 0),
+            })),
+          },
+        ]),
+      )
+      return (
+        exportConst("versions", index) +
+        loaders(
+          "reference",
+          versions.flatMap(({ version, modules }) => modules.map(({ slug }) => `${version}/${slug}`)),
         )
-      }
-      const found = modules.find((entry) => entry.slug === name.slice("reference/".length))
+      )
+    }
+    if (name.startsWith("reference/")) {
+      const key = keyOf(name.slice("reference/".length))
+      if (key === undefined) return undefined
+      const files = options.sources[key.version]
+      watch(files.reference)
+      const found = (yield* readReference(files.reference)).modules.find((entry) => entry.slug === key.slug)
       if (found === undefined) return undefined
-      const { module, catalog } = yield* catalogued(found, path.resolve(root, options.fontFamilies), watch)
+      const { module, catalog } = yield* catalogued(found, files.fontFamilies, watch)
       const encoded = encodeModule(module)
       const imports = importsOf(module)
       const code = [
