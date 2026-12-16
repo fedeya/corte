@@ -16,7 +16,7 @@ import { diagnostics, type FrameLayoutError, type Finding, type Said, type Where
 import { allocated, sizing, tightRoom, type Room, type Sized, type BoxNode } from "./sizing.ts"
 import { paints } from "./paint.ts"
 import { measurements } from "./measurement.ts"
-import { groupLayout } from "./groups.ts"
+import { type GroupAlignment, groupLayout } from "./groups.ts"
 import { leafLayout, type Sizes } from "./leaves.ts"
 import { textLayout } from "./text.ts"
 
@@ -94,7 +94,7 @@ const layFrame = (frame: Scene.Frame, fonts: Metrics.Fonts, sizes: Sizes): Laid 
     if (!hasReferences) return inside
     return { ...inside, children: resolve(Drawn.Group(inside), tile).children }
   })
-  const alignments = new WeakMap<Scene.Node, Scene.Align>()
+  const alignments: GroupAlignment = { current: undefined }
   const groups = groupLayout({
     alignments,
     measurements: measurements(lay, reports.measure),
@@ -170,12 +170,14 @@ const layFrame = (frame: Scene.Frame, fonts: Metrics.Fonts, sizes: Sizes): Laid 
     ...sized,
     emit: (x, y, lineAlign) => {
       const box = { x, y, width: sized.width, height: sized.height }
+      // Its group's alignment, read before what it holds is drawn and sets its own.
+      const groupAlign = alignments.current
       const drawn = sized.emit(x, y, lineAlign)
       const source: Drawn.Source = { node, box: placing() ? box : undefined }
       if (placing()) {
         boxes.set(node, box)
         // Placed after layout, it's pinned at its `at`, or at its own `align` point of its group's inside.
-        const at = placedAfter(node) ? (node.at ?? alignedAt(node.align, alignments.get(node))) : undefined
+        const at = placedAfter(node) ? (node.at ?? alignedAt(node.align, groupAlign)) : undefined
         const namedSpans = node._tag === "Text" && node.runs?.some((run) => run.id !== undefined) === true
         const framing = node._tag === "Group" ? node.framing : undefined
         const resolves =

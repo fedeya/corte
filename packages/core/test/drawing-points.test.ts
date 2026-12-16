@@ -490,3 +490,30 @@ it("hangs a drawing on a point at a deformation's edge", () => {
   expect(result.errors).toEqual([])
   near(Inspect.nodes(result, fonts).find((node) => node.joint)?.joint?.at, 202, 52)
 })
+
+it("aligns each occurrence of one node by the group it's drawn in", () => {
+  const shared = Scene.Image({
+    id: "hat",
+    asset: Scene.AssetId.make("Hat"),
+    points: Hat.points,
+    anchor: hat.point("band"),
+    width: 100,
+    height: 50,
+  })
+  const holder = (align: "center" | "end", x: number) =>
+    Scene.Group({
+      anchorScope: "isolated",
+      at: { x, y: 0 },
+      width: 200,
+      height: 200,
+      layout: { direction: "overlap", align },
+      children: [shared],
+    })
+  const bands = Inspect.nodes(
+    laid(Scene.Group({ children: [holder("center", 0), holder("end", 200)] })),
+    fonts,
+  ).flatMap((node) => (node.named?.band === undefined ? [] : [node.named.band]))
+  expect(bands).toHaveLength(2)
+  near(bands[0], 100, 100)
+  near(bands[1], 400, 200)
+})
