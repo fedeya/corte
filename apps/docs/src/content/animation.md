@@ -178,7 +178,7 @@ export const at = (now: Video.Now, mark: Moment.Moment) => Animation.interpolate
 
 ## Tracks of any value
 
-`Animation.interpolate` reads a track of any value a schema describes, given `{ as: schema }`. What a value does between two keys comes from its schema. A number eases, and so do a whole number, rounded so a count goes through each value, a struct, a tuple and a record by name, field by field, and a `Scene.Color`, through OKLab. Anything else is a choice that changes at its key and holds until the next one: a literal, a boolean, a string. Where an easing runs past a key to a value the schema doesn't take, such as a lid past fully shut, the value stops at the key.
+`Animation.interpolate` reads a track of values a schema describes, given `{ as: schema }`. What a value does between two keys comes from its schema. A number eases, and so do a whole number, rounded so a count goes through each value, and a `Scene.Color`, through OKLab. A literal, a boolean and a string are choices that change at their key and hold until the next one. A struct, a tuple or a record by name of those goes field by field. That is what animates, as in the animation tools, whose controls are numbers, colors and choices: any other schema, a bigint, a date, an optional field, a value that may be null, fails saying where, unless `Animation.overrideToInterpolator` gives it its own way. Where an easing runs past a key to a value the schema doesn't take, such as a lid past fully shut, the value stops at the key.
 
 ```ts
 import { Schema } from "effect"

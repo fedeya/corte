@@ -216,11 +216,14 @@ const isEasing = Schema.is(Easing.Easing)
  *
  * With `{ as: schema }` it reads a track of the schema's values, the same way: a color, a point,
  * which drawing. What a value does between keys comes from its schema, as `Animation.toInterpolator`
- * says: a number eases, and so do a whole number, rounded, a struct, a tuple and a record by name,
- * field by field, and a `Scene.Color`, through OKLab; anything else is a choice that changes at its
- * key and holds until the next, a literal, a boolean, a string. Where an easing runs past a key to
- * a value the schema doesn't take, the value stops at the key. A key that sets a value the schema
- * doesn't take throws an `IllegalArgumentError` that says which.
+ * says: a number eases, and so do a whole number, rounded, and a `Scene.Color`, through OKLab; a
+ * literal, a boolean and a string are choices that change at their key and hold until the next; and
+ * a struct, a tuple or a record by name of those goes field by field. That is what animates: any
+ * other schema, a bigint, a date, an optional field, a value that may be null, throws an
+ * `IllegalArgumentError` that says where, unless `Animation.overrideToInterpolator` gives it its own
+ * way. Where an easing runs past a key to a value the schema doesn't take, the value stops at the
+ * key. A key that sets a value the schema doesn't take throws an `IllegalArgumentError` that says
+ * which.
  *
  * A track of some of a struct's fields laid over a pose, a character's blink over its idle, is
  * `Animation.overlay`'s. A control that poses others, a head's turn that moves its jaw and swaps
@@ -310,11 +313,13 @@ export function interpolate<S extends Schema.Top>(
       easing,
     )
   }
+  const blend = Blend.of(schema.ast, what)
   const takes = valid(what, "its value", schema, track)
   const value = kept(
     t,
     track.map(([, key, eased], index) => ({ at: places[index] ?? 0, value: takes(key, index), easing: eased })),
     schema,
+    blend,
     easing,
   )
   if (Schema.is(Schema.toType(schema))(value)) return value
@@ -392,9 +397,9 @@ const kept = (
   t: number,
   points: ReadonlyArray<{ readonly at: number; readonly value: unknown; readonly easing: Easing.Easing | undefined }>,
   field: Schema.Constraint,
+  blend: Blend.Blend<unknown>,
   easing: Easing.Easing,
 ) => {
-  const blend = Blend.of(field.ast)
   const value = along(t, points, blend, easing)
   return Schema.is(Schema.toType(field))(value) ? value : along(t, points, blend, easing, true)
 }
@@ -537,6 +542,8 @@ export const overlay: {
     checkTrack(keys, what)
     const schema = options.as
     if (!isStruct(schema)) throw mistake(`${what} takes { as } a struct, whose fields its keys set`)
+    // A struct that doesn't animate is refused on every frame, whether its overlay shows or not.
+    Blend.of(schema.ast, what)
     const { t, places, place, length } = reading(first, keys, what)
     const weight = options.weight ?? 1
     if (!(weight >= 0 && weight <= 1)) throw mistake(`${what}'s weight is from 0 to 1, not ${weight}`)
@@ -586,7 +593,7 @@ export const overlay: {
               : 0
       const shown = weight * comes * goes
       if (shown <= 0) return has ? [[name, below] as const] : []
-      const own = kept(at, points, field, easing)
+      const own = kept(at, points, field, Blend.of(field.ast, what), easing)
       if (!Schema.is(Schema.toType(field))(own)) {
         throw mistake(
           `${what}: at ${t}, its keys give ${String(name)} ${Formatter.format(own)}, which isn't a value it takes`,
@@ -594,7 +601,7 @@ export const overlay: {
       }
       if (shown >= 1) return [[name, own] as const]
       if (!has) return shown >= 0.5 ? [[name, own] as const] : []
-      const mixed = Blend.mixOf(field.ast)(below, own, shown)
+      const mixed = Blend.mixOf(field.ast, what)(below, own, shown)
       if (!Schema.is(Schema.toType(field))(mixed)) {
         throw mistake(
           `${what}: at ${t}, ${String(name)} mixed ${shown} of the way from ${Formatter.format(below)} to ${Formatter.format(own)} is ${Formatter.format(mixed)}, which isn't a value it takes`,
@@ -621,10 +628,12 @@ export type Interpolator<A> = (from: A, to: A, share: number) => A
 /**
  * How a schema's values go from one key to the next, as `interpolate` reads them `{ as }` it: two
  * faces mixed by a weight, two colors at a share of the way. A number eases, and so do a whole
- * number, rounded, a struct, a tuple, and a record by name, field by field, and a `Scene.Color`,
- * through OKLab. Anything else is a choice, the first's below halfway and the second's from it: a
- * literal, a boolean, a string. (Along a track a choice changes at its key instead.) A value its schema doesn't take, where an easing ran past 0 or 1, stops at that end.
- * `Animation.overrideToInterpolator` gives a schema its own way.
+ * number, rounded, and a `Scene.Color`, through OKLab; a literal, a boolean and a string are
+ * choices, the first's below halfway and the second's from it (along a track a choice changes at
+ * its key instead); and a struct, a tuple or a record by name of those goes field by field. A
+ * value its schema doesn't take, where an easing ran past 0 or 1, stops at that end. Any other
+ * schema throws an `IllegalArgumentError` that says where, unless
+ * `Animation.overrideToInterpolator` gives it its own way.
  *
  * ```ts
  * import { Animation, Scene } from "corte-video"
@@ -637,7 +646,7 @@ export type Interpolator<A> = (from: A, to: A, share: number) => A
  * @category motion
  */
 export const toInterpolator = <S extends Schema.Top>(schema: S): Interpolator<S["Type"]> => {
-  const blend = Blend.mixOf(schema.ast)
+  const blend = Blend.mixOf(schema.ast, "Animation.toInterpolator")
   const takes = Schema.is(Schema.toType(schema))
   return (from, to, share) => {
     // At either end it's that value, as a track at a key is the key's.

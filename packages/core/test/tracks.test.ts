@@ -214,59 +214,23 @@ describe("an overlay at its edges", () => {
     expect(cut(2).x).toBeCloseTo(6 * (1 - half), 12)
   })
 
-  it("leaves a field out where the pose under it has none and the overlay doesn't show", () => {
-    const Maybe = Schema.Struct({ x: Schema.optionalKey(Schema.Finite) })
-    const lay = (t: number) => Animation.overlay({}, t, [[1, { x: 1 }]], { as: Maybe, fadeIn: 1 })
-    expect(Object.hasOwn(lay(0), "x")).toBe(false)
-    expect(Object.hasOwn(lay(0.4), "x")).toBe(false)
-    expect(lay(0.6)).toEqual({ x: 1 })
-    // A tuple whose optional element one key leaves out is a choice, not a hole.
-    const Pair = Schema.Tuple([Schema.Finite, Schema.optionalKey(Schema.Finite)])
-    expect(
-      Animation.interpolate(
-        0.5,
-        [
-          [0, [0]],
-          [1, [10]],
-        ],
-        { as: Pair },
-      ),
-    ).toEqual([5])
-    expect(
-      Animation.interpolate(
-        0.5,
-        [
-          [0, [0]],
-          [1, [10, 2]],
-        ],
-        { as: Pair },
-      ),
-    ).toEqual([0])
-  })
-
-  it("mixes whether an optional field is there as it mixes a choice", () => {
-    const Pose = Schema.Struct({ jaw: Schema.optionalKey(Schema.Finite) })
-    const mix = Animation.toInterpolator(Pose)
-    expect(mix({}, { jaw: 1 }, 0.4)).toEqual({})
-    expect(mix({}, { jaw: 1 }, 0.75)).toEqual({ jaw: 1 })
-    expect(mix({ jaw: 1 }, {}, 0.75)).toEqual({})
+  it("mixes a record's names one side leaves out as it mixes a choice", () => {
+    const Joints = Schema.Record(Schema.String, Schema.Finite)
+    const mix = Animation.toInterpolator(Joints)
+    expect(mix({ elbow: 0 }, { elbow: 10, wrist: 4 }, 0.4)).toEqual({ elbow: 4 })
+    expect(mix({ elbow: 0 }, { elbow: 10, wrist: 4 }, 0.75)).toEqual({ elbow: 7.5, wrist: 4 })
+    expect(mix({ elbow: 0, wrist: 4 }, { elbow: 10 }, 0.75)).toEqual({ elbow: 7.5 })
     // Along a track it's the key's until the next.
     expect(
       Animation.interpolate(
         0.75,
         [
-          [0, {}],
-          [1, { jaw: 1 }],
+          [0, { elbow: 0 }],
+          [1, { elbow: 10, wrist: 4 }],
         ],
-        { as: Pose },
+        { as: Joints },
       ),
-    ).toEqual({})
-  })
-
-  it("lays fields keyed by symbols too", () => {
-    const lid = Symbol("lid")
-    const Lid = Schema.Struct({ [lid]: Schema.Finite })
-    expect(Animation.overlay({ [lid]: 0 }, 0, [[0, { [lid]: 1 }]], { as: Lid })[lid]).toBe(1)
+    ).toEqual({ elbow: 7.5 })
   })
 
   it("gives a key's value as written at its key, a transparent color included", () => {
@@ -302,19 +266,7 @@ describe("an overlay at its edges", () => {
     ).toBe("#FF000000")
   })
 
-  it("reads records by symbol, getters in the pose under it, and a last key with no fade out", () => {
-    const joint = Symbol("joint")
-    const Rotations = Schema.Record(Schema.Symbol, Schema.Finite)
-    expect(
-      Animation.interpolate(
-        0.5,
-        [
-          [0, { [joint]: 0 }],
-          [1, { [joint]: 10 }],
-        ],
-        { as: Rotations },
-      )[joint],
-    ).toBe(5)
+  it("reads getters in the pose under it, and a last key with no fade out", () => {
     const X = Schema.Struct({ x: Schema.Finite })
     const under = {
       get x() {
@@ -326,11 +278,42 @@ describe("an overlay at its edges", () => {
     expect(Animation.overlay({ x: 0 }, 1.01, [[1, { x: 10 }]], { as: X, fadeOut: 0 }).x).toBe(0)
   })
 
-  it("says what's wrong in words, a bigint included", () => {
-    const Count = Schema.BigInt.check(Schema.isGreaterThanBigInt(0n))
-    expect(mistake(() => Animation.interpolate(0, [[0, -1n]], { as: Count }))).toBe(
-      "IllegalArgumentError: Animation.interpolate: the key at 0 sets its value to -1n, which isn't a value it takes",
+  it("refuses what doesn't animate, on every frame, saying where and what does", () => {
+    const what = (message: string) =>
+      `IllegalArgumentError: ${message} doesn't animate. What animates: a number, a whole number, a Scene.Color, a literal, a boolean, a string, and a struct, a tuple or a record by name of those. Give any other schema its own way with Animation.overrideToInterpolator`
+    expect(mistake(() => Animation.interpolate(0, [[0, 1n]], { as: Schema.BigInt }))).toBe(
+      what("Animation.interpolate: a bigint"),
     )
+    const Maybe = Schema.Struct({ jaw: Schema.optionalKey(Schema.Finite) })
+    expect(mistake(() => Animation.overlay({}, -5, [[0, { jaw: 1 }]], { as: Maybe }))).toBe(
+      what('Animation.overlay: "jaw": an optional field'),
+    )
+    const Pair = Schema.Tuple([Schema.Finite, Schema.optionalKey(Schema.Finite)])
+    expect(mistake(() => Animation.toInterpolator(Pair))).toBe(
+      what("Animation.toInterpolator: element 1: an optional element"),
+    )
+    const lid = Symbol("lid")
+    expect(mistake(() => Animation.toInterpolator(Schema.Struct({ [lid]: Schema.Finite })))).toBe(
+      what("Animation.toInterpolator: a field named by a symbol"),
+    )
+    expect(mistake(() => Animation.toInterpolator(Schema.Record(Schema.Symbol, Schema.Finite)))).toBe(
+      what("Animation.toInterpolator: a record not keyed by strings"),
+    )
+    const Shot = Schema.Struct({ at: Schema.Struct({ when: Schema.Date }) })
+    expect(mistake(() => Animation.toInterpolator(Shot))).toBe(
+      what('Animation.toInterpolator: "at": "when": a declared type, such as a Date, an Option or a Schema.Class'),
+    )
+    expect(mistake(() => Animation.toInterpolator(Schema.NullOr(Schema.Finite)))).toBe(
+      what("Animation.toInterpolator: a union of other than literals, such as a value that may be null"),
+    )
+    // Given its own way, anything animates.
+    const When = Schema.Date.pipe(
+      Animation.overrideToInterpolator(
+        () => (from: Date, to: Date, share: number) =>
+          new Date(from.getTime() + (to.getTime() - from.getTime()) * share),
+      ),
+    )
+    expect(Animation.toInterpolator(When)(new Date(0), new Date(1000), 0.5).getTime()).toBe(500)
   })
 
   it("says so when a weight mixes a field to a value its schema doesn't take", () => {
