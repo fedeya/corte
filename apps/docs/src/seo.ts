@@ -1,7 +1,7 @@
 import { HtmlHead } from "effect/ui/html"
 import { homeCard } from "./cards.ts"
 import { referenceTitle } from "./pageTitles.ts"
-import { SiteRoute } from "./routes.ts"
+import { guideHref, SiteRoute } from "./routes.ts"
 
 // What the site says about itself to search engines, link previews and agents: absolute URLs, the
 // card a link unfurls as, and the structured data. `App` sets the title from the route and each page
@@ -111,7 +111,7 @@ export const article = (page: { readonly title: string; readonly description: st
           author,
         },
         breadcrumbs([
-          { name: "Docs", path: SiteRoute.print(SiteRoute.Guide({ params: { slug: "getting-started" } })) },
+          { name: "Docs", path: guideHref("getting-started") },
           { name: page.title, path: page.path },
         ]),
       ],

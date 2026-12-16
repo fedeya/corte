@@ -15,10 +15,18 @@ export const SiteRoute = Route.union({
   Features: Route.make("/features"),
   // What an agent gets from corte: a page under the Features page.
   Agents: Route.make("/features/agents"),
-  Guide: Route.make("/docs/:slug", { params: { slug: Schema.String }, search: cutting }),
+  // A guide or a section of them by its path under src/content: `/docs/3d/materials`, `/docs/3d`.
+  Guide: Route.make("/docs/*", { search: cutting }),
   Reference: Route.make("/api/:module", { params: { module: Schema.String }, search: cutting }),
   // Under the page: the terminal Clac's door on the home's stage leads to (secreto/Under.ts).
   Under: Route.make("/under"),
   NotFound: Route.make("/*"),
 })
 export type SiteRoute = typeof SiteRoute.Type
+
+/** A guide's route, by its slug: its path under src/content without `.md`, `3d/materials`. */
+export const guideRoute = (slug: string, search: { readonly corte?: "cut"; readonly take?: number } = {}) =>
+  SiteRoute.Guide({ params: { "*": slug }, search })
+
+/** A guide's page, by its slug. */
+export const guideHref = (slug: string) => SiteRoute.print(guideRoute(slug))

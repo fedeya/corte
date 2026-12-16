@@ -333,7 +333,7 @@ const program = Effect.gen(function* () {
       ? given.filter((file) => file.endsWith(".md"))
       : [
           path.join(root, "README.md"),
-          ...(yield* fs.readDirectory(path.join(root, "apps/docs/src/content"))).map((file) =>
+          ...(yield* fs.readDirectory(path.join(root, "apps/docs/src/content"), { recursive: true })).map((file) =>
             path.join(root, "apps/docs/src/content", file),
           ),
           path.join(root, "skills/corte/SKILL.md"),

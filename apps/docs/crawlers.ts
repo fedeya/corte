@@ -1,14 +1,13 @@
 import { BunFileSystem, BunPath } from "@effect/platform-bun"
-import { Array, Data, Effect, FileSystem, Layer, Option, Order, Path, Schema } from "effect"
-import { MarkdownParser } from "effect/ui/html"
+import { Array, Data, Effect, FileSystem, Layer, Order, Path, Schema } from "effect"
 import { packageName } from "@corte/core/internal/package-name"
 import type { Plugin } from "vite"
 import { shownOf } from "./content.ts"
 import { type Beat, films as agentFilms, loop, page as agentsPage, sections } from "./src/agents.ts"
 import { departments, page as featuresPage, tabs } from "./src/features.ts"
-import { GuideFrontmatter, GuideIslands } from "./src/markdown.ts"
+import { readGuideFiles } from "./src/guide-files.ts"
 import { Group, importsOf, inlineMarkdown, ReferenceJson } from "./src/reference.ts"
-import { SiteRoute } from "./src/routes.ts"
+import { guideHref, SiteRoute } from "./src/routes.ts"
 
 // The files a crawler or an agent asks a site for, written once its pages are prerendered:
 //
@@ -32,13 +31,6 @@ const missingCards = (cards: ReadonlyArray<string>) =>
     cards,
     message: `No card for ${cards.join(", ")}: a page points at it, and og/cards.ts, which the build runs first, didn't render it: give it a card in og/cards.ts.`,
   })
-
-/** A guide's Markdown that the site's parser refuses. */
-export class GuideError extends Data.TaggedError("GuideError")<{
-  readonly file: string
-  readonly message: string
-  readonly cause: unknown
-}> {}
 
 interface Options {
   /** Where the site is served, such as `https://corte.example`. */
@@ -75,7 +67,7 @@ const write = Effect.fnUntraced(function* (options: Options & { readonly root: s
   const outDir = path.resolve(options.root, options.outDir)
   const absolute = (pathname: string) => new URL(pathname, options.origin).href
   // A guide's Markdown is at its page's path plus `.md`.
-  const guideMarkdown = (slug: string) => absolute(`${SiteRoute.print(SiteRoute.Guide({ params: { slug } }))}.md`)
+  const guideMarkdown = (slug: string) => absolute(`${guideHref(slug)}.md`)
   const modulePage = (module: string) => absolute(SiteRoute.print(SiteRoute.Reference({ params: { module } })))
 
   const pages = yield* builtPages(outDir)
@@ -119,7 +111,10 @@ const write = Effect.fnUntraced(function* (options: Options & { readonly root: s
     "",
     "## Guides",
     "",
-    ...guides.map((guide) => `- [${guide.title}](${guideMarkdown(guide.slug)}): ${guide.summary}`),
+    ...guides.map(
+      (guide) =>
+        `${guide.section === null ? "" : "  "}- [${guide.title}](${guideMarkdown(guide.slug)}): ${guide.summary}`,
+    ),
     "",
     ...Group.literals.flatMap((group) => [
       `## API reference: ${group}`,
@@ -203,28 +198,18 @@ const sitemap = (urls: ReadonlyArray<string>) =>
     "",
   ].join("\n")
 
-/** The guides, in the site's order, each as Markdown that stands alone: its title and summary first. */
+/** The guides and sections' pages, in the site's order, each as Markdown that stands alone: its title and summary first. */
 export const readGuides = Effect.fnUntraced(function* (content: string) {
-  const fs = yield* FileSystem.FileSystem
-  const path = yield* Path.Path
-  const files = (yield* fs.readDirectory(content)).filter((file) => file.endsWith(".md"))
-  const guides = yield* Effect.forEach(files, (file) =>
-    Effect.gen(function* () {
-      const source = yield* fs.readFileString(path.join(content, file))
-      const { frontmatter } = yield* Effect.try({
-        try: () =>
-          MarkdownParser.parseMarkdownWithFrontmatter(source, { islands: GuideIslands, frontmatter: GuideFrontmatter }),
-        catch: (cause) => new GuideError({ file, message: `${file}: ${String(cause)}`, cause }),
-      })
-      const meta = yield* Schema.decodeUnknownEffect(GuideFrontmatter)(Option.getOrElse(frontmatter, () => ({})))
-      const body = callouts(source.replace(/^---\n[\s\S]*?\n---\n/, "").trim())
-      return { slug: file.replace(/\.md$/, ""), ...meta, markdown: `# ${meta.title}\n\n> ${meta.summary}\n\n${body}\n` }
-    }),
-  )
-  return Array.sort(
-    guides,
-    Order.mapInput(Order.Number, (guide: (typeof guides)[number]) => guide.order),
-  )
+  const guides = yield* readGuideFiles(content)
+  return guides.map((guide) => {
+    const body = callouts(guide.source.replace(/^---\n[\s\S]*?\n---\n/, "").trim())
+    // A section's page lists its guides, as the site draws it.
+    const listed = guides
+      .filter((each) => each.section === guide.slug)
+      .map((each) => `- [${each.title}](${guideHref(each.slug)}): ${each.summary}`)
+    const parts = [`# ${guide.title}`, `> ${guide.summary}`, body, ...(listed.length === 0 ? [] : [listed.join("\n")])]
+    return { ...guide, markdown: `${parts.filter((part) => part !== "").join("\n\n")}\n` }
+  })
 })
 
 /**

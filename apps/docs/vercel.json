@@ -13,6 +13,10 @@
       "permanent": true
     },
     { "source": "/docs/compositions", "destination": "/docs/films", "permanent": true },
+    { "source": "/docs", "destination": "/docs/getting-started", "permanent": false },
+    { "source": "/docs/text-and-layout", "destination": "/docs/text", "permanent": true },
+    { "source": "/docs/pixels-and-3d", "destination": "/docs/3d", "permanent": true },
+    { "source": "/docs/audio-and-captions", "destination": "/docs/sound", "permanent": true },
     { "source": "/api/composition", "destination": "/api/film", "permanent": true }
   ],
   "rewrites": [

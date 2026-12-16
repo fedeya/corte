@@ -4,7 +4,7 @@ import { Effect, Schema } from "effect"
 import { Code } from "../code.ts"
 import type { Cameo, Picture, Terminal } from "../features.ts"
 import { Highlights } from "../highlights.ts"
-import { SiteRoute } from "../routes.ts"
+import { guideHref, SiteRoute } from "../routes.ts"
 import styles from "./FeaturesPage.module.css"
 
 // What the Features page and the pages under it (the For agents page) are made of, drawn in the
@@ -25,7 +25,7 @@ export const Play = Mount.make("FeaturesPlay", {}, (video: HTMLVideoElement) =>
   }).pipe(Effect.as(Component.noop)),
 )
 
-export const guideHref = (slug: string) => SiteRoute.print(SiteRoute.Guide({ params: { slug } }))
+export { guideHref }
 export const moduleHref = (name: string) =>
   SiteRoute.print(SiteRoute.Reference({ params: { module: name.toLowerCase() } }))
 

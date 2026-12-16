@@ -700,7 +700,9 @@ const program = Effect.gen(function* () {
   // What the guides and the skills write, for the check that every API name in them is one `corte docs` finds.
   const writings: Array<{ readonly file: string; readonly text: string }> = []
   const guides = path.join(root, "apps/docs/src/content")
-  for (const name of (yield* fs.readDirectory(guides)).filter((name) => name.endsWith(".md")).sort()) {
+  for (const name of (yield* fs.readDirectory(guides, { recursive: true }))
+    .filter((name) => name.endsWith(".md"))
+    .sort()) {
     const file = path.join("apps/docs/src/content", name)
     const text = yield* fs.readFileString(path.join(root, file))
     writings.push({ file, text })

@@ -75,58 +75,58 @@ export const cards: ReadonlyArray<Card> = [
   {
     title: "3D worlds",
     text: "Lathes, solid text, and glTF models like this fox, lit by the sun and a sky, with soft shadows and fog.",
-    guide: "pixels-and-3d",
+    guide: "3d",
     show: picture(card("world"), "A frame of Turbina: Spot the cow and a fox in a field at sunset, in 3D"),
     wide: true,
   },
   {
     title: "Transitions",
     text: "Fade, wipe, slide, iris, slice and zoom, centered on the cut.",
-    guide: "films",
+    guide: "films/transitions-and-overlays",
     show: picture(card("transition"), "A frame of Cuadro mid-transition: the Moon slicing in over 1896 Paris"),
   },
   {
     title: "Video",
     text: "A frame of any file at any time, alpha kept: the 1878 gallop, twelve times.",
-    guide: "drawing",
+    guide: "drawing/images-and-video",
     show: picture(card("video"), "A frame of Cuadro: Muybridge's galloping horse in a grid of frames"),
   },
   {
     title: "Layers and palettes",
     text: "A group drawn to its own pixels: a lower resolution, four colours, dithering.",
-    guide: "drawing",
+    guide: "drawing/effects-and-layers",
     show: picture(card("palette"), "A frame of Turbina: Spot dithered to the four colours of CGA"),
   },
   {
     title: "Shaders",
     text: "SkSL inside Skia, reading other parts of the frame as images.",
-    guide: "pixels-and-3d",
+    guide: "pixels/shaders",
     show: picture(card("shader"), "A frame of Turbina: rings of cows spiralling in a shader tunnel"),
     wide: true,
   },
   {
     title: "Masks and color",
     text: "Masks, blends, blurs and color adjustments on any group: 1939 opens in color.",
-    guide: "drawing",
+    guide: "drawing/effects-and-layers",
     show: picture(card("mask"), "A frame of Cuadro: a sepia valley with a circle of Technicolor opening in it"),
   },
   {
     title: "Screens in 3D",
     text: "A live part of the frame as a texture: the film, on a TV in the field.",
-    guide: "pixels-and-3d",
+    guide: "3d/materials",
     show: picture(card("screen"), "A frame of Turbina: Spot beside an old television showing the film"),
   },
   {
     title: "Voices",
     text: "Lines in English and thirty more languages, said by speech models on your machine.",
-    guide: "audio-and-captions",
+    guide: "sound/voices",
     show: picture(card("voice"), "A frame of Cuadro: a 1927 microphone under a spotlight between curtains"),
     wide: true,
   },
   {
     title: "Captions",
     text: "From the lines the voices say: burned in, drawn by a view of yours, or SRT and WebVTT.",
-    guide: "audio-and-captions",
+    guide: "sound/captions",
     show: picture(
       card("caption"),
       "A frame of Turbina: Spot the cow captioned “Every morning, Spot eats the same grass.”",
@@ -135,32 +135,32 @@ export const cards: ReadonlyArray<Card> = [
   {
     title: "Pixels from code",
     text: "A function that fills a canvas: TV snow, a burn, a tunnel.",
-    guide: "pixels-and-3d",
+    guide: "pixels/sources",
     show: picture(card("pixels"), "A frame of Cuadro: the 1969 Moon landing on a snowy television"),
   },
   {
     title: "Models",
     text: "OBJ and glTF, with their skeletons' animations: Spot is 5,847 triangles.",
-    guide: "pixels-and-3d",
+    guide: "3d/models",
     show: picture(card("model"), "A frame of Turbina: Spot the cow as a wireframe of glowing triangles"),
   },
   {
     title: "Pixelated",
     text: "1984 drawn at an eighth of the size, scaled up pixelated and dithered in a Bayer pattern.",
-    guide: "drawing",
+    guide: "drawing/effects-and-layers",
     show: picture(card("pixelated"), "A frame of Cuadro: a horse and rider in Game Boy greens, big square pixels"),
   },
   {
     title: "Text along a curve",
     text: "Any path, and the text slides along it as its offset moves.",
-    guide: "text-and-layout",
+    guide: "text/moving-text",
     show: picture(card("curve"), "A frame of Cuadro: words running along a wave over a colored tunnel"),
     wide: true,
   },
   {
     title: "Sounds in film time",
     text: "Placed from the timeline's moments; `Foley` synthesizes the whooshes and clicks.",
-    guide: "audio-and-captions",
+    guide: "sound/sounds",
     show: terminal(
       "$ corte timeline Cuadro.ts",
       "[9, 17)      0.300–0.550 s  effects   corte/clack",
@@ -175,31 +175,31 @@ export const cards: ReadonlyArray<Card> = [
   {
     title: "Light and sky",
     text: "The sun, lamps and a sky; soft shadows, fog and bloom.",
-    guide: "pixels-and-3d",
+    guide: "3d/lights",
     show: picture(card("light"), "A frame of Turbina: the pampas at sunset, a windmill against the sun"),
   },
   {
     title: "Film stock",
     text: "Sepia, grain, flicker and weave, from effects and noise that's the same on every render.",
-    guide: "animation",
+    guide: "drawing/effects-and-layers",
     show: picture(card("stock"), "A frame of Cuadro: a sepia valley, grainy, with a road to a city"),
   },
   {
     title: "Badges that fit",
     text: "Text measured from the fonts' own metrics, so every box fits its word.",
-    guide: "text-and-layout",
+    guide: "text/layout",
     show: picture(card("badge"), "A frame of Cuadro: the corte logo over a row of colored badges"),
   },
   {
     title: "Toon and outlines",
     text: "Materials from a mirror to chalk, metal, glass and toon, with outlines.",
-    guide: "pixels-and-3d",
+    guide: "3d/materials",
     show: picture(card("toon"), "A frame of Turbina: Spot, toon-shaded, in a swirl of yellow and pink"),
   },
   {
     title: "A mix by role",
     text: "Music dips under dialogue on its own; `corte listen` says by how much.",
-    guide: "audio-and-captions",
+    guide: "sound/mix",
     show: terminal(
       "$ corte listen Pelota.ts",
       "-18.0 LUFS · true peak -1.6 dBTP · platforms play at about -14",
@@ -211,7 +211,7 @@ export const cards: ReadonlyArray<Card> = [
   {
     title: "Spheres to teapots",
     text: "Boxes, spheres and lathes, and any OBJ file: here, the Utah teapot.",
-    guide: "pixels-and-3d",
+    guide: "3d/world",
     show: picture(card("teapot"), "A frame of Cuadro: a sphere, a star, a vase and the Utah teapot on a checkerboard"),
   },
 ]
@@ -252,7 +252,7 @@ export const tabs: ReadonlyArray<Tab> = [
   },
   {
     name: "3D",
-    guide: "pixels-and-3d",
+    guide: "3d",
     lede: "A world is described each frame as data and drawn on the GPU. It's a source of pixels like any other: in a layer, under text, or on a screen in another world.",
     file: "Space.ts",
     output: picture("/features/tabs/space.webp", "Clac in 3D, toon-shaded with an inked outline, his clap stick open"),
@@ -260,7 +260,7 @@ export const tabs: ReadonlyArray<Tab> = [
   },
   {
     name: "Text",
-    guide: "text-and-layout",
+    guide: "text",
     lede: "corte reads each font's own metrics, so it knows how wide text is before anything is drawn: text wraps, boxes fit, and words follow a path.",
     file: "Text.ts",
     output: picture("/features/tabs/text.webp", "Mega shouting ¡Corten!, the word arching out of his megaphone"),
@@ -279,7 +279,7 @@ export const tabs: ReadonlyArray<Tab> = [
   },
   {
     name: "Sound",
-    guide: "audio-and-captions",
+    guide: "sound",
     lede: "Each line waits until it's said, so a shot lasts as long as its lines. Voices run on your machine, and `corte listen` transcribes what they said.",
     file: "Sound.ts",
     output: terminal(
@@ -406,7 +406,7 @@ export const departments: ReadonlyArray<Department> = [
   },
   {
     name: "Pixels and 3D",
-    guide: "pixels-and-3d",
+    guide: "3d",
     modules: ["Pixels", "Space"],
     features: [
       { title: "Pixels from code", text: "A pure function that fills a canvas." },
@@ -422,7 +422,7 @@ export const departments: ReadonlyArray<Department> = [
   },
   {
     name: "Text and layout",
-    guide: "text-and-layout",
+    guide: "text",
     modules: ["Video", "GoogleFonts"],
     features: [
       { title: "Text from the fonts' own metrics", text: "Anchored, wrapped, styled in spans, shrunk to fit a box." },
@@ -448,7 +448,7 @@ export const departments: ReadonlyArray<Department> = [
   },
   {
     name: "Sound",
-    guide: "audio-and-captions",
+    guide: "sound",
     modules: ["Sound", "Foley", "Speech", "Mix", "Futz", "Captions"],
     features: [
       { title: "Sounds in film time", text: "Played from the timeline's moment, or lined up by a point they name." },

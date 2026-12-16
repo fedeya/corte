@@ -4,14 +4,14 @@ import { Html, HtmlHead, HtmlSubscription } from "effect/ui/html"
 import { Drawer, DrawerDismissReason } from "effect/ui/kit"
 import { Effect, Layer, Schema, Stream } from "effect"
 import { AtomRegistry } from "effect/reactivity"
-import { findGuide, guides as guideIndex } from "./guides.ts"
+import { findGuide, topLevel } from "./guides.ts"
 import { modules } from "./modules.ts"
 import { Home } from "./pages/Home.ts"
 import { agentsPage, featuresPage, guidePages, referencePages } from "./pages/lazy.ts"
 import docs from "./pages/docs.module.css"
 import { Lost } from "./pages/Lost.ts"
 import { agentsTitle, featuresTitle, referenceTitle } from "./pageTitles.ts"
-import { SiteRoute } from "./routes.ts"
+import { guideHref, SiteRoute } from "./routes.ts"
 import { CutStage, cutOf, opensAt, routeOf } from "./secreto/cut/door.ts"
 import { ClacLogo, ClacSeal } from "./secreto/marks.ts"
 import { effects, KeepSecret, left, level, Secreto, SecretStore, uncut } from "./secreto/Secret.ts"
@@ -48,7 +48,7 @@ const Tab = Schema.Literals(["here", "away", "back"])
 const home = SiteRoute.print(SiteRoute.Home())
 const features = SiteRoute.print(SiteRoute.Features())
 const agents = SiteRoute.print(SiteRoute.Agents())
-const guides = SiteRoute.print(SiteRoute.Guide({ params: { slug: "getting-started" } }))
+const guides = guideHref("getting-started")
 const api = SiteRoute.print(SiteRoute.Reference({ params: { module: "film" } }))
 const github = "https://github.com/fedeya/corte"
 const sponsor = "https://github.com/sponsors/fedeya"
@@ -65,13 +65,7 @@ const footerColumns: ReadonlyArray<{
       { label: "For agents", href: agents },
     ],
   },
-  {
-    title: "Guides",
-    links: guideIndex.map((guide) => ({
-      label: guide.title,
-      href: SiteRoute.print(SiteRoute.Guide({ params: { slug: guide.slug } })),
-    })),
-  },
+  { title: "Guides", links: topLevel.map((guide) => ({ label: guide.title, href: guideHref(guide.slug) })) },
   { title: "Reference", links: [{ label: "API reference", href: api }] },
   {
     title: "Project",
@@ -180,7 +174,7 @@ export const AppNoDeps = Html.component({
       Features: () => [Router.page(featuresPage)],
       Agents: () => [Router.page(agentsPage)],
       Guide: ({ params }) => {
-        const page = guidePages.get(params.slug)
+        const page = guidePages.get(params["*"])
         return page === undefined ? [] : [Router.page(page)]
       },
       Reference: ({ params }) => {
@@ -202,7 +196,7 @@ export const AppNoDeps = Html.component({
       Home: () => "TypeScript video library for coding agents",
       Features: () => featuresTitle,
       Agents: () => agentsTitle,
-      Guide: ({ params }) => findGuide(params.slug)?.title,
+      Guide: ({ params }) => findGuide(params["*"])?.title,
       Reference: ({ params }) => {
         const module = modules.find(({ slug }) => slug === params.module)
         return module === undefined ? undefined : referenceTitle(module.name)
@@ -225,12 +219,7 @@ export const AppNoDeps = Html.component({
     const section = route._tag
     const take = cutOf(route)
     const secret = h.reads.secreto
-    const cut = cutLinks(secret, {
-      features,
-      agents,
-      api,
-      guides: guideIndex.map((guide) => SiteRoute.print(SiteRoute.Guide({ params: { slug: guide.slug } }))),
-    })
+    const cut = cutLinks(secret, { features, agents, api, guides: topLevel.map((guide) => guideHref(guide.slug)) })
     /** A link's class: whether it's the section's, and whether Clac cut it. */
     const linkClass = (href: string, active: boolean) =>
       [active ? styles.active : "", cut.has(href) ? secreto.cut : ""].filter((name) => name !== "").join(" ")
@@ -339,7 +328,7 @@ export const AppNoDeps = Html.component({
           Features: () => featuresPage(h, { key: features, fallback: () => Loading(h) }),
           Agents: () => agentsPage(h, { key: agents, fallback: () => Loading(h) }),
           Guide: (route) => {
-            const page = guidePages.get(route.params.slug)
+            const page = guidePages.get(route.params["*"])
             return page === undefined
               ? Missing(h, "No such guide")
               : page(h, { key: SiteRoute.printPath(route), fallback: () => Loading(h) })

@@ -64,21 +64,6 @@
 .sidebar li a.active small {
   color: inherit;
 }
-/* The guides, read in order, are numbered. */
-.sidebar.numbered ol {
-  counter-reset: guide;
-}
-.sidebar.numbered li a {
-  justify-content: flex-start;
-  gap: 12px;
-}
-.sidebar.numbered li a::before {
-  counter-increment: guide;
-  content: counter(guide, decimal-leading-zero);
-  font-family: var(--mono);
-  font-size: 11px;
-  opacity: 0.6;
-}
 .rail li a {
   display: flex;
   align-items: baseline;

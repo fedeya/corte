@@ -121,9 +121,9 @@ Then ask your agent for a video, for example "use the corte skill to make a 30-s
 - [Features](/features): everything corte does, by department, and the commands that check it.
 - [Films](/docs/films): views, the moment, the timeline, shots, transitions and the beat.
 - [Drawing](/docs/drawing): shapes, fills, effects, layers, images and video.
-- [Pixels and 3D](/docs/pixels-and-3d): pixels from code, shaders and 3D worlds.
-- [Text and layout](/docs/text-and-layout): fonts, wrapping, badges, rows, columns and grids.
+- [Pixels](/docs/pixels) and [3D](/docs/3d): pixels from code, shaders and 3D worlds.
+- [Text and layout](/docs/text): fonts, wrapping, badges, rows, columns and grids.
 - [Animation](/docs/animation): windows, easing, interpolation, overshoot and randomness.
-- [Audio and captions](/docs/audio-and-captions): sounds, voices, mixing and subtitles.
+- [Sound and captions](/docs/sound): sounds, voices, mixing and subtitles.
 - [Rendering](/docs/rendering): the CLI, formats, Skia and rendering from your own program.
 - [Upgrading to 0.2](/docs/upgrading-to-0-2): what 0.2.0 adds, and how to move a 0.1.2 film to it.
