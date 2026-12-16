@@ -335,6 +335,9 @@ it("keeps numeric, relative and linked coordinates distinct at compile time", ()
     Video.offset(lift(grip), { space: "drawing", x: 4 })
     // @ts-expect-error a reference's point is moved with Video.offset
     Video.ref("lever").point(center, { offset: { x: 1, y: 0 } })
+    const legacy = { region: "picture" as const, offset: { x: 1, y: 0 } }
+    // @ts-expect-error even through a variable
+    Video.ref("lever").point(center, legacy)
     return Video.measure(h, { key: "controls", points: { grip } }, (points) => {
       // @ts-expect-error only requested points are available
       void points.other

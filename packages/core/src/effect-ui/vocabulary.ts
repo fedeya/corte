@@ -110,7 +110,10 @@ export const offset: {
 export interface DrawingRef {
   readonly id: string
   /** A point along each axis of the target box or fitted source region. Move it with `Video.offset`. */
-  readonly point: (point: Scene.AnchorRef["point"], options?: Pick<Scene.AnchorRef, "region">) => Scene.AnchorRef
+  readonly point: (
+    point: Scene.AnchorRef["point"],
+    options?: Pick<Scene.AnchorRef, "region"> & { readonly offset?: never },
+  ) => Scene.AnchorRef
   /** Corners in top-left, top-right, bottom-right, bottom-left order, before the target turns. */
   readonly box: (options?: { readonly padding?: number }) => Scene.AnchorBox
   /** Part of an image, video or nest in source pixels, or its whole visible picture without the letterbox.
