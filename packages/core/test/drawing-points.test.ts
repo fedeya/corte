@@ -1,6 +1,6 @@
 import { expect, it } from "@effect/vitest"
-import { Effect } from "effect"
-import { Assets, Scene, Video, VideoUI } from "corte-video"
+import { Effect, Result } from "effect"
+import { Assets, Deform, Scene, Video, VideoUI } from "corte-video"
 import { services } from "../../../tests/support.ts"
 import * as Rooms from "../src/effect-ui/rooms.ts"
 import * as Inspect from "../src/layout/inspect.ts"
@@ -258,4 +258,112 @@ it("types a point's name by the image the reference reads", () => {
   Video.ref("a", Plain).point("crown")
   // @ts-expect-error a reference without its image reads its box
   Video.ref("a").point("crown")
+})
+
+it("keeps a hung drawing's own translate and explicit origin over the pin", () => {
+  const hung = (style: Partial<Scene.Image>) =>
+    inspect(
+      Scene.Group({
+        children: [
+          headImage({ at: { x: 200, y: 200 }, anchor: "center" }),
+          Scene.Image({
+            id: "hat",
+            asset: Scene.AssetId.make("Hat"),
+            points: Hat.points,
+            at: head.point("crown"),
+            anchor: hat.point("band"),
+            width: 100,
+            height: 50,
+            ...style,
+          }),
+        ],
+      }),
+    ).find((node) => node.joint)?.joint
+  // Its translate moves it on from the crown, and the joint says how far.
+  const moved = hung({ translate: { x: 20, y: 0 }, inherit: { rotation: 1 } })
+  near(moved?.anchor, 220, 175)
+  expect(moved?.gap).toBeCloseTo(20, 6)
+  // It turns about its band unless its origin says another.
+  expect(hung({ transform: { rotation: 30 } })?.gap).toBeCloseTo(0, 6)
+  expect(hung({ transform: { rotation: 30, origin: "start" } })?.gap).toBeGreaterThan(1)
+})
+
+it("pins a puppet by a part pinned by its own point, with no cycle between them", () => {
+  const glove = Video.ref("glove", Hat)
+  const result = laid(
+    Scene.Group({
+      children: [
+        Scene.Group({
+          id: "puppet",
+          at: { x: 300, y: 200 },
+          anchor: glove.point("band"),
+          children: [
+            Scene.Rect({ width: 50, height: 50 }),
+            Scene.Image({
+              id: "glove",
+              asset: Scene.AssetId.make("Hat"),
+              points: Hat.points,
+              at: { x: 40, y: 10 },
+              anchor: glove.point("band"),
+              width: 100,
+              height: 50,
+            }),
+          ],
+        }),
+      ],
+    }),
+  )
+  expect(result.errors).toEqual([])
+  const nodes = Inspect.nodes(result, fonts)
+  // The band sits at (40, 10) of the puppet, and so at (300, 200).
+  near(corners(nodes, "puppet")[0], 260, 190)
+  near(nodes.find((node) => node.id === "glove")?.named?.band, 300, 200)
+})
+
+it("warns that inherit needs a point, and leaves an aligned drawing where it was", () => {
+  const result = laid(
+    Scene.Group({
+      width: 400,
+      height: 300,
+      children: [Scene.Rect({ id: "box", align: "center", inherit: { rotation: 1 }, width: 40, height: 20 })],
+    }),
+  )
+  expect(result.findings.map((finding) => finding.kind)).toEqual(["ignored"])
+  near(corners(Inspect.nodes(result, fonts), "box")[0], 180, 140)
+})
+
+it("reports a declared point where a deformation draws it", () => {
+  const stretch = Result.getOrThrow(
+    Deform.grid({ columns: 1, rows: 1 }, ({ u, v }) => ({ across: u, down: 2 * v, depth: 0 })),
+  )
+  const nodes = inspect(
+    Scene.Group({
+      children: [
+        Scene.Group({
+          at: { x: 100, y: 100 },
+          width: 100,
+          height: 50,
+          deformation: stretch,
+          children: [headImage({ points: { ...Head.points, middle: { x: 100, y: 50 } } })],
+        }),
+        Scene.Rect({ id: "dot", at: Video.ref("head", Head).point("chin"), anchor: "center", width: 2, height: 2 }),
+      ],
+    }),
+  )
+  const chin = nodes.find((node) => node.named)?.named?.chin
+  const dot = corners(nodes, "dot")[0]
+  expect(chin?.x).toBeCloseTo(dot.x + 1, 6)
+  expect(chin?.y).toBeCloseTo(dot.y + 1, 6)
+})
+
+it("finds only the points an image declares, not an object's own names", () => {
+  const Odd = Assets.image("Odd", "odd.png", { points: { constructor: { x: 1, y: 2 } } })
+  const errors = laid(
+    Scene.Group({
+      children: [headImage(), Scene.Rect({ at: Video.ref("head", Odd).point("constructor"), width: 2, height: 2 })],
+    }),
+  ).errors
+  expect(errors.map((error) => error.problem)).toEqual(["MissingPoint"])
+  // @ts-expect-error an image claims the names it declares
+  Assets.image<"crown">("Plain", "plain.png")
 })

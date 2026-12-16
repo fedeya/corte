@@ -41,9 +41,12 @@ export const ImageFile = Schema.Struct({
  * An image file, and the names of the points it declares: `ImageFile<"crown">` is one with at
  * least a `crown`. `Video.ref(id, image)` reads them by those names.
  */
-export type ImageFile<Points extends string = string> = Omit<typeof ImageFile.Type, "points"> & {
-  readonly points?: { readonly [Name in Points]: ImagePoint }
-}
+export type ImageFile<Points extends string = string> = Omit<typeof ImageFile.Type, "points"> &
+  ([Points] extends [never]
+    ? { readonly points?: { readonly [name: string]: ImagePoint } }
+    : string extends Points
+      ? { readonly points?: { readonly [name: string]: ImagePoint } }
+      : { readonly points: { readonly [Name in Points]: ImagePoint } })
 
 /**
  * Whether a value is an `Assets.ImageFile`.
@@ -98,20 +101,35 @@ export const isImageFile = Schema.is(ImageFile)
  *
  * @category constructors
  */
-export const image = <const Points extends string = never>(
+export function image(
+  name: string,
+  file: string | URL,
+  options?: { readonly fonts?: ReadonlyArray<FontFile> | undefined; readonly points?: undefined },
+): ImageFile<never>
+export function image<const Points extends string>(
+  name: string,
+  file: string | URL,
+  options: {
+    readonly fonts?: ReadonlyArray<FontFile> | undefined
+    readonly points: { readonly [Name in Points]: ImagePoint }
+  },
+): ImageFile<Points>
+export function image(
   name: string,
   file: string | URL,
   options?: {
     readonly fonts?: ReadonlyArray<FontFile> | undefined
-    readonly points?: { readonly [Name in Points]: ImagePoint } | undefined
+    readonly points?: { readonly [name: string]: ImagePoint } | undefined
   },
-): ImageFile<Points> => ({
-  [ImageFileTypeId]: ImageFileTypeId,
-  name,
-  file,
-  ...(options?.fonts !== undefined && Arr.isReadonlyArrayNonEmpty(options.fonts) ? { fonts: options.fonts } : {}),
-  ...(options?.points === undefined ? {} : { points: options.points }),
-})
+): ImageFile {
+  return {
+    [ImageFileTypeId]: ImageFileTypeId,
+    name,
+    file,
+    ...(options?.fonts !== undefined && Arr.isReadonlyArrayNonEmpty(options.fonts) ? { fonts: options.fonts } : {}),
+    ...(options?.points === undefined ? {} : { points: options.points }),
+  }
+}
 
 /**
  * The formats a declared image may have, by MIME type.

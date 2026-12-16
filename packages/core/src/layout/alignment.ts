@@ -67,7 +67,9 @@ export const anchorRef = (at: BoxNode["at"]) => (at?._tag !== undefined ? at : u
  * by a point of a drawing, or taking the turn or scale of the point it's pinned at.
  */
 export const attached = (node: Pick<BoxNode, "at" | "anchor" | "inherit">) =>
-  anchorRef(node.at) !== undefined || anchorPoint(node.anchor) !== undefined || node.inherit !== undefined
+  anchorRef(node.at) !== undefined ||
+  anchorPoint(node.anchor) !== undefined ||
+  (node.inherit !== undefined && node.at !== undefined)
 export const fixedPoint = (at: BoxNode["at"]) => (at?._tag === undefined ? at : undefined)
 /** A child's own alignment over its group's, axis by axis. */
 export const alignOf = (own: Scene.Align | undefined, group: Scene.Align | undefined) => {

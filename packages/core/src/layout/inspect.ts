@@ -260,13 +260,13 @@ export const nodes = (
     return layers === undefined ? {} : { layers }
   }
   // Where an image's declared points land, through its fit and every map above it.
-  const namedOf = (node: Drawn.Node, source: Scene.Node | undefined, outside: Geometry.Affine) => {
+  const namedOf = (node: Drawn.Node, source: Scene.Node | undefined, toFrame: (at: Drawn.Point) => Drawn.Point) => {
     if (node._tag !== "Image" || source?._tag !== "Image" || source.points === undefined) return {}
     const size = laid.sizes.get(node.asset)
     if (size === undefined || !(size.width > 0 && size.height > 0)) return {}
     const fit = pictureFit(size, node, source.fit)
     const at = (x: number, y: number) =>
-      Geometry.pointThrough({ x: node.x + fit.x + x * fit.scaleX, y: node.y + fit.y + y * fit.scaleY }, outside)
+      toFrame({ x: node.x + fit.x + x * fit.scaleX, y: node.y + fit.y + y * fit.scaleY })
     const round = (value: number) => Math.round(value * 100) / 100
     const named = Object.entries(source.points).map(([name, point]) => {
       const turn = ((point.angle ?? 0) * Math.PI) / 180
@@ -320,6 +320,14 @@ export const nodes = (
     const drawn = ink === undefined ? undefined : Geometry.through(ink, outside)
     const localBox = drawn === undefined || seen === undefined ? drawn : Geometry.meet(drawn, seen)
     const warps = filters.filter((f) => f.deformation !== undefined)
+    // A point in the frame through the deformations of the groups above, as it's drawn.
+    const warped = (at: Drawn.Point) =>
+      warps.reduceRight((p, f) => {
+        const back = Geometry.invert(f.inside)
+        return back === undefined || f.deformation === undefined
+          ? p
+          : Geometry.pointThrough(Sheet.follow(f.deformation, Geometry.pointThrough(p, back)), f.inside)
+      }, at)
     const box =
       localBox === undefined || warps.length === 0
         ? localBox
@@ -364,15 +372,7 @@ export const nodes = (
             const point = (at: Drawn.Point) => {
               const local =
                 node._tag === "Group" && node.deformation !== undefined ? Sheet.follow(node.deformation, at) : at
-              return warps.reduceRight(
-                (p, f) => {
-                  const back = Geometry.invert(f.inside)
-                  return back === undefined || f.deformation === undefined
-                    ? p
-                    : Geometry.pointThrough(Sheet.follow(f.deformation, Geometry.pointThrough(p, back)), f.inside)
-                },
-                Geometry.pointThrough(local, transform),
-              )
+              return warped(Geometry.pointThrough(local, transform))
             }
             return {
               corners: [
@@ -494,7 +494,7 @@ export const nodes = (
         ...(node._tag === "Image" || node._tag === "Video"
           ? {
               asset: node.asset,
-              ...namedOf(node, source, outside),
+              ...namedOf(node, source, (at) => warped(Geometry.pointThrough(at, outside))),
               picture: {
                 box: { left: node.x, top: node.y, right: node.x + node.width, bottom: node.y + node.height },
                 fit: node.fit ?? "contain",

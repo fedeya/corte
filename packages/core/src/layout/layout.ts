@@ -206,6 +206,13 @@ const layFrame = (frame: Scene.Frame, fonts: Metrics.Fonts, sizes: Sizes): Laid 
     if (node.aspect !== undefined && (node._tag === "Text" || node._tag === "TextPath")) {
       warn(where, "ignored", "text has no aspect: its lines size it. Remove `aspect`")
     }
+    if (node.inherit !== undefined && node.at === undefined) {
+      warn(
+        where,
+        "ignored",
+        "inherit takes the turn and scale of the point it's pinned at: give it an `at`, or remove `inherit`",
+      )
+    }
     if (node._tag === "Group") return layGroup(node, room, where)
     if (node._tag === "Text") return layText(node, room, where)
     return layLeaf(node, room, where)

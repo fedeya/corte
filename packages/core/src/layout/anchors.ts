@@ -271,7 +271,9 @@ export const resolve = (
     const anchor = requested._tag === "PictureOffset" ? requested.point : requested
     const by = requested._tag === "PictureOffset" ? requested.by : undefined
     if (anchor._tag === undefined) {
-      const path = route(parent, entry.boundary)
+      // A point of the receiving group's own is there whatever moves around it, unless it's then
+      // moved in the picture, which it reaches through every group above.
+      const path = by === undefined ? [] : route(parent, entry.boundary)
       const point = position(anchor, entry, purpose)
       return { point, from: path, into: path, by, angle: 0, unit: 1 }
     }
@@ -363,7 +365,7 @@ export const resolve = (
       return undefined
     }
     const points = source.points ?? {}
-    const point = points[name]
+    const point = Object.hasOwn(points, name) ? points[name] : undefined
     if (point === undefined) {
       const names = Object.keys(points)
       fail(
@@ -546,14 +548,39 @@ export const resolve = (
     const name = nameOf(at)
     const node = entry.node
     const frame = frameAt(target, where, name)
-    const local = mapAlong([entry])
-    const anchor =
-      own === undefined ? (local === undefined ? undefined : pointThrough(pin, local)) : pointAt(own.drawn, where, name)
+    // Its anchor in its own axes: the point of a drawing in it, or its box's.
+    const inside = own === undefined ? pin : pointAt(own.local, where, name)
     const facing = own === undefined ? { angle: 0 } : frameAt(own.local, where, name)
-    if (frame === undefined || anchor === undefined || anchor === collapsed || facing === undefined) {
+    // Layout wraps every drawing placed after it in a group of its own.
+    if (
+      frame === undefined ||
+      inside === undefined ||
+      inside === collapsed ||
+      facing === undefined ||
+      node._tag !== "Group"
+    ) {
       cannotMap(where, name)
       shifts.set(entry, undefined)
       return
+    }
+    // It turns and scales about that point, unless its origin says another, and its translate
+    // moves it on from where it's pinned: both stay its own, over the pin.
+    const source = sources.get(node)?.node
+    const drawn = drawnAs(node)
+    const pivoted =
+      own !== undefined &&
+      drawn.transform !== undefined &&
+      !("matrix" in drawn.transform) &&
+      source?.transform !== undefined &&
+      !("matrix" in source.transform) &&
+      source.transform.origin === undefined
+        ? Drawn.Group({ ...drawn, transform: { ...drawn.transform, origin: inside } })
+        : drawn
+    if (pivoted !== drawn) hung.set(node, pivoted)
+    // Where layout put its anchor, before its own transform and translate, which act from there.
+    const anchor = {
+      x: inside.x + (pivoted.translate?.x ?? 0) - (source?.translate?.x ?? 0),
+      y: inside.y + (pivoted.translate?.y ?? 0) - (source?.translate?.y ?? 0),
     }
     const rotation = (inherit?.rotation ?? 0) * towards(facing.angle, frame.angle)
     const weight = inherit?.scale ?? 0
@@ -562,11 +589,6 @@ export const resolve = (
     hangs.set(entry, { rotation: (rotation * 180) / Math.PI, scale: across })
     if (rotation === 0 && across === 1 && down === 1) {
       shifts.set(entry, { x: frame.point.x - anchor.x, y: frame.point.y - anchor.y })
-      return
-    }
-    if (node._tag !== "Group") {
-      cannotMap(where, name)
-      shifts.set(entry, undefined)
       return
     }
     const scaled = [
@@ -578,12 +600,12 @@ export const resolve = (
     const turn = scaled.reduce((outer, inner) => compose(outer, inner), identity)
     const map = compose(
       compose(moved(frame.point.x, frame.point.y), compose(turn, moved(-anchor.x, -anchor.y))),
-      affineOf(drawnAs(node)),
+      affineOf(pivoted),
     )
     hung.set(
       node,
       Drawn.Group({
-        ...drawnAs(node),
+        ...pivoted,
         translate: undefined,
         transform: { matrix: [map.a, map.b, map.c, map.d, map.e, map.f] },
       }),
