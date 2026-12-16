@@ -11,8 +11,8 @@ use wgpu::util::DeviceExt;
 use super::program::{Bound, Sources};
 use super::{Exposure, storage, uniform};
 use crate::failure;
-use crate::gpu::{AMBIENT_BINDING, CAPTURES_BINDING, COLOR, DEPTH, DEPTH_VIEW, FRAME_SKY, Gpu, LAYER_DEPTHS, Layouts, MSAA, NORMAL, common, sky_lighting};
-use crate::layout::{CASTS_SHADOW, CLEAR, DOUBLE_SIDED, TRANSMITS, FrameUniform, LampUniform, INSTANCE_FLOATS, INSTANCE_HEADER, Instance, MIRRORED, VERTEX_FLOATS, instance_attributes, vertex_attributes, wgsl_constants};
+use crate::gpu::{AMBIENT_BINDING, CAPTURES_BINDING, COLOR, DEPTH, DEPTH_VIEW, FRAME_SKY, Gpu, INSIDE, INSIDE_BINDING, LAYER_DEPTHS, Layouts, MSAA, NORMAL, common, sky_lighting};
+use crate::layout::{CASTS_SHADOW, CLEAR, DOUBLE_SIDED, TRANSMITS, VOLUME, FrameUniform, LampUniform, INSTANCE_FLOATS, INSTANCE_HEADER, Instance, MIRRORED, VERTEX_FLOATS, instance_attributes, vertex_attributes, wgsl_constants};
 use crate::store::{Material, Mesh, SkyResources};
 use crate::targets::Targets;
 use crate::world::World;
@@ -30,6 +30,7 @@ pub(crate) fn scene_source() -> String {
             include_str!("iridescence.wgsl"), "\n",
             include_str!("sheen.wgsl"), "\n",
             include_str!("../scatter/light.wgsl"), "\n",
+            include_str!("volume.wgsl"), "\n",
             include_str!("transmission.wgsl"), "\n",
             include_str!("dispersion.wgsl"),
         ), super::area::SOURCE)
@@ -80,7 +81,7 @@ impl Lit {
     }
 }
 
-/// Pipelines that draw at one sample a pixel in `mode`, on both sides or one, by winding: the depth of clear things, and the faces turned away where one-sided things end.
+/// Pipelines that draw at one sample a pixel in `mode`, on both sides or one, by winding: the depth of clear things, the faces turned away where one-sided things end, and how much of a volume each pixel sees through.
 pub(super) struct Pane {
     maker: Arc<Maker>,
     mode: Mode,
@@ -123,6 +124,9 @@ pub(super) enum Mode {
     ClearDepth,
     Front,
     Back,
+    /// Every face of a thing filled with a volume, added up into how much of it each pixel sees
+    /// through (`fs_inside`), whichever way they face.
+    Inside,
 }
 
 /// What the solid and the clear things' pipelines are made with: the scene's shaders, compiled
@@ -165,7 +169,7 @@ impl Things {
 
 impl Maker {
     fn pipeline(&self, mode: Mode, cull: bool, front_face: wgpu::FrontFace, samples: u32, counted: bool) -> wgpu::RenderPipeline {
-        let layout = if mode == Mode::Transmission { &self.transmission } else { &self.frame };
+        let layout = if matches!(mode, Mode::Transmission | Mode::Inside) { &self.transmission } else { &self.frame };
         super::COUNTERS.pipelines.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         let clear = matches!(mode, Mode::Blend | Mode::Transmission);
         let premultiplied = wgpu::BlendState {
@@ -182,23 +186,28 @@ impl Maker {
         let layer = |write_mask| Some(wgpu::ColorTargetState { format: LAYER_DEPTHS, blend: None, write_mask });
         let front_targets = [Some(NORMAL.into()), layer(wgpu::ColorWrites::RED)];
         let back_targets = [layer(wgpu::ColorWrites::GREEN)];
-        // The faces where a one-sided thing ends are those turned away from the camera.
+        let inside_targets = [Some(wgpu::ColorTargetState { format: INSIDE, blend: Some(wgpu::BlendState { color: add, alpha: add }), write_mask: wgpu::ColorWrites::ALL })];
+        // The faces where a one-sided thing ends are those turned away from the camera. A volume
+        // is measured through all its faces, whichever way they face.
         let cull_mode = match mode {
             Mode::Back => Some(wgpu::Face::Front),
+            Mode::Inside => None,
             _ => cull.then_some(wgpu::Face::Back),
         };
         let (vertex, instance) = (vertex_attributes(), instance_attributes());
         self.device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
             label: Some(match mode {
                 Mode::Front | Mode::Back => "occlusion layer",
+                Mode::Inside => "volume inside",
                 _ if clear => "clear",
                 _ => "solid",
             }),
             layout: Some(layout),
             vertex: wgpu::VertexState { module: &self.vs, entry_point: Some("vs_scene"), compilation_options: Default::default(), buffers: &buffers(&vertex, &instance) },
             primitive: wgpu::PrimitiveState { topology: wgpu::PrimitiveTopology::TriangleList, front_face, cull_mode, ..Default::default() },
-            // Depth reversed: near is 1, far 0, for precision all the way out.
-            depth_stencil: Some(wgpu::DepthStencilState {
+            // Depth reversed: near is 1, far 0, for precision all the way out. A volume's faces are
+            // measured behind what's solid too, each as far as what's solid.
+            depth_stencil: (mode != Mode::Inside).then(|| wgpu::DepthStencilState {
                 format: DEPTH,
                 depth_write_enabled: Some(!clear),
                 depth_compare: Some(wgpu::CompareFunction::Greater),
@@ -212,6 +221,7 @@ impl Maker {
                 entry_point: Some(match mode {
                     Mode::Front => "fs_front",
                     Mode::Back => "fs_back",
+                    Mode::Inside => "fs_inside",
                     Mode::Transmission if counted => "fs_count_transmission",
                     Mode::Blend if counted => "fs_count_clear",
                     Mode::Transmission => "fs_transmission",
@@ -225,6 +235,7 @@ impl Maker {
                     Mode::ClearDepth => &clear_depth_targets,
                     Mode::Front => &front_targets,
                     Mode::Back => &back_targets,
+                    Mode::Inside => &inside_targets,
                     _ if counted => &counted_targets,
                     _ if clear => &clear_targets,
                     _ => &solid_targets,
@@ -251,6 +262,8 @@ pub(super) struct Batch {
     pub(super) mirrored: bool,
     pub(super) double_sided: bool,
     pub(super) transmits: bool,
+    /// Filled with a volume, which a pane measures before it's drawn.
+    pub(super) volume: bool,
     /// The copies placed on the GPU whose rows it draws, or none for the instance buffer's.
     copies: Option<usize>,
     /// For a template row inside levels of detail, which row of how many: each view draws the
@@ -290,9 +303,10 @@ fn batches(rows: Vec<(&Instance, Option<Copied>)>, ordered: bool) -> (Vec<Batch>
         // Each pane reads the accumulated image behind it. Even copies of one mesh
         // need separate draws so the next pane sees the preceding one.
         let transmits = ordered && row.flags as u32 & TRANSMITS != 0;
+        let volume = transmits && row.flags as u32 & VOLUME != 0;
         match batches.last_mut() {
             Some(last) if !transmits && !last.transmits && last.layer == layer && last.views == views && last.shader == shader && last.mesh == mesh && last.points == points && last.texture == texture && last.normal_map == normal_map && last.mirrored == mirrored && last.double_sided == double_sided => last.count += 1,
-            _ => batches.push(Batch { mesh, points, shader, layer, views, transmits, texture, normal_map, mirrored, double_sided, copies: None, chosen: None, first: index as u32, count: 1 }),
+            _ => batches.push(Batch { mesh, points, shader, layer, views, transmits, volume, texture, normal_map, mirrored, double_sided, copies: None, chosen: None, first: index as u32, count: 1 }),
         }
     }
     for (row, copied) in copied {
@@ -304,6 +318,7 @@ fn batches(rows: Vec<(&Instance, Option<Copied>)>, ordered: bool) -> (Vec<Batch>
             layer: row.unlit as u32 / 4,
             views: row.views as u32,
             transmits: false,
+            volume: false,
             texture: row.texture as i32,
             normal_map: row.normal_map as i32,
             mirrored: row.flags as u32 & MIRRORED != 0,
@@ -552,6 +567,12 @@ impl<'a> Scene<'a> {
     }
 
     pub(super) fn frame_group(&self, frame: &wgpu::Buffer, shadows: &Targets, behind: Option<(&wgpu::TextureView, &wgpu::TextureView)>, volume: Option<&wgpu::TextureView>) -> wgpu::BindGroup {
+        self.glass_group(frame, shadows, behind, None, volume)
+    }
+
+    /// As `frame_group`, with what glass reads of how much of its volume each pixel sees through,
+    /// `inside`, or nothing.
+    pub(super) fn glass_group(&self, frame: &wgpu::Buffer, shadows: &Targets, behind: Option<(&wgpu::TextureView, &wgpu::TextureView)>, inside: Option<&wgpu::TextureView>, volume: Option<&wgpu::TextureView>) -> wgpu::BindGroup {
         let gpu = self.gpu;
         let mut entries = vec![
             wgpu::BindGroupEntry { binding: 0, resource: frame.as_entire_binding() },
@@ -568,7 +589,7 @@ impl<'a> Scene<'a> {
         let captures = shadows.captures.as_ref().map_or(&gpu.no_captures, |captures| &captures.view);
         entries.push(wgpu::BindGroupEntry { binding: CAPTURES_BINDING, resource: wgpu::BindingResource::TextureView(captures) });
         let layout = if let Some((color, auxiliary)) = behind {
-            for (binding, view) in [(11, color), (12, &shadows.depth_view), (13, auxiliary)] {
+            for (binding, view) in [(11, color), (12, &shadows.depth_view), (13, auxiliary), (INSIDE_BINDING, inside.unwrap_or(&gpu.no_inside))] {
                 entries.push(wgpu::BindGroupEntry { binding, resource: wgpu::BindingResource::TextureView(view) });
             }
             &gpu.layouts.transmission

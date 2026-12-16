@@ -165,6 +165,9 @@ pub(crate) const DOUBLE_SIDED: u32 = 8;
 /// Lets light through, which a clear thing reads from what's drawn behind it, each copy in a draw
 /// of its own so the next sees it: its optics block says how much.
 pub(crate) const TRANSMITS: u32 = 16;
+/// Filled with a volume, which its optics block's next row says: frame/clear.rs measures how much
+/// of it each pixel sees through before drawing it.
+pub(crate) const VOLUME: u32 = 32;
 
 // What a mesh's pictures scale, in an instance's `finish`: its finish's green the roughness and
 // blue the metalness, its coat's red how much coat, and its coat roughness's green the coat's.
@@ -174,11 +177,12 @@ pub(crate) const FINISH_COAT: u32 = 4;
 pub(crate) const FINISH_COAT_ROUGHNESS: u32 = 8;
 
 // What a thing's optics block says of it, in the w of its last row (engine/layers.ts writes it, scene.wgsl's `illuminate` reads it):
-// whether it shines, whether it's matte, which no film shader makes shine, and whether a row of its
-// layers follows the block (layers.wgsl).
+// whether it shines, whether it's matte, which no film shader makes shine, whether a row of its
+// layers follows the block (layers.wgsl), and whether a row of its volume follows it (volume.wgsl).
 pub(crate) const OPTICS_SHINY: u32 = 1;
 pub(crate) const OPTICS_MATTE: u32 = 2;
 pub(crate) const OPTICS_LAYERS: u32 = 4;
+pub(crate) const OPTICS_VOLUME: u32 = 8;
 
 // Which of its mesh's layer maps a thing reads, in its layers' flags (layers.wgsl's `Layers`): the
 // anisotropy map's red and green its direction and blue its strength, the coat map's blue how much
@@ -207,6 +211,7 @@ pub(crate) fn wgsl_constants() -> String {
         ("OPTICS_SHINY", OPTICS_SHINY),
         ("OPTICS_MATTE", OPTICS_MATTE),
         ("OPTICS_LAYERS", OPTICS_LAYERS),
+        ("OPTICS_VOLUME", OPTICS_VOLUME),
         ("LAYER_ANISOTROPY", LAYER_ANISOTROPY),
         ("LAYER_ANISOTROPY_STRENGTH", LAYER_ANISOTROPY_STRENGTH),
         ("LAYER_IRIDESCENCE", LAYER_IRIDESCENCE),

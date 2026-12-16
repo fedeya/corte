@@ -1005,8 +1005,10 @@ const prepare = (
               thickness: thickness * det,
               shiny,
               matte,
+              volume: material?.volume !== undefined,
             }),
           )
+          if (material?.volume !== undefined) frame.palette.push(...Layers.volumeRow(material.volume))
         } else if (hasLayers) {
           // Nothing passes through it, so every copy reads one block.
           if (sharedOptics < 0) {
@@ -1051,6 +1053,7 @@ const prepare = (
             (mirrored && !ribbon && !points ? InstanceFlags.mirrored : 0) |
             (clear ? InstanceFlags.clear : 0) |
             (transmits ? InstanceFlags.transmits : 0) |
+            (transmits && material?.volume !== undefined ? InstanceFlags.volume : 0) |
             // Both sides as its material says, or else as its mesh does.
             ((material?.doubleSided ?? mesh.doubleSided === true) ? InstanceFlags.doubleSided : 0),
           normalMap: tilt === 0 ? -1 : relief,

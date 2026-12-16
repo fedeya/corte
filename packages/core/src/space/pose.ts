@@ -2,6 +2,9 @@ import { Vector } from "@corte/shapes/Solids"
 import * as Schema from "effect/Schema"
 
 export const Share = Schema.Finite.check(Schema.isBetween({ minimum: 0, maximum: 1 }))
+// How much more of the light a medium sends on ahead than aside, as Henyey and Greenstein's phase
+// says it: a fog's and a volume's alike.
+export const Forward = Schema.Finite.check(Schema.isBetween({ minimum: 0, maximum: 0.9 }))
 
 // A joint's axis and its stops, said in its group's axes, with what to write when they can't be used.
 const axis = (joint: string, moves: string) =>

@@ -438,12 +438,16 @@ struct Shaded {
   through: f32,
   tint: vec3f,
   ray: vec3f,
+  // The way `ray` goes, whatever its length; a volume bends the view as far as it measures.
+  ray_way: vec3f,
   blur: f32,
   normal: vec3<f32>,
   // Where it splits the view through it into colors: the ways red and blue bend, `ray` green's.
   dispersed: bool,
   ray_red: vec3f,
   ray_blue: vec3f,
+  ray_red_way: vec3f,
+  ray_blue_way: vec3f,
 }
 
 // The normal a normal map gives a point: its red tilts the surface's normal along the tangent,
@@ -831,12 +835,18 @@ fn illuminate(in: Lit, front: bool, open: f32) -> Shaded {
     let ray = refract(-toward_eye, faceForward(normal, -toward_eye, normal), 1.0 / ior);
     let local = mat3x3f(optics[0].xyz, optics[1].xyz, optics[2].xyz) * ray;
     out.ray = ray * (optics[3].z / max(length(local), 1e-20));
+    out.ray_way = ray;
     out.blur = max(roughness * roughness - 0.0004, 0.0) * clamp(2.0 * (ior - 1.0), 0.0, 1.0);
     let spread = dispersion_spread(ior, optics[0].w);
-    if (spread > 0.0 && optics[3].z > 0.0) {
+    // A volume measures how far the view goes through it, so it parts the colors without a thickness.
+    let filled = (u32(optics[3].w + 0.5) & OPTICS_VOLUME) != 0u;
+    if (spread > 0.0 && (optics[3].z > 0.0 || filled)) {
       out.dispersed = true;
       out.ray_red = refracted(toward_eye, normal, max(ior - spread, 1.0), optics);
       out.ray_blue = refracted(toward_eye, normal, ior + spread, optics);
+      let facing = faceForward(normal, -toward_eye, normal);
+      out.ray_red_way = refract(-toward_eye, facing, 1.0 / max(ior - spread, 1.0));
+      out.ray_blue_way = refract(-toward_eye, facing, 1.0 / (ior + spread));
     }
   }
   // The clear coat covers the sheen and the surface's own glow as well.

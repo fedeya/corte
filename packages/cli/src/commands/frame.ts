@@ -590,6 +590,8 @@ export const frame = Command.make(
                 thickness,
                 dispersion,
                 effectiveDispersion,
+                volume,
+                effectiveVolume,
                 roughness,
                 metalness,
                 unlit,
@@ -604,6 +606,14 @@ export const frame = Command.make(
                   "ior " + ior,
                   "thickness " + thickness,
                   dispersion > 0 && "dispersion " + dispersion + " (effective " + effectiveDispersion + ")",
+                  volume !== undefined &&
+                    [
+                      "volume " + volume.color + " after " + volume.distance,
+                      volume.scatter !== undefined && "scatter " + volume.scatter + " forward " + volume.forward,
+                      !effectiveVolume && "(nothing lets light through to it)",
+                    ]
+                      .filter(Boolean)
+                      .join(" "),
                   "roughness " + roughness,
                   "metalness " + metalness,
                   unlit && "unlit",
