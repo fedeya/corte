@@ -4,17 +4,35 @@ import * as Sheet from "./sheet.ts"
 import * as Framing from "./framing.ts"
 import type * as Scene from "../scene.ts"
 import { affineOf, compose, identity, invert, moved, pointThrough, type Affine } from "./affine.ts"
+import { pictureFit } from "./picture-fit.ts"
 import * as Drawn from "./drawn.ts"
 import type { Where } from "./diagnostics.ts"
 import { resolve as coordinate } from "./sizing.ts"
 
-type AttachmentPoint = Scene.AnchorRef | Scene.PictureOffset
+type AttachmentPoint = Scene.DrawingPoint
 const nameOf = (point: AttachmentPoint) =>
-  point._tag === "AnchorRef" ? point.id : "id" in point.point ? point.point.id : "local point"
+  point._tag === "AnchorRef"
+    ? point.id
+    : point._tag === "PictureOffset" && "id" in point.point
+      ? point.point.id
+      : "local point"
 
 export interface Measurement {
   readonly local: Drawn.Point
   readonly picture: Drawn.Point
+}
+
+/**
+ * Where a drawing pinned at a point met it, in pixels of the picture it's drawn in: the point,
+ * where its anchor landed and how far apart they are, and how much it turned (degrees) and
+ * scaled (times) with the point.
+ */
+export interface Joint {
+  readonly at: Drawn.Point
+  readonly anchor: Drawn.Point
+  readonly gap: number
+  readonly rotation: number
+  readonly scale: number
 }
 
 export type Placement =
@@ -26,6 +44,9 @@ export type Placement =
       readonly at: AttachmentPoint | undefined
       readonly pin: Drawn.Point
       readonly framing?: Scene.Framing | undefined
+      /** A point of itself or of a drawing inside it that sits at `at`. */
+      readonly anchor?: Scene.AnchorRef | undefined
+      readonly inherit?: Scene.Inherit | undefined
     }
   | { readonly _tag: "LinkedPath"; readonly where: Where; readonly path: Scene.LinkedPath }
 
@@ -41,6 +62,8 @@ type Problem =
   | "DuplicateAnchor"
   | "AnchorCycle"
   | "AnchorTransform"
+  | "MissingPoint"
+  | "AnchorOutside"
   | "UnavailableRegion"
   | "InvalidFraming"
 
@@ -75,7 +98,8 @@ interface Entry {
 const zero: Drawn.Point = { x: 0, y: 0 }
 const collapsed = Symbol("collapsed group")
 const paddingOf = (node: Scene.Node | undefined) => (node?._tag === "Group" ? node.layout?.padding : undefined)
-const origin = (value: Scene.AnchorRef["point"]["x"], size: number) => {
+type BoxPoint = Exclude<Scene.AnchorRef["point"], string>
+const origin = (value: BoxPoint["x"], size: number) => {
   switch (value) {
     case "start":
       return 0
@@ -101,6 +125,7 @@ export const resolve = (
   measurements: WeakMap<Scene.Group, ReadonlyMap<string, Measurement>>,
   occurrences: WeakMap<Drawn.Node, ReadonlyMap<string, Measurement>>,
   spansOf: (text: Drawn.Text) => ReadonlyArray<Span> = () => [],
+  joints: WeakMap<Drawn.Node, Joint> = new WeakMap(),
 ): Drawn.Group => {
   const entries = new WeakMap<Drawn.Node, Entry>()
   const attachments: Array<Entry> = []
@@ -197,7 +222,13 @@ export const resolve = (
     readonly from: ReadonlyArray<Entry>
     readonly into: ReadonlyArray<Entry>
     readonly by?: Drawn.Point | undefined
+    /** Which way the point faces where it's declared, in radians from that drawing's right. */
+    readonly angle: number
+    /** How many of that drawing's pixels one of the point's own is: a picture's fit for a point it declares. */
+    readonly unit: number
   }
+  /** A point to carry along routes, without the way it faces. */
+  type Located = Pick<Destination, "point" | "from" | "into" | "by">
   const lookup = (scope: Canvas, id: string): ReadonlyArray<Entry> => {
     for (let canvas: Canvas | undefined = scope; canvas !== undefined; canvas = canvas.outer) {
       const entries = canvas.ids.get(id)
@@ -242,7 +273,7 @@ export const resolve = (
     if (anchor._tag === undefined) {
       const path = route(parent, entry.boundary)
       const point = position(anchor, entry, purpose)
-      return { point, from: path, into: path, by }
+      return { point, from: path, into: path, by, angle: 0, unit: 1 }
     }
     const candidates = lookup(canvas, anchor.id)
     const [target] = candidates
@@ -278,7 +309,30 @@ export const resolve = (
       fail(where, "InvalidFraming", `draw ${JSON.stringify(anchor.id)} inside this camera to frame it`)
       return undefined
     }
-    const box = target.placement.box
+    const on = pointOn(target, anchor, where)
+    return on === undefined ? undefined : { ...on, by, from: route(target, shared), into: route(parent, shared) }
+  }
+  // A referenced point in its drawing's box, the way it faces there and the size of its pixels.
+  const pointOn = (
+    target: Entry,
+    anchor: Scene.AnchorRef,
+    where: Where,
+  ): Pick<Destination, "point" | "angle" | "unit"> | undefined => {
+    const box = target.placement?._tag === "Box" ? target.placement.box : undefined
+    if (box === undefined) return undefined
+    if (typeof anchor.point === "string") {
+      const named = namedPoint(target, anchor.id, anchor.point, where)
+      if (named === undefined) return undefined
+      const { fit } = named
+      return {
+        point: {
+          x: fit.x + (named.point.x + (anchor.offset?.x ?? 0)) * fit.scaleX,
+          y: fit.y + (named.point.y + (anchor.offset?.y ?? 0)) * fit.scaleY,
+        },
+        angle: Math.atan2(Math.sin(named.angle) * fit.scaleY, Math.cos(named.angle) * fit.scaleX),
+        unit: Math.sqrt(Math.abs(fit.scaleX * fit.scaleY)),
+      }
+    }
     const region =
       anchor.region === undefined
         ? { ...box, x: 0, y: 0 }
@@ -292,13 +346,51 @@ export const resolve = (
         x: region.x + origin(anchor.point.x, region.width) + (anchor.offset?.x ?? 0),
         y: region.y + origin(anchor.point.y, region.height) + (anchor.offset?.y ?? 0),
       },
-      by,
-      from: route(target, shared),
-      into: route(parent, shared),
+      angle: 0,
+      unit: 1,
     }
+  }
+  // A point an image declares, by name, and how its picture is fitted into the drawing's box.
+  const namedPoint = (target: Entry, id: string, name: string, where: Where) => {
+    const source = sources.get(target.node)?.node
+    const box = target.placement?._tag === "Box" ? target.placement.box : undefined
+    if (source?._tag !== "Image" || box === undefined) {
+      fail(
+        where,
+        "MissingPoint",
+        `${JSON.stringify(id)} is a ${source?._tag.toLowerCase() ?? "drawing"}, and only an image declares points by name: read a point of its box, point({ x, y }), or draw an image with points`,
+      )
+      return undefined
+    }
+    const points = source.points ?? {}
+    const point = points[name]
+    if (point === undefined) {
+      const names = Object.keys(points)
+      fail(
+        where,
+        "MissingPoint",
+        names.length === 0
+          ? `${JSON.stringify(id)} draws the image ${JSON.stringify(source.asset)}, which declares no points: give its Assets.image a points option with ${JSON.stringify(name)}`
+          : `${JSON.stringify(id)} draws the image ${JSON.stringify(source.asset)}, which has no point ${JSON.stringify(name)}: its points are ${names.map((n) => JSON.stringify(n)).join(", ")}`,
+      )
+      return undefined
+    }
+    const size = sizes.get(source.asset)
+    if (size === undefined || !(size.width > 0 && size.height > 0)) {
+      fail(
+        where,
+        "UnavailableRegion",
+        `${JSON.stringify(id)}: its picture has no size yet, so its points can't be placed`,
+      )
+      return undefined
+    }
+    return { point, angle: ((point.angle ?? 0) * Math.PI) / 180, fit: pictureFit(size, box, source.fit) }
   }
   const shifts = new WeakMap<Entry, Drawn.Point | undefined>()
   const aimed = new WeakMap<Drawn.Group, Drawn.Group>()
+  // A group hung on a point it turns or scales with: its whole map, the hang over what it had.
+  const hung = new WeakMap<Drawn.Group, Drawn.Group>()
+  const drawnAs = (node: Drawn.Group) => hung.get(node) ?? aimed.get(node) ?? node
   const shiftOf = (entry: Entry) => (shifts.has(entry) ? shifts.get(entry) : zero)
   const mapAlong = (path: ReadonlyArray<Entry>): Affine | undefined => {
     let map = identity
@@ -308,7 +400,7 @@ export const resolve = (
       const { node, placement } = entry
       const local =
         node._tag === "Group"
-          ? affineOf(aimed.get(node) ?? node)
+          ? affineOf(drawnAs(node))
           : placement?._tag === "Box"
             ? moved(placement.box.x, placement.box.y)
             : identity
@@ -322,7 +414,7 @@ export const resolve = (
       "AnchorTransform",
       `the point on ${JSON.stringify(id)} can't be mapped into this group: check the scale and coordinates of both drawings`,
     )
-  const pointAt = (target: Destination, where: Where, id: string): Drawn.Point | typeof collapsed | undefined => {
+  const pointAt = (target: Located, where: Where, id: string): Drawn.Point | typeof collapsed | undefined => {
     const sheetOf = (entry: Entry) => (entry.node._tag === "Group" ? entry.node.deformation : undefined)
     if (target.from.some(sheetOf) || target.into.some(sheetOf)) {
       let point = target.point
@@ -379,6 +471,125 @@ export const resolve = (
     readonly targets: ReadonlyMap<AttachmentPoint, Destination>
     readonly dependencies: Iterator<Entry>
   }
+  // A drawing pinned by a point of itself or of a drawing inside it: where that point is drawn, in
+  // its group's axes with all the drawing does to it, and in the drawing's own axes, before it.
+  interface Own {
+    readonly drawn: Destination
+    readonly local: Destination
+  }
+  const owns = new Map<Entry, Own>()
+  const ownAnchor = (entry: Entry, anchor: Scene.AnchorRef, where: Where): Own | undefined => {
+    const candidates = lookup(entry.inside, anchor.id).filter((candidate) => within(candidate, entry))
+    const [target] = candidates
+    if (target === undefined || target.placement?._tag !== "Box") {
+      fail(
+        where,
+        lookup(entry.inside, anchor.id).length > 0 ? "AnchorOutside" : "MissingAnchor",
+        `its anchor reads ${JSON.stringify(anchor.id)}, which is not this drawing or inside it: an anchor is a point of the drawing it pins, so give that drawing or a part of it the id`,
+      )
+      return undefined
+    }
+    if (candidates.length > 1) {
+      fail(where, "DuplicateAnchor", `id ${JSON.stringify(anchor.id)} matches more than one drawing inside it`)
+      return undefined
+    }
+    const on = pointOn(target, anchor, where)
+    if (on === undefined) return undefined
+    return {
+      drawn: { ...on, from: route(target, entry.parent), into: [] },
+      local: { ...on, from: route(target, entry), into: [] },
+    }
+  }
+  /** Where a point is in the receiving group, which way it faces there, and how big its pixels are. */
+  const frameAt = (target: Destination, where: Where, id: string) => {
+    const step = 1e-3
+    const along = { x: Math.cos(target.angle), y: Math.sin(target.angle) }
+    const at = (x: number, y: number) => {
+      const point = pointAt(
+        { ...target, point: { x: target.point.x + x * step, y: target.point.y + y * step } },
+        where,
+        id,
+      )
+      return point === collapsed ? undefined : point
+    }
+    const origin = at(0, 0)
+    const ahead = at(along.x, along.y)
+    const beside = at(-along.y, along.x)
+    if (origin === undefined || ahead === undefined || beside === undefined) return undefined
+    const u = { x: ahead.x - origin.x, y: ahead.y - origin.y }
+    const v = { x: beside.x - origin.x, y: beside.y - origin.y }
+    const cross = u.x * v.y - u.y * v.x
+    return {
+      point: origin,
+      angle: Math.atan2(u.y, u.x),
+      scale: (Math.sqrt(Math.abs(cross)) / step) * target.unit,
+      mirrored: cross < 0,
+    }
+  }
+  const turned = (angle: number): Affine => ({
+    a: Math.cos(angle),
+    b: Math.sin(angle),
+    c: -Math.sin(angle),
+    d: Math.cos(angle),
+    e: 0,
+    f: 0,
+  })
+  // The shortest way round from one direction to another, in radians.
+  const towards = (from: number, to: number) => Math.atan2(Math.sin(to - from), Math.cos(to - from))
+  const hangs = new Map<Entry, { readonly rotation: number; readonly scale: number }>()
+  const aims = new Map<Entry, Destination>()
+  // Pins it by its anchor as drawn, turned and scaled about it by the share it inherits of the
+  // point's own turn and scale.
+  const hang = (entry: Entry, placement: Box, target: Destination | undefined, own: Own | undefined) => {
+    const { at, where, pin, inherit } = placement
+    if (target === undefined || at === undefined) return
+    const name = nameOf(at)
+    const node = entry.node
+    const frame = frameAt(target, where, name)
+    const local = mapAlong([entry])
+    const anchor =
+      own === undefined ? (local === undefined ? undefined : pointThrough(pin, local)) : pointAt(own.drawn, where, name)
+    const facing = own === undefined ? { angle: 0 } : frameAt(own.local, where, name)
+    if (frame === undefined || anchor === undefined || anchor === collapsed || facing === undefined) {
+      cannotMap(where, name)
+      shifts.set(entry, undefined)
+      return
+    }
+    const rotation = (inherit?.rotation ?? 0) * towards(facing.angle, frame.angle)
+    const weight = inherit?.scale ?? 0
+    const across = 1 + weight * (frame.scale - 1)
+    const down = 1 + weight * ((frame.mirrored ? -1 : 1) * frame.scale - 1)
+    hangs.set(entry, { rotation: (rotation * 180) / Math.PI, scale: across })
+    if (rotation === 0 && across === 1 && down === 1) {
+      shifts.set(entry, { x: frame.point.x - anchor.x, y: frame.point.y - anchor.y })
+      return
+    }
+    if (node._tag !== "Group") {
+      cannotMap(where, name)
+      shifts.set(entry, undefined)
+      return
+    }
+    const scaled = [
+      turned(frame.angle),
+      { a: across, b: 0, c: 0, d: down, e: 0, f: 0 },
+      turned(-frame.angle),
+      turned(rotation),
+    ]
+    const turn = scaled.reduce((outer, inner) => compose(outer, inner), identity)
+    const map = compose(
+      compose(moved(frame.point.x, frame.point.y), compose(turn, moved(-anchor.x, -anchor.y))),
+      affineOf(drawnAs(node)),
+    )
+    hung.set(
+      node,
+      Drawn.Group({
+        ...drawnAs(node),
+        translate: undefined,
+        transform: { matrix: [map.a, map.b, map.c, map.d, map.e, map.f] },
+      }),
+    )
+    shifts.set(entry, zero)
+  }
   const steps: Array<Step> = []
   const active = new Set<Entry>()
   const visit = (entry: Entry) => {
@@ -415,6 +626,16 @@ export const resolve = (
       for (const item of target.from) dependencies.add(item)
       for (const item of target.into) dependencies.add(item)
     }
+    if (placement.anchor !== undefined) {
+      const own = ownAnchor(entry, placement.anchor, placement.where)
+      if (own === undefined) {
+        shifts.set(entry, undefined)
+        return
+      }
+      owns.set(entry, own)
+      // What's inside it may hang on something else first; itself, it's being placed.
+      for (const item of own.local.from) dependencies.add(item)
+    }
     active.add(entry)
     steps.push({ entry, placement, targets, dependencies: dependencies.values() })
   }
@@ -445,6 +666,13 @@ export const resolve = (
         if (typeof camera === "string") fail(where, "InvalidFraming", camera)
         if (camera === undefined || typeof camera === "string") shifts.set(entry, undefined)
         else aimed.set(entry.node, Framing.aim(entry.node, camera))
+      }
+      const own = owns.get(entry)
+      const { inherit } = step.placement
+      const aim = at === undefined ? undefined : targets.get(at)
+      if (aim !== undefined) aims.set(entry, aim)
+      if (!shifts.has(entry) && at !== undefined && (own !== undefined || inherit !== undefined)) {
+        hang(entry, step.placement, targets.get(at), own)
       }
       if (!shifts.has(entry) && at !== undefined) {
         const point = read(at)
@@ -501,6 +729,35 @@ export const resolve = (
     found.set(entry, points)
   }
 
+  // Each drawing pinned at a point, as it came out: the point and where its anchor landed, read
+  // from the solved graph in the picture's pixels, so a gap shows what the drawing did after.
+  const jointOf = new Map<Entry, Joint>()
+  for (const [entry, aim] of aims) {
+    const placement = entry.placement
+    if (!isAttachment(placement) || shifts.get(entry) === undefined) continue
+    const { where, pin } = placement
+    const name = nameOf(placement.at)
+    const own = owns.get(entry)
+    const point = pointAt(aim, where, name)
+    const local = mapAlong([entry])
+    const landed =
+      own === undefined ? (local === undefined ? undefined : pointThrough(pin, local)) : pointAt(own.drawn, where, name)
+    if (point === undefined || point === collapsed || landed === undefined || landed === collapsed) continue
+    const up = route(entry.parent, entry.boundary)
+    const inPicture = (at: Drawn.Point) => pointAt({ point: at, from: up, into: [] }, where, name)
+    const at = inPicture(point)
+    const anchor = inPicture(landed)
+    if (at === undefined || at === collapsed || anchor === undefined || anchor === collapsed) continue
+    const hang = hangs.get(entry)
+    jointOf.set(entry, {
+      at,
+      anchor,
+      gap: Math.hypot(anchor.x - at.x, anchor.y - at.y),
+      rotation: hang?.rotation ?? 0,
+      scale: hang?.scale ?? 1,
+    })
+  }
+
   const keepSource = (from: Drawn.Node, to: Drawn.Node, box?: Drawn.Box) => {
     const source = sources.get(from)
     if (source !== undefined) {
@@ -519,7 +776,7 @@ export const resolve = (
     const { placement } = entry ?? {}
     const box = isAttachment(placement) ? placement.box : undefined
     const group = Drawn.Group({
-      ...(aimed.get(node) ?? node),
+      ...drawnAs(node),
       ...(shift === zero
         ? {}
         : { translate: { x: (node.translate?.x ?? 0) + shift.x, y: (node.translate?.y ?? 0) + shift.y } }),
@@ -532,6 +789,13 @@ export const resolve = (
     keepSource(node, group, box === undefined ? undefined : { ...box, x: box.x + shift.x, y: box.y + shift.y })
     const points = entry === undefined ? undefined : found.get(entry)
     if (points !== undefined) occurrences.set(group, points)
+    const joint = entry === undefined ? undefined : jointOf.get(entry)
+    if (joint !== undefined) {
+      joints.set(group, joint)
+      // A group that's its leaf's effects is that leaf where it's inspected.
+      const [leaf] = group.same === true ? group.children : []
+      if (leaf !== undefined) joints.set(leaf, joint)
+    }
     return group
   }
   const rewrite = (node: Drawn.Node): Drawn.Node => {

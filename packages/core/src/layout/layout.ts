@@ -11,7 +11,7 @@ import type * as Scene from "../scene.ts"
 import type * as Metrics from "../text/metrics.ts"
 import * as Anchors from "./anchors.ts"
 import * as Drawn from "./drawn.ts"
-import { anchorRef, pinOf } from "./alignment.ts"
+import { alignOf, anchorPoint, attached as placedAfter, pinOf, share } from "./alignment.ts"
 import { diagnostics, type FrameLayoutError, type Finding, type Said, type Where } from "./diagnostics.ts"
 import { allocated, sizing, tightRoom, type Room, type Sized, type BoxNode } from "./sizing.ts"
 import { paints } from "./paint.ts"
@@ -42,8 +42,18 @@ export interface Laid {
   readonly measurements: WeakMap<Scene.Group, ReadonlyMap<string, Anchors.Measurement>>
   /** The points each drawn occurrence of a `Video.measure` read. */
   readonly points: WeakMap<Drawn.Node, ReadonlyMap<string, Anchors.Measurement>>
+  /** Where each drawing pinned at a point met it. */
+  readonly joints: WeakMap<Drawn.Node, Anchors.Joint>
   /** The source and placed box of each occurrence in the drawn tree. */
   readonly sources: WeakMap<Drawn.Node, Drawn.Source>
+  /** The natural sizes of the pictures it was laid out with. */
+  readonly sizes: Sizes
+}
+
+/** A node's own `align` point of its group's inside, as a point there. */
+const alignedAt = (align: Scene.Align | undefined): Scene.Position => {
+  const { x, y } = alignOf(align, undefined)
+  return { x: `${share(x) * 100}%`, y: `${share(y) * 100}%` }
 }
 
 const cache = new WeakMap<Scene.Frame, WeakMap<Metrics.Fonts, WeakMap<Sizes, Laid>>>()
@@ -72,6 +82,7 @@ const layFrame = (frame: Scene.Frame, fonts: Metrics.Fonts, sizes: Sizes): Laid 
   const sources = new WeakMap<Drawn.Node, Drawn.Source>()
   const roomMeasurements = new WeakMap<Scene.Group, ReadonlyMap<string, Anchors.Measurement>>()
   const points = new WeakMap<Drawn.Node, ReadonlyMap<string, Anchors.Measurement>>()
+  const joints = new WeakMap<Drawn.Node, Anchors.Joint>()
   const anchors = new WeakMap<Drawn.Node, Anchors.Placement>()
   let hasReferences = false
   const size = sizing(reports)
@@ -107,6 +118,7 @@ const layFrame = (frame: Scene.Frame, fonts: Metrics.Fonts, sizes: Sizes): Laid 
       roomMeasurements,
       points,
       spansOf,
+      joints,
     )
   }
 
@@ -160,13 +172,24 @@ const layFrame = (frame: Scene.Frame, fonts: Metrics.Fonts, sizes: Sizes): Laid 
       const source: Drawn.Source = { node, box: placing() ? box : undefined }
       if (placing()) {
         boxes.set(node, box)
-        const at = anchorRef(node.at)
+        // Placed after layout, it's pinned at its `at`, or at its own `align` point of its group's inside.
+        const at = placedAfter(node) ? (node.at ?? alignedAt(node.align)) : undefined
         const namedSpans = node._tag === "Text" && node.runs?.some((run) => run.id !== undefined) === true
         const framing = node._tag === "Group" ? node.framing : undefined
         const resolves =
           at !== undefined || framing !== undefined || (node._tag === "Group" && node.measures !== undefined)
         if (node.id !== undefined || namedSpans || resolves) {
-          anchors.set(drawn, { _tag: "Box", id: node.id, box, where, at, pin: pinOf(node, sized), framing })
+          anchors.set(drawn, {
+            _tag: "Box",
+            id: node.id,
+            box,
+            where,
+            at,
+            pin: pinOf(node, sized),
+            framing,
+            anchor: anchorPoint(node.anchor),
+            inherit: node.inherit,
+          })
           if (resolves) hasReferences = true
         }
       }
@@ -223,7 +246,9 @@ const layFrame = (frame: Scene.Frame, fonts: Metrics.Fonts, sizes: Sizes): Laid 
     boxes,
     measurements: roomMeasurements,
     points,
+    joints,
     sources,
+    sizes,
   }
 }
 

@@ -63,6 +63,32 @@ export const frame = Command.make(
           ...(texture === undefined ? {} : { texture }),
         })),
       )
+      // The points each image declares, where they land and which way they face; and each drawing
+      // pinned at a point, with where its anchor came to and how far from it.
+      const namedPoints = layout.flatMap(({ node, named, texture }) =>
+        Object.entries(named ?? {}).map(([name, at]) => ({
+          node,
+          name,
+          ...at,
+          ...(texture === undefined ? {} : { texture }),
+        })),
+      )
+      const hundredths = (value: number) => Math.round(value * 100) / 100
+      const joints = layout.flatMap(({ node, joint, texture }) =>
+        joint === undefined
+          ? []
+          : [
+              {
+                node,
+                at: { x: hundredths(joint.at.x), y: hundredths(joint.at.y) },
+                anchor: { x: hundredths(joint.anchor.x), y: hundredths(joint.anchor.y) },
+                gap: hundredths(joint.gap),
+                rotation: hundredths(joint.rotation),
+                scale: hundredths(joint.scale),
+                ...(texture === undefined ? {} : { texture }),
+              },
+            ],
+      )
       const batches = layout.flatMap(({ node, copies, box, variants, spatialBatches }) =>
         copies === undefined
           ? (spatialBatches ?? []).map(({ at, copies, variants, placed }) => ({
@@ -329,6 +355,8 @@ export const frame = Command.make(
           height,
           views,
           ...(points.length === 0 ? {} : { points }),
+          ...(namedPoints.length === 0 ? {} : { namedPoints }),
+          ...(joints.length === 0 ? {} : { joints }),
           ...(batches.length === 0 ? {} : { batches }),
           ...(shapes.length === 0 ? {} : { shapes }),
           ...(drawings.length === 0 ? {} : { drawings }),
@@ -372,6 +400,14 @@ export const frame = Command.make(
           ...points.map(
             ({ node, name, local, picture, texture }) =>
               `${node} · ${name} · local (${local.x}, ${local.y}) · ${texture === undefined ? "picture" : "texture " + texture.name} (${picture.x}, ${picture.y})`,
+          ),
+          ...namedPoints.map(
+            ({ node, name, x, y, angle, texture }) =>
+              `${node} · point ${name} · ${texture === undefined ? "picture" : "texture " + texture.name} (${x}, ${y}) · facing ${angle}°`,
+          ),
+          ...joints.map(
+            ({ node, at, anchor, gap, rotation, scale, texture }) =>
+              `${node} · pinned at ${texture === undefined ? "picture" : "texture " + texture.name} (${at.x}, ${at.y}) · anchor (${anchor.x}, ${anchor.y}) · ${gap} px apart${rotation === 0 ? "" : ` · turned ${rotation}°`}${scale === 1 ? "" : ` · scaled ×${scale}`}`,
           ),
           ...batches.map((batch) =>
             [

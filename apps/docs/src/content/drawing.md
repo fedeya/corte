@@ -250,7 +250,7 @@ export const Diagram = Video.view({
 })
 ```
 
-By axis, use `start`, `center`, `end` or a percentage of the target's box. `padding` in `ref.box` is measured in the target's pixels. Corte takes the point before turning and scaling it with its node and groups. `geometry({ at, anchor })` puts the drawing's own anchor there before applying its own `translate` or `transform`.
+By axis, use `start`, `center`, `end` or a percentage of the target's box. `padding` in `ref.box` is measured in the target's pixels. Corte takes the point before turning and scaling it with its node and groups. `geometry({ at, anchor })` puts the drawing's own anchor there, and its own `transform` turns and scales it about that anchor, so the anchor stays on the point. An `origin` in the transform turns it about another point instead, and an anchor that names one axis turns it about the middle of the other. Its `translate` moves it on from there.
 
 `Video.offset` moves a point by pixels, in one of two spaces. With `space: "drawing"` it moves in the target's own pixels, so the point turns and scales with the drawing: `Video.offset(mug.point({ x: "end", y: "center" }), { space: "drawing", x: 4 })` stays on the handle as the mug tilts. With `space: "picture"` it moves in pixels of the picture, after every camera, transform and deformation: `Video.offset(point, { space: "picture", y: -12 })` stays 12 pixels above the point on screen through a camera zoom. A texture or nested film counts its own pixels before its picture is fitted into another, and the player's zoom has no effect. Move in the drawing first, then in the picture.
 
@@ -278,6 +278,45 @@ export const Sleeve = Video.view({
 ```
 
 The frame is laid out first with nothing drawn in the measure, then drawn again with its points, so what the points refer to must be drawn outside it. A missing target, a cycle, or a fold that gives the requested pixel two local positions fails with a `FrameLayoutError` that names the point. `corte frame` lists each point read, in its group's axes and in the picture's pixels (`points` in `--json`), and `Movie.inspect` has them as `node.points`.
+
+### Points a drawing declares, and drawings hung on them
+
+An anchor is any point of the drawing: a word, pixels or a share of its own box by axis, `anchor: { x: 12, y: 40 }` for the moth's foot, or a `Video.ref` point of the drawing itself or of a part inside it, so a puppet built from groups is pinned by its hand. A picture keeps the points other drawings meet, measured once in its own pixels, with `Assets.image(name, file, { points })`. Each says where it is and which way it faces, `angle` in degrees clockwise from the picture's right, so up is -90. Give `Video.ref` the image it reads, `Video.ref(id, Clac)`, and `point("crown")` follows that point through the picture's fit, every transform and camera: a name the image doesn't declare doesn't compile. When the drawn image swaps, as a pose does, the reference takes any image that declares the names, an `Assets.ImageFile<"crown">`.
+
+`inherit: { rotation, scale }`, each from 0 to 1, hangs a drawing on the point it's pinned at. With `rotation: 1` it turns so its anchor faces the way that point faces, and turns on as the point turns. With `scale: 1` its size is in the pixels of the point's space: the picture's own for a point it declares, so a beret 700 pixels wide is as wide as 700 of the head drawing's pixels in a close-up or a long shot. A mirrored drawing mirrors what hangs from it. Its own `transform` adds to the turn. An animated weight takes a piece on and lets it go: at 0.5 it takes half the turn and half the change of size.
+
+```ts
+import { Assets, Video } from "corte-video"
+
+const Idle = Assets.image("ClacIdle", new URL("./clac-idle.svg", import.meta.url), {
+  points: { crown: { x: 1090, y: 40, angle: -90 } },
+})
+const Wave = Assets.image("ClacWave", new URL("./clac-wave.svg", import.meta.url), {
+  points: { crown: { x: 1180, y: 160, angle: -104 } },
+})
+const Beret = Assets.image("Beret", new URL("./beret.svg", import.meta.url), {
+  points: { band: { x: 1350, y: 1700, angle: -90 } },
+})
+
+export const Crowned = Video.view({
+  name: "Crowned",
+  reads: { time: Video.Time },
+  view: (h) => {
+    const pose = h.reads.time.age < 1 ? Idle : Wave
+    const head = Video.ref(h.id("head"), pose)
+    const beret = Video.ref(h.id("beret"), Beret)
+    return h.group.children(
+      h.image.source(pose).id(head.id).geometry({ align: "center", height: 900 }),
+      h.image
+        .source(Beret)
+        .id(beret.id)
+        .geometry({ at: head.point("crown"), anchor: beret.point("band"), inherit: { rotation: 1, scale: 1 }, width: 700 }),
+    )
+  },
+})
+```
+
+A point read by name that the drawn image doesn't declare fails with a `FrameLayoutError` (`MissingPoint`) that lists the points it has, and an anchor on another drawing with one that says so (`AnchorOutside`). `corte frame` lists each declared point where it lands, in the picture's pixels, and the way it faces (`namedPoints` in `--json`), and each drawing pinned at a point of another: the point, where its anchor landed, how far apart they are, and how much it turned and scaled (`joints`). `Movie.inspect` has them as `node.named` and `node.joint`.
 
 Start a path with `h.path.moveTo(point)`. Each point can be a local `{ x, y }`, a reference, or either moved by `Video.offset`. Use `.cubicTo({ control1, control2, to })` for a cubic bend, another `.moveTo(point)` to start a new contour and `.closePath()` to return to its start. The points resolve in the group's coordinates after layout. These paths and attached drawings take no space in layout.
 

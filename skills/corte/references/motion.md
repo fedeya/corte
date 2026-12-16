@@ -63,6 +63,13 @@ export const moves = (now: Video.Now, drop: Moment.Moment, land: Moment.Moment, 
   fadeIn, fadeOut }), …)`. Key a blink or a glance in seconds from a mark; key a turn at the
   head's yaw as whole values of a smaller struct. A `Space.view` with the same props is the same
   character in 3D.
+- Put a hat on a head, a glove on a wrist or a foot on a rim by the drawings' own points, never a
+  table of numbers found by eye. Declare each picture's points once with
+  `Assets.image(name, file, { points: { crown: { x, y, angle } } })`, read one with
+  `Video.ref(id, image).point("crown")`, and pin the piece by its own point:
+  `geometry({ at: head.point("crown"), anchor: hat.point("band"), inherit: { rotation: 1, scale: 1 } })`
+  turns and sizes it with the head on every pose. `corte frame` lists each point and each joint's
+  gap in pixels.
 - For particles, use `Animation.emit` and seed variation by birth ID. For a crowd use
   `Video.H.instances` or `Space.H.instances`. Check a late frame in isolation.
 - A slow pan needs a clear foreground or a destination. Follow a drawing with `Camera` and

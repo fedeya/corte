@@ -1059,7 +1059,7 @@ class Image<Msg, R = never> extends View.ElementBuilder<Msg, R> {
    * under the same image name fails with `Assets.UndeclaredAssetError`.
    */
   source(file: Assets.ImageFile): this {
-    return bound(merge(this, { asset: file.name }), file)
+    return bound(merge(this, { asset: file.name, points: file.points }), file)
   }
 
   /** Where it goes and how big it is: without a size, its natural size, scaled down into its room. */

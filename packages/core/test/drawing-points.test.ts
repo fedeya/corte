@@ -1,0 +1,261 @@
+import { expect, it } from "@effect/vitest"
+import { Effect } from "effect"
+import { Assets, Scene, Video, VideoUI } from "corte-video"
+import { services } from "../../../tests/support.ts"
+import * as Rooms from "../src/effect-ui/rooms.ts"
+import * as Inspect from "../src/layout/inspect.ts"
+import * as Layout from "../src/layout/layout.ts"
+import * as Metrics from "../src/text/metrics.ts"
+
+const viewport = { width: 400, height: 300 }
+const fonts = Metrics.empty()
+// A head 200 by 100 pixels, its crown at the top of its middle, facing up; a hat 100 by 50, its
+// band at the middle of its foot, facing up.
+const sizes = new Map<string, Scene.Viewport>([
+  ["Head", { width: 200, height: 100 }],
+  ["Hat", { width: 100, height: 50 }],
+])
+const Head = Assets.image("Head", "head.png", {
+  points: { crown: { x: 100, y: 0, angle: -90 }, chin: { x: 100, y: 100, angle: 90 } },
+})
+const Hat = Assets.image("Hat", "hat.png", { points: { band: { x: 50, y: 50, angle: -90 } } })
+const head = Video.ref("head", Head)
+const hat = Video.ref("hat", Hat)
+const laid = (root: Scene.Group) => Layout.lay(Scene.Frame({ ...viewport, root }), fonts, sizes)
+const inspect = (root: Scene.Group) => Inspect.nodes(laid(root), fonts)
+const near = (point: { readonly x: number; readonly y: number } | undefined, x: number, y: number) => {
+  expect(point?.x).toBeCloseTo(x, 6)
+  expect(point?.y).toBeCloseTo(y, 6)
+}
+const corners = (nodes: ReadonlyArray<Inspect.InspectedNode>, id: string) => {
+  const found = nodes.find((node) => node.id === id)?.geometry?.corners
+  if (found === undefined) throw new Error(`no ${id}`)
+  return found
+}
+const headImage = (fields: Partial<Scene.Image> = {}) =>
+  Scene.Image({ id: "head", asset: Scene.AssetId.make("Head"), points: Head.points, width: 100, height: 50, ...fields })
+
+it("pins a drawing by pixels and shares of its own box", () => {
+  const nodes = inspect(
+    Scene.Group({
+      children: [
+        Scene.Rect({ id: "moth", at: { x: 100, y: 100 }, anchor: { x: 12, y: 40 }, width: 120, height: 90 }),
+        Scene.Rect({ id: "share", at: { x: 100, y: 100 }, anchor: { x: "25%", y: "end" }, width: 40, height: 20 }),
+      ],
+    }),
+  )
+  near(corners(nodes, "moth")[0], 88, 60)
+  near(corners(nodes, "share")[0], 90, 80)
+})
+
+it("turns and scales a drawing about its anchor unless its origin says another", () => {
+  const nodes = inspect(
+    Scene.Group({
+      children: [
+        Scene.Rect({
+          id: "corner",
+          at: { x: 100, y: 100 },
+          anchor: "start",
+          width: 40,
+          height: 20,
+          transform: { rotation: 90, scale: 2 },
+        }),
+        Scene.Rect({ id: "middle", at: { x: 100, y: 100 }, width: 40, height: 20, transform: { rotation: 180 } }),
+        Scene.Rect({
+          id: "foot",
+          at: { x: 100, y: 100 },
+          anchor: { x: 12, y: 20 },
+          width: 40,
+          height: 20,
+          transform: { rotation: 90 },
+        }),
+      ],
+    }),
+  )
+  // Its anchor stays where it's pinned, and the box turns round it.
+  near(corners(nodes, "corner")[0], 100, 100)
+  near(corners(nodes, "corner")[1], 100, 180)
+  // Without an anchor it turns about its middle, as before.
+  near(corners(nodes, "middle")[0], 140, 120)
+  near(corners(nodes, "foot")[0], 120, 88)
+})
+
+it("reads an image's named point through its fit, its transforms and an anchor of a part inside", () => {
+  const nodes = inspect(
+    Scene.Group({
+      children: [
+        Scene.Group({
+          at: { x: 200, y: 150 },
+          anchor: "center",
+          width: 100,
+          height: 100,
+          transform: { rotation: 90 },
+          // contain: the 200 by 100 picture fills the 100 by 50 middle of its 100 by 100 box.
+          children: [headImage({ width: 100, height: 100 })],
+        }),
+        Scene.Rect({ id: "dot", at: head.point("crown"), anchor: "center", width: 2, height: 2 }),
+        Scene.Group({
+          id: "puppet",
+          at: { x: 20, y: 30 },
+          anchor: Video.ref("hand").point({ x: "center", y: "center" }),
+          children: [
+            Scene.Rect({ width: 50, height: 50 }),
+            Scene.Rect({ id: "hand", at: { x: 40, y: 10 }, width: 10, height: 10 }),
+          ],
+        }),
+      ],
+    }),
+  )
+  // The crown, (100, 0) of 200 by 100 drawn at half size from y = 25, is (50, 25) of the box: turned
+  // 90° about the box's middle (50, 50), it's (75, 50), so 25 right of the middle on the frame.
+  near(corners(nodes, "dot")[0], 225 - 1, 150 - 1)
+  // The hand's middle, (45, 15) of the puppet, sits at (20, 30).
+  near(corners(nodes, "puppet")[0], 20 - 45, 30 - 15)
+  const named = nodes.find((node) => node.named)?.named
+  expect(named?.crown?.x).toBeCloseTo(225)
+  expect(named?.crown?.y).toBeCloseTo(150)
+  // Facing up in the picture, turned a quarter clockwise: right.
+  expect(named?.crown?.angle).toBeCloseTo(0)
+})
+
+it("hangs a hat by its band on a crown, turning and scaling with it, and reports the joint", () => {
+  const scene = (rotation: number, scale: number, weight: Scene.Inherit) =>
+    Scene.Group({
+      children: [
+        headImage({ at: { x: 200, y: 200 }, anchor: "center", transform: { rotation, scale } }),
+        Scene.Image({
+          id: "hat",
+          asset: Scene.AssetId.make("Hat"),
+          points: Hat.points,
+          at: head.point("crown"),
+          anchor: hat.point("band"),
+          inherit: weight,
+          width: 100,
+          height: 50,
+        }),
+      ],
+    })
+  for (const [rotation, scale] of [
+    [0, 1],
+    [30, 1],
+    [-45, 2],
+  ] as const) {
+    const nodes = inspect(scene(rotation, scale, { rotation: 1, scale: 1 }))
+    const joint = nodes.find((node) => node.joint)?.joint
+    // The head is drawn at half its picture's pixels: the hat is 100 of them wide, so 50 times its scale.
+    const across = 0.5 * scale
+    const turn = (rotation * Math.PI) / 180
+    // The crown: 25 above the head's middle, turned and scaled with it.
+    const crown = { x: 200 + 25 * scale * Math.sin(turn), y: 200 - 25 * scale * Math.cos(turn) }
+    near(joint?.at, crown.x, crown.y)
+    near(joint?.anchor, crown.x, crown.y)
+    expect(joint?.gap).toBeCloseTo(0, 6)
+    expect(joint?.rotation).toBeCloseTo(rotation, 6)
+    expect(joint?.scale).toBeCloseTo(across, 6)
+    // Its foot's left corner: half its width back along the head's turned axis.
+    const [, , , foot] = corners(nodes, "hat")
+    near(foot, crown.x - 50 * across * Math.cos(turn), crown.y - 50 * across * Math.sin(turn))
+  }
+  // Half the weight: half the turn, and halfway to the scale.
+  const half = inspect(scene(40, 1, { rotation: 0.5, scale: 0.5 })).find((node) => node.joint)?.joint
+  expect(half?.rotation).toBeCloseTo(20, 6)
+  expect(half?.scale).toBeCloseTo(0.75, 6)
+  expect(half?.gap).toBeCloseTo(0, 6)
+  // Without inherit, it stays upright and its size, with its band on the crown.
+  const upright = inspect(scene(40, 1, {}))
+  const still = upright.find((node) => node.joint)?.joint
+  expect(still?.rotation).toBe(0)
+  expect(still?.gap).toBeCloseTo(0, 6)
+  const [topLeft, topRight] = corners(upright, "hat")
+  expect(topRight.x - topLeft.x).toBeCloseTo(100, 6)
+  expect(topRight.y - topLeft.y).toBeCloseTo(0, 6)
+})
+
+it("mirrors what hangs with a mirrored point, and faces where the point faces", () => {
+  const nodes = inspect(
+    Scene.Group({
+      children: [
+        headImage({ at: { x: 200, y: 200 }, anchor: "center", transform: { scaleX: -1 } }),
+        Scene.Rect({
+          id: "beard",
+          at: head.point("chin"),
+          anchor: { x: "start", y: "center" },
+          inherit: { rotation: 1, scale: 1 },
+          width: 20,
+          height: 10,
+        }),
+      ],
+    }),
+  )
+  // The chin faces down: the beard's right runs down from it, at half size. On an unflipped head
+  // its top would face the frame's right; the head is flipped, so it faces left.
+  const [topLeft, topRight, , bottomLeft] = corners(nodes, "beard")
+  near(topLeft, 200 - 2.5, 225)
+  near(topRight, 200 - 2.5, 225 + 10)
+  near(bottomLeft, 200 + 2.5, 225)
+})
+
+it("names the points an image has when one is missing, and refuses an anchor on another drawing", () => {
+  const Eared = Assets.image("Eared", "eared.png", { points: { ear: { x: 0, y: 0 } } })
+  const missing = laid(
+    Scene.Group({
+      children: [
+        headImage(),
+        // References made with images that declare these, to drawings that don't.
+        Scene.Rect({ at: Video.ref("head", Eared).point("ear"), width: 2, height: 2 }),
+        Scene.Rect({ id: "box", width: 10, height: 10 }),
+        Scene.Rect({ at: Video.ref("box", Eared).point("ear"), width: 2, height: 2 }),
+      ],
+    }),
+  ).errors
+  expect(missing.map((error) => error.problem)).toEqual(["MissingPoint", "MissingPoint"])
+  expect(missing[0]?.message).toContain('its points are "crown", "chin"')
+  expect(missing[1]?.message).toContain("only an image declares points by name")
+  const outside = laid(
+    Scene.Group({
+      children: [headImage(), Scene.Rect({ at: { x: 0, y: 0 }, anchor: head.point("crown"), width: 2, height: 2 })],
+    }),
+  ).errors
+  expect(outside.map((error) => error.problem)).toEqual(["AnchorOutside"])
+})
+
+it.effect("draws an image's points from the view and measures them", () =>
+  Effect.gen(function* () {
+    const Crowned = Video.view({
+      name: "Crowned",
+      view: (h) => {
+        const face = Video.ref(h.id("head"), Head)
+        return h.group(
+          h.image
+            .source(Head)
+            .id(face.id)
+            .geometry({ at: { x: 100, y: 100 }, width: 100, height: 50 }),
+          Video.measure(h, { points: { crown: face.point("crown") } }, (points) =>
+            h.rect.id("dot").geometry({ at: points.crown, anchor: "center", width: 2, height: 2 }),
+          ),
+        )
+      },
+    })
+    // A film gives its pictures' sizes; drawn alone, the view is given these.
+    const { scene } = yield* VideoUI.prerender(Crowned, {}, viewport).pipe(
+      Effect.provideService(Rooms.PictureSizes, sizes),
+    )
+    const nodes = Inspect.layout(scene, fonts, sizes)
+    expect(nodes.find((node) => node.points)?.points?.crown?.picture).toEqual({ x: 150, y: 100 })
+    near(corners(nodes, "dot")[0], 149, 99)
+  }).pipe(Effect.provide(services)),
+)
+
+it("types a point's name by the image the reference reads", () => {
+  const Plain = Assets.image("Plain", "plain.png")
+  const pose = Math.random() > 0.5 ? Head : Assets.image("Other", "other.png", { points: { crown: { x: 0, y: 0 } } })
+  expect(Video.ref("a", pose).point("crown").point).toBe("crown")
+  // @ts-expect-error not every pose has a chin
+  Video.ref("a", pose).point("chin")
+  // @ts-expect-error a box word isn't a point's name: write { x: "center", y: "center" }
+  head.point("center")
+  // @ts-expect-error a plain image declares none
+  Video.ref("a", Plain).point("crown")
+  // @ts-expect-error a reference without its image reads its box
+  Video.ref("a").point("crown")
+})

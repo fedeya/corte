@@ -1,7 +1,7 @@
 import { projection } from "../scene/deformation.ts"
 import type * as Scene from "../scene.ts"
 import * as Drawn from "./drawn.ts"
-import { anchorAlong, anchorRef } from "./alignment.ts"
+import { anchorAlong, attached } from "./alignment.ts"
 import { named, round, type Where, type Diagnostics } from "./diagnostics.ts"
 import { effectsOf, radiusOf, type Inside, type Paints } from "./paint.ts"
 import {
@@ -200,7 +200,7 @@ export const groupLayout = ({
         )
       }
       // Nothing moves a measuring group after layout: it starts where its group's inside does.
-      const inside = child._tag !== "LinkedPath" && measuring(child) && anchorRef(child.at) === undefined
+      const inside = child._tag !== "LinkedPath" && measuring(child) && !attached(child)
       placed.push({
         index,
         sized,
@@ -243,7 +243,7 @@ export const groupLayout = ({
             ? undefined
             : layInside(node.mask, width, height, { at: `${here.at} › mask`, node: here.node }, "~").children
         return Drawn.Group({
-          ...effectsOf(node, { width, height }, x, y),
+          ...effectsOf(node, { width, height, baseline, lastBaseline }, x, y),
           ...(node.deformation === undefined
             ? {}
             : {
