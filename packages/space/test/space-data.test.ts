@@ -210,7 +210,7 @@ const init = Space.wgsl`output.position = vec3f(${startsInput.load}(input.index)
 const Drops = Space.simulation("Drops", {
   state,
   init,
-  update: Space.wgsl`output.position = state.position - vec3f(0.0, ${speedInput.sample}(state.position.y) * input.seconds, 0.0);
+  update: Space.wgsl`output.position = state.position - vec3f(0.0, ${speedInput.sample}(state.position.y) * input.deltaTime, 0.0);
     output.position = clamp(output.position, vec3f(-2.0, -2.0, 0.0), vec3f(2.0, 2.0, 0.0));`,
 })
 const run = { count: 2, rate: 24, length: "1 second" } as const

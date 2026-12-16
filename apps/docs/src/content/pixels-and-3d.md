@@ -695,8 +695,8 @@ const Fall = Space.simulation("Fall", {
     let s = u32(params.seed);
     output.position = vec3f(random(input.index, s) * 8.0 - 4.0, 2.0 + 4.0 * random(input.index, s + 1u), 0.0);`,
   update: Space.wgsl`
-    output.velocity = state.velocity - vec3f(0.0, 9.8, 0.0) * input.seconds;
-    output.position = state.position + output.velocity * input.seconds;
+    output.velocity = state.velocity - vec3f(0.0, 9.8, 0.0) * input.deltaTime;
+    output.position = state.position + output.velocity * input.deltaTime;
     if (output.position.y < 0.0) {
       output.position.y = -output.position.y;
       output.velocity.y = -0.7 * output.velocity.y;
@@ -731,7 +731,7 @@ export default Film.make({
   An index past the last element fails the frames from the step that read it, naming the step.
   Each element writes only its own next state from the last one, so nothing races whatever it
   reads. Both read `input.index`, `input.count`, `input.step` (the step being written),
-  `input.time` (its seconds since the start), `input.seconds` (a step's length), `params` and
+  `input.time` (its seconds since the start), `input.deltaTime` (seconds per step), `params` and
   `attributes`, as a compute block does.
 - A block reads whole grids and lists of numbers, such as an obstacle's distance field or a
   path, by interpolating a `Space.input`'s reads. Give each a `Space.grid` or a `Space.list` in
@@ -788,10 +788,10 @@ const Smooth = Space.compute("Smooth", {
 export const Ripple = Space.simulation("Ripple", {
   state: { height: { size: 1 }, velocity: { size: 1 } },
   init: Space.wgsl`output.height = random(input.index, 3u);`,
-  update: ({ state, seconds }) => {
+  update: ({ state, deltaTime }) => {
     let height = state.height
     for (let i = 0; i < 4; i++) height = Smooth.with({ height, row: height }).height
-    return { height, velocity: Space.wgsl`(${height} - ${state.height}) / ${seconds}` }
+    return { height, velocity: Space.wgsl`(${height} - ${state.height}) / ${deltaTime}` }
   },
 })
 ```
@@ -809,13 +809,15 @@ the next state, so velocity needs no extra pass. You can also use expressions al
 Interpolate a column to read this element. Write a single expression without a trailing
 semicolon. The WGSL compiler checks it against the field's size. Nested WGSL fragments
 insert their text directly, so put parentheses around a sum before multiplying it.
-In WGSL, `step` and `count` are `u32`, while `time` and `seconds` are `f32`.
+In WGSL, `step` and `count` are `u32`, while `time` and `deltaTime` are `f32`.
+At `rate: 120`, `deltaTime` stays at 1/120 of a second and `time` reaches one second
+at step 120, regardless of the video's frame rate.
 
 - Bind `state` and `attributes` columns as attributes for one row per element. A list
   input accepts a whole column for indexed reads, even when the populations differ.
   For example, a program reading that list can have `count: 256` and then supply
   its output as a list to a program with the original population.
-- Bind `params`, `seconds` (step duration), `time` (elapsed seconds), `step` (step number)
+- Bind `params`, `deltaTime` (seconds per step), `time` (elapsed seconds), `step` (step number)
   and `count` as symbolic values. Do arithmetic in WGSL. For a call with a fixed count
   and no other symbolic arguments, use `count: elements(256)` from the update's argument.
   Return columns of the simulation's population. Use its `count` for a call without
@@ -846,8 +848,8 @@ const Drop = Space.simulation("Drop", {
   state: { position: { size: 3 }, velocity: { size: 3 } },
   init: Space.wgsl`output.position = vec3f(0.1, 0.5, 0.0);`,
   update: Space.wgsl`
-    output.velocity.y -= 9.8 * input.seconds;
-    output.position += output.velocity * input.seconds;
+    output.velocity.y -= 9.8 * input.deltaTime;
+    output.position += output.velocity * input.deltaTime;
     let hit = ${wall.sample}(output.position);
     if (hit.valid && hit.distance < 0.02) {
       output.position += (0.02 - hit.distance) * hit.normal;

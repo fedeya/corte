@@ -32,8 +32,8 @@ const Rain = Space.simulation("Rain", {
     output.position = vec3f(random(input.index, s) * 12.0 - 6.0, random(input.index, s + 1u) * 7.0, random(input.index, s + 2u) * 6.0 - 3.0);
     output.velocity = vec3f(0.0, -6.0, 0.0);`,
   update: Space.wgsl`
-    var v = state.velocity + vec3f(0.3, -9.8, 0.0) * input.seconds;
-    var p = state.position + v * input.seconds;
+    var v = state.velocity + vec3f(0.3, -9.8, 0.0) * input.deltaTime;
+    var p = state.position + v * input.deltaTime;
     if (p.y < 0.0) { p.y = -p.y; v = vec3f(v.x * 0.4, -v.y * 0.3, v.z * 0.4); output.hits = state.hits + 1.0; }
     if (output.hits > 1.0 || abs(p.x) > 6.0) {
       let s = u32(params.seed) + input.step * 4u;

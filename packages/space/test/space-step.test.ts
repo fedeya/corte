@@ -26,9 +26,9 @@ const make = (iterations: number) =>
   Space.simulation("Coupled", {
     state: { position: { size: 3, bounds: box } },
     init: Space.wgsl`output.position = vec3f(select(-1.0,0.0,input.index==256u),0.0,0.0);`,
-    update: ({ state, seconds }) => {
+    update: ({ state, deltaTime }) => {
       let predicted = state.position
-      for (let i = 0; i < iterations; i++) predicted = Advance.with({ point: predicted, dt: seconds }).point
+      for (let i = 0; i < iterations; i++) predicted = Advance.with({ point: predicted, dt: deltaTime }).point
       const sampled = Gather.with({ points: predicted, count: 1 })
       return Correct.with({ previous: state.position, predicted, cells: sampled.value })
     },
@@ -140,8 +140,8 @@ export const contracts = (field: Space.DistanceField, moving: boolean) => {
   })
   Space.simulation("Scope", {
     ...options,
-    update: ({ state, seconds }) => {
-      const row = Space.wgsl`${state.position} * ${seconds}`
+    update: ({ state, deltaTime }) => {
+      const row = Space.wgsl`${state.position} * ${deltaTime}`
       // @ts-expect-error shared functions cannot capture a step's locals
       void Space.declare`fn sampleRow() -> vec3f { return ${row}; }`
       // @ts-expect-error step locals cannot escape into a material
@@ -174,9 +174,9 @@ export const contracts = (field: Space.DistanceField, moving: boolean) => {
   Space.simulation("Async", { ...options, update: async ({ state }) => state })
   Space.simulation("Types", {
     ...options,
-    update: ({ state, seconds }) => {
+    update: ({ state, deltaTime }) => {
       // @ts-expect-error a step value is symbolic
-      void (seconds * 2)
+      void (deltaTime * 2)
       // @ts-expect-error a step column cannot be used as an ordinary computed column
       const frame: Space.Computed<3> = state.position
       void frame
@@ -255,13 +255,13 @@ it("refuses to carry a different population or another simulation's column", () 
   ).toThrow("simulation's count")
   Space.simulation("Outer", {
     ...options,
-    update: ({ state, seconds }) => {
+    update: ({ state, deltaTime }) => {
       const foreign = Space.wgsl`${state.position}`
       expect(() => Space.simulation("Foreign", { ...options, update: () => ({ position: foreign }) })).toThrow(
         "another simulation",
       )
       expect(() =>
-        Space.simulation("Clock", { ...options, update: () => ({ position: Space.wgsl`vec3f(${seconds})` }) }),
+        Space.simulation("Clock", { ...options, update: () => ({ position: Space.wgsl`vec3f(${deltaTime})` }) }),
       ).toThrow("another simulation")
       expect(() => Space.simulation("Other", { ...options, update: () => state })).toThrow("another simulation")
       return state
@@ -294,10 +294,10 @@ it.effect.skipIf(!spaceReady)("keeps a result referenced only inside a fragment 
     const Shift = Space.simulation("Shift", {
       state: { position: { size: 3, bounds: box }, prior: { size: 3 } },
       init: Space.wgsl``,
-      update: ({ state, seconds }) => {
-        const a = Advance.with({ point: state.position, dt: seconds }).point
-        const b = Advance.with({ point: a, dt: seconds }).point
-        const c = Advance.with({ point: b, dt: seconds }).point
+      update: ({ state, deltaTime }) => {
+        const a = Advance.with({ point: state.position, dt: deltaTime }).point
+        const b = Advance.with({ point: a, dt: deltaTime }).point
+        const c = Advance.with({ point: b, dt: deltaTime }).point
         const delta = Space.wgsl`(${a} - ${state.position})`
         return { position: Space.wgsl`${c} - ${delta}`, prior: state.position }
       },
@@ -321,9 +321,9 @@ it.effect.skipIf(!spaceReady)("links expression inputs and the step clock withou
       params: Schema.Struct({ speed: Schema.Finite }),
       state: { position: { size: 3, bounds: box } },
       init: Space.wgsl``,
-      update: ({ attributes, params, step, seconds, time, count }) => ({
+      update: ({ attributes, params, step, deltaTime, time, count }) => ({
         position: Space.wgsl`${attributes.start} + ${last}() * ${params.speed} *
-          (f32(${step}) * ${seconds} + ${time}) / f32(${count})`,
+          (f32(${step}) * ${deltaTime} + ${time}) / f32(${count})`,
       }),
     })
     const run = Offset.simulate({

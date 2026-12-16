@@ -97,7 +97,7 @@ export type Matrix = typeof Matrix.Type
  *   init: Space.wgsl`output.position = vec3f(f32(input.index) * 0.01, 2.0, 0.0);`,
  *   update: Space.wgsl`
  *     let local = (params.toWall * vec4f(state.position, 1.0)).xyz;
- *     output.position = state.position + vec3f(0.0, -input.seconds, 0.0) + select(vec3f(0.0), vec3f(0.0, 0.0, 0.01), abs(local.z) < 0.05);`,
+ *     output.position = state.position + vec3f(0.0, -input.deltaTime, 0.0) + select(vec3f(0.0), vec3f(0.0, 0.0, 0.01), abs(local.z) < 0.05);`,
  * })
  * export const run = Drops.simulate({
  *   toWall: (now) => Space.matrix([], { in: [wallAt(now)] }),

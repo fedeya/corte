@@ -184,7 +184,7 @@ ${update}`
   const values = (args: Readonly<Record<string, Uniform>>, step: number, count: number, rate: number) => {
     const result: Record<string, Uniform> = {}
     calls.forEach((call, i) => {
-      const made = call.values(args, { step, count, time: step / rate, seconds: 1 / rate }, i + 1)
+      const made = call.values(args, { step, count, time: step / rate, deltaTime: 1 / rate }, i + 1)
       for (const [key, value] of Object.entries(made)) result[label(i, key)] = value
       if (!call.program.bounded.length) return
       for (const [key, box] of Object.entries(call.program.bounds(made))) {

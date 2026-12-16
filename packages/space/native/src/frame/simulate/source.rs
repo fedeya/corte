@@ -139,7 +139,7 @@ pub(crate) fn source(shape: &Shape<'_>) -> Result<String> {
     let miss = |k: usize| format!("atomicMin(&filmStatus[{}u], filmStepNow);", MISSES + 1 + k);
     source.push_str(&data::source(inputs, &data::Reach { values: "filmTable", base: &base, pictures: &[], level: true, miss: Some(&miss) }));
 
-    source.push_str("struct FilmStep { index: u32, count: u32, step: u32, time: f32, seconds: f32, toward: f32 }\nstruct FilmAttributes {\n");
+    source.push_str("struct FilmStep { index: u32, count: u32, step: u32, time: f32, deltaTime: f32, toward: f32 }\nstruct FilmAttributes {\n");
     if attributes.is_empty() {
         source.push_str("  unused: f32,\n");
     }
@@ -311,7 +311,7 @@ mod tests {
 
     #[test]
     fn an_update_reads_the_last_state_and_writes_its_own_element() {
-        let source = made("output.position = state.position + params.wind * input.seconds;\noutput.speed = stateAt(input.index + 1u).speed;", None).unwrap();
+        let source = made("output.position = state.position + params.wind * input.deltaTime;\noutput.speed = stateAt(input.index + 1u).speed;", None).unwrap();
         assert!(source.contains("filmStore(index, filmUpdateBlock(filmInput(index, step, 0.0), filmParamsAt(step), filmAttributesAt(index), filmLoadA(index)));"));
         // The state is interleaved, four floats an element, and only filmOut is written.
         assert!(source.contains("filmOut[at + 3u] = s.speed;"));

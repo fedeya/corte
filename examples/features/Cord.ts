@@ -5,12 +5,12 @@ import { Effect, Schema } from "effect"
 // position and velocity of each bead. Each relaxation needs the whole
 // previous guess, including the guesses made for the beads on either side.
 const Predict = Space.compute("Predict", {
-  params: Schema.Struct({ dt: Schema.Finite, time: Schema.Finite }),
+  params: Schema.Struct({ deltaTime: Schema.Finite, time: Schema.Finite }),
   attributes: { point: { size: 3 }, velocity: { size: 3 } },
   outputs: { point: { size: 3 } },
   wgsl: Space.wgsl`
     let velocity = attributes.velocity * 0.994;
-    output.point = attributes.point + velocity * params.dt - vec3f(0.0, 9.8, 0.0) * params.dt * params.dt;
+    output.point = attributes.point + velocity * params.deltaTime - vec3f(0.0, 9.8, 0.0) * params.deltaTime * params.deltaTime;
     if (input.index == 0u || input.index + 1u == input.count) {
       let side = select(-1.0, 1.0, input.index != 0u);
       output.point = vec3f(side * 1.7, 0.5 + side * 0.46 * sin(params.time * 3.0), 0.0);
@@ -40,10 +40,10 @@ const Cord = Space.simulation("Cord", {
   init: Space.wgsl`
     let x = 2.0 * f32(input.index) / f32(input.count - 1u) - 1.0;
     output.point = vec3f(1.7 * x, 0.5 - 0.8 * (1.0 - x*x), 0.0);`,
-  update: ({ state, seconds, time }) => {
-    let { point } = Predict.with({ point: state.point, velocity: state.velocity, dt: seconds, time })
+  update: ({ state, deltaTime, time }) => {
+    let { point } = Predict.with({ point: state.point, velocity: state.velocity, deltaTime, time })
     for (let i = 0; i < 6; i++) point = Relax.with({ point, beads: point }).point
-    return { point, velocity: Space.wgsl`(${point} - ${state.point}) / ${seconds}` }
+    return { point, velocity: Space.wgsl`(${point} - ${state.point}) / ${deltaTime}` }
   },
 })
 

@@ -24,7 +24,7 @@ type Origin =
   | { readonly kind: "state" }
   | { readonly kind: "attributes" }
   | { readonly kind: "call"; readonly call: Call }
-type Clock = "step" | "seconds" | "time" | "count"
+type Clock = "step" | "deltaTime" | "time" | "count"
 
 export class Parameter<T = unknown, K extends Clock | "params" = Clock | "params"> {
   declare readonly [NeedsId]: (_: never) => StepRead
@@ -212,7 +212,7 @@ export const build = <Z extends Sizes, A extends Layout, P>(
     attributes: columns(attributes, "attributes"),
     params: Object.fromEntries(params.map(([key]) => [key, new Parameter(owner, "params", key)])),
     step: new Parameter<number, "step">(owner, "step", "step"),
-    seconds: new Parameter<number, "seconds">(owner, "seconds", "seconds"),
+    deltaTime: new Parameter<number, "deltaTime">(owner, "deltaTime", "deltaTime"),
     time: new Parameter<number, "time">(owner, "time", "time"),
     count: new Parameter<number, "count">(owner, "count", "count"),
   }

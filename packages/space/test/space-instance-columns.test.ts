@@ -458,7 +458,7 @@ const Turning = Space.simulation("TurningCopies", {
   init: Space.wgsl`
     output.position = vec3f(f32(input.index % 4u) - 1.5, 0.0, f32(input.index / 4u) - 1.0);
     output.rotation = vec3f(0.0, 0.0, 0.0);`,
-  update: Space.wgsl`output.rotation = state.rotation + vec3f(0.0, 0.0, 90.0 * input.seconds);`,
+  update: Space.wgsl`output.rotation = state.rotation + vec3f(0.0, 0.0, 90.0 * input.deltaTime);`,
 })
 const turning = Film.make({
   video: { width: 128, height: 96, fps: 24 },

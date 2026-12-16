@@ -147,13 +147,14 @@ const mistake = (name: string, message: string): never => {
  *   Each element writes only its own state and reads only the last one, so whatever it reads,
  *   no two elements race.
  * - A function as `update` builds a graph of `Space.compute` calls once. It receives
- *   `state`, `attributes`, `params`, `count`, `seconds`, `time` and `step` as symbolic inputs
+ *   `state`, `attributes`, `params`, `count`, `deltaTime`, `time` and `step` as symbolic inputs
  *   for `.with`. Each call reads complete columns from its dependencies. Use `elements(n)`
  *   for a fixed intermediate population with no other symbolic input.
  * - Return exactly the state fields. Each can be a matching column or a `Space.wgsl` expression.
  *   Interpolate columns of the simulation's population to read the current element. All expressions
  *   read the previous state and run together when writing the next state. `step` and `count` are
- *   `u32`, `time` and `seconds` are `f32`. The WGSL compiler checks the expression's result type.
+ *   `u32`. Both `time` (elapsed seconds) and `deltaTime` (seconds per step, `1 / rate`) are `f32`.
+ *   The WGSL compiler checks the expression's result type.
  *   Only the returned state survives a step.
  * - `between`, optional, writes `output` for a moment between two steps from `before`, `after`
  *   and `input.toward`, from 0 up to 1. Without it, each field is blended in a straight line, as
@@ -161,7 +162,7 @@ const mistake = (name: string, message: string): never => {
  *   `output = select(after, before, ...)`. A moment on a step reads the step itself.
  *
  * Each block reads `input.index` (from 0), `input.count`, `input.step` (the step being written,
- * 0 in `init`), `input.time` (its seconds since the start), `input.seconds` (one step's length),
+ * 0 in `init`), `input.time` (its seconds since the start), `input.deltaTime` (seconds per step),
  * `params` at that step and its element's `attributes`. `random(index, seed)` gives a number
  * from 0 up to 1 for two `u32`s.
  *
@@ -200,8 +201,8 @@ const mistake = (name: string, message: string): never => {
  *     output.position = vec3f(random(input.index, s) * 12.0 - 6.0, random(input.index, s + 1u) * 8.0, random(input.index, s + 2u) * 12.0 - 6.0);
  *     output.velocity = vec3f(0.0, -4.0, 0.0);`,
  *   update: Space.wgsl`
- *     output.velocity = state.velocity + vec3f(params.wind, -9.8, 0.0) * input.seconds;
- *     output.position = state.position + output.velocity * input.seconds;
+ *     output.velocity = state.velocity + vec3f(params.wind, -9.8, 0.0) * input.deltaTime;
+ *     output.position = state.position + output.velocity * input.deltaTime;
  *     if (output.position.y < 0.0) {
  *       output.position = vec3f(state.position.x, 8.0, state.position.z);
  *       output.velocity = vec3f(0.0, -4.0, 0.0);
