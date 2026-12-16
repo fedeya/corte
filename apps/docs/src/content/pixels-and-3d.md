@@ -745,7 +745,7 @@ export default Film.make({
   `output` from `before`, `after` and `input.toward`.
 - A parameter is a value, or a function of each step's moment that gives it, sampled once a step
   in the timeline as Physics' moving bodies are: the same function that draws an umbrella can
-  move the one the rain hits, as in `.simulate({ seed: 3, umbrella: umbrellaAt, count, rate, length })`. Its
+  move the one the rain hits. Its
   `now.age` counts from the run's start and `now.fps` is the step rate, so write what has to
   match the picture on `now.at` or on marks. Attributes are arrays an element, and inputs are
   grids and lists, given once for the whole run.
@@ -761,6 +761,62 @@ mistake in the options or the parameters dies in the timeline, saying what to wr
 `corte frame` a run is listed under `computes` with its `simulation`: its rate, its last step, the
 step read and the bytes of its state. Run `corte frame examples/features/Rain.ts --at 4s --output
 rain.png` in the repository for rain that bounces off an umbrella crossing a street at night.
+
+### A moving obstacle from the parts you draw
+
+Bake a closed part once before the timeline starts. The solid kernel loads asynchronously,
+so use `Film.provide` to prepare the field. Keep its scale in the part and give its position
+and rotation to the simulation. The same movement can place the drawn part. In a hollow cup
+the glass has negative distance and the empty space inside has positive distance. Join the
+inner and outer walls at the rim. Overlapping closed parts are measured to their union.
+
+```ts
+import { Space } from "corte-video"
+import { Context, Effect, Layer } from "effect"
+
+const wall = Space.input.distance("wall")
+const Drop = Space.simulation("Drop", {
+  state: { position: { size: 3 }, velocity: { size: 3 } },
+  init: Space.wgsl`output.position = vec3f(0.1, 0.5, 0.0);`,
+  update: Space.wgsl`
+    output.velocity.y -= 9.8 * input.seconds;
+    output.position += output.velocity * input.seconds;
+    let hit = ${wall.sample}(output.position);
+    if (hit.valid && hit.distance < 0.02) {
+      output.position += (0.02 - hit.distance) * hit.normal;
+      let approach = dot(output.velocity - hit.velocity, hit.normal);
+      output.velocity -= min(0.0, approach) * hit.normal;
+    }`,
+})
+
+const shelf = Space.tags.box.scale([1, 0.1, 1])
+class Shelf extends Context.Service<Shelf, Space.DistanceField>()("Shelf") {}
+export const layer = Layer.effect(Shelf, Space.distanceField(shelf, { cellSize: 0.01, margin: 0.04 }))
+
+// Give the film Film.provide(layer) and run this in its timeline.
+export const drop = Effect.gen(function* () {
+  const field = yield* Shelf
+  return yield* Drop.simulate({
+    count: 1, rate: 120, length: "1 second",
+    wall: { field, placement: (now) => ({ rotation: [0, 0, 15 * now.age] }) },
+  })
+})
+```
+
+`cellSize` controls the spacing of samples in the part's units. Choose it small enough to
+resolve the thinnest wall. If a face lacks nearby samples on both sides, preparation fails
+with a suggested smaller spacing. `margin` extends the box on every side by at least that
+distance and at least two cells. Cover the particle radius even when refining the grid.
+
+Only `update` can read a moving field. Test `valid` first. Outside the box or where the
+gradient has no direction it is false. The outward normal and the velocity of the queried
+point over the last step are in world coordinates. This reads one point. Choose a step
+short enough that a drop cannot jump through a wall. For a static scalar read, give the
+field directly to a three-dimensional `Space.input.grid`.
+
+In `corte frame --json`, each simulation's `distanceFields` lists each input's name, grid
+size, bytes, local bounds, spacing, margin and pose at the step read. The three rows of
+four numbers in `pose` take a local point into the world.
 
 ### Sharing models and pictures
 

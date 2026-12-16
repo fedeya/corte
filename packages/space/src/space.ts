@@ -22,6 +22,7 @@ export {
   surfacePoint,
   type PlacementOptions,
 } from "./projection.ts"
+export { distanceField, DistanceFieldError, type DistanceField } from "./query/distance.ts"
 export { hit, Hit, hits, hittable, type Hittable, nearest, ray, Ray, UnhittablePartError } from "./query/query.ts"
 export { onCurve, type OnCurve } from "./curve.ts"
 export { post, shader, type Program } from "./shader.ts"
@@ -31,6 +32,7 @@ export {
   type CountedRead,
   declare,
   type Declaration,
+  type DistanceInput,
   type GridInput,
   type GridsInput,
   input,
@@ -47,6 +49,7 @@ export { compute } from "./compute.ts"
 export { grid, grids, list, type At, type Edge, type Grid, type Grids, type List } from "./data.ts"
 export type { Computed } from "./computed.ts"
 export type { InstanceColumns } from "./engine/copies.ts"
+export type { DistanceBinding } from "./distance-input.ts"
 export { sample, simulation, type Simulation } from "./simulation.ts"
 export {
   Ambient,

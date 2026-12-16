@@ -13,6 +13,7 @@ import {
   paramsIssue,
   paramsOf,
   type Refuse,
+  type OutsideUpdate,
   type ValuesWith,
   type GivenValues,
   type Args,
@@ -158,7 +159,7 @@ export const compute = <
     readonly params?: S & { readonly Type: { readonly [K in keyof S["fields"]]-?: Uniform } }
     readonly attributes?: A & Fixed<A> & { readonly count?: never }
     readonly outputs: Declared<NoInfer<S["Type"]>, Z> & Known<Z>
-    readonly wgsl: Code<R> & BeforeCameras<R>
+    readonly wgsl: Code<R> & BeforeCameras<R> & OutsideUpdate<R>
   },
 ) => {
   const schema = options.params ?? noParams

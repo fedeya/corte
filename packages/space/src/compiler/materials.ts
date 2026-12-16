@@ -2,6 +2,7 @@ import * as Effect from "effect/Effect"
 import * as Schema from "effect/Schema"
 import * as Predicate from "effect/Predicate"
 import * as Record from "effect/Record"
+import { gridSamples } from "../query/distance.ts"
 import * as Pass from "../pass.ts"
 import { lens } from "../vocabulary.ts"
 import { PackedCloud, PointCloud, Resource } from "../engine/resources.ts"
@@ -140,6 +141,7 @@ const captureRun = (refs: WorldResources, run: Run, here: string): Effect.Effect
         : {
             simulation: {
               params: refs.column(stepped.table),
+              ...(stepped.distanceFields && { distanceFields: stepped.distanceFields }),
               rate: stepped.rate,
               steps: stepped.steps,
               step: stepped.step,
@@ -170,7 +172,7 @@ const captureData = <P>(
       isComputed(values) ? captureComputed(refs, values, here) : Effect.succeed(refs.column(values))
     const out: Record<string, DataBinding | P> = {}
     const grid = (value: Grid, edge: Edge): Effect.Effect<GridBinding, SceneTreeError> =>
-      Effect.map(numbers(value.values), (values) => ({
+      Effect.map(numbers(gridSamples(value)), (values) => ({
         kind: "grid" as const,
         cells: value.cells,
         low: value.low,

@@ -89,6 +89,18 @@ export interface ComputeRun {
   /** A simulation's state at a moment: what identifies its run, and where the moment falls among its steps. */
   readonly simulation?: SimulationRead
 }
+const DistanceFields = Schema.Array(
+  Schema.Struct({
+    name: Schema.NonEmptyString,
+    cells: Schema.Tuple([Schema.Natural, Schema.Natural, Schema.Natural]),
+    low: Vector,
+    high: Vector,
+    cellSize: GpuFinite,
+    margin: GpuFinite,
+    bytes: Schema.Natural,
+    pose: Schema.Array(GpuFinite).check(Schema.isBetweenLength(12, 12)),
+  }),
+)
 /**
  * Where a world reads a simulation: the held column of its parameters, a row of the program's
  * values for each step, its steps a second and its last step, and the step at or before the
@@ -96,6 +108,7 @@ export interface ComputeRun {
  */
 export interface SimulationRead {
   readonly params: string
+  readonly distanceFields?: typeof DistanceFields.Type
   readonly rate: number
   readonly steps: number
   readonly step: number
@@ -126,6 +139,7 @@ const Run: Schema.Codec<ComputeRun> = Schema.Struct({
   simulation: Schema.optionalKey(
     Schema.Struct({
       params: Schema.NonEmptyString,
+      distanceFields: Schema.optionalKey(DistanceFields),
       rate: Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 10_000 })),
       steps: Schema.Int.check(Schema.isGreaterThanOrEqualTo(1)),
       step: Schema.Int.check(Schema.isGreaterThanOrEqualTo(0)),

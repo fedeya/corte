@@ -2,12 +2,13 @@ import * as Cause from "effect/Cause"
 import * as Duration from "effect/Duration"
 import * as Effect from "effect/Effect"
 import * as Option from "effect/Option"
+import * as Result from "effect/Result"
 import * as Schema from "effect/Schema"
 import * as Animation from "@corte/core/Animation"
 import * as Moment from "@corte/core/Moment"
 import type { Uniform } from "@corte/core/Pixels"
 import * as Video from "@corte/core/Video"
-import { type Definition, maxPoints, stepAt } from "@corte/core/internal/space-engine"
+import { type Definition, type SimulationRead, maxPoints, stepAt } from "@corte/core/internal/space-engine"
 import { type Bounds, Computed, type Run, type Size, snapshot } from "./computed.ts"
 import {
   type BeforeCameras,
@@ -28,6 +29,7 @@ import {
   inputIssue,
   noParams,
   type NoParams,
+  type OutsideUpdate,
   type Params,
   paramsIssue,
   paramsOf,
@@ -37,6 +39,7 @@ import {
   type WithRun,
 } from "./shader.ts"
 import { type Grid, type Grids, isComputedIn, isGrid, isGrids, isList, type List } from "./data.ts"
+import { type DistanceBinding, distanceParams, distanceValues, readDistance } from "./distance-input.ts"
 import { type Code, link } from "./wgsl.ts"
 import { slotsOfType, uniforms } from "./engine/computes.ts"
 
@@ -71,6 +74,7 @@ interface Made {
   readonly program: Definition
   /** The parameters at a step, as the program reads them. */
   readonly paramsAt: (step: number) => Readonly<Record<string, Uniform>>
+  readonly fieldsAt: (step: number) => Pick<SimulationRead, "distanceFields">
   readonly table: Float32Array
   readonly count: number
   readonly attributes: Readonly<Record<string, Float32Array>>
@@ -239,9 +243,9 @@ export const simulation = <
     readonly params?: S & { readonly Type: { readonly [K in keyof S["fields"]]-?: Uniform } }
     readonly attributes?: A & Fixed<A> & { readonly count?: never }
     readonly state: Declared<Z> & Known<Z>
-    readonly init: Code<IR> & BeforeCameras<IR>
+    readonly init: Code<IR> & BeforeCameras<IR> & OutsideUpdate<IR>
     readonly update: Code<UR> & BeforeCameras<UR>
-    readonly between?: Code<BR> & BeforeCameras<BR>
+    readonly between?: Code<BR> & BeforeCameras<BR> & OutsideUpdate<BR>
   },
 ) => {
   const schema = options.params ?? noParams
@@ -255,9 +259,13 @@ export const simulation = <
   const state = Object.entries(declared).map(([key, { size }]) => ({ name: key, size }))
   const linked = link(name, { init: options.init, update: options.update, between: options.between })
   const between = linked.blocks["between"]
+  const extras = linked.inputs.flatMap((input) => (input.kind === "distance" ? distanceParams(input.name) : []))
+  const misplaced =
+    extras.length &&
+    link(name, { init: options.init, between: options.between }).inputs.some((input) => input.kind === "distance")
   const program: Definition = {
     name,
-    params,
+    params: [...params, ...extras],
     ...linked.program,
     ...(attributes.length ? { attributes } : {}),
     simulation: {
@@ -279,24 +287,26 @@ export const simulation = <
     ...linked.inputs.map(({ name: key }) => key),
   ]
   const known = [...named, "count", "rate", "length"]
-  const twice = named.find((key, i) => named.indexOf(key) !== i)
+  const twice = named.find((key, i) => named.indexOf(key) !== i || extras.some(([slot]) => key === slot))
   const shape = !name.trim()
     ? "give the simulation a name"
     : linked.issue !== undefined
       ? linked.issue
-      : twice !== undefined
-        ? `${twice} names two things: give each parameter, attribute and input its own name`
-        : invalid !== undefined
-          ? `give "${invalid}" a WGSL identifier starting with a letter`
-          : state.length === 0 || state.length > 8
-            ? "declare one to eight state fields, each with its size"
-            : attributes.length > 3
-              ? "use up to three attributes: compute what else an element needs in init"
-              : [...attributes, ...state].some(({ size }) => ![1, 2, 3, 4].includes(size))
-                ? "give each attribute and state field a size from 1 to 4"
-                : named.some((key) => ["count", "rate", "length"].includes(key))
-                  ? `"count", "rate" and "length" are a run's own options: give the parameter, attribute or input another name`
-                  : undefined
+      : misplaced
+        ? "read a signed distance field in update, where the two poses of a step are known"
+        : twice !== undefined
+          ? `${twice} names two things: give each parameter, attribute and input its own name`
+          : invalid !== undefined
+            ? `give "${invalid}" a WGSL identifier starting with a letter`
+            : state.length === 0 || state.length > 8
+              ? "declare one to eight state fields, each with its size"
+              : attributes.length > 3
+                ? "use up to three attributes: compute what else an element needs in init"
+                : [...attributes, ...state].some(({ size }) => ![1, 2, 3, 4].includes(size))
+                  ? "give each attribute and state field a size from 1 to 4"
+                  : named.some((key) => ["count", "rate", "length"].includes(key))
+                    ? `"count", "rate" and "length" are a run's own options: give the parameter, attribute or input another name`
+                    : undefined
   const bounds: Record<string, Bounds> = {}
   for (const [key, { size, bounds: box }] of Object.entries(declared)) {
     if (box === undefined || shape !== undefined) continue
@@ -309,11 +319,15 @@ export const simulation = <
     .map(([key, { size, bounds: box }]) => (box === undefined ? undefined : boundsIssue(key, size, box, "state")))
     .find((wrong) => wrong !== undefined)
   // A row of the table: a vec4 a parameter, colors in linear light, as the GPU reads them.
-  const row = (values: GivenValues): ReadonlyArray<number> => {
+  const row = (values: GivenValues, extra: Readonly<Record<string, Uniform>>): ReadonlyArray<number> => {
     const made = schema.make(values, { disableChecks: true })
     const wrong = paramsIssue(params, made, encode)
     if (wrong !== undefined) return mistake(name, wrong)
-    return uniforms(params, made, (message) => new Cause.IllegalArgumentError(`${name}.simulate: ${message}`))
+    return uniforms(
+      program.params,
+      { ...made, ...extra },
+      (message) => new Cause.IllegalArgumentError(`${name}.simulate: ${message}`),
+    )
   }
   return {
     name,
@@ -365,8 +379,21 @@ export const simulation = <
           held[key] = copy
         }
         const data: Record<string, Grid | Grids | List> = {}
+        const distances = new Map<string, DistanceBinding>()
         for (const input of linked.inputs) {
           const value = given[input.name]
+          if (input.kind === "distance") {
+            const binding = readDistance(value)
+            if (Result.isFailure(binding)) {
+              return mistake(
+                name,
+                `give ${input.name} a field from Space.distanceField and an optional rigid placement. ${binding.failure.message}`,
+              )
+            }
+            distances.set(input.name, binding.success)
+            data[input.name] = binding.success.field
+            continue
+          }
           const wrong = inputIssue(input, value, true)
           if (wrong !== undefined) return mistake(name, wrong)
           if (!isGrid(value) && !isGrids(value) && !isList(value)) continue
@@ -382,11 +409,13 @@ export const simulation = <
         // A row of the table: a vec4 a parameter's column, one at least.
         const width =
           Math.max(
-            params.reduce((all, [, type]) => all + slotsOfType(type), 0),
+            program.params.reduce((all, [, type]) => all + slotsOfType(type), 0),
             1,
           ) * 4
         // Each parameter's value at a step: its own, or what its function of the moment gives.
-        const following = params.some(([key]) => typeof given[key] === "function")
+        const following =
+          params.some(([key]) => typeof given[key] === "function") ||
+          Array.from(distances.values()).some(({ placement }) => typeof placement === "function")
         const at = (start: Moment.Moment, step: number): GivenValues => {
           const now = following ? nowAt({ start, rate }, length.value, step) : undefined
           return Object.fromEntries(
@@ -400,7 +429,18 @@ export const simulation = <
             }),
           )
         }
-        const fixed = following ? undefined : row(at(Moment.zero, 0))
+        const writeRow = (start: Moment.Moment, step: number) => {
+          const now = following && distances.size ? nowAt({ start, rate }, length.value, step) : undefined
+          const extra: Record<string, Uniform> = {}
+          for (const [key, binding] of distances) {
+            Object.assign(
+              extra,
+              distanceValues(key, binding, now, (message) => mistake(name, message)),
+            )
+          }
+          return row(at(start, step), extra)
+        }
+        const fixed = following ? undefined : writeRow(Moment.zero, 0)
         return Animation.simulate({
           rate,
           length: length.value,
@@ -411,7 +451,7 @@ export const simulation = <
               return {
                 write: (into: Float32Array) => {
                   if (fixed !== undefined) return into.set(fixed)
-                  into.set(row(at(began, index)))
+                  into.set(writeRow(began, index))
                 },
                 advance: () => {
                   index++
@@ -423,7 +463,31 @@ export const simulation = <
             // Parameters that don't change are one row, which every step reads.
             const table = fixed === undefined ? timing.records : timing.records.slice(0, width)
             const paramsAt = (step: number) => schema.make(at(timing.start, step), { disableChecks: true })
-            return new Recording<Z>({ program, paramsAt, table, count, attributes: held, bounds, data }, timing)
+            // Read the exact pose recorded for the GPU, without calling a motion function again.
+            const fields = Array.from(distances, ([name, { field }]) => {
+              const { cells, low, high, cellSize, margin } = field
+              const bytes = cells[0] * cells[1] * cells[2] * Float32Array.BYTES_PER_ELEMENT
+              const [pose] = distanceParams(name)
+              const before = program.params.slice(
+                0,
+                program.params.findIndex(([key]) => key === pose?.[0]),
+              )
+              const offset = 4 * before.reduce((sum, [, type]) => sum + slotsOfType(type), 0)
+              return { info: { name, cells, low, high, cellSize, margin, bytes }, offset }
+            })
+            const fieldsAt = (step: number) =>
+              fields.length === 0
+                ? {}
+                : {
+                    distanceFields: fields.map(({ info, offset }) => {
+                      const start = (fixed === undefined ? step * width : 0) + offset
+                      return { ...info, pose: Array.from(table.subarray(start, start + 12)) }
+                    }),
+                  }
+            return new Recording<Z>(
+              { program, paramsAt, fieldsAt, table, count, attributes: held, bounds, data },
+              timing,
+            )
           }),
           // A parameter that isn't finite died with what to write before a step could take it.
           Effect.orDie,
@@ -474,7 +538,14 @@ export const sample = <Z extends Sizes>(simulation: Simulation<Z>, now: Video.No
     bounds: made.bounds,
     data: made.data,
     issue: undefined,
-    simulation: { table: made.table, rate: simulation.rate, steps: simulation.steps, step, toward },
+    simulation: {
+      ...made.fieldsAt(step),
+      table: made.table,
+      rate: simulation.rate,
+      steps: simulation.steps,
+      step,
+      toward,
+    },
   }
   const state: Record<string, Computed> = {}
   for (const { name, size } of made.program.simulation?.state ?? []) state[name] = new Computed(run, name, size)

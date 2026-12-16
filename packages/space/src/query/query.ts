@@ -180,14 +180,14 @@ const isHittable = (value: Hittable): value is Held => "tree" in value
  *
  * @category constructors
  */
-export const hittable = (
-  parts: Entry<Use, "node" | "world", unknown, boolean> | ReadonlyArray<Entry<Use, "node" | "world", unknown, boolean>>,
-): Result.Result<Hittable, UnhittablePartError> => {
+export const hittable = (parts: Parts): Result.Result<Hittable, UnhittablePartError> =>
+  Result.map(placedCopies(parts), (copies) => new Held(copies))
+
+type Part = Entry<Use, "node" | "world", unknown, boolean>
+type Parts = Part | ReadonlyArray<Part>
+export const placedCopies = (parts: Parts) => {
   const list = "length" in parts ? parts : [parts]
-  return Result.map(
-    copiesOf(list.map((part) => View.toNode(Predicate.hasProperty(part, content) ? part[content] : part))),
-    (copies) => new Held(copies),
-  )
+  return copiesOf(list.map((part) => View.toNode(Predicate.hasProperty(part, content) ? part[content] : part)))
 }
 
 const add = (a: Vec3, b: Vec3): Vec3 => [a[0] + b[0], a[1] + b[1], a[2] + b[2]]

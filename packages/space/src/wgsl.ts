@@ -205,8 +205,66 @@ export class LayerInput<K extends string> {
   }
 }
 
+/**
+ * A signed distance field read in a simulation update. Call the interpolated
+ * `sample` with a world point. Its `valid` is false outside the field or where
+ * the gradient gives no direction. On a valid sample, `distance` is negative
+ * inside, `normal` points out, and `velocity` is the velocity at the queried
+ * point in world units per second over the last step.
+ * @category models
+ */
+export class DistanceInput<K extends string> {
+  readonly kind = "distance"
+  readonly name: K
+  readonly sample: Declaration<DistanceInput<K>>
+
+  constructor(name: K) {
+    this.name = name
+    const scalar = new Read<DistanceInput<K>>(this, "sample")
+    const hit = declare`struct DistanceSample {
+      valid: bool, distance: f32, normal: vec3f, velocity: vec3f
+    }`
+    const { transform, low, high } = distanceKeys(name)
+    // The renderer's simulation prelude supplies the current step, its parameter
+    // table, and the fixed rate. A matrix column holds one row of the affine pose.
+    this.sample = declare`fn distanceSample(point: vec3f) -> ${hit} {
+      let current = filmParamsAt(filmStepNow);
+      let m = current.${transform};
+      let turn = mat3x3f(m[0].xyz, m[1].xyz, m[2].xyz);
+      let p = turn * (point - vec3f(m[0].w, m[1].w, m[2].w));
+      let lo = current.${low};
+      let hi = current.${high};
+      var result: ${hit};
+      if (any(p < lo.xyz) || any(p > hi)) { return result; }
+      let d = ${scalar}(p);
+      let h = lo.w * 0.5;
+      let dx = vec3f(h, 0.0, 0.0);
+      let dy = vec3f(0.0, h, 0.0);
+      let dz = vec3f(0.0, 0.0, h);
+      let gradient = vec3f(
+        ${scalar}(p + dx) - ${scalar}(p - dx),
+        ${scalar}(p + dy) - ${scalar}(p - dy),
+        ${scalar}(p + dz) - ${scalar}(p - dz));
+      result.distance = d;
+      if (length(gradient) <= h * 0.00001) { return result; }
+      let previous = filmParamsAt(filmStepNow - min(filmStepNow, 1u)).${transform};
+      result.velocity = (vec4f(p, 1.0) * (m - previous)) * filmHeader.rate;
+      result.normal = normalize(gradient) * turn;
+      result.valid = true;
+      return result;
+    }`
+  }
+}
+
+export const distanceKeys = (name: string) => ({
+  transform: `filmDistancePose_${name}`,
+  low: `filmDistanceLow_${name}`,
+  high: `filmDistanceHigh_${name}`,
+})
+
 /** Any input. */
 export type AnyInput =
+  | DistanceInput<string>
   | GridInput<string, 1 | 2 | 3, Size>
   | GridsInput<string, 1 | 2 | 3, Size>
   | ListInput<string, Size>
@@ -263,6 +321,8 @@ function list(name: string, shape?: { readonly size?: Size }) {
  * @category constructors
  */
 export const input = {
+  /** A Space.distanceField and its optional rigid placement at each simulation step. */
+  distance: <const K extends string>(name: K): DistanceInput<K> => new DistanceInput(name),
   grid,
   grids,
   /** Entries of `size` floats, 1 unless given, read by index. */
@@ -472,6 +532,8 @@ const roles: Readonly<Record<Channel, CameraRole>> = {
 /** The shape the renderer reads an input as. */
 const shapeOf = (input: AnyInput): InputShape | undefined => {
   switch (input.kind) {
+    case "distance":
+      return { kind: "grid", dimensions: 3, size: 1, edge: "clamp" }
     case "grid":
       return { kind: "grid", dimensions: input.dimensions, size: input.size, edge: input.edge }
     case "grids":
@@ -488,6 +550,8 @@ const shapeOf = (input: AnyInput): InputShape | undefined => {
 /** How an input reads as a sentence, for an error. */
 const describe = (input: AnyInput) => {
   switch (input.kind) {
+    case "distance":
+      return "a signed distance field"
     case "grid":
       return `a grid of ${input.dimensions} dimensions and ${input.size} floats a cell`
     case "grids":
