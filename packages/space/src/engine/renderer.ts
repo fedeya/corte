@@ -744,14 +744,16 @@ const prepare = (
         `The source holds no buffer of ${points.count} points named "${String(points.data)}": draw clouds with h.points in a Space view`,
       )
     }
-    // The cloud's box, wide enough for its widest point facing any camera.
+    // Bound a surface by its grid and a cloud by its centers plus its widest point.
     const reach = points ? (points.diameter * points.widest) / 2 : 0
-    const cloudCorners =
-      points &&
+    const surface = shape?.kind === "isosurface" ? shape : undefined
+    const box = points ?? surface
+    const boxCorners =
+      box &&
       [0, 1, 2, 3, 4, 5, 6, 7].map((bits): V.Vec => [
-        bits & 1 ? points.high[0] + reach : points.low[0] - reach,
-        bits & 2 ? points.high[1] + reach : points.low[1] - reach,
-        bits & 4 ? points.high[2] + reach : points.low[2] - reach,
+        bits & 1 ? box.high[0] + reach : box.low[0] - reach,
+        bits & 2 ? box.high[1] + reach : box.low[1] - reach,
+        bits & 4 ? box.high[2] + reach : box.low[2] - reach,
       ])
     const rowsPerCopy = points ? Math.ceil(points.count / Clouds.pointsPerRow) : 1
     const facesCamera = !!sprite || !!ribbon || !!points
@@ -889,7 +891,22 @@ const prepare = (
           `${call.name}: a point cloud has no vertices of its own to give vertex attributes to. Give each point its color, size or opacity in h.points.geometry, or use instance attributes`,
         )
       }
-      const corners = ribbon?.corners ?? cloudCorners
+      if (surface && call?.attributes?.some((column) => column.step === "vertex")) {
+        throw invalid(
+          here,
+          "shader",
+          call.name,
+          "Space.isosurface changes its vertices. Use position, normal or instance attributes",
+        )
+      }
+      const meshIndex = surface
+        ? Computes.surfaceMesh(frame, piece.index, surface, {
+            programs: pictures.programs,
+            buffers: frame.buffers,
+            problem: (message) => invalid(here, "mesh", "isosurface", message),
+          })
+        : piece.index
+      const corners = ribbon?.corners ?? boxCorners
       const bounded = expanded(corners ? { ...piece, corners } : piece, call?.maxDisplacement ?? 0)
       // Blended shaders choose alpha per fragment. Keep them out of solid depth
       // and the shadow maps unless the author explicitly enables casting.
@@ -1023,7 +1040,7 @@ const prepare = (
         const casts =
           !facesCamera && (Shadows.casting(thing.shadow) ?? (!blends && transmission === 0 && opacity >= 0.5))
         const row: Instance = {
-          mesh: piece.index,
+          mesh: meshIndex,
           views: 0,
           points: -1,
           copies: -1,
@@ -1195,9 +1212,13 @@ const surfacesOf = (things: Instances["base"], meshes: Meshes, pictures: Picture
     for (const part of parts) {
       if (part.target !== undefined) return false
       if ("mesh" in part) {
+        // Retained rows can only address staged meshes. A template needs this exposure’s geometry.
         if (
           typeof part.mesh !== "string" &&
-          (part.mesh.kind === "sprite" || part.mesh.kind === "ribbon" || part.mesh.kind === "points")
+          (part.mesh.kind === "sprite" ||
+            part.mesh.kind === "ribbon" ||
+            part.mesh.kind === "points" ||
+            part.mesh.kind === "isosurface")
         ) {
           return false
         }
@@ -1676,6 +1697,7 @@ const frameOf = (
     computes: frame.computes,
     simulations: frame.simulations,
     packs: frame.packs,
+    isosurfaces: Array.from(frame.isosurfaces.values(), ({ job }) => job),
     copies: frame.copies,
     antialias: world.antialias ?? true,
     ...mainLens,
@@ -1973,7 +1995,9 @@ export const stage = Effect.fnUntraced(function* (
           )),
       }
     })
-    for (const run of runs.success) {
+    // A dynamic surface owns one material even when the current field crosses nowhere.
+    const surfaces = shape?.kind === "isosurface" ? [{ from: 0, to: 0 }] : runs.success
+    for (const run of surfaces) {
       const part = run.part === undefined ? undefined : mesh.scene?.parts[run.part]
       const geometry = run.part === undefined ? undefined : locals?.[run.part]
       const local = geometry?.mesh

@@ -38,6 +38,7 @@ export interface Work {
   /** The frame's columns, numbered in the order they were first named. */
   readonly attributes: Map<Key, number>
   readonly computes: Array<WorldSettings["computes"][number]>
+  readonly isosurfaces: Map<string, { readonly index: number; readonly job: WorldSettings["isosurfaces"][number] }>
   readonly packs: Array<WorldSettings["packs"][number]>
   /** Copies of things placed on the GPU from columns, after the computes. */
   readonly copies: Array<WorldSettings["copies"][number]>
@@ -50,6 +51,7 @@ export interface Work {
 export const work = (): Work => ({
   attributes: new Map(),
   computes: [],
+  isosurfaces: new Map(),
   packs: [],
   copies: [],
   simulations: [],
@@ -344,6 +346,30 @@ const lanes = [
   ["diameters", 1],
   ["opacities", 1],
 ] as const
+
+/** One extraction per scalar column, grid and cut across all views and placements. */
+export const surfaceMesh = (
+  frame: Work,
+  template: number,
+  shape: Extract<Shape, { kind: "isosurface" }>,
+  sources: Sources,
+) => {
+  const { cells, data, low, high, level, at, inside } = shape
+  const samples = cells[0] * cells[1] * cells[2]
+  if (typeof data !== "string" && (data.run.count !== samples || data.run.outputs[data.output] !== 1)) {
+    throw sources.problem(`Space.isosurface needs one scalar per sample, ${samples} in all. Check ${labelOf(data)}`)
+  }
+  const column =
+    typeof data === "string" ? heldColumn(frame, data, samples, sources) : computedColumn(frame, data, sources)
+  const job = { template, column, cells, low, high, level, centers: at === "centers", above: inside === "above" }
+  const key = JSON.stringify(job)
+  const known = frame.isosurfaces.get(key)
+  if (known) return known.index
+  // Nonnegative indices address the stage. Negative ones address this exposure's meshes.
+  const index = -1 - frame.isosurfaces.size
+  frame.isosurfaces.set(key, { index, job })
+  return index
+}
 
 /** The column a cloud's points are packed into on the GPU, once a frame for the same columns. */
 export const packedColumn = (frame: Work, label: string, count: number, columns: Columns, sources: Sources) => {

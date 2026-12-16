@@ -40,6 +40,17 @@ export interface Count {
   }
 }
 export type ShapeSummary = { readonly wall?: Space.Wall; readonly at: string; readonly copies: number } & (
+  | {
+      readonly kind: "isosurface"
+      readonly cells: Space.Vec3
+      readonly low: Space.Vec3
+      readonly high: Space.Vec3
+      readonly samples: "corners" | "centers"
+      readonly level: number
+      readonly inside: "above" | "below"
+      readonly source: string
+      readonly bytes: number
+    }
   | { readonly kind: "ribbon"; readonly points: number }
   | {
       readonly kind: "points"
@@ -86,7 +97,7 @@ export type ShapeSummary = { readonly wall?: Space.Wall; readonly at: string; re
       /** Its faces in the result: 0 when the operand changed nothing, as a cutter that misses. */
       readonly triangles: number
     }
-  | { readonly kind: Exclude<Space.Shape["kind"], "ribbon" | "sprite" | "text" | "points"> }
+  | { readonly kind: Exclude<Space.Shape["kind"], "ribbon" | "sprite" | "text" | "points" | "isosurface"> }
 )
 
 /**

@@ -239,7 +239,7 @@ impl Maker {
 /// One run of things that share a mesh, a texture, a normal map and a way of being drawn: mirrored
 /// or not, and on both sides or one.
 pub(super) struct Batch {
-    mesh: usize,
+    mesh: i32,
     /// The exposure's column of points its cards are moved to, or -1.
     points: i32,
     shader: usize,
@@ -284,7 +284,7 @@ fn batches(rows: Vec<(&Instance, Option<Copied>)>, ordered: bool) -> (Vec<Batch>
         let shader = row.shader as usize;
         let layer = row.unlit as u32 / 4;
         let views = row.views as u32;
-        let (mesh, points, texture, normal_map) = (row.mesh as usize, row.points as i32, row.texture as i32, row.normal_map as i32);
+        let (mesh, points, texture, normal_map) = (row.mesh as i32, row.points as i32, row.texture as i32, row.normal_map as i32);
         let (mirrored, double_sided) = (row.flags as u32 & MIRRORED != 0, row.flags as u32 & DOUBLE_SIDED != 0);
         data.extend_from_slice(&bytemuck::cast_slice::<Instance, f32>(std::slice::from_ref(*row))[INSTANCE_HEADER..]);
         // Each pane reads the accumulated image behind it. Even copies of one mesh
@@ -298,7 +298,7 @@ fn batches(rows: Vec<(&Instance, Option<Copied>)>, ordered: bool) -> (Vec<Batch>
     for (row, copied) in copied {
         let Some(Copied { copies, first, count, chosen }) = copied else { continue };
         batches.push(Batch {
-            mesh: row.mesh as usize,
+            mesh: row.mesh as i32,
             points: row.points as i32,
             shader: row.shader as usize,
             layer: row.unlit as u32 / 4,
@@ -390,6 +390,7 @@ pub(super) struct Scene<'a> {
     pub(super) world: &'a World,
     pub(super) calls: &'a [Bound],
     meshes: &'a [Mesh],
+    extracted: Vec<Mesh>,
     materials: &'a [Material],
     frame_materials: &'a [Material],
     pub(super) sky: &'a SkyResources,
@@ -486,13 +487,16 @@ impl<'a> Scene<'a> {
             .map(|(index, batch)| {
                 let Some(_) = batch.levels else { return Ok(None) };
                 let indices = super::compute::templates(instances, index)
-                    .map(|row| meshes.get(row.mesh as usize).map(|mesh| mesh.count).ok_or_else(|| failure(format!("no mesh {}", row.mesh))))
+                    // Dynamic meshes receive their index counts in extract, after the sizing pass.
+                    .map(|row| if row.mesh < 0.0 { Ok(0) } else {
+                        meshes.get(row.mesh as usize).map(|mesh| mesh.count).ok_or_else(|| failure(format!("no mesh {}", row.mesh)))
+                    })
                     .collect::<Result<Vec<u32>>>()?;
                 let words: Vec<u32> = (0..batch.views()).flat_map(|_| indices.iter().flat_map(|&count| [count, 0, 0, 0, 0])).collect();
                 Ok(Some(device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
                     label: Some("copies' draws"),
                     contents: bytemuck::cast_slice(&words),
-                    usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::INDIRECT,
+                    usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::INDIRECT | wgpu::BufferUsages::COPY_DST,
                 })))
             })
             .collect::<Result<Vec<_>>>()?;
@@ -501,6 +505,7 @@ impl<'a> Scene<'a> {
             gpu,
             world,
             meshes,
+            extracted: Vec::new(),
             calls,
             materials,
             frame_materials,
@@ -615,6 +620,30 @@ impl<'a> Scene<'a> {
     }
 
     /// Each batch of copies' indirect draws, for those with levels of detail, which their placing fills.
+    fn mesh(&self, index: i32) -> Result<&Mesh> {
+        let mesh = if index < 0 { self.extracted.get(!index as usize) } else { self.meshes.get(index as usize) };
+        mesh.ok_or_else(|| failure(format!("no mesh {index}")))
+    }
+
+    pub(super) fn extract(&mut self, instances: &[Instance], columns: &crate::attributes::Columns, encoder: &mut wgpu::CommandEncoder) -> Result<()> {
+        self.extracted = super::isosurface::extract(self.gpu, &self.world.isosurfaces, columns, self.meshes, encoder)?;
+        // The compute pass has already counted copies at each detail level. Only the
+        // index count changes now that this exposure's meshes have been sized.
+        for (index, draws) in self.copy_draws.iter().enumerate() {
+            let Some(draws) = draws else { continue };
+            let batch = &self.world.copies[index];
+            for (row, instance) in super::compute::templates(instances, index).enumerate() {
+                if instance.mesh >= 0.0 { continue; }
+                let count = self.mesh(instance.mesh as i32)?.count;
+                for view in 0..batch.views() {
+                    let draw = view * batch.rows + row as u32;
+                    self.gpu.queue.write_buffer(draws, u64::from(draw) * 20, &count.to_le_bytes());
+                }
+            }
+        }
+        Ok(())
+    }
+
     pub(super) fn copy_draws(&self) -> &[Option<wgpu::Buffer>] {
         &self.copy_draws
     }
@@ -638,7 +667,7 @@ impl<'a> Scene<'a> {
                 pass.set_vertex_buffer(1, rows);
                 bound = Some(batch.copies);
             }
-            let mesh = self.meshes.get(batch.mesh).ok_or_else(|| failure(format!("no mesh {}", batch.mesh)))?;
+            let mesh = self.mesh(batch.mesh)?;
             let call = batch.shader.checked_sub(1).map(|i| self.calls.get(i).ok_or_else(|| failure("missing shader call"))).transpose()?;
             let surface = match call.map(|c| &c.program.pipeline) {
                 Some(super::program::Pipeline::Surface(surface)) => Some(surface.as_ref()),

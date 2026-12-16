@@ -22,6 +22,7 @@ export {
   surfacePoint,
   type PlacementOptions,
 } from "./projection.ts"
+export { isosurface, type Isosurface } from "./isosurface.ts"
 export { distanceField, DistanceFieldError, type DistanceField } from "./query/distance.ts"
 export { hit, Hit, hits, hittable, type Hittable, nearest, ray, Ray, UnhittablePartError } from "./query/query.ts"
 export { onCurve, type OnCurve } from "./curve.ts"

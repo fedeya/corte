@@ -338,7 +338,7 @@ export const source = <
   }: {
     readonly fields?: ReadonlyArray<Registered>
     readonly meshes: Readonly<Record<Names, Mesh | ModelFile>>
-    readonly build?: (shape: Exclude<Shape, { readonly kind: "text" | "points" }>) => Mesh
+    readonly build?: (shape: Exclude<Shape, { readonly kind: "text" | "points" | "isosurface" }>) => Mesh
     /** Names of drawings supplied on every call. Omit for worlds whose inputs vary from frame to frame. */
     readonly inputs?: A
     readonly roles?: Readonly<Record<string, "texture" | "normalMap">>
@@ -518,6 +518,10 @@ export const source = <
         receive.accept = (resource) => lock.withPermits(1)(accept(resource))
       }
       const construct = Effect.fnUntraced(function* (shape: Shape) {
+        // Only the material binding is staged. Each exposure supplies its own geometry.
+        if (shape.kind === "isosurface") {
+          return { positions: new Float32Array(3), normals: new Float32Array(3), triangles: new Uint32Array() }
+        }
         if (shape.kind === "points") return Points.template()
         if (shape.kind === "text") {
           const face = faces.find((face) => face.name === shape.font)

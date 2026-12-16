@@ -273,7 +273,13 @@ const gather = Effect.fnUntraced(function* (
       const decoded = decodeShape(source)
       if (Result.isFailure(decoded)) return yield* operandError(node, here, `${name}: ${decoded.failure.message}`)
       const shape = decoded.success
-      if (shape.kind === "text" || shape.kind === "points" || shape.kind === "sprite" || shape.kind === "ribbon") {
+      if (
+        shape.kind === "isosurface" ||
+        shape.kind === "text" ||
+        shape.kind === "points" ||
+        shape.kind === "sprite" ||
+        shape.kind === "ribbon"
+      ) {
         return yield* operandError(
           node,
           here,

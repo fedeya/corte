@@ -429,6 +429,17 @@ const PointColumns = Schema.Struct({
   diameters: Schema.optionalKey(PointColumn),
   opacities: Schema.optionalKey(PointColumn),
 })
+const SampleCount = Schema.Int.check(Schema.isGreaterThanOrEqualTo(2))
+const IsosurfaceShape = Schema.Struct({
+  kind: Schema.Literal("isosurface"),
+  data: PointColumn,
+  cells: Schema.Tuple([SampleCount, SampleCount, SampleCount]),
+  low: Vector,
+  high: Vector,
+  at: Schema.Literals(["corners", "centers"]),
+  level: Schema.Finite,
+  inside: Schema.Literals(["below", "above"]),
+})
 const PointsShape = Schema.Struct({
   kind: Schema.Literal("points"),
   data: Schema.Union([Schema.NonEmptyString, PointColumns]),
@@ -461,7 +472,7 @@ export type Wall = typeof Wall.Type
  *
  * @category worlds
  */
-export const Shape = Schema.Union([PlaneShape, SolidShape, SpriteShape, RibbonShape, PointsShape])
+export const Shape = Schema.Union([PlaneShape, SolidShape, SpriteShape, RibbonShape, PointsShape, IsosurfaceShape])
 export type Shape = typeof Shape.Type
 export { Camera }
 export { Pose } from "./space/pose.ts"

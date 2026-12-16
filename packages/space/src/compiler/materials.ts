@@ -2,6 +2,7 @@ import * as Effect from "effect/Effect"
 import * as Schema from "effect/Schema"
 import * as Predicate from "effect/Predicate"
 import * as Record from "effect/Record"
+import { isLevelSet } from "../isosurface.ts"
 import { gridSamples } from "../query/distance.ts"
 import * as Pass from "../pass.ts"
 import { lens } from "../vocabulary.ts"
@@ -237,6 +238,21 @@ export const captureCopies = Effect.fnUntraced(function* (refs: WorldResources, 
 const isPointCloud = Schema.is(Schema.instanceOf(PointCloud))
 const isPackedCloud = Schema.is(Schema.instanceOf(PackedCloud))
 const captureGeometry = (refs: WorldResources, geometry: unknown, here: string) => {
+  if (isLevelSet(geometry)) {
+    return Effect.gen(function* () {
+      const { field, level, inside } = geometry
+      const { cells, at, low, high } = field
+      const fail = (issue: string) => treeError("Space.isosurface: " + issue, here)
+      if (field.issue !== undefined) return yield* fail(field.issue)
+      if (field.dimensions !== 3 || field.size !== 1 || cells.some((n) => n < 2)) {
+        return yield* fail("Give a scalar 3D grid with at least two samples on each axis")
+      }
+      if (!Number.isFinite(Math.fround(level))) return yield* fail("Give a finite level representable as f32")
+      const values = gridSamples(field)
+      const data = isComputed(values) ? yield* captureComputed(refs, values, here) : refs.column(values)
+      return { kind: "isosurface", data, cells, at, low, high, level, inside }
+    })
+  }
   if (
     Predicate.hasProperty(geometry, "kind") &&
     geometry.kind === "points" &&

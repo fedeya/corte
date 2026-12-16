@@ -41,6 +41,9 @@ pub(crate) struct World {
     /// Clouds whose points are packed on the GPU from columns, after the computes.
     #[serde(default)]
     pub(crate) packs: Vec<PointPack>,
+    /// Indexed meshes extracted once per exposure, shared by every view and pass.
+    #[serde(default)]
+    pub(crate) isosurfaces: Vec<Isosurface>,
     /// Copies of things placed on the GPU from columns, after the computes: each instance row
     /// that names one is drawn once a copy, from the rows the pack writes.
     #[serde(default)]
@@ -69,6 +72,20 @@ pub(crate) struct World {
     pub(crate) tone: f32,
     /// Stops the light is brightened by before the curve: 1 doubles it.
     pub(crate) exposure: f32,
+}
+
+#[derive(Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[serde(deny_unknown_fields)]
+pub(crate) struct Isosurface {
+    pub(crate) template: u32,
+    pub(crate) column: u32,
+    pub(crate) cells: [u32; 3],
+    pub(crate) low: Vec3,
+    pub(crate) high: Vec3,
+    pub(crate) centers: bool,
+    pub(crate) level: f32,
+    pub(crate) above: bool,
 }
 
 impl World {

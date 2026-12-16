@@ -498,6 +498,7 @@ mod tests {
     #[test]
     fn the_packs_are_valid_wgsl() {
         validate(include_str!("pack.wgsl"));
+        validate(include_str!("../isosurface/extract.wgsl"));
         validate(include_str!("copies.wgsl"));
     }
 

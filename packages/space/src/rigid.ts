@@ -10,6 +10,7 @@ import * as View from "effect/ui/View"
 import { Entry, isLightTag } from "./vocabulary.ts"
 import * as M from "./engine/math.ts"
 import { Resource } from "./engine/resources.ts"
+import { isLevelSet } from "./isosurface.ts"
 import * as Rigid from "./rigid-model.ts"
 import type { Content } from "./space.ts"
 
@@ -135,6 +136,7 @@ const infer = (name: string, node: Node, parent: M.Affine, moving: boolean, part
     fail(name, "Give h.rigidBody a .collider(...) for this part, or use a solid mesh with fixed geometry")
   if (
     node.tag !== "space-mesh" ||
+    isLevelSet(source) ||
     node.props["deformation"] !== undefined ||
     node.props["field"] !== undefined ||
     node.props["animation"] !== undefined ||
@@ -150,6 +152,7 @@ const infer = (name: string, node: Node, parent: M.Affine, moving: boolean, part
   const shape = geometry(source)
   switch (shape.kind) {
     case "text":
+    case "isosurface":
     case "points":
     case "ribbon":
     case "sprite":
