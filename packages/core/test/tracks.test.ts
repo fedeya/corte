@@ -244,6 +244,25 @@ describe("an overlay at its edges", () => {
     ).toEqual([0])
   })
 
+  it("mixes whether an optional field is there as it mixes a choice", () => {
+    const Pose = Schema.Struct({ jaw: Schema.optionalKey(Schema.Finite) })
+    const mix = Animation.toInterpolator(Pose)
+    expect(mix({}, { jaw: 1 }, 0.4)).toEqual({})
+    expect(mix({}, { jaw: 1 }, 0.75)).toEqual({ jaw: 1 })
+    expect(mix({ jaw: 1 }, {}, 0.75)).toEqual({})
+    // Along a track it's the key's until the next.
+    expect(
+      Animation.interpolate(
+        0.75,
+        [
+          [0, {}],
+          [1, { jaw: 1 }],
+        ],
+        { as: Pose },
+      ),
+    ).toEqual({})
+  })
+
   it("lays fields keyed by symbols too", () => {
     const lid = Symbol("lid")
     const Lid = Schema.Struct({ [lid]: Schema.Finite })

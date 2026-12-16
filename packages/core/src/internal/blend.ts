@@ -70,6 +70,9 @@ const givenTo = (ast: SchemaAST.AST): Blend<unknown> | undefined => {
 
 const isList = (u: unknown): u is ReadonlyArray<unknown> => globalThis.Array.isArray(u)
 
+// A mark for a field or a name one side leaves out.
+const absent = Symbol("absent")
+
 // A choice mixed by a weight, as a fade or a crossfade mixes it: the second's from halfway.
 const half: Blend<unknown> = (from, to, share) => (share >= 0.5 ? to : from)
 
@@ -89,21 +92,25 @@ const derive = (choice: Blend<unknown>) => {
         const [record] = type.indexSignatures
         const named = record === undefined ? choice : self(record.type)
         if (fields.every(([, blend]) => blend === choice) && named === choice) return choice
-        const declared = new Set(fields.map(([name]) => name))
+        const blends = new Map<PropertyKey, Blend<unknown>>(fields)
         return (from, to, share) => {
           if (!Predicate.isObject(from) || !Predicate.isObject(to)) return choice(from, to, share)
-          // A field or a name one side leaves out has nothing to go between: it keeps the first's.
-          const moved = [
-            ...fields.map(([name, blend]) => [name, blend] as const),
-            ...[...Object.keys(from), ...Object.getOwnPropertySymbols(from)].flatMap((name) =>
-              declared.has(name) ? [] : [[name, named] as const],
-            ),
-          ].flatMap(([name, blend]) =>
-            Predicate.hasProperty(from, name) && Predicate.hasProperty(to, name)
-              ? [[name, blend(from[name], to[name], share)] as const]
-              : [],
-          )
-          return { ...from, ...Object.fromEntries(moved) }
+          const names = new Set<PropertyKey>([
+            ...Object.keys(from),
+            ...Object.getOwnPropertySymbols(from),
+            ...Object.keys(to),
+            ...Object.getOwnPropertySymbols(to),
+          ])
+          const entries = [...names].flatMap((name) => {
+            const a = Object.hasOwn(from, name) && Predicate.hasProperty(from, name) ? from[name] : absent
+            const b = Object.hasOwn(to, name) && Predicate.hasProperty(to, name) ? to[name] : absent
+            if (a !== absent && b !== absent) return [[name, (blends.get(name) ?? named)(a, b, share)] as const]
+            // A field or a name one side leaves out is there or not as a choice is: the first's along
+            // a track, the second's from halfway in a mix.
+            const kept = choice(a, b, share)
+            return kept === absent ? [] : [[name, kept] as const]
+          })
+          return Object.fromEntries(entries)
         }
       }
       case "Arrays": {
