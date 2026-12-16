@@ -89,6 +89,14 @@ export const floats = (bytes: Uint8Array) => {
   return Float32Array.from({ length: Math.floor(bytes.length / 4) }, (_, index) => view.getFloat32(index * 4, true))
 }
 
+/**
+ * The longest a model may take to say `text` before it's taken to have run away, in seconds: a
+ * second for every four characters and four more, twice a slow reader's pace, at most `cap`. A
+ * model that loops on a part said in a few seconds stops there, instead of at its own limit, minutes
+ * of work later.
+ */
+export const longestFor = (text: string, cap: number) => Math.min(cap, 4 + Array.from(text).length / 4)
+
 /** Long text is said a few sentences at a time: parts of at most `limit` characters where sentences allow. */
 export const chunks = (text: string, limit: number): ReadonlyArray<string> => {
   const result: Array<string> = []

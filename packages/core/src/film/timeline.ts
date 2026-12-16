@@ -141,8 +141,11 @@ export interface FilmRecords {
   readonly voices: Map<string, unknown>
   /** Who plays each voice, by its key: one for each, all film long. */
   readonly casts: Map<string, Speech.Voice.Implementation<Speech.Voice.Acting, unknown>>
-  /** The takes said before this run, by key. */
-  readonly takes: ReadonlyMap<string, Take>
+  /**
+   * The takes said before this run, by key, and those fitted from them to a line's mark, which a
+   * run adds as it meets them.
+   */
+  readonly takes: Map<string, Take>
   /** The lines this run met without a take, by the key their take will have. */
   readonly requests: Map<string, Request>
   /** The nests laid out so far, by name, in any cut: one name is one nest, as one is one video. */
@@ -278,7 +281,7 @@ export const frameLength = Effect.fnUntraced(function* (
 /** The recording of a film's own cut, with the takes said before this run. */
 export const makeRecorder = (
   scope: Scope.Closeable,
-  takes: ReadonlyMap<string, Take> = new Map(),
+  takes: Map<string, Take> = new Map(),
   fps?: Moment.FrameRate,
 ): Recorder =>
   makeCut(

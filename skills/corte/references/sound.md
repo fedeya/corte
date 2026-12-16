@@ -57,7 +57,10 @@ difficult name and a pause before committing to a full take. See `references/too
   voice (it acts only `intensity`). Listen to every designed voice with `corte listen` before
   committing to it.
 
-- Keep `speed` in ~0.9–1.1 (local TTS degrades outside that range — cut words instead). Shape
+- Keep `speed` in ~0.9–1.1 (local TTS degrades outside that range — cut words instead). A line
+  that has to end on a beat or before a cut takes `end: mark` (fitted 0.8–1.25×, pitch kept) or
+  `end: { by: mark }` (only faster), with `(yield* Tempo.nextLine("bar")).at` for the next
+  downbeat; never shave a take by hand. Shape
   delivery with punctuation and `Effect.sleep` pauses. A word a voice says wrong (a brand, an
   acronym, an English word in a Spanish line) goes in the film's `Speech.lexicon({ es: { shadow:
   { alias: "chádou" } } })` once, never respelled line by line: captions keep the written word,

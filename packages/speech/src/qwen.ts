@@ -126,9 +126,15 @@ const penalty = 1.05
 // The language model's cache: 8 heads of 128, a key and a value for each of its 28 layers.
 const heads = 8
 const headSize = 128
-// 12.5 frames a second: 80 seconds, several times what a part of a line runs. A part that reaches it
-// without stopping was not said whole, and is refused rather than cut.
-const longest = 1000
+// 12.5 frames a second, for a part at most 80 seconds, several times what one runs, and less for a
+// shorter one (`Model.longestFor`). A part that reaches it without stopping was not said whole: it's
+// drawn again from the next seed, twice, and refused rather than cut.
+const framesPerSecond = 12.5
+const longestSeconds = 80
+const attempts = 3
+
+// A part that ran on: drawn again from another seed.
+class RanOn extends Schema.TaggedError<RanOn>("corte/Qwen/RanOn")("RanOn", { seconds: Schema.Finite }) {}
 
 // What corte reads of @huggingface/tokenizers, as Chatterbox reads it.
 const TokenizerJson = Schema.fromJsonString(Schema.Record(Schema.String, Schema.Unknown))
@@ -299,12 +305,9 @@ const speak = Effect.fnUntraced(function* (directory: string, takes: ReadonlyArr
     let total = length
     const frames: Array<ReadonlyArray<number>> = []
     const said = new Set<number>()
+    const longest = Math.ceil(Model.longestFor(part, longestSeconds) * framesPerSecond)
     for (;;) {
-      if (frames.length === longest) {
-        return yield* failed(
-          `Qwen3-TTS didn't finish saying "${part}" in ${longest / 12.5} seconds, and a take cut short isn't kept: say it in shorter sentences`,
-        )
-      }
+      if (frames.length === longest) return yield* new RanOn({ seconds: longest / framesPerSecond })
       // Its first code of a frame: a code of speech, or the end; the codes above them are for its prompt.
       const first = Float64Array.from(scores)
       for (let code = vocabulary - 1024; code < vocabulary; code++) if (code !== codecEos) first[code] = -Infinity
@@ -343,17 +346,29 @@ const speak = Effect.fnUntraced(function* (directory: string, takes: ReadonlyArr
     breath: 0.25,
     parts: (take) => Model.chunks(take.text, 400),
     // Each part draws from its own seed: the part, its language, what it was told, and the audition.
-    say: (part, take) =>
-      say(part, take).pipe(
-        Random.withSeed(
-          JSON.stringify([
-            part,
-            take.language,
-            instruction(take.description ?? description, take.direction),
-            take.audition ?? 1,
-          ]),
-        ),
-      ),
+    say: (part, take) => {
+      const seed = [
+        part,
+        take.language,
+        instruction(take.description ?? description, take.direction),
+        take.audition ?? 1,
+      ]
+      // The first draw from the part's own seed; another from the next, only when one runs on.
+      const drawn = (attempt: number): Effect.Effect<Float32Array, SpeechError> =>
+        say(part, take).pipe(
+          Random.withSeed(JSON.stringify(attempt === 0 ? seed : [...seed, attempt])),
+          Effect.catchTag("RanOn", ({ seconds }) =>
+            attempt + 1 < attempts
+              ? drawn(attempt + 1)
+              : Effect.fail(
+                  failed(
+                    `Qwen3-TTS ran on past ${seconds.toFixed(1)} seconds saying "${part}", ${attempts} times, and a take cut short isn't kept: say it in shorter sentences, or direct it more plainly`,
+                  ),
+                ),
+          ),
+        )
+      return drawn(0)
+    },
   })
 })
 

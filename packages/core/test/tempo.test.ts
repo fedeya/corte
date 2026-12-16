@@ -201,3 +201,30 @@ describe("Tempo.set", () => {
     }),
   )
 })
+
+describe("Tempo.nextLine", () => {
+  it.effect("reads the next line without waiting: the one after now, or the one it's on with orNow", () =>
+    Effect.gen(function* () {
+      const read: Array<readonly [number, number, number, number]> = []
+      const keep = (line: Tempo.Line) => read.push([seconds(line.at), line.index, line.bar, line.beat])
+      yield* layout(
+        Effect.gen(function* () {
+          keep(yield* Tempo.nextLine("bar"))
+          keep(yield* Tempo.nextLine("bar", { orNow: true }))
+          yield* Effect.sleep("2.75 seconds")
+          keep(yield* Tempo.nextLine("beat"))
+          keep(yield* Tempo.nextLine("bar"))
+          // It took no time.
+          read.push([seconds(yield* Film.now), 0, 0, 0])
+        }),
+      )
+      expect(read).toEqual([
+        [2, 4, 1, 0],
+        [0, 0, 0, 0],
+        [3, 6, 1, 2],
+        [4, 8, 2, 0],
+        [2.75, 0, 0, 0],
+      ])
+    }),
+  )
+})

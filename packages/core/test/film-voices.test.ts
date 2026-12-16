@@ -555,6 +555,49 @@ describe("A word said as a film says it", () => {
   )
 })
 
+describe("A line that ends on a mark", () => {
+  const lengthOf = (layout: { readonly timing: Film.Timing }) =>
+    layout.timing.lines.map(({ start, end }) => Number((Moment.toSeconds(end) - Moment.toSeconds(start)).toFixed(3)))
+  const at = (seconds: number) => Moment.makeUnsafe(Duration.seconds(seconds))
+  // "Twenty letters here." is a take of 2 s: takeOf says ten characters a second.
+  const said = (end: Speech.Voice.SayOptions["end"]) =>
+    Film.layout(Film.shot(Black, Effect.asVoid(Narrator.say("Twenty letters here.", { end })))).pipe(
+      Effect.provide(Narrator.toLayer(fake([]))),
+    )
+
+  it.effect("fits its take to end on the mark, faster or slower, or only faster by a mark", () =>
+    Effect.gen(function* () {
+      const natural = yield* said(undefined)
+      expect(lengthOf(natural)).toEqual([2])
+      const faster = yield* said(at(1.8))
+      expect(lengthOf(faster)).toEqual([1.8])
+      expect(faster.timing.lines[0]?.fitted).toBe(0.9)
+      expect(lengthOf(yield* said(at(2.2)))).toEqual([2.2])
+      // By a mark it already ends before, a line plays as said; by one it would pass, faster.
+      const early = yield* said({ by: at(3) })
+      expect(lengthOf(early)).toEqual([2])
+      expect(early.timing.lines[0]?.fitted).toBeUndefined()
+      expect(lengthOf(yield* said({ by: at(1.9) }))).toEqual([1.9])
+      // The fitted take is the one the layout plays, and it has its own.
+      const fitted = faster.timing.lines[0]?.take ?? ""
+      expect(fitted).not.toBe(natural.timing.lines[0]?.take)
+      expect(faster.takes.has(fitted)).toBe(true)
+    }),
+  )
+
+  it.effect("refuses a mark the take can't be fitted to, and one at or before the line starts", () =>
+    Effect.gen(function* () {
+      const refusal = (end: Moment.Moment) => Effect.map(Effect.flip(said(end)), ({ message }) => message)
+      expect(yield* refusal(at(1))).toBe(
+        '"film/Narrator" says "Twenty letters here." in 2 s, and its mark leaves 1 s: 2.00 times faster than its voice, past the 0.8 to 1.25 times its take a line is fitted to; cut words, or move the mark (in the shot "Black", at 0 s)',
+      )
+      expect(yield* refusal(Moment.zero)).toBe(
+        '"film/Narrator" says "Twenty letters here." to end at 0 s, which isn\'t after it starts, at 0 s: a line ends after it starts (in the shot "Black", at 0 s)',
+      )
+    }),
+  )
+})
+
 // A line is a string, or its parts, among them a word said as it says.
 export const parted = Narrador.say(["Welcome to ", Speech.word("Portcullis", { ipa: "pɔːtˈkʌlɪs" }), "."])
 // @ts-expect-error a pronunciation is an alias or an IPA, not a bare string

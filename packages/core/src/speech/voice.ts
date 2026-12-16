@@ -14,11 +14,13 @@ import {
   stripTarget,
   type VoiceStrip,
 } from "../audio/routing.ts"
-import { now, type OpenLine, registerCast, refuse, Timeline } from "../film/timeline.ts"
+import { now, type OpenLine, registerCast, refuse, type Take, Timeline } from "../film/timeline.ts"
 import type { InvalidValueError } from "../film/timing.ts"
 import { placeable } from "../audio/level.ts"
 import { levelsOf } from "../audio/mix-filter.ts"
 import * as Moment from "../moment.ts"
+import * as Wav from "@corte/runtime/Wav"
+import { stretch } from "@corte/audio/Pitch"
 import {
   checkWords,
   isWord,
@@ -210,6 +212,15 @@ export declare namespace Voice {
     readonly speed?: number | undefined
     /** What captions show while it's said, such as a translation: its text unless set, none with `false`. */
     readonly caption?: string | false | undefined
+    /**
+     * Where the line ends, a mark in film time: said faster or slower to end on it, or, as
+     * `{ by: mark }`, faster only if it would end after it. Its take is fitted without changing its
+     * pitch, to between 0.8 and 1.25 times the length its voice said it in; a take that would need
+     * more fails the line with `Film.InvalidValueError`, giving both lengths: cut words, or move the
+     * mark. With it, `speed` still asks the voice for a pace, and the mark decides the length.
+     * `corte timeline` shows how much each line was fitted.
+     */
+    readonly end?: Moment.Moment | { readonly by: Moment.Moment } | undefined
   }
 
   /**
@@ -460,9 +471,48 @@ export const Voice =
               },
             ]),
       ])
-      const known = recorder.film.takes.get(take)
-      // A line this run has no take for yet lasts a guess; the layout asks for its take, and runs again.
-      const length = known?.length ?? guess(text, speed)
+      const start = yield* now
+      // A line that ends on a mark is its take fitted there: kept by the take and the room the mark
+      // leaves, so a prepared film plays the same fitted take without the one it was fitted from.
+      const mark = line.end === undefined ? undefined : "by" in line.end ? line.end.by : line.end
+      const exact = line.end !== undefined && !("by" in line.end)
+      if (mark !== undefined && !Moment.isGreaterThan(mark, start)) {
+        return yield* refuse(
+          "line",
+          `"${key}" says "${text}" to end at ${Moment.toSeconds(mark)} s, which isn't after it starts, at ${Moment.toSeconds(start)} s: a line ends after it starts`,
+        )
+      }
+      const room = mark === undefined ? undefined : Moment.distance(start, mark)
+      const fittedKey =
+        room === undefined ? undefined : JSON.stringify([take, { [exact ? "end" : "by"]: Duration.toMillis(room) }])
+      const natural = recorder.film.takes.get(take)
+      const fitted = fittedKey === undefined ? undefined : recorder.film.takes.get(fittedKey)
+      let known = fitted ?? natural
+      let played = fitted === undefined ? take : (fittedKey ?? take)
+      let ratio: number | undefined
+      if (fitted === undefined && natural !== undefined && room !== undefined && fittedKey !== undefined) {
+        const scale = Duration.toMillis(room) / Duration.toMillis(natural.length)
+        if (exact || scale < 1) {
+          if (scale < 0.8 || scale > 1.25) {
+            return yield* refuse(
+              "line",
+              `"${key}" says "${text}" in ${seconds(natural.length)} s, and its mark leaves ${seconds(room)} s: ${scale < 0.8 ? `${(1 / scale).toFixed(2)} times faster` : `${scale.toFixed(2)} times slower`} than its voice, past the 0.8 to 1.25 times its take a line is fitted to; cut words, or move the mark`,
+            )
+          }
+          const made = fit(natural.wav, room)
+          if (made === undefined) return yield* refuse("line", `"${key}" says "${text}" in a take corte can't fit`)
+          recorder.film.takes.set(fittedKey, made)
+          known = made
+          played = fittedKey
+          ratio = scale
+        }
+      } else if (fitted !== undefined && natural !== undefined) {
+        ratio = Duration.toMillis(fitted.length) / Duration.toMillis(natural.length)
+      }
+      // A line this run has no take for yet lasts a guess, or the room to its mark; the layout asks
+      // for its take, and runs again.
+      const guessed = guess(text, speed)
+      const length = known?.length ?? (room === undefined ? guessed : exact ? room : Duration.min(guessed, room))
       // Its envelopes may name its start and its end, which follows its take: without one yet, its
       // end is where its points let it be nearest the guess, and they're checked again with the take.
       const opens = new Map([["start", Duration.zero]])
@@ -487,7 +537,6 @@ export const Voice =
           },
         })
       }
-      const start = yield* now
       const end = Moment.add(start, length)
       const caption = line.caption === false ? undefined : (line.caption ?? text)
       const record: OpenLine = {
@@ -508,7 +557,8 @@ export const Voice =
         ...(implementation.language === undefined ? {} : { language: implementation.language }),
         start,
         end,
-        take,
+        take: played,
+        ...(ratio === undefined ? {} : { fitted: Number(ratio.toFixed(4)) }),
         ...placement,
         ...(through === undefined ? {} : { group: through.name }),
       }
@@ -540,6 +590,17 @@ export const Voice =
     })
     return voice
   }
+
+const seconds = (duration: Duration.Duration) => Number((Duration.toMillis(duration) / 1000).toFixed(3))
+
+/** A take fitted to `room` without changing its pitch, as WSOLA stretches one: its wav and its length. */
+const fit = (wav: Uint8Array, room: Duration.Duration): Take | undefined => {
+  const read = Wav.read(wav)
+  if (read === undefined) return undefined
+  const samples = Math.max(1, Math.round((Duration.toMillis(room) / 1000) * read.sampleRate))
+  const channels = stretch(read.channels, samples, read.sampleRate)
+  return { wav: Wav.pcm16(channels, read.sampleRate), length: Duration.seconds(samples / read.sampleRate) }
+}
 
 /** How long a line lasts before its take is said: about two and a half words a second. */
 const guess = (text: string, speed: number | undefined) => {

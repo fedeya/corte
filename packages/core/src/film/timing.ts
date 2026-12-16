@@ -314,6 +314,11 @@ export const Spoken = Schema.Struct({
   ...Span,
   /** The take it plays, by its key in `Film.Layout`'s `takes`. */
   take: Schema.String,
+  /**
+   * How long its take plays against how long its voice said it, when it was fitted to end on a
+   * mark: 0.9 is a tenth faster.
+   */
+  fitted: Schema.optionalKey(Schema.Finite),
   ...Mixed,
   /** Where the group cuts this placement and its effects, even if only a tail remains. */
   groupStop: Schema.optionalKey(GroupStop),

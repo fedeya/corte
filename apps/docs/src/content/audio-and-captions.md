@@ -547,6 +547,36 @@ export const cast = Villain.toLayer(
 
 Copy only a voice you have the right to use. A voice that asks for nothing, as every voice above, takes any cast. Each take is cached by its intensity too, and by the recording's bytes: record it again and its lines are said again.
 
+### A line that ends on a mark
+
+A line lasts as long as its take, and what follows it waits. When the line has to end somewhere the film already chose, on a downbeat, before the next speaker, at a hit, give `say` that mark as its `end`: the take is said faster or slower to end on it, its pitch kept. With `{ by: mark }` it's only said faster, when it would end after the mark; a line that ends before plays as it was said.
+
+```ts
+import { Effect } from "effect"
+import { Film, Speech, Tempo, Video } from "corte-video"
+
+class Narrator extends Speech.Voice<Narrator>()("film/Narrator") {}
+
+const Card = Video.view({ name: "Card", view: (h) => h.group() })
+
+export const card = Film.shot(
+  Card,
+  Effect.gen(function* () {
+    // Done by the next downbeat, faster if it has to be.
+    const downbeat = yield* Tempo.nextLine("bar")
+    yield* Narrator.say("And then everything changed.", { end: { by: downbeat.at } })
+    // Lands exactly where the next one starts.
+    const next = yield* Tempo.nextLine("bar")
+    yield* Narrator.say("Nothing was the same.", { end: next.at })
+  }),
+)
+```
+
+- The take is fitted to between 0.8 and 1.25 times the length its voice said it in. A mark that would need more fails the line, saying how long the take is and how long the mark leaves: cut words, or move the mark.
+- It works with every engine, Chatterbox and Qwen3-TTS included, which take no `speed`. With `end`, `speed` still asks the voice for a pace, and the mark decides how long the line lasts.
+- `Said.end` is the mark, or where the take ends before it with `by`. `corte timeline` shows how much each line was fitted.
+- `Tempo.nextLine("beat" | "bar")` reads the next line of the grid as it stands, without waiting, as `Tempo.next` would wait for it.
+
 ### Saying a word right
 
 A voice says some words wrong: a brand it has never seen, an acronym, an English word in a Spanish line. Write how each is said once, in the film's lexicon, by language, and every voice of that language says it so, whatever engine casts it. A word is said by an `alias`, other letters the voice reads instead, or by its `ipa`, its phonemes in the International Phonetic Alphabet, for the engines that read phonemes: Kokoro and Kitten.

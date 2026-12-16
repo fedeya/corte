@@ -278,6 +278,55 @@ const lineAt = Effect.fnUntraced(function* (of: "beat" | "bar", orNow: boolean) 
 })
 
 /**
+ * The next beat or bar line, as `Tempo.next` would wait for it, without waiting: where it is on the
+ * grid as it stands now, its beat and bar, for a line to end on, `Narrator.say(text, { end: (yield*
+ * Tempo.nextLine("bar")).at })`. With `orNow`, a line it's on is the one. A `Tempo.set` made later,
+ * from another part of the timeline, moves the lines after it, this one included: what it returned
+ * stays where it was.
+ *
+ * ```ts
+ * import { Effect } from "effect"
+ * import { Film, Speech, Tempo, Video } from "corte-video"
+ *
+ * class Narrator extends Speech.Voice<Narrator>()("film/Narrator") {}
+ * const Card = Video.view({ name: "Card", view: (h) => h.group() })
+ *
+ * // The line is done by the next downbeat, said faster if it has to be.
+ * export const card = Film.shot(
+ *   Card,
+ *   Effect.gen(function* () {
+ *     const downbeat = yield* Tempo.nextLine("bar")
+ *     yield* Narrator.say("And then everything changed.", { end: { by: downbeat.at } })
+ *   }),
+ * )
+ * ```
+ *
+ * @category reading
+ */
+export const nextLine = (
+  of: "beat" | "bar",
+  options?: {
+    /** On a line already, return it instead of the one after it. */
+    readonly orNow?: boolean | undefined
+  },
+): Effect.Effect<Line, never, Tempo | Timeline> =>
+  Effect.gen(function* () {
+    const since = yield* now
+    const at = yield* lineAfter(of, since, options?.orNow ?? false)
+    const recorder = yield* Timeline
+    const place = placeOf(recorder.tempo, at.flicks + onLine)
+    if (place === undefined) return yield* Effect.die(new Error("A line was read before the film's tempo"))
+    return Line.make({
+      at,
+      index: place.index,
+      bar: place.bar,
+      beat: place.beat,
+      bpm: place.change.bpm,
+      beatsPerBar: place.change.beatsPerBar,
+    })
+  })
+
+/**
  * Every beat or bar line from now on, each when the timeline reaches it, on the grid as it stands
  * then: a `Tempo.set` from any part of the timeline moves the lines after it, the one a consumer
  * waits for included. As `Tempo.next`, the first is the line after now, or the one it's on with

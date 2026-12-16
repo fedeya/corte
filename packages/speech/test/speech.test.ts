@@ -710,3 +710,8 @@ it.effect.skipIf(!present("kokoro"))(
     }).pipe(Effect.provide(services)),
   120_000,
 )
+
+it("gives up on a part that runs on after a time in proportion to it, within the model's own limit", () => {
+  expect(Models.longestFor("But wait! There's more!", 40)).toBe(9.75)
+  expect(Models.longestFor("x".repeat(400), 40)).toBe(40)
+})
