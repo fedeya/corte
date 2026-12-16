@@ -1,5 +1,43 @@
 # corte
 
+## 0.2.1
+
+### Patch Changes
+
+- bfa091c: Animate numbers, colors and choices and the structs of them, and act a character in overlays. `Animation.interpolate(t, keys, { as: schema })` eases numbers, whole numbers (rounded), and the structs, tuples and records by name of what animates, takes `Scene.Color` through OKLab, and holds literals, booleans and strings from their key; any other schema fails saying where, unless `Animation.overrideToInterpolator` gives it its own way. `Animation.overlay(t, keys, { as: Struct, fadeIn, fadeOut, end, weight })` lays keys of some of a struct's fields over the pose under it, as gestures stacked with `pipe` over a rest pose. `Animation.toInterpolator` mixes two values by a weight, and `Animation.overrideToInterpolator` gives a schema its own way between keys.
+
+  BREAKING CHANGE: `Animation.Track` is now a function of the values' schema, as `Schema.Array(item)` is: decode a track of numbers with `Animation.Track(Schema.Finite)` where you decoded with `Animation.Track`.
+
+- 84591c5: Compose `Space.compute` calls in a `Space.simulation` update. Each calculation reads the complete results it depends on while the simulation advances a single step. Return columns alongside `Space.wgsl` expressions to calculate values such as velocity in the final state write.
+
+  **Breaking change.** Replace `input.seconds` with `input.deltaTime` in simulation WGSL. The `update` callback uses `deltaTime` too. It measures seconds per physical step, while `time` measures seconds since the simulation started.
+
+- cb11e49: An image declares the points other drawings meet, once, in its own pixels: `Assets.image(name, file, { points: { crown: { x, y, angle } } })`, where `angle` is the way the point faces, in degrees clockwise from the picture's right. `Video.ref(id, image).point("crown")` reads one wherever the image is drawn, through its fit, transforms and cameras, and a name the image doesn't declare is a type error. `anchor` takes pixels and shares of the drawing's own box, `{ x: 12, y: 40 }`, and a `Video.ref` point of the drawing itself or of a part inside it, so a glove is pinned by its wrist and a puppet by its hand. `geometry({ inherit: { rotation, scale } })` hangs a drawing on the point it's pinned at: it turns so its anchor faces the way that point faces, and with `scale` its size is in that point's pixels, each from 0 to 1 so a weight can take it on and let it go. `corte frame` and `Movie.inspect` list each declared point where it lands and the way it faces (`namedPoints`, `node.named`), and each pinned drawing's joint: the point, where its anchor landed, the gap between them and how much it turned and scaled (`joints`, `node.joint`).
+
+  A drawing now turns and scales about its `anchor` when it has one, so the anchor stays where it's pinned; before, it turned about its middle. Give its transform `origin: "center"` to keep the old pivot. Handle the `MissingPoint` and `AnchorOutside` problems in exhaustive matches on `FrameLayoutError.problem`.
+
+- 1843bb3: Move a point by pixels with `Video.offset(point, { space, x, y })`. `space: "picture"` keeps a label or a path's end a fixed number of pixels from a drawing on screen, through cameras, transforms and deformations. `space: "drawing"` moves a `Video.ref(id).point(…)` in the drawing's own pixels, so it turns and scales with it. Read where points land as numbers with `Video.measure(h, { points: { grip } }, (points) => …)`, for a calculation such as `Kinematics.reach`. It takes no room in its group's layout. `corte frame` and `Movie.inspect` list each point read, in its group's axes and in the picture's pixels.
+
+  `ref.point(point, { offset })` is gone: write `Video.offset(ref.point(point), { space: "drawing", x, y })`. Handle `FrameLayoutError` in exhaustive matches on `VideoUI.SceneTreeError.reason`.
+
+- 21d34db: A Lottie animation is a video: `Assets.video` takes a Lottie JSON file or a dotLottie archive,
+  read with velato and drawn as vectors at each frame's time, placed with `Footage.play` and drawn
+  with `h.video`. Its image layers show the pictures it holds or keeps beside it, and Gaussian blur,
+  drop shadow, fill and tint effects are drawn. What corte doesn't draw yet, such as text layers and
+  expressions, fails to load with `Assets.UnsupportedLottieError`, naming each feature and the layers
+  that use it; a file velato can't read fails with `Assets.UnreadableLottieError`. `corte frame`
+  lists the layers each Lottie shows. `Footage.loop(video, { from, to, rate })` goes round a part of
+  any video, its sound with it, until its shot ends, as `Sound.loop` does. `Assets.DecodedVideo` is
+  now `Assets.RasterVideo | Assets.VectorVideo`, told apart by `kind`, and `Footage.Clip` is a placed
+  clip or a looping one, which has no `end`.
+- b27f4f8: `corte motion` reads a view's drawings: what it draws, held over the frames that show it, as an animator holds a drawing on twos. Each path lists its drawings, how many frames each is held and how far each moves from the one before (`on twos, each moving 64, 62, 66 px`), and `--output` draws them one over another, the later the stronger, as an onion skin, in place of the boxes it drew before. A jump is now told between drawings, so a walk on twos, or a puppet moved on twos by what holds it, no longer reads as a jump on every drawing; a drawing that pops still does. Its `--json` answer gives each path a `drawings` list.
+- a3c9691: Bake closed 3D parts with `Space.distanceField` and read distance, normal and obstacle velocity in a GPU simulation with `Space.input.distance`.
+- 8445f91: Gradients and `Filters.GradientMap` mix their colors in OKLab with alpha premultiplied, as CSS does by default, so red to blue passes `#8C53A2` instead of `#800080`. Choose another way with `interpolation` (`"oklch"`, `"oklch longer hue"`, `"srgb"`, `"srgb-linear"` and more, as `Scene.ColorInterpolation` lists them), and mix two colors the same way with `Scene.colorInterpolator`. To keep a gradient as it looked before, write `interpolation: "srgb"`.
+- 0424d2c: Add `Space.density` to turn particle positions into a scalar grid on the GPU. Read it in a shader or compute program, or draw its surface with `Space.isosurface`.
+- ec0f57a: Draw the surface of a scalar 3D grid with `Space.isosurface`. Give the result to `h.mesh` to place and paint it, including grids computed on the GPU and signed distances from `Space.distanceField`.
+- 4130f5c: Use `Space.input.neighbors` inside a simulation step to visit other particles within a radius of a 3D position. Bind state or intermediate positions with `.with`. The GPU preserves row indices and shares each spatial index across calculations that read the same positions and radius.
+- bedbf50: Use `Space.transfer` in a simulation update to distribute particle values to a 3D grid, process cells with `Space.compute` and sample the results back on particles. Both directions share quadratic weights. Frame errors identify particles missing the grid margin.
+
 ## 0.2.0
 
 ### Minor Changes
