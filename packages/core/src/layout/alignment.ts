@@ -19,8 +19,8 @@ export const anchorAlong = (anchor: Scene.Anchor | undefined): Point | undefined
 const hugsLines = (node: Scene.Node): node is Scene.Text => node._tag === "Text" && node.width === undefined
 /** Whether it's pinned to a point (`at`, or an `anchor` on its `align`). */
 export const positioned = (node: BoxNode) => node.at !== undefined || node.anchor !== undefined
-export const anchorRef = (at: BoxNode["at"]) => (at !== undefined && "_tag" in at ? at : undefined)
-export const fixedPoint = (at: BoxNode["at"]) => (at !== undefined && "x" in at ? at : undefined)
+export const anchorRef = (at: BoxNode["at"]) => (at?._tag !== undefined ? at : undefined)
+export const fixedPoint = (at: BoxNode["at"]) => (at?._tag === undefined ? at : undefined)
 /** A child's own alignment over its group's, axis by axis. */
 export const alignOf = (own: Scene.Align | undefined, group: Scene.Align | undefined) => {
   const x = alongX(own) ?? alongX(group)

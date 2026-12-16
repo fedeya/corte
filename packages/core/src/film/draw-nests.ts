@@ -27,6 +27,7 @@ const placement = (video: Scene.Video, box: Laying.Box, size: Scene.Viewport, ro
   // The nested picture, cut to its own frame and fitted into the box: a matrix moves what's drawn,
   // and its clip is in the picture's own pixels.
   const canvas = whole(size, {
+    pictureBoundary: true,
     at: { x: 0, y: 0 },
     transform: { matrix: [scaleX, 0, 0, scaleY, x, y] },
     clip: "box",

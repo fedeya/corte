@@ -250,9 +250,36 @@ export const Diagram = Video.view({
 })
 ```
 
-By axis, use `start`, `center`, `end` or a percentage of the target's box. An `offset` in `ref.point` or `padding` in `ref.box` is measured in the target's pixels. Corte takes the point before turning and scaling it with its node and groups. `geometry({ at, anchor })` puts the drawing's own anchor there before applying its own `translate` or `transform`.
+By axis, use `start`, `center`, `end` or a percentage of the target's box. `padding` in `ref.box` is measured in the target's pixels. Corte takes the point before turning and scaling it with its node and groups. `geometry({ at, anchor })` puts the drawing's own anchor there before applying its own `translate` or `transform`.
 
-Start a path with `h.path.moveTo(point)`. Each point is an absolute `{ x, y }` or comes from `Video.ref`. Use `.cubicTo({ control1, control2, to })` for a cubic bend, another `.moveTo(point)` to start a new contour and `.closePath()` to return to its start. The points resolve in the group's coordinates after layout. These paths and attached drawings take no space in layout.
+`Video.offset` moves a point by pixels, in one of two spaces. With `space: "drawing"` it moves in the target's own pixels, so the point turns and scales with the drawing: `Video.offset(mug.point({ x: "end", y: "center" }), { space: "drawing", x: 4 })` stays on the handle as the mug tilts. With `space: "picture"` it moves in pixels of the picture, after every camera, transform and deformation: `Video.offset(point, { space: "picture", y: -12 })` stays 12 pixels above the point on screen through a camera zoom. A texture or nested film counts its own pixels before its picture is fitted into another, and the player's zoom has no effect. Move in the drawing first, then in the picture.
+
+Use a point directly in `geometry({ at })` or a path. When a calculation needs the numbers, read them with `Video.measure`. It gets each point by name, in the axes of the group it's drawn in, after cameras and deformations, and takes none of the group's room. A literal point starts in that group's inside.
+
+```ts
+import { Kinematics, Video } from "corte-video"
+
+export const Sleeve = Video.view({
+  name: "Sleeve",
+  view: (h) => {
+    const shoulder = { x: 80, y: 120 }
+    const grip = Video.offset({ x: 180, y: 140 }, { space: "picture", y: -45 })
+    return h.group.children(
+      Video.measure(h, { points: { grip } }, (points) => {
+        const arm = Kinematics.reach({ root: shoulder, target: points.grip, lengths: [70, 60], bend: "right" })
+        return h.group(
+          h.path.moveTo(shoulder).lineTo(arm.joint).lineTo(arm.end).style({ stroke: { paint: "blue", width: 12 } }),
+          h.rect.geometry({ at: points.grip, anchor: "center", width: 8, height: 8 }).style({ fill: "gold" }),
+        )
+      }),
+    )
+  },
+})
+```
+
+The frame is laid out first with nothing drawn in the measure, then drawn again with its points, so what the points refer to must be drawn outside it. A missing target, a cycle, or a fold that gives the requested pixel two local positions fails with a `FrameLayoutError` that names the point. `corte frame` lists each point read, in its group's axes and in the picture's pixels (`points` in `--json`), and `Movie.inspect` has them as `node.points`.
+
+Start a path with `h.path.moveTo(point)`. Each point can be a local `{ x, y }`, a reference, or either moved by `Video.offset`. Use `.cubicTo({ control1, control2, to })` for a cubic bend, another `.moveTo(point)` to start a new contour and `.closePath()` to return to its start. The points resolve in the group's coordinates after layout. These paths and attached drawings take no space in layout.
 
 Use `h.path.source(svgPathData)` for a path with its own layout box. Pass the value of the SVG `d` attribute, such as `"M 0 0 L 100 50"`. Existing calls to `.d()` use the same setter, and the last call to either method sets the outline. Use `.geometry()` and `.id()` before or after giving the path its source, and `.viewBox()` after it. Both path forms take `.key()` and `.style()` before or after their data.
 

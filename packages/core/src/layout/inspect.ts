@@ -34,6 +34,11 @@ export type InspectedNode = SpatialContents & {
   /** SkSL reads by program and input name, in pass order. */
   readonly pixelPrograms?: ReturnType<typeof describeShader>
   /**
+   * The points `Video.measure` read here, by name: `local` in its group's axes, `picture` in pixels
+   * of the picture it's drawn in, the texture's for a node inside one.
+   */
+  readonly points?: Readonly<Record<string, { readonly local: Drawn.Point; readonly picture: Drawn.Point }>>
+  /**
    * Where it is in the frame's tree, as errors name it: `r.0.2` is the third child of the root's
    * first, `r.0~1` the second node of its mask, and `r.3:0.1` the second thing the first texture
    * of the pixels node `r.3` draws.
@@ -350,6 +355,7 @@ export const nodes = (
                 Geometry.through({ left: 0, top: 0, right: width, bottom: height }, transform),
             }
           })()
+    const points = source?._tag === "Group" ? laid.measurements.get(source) : undefined
     const add = (entry: InspectedNode) => {
       const programs =
         node._tag === "Pixels"
@@ -361,6 +367,7 @@ export const nodes = (
       const at = {
         ...viewed,
         ...(programs?.length ? { pixelPrograms: programs } : {}),
+        ...(points === undefined ? {} : { points: Object.fromEntries(points) }),
         ...(source !== undefined && "fill" in source && source.fill !== undefined ? { fill: source.fill } : {}),
         ...(source !== undefined && "stroke" in source && source.stroke !== undefined ? { stroke: source.stroke } : {}),
         ...(place === undefined ? {} : { place }),

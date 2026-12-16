@@ -1,3 +1,4 @@
+import type * as Scene from "../scene.ts"
 import * as Cause from "effect/Cause"
 import { Time, TimeAt, Shutter, decodeShutter, type ShutterOptions } from "./samples.ts"
 import * as Component from "effect/ui/Component"
@@ -12,8 +13,10 @@ import {
   type H,
   type NonText,
   type Size,
+  type Point,
   SizeProvider,
   measured,
+  measuredPoints,
 } from "./elements.ts"
 
 export { Size, SizeProvider, SizeSchema } from "./elements.ts"
@@ -80,7 +83,7 @@ const TimeStretch = component({
   }),
 })
 
-export { type Rooms, RoomsProvider, roomPrefix } from "./elements.ts"
+export { type Rooms, type Room, RoomsProvider, roomPrefix, RoomsSchema } from "./elements.ts"
 
 /**
  * Draws with the room layout gives it: a grid's cell, a column's width, what a row's other children
@@ -134,6 +137,53 @@ export function room<Msg, R = never>(
 ): View.Child<Msg, Exclude<R, Component.Shared<"SizeProvider">>> {
   const [options, draw] = args.length === 1 ? [{ key: "room" }, args[0]] : args
   return measured(h, options.key, draw)
+}
+
+/**
+ * Reads where points land, after layout and every camera, transform and deformation, and draws
+ * with them: the numbers a calculation needs, such as the target `Kinematics.reach` solves an arm
+ * for. `draw` gets each point by its name, in the axes of the group it's drawn in, the axes
+ * `geometry({ at })` and a path's points use there. It takes none of its group's room: what it
+ * draws sits over the group's inside, as an attached drawing does.
+ *
+ * A point is a `{ x, y }` in the group's inside, a `Video.ref(id).point(…)`, or either moved by
+ * `Video.offset`. The frame is laid out first with nothing drawn here, then drawn again with the
+ * points, so what they refer to must be drawn outside it. A missing target, a cycle, or a transform
+ * that can't be undone fails with a `FrameLayoutError`. `corte frame` lists each point read, in the
+ * group's axes and in the picture's pixels. Two in one view need a `key` each.
+ *
+ * ```ts
+ * import { Kinematics, Video } from "corte-video"
+ *
+ * // An arm that reaches 45 pixels above the grip, however the camera zooms in on it.
+ * export const Sleeve = Video.view({
+ *   name: "Sleeve",
+ *   view: (h) => {
+ *     const shoulder = { x: 80, y: 120 }
+ *     const grip = Video.offset(Video.ref("cup").point({ x: "center", y: "start" }), { space: "picture", y: -45 })
+ *     return h.group.children(
+ *       h.rect.id("cup").geometry({ at: { x: 180, y: 140 }, width: 30, height: 40 }).style({ fill: "#FFFAED" }),
+ *       Video.measure(h, { points: { grip } }, ({ grip }) => {
+ *         const arm = Kinematics.reach({ root: shoulder, target: grip, lengths: [70, 60], bend: "right" })
+ *         return h.path
+ *           .moveTo(shoulder)
+ *           .lineTo(arm.joint)
+ *           .lineTo(arm.end)
+ *           .style({ stroke: { paint: "#4F7CFF", width: 12 } })
+ *       }),
+ *     )
+ *   },
+ * })
+ * ```
+ *
+ * @category layout
+ */
+export function measure<Msg, const K extends string, R = never>(
+  h: H<Msg>,
+  options: { readonly key?: string | undefined; readonly points: { readonly [Name in K]: Scene.DrawingPoint } },
+  draw: (points: { readonly [Name in K]: Point }) => Drawn<Msg, R>,
+): View.Child<Msg, R> {
+  return measuredPoints(h, options.key ?? "measure", options.points, draw)
 }
 
 /** Shares the fonts' metrics with everything below it. */
