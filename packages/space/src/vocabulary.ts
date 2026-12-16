@@ -67,8 +67,8 @@ type Painting<R = unknown> = {
 }
 // A key a material doesn't have is refused, as on a literal, without reading into the drawings
 // it holds: their builders are too deep to compare, and a check through them loses what was given.
-// So is one its layers don't have: a coat's, an anisotropy's, a film's or a sheen's.
-type Layer = "coat" | "anisotropy" | "iridescence" | "sheen"
+// So is one its layers don't have: a coat's, an anisotropy's, a film's, a sheen's or a volume's.
+type Layer = "coat" | "anisotropy" | "iridescence" | "sheen" | "volume"
 type NamedPainting = Painting & { readonly reflections?: Scene3D.Reflections; readonly ambient?: Scene3D.Ambient }
 type StrictLayers<P> = {
   readonly [L in Extract<keyof P, Layer>]?: P[L] extends infer C
@@ -1474,7 +1474,7 @@ export const rooted = (
 }
 
 const fields = (previous: unknown, next: unknown) => ({ ...fieldsOf(previous), ...fieldsOf(next) })
-const layerKeys = ["coat", "anisotropy", "iridescence", "sheen"] as const
+const layerKeys = ["coat", "anisotropy", "iridescence", "sheen", "volume"] as const
 // A material's setters merge its layers field by field too, as a thing's material goes over a
 // model's: a field given as `undefined` takes back what came before, and the layer as `undefined`
 // takes the whole layer back.

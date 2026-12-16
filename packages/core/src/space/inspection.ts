@@ -277,8 +277,20 @@ export interface SpatialContents {
     readonly thickness: number
     /** 20 over its Abbe number, as its material says it. */
     readonly dispersion: number
-    /** What splits the view through it: none without transmission and a thickness to bend through. */
+    /**
+     * What splits the view through it: none without transmission, and a thickness or a volume to
+     * bend through.
+     */
     readonly effectiveDispersion: number
+    /** What fills it, as its material says it, each field resolved to what's drawn. */
+    readonly volume?: {
+      readonly color: string
+      readonly distance: number
+      readonly scatter?: string
+      readonly forward: number
+    }
+    /** Whether any light passes through to its volume: none without transmission. */
+    readonly effectiveVolume?: boolean
     readonly roughness: number
     readonly metalness: number
     readonly matte: boolean

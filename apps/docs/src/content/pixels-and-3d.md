@@ -1988,7 +1988,8 @@ export const samples = Space.tags.group(
 | `anisotropy` | Highlights drawn out along the surface, as brushed metal's (see Layers over a surface). `strength`, 0 to 1, 1 by default; `rotation` in degrees from the tangent, 0 by default |
 | `iridescence` | A thin film whose reflections change color with the angle, as soap or oil. `thickness` in nanometres, 400 by default; `ior` the film's, 1.3 by default; `strength`, 0 to 1, 1 by default |
 | `sheen` | A soft glow at the edges, as velvet or felt. `color`, white by default; `strength`, 0 to 1, 1 by default; `roughness`, 0 to 1, 0.5 by default |
-| `dispersion` | How much the light through it splits into colors, 20 over its Abbe number: crown glass 0.33, diamond 0.36. Needs `transmission` and a `thickness`. 0 by default |
+| `dispersion` | How much the light through it splits into colors, 20 over its Abbe number: crown glass 0.33, diamond 0.36. Needs `transmission`, and a `thickness` or a `volume`. 0 by default |
+| `volume` | What fills it, as water, wine or blood (see Liquids). `color`, what white light turns after `distance` world units of it, white and 1 by default; `scatter`, the color it gives back where it's deep and lit, none by default; `forward`, 0 to 0.9, how much of that goes on ahead, 0 by default. Lets light through: `transmission` 1 unless said |
 | `toon` | Light in this many hard bands |
 | `unlit` | Shows its color and texture exactly, ignoring every light: a screen, a sign, a sprite |
 | `doubleSided` | Both sides of its triangles drawn: a leaf or a flag seen from behind. `false` only the side they face. By default as its mesh says: planes, open sweeps and OBJ files both, a glTF model's parts as their materials say, other meshes one |
@@ -2043,11 +2044,35 @@ The base color tints the transmitted light. Use white for colorless glass. A thi
 
 Each camera samples its own image in screen space, including the sky and earlier transparent surfaces drawn back to front. To bend a title or footage, put it on an unlit plane inside that world. A video layer underneath `h.space` is outside the camera image. Samples outside the frame or on a nearer solid fall back to the undisplaced pixel. Intersecting transparent meshes share the usual limits of sorting by surface center. Each transmitting surface needs a snapshot. It leaves solid depth, normals and masks untouched and casts a shadow only with `.shadow(true)`.
 
-`dispersion` splits the view through glass into colors, as a prism or a cut stone does: red bends least and blue most, each by an index of its own spread round `ior` as KHR_materials_dispersion has it, so colored fringes appear where the view through it bends. It needs `transmission` and a `thickness` to bend through; `corte frame --json` reports `effectiveDispersion` 0 otherwise. A rough pane blurs each color apart, three times the work of one.
+`dispersion` splits the view through glass into colors, as a prism or a cut stone does: red bends least and blue most, each by an index of its own spread round `ior` as KHR_materials_dispersion has it, so colored fringes appear where the view through it bends. It needs `transmission`, and a `thickness` or a `volume`, to bend through; `corte frame --json` reports `effectiveDispersion` 0 otherwise. A rough pane blurs each color apart, three times the work of one.
+
+#### Liquids
+
+A `volume` fills a thing, as water fills a pool or blood a drop. The light through it is dimmed and colored the more of it the light crosses: after `distance` units of the world, white light has turned `color`. corte measures how much of it each pixel sees through, from its surface to its far side or to what's solid behind it, whichever is nearer. So a pool is pale where it's shallow and deep where it's deep, and a drop bright at its rim and dark at its middle, with nothing painted. Lengthen the pool or scale the drop and the colors follow.
+
+```ts
+import { Space } from "corte-video"
+
+// A drop of blood 8 mm across, on whatever it falls on.
+export const drop = Space.tags.sphere.geometry({ radius: 0.004 }).scale([1, 0.45, 1]).material({
+  roughness: 0.06, ior: 1.35, volume: { color: "#5A0008", distance: 0.002, scatter: "#4A0006" },
+})
+// A sea over its bed: turquoise where it's shallow, blue where it's deep.
+export const sea = Space.tags.plane.geometry({ width: 200, height: 200 }).rotation([-90, 0, 0]).material({
+  roughness: 0.03, ior: 1.33, volume: { color: "#2E8C8A", distance: 4, scatter: "#0E4F5C", forward: 0.6 },
+})
+```
+
+- An open surface, as a sea's plane, is as deep as the eye goes under it: to the bed, or without end where nothing is under it, where only what it scatters shows.
+- `scatter` makes it glow in that color where it's deep and lit: the sun, points and spots light it through their cones and shadows, and the sky from above. Without it, it only absorbs. A cloudy liquid, as milk, lets little through, a dark `color`, and gives much back, a light `scatter`.
+- The view through it bends by `ior` as deep as corte measures and lands on what it meets, so a stone on the bed looks raised, as under real water. `thickness` isn't read.
+- The volume colors the light through it: the thing's `color` doesn't tint it.
+- Seen from inside, as from under the sea, it doesn't fill the view: give the world a fog there.
+- What the view meets is found in the picture the camera drew, so what nothing in the frame shows, as a stone's far side, isn't there to be seen through it.
 
 Matte and unlit surfaces disable transmission. A fully metallic surface reflects instead. A shader's composite edits the surface light before the view through it is added. Use `corte frame --json` to check `optics` on the first shutter sample. It lists the inherited values before instance fades. Effective transmission accounts for uniform metalness and reports `"per pixel"` when a metalness map or shader can vary it.
 
-For imported glTF materials, corte reads transmission, IOR and thickness, their textures included: a window's panes and frame in one picture let light through only where it says. Volume attenuation isn't drawn, and `corte frame` says so. Set an explicit material value to override a model. To restore it on a revised visor, use `.materials({ Visor: { transmission: undefined } })`. Zero turns transmission off.
+For imported glTF materials, corte reads transmission, IOR and thickness, their textures included: a window's panes and frame in one picture let light through only where it says. A volume's attenuation is its `volume`, where it has a thickness, as glTF's thin walls have none. Set an explicit material value to override a model. To restore it on a revised visor, use `.materials({ Visor: { transmission: undefined } })`. Zero turns transmission off.
 
 ### Programmable materials
 

@@ -344,10 +344,17 @@ export const Vertex = {
 /** What an instance's flags say. */
 export const LAMP_BYTES = 96 as const
 
-export const InstanceFlags = { castsShadow: 1, mirrored: 2, clear: 4, doubleSided: 8, transmits: 16 } as const
+export const InstanceFlags = {
+  castsShadow: 1,
+  mirrored: 2,
+  clear: 4,
+  doubleSided: 8,
+  transmits: 16,
+  volume: 32,
+} as const
 
 /** What a thing's optics block says of it, in the w of its last row. */
-export const Optics = { shiny: 1, matte: 2, layers: 4 } as const
+export const Optics = { shiny: 1, matte: 2, layers: 4, volume: 8 } as const
 
 /** Which of its mesh's layer maps a thing reads, in its layers' flags; and how many layers the maps have. */
 export const LayerMaps = {

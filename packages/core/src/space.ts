@@ -6,7 +6,7 @@ import * as Schema from "effect/Schema"
 import type { PrimitiveGeometry, MorphGeometry } from "@corte/assets/internal/mesh-geometry"
 import type { Clip, Skin } from "@corte/assets/internal/meshes"
 import { Camera } from "./space/camera.ts"
-import { Share } from "./space/pose.ts"
+import { Forward, Share } from "./space/pose.ts"
 import { maxPoints } from "./space/resources.ts"
 import { ComputedColumn } from "./space/shader.ts"
 
@@ -504,12 +504,14 @@ export { type ClosedCurve, Curve, type OpenCurve }
  *   soapFilm: { iridescence: { thickness: 380, ior: 1.33 } }, // strongest on a dark base or metal
  *   velvet: { matte: true, sheen: { color: "#FFB0C8", roughness: 0.6 } },
  *   prism: { transmission: 1, thickness: 0.5, ior: 1.6, dispersion: 0.6 },
+ *   water: { roughness: 0.02, ior: 1.33, volume: { color: "#2E8C8A", distance: 4, scatter: "#0E4F5C" } },
  * } satisfies Record<string, Space.Material>
  * ```
  *
  * `corte frame --json` says how each visible surface resolved it: `optics` (opacity, transmission,
- * ior, thickness, dispersion and `effectiveDispersion`), `layers` (anisotropy, its direction
- * `along`, `"none"` where the mesh has no texture coordinates, iridescence and sheen) and `unread`.
+ * ior, thickness, dispersion and `effectiveDispersion`, a volume and `effectiveVolume`), `layers`
+ * (anisotropy, its direction `along`, `"none"` where the mesh has no texture coordinates,
+ * iridescence and sheen) and `unread`.
  *
  * @category worlds
  */
@@ -625,8 +627,9 @@ export const Material = Schema.Struct({
   opacity: Schema.optionalKey(Share),
   /**
    * Fraction of the nonmetallic base that transmits light, from 0 (opaque) to 1 (glass).
-   * The base color tints the view behind the surface and roughness blurs it. Unlit and
-   * matte surfaces do not transmit. Each camera samples its own already drawn image.
+   * The base color tints the view behind the surface, unless a `volume` colors it, and roughness
+   * blurs it. Unlit and matte surfaces do not transmit. Each camera samples its own already drawn
+   * image. 0 by default, and 1 with a `volume`.
    *
    * ```ts
    * import { Space } from "corte-video"
@@ -641,7 +644,8 @@ export const Material = Schema.Struct({
   ior: Schema.optionalKey(Schema.Finite.check(Schema.isGreaterThanOrEqualTo(1))),
   /**
    * Distance along the refracted ray in the mesh's local units. Zero (default) is a thin
-   * sheet with no displacement. The placement scales this distance with the mesh.
+   * sheet with no displacement. The placement scales this distance with the mesh. A `volume`
+   * measures its own depth instead.
    */
   thickness: Schema.optionalKey(NonNegative),
   /**
@@ -650,10 +654,57 @@ export const Material = Schema.Struct({
    * 0.33, water and diamond 0.36, polycarbonate 0.63, and 0 none, by default. Above 1 it splits
    * more than any common material does. Red bends least and blue most, each by its own index of
    * refraction round `ior`, so the colors part where the view through it bends: only through a
-   * surface with `transmission` and a `thickness`, which `corte frame` reports as its effective
-   * dispersion.
+   * surface with `transmission`, and a `thickness` or a `volume`, which `corte frame` reports as its
+   * effective dispersion.
    */
   dispersion: Schema.optionalKey(NonNegative),
+  /**
+   * What fills it, as water, wine, blood, honey or milk fill what holds them: light that goes
+   * through it is dimmed and colored the more of it the light crosses. After `distance` units of
+   * the world, 1 by default, white light has turned `color`, white by default: clear water turns
+   * pale blue-green after some metres, blood dark red after a couple of millimetres. So a pool is
+   * pale at its edge and deep at its middle, a drop bright where it's thin and dark where it's
+   * thick, without painting either. The distance is the world's, as glTF's `attenuationDistance`
+   * is: a thing scaled up holds more of it.
+   *
+   * `scatter` is the color it gives back where it's deep and lit, as the sea glows blue-green
+   * under the sun and blood shows red, not black, in its shade: `color` is what it lets through,
+   * `scatter` what it sends back. Without one it only absorbs. `forward` is how much more of that
+   * light goes on ahead than aside, as the fog's `scatter.forward`: from 0, every way alike, by
+   * default, to 0.9. The sun, points and spots light it where they reach, shadows of what's solid
+   * included, and the sky lights it from above.
+   *
+   * A volume lets light through, `transmission` 1 unless the material says otherwise, and colors
+   * it itself: the thing's `color` no longer tints the view through it. It's as deep at each pixel
+   * as the thing is from there to its far side, or to what's solid behind it, whichever is nearer,
+   * and the view through it bends by that depth, whatever `thickness` says: a sea's surface over
+   * its bed, an open one with nothing under it as deep as the eye goes. Seen from inside, as under
+   * the sea, it doesn't fill the view: give the world a fog there. Like a layer, it's merged field
+   * by field over the volume before it. `corte frame --json` lists it under `optics`, with
+   * `effectiveVolume` false where nothing lets light through to it.
+   *
+   * ```ts
+   * import { Space } from "corte-video"
+   *
+   * // A drop of blood 8 mm across, bright red at its rim and dark at its middle.
+   * export const drop = Space.tags.sphere.geometry({ radius: 0.004 }).material({
+   *   roughness: 0.06, ior: 1.35, volume: { color: "#5A0008", distance: 0.002, scatter: "#4A0006" },
+   * })
+   * // A sea, its depth measured to the bed under it.
+   * export const sea = Space.tags.plane.material({
+   *   roughness: 0.03, ior: 1.33,
+   *   volume: { color: "#2E8C8A", distance: 4, scatter: "#0E4F5C", forward: 0.6 },
+   * })
+   * ```
+   */
+  volume: Schema.optionalKey(
+    Schema.Struct({
+      color: Schema.optionalKey(Opaque),
+      distance: Schema.optionalKey(Positive),
+      scatter: Schema.optionalKey(Opaque),
+      forward: Schema.optionalKey(Forward),
+    }),
+  ),
   /**
    * Matte, as chalk or clay, whatever else says it shines: no glints and no reflections, its
    * roughness, metalness, anisotropy, iridescence and their maps unread. It's how a thing without

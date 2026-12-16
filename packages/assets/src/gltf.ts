@@ -26,6 +26,7 @@ import {
   type Transmission,
   type Volume,
 } from "@gltf-transform/extensions"
+import { fromLinear } from "@corte/runtime/Color"
 import * as Effect from "effect/Effect"
 import * as Predicate from "effect/Predicate"
 import * as Result from "effect/Result"
@@ -604,6 +605,19 @@ const degrees = (radians: number) => (radians * 180) / Math.PI
  * alpha is its opacity, and a cutout's alpha cutoff is the surface's over its base color's alpha,
  * which Space's cutoff doesn't read. What it says that Space doesn't draw, `unread` lists.
  */
+/** A linear color, as glTF's factors hold them, as the sRGB hex a material's color is said in. */
+const srgbHex = (linear: ReadonlyArray<number>) =>
+  "#" +
+  linear
+    .slice(0, 3)
+    .map((c) =>
+      Math.round(255 * fromLinear(Math.min(1, Math.max(0, c))))
+        .toString(16)
+        .padStart(2, "0"),
+    )
+    .join("")
+    .toUpperCase()
+
 const surfaceOf = (material: GltfMaterial, coordinates: boolean): Omit<Surface, "triangles"> => {
   const unread: Array<string> = []
   const laid = pictures(coordinates, unread)
@@ -673,11 +687,19 @@ const surfaceOf = (material: GltfMaterial, coordinates: boolean): Omit<Surface, 
     volume === null
       ? undefined
       : laid(volume.getThicknessTexture(), volume.getThicknessTextureInfo(), "thickness texture")
-  if (
+  // What fills it, as its volume's attenuation says: only through a thickness, where glTF has a
+  // thin wall with none, and only where light passes; a distance without end takes nothing.
+  const attenuationColor = volume?.getAttenuationColor() ?? [1, 1, 1]
+  const attenuationDistance = volume?.getAttenuationDistance() ?? Number.POSITIVE_INFINITY
+  const filled =
     volume !== null &&
-    (Number.isFinite(volume.getAttenuationDistance()) || volume.getAttenuationColor().some((c) => c !== 1))
-  ) {
-    unread.push("Its volume's attenuation isn't drawn")
+    transmission !== null &&
+    (volume.getThicknessFactor() > 0 || thicknessMap !== undefined) &&
+    Number.isFinite(attenuationDistance) &&
+    attenuationDistance > 0 &&
+    attenuationColor.some((c) => c !== 1)
+  if (filled && !(r === 1 && g === 1 && b === 1)) {
+    unread.push("Its base color doesn't tint the light through its volume, which colors it itself")
   }
   const anisotropy = material.getExtension<Anisotropy>("KHR_materials_anisotropy")
   const anisotropyMap =
@@ -730,6 +752,7 @@ const surfaceOf = (material: GltfMaterial, coordinates: boolean): Omit<Surface, 
     ...(volume !== null && (volume.getThicknessTexture() === null || thicknessMap !== undefined)
       ? { thickness: Math.max(0, volume.getThicknessFactor()) }
       : {}),
+    ...(filled ? { volume: { color: srgbHex(attenuationColor), distance: attenuationDistance } } : {}),
     ...(normalMap !== undefined && scale !== 1 ? { normalScale: scale } : {}),
     ...(material.getMetallicRoughnessTexture() === null || finish !== undefined
       ? { roughness: share(material.getRoughnessFactor()), metalness: share(material.getMetallicFactor()) }

@@ -146,6 +146,8 @@ export const opticsBlock = (options: {
   readonly thickness: number
   readonly shiny: boolean
   readonly matte: boolean
+  /** Whether a volume row (`volumeRow`) follows the block. */
+  readonly volume?: boolean
 }): ReadonlyArray<number> => {
   const a = (index: number) => options.axes?.[index] ?? 0
   return [
@@ -164,7 +166,45 @@ export const opticsBlock = (options: {
     options.transmission,
     options.ior,
     options.thickness,
-    (options.shiny ? Optics.shiny : 0) | (options.matte ? Optics.matte : 0) | (options.layers >= 0 ? Optics.layers : 0),
+    (options.shiny ? Optics.shiny : 0) |
+      (options.matte ? Optics.matte : 0) |
+      (options.layers >= 0 ? Optics.layers : 0) |
+      (options.volume === true ? Optics.volume : 0),
+  ]
+}
+
+/** The least of a color's channels a volume lets through, so no channel takes all of the light. */
+const leastThrough = 1e-4
+
+/**
+ * The palette row after an optics block that volume.wgsl reads a volume from, sixteen floats: how
+ * much of each color it takes a unit of the world's length, from what's left of white light after
+ * its `distance`, as glTF's attenuation says it; how much more ahead than aside it scatters; and how
+ * much of each color it scatters a unit, its `scatter` of what it takes.
+ */
+export const volumeRow = (volume: NonNullable<Material["volume"]>): ReadonlyArray<number> => {
+  const through = volume.color === undefined ? [1, 1, 1] : M.linear(volume.color)
+  const distance = volume.distance ?? 1
+  const extinction = [0, 1, 2].map((c) => -Math.log(Math.max(through[c] ?? 1, leastThrough)) / distance)
+  const albedo = volume.scatter === undefined ? [0, 0, 0] : M.linear(volume.scatter)
+  const at = (c: number) => extinction[c] ?? 0
+  return [
+    at(0),
+    at(1),
+    at(2),
+    volume.forward ?? 0,
+    at(0) * (albedo[0] ?? 0),
+    at(1) * (albedo[1] ?? 0),
+    at(2) * (albedo[2] ?? 0),
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
   ]
 }
 

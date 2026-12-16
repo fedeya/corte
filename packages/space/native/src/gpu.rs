@@ -32,6 +32,12 @@ pub(crate) const FRAME_SKY: u32 = 7;
 pub(crate) const AMBIENT_BINDING: u32 = 14;
 /// Where the frame binds what the groups that reflect what's round them see, as cubes.
 pub(crate) const CAPTURES_BINDING: u32 = 15;
+/// What a clear thing filled with a volume reads of how much of it each pixel sees through
+/// (frame/clear.rs): only glass binds it.
+pub(crate) const INSIDE_BINDING: u32 = 18;
+/// How much of a volume each pixel sees through, added up face by face: the depths of the faces
+/// turned away less those toward the camera, and how many more toward it there are.
+pub(crate) const INSIDE: wgpu::TextureFormat = wgpu::TextureFormat::Rg32Float;
 /// Samples a pixel where a world asks for smooth edges: each pixel is lit once, and its edges are
 /// covered by four samples, as wgpu draws on every GPU.
 pub(crate) const MSAA: u32 = 4;
@@ -87,6 +93,10 @@ pub(crate) struct Gpu {
     pub(crate) no_points: wgpu::Buffer,
     /// What a frame binds for its captures when it has none: one cube of nothing.
     pub(crate) no_captures: wgpu::TextureView,
+    /// What glass binds for a volume's measure where it reads none, or draws the measure itself.
+    pub(crate) no_inside: wgpu::TextureView,
+    /// Whether the GPU adds 32-bit floats as it blends, which measuring a volume needs.
+    pub(crate) blends_floats: bool,
     /// What a cloud's cards say of their own surface: no glow, and their picture's alpha covers.
     pub(crate) cloud_surface: wgpu::Buffer,
     /// The table rectangle lights read their glossy light from (frame/area).
@@ -182,7 +192,7 @@ fn frame_entries(transmission: bool) -> Vec<wgpu::BindGroupLayoutEntry> {
     entries.push(texture_entry(CAPTURES_BINDING, wgpu::TextureSampleType::Float { filterable: true }, wgpu::TextureViewDimension::CubeArray));
     let raw = wgpu::TextureSampleType::Float { filterable: false };
     if transmission {
-        for binding in 11..=13 {
+        for binding in [11, 12, 13, INSIDE_BINDING] {
             entries.push(texture_entry(binding, if binding == 13 { wgpu::TextureSampleType::Float { filterable: true } } else { raw }, wgpu::TextureViewDimension::D2));
         }
     } else {
@@ -203,8 +213,8 @@ fn shader_inputs(limit: u32, frame: &[wgpu::BindGroupLayoutEntry]) -> usize {
 #[test]
 fn captures_preserve_shader_inputs_on_sixteen_texture_devices() {
     assert_eq!(shader_inputs(16, &frame_entries(false)), 6);
-    assert_eq!(shader_inputs(16, &frame_entries(true)), 4);
-    assert_eq!(shader_inputs(18, &frame_entries(true)), 6);
+    assert_eq!(shader_inputs(16, &frame_entries(true)), 3);
+    assert_eq!(shader_inputs(19, &frame_entries(true)), 6);
 }
 
 impl Layouts {
@@ -267,10 +277,11 @@ impl Gpu {
             .request_device(&wgpu::DeviceDescriptor {
                 label: Some("corte space"),
                 // When it can: a measure reads how long each step of a frame takes on it.
-                required_features: adapter.features() & wgpu::Features::TIMESTAMP_QUERY,
+                // A volume adds up its faces' depths in 32-bit floats as they blend (frame/clear.rs).
+                required_features: adapter.features() & (wgpu::Features::TIMESTAMP_QUERY | wgpu::Features::FLOAT32_BLENDABLE),
                 required_limits: wgpu::Limits { max_texture_dimension_2d: 8192,
                     // Keep room for the same six film inputs on glass where the device supports it.
-                    max_sampled_textures_per_shader_stage: adapter.limits().max_sampled_textures_per_shader_stage.min(18),
+                    max_sampled_textures_per_shader_stage: adapter.limits().max_sampled_textures_per_shader_stage.min(19),
                     ..wgpu::Limits::default() }.using_resolution(adapter.limits()),
                 ..Default::default()
             })
@@ -335,6 +346,19 @@ impl Gpu {
                 view_formats: &[],
             })
             .create_view(&wgpu::TextureViewDescriptor { dimension: Some(wgpu::TextureViewDimension::CubeArray), ..Default::default() });
+        let no_inside = device
+            .create_texture(&wgpu::TextureDescriptor {
+                label: Some("no inside"),
+                size: wgpu::Extent3d { width: 1, height: 1, depth_or_array_layers: 1 },
+                mip_level_count: 1,
+                sample_count: 1,
+                dimension: wgpu::TextureDimension::D2,
+                format: INSIDE,
+                usage: wgpu::TextureUsages::TEXTURE_BINDING,
+                view_formats: &[],
+            })
+            .create_view(&Default::default());
+        let blends_floats = device.features().contains(wgpu::Features::FLOAT32_BLENDABLE);
         let area_table = device.create_buffer_init(&wgpu::util::BufferInitDescriptor { label: Some("area table"), contents: bytemuck::cast_slice(&crate::frame::area::table()), usage: wgpu::BufferUsages::STORAGE });
         Ok(Self {
             adapter: format!("{} ({:?})", info.name, info.backend),
@@ -352,6 +376,8 @@ impl Gpu {
             white_layers,
             no_points,
             no_captures,
+            no_inside,
+            blends_floats,
             cloud_surface,
             area_table,
             targets: Pool::new(),

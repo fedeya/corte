@@ -81,7 +81,8 @@ const optical = (m: Space.Material | undefined) =>
   m?.ior !== undefined ||
   m?.thickness !== undefined ||
   m?.opacity !== undefined ||
-  m?.dispersion !== undefined
+  m?.dispersion !== undefined ||
+  m?.volume !== undefined
 const layering = (m: Space.Material | undefined) =>
   m?.anisotropy !== undefined || m?.iridescence !== undefined || m?.sheen !== undefined
 const mapNames = [
@@ -227,13 +228,24 @@ const inspectSurfaces = (
       copies,
       ...(run?.name === undefined ? {} : { surface: run.name }),
       opacity: m.opacity ?? 1,
-      transmission: m.transmission ?? 0,
+      transmission: m.transmission ?? (m.volume === undefined ? 0 : 1),
       effectiveTransmission:
         (variable || (reads & LayerMaps.transmission) !== 0) && amount > 0 ? "per pixel" : amount * (1 - metalness),
       ior,
       thickness,
       dispersion: resolved.dispersion,
-      effectiveDispersion: amount > 0 && thickness > 0 ? resolved.dispersion : 0,
+      effectiveDispersion: amount > 0 && (thickness > 0 || m.volume !== undefined) ? resolved.dispersion : 0,
+      ...(m.volume === undefined
+        ? {}
+        : {
+            volume: {
+              color: m.volume.color ?? "#FFFFFF",
+              distance: m.volume.distance ?? 1,
+              ...(m.volume.scatter === undefined ? {} : { scatter: m.volume.scatter }),
+              forward: m.volume.forward ?? 0,
+            },
+            effectiveVolume: amount > 0,
+          }),
       roughness,
       metalness,
       matte: m.matte ?? false,
