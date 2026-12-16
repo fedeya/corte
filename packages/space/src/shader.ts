@@ -31,7 +31,7 @@ import {
   type CameraRead,
   type Code,
   type CountedRead,
-  type StepRead,
+  type LocalRead,
   type DistanceInput,
   type GridInput,
   type GridsInput,
@@ -79,7 +79,7 @@ type Sample<A> = { readonly [K in keyof A]: ReadonlyArray<number> }
 type Layout<A extends Attributes> = Fixed<A> & {
   readonly [K in keyof A]: true extends Types.IsUnion<A[K]["step"]> | Types.IsUnion<A[K]["size"]> ? never : A[K]
 }
-export type OutsideExpression<R> = Refuse<R, StepRead, "use step values in expressions returned from update"> &
+export type OutsideExpression<R> = Refuse<R, LocalRead, "use local values in their step or transfer"> &
   Refuse<R, NeighborRead, "use neighbor fields inside their forEach loop">
 export type OutsideCompute<R> = Refuse<
   R,

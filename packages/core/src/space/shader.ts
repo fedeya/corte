@@ -98,6 +98,14 @@ const Neighborhoods = Schema.Array(
     indexPass: Schema.Natural,
   }),
 )
+const Transfer = Schema.Struct({
+  direction: Schema.Literals(["toGrid", "toParticles"]),
+  kernel: Schema.Literal("quadratic"),
+  cells: Schema.Tuple([Schema.Natural, Schema.Natural, Schema.Natural]),
+  low: Vector,
+  high: Vector,
+  cellSize: Vector,
+})
 const StepGraph = Schema.Struct({
   temporaryBytes: Schema.Natural,
   calls: Schema.Array(
@@ -106,6 +114,7 @@ const StepGraph = Schema.Struct({
       count: Schema.Natural,
       dependencies: Schema.Array(Schema.Natural),
       neighbors: Schema.optionalKey(Neighborhoods),
+      transfer: Schema.optionalKey(Transfer),
     }),
   ),
 })
@@ -283,6 +292,7 @@ export interface Definition {
         readonly count?: number
         readonly dependencies: ReadonlyArray<number>
         readonly neighbors?: typeof Neighborhoods.Type
+        readonly transfer?: typeof Transfer.Type
       }>
     }
     readonly between?: string

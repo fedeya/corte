@@ -1,5 +1,6 @@
 import type { Definition } from "@corte/core/internal/space-engine"
 import type { Uniform } from "@corte/core/Pixels"
+import { gridBins, transferSource } from "./step-transfer.ts"
 import { spatialReads, spatialSource, type SpatialIndex } from "./step-neighbors.ts"
 import { checkLimits } from "./engine/computes.ts"
 import { type Call, type Column, type Population, fail } from "./step.ts"
@@ -15,7 +16,11 @@ type Slot = { readonly offset: number; readonly width: number; readonly until: n
 
 // Allocate contiguous floats per output. Fixed populations use absolute offsets,
 // the simulation population uses offsets in multiples of filmHeader.count.
-const allocate = ({ calls, results }: Plan, searches: ReadonlyArray<ReadonlyMap<string, SpatialIndex>>) => {
+const allocate = (
+  { calls, results }: Plan,
+  searches: ReadonlyArray<ReadonlyMap<string, SpatialIndex>>,
+  bins: ReturnType<typeof gridBins>,
+) => {
   const last = new Map<Call, Map<string, number>>()
   const use = (column: Column, index: number) => {
     if (column.from.kind !== "call") return
@@ -31,10 +36,9 @@ const allocate = ({ calls, results }: Plan, searches: ReadonlyArray<ReadonlyMap<
     let high = 0
     let live: Array<Slot> = []
     calls.forEach((call, i) => {
-      if ((call.count === "state") !== dynamic) return
       live = live.filter((slot) => slot.until >= i)
-      const reserve = (size: number, until: number) => {
-        const width = size * (call.count === "state" ? 1 : call.count)
+      const reserve = (size: number, until: number, population = call.count) => {
+        const width = size * (population === "state" ? 1 : population)
         let offset = 0
         for (const slot of live) {
           if (offset + width <= slot.offset) break
@@ -46,6 +50,15 @@ const allocate = ({ calls, results }: Plan, searches: ReadonlyArray<ReadonlyMap<
         high = Math.max(high, offset + width)
         return slot
       }
+      if (call.kind === "toGrid") {
+        const table = bins.get(call)
+        if (table?.first === i) {
+          if (!dynamic) table.heads = reserve(1, table.until).offset
+          const particles = call.lattice.position.count
+          if ((particles === "state") === dynamic) table.links = reserve(1, table.until, particles).offset
+        }
+      }
+      if ((call.count === "state") !== dynamic) return
       for (const table of new Set(searches[i]?.values())) {
         if (table.first === i) table.offset = reserve(2, table.until).offset
       }
@@ -110,8 +123,10 @@ const bindReads = (
 
 export const prepare = (plan: Plan) => {
   const { calls, results, update } = plan
-  const { reads, indexed } = spatialReads(calls)
-  const { fixed, stride, address } = allocate(plan, reads)
+  const bins = gridBins(calls)
+  const { reads, indexed: neighbors } = spatialReads(calls)
+  const indexed = neighbors || bins.size > 0
+  const { fixed, stride, address } = allocate(plan, reads, bins)
   const load = (at: string) => (indexed ? `filmScratchLoad(${at})` : `filmB[${at}]`)
   const store = (at: string, v: string) => (indexed ? `filmScratchStore(${at}, ${v});` : `filmB[${at}] = ${v};`)
   const checks: Array<string> = []
@@ -132,11 +147,11 @@ export const prepare = (plan: Plan) => {
     dependencies: ReadonlyArray<number>
     body: (block: string) => string
     neighbors?: Graph["passes"][number]["neighbors"]
+    transfer?: Graph["passes"][number]["transfer"]
   }> = []
   const passes = new Map<Call, number>()
   const dependency = (call: Call) => passes.get(call) ?? fail(call.program.name, "missing a step dependency")
   calls.forEach((call, i) => {
-    const { program } = call
     const prefix = `filmNode${i}_`
     const searches = reads[i] ?? new Map<string, SpatialIndex>()
     for (const table of new Set(searches.values())) {
@@ -152,10 +167,78 @@ export const prepare = (plan: Plan) => {
         { name: "Index positions", prefix, count: call.count, body: () => build, dependencies },
       )
     }
+    const exchange =
+      call.kind === "compute"
+        ? undefined
+        : transferSource(call, bins.get(call), {
+            read,
+            countOf,
+            fixed,
+            dependency,
+            issue: (axis) =>
+              checks.push(
+                `${call.program.name} needs one cell of margin on ${axis}. Enlarge the grid or keep particles one cell inside its bounds`,
+              ) - 1,
+            add: ({ name, count, dependencies, wgsl }) => {
+              const pass = sources.length
+              sources.push({
+                name,
+                count,
+                dependencies,
+                prefix,
+                body: () => `fn filmCall${pass}(index:u32,count:u32) {
+  ${wgsl}
+}`,
+              })
+              return pass
+            },
+          })
     const pass = sources.length
     passes.set(call, pass)
-    const where = `${program.name} #${pass + 1}`
+    const where = `${call.program.name} #${pass + 1}`
     const issue = (reason: string) => `filmStepIssue(${checks.push(`${where} ${reason}`) - 1}u);`
+    const stores: Array<string> = []
+    for (const { name: key, size } of call.program.outputs) {
+      const at = address(call, key, "index", size)
+      const v = (k: number) => (size === 1 ? `out.${key}` : `out.${key}[${k}]`)
+      stores.push(
+        `if (${parts(size, (k) => `filmNotFinite(${v(k)})`).join(" || ")}) { ${issue(`wrote a non-finite ${key}`)} }`,
+      )
+      if (call.kind === "compute" && call.program.bounded.some((o) => o.name === key)) {
+        const low = `${prefix}low_${key}`,
+          high = `${prefix}high_${key}`
+        params.push([low, ty(size)], [high, ty(size)])
+        const outside = `(out.${key} < values.${low}) | (out.${key} > values.${high})`
+        stores.push(
+          `if (${size === 1 ? outside : `any(${outside})`}) { ${issue(`wrote ${key} outside its declared bounds`)} }`,
+        )
+      }
+      if (at) stores.push(...parts(size, (k) => store(`${at} + ${k}u`, v(k))))
+    }
+    const element = i === 0 ? "struct FilmElement { index: u32, count: u32 }" : ""
+    if (call.kind !== "compute") {
+      if (!exchange) return fail(call.program.name, "missing transfer pass")
+      blocks[prefix] = call.program.code
+      const body = (block: string) => `
+${element}
+struct ${prefix}Outputs { ${fields(call.program.outputs)} }
+fn filmCall${pass}(index:u32,count:u32) {
+  var out: ${prefix}Outputs;
+  ${exchange.body(block)}
+  ${stores.join("\n  ")}
+}`
+      const { cells, low, high, width } = call.lattice
+      sources.push({
+        prefix,
+        body,
+        name: call.program.name,
+        count: call.count,
+        dependencies: exchange.dependencies,
+        transfer: { direction: call.kind, kernel: "quadratic", cells, low, high, cellSize: width },
+      })
+      return
+    }
+    const { program } = call
     const declarations: Array<string> = []
     const assignments: Array<string> = []
     const dependencies = new Set<number>()
@@ -183,26 +266,8 @@ fn ${prefix}load_${key}(index:u32) -> ${ty(column.size)} {
       params.push([label(i, key), type])
       assignments.push(`p.${key} = values.${label(i, key)};`)
     }
-    const stores: Array<string> = []
-    for (const { name: key, size } of program.outputs) {
-      const at = address(call, key, "index", size)
-      const v = (k: number) => (size === 1 ? `out.${key}` : `out.${key}[${k}]`)
-      stores.push(
-        `if (${parts(size, (k) => `filmNotFinite(${v(k)})`).join(" || ")}) { ${issue(`wrote a non-finite ${key}`)} }`,
-      )
-      if (program.bounded.some((o) => o.name === key)) {
-        const low = `${prefix}low_${key}`,
-          high = `${prefix}high_${key}`
-        params.push([low, ty(size)], [high, ty(size)])
-        const outside = `(out.${key} < values.${low}) | (out.${key} > values.${high})`
-        stores.push(
-          `if (${size === 1 ? outside : `any(${outside})`}) { ${issue(`wrote ${key} outside its declared bounds`)} }`,
-        )
-      }
-      if (at) stores.push(...parts(size, (k) => store(`${at} + ${k}u`, v(k))))
-    }
     const body = (block: string) => `
-${i === 0 ? "struct FilmElement { index: u32, count: u32 }" : ""}
+${element}
 ${declarations.join("\n")}
 struct ${prefix}Attributes { ${fields(program.attributes)} }
 struct ${prefix}Outputs { ${fields(program.outputs)} }
@@ -241,7 +306,8 @@ fn filmCall${pass}(index:u32, count:u32) {
     stride,
     checks,
     ...(indexed ? { indexed } : {}),
-    passes: sources.map(({ prefix, name, count, dependencies, body, neighbors }) => ({
+    passes: sources.map(({ prefix, name, count, dependencies, body, neighbors, transfer }) => ({
+      ...(transfer ? { transfer } : {}),
       ...(neighbors ? { neighbors } : {}),
       name,
       dependencies,
@@ -255,6 +321,7 @@ ${update}`
   const values = (args: Readonly<Record<string, Uniform>>, step: number, count: number, rate: number) => {
     const result: Record<string, Uniform> = {}
     calls.forEach((call, i) => {
+      if (call.kind !== "compute") return
       const made = call.values(args, { step, count, time: step / rate, deltaTime: 1 / rate }, i + 1)
       for (const [key, value] of Object.entries(made)) result[label(i, key)] = value
       if (!call.program.bounded.length) return
@@ -279,5 +346,11 @@ ${update}`
     })
     return result
   }
-  return { blocks, graph: calls.length ? graph : undefined, params, values, moving: calls.some((call) => call.moving) }
+  return {
+    blocks,
+    graph: calls.length ? graph : undefined,
+    params,
+    values,
+    moving: calls.some((call) => call.kind === "compute" && call.moving),
+  }
 }

@@ -46,6 +46,7 @@ export {
   type Read,
   wgsl,
 } from "./wgsl.ts"
+export { transfer } from "./transfer.ts"
 export { compute } from "./compute.ts"
 export { grid, grids, list, type At, type Edge, type Grid, type Grids, type List } from "./data.ts"
 export type { Computed } from "./computed.ts"

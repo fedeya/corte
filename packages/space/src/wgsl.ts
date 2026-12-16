@@ -10,7 +10,17 @@ import type { Edge } from "./data.ts"
 // once, named; its reads interpolate as the functions corte gives the program for it. A shared
 // declaration interpolates as its name, and the program gets it once, under a name of its own.
 
-// A reference to the current row is meaningful only in a simulation's returned expressions.
+// Local reads belong to a simulation row, a grid cell or a particle-cell pair.
+export interface ParticleRead {
+  readonly _tag: "ParticleRead"
+}
+export interface CellRead {
+  readonly _tag: "CellRead"
+}
+export interface OffsetRead {
+  readonly _tag: "OffsetRead"
+}
+export type LocalRead = StepRead | ParticleRead | CellRead | OffsetRead
 export interface StepRead {
   readonly _tag: "StepRead"
 }
@@ -547,7 +557,7 @@ export const declare = <const V extends ReadonlyArray<Hole | number>>(
   strings: TemplateStringsArray,
   ...holes: Holes<V> &
     ReadonlyArray<Hole> &
-    ([Extract<NeedsOf<V[number]>, StepRead | NeighborRead>] extends [never]
+    ([Extract<NeedsOf<V[number]>, LocalRead | NeighborRead>] extends [never]
       ? unknown
       : { readonly "pass step and neighbor values as arguments to the declared function": true })
 ): Declaration<NeedsOf<V[number]>> => {

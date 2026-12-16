@@ -884,6 +884,75 @@ source (`state`, `attributes` or the producing call's index). Equal `indexPass`
 values show where the GPU reused one index. Inspection describes the work
 scheduled for a step. Actual neighbor counts depend on the positions at that step.
 
+### Move quantities between particles and a grid
+
+Use `Space.transfer` to distribute a particle's mass and momentum, calculate a
+velocity per cell and sample those velocities back at the particle positions.
+Dividing the total momentum by the total mass gives heavier particles more
+influence. The same pattern can mix dyes, heat or other quantities.
+
+```ts
+import { Space } from "corte-video"
+
+const Velocity = Space.compute("Velocity", {
+  attributes: { mass: { size: 1 }, momentum: { size: 3 } },
+  outputs: { velocity: { size: 3 } },
+  wgsl: Space.wgsl`
+    if (attributes.mass > 0.0) {
+      output.velocity = attributes.momentum / attributes.mass;
+    }`,
+})
+
+export const Flow = Space.simulation("Flow", {
+  attributes: { mass: { size: 1 } },
+  state: {
+    position: { size: 3, bounds: { low: [0, 0, 0], high: [1, 1, 1] } },
+    velocity: { size: 3 },
+  },
+  init: Space.wgsl`
+    let side = f32(input.index % 2u) * 2.0 - 1.0;
+    output.position = vec3f(0.5 + side * 0.005, 0.5, 0.5);
+    output.velocity = vec3f(-side * 0.1, 0.0, 0.0);`,
+  update: ({ state, attributes, deltaTime }) => {
+    const links = Space.transfer(state.position, {
+      cells: [64, 64, 64], low: [0, 0, 0], high: [1, 1, 1], kernel: "quadratic",
+    })
+    const grid = links.toGrid({
+      mass: attributes.mass,
+      momentum: { size: 3, value: Space.wgsl`${attributes.mass} * ${state.velocity}` },
+    })
+    const { velocity } = links.toParticles(Velocity.with(grid))
+    return {
+      position: Space.wgsl`${state.position} + ${velocity} * ${deltaTime}`,
+      velocity,
+    }
+  },
+})
+
+export const flow = Flow.simulate({ mass: [1, 3], rate: 60, length: "1 second" })
+```
+
+Each transfer uses quadratic B-spline weights over a 3 × 3 × 3 neighborhood of
+cell centers. The weights sum to one. `toGrid` sums all contributions and leaves
+empty cells at zero. `toParticles` interpolates in the original row order. Applying
+both operations smooths a field. The example above models velocity exchange.
+A fluid solver also needs internal forces and boundary conditions.
+
+- Give a column directly or specify `size` for a WGSL expression. In both directions
+  `links.offset` is the cell center minus the particle position and `links.cellSize`
+  holds the three cell widths, both in scene units. They are local to this transfer's
+  expressions. The transfer applies the weight once to each expression.
+- A compute with grid attributes keeps that grid. Use columns with matching bounds
+  and dimensions even if two different grids hold the same number of cells.
+  Indexed list reads can still come from another population. Grid rows run x fastest.
+- Use at least three cells on each axis. Reserve one outer cell on each side.
+  For example, eight cells from 0 to 8 support positions from 1 inclusive to 7
+  exclusive. If a particle crosses that limit the frame reports the step, particle
+  and axis. Expand the box or constrain the motion.
+- Transfers live inside one update. Repeated deposits with the same positions
+  and grid share an index. Inspect `simulation.graph.calls` for each direction,
+  layout, cell size, row count and dependencies.
+
 ### A moving obstacle from the parts you draw
 
 Bake a closed part once before the timeline starts. The solid kernel loads asynchronously,

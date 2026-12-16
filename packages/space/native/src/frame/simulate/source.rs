@@ -211,6 +211,13 @@ fn stateAt(index: u32) -> FilmState {{
         // Include the layout and diagnostics in the source cache key.
         writeln!(source, "// graph {} {} {:?}", graph.fixed, graph.stride, graph.checks).unwrap();
         writeln!(source, "fn filmStepIssue(i: u32) {{ atomicMin(&filmStatus[{}u + i], filmStepNow); }}", MISSES + 1 + inputs.len()).unwrap();
+        // Dispatches are ordered by step. Only threads in the earliest failing
+        // dispatch compete for the smallest offending row of this check.
+        writeln!(source, "fn filmRowIssue(i: u32, row: u32) {{
+  if (atomicMin(&filmStatus[{}u + i], filmStepNow) >= filmStepNow) {{
+    atomicMin(&filmStatus[{}u + i], row);
+  }}
+}}", MISSES + 1 + inputs.len(), MISSES + 1 + inputs.len() + graph.checks.len()).unwrap();
         for (i, pass) in passes.iter().enumerate() {
             let count = match pass.count {
                 Some(n) if (1..=4_194_304).contains(&n) => format!("{n}u"),

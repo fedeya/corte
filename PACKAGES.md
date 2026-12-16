@@ -216,6 +216,7 @@ import each symbol from the package that implements it.
   [Materials](packages/space/src/compiler/materials.ts) resolves surface overrides,
   [shaders](packages/space/src/shader.ts), [compute runs](packages/space/src/compute.ts),
   [simulations](packages/space/src/simulation.ts) with [spatial queries](packages/space/src/step-neighbors.ts)
+  and [particle-grid transfers](packages/space/src/transfer.ts)
   (planned into each frame by [computes](packages/space/src/engine/computes.ts), and stepped
   once a process by the [renderer's simulations](packages/space/native/src/frame/simulate/mod.rs)) and
   [camera passes](packages/space/src/pass.ts),
