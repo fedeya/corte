@@ -44,7 +44,7 @@ export const motion = Command.make(
     every,
     output: stillPath.pipe(
       Flag.withDescription(
-        "Also draw each view's drawings one over another, the later the stronger, with their paths, over the run's first frame, dimmed, to this picture: .png, .jpg or .webp",
+        "Also draw each view's drawings one over another, as an onion skin, the later the stronger, with their paths, over the run's first frame, dimmed, to this picture: .png, .jpg or .webp",
       ),
       Flag.optional,
     ),
@@ -182,7 +182,7 @@ export const motion = Command.make(
   ),
 ).pipe(
   Command.withDescription(
-    "Follow views over a run of frames: where each was, its drawings and how long each is held, how fast it went, and where it entered, left or jumped",
+    "Follow views over a run of frames: where each was, how fast it went, where it entered, left or jumped, and its drawings, how long each is held (on ones, twos…) and how far each moves",
   ),
   Command.withExamples([
     { command: "corte motion Film.ts --view Ball --json", description: "Where the ball goes over the whole film" },
