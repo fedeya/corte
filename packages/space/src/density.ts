@@ -1,10 +1,9 @@
-import * as Data from "@corte/core/internal/shader"
 import { type Definition, maxPoints } from "@corte/core/internal/space-engine"
 import { type Bounds, Computed, isComputed } from "./computed.ts"
-import { grid, type Grid, type List } from "./data.ts"
+import type { List } from "./data.ts"
 import { insertRow, spatialWidth } from "./step-neighbors.ts"
+import { axes, empty, lattice, positive, SampledGrid } from "./sampled-grid.ts"
 
-type Triple = readonly [number, number, number]
 interface Options {
   readonly radius: number
   readonly cellSize: number
@@ -80,16 +79,7 @@ const extent = (values: Float32Array): Bounds => {
   return { low, high }
 }
 
-const empty = (step: number, issue?: string) =>
-  new Data.Grid<3, 1>(
-    3,
-    1,
-    "corners",
-    { cells: [2, 2, 2], low: [0, 0, 0], high: [step, step, step], values: new Float32Array(8) },
-    issue,
-  )
 const invalid = (reason: string) => empty(1, "Space.density: " + reason)
-const positive = (n: number) => Number.isFinite(n) && n >= 2 ** -126
 
 /**
  * Reconstruct a scalar grid from a list of xyz positions. Each particle spreads
@@ -102,6 +92,8 @@ const positive = (n: number) => Number.isFinite(n) && n >= 2 ** -126
  * of that distance and covers the particles plus their support and a layer of zeros.
  * GPU positions need `bounds` on the compute output or simulation state. An empty
  * list gives eight zero samples between the origin and one cell away on each axis.
+ * Pass the result to `Space.field.toGrid` as its sampling box to keep these corners
+ * when adding a shape to the density.
  *
  * ```ts
  * import { Space } from "corte-video"
@@ -114,7 +106,7 @@ const positive = (n: number) => Number.isFinite(n) && n >= 2 ** -126
  *
  * @category constructors
  */
-export const density = (points: List<3, true>, options: Options): Grid<3, 1> => {
+export const density = (points: List<3, true>, options: Options): SampledGrid => {
   if (points.issue !== undefined) return invalid(points.issue)
   if (points.size !== 3) return invalid("give a list of xyz positions with size 3")
   if (points.count > maxPoints) return invalid(`give at most ${maxPoints} particles, got ${points.count}`)
@@ -138,22 +130,12 @@ export const density = (points: List<3, true>, options: Options): Grid<3, 1> => 
   } else {
     box = extent(values)
   }
-  // Snap before padding so moving the input box never shifts the lattice.
-  const axes = (f: (i: 0 | 1 | 2) => number): Triple => [f(0), f(1), f(2)]
-  const first = axes((i) => Math.floor(((box.low[i] ?? Number.NaN) - radius) / cellSize) - 1)
-  const last = axes((i) => Math.ceil(((box.high[i] ?? Number.NaN) + radius) / cellSize) + 1)
-  const cells = axes((i) => last[i] - first[i] + 1)
-  const count = cells[0] * cells[1] * cells[2]
-  if (!Number.isSafeInteger(count) || count > maxPoints) {
-    return invalid(
-      `${cells.join(" × ")} samples need ${count * 4} bytes for the field (limit ${maxPoints} samples). Increase cellSize or tighten position bounds`,
-    )
-  }
-  const low = axes((i) => Math.fround(first[i] * cellSize))
-  const high = axes((i) => Math.fround(last[i] * cellSize))
-  if ([...low, ...high].some((x) => !Number.isFinite(x) || Math.abs(x) >= cellSize * 2 ** 23)) {
-    return invalid("samples lose GPU precision. Increase cellSize or move positions closer to the origin")
-  }
+  const samples = lattice(cellSize, {
+    low: axes((i) => (box.low[i] ?? Number.NaN) - radius),
+    high: axes((i) => (box.high[i] ?? Number.NaN) + radius),
+  })
+  if (typeof samples === "string") return invalid(samples)
+  const { count, first, cells } = samples
   const field = new Computed(
     {
       program,
@@ -167,5 +149,5 @@ export const density = (points: List<3, true>, options: Options): Grid<3, 1> => 
     "value",
     1,
   )
-  return grid(field, { cells, low, high, at: "corners" })
+  return new SampledGrid(samples, field)
 }
