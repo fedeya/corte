@@ -316,8 +316,8 @@ one family is often enough.
 - **Lospec** palettes, for dithered and pixel looks: `curl https://lospec.com/palette-list/<slug>.json`
   gives `{"colors": ["0f380f", …]}`, which become a dither filter's palette:
   `Filters.Dither.with({ palette: colors.map((hex) => `#${hex}`) })`. Credit the palette's author.
-- Ramps between two colors, in a perceptual space: `culori` (`interpolate([a, b], "oklch")`,
-  then `formatHex`), or oklch.com to pick by eye.
+- Ramps between two colors: `Scene.colorInterpolator("oklab")(a, b, share)` mixes as a
+  gradient does (`"oklch"` for vivid steps), or oklch.com to pick by eye.
 
 ## FFmpeg recipes
 

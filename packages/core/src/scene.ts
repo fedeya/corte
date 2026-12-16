@@ -221,6 +221,61 @@ export type Transform = typeof Transform.Type
 const Stop = Schema.Struct({ offset: Unit, color: Color, opacity: Schema.optional(Unit) })
 
 /**
+ * How colors are mixed between two stops of a gradient or `Filters.GradientMap`, in the words of
+ * CSS Color 4's `in …`. Alpha is premultiplied in each, as CSS mixes, so a stop fading to
+ * `transparent` adds no color of its own. Left out, it's `"oklab"`, as CSS mixes by default and as
+ * `Scene.colorInterpolator("oklab")` mixes: red to blue passes `#8C53A2` halfway, evenly bright.
+ *
+ * - `"oklch"` keeps the colors' chroma and turns their hue the shorter way round: red to blue
+ *   passes a vivid magenta. `"oklch longer hue"` turns the long way, through the rainbow, and
+ *   `"oklch increasing hue"` or `"oklch decreasing hue"` always one way round, as CSS's.
+ * - `"srgb"` mixes the encoded values, as most design tools do: red to blue passes `#800080`. A
+ *   browser mixes a CSS gradient of hex, `rgb()` or named colors this way too, though corte
+ *   reads every color the same however it's written, so copy such a gradient with `"srgb"`.
+ * - `"srgb-linear"` mixes light, as two lamps add up: brighter in the middle.
+ *
+ * ```ts
+ * import { Scene } from "corte-video"
+ *
+ * const rainbow = Scene.Paint.Linear({
+ *   from: { x: 0, y: 0 },
+ *   to: { x: "100%", y: 0 },
+ *   interpolation: "oklch longer hue",
+ *   stops: [
+ *     { offset: 0, color: "#FF3B3B" },
+ *     { offset: 1, color: "#B53BFF" },
+ *   ],
+ * })
+ * ```
+ *
+ * @category style
+ */
+export const ColorInterpolation = Schema.Literals(Css.interpolations)
+export type ColorInterpolation = typeof ColorInterpolation.Type
+
+/**
+ * The color `share` of the way between two colors, mixed as `interpolation` says: what a gradient
+ * with that `interpolation` shows at the same share, so a keyframed color and a gradient between
+ * the same colors agree. Alpha is premultiplied, and a share past 0 or 1, as an easing that
+ * overshoots gives, goes on past the end. It returns `#RRGGBB`, or `#RRGGBBAA` when translucent,
+ * clamped into sRGB.
+ *
+ * ```ts
+ * import { Scene } from "corte-video"
+ *
+ * const mix = Scene.colorInterpolator("oklab")
+ * const dusk = mix("#1D2B53", "#FF77A8", 0.4)
+ * const steps = [0, 0.25, 0.5, 0.75, 1].map((share) => mix("#1D2B53", "#FF77A8", share))
+ * ```
+ *
+ * @category style
+ */
+export const colorInterpolator =
+  (interpolation: ColorInterpolation) =>
+  (from: string, to: string, share: number): string =>
+    Css.mix(from, to, share, interpolation)
+
+/**
  * A gradient's stops: an array, so stops worked out in a loop need no tuple, and at least one,
  * which decoding checks.
  */
@@ -235,15 +290,21 @@ const Repeat = Coordinate.check(
 )
 const PaintCases = taggedEnum(
   {
-    Linear: { from: Position, to: Position, stops: Stops },
+    Linear: { from: Position, to: Position, stops: Stops, interpolation: Schema.optional(ColorInterpolation) },
     Radial: {
       center: Position,
       radius: Length,
       /** Vertical radius for an elliptical gradient, such as a vignette on a wide frame. */
       radiusY: Schema.optional(Length),
       stops: Stops,
+      interpolation: Schema.optional(ColorInterpolation),
     },
-    Conic: { center: Position, angle: Schema.optional(Schema.Finite), stops: Stops },
+    Conic: {
+      center: Position,
+      angle: Schema.optional(Schema.Finite),
+      stops: Stops,
+      interpolation: Schema.optional(ColorInterpolation),
+    },
     Pattern: {
       width: Dimension,
       height: Dimension,

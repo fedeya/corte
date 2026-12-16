@@ -75,6 +75,11 @@ export const PosterizeParams = Schema.Struct({
 export const GradientMapParams = Schema.Struct({
   /** Two colors or more, for the darkest pixels to the lightest, evenly spaced. */
   colors: Colors,
+  /**
+   * How the map mixes between two of its colors, as a gradient's `interpolation`: in OKLab when
+   * left out. The colors are opaque, so their alpha plays no part.
+   */
+  interpolation: Schema.optional(Scene.ColorInterpolation),
 })
 
 // The noise both filters read: its waves `size` of the layer's units across, its `detail` octaves.
@@ -108,6 +113,17 @@ export const HolesParams = Schema.Struct({
 
 const packHex = (color: string): number => Number.parseInt(color.slice(1), 16)
 
+// The filter steps straight between the colors it's handed, so a map's colors go to it mixed as
+// `Css.mix` mixes them, this many steps between two of the film's, which the filter keeps exactly.
+// So close together, a straight step between two of them strays by less than a level.
+const rampSteps = 64
+const ramp = (colors: ReadonlyArray<string>, interpolation: Css.Interpolation | undefined): ReadonlyArray<string> =>
+  colors.flatMap((from, index) => {
+    const to = colors[index + 1]
+    if (to === undefined) return [from]
+    return Array.from({ length: rampSteps }, (_, step) => Css.mix(from, to, step / rampSteps, interpolation))
+  })
+
 const toNative = {
   Dither: ({ palette, pattern = "bayer4", bias = 0 }: typeof DitherParams.Type) => ({
     kind: "Dither" as const,
@@ -117,9 +133,9 @@ const toNative = {
   }),
   Grain: ({ amount, size = 2, seed = 0 }: typeof GrainParams.Type) => ({ kind: "Grain" as const, amount, size, seed }),
   Posterize: ({ levels }: typeof PosterizeParams.Type) => ({ kind: "Posterize" as const, levels }),
-  GradientMap: ({ colors }: typeof GradientMapParams.Type) => ({
+  GradientMap: ({ colors, interpolation }: typeof GradientMapParams.Type) => ({
     kind: "GradientMap" as const,
-    colors: colors.map(packHex),
+    colors: ramp(colors, interpolation).map(packHex),
   }),
   Displace: ({ amount, size, detail = 2, seed = 0, offset }: typeof DisplaceParams.Type) => ({
     kind: "Displace" as const,
