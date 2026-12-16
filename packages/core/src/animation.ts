@@ -566,7 +566,9 @@ export const overlay: {
       )
       // A field the pose under it leaves out stays out where the overlay doesn't show.
       const has = Object.hasOwn(under, name)
-      const below: unknown = has ? Reflect.get(under, name) : undefined
+      // A field the pose computes, a getter's, is read as the pose gives it.
+      const owned = Object.getOwnPropertyDescriptor(under, name)
+      const below: unknown = owned === undefined ? undefined : "value" in owned ? owned.value : owned.get?.call(under)
       const start = points[0]?.at ?? 0
       const last = points.at(-1)?.at ?? start
       // At `end` the overlay stops where it is and goes out from there: nothing after it comes in.
