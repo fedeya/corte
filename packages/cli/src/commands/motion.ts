@@ -7,7 +7,7 @@ import * as Flag from "effect/cli/Flag"
 import * as Film from "@corte/core/Film"
 import * as MovieInternal from "@corte/core/internal/movie"
 import * as Output from "@corte/core/internal/output"
-import * as Movie from "@corte/core/Movie"
+import * as Drawings from "@corte/core/internal/drawings"
 import * as Shots from "@corte/core/internal/shots"
 import * as Still from "@corte/core/internal/still"
 import * as Focus from "../reading/focus.ts"
@@ -41,7 +41,7 @@ export const motion = Command.make(
     every,
     output: stillPath.pipe(
       Flag.withDescription(
-        "Also draw the paths over the run's first frame, dimmed, to this picture: .png, .jpg or .webp",
+        "Also draw each view's drawings one over another, as an onion skin, the later the stronger, with their paths, over the run's first frame, dimmed, to this picture: .png, .jpg or .webp",
       ),
       Flag.optional,
     ),
@@ -60,33 +60,71 @@ export const motion = Command.make(
         { length: Math.ceil((endFrame - startFrame) / every) },
         (_, at) => startFrame + at * every,
       )
-      // Where every view lands on each frame looked at, and the shot it's in.
+      // Where every view lands on each frame looked at, what it draws there, and the shot it's in.
       const frames = yield* Monitor.spinning(
         `following ${names.join(", ")} over ${indices.length} frames`,
         Effect.forEach(indices, (index) =>
-          Effect.map(Movie.inspect(prepared, Film.FrameIndex.make(index)), ({ views }): Motion.Frame => ({
+          Effect.map(Drawings.inspect(prepared, Film.FrameIndex.make(index)), ({ views, drawings }): Motion.Frame => ({
             frame: index,
             shot: Shots.shotAt(prepared.shots, index)?.key,
-            instances: views.map(Focus.rounded),
+            // What it draws, only for the views followed: the rest are named, should one be missing.
+            instances: views.map((view) =>
+              names.includes(view.name)
+                ? { ...Focus.rounded(view), drawing: drawings.get(view.instance) }
+                : Focus.rounded(view),
+            ),
           })),
         ),
       )
       // Where each shot starts, from the film's shots rather than the samples: exact however sparse.
       const cuts = Motion.cutsOf(prepared.shots, startFrame, endFrame)
-      const motions = names.map((name) => Motion.analyze(name, frames, cuts, { width, height, fps }))
+      const followed = names.map((name) => Motion.follow(name, frames, cuts, { width, height, fps }))
+      const motions = followed.map(({ motion }) => motion)
       const missing = motions.flatMap(({ view: name, drawn }) => (drawn === 0 ? [name] : []))
       if (missing.length > 0) {
         const drawn = [...new Set(frames.flatMap(({ instances }) => instances.map(({ view: name }) => name)))]
         return yield* new Motion.MotionError({ missing, startFrame, endFrame, drawn })
       }
       const coverage = { startFrame, endFrame, every, sampled: frames.length }
-      // The paths over the run's first frame, when asked for.
+      // The drawings and paths over the run's first frame, when asked for.
+      const { shown, warnings: thinned } = Motion.shownOf(motions)
       const drawn = Option.isNone(output)
         ? undefined
         : yield* Effect.gen(function* () {
             const still = yield* stillOf(output.value, Option.none())
             const reference = yield* prepared.sceneAt(startFrame)
-            const picture = Motion.trail(reference, motions, {
+            // Each drawing shown, alone on the frame it starts on: the instance of its view drawn
+            // where the drawing is, found again on a frame inspected again.
+            const starts = [
+              ...new Set(
+                shown.flatMap(
+                  ({ motion, path, drawing }) => motions[motion]?.paths[path]?.drawings[drawing]?.startFrame ?? [],
+                ),
+              ),
+            ]
+            const inspected = new Map(
+              yield* Monitor.spinning(
+                `drawing ${shown.length} drawings`,
+                Effect.forEach(starts, (frame) =>
+                  Effect.map(
+                    Drawings.inspect(prepared, Film.FrameIndex.make(frame)),
+                    (found) => [frame, found] as const,
+                  ),
+                ),
+              ),
+            )
+            // Each drawing by the instance that drew it on its first frame, which that frame,
+            // inspected again, names the same.
+            const ghosts = shown.flatMap((each): ReadonlyArray<Motion.Ghost> => {
+              const drawing = motions[each.motion]?.paths[each.path]?.drawings[each.drawing]
+              const instance = followed[each.motion]?.instances[each.path]?.[each.drawing]
+              const found = drawing === undefined ? undefined : inspected.get(drawing.startFrame)
+              const nodes = instance === undefined ? undefined : found?.drawings.get(instance)
+              return found === undefined || nodes === undefined
+                ? []
+                : [{ ...each, frame: Drawings.only(found.scene, new Set(nodes)) }]
+            })
+            const picture = Motion.trail(reference, motions, ghosts, {
               labeled: prepared.assets.fonts.defaultFamily !== undefined,
             })
             const canvas = yield* canvasFor(prepared.assets, picture)
@@ -102,7 +140,11 @@ export const motion = Command.make(
             yield* Output.publish(output.value, (path) => fs.writeFile(path, done.bytes))
             return { output: output.value, ...stillFacts(still.format, done), drawn: done }
           })
-      const warnings = [...Motion.warningsOf(every), ...(drawn?.warnings ?? [])]
+      const warnings = [
+        ...Motion.warningsOf(every),
+        ...(drawn === undefined ? [] : thinned),
+        ...(drawn?.warnings ?? []),
+      ]
       const trail =
         drawn === undefined ? {} : { trail: { output: drawn.output, format: drawn.format, bytes: drawn.bytes } }
       yield* answer(
@@ -114,7 +156,7 @@ export const motion = Command.make(
               `cut at frame ${cut.frame}${cut.from === undefined ? "" : `: ${cut.from}`}${cut.to === undefined ? "" : ` → ${cut.to}`}`,
           ),
           ...motions.flatMap(Motion.describe),
-          ...(drawn === undefined ? [] : [`The paths over frame ${startFrame}: ${drawn.output}`]),
+          ...(drawn === undefined ? [] : [`The drawings and paths over frame ${startFrame}: ${drawn.output}`]),
           ...warnings.map((warning) => `Warning: ${warning}`),
         ],
         Effect.gen(function* () {
@@ -138,7 +180,7 @@ export const motion = Command.make(
   ),
 ).pipe(
   Command.withDescription(
-    "Follow views over a run of frames: where each was, how fast it went, and where it entered, left or jumped",
+    "Follow views over a run of frames: where each was, how fast it went, where it entered, left or jumped, and its drawings, how long each is held (on ones, twos…) and how far each moves",
   ),
   Command.withExamples([
     { command: "corte motion Film.ts --view Ball --json", description: "Where the ball goes over the whole film" },
@@ -153,6 +195,10 @@ export const motion = Command.make(
     {
       command: "corte motion Film.ts --view Ball,Kite --shot sky --output out/paths.png",
       description: "Both paths drawn over the shot's first frame, to see them at a glance",
+    },
+    {
+      command: "corte motion Film.ts --view Fox --range 1s:1.5s --output out/onion.png",
+      description: "A walk on twos: its drawings one over another, as an onion skin, and how far each moves",
     },
   ]),
 )

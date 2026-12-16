@@ -30,6 +30,7 @@ blind screenings and taste files belong to `corte-director`.)
 | Fine joints / alignment | `corte frame Film.ts --at <f> --focus Part --output out/part.png`, or a region no view holds (inside a shader, a Space world or a drawing function): `--region 560x420+0+340`, width x height + x + y |
 | A part across time | `corte strip Film.ts --frames ... --focus Part` follows the view on each frame; `--region 560x420+0+340` keeps one region, of a film or of `out/film.mp4` |
 | Trajectory & jumps | `corte motion Film.ts --view Name --output out/paths.png` |
+| Spacing of drawings (twos, onion skin) | `corte motion Film.ts --view Name --range 1s:1.5s --output out/onion.png`: each drawing, how long it's held and how far it moves, drawn one over another |
 | Revision pixel diff | `corte snapshot save ...` before edit, `corte snapshot check Film.ts --json` after |
 | Layout boxes & sizes | `corte inspect Film.ts --at <f> --json` |
 | Footage text / state changes | `corte find screen.mp4 --text "..."` or `--changes --region 470x1040+0+0` (width x height + x + y) |

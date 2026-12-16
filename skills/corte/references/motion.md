@@ -53,9 +53,11 @@ export const moves = (now: Video.Now, drop: Moment.Moment, land: Moment.Moment, 
 - Keep constant speed for a conveyor, credits or a camera already moving across a cut.
   Ease into a hit and out of a reveal. Let a spring overshoot scale or position only if the
   material yields. Keep opacity and color within range. See `Easing.spring` and `Easing.cubicBezier`.
-- For stop motion hold a pose across frames with `Video.posterize`. For a fixed number of jumps
-  across a varying duration use `Easing.steps`. Change the shot's frame rate as a test. Only
-  frame-counted actions should change duration.
+- For stop motion or drawings on twos hold a pose across frames with `Video.posterize`. For a
+  fixed number of jumps across a varying duration use `Easing.steps`. Change the shot's frame rate
+  as a test. Only frame-counted actions should change duration. Check the spacing with
+  `corte motion --view Name --range ... --output out/onion.png`: it lists each drawing, how long
+  it's held and how far it moves from the one before, and draws them one over another.
 - Act a character with key poses. Give its view its controls as props (turn, lids, which mouth),
   then stack gestures over a rest pose: `pipe(rest, Animation.overlay(t, keys, { as: Face,
   fadeIn, fadeOut }), …)`. Key a blink or a glance in seconds from a mark; key a turn at the

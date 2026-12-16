@@ -1,5 +1,4 @@
 import type * as PlaybackId from "../film/playback-id.ts"
-import { ModelsId } from "../space/resources.ts"
 import type * as Config from "effect/Config"
 import * as Cause from "effect/Cause"
 import * as Engine from "./engine.ts"
@@ -60,10 +59,10 @@ import * as Film from "../film/value.ts"
 import type * as Mix from "../mix.ts"
 import * as Moment from "../moment.ts"
 import * as Scene from "../scene.ts"
-import * as Inspect from "../layout/inspect.ts"
+import * as Drawings from "./drawings.ts"
 import type { InspectedNode, InspectedView } from "../layout/inspect.ts"
 import type { Finding as LayoutFinding } from "../layout/layout.ts"
-import * as Layout from "../layout/layout.ts"
+import type * as Layout from "../layout/layout.ts"
 import * as Output from "./output.ts"
 import { type DrawError, Rasterizer } from "./rasterizer.ts"
 import * as Soundtrack from "../audio/soundtrack.ts"
@@ -368,24 +367,15 @@ export const inspect = Effect.fn("Movie.inspect")(function* <E>(
   prepared: Film.Prepared<E>,
   frame: Film.FrameIndex,
 ): Effect.fn.Return<Inspection, E | Film.FrameError> {
-  const scene = yield* prepared.sceneAt(frame)
-  const { assets } = prepared
-  const laid = Layout.lay(scene, assets.fonts, Layout.sizesOf(assets))
-  const layout = Inspect.nodes(laid, assets.fonts, {
-    models: assets[ModelsId],
-    lottieLayers: (asset, seconds) => {
-      const video = assets.videos.get(Scene.AssetId.make(asset))
-      return video?.kind === "vector" ? video.layersAt(seconds) : undefined
-    },
-  })
+  const { scene, layout, views, errors, findings } = yield* Drawings.inspect(prepared, frame)
   return {
     frame,
     time: frame / prepared.video.fps,
     scene,
     layout,
-    views: Inspect.views(layout),
-    errors: laid.errors.map((error) => error.inFrame(frame)),
-    findings: laid.findings,
+    views,
+    errors: errors.map((error) => error.inFrame(frame)),
+    findings,
   }
 })
 
