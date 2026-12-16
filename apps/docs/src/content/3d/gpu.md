@@ -141,6 +141,99 @@ Return a column or a WGSL expression for each field, here the smoothed height an
 
 `examples/features/Cord.ts` in the repository moves a cord this way.
 
+## Particles close enough to interact
+
+A flock steers by its neighbours: each bird averages its velocity with the birds within two units. `Space.input.neighbors` gives a `Space.compute` inside a simulation update a loop over the rows near each one. Bind it to a column of 3D positions.
+
+```ts
+import { Space } from "corte-video"
+
+const near = Space.input.neighbors("near", { radius: 2 })
+const speeds = Space.input.list("speeds", { size: 3 })
+const Align = Space.compute("Align", {
+  outputs: { velocity: { size: 3 } },
+  wgsl: Space.wgsl`
+    var sum = ${speeds.load}(input.index);
+    var n = 1.0;
+    ${near.forEach(({ index }) => Space.wgsl`
+      sum += ${speeds.load}(${index});
+      n += 1.0;`)}
+    output.velocity = sum / n;`,
+})
+
+export const Flock = Space.simulation("Flock", {
+  state: { position: { size: 3 }, velocity: { size: 3 } },
+  init: Space.wgsl`
+    output.position = vec3f(f32(input.index), 0.0, 0.0);
+    output.velocity = vec3f(0.0, random(input.index, 42u), 0.0);`,
+  update: ({ state, deltaTime }) => {
+    const { velocity } = Align.with({ near: state.position, speeds: state.velocity })
+    return {
+      position: Space.wgsl`${state.position} + ${velocity} * ${deltaTime}`,
+      velocity,
+    }
+  },
+})
+```
+
+The callback writes the loop's body once. On the GPU the loop visits every other row within the radius once, rows at the same position and exactly on the boundary included, and a bird alone keeps its velocity. Each visit gives the neighbour's original `index`, the `offset` from this row to it and `distanceSquared`. Use `continue` to skip a row and `break` to stop.
+
+- Rows come in cell order, then by index within a cell, so the first isn't always the nearest.
+- A dense cluster costs work in proportion to the square of how many are in it.
+- Bind `near` to a predicted position column to ask about the prediction. Calls in one step that ask about the same column and radius share one index.
+
+## Moving quantities between particles and a grid
+
+`Space.transfer` spreads what particles carry onto a grid and reads the grid back at their positions. Here each particle deposits its mass and momentum, a call works out a velocity per cell, and the particles sample it back, so heavier particles count for more. The same pattern mixes dye or heat.
+
+```ts
+import { Space } from "corte-video"
+
+const Velocity = Space.compute("Velocity", {
+  attributes: { mass: { size: 1 }, momentum: { size: 3 } },
+  outputs: { velocity: { size: 3 } },
+  wgsl: Space.wgsl`
+    if (attributes.mass > 0.0) {
+      output.velocity = attributes.momentum / attributes.mass;
+    }`,
+})
+
+export const Flow = Space.simulation("Flow", {
+  attributes: { mass: { size: 1 } },
+  state: {
+    position: { size: 3, bounds: { low: [0, 0, 0], high: [1, 1, 1] } },
+    velocity: { size: 3 },
+  },
+  init: Space.wgsl`
+    let side = f32(input.index % 2u) * 2.0 - 1.0;
+    output.position = vec3f(0.5 + side * 0.005, 0.5, 0.5);
+    output.velocity = vec3f(-side * 0.1, 0.0, 0.0);`,
+  update: ({ state, attributes, deltaTime }) => {
+    const links = Space.transfer(state.position, {
+      cells: [64, 64, 64], low: [0, 0, 0], high: [1, 1, 1], kernel: "quadratic",
+    })
+    const grid = links.toGrid({
+      mass: attributes.mass,
+      momentum: { size: 3, value: Space.wgsl`${attributes.mass} * ${state.velocity}` },
+    })
+    const { velocity } = links.toParticles(Velocity.with(grid))
+    return {
+      position: Space.wgsl`${state.position} + ${velocity} * ${deltaTime}`,
+      velocity,
+    }
+  },
+})
+
+export const flow = Flow.simulate({ mass: [1, 3], rate: 60, length: "1 second" })
+```
+
+`toGrid` sums every particle's share into each cell and leaves empty cells at zero. `toParticles` reads the grid back in the particles' order. Each share is weighted over the 3 × 3 × 3 cells round the particle, the weights summing to one, so a round trip smooths a field. This exchanges velocity only: a fluid also needs its inner forces and walls.
+
+- Give a column, or a WGSL expression with its `size`. In it, `links.offset` is the cell's centre minus the particle's position and `links.cellSize` the cell's three widths, in scene units.
+- A compute that takes a grid's columns as attributes runs once per cell, x fastest. Give it columns of grids with the same bounds and cells.
+- Give at least three cells on each axis and keep particles one cell inside the box: eight cells from 0 to 8 hold positions from 1 up to 7. A particle that crosses fails the frame, naming the step, the particle and the axis.
+- A transfer lives inside one update. Deposits from the same positions onto the same grid share an index.
+
 ## A moving obstacle from the parts you draw
 
 Drops that hit a turning cup need how far each one is from it. `Space.distanceField` measures a closed part once, and the simulation moves it:
@@ -186,7 +279,7 @@ Only `update` reads a moving field. Test `valid` first: it's false outside the b
 
 A mistake in a block fails the frame and names its line; a simulation's bad options fail in the timeline. The GPU counts elements whose output or state isn't finite or leaves its bounds, and points whose color, diameter or opacity is out of range: the frame fails with the program, the field, the step and the count.
 
-`corte frame --json` lists each run under `computes` with its count, inputs, bytes and bounds. A `simulation` adds its rate and the step read, `graph.calls` for a connected `update`, and `distanceFields` with each field's size, spacing and `pose`, three rows that take a local point into the world. In the repository, `examples/features/Compute.ts` draws a million birds over grass a computed wind bends, and `examples/features/Rain.ts` rain off a moving umbrella.
+`corte frame --json` lists each run under `computes` with its count, inputs, bytes and bounds. A `simulation` adds its rate and the step read, `graph.calls` for a connected `update` (each call's `neighbors` and transfers, and an equal `indexPass` where calls shared an index), and `distanceFields` with each field's size, spacing and `pose`, three rows that take a local point into the world. In the repository, `examples/features/Compute.ts` draws a million birds over grass a computed wind bends, and `examples/features/Rain.ts` rain off a moving umbrella.
 
 ## Limits
 
