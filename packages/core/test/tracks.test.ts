@@ -283,11 +283,56 @@ describe("an overlay at its edges", () => {
     ).toBe("#FF000000")
   })
 
+  it("reads records by symbol, getters in the pose under it, and a last key with no fade out", () => {
+    const joint = Symbol("joint")
+    const Rotations = Schema.Record(Schema.Symbol, Schema.Finite)
+    expect(
+      Animation.interpolate(
+        0.5,
+        [
+          [0, { [joint]: 0 }],
+          [1, { [joint]: 10 }],
+        ],
+        { as: Rotations },
+      )[joint],
+    ).toBe(5)
+    const X = Schema.Struct({ x: Schema.Finite })
+    const under = {
+      get x() {
+        return 2
+      },
+    }
+    expect(Animation.overlay(under, 0, [[1, { x: 10 }]], { as: X }).x).toBe(2)
+    expect(Animation.overlay({ x: 0 }, 1, [[1, { x: 10 }]], { as: X, fadeOut: 0 }).x).toBe(10)
+    expect(Animation.overlay({ x: 0 }, 1.01, [[1, { x: 10 }]], { as: X, fadeOut: 0 }).x).toBe(0)
+  })
+
+  it("says what's wrong in words, a bigint included", () => {
+    const Count = Schema.BigInt.check(Schema.isGreaterThanBigInt(0n))
+    expect(mistake(() => Animation.interpolate(0, [[0, -1n]], { as: Count }))).toBe(
+      "IllegalArgumentError: Animation.interpolate: the key at 0 sets its value to -1n, which isn't a value it takes",
+    )
+  })
+
   it("says so when a weight mixes a field to a value its schema doesn't take", () => {
     const NotZero = Schema.Struct({ x: Schema.Finite.check(Schema.makeFilter((n: number) => n !== 0)) })
     expect(mistake(() => Animation.overlay({ x: -1 }, 0, [[0, { x: 1 }]], { as: NotZero, weight: 0.5 }))).toBe(
       "IllegalArgumentError: Animation.overlay: at 0, x mixed 0.5 of the way from -1 to 1 is 0, which isn't a value it takes",
     )
+    // Nor can a weight hide what the keys themselves give.
+    expect(
+      mistake(() =>
+        Animation.overlay(
+          { x: 2 },
+          0.5,
+          [
+            [0, { x: -1 }],
+            [1, { x: 1 }],
+          ],
+          { as: NotZero, weight: 0.5 },
+        ),
+      ),
+    ).toBe("IllegalArgumentError: Animation.overlay: at 0.5, its keys give x 0, which isn't a value it takes")
   })
 })
 

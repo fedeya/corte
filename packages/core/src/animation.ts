@@ -1,4 +1,5 @@
 import * as Cause from "effect/Cause"
+import * as Formatter from "effect/Formatter"
 import * as Function from "effect/Function"
 import * as Predicate from "effect/Predicate"
 import * as Schema from "effect/Schema"
@@ -317,7 +318,7 @@ export function interpolate<S extends Schema.Top>(
     easing,
   )
   if (Schema.is(Schema.toType(schema))(value)) return value
-  throw mistake(`${what}: at ${t} the track gives ${JSON.stringify(value)}, which isn't a value its schema takes`)
+  throw mistake(`${what}: at ${t} the track gives ${Formatter.format(value)}, which isn't a value its schema takes`)
 }
 
 // What `at` a track read with `along` keys at: numbers for a number, the film's marks for `now`.
@@ -378,7 +379,7 @@ const valid = (
   return (value: unknown, index: number) => {
     if (!takes(value)) {
       throw mistake(
-        `${what}: the key at ${String(track[index]?.[0])} sets ${String(name)} to ${JSON.stringify(value)}, which isn't a value it takes`,
+        `${what}: the key at ${String(track[index]?.[0])} sets ${String(name)} to ${Formatter.format(value)}, which isn't a value it takes`,
       )
     }
     return value
@@ -564,9 +565,8 @@ export const overlay: {
           : [],
       )
       // A field the pose under it leaves out stays out where the overlay doesn't show.
-      const owned = Object.getOwnPropertyDescriptor(under, name)
-      const has = owned !== undefined
-      const below: unknown = owned?.value
+      const has = Object.hasOwn(under, name)
+      const below: unknown = has ? Reflect.get(under, name) : undefined
       const start = points[0]?.at ?? 0
       const last = points.at(-1)?.at ?? start
       // At `end` the overlay stops where it is and goes out from there: nothing after it comes in.
@@ -579,25 +579,30 @@ export const overlay: {
           ? 1
           : fadeOut !== undefined && fadeOut > 0
             ? 1 - faded((t - release) / fadeOut)
-            : t < release
+            : (end === undefined ? t <= release : t < release)
               ? 1
               : 0
       const shown = weight * comes * goes
       if (shown <= 0) return has ? [[name, below] as const] : []
       const own = kept(at, points, field, easing)
+      if (!Schema.is(Schema.toType(field))(own)) {
+        throw mistake(
+          `${what}: at ${t}, its keys give ${String(name)} ${Formatter.format(own)}, which isn't a value it takes`,
+        )
+      }
       if (shown >= 1) return [[name, own] as const]
       if (!has) return shown >= 0.5 ? [[name, own] as const] : []
       const mixed = Blend.mixOf(field.ast)(below, own, shown)
       if (!Schema.is(Schema.toType(field))(mixed)) {
         throw mistake(
-          `${what}: at ${t}, ${String(name)} mixed ${shown} of the way from ${JSON.stringify(below)} to ${JSON.stringify(own)} is ${JSON.stringify(mixed)}, which isn't a value it takes`,
+          `${what}: at ${t}, ${String(name)} mixed ${shown} of the way from ${Formatter.format(below)} to ${Formatter.format(own)} is ${Formatter.format(mixed)}, which isn't a value it takes`,
         )
       }
       return [[name, mixed] as const]
     })
     const pose = { ...under, ...Object.fromEntries(laid) }
     if (!Schema.is(Schema.toType(schema))(pose)) {
-      throw mistake(`${what}: at ${t} the pose it gives isn't one its struct takes: ${JSON.stringify(pose)}`)
+      throw mistake(`${what}: at ${t} the pose it gives isn't one its struct takes: ${Formatter.format(pose)}`)
     }
     return { ...under, ...Object.fromEntries(laid) }
   },
@@ -640,7 +645,7 @@ export const toInterpolator = <S extends Schema.Top>(schema: S): Interpolator<S[
     if (takes(value)) return value
     const kept = blend(from, to, Math.min(1, Math.max(0, share)))
     if (takes(kept)) return kept
-    throw mistake(`Animation.toInterpolator: ${JSON.stringify(kept)} isn't a value its schema takes`)
+    throw mistake(`Animation.toInterpolator: ${Formatter.format(kept)} isn't a value its schema takes`)
   }
 }
 

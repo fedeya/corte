@@ -95,7 +95,7 @@ const derive = (choice: Blend<unknown>) => {
           // A field or a name one side leaves out has nothing to go between: it keeps the first's.
           const moved = [
             ...fields.map(([name, blend]) => [name, blend] as const),
-            ...Object.keys(from)
+            ...[...Object.keys(from), ...Object.getOwnPropertySymbols(from)]
               .filter((name) => !declared.has(name))
               .map((name) => [name, named] as const),
           ].flatMap(([name, blend]) =>
