@@ -90,7 +90,7 @@ const recorder = Effect.fn("Live.recorder")(function* (file: string) {
         "yuv420p",
         file,
       ],
-      { stdout: "ignore", stderr: "inherit" },
+      { stdout: "ignore", stderr: "inherit", forceKillAfter: "2 seconds" },
     ),
   )
   const writing = yield* Stream.fromQueue(frames).pipe(Stream.run(process.stdin), Effect.forkScoped)

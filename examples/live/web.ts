@@ -50,10 +50,13 @@ const jpegs = Effect.fn("Live.jpegs")(function* (options: {
         "1",
         "-",
       ],
-      { stderr: "inherit" },
+      // FFmpeg reading a pipe ignores a polite stop: killed after two seconds.
+      { stderr: "inherit", forceKillAfter: "2 seconds" },
     ),
   )
   yield* Stream.fromQueue(input).pipe(Stream.run(process.stdin), Effect.forkScoped)
+  // Closing its input first lets it finish on its own; the finalizers run last-added first.
+  yield* Effect.addFinalizer(() => Queue.end(input))
 
   const separator = new TextEncoder().encode("\r\n\r\n")
   const decoder = new TextDecoder()
