@@ -341,14 +341,14 @@ describe("Animation over the view's clock", () => {
         [0.5, 1],
       ])
     expect(over([59, 60, 66, 90], lift)).toEqual([0, 0, 0.4, 1])
-    const decoded = Schema.decodeSync(Animation.Track)([
+    const decoded = Schema.decodeSync(Animation.Track(Schema.Finite))([
       [0, 1],
       [2, 3, Easing.easeInOut],
     ])
     expect(Animation.interpolate(1, decoded)).toBe(2)
     expect(
       mistake(() =>
-        Schema.decodeSync(Animation.Track)([
+        Schema.decodeSync(Animation.Track(Schema.Finite))([
           [2, 1],
           [1, 3],
         ]),
@@ -362,141 +362,144 @@ describe("what the types refuse and plain JavaScript lets through", () => {
   const maybe: Moment.Moment | undefined = [hit].find((mark) => mark.flicks < 0)
 
   it("says what to write", () => {
-    const refused: ReadonlyArray<readonly [message: string, run: () => number | boolean | Moment.Moment]> = [
+    const refused: ReadonlyArray<readonly [message: string, run: () => number | boolean | Moment.Moment | undefined]> =
       [
-        "Moment.add takes a length of time in words, such as \"0.4 seconds\", or a Duration: the bare number 0.3 doesn't say whether it's seconds, frames or milliseconds",
-        // @ts-expect-error a moment moves by a span in words, not by a bare number
-        () => Moment.add(hit, 0.3),
-      ],
-      [
-        "A window's `length` takes a length of time in words",
-        // @ts-expect-error a window's length is a span in words, not a number
-        () => Video.within(now, { length: 30 }),
-      ],
-      [
-        "A window's `start`, when it isn't a moment of the film, takes a length of time in words",
-        // @ts-expect-error a window opens at a moment or after a span in words, not at a bare number
-        () => Video.within(now, { start: 60 }),
-      ],
-      [
-        "A window's `length` goes with one end: drop `start`, `end` or `length`",
-        // @ts-expect-error a window is said one way: a length goes with one end, not both
-        () => Video.within(now, { start: hit, end: hit, length: "1 second" }),
-      ],
-      [
-        "A window's `last` is the last while of the stretch: it takes no `start`, `end` or `length`",
-        // @ts-expect-error the last while of the stretch has no other end
-        () => Video.within(now, { start: hit, last: "1 second" }),
-      ],
-      [
-        "A window's `start` may be missing: a window's field that's there has a value, so tell the mark apart first",
-        // @ts-expect-error a mark that may be missing isn't a window's start: tell it apart first
-        () => Video.within(now, { start: maybe, length: "0.1 seconds" }),
-      ],
-      [
-        "Video.since counts from a moment of the film, such as a mark the timeline returned, not from 1.5: seconds into the stretch are now.age",
-        // @ts-expect-error a mark is a moment, not a number of seconds
-        () => Video.since(now, 1.5),
-      ],
-      [
-        "Animation.progress takes its easing after the span: Animation.progress(t, { from, to }, { easing })",
-        // @ts-expect-error easing comes after the span
-        () => Animation.progress(0.2, { from: 0, to: 1, easing: Easing.easeOut }),
-      ],
-      [
-        "`from` and `to` are for a number",
-        // @ts-expect-error the film's time takes a window, not a span of numbers
-        () => Animation.progress(now, { from: 0, to: 0.4 }),
-      ],
-      [
-        "Animation.progress over a number takes { from, to } as numbers",
-        // @ts-expect-error and a number takes numbers, not a window
-        () => Animation.progress(0.2, { start: hit, length: "1 second" }),
-      ],
-      [
-        "Animation.progress takes the view's `now`, not its moment `now.at`",
-        // @ts-expect-error a moment isn't the view's clock
-        () => Animation.progress(now.at, { start: hit, length: "1 second" }),
-      ],
-      [
-        "Animation.interpolate takes the view's `now`, not its moment `now.at`",
-        () =>
-          // @ts-expect-error nor for a track
-          Animation.interpolate(now.at, [
-            [hit, 0],
-            ["1 second", 1],
-          ]),
-      ],
-      [
-        "Animation.interpolate takes its easing in an option: { easing }",
-        () =>
-          // @ts-expect-error and after a track, in an option
-          Animation.interpolate(
-            0.2,
-            [
+        [
+          "Moment.add takes a length of time in words, such as \"0.4 seconds\", or a Duration: the bare number 0.3 doesn't say whether it's seconds, frames or milliseconds",
+          // @ts-expect-error a moment moves by a span in words, not by a bare number
+          () => Moment.add(hit, 0.3),
+        ],
+        [
+          "A window's `length` takes a length of time in words",
+          // @ts-expect-error a window's length is a span in words, not a number
+          () => Video.within(now, { length: 30 }),
+        ],
+        [
+          "A window's `start`, when it isn't a moment of the film, takes a length of time in words",
+          // @ts-expect-error a window opens at a moment or after a span in words, not at a bare number
+          () => Video.within(now, { start: 60 }),
+        ],
+        [
+          "A window's `length` goes with one end: drop `start`, `end` or `length`",
+          // @ts-expect-error a window is said one way: a length goes with one end, not both
+          () => Video.within(now, { start: hit, end: hit, length: "1 second" }),
+        ],
+        [
+          "A window's `last` is the last while of the stretch: it takes no `start`, `end` or `length`",
+          // @ts-expect-error the last while of the stretch has no other end
+          () => Video.within(now, { start: hit, last: "1 second" }),
+        ],
+        [
+          "A window's `start` may be missing: a window's field that's there has a value, so tell the mark apart first",
+          // @ts-expect-error a mark that may be missing isn't a window's start: tell it apart first
+          () => Video.within(now, { start: maybe, length: "0.1 seconds" }),
+        ],
+        [
+          "Video.since counts from a moment of the film, such as a mark the timeline returned, not from 1.5: seconds into the stretch are now.age",
+          // @ts-expect-error a mark is a moment, not a number of seconds
+          () => Video.since(now, 1.5),
+        ],
+        [
+          "Animation.progress takes its easing after the span: Animation.progress(t, { from, to }, { easing })",
+          // @ts-expect-error easing comes after the span
+          () => Animation.progress(0.2, { from: 0, to: 1, easing: Easing.easeOut }),
+        ],
+        [
+          "`from` and `to` are for a number",
+          // @ts-expect-error the film's time takes a window, not a span of numbers
+          () => Animation.progress(now, { from: 0, to: 0.4 }),
+        ],
+        [
+          "Animation.progress over a number takes { from, to } as numbers",
+          // @ts-expect-error and a number takes numbers, not a window
+          () => Animation.progress(0.2, { start: hit, length: "1 second" }),
+        ],
+        [
+          "Animation.progress takes the view's `now`, not its moment `now.at`",
+          // @ts-expect-error a moment isn't the view's clock
+          () => Animation.progress(now.at, { start: hit, length: "1 second" }),
+        ],
+        [
+          "Animation.interpolate takes the view's `now`, not its moment `now.at`",
+          () =>
+            // @ts-expect-error nor for a track
+            Animation.interpolate(now.at, [
+              [hit, 0],
+              ["1 second", 1],
+            ]),
+        ],
+        [
+          "Animation.interpolate takes its easing in an option: { easing }",
+          () =>
+            void Animation.interpolate(
+              0.2,
+              [
+                [0, 0],
+                [1, 1],
+              ],
+              // @ts-expect-error and after a track, in an option
+              Easing.easeOut,
+            ),
+        ],
+        [
+          "for points at the film's marks or spans in words, pass the view's `now`",
+          () =>
+            void Animation.interpolate(0.2, [
+              // @ts-expect-error a number's points are at numbers
+              ["0 seconds", 0],
+              // @ts-expect-error a number's points are at numbers
+              ["1 second", 1],
+            ]),
+        ],
+        [
+          "not at the bare number 0: for points in seconds, pass now.age",
+          () =>
+            void Animation.interpolate(now, [
+              // @ts-expect-error points of the film's time are at marks or spans in words, not at bare numbers
               [0, 0],
-              [1, 1],
-            ],
-            Easing.easeOut,
-          ),
-      ],
-      [
-        "for points at the film's marks or spans in words, pass the view's `now`",
-        () =>
-          // @ts-expect-error a number's points are at numbers
-          Animation.interpolate(0.2, [
-            ["0 seconds", 0],
-            ["1 second", 1],
-          ]),
-      ],
-      [
-        "not at the bare number 0: for points in seconds, pass now.age",
-        () =>
-          // @ts-expect-error points of the film's time are at marks or spans in words, not at bare numbers
-          Animation.interpolate(now, [
-            [0, 0],
-            [0.5, 1],
-          ]),
-      ],
-      [
-        "Animation.interpolate takes a track with a point",
-        // @ts-expect-error a track has a point
-        () => Animation.interpolate(0.2, []),
-      ],
-      [
-        "Animation.interpolate's first point takes no easing",
-        () =>
-          // @ts-expect-error an easing eases the way to its point: the first point takes none
-          Animation.interpolate(0.2, [
-            [0, 0, Easing.easeOut],
-            [0.5, 1],
-          ]),
-      ],
-      [
-        "Animation.interpolate's first point takes no easing",
-        () =>
-          // @ts-expect-error nor does the first of a track of the film's marks
-          Animation.interpolate(now, [
-            [hit, 0, Easing.easeOut],
-            ["1 second", 1],
-          ]),
-      ],
-      [
-        "Video.posterize holds a pose for a number of `frames`, or shows a `rate` of them a second, not both",
-        // @ts-expect-error a pose is held for frames or shown at a rate, not both
-        () => Video.posterize(now, { frames: 2, rate: 12 }).age,
-      ],
-      [
-        "Video.makeNow's `length` takes a length of time in words",
-        // @ts-expect-error a reel's length is a span in words
-        () => Video.makeNow({ age: 0, length: 240, fps: 24 }).age,
-      ],
-      [
-        "Moment.makeUnsafe takes a length of time in words",
-        // @ts-expect-error nor is a moment made from a bare number
-        () => Moment.makeUnsafe(1600),
-      ],
-    ]
+              // @ts-expect-error points of the film's time are at marks or spans in words, not at bare numbers
+              [0.5, 1],
+            ]),
+        ],
+        [
+          "Animation.interpolate takes a track with a point",
+          // @ts-expect-error a track has a point
+          () => Animation.interpolate(0.2, []),
+        ],
+        [
+          "Animation.interpolate's first point takes no easing",
+          () =>
+            // @ts-expect-error an easing eases the way to its point: the first point takes none
+            Animation.interpolate(0.2, [
+              [0, 0, Easing.easeOut],
+              [0.5, 1],
+            ]),
+        ],
+        [
+          "Animation.interpolate's first point takes no easing",
+          () =>
+            // @ts-expect-error nor does the first of a track of the film's marks
+            Animation.interpolate(now, [
+              [hit, 0, Easing.easeOut],
+              ["1 second", 1],
+            ]),
+        ],
+        [
+          "Video.posterize holds a pose for a number of `frames`, or shows a `rate` of them a second, not both",
+          // @ts-expect-error a pose is held for frames or shown at a rate, not both
+          () => Video.posterize(now, { frames: 2, rate: 12 }).age,
+        ],
+        [
+          "Video.makeNow's `length` takes a length of time in words",
+          // @ts-expect-error a reel's length is a span in words
+          () => Video.makeNow({ age: 0, length: 240, fps: 24 }).age,
+        ],
+        [
+          "Moment.makeUnsafe takes a length of time in words",
+          // @ts-expect-error nor is a moment made from a bare number
+          () => Moment.makeUnsafe(1600),
+        ],
+      ]
     for (const [message, run] of refused) {
       const thrown = mistake(run)
       expect(thrown).toMatch(/^IllegalArgumentError/)
@@ -517,9 +520,9 @@ describe("what the types refuse and plain JavaScript lets through", () => {
       Animation.progress(now, { start: hit, end: hit, lenght: "1 second" }),
       // @ts-expect-error easing is an option after the window, not a field of it
       Animation.progress(now, { start: hit, end: hit, easing: Easing.easeIn }),
-      // @ts-expect-error a track from the array's own map may be empty: Effect's Array.map, or check first
       Animation.interpolate(
         now,
+        // @ts-expect-error a track from the array's own map may be empty: Effect's Array.map, or check first
         words.map((word): Animation.Point<Video.Edge> => [word.start, word.x]),
       ),
     ]

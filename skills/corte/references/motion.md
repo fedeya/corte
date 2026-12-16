@@ -56,6 +56,10 @@ export const moves = (now: Video.Now, drop: Moment.Moment, land: Moment.Moment, 
 - For stop motion hold a pose across frames with `Video.posterize`. For a fixed number of jumps
   across a varying duration use `Easing.steps`. Change the shot's frame rate as a test. Only
   frame-counted actions should change duration.
+- Act a character with key poses. Give its view its controls as props (turn, lids, which mouth)
+  and key them in layers, `Animation.interpolate(t, keys, { as: Face, under: idle })`. Key a turn
+  at the head's yaw and a glance in seconds from a mark; `Animation.under` eases from the pose
+  underneath and gives it back. A `Space.view` with the same props is the same character in 3D.
 - For particles, use `Animation.emit` and seed variation by birth ID. For a crowd use
   `Video.H.instances` or `Space.H.instances`. Check a late frame in isolation.
 - A slow pan needs a clear foreground or a destination. Follow a drawing with `Camera` and
