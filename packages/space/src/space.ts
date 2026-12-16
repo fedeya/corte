@@ -39,6 +39,7 @@ export {
   type LayerInput,
   type ListInput,
   type MainRead,
+  type NeighborsInput,
   type PassInput,
   type Piece,
   type PictureInput,

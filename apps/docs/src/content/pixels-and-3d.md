@@ -831,6 +831,59 @@ at step 120, regardless of the video's frame rate.
   measures the working space shared by intermediate results. `stateBytes` measures
   a saved step. See `examples/features/Cord.ts` for a moving cord.
 
+### Which particles are close enough to interact?
+
+Use `Space.input.neighbors` in a `Space.compute` inside a simulation update. Bind it to a
+column of 3D positions. For example, a flock can average the velocity of each bird with
+the velocities of the birds within two units. An isolated bird keeps its velocity.
+
+```ts
+import { Space } from "corte-video"
+
+const near = Space.input.neighbors("near", { radius: 2 })
+const speeds = Space.input.list("speeds", { size: 3 })
+const Align = Space.compute("Align", {
+  outputs: { velocity: { size: 3 } },
+  wgsl: Space.wgsl`
+    var sum = ${speeds.load}(input.index);
+    var n = 1.0;
+    ${near.forEach(({ index }) => Space.wgsl`
+      sum += ${speeds.load}(${index});
+      n += 1.0;`)}
+    output.velocity = sum / n;`,
+})
+
+export const Flock = Space.simulation("Flock", {
+  state: { position: { size: 3 }, velocity: { size: 3 } },
+  init: Space.wgsl`
+    output.position = vec3f(f32(input.index), 0.0, 0.0);
+    output.velocity = vec3f(0.0, random(input.index, 42u), 0.0);`,
+  update: ({ state, deltaTime }) => {
+    const { velocity } = Align.with({ near: state.position, speeds: state.velocity })
+    return {
+      position: Space.wgsl`${state.position} + ${velocity} * ${deltaTime}`,
+      velocity,
+    }
+  },
+})
+```
+
+The callback writes a WGSL loop once. On the GPU the loop visits each other row
+within the radius once, including rows at the same position and exactly on the
+boundary. The radius and its square must be positive, finite, normal 32-bit floats.
+The loop gives the original `index`, the `offset` from this row to its neighbor
+and `distanceSquared`. Use `continue` to skip a row or `break` to stop. Visits follow
+cell order and then ascending row index within each cell. The first row can be
+farther away than a later one. A dense cluster can require work proportional to
+the square of its population.
+
+Bind `near` to a prediction's position column to query that prediction. Calculations
+that query the same column and radius in a step share a spatial index. In
+`simulation.graph.calls`, `neighbors` lists the input name, radius, column and
+source (`state`, `attributes` or the producing call's index). Equal `indexPass`
+values show where the GPU reused one index. Inspection describes the work
+scheduled for a step. Actual neighbor counts depend on the positions at that step.
+
 ### A moving obstacle from the parts you draw
 
 Bake a closed part once before the timeline starts. The solid kernel loads asynchronously,

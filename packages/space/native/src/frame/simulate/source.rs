@@ -26,6 +26,8 @@ pub(crate) const MISSES: usize = 2 * FIELDS;
 /// columns precede columns sized by the number of simulation elements.
 #[derive(serde::Deserialize)]
 pub(crate) struct Graph {
+    #[serde(default)]
+    pub(crate) indexed: bool,
     pub(crate) fixed: u32,
     pub(crate) stride: u32,
     pub(crate) passes: Vec<Pass>,
@@ -109,11 +111,15 @@ pub(crate) fn source(shape: &Shape<'_>) -> Result<String> {
     let after = FIRST_ATTRIBUTE as usize + attributes.len();
     // A step borrows the readback scratch buffer at B. Only interpolation
     // needs B for another state, and it runs after all the step dispatches.
+    // Indexed steps use integer atomics for bucket heads and links. Keep the
+    // same binding for the temporary columns and the later interpolation read.
+    let indexed = graph.is_some_and(|g| g.indexed);
+    let word = if indexed { "atomic<u32>" } else { "f32" };
     let access = if graph.is_some() { "read_write" } else { "read" };
     writeln!(
         source,
         "@group(0) @binding({}) var<storage, read> filmA: array<f32>;
-@group(0) @binding({}) var<storage, {access}> filmB: array<f32>;
+@group(0) @binding({}) var<storage, {access}> filmB: array<{word}>;
 @group(0) @binding({}) var<storage, read_write> filmOut: array<f32>;
 @group(0) @binding({}) var<storage, read_write> filmStatus: array<atomic<u32>>;",
         after,
@@ -122,6 +128,12 @@ pub(crate) fn source(shape: &Shape<'_>) -> Result<String> {
         after + 3
     )
     .unwrap();
+
+    if indexed {
+        source.push_str("fn filmScratchLoad(i: u32) -> f32 { return bitcast<f32>(atomicLoad(&filmB[i])); }
+fn filmScratchStore(i: u32, value: f32) { atomicStore(&filmB[i], bitcast<u32>(value)); }
+");
+    }
 
     // Parameters: a row of vec4s for each step, the last row held past the table's end.
     let block = crate::frame::params::block(params, |k| format!("filmTable[row + {k}u]")).map_err(|problem| failure(format!("{name}: {problem}")))?;
@@ -159,7 +171,13 @@ pub(crate) fn source(shape: &Shape<'_>) -> Result<String> {
     for (key, size) in state.iter() {
         writeln!(fields, "  {key}: {},", ty(key, *size)?).unwrap();
         for (load, buffer) in loads.iter_mut().zip(["filmA", "filmB"]) {
-            let parts: Vec<_> = (0..*size).map(|k| format!("{buffer}[at + {}u]", offset + k)).collect();
+            let parts: Vec<_> = (0..*size).map(|k| {
+                if indexed && buffer == "filmB" {
+                    format!("filmScratchLoad(at + {}u)", offset + k)
+                } else {
+                    format!("{buffer}[at + {}u]", offset + k)
+                }
+            }).collect();
             writeln!(load, "  s.{key} = {}({});", ty(key, *size)?, parts.join(", ")).unwrap();
         }
         for k in 0..*size {

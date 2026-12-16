@@ -89,6 +89,15 @@ export interface ComputeRun {
   /** A simulation's state at a moment: what identifies its run, and where the moment falls among its steps. */
   readonly simulation?: SimulationRead
 }
+const Neighborhoods = Schema.Array(
+  Schema.Struct({
+    name: Schema.NonEmptyString,
+    radius: Schema.Finite,
+    column: Schema.NonEmptyString,
+    source: Schema.Union([Schema.Literal("state"), Schema.Literal("attributes"), Schema.Natural]),
+    indexPass: Schema.Natural,
+  }),
+)
 const StepGraph = Schema.Struct({
   temporaryBytes: Schema.Natural,
   calls: Schema.Array(
@@ -96,6 +105,7 @@ const StepGraph = Schema.Struct({
       program: Schema.NonEmptyString,
       count: Schema.Natural,
       dependencies: Schema.Array(Schema.Natural),
+      neighbors: Schema.optionalKey(Neighborhoods),
     }),
   ),
 })
@@ -263,6 +273,7 @@ export interface Definition {
     readonly init: string
     readonly update: string
     readonly graph?: {
+      readonly indexed?: boolean
       readonly fixed: number
       readonly stride: number
       readonly checks: ReadonlyArray<string>
@@ -271,6 +282,7 @@ export interface Definition {
         readonly wgsl: string
         readonly count?: number
         readonly dependencies: ReadonlyArray<number>
+        readonly neighbors?: typeof Neighborhoods.Type
       }>
     }
     readonly between?: string

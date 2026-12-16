@@ -4,7 +4,7 @@ import type { Uniform } from "@corte/core/Pixels"
 import { type Definition, maxPoints } from "@corte/core/internal/space-engine"
 import type { Layout, Sizes } from "./compute.ts"
 import type { Bounds, Size } from "./computed.ts"
-import { type GivenValue, type Params, paramsIssue, paramsOf } from "./shader.ts"
+import { type BindInputs, type GivenValue, type Params, paramsIssue, paramsOf } from "./shader.ts"
 import {
   type AnyInput,
   type Code,
@@ -13,6 +13,7 @@ import {
   type HolePiece,
   isCode,
   type ListInput,
+  type NeighborsInput,
   type NeedsId,
   type NeedsOf,
   type StepRead,
@@ -78,14 +79,24 @@ export type Step<Z extends Sizes, A extends Layout, P> = {
   readonly params: { readonly [K in keyof P]: Parameter<P[K], "params"> }
 } & { readonly [K in Clock]: Parameter<number, K> }
 
-type Expression = Code<StepRead | CountedRead | Exclude<AnyInput, { readonly kind: "picture" | "pass" | "layer" }>>
+type Expression = Code<
+  StepRead | CountedRead | Exclude<AnyInput, { readonly kind: "picture" | "pass" | "layer" | "neighbors" }>
+>
 export type Next<Z extends Sizes> = { readonly [K in keyof Z]: Column<Z[K]> | Expression }
 export type Needs<V> = Extract<NeedsOf<V[keyof V]>, AnyInput>
-export type Arguments<P, A extends Layout, R> = { readonly [K in keyof P]: P[K] | Parameter<P[K]> } & {
-  readonly [K in keyof A]: Column<A[K]["size"]>
-} & { readonly [I in Extract<R, ListInput<string, Size>> as I["name"]]?: Column<I["size"]> } & (keyof A extends never
-    ? { readonly count: number | Count | Parameter<number, "count"> }
-    : { readonly count?: number | Count | Parameter<number, "count"> })
+type StepCount = number | Count | Parameter<number, "count">
+type WithCount<A> = keyof A extends never ? { readonly count: StepCount } : { readonly count?: StepCount }
+type Searches<R> = { readonly [I in Extract<R, NeighborsInput<string>> as I["name"]]: Column<3> }
+export type Arguments<P, A extends Layout, R> = BindInputs<
+  P,
+  R,
+  A,
+  Searches<R> & { readonly [K in keyof P]: P[K] | Parameter<P[K]> } & {
+    readonly [K in keyof A]: Column<A[K]["size"]>
+  } & { readonly [I in Extract<R, ListInput<string, Size>> as I["name"]]?: Column<I["size"]> } & WithCount<
+      A & Searches<R>
+    >
+>
 export type ResultColumns<Z extends Sizes, R, V> = Columns<
   Z,
   Needs<V> | Exclude<Extract<R, AnyInput>, { readonly name: keyof V }>
@@ -147,7 +158,8 @@ export const invoke = (program: Program, given: Bindings) => {
       return fail(name, "columns and parameters must belong to the same simulation")
     }
   }
-  for (const { name: key, size } of attributes) {
+  const positions = inputs.flatMap((input) => (input.kind === "neighbors" ? [{ name: input.name, size: 3 }] : []))
+  for (const { name: key, size } of [...attributes, ...positions]) {
     const column = given[key]
     if (!isColumn(column) || column.size !== size) return fail(name, `give ${key} a step column of size ${size}`)
     population ??= column.count
@@ -158,7 +170,7 @@ export const invoke = (program: Program, given: Bindings) => {
   }
   for (const input of inputs) {
     const column = given[input.name]
-    if (column === undefined) continue
+    if (input.kind === "neighbors" || column === undefined) continue
     if (input.kind !== "list" || !isColumn(column) || column.size !== input.size) {
       return fail(name, `give ${input.name} a matching step column or supply it at .simulate`)
     }

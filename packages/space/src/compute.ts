@@ -117,8 +117,10 @@ export const boundsIssue = (output: string, size: number, bounds: Bounds, declar
  *
  * Inside a `Space.simulation` update, passing a symbolic step input to `.with` connects one
  * computation to the next. A column can supply an attribute of the same population or a
- * `Space.input.list` of the same element size for indexed reads across populations. Supply
- * the remaining inputs, including any `Space.input.distance`, once at `.simulate`.
+ * `Space.input.list` of the same element size for indexed reads across populations.
+ * Bind `Space.input.neighbors` to a three-component position column. Each row can visit
+ * nearby rows, and the call takes its count from that column. Supply the remaining
+ * inputs, including any `Space.input.distance`, once at `.simulate`.
  * Step outputs are available only inside this update. Return the ones the state keeps.
  *
  * It reads whole grids and lists of numbers as `Space.shader` does, through `Space.input`s its
@@ -176,7 +178,7 @@ export const compute = <
   const declared: Declared<S["Type"], Z> = options.outputs
   const specs: Readonly<Record<string, Declared<S["Type"], Z>[keyof Z]>> = declared
   const outputs = Object.entries(specs).map(([key, { size }]) => ({ name: key, size }))
-  const linked = link(name, { compute: options.wgsl })
+  const linked = link(name, { compute: options.wgsl }, true)
   const program: Definition = {
     name,
     params,
