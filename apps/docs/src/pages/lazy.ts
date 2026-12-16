@@ -1,7 +1,8 @@
 import { Component } from "effect/ui"
-import { guides, loadGuide } from "../guides.ts"
-import { loadModule, modules } from "../modules.ts"
+import { guidesOf, loadGuide } from "../guides.ts"
+import { loadModule, modulesOf } from "../modules.ts"
 import { SiteRoute } from "../routes.ts"
+import { Version } from "../versions.ts"
 
 // The Features and For agents pages, each guide's page and each module's in a chunk of its own, with
 // the page's code: a page loads what it shows and nothing of the rest. The prerendered page stays on the screen while its chunk
@@ -24,29 +25,40 @@ export const agentsPage = Component.lazy("AgentsPage", () =>
   ),
 )
 
-/** A guide's page, by its slug. */
-export const guidePages = new Map(
-  guides.map((guide) => [
-    guide.slug,
-    Component.lazy("GuidePage", () =>
-      Promise.all([import("./GuidePage.ts"), loaded(loadGuide(guide.slug))]).then(([page, data]) =>
-        page.guidePage(guide, data.default),
+/** Each version's guides' pages, by their slug. */
+const guidePagesOf = (version: Version) =>
+  new Map(
+    guidesOf(version).map((guide) => [
+      guide.slug,
+      Component.lazy("GuidePage", () =>
+        Promise.all([import("./GuidePage.ts"), loaded(loadGuide(version, guide.slug))]).then(([page, data]) =>
+          page.guidePage(version, guide, data.default),
+        ),
       ),
-    ),
-  ]),
-)
+    ]),
+  )
 
-/** A module's page, by its slug. */
-export const referencePages = new Map(
-  modules.map((module) => [
-    module.slug,
-    Component.lazy("ReferencePage", () =>
-      Promise.all([import("./ReferencePage.ts"), loaded(loadModule(module.slug))]).then(([page, data]) =>
-        page.referencePage(data.default),
+/** Each version's modules' pages, by their slug. */
+const referencePagesOf = (version: Version) =>
+  new Map(
+    modulesOf(version).map((module) => [
+      module.slug,
+      Component.lazy("ReferencePage", () =>
+        Promise.all([import("./ReferencePage.ts"), loaded(loadModule(version, module.slug))]).then(([page, data]) =>
+          page.referencePage(version, data.default),
+        ),
       ),
-    ),
-  ]),
-)
+    ]),
+  )
+
+const guidePagesByVersion = new Map(Version.literals.map((version) => [version, guidePagesOf(version)]))
+const referencePagesByVersion = new Map(Version.literals.map((version) => [version, referencePagesOf(version)]))
+
+/** A guide's page in `version`'s docs, by its slug. */
+export const guidePage = (version: Version, slug: string) => guidePagesByVersion.get(version)?.get(slug)
+
+/** A module's page in `version`'s API reference, by its slug. */
+export const referencePage = (version: Version, slug: string) => referencePagesByVersion.get(version)?.get(slug)
 
 /** The page a route opens, if it has one of its own chunk: the Features or For agents page, a guide's or a module's. */
 export const pageOf = (route: SiteRoute) =>
@@ -54,8 +66,13 @@ export const pageOf = (route: SiteRoute) =>
     Home: () => undefined,
     Features: () => featuresPage,
     Agents: () => agentsPage,
-    Guide: ({ params }) => guidePages.get(params["*"]),
-    Reference: ({ params }) => referencePages.get(params.module),
+    Guide: ({ params }) => guidePage("released", params["*"]),
+    Reference: ({ params }) => referencePage("released", params.module),
+    NextGuide: ({ params }) => guidePage("next", params["*"]),
+    NextReference: ({ params }) => referencePage("next", params.module),
     Under: () => undefined,
     NotFound: () => undefined,
   })
+
+/** A guide's or a module's page, as its chunk loads it: both are a lazy component with no props. */
+export type LazyPage = NonNullable<ReturnType<typeof guidePage>>

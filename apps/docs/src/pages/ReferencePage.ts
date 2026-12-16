@@ -1,10 +1,10 @@
 import { UiSchema } from "effect/ui"
 import { Html, Markdown } from "effect/ui/html"
-import { Schema } from "effect"
-import { moduleCard } from "../cards.ts"
+import { Option, Schema } from "effect"
+import { homeCard, moduleCard } from "../cards.ts"
 import { Code, codeBlock, CodeSpans } from "../code.ts"
 import { Highlights } from "../highlights.ts"
-import { modules } from "../modules.ts"
+import { modulesOf } from "../modules.ts"
 import {
   type Entry,
   FontCatalog,
@@ -15,13 +15,13 @@ import {
   Module,
   plainText,
 } from "../reference.ts"
-import { SiteRoute } from "../routes.ts"
+import { moduleHref, versionedLink } from "../routes.ts"
+import type { Version } from "../versions.ts"
 import { CutTitle } from "../secreto/CutTitle.ts"
 import * as Seo from "../seo.ts"
 import docs from "./docs.module.css"
 import styles from "./ReferencePage.module.css"
-
-const moduleHref = (slug: string) => SiteRoute.print(SiteRoute.Reference({ params: { module: slug } }))
+import { NextNotice, VersionSwitch } from "./VersionSwitch.ts"
 
 // Categories are written as Effect writes them, `motion blur`; a heading starts with a capital.
 const heading = (category: string) => `${category.charAt(0).toUpperCase()}${category.slice(1)}`
@@ -98,12 +98,17 @@ const lettersOf = (families: ReadonlyArray<FontFamily>) =>
 
 const ReferenceMessage = UiSchema.TaggedEnum({ TypedFilter: { value: Schema.String } })
 
+/** The same module in `version`'s reference, or its first module when it has no such module. */
+const hrefIn = (version: Version, slug: string) =>
+  moduleHref(modulesOf(version).some((entry) => entry.slug === slug) ? slug : "film", version)
+
 /**
- * The page of a module, from its module's data: the App loads it, with this module, when the page
- * is first shown.
+ * The page of a module in `version`'s reference, from its module's data: the App loads it, with
+ * this module, when the page is first shown.
  */
-export const referencePage = (data: unknown) => {
+export const referencePage = (version: Version, data: unknown) => {
   const { module: current, highlights, catalog } = Schema.decodeUnknownSync(ModuleData)(data)
+  const modules = modulesOf(version)
   const imports = importsOf(current)
   const description = `${imports.label}: ${plainText(current.summary)}`
   const total =
@@ -112,7 +117,14 @@ export const referencePage = (data: unknown) => {
   const headed = current.categories.length + (catalog === undefined ? 0 : 1) > 1
   /** TSDoc, which is Markdown, with its examples highlighted. */
   const prose = <M>(h: Html.H<M>, document: Markdown.Document) =>
-    Markdown.view(h, document, { views: { CodeBlock: codeBlock(highlights) } })
+    Markdown.view(h, document, {
+      views: {
+        CodeBlock: codeBlock(highlights),
+        // TSDoc links to `/docs/…` and `/api/…`: on a next page, to the next ones.
+        Link: (h, { title, url }, content) =>
+          h.a.attr("href", versionedLink(url, version)).attr("title", Option.getOrUndefined(title)).children(content),
+      },
+    })
   const signature = <M>(h: Html.H<M>, code: string) => Code(h, highlights, code, "ts", styles.signature)
   // An entry is drawn again only when the filter brings it back: the same entry, the same nodes.
   const entryView = <M>(h: Html.H<M>, entry: Entry) =>
@@ -138,11 +150,17 @@ export const referencePage = (data: unknown) => {
       ReferenceMessage.match(message, { TypedFilter: ({ value }) => ({ ...$.model, filter: value }) }),
     head: () => [
       Seo.description(description),
-      ...Seo.card(
-        moduleCard(current.slug),
-        `Clac, corte's clapperboard, on a stage beside “${current.name}”, a module of corte's API`,
-      ),
-      Seo.reference({ name: current.name, description, path: moduleHref(current.slug) }),
+      // og/cards.ts renders the released modules' cards: a next page is kept out of search.
+      ...(version === "released"
+        ? Seo.card(
+            moduleCard(current.slug),
+            `Clac, corte's clapperboard, on a stage beside “${current.name}”, a module of corte's API`,
+          )
+        : Seo.card(
+            homeCard,
+            "Clac, corte's clapperboard, on a stage beside the words “Give your agent a film studio.”",
+          )),
+      Seo.reference({ name: current.name, description, path: moduleHref(current.slug, version) }),
     ],
     view: (h, model) => {
       const query = model.filter.trim().toLowerCase()
@@ -161,6 +179,10 @@ export const referencePage = (data: unknown) => {
           .class(docs.sidebar)
           .attr("aria-label", "API reference")
           .children(
+            VersionSwitch(h, version, {
+              released: hrefIn("released", current.slug),
+              next: hrefIn("next", current.slug),
+            }),
             ...Group.literals.map((group) =>
               h.div.children(
                 h.p.class(docs.sidebarTitle).children(heading(group)),
@@ -171,7 +193,7 @@ export const referencePage = (data: unknown) => {
                       h.li.children(
                         h.a
                           .class(entry.slug === current.slug ? docs.active : "")
-                          .attr("href", moduleHref(entry.slug))
+                          .attr("href", moduleHref(entry.slug, version))
                           .children(entry.name, h.small.children(String(entry.count))),
                       ),
                     ),
@@ -180,6 +202,7 @@ export const referencePage = (data: unknown) => {
             ),
           ),
         h.article.class(`${docs.prose} ${styles.reference}`).children(
+          version === "next" ? NextNotice(h, hrefIn("released", current.slug)) : null,
           h.p.class(docs.eyebrow).children("API reference"),
           CutTitle(h, { key: "title", props: { text: current.name, code: true } }),
           h.div.class(docs.summary).children(prose(h, current.summary)),

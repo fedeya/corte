@@ -9,6 +9,8 @@ name: Release
 #    this workflow, release.yml of fedeya/corte, when it runs in the npm environment.
 #    Before the first automated publish of a new package name, create that package on npm and
 #    configure its trusted publisher for this workflow (see .changeset/README.md).
+# 3. Once npm has it, the site job opens the pull request that moves corte.film's /docs and /api to
+#    it; until that's merged they show the release before.
 #
 # Only a maintainer can publish. Publishing a release creates its tag, a ruleset lets only the
 # repository's admins create tags v*, and the npm environment only deploys from tags v*. So whoever
@@ -127,3 +129,34 @@ jobs:
       - run: |
           version=$(jq -r .version packages/corte/package.json)
           echo "### corte $version is on npm: \`bun add corte-video@$version\`" >> "$GITHUB_STEP_SUMMARY"
+
+  # corte.film/docs and /api show the release npm has, from the package apps/docs pins as
+  # corte-released; /next shows main. Once a release is on npm, this opens the pull request that
+  # moves the pin to it. Opened with this workflow's token, it starts no other workflow: Vercel's
+  # preview builds it, and merging it deploys the site.
+  site:
+    needs: publish
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      pull-requests: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: main
+      - uses: ./.github/actions/setup
+      - env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.event.release.tag_name }}
+        run: |
+          version="${TAG#v}"
+          branch="site/corte-$version"
+          bun add --cwd apps/docs --dev --exact "corte-released@npm:corte-video@$version"
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git switch -c "$branch"
+          git commit -am "docs(site): show corte $version at /docs and /api"
+          git push origin "$branch"
+          url=$(gh pr create --base main --head "$branch" --title "docs(site): show corte $version at /docs and /api" \
+            --body "corte $version is on npm: corte.film/docs and /api move to its guides and API reference, and /next keeps showing main.")
+          echo "### The site's docs move to corte $version in [a pull request]($url)" >> "$GITHUB_STEP_SUMMARY"

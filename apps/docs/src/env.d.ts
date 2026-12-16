@@ -6,12 +6,12 @@ interface ImportMetaEnv {
 // The modules `content.ts` builds. What they hold is decoded where it's read.
 
 declare module "virtual:corte-docs/guides" {
-  export const guides: unknown
+  export const versions: unknown
   export const load: Readonly<Record<string, () => Promise<{ readonly default: unknown }>>>
 }
 
 declare module "virtual:corte-docs/reference" {
-  export const modules: unknown
+  export const versions: unknown
   export const load: Readonly<Record<string, () => Promise<{ readonly default: unknown }>>>
 }
 

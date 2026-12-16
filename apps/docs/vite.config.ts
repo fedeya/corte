@@ -1,11 +1,13 @@
 import { plugin as serverRender } from "effect/ui/html/HtmlServerVite"
-import { Config, Effect } from "effect"
+import { BunPath } from "@effect/platform-bun"
+import { Config, Effect, Path } from "effect"
 import { defineConfig } from "vite"
 import { patchCssModules } from "vite-css-modules"
 import { analytics } from "./analytics.ts"
 import { content } from "./content.ts"
 import { crawlers } from "./crawlers.ts"
 import { inlineStyles } from "./inline-styles.ts"
+import { sources } from "./sources.ts"
 
 // Where the site is served, for canonical URLs, the sitemap and link cards: `SITE_URL` to build it
 // for another origin.
@@ -24,6 +26,14 @@ const production = Effect.runSync(
   ),
 )
 
+// Where each version's guides and API reference are: the released package's and this checkout's.
+const versions = Effect.runSync(
+  Effect.gen(function* () {
+    const path = yield* Path.Path
+    return yield* sources(yield* path.fromFileUrl(new URL(".", import.meta.url)))
+  }).pipe(Effect.provide(BunPath.layer)),
+)
+
 export default defineConfig(({ command }) => ({
   define: { "import.meta.env.SITE_URL": JSON.stringify(origin) },
   // One stylesheet for the whole site, the CSS Modules of every page in it, written into each page
@@ -37,13 +47,8 @@ export default defineConfig(({ command }) => ({
     // `styles.heroStage` is checked; `bun run styles` writes them without a build.
     patchCssModules({ exportMode: "default", generateSourceTypes: true }),
     serverRender({ entry: "/src/entry.server.ts" }),
-    content({
-      content: "src/content",
-      reference: "src/generated/api.json",
-      features: "features",
-      fontFamilies: "../../packages/assets/google-fonts.jsonl",
-    }),
-    crawlers({ origin, content: "src/content", reference: "src/generated/api.json", features: "features" }),
+    content({ sources: versions, features: "features" }),
+    crawlers({ origin, sources: versions, features: "features" }),
     inlineStyles(),
     analytics({ enabled: production }),
   ],
