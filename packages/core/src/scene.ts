@@ -84,12 +84,14 @@ export type Percent = typeof Percent.Type
 export const Coordinate = Schema.Union([Schema.Finite, Percent])
 export type Coordinate = typeof Coordinate.Type
 
+const absent = Schema.optionalKey(Schema.Never)
+
 /**
  * A point of a box in its own coordinates: `{ x, y }`, each in pixels or a share of the box.
  *
  * @category layout
  */
-export const Position = Schema.Struct({ x: Coordinate, y: Coordinate })
+export const Position = Schema.Struct({ _tag: absent, x: Coordinate, y: Coordinate })
 export type Position = typeof Position.Type
 
 /**
@@ -125,6 +127,8 @@ export type Region = typeof Region.Type
  * @category layout
  */
 export const AnchorRef = Schema.TaggedStruct("AnchorRef", {
+  x: absent,
+  y: absent,
   id: Schema.NonEmptyString,
   point: Schema.Struct({ x: Schema.Union([Point, Percent]), y: Schema.Union([Point, Percent]) }),
   /** Relative to the fitted picture instead of the layout box. */
@@ -133,6 +137,30 @@ export const AnchorRef = Schema.TaggedStruct("AnchorRef", {
   offset: Schema.optionalKey(Schema.Struct({ x: Schema.Finite, y: Schema.Finite })),
 })
 export type AnchorRef = typeof AnchorRef.Type
+
+/**
+ * A local or referenced point shifted in pixels of the picture it's drawn in, after every camera,
+ * transform and deformation. Build one with `Video.offset(point, { space: "picture", … })`. Layout
+ * brings the result back to the receiving drawing's axes.
+ *
+ * @category layout
+ */
+export const PictureOffset = Schema.TaggedStruct("PictureOffset", {
+  x: absent,
+  y: absent,
+  point: Schema.Union([AnchorRef, Position]),
+  by: Steps.Point,
+})
+export type PictureOffset = typeof PictureOffset.Type
+
+/**
+ * A position in a drawing, a reference to another drawing, or either shifted in the picture.
+ * A percentage is relative to the receiving box, or to the named drawing for a reference.
+ *
+ * @category layout
+ */
+export const DrawingPoint = Schema.Union([Position, AnchorRef, PictureOffset])
+export type DrawingPoint = typeof DrawingPoint.Type
 
 /**
  * Four corners in drawing order, starting at the top left. Resolve them after layout,
@@ -207,6 +235,8 @@ export const Matrix = Schema.Struct({
 })
 export type Matrix = typeof Matrix.Type
 
+// Try the matrix first. Every part is optional, so a JSON codec can otherwise discard
+// a nested picture's fit matrix as an unknown field and return an empty transform.
 /**
  * How a node is mapped after layout, after its `translate`: by parts, or as a matrix.
  *
@@ -215,7 +245,7 @@ export type Matrix = typeof Matrix.Type
  *
  * @category effects
  */
-export const Transform = Schema.Union([TransformParts, Matrix])
+export const Transform = Schema.Union([Matrix, TransformParts])
 export type Transform = typeof Transform.Type
 
 const Stop = Schema.Struct({ offset: Unit, color: Color, opacity: Schema.optional(Unit) })
@@ -486,14 +516,14 @@ const TrackCount = Schema.Int.check(Schema.isGreaterThanOrEqualTo(1))
 /**
  * Where a node goes in its group, and how big it is. A node is placed by its group, aligned by
  * `align`, or pinned: at a point of its group's inside (`at`), at a reference to another node
- * (`at`), or by its `anchor` to the `align` point of the inside. A reference positions the node
+ * (`at`), or by its `anchor` to the `align` point of the inside. A reference or frame offset positions the node
  * after layout and keeps it out of the group's sizing and spacing.
  *
  * @category layout
  */
 export const Geometry = Schema.Struct({
   /** A point in the group's inside or on another node, where this node's `anchor` sits. */
-  at: Schema.optional(Schema.Union([Position, AnchorRef])),
+  at: Schema.optional(DrawingPoint),
   /**
    * Where its group places it, over the group's own `align`, axis by axis. A group's layout has an
    * `align` of its own, for its children.
@@ -548,7 +578,6 @@ export type Padding = typeof Padding.Type
 
 // A bare box is a target already. Exclude the other branches' keys so a mix of two
 // instructions is rejected in a view, before the strict scene decoder sees it.
-const absent = Schema.optionalKey(Schema.Never)
 const Subject = Schema.Union([
   Schema.Struct({ ...AnchorBox.fields, fixed: absent, fit: absent, padding: absent }),
   Schema.Struct({ fixed: Region, corners: absent, fit: absent, padding: absent }),
@@ -1269,7 +1298,7 @@ export type Path = (typeof PathSchema)["Type"]
 
 const LinkedPathSchema = Schema.TaggedStruct("LinkedPath", {
   key: Schema.optional(Schema.String),
-  commands: Steps.make(Schema.Union([AnchorRef, Steps.Point])).commands,
+  commands: Steps.make(DrawingPoint).commands,
   ...Effects.fields,
   ...PathStyle.fields,
 })
@@ -1399,8 +1428,10 @@ type FilterInput<Child, T = PixelsInput<Child>> = T extends unknown
 interface GroupOf<Child> extends NodeOf, ShapeStyle {
   readonly framing?: Framing | undefined
   readonly nestedPicture?: typeof NestedPicture.Type | undefined
+  readonly pictureBoundary?: true | undefined
   readonly deformation?: Deform.Grid | Deform.Perspective | undefined
   readonly _tag: "Group"
+  readonly measures?: Readonly<Record<string, DrawingPoint>> | undefined
   readonly anchorScope?: "isolated" | "inherit" | undefined
   readonly layout?: Layout | undefined
   readonly radius?: Radius | undefined
@@ -1612,10 +1643,14 @@ const GroupSchema = Schema.TaggedStruct("Group", {
   framing: Schema.optional(Framing),
   /** A nest replacing a video keeps the video's source-pixel coordinate space. */
   nestedPicture: Schema.optional(NestedPicture),
+  /** Children measure frame pixels before this group's transform fits their picture into its parent. */
+  pictureBoundary: Schema.optional(Schema.Literal(true)),
   deformation: Schema.optional(Schema.Union([Schema.toType(Deform.Grid), Schema.toType(Deform.Perspective)])),
   ...NodeFields,
   /** `isolated` keeps its contents' IDs private. `inherit` also lets its drawing look up IDs in the enclosing scope. */
   anchorScope: Schema.optional(Schema.Literals(["isolated", "inherit"])),
+  /** Points `Video.measure` reads in this group's axes. Such a group takes no room in its parent's layout. */
+  measures: Schema.optional(Schema.Record(Schema.String, DrawingPoint)),
   /** How it places its children: over each other when it has none. */
   layout: Schema.optional(Layout),
   ...ShapeStyle.fields,

@@ -1,7 +1,7 @@
 import { projection } from "../scene/deformation.ts"
 import type * as Scene from "../scene.ts"
 import * as Drawn from "./drawn.ts"
-import { anchorAlong } from "./alignment.ts"
+import { anchorAlong, anchorRef } from "./alignment.ts"
 import { named, round, type Where, type Diagnostics } from "./diagnostics.ts"
 import { effectsOf, radiusOf, type Inside, type Paints } from "./paint.ts"
 import {
@@ -17,7 +17,7 @@ import {
   type Sizing,
 } from "./sizing.ts"
 import { groupRoom } from "./group-room.ts"
-import { partition } from "./arrangement.ts"
+import { measuring, partition } from "./arrangement.ts"
 import type { Measurements } from "./measurement.ts"
 import { flow } from "./flow.ts"
 import { grid } from "./grid.ts"
@@ -199,11 +199,13 @@ export const groupLayout = ({
           where,
         )
       }
+      // Nothing moves a measuring group after layout: it starts where its group's inside does.
+      const inside = child._tag !== "LinkedPath" && measuring(child) && anchorRef(child.at) === undefined
       placed.push({
         index,
         sized,
-        x: 0,
-        y: 0,
+        x: inside ? space.pad.left : 0,
+        y: inside ? space.pad.top : 0,
         lineAlign: child._tag === "LinkedPath" ? undefined : anchorAlong(child.anchor),
       })
     }

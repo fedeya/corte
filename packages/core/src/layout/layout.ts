@@ -39,6 +39,9 @@ export interface Laid {
   readonly findings: ReadonlyArray<Finding>
   /** Where layout put each node of the frame, in its group's coordinates. */
   readonly boxes: WeakMap<Scene.Node, Box>
+  readonly measurements: WeakMap<Scene.Group, ReadonlyMap<string, Anchors.Measurement>>
+  /** The points each drawn occurrence of a `Video.measure` read. */
+  readonly points: WeakMap<Drawn.Node, ReadonlyMap<string, Anchors.Measurement>>
   /** The source and placed box of each occurrence in the drawn tree. */
   readonly sources: WeakMap<Drawn.Node, Drawn.Source>
 }
@@ -67,6 +70,8 @@ const layFrame = (frame: Scene.Frame, fonts: Metrics.Fonts, sizes: Sizes): Laid 
   const { errors, findings, fail, warn, ignoreSpan, placing } = reports
   const boxes = new WeakMap<Scene.Node, Box>()
   const sources = new WeakMap<Drawn.Node, Drawn.Source>()
+  const roomMeasurements = new WeakMap<Scene.Group, ReadonlyMap<string, Anchors.Measurement>>()
+  const points = new WeakMap<Drawn.Node, ReadonlyMap<string, Anchors.Measurement>>()
   const anchors = new WeakMap<Drawn.Node, Anchors.Placement>()
   let hasReferences = false
   const size = sizing(reports)
@@ -76,7 +81,7 @@ const layFrame = (frame: Scene.Frame, fonts: Metrics.Fonts, sizes: Sizes): Laid 
       fit: "expand",
     })
     if (!hasReferences) return inside
-    return { ...inside, children: resolve(Drawn.Group(inside)).children }
+    return { ...inside, children: resolve(Drawn.Group(inside), tile).children }
   })
   const groups = groupLayout({
     measurements: measurements(lay, reports.measure),
@@ -89,8 +94,20 @@ const layFrame = (frame: Scene.Frame, fonts: Metrics.Fonts, sizes: Sizes): Laid 
   const { layText, spansOf } = textLayout({ fonts, sizing: size, paints: paint, warn })
   const layLeaf = leafLayout({ fonts, sizes, sizing: size, paints: paint, warn, groups })
 
-  function resolve(top: Drawn.Group) {
-    return Anchors.resolve(top, anchors, boxes, sources, sizes, fail, paint.paintLinkedPath, spansOf)
+  function resolve(top: Drawn.Group, picture: Scene.Viewport) {
+    return Anchors.resolve(
+      top,
+      picture,
+      anchors,
+      boxes,
+      sources,
+      sizes,
+      fail,
+      paint.paintLinkedPath,
+      roomMeasurements,
+      points,
+      spansOf,
+    )
   }
 
   function linkedPath(child: Scene.LinkedPath, where: Where) {
@@ -146,9 +163,11 @@ const layFrame = (frame: Scene.Frame, fonts: Metrics.Fonts, sizes: Sizes): Laid 
         const at = anchorRef(node.at)
         const namedSpans = node._tag === "Text" && node.runs?.some((run) => run.id !== undefined) === true
         const framing = node._tag === "Group" ? node.framing : undefined
-        if (node.id !== undefined || at !== undefined || namedSpans || framing !== undefined) {
+        const resolves =
+          at !== undefined || framing !== undefined || (node._tag === "Group" && node.measures !== undefined)
+        if (node.id !== undefined || namedSpans || resolves) {
           anchors.set(drawn, { _tag: "Box", id: node.id, box, where, at, pin: pinOf(node, sized), framing })
-          if (at !== undefined || framing !== undefined) hasReferences = true
+          if (resolves) hasReferences = true
         }
       }
       sources.set(drawn, source)
@@ -196,12 +215,14 @@ const layFrame = (frame: Scene.Frame, fonts: Metrics.Fonts, sizes: Sizes): Laid 
     : drawn._tag === "Group"
       ? drawn
       : Drawn.Group({ children: [drawn] })
-  const attached = hasReferences ? resolve(top) : top
+  const attached = hasReferences ? resolve(top, frame) : top
   return {
     frame: Drawn.Frame({ width: frame.width, height: frame.height, root: attached }),
     errors,
     findings,
     boxes,
+    measurements: roomMeasurements,
+    points,
     sources,
   }
 }

@@ -269,6 +269,7 @@ const alone =
         return new SceneTreeError({
           reason: new CommandIssuedError({ path: local(reason.path), command: reason.command }),
         })
+      case "FrameLayoutError":
       case "InvalidTreeError":
       case "PreviewUnavailableError":
       case "SourceError":

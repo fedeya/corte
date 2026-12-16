@@ -1,3 +1,4 @@
+import * as Function from "effect/Function"
 import * as Cause from "effect/Cause"
 import type * as Component from "effect/ui/Component"
 import type * as View from "effect/ui/View"
@@ -28,6 +29,7 @@ export {
   Fonts,
   frame,
   makeNow,
+  measure,
   Now,
   posterize,
   type Provided,
@@ -42,6 +44,64 @@ export {
   within,
 } from "./shared.ts"
 
+type Shift = { readonly x: number; readonly y?: number } | { readonly y: number; readonly x?: number }
+type PictureShift = { readonly space: "picture" } & Shift
+type DrawingShift = { readonly space: "drawing" } & Shift
+
+/**
+ * Moves a point by pixels, in one of two spaces:
+ *
+ * - `"picture"`: pixels of the picture it's drawn in, after every camera, transform and
+ *   deformation, so 45 pixels above a drawing stay 45 pixels above it on screen while a camera
+ *   zooms in or the drawing turns. Inside a texture or a nested film, the picture is that texture
+ *   or film before it's placed in another. It takes any point: a literal one starts in the
+ *   receiving group's axes.
+ * - `"drawing"`: the target drawing's own pixels, before its transforms, so the point turns and
+ *   scales with it, as a handle on a mug does. It takes a `Video.ref(id).point(…)`.
+ *
+ * An axis left out moves by zero. Move in the drawing first, then in the picture. Use the result in
+ * `geometry({ at })`, a path or `Video.measure`. A transform layout can't undo on the way back to
+ * the receiving drawing, such as a scale of 0, fails with a `FrameLayoutError`.
+ *
+ * ```ts
+ * import { Video } from "corte-video"
+ *
+ * const mug = Video.ref("mug")
+ * // On the handle, 4 pixels out from the mug's right edge, turning as the mug tilts.
+ * export const handle = Video.offset(mug.point({ x: "end", y: "center" }), { space: "drawing", x: 4 })
+ * // A label 24 pixels above the mug on screen, whatever the camera does.
+ * export const tag = Video.offset(mug.point({ x: "center", y: "start" }), { space: "picture", y: -24 })
+ * ```
+ *
+ * @category layout
+ */
+export const offset: {
+  (by: DrawingShift): (point: Scene.AnchorRef) => Scene.AnchorRef
+  (by: PictureShift): (point: Scene.DrawingPoint) => Scene.PictureOffset
+  (point: Scene.AnchorRef, by: DrawingShift): Scene.AnchorRef
+  (point: Scene.DrawingPoint, by: PictureShift): Scene.PictureOffset
+} = Function.dual(
+  2,
+  (point: Scene.DrawingPoint, by: DrawingShift | PictureShift): Scene.AnchorRef | Scene.PictureOffset => {
+    const x = by.x ?? 0
+    const y = by.y ?? 0
+    if (by.space === "drawing") {
+      if (point._tag !== "AnchorRef") {
+        throw new Cause.IllegalArgumentError(
+          'Move a Video.ref(id).point(…) in "drawing" space; add to a literal point\'s numbers, or use "picture"',
+        )
+      }
+      return { ...point, offset: { x: (point.offset?.x ?? 0) + x, y: (point.offset?.y ?? 0) + y } }
+    }
+    const shifted = point._tag === "PictureOffset"
+    return {
+      _tag: "PictureOffset",
+      point: shifted ? point.point : point,
+      by: { x: (shifted ? point.by.x : 0) + x, y: (shifted ? point.by.y : 0) + y },
+    }
+  },
+)
+
 /**
  * A drawing's identity and the points that follow its box after layout.
  *
@@ -49,11 +109,10 @@ export {
  */
 export interface DrawingRef {
   readonly id: string
-  /** A point along each axis of the target box or fitted source region. An offset is in
-   * layout pixels before the target's transforms. */
+  /** A point along each axis of the target box or fitted source region. Move it with `Video.offset`. */
   readonly point: (
     point: Scene.AnchorRef["point"],
-    options?: Pick<Scene.AnchorRef, "region" | "offset">,
+    options?: Pick<Scene.AnchorRef, "region"> & { readonly offset?: never },
   ) => Scene.AnchorRef
   /** Corners in top-left, top-right, bottom-right, bottom-left order, before the target turns. */
   readonly box: (options?: { readonly padding?: number }) => Scene.AnchorBox
@@ -78,14 +137,13 @@ export const ref = (id: string): DrawingRef => {
     id,
     point,
     ...(options?.region === undefined ? {} : { region: options.region }),
-    ...(options?.offset === undefined ? {} : { offset: options.offset }),
   })
   const box: DrawingRef["box"] = ({ padding = 0 } = {}) => ({
     corners: [
-      point({ x: "start", y: "start" }, { offset: { x: -padding, y: -padding } }),
-      point({ x: "end", y: "start" }, { offset: { x: padding, y: -padding } }),
-      point({ x: "end", y: "end" }, { offset: { x: padding, y: padding } }),
-      point({ x: "start", y: "end" }, { offset: { x: -padding, y: padding } }),
+      { ...point({ x: "start", y: "start" }), offset: { x: -padding, y: -padding } },
+      { ...point({ x: "end", y: "start" }), offset: { x: padding, y: -padding } },
+      { ...point({ x: "end", y: "end" }), offset: { x: padding, y: padding } },
+      { ...point({ x: "start", y: "end" }), offset: { x: -padding, y: padding } },
     ],
   })
   const region: DrawingRef["region"] = (...args) => {

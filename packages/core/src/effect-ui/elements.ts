@@ -1694,8 +1694,17 @@ export const SizeProvider = component({
   shares: { key: Size, schema: SizeSchema, value: ({ props }) => props.size },
 }).make({ init: () => ({}), update: {} })
 
-/** The rooms layout found for a frame's `Video.room`s, by the id each one's box goes by. */
-const RoomsSchema = Schema.Record(Schema.String, SizeSchema)
+const PointSchema = Schema.Struct({ x: Schema.Finite, y: Schema.Finite })
+/**
+ * A point in pixels, as `Video.measure` reads it.
+ *
+ * @category layout
+ */
+export type Point = typeof PointSchema.Type
+/** What layout found for a frame's `Video.room`s and `Video.measure`s, by the id each one's box goes by. */
+const RoomSchema = Schema.Struct({ ...SizeSchema.fields, points: Schema.Record(Schema.String, PointSchema) })
+export type Room = typeof RoomSchema.Type
+export const RoomsSchema = Schema.Record(Schema.String, RoomSchema)
 export type Rooms = typeof RoomsSchema.Type
 const Rooms = Component.sharedKey({ name: "RoomsProvider", schema: RoomsSchema })
 
@@ -1730,7 +1739,7 @@ const RoomPart = component({
 export const measured = <Msg, R>(
   h: View.HelperBase<Msg, unknown>,
   key: string,
-  draw: (size: Size) => NonText<Msg, R>,
+  draw: (room: Size) => NonText<Msg, R>,
 ): View.Child<Msg, Exclude<R, Component.Shared<"SizeProvider">>> => {
   return RoomPart(h, {
     key,
@@ -1740,17 +1749,46 @@ export const measured = <Msg, R>(
     // the room's size inside, which what it draws can't grow.
     view: ({ id, room }) => {
       const box = new Group<Msg>("group").id(id).geometry({ width: "fill", height: "fill" })
-      return room === undefined
-        ? box
-        : box.children(
-            new Group<Msg>("group")
-              .geometry({ width: room.width, height: room.height })
-              .overlap({ fit: "expand" })
-              .children(SizeProvider(h, { props: { size: room }, view: () => draw(room) })),
-          )
+      if (room === undefined) return box
+      const size = { width: room.width, height: room.height }
+      return box.children(
+        new Group<Msg>("group")
+          .geometry(size)
+          .overlap({ fit: "expand" })
+          .children(SizeProvider(h, { props: { size }, view: () => draw(size) })),
+      )
     },
   })
 }
+
+// Every point a measure asked for, once layout found them all.
+const hasAll = <K extends string>(
+  found: Readonly<Record<string, Point>>,
+  asked: { readonly [Name in K]: unknown },
+): found is { readonly [Name in K]: Point } => Object.keys(asked).every((name) => Object.hasOwn(found, name))
+
+/** @internal Video.measure: the points layout found, once it found every one. */
+export const measuredPoints = <Msg, K extends string, R>(
+  h: View.HelperBase<Msg, unknown>,
+  key: string,
+  points: { readonly [Name in K]: Scene.DrawingPoint },
+  draw: (points: { readonly [Name in K]: Point }) => Drawn<Msg, R>,
+): View.Child<Msg, R> =>
+  RoomPart(h, {
+    key,
+    props: {},
+    // Its group covers its parent's inside without taking any of it, so what it draws is placed in
+    // its parent's axes, where the points are read.
+    view: ({ id, room }) => {
+      const box = merge(new Group<Msg>("group").id(id).geometry({ width: "fill", height: "fill" }), {
+        measures: points,
+        key,
+      })
+      if (room === undefined || !hasAll(room.points, points)) return box
+      const drawn: Drawn<Msg, R> = draw(room.points)
+      return box.children(drawn)
+    },
+  })
 
 // Materialize the provider with Effect UI's own helper, even when the pixels
 // builder comes from a stateful component or a view part. Only the provider is

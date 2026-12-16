@@ -55,6 +55,14 @@ export const frame = Command.make(
       const index = yield* Shots.globalFrame(selected, yield* Position.toFrame(at, fps))
       const { scene: whole, layout, views: instances, time } = yield* Movie.inspect(prepared, index)
       const views = Focus.placed(instances)
+      const points = layout.flatMap(({ node, points, texture }) =>
+        Object.entries(points ?? {}).map(([name, position]) => ({
+          node,
+          name,
+          ...position,
+          ...(texture === undefined ? {} : { texture }),
+        })),
+      )
       const batches = layout.flatMap(({ node, copies, box, variants, spatialBatches }) =>
         copies === undefined
           ? (spatialBatches ?? []).map(({ at, copies, variants, placed }) => ({
@@ -320,6 +328,7 @@ export const frame = Command.make(
           width,
           height,
           views,
+          ...(points.length === 0 ? {} : { points }),
           ...(batches.length === 0 ? {} : { batches }),
           ...(shapes.length === 0 ? {} : { shapes }),
           ...(drawings.length === 0 ? {} : { drawings }),
@@ -360,6 +369,10 @@ export const frame = Command.make(
         },
         [
           `${output} · ${Position.describe(index, fps)} · ${width}×${height}`,
+          ...points.map(
+            ({ node, name, local, picture, texture }) =>
+              `${node} · ${name} · local (${local.x}, ${local.y}) · ${texture === undefined ? "picture" : "texture " + texture.name} (${picture.x}, ${picture.y})`,
+          ),
           ...batches.map((batch) =>
             [
               `${batch.node} · ${batch.copies} copies`,

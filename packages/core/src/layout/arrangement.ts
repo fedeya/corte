@@ -47,6 +47,8 @@ export const baselines = (placed: ReadonlyArray<Placed>, direction: "column" | "
   }
 }
 
+/** A group drawn by `Video.measure`: it reads points and takes no room in its parent's layout. */
+export const measuring = (node: Scene.Node) => node._tag === "Group" && node.measures !== undefined
 const article = (direction: string) => (direction === "overlap" ? "an overlap" : `a ${direction}`)
 
 /** Keep the original indices for painting and diagnostics. Attachments wait for the final size. */
@@ -60,8 +62,10 @@ export const partition = (
   const attachments: Array<{ readonly child: Scene.Node; readonly index: number; readonly where: Where }> = []
   nodes.forEach((child, index) => {
     const where = childAt(child, index)
-    if (child._tag === "LinkedPath" || anchorRef(child.at) !== undefined) attachments.push({ child, index, where })
-    else items.push({ child, index, where })
+    // A group that only reads points, as `Video.measure` draws, sits over its group's inside too.
+    if (child._tag === "LinkedPath" || anchorRef(child.at) !== undefined || measuring(child)) {
+      attachments.push({ child, index, where })
+    } else items.push({ child, index, where })
   })
   if (layout.direction !== "grid") {
     for (const { child, where } of items) if (child.span !== undefined) ignoreSpan(where)

@@ -275,7 +275,9 @@ export const compile = Effect.fnUntraced(function* (
       "id" in raw ||
       "framing" in raw ||
       ("_tag" in raw && raw._tag === "LinkedPath") ||
-      ("at" in raw && Predicate.hasProperty(raw.at, "_tag") && raw.at._tag === "AnchorRef")
+      ("at" in raw &&
+        Predicate.hasProperty(raw.at, "_tag") &&
+        (raw.at._tag === "AnchorRef" || raw.at._tag === "PictureOffset"))
     return starts.get(raw)
   })
   const rootDrawer =
