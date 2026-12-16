@@ -2,15 +2,15 @@ import { Film, Space, Video } from "corte-video"
 import { Effect, Schema } from "effect"
 
 // Move the ends of a cord and let the middle swing. A step carries only the
-// current and previous position of each bead. Each relaxation needs the whole
+// position and velocity of each bead. Each relaxation needs the whole
 // previous guess, including the guesses made for the beads on either side.
 const Predict = Space.compute("Predict", {
   params: Schema.Struct({ dt: Schema.Finite, time: Schema.Finite }),
-  attributes: { point: { size: 3 }, previous: { size: 3 } },
+  attributes: { point: { size: 3 }, velocity: { size: 3 } },
   outputs: { point: { size: 3 } },
   wgsl: Space.wgsl`
-    let velocity = (attributes.point - attributes.previous) * 0.994;
-    output.point = attributes.point + velocity - vec3f(0.0, 9.8, 0.0) * params.dt * params.dt;
+    let velocity = attributes.velocity * 0.994;
+    output.point = attributes.point + velocity * params.dt - vec3f(0.0, 9.8, 0.0) * params.dt * params.dt;
     if (input.index == 0u || input.index + 1u == input.count) {
       let side = select(-1.0, 1.0, input.index != 0u);
       output.point = vec3f(side * 1.7, 0.5 + side * 0.46 * sin(params.time * 3.0), 0.0);
@@ -36,15 +36,14 @@ const Relax = Space.compute("Relax", {
 
 const bounds = { low: [-3, -3, -1], high: [3, 2, 1] } as const
 const Cord = Space.simulation("Cord", {
-  state: { point: { size: 3, bounds }, previous: { size: 3 } },
+  state: { point: { size: 3, bounds }, velocity: { size: 3 } },
   init: Space.wgsl`
     let x = 2.0 * f32(input.index) / f32(input.count - 1u) - 1.0;
-    output.point = vec3f(1.7 * x, 0.5 - 0.8 * (1.0 - x*x), 0.0);
-    output.previous = output.point;`,
+    output.point = vec3f(1.7 * x, 0.5 - 0.8 * (1.0 - x*x), 0.0);`,
   update: ({ state, seconds, time }) => {
-    let { point } = Predict.with({ point: state.point, previous: state.previous, dt: seconds, time })
+    let { point } = Predict.with({ point: state.point, velocity: state.velocity, dt: seconds, time })
     for (let i = 0; i < 6; i++) point = Relax.with({ point, beads: point }).point
-    return { point, previous: state.point }
+    return { point, velocity: Space.wgsl`(${point} - ${state.point}) / ${seconds}` }
   },
 })
 

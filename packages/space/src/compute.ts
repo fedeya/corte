@@ -15,6 +15,7 @@ import {
   paramsOf,
   type Refuse,
   type OutsideUpdate,
+  type OutsideExpression,
   type ValuesWith,
   type Args,
   type WithRun,
@@ -49,11 +50,8 @@ export type Elements<A extends Layout> = {
 /** A run's options: how many elements, which follows from its attributes when it has any. */
 type RunOptions<A extends Layout> = keyof A extends never ? { readonly count: number } : { readonly count?: number }
 /** Code a run or a simulation can run: no camera has drawn yet, and no picture. */
-export type BeforeCameras<R> = Refuse<
-  R,
-  CameraRead | MainRead,
-  "a compute run or a simulation runs before any camera draws"
-> &
+export type BeforeCameras<R> = OutsideExpression<R> &
+  Refuse<R, CameraRead | MainRead, "a compute run or a simulation runs before any camera draws"> &
   Refuse<R, PictureInput<string>, "a compute run or a simulation reads grids of numbers, not pictures">
 type Written<Z extends Sizes> = { readonly [K in keyof Z]: Computed<Z[K]> }
 

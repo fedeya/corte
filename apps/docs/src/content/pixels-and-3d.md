@@ -786,12 +786,12 @@ const Smooth = Space.compute("Smooth", {
 })
 
 export const Ripple = Space.simulation("Ripple", {
-  state: { height: { size: 1 }, previous: { size: 1 } },
+  state: { height: { size: 1 }, velocity: { size: 1 } },
   init: Space.wgsl`output.height = random(input.index, 3u);`,
-  update: ({ state }) => {
+  update: ({ state, seconds }) => {
     let height = state.height
     for (let i = 0; i < 4; i++) height = Smooth.with({ height, row: height }).height
-    return { height, previous: state.height }
+    return { height, velocity: Space.wgsl`(${height} - ${state.height}) / ${seconds}` }
   },
 })
 ```
@@ -800,6 +800,16 @@ Each call finishes for every element before the next one reads it. Reusing a res
 shares its calculation. Calling the same program again makes a separate calculation.
 The four passes take one step on the clock. The original `state.height` stays available,
 and only the fields returned from `update` reach `between`, `Space.sample` and saved states.
+
+Return a column or a WGSL expression for each field. Here `height` is the corrected
+height and `state.height` is the old one. Their difference divided by the step
+duration gives the velocity. The GPU evaluates all expressions together when it writes
+the next state, so velocity needs no extra pass. You can also use expressions alone.
+
+Interpolate a column to read this element. Write a single expression without a trailing
+semicolon. The WGSL compiler checks it against the field's size. Nested WGSL fragments
+insert their text directly, so put parentheses around a sum before multiplying it.
+In WGSL, `step` and `count` are `u32`, while `time` and `seconds` are `f32`.
 
 - Bind `state` and `attributes` columns as attributes for one row per element. A list
   input accepts a whole column for indexed reads, even when the populations differ.
@@ -811,7 +821,7 @@ and only the fields returned from `update` reach `between`, `Space.sample` and s
   Return columns of the simulation's population. Use its `count` for a call without
   attributes that produces such a column.
 - Give external inputs, including moving obstacles, to `.simulate`. TypeScript follows
-  the inputs of the calls that produce the returned columns. When a correction adds
+  inputs through calls and nested WGSL expressions. When a correction adds
   an external input, initialize the loop variable with that first correction and
   repeat from iteration one so its type includes the input.
 - In `corte frame --json`, `simulation.graph.calls` lists each program in order with

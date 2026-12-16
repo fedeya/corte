@@ -1,16 +1,19 @@
-import * as Arr from "effect/Array"
 import type { Definition } from "@corte/core/internal/space-engine"
 import type { Uniform } from "@corte/core/Pixels"
 import { type Call, type Column, type Population, fail } from "./step.ts"
-import { Code, Declaration, type Hole, type HolePiece, isCode, isDeclaration, isRead } from "./wgsl.ts"
+import { type Code, Declaration, mapHoles, type HolePiece, isCode, isDeclaration, isRead, wgsl } from "./wgsl.ts"
 
 type Graph = NonNullable<NonNullable<Definition["simulation"]>["graph"]>
-type Plan = { readonly calls: ReadonlyArray<Call>; readonly next: Readonly<Record<string, Column>> }
+type Plan = {
+  readonly calls: ReadonlyArray<Call>
+  readonly results: ReadonlyMap<Column, string>
+  readonly update: Code<unknown>
+}
 type Slot = { readonly offset: number; readonly width: number; readonly until: number }
 
 // Allocate contiguous floats per output. Fixed populations use absolute offsets,
 // the simulation population uses offsets in multiples of filmHeader.count.
-const allocate = ({ calls, next }: Plan) => {
+const allocate = ({ calls, results }: Plan) => {
   const last = new Map<Call, Map<string, number>>()
   const use = (column: Column, index: number) => {
     if (column.from.kind !== "call") return
@@ -20,7 +23,7 @@ const allocate = ({ calls, next }: Plan) => {
     last.set(call, readers)
   }
   calls.forEach((call, i) => call.reads.forEach((column) => use(column, i)))
-  Object.values(next).forEach((column) => use(column, calls.length))
+  results.forEach((_, column) => use(column, calls.length))
   const slots = new Map<Call, Map<string, Slot>>()
   const layout = (dynamic: boolean) => {
     let high = 0
@@ -68,29 +71,24 @@ const fields = (entries: ReadonlyArray<{ readonly name: string; readonly size: n
 
 // Substitute only interpolated list reads, including those inside shared helpers.
 // Leave unrelated declarations intact so the linker shares them across calls.
-const many = (hole: Hole): hole is ReadonlyArray<HolePiece> => Arr.isArray(hole)
 const bindLists = (code: Code<unknown>, reads: ReadonlyMap<string, Column>, prefix: string) => {
   const bound = new Map<Declaration<unknown>, Declaration<unknown>>()
   const piece = (v: HolePiece): HolePiece => {
     if (isRead(v) && v.input.kind === "list" && reads.has(v.input.name)) return `${prefix}${v.fn}_${v.input.name}`
-    if (isCode(v)) return block(v)
+    if (isCode(v)) return mapHoles(v, piece)
     if (!isDeclaration(v)) return v
     const known = bound.get(v)
     if (known) return known
-    const next = block(v.code)
+    const next = mapHoles(v.code, piece)
     const declaration = next === v.code ? v : new Declaration(v.name, next, v.issue)
     bound.set(v, declaration)
     return declaration
   }
-  const block = (value: Code<unknown>): Code<unknown> => {
-    const holes = value.holes.map((hole) => (many(hole) ? hole.map(piece) : piece(hole)))
-    return holes.every((hole, i) => hole === value.holes[i]) ? value : new Code(value.strings, holes)
-  }
-  return block(code)
+  return mapHoles(code, piece)
 }
 
 export const prepare = (plan: Plan) => {
-  const { calls, next } = plan
+  const { calls, results, update } = plan
   const { fixed, stride, address } = allocate(plan)
   const checks: Array<string> = []
   const params: Array<readonly [string, string]> = []
@@ -179,9 +177,9 @@ fn filmCall${i}(index:u32, count:u32) {
       wgsl: body(written[prefix] ?? ""),
     })),
   })
-  const update = Object.entries(next)
-    .map(([key, column]) => `output.${key} = ${read(column, "input.index")};`)
-    .join("\n")
+  const loads = Array.from(results, ([column, local]) => `let ${local} = ${read(column, "input.index")};`)
+  blocks["update"] = wgsl`${loads}
+${update}`
   const values = (args: Readonly<Record<string, Uniform>>, step: number, count: number, rate: number) => {
     const result: Record<string, Uniform> = {}
     calls.forEach((call, i) => {
@@ -208,5 +206,5 @@ fn filmCall${i}(index:u32, count:u32) {
     })
     return result
   }
-  return { blocks, graph, params, update, values, moving: calls.some((call) => call.moving) }
+  return { blocks, graph: calls.length ? graph : undefined, params, values, moving: calls.some((call) => call.moving) }
 }

@@ -109,7 +109,7 @@ const composed = Space.simulation("Probes", {
   },
 })
 
-export const contracts = (field: Space.DistanceField) => {
+export const contracts = (field: Space.DistanceField, moving: boolean) => {
   const base = { count: 257, rate: 60, length: "1 second", speed: 1 } as const
   void composed.simulate({ ...base, wall: { field } })
   // @ts-expect-error a distance input used transitively by a step is required
@@ -117,6 +117,49 @@ export const contracts = (field: Space.DistanceField) => {
   // @ts-expect-error the graph binds cells internally
   void composed.simulate({ ...base, wall: { field }, cells: Space.list([0, 0, 0], { size: 3 }) })
   const options = { state: { position: { size: 3 } }, init: Space.wgsl`` } as const
+  const fromExpression = Space.simulation("FromExpression", {
+    ...options,
+    update: ({ state, count }) => {
+      const result = Probe.with({ count })
+      const delta = Space.wgsl`${result.point} - ${state.position}`
+      return { position: Space.wgsl`(${delta}) + ${points.load}(0u)` }
+    },
+  })
+  const run = { count: 257, rate: 60, length: "1 second" } as const
+  const list = Space.list([0, 0, 0], { size: 3 })
+  void fromExpression.simulate({ ...run, wall: { field }, points: list })
+  // @ts-expect-error a nested expression still needs the input of its compute
+  void fromExpression.simulate({ ...run, points: list })
+  // @ts-expect-error an input interpolated directly in the expression is required too
+  void fromExpression.simulate({ ...run, wall: { field } })
+  const pass = Space.input.pass("feed", "color")
+  Space.simulation("Camera", {
+    ...options,
+    // @ts-expect-error expressions run before cameras
+    update: () => ({ position: Space.wgsl`${pass.sample}(vec2f(0.0)).rgb` }),
+  })
+  Space.simulation("Scope", {
+    ...options,
+    update: ({ state, seconds }) => {
+      const row = Space.wgsl`${state.position} * ${seconds}`
+      // @ts-expect-error shared functions cannot capture a step's locals
+      void Space.declare`fn sampleRow() -> vec3f { return ${row}; }`
+      // @ts-expect-error step locals cannot escape into a material
+      Space.shader("Outside", { surface: Space.wgsl`surface.emission = ${row};` })
+      // @ts-expect-error compute programs receive columns through .with
+      Space.compute("Outside", { outputs: { point: { size: 3 } }, wgsl: Space.wgsl`output.point = ${row};` })
+      return state
+    },
+  })
+  Space.simulation("Conditional", {
+    ...options,
+    update: ({ state }) => (moving ? { position: Space.wgsl`${state.position}` } : state),
+  })
+  Space.simulation("ConditionalLeak", {
+    ...options,
+    // @ts-expect-error every branch must return exactly the state fields
+    update: ({ state }) => (moving ? { position: Space.wgsl`${state.position}`, scratch: state.position } : state),
+  })
   Space.simulation("Leaks", {
     ...options,
     // @ts-expect-error returning an extra column would leak a temporary into the next step
@@ -201,9 +244,25 @@ it("refuses to carry a different population or another simulation's column", () 
       update: ({ state }) => ({ position: Gather.with({ points: state.position, count: 1 }).value }),
     }),
   ).toThrow("simulation's count")
+  expect(() =>
+    Space.simulation("WrongRow", {
+      ...options,
+      update: ({ state }) => {
+        const single = Gather.with({ points: state.position, count: 1 }).value
+        return { position: Space.wgsl`${single}` }
+      },
+    }),
+  ).toThrow("simulation's count")
   Space.simulation("Outer", {
     ...options,
-    update: ({ state }) => {
+    update: ({ state, seconds }) => {
+      const foreign = Space.wgsl`${state.position}`
+      expect(() => Space.simulation("Foreign", { ...options, update: () => ({ position: foreign }) })).toThrow(
+        "another simulation",
+      )
+      expect(() =>
+        Space.simulation("Clock", { ...options, update: () => ({ position: Space.wgsl`vec3f(${seconds})` }) }),
+      ).toThrow("another simulation")
       expect(() => Space.simulation("Other", { ...options, update: () => state })).toThrow("another simulation")
       return state
     },
@@ -227,5 +286,78 @@ it.effect("checks a compute's parameter refinements at the step where the value 
     const run = Stretch.simulate({ count: 1, rate: 8, length: "1 second", gain: (now) => (now.age < 0.5 ? 1 : 0) })
     const exit = yield* Effect.exit(Film.prepare(film(1, run)))
     expect(Exit.isFailure(exit) && Cause.pretty(exit.cause)).toContain("Scale #1: step 4")
+  }).pipe(Effect.provide(services)),
+)
+
+it.effect.skipIf(!spaceReady)("keeps a result referenced only inside a fragment without dispatching another call", () =>
+  Effect.gen(function* () {
+    const Shift = Space.simulation("Shift", {
+      state: { position: { size: 3, bounds: box }, prior: { size: 3 } },
+      init: Space.wgsl``,
+      update: ({ state, seconds }) => {
+        const a = Advance.with({ point: state.position, dt: seconds }).point
+        const b = Advance.with({ point: a, dt: seconds }).point
+        const c = Advance.with({ point: b, dt: seconds }).point
+        const delta = Space.wgsl`(${a} - ${state.position})`
+        return { position: Space.wgsl`${c} - ${delta}`, prior: state.position }
+      },
+    })
+    const prepared = yield* Film.prepare(film(1, Shift.simulate({ count: 257, rate: 8, length: "1 second" })))
+    const { layout } = yield* Movie.inspect(prepared, Film.FrameIndex.make(12))
+    const graph = layout.flatMap((item) => item.computes ?? [])[0]?.simulation?.graph
+    expect(graph?.calls).toHaveLength(3)
+    expect(graph?.temporaryBytes).toBe(3 * 257 * 12)
+    const { look } = yield* skiaOver(prepared.assets)
+    const frame = yield* prepared.sceneAt(Film.FrameIndex.make(12)).pipe(Effect.flatMap(look))
+    const ink = frame.inkColumns()
+    expect(((ink[0] ?? 0) + (ink.at(-1) ?? 0) + 1) / 2).toBeCloseTo(48, 0)
+  }).pipe(Effect.provide(services)),
+)
+
+it.effect.skipIf(!spaceReady)("links expression inputs and the step clock without a compute pass", () =>
+  Effect.gen(function* () {
+    const Offset = Space.simulation("Offset", {
+      attributes: { start: { size: 3 } },
+      params: Schema.Struct({ speed: Schema.Finite }),
+      state: { position: { size: 3, bounds: box } },
+      init: Space.wgsl``,
+      update: ({ attributes, params, step, seconds, time, count }) => ({
+        position: Space.wgsl`${attributes.start} + ${last}() * ${params.speed} *
+          (f32(${step}) * ${seconds} + ${time}) / f32(${count})`,
+      }),
+    })
+    const run = Offset.simulate({
+      start: [0.25, 0, 0],
+      speed: 0.5,
+      rate: 8,
+      length: "1 second",
+      points: Space.list([1, 0, 0], { size: 3 }),
+    })
+    const prepared = yield* Film.prepare(film(1, run))
+    const { layout } = yield* Movie.inspect(prepared, Film.FrameIndex.make(12))
+    const summary = layout.flatMap((item) => item.computes ?? [])[0]?.simulation
+    expect(summary?.step).toBe(4)
+    expect(summary?.graph).toBeUndefined()
+    const { look } = yield* skiaOver(prepared.assets)
+    const frame = yield* prepared.sceneAt(Film.FrameIndex.make(12)).pipe(Effect.flatMap(look))
+    const ink = frame.inkColumns()
+    expect(((ink[0] ?? 0) + (ink.at(-1) ?? 0) + 1) / 2).toBeCloseTo(44, 0)
+  }).pipe(Effect.provide(services)),
+)
+
+it.effect.skipIf(!spaceReady)("checks an expression's WGSL result against its state field", () =>
+  Effect.gen(function* () {
+    const Narrow = Space.simulation("Narrow", {
+      state: { position: { size: 3, bounds: box } },
+      init: Space.wgsl``,
+      update: ({ state }) => ({ position: Space.wgsl`${state.position}.xy` }),
+    })
+    const run = Narrow.simulate({ count: 1, rate: 8, length: "1 second" })
+    const prepared = yield* Film.prepare(film(1, run))
+    const { look } = yield* skiaOver(prepared.assets)
+    const exit = yield* Effect.exit(prepared.sceneAt(Film.FrameIndex.make(12)).pipe(Effect.flatMap(look)))
+    const error = Exit.isFailure(exit) && Cause.pretty(exit.cause)
+    expect(error).toContain("Narrow update")
+    expect(error).toContain("position")
   }).pipe(Effect.provide(services)),
 )

@@ -148,9 +148,13 @@ const mistake = (name: string, message: string): never => {
  *   no two elements race.
  * - A function as `update` builds a graph of `Space.compute` calls once. It receives
  *   `state`, `attributes`, `params`, `count`, `seconds`, `time` and `step` as symbolic inputs
- *   for `.with`. Each call reads complete columns from its dependencies. Return exactly the
- *   state fields, with their original sizes and population. Only that state survives a step.
- *   Use `elements(n)` for a fixed intermediate population with no other symbolic input.
+ *   for `.with`. Each call reads complete columns from its dependencies. Use `elements(n)`
+ *   for a fixed intermediate population with no other symbolic input.
+ * - Return exactly the state fields. Each can be a matching column or a `Space.wgsl` expression.
+ *   Interpolate columns of the simulation's population to read the current element. All expressions
+ *   read the previous state and run together when writing the next state. `step` and `count` are
+ *   `u32`, `time` and `seconds` are `f32`. The WGSL compiler checks the expression's result type.
+ *   Only the returned state survives a step.
  * - `between`, optional, writes `output` for a moment between two steps from `before`, `after`
  *   and `input.toward`, from 0 up to 1. Without it, each field is blended in a straight line, as
  *   `Animation.sample` does. Write one to keep a jump, such as a drop that respawns at the top:
@@ -244,7 +248,7 @@ export const simulation = <
   IR = never,
   UR = never,
   BR = never,
-  const Next extends Step.Columns<Z> = Step.Columns<Z, never>,
+  const Next extends Step.Next<Z> = Step.Columns<Z, never>,
 >(
   name: string,
   options: {
@@ -277,7 +281,7 @@ export const simulation = <
     between: options.between,
     ...composition?.blocks,
   })
-  const graph = composition?.graph(linked.blocks)
+  const graph = composition?.graph?.(linked.blocks)
   const between = linked.blocks["between"]
   const extras = [
     ...linked.inputs.flatMap((input) => (input.kind === "distance" ? distanceParams(input.name) : [])),
@@ -294,7 +298,7 @@ export const simulation = <
     simulation: {
       state,
       init: linked.blocks["init"] ?? "",
-      update: composition?.update ?? linked.blocks["update"] ?? "",
+      update: linked.blocks["update"] ?? "",
       ...(graph && { graph }),
       ...(between === undefined ? {} : { between }),
     },

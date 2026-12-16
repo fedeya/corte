@@ -31,6 +31,7 @@ import {
   type CameraRead,
   type Code,
   type CountedRead,
+  type StepRead,
   type DistanceInput,
   type GridInput,
   type GridsInput,
@@ -76,7 +77,9 @@ type Sample<A> = { readonly [K in keyof A]: ReadonlyArray<number> }
 type Layout<A extends Attributes> = Fixed<A> & {
   readonly [K in keyof A]: true extends Types.IsUnion<A[K]["step"]> | Types.IsUnion<A[K]["size"]> ? never : A[K]
 }
-export type OutsideUpdate<R> = Refuse<R, DistanceInput<string>, "Space.input.distance requires a simulation update">
+export type OutsideExpression<R> = Refuse<R, StepRead, "use step values in expressions returned from update">
+export type OutsideUpdate<R> = OutsideExpression<R> &
+  Refuse<R, DistanceInput<string>, "Space.input.distance requires a simulation update">
 type Target = "material" | "post"
 
 // ---- What a program's values are, from what its code reads

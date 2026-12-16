@@ -5,7 +5,19 @@ import { type Definition, maxPoints } from "@corte/core/internal/space-engine"
 import type { Layout, Sizes } from "./compute.ts"
 import type { Bounds, Size } from "./computed.ts"
 import { type GivenValue, type Params, paramsIssue, paramsOf } from "./shader.ts"
-import type { AnyInput, Code, ListInput } from "./wgsl.ts"
+import {
+  type AnyInput,
+  type Code,
+  type CountedRead,
+  mapHoles,
+  type HolePiece,
+  isCode,
+  type ListInput,
+  type NeedsId,
+  type NeedsOf,
+  type StepRead,
+  wgsl,
+} from "./wgsl.ts"
 
 export type Population = number | "state"
 type Origin =
@@ -15,6 +27,7 @@ type Origin =
 type Clock = "step" | "seconds" | "time" | "count"
 
 export class Parameter<T = unknown, K extends Clock | "params" = Clock | "params"> {
+  declare readonly [NeedsId]: (_: never) => StepRead
   declare readonly "~value": T
   readonly owner: symbol
   readonly kind: K
@@ -37,7 +50,7 @@ export class Count {
 const isCount = Schema.is(Schema.instanceOf(Count))
 
 export class Column<N extends Size = Size, R = unknown> {
-  declare readonly "~reads": R
+  declare readonly [NeedsId]: (_: never) => StepRead | R
   readonly owner: symbol
   readonly from: Origin
   readonly key: string
@@ -65,8 +78,9 @@ export type Step<Z extends Sizes, A extends Layout, P> = {
   readonly params: { readonly [K in keyof P]: Parameter<P[K], "params"> }
 } & { readonly [K in Clock]: Parameter<number, K> }
 
-type Reads<C> = C extends Column<Size, infer R> ? R : never
-export type Needs<V> = Reads<V[keyof V]>
+type Expression = Code<StepRead | CountedRead | Exclude<AnyInput, { readonly kind: "picture" | "pass" | "layer" }>>
+export type Next<Z extends Sizes> = { readonly [K in keyof Z]: Column<Z[K]> | Expression }
+export type Needs<V> = Extract<NeedsOf<V[keyof V]>, AnyInput>
 export type Arguments<P, A extends Layout, R> = { readonly [K in keyof P]: P[K] | Parameter<P[K]> } & {
   readonly [K in keyof A]: Column<A[K]["size"]>
 } & { readonly [I in Extract<R, ListInput<string, Size>> as I["name"]]?: Column<I["size"]> } & (keyof A extends never
@@ -76,7 +90,12 @@ export type ResultColumns<Z extends Sizes, R, V> = Columns<
   Z,
   Needs<V> | Exclude<Extract<R, AnyInput>, { readonly name: keyof V }>
 >
-export type ExactKeys<W, V> = { readonly [K in Exclude<keyof V, keyof W>]: never }
+// Check every branch of a conditional return. keyof V alone sees only their shared keys.
+export type ExactKeys<W, V> = {
+  readonly [
+    K in Exclude<V extends unknown ? keyof V : never, keyof W> as K extends string ? `remove unexpected field ${K}` : K
+  ]: never
+}
 export type HasStep<V> = [Extract<V[keyof V], Column | Parameter | Count>] extends [never] ? never : unknown
 
 type Fields = ReadonlyArray<{ readonly name: string; readonly size: Size }>
@@ -182,7 +201,7 @@ export const build = <Z extends Sizes, A extends Layout, P>(
   state: Fields,
   attributes: Fields,
   params: Definition["params"],
-  update: (step: Step<Z, A, P>) => Columns<Z>,
+  update: (step: Step<Z, A, P>) => Next<Z>,
 ) => {
   const owner = Symbol(name)
   const columns = (fields: Fields, kind: "state" | "attributes") =>
@@ -204,7 +223,7 @@ export const build = <Z extends Sizes, A extends Layout, P>(
     matches(attributes, value.attributes) &&
     params.every(([key]) => value.params[key]?.key === key)
   if (!checked(inputs)) return fail(name, "a step lost one of its inputs")
-  const next: Readonly<Record<string, Column>> = update(inputs)
+  const next: Readonly<Record<string, Column | Expression>> = update(inputs)
   if (!next || Object.keys(next).length !== state.length) {
     return fail(name, "return exactly the declared state fields from update")
   }
@@ -223,12 +242,44 @@ export const build = <Z extends Sizes, A extends Layout, P>(
     visited.add(call)
     calls.push(call)
   }
-  for (const { name: key, size } of state) {
-    const column = next[key]
-    if (!isColumn(column) || column.size !== size || column.count !== "state") {
-      return fail(name, `return ${key} with size ${size} and the simulation's count`)
+  // Keep every result used by the final expressions alive until the state write.
+  // A column shared across fields or nested fragments is loaded once per element.
+  const results = new Map<Column, string>()
+  const row = (column: Column) => {
+    if (column.count !== "state") {
+      return fail(
+        name,
+        "return columns with the simulation's count. Read a different population through Space.input.list in a compute",
+      )
     }
     visit(column)
+    if (column.from.kind !== "call") return `${column.from.kind}.${column.key}`
+    const local = results.get(column) ?? `filmResult${results.size}`
+    results.set(column, local)
+    return local
   }
-  return { calls, next }
+  const bind = (value: HolePiece): HolePiece => {
+    if (isColumn(value)) return row(value)
+    if (isParameter(value)) {
+      if (value.owner !== owner) return fail(name, "a parameter belongs to another simulation")
+      return value.kind === "params" ? `params.${value.key}` : `input.${value.kind}`
+    }
+    return isCode(value) ? mapHoles(value, bind) : value
+  }
+  const expressions = state.map(({ name: key, size }) => {
+    const value = next[key]
+    if (!isCode(value) && (!isColumn(value) || value.size !== size)) {
+      return fail(name, `return ${key} as a WGSL expression or a column of size ${size}`)
+    }
+    const type = size === 1 ? "f32" : `vec${size}f`
+    return wgsl`let filmNext_${key}: ${type} = (${bind(value)}
+);`
+  })
+  const writes = state.map(({ name: key }) => wgsl`output.${key} = filmNext_${key};`)
+  return {
+    calls,
+    results,
+    update: wgsl`${expressions}
+${writes}`,
+  }
 }
