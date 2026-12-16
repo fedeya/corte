@@ -113,8 +113,9 @@ export class GridInput<K extends string, D extends 1 | 2 | 3, N extends Size> {
 
 /**
  * Grids of numbers of one shape a program reads by index: `${obstacles.sample}(i, p)` grid `i`
- * at a point of its own box, `${obstacles.count}()` how many. Past its box each reads as its `edge`
- * says. Give it a `Space.grids`.
+ * at a point of its own box, `${obstacles.load}(i, cell)` one cell of that grid and
+ * `${obstacles.count}()` how many grids. Outside a grid, `edge` applies. An invalid
+ * grid index fails the frame. Give it a `Space.grids`.
  *
  * @category models
  */
@@ -125,6 +126,7 @@ export class GridsInput<K extends string, D extends 1 | 2 | 3, N extends Size> {
   readonly size: N
   readonly edge: Edge
   readonly sample: Read<GridsInput<K, D, N> | CountedRead>
+  readonly load: Read<GridsInput<K, D, N> | CountedRead>
   readonly count: Read<GridsInput<K, D, N>>
 
   constructor(name: K, dimensions: D, size: N, edge: Edge) {
@@ -133,6 +135,7 @@ export class GridsInput<K extends string, D extends 1 | 2 | 3, N extends Size> {
     this.size = size
     this.edge = edge
     this.sample = new Read(this, "sample")
+    this.load = new Read(this, "load")
     this.count = new Read(this, "count")
   }
 }
