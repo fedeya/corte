@@ -55,7 +55,7 @@ yield* shot("Overtake", 667, 736, (h, t) => race(h, t, "chase", post))
 
 ## Giving a surface a wall
 
-A housing modeled as its outside skin is an open surface. [`.wall(...)`](../../apps/docs/src/content/pixels-and-3d.md#a-wall-for-a-surface) gives it a wall inside that skin, as thick as asked, measured square to the surface, with a lip along the open edge, so the result is one closed solid. [Booleans](../../apps/docs/src/content/pixels-and-3d.md#cutting-joining-and-intersecting-solids) do the rest in the tree: `h.intersect` trims boxes to the skin for ribs, `h.union` joins them to the wall, and `h.subtract` cuts a slot through the front, its faces painted as the cutter is. [`Shell.ts`](Shell.ts) shows the housing as modeled, revised broader with a wall twice as thick and a wider slot, the revised one cut through its middle by `h.intersect` with a red box, and a turned cup with a glazed outside and a raw inside named for their own materials, all under a low sun that rakes across them.
+A housing modeled as its outside skin is an open surface. [`.wall(...)`](../../apps/docs/src/content/3d/modeling.md#a-wall-for-a-surface) gives it a wall inside that skin, as thick as asked, measured square to the surface, with a lip along the open edge, so the result is one closed solid. [Booleans](../../apps/docs/src/content/3d/modeling.md#cutting-joining-and-intersecting-solids) do the rest in the tree: `h.intersect` trims boxes to the skin for ribs, `h.union` joins them to the wall, and `h.subtract` cuts a slot through the front, its faces painted as the cutter is. [`Shell.ts`](Shell.ts) shows the housing as modeled, revised broader with a wall twice as thick and a wider slot, the revised one cut through its middle by `h.intersect` with a red box, and a turned cup with a glazed outside and a raw inside named for their own materials, all under a low sun that rakes across them.
 
 ![The housing as modeled and revised with its slot, its section with the wall and ribs in red, and a cup glazed outside and raw inside](docs/shell.jpg)
 
@@ -65,7 +65,7 @@ bun run corte render examples/6.3-astra/Shell.ts --output out/Shell.mp4
 
 ## Revising a surface
 
-The coupe's panels and the palm are lofts: [`Space.loft`](../../apps/docs/src/content/pixels-and-3d.md#a-surface-through-changing-sections) joins their cross sections, so a revision changes a section and the mesh follows. [`Loft.ts`](Loft.ts) widens the front fender by one argument of [`pontoon`](Car.ts), rolls the wrist with one of [`palmSections`](Hands.ts), and lofts a bottle from a square base to a round neck, under a checker and a lamp that circles them.
+The coupe's panels and the palm are lofts: [`Space.loft`](../../apps/docs/src/content/3d/modeling.md#a-surface-through-changing-sections) joins their cross sections, so a revision changes a section and the mesh follows. [`Loft.ts`](Loft.ts) widens the front fender by one argument of [`pontoon`](Car.ts), rolls the wrist with one of [`palmSections`](Hands.ts), and lofts a bottle from a square base to a round neck, under a checker and a lamp that circles them.
 
 ![The fender as built and widened, the palm as played and rolled, and the bottle, each under a checker](docs/loft.jpg)
 
@@ -75,7 +75,7 @@ bun run corte render examples/6.3-astra/Loft.ts --output out/Loft.mp4
 
 ## Holding a fingertip on a key
 
-In the piano shots, [`Fingering`](Fingering.ts) works out each key's tilted plane and offsets the fingertip by hand. [`Contact.ts`](Contact.ts) does it with what corte gives: [`Space.surfacePoint`](../../apps/docs/src/content/pixels-and-3d.md#holding-a-tip-on-a-moving-part) takes the key's top from the placements that draw the key, `Gesture.touch` lands the fingertip, holds it while the key goes down and comes back, then lifts it to the next note, and `Kinematics.reach3D` bends the finger to keep it there, in the hand's coordinates. The keyboard tilts and drifts, the wrist leads to the next notes while both fingertips are still down, and they let go at different times. Beside it, a foot steps onto a platform that slides and tilts. The gap and slip of each contact, in thousandths, are printed under the picture.
+In the piano shots, [`Fingering`](Fingering.ts) works out each key's tilted plane and offsets the fingertip by hand. [`Contact.ts`](Contact.ts) does it with what corte gives: [`Space.surfacePoint`](../../apps/docs/src/content/3d/kinematics.md#holding-a-tip-on-a-moving-part) takes the key's top from the placements that draw the key, `Gesture.touch` lands the fingertip, holds it while the key goes down and comes back, then lifts it to the next note, and `Kinematics.reach3D` bends the finger to keep it there, in the hand's coordinates. The keyboard tilts and drifts, the wrist leads to the next notes while both fingertips are still down, and they let go at different times. Beside it, a foot steps onto a platform that slides and tilts. The gap and slip of each contact, in thousandths, are printed under the picture.
 
 ![Two fingertips held on pressed keys of a tilted keyboard, and a leg stepping onto a sliding platform](docs/contact.jpg)
 

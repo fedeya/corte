@@ -52,6 +52,9 @@ const assets = new Map<string, ReadonlyArray<string>>([
       "./skills/corte-director/SKILL.md",
       // `corte docs` reads the API from it.
       "./docs.json",
+      // corte.film/docs shows the released version's guides from them.
+      "./guides/getting-started.md",
+      "./guides/3d/index.md",
       "./render-worker.js",
       "./source-worker.js",
       "./terminal-worker.js",

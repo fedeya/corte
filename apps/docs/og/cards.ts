@@ -54,7 +54,15 @@ const program = Effect.gen(function* () {
     { path: agentsCard, props: { eyebrow: "FOR AGENTS", title: agents.headline, summary: agents.card } },
     ...guides.map((guide) => ({
       path: guideCard(guide.slug),
-      props: { eyebrow: "GUIDE", title: guide.title, summary: brief(guide.summary) },
+      props: {
+        // A guide in a section is named by its section: `3D`.
+        eyebrow:
+          guide.kind === "section"
+            ? "GUIDES"
+            : (guides.find((section) => section.slug === guide.section)?.title.toUpperCase() ?? "GUIDE"),
+        title: guide.title,
+        summary: brief(guide.summary),
+      },
     })),
     ...modules.map((module) => ({
       path: moduleCard(module.slug),

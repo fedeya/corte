@@ -121,6 +121,9 @@ const program = Effect.gen(function* () {
   yield* fs.copy(path.join(root, "skills"), path.join(dist, "skills"), { overwrite: true })
   // corte's API as `corte docs` reads it, which scripts/api.ts writes from the TSDoc before the bundle.
   yield* fs.copyFile(path.join(root, "packages/cli/generated/docs.json"), path.join(dist, "docs.json"))
+  // The guides of this version, as the site shows them: corte.film/docs reads them from the release
+  // npm has, so what's on main and not yet released stays out of them.
+  yield* fs.copy(path.join(root, "apps/docs/src/content"), path.join(dist, "guides"), { overwrite: true })
   for (const file of Object.values(bin)) yield* fs.chmod(path.join(dist, file), 0o755)
   yield* Console.log(`Wrote dist/package.json for ${source.name}@${source.version}`)
 })

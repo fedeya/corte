@@ -1,6 +1,6 @@
 import { BunFileSystem, BunPath } from "@effect/platform-bun"
-import { Array, Data, Effect, FileSystem, Layer, Option, Order, Path, Predicate, Schema } from "effect"
-import { Markdown, MarkdownParser } from "effect/ui/html"
+import { Array, Data, Effect, FileSystem, Layer, Option, Path, Predicate, Schema } from "effect"
+import { Markdown } from "effect/ui/html"
 import { createHighlighterCoreSync } from "shiki/core"
 import { createJavaScriptRegexEngine } from "shiki/engine/javascript"
 import json from "shiki/langs/json.mjs"
@@ -10,8 +10,8 @@ import type { Plugin } from "vite"
 import { type Highlights, highlightKey, languageOf, type TokenKind, tokenKinds } from "./src/highlights.ts"
 import { films as agentFilms, changes, printouts } from "./src/agents.ts"
 import { unmarked } from "./src/printout.ts"
-import { hero, install, tabs } from "./src/features.ts"
-import { GuideFrontmatter, GuideIslands } from "./src/markdown.ts"
+import { cards as featureCards, departments, hero, install, tabs } from "./src/features.ts"
+import { brokenLinks, GuideError, type GuideFile, readGuideFiles } from "./src/guide-files.ts"
 import { familiesOf } from "./src/font-families.ts"
 import { type FontCatalog, importsOf, Module, ReferenceJson } from "./src/reference.ts"
 import { snippets } from "./src/snippets.ts"
@@ -35,13 +35,6 @@ import { snippets } from "./src/snippets.ts"
 export class HighlightError extends Data.TaggedError("HighlightError")<{
   readonly code: string
   readonly message: string
-}> {}
-
-/** A guide's Markdown that the site's parser refuses. */
-export class GuideError extends Data.TaggedError("GuideError")<{
-  readonly file: string
-  readonly message: string
-  readonly cause: unknown
 }> {}
 
 interface Options {
@@ -217,28 +210,6 @@ const highlight = (code: ReadonlyArray<{ readonly code: string; readonly languag
 
 const platform = Layer.mergeAll(BunFileSystem.layer, BunPath.layer)
 
-const readGuides = Effect.fnUntraced(function* (content: string) {
-  const fs = yield* FileSystem.FileSystem
-  const path = yield* Path.Path
-  const files = (yield* fs.readDirectory(content)).filter((file) => file.endsWith(".md"))
-  const guides = yield* Effect.forEach(files, (file) =>
-    Effect.gen(function* () {
-      const source = yield* fs.readFileString(path.join(content, file))
-      const { document, frontmatter } = yield* Effect.try({
-        try: () =>
-          MarkdownParser.parseMarkdownWithFrontmatter(source, { islands: GuideIslands, frontmatter: GuideFrontmatter }),
-        catch: (cause) => new GuideError({ file, message: `${file}: ${String(cause)}`, cause }),
-      })
-      const meta = yield* Schema.decodeUnknownEffect(GuideFrontmatter)(Option.getOrElse(frontmatter, () => ({})))
-      return { slug: file.replace(/\.md$/, ""), ...meta, file: path.join(content, file), document }
-    }),
-  )
-  return Array.sort(
-    guides,
-    Order.mapInput(Order.Number, (guide: (typeof guides)[number]) => guide.order),
-  )
-})
-
 const readReference = Effect.fnUntraced(function* (file: string) {
   const fs = yield* FileSystem.FileSystem
   return yield* Schema.decodeEffect(ReferenceJson)(yield* fs.readFileString(file))
@@ -277,6 +248,27 @@ const loaders = (kind: string, slugs: ReadonlyArray<string>) =>
   `export const load = {\n${slugs
     .map((slug) => `  ${JSON.stringify(slug)}: () => import(${JSON.stringify(`${prefix}${kind}/${slug}`)}),`)
     .join("\n")}\n}\n`
+
+/**
+ * Fails while a guide links to a guide, a heading or a module the site doesn't have, or the
+ * Features page sends a reader to a guide there isn't.
+ */
+const checkLinks = (guides: ReadonlyArray<GuideFile>, modules: ReadonlyArray<Module>) => {
+  const slugs = new Set(guides.map((guide) => guide.slug))
+  const features = [...featureCards, ...tabs, ...departments].flatMap(({ guide }) =>
+    slugs.has(guide) ? [] : [`src/features.ts: sends the reader to the guide ${guide}, which isn't in src/content`],
+  )
+  const broken = [
+    ...brokenLinks(
+      guides,
+      modules.map((module) => module.slug),
+    ),
+    ...features,
+  ]
+  return broken.length === 0
+    ? Effect.void
+    : Effect.fail(new GuideError({ file: broken[0] ?? "", message: `Links that go nowhere:\n${broken.join("\n")}` }))
+}
 
 export const content = (options: Options): Plugin => {
   // Vite's root, once its config is resolved: the options' paths are from it.
@@ -328,10 +320,12 @@ export const content = (options: Options): Plugin => {
       return exportDefault({ sources: Object.fromEntries(sources), highlights })
     }
     if (name === "guides" || name.startsWith("guide/")) {
-      const guides = yield* readGuides(content)
+      const guides = yield* readGuideFiles(content)
       for (const guide of guides) watch(guide.file)
       if (name === "guides") {
-        const index = guides.map(({ slug, title, summary, order }) => ({ slug, title, summary, order }))
+        watch(reference)
+        yield* checkLinks(guides, yield* readReference(reference))
+        const index = guides.map(({ slug, title, summary, kind, section }) => ({ slug, title, summary, kind, section }))
         return (
           exportConst("guides", index) +
           loaders(
@@ -343,7 +337,7 @@ export const content = (options: Options): Plugin => {
       const guide = guides.find(({ slug }) => slug === name.slice("guide/".length))
       if (guide === undefined) return undefined
       const document = Markdown.encodeDocument(guide.document)
-      return exportDefault({ document, highlights: yield* highlight(codeBlocks(document)) })
+      return exportDefault({ document, headings: guide.headings, highlights: yield* highlight(codeBlocks(document)) })
     }
     if (name === "reference" || name.startsWith("reference/")) {
       watch(reference)

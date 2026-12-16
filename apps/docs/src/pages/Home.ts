@@ -16,7 +16,7 @@ import {
 import { cards, darks, end, silences, slows } from "../rollo/marks.ts"
 import { parts } from "../rollo/reel.ts"
 import { told } from "../rollo/told.ts"
-import { SiteRoute } from "../routes.ts"
+import { guideHref } from "../routes.ts"
 import { HeroDoor } from "../secreto/HeroDoor.ts"
 import { darkAt, Moth } from "../secreto/Moth.ts"
 import { install } from "../snippets.ts"
@@ -317,7 +317,7 @@ export const Home = Html.component({
     ClickedSound: ($) => $.evolve({ sound: !$.model.sound }),
   },
   view: (h, { end: atEnd, sound, heard, cut, turns, still, film, dark }) => {
-    const start = SiteRoute.print(SiteRoute.Guide({ params: { slug: "getting-started" } }))
+    const start = guideHref("getting-started")
     /** A chapter of the cartoon: a dark theatre the length of its scroll, its screen held in view. */
     const Chapter = (index: number) => {
       const chapter = chapters[index] ?? chapters[0]

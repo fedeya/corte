@@ -55,3 +55,54 @@
   text-align: right;
   border-left: 2px solid var(--fg);
 }
+
+/* The sidebar's sections: each a heading, the open one with its guides under it. */
+.sections li.section > a {
+  margin-top: 10px;
+  font-family: var(--mono);
+  font-size: 12px;
+  font-weight: 600;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+}
+.sections li.section > ol {
+  margin: 2px 0 6px 10px;
+  padding-left: 8px;
+  border-left: 1px solid var(--rule);
+}
+.sections li.section > ol a {
+  font-size: 14.5px;
+  padding: 4px 10px;
+}
+
+/* A section's page: its guides, each with its summary. */
+.contents {
+  list-style: none;
+  margin: 40px 0 0;
+  padding: 0;
+  border-top: 2px solid var(--fg);
+}
+.contents li {
+  border-bottom: 1px solid var(--rule);
+}
+.contents a {
+  display: grid;
+  gap: 4px;
+  padding: 16px 4px;
+  text-decoration: none;
+}
+.contents a strong {
+  font-size: 21px;
+  font-weight: 750;
+  font-stretch: 80%;
+}
+.contents a span {
+  color: var(--soft);
+}
+.contents a:hover strong {
+  text-decoration: underline;
+}
+.prose h2[id],
+.prose h3[id] {
+  scroll-margin-top: 92px;
+}

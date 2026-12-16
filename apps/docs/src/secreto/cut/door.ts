@@ -2,7 +2,7 @@
 // site that open it (the moth, the terminal, the four pokes found) don't load the cut itself.
 
 import { Component } from "effect/ui"
-import { SiteRoute } from "../../routes.ts"
+import { guideRoute, SiteRoute } from "../../routes.ts"
 import type { Secret } from "../Secret.ts"
 import type { Take } from "./model.ts"
 
@@ -12,7 +12,7 @@ export const routeOf = (take: Take): SiteRoute => {
   return take === 1
     ? SiteRoute.Home({ search })
     : take === 2
-      ? SiteRoute.Guide({ params: { slug: "getting-started" }, search })
+      ? guideRoute("getting-started", search)
       : SiteRoute.Reference({ params: { module: "cut" }, search })
 }
 

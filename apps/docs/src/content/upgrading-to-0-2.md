@@ -1,7 +1,7 @@
 ---
 title: Upgrading to 0.2
 summary: What's new in corte 0.2.0, and how to move a film written for 0.1.2 to it.
-order: 8
+order: 10
 ---
 
 Start by updating your dependencies. If you built your film with `corte new`, follow the starter diff below. Then run `bun run check` and use the sections on films, time, drawing and sound to update the rest. Render a short clip to check the timing and mix, especially if your film has dialogue.
@@ -10,11 +10,11 @@ Start by updating your dependencies. If you built your film with `corte new`, fo
 
 - **Films in seconds.** A motion lasts as long at 24 frames a second as at 60. Windows are written in words, `{ start: hit, length: "0.4 seconds" }`, and `Easing` holds curves you can reuse for motion, transitions and the mix, `Easing.spring({ overshoot })` included. See [Animation](/docs/animation).
 - **Transitions you can program.** `Transition.make` builds a transition from clips, masks, filtered layers or a shader, and fade, wipe, slide, iris, slice and zoom are built with it. See [Films](/docs/films).
-- **3D components.** `Space.view` builds a world from solid text, shapes, models, lamps and slots, drawn with `h.space`. Glass, layered materials, softboxes, light in the fog, local reflections, levels of detail, copies placed on the GPU, solid booleans, lofts and walls, GPU compute and simulations are new. Bodies fall, collide and hang from joints with `Physics`. See [Pixels and 3D](/docs/pixels-and-3d).
-- **Text as a value.** `Text.layout` lays text out as a label does and gives its lines and letters, with their outlines. Spans move, turn and blur on their own, and `Typography` in `corte-video/kit` animates titles by word, letter or line. See [Text and layout](/docs/text-and-layout).
+- **3D components.** `Space.view` builds a world from solid text, shapes, models, lamps and slots, drawn with `h.space`. Glass, layered materials, softboxes, light in the fog, local reflections, levels of detail, copies placed on the GPU, solid booleans, lofts and walls, GPU compute and simulations are new. Bodies fall, collide and hang from joints with `Physics`. See [3D](/docs/3d).
+- **Text as a value.** `Text.layout` lays text out as a label does and gives its lines and letters, with their outlines. Spans move, turn and blur on their own, and `Typography` in `corte-video/kit` animates titles by word, letter or line. See [Text and layout](/docs/text).
 - **Drawing.** Gradient and pattern strokes, path regions you combine, cut and offset, `Deform` for drawings and meshes alike, `h.camera` for pans and zooms over a drawing, `h.instances` for copies, and `Video.shutter` for motion blur in 2D. See [Drawing](/docs/drawing).
-- **The mix.** Sidechain compression on any strip, `Mix.stop` to cut a group and its tails, and 4 ms fades wherever a cut would click. See [Audio and captions](/docs/audio-and-captions).
-- **Rendering.** One native package per platform handles drawing and frame conversion. Skia draws on the GPU where it can (`--raster-device`). FFmpeg can use a hardware encoder for MP4 (`--encoder`), and `--crf` and `--max-bitrate` set the quality. See [Rendering](/docs/rendering).
+- **The mix.** Sidechain compression on any strip, `Mix.stop` to cut a group and its tails, and 4 ms fades wherever a cut would click. See [The mix](/docs/sound/mix).
+- **Rendering.** One native package per platform handles drawing and frame conversion. Skia draws on the GPU where it can (`--raster-device`). FFmpeg can use a hardware encoder for MP4 (`--encoder`), and `--crf` and `--max-bitrate` set the quality. See [Preview and formats](/docs/rendering/preview-and-formats).
 - **Checks.** `corte docs` reads the installed API, `Movie.check` and `Movie.inspect` check a film in a test without drawing it, and `corte strip` crops round a view with `--focus` or a region with `--region`.
 
 ## Update the project

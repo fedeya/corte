@@ -3,7 +3,7 @@ import { document } from "virtual:effect/ui/document"
 import { App } from "./App.ts"
 import { guides } from "./guides.ts"
 import { modules } from "./modules.ts"
-import { SiteRoute } from "./routes.ts"
+import { guideHref, SiteRoute } from "./routes.ts"
 
 export default layerHttp(App, { routes: SiteRoute, document, base: import.meta.env.BASE_URL })
 
@@ -12,7 +12,7 @@ export const prerender = [
   SiteRoute.print(SiteRoute.Home()),
   SiteRoute.print(SiteRoute.Features()),
   SiteRoute.print(SiteRoute.Agents()),
-  ...guides.map(({ slug }) => SiteRoute.print(SiteRoute.Guide({ params: { slug } }))),
+  ...guides.map(({ slug }) => guideHref(slug)),
   ...modules.map(({ slug }) => SiteRoute.print(SiteRoute.Reference({ params: { module: slug } }))),
   SiteRoute.print(SiteRoute.Under()),
   "/404",
