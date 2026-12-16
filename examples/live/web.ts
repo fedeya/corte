@@ -1,6 +1,6 @@
 import * as BunHttpServer from "@effect/platform-bun/BunHttpServer"
 import { BunRuntime, BunServices } from "@effect/platform-bun"
-import { type Cause, Console, Effect, Layer, PubSub, Queue, Ref, Schema, Stream } from "effect"
+import { type Cause, Console, Effect, Layer, Option, PubSub, Queue, Ref, Schema, Stream } from "effect"
 import { Command, Flag } from "effect/cli"
 import { SecureRandom } from "effect/crypto"
 import { Base64Url } from "effect/encoding"
@@ -99,9 +99,11 @@ const serve = Effect.fn("Live.web")(function* (options: {
   readonly fps: number
   readonly scale: number
   readonly quality: number
+  readonly key: Option.Option<string>
 }) {
   const random = yield* SecureRandom.SecureRandom
-  const key = Base64Url.encode(yield* random.randomBytes(12))
+  // A key given keeps an earlier link working after a restart.
+  const key = Option.isSome(options.key) ? options.key.value : Base64Url.encode(yield* random.randomBytes(12))
   const stage = yield* Stage.open
   const size = { width: Math.round(width * options.scale), height: Math.round(height * options.scale) }
 
@@ -217,6 +219,10 @@ const serve = Effect.fn("Live.web")(function* (options: {
 const command = Command.make(
   "web",
   {
+    key: Flag.String("key").pipe(
+      Flag.withDescription("The link's key, to keep an earlier link working; a random one by default"),
+      Flag.optional,
+    ),
     port: Flag.Int("port").pipe(Flag.withDescription("The port to serve on"), Flag.withDefault(8733)),
     fps: Flag.Int("fps").pipe(Flag.withDescription("Frames a second sent to viewers"), Flag.withDefault(20)),
     scale: Flag.Finite("scale").pipe(

@@ -17,6 +17,7 @@ export const page = `<!doctype html>
   .screen { position: relative; aspect-ratio: 16 / 9; background: #000; border-radius: 10px; overflow: hidden; }
   .screen img { width: 100%; height: 100%; display: block; }
   .screen .off { position: absolute; inset: 0; display: grid; place-items: center; color: var(--dim); }
+  .screen .off[hidden] { display: none; }
   .row { display: flex; gap: 10px; flex-wrap: wrap; align-items: center; }
   input { flex: 1 1 160px; min-width: 0; padding: 12px; border-radius: 8px; border: 1px solid #2a3240;
           background: var(--panel); color: var(--ink); font: inherit; }
@@ -60,7 +61,11 @@ export const page = `<!doctype html>
   name.addEventListener("change", () => { try { localStorage.setItem("name", name.value) } catch {} })
 
   const connect = () => { screen.src = "/stream.mjpg?k=" + encodeURIComponent(key) + "&t=" + Date.now() }
-  screen.addEventListener("error", () => { off.hidden = false; setTimeout(connect, 1500) })
+  // A stream of JPEGs doesn't always say it loaded, so a reconnection that doesn't fail again clears the notice.
+  screen.addEventListener("error", () => {
+    off.hidden = false
+    setTimeout(() => { connect(); setTimeout(() => { off.hidden = true }, 2500) }, 1500)
+  })
   screen.addEventListener("load", () => { off.hidden = true })
   connect()
 
