@@ -107,11 +107,18 @@ const speak = Effect.fnUntraced(function* (directory: string, takes: ReadonlyArr
 
   const say = Effect.fnUntraced(function* (
     text: string,
+    ipa: ReadonlyArray<string>,
     style: Float32Array,
     accent: "en-us" | "en-gb",
     speed: number,
   ) {
-    const phonemes = retouch(yield* English.phonemes(text, accent), accent)
+    const unknown = English.unread(ipa, (symbol) => vocab.has(symbol))
+    if (unknown.length > 0) {
+      return yield* new SpeechError({
+        message: `Kokoro has no phoneme for ${unknown.map((symbol) => `"${symbol}"`).join(", ")} in the IPA ${ipa.map((word) => `"${word}"`).join(", ")}: write it with the symbols espeak-ng writes, as "pˈɔːɹtkʌlɪs"`,
+      })
+    }
+    const phonemes = retouch(yield* English.phonemes(text, accent, ipa), accent)
     // Padded at both ends; Kokoro reads at most 510 phonemes at once.
     const ids = [
       0,
@@ -136,13 +143,13 @@ const speak = Effect.fnUntraced(function* (directory: string, takes: ReadonlyArr
   return yield* Model.speak(takes, {
     sampleRate,
     breath: 0.2,
-    parts: (take) => Model.chunks(English.normalize(take.text), 300),
+    parts: (take) => Model.chunks(English.normalize(English.hold(take).text), 300),
     say: (part, take) => {
       const style = styles.get(take.voice)
       if (style === undefined) {
         return Effect.fail(new SpeechError({ message: `Kokoro's voice ${take.voice} did not load` }))
       }
-      return say(part, style, take.voice.startsWith("b") ? "en-gb" : "en-us", take.speed ?? 1)
+      return say(part, English.hold(take).ipa, style, take.voice.startsWith("b") ? "en-gb" : "en-us", take.speed ?? 1)
     },
   })
 })
@@ -163,5 +170,6 @@ export const model: Model.Model = {
   languages: ["en"],
   voice: "af_heart",
   language: "en",
+  reads: ["ipa"],
   speak,
 }

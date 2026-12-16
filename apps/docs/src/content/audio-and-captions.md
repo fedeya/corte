@@ -547,6 +547,46 @@ export const cast = Villain.toLayer(
 
 Copy only a voice you have the right to use. A voice that asks for nothing, as every voice above, takes any cast. Each take is cached by its intensity too, and by the recording's bytes: record it again and its lines are said again.
 
+### Saying a word right
+
+A voice says some words wrong: a brand it has never seen, an acronym, an English word in a Spanish line. Write how each is said once, in the film's lexicon, by language, and every voice of that language says it so, whatever engine casts it. A word is said by an `alias`, other letters the voice reads instead, or by its `ipa`, its phonemes in the International Phonetic Alphabet, for the engines that read phonemes: Kokoro and Kitten.
+
+```ts
+import { Effect } from "effect"
+import { Film, Speech, Video } from "corte-video"
+
+class Narrador extends Speech.Voice<Narrador>()("film/Narrador") {}
+class Host extends Speech.Voice<Host>()("film/Host") {}
+
+const Stage = Video.view({ name: "Stage", view: (h) => h.group() })
+
+export const timeline = Film.shot(
+  Stage,
+  Effect.gen(function* () {
+    yield* Narrador.say("El sweep pasa cada noche y limpia el shadow.")
+    yield* Host.say("Welcome to Portcullis.")
+    // One occurrence, said its own way: it wins over the lexicons.
+    yield* Narrador.say(["Todo corre en ", Speech.word("AWS", { alias: "A W S" }), "."])
+  }),
+)
+
+export const cast = [
+  Speech.lexicon({
+    es: { sweep: { alias: "suíp" }, shadow: { alias: "chádou" } },
+    en: { Portcullis: { ipa: "pɔːtˈkʌlɪs" } },
+  }),
+  Narrador.toLayer(Speech.model("supertonic-3", { voice: "M2", language: "es" })),
+  Host.toLayer(Speech.model("kokoro", { voice: "am_michael" })),
+] as const
+```
+
+- A line uses the lexicon of its cast's `language`. A word matches whole and as written: `AWS` isn't `aws`, and `shadow` isn't `shadows`. An entry may be several words, `"pull request"`.
+- The caption keeps the words as written, and so does `corte listen`, which compares what it hears with them and names the pronounced words it didn't hear. `corte timeline` shows what each line was given to say.
+- A take is kept by what's said, so changing an entry says again the lines it's in.
+- An alias is often only right for one engine: "chádou" is how Supertonic says shadow, but Qwen3-TTS reads it another way. A respelling only one engine needs goes in its cast, `Speech.model("supertonic-3", { …, lexicon: { shadow: { alias: "chádou" } } })`, and wins over the film's; `ElevenLabs.voice` takes one too. That also tells an American host from a British one, both `en`.
+- A word with only an `ipa`, said by an engine that reads text, fails the layout and says to give it an `alias` too. An IPA symbol Kokoro or Kitten has no phoneme for fails the take, naming it: write it with the symbols espeak-ng writes, as `pˈɔːɹtkʌlɪs`.
+- An engine of your own gets the line's `text` with each alias in place, and its `parts`, with each pronounced word as a `Speech.Word`: its written form, its alias and its IPA. One that reads phonemes says `reads: ["ipa"]` beside its `speak`.
+
 ## A picture that follows the sound
 
 A visualizer, a ring that swells with the bass, a mouth that opens with a voice: the picture can read the sound the film plays. `Mix.listen` in the timeline says what to listen to, and returns a `Mix.Listening` for the shot's props. The view reads it from the cut:

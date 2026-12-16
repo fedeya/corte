@@ -6,6 +6,7 @@ import * as Schema from "effect/Schema"
 import type * as Scope from "effect/Scope"
 import type { Take } from "../film/timeline.ts"
 import type { Voice } from "./voice.ts"
+import { Pronunciation } from "./pronunciation.ts"
 
 // Only a layer produced directly by Voice.toLayer can be replaced with its data.
 // A composed Layer may acquire other services, even when it provides the same voice.
@@ -16,6 +17,8 @@ export const Role = Schema.Struct({
   key: Schema.String,
   language: Schema.optionalKey(Schema.String),
   acts: Schema.optionalKey(Schema.Array(Schema.Literals(["intensity", "direction"]))),
+  reads: Schema.optionalKey(Schema.Array(Schema.Literal("ipa"))),
+  lexicon: Schema.optionalKey(Schema.Record(Schema.String, Pronunciation)),
   trim: Schema.optionalKey(Schema.Boolean),
 })
 type Role = typeof Role.Type
@@ -57,11 +60,13 @@ export const cast = <Self, E, R>(
       }
       const implementation = Effect.isEffect(build) ? yield* build : build
       if (session !== undefined) {
-        const { language, acts, trim } = implementation
+        const { language, acts, trim, reads, lexicon } = implementation
         session.roles.set(key, {
           key,
           ...(language === undefined ? {} : { language }),
           ...(acts === undefined ? {} : { acts }),
+          ...(reads === undefined ? {} : { reads }),
+          ...(lexicon === undefined ? {} : { lexicon }),
           ...(trim === undefined ? {} : { trim }),
         })
       }

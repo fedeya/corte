@@ -5,7 +5,7 @@ import * as Schema from "effect/Schema"
 import type * as Scope from "effect/Scope"
 import { mono16 } from "@corte/runtime/Wav"
 import * as Runtime from "@corte/runtime/Model"
-import type { Voice } from "@corte/core/Speech"
+import type { Voice, Word } from "@corte/core/Speech"
 import { SpeechError } from "./error.ts"
 
 export { type Download, type Outputs, type Session, type Tensor, Float32Data, size } from "@corte/runtime/Model"
@@ -23,6 +23,8 @@ export interface Take {
   /** Who says it, in words, and which audition of it; only for a model that `describes` voices. */
   readonly description: string | undefined
   readonly audition: number | undefined
+  /** The line in parts, when a word in it is pronounced: its `text` reads each word's alias. */
+  readonly parts: ReadonlyArray<string | Word> | undefined
 }
 
 /** A speech model that corte installs into its cache and runs on this machine. */
@@ -41,6 +43,8 @@ export interface Model<Acts extends Voice.Acting = never> extends Runtime.Downlo
    * a description in words instead of having voices of its own.
    */
   readonly describes?: string
+  /** What it reads of a pronounced word besides its alias: `["ipa"]` for a model that reads phonemes. */
+  readonly reads?: ReadonlyArray<"ipa">
   /**
    * Raised when corte changes how the model says a line, as a fix does: it keys the cache, so
    * takes said the old way are said again.

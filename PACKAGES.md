@@ -260,9 +260,11 @@ import each symbol from the package that implements it.
   Core keeps the [names, schemas and defaults](packages/core/src/pixels/filters.ts) so it can
   decode saved scenes without loading a creative package. Filters built with public pixel
   operations belong in Effects. Kit chooses the settings for a look such as [Look.grain](packages/kit/src/look.ts).
-- **Core** contributes two contracts to [Speech](packages/core/src/speech/speech.ts). A
-  [Voice](packages/core/src/speech/voice.ts) places lines in film time. A `Speech.Sound` is
-  the audio that `Movie.listen` sends for transcription. Core measures and trims takes and
+- **Core** contributes three contracts to [Speech](packages/core/src/speech/speech.ts). A
+  [Voice](packages/core/src/speech/voice.ts) places lines in film time. Its
+  [pronunciations](packages/core/src/speech/pronunciation.ts), the film's lexicon and a line's
+  words, decide what each line is given to say. A `Speech.Sound` is the audio that
+  `Movie.listen` sends for transcription. Core measures and trims takes and
   reports the voice, lines and original cause when a cast fails. Speech owns
   [SpeechError](packages/speech/src/error.ts), [wav](packages/speech/src/wav.ts), local
   voices, ElevenLabs, the take cache, transcription and model installation. A direct

@@ -58,8 +58,12 @@ difficult name and a pause before committing to a full take. See `references/too
   committing to it.
 
 - Keep `speed` in ~0.9–1.1 (local TTS degrades outside that range — cut words instead). Shape
-  delivery with punctuation, `Effect.sleep` pauses, and phonetic spelling for numbers/acronyms
-  (keep written form in captions). Use `Futz.radio()`, `telephone()`, `megaphone()`, `hall()`,
+  delivery with punctuation and `Effect.sleep` pauses. A word a voice says wrong (a brand, an
+  acronym, an English word in a Spanish line) goes in the film's `Speech.lexicon({ es: { shadow:
+  { alias: "chádou" } } })` once, never respelled line by line: captions keep the written word,
+  `corte timeline` shows what was said, and `corte listen` names the pronounced words Whisper
+  didn't hear. Kokoro and Kitten take `{ ipa }`; a respelling only one engine needs goes in that
+  cast's `lexicon`, one occurrence in `Speech.word`. Keep `caption` for translations. Use `Futz.radio()`, `telephone()`, `megaphone()`, `hall()`,
   `cave()`, `nextRoom()`, `robot()`, etc., for spatialized voices.
 - Audition uncertain voice choices with `--output out/audition.wav` (audio-only render).
 - User recordings: `Assets.sound("Take", file, { role: "dialogue" })` + word timestamps (`references/tools.md`).

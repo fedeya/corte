@@ -27,6 +27,8 @@ interface Scheduled {
   readonly group?: string
   readonly speaker?: string
   readonly caption?: string
+  /** What its voice was given to say, when a pronounced word made it other than what's written. */
+  readonly said?: string
   readonly source: string
   /** The nest placements it comes through, as `intro #0 / phone #1`, when it's a nest's. */
   readonly nest?: string
@@ -52,6 +54,7 @@ const filmAudio = (layout: Pick<Film.Layout, "timing" | "nests">, video: Film.Sp
       : {
           source: placed.voice,
           caption: placed.caption ?? placed.text,
+          ...(placed.said === undefined ? {} : { said: placed.said }),
           ...(placed.speaker === undefined ? {} : { speaker: placed.speaker }),
         }),
     startFrame: Math.max(0, Moment.toFrame(start, video.fps)),
@@ -336,7 +339,8 @@ export const timeline = Command.make(
             const who = clip.speaker === undefined ? "" : `${clip.speaker}: `
             const through = clip.group === undefined ? "" : ` · through ${clip.group}`
             const nested = clip.nest === undefined ? "" : ` · in ${clip.nest}`
-            return { ...clip, kind: clip.role, text: `${who}${clip.caption ?? clip.source}${through}${nested}` }
+            const said = clip.said === undefined ? "" : ` · said "${clip.said}"`
+            return { ...clip, kind: clip.role, text: `${who}${clip.caption ?? clip.source}${said}${through}${nested}` }
           }),
           ...dialogueGaps.map((gap) => ({ ...gap, kind: "gap", text: describeGap(gap) })),
         ]

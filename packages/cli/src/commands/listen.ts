@@ -202,6 +202,7 @@ export const listen = Command.make(
                 who: line.speaker === undefined ? "" : `${line.speaker}: `,
                 text: line.text,
                 ...(line.understood === undefined ? {} : { understood: line.understood }),
+                ...(line.misheard === undefined ? {} : { misheard: line.misheard }),
                 ...(line.transcript !== undefined && (line.understood ?? 1) < 1 ? { heard: line.transcript } : {}),
               },
         ),
@@ -223,8 +224,9 @@ export const listen = Command.make(
             }
             const mark = line.understood === undefined ? "" : line.understood >= 0.75 ? "  ✓" : "  ✗"
             const who = line.speaker === undefined ? "" : `${line.speaker}: `
+            const words = line.misheard === undefined ? "" : `  (not heard: ${line.misheard.join(", ")})`
             const misheard =
-              line.transcript !== undefined && (line.understood ?? 1) < 1 ? `  → "${line.transcript}"` : ""
+              line.transcript !== undefined && (line.understood ?? 1) < 1 ? `  → "${line.transcript}"${words}` : words
             return `${range} ${margin}${mark}  ${who}${line.text.replaceAll("\n", " / ")}${misheard}`
           }),
           ...(sounds.length > 0 ? ["\nSounds, in LUFS and dB over everything else", ...sounds] : []),

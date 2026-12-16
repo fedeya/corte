@@ -6,7 +6,7 @@ import * as Measure from "@corte/runtime/Measure"
 import * as Models from "./model.ts"
 import { registry } from "./registry.ts"
 import type { Line } from "./line.ts"
-import type { Voice } from "@corte/core/Speech"
+import type { Voice, Words } from "@corte/core/Speech"
 import { SpeechError } from "./error.ts"
 import { keep, sha256, takeFile, takeKey } from "./takes.ts"
 import { Designed } from "./designed.ts"
@@ -38,6 +38,8 @@ export interface Options {
   readonly language?: string | undefined
   readonly speed?: number | undefined
   readonly intensity?: number | undefined
+  /** How it says words it would say wrong: a respelling only this model needs. */
+  readonly lexicon?: Words | undefined
 }
 
 // A line with its voice and language settled and checked against the model, before it loads.
@@ -102,8 +104,17 @@ const settle = (engine: Models.Model<Voice.Acting>, line: Line) => {
   if (line.direction !== undefined && line.direction.trim() === "") {
     return Effect.fail(failed(`"${line.text}" is directed with an empty direction: say how it's said, or leave it out`))
   }
+  const heard = (line.parts ?? []).find(
+    (part) => typeof part !== "string" && part.alias === undefined && !(engine.reads ?? []).includes("ipa"),
+  )
+  if (heard !== undefined && typeof heard !== "string") {
+    return Effect.fail(
+      failed(`${engine.title} reads text, and "${heard.written}" has only an IPA: give it an alias too`),
+    )
+  }
   const take: Models.Take = {
     text: line.text,
+    parts: line.parts,
     voice,
     language,
     speed: line.speed,
@@ -239,6 +250,8 @@ export const voiceOf = Effect.fnUntraced(function* <Acts extends Voice.Acting>(
   const implementation: Voice.Implementation<Acts, SpeechError> = {
     language,
     acts: engine.acts ?? [],
+    ...(engine.reads === undefined ? {} : { reads: engine.reads }),
+    ...(options.lexicon === undefined ? {} : { lexicon: options.lexicon }),
     speak: (lines) =>
       Effect.gen(function* () {
         if (lines.length === 0) return []
@@ -256,6 +269,7 @@ export const voiceOf = Effect.fnUntraced(function* <Acts extends Voice.Acting>(
             ...(speed === undefined ? {} : { speed }),
             ...(intensity === undefined ? {} : { intensity }),
             ...(acted.direction === undefined ? {} : { direction: acted.direction }),
+            ...(acted.parts === undefined ? {} : { parts: acted.parts }),
           }
           return Effect.map(takeKey(sayer(model, line), line, recorded), (key) => ({ line, key }))
         })

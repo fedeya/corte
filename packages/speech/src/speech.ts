@@ -11,7 +11,7 @@ import type * as Qwen from "./qwen.ts"
 import * as Models from "./model.ts"
 import { registry, type Shared } from "./registry.ts"
 import type * as Supertonic from "./supertonic.ts"
-import type { Sound, Voice } from "@corte/core/Speech"
+import type { Sound, Voice, Words } from "@corte/core/Speech"
 import type { Designed } from "./designed.ts"
 import { SpeechError } from "./error.ts"
 import { voiceOf } from "./local.ts"
@@ -188,6 +188,12 @@ export const model = <const M extends Model>(
      * keep their own: ask Qwen3-TTS for a pace in a line's `direction`.
      */
     readonly speed?: Shared<M, "speed"> | undefined
+    /**
+     * How this model says words it would say wrong, in the cast's language: a respelling only it
+     * needs, `{ shadow: { alias: "chádou" } }` for Supertonic reading a Spanish line. It wins over the
+     * film's `Speech.lexicon`. Kokoro and Kitten read a word's `ipa` too.
+     */
+    readonly lexicon?: Words | undefined
   } & Pick<Voice.Acted, Exclude<Shared<M, "acts">, "direction">>,
 ): Effect.Effect<Voice.Implementation<Shared<M, "acts">, SpeechError>, never, FileSystem.FileSystem | Path.Path> =>
   voiceOf(registry[name], options)

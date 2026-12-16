@@ -4,7 +4,7 @@ import * as Path from "effect/Path"
 import * as Digest from "effect/crypto/Digest"
 import * as Cache from "@corte/runtime/Cache"
 import type { Line } from "./line.ts"
-import type { Voice } from "@corte/core/Speech"
+import type { Voice, Word } from "@corte/core/Speech"
 import { SpeechError } from "./error.ts"
 
 // The takes corte keeps: a line is said once, written into corte's cache under a key of everything
@@ -38,8 +38,13 @@ export const takeKey = (engine: string, line: Line, recording: string | undefine
       // Named, so a description or a direction never reads as a recording or an intensity.
       ...(line.description === undefined ? [] : [{ description: line.description, audition: line.audition ?? 1 }]),
       ...(line.direction === undefined ? [] : [{ direction: line.direction }]),
+      ...(line.parts === undefined ? [] : [{ parts: partsKey(line.parts) }]),
     ]),
   )
+
+// A line's parts as they key a take: the text between, and each word as written, aliased and in IPA.
+const partsKey = (parts: ReadonlyArray<string | Word>) =>
+  parts.map((part) => (typeof part === "string" ? part : [part.written, part.alias ?? null, part.ipa ?? null]))
 
 // A take an engine of any kind said, by the cast's id: the line, its pace and how it's acted.
 export const engineKey = (id: string, language: string | undefined, line: Voice.Line<Voice.Acting>) =>
@@ -51,8 +56,9 @@ export const engineKey = (id: string, language: string | undefined, line: Voice.
       line.text,
       line.speed ?? null,
       line.intensity ?? null,
-      // Only when set, so a take said before directions keeps its key.
+      // Only when set, so a take said before directions and pronunciations keeps its key.
       ...(line.direction === undefined ? [] : [{ direction: line.direction }]),
+      ...(line.parts === undefined ? [] : [{ parts: partsKey(line.parts) }]),
     ]),
   )
 
@@ -147,10 +153,12 @@ export const cached = <const Acts extends Voice.Acting = never, E = never, R = n
     const platform = yield* Effect.context<FileSystem.FileSystem | Path.Path>()
     // Read off the engine and called on it, so one written as a class, with getters and methods
     // that use `this`, is cached as it is.
-    const { language, acts, trim } = engine
+    const { language, acts, trim, reads, lexicon } = engine
     const implementation: Voice.Implementation<Acts, Failure | SpeechError> = {
       ...(language === undefined ? {} : { language }),
       ...(acts === undefined ? {} : { acts }),
+      ...(reads === undefined ? {} : { reads }),
+      ...(lexicon === undefined ? {} : { lexicon }),
       ...(trim === undefined ? {} : { trim }),
       speak: (lines) =>
         Effect.forEach(lines, (line) => Effect.map(engineKey(id, language, line), (key) => ({ line, key }))).pipe(

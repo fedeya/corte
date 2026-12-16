@@ -19,6 +19,17 @@ import type { InvalidValueError } from "../film/timing.ts"
 import { placeable } from "../audio/level.ts"
 import { levelsOf } from "../audio/mix-filter.ts"
 import * as Moment from "../moment.ts"
+import {
+  checkWords,
+  isWord,
+  Lexicon,
+  type Part,
+  pronounce,
+  saidOf,
+  type Word,
+  type Words,
+  writtenOf,
+} from "./pronunciation.ts"
 
 // A voice is a role in a film, as a service: its class is the key a timeline asks for, and a Layer
 // casts it, before film time starts. `say` places a line in film time and waits for it; the layout
@@ -42,10 +53,11 @@ export interface Voice<in out Self, in out Key extends string, in out Acts exten
    * as its take. With `wait: false` it goes on at once, and the line plays until it ends or its
    * `stop`. A line that's interrupted, by a race or the end of the shot it was forked in, is cut there.
    * An empty line, or a speed, an intensity, a direction, a gain or a filter a film can't keep, fails it with
-   * `Film.InvalidValueError`, and nothing is said.
+   * `Film.InvalidValueError`, and nothing is said. The line is a string, or its parts, among them a
+   * `Speech.word` said as it says: `["Welcome to ", Speech.word("Portcullis", { ipa: "pɔːtˈkʌlɪs" }), "."]`.
    */
   say(
-    text: string,
+    text: string | ReadonlyArray<string | Word>,
     options?: Voice.SayOptions & Pick<Voice.Acted, Acts>,
   ): Effect.Effect<Voice.Said, InvalidValueError, Self | Timeline>
   /**
@@ -99,8 +111,17 @@ export declare namespace Voice {
    * @category voices
    */
   export type Line<Acts extends Acting = never> = {
-    /** What it says. */
+    /**
+     * What it says: the line's words, each pronounced word as its `alias` when it has one. Its
+     * caption keeps them as written.
+     */
     readonly text: string
+    /**
+     * The line in parts when a word in it is pronounced, by a `Speech.word` or a lexicon: the
+     * text around them, and each `Speech.Word`, with its written form, its `alias` and its `ipa`.
+     * An engine that reads phonemes says a word's `ipa`; another reads `text`.
+     */
+    readonly parts?: ReadonlyArray<string | Word>
     /** Its pace, when the line sets one: 1 is the voice's own, above is faster. */
     readonly speed?: number
   } & { readonly [Act in Acts]?: NonNullable<Acted[Act]> }
@@ -126,6 +147,17 @@ export declare namespace Voice {
      * None unless set.
      */
     readonly acts?: ReadonlyArray<Acts> | undefined
+    /**
+     * What it reads of a pronounced word besides an `alias`: `["ipa"]` for an engine that reads a
+     * word's phonemes from a line's `parts`. A word with only an `ipa`, said by a voice whose engine
+     * doesn't read it, fails the line. None unless set.
+     */
+    readonly reads?: ReadonlyArray<"ipa"> | undefined
+    /**
+     * How this engine says words it would say wrong, in its language: a respelling only it needs,
+     * "chádou" for shadow in a Spanish line. It wins over the film's `Speech.lexicon`.
+     */
+    readonly lexicon?: Words | undefined
     /**
      * Whether the film takes the silence around each of its takes off, which it does unless this is
      * `false`: what a model or a service says comes with silence around it that isn't the
@@ -317,11 +349,14 @@ export const Voice =
     const Base = Context.Service<Self, Voice.Implementation<Voice.Acting, unknown>>()(key)
     const declared: ReadonlyArray<Voice.Acting> = options.acts ?? []
     const say: Voice<Self, Key, Acts>["say"] = Effect.fnUntraced(function* (
-      text: string,
+      written: string | ReadonlyArray<string | Word>,
       line: Voice.SayOptions & Voice.Acted = {},
     ) {
       const implementation = yield* Base
       const recorder = yield* Timeline
+      const asked: ReadonlyArray<Part> = typeof written === "string" ? [written] : written
+      // What captions show: the words as written.
+      const text = writtenOf(asked)
       yield* stripTarget(voice)
       yield* registerCast(recorder, key, implementation)
       // Its strip goes through the line's group, or its own: a dialogue group, so its lines stay dialogue.
@@ -345,6 +380,47 @@ export const Voice =
           `"${key}" says "${text}" at an intensity of ${intensity}: an intensity goes from 0, flat, through 1, the voice's own, to 2`,
         )
       }
+      // Its words as its voice says them: a word of its own first, then its cast's lexicon, then the film's.
+      const language = implementation.language
+      const films = yield* Lexicon
+      for (const part of asked) {
+        if (typeof part === "string") continue
+        const problem = checkWords(
+          {
+            [part.written]:
+              part.alias === undefined
+                ? { ipa: part.ipa ?? "" }
+                : { alias: part.alias, ...(part.ipa === undefined ? {} : { ipa: part.ipa }) },
+          },
+          `"${key}" says "${text}" and its Speech.word`,
+        )
+        if (problem !== undefined) return yield* refuse("line", problem)
+      }
+      const casts = implementation.lexicon ?? {}
+      const castProblem = checkWords(casts, `"${key}"'s cast lexicon`)
+      if (castProblem !== undefined) return yield* refuse("line", castProblem)
+      const film = language === undefined ? {} : (films[language] ?? {})
+      if (language === undefined) {
+        const lost = Object.entries(films).find(([, words]) => pronounce(asked, words).some(isWord))
+        if (lost !== undefined) {
+          return yield* refuse(
+            "line",
+            `"${key}" says "${text}", which has a word of the film's "${lost[0]}" lexicon, but its cast has no language to say it in: give the cast a language`,
+          )
+        }
+      }
+      const parts = pronounce(pronounce(asked, casts), film)
+      const pronounced = parts.filter(isWord)
+      const unread = pronounced.find(
+        (part) => part.alias === undefined && !(implementation.reads ?? []).includes("ipa"),
+      )
+      if (unread !== undefined) {
+        return yield* refuse(
+          "line",
+          `"${key}" says "${unread.written}" in "${text}" by its IPA only, but its cast reads text: give it an alias too, { alias: "…", ipa: "${unread.ipa ?? ""}" }`,
+        )
+      }
+      const spoken = saidOf(parts)
       const direction = line.direction
       if (direction !== undefined && direction.trim().length === 0) {
         return yield* refuse(
@@ -373,6 +449,16 @@ export const Voice =
         speed ?? null,
         ...(intensity === undefined && direction === undefined ? [] : [intensity ?? null]),
         ...(direction === undefined ? [] : [direction]),
+        // Only with a pronounced word, so a take said before pronunciations keeps its key.
+        ...(pronounced.length === 0
+          ? []
+          : [
+              {
+                said: parts.map((part) =>
+                  typeof part === "string" ? part : [part.written, part.alias ?? null, part.ipa ?? null],
+                ),
+              },
+            ]),
       ])
       const known = recorder.film.takes.get(take)
       // A line this run has no take for yet lasts a guess; the layout asks for its take, and runs again.
@@ -393,7 +479,8 @@ export const Voice =
           voice: key,
           implementation,
           line: {
-            text,
+            text: spoken,
+            ...(pronounced.length === 0 ? {} : { parts }),
             ...(speed === undefined ? {} : { speed }),
             ...(intensity === undefined ? {} : { intensity }),
             ...(direction === undefined ? {} : { direction }),
@@ -407,6 +494,16 @@ export const Voice =
         voice: key,
         ...(options.speaker === undefined ? {} : { speaker: options.speaker }),
         text,
+        ...(spoken === text ? {} : { said: spoken }),
+        ...(pronounced.length === 0
+          ? {}
+          : {
+              pronounced: pronounced.map(({ written: word, alias, ipa }) => ({
+                word,
+                ...(alias === undefined ? {} : { alias }),
+                ...(ipa === undefined ? {} : { ipa }),
+              })),
+            }),
         ...(caption === undefined || caption.length === 0 ? {} : { caption }),
         ...(implementation.language === undefined ? {} : { language: implementation.language }),
         start,

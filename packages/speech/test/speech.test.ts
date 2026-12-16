@@ -8,6 +8,7 @@ import { Film, Speech, Video } from "corte-video"
 import { services } from "../../../tests/support.ts"
 import * as Chatterbox from "../src/chatterbox.ts"
 import * as Qwen from "../src/qwen.ts"
+import * as English from "../src/english.ts"
 import { sha256, takeKey } from "../src/takes.ts"
 import * as SpeechInstall from "../src/install.ts"
 import type { Line } from "../src/line.ts"
@@ -266,6 +267,7 @@ it.effect("keeps take order, per-engine pauses and exact PCM when joining phrase
       direction: undefined,
       description: undefined,
       audition: undefined,
+      parts: undefined,
     }))
     for (const breath of [0, 0.2, 0.3]) {
       const audio = yield* Models.speak(takes, {
@@ -301,6 +303,7 @@ it.effect("stops at a failed phrase and returns the model's error", () =>
             direction: undefined,
             description: undefined,
             audition: undefined,
+            parts: undefined,
           },
         ],
         {
@@ -662,3 +665,48 @@ export const designedCast = [
   // @ts-expect-error Chatterbox doesn't take a direction
   Pirate.toLayer(Speech.model("chatterbox", { voice: Speech.designed("An old pirate.") })),
 ]
+
+it("holds a word given an IPA in its place for a model that reads phonemes, and names symbols it can't read", () => {
+  const parts = [
+    "Welcome to ",
+    Speech.word("Portcullis", { ipa: "pɔːtˈkʌlɪs" }),
+    ", in ",
+    Speech.word("AWS", { alias: "A W S" }),
+    ".",
+  ]
+  const held = English.hold({ text: "Welcome to Portcullis, in A W S.", parts })
+  expect(held).toEqual({ text: "Welcome to \uE000, in A W S.", ipa: ["pɔːtˈkʌlɪs"] })
+  expect(English.hold({ text: "Hello." })).toEqual({ text: "Hello.", ipa: [] })
+  expect(English.unread(["pɔːtˈkʌlɪs", "ʘa"], (symbol) => symbol !== "ʘ")).toEqual(["ʘ"])
+})
+
+it.effect("refuses a word by IPA only for a model that reads text, before loading it", () =>
+  withCache(() =>
+    Effect.gen(function* () {
+      const line: Line = {
+        text: "Hola Portcullis.",
+        parts: ["Hola ", Speech.word("Portcullis", { ipa: "pɔːtˈkʌlɪs" }), "."],
+      }
+      const error = yield* Effect.flip(Local.say(registry["supertonic-3"], [line]))
+      expect(error.message).toBe('Supertonic 3 reads text, and "Portcullis" has only an IPA: give it an alias too')
+    }),
+  ).pipe(Effect.provide(services)),
+)
+
+it.effect.skipIf(!present("kokoro"))(
+  "says a word by the IPA it's given with kokoro, and refuses a symbol it has no phoneme for",
+  () =>
+    Effect.gen(function* () {
+      const say = (said: ReadonlyArray<Line>) => Local.say(registry.kokoro, said).pipe(Effect.scoped)
+      const plain = { text: "Welcome to Portcullis." }
+      const held = {
+        text: "Welcome to Portcullis.",
+        parts: ["Welcome to ", Speech.word("Portcullis", { ipa: "pˈɔːɹtkʌlɪs" }), "."],
+      }
+      const [one, two] = yield* say([plain, held])
+      expect(one?.length).not.toBe(two?.length)
+      const odd = { text: "Hi.", parts: [Speech.word("Hi", { ipa: "ʘaɪ" }), "."] }
+      expect((yield* Effect.flip(say([odd]))).message).toContain('Kokoro has no phoneme for "ʘ"')
+    }).pipe(Effect.provide(services)),
+  120_000,
+)

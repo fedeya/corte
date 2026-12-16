@@ -8,7 +8,7 @@ import type * as Path from "effect/Path"
 import * as Redacted from "effect/Redacted"
 import * as Schedule from "effect/Schedule"
 import * as Schema from "effect/Schema"
-import type { Voice } from "@corte/core/Speech"
+import type { Voice, Words } from "@corte/core/Speech"
 import { SpeechError } from "./error.ts"
 import { wav } from "./wav.ts"
 import { cached } from "./takes.ts"
@@ -67,6 +67,11 @@ export interface Options<M extends Model = Model> {
   readonly speed?: number | undefined
   /** From 0, flat, through 1, the voice's own, to 2, the most it gives. */
   readonly intensity?: number | undefined
+  /**
+   * How this voice says words it would say wrong: a respelling only it needs. It wins over the
+   * film's `Speech.lexicon`. ElevenLabs reads a word's alias.
+   */
+  readonly lexicon?: Words | undefined
 }
 
 /**
@@ -213,6 +218,7 @@ export function voice(
   })
   const engine: Voice.Implementation<"intensity" | "direction", SpeechError> = {
     ...(options.language === undefined ? {} : { language: options.language }),
+    ...(options.lexicon === undefined ? {} : { lexicon: options.lexicon }),
     acts: directed ? ["intensity", "direction"] : ["intensity"],
     speak: (lines) =>
       Effect.forEach(

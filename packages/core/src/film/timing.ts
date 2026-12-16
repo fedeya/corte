@@ -295,6 +295,18 @@ export const Spoken = Schema.Struct({
   /** Who says it, as captions name them. */
   speaker: Schema.optionalKey(Schema.String),
   text: Schema.NonEmptyString,
+  /** What its voice was given to say, when a pronounced word made it other than `text`. */
+  said: Schema.optionalKey(Schema.String),
+  /** The words in it said as a `Speech.word` or a lexicon says: as written, and how. */
+  pronounced: Schema.optionalKey(
+    Schema.Array(
+      Schema.Struct({
+        word: Schema.String,
+        alias: Schema.optionalKey(Schema.String),
+        ipa: Schema.optionalKey(Schema.String),
+      }),
+    ),
+  ),
   /** What captions show while it's said; without one, it has none. */
   caption: Schema.optionalKey(Schema.String),
   /** The language it's said in, an ISO 639-1 code, when its voice says. */

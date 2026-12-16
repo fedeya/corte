@@ -229,6 +229,31 @@ it.effect("hands each line, from the finished mix, to whatever hears, and compar
   }).pipe(Effect.provide([services, ears])),
 )
 
+it.effect("names the pronounced words a line was heard without", () =>
+  Effect.gen(function* () {
+    const film = movie(
+      Effect.gen(function* () {
+        yield* Spanish.say("El shadow pasa cada noche.")
+        yield* at(1.5)
+        yield* Spanish.say("Todo corre en AWS.")
+      }),
+    ).pipe(
+      Film.provide([
+        Speech.lexicon({ es: { shadow: { alias: "chádou" }, AWS: { alias: "a doble ve ese" } } }),
+        Spanish.toLayer(saying(tone(300, 0.3, 1), "es")),
+      ]),
+    )
+    const prepared = yield* prepare(film, undefined)
+    const heard = yield* Movie.listen(prepared, {
+      transcribe: () => Effect.succeed(["El charo pasa cada noche.", "Todo corre en AWS."]),
+    })
+    expect(heard.lines.map((line) => (line._tag === "Line" ? line.misheard : undefined))).toEqual([["shadow"], []])
+    expect(heard.warnings.map(({ message }) => message)).toEqual([
+      '("El shadow pasa cada noche.") is heard as "El charo pasa cada noche.", without "shadow": check how it\'s pronounced',
+    ])
+  }).pipe(Effect.provide(services)),
+)
+
 it.effect("reads numbers as the line's language says them", () =>
   Effect.gen(function* () {
     const understood = (said: string, heard: string, language?: string) =>

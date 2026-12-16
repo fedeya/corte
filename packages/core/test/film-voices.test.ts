@@ -415,6 +415,151 @@ describe("A voice that's directed", () => {
   )
 })
 
+class Narrador extends Speech.Voice<Narrador>()("film/Narrador") {}
+
+// An engine that keeps what it was given: the said text, and each pronounced word in its parts.
+const reader = (
+  asked: Array<string>,
+  options: { readonly language?: string; readonly reads?: ReadonlyArray<"ipa">; readonly lexicon?: Speech.Words } = {},
+): Speech.Voice.Implementation => ({
+  ...options,
+  speak: (lines) =>
+    Effect.sync(() =>
+      lines.map(({ text, parts }) => {
+        const words = (parts ?? []).flatMap((part) =>
+          typeof part === "string" ? [] : [`${part.written}=${part.alias ?? "-"}/${part.ipa ?? "-"}`],
+        )
+        asked.push(words.length === 0 ? text : `${text} [${words.join(" ")}]`)
+        return takeOf(text)
+      }),
+    ),
+})
+
+const lexicon = Speech.lexicon({
+  es: { shadow: { alias: "chádou" }, AWS: { alias: "a doble ve ese" }, "pull request": { alias: "pul ricuést" } },
+  en: { Portcullis: { ipa: "pɔːtˈkʌlɪs" } },
+})
+
+describe("A word said as a film says it", () => {
+  it.effect("gives the voice each word of its language's lexicon as its alias, and keeps the words as written", () =>
+    Effect.gen(function* () {
+      const asked: Array<string> = []
+      const timeline = Film.shot(
+        Black,
+        Effect.gen(function* () {
+          yield* Narrador.say("El shadow corre en AWS, y el shadows no.")
+          yield* Narrador.say("Abrí un pull request.")
+          yield* Narrador.say("La sombra.")
+        }),
+      )
+      const { timing } = yield* Film.layout(timeline).pipe(
+        Effect.provide([lexicon, Narrador.toLayer(reader(asked, { language: "es" }))]),
+      )
+      expect(asked).toEqual([
+        "El chádou corre en a doble ve ese, y el shadows no. [shadow=chádou/- AWS=a doble ve ese/-]",
+        "Abrí un pul ricuést. [pull request=pul ricuést/-]",
+        "La sombra.",
+      ])
+      expect(timing.lines.map(({ caption }) => caption)).toEqual([
+        "El shadow corre en AWS, y el shadows no.",
+        "Abrí un pull request.",
+        "La sombra.",
+      ])
+      expect(timing.lines.map(({ said }) => said)).toEqual([
+        "El chádou corre en a doble ve ese, y el shadows no.",
+        "Abrí un pul ricuést.",
+        undefined,
+      ])
+      expect(timing.lines[0]?.pronounced).toEqual([
+        { word: "shadow", alias: "chádou" },
+        { word: "AWS", alias: "a doble ve ese" },
+      ])
+    }),
+  )
+
+  it.effect("lets a cast's lexicon win over the film's, and a word in a line over both", () =>
+    Effect.gen(function* () {
+      const asked: Array<string> = []
+      const timeline = Film.shot(
+        Black,
+        Effect.gen(function* () {
+          yield* Narrador.say("El shadow.")
+          yield* Narrador.say(["El ", Speech.word("shadow", { alias: "shádo" }), "."])
+        }),
+      )
+      const cast = Narrador.toLayer(reader(asked, { language: "es", lexicon: { shadow: { alias: "shadou" } } }))
+      const { takes } = yield* Film.layout(timeline).pipe(Effect.provide([lexicon, cast]))
+      expect(asked).toEqual(["El shadou. [shadow=shadou/-]", "El shádo. [shadow=shádo/-]"])
+      expect(takes.size).toBe(2)
+    }),
+  )
+
+  it.effect("gives an engine that reads IPA a word's phonemes, and refuses one by IPA only to one that doesn't", () =>
+    Effect.gen(function* () {
+      const asked: Array<string> = []
+      const timeline = Film.shot(Black, Effect.asVoid(Narrator.say("Welcome to Portcullis.")))
+      yield* Film.layout(timeline).pipe(
+        Effect.provide([lexicon, Narrator.toLayer(reader(asked, { language: "en", reads: ["ipa"] }))]),
+      )
+      expect(asked).toEqual(["Welcome to Portcullis. [Portcullis=-/pɔːtˈkʌlɪs]"])
+      const unread = yield* Effect.flip(
+        Film.layout(timeline).pipe(Effect.provide([lexicon, Narrator.toLayer(reader([], { language: "en" }))])),
+      )
+      expect(unread.message).toBe(
+        '"film/Narrator" says "Portcullis" in "Welcome to Portcullis." by its IPA only, but its cast reads text: give it an alias too, { alias: "…", ipa: "pɔːtˈkʌlɪs" } (in the shot "Black", at 0 s)',
+      )
+    }),
+  )
+
+  it.effect(
+    "refuses a lexicon word in a line whose cast has no language, and a lexicon that doesn't say what it is",
+    () =>
+      Effect.gen(function* () {
+        const timeline = Film.shot(Black, Effect.asVoid(Narrator.say("Hello from AWS.")))
+        const lost = yield* Effect.flip(
+          Film.layout(timeline).pipe(Effect.provide([lexicon, Narrator.toLayer(reader([]))])),
+        )
+        expect(lost.message).toBe(
+          '"film/Narrator" says "Hello from AWS.", which has a word of the film\'s "es" lexicon, but its cast has no language to say it in: give the cast a language (in the shot "Black", at 0 s)',
+        )
+        const refusal = (languages: Parameters<typeof Speech.lexicon>[0]) =>
+          Effect.flip(Film.layout(Film.shot(Black, Effect.void)).pipe(Effect.provide(Speech.lexicon(languages)))).pipe(
+            Effect.map(({ message }) => message),
+          )
+        expect(yield* refusal({ "en-US": { AWS: { alias: "A W S" } } })).toBe(
+          'Speech.lexicon has the language "en-US": name each by its ISO 639-1 code, as casts do, "en" or "es"',
+        )
+        expect(yield* refusal({ en: { Portcullis: { alias: "pɔːtˈkʌlɪs" } } })).toBe(
+          'Speech.lexicon\'s "en" gives "Portcullis" the alias "pɔːtˈkʌlɪs", which is written in IPA: write it as { ipa: "pɔːtˈkʌlɪs" }, or respell it in letters',
+        )
+        expect(yield* refusal({ en: { " ": { alias: "x" } } })).toBe(
+          'Speech.lexicon\'s "en" has an empty word: write the word as lines write it',
+        )
+      }),
+  )
+
+  it.effect(
+    "keeps the key of a take with no pronounced word, and says a line again when its word's pronunciation changes",
+    () =>
+      Effect.gen(function* () {
+        const timeline = Film.shot(Black, Effect.asVoid(Narrador.say("El shadow.")))
+        const cast = Narrador.toLayer(reader([], { language: "es" }))
+        const plain = yield* Film.layout(timeline).pipe(Effect.provide(cast))
+        const withLexicon = yield* Film.layout(timeline).pipe(Effect.provide([lexicon, cast]))
+        const other = yield* Film.layout(timeline).pipe(
+          Effect.provide([Speech.lexicon({ es: { shadow: { alias: "shádo" } } }), cast]),
+        )
+        expect(plain.timing.lines[0]?.take).toBe(JSON.stringify(["film/Narrador", "El shadow.", null]))
+        expect(new Set([plain, withLexicon, other].map(({ timing }) => timing.lines[0]?.take)).size).toBe(3)
+      }),
+  )
+})
+
+// A line is a string, or its parts, among them a word said as it says.
+export const parted = Narrador.say(["Welcome to ", Speech.word("Portcullis", { ipa: "pɔːtˈkʌlɪs" }), "."])
+// @ts-expect-error a pronunciation is an alias or an IPA, not a bare string
+export const bare = Speech.word("Portcullis", "pɔːtˈkʌlɪs")
+
 // A voice whose lines are directed is cast only with what takes a direction.
 // @ts-expect-error an engine that acts only an intensity doesn't play a voice whose lines are directed
 export const undirected = Ghost.toLayer(actor([]))
