@@ -124,6 +124,7 @@ const along = <A>(
   let from = first
   for (const to of rest) {
     if (t < to.at) {
+      if (t <= from.at) return from.value
       const share = Easing.evaluate(to.easing ?? easing, (t - from.at) / (to.at - from.at))
       return blend(from.value, to.value, kept ? Math.min(1, Math.max(0, share)) : share)
     }
@@ -369,7 +370,7 @@ const reading = (
 // A key's value, refused where its schema doesn't take it.
 const valid = (
   what: string,
-  name: string,
+  name: PropertyKey,
   field: Schema.Constraint,
   track: ReadonlyArray<readonly [number | Clock.Edge, unknown, Easing.Easing?]>,
 ) => {
@@ -377,7 +378,7 @@ const valid = (
   return (value: unknown, index: number) => {
     if (!takes(value)) {
       throw mistake(
-        `${what}: the key at ${String(track[index]?.[0])} sets ${name} to ${JSON.stringify(value)}, which isn't a value it takes`,
+        `${what}: the key at ${String(track[index]?.[0])} sets ${String(name)} to ${JSON.stringify(value)}, which isn't a value it takes`,
       )
     }
     return value
@@ -428,6 +429,14 @@ export interface OverlayOptions<S extends Schema.Top, T> {
   readonly weight?: number
   readonly easing?: Easing.Easing
 }
+
+/**
+ * The pose `Animation.overlay` gives over `Under`: every field `Under` has, and those the overlay
+ * can set as `Values` has them, so a field it laid over is any value its schema takes.
+ *
+ * @category motion
+ */
+export type Laid<Under, Values> = Omit<Under, keyof Values> & Values
 
 // A key that sets something that isn't one of the struct's fields lacks a property named for the fix.
 type Set<Points> =
@@ -502,7 +511,7 @@ export const overlay: {
     along: T,
     keys: Points & NoInfer<HasPoint<Points> & FirstPlain<Points> & Strays<Points, F>>,
     options: OverlayOptions<Schema.Struct<F>, T>,
-  ): <A extends Schema.Struct<F>["Type"]>(under: A) => A
+  ): <A extends Schema.Struct<F>["Type"]>(under: A) => Laid<A, Schema.Struct<F>["Type"]>
   <
     A extends Schema.Struct<F>["Type"],
     T extends number | Clock.Now,
@@ -513,15 +522,15 @@ export const overlay: {
     along: T,
     keys: Points & NoInfer<HasPoint<Points> & FirstPlain<Points> & Strays<Points, F>>,
     options: OverlayOptions<Schema.Struct<F>, T>,
-  ): A
+  ): Laid<A, Schema.Struct<F>["Type"]>
 } = Function.dual(
   4,
-  <A extends object>(
+  <A extends Schema.Struct<F>["Type"], F extends Schema.Struct.Fields>(
     under: A,
     first: number | Clock.Now,
     keys: ReadonlyArray<readonly [number | Clock.Edge, object, Easing.Easing?]>,
-    options: OverlayOptions<Schema.Top, number | Clock.Now>,
-  ): A => {
+    options: OverlayOptions<Schema.Struct<F>, number | Clock.Now>,
+  ): Laid<A, Schema.Struct<F>["Type"]> => {
     const what = "Animation.overlay"
     const easing = readEasing(options, what)
     checkTrack(keys, what)
@@ -538,12 +547,14 @@ export const overlay: {
     const fadeIn = fade(options.fadeIn, "fadeIn") ?? 0
     const fadeOut = fade(options.fadeOut, "fadeOut")
     const end = options.end === undefined ? undefined : place(options.end, "end")
-    const names = [...new Set(keys.flatMap(([, pose]) => Object.keys(pose)))]
-    const laid = names.map((name) => {
+    const names = [
+      ...new Set(keys.flatMap(([, pose]) => [...Object.keys(pose), ...Object.getOwnPropertySymbols(pose)])),
+    ]
+    const laid = names.flatMap((name) => {
       const field = Object.hasOwn(schema.fields, name) ? schema.fields[name] : undefined
       if (field === undefined) {
         throw mistake(
-          `${what}: "${name}" isn't one of the struct's fields, which are ${Object.keys(schema.fields).join(", ")}`,
+          `${what}: "${String(name)}" isn't one of the struct's fields, which are ${Object.keys(schema.fields).join(", ")}`,
         )
       }
       const takes = valid(what, name, field, keys)
@@ -552,11 +563,16 @@ export const overlay: {
           ? [{ at: places[index] ?? 0, value: takes(pose[name], index), easing: eased }]
           : [],
       )
-      const below = Predicate.hasProperty(under, name) ? under[name] : undefined
+      // A field the pose under it leaves out stays out where the overlay doesn't show.
+      const owned = Object.getOwnPropertyDescriptor(under, name)
+      const has = owned !== undefined
+      const below: unknown = owned?.value
       const start = points[0]?.at ?? 0
       const last = points.at(-1)?.at ?? start
+      // At `end` the overlay stops where it is and goes out from there: nothing after it comes in.
+      const at = end === undefined ? t : Math.min(t, end)
       // How much of it shows: in from its first key, out after its last or at the end.
-      const comes = fadeIn > 0 ? faded((t - start + fadeIn) / fadeIn) : t < start ? 0 : 1
+      const comes = fadeIn > 0 ? faded((at - start + fadeIn) / fadeIn) : at < start ? 0 : 1
       const release = end ?? (fadeOut === undefined ? undefined : last)
       const goes =
         release === undefined
@@ -567,10 +583,22 @@ export const overlay: {
               ? 1
               : 0
       const shown = weight * comes * goes
-      if (shown <= 0) return [name, below] as const
-      const own = kept(t, points, field, easing)
-      return [name, shown >= 1 ? own : Blend.mixOf(field.ast)(below, own, shown)] as const
+      if (shown <= 0) return has ? [[name, below] as const] : []
+      const own = kept(at, points, field, easing)
+      if (shown >= 1) return [[name, own] as const]
+      if (!has) return shown >= 0.5 ? [[name, own] as const] : []
+      const mixed = Blend.mixOf(field.ast)(below, own, shown)
+      if (!Schema.is(Schema.toType(field))(mixed)) {
+        throw mistake(
+          `${what}: at ${t}, ${String(name)} mixed ${shown} of the way from ${JSON.stringify(below)} to ${JSON.stringify(own)} is ${JSON.stringify(mixed)}, which isn't a value it takes`,
+        )
+      }
+      return [[name, mixed] as const]
     })
+    const pose = { ...under, ...Object.fromEntries(laid) }
+    if (!Schema.is(Schema.toType(schema))(pose)) {
+      throw mistake(`${what}: at ${t} the pose it gives isn't one its struct takes: ${JSON.stringify(pose)}`)
+    }
     return { ...under, ...Object.fromEntries(laid) }
   },
 )

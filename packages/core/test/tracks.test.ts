@@ -104,7 +104,8 @@ describe("an overlay", () => {
   it("gives every field back at `end`, keys after it or not", () => {
     expect(look(1.5, { end: 1.5 })).toEqual(rest)
     expect(look(1.4, { end: 1.5 }).yaw).toBeCloseTo(-0.56, 12)
-    expect(look(1.6, { end: 1.5, fadeOut: 0.2 }).yaw).toBeCloseTo(-0.64 * (1 - half), 12)
+    // It stops where `end` cuts it, at -0.6, and goes out from there.
+    expect(look(1.6, { end: 1.5, fadeOut: 0.2 }).yaw).toBeCloseTo(-0.6 * (1 - half), 12)
   })
 
   it("shows as much of itself as its weight: what eases part of the way, a choice from halfway", () => {
@@ -135,7 +136,9 @@ describe("an overlay", () => {
     // The idle's blink still closes the lids over the glance, which no longer keys them.
     expect(face(3.5).lid).toBe(1)
     // A blink over a smaller pose keeps what that pose has.
-    expectTypeOf(blink(0)({ lid: 0, extra: "kept" })).toEqualTypeOf<{ lid: number; extra: string }>()
+    const kept = blink(0)({ lid: 0, extra: "kept" })
+    expectTypeOf(kept.extra).toEqualTypeOf<string>()
+    expectTypeOf(kept.lid).toEqualTypeOf<number>()
     expect(blink(0)({ lid: 0, extra: "kept" })).toEqual({ lid: 1, extra: "kept" })
   })
 
@@ -181,6 +184,110 @@ describe("an overlay", () => {
       pose,
     ])
     expect(Animation.overlay(rest, 0.35, keys, { as: Mouth }).mouth).toBe("closed")
+  })
+})
+
+describe("an overlay at its edges", () => {
+  it("gives its fields the types its struct has, not the narrower ones of the pose under it", () => {
+    const Eye = Schema.Struct({ eye: Schema.Literals(["open", "shut"]) })
+    const under = { eye: "open", name: "Ana" } as const
+    const shut = Animation.overlay(under, 0, [[0, { eye: "shut" }]], { as: Eye })
+    expectTypeOf(shut.eye).toEqualTypeOf<"open" | "shut">()
+    expectTypeOf(shut.name).toEqualTypeOf<"Ana">()
+    expect(shut).toEqual({ eye: "shut", name: "Ana" })
+  })
+
+  it("stops where `end` cuts it and goes out from there: nothing keyed after the cut comes in", () => {
+    const X = Schema.Struct({ x: Schema.Finite, y: Schema.Finite })
+    const cut = (t: number) =>
+      Animation.overlay(
+        { x: 0, y: 0 },
+        t,
+        [
+          [0, { x: 4 }],
+          [2, { x: 8, y: 10 }],
+        ],
+        { as: X, end: 1, fadeOut: 2 },
+      )
+    expect(cut(1)).toEqual({ x: 6, y: 0 })
+    expect(cut(2).y).toBe(0)
+    expect(cut(2).x).toBeCloseTo(6 * (1 - half), 12)
+  })
+
+  it("leaves a field out where the pose under it has none and the overlay doesn't show", () => {
+    const Maybe = Schema.Struct({ x: Schema.optionalKey(Schema.Finite) })
+    const lay = (t: number) => Animation.overlay({}, t, [[1, { x: 1 }]], { as: Maybe, fadeIn: 1 })
+    expect(Object.hasOwn(lay(0), "x")).toBe(false)
+    expect(Object.hasOwn(lay(0.4), "x")).toBe(false)
+    expect(lay(0.6)).toEqual({ x: 1 })
+    // A tuple whose optional element one key leaves out is a choice, not a hole.
+    const Pair = Schema.Tuple([Schema.Finite, Schema.optionalKey(Schema.Finite)])
+    expect(
+      Animation.interpolate(
+        0.5,
+        [
+          [0, [0]],
+          [1, [10]],
+        ],
+        { as: Pair },
+      ),
+    ).toEqual([5])
+    expect(
+      Animation.interpolate(
+        0.5,
+        [
+          [0, [0]],
+          [1, [10, 2]],
+        ],
+        { as: Pair },
+      ),
+    ).toEqual([0])
+  })
+
+  it("lays fields keyed by symbols too", () => {
+    const lid = Symbol("lid")
+    const Lid = Schema.Struct({ [lid]: Schema.Finite })
+    expect(Animation.overlay({ [lid]: 0 }, 0, [[0, { [lid]: 1 }]], { as: Lid })[lid]).toBe(1)
+  })
+
+  it("gives a key's value as written at its key, a transparent color included", () => {
+    expect(
+      Animation.interpolate(
+        0,
+        [
+          [0, "red"],
+          [1, "blue"],
+        ],
+        { as: Scene.Color },
+      ),
+    ).toBe("red")
+    expect(
+      Animation.interpolate(
+        1,
+        [
+          [0, "red"],
+          [1, "blue"],
+        ],
+        { as: Scene.Color },
+      ),
+    ).toBe("blue")
+    expect(
+      Animation.interpolate(
+        0,
+        [
+          [0, "#FF000000"],
+          [1, "#0000FF"],
+        ],
+        { as: Scene.Color },
+      ),
+    ).toBe("#FF000000")
+  })
+
+  it("says so when a weight mixes a field to a value its schema doesn't take", () => {
+    const NotZero = Schema.Struct({ x: Schema.Finite.check(Schema.makeFilter((n: number) => n !== 0)) })
+    expect(mistake(() => Animation.overlay({ x: -1 }, 0, [[0, { x: 1 }]], { as: NotZero, weight: 0.5 }))).toBe(
+      "IllegalArgumentError: Animation.overlay: at 0, x mixed 0.5 of the way from -1 to 1 is 0, which isn't a value it takes",
+    )
   })
 })
 

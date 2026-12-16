@@ -111,9 +111,10 @@ const derive = (choice: Blend<unknown>) => {
         if (type.rest.length > 0) return choice
         const elements = type.elements.map(self)
         if (elements.every((blend) => blend === choice)) return choice
+        // An optional element one side leaves out has nothing to go between: the tuple is a choice.
         return (from, to, share) =>
-          isList(from) && isList(to)
-            ? elements.map((blend, index) => blend(from[index], to[index], share))
+          isList(from) && isList(to) && from.length === to.length
+            ? from.map((value, index) => (elements[index] ?? choice)(value, to[index], share))
             : choice(from, to, share)
       }
       default:
