@@ -1,4 +1,3 @@
-import { formatHex8, interpolateWithPremultipliedAlpha, parse as parseCss } from "culori"
 import * as Cause from "effect/Cause"
 import * as Function from "effect/Function"
 import * as Predicate from "effect/Predicate"
@@ -44,15 +43,6 @@ const isInt = (check: SchemaAST.Check<unknown>): boolean =>
       check.annotations["representation"].id === "effect/schema/isInt"
     : check.checks.some(isInt)
 const isWhole = (ast: SchemaAST.AST): boolean => (ast.checks ?? []).some(isInt)
-
-// A color goes through OKLab, its alpha premultiplied, as CSS Color 4 interpolates by default.
-export const color: Blend<unknown> = given(Predicate.isString, (from, to, share) => {
-  const a = parseCss(from.toLowerCase())
-  const b = parseCss(to.toLowerCase())
-  if (a === undefined || b === undefined) return from
-  const hex = formatHex8(interpolateWithPremultipliedAlpha([a, b], "oklab")(share)).toUpperCase()
-  return hex.endsWith("FF") ? hex.slice(0, 7) : hex
-})
 
 // The way a schema was given, wherever along it: annotating a schema with checks annotates its last
 // check, and a check added after it, such as a narrower range, keeps it. The last one given wins.
