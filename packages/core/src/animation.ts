@@ -1,4 +1,5 @@
 import * as Cause from "effect/Cause"
+import * as Function from "effect/Function"
 import * as Predicate from "effect/Predicate"
 import * as Schema from "effect/Schema"
 import * as Easing from "./easing.ts"
@@ -12,8 +13,8 @@ import * as Moment from "./moment.ts"
  * A point of a track for `interpolate`: `[at, value]`, or `[at, value, easing]` to ease the way to
  * it with its own curve. `at` is a number, or, for a track read with the view's `now`,
  * `Animation.Point<Video.Edge>`: a moment of the film or a span of time into the stretch `now` is
- * of, as a window's ends are. `value` is a number, or, for a track read `{ as }` a schema, a key
- * of it: `Animation.Point<number, Animation.Key<typeof Face>>`.
+ * of, as a window's ends are. `value` is a number, or a value of the schema a track is read `as`,
+ * or, for `Animation.overlay`, some of a struct's fields: `Animation.Point<number, Animation.Pose<typeof Face.fields>>`.
  *
  * @category motion
  */
@@ -28,7 +29,7 @@ export type Point<At = number, Value = number> =
  * comes from outside the code, a file or a model's answer, with it, and the points it gives are
  * what `interpolate` takes. It fails on a track that's empty, out of order, or whose first point
  * carries an easing. `Animation.Track(Schema.Finite)` is a track of numbers. For keys that set
- * some of a struct's fields, read `{ as, under }`, decode them with the struct's fields made
+ * some of a struct's fields, for `Animation.overlay`, decode them with the struct's fields made
  * optional: `Animation.Track(Face.mapFields(Struct.map(Schema.optionalKey)))`.
  *
  * ```ts
@@ -65,7 +66,7 @@ export const Track = <S extends Schema.Top>(value: S) =>
  * A track for `interpolate`, written apart from where it's read: at least a point, the first
  * without an easing. Of numbers, as `Track(Schema.Finite)` decodes one, or, for a track read with
  * the view's `now`, `Animation.Track<Video.Edge>`: a camera move a film keeps as a constant. Its
- * values are numbers unless it says, `Animation.Track<number, Animation.Key<typeof Face>>`.
+ * values are numbers unless it says, `Animation.Track<number, typeof Scene.Color.Type>`.
  *
  * ```ts
  * import { Animation, Easing, Video } from "corte-video"
@@ -216,58 +217,35 @@ const isEasing = Schema.is(Easing.Easing)
  * says: a number eases, and so do a whole number, rounded, a struct, a tuple and a record by name,
  * field by field, and a `Scene.Color`, through OKLab; anything else is a choice that changes at its
  * key and holds until the next, a literal, a boolean, a string. Where an easing runs past a key to
- * a value the schema doesn't take, the value stops at the key.
+ * a value the schema doesn't take, the value stops at the key. A key that sets a value the schema
+ * doesn't take throws an `IllegalArgumentError` that says which.
  *
- * With `{ as: Struct, under: pose }` it reads a layer of a struct, such as a character's controls,
- * the props of the view that draws it, over the pose under it, and gives the whole pose. Each key
- * sets some of the fields, and each field goes along the keys that set it: it is as it is under
- * the layer before its first key, and holds its last. A key at `Animation.under` takes a field from
- * the pose underneath, to ease it in from there or give it back; a whole key at `Animation.under`
- * gives back every field the layer keys. A key that sets a value its schema doesn't take, or a field
- * the struct doesn't have, throws an `IllegalArgumentError` that says which.
+ * A track of some of a struct's fields laid over a pose, a character's blink over its idle, is
+ * `Animation.overlay`'s. A control that poses others, a head's turn that moves its jaw and swaps
+ * its eye, is a track of a smaller struct's whole values, read at the control and spread over the
+ * pose: it holds its ends.
  *
  * ```ts
  * import { Schema } from "effect"
- * import { Animation, Easing, Scene, Video } from "corte-video"
- * import type { Moment } from "corte-video"
+ * import { Animation, Scene } from "corte-video"
  *
- * const Face = Schema.Struct({
- *   yaw: Schema.Finite,
- *   jaw: Scene.Translation,
- *   farEye: Schema.Literals(["full", "threeQuarter", "none"]),
- *   lid: Schema.Finite,
- *   cheek: Scene.Color,
- * })
+ * const Turn = Schema.Struct({ jaw: Scene.Translation, farEye: Schema.Literals(["full", "threeQuarter", "none"]) })
+ * const Face = Schema.Struct({ ...Turn.fields, yaw: Schema.Finite })
  * type Face = typeof Face.Type
  *
- * // The turn, keyed at the head's yaw, held at its ends: the jaw goes, the far eye is swapped.
- * const turn = (face: Face) =>
- *   Animation.interpolate(
- *     Math.min(0, Math.max(-1, face.yaw)),
+ * // The turn, keyed at the head's yaw: the jaw goes, and the far eye is swapped at its keys.
+ * export const turn = (face: Face): Face => ({
+ *   ...face,
+ *   ...Animation.interpolate(
+ *     face.yaw,
  *     [
  *       [-1, { jaw: { x: -40, y: 6 }, farEye: "none" }],
  *       [-0.5, { jaw: { x: -22, y: 3 }, farEye: "threeQuarter" }],
  *       [0, { jaw: { x: 0, y: 0 }, farEye: "full" }],
  *     ],
- *     { as: Face, under: face },
- *   )
- *
- * // A startled glance from a mark, over whatever the face was doing: a blink that gives the lids
- * // back, then the head comes round and the cheeks flush. The turn follows the yaw.
- * export const glance = (now: Video.Now, alarm: Moment.Moment, idle: Face) =>
- *   turn(
- *     Animation.interpolate(
- *       Video.since(now, alarm),
- *       [
- *         [0.1, { lid: Animation.under }],
- *         [0.15, { lid: 1 }],
- *         [0.25, { lid: Animation.under }],
- *         [0.3, { yaw: Animation.under, cheek: Animation.under }],
- *         [0.9, { yaw: -0.6, cheek: "#E85050" }, Easing.easeInOut],
- *       ],
- *       { as: Face, under: idle },
- *     ),
- *   )
+ *     { as: Turn },
+ *   ),
+ * })
  * ```
  *
  * ```ts
@@ -308,167 +286,294 @@ export function interpolate<
 >(
   along: T,
   track: Points & NoInfer<HasPoint<Points> & FirstPlain<Points>>,
-  options?: Options & { readonly as?: S; readonly under?: never },
+  options?: Options & { readonly as?: S },
 ): S["Type"]
-export function interpolate<
-  T extends number | Clock.Now,
-  F extends Schema.Struct.Fields,
-  const Points extends ReadonlyArray<Point<At<T>, Key<Schema.Struct<NoInfer<F>>>>>,
->(
-  along: T,
-  track: Points & NoInfer<HasPoint<Points> & FirstPlain<Points> & Strays<Points, F>>,
-  options: Options & { readonly as: Schema.Struct<F>; readonly under: Schema.Struct<F>["Type"] },
-): Schema.Struct<F>["Type"]
 export function interpolate<S extends Schema.Top>(
   first: number | Clock.Now,
   track: ReadonlyArray<readonly [number | Clock.Edge, unknown, Easing.Easing?]>,
-  options?: Options & { readonly as?: S; readonly under?: S["Type"] },
+  options?: Options & { readonly as?: S },
 ): number | S["Type"] {
-  const easing = readEasing(options, "Animation.interpolate")
-  checkTrack(track, "Animation.interpolate")
-  const ats = track.map(([at]) => at)
-  const places =
-    typeof first === "number" ? atNumbers(ats, "Animation.interpolate") : atEdges(first, ats, "Animation.interpolate")
-  const t = typeof first === "number" ? first : 0
-  // One value along the track: what `value` gives of each key, none where it gives none.
-  const pointsOf = <A>(value: (key: unknown, index: number) => ReadonlyArray<A>) =>
-    track.flatMap(([, key, eased], index) =>
-      value(key, index).map((v) => ({ at: places[index] ?? 0, value: v, easing: eased })),
-    )
+  const what = "Animation.interpolate"
+  const easing = readEasing(options, what)
+  checkTrack(track, what)
+  const { t, places } = reading(first, track, what)
   const schema = options?.as
   if (schema === undefined) {
     return along(
       t,
-      pointsOf((key) => (typeof key === "number" ? [key] : [])),
+      track.flatMap(([, value, eased], index) =>
+        typeof value === "number" ? [{ at: places[index] ?? 0, value, easing: eased }] : [],
+      ),
       lerp,
       easing,
     )
   }
-  // A key's value, refused where its schema doesn't take it.
-  const valid = (name: string, field: Schema.Constraint) => {
-    const takes = Schema.is(Schema.toType(field))
-    return (value: unknown, index: number) => {
-      if (!takes(value)) {
-        throw mistake(
-          `Animation.interpolate: the key at ${String(ats[index])} sets ${name} to ${JSON.stringify(value)}, which isn't a value it takes`,
-        )
-      }
-      return value
-    }
-  }
-  // One value along its points, kept to what its schema takes: where an easing runs past the keys
-  // beyond it, it stops at the key.
-  const kept = (
-    points: ReadonlyArray<{ readonly at: number; readonly value: unknown; readonly easing: Easing.Easing | undefined }>,
-    field: Schema.Constraint,
-  ) => {
-    const blend = Blend.of(field.ast)
-    const value = along(t, points, blend, easing)
-    return Schema.is(Schema.toType(field))(value) ? value : along(t, points, blend, easing, true)
-  }
-  // A layer of a struct is the whole pose under it with each field its keys set along them: as it
-  // is underneath before the field's first key, and held after its last.
-  const layer = (layered: Layered) => ({
-    ...layered.below,
-    ...Object.fromEntries(
-      layered.fields.map(({ name, field, below }) => {
-        const takes = valid(name, field)
-        const points = pointsOf((key, index) =>
-          key === under
-            ? [below]
-            : Predicate.isObject(key) && Object.hasOwn(key, name) && Predicate.hasProperty(key, name)
-              ? [key[name] === under ? below : takes(key[name], index)]
-              : [],
-        )
-        const [start] = points
-        return [name, start === undefined || t < start.at ? below : kept(points, field)]
-      }),
-    ),
-  })
-  const value = Predicate.hasProperty(options, "under")
-    ? layer(layered(schema, options.under, track))
-    : kept(
-        pointsOf((key, index) => [valid("its value", schema)(key, index)]),
-        schema,
-      )
-  if (Schema.is(Schema.toType(schema))(value)) return value
-  throw mistake(
-    `Animation.interpolate: at ${t} the track gives ${JSON.stringify(value)}, which isn't a value its schema takes`,
+  const takes = valid(what, "its value", schema, track)
+  const value = kept(
+    t,
+    track.map(([, key, eased], index) => ({ at: places[index] ?? 0, value: takes(key, index), easing: eased })),
+    schema,
+    easing,
   )
+  if (Schema.is(Schema.toType(schema))(value)) return value
+  throw mistake(`${what}: at ${t} the track gives ${JSON.stringify(value)}, which isn't a value its schema takes`)
 }
 
 // What `at` a track read with `along` keys at: numbers for a number, the film's marks for `now`.
 type At<T> = T extends number ? number : Clock.Edge
+// A length along it: a number for a number, a span in words, such as "0.2 seconds", for `now`.
+type Length<T> = T extends number ? number : Moment.PictureSpan
 
-// The pose under a layer of a struct, and each field its keys set, with its schema and the value
-// under it.
-interface Layered {
-  readonly below: object
-  readonly fields: ReadonlyArray<{ readonly name: string; readonly field: Schema.Constraint; readonly below: unknown }>
-}
-const layered = (
-  schema: Schema.Top,
-  below: unknown,
+// Where a track is read: `t`, and where its keys fall, on numbers, or around the view's `now`, in
+// flicks; and where a point or a length of it falls, the same way.
+const reading = (
+  first: number | Clock.Now,
   track: ReadonlyArray<readonly [number | Clock.Edge, unknown, Easing.Easing?]>,
-): Layered => {
-  if (!isStruct(schema)) {
-    throw mistake("Animation.interpolate takes a pose `under` a track of a struct's fields: { as: Struct, under }")
+  what: string,
+) => {
+  const ats = track.map(([at]) => at)
+  if (typeof first === "number") {
+    return {
+      t: first,
+      places: atNumbers(ats, what),
+      place: (at: number | Clock.Edge, name: string): number => {
+        if (typeof at !== "number") throw mistake(`${what}'s ${name} over a number is a number`)
+        return at
+      },
+      length: (length: number | Moment.PictureSpan, name: string): number => {
+        if (typeof length !== "number") throw mistake(`${what}'s ${name} over a number is a number`)
+        return length
+      },
+    }
   }
-  if (!Predicate.isObject(below)) {
-    throw mistake("Animation.interpolate takes the whole pose under a struct's track: { as, under }")
-  }
-  const { fields } = schema
-  const names = [...new Set(track.flatMap(([, key]) => (Predicate.isObject(key) ? Object.keys(key) : [])))]
   return {
-    below,
-    fields: names.map((name) => {
-      const field = Object.hasOwn(fields, name) ? fields[name] : undefined
-      if (field === undefined) {
-        throw mistake(
-          `Animation.interpolate: "${name}" isn't one of the struct's fields, which are ${Object.keys(fields).join(", ")}`,
-        )
+    t: 0,
+    places: atEdges(first, ats, what),
+    place: (at: number | Clock.Edge, name: string): number => {
+      if (typeof at === "number") {
+        throw mistake(`${what}'s ${name} over the view's \`now\` is a mark of the film or a span in words`)
       }
-      return { name, field, below: Predicate.hasProperty(below, name) ? below[name] : undefined }
-    }),
+      return -Clock.place(first, Clock.read({ start: at })).opened
+    },
+    length: (length: number | Moment.PictureSpan, name: string): number => {
+      if (typeof length === "number") {
+        throw mistake(`${what}'s ${name} over the view's \`now\` is a span in words, such as "0.2 seconds"`)
+      }
+      // Where the keys fall is counted in flicks, so a length is too.
+      const sample = Clock.window({ length })(first)
+      return (sample.age + sample.remaining) * Moment.flicksPerSecond
+    },
   }
+}
+
+// A key's value, refused where its schema doesn't take it.
+const valid = (
+  what: string,
+  name: string,
+  field: Schema.Constraint,
+  track: ReadonlyArray<readonly [number | Clock.Edge, unknown, Easing.Easing?]>,
+) => {
+  const takes = Schema.is(Schema.toType(field))
+  return (value: unknown, index: number) => {
+    if (!takes(value)) {
+      throw mistake(
+        `${what}: the key at ${String(track[index]?.[0])} sets ${name} to ${JSON.stringify(value)}, which isn't a value it takes`,
+      )
+    }
+    return value
+  }
+}
+
+// One value along its points, kept to what its schema takes: where an easing runs past the keys
+// beyond it, it stops at the key.
+const kept = (
+  t: number,
+  points: ReadonlyArray<{ readonly at: number; readonly value: unknown; readonly easing: Easing.Easing | undefined }>,
+  field: Schema.Constraint,
+  easing: Easing.Easing,
+) => {
+  const blend = Blend.of(field.ast)
+  const value = along(t, points, blend, easing)
+  return Schema.is(Schema.toType(field))(value) ? value : along(t, points, blend, easing, true)
 }
 
 const isStruct = (schema: Schema.Top): schema is Schema.Top & { readonly fields: Schema.Struct.Fields } =>
   Predicate.hasProperty(schema, "fields") && Predicate.isObject(schema.fields) && schema.ast._tag === "Objects"
 
 /**
- * In a key of a track read `under` a pose, the value underneath: `{ lid: Animation.under }` eases
- * the lid in from the pose under it or gives it back, and a whole key at `Animation.under` gives
- * back every field the track keys. A blink keyed over an idle leaves the idle's lids alone before
- * and after it.
+ * What a key of `Animation.overlay` sets: some of a struct's fields, each to a value it takes.
  *
  * @category motion
  */
-export const under: unique symbol = Symbol.for("corte/Animation/under")
+export type Pose<F extends Schema.Struct.Fields> = {
+  readonly [Name in keyof Schema.Struct<F>["Type"]]?: Schema.Struct<F>["Type"][Name]
+}
 
 /**
- * A key of a track of a struct read `under` a pose: some of its fields, each a value or
- * `Animation.under`, or `Animation.under` for every field the track keys.
+ * How `Animation.overlay` lays its keys over the pose under it, along a number or the view's `now`:
+ * `as` the struct whose fields they set; `fadeIn`, how long before a field's first key it comes in
+ * from the pose under it, at its first key if not given; `fadeOut`, how long after a field's last
+ * key it gives the pose back, held after it if not given; `end`, where it gives every field back,
+ * keys after it or not, as a take that's cut short; `weight`, how much of it shows, from 0 to 1;
+ * and `easing` between keys, linear unless given. Over the view's `now`, lengths are spans in
+ * words and `end` is a mark of the film.
  *
  * @category motion
  */
-export type Key<S extends { readonly Type: object }> =
-  | { readonly [Name in keyof S["Type"]]?: S["Type"][Name] | typeof under }
-  | typeof under
+export interface OverlayOptions<S extends Schema.Top, T> {
+  readonly as: S
+  readonly fadeIn?: Length<T>
+  readonly fadeOut?: Length<T>
+  readonly end?: At<T>
+  readonly weight?: number
+  readonly easing?: Easing.Easing
+}
 
-// A key of a layered track that sets something that isn't one of the struct's fields lacks a
-// property named for the fix.
+// A key that sets something that isn't one of the struct's fields lacks a property named for the fix.
 type Set<Points> =
   Points extends ReadonlyArray<infer P>
     ? P extends readonly [unknown, infer V, ...Array<unknown>]
-      ? V extends typeof under
-        ? never
-        : keyof V
+      ? keyof V
       : never
     : never
 type Strays<Points, F extends Schema.Struct.Fields> = [Exclude<Set<Points>, keyof F>] extends [never]
   ? unknown
   : Clock.Fix<`a key sets only the struct's fields: ${Exclude<Set<Points>, keyof F> & string} isn't one`>
+
+// How far through a fade, eased in and out.
+const faded = (share: number) => Easing.evaluate(Easing.easeInOut, Math.min(1, Math.max(0, share)))
+
+/**
+ * Lays keys of some of a struct's fields over the pose under it and gives the whole pose: a blink
+ * over an idle, a glance over the blink, mouths over a line. A character is a view whose props are
+ * its controls, a struct, and a performance is overlays of it, one over the other, in the order
+ * `pipe` stacks them: `pipe(rest, overlay(…), overlay(…))`, or `overlay(rest, t, keys, options)`
+ * for one. The pose it gives is the one it was given, whatever else that has, with the fields its
+ * keys set laid over it, so one blink written for `{ lid }` closes any face's lids.
+ *
+ * Each field goes along the keys that set it, as `interpolate` reads them, and is in from its first
+ * key to its last: before its first key the pose under it shows, or it comes in over `fadeIn`; after
+ * its last key it holds, or gives the pose back over `fadeOut`. `end` gives every field back there,
+ * keys after it or not. `weight` is how much of the overlay shows, times its fades. A number, a
+ * color and the rest of what eases go part of the way; a choice, such as which eye drawing, is the
+ * overlay's from halfway in, as `toInterpolator` mixes it, while between its keys it changes at its
+ * key. Fades ease in and out. Where an easing runs past a key to a value the field doesn't take, it
+ * stops at the key.
+ *
+ * A key that sets a value its field doesn't take, a field the struct doesn't have, an empty track,
+ * an easing on the first key, keys at numbers out of order, a weight outside 0 to 1 and a fade below
+ * 0 are mistakes in the code, and throw an `IllegalArgumentError` that says which.
+ *
+ * ```ts
+ * import { pipe, Schema } from "effect"
+ * import { Animation, Easing, Scene, Video } from "corte-video"
+ * import type { Moment } from "corte-video"
+ *
+ * const Face = Schema.Struct({ yaw: Schema.Finite, lid: Schema.Finite, cheek: Scene.Color })
+ * type Face = typeof Face.Type
+ * const rest: Face = { yaw: 0, lid: 0.1, cheek: "#E8B0A0" }
+ *
+ * // A blink, shut at its mark, written for any pose with lids.
+ * const Lids = Schema.Struct({ lid: Schema.Finite })
+ * const blink = (t: number) => Animation.overlay(t, [[0, { lid: 1 }]], { as: Lids, fadeIn: 0.05, fadeOut: 0.1 })
+ *
+ * // An idle that blinks every four seconds, and a startled glance from a mark over it.
+ * export const face = (now: Video.Now, alarm: Moment.Moment): Face =>
+ *   pipe(
+ *     rest,
+ *     blink((now.age % 4) - 3.5),
+ *     blink(Video.since(now, alarm) - 0.15),
+ *     Animation.overlay(Video.since(now, alarm), [[0.9, { yaw: -0.6, cheek: "#E85050" }]], {
+ *       as: Face,
+ *       fadeIn: 0.6,
+ *       easing: Easing.easeInOut,
+ *     }),
+ *   )
+ * ```
+ *
+ * @category motion
+ */
+export const overlay: {
+  <
+    T extends number | Clock.Now,
+    F extends Schema.Struct.Fields,
+    const Points extends ReadonlyArray<Point<At<T>, Pose<NoInfer<F>>>>,
+  >(
+    along: T,
+    keys: Points & NoInfer<HasPoint<Points> & FirstPlain<Points> & Strays<Points, F>>,
+    options: OverlayOptions<Schema.Struct<F>, T>,
+  ): <A extends Schema.Struct<F>["Type"]>(under: A) => A
+  <
+    A extends Schema.Struct<F>["Type"],
+    T extends number | Clock.Now,
+    F extends Schema.Struct.Fields,
+    const Points extends ReadonlyArray<Point<At<T>, Pose<NoInfer<F>>>>,
+  >(
+    under: A,
+    along: T,
+    keys: Points & NoInfer<HasPoint<Points> & FirstPlain<Points> & Strays<Points, F>>,
+    options: OverlayOptions<Schema.Struct<F>, T>,
+  ): A
+} = Function.dual(
+  4,
+  <A extends object>(
+    under: A,
+    first: number | Clock.Now,
+    keys: ReadonlyArray<readonly [number | Clock.Edge, object, Easing.Easing?]>,
+    options: OverlayOptions<Schema.Top, number | Clock.Now>,
+  ): A => {
+    const what = "Animation.overlay"
+    const easing = readEasing(options, what)
+    checkTrack(keys, what)
+    const schema = options.as
+    if (!isStruct(schema)) throw mistake(`${what} takes { as } a struct, whose fields its keys set`)
+    const { t, places, place, length } = reading(first, keys, what)
+    const weight = options.weight ?? 1
+    if (!(weight >= 0 && weight <= 1)) throw mistake(`${what}'s weight is from 0 to 1, not ${weight}`)
+    const fade = (given: number | Moment.PictureSpan | undefined, name: string) => {
+      const seconds = given === undefined ? undefined : length(given, name)
+      if (seconds !== undefined && !(seconds >= 0)) throw mistake(`${what}'s ${name} is at least 0, not ${seconds}`)
+      return seconds
+    }
+    const fadeIn = fade(options.fadeIn, "fadeIn") ?? 0
+    const fadeOut = fade(options.fadeOut, "fadeOut")
+    const end = options.end === undefined ? undefined : place(options.end, "end")
+    const names = [...new Set(keys.flatMap(([, pose]) => Object.keys(pose)))]
+    const laid = names.map((name) => {
+      const field = Object.hasOwn(schema.fields, name) ? schema.fields[name] : undefined
+      if (field === undefined) {
+        throw mistake(
+          `${what}: "${name}" isn't one of the struct's fields, which are ${Object.keys(schema.fields).join(", ")}`,
+        )
+      }
+      const takes = valid(what, name, field, keys)
+      const points = keys.flatMap(([, pose, eased], index) =>
+        Object.hasOwn(pose, name) && Predicate.hasProperty(pose, name)
+          ? [{ at: places[index] ?? 0, value: takes(pose[name], index), easing: eased }]
+          : [],
+      )
+      const below = Predicate.hasProperty(under, name) ? under[name] : undefined
+      const start = points[0]?.at ?? 0
+      const last = points.at(-1)?.at ?? start
+      // How much of it shows: in from its first key, out after its last or at the end.
+      const comes = fadeIn > 0 ? faded((t - start + fadeIn) / fadeIn) : t < start ? 0 : 1
+      const release = end ?? (fadeOut === undefined ? undefined : last)
+      const goes =
+        release === undefined
+          ? 1
+          : fadeOut !== undefined && fadeOut > 0
+            ? 1 - faded((t - release) / fadeOut)
+            : t < release
+              ? 1
+              : 0
+      const shown = weight * comes * goes
+      if (shown <= 0) return [name, below] as const
+      const own = kept(t, points, field, easing)
+      return [name, shown >= 1 ? own : Blend.mixOf(field.ast)(below, own, shown)] as const
+    })
+    return { ...under, ...Object.fromEntries(laid) }
+  },
+)
 
 /**
  * How a value goes from one key to the next: `share` is how far, eased, and may run past 0 or 1
@@ -482,8 +587,8 @@ export type Interpolator<A> = (from: A, to: A, share: number) => A
  * How a schema's values go from one key to the next, as `interpolate` reads them `{ as }` it: two
  * faces mixed by a weight, two colors at a share of the way. A number eases, and so do a whole
  * number, rounded, a struct, a tuple, and a record by name, field by field, and a `Scene.Color`,
- * through OKLab. Anything else is a choice, the first's until the share is 1: a literal, a
- * boolean, a string. A value its schema doesn't take, where an easing ran past 0 or 1, stops at that end.
+ * through OKLab. Anything else is a choice, the first's below halfway and the second's from it: a
+ * literal, a boolean, a string. (Along a track a choice changes at its key instead.) A value its schema doesn't take, where an easing ran past 0 or 1, stops at that end.
  * `Animation.overrideToInterpolator` gives a schema its own way.
  *
  * ```ts
@@ -497,7 +602,7 @@ export type Interpolator<A> = (from: A, to: A, share: number) => A
  * @category motion
  */
 export const toInterpolator = <S extends Schema.Top>(schema: S): Interpolator<S["Type"]> => {
-  const blend = Blend.of(schema.ast)
+  const blend = Blend.mixOf(schema.ast)
   const takes = Schema.is(Schema.toType(schema))
   return (from, to, share) => {
     // At either end it's that value, as a track at a key is the key's.

@@ -70,47 +70,60 @@ const givenTo = (ast: SchemaAST.AST): Blend<unknown> | undefined => {
 
 const isList = (u: unknown): u is ReadonlyArray<unknown> => globalThis.Array.isArray(u)
 
-// The blend of every value a schema's type takes: what it was given, numbers and the records and
-// tuples of them eased, anything else held.
-export const of: (ast: SchemaAST.AST) => Blend<unknown> = Function.memoize((ast: SchemaAST.AST): Blend<unknown> => {
-  const type = SchemaAST.toType(ast)
-  const given = givenTo(type)
-  if (given !== undefined) return given
-  switch (type._tag) {
-    case "Number":
-      return isWhole(type) ? whole : number
-    case "Objects": {
-      const fields = type.propertySignatures.map((property) => [property.name, of(property.type)] as const)
-      // A record by name, a pose's joints or a model's nodes, goes name by name.
-      const [record] = type.indexSignatures
-      const named = record === undefined ? hold : of(record.type)
-      if (fields.every(([, blend]) => blend === hold) && named === hold) return hold
-      const declared = new Set(fields.map(([name]) => name))
-      return (from, to, share) => {
-        if (!Predicate.isObject(from) || !Predicate.isObject(to)) return from
-        // A field or a name one side leaves out has nothing to go between: it holds.
-        const moved = [
-          ...fields.map(([name, blend]) => [name, blend] as const),
-          ...Object.keys(from)
-            .filter((name) => !declared.has(name))
-            .map((name) => [name, named] as const),
-        ].flatMap(([name, blend]) =>
-          Predicate.hasProperty(from, name) && Predicate.hasProperty(to, name)
-            ? [[name, blend(from[name], to[name], share)] as const]
-            : [],
-        )
-        return { ...from, ...Object.fromEntries(moved) }
+// A choice mixed by a weight, as a fade or a crossfade mixes it: the second's from halfway.
+const half: Blend<unknown> = (from, to, share) => (share >= 0.5 ? to : from)
+
+// The blend of every value a schema's type takes, with `choice` for what doesn't ease: what it was
+// given, numbers and the records and tuples of them eased, and the rest as `choice` says.
+const derive = (choice: Blend<unknown>) => {
+  const self: (ast: SchemaAST.AST) => Blend<unknown> = Function.memoize((ast: SchemaAST.AST): Blend<unknown> => {
+    const type = SchemaAST.toType(ast)
+    const given = givenTo(type)
+    if (given !== undefined) return given
+    switch (type._tag) {
+      case "Number":
+        return isWhole(type) ? whole : number
+      case "Objects": {
+        const fields = type.propertySignatures.map((property) => [property.name, self(property.type)] as const)
+        // A record by name, a pose's joints or a model's nodes, goes name by name.
+        const [record] = type.indexSignatures
+        const named = record === undefined ? choice : self(record.type)
+        if (fields.every(([, blend]) => blend === choice) && named === choice) return choice
+        const declared = new Set(fields.map(([name]) => name))
+        return (from, to, share) => {
+          if (!Predicate.isObject(from) || !Predicate.isObject(to)) return choice(from, to, share)
+          // A field or a name one side leaves out has nothing to go between: it keeps the first's.
+          const moved = [
+            ...fields.map(([name, blend]) => [name, blend] as const),
+            ...Object.keys(from)
+              .filter((name) => !declared.has(name))
+              .map((name) => [name, named] as const),
+          ].flatMap(([name, blend]) =>
+            Predicate.hasProperty(from, name) && Predicate.hasProperty(to, name)
+              ? [[name, blend(from[name], to[name], share)] as const]
+              : [],
+          )
+          return { ...from, ...Object.fromEntries(moved) }
+        }
       }
+      case "Arrays": {
+        // A tuple goes element by element; an array whose length can change is a choice.
+        if (type.rest.length > 0) return choice
+        const elements = type.elements.map(self)
+        if (elements.every((blend) => blend === choice)) return choice
+        return (from, to, share) =>
+          isList(from) && isList(to)
+            ? elements.map((blend, index) => blend(from[index], to[index], share))
+            : choice(from, to, share)
+      }
+      default:
+        return choice
     }
-    case "Arrays": {
-      // A tuple goes element by element; an array whose length can change holds.
-      if (type.rest.length > 0) return hold
-      const elements = type.elements.map(of)
-      if (elements.every((blend) => blend === hold)) return hold
-      return (from, to, share) =>
-        isList(from) && isList(to) ? elements.map((blend, index) => blend(from[index], to[index], share)) : from
-    }
-    default:
-      return hold
-  }
-})
+  })
+  return self
+}
+
+// Along a track: a choice holds until its next key, where the track takes that key's value.
+export const of = derive(hold)
+// Mixed by a weight: a choice is the second's from halfway.
+export const mixOf = derive(half)

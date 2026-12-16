@@ -199,7 +199,7 @@ export const flag = (t: number) =>
   Animation.interpolate(t, [[0, 1], [0.3, 2], [0.6, 3]], { as: Schema.Literals([1, 2, 3]) })
 ```
 
-`Animation.toInterpolator(schema)` gives the same way as a function, to mix two values by a weight: two colors, or two whole poses. `Animation.overrideToInterpolator` gives a schema a way of its own, as `Schema.overrideToEquivalence` gives it its own equality: a zoom that doubles at each step.
+`Animation.toInterpolator(schema)` mixes two values by a weight the same way, two colors or two whole poses, except that a choice is the second's from halfway. `Animation.overrideToInterpolator` gives a schema a way of its own, as `Schema.overrideToEquivalence` gives it its own equality: a zoom that doubles at each step.
 
 ```ts
 import { Schema } from "effect"
@@ -213,23 +213,23 @@ export const zoom = (t: number) => Animation.interpolate(t, [[0, 1], [1, 4]], { 
 
 ## Poses
 
-A character is a view whose props are its controls: how far its head is turned, how shut its lids are, which mouth and which eye drawing show. Its drawing reads them, and another view that takes the same props, a `Space.view` posing a model, is the same character in another style. A performance is those props over time, written as key poses, in layers.
+A character is a view whose props are its controls: how far its head is turned, how shut its lids are, which mouth and which eye drawing show. Its drawing reads them, and another view that takes the same props, a `Space.view` posing a model, is the same character in another style. A performance is those props over time, built the way an animator builds it: a rest pose, then gestures laid over it, one over the other.
 
-`{ as: Face, under: pose }` reads a layer of the struct over the pose under it, an idle or a rest pose, and gives back the whole pose. Each key sets some of the fields, and each field goes along the keys that set it. Before a field's first key the layer leaves it as it is underneath, and after its last it holds it. A key at `Animation.under` takes a field from the pose underneath, to ease it in from there or give it back, and a whole key at `Animation.under` gives back every field the layer keys.
+`Animation.overlay(t, keys, { as })` lays keys of some of a struct's fields over the pose under it and gives back the whole pose, the pose it was given with those fields laid over it. Overlays stack in the order `pipe` gives them, so a performance reads top to bottom as it's layered. Each field is in from its first key to its last: before its first key the pose under it shows, or it comes in over `fadeIn`; after its last key it holds, or gives the pose back over `fadeOut`. `end` gives every field back at a point, keys after it or not, as a line that's cut short. `weight` is how much of it shows. A choice, such as which eye drawing, is the overlay's from halfway into a fade or a weight, and between its keys it changes at its key.
+
+A control that poses others, a head's turn that moves its jaw and swaps its eye, is a track of a smaller struct's whole values read at that control and spread over the pose: it holds its ends.
 
 ```ts
-import { Schema } from "effect"
-import { Animation, Easing, Moment, Scene, Video } from "corte-video"
+import { pipe, Schema } from "effect"
+import { Animation, Moment, Scene, Video } from "corte-video"
 
-const Face = Schema.Struct({
-  yaw: Schema.Finite,
+const Turn = Schema.Struct({
   jaw: Scene.Translation,
   farEye: Schema.Literals(["full", "threeQuarter", "none"]),
-  lid: Schema.Finite,
-  cheek: Scene.Color,
 })
+const Face = Schema.Struct({ ...Turn.fields, yaw: Schema.Finite, lid: Schema.Finite, cheek: Scene.Color })
 type Face = typeof Face.Type
-const rest: Face = { yaw: 0, jaw: { x: 0, y: 0 }, farEye: "full", lid: 0.15, cheek: "#E8B0A0" }
+const rest: Face = { jaw: { x: 0, y: 0 }, farEye: "full", yaw: 0, lid: 0.15, cheek: "#E8B0A0" }
 
 export const Head = Video.view({
   name: "Head",
@@ -246,68 +246,63 @@ export const Head = Video.view({
   },
 })
 
-// The turn, keyed at the head's yaw and held at its ends: the jaw goes, the far eye is swapped.
-const turn = (face: Face) =>
-  Animation.interpolate(
-    Math.min(0, Math.max(-1, face.yaw)),
+// The turn, keyed at the head's yaw: the jaw goes, and the far eye is swapped at its keys.
+const turn = (face: Face): Face => ({
+  ...face,
+  ...Animation.interpolate(
+    face.yaw,
     [
       [-1, { jaw: { x: -40, y: 6 }, farEye: "none" }],
       [-0.5, { jaw: { x: -22, y: 3 }, farEye: "threeQuarter" }],
       [0, { jaw: { x: 0, y: 0 }, farEye: "full" }],
     ],
-    { as: Face, under: face },
-  )
+    { as: Turn },
+  ),
+})
 
-// A blink every four seconds, under everything else.
-const idle = (now: Video.Now): Face =>
-  Animation.interpolate(
-    now.age % 4,
-    [
-      [3.5, { lid: Animation.under }],
-      [3.55, { lid: 1 }],
-      [3.65, { lid: Animation.under }],
-    ],
-    { as: Face, under: rest },
-  )
+// A blink, shut at its mark, for any pose with lids.
+const Lids = Schema.Struct({ lid: Schema.Finite })
+const blink = (t: number) => Animation.overlay(t, [[0, { lid: 1 }]], { as: Lids, fadeIn: 0.05, fadeOut: 0.1 })
 
-// A startled glance from a mark, over the idle: a blink that gives the lids back, then the head
-// comes round and the cheeks flush. The glance's yaw then poses the jaw and the eye.
+// An idle that blinks every four seconds; a startled glance from a mark over it, with a blink of
+// its own, the head coming round and the cheeks flushing; then the turn the glance's yaw makes.
 export const Reaction = Video.view({
   name: "Reaction",
   props: Schema.Struct({ alarm: Moment.Moment }),
   reads: { time: Video.Time },
   view: (h) => {
     const now = h.reads.time
-    const acted = Animation.interpolate(
-      Video.since(now, h.props.alarm),
-      [
-        [0.1, { lid: Animation.under }],
-        [0.15, { lid: 1 }],
-        [0.25, { lid: Animation.under }],
-        [0.3, { yaw: Animation.under, cheek: Animation.under }],
-        [0.9, { yaw: -0.6, cheek: "#E85050" }, Easing.easeInOut],
-      ],
-      { as: Face, under: idle(now) },
+    const since = Video.since(now, h.props.alarm)
+    const face = pipe(
+      rest,
+      blink((now.age % 4) - 3.5),
+      blink(since - 0.15),
+      Animation.overlay(since, [[0.9, { yaw: -0.6, cheek: "#E85050" }]], { as: Face, fadeIn: 0.6 }),
+      turn,
     )
-    return Head(h, { props: turn(acted) })
+    return Head(h, { props: face })
   },
 })
 ```
 
-A choice changes at its key, while what eases goes all the way from the key before. A light that comes on at a mark and glows up after it is `[[on, { lit: true, glow: 0 }], [later, { glow: 1 }]]`. Along a control such as the yaw, a choice holds from its key up: between the keys at -1 and -0.5 the far eye is the one keyed at -1, and a key at the point where it should change sets it there. A layer keyed along a control leaves a field alone below its first key, so clamp the control to the keys' range, as the turn does, for it to hold its ends. Keys can be at the film's marks too, read with the view's `now`, as a track of numbers is. A key that sets a value its field doesn't take, or a field the struct doesn't have, fails saying which.
+A revision stays where it's made: dropping the glance's blink is deleting its line, retiming the reaction is moving the mark, and a new rest pose shows through every overlay that doesn't key what changed. Something added on top, a breath that adds to the yaw, is a function of the pose in the same `pipe`: `(face) => ({ ...face, yaw: face.yaw + 0.02 * Math.sin(now.age * 2) })`.
 
-Keys that come as data, mouth cues from a file, decode with `Animation.Track` and the struct's fields made optional:
+Keys that come as data, mouth cues from a file, decode with `Animation.Track` and the struct's fields made optional, and `end` closes the mouth where the line is cut:
 
 ```ts
 import { Schema, Struct } from "effect"
 import { Animation } from "corte-video"
 
-const Mouth = Schema.Struct({ mouth: Schema.Literals(["rest", "open", "closed", "round"]), jaw: Schema.Finite })
+const Mouth = Schema.Struct({ mouth: Schema.Literals(["rest", "open", "closed", "round"]) })
 const cues = Schema.decodeUnknownSync(Animation.Track(Mouth.mapFields(Struct.map(Schema.optionalKey))))(
   JSON.parse('[[0, { "mouth": "open" }], [0.34, { "mouth": "closed" }], [0.38, { "mouth": "round" }]]'),
 )
-export const said = (seconds: number) => Animation.interpolate(seconds, cues, { as: Mouth, under: { mouth: "rest", jaw: 0 } })
+// The mouth over a face, `seconds` into a take that's cut after `length` seconds.
+export const said = <A extends typeof Mouth.Type>(face: A, seconds: number, length: number) =>
+  Animation.overlay(face, seconds, cues, { as: Mouth, end: length, fadeOut: 0.08 })
 ```
+
+Keys can be at the film's marks too, read with the view's `now`, with fades as spans in words: `Animation.overlay(now, [[on, { lit: true }]], { as: Sign, fadeIn: "0.2 seconds" })`. A key that sets a value its field doesn't take, or a field the struct doesn't have, fails saying which.
 
 ## Randomness
 

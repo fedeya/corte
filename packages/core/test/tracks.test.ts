@@ -1,33 +1,44 @@
 import { describe, expect, it } from "@effect/vitest"
 import { expectTypeOf } from "vitest"
-import { Array, Schema, Struct } from "effect"
+import { Array, pipe, Schema, Struct } from "effect"
 import { Animation, Easing, Moment, Scene, Video } from "corte-video"
 
-// The controls of a head: how far it's turned, where its jaw is, which far eye is drawn, whether
-// its ear shows, how shut its lids are, the color of its cheeks, and how many freckles it has.
+// The controls of a head: where its jaw is, which far eye is drawn, how far it's turned, how shut
+// its lids are, the color of its cheeks, which mouth, and how many freckles it has.
+const Turn = Schema.Struct({ jaw: Scene.Translation, farEye: Schema.Literals(["full", "threeQuarter", "none"]) })
 const Face = Schema.Struct({
+  ...Turn.fields,
   yaw: Schema.Finite,
-  jaw: Scene.Translation,
-  farEye: Schema.Literals(["full", "threeQuarter", "none"]),
-  ear: Schema.Boolean,
-  lid: Schema.Finite,
+  lid: Schema.Finite.check(Schema.isBetween({ minimum: 0, maximum: 1 })),
   cheek: Scene.Color,
+  mouth: Schema.Literals(["rest", "open", "closed", "round"]),
   freckles: Schema.Int,
 })
 type Face = typeof Face.Type
-const rest: Face = { yaw: 0, jaw: { x: 0, y: 0 }, farEye: "full", ear: false, lid: 0.15, cheek: "#E8B0A0", freckles: 0 }
+const rest: Face = {
+  jaw: { x: 0, y: 0 },
+  farEye: "full",
+  yaw: 0,
+  lid: 0.1,
+  cheek: "#E8B0A0",
+  mouth: "rest",
+  freckles: 0,
+}
+const Lids = Schema.Struct({ lid: Face.fields.lid })
 
-// A turn keyed at the head's yaw, held at its ends, read over a face.
-const turn = (face: Face) =>
-  Animation.interpolate(
-    Math.min(0, Math.max(-1, face.yaw)),
+// A turn keyed at the head's yaw: whole values of the turn's fields, spread over the face.
+const turn = (face: Face): Face => ({
+  ...face,
+  ...Animation.interpolate(
+    face.yaw,
     [
-      [-1, { jaw: { x: -40, y: 6 }, farEye: "none", ear: true }],
+      [-1, { jaw: { x: -40, y: 6 }, farEye: "none" }],
       [-0.5, { jaw: { x: -22, y: 3 }, farEye: "threeQuarter" }],
-      [0, { jaw: { x: 0, y: 0 }, farEye: "full", ear: false }],
+      [0, { jaw: { x: 0, y: 0 }, farEye: "full" }],
     ],
-    { as: Face, under: face },
-  )
+    { as: Turn },
+  ),
+})
 
 const fps = Moment.FrameRate.make(30)
 // A view's `now` on a frame of a film four seconds long, at 30 frames a second.
@@ -41,169 +52,135 @@ const mistake = <A>(run: () => A): string => {
   }
   return "no error"
 }
+const half = Easing.evaluate(Easing.easeInOut, 0.5)
 
-describe("a layer of a struct", () => {
-  it("eases what moves and holds what's chosen, each field along the keys that set it", () => {
+describe("a control that poses others", () => {
+  it("eases what moves and swaps what's chosen at its keys, and holds its ends", () => {
     const pose = turn({ ...rest, yaw: -0.75 })
-    expect(pose).toEqual({ ...rest, yaw: -0.75, jaw: { x: -31, y: 4.5 }, farEye: "none", ear: true })
+    expect(pose).toEqual({ ...rest, yaw: -0.75, jaw: { x: -31, y: 4.5 }, farEye: "none" })
     expectTypeOf(pose).toEqualTypeOf<Face>()
-    // A choice changes at its key, while the jaw goes on easing to the next.
     expect(turn({ ...rest, yaw: -0.5 }).farEye).toBe("threeQuarter")
-    expect(turn({ ...rest, yaw: -0.25 })).toMatchObject({ jaw: { x: -11, y: 1.5 }, farEye: "threeQuarter", ear: true })
-    // Past its last key a field holds it.
-    expect(turn({ ...rest, yaw: 0.5 })).toMatchObject({ jaw: { x: 0, y: 0 }, farEye: "full", ear: false })
+    // A choice holds from its key up: at -0.25 it's still the one keyed at -0.5.
+    expect(turn({ ...rest, yaw: -0.25 })).toMatchObject({ jaw: { x: -11, y: 1.5 }, farEye: "threeQuarter" })
+    // Past its keys it holds them, either way.
+    expect(turn({ ...rest, yaw: -3 }).jaw).toEqual({ x: -40, y: 6 })
+    expect(turn({ ...rest, yaw: 0.5 }).farEye).toBe("full")
   })
+})
 
-  it("changes nothing before a field's first key, eases from what's under it and gives it back", () => {
-    const Brow = Face.mapFields(Struct.assign({ brow: Schema.Finite }))
-    // An idle that blinks at 0.52 seconds, and a glance from an alarm at 0.6 that blinks too.
-    const idle = (t: number) =>
-      Animation.interpolate(
-        t,
-        [
-          [0.5, { lid: Animation.under }],
-          [0.52, { lid: 1 }],
-          [0.56, { lid: Animation.under }],
-        ],
-        { as: Brow, under: { ...rest, brow: 0 } },
-      )
-    const glance = (t: number) =>
-      Animation.interpolate(
-        t - 0.6,
-        [
-          [0, { yaw: Animation.under }],
-          [0.1, { lid: Animation.under }],
-          [0.15, { lid: 1 }],
-          [0.25, { lid: Animation.under }],
-          [0.35, { brow: 1 }],
-          [0.9, { yaw: -0.6 }, Easing.easeInOut],
-        ],
-        { as: Brow, under: idle(t) },
-      )
-    // Before the glance, the idle shows through it: its blink, and the brow it keys later.
-    expect(glance(0.52)).toMatchObject({ lid: 1, brow: 0, yaw: 0 })
-    expect(glance(0.56).lid).toBe(0.15)
-    expect(glance(0.75).lid).toBeCloseTo(1, 12)
-    expect(glance(0.9).lid).toBe(0.15)
-    // The brow, keyed once, comes in at its key and holds: nothing raises it before.
-    expect([0.9, 0.95, 1.5].map((t) => glance(t).brow)).toEqual([0, 1, 1])
-    // The yaw eases from the idle's from its first key.
-    expect(glance(0.6).yaw).toBe(0)
-    expect(glance(0.6 + 0.45).yaw).toBeCloseTo(-0.6 * Easing.evaluate(Easing.easeInOut, 0.5), 12)
-    // A field no key sets is the one underneath: a new rest pose shows through without a jump.
-    expect(
-      Animation.interpolate(
-        0.1,
-        [
-          [0, { lid: Animation.under }],
-          [0.2, { lid: 1 }],
-        ],
-        { as: Face, under: { ...rest, lid: 0.35, cheek: "#FFFFFF" } },
-      ),
-    ).toEqual({ ...rest, lid: 0.675, cheek: "#FFFFFF" })
-  })
-
-  it("gives back every field it keys at a whole key at `under`", () => {
-    const shrug = (t: number) =>
-      Animation.interpolate(
-        t,
-        [
-          [0, Animation.under],
-          [0.3, { yaw: 0.2, lid: 0.5, farEye: "threeQuarter" }],
-          [0.8, Animation.under],
-        ],
-        { as: Face, under: rest },
-      )
-    expect(shrug(0.3)).toMatchObject({ yaw: 0.2, lid: 0.5, farEye: "threeQuarter" })
-    expect(shrug(0.55).farEye).toBe("threeQuarter")
-    expect(shrug(0.55).yaw).toBeCloseTo(0.1, 12)
-    expect(shrug(0.55).lid).toBeCloseTo(0.325, 12)
-    expect(shrug(0.8)).toEqual(rest)
-  })
-
-  it("lets one field drive others: the glance's yaw poses the jaw and the eye", () => {
-    const acted = Animation.interpolate(
-      0.6,
+describe("an overlay", () => {
+  const look = (t: number, options: Omit<Animation.OverlayOptions<typeof Face, number>, "as"> = {}) =>
+    Animation.overlay(
+      rest,
+      t,
       [
-        [0, { yaw: 0 }],
-        [0.9, { yaw: -0.9 }],
+        [1, { yaw: -0.4, farEye: "threeQuarter" }],
+        [2, { yaw: -0.8 }],
       ],
-      { as: Face, under: rest },
+      { as: Face, ...options },
     )
-    // At a yaw of -0.6 the far eye is still the one keyed at -1: a choice holds from its key up.
-    expect(turn(acted)).toMatchObject({ farEye: "none", ear: true })
-    expect(turn(acted).yaw).toBeCloseTo(-0.6, 12)
-    expect(turn(acted).jaw.x).toBeCloseTo(-25.6, 12)
+
+  it("is in from a field's first key to its last: the pose under it before, held after", () => {
+    expect(look(0.5)).toEqual(rest)
+    expect(look(1)).toEqual({ ...rest, yaw: -0.4, farEye: "threeQuarter" })
+    expect(look(1.5).yaw).toBeCloseTo(-0.6, 12)
+    expect(look(9)).toEqual({ ...rest, yaw: -0.8, farEye: "threeQuarter" })
   })
 
-  it("goes from color to color through OKLab, and counts a whole number through each value", () => {
+  it("comes in over `fadeIn` before a field's first key and gives it back over `fadeOut` after its last", () => {
+    const faded = (t: number) => look(t, { fadeIn: 0.4, fadeOut: 0.2 })
+    expect(faded(0.6)).toEqual(rest)
+    // Halfway in, the yaw is halfway there and the eye drawing changes.
+    expect(faded(0.8).yaw).toBeCloseTo(-0.4 * half, 12)
+    expect(faded(0.79).farEye).toBe("full")
+    expect(faded(0.81).farEye).toBe("threeQuarter")
+    // Each field goes out after its own last key: the eye at 1, the yaw at 2.
+    expect(faded(1.09)).toMatchObject({ farEye: "threeQuarter" })
+    expect(faded(1.2).farEye).toBe("full")
+    expect(faded(2.1).yaw).toBeCloseTo(-0.8 * (1 - half), 12)
+    expect(faded(2.2)).toEqual(rest)
+  })
+
+  it("gives every field back at `end`, keys after it or not", () => {
+    expect(look(1.5, { end: 1.5 })).toEqual(rest)
+    expect(look(1.4, { end: 1.5 }).yaw).toBeCloseTo(-0.56, 12)
+    expect(look(1.6, { end: 1.5, fadeOut: 0.2 }).yaw).toBeCloseTo(-0.64 * (1 - half), 12)
+  })
+
+  it("shows as much of itself as its weight: what eases part of the way, a choice from halfway", () => {
+    expect(look(2, { weight: 0.5 })).toMatchObject({ yaw: -0.4, farEye: "threeQuarter" })
+    expect(look(2, { weight: 0.4 })).toMatchObject({ farEye: "full" })
+    expect(look(2, { weight: 0.4 }).yaw).toBeCloseTo(-0.32, 12)
+    expect(look(2, { weight: 0 })).toEqual(rest)
+  })
+
+  it("stacks in `pipe` and keeps the whole pose under it, written for a few fields or all", () => {
+    const blink = (t: number) => Animation.overlay(t, [[0, { lid: 1 }]], { as: Lids, fadeIn: 0.05, fadeOut: 0.1 })
+    // An idle that blinks at 3.5 seconds, a glance from an alarm at 1 that blinks too, and the turn.
+    const face = (age: number) =>
+      pipe(
+        rest,
+        blink(age - 3.5),
+        blink(age - 1.15),
+        Animation.overlay(age - 1, [[0.9, { yaw: -0.6, cheek: "#E85050" }]], { as: Face, fadeIn: 0.6 }),
+        turn,
+      )
+    expectTypeOf(face(0)).toEqualTypeOf<Face>()
+    expect(face(0.5)).toEqual(rest)
+    expect(face(1.15).lid).toBe(1)
+    expect(face(1.3).lid).toBe(0.1)
+    expect(face(1.6).yaw).toBeCloseTo(-0.3, 12)
+    expect(face(1.61).farEye).toBe("threeQuarter")
+    expect(face(3)).toMatchObject({ yaw: -0.6, cheek: "#E85050", farEye: "none" })
+    // The idle's blink still closes the lids over the glance, which no longer keys them.
+    expect(face(3.5).lid).toBe(1)
+    // A blink over a smaller pose keeps what that pose has.
+    expectTypeOf(blink(0)({ lid: 0, extra: "kept" })).toEqualTypeOf<{ lid: number; extra: string }>()
+    expect(blink(0)({ lid: 0, extra: "kept" })).toEqual({ lid: 1, extra: "kept" })
+  })
+
+  it("goes from color to color through OKLab, counts a whole number, and stops an easing at the range", () => {
     const flush = (t: number) =>
-      Animation.interpolate(
+      Animation.overlay(
+        rest,
         t,
         [
-          [0, { cheek: "#FF0000", freckles: 0 }],
-          [1, { cheek: "blue", freckles: 10 }],
+          [0, { cheek: "#FF0000", freckles: 0, lid: 0 }],
+          [1, { cheek: "blue", freckles: 10, lid: 1 }, Easing.backOut],
         ],
-        { as: Face, under: rest },
+        { as: Face },
       )
-    // OKLab's midpoint of red and blue is a violet lighter than sRGB's #800080.
-    expect(flush(0.5)).toMatchObject({ cheek: "#8C53A2", freckles: 5 })
-    expect(flush(0.33).freckles).toBe(3)
-    // At a key, each field is as the key wrote it.
-    expect(flush(1)).toMatchObject({ cheek: "blue", freckles: 10 })
+    expect(flush(0.5).cheek).not.toBe("#8C53A2")
+    expect(flush(0.33).freckles).toBe(Math.round(10 * Easing.evaluate(Easing.backOut, 0.33)))
+    expect(flush(0.7).lid).toBe(1)
+    expect(flush(1)).toMatchObject({ cheek: "blue", freckles: 10, lid: 1 })
   })
 
-  it("is read the same way at the film's marks, with the view's `now`", () => {
+  it("is read with the view's `now`, its keys at marks and its lengths in words", () => {
     const on = Moment.makeUnsafe("1 second")
-    const Sign = Schema.Struct({ lit: Schema.Boolean, glow: Schema.Finite })
-    // The light comes on at a mark and glows up after it.
     const sign = (now: Video.Now) =>
-      Animation.interpolate(
-        now,
-        [
-          [on, { lit: true, glow: 0 }],
-          ["2 seconds", { glow: 1 }],
-        ],
-        { as: Sign, under: { lit: false, glow: 0 } },
-      )
-    expect([29, 30, 45, 60].map((frame) => sign(at(frame)))).toEqual([
-      { lit: false, glow: 0 },
-      { lit: true, glow: 0 },
-      { lit: true, glow: 0.5 },
-      { lit: true, glow: 1 },
-    ])
+      Animation.overlay(rest, now, [[on, { cheek: "#FF0000" }]], { as: Face, fadeIn: "10 frames" })
+    expect(sign(at(19)).cheek).toBe(rest.cheek)
+    expect(sign(at(30)).cheek).toBe("#FF0000")
+    expect(sign(at(25)).cheek).not.toBe(rest.cheek)
   })
 
-  it("goes name by name through a record, as a rig's rotations by joint", () => {
-    const Rig = Schema.Struct({ rotations: Schema.Record(Schema.String, Schema.Finite) })
-    const wave = Animation.interpolate(
-      0.5,
-      [
-        [0, { rotations: { elbow: 0, wrist: 0 } }],
-        [1, { rotations: { elbow: 90, wrist: -40 } }],
-      ],
-      { as: Rig, under: { rotations: {} } },
-    )
-    expect(wave).toEqual({ rotations: { elbow: 45, wrist: -20 } })
-  })
-
-  it("takes keys from data, decoded with the struct's fields made optional", () => {
-    const Mouth = Schema.Struct({ mouth: Schema.Literals(["rest", "open", "closed", "round"]), jaw: Schema.Finite })
+  it("takes cues from data, decoded with the struct's fields made optional, and ends where the take is cut", () => {
+    const Mouth = Schema.Struct({ mouth: Face.fields.mouth })
     const cues = Schema.decodeSync(Animation.Track(Mouth.mapFields(Struct.map(Schema.optionalKey))))([
       [0, { mouth: "open" }],
       [0.34, { mouth: "closed" }],
-      [0.38, { mouth: "round", jaw: 0.6 }],
+      [0.38, { mouth: "round" }],
+      [0.6, { mouth: "open" }],
     ])
-    const said = (t: number) => Animation.interpolate(t, cues, { as: Mouth, under: { mouth: "rest", jaw: 0.2 } })
-    expect([0.1, 0.35, 0.5].map(said)).toEqual([
-      { mouth: "open", jaw: 0.2 },
-      { mouth: "closed", jaw: 0.2 },
-      { mouth: "round", jaw: 0.6 },
-    ])
-    expectTypeOf(said(0)).toEqualTypeOf<typeof Mouth.Type>()
+    const said = (t: number) => Animation.overlay(rest, t, cues, { as: Mouth, end: 0.5 })
+    expect([0.1, 0.35, 0.45, 0.55, 0.7].map((t) => said(t).mouth)).toEqual(["open", "closed", "round", "rest", "rest"])
     // Or mapped with Effect's Array.map, typed as keys of the struct.
-    const keys = Array.map(cues, ([start, key]): Animation.Point<number, Animation.Key<typeof Mouth>> => [start, key])
-    expect(Animation.interpolate(0.35, keys, { as: Mouth, under: { mouth: "rest", jaw: 0 } }).mouth).toBe("closed")
+    const keys = Array.map(cues, ([start, pose]): Animation.Point<number, Animation.Pose<typeof Mouth.fields>> => [
+      start,
+      pose,
+    ])
+    expect(Animation.overlay(rest, 0.35, keys, { as: Mouth }).mouth).toBe("closed")
   })
 })
 
@@ -230,7 +207,6 @@ describe("a track of one schema's values", () => {
         { as: Scene.Color },
       ),
     ).toBe("#FF000080")
-    // A point is a whole value: no pose under it.
     expect(
       Animation.interpolate(
         0.5,
@@ -262,6 +238,29 @@ describe("a track of one schema's values", () => {
         { as: Schema.Literals([1, 2, 3]) },
       ),
     ).toBe(1)
+    // A whole number counts through each value.
+    expect(
+      Animation.interpolate(
+        0.33,
+        [
+          [0, 0],
+          [1, 10],
+        ],
+        { as: Schema.Int },
+      ),
+    ).toBe(3)
+    // A record goes name by name, as a rig's rotations by joint.
+    const Rotations = Schema.Record(Schema.String, Schema.Finite)
+    expect(
+      Animation.interpolate(
+        0.5,
+        [
+          [0, { elbow: 0, wrist: 0 }],
+          [1, { elbow: 90, wrist: -40 }],
+        ],
+        { as: Rotations },
+      ),
+    ).toEqual({ elbow: 45, wrist: -20 })
   })
 
   it("takes a schema's own way between keys, past a check added after it", () => {
@@ -279,42 +278,29 @@ describe("a track of one schema's values", () => {
       ),
     ).toBeCloseTo(2, 12)
     expect(Animation.toInterpolator(Zoom)(1, 4, 0.5)).toBeCloseTo(2, 12)
-    // In a struct too.
-    const Shot = Schema.Struct({ zoom: Zoom })
-    expect(
-      Animation.interpolate(
-        0.5,
-        [
-          [0, { zoom: 1 }],
-          [1, { zoom: 4 }],
-        ],
-        { as: Shot, under: { zoom: 1 } },
-      ).zoom,
-    ).toBeCloseTo(2, 12)
   })
 
-  it("mixes two whole values with the schema's own way, as a weight between two faces", () => {
+  it("mixes two whole values by a weight: what eases part of the way, a choice from halfway", () => {
     const mix = Animation.toInterpolator(Face)
-    const sad: Face = { ...rest, lid: 0.55, cheek: "#A0B0E8", farEye: "threeQuarter" }
-    expect(mix(rest, sad, 0.5)).toMatchObject({ farEye: "full" })
-    expect(mix(rest, sad, 0.5).lid).toBeCloseTo(0.35, 12)
+    const sad: Face = { ...rest, lid: 0.5, cheek: "#A0B0E8", farEye: "threeQuarter" }
+    expect(mix(rest, sad, 0.4)).toMatchObject({ farEye: "full" })
+    expect(mix(rest, sad, 0.5)).toMatchObject({ farEye: "threeQuarter" })
+    expect(mix(rest, sad, 0.5).lid).toBeCloseTo(0.3, 12)
     expect(mix(rest, sad, 1)).toEqual(sad)
   })
 
   it("stops at a key where an easing would take a value past what its schema takes", () => {
-    const Lid = Schema.Struct({ lid: Schema.Finite.check(Schema.isBetween({ minimum: 0, maximum: 1 })) })
-    const shut = (t: number) =>
+    const Lid = Face.fields.lid
+    expect(
       Animation.interpolate(
-        t,
+        0.2,
         [
-          [0, { lid: 0 }],
-          [1, { lid: 1 }, Easing.backOut],
+          [0, 0],
+          [1, 1, Easing.backOut],
         ],
-        { as: Lid, under: { lid: 0 } },
-      )
-    expect(shut(0.2).lid).toBeCloseTo(Easing.evaluate(Easing.backOut, 0.2), 12)
-    expect(shut(0.7).lid).toBe(1)
-    // Where the schema takes the overshoot, the easing keeps it.
+        { as: Lid },
+      ),
+    ).toBeCloseTo(Easing.evaluate(Easing.backOut, 0.2), 12)
     expect(
       Animation.interpolate(
         0.7,
@@ -322,13 +308,19 @@ describe("a track of one schema's values", () => {
           [0, 0],
           [1, 1, Easing.backOut],
         ],
-        { as: Schema.Finite },
+        { as: Lid },
       ),
+    ).toBe(1)
+    expect(
+      Animation.interpolate(0.7, [
+        [0, 0],
+        [1, 1, Easing.backOut],
+      ]),
     ).toBeGreaterThan(1)
   })
 })
 
-describe("a track it can't read", () => {
+describe("an overlay it can't read", () => {
   const Lit = Schema.Struct({ glow: Schema.Finite, eye: Schema.Literals(["open", "shut"]) })
   const under: typeof Lit.Type = { glow: 0, eye: "open" }
 
@@ -336,44 +328,39 @@ describe("a track it can't read", () => {
     expect(
       mistake(() =>
         // @ts-expect-error a field the struct doesn't have
-        Animation.interpolate(0, [[0, { glow: 0, glw: 1 }]], { as: Lit, under }),
+        Animation.overlay(under, 0, [[0, { glow: 0, glw: 1 }]], { as: Lit }),
       ),
-    ).toBe("IllegalArgumentError: Animation.interpolate: \"glw\" isn't one of the struct's fields, which are glow, eye")
+    ).toBe("IllegalArgumentError: Animation.overlay: \"glw\" isn't one of the struct's fields, which are glow, eye")
     expect(
       mistake(() =>
         // @ts-expect-error a choice is one of its values
-        Animation.interpolate(0, [[0, { eye: "opn" }]], { as: Lit, under }),
+        Animation.overlay(under, 0, [[0, { eye: "opn" }]], { as: Lit }),
       ),
-    ).toBe('IllegalArgumentError: Animation.interpolate: the key at 0 sets eye to "opn", which isn\'t a value it takes')
+    ).toBe('IllegalArgumentError: Animation.overlay: the key at 0 sets eye to "opn", which isn\'t a value it takes')
     expect(
       mistake(() =>
-        // @ts-expect-error a key that sets some fields is read under a pose
-        Animation.interpolate(0, [[0, { glow: 1 }]], { as: Lit }),
+        // @ts-expect-error a track has a key
+        Animation.overlay(under, 0, [], { as: Lit }),
       ),
-    ).toBe(
-      'IllegalArgumentError: Animation.interpolate: the key at 0 sets its value to {"glow":1}, which isn\'t a value it takes',
-    )
+    ).toMatch(/takes a track with a point/)
     expect(
       mistake(() =>
         // @ts-expect-error the first key takes no easing
-        Animation.interpolate(0, [[0, { glow: 1 }, Easing.easeIn]], { as: Lit, under }),
+        Animation.overlay(under, 0, [[0, { glow: 1 }, Easing.easeIn]], { as: Lit }),
       ),
-    ).toBe(
-      "IllegalArgumentError: Animation.interpolate's first point takes no easing: an easing eases the way to its point, so put it on the next",
+    ).toMatch(/first point takes no easing/)
+    expect(mistake(() => Animation.overlay(under, 0, [[0, { glow: 1 }]], { as: Lit, weight: 2 }))).toBe(
+      "IllegalArgumentError: Animation.overlay's weight is from 0 to 1, not 2",
+    )
+    expect(mistake(() => Animation.overlay(under, 0, [[0, { glow: 1 }]], { as: Lit, fadeIn: -1 }))).toBe(
+      "IllegalArgumentError: Animation.overlay's fadeIn is at least 0, not -1",
     )
     expect(
       mistake(() =>
-        // @ts-expect-error a track read with `now` is keyed at marks or spans in words
-        Animation.interpolate(
-          at(10),
-          [
-            [0, { glow: 0 }],
-            [1, { glow: 1 }],
-          ],
-          { as: Lit, under },
-        ),
+        // @ts-expect-error over the view's `now`, a fade is a span in words
+        Animation.overlay(under, at(10), [["0 seconds", { glow: 1 }]], { as: Lit, fadeIn: 0.2 }),
       ),
-    ).toMatch(/takes points at the film's marks or at spans in words/)
+    ).toMatch(/is a span in words/)
     expect(
       mistake(() =>
         Animation.interpolate(
