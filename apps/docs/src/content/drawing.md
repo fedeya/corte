@@ -99,6 +99,36 @@ export const Vignette = Video.view({
 })
 ```
 
+Between two stops a gradient mixes its colors in OKLab, with alpha premultiplied, as CSS does by default: red to blue passes an even violet, `#8C53A2`, and a stop fading to `transparent` adds no dark of its own. `interpolation` mixes another way, in the words of CSS's `in …`. `"oklch"` keeps the colors vivid, and `"oklch longer hue"` turns the long way round, through the rainbow. `"srgb"` mixes as most design tools do, and as a browser mixes a CSS gradient of hex colors: red to blue passes `#800080`. Use it to match a gradient made elsewhere. `"srgb-linear"` mixes as light adds up. `Filters.GradientMap` takes the same `interpolation`.
+
+`Scene.colorInterpolator(interpolation)` gives the color a gradient with that `interpolation` shows a share of the way between two colors. A palette's steps or a color a view works out from the time then match a gradient between the same colors:
+
+```ts
+import { Scene, Video } from "corte-video"
+
+const dusk = ["#1D2B53", "#FF77A8"] as const
+const mix = Scene.colorInterpolator("oklch")
+
+export const Dusk = Video.view({
+  name: "Dusk",
+  reads: { time: Video.Time },
+  view: (h) =>
+    h.group.children(
+      h.rect.geometry({ width: "fill", height: 40 }).style({
+        fill: Scene.Paint.Linear({
+          from: { x: 0, y: 0 },
+          to: { x: "100%", y: 0 },
+          interpolation: "oklch",
+          stops: dusk.map((color, i) => ({ offset: i, color })),
+        }),
+      }),
+      h.ellipse
+        .geometry({ width: 40, height: 40 })
+        .style({ fill: mix(dusk[0], dusk[1], Math.min(h.reads.time.age / 4, 1)) }),
+    ),
+})
+```
+
 A stroke takes a `paint` and a `width`. Use a number for a fixed pen or a track of widths in pixels at fractions of the total path length. Easing works as in an animation track. The pen holds its first and last widths outside the track and clamps negative widths to zero.
 
 With `paintSpace: "box"` (the default), a stroke and fill share the drawing's coordinates. In `"stroke"` space, x follows the path and y crosses the pen from left to right in the direction of travel. A horizontal gradient follows a bend. A vertical gradient colors the two edges differently. The y axis spans the widest pen and scales with the local width. At a crossing the later pass supplies the color.

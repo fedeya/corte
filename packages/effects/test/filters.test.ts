@@ -296,9 +296,10 @@ it.effect(
     }).pipe(Effect.provide(services)),
 )
 
-it.effect("maps a layer's light along colors, and posterizes it to even steps", () =>
+it.effect("maps a layer's light along colors, mixed as a gradient mixes them, and posterizes it to even steps", () =>
   Effect.gen(function* () {
     const { canvas } = yield* skia(fonts)
+    // A ramp whose encoded values rise evenly from black to white, so a pixel's light is how far across it is.
     const ramp = (filter: Scene.Filter) =>
       canvas.rgba(
         Scene.Frame({
@@ -315,6 +316,7 @@ it.effect("maps a layer's light along colors, and posterizes it to even steps", 
                 fill: Scene.Paint.Linear({
                   from: { x: 0, y: 0 },
                   to: { x: 120, y: 0 },
+                  interpolation: "srgb",
                   stops: [
                     { offset: 0, color: "#000000" },
                     { offset: 1, color: "#FFFFFF" },
@@ -325,11 +327,42 @@ it.effect("maps a layer's light along colors, and posterizes it to even steps", 
           }),
         }),
       )
+    const channels = (hex: string) => [1, 3, 5].map((at) => Number.parseInt(hex.slice(at, at + 2), 16))
+    const close = (hex: string, expected: string) =>
+      channels(hex).forEach((value, index) => expect(Math.abs(value - channels(expected)[index]!), hex).toBeLessThan(3))
+
     const mapped = yield* ramp(Filters.GradientMap.with({ colors: ["#FF0000", "#0000FF"] }))
-    // Dark pixels take the first color, light ones the last, and none takes any green.
-    expect(hexAt(mapped, 0, 40)).toMatch(/^#F[A-F]00[0-9]/)
-    expect(hexAt(mapped, 119, 40)).toMatch(/^#0[0-9]00F[A-F]/)
-    for (let x = 0; x < 120; x += 7) expect(hexAt(mapped, x, 40).slice(3, 5)).toBe("00")
+    // Dark pixels take the first color and light ones the last. Halfway the map passes the color a
+    // gradient and a keyframed color pass halfway from red to blue, in OKLab.
+    // A pixel's light is its gray's share of white.
+    const light = (x: number) => Math.round((255 * (x + 0.5)) / 120) / 255
+    for (const x of [0, 30, 60, 90, 119]) {
+      close(hexAt(mapped, x, 40), Scene.colorInterpolator("oklab")("#FF0000", "#0000FF", light(x)))
+    }
+    close(hexAt(mapped, 60, 40), "#8C53A2")
+    // Mixed in sRGB, as most design tools do, it takes no green on the way.
+    const encoded = yield* ramp(Filters.GradientMap.with({ colors: ["#FF0000", "#0000FF"], interpolation: "srgb" }))
+    for (let x = 0; x < 120; x += 7) expect(hexAt(encoded, x, 40).slice(3, 5)).toBe("00")
+    close(hexAt(encoded, 60, 40), "#800080")
+
+    // Every pixel, in every interpolation, takes the color its light falls on between the map's
+    // colors, the darkest included, where a mix like "srgb-linear" bends most.
+    const maps = [
+      ["#000000", "#FFFFFF"],
+      ["#FF0000", "#0000FF"],
+      ["#05030F", "#B7307A", "#FCE97A"],
+    ]
+    const along = (colors: ReadonlyArray<string>, interpolation: Scene.ColorInterpolation, share: number) => {
+      const steps = colors.length - 1
+      const step = Math.min(Math.floor(share * steps), steps - 1)
+      return Scene.colorInterpolator(interpolation)(colors[step]!, colors[step + 1]!, share * steps - step)
+    }
+    for (const interpolation of Scene.ColorInterpolation.literals) {
+      for (const colors of maps) {
+        const drawn = yield* ramp(Filters.GradientMap.with({ colors, interpolation }))
+        for (let x = 0; x < 120; x++) close(hexAt(drawn, x, 40), along(colors, interpolation, light(x)))
+      }
+    }
 
     const banded = yield* ramp(Filters.Posterize.with({ levels: 3 }))
     const steps = new Set(Array.from({ length: 120 }, (_, x) => hexAt(banded, x, 40)))

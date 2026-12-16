@@ -282,18 +282,64 @@ enum Gradient {
         center: PaintPoint,
         angle: Option<f32>,
         stops: Vec<Stop>,
+        interpolation: Option<Interpolation>,
     },
     Linear {
         from: PaintPoint,
         to: PaintPoint,
         stops: Vec<Stop>,
+        interpolation: Option<Interpolation>,
     },
     Radial {
         center: PaintPoint,
         radius: f32,
         radius_y: Option<f32>,
         stops: Vec<Stop>,
+        interpolation: Option<Interpolation>,
     },
+}
+
+/// How a gradient mixes between its stops, as `Scene.ColorInterpolation` names it in CSS Color 4's
+/// words: in OKLab when a film names none, as `Scene.colorInterpolator` mixes two colors.
+#[derive(Deserialize, Clone, Copy, Default)]
+enum Interpolation {
+    #[default]
+    #[serde(rename = "oklab")]
+    Oklab,
+    #[serde(rename = "oklch")]
+    Oklch,
+    #[serde(rename = "oklch longer hue")]
+    OklchLonger,
+    #[serde(rename = "oklch increasing hue")]
+    OklchIncreasing,
+    #[serde(rename = "oklch decreasing hue")]
+    OklchDecreasing,
+    #[serde(rename = "srgb")]
+    Srgb,
+    #[serde(rename = "srgb-linear")]
+    SrgbLinear,
+}
+
+impl Interpolation {
+    /// Skia's way to mix so. Alpha is always premultiplied, as CSS Color 4 mixes: a transparent
+    /// stop then adds no color of its own, even when its RGB is black.
+    fn skia(self) -> gradient::Interpolation {
+        use gradient::interpolation::{ColorSpace, HueMethod, InPremul};
+        let (color_space, hue_method) = match self {
+            Self::Oklab => (ColorSpace::OKLab, HueMethod::Shorter),
+            Self::Oklch => (ColorSpace::OKLCH, HueMethod::Shorter),
+            Self::OklchLonger => (ColorSpace::OKLCH, HueMethod::Longer),
+            Self::OklchIncreasing => (ColorSpace::OKLCH, HueMethod::Increasing),
+            Self::OklchDecreasing => (ColorSpace::OKLCH, HueMethod::Decreasing),
+            Self::Srgb => (ColorSpace::SRGB, HueMethod::Shorter),
+            Self::SrgbLinear => (ColorSpace::SRGBLinear, HueMethod::Shorter),
+        };
+        gradient::Interpolation {
+            in_premul: InPremul::Yes,
+            color_space,
+            hue_method,
+        }
+    }
 }
 
 #[derive(Deserialize)]
@@ -350,10 +396,22 @@ impl Fill {
             Self::Color(c) => return solid_paint(c, opacity),
             Self::Gradient(g) => g,
         };
-        let stops = match g {
-            Gradient::Linear { stops, .. }
-            | Gradient::Radial { stops, .. }
-            | Gradient::Conic { stops, .. } => stops,
+        let (stops, interpolation) = match g {
+            Gradient::Linear {
+                stops,
+                interpolation,
+                ..
+            }
+            | Gradient::Radial {
+                stops,
+                interpolation,
+                ..
+            }
+            | Gradient::Conic {
+                stops,
+                interpolation,
+                ..
+            } => (stops, interpolation.unwrap_or_default()),
             Gradient::Pattern {
                 name,
                 repeat,
@@ -410,11 +468,7 @@ impl Fill {
         }
         let gradient = gradient::Gradient::new(
             gradient::Colors::new(&colors, Some(&positions), TileMode::Clamp, None),
-            // A transparent stop contributes no hue, even when its RGB is black.
-            gradient::Interpolation {
-                in_premul: gradient::interpolation::InPremul::Yes,
-                ..Default::default()
-            },
+            interpolation.skia(),
         );
         let shader = match g {
             Gradient::Linear { from, to, .. } => {

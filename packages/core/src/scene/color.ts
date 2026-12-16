@@ -1,4 +1,4 @@
-import { clampRgb, formatHex8, parse as parseCss, toGamut } from "culori"
+import { clampRgb, type Color as Mixed, converter, formatHex8, getMode, parse as parseCss, toGamut } from "culori"
 import * as Schema from "effect/Schema"
 import * as SchemaTransformation from "effect/SchemaTransformation"
 
@@ -34,6 +34,106 @@ export const Color = Schema.String.check(
     }),
   ),
 )
+
+// The ways corte mixes two colors, in CSS Color 4's words for a `<color-interpolation-method>`.
+// The renderer's gradients hand Skia the same ones (`packages/skia/native/src/scene.rs`).
+export const interpolations = [
+  "oklab",
+  "oklch",
+  "oklch longer hue",
+  "oklch increasing hue",
+  "oklch decreasing hue",
+  "srgb",
+  "srgb-linear",
+] as const
+export type Interpolation = (typeof interpolations)[number]
+
+// How a film mixes two colors when it names no way: in OKLab, as CSS Color 4 interpolates by default.
+export const defaultInterpolation: Interpolation = "oklab"
+
+// How far a hue turns from one end to the other, given the difference of the two in [-360, 360],
+// as CSS Color 4 §13.6 adjusts it: the longer way round turns a whole circle between two equal hues.
+const shorter = (turn: number) => (turn > 180 ? turn - 360 : turn < -180 ? turn + 360 : turn)
+const longer = (turn: number) => (turn > 0 && turn < 180 ? turn - 360 : turn > -180 && turn <= 0 ? turn + 360 : turn)
+const increasing = (turn: number) => (turn < 0 ? turn + 360 : turn)
+const decreasing = (turn: number) => (turn > 0 ? turn - 360 : turn)
+const ways = {
+  oklab: { mode: "oklab", hue: shorter },
+  oklch: { mode: "oklch", hue: shorter },
+  "oklch longer hue": { mode: "oklch", hue: longer },
+  "oklch increasing hue": { mode: "oklch", hue: increasing },
+  "oklch decreasing hue": { mode: "oklch", hue: decreasing },
+  srgb: { mode: "rgb", hue: shorter },
+  "srgb-linear": { mode: "lrgb", hue: shorter },
+} as const
+type Channels = Readonly<Record<string, number | undefined>>
+const channelsOf = (color: Mixed): Channels =>
+  Object.fromEntries(Object.entries(color).filter((entry): entry is [string, number] => typeof entry[1] === "number"))
+// A mixed color of a way's mode, from its channels by name.
+const made = (mode: (typeof ways)[Interpolation]["mode"], channels: Channels, alpha: number): Mixed => {
+  const at = (name: string) => channels[name] ?? 0
+  switch (mode) {
+    case "oklab":
+      return { mode, l: at("l"), a: at("a"), b: at("b"), alpha }
+    case "oklch":
+      return { mode, l: at("l"), c: at("c"), h: at("h"), alpha }
+    case "rgb":
+    case "lrgb":
+      return { mode, r: at("r"), g: at("g"), b: at("b"), alpha }
+  }
+}
+
+/**
+ * The color `share` of the way from `from` to `to`, mixed as `interpolation` says, as CSS Color 4
+ * interpolates: alpha premultiplied, so a transparent end adds no color of its own, a hue
+ * premultiplied by nothing, and a component one end lacks (white's hue) taken from the other. A
+ * share past 0 or 1, as an easing that overshoots gives, goes on past the end, and the result is
+ * clamped into sRGB. This is the one rule for every mix corte makes between two colors.
+ */
+export const mix = (from: string, to: string, share: number, interpolation: Interpolation = defaultInterpolation) =>
+  between(from, to, interpolation)(share)
+
+/** `mix` between two colors read once, for many shares of the way. */
+export const between = (
+  from: string,
+  to: string,
+  interpolation: Interpolation = defaultInterpolation,
+): ((share: number) => string) => {
+  const way = ways[interpolation]
+  const into = converter(way.mode)
+  const read = (text: string): Channels | undefined => {
+    const color = parseCss((parse(text) ?? text).toLowerCase())
+    return color === undefined ? undefined : channelsOf(into(color))
+  }
+  const a = read(from)
+  const b = read(to)
+  if (a === undefined || b === undefined) return () => from
+  const alphaA = a["alpha"] ?? 1
+  const alphaB = b["alpha"] ?? 1
+  // Each channel as where it starts and how far it goes: premultiplied, or a hue's turn.
+  const channels = getMode(way.mode)
+    .channels.filter((channel) => channel !== "alpha")
+    .map((channel) => {
+      const [x = 0, y = 0] = [a[channel] ?? b[channel], b[channel] ?? a[channel]]
+      if (channel === "h") {
+        const start = ((x % 360) + 360) % 360
+        const end = ((y % 360) + 360) % 360
+        return { channel, hue: true, start, run: way.hue(end - start) }
+      }
+      return { channel, hue: false, start: x * alphaA, run: y * alphaB - x * alphaA }
+    })
+  return (share) => {
+    const alpha = alphaA + (alphaB - alphaA) * share
+    const mixed = Object.fromEntries(
+      channels.map(({ channel, hue, start, run }) => {
+        const value = start + run * share
+        return [channel, hue ? value : alpha === 0 ? 0 : value / alpha]
+      }),
+    )
+    const hex = formatHex8(clampRgb(made(way.mode, mixed, Math.min(1, Math.max(0, alpha))))).toUpperCase()
+    return hex.endsWith("FF") ? hex.slice(0, 7) : hex
+  }
+}
 
 // Palettes, 3D lighting and float3 uniforms carry RGB only.
 export const parseOpaque = (input: string) => {

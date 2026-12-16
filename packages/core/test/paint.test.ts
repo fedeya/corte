@@ -474,8 +474,9 @@ it.effect("keeps zero-length contours at their original pressure and reveal dist
     const { scene } = yield* VideoUI.prerender(Ink, {}, size)
     const at = read(yield* canvas.rgba(scene))
     expect(at(60, 87)[3]).toBe(255)
-    expect(at(60, 80)[0]).toBeCloseTo(128, -1)
-    expect(at(60, 80)[2]).toBeCloseTo(128, -1)
+    // Halfway along the pen, the gradient shows its halfway color: red to blue mixed in OKLab, #8C53A2.
+    expect(at(60, 80)[0]).toBeCloseTo(0x8c, -1)
+    expect(at(60, 80)[2]).toBeCloseTo(0xa2, -1)
     expect(at(34, 84)[3]).toBe(255)
     expect(at(90, 80)[3]).toBe(0)
   }).pipe(Effect.provide(services)),
