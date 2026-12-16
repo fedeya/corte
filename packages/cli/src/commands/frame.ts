@@ -379,6 +379,14 @@ export const frame = Command.make(
                     ...Object.entries(item.wall.names ?? {}).map(([side, name]) => side + " " + name),
                   ]
                 : []),
+              ...(item.kind === "isosurface"
+                ? [
+                    item.source,
+                    item.cells.join("×") + " " + item.samples,
+                    `inside ${item.inside} ${item.level}`,
+                    `${(item.bytes / 1024).toFixed(1)} KiB`,
+                  ]
+                : []),
               ...(item.kind === "ribbon" ? [`${item.points} points`] : []),
               ...(item.kind === "points"
                 ? [

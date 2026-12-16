@@ -2,6 +2,7 @@
 // as it places it. The tree is read as the world's compiler reads it, by the same placement rule,
 // shapes built by the same builder, poses and deformations solved by the same functions, so a
 // query never keeps a second description of the scene.
+import { isLevelSet } from "../isosurface.ts"
 import type { ModelFile } from "@corte/core/Assets"
 import * as Deform from "@corte/core/Deform"
 import { type Mesh, Pose, Shape, type Vec3 } from "@corte/core/Space"
@@ -111,6 +112,12 @@ const shapeMesh = (key: string, make: () => Mesh): Mesh => {
 
 const meshOf = (element: Element, at: string) => {
   const source = element.props["mesh"]
+  if (isLevelSet(source)) {
+    return refuse(
+      at,
+      "Space.isosurface builds triangles on the GPU. Query the original solid or leave the surface out of the query",
+    )
+  }
   if (isResource(source)) {
     const { data } = source
     if (data.kind !== "mesh" || !isMesh(data.value)) {
@@ -131,6 +138,8 @@ const meshOf = (element: Element, at: string) => {
         at,
         `h.${shape.kind} faces each camera, so it has no surface of its own to meet. Leave it out of the parts you query`,
       )
+    case "isosurface":
+      return refuse(at, "Space.isosurface builds triangles on the GPU")
     case "points":
       return refuse(
         at,

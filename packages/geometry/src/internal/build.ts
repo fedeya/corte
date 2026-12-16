@@ -4,7 +4,7 @@ import type { Mesh, Shape } from "@corte/core/Space"
 import * as Geometry from "../space.ts"
 
 // A point cloud draws a template Space makes, so it never reaches here.
-type Primitive = Exclude<Shape, { readonly kind: "text" | "points" }>
+type Primitive = Exclude<Shape, { readonly kind: "text" | "points" | "isosurface" }>
 
 export const build = (shape: Primitive): Mesh => {
   const skin = surface(shape)

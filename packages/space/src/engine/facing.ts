@@ -5,6 +5,7 @@ import * as Groups from "./groups.ts"
 // Paths of the same length share two vertices per point, including across
 // shutter samples. Their changing positions and paint belong to the frame.
 export const shapeKey = (shape: Shape) => {
+  if (shape.kind === "isosurface") return shape.kind
   if (shape.kind === "ribbon") return "ribbon:" + shape.points.length
   if (shape.kind === "sprite") return "sprite:" + (shape.shape ?? "rectangle")
   // Every cloud of a shape shares one template. Its points come with the frame.

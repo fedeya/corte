@@ -23,7 +23,7 @@ import {
 const Vector = Camera.fields.position
 const Positive = Schema.Finite.check(Schema.isGreaterThan(0))
 const NonNegative = Schema.Finite.check(Schema.isGreaterThanOrEqualTo(0))
-const [PlaneShape, SolidShape, SpriteShape, RibbonShape, PointsShape] = Shape.members
+const [PlaneShape, SolidShape, SpriteShape, RibbonShape, PointsShape, IsosurfaceShape] = Shape.members
 
 const scatter = {
   /**
@@ -343,6 +343,13 @@ const Sprite = Schema.Struct({
   up: Schema.optionalKey(Schema.Never),
 })
 const Ribbon = Schema.Struct({ ...facing, mesh: RibbonShape })
+const Isosurface = Schema.Struct({
+  ...generated,
+  mesh: IsosurfaceShape,
+  deformation: Schema.optionalKey(Schema.Never),
+  texture: Schema.optionalKey(Schema.Never),
+  normalMap: Schema.optionalKey(Schema.Never),
+})
 const Points = Schema.Struct({ ...facing, mesh: PointsShape })
 // A wall turns even a plane into a solid. Only the original sheet has a
 // deformation grid or can act as a mirror. Only a wall has named surfaces.
@@ -420,7 +427,7 @@ const Walled = Schema.Struct({
  *
  * @category worlds
  */
-export const Thing = Schema.Union([NamedThing, InlinePlane, InlineShape, Walled, Sprite, Ribbon, Points])
+export const Thing = Schema.Union([NamedThing, InlinePlane, InlineShape, Walled, Sprite, Ribbon, Points, Isosurface])
 /**
  * One thing in a world drawn by a source whose meshes are `Names`: `Space.Thing<"cow" | "floor">`
  * names one of them, and any other name doesn't compile. Without `Names`, any name.
@@ -433,6 +440,7 @@ export type Thing<Names extends string = string> =
   | typeof Sprite.Type
   | typeof Ribbon.Type
   | typeof Points.Type
+  | typeof Isosurface.Type
 
 /**
  * One copy of a spatial subtree. Its position is relative to the enclosing group.

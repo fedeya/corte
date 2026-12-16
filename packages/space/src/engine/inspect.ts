@@ -504,6 +504,18 @@ export const inspectWorld =
               const settings = mirrorSettings(reflection)
               if (settings) reflections.push({ at: here, reflects: "mirror", copies: visible, things: 1, ...settings })
               if (call) {
+                if (
+                  typeof shape !== "string" &&
+                  shape.kind === "isosurface" &&
+                  call.attributes?.some((a) => a.step === "vertex")
+                ) {
+                  throw new Space.InvalidPartError({
+                    at,
+                    field: "shader",
+                    named: call.name,
+                    issue: "Space.isosurface changes its vertices. Use position, normal or instance attributes",
+                  })
+                }
                 let vertices = mesh ? mesh.positions.length / 3 : undefined
                 // Text tessellation needs the loaded font and runs in the renderer.
                 if (
@@ -511,6 +523,7 @@ export const inspectWorld =
                   typeof shape !== "string" &&
                   shape.kind !== "text" &&
                   shape.kind !== "points" &&
+                  shape.kind !== "isosurface" &&
                   call.attributes?.some((a) => a.step === "vertex")
                 ) {
                   try {
@@ -544,6 +557,23 @@ export const inspectWorld =
               case "ribbon":
                 shapes.push({ ...common, kind: shape.kind, points: shape.points.length })
                 break
+              case "isosurface": {
+                const { data, cells, low, high, level, inside } = shape
+                if (typeof data !== "string") computed.add(data)
+                shapes.push({
+                  ...common,
+                  kind: shape.kind,
+                  cells,
+                  low,
+                  high,
+                  samples: shape.at,
+                  level,
+                  inside,
+                  source: typeof data === "string" ? "array" : Computes.labelOf(data),
+                  bytes: cells[0] * cells[1] * cells[2] * Float32Array.BYTES_PER_ELEMENT,
+                })
+                break
+              }
               case "points":
                 shapes.push({
                   ...common,

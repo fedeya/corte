@@ -1009,6 +1009,51 @@ In `corte frame --json`, each simulation's `distanceFields` lists each input's n
 size, bytes, local bounds, spacing, margin and pose at the step read. The three rows of
 four numbers in `pose` take a local point into the world.
 
+### Drawing a surface from a field
+
+An isosurface joins places where a number reaches a chosen value. These two drops
+share one surface when they meet. Their field stays on the GPU, and the same
+triangles draw in every camera, reflection and shadow of that shutter sample.
+
+```ts
+import { Space, Video } from "corte-video"
+import { Schema } from "effect"
+
+const Drops = Space.compute("Drops", {
+  params: Schema.Struct({ separation: Schema.Finite }),
+  outputs: { density: { size: 1 } },
+  wgsl: Space.wgsl`
+    let i = input.index;
+    let p = vec3f(f32(i % 65u), f32((i / 65u) % 33u), f32(i / 2145u)) / 16.0 - vec3f(2, 1, 1);
+    let offset = vec3f(params.separation, 0, 0);
+    output.density = exp(-3.0 * dot(p-offset, p-offset)) + exp(-3.0 * dot(p+offset, p+offset));`,
+})
+
+export const Pair = Space.view({
+  name: "Pair",
+  reads: { time: Video.Time },
+  view: (h) => {
+    const { density } = Drops.with({ count: 65 * 33 * 33, separation: Math.cos(h.reads.time.age * 2) })
+    const field = Space.grid(density, {
+      cells: [65, 33, 33], low: [-2, -1, -1], high: [2, 1, 1], at: "corners",
+    })
+    const skin = Space.isosurface(field, { level: 0.5, inside: "above" })
+    return h.mesh(skin).material({ color: "#8ED9E6", roughness: 0.18 })
+  },
+})
+```
+
+For a signed distance field, `h.mesh(Space.isosurface(wall))` draws its zero level with
+negative distances inside. For any other scalar grid choose `level` and `inside` together.
+Equality is outside. A field entirely on one side draws nothing. A surface that reaches the
+last samples stays open there. Add samples outside the object to close it.
+
+The renderer interpolates within six tetrahedra per cell, with a shared diagonal on each
+face. Normals follow the gradient with the grid spacing on each axis taken into account.
+Use position and normal for procedural shading. There are no texture coordinates or stable
+vertex numbers. For CPU ray queries use the original mesh. In `corte frame --json`, `shapes`
+reports the source, sample layout, box, level, interior and byte size of the field.
+
 ### Sharing models and pictures
 
 Pass the model to `h.mesh`, and give a material its pictures directly. Use `Assets.model` for an OBJ, glTF or GLB model and `Assets.image` for an image file: the same value `h.image` draws flat. A film loads a resource on first use and shares it across components. Keep reusable meshes and pictures outside the view, and treat their buffers as immutable. To animate the geometry itself, use the shape builders in the tree.

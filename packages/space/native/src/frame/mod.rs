@@ -29,6 +29,7 @@ mod composite;
 pub(crate) mod compute;
 pub(crate) mod data;
 mod focus;
+mod isosurface;
 mod link;
 #[cfg(target_os = "macos")]
 pub(crate) mod metal;
@@ -187,6 +188,7 @@ pub(crate) struct Passes {
     resolve: resolve::Resolve,
     straight: straight::Straight,
     pack: compute::Pack,
+    surfaces: std::sync::OnceLock<isosurface::Pipelines>,
 }
 
 impl Passes {
@@ -211,6 +213,7 @@ impl Passes {
             resolve: resolve::Resolve::new(&kit),
             straight: straight::Straight::new(&kit),
             pack: compute::Pack::new(device),
+            surfaces: Default::default(),
         }
     }
 }
@@ -558,7 +561,7 @@ impl Stage {
                 checks.lists(buffer.clone(), call.program.name.clone(), lists.clone());
             }
         }
-        let scene = Scene::new(gpu, exposure, &meshes, &materials, frame_materials, sky, &calls, targets)?;
+        let mut scene = Scene::new(gpu, exposure, &meshes, &materials, frame_materials, sky, &calls, targets)?;
         let mut frame = uniform::frame(world, picture, targets.size.width, targets.size.height, exposures);
         frame.capture_base = scene::capture_base(exposure) as f32;
         frame.shutter_sample = index as f32;
@@ -569,6 +572,10 @@ impl Stage {
         simulate::record(self, gpu, &world.simulations, &exposure.attributes, &targets.attributes, checks)?;
         timing::within("computes");
         compute::record(self, gpu, world, &exposure.instances, &materials, frame_materials, &targets.attributes, scene.copy_draws(), &mut encoder, checks)?;
+        if !world.isosurfaces.is_empty() {
+            timing::within("isosurfaces");
+            scene.extract(&exposure.instances, &targets.attributes, &mut encoder)?;
+        }
         // What the shaders read by position, copied from the columns once the computes wrote them.
         for call in &calls {
             call.fill(&mut encoder);

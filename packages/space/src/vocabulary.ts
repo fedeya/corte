@@ -1,3 +1,4 @@
+import { isLevelSet, type Isosurface } from "./isosurface.ts"
 import * as Rigid from "./rigid-model.ts"
 import type * as Deform from "@corte/core/Deform"
 import { isFontFile, type FontFile, type ImageFile, type ModelFile } from "@corte/core/Assets"
@@ -300,7 +301,7 @@ type ShapeOf<K extends Space.Shape["kind"]> = Extract<Space.Shape, { readonly ki
 type Geometry<S> = S extends Space.Shape
   ? Omit<S, "kind" | "wall"> & { readonly kind?: never; readonly wall?: never }
   : never
-type Form = Exclude<Space.Shape["kind"], "text">
+type Form = Exclude<Space.Shape["kind"], "text" | "isosurface">
 type EnvironmentReflection = Extract<Scene3D.Reflections, "sky" | "surroundings">
 type Finish<A, Bent extends boolean> = Bent extends true
   ? EnvironmentReflection
@@ -503,6 +504,13 @@ interface Animated {
    */
   pose<const P extends Space.Pose>(value: CheckedPose<P>): this
 }
+interface Contour<A = Empty> extends Shadowed, Ambient, Surfaced<A> {
+  reflections(value: EnvironmentReflection): this
+  material<const P extends Painting & { readonly texture?: never; readonly normalMap?: never }>(
+    value: P & Strict<P>,
+  ): Contour<Apply<A, P>>
+}
+
 interface Model<M extends Space.Mesh | ModelFile, A = Empty, S = Empty>
   extends
     Animated,
@@ -1129,6 +1137,9 @@ export interface Tags {
    * them, `.animation` plays its clips, `.nodes` edits its parts by name and `.pose` does both from
    * one value. A mesh in hand is a solid a boolean takes.
    *
+   * Give it a `Space.isosurface` to place and paint a changing surface from a scalar grid.
+   * The GPU generates its triangles each sample. It has no UVs, clips or named parts.
+   *
    * ```ts
    * import { Assets, Space } from "corte-video"
    *
@@ -1143,7 +1154,10 @@ export interface Tags {
    * })
    * ```
    */
-  readonly mesh: <M extends Space.Mesh | ModelFile>(value: M) => Model<M>
+  readonly mesh: {
+    <M extends Space.Mesh | ModelFile>(value: M): Model<M>
+    (value: Space.Mesh | ModelFile | Isosurface): Contour
+  }
   /**
    * A glTF scene as a studio: its surfaces, as `h.mesh` draws them, its cameras and its lights. Look
    * through one of its cameras with `h.world.camera(studio.camera("Main"))` and light the world
@@ -1635,8 +1649,8 @@ export const vocabulary = (binding: WorldBindings): Vocabulary => {
   class Mesh extends Surface {
     declare readonly "~With"?: Mesh
     declare readonly [solidOperand]: never
-    children(value: Space.Mesh | ModelFile): Mesh {
-      return this.prop("mesh", model(value))
+    children(value: Space.Mesh | ModelFile | Isosurface): Mesh {
+      return this.prop("mesh", isLevelSet(value) ? value : model(value))
     }
     camera(node: string, parents: ReadonlyArray<Scene3D.Placement> = []) {
       return { [selection]: true, model: this.elementProps, node, parents } satisfies CameraSelection

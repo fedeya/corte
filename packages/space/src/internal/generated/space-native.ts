@@ -30,6 +30,8 @@ interface World {
   simulations: Array<SimulationCall>
   /** Clouds whose points are packed on the GPU from columns, after the computes. */
   packs: Array<PointPack>
+  /** Indexed meshes extracted once per exposure, shared by every view and pass. */
+  isosurfaces: Array<Isosurface>
   /**
    * Copies of things placed on the GPU from columns, after the computes: each instance row
    * that names one is drawn once a copy, from the rows the pack writes.
@@ -163,6 +165,17 @@ interface SimulationCall {
   bounds: Array<Array<number>>
   /** What it reads by position, in its program's order: columns read once, with its attributes. */
   data: Array<DataCall>
+}
+
+interface Isosurface {
+  template: number
+  column: number
+  cells: [number, number, number]
+  low: [number, number, number]
+  high: [number, number, number]
+  centers: boolean
+  level: number
+  above: boolean
 }
 
 interface PointPack {
