@@ -73,9 +73,14 @@ function sumAll(items: Iterable<Field>): Field {
   return new Sum<Source>(items)
 }
 
+// In flow(sum(b), skin), skin can require a finite result before we know
+// the left operand. Infer that requirement through Out. Without a consumer,
+// Out defaults to never and the two operands alone determine the bounds.
+type Operand<Out extends Field> = [Out] extends [never] ? Field : Combined<Out>
+
 /** Add two fields without sampling either one. */
 const sum: {
-  <B extends Field>(that: B): <A extends Field>(self: A) => Combined<A | B>
+  <B extends Field, Out extends Field = never>(that: B): <A extends Operand<Out>>(self: A) => Out | Combined<A | B>
   <A extends Field, B extends Field>(self: A, that: B): Combined<A | B>
 } = Function.dual(2, <A extends Field, B extends Field>(self: A, that: B) => sumAll<A | B>([self, that]))
 
@@ -216,13 +221,14 @@ const toGrid: {
  *
  * ```ts
  * import { Space } from "corte-video"
- * import { pipe } from "effect"
+ * import { flow } from "effect"
  *
  * const F = Space.field
  * const a = F.ball({ position: [-0.4, 0, 0], radius: 1 })
  * const b = F.ellipsoid({ position: [0.4, 0, 0], radii: [1, 0.5, 1], rotation: [0, 0, 30] })
- * export const shape = pipe(a, F.sum(b), F.toGrid({ cellSize: 0.04 }),
- *   Space.isosurface({ level: 0.3, inside: "above" }))
+ * const skin = flow(F.toGrid({ cellSize: 0.04 }), Space.isosurface({ level: 0.3, inside: "above" }))
+ * const liquid = flow(F.sum(b), skin)
+ * export const shape = liquid(a)
  * ```
  *
  * @category constructors

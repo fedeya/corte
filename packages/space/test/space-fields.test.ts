@@ -1,5 +1,5 @@
 import { expect, expectTypeOf, it } from "@effect/vitest"
-import { Array as Arr, Effect, pipe } from "effect"
+import { Array as Arr, Effect, flow, pipe } from "effect"
 import { Film, Movie, Space } from "corte-video"
 import { services, skiaOver } from "../../../tests/support.ts"
 import { spaceReady } from "../../../tests/space-support.ts"
@@ -34,6 +34,25 @@ it("composes once, snapshots inputs and samples the rotated support at either re
   parts.clear()
   expect(F.toGrid(sum, { cellSize: 0.25 }).cells).toEqual([11, 11, 11])
   expect(F.toGrid(F.sumAll(parts), { cellSize: 0.25 }).values).toEqual(new Float32Array(8))
+})
+
+it("infers the input of a reusable sum from the sampling bounds in flow", () => {
+  const skin = flow(F.toGrid({ cellSize: 0.25 }), Space.isosurface({ level: 0.3, inside: "above" }))
+  const liquid = flow(F.sum(ball), skin)
+  expectTypeOf(liquid).toEqualTypeOf<(field: Space.FiniteField) => Space.Isosurface>()
+  expect(liquid(ball)).toMatchObject({ field: { cells: [11, 11, 11] }, level: 0.3 })
+  // @ts-expect-error Automatic bounds rule out a plane as the incoming field.
+  expect(liquid(band).field.issue).toContain("plane")
+  // @ts-expect-error A plane in the fixed operand also needs a box.
+  flow(F.sum(band), skin)
+
+  const add = F.sum(ball)
+  expectTypeOf(add(ball)).toEqualTypeOf<Space.FiniteField>()
+  expectTypeOf(add(band)).toEqualTypeOf<Space.Field>()
+  expect(pipe(band, add, F.toGrid(box)).issue).toBeUndefined()
+  const bounded = flow(F.sum(ball), F.toGrid(box))
+  expectTypeOf(bounded).toEqualTypeOf<(field: Space.Field) => Space.SampledGrid>()
+  expect(bounded(band).issue).toBeUndefined()
 })
 
 it("requires a complete box for planes even in nested sums and restricts grids to scalar 3D", () => {
