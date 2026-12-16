@@ -369,7 +369,7 @@ export const StrokeGeometry = Schema.Struct({
    */
   width: Schema.Union([
     Length,
-    Animation.Track.check(
+    Animation.Track(Schema.Finite).check(
       Schema.makeFilter(
         (track) =>
           track.every(([at]) => at >= 0 && at <= 1) || "Stroke width positions are fractions of length from 0 to 1",

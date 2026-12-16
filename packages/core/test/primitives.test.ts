@@ -472,9 +472,9 @@ it("eases each point of a track by its own curve, before, between and past its p
 })
 
 it("decodes a track that comes as data into the points interpolate takes, or says what's wrong", () => {
-  const decode = Schema.decodeUnknownExit(Track)
+  const decode = Schema.decodeUnknownExit(Track(Schema.Finite))
   // As it comes from a file.
-  const track = Schema.decodeUnknownSync(Track)(
+  const track = Schema.decodeUnknownSync(Track(Schema.Finite))(
     JSON.parse('[[0, 0], [12, 1, {"_tag": "Preset", "name": "backOut"}], [12, 0.5]]'),
   )
   expect([interpolate(6, track), interpolate(12, track)]).toEqual([Easing.evaluate(Easing.backOut, 0.5), 0.5])

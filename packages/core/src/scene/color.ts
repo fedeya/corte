@@ -1,6 +1,8 @@
 import { clampRgb, type Color as Mixed, converter, formatHex8, getMode, parse as parseCss, toGamut } from "culori"
+import * as Predicate from "effect/Predicate"
 import * as Schema from "effect/Schema"
 import * as SchemaTransformation from "effect/SchemaTransformation"
+import * as Blend from "../internal/blend.ts"
 
 // A color past sRGB, as `oklch(…)` or display-p3 can be, is brought into it as CSS Color 4 says a
 // browser does: chroma lowered in OKLCH, keeping its lightness and hue, until it fits.
@@ -33,6 +35,8 @@ export const Color = Schema.String.check(
       encode: (color: string) => color,
     }),
   ),
+  // Between two keys of a track read `{ as }` it, a color mixes as a gradient's stops do: one rule.
+  Schema.annotate({ [Blend.key]: () => Blend.given(Predicate.isString, (from, to, share) => mix(from, to, share)) }),
 )
 
 // The ways corte mixes two colors, in CSS Color 4's words for a `<color-interpolation-method>`.
