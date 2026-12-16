@@ -22,9 +22,9 @@ const sampleRate = 24_000
 
 /**
  * ElevenLabs' speech models when this was written; a newer one goes by its name too. v3 and v4 act
- * the most, and read audio tags such as `[whispers]` in the text, which a line's `caption` then
- * gives without them, `Villain.say("[whispers] Run.", { caption: "Run." })`; `eleven_multilingual_v2`, its
- * default, is the steadiest for long narration; the flash models are faster and cheaper.
+ * the most, and take a line's `direction`, which they read as an audio tag before the line:
+ * `Villain.say("Run.", { direction: "whispers" })`; `eleven_multilingual_v2`, its default, is the
+ * steadiest for long narration; the flash models are faster and cheaper.
  *
  * @category models
  */
@@ -38,14 +38,29 @@ export type Model =
   | (string & {})
 
 /**
+ * The models that read a line's `direction`, as an audio tag before it.
+ *
+ * @category models
+ */
+export type Directed = "eleven_v3" | "eleven_v4" | "eleven_v4_turbo"
+
+/**
+ * What a cast of model `M` acts: an intensity, and a direction for the models that read one. A model
+ * the types can't tell, a `Model` chosen at run time, acts what every model does: an intensity.
+ *
+ * @category models
+ */
+export type Acts<M extends Model> = [M] extends [Directed] ? "intensity" | "direction" : "intensity"
+
+/**
  * How a cast says its lines: the model, the language they're in, their pace, and how much they're
  * acted, each a line's own winning.
  *
  * @category models
  */
-export interface Options {
-  /** `eleven_multilingual_v2` unless set. */
-  readonly model?: Model | undefined
+export interface Options<M extends Model = Model> {
+  /** `eleven_multilingual_v2` unless set. v3 and v4 take a line's `direction`. */
+  readonly model?: M | undefined
   /** An ISO 639-1 code, such as `en` or `es`: what `corte listen` hears the lines in. */
   readonly language?: string | undefined
   /** 1 is the voice's own pace; ElevenLabs takes from 0.7 to 1.2. v4 keeps its own, and refuses one. */
@@ -118,7 +133,8 @@ const floats = (bytes: Uint8Array) => {
 
 /**
  * A voice of ElevenLabs, by its id in your ElevenLabs voices, for `toLayer` to cast a film's voice
- * with. It acts an intensity. Each take is kept in corte's cache, by the voice, its settings and
+ * with. It acts an intensity, and with v3 or v4 a line's `direction` too, read as an audio tag before
+ * the line, `[whispers] Run.`: a voice whose lines are directed is cast only with those. Each take is kept in corte's cache, by the voice, its settings and
  * the line, so a line is paid for once; a film whose takes are all kept renders without a key. A
  * line that isn't kept yet is said with the API key in `ELEVENLABS_API_KEY`. Its free plan is for
  * non-commercial work that credits elevenlabs.io; its use policy forbids passing a voice off as a
@@ -134,12 +150,28 @@ const floats = (bytes: Uint8Array) => {
  *
  * @category constructors
  */
-export const voice = (
+export function voice<const M extends Model = "eleven_multilingual_v2">(
+  id: string,
+  options?: Options<M>,
+): Effect.Effect<Voice.Implementation<Acts<M>, SpeechError>, never, FileSystem.FileSystem | Path.Path>
+export function voice(
   id: string,
   options: Options = {},
-): Effect.Effect<Voice.Implementation<"intensity", SpeechError>, never, FileSystem.FileSystem | Path.Path> => {
-  const model = options.model ?? "eleven_multilingual_v2"
-  const say = Effect.fnUntraced(function* (line: Voice.Line<"intensity">) {
+): Effect.Effect<
+  Voice.Implementation<"intensity" | "direction", SpeechError>,
+  never,
+  FileSystem.FileSystem | Path.Path
+> {
+  const model: Model = options.model ?? "eleven_multilingual_v2"
+  const directed = model === "eleven_v3" || model === "eleven_v4" || model === "eleven_v4_turbo"
+  const say = Effect.fnUntraced(function* (line: Voice.Line<"intensity" | "direction">) {
+    // One the types let through, from a model named at run time, is refused before it's paid for.
+    if (line.direction !== undefined && !directed) {
+      return yield* new SpeechError({
+        message: `${model} doesn't read a direction, asked of "${line.text}": use eleven_v3 or eleven_v4, which read it as an audio tag, or leave direction out`,
+      })
+    }
+    const text = line.direction === undefined ? line.text : `[${line.direction}] ${line.text}`
     const speed = line.speed ?? options.speed
     // v4 doesn't apply a speed, ElevenLabs says: a slower line would come out at its own pace, paid for.
     if (speed !== undefined && speed !== 1 && model.startsWith("eleven_v4")) {
@@ -160,7 +192,7 @@ export const voice = (
       HttpClientRequest.setUrlParam("output_format", `pcm_${sampleRate}`),
       HttpClientRequest.setHeader("xi-api-key", Redacted.value(key)),
       HttpClientRequest.bodyJsonUnsafe({
-        text: line.text,
+        text,
         model_id: model,
         voice_settings: { ...settings(line.intensity ?? options.intensity), ...(speed === undefined ? {} : { speed }) },
       }),
@@ -179,9 +211,9 @@ export const voice = (
     )
     return wav({ sampleRate, channels: [floats(new Uint8Array(pcm))] })
   })
-  const engine: Voice.Implementation<"intensity", SpeechError> = {
+  const engine: Voice.Implementation<"intensity" | "direction", SpeechError> = {
     ...(options.language === undefined ? {} : { language: options.language }),
-    acts: ["intensity"],
+    acts: directed ? ["intensity", "direction"] : ["intensity"],
     speak: (lines) =>
       Effect.forEach(
         lines,

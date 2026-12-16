@@ -8,7 +8,7 @@ import * as Runtime from "@corte/runtime/Model"
 import type { Voice } from "@corte/core/Speech"
 import { SpeechError } from "./error.ts"
 
-export { type Download, type Session, type Tensor, Float32Data, size } from "@corte/runtime/Model"
+export { type Download, type Outputs, type Session, type Tensor, Float32Data, size } from "@corte/runtime/Model"
 
 /** A line to say, with its voice and language settled and checked against the model. */
 export interface Take {
@@ -18,6 +18,11 @@ export interface Take {
   readonly speed: number | undefined
   /** How much it acts, from 0 to 2; only for a model that `acts` it. */
   readonly intensity: number | undefined
+  /** How it's said, in words; only for a model that `acts` it. */
+  readonly direction: string | undefined
+  /** Who says it, in words, and which audition of it; only for a model that `describes` voices. */
+  readonly description: string | undefined
+  readonly audition: number | undefined
 }
 
 /** A speech model that corte installs into its cache and runs on this machine. */
@@ -31,6 +36,11 @@ export interface Model<Acts extends Voice.Acting = never> extends Runtime.Downlo
   readonly acts?: ReadonlyArray<Acts>
   /** Whether it copies a voice from a recording, named by its file URL, besides its own voices. */
   readonly copies?: boolean
+  /**
+   * The voice it says a line in when the cast describes none, for a model that makes its voice from
+   * a description in words instead of having voices of its own.
+   */
+  readonly describes?: string
   /**
    * Raised when corte changes how the model says a line, as a fix does: it keys the cache, so
    * takes said the old way are said again.

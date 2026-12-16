@@ -15,7 +15,7 @@ export const isCast = (layer: unknown) => Predicate.hasProperty(layer, castId) &
 export const Role = Schema.Struct({
   key: Schema.String,
   language: Schema.optionalKey(Schema.String),
-  acts: Schema.optionalKey(Schema.Array(Schema.Literal("intensity"))),
+  acts: Schema.optionalKey(Schema.Array(Schema.Literals(["intensity", "direction"]))),
   trim: Schema.optionalKey(Schema.Boolean),
 })
 type Role = typeof Role.Type

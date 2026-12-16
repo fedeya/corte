@@ -48,6 +48,14 @@ difficult name and a pause before committing to a full take. See `references/too
 | `kokoro` | English narration (`af_heart`, `af_bella`, `am_michael`, `bm_george`, `bm_lewis`) |
 | `kitten-nano` | Short English characters (`Bella`, `Luna`, `Rosie`, `Kiki`, `Jasper`, `Bruno`, `Hugo`, `Leo`) |
 | `chatterbox` | Expressive acting (`acts: ["intensity"]`, `intensity` 0–2) or voice cloning in 19 languages (slower) |
+| `qwen3-tts` | Characters: a voice designed from a description, `voice: Speech.designed("an old pirate, gravelly, slightly drunk")`, each line directed in words (`acts: ["direction"]`, `direction: "whispering, terrified"`), 10 languages (slower) |
+
+- A preset voice reads every character alike. For a character, describe the voice (age, timbre,
+  accent, manner, in English) with `Speech.designed` and direct the lines that need it. Try
+  `{ audition: 2 }` and more for another voice of the same description. A voice that must not
+  drift across a long film, or a scream, is steadier with `chatterbox` copying the same designed
+  voice (it acts only `intensity`). Listen to every designed voice with `corte listen` before
+  committing to it.
 
 - Keep `speed` in ~0.9–1.1 (local TTS degrades outside that range — cut words instead). Shape
   delivery with punctuation, `Effect.sleep` pauses, and phonetic spelling for numbers/acronyms

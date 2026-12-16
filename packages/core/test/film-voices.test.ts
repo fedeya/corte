@@ -354,6 +354,73 @@ describe("A voice that acts", () => {
   )
 })
 
+class Ghost extends Speech.Voice<Ghost>()("film/Ghost", { acts: ["direction", "intensity"] }) {}
+
+// An engine that takes a direction and an intensity, and keeps what it was asked.
+const director = (asked: Array<string>): Speech.Voice.Implementation<"direction" | "intensity"> => ({
+  speak: (lines) =>
+    Effect.sync(() =>
+      lines.map(({ text, direction, intensity }) => {
+        asked.push(`${text} (${direction ?? "-"}) @ ${intensity}`)
+        return takeOf(text)
+      }),
+    ),
+})
+
+describe("A voice that's directed", () => {
+  it.effect("hands each line's direction to what plays it, a take for each, the caption its words", () =>
+    Effect.gen(function* () {
+      const asked: Array<string> = []
+      const timeline = Film.shot(
+        Black,
+        Effect.gen(function* () {
+          yield* Ghost.say("Still here.", { direction: "whispering, from far away" })
+          yield* Ghost.say("Still here.", { direction: "screaming" })
+          yield* Ghost.say("Still here.", { direction: "screaming", intensity: 2 })
+          yield* Ghost.say("Still here.", { intensity: 2 })
+          yield* Ghost.say("Still here.")
+        }),
+      )
+      const { timing, takes } = yield* Film.layout(timeline).pipe(Effect.provide(Ghost.toLayer(director(asked))))
+      expect(asked).toEqual([
+        "Still here. (whispering, from far away) @ undefined",
+        "Still here. (screaming) @ undefined",
+        "Still here. (screaming) @ 2",
+        "Still here. (-) @ 2",
+        "Still here. (-) @ undefined",
+      ])
+      expect(takes.size).toBe(5)
+      expect(timing.lines.map(({ caption }) => caption)).toEqual(Array(5).fill("Still here."))
+    }),
+  )
+
+  it.effect("fails on an empty direction, and on one asked of a voice that doesn't take one", () =>
+    Effect.gen(function* () {
+      const empty = yield* Effect.flip(
+        Film.layout(Film.shot(Black, Ghost.say("Boo.", { direction: " " }))).pipe(
+          Effect.provide(Ghost.toLayer(director([]))),
+        ),
+      )
+      expect(empty.message).toBe(
+        '"film/Ghost" says "Boo." with an empty direction: a direction says how it\'s said, "whispering", or leave it out (in the shot "Black", at 0 s)',
+      )
+      const directed: Speech.Voice.SayOptions & Speech.Voice.Acted = { direction: "whispering" }
+      const flat = yield* Effect.flip(
+        Film.layout(Film.shot(Black, Villain.say("Die.", directed))).pipe(Effect.provide(Villain.toLayer(actor([])))),
+      )
+      expect(flat.message).toBe(
+        '"film/Villain" says "Die." directed "whispering", but its voice doesn\'t take a direction: declare acts: ["direction"] on its class, or leave direction out (in the shot "Black", at 0 s)',
+      )
+    }),
+  )
+})
+
+// A voice whose lines are directed is cast only with what takes a direction.
+// @ts-expect-error an engine that acts only an intensity doesn't play a voice whose lines are directed
+export const undirected = Ghost.toLayer(actor([]))
+// @ts-expect-error Villain's lines aren't directed
+export const undirectedLine = Villain.say("Die.", { direction: "whispering" })
+
 // Chatterbox acts an intensity, for its cast and for each line, and copies a voice from a recording.
 export const chatterbox = Villain.toLayer(
   Speech.model("chatterbox", { language: "es", intensity: 1.3, voice: new URL("./villain.wav", import.meta.url) }),

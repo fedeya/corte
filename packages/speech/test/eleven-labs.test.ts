@@ -164,3 +164,64 @@ it.live("asks again, a second later, when ElevenLabs is busy", () =>
 
 // It acts an intensity, so it casts a voice whose lines ask for one; and it's an Effect `toLayer` takes.
 export const acting = Villain.toLayer(ElevenLabs.voice("voice-1", { intensity: 1.4 }))
+
+class Whisperer extends Speech.Voice<Whisperer>()("film/Whisperer", { acts: ["direction"] }) {}
+
+it.effect("sends a line's direction to v3 and v4 as an audio tag before it, and keeps a take for each", () =>
+  withCache(() =>
+    Effect.gen(function* () {
+      const asked: Array<Asked> = []
+      const directed = Film.shot(
+        Black,
+        Effect.gen(function* () {
+          yield* Whisperer.say("Run.", { direction: "whispers" })
+          yield* Whisperer.say("Run.")
+        }),
+      )
+      const laid = yield* Film.layout(directed).pipe(
+        Effect.provide(Whisperer.toLayer(ElevenLabs.voice("voice-1", { model: "eleven_v4_turbo" }))),
+        Effect.provideService(FetchHttpClient.Fetch, service(asked)),
+      )
+      expect(asked.map(({ body }) => body)).toEqual([
+        { text: "[whispers] Run.", model_id: "eleven_v4_turbo", voice_settings: { stability: 0.5, style: 0 } },
+        { text: "Run.", model_id: "eleven_v4_turbo", voice_settings: { stability: 0.5, style: 0 } },
+      ])
+      // Its caption is the line, without the tag.
+      expect(laid.timing.lines.map(({ caption }) => caption)).toEqual(["Run.", "Run."])
+    }),
+  ).pipe(Effect.provide(services)),
+)
+
+it.effect("refuses a direction a model named at run time doesn't read, before asking for it", () =>
+  withCache(() =>
+    Effect.gen(function* () {
+      const asked: Array<Asked> = []
+      const named = (name: string): ElevenLabs.Model => name
+      const engine = yield* ElevenLabs.voice("voice-1", { model: named("eleven_multilingual_v2") })
+      // Its type says it acts an intensity only; one built aside still refuses a direction.
+      const lines: ReadonlyArray<Speech.Voice.Line<"intensity" | "direction">> = [
+        { text: "Run.", direction: "whispers" },
+      ]
+      const loose: Speech.Voice.Implementation<"intensity" | "direction", Speech.SpeechError> = {
+        ...engine,
+        speak: (said) => engine.speak(said),
+      }
+      const error = yield* Effect.flip(
+        loose.speak(lines).pipe(Effect.provideService(FetchHttpClient.Fetch, service(asked))),
+      )
+      expect(error.message).toBe(
+        'eleven_multilingual_v2 doesn\'t read a direction, asked of "Run.": use eleven_v3 or eleven_v4, which read it as an audio tag, or leave direction out',
+      )
+      expect(asked).toHaveLength(0)
+    }),
+  ).pipe(Effect.provide(services)),
+)
+
+// A voice whose lines are directed is cast only with a model that reads a direction.
+export const directed = Whisperer.toLayer(ElevenLabs.voice("voice-1", { model: "eleven_v3" }))
+// @ts-expect-error eleven_multilingual_v2, the default, doesn't read a direction
+export const undirected = Whisperer.toLayer(ElevenLabs.voice("voice-1"))
+// @ts-expect-error the flash models don't read one either
+export const flash = Whisperer.toLayer(ElevenLabs.voice("voice-1", { model: "eleven_flash_v2_5" }))
+// @ts-expect-error nor does a model the types can't tell
+export const chosen = (model: ElevenLabs.Model) => Whisperer.toLayer(ElevenLabs.voice("voice-1", { model }))

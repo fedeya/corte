@@ -1,13 +1,16 @@
 import * as Effect from "effect/Effect"
 import * as FileSystem from "effect/FileSystem"
 import * as Path from "effect/Path"
+import * as Schema from "effect/Schema"
 import * as Measure from "@corte/runtime/Measure"
 import * as Models from "./model.ts"
 import { registry } from "./registry.ts"
 import type { Line } from "./line.ts"
 import type { Voice } from "@corte/core/Speech"
 import { SpeechError } from "./error.ts"
-import { keep, sha256, takeKey } from "./takes.ts"
+import { keep, sha256, takeFile, takeKey } from "./takes.ts"
+import { Designed } from "./designed.ts"
+import * as Qwen from "./qwen.ts"
 
 // A voice of a model that runs on this machine, as `Speech.model` casts one: it says its lines with
 // the model's files in corte's cache, and keeps each take as `Speech.cached` keeps an engine's.
@@ -21,13 +24,17 @@ const these = (does: (model: Models.Model<Voice.Acting>) => boolean) => {
   const names = Object.values(registry)
     .filter(does)
     .map(({ name }) => name)
-  return names.length === 0 ? undefined : `${names.join(" and ")} ${names.length === 1 ? "does" : "do"}`
+  const listed = names.length < 3 ? names.join(" and ") : `${names.slice(0, -1).join(", ")} and ${names.at(-1)}`
+  return names.length === 0 ? undefined : `${listed} ${names.length === 1 ? "does" : "do"}`
 }
 
 /** What a voice of a model is cast with: each the model's own unless set. */
 export interface Options {
-  /** One of the model's voices, or a recording's file URL for a model that copies one. */
-  readonly voice?: string | URL | undefined
+  /**
+   * One of the model's voices, a recording's file URL for a model that copies one, or a voice
+   * designed from a description for a model that makes one or copies one.
+   */
+  readonly voice?: string | URL | Designed | undefined
   readonly language?: string | undefined
   readonly speed?: number | undefined
   readonly intensity?: number | undefined
@@ -35,9 +42,23 @@ export interface Options {
 
 // A line with its voice and language settled and checked against the model, before it loads.
 const settle = (engine: Models.Model<Voice.Acting>, line: Line) => {
+  if (engine.describes !== undefined && line.voice !== undefined) {
+    return Effect.fail(
+      failed(
+        `${engine.title} has no voices of its own, and was cast with the voice "${line.voice}": describe one, voice: Speech.designed("an old sailor, deep and gravelly")`,
+      ),
+    )
+  }
+  if (engine.describes === undefined && line.description !== undefined) {
+    return Effect.fail(
+      failed(
+        `${engine.title} can't say a designed voice: qwen3-tts says one, and chatterbox copies one. Pick one of its voices instead`,
+      ),
+    )
+  }
   const voice = line.voice ?? engine.voice
   const recorded = engine.copies === true && voice.startsWith("file:")
-  if (!engine.voices.includes(voice) && !recorded) {
+  if (engine.describes === undefined && !engine.voices.includes(voice) && !recorded) {
     return Effect.fail(
       failed(
         `${engine.title} has no voice "${voice}": use ${engine.voices.join(", ")}${engine.copies === true ? ", or a WAV's file URL to copy its voice" : ""}`,
@@ -70,7 +91,27 @@ const settle = (engine: Models.Model<Voice.Acting>, line: Line) => {
       failed(`"${line.text}" is acted at an intensity of ${line.intensity}: an intensity goes from 0 to 2`),
     )
   }
-  const take: Models.Take = { text: line.text, voice, language, speed: line.speed, intensity: line.intensity }
+  if (line.direction !== undefined && !(engine.acts ?? []).includes("direction")) {
+    const actors = these(({ acts }) => (acts ?? []).includes("direction"))
+    return Effect.fail(
+      failed(
+        `${engine.title} doesn't take a direction, asked of "${line.text}"; ${actors ?? "no model corte installs does yet"}`,
+      ),
+    )
+  }
+  if (line.direction !== undefined && line.direction.trim() === "") {
+    return Effect.fail(failed(`"${line.text}" is directed with an empty direction: say how it's said, or leave it out`))
+  }
+  const take: Models.Take = {
+    text: line.text,
+    voice,
+    language,
+    speed: line.speed,
+    intensity: line.intensity,
+    direction: line.direction,
+    description: engine.describes === undefined ? undefined : (line.description ?? engine.describes),
+    audition: engine.describes === undefined ? undefined : (line.audition ?? 1),
+  }
   return Effect.succeed(take)
 }
 
@@ -101,6 +142,46 @@ export const sayer = (engine: Models.Model<Voice.Acting>, line: Line) => {
   return `${engine.name}@${engine.revision.slice(0, 7)}${takes}/${line.voice ?? engine.voice}/${line.language ?? engine.language}`
 }
 
+// A designed voice is said or copied only once it is described, by a whole audition from 1.
+const checkDesigned = (title: string, designed: Designed) =>
+  designed.description.trim() === ""
+    ? Effect.fail(failed(`${title} was cast with a voice designed from an empty description: say who speaks`))
+    : !(Number.isInteger(designed.audition) && designed.audition >= 1)
+      ? Effect.fail(
+          failed(
+            `${title} was cast with audition ${designed.audition} of "${designed.description}": an audition is a whole number from 1`,
+          ),
+        )
+      : Effect.void
+
+/**
+ * A designed voice as a recording a model can copy: Qwen3-TTS says a sentence in it once, the first
+ * of "The North Wind and the Sun", in the cast's language when it speaks it and in English when it
+ * doesn't, and corte keeps the take as it keeps a line's. Returns the take's file URL and its bytes'
+ * hash, which keys the lines copied from it.
+ */
+const recordingOf = Effect.fnUntraced(function* (designed: Designed, language: string) {
+  const designer = registry["qwen3-tts"]
+  const spoken = Schema.is(Qwen.Language)(language) ? language : "en"
+  const line: Line = {
+    text: Qwen.casting[spoken],
+    model: designer.name,
+    language: spoken,
+    description: designed.description,
+    audition: designed.audition,
+  }
+  const key = yield* takeKey(sayer(designer, line), line, undefined)
+  const platform = yield* Effect.context<FileSystem.FileSystem | Path.Path>()
+  const [bytes] = yield* keep([{ key, line }], (missing) =>
+    say(designer, missing).pipe(Effect.scoped, Effect.provideContext(platform)),
+  )
+  const path = yield* Path.Path
+  const url = yield* path
+    .toFileUrl(yield* takeFile(key))
+    .pipe(Effect.mapError((cause) => new SpeechError({ message: "Cannot name the designed voice's recording", cause })))
+  return { voice: url.href, recorded: yield* sha256(bytes ?? new Uint8Array(0)) }
+})
+
 /**
  * A voice of `engine`, for a cast: it says each line once, and keeps the take in corte's cache
  * until its text or settings change.
@@ -112,41 +193,56 @@ export const voiceOf = Effect.fnUntraced(function* <Acts extends Voice.Acting>(
   const platform = yield* Effect.context<FileSystem.FileSystem | Path.Path>()
   // Read as any model's: what the types allowed this one is checked again when a line is said.
   const model: Models.Model<Voice.Acting> = engine
-  const settings = {
-    model: engine.name,
-    // A recording's voice goes by its file URL.
-    ...(options.voice === undefined
-      ? {}
-      : { voice: typeof options.voice === "string" ? options.voice : options.voice.href }),
-    ...(options.language === undefined ? {} : { language: options.language }),
-  }
+  const language = options.language ?? engine.language
+  const designed = Schema.is(Designed)(options.voice) ? options.voice : undefined
   const unreadable = (message: string) => (cause: unknown) => new SpeechError({ message, cause })
   // A voice copied from a recording is the recording's bytes: recorded again, its lines are said again.
-  const recording =
-    settings.voice?.startsWith("file:") === true
-      ? Effect.gen(function* () {
-          const fs = yield* FileSystem.FileSystem
-          const path = yield* Path.Path
-          const voice = settings.voice ?? ""
-          const file = yield* Effect.try({
-            try: () => new URL(voice),
-            catch: unreadable(`"${voice}" isn't a file URL`),
-          }).pipe(
-            Effect.flatMap((url) =>
-              path.fromFileUrl(url).pipe(Effect.mapError(unreadable(`"${voice}" isn't a file URL`))),
-            ),
-          )
-          const bytes = yield* fs.readFile(file).pipe(Effect.mapError(unreadable(`Cannot read the voice ${file}`)))
-          return yield* sha256(bytes)
-        })
-      : Effect.undefined
+  const recordingAt = Effect.fnUntraced(function* (voice: string) {
+    const fs = yield* FileSystem.FileSystem
+    const path = yield* Path.Path
+    const file = yield* Effect.try({
+      try: () => new URL(voice),
+      catch: unreadable(`"${voice}" isn't a file URL`),
+    }).pipe(
+      Effect.flatMap((url) => path.fromFileUrl(url).pipe(Effect.mapError(unreadable(`"${voice}" isn't a file URL`)))),
+    )
+    const bytes = yield* fs.readFile(file).pipe(Effect.mapError(unreadable(`Cannot read the voice ${file}`)))
+    return { voice, recorded: yield* sha256(bytes) }
+  })
+  // Who says the lines, settled when the first lines are asked for: a model's own voice, a
+  // recording, a designed voice the model says, or one it copies from the recording Qwen3-TTS makes.
+  const who: Effect.Effect<
+    Pick<Line, "voice" | "description" | "audition"> & { readonly recorded?: string | undefined },
+    SpeechError,
+    FileSystem.FileSystem | Path.Path
+  > = Effect.gen(function* () {
+    if (designed !== undefined) {
+      yield* checkDesigned(engine.title, designed)
+      if (engine.describes !== undefined) return { description: designed.description, audition: designed.audition }
+      if (engine.copies === true) {
+        return yield* recordingOf(designed, language).pipe(
+          Effect.mapError(
+            (cause) =>
+              new SpeechError({
+                message: `${engine.title} copies the voice designed as "${designed.description}" from a recording Qwen3-TTS makes of it once: ${cause.message}`,
+                cause,
+              }),
+          ),
+        )
+      }
+      return { description: designed.description, audition: designed.audition }
+    }
+    if (options.voice === undefined || Schema.is(Designed)(options.voice)) return {}
+    const voice = typeof options.voice === "string" ? options.voice : options.voice.href
+    return voice.startsWith("file:") ? yield* recordingAt(voice) : { voice }
+  })
   const implementation: Voice.Implementation<Acts, SpeechError> = {
-    language: options.language ?? engine.language,
+    language,
     acts: engine.acts ?? [],
     speak: (lines) =>
       Effect.gen(function* () {
         if (lines.length === 0) return []
-        const recorded = yield* recording
+        const { recorded, ...speaker } = yield* who
         const wanted = yield* Effect.forEach(lines, (asked) => {
           // A line's own pace and intensity win over the cast's.
           const acted: Voice.Line<Voice.Acting> = asked
@@ -154,9 +250,12 @@ export const voiceOf = Effect.fnUntraced(function* <Acts extends Voice.Acting>(
           const intensity = acted.intensity ?? options.intensity
           const line: Line = {
             text: acted.text,
-            ...settings,
+            model: engine.name,
+            ...speaker,
+            ...(options.language === undefined ? {} : { language: options.language }),
             ...(speed === undefined ? {} : { speed }),
             ...(intensity === undefined ? {} : { intensity }),
+            ...(acted.direction === undefined ? {} : { direction: acted.direction }),
           }
           return Effect.map(takeKey(sayer(model, line), line, recorded), (key) => ({ line, key }))
         })

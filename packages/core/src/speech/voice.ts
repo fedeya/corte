@@ -35,13 +35,13 @@ export interface Voice<in out Self, in out Key extends string, in out Acts exten
   readonly key: Key
   /** Who says its lines, as captions name them. */
   readonly speaker: string | undefined
-  /** What its lines ask of whoever plays it, beyond their words and pace: `"intensity"`. */
+  /** What its lines ask of whoever plays it, beyond their words and pace: `"intensity"`, `"direction"`. */
   readonly acts: ReadonlyArray<Acts>
   /**
    * Says a line now, in film time, and waits until it's said, so a shot that says it lasts as long
    * as its take. With `wait: false` it goes on at once, and the line plays until it ends or its
    * `stop`. A line that's interrupted, by a race or the end of the shot it was forked in, is cut there.
-   * An empty line, or a speed, an intensity, a gain or a filter a film can't keep, fails it with
+   * An empty line, or a speed, an intensity, a direction, a gain or a filter a film can't keep, fails it with
    * `Film.InvalidValueError`, and nothing is said.
    */
   say(
@@ -77,6 +77,12 @@ export declare namespace Voice {
      * shout, a sob. A line's own wins over its cast's.
      */
     readonly intensity?: number | undefined
+    /**
+     * How it's said, in words, as a director gives an actor a line reading: `"whispering,
+     * terrified"`, `"sarcastic, dragging each word"`. It's a line's own: who the voice is and how it
+     * always sounds belong to its cast, such as a `Speech.designed` voice's description.
+     */
+    readonly direction?: string | undefined
   }
 
   /**
@@ -115,7 +121,10 @@ export declare namespace Voice {
   export interface Implementation<Acts extends Acting = never, E = never> {
     /** The language its lines are in, an ISO 639-1 code: what `corte listen` hears them in. */
     readonly language?: string | undefined
-    /** How it acts a line, for the type checker to cast it with: `["intensity"]`. None unless set. */
+    /**
+     * How it acts a line, for the type checker to cast it with: `["intensity"]`, `["direction"]`.
+     * None unless set.
+     */
     readonly acts?: ReadonlyArray<Acts> | undefined
     /**
      * Whether the film takes the silence around each of its takes off, which it does unless this is
@@ -210,7 +219,7 @@ export declare namespace Voice {
  *
  * `Narrator.say(text, options)` says a line now and waits until it's said; `wait: false` goes on
  * at once. Its options are `speed`, `caption` (what the captions show instead of its text, none
- * with `false`), `intensity` for a voice that acts it, and the mix's `gain`, `pan`, `fadeIn`,
+ * with `false`), `intensity` and `direction` for a voice that acts them, and the mix's `gain`, `pan`, `fadeIn`,
  * `fadeOut`, `filters` and `through` (`Speech.Voice.SayOptions`). It returns `{ start, end, stop,
  * ended }` (`Speech.Voice.Said`): give the view `{ start, end }`, the marks it keys to, and keep
  * `stop` and `ended` in the timeline. Each take is said once, kept in corte's cache, trimmed and
@@ -245,9 +254,12 @@ export declare namespace Voice {
  * ```
  *
  * A voice whose lines are acted says so with `acts`: `["intensity"]` lets a line say how much, from
- * 0, flat, to 2, a shout, and casts the voice only with what acts it, so casting one that can't
- * doesn't compile. Of the models `corte install speech` downloads, Chatterbox acts it
- * (`Speech.model("chatterbox")`); an engine of your own lists what it acts in its own `acts`.
+ * 0, flat, to 2, a shout; `["direction"]` lets it say how, in words, as a director gives an actor a
+ * line reading, `{ direction: "whispering, terrified" }`. Either casts the voice only with what acts
+ * it, so casting one that can't doesn't compile. Of the models `corte install speech` downloads,
+ * Chatterbox acts an intensity (`Speech.model("chatterbox")`) and Qwen3-TTS a direction
+ * (`Speech.model("qwen3-tts")`); ElevenLabs' v3 and v4 act both; an engine of your own lists what
+ * it acts in its own `acts`.
  *
  * ```ts
  * import { Speech } from "corte-video"
@@ -296,8 +308,8 @@ export const Voice =
       /** The dialogue group its lines go through, unless a line says another. */
       readonly through?: Group<"dialogue"> | undefined
       /**
-       * What its lines ask of whoever plays it: `["intensity"]` lets a line say how much it acts, and
-       * casts it only with what acts it. None unless set.
+       * What its lines ask of whoever plays it: `["intensity"]` lets a line say how much it acts,
+       * `["direction"]` how, in words, and either casts it only with what acts it. None unless set.
        */
       readonly acts?: ReadonlyArray<Acts> | undefined
     } & StripOptions = {},
@@ -333,6 +345,13 @@ export const Voice =
           `"${key}" says "${text}" at an intensity of ${intensity}: an intensity goes from 0, flat, through 1, the voice's own, to 2`,
         )
       }
+      const direction = line.direction
+      if (direction !== undefined && direction.trim().length === 0) {
+        return yield* refuse(
+          "line",
+          `"${key}" says "${text}" with an empty direction: a direction says how it's said, "whispering", or leave it out`,
+        )
+      }
       // A line acts only what its voice declares, which the types cast only with what acts it: one
       // whose options got past the types, built aside, is refused here.
       if (intensity !== undefined && !declared.includes("intensity")) {
@@ -341,8 +360,20 @@ export const Voice =
           `"${key}" says "${text}" at an intensity of ${intensity}, but its voice doesn't act one: declare acts: ["intensity"] on its class, or leave intensity out`,
         )
       }
+      if (direction !== undefined && !declared.includes("direction")) {
+        return yield* refuse(
+          "line",
+          `"${key}" says "${text}" directed "${direction}", but its voice doesn't take a direction: declare acts: ["direction"] on its class, or leave direction out`,
+        )
+      }
       // A take is the voice, the line, its pace and how it's acted: a voice is cast once, so that's who says it.
-      const take = JSON.stringify([key, text, speed ?? null, ...(intensity === undefined ? [] : [intensity])])
+      const take = JSON.stringify([
+        key,
+        text,
+        speed ?? null,
+        ...(intensity === undefined && direction === undefined ? [] : [intensity ?? null]),
+        ...(direction === undefined ? [] : [direction]),
+      ])
       const known = recorder.film.takes.get(take)
       // A line this run has no take for yet lasts a guess; the layout asks for its take, and runs again.
       const length = known?.length ?? guess(text, speed)
@@ -361,7 +392,12 @@ export const Voice =
         recorder.film.requests.set(take, {
           voice: key,
           implementation,
-          line: { text, ...(speed === undefined ? {} : { speed }), ...(intensity === undefined ? {} : { intensity }) },
+          line: {
+            text,
+            ...(speed === undefined ? {} : { speed }),
+            ...(intensity === undefined ? {} : { intensity }),
+            ...(direction === undefined ? {} : { direction }),
+          },
         })
       }
       const start = yield* now

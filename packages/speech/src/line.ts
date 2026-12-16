@@ -9,4 +9,8 @@ export interface Line {
   readonly language?: string
   readonly speed?: number
   readonly intensity?: number
+  readonly direction?: string
+  /** For a model that makes its voice from a description: who says it, and which audition. */
+  readonly description?: string
+  readonly audition?: number
 }
