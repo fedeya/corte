@@ -361,3 +361,41 @@ it.effect.skipIf(!spaceReady)("checks an expression's WGSL result against its st
     expect(error).toContain("position")
   }).pipe(Effect.provide(services)),
 )
+
+it.effect.skipIf(!spaceReady)("allows f32 rounding at each output bound but rejects real overruns", () =>
+  Effect.gen(function* () {
+    const Add = Space.compute("Add", {
+      params: Schema.Struct({ a: Schema.Finite, b: Schema.Finite, shift: Schema.Finite }),
+      outputs: {
+        sum: { size: 1, bounds: ({ a, b }) => ({ low: [0], high: [a + b] }) },
+        point: { size: 3, bounds: { low: [-0.7, -1000, 0], high: [0, 0, 1000] } },
+      },
+      wgsl: Space.wgsl`
+        output.sum = params.a + params.b;
+        output.point = vec3f(-output.sum, -1000.0 - params.shift, 1000.0 + params.shift);`,
+    })
+    const Rounded = Space.simulation("Rounded", {
+      params: Schema.Struct({ shift: Schema.Finite }),
+      state: { position: { size: 3, bounds: { low: [0, -0.7, 0], high: [0.7, 0, 0] } } },
+      init: Space.wgsl``,
+      update: ({ count, params }) => {
+        const { sum, point } = Add.with({ count, a: 0.1, b: 0.6, shift: params.shift })
+        return { position: Space.wgsl`vec3f(${sum}, ${point}.x, 0.0)` }
+      },
+    })
+    const run = Rounded.simulate({
+      count: 1,
+      rate: 8,
+      length: "1 second",
+      shift: (now) => (now.age < 0.25 ? 0.005 : 0.015),
+    })
+    const prepared = yield* Film.prepare(film(1, run))
+    const { look } = yield* skiaOver(prepared.assets)
+    const draw = (i: number) => prepared.sceneAt(Film.FrameIndex.make(i)).pipe(Effect.flatMap(look))
+    yield* draw(3)
+    const exit = yield* Effect.exit(draw(6))
+    expect(Exit.isFailure(exit) && Cause.pretty(exit.cause)).toContain(
+      "Rounded: at step 2, Add #1 wrote point outside its declared bounds",
+    )
+  }).pipe(Effect.provide(services)),
+)

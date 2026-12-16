@@ -251,6 +251,24 @@ it.effect.skipIf(!spaceReady)("reads arrays beside computed columns and uploads 
   }).pipe(Effect.provide(services)),
 )
 
+it.effect.skipIf(!spaceReady)("applies the rounding allowance once when checking a standalone output", () =>
+  Effect.gen(function* () {
+    const Edge = Space.compute("Edge", {
+      params: Schema.Struct({ offset: Schema.Finite }),
+      outputs: { position: { size: 3, bounds: { low: [-1, 0, 0], high: [1, 0, 0] } } },
+      wgsl: Space.wgsl`output.position = vec3f(1.0 + params.offset, 0.0, 0.0);`,
+    })
+    const film = yield* prepare((age) => {
+      const { position } = Edge.with({ count: 1, offset: age === 0 ? 0.000005 : 0.000015 })
+      return world.children(h.points.geometry({ positions: position, diameter: 0.2 }))
+    })
+    const { look } = yield* skiaOver(film.assets)
+    yield* look(yield* film.sceneAt(Film.FrameIndex.make(0)))
+    const failure = yield* Effect.flip(look(yield* film.sceneAt(Film.FrameIndex.make(1))))
+    expect(failure.message).toContain("Edge: 1 of 1 elements wrote a position outside")
+  }).pipe(Effect.provide(services)),
+)
+
 it.effect.skipIf(!spaceReady)("fails a frame whose outputs aren't finite or leave their bounds, saying which", () =>
   Effect.gen(function* () {
     const Wild = Space.compute("Wild", {

@@ -279,13 +279,8 @@ pub(crate) fn record(stage: &Stage, gpu: &Gpu, world: &World, instances: &[Insta
                 if bounds.len() != 2 * size {
                     return Err(failure(format!("{name}: bounds of {output} need {size} lowest and {size} highest values")));
                 }
-                // A value the GPU's own rounding puts a hair past its bound is inside: functions
-                // such as cos are only exact to a few units in the last place.
-                let slack = |x: f32| 1e-5 * x.abs().max(1.0);
-                for k in 0..*size {
-                    low[k] = bounds[k] - slack(bounds[k]);
-                    high[k] = bounds[size + k] + slack(bounds[size + k]);
-                }
+                low[..*size].copy_from_slice(&bounds[..*size]);
+                high[..*size].copy_from_slice(&bounds[*size..]);
                 bounded |= 1 << j;
             }
             limits.extend_from_slice(&low);

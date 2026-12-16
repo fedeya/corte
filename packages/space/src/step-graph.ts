@@ -1,5 +1,6 @@
 import type { Definition } from "@corte/core/internal/space-engine"
 import type { Uniform } from "@corte/core/Pixels"
+import { checkLimits } from "./engine/computes.ts"
 import { type Call, type Column, type Population, fail } from "./step.ts"
 import { type Code, Declaration, mapHoles, type HolePiece, isCode, isDeclaration, isRead, wgsl } from "./wgsl.ts"
 
@@ -200,8 +201,9 @@ ${update}`
               return [a, b, c, d]
           }
         }
-        result[`filmNode${i}_low_${key}`] = vector(box.low)
-        result[`filmNode${i}_high_${key}`] = vector(box.high)
+        const { low, high } = checkLimits(box)
+        result[`filmNode${i}_low_${key}`] = vector(low)
+        result[`filmNode${i}_high_${key}`] = vector(high)
       }
     })
     return result

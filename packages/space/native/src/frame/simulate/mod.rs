@@ -357,11 +357,9 @@ impl Entry {
             if box_.len() != 2 * size {
                 return Err(failure(format!("{}: bounds of {} need {size} lowest and {size} highest values", self.pipelines.name, self.pipelines.state[j].0)));
             }
-            // A value the GPU's rounding puts a hair past its bound is inside, as compute's are.
-            let slack = |x: f32| 1e-5 * x.abs().max(1.0);
             for k in 0..*size {
-                words[8 + 4 * j + k] = (box_[k] - slack(box_[k])).to_bits();
-                words[8 + 4 * FIELDS + 4 * j + k] = (box_[size + k] + slack(box_[size + k])).to_bits();
+                words[8 + 4 * j + k] = box_[k].to_bits();
+                words[8 + 4 * FIELDS + 4 * j + k] = box_[size + k].to_bits();
             }
             bounded |= 1 << j;
         }

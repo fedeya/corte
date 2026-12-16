@@ -10,6 +10,7 @@ import { floatsOf, halves, isWhole, numbersOf, shapeOfWgsl, slotsOf } from "@cor
 import type { Uniform } from "@corte/core/Pixels"
 import type { Shape } from "@corte/core/Space"
 import { INSTANCE_FLOATS, INSTANCE_HEADER, type WorldSettings } from "../internal/generated/space-native.ts"
+import type { Bounds } from "../computed.ts"
 import type { Copies } from "../world.ts"
 import * as M from "./math.ts"
 import { type Buffers, isFloats } from "./points.ts"
@@ -66,6 +67,27 @@ export const columnFor = (frame: Pick<Work, "attributes">, key: Key) => {
     frame.attributes.set(key, index)
   }
   return index
+}
+
+// Only the GPU checks get room for rounding. Keep the declared box for inspection,
+// culling and shadows. Round each operation as f32 and keep even extreme limits finite.
+const maxF32 = (2 - 2 ** -23) * 2 ** 127
+const tolerance = Math.fround(1e-5)
+const limit = (value: number, direction: -1 | 1) => {
+  const x = Math.fround(value)
+  const slack = Math.fround(tolerance * Math.max(1, Math.abs(x)))
+  return Math.fround(Math.max(-maxF32, Math.min(maxF32, x + direction * slack)))
+}
+export const checkLimits = (box: Bounds) => ({
+  low: box.low.map((x) => limit(x, -1)),
+  high: box.high.map((x) => limit(x, 1)),
+})
+
+const packedLimits = (box: Bounds | undefined, name: string, size: number, fail: (message: string) => Error) => {
+  if (box === undefined) return []
+  if (box.low.length !== size || box.high.length !== size) throw fail(`bounds of ${name} need ${size} numbers each`)
+  const { low, high } = checkLimits(box)
+  return [...low, ...high]
 }
 
 /** The vec4s a parameter of a WGSL type takes: one a column, two for whole numbers. */
@@ -224,12 +246,7 @@ const runOf = (frame: Work, run: ComputeRun, sources: Sources): ReadonlyMap<stri
     written.set(name, index)
     return index
   })
-  const bounds = stage.outputs.map(({ name, size }) => {
-    const box = run.bounds[name]
-    if (box === undefined) return []
-    if (box.low.length !== size || box.high.length !== size) throw fail(`bounds of ${name} need ${size} numbers each`)
-    return [...box.low, ...box.high]
-  })
+  const bounds = stage.outputs.map(({ name, size }) => packedLimits(run.bounds[name], name, size, fail))
   const data = dataCalls(frame, program.definition.inputs, run.data, { ...sources, problem: fail })
   frame.computes.push({
     program: program.index,
@@ -299,14 +316,7 @@ const simulationColumn = (frame: Work, column: ComputedColumn, sources: Sources)
       params: heldTable(frame, read.params, sources),
       attributes,
       outputs: stage.state.map(() => -1),
-      bounds: stage.state.map(({ name, size: width }) => {
-        const box = run.bounds[name]
-        if (box === undefined) return []
-        if (box.low.length !== width || box.high.length !== width) {
-          throw fail(`bounds of ${name} need ${width} numbers each`)
-        }
-        return [...box.low, ...box.high]
-      }),
+      bounds: stage.state.map(({ name, size }) => packedLimits(run.bounds[name], name, size, fail)),
       data: data.calls,
     })
     frame.runs.set(key, new Map([["call", index]]))

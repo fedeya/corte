@@ -113,8 +113,8 @@ pub(crate) struct DataCall {
 
 /// A run of a compute program over `count` elements. `params` holds a vec4 a parameter, as a
 /// shader's do. `attributes` and `outputs` name the exposure's columns it reads and writes, in the
-/// program's order. `bounds` holds, for each output, nothing, or its lowest then highest value,
-/// one a component: an element outside them fails the frame.
+/// program's order. `bounds` holds, for each output, nothing, or its lower then upper check limits
+/// per component, already adjusted for GPU rounding.
 #[derive(Deserialize)]
 #[cfg_attr(test, derive(ts_rs::TS))]
 #[serde(deny_unknown_fields)]
@@ -137,8 +137,7 @@ pub(crate) struct ComputeCall {
 /// next (0 at a step). `params` names the column holding its table of parameters, a row of
 /// vec4s a step, and `attributes` the columns of its attributes: both are read once, when the
 /// process first meets the run. `outputs` names, for each field of its state, the column it's
-/// copied into, or -1 where no one reads it, and `bounds` the field's lowest then highest values,
-/// or nothing.
+/// copied into, or -1 where no one reads it. `bounds` holds check limits as in `ComputeCall`.
 #[derive(Deserialize)]
 #[cfg_attr(test, derive(ts_rs::TS))]
 #[serde(deny_unknown_fields)]
