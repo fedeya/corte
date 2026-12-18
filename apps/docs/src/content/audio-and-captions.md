@@ -549,11 +549,13 @@ Copy only a voice you have the right to use. A voice that asks for nothing, as e
 
 ### A line that ends on a mark
 
-A line lasts as long as its take, and what follows it waits. When the line has to end somewhere the film already chose, on a downbeat, at a hit, where the cut is, give `say` that mark as its `end`. The line starts as long before the mark as its take lasts, its voice as it was said, and `say` returns on the mark. With `{ by: mark }` the line starts now instead and only has to be over by the mark: it's said faster, its pitch kept, if it would run past it.
+Use `yield* Narrator.say("Cut.", { end: hit })` to land the last sound on a mark. The line starts early enough to finish there at its own pace. If it would have to start before now, the error tells you how much earlier to start.
+
+When the film can choose the mark, prepare a take first. It takes no film time and creates no caption until you play it. For a line that lasts exactly one bar, the first downbeat it can reach is the end of that bar.
 
 ```ts
 import { Effect } from "effect"
-import { Film, Speech, Tempo, Video } from "corte-video"
+import { Film, Moment, Speech, Tempo, Video } from "corte-video"
 
 class Narrator extends Speech.Voice<Narrator>()("film/Narrator") {}
 
@@ -562,22 +564,30 @@ const Card = Video.view({ name: "Card", view: (h) => h.group() })
 export const card = Film.shot(
   Card,
   Effect.gen(function* () {
-    // Ends on the next downbeat, however long its take comes out: what follows is on the beat.
-    const downbeat = yield* Tempo.nextLine("bar")
-    yield* Narrator.say("Cut.", { end: downbeat.at })
-    // Starts now and is over by the bar after, said faster if it has to be.
-    const next = yield* Tempo.nextLine("bar")
-    yield* Narrator.say("And then everything changed.", { end: { by: next.at } })
+    const take = yield* Narrator.take("And then everything changed.")
+    const earliest = Moment.add(yield* Film.now, take.length)
+    const downbeat = yield* Tempo.atOrAfter("bar", earliest)
+    yield* take.say({ end: downbeat.at })
+
+    // The reply must fit in the next bar and can finish early.
+    const reply = yield* Narrator.take("Cut.")
+    const now = yield* Film.now
+    const next = yield* Tempo.after("bar", now)
+    const fitted = yield* reply.fit(Moment.distance(now, next.at))
+    yield* fitted.say()
+
+    // Replay that same recording 10% faster with its own mix and caption.
+    const faster = yield* reply.speed(1.1)
+    yield* faster.say({ pan: 0.5, caption: false })
   }),
 )
 ```
 
-- `end: mark` never changes the voice. Its end is the line's last sound, without the quiet the film keeps after a take. A take longer than the time from now to the mark fails the line, saying how much sooner it would have to start: say it sooner, cut words, or move the mark.
-- `end: { by: mark }` says a line up to 1.25 times faster than its voice did. A mark that would need more fails the line, giving the take's length and the room the mark leaves. A line that's over before the mark plays as it was said.
-- Both work with every engine, Chatterbox and Qwen3-TTS included, which take no `speed`. A line's `speed` still asks its voice for a pace.
-- `say` returns the line's `start` and `end` as placed, and with `wait: false` it returns at once, so two voices can land on one mark. `corte timeline` shows where each line starts and ends, and how much faster one was said.
-- `Tempo.nextLine("beat" | "bar")` reads the next line of the grid as it stands, without waiting, as `Tempo.next` would wait for it.
-- A sound ends on a moment with `Sound.play(sound, { sync: "end" })`, played from that moment: a sound goes on at once and may start before now, where a line is said forward.
+- `take.length` measures through the last sound, the room needed for `end`. `take.fullLength` includes trailing quiet, the time `take.say()` waits without a mark. A wholly quiet recording counts in full either way.
+- `Tempo.atOrAfter` includes an exact match. `Tempo.after` always chooses a later line. Both read beats or bars without waiting, using the tempo changes made so far. `Tempo.next` waits and follows later changes too.
+- `take.fit("2 seconds")` returns the same take if it fits. It removes excess trailing quiet first and only then speeds up the speech. The recording keeps its pitch. The result can start now or land on an `end` mark.
+- `take.speed(1.1)` changes playback of the recording. A `speed` option on the voice asks the engine for a different performance. Playback works with every engine, including Chatterbox and Qwen3-TTS. Adjustments compose from the original, with a combined speed from 0.8× to 1.25×. Outside that range the edit fails with `Film.InvalidValueError`.
+- `say` returns the line's `start` and `end`. With `wait: false` it returns at once, so two voices can land on one mark. `corte timeline` shows where each line starts and ends and its playback speed when adjusted.
 
 ### Saying a word right
 

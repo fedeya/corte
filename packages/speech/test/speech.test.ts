@@ -9,6 +9,7 @@ import { services } from "../../../tests/support.ts"
 import * as Chatterbox from "../src/chatterbox.ts"
 import * as Qwen from "../src/qwen.ts"
 import * as English from "../src/english.ts"
+import * as Kokoro from "../src/kokoro.ts"
 import { sha256, takeKey } from "../src/takes.ts"
 import * as SpeechInstall from "../src/install.ts"
 import type { Line } from "../src/line.ts"
@@ -105,7 +106,7 @@ it.effect("says how to install a model that isn't there", () =>
     Effect.gen(function* () {
       // What says a line keys its take: the model, its files, and the voice and language.
       expect(Local.sayer(registry["kitten-nano"], { text: "Hi." })).toBe("kitten-nano@84781d7.2/Leo/en")
-      expect(Local.sayer(registry.kokoro, { text: "Hi.", voice: "bm_george" })).toBe("kokoro@1939ad2/bm_george/en")
+      expect(Local.sayer(registry.kokoro, { text: "Hi.", voice: "bm_george" })).toBe("kokoro@1939ad2.2/bm_george/en")
       const voice = yield* Speech.model("kitten-nano")
       const error = yield* Effect.flip(voice.speak([{ text: "Hi." }]))
       expect(error.message).toBe(
@@ -692,6 +693,17 @@ it.effect("refuses a word by IPA only for a model that reads text, before loadin
     }),
   ).pipe(Effect.provide(services)),
 )
+
+it("splits expanded Kokoro input at the token budget without dropping a word or an oversized run", () => {
+  const phrase = "pˈɔːɹtkʌlɪs."
+  const vocab = new Map(Array.from(new Set(phrase + " ")).map((symbol, index) => [symbol, index + 1]))
+  for (const line of [Array(50).fill(phrase).join(" "), "p".repeat(1021), "p".repeat(510)]) {
+    const groups = Kokoro.tokenGroups(line, vocab)
+    expect(groups.every((group) => group.length > 0 && group.length <= 510)).toBe(true)
+    expect(groups.flat()).toEqual(Array.from(line, (symbol) => vocab.get(symbol)))
+    expect(groups.length).toBe(Math.ceil(line.length / 510))
+  }
+})
 
 it.effect.skipIf(!present("kokoro"))(
   "says a word by the IPA it's given with kokoro, and refuses a symbol it has no phoneme for",

@@ -2,7 +2,7 @@ import { describe, expect, it } from "@effect/vitest"
 import { ConfigProvider, Duration, Effect, FileSystem } from "effect"
 import { stereoPcm16 } from "../../../tests/fixtures/wav.ts"
 import { defaultFont } from "../../../examples/hello-video/settings.ts"
-import { Assets, Film, Mix, Moment, Speech, Video } from "corte-video"
+import { Assets, Film, Mix, Moment, Speech, Tempo, Video } from "corte-video"
 import { clipsOf, stripsOf } from "../../../tests/fixtures/mix.ts"
 import { services } from "../../../tests/support.ts"
 
@@ -342,9 +342,10 @@ describe("A voice that acts", () => {
       expect(loud.message).toBe(
         '"film/Villain" says "Die." at an intensity of 3: an intensity goes from 0, flat, through 1, the voice\'s own, to 2 (in the shot "Black", at 0 s)',
       )
-      // Options built aside skip the check of their fields: the layout still refuses, naming the voice.
+      // The type checker catches saved options too. Untyped callers still get a useful error.
       const acted: Speech.Voice.SayOptions & Speech.Voice.Acted = { intensity: 1.5 }
       const flat = yield* Effect.flip(
+        // @ts-expect-error saved options still require a voice that acts them
         Film.layout(Film.shot(Black, Narrator.say("Hello.", acted))).pipe(Effect.provide(Narrator.toLayer(fake([])))),
       )
       expect(flat.message).toBe(
@@ -406,6 +407,7 @@ describe("A voice that's directed", () => {
       )
       const directed: Speech.Voice.SayOptions & Speech.Voice.Acted = { direction: "whispering" }
       const flat = yield* Effect.flip(
+        // @ts-expect-error saved options still require a voice that acts them
         Film.layout(Film.shot(Black, Villain.say("Die.", directed))).pipe(Effect.provide(Villain.toLayer(actor([])))),
       )
       expect(flat.message).toBe(
@@ -587,7 +589,7 @@ describe("A line that ends on a mark", () => {
       expect(spans(natural)).toEqual([[0, 2]])
       const placed = yield* said(at(3))
       expect(spans(placed)).toEqual([[1, 3]])
-      expect(placed.timing.lines[0]?.fitted).toBeUndefined()
+      expect(placed.timing.lines[0]?.playbackSpeed).toBeUndefined()
       // The shot that says it lasts until the mark.
       expect(Moment.toSeconds(placed.timing.shots[0]?.end ?? Moment.zero)).toBe(3)
       // Its end is its last sound: the quiet after a take isn't part of what lands on the mark.
@@ -616,43 +618,172 @@ describe("A line that ends on a mark", () => {
     }),
   )
 
-  it.effect("says it now and faster only if it would run past a mark it's to be done by", () =>
+  it.effect("measures once, lands on the first bar with room and reuses the original after retiming", () =>
     Effect.gen(function* () {
-      const early = yield* said({ by: at(3) })
-      expect(spans(early)).toEqual([[0, 2]])
-      expect(early.timing.lines[0]?.fitted).toBeUndefined()
-      const faster = yield* said({ by: at(1.8) })
-      expect(spans(faster)).toEqual([[0, 1.8]])
-      expect(faster.timing.lines[0]?.fitted).toBe(1.1111)
-      // The take it plays is its own, kept with the layout's.
-      const played = faster.timing.lines[0]?.take ?? ""
-      expect(played).not.toBe(early.timing.lines[0]?.take)
-      expect(faster.takes.has(played)).toBe(true)
-      // When only the quiet after it runs past the mark, it's left out and the voice is as said.
-      const cut = yield* said({ by: at(2.2) }, trailing)
-      expect(spans(cut)).toEqual([[0, 2.2]])
-      expect(cut.timing.lines[0]?.fitted).toBeUndefined()
+      const asked: Array<ReadonlyArray<string>> = []
+      const layout = yield* Film.layout(
+        Film.shot(
+          Black,
+          Effect.gen(function* () {
+            const take = yield* Narrator.take("Twenty letters here.")
+            const hit = yield* Tempo.atOrAfter("bar", Moment.add(yield* Film.now, take.length))
+            yield* take.say({ end: hit.at })
+            const slow = yield* take.speed(0.8)
+            yield* slow.say({ caption: "Slowly." })
+            const fast = yield* slow.fit("1.8 seconds")
+            yield* fast.say({ end: at(7) })
+            yield* take.say({ caption: false })
+          }),
+        ),
+      ).pipe(Effect.provide([Narrator.toLayer(fake(asked)), Tempo.layer({ bpm: 120 })]))
+      expect(asked).toEqual([["Twenty letters here."]])
+      expect(spans(layout)).toEqual([
+        [0, 2],
+        [2, 4.5],
+        [5.2, 7],
+        [7, 9],
+      ])
+      const [first, slow, fast, last] = layout.timing.lines
+      expect(slow?.playbackSpeed).toBe(0.8)
+      expect(slow?.caption).toBe("Slowly.")
+      expect(fast?.playbackSpeed).toBeCloseTo(2 / 1.8)
+      expect(first?.take).toEqual(last?.take)
+      expect(last?.caption).toBeUndefined()
+      expect(layout.takes.size).toBe(3)
     }),
   )
 
-  it.effect(
-    "refuses a mark with no room for the take, one past how much faster a line is said, and one not after now",
-    () =>
-      Effect.gen(function* () {
-        const refusal = (end: Speech.Voice.SayOptions["end"]) =>
-          Effect.map(Effect.flip(said(end)), ({ message }) => message)
-        expect(yield* refusal(at(1.5))).toBe(
-          '"film/Narrator" says "Twenty letters here." in 2 s, and its mark is 1.5 s from now: it would start 0.5 s before now; say it sooner, cut words or move the mark, or have it said faster with end: { by: mark } (in the shot "Black", at 0 s)',
+  it.effect("keeps the full pause when it fits, trims it before changing speed and measures both lengths", () =>
+    Effect.gen(function* () {
+      const layout = yield* Film.layout(
+        Film.shot(
+          Black,
+          Effect.gen(function* () {
+            const take = yield* Narrator.take("Twenty letters here.")
+            const fits = yield* take.fit("3 seconds")
+            expect(fits).toBe(take)
+            yield* Effect.sleep(take.length)
+            yield* Effect.sleep(take.fullLength)
+            yield* fits.say()
+            const shorter = yield* take.fit("2.2 seconds")
+            yield* shorter.say()
+            const fastest = yield* take.fit("1.6 seconds")
+            yield* fastest.say()
+          }),
+        ),
+      ).pipe(Effect.provide(Narrator.toLayer(trailing)))
+      expect(spans(layout)).toEqual([
+        [4.5, 7],
+        [7, 9.2],
+        [9.2, 10.8],
+      ])
+      expect(layout.timing.lines.map((line) => line.playbackSpeed)).toEqual([undefined, undefined, 1.25])
+    }),
+  )
+
+  it.effect("keeps a measurement without playing it and retries an edit refused due to the estimate", () =>
+    Effect.gen(function* () {
+      const layout = yield* Film.layout(
+        Film.shot(
+          Black,
+          Effect.gen(function* () {
+            const take = yield* Narrator.take("OneLongWord")
+            yield* Narrator.say("Ten there.", { end: Moment.add(yield* Film.now, take.length) })
+          }),
+        ),
+      ).pipe(Effect.provide(Narrator.toLayer(fake([]))))
+      expect(layout.takes.size).toBe(2)
+      expect(spans(layout)).toEqual([[0.1, 1.1]])
+    }),
+  )
+
+  it.effect("composes adjustments without double processing or exceeding the original speed limit", () =>
+    Effect.gen(function* () {
+      const layout = yield* Film.layout(
+        Film.shot(
+          Black,
+          Effect.gen(function* () {
+            const take = yield* Narrator.take("Twenty letters here.")
+            const slower = yield* take.speed(0.8)
+            const normal = yield* slower.speed(1.25)
+            yield* normal.say()
+            const quick = yield* take.speed(1.25)
+            yield* quick.say()
+            yield* (yield* take.fit("1.6 seconds")).say()
+          }),
+        ),
+      ).pipe(Effect.provide(Narrator.toLayer(fake([]))))
+      expect(spans(layout)).toEqual([
+        [0, 2],
+        [2, 3.6],
+        [3.6, 5.2],
+      ])
+      expect(layout.takes.size).toBe(2)
+      expect(layout.timing.lines[1]?.take).toBe(layout.timing.lines[2]?.take)
+    }),
+  )
+
+  it.effect("rejects invalid marks, spans and cumulative speeds with a typed error", () =>
+    Effect.gen(function* () {
+      const refuse = (change: (take: Speech.Voice.Take) => Effect.Effect<Speech.Voice.Take, Film.InvalidValueError>) =>
+        Film.layout(Film.shot(Black, Effect.flatMap(Narrator.take("Twenty letters here."), change))).pipe(
+          Effect.provide(Narrator.toLayer(fake([]))),
+          Effect.flip,
+          Effect.map(({ reason }) => reason),
         )
-        expect(yield* refusal({ by: at(1.5) })).toBe(
-          '"film/Narrator" says "Twenty letters here." in 2 s, and its mark leaves 1.5 s: 1.33 times faster than its voice, past the 1.25 times a line is said faster to be done by its mark; cut words, or move the mark (in the shot "Black", at 0 s)',
-        )
-        expect(yield* refusal(Moment.zero)).toBe(
-          '"film/Narrator" says "Twenty letters here." to end at 0 s, which isn\'t after now, 0 s: a line ends after it\'s said (in the shot "Black", at 0 s)',
-        )
-      }),
+      expect(yield* refuse((t) => t.fit("1.5 seconds"))).toMatchObject({
+        _tag: "InvalidValueError",
+        what: "line",
+        detail: expect.stringContaining("exceed 1.25"),
+      })
+      expect(yield* refuse((t) => t.fit("0 seconds"))).toMatchObject({
+        detail: expect.stringContaining("positive finite"),
+      })
+      for (const rate of [0, 0.7, 1.26, Number.NaN, Infinity]) {
+        expect(yield* refuse((t) => t.speed(rate))).toMatchObject({ detail: expect.stringContaining("combined speed") })
+      }
+      expect(yield* refuse((t) => Effect.flatMap(t.speed(1.2), (f) => f.speed(1.1)))).toMatchObject({
+        detail: expect.stringContaining("combined speed"),
+      })
+      expect((yield* Effect.flip(said(at(1.5)))).message).toContain("start 0.5 s before now")
+      expect((yield* Effect.flip(said(Moment.zero))).message).toContain("isn't after now")
+    }),
+  )
+
+  it.effect("uses the declared pronunciation when a cast has no language and keeps ordinary letters", () =>
+    Effect.gen(function* () {
+      const asked: Array<ReadonlyArray<string>> = []
+      const timeline = Film.shot(
+        Black,
+        Effect.gen(function* () {
+          const take = yield* Narrator.take(["Hello ", Speech.word("Joe", { alias: "garçon" }), "."])
+          yield* take.say()
+          yield* take.say()
+        }),
+      )
+      const layout = yield* Film.layout(timeline).pipe(
+        Effect.provide([Speech.lexicon({ es: { AWS: { alias: "otro" } } }), Narrator.toLayer(fake(asked))]),
+      )
+      expect(asked).toEqual([["Hello garçon."]])
+      expect(layout.timing.lines.map((line) => line.caption)).toEqual(["Hello Joe.", "Hello Joe."])
+    }),
   )
 })
+
+export const takeTypes = (take: Speech.Voice.Take) => {
+  const options = { speed: 1.1, gain: 1, end: at(2), direction: "whisper" }
+  return [
+    // @ts-expect-error placement options are separate from synthesis
+    Ghost.take("Boo.", options),
+    // @ts-expect-error prepared audio cannot be redirected
+    take.say(options),
+    // @ts-expect-error the deadline is a moment, never an implicit speed adjustment
+    Narrator.say("Hello.", { end: { by: at(2) } }),
+    // @ts-expect-error a span must carry its unit
+    take.fit(2),
+    Ghost.take("Boo.", { direction: "whisper" }),
+  ]
+}
 
 // A line is a string, or its parts, among them a word said as it says.
 export const parted = Narrador.say(["Welcome to ", Speech.word("Portcullis", { ipa: "pɔːtˈkʌlɪs" }), "."])

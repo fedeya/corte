@@ -202,29 +202,55 @@ describe("Tempo.set", () => {
   )
 })
 
-describe("Tempo.nextLine", () => {
-  it.effect("reads the next line without waiting: the one after now, or the one it's on with orNow", () =>
+describe("Tempo.atOrAfter", () => {
+  it.effect("includes an exact match and never rounds a later moment back to the previous beat", () =>
     Effect.gen(function* () {
       const read: Array<readonly [number, number, number, number]> = []
       const keep = (line: Tempo.Line) => read.push([seconds(line.at), line.index, line.bar, line.beat])
       yield* layout(
         Effect.gen(function* () {
-          keep(yield* Tempo.nextLine("bar"))
-          keep(yield* Tempo.nextLine("bar", { orNow: true }))
+          const bar = Moment.makeUnsafe("2 seconds")
+          expect((yield* Tempo.after("bar", Moment.zero)).at).toEqual(bar)
+          expect((yield* Tempo.after("bar", bar)).at).toEqual(Moment.makeUnsafe("4 seconds"))
+          keep(yield* Tempo.atOrAfter("bar", bar))
+          keep(yield* Tempo.atOrAfter("bar", Moment.fromFlicksUnsafe(bar.flicks + 1)))
+          keep(yield* Tempo.atOrAfter("bar", Moment.zero))
           yield* Effect.sleep("2.75 seconds")
-          keep(yield* Tempo.nextLine("beat"))
-          keep(yield* Tempo.nextLine("bar"))
+          keep(yield* Tempo.atOrAfter("beat", yield* Film.now))
+          keep(yield* Tempo.atOrAfter("bar", yield* Film.now))
           // It took no time.
           read.push([seconds(yield* Film.now), 0, 0, 0])
         }),
       )
       expect(read).toEqual([
         [2, 4, 1, 0],
+        [4, 8, 2, 0],
         [0, 0, 0, 0],
         [3, 6, 1, 2],
         [4, 8, 2, 0],
         [2.75, 0, 0, 0],
       ])
     }),
+  )
+
+  it.effect("reads past and future lines across tempo changes, including a shortened bar", () =>
+    layout(
+      Effect.gen(function* () {
+        yield* Effect.sleep("1.25 seconds")
+        yield* Tempo.set({ bpm: 60, beatsPerBar: 3 })
+        yield* Effect.sleep("1 second")
+        const past = Moment.makeUnsafe("0.9 seconds")
+        expect(yield* Tempo.atOrAfter("beat", past)).toMatchObject({ at: Moment.makeUnsafe("1 second"), bpm: 120 })
+        expect(yield* Tempo.atOrAfter("bar", past)).toMatchObject({
+          at: Moment.makeUnsafe("1.25 seconds"),
+          bar: 1,
+          bpm: 60,
+        })
+        expect(yield* Tempo.atOrAfter("bar", yield* Film.now)).toMatchObject({
+          at: Moment.makeUnsafe("4.25 seconds"),
+          bar: 2,
+        })
+      }),
+    ).pipe(Effect.asVoid),
   )
 })

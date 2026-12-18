@@ -2,7 +2,7 @@ import type * as Component from "effect/ui/Component"
 import * as Clock from "effect/Clock"
 import * as Context from "effect/Context"
 import type * as Deferred from "effect/Deferred"
-import type * as Duration from "effect/Duration"
+import type * as Wav from "@corte/runtime/Wav"
 import * as Effect from "effect/Effect"
 import * as Option from "effect/Option"
 import type * as Scope from "effect/Scope"
@@ -71,10 +71,7 @@ export type OpenSound = Grouped<Placed>
 export type OpenLine = Grouped<Spoken>
 
 /** A take a voice said, and how long it lasts. */
-export interface Take {
-  readonly wav: Uint8Array
-  readonly length: Duration.Duration
-}
+export type Take = NonNullable<ReturnType<typeof Wav.measure>>
 
 /** A line a run met whose take it doesn't have yet: the layout asks its voice for it before the next. */
 export interface Request {
@@ -146,6 +143,8 @@ export interface FilmRecords {
    * run adds as it meets them.
    */
   readonly takes: Map<string, Take>
+  /** Originals measured and versions played in this run, including takes used only for timing. */
+  readonly usedTakes: Set<string>
   /** The lines this run met without a take, by the key their take will have. */
   readonly requests: Map<string, Request>
   /** The nests laid out so far, by name, in any cut: one name is one nest, as one is one video. */
@@ -203,6 +202,8 @@ export interface Recorder {
    * refuses may be the guess's, so the layout asks for the takes and runs again.
    */
   guessedInNests: boolean
+  /** First time this cut used an estimated duration, even without placing a line. */
+  firstGuess: Moment.Moment | undefined
   /** The nest this recording is, by name: none for the film's own. */
   readonly nest: string | undefined
   /** What `Mix.listen` listened to, by id. */
@@ -245,6 +246,7 @@ const makeCut = (
   scope,
   placements: [],
   guessedInNests: false,
+  firstGuess: undefined,
   nest,
   listenings: new Map(),
 })
@@ -296,6 +298,7 @@ export const makeRecorder = (
       voices: new Map(),
       casts: new Map(),
       takes,
+      usedTakes: new Set(),
       requests: new Map(),
       nests: new Map(),
       placed: new Set(),

@@ -314,11 +314,8 @@ export const Spoken = Schema.Struct({
   ...Span,
   /** The take it plays, by its key in `Film.Layout`'s `takes`. */
   take: Schema.String,
-  /**
-   * How many times faster than its voice said it the line plays, when it had to be to be done by
-   * its mark: 1.1 is a tenth faster.
-   */
-  fitted: Schema.optionalKey(Schema.Finite),
+  /** Playback speed relative to the original recording, when retimed with pitch kept. */
+  playbackSpeed: Schema.optionalKey(Positive),
   ...Mixed,
   /** Where the group cuts this placement and its effects, even if only a tail remains. */
   groupStop: Schema.optionalKey(GroupStop),
@@ -502,7 +499,7 @@ export interface Layout {
    * by `Film.make`: a layout of its own has the placements, not those sounds.
    */
   readonly sounds: ReadonlyMap<string, Sound.Sound>
-  /** The WAV of each line's take, by the key `Timing`'s lines give. */
+  /** The original WAVs measured by the film and each played version, keyed by take. */
   readonly takes: ReadonlyMap<string, Uint8Array>
   /** The nests it lays out, by the name `Film.nest` gave each: its size and its own `Timing`. */
   readonly nests: ReadonlyMap<string, { readonly size: Scene.Viewport; readonly timing: Timing }>

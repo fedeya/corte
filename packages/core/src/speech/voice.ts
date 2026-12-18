@@ -1,26 +1,15 @@
 import * as Context from "effect/Context"
-import * as Duration from "effect/Duration"
+import type * as Duration from "effect/Duration"
 import * as Effect from "effect/Effect"
 import type * as Layer from "effect/Layer"
 import * as Replay from "./replay.ts"
 import type * as Scope from "effect/Scope"
-import { start as startPlayback } from "../audio/playback.ts"
-import {
-  type Group,
-  placementOf,
-  type PlacementOptions,
-  type StripOptions,
-  StripTypeId,
-  stripTarget,
-  type VoiceStrip,
-} from "../audio/routing.ts"
-import { now, type OpenLine, registerCast, refuse, type Take, Timeline } from "../film/timeline.ts"
+import { prepareTake } from "./take.ts"
+import { type Group, type PlacementOptions, type StripOptions, StripTypeId, type VoiceStrip } from "../audio/routing.ts"
+import { registerCast, registerVoice, refuse, Timeline } from "../film/timeline.ts"
+import type { ExactOptions } from "../film/play-range.ts"
 import type { InvalidValueError } from "../film/timing.ts"
-import { placeable } from "../audio/level.ts"
-import { levelsOf } from "../audio/mix-filter.ts"
-import * as Moment from "../moment.ts"
-import * as Wav from "@corte/runtime/Wav"
-import { stretch } from "@corte/audio/Pitch"
+import type * as Moment from "../moment.ts"
 import {
   checkWords,
   isWord,
@@ -58,10 +47,19 @@ export interface Voice<in out Self, in out Key extends string, in out Acts exten
    * `Film.InvalidValueError`, and nothing is said. The line is a string, or its parts, among them a
    * `Speech.word` said as it says: `["Welcome to ", Speech.word("Portcullis", { ipa: "pɔːtˈkʌlɪs" }), "."]`.
    */
-  say(
+  say<const O extends ExactOptions<Voice.SayOptions & Pick<Voice.Acted, Acts>, O>>(
     text: string | ReadonlyArray<string | Word>,
-    options?: Voice.SayOptions & Pick<Voice.Acted, Acts>,
+    options?: O,
   ): Effect.Effect<Voice.Said, InvalidValueError, Self | Timeline>
+  /**
+   * Prepares a reusable take without placing a line or advancing film time.
+   * Its words, performance and pronunciation are fixed here. Choose the caption,
+   * mix and timing each time you call `take.say()` in this film.
+   */
+  take<const O extends ExactOptions<Voice.TakeOptions<Acts>, O>>(
+    text: string | ReadonlyArray<string | Word>,
+    options?: O,
+  ): Effect.Effect<Voice.Take, InvalidValueError, Self | Timeline>
   /**
    * Casts the voice: a Layer of what says its lines, `Speech.model("kokoro")` or one of your own,
    * built once, before film time starts. What plays it acts what the voice `acts`, or it doesn't
@@ -200,7 +198,52 @@ export declare namespace Voice {
    *
    * @category voices
    */
-  export interface SayOptions extends PlacementOptions<"start" | "end"> {
+  export interface SayOptions extends PlaybackOptions, TakeOptions {}
+
+  /**
+   * What the engine is asked to perform. Its speed setting changes synthesis.
+   * Use `take.speed` to retime an existing recording with any engine.
+   *
+   * @category voices
+   */
+  export type TakeOptions<Acts extends Acting = never> = Pick<Acted, Acts> & {
+    /** 1 is the voice's own pace. Above 1 asks the engine to speak faster. */
+    readonly speed?: number | undefined
+  }
+
+  /**
+   * A recording in this film. Preparing and transforming it take no film time.
+   * Each playback has its own caption, mix and stop handle.
+   *
+   * @category voices
+   */
+  export interface Take {
+    /** Time through the last sound, the room needed to land on an `end` mark. */
+    readonly length: Duration.Duration
+    /** Time including any trailing quiet, the duration of `say()` without a mark. */
+    readonly fullLength: Duration.Duration
+    /** Playback speed relative to the recording, including all adjustments. */
+    readonly playbackSpeed: number
+    /** Plays this take now or ending on a mark. */
+    say<const O extends ExactOptions<PlaybackOptions, O>>(options?: O): Effect.Effect<Said, InvalidValueError, Timeline>
+    /**
+     * Changes playback speed relative to this take, preserving pitch. 1.1 is 10% faster.
+     * The combined speed must stay between 0.8 and 1.25 times the original.
+     */
+    speed(factor: number): Effect.Effect<Take, InvalidValueError>
+    /**
+     * Fits within a positive span. Keeps a take that fits, drops excess trailing quiet
+     * first, then speeds up only as needed. Fails above 1.25 times the original speed.
+     */
+    fit(maximum: Moment.Span): Effect.Effect<Take, InvalidValueError>
+  }
+
+  /**
+   * Where and how to play a take in the film.
+   *
+   * @category voices
+   */
+  export interface PlaybackOptions extends PlacementOptions<"start" | "end"> {
     /**
      * The group its voice's strip goes through for this line, instead of the voice's own: a dialogue
      * group, so it's still dialogue.
@@ -208,8 +251,6 @@ export declare namespace Voice {
     readonly through?: Group<"dialogue"> | undefined
     /** Whether `say` waits until the line is said: it does unless this is `false`. */
     readonly wait?: boolean | undefined
-    /** 1 is the voice's own pace; above is faster. */
-    readonly speed?: number | undefined
     /** What captions show while it's said, such as a translation: its text unless set, none with `false`. */
     readonly caption?: string | false | undefined
     /**
@@ -221,16 +262,13 @@ export declare namespace Voice {
      * said. A take longer than the time from now to the mark fails the line with
      * `Film.InvalidValueError`, saying how much sooner it would have to start.
      *
-     * `end: { by: mark }` starts the line now and has it said by the mark. A line that's over
-     * sooner plays as it was said; one that would run past it is said faster, its pitch kept, up to
-     * 1.25 times its voice's pace, and one that would need more fails the line, giving its length
-     * and the room the mark leaves. `corte timeline` shows how much faster each was said.
+     * To shorten the recording explicitly, use `yield* take.fit(room)` before placing it.
      *
      * A sound is placed by its end from the moment it ends on, `Sound.play(sound, { sync: "end" })`,
      * since a sound goes on at once and may start before now; a line is said forward and `say`
      * waits for it, so it takes the mark it's heading for.
      */
-    readonly end?: Moment.Moment | { readonly by: Moment.Moment } | undefined
+    readonly end?: Moment.Moment | undefined
   }
 
   /**
@@ -369,26 +407,17 @@ export const Voice =
   ): Voice<Self, Key, Acts> => {
     const Base = Context.Service<Self, Voice.Implementation<Voice.Acting, unknown>>()(key)
     const declared: ReadonlyArray<Voice.Acting> = options.acts ?? []
-    const say: Voice<Self, Key, Acts>["say"] = Effect.fnUntraced(function* (
+    const prepare = Effect.fnUntraced(function* (
       written: string | ReadonlyArray<string | Word>,
-      line: Voice.SayOptions & Voice.Acted = {},
+      line: Voice.TakeOptions<Voice.Acting> = {},
     ) {
       const implementation = yield* Base
       const recorder = yield* Timeline
       const asked: ReadonlyArray<Part> = typeof written === "string" ? [written] : written
       // What captions show: the words as written.
       const text = writtenOf(asked)
-      yield* stripTarget(voice)
+      registerVoice(recorder, key, voice)
       yield* registerCast(recorder, key, implementation)
-      // Its strip goes through the line's group, or its own: a dialogue group, so its lines stay dialogue.
-      const through = line.through ?? voice.through
-      if (through !== undefined && through.role !== "dialogue") {
-        return yield* refuse(
-          "group",
-          `"${key}" says "${text}" through the group "${through.name}", which goes out as ${String(through.role)}: a voice's lines are dialogue, so give them a group of role "dialogue"`,
-        )
-      }
-      if (through !== undefined) yield* stripTarget(through)
       const speed = line.speed
       if (text.trim().length === 0) return yield* refuse("line", `"${key}" says an empty line: a line has words`)
       if (speed !== undefined && !(Number.isFinite(speed) && speed > 0)) {
@@ -421,8 +450,10 @@ export const Voice =
       const castProblem = checkWords(casts, `"${key}"'s cast lexicon`)
       if (castProblem !== undefined) return yield* refuse("line", castProblem)
       const film = language === undefined ? {} : (films[language] ?? {})
+      const castParts = pronounce(asked, casts)
       if (language === undefined) {
-        const lost = Object.entries(films).find(([, words]) => pronounce(asked, words).some(isWord))
+        const remaining = castParts.filter((part) => typeof part === "string")
+        const lost = Object.entries(films).find(([, words]) => pronounce(remaining, words).some(isWord))
         if (lost !== undefined) {
           return yield* refuse(
             "line",
@@ -430,7 +461,7 @@ export const Voice =
           )
         }
       }
-      const parts = pronounce(pronounce(asked, casts), film)
+      const parts = pronounce(castParts, film)
       const pronounced = parts.filter(isWord)
       const unread = pronounced.find(
         (part) => part.alias === undefined && !(implementation.reads ?? []).includes("ipa"),
@@ -481,138 +512,39 @@ export const Voice =
               },
             ]),
       ])
-      const here = yield* now
-      // A line with a mark plays a take made from its voice's: the part of it that's heard, to end
-      // on the mark, or that part said faster, to be done by it. Kept by the take it's made from
-      // and, by a mark, the room it leaves, so a prepared film plays it without the other.
-      const mark = line.end === undefined ? undefined : "by" in line.end ? line.end.by : line.end
-      const exact = line.end !== undefined && !("by" in line.end)
-      if (mark !== undefined && !Moment.isGreaterThan(mark, here)) {
-        return yield* refuse(
-          "line",
-          `"${key}" says "${text}" to end at ${Moment.toSeconds(mark)} s, which isn't after now, ${Moment.toSeconds(here)} s: a line ends after it's said`,
-        )
-      }
-      const room = mark === undefined ? undefined : Moment.distance(here, mark)
-      const shapedKey =
-        room === undefined
-          ? undefined
-          : JSON.stringify([take, exact ? { end: "heard" } : { by: Duration.toMillis(room) }])
-      const natural = recorder.film.takes.get(take)
-      const shaped = shapedKey === undefined ? undefined : recorder.film.takes.get(shapedKey)
-      let known = shaped ?? natural
-      let played = shaped === undefined ? take : (shapedKey ?? take)
-      let pace: number | undefined
-      if (natural !== undefined && room !== undefined && shapedKey !== undefined) {
-        const heard = heardOf(natural)
-        if (heard === undefined) return yield* refuse("line", `"${key}" says "${text}" in a take corte can't read`)
-        const said = Duration.seconds(heard.samples / heard.sampleRate)
-        const keep = (samples: number, from = heard.samples) => {
-          const made = shaped ?? shape(heard, from, samples)
-          recorder.film.takes.set(shapedKey, made)
-          known = made
-          played = shapedKey
-        }
-        if (exact) {
-          keep(heard.samples)
-        } else if (Duration.isGreaterThan(natural.length, room)) {
-          const fits = Math.max(1, Math.round((Duration.toMillis(room) / 1000) * heard.sampleRate))
-          if (Duration.isGreaterThan(said, room)) {
-            const faster = Duration.toMillis(said) / Duration.toMillis(room)
-            if (faster > fastest) {
-              return yield* refuse(
-                "line",
-                `"${key}" says "${text}" in ${seconds(said)} s, and its mark leaves ${seconds(room)} s: ${faster.toFixed(2)} times faster than its voice, past the ${fastest} times a line is said faster to be done by its mark; cut words, or move the mark`,
-              )
-            }
-            pace = faster
-            keep(fits)
-          } else {
-            // Only the quiet after it runs past the mark: it's left out from there.
-            keep(fits, fits)
-          }
-        } else {
-          known = natural
-          played = take
-        }
-      }
-      // A line this run has no take for yet lasts a guess, or the room to its mark; the layout asks
-      // for its take, and runs again.
-      const guessed = guess(text, speed)
-      const length = known?.length ?? (room === undefined ? guessed : Duration.min(guessed, room))
-      if (exact && known !== undefined && room !== undefined && Duration.isGreaterThan(length, room)) {
-        return yield* refuse(
-          "line",
-          `"${key}" says "${text}" in ${seconds(length)} s, and its mark is ${seconds(room)} s from now: it would start ${seconds(Duration.subtract(length, room))} s before now; say it sooner, cut words or move the mark, or have it said faster with end: { by: mark }`,
-        )
-      }
-      // On its mark, it starts as long before it as it lasts; otherwise now.
-      const end = exact && mark !== undefined ? mark : Moment.add(here, length)
-      const start = exact && mark !== undefined ? Moment.subtract(mark, length) : here
-      // Its envelopes may name its start and its end, which follows its take: without one yet, its
-      // end is where its points let it be nearest the guess, and they're checked again with the take.
-      const opens = new Map([["start", Duration.zero]])
-      const ends =
-        known === undefined ? placeable([line.gain, line.pan, ...levelsOf(line.filters)], "end", opens, length) : length
-      const placement = yield* placementOf(
-        `"${key}" says "${text}"`,
-        `"${text}"`,
-        line,
-        new Map([...opens, ["end", ends]]),
-      )
-      if (known === undefined) {
-        recorder.film.requests.set(take, {
-          voice: key,
-          implementation,
-          line: {
-            text: spoken,
-            ...(pronounced.length === 0 ? {} : { parts }),
-            ...(speed === undefined ? {} : { speed }),
-            ...(intensity === undefined ? {} : { intensity }),
-            ...(direction === undefined ? {} : { direction }),
-          },
-        })
-      }
-      const caption = line.caption === false ? undefined : (line.caption ?? text)
-      const record: OpenLine = {
+      return yield* prepareTake(recorder, voice, take, text, {
         voice: key,
-        ...(options.speaker === undefined ? {} : { speaker: options.speaker }),
-        text,
-        ...(spoken === text ? {} : { said: spoken }),
-        ...(pronounced.length === 0
-          ? {}
-          : {
-              pronounced: pronounced.map(({ written: word, alias, ipa }) => ({
-                word,
-                ...(alias === undefined ? {} : { alias }),
-                ...(ipa === undefined ? {} : { ipa }),
-              })),
-            }),
-        ...(caption === undefined || caption.length === 0 ? {} : { caption }),
-        ...(implementation.language === undefined ? {} : { language: implementation.language }),
-        start,
-        end,
-        take: played,
-        ...(pace === undefined ? {} : { fitted: Number(pace.toFixed(4)) }),
-        ...placement,
-        ...(through === undefined ? {} : { group: through.name }),
-      }
-      recorder.lines.push(record)
-      const { stop: cut, ended } = yield* startPlayback(record, start, end)
-      const said: Voice.Said = { start, end, stop: cut, ended }
-      if (line.wait === false) return said
-      // Waited on by the shot it's said in: if the line runs past the shot's length, that's what ran over.
-      const inShot = recorder.shots.filter(({ outcome }) => outcome === "running").at(-1)
-      if (inShot !== undefined) recorder.waited.set(record, inShot)
-      yield* ended.pipe(Effect.onInterrupt(() => cut))
-      return said
+        implementation,
+        line: {
+          text: spoken,
+          ...(pronounced.length === 0 ? {} : { parts }),
+          ...(speed === undefined ? {} : { speed }),
+          ...(intensity === undefined ? {} : { intensity }),
+          ...(direction === undefined ? {} : { direction }),
+        },
+      })
+    })
+    const take = Effect.fnUntraced(function* (
+      text: string | ReadonlyArray<Part>,
+      line?: Voice.TakeOptions<Voice.Acting>,
+    ) {
+      const prepared = yield* prepare(text, line)
+      prepared.request()
+      return prepared.take
+    })
+    const say = Effect.fnUntraced(function* (
+      text: string | ReadonlyArray<Part>,
+      line?: Voice.SayOptions & Voice.Acted,
+    ) {
+      const prepared = yield* prepare(text, line)
+      return yield* prepared.play(line)
     })
     const toLayer = <E = never, R = never>(
       build:
         | Voice.Implementation<Voice.Acting, unknown>
         | Effect.Effect<Voice.Implementation<Voice.Acting, unknown>, E, R>,
     ): Layer.Layer<Self, E, Exclude<R, Scope.Scope>> => Replay.cast(Base, build)
-    const voice = Object.assign(Base, {
+    const voice: Voice<Self, Key, Acts> = Object.assign(Base, {
       [StripTypeId]: "voice" as const,
       speaker: options.speaker,
       acts: options.acts ?? [],
@@ -621,62 +553,8 @@ export const Voice =
       filters: options.filters ?? [],
       through: options.through,
       say,
+      take,
       toLayer,
     })
     return voice
   }
-
-const seconds = (duration: Duration.Duration) => Number((Duration.toMillis(duration) / 1000).toFixed(3))
-
-// How many times faster than its voice a line is said to be done by its mark, at most.
-const fastest = 1.25
-
-// What a take's quiet is under, as the film trims one: -40 dBFS.
-const quiet = 0.01
-
-interface Heard {
-  readonly sampleRate: number
-  readonly channels: ReadonlyArray<Float32Array>
-  /** Its samples up to its last sound: all of them when it's quiet throughout. */
-  readonly samples: number
-}
-
-const heardTakes = new WeakMap<Take, Heard>()
-
-/** A take's samples and how many of them last until its last sound, on whichever channel. */
-const heardOf = (take: Take): Heard | undefined => {
-  const known = heardTakes.get(take)
-  if (known !== undefined) return known
-  const read = Wav.read(take.wav)
-  if (read === undefined) return undefined
-  const whole = read.channels.reduce((longest, samples) => Math.max(longest, samples.length), 0)
-  let last = whole - 1
-  while (last >= 0 && read.channels.every((samples) => Math.abs(samples[last] ?? 0) <= quiet)) last--
-  const heard = { ...read, samples: last < 0 ? whole : last + 1 }
-  heardTakes.set(take, heard)
-  return heard
-}
-
-/**
- * The first `from` samples of a take as `samples` of them, said faster without changing its pitch
- * when they're fewer, as WSOLA squeezes one, and faded over its last 5 ms, where it's cut.
- */
-const shape = ({ channels, sampleRate }: Heard, from: number, samples: number): Take => {
-  const cut = channels.map((channel) => channel.slice(0, from))
-  const made = samples === from ? cut : stretch(cut, samples, sampleRate)
-  const fade = Math.min(samples, Math.round(0.005 * sampleRate))
-  for (const channel of made) {
-    for (let index = 0; index < fade; index++) {
-      const at = samples - fade + index
-      channel[at] = (channel[at] ?? 0) * (0.5 + 0.5 * Math.cos((Math.PI * (index + 1)) / fade))
-    }
-  }
-  return { wav: Wav.pcm16(made, sampleRate), length: Duration.seconds(samples / sampleRate) }
-}
-
-/** How long a line lasts before its take is said: about two and a half words a second. */
-const guess = (text: string, speed: number | undefined) => {
-  const words = text.split(/\s+/).filter((word) => word.length > 0).length
-  const pace = speed !== undefined && Number.isFinite(speed) && speed > 0 ? speed : 1
-  return Duration.seconds((0.4 + words / 2.5) / pace)
-}

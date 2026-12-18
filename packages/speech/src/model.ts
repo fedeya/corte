@@ -119,7 +119,7 @@ export const chunks = (text: string, limit: number): ReadonlyArray<string> => {
 }
 
 /** The parts of a line one after another, `breath` seconds apart. */
-const join = (parts: ReadonlyArray<Float32Array>, sampleRate: number, breath: number) => {
+export const join = (parts: ReadonlyArray<Float32Array>, sampleRate: number, breath: number) => {
   if (parts.length === 1 && parts[0] !== undefined) return parts[0]
   const gap = Math.floor(breath * sampleRate)
   const joined = new Float32Array(

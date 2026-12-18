@@ -8,8 +8,9 @@ import { InvalidValueError } from "../film/timing.ts"
 // word's phonemes in IPA, as W3C's Pronunciation Lexicon and SSML's <sub> and <phoneme> say it. A
 // film's lexicon gives them by language; a cast's, for its own engine; a line, for one occurrence.
 
-// Symbols IPA writes and no spelling does: an alias with one of them was meant as phonemes.
-const ipaOnly = /[ˈˌːəɐʃʒθðŋɪʊɛɔæʌɑɒɹɾʔɜɝɚçʎɲɣχβɸʁʂʐɕʑɟɖɭɳʈʋɰ]/u
+// Ordinary letters (ç, æ, ð, β, ə and others) also occur in IPA.
+// Only flag phonetic stress and length marks, never an alphabet.
+const ipaOnly = /[ˈˌː]/u
 
 /**
  * How a word is said: an `alias`, other letters the voice reads instead, "chádou" for shadow in a

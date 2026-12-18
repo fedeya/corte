@@ -57,12 +57,15 @@ difficult name and a pause before committing to a full take. See `references/too
   voice (it acts only `intensity`). Listen to every designed voice with `corte listen` before
   committing to it.
 
-- Keep `speed` in ~0.9–1.1 (local TTS degrades outside that range — cut words instead). A line
-  that has to end on a beat or at a cut takes `end: mark`: it starts as long before the mark as
-  its take lasts, and `say` returns on the mark, with `(yield* Tempo.nextLine("bar")).at` for the
-  next downbeat. One that starts now and must be over before something takes `end: { by: mark }`
-  (said up to 1.25× faster, pitch kept, only if it would run past). Never copy a take's length
-  from `corte timeline` into the film, or shave a take by hand. Shape
+- Keep synthesis `speed` near 0.9–1.1. Use `say(text, { end: mark })` to land the last sound
+  on a beat at natural speed. To choose the earliest bar with room, prepare
+  `const take = yield* MC.take(text)`, then
+  `const hit = yield* Tempo.atOrAfter("bar", Moment.add(yield* Film.now, take.length))`
+  and `yield* take.say({ end: hit.at })`. Use `take.fullLength` for playback including trailing quiet.
+  For a fixed deadline, `const fitted = yield* take.fit(Moment.distance(yield* Film.now, mark))`
+  drops excess quiet then speeds up only if needed. Play it with `yield* fitted.say()`.
+  For a deliberate 10% speedup, use `const faster = yield* take.speed(1.1)`. Both keep pitch,
+  between 0.8× and 1.25× the original speed. Check `corte timeline` after placement. Shape
   delivery with punctuation and `Effect.sleep` pauses. A word a voice says wrong (a brand, an
   acronym, an English word in a Spanish line) goes in the film's `Speech.lexicon({ es: { shadow:
   { alias: "chádou" } } })` once, never respelled line by line: captions keep the written word,
