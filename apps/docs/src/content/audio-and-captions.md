@@ -549,7 +549,7 @@ Copy only a voice you have the right to use. A voice that asks for nothing, as e
 
 ### A line that ends on a mark
 
-A line lasts as long as its take, and what follows it waits. When the line has to end somewhere the film already chose, on a downbeat, before the next speaker, at a hit, give `say` that mark as its `end`: the take is said faster or slower to end on it, its pitch kept. With `{ by: mark }` it's only said faster, when it would end after the mark; a line that ends before plays as it was said.
+A line lasts as long as its take, and what follows it waits. When the line has to end somewhere the film already chose, on a downbeat, at a hit, where the cut is, give `say` that mark as its `end`. The line starts as long before the mark as its take lasts, its voice as it was said, and `say` returns on the mark. With `{ by: mark }` the line starts now instead and only has to be over by the mark: it's said faster, its pitch kept, if it would run past it.
 
 ```ts
 import { Effect } from "effect"
@@ -562,20 +562,22 @@ const Card = Video.view({ name: "Card", view: (h) => h.group() })
 export const card = Film.shot(
   Card,
   Effect.gen(function* () {
-    // Done by the next downbeat, faster if it has to be.
+    // Ends on the next downbeat, however long its take comes out: what follows is on the beat.
     const downbeat = yield* Tempo.nextLine("bar")
-    yield* Narrator.say("And then everything changed.", { end: { by: downbeat.at } })
-    // Lands exactly where the next one starts.
+    yield* Narrator.say("Cut.", { end: downbeat.at })
+    // Starts now and is over by the bar after, said faster if it has to be.
     const next = yield* Tempo.nextLine("bar")
-    yield* Narrator.say("Nothing was the same.", { end: next.at })
+    yield* Narrator.say("And then everything changed.", { end: { by: next.at } })
   }),
 )
 ```
 
-- The take is fitted to between 0.8 and 1.25 times the length its voice said it in. A mark that would need more fails the line, saying how long the take is and how long the mark leaves: cut words, or move the mark.
-- It works with every engine, Chatterbox and Qwen3-TTS included, which take no `speed`. With `end`, `speed` still asks the voice for a pace, and the mark decides how long the line lasts.
-- `Said.end` is the mark, or where the take ends before it with `by`. `corte timeline` shows how much each line was fitted.
+- `end: mark` never changes the voice. Its end is the line's last sound, without the quiet the film keeps after a take. A take longer than the time from now to the mark fails the line, saying how much sooner it would have to start: say it sooner, cut words, or move the mark.
+- `end: { by: mark }` says a line up to 1.25 times faster than its voice did. A mark that would need more fails the line, giving the take's length and the room the mark leaves. A line that's over before the mark plays as it was said.
+- Both work with every engine, Chatterbox and Qwen3-TTS included, which take no `speed`. A line's `speed` still asks its voice for a pace.
+- `say` returns the line's `start` and `end` as placed, and with `wait: false` it returns at once, so two voices can land on one mark. `corte timeline` shows where each line starts and ends, and how much faster one was said.
 - `Tempo.nextLine("beat" | "bar")` reads the next line of the grid as it stands, without waiting, as `Tempo.next` would wait for it.
+- A sound ends on a moment with `Sound.play(sound, { sync: "end" })`, played from that moment: a sound goes on at once and may start before now, where a line is said forward.
 
 ### Saying a word right
 

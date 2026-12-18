@@ -556,45 +556,101 @@ describe("A word said as a film says it", () => {
 })
 
 describe("A line that ends on a mark", () => {
-  const lengthOf = (layout: { readonly timing: Film.Timing }) =>
-    layout.timing.lines.map(({ start, end }) => Number((Moment.toSeconds(end) - Moment.toSeconds(start)).toFixed(3)))
+  const spans = (layout: { readonly timing: Film.Timing }) =>
+    layout.timing.lines.map(({ start, end }) => [
+      Number(Moment.toSeconds(start).toFixed(3)),
+      Number(Moment.toSeconds(end).toFixed(3)),
+    ])
   const at = (seconds: number) => Moment.makeUnsafe(Duration.seconds(seconds))
   // "Twenty letters here." is a take of 2 s: takeOf says ten characters a second.
-  const said = (end: Speech.Voice.SayOptions["end"]) =>
+  const said = (end: Speech.Voice.SayOptions["end"], voice: Speech.Voice.Implementation = fake([])) =>
     Film.layout(Film.shot(Black, Effect.asVoid(Narrator.say("Twenty letters here.", { end })))).pipe(
-      Effect.provide(Narrator.toLayer(fake([]))),
+      Effect.provide(Narrator.toLayer(voice)),
     )
+  // A voice whose takes are kept whole, each with half a second of quiet after it.
+  const trailing: Speech.Voice.Implementation = {
+    trim: false,
+    speak: (lines) =>
+      Effect.sync(() =>
+        lines.map(({ text }) => {
+          const samples = (24_000 * text.length) / 10
+          const tone = stereoPcm16(24_000, samples + 12_000)
+          for (let i = 0; i < samples; i++) tone.write(i, 8000, 8000)
+          return tone.bytes
+        }),
+      ),
+  }
 
-  it.effect("fits its take to end on the mark, faster or slower, or only faster by a mark", () =>
+  it.effect("starts it as long before the mark as its take lasts, as its voice said it, and waits for the mark", () =>
     Effect.gen(function* () {
       const natural = yield* said(undefined)
-      expect(lengthOf(natural)).toEqual([2])
-      const faster = yield* said(at(1.8))
-      expect(lengthOf(faster)).toEqual([1.8])
-      expect(faster.timing.lines[0]?.fitted).toBe(0.9)
-      expect(lengthOf(yield* said(at(2.2)))).toEqual([2.2])
-      // By a mark it already ends before, a line plays as said; by one it would pass, faster.
-      const early = yield* said({ by: at(3) })
-      expect(lengthOf(early)).toEqual([2])
-      expect(early.timing.lines[0]?.fitted).toBeUndefined()
-      expect(lengthOf(yield* said({ by: at(1.9) }))).toEqual([1.9])
-      // The fitted take is the one the layout plays, and it has its own.
-      const fitted = faster.timing.lines[0]?.take ?? ""
-      expect(fitted).not.toBe(natural.timing.lines[0]?.take)
-      expect(faster.takes.has(fitted)).toBe(true)
+      expect(spans(natural)).toEqual([[0, 2]])
+      const placed = yield* said(at(3))
+      expect(spans(placed)).toEqual([[1, 3]])
+      expect(placed.timing.lines[0]?.fitted).toBeUndefined()
+      // The shot that says it lasts until the mark.
+      expect(Moment.toSeconds(placed.timing.shots[0]?.end ?? Moment.zero)).toBe(3)
+      // Its end is its last sound: the quiet after a take isn't part of what lands on the mark.
+      expect(spans(yield* said(undefined, trailing))).toEqual([[0, 2.5]])
+      expect(spans(yield* said(at(3), trailing))).toEqual([[1, 3]])
     }),
   )
 
-  it.effect("refuses a mark the take can't be fitted to, and one at or before the line starts", () =>
+  it.effect("lands two voices on one mark, neither waiting for the other", () =>
     Effect.gen(function* () {
-      const refusal = (end: Moment.Moment) => Effect.map(Effect.flip(said(end)), ({ message }) => message)
-      expect(yield* refusal(at(1))).toBe(
-        '"film/Narrator" says "Twenty letters here." in 2 s, and its mark leaves 1 s: 2.00 times faster than its voice, past the 0.8 to 1.25 times its take a line is fitted to; cut words, or move the mark (in the shot "Black", at 0 s)',
-      )
-      expect(yield* refusal(Moment.zero)).toBe(
-        '"film/Narrator" says "Twenty letters here." to end at 0 s, which isn\'t after it starts, at 0 s: a line ends after it starts (in the shot "Black", at 0 s)',
-      )
+      const layout = yield* Film.layout(
+        Film.shot(
+          Black,
+          Effect.gen(function* () {
+            const count = yield* Narrator.say("Twenty letters here.", { end: at(4), wait: false })
+            expect(Moment.toSeconds(count.start)).toBe(2)
+            yield* Fox.say("Ten there.", { end: at(4) })
+          }),
+        ),
+      ).pipe(Effect.provide([Narrator.toLayer(fake([])), Fox.toLayer(fake([]))]))
+      expect(spans(layout)).toEqual([
+        [2, 4],
+        [3, 4],
+      ])
+      expect(layout.timing.problems).toEqual([])
     }),
+  )
+
+  it.effect("says it now and faster only if it would run past a mark it's to be done by", () =>
+    Effect.gen(function* () {
+      const early = yield* said({ by: at(3) })
+      expect(spans(early)).toEqual([[0, 2]])
+      expect(early.timing.lines[0]?.fitted).toBeUndefined()
+      const faster = yield* said({ by: at(1.8) })
+      expect(spans(faster)).toEqual([[0, 1.8]])
+      expect(faster.timing.lines[0]?.fitted).toBe(1.1111)
+      // The take it plays is its own, kept with the layout's.
+      const played = faster.timing.lines[0]?.take ?? ""
+      expect(played).not.toBe(early.timing.lines[0]?.take)
+      expect(faster.takes.has(played)).toBe(true)
+      // When only the quiet after it runs past the mark, it's left out and the voice is as said.
+      const cut = yield* said({ by: at(2.2) }, trailing)
+      expect(spans(cut)).toEqual([[0, 2.2]])
+      expect(cut.timing.lines[0]?.fitted).toBeUndefined()
+    }),
+  )
+
+  it.effect(
+    "refuses a mark with no room for the take, one past how much faster a line is said, and one not after now",
+    () =>
+      Effect.gen(function* () {
+        const refusal = (end: Speech.Voice.SayOptions["end"]) =>
+          Effect.map(Effect.flip(said(end)), ({ message }) => message)
+        expect(yield* refusal(at(1.5))).toBe(
+          '"film/Narrator" says "Twenty letters here." in 2 s, and its mark is 1.5 s from now: it would start 0.5 s before now; say it sooner, cut words or move the mark, or have it said faster with end: { by: mark } (in the shot "Black", at 0 s)',
+        )
+        expect(yield* refusal({ by: at(1.5) })).toBe(
+          '"film/Narrator" says "Twenty letters here." in 2 s, and its mark leaves 1.5 s: 1.33 times faster than its voice, past the 1.25 times a line is said faster to be done by its mark; cut words, or move the mark (in the shot "Black", at 0 s)',
+        )
+        expect(yield* refusal(Moment.zero)).toBe(
+          '"film/Narrator" says "Twenty letters here." to end at 0 s, which isn\'t after now, 0 s: a line ends after it\'s said (in the shot "Black", at 0 s)',
+        )
+      }),
   )
 })
 

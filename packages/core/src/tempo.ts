@@ -291,12 +291,12 @@ const lineAt = Effect.fnUntraced(function* (of: "beat" | "bar", orNow: boolean) 
  * class Narrator extends Speech.Voice<Narrator>()("film/Narrator") {}
  * const Card = Video.view({ name: "Card", view: (h) => h.group() })
  *
- * // The line is done by the next downbeat, said faster if it has to be.
+ * // The line ends on the next downbeat, and what follows it is on the beat.
  * export const card = Film.shot(
  *   Card,
  *   Effect.gen(function* () {
  *     const downbeat = yield* Tempo.nextLine("bar")
- *     yield* Narrator.say("And then everything changed.", { end: { by: downbeat.at } })
+ *     yield* Narrator.say("Cut.", { end: downbeat.at })
  *   }),
  * )
  * ```

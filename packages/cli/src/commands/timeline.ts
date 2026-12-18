@@ -29,7 +29,7 @@ interface Scheduled {
   readonly caption?: string
   /** What its voice was given to say, when a pronounced word made it other than what's written. */
   readonly said?: string
-  /** How long its take plays against how long its voice said it, when it was fitted to a mark. */
+  /** How many times faster than its voice said it the line plays, to be done by its mark. */
   readonly fitted?: number
   readonly source: string
   /** The nest placements it comes through, as `intro #0 / phone #1`, when it's a nest's. */
@@ -344,7 +344,9 @@ export const timeline = Command.make(
             const nested = clip.nest === undefined ? "" : ` · in ${clip.nest}`
             const said = clip.said === undefined ? "" : ` · said "${clip.said}"`
             const fitted =
-              clip.fitted === undefined ? "" : ` · fitted to ${clip.fitted.toFixed(2)}× its take, to end on its mark`
+              clip.fitted === undefined
+                ? ""
+                : ` · ${clip.fitted.toFixed(2)}× faster than its voice, to be done by its mark`
             return {
               ...clip,
               kind: clip.role,

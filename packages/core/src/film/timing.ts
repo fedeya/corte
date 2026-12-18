@@ -315,8 +315,8 @@ export const Spoken = Schema.Struct({
   /** The take it plays, by its key in `Film.Layout`'s `takes`. */
   take: Schema.String,
   /**
-   * How long its take plays against how long its voice said it, when it was fitted to end on a
-   * mark: 0.9 is a tenth faster.
+   * How many times faster than its voice said it the line plays, when it had to be to be done by
+   * its mark: 1.1 is a tenth faster.
    */
   fitted: Schema.optionalKey(Schema.Finite),
   ...Mixed,
