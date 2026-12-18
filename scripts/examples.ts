@@ -1,5 +1,6 @@
 import { BunRuntime, BunServices } from "@effect/platform-bun"
-import { Clock, Console, DateTime, Effect, FileSystem, Option, Path, Schema, Stdio, Stream } from "effect"
+import { Clock, Console, DateTime, Effect, FileSystem, Option, Path, Schema, Stream } from "effect"
+import { CliError, Command, Flag } from "effect/cli"
 import { ChildProcess, ChildProcessSpawner } from "effect/process"
 
 // The example films in examples/, rendered to watch: what `bun run examples` does, and what the
@@ -16,7 +17,11 @@ import { ChildProcess, ChildProcessSpawner } from "effect/process"
 // that a frame is unchanged still runs its sources of pixels, so films built on them take a while
 // even when nothing changed: a second run of all of them takes about half as long as the first.
 
-class ExamplesError extends Schema.TaggedError<ExamplesError>()("ExamplesError", { message: Schema.String }) {}
+class ExamplesError extends Schema.TaggedError<ExamplesError>()("ExamplesError", { message: Schema.String }) {
+  override get [CliError.userMessage]() {
+    return this.message
+  }
+}
 
 /** An example film, found in examples/. */
 export const Example = Schema.Struct({
@@ -284,26 +289,21 @@ const earlier = Effect.fn("Examples.earlier")(function* (base: string) {
   })
 })
 
-const program = Effect.gen(function* () {
+/** Renders the chosen films, or lists them with `list`. */
+const main = Effect.fn("Examples.main")(function* ({ only, list }: { only: Option.Option<string>; list: boolean }) {
   const fs = yield* FileSystem.FileSystem
   const path = yield* Path.Path
   const base = root(path)
-  const args = yield* (yield* Stdio.Stdio).args
-  const onlyAt = args.indexOf("--only")
-  const only = onlyAt === -1 ? undefined : args[onlyAt + 1]
-  if (onlyAt !== -1 && only === undefined) return yield* new ExamplesError({ message: "--only needs some text" })
-  const unknown = args.filter((arg, index) => arg !== "--list" && arg !== "--only" && index !== onlyAt + 1)
-  if (unknown.length > 0) {
-    return yield* new ExamplesError({
-      message: `unexpected arguments: ${unknown.join(", ")}. Usage: bun run examples [--only <text>] [--list]`,
-    })
+  const examples = yield* findExamples(base)
+  const chosen = Option.match(only, {
+    onNone: () => examples,
+    onSome: (text) => examples.filter((example) => example.path.includes(text)),
+  })
+  if (chosen.length === 0) {
+    return yield* new ExamplesError({ message: `no film's path holds "${Option.getOrElse(only, () => "")}"` })
   }
 
-  const examples = yield* findExamples(base)
-  const chosen = only === undefined ? examples : examples.filter((example) => example.path.includes(only))
-  if (chosen.length === 0) return yield* new ExamplesError({ message: `no film's path holds "${only}"` })
-
-  if (args.includes("--list")) {
+  if (list) {
     for (const example of chosen) yield* Console.log(`${example.path}\n  ${example.summary}`)
     return yield* Console.log(`${chosen.length} films`)
   }
@@ -344,4 +344,18 @@ const program = Effect.gen(function* () {
   }
 })
 
-if (import.meta.main) BunRuntime.runMain(program.pipe(Effect.provide(BunServices.layer)))
+const command = Command.make(
+  "examples",
+  {
+    only: Flag.String("only").pipe(
+      Flag.withDescription("Render only the films whose path holds this text, such as features/ or Harbor"),
+      Flag.optional,
+    ),
+    list: Flag.Boolean("list").pipe(Flag.withDescription("List the films and what each shows, without rendering")),
+  },
+  main,
+).pipe(Command.withDescription("Render every example film into out/examples, with a gallery to watch them"))
+
+if (import.meta.main) {
+  BunRuntime.runMain(command.pipe(Command.run({ version: "0.0.0" }), Effect.provide(BunServices.layer)))
+}

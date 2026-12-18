@@ -1,5 +1,5 @@
 import { BunFileSystem } from "@effect/platform-bun"
-import { Effect, FileSystem, Option, Path, Schema, Stream } from "effect"
+import { Effect, Fiber, FileSystem, Option, Path, Schema, Stream } from "effect"
 import type { Connect } from "vite"
 import { commandFor, findExamples, layout, ManifestJson, Outcome } from "../../scripts/examples.ts"
 import { type ExampleFilm, type ExamplesData, mediaBase } from "./src/examples.ts"
@@ -57,21 +57,40 @@ const types = new Map([
   [".log", "text/plain; charset=utf-8"],
 ])
 
-/** The bytes a `Range` header asks for of a file of `size` bytes, all of them without one. */
-const rangeOf = (header: string | undefined, size: number) => {
+/**
+ * The bytes a `Range` header asks for of a file of `size` bytes, as HTTP reads one: `bytes=a-b`,
+ * `bytes=a-` to the end, or `bytes=-n` for the last n. A header in any other form is ignored, so the
+ * whole file goes; none when what it asks for starts past the end, which is answered with 416.
+ */
+export const rangeOf = (header: string | undefined, size: number) => {
+  const whole = Option.some({ start: 0, end: size - 1, partial: false })
   const range = /^bytes=(\d*)-(\d*)$/.exec(header ?? "")
-  if (range === null) return Option.some({ start: 0, end: size - 1, partial: false })
-  const start = range[1] ? Number(range[1]) : 0
-  const end = range[2] ? Math.min(Number(range[2]), size - 1) : size - 1
-  return start > end ? Option.none() : Option.some({ start, end, partial: true })
+  if (range === null) return whole
+  const [, first = "", last = ""] = range
+  if (first === "" && last === "") return whole
+  if (first === "") {
+    const suffix = Number(last)
+    return suffix === 0 || size === 0
+      ? Option.none()
+      : Option.some({ start: Math.max(0, size - suffix), end: size - 1, partial: true })
+  }
+  const start = Number(first)
+  const end = last === "" ? size - 1 : Math.min(Number(last), size - 1)
+  if (last !== "" && Number(last) < start) return whole
+  return start >= size ? Option.none() : Option.some({ start, end, partial: true })
 }
 
-/** Writes a chunk, then waits for the response to drain when its buffer is full. */
+/**
+ * Writes a chunk, then waits for the response to drain when its buffer is full. Interrupted, as
+ * when the player goes away, it stops waiting.
+ */
 const write = (response: ServerResponse, chunk: Uint8Array) =>
   response.write(chunk)
     ? Effect.void
     : Effect.callback<void>((resume) => {
-        response.once("drain", () => resume(Effect.void))
+        const drained = () => resume(Effect.void)
+        response.once("drain", drained)
+        return Effect.sync(() => response.off("drain", drained))
       })
 
 /** Sends `file`, or the part of it `request` asks for, as `type`. */
@@ -115,10 +134,12 @@ export const mediaMiddleware =
     const file = path.join(folder, decodeURIComponent(url.slice(mediaBase.length).split("?")[0] ?? ""))
     const type = types.get(path.extname(file))
     if (type === undefined || !file.startsWith(`${folder}${path.sep}`)) return next()
-    Effect.runFork(
+    const sending = Effect.runFork(
       send(file, type, request, response).pipe(
         Effect.catch(() => Effect.sync(() => (response.headersSent ? response.destroy() : next()))),
         Effect.provide(BunFileSystem.layer),
       ),
     )
+    // A player that seeks or leaves closes its request: stop reading the file for it.
+    response.once("close", () => Effect.runFork(Fiber.interrupt(sending)))
   }

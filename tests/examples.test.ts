@@ -1,6 +1,7 @@
 import { expect, it } from "@effect/vitest"
 import { BunServices } from "@effect/platform-bun"
-import { Effect, Option, Schema } from "effect"
+import { Effect, Option, Schema, Stream } from "effect"
+import { ChildProcess } from "effect/process"
 import {
   commandFor,
   type ExampleManifest,
@@ -120,3 +121,15 @@ it("writes a gallery that plays what rendered and says how to render what didn't
   expect(html).toContain('<a href="logs/pelota/Pelota.log">')
   expect(html).toContain("2 films, rendered with <code>bun run examples</code> on 2026-12-18.")
 })
+
+// An argument the command doesn't know must stop it before it renders anything: a full run takes
+// minutes, and --help or a typo shouldn't start one.
+it.effect("refuses an argument it doesn't know instead of rendering every film", () =>
+  Effect.gen(function* () {
+    const handle = yield* ChildProcess.make("bun", ["scripts/examples.ts", "--bogus", "--list"], { cwd: root })
+    const said = yield* handle.all.pipe(Stream.decodeText(), Stream.mkString)
+    expect(yield* handle.exitCode).not.toBe(0)
+    expect(said).toContain("Unrecognized flag: --bogus")
+    expect(said).not.toContain("examples/")
+  }).pipe(Effect.scoped, Effect.provide(BunServices.layer)),
+)

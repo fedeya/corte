@@ -1,8 +1,8 @@
 import { expect, it } from "@effect/vitest"
 import { BunServices } from "@effect/platform-bun"
-import { Effect, FileSystem, Path, Schema } from "effect"
+import { Effect, FileSystem, Option, Path, Schema } from "effect"
 import { ManifestJson } from "../../../scripts/examples.ts"
-import { examplesData } from "../examples.ts"
+import { examplesData, rangeOf } from "../examples.ts"
 import type { ExamplesData } from "./examples.ts"
 
 // A repository with one example film, and out/examples as `bun run examples` leaves it when asked.
@@ -93,3 +93,21 @@ it.effect("lists every film with its command before anything is rendered", () =>
     ])
   }).pipe(Effect.scoped, Effect.provide(BunServices.layer)),
 )
+
+it("serves the bytes a player's Range header asks for, as HTTP reads one", () => {
+  const part = (start: number, end: number) => Option.some({ start, end, partial: true })
+  const whole = Option.some({ start: 0, end: 999, partial: false })
+  expect(rangeOf(undefined, 1000)).toEqual(whole)
+  expect(rangeOf("bytes=0-99", 1000)).toEqual(part(0, 99))
+  expect(rangeOf("bytes=900-", 1000)).toEqual(part(900, 999))
+  expect(rangeOf("bytes=900-5000", 1000)).toEqual(part(900, 999))
+  // The last 100 bytes, where an MP4 often keeps what a player reads first.
+  expect(rangeOf("bytes=-100", 1000)).toEqual(part(900, 999))
+  expect(rangeOf("bytes=-5000", 1000)).toEqual(part(0, 999))
+  expect(rangeOf("bytes=1000-", 1000)).toEqual(Option.none())
+  expect(rangeOf("bytes=-0", 1000)).toEqual(Option.none())
+  // Forms HTTP doesn't define are ignored: the whole file goes.
+  expect(rangeOf("bytes=50-10", 1000)).toEqual(whole)
+  expect(rangeOf("bytes=-", 1000)).toEqual(whole)
+  expect(rangeOf("items=0-1", 1000)).toEqual(whole)
+})
