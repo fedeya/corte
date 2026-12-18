@@ -237,10 +237,11 @@ rest (the music's license doesn't change).
 
 ## Voices and word timings
 
-- corte's local voices (`Speech.model`: Supertonic, Kokoro, Kitten, and Chatterbox for lines that
-  act) come first: free, offline, cached, and each line lasts as long as its take.
+- corte's local voices (`Speech.model`: Supertonic, Kokoro, Kitten, Chatterbox for lines that
+  act, and Qwen3-TTS for characters designed from a description and lines directed in words) come
+  first: free, offline, cached, and each line lasts as long as its take.
 - ElevenLabs has its own cast, `ElevenLabs.voice("voice-id", { model, language })`, which acts an
-  intensity and keeps its takes; it needs the user's `ELEVENLABS_API_KEY`, so ask before using it.
+  intensity, and with `eleven_v3` or `eleven_v4` a line's `direction`, and keeps its takes; it needs the user's `ELEVENLABS_API_KEY`, so ask before using it.
 - Other cloud voices (OpenAI's speech models and the like) cast a voice as a model does, with an engine
   of your own: `Narrator.toLayer({ language: "en", speak: (lines) => … })`, an Effect that gives
   one WAV for each line, in order, calling the service with `HttpClient`. Wrap it in

@@ -1,6 +1,5 @@
 import * as Cause from "effect/Cause"
 import * as Context from "effect/Context"
-import * as Duration from "effect/Duration"
 import * as Effect from "effect/Effect"
 import * as Exit from "effect/Exit"
 import * as Match from "effect/Match"
@@ -137,8 +136,7 @@ const final = <E>(recorder: Recorder, outcome: FilmTime.Outcome<void, E>) => {
   const at = refused.value.at
   // A nest timed from a guess may have moved anything after it: a placement's bounds, the film's cuts.
   if (recorder.guessedInNests) return false
-  const guessed = recorder.lines.filter(({ take }) => recorder.film.requests.has(take))
-  return at !== undefined && guessed.every(({ start }) => Moment.isGreaterThan(start, at))
+  return at !== undefined && (recorder.firstGuess === undefined || Moment.isGreaterThan(recorder.firstGuess, at))
 }
 
 // A cut runs from its own zero, outside any shot that called it. Its finalizers see how
@@ -169,7 +167,7 @@ const runCut = <A, E, R>(
   )
 
 // Keep 30 ms before and 150 ms after speech above -40 dBFS, whichever channel it is on.
-const speechTrim = { threshold: 0.01, beforeSeconds: 0.03, afterSeconds: 0.15 }
+const speechTrim = { beforeSeconds: 0.03, afterSeconds: 0.15 }
 
 // Asks each voice for the takes a run met without, all of a voice's at once, and keeps them.
 const sayRequested = Effect.fnUntraced(function* (requests: ReadonlyMap<string, Request>, takes: Map<string, Take>) {
@@ -209,7 +207,7 @@ const sayRequested = Effect.fnUntraced(function* (requests: ReadonlyMap<string, 
               : "its voice's take has no samples"
         return yield* unsaid([line.text], new Error(message))
       }
-      takes.set(key, { wav: take.wav, length: Duration.seconds(take.samples / take.sampleRate) })
+      takes.set(key, take)
     }
   }
 })
@@ -271,13 +269,12 @@ const finish = Effect.fnUntraced(function* <E, R>(
   }
   const timing = yield* settle(recorder)
   const { film } = recorder
-  // The takes its lines play, and its nests' own.
-  const takes = new Map(
-    [...timing.lines, ...[...film.nests.values()].flatMap((nest) => nest.timing.lines)].flatMap(({ take }) => {
-      const said = film.takes.get(take)
-      return said === undefined ? [] : [[take, said.wav] as const]
-    }),
-  )
+  // Workers replay the edit, including decisions based on takes that were never played.
+  const takes = new Map<string, Uint8Array>()
+  for (const key of film.usedTakes) {
+    const take = film.takes.get(key)
+    if (take !== undefined) takes.set(key, take.wav)
+  }
   const laidOut: Layout = {
     timing,
     views: film.views,
@@ -412,7 +409,7 @@ export const nest = <A, E, R>(
     const recorder = makeNestRecorder(parent, name, yield* Scope.make(), tempo)
     const outcome = runCut(program, context, recorder)
     // A nest timed from a guess makes the cut that laid it out guessed too, whatever it ends in.
-    if (recorder.guessedInNests || recorder.lines.some(({ take }) => recorder.film.requests.has(take))) {
+    if (recorder.guessedInNests || recorder.firstGuess !== undefined) {
       parent.guessedInNests = true
     }
     const exit = yield* timelineExit(recorder, outcome).pipe(

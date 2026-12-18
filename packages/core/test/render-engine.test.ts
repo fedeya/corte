@@ -243,7 +243,11 @@ it.live(
         })
         const guided = Film.make({video:${JSON.stringify(video)}, timeline:()=>Effect.gen(function*(){
           yield* Film.shot(Meter,Effect.gen(function*(){
-            yield* Guide.say("hello")
+            const clock = yield* Guide.take("clock")
+            const hello = yield* Guide.take("hello")
+            const quick = yield* hello.fit("250 millis")
+            yield* quick.say()
+            yield* Effect.sleep(clock.fullLength)
             yield* Pilot.say("world")
             return {heard: yield* Mix.listen("master")}
           }))
@@ -252,8 +256,8 @@ it.live(
       `
       yield* fs.writeFileString(entry, cast)
       const prepared = yield* Movie.open(entry)
-      expect(prepared.layout.takes.size).toBe(2)
-      expect(prepared.video.durationInFrames).toBe(21)
+      expect(prepared.layout.takes.size).toBe(4)
+      expect(prepared.video.durationInFrames).toBe(27)
       const serial = output + ".serial.mp4"
       const colors = (events: ReadonlyArray<Movie.Progress>) =>
         events
@@ -272,7 +276,7 @@ it.live(
         spawner.string(ChildProcess.make("ffmpeg", ["-v", "error", "-i", path, "-map", "0:a:0", "-f", "hash", "-"]))
       expect(yield* hash(output)).toEqual(yield* hash(serial))
       expect((yield* fs.readDirectory(directory)).some((name) => name.startsWith(".video-"))).toBe(false)
-      yield* fs.writeFileString(entry, cast.replace('Guide.say("hello")', 'Guide.say("different")'))
+      yield* fs.writeFileString(entry, cast.replace('Guide.take("hello")', 'Guide.take("different")'))
       const changed = yield* Effect.flip(Movie.render(prepared, { output, processes: 2 }))
       expect(changed).toMatchObject({ _tag: "RenderError", reason: { _tag: "WorkerFailed" } })
     }).pipe(Effect.scoped, Effect.provide(drawing)),

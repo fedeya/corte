@@ -789,10 +789,15 @@ export type HeardLine = Audible & {
   /** What it says. */
   readonly text: string
 } & (
-    | (WithoutWords & { readonly understood?: never })
+    | (WithoutWords & { readonly understood?: never; readonly misheard?: never })
     | (WithWords & {
         /** The share of the line's words the model got, from 0 to 1. */
         readonly understood: number
+        /**
+         * The words a `Speech.word` or a lexicon pronounces in it that the model didn't write down
+         * as written, when it has any: a pronunciation to check by ear.
+         */
+        readonly misheard?: ReadonlyArray<string>
       })
   )
 
@@ -967,6 +972,7 @@ export const listen = Effect.fn("Movie.listen")(function* <E, E2 = never, R = ne
       text: line.text,
       speaker: line.speaker,
       language: line.language,
+      pronounced: (line.pronounced ?? []).map(({ word }) => word),
       recording: undefined,
       cut,
       from,
@@ -979,6 +985,7 @@ export const listen = Effect.fn("Movie.listen")(function* <E, E2 = never, R = ne
         text: "",
         speaker: undefined,
         language: undefined,
+        pronounced: [],
         recording: name,
         cut: false,
         from,
@@ -1075,6 +1082,13 @@ export const listen = Effect.fn("Movie.listen")(function* <E, E2 = never, R = ne
                 recognition: "recognized" as const,
                 transcript,
                 understood: Words.understood(line.text, transcript, spellers.get(line.language), line.language),
+                ...(line.pronounced.length === 0
+                  ? {}
+                  : {
+                      misheard: line.pronounced.filter(
+                        (word) => Words.understood(word, transcript, spellers.get(line.language), line.language) < 1,
+                      ),
+                    }),
               }),
         }
       : {
@@ -1138,6 +1152,16 @@ export const listen = Effect.fn("Movie.listen")(function* <E, E2 = never, R = ne
       comparable[index] === true
     ) {
       warnings.push({ frame: onFrame(line), message: `${who(line)} is heard as "${line.transcript}"` })
+    } else if (
+      line._tag === "Line" &&
+      line.recognition === "recognized" &&
+      (line.misheard ?? []).length > 0 &&
+      comparable[index] === true
+    ) {
+      warnings.push({
+        frame: onFrame(line),
+        message: `${who(line)} is heard as "${line.transcript}", without ${(line.misheard ?? []).map((word) => `"${word}"`).join(", ")}: check how it's pronounced`,
+      })
     }
   }
   if (delivery === undefined && Number.isFinite(loudness) && Math.abs(loudness - platformLoudness) > 4) {

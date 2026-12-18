@@ -27,6 +27,11 @@ export interface File {
   readonly path: string
   readonly size: number
   readonly sha256: string
+  /**
+   * The Hugging Face repository the file comes from, pinned to a commit, when it isn't the model's
+   * own: a tokenizer or a decoder another export ships. It lands at the same `path`.
+   */
+  readonly from?: { readonly repository: string; readonly revision: string } | undefined
 }
 
 /** A model that corte downloads into its cache, once, and runs on this machine. */
@@ -122,7 +127,7 @@ export const install = Effect.fn("Model.install")(function* (model: Download) {
     model.files,
     (file) =>
       download({
-        url: `https://huggingface.co/${model.repository}/resolve/${model.revision}/${file.path}`,
+        url: `https://huggingface.co/${file.from?.repository ?? model.repository}/resolve/${file.from?.revision ?? model.revision}/${file.path}`,
         file: path.join(root, file.path),
         size: file.size,
         sha256: file.sha256,

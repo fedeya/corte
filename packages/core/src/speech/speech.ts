@@ -1,4 +1,5 @@
 export { Voice } from "./voice.ts"
+export { Lexicon, lexicon, Pronunciation, Word, word, type Words } from "./pronunciation.ts"
 
 /**
  * A sound to write down: one channel of samples, and its language when it's known.

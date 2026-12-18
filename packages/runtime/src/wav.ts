@@ -136,29 +136,29 @@ export const read = (
   return { sampleRate, channels }
 }
 
-/** Measure without decoding whole channels. An entirely quiet recording stays whole. */
+/** Measure without decoding whole channels. `heard` counts samples through the last sound above -40 dBFS by default. An entirely quiet recording stays whole. */
 export const measure = (
   bytes: Uint8Array,
-  trim?: { readonly threshold: number; readonly beforeSeconds: number; readonly afterSeconds: number },
+  trim?: { readonly threshold?: number; readonly beforeSeconds: number; readonly afterSeconds: number },
 ) => {
   const found = located(bytes)
   if (found === undefined) return undefined
   const { view, count, sampleRate, width, start, length } = found
-  const whole = { wav: bytes, samples: length, sampleRate }
-  if (trim === undefined) return whole
+  const threshold = trim?.threshold ?? 0.01
   const loud = (frame: number) => {
     for (let channel = 0; channel < count; channel++) {
       const offset = start + (frame * count + channel) * width
       const sample = width === 4 ? view.getFloat32(offset, true) : view.getInt16(offset, true) / 32_768
-      if (Math.abs(sample) > trim.threshold) return true
+      if (Math.abs(sample) > threshold) return true
     }
     return false
   }
-  let first = 0
-  while (first < length && !loud(first)) first++
-  if (first === length) return whole
   let last = length - 1
-  while (last > first && !loud(last)) last--
+  while (last >= 0 && !loud(last)) last--
+  const whole = { wav: bytes, samples: length, sampleRate, heard: last < 0 ? length : last + 1 }
+  if (trim === undefined || last < 0) return whole
+  let first = 0
+  while (first < last && !loud(first)) first++
   const from = Math.max(0, first - Math.round(trim.beforeSeconds * sampleRate))
   const to = Math.min(length, last + 1 + Math.round(trim.afterSeconds * sampleRate))
   if (from === 0 && to === length) return whole
@@ -166,5 +166,5 @@ export const measure = (
   const body = bytes.subarray(start + from * blockAlign, start + to * blockAlign)
   const trimmed = allocate(count, sampleRate, to - from, width)
   trimmed.set(body, 44)
-  return { wav: trimmed, samples: to - from, sampleRate }
+  return { wav: trimmed, samples: to - from, sampleRate, heard: last + 1 - from }
 }

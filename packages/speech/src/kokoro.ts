@@ -83,6 +83,37 @@ const retouch = (phonemes: string, accent: "en-us" | "en-gb") => {
 
 const sampleRate = 24_000
 const styleSize = 256
+const breath = 0.2
+
+// Budget after expansion. A placeholder can stand for many phonemes, and even
+// one sentence can exceed the model window. Prefer sentence and word boundaries.
+export const tokenGroups = (phonemes: string, vocab: ReadonlyMap<string, number>) => {
+  const tokens = Array.from(phonemes).flatMap((symbol) => {
+    const id = vocab.get(symbol)
+    return id === undefined ? [] : [{ symbol, id }]
+  })
+  const groups: Array<Array<number>> = []
+  const limit = 510
+  for (let start = 0; start < tokens.length;) {
+    let end = Math.min(start + limit, tokens.length)
+    if (end < tokens.length) {
+      let space = 0
+      for (let index = end - 1; index > start; index--) {
+        const symbol = tokens[index]?.symbol
+        if (symbol === " " && space === 0) space = index + 1
+        if (symbol === "." || symbol === "!" || symbol === "?") {
+          end = index + 1
+          space = 0
+          break
+        }
+      }
+      if (space > 0) end = space
+    }
+    groups.push(tokens.slice(start, end).map(({ id }) => id))
+    start = end
+  }
+  return groups
+}
 
 const speak = Effect.fnUntraced(function* (directory: string, takes: ReadonlyArray<Model.Take>) {
   const fs = yield* FileSystem.FileSystem
@@ -107,48 +138,58 @@ const speak = Effect.fnUntraced(function* (directory: string, takes: ReadonlyArr
 
   const say = Effect.fnUntraced(function* (
     text: string,
+    ipa: ReadonlyArray<string>,
     style: Float32Array,
     accent: "en-us" | "en-gb",
     speed: number,
   ) {
-    const phonemes = retouch(yield* English.phonemes(text, accent), accent)
-    // Padded at both ends; Kokoro reads at most 510 phonemes at once.
-    const ids = [
-      0,
-      ...Array.from(phonemes)
-        .flatMap((symbol) => vocab.get(symbol) ?? [])
-        .slice(0, 510),
-      0,
-    ]
-    const offset = styleSize * Math.min(Math.max(ids.length - 2, 0), 509)
-    return yield* Model.run(
-      "Kokoro",
-      session,
-      {
-        input_ids: new ort.Tensor("int64", BigInt64Array.from(ids, BigInt), [1, ids.length]),
-        style: new ort.Tensor("float32", style.slice(offset, offset + styleSize), [1, styleSize]),
-        speed: new ort.Tensor("float32", new Float32Array([speed]), [1]),
-      },
-      "waveform",
-    )
+    const unknown = English.unread(ipa, (symbol) => vocab.has(symbol))
+    if (unknown.length > 0) {
+      return yield* new SpeechError({
+        message: `Kokoro has no phoneme for ${unknown.map((symbol) => `"${symbol}"`).join(", ")} in the IPA ${ipa.map((word) => `"${word}"`).join(", ")}: write it with the symbols espeak-ng writes, as "pˈɔːɹtkʌlɪs"`,
+      })
+    }
+    const phonemes = retouch(yield* English.phonemes(text, accent, ipa), accent)
+    const groups = tokenGroups(phonemes, vocab)
+    if (groups.length === 0) {
+      return yield* new SpeechError({
+        message: `Kokoro found no readable phonemes in "${text}". Give it words or a pronunciation.`,
+      })
+    }
+    const pieces = yield* Effect.forEach(groups, (group) => {
+      const ids = [0, ...group, 0]
+      const offset = styleSize * Math.min(Math.max(ids.length - 2, 0), 509)
+      return Model.run(
+        "Kokoro",
+        session,
+        {
+          input_ids: new ort.Tensor("int64", BigInt64Array.from(ids, BigInt), [1, ids.length]),
+          style: new ort.Tensor("float32", style.slice(offset, offset + styleSize), [1, styleSize]),
+          speed: new ort.Tensor("float32", new Float32Array([speed]), [1]),
+        },
+        "waveform",
+      )
+    })
+    return Model.join(pieces, sampleRate, breath)
   })
 
   return yield* Model.speak(takes, {
     sampleRate,
-    breath: 0.2,
-    parts: (take) => Model.chunks(English.normalize(take.text), 300),
+    breath,
+    parts: (take) => Model.chunks(English.normalize(English.hold(take).text), 300),
     say: (part, take) => {
       const style = styles.get(take.voice)
       if (style === undefined) {
         return Effect.fail(new SpeechError({ message: `Kokoro's voice ${take.voice} did not load` }))
       }
-      return say(part, style, take.voice.startsWith("b") ? "en-gb" : "en-us", take.speed ?? 1)
+      return say(part, English.hold(take).ipa, style, take.voice.startsWith("b") ? "en-gb" : "en-us", take.speed ?? 1)
     },
   })
 })
 
 export const model: Model.Model = {
   name: "kokoro",
+  takes: 2,
   title: "Kokoro 82M",
   description: "English with 28 American and British voices, the most natural; reads through phonemizer",
   license: "Apache-2.0",
@@ -163,5 +204,6 @@ export const model: Model.Model = {
   languages: ["en"],
   voice: "af_heart",
   language: "en",
+  reads: ["ipa"],
   speak,
 }

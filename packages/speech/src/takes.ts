@@ -4,7 +4,7 @@ import * as Path from "effect/Path"
 import * as Digest from "effect/crypto/Digest"
 import * as Cache from "@corte/runtime/Cache"
 import type { Line } from "./line.ts"
-import type { Voice } from "@corte/core/Speech"
+import type { Voice, Word } from "@corte/core/Speech"
 import { SpeechError } from "./error.ts"
 
 // The takes corte keeps: a line is said once, written into corte's cache under a key of everything
@@ -35,12 +35,47 @@ export const takeKey = (engine: string, line: Line, recording: string | undefine
       // Only when set, so a take said before intensities or recorded voices keeps its key.
       ...(line.intensity === undefined ? [] : [line.intensity]),
       ...(recording === undefined ? [] : [recording]),
+      // Named, so a description or a direction never reads as a recording or an intensity.
+      ...(line.description === undefined ? [] : [{ description: line.description, audition: line.audition ?? 1 }]),
+      ...(line.direction === undefined ? [] : [{ direction: line.direction }]),
+      ...(line.parts === undefined ? [] : [{ parts: partsKey(line.parts) }]),
     ]),
   )
 
+// A line's parts as they key a take: the text between, and each word as written, aliased and in IPA.
+const partsKey = (parts: ReadonlyArray<string | Word>) =>
+  parts.map((part) => (typeof part === "string" ? part : [part.written, part.alias ?? null, part.ipa ?? null]))
+
 // A take an engine of any kind said, by the cast's id: the line, its pace and how it's acted.
 export const engineKey = (id: string, language: string | undefined, line: Voice.Line<Voice.Acting>) =>
-  keyOf(JSON.stringify(["engine", id, language ?? null, line.text, line.speed ?? null, line.intensity ?? null]))
+  keyOf(
+    JSON.stringify([
+      "engine",
+      id,
+      language ?? null,
+      line.text,
+      line.speed ?? null,
+      line.intensity ?? null,
+      // Only when set, so a take said before directions and pronunciations keeps its key.
+      ...(line.direction === undefined ? [] : [{ direction: line.direction }]),
+      ...(line.parts === undefined ? [] : [{ parts: partsKey(line.parts) }]),
+    ]),
+  )
+
+const failed = (message: string) => (cause: unknown) => new SpeechError({ message, cause })
+
+// Where corte keeps takes.
+const directory = Effect.gen(function* () {
+  const path = yield* Path.Path
+  return path.join(yield* Cache.directory.pipe(Effect.mapError(failed("Cannot tell where to cache speech"))), "speech")
+})
+
+/** The file a take is kept in, by its key. */
+export const takeFile = (key: string) =>
+  Effect.gen(function* () {
+    const path = yield* Path.Path
+    return path.join(yield* directory, `${key}.wav`)
+  })
 
 /**
  * Takes kept in corte's cache, a file each by its key: those missing are said, all at once, and
@@ -53,14 +88,9 @@ export const keep = Effect.fnUntraced(function* <L extends { readonly text: stri
 ) {
   if (wanted.length === 0) return []
   const fs = yield* FileSystem.FileSystem
-  const path = yield* Path.Path
-  const failed = (message: string) => (cause: unknown) => new SpeechError({ message, cause })
-  const directory = path.join(
-    yield* Cache.directory.pipe(Effect.mapError(failed("Cannot tell where to cache speech"))),
-    "speech",
-  )
-  yield* fs.makeDirectory(directory, { recursive: true }).pipe(Effect.mapError(failed(`Cannot create ${directory}`)))
-  const files = wanted.map(({ key, line }) => ({ line, file: path.join(directory, `${key}.wav`) }))
+  const kept = yield* directory
+  yield* fs.makeDirectory(kept, { recursive: true }).pipe(Effect.mapError(failed(`Cannot create ${kept}`)))
+  const files = yield* Effect.forEach(wanted, ({ key, line }) => Effect.map(takeFile(key), (file) => ({ line, file })))
   const missing = yield* Effect.filter(files, ({ file }) =>
     fs.exists(file).pipe(
       Effect.map((exists) => !exists),
@@ -88,7 +118,7 @@ export const keep = Effect.fnUntraced(function* <L extends { readonly text: stri
 
 /**
  * An engine of your own whose takes corte keeps in its cache, as it keeps a model's: a line is said
- * once, and again only when its text, pace or intensity change, or the cast's `id` does. Give a
+ * once, and again only when its text, pace, intensity or direction change, or the cast's `id` does. Give a
  * cloud voice one, so a render doesn't pay for lines already said. The `id` names what says the
  * lines, such as `"elevenlabs/eleven_v3/George"`: corte can't see inside an engine, so change the
  * id whenever the engine would say a line differently, with another voice, model or setting.
@@ -123,10 +153,12 @@ export const cached = <const Acts extends Voice.Acting = never, E = never, R = n
     const platform = yield* Effect.context<FileSystem.FileSystem | Path.Path>()
     // Read off the engine and called on it, so one written as a class, with getters and methods
     // that use `this`, is cached as it is.
-    const { language, acts, trim } = engine
+    const { language, acts, trim, reads, lexicon } = engine
     const implementation: Voice.Implementation<Acts, Failure | SpeechError> = {
       ...(language === undefined ? {} : { language }),
       ...(acts === undefined ? {} : { acts }),
+      ...(reads === undefined ? {} : { reads }),
+      ...(lexicon === undefined ? {} : { lexicon }),
       ...(trim === undefined ? {} : { trim }),
       speak: (lines) =>
         Effect.forEach(lines, (line) => Effect.map(engineKey(id, language, line), (key) => ({ line, key }))).pipe(

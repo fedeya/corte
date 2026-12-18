@@ -41,7 +41,7 @@ Some modules contain both a contract and uses of it. Recipe catalogs share one e
 | Effects | [Pixels](packages/core/src/pixels.ts), [Filters](packages/core/src/filters.ts), [Transition](packages/effects/src/transition.ts) | Core runs shaders, decodes layer filters and schedules shot overlaps. Effects implements the filters and transitions. Kit combines them into a look. |
 | Typography | [Text](packages/core/src/text.ts), [Captions](packages/core/src/captions.ts) | Core shapes and lays out text and times cues. Typography moves the resulting clusters, words or lines. Kit chooses a title treatment. |
 | Audio | [Sound](packages/core/src/sound.ts), [Mix](packages/core/src/mix.ts) | Core schedules, routes and mixes samples. Audio synthesizes, filters and measures samples. Kit chooses a particular sound or chain. |
-| Speech | [Speech](packages/speech/src/speech.ts), [ElevenLabs](packages/speech/src/eleven-labs.ts) | Core places lines and consumes takes. Speech owns model preparation, transcription and provider adapters. |
+| Speech | [Speech](packages/speech/src/speech.ts), [ElevenLabs](packages/speech/src/eleven-labs.ts) | Core measures, retimes and places takes. Speech owns model preparation, transcription and provider adapters. |
 | Media | [Assets](packages/core/src/assets/assets.ts), [Footage](packages/core/src/footage.ts), [GoogleFonts](packages/assets/src/google-fonts.ts) | Core binds resources and samples clips. Assets owns format and provider integrations. Vision derives data such as masks or tracks from media. |
 | Rendering | [Movie](packages/core/src/render/movie.ts), [Rasterizer](packages/core/src/render/rasterizer.ts), [Skia](packages/skia/src/index.ts) | Core exports a film and defines the rasterizer contract. Skia implements it. Rendering never starts the CLI. |
 | Kit | [Foley](packages/kit/src/foley.ts), [Futz](packages/kit/src/futz.ts), [Gesture](packages/kit/src/gesture.ts), [Look](packages/kit/src/look.ts), [Material](packages/kit/src/material.ts), [Typography](packages/kit/src/typography.ts) | A film can write each recipe with the same public modules. |
@@ -260,9 +260,11 @@ import each symbol from the package that implements it.
   Core keeps the [names, schemas and defaults](packages/core/src/pixels/filters.ts) so it can
   decode saved scenes without loading a creative package. Filters built with public pixel
   operations belong in Effects. Kit chooses the settings for a look such as [Look.grain](packages/kit/src/look.ts).
-- **Core** contributes two contracts to [Speech](packages/core/src/speech/speech.ts). A
-  [Voice](packages/core/src/speech/voice.ts) places lines in film time. A `Speech.Sound` is
-  the audio that `Movie.listen` sends for transcription. Core measures and trims takes and
+- **Core** contributes three contracts to [Speech](packages/core/src/speech/speech.ts). A
+  [Voice](packages/core/src/speech/voice.ts) prepares [takes](packages/core/src/speech/take.ts) and places lines in film time. Its
+  [pronunciations](packages/core/src/speech/pronunciation.ts), the film's lexicon and a line's
+  words, decide what each line is given to say. A `Speech.Sound` is the audio that
+  `Movie.listen` sends for transcription. Core measures and trims takes and
   reports the voice, lines and original cause when a cast fails. Speech owns
   [SpeechError](packages/speech/src/error.ts), [wav](packages/speech/src/wav.ts), local
   voices, ElevenLabs, the take cache, transcription and model installation. A direct

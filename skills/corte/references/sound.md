@@ -48,10 +48,30 @@ difficult name and a pause before committing to a full take. See `references/too
 | `kokoro` | English narration (`af_heart`, `af_bella`, `am_michael`, `bm_george`, `bm_lewis`) |
 | `kitten-nano` | Short English characters (`Bella`, `Luna`, `Rosie`, `Kiki`, `Jasper`, `Bruno`, `Hugo`, `Leo`) |
 | `chatterbox` | Expressive acting (`acts: ["intensity"]`, `intensity` 0–2) or voice cloning in 19 languages (slower) |
+| `qwen3-tts` | Characters: a voice designed from a description, `voice: Speech.designed("an old pirate, gravelly, slightly drunk")`, each line directed in words (`acts: ["direction"]`, `direction: "whispering, terrified"`), 10 languages (slower) |
 
-- Keep `speed` in ~0.9–1.1 (local TTS degrades outside that range — cut words instead). Shape
-  delivery with punctuation, `Effect.sleep` pauses, and phonetic spelling for numbers/acronyms
-  (keep written form in captions). Use `Futz.radio()`, `telephone()`, `megaphone()`, `hall()`,
+- A preset voice reads every character alike. For a character, describe the voice (age, timbre,
+  accent, manner, in English) with `Speech.designed` and direct the lines that need it. Try
+  `{ audition: 2 }` and more for another voice of the same description. A voice that must not
+  drift across a long film, or a scream, is steadier with `chatterbox` copying the same designed
+  voice (it acts only `intensity`). Listen to every designed voice with `corte listen` before
+  committing to it.
+
+- Keep synthesis `speed` near 0.9–1.1. Use `say(text, { end: mark })` to land the last sound
+  on a beat at natural speed. To choose the earliest bar with room, prepare
+  `const take = yield* MC.take(text)`, then
+  `const hit = yield* Tempo.atOrAfter("bar", Moment.add(yield* Film.now, take.length))`
+  and `yield* take.say({ end: hit.at })`. Use `take.fullLength` for playback including trailing quiet.
+  For a fixed deadline, `const fitted = yield* take.fit(Moment.distance(yield* Film.now, mark))`
+  drops excess quiet then speeds up only if needed. Play it with `yield* fitted.say()`.
+  For a deliberate 10% speedup, use `const faster = yield* take.speed(1.1)`. Both keep pitch,
+  between 0.8× and 1.25× the original speed. Check `corte timeline` after placement. Shape
+  delivery with punctuation and `Effect.sleep` pauses. A word a voice says wrong (a brand, an
+  acronym, an English word in a Spanish line) goes in the film's `Speech.lexicon({ es: { shadow:
+  { alias: "chádou" } } })` once, never respelled line by line: captions keep the written word,
+  `corte timeline` shows what was said, and `corte listen` names the pronounced words Whisper
+  didn't hear. Kokoro and Kitten take `{ ipa }`; a respelling only one engine needs goes in that
+  cast's `lexicon`, one occurrence in `Speech.word`. Keep `caption` for translations. Use `Futz.radio()`, `telephone()`, `megaphone()`, `hall()`,
   `cave()`, `nextRoom()`, `robot()`, etc., for spatialized voices.
 - Audition uncertain voice choices with `--output out/audition.wav` (audio-only render).
 - User recordings: `Assets.sound("Take", file, { role: "dialogue" })` + word timestamps (`references/tools.md`).

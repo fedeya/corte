@@ -112,9 +112,11 @@ const layers = 30
 const heads = 16
 const headSize = 64
 const penalty = 1.2
-// 25 tokens a second: 40 seconds, more than twice what a part of a line runs. A part that reaches it
-// without stopping was not said whole, and is refused rather than cut.
-const longest = 1000
+// 25 tokens a second, for a part at most 40 seconds, more than twice what one runs, and less for a
+// shorter one (`Model.longestFor`). A part that reaches it without stopping was not said whole, and
+// is refused rather than cut: greedy, it would loop the same way again.
+const tokensPerSecond = 25
+const longestSeconds = 40
 // The recording it copies a voice from, at most: longer ones only cost time.
 const referenceSeconds = 10
 
@@ -297,6 +299,7 @@ const speak = Effect.fnUntraced(function* (directory: string, takes: ReadonlyArr
     let past = yield* cache(empty)
     let length = voiceLength + promptLength
     const said = [startSpeech]
+    const longest = Math.ceil(Model.longestFor(text, longestSeconds) * tokensPerSecond)
     for (let step = 0; step < longest; step++) {
       const result = yield* run(language, {
         inputs_embeds: inputs,
@@ -325,7 +328,7 @@ const speak = Effect.fnUntraced(function* (directory: string, takes: ReadonlyArr
     }
     if (said.at(-1) !== stopSpeech) {
       return yield* failed(
-        `Chatterbox didn't finish saying "${text}" in ${longest / 25} seconds, and a take cut short isn't kept: say it in shorter sentences`,
+        `Chatterbox ran on past ${(longest / tokensPerSecond).toFixed(1)} seconds saying "${text}", and a take cut short isn't kept: it loops, as it can at a high intensity; lower the line's intensity, or say it in shorter sentences`,
       )
     }
     const spoken = said.slice(1, -1)
