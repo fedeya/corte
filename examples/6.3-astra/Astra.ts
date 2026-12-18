@@ -6,6 +6,10 @@ import { race } from "./Race.ts"
 import { intro, piano, robotics, persistent, handoff } from "./Interface.ts"
 import { apps, debug } from "./Apps.ts"
 
+// A 76-second launch film in fourteen shots, at 1080p and 60 fps, made independently: a red coupe
+// on wet pavement, a robot's hands at a piano and in a workshop, a photo editor, and an orbital
+// sunrise. It renders silent; the folder's README says how to add a mix of your own.
+//
 // Frame numbers are in the 60 fps edit. All shots use the same cue sheet,
 // even when rendered in isolation. Endpoints are exclusive.
 type Draw = (h: Video.H, t: number) => Video.Content

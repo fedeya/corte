@@ -115,6 +115,10 @@ bun run build:native
 bun run corte render examples/cuadro/Cuadro.ts --output out/cuadro.mp4
 ```
 
+`bun run examples` renders every example into `out/examples`, with an `index.html` to watch them
+in. The [Examples page](https://corte.film/features/examples) lists them all, and plays them under
+`bun run docs` once they're rendered.
+
 ## Developing
 
 The Bun workspace bundles `packages/core`, [`packages/kit`](packages/kit), `packages/cli` and `packages/skia` into one

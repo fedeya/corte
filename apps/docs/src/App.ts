@@ -7,10 +7,10 @@ import { AtomRegistry } from "effect/reactivity"
 import { findGuide, guides as guideIndex } from "./guides.ts"
 import { modules } from "./modules.ts"
 import { Home } from "./pages/Home.ts"
-import { agentsPage, featuresPage, guidePages, referencePages } from "./pages/lazy.ts"
+import { agentsPage, examplesPage, featuresPage, guidePages, referencePages } from "./pages/lazy.ts"
 import docs from "./pages/docs.module.css"
 import { Lost } from "./pages/Lost.ts"
-import { agentsTitle, featuresTitle, referenceTitle } from "./pageTitles.ts"
+import { agentsTitle, examplesTitle, featuresTitle, referenceTitle } from "./pageTitles.ts"
 import { SiteRoute } from "./routes.ts"
 import { CutStage, cutOf, opensAt, routeOf } from "./secreto/cut/door.ts"
 import { ClacLogo, ClacSeal } from "./secreto/marks.ts"
@@ -48,6 +48,7 @@ const Tab = Schema.Literals(["here", "away", "back"])
 const home = SiteRoute.print(SiteRoute.Home())
 const features = SiteRoute.print(SiteRoute.Features())
 const agents = SiteRoute.print(SiteRoute.Agents())
+const examples = SiteRoute.print(SiteRoute.Examples())
 const guides = SiteRoute.print(SiteRoute.Guide({ params: { slug: "getting-started" } }))
 const api = SiteRoute.print(SiteRoute.Reference({ params: { module: "film" } }))
 const github = "https://github.com/fedeya/corte"
@@ -63,6 +64,7 @@ const footerColumns: ReadonlyArray<{
     links: [
       { label: "Features", href: features },
       { label: "For agents", href: agents },
+      { label: "Examples", href: examples },
     ],
   },
   {
@@ -179,6 +181,7 @@ export const AppNoDeps = Html.component({
       Home: () => [],
       Features: () => [Router.page(featuresPage)],
       Agents: () => [Router.page(agentsPage)],
+      Examples: () => [Router.page(examplesPage)],
       Guide: ({ params }) => {
         const page = guidePages.get(params.slug)
         return page === undefined ? [] : [Router.page(page)]
@@ -202,6 +205,7 @@ export const AppNoDeps = Html.component({
       Home: () => "TypeScript video library for coding agents",
       Features: () => featuresTitle,
       Agents: () => agentsTitle,
+      Examples: () => examplesTitle,
       Guide: ({ params }) => findGuide(params.slug)?.title,
       Reference: ({ params }) => {
         const module = modules.find(({ slug }) => slug === params.module)
@@ -236,7 +240,11 @@ export const AppNoDeps = Html.component({
       [active ? styles.active : "", cut.has(href) ? secreto.cut : ""].filter((name) => name !== "").join(" ")
     /** The site's sections, in the top bar and in the phone's menu. */
     const pages = [
-      { label: "Features", href: features, active: section === "Features" || section === "Agents" },
+      {
+        label: "Features",
+        href: features,
+        active: section === "Features" || section === "Agents" || section === "Examples",
+      },
       { label: "Docs", href: guides, active: section === "Guide" },
       { label: "API", href: api, active: section === "Reference" },
     ]
@@ -338,6 +346,7 @@ export const AppNoDeps = Html.component({
           Home: () => Home(h, { key: "home" }),
           Features: () => featuresPage(h, { key: features, fallback: () => Loading(h) }),
           Agents: () => agentsPage(h, { key: agents, fallback: () => Loading(h) }),
+          Examples: () => examplesPage(h, { key: examples, fallback: () => Loading(h) }),
           Guide: (route) => {
             const page = guidePages.get(route.params.slug)
             return page === undefined

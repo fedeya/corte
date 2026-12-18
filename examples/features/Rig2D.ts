@@ -1,6 +1,10 @@
 import { Effect, Schema } from "effect"
 import { Animation, Easing, Film, Kinematics, Rig2D, Video } from "corte-video"
 
+// A drawn worker reaches for a button. In the first shot it's in reach and the arm gets there; in
+// the second the button is too high, the solver finds the nearest pose and the drawing still bends
+// at the elbow.
+
 const video = { width: 640, height: 480, fps: 24 }
 const ink = "#253639"
 const canvas = "#D18864"

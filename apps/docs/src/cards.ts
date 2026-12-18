@@ -10,6 +10,9 @@ export const featuresCard = "/og/features.jpg"
 /** The For agents page's card. */
 export const agentsCard = "/og/features/agents.jpg"
 
+/** The Examples page's card. */
+export const examplesCard = "/og/features/examples.jpg"
+
 /** A guide's card, by the guide's slug. */
 export const guideCard = (slug: string) => `/og/docs/${slug}.jpg`
 

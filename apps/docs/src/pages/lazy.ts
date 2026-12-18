@@ -3,7 +3,7 @@ import { guides, loadGuide } from "../guides.ts"
 import { loadModule, modules } from "../modules.ts"
 import { SiteRoute } from "../routes.ts"
 
-// The Features and For agents pages, each guide's page and each module's in a chunk of its own, with
+// The Features, For agents and Examples pages, each guide's page and each module's in a chunk of its own, with
 // the page's code: a page loads what it shows and nothing of the rest. The prerendered page stays on the screen while its chunk
 // loads, and a link to one loads it on hover (App's `Router.prefetch`).
 
@@ -21,6 +21,13 @@ export const featuresPage = Component.lazy("FeaturesPage", () =>
 export const agentsPage = Component.lazy("AgentsPage", () =>
   Promise.all([import("./AgentsPage.ts"), import("virtual:corte-docs/features")]).then(([page, data]) =>
     page.agentsPage(data.default),
+  ),
+)
+
+/** The Examples page, under the Features page: every example film, and the movies of the ones rendered here. */
+export const examplesPage = Component.lazy("ExamplesPage", () =>
+  Promise.all([import("./ExamplesPage.ts"), import("virtual:corte-docs/examples")]).then(([page, data]) =>
+    page.examplesPage(data.default),
   ),
 )
 
@@ -48,12 +55,13 @@ export const referencePages = new Map(
   ]),
 )
 
-/** The page a route opens, if it has one of its own chunk: the Features or For agents page, a guide's or a module's. */
+/** The page a route opens, if it has one of its own chunk: the Features, For agents or Examples page, a guide's or a module's. */
 export const pageOf = (route: SiteRoute) =>
   SiteRoute.match(route, {
     Home: () => undefined,
     Features: () => featuresPage,
     Agents: () => agentsPage,
+    Examples: () => examplesPage,
     Guide: ({ params }) => guidePages.get(params.slug),
     Reference: ({ params }) => referencePages.get(params.module),
     Under: () => undefined,

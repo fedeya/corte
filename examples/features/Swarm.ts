@@ -1,6 +1,9 @@
 import { Animation, Film, Scene, Space, Video } from "corte-video"
 import { Effect, Record, Schema } from "effect"
 
+// A swarm of butterflies, one mesh drawn as many copies on the GPU, each with its own flight and
+// wingbeat.
+
 const { sin, cos, PI } = Math
 const { random } = Animation
 const models = {
