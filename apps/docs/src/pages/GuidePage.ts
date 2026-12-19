@@ -30,8 +30,8 @@ export const guidePage = (guide: Guide, data: unknown) => {
   const next = guides[index + 1]
   const CodeBlock = codeBlock(highlights)
 
-  return Html.component({ name: "GuidePage", model: Schema.Struct({}), message: Schema.Never }).make({
-    init: () => ({}),
+  return Html.component({ name: "GuidePage", model: Schema.Null, message: Schema.Never }).make({
+    init: () => null,
     update: ($) => $.model,
     head: () => [
       Seo.description(guide.summary),

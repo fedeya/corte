@@ -1,12 +1,13 @@
 import { Film, Scene, Video } from "corte-video"
 
+// The same pen first crosses a stationary gradient, then takes the gradient around
+// the bends with it. Finally a rotating drawing repeats across the whole ribbon.
+
 const video = { width: 1280, height: 720, fps: 30 }
 const ribbon = "M180 145H1100A107.5 107.5 0 0 1 1100 360H180A107.5 107.5 0 0 0 180 575H1100"
 const stops = ["#FF552E", "#FFBB39", "#FF4284", "#8F4BFF", "#38E1F4"].map((color, i) => ({ color, offset: i / 4 }))
 const gradient = Scene.Paint.Linear({ from: { x: 0, y: 0 }, to: { x: "100%", y: 0 }, stops })
 
-// The same pen first crosses a stationary gradient, then takes the gradient around
-// the bends with it. Finally a rotating drawing repeats across the whole ribbon.
 const Paints = Video.view({
   name: "Paints",
   reads: { time: Video.Time },
