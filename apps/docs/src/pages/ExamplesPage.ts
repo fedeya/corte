@@ -130,7 +130,7 @@ export const examplesPage = (data: unknown) => {
             ? playable === films.length
               ? `All ${films.length} films are rendered on this machine. To render them again after an edit:`
               : `${playable} of ${films.length} films are rendered on this machine. To render the rest, or one again after an edit:`
-            : "The movies aren't part of this site: render them on your machine, from a clone of the repository, and this page plays them under bun run docs.",
+            : "The movies aren't part of this site: render them on your machine from a clone of the repository, and the last step plays them on this page.",
         ),
         h.pre.children(
           ...(local ? setup.slice(-2) : setup).map((step) =>
@@ -161,8 +161,8 @@ export const examplesPage = (data: unknown) => {
         ),
       )
 
-  return Html.component({ name: "ExamplesPage", model: Schema.Struct({}), message: Schema.Never }).make({
-    init: () => ({}),
+  return Html.component({ name: "ExamplesPage", model: Schema.Null, message: Schema.Never }).make({
+    init: () => null,
     update: ($) => $.model,
     head: () => [
       Seo.description(page.summary.replaceAll("`", "")),
