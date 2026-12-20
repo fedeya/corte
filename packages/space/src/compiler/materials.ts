@@ -290,6 +290,7 @@ export const meshWithMaterials = Effect.fnUntraced(function* (
   vertices?: VertexMap,
 ) {
   const paint = yield* painted(refs, props["material"], here, vertices)
+  const pose = yield* refs.pose(props, here)
   if (props["field"] !== undefined) yield* refs.ref(props["field"], "field", here)
   const values = props["materials"]
   const named: Array<readonly [string, object]> = []
@@ -299,7 +300,7 @@ export const meshWithMaterials = Effect.fnUntraced(function* (
     }
   }
   return {
-    ...props,
+    ...pose,
     ...(Predicate.isObject(values) ? { materials: Object.fromEntries(named) } : {}),
     ...(props["material"] === undefined ? {} : { material: paint }),
     mesh: yield* captureGeometry(refs, geometry, here),

@@ -19,7 +19,8 @@ import {
 } from "@corte/core/internal/space-engine"
 import { sameProgram } from "../shader.ts"
 import { runsOf } from "./surfaces.ts"
-import { read } from "../meshes.ts"
+import { read, readClip } from "../meshes.ts"
+import { isClipSet } from "@corte/assets/internal/meshes"
 import * as Effect from "effect/Effect"
 import * as FileSystem from "effect/FileSystem"
 import * as Path from "effect/Path"
@@ -39,6 +40,7 @@ import {
   TextureRangeError,
   TextureUnreadableError,
   Material,
+  type ClipSet,
   type Mesh,
   type Shape,
   type Texture,
@@ -50,7 +52,7 @@ import * as Gpu from "./renderer.ts"
 import * as Points from "./points.ts"
 import { instances } from "./instances.ts"
 import * as Pixels from "@corte/core/Pixels"
-import type { ImageFile as AssetImage, ModelFile } from "@corte/core/Assets"
+import type { ClipFile, ImageFile as AssetImage, ModelFile } from "@corte/core/Assets"
 
 /** An image file a surface or a sky is read from, by its path. */
 export interface ImageRef {
@@ -365,6 +367,7 @@ export const source = <
     encode,
     Effect.gen(function* () {
       const loaded: Record<string, Mesh> = {}
+      const clips: Record<string, ClipSet> = {}
       const pictures: Record<string, Gpu.StoredTexture> = {}
       const reliefs: Record<string, Gpu.StoredTexture> = {}
       const allRound: Record<string, Panorama> = {}
@@ -407,6 +410,9 @@ export const source = <
           ),
         )
       const held = new Map<Uint8Array, Texture>()
+      const readClipFile = Effect.fnUntraced(function* (key: string, value: ClipSet | ClipFile) {
+        return isClipSet(value) ? value : yield* readClip(value).pipe(Effect.mapError(unreadable(key)))
+      })
       const readMesh = Effect.fnUntraced(function* (key: string, value: Mesh | ModelFile) {
         const mesh = "kind" in value ? yield* read(value).pipe(Effect.mapError(unreadable(key))) : value
         const surfaces = surfacesIssue(mesh)
@@ -457,6 +463,7 @@ export const source = <
         programs,
         shaders,
         clouds,
+        clips,
       )
       // A film registers its resources as the view builds. Inspection needs the
       // loaded meshes, but only a draw needs a device. Fixed sources stage
@@ -472,6 +479,7 @@ export const source = <
       const receive = yield* Receiving
       if (build !== undefined && receive !== undefined) {
         receive.model = (key) => loaded[key]
+        receive.clips = (key) => clips[key]
         const accept = Effect.fnUntraced(function* ({ name: key, data }: Resource) {
           switch (data.kind) {
             case "shader": {
@@ -498,6 +506,11 @@ export const source = <
               const before = held.size
               loaded[key] = yield* readMesh(key, data.value)
               addsTextures ||= held.size !== before
+              break
+            }
+            case "clip": {
+              if (Object.hasOwn(clips, key)) return
+              clips[key] = yield* readClipFile(key, data.value)
               break
             }
             case "panorama":
@@ -625,6 +638,8 @@ export const source = <
           for (const name of names) {
             const mesh = Object.hasOwn(loaded, name) ? loaded[name] : undefined
             if (mesh) parts.push(["mesh", name, fingerprint(mesh)])
+            const clip = Object.hasOwn(clips, name) ? clips[name] : undefined
+            if (clip) parts.push(["clip", name, fingerprint(clip)])
             const sky = Object.hasOwn(allRound, name) ? allRound[name] : undefined
             if (sky) parts.push(["panorama", name, fingerprint(sky)])
             const texture = Object.hasOwn(pictures, name) ? pictures[name] : undefined

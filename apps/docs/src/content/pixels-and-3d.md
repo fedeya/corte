@@ -2948,6 +2948,43 @@ The whole model starts at rest. Each node layer uses the result so far as its un
 
 Check `animations` in `corte frame --json` or the corresponding layout entry in `Movie.inspect`. Each occurrence reports its clip, sampled time after looping or holding, requested weight, optional subtree root and number of matching tracks in the first shutter sample. Zero matches means the clip has no tracks in that subtree. Counts include tracks suppressed by zero weight or later edits. A misspelled clip name fails even at zero weight.
 
+### Playing a clip from another file
+
+A performance can live in its own glTF or GLB file instead of inside each model. Declare it with `Assets.clip` and give it as `from` on a clip. Its tracks bind to the model's nodes by name, so one clip file can drive every character whose nodes have those names, and it mixes and layers with the model's own clips under the same rules.
+
+```ts
+import { Assets, Space, Video } from "corte-video"
+
+const actor = Assets.model(new URL("./actor.glb", import.meta.url))
+const wave = Assets.clip(new URL("./wave.glb", import.meta.url))
+
+export const Wave = Space.view({
+  name: "Wave",
+  reads: { time: Video.Time },
+  view: h =>
+    h.world.camera({ position: [0, 2, 6], target: [0, 1, 0], projection: { kind: "perspective", fov: 40 } })
+      .children(
+        h.mesh(actor).animation({ clip: "Wave", from: wave, time: h.reads.time.age, loop: false }),
+      ),
+})
+export const Clip = Video.view({ name: "Clip", view: h => h.space(Wave(h, {})) })
+```
+
+The clip file is read with glTF's sampling, the same as the model's own clips: `STEP`, `LINEAR` with shortest-arc turns for rotations, and `CUBICSPLINE`. A weights track binds to a node with as many morph targets as the clip keys. A clip name the file lacks fails naming the clips it has. A node the chosen clip keys that the model lacks fails with an `InvalidPartError` naming each unmatched node and listing the model's nodes; a weights track whose target count differs from the model node's morph targets fails the same way. A `from` also works on a node layer, so one clip can drive a subtree while another drives the whole model.
+
+`Space.readClip(file)` reads a clip file in the timeline or a layer, giving its node `nodes` names and its `clips` by name, for poses passed to `Space.nodePlacement` and other code that poses a mesh directly:
+
+```ts
+import { Assets, Space } from "corte-video"
+import { Effect } from "effect"
+
+const wave = Assets.clip(new URL("./wave.glb", import.meta.url))
+
+export const names = Effect.map(Space.readClip(wave), ({ clips }) => Object.keys(clips))
+```
+
+Inspect `animations` in `corte frame --json` or `Movie.inspect`: each entry reports the clip's name, sampled time, weight and matching tracks as for a model's own clip.
+
 ### Directing expressions and other shape keys
 
 A glTF clip can change the shape of a mesh while its bones move. Play it with `.animation`. To direct just the mouth, set a weight under the node that owns the shape. A separate copy can keep the original performance.

@@ -1,5 +1,5 @@
 import { describe as describeShader } from "../pixels/bindings.ts"
-import type { Models } from "../space/resources.ts"
+import type { Clips, Models } from "../space/resources.ts"
 import * as Sheet from "./sheet.ts"
 // Scene inspection: where each laid-out node lands in frame pixels, what text fits or lacks
 // glyphs, and which view instances start at each node. Used by `corte inspect`, `check`,
@@ -249,6 +249,8 @@ export const nodes = (
   reads: {
     /** The models a 3D world opened, to say what it drew of them. */
     readonly models?: Models | undefined
+    /** The clip files a 3D world opened, for clips it plays on those models. */
+    readonly clips?: Clips | undefined
     /** The layers a Lottie video shows at a time, or nothing for a video that isn't one. */
     readonly lottieLayers?: ((asset: string, seconds: number) => ReadonlyArray<string> | undefined) | undefined
   } = {},
@@ -486,6 +488,7 @@ export const nodes = (
           ? DrawnBy.worlds.get(source)?.(
               source.inputs,
               reads.models,
+              reads.clips,
               raster === undefined ? undefined : raster.columns / raster.rows,
             )
           : {}),

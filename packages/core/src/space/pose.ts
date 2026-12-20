@@ -1,3 +1,4 @@
+import { ClipFile, isClipSet, type ClipSet } from "@corte/assets/internal/meshes"
 import { Vector } from "@corte/shapes/Solids"
 import * as Schema from "effect/Schema"
 
@@ -113,13 +114,38 @@ export const placed = {
   up: Schema.optionalKey(Vector),
 }
 
-const ClipSample = Schema.Struct({
+/**
+ * Where an animation clip comes from: a glTF file declared with `Assets.clip`, or a clip set read
+ * with `Space.readClip`.
+ *
+ * @category models
+ */
+export type ClipSource = ClipFile | ClipSet
+const ClipSourceSchema = Schema.Union([
+  ClipFile,
+  Schema.declare<ClipSet>(isClipSet, { expected: "a clip set from Space.readClip" }),
+])
+const clipFields = {
   clip: Schema.NonEmptyString,
   time: Schema.Finite,
   loop: Schema.optionalKey(Schema.Boolean),
   weight: Schema.optionalKey(Share),
-})
-const Playback = Schema.Union([ClipSample, Schema.Array(ClipSample)])
+} as const
+const Playback = Schema.Union([
+  Schema.Struct({
+    ...clipFields,
+    /**
+     * Play the clip from another glTF file, binding its tracks to this model's nodes by name: a
+     * file declared with `Assets.clip`, or a clip set read with `Space.readClip`.
+     */
+    from: Schema.optionalKey(ClipSourceSchema),
+  }),
+  Schema.Array(Schema.Struct({ ...clipFields, from: Schema.optionalKey(ClipSourceSchema) })),
+])
+const CapturedPlayback = Schema.Union([
+  Schema.Struct({ ...clipFields, from: Schema.optionalKey(Schema.NonEmptyString) }),
+  Schema.Array(Schema.Struct({ ...clipFields, from: Schema.optionalKey(Schema.NonEmptyString) })),
+])
 
 /**
  * Animation and local node edits for one copy of a model. Set either directly with
@@ -127,6 +153,11 @@ const Playback = Schema.Union([ClipSample, Schema.Array(ClipSample)])
  * Use `.pose(value)` to share both with `Space.nodePlacement(model, name, value)`.
  * Each animation replaces the previous selection. Node edits merge by name, field and morph target.
  * Mix clips with `.animation([{ clip: "Walk", time, weight: 1 - run }, { clip: "Run", time, weight: run }])`.
+ * Give a clip a `from` to play it from another glTF file, matching its channels to this model's
+ * nodes by name: `.animation({ clip: "Wave", from: wave, time })`, where `wave` is a file declared
+ * with `Assets.clip` or a clip set read with `Space.readClip`. A channel whose node the model
+ * lacks fails with an `InvalidPartError` naming it, and a weights channel needs as many morph
+ * targets as the model's node has.
  * A layer on a node, such as `.nodes({ Arm: { animation: { clip: "Wave", time } } })`, affects its subtree.
  * Layers apply from ancestors to descendants, then explicit transform and morph edits win.
  * `.nodes({ Face: { morphs: { Smile: 0.8 } } })` sets just the smile, leaving other weights to the clip.
@@ -172,3 +203,24 @@ export const Pose = Schema.Struct({
   ),
 })
 export type Pose = typeof Pose.Type
+
+// What a world carries after capture: each clip's `from` is the key of its loaded clip resource.
+export const CapturedPose = Schema.Struct({
+  animation: Schema.optionalKey(CapturedPlayback),
+  nodes: Schema.optionalKey(
+    Schema.Record(
+      Schema.NonEmptyString,
+      Schema.Struct({
+        animation: Schema.optionalKey(CapturedPlayback),
+        position: placed.position,
+        anchor: placed.anchor,
+        slide: placed.slide,
+        hinge: placed.hinge,
+        rotation: placed.rotation,
+        scale: placed.scale,
+        visible: Schema.optionalKey(Schema.Boolean),
+        morphs: Schema.optionalKey(Schema.Record(Schema.NonEmptyString, Schema.Finite)),
+      }),
+    ),
+  ),
+})

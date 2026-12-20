@@ -1,6 +1,6 @@
 import * as Span from "@corte/runtime/Span"
 import type * as Moment from "../moment.ts"
-import { ModelsId, Receiving, isResource, type Models, type Receiver } from "../space/resources.ts"
+import { ClipsId, ModelsId, Receiving, isResource, type Clips, type Models, type Receiver } from "../space/resources.ts"
 import * as Context from "effect/Context"
 import * as Duration from "effect/Duration"
 import * as Effect from "effect/Effect"
@@ -97,7 +97,7 @@ export {
   VideoInfo,
   VideoUnreadableError,
 }
-export { model, ModelFile } from "@corte/assets/internal/meshes"
+export { clip, ClipFile, model, ModelFile } from "@corte/assets/internal/meshes"
 export { isSoundFile, isVideoFile, sound, video } from "@corte/assets/internal/media-files"
 export {
   type Font,
@@ -383,6 +383,8 @@ export interface Loaded {
   readonly [Sources.UseId]: Sources.Use
   /** @internal Inspect the models already opened by this film. */
   readonly [ModelsId]?: Models
+  /** @internal Inspect the clip files already opened by this film. */
+  readonly [ClipsId]?: Clips
   /** The metrics of every loaded face. Views see only the fixed fallback list in `Video.Fonts.families`. */
   readonly fonts: Metrics.Fonts
   /** The default face followed by its fallbacks. An SVG inherits these unless given its own fonts. */
@@ -792,6 +794,7 @@ const loadAll = Effect.fn("Assets.load")(function* <R, E>(options: Options<Sourc
     filters,
     [Sources.UseId]: use,
     [ModelsId]: (name) => spatial.model?.(name),
+    [ClipsId]: (name) => spatial.clips?.(name),
   }
   return loaded
 })

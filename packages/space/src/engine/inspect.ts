@@ -310,7 +310,7 @@ const throughCopies =
 
 export const inspectWorld =
   (world: World<string, string>, pieces: WeakMap<Thing, Piece>, buffers?: Clouds.Buffers): InspectWorld =>
-  (inputs, models, shape) => {
+  (inputs, models, clips, shape) => {
     // The picture's width over its height, square when the layout can't say.
     const aspect = shape !== undefined && Number.isFinite(shape) && shape > 0 ? shape : 1
     const batches: Array<Count & { at: string }> = []
@@ -357,12 +357,12 @@ export const inspectWorld =
     let importedCamera: (Space.Camera & { readonly name: string }) | undefined
     let importedLights: ReadonlyArray<Lamp> | undefined
     if (models && world.camera.mesh !== undefined) {
-      const camera = cameraFor(world.camera, models, "")
+      const camera = cameraFor(world.camera, models, "", clips)
       if (Result.isFailure(camera)) poseIssues.push(camera.failure)
       else importedCamera = { name: world.camera.node, ...camera.success }
     }
     if (models && world.importedLights?.length) {
-      const lights = lampsFor(world, models, "")
+      const lights = lampsFor(world, models, "", clips)
       if (Result.isFailure(lights)) poseIssues.push(lights.failure)
       else importedLights = lights.success
     }
@@ -445,7 +445,7 @@ export const inspectWorld =
           if (piece !== undefined) shapes.push({ at, copies: parent, kind: "piece", ...piece })
           let nodes: ReadonlyArray<Posed> | undefined
           if (mesh && (thing.nodes || thing.animation || mesh.scene?.nodes.some((n) => n.morphs))) {
-            const posed = pose(mesh, thing, at)
+            const posed = pose(mesh, thing, at, clips)
             if (Result.isFailure(posed)) {
               poseIssues.push(posed.failure)
               return
@@ -761,6 +761,7 @@ export const inspectWorld =
               pass.camera ?? world.camera,
               models ?? (() => undefined),
               "passes." + pass.name + ".",
+              clips,
             )
             if (Result.isFailure(camera)) {
               poseIssues.push(camera.failure)

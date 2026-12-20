@@ -1,7 +1,18 @@
-import type { SampledClip } from "@corte/core/internal/space-engine"
+import type { Clips, SampledClip } from "@corte/core/internal/space-engine"
 import { quat } from "gl-matrix"
+import * as Predicate from "effect/Predicate"
 import * as Result from "effect/Result"
-import { type Mesh, type Pose, type Track, InvalidPartError } from "@corte/core/Space"
+import type { ClipFile } from "@corte/core/Assets"
+import {
+  type Clip,
+  type ClipSet,
+  type Mesh,
+  type ModelNode,
+  type Pose,
+  type Track,
+  InvalidPartError,
+} from "@corte/core/Space"
+import { isClipSet } from "@corte/assets/internal/meshes"
 
 // Rigid nodes and skin joints share one pose. Sample as glTF specifies with steps, straight lines with turns along the shorter arc, or cubic splines
 // by the tangents each key holds.
@@ -62,7 +73,23 @@ const between = (path: Track["path"], from: Values, to: Values, t: number): Valu
   return Array.from(quat.slerp(quat.create(), quat.fromValues(ax, ay, az, aw), quat.fromValues(bx, by, bz, bw), t))
 }
 
-type Play = NonNullable<Pose["animation"]>
+interface ClipSample {
+  readonly clip: string
+  /** A clip file's key after capture, or the file or clip set a pose names before capture. */
+  readonly from?: string | ClipFile | ClipSet
+  readonly time: number
+  readonly loop?: boolean
+  readonly weight?: number
+}
+export type ClipPlay = ClipSample | ReadonlyArray<ClipSample>
+// Captured models name a clip file by its resource key; authored poses name a ClipFile or ClipSet.
+export interface Controls {
+  readonly animation?: ClipPlay
+  readonly nodes?: Readonly<
+    Record<string, Omit<NonNullable<Pose["nodes"]>[string], "animation"> & { readonly animation?: ClipPlay }>
+  >
+}
+type Play = ClipPlay
 interface Sum {
   weight: number
   value: Values
@@ -102,9 +129,60 @@ const clipTime = (seconds: number, duration: number, loop = true) => {
   return offset < 0 ? offset + duration : offset || 0
 }
 
-export const animate = (mesh: Mesh, controls: Pose, at: string) => {
+const bindClip = (
+  set: ClipSet,
+  key: string,
+  nodes: ReadonlyArray<ModelNode>,
+  invalid: (issue: string) => InvalidPartError,
+): Result.Result<Clip, InvalidPartError> => {
+  const clip = Object.hasOwn(set.clips, key) ? set.clips[key] : undefined
+  if (clip === undefined) {
+    return Result.fail(
+      invalid(`The clip file has no clip "${key}"; it has ${Object.keys(set.clips).join(", ") || "none"}`),
+    )
+  }
+  const index = new Map(nodes.map((node, i) => [node.name, i]))
+  const tracks: Array<Track> = []
+  const missing: Array<string> = []
+  for (const track of clip.tracks) {
+    const name = set.nodes[track.node]
+    const target = name === undefined ? undefined : index.get(name)
+    if (name === undefined || target === undefined) {
+      const label = name === undefined ? `node ${track.node}` : `"${name}"`
+      if (!missing.includes(label)) missing.push(label)
+      continue
+    }
+    tracks.push({ ...track, node: target })
+  }
+  if (missing.length > 0) {
+    const available = nodes.map((node) => node.name).join(", ") || "none"
+    return Result.fail(
+      invalid(`The clip "${key}" keys nodes the model doesn't have: ${missing.join(", ")}. The model has ${available}`),
+    )
+  }
+  const wrong: Array<string> = []
+  for (const track of tracks) {
+    if (track.path !== "weights") continue
+    const cubic = track.interpolation === "CUBICSPLINE"
+    const targets = track.values.length / Math.max(1, track.times.length) / (cubic ? 3 : 1)
+    const node = nodes[track.node]
+    const own = node?.morphs?.length ?? 0
+    if (!Number.isInteger(targets) || targets <= 0) {
+      return Result.fail(invalid(`The clip "${key}" has malformed morph weights for "${node?.name}".`))
+    }
+    if (targets !== own) {
+      wrong.push(`"${node?.name}" has ${targets} morph targets and the model's node has ${own}`)
+    }
+  }
+  if (wrong.length > 0) {
+    return Result.fail(invalid(`The clip "${key}" doesn't fit the model's morph targets: ${wrong.join("; ")}`))
+  }
+  return Result.succeed({ duration: clip.duration, tracks })
+}
+
+export const animate = (mesh: Mesh, controls: Controls, at: string, read?: Clips) => {
   const nodes = mesh.scene?.nodes ?? []
-  const clips = mesh.scene?.clips ?? {}
+  const own = mesh.scene?.clips ?? {}
   const moved = nodes.map((node): Channels => ({
     translation: node.translation,
     rotation: node.rotation,
@@ -126,12 +204,30 @@ export const animate = (mesh: Mesh, controls: Pose, at: string) => {
       }
       return index === root
     }
-    for (const [i, { clip: key, time, loop, weight = 1 }] of samples.entries()) {
-      const clip = Object.hasOwn(clips, key) ? clips[key] : undefined
+    for (const [i, { clip: key, from, time, loop, weight = 1 }] of samples.entries()) {
       const here = "clip" in play ? path : `${path}[${i}]`
       const invalid = (issue: string, suffix = "") =>
         new InvalidPartError({ at: here + suffix, field: "animation", named: key, issue })
-      if (!clip) return invalid(`The model has no clip "${key}"; it has ${Object.keys(clips).join(", ") || "none"}`)
+      let clip: Clip | undefined
+      if (from === undefined) {
+        clip = Object.hasOwn(own, key) ? own[key] : undefined
+        if (!clip) return invalid(`The model has no clip "${key}"; it has ${Object.keys(own).join(", ") || "none"}`)
+      } else {
+        let set: ClipSet | undefined
+        if (typeof from === "string") {
+          set = read?.(from)
+          if (set === undefined) return invalid(`The clip file "${from}" wasn't loaded for this model`)
+        } else if (isClipSet(from)) {
+          set = from
+        } else if (Predicate.isObject(from) && "kind" in from && from.kind === "file") {
+          return invalid("Read the clip file with Space.readClip and give the clip set as from")
+        } else {
+          return invalid("Give from a clip file from Assets.clip or a clip set from Space.readClip")
+        }
+        const bound = bindClip(set, key, nodes, invalid)
+        if (Result.isFailure(bound)) return bound.failure
+        clip = bound.success
+      }
       if (!Number.isFinite(time)) return invalid("Give the clip a finite time in seconds", ".time")
       if (!(weight >= 0 && weight <= 1)) return invalid("Give the clip a weight from 0 to 1", ".weight")
       const t = clipTime(time, clip.duration, loop)

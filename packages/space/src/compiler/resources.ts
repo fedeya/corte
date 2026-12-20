@@ -1,9 +1,12 @@
 import * as Effect from "effect/Effect"
 import * as Predicate from "effect/Predicate"
+import * as Schema from "effect/Schema"
 import type * as Renderer from "effect/ui/Renderer"
 import { type ComputeRun, isResource, type Resource } from "@corte/core/internal/space-engine"
+import { ClipFile } from "@corte/core/Assets"
+import { isClipSet } from "@corte/assets/internal/meshes"
 import type { PointBuffer } from "../engine/points.ts"
-import { column, drawingName } from "../engine/resources.ts"
+import { clip, column, drawingName } from "../engine/resources.ts"
 import type { Piece } from "../internal/solids.ts"
 import type { Thing } from "../world.ts"
 import type { Run } from "../computed.ts"
@@ -104,7 +107,11 @@ export class WorldResources {
       const problem =
         role === "mesh"
           ? "Give h.mesh a model from Assets.model or a mesh value."
-          : "Give " + role + " a picture from Assets.image, pixels made in code, or a drawing sized with Video.texture."
+          : role === "clip"
+            ? "Give a clip's from a clip file from Assets.clip or a clip set from Space.readClip."
+            : "Give " +
+              role +
+              " a picture from Assets.image, pixels made in code, or a drawing sized with Video.texture."
       return Effect.fail(treeError(problem, view))
     }
     const key = value.data.kind + ":" + value.name
@@ -132,13 +139,63 @@ export class WorldResources {
     return name
   }
 
+  // A clip's `from` is a clip file or clip set before capture and its resource key after; keep
+  // every other pose field as written.
+  private captureSample(value: unknown, at: string): Effect.Effect<unknown, SceneTreeError> {
+    if (!Predicate.isObject(value) || value.from === undefined) return Effect.succeed(value)
+    const from = value.from
+    if (!Schema.is(ClipFile)(from) && !isClipSet(from)) {
+      return Effect.fail(
+        treeError("Give a clip's from a clip file from Assets.clip or a clip set from Space.readClip.", at + ".from"),
+      )
+    }
+    return Effect.map(this.ref(clip(from), "clip", at + ".from"), (key) => ({ ...value, from: key }))
+  }
+
+  private capturePlayback(value: unknown, at: string): Effect.Effect<unknown, SceneTreeError> {
+    if (value === undefined) return Effect.undefined
+    if (Array.isArray(value)) {
+      return Effect.forEach(value, (sample, i) => this.captureSample(sample, `${at}[${i}]`))
+    }
+    return this.captureSample(value, at)
+  }
+
+  /** Capture every clip source in a pose's clips and node layers. */
+  pose<const P extends { readonly animation?: unknown; readonly nodes?: unknown }>(
+    props: P,
+    at: string,
+  ): Effect.Effect<P, SceneTreeError> {
+    const self = this
+    return Effect.gen(function* () {
+      const animation = yield* self.capturePlayback(props.animation, at + ".animation")
+      let nodes = props.nodes
+      if (Predicate.isObject(nodes)) {
+        const captured = new Map<string, object>()
+        for (const [name, edit] of Object.entries(nodes)) {
+          if (!Predicate.isObject(edit)) continue
+          const next = yield* self.capturePlayback(edit.animation, at + ".nodes." + name + ".animation")
+          captured.set(name, edit.animation === undefined ? edit : { ...edit, animation: next })
+        }
+        nodes = Object.fromEntries(captured)
+      }
+      return { ...props, ...(animation === undefined ? {} : { animation }), ...(nodes === undefined ? {} : { nodes }) }
+    })
+  }
+
   // Cameras and lamps may be the only uses of an animated model in the world.
   selectedModel(model: ElementNode["props"], at: string) {
-    return Effect.map(this.ref(model["mesh"], "mesh", at), (mesh) => ({
-      mesh,
-      ...("animation" in model ? { animation: model["animation"] } : {}),
-      ...("nodes" in model ? { nodes: model["nodes"] } : {}),
-    }))
+    const self = this
+    return Effect.gen(function* () {
+      const mesh = yield* self.ref(model["mesh"], "mesh", at)
+      const pose = yield* self.pose(
+        {
+          ...("animation" in model ? { animation: model["animation"] } : {}),
+          ...("nodes" in model ? { nodes: model["nodes"] } : {}),
+        },
+        at,
+      )
+      return { mesh, ...pose }
+    })
   }
 
   // The main camera and shader passes resolve imported lenses in the same resource scope.

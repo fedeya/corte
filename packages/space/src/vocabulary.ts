@@ -485,8 +485,11 @@ interface Animated {
    * unless `loop: false` holds its ends, or a mix, `[{ clip: "Walk", time, weight: 1 - run }, {
    * clip: "Run", time, weight: run }]`, each `weight` from 0 to 1, 1 by default. Each call replaces
    * the clips before it; `undefined` clears them. A misspelled clip fails with the names there
-   * are; `Space.read` lists a mesh's `scene.clips`. `corte frame --json` lists what played under
-   * `animations`: each clip's sampled time, its weight and how many tracks matched. See `Space.Pose`.
+   * are; `Space.read` lists a mesh's `scene.clips`. Give a clip a `from` to play it from another
+   * glTF file, declared with `Assets.clip`, binding its tracks to the model's nodes by name:
+   * `{ clip: "Wave", from: wave, time }`. `Space.readClip` lists a clip file's clips and nodes.
+   * `corte frame --json` lists what played under `animations`: each clip's sampled time, its
+   * weight and how many tracks matched. See `Space.Pose`.
    */
   animation<const A extends Play | undefined>(value: AnimationInput<A>): this
   /**
@@ -1134,8 +1137,9 @@ export interface Tags {
   /**
    * A mesh: an OBJ, glTF or GLB file from `Assets.model`, or one made in code (`Space.box`,
    * `Space.combine`, …). A glTF is drawn as its materials say; `.material` and `.materials` go over
-   * them, `.animation` plays its clips, `.nodes` edits its parts by name and `.pose` does both from
-   * one value. A mesh in hand is a solid a boolean takes.
+   * them, `.animation` plays its clips (its file's or another clip file's by node name), `.nodes`
+   * edits its parts by name and `.pose` does both from one value. A mesh in hand is a solid a
+   * boolean takes.
    *
    * Give it a `Space.isosurface` to place and paint a changing surface from a scalar grid.
    * The GPU generates its triangles each sample. It has no UVs, clips or named parts.

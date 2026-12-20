@@ -3,6 +3,7 @@ import * as Schema from "effect/Schema"
 import * as Context from "effect/Context"
 import type * as Effect from "effect/Effect"
 import type * as Pixels from "../pixels.ts"
+import type { ClipFile, ClipSet } from "@corte/assets/internal/meshes"
 import type { ImageFile, ModelFile } from "../assets/assets.ts"
 import type { Mesh, Panorama, Texture } from "../space.ts"
 import type * as Shader from "./shader.ts"
@@ -16,6 +17,7 @@ export type Sampling = "smooth" | "pixelated"
 
 type Value =
   | { readonly kind: "mesh"; readonly value: Mesh | ModelFile }
+  | { readonly kind: "clip"; readonly value: ClipSet | ClipFile }
   | {
       readonly kind: "texture" | "normalMap"
       readonly value: Texture | ImageFile
@@ -46,8 +48,11 @@ export const isResource = Schema.is(Schema.instanceOf(Resource))
 // Each prepared film installs its own receiver along with its spatial drawer.
 export const ModelsId = "~corte/Space/model"
 export type Models = (name: string) => Mesh | undefined
+export const ClipsId = "~corte/Space/clip"
+export type Clips = (name: string) => ClipSet | undefined
 export interface Receiver {
   model?: Models
+  clips?: Clips
   accept?: (resource: Resource) => Effect.Effect<void, Pixels.SourceError, Pixels.Platform>
 }
 export const Receiving = Context.Reference<Receiver | undefined>("corte/Space/Receiving", {

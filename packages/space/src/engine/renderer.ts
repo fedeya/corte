@@ -9,7 +9,7 @@ import * as Area from "./area.ts"
 import * as Detail from "./detail.ts"
 import * as V from "@corte/runtime/Vector"
 import * as Pass from "./pass.ts"
-import { type Definition, perspectiveNear, type Registered } from "@corte/core/internal/space-engine"
+import { type Clips, type Definition, perspectiveNear, type Registered } from "@corte/core/internal/space-engine"
 import * as Clouds from "./points.ts"
 import { checkColumns, gatherColumns } from "./attributes.ts"
 import * as Computes from "./computes.ts"
@@ -27,6 +27,7 @@ import * as Result from "effect/Result"
 import * as Schema from "effect/Schema"
 import {
   type Camera,
+  type ClipSet,
   type Material,
   type Mesh,
   type Shape,
@@ -197,6 +198,8 @@ interface Meshes {
   readonly keys: () => Iterable<string>
   /** A point cloud's buffer, by the key its world names. */
   readonly clouds?: Clouds.Buffers
+  /** A clip file's clips, by the key its world names. */
+  readonly clips?: Clips
 }
 
 type Calls = Array<WorldSettings["shaders"][number]>
@@ -757,7 +760,8 @@ const prepare = (
       ])
     const rowsPerCopy = points ? Math.ceil(points.count / Clouds.pointsPerRow) : 1
     const facesCamera = !!sprite || !!ribbon || !!points
-    const posed = thing.animation !== undefined || thing.nodes !== undefined ? pose(mesh, thing, here) : undefined
+    const posed =
+      thing.animation !== undefined || thing.nodes !== undefined ? pose(mesh, thing, here, meshes.clips) : undefined
     if (posed !== undefined && Result.isFailure(posed)) throw posed.failure
     const transforms = posed?.success.nodes ?? staged.restPose
     let skinBase = -1
@@ -1329,7 +1333,8 @@ const frameOf = (
   reuse: (world: World<string, string>, used: Pictures, graph: Pass.Graph) => Float32Array | undefined,
 ) => {
   const models = (key: string) => meshes.get(key)?.mesh
-  const selected = cameraFor(world.camera, models, prefix)
+  const clips = meshes.clips
+  const selected = cameraFor(world.camera, models, prefix, clips)
   if (Result.isFailure(selected)) throw selected.failure
   const camera = selected.success
   const view = M.viewOf(camera, width / height)
@@ -1489,7 +1494,7 @@ const frameOf = (
   const cameras = ordered.success.map((node) => {
     const { pass } = node
     const selected = pass.camera
-      ? cameraFor(pass.camera, models, prefix + "passes." + pass.name + ".")
+      ? cameraFor(pass.camera, models, prefix + "passes." + pass.name + ".", clips)
       : Result.succeed(camera)
     if (Result.isFailure(selected)) throw selected.failure
     const view = Pass.viewpoint(pass, selected.success, width / height)
@@ -1628,7 +1633,7 @@ const frameOf = (
     }
   })
   if (world.importedLights?.length) {
-    const selectedLights = lampsFor(world, models, prefix)
+    const selectedLights = lampsFor(world, models, prefix, clips)
     if (Result.isFailure(selectedLights)) throw selectedLights.failure
     for (const lamp of selectedLights.success) {
       // The shader measures diffuse light after Lambert's 1/π term.
@@ -1839,6 +1844,7 @@ export const stage = Effect.fnUntraced(function* (
   fields: ReadonlyArray<Registered> = [],
   shaders: ReadonlyMap<string, Definition> = new Map(),
   clouds?: WeakMap<object, Clouds.Buffers>,
+  clipSets: Readonly<Record<string, ClipSet>> = {},
 ) {
   const failed = failedSource(source)
   const staging = yield* gpu.stage.pipe(Effect.mapError(failed))
@@ -2110,6 +2116,7 @@ export const stage = Effect.fnUntraced(function* (
   const staged: Meshes = {
     get: (value) => (typeof value === "string" ? namedMeshes.get(value) : shapes.get(Facing.shapeKey(value))),
     keys: () => namedMeshes.keys(),
+    clips: (name) => (Object.hasOwn(clipSets, name) ? clipSets[name] : undefined),
   }
   const nativeStage = nativeStages.get(staging)
   const surfaces = new WeakMap<Instances["base"], Surfaces | null>()

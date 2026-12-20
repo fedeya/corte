@@ -9,7 +9,7 @@ import { WorldSamples } from "./drawings.ts"
 import * as Spatial from "./vocabulary.ts"
 
 export { particles, streak, Particle, type ParticleOptions } from "./particles.ts"
-export { combine, type Part, read } from "./meshes.ts"
+export { combine, type Part, read, readClip } from "./meshes.ts"
 export { intersect, SolidError, subtract, union } from "./solids.ts"
 export {
   along,

@@ -5,6 +5,8 @@ export {
   Resource,
   type Sampling,
   type Models,
+  ClipsId,
+  type Clips,
   Receiving,
   isImageFile,
   isPlane,
@@ -23,7 +25,7 @@ export {
   type SimulationRead,
 } from "./shader.ts"
 export { position as stepAt } from "../time/simulation.ts"
-export { Hinge, placed, Share, Slide } from "./pose.ts"
+export { CapturedPose, Hinge, placed, Share, Slide } from "./pose.ts"
 export { CameraNode, perspectiveNear } from "./camera.ts"
 export {
   floatsOf,

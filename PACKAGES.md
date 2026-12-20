@@ -166,6 +166,7 @@ import each symbol from the package that implements it.
   fits the result to the requested size. The glTF reader loads Draco and Meshopt only when declared.
   [`Assets.model`](packages/assets/src/meshes.ts) declares an `Assets.ModelFile` for `h.mesh` and `h.scene`.
   [`Space.read`](packages/space/src/meshes.ts) returns the geometry and scene, wrapping read failures in `SpaceError`.
+  [`Assets.clip`](packages/assets/src/meshes.ts) declares an `Assets.ClipFile` for a glTF or GLB performance played on a model by node name, and [`Space.readClip`](packages/space/src/meshes.ts) returns its node names and clips.
   Space poses and draws the resulting mesh. Import and posing share
   [normal generation, tangent checks and morph blending](packages/assets/src/mesh-geometry.ts).
   Run `bun run google-fonts` from the root or `packages/assets` to

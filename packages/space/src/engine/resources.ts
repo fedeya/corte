@@ -1,8 +1,8 @@
 import { createHash } from "node:crypto"
 import * as Schema from "effect/Schema"
 import * as Predicate from "effect/Predicate"
-import type { ImageFile, ModelFile } from "@corte/core/Assets"
-import type { Mesh, Panorama, Texture } from "@corte/core/Space"
+import type { ClipFile, ImageFile, ModelFile } from "@corte/core/Assets"
+import type { ClipSet, Mesh, Panorama, Texture } from "@corte/core/Space"
 import { isImageFile, isPlane, Resource as BoundResource, type Sampling } from "@corte/core/internal/space-engine"
 import type { Columns, PointBuffer } from "./points.ts"
 
@@ -83,6 +83,7 @@ export const column = (data: Float32Array) => {
 }
 
 export const model = (value: Mesh | ModelFile) => new Resource({ kind: "mesh", value })
+export const clip = (value: ClipFile | ClipSet) => new Resource({ kind: "clip", value })
 export const picture = (value: Texture | ImageFile, kind: "texture" | "normalMap", sampling?: Sampling) =>
   new Resource({ kind, value, sampling })
 export const sky = (value: Panorama | Texture | ImageFile) => new Resource({ kind: "panorama", value })

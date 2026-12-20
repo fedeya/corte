@@ -284,7 +284,7 @@ export interface ModelNode {
   readonly scale: Vec3
 }
 
-export type { Track, Clip, Skin } from "@corte/assets/internal/meshes"
+export type { Track, Clip, ClipSet, Skin } from "@corte/assets/internal/meshes"
 
 /**
  * A glTF scene. Node names are unique within this scene. Unnamed and repeated
@@ -476,6 +476,7 @@ export const Shape = Schema.Union([PlaneShape, SolidShape, SpriteShape, RibbonSh
 export type Shape = typeof Shape.Type
 export { Camera }
 export { Pose } from "./space/pose.ts"
+export type { ClipSource } from "./space/pose.ts"
 export { type ClosedCurve, Curve, type OpenCurve }
 
 /**

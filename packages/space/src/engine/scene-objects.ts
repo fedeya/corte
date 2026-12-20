@@ -5,7 +5,8 @@ import * as Result from "effect/Result"
 import { mat4 } from "gl-matrix"
 import { type Camera, type Mesh, type Pose, type Vec3, InvalidPartError } from "@corte/core/Space"
 import type { Placement, World } from "../world.ts"
-import type { Models, Lamp } from "@corte/core/internal/space-engine"
+import type { Clips, Models, Lamp } from "@corte/core/internal/space-engine"
+import type { Controls } from "./animation.ts"
 import { type CheckedPose, localPlacement, type Posed, pose } from "./pose.ts"
 
 const missing = (mesh: Mesh, at: string, field: "camera" | "lights", named: string) => {
@@ -31,16 +32,17 @@ const axes = (mesh: Mesh, node: Posed, parent: M.Affine) => {
 const cameraOf = (
   mesh: Mesh,
   name: string,
-  controls: Pose,
+  controls: Controls,
   placements: ReadonlyArray<Placement>,
   at: string,
+  clips?: Clips,
 ): Result.Result<Camera, InvalidPartError> =>
   Result.gen(function* () {
     const nodes = mesh.scene?.nodes ?? []
     const index = nodes.findIndex((n) => n.name === name)
     const lens = nodes[index]?.camera
     if (!lens) return yield* Result.fail(missing(mesh, at, "camera", name))
-    const sample = yield* pose(mesh, controls, at)
+    const sample = yield* pose(mesh, controls, at, clips)
     const current = sample.nodes[index]
     if (!current) return yield* Result.fail(missing(mesh, at, "camera", name))
     const parent = placements.reduce<M.Affine>(M.placeIn, M.identity)
@@ -76,18 +78,18 @@ export const nodeCamera = <const P extends Pose>(
 const unknownModel = (at: string, named: string) =>
   new InvalidPartError({ at, named, field: "mesh", issue: `No model is named "${named}"` })
 
-export const cameraFor = (selected: World["camera"], models: Models, prefix: string) => {
+export const cameraFor = (selected: World["camera"], models: Models, prefix: string, clips?: Clips) => {
   if (selected.projection !== undefined) return Result.succeed(selected)
   const mesh = models(selected.mesh)
   const at = prefix + "camera"
   return mesh
-    ? cameraOf(mesh, selected.node, selected, selected.placements, at)
+    ? cameraOf(mesh, selected.node, selected, selected.placements, at, clips)
     : Result.fail(unknownModel(at, selected.mesh))
 }
 
 // Keep the placement chain compact through capture. Solve once per selection,
 // then visit its visible instances with the same modulation as authored lamps.
-export const lampsFor = (world: World<string, string>, models: Models, prefix: string) =>
+export const lampsFor = (world: World<string, string>, models: Models, prefix: string, clips?: Clips) =>
   Result.gen(function* () {
     const lamps: Array<Lamp> = []
     for (const [i, selection] of (world.importedLights ?? []).entries()) {
@@ -101,7 +103,7 @@ export const lampsFor = (world: World<string, string>, models: Models, prefix: s
       for (const name of wanted ?? []) {
         if (!nodes.some((n) => n.name === name && n.light)) return yield* Result.fail(missing(mesh, at, "lights", name))
       }
-      const posed = yield* pose(mesh, selection, at)
+      const posed = yield* pose(mesh, selection, at, clips)
       const chosen = nodes.flatMap(({ name, light }, index) => {
         const node = posed.nodes[index]
         return light && node?.visible && (!wanted || wanted.has(name)) ? [{ name, light, node }] : []

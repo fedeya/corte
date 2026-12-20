@@ -4,7 +4,7 @@ import type * as Film from "../film/value.ts"
 import * as Inspect from "../layout/inspect.ts"
 import * as Layout from "../layout/layout.ts"
 import * as Scene from "../scene.ts"
-import { ModelsId } from "../space/resources.ts"
+import { ClipsId, ModelsId } from "../space/resources.ts"
 
 // What each view instance on a frame draws, by the scene nodes it starts: the same nodes on two
 // frames are the same drawing, held, as an animator holds one on twos, whatever its parents do to
@@ -32,6 +32,7 @@ export const inspect = Effect.fnUntraced(function* <E>(prepared: Film.Prepared<E
   const drawings = new Map<string, Array<Scene.Node>>()
   const reads = {
     models: assets[ModelsId],
+    clips: assets[ClipsId],
     lottieLayers: (asset: string, seconds: number) => {
       const video = assets.videos.get(Scene.AssetId.make(asset))
       return video?.kind === "vector" ? video.layersAt(seconds) : undefined

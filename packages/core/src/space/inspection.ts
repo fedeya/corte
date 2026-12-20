@@ -1,7 +1,7 @@
 import type * as Scene from "../scene.ts"
 import type * as Space from "../space.ts"
 import type { BoundShader, SimulationRead } from "./shader.ts"
-import type { Models } from "./resources.ts"
+import type { Clips, Models } from "./resources.ts"
 
 export interface SampledClip {
   readonly clip: string
@@ -430,5 +430,6 @@ export interface RectangleLight {
 export type InspectWorld = (
   inputs: Scene.Pixels["inputs"],
   models: Models | undefined,
+  clips?: Clips,
   aspect?: number,
 ) => SpatialContents

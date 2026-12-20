@@ -1,4 +1,5 @@
 import * as Effect from "effect/Effect"
+import * as Predicate from "effect/Predicate"
 import * as Schema from "effect/Schema"
 import { FileSource } from "./files.ts"
 
@@ -37,6 +38,33 @@ const decodeModel = Schema.decodeUnknownSync(Schema.toType(ModelFile))
  */
 export const model = (path: string | URL, options: { readonly size?: number | undefined } = {}): ModelFile =>
   decodeModel({ kind: "file", path, ...(options.size === undefined ? {} : { size: options.size }) })
+
+/**
+ * A glTF or GLB file of animation clips declared with `Assets.clip`. Use this schema for a view's props.
+ * Give it as `from` on a clip to play that clip on a model, binding its channels to the model's
+ * nodes by name.
+ *
+ * @category models
+ */
+export const ClipFile = Schema.Struct({ kind: Schema.Literal("file"), path: FileSource })
+export type ClipFile = typeof ClipFile.Type
+
+const decodeClip = Schema.decodeUnknownSync(Schema.toType(ClipFile))
+
+/**
+ * Declare a local glTF or GLB file of animation clips for a model to play by node name. Pass it as
+ * `from` on a clip: `.animation({ clip: "Wave", from: wave, time })`. The film opens it on first
+ * use. Use `Space.readClip` to read its clip names and node names in the timeline.
+ *
+ * ```ts
+ * import { Assets } from "corte-video"
+ *
+ * export const wave = Assets.clip(new URL("./wave.glb", import.meta.url))
+ * ```
+ *
+ * @category constructors
+ */
+export const clip = (path: string | URL): ClipFile => decodeClip({ kind: "file", path })
 
 /**
  * An OBJ file's text is wrong.
@@ -118,6 +146,55 @@ export interface Clip {
 }
 
 /**
+ * The clips of a glTF file read on its own: its node names and its clips by name, whose tracks
+ * target those nodes by index. Read one with `Space.readClip`.
+ *
+ * @category skeletons
+ */
+export interface ClipSet {
+  readonly nodes: ReadonlyArray<string>
+  readonly clips: Readonly<Record<string, Clip>>
+}
+
+const isFloats = Schema.is(Schema.instanceOf(Float32Array))
+
+/** Whether a value is a clip set read with `Space.readClip`. */
+export const isClipSet = (value: unknown): value is ClipSet => {
+  if (!Predicate.isObject(value)) return false
+  const { nodes, clips } = value
+  if (!Array.isArray(nodes) || !nodes.every((name) => typeof name === "string")) return false
+  if (!Predicate.isObject(clips)) return false
+  for (const clip of Object.values(clips)) {
+    if (!Predicate.isObject(clip) || typeof clip.duration !== "number" || !Number.isFinite(clip.duration)) return false
+    if (!Array.isArray(clip.tracks)) return false
+    for (const track of clip.tracks) {
+      if (!Predicate.isObject(track)) return false
+      if (
+        typeof track.node !== "number" ||
+        !Number.isInteger(track.node) ||
+        track.node < 0 ||
+        track.node >= nodes.length
+      ) {
+        return false
+      }
+      if (
+        track.path !== "translation" &&
+        track.path !== "rotation" &&
+        track.path !== "scale" &&
+        track.path !== "weights"
+      ) {
+        return false
+      }
+      if (!isFloats(track.times) || !isFloats(track.values)) return false
+      if (track.interpolation !== "LINEAR" && track.interpolation !== "STEP" && track.interpolation !== "CUBICSPLINE") {
+        return false
+      }
+    }
+  }
+  return true
+}
+
+/**
  * A skeleton and how a mesh hangs on it: four joints and four weights a vertex, each joint a node
  * and the inverse of where that node was when the mesh was bound to it, sixteen numbers a joint,
  * column by column. The nodes and clips live on the mesh’s scene.
@@ -137,3 +214,10 @@ export const readMesh = (reference: ModelFile) =>
     try: () => import("./mesh-files.ts"),
     catch: (cause) => new MeshUnreadableError({ path: String(reference.path), cause }),
   }).pipe(Effect.flatMap((files) => files.load(reference)))
+
+/** Reads a clip file's node names and clips, without loading the glTF reader until asked. */
+export const readClip = (reference: ClipFile) =>
+  Effect.tryPromise({
+    try: () => import("./mesh-files.ts"),
+    catch: (cause) => new MeshUnreadableError({ path: String(reference.path), cause }),
+  }).pipe(Effect.flatMap((files) => files.loadClip(reference)))

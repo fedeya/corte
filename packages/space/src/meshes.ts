@@ -1,7 +1,7 @@
 import * as V from "@corte/runtime/Vector"
 import type * as Assets from "@corte/core/Assets"
-import { type Material, type Mesh, SpaceError, type Surface, type Vec3 } from "@corte/core/Space"
-import { readMesh } from "@corte/assets/internal/meshes"
+import { type ClipSet, type Material, type Mesh, SpaceError, type Surface, type Vec3 } from "@corte/core/Space"
+import { readClip as loadClip, readMesh } from "@corte/assets/internal/meshes"
 import * as Cause from "effect/Cause"
 import * as Effect from "effect/Effect"
 import type * as FileSystem from "effect/FileSystem"
@@ -212,3 +212,25 @@ export const combine = (parts: ReadonlyArray<Part>): Mesh => {
  */
 export const read = (file: Assets.ModelFile): Effect.Effect<Mesh, SpaceError, FileSystem.FileSystem | Path.Path> =>
   readMesh(file).pipe(Effect.mapError((reason) => new SpaceError({ reason })))
+
+/**
+ * Read a clip file declared with `Assets.clip` to inspect its clips and node names, or to play a
+ * clip from it with `Space.nodePlacement` and other code that poses a mesh directly. A view
+ * plays the clip file directly with `.animation({ clip, from: file, time })`.
+ *
+ * ```ts
+ * import { Assets, Space } from "corte-video"
+ * import { Effect } from "effect"
+ *
+ * const wave = Assets.clip(new URL("./wave.glb", import.meta.url))
+ *
+ * // The clips it holds, for a pose in code.
+ * export const clips = Effect.map(Space.readClip(wave), ({ clips }) => Object.keys(clips))
+ * ```
+ *
+ * @category mesh files
+ */
+export const readClip = (
+  file: Assets.ClipFile,
+): Effect.Effect<ClipSet, SpaceError, FileSystem.FileSystem | Path.Path> =>
+  loadClip(file).pipe(Effect.mapError((reason) => new SpaceError({ reason })))

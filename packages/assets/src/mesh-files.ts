@@ -3,7 +3,13 @@ import * as FileSystem from "effect/FileSystem"
 import * as Path from "effect/Path"
 import { pathOf } from "./files.ts"
 import type { Mesh } from "./mesh-data.ts"
-import { type ModelFile, InvalidGltfError, MeshUnreadableError, UnknownMeshFormatError } from "./meshes.ts"
+import {
+  type ClipFile,
+  type ModelFile,
+  InvalidGltfError,
+  MeshUnreadableError,
+  UnknownMeshFormatError,
+} from "./meshes.ts"
 
 /**
  * A mesh made `size` units across its longest side, centered on the y axis, and standing on the
@@ -38,6 +44,15 @@ const readFile = Effect.fnUntraced(function* (path: string) {
   return yield* fs.readFile(path).pipe(Effect.mapError(unreadable(path)))
 })
 
+const besideOf = Effect.fnUntraced(function* (location: string) {
+  const path = yield* Path.Path
+  return (uri: string) =>
+    Effect.try({
+      try: () => decodeURIComponent(uri),
+      catch: () => new InvalidGltfError({ issue: `Invalid URI "${uri}" in ${location}. Check the percent encoding.` }),
+    }).pipe(Effect.flatMap((name) => readFile(path.join(path.dirname(location), name))))
+})
+
 const decode = Effect.fnUntraced(function* (location: string) {
   const path = yield* Path.Path
   const extension = path.extname(location).toLowerCase()
@@ -49,11 +64,7 @@ const decode = Effect.fnUntraced(function* (location: string) {
   }
   if (extension !== ".glb" && extension !== ".gltf") return yield* new UnknownMeshFormatError({ path: location })
   const { glb, gltf } = yield* Effect.tryPromise({ try: () => import("./gltf.ts"), catch: failure })
-  const beside = (uri: string) =>
-    Effect.try({
-      try: () => decodeURIComponent(uri),
-      catch: () => new InvalidGltfError({ issue: `Invalid URI "${uri}" in ${location}. Check the percent encoding.` }),
-    }).pipe(Effect.flatMap((name) => readFile(path.join(path.dirname(location), name))))
+  const beside = yield* besideOf(location)
   return extension === ".glb" ? yield* glb(bytes, beside) : yield* gltf(new TextDecoder().decode(bytes), beside)
 })
 
@@ -62,4 +73,19 @@ export const load = Effect.fnUntraced(function* (reference: ModelFile) {
   const location = yield* pathOf(reference.path).pipe(Effect.mapError(unreadable(String(reference.path))))
   const mesh = yield* decode(location)
   return reference.size === undefined ? mesh : fit(mesh, { size: reference.size })
+})
+
+/** Reads a glTF or GLB clip file's node names and clips, reading a glTF's buffers beside it. */
+export const loadClip = Effect.fnUntraced(function* (reference: ClipFile) {
+  const location = yield* pathOf(reference.path).pipe(Effect.mapError(unreadable(String(reference.path))))
+  const path = yield* Path.Path
+  const extension = path.extname(location).toLowerCase()
+  const bytes = yield* readFile(location)
+  if (extension !== ".glb" && extension !== ".gltf") return yield* new UnknownMeshFormatError({ path: location })
+  const failure = unreadable(location)
+  const { glbClips, gltfClips } = yield* Effect.tryPromise({ try: () => import("./gltf.ts"), catch: failure })
+  const beside = yield* besideOf(location)
+  return extension === ".glb"
+    ? yield* glbClips(bytes, beside)
+    : yield* gltfClips(new TextDecoder().decode(bytes), beside)
 })

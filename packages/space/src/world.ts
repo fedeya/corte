@@ -3,10 +3,11 @@ import * as Detail from "./engine/detail.ts"
 import * as Schema from "effect/Schema"
 import type * as Assets from "@corte/core/Assets"
 import * as Deform from "@corte/core/Deform"
-import { Camera, Material, type Panorama, Pose, Shape, type Wall, type Texture, type Vec3 } from "@corte/core/Space"
+import { Camera, Material, type Panorama, Shape, type Wall, type Texture, type Vec3 } from "@corte/core/Space"
 import {
   BoundShader,
   CameraNode,
+  CapturedPose,
   ComputedColumn,
   maxPoints,
   checkVariants,
@@ -316,7 +317,7 @@ const NamedThing = Schema.Struct({
    * ```
    */
   materials: Schema.optionalKey(Schema.Record(Schema.String, NamedMaterial)),
-  ...Pose.fields,
+  ...CapturedPose.fields,
 })
 const generated = {
   ...NamedThing.fields,
@@ -807,7 +808,7 @@ const LampNodes = Schema.Struct({
   mesh: Schema.NonEmptyString,
   names: Schema.optionalKey(Schema.Array(Schema.NonEmptyString)),
   groups: Schema.Array(Schema.Struct({ ...placed, placements: Schema.optionalKey(Schema.Array(Instance)) })),
-  ...Pose.fields,
+  ...CapturedPose.fields,
 })
 
 /**

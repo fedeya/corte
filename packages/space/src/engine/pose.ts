@@ -3,9 +3,9 @@ import { unit } from "@corte/runtime/Vector"
 import { mat4, quat, type ReadonlyMat4 } from "gl-matrix"
 import * as Result from "effect/Result"
 import { InvalidPartError, type Mesh, type Skin, type Pose, type Vec3 } from "@corte/core/Space"
-import type { SampledClip } from "@corte/core/internal/space-engine"
+import type { Clips, SampledClip } from "@corte/core/internal/space-engine"
 import type * as Types from "effect/Types"
-import { animate } from "./animation.ts"
+import { animate, type Controls } from "./animation.ts"
 
 type Edits = NonNullable<Pose["nodes"]>
 export type Play = NonNullable<Pose["animation"]>
@@ -52,8 +52,9 @@ const unknown = (at: string, named: string, available: ReadonlyArray<string>) =>
 /** Solve in parent order. Both rigid surfaces and joints read the same transforms. */
 export const pose = (
   mesh: Mesh,
-  controls: Pose,
+  controls: Controls,
   at: string,
+  clips?: Clips,
 ): Result.Result<{ nodes: ReadonlyArray<Posed>; animations: ReadonlyArray<SampledClip> }, InvalidPartError> => {
   const edits = controls.nodes
   const nodes = mesh.scene?.nodes ?? []
@@ -61,7 +62,7 @@ export const pose = (
     const names = new Set(nodes.map((node) => node.name))
     for (const key of Object.keys(edits)) if (!names.has(key)) return Result.fail(unknown(at, key, [...names]))
   }
-  const playback = animate(mesh, controls, at)
+  const playback = animate(mesh, controls, at, clips)
   if (Result.isFailure(playback)) return Result.fail(playback.failure)
   const { moved, animations } = playback.success
   const posed: Array<Posed> = []
